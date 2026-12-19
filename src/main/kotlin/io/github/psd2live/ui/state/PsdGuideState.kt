@@ -103,6 +103,7 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
     val selectedSplitCount get() = splitItems.count { it.isSelected }
     var meshFocus by mutableStateOf<String?>(null)
         private set
+    var meshHoveredLayerId by mutableStateOf<String?>(null)
     var meshShowAllWireframes by mutableStateOf(false)
     var meshShowVertices by mutableStateOf(true)
     var meshOtherLayersMode by mutableStateOf(MeshOtherLayersMode.DIM)
@@ -216,8 +217,10 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         splitHoveredComponent = null
         appliedSplits = emptyList()
         meshFocus = null
+        meshHoveredLayerId = null
         meshShowAllWireframes = false
         meshShowVertices = true
+        meshOtherLayersMode = MeshOtherLayersMode.DIM
         bindingFocus = emptyList()
         manual = emptyMap()
         bindings = null
@@ -438,6 +441,7 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         if (next == PsdGuideStep.BINDING) bindingVisited = true
         visitedSteps = visitedSteps + next
         if (next > reached) reached = next
+        if (next != PsdGuideStep.MESH) meshHoveredLayerId = null
         step = next
         if (importMode == PsdImportMode.AUTO && (next == PsdGuideStep.PRESET || next == PsdGuideStep.FACE) && finalCandidate == null) {
             preparePresetAndMaybeFace(enterFace = next == PsdGuideStep.FACE)

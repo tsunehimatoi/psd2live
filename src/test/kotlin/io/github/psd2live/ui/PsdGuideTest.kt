@@ -731,10 +731,16 @@ class PsdGuideTest {
     @Test fun meshOtherLayersModeDefaultsToDimAndSwitchesCleanly() {
         val state = PsdGuideState(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined))
         assertEquals(io.github.psd2live.ui.state.MeshOtherLayersMode.DIM, state.meshOtherLayersMode)
+        assertNull(state.meshHoveredLayerId)
+        state.meshHoveredLayerId = "layer-1"
+        assertEquals("layer-1", state.meshHoveredLayerId)
         state.meshOtherLayersMode = io.github.psd2live.ui.state.MeshOtherLayersMode.HIDE
         assertEquals(io.github.psd2live.ui.state.MeshOtherLayersMode.HIDE, state.meshOtherLayersMode)
         state.meshOtherLayersMode = io.github.psd2live.ui.state.MeshOtherLayersMode.SHOW
         assertEquals(io.github.psd2live.ui.state.MeshOtherLayersMode.SHOW, state.meshOtherLayersMode)
+        state.clear()
+        assertNull(state.meshHoveredLayerId)
+        assertEquals(io.github.psd2live.ui.state.MeshOtherLayersMode.DIM, state.meshOtherLayersMode)
     }
 
     @Test fun meshBudgetCodecSupportsWideRangeRoundTrip() {
