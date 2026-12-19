@@ -27,7 +27,43 @@
 | --- | --- | --- |
 | **创作者** | 独立完成 2D 绑定、布料模拟、逻辑图与动画精修，需要时辅以轻量自动起手 | [桌面编辑器](#桌面编辑器) |
 | **AI 与自动化** | 通过桌面、伴侣或无头 CLI / MCP 驱动完整底层引擎与可回退分支历史 | [无头引擎与 Agent](#无头引擎与-agent) · [README4AGENT](README4AGENT.md) |
-| **开发者与宿主** | 嵌入 MIT 开源 Rust 运行时 `p2lrt`，或编译导出 Cubism 与多种开放格式 | [p2lrt 开源运行时](#p2lrt-开源运行时) · [导出与兼容](#导出与兼容) |
+| **开发者与宿主** | 嵌入 MIT 开源 `p2l-runtime` 与 `.p2lrt` 生态，或编译导出 Cubism 与多种开放格式 | [p2lrt 运行时生态](#p2lrt-运行时生态) · [导出与兼容](#导出与兼容) |
+
+```mermaid
+flowchart LR
+    subgraph EXP["暴露方式"]
+        CLI["CLI（批处理 · server · call）"] --> MCP["MCP（HTTP / Stdio）"]
+        GUI["桌面 GUI（可选 · 编辑器 / 伴侣）"]
+    end
+
+    subgraph IN["输入与扩展"]
+        SRC["空画布 · 图片 / SVG · PSD · .cmo3"]
+        PLG["代码插件（JAR / WASM / 进程）"]
+    end
+
+    subgraph CORE["无界面核心引擎"]
+        API["统一操作接口"]
+        IR["中立绑定 IR · 修改器栈 · 分支历史"]
+        API <--> IR
+    end
+
+    subgraph OUT["多目标交付"]
+        direction TB
+        O1[".p2lrt → p2l-runtime 生态"]
+        O2[".moc3 / .cmo3 → Cubism · VTS"]
+        O3["视频 · 序列帧 · PSD · 开放格式"]
+        O1 -.->|"可选 Host 兼容"| O2
+    end
+
+    CLI <--> API
+    MCP <--> API
+    GUI <-.-> API
+    SRC --> IR
+    PLG -.-> IR
+    IR --> O1
+    IR --> O2
+    IR --> O3
+```
 
 > [!NOTE]
 > **关于演示素材**：本页中的角色示例与交互演示均由 AI 或自动流程直接生成、未经人工介入，仅用于展示管线与运行时能力。在实际制作中，人工介入与精修仍是提升成片质量的关键环节，演示效果不代表模型质量上限。
@@ -49,7 +85,7 @@
 - **素材与内建绘画**：随时拖入新部件、SVG 矢量图层与姿态参考图，内置画笔、选区、描边与纹理增强。
 - **非破坏性修改器与分支历史**：自由叠加、调参并一键升级修改器，定稿时按需固化为原生对象；支持 Git 风格分支对比与回退。
 - **高效画布与层级管理**：对象 / 元素聚焦、径向饼菜单、贝塞尔网格分割，以及遮罩 / 胶水 / 景深三视图关系管理。
-- **多端原生 GPU 预览**：Direct3D 12、Metal、OpenGL 与软件渲染统一由 `p2lrt` 驱动，并支持本地安装官方 SDK 同屏比对。
+- **多端原生 GPU 预览**：Direct3D 12、Metal、OpenGL 与软件渲染统一由 `p2l-runtime` 驱动，并支持本地安装官方 SDK 同屏比对。
 - **批处理与自定义**：支持图片批量导出 / 替换（CLI、素材桥接、ComfyUI 桥接）、自定义快捷键、可停靠工作区与 `F1` 交互教程。
 
 ### 自适应流线网格
@@ -62,7 +98,7 @@
 
 ### 物理与 2D 布料模拟
 
-在网格上直接绘制固定点权重与空间碰撞区，驱动头发、裙摆、袖子与丝带自然滞后并回摆；导出 Cubism 时自动烘焙为原生关键形与摆锤，在 `p2lrt` 扩展模式下则由实时 XPBD 求解器直接驱动。
+在网格上直接绘制固定点权重与空间碰撞区，驱动头发、裙摆、袖子与丝带自然滞后并回摆；导出 Cubism 时自动烘焙为原生关键形与摆锤，在 `.p2lrt` 扩展模式下则由 `p2l-runtime` 实时 XPBD 求解器直接驱动。
 
 ![2D 布料与头发模拟对比（自上而下：tml / ds；自左向右：关闭模拟 / Cubism 烘焙 / p2lrt 扩展模式实时 XPBD / 顶点固定权重图）](docs/imgs/readme/sim-strip.webp)
 
@@ -102,17 +138,53 @@
 
 ---
 
-## p2lrt 开源运行时
+## p2lrt 运行时生态
 
-[`runtime/`](runtime/) 是独立 MIT 许可的 Rust 运行时，用于将 `.p2lrt` 模型嵌入自有应用、桌面伴侣、网页与游戏引擎；编辑器的实时 GPU 与软件预览均由同一套库驱动，交付模型不依赖 PSD2Live。
+为清晰解耦格式、核心库、第三方兼容与宿主集成，PSD2Live 的运行时体系分为四个独立层次（均以 MIT 许可开放，交付模型不依赖 PSD2Live）：
+
+```mermaid
+flowchart LR
+    subgraph FMT["1. 模型文件"]
+        direction TB
+        F1[".p2lrt 分块容器（核心层 + 扩展块）"]
+        F2[".moc3 / .model3.json（外部模型）"]
+    end
+
+    subgraph CORE["2. p2l-runtime 核心库（MIT · Rust · 统一 C ABI）"]
+        direction TB
+        R1["求值 · 物理 · XPBD 模拟 · 逻辑图 · 点击测试"]
+        R2["内置原生 GPU（Metal / D3D12）与软件渲染"]
+        H1["3. 可选 .moc3 Host 适配层（对接自备 Cubism Core）"]
+    end
+
+    subgraph BIND["4. 语言绑定与宿主集成"]
+        direction TB
+        B1["C / C++ · .NET / Unity · Android / iOS"]
+        B2["Web 播放器（WASM + WebGL）· Godot 4 节点"]
+        B3["PSD2Live 编辑器实时预览"]
+    end
+
+    F1 --> R1
+    F2 -.-> H1
+    H1 -.-> R1
+    R1 --> R2 --> BIND
+    R1 --> BIND
+```
+
+| 层级 | 职责与定位 | 许可与边界 |
+| --- | --- | --- |
+| **`.p2lrt` 模型文件** | 编译后的分块二进制交付格式：核心层与 Cubism 等价；运行时蒙皮、XPBD 模拟、碰撞体、逻辑图与动态表面作为可选扩展块共存（同文件双模式） | 开放格式规范，不含编辑工程状态（编辑仍保存 `.psd2live`） |
+| **`p2l-runtime` 核心运行时** | [`runtime/`](runtime/) 下的纯 Rust 库与统一 C ABI（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）：变形求值、摆锤物理、实时 XPBD、逻辑图、点击测试及内置 Metal / D3D12 / 软件渲染器 | MIT，默认构建零第三方 SDK 依赖 |
+| **`.moc3` Host 适配层** | 可选编译特性（默认关闭）：挂载在同一套 C ABI / WASM 接口上，搭配用户自行获取的官方 `Live2DCubismCore` 时同时加载 `.p2lrt` 与 `.moc3` | MIT 净室适配层，仓库与发行包不分发官方 SDK |
+| **语言绑定与宿主集成** | C / C++ SDK、.NET / Unity、Android / iOS、Web 播放器（WASM + WebGL）、Godot 4 `P2LCharacter`（[`runtime/godot/`](runtime/godot/)），同步发布至 [`p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) | MIT，详见[多语言绑定](runtime/bindings/README.md) |
 
 ### 实时交互演示
 
-单个 `.p2lrt` 模型展示 `p2lrt` 交互运行时核心特性，均可在 **Web（WASM / WebGL）、桌面端、Unity、Godot、Android** 中统一集成（图中光标为虚拟鼠标）：
+单个 `.p2lrt` 模型由 `p2l-runtime` 直接驱动，以下交互能力均可在 **Web（WASM / WebGL）、桌面端、Unity、Godot、Android** 中统一集成（图中光标为虚拟鼠标）：
 
 <table>
 <tr>
-<td width="42%" align="center" valign="middle"><img src="docs/imgs/readme/runtime-interactive.webp" alt="p2lrt 运行时综合演示：动态纹理表面映射、XPBD 布料拉扯与碰撞、像素级点击测试与内置逻辑图" width="310"></td>
+<td width="42%" align="center" valign="middle"><img src="docs/imgs/readme/runtime-interactive.webp" alt="p2l-runtime 运行时综合演示：动态纹理表面映射、XPBD 布料拉扯与碰撞、像素级点击测试与内置逻辑图" width="310"></td>
 <td width="58%" valign="top">
 
 - **动态外部纹理表面**：外部帧流直接映射到模型部件，原生参与形变、混合模式、遮罩裁切与 UV 点击回传（如可点击屏幕、状态面板或瞳孔画面折射）。
@@ -124,11 +196,6 @@
 </tr>
 </table>
 
-- **核心求值与动作**：支持变形器、混合形、Glue、摆锤物理、多层动作叠加、多表情并存及眨眼 / 呼吸 / 视线 / 口型驱动。
-- **原生 GPU 与软件渲染**：内置 Metal、Direct3D 12 与软件渲染器，覆盖 18 种颜色混合模式、正反相遮罩与嵌套隔离组。
-- **统一 `.moc3` Host 层**：可选搭配用户自行获取的官方 `Live2DCubismCore`，用同一套 API 加载 `.p2lrt` 与 `.moc3`。
-- **多端分发与绑定**：提供 C / C++ [`p2l_runtime.h`](runtime/include/p2l_runtime.h)、.NET / Unity、Android、WebAssembly 网页播放器、Godot 4 `P2LCharacter`（[`runtime/godot/`](runtime/godot/)）与独立 MIT 分发仓 [`p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime)（见[多语言绑定](runtime/bindings/README.md)）。
-
 <table>
 <tr>
 <td width="50%" align="center"><img src="docs/imgs/readme/runtime-web.webp" alt="网页播放器在浏览器中播放示例角色"><br><sub>网页播放器（WebAssembly + WebGL）</sub></td>
@@ -137,7 +204,7 @@
 </table>
 
 <details>
-<summary>展开查看 p2lrt 求值一致性与 18 种混合模式跨宿主对比</summary>
+<summary>展开查看 p2l-runtime 求值一致性与 18 种混合模式跨宿主对比</summary>
 
 <br>
 
@@ -169,7 +236,7 @@
 | :---: | --- | --- |
 | **无损** | Cubism 原生支持，或仅作用于编辑期 | 网格、变形器、参数、摆锤物理、动作；绘画、拆分与自动起手 |
 | **烘焙** | 导出时烘焙为原生关键形、参数或摆锤 | 布料 / 头发模拟、摇摆生成、几何修改器、自动阴影 |
-| **仅运行时** | 无法烘焙，在 `p2lrt`、网页、Godot 与光栅导出中生效 | 深度触摸与遮挡、逻辑图与状态机、2.5D 碰撞与软抓取、动态外部纹理表面 |
+| **仅运行时** | 无法烘焙，在 `.p2lrt` / `p2l-runtime`、网页、Godot 与光栅导出中生效 | 深度触摸与遮挡、逻辑图与状态机、2.5D 碰撞与软抓取、动态外部纹理表面 |
 
 > 日常迭代请保存 `.psd2live` 工程（含源素材与完整分支历史）；导出的 `.psd2live.json` 仅为诊断报告，完整支持矩阵见[导出目标](docs/zh/spec/EXPORT_TARGETS.md)。
 
@@ -205,7 +272,7 @@
 
 ## 从源码构建
 
-需要 JDK 25（Windows 发行包使用 JetBrains Runtime 25），Gradle 使用仓库自带 Wrapper；本机安装 Rust 1.87+ 时会自动构建 `p2lrt` 原生运行时，缺失时自动回退至内置求值器。
+需要 JDK 25（Windows 发行包使用 JetBrains Runtime 25），Gradle 使用仓库自带 Wrapper；本机安装 Rust 1.87+ 时会自动构建 `p2l-runtime` 原生运行时，缺失时自动回退至内置求值器。
 
 ```bash
 # 启动桌面编辑器（Windows：.\gradlew.bat run 或 run-gui.bat）
@@ -253,6 +320,6 @@ python tools/examples/fetch.py --case tml
 
 本项目不替代任何第三方软件或商业发行许可。如您选择自行加载官方运行库（详见 [SDK 安装与 Host 编译说明](docs/zh/guide/EXTERNAL_SDK_SETUP.md)）或使用 `.moc3` 等相关格式，请务必自行通过官方渠道获取组件，并确保您的使用及分发行为符合 Live2D Inc. 的适用许可协议及相关版权规定。
 
-- `PSD → PSD2Live → .p2lrt`（`p2lrt` 运行时为 MIT 许可）
+- `PSD → PSD2Live → .p2lrt`（`p2l-runtime` 运行时为 MIT 许可）
 - `PSD → PSD2Live → .moc3`（适用相关 EULA）
 - `PSD → PSD2Live → .cmo3 → Live2D Cubism Editor → PSD2Live → .p2lrt`（适用相关 EULA）

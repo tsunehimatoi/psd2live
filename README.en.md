@@ -27,7 +27,43 @@ or plug into Agent pipelines headlessly and embed the open runtime into apps & r
 | --- | --- | --- |
 | **Creators** | Standalone 2D rigging, cloth simulation, logic graphs, and animation, with optional lightweight auto-rigging | [Desktop Editor](#desktop-editor) |
 | **AI & Automation** | Drive the full core engine and branching history via desktop, companion, or headless CLI / MCP | [Headless Engine & Agents](#headless-engine--agents) · [README4AGENT](README4AGENT.md) |
-| **Developers & Hosts** | Embed the MIT-licensed Rust runtime `p2lrt`, or compile to Cubism and open formats | [p2lrt Open Runtime](#p2lrt-open-runtime) · [Export & Compatibility](#export--compatibility) |
+| **Developers & Hosts** | Embed the MIT-licensed `p2l-runtime` & `.p2lrt` ecosystem, or compile to Cubism and open formats | [p2lrt Runtime Ecosystem](#p2lrt-runtime-ecosystem) · [Export & Compatibility](#export--compatibility) |
+
+```mermaid
+flowchart LR
+    subgraph EXP["Exposure Interfaces"]
+        CLI["CLI (Batch · server · call)"] --> MCP["MCP (HTTP / Stdio)"]
+        GUI["Desktop GUI (Optional · Editor / Companion)"]
+    end
+
+    subgraph IN["Inputs & Extensions"]
+        SRC["Blank Canvas · Images / SVG · PSD · .cmo3"]
+        PLG["Code Plugins (JAR / WASM / Process)"]
+    end
+
+    subgraph CORE["Headless Core Engine"]
+        API["Unified Command Interface"]
+        IR["Neutral Rig IR · Modifier Stack · Branching History"]
+        API <--> IR
+    end
+
+    subgraph OUT["Multi-Target Delivery"]
+        direction TB
+        O1[".p2lrt → p2l-runtime Ecosystem"]
+        O2[".moc3 / .cmo3 → Cubism · VTS"]
+        O3["Video · Frames · PSD · Open Formats"]
+        O1 -.->|"Optional Host"| O2
+    end
+
+    CLI <--> API
+    MCP <--> API
+    GUI <-.-> API
+    SRC --> IR
+    PLG -.-> IR
+    IR --> O1
+    IR --> O2
+    IR --> O3
+```
 
 > [!NOTE]
 > **About the showcase demos**: All character samples and interactive demos on this page were generated directly by AI or automated pipelines without manual touch-ups, solely to illustrate pipeline and runtime capabilities. In production, human artistry and manual refinement remain essential for top visual quality; these demos do not represent the upper bound of model quality.
@@ -49,7 +85,7 @@ A standalone, full-featured 2D rigging and animation environment—start from a 
 - **Assets & Built-in Painting**: Drop in new parts, native SVG layers, and pose references at any time, with built-in brushes, selections, strokes, and texture enhancement.
 - **Non-Destructive Modifiers & Branching History**: Stack, tune, and upgrade modifiers freely or bake them down to native objects; compare and roll back edits on a Git-style history tree.
 - **Focused Canvas & Hierarchy Tools**: Object/element focus modes, radial pie menus, Bezier mesh splitting, and three-view relationship panels for masks, glue, and depth splits.
-- **Native Multi-GPU Preview**: Direct3D 12, Metal, OpenGL, and software rendering all powered by `p2lrt`, with optional local official SDK comparison.
+- **Native Multi-GPU Preview**: Direct3D 12, Metal, OpenGL, and software rendering all powered by `p2l-runtime`, with optional local official SDK comparison.
 - **Batching & Customization**: Batch image export/replacement (CLI, Asset Bridge, ComfyUI bridge), custom shortcuts, dockable workspaces, and built-in `F1` interactive tutorials.
 
 ### Adaptive Streamline Meshing
@@ -62,7 +98,7 @@ A unified streamline topology engine combines dark-crease centerlines, homotopic
 
 ### Physics & 2D Cloth Simulation
 
-Paint pin weights and spatial collision zones directly on the mesh to drive naturally lagging and rebounding hair, skirts, sleeves, and ribbons—automatically baked into native keyforms and pendulums on Cubism export, or driven live by the XPBD solver in `p2lrt` extended mode.
+Paint pin weights and spatial collision zones directly on the mesh to drive naturally lagging and rebounding hair, skirts, sleeves, and ribbons—automatically baked into native keyforms and pendulums on Cubism export, or driven live by the `p2l-runtime` XPBD solver in `.p2lrt` extended mode.
 
 ![2D cloth and hair simulation comparison (top to bottom: tml / ds; left to right: simulation off / Cubism baked / p2lrt extended live XPBD / vertex pin-weight map)](docs/imgs/readme/sim-strip.webp)
 
@@ -102,17 +138,53 @@ Desktop, Companion, and Pure Headless modes share the exact same authoring comma
 
 ---
 
-## p2lrt Open Runtime
+## p2lrt Runtime Ecosystem
 
-[`runtime/`](runtime/) is a standalone MIT-licensed Rust runtime that drives both the editor's live GPU/software preview and embedded hosts—delivered models have no dependency on PSD2Live.
+To keep file format, core evaluation library, third-party compatibility, and host integrations cleanly decoupled, PSD2Live separates its runtime stack into four layers (all MIT-licensed; delivered models have no dependency on PSD2Live):
+
+```mermaid
+flowchart LR
+    subgraph FMT["1. Model Files"]
+        direction TB
+        F1[".p2lrt Chunked Container (Core + Extension Chunks)"]
+        F2[".moc3 / .model3.json (External Models)"]
+    end
+
+    subgraph CORE["2. p2l-runtime Core Library (MIT · Rust · Unified C ABI)"]
+        direction TB
+        R1["Evaluation · Physics · XPBD Sim · Logic Graph · Hit Test"]
+        R2["Built-in Native GPU (Metal / D3D12) & Software Renderer"]
+        H1["3. Optional .moc3 Host Adapter (User-Supplied Cubism Core)"]
+    end
+
+    subgraph BIND["4. Language Bindings & Host Integrations"]
+        direction TB
+        B1["C / C++ · .NET / Unity · Android / iOS"]
+        B2["Web Player (WASM + WebGL) · Godot 4 Node"]
+        B3["PSD2Live Editor Live Preview"]
+    end
+
+    F1 --> R1
+    F2 -.-> H1
+    H1 -.-> R1
+    R1 --> R2 --> BIND
+    R1 --> BIND
+```
+
+| Layer | Responsibility | License & Boundary |
+| --- | --- | --- |
+| **`.p2lrt` Model File** | Compiled chunked binary container: Cubism-equivalent core chunks plus optional extension chunks for runtime skinning, XPBD simulation, colliders, logic graphs, and dynamic surfaces (dual-mode in one file) | Open format spec; does not store editor project state (save `.psd2live` for editing) |
+| **`p2l-runtime` Core Library** | Pure Rust library in [`runtime/`](runtime/) exposing a single C ABI ([`p2l_runtime.h`](runtime/include/p2l_runtime.h)): deformation, pendulum physics, live XPBD, logic graphs, hit testing, and built-in Metal / D3D12 / software renderers | MIT; default build has zero third-party SDK dependencies |
+| **`.moc3` Host Adapter** | Optional compile-time feature (off by default) mounted onto the same C ABI / WASM interface to load both `.p2lrt` and `.moc3` when paired with user-obtained `Live2DCubismCore` | MIT clean-room adapter; no official SDK binaries distributed |
+| **Language Bindings & Hosts** | C / C++ SDK, .NET / Unity, Android / iOS, Web player (WASM + WebGL), Godot 4 `P2LCharacter` ([`runtime/godot/`](runtime/godot/)), mirrored to [`p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) | MIT; see [language bindings](runtime/bindings/README.md) |
 
 ### Live Interactive Demo
 
-A single `.p2lrt` model demonstrates core interactive runtime capabilities, deployable uniformly across **Web (WASM / WebGL), Desktop, Unity, Godot, and Android** (virtual cursor shown):
+A single `.p2lrt` model driven directly by `p2l-runtime` demonstrates interactive capabilities deployable uniformly across **Web (WASM / WebGL), Desktop, Unity, Godot, and Android** (virtual cursor shown):
 
 <table>
 <tr>
-<td width="42%" align="center" valign="middle"><img src="docs/imgs/readme/runtime-interactive.webp" alt="p2lrt runtime interactive demo: dynamic external texture surface mapping, XPBD cloth grabbing and collision, pixel-accurate hit testing, and embedded logic graph" width="310"></td>
+<td width="42%" align="center" valign="middle"><img src="docs/imgs/readme/runtime-interactive.webp" alt="p2l-runtime interactive demo: dynamic external texture surface mapping, XPBD cloth grabbing and collision, pixel-accurate hit testing, and embedded logic graph" width="310"></td>
 <td width="58%" valign="top">
 
 - **Dynamic External Surfaces**: Map live external frame streams directly onto model parts with full deformation, blend modes, mask clipping, and UV click-back (clickable screens, status panels, or eye reflections).
@@ -124,11 +196,6 @@ A single `.p2lrt` model demonstrates core interactive runtime capabilities, depl
 </tr>
 </table>
 
-- **Core Evaluation & Motion**: Deformers, blend shapes, glue, pendulum physics, multi-layer motion blending, concurrent expressions, blink, breathing, gaze, and audio lip-sync.
-- **Native GPU & Software Rendering**: Built-in Metal, Direct3D 12, and software rasterizers supporting 18 color blend modes, normal/inverted masks, and nested isolated groups.
-- **Unified `.moc3` Host Layer**: Optionally pair with user-obtained `Live2DCubismCore` to load both `.p2lrt` and `.moc3` through one API.
-- **Multi-Platform Bindings**: C / C++ [`p2l_runtime.h`](runtime/include/p2l_runtime.h), .NET / Unity, Android, WebAssembly web player, Godot 4 `P2LCharacter` ([`runtime/godot/`](runtime/godot/)), and the standalone MIT repo [`p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) (see [language bindings](runtime/bindings/README.md)).
-
 <table>
 <tr>
 <td width="50%" align="center"><img src="docs/imgs/readme/runtime-web.webp" alt="Web player rendering a sample character in the browser"><br><sub>Web Player (WebAssembly + WebGL)</sub></td>
@@ -137,7 +204,7 @@ A single `.p2lrt` model demonstrates core interactive runtime capabilities, depl
 </table>
 
 <details>
-<summary>Expand p2lrt evaluation conformance and 18-blend-mode host comparison</summary>
+<summary>Expand p2l-runtime evaluation conformance and 18-blend-mode host comparison</summary>
 
 <br>
 
@@ -169,7 +236,7 @@ Fidelity tiers when exporting to `.moc3` / `.cmo3` (downgrades are logged in the
 | :---: | --- | --- |
 | **Lossless** | Native to Cubism, or authoring-only | Meshes, deformers, parameters, pendulum physics, motions; painting, splitting, auto-rigging |
 | **Baked** | Baked into native keyforms, parameters, or pendulums | Cloth/hair simulation, swing generators, geometry modifiers, auto-shadows |
-| **Runtime-only** | Cannot be baked; active in `p2lrt`, Web, Godot, and raster exports | Depth-aware touch & occlusion, logic graphs & state machines, 2.5D collision & soft grab, dynamic external surfaces |
+| **Runtime-only** | Cannot be baked; active in `.p2lrt` / `p2l-runtime`, Web, Godot, and raster exports | Depth-aware touch & occlusion, logic graphs & state machines, 2.5D collision & soft grab, dynamic external surfaces |
 
 > Save `.psd2live` projects for day-to-day iteration (preserving source assets and full branching history); exported `.psd2live.json` files are diagnostic reports only. See [Export Targets](docs/en/spec/EXPORT_TARGETS.md) for the full matrix.
 
@@ -205,7 +272,7 @@ Press `F1` for built-in interactive tutorials; see [User Guide](docs/en/guide/US
 
 ## Build from Source
 
-Requires JDK 25 (Windows releases bundle JetBrains Runtime 25) using the bundled Gradle Wrapper. When Rust 1.87+ is installed locally, the native `p2lrt` runtime builds automatically (falling back to the built-in evaluator otherwise).
+Requires JDK 25 (Windows releases bundle JetBrains Runtime 25) using the bundled Gradle Wrapper. When Rust 1.87+ is installed locally, the native `p2l-runtime` library builds automatically (falling back to the built-in evaluator otherwise).
 
 ```bash
 # Launch the desktop editor (Windows: .\gradlew.bat run or run-gui.bat)
@@ -253,6 +320,6 @@ This project is an independent open-source tool with no affiliation, sponsorship
 
 This project does not replace any third-party software or commercial distribution license. If you choose to load official runtime libraries yourself (see [External SDK Setup](docs/en/guide/EXTERNAL_SDK_SETUP.md)) or use `.moc3` and related formats, obtain those components directly from official channels and ensure your usage and distribution comply with Live2D Inc.'s applicable license agreements and copyright terms.
 
-- `PSD → PSD2Live → .p2lrt` (`p2lrt` runtime is MIT-licensed)
+- `PSD → PSD2Live → .p2lrt` (`p2l-runtime` is MIT-licensed)
 - `PSD → PSD2Live → .moc3` (applicable EULA applies)
 - `PSD → PSD2Live → .cmo3 → Live2D Cubism Editor → PSD2Live → .p2lrt` (applicable EULA applies)

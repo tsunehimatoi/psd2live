@@ -27,7 +27,43 @@
 | --- | --- | --- |
 | **クリエイター** | 2D リギング、布シミュレーション、ロジックグラフ、アニメーションを単独完結（軽量な自動セットアップ併用可） | [デスクトップエディター](#デスクトップエディター) |
 | **AI と自動化** | デスクトップ・コンパニオン・ヘッドレス CLI / MCP から共通の基盤エンジンと分岐履歴を操作 | [ヘッドレスエンジンと Agent](#ヘッドレスエンジンと-agent) · [README4AGENT](README4AGENT.md) |
-| **開発者とホスト** | MIT ライセンスの Rust ランタイム `p2lrt` を組み込み、または Cubism 等の各形式へ書き出し | [p2lrt オープンランタイム](#p2lrt-オープンランタイム) · [書き出しと互換性](#書き出しと互換性) |
+| **開発者とホスト** | MIT ライセンスの `p2l-runtime`・`.p2lrt` エコシステムを組み込み、または Cubism 等へ書き出し | [p2lrt ランタイムエコシステム](#p2lrt-ランタイムエコシステム) · [書き出しと互換性](#書き出しと互換性) |
+
+```mermaid
+flowchart LR
+    subgraph EXP["公開インターフェース"]
+        CLI["CLI（バッチ · server · call）"] --> MCP["MCP（HTTP / Stdio）"]
+        GUI["デスクトップ GUI（任意 · エディター / コンパニオン）"]
+    end
+
+    subgraph IN["入力と拡張"]
+        SRC["空キャンバス · 画像 / SVG · PSD · .cmo3"]
+        PLG["コードプラグイン（JAR / WASM / プロセス）"]
+    end
+
+    subgraph CORE["ヘッドレスコアエンジン"]
+        API["統一コマンドインターフェース"]
+        IR["中立リグ IR · モディファイアスタック · 分岐履歴"]
+        API <--> IR
+    end
+
+    subgraph OUT["マルチターゲット書き出し"]
+        direction TB
+        O1[".p2lrt → p2l-runtime エコシステム"]
+        O2[".moc3 / .cmo3 → Cubism · VTS"]
+        O3["動画 · 連番 · PSD · オープン形式"]
+        O1 -.->|"任意 Host 互換"| O2
+    end
+
+    CLI <--> API
+    MCP <--> API
+    GUI <-.-> API
+    SRC --> IR
+    PLG -.-> IR
+    IR --> O1
+    IR --> O2
+    IR --> O3
+```
 
 > [!NOTE]
 > **デモ素材について**：本ページに掲載するキャラクター例とインタラクティブデモは、パイプラインおよびランタイム機能を示す目的で AI または自動処理により直接生成したもので、手作業による調整は行っていません。実際の制作では、仕上がり品質を高めるために人手による調整・仕上げが不可欠であり、これらのデモはモデル品質の上限を示すものではありません。
@@ -49,7 +85,7 @@
 - **素材管理と内蔵ペイント**：パーツ追加・ネイティブ SVG・ポーズ参考画像を随時ドロップでき、ブラシ、選択、輪郭線、テクスチャ強化を内蔵。
 - **非破壊モディファイアと分岐履歴**：モディファイアを自由に重ねて調整・アップグレードし、確定時にネイティブ要素へ適用可能。Git 風の分岐比較と巻き戻しに対応。
 - **高効率なキャンバスと階層管理**：オブジェクト／要素フォーカス、ラジアルメニュー、ベジェメッシュ分割、マスク・グルー・前後分割の三視点関係管理。
-- **ネイティブ GPU プレビュー**：Direct3D 12、Metal、OpenGL、ソフトウェア描画を `p2lrt` で統一駆動し、ローカル導入した公式 SDK との比較表示にも対応。
+- **ネイティブ GPU プレビュー**：Direct3D 12、Metal、OpenGL、ソフトウェア描画を `p2l-runtime` で統一駆動し、ローカル導入した公式 SDK との比較表示にも対応。
 - **バッチ処理とカスタマイズ**：画像一括書き出し／差し替え（CLI・アセットブリッジ・ComfyUI ブリッジ）、ショートカット設定、ドッキングレイアウト、`F1` チュートリアル。
 
 ### 適応流線メッシュ
@@ -62,7 +98,7 @@
 
 ### 物理と 2D 布シミュレーション
 
-メッシュ上に固定ウェイトと空間コライダーを直接ペイントし、髪・スカート・袖・リボンの自然な遅れ揺れと揺り戻しを駆動。Cubism 書き出し時はネイティブキーフォームと振り子へ自動ベイクされ、`p2lrt` 拡張モードではリアルタイム XPBD ソルバーが直接計算します。
+メッシュ上に固定ウェイトと空間コライダーを直接ペイントし、髪・スカート・袖・リボンの自然な遅れ揺れと揺り戻しを駆動。Cubism 書き出し時はネイティブキーフォームと振り子へ自動ベイクされ、`.p2lrt` 拡張モードでは `p2l-runtime` のリアルタイム XPBD ソルバーが直接計算します。
 
 ![2D 布・髪シミュレーション比較（上から：tml / ds、左から：OFF / Cubism ベイク / p2lrt 拡張モードリアルタイム XPBD / 頂点固定ウェイトマップ）](docs/imgs/readme/sim-strip.webp)
 
@@ -102,17 +138,53 @@
 
 ---
 
-## p2lrt オープンランタイム
+## p2lrt ランタイムエコシステム
 
-[`runtime/`](runtime/) は独立した MIT ライセンスの Rust ランタイムです。エディターのリアルタイム GPU／ソフトウェアプレビューと外部ホスト組み込みの双方を駆動し、納品モデルは PSD2Live に依存しません。
+モデル形式・コアライブラリ・サードパーティ互換・ホスト統合を明確に分離するため、PSD2Live のランタイム体系は 4 つの独立した層で構成されています（いずれも MIT ライセンスで提供され、納品モデルは PSD2Live に依存しません）。
+
+```mermaid
+flowchart LR
+    subgraph FMT["1. モデルファイル"]
+        direction TB
+        F1[".p2lrt チャンクコンテナ（コア層 + 拡張ブロック）"]
+        F2[".moc3 / .model3.json（外部モデル）"]
+    end
+
+    subgraph CORE["2. p2l-runtime コアライブラリ（MIT · Rust · 統一 C ABI）"]
+        direction TB
+        R1["評価 · 物理 · XPBD 模擬 · ロジックグラフ · ヒット判定"]
+        R2["内蔵ネイティブ GPU（Metal / D3D12）＆ ソフトウェア描画"]
+        H1["3. オプション .moc3 Host アダプター（自前 Cubism Core 連携）"]
+    end
+
+    subgraph BIND["4. 言語バインディングとホスト統合"]
+        direction TB
+        B1["C / C++ · .NET / Unity · Android / iOS"]
+        B2["Web プレイヤー（WASM + WebGL）· Godot 4 ノード"]
+        B3["PSD2Live エディター リアルタイムプレビュー"]
+    end
+
+    F1 --> R1
+    F2 -.-> H1
+    H1 -.-> R1
+    R1 --> R2 --> BIND
+    R1 --> BIND
+```
+
+| 層 | 役割と位置づけ | ライセンスと境界 |
+| --- | --- | --- |
+| **`.p2lrt` モデルファイル** | コンパイル済みチャンクバイナリ形式。Cubism 互換コア層に加え、リアルタイムスキニング・XPBD 模擬・コライダー・ロジックグラフ・動的サーフェスを任意拡張ブロックとして格納（単一ファイル両モード対応） | オープン仕様。編集用プロジェクト状態は含まない（作業保存は `.psd2live`） |
+| **`p2l-runtime` コアライブラリ** | [`runtime/`](runtime/) の純 Rust ライブラリと統一 C ABI（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）。変形評価・振り子物理・リアルタイム XPBD・ロジックグラフ・ヒット判定、および Metal / D3D12 / ソフトウェア描画を内蔵 | MIT。標準ビルドはサードパーティ SDK 依存ゼロ |
+| **`.moc3` Host アダプター層** | オプションのコンパイル機能（既定オフ）。同一の C ABI / WASM インターフェースに載せ、利用者が独自入手した公式 `Live2DCubismCore` と組んで `.p2lrt` と `.moc3` の両方を読み込み可能 | MIT クリーンルーム実装。公式 SDK バイナリは非配布 |
+| **言語バインディング＆ホスト統合** | C / C++ SDK、.NET / Unity、Android / iOS、Web プレイヤー（WASM + WebGL）、Godot 4 `P2LCharacter`（[`runtime/godot/`](runtime/godot/)）を提供し、[`p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) へ同期配布 | MIT（詳細は[言語バインディング一覧](runtime/bindings/README.md)） |
 
 ### リアルタイムインタラクティブデモ
 
-単一の `.p2lrt` モデルでインタラクティブ機能を実演しています。**Web（WASM / WebGL）・デスクトップ・Unity・Godot・Android** で統一して組み込めます（図中のカーソルは仮想マウス）：
+単一の `.p2lrt` モデルを `p2l-runtime` で直接駆動したデモです。**Web（WASM / WebGL）・デスクトップ・Unity・Godot・Android** で統一して組み込めます（図中のカーソルは仮想マウス）：
 
 <table>
 <tr>
-<td width="42%" align="center" valign="middle"><img src="docs/imgs/readme/runtime-interactive.webp" alt="p2lrt ランタイム総合デモ：外部動的テクスチャサーフェス、XPBD 布つまみ操作と衝突、ピクセル精度ヒットテスト、内蔵ロジックグラフ" width="310"></td>
+<td width="42%" align="center" valign="middle"><img src="docs/imgs/readme/runtime-interactive.webp" alt="p2l-runtime ランタイム総合デモ：外部動的テクスチャサーフェス、XPBD 布つまみ操作と衝突、ピクセル精度ヒットテスト、内蔵ロジックグラフ" width="310"></td>
 <td width="58%" valign="top">
 
 - **動的外部テクスチャサーフェス**：外部フレームストリームをモデルパーツへ直接投影し、変形・ブレンドモード・マスク切り抜き・UV クリック返却にネイティブ参加（操作可能な画面・状態パネル・瞳の映り込みなど）。
@@ -124,11 +196,6 @@
 </tr>
 </table>
 
-- **コア評価とモーション**：デフォーマ、ブレンドシェイプ、グルー、振り子物理、多層モーション合成、複数表情の併用、まばたき・呼吸・視線・音声リップシンクに対応。
-- **ネイティブ GPU／ソフトウェア描画**：Metal・Direct3D 12・ソフトウェアラスタライザーを内蔵し、18 種のカラーブレンド・正反転マスク・入れ子隔離グループを再現。
-- **統一 `.moc3` ホスト層**：利用者が独自に入手した公式 `Live2DCubismCore` を組み合わせ、同一 API で `.p2lrt` と `.moc3` の両方を読み込み可能。
-- **マルチプラットフォーム配布**：C / C++ [`p2l_runtime.h`](runtime/include/p2l_runtime.h)、.NET / Unity、Android、WebAssembly Web プレイヤー、Godot 4 `P2LCharacter`（[`runtime/godot/`](runtime/godot/)）、独立 MIT リポジトリ [`p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) を提供（[言語バインディング一覧](runtime/bindings/README.md)）。
-
 <table>
 <tr>
 <td width="50%" align="center"><img src="docs/imgs/readme/runtime-web.webp" alt="ブラウザ上の Web プレイヤーでサンプルキャラクターを再生"><br><sub>Web プレイヤー（WebAssembly + WebGL）</sub></td>
@@ -137,7 +204,7 @@
 </table>
 
 <details>
-<summary>p2lrt の評価一致性と 18 種ブレンドモードのホスト比較を開く</summary>
+<summary>p2l-runtime の評価一致性と 18 種ブレンドモードのホスト比較を開く</summary>
 
 <br>
 
@@ -169,7 +236,7 @@
 | :---: | --- | --- |
 | **無損失** | Cubism ネイティブ対応、または編集時のみ作用 | メッシュ、デフォーマ、パラメータ、振り子物理、モーション；ペイント、分割、自動セットアップ |
 | **ベイク** | 書き出し時にネイティブキーフォームや振り子へ焼き込み | 布・髪シミュレーション、揺れ生成、ジオメトリモディファイア、自動シャドウ |
-| **ランタイム専用** | ベイク不可。`p2lrt`・Web・Godot・ラスタ書き出しで動作 | 深度対応タッチと遮蔽、ロジックグラフと状態機械、2.5D 衝突とソフトつまみ、動的外部テクスチャサーフェス |
+| **ランタイム専用** | ベイク不可。`.p2lrt` / `p2l-runtime`・Web・Godot・ラスタ書き出しで動作 | 深度対応タッチと遮蔽、ロジックグラフと状態機械、2.5D 衝突とソフトつまみ、動的外部テクスチャサーフェス |
 
 > 日常の作業には `.psd2live` プロジェクト（元素材と全分岐履歴を保持）を保存してください。書き出し時の `.psd2live.json` は診断レポートです。全対応表は[書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md)を参照してください。
 
@@ -205,7 +272,7 @@
 
 ## ソースからビルド
 
-JDK 25（Windows リリースは JetBrains Runtime 25 同梱）と付属の Gradle Wrapper を使用します。Rust 1.87+ がある環境ではネイティブ `p2lrt` ランタイムが自動ビルドされ、未導入時は内蔵評価器へフォールバックします。
+JDK 25（Windows リリースは JetBrains Runtime 25 同梱）と付属の Gradle Wrapper を使用します。Rust 1.87+ がある環境ではネイティブ `p2l-runtime` ライブラリが自動ビルドされ、未導入時は内蔵評価器へフォールバックします。
 
 ```bash
 # デスクトップエディターを起動（Windows：.\gradlew.bat run または run-gui.bat）
@@ -253,6 +320,6 @@ python tools/examples/fetch.py --case tml
 
 本プロジェクトは、いかなる第三者ソフトウェアや商用配布ライセンスも代替するものではありません。公式ランタイムライブラリをご自身で組み込む場合（詳細は [外部 SDK セットアップ](docs/ja/guide/EXTERNAL_SDK_SETUP.md)）や `.moc3` 等の関連形式を利用する場合は、必ず公式チャネルから入手し、Live2D Inc. の該当ライセンス契約および著作権規定を遵守してください。
 
-- `PSD → PSD2Live → .p2lrt`（`p2lrt` ランタイムは MIT ライセンス）
+- `PSD → PSD2Live → .p2lrt`（`p2l-runtime` は MIT ライセンス）
 - `PSD → PSD2Live → .moc3`（該当 EULA が適用されます）
 - `PSD → PSD2Live → .cmo3 → Live2D Cubism Editor → PSD2Live → .p2lrt`（該当 EULA が適用されます）
