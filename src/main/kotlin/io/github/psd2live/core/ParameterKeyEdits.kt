@@ -13,8 +13,29 @@ import kotlin.math.abs
 
 /** A point edit addresses exactly one owner/track/axis and preserves every other axis and track. */
 internal object ParameterKeyEdits {
-    internal fun pointValues(model: PuppetModel, id: ParameterId): List<Float> =
-        model.parameters.single { it.id == id }.keys ?: model.boundPointValues(id)
+    internal fun pointValues(model: PuppetModel, id: ParameterId): List<Float> {
+        val parameter = model.parameters.single { it.id == id }
+        val bound = if (parameter.kind == ParameterKind.BLEND_SHAPE) {
+            model.boundBlendValues(id)
+        } else {
+            model.boundPointValues(id)
+        }
+        val explicit = parameter.keys ?: return bound
+        return mergeDistinctKeys(explicit, bound)
+    }
+
+    private fun mergeDistinctKeys(primary: List<Float>, secondary: List<Float>): List<Float> {
+        if (secondary.isEmpty()) return primary.sorted()
+        val merged = ArrayList<Float>(primary.size + secondary.size)
+        for (value in primary) {
+            if (merged.none { abs(it - value) < EPS_KEY }) merged += value
+        }
+        for (value in secondary) {
+            if (merged.none { abs(it - value) < EPS_KEY }) merged += value
+        }
+        merged.sort()
+        return merged
+    }
 
     fun apply(model: PuppetModel, edit: JsonObject): PuppetModel {
         if (edit["target"] == null) return applyParameterPoints(model, edit)
@@ -156,7 +177,9 @@ internal object ParameterKeyEdits {
         require(values.isNotEmpty() && values.all { it.isFinite() && it in parameter.min..parameter.max }) {
             "Keys must be finite and within the parameter range"
         }
-        val baseline = (parameter.keys ?: listOf(0f)).let { keys -> if (keys.none { abs(it) < EPS_KEY } && 0f in parameter.min..parameter.max) listOf(0f) + keys else keys }
+        val baseline = mergeDistinctKeys(parameter.keys ?: listOf(0f), model.boundBlendValues(parameter.id)).let { keys ->
+            if (keys.none { abs(it) < EPS_KEY } && 0f in parameter.min..parameter.max) (listOf(0f) + keys).sorted() else keys
+        }
         fun same(a: Float, b: Float) = abs(a - b) < EPS_KEY
         return when (action) {
             "add" -> model.withParameterKeys(parameter.id, (baseline + values).distinct().sorted())
@@ -235,6 +258,21 @@ internal object ParameterKeyEdits {
         }
         for (part in parts) part.channelGrids.gridsByChannel.values.forEach(::take)
         for (glue in glues) glue.channelGrids.gridsByChannel.values.forEach(::take)
+        return values.toList()
+    }
+
+    private fun PuppetModel.boundBlendValues(parameterId: ParameterId): List<Float> {
+        val values = sortedSetOf<Float>()
+        fun take(bindings: List<BlendShapeBinding<*>>) {
+            bindings.firstOrNull { it.parameterId == parameterId }?.keys?.forEach { values.add(it) }
+        }
+        for (drawable in drawables) take(drawable.blendShapes)
+        for (deformer in deformers) {
+            when (deformer) {
+                is Deformer.Warp -> take(deformer.blendShapes)
+                is Deformer.Rotation -> take(deformer.blendShapes)
+            }
+        }
         return values.toList()
     }
 

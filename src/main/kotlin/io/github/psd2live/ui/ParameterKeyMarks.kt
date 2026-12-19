@@ -166,14 +166,34 @@ fun PuppetModel.parameterKeyMarks(owner: ParameterKeyOwner? = null): Map<Paramet
 	if (owner != null) return objectMarks
 	return parameters.fold(objectMarks) { marks, parameter ->
 		val explicit = parameter.keys ?: return@fold marks
-		val sorted = explicit.sorted()
-		val replacement = if (parameter.kind == io.github.psd2live.document.ParameterKind.BLEND_SHAPE) {
-			ParameterKeyMarks(emptyList(), sorted)
+		val existing = marks[parameter.id]
+		val merged = if (parameter.kind == io.github.psd2live.document.ParameterKind.BLEND_SHAPE) {
+			ParameterKeyMarks(
+				gridKeys = existing?.gridKeys.orEmpty(),
+				blendKeys = mergeParameterKeyValues(explicit, existing?.blendKeys.orEmpty()),
+			)
 		} else {
-			ParameterKeyMarks(sorted, emptyList())
+			ParameterKeyMarks(
+				gridKeys = mergeParameterKeyValues(explicit, existing?.gridKeys.orEmpty()),
+				blendKeys = existing?.blendKeys.orEmpty(),
+			)
 		}
-		marks + (parameter.id to replacement)
+		marks + (parameter.id to merged)
 	}
+}
+
+/** Merge explicit parameter stops with bound object keys, keeping distinct values within [EPS_KEY]. */
+private fun mergeParameterKeyValues(primary: List<Float>, secondary: List<Float>): List<Float> {
+	if (secondary.isEmpty()) return primary.sorted()
+	val merged = ArrayList<Float>(primary.size + secondary.size)
+	for (value in primary) {
+		if (merged.none { abs(it - value) < EPS_KEY }) merged += value
+	}
+	for (value in secondary) {
+		if (merged.none { abs(it - value) < EPS_KEY }) merged += value
+	}
+	merged.sort()
+	return merged
 }
 
 /** True when [value] sits on one of [keys] within the evaluator's [EPS_KEY] snap tolerance. */

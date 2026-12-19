@@ -11,6 +11,7 @@ import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.document.RigParameterEdit
 import io.github.psd2live.format.model.*
+import io.github.psd2live.ui.parameterKeyMarks
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.SyntheticProject
 import io.github.psd2live.document.WorkspaceSettingsCodec
@@ -227,5 +228,97 @@ class ModifierDeformConflictTest {
 
         val upstreamOfSim = baseDoc.copy(rigEdits = RigEditOverlay(modifierStack = stack.withOverrides("m1", overrideCmd).toJson()))
         assertFalse(WorkspaceModifierSimulation.inputsUnchanged(baseDoc, upstreamOfSim))
+    }
+
+    @Test fun parameterKeyMarksAndPointValuesKeepBoundKeysAddedAfterExplicitParameterStops() {
+        val paramId = io.github.psd2live.rig.model.ParameterId("ParamEyeLOpen")
+        val mesh = io.github.psd2live.rig.model.DrawableMesh(
+            floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f),
+            floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f),
+            intArrayOf(0, 1, 2),
+        )
+        val grid = io.github.psd2live.rig.model.KeyformGrid(
+            listOf(io.github.psd2live.rig.model.KeyformAxis(paramId, floatArrayOf(0f, 0.55f, 1f, 2f))),
+            listOf(0, 1, 2, 3).map { idx ->
+                io.github.psd2live.rig.model.KeyformCell(intArrayOf(idx), io.github.psd2live.rig.model.MeshDeltaForm(FloatArray(6)))
+            },
+        )
+        val drawable = io.github.psd2live.rig.model.Drawable(
+            io.github.psd2live.rig.model.DrawableId("lash_l"),
+            "Lash L",
+            null,
+            io.github.psd2live.rig.model.BlendMode.Normal,
+            emptyList(),
+            mesh,
+            grid,
+            texturePage = 0,
+        )
+        // Explicit parameter.keys only carries manually added stop 0.45f, not the later Add-Key stop 0.55f.
+        val model = io.github.psd2live.rig.model.PuppetModel(
+            parameters = listOf(io.github.psd2live.rig.model.Parameter(paramId, "Left Eye Open", 0f, 2f, 1f, keys = listOf(0f, 0.45f, 1f, 2f))),
+            parts = emptyList(),
+            deformers = emptyList(),
+            drawables = listOf(drawable),
+            rootChildren = listOf(io.github.psd2live.rig.model.OrgChild.Drawable(drawable.id)),
+            rootPartId = null,
+        )
+        val allMarks = model.parameterKeyMarks().getValue(paramId).gridKeys
+        assertEquals(listOf(0f, 0.45f, 0.55f, 1f, 2f), allMarks,
+            "Parameter track marks must retain Add-Key bound keys even after parameter.keys becomes explicit")
+        assertEquals(listOf(0f, 0.45f, 0.55f, 1f, 2f), ParameterKeyEdits.pointValues(model, paramId),
+            "ParameterKeyEdits.pointValues must include bound Add-Key stops so they can be moved or deleted")
+        val moved = ParameterKeyEdits.apply(model, buildJsonObject {
+            put("op", "parameter_keys"); put("parameter", paramId.raw); put("action", "move")
+            put("from", 0.55f); put("values", JsonArray(listOf(JsonPrimitive(0.65f))))
+        })
+        assertEquals(listOf(0f, 0.45f, 0.65f, 1f, 2f), moved.parameterKeyMarks().getValue(paramId).gridKeys)
+        assertContentEquals(floatArrayOf(0f, 0.65f, 1f, 2f), moved.drawables.single().geometryGrid!!.axes.single().keys)
+    }
+
+    @Test fun stageMatchesOverrideRejectsNarrowerParameterRangeAndPreMoveKeyCoordinates() {
+        val open = io.github.psd2live.rig.model.ParameterId("ParamEyeLOpen")
+        val geom = MeshGeometry(Floats.values(0f, 0f, 1f, 0f, 0f, 1f), Floats.values(0f, 0f, 1f, 0f, 0f, 1f), Ints.values(0, 1, 2))
+        val iris = Mesh("iris_l", "Iris L", null, geometry = geom, offsets = null)
+        val lashNarrow = Mesh(
+            "lash_l", "Lash L", null, geometry = geom,
+            offsets = KeyGrid(listOf(KeyAxis(open.raw, Floats.values(0f, 1f))), listOf(
+                KeyCell(Ints.values(0), MeshOffsets(Floats.values(0f, 0f, 0f, 0f, 0f, 0f))),
+                KeyCell(Ints.values(1), MeshOffsets(Floats.values(0f, 0f, 0f, 0f, 0f, 0f))),
+            )),
+        )
+        val lashWide = lashNarrow.copy(
+            offsets = KeyGrid(listOf(KeyAxis(open.raw, Floats.values(0f, 0.6f, 2f))), listOf(
+                KeyCell(Ints.values(0), MeshOffsets(Floats.values(0f, 0f, 0f, 0f, 0f, 0f))),
+                KeyCell(Ints.values(1), MeshOffsets(Floats.values(0f, 0f, 0f, 0f, 0f, 0f))),
+                KeyCell(Ints.values(2), MeshOffsets(Floats.values(0f, 0f, 0f, 0f, 0f, 0f))),
+            )),
+        )
+        val narrowIr = RigIR(Canvas(100f, 100f), listOf(Parameter(open.raw, "Open", 0f, 1f, 1f)), meshes = listOf(iris, lashNarrow))
+        val wideIr = RigIR(Canvas(100f, 100f), listOf(Parameter(open.raw, "Open", 0f, 2f, 1f)), meshes = listOf(iris, lashWide))
+        val narrowPuppet = io.github.psd2live.rig.model.RigIrMapper.fromIr(narrowIr)
+        val widePuppet = io.github.psd2live.rig.model.RigIrMapper.fromIr(wideIr)
+
+        val bindIrisCmd = buildJsonObject {
+            put("op", GeneratedOverrides.OP); put("generator", "modifier:eye_fitted"); put("target", "mesh:iris_l")
+            put("insert_keys", true); put("source_axes", JsonArray(emptyList()))
+            put("merge_mode", "delta"); put("geometry_binding", GeneratedOverrides.geometryBinding(widePuppet, "mesh", "iris_l"))
+            putJsonObject("key") { put(open.raw, 1f) }
+            put("base", JsonArray(List(6) { JsonPrimitive(0f) }))
+            put("points", JsonArray(List(6) { JsonPrimitive(0.1f) }))
+        }
+        assertFalse(GeneratedOverrides.stageMatchesOverride(narrowPuppet, narrowIr, widePuppet, wideIr, bindIrisCmd),
+            "Stage with 0..1 parameter range must not accept an override binding an axis that final widens to 0..2")
+        assertTrue(GeneratedOverrides.stageMatchesOverride(widePuppet, wideIr, widePuppet, wideIr, bindIrisCmd))
+
+        val movedKeyCmd = buildJsonObject {
+            put("op", GeneratedOverrides.OP); put("generator", "modifier:eye_wide"); put("target", "mesh:lash_l")
+            put("merge_mode", "delta"); put("geometry_binding", GeneratedOverrides.geometryBinding(widePuppet, "mesh", "lash_l"))
+            putJsonObject("key") { put(open.raw, 0.6f) }
+            put("base", JsonArray(List(6) { JsonPrimitive(0f) }))
+            put("points", JsonArray(List(6) { JsonPrimitive(0.1f) }))
+        }
+        assertFalse(GeneratedOverrides.stageMatchesOverride(narrowPuppet, narrowIr, widePuppet, wideIr, movedKeyCmd),
+            "Stage lacking the moved 0.6 keyform must not accept an override captured at 0.6")
+        assertTrue(GeneratedOverrides.stageMatchesOverride(widePuppet, wideIr, widePuppet, wideIr, movedKeyCmd))
     }
 }

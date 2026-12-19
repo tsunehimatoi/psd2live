@@ -743,9 +743,16 @@ internal class RigModifierEvaluator(
                     if (physicsOrder.isEmpty()) output else output.copy(physics = output.physics.copy(
                         groups = io.github.psd2live.core.PhysicsCatalog.ordered(output.physics.groups, physicsOrder) { it.id }))
                 }
-                // Global deformation stops may be owned by a later writer, while ranges remain upstream-owned.
+                // Global deformation stops may be owned by a later writer, while overrides must not
+                // change the range/kind/repeat of a parameter provided upstream (comparing against
+                // this stage's validated generated definition so legitimate wideners like eye.wide pass).
+                val generatedParameters = generated.parameters.associateBy { it.id }
                 require(overridden.parameterOverrides.all { (id, parameter) ->
-                    existing[id]?.let { parameter.copy(keys = it.keys) == it } ?: true
+                    if (id !in existing) true
+                    else {
+                        val expected = generatedParameters[id] ?: existing.getValue(id)
+                        parameter.copy(keys = expected.keys) == expected
+                    }
                 }) {
                     "${instance.id} cannot override the range of a parameter provided upstream"
                 }

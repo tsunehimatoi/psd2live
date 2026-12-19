@@ -1833,6 +1833,20 @@ internal fun ParameterTrack(
 	}
 
 	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
+		LaunchedEffect(
+			holeGpu,
+			marks,
+			highlightedKeys,
+			hoverKey,
+			enabled,
+			drawAlpha,
+			valueRange,
+			thumbShape,
+			holeBgArgb,
+			accentArgb,
+		) {
+			holeGpu.requestRedraw()
+		}
 		LiveCompositedHole(
 			modifier = pointerModifier,
 			gpu = holeGpu,
@@ -2692,6 +2706,22 @@ internal fun ParameterPad2D(
 	}
 
 	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
+		LaunchedEffect(
+			holeGpu,
+			xKeyList,
+			yKeyList,
+			highlightedX,
+			highlightedY,
+			hoverKey,
+			xLocked,
+			yLocked,
+			reverseY,
+			drawAlpha,
+			holeBgArgb,
+			accentArgb,
+		) {
+			holeGpu.requestRedraw()
+		}
 		LiveCompositedHole(
 			modifier = padModifier,
 			gpu = holeGpu,

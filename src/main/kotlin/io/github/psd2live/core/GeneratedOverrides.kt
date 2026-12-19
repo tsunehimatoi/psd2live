@@ -98,6 +98,12 @@ internal object GeneratedOverrides {
             addAll(owners)
             if (includeModifiedGeometry) {
                 DocumentGenerators.owner(graph, DocumentGenerators.modifiedGeometry(kind, id))?.id?.let(::add)
+                for (parameterId in key.keys) {
+                    DocumentGenerators.owner(graph, "object:parameter:$parameterId")
+                        ?.id
+                        ?.takeIf { it.startsWith("modifier:") }
+                        ?.let(::add)
+                }
             }
             DocumentGenerators.owner(graph, "object:$kind:$id")?.id?.let(::add)
         }
@@ -352,12 +358,17 @@ internal object GeneratedOverrides {
                     val target = command["target"]?.jsonPrimitive?.contentOrNull
                     if (target == null) {
                         val provider = DocumentGenerators.owner(graph, "object:parameter:$parameter")
-                            ?.takeIf { it.id.startsWith("modifier:") } ?: return@flatMap listOf(command)
-                        // Global key edits must see every track. Applying them at the parameter's
-                        // provider can invalidate the source grids that later modifiers still need.
-                        val contributors = listOf(provider) + graph.order.drop(graph.order.indexOf(provider) + 1)
-                            .filter { node -> node.id.startsWith("modifier:") &&
-                                node.writes.any { DocumentGenerators.writesParameterKey(it, parameter) } }
+                            ?.takeIf { it.id.startsWith("modifier:") }
+                        // Global key edits must see every track, parameter widening, and existing override
+                        // referencing this parameter. Applying them earlier can invalidate downstream grids
+                        // or orphan existing overrides at pre-move coordinates.
+                        val startIndex = provider?.let { graph.order.indexOf(it) + 1 } ?: 0
+                        val writers = graph.order.drop(startIndex).filter { node ->
+                            node.id.startsWith("modifier:") &&
+                                node.writes.any { DocumentGenerators.writesParameterKey(it, parameter) }
+                        }
+                        val contributors = (listOfNotNull(provider) + writers).distinctBy { it.id }
+                        if (contributors.isEmpty()) return@flatMap listOf(command)
                         val generator = contributors.last()
                         val dependencies = if (contributors.size == 1) emptyMap() else mapOf(
                             "providers" to JsonArray(contributors.dropLast(1).map { JsonPrimitive(it.id.removePrefix("modifier:")) }),
@@ -536,31 +547,110 @@ internal object GeneratedOverrides {
         }
     }
 
-    /** True when [stagePuppet] already matches the binding, parameter set, and rest geometry [command] was captured on. */
+    private fun rotationCell(model: PuppetModel, id: String, key: Map<String, Float>): KeyformCell<RotationPivotForm>? {
+        val grid = (model.deformers.firstOrNull { it.id.raw == id } as? Deformer.Rotation)?.geometryGrid ?: return null
+        val coordinate = coordinate(grid, key) ?: return null
+        return grid.cells.firstOrNull { it.coordinate.contentEquals(coordinate) }
+    }
+
+    private fun geometryAxes(model: PuppetModel, kind: String, id: String): List<KeyformAxis>? = when (kind) {
+        "rotation" -> (model.deformers.firstOrNull { it.id.raw == id } as? Deformer.Rotation)?.geometryGrid?.axes
+        else -> GeometryKeyforms.axes(model, kind, id)
+    }
+
+    private fun sameParameterDefinition(stage: Parameter, final: Parameter): Boolean =
+        stage.min == final.min && stage.max == final.max && stage.default == final.default &&
+            stage.kind == final.kind && stage.repeat == final.repeat
+
+    private fun sameKeyList(a: List<Float>, b: List<Float>): Boolean =
+        a.size == b.size && a.indices.all { i -> abs(a[i] - b[i]) < io.github.psd2live.rig.model.EPS_KEY }
+
+    private fun sameAxesAndKeys(stageAxes: List<KeyformAxis>?, finalAxes: List<KeyformAxis>?): Boolean {
+        if (stageAxes == null || finalAxes == null) return stageAxes == finalAxes
+        if (stageAxes.size != finalAxes.size) return false
+        val byParam = stageAxes.associateBy { it.parameterId }
+        return finalAxes.all { expected ->
+            val actual = byParam[expected.parameterId] ?: return@all false
+            actual.keys.size == expected.keys.size &&
+                actual.keys.indices.all { i -> abs(actual.keys[i] - expected.keys[i]) < io.github.psd2live.rig.model.EPS_KEY }
+        }
+    }
+
+    private fun geometryCellExists(model: PuppetModel, kind: String, id: String, key: Map<String, Float>): Boolean = when (kind) {
+        "warp" -> warpCell(model, id, key) != null
+        "rotation" -> rotationCell(model, id, key) != null
+        "mesh" -> meshCell(model, id, key) != null
+        else -> false
+    }
+
+    /**
+     * True when [stagePuppet] has the same geometry/hierarchy contract, parameter definitions/stops,
+     * and existing keyform axis topology as [finalPuppet] so [command] replays without orphaning
+     * or silently binding against stale ranges (e.g. a 0..1 eye axis before eye.wide widens it to 0..2)
+     * or pre-move key positions (e.g. before a downstream `parameter_keys` move/delete).
+     */
     internal fun stageMatchesOverride(
         stagePuppet: PuppetModel,
         stageIr: io.github.psd2live.format.model.RigIR,
+        finalPuppet: PuppetModel,
         finalIr: io.github.psd2live.format.model.RigIR,
         command: JsonObject,
     ): Boolean {
-        if (!isOverride(command) || command["channel"] != null) return true
+        if (!isOverride(command)) return true
         val target = command["target"]?.jsonPrimitive?.contentOrNull ?: return true
         val kind = target.substringBefore(':', "")
         val id = target.substringAfter(':', "")
         if (kind.isEmpty() || id.isEmpty()) return true
+        val stageParams = stagePuppet.parameters.associateBy { it.id.raw }
+        val finalParams = finalPuppet.parameters.associateBy { it.id.raw }
+        val key = command["key"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float }.orEmpty()
+        for ((paramId, value) in key) {
+            val stageParam = stageParams[paramId] ?: return false
+            val finalParam = finalParams[paramId]
+            if (finalParam != null && !sameParameterDefinition(stageParam, finalParam)) return false
+            if (value < stageParam.min - io.github.psd2live.rig.model.EPS_KEY ||
+                value > stageParam.max + io.github.psd2live.rig.model.EPS_KEY) return false
+        }
+        val channelName = command["channel"]?.jsonPrimitive?.contentOrNull
+        if (channelName != null) {
+            val channel = overridable(channelName) ?: return false
+            val stageGrid = channelGrid(stagePuppet, kind, id, channel) ?: return false
+            val finalGrid = channelGrid(finalPuppet, kind, id, channel) ?: return false
+            return sameAxesAndKeys(stageGrid.axes, finalGrid.axes) &&
+                channelCell(stagePuppet, kind, id, channel, key) != null
+        }
         val expectedBinding = command["geometry_binding"]?.jsonPrimitive?.contentOrNull
         if (expectedBinding != null && geometryBinding(stagePuppet, kind, id) != expectedBinding) return false
         if (command["preserve_children"]?.jsonPrimitive?.booleanOrNull == true &&
             command["children_binding"] != childrenBinding(stagePuppet, id)) return false
-        val stageParams = stagePuppet.parameters.mapTo(HashSet()) { it.id.raw }
-        val key = command["key"]?.jsonObject.orEmpty()
-        if (key.keys.any { it !in stageParams }) return false
         val blendParam = command["blend_parameter"]?.jsonPrimitive?.contentOrNull
-        if (blendParam != null && stagePuppet.parameters.none { it.id.raw == blendParam && it.kind == ParameterKind.BLEND_SHAPE }) return false
+        if (blendParam != null) {
+            val stageBlend = stageParams[blendParam] ?: return false
+            val finalBlend = finalParams[blendParam]
+            if (stageBlend.kind != ParameterKind.BLEND_SHAPE) return false
+            if (finalBlend != null && !sameParameterDefinition(stageBlend, finalBlend)) return false
+        }
         if (kind == "mesh") {
             val stageGeom = stageIr.meshes.firstOrNull { it.id == id }?.geometry
             val finalGeom = finalIr.meshes.firstOrNull { it.id == id }?.geometry
             if (stageGeom != finalGeom) return false
+        }
+        if (blendParam != null) return true
+        val stageAxes = geometryAxes(stagePuppet, kind, id)
+        val finalAxes = geometryAxes(finalPuppet, kind, id)
+        if (!sameAxesAndKeys(stageAxes, finalAxes)) return false
+        val insertKeys = command["insert_keys"]?.jsonPrimitive?.booleanOrNull == true
+        if (!insertKeys) {
+            if (!geometryCellExists(stagePuppet, kind, id, key)) return false
+        } else if (command["source_axes"] != null) {
+            val existingAxisIds = stageAxes.orEmpty().mapTo(HashSet()) { it.parameterId.raw }
+            for (paramId in key.keys) {
+                if (paramId in existingAxisIds) continue
+                val idObj = ParameterId(paramId)
+                if (!sameKeyList(ParameterKeyEdits.pointValues(stagePuppet, idObj), ParameterKeyEdits.pointValues(finalPuppet, idObj))) {
+                    return false
+                }
+            }
         }
         return true
     }

@@ -66,10 +66,12 @@ internal object DocumentGenerators {
         "keyform-cell:$kind:$target:${channel.orEmpty()}:" + JsonObject(key.toSortedMap().mapValues { JsonPrimitive(it.value) })
     fun channelKeyform(kind: String, target: String, parameter: String, channel: String) = "channel-keyform:$kind:$target@$channel:$parameter"
     fun modifiedGeometry(kind: String, target: String) = "modified-geometry:$kind:$target"
+    fun parameterTouch(modifierId: String, parameter: String) = "parameter-touch:$modifierId:$parameter"
     fun writesParameterKey(write: String, parameter: String): Boolean = when {
         write.startsWith("keyform:") -> write.substringAfterLast('@') == parameter
         write.startsWith("channel-keyform:") -> write.endsWith(":$parameter")
         write.startsWith("keyform-cell:") -> write.substringAfter(":{").contains(JsonPrimitive(parameter).toString() + ":")
+        write.startsWith("parameter-touch:") -> write.substringAfterLast(':') == parameter
         else -> false
     }
 
@@ -170,11 +172,15 @@ internal object DocumentGenerators {
 			parameters += writes.filter { it.startsWith("parameter:") }
 		}
         // Actual axes come from the captured evaluation, including mesh wrappers and paused dependencies.
+        val modifierStack = overlay.modifierStack?.let {
+            runCatching { io.github.psd2live.core.modifier.RigModifierStack.fromJson(it) }.getOrNull()
+        }
         var preceding = "rig:authored"
         for (element in modifierReport?.get("entries")?.jsonArray.orEmpty()) {
             val entry = element.jsonObject
             if (entry.getValue("status").jsonPrimitive.content != "active") continue
-            val id = "modifier:" + entry.getValue("id").jsonPrimitive.content
+            val instanceId = entry.getValue("id").jsonPrimitive.content
+            val id = "modifier:$instanceId"
             val forms = entry.getValue("owned_keyforms").jsonArray.map { form -> form.jsonObject.let {
                 val kind = it.getValue("kind").jsonPrimitive.content
                 val target = it.getValue("id").jsonPrimitive.content
@@ -222,6 +228,20 @@ internal object DocumentGenerators {
                     else -> emptyList()
                 }
             } }
+            val parameterTouches = buildSet {
+                for (raw in contributions) {
+                    val item = raw.jsonObject
+                    if (item.getValue("kind").jsonPrimitive.content == "parameter" &&
+                        item.getValue("change").jsonPrimitive.content in setOf("added", "modified", "reused")) {
+                        add(parameterTouch(instanceId, item.getValue("id").jsonPrimitive.content))
+                    }
+                }
+                for (overrideCmd in modifierStack?.overrides?.get(instanceId).orEmpty()) {
+                    overrideCmd["parameter"]?.jsonPrimitive?.contentOrNull?.let { add(parameterTouch(instanceId, it)) }
+                    overrideCmd["blend_parameter"]?.jsonPrimitive?.contentOrNull?.let { add(parameterTouch(instanceId, it)) }
+                    (overrideCmd["key"] as? JsonObject)?.keys.orEmpty().forEach { add(parameterTouch(instanceId, it)) }
+                }
+            }
             // A later writer owns the same cell/channel/geometry; object creation alone does not move edits upstream.
             val rewritten = (forms + modifiedGeometries).toSet()
             for (index in nodes.indices) {
@@ -229,7 +249,7 @@ internal object DocumentGenerators {
                 if (node.writes.any { it in rewritten }) nodes[index] = node.copy(writes = node.writes - rewritten)
             }
             owned.removeAll(rewritten)
-            val writes = claim(forms + modifiedGeometries + objects + "rig:$id")
+            val writes = claim(forms + modifiedGeometries + objects + parameterTouches + "rig:$id")
             nodes += GeneratorNode(id, setOf(preceding, "document:$id"), writes)
             preceding = "rig:$id"
             keyforms += writes.filter { it.startsWith("keyform:") }

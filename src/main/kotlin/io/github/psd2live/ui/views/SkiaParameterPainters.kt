@@ -136,45 +136,51 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 
 			strokePaint.strokeCap = SkiaPaintStrokeCap.BUTT
 			strokePaint.strokeWidth = 1.15f * density
-			for (idx in marks.indices) {
-				val mark = marks[idx]
-				val highlighted = idx < markHighlighted.size && markHighlighted[idx]
-				val mx = xOf(mark.value)
-				val hovered = hoverKey != null && abs(hoverKey - mark.value) < 1e-4f
-				val r = if (hovered) keyR * 1.35f else keyR
+			// Draw unbound hollow marks first, then bound highlighted marks on top so a newly added
+			// keyform near an unbound parameter stop is never visually occluded by the hollow dot.
+			for (drawHighlightedPass in 0..1) {
+				val wantHighlighted = drawHighlightedPass == 1
+				for (idx in marks.indices) {
+					val highlighted = idx < markHighlighted.size && markHighlighted[idx]
+					if (highlighted != wantHighlighted) continue
+					val mark = marks[idx]
+					val mx = xOf(mark.value)
+					val hovered = hoverKey != null && abs(hoverKey - mark.value) < 1e-4f
+					val r = if (hovered) keyR * 1.35f else keyR
 
-				if (hovered) {
-					fillPaint.color = accentHaloArgb
-					canvas.drawCircle(mx, cy, r * 1.8f, fillPaint)
-				}
-				when (mark.shape) {
-					SliderKeyShape.Circle -> {
-						if (highlighted) {
-							fillPaint.color = panelBgArgb
-							canvas.drawCircle(mx, cy, r + density, fillPaint)
-							fillPaint.color = accentArgb
-							canvas.drawCircle(mx, cy, r, fillPaint)
-						} else {
-							fillPaint.color = panelBgArgb
-							canvas.drawCircle(mx, cy, r, fillPaint)
-							strokePaint.color = keyStrokeArgb
-							canvas.drawCircle(mx, cy, r, strokePaint)
-						}
+					if (hovered) {
+						fillPaint.color = accentHaloArgb
+						canvas.drawCircle(mx, cy, r * 1.8f, fillPaint)
 					}
-					SliderKeyShape.Square -> {
-						val cr = r * 0.25f
-						if (highlighted) {
-							val outer = r + density
-							fillPaint.color = panelBgArgb
-							canvas.drawRRect(SkiaRRect.makeXYWH(mx - outer, cy - outer, outer * 2f, outer * 2f, cr), fillPaint)
-							fillPaint.color = accentArgb
-							canvas.drawRRect(SkiaRRect.makeXYWH(mx - r, cy - r, r * 2f, r * 2f, cr), fillPaint)
-						} else {
-							val rr = SkiaRRect.makeXYWH(mx - r, cy - r, r * 2f, r * 2f, cr)
-							fillPaint.color = panelBgArgb
-							canvas.drawRRect(rr, fillPaint)
-							strokePaint.color = keyStrokeArgb
-							canvas.drawRRect(rr, strokePaint)
+					when (mark.shape) {
+						SliderKeyShape.Circle -> {
+							if (highlighted) {
+								fillPaint.color = panelBgArgb
+								canvas.drawCircle(mx, cy, r + density, fillPaint)
+								fillPaint.color = accentArgb
+								canvas.drawCircle(mx, cy, r, fillPaint)
+							} else {
+								fillPaint.color = panelBgArgb
+								canvas.drawCircle(mx, cy, r, fillPaint)
+								strokePaint.color = keyStrokeArgb
+								canvas.drawCircle(mx, cy, r, strokePaint)
+							}
+						}
+						SliderKeyShape.Square -> {
+							val cr = r * 0.25f
+							if (highlighted) {
+								val outer = r + density
+								fillPaint.color = panelBgArgb
+								canvas.drawRRect(SkiaRRect.makeXYWH(mx - outer, cy - outer, outer * 2f, outer * 2f, cr), fillPaint)
+								fillPaint.color = accentArgb
+								canvas.drawRRect(SkiaRRect.makeXYWH(mx - r, cy - r, r * 2f, r * 2f, cr), fillPaint)
+							} else {
+								val rr = SkiaRRect.makeXYWH(mx - r, cy - r, r * 2f, r * 2f, cr)
+								fillPaint.color = panelBgArgb
+								canvas.drawRRect(rr, fillPaint)
+								strokePaint.color = keyStrokeArgb
+								canvas.drawRRect(rr, strokePaint)
+							}
 						}
 					}
 				}

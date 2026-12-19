@@ -323,115 +323,152 @@ internal object WorkspaceDocumentEdits {
             selected.report, selected.generator)
         var overlay = document.rigEdits
         val journal = if (overlay.modifierStack == null) recorded.commands else {
-            var stack = RigModifierStack.fromJson(overlay.modifierStack)
-            val evaluation = if (stage == "auto") model.modifierEvaluation else null
-            val finalIr = evaluation?.outputs?.lastOrNull()
-            val stagePuppets = HashMap<Int, io.github.psd2live.rig.model.PuppetModel>()
-            fun puppetAt(index: Int) = stagePuppets.getOrPut(index) {
-                io.github.psd2live.rig.model.RigIrMapper.fromIr(requireNotNull(evaluation).outputs[index])
-            }
-            val autoGraph = if (stage == "auto") io.github.psd2live.core.DocumentGenerators.graph(
-                document.rigEdits, primitives = model.primitiveSkins, modifierReport = selected.report) else null
-            fun modifierTarget(kind: String, id: String): ModifierTarget? = when (kind) {
-                "mesh", "art_mesh", "ART_MESH" -> ModifierTarget("mesh", id)
-                "warp", "rotation", "warp_deformer", "rotation_deformer", "deformer" -> ModifierTarget("deformer", id)
-                else -> null
-            }
-            fun geometryTarget(command: JsonObject): Pair<String, String>? {
-                if (GeneratedOverrides.isOverride(command) && command["channel"] == null) {
-                    val t = command["target"]?.jsonPrimitive?.contentOrNull ?: return null
-                    val k = t.substringBefore(':', ""); val i = t.substringAfter(':', "")
-                    return if (k.isNotEmpty() && i.isNotEmpty()) k to i else null
-                }
-                return when (command["op"]?.jsonPrimitive?.contentOrNull) {
-                    "canvas_geometry" -> {
-                        val raw = command["kind"]?.jsonPrimitive?.contentOrNull ?: return null
-                        val id = command["id"]?.jsonPrimitive?.contentOrNull ?: return null
-                        val norm = if (raw in setOf("warp", "rotation")) raw else "mesh"
-                        norm to id
-                    }
-                    io.github.psd2live.core.RigBezierJournal.OP ->
-                        command["id"]?.jsonPrimitive?.contentOrNull?.let { "warp" to it }
-                    "set" -> if ("geometry" !in command) null else {
-                        val t = command["target"]?.jsonPrimitive?.contentOrNull ?: return null
-                        val raw = t.substringBefore(':', ""); val id = t.substringAfter(':', "")
-                        val norm = when (raw) {
-                            "warp", "warp_deformer" -> "warp"
-                            "rotation", "rotation_deformer" -> "rotation"
-                            "mesh", "art_mesh" -> "mesh"
-                            else -> return null
-                        }
-                        if (id.isEmpty()) null else norm to id
-                    }
-                    else -> null
-                }
-            }
-            val ordinary = ArrayList<JsonObject>()
-            val terminalCommands = ArrayList<JsonObject>()
-            val terminalTargets = ArrayList<ModifierTarget>()
-            val currentInstanceIds = stack.instances.mapTo(HashSet()) { it.id }
-            for (command in recorded.commands) {
-                val owner = command["generator"]?.jsonPrimitive?.contentOrNull
-                if (owner?.startsWith("modifier:") == true &&
-                    (GeneratedOverrides.isOverride(command) || command["op"]?.jsonPrimitive?.content in setOf("structure", "parameter_keys", "delete"))) {
-                    val instance = owner.removePrefix("modifier:")
-                    if (evaluation != null && finalIr != null && GeneratedOverrides.isOverride(command) && command["channel"] == null) {
-                        val idx = evaluation.stack.instances.indexOfFirst { it.id == instance }
-                        if (idx >= 0 && !GeneratedOverrides.stageMatchesOverride(puppetAt(idx), evaluation.outputs[idx], finalIr, command)) {
-                            val downstream = (idx + 1..evaluation.entries.lastIndex).firstOrNull { j ->
-                                val cand = evaluation.entries[j]
-                                cand.status == io.github.psd2live.core.modifier.ModifierStatus.ACTIVE &&
-                                    cand.instance.id in currentInstanceIds &&
-                                    GeneratedOverrides.stageMatchesOverride(puppetAt(j), evaluation.outputs[j], finalIr, command)
-                            }
-                            if (downstream != null) {
-                                val nextOwner = evaluation.entries[downstream].instance.id
-                                val moved = JsonObject(command + ("generator" to JsonPrimitive("modifier:$nextOwner")))
-                                stack = stack.withOverrides(nextOwner, stack.overrides[nextOwner].orEmpty() + moved)
-                            } else {
-                                geometryTarget(command)?.let { (k, i) -> modifierTarget(k, i)?.let(terminalTargets::add) }
-                                terminalCommands += command
-                            }
-                            continue
-                        }
-                    }
-                    stack = stack.withOverrides(instance, stack.overrides[instance].orEmpty() + command)
-                } else {
-                    val gt = if (autoGraph != null) geometryTarget(command) else null
-                    val touched = gt != null && (
-                        io.github.psd2live.core.DocumentGenerators.owner(autoGraph!!, "object:${gt.first}:${gt.second}")?.id?.startsWith("modifier:") == true ||
-                            io.github.psd2live.core.DocumentGenerators.owner(autoGraph, io.github.psd2live.core.DocumentGenerators.modifiedGeometry(gt.first, gt.second))?.id?.startsWith("modifier:") == true
-                        )
-                    if (touched && gt != null) {
-                        modifierTarget(gt.first, gt.second)?.let(terminalTargets::add)
-                        terminalCommands += command
-                    } else {
-                        ordinary += command
-                    }
-                }
-            }
-            if (terminalCommands.isNotEmpty()) {
-                val (updated, terminalOwner) = ModifierAuthorEdits.ensureTerminal(stack, terminalTargets)
-                stack = updated
-                val rewritten = terminalCommands.map { cmd ->
-                    if (GeneratedOverrides.isOverride(cmd)) JsonObject(cmd + ("generator" to JsonPrimitive("modifier:$terminalOwner"))) else cmd
-                }
-                stack = stack.withOverrides(terminalOwner, stack.overrides[terminalOwner].orEmpty() + rewritten)
-            }
-            if (recorded.evaluatedOpacity.isNotEmpty()) {
-                val targets = recorded.evaluatedOpacity.map { command ->
-                    ModifierTarget("mesh", command.getValue("target").jsonPrimitive.content.removePrefix("mesh:"))
-                }.distinct()
-                val (updated, owner) = ModifierAuthorEdits.ensureTerminal(stack, targets)
-                stack = updated.withOverrides(owner, updated.overrides[owner].orEmpty() + recorded.evaluatedOpacity)
-            }
-            overlay = overlay.copy(modifierStack = stack.toJson())
+            val (updatedStack, ordinary) = routeModifierCommands(
+                stack = RigModifierStack.fromJson(overlay.modifierStack),
+                document = document,
+                model = model,
+                stage = stage,
+                report = selected.report,
+                recorded = recorded,
+            )
+            overlay = overlay.copy(modifierStack = updatedStack.toJson())
             ordinary
         }
         // A deleted Warp leaves the swings that moved it in the same step.
         val next = document.copy(rigEdits = SwingAuthoring.withoutTargets(overlay.copy(
             authoringJournal = document.rigEdits.authoringJournal + journal), SwingAuthoring.deletedDeformers(journal)))
         return rebakeInteriors(next, model, journal)
+    }
+
+    private fun modifierTargetFor(kind: String, id: String): ModifierTarget? = when (kind) {
+        "mesh", "art_mesh", "ART_MESH" -> ModifierTarget("mesh", id)
+        "warp", "rotation", "warp_deformer", "rotation_deformer", "deformer" -> ModifierTarget("deformer", id)
+        else -> null
+    }
+
+    private fun overrideTargetOf(command: JsonObject): Pair<String, String>? {
+        if (GeneratedOverrides.isOverride(command)) {
+            val t = command["target"]?.jsonPrimitive?.contentOrNull ?: return null
+            val k = t.substringBefore(':', "")
+            val i = t.substringAfter(':', "")
+            return if (k.isNotEmpty() && i.isNotEmpty()) k to i else null
+        }
+        return when (command["op"]?.jsonPrimitive?.contentOrNull) {
+            "canvas_geometry" -> {
+                val raw = command["kind"]?.jsonPrimitive?.contentOrNull ?: return null
+                val id = command["id"]?.jsonPrimitive?.contentOrNull ?: return null
+                val norm = if (raw in setOf("warp", "rotation")) raw else "mesh"
+                norm to id
+            }
+            RigBezierJournal.OP -> command["id"]?.jsonPrimitive?.contentOrNull?.let { "warp" to it }
+            "set" -> if ("geometry" !in command) null else {
+                val t = command["target"]?.jsonPrimitive?.contentOrNull ?: return null
+                val raw = t.substringBefore(':', "")
+                val id = t.substringAfter(':', "")
+                val norm = when (raw) {
+                    "warp", "warp_deformer" -> "warp"
+                    "rotation", "rotation_deformer" -> "rotation"
+                    "mesh", "art_mesh" -> "mesh"
+                    else -> return null
+                }
+                if (id.isEmpty()) null else norm to id
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * Route compiled authoring commands onto their matching modifier stage or a terminal
+     * [ModifierAuthorEdits] stage, keeping un-modified ordinary commands in the base journal.
+     */
+    private fun routeModifierCommands(
+        stack: RigModifierStack,
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        stage: String,
+        report: JsonObject?,
+        recorded: JournalRecording.Entries,
+    ): Pair<RigModifierStack, List<JsonObject>> {
+        var currentStack = stack
+        val evaluation = if (stage == "auto") model.modifierEvaluation else null
+        val finalIr = evaluation?.outputs?.lastOrNull()
+        val finalPuppet = model.rig.puppet
+        val stagePuppets = HashMap<Int, io.github.psd2live.rig.model.PuppetModel>()
+        fun puppetAt(index: Int) = stagePuppets.getOrPut(index) {
+            io.github.psd2live.rig.model.RigIrMapper.fromIr(requireNotNull(evaluation).outputs[index])
+        }
+        val autoGraph = if (stage == "auto") DocumentGenerators.graph(
+            document.rigEdits, primitives = model.primitiveSkins, modifierReport = report,
+        ) else null
+        val ordinary = ArrayList<JsonObject>()
+        val terminalCommands = ArrayList<JsonObject>()
+        val terminalTargets = ArrayList<ModifierTarget>()
+        val currentInstanceIds = currentStack.instances.mapTo(HashSet()) { it.id }
+
+        fun findMatchingDownstreamStage(afterIndex: Int, command: JsonObject): String? {
+            val eval = evaluation ?: return null
+            val endIr = finalIr ?: return null
+            val matchIndex = (afterIndex + 1..eval.entries.lastIndex).firstOrNull { j ->
+                val cand = eval.entries[j]
+                cand.status == io.github.psd2live.core.modifier.ModifierStatus.ACTIVE &&
+                    cand.instance.id in currentInstanceIds &&
+                    cand.instance.type !in setOf("physics", "motion") &&
+                    GeneratedOverrides.stageMatchesOverride(puppetAt(j), eval.outputs[j], finalPuppet, endIr, command)
+            } ?: return null
+            return eval.entries[matchIndex].instance.id
+        }
+
+        for (command in recorded.commands) {
+            val owner = command["generator"]?.jsonPrimitive?.contentOrNull
+            if (owner?.startsWith("modifier:") == true &&
+                (GeneratedOverrides.isOverride(command) || command["op"]?.jsonPrimitive?.content in setOf("structure", "parameter_keys", "delete"))) {
+                val instance = owner.removePrefix("modifier:")
+                if (evaluation != null && finalIr != null && GeneratedOverrides.isOverride(command)) {
+                    val idx = evaluation.stack.instances.indexOfFirst { it.id == instance }
+                    if (idx >= 0 && !GeneratedOverrides.stageMatchesOverride(puppetAt(idx), evaluation.outputs[idx], finalPuppet, finalIr, command)) {
+                        val nextOwner = findMatchingDownstreamStage(idx, command)
+                        if (nextOwner != null) {
+                            val moved = JsonObject(command + ("generator" to JsonPrimitive("modifier:$nextOwner")))
+                            currentStack = currentStack.withOverrides(nextOwner, currentStack.overrides[nextOwner].orEmpty() + moved)
+                        } else {
+                            overrideTargetOf(command)?.let { (k, i) -> modifierTargetFor(k, i)?.let(terminalTargets::add) }
+                            terminalCommands += command
+                        }
+                        continue
+                    }
+                }
+                currentStack = currentStack.withOverrides(instance, currentStack.overrides[instance].orEmpty() + command)
+            } else {
+                val gt = if (autoGraph != null) overrideTargetOf(command) else null
+                val touched = gt != null && (
+                    DocumentGenerators.owner(autoGraph!!, "object:${gt.first}:${gt.second}")?.id?.startsWith("modifier:") == true ||
+                        DocumentGenerators.owner(autoGraph, DocumentGenerators.modifiedGeometry(gt.first, gt.second))?.id?.startsWith("modifier:") == true
+                    )
+                if (touched) {
+                    val (kind, id) = requireNotNull(gt)
+                    modifierTargetFor(kind, id)?.let(terminalTargets::add)
+                    terminalCommands += command
+                } else {
+                    ordinary += command
+                }
+            }
+        }
+        if (terminalCommands.isNotEmpty()) {
+            val (updated, terminalOwner) = ModifierAuthorEdits.ensureTerminal(currentStack, terminalTargets)
+            currentStack = updated
+            val rewritten = terminalCommands.map { cmd ->
+                if (GeneratedOverrides.isOverride(cmd)) JsonObject(cmd + ("generator" to JsonPrimitive("modifier:$terminalOwner"))) else cmd
+            }
+            currentStack = currentStack.withOverrides(terminalOwner, currentStack.overrides[terminalOwner].orEmpty() + rewritten)
+        }
+        if (recorded.evaluatedOpacity.isNotEmpty()) {
+            val targets = recorded.evaluatedOpacity.map { command ->
+                ModifierTarget("mesh", command.getValue("target").jsonPrimitive.content.removePrefix("mesh:"))
+            }.distinct()
+            val (updated, owner) = ModifierAuthorEdits.ensureTerminal(currentStack, targets)
+            currentStack = updated.withOverrides(owner, updated.overrides[owner].orEmpty() + recorded.evaluatedOpacity)
+        }
+        return currentStack to ordinary
     }
 
     /**
