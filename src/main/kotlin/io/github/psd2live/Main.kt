@@ -18,15 +18,29 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
 import androidx.compose.ui.window.WindowExceptionHandlerFactory
 import androidx.compose.ui.window.application
+import io.github.psd2live.agent.AgentCapabilityScope
+import io.github.psd2live.agent.AgentMcpConfig
 import io.github.psd2live.agent.AgentMcpController
+import io.github.psd2live.agent.AgentMcpCredentials
+import io.github.psd2live.agent.AgentMcpService
+import io.github.psd2live.agent.AgentToolShape
+import io.github.psd2live.application.AppInstanceRegistry
+import io.github.psd2live.application.RunningInstanceInfo
+import io.github.psd2live.application.StageWindowSpec
+import io.github.psd2live.application.WorkspaceOperations
+import io.github.psd2live.application.WorkspaceViewCaptureSandbox
+import io.github.psd2live.core.CubismSdkPreviewSession
 import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.render.SkiaGpu
+import io.github.psd2live.ui.state.DesktopStageWindowController
 import io.github.psd2live.ui.state.DesktopWorkspace
+import io.github.psd2live.ui.views.StageWindowsHost
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.ProgressListener
@@ -43,9 +57,12 @@ import io.github.psd2live.ui.utils.NativeTitleBar
 import io.github.psd2live.ui.state.WindowMode
 import androidx.compose.ui.window.WindowPlacement
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JOptionPane
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlin.io.path.absolutePathString
 import kotlin.system.exitProcess
@@ -72,21 +89,103 @@ fun main(arguments: Array<String>) {
 	installUtf8StdStreams()
 	configureLanguage(arguments)
 	val command = commandArguments(arguments)
+	val companionLaunch = parseDesktopCompanionLaunch(command)
+	if (companionLaunch != null) {
+		if (companionLaunch.helpRequested) {
+			println(COMPANION_USAGE)
+			return
+		}
+		if (companionLaunch.errorMessage != null) {
+			System.err.println(companionLaunch.errorMessage)
+			exitProcess(CLI_EXIT_USAGE_ERROR)
+		}
+		prepareDesktopGraphics()
+		runGui(companionOptions = companionLaunch.options, companionOpenFile = companionLaunch.openFile)
+		return
+	}
 	val filesToOpen = io.github.psd2live.ui.utils.MacShell.guiFiles(command)
 	if (filesToOpen != null) {
-		SessionLog.install(Path.of(System.getProperty("user.home"), ".psd2live", "logs"))
-		io.github.psd2live.render.NativeLibraryPaths.configureBeforeGraphics()
-		// Canvases draw on the GPU in Skia's own OpenGL context, so Skia must draw the window with OpenGL; the editor
-		// starts with the user's graphics settings (or progressive safe-mode fallback after an unfinished GPU startup),
-		// before its first window.
-		val startupGraphics = AppSettings.beginGraphicsStartupSession()
-		io.github.psd2live.render.GraphicsSettings.applyAtStartup(startupGraphics)
+		prepareDesktopGraphics()
 		filesToOpen.forEach { io.github.psd2live.ui.utils.MacShell.enqueue(it) }
 		runGui()
 		return
 	}
 	// CLI and headless MCP paths render images on the CPU and never open a window.
 	runHeadlessCli(command)
+}
+
+private const val COMPANION_USAGE = """Usage:
+  psd2live companion [--port N] [--token T] [--store DIR] [--profile core|full] [--shape minimal|grouped|flat]
+                     [--scope cubism|p2lrt|all] [--strict-scope] [--capture-dir DIR]
+                     [--runtime-file FILE] [--pid-file FILE] [--instances-dir DIR] [--no-register-instance]
+                     [--locale TAG] [--parent-pid PID] [--idle-timeout SEC]
+
+Starts a desktop-capable PSD2Live MCP server without opening the full main editor window.
+Agents can selectively pop out interactive preview and Dock module windows via `stage_open` / `stage_close` / `stage_main_window`."""
+
+private data class CompanionLaunch(
+	val options: HeadlessMcp.Options? = null,
+	val openFile: Path? = null,
+	val helpRequested: Boolean = false,
+	val errorMessage: String? = null,
+)
+
+private fun parseDesktopCompanionLaunch(rawCommand: List<String>): CompanionLaunch? {
+	val global = runCatching { extractGlobalCliOptions(rawCommand) }.getOrNull() ?: return null
+	val command = global.command
+	if (command.isEmpty()) return null
+	if (command.first() == "companion") {
+		return try {
+			val parsed = HeadlessMcp.parseOptions(command)
+			if (parsed == null) CompanionLaunch(helpRequested = true)
+			else CompanionLaunch(options = parsed)
+		} catch (failure: IllegalArgumentException) {
+			CompanionLaunch(errorMessage = failure.message ?: COMPANION_USAGE)
+		}
+	}
+	if (command.first() == "server" && command.getOrNull(1) == "start") {
+		val subArgs = command.drop(2)
+		if ("--companion" !in subArgs || "--daemon" in subArgs || "--help" in subArgs || "-h" in subArgs) {
+			return null
+		}
+		return try {
+			val startOpts = ServerCli.parseStartOptions(subArgs, defaultJson = global.jsonOutput)
+				?: return CompanionLaunch(helpRequested = true)
+			val locale = startOpts.locale?.let { raw ->
+				Locale.forLanguageTag(raw.replace('_', '-')).takeIf { it.language.isNotEmpty() }
+			}
+			CompanionLaunch(
+				options = HeadlessMcp.Options(
+					port = startOpts.port,
+					token = startOpts.token,
+					store = startOpts.store,
+					profile = startOpts.profile,
+					shape = startOpts.shape,
+					scope = startOpts.scope,
+					strictScope = startOpts.strictScope,
+					captureDir = startOpts.captureDir,
+					instancesDir = startOpts.instancesDir,
+					registerInstance = true,
+					locale = locale,
+					idleTimeoutSeconds = startOpts.idleTimeoutSeconds,
+				),
+				openFile = startOpts.openFile,
+			)
+		} catch (failure: Exception) {
+			CompanionLaunch(errorMessage = failure.message ?: ServerCli.USAGE)
+		}
+	}
+	return null
+}
+
+private fun prepareDesktopGraphics() {
+	SessionLog.install(Path.of(System.getProperty("user.home"), ".psd2live", "logs"))
+	io.github.psd2live.render.NativeLibraryPaths.configureBeforeGraphics()
+	// Canvases draw on the GPU in Skia's own OpenGL context, so Skia must draw the window with OpenGL; the editor
+	// starts with the user's graphics settings (or progressive safe-mode fallback after an unfinished GPU startup),
+	// before its first window.
+	val startupGraphics = AppSettings.beginGraphicsStartupSession()
+	io.github.psd2live.render.GraphicsSettings.applyAtStartup(startupGraphics)
 }
 
 /** The Dock shows the Java icon on macOS: the window icon only reaches the title bar and taskbar elsewhere. */
@@ -101,18 +200,49 @@ private fun useAppIconInDock() {
 }
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-private fun runGui() {
+private fun runGui(
+	companionOptions: HeadlessMcp.Options? = null,
+	companionOpenFile: Path? = null,
+) {
+	val companionMode = companionOptions != null
+	companionOptions?.locale?.let { Locale.setDefault(it) }
 	FreezeWatchdog().start()
-	val instanceId = io.github.psd2live.application.AppInstanceRegistry.newInstanceId()
-	val instanceLock = try {
-		AppInstanceLock.acquireInstance(WorkspaceStore.defaultRoot(), instanceId)
-	} catch (failure: IOException) {
-		System.err.println("Instance lock unavailable, continuing without it: ${failure.message}")
+	val instanceKind = if (companionMode) RunningInstanceInfo.KIND_COMPANION else RunningInstanceInfo.KIND_GUI
+	val instanceId = AppInstanceRegistry.newInstanceId(instanceKind)
+	val storeRoot = if (companionOptions != null) {
+		(companionOptions.store ?: Path.of(System.getProperty("user.home"), "psd2live-mcp").toAbsolutePath()).also {
+			Files.createDirectories(it)
+		}
+	} else {
+		WorkspaceStore.defaultRoot()
+	}
+	val instanceLock = if (companionMode) {
+		null
+	} else {
+		try {
+			AppInstanceLock.acquireInstance(storeRoot, instanceId)
+		} catch (failure: IOException) {
+			System.err.println("Instance lock unavailable, continuing without it: ${failure.message}")
+			null
+		}
+	}
+	val instanceRegistry = if (companionOptions == null || companionOptions.registerInstance) {
+		AppInstanceRegistry(
+			directory = companionOptions?.instancesDir ?: AppInstanceRegistry.defaultDirectory(),
+			currentInstanceId = instanceId,
+			kind = instanceKind,
+		)
+	} else {
 		null
 	}
-	val instanceRegistry = io.github.psd2live.application.AppInstanceRegistry(currentInstanceId = instanceId)
 	val mainFrameRef = java.util.concurrent.atomic.AtomicReference<java.awt.Frame?>()
+	val stageControllerRef = java.util.concurrent.atomic.AtomicReference<DesktopStageWindowController?>()
 	val ipcServer = io.github.psd2live.application.InstanceIpcServer(onFocusRequested = {
+		val controller = stageControllerRef.get()
+		if (controller != null && !controller.mainWindowState().visible) {
+			controller.focusActiveOrShowMain()
+			return@InstanceIpcServer
+		}
 		javax.swing.SwingUtilities.invokeLater {
 			val frame = mainFrameRef.get() ?: return@invokeLater
 			if ((frame.extendedState and java.awt.Frame.ICONIFIED) != 0) {
@@ -129,29 +259,124 @@ private fun runGui() {
 		}
 	})
 	runCatching { ipcServer.start() }.onSuccess { port ->
-		instanceRegistry.updateIpc(port, ipcServer.token)
+		instanceRegistry?.updateIpc(port, ipcServer.token)
 	}.onFailure { failure ->
 		System.err.println("Instance IPC unavailable: ${failure.message}")
 	}
-	instanceRegistry.publish()
+	instanceRegistry?.publish()
 
 	AppSettings.beginCanvasBackgroundSession()
 	val viewModel = PSD2LiveViewModel()
 	val failureReports = UiFailureReports()
-	val agentWorkspace = DesktopWorkspace(viewModel, instanceId = instanceId, instanceRegistry = instanceRegistry)
+	val agentWorkspace = DesktopWorkspace(viewModel, storeRoot = storeRoot, instanceId = instanceId, instanceRegistry = instanceRegistry)
 	viewModel.attachWorkspace(agentWorkspace)
-	viewModel.attachInstanceRegistry(instanceRegistry)
-	val agentMcp = AgentMcpController(agentWorkspace, observer = viewModel.agentCallObserver, instanceRegistry = instanceRegistry)
-	agentMcp.start()
-	viewModel.operationDocs = agentMcp::operationDocs
-	viewModel.watchAgentMcp(agentMcp.status)
+	instanceRegistry?.let(viewModel::attachInstanceRegistry)
+	if (companionMode) {
+		// Companion mode is agent-driven: bypass human onboarding / Start page by default.
+		viewModel.leaveStartPage()
+	}
+	val stageController = DesktopStageWindowController(
+		viewModel = viewModel,
+		initialMainWindowVisible = !companionMode,
+	)
+	stageControllerRef.set(stageController)
+
+	var agentMcp: AgentMcpController? = null
+	var companionOperations: WorkspaceOperations? = null
+	var companionService: AgentMcpService? = null
+	if (companionOptions != null) {
+		val captureDir = companionOptions.captureDir ?: WorkspaceViewCaptureSandbox.defaultCaptureDirectory()
+		val ops = WorkspaceOperations(
+			workspace = agentWorkspace,
+			instanceRegistry = instanceRegistry,
+			captureDirectory = captureDir,
+			stageController = stageController,
+		)
+		companionOperations = ops
+		val shape = AgentToolShape.fromKey(companionOptions.shape) ?: AgentToolShape.fromProfile(companionOptions.profile)
+		val scope = AgentCapabilityScope.fromKey(companionOptions.scope) ?: AgentCapabilityScope.ALL
+		val svc = AgentMcpService(
+			workspace = agentWorkspace,
+			config = AgentMcpConfig(
+				port = companionOptions.port,
+				token = companionOptions.token ?: AgentMcpCredentials.generateToken(),
+				profile = companionOptions.profile,
+				runtimeFile = companionOptions.runtimeFile,
+				shape = shape,
+				scope = scope,
+				strictScope = companionOptions.strictScope,
+				captureDirectory = companionOptions.captureDir,
+			),
+			operations = ops,
+			observer = viewModel.agentCallObserver,
+		)
+		val connection = svc.start()
+		companionService = svc
+		instanceRegistry?.writeToken(connection.token)
+		instanceRegistry?.updateMcp(connection.endpoint, companionOptions.profile.key)
+		companionOptions.pidFile?.let { file ->
+			file.parent?.let { Files.createDirectories(it) }
+			Files.writeString(file, ProcessHandle.current().pid().toString())
+		}
+		viewModel.operationDocs = { io.github.psd2live.agent.agentOperationDocs(ops.registry.definitions()) }
+		println("endpoint ${connection.endpoint}")
+		println("token ${connection.token}")
+		println("profile ${companionOptions.profile.key}")
+		println("store $storeRoot")
+		println("capabilities view_sample_motion=${if (CubismSdkPreviewSession.coreAvailable()) "yes" else "no"} stage_windows=yes")
+		println("instance $instanceId")
+		System.out.flush()
+		companionOpenFile?.let { file ->
+			kotlinx.coroutines.runBlocking {
+				runCatching {
+					val target = file.toAbsolutePath().normalize()
+					if (target.fileName.toString().endsWith(".psd", ignoreCase = true)) {
+						val state = agentWorkspace.snapshot().state
+						io.github.psd2live.application.WorkspaceCommands(agentWorkspace).invoke(
+							"asset_import_psd",
+							kotlinx.serialization.json.buildJsonObject {
+								put("path", kotlinx.serialization.json.JsonPrimitive(target.toString()))
+								put("discard_unsaved", kotlinx.serialization.json.JsonPrimitive(true))
+								put("project_id", kotlinx.serialization.json.JsonNull)
+								put("state", kotlinx.serialization.json.JsonPrimitive(state))
+								put("request_id", kotlinx.serialization.json.JsonPrimitive("companion-open-${java.util.UUID.randomUUID().toString().replace("-", "")}"))
+							},
+						)
+					} else {
+						agentWorkspace.open(target, discardUnsaved = true)
+					}
+				}.onFailure { err ->
+					System.err.println("Failed to open initial file $file: ${err.message}")
+				}
+				viewModel.leaveStartPage()
+			}
+		}
+	} else {
+		val controller = AgentMcpController(
+			agentWorkspace,
+			observer = viewModel.agentCallObserver,
+			instanceRegistry = instanceRegistry,
+			stageController = stageController,
+		)
+		controller.start()
+		agentMcp = controller
+		viewModel.operationDocs = controller::operationDocs
+		viewModel.watchAgentMcp(controller.status)
+	}
+
+	val companionExitRequested = MutableStateFlow(false)
 
 	// Both close() calls are idempotent, so the hook (Ctrl+C, SIGTERM, logoff) and the normal exit can race.
 	val shutdown = {
+		runCatching { stageController.close() }
 		runCatching { viewModel.close() }
-		runCatching { agentMcp.close() }
+		runCatching { agentMcp?.close() }
+		runCatching { companionService?.close() }
+		runCatching { companionOperations?.close() }
 		runCatching { ipcServer.close() }
-		runCatching { instanceRegistry.close() }
+		runCatching { if (companionMode) instanceRegistry?.deleteToken() }
+		runCatching { instanceRegistry?.close() }
+		companionOptions?.pidFile?.let { runCatching { Files.deleteIfExists(it) } }
 		Unit
 	}
 	val watchdog = ExitWatchdog()
@@ -160,6 +385,41 @@ private fun runGui() {
 		shutdown()
 	}, "psd2live-shutdown-hook")
 	Runtime.getRuntime().addShutdownHook(shutdownHook)
+
+	if (companionOptions != null && (companionOptions.parentPid != null || companionOptions.idleTimeoutSeconds != null)) {
+		val svc = companionService
+		val idleNanos = companionOptions.idleTimeoutSeconds?.let { it * 1_000_000_000L }
+		Thread({
+			while (!companionExitRequested.value) {
+				try {
+					Thread.sleep(1_000L)
+				} catch (_: InterruptedException) {
+					return@Thread
+				}
+				if (companionOptions.parentPid != null) {
+					val alive = ProcessHandle.of(companionOptions.parentPid).map { it.isAlive }.orElse(false)
+					if (!alive) {
+						System.err.println("Parent process ${companionOptions.parentPid} exited; shutting down companion.")
+						companionExitRequested.value = true
+						return@Thread
+					}
+				}
+				if (idleNanos != null && svc != null &&
+					!svc.hasInFlightRequests() &&
+					!agentWorkspace.snapshot().busy &&
+					!stageController.mainWindowState().visible &&
+					stageController.listWindows().none { it.open }
+				) {
+					val idleFor = System.nanoTime() - svc.lastActivityNanos
+					if (idleFor >= idleNanos) {
+						System.err.println("Companion MCP idle for ${companionOptions.idleTimeoutSeconds}s; shutting down.")
+						companionExitRequested.value = true
+						return@Thread
+					}
+				}
+			}
+		}, "psd2live-companion-lifecycle-monitor").apply { isDaemon = true }.start()
+	}
 
 	useAppIconInDock()
 	var status = 0
@@ -200,6 +460,9 @@ private fun runGui() {
 			val mainFrame = remember { mainFrameRef }
 			val closeScope = rememberCoroutineScope()
 			val closeApp: () -> Unit = {
+				if (!stageController.mainWindowState().visible && viewModel.state.value.projectDirty) {
+					stageController.setMainWindow(visible = true, focus = true)
+				}
 				viewModel.withSavedChanges {
 					if (!quitByUser.compareAndSet(false, true)) return@withSavedChanges
 					mainFrame.get()?.let { MainWindowModes.windowedSize(it) }?.let { AppSettings.rememberWindowSize(it.width.toFloat(), it.height.toFloat()) }
@@ -274,51 +537,149 @@ private fun runGui() {
 			// the app bar in the system title-bar area.
 			// A language switch replaces it too: text is read through tr() wherever it is composed,
 			// remembered, or handed to Swing, so only a fresh composition shows none of the old language.
+			val mainVisible by stageController.mainWindowVisible.collectAsState()
+			val focusMainRequests by stageController.focusMainRequests.collectAsState()
+			val stageWindows by stageController.windows.collectAsState()
+			val exitRequested by companionExitRequested.collectAsState()
+
+			LaunchedEffect(companionMode) {
+				if (companionMode) {
+					// Mark startup healthy even if companion runs with zero visible windows.
+					AppSettings.finishGraphicsStartupSession()
+				}
+			}
+
+			LaunchedEffect(exitRequested) {
+				if (exitRequested) {
+					watchdog.arm()
+					try {
+						viewModel.closeCubismBeforeWindowDisposal()
+						SkiaGpu.disposeAllWindows()
+					} finally {
+						exitApplication()
+					}
+				}
+			}
+
+			val mainCloseAction: () -> Unit = {
+				if (companionMode) {
+					stageController.setMainWindow(visible = false)
+				} else {
+					closeApp()
+				}
+			}
+
 			CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides exceptionHandlers) {
-				key(windowTransparent, windowLanguage) {
-					Window(
-						onCloseRequest = closeApp,
-						title = tr("app.title"),
-						icon = painterResource("icons/psd2live.png"),
-						state = windowState,
-						undecorated = windowTransparent || (!NativeTitleBar.supported && !io.github.psd2live.ui.utils.MacShell.active &&
-							!NativeTitleBar.useSystemTitleBar(windowTransparent)),
-						transparent = windowTransparent,
-					) {
-						if (io.github.psd2live.ui.utils.MacShell.active && !window.isUndecorated && !NativeTitleBar.supported) {
-							io.github.psd2live.ui.utils.MacShell.installChrome(window)
-						}
-						val titleBar = remember(window) {
-							if (window.isUndecorated || MainWindowModes.isLinux || !NativeTitleBar.supported) null else NativeTitleBar.install(window)
-						}
-						DisposableEffect(window) {
-							mainFrame.set(window)
-							val focusListener = object : java.awt.event.WindowFocusListener {
-								override fun windowGainedFocus(e: java.awt.event.WindowEvent?) {
-									instanceRegistry.markActive()
-								}
-								override fun windowLostFocus(e: java.awt.event.WindowEvent?) = Unit
-							}
-							window.addWindowFocusListener(focusListener)
-							val uninstall = MainWindowModes.install(window)
-							onDispose {
-								window.removeWindowFocusListener(focusListener)
-								SkiaGpu.disposeWindow(window)
-								uninstall()
-								mainFrame.compareAndSet(window, null)
-							}
-						}
-						val windowMode by AppSettings.windowModeFlow.collectAsState()
-						LaunchedEffect(window, windowMode) { MainWindowModes.apply(window, windowMode) }
-						androidx.compose.runtime.CompositionLocalProvider(io.github.psd2live.ui.views.LocalAwtWindow provides window,
-							LocalNativeTitleBar provides titleBar) {
-							PSD2LiveApp(
-								viewModel = viewModel,
-								window = window,
-								windowState = windowState,
-								onCloseRequest = closeApp,
-								agentMcp = agentMcp,
+				StageWindowsHost(
+					controller = stageController,
+					viewModel = viewModel,
+					onExpandMainEditor = { stageController.setMainWindow(visible = true, focus = true) },
+				)
+
+				val traySupported = remember { runCatching { java.awt.SystemTray.isSupported() }.getOrDefault(false) }
+				if (companionMode || !mainVisible) {
+					if (traySupported) {
+						Tray(
+							icon = painterResource("icons/psd2live.png"),
+							tooltip = tr("stage.tray.tooltip"),
+							onAction = { stageController.setMainWindow(visible = true, focus = true) },
+						) {
+							Item(
+								text = if (mainVisible) tr("stage.tray.hideEditor") else tr("stage.action.openEditor"),
+								onClick = { stageController.setMainWindow(visible = !mainVisible, focus = true) },
 							)
+							Item(
+								text = tr("stage.tray.openPreview"),
+								onClick = {
+									stageController.openWindow(
+										StageWindowSpec(
+											windowId = "preview",
+											module = "preview",
+											forceReopen = true,
+										),
+									)
+								},
+							)
+							if (stageWindows.any { it.snapshot.open }) {
+								Item(
+									text = tr("stage.tray.closeAllWindows"),
+									onClick = { stageController.closeWindow(closeAll = true) },
+								)
+							}
+							Separator()
+							Item(
+								text = tr("stage.tray.quit"),
+								onClick = closeApp,
+							)
+						}
+					} else if (!mainVisible && stageWindows.none { it.snapshot.open }) {
+						// Keeps Compose application{} alive when no visible window is mounted and SystemTray is unavailable.
+						Window(
+							onCloseRequest = {},
+							visible = false,
+							undecorated = true,
+							state = androidx.compose.ui.window.rememberWindowState(size = DpSize(1.dp, 1.dp)),
+						) {}
+					}
+				}
+
+				if (mainVisible) {
+					key(windowTransparent, windowLanguage) {
+						Window(
+							onCloseRequest = mainCloseAction,
+							title = tr("app.title"),
+							icon = painterResource("icons/psd2live.png"),
+							state = windowState,
+							undecorated = windowTransparent || (!NativeTitleBar.supported && !io.github.psd2live.ui.utils.MacShell.active &&
+								!NativeTitleBar.useSystemTitleBar(windowTransparent)),
+							transparent = windowTransparent,
+						) {
+							if (io.github.psd2live.ui.utils.MacShell.active && !window.isUndecorated && !NativeTitleBar.supported) {
+								io.github.psd2live.ui.utils.MacShell.installChrome(window)
+							}
+							val titleBar = remember(window) {
+								if (window.isUndecorated || MainWindowModes.isLinux || !NativeTitleBar.supported) null else NativeTitleBar.install(window)
+							}
+							LaunchedEffect(window, focusMainRequests) {
+								if (focusMainRequests > 0L) {
+									DesktopStageWindowController.raiseAwtWindow(window)
+								}
+							}
+							DisposableEffect(window) {
+								mainFrame.set(window)
+								stageController.attachMainWindow(window)
+								val focusListener = object : java.awt.event.WindowFocusListener {
+									override fun windowGainedFocus(e: java.awt.event.WindowEvent?) {
+										stageController.noteMainWindowFocus(true)
+										instanceRegistry?.markActive()
+									}
+									override fun windowLostFocus(e: java.awt.event.WindowEvent?) {
+										stageController.noteMainWindowFocus(false)
+									}
+								}
+								window.addWindowFocusListener(focusListener)
+								val uninstall = MainWindowModes.install(window)
+								onDispose {
+									window.removeWindowFocusListener(focusListener)
+									stageController.noteMainWindowFocus(false)
+									stageController.detachMainWindow(window)
+									SkiaGpu.disposeWindow(window)
+									uninstall()
+									mainFrame.compareAndSet(window, null)
+								}
+							}
+							val windowMode by AppSettings.windowModeFlow.collectAsState()
+							LaunchedEffect(window, windowMode) { MainWindowModes.apply(window, windowMode) }
+							androidx.compose.runtime.CompositionLocalProvider(io.github.psd2live.ui.views.LocalAwtWindow provides window,
+								LocalNativeTitleBar provides titleBar) {
+								PSD2LiveApp(
+									viewModel = viewModel,
+									window = window,
+									windowState = windowState,
+									onCloseRequest = mainCloseAction,
+									agentMcp = agentMcp,
+								)
+							}
 						}
 					}
 				}
@@ -331,7 +692,7 @@ private fun runGui() {
 	}
 	watchdog.arm()
 	shutdown()
-	if (status == 0 && quitByUser.get()) {
+	if (status == 0 && (quitByUser.get() || companionMode)) {
 		runCatching { AppSettings.finishGraphicsStartupSession() }.onFailure { it.printStackTrace() }
 		runCatching { AppSettings.finishCanvasBackgroundSession() }.onFailure { it.printStackTrace() }
 	}

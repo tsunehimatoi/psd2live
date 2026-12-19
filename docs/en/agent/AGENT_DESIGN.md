@@ -31,6 +31,7 @@ This page describes the design boundaries and verification checklist for Agent /
   - Explicit modifier stacks (`modifier_*`) and algorithm plugins (`plugin_*` / `plugin_dev_*`) likewise commit through isolated candidates and CAS.
 - **Strict contracts & errors**: Every public operation declares `request` and `outputSchema` in the registry (background jobs also declare terminal `jobResultSchema`). The `full` toolset publishes `outputSchema` in `tools/list`; the default slim toolset (`core`) omits it to save context while still validating responses and exposing it via `workspace_get_operation`. Failures return structured error codes and conflict context. A successful job poll does not mean business success—always check terminal `status`.
 - **Summary-first observation**: Start with `workspace_overview` / `workspace_inspect` for summaries, then expand by target and pagination. Preview renders use fixed canvas cameras and clearly separate source artwork, reference images, and runtime models.
+- **Desktop companion window boundary**: `stage_*` delegates through the neutral `WorkspaceStageController` contract in `application` with zero UI/Compose coupling. Companion mode shares the live `WorkspaceHost` and `PSD2LiveViewModel`, starts without the main editor window, pops out single-module windows by Dock ID, and expands to the full editor on demand; pure headless servers return `stage_unavailable`.
 
 ---
 

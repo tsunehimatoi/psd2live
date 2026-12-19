@@ -92,8 +92,9 @@ class AgentMcpController(
     /** Told of every tool call any endpoint this controller starts serves. */
     private val observer: AgentCallObserver? = null,
     private val instanceRegistry: io.github.psd2live.application.AppInstanceRegistry? = null,
+    private val stageController: io.github.psd2live.application.WorkspaceStageController? = null,
 ) : AutoCloseable {
-    private val operations = WorkspaceOperations(workspace, instanceRegistry = instanceRegistry)
+    private val operations = WorkspaceOperations(workspace, instanceRegistry = instanceRegistry, stageController = stageController)
     private var service: AgentMcpService? = null
     private var closed = false
     private val _settings = MutableStateFlow(store.load())

@@ -39,7 +39,7 @@ internal data class GlobalCliOptions(
 	val jsonOutput: Boolean get() = outputFormat == "json"
 }
 
-private val CLI_SUBCOMMANDS = setOf("mcp", "server", "call", "help", "export", "targets", "animation", "cubism")
+private val CLI_SUBCOMMANDS = setOf("mcp", "companion", "server", "call", "help", "export", "targets", "animation", "cubism")
 
 internal fun parseOutputFormatValue(raw: String): String = when (raw.trim().lowercase(java.util.Locale.ROOT)) {
 	"json" -> "json"
@@ -113,6 +113,10 @@ internal fun runHeadlessCli(rawCommand: List<String>) {
 		if (UserData().clear()) return
 		System.err.println(tr("app.alreadyRunning"))
 		exitProcess(1)
+	}
+	if (command.first() == "companion") {
+		System.err.println("`psd2live companion` requires the desktop PSD2Live binary (not psd2live-headless).")
+		exitProcess(CLI_EXIT_USAGE_ERROR)
 	}
 	if (command.first() == "mcp") {
 		if (command.getOrNull(1) == "stdio") {

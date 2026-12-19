@@ -19,6 +19,10 @@
    - 操作一覧：`python tools/mcp_proxy.py operations`
    - Python 呼び出し：`from mcp_proxy import Client` ののち `call` / `edit` を実行（両ツールセット対応、バックグラウンドジョブは終端まで自動待機）
 5. 接続後、まず `workspace_overview` または `workspace_inspect` を呼び出して、実際のオブジェクト ID、パラメータ、現在の `project_id`、および不透明トークン `state` を取得します。
+6. **デスクトップコンパニオンモード（メインウィンドウなし・オンデマンド表示）**：Agent 主導で作業しつつ、必要なときだけリアルタイムプレビューや単一の Dock モジュールをデスクトップにポップアウトしたい場合は、デスクトップ版をコンパニオンモードで起動します。
+   - フォアグラウンド：`psd2live companion` または `psd2live server start --companion [--open <ファイル>]`
+   - バックグラウンド常駐：`psd2live server start --companion --daemon [--open <ファイル>]`
+   - コンパニオンモードはフルエディタウィンドウを開かず、人間向けのスタート画面や導入ガイドをスキップしてシステムトレイに常駐します。Agent は `stage_*` で任意の Dock モジュール（`preview`、`parameters`、`physics`、`history`、`atlas` など）を独立ウィンドウとして開閉でき、ユーザーはいつでも「エディタを開く」からメインウィンドウへシームレスに展開できます。完全ヘッドレスの `psd2live mcp` ではデスクトップウィンドウは利用できません（`workspace_capabilities` は `stage_windows: false` を返します）。
 
 同じ設定パネルで有効 / 無効、ポート（`1024–65535`、既定 `23871`）、アクセストークン（`32–256` 文字の ASCII 英数字 / `-` / `_`）、ツールセットモードを変更できます。適用するとエンドポイントが再起動しますが、プロセス内のジョブとリクエスト重複排除記録は維持されます。接続済みホストは再接続が必要で、ポートやトークンを変更した場合はホスト側の設定も合わせて更新してください。
 
@@ -36,7 +40,7 @@
 ツール一覧のサイズを抑え、ほとんどの MCP ホストに適したモードです。
 
 - **単体ツール**：`workspace_overview`、`workspace_inspect`、`workspace_list_operations`、`workspace_get_operation`、`workspace_apply_edits`、`workspace_preview_edits`、`rig_deform`、`keyform_apply`、およびインテントツール `author_axis`、`author_physics`、`author_compile`。
-- **ファミリーツール**：`view`、`parameter`、`motion`、`expression`、`hit_area`、`pose`、`skeleton`、`path`、`physics`、`simulation`、`swing`、`modifier`、`plugin_dev`、`source_paint`、`snapshot`、`history`、`project`、`job`。
+- **ファミリーツール**：`view`、`parameter`、`motion`、`expression`、`hit_area`、`pose`、`skeleton`、`path`、`physics`、`simulation`、`swing`、`modifier`、`plugin_dev`、`source_paint`、`snapshot`、`history`、`project`、`job`、`stage`。
   - 呼び出し形式は `{"op": "<サブ操作>", "request": {...}, "wait_ms": 20000}` で、`<ファミリー>_<サブ操作>` に対応します（例：`motion` + `set_key` は `motion_set_key` を実行）。
   - 対象メンバーはレジストリ上で該当プレフィックスを持つ全操作ですが、対話ドラフト・試聴・リアルタイムプレビューセッション（`skeleton_draft_*`、`physics_audition*`、`*_preview*`）、履歴注釈、グローバル物理プリセットライブラリは除きます。
   - 入力スキーマはメンバー項目のフラットな和集合（`oneOf` / `const` / `$ref` なし）として公開し、各 `op` の必須項目はツール説明に列挙します。実行時は対象操作の厳密なスキーマで検証されます。
@@ -116,6 +120,7 @@
 | `unsaved_changes` | — | プロジェクト切替 / 新規作成時に未保存変更あり。保存するか `discard_unsaved: true` を明示 |
 | `workspace_busy` | — | ワークスペースが処理中。完了を待ってから状態を再取得 |
 | `mesh_check_timeout` | — | 分断メッシュ検査がタイムアウト |
+| `stage_unavailable` | `operation`, `recovery_hint` | 完全ヘッドレス起動のためデスクトップウィンドウ非対応。`psd2live companion` / `server start --companion` を起動するか `view_render_model` にフォールバック |
 | `out_of_memory` / `stack_overflow` | `exception_type` | リソース枯渇。キャンバス・レイヤー規模や階層深度を下げて再試行 |
 | `io_error` / `permission_denied` | — | ローカルファイルパス、権限、ディスク I/O の問題 |
 | `invalid_state` / `operation_failed` | — | 前提条件未達（プロジェクト未読み込みなど）やその他の実行失敗 |
@@ -287,6 +292,18 @@ View 系操作はキャプチャしたコミット済みモデルから直接 PN
 | `plugin_list` / `plugin_inspect` / `plugin_install` / `plugin_enable` / `plugin_disable` / `plugin_uninstall` | アルゴリズムプラグインの一覧・詳細・インストール（ローカルディレクトリ、ZIP、Git URL + 任意 `ref`）・有効 / 無効・アンインストール（組み込みアルゴリズムは有効 / 無効のみ、アンインストール不可）。`plugin_list` 以外はすべてバックグラウンドジョブ。記述子の `context_version` / `provides` / `requires` がコンテキスト版と依存を宣言 |
 | `plugin_dev_contract` / `plugin_dev_scaffold` / `plugin_dev_list` / `plugin_dev_register` / `plugin_dev_build` / `plugin_dev_export` / `plugin_dev_detach` | プラグイン開発の一連ループ：ホスト契約とサンプルの照会、独立 Kotlin / Gradle プロジェクトのバックグラウンド生成、ローカルソースの一覧 / 登録、候補成果物のバックグラウンドビルド封止、インストール可能 ZIP の書き出し（[開発ビルドの共有](../guide/ALGORITHM_PLUGINS.md)）、ソース登録解除 |
 
+### 5.10 デスクトップコンパニオンウィンドウ（`stage_*`）
+
+デスクトップ GUI およびコンパニオンモード（`psd2live companion` / `psd2live server start --companion`）で利用でき、プロジェクトを開いていなくても実行できます。各ウィンドウは単一の Dock モジュールをネイティブリサイズ対応のカスタムタイトルバー殻に収めて表示します。複数モジュールを同時に見たい場合は別の `window_id` で独立ウィンドウを追加します。
+
+| 操作 | 説明と主な制約 |
+| --- | --- |
+| `stage_catalog` | ポップアウト可能な全 Dock モジュール ID（`preview`、`canvas`、`hierarchy`、`skeleton`、`layers`、`history`、`parameters`、`inspector`、`tools`、`mesh`、`settings`、`animation`、`animationEditor`、`physics`、`simulation`、`interior`、`shadow`、`logicGraph`、`atlas`、`texture`、`materials`、`log`）と、このインスタンスでのデスクトップウィンドウ対応状況を返す |
+| `stage_open` | `window_id`（既定は `module` と同じ）を指定して単一モジュールウィンドウを冪等に開く／更新。`title`、`width` / `height`、`always_on_top`、`transparent`、`focus`（初回は既定で前面表示、更新時は既定でフォーカスを奪わない）、および任意の `pose` / `reset_pose` / `camera` に対応。ユーザーが手動で閉じたウィンドウ（`closed_by: "user"`）は `force_reopen: true` がない限り再表示せず `skipped_user_closed: true` を返す |
+| `stage_list` | 現在開いているウィンドウと最近閉じたウィンドウの一覧（`closed_by: "user" \| "agent"` を含む）およびメインエディタの表示状態を取得 |
+| `stage_close` | `window_id` 指定で単一ウィンドウを閉じる、または `all: true` で全コンパニオンウィンドウを閉じる |
+| `stage_main_window` | メインエディタウィンドウの表示・非表示・フォーカスを制御（`visible`、`focus`）し、コンパニオン状態とフルエディタをシームレスに切り替え |
+
 ---
 
 ## 6. 最小呼び出し例
@@ -346,5 +363,6 @@ View 系操作はキャプチャしたコミット済みモデルから直接 PN
 - [インテント操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
 - [補助状態操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
 - [MCP ツールカタログとファミリー定義](../../../src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
+- [コンパニオンステージウィンドウ操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceStageOperations.kt)
 - [Git 履歴とストレージメンテナンス操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
 - [プロジェクトストレージ](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)

@@ -1347,7 +1347,7 @@ private fun EditorWorkspace.withPoseOf(other: EditorWorkspace): EditorWorkspace 
 }
 
 @Composable
-private fun DockModuleContent(
+internal fun DockModuleContent(
 	id: String,
 	state: PSD2LiveState,
 	vm: PSD2LiveViewModel,

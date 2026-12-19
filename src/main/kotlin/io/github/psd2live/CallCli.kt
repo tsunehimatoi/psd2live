@@ -192,10 +192,15 @@ internal object McpTargetResolver {
 			}
 		}
 
-		// Priority: active GUI instance > sole headless instance.
+		// Priority: active GUI instance > active companion instance > sole headless instance.
 		val guiInstances = withMcp.filter { it.kind == RunningInstanceInfo.KIND_GUI }
 		if (guiInstances.isNotEmpty()) {
 			return guiInstances.maxByOrNull { it.lastActiveAt }
+		}
+
+		val companionInstances = withMcp.filter { it.kind == RunningInstanceInfo.KIND_COMPANION }
+		if (companionInstances.isNotEmpty()) {
+			return companionInstances.maxByOrNull { it.lastActiveAt }
 		}
 
 		val headlessInstances = withMcp.filter { it.kind == RunningInstanceInfo.KIND_HEADLESS }

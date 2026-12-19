@@ -31,6 +31,11 @@ internal class WorkspaceCapabilityDisabledException(
 ) : IllegalStateException(
     "Operation '$operation' requires capability '${capability.key}', which is disabled under strict scope '$activeScope'.",
 )
+internal class WorkspaceStageUnavailableException(
+    val operation: String,
+) : IllegalStateException(
+    "Operation '$operation' requires a desktop or companion PSD2Live instance; this server is running headless without a windowing host.",
+)
 
 /** The same machine-readable failure is retained by jobs and returned by transport adapters. */
 @ConsistentCopyVisibility
@@ -108,6 +113,7 @@ internal data class WorkspaceFailure private constructor(
                 is WorkspaceTileCollision -> "tile_collides"
                 is WorkspaceRequestValidationException, is WorkspaceValidationException -> "invalid_request"
                 is WorkspaceCapabilityDisabledException -> "capability_disabled"
+                is WorkspaceStageUnavailableException -> "stage_unavailable"
                 is WorkspaceOutputContractFailure -> "output_contract"
                 is WorkspaceConflict -> "state_conflict"
                 is WorkspaceProjectConflict -> "project_conflict"
@@ -141,6 +147,13 @@ internal data class WorkspaceFailure private constructor(
                         put(
                             "recovery_hint",
                             "Enable capability '${failure.capability.key}' by switching scope (e.g. X-PSD2Live-Scope: ${if (failure.capability == OperationCapability.DEV) "all" else "p2lrt"}) or disabling strict_scope.",
+                        )
+                    }
+                    is WorkspaceStageUnavailableException -> {
+                        put("operation", failure.operation)
+                        put(
+                            "recovery_hint",
+                            "Start a desktop companion instance with `psd2live companion` or `psd2live server start --companion`, or fall back to off-screen `view_render_model` captures.",
                         )
                     }
                     is WorkspaceOutputContractFailure -> {

@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
  */
 internal object ServerCli {
 	internal const val USAGE = """Usage:
-  psd2live server start [--daemon] [--port N] [--store DIR] [--profile core|full] [--shape minimal|grouped|flat]
+  psd2live server start [--daemon] [--companion] [--port N] [--store DIR] [--profile core|full] [--shape minimal|grouped|flat]
                         [--scope cubism|p2lrt|all] [--strict-scope] [--idle-timeout SEC] [--capture-dir DIR]
                         [--open FILE] [--instances-dir DIR] [--token T] [--locale TAG] [--output text|json]
   psd2live server list [--instances-dir DIR] [--output text|json]
@@ -47,6 +47,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 
 	internal data class StartOptions(
 		val daemon: Boolean = false,
+		val companion: Boolean = false,
 		val port: Int = DEFAULT_MCP_PORT,
 		val store: Path? = null,
 		val profile: AgentToolProfile = AgentToolProfile.CORE,
@@ -86,6 +87,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 
 	internal data class StartedDaemonInfo(
 		val instanceId: String,
+		val kind: String = RunningInstanceInfo.KIND_HEADLESS,
 		val pid: Long,
 		val endpoint: String,
 		val token: String,
@@ -102,6 +104,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 	internal fun parseStartOptions(args: List<String>, defaultJson: Boolean = false): StartOptions? {
 		if (args.any { it == "--help" || it == "-h" }) return null
 		var daemon = false
+		var companion = false
 		var port = DEFAULT_MCP_PORT
 		var store: Path? = null
 		var rawShape: String? = null
@@ -125,6 +128,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 			val arg = args[i]
 			when {
 				arg == "--daemon" -> daemon = true
+				arg == "--companion" -> companion = true
 				arg == "--port" -> {
 					val raw = nextVal(arg)
 					port = raw.toIntOrNull()?.takeIf { it in 0..65535 }
@@ -159,6 +163,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		}
 		return StartOptions(
 			daemon = daemon,
+			companion = companion,
 			port = port,
 			store = store,
 			profile = profile,
@@ -273,7 +278,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 	}
 
 	internal fun buildMcpArgs(options: StartOptions, includeTokenArg: Boolean = true): List<String> = buildList {
-		add("mcp")
+		add(if (options.companion) "companion" else "mcp")
 		add("--port"); add(options.port.toString())
 		options.store?.let { add("--store"); add(it.toString()) }
 		add("--shape"); add(options.shape)
@@ -328,12 +333,16 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 			return CLI_EXIT_OK
 		}
 		if (!options.daemon) {
+			if (options.companion) {
+				throw CliUsageException("Foreground `--companion` requires the desktop PSD2Live binary (run `psd2live companion` or `psd2live server start --companion`).")
+			}
 			return HeadlessMcp.run(buildMcpArgs(options))
 		}
 		val started = startDaemon(options)
 		if (options.json) {
 			stdout.println(PRETTY_JSON.encodeToString(JsonObject.serializer(), buildJsonObject {
 				put("instance", started.instanceId)
+				put("kind", started.kind)
 				put("pid", started.pid)
 				put("endpoint", started.endpoint)
 				put("profile", started.profile)
@@ -347,6 +356,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 			}))
 		} else {
 			stdout.println("instance ${started.instanceId}")
+			stdout.println("kind ${started.kind}")
 			stdout.println("pid ${started.pid}")
 			stdout.println("endpoint ${started.endpoint}")
 			stdout.println("shape ${started.shape}")
@@ -374,7 +384,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		val logFile = logsDir.resolve("server-${LOG_TIMESTAMP.format(Instant.now())}-${ProcessHandle.current().pid()}.log")
 		Files.createFile(logFile)
 		AppInstanceRegistry.restrictPermissions(logFile)
-		val command = buildDaemonCommand(buildMcpArgs(options, includeTokenArg = false))
+		val command = buildDaemonCommand(buildMcpArgs(options, includeTokenArg = false), companion = options.companion)
 		val extraEnv = buildMap {
 			options.token?.let { put(HeadlessMcp.ENV_TOKEN, it) }
 		}
@@ -463,6 +473,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 
 			return StartedDaemonInfo(
 				instanceId = readyInstanceId,
+				kind = if (options.companion) RunningInstanceInfo.KIND_COMPANION else RunningInstanceInfo.KIND_HEADLESS,
 				pid = spawned.pid,
 				endpoint = readyEndpoint,
 				token = readyToken,
@@ -523,20 +534,28 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		)
 	}
 
-	private fun buildDaemonCommand(mcpArgs: List<String>): List<String> {
+	internal fun buildDaemonCommand(mcpArgs: List<String>, companion: Boolean = false): List<String> {
 		val javaBin = ProcessHandle.current().info().command().orElse(
 			Path.of(System.getProperty("java.home"), "bin", if (isWindows()) "java.exe" else "java").toString(),
 		)
 		val classpath = System.getProperty("java.class.path").orEmpty()
+		val runtimeDir = System.getProperty("psd2live.runtime.dir")?.takeIf { it.isNotBlank() }
 		return buildList {
 			add(javaBin)
-			add("-Djava.awt.headless=true")
+			if (!companion) {
+				add("-Djava.awt.headless=true")
+			} else {
+				add("-Dsun.java2d.uiScale.enabled=true")
+			}
+			add("-Dfile.encoding=UTF-8")
+			runtimeDir?.let { add("-Dpsd2live.runtime.dir=$it") }
 			add("--enable-native-access=ALL-UNNAMED")
+			add("--sun-misc-unsafe-memory-access=allow")
 			if (classpath.isNotBlank()) {
 				add("-cp")
 				add(classpath)
 			}
-			add("io.github.psd2live.HeadlessMainKt")
+			add(if (companion) "io.github.psd2live.MainKt" else "io.github.psd2live.HeadlessMainKt")
 			addAll(mcpArgs)
 		}
 	}

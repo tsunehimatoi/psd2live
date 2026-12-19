@@ -81,6 +81,15 @@ internal object WorkspaceResultSchema {
                 ),
                 setOf("code", "message", "operation", "capability", "active_scope", "recovery_hint"),
             ),
+            obj(
+                linkedMapOf(
+                    "code" to constant("stage_unavailable"),
+                    "message" to string(),
+                    "operation" to handle(),
+                    "recovery_hint" to string(),
+                ),
+                setOf("code", "message", "operation", "recovery_hint"),
+            ),
             branch(constant("output_contract"), mapOf("field" to string(), "operation" to handle())),
             obj(linkedMapOf("code" to constant("invalid_edit"), "message" to string()) + batchFailureFields, setOf("code", "message", "edit_index", "edit_operation")),
             obj(linkedMapOf("code" to constant("not_generated"), "message" to string()) + batchFailureFields, setOf("code", "message")),

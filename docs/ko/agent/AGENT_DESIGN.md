@@ -31,6 +31,7 @@
   - 명시적 모디파이어 스택(`modifier_*`)과 알고리즘 플러그인(`plugin_*` / `plugin_dev_*`) 역시 통합 격리 후보와 CAS 커밋을 거칩니다.
 - **엄격한 계약과 오류**: 공개 작업은 모두 레지스트리에 `request`와 `outputSchema`를 선언합니다(백그라운드 작업은 종료 상태 `jobResultSchema` 추가 포함). 전체 도구 세트에서는 `tools/list`에 `outputSchema`를 게시하고, 기본 경량 도구 세트(`core`)에서는 컨텍스트 크기를 줄이기 위해 게시를 생략하되 동일하게 계약 검증을 수행하며 `workspace_get_operation`으로 조회할 수 있습니다. 실패 시에는 구조화된 오류 코드와 충돌 컨텍스트를 반환합니다. 작업 조회 성공이 비즈니스 성공을 의미하지는 않으므로 반드시 종료 상태 `status`를 확인해야 합니다.
 - **요약 우선 관찰**: 먼저 `workspace_overview` / `workspace_inspect`로 요약을 조회한 뒤 대상과 페이지네이션으로 확장합니다. 미리보기 렌더링은 고정 캔버스 카메라를 사용하며 원본 소재, 레퍼런스 이미지, 런타임 모델을 명확히 구분합니다.
+- **데스크톱 컴패니언 창 경계**: `stage_*`는 `application` 계층의 중립 계약 `WorkspaceStageController`를 통해 데스크톱 계층에 위임되며 UI/Compose 역의존성을 두지 않습니다. 컴패니언 모드는 동일한 `WorkspaceHost`와 `PSD2LiveViewModel`을 공유해 메인 창 없이 상주하며 Dock ID별 단일 모듈 창 팝아웃과 전체 편집기 전환을 지원하고, 순수 헤드리스 서버는 `stage_unavailable`을 반환합니다.
 
 ---
 

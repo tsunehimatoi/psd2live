@@ -9,7 +9,8 @@ import kotlinx.coroutines.withContext
 internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
                                    presetLibrary: WorkspacePhysicsPresetLibrary = WorkspacePhysicsPresetLibrary.shared,
                                    private val instanceRegistry: AppInstanceRegistry? = null,
-                                   val captureDirectory: java.nio.file.Path = WorkspaceViewCaptureSandbox.defaultCaptureDirectory()) : AutoCloseable {
+                                   val captureDirectory: java.nio.file.Path = WorkspaceViewCaptureSandbox.defaultCaptureDirectory(),
+                                   private val stageController: WorkspaceStageController? = null) : AutoCloseable {
     private val requests = WorkspaceRequestExecutor(workspace)
     val registry = WorkspaceOperationRegistry(requests)
     private val jobs = WorkspaceJobs()
@@ -49,6 +50,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
         registerRigModuleOperations(registry, workspace)
         registerHistoryGitOperations(registry, workspace, jobs)
         registerHelpOperations(registry)
+        registerStageOperations(registry, workspace, stageController)
         registerAgentExtrasOperations(registry, workspace, jobs, captureDirectory)
         registerProjectParityOperations(registry, workspace, jobs)
         registerInstanceAwarenessOperations()
@@ -359,6 +361,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
                 "scopes" to s.array(s.choices(*OperationCapability.entries.map { it.key }.toTypedArray())),
                 "strict_scope" to s.boolean(),
                 "cubism_core_available" to s.boolean(),
+                "stage_windows" to s.boolean(),
                 "export_targets" to s.array(s.handle()),
                 "capture_directory" to s.handle(),
                 "operation_counts" to s.dictionary(s.integer(0)),
@@ -394,6 +397,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
                     put("scopes", JsonArray(session.capabilities.map { JsonPrimitive(it.key) }))
                     put("strict_scope", session.strictScope)
                     put("cubism_core_available", cubismCoreAvailable)
+                    put("stage_windows", stageController?.available == true)
                     put("export_targets", JsonArray(exportTargets.map(::JsonPrimitive)))
                     put("capture_directory", effectiveCaptureDir.toString())
                     put("operation_counts", buildJsonObject { counts.forEach { (cap, count) -> put(cap.key, count) } })

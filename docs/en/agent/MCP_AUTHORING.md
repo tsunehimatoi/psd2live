@@ -19,6 +19,10 @@ This page covers connecting to PSD2Live's local MCP server, toolset modes, share
    - List operations: `python tools/mcp_proxy.py operations`
    - Python client: `from mcp_proxy import Client`, then `call` / `edit` (works in both toolset modes and automatically waits for background jobs to finish)
 5. After connecting, call `workspace_overview` or `workspace_inspect` first to read actual object IDs, parameters, the current `project_id`, and the opaque `state` token.
+6. **Desktop Companion Mode (windowless start with on-demand module popouts)**: When an agent drives the project and the user only wants live interactive previews or specific panels without opening the full editor, start the desktop binary in companion mode:
+   - Foreground: `psd2live companion` or `psd2live server start --companion [--open <file>]`
+   - Background daemon: `psd2live server start --companion --daemon [--open <file>]`
+   - Companion mode starts without the main editor window, bypasses human onboarding/Start screens, and stays resident in the system tray. The agent can pop out any Dock module as an independent window via `stage_*` (`preview`, `parameters`, `physics`, `history`, `atlas`, etc.), and the user can click **Open Editor** at any time to expand the full workspace. Pure headless `psd2live mcp` does not provide desktop windows (`workspace_capabilities` reports `stage_windows: false`).
 
 The same settings panel controls the enable toggle, port (`1024–65535`, default `23871`), access token (`32–256` ASCII letters/digits/`-`/`_`), and toolset mode. Applying changes restarts the endpoint while keeping in-process jobs and request deduplication records; connected hosts must reconnect, and port/token changes must be mirrored in host config.
 
@@ -36,7 +40,7 @@ The toolset mode only controls which tools appear in `tools/list`. All public op
 Keeps the tool list compact for most MCP hosts:
 
 - **Individual tools**: `workspace_overview`, `workspace_inspect`, `workspace_list_operations`, `workspace_get_operation`, `workspace_apply_edits`, `workspace_preview_edits`, `rig_deform`, `keyform_apply`, plus intent tools `author_axis`, `author_physics`, and `author_compile`.
-- **Family tools**: `view`, `parameter`, `motion`, `expression`, `hit_area`, `pose`, `skeleton`, `path`, `physics`, `simulation`, `swing`, `modifier`, `plugin_dev`, `source_paint`, `snapshot`, `history`, `project`, and `job`.
+- **Family tools**: `view`, `parameter`, `motion`, `expression`, `hit_area`, `pose`, `skeleton`, `path`, `physics`, `simulation`, `swing`, `modifier`, `plugin_dev`, `source_paint`, `snapshot`, `history`, `project`, `job`, and `stage`.
   - Called as `{"op": "<sub_op>", "request": {...}, "wait_ms": 20000}`, mapping to `<family>_<sub_op>` (for example, `motion` + `set_key` executes `motion_set_key`).
   - Includes all registered operations with that prefix except interactive drafts, auditioning, live preview sessions (`skeleton_draft_*`, `physics_audition*`, `*_preview*`), history annotations, and the global physics preset library.
   - Input schemas expose a flat union of member fields (without `oneOf`/`const`/`$ref`), with per-`op` required fields listed in the tool description; execution still validates strictly against the target operation's exact schema.
@@ -116,6 +120,7 @@ All error fields are flattened at the top level of `error` (e.g. `error.code`, `
 | `unsaved_changes` | — | Switching/creating a project with unsaved changes; save first or pass `discard_unsaved: true` |
 | `workspace_busy` | — | Workspace is busy; wait for the active operation to finish and re-read state |
 | `mesh_check_timeout` | — | Disconnected-mesh check timed out |
+| `stage_unavailable` | `operation`, `recovery_hint` | Server is running headless without a desktop windowing host; launch `psd2live companion` / `server start --companion` or fall back to `view_render_model` |
 | `out_of_memory` / `stack_overflow` | `exception_type` | Resource exhaustion; reduce canvas/layer size or hierarchy depth and retry |
 | `io_error` / `permission_denied` | — | Local path, permission, or disk I/O error |
 | `invalid_state` / `operation_failed` | — | Precondition not met (e.g. no project loaded) or other execution failure |
@@ -287,6 +292,18 @@ See [Algorithm Plugins](../guide/ALGORITHM_PLUGINS.md). Plugin management and sc
 | `plugin_list` / `plugin_inspect` / `plugin_install` / `plugin_enable` / `plugin_disable` / `plugin_uninstall` | List, inspect, install (local folder, ZIP, or Git URL + optional `ref`), enable/disable, or uninstall algorithm plugins (built-in plugins can be disabled but not uninstalled). All except `plugin_list` are background jobs; descriptors declare `context_version`/`provides`/`requires` |
 | `plugin_dev_contract` / `plugin_dev_scaffold` / `plugin_dev_list` / `plugin_dev_register` / `plugin_dev_build` / `plugin_dev_export` / `plugin_dev_detach` | Full plugin dev loop: query host contract and examples, scaffold a standalone Kotlin/Gradle project in the background, list/register local sources, build sealed candidate artifacts, export an installable ZIP (see [Sharing Development Builds](../guide/ALGORITHM_PLUGINS.md#sharing-development-builds)), or detach sources |
 
+### 5.10 Desktop Companion Stage Windows (`stage_*`)
+
+Available in both the desktop GUI and companion mode (`psd2live companion` / `psd2live server start --companion`), without requiring an open project. Each stage window hosts a single Dock module inside a native-resizable custom titlebar shell; open additional modules as separate windows by passing distinct `window_id` values.
+
+| Operation | Description & Key Constraints |
+| --- | --- |
+| `stage_catalog` | List all pop-out Dock module IDs (`preview`, `canvas`, `hierarchy`, `skeleton`, `layers`, `history`, `parameters`, `inspector`, `tools`, `mesh`, `settings`, `animation`, `animationEditor`, `physics`, `simulation`, `interior`, `shadow`, `logicGraph`, `atlas`, `texture`, `materials`, `log`) and report whether desktop stage windows are available on this instance |
+| `stage_open` | Idempotently open or update a single-module window by `window_id` (defaults to `module`); supports `title`, `width`/`height`, `always_on_top`, `transparent`, `focus` (defaults to `true` on initial open and `false` on in-place updates), and optional `pose`/`reset_pose`/`camera`. Respects user-dismissed windows (`closed_by: "user"`) by returning `skipped_user_closed: true` unless `force_reopen: true` is passed |
+| `stage_list` | List currently open and recently closed stage windows (including `closed_by: "user" \| "agent"`) and main editor visibility |
+| `stage_close` | Close a stage window by `window_id`, or close all open stage windows with `all: true` |
+| `stage_main_window` | Show, hide, or focus the full main editor window (`visible`, `focus`) to transition seamlessly between companion mode and full editing |
+
 ---
 
 ## 6. Minimal Call Examples
@@ -346,5 +363,6 @@ Desktop installs queue inference through `~/.psd2live/locks/unlimited-svg.lock` 
 - [Intent Operations](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
 - [Auxiliary State Operations](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
 - [MCP Tool Catalog & Families](../../../src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
+- [Companion Stage Window Operations](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceStageOperations.kt)
 - [Git History & Storage Maintenance Operations](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
 - [Workspace Store](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)

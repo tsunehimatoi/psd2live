@@ -51,6 +51,7 @@ internal val AGENT_TOOL_FAMILIES = listOf(
         "manage branches and tags, diff revisions, cherry-pick, reset, squash, or run GC.") { it.startsWith("annotation") },
     AgentToolFamily("project", "Open, import, reload the PSD of, create, save or export the project. Switching projects rejects unsaved changes unless discard_unsaved is true."),
     AgentToolFamily("job", "Read, wait for, cancel or list process-local background jobs."),
+    AgentToolFamily("stage", "Open, update, list, or close interactive desktop companion windows hosting any PSD2Live Dock module (live preview canvas, parameters, physics, animation, history, atlas, etc.) or show/hide the full main editor window."),
     AgentToolFamily("help", "Search built-in PSD2Live manual pages, tutorials, and registered operations, or read any manual page as Markdown."),
 )
 

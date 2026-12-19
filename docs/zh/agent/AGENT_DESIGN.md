@@ -31,6 +31,7 @@
   - 显式修改器栈（`modifier_*`）与算法插件（`plugin_*` / `plugin_dev_*`）同样经统一隔离候选与 CAS 提交。
 - **严格契约与错误**：公开操作均在注册表中声明 `request` 与 `outputSchema`（后台任务另含终态 `jobResultSchema`）；完整工具集在 `tools/list` 中发布 `outputSchema`，默认精简工具集（`core`）省略发布以减小上下文体积，仍按契约校验返回并可通过 `workspace_get_operation` 读取。失败统一返回结构化错误码与冲突上下文；任务查询成功不代表业务成功，须检查终态 `status`。
 - **摘要优先的观察**：优先用 `workspace_overview` / `workspace_inspect` 获取摘要，再按目标与分页展开；预览渲染使用固定画布镜头，明确区分原始素材、参考图与运行时模型。
+- **桌面伴侣窗口边界**：`stage_*` 通过 `application` 层的纯数据契约 `WorkspaceStageController` 由桌面层实现，不引入 UI/Compose 反向依赖；伴侣模式共享同一 `WorkspaceHost` 与 `PSD2LiveViewModel`，支持无主窗常驻、按 ID 弹出单模块独立窗口及无缝展开完整编辑器，纯无头端则返回 `stage_unavailable`。
 
 ---
 

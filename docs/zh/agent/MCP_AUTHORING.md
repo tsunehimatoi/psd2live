@@ -19,6 +19,10 @@
    - 列出操作：`python tools/mcp_proxy.py operations`
    - Python 调用：`from mcp_proxy import Client` 后调用 `call` / `edit`（两种工具集均适用，后台任务自动等待至终态）
 5. 连接后先调用 `workspace_overview` 或 `workspace_inspect`，读取实际对象 ID、参数、当前 `project_id` 与不透明令牌 `state`。
+6. **桌面伴侣模式（无主窗按需弹窗）**：若希望由 Agent 主导工程、仅在需要时向桌面弹出交互预览或单个 Dock 模块窗口，可用桌面版启动伴侣模式：
+   - 前台启动：`psd2live companion` 或 `psd2live server start --companion [--open <文件>]`
+   - 后台守护：`psd2live server start --companion --daemon [--open <文件>]`
+   - 伴侣模式默认不显示完整主编辑器窗口并跳过人类引导页，以系统托盘常驻；Agent 可通过 `stage_*` 按模块 ID 弹出任意独立窗口（如 `preview`、`parameters`、`physics`、`history`、`atlas`），用户也可随时点击「打开完整编辑器」无缝展开主窗口。纯无头 `psd2live mcp` 不提供桌面窗口（`workspace_capabilities` 返回 `stage_windows: false`）。
 
 同一设置面板可配置：启用开关、端口（`1024–65535`，默认 `23871`）、访问令牌（`32–256` 位 ASCII 字母/数字/`-`/`_`）与工具集模式。修改并应用后会重启端点，进程内任务与请求去重记录保持不变；已连接宿主需重连，修改端口或令牌后需同步更新宿主配置。
 
@@ -36,7 +40,7 @@
 减少工具列表体积，适合绝大多数 MCP 宿主：
 
 - **单项工具**：`workspace_overview`、`workspace_inspect`、`workspace_list_operations`、`workspace_get_operation`、`workspace_apply_edits`、`workspace_preview_edits`、`rig_deform`、`keyform_apply`，以及意图工具 `author_axis`、`author_physics`、`author_compile`。
-- **族工具**：`view`、`parameter`、`motion`、`expression`、`hit_area`、`pose`、`skeleton`、`path`、`physics`、`simulation`、`swing`、`modifier`、`plugin_dev`、`source_paint`、`snapshot`、`history`、`project`、`job`。
+- **族工具**：`view`、`parameter`、`motion`、`expression`、`hit_area`、`pose`、`skeleton`、`path`、`physics`、`simulation`、`swing`、`modifier`、`plugin_dev`、`source_paint`、`snapshot`、`history`、`project`、`job`、`stage`。
   - 调用格式为 `{"op": "<子操作>", "request": {...}, "wait_ms": 20000}`，映射到 `<族>_<子操作>`（如 `motion` + `set_key` 执行 `motion_set_key`）。
   - 成员为注册表中对应前缀的全部操作，排除交互式草稿、试听、实时预览会话（`skeleton_draft_*`、`physics_audition*`、`*_preview*`）、历史注释与全局物理预设库。
   - 输入 Schema 发布成员字段的扁平并集（不含 `oneOf`/`const`/`$ref`），各 `op` 的必填字段列在工具说明中；执行时仍按目标操作的精确 Schema 严格校验。
@@ -116,6 +120,7 @@
 | `unsaved_changes` | — | 切换/新建工程时存在未保存修改；先保存或显式传 `discard_unsaved: true` |
 | `workspace_busy` | — | 工作区正忙；等待当前操作完成后重读状态 |
 | `mesh_check_timeout` | — | 断开网格检查超时 |
+| `stage_unavailable` | `operation`, `recovery_hint` | 当前实例为纯无头服务，不支持桌面伴侣窗口；改用 `psd2live companion` / `server start --companion` 或退回 `view_render_model` 出图 |
 | `out_of_memory` / `stack_overflow` | `exception_type` | 资源耗尽；减小画布/图层规模或层级深度后重试 |
 | `io_error` / `permission_denied` | — | 本地文件路径、权限或磁盘 I/O 问题 |
 | `invalid_state` / `operation_failed` | — | 业务前提不满足（如未加载工程）或其他执行失败 |
@@ -287,6 +292,18 @@ View 系列直接从捕获的已提交模型渲染 PNG，不依赖桌面截图�
 | `plugin_list` / `plugin_inspect` / `plugin_install` / `plugin_enable` / `plugin_disable` / `plugin_uninstall` | 列出/检查/安装（本地目录、ZIP 或 Git URL + 可选 `ref`）/启停/卸载算法插件（内置算法可启停不可卸载）。除 `plugin_list` 外均为后台任务；描述中的 `context_version`/`provides`/`requires` 声明上下文版本与依赖 |
 | `plugin_dev_contract` / `plugin_dev_scaffold` / `plugin_dev_list` / `plugin_dev_register` / `plugin_dev_build` / `plugin_dev_export` / `plugin_dev_detach` | 完整插件开发闭环：查询宿主契约与示例、后台生成独立 Kotlin/Gradle 脚手架、列出/登记本地源码、后台构建封存候选产物、导出可安装 ZIP（[分享开发构建](../guide/ALGORITHM_PLUGINS.md#分享开发构建)）或解绑源码 |
 
+### 5.10 桌面伴侣窗口（`stage_*`）
+
+适用于桌面 GUI 与伴侣模式（`psd2live companion` / `psd2live server start --companion`），不要求已打开工程。每个伴侣窗口承载一个独立 Dock 模块并具备原生缩放边缘与自定义标题栏；需要同时查看多个模块时使用不同 `window_id` 弹出多个窗口即可。
+
+| 操作 | 说明与关键约束 |
+| --- | --- |
+| `stage_catalog` | 列出所有可弹出的 Dock 模块 ID（`preview`、`canvas`、`hierarchy`、`skeleton`、`layers`、`history`、`parameters`、`inspector`、`tools`、`mesh`、`settings`、`animation`、`animationEditor`、`physics`、`simulation`、`interior`、`shadow`、`logicGraph`、`atlas`、`texture`、`materials`、`log`）及当前实例是否支持桌面窗口 |
+| `stage_open` | 按 `window_id`（默认同 `module`）幂等弹出或原地更新单模块独立窗口；支持 `title`、`width`/`height`、`always_on_top`、`transparent`、`focus`（首次弹出默认置前，原地更新默认静默刷新）以及可选 `pose`/`reset_pose`/`camera`。若窗口被用户手动关闭（`closed_by: "user"`），默认跳过重开并返回 `skipped_user_closed: true`，仅在显式传 `force_reopen: true` 时重新弹出 |
+| `stage_list` | 查询当前已打开及最近关闭的伴侣窗口列表（含 `closed_by: "user" \| "agent"`）与主编辑器显隐状态 |
+| `stage_close` | 按 `window_id` 关闭单个伴侣窗口，或传 `all: true` 关闭全部伴侣窗口 |
+| `stage_main_window` | 控制完整主编辑器窗口的显示、隐藏与聚焦（`visible`、`focus`），在伴侣态与完整编辑器间无缝切换 |
+
 ---
 
 ## 6. 最小调用示例
@@ -346,5 +363,6 @@ View 系列直接从捕获的已提交模型渲染 PNG，不依赖桌面截图�
 - [意图操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
 - [辅助状态操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
 - [MCP 工具目录与族定义](../../../src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
+- [伴侣舞台窗口契约与操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceStageOperations.kt)
 - [Git 历史与存储维护操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
 - [工程存储](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)

@@ -19,6 +19,10 @@
    - 작업 목록: `python tools/mcp_proxy.py operations`
    - Python 호출: `from mcp_proxy import Client` 후 `call` / `edit` 호출(두 도구 세트 모두 지원, 백그라운드 작업은 종료 상태까지 자동 대기)
 5. 연결 후 먼저 `workspace_overview` 또는 `workspace_inspect`를 호출해 실제 객체 ID, 파라미터, 현재 `project_id`, 불투명 토큰 `state`를 읽습니다.
+6. **데스크톱 컴패니언 모드(메인 창 없이 온디맨드 모듈 팝아웃)**: Agent가 프로젝트를 주도하면서 필요할 때만 실시간 미리보기나 단일 Dock 모듈 창을 데스크톱에 띄우고 싶다면 데스크톱 바이너리를 컴패니언 모드로 실행합니다.
+   - 포그라운드: `psd2live companion` 또는 `psd2live server start --companion [--open <파일>]`
+   - 백그라운드 데몬: `psd2live server start --companion --daemon [--open <파일>]`
+   - 컴패니언 모드는 전체 메인 편집기 창을 열지 않고 사용자용 시작 화면/가이드를 건너뛴 채 시스템 트레이에 상주합니다. Agent는 `stage_*`로 임의의 Dock 모듈(`preview`, `parameters`, `physics`, `history`, `atlas` 등)을 독립 창으로 띄우고 관리할 수 있으며, 사용자는 언제든 「전체 편집기 열기」로 메인 창을 펼칠 수 있습니다. 순수 헤드리스 `psd2live mcp`는 데스크톱 창을 제공하지 않습니다(`workspace_capabilities`가 `stage_windows: false` 반환).
 
 같은 설정 패널에서 활성화 스위치, 포트(`1024–65535`, 기본 `23871`), 액세스 토큰(`32–256`자 ASCII 영숫자/`-`/`_`), 도구 세트 모드를 설정할 수 있습니다. 변경 적용 시 엔드포인트가 재시작되며 프로세스 내 작업과 요청 중복 제거 기록은 유지됩니다. 연결된 호스트는 재연결이 필요하며, 포트나 토큰을 바꿨다면 호스트 설정도 함께 갱신해야 합니다.
 
@@ -36,7 +40,7 @@
 도구 목록 크기를 줄여 대부분의 MCP 호스트에 적합합니다.
 
 - **단일 도구**: `workspace_overview`, `workspace_inspect`, `workspace_list_operations`, `workspace_get_operation`, `workspace_apply_edits`, `workspace_preview_edits`, `rig_deform`, `keyform_apply`, 그리고 의도 도구 `author_axis`, `author_physics`, `author_compile`.
-- **패밀리 도구**: `view`, `parameter`, `motion`, `expression`, `hit_area`, `pose`, `skeleton`, `path`, `physics`, `simulation`, `swing`, `modifier`, `plugin_dev`, `source_paint`, `snapshot`, `history`, `project`, `job`.
+- **패밀리 도구**: `view`, `parameter`, `motion`, `expression`, `hit_area`, `pose`, `skeleton`, `path`, `physics`, `simulation`, `swing`, `modifier`, `plugin_dev`, `source_paint`, `snapshot`, `history`, `project`, `job`, `stage`.
   - 호출 형식은 `{"op": "<하위작업>", "request": {...}, "wait_ms": 20000}`이며 `<패밀리>_<하위작업>`으로 매핑됩니다(예: `motion` + `set_key` → `motion_set_key`).
   - 레지스트리에서 해당 접두사를 가진 전체 작업을 포함하되, 대화형 초안·시연·실시간 미리보기 세션(`skeleton_draft_*`, `physics_audition*`, `*_preview*`), 히스토리 주석, 전역 물리 프리셋 라이브러리는 제외합니다.
   - 입력 스키마는 멤버 필드의 평탄한 합집합(`oneOf`/`const`/`$ref` 없음)으로 게시되며 각 `op`의 필수 필드는 도구 설명에 나열됩니다. 실행 시에는 대상 작업의 정확한 스키마로 엄격히 검증합니다.
@@ -116,6 +120,7 @@
 | `unsaved_changes` | — | 프로젝트 전환/생성 시 미저장 변경 존재. 먼저 저장하거나 `discard_unsaved: true` 명시 |
 | `workspace_busy` | — | 작업 공간이 사용 중. 현재 작업 완료 후 상태 재조회 |
 | `mesh_check_timeout` | — | 분리 메시 검사 시간 초과 |
+| `stage_unavailable` | `operation`, `recovery_hint` | 순수 헤드리스 인스턴스이므로 데스크톱 창을 지원하지 않음. `psd2live companion` / `server start --companion`으로 실행하거나 `view_render_model`로 폴백 |
 | `out_of_memory` / `stack_overflow` | `exception_type` | 리소스 고갈. 캔버스/레이어 규모나 계층 깊이를 줄여 재시도 |
 | `io_error` / `permission_denied` | — | 로컬 파일 경로, 권한 또는 디스크 I/O 문제 |
 | `invalid_state` / `operation_failed` | — | 비즈니스 전제 미충족(예: 미로드 프로젝트) 또는 기타 실행 실패 |
@@ -287,6 +292,18 @@ View 계열 작업은 캡처된 커밋 모델에서 직접 PNG를 렌더링하�
 | `plugin_list` / `plugin_inspect` / `plugin_install` / `plugin_enable` / `plugin_disable` / `plugin_uninstall` | 알고리즘 플러그인 목록/검사/설치(로컬 디렉터리, ZIP 또는 Git URL + 선택 `ref`)/활성·비활성/제거(내장 알고리즘은 활성·비활성만 가능하며 제거 불가). `plugin_list` 제외 모두 백그라운드 작업; 설명의 `context_version`/`provides`/`requires`가 컨텍스트 버전과 의존성 선언 |
 | `plugin_dev_contract` / `plugin_dev_scaffold` / `plugin_dev_list` / `plugin_dev_register` / `plugin_dev_build` / `plugin_dev_export` / `plugin_dev_detach` | 완전한 플러그인 개발 루프: 호스트 계약 및 예제 조회, 백그라운드 독립 Kotlin/Gradle 스캐폴드 생성, 로컬 소스 목록/등록, 백그라운드 후보 산출물 빌드·봉인, 설치 가능한 ZIP 내보내기([알고리즘 플러그인](../guide/ALGORITHM_PLUGINS.md)) 또는 소스 연결 해제 |
 
+### 5.10 데스크톱 컴패니언 창 (`stage_*`)
+
+데스크톱 GUI와 컴패니언 모드(`psd2live companion` / `psd2live server start --companion`)에서 모두 사용할 수 있으며 프로젝트가 열려 있지 않아도 호출 가능합니다. 각 창은 단일 Dock 모듈을 네이티브 리사이즈가 가능한 커스텀 제목 표시줄 셸에 담아 표시하며, 여러 모듈이 필요하면 서로 다른 `window_id`로 독립 창을 추가합니다.
+
+| 작업 | 설명 및 주요 제약 |
+| --- | --- |
+| `stage_catalog` | 팝아웃 가능한 모든 Dock 모듈 ID(`preview`, `canvas`, `hierarchy`, `skeleton`, `layers`, `history`, `parameters`, `inspector`, `tools`, `mesh`, `settings`, `animation`, `animationEditor`, `physics`, `simulation`, `interior`, `shadow`, `logicGraph`, `atlas`, `texture`, `materials`, `log`)와 현재 인스턴스의 데스크톱 창 지원 여부 반환 |
+| `stage_open` | `window_id`(기본값은 `module`과 동일)로 단일 모듈 독립 창을 멱등하게 열거나 갱신. `title`, `width`/`height`, `always_on_top`, `transparent`, `focus`(최초 열기 시 기본 포커스, 제자리 갱신 시 기본 무음 갱신) 및 선택적 `pose`/`reset_pose`/`camera` 지원. 사용자가 직접 닫은 창(`closed_by: "user"`)은 `force_reopen: true`가 없으면 다시 열지 않고 `skipped_user_closed: true` 반환 |
+| `stage_list` | 현재 열린 창 및 최근 닫힌 창 목록(`closed_by: "user" \| "agent"` 포함)과 메인 편집기 표시 상태 조회 |
+| `stage_close` | `window_id`로 단일 창을 닫거나 `all: true`로 모든 컴패니언 창 닫기 |
+| `stage_main_window` | 전체 메인 편집기 창의 표시, 숨김 및 포커스 제어(`visible`, `focus`)로 컴패니언 상태와 전체 편집기를 매끄럽게 전환 |
+
 ---
 
 ## 6. 최소 호출 예시
@@ -346,5 +363,6 @@ View 계열 작업은 캡처된 커밋 모델에서 직접 PNG를 렌더링하�
 - [의도 작업](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
 - [보조 상태 작업](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
 - [MCP 도구 카탈로그 및 패밀리 정의](../../../src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
+- [컴패니언 스테이지 창 작업](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceStageOperations.kt)
 - [Git 히스토리 및 저장소 유지 관리 작업](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
 - [프로젝트 저장소](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)

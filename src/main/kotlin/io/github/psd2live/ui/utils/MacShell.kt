@@ -54,7 +54,7 @@ internal object MacShell {
 	/** Existing paths to open in the GUI, an empty list for a normal launch, or null when [command] is a CLI invocation. */
 	fun guiFiles(command: List<String>): List<String>? {
 		if (command.isEmpty()) return emptyList()
-		if (command.first() in setOf("targets", "export", "mcp")) return null
+		if (command.first() in setOf("targets", "export", "mcp", "companion")) return null
 		if (command.any { it.startsWith("-") }) return null
 		val paths = command.map { runCatching { Path.of(it) }.getOrNull() ?: return null }
 		if (paths.any { !Files.isRegularFile(it) ||

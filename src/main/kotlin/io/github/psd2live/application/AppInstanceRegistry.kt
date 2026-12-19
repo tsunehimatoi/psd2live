@@ -57,6 +57,7 @@ data class RunningInstanceInfo(
 
     companion object {
         const val KIND_GUI = "gui"
+        const val KIND_COMPANION = "companion"
         const val KIND_HEADLESS = "headless"
     }
 }
