@@ -119,8 +119,9 @@ object MeshResolution {
 
 	/**
 	 * Reduces [rgba] by [scale], keeping each working pixel's highest alpha so the reduced mask covers every
-	 * pixel the source paints: a hairline stays a line and nothing opaque falls outside the mesh. Colour is
-	 * dropped; the generator reads only alpha. Null when [scale] does not reduce.
+	 * pixel the source paints: a hairline stays a line and nothing opaque falls outside the mesh. Colour comes
+	 * from the same highest-alpha source pixel so structure extraction still sees the original inks and tints.
+	 * Null when [scale] does not reduce.
 	 */
 	internal fun reduce(width: Int, height: Int, rgba: ByteArray, scale: Float): ReducedAlpha? {
 		if (!scale.isFinite() || scale < MIN_REDUCTION || width <= 0 || height <= 0) return null
@@ -137,17 +138,25 @@ object MeshResolution {
 		}
 		val columns = spans(reducedWidth, width)
 		val rows = spans(reducedHeight, height)
-		// Separable maximum: across each source row first, then down each working column.
-		val horizontal = ByteArray(reducedWidth * height)
+		// Separable maximum: across each source row first, then down each working column; RGB follows the peak.
+		val horizontal = ByteArray(reducedWidth * height * 4)
 		for (y in 0 until height) {
 			val row = y * width
 			for (x in 0 until reducedWidth) {
-				var peak = 0
+				var peak = -1
+				var best = 0
 				for (sx in columns[x * 2] until columns[x * 2 + 1]) {
-					val alpha = rgba[(row + sx) * 4 + 3].toInt() and 0xff
-					if (alpha > peak) { peak = alpha; if (peak == 255) break }
+					val index = (row + sx) * 4
+					val alpha = rgba[index + 3].toInt() and 0xff
+					if (alpha > peak) { peak = alpha; best = index; if (peak == 255) break }
 				}
-				horizontal[y * reducedWidth + x] = peak.toByte()
+				val target = (y * reducedWidth + x) * 4
+				if (peak > 0) {
+					horizontal[target] = rgba[best]
+					horizontal[target + 1] = rgba[best + 1]
+					horizontal[target + 2] = rgba[best + 2]
+					horizontal[target + 3] = peak.toByte()
+				}
 			}
 		}
 		val reduced = ByteArray(reducedWidth * reducedHeight * 4)
@@ -155,12 +164,20 @@ object MeshResolution {
 			val first = rows[y * 2]
 			val end = rows[y * 2 + 1]
 			for (x in 0 until reducedWidth) {
-				var peak = 0
+				var peak = -1
+				var best = -1
 				for (sy in first until end) {
-					val alpha = horizontal[sy * reducedWidth + x].toInt() and 0xff
-					if (alpha > peak) { peak = alpha; if (peak == 255) break }
+					val index = (sy * reducedWidth + x) * 4
+					val alpha = horizontal[index + 3].toInt() and 0xff
+					if (alpha > peak) { peak = alpha; best = index; if (peak == 255) break }
 				}
-				reduced[(y * reducedWidth + x) * 4 + 3] = peak.toByte()
+				val target = (y * reducedWidth + x) * 4
+				if (peak > 0) {
+					reduced[target] = horizontal[best]
+					reduced[target + 1] = horizontal[best + 1]
+					reduced[target + 2] = horizontal[best + 2]
+					reduced[target + 3] = peak.toByte()
+				}
 			}
 		}
 		return ReducedAlpha(reducedWidth, reducedHeight, reduced, factor)

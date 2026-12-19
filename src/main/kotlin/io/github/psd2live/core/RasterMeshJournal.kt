@@ -9,6 +9,7 @@ import io.github.psd2live.rig.model.*
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import kotlin.math.abs
+import kotlin.math.hypot
 import io.github.psd2live.core.legacy.VanishedParent
 
 /** Materialized mesh replacement; replay never reruns a paint gesture or depends on atlas packing. */
@@ -34,8 +35,21 @@ internal object RasterMeshJournal {
                 VertexSource.FromOld(nearest)
             } else {
                 val bound = DeformPathTools.bind(previous.positions, previous.indices, x, y)
+                // Barycentric weights of a point on an edge pick up float rounding proportional to the coordinate
+                // magnitude and the triangle's conditioning; allow that margin before treating it as outside.
+                val ax = previous.positions[bound.a * 2]; val ay = previous.positions[bound.a * 2 + 1]
+                val bx = previous.positions[bound.b * 2]; val by = previous.positions[bound.b * 2 + 1]
+                val cx = previous.positions[bound.c * 2]; val cy = previous.positions[bound.c * 2 + 1]
+                val det = abs((by - cy) * (ax - cx) + (cx - bx) * (ay - cy))
+                val gradient = maxOf(
+                    hypot(by - cy, cx - bx),
+                    hypot(cy - ay, ax - cx),
+                    hypot(ay - by, bx - ax),
+                ) / det.coerceAtLeast(1e-30f)
+                val coordinateScale = previous.positions.maxOfOrNull { abs(it) } ?: 1f
+                val weightTolerance = maxOf(1e-4f, 4f * Math.ulp(maxOf(1f, coordinateScale)) * gradient)
                 // Outside the previous silhouette, inherit the nearest vertex rather than extrapolating a form.
-                if (minOf(bound.wa, bound.wb, bound.wc) < -1e-4f) VertexSource.FromOld(nearest)
+                if (minOf(bound.wa, bound.wb, bound.wc) < -weightTolerance) VertexSource.FromOld(nearest)
                 else {
                     val a = bound.wa.coerceAtLeast(0f); val b = bound.wb.coerceAtLeast(0f); val c = bound.wc.coerceAtLeast(0f)
                     val total = a + b + c

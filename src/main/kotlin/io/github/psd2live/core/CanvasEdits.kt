@@ -645,19 +645,21 @@ internal object CanvasEdits {
                 val values = axes.associate { it.parameterId.raw to it.keys.toList() }.toMutableMap()
                 val written = HashSet<Map<String, Float>>()
                 fun coordinates(sample: Boolean): List<Map<String, Float>> = values.entries.fold(listOf(key)) { poses, (parameter, keys) ->
-                    val samples = if (sample) (keys + keys.zipWithNext { a, b -> (a + b) * .5f }).sorted() else keys
+                    val samples = if (sample) (keys + keys.zipWithNext { a, b -> listOf(.25f, .5f, .75f).map { a + (b - a) * it } }.flatten()).sorted() else keys
                     require(poses.size.toLong() * samples.size <= 16384) { "Keeping child appearance requires too many keyforms; simplify the child parameter grid first" }
                     poses.flatMap { coordinate -> samples.map { coordinate + (parameter to it) } }
                 }
-                val toleranceSquared = warpInverseToleranceSquared(cpNew) * 4f
+                val inverseTolerance = warpInverseToleranceSquared(cpNew)
+                val toleranceSquared = inverseTolerance * 4f
+                val remapTolerance = inverseTolerance * 1e-4f
                 val scratch = FloatArray(2)
                 var fitted = false
-                for (iteration in 0..8) {
+                for (iteration in 0..10) {
                     for (coordinate in coordinates(false)) {
                         if (!written.add(coordinate)) continue
                         val geometry = RigGeometryTools.geometry(model, kind, id, coordinate)
                         val points = warpRemapPoints(cpOld, cpNew, oldWarp.columns, oldWarp.rows, oldWarp.isQuadTransform,
-                            geometry.points, scratch, warpInverseToleranceSquared(cpNew))
+                            geometry.points, scratch, remapTolerance)
                         result = apply(result, buildJsonObject {
                             put("op", "canvas_geometry"); put("kind", kind); put("id", id)
                             put("key", JsonObject(coordinate.mapValues { JsonPrimitive(it.value) }))
@@ -680,7 +682,16 @@ internal object CanvasEdits {
                             mismatch = true
                             for ((parameter, keys) in values) {
                                 val value = coordinate.getValue(parameter)
-                                if (value !in keys) additions.getValue(parameter).add(value)
+                                if (value in keys) continue
+                                val lower = keys.lastOrNull { it < value } ?: continue
+                                val upper = keys.firstOrNull { it > value } ?: continue
+                                // A global 0.005 key step keeps added keys from overlapping the evaluator's EPS_KEY snap window.
+                                val step = 0.005f
+                                val rounded = kotlin.math.round(value / step) * step
+                                val candidates = listOf(rounded) + (1..4).flatMap { listOf(rounded + it * step, rounded - it * step) }
+                                fun fits(c: Float) = c > lower && c < upper && keys.none { abs(it - c) < 0.0016f }
+                                val candidate = candidates.firstOrNull(::fits) ?: value.takeIf(::fits) ?: continue
+                                additions.getValue(parameter).add(candidate)
                             }
                         }
                     }

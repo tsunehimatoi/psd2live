@@ -55,36 +55,109 @@ internal class ConstrainedTriangulation(points: MutableList<Point>, private val 
 		val cx = (lowX + highX) / 2; val cy = (lowY + highY) / 2
 		realCount = pointList.size
 		pointList += Point(cx - span, cy - span); pointList += Point(cx + span, cy - span); pointList += Point(cx, cy + span)
-		// Bowyer-Watson with cached circumcircles: the cavity of each insertion is the set of triangles whose circle
-		// strictly holds the point, grown across any of its edges the point does not strictly see (collinear runs of
-		// boundary points), then retriangulated as a fan from the point.
+		// Bowyer-Watson with cached circumcircles, walk-based location + BFS cavity search.
 		val circles = ArrayList<DoubleArray?>()
-		fun add(a: Int, b: Int, c: Int) { val t = ccw(a, b, c); circles += circumcircle(t); insert(t) }
+		var lastTri = 0
+		fun add(a: Int, b: Int, c: Int): Int {
+			val t = ccw(a, b, c)
+			circles += circumcircle(t)
+			lastTri = insert(t)
+			return lastTri
+		}
+		fun inCircle(t: Int, p: Point): Boolean {
+			val circle = circles[t] ?: return false
+			val dx = p.x - circle[0]; val dy = p.y - circle[1]
+			return dx * dx + dy * dy < circle[2] * (1 - 1e-12)
+		}
+		fun locate(p: Point): Int {
+			var cur = lastTri
+			if (cur !in tris.indices || tris[cur] == null) {
+				cur = tris.indexOfLast { it != null }
+				if (cur < 0) return -1
+			}
+			var steps = 0
+			val maxSteps = tris.size + 4
+			while (steps++ < maxSteps) {
+				val tri = tris[cur] ?: break
+				var next = -1
+				for (k in 0..2) {
+					val a = tri[k]; val b = tri[(k + 1) % 3]
+					if (cross(pointList[a], pointList[b], p) < -1e-12) {
+						val entry = edges[key(a, b)]
+						val across = if (entry == null) -1 else if (entry[0] == cur) entry[1] else entry[0]
+						if (across >= 0) { next = across; break }
+					}
+				}
+				if (next < 0) return cur
+				cur = next
+			}
+			return cur
+		}
 		add(realCount, realCount + 1, realCount + 2)
+		val bfsQueue = ArrayDeque<Int>()
+		val rim = ArrayList<IntArray>()
 		for (index in 0 until realCount) {
 			if (index % 64 == 0) checkpoint()
 			val p = pointList[index]
 			val bad = LinkedHashSet<Int>()
-			for (t in tris.indices) {
-				val circle = circles[t] ?: continue
-				val dx = p.x - circle[0]; val dy = p.y - circle[1]
-				if (dx * dx + dy * dy < circle[2] * (1 - 1e-12)) bad += t
+			val seed = locate(p)
+			if (seed >= 0 && tris[seed] != null) {
+				if (inCircle(seed, p)) {
+					bad += seed; bfsQueue += seed
+				} else {
+					// Point may sit on an edge/circumcircle boundary of seed; check its immediate neighbors.
+					val tri = tris[seed]!!
+					for (k in 0..2) {
+						val entry = edges[key(tri[k], tri[(k + 1) % 3])] ?: continue
+						val other = if (entry[0] == seed) entry[1] else entry[0]
+						if (other >= 0 && inCircle(other, p) && bad.add(other)) bfsQueue += other
+					}
+				}
+				while (bfsQueue.isNotEmpty()) {
+					val t = bfsQueue.removeFirst()
+					val tri = tris[t] ?: continue
+					for (k in 0..2) {
+						val entry = edges[key(tri[k], tri[(k + 1) % 3])] ?: continue
+						val other = if (entry[0] == t) entry[1] else entry[0]
+						if (other >= 0 && other !in bad && inCircle(other, p)) {
+							bad += other; bfsQueue += other
+						}
+					}
+				}
+			}
+			if (bad.isEmpty()) {
+				// Fallback full scan if walk missed due to numerical degeneracy.
+				for (t in tris.indices) if (inCircle(t, p)) bad += t
 			}
 			if (bad.isEmpty()) return false
-			var rim: List<IntArray>
 			while (true) {
-				rim = bad.flatMap { t -> val tri = tris[t]!!; (0..2).map { intArrayOf(tri[it], tri[(it + 1) % 3]) } }
-					.filter { e -> edges.getValue(key(e[0], e[1])).count { it >= 0 && it in bad } == 1 }
-				val blind = rim.firstOrNull { cross(pointList[it[0]], pointList[it[1]], p) <= 1e-9 } ?: break
-				val across = edges.getValue(key(blind[0], blind[1])).firstOrNull { it >= 0 && it !in bad } ?: return false
-				bad += across
+				rim.clear()
+				var blindAcross = -1
+				for (t in bad) {
+					val tri = tris[t]!!
+					for (k in 0..2) {
+						val a = tri[k]; val b = tri[(k + 1) % 3]
+						val entry = edges.getValue(key(a, b))
+						val other = if (entry[0] == t) entry[1] else entry[0]
+						if (other < 0 || other !in bad) {
+							rim += intArrayOf(a, b)
+							if (blindAcross < 0 && cross(pointList[a], pointList[b], p) <= 1e-9) {
+								if (other < 0) return false
+								blindAcross = other
+							}
+						}
+					}
+				}
+				if (blindAcross < 0) break
+				bad += blindAcross
 			}
 			for (t in bad) { remove(t); circles[t] = null }
 			for (edge in rim) add(edge[0], edge[1], index)
 			if (index % 256 == 255) {
-				val alive = tris.indices.filter { tris[it] != null }
-				val kept = alive.map { circles[it] }
+				val kept = ArrayList<DoubleArray?>(tris.size)
+				for (t in tris.indices) if (tris[t] != null) kept += circles[t]
 				compact(); circles.clear(); circles.addAll(kept)
+				lastTri = tris.lastIndex.coerceAtLeast(0)
 			}
 		}
 		compact()
@@ -135,13 +208,25 @@ internal class ConstrainedTriangulation(points: MutableList<Point>, private val 
 	fun recover(edge: Edge, checkpoint: () -> Unit): Boolean {
 		if (key(edge.low, edge.high) in edges) return true
 		val u = pointList[edge.low]; val v = pointList[edge.high]
+		val minX = min(u.x, v.x) - 1e-5; val maxX = max(u.x, v.x) + 1e-5
+		val minY = min(u.y, v.y) - 1e-5; val maxY = max(u.y, v.y) + 1e-5
 		// A point on the open segment would have to split it; the caller places its points so none does.
-		for (i in pointList.indices) if (i != edge.low && i != edge.high && strictlyOnSegment(pointList[i], u, v)) return false
-		val queue = ArrayDeque(edges.keys.filter { k ->
+		for (i in pointList.indices) {
+			if (i == edge.low || i == edge.high) continue
+			val p = pointList[i]
+			if (p.x < minX || p.x > maxX || p.y < minY || p.y > maxY) continue
+			if (strictlyOnSegment(p, u, v)) return false
+		}
+		val crossing = ArrayList<Long>()
+		for (k in edges.keys) {
 			val a = (k ushr 32).toInt(); val b = k.toInt()
-			a != edge.low && a != edge.high && b != edge.low && b != edge.high &&
-				segmentsProperlyIntersect(u, v, pointList[a], pointList[b])
-		}.sorted())
+			if (a == edge.low || a == edge.high || b == edge.low || b == edge.high) continue
+			val pa = pointList[a]; val pb = pointList[b]
+			if (max(pa.x, pb.x) < minX || min(pa.x, pb.x) > maxX || max(pa.y, pb.y) < minY || min(pa.y, pb.y) > maxY) continue
+			if (segmentsProperlyIntersect(u, v, pa, pb)) crossing += k
+		}
+		crossing.sort()
+		val queue = ArrayDeque(crossing)
 		var guard = queue.size * queue.size * 4 + 64
 		while (queue.isNotEmpty()) {
 			if (--guard < 0) return false
@@ -178,12 +263,13 @@ internal class ConstrainedTriangulation(points: MutableList<Point>, private val 
 
 	/** Drops the super triangle and everything outside the loops. */
 	fun carve() {
+		val polyLoops = loops.map { loop -> loop.map { pointList[it] } }
 		for (id in tris.indices) {
 			val t = tris[id] ?: continue
-			if (t.any { it >= realCount }) { remove(id); continue }
-			val centroid = Point((pointList[t[0]].x + pointList[t[1]].x + pointList[t[2]].x) / 3,
-				(pointList[t[0]].y + pointList[t[1]].y + pointList[t[2]].y) / 3)
-			if (!inDomain(centroid, loops.map { loop -> loop.map { pointList[it] } })) remove(id)
+			if (t[0] >= realCount || t[1] >= realCount || t[2] >= realCount) { remove(id); continue }
+			val p0 = pointList[t[0]]; val p1 = pointList[t[1]]; val p2 = pointList[t[2]]
+			val centroid = Point((p0.x + p1.x + p2.x) / 3.0, (p0.y + p1.y + p2.y) / 3.0)
+			if (!inDomain(centroid, polyLoops)) remove(id)
 		}
 		repeat(3) { pointList.removeAt(pointList.lastIndex) }
 		compact()
@@ -192,21 +278,36 @@ internal class ConstrainedTriangulation(points: MutableList<Point>, private val 
 	/** Lawson flips of unprotected edges until every one is locally Delaunay. */
 	fun legalize(checkpoint: () -> Unit) {
 		var guard = edges.size * 32 + 64
-		var changed = true
-		while (changed && guard > 0) {
-			changed = false
-			checkpoint()
-			for (k in edges.keys.sorted()) {
-				val entry = edges[k] ?: continue
-				if (entry[1] < 0) continue
-				val a = (k ushr 32).toInt(); val b = k.toInt()
-				if (edgeOf(a, b) in protectedEdges) continue
-				val c = opposite(tris[entry[0]]!!, a, b); val d = opposite(tris[entry[1]]!!, a, b)
-				if (!convexQuad(a, c, b, d)) continue
-				val circle = circumcircle(tris[entry[0]]!!) ?: continue
-				val p = pointList[d]
-				val dx = p.x - circle[0]; val dy = p.y - circle[1]
-				if (dx * dx + dy * dy < circle[2] * (1 - 1e-9)) { flip(k); changed = true; if (--guard <= 0) break }
+		val queue = ArrayDeque<Long>(edges.size)
+		val inQueue = HashSet<Long>(edges.size * 2)
+		val initial = edges.keys.sorted()
+		for (k in initial) {
+			val entry = edges[k] ?: continue
+			if (entry[1] < 0) continue
+			val a = (k ushr 32).toInt(); val b = k.toInt()
+			if (edgeOf(a, b) in protectedEdges) continue
+			queue.addLast(k); inQueue.add(k)
+		}
+		var steps = 0
+		while (queue.isNotEmpty() && guard > 0) {
+			if (++steps % 256 == 0) checkpoint()
+			val k = queue.removeFirst()
+			inQueue.remove(k)
+			val entry = edges[k] ?: continue
+			if (entry[1] < 0) continue
+			val a = (k ushr 32).toInt(); val b = k.toInt()
+			if (edgeOf(a, b) in protectedEdges) continue
+			val c = opposite(tris[entry[0]]!!, a, b); val d = opposite(tris[entry[1]]!!, a, b)
+			if (!convexQuad(a, c, b, d)) continue
+			val circle = circumcircle(tris[entry[0]]!!) ?: continue
+			val p = pointList[d]
+			val dx = p.x - circle[0]; val dy = p.y - circle[1]
+			if (dx * dx + dy * dy < circle[2] * (1 - 1e-9)) {
+				flip(k)
+				guard--
+				for (nk in longArrayOf(key(a, c), key(c, b), key(b, d), key(d, a))) {
+					if (inQueue.add(nk)) queue.addLast(nk)
+				}
 			}
 		}
 	}

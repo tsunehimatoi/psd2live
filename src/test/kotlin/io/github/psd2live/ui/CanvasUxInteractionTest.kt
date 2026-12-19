@@ -552,6 +552,7 @@ class CanvasUxInteractionTest {
             assertTrue(editor.vertices.isNotEmpty(), "Drag marquee starting over another ArtMesh should select vertices of active mesh")
 
             // Shift+Drag starting over layerB (> 5px) must NOT add layerB to objects.
+            editor.vertices = emptySet()
             editor.press(posB, zoomedViewport, shift = true, alt = false, ctrl = false)
             editor.move(farCorner, zoomedViewport, shift = true, alt = false, ctrl = false)
             editor.release()
@@ -559,6 +560,7 @@ class CanvasUxInteractionTest {
             assertEquals(setOf(layerA), editor.objects, "Shift+Drag starting over another ArtMesh must NOT add it to objects")
 
             // Genuine Click (press + small <= 5px jitter + release) over layerB -> switches cleanly to layerB!
+            editor.vertices = emptySet()
             editor.press(posB, zoomedViewport, shift = false, alt = false, ctrl = false)
             editor.move(posB + Offset(3f, 2f), zoomedViewport, shift = false, alt = false, ctrl = false)
             editor.release()
@@ -585,6 +587,7 @@ class CanvasUxInteractionTest {
             assertTrue(editor.vertices.isNotEmpty(), "Drag marquee in EDIT mode should select vertices on active mesh")
 
             // Genuine Shift+Click on layerB adds layerB in-place, and Alt+Click removes it in-place.
+            editor.vertices = emptySet()
             editor.press(posB, zoomedViewport, shift = true, alt = false, ctrl = false)
             editor.release()
             editor.finishSelection(zoomedViewport)

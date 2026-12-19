@@ -1,0 +1,1846 @@
+package io.github.psd2live.core.mesh
+
+import io.github.psd2live.core.AdaptiveMeshGenerator
+import io.github.psd2live.core.MeshWrap
+import io.github.psd2live.core.RasterMeshCoverage
+import io.github.psd2live.document.MeshEdgeMode
+import io.github.psd2live.document.MeshFillAlgorithm
+import io.github.psd2live.document.MeshFillParameters
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/**
+ * Unified EDT + Material Field 2D ArtMesh generator.
+ *
+ * Single general algorithm with no shape-type branching:
+ * 1. Dimensionless character + part proportion ruler `L` (unit-scaled, independent of layer names).
+ * 2. Unified Euclidean Distance Transform `D(x, y)` + macro Material Activity + Luminance field.
+ * 3. Stage 1 — 2D Hessian dark-crease centerlines (rejecting boundary-parallel outer ink echoes,
+ *    snapping tips into boundary valleys, locked during relaxation).
+ * 4. Stage 2 — Homotopic EDT Medial Skeleton with Union-Find junction clustering and symmetric
+ *    thin-hub collapse (closed rings around holes, unbroken center spines on ribbons/limbs,
+ *    0D center peaks on narrow-armed radial shapes).
+ * 5. Stage 3 — Material-adaptive concentric `D(x, y)` shells on textured wide surfaces, or
+ *    symmetric principal-axis sparse lattice on uniform flat 2D interiors.
+ * 6. Constrained Delaunay triangulation + crease-locked Laplacian relaxation.
+ */
+internal object StreamlineMesher {
+	private const val SQRT3_2 = 0.8660254037844386
+	private const val MAX_INTERIOR_VERTICES = 600
+	private const val MAX_FIELD_GRID = 180.0
+
+	private class BuiltIsland(
+		val points: List<Point>,
+		val triangles: List<Triangle>,
+		val boundary: List<IntArray>,
+		val middle: List<IntArray>,
+		val inner: List<IntArray>,
+		val exposed: List<List<Point>>,
+	)
+
+	fun mesh(
+		width: Int,
+		height: Int,
+		rgba: ByteArray,
+		alphaThreshold: Int,
+		coverAllAlpha: Boolean,
+		spacing: Double,
+		interiorSpacing: Double,
+		outerMargin: Double,
+		edgeMode: MeshEdgeMode,
+		edgeWidth: Double,
+		fillAlgorithm: MeshFillAlgorithm,
+		suppressBoundaryDiagonals: Boolean,
+		fillParameters: MeshFillParameters,
+		unit: Double,
+		wrapRadius: Double,
+		pslg: PslgParameters = PslgParameters(),
+	): AdaptiveMeshGenerator.Result? {
+		if (coverAllAlpha) {
+			return PslgMesher.mesh(
+				width, height, rgba, alphaThreshold, coverAllAlpha = true, spacing, interiorSpacing, outerMargin,
+				edgeMode, edgeWidth, fillAlgorithm, suppressBoundaryDiagonals, fillParameters, unit, wrapRadius, pslg,
+			)
+		}
+		val extraction = PslgExtraction.extract(width, height, rgba, alphaThreshold, false, wrapRadius, pslg) ?: return null
+		val edgeSpacing = max(6.0 * unit, spacing)
+		val effectiveOuterGamma = (pslg.outerFidelity * (6.0 * unit / edgeSpacing).pow(0.45)).coerceIn(0.45, 1.5)
+		val rawSilhouette = extraction.decimateBoundaryLoops(pslg, gamma = effectiveOuterGamma, exactTolerance = max(1.0, unit))
+		if (rawSilhouette.none { it.kind == PslgLoopKind.OuterIsland }) return null
+
+		val islands = rawSilhouette.map { it.island }.distinct().sorted()
+		val byIsland = islands.associateWith { id -> rawSilhouette.filter { it.island == id } }
+
+		val globalPoints = ArrayList<Point>()
+		val globalTriangles = ArrayList<Triangle>()
+		val globalBoundary = ArrayList<IntArray>()
+		val globalMiddle = ArrayList<IntArray>()
+		val globalInner = ArrayList<IntArray>()
+		val completedDomains = ArrayList<List<List<Point>>>()
+
+		for (island in islands) {
+			val loops = byIsland.getValue(island)
+			val otherDomains = islands.filter { it != island }.map { byIsland.getValue(it).map { l -> l.points } }
+			val built = buildIsland(
+				rawLoops = loops,
+				otherDomains = otherDomains,
+				completedDomains = completedDomains,
+				pslg = pslg,
+				width = width,
+				height = height,
+				rgba = rgba,
+				spacing = edgeSpacing,
+				interiorSpacing = max(edgeSpacing, interiorSpacing),
+				outerMargin = outerMargin,
+				edgeMode = edgeMode,
+				edgeWidth = edgeWidth,
+				suppressBoundaryDiagonals = suppressBoundaryDiagonals,
+				fillParameters = fillParameters,
+				unit = unit,
+			) ?: buildMinimalFallback(loops) ?: continue
+
+			val shift = globalPoints.size
+			globalPoints += built.points
+			for (t in built.triangles) globalTriangles += Triangle(t.a + shift, t.b + shift, t.c + shift)
+			globalBoundary += built.boundary.map { lp -> IntArray(lp.size) { lp[it] + shift } }
+			globalMiddle += built.middle.map { lp -> IntArray(lp.size) { lp[it] + shift } }
+			globalInner += built.inner.map { lp -> IntArray(lp.size) { lp[it] + shift } }
+			completedDomains += built.exposed
+		}
+		if (globalTriangles.isEmpty() || globalPoints.size >= 65_535) return null
+		return assemble(globalPoints, globalTriangles, globalBoundary, globalMiddle, globalInner)
+	}
+
+	private fun buildIsland(
+		rawLoops: List<PslgLoopGeometry>,
+		otherDomains: List<List<List<Point>>>,
+		completedDomains: List<List<List<Point>>>,
+		pslg: PslgParameters,
+		width: Int,
+		height: Int,
+		rgba: ByteArray,
+		spacing: Double,
+		interiorSpacing: Double,
+		outerMargin: Double,
+		edgeMode: MeshEdgeMode,
+		edgeWidth: Double,
+		suppressBoundaryDiagonals: Boolean,
+		fillParameters: MeshFillParameters,
+		unit: Double,
+	): BuiltIsland? {
+		val collisionDomains = otherDomains + completedDomains
+		val otherLoops = otherDomains.flatten()
+
+		// 1) Dimensionless character+part proportion ruler L (no raw px, no layer-name semantics).
+		val outerPts = rawLoops.first().points
+		val area = abs(signedAreaTwice(outerPts)) * 0.5
+		val partScale = sqrt(area.coerceAtLeast(1.0))
+		val perimeter = polylineLength(outerPts, closed = true)
+		val bounds = loopBounds(outerPts)
+		val maxSpan = max(bounds.w, bounds.h)
+
+		val densityMul = (spacing / max(6.0 * unit, 1e-6)).coerceIn(0.35, 3.0)
+		val interiorMul = (interiorSpacing / max(40.0 * unit, 1e-6)).coerceIn(0.25, 2.5)
+		val charFloor = 3.2 * unit
+		val meanThickness = (2.0 * area / max(perimeter, 1.0)).coerceAtLeast(charFloor)
+		val rawGeomStep = max(partScale * 0.125, max(perimeter / 36.0, maxSpan / 22.0))
+		// Prevent long curved thin trims/lace from getting a boundary step wider than their own cross-section.
+		val geomStep = min(rawGeomStep, max(partScale * 0.19, meanThickness * 2.10))
+		val baseGeom = max(charFloor, geomStep)
+		val lBase = baseGeom * densityMul
+		val lInt = baseGeom * 1.22 * interiorMul
+		val propMargin = if (outerMargin > 1e-4) {
+			min(outerMargin, max(0.65 * unit, min(lBase * 0.18, partScale * 0.032)))
+		} else 0.0
+
+		val preparedLoops = rawLoops.map { loop ->
+			val clean = resampleLoopClean(loop.points, lBase, pslg.sharpAngleDegrees, unit, isOuter = loop.kind == PslgLoopKind.OuterIsland)
+			// Zero-clipping guard: if resampling cut inside any convex corner of the zero-clipping outer silhouette,
+			// preserve the exact silhouette corners via edge subdivision so no opaque pixels are ever clipped.
+			val safe = if (loop.kind == PslgLoopKind.OuterIsland && loop.points.any { p ->
+					!pointInPolygon(p, clean) && distanceSquaredToLoop(p, clean) > (max(0.35 * unit, propMargin * 0.5)).let { it * it }
+				}) {
+				subdivideEdges(loop.points, lBase * 1.15)
+			} else clean
+			PslgLoopGeometry(loop.kind, loop.island, safe)
+		}
+
+		// 2) Multi-layer staggered edge bands (DOUBLE / TRIPLE).
+		if (edgeMode != MeshEdgeMode.SINGLE && preparedLoops.none { it.points.size < 3 }) {
+			val stationSpacing = min(lBase, max(6.0 * unit, edgeWidth * 1.45))
+			val interleaved = preparedLoops.map { loop ->
+				EdgeBandBuilder.orientInterleaved(
+					resampleInterleavedPreservingCorners(loop.points, stationSpacing, pslg.sharpAngleDegrees),
+					loop.kind == PslgLoopKind.OuterIsland,
+				)
+			}
+			val neighborLoops = otherLoops.mapNotNull { if (it.size >= 3) it else null }
+			val staggered = EdgeBandBuilder.rowStaggered(edgeMode)
+			for (scale in doubleArrayOf(1.0, 0.6, 0.35)) {
+				val rows = EdgeBandBuilder.build(interleaved, edgeMode, edgeWidth * scale, neighborLoops) ?: continue
+				val exposed = rows.map { it.first() }
+				if (!domainsIsolated(exposed, collisionDomains)) continue
+				val fillLoops = preparedLoops.mapIndexed { i, lp -> PslgLoopGeometry(lp.kind, lp.island, rows[i].last()) }
+				val core = buildUnifiedCore(
+					fillLoops, width, height, rgba, baseGeom, lBase, lInt, interiorMul,
+					suppressBoundaryDiagonals, fillParameters, unit,
+				) ?: continue
+				val points = core.mesh.points.toMutableList()
+				val triangles = core.mesh.triangles.toMutableList()
+				val innerIds = core.loopIds.map { it.copyOf() }
+				val rowIds = rows.mapIndexed { idx, loopRows ->
+					loopRows.mapIndexed { r, row ->
+						if (r == loopRows.lastIndex) innerIds[idx]
+						else IntArray(row.size) { k -> points.add(row[k]); points.lastIndex }
+					}
+				}
+				for (loopRows in rowIds) triangles += EdgeBandBuilder.stripTriangles(loopRows, staggered)
+				if (triangles.any { abs(cross(points[it.a], points[it.b], points[it.c])) <= GEOMETRY_EPSILON }) continue
+				if (!isManifold(triangles, rowIds.map { it.first() })) continue
+				return BuiltIsland(
+					points = points,
+					triangles = triangles,
+					boundary = rowIds.map { it.first() },
+					middle = if (edgeMode == MeshEdgeMode.TRIPLE) rowIds.map { it[1] } else emptyList(),
+					inner = rowIds.map { it.last() },
+					exposed = exposed,
+				)
+			}
+		}
+
+		// 3) Single outer envelope with smooth proportional outerMargin inflation.
+		val barriers = preparedLoops.map { it.points } + otherLoops
+		for (scale in doubleArrayOf(1.0, 0.5, 0.25, 0.1, 0.0)) {
+			val outerOff = propMargin * scale
+			val holeOff = min(outerOff, outerMargin * scale)
+			val translated = preparedLoops.map { loop ->
+				val off = if (loop.kind == PslgLoopKind.InnerLake) holeOff else outerOff
+				val pts = if (off > 1e-4) offsetLoop(loop.points, -off, barriers) else loop.points
+				PslgLoopGeometry(loop.kind, loop.island, pts)
+			}
+			val exposed = translated.map { it.points }
+			if (!domainsIsolated(exposed, collisionDomains)) continue
+			if (!validDomain(exposed)) continue
+			val core = buildUnifiedCore(
+				translated, width, height, rgba, baseGeom, lBase, lInt, interiorMul,
+				suppressBoundaryDiagonals, fillParameters, unit,
+			) ?: continue
+			return BuiltIsland(
+				points = core.mesh.points,
+				triangles = core.mesh.triangles,
+				boundary = core.loopIds.map { it.copyOf() },
+				middle = emptyList(),
+				inner = emptyList(),
+				exposed = exposed,
+			)
+		}
+		return null
+	}
+
+	private class CoreMesh(val mesh: LocalMesh, val loopIds: List<IntArray>)
+
+	/**
+	 * Single unified interior generator for EVERY shape:
+	 *   (a) Generalized Medial Skeleton (EDT 0D peaks + 1D thinned ridges, gently attracted to macro material lines)
+	 *   (b) Macro Material Protection Streamlines (for large textured surfaces with folds/creases)
+	 *   (c) Staggered Concentric EDT Level-Set Shells (dense in textured regions, ultra-sparse in flat regions)
+	 *   (d) Adaptive Priority Merge -> Constrained Delaunay -> Gentle Laplacian Relaxation.
+	 */
+	private fun buildUnifiedCore(
+		fillLoops: List<PslgLoopGeometry>,
+		width: Int,
+		height: Int,
+		rgba: ByteArray,
+		baseGeom: Double,
+		lBase: Double,
+		lInt: Double,
+		interiorMul: Double,
+		suppressBoundaryDiagonals: Boolean,
+		fillParameters: MeshFillParameters,
+		unit: Double,
+	): CoreMesh? {
+		val domain = fillLoops.map { it.points }
+		val points = ArrayList<Point>()
+		val pointIndex = HashMap<Point, Int>()
+		fun addPoint(p: Point): Int {
+			val s = snap(p)
+			return pointIndex.getOrPut(s) { points += s; points.size - 1 }
+		}
+		val loopIds = fillLoops.map { lp -> IntArray(lp.points.size) { addPoint(lp.points[it]) } }
+		val boundaryCount = points.size
+		if (loopIds.any { it.size < 3 }) return null
+
+		// Build unified EDT + macro Material field on a bounded grid.
+		val field = buildUnifiedField(domain, width, height, rgba, lBase, unit)
+		val constraints = LinkedHashSet<Edge>()
+
+		val isFlatInterior = field.activityFraction < 0.080
+		val edgeRatio = fillParameters.poisson.edgeRatio.toDouble().coerceIn(0.5, 4.0)
+		val edgeRatioFactor = (2.0 / edgeRatio).coerceIn(0.65, 1.8)
+		val effLInt = max(baseGeom * 0.40, lInt * sqrt(edgeRatioFactor))
+		val wideThreshold = min(lBase * 2.10, effLInt * 1.75)
+		// A genuinely wide 2D interior must have both sufficient depth AND a substantial deep interior fraction
+		// (a single pointy center hub of a star/flower is a 0D peak, not a wide 2D surface).
+		val deepFrac = field.countDeepPixels(min(lBase, effLInt) * 1.15).toDouble() / field.insideCount.coerceAtLeast(1)
+		val hasWideInterior = field.maxDist > wideThreshold && deepFrac >= 0.30
+
+		// --- Stage 1: Material Crease Centerlines FIRST (Hessian dark-ink valleys + color boundaries, zero double-walls!) ---
+		// Rejects boundary-parallel outer ink outlines (maxD < lBase * 0.72) while tracing true interior creases
+		// (finger dividers, iris rings, plaid/cloth folds) dead-center all the way into boundary valleys.
+		var addedMaterialStrokes = 0
+		if (hasWideInterior && field.activityFraction >= 0.08 && domain.size == 1) {
+			val creases = extractMaterialCreases(field, domain, lBase, unit)
+			val snapBndR2 = (lBase * 0.65).let { it * it }
+			val snapIntR2 = (lBase * 0.52).let { it * it }
+			val step = max(lBase * 0.92, 3.5 * unit)
+			for (chain in creases) {
+				if (addedMaterialStrokes >= 6) break
+				val res = if (chain.closed) resampleClosedPolyline(chain.points, step) else resampleOpenPolyline(chain.points, step)
+				if (res.size < 2) continue
+				val ids = ArrayList<Int>(res.size)
+				for (idx in res.indices) {
+					val p = res[idx]
+					val isEnd = !chain.closed && (idx == 0 || idx == res.lastIndex)
+					val dBnd = distanceToDomain(p, domain)
+					// Snap crease tips cleanly onto the nearest boundary vertex (e.g. finger valleys!).
+					val nearBnd = findNearestInRange(points, p, snapBndR2, 0, boundaryCount)
+					if (nearBnd >= 0 && (isEnd && dBnd < lBase * 0.75 || dBnd < lBase * 0.32)) {
+						if (ids.isEmpty() || ids.last() != nearBnd) ids += nearBnd
+						continue
+					}
+					if (!inDomain(p, domain)) continue
+					val nearInt = findNearestInRange(points, p, snapIntR2, boundaryCount, points.size)
+					if (nearInt >= 0) {
+						if (ids.isEmpty() || ids.last() != nearInt) ids += nearInt
+					} else {
+						ids += addPoint(p)
+					}
+				}
+				// If an open crease endpoint stopped close to a boundary valley (within 1.15 * lBase), connect it straight into the valley!
+				if (!chain.closed && ids.size >= 2) {
+					val firstId = ids.first()
+					if (firstId >= boundaryCount && distanceToDomain(points[firstId], domain) < lBase * 1.10) {
+						val nb = findNearestInRange(points, points[firstId], (lBase * 1.25).let { it * it }, 0, boundaryCount)
+						if (nb >= 0 && !segmentCrossesDomain(points[nb], points[firstId], domain) &&
+							!crossesExistingConstraints(points, nb, firstId, constraints)
+						) {
+							ids.add(0, nb)
+						}
+					}
+					val lastId = ids.last()
+					if (lastId >= boundaryCount && distanceToDomain(points[lastId], domain) < lBase * 1.10) {
+						val nb = findNearestInRange(points, points[lastId], (lBase * 1.25).let { it * it }, 0, boundaryCount)
+						if (nb >= 0 && !segmentCrossesDomain(points[lastId], points[nb], domain) &&
+							!crossesExistingConstraints(points, lastId, nb, constraints)
+						) {
+							ids.add(nb)
+						}
+					}
+				}
+				var segsAdded = 0
+				val segCount = if (chain.closed) ids.size else ids.size - 1
+				for (i in 0 until segCount) {
+					val a = ids[i]; val b = ids[(i + 1) % ids.size]
+					if (a != b && !segmentCrossesDomain(points[a], points[b], domain) &&
+						!crossesExistingConstraints(points, a, b, constraints)
+					) {
+						constraints += edgeOf(a, b)
+						segsAdded++
+					}
+				}
+				if (segsAdded > 0) addedMaterialStrokes++
+			}
+		}
+		val materialFixedCount = points.size
+
+		// --- Stage 2: Clean Homotopic EDT Medial Skeleton (0D peaks + 1D unbroken rings/spines) ---
+		// Suppressed on wide flat-colored interiors (symmetric flat face) AND when strong material creases already structure a wide surface.
+		val runSkeleton = !(isFlatInterior && hasWideInterior && domain.size == 1) && !(hasWideInterior && addedMaterialStrokes >= 2)
+		if (runSkeleton) {
+			val skeleton = extractHomotopicMedialSkeleton(field, domain, lBase, unit)
+			var addedSkelVerts = 0
+			for (chain in skeleton.chains) {
+				val step = max(lBase * 0.92, 4.0 * unit)
+				val resampled = if (chain.closed) {
+					resampleClosedPolyline(chain.points, step)
+				} else {
+					resampleOpenPolyline(chain.points, step)
+				}
+				val validPts = resampled.map { attractToMaterial(it, field, domain) }
+				// Width-aware 2D minimalism: closed rings are NEVER trimmed; open spines trim thin tips where
+				// the two boundaries already form a clean 2-row truss (no interior spine needed in narrow arm tips!).
+				val keptPts = if (chain.closed) {
+					validPts.filter { inDomain(it, domain) }
+				} else {
+					val minTipD = max(2.2 * unit, min(lBase * 0.72, field.maxDist * 0.55))
+					var lo = 0; var hi = validPts.lastIndex
+					while (lo <= hi && (!inDomain(validPts[lo], domain) || field.sampleDist(validPts[lo].x, validPts[lo].y) < minTipD)) lo++
+					while (hi >= lo && (!inDomain(validPts[hi], domain) || field.sampleDist(validPts[hi].x, validPts[hi].y) < minTipD)) hi--
+					if (lo <= hi) validPts.subList(lo, hi + 1).filter { inDomain(it, domain) } else emptyList()
+				}
+				val ids = ArrayList<Int>(keptPts.size)
+				for (p in keptPts) {
+					val prevOnThisChain = if (ids.isNotEmpty()) ids.last() else -1
+					val mergeR = if (chain.closed) step * 0.30 else step * 0.52
+					val nearIdx = findNearestExcluding(points, p, mergeR * mergeR, startIdx = boundaryCount, excludeIdx = prevOnThisChain)
+					if (nearIdx >= 0) {
+						if (ids.isEmpty() || ids.last() != nearIdx) ids += nearIdx
+					} else {
+						ids += addPoint(p)
+						addedSkelVerts++
+					}
+				}
+				val segCount = if (chain.closed) ids.size else ids.size - 1
+				for (i in 0 until segCount) {
+					val a = ids[i]; val b = ids[(i + 1) % ids.size]
+					if (a != b && !segmentCrossesDomain(points[a], points[b], domain) &&
+						!crossesExistingConstraints(points, a, b, constraints)
+					) {
+						constraints += edgeOf(a, b)
+					}
+				}
+			}
+			// 0D EDT peaks (exact center of a star/flower/circle) when no 1D skeleton vertices were placed!
+			if (!hasWideInterior && addedSkelVerts == 0) {
+				for (peak in skeleton.peaks) {
+					val localMerge = min(lBase * 0.55, max(2.5 * unit, field.sampleDist(peak.x, peak.y) * 0.55))
+					if (findNearest(points, peak, localMerge * localMerge) < 0 && inDomain(peak, domain)) {
+						addPoint(peak)
+					}
+				}
+			}
+		}
+		val skeletonFixedCount = points.size
+		val fixedCount = points.size
+
+		// 2B) Material-Adaptive Concentric Support:
+		// - Pure flat/smooth wide interiors (face, flat skin): symmetric principal-axis sparse grid + 6-pass CVT relaxation!
+		// - Textured wide interiors (skirts, lace, plaid, petals, iris): denser ONLY where local material activity M(x,y) is strong.
+		val freeCandidates = ArrayList<Point>()
+		if (hasWideInterior) {
+			val outerLoopPts = domain.first()
+			val bndLens = DoubleArray(outerLoopPts.size) { i -> distance(outerLoopPts[i], outerLoopPts[(i + 1) % outerLoopPts.size]) }
+			bndLens.sort()
+			val bndMedEdge = bndLens[bndLens.size / 2].coerceAtLeast(3.0 * unit)
+			val rhythmBase = min(lBase, max(lBase * 0.60, bndMedEdge * 1.45))
+
+			val sparseStep = max(effLInt * 2.10, field.maxDist * 0.65 * interiorMul * sqrt(edgeRatioFactor))
+			val denseStep = min(max(rhythmBase * 1.02, effLInt * 0.85), bndMedEdge * 2.0)
+
+			if (isFlatInterior) {
+				// Symmetric principal-axis-aligned sparse honeycomb lattice -> intuitive, balanced left-right symmetry!
+				val angle = principalAxisAngle(outerLoopPts)
+				val ca = cos(angle); val sa = kotlin.math.sin(angle)
+				val b = loopBounds(outerLoopPts)
+				val cx = 0.5 * (b.minX + b.maxX); val cy = 0.5 * (b.minY + b.maxY)
+				val halfDiag = 0.5 * hypot(b.w, b.h) + sparseStep
+				val rowH = sparseStep * SQRT3_2
+				val rows = ceil(2.0 * halfDiag / rowH).toInt()
+				val cols = ceil(2.0 * halfDiag / sparseStep).toInt()
+				val minClear = sparseStep * 0.52
+				for (r in -rows / 2..rows / 2) {
+					val ly = r * rowH
+					val xShift = if ((r and 1) != 0) sparseStep * 0.5 else 0.0
+					for (c in -cols / 2..cols / 2) {
+						val lx = c * sparseStep + xShift
+						val wx = cx + lx * ca - ly * sa
+						val wy = cy + lx * sa + ly * ca
+						val p = Point(wx, wy)
+						if (!inDomain(p, domain) || field.sampleDist(wx, wy) < minClear) continue
+						freeCandidates += snap(p)
+					}
+				}
+			} else {
+				val baseStep = denseStep
+				val layerH = baseStep * SQRT3_2
+				if (field.maxDist > layerH * 1.05) {
+					var level = layerH
+					var shellIdx = 1
+					while (level < field.maxDist - layerH * 0.30 && freeCandidates.size < MAX_INTERIOR_VERTICES) {
+						val isoLoops = extractIsoContours(field, level)
+						for (iso in isoLoops) {
+							val len = polylineLength(iso, closed = true)
+							if (len < baseStep * 2.40) {
+								val cx = iso.sumOf { it.x } / iso.size
+								val cy = iso.sumOf { it.y } / iso.size
+								val c = Point(cx, cy)
+								if (inDomain(c, domain)) freeCandidates += c
+								continue
+							}
+							val segs = max(3, (len / baseStep).roundToInt())
+							val stagger = if ((shellIdx and 1) == 1) 0.5 else 0.0
+							val closed = iso + iso.first()
+							for (s in 0 until segs) {
+								val target = ((s + stagger) / segs * len) % len
+								val p = pointAtArcLength(closed, target)
+								if (!inDomain(p, domain)) continue
+								if (skeletonFixedCount > boundaryCount && field.sampleDist(p.x, p.y) <= lBase * 1.18) continue
+								val localM = field.sampleActivity(p.x, p.y)
+								val localSpacing = when {
+									localM >= 0.042 -> denseStep * 0.68
+									localM >= 0.018 -> denseStep * 0.84
+									else -> denseStep * 0.95
+								}
+								// When strong material creases already structure this surface, keep free shell points
+								// well clear of those creases so narrow crease-bounded strips (e.g. fingers) stay crisp.
+								val fixedClear = if (addedMaterialStrokes >= 2) max(localSpacing, lBase * 1.05) else localSpacing
+								if (findNearest(points, p, fixedClear * fixedClear) >= 0) continue
+								if (findNearest(freeCandidates, p, localSpacing * localSpacing) >= 0) continue
+								freeCandidates += snap(p)
+								if (freeCandidates.size >= MAX_INTERIOR_VERTICES) break
+							}
+						}
+						level += layerH
+						shellIdx++
+					}
+				}
+			}
+		}
+
+		// Merge free shell candidates against fixed points.
+		val freeMinDist2 = (lBase * 0.58).let { it * it }
+		for (cand in freeCandidates) {
+			if (points.size - fixedCount >= MAX_INTERIOR_VERTICES) break
+			if (findNearest(points, cand, freeMinDist2) >= 0) continue
+			addPoint(cand)
+		}
+
+		// --- Layer D: Constrained Delaunay + Gentle Relaxation ---
+		// NEVER silently drop all constraints on a single bad edge: filter/retry constraints safely!
+		var activeConstraints = constraints.toList()
+		var mesh = ConstrainedTriangulator.attempt(points, loopIds, activeConstraints).mesh
+		if (mesh == null && activeConstraints.isNotEmpty()) {
+			// Fall back to skeleton constraints only (keeping red rings & spines 100% topologically continuous).
+			val skelOnly = activeConstraints.filter { it.low < skeletonFixedCount && it.high < skeletonFixedCount }
+			mesh = ConstrainedTriangulator.attempt(points, loopIds, skelOnly).mesh
+			if (mesh != null) activeConstraints = skelOnly
+			else {
+				mesh = ConstrainedTriangulator.attempt(points, loopIds, emptyList()).mesh
+				activeConstraints = emptyList()
+			}
+		}
+		if (mesh == null) return null
+
+		if (points.size > boundaryCount) {
+			val relaxIters = if (isFlatInterior && hasWideInterior) 6 else 3
+			val relaxed = relaxInteriorVertices(
+				LocalMesh(mesh.points.toList(), mesh.triangles),
+				boundaryCount = boundaryCount,
+				materialFixedCount = materialFixedCount,
+				fixedCount = fixedCount,
+				domain = domain,
+				field = field,
+				lBase = lBase,
+				iterations = relaxIters,
+			)
+			val retri = ConstrainedTriangulator.attempt(relaxed, loopIds, activeConstraints).mesh
+			if (retri != null && retri.triangles.none { abs(cross(retri.points[it.a], retri.points[it.b], retri.points[it.c])) <= GEOMETRY_EPSILON }) {
+				mesh = retri
+			}
+		}
+
+		// Prune tiny sliver-causing FREE interior vertices only (NEVER delete boundary or skeleton/ring vertices!).
+		val cleanPoints = pruneSliverVertices(LocalMesh(mesh.points.toList(), mesh.triangles), fixedCount, domain, lBase)
+		if (cleanPoints.size < mesh.points.size) {
+			val retri = ConstrainedTriangulator.attempt(cleanPoints, loopIds, activeConstraints).mesh
+			if (retri != null && retri.triangles.none { abs(cross(retri.points[it.a], retri.points[it.b], retri.points[it.c])) <= GEOMETRY_EPSILON }) {
+				mesh = retri
+			}
+		}
+
+		var local = LocalMesh(mesh.points.toList(), mesh.triangles)
+		if (local.triangles.any { abs(cross(local.points[it.a], local.points[it.b], local.points[it.c])) <= GEOMETRY_EPSILON }) return null
+		if (suppressBoundaryDiagonals) {
+			local = splitBoundaryChords(local, loopIds, constraints, loopIds.flatMap { it.toList() }.toSet()) ?: return null
+		}
+		return CoreMesh(local, loopIds)
+	}
+
+	private class UnifiedField(
+		val ox: Double,
+		val oy: Double,
+		val scale: Double,
+		val gw: Int,
+		val gh: Int,
+		val inside: BooleanArray,
+		val insideCount: Int,
+		val dist: FloatArray, // in world units
+		val maxDist: Double,  // in world units
+		val activity: FloatArray,
+		val activityFraction: Double,
+		val luma: FloatArray,
+	) {
+		fun sampleDist(wx: Double, wy: Double): Double {
+			val gx = ((wx - ox) * scale - 0.5).roundToInt().coerceIn(0, gw - 1)
+			val gy = ((wy - oy) * scale - 0.5).roundToInt().coerceIn(0, gh - 1)
+			return dist[gy * gw + gx].toDouble()
+		}
+
+		fun sampleActivity(wx: Double, wy: Double): Double {
+			val gx = ((wx - ox) * scale - 0.5).roundToInt().coerceIn(0, gw - 1)
+			val gy = ((wy - oy) * scale - 0.5).roundToInt().coerceIn(0, gh - 1)
+			return activity[gy * gw + gx].toDouble()
+		}
+
+		fun countDeepPixels(minWorldDist: Double): Int {
+			val thresh = minWorldDist.toFloat()
+			var cnt = 0
+			for (i in inside.indices) if (inside[i] && dist[i] >= thresh) cnt++
+			return cnt
+		}
+	}
+
+	private fun buildUnifiedField(
+		domain: List<List<Point>>,
+		width: Int,
+		height: Int,
+		rgba: ByteArray,
+		lBase: Double,
+		unit: Double,
+	): UnifiedField {
+		val b = loopBounds(domain.first())
+		val maxSpan = max(b.w, b.h).coerceAtLeast(1.0)
+		val scale = min(1.0, MAX_FIELD_GRID / maxSpan)
+		val pad = 3
+		val gw = max(8, ceil(b.w * scale).toInt() + pad * 2 + 1)
+		val gh = max(8, ceil(b.h * scale).toInt() + pad * 2 + 1)
+		val ox = b.minX - pad / scale
+		val oy = b.minY - pad / scale
+
+		val inside = rasterizeDomain(domain, ox, oy, scale, gw, gh)
+		val outside = BooleanArray(inside.size) { !inside[it] }
+		val dist2 = MeshWrap.squaredDistance(gw, gh, outside)
+		val dist = FloatArray(inside.size)
+		var maxD = 0.0
+		var insideCnt = 0
+		for (i in inside.indices) {
+			if (inside[i]) {
+				insideCnt++
+				val d = sqrt(dist2[i].toDouble()) / scale
+				dist[i] = d.toFloat()
+				if (d > maxD) maxD = d
+			}
+		}
+
+		// Macro-blurred RGB gradient inside eroded interior.
+		val rBuf = FloatArray(gw * gh); val gBuf = FloatArray(gw * gh); val bBuf = FloatArray(gw * gh)
+		for (gy in 0 until gh) {
+			val py = (oy + (gy + 0.5) / scale).roundToInt().coerceIn(0, height - 1)
+			val row = gy * gw
+			for (gx in 0 until gw) {
+				val i = row + gx
+				if (!inside[i]) continue
+				val px = (ox + (gx + 0.5) / scale).roundToInt().coerceIn(0, width - 1)
+				val o = (py * width + px) * 4
+				rBuf[i] = (rgba[o].toInt() and 0xff) / 255f
+				gBuf[i] = (rgba[o + 1].toInt() and 0xff) / 255f
+				bBuf[i] = (rgba[o + 2].toInt() and 0xff) / 255f
+			}
+		}
+		boxBlurInside(rBuf, inside, gw, gh, 1)
+		boxBlurInside(gBuf, inside, gw, gh, 1)
+		boxBlurInside(bBuf, inside, gw, gh, 1)
+
+		val erodeWorld = max(2.5 * unit, min(maxD * 0.32, lBase * 0.30))
+		val act = FloatArray(gw * gh)
+		var intCnt = 0; var actCnt = 0
+		for (gy in 1 until gh - 1) {
+			val row = gy * gw
+			for (gx in 1 until gw - 1) {
+				val i = row + gx
+				if (!inside[i] || dist[i] < erodeWorld) continue
+				intCnt++
+				val drx = rBuf[i + 1] - rBuf[i - 1]; val dry = rBuf[i + gw] - rBuf[i - gw]
+				val dgx = gBuf[i + 1] - gBuf[i - 1]; val dgy = gBuf[i + gw] - gBuf[i - gw]
+				val dbx = bBuf[i + 1] - bBuf[i - 1]; val dby = bBuf[i + gw] - bBuf[i - gw]
+				val g = sqrt(((drx * drx + dry * dry + dgx * dgx + dgy * dgy + dbx * dbx + dby * dby) / 3.0)).toFloat() * 0.5f
+				act[i] = g
+				if (g > 0.048f) actCnt++
+			}
+		}
+		boxBlurInside(act, inside, gw, gh, 2)
+		val luma = FloatArray(gw * gh)
+		for (i in inside.indices) {
+			if (inside[i]) luma[i] = (0.299f * rBuf[i] + 0.587f * gBuf[i] + 0.114f * bBuf[i])
+		}
+		val frac = if (intCnt > 0) actCnt.toDouble() / intCnt else 0.0
+		return UnifiedField(ox, oy, scale, gw, gh, inside, insideCnt, dist, maxD, act, frac, luma)
+	}
+
+	/**
+	 * Extracts true single-centerline material creases directly from the unified field via 2D Hessian
+	 * luminance-valley detection (zero double-wall echoes!). Boundary-parallel outer ink outlines
+	 * (whose entire span stays near the silhouette) are filtered out, while interior creases (finger
+	 * dividers, iris rings, plaid/cloth folds) are thinned and traced by the exact same `traceSkeletonChains`.
+	 */
+	private fun extractMaterialCreases(
+		field: UnifiedField,
+		domain: List<List<Point>>,
+		lBase: Double,
+		unit: Double,
+	): List<SkeletonChain> {
+		val gw = field.gw; val gh = field.gh
+		val inside = field.inside; val dist = field.dist
+		// Smooth luma slightly (sigma ~ 1.2 grid px) so 2-4px ink creases peak cleanly at their exact centerline.
+		val smoothL = field.luma.copyOf()
+		boxBlurInside(smoothL, inside, gw, gh, passes = 2)
+
+		val valley = FloatArray(gw * gh)
+		val minRimWorld = max(2.2 * unit, min(lBase * 0.25, field.maxDist * 0.12))
+		var peakV = 0f
+		for (y in 2 until gh - 2) {
+			val row = y * gw
+			for (x in 2 until gw - 2) {
+				val i = row + x
+				if (!inside[i] || dist[i] < minRimWorld) continue
+				// Require full 3x3 neighborhood inside the solid mask so boundary fade doesn't create false valleys.
+				if (!inside[i - 1] || !inside[i + 1] || !inside[i - gw] || !inside[i + gw]) continue
+				val lxx = smoothL[i + 1] - 2f * smoothL[i] + smoothL[i - 1]
+				val lyy = smoothL[i + gw] - 2f * smoothL[i] + smoothL[i - gw]
+				val lxy = (smoothL[i + gw + 1] - smoothL[i + gw - 1] - smoothL[i - gw + 1] + smoothL[i - gw - 1]) * 0.25f
+				val tr = lxx + lyy
+				val hd = (lxx - lyy) * 0.5f
+				val disc = sqrt(max(0f, hd * hd + lxy * lxy))
+				val eig1 = tr * 0.5f + disc
+				val eig2 = tr * 0.5f - disc
+				// Dark ink line / crease valley: strong positive principal curvature across the stroke (eig1 > 0),
+				// much stronger than curvature along the stroke (|eig1| > 2 * |eig2|).
+				if (eig1 > 0.018f && eig1 > abs(eig2) * 1.6f) {
+					val resp = eig1 - abs(eig2) * 0.35f
+					valley[i] = resp
+					if (resp > peakV) peakV = resp
+				}
+			}
+		}
+		if (peakV < 0.030f) return emptyList()
+
+		// Hysteresis thresholding + homotopic thinning into clean 1px centerlines.
+		val hiThr = max(0.032f, peakV * 0.34f)
+		val loThr = max(0.018f, peakV * 0.16f)
+		val mask = BooleanArray(gw * gh)
+		val queue = IntArray(gw * gh)
+		var head = 0; var tail = 0
+		for (i in valley.indices) {
+			if (valley[i] >= hiThr) {
+				mask[i] = true
+				queue[tail++] = i
+			}
+		}
+		val dx = intArrayOf(-1, 0, 1, -1, 1, -1, 0, 1)
+		val dy = intArrayOf(-1, -1, -1, 0, 0, 1, 1, 1)
+		while (head < tail) {
+			val u = queue[head++]
+			val ux = u % gw; val uy = u / gw
+			for (d in 0 until 8) {
+				val nx = ux + dx[d]; val ny = uy + dy[d]
+				if (nx in 1 until gw - 1 && ny in 1 until gh - 1) {
+					val v = ny * gw + nx
+					if (!mask[v] && valley[v] >= loThr) {
+						mask[v] = true
+						queue[tail++] = v
+					}
+				}
+			}
+		}
+
+		thinSkeleton(mask, gw, gh, maxIters = 24)
+		removeRedundantLCorners(mask, gw, gh)
+		val rawChains = traceSkeletonChains(mask, field, lBase)
+		if (rawChains.isEmpty()) return emptyList()
+
+		// Filter out outer-silhouette ink echoes: a real internal crease penetrates deeply into the part
+		// (max distance to boundary >= deepFloor AND enough length inside the interior), whereas an outer
+		// ink outline stays uniformly shallow parallel to the boundary!
+		val deepFloor = max(lBase * 0.72, field.maxDist * 0.28)
+		val minLen = max(lBase * 1.45, field.maxDist * 0.55)
+		data class Scored(val chain: SkeletonChain, val score: Double)
+		val kept = ArrayList<Scored>()
+		for (ch in rawChains) {
+			val len = polylineLength(ch.points, ch.closed)
+			if (len < minLen) continue
+			var maxD = 0.0
+			var avgV = 0.0
+			var deepCnt = 0
+			for (p in ch.points) {
+				val d = field.sampleDist(p.x, p.y)
+				if (d > maxD) maxD = d
+				if (d >= deepFloor * 0.75) deepCnt++
+				val gx = ((p.x - field.ox) * field.scale - 0.5).roundToInt().coerceIn(0, gw - 1)
+				val gy = ((p.y - field.oy) * field.scale - 0.5).roundToInt().coerceIn(0, gh - 1)
+				avgV += valley[gy * gw + gx]
+			}
+			// Reject boundary-parallel outer ink outlines!
+			if (maxD < deepFloor) continue
+			if (deepCnt * 4 < ch.points.size) continue
+			avgV /= ch.points.size.coerceAtLeast(1)
+			kept += Scored(ch, avgV * len)
+		}
+		kept.sortByDescending { it.score }
+		return kept.map { it.chain }
+	}
+
+	private class SkeletonChain(val points: List<Point>, val closed: Boolean)
+	private class MedialSkeleton(val chains: List<SkeletonChain>, val peaks: List<Point>)
+
+	/**
+	 * Extracts the generalized medial skeleton via topology-preserving homotopic thinning directly on the
+	 * connected solid mask `field.inside`:
+	 * - Mathematically guaranteed 100% unbroken closed mid-rings around holes (mouths/collars),
+	 * - Mathematically guaranteed 100% unbroken center spines on fingers/eyebrows/hair strands/ribbons,
+	 * - Prominent 0D local distance maxima (centers of stars, flowers, circles).
+	 */
+	private fun extractHomotopicMedialSkeleton(
+		field: UnifiedField,
+		domain: List<List<Point>>,
+		lBase: Double,
+		unit: Double,
+	): MedialSkeleton {
+		val gw = field.gw; val gh = field.gh
+		val dist = field.dist; val inside = field.inside
+		if (field.maxDist < max(2.6 * unit, lBase * 0.30)) return MedialSkeleton(emptyList(), emptyList())
+
+		// 1) Detect prominent 0D local maxima (centers of stars, circles, palms).
+		val peaks = ArrayList<Point>()
+		val peakFloor = max(3.0 * unit, field.maxDist * 0.58)
+		val rad = max(2, (lBase * 0.32 * field.scale).roundToInt().coerceIn(2, 8))
+		data class PeakCand(val p: Point, val d: Double)
+		val peakCands = ArrayList<PeakCand>()
+		for (y in rad until gh - rad) {
+			val row = y * gw
+			for (x in rad until gw - rad) {
+				val i = row + x
+				if (!inside[i] || dist[i] < peakFloor) continue
+				val v = dist[i]
+				var isMax = true
+				outer@ for (dy in -rad..rad) {
+					val r2 = (y + dy) * gw
+					for (dx in -rad..rad) {
+						if (dx == 0 && dy == 0) continue
+						if (dist[r2 + x + dx] > v + 1e-4f) { isMax = false; break@outer }
+					}
+				}
+				if (isMax) {
+					val p = Point(field.ox + (x + 0.5) / field.scale, field.oy + (y + 0.5) / field.scale)
+					peakCands += PeakCand(p, v.toDouble())
+				}
+			}
+		}
+		peakCands.sortByDescending { it.d }
+		val peakSep2 = (lBase * 0.85).let { it * it }
+		for (pc in peakCands) {
+			if (findNearest(peaks, pc.p, peakSep2) < 0 && inDomain(pc.p, domain)) peaks += pc.p
+			if (peaks.size >= 6) break
+		}
+
+		// 2) Topology-preserving homotopic thinning directly on the connected solid mask -> ZERO breaks!
+		val skel = inside.copyOf()
+		thinSkeleton(skel, gw, gh, maxIters = 128)
+		removeRedundantLCorners(skel, gw, gh)
+
+		val chains = traceSkeletonChains(skel, field, lBase)
+		return MedialSkeleton(chains, peaks)
+	}
+
+	/**
+	 * Removes redundant 3-pixel cliques (L-corners AND 8-adjacent triangles where a pixel's two neighbors
+	 * are already 8-adjacent to each other), converting thinned curves/loops into pure deg-2 chains & cycles
+	 * with ZERO false deg>=3 junctions!
+	 */
+	private fun removeRedundantLCorners(mask: BooleanArray, gw: Int, gh: Int) {
+		val dx = intArrayOf(-1, 0, 1, -1, 1, -1, 0, 1)
+		val dy = intArrayOf(-1, -1, -1, 0, 0, 1, 1, 1)
+		fun isSimple(i: Int): Boolean {
+			val x = i % gw; val y = i / gw
+			val n = BooleanArray(8)
+			n[0] = mask[(y - 1) * gw + x]
+			n[1] = mask[(y - 1) * gw + x + 1]
+			n[2] = mask[y * gw + x + 1]
+			n[3] = mask[(y + 1) * gw + x + 1]
+			n[4] = mask[(y + 1) * gw + x]
+			n[5] = mask[(y + 1) * gw + x - 1]
+			n[6] = mask[y * gw + x - 1]
+			n[7] = mask[(y - 1) * gw + x - 1]
+			var transitions = 0
+			for (k in 0 until 8) if (!n[k] && n[(k + 1) % 8]) transitions++
+			return transitions == 1
+		}
+		repeat(3) {
+			var changed = false
+			for (y in 1 until gh - 1) {
+				val row = y * gw
+				for (x in 1 until gw - 1) {
+					val i = row + x
+					if (!mask[i]) continue
+					val n = mask[i - gw]; val s = mask[i + gw]; val w = mask[i - 1]; val e = mask[i + 1]
+					val isL = (n && e) || (e && s) || (s && w) || (w && n)
+					// Also catch any deg==2 pixel whose two neighbors are already 8-adjacent (1px triangle bump on a ring/spine!)
+					var isTriBump = false
+					if (!isL) {
+						var nb1 = -1; var nb2 = -1; var cnt = 0
+						for (d in 0 until 8) {
+							val v = (y + dy[d]) * gw + (x + dx[d])
+							if (mask[v]) {
+								if (cnt == 0) nb1 = v else if (cnt == 1) nb2 = v
+								cnt++
+							}
+						}
+						if (cnt == 2) {
+							val ax = nb1 % gw; val ay = nb1 / gw
+							val bx = nb2 % gw; val by = nb2 / gw
+							if (abs(ax - bx) <= 1 && abs(ay - by) <= 1) isTriBump = true
+						}
+					}
+					if ((isL || isTriBump) && isSimple(i)) {
+						mask[i] = false
+						changed = true
+					}
+				}
+			}
+			if (!changed) return
+		}
+	}
+
+	/**
+	 * Traces the thinned skeleton as a clean topological graph:
+	 *   1. Extracts maximal deg==2 chains + pure cycles.
+	 *   2. Uses Union-Find to cluster adjacent/nearby junction pixels (deg >= 3 connected by bridges <= tinyContract)
+	 *      into single logical junction nodes at their centroid (eliminating 2-pixel bridge webs & red-dot clumps).
+	 *   3. Iteratively drops micro-loops/parallel micro-diamonds, contracts deg==2 nodes into single unbroken chains
+	 *      or pure closed cycles, and prunes short leaf spurs (deg==1 -> deg>=3) while NEVER dropping real bridges.
+	 */
+	private fun traceSkeletonChains(ridge: BooleanArray, field: UnifiedField, lBase: Double): List<SkeletonChain> {
+		val gw = field.gw; val gh = field.gh
+		val dx = intArrayOf(-1, 0, 1, -1, 1, -1, 0, 1)
+		val dy = intArrayOf(-1, -1, -1, 0, 0, 1, 1, 1)
+		val deg = IntArray(ridge.size)
+		for (y in 1 until gh - 1) {
+			val row = y * gw
+			for (x in 1 until gw - 1) {
+				val i = row + x
+				if (!ridge[i]) continue
+				var c = 0
+				for (d in 0 until 8) if (ridge[(y + dy[d]) * gw + x + dx[d]]) c++
+				deg[i] = c
+			}
+		}
+
+		val visitedEdge = HashSet<Long>()
+		fun edgeKey(a: Int, b: Int): Long = if (a < b) (a.toLong() shl 32) or b.toLong() else (b.toLong() shl 32) or a.toLong()
+		fun neighbors(u: Int): List<Int> {
+			val ux = u % gw; val uy = u / gw
+			val out = ArrayList<Int>(4)
+			for (d in 0 until 8) {
+				val nx = ux + dx[d]; val ny = uy + dy[d]
+				if (nx in 0 until gw && ny in 0 until gh) {
+					val v = ny * gw + nx
+					if (ridge[v]) out += v
+				}
+			}
+			return out
+		}
+		fun toPoint(id: Int) = Point(field.ox + (id % gw + 0.5) / field.scale, field.oy + (id / gw + 0.5) / field.scale)
+
+		class GraphEdge(
+			var u: Int,
+			var v: Int,
+			var path: MutableList<Point>,
+			var closed: Boolean = false,
+			var alive: Boolean = true,
+		) {
+			fun length(): Double = polylineLength(path, closed)
+		}
+
+		val gEdges = ArrayList<GraphEdge>()
+		// 1) Extract all maximal chains starting from non-deg-2 pixels (endpoints & junctions).
+		for (start in ridge.indices) {
+			if (!ridge[start] || deg[start] == 2 || deg[start] == 0) continue
+			for (nb in neighbors(start)) {
+				val ek = edgeKey(start, nb)
+				if (!visitedEdge.add(ek)) continue
+				val seq = ArrayList<Int>()
+				seq += start
+				var prev = start; var cur = nb
+				seq += cur
+				while (deg[cur] == 2) {
+					val next = neighbors(cur).firstOrNull { it != prev } ?: break
+					if (!visitedEdge.add(edgeKey(cur, next))) break
+					prev = cur; cur = next
+					seq += cur
+				}
+				gEdges += GraphEdge(start, cur, seq.mapTo(ArrayList(seq.size), ::toPoint), closed = false)
+			}
+		}
+		// 2) Extract pure closed cycles (every pixel has deg == 2).
+		for (start in ridge.indices) {
+			if (!ridge[start] || deg[start] != 2) continue
+			val nbs = neighbors(start)
+			if (nbs.isEmpty() || edgeKey(start, nbs[0]) in visitedEdge) continue
+			val seq = ArrayList<Int>()
+			seq += start
+			var prev = start; var cur = nbs[0]
+			visitedEdge.add(edgeKey(prev, cur))
+			while (cur != start) {
+				seq += cur
+				val next = neighbors(cur).firstOrNull { it != prev } ?: break
+				if (!visitedEdge.add(edgeKey(cur, next))) break
+				prev = cur; cur = next
+			}
+			if (seq.size >= 4) {
+				gEdges += GraphEdge(-1, -1, seq.mapTo(ArrayList(seq.size), ::toPoint), closed = true)
+			}
+		}
+
+		// 3) Union-Find clustering of adjacent/nearby junction pixels (deg >= 3) connected by short bridges.
+		//    This collapses entire pixel-staircase junction webs in ONE pass without stretching adjacent edges!
+		val tinyContract = max(3.5 / field.scale, lBase * 0.65)
+		val minLoopPerim = lBase * 1.55
+		val spurMaxLen = max(lBase * 1.10, field.maxDist * 0.78)
+		val ufParent = HashMap<Int, Int>()
+		fun find(x: Int): Int {
+			var r = x
+			while (ufParent.getOrDefault(r, r) != r) r = ufParent.getValue(r)
+			var c = x
+			while (c != r) {
+				val next = ufParent.getOrDefault(c, c)
+				ufParent[c] = r
+				c = next
+			}
+			return r
+		}
+		fun union(a: Int, b: Int) {
+			val ra = find(a); val rb = find(b)
+			if (ra != rb) ufParent[rb] = ra
+		}
+		for (e in gEdges) {
+			if (!e.alive || e.closed || e.u == e.v) continue
+			if (deg[e.u] >= 3 && deg[e.v] >= 3 && e.length() <= tinyContract) {
+				union(e.u, e.v)
+			}
+		}
+		// Compute centroid for each merged junction cluster and remap endpoints cleanly.
+		val clusterPts = HashMap<Int, MutableList<Point>>()
+		for (k in ufParent.keys) {
+			clusterPts.getOrPut(find(k)) { ArrayList() }.add(toPoint(k))
+		}
+		val clusterCenter = HashMap<Int, Point>(clusterPts.size)
+		for ((root, pts) in clusterPts) {
+			clusterCenter[root] = Point(pts.sumOf { it.x } / pts.size, pts.sumOf { it.y } / pts.size)
+		}
+		for (e in gEdges) {
+			if (!e.alive || e.closed) continue
+			val ru = find(e.u); val rv = find(e.v)
+			if (ru == rv && e.length() < minLoopPerim) {
+				e.alive = false
+				continue
+			}
+			e.u = ru; e.v = rv
+			clusterCenter[ru]?.let { if (e.path.isNotEmpty()) e.path[0] = it }
+			clusterCenter[rv]?.let { if (e.path.isNotEmpty()) e.path[e.path.lastIndex] = it }
+		}
+
+		// 4) Clean fixed-point simplification on the clustered graph:
+		//    (a) Drop tiny self-loops & deduplicate short parallel multi-edges (2-edge micro-diamonds).
+		//    (b) Contract any node of topological degree 2 into one continuous chain or pure closed cycle.
+		//    (c) Prune the shortest leaf spur (deg-1 -> deg>=3) below spurMaxLen.
+		fun incidentMap(): HashMap<Int, MutableList<GraphEdge>> {
+			val map = HashMap<Int, MutableList<GraphEdge>>()
+			for (e in gEdges) {
+				if (!e.alive || e.closed) continue
+				map.getOrPut(e.u) { ArrayList(3) }.add(e)
+				if (e.v != e.u) map.getOrPut(e.v) { ArrayList(3) }.add(e)
+				else map.getOrPut(e.u) { ArrayList(3) }.add(e)
+			}
+			return map
+		}
+
+		var changed = true
+		while (changed) {
+			changed = false
+			val inc = incidentMap()
+
+			// (a) Drop tiny self-loops AND collapse short parallel multi-edges (micro-diamonds between same u,v).
+			for (e in gEdges) {
+				if (e.alive && !e.closed && e.u == e.v && e.length() < minLoopPerim) {
+					e.alive = false
+					changed = true
+				}
+			}
+			if (changed) continue
+
+			val pairMap = HashMap<Long, GraphEdge>()
+			for (e in gEdges) {
+				if (!e.alive || e.closed || e.u == e.v) continue
+				val pk = edgeKey(e.u, e.v)
+				val prev = pairMap[pk]
+				if (prev != null && e.length() + prev.length() < minLoopPerim) {
+					// Tiny 2-edge diamond cycle: keep only the shorter direct edge.
+					if (e.length() < prev.length()) { prev.alive = false; pairMap[pk] = e }
+					else e.alive = false
+					changed = true
+					break
+				}
+				pairMap[pk] = e
+			}
+			if (changed) continue
+
+			// (b) Contract any node of topological degree 2 into one continuous chain or pure closed cycle.
+			for ((node, list) in inc) {
+				if (list.size != 2) continue
+				val e1 = list[0]; val e2 = list[1]
+				if (!e1.alive || !e2.alive) continue
+				if (e1 === e2) {
+					if (e1.path.size > 1 && distance(e1.path.first(), e1.path.last()) < 1e-6) {
+						e1.path.removeAt(e1.path.lastIndex)
+					}
+					e1.u = -1; e1.v = -1; e1.closed = true
+					changed = true
+					break
+				}
+				val p1 = if (e1.v == node) e1.path else e1.path.asReversed().toMutableList()
+				val o1 = if (e1.v == node) e1.u else e1.v
+				val p2 = if (e2.u == node) e2.path else e2.path.asReversed().toMutableList()
+				val o2 = if (e2.u == node) e2.v else e2.u
+				val merged = ArrayList<Point>(p1.size + p2.size)
+				merged.addAll(p1)
+				if (p2.size > 1) merged.addAll(p2.subList(1, p2.size))
+				e1.u = o1; e1.v = o2; e1.path = merged
+				e2.alive = false
+				changed = true
+				break
+			}
+			if (changed) continue
+
+			// (c) Symmetric leaf-spur pruning at junctions (deg >= 3):
+			//     - If ALL edges at an isolated star junction are short leaf arms (len < max(spurMaxLen * 1.6, maxDist * 2.2)),
+			//       drop them all symmetrically so the 0D EDT center peak represents the hub cleanly (never half-pruning a star into an L!).
+			//     - Otherwise, prune only genuinely short noise spurs (len < spurMaxLen AND len < longestArmAtJunction * 0.72).
+			var prunedAllAtHub = false
+			for ((hub, list) in inc) {
+				if (list.size < 3) continue
+				val allThinLeaves = list.all { e ->
+					if (!e.alive || e.closed || e.u == e.v) return@all false
+					val isLeaf = (e.u == hub && (inc[e.v]?.size ?: 0) == 1) || (e.v == hub && (inc[e.u]?.size ?: 0) == 1)
+					if (!isLeaf) return@all false
+					val avgD = if (e.path.isNotEmpty()) e.path.sumOf { field.sampleDist(it.x, it.y) } / e.path.size else 0.0
+					e.length() < max(spurMaxLen * 1.65, field.maxDist * 2.25) || avgD < lBase * 1.05
+				}
+				if (allThinLeaves) {
+					for (e in list) e.alive = false
+					prunedAllAtHub = true
+					changed = true
+					break
+				}
+			}
+			if (prunedAllAtHub) continue
+
+			var bestSpur: GraphEdge? = null
+			var bestLen = spurMaxLen
+			for (e in gEdges) {
+				if (!e.alive || e.closed || e.u == e.v) continue
+				val du = inc[e.u]?.size ?: 0
+				val dv = inc[e.v]?.size ?: 0
+				val junc = when {
+					du == 1 && dv >= 3 -> e.v
+					dv == 1 && du >= 3 -> e.u
+					else -> -1
+				}
+				if (junc < 0) continue
+				val maxIncLen = inc[junc]?.maxOfOrNull { it.length() } ?: 0.0
+				val len = e.length()
+				if (len < bestLen && len < maxIncLen * 0.72) {
+					bestLen = len
+					bestSpur = e
+				}
+			}
+			if (bestSpur != null) {
+				bestSpur.alive = false
+				changed = true
+			}
+		}
+
+		// 5) Whole-component thin radial hub collapse: if an entire connected component is a tree with >= 3 leaf arms
+		//    where every leaf arm is thin (avgD < lBase * 1.05) and every internal bridge is short (< maxDist * 1.2),
+		//    collapse the whole tree symmetrically so the 0D EDT center peak represents the hub cleanly (never lopsided!).
+		run {
+			val inc5 = incidentMap()
+			val visitedNodes = HashSet<Int>()
+			for (startNode in inc5.keys) {
+				if (!visitedNodes.add(startNode)) continue
+				val compNodes = ArrayList<Int>()
+				val compEdges = LinkedHashSet<GraphEdge>()
+				val q = ArrayDeque<Int>()
+				q += startNode
+				while (q.isNotEmpty()) {
+					val cur = q.removeFirst()
+					compNodes += cur
+					for (e in inc5[cur].orEmpty()) {
+						if (!e.alive || e.closed) continue
+						compEdges += e
+						val nxt = if (e.u == cur) e.v else e.u
+						if (visitedNodes.add(nxt)) q += nxt
+					}
+				}
+				if (compEdges.size < 3) continue
+				// Tree check: E == V - 1
+				if (compEdges.size != compNodes.size - 1) continue
+				var leafCount = 0
+				var allArmsThin = true
+				var allBridgesShort = true
+				for (e in compEdges) {
+					val du = inc5[e.u]?.size ?: 0
+					val dv = inc5[e.v]?.size ?: 0
+					if (du == 1 || dv == 1) {
+						leafCount++
+						val avgD = if (e.path.isNotEmpty()) e.path.sumOf { field.sampleDist(it.x, it.y) } / e.path.size else 0.0
+						if (avgD >= lBase * 1.08 && e.length() >= field.maxDist * 2.5) allArmsThin = false
+					} else {
+						if (e.length() > field.maxDist * 1.25) allBridgesShort = false
+					}
+				}
+				if (leafCount >= 3 && allArmsThin && allBridgesShort) {
+					for (e in compEdges) e.alive = false
+				}
+			}
+		}
+
+		// 6) Convert surviving edges & cycles into smoothed SkeletonChains.
+		val finalInc = incidentMap()
+		val rawChains = ArrayList<SkeletonChain>()
+		for (e in gEdges) {
+			if (!e.alive) continue
+			if (e.closed) {
+				if (e.path.size >= 4) {
+					val pts = smoothPolyline(e.path, iterations = 3, closed = true)
+					if (polylineLength(pts, closed = true) >= lBase * 1.6) {
+						rawChains += SkeletonChain(pts, closed = true)
+					}
+				}
+			} else {
+				val isSelfLoop = e.u == e.v && e.path.size >= 5
+				val cleanPath = if (isSelfLoop && distance(e.path.first(), e.path.last()) < 1e-6) {
+					e.path.dropLast(1)
+				} else e.path
+				val pts = smoothPolyline(cleanPath, iterations = 3, closed = isSelfLoop)
+				val len = polylineLength(pts, closed = isSelfLoop)
+				val isBridge = (finalInc[e.u]?.size ?: 0) >= 2 && (finalInc[e.v]?.size ?: 0) >= 2
+				if (isBridge || len >= lBase * 0.90) {
+					rawChains += SkeletonChain(pts, closed = isSelfLoop)
+				}
+			}
+		}
+		return rawChains
+	}
+
+	/** Gently nudges a medial skeleton point toward any strong local macro material ridge (e.g. lip line, hair highlight). */
+	private fun attractToMaterial(p: Point, field: UnifiedField, domain: List<List<Point>>): Point {
+		val d = field.sampleDist(p.x, p.y)
+		val step = min(d * 0.30, 1.5 / field.scale).coerceAtLeast(1.0)
+		var bestP = p
+		var bestM = field.sampleActivity(p.x, p.y)
+		if (bestM >= 0.085) return p
+		for (k in 0 until 8) {
+			val ang = k * Math.PI / 4.0
+			val cand = Point(p.x + cos(ang) * step, p.y + kotlin.math.sin(ang) * step)
+			if (!inDomain(cand, domain)) continue
+			if (field.sampleDist(cand.x, cand.y) < d * 0.55) continue
+			val m = field.sampleActivity(cand.x, cand.y)
+			if (m > bestM + 0.03) {
+				bestM = m
+				bestP = Point(p.x + (cand.x - p.x) * 0.5, p.y + (cand.y - p.y) * 0.5)
+			}
+		}
+		return snap(bestP)
+	}
+
+	/**
+	 * Marching-Squares iso-contour extraction for `field.dist == level` using canonical grid-edge IDs.
+	 * Shared edges between adjacent cells always hash to the exact same integer key -> zero broken/dropped shells!
+	 */
+	private fun extractIsoContours(field: UnifiedField, level: Double): List<List<Point>> {
+		val gw = field.gw; val gh = field.gh
+		val d = field.dist
+		val adj = HashMap<Long, MutableList<Long>>()
+		val ptOf = HashMap<Long, Point>()
+		fun hEdgeKey(x: Int, y: Int): Long = ((y.toLong() * gw + x) shl 1)
+		fun vEdgeKey(x: Int, y: Int): Long = ((y.toLong() * gw + x) shl 1) or 1L
+		fun hPoint(x: Int, y: Int, v0: Double, v1: Double): Long {
+			val k = hEdgeKey(x, y)
+			if (k !in ptOf) {
+				val denom = v1 - v0
+				val t = if (abs(denom) > 1e-9) ((level - v0) / denom).coerceIn(0.0, 1.0) else 0.5
+				ptOf[k] = Point(field.ox + (x + t + 0.5) / field.scale, field.oy + (y + 0.5) / field.scale)
+			}
+			return k
+		}
+		fun vPoint(x: Int, y: Int, v0: Double, v1: Double): Long {
+			val k = vEdgeKey(x, y)
+			if (k !in ptOf) {
+				val denom = v1 - v0
+				val t = if (abs(denom) > 1e-9) ((level - v0) / denom).coerceIn(0.0, 1.0) else 0.5
+				ptOf[k] = Point(field.ox + (x + 0.5) / field.scale, field.oy + (y + t + 0.5) / field.scale)
+			}
+			return k
+		}
+		fun link(a: Long, b: Long) {
+			if (a == b) return
+			adj.getOrPut(a) { ArrayList(2) }.add(b)
+			adj.getOrPut(b) { ArrayList(2) }.add(a)
+		}
+		for (y in 0 until gh - 1) {
+			val r0 = y * gw; val r1 = (y + 1) * gw
+			for (x in 0 until gw - 1) {
+				val v0 = d[r0 + x].toDouble()
+				val v1 = d[r0 + x + 1].toDouble()
+				val v2 = d[r1 + x + 1].toDouble()
+				val v3 = d[r1 + x].toDouble()
+				val mask = (if (v0 >= level) 1 else 0) or (if (v1 >= level) 2 else 0) or
+					(if (v2 >= level) 4 else 0) or (if (v3 >= level) 8 else 0)
+				if (mask == 0 || mask == 15) continue
+				when (mask) {
+					1, 14 -> link(vPoint(x, y, v0, v3), hPoint(x, y, v0, v1))
+					2, 13 -> link(hPoint(x, y, v0, v1), vPoint(x + 1, y, v1, v2))
+					3, 12 -> link(vPoint(x, y, v0, v3), vPoint(x + 1, y, v1, v2))
+					4, 11 -> link(vPoint(x + 1, y, v1, v2), hPoint(x, y + 1, v3, v2))
+					5 -> {
+						link(vPoint(x, y, v0, v3), hPoint(x, y + 1, v3, v2))
+						link(hPoint(x, y, v0, v1), vPoint(x + 1, y, v1, v2))
+					}
+					6, 9 -> link(hPoint(x, y, v0, v1), hPoint(x, y + 1, v3, v2))
+					7, 8 -> link(vPoint(x, y, v0, v3), hPoint(x, y + 1, v3, v2))
+					10 -> {
+						link(vPoint(x, y, v0, v3), hPoint(x, y, v0, v1))
+						link(vPoint(x + 1, y, v1, v2), hPoint(x, y + 1, v3, v2))
+					}
+				}
+			}
+		}
+		if (adj.isEmpty()) return emptyList()
+		val visited = HashSet<Long>(adj.size)
+		val loops = ArrayList<List<Point>>()
+		for (start in adj.keys) {
+			if (!visited.add(start)) continue
+			val loop = ArrayList<Point>()
+			var cur = start; var prev = -1L
+			while (true) {
+				loop += ptOf.getValue(cur)
+				val nbs = adj[cur] ?: break
+				val next = nbs.firstOrNull { it != prev } ?: break
+				if (next == start) {
+					if (loop.size >= 4) loops += smoothPolyline(loop, iterations = 2, closed = true)
+					break
+				}
+				if (!visited.add(next)) break
+				prev = cur; cur = next
+			}
+		}
+		return loops
+	}
+
+	private fun relaxInteriorVertices(
+		mesh: LocalMesh,
+		boundaryCount: Int,
+		materialFixedCount: Int,
+		fixedCount: Int,
+		domain: List<List<Point>>,
+		field: UnifiedField,
+		lBase: Double,
+		iterations: Int,
+	): List<Point> {
+		val pts = mesh.points.toMutableList()
+		val adj = Array(pts.size) { ArrayList<Int>(6) }
+		for (t in mesh.triangles) {
+			if (t.a >= boundaryCount) { adj[t.a] += t.b; adj[t.a] += t.c }
+			if (t.b >= boundaryCount) { adj[t.b] += t.c; adj[t.b] += t.a }
+			if (t.c >= boundaryCount) { adj[t.c] += t.a; adj[t.c] += t.b }
+		}
+		val uniqueAdj = Array(pts.size) { i -> if (i >= boundaryCount) adj[i].distinct() else emptyList() }
+		repeat(iterations) {
+			val next = pts.toMutableList()
+			for (i in materialFixedCount until pts.size) {
+				val nbs = uniqueAdj[i]
+				if (nbs.isEmpty()) continue
+				var sx = 0.0; var sy = 0.0
+				for (nb in nbs) { sx += pts[nb].x; sy += pts[nb].y }
+				val tx = sx / nbs.size; val ty = sy / nbs.size
+				// Material crease vertices (< materialFixedCount) stay 100% locked on artist ink/folds;
+				// skeleton vertices relax gently (0.16); free shell vertices relax smoothly (0.55).
+				val alpha = if (i >= fixedCount) 0.55 else 0.16
+				val cand = snap(Point(pts[i].x + (tx - pts[i].x) * alpha, pts[i].y + (ty - pts[i].y) * alpha))
+				val minD = if (i >= fixedCount) lBase * 0.34 else field.sampleDist(pts[i].x, pts[i].y) * 0.55
+				if (inDomain(cand, domain) && distanceToDomain(cand, domain) >= minD) {
+					next[i] = cand
+				}
+			}
+			for (i in materialFixedCount until pts.size) pts[i] = next[i]
+		}
+		return pts
+	}
+
+	/** Drops interior vertices that belong to an extreme sliver triangle (compactness < 0.04) near a boundary. */
+	private fun pruneSliverVertices(mesh: LocalMesh, boundaryCount: Int, domain: List<List<Point>>, lBase: Double): List<Point> {
+		val bad = HashSet<Int>()
+		for (t in mesh.triangles) {
+			val pa = mesh.points[t.a]; val pb = mesh.points[t.b]; val pc = mesh.points[t.c]
+			val area2 = abs(cross(pa, pb, pc))
+			val perim = distance(pa, pb) + distance(pb, pc) + distance(pc, pa)
+			val comp = if (perim > 1e-6) (2.0 * sqrt(3.0) * area2) / (perim * perim) else 0.0
+			if (comp < 0.055) {
+				// Mark any interior vertex of this sliver that sits too close to the boundary.
+				for (v in intArrayOf(t.a, t.b, t.c)) {
+					if (v >= boundaryCount && distanceToDomain(mesh.points[v], domain) < lBase * 0.42) {
+						bad += v
+					}
+				}
+			}
+		}
+		if (bad.isEmpty()) return mesh.points
+		return mesh.points.filterIndexed { idx, _ -> idx !in bad }
+	}
+
+	private fun crossesExistingConstraints(points: List<Point>, a: Int, b: Int, constraints: Set<Edge>): Boolean {
+		val pa = points[a]; val pb = points[b]
+		for (e in constraints) {
+			if (e.low == a || e.low == b || e.high == a || e.high == b) continue
+			if (segmentsProperlyIntersect(pa, pb, points[e.low], points[e.high])) return true
+		}
+		return false
+	}
+
+	private fun smoothPolyline(pts: List<Point>, iterations: Int, closed: Boolean): List<Point> {
+		if (pts.size <= 2) return pts
+		var cur = pts
+		repeat(iterations) {
+			val n = cur.size
+			cur = List(n) { i ->
+				if (!closed && (i == 0 || i == n - 1)) cur[i]
+				else {
+					val p = cur[(i - 1 + n) % n]; val c = cur[i]; val q = cur[(i + 1) % n]
+					Point(0.25 * p.x + 0.5 * c.x + 0.25 * q.x, 0.25 * p.y + 0.5 * c.y + 0.25 * q.y)
+				}
+			}
+		}
+		return cur
+	}
+
+	private fun thinSkeleton(mask: BooleanArray, gw: Int, gh: Int, maxIters: Int = 64) {
+		val remove = IntArray(mask.size)
+		for (iter in 0 until maxIters) {
+			var removedAny = false
+			for (step in 0 until 2) {
+				var rCount = 0
+				for (y in 1 until gh - 1) {
+					val row = y * gw
+					for (x in 1 until gw - 1) {
+						val i = row + x
+						if (!mask[i]) continue
+						val p2 = if (mask[i - gw]) 1 else 0
+						val p3 = if (mask[i - gw + 1]) 1 else 0
+						val p4 = if (mask[i + 1]) 1 else 0
+						val p5 = if (mask[i + gw + 1]) 1 else 0
+						val p6 = if (mask[i + gw]) 1 else 0
+						val p7 = if (mask[i + gw - 1]) 1 else 0
+						val p8 = if (mask[i - 1]) 1 else 0
+						val p9 = if (mask[i - gw - 1]) 1 else 0
+						val b = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9
+						if (b !in 2..6) continue
+						val a = (if (p2 == 0 && p3 == 1) 1 else 0) + (if (p3 == 0 && p4 == 1) 1 else 0) +
+							(if (p4 == 0 && p5 == 1) 1 else 0) + (if (p5 == 0 && p6 == 1) 1 else 0) +
+							(if (p6 == 0 && p7 == 1) 1 else 0) + (if (p7 == 0 && p8 == 1) 1 else 0) +
+							(if (p8 == 0 && p9 == 1) 1 else 0) + (if (p9 == 0 && p2 == 1) 1 else 0)
+						if (a != 1) continue
+						val c1 = if (step == 0) (p2 * p4 * p6 == 0 && p4 * p6 * p8 == 0) else (p2 * p4 * p8 == 0 && p2 * p6 * p8 == 0)
+						if (c1) remove[rCount++] = i
+					}
+				}
+				if (rCount > 0) {
+					removedAny = true
+					for (k in 0 until rCount) mask[remove[k]] = false
+				}
+			}
+			if (!removedAny) break
+		}
+	}
+
+	private fun boxBlurInside(buf: FloatArray, inside: BooleanArray, gw: Int, gh: Int, passes: Int) {
+		val tmp = FloatArray(buf.size)
+		repeat(passes) {
+			for (y in 0 until gh) {
+				val row = y * gw
+				for (x in 0 until gw) {
+					val i = row + x
+					if (!inside[i]) continue
+					var sum = buf[i]; var cnt = 1
+					if (x > 0 && inside[i - 1]) { sum += buf[i - 1]; cnt++ }
+					if (x + 1 < gw && inside[i + 1]) { sum += buf[i + 1]; cnt++ }
+					tmp[i] = sum / cnt
+				}
+			}
+			for (y in 0 until gh) {
+				val row = y * gw
+				for (x in 0 until gw) {
+					val i = row + x
+					if (!inside[i]) continue
+					var sum = tmp[i]; var cnt = 1
+					if (y > 0 && inside[i - gw]) { sum += tmp[i - gw]; cnt++ }
+					if (y + 1 < gh && inside[i + gw]) { sum += tmp[i + gw]; cnt++ }
+					buf[i] = sum / cnt
+				}
+			}
+		}
+	}
+
+	private fun rasterizeDomain(domain: List<List<Point>>, ox: Double, oy: Double, scale: Double, gw: Int, gh: Int): BooleanArray {
+		val out = rasterizeLoop(domain.first(), ox, oy, scale, gw, gh)
+		for (h in 1 until domain.size) {
+			val hole = rasterizeLoop(domain[h], ox, oy, scale, gw, gh)
+			for (i in out.indices) if (hole[i]) out[i] = false
+		}
+		return out
+	}
+
+	private fun rasterizeLoop(loop: List<Point>, ox: Double, oy: Double, scale: Double, gw: Int, gh: Int): BooleanArray {
+		val out = BooleanArray(gw * gh)
+		val n = loop.size
+		val xs = DoubleArray(n)
+		for (y in 0 until gh) {
+			val py = oy + (y + 0.5) / scale
+			var count = 0
+			for (i in 0 until n) {
+				val a = loop[i]; val b = loop[(i + 1) % n]
+				if ((a.y <= py && b.y > py) || (b.y <= py && a.y > py)) {
+					val t = (py - a.y) / (b.y - a.y)
+					xs[count++] = a.x + t * (b.x - a.x)
+				}
+			}
+			if (count < 2) continue
+			for (i in 1 until count) {
+				val v = xs[i]; var j = i - 1
+				while (j >= 0 && xs[j] > v) { xs[j + 1] = xs[j]; j-- }
+				xs[j + 1] = v
+			}
+			val row = y * gw
+			var k = 0
+			while (k + 1 < count) {
+				val x0 = max(0, ceil((xs[k] - ox) * scale - 0.5).toInt())
+				val x1 = min(gw - 1, floor((xs[k + 1] - ox) * scale - 0.5).toInt())
+				for (x in x0..x1) out[row + x] = true
+				k += 2
+			}
+		}
+		return out
+	}
+
+	private fun resampleLoopClean(
+		loop: List<Point>,
+		step: Double,
+		sharpAngleDeg: Double,
+		unit: Double,
+		isOuter: Boolean = true,
+	): List<Point> {
+		if (loop.size < 4) return loop.map(::snap)
+		// Preserve both sharp corners AND real geometric concavities/turns (e.g. finger valleys, lace scallops).
+		val cosFeature = cos(Math.toRadians(min(42.0, 180.0 - sharpAngleDeg).coerceAtLeast(25.0)))
+		val corners = ArrayList<Int>()
+		for (i in loop.indices) {
+			val prev = loop[(i - 1 + loop.size) % loop.size]
+			val curr = loop[i]
+			val next = loop[(i + 1) % loop.size]
+			val ax = curr.x - prev.x; val ay = curr.y - prev.y
+			val bx = next.x - curr.x; val by = next.y - curr.y
+			val la = hypot(ax, ay); val lb = hypot(bx, by)
+			if (la > 1e-6 && lb > 1e-6 && (ax * bx + ay * by) / (la * lb) < cosFeature) corners += i
+		}
+		val anchors = if (corners.isEmpty()) listOf(0) else corners
+		val areaSign = if (signedAreaTwice(loop) >= 0.0) 1.0 else -1.0
+		// Outward tolerance: prevent chord cuts from ever clipping opaque pixels of the zero-clipping silhouette.
+		val outwardClipTol = max(0.28 * unit, min(0.55 * unit, step * 0.025))
+		val sagTol = max(0.8 * unit, step * 0.032)
+		val out = ArrayList<Point>()
+		fun emitSafeSpan(chain: List<Point>, startArc: Double, endArc: Double, depth: Int) {
+			val a = snap(pointAtArcLength(chain, startArc))
+			val b = snap(pointAtArcLength(chain, endArc))
+			// Check if any original vertex along this span protrudes outward past chord a->b (zero-clipping guard).
+			if (depth < 4 && endArc - startArc > max(1.0 * unit, step * 0.20)) {
+				val n = edgeNormal(a, b, areaSign) // points inward for outer loop
+				val outDir = if (isOuter) -1.0 else 1.0
+				var acc = 0.0
+				var worstArc = -1.0
+				var worstOut = outwardClipTol
+				for (i in 0 until chain.size - 1) {
+					val p0 = chain[i]; val p1 = chain[i + 1]
+					val segLen = distance(p0, p1)
+					val vArc = acc
+					if (vArc > startArc + 1e-6 && vArc < endArc - 1e-6) {
+						val signedOut = ((p0.x - a.x) * n.x + (p0.y - a.y) * n.y) * outDir
+						if (signedOut > worstOut) {
+							worstOut = signedOut
+							worstArc = vArc
+						}
+					}
+					acc += segLen
+				}
+				if (worstArc > startArc && worstArc < endArc) {
+					emitSafeSpan(chain, startArc, worstArc, depth + 1)
+					emitSafeSpan(chain, worstArc, endArc, depth + 1)
+					return
+				}
+			}
+			if (out.isEmpty() || distance(out.last(), a) > max(0.6 * unit, step * 0.14)) out += a
+			val midArc = pointAtArcLength(chain, 0.5 * (startArc + endArc))
+			if (sqrt(distanceSquaredToSegment(midArc, a, b)) > sagTol) {
+				val mp = snap(midArc)
+				if (distance(out.last(), mp) > max(0.6 * unit, step * 0.14)) out += mp
+			}
+		}
+		for (k in anchors.indices) {
+			val start = anchors[k]; val end = anchors[(k + 1) % anchors.size]
+			val chain = ArrayList<Point>()
+			var idx = start; chain += loop[idx]
+			do { idx = (idx + 1) % loop.size; chain += loop[idx] } while (idx != end)
+			val len = polylineLength(chain, closed = false)
+			val segs = max(1, (len / step).roundToInt())
+			for (s in 0 until segs) {
+				emitSafeSpan(chain, len * s / segs, len * (s + 1) / segs, depth = 0)
+			}
+		}
+		if (out.size >= 3 && distance(out.first(), out.last()) < max(0.6 * unit, step * 0.14)) out.removeAt(out.lastIndex)
+		return if (out.size >= 3 && !hasSelfIntersection(out) && abs(signedAreaTwice(out)) > 1e-4) out else subdivideEdges(loop, step * 1.35)
+	}
+
+	private fun resampleOpenPolyline(pts: List<Point>, step: Double): List<Point> {
+		if (pts.size < 2) return pts
+		val len = polylineLength(pts, closed = false)
+		val segs = max(1, (len / step).roundToInt())
+		return List(segs + 1) { i -> snap(pointAtArcLength(pts, len * i / segs)) }
+	}
+
+	private fun resampleClosedPolyline(pts: List<Point>, step: Double): List<Point> {
+		if (pts.size < 3) return pts
+		val closed = pts + pts.first()
+		val len = polylineLength(closed, closed = false)
+		val segs = max(3, (len / step).roundToInt())
+		return List(segs) { i -> snap(pointAtArcLength(closed, len * i / segs)) }
+	}
+
+	private fun pointAtArcLength(chain: List<Point>, target: Double): Point {
+		var acc = 0.0
+		for (i in 0 until chain.size - 1) {
+			val a = chain[i]; val b = chain[i + 1]
+			val d = distance(a, b)
+			if (d < 1e-9) continue
+			if (acc + d >= target || i == chain.size - 2) {
+				val t = ((target - acc) / d).coerceIn(0.0, 1.0)
+				return Point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+			}
+			acc += d
+		}
+		return chain.last()
+	}
+
+	private fun polylineLength(pts: List<Point>, closed: Boolean): Double {
+		var s = 0.0
+		val count = if (closed) pts.size else pts.size - 1
+		for (i in 0 until count) s += distance(pts[i], pts[(i + 1) % pts.size])
+		return s
+	}
+
+	private fun distanceToDomain(p: Point, domain: List<List<Point>>): Double {
+		var best2 = Double.POSITIVE_INFINITY
+		for (lp in domain) { val d2 = distanceSquaredToLoop(p, lp); if (d2 < best2) best2 = d2 }
+		return sqrt(best2)
+	}
+
+	private fun segmentCrossesDomain(a: Point, b: Point, domain: List<List<Point>>): Boolean {
+		val mid = Point(0.5 * (a.x + b.x), 0.5 * (a.y + b.y))
+		if (!inDomain(mid, domain)) return true
+		for (lp in domain) for (i in lp.indices) {
+			if (segmentsProperlyIntersect(a, b, lp[i], lp[(i + 1) % lp.size])) return true
+		}
+		return false
+	}
+
+	private fun principalAxisAngle(loop: List<Point>): Double {
+		var cx = 0.0; var cy = 0.0
+		for (p in loop) { cx += p.x; cy += p.y }
+		cx /= loop.size; cy /= loop.size
+		var sxx = 0.0; var sxy = 0.0; var syy = 0.0
+		for (p in loop) {
+			val dx = p.x - cx; val dy = p.y - cy
+			sxx += dx * dx; sxy += dx * dy; syy += dy * dy
+		}
+		return 0.5 * kotlin.math.atan2(2.0 * sxy, sxx - syy)
+	}
+
+	private fun findNearestExcluding(points: List<Point>, p: Point, maxDist2: Double, startIdx: Int = 0, excludeIdx: Int = -1): Int {
+		var best = -1; var best2 = maxDist2
+		for (i in startIdx until points.size) {
+			if (i == excludeIdx) continue
+			val dx = points[i].x - p.x; val dy = points[i].y - p.y
+			val d2 = dx * dx + dy * dy
+			if (d2 < best2) { best2 = d2; best = i }
+		}
+		return best
+	}
+
+	private fun findNearest(points: List<Point>, p: Point, maxDist2: Double, startIdx: Int = 0): Int {
+		var best = -1; var best2 = maxDist2
+		for (i in startIdx until points.size) {
+			val dx = points[i].x - p.x; val dy = points[i].y - p.y
+			val d2 = dx * dx + dy * dy
+			if (d2 < best2) { best2 = d2; best = i }
+		}
+		return best
+	}
+
+	private data class Bounds(val minX: Double, val minY: Double, val maxX: Double, val maxY: Double) {
+		val w: Double get() = maxX - minX
+		val h: Double get() = maxY - minY
+	}
+
+	private fun loopBounds(loop: List<Point>): Bounds {
+		var minX = Double.POSITIVE_INFINITY; var minY = Double.POSITIVE_INFINITY
+		var maxX = Double.NEGATIVE_INFINITY; var maxY = Double.NEGATIVE_INFINITY
+		for (p in loop) {
+			if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x
+			if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y
+		}
+		return Bounds(minX, minY, maxX, maxY)
+	}
+
+	private fun subdivideEdges(loop: List<Point>, maxEdge: Double): List<Point> {
+		if (loop.size < 3 || maxEdge <= 0.0) return loop.map(::snap)
+		val out = ArrayList<Point>(loop.size)
+		for (i in loop.indices) {
+			val a = loop[i]; val b = loop[(i + 1) % loop.size]
+			out += snap(a)
+			val d = distance(a, b)
+			if (d > maxEdge) {
+				val parts = ceil(d / maxEdge).toInt()
+				for (k in 1 until parts) {
+					val t = k.toDouble() / parts
+					out += snap(Point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
+				}
+			}
+		}
+		return out
+	}
+
+	private fun resampleInterleavedPreservingCorners(loop: List<Point>, spacing: Double, sharpAngleDeg: Double): List<Point> {
+		val clean = resampleLoopClean(loop, spacing, sharpAngleDeg, 1.0)
+		val out = ArrayList<Point>(clean.size * 2)
+		for (i in clean.indices) {
+			val a = clean[i]; val b = clean[(i + 1) % clean.size]
+			out += a
+			out += snap(Point(0.5 * (a.x + b.x), 0.5 * (a.y + b.y)))
+		}
+		return out
+	}
+
+	private fun offsetLoop(loop: List<Point>, distance: Double, barriers: List<List<Point>>): List<Point> {
+		val n = loop.size
+		if (n < 3) return loop
+		val areaSign = if (signedAreaTwice(loop) >= 0.0) 1.0 else -1.0
+		val out = ArrayList<Point>(n)
+		for (i in 0 until n) {
+			val prev = loop[(i - 1 + n) % n]; val curr = loop[i]; val next = loop[(i + 1) % n]
+			val n1 = edgeNormal(prev, curr, areaSign); val n2 = edgeNormal(curr, next, areaSign)
+			var bx = n1.x + n2.x; var by = n1.y + n2.y
+			val blen = hypot(bx, by)
+			val miter = if (blen > 1e-6) {
+				bx /= blen; by /= blen
+				min(2.0, 1.0 / (bx * n1.x + by * n1.y).coerceAtLeast(0.45))
+			} else { bx = n1.x; by = n1.y; 1.0 }
+			out += snap(Point(curr.x + bx * distance * miter, curr.y + by * distance * miter))
+		}
+		return if (!hasSelfIntersection(out) && abs(signedAreaTwice(out)) > 1e-4) out else loop
+	}
+
+	private fun edgeNormal(a: Point, b: Point, areaSign: Double): Point {
+		val dx = b.x - a.x; val dy = b.y - a.y
+		val len = hypot(dx, dy).coerceAtLeast(1e-9)
+		return Point(-dy / len * areaSign, dx / len * areaSign)
+	}
+
+	private fun domainsIsolated(exposed: List<List<Point>>, others: List<List<List<Point>>>): Boolean {
+		for (other in others) {
+			for (a in exposed) for (b in other) if (loopsTouch(a, b)) return false
+			if (exposed.isNotEmpty() && other.isNotEmpty()) {
+				if (inDomain(exposed.first()[0], other) || inDomain(other.first()[0], exposed)) return false
+			}
+		}
+		return true
+	}
+
+	private fun isManifold(triangles: List<Triangle>, boundaries: List<IntArray>): Boolean {
+		val uses = HashMap<Edge, Int>(triangles.size * 2)
+		for (t in triangles) for (e in triangleEdges(t)) uses.merge(e, 1, Int::plus)
+		val bEdges = HashSet<Edge>()
+		for (ids in boundaries) for (k in ids.indices) bEdges += edgeOf(ids[k], ids[(k + 1) % ids.size])
+		return uses.none { (edge, count) -> count != if (edge in bEdges) 1 else 2 }
+	}
+
+	private fun splitBoundaryChords(mesh: LocalMesh, loopIds: List<IntArray>, constraints: Set<Edge>, boundarySet: Set<Int>): LocalMesh? {
+		val bEdges = HashSet<Edge>()
+		for (ids in loopIds) for (k in ids.indices) bEdges += edgeOf(ids[k], ids[(k + 1) % ids.size])
+		val points = mesh.points.toMutableList()
+		val added = ArrayList<Point>()
+		val seen = HashSet<Edge>()
+		for (t in mesh.triangles) for (e in triangleEdges(t)) {
+			if (e in bEdges || e in constraints || !seen.add(e)) continue
+			if (e.low in boundarySet && e.high in boundarySet) {
+				val a = points[e.low]; val b = points[e.high]
+				added += snap(Point(0.5 * (a.x + b.x), 0.5 * (a.y + b.y)))
+			}
+		}
+		if (added.isEmpty()) return mesh
+		points += added
+		val retri = ConstrainedTriangulator.attempt(points, loopIds, constraints.toList()).mesh
+		return if (retri != null) LocalMesh(retri.points.toList(), retri.triangles) else mesh
+	}
+
+	private fun buildMinimalFallback(loops: List<PslgLoopGeometry>): BuiltIsland? {
+		val exposed = loops.map { it.points }
+		if (exposed.isEmpty() || !validDomain(exposed)) return null
+		val points = ArrayList<Point>()
+		val ids = ArrayList<IntArray>(exposed.size)
+		for (lp in exposed) ids += IntArray(lp.size) { points.add(snap(lp[it])); points.lastIndex }
+		val mesh = ConstrainedTriangulator.attempt(points, ids, emptyList()).mesh ?: return null
+		return BuiltIsland(mesh.points.toList(), mesh.triangles, ids, emptyList(), emptyList(), exposed)
+	}
+
+	private fun findNearestInRange(points: List<Point>, target: Point, maxDist2: Double, startIdx: Int, endIdx: Int): Int {
+		var best = -1
+		var bestD2 = maxDist2
+		val hi = min(endIdx, points.size)
+		for (i in startIdx until hi) {
+			val d2 = distanceSquared(points[i], target)
+			if (d2 < bestD2) { bestD2 = d2; best = i }
+		}
+		return best
+	}
+
+	private fun assemble(
+		points: List<Point>,
+		triangles: List<Triangle>,
+		boundary: List<IntArray>,
+		middle: List<IntArray>,
+		inner: List<IntArray>,
+	): AdaptiveMeshGenerator.Result? {
+		val pos = FloatArray(points.size * 2)
+		for (i in points.indices) { pos[i * 2] = points[i].x.toFloat(); pos[i * 2 + 1] = points[i].y.toFloat() }
+		val idx = IntArray(triangles.size * 3)
+		for (i in triangles.indices) { val t = triangles[i]; idx[i * 3] = t.a; idx[i * 3 + 1] = t.b; idx[i * 3 + 2] = t.c }
+		return AdaptiveMeshGenerator.Result(
+			positions = pos, indices = idx,
+			boundaryLoops = boundary, middleLoops = middle, innerLoops = inner,
+		)
+	}
+}

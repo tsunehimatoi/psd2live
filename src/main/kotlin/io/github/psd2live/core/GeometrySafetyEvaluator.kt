@@ -545,11 +545,17 @@ internal object GeometrySafetyEvaluator {
     private fun checkpoint() { if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException("Geometry evaluation cancelled") }
 
     private fun invertibleAffine(before: FloatArray, after: FloatArray, triangles: IntArray): Boolean {
-        val triangle = triangles.asSequence().chunked(3).firstOrNull { ids ->
-            kotlin.math.abs((before[ids[1]*2]-before[ids[0]*2]).toDouble() * (before[ids[2]*2+1]-before[ids[0]*2+1]) -
-                (before[ids[2]*2]-before[ids[0]*2]).toDouble() * (before[ids[1]*2+1]-before[ids[0]*2+1])) > 1e-12
-        } ?: return false
-        val a = triangle[0]*2; val b = triangle[1]*2; val c = triangle[2]*2
+        // Fit on the largest triangle: a small edge triangle at an extremity makes the inverse basis
+        // amplify float rounding of far points in the thousands.
+        var bestA = -1; var bestB = -1; var bestC = -1; var largest = 1e-12
+        for (i in triangles.indices step 3) {
+            val a = triangles[i]; val b = triangles[i + 1]; val c = triangles[i + 2]
+            val area = kotlin.math.abs((before[b*2]-before[a*2]).toDouble() * (before[c*2+1]-before[a*2+1]) -
+                (before[c*2]-before[a*2]).toDouble() * (before[b*2+1]-before[a*2+1]))
+            if (area > largest) { largest = area; bestA = a; bestB = b; bestC = c }
+        }
+        if (bestA < 0) return false
+        val a = bestA*2; val b = bestB*2; val c = bestC*2
         val ux = (before[b]-before[a]).toDouble(); val uy = (before[b+1]-before[a+1]).toDouble()
         val vx = (before[c]-before[a]).toDouble(); val vy = (before[c+1]-before[a+1]).toDouble()
         val determinant = ux*vy-uy*vx
