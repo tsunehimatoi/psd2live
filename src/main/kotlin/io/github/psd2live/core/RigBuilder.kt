@@ -231,6 +231,10 @@ data class BuiltRig(
     /** Native chain inventory for adapters that must keep the public identity independent of temporary numbering. */
     internal val generatedChains: List<io.github.psd2live.core.fit.HairChain> = emptyList(),
     val skeletonInput: SkeletonBindingInput? = null,
+    /** Runtime-only vertex index pairs (u0, v0, ...) of interior structure lines (material creases & medial spines) per drawable. */
+    internal val structureEdgesByDrawableId: Map<String, IntArray> = emptyMap(),
+    /** Runtime-only vertex index pairs (u0, v0, ...) of multi-layer edge-band rings and connecting links per drawable. */
+    internal val edgeBandEdgesByDrawableId: Map<String, IntArray> = emptyMap(),
 ) {
     val skeletonBinding: ResolvedSkeletonBinding? by lazy { skeletonInput?.resolve(puppet, modifierOutput?.advanced?.virtualBones?.map { io.github.psd2live.rig.model.RigIrMapper.rotationFromIr(it) }) }
 	/** The source layer whose art [drawableId] shows: its own, or for a copy over the bangs its original's. */
@@ -317,6 +321,10 @@ internal data class MeshData(
 	val mesh: DrawableMesh,
 	/** Source points expressed in the coordinate system of their parent frame. */
 	val rigPositions: FloatArray,
+	/** Vertex-index pairs of true interior structure edges (material creases & medial spines). */
+	val structureEdges: IntArray = IntArray(0),
+	/** Vertex-index pairs of multi-layer edge-band rows and connecting links (DOUBLE / TRIPLE). */
+	val edgeBandEdges: IntArray = IntArray(0),
 )
 
 object RigBuilder {
@@ -1779,6 +1787,8 @@ object RigBuilder {
 		val layerIdByDrawable = linkedMapOf<String, String>()
         val lipOwnerById = mutableMapOf<DrawableId, DrawableId>()
 		val classifiedByDrawable = mutableMapOf<DrawableId, ClassifiedLayer>()
+		val structureEdgesByDrawable = mutableMapOf<String, IntArray>()
+		val edgeBandEdgesByDrawable = mutableMapOf<String, IntArray>()
 		// The finished model can later make copies of brows and eye parts covered by the bangs.
 		fun seeThrough(puppet: PuppetModel) = SeeThroughLayers.candidates(puppet, config.alphaThreshold, analysis.source.groups) { id ->
 			classifiedByDrawable[id]?.takeIf { inferredGroup(it, analysis.anchors) == LayerGroup.HEAD }
@@ -1882,6 +1892,8 @@ object RigBuilder {
 			classifiedByDrawable[id] = layer
 			pageByDrawable[id.raw] = placement.page
 			sourceBoundsByDrawable[id.raw] = parts.neutralBounds
+			if (parts.data.structureEdges.isNotEmpty()) structureEdgesByDrawable[id.raw] = parts.data.structureEdges
+			if (parts.data.edgeBandEdges.isNotEmpty()) edgeBandEdgesByDrawable[id.raw] = parts.data.edgeBandEdges
 			val lips = if (config.mouthOutlineEnabled && !config.meshOnly && parts.mouthAperture != null && generatedLips.isNotEmpty()) {
 				val mouthRig = context.fittedMouth(config)?.takeIf { it.covers(layer) }?.rig
 				val turn = context.headTurn(config).takeUnless {
@@ -1910,7 +1922,9 @@ object RigBuilder {
 			val bound = UvBinding.bind(material, inputAnalysis, atlas) { classifiedByDrawable[it.id] }.puppet
 			val center = faceRig.coordinateSpace.toCanvas(faceRig.centerX, faceRig.centerY)
 			return BuiltRig(bound, pageByDrawable, sourceBoundsByDrawable, layerIdByDrawable, center.first, center.second,
-				faceRig.radiusX, faceRig.radiusY, warnings, faceRig.initialAngleZ, seeThrough = seeThrough(bound))
+				faceRig.radiusX, faceRig.radiusY, warnings, faceRig.initialAngleZ, seeThrough = seeThrough(bound),
+				structureEdgesByDrawableId = structureEdgesByDrawable,
+				edgeBandEdgesByDrawableId = edgeBandEdgesByDrawable)
 		}
 
 		// The parts, after every layer of the base: ids from their records, draw order from the drawable they replace.
@@ -2027,7 +2041,9 @@ object RigBuilder {
             val (x, y) = faceRig.coordinateSpace.toCanvas(faceRig.centerX, faceRig.centerY)
             return BuiltRig(bound, pageByDrawable, sourceBoundsByDrawable, layerIdByDrawable, x, y,
                 faceRig.radiusX, faceRig.radiusY, warnings, faceRig.initialAngleZ, unbound,
-                seeThrough = seeThrough(bound), copiedDrawableIds = generatedCopies.toSet())
+                seeThrough = seeThrough(bound), copiedDrawableIds = generatedCopies.toSet(),
+                structureEdgesByDrawableId = structureEdgesByDrawable,
+                edgeBandEdgesByDrawableId = edgeBandEdgesByDrawable)
         }
 		val skeleton = config.rigEdits.skeleton?.takeIf { it.enabled && shouldBuildDeformers }
 		// Bound meshes the journal places under deformers of its own: skinned after it replays (see [SkeletonCanvasSkin]).
@@ -2069,7 +2085,9 @@ object RigBuilder {
 				}
 				return BuiltRig(skeletonPuppet, pageByDrawable, sourceBoundsByDrawable, layerIdByDrawable, faceCenterCanvas.first,
 					faceCenterCanvas.second, faceRig.radiusX, faceRig.radiusY, warnings, faceRig.initialAngleZ, unbound, primitiveSkins = skins,
-					seeThrough = seeThrough(skeletonPuppet), copiedDrawableIds = generatedCopies.toSet(), skeletonInput = skeleton?.let { SkeletonBindingInput(it, context.bodyFrame) }, generatedChains = generatedChains)
+					seeThrough = seeThrough(skeletonPuppet), copiedDrawableIds = generatedCopies.toSet(), skeletonInput = skeleton?.let { SkeletonBindingInput(it, context.bodyFrame) }, generatedChains = generatedChains,
+					structureEdgesByDrawableId = structureEdgesByDrawable,
+					edgeBandEdgesByDrawableId = edgeBandEdgesByDrawable)
 			}
 			val skeletal = skeleton
 				?.let { RigBuildProfile.stage("skeleton") {
@@ -2095,6 +2113,8 @@ object RigBuilder {
 				unbound,
 				primitiveSkins = skins,
 				seeThrough = seeThrough(skeletonPuppet), copiedDrawableIds = generatedCopies.toSet(), skeletonInput = skeleton?.let { SkeletonBindingInput(it, context.bodyFrame) }, generatedChains = generatedChains,
+				structureEdgesByDrawableId = structureEdgesByDrawable,
+				edgeBandEdgesByDrawableId = edgeBandEdgesByDrawable,
 			)
 		}
 		if (stages == null) return finish()
@@ -3739,7 +3759,7 @@ object RigBuilder {
 				uvs[index] = localX
 				uvs[index + 1] = localY
 			}
-			return MeshData(DrawableMesh(positions, uvs, adaptive.indices), canvas)
+			return MeshData(DrawableMesh(positions, uvs, adaptive.indices), canvas, adaptive.structureEdges, adaptive.edgeBandEdges)
 		}
 		return buildRectangularFallbackMesh(layer, parentFrame, headSpace, effectiveSpacing)
 	}

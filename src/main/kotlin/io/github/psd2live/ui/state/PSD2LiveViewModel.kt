@@ -4496,8 +4496,8 @@ class PSD2LiveViewModel : AutoCloseable {
             val port: io.github.psd2live.application.WorkspaceSettingsPort = workspace
             runWorkspaceCommand { state -> port.updateProjectSettings(state, kotlinx.serialization.json.buildJsonObject {
                 put("meshOuterMargin", settings.outerMargin.coerceIn(0f, 32f)); put("meshEdgeMode", settings.edgeMode.name)
-                put("meshEdgeWidth", settings.edgeWidth.coerceIn(0.5f, 32f)); put("meshMaxEdgeDistance", settings.maxEdgeDistance.coerceIn(6f, 128f))
-                put("meshSpacing", settings.maxEdgeDistance.toInt().coerceIn(16, 128)); put("meshInteriorDensity", settings.interiorDensity.coerceIn(6f, 128f))
+                put("meshEdgeWidth", settings.edgeWidth.coerceIn(0.5f, 32f)); put("meshMaxEdgeDistance", settings.maxEdgeDistance.coerceIn(1.5f, 128f))
+                put("meshSpacing", settings.maxEdgeDistance.toInt().coerceIn(16, 128)); put("meshInteriorDensity", settings.interiorDensity.coerceIn(6f, 256f))
                 put("meshFillAlgorithm", settings.fillAlgorithm.name); put("meshSuppressBoundaryDiagonals", settings.suppressBoundaryDiagonals)
                 put("meshFillParameters", io.github.psd2live.document.WorkspaceSettingsCodec.encodeFillParameters(settings.fillParameters))
                 put("meshWrap", settings.wrap.coerceIn(io.github.psd2live.core.MeshWrap.range))
@@ -4509,9 +4509,9 @@ class PSD2LiveViewModel : AutoCloseable {
 				meshOuterMargin = settings.outerMargin.coerceIn(0f, 32f),
 				meshEdgeMode = settings.edgeMode,
 				meshEdgeWidth = settings.edgeWidth.coerceIn(0.5f, 32f),
-				meshMaxEdgeDistance = settings.maxEdgeDistance.coerceIn(6f, 128f),
+				meshMaxEdgeDistance = settings.maxEdgeDistance.coerceIn(1.5f, 128f),
 				meshSpacing = settings.maxEdgeDistance.toInt().coerceIn(16, 128),
-				meshInteriorDensity = settings.interiorDensity.coerceIn(6f, 128f),
+				meshInteriorDensity = settings.interiorDensity.coerceIn(6f, 256f),
 				meshFillAlgorithm = settings.fillAlgorithm,
 				meshSuppressBoundaryDiagonals = settings.suppressBoundaryDiagonals,
 				meshFillParameters = settings.fillParameters,

@@ -31,7 +31,7 @@ internal object WorkspaceSettingsCodec {
                 put(group, JsonObject(known + update))
             }
         }
-        val result = Json.decodeFromJsonElement<MeshFillParameters>(merged)
+        val result = fillJson.decodeFromJsonElement<MeshFillParameters>(merged)
         val r = MeshFillRanges
         fun check(name: String, value: Float, range: ClosedFloatingPointRange<Float>) =
             require(value in range) { "$name is outside its UI range $range" }
@@ -45,6 +45,12 @@ internal object WorkspaceSettingsCodec {
         check("quadtree.angle", result.quadtree.angle, r.angle)
         check("fractal.angle", result.fractal.angle, r.angle)
         require(result.paving.maxRows in r.maxRows) { "paving.maxRows is outside its UI range ${r.maxRows}" }
+        check("streamline.creaseSensitivity", result.streamline.creaseSensitivity, r.creaseSensitivity)
+        check("streamline.sharpAngle", result.streamline.sharpAngle, r.sharpAngle)
+        check("streamline.edgeBandStepRatio", result.streamline.edgeBandStepRatio, r.edgeBandStepRatio)
+        require(result.streamline.maxInteriorVertices in r.maxInteriorVertices) {
+            "streamline.maxInteriorVertices is outside its UI range ${r.maxInteriorVertices}"
+        }
         return result
     }
 

@@ -53,7 +53,7 @@ internal fun mergeProjectSettings(current: JsonObject, changes: JsonObject): Jso
 private val ranges = mapOf(
     "atlasSize" to (256.0..16384.0), "meshSpacing" to (16.0..128.0),
     "meshOuterMargin" to (0.0..32.0), "meshEdgeWidth" to (0.5..32.0),
-    "meshMaxEdgeDistance" to (6.0..128.0), "meshInteriorDensity" to (6.0..128.0),
+    "meshMaxEdgeDistance" to (1.5..128.0), "meshInteriorDensity" to (6.0..256.0),
     "texturePadding" to (0.0..32.0), "alphaThreshold" to (0.0..255.0),
     "headStrength" to (0.0..4.0), "bodyStrength" to (0.0..4.0),
     "mouthThickness" to (0.5..8.0), "exportPixelsPerUnit" to (1.0..1000000.0), "seeThroughOpacity" to (0.0..1.0),

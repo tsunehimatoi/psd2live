@@ -144,6 +144,31 @@ class StreamlineMesherTest {
 	}
 
 	@Test
+	fun multiBranchArchHairKeepsContinuousBranchedSpine() {
+		// Unsplit multi-branch hair crown + 4 hanging curved locks: must NOT collapse into isolated peaks.
+		val w = 320; val h = 320
+		val rgba = blankRgba(w, h)
+		for (y in 0 until h) {
+			for (x in 0 until w) {
+				val dx = (x - 160.0) / 110.0
+				val dy = (y - 95.0) / 72.0
+				val inCrown = y <= 120 && dx * dx + dy * dy <= 1.0 && !((x - 160.0) * (x - 160.0) / (58.0 * 58.0) + (y - 125.0) * (y - 125.0) / (52.0 * 52.0) <= 1.0)
+				val lock1 = y in 90..285 && abs(x - (62.0 + 18.0 * kotlin.math.sin((y - 90.0) / 55.0))) <= 18.0 * (1.0 - (y - 90.0) / 260.0)
+				val lock2 = y in 90..285 && abs(x - (258.0 - 18.0 * kotlin.math.sin((y - 90.0) / 55.0))) <= 18.0 * (1.0 - (y - 90.0) / 260.0)
+				val lock3 = y in 85..225 && abs(x - (108.0 - 12.0 * kotlin.math.sin((y - 85.0) / 48.0))) <= 16.0 * (1.0 - (y - 85.0) / 195.0)
+				val lock4 = y in 85..225 && abs(x - (212.0 + 12.0 * kotlin.math.sin((y - 85.0) / 48.0))) <= 16.0 * (1.0 - (y - 85.0) / 195.0)
+				if (inCrown || lock1 || lock2 || lock3 || lock4) {
+					putPixel(rgba, w, x, y, 220, 225, 245, 255)
+				}
+			}
+		}
+		val mesh = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings()))
+		val stats = analyzeInteriorGraph(mesh)
+		assertTrue(stats.interiorCount >= 14, "Multi-branch hair must keep continuous branched spines, got $stats")
+		assertTrue(stats.components <= 2, "Multi-branch hair interior should stay connected, got $stats")
+	}
+
+	@Test
 	fun internalDarkCreaseLinesAttractInteriorVertices() {
 		val w = 160; val h = 180
 		val rgba = blankRgba(w, h)
@@ -178,6 +203,168 @@ class StreamlineMesherTest {
 	}
 
 	@Test
+	fun materialCreaseLoopPreservesSharpPocketCorners() {
+		// Wide garment panel containing a U-shaped pocket outline with two crisp 90-degree top corners.
+		val w = 320; val h = 320
+		val rgba = blankRgba(w, h)
+		val topY = 92; val leftX = 96; val rightX = 224; val sideBottomY = 178
+		val centerX = 160.0; val arcRx = 64.0; val arcRy = 52.0
+		for (y in 20 until 300) {
+			for (x in 20 until 300) {
+				val onTop = y in (topY - 2)..(topY + 2) && x in (leftX - 1)..(rightX + 1)
+				val onLeft = x in (leftX - 2)..(leftX + 2) && y in topY..sideBottomY
+				val onRight = x in (rightX - 2)..(rightX + 2) && y in topY..sideBottomY
+				val dx = (x - centerX) / arcRx
+				val dy = (y - sideBottomY.toDouble()) / arcRy
+				val rad = hypot(dx, dy)
+				val onArc = y >= sideBottomY && abs(rad - 1.0) <= 0.045
+				if (onTop || onLeft || onRight || onArc) {
+					putPixel(rgba, w, x, y, 25, 25, 30, 255)
+				} else {
+					putPixel(rgba, w, x, y, 245, 245, 250, 255)
+				}
+			}
+		}
+		val mesh = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings()))
+		assertTrue(mesh.structureEdges.isNotEmpty(), "Pocket outline should produce structure edges")
+		val structVerts = mesh.structureEdges.toSet()
+		fun minDistToCorner(cx: Double, cy: Double): Double =
+			structVerts.minOf { idx ->
+				hypot(mesh.positions[idx * 2] - cx, mesh.positions[idx * 2 + 1] - cy)
+			}
+		val dLeft = minDistToCorner(leftX.toDouble(), topY.toDouble())
+		val dRight = minDistToCorner(rightX.toDouble(), topY.toDouble())
+		assertTrue(dLeft <= 5.5, "Top-left 90-degree pocket corner must keep a structure vertex, nearest dist=$dLeft")
+		assertTrue(dRight <= 5.5, "Top-right 90-degree pocket corner must keep a structure vertex, nearest dist=$dRight")
+	}
+
+	@Test
+	fun wideSpikyDomeFormsNestedConcentricShellsInsteadOfSpiderweb() {
+		// Wide shaded dome with jagged bottom tips and tiny outer-fringe pinholes: must form clean nested
+		// concentric EDT shells + optional central core spine (NOT a spiky multi-branch medial spiderweb).
+		val w = 320; val h = 380
+		val rgba = blankRgba(w, h)
+		for (y in 20 until 355) {
+			for (x in 24 until 296) {
+				val t = (y - 20.0) / 335.0
+				val halfW = if (y < 110) {
+					val ny = (110.0 - y) / 90.0
+					92.0 * kotlin.math.sqrt((1.0 - ny * ny).coerceAtLeast(0.0))
+				} else {
+					92.0 + 38.0 * ((y - 110.0) / 245.0)
+				}
+				val dx = abs(x - 160.0)
+				val spike = if (y > 290) 24.0 * abs(sin((x - 30.0) * 0.11)) else 0.0
+				val inDome = dx <= halfW && y <= 330 + spike
+				if (!inDome) continue
+				// Tiny outer-fringe pinholes (<0.5% area) like wispy hair curl gaps must NOT trigger hollow-ring thinning!
+				val leftHole = hypot(x - 52.0, y - 265.0) <= 5.5
+				val rightHole = hypot(x - 268.0, y - 265.0) <= 5.5
+				if (leftHole || rightHole) continue
+				// Subtle 2-tone cel shading arch inside
+				val innerShade = dx <= halfW * 0.68 && y >= 115
+				if (innerShade) putPixel(rgba, w, x, y, 185, 190, 205, 255)
+				else putPixel(rgba, w, x, y, 245, 246, 250, 255)
+			}
+		}
+		val mesh = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings()))
+		assertTrue(mesh.structureEdges.isNotEmpty(), "Wide shaded dome should emit concentric shell structure edges")
+		val structAdj = HashMap<Int, MutableSet<Int>>()
+		var i = 0
+		while (i + 1 < mesh.structureEdges.size) {
+			val u = mesh.structureEdges[i]; val v = mesh.structureEdges[i + 1]
+			structAdj.getOrPut(u) { HashSet() }.add(v)
+			structAdj.getOrPut(v) { HashSet() }.add(u)
+			i += 2
+		}
+		val leafCount = structAdj.values.count { it.size == 1 }
+		val branchCount = structAdj.values.count { it.size >= 3 }
+		assertTrue(leafCount <= 4, "Concentric shells + center spine must not form a spiky spiderweb, deg1=$leafCount")
+		assertEquals(0, branchCount, "Concentric shells must have zero chaotic medial branch junctions, deg>=3=$branchCount")
+	}
+
+	@Test
+	fun wideCrownArchKeepsCreaseCrossingsAndPrunesSawtoothTwigs() {
+		// Wide-crown arch tapering into two sidebangs with 2 vertical crown dark parting lines and small inner sawtooth notches.
+		val w = 360; val h = 340
+		val rgba = blankRgba(w, h)
+		for (y in 18 until 322) {
+			for (x in 18 until 342) {
+				val cx = 180.0
+				val dx = x - cx
+				val outerR = hypot(dx / 145.0, (y - 165.0) / 145.0)
+				val innerR = hypot(dx / 72.0, (y - 195.0) / 96.0)
+				val inCrown = y <= 175 && outerR <= 1.0 && innerR >= 1.0
+				val sideCenterL = 78.0 + 10.0 * sin((y - 140.0) / 60.0)
+				val sideCenterR = 282.0 - 10.0 * sin((y - 140.0) / 60.0)
+				val taper = (1.0 - ((y - 140.0) / 195.0).coerceIn(0.0, 0.85))
+				val tooth = if (y in 210..295) 9.0 * abs(sin(y * 0.16)) else 0.0
+				val inLeft = y in 130..312 && x >= sideCenterL - 26.0 * taper && x <= sideCenterL + 22.0 * taper + tooth
+				val inRight = y in 130..312 && x <= sideCenterR + 26.0 * taper && x >= sideCenterR - 22.0 * taper - tooth
+				if (!(inCrown || inLeft || inRight)) continue
+				val onParting = y in 26..102 && (abs(x - 146) <= 1 || abs(x - 214) <= 1)
+				if (onParting) putPixel(rgba, w, x, y, 45, 48, 56, 255)
+				else putPixel(rgba, w, x, y, 246, 247, 252, 255)
+			}
+		}
+		val mesh = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings()))
+		assertTrue(mesh.structureEdges.isNotEmpty(), "Wide-crown arch should produce structure edges")
+		val structVerts = mesh.structureEdges.toSet()
+		val crownStructCount = structVerts.count { idx ->
+			val px = mesh.positions[idx * 2].toDouble()
+			val py = mesh.positions[idx * 2 + 1].toDouble()
+			px in 110.0..250.0 && py in 24.0..108.0
+		}
+		assertTrue(crownStructCount >= 6, "Wide crown should carry arch + parting/flanking structure vertices, got $crownStructCount")
+		// Check lower sidebangs remain clean spines without exploding into sawtooth twigs.
+		val structAdj = HashMap<Int, MutableSet<Int>>()
+		var i = 0
+		while (i + 1 < mesh.structureEdges.size) {
+			val u = mesh.structureEdges[i]; val v = mesh.structureEdges[i + 1]
+			structAdj.getOrPut(u) { HashSet() }.add(v)
+			structAdj.getOrPut(v) { HashSet() }.add(u)
+			i += 2
+		}
+		val lowerTwigs = structAdj.entries.count { (v, nbs) ->
+			nbs.size >= 3 && mesh.positions[v * 2 + 1] > 210f
+		}
+		assertTrue(lowerTwigs <= 2, "Serrated sidebang tips should prune minor sawtooth twigs, got $lowerTwigs junctions below y=210")
+	}
+
+	@Test
+	fun thinOnePixelCreasesSurviveDownsamplingAndCrossArchCleanly() {
+		// 540x500 arch (forces ~2.1x field downsampling): 1px dark vertical parting lines must NOT be skipped
+		// by downsampling, and must cross the horizontal medial arch at shared planar vertices.
+		val w = 540; val h = 500
+		val rgba = blankRgba(w, h)
+		for (y in 24 until 470) {
+			for (x in 24 until 516) {
+				val dx = x - 270.0
+				val outerR = hypot(dx / 215.0, (y - 245.0) / 220.0)
+				val innerR = hypot(dx / 110.0, (y - 285.0) / 140.0)
+				val inCrown = y <= 265 && outerR <= 1.0 && innerR >= 1.0
+				val inLeft = y in 200..455 && abs(x - 102.0) <= 38.0 * (1.0 - ((y - 200.0) / 310.0).coerceIn(0.0, 0.78))
+				val inRight = y in 200..455 && abs(x - 438.0) <= 38.0 * (1.0 - ((y - 200.0) / 310.0).coerceIn(0.0, 0.78))
+				if (!(inCrown || inLeft || inRight)) continue
+				val on1pxParting = y in 36..158 && (x == 216 || x == 324)
+				if (on1pxParting) putPixel(rgba, w, x, y, 40, 42, 48, 255)
+				else putPixel(rgba, w, x, y, 248, 248, 252, 255)
+			}
+		}
+		val mesh = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings()))
+		assertTrue(mesh.structureEdges.isNotEmpty(), "Downsampled arch with 1px partings should emit structure edges")
+		val structVerts = mesh.structureEdges.toSet()
+		val leftHits = structVerts.count { idx ->
+			abs(mesh.positions[idx * 2] - 216f) <= 5.5f && mesh.positions[idx * 2 + 1] in 36f..158f
+		}
+		val rightHits = structVerts.count { idx ->
+			abs(mesh.positions[idx * 2] - 324f) <= 5.5f && mesh.positions[idx * 2 + 1] in 36f..158f
+		}
+		assertTrue(leftHits >= 2 && rightHits >= 2,
+			"Both 1px vertical parting lines must survive downsampling, got leftHits=$leftHits rightHits=$rightHits")
+	}
+
+	@Test
 	fun generationIsDeterministicAndSupportsEdgeModesAndCoverAllAlpha() {
 		val w = 96; val h = 96
 		val rgba = blankRgba(w, h)
@@ -197,9 +384,167 @@ class StreamlineMesherTest {
 
 		val dbl = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings(edgeMode = MeshEdgeMode.DOUBLE)))
 		assertTrue(dbl.indices.isNotEmpty() && dbl.innerLoops.isNotEmpty())
+		assertTrue(a.edgeBandEdges.isEmpty(), "SINGLE edge mode should not emit multi-layer edgeBandEdges")
+		assertTrue(dbl.edgeBandEdges.isNotEmpty() && dbl.edgeBandEdges.size % 2 == 0,
+			"DOUBLE edge mode must emit multi-layer edgeBandEdges for rings and cross links")
 		val trp = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings(edgeMode = MeshEdgeMode.TRIPLE)))
 		assertTrue(trp.indices.isNotEmpty() && trp.middleLoops.isNotEmpty() && trp.innerLoops.isNotEmpty())
+		assertTrue(trp.edgeBandEdges.size > dbl.edgeBandEdges.size,
+			"TRIPLE edge mode should emit more edgeBandEdges than DOUBLE")
 		val cover = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings(), coverAllAlpha = true))
 		assertTrue(cover.indices.isNotEmpty())
+	}
+
+	@Test
+	fun darkFabricPleatCrossesLightHemStripeCleanlyWithoutWhiteShadowWhiskers() {
+		// Synthetic pleated dark-fabric garment (460x420):
+		// - Dark charcoal fabric with a dark vertical pleat line crossing a bright horizontal lower hem stripe
+		// - White upper cloth panel containing a faint soft interior shadow (must NOT sprout dead-end whiskers!)
+		val w = 460; val h = 420
+		val rgba = blankRgba(w, h)
+		for (y in 20 until 396) {
+			val t = (y - 20.0) / 376.0
+			val halfW = 115.0 + 90.0 * t
+			val x0 = (230.0 - halfW).toInt()
+			val x1 = (230.0 + halfW).toInt()
+			for (x in x0..x1) {
+				val inWhitePanel = y in 26..240 && abs(x - 230.0) <= 82.0 + 28.0 * ((y - 26.0) / 214.0)
+				val inHemStripe = y in 300..356
+				val onPleat = (x in 118..120 || x in 338..340) && y in 180..390
+				when {
+					inWhitePanel -> {
+						// Soft light-grey interior shadow arc near bottom of white panel (should be suppressed!)
+						val dShadow = abs(y - 210.0)
+						val c = if (dShadow < 10.0 && abs(x - 230.0) < 75.0) 232 else 248
+						putPixel(rgba, w, x, y, c, c, (c + 3).coerceAtMost(255), 255)
+					}
+					onPleat -> putPixel(rgba, w, x, y, 12, 12, 16, 255)
+					inHemStripe -> putPixel(rgba, w, x, y, 236, 238, 246, 255)
+					else -> putPixel(rgba, w, x, y, 54, 54, 58, 255)
+				}
+			}
+		}
+		val mesh = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings()))
+		assertTrue(mesh.structureEdges.isNotEmpty(), "Pleated garment must emit material crease structure edges")
+		val structVerts = mesh.structureEdges.toSet()
+		val topHemHits = structVerts.count { idx ->
+			abs(mesh.positions[idx * 2 + 1] - 300f) <= 9f && mesh.positions[idx * 2] in 80f..380f
+		}
+		val leftPleatHits = structVerts.count { idx ->
+			abs(mesh.positions[idx * 2] - 119f) <= 9f && mesh.positions[idx * 2 + 1] in 200f..380f
+		}
+		val rightPleatHits = structVerts.count { idx ->
+			abs(mesh.positions[idx * 2] - 339f) <= 9f && mesh.positions[idx * 2 + 1] in 200f..380f
+		}
+		val whitePanelWhiskers = structVerts.count { idx ->
+			mesh.positions[idx * 2] in 165f..295f && mesh.positions[idx * 2 + 1] in 70f..222f
+		}
+		assertTrue(topHemHits >= 3, "Horizontal hem boundary should form a continuous streamline, got topHemHits=$topHemHits")
+		assertTrue(leftPleatHits >= 2 && rightPleatHits >= 2,
+			"Dark-fabric vertical pleats crossing the light hem must be traced cleanly, got left=$leftPleatHits right=$rightPleatHits")
+		assertEquals(0, whitePanelWhiskers, "Faint light-grey shadow inside white panel should not sprout interior whiskers")
+	}
+
+	@Test
+	fun wideRangeBackboneBudgetScalesDensityMonotonicallyWithoutDroppingCreases() {
+		// 280x260 garment panel with a clear interior pocket crease: dialing Backbone Budget from 30% -> 100% -> 300%
+		// should smoothly scale vertex count monotonically without dropping the material crease backbone.
+		val w = 280; val h = 260
+		val rgba = blankRgba(w, h)
+		for (y in 20 until 240) {
+			for (x in 24 until 256) {
+				val onPocket = (y in 90..176 && (x in 92..94 || x in 186..188)) ||
+					(x in 92..188 && (y in 90..92 || y in 174..176))
+				if (onPocket) putPixel(rgba, w, x, y, 22, 22, 26, 255)
+				else putPixel(rgba, w, x, y, 240, 242, 248, 255)
+			}
+		}
+		val sparse = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings(maxEdgeDistance = 20f))) // 30%
+		val standard = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings(maxEdgeDistance = 6f))) // 100%
+		val ultraFine = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings(maxEdgeDistance = 2f))) // 300%
+
+		val nSparse = sparse.positions.size / 2
+		val nStandard = standard.positions.size / 2
+		val nFine = ultraFine.positions.size / 2
+		assertTrue(nSparse < nStandard && nStandard < nFine,
+			"Wide-range Backbone Budget should scale vertex count monotonically: sparse=$nSparse standard=$nStandard ultraFine=$nFine")
+		assertTrue(sparse.structureEdges.isNotEmpty() && standard.structureEdges.isNotEmpty() && ultraFine.structureEdges.isNotEmpty(),
+			"Material crease backbone must remain intact across 30%..300% Backbone Budget")
+	}
+
+	@Test
+	fun streamlineAdvancedParametersControlCreasesCornersBandsAndCap() {
+		val w = 240; val h = 240
+		val rgba = blankRgba(w, h)
+		for (y in 24 until 216) {
+			for (x in 24 until 216) {
+				// Asymmetric off-center dark crease (does not coincide with concentric EDT shells)
+				val onSeam = (y in 134..136 && x in 40..200) || (x in 105..107 && y in 40..200)
+				if (onSeam) putPixel(rgba, w, x, y, 22, 22, 26, 255)
+				else putPixel(rgba, w, x, y, 240, 242, 248, 255)
+			}
+		}
+		// 1) creaseSensitivity = 0 disables material creases; default (1.0) detects the asymmetric crossing creases.
+		val withCreases = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings()))
+		val noCreases = assertNotNull(AdaptiveMeshGenerator.generate(
+			w, h, rgba, 8,
+			MeshSettings(fillParameters = io.github.psd2live.document.MeshFillParameters(
+				streamline = io.github.psd2live.document.StreamlineParameters(creaseSensitivity = 0f),
+			)),
+		))
+		val seamHitsOn = withCreases.structureEdges.toSet().count { idx ->
+			val x = withCreases.positions[idx * 2]; val y = withCreases.positions[idx * 2 + 1]
+			abs(x - 106f) <= 5f && y in 55f..185f
+		}
+		val seamHitsOff = noCreases.structureEdges.toSet().count { idx ->
+			val x = noCreases.positions[idx * 2]; val y = noCreases.positions[idx * 2 + 1]
+			abs(x - 106f) <= 5f && y in 55f..185f
+		}
+		assertTrue(seamHitsOn >= 3, "Default creaseSensitivity should trace asymmetric dark seam, got $seamHitsOn")
+		assertTrue(seamHitsOff < seamHitsOn,
+			"creaseSensitivity=0 should suppress texture crease extraction (off=$seamHitsOff vs on=$seamHitsOn)")
+
+		// 2) edgeBandStepRatio controls DOUBLE edge-band density along the rim.
+		val denseBand = assertNotNull(AdaptiveMeshGenerator.generate(
+			w, h, rgba, 8,
+			MeshSettings(
+				edgeMode = MeshEdgeMode.DOUBLE,
+				edgeWidth = 10f,
+				fillParameters = io.github.psd2live.document.MeshFillParameters(
+					streamline = io.github.psd2live.document.StreamlineParameters(edgeBandStepRatio = 0.7f),
+				),
+			),
+		))
+		val sparseBand = assertNotNull(AdaptiveMeshGenerator.generate(
+			w, h, rgba, 8,
+			MeshSettings(
+				edgeMode = MeshEdgeMode.DOUBLE,
+				edgeWidth = 10f,
+				fillParameters = io.github.psd2live.document.MeshFillParameters(
+					streamline = io.github.psd2live.document.StreamlineParameters(edgeBandStepRatio = 2.8f),
+				),
+			),
+		))
+		assertTrue(denseBand.edgeBandEdges.size > sparseBand.edgeBandEdges.size,
+			"Smaller edgeBandStepRatio should produce denser multi-layer edge bands (${denseBand.edgeBandEdges.size} vs ${sparseBand.edgeBandEdges.size})")
+
+		// 3) Codec merge & validation round-trip for streamline parameters.
+		val merged = io.github.psd2live.document.WorkspaceSettingsCodec.mergeFillParameters(
+			io.github.psd2live.document.MeshFillParameters(),
+			kotlinx.serialization.json.buildJsonObject {
+				put("poisson", kotlinx.serialization.json.buildJsonObject { put("edgeRatio", kotlinx.serialization.json.JsonPrimitive(0.75f)) })
+				put("streamline", kotlinx.serialization.json.buildJsonObject {
+					put("creaseSensitivity", kotlinx.serialization.json.JsonPrimitive(1.6f))
+					put("sharpAngle", kotlinx.serialization.json.JsonPrimitive(50f))
+					put("edgeBandStepRatio", kotlinx.serialization.json.JsonPrimitive(2.1f))
+					put("maxInteriorVertices", kotlinx.serialization.json.JsonPrimitive(3200))
+				})
+			},
+		)
+		assertEquals(0.75f, merged.poisson.edgeRatio)
+		assertEquals(1.6f, merged.streamline.creaseSensitivity)
+		assertEquals(50f, merged.streamline.sharpAngle)
+		assertEquals(2.1f, merged.streamline.edgeBandStepRatio)
+		assertEquals(3200, merged.streamline.maxInteriorVertices)
 	}
 }

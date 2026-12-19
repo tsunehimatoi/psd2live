@@ -203,6 +203,9 @@ internal fun PsdGuideContentPanel(viewModel: PSD2LiveViewModel) {
         if (state.splitScanned && state.selectedSplitCount > 0) {
             put(PsdGuideStep.SPLIT, StepCountBadge(state.selectedSplitCount, isWarning = !state.splitDraftValid))
         }
+        if (state.meshOverrideCount > 0) {
+            put(PsdGuideStep.MESH, StepCountBadge(state.meshOverrideCount))
+        }
         val findings = state.bindings?.findings.orEmpty()
         if (findings.isNotEmpty()) {
             put(PsdGuideStep.BINDING, StepCountBadge(findings.size, isWarning = true))
@@ -300,6 +303,7 @@ internal fun PsdGuideContentPanel(viewModel: PSD2LiveViewModel) {
                                 when (shownStep) {
                                     PsdGuideStep.MODE -> ModeGuidePreview(source)
                                     PsdGuideStep.SPLIT -> SplitGuidePreview(state, source, appState.keymap)
+                                    PsdGuideStep.MESH -> MeshGuidePreview(state, source, appState.keymap)
                                     PsdGuideStep.BINDING -> BindingGuidePreview(state, source)
                                     PsdGuideStep.PRESET -> PresetGuidePreview(state, source)
                                     PsdGuideStep.FACE -> FaceGuidePreview(state)
@@ -371,6 +375,12 @@ internal fun PsdGuideControlsPanel(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         SplitGuideControls(state)
+                    }
+                    PsdGuideStep.MESH -> Column(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MeshGuideControls(state, source)
                     }
                     PsdGuideStep.BINDING -> Column(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
@@ -454,6 +464,14 @@ private fun PsdGuideActionsSection(
             !state.splitDraftValid -> tr("psdGuide.split.invalidNames")
             state.splitItems.isEmpty() -> tr("psdGuide.split.none")
             else -> tr("editor.meshSplit.selectedCount", state.selectedSplitCount, state.splitItems.size)
+        }
+        PsdGuideStep.MESH -> {
+            val overrides = state.meshOverrideCount
+            when {
+                overrides > 0 -> tr("psdGuide.mesh.overrideCount", overrides)
+                state.hasCustomMeshSettings -> tr("psdGuide.mesh.customized")
+                else -> tr("psdGuide.actions.ready")
+            }
         }
         PsdGuideStep.BINDING -> {
             val count = state.bindings?.findings.orEmpty().size

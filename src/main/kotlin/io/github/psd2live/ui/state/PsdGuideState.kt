@@ -3,6 +3,7 @@ package io.github.psd2live.ui.state
 import androidx.compose.runtime.*
 import io.github.psd2live.application.*
 import io.github.psd2live.document.LayerClassificationOverride
+import io.github.psd2live.document.MeshSettings
 import io.github.psd2live.core.MeshComponentSplit
 import io.github.psd2live.document.Side
 import io.github.psd2live.i18n.tr
@@ -17,10 +18,14 @@ import java.nio.file.Path
 internal enum class PsdGuideStep(val prompt: AppPrompt) {
     MODE(AppPrompt.PSD_GUIDE_MODE_STEP),
     SPLIT(AppPrompt.PSD_GUIDE_STEP_SPLIT),
+    MESH(AppPrompt.PSD_GUIDE_STEP_MESH),
     BINDING(AppPrompt.PSD_GUIDE_STEP_BINDING),
     PRESET(AppPrompt.PSD_GUIDE_STEP_PRESET),
     FACE(AppPrompt.PSD_GUIDE_STEP_FACE),
 }
+
+/** How non-selected layers are displayed in the Mesh guide step while a layer is focused. */
+internal enum class MeshOtherLayersMode { DIM, HIDE, SHOW }
 
 internal class PsdGuideState(private val scope: CoroutineScope) {
     var path by mutableStateOf<Path?>(null)
@@ -41,12 +46,14 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
                 buildList {
                     if (shown(PsdGuideStep.MODE)) add(PsdGuideStep.MODE)
                     if (shown(PsdGuideStep.SPLIT)) add(PsdGuideStep.SPLIT)
+                    if (shown(PsdGuideStep.MESH)) add(PsdGuideStep.MESH)
                 }.ifEmpty { listOf(PsdGuideStep.SPLIT) }
             } else {
                 val needsBinding = bindingVisited || bindings?.findings?.any { it.layers.isNotEmpty() } == true
                 buildList {
                     if (shown(PsdGuideStep.MODE)) add(PsdGuideStep.MODE)
                     if (shown(PsdGuideStep.SPLIT)) add(PsdGuideStep.SPLIT)
+                    if (shown(PsdGuideStep.MESH)) add(PsdGuideStep.MESH)
                     if (needsBinding && shown(PsdGuideStep.BINDING)) add(PsdGuideStep.BINDING)
                     if (shown(PsdGuideStep.PRESET)) add(PsdGuideStep.PRESET)
                     if (shown(PsdGuideStep.FACE)) add(PsdGuideStep.FACE)
@@ -91,8 +98,16 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         private set
     var splitHoveredComponent by mutableStateOf<Pair<String, Int>?>(null)
     private var appliedSplits: List<WorkspacePsdGuide.Split> = emptyList()
+    val hasAppliedSplits get() = appliedSplits.isNotEmpty()
     val splitDraftValid get() = splitItems.all { it.isValid }
     val selectedSplitCount get() = splitItems.count { it.isSelected }
+    var meshFocus by mutableStateOf<String?>(null)
+        private set
+    var meshShowAllWireframes by mutableStateOf(false)
+    var meshShowVertices by mutableStateOf(true)
+    var meshOtherLayersMode by mutableStateOf(MeshOtherLayersMode.DIM)
+    val meshOverrideCount: Int get() = source?.document?.meshOverrides?.size ?: 0
+    val hasCustomMeshSettings: Boolean get() = guide?.let { g -> source?.let(g::hasCustomMeshSettings) } ?: false
     var bindingFocus by mutableStateOf<List<String>>(emptyList())
     var bindings by mutableStateOf<PsdGuideBindings.Result?>(null)
         private set
@@ -200,6 +215,9 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         splitFocus = null
         splitHoveredComponent = null
         appliedSplits = emptyList()
+        meshFocus = null
+        meshShowAllWireframes = false
+        meshShowVertices = true
         bindingFocus = emptyList()
         manual = emptyMap()
         bindings = null
@@ -303,13 +321,86 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
 
     fun resetSplits() {
         val guide = guide ?: return
+        val current = source ?: guide.base
         work("psdGuide.working") {
-            val report = guide.bindings(guide.base, manual)
-            val plans = guide.splits(guide.base)
+            val candidate = guide.splitPreservingMesh(current, emptyList())
+            val report = guide.bindings(candidate, manual)
+            val plans = guide.splits(candidate)
             appliedSplits = emptyList()
-            changeSource(guide.base, report)
-            setSplitItems(guide.base, plans)
+            changeSource(candidate, report)
+            setSplitItems(candidate, plans)
         }
+    }
+
+    fun selectMeshLayer(layerId: String?) {
+        if (layerId == null) {
+            meshFocus = null
+            return
+        }
+        val exists = source?.model?.analysis?.layers?.any { it.source.id.raw == layerId } == true
+        if (exists) meshFocus = layerId
+    }
+
+    fun applyGlobalMesh(settings: WorkspacePsdGuide.GlobalMeshSettings) {
+        val guide = guide ?: return
+        val current = source ?: return
+        if (busy) return
+        if (guide.globalMeshSettings(current) == settings) return
+        work("psdGuide.mesh.rebuilding") {
+            val next = guide.withGlobalMesh(current, settings)
+            if (next !== current) {
+                applyMeshSource(next)
+            }
+        }
+    }
+
+    fun applyLayerMesh(layerId: String, settings: MeshSettings) {
+        val guide = guide ?: return
+        val current = source ?: return
+        if (busy) return
+        work("psdGuide.mesh.rebuilding") {
+            val next = guide.withLayerMesh(current, layerId, settings)
+            if (next !== current) {
+                applyMeshSource(next)
+            }
+        }
+    }
+
+    fun resetLayerMesh(layerId: String) {
+        val guide = guide ?: return
+        val current = source ?: return
+        if (busy || layerId !in current.document.meshOverrides) return
+        work("psdGuide.mesh.rebuilding") {
+            val next = guide.withLayerMesh(current, layerId, null)
+            if (next !== current) {
+                applyMeshSource(next)
+            }
+        }
+    }
+
+    fun resetAllMesh() {
+        val guide = guide ?: return
+        val current = source ?: return
+        if (busy || !guide.hasCustomMeshSettings(current)) return
+        work("psdGuide.mesh.rebuilding") {
+            val next = guide.resetMesh(current)
+            if (next !== current) {
+                applyMeshSource(next)
+            }
+        }
+    }
+
+    private fun applyMeshSource(candidate: WorkspacePsdGuide.Candidate) {
+        resetPreset()
+        val previous = source
+        source = candidate
+        previous?.releaseIfUnused()
+        val maxKept = if (PsdGuideStep.BINDING in steps && reached >= PsdGuideStep.BINDING) {
+            PsdGuideStep.BINDING
+        } else {
+            PsdGuideStep.MESH
+        }
+        reached = minOf(reached, maxKept)
     }
 
     private fun changeSource(candidate: WorkspacePsdGuide.Candidate, report: PsdGuideBindings.Result) {
@@ -319,6 +410,9 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         previous?.releaseIfUnused()
         bindings = report
         manual = report.manual
+        if (meshFocus != null && report.layers.none { it.source.id.raw == meshFocus }) {
+            meshFocus = null
+        }
         bindingFocus = bindingFocus.filter { id -> report.layers.any { it.source.id.raw == id } }
         reached = PsdGuideStep.SPLIT
         bindingVisited = false
@@ -405,7 +499,8 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
             return
         }
         work("psdGuide.working") {
-            val candidate = if (decisions.isEmpty()) guide.base else guide.split(guide.base, decisions)
+            val current = source ?: guide.base
+            val candidate = guide.splitPreservingMesh(current, decisions)
             val report = guide.bindings(candidate, manual)
             appliedSplits = decisions
             changeSource(candidate, report)
@@ -534,7 +629,7 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
                 val candidate = if (importMode == PsdImportMode.MANUAL && splitScanned && step == PsdGuideStep.SPLIT) {
                     val decisions = currentSplitDecisions()
                     if (decisions != appliedSplits) {
-                        val next = if (decisions.isEmpty()) guide.base else guide.split(guide.base, decisions)
+                        val next = guide.splitPreservingMesh(baseCandidate, decisions)
                         appliedSplits = decisions
                         val previous = source
                         source = next

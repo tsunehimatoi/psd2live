@@ -9,6 +9,7 @@ import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.project.OwnedProjectSource
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.config
+import io.github.psd2live.project.rawConfig
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.*
@@ -30,6 +31,13 @@ internal class WorkspacePsdGuide(
         candidate.document.renderVisibleLayers(candidate.model))
 
     data class Turn(val instance: RigModifierInstance, val x: Parameter, val y: Parameter)
+    data class GlobalMeshSettings(
+        val mesh: MeshSettings,
+        val alphaThreshold: Int,
+        val alphaCoverage: Boolean,
+        val units: MeshUnits,
+        val trace: MeshTrace,
+    )
     data class Split(val id: String, val names: List<String>, val sides: List<Side>) {
         fun operation() = WorkspaceDocumentOperation("source_split_components", buildJsonObject {
             put("layer_id", id)
@@ -39,6 +47,117 @@ internal class WorkspacePsdGuide(
     }
 
     private val builder = WorkspacePreviewBuilder(deferRuntimeBundles = true)
+
+    fun globalMeshSettings(candidate: Candidate): GlobalMeshSettings {
+        val cfg = candidate.document.rawConfig()
+        return GlobalMeshSettings(
+            mesh = MeshSettings(
+                outerMargin = cfg.meshOuterMargin,
+                edgeMode = cfg.meshEdgeMode,
+                edgeWidth = cfg.meshEdgeWidth,
+                maxEdgeDistance = cfg.meshMaxEdgeDistance,
+                interiorDensity = cfg.meshInteriorDensity,
+                fillAlgorithm = cfg.meshFillAlgorithm,
+                suppressBoundaryDiagonals = cfg.meshSuppressBoundaryDiagonals,
+                fillParameters = cfg.meshFillParameters,
+                wrap = cfg.meshWrap,
+            ),
+            alphaThreshold = cfg.alphaThreshold,
+            alphaCoverage = cfg.meshAlphaCoverage,
+            units = cfg.meshUnits,
+            trace = cfg.meshTrace,
+        )
+    }
+
+    fun layerMeshSettings(candidate: Candidate, layerId: String): MeshSettings {
+        val layer = candidate.model.analysis.layers.firstOrNull { it.source.id.raw == layerId }
+        val config = candidate.document.config()
+        return if (layer != null) RigSourceMeasurements.meshSettings(layer, config).first
+        else candidate.document.meshOverrides[layerId] ?: config.defaultMeshSettings(null)
+    }
+
+    fun hasCustomMeshSettings(candidate: Candidate): Boolean =
+        candidate.document.meshOverrides.isNotEmpty() || globalMeshSettings(candidate) != globalMeshSettings(base)
+
+    private fun globalMeshChanges(settings: GlobalMeshSettings): JsonObject = buildJsonObject {
+        put("meshOuterMargin", settings.mesh.outerMargin)
+        put("meshEdgeMode", settings.mesh.edgeMode.name)
+        put("meshEdgeWidth", settings.mesh.edgeWidth)
+        put("meshMaxEdgeDistance", settings.mesh.maxEdgeDistance)
+        put("meshInteriorDensity", settings.mesh.interiorDensity)
+        put("meshFillAlgorithm", settings.mesh.fillAlgorithm.name)
+        put("meshSuppressBoundaryDiagonals", settings.mesh.suppressBoundaryDiagonals)
+        put("meshFillParameters", WorkspaceSettingsCodec.encodeFillParameters(settings.mesh.fillParameters))
+        put("meshWrap", settings.mesh.wrap)
+        put("alphaThreshold", settings.alphaThreshold)
+        put("meshAlphaCoverage", settings.alphaCoverage)
+        put("meshUnits", settings.units.name)
+        put("meshTrace", settings.trace.name)
+    }
+
+    suspend fun withGlobalMesh(candidate: Candidate, settings: GlobalMeshSettings): Candidate {
+        val merged = mergeProjectSettings(candidate.document.settings, globalMeshChanges(settings))
+        if (merged == candidate.document.settings) return candidate
+        val document = candidate.document.copy(settings = merged)
+        return Candidate(document, builder.build(document, candidate.model))
+    }
+
+    suspend fun withLayerMesh(candidate: Candidate, layerId: String, settings: MeshSettings?): Candidate {
+        val document = if (settings == null) {
+            WorkspaceDocumentEdits.mesh(candidate.document, candidate.model, layerId, changes = null, reset = true)
+        } else {
+            val fields = buildJsonObject {
+                put("outerMargin", settings.outerMargin)
+                put("edgeMode", settings.edgeMode.name)
+                put("edgeWidth", settings.edgeWidth)
+                put("maxEdgeDistance", settings.maxEdgeDistance)
+                put("interiorDensity", settings.interiorDensity)
+                put("fillAlgorithm", settings.fillAlgorithm.name)
+                put("suppressBoundaryDiagonals", settings.suppressBoundaryDiagonals)
+                put("fillParameters", WorkspaceSettingsCodec.encodeFillParameters(settings.fillParameters))
+                put("wrap", settings.wrap)
+                settings.alphaCoverage?.let { put("alphaCoverage", it) }
+                settings.alphaThreshold?.let { put("alphaThreshold", it) }
+            }
+            WorkspaceDocumentEdits.mesh(candidate.document, candidate.model, layerId, changes = fields, reset = false)
+        }
+        if (document == candidate.document) return candidate
+        return Candidate(document, builder.build(document, candidate.model))
+    }
+
+    suspend fun resetMesh(candidate: Candidate): Candidate {
+        val merged = mergeProjectSettings(candidate.document.settings, globalMeshChanges(globalMeshSettings(base)))
+        val document = candidate.document.copy(settings = merged, meshOverrides = emptyMap())
+        if (document == candidate.document) return candidate
+        return Candidate(document, builder.build(document, candidate.model))
+    }
+
+    /**
+     * Re-applies [decisions] from [base] while carrying over any global or per-layer mesh customizations
+     * present on [meshSource] so revisiting the Split step never drops user mesh tweaks.
+     */
+    suspend fun splitPreservingMesh(meshSource: Candidate, decisions: List<Split>): Candidate {
+        val customGlobal = globalMeshSettings(meshSource) != globalMeshSettings(base)
+        val overrides = meshSource.document.meshOverrides
+        if (decisions.isEmpty() && !customGlobal && overrides.isEmpty()) return base
+        val context = currentCoroutineContext()
+        val splitDoc = runInterruptible(Dispatchers.Default) {
+            decisions.fold(base.document) { document, decision ->
+                WorkspacePartitionEdits.apply(decision.operation(), document, base.model,
+                    WorkspaceRasterWork.Direct.cancellable(context), freshSource = true)
+            }
+        }
+        val activeIds = splitDoc.source.layers
+            .map { it.id.raw }
+            .filterTo(HashSet()) { it !in splitDoc.deletedLayerIds }
+        val keptOverrides = overrides.filterKeys { it in activeIds }
+        var document = splitDoc.copy(meshOverrides = keptOverrides)
+        if (customGlobal) {
+            document = document.copy(settings = mergeProjectSettings(document.settings, globalMeshChanges(globalMeshSettings(meshSource))))
+        }
+        if (document == meshSource.document) return meshSource
+        return Candidate(document, builder.build(document, meshSource.model))
+    }
 
     suspend fun splits(candidate: Candidate): Map<String, MeshComponentSplit.Plan> {
         val context = currentCoroutineContext()

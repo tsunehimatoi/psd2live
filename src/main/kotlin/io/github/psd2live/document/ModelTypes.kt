@@ -157,13 +157,32 @@ data class LatticeFillParameters(val edgeRatio: Float = 2f, val gradation: Float
 @kotlinx.serialization.Serializable
 data class PavingFillParameters(val edgeRatio: Float = 2f, val gradation: Float = 1f, val maxRows: Int = 12)
 
+/**
+ * Fine-grained controls for the unified streamline mesher:
+ * - [creaseSensitivity]: material crease detector gain (0 disables texture creases, 1 is balanced default, 2.5 is ultra-sensitive).
+ * - [sharpAngle]: contour corner retention threshold in degrees (smaller preserves softer bends, larger smooths notches).
+ * - [edgeBandStepRatio]: multi-layer edge-band station spacing over [MeshSettings.edgeWidth] (DOUBLE/TRIPLE).
+ * - [maxInteriorVertices]: upper cap on generated interior vertices per island.
+ */
+@kotlinx.serialization.Serializable
+data class StreamlineParameters(
+	val creaseSensitivity: Float = 1f,
+	val sharpAngle: Float = 72f,
+	val edgeBandStepRatio: Float = 1.45f,
+	val maxInteriorVertices: Int = 2000,
+)
+
 /** UI ranges of the fill parameters; the generator clamps to the same ranges. */
 object MeshFillRanges {
-	val edgeRatio = 1f..4f
+	val edgeRatio = 0.5f..4f
 	val gradation = 0.25f..4f
 	val jitter = 0f..1f
 	val angle = 0f..90f
 	val maxRows = 0..24
+	val creaseSensitivity = 0f..2.5f
+	val sharpAngle = 15f..120f
+	val edgeBandStepRatio = 0.5f..3.5f
+	val maxInteriorVertices = 100..4000
 }
 
 /** Per-algorithm controls; each algorithm reads only its own group, so switching keeps every group. */
@@ -173,6 +192,7 @@ data class MeshFillParameters(
 	val quadtree: LatticeFillParameters = LatticeFillParameters(),
 	val fractal: LatticeFillParameters = LatticeFillParameters(gradation = 2f),
 	val paving: PavingFillParameters = PavingFillParameters(),
+	val streamline: StreamlineParameters = StreamlineParameters(),
 )
 
 data class MeshSettings(

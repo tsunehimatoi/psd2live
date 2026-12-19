@@ -264,6 +264,12 @@ internal fun registerAuthoringOperations(
             put(group, objectSchema(buildJsonObject { put("edgeRatio", number()); put("gradation", number()); put("angle", number()) }))
         }
         put("paving", objectSchema(buildJsonObject { put("edgeRatio", number()); put("gradation", number()); put("maxRows", integer(0, 24)) }))
+        put("streamline", objectSchema(buildJsonObject {
+            put("creaseSensitivity", number())
+            put("sharpAngle", number())
+            put("edgeBandStepRatio", number())
+            put("maxInteriorVertices", integer(100, 4000))
+        }))
     })
     // How far the rig moves each part at the parameters' full values, in the units the model presets show; omitted values keep theirs.
     val rigTuningFields = objectSchema(buildJsonObject {

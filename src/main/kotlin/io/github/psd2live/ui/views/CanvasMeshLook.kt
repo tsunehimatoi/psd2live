@@ -52,6 +52,15 @@ internal object MeshLook {
 
 	/** The tone brushes that move points ring their reach in. */
 	val Reach = Color(0xFFFF5A4E)
+
+	/** Semantic role tones for mesh inspection (boundary contour, multi-layer edge bands, structure backbone, muted fill). */
+	val BoundaryEdge = Color(0xFF2B6CFF)
+	val EdgeBandEdge = Color(0xFF5A9BFF)
+	val StructureEdge = Color(0xFF39D353)
+	val StructureVertex = Color(0xFF56F070)
+	val FillEdge = Color(0xFF8CA6C8)
+	val BoundaryVertex = Color(0xFFFFCF33)
+	val FillVertex = Color(0xFFB8C7DC)
 }
 
 internal enum class HandleShape { ROUND, SQUARE }

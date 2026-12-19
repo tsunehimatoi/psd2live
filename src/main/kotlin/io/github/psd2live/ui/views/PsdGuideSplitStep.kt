@@ -95,7 +95,7 @@ internal fun SplitGuideControls(state: PsdGuideState) {
     val typography = LocalToolTypography.current
     val items = state.splitItems
     val enabled = !state.busy
-    val applied = state.source !== state.guide?.base
+    val applied = state.hasAppliedSplits
 
     DisposableEffect(Unit) {
         onDispose { state.splitHoveredComponent = null }

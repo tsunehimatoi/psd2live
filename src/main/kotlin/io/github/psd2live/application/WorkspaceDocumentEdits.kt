@@ -209,8 +209,8 @@ internal object WorkspaceDocumentEdits {
             ?.also { require(it in 0..255) { "alphaThreshold is outside its UI range" } } ?: base.alphaThreshold
         val settings = MeshSettings(number("outerMargin", base.outerMargin, 0f..32f),
             change["edgeMode"]?.jsonPrimitive?.content?.let(MeshEdgeMode::valueOf) ?: base.edgeMode,
-            number("edgeWidth", base.edgeWidth, 0.5f..32f), number("maxEdgeDistance", base.maxEdgeDistance, 6f..128f),
-            number("interiorDensity", base.interiorDensity, 6f..128f),
+            number("edgeWidth", base.edgeWidth, 0.5f..32f), number("maxEdgeDistance", base.maxEdgeDistance, 1.5f..128f),
+            number("interiorDensity", base.interiorDensity, 6f..256f),
             change["fillAlgorithm"]?.jsonPrimitive?.content?.let(MeshFillAlgorithm::valueOf) ?: base.fillAlgorithm,
             change["suppressBoundaryDiagonals"]?.jsonPrimitive?.boolean ?: base.suppressBoundaryDiagonals,
             change["fillParameters"]?.jsonObject?.let { WorkspaceSettingsCodec.mergeFillParameters(base.fillParameters, it) } ?: base.fillParameters,

@@ -26,6 +26,10 @@ internal object AdaptiveMeshGenerator {
 		val innerLoops: List<IntArray> = emptyList(),
 		/** Open, longitudinal paths for narrow ribbon meshes (not boundary loops). */
 		val spinePaths: List<IntArray> = emptyList(),
+		/** Vertex-index pairs (u0, v0, u1, v1, ...) of true interior structure lines (material creases & medial spines). */
+		val structureEdges: IntArray = IntArray(0),
+		/** Vertex-index pairs (u0, v0, u1, v1, ...) of multi-layer edge-band rows and their cross-connecting links (DOUBLE / TRIPLE). */
+		val edgeBandEdges: IntArray = IntArray(0),
 	)
 
 	/** [spacing] controls the edge guides; [interiorSpacing] controls the interior fill.

@@ -39,12 +39,18 @@ class PsdGuideNavigationTest {
             assertEquals(setOf(Side.LEFT, Side.RIGHT), report.automatic.values.map { it.side }.toSet())
             assertTrue(report.findings.all { it.kind == PsdGuideBindings.Kind.MISSING })
             assertFalse(PsdGuideStep.BINDING in guide.steps)
+            assertEquals(PsdGuideStep.MESH, guide.nextStep)
+            guide.go(PsdGuideStep.MESH)
+            assertEquals(PsdGuideStep.MESH, guide.step)
             assertEquals(PsdGuideStep.PRESET, guide.nextStep)
             guide.go(assertNotNull(guide.nextStep))
             settled(guide)
             assertEquals(PsdGuideStep.PRESET, guide.step)
             val overrides = assertNotNull(guide.preset).document.layerOverrides
             report.automatic.forEach { (id, correction) -> assertEquals(correction, overrides[id]) }
+            assertEquals(PsdGuideStep.MESH, guide.previousStep)
+            guide.go(assertNotNull(guide.previousStep))
+            assertEquals(PsdGuideStep.MESH, guide.step)
             assertEquals(PsdGuideStep.SPLIT, guide.previousStep)
             guide.go(assertNotNull(guide.previousStep))
             assertEquals(PsdGuideStep.SPLIT, guide.step)
@@ -59,10 +65,12 @@ class PsdGuideNavigationTest {
         val source = PsdReader.read(Files.readAllBytes(Characters.eyesPsd(temp)))
         val path = eyeWhitePsd(source, setOf("eyes"))
         withGuide(path) { guide, _ ->
+            assertEquals(PsdGuideStep.MESH, guide.nextStep)
+            guide.go(PsdGuideStep.MESH)
             assertEquals(PsdGuideStep.BINDING, guide.nextStep)
             guide.go(assertNotNull(guide.nextStep))
             assertEquals(PsdGuideStep.BINDING, guide.step)
-            guide.go(assertNotNull(guide.previousStep))
+            guide.go(PsdGuideStep.SPLIT)
             if (!guide.splitScanned) { guide.scan(); settled(guide) }
             val item = guide.splitItems.single()
             assertNull(guide.splitFocus)
@@ -75,11 +83,13 @@ class PsdGuideNavigationTest {
             guide.split(listOf(item))
             settled(guide)
             assertNull(guide.splitFocus)
-            assertEquals(PsdGuideStep.PRESET, guide.nextStep)
+            assertFalse(PsdGuideStep.BINDING in guide.steps)
+            assertEquals(PsdGuideStep.MESH, guide.nextStep)
 
             guide.resetSplits()
             settled(guide)
-            assertEquals(PsdGuideStep.BINDING, guide.nextStep)
+            assertTrue(PsdGuideStep.BINDING in guide.steps)
+            assertEquals(PsdGuideStep.MESH, guide.nextStep)
         }
     }
 
@@ -131,7 +141,8 @@ class PsdGuideNavigationTest {
             assertTrue(guide.splitDraftValid)
             guide.advanceFromSplit()
             settled(guide)
-            assertEquals(PsdGuideStep.PRESET, guide.step)
+            assertEquals(PsdGuideStep.MESH, guide.step)
+            assertFalse(PsdGuideStep.BINDING in guide.steps)
             assertEquals(1, guide.splitItems.size)
             assertTrue(guide.splitItems.single().isSelected)
 
@@ -141,7 +152,9 @@ class PsdGuideNavigationTest {
             guide.splitItems.single().isSelected = false
             guide.advanceFromSplit()
             settled(guide)
-            assertEquals(PsdGuideStep.BINDING, guide.step)
+            assertEquals(PsdGuideStep.MESH, guide.step)
+            assertTrue(PsdGuideStep.BINDING in guide.steps)
+            assertEquals(PsdGuideStep.BINDING, guide.nextStep)
             assertFalse(guide.splitItems.single().isSelected)
         }
     }
@@ -152,6 +165,10 @@ class PsdGuideNavigationTest {
             if (!guide.splitScanned) { guide.scan(); settled(guide) }
             guide.advanceFromSplit()
             settled(guide)
+            if (guide.step == PsdGuideStep.MESH) {
+                guide.go(assertNotNull(guide.nextStep))
+                settled(guide)
+            }
             if (guide.step == PsdGuideStep.BINDING) {
                 guide.go(PsdGuideStep.PRESET)
                 settled(guide)
@@ -227,6 +244,7 @@ class PsdGuideNavigationTest {
                                 mutedPrompts = setOf(
                                     AppPrompt.PSD_GUIDE_MODE_STEP,
                                     AppPrompt.PSD_GUIDE_STEP_SPLIT,
+                                    AppPrompt.PSD_GUIDE_STEP_MESH,
                                     AppPrompt.PSD_GUIDE_STEP_BINDING,
                                 ),
                             ),
@@ -258,7 +276,8 @@ class PsdGuideNavigationTest {
                         vm.state.value.copy(
                             atlasSize = 512,
                             mutedPrompts = (vm.state.value.mutedPrompts - AppPrompt.PSD_IMPORT_GUIDE -
-                                AppPrompt.PSD_GUIDE_STEP_SPLIT - AppPrompt.PSD_GUIDE_STEP_BINDING -
+                                AppPrompt.PSD_GUIDE_STEP_SPLIT - AppPrompt.PSD_GUIDE_STEP_MESH -
+                                AppPrompt.PSD_GUIDE_STEP_BINDING -
                                 AppPrompt.PSD_GUIDE_STEP_PRESET - AppPrompt.PSD_GUIDE_STEP_FACE -
                                 AppPrompt.MESH_SPLITS_ON_IMPORT) + AppPrompt.PSD_GUIDE_MODE_STEP,
                         ),

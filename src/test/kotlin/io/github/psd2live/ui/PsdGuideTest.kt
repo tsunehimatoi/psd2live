@@ -89,6 +89,7 @@ class PsdGuideTest {
         assertOriginal()
         assertEquals(0, confirmations)
         guide.go(PsdGuideStep.SPLIT)
+        guide.go(PsdGuideStep.MESH)
         guide.go(PsdGuideStep.BINDING)
         vm.openSettings()
         assertEquals(AppPage.START, vm.activePage)
@@ -123,6 +124,8 @@ class PsdGuideTest {
         guide.split(listOf(original))
         settled(guide)
         assertNull(workspace.snapshot().projectId)
+        guide.go(PsdGuideStep.MESH)
+        captureGuide(vm, "mesh")
         guide.go(PsdGuideStep.BINDING)
         captureGuide(vm, "binding")
         val report = assertNotNull(guide.bindings)
@@ -133,6 +136,7 @@ class PsdGuideTest {
         guide.classify(layer.source.id.raw, correction)
         settled(guide)
         guide.go(PsdGuideStep.SPLIT)
+        guide.go(PsdGuideStep.MESH)
         guide.go(PsdGuideStep.BINDING)
         assertEquals(correction, guide.bindings?.manual?.get(layer.source.id.raw))
         guide.go(PsdGuideStep.PRESET)
@@ -439,18 +443,23 @@ class PsdGuideTest {
             assertEquals(PsdGuideStep.MODE, guide.step)
 
             guide.selectImportMode(PsdImportMode.MANUAL)
-            assertEquals(listOf(PsdGuideStep.MODE, PsdGuideStep.SPLIT), guide.steps)
+            assertEquals(listOf(PsdGuideStep.MODE, PsdGuideStep.SPLIT, PsdGuideStep.MESH), guide.steps)
             assertFalse(PsdGuideStep.BINDING in guide.steps)
             assertFalse(PsdGuideStep.PRESET in guide.steps)
             assertFalse(PsdGuideStep.FACE in guide.steps)
 
             guide.go(PsdGuideStep.SPLIT)
             assertEquals(PsdGuideStep.SPLIT, guide.step)
-            assertNull(guide.nextStep)
+            assertEquals(PsdGuideStep.MESH, guide.nextStep)
             assertNotNull(guide.finalCandidate)
 
-            // Uncheck split so manual import keeps raw layers cleanly.
+            // Uncheck split and advance through the Mesh step before creating the manual project.
             guide.splitItems.forEach { it.isSelected = false }
+            guide.advanceFromSplit()
+            settled(guide)
+            assertEquals(PsdGuideStep.MESH, guide.step)
+            assertNull(guide.nextStep)
+            assertNotNull(guide.finalCandidate)
             vm.createPsdGuideProject()
             settled(guide)
 
@@ -474,6 +483,271 @@ class PsdGuideTest {
         }
     }
 
+    @Test fun meshStepAdjustsGlobalAndLayerMeshesPreservesAcrossSplitAndPersistsToProject() = editor { vm, workspace ->
+        val path = Characters.eyesPsd(temp)
+        vm.openExternalFile(path.toString())
+        val guide = vm.psdGuide
+        settled(guide)
+
+        guide.go(PsdGuideStep.SPLIT)
+        if (!guide.splitScanned) { guide.scan(); settled(guide) }
+        guide.splitItems.forEach { it.isSelected = false }
+        guide.advanceFromSplit()
+        settled(guide)
+        assertEquals(PsdGuideStep.MESH, guide.step)
+
+        val draft = assertNotNull(guide.guide)
+        val initialSource = assertNotNull(guide.source)
+        val initialGlobal = draft.globalMeshSettings(initialSource)
+        assertFalse(guide.hasCustomMeshSettings)
+        assertEquals(0, guide.meshOverrideCount)
+
+        // Adjust global mesh settings and verify live rebuild + custom state.
+        val updatedGlobal = initialGlobal.copy(
+            mesh = initialGlobal.mesh.copy(maxEdgeDistance = 18f, interiorDensity = 64f),
+            alphaCoverage = !initialGlobal.alphaCoverage,
+        )
+        guide.applyGlobalMesh(updatedGlobal)
+        settled(guide)
+        assertTrue(guide.hasCustomMeshSettings)
+        val afterGlobal = assertNotNull(guide.source)
+        assertEquals(updatedGlobal, draft.globalMeshSettings(afterGlobal))
+
+        // Focus a layer, apply a per-layer mesh override, and render the Mesh guide UI headless.
+        val targetLayer = afterGlobal.model.analysis.layers.first { it.source.name == "face" }
+        val targetId = targetLayer.source.id.raw
+        guide.selectMeshLayer(targetId)
+        assertEquals(targetId, guide.meshFocus)
+        val layerSettings = draft.layerMeshSettings(afterGlobal, targetId).copy(
+            maxEdgeDistance = 10f,
+            interiorDensity = 24f,
+        )
+        guide.applyLayerMesh(targetId, layerSettings)
+        settled(guide)
+        assertEquals(1, guide.meshOverrideCount)
+        assertEquals(layerSettings, assertNotNull(guide.source).document.meshOverrides[targetId])
+
+        ImageComposeScene(width = 960, height = 600, density = Density(1f)) {
+            PsdGuidePage(vm)
+        }.also { scene ->
+            try {
+                scene.render(0L)
+            } finally {
+                scene.close()
+            }
+        }
+        captureGuide(vm, "mesh-focused")
+
+        // Returning to Split and toggling a split must preserve global mesh settings and untouched layer overrides.
+        guide.go(PsdGuideStep.SPLIT)
+        guide.splitItems.single().isSelected = true
+        guide.advanceFromSplit()
+        settled(guide)
+        assertEquals(PsdGuideStep.MESH, guide.step)
+        val afterSplit = assertNotNull(guide.source)
+        assertEquals(updatedGlobal, draft.globalMeshSettings(afterSplit))
+        assertEquals(layerSettings, afterSplit.document.meshOverrides[targetId])
+
+        // Resetting a single layer override removes only that layer override; global remains customized.
+        guide.resetLayerMesh(targetId)
+        settled(guide)
+        assertEquals(0, guide.meshOverrideCount)
+        assertTrue(guide.hasCustomMeshSettings)
+
+        // Re-apply layer override, proceed through Preset, create the project, and verify save/reopen persistence.
+        guide.applyLayerMesh(targetId, layerSettings)
+        settled(guide)
+        assertEquals(1, guide.meshOverrideCount)
+        if (PsdGuideStep.BINDING in guide.steps) {
+            guide.go(PsdGuideStep.BINDING)
+        }
+        guide.go(PsdGuideStep.PRESET)
+        settled(guide)
+        assertNotNull(guide.preset)
+        assertEquals(layerSettings, guide.preset?.document?.meshOverrides?.get(targetId))
+
+        vm.createPsdGuideProject()
+        settled(guide)
+        assertEquals(1, workspace.host.history().nodes.size)
+        assertEquals(18f, vm.state.value.meshMaxEdgeDistance)
+        assertEquals(64f, vm.state.value.meshInteriorDensity)
+        assertEquals(layerSettings, vm.state.value.meshOverrides[targetId])
+
+        val saved = temp.resolve("guided-mesh.psd2live")
+        vm.saveProjectNow(saved)
+        ProjectRepository().open(saved).use { reopened ->
+            val doc = reopened.history.head().snapshot
+            assertEquals(layerSettings, doc.meshOverrides[targetId])
+            assertEquals(18f, doc.settings["meshMaxEdgeDistance"]?.jsonPrimitive?.float)
+            assertEquals(64f, doc.settings["meshInteriorDensity"]?.jsonPrimitive?.float)
+        }
+    }
+
+    @Test fun meshStepResetAllRestoresInitialDefaults() = editor { vm, _ ->
+        val path = Characters.eyesPsd(temp)
+        vm.openExternalFile(path.toString())
+        val guide = vm.psdGuide
+        settled(guide)
+        guide.go(PsdGuideStep.SPLIT)
+        guide.go(PsdGuideStep.MESH)
+
+        val draft = assertNotNull(guide.guide)
+        val initialGlobal = draft.globalMeshSettings(assertNotNull(guide.source))
+        val targetId = assertNotNull(guide.source).model.analysis.layers.first().source.id.raw
+
+        guide.applyGlobalMesh(initialGlobal.copy(mesh = initialGlobal.mesh.copy(maxEdgeDistance = 20f)))
+        settled(guide)
+        guide.applyLayerMesh(targetId, draft.layerMeshSettings(assertNotNull(guide.source), targetId).copy(interiorDensity = 16f))
+        settled(guide)
+        assertTrue(guide.hasCustomMeshSettings)
+        assertEquals(1, guide.meshOverrideCount)
+
+        guide.resetAllMesh()
+        settled(guide)
+        assertFalse(guide.hasCustomMeshSettings)
+        assertEquals(0, guide.meshOverrideCount)
+        assertEquals(initialGlobal, draft.globalMeshSettings(assertNotNull(guide.source)))
+    }
+
+    @Test fun meshStepDefaultBudgetsAre100PercentAndRoundTripProducesIdenticalMesh() = editor { vm, _ ->
+        val path = Characters.eyesPsd(temp)
+        vm.openExternalFile(path.toString())
+        val guide = vm.psdGuide
+        settled(guide)
+        guide.go(PsdGuideStep.SPLIT)
+        guide.go(PsdGuideStep.MESH)
+
+        val draft = assertNotNull(guide.guide)
+        val initial = assertNotNull(guide.source)
+        val topLayer = initial.model.analysis.layers.first { it.source.name == "top" }
+        val topId = topLayer.source.id.raw
+        val initialSettings = draft.layerMeshSettings(initial, topId)
+        assertEquals(100, io.github.psd2live.ui.views.MeshBudgetCodec.contourPercent(initialSettings.maxEdgeDistance))
+        assertEquals(100, io.github.psd2live.ui.views.MeshBudgetCodec.interiorPercent(initialSettings.interiorDensity))
+
+        fun meshOf(candidate: WorkspacePsdGuide.Candidate) =
+            requireNotNull(io.github.psd2live.application.WorkspacePartitionEdits.authoredDrawable(candidate.model, topId)?.second?.mesh)
+        val beforeMesh = meshOf(initial)
+
+        // Adjust contour & interior budgets away from default, then return to exact 100% / 100%.
+        guide.applyLayerMesh(
+            topId,
+            initialSettings.copy(
+                maxEdgeDistance = io.github.psd2live.ui.views.MeshBudgetCodec.maxEdgeDistance(150),
+                interiorDensity = io.github.psd2live.ui.views.MeshBudgetCodec.interiorDensity(150),
+            ),
+        )
+        settled(guide)
+        guide.applyLayerMesh(
+            topId,
+            initialSettings.copy(
+                maxEdgeDistance = io.github.psd2live.ui.views.MeshBudgetCodec.maxEdgeDistance(100),
+                interiorDensity = io.github.psd2live.ui.views.MeshBudgetCodec.interiorDensity(100),
+            ),
+        )
+        settled(guide)
+        val afterRoundTrip = meshOf(assertNotNull(guide.source))
+        assertContentEquals(beforeMesh.positions, afterRoundTrip.positions, "Adjusting budget away and back to 100% must reproduce exact vertex positions")
+        assertContentEquals(beforeMesh.indices, afterRoundTrip.indices, "Adjusting budget away and back to 100% must reproduce exact triangles")
+    }
+
+    @Test fun meshStepHitTestingMatchesVisiblePixelsMeshAndRenderOrder() {
+        fun makeQuadLayer(
+            id: String,
+            order: Int,
+            left: Float,
+            top: Float,
+            w: Int,
+            h: Int,
+            opaque: (Int, Int) -> Boolean,
+        ): io.github.psd2live.ui.views.MeshGuideLayerGeometry {
+            val rgba = ByteArray(w * h * 4)
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    if (opaque(x, y)) {
+                        val o = (y * w + x) * 4
+                        rgba[o] = 200.toByte(); rgba[o + 1] = 200.toByte(); rgba[o + 2] = 200.toByte(); rgba[o + 3] = 255.toByte()
+                    }
+                }
+            }
+            val right = left + w; val bottom = top + h
+            val coords = floatArrayOf(left, top, right, top, right, bottom, left, bottom)
+            val indices = intArrayOf(0, 1, 2, 0, 2, 3)
+            return io.github.psd2live.ui.views.MeshGuideLayerGeometry(
+                layerId = id,
+                name = id,
+                groupPath = "",
+                bounds = io.github.psd2live.document.Bounds(left, top, right, bottom),
+                renderOrder = order,
+                vertexCount = 4,
+                boundaryVertexCount = 4,
+                interiorVertexCount = 0,
+                triangleCount = 2,
+                overridden = false,
+                visible = true,
+                canvasCoords = coords,
+                triangleIndices = indices,
+                raster = LayerRaster(w, h, rgba),
+                rasterLeft = left,
+                rasterTop = top,
+                rasterWidth = w.toFloat(),
+                rasterHeight = h.toFloat(),
+                boundaryVertices = FloatArray(0),
+                structureVertices = FloatArray(0),
+                fillVertices = FloatArray(0),
+                boundaryEdges = FloatArray(0),
+                structureEdges = FloatArray(0),
+                fillEdges = FloatArray(0),
+            )
+        }
+
+        // Small background layer sits BEHIND a large foreground arch layer whose center is transparent.
+        val backSmall = makeQuadLayer("back", order = 1, left = 40f, top = 40f, w = 80, h = 80) { _, _ -> true }
+        val frontArch = makeQuadLayer("front", order = 5, left = 10f, top = 10f, w = 140, h = 140) { x, y ->
+            // Hollow arch: top bar (y < 40) and left/right columns (x < 35 || x >= 105) opaque; center transparent.
+            y < 40 || x < 35 || x >= 105
+        }
+        val layers = listOf(backSmall, frontArch)
+        val vp = io.github.psd2live.ui.views.MeshGuideViewport(
+            canvasSize = androidx.compose.ui.unit.IntSize(800, 600),
+            centerX = 100f,
+            centerY = 90f,
+            scale = 0.45f,
+        )
+
+        // 1) Inside frontArch's transparent arch opening (canvas 80, 80): hits ONLY backSmall, NOT frontArch!
+        val centerHits = io.github.psd2live.ui.views.hitTestMeshLayers(vp.toCanvas(80f, 80f), vp, layers)
+        assertEquals(listOf("back"), centerHits.map { it.layerId }, "Transparent foreground area must not intercept clicks")
+
+        // 2) On overlapping opaque region (canvas 42, 45: frontArch top-left overlaps backSmall): front-most comes FIRST!
+        val overlapHits = io.github.psd2live.ui.views.hitTestMeshLayers(vp.toCanvas(42f, 45f), vp, layers)
+        assertEquals(listOf("front", "back"), overlapHits.map { it.layerId }, "Overlapping opaque layers must order front-to-back")
+
+        // 3) Outside all opaque/mesh bounds: hits nothing.
+        val emptyHits = io.github.psd2live.ui.views.hitTestMeshLayers(vp.toCanvas(5f, 5f), vp, layers)
+        assertTrue(emptyHits.isEmpty(), "Empty canvas should hit nothing")
+    }
+
+    @Test fun meshOtherLayersModeDefaultsToDimAndSwitchesCleanly() {
+        val state = PsdGuideState(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined))
+        assertEquals(io.github.psd2live.ui.state.MeshOtherLayersMode.DIM, state.meshOtherLayersMode)
+        state.meshOtherLayersMode = io.github.psd2live.ui.state.MeshOtherLayersMode.HIDE
+        assertEquals(io.github.psd2live.ui.state.MeshOtherLayersMode.HIDE, state.meshOtherLayersMode)
+        state.meshOtherLayersMode = io.github.psd2live.ui.state.MeshOtherLayersMode.SHOW
+        assertEquals(io.github.psd2live.ui.state.MeshOtherLayersMode.SHOW, state.meshOtherLayersMode)
+    }
+
+    @Test fun meshBudgetCodecSupportsWideRangeRoundTrip() {
+        for (pct in listOf(20, 35, 65, 100, 150, 200, 300, 400)) {
+            val edgeDist = io.github.psd2live.ui.views.MeshBudgetCodec.maxEdgeDistance(pct)
+            val intDens = io.github.psd2live.ui.views.MeshBudgetCodec.interiorDensity(pct)
+            assertEquals(pct, io.github.psd2live.ui.views.MeshBudgetCodec.contourPercent(edgeDist),
+                "Backbone budget $pct% -> $edgeDist must round-trip losslessly")
+            assertEquals(pct, io.github.psd2live.ui.views.MeshBudgetCodec.interiorPercent(intDens),
+                "Fill budget $pct% -> $intDens must round-trip losslessly")
+        }
+    }
+
     private fun editor(body: suspend (PSD2LiveViewModel, DesktopWorkspace) -> Unit) = runBlocking<Unit> {
         val previousMode = AppSettings.psdImportMode
         AppSettings.psdImportMode = PsdImportMode.AUTO
@@ -487,7 +761,8 @@ class PsdGuideTest {
                             exportMoc3 = true,
                             mutedPrompts = vm.state.value.mutedPrompts - AppPrompt.PSD_IMPORT_GUIDE -
                                 AppPrompt.PSD_GUIDE_MODE_STEP - AppPrompt.PSD_GUIDE_STEP_SPLIT -
-                                AppPrompt.PSD_GUIDE_STEP_BINDING - AppPrompt.PSD_GUIDE_STEP_PRESET -
+                                AppPrompt.PSD_GUIDE_STEP_MESH - AppPrompt.PSD_GUIDE_STEP_BINDING -
+                                AppPrompt.PSD_GUIDE_STEP_PRESET -
                                 AppPrompt.PSD_GUIDE_STEP_FACE - AppPrompt.MESH_SPLITS_ON_IMPORT,
                         ),
                     )

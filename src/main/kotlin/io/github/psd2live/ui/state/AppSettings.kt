@@ -841,6 +841,8 @@ enum class AppPrompt(internal val key: String, val labelKey: String, val detailK
 	PSD_GUIDE_MODE_STEP("show_psd_guide_mode_step", "psdGuide.setting.step.mode", "psdGuide.setting.step.mode.detail"),
 	/** The mesh split step in PSD import guide. */
 	PSD_GUIDE_STEP_SPLIT("show_psd_guide_step_split", "psdGuide.setting.step.split", null),
+	/** The mesh adjustment step in PSD import guide. */
+	PSD_GUIDE_STEP_MESH("show_psd_guide_step_mesh", "psdGuide.setting.step.mesh", null),
 	/** The layer binding step in PSD import guide. */
 	PSD_GUIDE_STEP_BINDING("show_psd_guide_step_binding", "psdGuide.setting.step.binding", null),
 	/** The model preset step in PSD import guide. */

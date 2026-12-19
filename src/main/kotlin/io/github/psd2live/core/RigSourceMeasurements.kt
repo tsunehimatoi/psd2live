@@ -179,49 +179,39 @@ internal object RigSourceMeasurements {
 	}
 
 	internal fun meshSettings(layer: ClassifiedLayer, config: PipelineConfig): Pair<MeshSettings, Float> {
-		val semanticDensity = when (layer.semantic.tag) {
-			SemanticTag.FACE, SemanticTag.FRONT_HAIR, SemanticTag.BACK_HAIR, SemanticTag.TOPWEAR -> 0.65f
-			SemanticTag.IRIDES, SemanticTag.EYELASH, SemanticTag.EYEWHITE, SemanticTag.EYEBROW,
-			SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN, SemanticTag.MOUTH_CLOSE,
-			SemanticTag.TOOTH_T, SemanticTag.TOOTH_B, SemanticTag.TONGUE -> 0.45f
-			else -> 1f
-		}
 		val override = config.meshOverrides[layer.source.id.raw]
-		val outerMargin = if (config.mouthOutlineEnabled && !config.meshOnly &&
-            layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN) && layer.semantic.role == null) 0f
-            else override?.outerMargin ?: config.meshOuterMargin
-		// Face defaults to a dual edge band (legacy inner-margin envelope); other parts use the global mode.
-		val edgeMode = override?.edgeMode
-			?: if (layer.semantic.tag == SemanticTag.FACE) MeshEdgeMode.DOUBLE else config.meshEdgeMode
-		val edgeWidth = override?.edgeWidth ?: config.meshEdgeWidth
-		val effectiveSpacing = if (config.mouthOutlineEnabled && !config.meshOnly &&
-            layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN) && layer.semantic.role == null) {
-            override?.maxEdgeDistance ?: max(6f, config.meshMaxEdgeDistance * semanticDensity)
-        } else {
-            override?.maxEdgeDistance ?: max(12f, config.meshMaxEdgeDistance * semanticDensity)
-        }
-		val effectiveInteriorDensity = override?.interiorDensity ?: max(12f, config.meshInteriorDensity * semanticDensity)
-		// Fitted lids bend the lashes, white and closed line along their length into arcs: a mesh a few vertices long
-		// shows its polygon edges, so these layers are meshed about four times as finely.
-		val fittedLid = config.recipe.base("eye") === io.github.psd2live.document.RigModules.EYE_FITTED &&
-			layer.semantic.tag in setOf(SemanticTag.EYELASH, SemanticTag.EYEWHITE, SemanticTag.EYE_CLOSE) ||
-			config.recipe.base("brow") === io.github.psd2live.document.RigModules.BROW_FITTED && layer.semantic.tag == SemanticTag.EYEBROW ||
-			config.recipe.base("mouth") === io.github.psd2live.document.RigModules.MOUTH_FITTED &&
-				layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN, SemanticTag.MOUTH_CLOSE, SemanticTag.TONGUE, SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)
-		if (fittedLid) {
-			val fine = MeshSettings(outerMargin, edgeMode, edgeWidth, override?.maxEdgeDistance ?: max(4f, config.meshMaxEdgeDistance * 0.12f),
-				override?.interiorDensity ?: max(4f, config.meshInteriorDensity * 0.12f), override?.fillAlgorithm ?: config.meshFillAlgorithm,
-				override?.suppressBoundaryDiagonals ?: config.meshSuppressBoundaryDiagonals,
-				override?.fillParameters ?: config.meshFillParameters, override?.wrap ?: config.meshWrap,
-				override?.alphaCoverage, override?.alphaThreshold)
-			return fine to fine.maxEdgeDistance
-		}
-
-		val settings = MeshSettings(outerMargin, edgeMode, edgeWidth, effectiveSpacing,
-			effectiveInteriorDensity, override?.fillAlgorithm ?: config.meshFillAlgorithm,
-			override?.suppressBoundaryDiagonals ?: config.meshSuppressBoundaryDiagonals,
-			override?.fillParameters ?: config.meshFillParameters, override?.wrap ?: config.meshWrap,
-			override?.alphaCoverage, override?.alphaThreshold)
+		val base = config.defaultMeshSettings(layer.semantic.tag)
+		val mouthNoMargin = config.mouthOutlineEnabled && !config.meshOnly &&
+			layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN) && layer.semantic.role == null
+		val outerMargin = if (mouthNoMargin) 0f else override?.outerMargin ?: base.outerMargin
+		val edgeMode = override?.edgeMode ?: base.edgeMode
+		val edgeWidth = override?.edgeWidth ?: base.edgeWidth
+		// Fitted lids bend the lashes, white and closed line along their length into arcs; keep defaults
+		// within the UI budget range so reading and re-applying the same setting is always a lossless round-trip.
+		val fittedLid = !config.meshOnly && config.generateDeformers && (
+			config.recipe.base("eye") === io.github.psd2live.document.RigModules.EYE_FITTED &&
+				layer.semantic.tag in setOf(SemanticTag.EYELASH, SemanticTag.EYEWHITE, SemanticTag.EYE_CLOSE) ||
+				config.recipe.base("brow") === io.github.psd2live.document.RigModules.BROW_FITTED && layer.semantic.tag == SemanticTag.EYEBROW ||
+				config.recipe.base("mouth") === io.github.psd2live.document.RigModules.MOUTH_FITTED &&
+					layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN, SemanticTag.MOUTH_CLOSE, SemanticTag.TONGUE, SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)
+			)
+		val defaultSpacing = if (fittedLid) max(4f, base.maxEdgeDistance / 1.5f) else base.maxEdgeDistance
+		val defaultInterior = if (fittedLid) max(20f, base.interiorDensity / 2f) else base.interiorDensity
+		val effectiveSpacing = override?.maxEdgeDistance ?: defaultSpacing
+		val effectiveInteriorDensity = override?.interiorDensity ?: defaultInterior
+		val settings = MeshSettings(
+			outerMargin = outerMargin,
+			edgeMode = edgeMode,
+			edgeWidth = edgeWidth,
+			maxEdgeDistance = effectiveSpacing,
+			interiorDensity = effectiveInteriorDensity,
+			fillAlgorithm = override?.fillAlgorithm ?: base.fillAlgorithm,
+			suppressBoundaryDiagonals = override?.suppressBoundaryDiagonals ?: base.suppressBoundaryDiagonals,
+			fillParameters = override?.fillParameters ?: base.fillParameters,
+			wrap = override?.wrap ?: base.wrap,
+			alphaCoverage = override?.alphaCoverage,
+			alphaThreshold = override?.alphaThreshold,
+		)
 		return settings to effectiveSpacing
 	}
 

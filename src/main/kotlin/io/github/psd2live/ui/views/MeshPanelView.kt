@@ -1,9 +1,21 @@
 package io.github.psd2live.ui.views
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -24,14 +36,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.document.MeshEdgeMode
-import io.github.psd2live.document.MeshFillAlgorithm
 import io.github.psd2live.document.MeshFillParameters
+import io.github.psd2live.document.MeshFillRanges
 import io.github.psd2live.core.MeshResolution
 import io.github.psd2live.document.MeshSettings
 import io.github.psd2live.document.MeshUnits
@@ -43,11 +56,15 @@ import io.github.psd2live.ui.components.CompactDropdown
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.IconInfo
-import io.github.psd2live.ui.components.MeshFillParameterControls
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
+import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
+import io.github.psd2live.ui.theme.Motion
+import io.github.psd2live.ui.theme.handCursor
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Mesh settings dock tab: global defaults when nothing is selected; per-ArtMesh override
@@ -104,7 +121,7 @@ internal fun MeshPanelView(
 }
 
 @Composable
-private fun MeshPanelInfoToggle(
+internal fun MeshPanelInfoToggle(
 	showHints: Boolean,
 	onToggle: () -> Unit,
 ) {
@@ -179,33 +196,34 @@ private fun GlobalMeshSettingsEditor(
 				onGestureEnd = viewModel::endEditorGesture,
 				onEditStart = { viewModel.beginEditorField("setGlobalMeshSettings.$it") },
 				onEditEnd = { viewModel.endEditorField("setGlobalMeshSettings.$it") },
+				advancedExtra = {
+					MeshFormRow(label = tr("settings.alphaThreshold")) {
+						CompactNumberSpinner(
+							onEditStart = { viewModel.beginEditorField("setAlphaThreshold") },
+							onEditEnd = { viewModel.endEditorField("setAlphaThreshold") },
+							value = state.alphaThreshold.toDouble(),
+							onValueChange = { viewModel.setAlphaThreshold(it.toInt()) },
+							min = 0.0,
+							max = 255.0,
+							step = 1.0,
+							decimals = 0,
+							unit = tr("settings.unit.byte"),
+							enabled = !isBusy,
+							modifier = Modifier.weight(1f),
+							height = 22.dp,
+						)
+					}
+					if (showHints) Text(tr("mesh.settings.alphaThresholdHint"), style = typography.caption.copy(fontSize = 9.sp), color = colors.textMuted)
+					CompactCheckbox(
+						checked = state.meshAlphaCoverage,
+						onCheckedChange = viewModel::setMeshAlphaCoverage,
+						label = tr("mesh.settings.alphaCoverage"),
+						enabled = !isBusy,
+					)
+					if (showHints) Text(tr("mesh.settings.alphaCoverageHint"), style = typography.caption.copy(fontSize = 9.sp), color = colors.textMuted)
+					MeshUnitsToggle(state = state, viewModel = viewModel, enabled = !isBusy, showHints = showHints)
+				},
 			)
-			// Which pixels count as the layer's art for its outline and mesh; a generation setting, so it lives with the mesh.
-			MeshFormRow(label = tr("settings.alphaThreshold")) {
-				CompactNumberSpinner(
-					onEditStart = { viewModel.beginEditorField("setAlphaThreshold") },
-					onEditEnd = { viewModel.endEditorField("setAlphaThreshold") },
-					value = state.alphaThreshold.toDouble(),
-					onValueChange = { viewModel.setAlphaThreshold(it.toInt()) },
-					min = 0.0,
-					max = 255.0,
-					step = 1.0,
-					decimals = 0,
-					unit = tr("settings.unit.byte"),
-					enabled = !isBusy,
-					modifier = Modifier.weight(1f),
-					height = 22.dp,
-				)
-			}
-			if (showHints) Text(tr("mesh.settings.alphaThresholdHint"), style = typography.caption.copy(fontSize = 9.sp), color = colors.textMuted)
-			CompactCheckbox(
-				checked = state.meshAlphaCoverage,
-				onCheckedChange = viewModel::setMeshAlphaCoverage,
-				label = tr("mesh.settings.alphaCoverage"),
-				enabled = !isBusy,
-			)
-			if (showHints) Text(tr("mesh.settings.alphaCoverageHint"), style = typography.caption.copy(fontSize = 9.sp), color = colors.textMuted)
-			MeshUnitsToggle(state = state, viewModel = viewModel, enabled = !isBusy, showHints = showHints)
 		}
 	}
 }
@@ -315,37 +333,39 @@ private fun SelectedMeshSettingsEditor(
 				},
 				enabled = !isBusy,
 				showHints = showHints,
-			)
-			MeshFormRow(label = tr("settings.alphaThreshold")) {
-				CompactNumberSpinner(
-					value = (draft.alphaThreshold ?: state.alphaThreshold).toDouble(),
-					onValueChange = { value ->
-						val next = draft.copy(alphaThreshold = value.toInt().coerceIn(0, 255))
-						draft = next
-						viewModel.previewPartMeshSettings(layerId, next)
-					},
-					min = 0.0,
-					max = 255.0,
-					step = 1.0,
-					decimals = 0,
-					unit = tr("settings.unit.byte"),
-					enabled = !isBusy,
-					modifier = Modifier.weight(1f),
-					height = 22.dp,
-				)
-			}
-			if (showHints) Text(tr("mesh.settings.alphaThresholdHint"), style = typography.caption.copy(fontSize = 9.sp), color = colors.textMuted)
-			CompactCheckbox(
-				checked = draft.alphaCoverage ?: state.meshAlphaCoverage,
-				onCheckedChange = { enabled ->
-					val next = draft.copy(alphaCoverage = enabled)
-					draft = next
-					viewModel.previewPartMeshSettings(layerId, next)
+				advancedExtra = {
+					MeshFormRow(label = tr("settings.alphaThreshold")) {
+						CompactNumberSpinner(
+							value = (draft.alphaThreshold ?: state.alphaThreshold).toDouble(),
+							onValueChange = { value ->
+								val next = draft.copy(alphaThreshold = value.toInt().coerceIn(0, 255))
+								draft = next
+								viewModel.previewPartMeshSettings(layerId, next)
+							},
+							min = 0.0,
+							max = 255.0,
+							step = 1.0,
+							decimals = 0,
+							unit = tr("settings.unit.byte"),
+							enabled = !isBusy,
+							modifier = Modifier.weight(1f),
+							height = 22.dp,
+						)
+					}
+					if (showHints) Text(tr("mesh.settings.alphaThresholdHint"), style = typography.caption.copy(fontSize = 9.sp), color = colors.textMuted)
+					CompactCheckbox(
+						checked = draft.alphaCoverage ?: state.meshAlphaCoverage,
+						onCheckedChange = { enabled ->
+							val next = draft.copy(alphaCoverage = enabled)
+							draft = next
+							viewModel.previewPartMeshSettings(layerId, next)
+						},
+						label = tr("mesh.settings.alphaCoverage"),
+						enabled = !isBusy,
+					)
+					if (showHints) Text(tr("mesh.settings.alphaCoverageHint"), style = typography.caption.copy(fontSize = 9.sp), color = colors.textMuted)
 				},
-				label = tr("mesh.settings.alphaCoverage"),
-				enabled = !isBusy,
 			)
-			if (showHints) Text(tr("mesh.settings.alphaCoverageHint"), style = typography.caption.copy(fontSize = 9.sp), color = colors.textMuted)
 		}
 
 		// What the layer's mesh is now: its vertices, and the edge spacing in canvas units its settings give.
@@ -402,8 +422,37 @@ private fun SelectedMeshSettingsEditor(
 	}
 }
 
+/**
+ * Maps between dimensionless percentage budgets (higher = finer, 100% = proportional baseline)
+ * and the durable [MeshSettings] spacing fields stored in documents.
+ */
+internal object MeshBudgetCodec {
+	const val CONTOUR_BASE = 6.0f
+	const val INTERIOR_BASE = 40.0f
+	const val MIN_PERCENT = 20
+	const val MAX_PERCENT = 400
+
+	fun contourPercent(maxEdgeDistance: Float): Int =
+		((CONTOUR_BASE / maxEdgeDistance.coerceIn(1.5f, 30f)) * 100f).roundToInt().coerceIn(MIN_PERCENT, MAX_PERCENT)
+
+	fun maxEdgeDistance(percent: Int): Float =
+		((CONTOUR_BASE / (percent.coerceIn(MIN_PERCENT, MAX_PERCENT) / 100f)) * 100f).roundToInt() / 100f
+
+	fun interiorPercent(interiorDensity: Float): Int =
+		((INTERIOR_BASE / interiorDensity.coerceIn(10f, 200f)) * 100f).roundToInt().coerceIn(MIN_PERCENT, MAX_PERCENT)
+
+	fun interiorDensity(percent: Int): Float =
+		((INTERIOR_BASE / (percent.coerceIn(MIN_PERCENT, MAX_PERCENT) / 100f)) * 100f).roundToInt() / 100f
+}
+
+private enum class MeshBudgetPreset(val labelKey: String, val contourPct: Int, val interiorPct: Int) {
+	LIGHT("mesh.budget.preset.light", 65, 65),
+	STANDARD("mesh.budget.preset.standard", 100, 100),
+	FINE("mesh.budget.preset.fine", 150, 150),
+}
+
 @Composable
-private fun MeshSettingsFields(
+internal fun MeshSettingsFields(
 	settings: MeshSettings,
 	onChange: (MeshSettings) -> Unit,
 	enabled: Boolean,
@@ -412,9 +461,11 @@ private fun MeshSettingsFields(
 	onGestureEnd: () -> Unit = {},
 	onEditStart: (String) -> Unit = {},
 	onEditEnd: (String) -> Unit = {},
+	advancedExtra: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
+	var showAdvanced by remember { mutableStateOf(false) }
 
 	fun patch(
 		outer: Float = settings.outerMargin,
@@ -422,13 +473,124 @@ private fun MeshSettingsFields(
 		width: Float = settings.edgeWidth,
 		edgeDistance: Float = settings.maxEdgeDistance,
 		density: Float = settings.interiorDensity,
-		algorithm: MeshFillAlgorithm = settings.fillAlgorithm,
 		suppressDiagonals: Boolean = settings.suppressBoundaryDiagonals,
-		fill: MeshFillParameters = settings.fillParameters,
+		fillParams: MeshFillParameters = settings.fillParameters,
 		wrap: Float = settings.wrap,
 		alphaCoverage: Boolean? = settings.alphaCoverage,
 		alphaThreshold: Int? = settings.alphaThreshold,
-	) = onChange(MeshSettings(outer, mode, width, edgeDistance, density, algorithm, suppressDiagonals, fill, wrap, alphaCoverage, alphaThreshold))
+	) = onChange(
+		settings.copy(
+			outerMargin = outer,
+			edgeMode = mode,
+			edgeWidth = width,
+			maxEdgeDistance = edgeDistance,
+			interiorDensity = density,
+			suppressBoundaryDiagonals = suppressDiagonals,
+			fillParameters = fillParams,
+			wrap = wrap,
+			alphaCoverage = alphaCoverage,
+			alphaThreshold = alphaThreshold,
+		),
+	)
+
+	val contourPct = MeshBudgetCodec.contourPercent(settings.maxEdgeDistance)
+	val interiorPct = MeshBudgetCodec.interiorPercent(settings.interiorDensity)
+
+	Text(
+		tr("mesh.budget.group"),
+		style = typography.caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+		color = colors.textMuted,
+	)
+	Row(
+		modifier = Modifier.fillMaxWidth(),
+		horizontalArrangement = Arrangement.spacedBy(4.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		MeshBudgetPreset.entries.forEach { preset ->
+			val active = abs(contourPct - preset.contourPct) <= 4 && abs(interiorPct - preset.interiorPct) <= 4
+			CompactButton(
+				text = tr(preset.labelKey),
+				onClick = {
+					patch(
+						edgeDistance = MeshBudgetCodec.maxEdgeDistance(preset.contourPct),
+						density = MeshBudgetCodec.interiorDensity(preset.interiorPct),
+					)
+				},
+				isPrimary = active,
+				enabled = enabled,
+				height = 20.dp,
+				modifier = Modifier.weight(1f),
+			)
+		}
+	}
+	MeshFormRow(label = tr("mesh.budget.contour")) {
+		CompactSlider(
+			value = contourPct.toFloat(),
+			onValueChange = { patch(edgeDistance = MeshBudgetCodec.maxEdgeDistance(it.roundToInt())) },
+			onValueChangeStarted = onGestureStart,
+			onValueChangeFinished = onGestureEnd,
+			valueRange = MeshBudgetCodec.MIN_PERCENT.toFloat()..MeshBudgetCodec.MAX_PERCENT.toFloat(),
+			enabled = enabled,
+			height = 14.dp,
+			modifier = Modifier.weight(1f),
+		)
+		Spacer(Modifier.width(4.dp))
+		CompactNumberSpinner(
+			onEditStart = { onEditStart("maxEdgeDistance") },
+			onEditEnd = { onEditEnd("maxEdgeDistance") },
+			value = contourPct.toDouble(),
+			onValueChange = { patch(edgeDistance = MeshBudgetCodec.maxEdgeDistance(it.roundToInt())) },
+			min = MeshBudgetCodec.MIN_PERCENT.toDouble(),
+			max = MeshBudgetCodec.MAX_PERCENT.toDouble(),
+			step = 5.0,
+			decimals = 0,
+			unit = "%",
+			enabled = enabled,
+			modifier = Modifier.width(62.dp),
+			height = 20.dp,
+		)
+	}
+	if (showHints) {
+		Text(
+			tr("mesh.budget.contourHint"),
+			style = typography.caption.copy(fontSize = 9.sp),
+			color = colors.textMuted,
+		)
+	}
+	MeshFormRow(label = tr("mesh.budget.interior")) {
+		CompactSlider(
+			value = interiorPct.toFloat(),
+			onValueChange = { patch(density = MeshBudgetCodec.interiorDensity(it.roundToInt())) },
+			onValueChangeStarted = onGestureStart,
+			onValueChangeFinished = onGestureEnd,
+			valueRange = MeshBudgetCodec.MIN_PERCENT.toFloat()..MeshBudgetCodec.MAX_PERCENT.toFloat(),
+			enabled = enabled,
+			height = 14.dp,
+			modifier = Modifier.weight(1f),
+		)
+		Spacer(Modifier.width(4.dp))
+		CompactNumberSpinner(
+			onEditStart = { onEditStart("interiorDensity") },
+			onEditEnd = { onEditEnd("interiorDensity") },
+			value = interiorPct.toDouble(),
+			onValueChange = { patch(density = MeshBudgetCodec.interiorDensity(it.roundToInt())) },
+			min = MeshBudgetCodec.MIN_PERCENT.toDouble(),
+			max = MeshBudgetCodec.MAX_PERCENT.toDouble(),
+			step = 5.0,
+			decimals = 0,
+			unit = "%",
+			enabled = enabled,
+			modifier = Modifier.width(62.dp),
+			height = 20.dp,
+		)
+	}
+	if (showHints) {
+		Text(
+			tr("mesh.budget.interiorHint"),
+			style = typography.caption.copy(fontSize = 9.sp),
+			color = colors.textMuted,
+		)
+	}
 
 	Text(
 		tr("mesh.settings.shapeGroup"),
@@ -457,7 +619,7 @@ private fun MeshSettingsFields(
 				onValueChange = { patch(outer = it) },
 				onValueChangeStarted = onGestureStart,
 				onValueChangeFinished = onGestureEnd,
-				valueRange = 0f..20f,
+				valueRange = 0f..32f,
 				enabled = enabled,
 				height = 14.dp,
 				modifier = Modifier.weight(1f),
@@ -472,21 +634,20 @@ private fun MeshSettingsFields(
 				max = 32.0,
 				step = 0.5,
 				decimals = 1,
-				unit = tr("settings.unit.px"),
+				unit = "",
 				enabled = enabled,
 				modifier = Modifier.width(62.dp),
 				height = 20.dp,
 			)
 		}
-	}
-	if (settings.edgeMode != MeshEdgeMode.SINGLE) {
+	} else {
 		MeshFormRow(label = tr("mesh.settings.edgeWidth")) {
 			CompactSlider(
 				value = settings.edgeWidth,
 				onValueChange = { patch(width = it) },
 				onValueChangeStarted = onGestureStart,
 				onValueChangeFinished = onGestureEnd,
-				valueRange = 0.5f..20f,
+				valueRange = 0.5f..32f,
 				enabled = enabled,
 				height = 14.dp,
 				modifier = Modifier.weight(1f),
@@ -501,7 +662,7 @@ private fun MeshSettingsFields(
 				max = 32.0,
 				step = 0.5,
 				decimals = 1,
-				unit = tr("settings.unit.px"),
+				unit = "",
 				enabled = enabled,
 				modifier = Modifier.width(62.dp),
 				height = 20.dp,
@@ -509,157 +670,306 @@ private fun MeshSettingsFields(
 		}
 	}
 
-	// Wrap topology: gaps narrower than this join the outline, so fine protrusions share one envelope.
-	MeshFormRow(label = tr("mesh.settings.wrap")) {
-		CompactSlider(
-			value = settings.wrap,
-			onValueChange = { patch(wrap = it) },
-			onValueChangeStarted = onGestureStart,
-			onValueChangeFinished = onGestureEnd,
-			valueRange = 0f..32f,
-			enabled = enabled,
-			height = 14.dp,
-			modifier = Modifier.weight(1f),
-		)
-		Spacer(Modifier.width(4.dp))
-		CompactNumberSpinner(
-			onEditStart = { onEditStart("wrap") },
-			onEditEnd = { onEditEnd("wrap") },
-			value = settings.wrap.toDouble(),
-			onValueChange = { patch(wrap = it.toFloat()) },
-			min = io.github.psd2live.core.MeshWrap.range.start.toDouble(),
-			max = io.github.psd2live.core.MeshWrap.range.endInclusive.toDouble(),
-			step = 1.0,
-			decimals = 1,
-			unit = tr("settings.unit.px"),
-			enabled = enabled,
-			modifier = Modifier.width(62.dp),
-			height = 20.dp,
-		)
-	}
-	if (showHints) {
+	val toggleShape = RoundedCornerShape(Corners.Control)
+	Row(
+		modifier = Modifier
+			.fillMaxWidth()
+			.padding(top = 4.dp)
+			.clip(toggleShape)
+			.clickable(
+				interactionSource = remember { MutableInteractionSource() },
+				indication = null,
+				onClick = { showAdvanced = !showAdvanced },
+			)
+			.handCursor()
+			.padding(vertical = 3.dp),
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(4.dp),
+	) {
 		Text(
-			tr("mesh.settings.wrapHint"),
-			style = typography.caption.copy(fontSize = 9.sp),
+			text = if (showAdvanced) "▾" else "▸",
+			style = typography.monoSmall,
+			color = colors.textMuted,
+		)
+		Text(
+			text = tr("mesh.settings.advancedGroup"),
+			style = typography.caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
 			color = colors.textMuted,
 		)
 	}
+	AnimatedVisibility(
+		visible = showAdvanced,
+		enter = expandVertically(tween(Motion.Fold, easing = FastOutSlowInEasing)) +
+			fadeIn(tween(Motion.Fade, easing = LinearOutSlowInEasing)),
+		exit = shrinkVertically(tween(Motion.Instant, easing = FastOutLinearInEasing)) +
+			fadeOut(tween(Motion.Instant, easing = FastOutLinearInEasing)),
+	) {
+		Column(
+			modifier = Modifier.fillMaxWidth(),
+			verticalArrangement = Arrangement.spacedBy(4.dp),
+		) {
+			val sl = settings.fillParameters.streamline
+			val creasePct = (sl.creaseSensitivity.coerceIn(MeshFillRanges.creaseSensitivity) * 100f).roundToInt()
+			MeshFormRow(label = tr("mesh.settings.creaseSensitivity")) {
+				CompactSlider(
+					value = creasePct.toFloat(),
+					onValueChange = {
+						val s = (it.roundToInt() / 100f).coerceIn(MeshFillRanges.creaseSensitivity)
+						patch(fillParams = settings.fillParameters.copy(streamline = sl.copy(creaseSensitivity = s)))
+					},
+					onValueChangeStarted = onGestureStart,
+					onValueChangeFinished = onGestureEnd,
+					valueRange = 0f..250f,
+					enabled = enabled,
+					height = 14.dp,
+					modifier = Modifier.weight(1f),
+				)
+				Spacer(Modifier.width(4.dp))
+				CompactNumberSpinner(
+					onEditStart = { onEditStart("creaseSensitivity") },
+					onEditEnd = { onEditEnd("creaseSensitivity") },
+					value = creasePct.toDouble(),
+					onValueChange = {
+						val s = (it.roundToInt() / 100f).coerceIn(MeshFillRanges.creaseSensitivity)
+						patch(fillParams = settings.fillParameters.copy(streamline = sl.copy(creaseSensitivity = s)))
+					},
+					min = 0.0,
+					max = 250.0,
+					step = 10.0,
+					decimals = 0,
+					unit = "%",
+					enabled = enabled,
+					modifier = Modifier.width(62.dp),
+					height = 20.dp,
+				)
+			}
+			if (showHints) {
+				Text(
+					tr("mesh.settings.creaseSensitivityHint"),
+					style = typography.caption.copy(fontSize = 9.sp),
+					color = colors.textMuted,
+				)
+			}
 
-	Text(
-		tr("mesh.settings.samplingGroup"),
-		style = typography.caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-		color = colors.textMuted,
-	)
-	MeshFormRow(label = tr("settings.meshMaxEdgeDistance")) {
-		CompactSlider(
-			value = settings.maxEdgeDistance,
-			onValueChange = { patch(edgeDistance = it) },
-			onValueChangeStarted = onGestureStart,
-			onValueChangeFinished = onGestureEnd,
-			valueRange = 6f..128f,
-			enabled = enabled,
-			height = 14.dp,
-			modifier = Modifier.weight(1f),
-		)
-		Spacer(Modifier.width(4.dp))
-		CompactNumberSpinner(
-			onEditStart = { onEditStart("maxEdgeDistance") },
-			onEditEnd = { onEditEnd("maxEdgeDistance") },
-			value = settings.maxEdgeDistance.toDouble(),
-			onValueChange = { patch(edgeDistance = it.toFloat()) },
-			min = 6.0,
-			max = 128.0,
-			step = 2.0,
-			decimals = 0,
-			unit = tr("settings.unit.px"),
-			enabled = enabled,
-			modifier = Modifier.width(62.dp),
-			height = 20.dp,
-		)
-	}
-	MeshFormRow(label = tr("settings.meshInteriorDensity")) {
-		CompactSlider(
-			value = settings.interiorDensity,
-			onValueChange = { patch(density = it) },
-			onValueChangeStarted = onGestureStart,
-			onValueChangeFinished = onGestureEnd,
-			valueRange = 6f..128f,
-			enabled = enabled,
-			height = 14.dp,
-			modifier = Modifier.weight(1f),
-		)
-		Spacer(Modifier.width(4.dp))
-		CompactNumberSpinner(
-			onEditStart = { onEditStart("interiorDensity") },
-			onEditEnd = { onEditEnd("interiorDensity") },
-			value = settings.interiorDensity.toDouble(),
-			onValueChange = { patch(density = it.toFloat()) },
-			min = 6.0,
-			max = 128.0,
-			step = 2.0,
-			decimals = 0,
-			unit = tr("settings.unit.px"),
-			enabled = enabled,
-			modifier = Modifier.width(62.dp),
-			height = 20.dp,
-		)
-	}
+			val edgeRatio = settings.fillParameters.poisson.edgeRatio.coerceIn(MeshFillRanges.edgeRatio)
+			MeshFormRow(label = tr("mesh.settings.edgeRatio")) {
+				CompactSlider(
+					value = edgeRatio,
+					onValueChange = {
+						val r = (it * 20f).roundToInt() / 20f
+						patch(fillParams = settings.fillParameters.copy(poisson = settings.fillParameters.poisson.copy(edgeRatio = r.coerceIn(MeshFillRanges.edgeRatio))))
+					},
+					onValueChangeStarted = onGestureStart,
+					onValueChangeFinished = onGestureEnd,
+					valueRange = MeshFillRanges.edgeRatio,
+					enabled = enabled,
+					height = 14.dp,
+					modifier = Modifier.weight(1f),
+				)
+				Spacer(Modifier.width(4.dp))
+				CompactNumberSpinner(
+					onEditStart = { onEditStart("edgeRatio") },
+					onEditEnd = { onEditEnd("edgeRatio") },
+					value = edgeRatio.toDouble(),
+					onValueChange = {
+						patch(fillParams = settings.fillParameters.copy(poisson = settings.fillParameters.poisson.copy(edgeRatio = it.toFloat().coerceIn(MeshFillRanges.edgeRatio))))
+					},
+					min = MeshFillRanges.edgeRatio.start.toDouble(),
+					max = MeshFillRanges.edgeRatio.endInclusive.toDouble(),
+					step = 0.1,
+					decimals = 2,
+					unit = "",
+					enabled = enabled,
+					modifier = Modifier.width(62.dp),
+					height = 20.dp,
+				)
+			}
+			if (showHints) {
+				Text(
+					tr("mesh.settings.edgeRatioHint"),
+					style = typography.caption.copy(fontSize = 9.sp),
+					color = colors.textMuted,
+				)
+			}
 
-	Text(
-		tr("mesh.settings.fillAlgorithm"),
-		style = typography.caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-		color = colors.textMuted,
-	)
-	CompactDropdown(
-		items = MeshFillAlgorithm.entries,
-		selectedItem = settings.fillAlgorithm,
-		onItemSelected = { patch(algorithm = it) },
-		itemLabel = { tr("mesh.settings.fill.${it.name}") },
-		enabled = enabled,
-		modifier = Modifier.fillMaxWidth(),
-	)
-	if (showHints) {
-		Text(
-			tr("mesh.settings.fillHint.${settings.fillAlgorithm.name}"),
-			style = typography.caption.copy(fontSize = 9.sp),
-			color = colors.textMuted,
-		)
-	}
-	MeshFillParameterControls(
-		algorithm = settings.fillAlgorithm,
-		parameters = settings.fillParameters,
-		onChange = { patch(fill = it) },
-		enabled = enabled,
-		labelWidth = 76.dp,
-		showHints = showHints,
-		onGestureStart = onGestureStart,
-		onGestureEnd = onGestureEnd,
-		onEditStart = { onEditStart("fill.$it") },
-		onEditEnd = { onEditEnd("fill.$it") },
-	)
+			val sharpAngle = sl.sharpAngle.coerceIn(MeshFillRanges.sharpAngle)
+			MeshFormRow(label = tr("mesh.settings.sharpAngle")) {
+				CompactSlider(
+					value = sharpAngle,
+					onValueChange = {
+						patch(fillParams = settings.fillParameters.copy(streamline = sl.copy(sharpAngle = it.roundToInt().toFloat().coerceIn(MeshFillRanges.sharpAngle))))
+					},
+					onValueChangeStarted = onGestureStart,
+					onValueChangeFinished = onGestureEnd,
+					valueRange = MeshFillRanges.sharpAngle,
+					enabled = enabled,
+					height = 14.dp,
+					modifier = Modifier.weight(1f),
+				)
+				Spacer(Modifier.width(4.dp))
+				CompactNumberSpinner(
+					onEditStart = { onEditStart("sharpAngle") },
+					onEditEnd = { onEditEnd("sharpAngle") },
+					value = sharpAngle.toDouble(),
+					onValueChange = {
+						patch(fillParams = settings.fillParameters.copy(streamline = sl.copy(sharpAngle = it.toFloat().coerceIn(MeshFillRanges.sharpAngle))))
+					},
+					min = MeshFillRanges.sharpAngle.start.toDouble(),
+					max = MeshFillRanges.sharpAngle.endInclusive.toDouble(),
+					step = 2.0,
+					decimals = 0,
+					unit = "°",
+					enabled = enabled,
+					modifier = Modifier.width(62.dp),
+					height = 20.dp,
+				)
+			}
+			if (showHints) {
+				Text(
+					tr("mesh.settings.sharpAngleHint"),
+					style = typography.caption.copy(fontSize = 9.sp),
+					color = colors.textMuted,
+				)
+			}
 
-	Text(
-		tr("mesh.settings.topologyGroup"),
-		style = typography.caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-		color = colors.textMuted,
-	)
-	CompactCheckbox(
-		checked = settings.suppressBoundaryDiagonals,
-		onCheckedChange = { patch(suppressDiagonals = it) },
-		label = tr("mesh.settings.suppressBoundaryDiagonals"),
-		enabled = enabled,
-	)
-	if (showHints) {
-		Text(
-			tr("mesh.settings.topologyHint"),
-			style = typography.caption.copy(fontSize = 9.sp),
-			color = colors.textMuted,
-		)
+			if (settings.edgeMode != MeshEdgeMode.SINGLE) {
+				val bandRatio = sl.edgeBandStepRatio.coerceIn(MeshFillRanges.edgeBandStepRatio)
+				MeshFormRow(label = tr("mesh.settings.edgeBandStepRatio")) {
+					CompactSlider(
+						value = bandRatio,
+						onValueChange = {
+							val r = (it * 20f).roundToInt() / 20f
+							patch(fillParams = settings.fillParameters.copy(streamline = sl.copy(edgeBandStepRatio = r.coerceIn(MeshFillRanges.edgeBandStepRatio))))
+						},
+						onValueChangeStarted = onGestureStart,
+						onValueChangeFinished = onGestureEnd,
+						valueRange = MeshFillRanges.edgeBandStepRatio,
+						enabled = enabled,
+						height = 14.dp,
+						modifier = Modifier.weight(1f),
+					)
+					Spacer(Modifier.width(4.dp))
+					CompactNumberSpinner(
+						onEditStart = { onEditStart("edgeBandStepRatio") },
+						onEditEnd = { onEditEnd("edgeBandStepRatio") },
+						value = bandRatio.toDouble(),
+						onValueChange = {
+							patch(fillParams = settings.fillParameters.copy(streamline = sl.copy(edgeBandStepRatio = it.toFloat().coerceIn(MeshFillRanges.edgeBandStepRatio))))
+						},
+						min = MeshFillRanges.edgeBandStepRatio.start.toDouble(),
+						max = MeshFillRanges.edgeBandStepRatio.endInclusive.toDouble(),
+						step = 0.1,
+						decimals = 2,
+						unit = "",
+						enabled = enabled,
+						modifier = Modifier.width(62.dp),
+						height = 20.dp,
+					)
+				}
+				if (showHints) {
+					Text(
+						tr("mesh.settings.edgeBandStepRatioHint"),
+						style = typography.caption.copy(fontSize = 9.sp),
+						color = colors.textMuted,
+					)
+				}
+			}
+
+			val maxVerts = sl.maxInteriorVertices.coerceIn(MeshFillRanges.maxInteriorVertices)
+			MeshFormRow(label = tr("mesh.settings.maxInteriorVertices")) {
+				CompactSlider(
+					value = maxVerts.toFloat(),
+					onValueChange = {
+						val v = ((it / 50f).roundToInt() * 50).coerceIn(MeshFillRanges.maxInteriorVertices)
+						patch(fillParams = settings.fillParameters.copy(streamline = sl.copy(maxInteriorVertices = v)))
+					},
+					onValueChangeStarted = onGestureStart,
+					onValueChangeFinished = onGestureEnd,
+					valueRange = MeshFillRanges.maxInteriorVertices.first.toFloat()..MeshFillRanges.maxInteriorVertices.last.toFloat(),
+					enabled = enabled,
+					height = 14.dp,
+					modifier = Modifier.weight(1f),
+				)
+				Spacer(Modifier.width(4.dp))
+				CompactNumberSpinner(
+					onEditStart = { onEditStart("maxInteriorVertices") },
+					onEditEnd = { onEditEnd("maxInteriorVertices") },
+					value = maxVerts.toDouble(),
+					onValueChange = {
+						patch(fillParams = settings.fillParameters.copy(streamline = sl.copy(maxInteriorVertices = it.roundToInt().coerceIn(MeshFillRanges.maxInteriorVertices))))
+					},
+					min = MeshFillRanges.maxInteriorVertices.first.toDouble(),
+					max = MeshFillRanges.maxInteriorVertices.last.toDouble(),
+					step = 100.0,
+					decimals = 0,
+					unit = "",
+					enabled = enabled,
+					modifier = Modifier.width(62.dp),
+					height = 20.dp,
+				)
+			}
+			if (showHints) {
+				Text(
+					tr("mesh.settings.maxInteriorVerticesHint"),
+					style = typography.caption.copy(fontSize = 9.sp),
+					color = colors.textMuted,
+				)
+			}
+
+			MeshFormRow(label = tr("mesh.settings.wrap")) {
+				CompactSlider(
+					value = settings.wrap,
+					onValueChange = { patch(wrap = it) },
+					onValueChangeStarted = onGestureStart,
+					onValueChangeFinished = onGestureEnd,
+					valueRange = io.github.psd2live.core.MeshWrap.range,
+					enabled = enabled,
+					height = 14.dp,
+					modifier = Modifier.weight(1f),
+				)
+				Spacer(Modifier.width(4.dp))
+				CompactNumberSpinner(
+					onEditStart = { onEditStart("wrap") },
+					onEditEnd = { onEditEnd("wrap") },
+					value = settings.wrap.toDouble(),
+					onValueChange = { patch(wrap = it.toFloat()) },
+					min = io.github.psd2live.core.MeshWrap.range.start.toDouble(),
+					max = io.github.psd2live.core.MeshWrap.range.endInclusive.toDouble(),
+					step = 1.0,
+					decimals = 1,
+					unit = "",
+					enabled = enabled,
+					modifier = Modifier.width(62.dp),
+					height = 20.dp,
+				)
+			}
+			if (showHints) {
+				Text(
+					tr("mesh.settings.wrapHint"),
+					style = typography.caption.copy(fontSize = 9.sp),
+					color = colors.textMuted,
+				)
+			}
+			CompactCheckbox(
+				checked = settings.suppressBoundaryDiagonals,
+				onCheckedChange = { patch(suppressDiagonals = it) },
+				label = tr("mesh.settings.suppressBoundaryDiagonals"),
+				enabled = enabled,
+			)
+			if (showHints) {
+				Text(
+					tr("mesh.settings.topologyHint"),
+					style = typography.caption.copy(fontSize = 9.sp),
+					color = colors.textMuted,
+				)
+			}
+			advancedExtra?.invoke(this)
+		}
 	}
 }
 
 @Composable
-private fun MeshFormRow(
+internal fun MeshFormRow(
 	label: String,
 	content: @Composable RowScope.() -> Unit,
 ) {
