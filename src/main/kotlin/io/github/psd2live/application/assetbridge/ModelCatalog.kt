@@ -25,6 +25,8 @@ data class BridgeModelDescriptor(
     val runtimeId: String? = null,
     val supportsDenoise: Boolean = false,
     val isCustomEntry: Boolean = false,
+    /** False for models that reject the Images API `input_fidelity` field (the gpt-image-2.6 family). */
+    val supportsInputFidelity: Boolean = true,
 ) {
     val defaultMattingMethod: MattingMethod
         get() = MattingMethod.fromId(defaultMattingId)
@@ -180,30 +182,23 @@ object ModelCatalog {
         // 4. OpenAI / Compatible Relays
         BridgeModelDescriptor(
             providerId = OpenAiCompatProvider.ID,
-            modelId = "gpt-image-1.5",
-            displayNameKey = "enhance.model.gptImage15",
-            descriptionKey = "enhance.model.gptImage15.desc",
+            modelId = "gpt-image-2.6-sunburst",
+            displayNameKey = "enhance.model.gptImage26Sunburst",
+            descriptionKey = "enhance.model.gptImage26Sunburst.desc",
             supportedScales = listOf(1, 2, 4),
             supportsNativeRgba = true,
             defaultMattingId = MattingMethod.NATIVE_RGBA.id,
+            supportsInputFidelity = false,
         ),
         BridgeModelDescriptor(
             providerId = OpenAiCompatProvider.ID,
-            modelId = "gpt-image-1",
-            displayNameKey = "enhance.model.gptImage1",
-            descriptionKey = "enhance.model.gptImage1.desc",
+            modelId = "gpt-image-2.6-flare",
+            displayNameKey = "enhance.model.gptImage26Flare",
+            descriptionKey = "enhance.model.gptImage26Flare.desc",
             supportedScales = listOf(1, 2, 4),
             supportsNativeRgba = true,
             defaultMattingId = MattingMethod.NATIVE_RGBA.id,
-        ),
-        BridgeModelDescriptor(
-            providerId = OpenAiCompatProvider.ID,
-            modelId = "gpt-image-1-mini",
-            displayNameKey = "enhance.model.gptImage1Mini",
-            descriptionKey = "enhance.model.gptImage1Mini.desc",
-            supportedScales = listOf(1, 2, 4),
-            supportsNativeRgba = true,
-            defaultMattingId = MattingMethod.NATIVE_RGBA.id,
+            supportsInputFidelity = false,
         ),
         BridgeModelDescriptor(
             providerId = OpenAiCompatProvider.ID,

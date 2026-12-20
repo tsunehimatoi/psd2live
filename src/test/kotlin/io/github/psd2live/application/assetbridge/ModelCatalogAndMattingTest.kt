@@ -126,7 +126,8 @@ class ModelCatalogAndMattingTest {
 
         // Spot-check key cloud models & native RGBA flags
         assertTrue(ModelCatalog.find(GeminiNanoBananaProvider.ID, "gemini-nano-banana-3")!!.supportsNativeRgba)
-        assertTrue(ModelCatalog.find(OpenAiCompatProvider.ID, "gpt-image-1.5")!!.supportsNativeRgba)
+        assertTrue(ModelCatalog.find(OpenAiCompatProvider.ID, "gpt-image-2.6-sunburst")!!.supportsNativeRgba)
+        assertEquals("gpt-image-2.6-sunburst", ModelCatalog.defaultForProvider(OpenAiCompatProvider.ID)!!.modelId)
         assertFalse(ModelCatalog.find(DashScopeProvider.ID, "wanx2.1-imageedit")!!.supportsNativeRgba)
         assertEquals(MattingMethod.CHROMA_KEY_DESPILL.id, ModelCatalog.find(DashScopeProvider.ID, "qwen-image-edit")!!.defaultMattingId)
         assertTrue(ModelCatalog.find(DashScopeProvider.ID, "qwen-image-layered")!!.supportsNativeRgba)
