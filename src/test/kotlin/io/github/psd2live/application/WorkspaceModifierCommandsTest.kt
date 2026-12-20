@@ -1206,6 +1206,7 @@ class WorkspaceModifierCommandsTest {
                     historySnapshot = io.github.psd2live.project.WorkspaceHistorySnapshot("test", emptyList())))
                 val editor = vm.canvasEditor
                 editor.hierarchyMode = io.github.psd2live.ui.EditHierarchyMode.DEFORM
+                assertTrue(editor.enterElementFocus())
                 editor.tool = io.github.psd2live.ui.CanvasTool.SELECT
                 editor.setEditLevel(1)
                 editor.snapDeformationToKeys = false
@@ -1307,6 +1308,7 @@ class WorkspaceModifierCommandsTest {
                     historySnapshot = io.github.psd2live.project.WorkspaceHistorySnapshot("test", emptyList())))
                 val editor = vm.canvasEditor
                 editor.hierarchyMode = io.github.psd2live.ui.EditHierarchyMode.DEFORM
+                assertTrue(editor.enterElementFocus())
                 editor.tool = io.github.psd2live.ui.CanvasTool.SELECT
                 editor.setEditLevel(2)
                 editor.pathLevel = 2

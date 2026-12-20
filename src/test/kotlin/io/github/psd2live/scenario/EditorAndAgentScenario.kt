@@ -292,6 +292,7 @@ class EditorAndAgentScenario {
 		val columns = warp.columns + 1
 		val middle = (warp.rows / 2) * columns + warp.columns / 2
 		withContext(Dispatchers.Main) {
+			assertTrue(canvas.enterElementFocus())
 			canvas.setEditLevel(1)
 			canvas.activateTool(io.github.psd2live.ui.CanvasTool.SELECT)
 			canvas.vertices = setOf(middle)
@@ -426,6 +427,7 @@ class EditorAndAgentScenario {
 			vm.selectDeformer(warp.id.raw)
 			io.github.psd2live.ui.CanvasEditor(vm, vm.state.value.activeWorkspace.id, "bezier-test").also {
 				it.hierarchyMode = io.github.psd2live.ui.EditHierarchyMode.DEFORM
+				assertTrue(it.enterElementFocus())
 				it.setEditLevel(2)
 				it.activateTool(io.github.psd2live.ui.CanvasTool.SELECT)
 			}
@@ -519,6 +521,7 @@ class EditorAndAgentScenario {
 			vm.selectDeformer(warp.id.raw)
 			io.github.psd2live.ui.CanvasEditor(vm, vm.state.value.activeWorkspace.id, "shift-test").also {
 				it.hierarchyMode = io.github.psd2live.ui.EditHierarchyMode.DEFORM
+				assertTrue(it.enterElementFocus())
 				it.setEditLevel(1)
 				it.activateTool(io.github.psd2live.ui.CanvasTool.SELECT)
 			}

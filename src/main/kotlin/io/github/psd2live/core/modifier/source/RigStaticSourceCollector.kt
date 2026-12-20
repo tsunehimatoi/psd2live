@@ -904,7 +904,7 @@ internal object RigStaticSourceCollector {
             val (_, frame) = frameContext.parentAndFrame(layer, frameConfig)
             topology.getOrPut(layerId) {
                 val mesh = RigBuilder.buildGridMesh(
-                    layer, frame, meshContext.headSpaceFor(layer, meshConfig), meshConfig, cache,
+                    layer, frame, frameContext.headSpaceFor(layer, frameConfig), meshConfig, cache,
                     MeshResolution.unitScale(meshConfig, meshContext.analysis.source),
                 )
                 val raw = ScaffoldMesh.RawMesh(

@@ -114,7 +114,9 @@ internal object WorkspaceSettingsResultTypes {
     private val ratio = mapOf("edgeRatio" to s.number(), "gradation" to s.number())
     private val fill = s.obj(mapOf("poisson" to s.obj(ratio + ("jitter" to s.number())),
         "quadtree" to s.obj(ratio + ("angle" to s.number())), "fractal" to s.obj(ratio + ("angle" to s.number())),
-        "paving" to s.obj(ratio + ("maxRows" to s.integer()))))
+        "paving" to s.obj(ratio + ("maxRows" to s.integer())),
+        "streamline" to s.obj(mapOf("creaseSensitivity" to s.number(), "sharpAngle" to s.number(),
+            "edgeBandStepRatio" to s.number(), "maxInteriorVertices" to s.integer()))))
     private val meshFields = mapOf("outerMargin" to s.number(), "edgeMode" to s.choices(*MeshEdgeMode.entries.map { it.name }.toTypedArray()),
         "edgeWidth" to s.number(), "maxEdgeDistance" to s.number(), "interiorDensity" to s.number(),
         "fillAlgorithm" to s.choices(*MeshFillAlgorithm.entries.map { it.name }.toTypedArray()),

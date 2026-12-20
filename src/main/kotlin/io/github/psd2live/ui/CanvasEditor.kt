@@ -2821,7 +2821,8 @@ internal class CanvasEditor(
     val selectionHasExtent: Boolean
         get() {
             if (objectMode) {
-                val targets = transformTargets(model)
+                val activeModel = preview ?: editSource ?: return false
+                val targets = transformTargets(activeModel)
                 if (targets.isEmpty()) return false
                 // A lone rotation deformer uses its pivot/tip arrow rather than a rectangular box.
                 if (targets.size == 1 && targets[0].kind == "rotation") return false

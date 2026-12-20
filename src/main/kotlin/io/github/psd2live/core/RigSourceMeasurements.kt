@@ -187,14 +187,12 @@ internal object RigSourceMeasurements {
 		val edgeMode = override?.edgeMode ?: base.edgeMode
 		val edgeWidth = override?.edgeWidth ?: base.edgeWidth
 		// Fitted lids bend the lashes, white and closed line along their length into arcs; keep defaults
-		// within the UI budget range so reading and re-applying the same setting is always a lossless round-trip.
-		val fittedLid = !config.meshOnly && config.generateDeformers && (
-			config.recipe.base("eye") === io.github.psd2live.document.RigModules.EYE_FITTED &&
-				layer.semantic.tag in setOf(SemanticTag.EYELASH, SemanticTag.EYEWHITE, SemanticTag.EYE_CLOSE) ||
-				config.recipe.base("brow") === io.github.psd2live.document.RigModules.BROW_FITTED && layer.semantic.tag == SemanticTag.EYEBROW ||
-				config.recipe.base("mouth") === io.github.psd2live.document.RigModules.MOUTH_FITTED &&
-					layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN, SemanticTag.MOUTH_CLOSE, SemanticTag.TONGUE, SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)
-			)
+		// independent of generateDeformers / meshOnly so source capture and native builds share identical topology.
+		val fittedLid = config.recipe.base("eye") === io.github.psd2live.document.RigModules.EYE_FITTED &&
+			layer.semantic.tag in setOf(SemanticTag.EYELASH, SemanticTag.EYEWHITE, SemanticTag.EYE_CLOSE) ||
+			config.recipe.base("brow") === io.github.psd2live.document.RigModules.BROW_FITTED && layer.semantic.tag == SemanticTag.EYEBROW ||
+			config.recipe.base("mouth") === io.github.psd2live.document.RigModules.MOUTH_FITTED &&
+				layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN, SemanticTag.MOUTH_CLOSE, SemanticTag.TONGUE, SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)
 		val defaultSpacing = if (fittedLid) max(4f, base.maxEdgeDistance / 1.5f) else base.maxEdgeDistance
 		val defaultInterior = if (fittedLid) max(20f, base.interiorDensity / 2f) else base.interiorDensity
 		val effectiveSpacing = override?.maxEdgeDistance ?: defaultSpacing

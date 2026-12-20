@@ -2722,8 +2722,17 @@ internal object StreamlineMesher {
 		val totalPerim = cumArc[n]
 		if (totalPerim < 1e-6) return loop.map(::snap)
 
-		// Detect genuine macro corners over a chord window (prevents 1-2px staircase noise from locking hundreds of micro-vertices!).
-		val chordWindow = max(2.8 * unit, step * 0.24)
+		// Detect genuine macro corners over a chord window (prevents 1-2px staircase noise from locking hundreds of micro-vertices!),
+		// capped by the loop's minor span so genuinely thin ribbons (e.g. 2px brows/lashes) keep their real corners.
+		var minX = Double.POSITIVE_INFINITY; var maxX = Double.NEGATIVE_INFINITY
+		var minY = Double.POSITIVE_INFINITY; var maxY = Double.NEGATIVE_INFINITY
+		for (p in loop) {
+			if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x
+			if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y
+		}
+		val minorSpan = min(maxX - minX, maxY - minY)
+		val spanCap = max(0.5, minorSpan * 0.45)
+		val chordWindow = min(max(2.8 * unit, step * 0.24), spanCap)
 		val cosFeature = cos(Math.toRadians(sharpAngleDeg.coerceIn(15.0, 120.0)))
 		val rawCorners = ArrayList<Pair<Int, Double>>()
 		for (i in 0 until n) {
@@ -2757,7 +2766,7 @@ internal object StreamlineMesher {
 		val corners = ArrayList<Int>()
 		if (rawCorners.isNotEmpty()) {
 			val sortedBySharp = rawCorners.sortedBy { it.second }
-			val minCornerGap = max(2.6 * unit, step * 0.30)
+			val minCornerGap = min(max(2.6 * unit, step * 0.30), spanCap)
 			val picked = ArrayList<Int>()
 			for ((idx, _) in sortedBySharp) {
 				val tooClose = picked.any { p ->
@@ -2774,7 +2783,7 @@ internal object StreamlineMesher {
 		// Outward tolerance scaled to outerMargin + local step so genuine tips never clip while curves stay clean and even.
 		val outwardClipTol = max(1.1 * unit, min(step * 0.085, max(outwardMargin * 0.90, 1.5 * unit)))
 		val sagTol = max(1.4 * unit, step * 0.075)
-		val minEmitEdge = max(2.2 * unit, step * 0.28)
+		val minEmitEdge = min(max(2.2 * unit, step * 0.28), spanCap)
 		val out = ArrayList<Point>()
 		fun emitSafeSpan(chain: List<Point>, startArc: Double, endArc: Double, depth: Int) {
 			val a = snap(pointAtArcLength(chain, startArc))

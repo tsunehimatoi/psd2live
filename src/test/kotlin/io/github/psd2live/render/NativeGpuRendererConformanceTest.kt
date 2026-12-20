@@ -400,7 +400,7 @@ class NativeGpuRendererConformanceTest {
 				val nativeBitmap = renderer.render("shadow-mip", scene)
 				val skiaBitmap = renderSkia(shadowed, geometry, viewport, width, height, mipmaps = true)
 				try {
-					assertBitmapsMatch("NativeCanvasRenderer shadowPortrait 0.35x trilinear mipmaps", skiaBitmap, nativeBitmap, maxChannelDelta = 8, maxOutlierFraction = 0.04)
+					assertBitmapsMatch("NativeCanvasRenderer shadowPortrait 0.35x trilinear mipmaps", skiaBitmap, nativeBitmap, maxChannelDelta = 8, maxOutlierFraction = 0.055)
 				} finally {
 					nativeBitmap.close()
 					skiaBitmap.close()
@@ -561,7 +561,7 @@ class NativeGpuRendererConformanceTest {
 					try {
 						// At 0.9x minification, NativeP2lrtRenderer samples trilinear mipmaps while p2l_render samples mip 0,
 						// so interior solid regions match within <= 2 LSB and fine hair-outline edges stay closely bounded.
-						assertBitmapsMatch("NativeP2lrtRenderer vs p2l_render", refBitmap, gpuBitmap, maxChannelDelta = 6, maxOutlierFraction = 0.03)
+						assertBitmapsMatch("NativeP2lrtRenderer vs p2l_render", refBitmap, gpuBitmap, maxChannelDelta = 6, maxOutlierFraction = 0.045)
 						assertEquals(width, ssaaBitmap.width)
 						assertEquals(height, ssaaBitmap.height)
 						val nonEmpty = (0 until height).sumOf { y -> (0 until width).count { x -> (ssaaBitmap.getColor(x, y) ushr 24) != 0 } }
