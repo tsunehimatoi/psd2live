@@ -7,7 +7,7 @@ body:
     id: version
     attributes:
       label: PSD2Live Version
-      placeholder: "e.g. 3.15.0"
+      placeholder: "e.g. 4.0.0"
     validations:
       required: true
   - type: dropdown

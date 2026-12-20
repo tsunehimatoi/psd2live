@@ -12,7 +12,7 @@ body:
     attributes:
       label: PSD2Live Version
       description: Found in Help -> About or `psd2live --help`.
-      placeholder: "e.g. 3.15.0 or local build"
+      placeholder: "e.g. 4.0.0 or local build"
     validations:
       required: true
   - type: dropdown
