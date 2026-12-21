@@ -11,6 +11,7 @@ import io.github.psd2live.application.assetbridge.BridgeItemInput
 import io.github.psd2live.application.assetbridge.BridgeItemOutput
 import io.github.psd2live.application.assetbridge.ExecutionMode
 import io.github.psd2live.application.assetbridge.ImageBridgeProvider
+import io.github.psd2live.application.assetbridge.ModelCatalog
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.MultipartPart
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.bool
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.headersMap
@@ -33,7 +34,8 @@ import java.time.Duration
 /**
  * OpenAI Images (`POST /v1/images/edits`) and compatible relay aggregator provider.
  *
- * Supports `background="transparent"`, `output_format="png"`, `input_fidelity="high"`,
+ * Supports `background="transparent"`, `output_format="png"`, `input_fidelity="high"` (by default only for
+ * models that take it; see `BridgeModelDescriptor.supportsInputFidelity`),
  * both `b64_json` and `url` responses, and `chat_completions_image` relay fallback.
  */
 class OpenAiCompatProvider : ImageBridgeProvider {
@@ -100,7 +102,8 @@ class OpenAiCompatProvider : ImageBridgeProvider {
         val modelId = config.str("modelId") ?: DEFAULT_MODEL_ID
         val flavor = config.str("protocolFlavor") ?: FLAVOR_IMAGES_EDITS
         val transparent = config.bool("transparentBackground", true)
-        val inputFidelity = config.str("inputFidelity") ?: "high"
+        val inputFidelity = config.str("inputFidelity")
+            ?: if (ModelCatalog.find(ID, modelId)?.supportsInputFidelity == false) "omit" else "high"
         val size = config.str("size")
         val timeoutSeconds = config.int("timeoutSeconds", 180).coerceIn(10, 600).toLong()
         val autoAlign = config.bool("autoCorrectSmallDrift", true)
@@ -303,7 +306,7 @@ class OpenAiCompatProvider : ImageBridgeProvider {
     companion object {
         const val ID = "openai_compat"
         const val DEFAULT_BASE_URL = "https://api.openai.com"
-        const val DEFAULT_MODEL_ID = "gpt-image-1.5"
+        const val DEFAULT_MODEL_ID = "gpt-image-2.6-sunburst"
         const val FLAVOR_IMAGES_EDITS = "images_edits"
         const val FLAVOR_CHAT_COMPLETIONS = "chat_completions_image"
         private val DATA_URI_REGEX = Regex("""data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+""")

@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -284,6 +285,44 @@ class AssetBridgeProvidersTest {
             // Second call gets url and downloads /img.png
             val r2 = provider.execute(BridgeItemInput("b", "B", src, targetScale = 2), cfg)
             assertEquals(32, r2.raster.width)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun openAiCompatSendsInputFidelityOnlyToModelsThatTakeIt() = runBlocking {
+        val src = makeSampleRaster()
+        val outPng = makeUpscaledPng(src, 2)
+        val bodies = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        try {
+            server.createContext("/v1/images/edits") { ex ->
+                bodies += String(ex.requestBody.readAllBytes(), Charsets.ISO_8859_1)
+                val resp = """{"data":[{"b64_json":"${b64(outPng)}"}]}""".encodeToByteArray()
+                ex.sendResponseHeaders(200, resp.size.toLong())
+                ex.responseBody.use { it.write(resp) }
+            }
+            server.start()
+
+            val provider = OpenAiCompatProvider()
+            fun cfg(modelId: String?) = buildJsonObject {
+                put("apiKey", "sk-test")
+                put("baseUrl", "http://127.0.0.1:${server.address.port}")
+                if (modelId != null) put("modelId", modelId)
+            }
+            provider.execute(BridgeItemInput("a", "A", src, targetScale = 2), cfg(null))
+            provider.execute(BridgeItemInput("b", "B", src, targetScale = 2), cfg("gpt-image-2.6-flare"))
+            provider.execute(BridgeItemInput("c", "C", src, targetScale = 2), cfg("relay-image-model"))
+
+            assertEquals(3, bodies.size)
+            // The default model, gpt-image-2.6-sunburst, and gpt-image-2.6-flare reject input_fidelity
+            assertTrue(bodies[0].contains("gpt-image-2.6-sunburst"))
+            assertFalse(bodies[0].contains("name=\"input_fidelity\""))
+            assertFalse(bodies[1].contains("name=\"input_fidelity\""))
+            // A model the catalog does not know keeps the old default
+            assertTrue(bodies[2].contains("name=\"input_fidelity\"\r\n\r\nhigh"))
+            assertTrue(bodies.all { it.contains("name=\"background\"") && it.contains("name=\"output_format\"") })
         } finally {
             server.stop(0)
         }

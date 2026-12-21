@@ -508,7 +508,7 @@ class TextureEnhanceUiTest {
 				config = buildJsonObject {
 					put("baseUrl", "https://api.openai.com")
 					put("apiKey", "sk-secret-test-token-123456")
-					put("modelId", "gpt-image-1.5")
+					put("modelId", "gpt-image-2.6-sunburst")
 				},
 			)
 			controller.upsertProfile(cloudProfile, makeActive = true)
