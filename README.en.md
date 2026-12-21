@@ -304,6 +304,7 @@ Browse the [full documentation index](docs/en/README.md), [examples repository](
 - **[GitHub Discussions](https://github.com/tsunehimatoi/psd2live/discussions)**: Usage `Q&A`, `Showcase`, `Plugins & Modifiers`, and architecture `RFCs`.
 - **High-impact areas**: Build algorithm/modifier plugins with `plugin-sdk`; write lightweight host integrations for `p2lrt`; contribute open-licensed artwork, topology benchmarks, or docs via the [examples repo](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose).
 - **Pull requests**: Read [CONTRIBUTING.md](CONTRIBUTING.md) and run relevant tests (`./gradlew test`); new authoring features must persist and replay cleanly across reloads.
+- **Sponsorship & Donations**: If this tool has helped you, see [Sponsorship & Donations](docs/en/SPONSOR.md).
 
 ## License
 

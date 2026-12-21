@@ -3,7 +3,7 @@
 
 # 문서 목록
 
-[프로젝트 홈](../../README.ko.md) · [변경 이력](CHANGELOG.md) · [로드맵](ROADMAP.md)
+[프로젝트 홈](../../README.ko.md) · [변경 이력](CHANGELOG.md) · [로드맵](ROADMAP.md) · [후원 및 기부](SPONSOR.md)
 
 조작을 익힐 때는 프로그램 내 도움말 페이지의 **튜토리얼**(`F1`)부터 시작하세요. 입문자 코스 18강, Cubism 경험자 코스 13강으로 구성되어 있습니다. 아래 문서는 조작을 복습하거나 핵심 형식과 인터페이스를 찾아볼 때 활용합니다.
 
@@ -33,6 +33,7 @@ docs/
    ├─ README.md         # 한국어 문서 목록(이 파일)
    ├─ CHANGELOG.md      # 버전별 변경 이력
    ├─ ROADMAP.md        # 향후 계획
+   ├─ SPONSOR.md        # 후원 및 기부
    ├─ guide/            # 사용 안내, 개발 및 빌드 문서
    ├─ spec/             # 형식 명세 및 핵심 아키텍처 계약
    └─ agent/            # MCP 인터페이스 및 Agent 협업 경계

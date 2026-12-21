@@ -3,7 +3,7 @@
 
 # Documentation
 
-[Project Home](../../README.en.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+[Project Home](../../README.en.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Sponsorship](SPONSOR.md)
 
 To learn the UI hands-on, start with the in-app **Tutorial** under Help (`F1`): 18 lessons on the beginner track and 13 lessons on the Cubism-experienced track. Use the documents below as a reference for workflows, formats, and interfaces.
 
@@ -31,6 +31,7 @@ docs/
 │  ├─ README.md         # English documentation index (this file)
 │  ├─ CHANGELOG.md      # Release changelog
 │  ├─ ROADMAP.md        # Future roadmap
+│  ├─ SPONSOR.md        # Sponsorship & donations
 │  ├─ guide/            # User guides, development, and build docs
 │  ├─ spec/             # Format specifications and core architecture contracts
 │  └─ agent/            # MCP interface and agent collaboration boundaries

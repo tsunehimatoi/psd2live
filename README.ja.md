@@ -304,6 +304,7 @@ python tools/examples/fetch.py --case tml
 - **[GitHub Discussions](https://github.com/tsunehimatoi/psd2live/discussions)**：利用相談（`Q&A`）、作品共有（`Showcase`）、プラグイン交流（`Plugins & Modifiers`）、設計提案（`RFCs`）。
 - **おすすめの貢献領域**：`plugin-sdk` による独立アルゴリズム／モディファイアプラグイン開発、`p2lrt` の軽量ホスト実装例、[サンプルリポジトリ](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose)へのオープン素材・トポロジー基準の投稿、4 言語ドキュメント改善。
 - **プルリクエスト**：事前に [CONTRIBUTING.md](CONTRIBUTING.md) を確認し、関連テスト（`./gradlew test`）を実行してください。新しい編集機能はプロジェクト保存と再再生に対応する必要があります。
+- **スポンサー・寄付**：このツールがお役に立ちましたら、[スポンサー・寄付](docs/ja/SPONSOR.md)をご覧ください。
 
 ## ライセンス
 
