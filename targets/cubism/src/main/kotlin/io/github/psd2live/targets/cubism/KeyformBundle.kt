@@ -12,6 +12,7 @@ import io.github.psd2live.targets.cubism.internal.FormInterpolator
 import io.github.psd2live.targets.cubism.internal.cellsByLinearIndex
 import io.github.psd2live.targets.cubism.internal.linearIndexOf
 import io.github.psd2live.targets.cubism.internal.refinedToUnion
+import kotlin.math.abs
 
 internal enum class OutOfSpanPolicy {
 	RejectOwner,
@@ -120,18 +121,24 @@ internal fun <TGeometry> buildKeyformBundle(
 	val finalAxisPosition = axes.mapIndexed { position, axis -> axis.parameter to position }.toMap()
 	for ((channel, track) in channels) {
 		val refined = track.refinedToUnion(unionKeys, emptyMap(), ChannelValueInterpolator)
-		val outOfSpan = refined.axes.any { axis -> !axis.keys.shared().contentEquals(unionKeys.getValue(axis.parameter)) }
-		if (outOfSpan) {
+		val keyIndexMaps = Array(refined.axes.size) { axisIdx ->
+			val axis = refined.axes[axisIdx]
+			mapUnionKeysToRefined(unionKeys.getValue(axis.parameter), axis.keys.shared())
+		}
+		if (keyIndexMaps.any { it == null }) {
 			if (outOfSpanPolicy == OutOfSpanPolicy.RejectOwner) {
 				return KeyformBundleResult.Unrepresentable(KeyformBundleRejection.KeysOutsideChannelSpan(channel))
 			}
 			demotedChannels.add(channel)
 			continue
 		}
+		val resolvedMaps = Array(keyIndexMaps.size) { keyIndexMaps[it]!! }
 		val subPositions = refined.axes.map { axis -> finalAxisPosition.getValue(axis.parameter) }.toIntArray()
 		val cellsByIndex = cellsByLinearIndex(refined)
 		channelLookups[channel] = { coordinate ->
-			val subCoordinate = IntArray(subPositions.size) { axisIndex -> coordinate[subPositions[axisIndex]] }
+			val subCoordinate = IntArray(subPositions.size) { axisIndex ->
+				resolvedMaps[axisIndex][coordinate[subPositions[axisIndex]]]
+			}
 			cellsByIndex[refined.linearIndexOf(subCoordinate)]?.form
 		}
 	}
@@ -162,13 +169,52 @@ internal fun <TGeometry> buildKeyformBundle(
 	return KeyformBundleResult.Bundled(KeyformBundle(axes, cells, demotedChannels))
 }
 
+/**
+ * Preserves every key of [first] verbatim (including sub-[EPS_KEY] step switches or duplicate keys
+ * inherited from an imported geometry grid) and appends only genuinely new keys from [second].
+ */
 private fun mergedKeys(first: FloatArray, second: FloatArray): FloatArray {
-	val sorted = (first + second).sortedArray()
-	val kept = ArrayList<Float>(sorted.size)
-	for (candidate in sorted) {
-		if (kept.isEmpty() || candidate - kept.last() >= EPS_KEY) {
-			kept.add(candidate)
+	val extras = ArrayList<Float>()
+	for (candidate in second) {
+		if (first.none { abs(it - candidate) < EPS_KEY } && extras.none { abs(it - candidate) < EPS_KEY }) {
+			extras.add(candidate)
 		}
 	}
-	return kept.toFloatArray()
+	if (extras.isEmpty()) return first
+	return (first + extras.toFloatArray()).sortedArray()
+}
+
+/**
+ * Maps each index of [unionKeys] to its corresponding index in [refinedKeys] (preferring an exact
+ * float match before falling back to [EPS_KEY] coincidence), returning null if any union key is
+ * missing from [refinedKeys] (e.g. fell outside the channel's span).
+ */
+private fun mapUnionKeysToRefined(unionKeys: FloatArray, refinedKeys: FloatArray): IntArray? {
+	if (unionKeys.contentEquals(refinedKeys)) {
+		return IntArray(unionKeys.size) { it }
+	}
+	val mapping = IntArray(unionKeys.size)
+	for (i in unionKeys.indices) {
+		val target = unionKeys[i]
+		var found = -1
+		for (j in refinedKeys.indices) {
+			if (refinedKeys[j] == target) {
+				found = j
+				break
+			}
+		}
+		if (found < 0) {
+			var bestDist = EPS_KEY
+			for (j in refinedKeys.indices) {
+				val d = abs(refinedKeys[j] - target)
+				if (d < bestDist) {
+					bestDist = d
+					found = j
+				}
+			}
+		}
+		if (found < 0) return null
+		mapping[i] = found
+	}
+	return mapping
 }

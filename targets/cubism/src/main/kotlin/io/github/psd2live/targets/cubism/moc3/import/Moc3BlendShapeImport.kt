@@ -21,6 +21,7 @@ import io.github.psd2live.targets.cubism.internal.rotationFormAt
 import io.github.psd2live.targets.cubism.internal.scalarAt
 import io.github.psd2live.targets.cubism.internal.warpControlPointsAt
 import io.github.psd2live.targets.cubism.moc3.PointSpace
+import io.github.psd2live.targets.cubism.moc3.format.moc.MocVersion
 import io.github.psd2live.targets.cubism.moc3.format.model.BlendShapeKeyform
 import io.github.psd2live.targets.cubism.moc3.format.model.BlendShape as MocBlendShape
 import io.github.psd2live.targets.cubism.moc3.format.model.Rgb as MocRgb
@@ -40,6 +41,7 @@ internal fun meshBlendShapesOf(
 		drawable.channels.colorAt(Channel.MULTIPLY_COLOR, drawable.multiply, defaultValue)
 	val referenceScreen =
 		drawable.channels.colorAt(Channel.SCREEN_COLOR, drawable.screen, defaultValue)
+	val applyDrawOrder = context.mocDocument.version >= MocVersion.V50
 	return records.mapNotNull { record ->
 		val payloads =
 			record.keyforms.map { keyform ->
@@ -57,7 +59,8 @@ internal fun meshBlendShapesOf(
 							context.convertDeltas(space, payloads[keyIndex].vertexPositions),
 						),
 					),
-				drawOrder = referenceDrawOrder + payloads[keyIndex].drawOrder,
+				// Pre-v5.0 Cubism runtimes ignore draw-order deltas on ArtMesh blend shapes.
+				drawOrder = if (applyDrawOrder) referenceDrawOrder + payloads[keyIndex].drawOrder else referenceDrawOrder,
 				opacity = referenceOpacity + payloads[keyIndex].opacity,
 				multiply = addColorDelta(referenceMultiply, payloads[keyIndex].multiplyColor),
 				screen = addColorDelta(referenceScreen, payloads[keyIndex].screenColor),

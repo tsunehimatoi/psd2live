@@ -229,6 +229,7 @@ data class RigPhysicsEdit(
      */
     fun patched(o: JsonObject): RigPhysicsEdit {
         var next = copy(name = o.string("name") ?: name)
+        val explicitSegments = o["segments"] is JsonArray
         o["segments"]?.let { value ->
             next = if (value is JsonPrimitive) next.withSegmentCount(value.int)
             else next.copy(segments = value.jsonArray.mapIndexed { i, s -> PhysicsSegment.fromJson(s.jsonObject, next.segments.getOrElse(i) { next.segments.lastOrNull() ?: PhysicsSegment() }) },
@@ -244,8 +245,12 @@ data class RigPhysicsEdit(
             ?: o.string("input_parameter")?.let { next = next.copy(inputs = listOf(PhysicsInput(it))) }
         o["outputs"]?.let { value ->
             val outputs = value.jsonArray.map { PhysicsOutput.fromJson(it.jsonObject) }
-            val deepest = outputs.maxOfOrNull { it.vertex } ?: 1
-            if (deepest > next.segments.size) next = next.withSegmentCount(deepest)
+            // Preserve out-of-range output vertices when segments are explicitly given (e.g. deserialization):
+            // Cubism skips outputs past the strand tip instead of synthesizing extra segments.
+            if (!explicitSegments) {
+                val deepest = outputs.maxOfOrNull { it.vertex } ?: 1
+                if (deepest > next.segments.size) next = next.withSegmentCount(deepest)
+            }
             next = next.copy(outputs = outputs)
         } ?: o.string("output_parameter")?.let { next = next.copy(outputs = listOf(PhysicsOutput(it, 1, next.outputs.firstOrNull()?.scale ?: 1f))) }
         o.number("output_scale")?.let { scale -> next = next.copy(outputs = next.outputs.map { it.copy(scale = scale) }) }

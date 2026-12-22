@@ -391,7 +391,13 @@ fn collect_part_hidden_meshes(rig: &Rig, hidden: &mut Vec<bool>) -> bool {
 
 #[inline]
 fn mesh_draws_in_pose(rig: &Rig, pose: &Pose, m: usize, part_hidden: &[bool]) -> bool {
-    rig.meshes[m].visible
+    let mesh = &rig.meshes[m];
+    let has_vertices = match mesh.slice_of {
+        Some(host) => rig.meshes.get(host).is_some_and(|h| h.vertex_count() > 0),
+        None => mesh.vertex_count() > 0,
+    };
+    has_vertices
+        && mesh.visible
         && !part_hidden.get(m).copied().unwrap_or(false)
         && pose.mesh_active.get(m).copied().unwrap_or(true)
 }

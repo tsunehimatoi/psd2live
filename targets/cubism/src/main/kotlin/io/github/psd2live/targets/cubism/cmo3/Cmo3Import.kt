@@ -29,6 +29,7 @@ import io.github.psd2live.format.model.Part
 import io.github.psd2live.format.model.PivotShape
 import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.targets.cubism.RuntimeFeature
 import io.github.psd2live.targets.cubism.alphaBlendOfToken
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3TargetVersion
 import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CFloatColor
@@ -88,6 +89,7 @@ import io.github.psd2live.targets.cubism.internal.channelsOf
 import io.github.psd2live.targets.cubism.internal.fanOutMesh
 import io.github.psd2live.targets.cubism.internal.fanOutRotation
 import io.github.psd2live.targets.cubism.internal.fanOutWarp
+import io.github.psd2live.targets.cubism.internal.scalarAt
 import io.github.psd2live.targets.cubism.internal.withChannelsCompacted
 import io.github.psd2live.targets.cubism.internal.withDerivedRenderRoot
 import io.github.psd2live.targets.cubism.lowering.CubismSeamLifter
@@ -320,6 +322,9 @@ public object Cmo3Import {
 				}
 			}
 
+		val runtimeTarget = runtimeTargetOfCmo3Target(Cmo3TargetVersion.fromVersionNo(modelSource.targetVersionNo as? Int))
+		val applyMeshBlendDrawOrder = runtimeTarget.supports(RuntimeFeature.ExtendedBlendShapes)
+		val defaultByParameter = parameters.associate { it.id to it.default }
 		val orderedDrawableSources = drawableSources.sortedByDescending { renderIndexByUuid[uuidOf(it.guid)] ?: Int.MAX_VALUE }
 		val atlasIngest = cmo3AtlasIngest(modelSource)
 
@@ -332,6 +337,15 @@ public object Cmo3Import {
 						meshForm(form, basePositions)
 					}?.fanOutMesh()
 				val id = idStrOf(source.id).orEmpty()
+				val meshChannels = fannedMesh?.channels ?: emptyMap()
+				val fixedBlendDrawOrder =
+					if (applyMeshBlendDrawOrder) {
+						null
+					} else {
+						meshChannels.scalarAt(Channel.DRAW_ORDER, RigIR.DEFAULT_DRAW_ORDER.toFloat()) { paramId ->
+							defaultByParameter[paramId] ?: 0f
+						}
+					}
 				Mesh(
 					id = id,
 					name = source.localName ?: id,
@@ -346,10 +360,10 @@ public object Cmo3Import {
 					userData = source.userData.orEmpty(),
 					geometry = geometry,
 					offsets = fannedMesh?.geometry,
-					channels = fannedMesh?.channels ?: emptyMap(),
+					channels = meshChannels,
 					shapes =
 						blendShapeBindingsOf(source.keyformMorphTargetSet, source.keyforms, paramIdByUuid) { form ->
-							meshMorphForm(form, basePositions)
+							meshMorphForm(form, basePositions, fixedBlendDrawOrder)
 						},
 					tile = atlasIngest.tileIdByDrawableId[id],
 				)
@@ -392,7 +406,6 @@ public object Cmo3Import {
 		val originCanvasY = if (hasOrigin) originPoint.y.toFloat() else canvasHeight / 2f
 		val pixelsPerUnit = modelInfo?.pixelsPerUnit?.takeIf { it.isFinite() && it > 0f }
 
-		val runtimeTarget = runtimeTargetOfCmo3Target(Cmo3TargetVersion.fromVersionNo(modelSource.targetVersionNo as? Int))
 		val rendersFromSourceLayers = (modelSource.textureManager as? CTextureManager)?.isTextureInputModelImageMode ?: false
 
 		val model =
@@ -728,12 +741,12 @@ public object Cmo3Import {
 		)
 	}
 
-	private fun meshMorphForm(form: Any, base: FloatArray?): MeshShape? {
+	private fun meshMorphForm(form: Any, base: FloatArray?, fixedDrawOrder: Float? = null): MeshShape? {
 		val artForm = form as? CArtMeshForm ?: return null
 		val positions = artForm.positions as? FloatArray ?: return null
 		return MeshShape(
 			deltas = Floats.wrap(deltaVsBase(base, positions)),
-			drawOrder = artForm.drawOrder.toFloat(),
+			drawOrder = fixedDrawOrder ?: artForm.drawOrder.toFloat(),
 			opacity = artForm.opacity,
 			multiply = colorRgbOf(artForm.multiplyColor) ?: Rgb.White,
 			screen = colorRgbOf(artForm.screenColor) ?: Rgb.Black,

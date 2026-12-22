@@ -1,5 +1,7 @@
 package io.github.psd2live.algorithms.physics
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.putJsonArray
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -79,5 +81,28 @@ class RigPhysicsValidationTest {
         )
         assertEquals(2, setting.inputs.size)
         assertEquals(2, setting.outputs.size)
+    }
+
+    @Test
+    fun fromJsonPreservesExplicitSegmentsWithOutOfRangeOutputVertex() {
+        val original = RigPhysicsEdit(
+            id = "PhysicsOutOfRange",
+            name = "Short strand with deeper output",
+            inputs = listOf(PhysicsInput("ParamIn")),
+            outputs = listOf(PhysicsOutput("ParamOut", vertex = 3)),
+            segments = listOf(PhysicsSegment(length = 10f), PhysicsSegment(length = 12f)),
+        )
+        val roundTripped = RigPhysicsEdit.fromJson(original.toJson())
+        assertEquals(2, roundTripped.segments.size)
+        assertEquals(3, roundTripped.outputs.single().vertex)
+        assertEquals(original, roundTripped)
+
+        // Output-only interactive patch without explicit segments still extends the strand to cover the output.
+        val patched = RigPhysicsEdit("PhysicsPatch", "Patch", segments = listOf(PhysicsSegment())).patched(
+            buildJsonObject {
+                putJsonArray("outputs") { add(PhysicsOutput("ParamOut", vertex = 3).toJson()) }
+            },
+        )
+        assertEquals(3, patched.segments.size)
     }
 }

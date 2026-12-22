@@ -351,6 +351,28 @@ fn hidden_parts_and_out_of_range_keyform_axes_omit_meshes_from_render_and_hit_te
 }
 
 #[test]
+fn zero_vertex_meshes_are_omitted_from_render_order_while_surface_slices_draw() {
+    let mut empty_mesh = mesh("Empty", None, vec![]);
+    empty_mesh.draw_order = 100.0;
+    let mut host = mesh("Host", None, vec![0.0, 0.0, 10.0, 0.0, 0.0, 10.0]);
+    host.draw_order = 200.0;
+    let mut slice = mesh("Slice", None, vec![]);
+    slice.draw_order = 300.0;
+    slice.slice_of = Some(1);
+    slice.geometry = Some(Geometry { positions: vec![], uvs: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0], indices: vec![0, 1, 2] });
+    let mut r = rig(vec![], vec![], vec![empty_mesh, host, slice]);
+    r.render.children = vec![RenderNode::Mesh(0), RenderNode::Mesh(1), RenderNode::Mesh(2)];
+    let mut e = Evaluator::new();
+    let pose = e.evaluate(&r, &[]);
+    assert_eq!(crate::render_order(&r, pose), vec![1, 2]);
+    let mut cmds = Vec::new();
+    let mut order = Vec::new();
+    e.fill_render_lists(&r, &mut cmds, &mut order);
+    assert_eq!(order, vec![1, 2]);
+    assert_eq!(cmds, vec![1, 2]);
+}
+
+#[test]
 fn parity_eps_span_isolated_part_blend_shapes_and_physics_forces() {
     // 1. EPS_SPAN = 0.0015 guard: keys closer than 0.0015 produce fraction = 0.
     let s = crate::eval::span(&[0.0, 0.001], 0.0005);
