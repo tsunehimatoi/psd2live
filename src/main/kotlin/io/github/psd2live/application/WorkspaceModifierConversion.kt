@@ -197,6 +197,7 @@ internal object WorkspaceModifierConversion {
         val overlay = document.rigEdits.copy(
             modifierStack = stack.toJson(),
             authoringJournal = document.rigEdits.authoringJournal + checkpoint,
+            skeleton = null,
             swingEdits = emptyList(),
             simEdits = emptyList(),
             interiorEffects = emptyList(),

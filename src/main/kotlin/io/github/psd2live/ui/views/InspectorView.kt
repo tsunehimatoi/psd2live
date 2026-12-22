@@ -112,8 +112,9 @@ internal fun ModelPresetsSection(
 	Column(modifier = Modifier.fillMaxWidth()) {
 		// Open or close every group, and reset every preset.
 		val migrationPreview = viewModel.legacyConversionPreview
+			?.takeIf { it.matches(state.projectId, state.projectOpenGeneration, state.historySnapshot?.headNodeId) }
 		androidx.compose.runtime.LaunchedEffect(state.projectId, state.projectOpenGeneration, state.historySnapshot?.headNodeId) {
-			if (viewModel.legacyConversionPreview != null) viewModel.dismissLegacyConversionPreview()
+			viewModel.dismissLegacyConversionPreviewIfStale(state.projectId, state.projectOpenGeneration, state.historySnapshot?.headNodeId)
 		}
 		PanelToolbar {
             io.github.psd2live.ui.components.CompactButton(tr("modifier.convert"), {

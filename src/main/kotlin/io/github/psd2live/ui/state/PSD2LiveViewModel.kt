@@ -1905,6 +1905,8 @@ class PSD2LiveViewModel : AutoCloseable {
     internal fun requestLegacyConversion(mode: String = "stack") = modifiers.requestLegacyConversion(mode)
     internal fun commitLegacyConversion(mode: String, acceptDifferences: Boolean) = modifiers.commitLegacyConversion(mode, acceptDifferences)
     internal fun dismissLegacyConversionPreview() = modifiers.dismissLegacyConversionPreview()
+    internal fun dismissLegacyConversionPreviewIfStale(projectId: String?, generation: Long, historyHead: String?) =
+        modifiers.dismissLegacyConversionPreviewIfStale(projectId, generation, historyHead)
     internal fun openModifierAddition(group: Boolean = false) = modifiers.openModifierAddition(group)
     internal fun dismissModifierAddition() = modifiers.dismissModifierAddition()
     internal fun previewModifierAddition(type: String?, group: String?, configuration: kotlinx.serialization.json.JsonObject? = null, preset: String? = null) =

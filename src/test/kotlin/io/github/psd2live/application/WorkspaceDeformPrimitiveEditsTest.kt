@@ -307,4 +307,102 @@ class WorkspaceDeformPrimitiveEditsTest {
         val bone = afterBone.bones.single { it.id == BoneId("Bone_PosRange") }
         assertContentEquals(floatArrayOf(10f, 45f), bone.geometryGrid!!.axes.single().keys)
     }
+
+    @Test
+    fun weightBindingPaintWithExplicitInfluenceIdDoesNotHijackEarlierSameSourceInfluence() {
+        val first = DeformInfluence(
+            source = InfluenceSource.Bone(BoneId("Bone_Arm")),
+            weights = floatArrayOf(1f, 1f, 0f, 0f),
+            blendMode = InfluenceBlendMode.SKIN_DQS,
+            intensity = 0.3f,
+            id = "Infl_First",
+            order = 1,
+        )
+        val second = DeformInfluence(
+            source = InfluenceSource.Bone(BoneId("Bone_Arm")),
+            weights = floatArrayOf(0f, 0f, 0.5f, 0.25f),
+            blendMode = InfluenceBlendMode.SKIN_LBS,
+            intensity = 0.8f,
+            id = "Infl_Second",
+            order = 2,
+        )
+        val base = testPuppet()
+        val puppet = base.copy(
+            drawables = base.drawables.map { d ->
+                if (d.id == DrawableId("MeshA")) d.copy(influences = listOf(first, second)) else d
+            },
+        )
+
+        // Invert explicitly targeting Infl_Second must invert Infl_Second, not Infl_First.
+        val invertSecondCmds = WorkspaceDeformPrimitiveEdits.commands(
+            puppet,
+            WorkspaceDocumentOperation(
+                WorkspaceDeformPrimitiveEdits.OP_WEIGHT_BINDING_PAINT,
+                buildJsonObject {
+                    putJsonObject("edit") {
+                        put("action", "invert")
+                        put("targets", buildJsonArray { add("MeshA") })
+                        put("source_kind", "bone")
+                        put("source_id", "Bone_Arm")
+                        put("influence_id", "Infl_Second")
+                    }
+                },
+            ),
+        )
+        assertEquals(1, invertSecondCmds.size)
+        val cmd = invertSecondCmds.single().jsonObject
+        assertEquals("Infl_Second", cmd.getValue("id").jsonPrimitive.content)
+        assertEquals("skin_lbs", cmd.getValue("blend_mode").jsonPrimitive.content)
+        assertEquals(0.8f, cmd.getValue("intensity").jsonPrimitive.float, 1e-5f)
+        assertEquals(2, cmd.getValue("order").jsonPrimitive.int)
+        val invertedWeights = cmd.getValue("weights").jsonArray.map { it.jsonPrimitive.float }.toFloatArray()
+        assertContentEquals(floatArrayOf(1f, 1f, 0.5f, 0.75f), invertedWeights)
+
+        // Invert targeting a non-existent explicit influence_id must be a no-op (must NOT hijack Infl_First).
+        val invertMissingCmds = WorkspaceDeformPrimitiveEdits.commands(
+            puppet,
+            WorkspaceDocumentOperation(
+                WorkspaceDeformPrimitiveEdits.OP_WEIGHT_BINDING_PAINT,
+                buildJsonObject {
+                    putJsonObject("edit") {
+                        put("action", "invert")
+                        put("targets", buildJsonArray { add("MeshA") })
+                        put("source_kind", "bone")
+                        put("source_id", "Bone_Arm")
+                        put("influence_id", "Infl_DoesNotExist")
+                    }
+                },
+            ),
+        )
+        assertTrue(invertMissingCmds.isEmpty())
+
+        // Additive paint targeting a new explicit influence_id must start from zero weights, not Infl_First's weights.
+        val addNewCmds = WorkspaceDeformPrimitiveEdits.commands(
+            puppet,
+            WorkspaceDocumentOperation(
+                WorkspaceDeformPrimitiveEdits.OP_WEIGHT_BINDING_PAINT,
+                buildJsonObject {
+                    putJsonObject("edit") {
+                        put("action", "brush")
+                        put("targets", buildJsonArray { add("MeshA") })
+                        put("source_kind", "bone")
+                        put("source_id", "Bone_Arm")
+                        put("influence_id", "Infl_New")
+                        put("mode", "add")
+                        put("strength", 0.5f)
+                        put("radius", 30f)
+                        put("points", buildJsonArray { add(buildJsonArray { add(100f); add(100f) }) })
+                    }
+                },
+            ),
+        )
+        assertEquals(1, addNewCmds.size)
+        val newCmd = addNewCmds.single().jsonObject
+        assertEquals("Infl_New", newCmd.getValue("id").jsonPrimitive.content)
+        val newWeights = newCmd.getValue("weights").jsonArray.map { it.jsonPrimitive.float }
+        // Vertex 0 is at (0,0) far from (100,100) — would be 1f if hijacked from Infl_First, must be 0f.
+        assertEquals(0f, newWeights[0], 1e-5f)
+        assertEquals(0f, newWeights[1], 1e-5f)
+        assertTrue(newWeights[2] > 0f, "Vertex 2 at (100,100) should receive brush weight")
+    }
 }

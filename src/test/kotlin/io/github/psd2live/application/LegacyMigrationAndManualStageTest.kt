@@ -245,4 +245,47 @@ class LegacyMigrationAndManualStageTest {
             WorkspaceModifierConversion.convert(docWithSim, modelWithSim, buildJsonObject { put("mode", "bake") })
         }
     }
+
+    @Test fun bakeModeClearsStaleLegacySkeletonAndMatchesCompiledIr(): Unit = runBlocking {
+        val baseDoc = legacyProject(withExtraChest = false, withSeeThrough = false, withUserMotion = false)
+        val builder = WorkspacePreviewBuilder()
+        val baseModel = builder.build(baseDoc)
+        val topMeshId = baseModel.rig.puppet.drawables.first { it.mesh != null }.id.raw
+        val spec = SkeletonSpec(
+            enabled = true,
+            bones = listOf(
+                SkeletonBone(
+                    id = "arm_l",
+                    name = "Left Arm",
+                    parentId = null,
+                    role = BoneRole.CUSTOM,
+                    side = Side.LEFT,
+                    headX = 20f,
+                    headY = 50f,
+                    tailX = 20f,
+                    tailY = 72f,
+                    drawableIds = listOf(topMeshId),
+                ),
+            ),
+        )
+        val docWithSkeleton = baseDoc.copy(rigEdits = baseDoc.rigEdits.copy(skeleton = spec))
+        val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { d, prev -> builder.build(d, prev) })
+        val commands = WorkspaceDocumentCommands(runtime)
+        runtime.install(runtime.state.value.state, "legacy-skel", docWithSkeleton, builder.build(docWithSkeleton))
+
+        val before = runtime.capture()
+        assertNotNull(before.document.rigEdits.skeleton)
+        val preview = WorkspaceModifierConversion.preview(before.document, before.model, WorkspaceModifierConversion.Mode.BAKE)
+        assertNull(preview.candidate.rigEdits.skeleton, "Bake mode must clear stale legacy skeleton from RigEditOverlay")
+        assertTrue(preview.exactMatch, "Bake mode with legacy skeleton should match IR exactly: fields=${preview.fields} objects=${preview.objects}")
+
+        commands.execute(
+            before.projectId, before.state, "Freeze legacy with skeleton",
+            listOf(WorkspaceDocumentOperation("modifier_convert", buildJsonObject { put("mode", "bake") })),
+            MutationAuthor.USER,
+        )
+        val frozen = runtime.capture()
+        assertNull(frozen.document.rigEdits.skeleton, "Committed baked document must not retain stale legacy skeleton")
+        assertNotNull(frozen.document.rigEdits.modifierStack)
+    }
 }

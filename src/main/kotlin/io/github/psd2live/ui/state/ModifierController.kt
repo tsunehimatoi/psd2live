@@ -14,13 +14,19 @@ internal data class ModifierEditOrigin(val projectId: String?, val generation: L
 internal data class LegacyConversionPreview(
     val state: String,
     val mode: String,
+    val origin: ModifierEditOrigin,
     val loading: Boolean = false,
     val exactMatch: Boolean = true,
     val modifierCount: Int = 0,
     val fields: List<String> = emptyList(),
     val objects: JsonObject = JsonObject(emptyMap()),
     val error: String? = null,
-)
+) {
+    fun matches(projectId: String?, generation: Long, historyHead: String?): Boolean =
+        origin.projectId == projectId &&
+            origin.generation == generation &&
+            origin.historyHead == historyHead
+}
 
 /** UI-only modifier session. Published documents and all commits remain owned by WorkspaceRuntime. */
 internal class ModifierController(
@@ -214,13 +220,20 @@ internal class ModifierController(
         legacyConversionPreview = null
     }
 
+    fun dismissLegacyConversionPreviewIfStale(projectId: String?, generation: Long, historyHead: String?) {
+        val active = legacyConversionPreview ?: return
+        if (!active.matches(projectId, generation, historyHead)) {
+            dismissLegacyConversionPreview()
+        }
+    }
+
     fun requestLegacyConversion(mode: String = "stack") {
         val workspace = readPort() ?: return
         val origin = modifierEditOrigin() ?: return
         val expected = modifierEditState(origin) ?: return
         legacyPreviewJob?.cancel()
         val sequence = ++legacyPreviewSequence
-        legacyConversionPreview = LegacyConversionPreview(state = expected, mode = mode, loading = true)
+        legacyConversionPreview = LegacyConversionPreview(state = expected, mode = mode, origin = origin, loading = true)
         legacyPreviewJob = scope.launch {
             try {
                 val report = runInterruptible(Dispatchers.Default) {
@@ -250,6 +263,7 @@ internal class ModifierController(
                     legacyConversionPreview = LegacyConversionPreview(
                         state = expected,
                         mode = mode,
+                        origin = origin,
                         loading = false,
                         exactMatch = false,
                         modifierCount = count,
@@ -260,9 +274,14 @@ internal class ModifierController(
             } catch (failure: Exception) {
                 if (failure is kotlinx.coroutines.CancellationException) throw failure
                 if (sequence == legacyPreviewSequence) {
-                    legacyConversionPreview = LegacyConversionPreview(
+                    val current = state()
+                    val matchesOrigin = origin.projectId == current.projectId &&
+                        origin.generation == current.projectOpenGeneration &&
+                        origin.historyHead == current.historySnapshot?.headNodeId
+                    legacyConversionPreview = if (!matchesOrigin) null else LegacyConversionPreview(
                         state = expected,
                         mode = mode,
+                        origin = origin,
                         loading = false,
                         exactMatch = false,
                         error = failure.message ?: failure.javaClass.simpleName,
@@ -273,7 +292,16 @@ internal class ModifierController(
     }
 
     fun commitLegacyConversion(mode: String, acceptDifferences: Boolean) {
-        val token = legacyConversionPreview?.state ?: modifierEditState() ?: return
+        val preview = legacyConversionPreview
+        if (preview != null) {
+            val current = state()
+            if (!preview.matches(current.projectId, current.projectOpenGeneration, current.historySnapshot?.headNodeId)) {
+                dismissLegacyConversionPreview()
+                reportError(tr("modifier.stale"))
+                return
+            }
+        }
+        val token = preview?.state ?: modifierEditState() ?: return
         dismissLegacyConversionPreview()
         editModifier("modifier_convert", buildJsonObject {
             put("mode", mode)

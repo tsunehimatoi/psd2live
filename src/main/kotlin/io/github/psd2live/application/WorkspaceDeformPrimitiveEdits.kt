@@ -409,8 +409,10 @@ internal object WorkspaceDeformPrimitiveEdits {
                 val drawable = puppet.drawables.first { it.id == id }
                 val meshObj = drawable.mesh ?: continue
                 val vertexCount = meshObj.vertexCount
-                val existing = drawable.influences.firstOrNull { infl ->
-                    (requestedInfluenceId != null && infl.id == requestedInfluenceId) || infl.source == targetSource
+                val existing = if (requestedInfluenceId != null) {
+                    drawable.influences.firstOrNull { it.id == requestedInfluenceId }
+                } else {
+                    drawable.influences.firstOrNull { it.source == targetSource }
                 }
                 if (action == "invert" && existing == null) continue
                 val base = existingDenseWeights(existing, vertexCount)
