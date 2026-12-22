@@ -2243,7 +2243,11 @@ fn rotation_frame(parent: Option<&Transform>, mut p: Pivot, base_angle: f32, fli
                 }
                 probe_scale *= 0.1;
             }
-            let mut inherited = (disp as f64).atan2(0.0) as f32 - (dy as f64).atan2(dx as f64) as f32;
+            let mut inherited = if dx == 0.0 && dy == 0.0 {
+                0.0
+            } else {
+                (disp as f64).atan2(0.0) as f32 - (dy as f64).atan2(dx as f64) as f32
+            };
             while inherited > std::f32::consts::PI {
                 inherited -= std::f32::consts::TAU;
             }
@@ -2317,5 +2321,49 @@ mod skin_dqs_tests {
         // 90 degrees around (50, 0): (100, 0) -> (50, 50) in canvas space (Y down).
         let bent = skin_dqs(&[0.8, 0.8], &rotation(90.0, 1.0));
         assert!((bent[2] - 50.0).abs() < 1e-3 && (bent[3] - 50.0).abs() < 1e-3, "{bent:?}");
+    }
+}
+
+#[cfg(test)]
+mod collapsed_warp_rotation_tests {
+    use super::*;
+
+    #[test]
+    fn collapsed_parent_warp_inherits_zero_angle_not_ninety() {
+        let collapsed = Transform::Warp {
+            columns: 1,
+            rows: 1,
+            bilinear: true,
+            points: vec![120.0, 80.0, 120.0, 80.0, 120.0, 80.0, 120.0, 80.0],
+            scale: 1.0,
+        };
+        let pivot = Pivot { x: 0.5, y: 0.5, angle: 30.0, scale: 1.0 };
+        match rotation_frame(Some(&collapsed), pivot, 15.0, false, false) {
+            Transform::Rotation { origin, angle, scale, .. } => {
+                assert!((origin[0] - 120.0).abs() < 1e-4 && (origin[1] - 80.0).abs() < 1e-4, "origin={origin:?}");
+                assert!((angle - 45.0).abs() < 1e-4, "expected 45 deg (0 inherited), got {angle}");
+                assert!((scale - 1.0).abs() < 1e-4, "scale={scale}");
+            }
+            other => panic!("expected Rotation transform, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rotated_non_degenerate_parent_warp_still_inherits_angle() {
+        // 1x1 warp rotated +90 deg in canvas space: +u -> (0, +100), +v -> (-100, 0).
+        let rotated = Transform::Warp {
+            columns: 1,
+            rows: 1,
+            bilinear: true,
+            points: vec![100.0, 0.0, 100.0, 100.0, 0.0, 0.0, 0.0, 100.0],
+            scale: 1.0,
+        };
+        let pivot = Pivot { x: 0.5, y: 0.5, angle: 0.0, scale: 1.0 };
+        match rotation_frame(Some(&rotated), pivot, 0.0, false, false) {
+            Transform::Rotation { angle, .. } => {
+                assert!((angle - 90.0).abs() < 1e-3, "expected 90 deg inherited angle, got {angle}");
+            }
+            other => panic!("expected Rotation transform, got {other:?}"),
+        }
     }
 }

@@ -16,6 +16,7 @@ import io.github.psd2live.rig.model.KeyformGrid
 import io.github.psd2live.rig.model.KeyformOwner
 import io.github.psd2live.rig.model.MeshDeltaForm
 import io.github.psd2live.rig.model.ParameterId
+import kotlin.math.abs
 import kotlin.math.atan2
 
 /**
@@ -437,25 +438,34 @@ fun buildRotationWorld(
 		val worldPosY = scratch[1]
 		var dx = 0f
 		var dy = 0f
+		var found = false
+		val epsX = 4f * Math.ulp(worldPosX)
+		val epsY = 4f * Math.ulp(worldPosY)
 		var probeScale = 1f
 		var iteration = 0
 		while (iteration < 10) {
 			parentWorld.apply(originX, originY + disp * probeScale, scratch, 0)
 			dx = scratch[0] - worldPosX
 			dy = scratch[1] - worldPosY
-			if (dx != 0f || dy != 0f) {
+			if (abs(dx) > epsX || abs(dy) > epsY) {
+				found = true
 				break
 			}
 			parentWorld.apply(originX, originY - disp * probeScale, scratch, 0)
 			dx = worldPosX - scratch[0]
 			dy = worldPosY - scratch[1]
-			if (dx != 0f || dy != 0f) {
+			if (abs(dx) > epsX || abs(dy) > epsY) {
+				found = true
 				break
 			}
 			probeScale *= 0.1f
 			iteration++
 		}
-		var inherited = atan2(disp.toDouble(), 0.0).toFloat() - atan2(dy.toDouble(), dx.toDouble()).toFloat()
+		var inherited = if (!found) {
+			0f
+		} else {
+			atan2(disp.toDouble(), 0.0).toFloat() - atan2(dy.toDouble(), dx.toDouble()).toFloat()
+		}
 		while (inherited > PI_F) {
 			inherited -= 2f * PI_F
 		}

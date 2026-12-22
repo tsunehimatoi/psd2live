@@ -102,8 +102,10 @@ impl CubismModelData {
 }
 
 impl CubismInstance {
-    /// Writes normalized `parameters` and `part_factors` (`pose * host * clip` per part) into the underlying
-    /// `csmModel` buffers ahead of `csmUpdateModel` (or `Live2DCubismCore.Model.update()` on WebAssembly).
+    /// Writes finite `parameters` directly (falling back to parameter defaults for missing or non-finite values,
+    /// letting Cubism Core apply its native clamping and repeat wrapping) and `part_factors` (`pose * host * clip`
+    /// per part) into the underlying `csmModel` buffers ahead of `csmUpdateModel` (or
+    /// `Live2DCubismCore.Model.update()` on WebAssembly).
     pub fn prepare_inputs(
         &mut self,
         data: &CubismModelData,
@@ -120,8 +122,9 @@ impl CubismInstance {
             if !param_ptr.is_null() && param_count > 0 {
                 let dst = std::slice::from_raw_parts_mut(param_ptr, param_count);
                 for (i, slot) in dst.iter_mut().enumerate() {
-                    let v = parameters.get(i).copied().unwrap_or_else(|| rig.parameters.get(i).map_or(0.0, |p| p.default));
-                    *slot = rig.parameters.get(i).map_or(v, |p| p.normalize(v));
+                    let default = rig.parameters.get(i).map_or(0.0, |p| p.default);
+                    let v = parameters.get(i).copied().filter(|x| x.is_finite()).unwrap_or(default);
+                    *slot = if v.is_finite() { v } else { 0.0 };
                 }
             }
 

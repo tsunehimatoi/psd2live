@@ -504,21 +504,30 @@ public class EvaluationGraph private constructor(
 						val worldPosY = probeScratch[1]
 						var dx = 0f
 						var dy = 0f
+						var found = false
+						val epsX = 4f * Math.ulp(worldPosX)
+						val epsY = 4f * Math.ulp(worldPosY)
 						var probeScale = 1f
 						var iter = 0
 						while (iter < 10) {
 							rig.applyDeformerWorld(parentIdx, originX, originY + disp * probeScale, probeScratch, 0)
 							dx = probeScratch[0] - worldPosX
 							dy = probeScratch[1] - worldPosY
-							if (dx != 0f || dy != 0f) break
+							if (abs(dx) > epsX || abs(dy) > epsY) {
+								found = true
+								break
+							}
 							rig.applyDeformerWorld(parentIdx, originX, originY - disp * probeScale, probeScratch, 0)
 							dx = worldPosX - probeScratch[0]
 							dy = worldPosY - probeScratch[1]
-							if (dx != 0f || dy != 0f) break
+							if (abs(dx) > epsX || abs(dy) > epsY) {
+								found = true
+								break
+							}
 							probeScale *= 0.1f
 							iter++
 						}
-						val inherited = wrapRadians(atan2f(disp, 0f) - atan2f(dy, dx))
+						val inherited = if (!found) 0f else wrapRadians(atan2f(disp, 0f) - atan2f(dy, dx))
 						worldOriginX = worldPosX
 						worldOriginY = worldPosY
 						worldAngle = angleDegrees - inherited * 180f / PI_F

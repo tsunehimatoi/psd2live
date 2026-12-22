@@ -629,17 +629,22 @@ private fun buildRotationWorld(
 		val scratch = FloatArray(2)
 		parentWorld.apply(originX, originY, scratch, 0)
 		val worldPosX = scratch[0]; val worldPosY = scratch[1]
-		var dx = 0f; var dy = 0f; var probeScale = 1f; var iter = 0
+		var dx = 0f; var dy = 0f; var found = false; var probeScale = 1f; var iter = 0
+		val epsX = 4f * Math.ulp(worldPosX); val epsY = 4f * Math.ulp(worldPosY)
 		while (iter < 10) {
 			parentWorld.apply(originX, originY + disp * probeScale, scratch, 0)
 			dx = scratch[0] - worldPosX; dy = scratch[1] - worldPosY
-			if (dx != 0f || dy != 0f) break
+			if (abs(dx) > epsX || abs(dy) > epsY) { found = true; break }
 			parentWorld.apply(originX, originY - disp * probeScale, scratch, 0)
 			dx = worldPosX - scratch[0]; dy = worldPosY - scratch[1]
-			if (dx != 0f || dy != 0f) break
+			if (abs(dx) > epsX || abs(dy) > epsY) { found = true; break }
 			probeScale *= 0.1f; iter++
 		}
-		var inherited = atan2(disp.toDouble(), 0.0).toFloat() - atan2(dy.toDouble(), dx.toDouble()).toFloat()
+		var inherited = if (!found) {
+			0f
+		} else {
+			atan2(disp.toDouble(), 0.0).toFloat() - atan2(dy.toDouble(), dx.toDouble()).toFloat()
+		}
 		while (inherited > PI_F) inherited -= 2f * PI_F
 		while (inherited < -PI_F) inherited += 2f * PI_F
 		worldOriginX = worldPosX; worldOriginY = worldPosY; worldAngle = angleDegrees - inherited * 180f / PI_F
@@ -816,17 +821,22 @@ private fun buildBoneWorld(
 		val scratch = FloatArray(2)
 		parentWorld.apply(originX, originY, scratch, 0)
 		val worldPosX = scratch[0]; val worldPosY = scratch[1]
-		var dx = 0f; var dy = 0f; var probeScale = 1f; var iter = 0
+		var dx = 0f; var dy = 0f; var found = false; var probeScale = 1f; var iter = 0
+		val epsX = 4f * Math.ulp(worldPosX); val epsY = 4f * Math.ulp(worldPosY)
 		while (iter < 10) {
 			parentWorld.apply(originX, originY + disp * probeScale, scratch, 0)
 			dx = scratch[0] - worldPosX; dy = scratch[1] - worldPosY
-			if (dx != 0f || dy != 0f) break
+			if (abs(dx) > epsX || abs(dy) > epsY) { found = true; break }
 			parentWorld.apply(originX, originY - disp * probeScale, scratch, 0)
 			dx = worldPosX - scratch[0]; dy = worldPosY - scratch[1]
-			if (dx != 0f || dy != 0f) break
+			if (abs(dx) > epsX || abs(dy) > epsY) { found = true; break }
 			probeScale *= 0.1f; iter++
 		}
-		var inherited = atan2(disp.toDouble(), 0.0).toFloat() - atan2(dy.toDouble(), dx.toDouble()).toFloat()
+		var inherited = if (!found) {
+			0f
+		} else {
+			atan2(disp.toDouble(), 0.0).toFloat() - atan2(dy.toDouble(), dx.toDouble()).toFloat()
+		}
 		while (inherited > PI_F) inherited -= 2f * PI_F
 		while (inherited < -PI_F) inherited += 2f * PI_F
 		worldOriginX = worldPosX; worldOriginY = worldPosY; worldAngle = angleDegrees - inherited * 180f / PI_F

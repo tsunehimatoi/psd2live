@@ -850,3 +850,114 @@ fn cjk_utf8_expression_and_motion_names_never_panic_on_char_boundaries() {
     assert_eq!(clean_expression_id("", "expressions/角色.微笑.exp3.json", "角色", 2), "微笑");
     assert_eq!(clean_expression_id("微", "", "ab", 3), "微");
 }
+
+#[test]
+fn prepare_inputs_passes_finite_repeating_parameters_directly_and_defaults_non_finite() {
+    use crate::cubism::wasm_core::*;
+    let _guard = core_test_lock();
+
+    // Build a minimal WASM descriptor with 2 parameters:
+    //   0: ParamRepeat [-30, 30], default 5, repeat = 1
+    //   1: ParamPlain  [0, 1],    default 0.5, repeat = 0
+    let mut desc = Vec::new();
+    let push_u8 = |out: &mut Vec<u8>, v: u8| out.push(v);
+    let push_u16 = |out: &mut Vec<u8>, v: u16| out.extend_from_slice(&v.to_le_bytes());
+    let push_i32 = |out: &mut Vec<u8>, v: i32| out.extend_from_slice(&v.to_le_bytes());
+    let push_u32 = |out: &mut Vec<u8>, v: u32| out.extend_from_slice(&v.to_le_bytes());
+    let push_f32 = |out: &mut Vec<u8>, v: f32| out.extend_from_slice(&v.to_le_bytes());
+    let push_str = |out: &mut Vec<u8>, s: &str| {
+        push_u32(out, s.len() as u32);
+        out.extend_from_slice(s.as_bytes());
+    };
+
+    for v in [200.0f32, 200.0, 100.0, 100.0, 100.0] {
+        push_f32(&mut desc, v);
+    }
+    push_u32(&mut desc, 2);
+    push_str(&mut desc, "ParamRepeat");
+    push_i32(&mut desc, 0);
+    push_f32(&mut desc, -30.0);
+    push_f32(&mut desc, 30.0);
+    push_f32(&mut desc, 5.0);
+    push_i32(&mut desc, 1); // repeat = true
+
+    push_str(&mut desc, "ParamPlain");
+    push_i32(&mut desc, 0);
+    push_f32(&mut desc, 0.0);
+    push_f32(&mut desc, 1.0);
+    push_f32(&mut desc, 0.5);
+    push_i32(&mut desc, 0); // repeat = false
+
+    push_u32(&mut desc, 1);
+    push_str(&mut desc, "PartRoot");
+    push_f32(&mut desc, 1.0);
+    push_i32(&mut desc, -1);
+    push_i32(&mut desc, -1);
+
+    push_u32(&mut desc, 1);
+    push_str(&mut desc, "Mesh0");
+    push_u8(&mut desc, 4);
+    push_u8(&mut desc, 1);
+    push_i32(&mut desc, 0);
+    push_i32(&mut desc, 500);
+    push_f32(&mut desc, 1.0);
+    push_i32(&mut desc, 0);
+    push_i32(&mut desc, 0);
+    for c in [1.0f32, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0] {
+        push_f32(&mut desc, c);
+    }
+    push_u32(&mut desc, 0);
+    push_u32(&mut desc, 3);
+    for uv in [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0] {
+        push_f32(&mut desc, uv);
+    }
+    push_u32(&mut desc, 3);
+    for idx in [0u16, 1, 2] {
+        push_u16(&mut desc, idx);
+    }
+    for pos in [0.0f32, 0.0, 0.5, 0.0, 0.0, 0.5] {
+        push_f32(&mut desc, pos);
+    }
+    push_u32(&mut desc, 0);
+    push_i32(&mut desc, 0);
+
+    let moc = synthetic_moc3();
+    unsafe {
+        let tid = p2l_wasm_register_moc3(desc.as_ptr(), desc.len(), 0x0503_0000);
+        assert_ne!(tid, 0);
+        let mut err = [0i8; 256];
+        let rig = p2l_rig_load(moc.as_ptr(), moc.len(), err.as_mut_ptr() as *mut _, err.len());
+        assert!(!rig.is_null());
+        let iid = p2l_wasm_last_instance();
+        let mut ptrs = [0usize; 12];
+        assert_eq!(p2l_wasm_instance_buffers(iid, ptrs.as_mut_ptr()), 3);
+
+        p2l_behaviors(rig, 0);
+
+        // Finite values on repeating (including upper boundary 30.0 and out-of-range 45.0 / -45.0)
+        // and non-repeating parameters must pass straight through without host pre-wrapping/clamping.
+        for (p0, p1) in [(30.0f32, 0.25f32), (45.0, 1.5), (-45.0, -0.5)] {
+            p2l_set_parameter(rig, 0, p0);
+            p2l_set_parameter(rig, 1, p1);
+            p2l_wasm_prepare_update(rig, 0.0, STAGE_ALL);
+            let param_buf = std::slice::from_raw_parts(ptrs[0] as *const f32, 2);
+            assert_eq!(param_buf[0], p0, "repeating param must pass through unmodified");
+            assert_eq!(param_buf[1], p1, "finite param must pass through unmodified");
+        }
+
+        // Non-finite values must fall back to the parameter's default.
+        for (p0, p1) in [(f32::NAN, f32::INFINITY), (f32::NEG_INFINITY, f32::NAN)] {
+            p2l_set_parameter(rig, 0, p0);
+            p2l_set_parameter(rig, 1, p1);
+            p2l_wasm_prepare_update(rig, 0.0, STAGE_ALL);
+            let param_buf = std::slice::from_raw_parts(ptrs[0] as *const f32, 2);
+            assert_eq!(param_buf[0], 5.0, "non-finite repeating param must fall back to default");
+            assert_eq!(param_buf[1], 0.5, "non-finite plain param must fall back to default");
+        }
+
+        p2l_rig_free(rig);
+        p2l_wasm_free_instance(iid);
+        p2l_wasm_free_template(tid);
+        assert_eq!(registry_counts(), (0, 0, None));
+    }
+}
