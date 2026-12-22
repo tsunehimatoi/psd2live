@@ -1,5 +1,6 @@
 package io.github.psd2live.targets.cubism
 
+import io.github.psd2live.format.model.BlendBinding
 import io.github.psd2live.format.model.Bone
 import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.Channel
@@ -19,11 +20,17 @@ import io.github.psd2live.format.model.KeyGrid
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.MeshGeometry
 import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.MeshShape
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.Part
+import io.github.psd2live.format.model.PartShape
 import io.github.psd2live.format.model.Pivot
+import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.SurfaceSlice
+import io.github.psd2live.format.model.Textures
+import io.github.psd2live.targets.cubism.lowering.CubismBoneLowering
+import io.github.psd2live.targets.cubism.lowering.CubismSliceLowering
 import io.github.psd2live.targets.cubism.internal.IrDeformationEvaluator
 import io.github.psd2live.targets.cubism.internal.canvasToParentSpaceFor
 import io.github.psd2live.targets.cubism.internal.restMeshesToCanvasSpace
@@ -419,5 +426,179 @@ class CubismBidirectionalLoweringTest {
 		assertEquals(2, doc42.deformers.size)
 		assertEquals(2, doc42.artMeshes.size)
 		assertTrue(Moc3.write(doc42).isNotEmpty())
+	}
+
+	@Test
+	fun sliceLoweringKeepsVisibleSliceOnHiddenHostAndPreservesSliceShapes() {
+		val paramBlend = Parameter("ParamFade", "Fade", 0f, 1f, 0f, blend = true)
+		val hiddenHost = quadMesh("Host", null, drawOrder = 500f, opacity = 1f).copy(visible = false)
+		val sliceShape = BlendBinding(
+			parameter = "ParamFade",
+			keys = Floats.values(0f, 1f),
+			neutralIndex = 0,
+			shapes = listOf(null, PartShape(drawOrder = 720f, opacity = 0.25f, multiply = Rgb.White, screen = Rgb.Black)),
+		)
+		val slice = SurfaceSlice(
+			id = "SliceFront",
+			name = "SliceFront",
+			meshId = "Host",
+			indices = Ints.values(0, 1, 2),
+			part = "PartMain",
+			drawOrder = 600f,
+			opacity = 1f,
+			visible = true,
+			page = 0,
+			shapes = listOf(sliceShape),
+		)
+		val ir = RigIR(
+			canvas = Canvas(512f, 512f),
+			parameters = listOf(paramBlend),
+			parts = listOf(Part("PartMain", "Main", listOf(ChildRef.MeshRef("SliceFront")))),
+			rootChildren = listOf(ChildRef.PartRef("PartMain")),
+			meshes = listOf(hiddenHost),
+			surfaceSlices = listOf(slice),
+		).withDerivedRenderRoot()
+
+		val lowered = CubismSliceLowering.lower(ir)
+		val expanded = lowered.meshes.single { it.id == "SliceFront" }
+		assertTrue(expanded.visible, "Visible slice on hidden host buffer must remain visible after lowering")
+		assertEquals(1, expanded.shapes.size)
+		val eval = IrDeformationEvaluator.evaluate(lowered, mapOf("ParamFade" to 1f))
+		assertEquals(720f, eval.drawOrder.getValue("SliceFront"), 1e-3f)
+		assertEquals(0.25f, eval.opacity.getValue("SliceFront"), 1e-3f)
+	}
+
+	@Test
+	fun boneLoweringConvertsMeshShapesPreservesOldParentMotionAndReportsAxisTruncation() {
+		val params = listOf(
+			Parameter("ParamOldRot", "OldRot", -30f, 30f, 0f),
+			Parameter("ParamBoneA", "BoneA", -30f, 30f, 0f),
+			Parameter("ParamBoneB", "BoneB", -30f, 30f, 0f),
+			Parameter("ParamBoneC", "BoneC", -30f, 30f, 0f),
+			Parameter("ParamBoneD", "BoneD", -30f, 30f, 0f),
+			Parameter("ParamExpr", "Expr", 0f, 1f, 0f, blend = true),
+		)
+		// Old parent rotation deformer at baseAngle = 90 degrees (rotated coordinate frame!).
+		val oldParent = Deformer.Rotation(
+			id = "OldRot",
+			name = "OldRot",
+			parent = null,
+			part = "PartMain",
+			baseAngle = 90f,
+			pivot = KeyGrid(
+				axes = listOf(KeyAxis("ParamOldRot", Floats.values(-30f, 0f, 30f))),
+				cells = listOf(
+					KeyCell(Ints.values(0), Pivot(100f, 100f, -20f, 1f)),
+					KeyCell(Ints.values(1), Pivot(100f, 100f, 0f, 1f)),
+					KeyCell(Ints.values(2), Pivot(100f, 100f, 20f, 1f)),
+				),
+			),
+		)
+		fun mkBone(id: String, parent: String?, paramId: String, rx: Float) = Bone(
+			id = id,
+			name = id,
+			parent = parent,
+			part = "PartMain",
+			restX = rx,
+			restY = 100f,
+			restAngle = 0f,
+			length = 40f,
+			pivot = KeyGrid(
+				axes = listOf(KeyAxis(paramId, Floats.values(-30f, 0f, 30f))),
+				cells = listOf(
+					KeyCell(Ints.values(0), Pivot(rx, 100f, -25f, 1f)),
+					KeyCell(Ints.values(1), Pivot(rx, 100f, 0f, 1f)),
+					KeyCell(Ints.values(2), Pivot(rx, 100f, 25f, 1f)),
+				),
+			),
+		)
+		val boneA = mkBone("BoneA", null, "ParamBoneA", 100f)
+		val boneB = mkBone("BoneB", "BoneA", "ParamBoneB", 40f)
+		val shape = BlendBinding(
+			parameter = "ParamExpr",
+			keys = Floats.values(0f, 1f),
+			neutralIndex = 0,
+			shapes = listOf(
+				null,
+				MeshShape(
+					deltas = Floats.values(10f, 0f, 10f, 0f, 0f, 0f, 0f, 0f),
+					drawOrder = 500f,
+					opacity = 1f,
+					multiply = Rgb.White,
+					screen = Rgb.Black,
+				),
+			),
+		)
+		val mesh = quadMesh(
+			id = "Skinned",
+			parent = "OldRot",
+			x0 = 0f,
+			y0 = 0f,
+			size = 50f,
+			influences = listOf(
+				DeformInfluence(InfluenceSource.Bone("BoneA"), Floats.values(1f, 1f, 0.5f, 0.5f), InfluenceBlendMode.SKIN_LBS),
+				DeformInfluence(InfluenceSource.Bone("BoneB"), Floats.values(0f, 0f, 0.5f, 0.5f), InfluenceBlendMode.SKIN_LBS),
+			),
+		).copy(shapes = listOf(shape))
+
+		val ir = RigIR(
+			canvas = Canvas(512f, 512f),
+			parameters = params,
+			parts = listOf(Part("PartMain", "Main", listOf(ChildRef.MeshRef("Skinned")))),
+			rootChildren = listOf(ChildRef.PartRef("PartMain")),
+			deformers = listOf(oldParent),
+			bones = listOf(boneA, boneB),
+			meshes = listOf(mesh),
+		).withDerivedRenderRoot()
+
+		val notices = ArrayList<ExportNotice>()
+		val lowered = CubismBoneLowering.lower(ir, RuntimeTarget.Cubism50, notices)
+
+		// 1. Existing mesh.shapes must be space-converted from OldRot (90 deg) into BoneA (0 deg).
+		val expectedExpr = IrDeformationEvaluator.evaluate(ir, mapOf("ParamExpr" to 1f)).worldPositions.getValue("Skinned")
+		val actualExpr = IrDeformationEvaluator.evaluate(lowered, mapOf("ParamExpr" to 1f)).worldPositions.getValue("Skinned")
+		assertTrue(maxVertexError(expectedExpr, actualExpr) < 0.5f, "BlendShape space conversion error: ${maxVertexError(expectedExpr, actualExpr)}")
+
+		// 2. Old non-bone parent deformer motion (ParamOldRot) must be preserved in corrective grid.
+		val expectedOldRot = IrDeformationEvaluator.evaluate(ir, mapOf("ParamOldRot" to 30f)).worldPositions.getValue("Skinned")
+		val actualOldRot = IrDeformationEvaluator.evaluate(lowered, mapOf("ParamOldRot" to 30f)).worldPositions.getValue("Skinned")
+		assertTrue(maxVertexError(expectedOldRot, actualOldRot) < 0.5f, "Old parent deformer motion lost: ${maxVertexError(expectedOldRot, actualOldRot)}")
+
+		// 3. More than 3 moving grid parameters must emit KeyformAxesTruncated notice.
+		val boneC = mkBone("BoneC", "BoneB", "ParamBoneC", 40f)
+		val boneD = mkBone("BoneD", "BoneC", "ParamBoneD", 40f)
+		val manyAxisMesh = mesh.copy(
+			influences = mesh.influences + listOf(
+				DeformInfluence(InfluenceSource.Bone("BoneC"), Floats.values(0f, 0.2f, 0.2f, 0f), InfluenceBlendMode.SKIN_LBS),
+				DeformInfluence(InfluenceSource.Bone("BoneD"), Floats.values(0f, 0f, 0.1f, 0.1f), InfluenceBlendMode.SKIN_LBS),
+			),
+		)
+		val manyIr = ir.copy(bones = listOf(boneA, boneB, boneC, boneD), meshes = listOf(manyAxisMesh))
+		val truncNotices = ArrayList<ExportNotice>()
+		CubismBoneLowering.lower(manyIr, RuntimeTarget.Cubism50, truncNotices)
+		assertTrue(
+			truncNotices.any { it is ExportNotice.UnsupportedChange && it.reason is ExportNoticeReason.KeyformAxesTruncated },
+			"Expected KeyformAxesTruncated notice when >3 grid axes exist, got $truncNotices",
+		)
+	}
+
+	@Test
+	fun moc3ArtMeshLoweringDoesNotWarnNoAtlasPageBoundWhenBoundViaTexturesBindings() {
+		val mesh = quadMesh("BoundViaMap", null).copy(page = -1)
+		val ir = RigIR(
+			canvas = Canvas(256f, 256f),
+			parameters = emptyList(),
+			parts = listOf(Part("PartMain", "Main", listOf(ChildRef.MeshRef("BoundViaMap")))),
+			rootChildren = listOf(ChildRef.PartRef("PartMain")),
+			meshes = listOf(mesh),
+			textures = Textures(bindings = mapOf("BoundViaMap" to 0)),
+		).withDerivedRenderRoot()
+
+		val exported = Moc3Export.toMocDocument(ir, RuntimeTarget.Cubism50.mocVersion())
+		assertTrue(
+			exported.report.notices.none { it is ExportNotice.UnsupportedChange && it.reason == ExportNoticeReason.NoAtlasPageBound },
+			"Bound mesh must not emit NoAtlasPageBound: ${exported.report.notices}",
+		)
+		assertEquals(0, exported.document.artMeshes.single().textureIndex)
 	}
 }

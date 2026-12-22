@@ -216,27 +216,39 @@ internal class ModifierController(
 
     fun requestLegacyConversion(mode: String = "stack") {
         val workspace = readPort() ?: return
-        val expected = modifierEditState() ?: return
+        val origin = modifierEditOrigin() ?: return
+        val expected = modifierEditState(origin) ?: return
         legacyPreviewJob?.cancel()
         val sequence = ++legacyPreviewSequence
         legacyConversionPreview = LegacyConversionPreview(state = expected, mode = mode, loading = true)
         legacyPreviewJob = scope.launch {
             try {
-                val report = withContext(Dispatchers.Default) {
-                    workspace.captureQueries().modifierConvertPreview(mode)
+                val report = runInterruptible(Dispatchers.Default) {
+                    workspace.captureQueries().modifierConvertPreview(mode) {
+                        if (Thread.currentThread().isInterrupted) {
+                            throw kotlinx.coroutines.CancellationException("Legacy conversion preview cancelled")
+                        }
+                    }
                 }
                 if (sequence != legacyPreviewSequence) return@launch
                 val token = report.getValue("state").jsonPrimitive.content
+                val currentHead = state().historySnapshot?.headNodeId
+                if (token != expected || origin.projectId != state().projectId ||
+                    origin.generation != state().projectOpenGeneration || origin.historyHead != currentHead) {
+                    legacyConversionPreview = null
+                    reportError(tr("modifier.stale"))
+                    return@launch
+                }
                 val exact = report.getValue("exact_match").jsonPrimitive.boolean
                 val count = report.getValue("modifier_count").jsonPrimitive.int
                 val fields = report.getValue("fields").jsonArray.map { it.jsonPrimitive.content }
                 val objects = report.getValue("objects").jsonObject
                 if (exact) {
                     legacyConversionPreview = null
-                    editModifier("modifier_convert", buildJsonObject { put("mode", mode) }, expectedState = token)
+                    editModifier("modifier_convert", buildJsonObject { put("mode", mode) }, expectedState = expected)
                 } else {
                     legacyConversionPreview = LegacyConversionPreview(
-                        state = token,
+                        state = expected,
                         mode = mode,
                         loading = false,
                         exactMatch = false,

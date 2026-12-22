@@ -1502,7 +1502,7 @@ internal class WorkspaceHost<V>(
     override fun modifierStack() = captureQueries().modifierStack()
     override fun modifierPlan(request: JsonObject) = captureQueries().modifierPlan(request)
     override fun modifierApplyPlan(id: String, scope: String) = captureQueries().modifierApplyPlan(id, scope)
-    override fun modifierConvertPreview(mode: String) = captureQueries().modifierConvertPreview(mode)
+    override fun modifierConvertPreview(mode: String, onCheckpoint: () -> Unit) = captureQueries().modifierConvertPreview(mode, onCheckpoint)
 
     fun availableModifierUpgrades(
         store: io.github.psd2live.core.modifier.ModifierPluginStore = io.github.psd2live.core.modifier.ModifierPluginStore.shared,

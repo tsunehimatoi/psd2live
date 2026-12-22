@@ -1,6 +1,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
@@ -225,6 +226,23 @@ class LegacyMigrationAndManualStageTest {
             assertEquals("false", opts.settings["hidden_parts"], "$targetId hidden_parts default")
             assertEquals("false", opts.settings["hidden_meshes"], "$targetId hidden_meshes default")
             assertEquals("false", opts.settings["guide_parts"], "$targetId guide_parts default")
+        }
+    }
+
+    @Test fun bakeModeReportsDifferenceWhenLegacyProjectHasLiveSimulations(): Unit = runBlocking {
+        val baseDoc = legacyProject(withExtraChest = false, withSeeThrough = false, withUserMotion = false)
+        val builder = WorkspacePreviewBuilder()
+        val baseModel = builder.build(baseDoc)
+        val meshId = baseModel.rig.puppet.drawables.first { it.mesh != null }.id.raw
+        val simEdit = RigSimEdit(id = "sim_hair", name = "Hair Sim", kind = SimKind.HAIR, targets = listOf(meshId))
+        val docWithSim = baseDoc.copy(rigEdits = baseDoc.rigEdits.copy(simEdits = listOf(simEdit)))
+        val modelWithSim = builder.build(docWithSim)
+
+        val preview = WorkspaceModifierConversion.preview(docWithSim, modelWithSim, WorkspaceModifierConversion.Mode.BAKE)
+        assertFalse(preview.exactMatch, "Bake mode drops live simulations and must not claim exact_match=true")
+        assertTrue("advanced" in preview.fields, "Expected advanced simulation diff in preview.fields=${preview.fields}")
+        assertFailsWith<WorkspaceModifierConversionMismatch> {
+            WorkspaceModifierConversion.convert(docWithSim, modelWithSim, buildJsonObject { put("mode", "bake") })
         }
     }
 }

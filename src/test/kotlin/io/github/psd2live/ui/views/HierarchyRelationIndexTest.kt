@@ -1,6 +1,7 @@
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.Bone
 import io.github.psd2live.rig.model.BoneId
 import io.github.psd2live.rig.model.DeformInfluence
 import io.github.psd2live.rig.model.DeformerId
@@ -200,5 +201,48 @@ class HierarchyRelationIndexTest {
 		assertNull(index.maskBindingOf("hair_st"))
 		// Eye white only counts the genuine user mask member (irides-l), not the see-through plumbing
 		assertEquals(listOf("irides-l"), index.maskedMembersOf("eyewhite-l").map { it.drawableId })
+	}
+
+	@Test
+	fun indexesAndFlattensRootNestedAndDeformerAttachedNativeBones() {
+		val bones = listOf(
+			Bone(id = BoneId("b_root"), name = "Root Bone", parent = null),
+			Bone(id = BoneId("b_child"), name = "Child Bone", parent = "b_root"),
+			Bone(id = BoneId("b_grandchild"), name = "Grandchild Bone", parent = "b_child"),
+			Bone(id = BoneId("b_def"), name = "Deformer Bone", parent = "def_mid"),
+			Bone(id = BoneId("b_def_child"), name = "Deformer Child Bone", parent = "b_def"),
+		)
+		val byParent = indexBoneChildrenByParent(bones, knownDeformerIds = setOf("def_mid", "def_tail"))
+		assertEquals(listOf("b_root"), byParent[null]?.map { it.id.raw })
+		assertEquals(listOf("b_def"), byParent["def_mid"]?.map { it.id.raw })
+		assertEquals(listOf("b_child"), byParent["b_root"]?.map { it.id.raw })
+
+		val rootTree = flattenBoneSubtree(byParent[null].orEmpty(), byParent, emptyMap(), baseDepth = 0)
+		assertEquals(
+			listOf(
+				HierarchyBoneRowSummary("b_root", 0, true),
+				HierarchyBoneRowSummary("b_child", 1, true),
+				HierarchyBoneRowSummary("b_grandchild", 2, false),
+			),
+			rootTree,
+		)
+
+		val collapsedRoot = flattenBoneSubtree(byParent[null].orEmpty(), byParent, mapOf("b_child" to false), baseDepth = 0)
+		assertEquals(
+			listOf(
+				HierarchyBoneRowSummary("b_root", 0, true),
+				HierarchyBoneRowSummary("b_child", 1, true),
+			),
+			collapsedRoot,
+		)
+
+		val defTree = flattenBoneSubtree(byParent["def_mid"].orEmpty(), byParent, emptyMap(), baseDepth = 1)
+		assertEquals(
+			listOf(
+				HierarchyBoneRowSummary("b_def", 1, true),
+				HierarchyBoneRowSummary("b_def_child", 2, false),
+			),
+			defTree,
+		)
 	}
 }

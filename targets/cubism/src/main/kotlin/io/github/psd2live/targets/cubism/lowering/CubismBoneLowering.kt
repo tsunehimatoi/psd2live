@@ -16,12 +16,17 @@ import io.github.psd2live.format.model.MeshOffsets
 import io.github.psd2live.format.model.MeshShape
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.Pivot
+import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.targets.cubism.ExportEntityCategory
+import io.github.psd2live.targets.cubism.ExportNotice
+import io.github.psd2live.targets.cubism.ExportNoticeReason
 import io.github.psd2live.targets.cubism.RuntimeFeature
 import io.github.psd2live.targets.cubism.RuntimeTarget
 import io.github.psd2live.targets.cubism.internal.IrDeformationEvaluator
 import io.github.psd2live.targets.cubism.internal.IrMeshSpaceMapping
 import io.github.psd2live.targets.cubism.internal.buildTransformWorlds
+import io.github.psd2live.targets.cubism.internal.meshGridDefaultDeltas
 import io.github.psd2live.targets.cubism.internal.normalizeParameterValue
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -43,13 +48,18 @@ internal object CubismBoneLowering {
 	private const val MAX_GRID_CELLS = 64
 	private const val DELTA_EPS = 1e-4f
 
-	fun lower(ir: RigIR, target: RuntimeTarget): RigIR {
+	fun lower(
+		ir: RigIR,
+		target: RuntimeTarget,
+		notices: MutableList<ExportNotice> = ArrayList(),
+	): RigIR {
 		val hasBones = ir.bones.isNotEmpty()
 		val hasBoneInfluences = ir.meshes.any { m -> m.influences.any { it.source is InfluenceSource.Bone } }
 		if (!hasBones && !hasBoneInfluences) return ir
 
 		val boneById = ir.bones.associateBy { it.id }
-		val existingDeformerIds = ir.deformers.mapTo(HashSet()) { it.id }
+		val deformerById = ir.deformers.associateBy { it.id }
+		val existingDeformerIds = deformerById.keys
 		val loweredRotations = ArrayList<Deformer.Rotation>(ir.bones.size)
 		for (bone in ir.bones) {
 			if (bone.id in existingDeformerIds) continue
@@ -74,23 +84,36 @@ internal object CubismBoneLowering {
 
 		val paramsById = ir.parameters.associateBy { it.id }
 		val defaults = ir.parameters.associate { it.id to it.default }
+		val defaultValue: (String) -> Float = { defaults[it] ?: 0f }
 		val supportsBlendShapes = target.supports(RuntimeFeature.MeshWarpBlendShapes)
 		val allDeformers = ir.deformers + loweredRotations
 
-		// Precompute which parameters drive each bone (directly or via bone ancestors).
-		val boneParams = HashMap<String, Set<String>>()
-		fun paramsOfBone(boneId: String): Set<String> = boneParams.getOrPut(boneId) {
+		// Precompute which parameters drive each transform node (bone or deformer) directly.
+		val ownNodeParams = HashMap<String, Set<String>>()
+		fun ownParamsOf(nodeId: String): Set<String> = ownNodeParams.getOrPut(nodeId) {
 			val collected = LinkedHashSet<String>()
-			var cur: String? = boneId
-			val guard = HashSet<String>()
-			while (cur != null && guard.add(cur)) {
-				val b = boneById[cur] ?: break
-				b.pivot?.axes?.forEach { collected.add(it.parameter) }
-				b.shapes.forEach { collected.add(it.parameter) }
-				cur = b.parent
+			val bone = boneById[nodeId]
+			if (bone != null) {
+				bone.pivot?.axes?.forEach { collected.add(it.parameter) }
+				bone.shapes.forEach { collected.add(it.parameter) }
+			} else {
+				when (val d = deformerById[nodeId]) {
+					is Deformer.Warp -> {
+						d.lattice?.axes?.forEach { collected.add(it.parameter) }
+						d.shapes.forEach { collected.add(it.parameter) }
+					}
+					is Deformer.Rotation -> {
+						d.pivot?.axes?.forEach { collected.add(it.parameter) }
+						d.shapes.forEach { collected.add(it.parameter) }
+					}
+					null -> Unit
+				}
 			}
 			collected
 		}
+
+		fun transformParentOf(nodeId: String): String? =
+			boneById[nodeId]?.parent ?: deformerById[nodeId]?.parent
 
 		fun boneDepth(boneId: String): Int {
 			var depth = 0
@@ -103,17 +126,18 @@ internal object CubismBoneLowering {
 			return depth
 		}
 
-		fun boneAncestors(boneId: String): Set<String> {
+		fun transformAncestors(nodeId: String?): Set<String> {
+			if (nodeId == null) return emptySet()
 			val set = LinkedHashSet<String>()
-			var cur: String? = boneId
-			while (cur != null && cur in boneById && set.add(cur)) {
-				cur = boneById[cur]?.parent
+			var cur: String? = nodeId
+			while (cur != null && (cur in boneById || cur in deformerById) && set.add(cur)) {
+				cur = transformParentOf(cur)
 			}
 			return set
 		}
 
 		// Evaluate pre-influence rest pose once for base geometry rebasing.
-		val restWorlds = buildTransformWorlds(allDeformers, emptyList(), { defaults[it] ?: 0f }, { defaults[it] ?: 0f })
+		val restWorlds = buildTransformWorlds(allDeformers, emptyList(), defaultValue, defaultValue)
 
 		val loweredMeshes = ir.meshes.map { mesh ->
 			val boneInfluences = mesh.influences.filter { it.source is InfluenceSource.Bone }
@@ -139,11 +163,13 @@ internal object CubismBoneLowering {
 				.first().key
 
 			val homeRestWorld = restWorlds[homeBoneId] ?: return@map mesh.copy(influences = otherInfluences)
-			val homeAncestors = boneAncestors(homeBoneId)
+			val homeAncestors = transformAncestors(homeBoneId)
+			val oldParentAncestors = transformAncestors(mesh.parent)
 
-			// 2. Build a single-mesh IR slice containing ONLY this mesh + its bone influences for exact evaluation.
+			// 2. Build a single-mesh IR slice containing ONLY this mesh (without existing blend shapes,
+			// which are space-converted separately) + its bone influences for exact corrective evaluation.
 			val evalIr = ir.copy(
-				meshes = listOf(mesh.copy(influences = boneInfluences)),
+				meshes = listOf(mesh.copy(shapes = emptyList(), influences = boneInfluences)),
 				glues = emptyList(),
 				surfaceSlices = emptyList(),
 			)
@@ -155,26 +181,63 @@ internal object CubismBoneLowering {
 			val seedZeros = FloatArray(vertexCount * 2)
 			val homeRestLocal = IrMeshSpaceMapping(homeRestWorld).worldToLocal(restWorldYNeg, seedZeros, allVertexSet)
 
-			// 3. Identify moving bones relative to home & their driving parameters.
+			// 3. Identify moving bones/deformers relative to home & their driving parameters.
 			val movingParams = LinkedHashSet<String>()
 			val perVertexParams = Array(vertexCount) { HashSet<String>() }
+			val vertexTotalBoneWeight = FloatArray(vertexCount)
+			var hasDynamicBoneIntensity = false
 			for (inf in boneInfluences) {
 				val bid = (inf.source as InfluenceSource.Bone).boneId
-				val chain = boneAncestors(bid)
-				val relativeBones = (chain - homeAncestors) + (homeAncestors - chain)
-				if (relativeBones.isEmpty() && inf.intensityChannels.isEmpty()) continue
+				val chain = transformAncestors(bid)
+				val relativeNodes = (chain - homeAncestors) + (homeAncestors - chain)
+				if (inf.intensityChannels.isNotEmpty()) hasDynamicBoneIntensity = true
 				val pSet = LinkedHashSet<String>()
-				for (rb in relativeBones) pSet.addAll(paramsOfBone(rb))
+				for (rn in relativeNodes) pSet.addAll(ownParamsOf(rn))
 				for (track in inf.intensityChannels) track.axes.forEach { pSet.add(it.parameter) }
-				if (pSet.isEmpty()) continue
-				movingParams.addAll(pSet)
 				val sparse = inf.vertexIndices.shared()
 				val weights = inf.weights.shared()
 				val count = if (sparse.isNotEmpty()) sparse.size else vertexCount
 				for (i in 0 until count) {
-					if (i >= weights.size || abs(weights[i]) < 1e-6f) continue
+					if (i >= weights.size) continue
+					val w = abs(weights[i] * inf.intensity)
+					if (w < 1e-6f) continue
 					val v = if (sparse.isNotEmpty()) sparse[i] else i
-					if (v in 0 until vertexCount) perVertexParams[v].addAll(pSet)
+					if (v in 0 until vertexCount) {
+						vertexTotalBoneWeight[v] += w
+						if (pSet.isNotEmpty()) perVertexParams[v].addAll(pSet)
+					}
+				}
+				if (pSet.isNotEmpty()) movingParams.addAll(pSet)
+			}
+
+			// Include parameters from any non-shared ancestors of the old mesh parent deformer.
+			val oldParentOnlyNodes = oldParentAncestors - homeAncestors
+			if (oldParentOnlyNodes.isNotEmpty()) {
+				val oldParentParams = LinkedHashSet<String>()
+				for (n in oldParentOnlyNodes) oldParentParams.addAll(ownParamsOf(n))
+				if (oldParentParams.isNotEmpty()) {
+					movingParams.addAll(oldParentParams)
+					for (v in 0 until vertexCount) perVertexParams[v].addAll(oldParentParams)
+				}
+			}
+
+			// If any vertex is unbound or partially bound (< 1), home bone ancestors not shared with the
+			// old parent move the mesh frame faster than the vertex's skinning weight, so sample them too.
+			val homeOnlyNodes = homeAncestors - oldParentAncestors
+			if (homeOnlyNodes.isNotEmpty()) {
+				val partialVertices = ArrayList<Int>()
+				for (v in 0 until vertexCount) {
+					if (hasDynamicBoneIntensity || abs(vertexTotalBoneWeight[v] - 1f) > 1e-4f) {
+						partialVertices.add(v)
+					}
+				}
+				if (partialVertices.isNotEmpty()) {
+					val homeOnlyParams = LinkedHashSet<String>()
+					for (n in homeOnlyNodes) homeOnlyParams.addAll(ownParamsOf(n))
+					if (homeOnlyParams.isNotEmpty()) {
+						movingParams.addAll(homeOnlyParams)
+						for (v in partialVertices) perVertexParams[v].addAll(homeOnlyParams)
+					}
 				}
 			}
 
@@ -195,7 +258,20 @@ internal object CubismBoneLowering {
 			} else {
 				emptySet()
 			}
-			val gridParams = movingParams.filter { it !in blendParams }.take(MAX_GRID_AXES)
+			val candidateGridParams = movingParams.filter { it !in blendParams }
+			val gridParams = candidateGridParams.take(MAX_GRID_AXES)
+			if (candidateGridParams.size > MAX_GRID_AXES) {
+				notices.add(
+					ExportNotice.UnsupportedChange(
+						category = ExportEntityCategory.Drawable,
+						subject = mesh.id,
+						reason = ExportNoticeReason.KeyformAxesTruncated(
+							droppedParameterIds = candidateGridParams.drop(MAX_GRID_AXES),
+							maxAxes = MAX_GRID_AXES,
+						),
+					),
+				)
+			}
 
 			fun evalLocalDeltasAt(pose: Map<String, Float>): FloatArray {
 				val evaluated = IrDeformationEvaluator.evaluate(evalIr, pose)
@@ -204,7 +280,7 @@ internal object CubismBoneLowering {
 					val raw = pose[id] ?: defaults[id] ?: 0f
 					paramsById[id]?.let { normalizeParameterValue(it, raw) } ?: raw
 				}
-				val worldsAtPose = buildTransformWorlds(allDeformers, emptyList(), paramFn, { defaults[it] ?: 0f })
+				val worldsAtPose = buildTransformWorlds(allDeformers, emptyList(), paramFn, defaultValue)
 				val homeWorldAtPose = worldsAtPose[homeBoneId] ?: homeRestWorld
 				val localAtPose = IrMeshSpaceMapping(homeWorldAtPose).worldToLocal(worldYNeg, homeRestLocal, allVertexSet)
 				return FloatArray(localAtPose.size) { i -> localAtPose[i] - homeRestLocal[i] }
@@ -266,10 +342,84 @@ internal object CubismBoneLowering {
 				if (anyNonZero) KeyGrid(axes, cells) else null
 			}
 
-			// 5. Build corrective BlendBinding<MeshShape> for uncoupled blendParams (Cubism 5.0+).
-			val newShapes = ArrayList<BlendBinding<MeshShape>>(mesh.shapes.size + blendParams.size)
-			newShapes.addAll(mesh.shapes)
+			// 5. Rebase existing mesh.shapes from old parent space into homeBoneId space, then merge
+			// corrective BlendBinding<MeshShape> for uncoupled blendParams (Cubism 5.0+).
+			val newRefDeltas = newOffsets?.let { grid ->
+				meshGridDefaultDeltas(mesh.copy(offsets = grid), defaultValue)
+			}
+			val oldParentRestWorld = mesh.parent?.let { restWorlds[it] }
+			val homeMapping = IrMeshSpaceMapping(homeRestWorld)
+			val oldBase = geo.positions.shared()
+			val convertedExistingShapes = mesh.shapes.map { binding ->
+				binding.copy(
+					shapes = binding.shapes.mapIndexed { idx, form ->
+						if (form == null || idx == binding.neutralIndex) {
+							form
+						} else {
+							val oldDeltas = form.deltas.shared()
+							val worldYNeg = FloatArray(vertexCount * 2)
+							val scratch = FloatArray(2)
+							for (v in 0 until vertexCount) {
+								val c = v * 2
+								val lx = oldBase[c] + (if (c < oldDeltas.size) oldDeltas[c] else 0f)
+								val ly = oldBase[c + 1] + (if (c + 1 < oldDeltas.size) oldDeltas[c + 1] else 0f)
+								if (oldParentRestWorld != null) {
+									oldParentRestWorld.apply(lx, ly, scratch, 0)
+									worldYNeg[c] = scratch[0]
+									worldYNeg[c + 1] = -scratch[1]
+								} else {
+									worldYNeg[c] = lx
+									worldYNeg[c + 1] = -ly
+								}
+							}
+							val homeLocal = homeMapping.worldToLocal(worldYNeg, homeRestLocal, allVertexSet)
+							val converted = FloatArray(vertexCount * 2) { i ->
+								(homeLocal[i] - homeRestLocal[i]) + (newRefDeltas?.getOrNull(i) ?: 0f)
+							}
+							form.copy(deltas = Floats.wrap(converted))
+						}
+					},
+				)
+			}
+
+			val existingByParam = convertedExistingShapes.associateBy { it.parameter }
+			val newShapes = ArrayList<BlendBinding<MeshShape>>(convertedExistingShapes.size + blendParams.size)
+			val mergedParams = HashSet<String>()
+			for (existing in convertedExistingShapes) {
+				if (existing.parameter !in blendParams) {
+					newShapes.add(existing)
+					continue
+				}
+				mergedParams.add(existing.parameter)
+				val pid = existing.parameter
+				val boneKeys = sampleKeysFor(pid)
+				val mergedKeys = (existing.keys.shared().toList() + boneKeys.toList()).distinct().sorted().toFloatArray()
+				val def = existing.keys.shared().getOrNull(existing.neutralIndex) ?: defaults[pid] ?: 0f
+				val neutralIdx = mergedKeys.indexOfFirst { abs(it - def) < 1e-4f }.takeIf { it >= 0 } ?: 0
+				val shapes = mergedKeys.indices.map { idx ->
+					if (idx == neutralIdx) {
+						null
+					} else {
+						val value = mergedKeys[idx]
+						val boneDeltas = evalLocalDeltasAt(mapOf(pid to value))
+						val existingSample = sampleExistingShape(existing, value, mesh, newRefDeltas)
+						val combined = FloatArray(vertexCount * 2) { i ->
+							existingSample.deltas[i] + boneDeltas[i]
+						}
+						MeshShape(
+							deltas = Floats.wrap(combined),
+							drawOrder = existingSample.drawOrder,
+							opacity = existingSample.opacity,
+							multiply = existingSample.multiply,
+							screen = existingSample.screen,
+						)
+					}
+				}
+				newShapes.add(existing.copy(keys = Floats.wrap(mergedKeys), neutralIndex = neutralIdx, shapes = shapes))
+			}
+
 			for (pid in blendParams) {
+				if (pid in mergedParams || pid in existingByParam) continue
 				val keys = sampleKeysFor(pid)
 				val def = defaults[pid] ?: 0f
 				val neutralIdx = keys.indexOfFirst { abs(it - def) < 1e-4f }.takeIf { it >= 0 } ?: 0
@@ -280,8 +430,11 @@ internal object CubismBoneLowering {
 					} else {
 						val deltas = evalLocalDeltasAt(mapOf(pid to keys[idx]))
 						if (deltas.any { abs(it) > DELTA_EPS }) anyNonZero = true
+						val withRef = if (newRefDeltas == null) deltas else FloatArray(deltas.size) { i ->
+							deltas[i] + (newRefDeltas.getOrNull(i) ?: 0f)
+						}
 						MeshShape(
-							deltas = Floats.wrap(deltas),
+							deltas = Floats.wrap(withRef),
 							drawOrder = mesh.drawOrder,
 							opacity = mesh.opacity,
 							multiply = mesh.multiply,
@@ -308,6 +461,62 @@ internal object CubismBoneLowering {
 			bones = emptyList(),
 			meshes = loweredMeshes,
 		)
+	}
+
+	private class SampledMeshShape(
+		val deltas: FloatArray,
+		val drawOrder: Float,
+		val opacity: Float,
+		val multiply: Rgb,
+		val screen: Rgb,
+	)
+
+	private fun sampleExistingShape(
+		binding: BlendBinding<MeshShape>,
+		value: Float,
+		mesh: Mesh,
+		refDeltas: FloatArray?,
+	): SampledMeshShape {
+		val coordCount = mesh.geometry!!.positions.size
+		val outDeltas = FloatArray(coordCount) { i -> refDeltas?.getOrNull(i) ?: 0f }
+		var drawOrder = mesh.drawOrder
+		var opacity = mesh.opacity
+		var mr = mesh.multiply.red
+		var mg = mesh.multiply.green
+		var mb = mesh.multiply.blue
+		var sr = mesh.screen.red
+		var sg = mesh.screen.green
+		var sb = mesh.screen.blue
+		val keys = binding.keys.shared()
+		if (keys.size >= 2) {
+			var lo = 0
+			while (lo + 1 < keys.size && keys[lo + 1] <= value) lo++
+			val span = if (lo + 1 < keys.size) keys[lo + 1] - keys[lo] else 0f
+			val frac = when {
+				value <= keys[0] -> 0f
+				lo + 1 >= keys.size -> 0f
+				span > 0f -> (value - keys[lo]) / span
+				else -> 0f
+			}
+			fun accumulate(idx: Int, w: Float) {
+				if (idx == binding.neutralIndex || w <= 0f) return
+				val form = binding.shapes.getOrNull(idx) ?: return
+				val fd = form.deltas.shared()
+				val n = minOf(coordCount, fd.size)
+				for (i in 0 until n) outDeltas[i] += w * (fd[i] - (refDeltas?.getOrNull(i) ?: 0f))
+				drawOrder += w * (form.drawOrder - mesh.drawOrder)
+				opacity += w * (form.opacity - mesh.opacity)
+				mr += w * (form.multiply.red - mesh.multiply.red)
+				mg += w * (form.multiply.green - mesh.multiply.green)
+				mb += w * (form.multiply.blue - mesh.multiply.blue)
+				sr += w * (form.screen.red - mesh.screen.red)
+				sg += w * (form.screen.green - mesh.screen.green)
+				sb += w * (form.screen.blue - mesh.screen.blue)
+			}
+			accumulate(lo, 1f - frac)
+			if (frac > 0f) accumulate(lo + 1, frac)
+		}
+		return SampledMeshShape(outDeltas, drawOrder, opacity, Rgb(mr, mg, mb), Rgb(sr, sg, sb))
 	}
 
 	private fun isStraight(a: FloatArray, b: FloatArray, middle: FloatArray, tolerance: Float): Boolean {

@@ -140,7 +140,7 @@ interface WorkspaceQueries : WorkspaceStatePort {
     fun modifierStack(): kotlinx.serialization.json.JsonObject
     fun modifierPlan(request: kotlinx.serialization.json.JsonObject): kotlinx.serialization.json.JsonObject
     fun modifierApplyPlan(id: String, scope: String = "prefix"): kotlinx.serialization.json.JsonObject = error("Modifier apply planning is unavailable")
-    fun modifierConvertPreview(mode: String = "stack"): kotlinx.serialization.json.JsonObject = error("Modifier conversion preview is unavailable")
+    fun modifierConvertPreview(mode: String = "stack", onCheckpoint: () -> Unit = {}): kotlinx.serialization.json.JsonObject = error("Modifier conversion preview is unavailable")
 }
 
 /** A captured document's Layout state ([io.github.psd2live.project.WorkspaceLayout]) and the layers it applies to. */

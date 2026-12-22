@@ -141,7 +141,7 @@ internal object WorkspaceDeformPrimitiveEdits {
         if (sourceKind == "bone") {
             require(!sourceId.isNullOrBlank()) { "Bone influence requires source_id" }
         }
-        val blendMode = request["blend_mode"]?.jsonPrimitive?.contentOrNull ?: defaultBlendMode(sourceKind)
+        val requestedBlendMode = request["blend_mode"]?.jsonPrimitive?.contentOrNull
         val weights = request.getValue("weights").jsonArray
         val vertexIndices = request["vertex_indices"]?.jsonArray
         val vertexCount = drawable.mesh!!.vertexCount
@@ -152,13 +152,18 @@ internal object WorkspaceDeformPrimitiveEdits {
             require(vertexIndices.all { it.jsonPrimitive.int in 0 until vertexCount }) { "vertex_indices contains an out-of-range vertex index" }
         }
         val id = deterministicInfluenceId(drawable, sourceKind, sourceId, request["id"]?.jsonPrimitive?.contentOrNull)
+        val hasExisting = drawable.influences.any { it.id == id }
         return buildJsonObject {
             put("op", OP_INFLUENCE_PUT)
             put("mesh_id", drawable.id.raw)
             put("id", id)
             put("source_kind", sourceKind)
             if (sourceId != null) put("source_id", sourceId) else put("source_id", JsonNull)
-            put("blend_mode", blendMode)
+            if (requestedBlendMode != null) {
+                put("blend_mode", requestedBlendMode)
+            } else if (!hasExisting) {
+                put("blend_mode", defaultBlendMode(sourceKind))
+            }
             put("weights", weights)
             if (vertexIndices != null && vertexIndices.isNotEmpty()) put("vertex_indices", vertexIndices)
             request["intensity"]?.let { put("intensity", it) }
@@ -232,8 +237,22 @@ internal object WorkspaceDeformPrimitiveEdits {
         val parent = request["parent"]?.let { if (it is JsonNull) null else it.jsonPrimitive.contentOrNull }
         if (parent != null) {
             require(parent != id) { "Bone cannot parent itself: $id" }
-            val validParent = puppet.bones.any { it.id.raw == parent } || puppet.deformers.any { it.id.raw == parent }
-            require(validParent) { "Bone parent not found: $parent" }
+            val boneById = puppet.bones.associateBy { it.id.raw }
+            val deformerById = puppet.deformers.associateBy { it.id.raw }
+            require(parent in boneById || parent in deformerById) { "Bone parent not found: $parent" }
+            var cur: String? = parent
+            val visited = HashSet<String>()
+            while (cur != null && visited.add(cur)) {
+                require(cur != id) { "Bone parenting cycle detected involving $id and $parent" }
+                cur = boneById[cur]?.parent ?: deformerById[cur]?.parent?.raw
+            }
+        }
+        val minAngle = request["min_angle"]?.jsonPrimitive?.floatOrNull
+        val maxAngle = request["max_angle"]?.jsonPrimitive?.floatOrNull
+        if (minAngle != null && maxAngle != null) {
+            require(minAngle.isFinite() && maxAngle.isFinite() && minAngle <= maxAngle) {
+                "Bone min_angle ($minAngle) must be finite and <= max_angle ($maxAngle)"
+            }
         }
         return buildJsonObject {
             put("op", OP_BONE_PUT)
@@ -313,8 +332,8 @@ internal object WorkspaceDeformPrimitiveEdits {
         if (sourceKind == "bone") {
             require(!sourceId.isNullOrBlank()) { "Bone weight binding requires source_id" }
         }
-        val blendMode = edit["blend_mode"]?.jsonPrimitive?.contentOrNull ?: defaultBlendMode(sourceKind)
-        val intensity = edit["intensity"]?.jsonPrimitive?.floatOrNull ?: 1f
+        val requestedBlendMode = edit["blend_mode"]?.jsonPrimitive?.contentOrNull
+        val requestedIntensity = edit["intensity"]?.jsonPrimitive?.floatOrNull
         val requestedInfluenceId = edit["influence_id"]?.jsonPrimitive?.contentOrNull
         val groupId = edit["group_id"]?.jsonPrimitive?.contentOrNull
         val action = edit.getValue("action").jsonPrimitive.content
@@ -414,9 +433,9 @@ internal object WorkspaceDeformPrimitiveEdits {
                     put("id", inflId)
                     put("source_kind", sourceKind)
                     if (sourceId != null) put("source_id", sourceId) else put("source_id", JsonNull)
-                    put("blend_mode", existing?.blendMode?.name?.lowercase() ?: blendMode)
+                    put("blend_mode", requestedBlendMode ?: existing?.blendMode?.name?.lowercase() ?: defaultBlendMode(sourceKind))
                     put("weights", JsonArray(updated.map(::JsonPrimitive)))
-                    put("intensity", existing?.intensity ?: intensity)
+                    put("intensity", requestedIntensity ?: existing?.intensity ?: 1f)
                     val effectiveGroupId = groupId ?: existing?.groupId
                         ?: if (crossLayerSync) "sync_${sourceKind}_${sourceId ?: "root"}" else null
                     if (effectiveGroupId != null) put("group_id", effectiveGroupId)

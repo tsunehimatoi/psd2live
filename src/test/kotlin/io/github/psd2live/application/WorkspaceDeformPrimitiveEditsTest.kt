@@ -1,9 +1,14 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.core.DeformInfluenceJournal
 import io.github.psd2live.rig.model.*
 import kotlinx.serialization.json.*
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class WorkspaceDeformPrimitiveEditsTest {
@@ -161,5 +166,145 @@ class WorkspaceDeformPrimitiveEditsTest {
             assertEquals("sync_bone_Bone_Arm", obj.getValue("group_id").jsonPrimitive.content)
             assertTrue(obj.getValue("weights").jsonArray.any { it.jsonPrimitive.float > 0f })
         }
+    }
+
+    @Test
+    fun weightBindingHonorsUpdatedBlendModeAndIntensityAndPreservesExtraInfluenceFields() {
+        val intensityTrack = KeyformGrid<ChannelValue>(
+            axes = listOf(KeyformAxis(ParameterId("ParamMod"), floatArrayOf(0f, 1f))),
+            cells = listOf(
+                KeyformCell(intArrayOf(0), ChannelValue.Scalar(0.2f)),
+                KeyformCell(intArrayOf(1), ChannelValue.Scalar(1f)),
+            ),
+        )
+        val localOffsets = KeyformGrid(
+            axes = listOf(KeyformAxis(ParameterId("ParamMod"), floatArrayOf(0f, 1f))),
+            cells = listOf(
+                KeyformCell(intArrayOf(0), MeshDeltaForm(floatArrayOf(0f, 0f, 0f, 0f))),
+                KeyformCell(intArrayOf(1), MeshDeltaForm(floatArrayOf(5f, -3f, 2f, 4f))),
+            ),
+        )
+        val existingInfl = DeformInfluence(
+            source = InfluenceSource.Bone(BoneId("Bone_Arm")),
+            weights = floatArrayOf(0.8f, 0.4f),
+            blendMode = InfluenceBlendMode.SKIN_DQS,
+            vertexIndices = intArrayOf(1, 3),
+            intensity = 0.5f,
+            intensityChannels = listOf(intensityTrack),
+            sourceRestPositions = floatArrayOf(99f, 11f, 12f, 88f),
+            localOffsets = localOffsets,
+            id = "Infl_MeshA_bone_Bone_Arm",
+        )
+        val base = testPuppet()
+        val puppet = base.copy(
+            drawables = base.drawables.map { d ->
+                if (d.id == DrawableId("MeshA")) d.copy(influences = listOf(existingInfl)) else d
+            },
+        )
+
+        val cmds = WorkspaceDeformPrimitiveEdits.commands(
+            puppet,
+            WorkspaceDocumentOperation(
+                WorkspaceDeformPrimitiveEdits.OP_WEIGHT_BINDING_PAINT,
+                buildJsonObject {
+                    putJsonObject("edit") {
+                        put("action", "fill")
+                        put("value", 0.9f)
+                        put("targets", buildJsonArray { add("MeshA") })
+                        put("source_kind", "bone")
+                        put("source_id", "Bone_Arm")
+                        put("blend_mode", "skin_lbs")
+                        put("intensity", 0.75f)
+                    }
+                },
+            ),
+        )
+        val updatedPuppet = DeformInfluenceJournal.apply(puppet, cmds.single().jsonObject)
+        val updatedInfl = updatedPuppet.drawables.first { it.id == DrawableId("MeshA") }.influences.single()
+        assertEquals(InfluenceBlendMode.SKIN_LBS, updatedInfl.blendMode)
+        assertEquals(0.75f, updatedInfl.intensity, 1e-5f)
+        assertEquals(1, updatedInfl.intensityChannels.size, "Existing intensityChannels must be preserved")
+        val rest = assertNotNull(updatedInfl.sourceRestPositions, "Existing sourceRestPositions must be preserved and expanded")
+        assertEquals(8, rest.size)
+        assertEquals(99f, rest[1 * 2])
+        assertEquals(11f, rest[1 * 2 + 1])
+        assertEquals(12f, rest[3 * 2])
+        assertEquals(88f, rest[3 * 2 + 1])
+        val expandedOffsets = assertNotNull(updatedInfl.localOffsets, "Existing localOffsets must be preserved and expanded")
+        val deltas = expandedOffsets.cells[1].form.positionDeltas
+        assertEquals(8, deltas.size)
+        assertEquals(5f, deltas[1 * 2])
+        assertEquals(-3f, deltas[1 * 2 + 1])
+        assertEquals(2f, deltas[3 * 2])
+        assertEquals(4f, deltas[3 * 2 + 1])
+    }
+
+    @Test
+    fun rejectsMultiHopBoneCyclePlacesSliceInExplicitPartAndClampsBoneAngleDefault() {
+        val base = testPuppet()
+        val boneB = Bone(id = BoneId("Bone_Forearm"), name = "Forearm", parent = "Bone_Arm")
+        val partA = Part(PartId("PartA"), "Part A", listOf(OrgChild.Drawable(DrawableId("MeshA"))))
+        val partB = Part(PartId("PartB"), "Part B", emptyList())
+        val puppet = base.copy(
+            parts = listOf(partA, partB),
+            rootChildren = listOf(OrgChild.Part(partA.id), OrgChild.Part(partB.id)),
+            bones = base.bones + boneB,
+        )
+
+        // 1. Multi-hop cycle: reparenting Bone_Arm under Bone_Forearm (which is under Bone_Arm) must fail.
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceDeformPrimitiveEdits.commands(
+                puppet,
+                WorkspaceDocumentOperation(
+                    WorkspaceDeformPrimitiveEdits.OP_BONE_PUT,
+                    buildJsonObject {
+                        put("id", "Bone_Arm")
+                        put("parent", "Bone_Forearm")
+                        put("rest_x", 50f); put("rest_y", 50f); put("rest_angle", 0f); put("length", 80f)
+                    },
+                ),
+            )
+        }
+
+        // 2. Surface slice with explicit part_id must be placed in PartB, not next to host in PartA.
+        val sliceCmd = WorkspaceDeformPrimitiveEdits.commands(
+            puppet,
+            WorkspaceDocumentOperation(
+                WorkspaceDeformPrimitiveEdits.OP_SURFACE_SLICE_PUT,
+                buildJsonObject {
+                    put("id", "Slice_In_B")
+                    put("mesh_id", "MeshA")
+                    put("part_id", "PartB")
+                    put("indices", buildJsonArray { add(0); add(1); add(2) })
+                },
+            ),
+        ).single().jsonObject
+        val afterSlice = DeformInfluenceJournal.apply(puppet, sliceCmd)
+        val slice = afterSlice.surfaceSlices.single { it.id == DrawableId("Slice_In_B") }
+        assertEquals(PartId("PartB"), slice.partId)
+        assertFalse(afterSlice.parts.first { it.id == PartId("PartA") }.children.contains(OrgChild.Drawable(slice.id)))
+        assertTrue(afterSlice.parts.first { it.id == PartId("PartB") }.children.contains(OrgChild.Drawable(slice.id)))
+
+        // 3. Bone with positive-only range [10, 45] must clamp auto-created parameter default & keys into [10, 45].
+        val rangeBoneCmd = WorkspaceDeformPrimitiveEdits.commands(
+            puppet,
+            WorkspaceDocumentOperation(
+                WorkspaceDeformPrimitiveEdits.OP_BONE_PUT,
+                buildJsonObject {
+                    put("id", "Bone_PosRange")
+                    put("rest_x", 0f); put("rest_y", 0f); put("rest_angle", 0f); put("length", 40f)
+                    put("parameter_id", "ParamPosOnly")
+                    put("min_angle", 10f)
+                    put("max_angle", 45f)
+                },
+            ),
+        ).single().jsonObject
+        val afterBone = DeformInfluenceJournal.apply(puppet, rangeBoneCmd)
+        val param = afterBone.parameters.single { it.id == ParameterId("ParamPosOnly") }
+        assertEquals(10f, param.min)
+        assertEquals(10f, param.default)
+        assertEquals(45f, param.max)
+        val bone = afterBone.bones.single { it.id == BoneId("Bone_PosRange") }
+        assertContentEquals(floatArrayOf(10f, 45f), bone.geometryGrid!!.axes.single().keys)
     }
 }

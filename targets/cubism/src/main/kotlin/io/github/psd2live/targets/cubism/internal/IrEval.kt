@@ -1244,8 +1244,21 @@ internal object IrDeformationEvaluator {
 			val hostVerts = worldPositions[slice.meshId] ?: continue
 			val hostMesh = ir.meshes.firstOrNull { it.id == slice.meshId }
 			val hostParentWorld = hostMesh?.parent?.let { transformWorlds[it] }
-			val drawOrder = slice.channels.scalarAt(Channel.DRAW_ORDER, slice.drawOrder, paramValue)
+			var drawOrder = slice.channels.scalarAt(Channel.DRAW_ORDER, slice.drawOrder, paramValue)
 			var opacity = slice.channels.scalarAt(Channel.OPACITY, slice.opacity, paramValue).coerceIn(0f, 1f)
+			if (slice.shapes.isNotEmpty()) {
+				val refDrawOrder = slice.channels.scalarAt(Channel.DRAW_ORDER, slice.drawOrder, defaultValue)
+				val refOpacity = slice.channels.scalarAt(Channel.OPACITY, slice.opacity, defaultValue)
+				for (binding in slice.shapes) {
+					val active = activeBlendKeys(binding, paramValue(binding.parameter), limitMultiplier(binding.limits, paramValue))
+					for (key in active) {
+						val form = binding.shapes[key.keyIndex] ?: continue
+						drawOrder += key.weight * (form.drawOrder - refDrawOrder)
+						opacity += key.weight * (form.opacity - refOpacity)
+					}
+				}
+				opacity = opacity.coerceIn(0f, 1f)
+			}
 			hostParentWorld?.let { opacity = (opacity * it.accumulatedOpacity).coerceIn(0f, 1f) }
 			worldPositions[slice.id] = hostVerts
 			drawOrders[slice.id] = drawOrder

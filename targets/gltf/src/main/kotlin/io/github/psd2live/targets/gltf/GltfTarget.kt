@@ -20,6 +20,8 @@ import kotlin.math.min
  * Units are meters at `pixels_per_meter` (default 1000), y up, the canvas' bottom center at the origin.
  * Settings: `pixels_per_meter`, `clip_fps` (default 30), `clips` (default true), `sample_pairs` (default 48).
  */
+private class SkinAttributesResult(val jointsAccessor: Int, val weightsAccessor: Int, val usesStaticRoot: Boolean)
+
 public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget {
 	override val id: String = "gltf"
 	override val family: TargetFamily = TargetFamily.RIG
@@ -198,7 +200,7 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 
 		private val materials = ArrayList<J>()
 
-		private fun skinAttributes(mesh: Mesh, jointIndex: Map<String, Int>): Pair<Int, Int>? {
+		private fun skinAttributes(mesh: Mesh, jointIndex: Map<String, Int>, staticJointIndex: Int): SkinAttributesResult? {
 			val boneInfs = mesh.influences.filter { inf ->
 				val src = inf.source
 				src is InfluenceSource.Bone && src.boneId in jointIndex
@@ -228,10 +230,15 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 			if (perVertex.all { it.isEmpty() }) return null
 			val joints = ShortArray(vCount * 4)
 			val weights = FloatArray(vCount * 4)
+			var usesStaticRoot = false
 			for (v in 0 until vCount) {
 				val map = perVertex[v]
 				val sum = map.values.sum()
-				if (sum <= 1e-5f) map[0] = 1f
+				val residual = 1f - sum
+				if (residual > 1e-5f) {
+					map[staticJointIndex] = residual
+					usesStaticRoot = true
+				}
 				val top4 = map.entries.sortedByDescending { it.value }.take(4)
 				val norm = top4.sumOf { it.value.toDouble() }.toFloat().coerceAtLeast(1e-6f)
 				for (j in top4.indices) {
@@ -239,7 +246,7 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 					weights[v * 4 + j] = top4[j].value / norm
 				}
 			}
-			return uShorts4(joints) to floats(weights, 4, "VEC4", bounds = false)
+			return SkinAttributesResult(uShorts4(joints), floats(weights, 4, "VEC4", bounds = false), usesStaticRoot)
 		}
 
 		fun glb(): ByteArray {
@@ -252,6 +259,8 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 
 			val bones = orderedBones()
 			val jointIndex = bones.withIndex().associate { it.value.id to it.index }
+			val staticJointIndex = bones.size
+			var needsStaticRootJoint = false
 
 			for ((layer, mesh) in stacked.withIndex()) {
 				val g = mesh.geometry!!
@@ -261,7 +270,8 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 				val position = floats(place(positions, layer * layerGap), 3, "VEC3", bounds = true)
 				val defaultUv = floats(g.uvs.shared(), 2, "VEC2", bounds = false)
 				val targetAccessors = targets.map { J.obj("POSITION" to J.Num(floats(it.deltas, 3, "VEC3", bounds = true))) }
-				val skinAttrs = skinAttributes(mesh, jointIndex)
+				val skinAttrs = skinAttributes(mesh, jointIndex, staticJointIndex)
+				if (skinAttrs?.usesStaticRoot == true) needsStaticRootJoint = true
 
 				val slices = slicesByHost[mesh.id].orEmpty()
 					.withIndex()
@@ -274,7 +284,7 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 					val attrs = buildList<Pair<String, J>> {
 						add("POSITION" to J.Num(position))
 						add("TEXCOORD_0" to J.Num(defaultUv))
-						skinAttrs?.let { (jAcc, wAcc) -> add("JOINTS_0" to J.Num(jAcc)); add("WEIGHTS_0" to J.Num(wAcc)) }
+						skinAttrs?.let { add("JOINTS_0" to J.Num(it.jointsAccessor)); add("WEIGHTS_0" to J.Num(it.weightsAccessor)) }
 					}
 					listOf(J.obj(*listOfNotNull(
 						"attributes" to J.Obj(attrs),
@@ -289,7 +299,7 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 						val attrs = buildList<Pair<String, J>> {
 							add("POSITION" to J.Num(position))
 							add("TEXCOORD_0" to J.Num(uvAcc))
-							skinAttrs?.let { (jAcc, wAcc) -> add("JOINTS_0" to J.Num(jAcc)); add("WEIGHTS_0" to J.Num(wAcc)) }
+							skinAttrs?.let { add("JOINTS_0" to J.Num(it.jointsAccessor)); add("WEIGHTS_0" to J.Num(it.weightsAccessor)) }
 						}
 						J.obj(*listOfNotNull(
 							"attributes" to J.Obj(attrs),
@@ -334,7 +344,8 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 					if (pId != null) childJointNodes.getOrPut(pId) { ArrayList() } += nodeIdx
 					else rigChildren += nodeIdx
 				}
-				val ibm = FloatArray(bones.size * 16)
+				val totalJoints = bones.size + if (needsStaticRootJoint) 1 else 0
+				val ibm = FloatArray(totalJoints * 16)
 				for ((i, b) in bones.withIndex()) {
 					val w = worlds.getValue(b.id)
 					val pId = b.parent?.takeIf { it in worlds }
@@ -374,8 +385,15 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 						ibm[base + 0] = 1f; ibm[base + 5] = 1f; ibm[base + 10] = 1f; ibm[base + 15] = 1f
 					}
 				}
+				if (needsStaticRootJoint) {
+					val staticNodeIdx = jointNodeOffset + bones.size
+					rigChildren += staticNodeIdx
+					nodes += J.obj("name" to J.Str("static_root"))
+					val base = bones.size * 16
+					ibm[base + 0] = 1f; ibm[base + 5] = 1f; ibm[base + 10] = 1f; ibm[base + 15] = 1f
+				}
 				val ibmAccessor = floats(ibm, 16, "MAT4", bounds = false, target = null)
-				val jointNodes = bones.indices.map { J.Num(jointNodeOffset + it) }
+				val jointNodes = (0 until totalJoints).map { J.Num(jointNodeOffset + it) }
 				skins = listOf(J.obj("name" to J.Str("skeleton"), "joints" to J.arr(jointNodes), "inverseBindMatrices" to J.Num(ibmAccessor)))
 			}
 

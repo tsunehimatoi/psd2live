@@ -234,6 +234,12 @@ public object Moc3Target : ExportTarget {
 				Handling.APPROXIMATED,
 				note = "${notice.category} ID exceeds ${reason.recordByteWidth - 1} bytes; shortened and disambiguated to ${reason.writtenId} with sidecars updated",
 			)
+			is ExportNoticeReason.KeyformAxesTruncated -> LossEntry(
+				notice.subject ?: "*",
+				Feature.STRUCTURE,
+				Handling.APPROXIMATED,
+				note = "Keyform grid supports at most ${reason.maxAxes} axes; omitted parameters: ${reason.droppedParameterIds.joinToString(", ")}",
+			)
 			else -> LossEntry(
 				notice.subject ?: "*",
 				Feature.STRUCTURE,

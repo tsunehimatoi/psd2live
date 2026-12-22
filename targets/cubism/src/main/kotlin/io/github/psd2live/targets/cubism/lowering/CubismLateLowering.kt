@@ -25,7 +25,7 @@ internal object CubismLateLowering {
 		enableInfluenceCompat: Boolean = true,
 	): LoweredCubismRig {
 		val notices = ArrayList<ExportNotice>()
-		val bonesLowered = CubismBoneLowering.lower(ir, target)
+		val bonesLowered = CubismBoneLowering.lower(ir, target, notices)
 		val slicesLowered = CubismSliceLowering.lower(bonesLowered)
 		val influencesLowered = CubismInfluenceLowering.lower(slicesLowered, target, enableInfluenceCompat, notices)
 		return LoweredCubismRig(

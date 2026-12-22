@@ -57,6 +57,10 @@ public sealed interface ExportNoticeReason {
 	public data object GluePairIndexesPastUidTable : ExportNoticeReason
 
 	public data class KeyformCannotBundle(val rejection: KeyformBundleRejection) : ExportNoticeReason
+	public data class KeyformAxesTruncated(
+		val droppedParameterIds: List<String>,
+		val maxAxes: Int,
+	) : ExportNoticeReason
 	public data class AxisParameterHasNoSource(val parameterId: String) : ExportNoticeReason
 	public data class BlendShapeParameterHasNoSource(val parameterId: String) : ExportNoticeReason
 	public data class BlendShapeOnNormalParameter(val parameterId: String) : ExportNoticeReason

@@ -210,9 +210,8 @@ internal object WorkspaceModifierConversion {
         work.progress(.6f, "Verifying frozen rig")
         val pipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
         val verified = pipeline.buildPreview(finished.source, finished.config(), ProgressListener { _, _ -> work.checkpoint() })
-        val checkSims = compiled.advanced.simulations.isEmpty()
-        val previous = meaningful(RigIrCompiler.compile(model, tileArt = true, simulations = checkSims))
-        val next = meaningful(RigIrCompiler.compile(verified, tileArt = true, simulations = checkSims))
+        val previous = meaningful(RigIrCompiler.compile(model, tileArt = true, simulations = true))
+        val next = meaningful(RigIrCompiler.compile(verified, tileArt = true, simulations = true))
         val diff = if (previous == next) null else mismatch(previous, next)
         work.checkpoint()
         return Preview(

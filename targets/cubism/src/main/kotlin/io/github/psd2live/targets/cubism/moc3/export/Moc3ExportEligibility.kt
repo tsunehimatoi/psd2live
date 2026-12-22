@@ -22,15 +22,21 @@ internal fun resolveExportEligibility(
 	canvasToParentSpace: CanvasToParentSpace?,
 	options: Moc3ExportOptions = Moc3ExportOptions.Default,
 ): Moc3ExportEligibility {
-	val visibility = RigIrVisibility.filter(
+	val preExcluded = ir.meshes.mapNotNullTo(LinkedHashSet()) { mesh ->
+		mesh.id.takeIf {
+			mesh.geometry == null || (mesh.offsets == null && mesh.parent != null && canvasToParentSpace == null)
+		}
+	}
+	val visibility = RigIrVisibility.resolve(
 		ir,
 		RigIrVisibility.Options(
 			hiddenParts = options.exportHiddenParts,
 			hiddenMeshes = options.exportHiddenDrawables,
 			guideParts = options.exportGuideImageParts,
 		),
+		preExcludedMeshes = preExcluded,
 	)
-	val partByDrawable = RigIrVisibility.partByDrawable(ir)
+	val partByDrawable = visibility.partByDrawable
 	val partParentById = HashMap<String, String>()
 	for (part in ir.parts) {
 		for (child in part.children) {

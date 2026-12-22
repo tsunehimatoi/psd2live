@@ -143,8 +143,14 @@ internal object DeformInfluenceJournal {
         val drawable = model.drawables.firstOrNull { it.id == meshId } ?: return model
         val mesh = drawable.mesh ?: return model
         val source = parseSource(command)
-        val blendMode = parseBlendMode(command["blend_mode"]?.jsonPrimitive?.contentOrNull, source)
         val id = command["id"]?.jsonPrimitive?.contentOrNull ?: deterministicId(meshId.raw, source)
+        val prior = drawable.influences.firstOrNull { existing ->
+            existing.id == id || (existing.id == null && existing.source == source)
+        }
+        val blendMode = command["blend_mode"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
+            ?.let { parseBlendMode(it, source) }
+            ?: prior?.blendMode
+            ?: parseBlendMode(null, source)
         val weights = command.getValue("weights").jsonArray.map { it.jsonPrimitive.float }.toFloatArray()
         val vertexIndices = command["vertex_indices"]?.jsonArray?.map { it.jsonPrimitive.int }?.toIntArray() ?: IntArray(0)
         if (vertexIndices.isEmpty()) {
@@ -153,20 +159,33 @@ internal object DeformInfluenceJournal {
             require(weights.size == vertexIndices.size) { "Sparse influence weights (${weights.size}) must match vertex_indices (${vertexIndices.size})" }
             require(vertexIndices.all { it in 0 until mesh.vertexCount }) { "Sparse influence vertex index out of range" }
         }
-        val intensity = command["intensity"]?.jsonPrimitive?.float ?: 1f
-        val intensityChannels = command["intensity_channels"]?.jsonArray?.mapNotNull { entry ->
-            val obj = entry.jsonObject
-            val paramId = ParameterId(obj.getValue("parameter").jsonPrimitive.content)
-            val keys = obj.getValue("keys").jsonArray.map { it.jsonPrimitive.float }.toFloatArray()
-            val values = obj.getValue("values").jsonArray.map { it.jsonPrimitive.float }.toFloatArray()
-            if (keys.isEmpty() || keys.size != values.size) null
-            else KeyformGrid<ChannelValue>(
-                listOf(KeyformAxis(paramId, keys)),
-                keys.indices.map { i -> KeyformCell(intArrayOf(i), ChannelValue.Scalar(values[i]) as ChannelValue) },
-            )
-        }.orEmpty()
-        val groupId = command["group_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
-        val order = command["order"]?.jsonPrimitive?.int ?: 0
+        val intensity = command["intensity"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.floatOrNull
+            ?: prior?.intensity
+            ?: 1f
+        val intensityChannels = if ("intensity_channels" in command) {
+            command["intensity_channels"]?.takeUnless { it is JsonNull }?.jsonArray?.mapNotNull { entry ->
+                val obj = entry.jsonObject
+                val paramId = ParameterId(obj.getValue("parameter").jsonPrimitive.content)
+                val keys = obj.getValue("keys").jsonArray.map { it.jsonPrimitive.float }.toFloatArray()
+                val values = obj.getValue("values").jsonArray.map { it.jsonPrimitive.float }.toFloatArray()
+                if (keys.isEmpty() || keys.size != values.size) null
+                else KeyformGrid<ChannelValue>(
+                    listOf(KeyformAxis(paramId, keys)),
+                    keys.indices.map { i -> KeyformCell(intArrayOf(i), ChannelValue.Scalar(values[i]) as ChannelValue) },
+                )
+            }.orEmpty()
+        } else {
+            prior?.intensityChannels.orEmpty()
+        }
+        val groupId = if ("group_id" in command) {
+            command["group_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
+        } else {
+            prior?.groupId
+        }
+        val order = command["order"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.intOrNull ?: prior?.order ?: 0
+        val preservedSourceRest = preserveSourceRestPositions(prior, source, vertexIndices, mesh)
+        val preservedLocalOffsets = preserveLocalOffsets(prior, source, vertexIndices, mesh.vertexCount)
+        val preservedLocalShapes = preserveLocalShapes(prior, source, vertexIndices, mesh.vertexCount)
         val influence = DeformInfluence(
             source = source,
             weights = weights,
@@ -174,6 +193,9 @@ internal object DeformInfluenceJournal {
             vertexIndices = vertexIndices,
             intensity = intensity,
             intensityChannels = intensityChannels,
+            sourceRestPositions = preservedSourceRest,
+            localOffsets = preservedLocalOffsets,
+            localShapes = preservedLocalShapes,
             id = id,
             groupId = groupId,
             order = order,
@@ -186,6 +208,96 @@ internal object DeformInfluenceJournal {
                 d.copy(influences = filtered + influence)
             }
         })
+    }
+
+    private fun preserveSourceRestPositions(
+        prior: DeformInfluence?,
+        source: InfluenceSource,
+        newIndices: IntArray,
+        mesh: DrawableMesh,
+    ): FloatArray? {
+        if (prior == null || prior.source != source) return null
+        val oldRest = prior.sourceRestPositions ?: return null
+        if (prior.vertexIndices.contentEquals(newIndices)) return oldRest.copyOf()
+        if (prior.vertexIndices.isNotEmpty() && newIndices.isEmpty()) {
+            val dense = mesh.positions.copyOf()
+            for (k in prior.vertexIndices.indices) {
+                val v = prior.vertexIndices[k]
+                if (v in 0 until mesh.vertexCount && k * 2 + 1 < oldRest.size) {
+                    dense[v * 2] = oldRest[k * 2]
+                    dense[v * 2 + 1] = oldRest[k * 2 + 1]
+                }
+            }
+            return dense
+        }
+        return null
+    }
+
+    private fun expandSparseCoords(
+        oldCoords: FloatArray,
+        oldIndices: IntArray,
+        vertexCount: Int,
+    ): FloatArray {
+        val dense = FloatArray(vertexCount * 2)
+        for (k in oldIndices.indices) {
+            val v = oldIndices[k]
+            if (v in 0 until vertexCount && k * 2 + 1 < oldCoords.size) {
+                dense[v * 2] = oldCoords[k * 2]
+                dense[v * 2 + 1] = oldCoords[k * 2 + 1]
+            }
+        }
+        return dense
+    }
+
+    private fun preserveLocalOffsets(
+        prior: DeformInfluence?,
+        source: InfluenceSource,
+        newIndices: IntArray,
+        vertexCount: Int,
+    ): KeyformGrid<MeshDeltaForm>? {
+        if (prior == null || prior.source != source) return null
+        val oldOffsets = prior.localOffsets ?: return null
+        if (prior.vertexIndices.contentEquals(newIndices)) return oldOffsets
+        if (prior.vertexIndices.isNotEmpty() && newIndices.isEmpty()) {
+            return KeyformGrid(
+                axes = oldOffsets.axes,
+                cells = oldOffsets.cells.map { cell ->
+                    KeyformCell(
+                        coordinate = cell.coordinate,
+                        form = MeshDeltaForm(expandSparseCoords(cell.form.positionDeltas, prior.vertexIndices, vertexCount)),
+                    )
+                },
+            )
+        }
+        return null
+    }
+
+    private fun preserveLocalShapes(
+        prior: DeformInfluence?,
+        source: InfluenceSource,
+        newIndices: IntArray,
+        vertexCount: Int,
+    ): List<BlendShapeBinding<MeshForm>> {
+        if (prior == null || prior.source != source || prior.localShapes.isEmpty()) return emptyList()
+        if (prior.vertexIndices.contentEquals(newIndices)) return prior.localShapes
+        if (prior.vertexIndices.isNotEmpty() && newIndices.isEmpty()) {
+            return prior.localShapes.map { binding ->
+                binding.copy(
+                    forms = binding.forms.map { form ->
+                        form?.let {
+                            MeshForm(
+                                positionDeltas = expandSparseCoords(it.positionDeltas, prior.vertexIndices, vertexCount),
+                                drawOrder = it.drawOrder,
+                                opacity = it.opacity,
+                                multiplyColor = it.multiplyColor,
+                                screenColor = it.screenColor,
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        return emptyList()
     }
 
     private fun applyInfluenceDelete(model: PuppetModel, command: JsonObject): PuppetModel {
@@ -209,8 +321,9 @@ internal object DeformInfluenceJournal {
             ?: hostMesh.indices.copyOf()
         val drawOrder = command["draw_order"]?.jsonPrimitive?.float ?: host.drawOrder
         val opacity = command["opacity"]?.jsonPrimitive?.float ?: host.opacity
-        val partId = command["part_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.let(::PartId)
-            ?: model.partByDrawable()[hostId]
+        val requestedPartId = command["part_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.let(::PartId)
+        val hostPartId = model.partByDrawable()[hostId]
+        val partId = if (requestedPartId != null && model.parts.any { it.id == requestedPartId }) requestedPartId else hostPartId
         val layerId = command["layer_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
         val textureSourceRaw = command["texture_source_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
         var tileId = host.atlasTileId
@@ -256,13 +369,24 @@ internal object DeformInfluenceJournal {
             atlasTileId = tileId,
             userData = prior?.userData ?: "",
         )
-        fun children(old: List<OrgChild>): List<OrgChild> = old.filterNot { it == OrgChild.Drawable(sliceId) }.flatMap {
+        val placeInExplicitPart = partId != null && partId != hostPartId
+        fun stripSlice(old: List<OrgChild>): List<OrgChild> = old.filterNot { it == OrgChild.Drawable(sliceId) }
+        fun insertAfterHost(old: List<OrgChild>): List<OrgChild> = stripSlice(old).flatMap {
             if (it == OrgChild.Drawable(hostId)) listOf(it, OrgChild.Drawable(sliceId)) else listOf(it)
         }
+        val updatedParts = if (placeInExplicitPart) {
+            model.parts.map { p ->
+                val stripped = stripSlice(p.children)
+                if (p.id == partId) p.copy(children = stripped + OrgChild.Drawable(sliceId)) else p.copy(children = stripped)
+            }
+        } else {
+            model.parts.map { p -> p.copy(children = insertAfterHost(p.children)) }
+        }
+        val updatedRootChildren = if (placeInExplicitPart) stripSlice(model.rootChildren) else insertAfterHost(model.rootChildren)
         return model.copy(
             surfaceSlices = model.surfaceSlices.filterNot { it.id == sliceId } + slice,
-            parts = model.parts.map { it.copy(children = children(it.children)) },
-            rootChildren = children(model.rootChildren),
+            parts = updatedParts,
+            rootChildren = updatedRootChildren,
         ).withDerivedRenderRoot()
     }
 
@@ -280,24 +404,39 @@ internal object DeformInfluenceJournal {
         val boneId = BoneId(command.getValue("id").jsonPrimitive.content)
         val name = command["name"]?.jsonPrimitive?.contentOrNull ?: boneId.raw
         val parent = command["parent"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
+        if (parent != null) {
+            require(parent != boneId.raw) { "Bone cannot parent itself: ${boneId.raw}" }
+            val boneById = model.bones.associateBy { it.id.raw }
+            val deformerById = model.deformers.associateBy { it.id.raw }
+            var cur: String? = parent
+            val visited = HashSet<String>()
+            while (cur != null && visited.add(cur)) {
+                require(cur != boneId.raw) { "Bone parenting cycle detected involving ${boneId.raw} and $parent" }
+                cur = boneById[cur]?.parent ?: deformerById[cur]?.parent?.raw
+            }
+        }
         val partId = command["part_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.let(::PartId)
         val restX = command["rest_x"]?.jsonPrimitive?.float ?: 0f
         val restY = command["rest_y"]?.jsonPrimitive?.float ?: 0f
         val restAngle = command["rest_angle"]?.jsonPrimitive?.float ?: 0f
         val length = command["length"]?.jsonPrimitive?.float ?: 0f
         val paramRaw = command["parameter_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
-        val minAngle = command["min_angle"]?.jsonPrimitive?.float ?: -45f
-        val maxAngle = command["max_angle"]?.jsonPrimitive?.float ?: 45f
+        val rawMinAngle = command["min_angle"]?.jsonPrimitive?.float ?: -45f
+        val rawMaxAngle = command["max_angle"]?.jsonPrimitive?.float ?: 45f
+        val minAngle = minOf(rawMinAngle, rawMaxAngle)
+        val maxAngle = maxOf(rawMinAngle, rawMaxAngle)
         val direction = command["direction"]?.jsonPrimitive?.float ?: 1f
 
         var updated = model
         val grid = if (paramRaw != null) {
             val paramId = ParameterId(paramRaw)
-            if (updated.parameters.none { it.id == paramId }) {
+            val existingParam = updated.parameters.firstOrNull { it.id == paramId }
+            val defaultAngle = (existingParam?.default ?: 0f).coerceIn(minAngle, maxAngle)
+            if (existingParam == null) {
                 updated = updated.withParameterCreated(paramId, name, ParameterKind.NORMAL)
-                    .withParameterRange(paramId, minAngle, 0f, maxAngle)
+                    .withParameterRange(paramId, minAngle, defaultAngle, maxAngle)
             }
-            val keys = floatArrayOf(minAngle, 0f, maxAngle).distinct().sorted().toFloatArray()
+            val keys = floatArrayOf(minAngle, defaultAngle, maxAngle).distinct().sorted().toFloatArray()
             KeyformGrid(
                 listOf(KeyformAxis(paramId, keys)),
                 keys.indices.map { i -> KeyformCell(intArrayOf(i), RotationPivotForm(restX, restY, keys[i] * direction, 1f)) },

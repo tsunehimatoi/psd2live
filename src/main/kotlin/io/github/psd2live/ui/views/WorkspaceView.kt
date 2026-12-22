@@ -359,16 +359,22 @@ private fun buildHierarchySearchFilter(
 	deformerChildren: Map<String?, List<Deformer>>,
 	drawableChildren: Map<String?, List<io.github.psd2live.rig.model.Drawable>>,
 	overrides: Map<String, String?>,
+	bones: List<io.github.psd2live.rig.model.Bone> = emptyList(),
+	boneChildren: Map<String?, List<io.github.psd2live.rig.model.Bone>> = emptyMap(),
 ): HierarchySearchFilter {
 	val query = queryRaw.trim()
 	if (query.isEmpty()) return HierarchySearchFilter.Inactive
 
 	val deformerById = deformers.associateBy { it.id.raw }
 	val drawableById = drawables.associateBy { it.id.raw }
+	val boneById = bones.associateBy { it.id.raw }
 
 	val matched = linkedSetOf<String>()
 	for (d in deformers) {
 		if (d.name.contains(query, ignoreCase = true)) matched += d.id.raw
+	}
+	for (b in bones) {
+		if (b.name.contains(query, ignoreCase = true)) matched += b.id.raw
 	}
 	for (d in drawables) {
 		if (d.name.contains(query, ignoreCase = true)) matched += d.id.raw
@@ -385,6 +391,7 @@ private fun buildHierarchySearchFilter(
 
 	fun parentOf(id: String): String? {
 		deformerById[id]?.let { return effectiveParent(id, it.parent?.raw, overrides) }
+		boneById[id]?.let { return it.parent }
 		drawableById[id]?.let { return effectiveParent(id, it.parentDeformerId?.raw, overrides) }
 		return null
 	}
@@ -407,14 +414,20 @@ private fun buildHierarchySearchFilter(
 			val childId = child.id.raw
 			if (visible.add(childId)) addDescendants(childId)
 		}
+		for (child in boneChildren[id].orEmpty()) {
+			val childId = child.id.raw
+			if (visible.add(childId)) addDescendants(childId)
+		}
 		for (child in drawableChildren[id].orEmpty()) {
 			visible += child.id.raw
 		}
 	}
 
 	for (id in matched) {
-		if (id in deformerById) {
-			val hasKids = deformerChildren[id].orEmpty().isNotEmpty() || drawableChildren[id].orEmpty().isNotEmpty()
+		if (id in deformerById || id in boneById) {
+			val hasKids = deformerChildren[id].orEmpty().isNotEmpty() ||
+				boneChildren[id].orEmpty().isNotEmpty() ||
+				drawableChildren[id].orEmpty().isNotEmpty()
 			if (hasKids) expand += id
 			addDescendants(id)
 		}
@@ -433,13 +446,15 @@ private fun resolveCompactedChain(
 	start: Deformer,
 	deformerChildrenMap: Map<String?, List<Deformer>>,
 	drawableChildrenMap: Map<String?, List<io.github.psd2live.rig.model.Drawable>>,
+	boneChildrenMap: Map<String?, List<io.github.psd2live.rig.model.Bone>> = emptyMap(),
 ): CompactedDeformerChain {
 	val list = mutableListOf(start)
 	var current = start
 	while (true) {
 		val cDefs = deformerChildrenMap[current.id.raw].orEmpty()
 		val cDraws = drawableChildrenMap[current.id.raw].orEmpty()
-		if (cDefs.size == 1 && cDraws.isEmpty()) {
+		val cBones = boneChildrenMap[current.id.raw].orEmpty()
+		if (cDefs.size == 1 && cDraws.isEmpty() && cBones.isEmpty()) {
 			val next = cDefs.first()
 			list.add(next)
 			current = next
@@ -698,6 +713,14 @@ private sealed class HierarchyFlatRow {
 		val hasChildren: Boolean,
 	) : HierarchyFlatRow()
 
+	data class BoneRow(
+		override val rowKey: String,
+		val bone: io.github.psd2live.rig.model.Bone,
+		val depth: Int,
+		val isExpanded: Boolean,
+		val hasChildren: Boolean,
+	) : HierarchyFlatRow()
+
 	data class DrawableRow(
 		override val rowKey: String,
 		val drawable: io.github.psd2live.rig.model.Drawable,
@@ -707,6 +730,51 @@ private sealed class HierarchyFlatRow {
 		val ancestorPathActive: List<Boolean>,
 		val hasSelectedSiblingBelow: Boolean,
 	) : HierarchyFlatRow()
+}
+
+internal data class HierarchyBoneRowSummary(
+	val boneId: String,
+	val depth: Int,
+	val hasChildren: Boolean,
+)
+
+internal fun indexBoneChildrenByParent(
+	bones: List<io.github.psd2live.rig.model.Bone>,
+	knownDeformerIds: Set<String>,
+): Map<String?, List<io.github.psd2live.rig.model.Bone>> {
+	if (bones.isEmpty()) return emptyMap()
+	val knownBoneIds = bones.mapTo(HashSet()) { it.id.raw }
+	val map = LinkedHashMap<String?, MutableList<io.github.psd2live.rig.model.Bone>>()
+	for (bone in bones) {
+		val parentKey = bone.parent?.takeIf { it != bone.id.raw && (it in knownDeformerIds || it in knownBoneIds) }
+		map.getOrPut(parentKey) { ArrayList() }.add(bone)
+	}
+	return map
+}
+
+internal fun flattenBoneSubtree(
+	roots: List<io.github.psd2live.rig.model.Bone>,
+	boneChildrenMap: Map<String?, List<io.github.psd2live.rig.model.Bone>>,
+	expandedMap: Map<String, Boolean>,
+	baseDepth: Int,
+	isVisible: (String) -> Boolean = { true },
+	visitedBones: MutableSet<String> = HashSet(),
+): List<HierarchyBoneRowSummary> {
+	val out = ArrayList<HierarchyBoneRowSummary>()
+	fun visit(bone: io.github.psd2live.rig.model.Bone, depth: Int) {
+		val bId = bone.id.raw
+		if (!isVisible(bId) || !visitedBones.add(bId)) return
+		val children = boneChildrenMap[bId].orEmpty()
+		val visibleChildren = children.filter { isVisible(it.id.raw) }
+		val hasChildren = children.isNotEmpty()
+		val isExpanded = expandedMap[bId] != false
+		out.add(HierarchyBoneRowSummary(boneId = bId, depth = depth, hasChildren = hasChildren))
+		if (isExpanded && visibleChildren.isNotEmpty()) {
+			for (child in visibleChildren) visit(child, depth + 1)
+		}
+	}
+	for (root in roots) visit(root, baseDepth)
+	return out
 }
 
 private class HierarchyFlatData(
@@ -719,8 +787,10 @@ private class HierarchyFlatData(
 
 private fun buildHierarchyFlatData(
 	rootChains: List<CompactedDeformerChain>,
+	rootBones: List<io.github.psd2live.rig.model.Bone>,
 	rootDrawables: List<io.github.psd2live.rig.model.Drawable>,
 	childChainsByTailId: Map<String, List<CompactedDeformerChain>>,
+	boneChildrenMap: Map<String?, List<io.github.psd2live.rig.model.Bone>>,
 	drawableChildrenMap: Map<String?, List<io.github.psd2live.rig.model.Drawable>>,
 	expandedMap: Map<String, Boolean>,
 	managedBoneDeformers: Set<Any>,
@@ -730,13 +800,14 @@ private fun buildHierarchyFlatData(
 	selectedDrawableIds: Set<String>,
 	model: RigPreviewModel,
 ): HierarchyFlatData {
-	val rows = ArrayList<HierarchyFlatRow>(rootChains.size + rootDrawables.size + 32)
+	val rows = ArrayList<HierarchyFlatRow>(rootChains.size + rootBones.size + rootDrawables.size + 32)
 	val orderedMeshSelectIds = ArrayList<String>()
 	val seenSelectIds = HashSet<String>()
 	val flatMeshObjectIds = ArrayList<String>()
 	val drawableFlatIndexById = HashMap<String, Int>()
 	val usedRowKeys = HashSet<String>()
 	val visitedTails = HashSet<String>()
+	val visitedBones = HashSet<String>()
 	var stamp = 17
 
 	fun uniqueKey(base: String): String {
@@ -744,6 +815,34 @@ private fun buildHierarchyFlatData(
 		var suffix = 2
 		while (!usedRowKeys.add("$base#$suffix")) suffix++
 		return "$base#$suffix"
+	}
+
+	fun appendBone(bone: io.github.psd2live.rig.model.Bone, depth: Int) {
+		val bId = bone.id.raw
+		if (searchFilter.active && !searchFilter.isVisible(bId)) return
+		if (!visitedBones.add(bId)) return
+		val childBones = boneChildrenMap[bId].orEmpty()
+		val hasChildren = childBones.isNotEmpty()
+		val isExpanded = expandedMap[bId] ?: true
+		val key = uniqueKey("bone:$bId")
+		rows.add(
+			HierarchyFlatRow.BoneRow(
+				rowKey = key,
+				bone = bone,
+				depth = depth,
+				isExpanded = isExpanded,
+				hasChildren = hasChildren,
+			),
+		)
+		stamp = stamp * 31 + key.hashCode() * 3 + (if (isExpanded) 1 else 0)
+		if (isExpanded && hasChildren) {
+			val visibleChildren = if (searchFilter.active) {
+				childBones.filter { searchFilter.isVisible(it.id.raw) }
+			} else {
+				childBones
+			}
+			for (child in visibleChildren) appendBone(child, depth + 1)
+		}
 	}
 
 	fun appendDrawable(
@@ -793,8 +892,9 @@ private fun buildHierarchyFlatData(
 		val managed = managedBoneDeformers.isNotEmpty() && chain.deformers.any { (it.id as Any) in managedBoneDeformers }
 		val isExpanded = expandedMap[headId] ?: (!managed || searchFilter.active)
 		val childChains = childChainsByTailId[tailId].orEmpty()
+		val childBones = chain.deformers.flatMap { boneChildrenMap[it.id.raw].orEmpty() }
 		val childDrawables = drawableChildrenMap[tailId].orEmpty()
-		val hasChildren = childChains.isNotEmpty() || childDrawables.isNotEmpty()
+		val hasChildren = childChains.isNotEmpty() || childBones.isNotEmpty() || childDrawables.isNotEmpty()
 		val key = uniqueKey("def:$headId:$tailId")
 		rows.add(
 			HierarchyFlatRow.DeformerRow(
@@ -817,6 +917,11 @@ private fun buildHierarchyFlatData(
 			} else {
 				childChains
 			}
+			val visibleChildBones = if (searchFilter.active) {
+				childBones.filter { searchFilter.isVisible(it.id.raw) }
+			} else {
+				childBones
+			}
 			val visibleChildDrawables = if (searchFilter.active) {
 				childDrawables.filter { searchFilter.isVisible(it.id.raw) }
 			} else {
@@ -833,7 +938,7 @@ private fun buildHierarchyFlatData(
 			val anyDrawableOnPath = drawableOnPath.any { it }
 
 			for ((cIndex, childChain) in visibleChildChains.withIndex()) {
-				val isLast = (cIndex == visibleChildChains.lastIndex && visibleChildDrawables.isEmpty())
+				val isLast = (cIndex == visibleChildChains.lastIndex && visibleChildBones.isEmpty() && visibleChildDrawables.isEmpty())
 				var laterSelected = anyDrawableOnPath
 				if (!laterSelected) {
 					for (k in (cIndex + 1) until chainOnPath.size) {
@@ -853,6 +958,9 @@ private fun buildHierarchyFlatData(
 					ancestorPathActive = nextActivePath,
 					hasSelectedSiblingBelow = laterSelected,
 				)
+			}
+			for (childBone in visibleChildBones) {
+				appendBone(childBone, depth + 1)
 			}
 			for ((dIndex, childDrawable) in visibleChildDrawables.withIndex()) {
 				val isLast = (dIndex == visibleChildDrawables.lastIndex)
@@ -878,9 +986,10 @@ private fun buildHierarchyFlatData(
 	}
 
 	val visibleRootChains = if (searchFilter.active) rootChains.filter { searchFilter.isChainVisible(it) } else rootChains
+	val visibleRootBones = if (searchFilter.active) rootBones.filter { searchFilter.isVisible(it.id.raw) } else rootBones
 	val visibleRootDrawables = if (searchFilter.active) rootDrawables.filter { searchFilter.isVisible(it.id.raw) } else rootDrawables
 	for ((index, chain) in visibleRootChains.withIndex()) {
-		val isLast = index == visibleRootChains.lastIndex && visibleRootDrawables.isEmpty()
+		val isLast = index == visibleRootChains.lastIndex && visibleRootBones.isEmpty() && visibleRootDrawables.isEmpty()
 		appendChain(
 			chain = chain,
 			depth = 0,
@@ -889,6 +998,9 @@ private fun buildHierarchyFlatData(
 			ancestorPathActive = emptyList(),
 			hasSelectedSiblingBelow = false,
 		)
+	}
+	for (bone in visibleRootBones) {
+		appendBone(bone, depth = 0)
 	}
 	for ((index, drawable) in visibleRootDrawables.withIndex()) {
 		val isLast = index == visibleRootDrawables.lastIndex
@@ -1042,15 +1154,21 @@ private fun HierarchyTreeList(
 		onRevealDrawable = revealDrawable,
 	)
 
+	val bones = model.rig.puppet.bones
+	val boneById = remember(bones) { bones.associateBy { it.id.raw } }
+	val boneChildrenMap = remember(bones, deformerById) {
+		indexBoneChildrenByParent(bones, deformerById.keys)
+	}
 	val rootDeformers = deformerChildrenMap[null].orEmpty()
+	val rootBones = boneChildrenMap[null].orEmpty()
 	val rootDrawables = drawableChildrenMap[null].orEmpty()
 
 	// Resolve compacted chains for root deformers
-	val rootChains = remember(rootDeformers, deformerChildrenMap, drawableChildrenMap) {
-		rootDeformers.map { resolveCompactedChain(it, deformerChildrenMap, drawableChildrenMap) }
+	val rootChains = remember(rootDeformers, deformerChildrenMap, drawableChildrenMap, boneChildrenMap) {
+		rootDeformers.map { resolveCompactedChain(it, deformerChildrenMap, drawableChildrenMap, boneChildrenMap) }
 	}
 
-	val searchFilter = remember(searchQuery, deformers, drawables, deformerChildrenMap, drawableChildrenMap, parentOverrides) {
+	val searchFilter = remember(searchQuery, deformers, drawables, bones, deformerChildrenMap, drawableChildrenMap, boneChildrenMap, parentOverrides) {
 		buildHierarchySearchFilter(
 			queryRaw = searchQuery,
 			deformers = deformers,
@@ -1058,6 +1176,8 @@ private fun HierarchyTreeList(
 			deformerChildren = deformerChildrenMap,
 			drawableChildren = drawableChildrenMap,
 			overrides = parentOverrides,
+			bones = bones,
+			boneChildren = boneChildrenMap,
 		)
 	}
 
@@ -1083,23 +1203,25 @@ private fun HierarchyTreeList(
 	val managedBoneDeformers = remember(model.rig.skeletonBinding) {
 		model.rig.skeletonBinding?.bones.orEmpty().mapTo(HashSet<Any>()) { it.deformer as Any }
 	}
-	val childChainsByTailId = remember(deformerChildrenMap, drawableChildrenMap) {
+	val childChainsByTailId = remember(deformerChildrenMap, drawableChildrenMap, boneChildrenMap) {
 		buildMap<String, List<CompactedDeformerChain>> {
 			for ((parentId, children) in deformerChildrenMap) {
 				if (parentId != null && children.isNotEmpty()) {
-					put(parentId, children.map { resolveCompactedChain(it, deformerChildrenMap, drawableChildrenMap) })
+					put(parentId, children.map { resolveCompactedChain(it, deformerChildrenMap, drawableChildrenMap, boneChildrenMap) })
 				}
 			}
 		}
 	}
-	val selectedAncestorDeformerIds = remember(deformerById, drawableById, selectedDrawableIds, state.selectedDeformerId, parentOverrides) {
+	val selectedAncestorDeformerIds = remember(deformerById, boneById, drawableById, selectedDrawableIds, state.selectedDeformerId, parentOverrides) {
 		val ancestors = HashSet<String>()
 		fun collectAncestors(startParent: String?) {
 			var parent = startParent
 			val seen = HashSet<String>()
 			while (parent != null && seen.add(parent)) {
 				ancestors.add(parent)
-				parent = effectiveParent(parent, deformerById[parent]?.parent?.raw, parentOverrides)
+				val next = boneById[parent]?.parent
+					?: effectiveParent(parent, deformerById[parent]?.parent?.raw, parentOverrides)
+				parent = next
 			}
 		}
 		for (drawableId in selectedDrawableIds) {
@@ -1107,13 +1229,18 @@ private fun HierarchyTreeList(
 			collectAncestors(drawable?.let { effectiveParent(it.id.raw, it.parentDeformerId?.raw, parentOverrides) })
 		}
 		state.selectedDeformerId?.let { deformerId ->
-			val deformer = deformerById[deformerId]
-			collectAncestors(effectiveParent(deformerId, deformer?.parent?.raw, parentOverrides))
+			val bone = boneById[deformerId]
+			if (bone != null) {
+				collectAncestors(bone.parent)
+			} else {
+				val deformer = deformerById[deformerId]
+				collectAncestors(effectiveParent(deformerId, deformer?.parent?.raw, parentOverrides))
+			}
 		}
 		ancestors
 	}
 	val selectedDescendantLabelByAncestor = remember(
-		model, deformerById, drawableById, state.selectedLayerId, state.selectedDeformerId, selectedAncestorDeformerIds,
+		model, deformerById, boneById, drawableById, state.selectedLayerId, state.selectedDeformerId, selectedAncestorDeformerIds,
 	) {
 		if (selectedAncestorDeformerIds.isEmpty()) emptyMap()
 		else {
@@ -1122,7 +1249,9 @@ private fun HierarchyTreeList(
 					val drawableId = model.rig.ownLayerIdByDrawableId.entries.firstOrNull { it.value == state.selectedLayerId }?.key
 					drawableId?.let { drawableById[it]?.name } ?: state.selectedLayerId
 				}
-				state.selectedDeformerId != null -> deformerById[state.selectedDeformerId]?.name ?: state.selectedDeformerId
+				state.selectedDeformerId != null -> boneById[state.selectedDeformerId]?.name
+					?: deformerById[state.selectedDeformerId]?.name
+					?: state.selectedDeformerId
 				else -> null
 			}
 			if (label == null) emptyMap() else selectedAncestorDeformerIds.associateWith { label }
@@ -1130,8 +1259,10 @@ private fun HierarchyTreeList(
 	}
 	val flatHierarchy by remember(
 		rootChains,
+		rootBones,
 		rootDrawables,
 		childChainsByTailId,
+		boneChildrenMap,
 		drawableChildrenMap,
 		managedBoneDeformers,
 		searchFilter,
@@ -1143,8 +1274,10 @@ private fun HierarchyTreeList(
 		derivedStateOf {
 			buildHierarchyFlatData(
 				rootChains = rootChains,
+				rootBones = rootBones,
 				rootDrawables = rootDrawables,
 				childChainsByTailId = childChainsByTailId,
+				boneChildrenMap = boneChildrenMap,
 				drawableChildrenMap = drawableChildrenMap,
 				expandedMap = expandedMap,
 				managedBoneDeformers = managedBoneDeformers,
@@ -1461,7 +1594,13 @@ private fun HierarchyTreeList(
 				items(
 					items = flatHierarchy.rows,
 					key = { it.rowKey },
-					contentType = { if (it is HierarchyFlatRow.DeformerRow) "deformer" else "drawable" },
+					contentType = {
+						when (it) {
+							is HierarchyFlatRow.DeformerRow -> "deformer"
+							is HierarchyFlatRow.BoneRow -> "bone"
+							is HierarchyFlatRow.DrawableRow -> "drawable"
+						}
+					},
 				) { row ->
 					when (row) {
 						is HierarchyFlatRow.DeformerRow -> {
@@ -1480,41 +1619,56 @@ private fun HierarchyTreeList(
 								isScrolling = isTreeScrolling,
 								onRequestCreate = onRequestCreate,
 							)
-							val tailId = row.chain.tail.id.raw
-							val childBones = model.rig.puppet.bones.filter { it.parent == tailId }
-							if (childBones.isNotEmpty() && expandedMap[tailId] != false) {
-								for (bone in childBones) {
-									val boneSelected = state.selectedDeformerId == bone.id.raw
-									Row(
-										modifier = Modifier
-											.fillMaxWidth()
-											.height(TREE_ROW_HEIGHT_DP.dp)
-											.background(if (boneSelected) colors.accent.copy(alpha = 0.22f) else Color.Transparent)
-											.handCursor()
-											.clickable { viewModel.selectDeformer(bone.id.raw) }
-											.padding(start = (TREE_BASE_PADDING_DP + (row.depth + 1) * TREE_INDENT_STEP_DP).dp, end = 6.dp),
-										verticalAlignment = Alignment.CenterVertically,
-										horizontalArrangement = Arrangement.spacedBy(5.dp),
-									) {
-										HierarchyTypeIcon(
-											kind = HierarchyIconKind.BONE,
-											tint = if (boneSelected) colors.accent else colors.textPrimary,
-										)
-										Text(
-											text = bone.name,
-											style = typography.caption.copy(fontSize = 11.sp),
-											color = if (boneSelected) colors.accent else colors.textPrimary,
-											maxLines = 1,
-											overflow = TextOverflow.Ellipsis,
-											modifier = Modifier.weight(1f),
-										)
-										Text(
-											text = tr("canvas.hierarchy.boneBadge"),
-											style = typography.caption.copy(fontSize = 9.sp),
-											color = colors.textMuted,
+						}
+						is HierarchyFlatRow.BoneRow -> {
+							val bone = row.bone
+							val boneId = bone.id.raw
+							val boneSelected = state.selectedDeformerId == boneId
+							Row(
+								modifier = Modifier
+									.fillMaxWidth()
+									.height(TREE_ROW_HEIGHT_DP.dp)
+									.background(if (boneSelected) colors.accent.copy(alpha = 0.22f) else Color.Transparent)
+									.handCursor()
+									.clickable { viewModel.selectDeformer(boneId) }
+									.padding(start = (TREE_BASE_PADDING_DP + row.depth * TREE_INDENT_STEP_DP).dp, end = 6.dp),
+								verticalAlignment = Alignment.CenterVertically,
+								horizontalArrangement = Arrangement.spacedBy(4.dp),
+							) {
+								HierarchyTypeIcon(
+									kind = HierarchyIconKind.BONE,
+									tint = if (boneSelected) colors.accent else colors.textPrimary,
+								)
+								Box(
+									modifier = Modifier
+										.size(TREE_CHEVRON_WIDTH_DP.dp)
+										.handCursor()
+										.clickable(enabled = row.hasChildren) {
+											expandedMap[boneId] = !row.isExpanded
+										},
+									contentAlignment = Alignment.Center,
+								) {
+									if (row.hasChildren) {
+										IconChevron(
+											expanded = row.isExpanded,
+											modifier = Modifier.size(7.dp),
+											tint = if (boneSelected) colors.accent else colors.textMuted,
 										)
 									}
 								}
+								Text(
+									text = bone.name,
+									style = typography.caption.copy(fontSize = 11.sp),
+									color = if (boneSelected) colors.accent else colors.textPrimary,
+									maxLines = 1,
+									overflow = TextOverflow.Ellipsis,
+									modifier = Modifier.weight(1f),
+								)
+								Text(
+									text = tr("canvas.hierarchy.boneBadge"),
+									style = typography.caption.copy(fontSize = 9.sp),
+									color = colors.textMuted,
+								)
 							}
 						}
 						is HierarchyFlatRow.DrawableRow -> {

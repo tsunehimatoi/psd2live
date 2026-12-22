@@ -206,10 +206,14 @@ internal class WorkspaceReadSession(
             put("history_node_id", snapshot.historyHead); put("revision", snapshot.revision)
         })
     }
-    override fun modifierConvertPreview(mode: String): JsonObject {
+    override fun modifierConvertPreview(mode: String, onCheckpoint: () -> Unit): JsonObject {
         val snapshot = capture()
         val parsed = WorkspaceModifierConversion.Mode.parse(mode)
-        return WorkspaceModifierConversion.preview(snapshot.document, snapshot.model, parsed).toJson(snapshot)
+        val work = object : WorkspaceRasterWork {
+            override fun checkpoint() = onCheckpoint()
+            override fun progress(fraction: Float, message: String) = onCheckpoint()
+        }
+        return WorkspaceModifierConversion.preview(snapshot.document, snapshot.model, parsed, work).toJson(snapshot)
     }
     override fun generatedOverrideIssues(): List<GeneratedOverrideIssue> = read.runtime.capture?.model?.rig?.overrideIssues.orEmpty()
     override fun supersededEntryNotes(): List<SupersededEntryNote> = read.runtime.capture?.model?.rig?.supersededEntryNotes.orEmpty()

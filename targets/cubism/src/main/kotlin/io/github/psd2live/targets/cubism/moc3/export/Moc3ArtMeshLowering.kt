@@ -61,7 +61,8 @@ internal fun lowerArtMeshes(
 		val cellCount = maxOf(bundle?.cells?.size ?: 0, 1)
 		val triangleIndices =
 			ShortArray(indices.size) { index -> indices[index].toShort() }
-		if (drawable.page < 0) {
+		val effectivePage = context.ir.textures.bindings[drawable.id] ?: drawable.page
+		if (effectivePage < 0) {
 			noticeSink.unsupported(
 				ExportEntityCategory.Drawable,
 				drawable.id,
@@ -87,7 +88,7 @@ internal fun lowerArtMeshes(
 		}
 		ArtMesh(
 			id = ids.drawableId(drawable.id),
-			textureIndex = maxOf(context.ir.textures.bindings[drawable.id] ?: drawable.page, 0),
+			textureIndex = maxOf(effectivePage, 0),
 			constantFlags = constantFlagsOf(drawable, context.extendedBlendEnabled),
 			extendedBlend =
 				if (context.extendedBlendEnabled) packedBlendOf(drawable.blend, drawable.alphaBlend) else 0,
