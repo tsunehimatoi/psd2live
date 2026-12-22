@@ -49,7 +49,10 @@ import io.github.psd2live.targets.cubism.cmo3.format.type.CHashMap
 import io.github.psd2live.targets.cubism.internal.LayerBounds
 import io.github.psd2live.targets.cubism.internal.PngCodec
 import io.github.psd2live.targets.cubism.internal.RasterImage
-import io.github.psd2live.targets.cubism.internal.cropped
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 internal object Cmo3ImageChainBuilder {
 	internal class DrawableRegion(
@@ -515,6 +518,7 @@ internal object Cmo3ImageChainBuilder {
 		}
 
 	private const val COVERAGE_BLEED_MARGIN = 2
+	private val activeCropWebs = AtomicInteger(0)
 
 	private fun coverageMaskOf(
 		uvs: FloatArray,
@@ -551,10 +555,10 @@ internal object Cmo3ImageChainBuilder {
 				continue
 			}
 			val winding = if (doubledArea > 0.0) 1.0 else -1.0
-			val firstColumn = maxOf(0, kotlin.math.floor(minOf(cornerAx, cornerBx, cornerCx)).toInt().coerceIn(0, cropWidth - 1) - 1)
-			val lastColumn = minOf(cropWidth - 1, kotlin.math.ceil(maxOf(cornerAx, cornerBx, cornerCx)).toInt().coerceIn(0, cropWidth - 1) + 1)
-			val firstRow = maxOf(0, kotlin.math.floor(minOf(cornerAy, cornerBy, cornerCy)).toInt().coerceIn(0, cropHeight - 1) - 1)
-			val lastRow = minOf(cropHeight - 1, kotlin.math.ceil(maxOf(cornerAy, cornerBy, cornerCy)).toInt().coerceIn(0, cropHeight - 1) + 1)
+			val firstColumn = maxOf(0, floor(minOf(cornerAx, cornerBx, cornerCx)).toInt().coerceIn(0, cropWidth - 1) - 1)
+			val lastColumn = minOf(cropWidth - 1, ceil(maxOf(cornerAx, cornerBx, cornerCx)).toInt().coerceIn(0, cropWidth - 1) + 1)
+			val firstRow = maxOf(0, floor(minOf(cornerAy, cornerBy, cornerCy)).toInt().coerceIn(0, cropHeight - 1) - 1)
+			val lastRow = minOf(cropHeight - 1, ceil(maxOf(cornerAy, cornerBy, cornerCy)).toInt().coerceIn(0, cropHeight - 1) + 1)
 			// Precompute linear edge equations e(x, y) = dxStep * x + dyStep * y + c >= 0 once per triangle.
 			val ex0 = cornerBx - cornerAx; val ey0 = cornerBy - cornerAy
 			val dx0 = -winding * ey0; val dy0 = winding * ex0
@@ -565,19 +569,93 @@ internal object Cmo3ImageChainBuilder {
 			val ex2 = cornerAx - cornerCx; val ey2 = cornerAy - cornerCy
 			val dx2 = -winding * ey2; val dy2 = winding * ex2
 			val c2 = winding * (ey2 * cornerCx - ex2 * cornerCy) + 0.5 * (kotlin.math.abs(ex2) + kotlin.math.abs(ey2))
+			val invDx0 = if (dx0 != 0.0) 1.0 / dx0 else 0.0
+			val invDx1 = if (dx1 != 0.0) 1.0 / dx1 else 0.0
+			val invDx2 = if (dx2 != 0.0) 1.0 / dx2 else 0.0
 			val startX = firstColumn + 0.5
 			var rowE0 = dx0 * startX + dy0 * (firstRow + 0.5) + c0
 			var rowE1 = dx1 * startX + dy1 * (firstRow + 0.5) + c1
 			var rowE2 = dx2 * startX + dy2 * (firstRow + 0.5) + c2
 			for (rowIndex in firstRow..lastRow) {
-				var e0 = rowE0; var e1 = rowE1; var e2 = rowE2
-				val rowBase = rowIndex * cropWidth
-				for (columnIndex in firstColumn..lastColumn) {
-					val flatIndex = rowBase + columnIndex
-					if (!covered[flatIndex] && e0 >= 0.0 && e1 >= 0.0 && e2 >= 0.0) {
-						covered[flatIndex] = true
+				// Solve the 3 half-spaces e_k(c) = rowE_k + dx_k * (c - firstColumn) >= 0 on this scanline.
+				var lo = firstColumn
+				var hi = lastColumn
+				if (dx0 == 0.0) {
+					if (rowE0 < 0.0) hi = -1
+				} else if (dx0 > 0.0) {
+					if (rowE0 < 0.0) {
+						val req = -rowE0 * invDx0
+						if (req > (hi - firstColumn).toDouble()) {
+							hi = -1
+						} else {
+							val cut = firstColumn + ceil(req).toInt()
+							if (cut > lo) lo = cut
+						}
 					}
-					e0 += dx0; e1 += dx1; e2 += dx2
+				} else {
+					if (rowE0 < 0.0) {
+						hi = -1
+					} else {
+						val lim = -rowE0 * invDx0
+						if (lim < (hi - firstColumn).toDouble()) {
+							val cut = firstColumn + floor(lim).toInt()
+							if (cut < hi) hi = cut
+						}
+					}
+				}
+				if (lo <= hi) {
+					if (dx1 == 0.0) {
+						if (rowE1 < 0.0) hi = -1
+					} else if (dx1 > 0.0) {
+						if (rowE1 < 0.0) {
+							val req = -rowE1 * invDx1
+							if (req > (hi - firstColumn).toDouble()) {
+								hi = -1
+							} else {
+								val cut = firstColumn + ceil(req).toInt()
+								if (cut > lo) lo = cut
+							}
+						}
+					} else {
+						if (rowE1 < 0.0) {
+							hi = -1
+						} else {
+							val lim = -rowE1 * invDx1
+							if (lim < (hi - firstColumn).toDouble()) {
+								val cut = firstColumn + floor(lim).toInt()
+								if (cut < hi) hi = cut
+							}
+						}
+					}
+				}
+				if (lo <= hi) {
+					if (dx2 == 0.0) {
+						if (rowE2 < 0.0) hi = -1
+					} else if (dx2 > 0.0) {
+						if (rowE2 < 0.0) {
+							val req = -rowE2 * invDx2
+							if (req > (hi - firstColumn).toDouble()) {
+								hi = -1
+							} else {
+								val cut = firstColumn + ceil(req).toInt()
+								if (cut > lo) lo = cut
+							}
+						}
+					} else {
+						if (rowE2 < 0.0) {
+							hi = -1
+						} else {
+							val lim = -rowE2 * invDx2
+							if (lim < (hi - firstColumn).toDouble()) {
+								val cut = firstColumn + floor(lim).toInt()
+								if (cut < hi) hi = cut
+							}
+						}
+					}
+				}
+				if (lo <= hi) {
+					val rowBase = rowIndex * cropWidth
+					covered.fill(true, rowBase + lo, rowBase + hi + 1)
 				}
 				rowE0 += dy0; rowE1 += dy1; rowE2 += dy2
 			}
@@ -593,13 +671,14 @@ internal object Cmo3ImageChainBuilder {
 		for (rowIndex in 0 until height) {
 			val rowStart = rowIndex * width
 			var windowCount = 0
-			for (columnIndex in 0..minOf(margin, width - 1)) {
+			val initEnd = minOf(margin, width - 1)
+			for (columnIndex in 0..initEnd) {
 				if (covered[rowStart + columnIndex]) {
 					windowCount += 1
 				}
 			}
 			for (columnIndex in 0 until width) {
-				grownAcross[rowStart + columnIndex] = windowCount > 0
+				if (windowCount > 0) grownAcross[rowStart + columnIndex] = true
 				val leavingColumn = columnIndex - margin
 				val enteringColumn = columnIndex + margin + 1
 				if (leavingColumn >= 0 && covered[rowStart + leavingColumn]) {
@@ -610,23 +689,33 @@ internal object Cmo3ImageChainBuilder {
 				}
 			}
 		}
+		// Row-major vertical dilation avoids column-stride cache thrashing on large crops.
 		val grown = BooleanArray(covered.size)
-		for (columnIndex in 0 until width) {
-			var windowCount = 0
-			for (rowIndex in 0..minOf(margin, height - 1)) {
-				if (grownAcross[rowIndex * width + columnIndex]) {
-					windowCount += 1
+		val colCount = IntArray(width)
+		val initRows = minOf(margin, height - 1)
+		for (rowIndex in 0..initRows) {
+			val srcBase = rowIndex * width
+			for (x in 0 until width) {
+				if (grownAcross[srcBase + x]) colCount[x]++
+			}
+		}
+		for (rowIndex in 0 until height) {
+			val dstBase = rowIndex * width
+			for (x in 0 until width) {
+				if (colCount[x] > 0) grown[dstBase + x] = true
+			}
+			val leavingRow = rowIndex - margin
+			if (leavingRow >= 0) {
+				val leaveBase = leavingRow * width
+				for (x in 0 until width) {
+					if (grownAcross[leaveBase + x]) colCount[x]--
 				}
 			}
-			for (rowIndex in 0 until height) {
-				grown[rowIndex * width + columnIndex] = windowCount > 0
-				val leavingRow = rowIndex - margin
-				val enteringRow = rowIndex + margin + 1
-				if (leavingRow >= 0 && grownAcross[leavingRow * width + columnIndex]) {
-					windowCount -= 1
-				}
-				if (enteringRow < height && grownAcross[enteringRow * width + columnIndex]) {
-					windowCount += 1
+			val enteringRow = rowIndex + margin + 1
+			if (enteringRow < height) {
+				val enterBase = enteringRow * width
+				for (x in 0 until width) {
+					if (grownAcross[enterBase + x]) colCount[x]++
 				}
 			}
 		}
@@ -642,22 +731,220 @@ internal object Cmo3ImageChainBuilder {
 		coverage: BooleanArray?,
 	): RasterImage {
 		val cropRgba = ByteArray(cropWidth * cropHeight * 4)
+		val pageRgba = decodedPage.rgba
+		val pageWidth = decodedPage.width
 		for (rowIndex in 0 until cropHeight) {
-			val sourceOffset = ((y0 + rowIndex) * decodedPage.width + x0) * 4
+			val sourceOffset = ((y0 + rowIndex) * pageWidth + x0) * 4
 			val targetOffset = rowIndex * cropWidth * 4
-			decodedPage.rgba.copyInto(cropRgba, targetOffset, sourceOffset, sourceOffset + cropWidth * 4)
 			if (coverage == null) {
-				continue
-			}
-			for (columnIndex in 0 until cropWidth) {
-				if (coverage[rowIndex * cropWidth + columnIndex]) {
-					continue
+				System.arraycopy(pageRgba, sourceOffset, cropRgba, targetOffset, cropWidth * 4)
+			} else {
+				val covBase = rowIndex * cropWidth
+				var col = 0
+				while (col < cropWidth) {
+					while (col < cropWidth && !coverage[covBase + col]) col++
+					val runStart = col
+					while (col < cropWidth && coverage[covBase + col]) col++
+					if (col > runStart) {
+						System.arraycopy(pageRgba, sourceOffset + runStart * 4, cropRgba, targetOffset + runStart * 4, (col - runStart) * 4)
+					}
 				}
-				val pixelOffset = targetOffset + columnIndex * 4
-				cropRgba.fill(0, pixelOffset, pixelOffset + 4)
 			}
 		}
 		return RasterImage(cropWidth, cropHeight, cropRgba)
+	}
+
+	/**
+	 * Fused opaque-bounds scan + masked crop extraction: avoids allocating an intermediate full-size
+	 * masked buffer when the opaque region is smaller than the UV bounding box, while staying bit-identical.
+	 */
+	private fun trimmedMaskedCropOf(
+		decodedPage: RasterImage,
+		x0: Int,
+		y0: Int,
+		cropWidth: Int,
+		cropHeight: Int,
+		coverage: BooleanArray?,
+	): Pair<RasterImage, LayerBounds?> {
+		val pageRgba = decodedPage.rgba
+		val pageWidth = decodedPage.width
+		var left = cropWidth
+		var right = -1
+		var top = -1
+		var bottom = -1
+		for (row in 0 until cropHeight) {
+			var first = -1
+			var last = -1
+			val covBase = row * cropWidth
+			var alphaOffset = ((y0 + row) * pageWidth + x0) * 4 + 3
+			if (coverage == null) {
+				for (col in 0 until cropWidth) {
+					if (pageRgba[alphaOffset].toInt() != 0) {
+						if (first < 0) first = col
+						last = col
+					}
+					alphaOffset += 4
+				}
+			} else {
+				for (col in 0 until cropWidth) {
+					if (coverage[covBase + col] && pageRgba[alphaOffset].toInt() != 0) {
+						if (first < 0) first = col
+						last = col
+					}
+					alphaOffset += 4
+				}
+			}
+			if (first < 0) continue
+			if (top < 0) top = row
+			bottom = row
+			if (first < left) left = first
+			if (last > right) right = last
+		}
+		if (right < 0) {
+			return maskedCropOf(decodedPage, x0, y0, cropWidth, cropHeight, coverage) to null
+		}
+		val tw = right - left + 1
+		val th = bottom - top + 1
+		val bounds = LayerBounds(left, top, tw, th)
+		val trimmedRgba = ByteArray(tw * th * 4)
+		for (tr in 0 until th) {
+			val srcRow = y0 + top + tr
+			val srcBase = (srcRow * pageWidth + x0 + left) * 4
+			val dstBase = tr * tw * 4
+			if (coverage == null) {
+				System.arraycopy(pageRgba, srcBase, trimmedRgba, dstBase, tw * 4)
+			} else {
+				val covBase = (top + tr) * cropWidth + left
+				var col = 0
+				while (col < tw) {
+					while (col < tw && !coverage[covBase + col]) col++
+					val runStart = col
+					while (col < tw && coverage[covBase + col]) col++
+					if (col > runStart) {
+						System.arraycopy(pageRgba, srcBase + runStart * 4, trimmedRgba, dstBase + runStart * 4, (col - runStart) * 4)
+					}
+				}
+			}
+		}
+		return RasterImage(tw, th, trimmedRgba) to bounds
+	}
+
+	/**
+	 * Fast integer premultiplied-alpha thumbnail into a square [size]x[size] canvas.
+	 * Stride-caps per-cell taps to 4x4 so large patches stay O(size^2) instead of O(width*height).
+	 */
+	private fun fastFitIcon(raster: RasterImage, size: Int): RasterImage {
+		val square = ByteArray(size * size * 4)
+		val w = raster.width
+		val h = raster.height
+		if (w <= 0 || h <= 0) return RasterImage(size, size, square)
+		val src = raster.rgba
+		val scale = size.toDouble() / maxOf(w, h)
+		val fw = (w * scale).roundToInt().coerceIn(1, size)
+		val fh = (h * scale).roundToInt().coerceIn(1, size)
+		val ox = (size - fw) / 2
+		val oy = (size - fh) / 2
+		if (w <= fw && h <= fh) {
+			for (dy in 0 until fh) {
+				val sy = (dy * h) / fh
+				val srcRow = sy * w * 4
+				val dstRow = ((oy + dy) * size + ox) * 4
+				for (dx in 0 until fw) {
+					val sx = (dx * w) / fw
+					val s = srcRow + sx * 4
+					val d = dstRow + dx * 4
+					square[d] = src[s]
+					square[d + 1] = src[s + 1]
+					square[d + 2] = src[s + 2]
+					square[d + 3] = src[s + 3]
+				}
+			}
+			return RasterImage(size, size, square)
+		}
+		for (dy in 0 until fh) {
+			val sy0 = (dy * h) / fh
+			val sy1 = maxOf(sy0 + 1, ((dy + 1) * h) / fh)
+			val yStep = maxOf(1, (sy1 - sy0) / 4)
+			val dstRow = ((oy + dy) * size + ox) * 4
+			for (dx in 0 until fw) {
+				val sx0 = (dx * w) / fw
+				val sx1 = maxOf(sx0 + 1, ((dx + 1) * w) / fw)
+				val xStep = maxOf(1, (sx1 - sx0) / 4)
+				var rSum = 0L
+				var gSum = 0L
+				var bSum = 0L
+				var aSum = 0L
+				var count = 0L
+				var sy = sy0
+				while (sy < sy1) {
+					val rowBase = sy * w * 4
+					var sx = sx0
+					while (sx < sx1) {
+						val off = rowBase + sx * 4
+						val a = src[off + 3].toInt() and 0xFF
+						if (a != 0) {
+							rSum += (src[off].toInt() and 0xFF) * a
+							gSum += (src[off + 1].toInt() and 0xFF) * a
+							bSum += (src[off + 2].toInt() and 0xFF) * a
+							aSum += a
+						}
+						count++
+						sx += xStep
+					}
+					sy += yStep
+				}
+				if (aSum > 0L) {
+					val d = dstRow + dx * 4
+					square[d] = ((rSum + (aSum ushr 1)) / aSum).toInt().coerceIn(0, 255).toByte()
+					square[d + 1] = ((gSum + (aSum ushr 1)) / aSum).toInt().coerceIn(0, 255).toByte()
+					square[d + 2] = ((bSum + (aSum ushr 1)) / aSum).toInt().coerceIn(0, 255).toByte()
+					square[d + 3] = ((aSum + (count ushr 1)) / count).toInt().coerceIn(0, 255).toByte()
+				}
+			}
+		}
+		return RasterImage(size, size, square)
+	}
+
+	/** 2x2 premultiplied-alpha mipmap downsample for square power-of-two icons (64 -> 32 -> 16). */
+	private fun downsampleHalf(src: RasterImage): RasterImage {
+		val sw = src.width
+		val dw = sw ushr 1
+		val dh = src.height ushr 1
+		val rgba = src.rgba
+		val out = ByteArray(dw * dh * 4)
+		for (y in 0 until dh) {
+			val r0 = (y shl 1) * sw * 4
+			val r1 = r0 + sw * 4
+			val dstRow = y * dw * 4
+			for (x in 0 until dw) {
+				val c0 = x shl 3
+				val c1 = c0 + 4
+				val a00 = rgba[r0 + c0 + 3].toInt() and 0xFF
+				val a01 = rgba[r0 + c1 + 3].toInt() and 0xFF
+				val a10 = rgba[r1 + c0 + 3].toInt() and 0xFF
+				val a11 = rgba[r1 + c1 + 3].toInt() and 0xFF
+				val aSum = a00 + a01 + a10 + a11
+				if (aSum == 0) continue
+				val rSum = (rgba[r0 + c0].toInt() and 0xFF) * a00 +
+					(rgba[r0 + c1].toInt() and 0xFF) * a01 +
+					(rgba[r1 + c0].toInt() and 0xFF) * a10 +
+					(rgba[r1 + c1].toInt() and 0xFF) * a11
+				val gSum = (rgba[r0 + c0 + 1].toInt() and 0xFF) * a00 +
+					(rgba[r0 + c1 + 1].toInt() and 0xFF) * a01 +
+					(rgba[r1 + c0 + 1].toInt() and 0xFF) * a10 +
+					(rgba[r1 + c1 + 1].toInt() and 0xFF) * a11
+				val bSum = (rgba[r0 + c0 + 2].toInt() and 0xFF) * a00 +
+					(rgba[r0 + c1 + 2].toInt() and 0xFF) * a01 +
+					(rgba[r1 + c0 + 2].toInt() and 0xFF) * a10 +
+					(rgba[r1 + c1 + 2].toInt() and 0xFF) * a11
+				val d = dstRow + x * 4
+				out[d] = ((rSum + (aSum ushr 1)) / aSum).coerceIn(0, 255).toByte()
+				out[d + 1] = ((gSum + (aSum ushr 1)) / aSum).coerceIn(0, 255).toByte()
+				out[d + 2] = ((bSum + (aSum ushr 1)) / aSum).coerceIn(0, 255).toByte()
+				out[d + 3] = ((aSum + 2) ushr 2).toByte()
+			}
+		}
+		return RasterImage(dw, dh, out)
 	}
 
 	private class CropGroup(
@@ -863,21 +1150,31 @@ internal object Cmo3ImageChainBuilder {
 					val cropWidth = patch[2] - patch[0]
 					val cropHeight = patch[3] - patch[1]
 					val coverage = coverageMaskOf(region.uvs, region.indices, page.width, page.height, patch[0], patch[1], cropWidth, cropHeight)
-					val maskedCrop = maskedCropOf(decodedPage, patch[0], patch[1], cropWidth, cropHeight, coverage)
-					val opaqueBounds = opaqueBoundsOf(maskedCrop)
-					val trimmedCrop = if (opaqueBounds == null) maskedCrop else maskedCrop.cropped(opaqueBounds)
+					val (trimmedCrop, opaqueBounds) = trimmedMaskedCropOf(decodedPage, patch[0], patch[1], cropWidth, cropHeight, coverage)
+					val icon64Raster = fastFitIcon(trimmedCrop, 64)
+					val icon32Raster = downsampleHalf(icon64Raster)
+					val icon16Raster = downsampleHalf(icon32Raster)
 					PatchPixels(
 						trimmedCrop,
 						opaqueBounds,
 						PngCodec.write(trimmedCrop),
-						Cmo3Icons.iconPngOf(trimmedCrop, 16),
-						Cmo3Icons.iconPngOf(trimmedCrop, 32),
-						Cmo3Icons.iconPngOf(trimmedCrop, 64),
+						PngCodec.write(icon16Raster),
+						PngCodec.write(icon32Raster),
+						PngCodec.write(icon64Raster),
 					)
 				}
 			}
 		}
-		val patchPixels = patchJobs.entries.toList().parallelStream().map { (key, job) -> key to job() }.toList().toMap()
+		val concurrent = activeCropWebs.incrementAndGet()
+		val patchPixels = try {
+			if (concurrent == 1 && patchJobs.size > 4) {
+				patchJobs.entries.toList().parallelStream().map { (key, job) -> key to job() }.toList().toMap()
+			} else {
+				patchJobs.mapValues { (_, job) -> job() }
+			}
+		} finally {
+			activeCropWebs.decrementAndGet()
+		}
 		for (region in regions) {
 			val pageFit = fitAtlasPageToCanvasTransform(region.uvs, region.positions, page.width, page.height)
 			val patch = patchRectOf(region.uvs, page.width, page.height)
@@ -987,31 +1284,4 @@ internal object Cmo3ImageChainBuilder {
 		val icon32: ByteArray,
 		val icon64: ByteArray,
 	)
-
-	private fun opaqueBoundsOf(raster: RasterImage): LayerBounds? {
-		val width = raster.width
-		val rgba = raster.rgba
-		var left = width
-		var right = -1
-		var top = -1
-		var bottom = -1
-		for (row in 0 until raster.height) {
-			var first = -1
-			var last = -1
-			var offset = row * width * 4 + 3
-			for (column in 0 until width) {
-				if (rgba[offset].toInt() != 0) {
-					if (first < 0) first = column
-					last = column
-				}
-				offset += 4
-			}
-			if (first < 0) continue
-			if (top < 0) top = row
-			bottom = row
-			if (first < left) left = first
-			if (last > right) right = last
-		}
-		return if (right < 0) null else LayerBounds(left, top, right - left + 1, bottom - top + 1)
-	}
 }

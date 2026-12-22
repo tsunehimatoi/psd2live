@@ -54,7 +54,7 @@ internal class InMemoryV3ObjectStore : V3ObjectStore {
 
 	companion object {
 		fun computeObjectHash(type: PackObjectType, encoding: PackObjectEncoding, bytes: ByteArray): String {
-			val md = java.security.MessageDigest.getInstance("SHA-256")
+			val md = PackFileV3.threadLocalSha256()
 			md.update(type.code)
 			md.update(encoding.code)
 			md.update(bytes)

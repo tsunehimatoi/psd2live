@@ -4,6 +4,7 @@ import com.github.luben.zstd.Zstd
 import com.github.luben.zstd.ZstdCompressCtx
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.ByteArrayOutputStream
 import java.lang.ref.SoftReference
 import java.nio.ByteBuffer
@@ -205,6 +206,11 @@ internal object ByteShuffleFloatCodec {
 	}
 
 	fun encodeJson(value: JsonElement, preferBinaryFloat: Boolean = false): Pair<PackObjectEncoding, ByteArray> {
+		if (!preferBinaryFloat && value is JsonPrimitive && value.isString) {
+			encodeUnescapedAsciiJsonString(value.content)?.let {
+				return PackObjectEncoding.CANONICAL_JSON to it
+			}
+		}
 		if (preferBinaryFloat) {
 			val packed = PackedJson.encode(value)
 			// Check if PackedJson actually extracted float arrays (flag byte == 0 and arrayCount > 0)
@@ -220,9 +226,48 @@ internal object ByteShuffleFloatCodec {
 	}
 
 	fun decodeJson(encoding: PackObjectEncoding, bytes: ByteArray): JsonElement = when (encoding) {
-		PackObjectEncoding.CANONICAL_JSON -> json.parseToJsonElement(bytes.decodeToString())
+		PackObjectEncoding.CANONICAL_JSON -> {
+			decodeUnescapedAsciiJsonString(bytes) ?: json.parseToJsonElement(bytes.decodeToString())
+		}
 		PackObjectEncoding.BINARY_FLOAT_JSON -> PackedJson.decode(bytes)
 		else -> throw IllegalArgumentException("Expected JSON object encoding, got $encoding")
+	}
+
+	/**
+	 * Fast-path JSON encoder for pure printable ASCII strings requiring no escapes (such as Base64 blobs).
+	 * Produces byte-for-byte identical output to `JsonPrimitive(content).toString().encodeToByteArray()`
+	 * without char-by-char `StringBuilder` escaping or intermediate UTF-8 transcoding.
+	 */
+	internal fun encodeUnescapedAsciiJsonString(content: String): ByteArray? {
+		val n = content.length
+		val out = ByteArray(n + 2)
+		out[0] = '"'.code.toByte()
+		var i = 0
+		while (i < n) {
+			val c = content[i].code
+			if (c < 0x20 || c > 0x7E || c == 0x22 || c == 0x5C) return null
+			out[i + 1] = c.toByte()
+			i++
+		}
+		out[n + 1] = '"'.code.toByte()
+		return out
+	}
+
+	/**
+	 * Fast-path JSON decoder for single unescaped printable ASCII JSON string blobs.
+	 * Falls back to full `Json.parseToJsonElement` on any escape, quote, control byte, or non-ASCII byte.
+	 */
+	internal fun decodeUnescapedAsciiJsonString(bytes: ByteArray): JsonPrimitive? {
+		val n = bytes.size
+		if (n < 2 || bytes[0] != '"'.code.toByte() || bytes[n - 1] != '"'.code.toByte()) return null
+		val end = n - 1
+		var i = 1
+		while (i < end) {
+			val b = bytes[i].toInt() and 0xFF
+			if (b < 0x20 || b > 0x7E || b == 0x22 || b == 0x5C) return null
+			i++
+		}
+		return JsonPrimitive(String(bytes, 1, n - 2, Charsets.ISO_8859_1))
 	}
 }
 
@@ -312,6 +357,34 @@ internal object PackFileV3Writer {
 		val uncompressedSize: Int,
 	)
 
+	private val BASE64_ZIP_PREFIX = "UEsDB".encodeToByteArray()
+	private val BASE64_CAFF_PREFIX = "Q0FG".encodeToByteArray()
+	private val BASE64_PNG_PREFIX = "iVBOR".encodeToByteArray()
+	private const val INCOMPRESSIBLE_MIN_BYTES = 256 * 1024
+
+	private fun matchesPrefix(bytes: ByteArray, offset: Int, prefix: ByteArray): Boolean {
+		if (offset + prefix.size > bytes.size) return false
+		for (i in prefix.indices) {
+			if (bytes[offset + i] != prefix[i]) return false
+		}
+		return true
+	}
+
+	internal fun isIncompressibleObject(obj: PackObjectInput): Boolean {
+		val b = obj.bytes
+		if (b.size < INCOMPRESSIBLE_MIN_BYTES) return false
+		if (obj.pathKey == "rig/importedCmo3") return true
+		if (b[0] == '"'.code.toByte()) {
+			if (matchesPrefix(b, 1, BASE64_ZIP_PREFIX) ||
+				matchesPrefix(b, 1, BASE64_CAFF_PREFIX) ||
+				matchesPrefix(b, 1, BASE64_PNG_PREFIX)
+			) {
+				return true
+			}
+		}
+		return false
+	}
+
 	fun write(
 		objects: Collection<PackObjectInput>,
 		compressionLevel: Int = ZstdFrameCodec.LEVEL_INCREMENTAL,
@@ -325,68 +398,91 @@ internal object PackFileV3Writer {
 			compareBy<PackObjectInput>({ it.type.code }, { it.pathKey }, { it.commitOrder }, { it.hash })
 		)
 
-		val packOut = ByteArrayOutputStream()
-		// Reserve 20-byte header: magic(4) + version(2) + flags(2) + frameCount(4) + frameTableOffset(8)
-		packOut.write(ByteArray(20))
-
-		val frames = ArrayList<FrameMeta>()
-		val frameHeaderBytes = ByteArray(13)
-		val frameHeaderBuf = ByteBuffer.wrap(frameHeaderBytes).order(ByteOrder.BIG_ENDIAN)
 		var usesZstd = false
 		var usesDeflate = false
-		val rawFrames = ArrayList<ByteArray>()
+		class PendingFrame(val raw: ByteArray, val skipCompression: Boolean)
+		class CompressedFrame(val rawSize: Int, val crc: Int, val codec: PackFrameCodec, val data: ByteArray)
+
+		val pendingFrames = ArrayList<PendingFrame>()
+		val allCompressedFrames = ArrayList<CompressedFrame>()
 		val frameBatchSize = minOf(Runtime.getRuntime().availableProcessors().coerceAtLeast(1), 8)
 		val indexRecords = ArrayList<IndexRecord>(sorted.size)
-		val frameBuf = ByteArrayOutputStream()
+		val frameBuf = ByteArrayOutputStream(minOf(frameTargetBytes, 65_536))
 		val recHeaderBytes = ByteArray(6)
 		val recHeaderBuf = ByteBuffer.wrap(recHeaderBytes).order(ByteOrder.BIG_ENDIAN)
 		var totalUncompressed = 0L
 
-		class CompressedFrame(val rawSize: Int, val crc: Int, val codec: PackFrameCodec, val data: ByteArray)
-		fun compressOne(raw: ByteArray): CompressedFrame {
-			val (codec, compressed) = ZstdFrameCodec.compress(raw, compressionLevel, forceDeflate)
-			return CompressedFrame(raw.size, PackFileV3.crc32(raw), codec, compressed)
-		}
-		fun drainRawFrames() {
-			if (rawFrames.isEmpty()) return
-			val compressedFrames = if (rawFrames.size > 1) {
-				rawFrames.parallelStream().map(::compressOne).toList()
-			} else {
-				rawFrames.map(::compressOne)
+		fun compressOne(pf: PendingFrame): CompressedFrame {
+			val raw = pf.raw
+			val crc = PackFileV3.crc32(raw)
+			if (pf.skipCompression) {
+				return CompressedFrame(raw.size, crc, PackFrameCodec.RAW, raw)
 			}
-			rawFrames.clear()
+			val (codec, compressed) = ZstdFrameCodec.compress(raw, compressionLevel, forceDeflate)
+			return CompressedFrame(raw.size, crc, codec, compressed)
+		}
+		fun drainPendingFrames() {
+			if (pendingFrames.isEmpty()) return
+			val compressedFrames = if (pendingFrames.size > 1) {
+				pendingFrames.parallelStream().map(::compressOne).toList()
+			} else {
+				pendingFrames.map(::compressOne)
+			}
+			pendingFrames.clear()
 			for (cf in compressedFrames) {
 				when (cf.codec) {
 					PackFrameCodec.ZSTD -> usesZstd = true
 					PackFrameCodec.DEFLATE -> usesDeflate = true
 					PackFrameCodec.RAW -> Unit
 				}
-				val frameOffset = packOut.size().toLong()
-				frameHeaderBuf.clear()
-				frameHeaderBuf.put(cf.codec.code)
-				frameHeaderBuf.putInt(cf.rawSize)
-				frameHeaderBuf.putInt(cf.data.size)
-				frameHeaderBuf.putInt(cf.crc)
-				packOut.write(frameHeaderBytes)
-				packOut.write(cf.data)
-				frames += FrameMeta(frameOffset, 13 + cf.data.size, cf.rawSize)
+				allCompressedFrames += cf
 			}
 		}
-		fun flushRawFrame() {
+		fun enqueueFrame(raw: ByteArray, skipCompression: Boolean) {
+			totalUncompressed += raw.size
+			pendingFrames += PendingFrame(raw, skipCompression)
+			if (pendingFrames.size >= frameBatchSize) drainPendingFrames()
+		}
+		fun flushFrameBuf() {
 			if (frameBuf.size() == 0) return
 			val raw = frameBuf.toByteArray()
 			frameBuf.reset()
-			totalUncompressed += raw.size
-			rawFrames += raw
-			if (rawFrames.size >= frameBatchSize) drainRawFrames()
+			enqueueFrame(raw, skipCompression = false)
 		}
 
+		val allowRawSkip = compressionLevel < ZstdFrameCodec.LEVEL_REPACK && !forceDeflate
 		for (obj in sorted) {
 			val recordSize = 6 + obj.bytes.size
-			if (frameBuf.size() > 0 && frameBuf.size() + recordSize > frameTargetBytes) {
-				flushRawFrame()
+			val skipComp = allowRawSkip && isIncompressibleObject(obj)
+			if (skipComp || recordSize >= frameTargetBytes) {
+				// Emit dedicated single-object frame with one exact allocation (avoids ByteArrayOutputStream doubling).
+				flushFrameBuf()
+				val frameIndex = allCompressedFrames.size + pendingFrames.size
+				val raw = ByteArray(recordSize)
+				raw[0] = obj.type.code
+				raw[1] = obj.encoding.code
+				val len = obj.bytes.size
+				raw[2] = (len ushr 24).toByte()
+				raw[3] = (len ushr 16).toByte()
+				raw[4] = (len ushr 8).toByte()
+				raw[5] = len.toByte()
+				System.arraycopy(obj.bytes, 0, raw, 6, len)
+				enqueueFrame(raw, skipCompression = skipComp)
+				indexRecords += IndexRecord(
+					hashHex = obj.hash,
+					hashBytes = PackFileV3.hexToBytes(obj.hash),
+					frameIndex = frameIndex,
+					offsetInFrame = 0,
+					recordLen = recordSize,
+					type = obj.type,
+					encoding = obj.encoding,
+				)
+				continue
 			}
-			val frameIndex = frames.size + rawFrames.size
+			if (frameBuf.size() > 0 && frameBuf.size() + recordSize > frameTargetBytes) {
+				flushFrameBuf()
+			}
+			val frameIndex = allCompressedFrames.size + pendingFrames.size
 			val offsetInFrame = frameBuf.size()
 			recHeaderBuf.clear()
 			recHeaderBuf.put(obj.type.code)
@@ -404,30 +500,49 @@ internal object PackFileV3Writer {
 				encoding = obj.encoding,
 			)
 		}
-		flushRawFrame()
-		drainRawFrames()
+		flushFrameBuf()
+		drainPendingFrames()
 
-		val frameTableOffset = packOut.size().toLong()
-		val tableBuf = ByteBuffer.allocate(frames.size * 16 + 16).order(ByteOrder.BIG_ENDIAN)
+		// Assemble packfile in one exact allocation (eliminates ByteArrayOutputStream doubling and final copy).
+		var payloadBytesTotal = 20L
+		for (cf in allCompressedFrames) {
+			payloadBytesTotal += 13L + cf.data.size.toLong()
+		}
+		val frameTableOffset = payloadBytesTotal
+		val totalPackSize = Math.toIntExact(frameTableOffset + allCompressedFrames.size.toLong() * 16L + 16L)
+		val packBytes = ByteArray(totalPackSize)
+		val packBuf = ByteBuffer.wrap(packBytes).order(ByteOrder.BIG_ENDIAN)
+		// Header: magic(4) + version(2) + flags(2) + frameCount(4) + frameTableOffset(8)
+		packBuf.put(PackFileV3.PACK_MAGIC)
+		packBuf.putShort(PackFileV3.FORMAT_VERSION)
+		packBuf.putShort(0)
+		packBuf.putInt(allCompressedFrames.size)
+		packBuf.putLong(frameTableOffset)
+
+		val frames = ArrayList<FrameMeta>(allCompressedFrames.size)
+		var cursor = 20
+		for (cf in allCompressedFrames) {
+			val frameOffset = cursor.toLong()
+			packBuf.position(cursor)
+			packBuf.put(cf.codec.code)
+			packBuf.putInt(cf.rawSize)
+			packBuf.putInt(cf.data.size)
+			packBuf.putInt(cf.crc)
+			cursor += 13
+			System.arraycopy(cf.data, 0, packBytes, cursor, cf.data.size)
+			cursor += cf.data.size
+			frames += FrameMeta(frameOffset, 13 + cf.data.size, cf.rawSize)
+		}
+		packBuf.position(cursor)
 		for (frame in frames) {
-			tableBuf.putLong(frame.fileOffset)
-			tableBuf.putInt(frame.compressedSize)
-			tableBuf.putInt(frame.uncompressedSize)
+			packBuf.putLong(frame.fileOffset)
+			packBuf.putInt(frame.compressedSize)
+			packBuf.putInt(frame.uncompressedSize)
 		}
 		// Footer: frameTableOffset(8) + frameCount(4) + magic(4)
-		tableBuf.putLong(frameTableOffset)
-		tableBuf.putInt(frames.size)
-		tableBuf.put(PackFileV3.PACK_MAGIC)
-		packOut.write(tableBuf.array())
-
-		val packBytes = packOut.toByteArray()
-		// Patch header
-		ByteBuffer.wrap(packBytes, 0, 20).order(ByteOrder.BIG_ENDIAN)
-			.put(PackFileV3.PACK_MAGIC)
-			.putShort(PackFileV3.FORMAT_VERSION)
-			.putShort(0)
-			.putInt(frames.size)
-			.putLong(frameTableOffset)
+		packBuf.putLong(frameTableOffset)
+		packBuf.putInt(frames.size)
+		packBuf.put(PackFileV3.PACK_MAGIC)
 
 		val packShaBytes = PackFileV3.sha256Bytes(packBytes)
 		val packId = HexFormat.of().formatHex(packShaBytes).take(16)

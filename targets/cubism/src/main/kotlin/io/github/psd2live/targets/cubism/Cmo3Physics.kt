@@ -30,7 +30,10 @@ public object Cmo3Physics {
 		val parameterSet = root.parameterSourceSet as? CParameterSourceSet
 			?: error("The CMO3 model has no parameter set")
 		val parameters = elements(parameterSet._sources).filterIsInstance<CParameterSource>()
-		val parameterById = parameters.associateBy { ((it.id as? Id)?.idstr).orEmpty() }
+		val parameterById = parameters.mapNotNull { param ->
+			val id = (param.id as? Id)?.idstr?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+			id to param
+		}.toMap()
 		if (rules.isEmpty()) return 0
 		for (rule in rules) {
 			val setting = CPhysicsSettingsSource().apply {
@@ -38,12 +41,11 @@ public object Cmo3Physics {
 				guid = guid("CPhysicsSettingsGuid", rule.name)
 				id = Id("CPhysicsSettingId").apply { idstr = rule.id }
 				inputs = CArrayList<Any?>(
-					rule.inputs.map { inputRule -> input(rule, parameterById, inputRule) },
+					rule.inputs.mapNotNull { inputRule -> input(rule, parameterById, inputRule) },
 				)
 				outputs = CArrayList<Any?>(
-					rule.outputs.map { outputRule ->
-						val output = parameterById[outputRule.parameter]
-							?: error("Physics output parameter not found: ${outputRule.parameter}")
+					rule.outputs.mapNotNull { outputRule ->
+						val output = parameterById[outputRule.parameter] ?: return@mapNotNull null
 						CPhysicsOutput().apply {
 							guid = guid("CPhysicsDataGuid", "out_${rule.id}_${outputRule.parameter}")
 							destination = output.guid
@@ -83,8 +85,8 @@ public object Cmo3Physics {
 		rule: PhysicsGroup,
 		parameterById: Map<String, CParameterSource>,
 		input: PhysicsInput,
-	): CPhysicsInput {
-		val parameter = parameterById[input.parameter] ?: error("Physics input parameter not found: ${input.parameter}")
+	): CPhysicsInput? {
+		val parameter = parameterById[input.parameter] ?: return null
 		return CPhysicsInput().apply {
 			guid = guid("CPhysicsDataGuid", "in_${rule.id}_${input.parameter}")
 			source = parameter.guid

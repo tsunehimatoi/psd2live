@@ -112,4 +112,73 @@ class Cmo3PhysicsSourceTest {
 		assertEquals(0f, scaleA.y)
 		assertEquals(4f, outputs[2].angleScale)
 	}
+
+	@Test
+	fun cmo3PhysicsSkipsMissingAndBlankInputOrOutputParametersGracefully() {
+		val rgba = ByteArray(16 * 16 * 4) { 255.toByte() }
+		val png = Bytes.wrap(PngCodec.write(RasterImage(16, 16, rgba)))
+		val ir = RigIR(
+			canvas = Canvas(width = 64f, height = 64f),
+			authoring = Authoring(runtime = "Cubism53"),
+			parameters = listOf(
+				Parameter("ParamIn", "In", -30f, 30f, 0f),
+				Parameter("ParamOut", "Out", -1f, 1f, 0f),
+			),
+			parts = listOf(Part(id = "Part0", name = "Part0", children = listOf(ChildRef.MeshRef("Mesh0")), drawOrder = 500)),
+			meshes = listOf(
+				Mesh(
+					id = "Mesh0",
+					name = "Mesh0",
+					parent = null,
+					geometry = MeshGeometry(
+						positions = Floats.wrap(floatArrayOf(0f, 0f, 16f, 0f, 8f, 16f)),
+						uvs = Floats.wrap(floatArrayOf(0f, 0f, 1f, 0f, 0.5f, 1f)),
+						indices = Ints.wrap(intArrayOf(0, 1, 2)),
+					),
+					offsets = null,
+					drawOrder = 500f,
+					page = 0,
+				),
+			),
+			textures = Textures(pages = listOf(TexturePage(16, 16, png)), bindings = mapOf("Mesh0" to 0)),
+			physics = Physics(
+				groups = listOf(
+					PhysicsGroup(
+						id = "PhysPartial",
+						name = "Phys Partial",
+						inputs = listOf(
+							PhysicsInput("ParamIn", 50f, PhysicsSource.X, false),
+							PhysicsInput("ParamMissingIn", 40f, PhysicsSource.ANGLE, false),
+							PhysicsInput("", 20f, PhysicsSource.Y, false),
+						),
+						outputs = listOf(
+							PhysicsOutput("ParamMissingOut", 1, 2f, 80f, PhysicsSource.ANGLE, false),
+							PhysicsOutput("", 1, 1f, 50f, PhysicsSource.X, false),
+							PhysicsOutput("ParamOut", 1, 3f, 90f, PhysicsSource.ANGLE, true),
+						),
+						segments = listOf(PhysicsSegment(10f, 0.9f, 0.9f, 1.2f)),
+						normalization = PhysicsNormalization(-10f, 0f, 10f, -10f, 0f, 10f),
+					),
+				),
+				fps = 60f,
+			),
+		)
+
+		Compiler.export(Cmo3Target(), ir, ExportOptions("physics_missing")) { name, bytes ->
+			Files.write(temp.resolve(name), bytes)
+		}
+		val root = Cmo3.read(Files.readAllBytes(temp.resolve("physics_missing.cmo3"))).root as CModelSource
+		val physSet = assertNotNull(root.physicsSettingsSourceSet as? CPhysicsSettingsSourceSet)
+		val setting = Cmo3Import.elementsOf(physSet._sourceCubismPhysics).filterIsInstance<CPhysicsSettingsSource>().single()
+
+		val inputs = Cmo3Import.elementsOf(setting.inputs).filterIsInstance<CPhysicsInput>()
+		assertEquals(1, inputs.size)
+		assertEquals(CPhysicsSourceType.SRC_TO_X, inputs[0].type)
+
+		val outputs = Cmo3Import.elementsOf(setting.outputs).filterIsInstance<CPhysicsOutput>()
+		assertEquals(1, outputs.size)
+		assertEquals(CPhysicsSourceType.SRC_TO_G_ANGLE, outputs[0].type)
+		assertEquals(3f, outputs[0].angleScale)
+		assertEquals(true, outputs[0].isReverse)
+	}
 }
