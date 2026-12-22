@@ -729,6 +729,7 @@ impl RigFingerprint {
         let mut h = 0xcbf29ce484222325u64;
         for d in &rig.deformers {
             Self::mix(&mut h, d.parent.map_or(u64::MAX, |p| p as u64));
+            Self::mix(&mut h, d.part.map_or(u64::MAX, |p| p as u64));
         }
         for b in &rig.bones {
             Self::mix(&mut h, b.parent.map_or(u64::MAX, |p| p as u64));
@@ -1140,13 +1141,26 @@ impl EvalPlan {
                 topo_visit(p, &part_parent, &mut visited, &mut part_topo);
             }
         }
+        let mut part_deformers: Vec<Vec<u32>> = Vec::new();
+        if has_part_channels {
+            part_deformers.resize_with(part_count, Vec::new);
+            for (di, d) in rig.deformers.iter().enumerate() {
+                if let Some(p) = d.part {
+                    if p < part_count {
+                        part_deformers[p].push(di as u32);
+                    }
+                }
+            }
+        }
         let mut desc_meshes = Vec::new();
+        let mut desc_transforms = Vec::new();
         let mut desc_stack = Vec::new();
         let mut desc_seen = Vec::new();
         for (pt, part) in rig.parts.iter().enumerate() {
             let pt_u32 = pt as u32;
             if !part.channels.is_empty() {
                 desc_meshes.clear();
+                desc_transforms.clear();
                 desc_stack.clear();
                 desc_seen.clear();
                 desc_seen.resize(part_count, false);
@@ -1155,6 +1169,7 @@ impl EvalPlan {
                     if cur >= part_count || std::mem::replace(&mut desc_seen[cur], true) {
                         continue;
                     }
+                    desc_transforms.extend_from_slice(&part_deformers[cur]);
                     for child in &rig.parts[cur].children {
                         match *child {
                             Child::Mesh(m) if m < mesh_count => desc_meshes.push(m as u32),
@@ -1167,6 +1182,7 @@ impl EvalPlan {
                     if p < param_count {
                         p_parts[p].push(pt_u32);
                         p_meshes[p].extend_from_slice(&desc_meshes);
+                        p_transforms[p].extend_from_slice(&desc_transforms);
                     }
                 });
             }
@@ -1523,6 +1539,19 @@ impl Evaluator {
             }
         }
 
+        // Evaluate per-part keyform-range activity before deformers and meshes so out-of-range parts
+        // deactivate both their child meshes and deformers whose owning part lies in their subtree.
+        if plan.has_part_channels {
+            pose.part_active.resize(part_count, true);
+            for &p in &plan.part_topo {
+                let parent_ok = plan.part_parent[p].map_or(true, |pp| pose.part_active[pp]);
+                let own_ok = rig.parts[p].channels.iter().all(|(_, g)| grid_in_range(g, values));
+                pose.part_active[p] = parent_ok && own_ok;
+            }
+        } else {
+            pose.part_active.clear();
+        }
+
         // Step 2: Topologically evaluate all dirty DEFM (0..D) and native BONE (D..D+B) world transform frames
         // and per-bone skinning deltas `T_posed * T_bind^-1` using cached static inverse bind matrices.
         if pose.deformers.len() > total_transforms {
@@ -1563,7 +1592,12 @@ impl Evaluator {
                     DeformerKind::Rotation { pivot, .. } => pivot.as_ref().map_or(true, |g| grid_in_range(g, values)),
                 };
                 let parent_active = d.parent.map_or(true, |p| deformer_active[p]);
-                let active = parent_active && geom_in_range;
+                let part_ok = if plan.has_part_channels {
+                    d.part.map_or(true, |p| pose.part_active.get(p).copied().unwrap_or(true))
+                } else {
+                    true
+                };
+                let active = parent_active && geom_in_range && part_ok;
                 deformer_active[idx] = active;
 
                 let inherited_op = d.parent.map_or(1.0, |p| pose.deformer_opacity[p]);
@@ -1614,18 +1648,6 @@ impl Evaluator {
             }
         }
 
-        // Evaluate per-part keyform-range activity before meshes so out-of-range parts deactivate their subtrees.
-        if plan.has_part_channels {
-            pose.part_active.resize(part_count, true);
-            for &p in &plan.part_topo {
-                let parent_ok = plan.part_parent[p].map_or(true, |pp| pose.part_active[pp]);
-                let own_ok = rig.parts[p].channels.iter().all(|(_, g)| grid_in_range(g, values));
-                pose.part_active[p] = parent_ok && own_ok;
-            }
-        } else {
-            pose.part_active.clear();
-        }
-
         // Step 3 & Step 4: Independent host mesh evaluation (with native INFL) + SLCE surface slice dispatch.
         pose.vertices.resize(mesh_count, Vec::new());
         pose.opacity.resize(mesh_count, 1.0);
@@ -1650,11 +1672,21 @@ impl Evaluator {
                 let mut state = mesh_state(mesh, values, cells);
                 if !mesh.slice_shapes.is_empty() {
                     let base = mesh_state(mesh, defaults, cells);
+                    let mut blend_do = 0.0f32;
+                    let mut has_blend_do = false;
                     for binding in &mesh.slice_shapes {
                         let (blended, count) = blend(binding, values);
                         for (s, w) in blended[..count].iter().flatten() {
-                            toward(&mut state, &base, s.opacity, Some(s.draw_order), s.multiply, s.screen, *w);
+                            let d_do = s.draw_order - base.draw_order;
+                            if d_do != 0.0 {
+                                blend_do += d_do * *w;
+                                has_blend_do = true;
+                            }
+                            toward(&mut state, &base, s.opacity, None, s.multiply, s.screen, *w);
                         }
+                    }
+                    if has_blend_do {
+                        state.draw_order = (state.draw_order + 0.001).floor() + (blend_do + 0.001).floor();
                     }
                 }
                 let part_ok = if plan.has_part_channels {
@@ -1926,14 +1958,24 @@ fn mesh_local_with_scratch(
                 }
             }
         }
+        let mut blend_do = 0.0f32;
+        let mut has_blend_do = false;
         for binding in &mesh.shapes {
             let (blended, count) = blend(binding, values);
             for (s, w) in blended[..count].iter().flatten() {
                 for ((o, d), b) in out.iter_mut().zip(&s.deltas).zip(&*base_offsets) {
                     *o += (d - b) * *w;
                 }
-                toward(&mut state, &base, s.opacity, Some(s.draw_order), s.multiply, s.screen, *w);
+                let d_do = s.draw_order - base.draw_order;
+                if d_do != 0.0 {
+                    blend_do += d_do * *w;
+                    has_blend_do = true;
+                }
+                toward(&mut state, &base, s.opacity, None, s.multiply, s.screen, *w);
             }
+        }
+        if has_blend_do {
+            state.draw_order = (state.draw_order + 0.001).floor() + (blend_do + 0.001).floor();
         }
     }
     state
@@ -2792,6 +2834,104 @@ mod skin_dqs_tests {
         let rig2 = minimal_rig(vec![], vec![d_over, d_half], vec![], vec![m_under]);
         let mut ev2 = Evaluator::new();
         assert!((ev2.evaluate(&rig2, &[]).opacity[0] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn deformer_owning_part_out_of_range_cascades_to_cross_part_child_mesh() {
+        let p_layer = Parameter { id: "Layer".into(), name: "Layer".into(), min: -2.0, max: 1.0, default: 0.0, repeat: false, blend: false };
+        let comp = Composite {
+            blend: 0, alpha_blend: 0, opacity: 1.0, multiply: WHITE, screen: BLACK,
+            masked_by: vec![], masked_by_parts: vec![], invert_mask: false,
+        };
+        // Part 0 has keyform span [-1.0, 1.0]; Part 1 has full span [-2.0, 1.0].
+        let part_gated = Part {
+            id: "GatedOwner".into(), name: "GatedOwner".into(), visible: true, sketch: false,
+            group_mode: 0, draw_order: 500,
+            channels: vec![(
+                Channel::DrawOrder,
+                Grid::new(vec![Axis { parameter: 0, keys: vec![-1.0, 1.0] }], vec![
+                    (vec![0], ChannelValue::Scalar(400.0)),
+                    (vec![1], ChannelValue::Scalar(500.0)),
+                ]).unwrap(),
+            )],
+            shapes: vec![], composite: comp.clone(), children: vec![],
+        };
+        let part_other = Part {
+            id: "MeshPart".into(), name: "MeshPart".into(), visible: true, sketch: false,
+            group_mode: 0, draw_order: 500, channels: vec![], shapes: vec![], composite: comp,
+            children: vec![Child::Mesh(0)],
+        };
+        // Deformer belongs to GatedOwner (part = Some(0)), while Mesh belongs to MeshPart (part 1)
+        // and is parented to that deformer.
+        let def = Deformer {
+            id: "ArmDef".into(), parent: None, part: Some(0), visible: true, enabled: true,
+            kind: DeformerKind::Rotation { base_angle: 0.0, pivot: None, flip_x: false, flip_y: false, shapes: vec![] },
+            channels: vec![], opacity: 1.0, multiply: WHITE, screen: BLACK,
+        };
+        let mesh = Mesh {
+            id: "CrossPartMesh".into(), name: "CrossPartMesh".into(), parent: Some(0), blend: 0, alpha_blend: 0,
+            masked_by: vec![], invert_mask: false, culling: false, visible: true, page: -1,
+            geometry: Some(Geometry { positions: vec![0.0, 0.0, 10.0, 0.0, 0.0, 10.0], uvs: vec![0.0; 6], indices: vec![0, 1, 2] }),
+            offsets: None, channels: vec![], draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK,
+            shapes: vec![], influences: vec![], slice_of: None, slice_shapes: vec![],
+        };
+        let mut rig = minimal_rig(vec![p_layer], vec![def], vec![], vec![mesh]);
+        rig.parts = vec![part_gated, part_other];
+
+        let mut ev = Evaluator::new();
+        // Layer = 0.0 (in [-1, 1]): active and rendered.
+        let pose_in = ev.evaluate(&rig, &[0.0]);
+        assert_eq!(pose_in.opacity[0], 1.0);
+        assert_eq!(render_order(&rig, pose_in), vec![0]);
+
+        // Incrementally move Layer = -1.5 (out of GatedOwner's [-1, 1]): deformer deactivates -> mesh hides.
+        let pose_out = ev.evaluate(&rig, &[-1.5]);
+        assert_eq!(pose_out.opacity[0], 0.0);
+        assert!(render_order(&rig, pose_out).is_empty());
+
+        // Incrementally return to Layer = 0.5: mesh becomes visible again.
+        let pose_back = ev.evaluate(&rig, &[0.5]);
+        assert_eq!(pose_back.opacity[0], 1.0);
+        assert_eq!(render_order(&rig, pose_back), vec![0]);
+    }
+
+    #[test]
+    fn blend_shape_draw_order_floors_base_and_delta_separately() {
+        let p_base = Parameter { id: "Base".into(), name: "Base".into(), min: -1.0, max: 0.0, default: 0.0, repeat: false, blend: false };
+        let p_bs = Parameter { id: "Morph".into(), name: "Morph".into(), min: 0.0, max: 1.0, default: 0.0, repeat: false, blend: true };
+        let mesh = Mesh {
+            id: "OrderMesh".into(), name: "OrderMesh".into(), parent: None, blend: 0, alpha_blend: 0,
+            masked_by: vec![], invert_mask: false, culling: false, visible: true, page: -1,
+            geometry: Some(Geometry { positions: vec![0.0, 0.0, 10.0, 0.0, 0.0, 10.0], uvs: vec![0.0; 6], indices: vec![0, 1, 2] }),
+            offsets: None,
+            channels: vec![(
+                Channel::DrawOrder,
+                Grid::new(vec![Axis { parameter: 0, keys: vec![-0.5, 0.0] }], vec![
+                    (vec![0], ChannelValue::Scalar(470.0)),
+                    (vec![1], ChannelValue::Scalar(500.0)),
+                ]).unwrap(),
+            )],
+            draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK,
+            shapes: vec![Binding {
+                parameter: 1,
+                keys: vec![0.0, 1.0],
+                neutral: 0,
+                shapes: vec![
+                    None,
+                    Some(MeshShape { deltas: vec![0.0; 6], draw_order: 460.0, opacity: 1.0, multiply: WHITE, screen: BLACK }),
+                ],
+                limits: vec![],
+            }],
+            influences: vec![], slice_of: None, slice_shapes: vec![],
+        };
+        let rig = minimal_rig(vec![p_base, p_bs], vec![], vec![], vec![mesh]);
+        let mut ev = Evaluator::new();
+        // Base=-0.105 -> 493.7 (floor=493), Morph=0.505 -> delta=-20.2 (floor=-21) => 493 - 21 = 472 (not floor(473.5)=473).
+        assert_eq!(ev.evaluate(&rig, &[-0.105, 0.505]).draw_order[0], 472.0);
+        // Morph=0.0 -> base 493.7 alone floors to 493.
+        assert_eq!(ev.evaluate(&rig, &[-0.105, 0.0]).draw_order[0], 493.0);
+        // Exact integer sum: Base=-0.1 -> 494.0, Morph=0.5 -> delta=-20.0 => 474.
+        assert_eq!(ev.evaluate(&rig, &[-0.1, 0.5]).draw_order[0], 474.0);
     }
 }
 
