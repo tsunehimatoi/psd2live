@@ -326,7 +326,7 @@ internal class Cmo3StructureLowering(
 			}
 		part.apply {
 			localName = editedPart.name
-			isVisible = true
+			isVisible = editedPart.visible
 			keyformGridSource =
 				KeyformGridSource().apply {
 					keyformsOnGrid =
@@ -394,7 +394,7 @@ internal class Cmo3StructureLowering(
 			}
 		fresh.apply {
 			localName = editedDeformer.name
-			isVisible = true
+			isVisible = editedDeformer.visible
 			isLocked = !editedDeformer.selectable
 			keyformMorphTargetSet = Cmo3SkeletonBuilder.emptyMorphTargetSet()
 			_extensions = CArrayList<Any?>()

@@ -32,12 +32,15 @@ import io.github.psd2live.targets.cubism.cmo3.format.model.gen.ACDeformerSource
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.ACParameterControllableSource
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CArtMeshForm
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CArtMeshSource
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CEffectParameterGroups
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CImageCanvas
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CLayeredImage
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CModelInfo
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CParameterGroup
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CParameterSourceSet
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPartForm
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPartSource
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPoint
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CRotationDeformerSource
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CTextureInputExtension
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CTextureInput_ModelImage
@@ -51,12 +54,14 @@ import io.github.psd2live.targets.cubism.cmo3.format.model.gen.ModelImageEntry
 import io.github.psd2live.targets.cubism.cmo3.format.model.type.CAffine
 import io.github.psd2live.targets.cubism.cmo3.format.model.type.FileRef
 import io.github.psd2live.targets.cubism.cmo3.format.type.CArrayList
+import io.github.psd2live.targets.cubism.cmo3.format.type.CHashMap
 import io.github.psd2live.targets.cubism.cmo3TargetVersionNo
 import io.github.psd2live.targets.cubism.colorCompositionOf
 import io.github.psd2live.targets.cubism.internal.composeAffine
 import io.github.psd2live.targets.cubism.internal.inversePlacementAffine
 import io.github.psd2live.targets.cubism.internal.tileLineageRoot
 import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
+import kotlin.math.roundToInt
 
 internal class Cmo3PropertyLowering(
 	private val target: Cmo3Model,
@@ -218,6 +223,7 @@ internal class Cmo3PropertyLowering(
 						when (field) {
 							DeformerField.KIND -> unsupported(ExportEntityCategory.Deformer, diff.id, ExportNoticeReason.DeformerKindChangeNotLowered)
 							DeformerField.NAME -> lowerLocalName(source, editedDeformer.name)
+							DeformerField.VISIBLE -> lowerIsVisible(source, editedDeformer.visible)
 							DeformerField.SELECTABLE -> lowerIsLocked(source, editedDeformer.selectable)
 							DeformerField.PARENT -> {
 								source.targetDeformerGuid =
@@ -615,14 +621,8 @@ internal class Cmo3PropertyLowering(
 						unsupported(ExportEntityCategory.Document, null, ExportNoticeReason.AtlasPageNotRecomposed)
 					}
 				}
-				DocumentField.WORLD_ORIGIN -> {
-					val atDerivedCenter =
-						edited.canvas.originX == edited.canvas.width / 2f &&
-							edited.canvas.originY == -(edited.canvas.height / 2f)
-					if (!atDerivedCenter) {
-						unsupported(ExportEntityCategory.Document, null, ExportNoticeReason.NoAuthoredWorldOrigin)
-					}
-				}
+				DocumentField.WORLD_ORIGIN -> lowerWorldOrigin()
+				DocumentField.PIXELS_PER_UNIT -> lowerPixelsPerUnit()
 				DocumentField.PARAMETER_ORDER, DocumentField.PARAMETER_LINKS -> Unit
 				DocumentField.PARAMETER_TREE -> {
 					val rootGroup = index.rootParameterGroup
@@ -986,6 +986,40 @@ internal class Cmo3PropertyLowering(
 		canvas.pixelHeight = height.toInt()
 		editor.ensureChildSlot(canvas, "CImageCanvas", "pixelWidth", "pixelHeight")
 		editor.ensureChildSlot(canvas, "CImageCanvas", "pixelHeight", "background")
+	}
+
+	private fun ensureModelInfo(): CModelInfo {
+		(index.modelSource.modelInfo as? CModelInfo)?.let { return it }
+		return CModelInfo().apply {
+			pixelsPerUnit = edited.canvas.pixelsPerUnit?.takeIf { it.isFinite() && it > 0f }
+				?: edited.canvas.width.takeIf { it.isFinite() && it > 0f }
+				?: 1f
+			originInPixels = CPoint()
+			_effectParameterGroups = CEffectParameterGroups().apply { _parameterGroups = CHashMap<Any?, Any?>() }
+		}.also { created ->
+			index.modelSource.modelInfo = created
+			editor.ensureChildSlot(index.modelSource, "CModelSource", "modelInfo", "modelOptions")
+		}
+	}
+
+	private fun lowerPixelsPerUnit() {
+		val ppu = edited.canvas.pixelsPerUnit?.takeIf { it.isFinite() && it > 0f } ?: return
+		val modelInfo = ensureModelInfo()
+		modelInfo.pixelsPerUnit = ppu
+		editor.ensureChildSlot(modelInfo, "CModelInfo", "pixelsPerUnit", "originInPixels")
+	}
+
+	private fun lowerWorldOrigin() {
+		val ox = edited.canvas.originX
+		val oy = -edited.canvas.originY
+		if (!ox.isFinite() || !oy.isFinite()) return
+		val modelInfo = ensureModelInfo()
+		val point = (modelInfo.originInPixels as? CPoint) ?: CPoint().also { modelInfo.originInPixels = it }
+		point.x = ox.roundToInt()
+		point.y = oy.roundToInt()
+		editor.ensureChildSlot(modelInfo, "CModelInfo", "originInPixels", "_effectParameterGroups")
+		editor.ensureChildSlot(point, "CPoint", "x", "y")
+		editor.ensureChildSlot(point, "CPoint", "y", null)
 	}
 
 	private fun descendantDrawables(partId: String): List<String> {

@@ -45,6 +45,7 @@ import io.github.psd2live.targets.cubism.cmo3.format.type.CHashMap
 import io.github.psd2live.targets.cubism.internal.PngCodec
 import io.github.psd2live.targets.cubism.internal.RasterImage
 import java.util.UUID
+import kotlin.math.roundToInt
 
 internal object Cmo3SkeletonBuilder {
 	internal const val ROOT_PARAMETER_GROUP_UUID: String = "e9fe6eff-953b-4ce2-be7c-4a7c3913686b"
@@ -68,6 +69,9 @@ internal object Cmo3SkeletonBuilder {
 		canvasHeight: Int,
 		targetVersionNo: Int,
 		modelThumbnail: RasterImage? = null,
+		pixelsPerUnit: Float? = null,
+		originX: Float? = null,
+		originY: Float? = null,
 	): BlankSkeleton {
 		val rootPart = buildRootPart(targetVersionNo.supportsCmo3ExtendedBlend)
 		val rootGroup = buildRootParameterGroup()
@@ -113,8 +117,15 @@ internal object Cmo3SkeletonBuilder {
 				rootParameterGroup = rootGroup
 				modelInfo =
 					CModelInfo().apply {
-						pixelsPerUnit = 1f
-						originInPixels = CPoint()
+						this.pixelsPerUnit =
+							pixelsPerUnit?.takeIf { it.isFinite() && it > 0f }
+								?: canvasWidth.takeIf { it > 0 }?.toFloat()
+								?: 1f
+						originInPixels =
+							CPoint().apply {
+								x = (originX?.takeIf { it.isFinite() } ?: (canvasWidth / 2f)).roundToInt()
+								y = (originY?.takeIf { it.isFinite() } ?: (canvasHeight / 2f)).roundToInt()
+							}
 						_effectParameterGroups = CEffectParameterGroups().apply { _parameterGroups = CHashMap<Any?, Any?>() }
 					}
 				modelOptions = CHashMap<String, Any?>()

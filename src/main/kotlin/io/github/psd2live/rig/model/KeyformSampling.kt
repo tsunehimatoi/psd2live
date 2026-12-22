@@ -1,8 +1,8 @@
 package io.github.psd2live.rig.model
 
-const val EPS_KEY: Float = 0.001f
+const val EPS_KEY: Float = 1e-5f
 
-const val EPS_SPAN: Float = 0.0015f
+const val EPS_SPAN: Float = 1.5e-5f
 
 data class AxisBracket(val index: Int, val fraction: Float)
 

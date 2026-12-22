@@ -12,7 +12,7 @@ internal enum class ParameterGroupField { NAME, INITIALLY_OPEN, CHILDREN, LABEL_
 internal enum class PartField { NAME, VISIBLE, SKETCH, SELECTABLE, GROUP_MODE, DRAW_ORDER, CHILDREN, CHANNELS, COMPOSITE }
 
 internal enum class DeformerField {
-	KIND, NAME, PARENT, PART, SELECTABLE, LATTICE, QUAD_TRANSFORM, BASE_ANGLE, HANDLE_LENGTH,
+	KIND, NAME, PARENT, PART, VISIBLE, SELECTABLE, LATTICE, QUAD_TRANSFORM, BASE_ANGLE, HANDLE_LENGTH,
 	GEOMETRY, CHANNELS, STATICS, BLEND_SHAPES,
 }
 
@@ -27,7 +27,7 @@ internal enum class GlueField { PAIRS, CHANNELS, INTENSITY }
 internal enum class AtlasTileField { PLACEMENT, METADATA }
 
 internal enum class DocumentField {
-	CANVAS_SIZE, WORLD_ORIGIN, RUNTIME_TARGET, SOURCE_LAYER_DISPLAY, PARAMETER_ORDER,
+	CANVAS_SIZE, WORLD_ORIGIN, PIXELS_PER_UNIT, RUNTIME_TARGET, SOURCE_LAYER_DISPLAY, PARAMETER_ORDER,
 	PARAMETER_LINKS, PARAMETER_TREE, ROOT_CHILDREN, ATLAS_PAGES, SOURCE_FILES,
 }
 
@@ -160,6 +160,7 @@ private fun deformerFields(baseline: Deformer, edited: Deformer): Set<DeformerFi
 	if (baseline.name != edited.name) add(DeformerField.NAME)
 	if (baseline.parent != edited.parent) add(DeformerField.PARENT)
 	if (baseline.part != edited.part) add(DeformerField.PART)
+	if (baseline.visible != edited.visible) add(DeformerField.VISIBLE)
 	if (baseline.selectable != edited.selectable) add(DeformerField.SELECTABLE)
 	when (baseline) {
 		is Deformer.Warp -> {
@@ -292,6 +293,13 @@ private fun documentFields(baseline: RigIR, edited: RigIR): Set<DocumentField> =
 	}
 	if (!floatEq(baseline.canvas.originX, edited.canvas.originX) || !floatEq(baseline.canvas.originY, edited.canvas.originY)) {
 		add(DocumentField.WORLD_ORIGIN)
+	}
+	val editedPpu = edited.canvas.pixelsPerUnit?.takeIf { it.isFinite() && it > 0f }
+	if (editedPpu != null) {
+		val basePpu = baseline.canvas.pixelsPerUnit
+		if (basePpu == null || !floatEq(basePpu, editedPpu)) {
+			add(DocumentField.PIXELS_PER_UNIT)
+		}
 	}
 	if (baseline.authoring.runtime != edited.authoring.runtime) add(DocumentField.RUNTIME_TARGET)
 	if (baseline.authoring.rendersFromSourceLayers != edited.authoring.rendersFromSourceLayers) add(DocumentField.SOURCE_LAYER_DISPLAY)

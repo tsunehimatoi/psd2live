@@ -76,13 +76,9 @@ internal object RigIrCompiler {
                         tileArt: Boolean = false): RigIR {
         val meshOnly = authoredMeshOnly(config)
         val available = parameterIds(rig)
-        val claimed = HashSet<String>()
         val groups = PhysicsCatalog.ordered(config.rigEdits.physicsEdits, config.rigEdits.physicsOrder) { it.id }
             .filter { it.id !in config.rigEdits.disabledPhysicsIds && PhysicsCatalog.issueOf(it, available)?.blocking != true }
-            .map { group ->
-                require(group.outputParameters.all { claimed.add(it) }) { "Ordinary physics groups have conflicting outputs" }
-                Physics3Json.group(group)
-            }
+            .map(Physics3Json::group)
         val motions = clips(rig, config, emptyList(), available, generatePresets = false, meshOnly = meshOnly)
         val authored = RigIrMapper.toIr(rig.puppet, physics = Physics(groups, config.rigEdits.physicsFps.toFloat()),
             clips = motions, parameterRoles = rig.authoredParameterRoles.filter { role -> role.parameters.all { it in available } }).copy(

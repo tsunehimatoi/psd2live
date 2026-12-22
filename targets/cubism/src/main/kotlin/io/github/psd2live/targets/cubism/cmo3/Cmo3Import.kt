@@ -48,6 +48,7 @@ import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CEditableMeshExte
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CGlueForm
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CGlueSource
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CImageCanvas
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CModelInfo
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CParameterGroup
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CParameterGroupSet
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CParameterSource
@@ -55,6 +56,7 @@ import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CParameterSourceS
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPartForm
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPartSource
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPartSourceSet
+import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CPoint
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CRotationDeformerSource
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CTextureInputExtension
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CTextureInput_TextureAtlasRegion
@@ -383,15 +385,26 @@ public object Cmo3Import {
 		val canvas = modelSource.canvas as? CImageCanvas
 		val canvasWidth = (canvas?.pixelWidth ?: 0).toFloat()
 		val canvasHeight = (canvas?.pixelHeight ?: 0).toFloat()
-		val originCanvasX = canvasWidth / 2f
-		val originCanvasY = canvasHeight / 2f
+		val modelInfo = modelSource.modelInfo as? CModelInfo
+		val originPoint = modelInfo?.originInPixels as? CPoint
+		val hasOrigin = originPoint != null && (originPoint.x != 0 || originPoint.y != 0)
+		val originCanvasX = if (hasOrigin) originPoint.x.toFloat() else canvasWidth / 2f
+		val originCanvasY = if (hasOrigin) originPoint.y.toFloat() else canvasHeight / 2f
+		val pixelsPerUnit = modelInfo?.pixelsPerUnit?.takeIf { it.isFinite() && it > 0f }
 
 		val runtimeTarget = runtimeTargetOfCmo3Target(Cmo3TargetVersion.fromVersionNo(modelSource.targetVersionNo as? Int))
 		val rendersFromSourceLayers = (modelSource.textureManager as? CTextureManager)?.isTextureInputModelImageMode ?: false
 
 		val model =
 			RigIR(
-				canvas = Canvas(width = canvasWidth, height = canvasHeight, originX = originCanvasX, originY = -originCanvasY),
+				canvas =
+					Canvas(
+						width = canvasWidth,
+						height = canvasHeight,
+						originX = originCanvasX,
+						originY = -originCanvasY,
+						pixelsPerUnit = pixelsPerUnit,
+					),
 				parameters = parameters,
 				parameterLinks = parameterLinks,
 				parameterTree = parameterTree,

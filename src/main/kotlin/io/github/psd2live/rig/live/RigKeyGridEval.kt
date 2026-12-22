@@ -7,8 +7,8 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-internal const val EPS_KEY: Float = 0.001f
-internal const val EPS_SPAN: Float = 0.0015f
+internal const val EPS_KEY: Float = 1e-5f
+internal const val EPS_SPAN: Float = 1.5e-5f
 internal const val PI_F: Float = 3.1415927f
 private const val DIRECT_INDEX_LIMIT: Int = 4096
 
