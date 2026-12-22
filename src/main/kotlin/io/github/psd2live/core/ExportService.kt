@@ -49,6 +49,11 @@ internal object ExportService {
 	fun options(target: ExportTarget, baseName: String, config: PipelineConfig, settings: Map<String, String> = emptyMap()): ExportOptions {
 		val defaults = when (target.id) {
 			Moc3Target.id, io.github.psd2live.targets.cubism.VTubeStudioTarget.id -> PSD2LivePipeline().moc3ExportOptions(baseName, config).settings
+			io.github.psd2live.targets.runtime.P2lrtTarget.id, io.github.psd2live.targets.web.WebTarget.id -> mapOf(
+				"hidden_parts" to config.exportHiddenParts.toString(),
+				"hidden_meshes" to config.exportHiddenDrawables.toString(),
+				"guide_parts" to config.exportGuideImageParts.toString(),
+			)
 			else -> emptyMap()
 		}
 		return ExportOptions(baseName, settings = defaults + settings)

@@ -1,6 +1,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.modifier.BendAlgorithmPlugin
+import io.github.psd2live.core.modifier.ModifierAuthorEdits
 import io.github.psd2live.core.modifier.RigModifierAlgorithms
 import io.github.psd2live.core.modifier.RigLegacyBindings
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
@@ -60,6 +61,7 @@ internal object WorkspaceModifierSchemas {
     private val simRequired = setOf("id", "name", "kind", "targets", "material", "inputs")
     private val simulation = s.obj(simFields + ("bake" to bake), simRequired)
     internal fun configuration(type: String, summary: Boolean = false): JsonObject = when (type) {
+        ModifierAuthorEdits.TYPE -> s.obj(mapOf("name" to s.string()), emptySet())
         "skeleton.skin" -> s.obj(mapOf("followPhysics" to s.boolean()), emptySet())
         "rig.scaffold" -> s.obj(mapOf("featureDisplacement" to s.boolean(), "frontHairSway" to s.boolean(), "backHairSway" to s.boolean(), "corrections" to
             s.obj(RigModuleSchemas.stored.getValue("properties").jsonObject.filterKeys { it in setOf("moves", "eyeParts") }
@@ -165,7 +167,7 @@ internal object WorkspaceModifierSchemas {
         return s.obj(fields, setOf("scaffold"))
     }
 
-    val types get() = RigModifierAlgorithms.registry.definitions.filter { it.pluginReference == null }.map { it.type }.distinct()
+    val types get() = (RigModifierAlgorithms.registry.definitions.filter { it.pluginReference == null }.map { it.type } + ModifierAuthorEdits.TYPE).distinct()
     private fun fields(type: String, summary: Boolean = false) = linkedMapOf("type" to s.constant(type), "config" to configuration(type, summary), "plugin" to pluginIdentity)
     private fun addition(type: String) = s.obj(fields(type) + mapOf("id" to s.handle(), "version" to s.integer(1), "targets" to s.array(target, 1, 4096),
         "group" to s.handle(), "index" to s.integer(0)), setOf("type", "config", "targets"))
@@ -187,7 +189,10 @@ internal object WorkspaceModifierSchemas {
             "modifier_enable" -> s.obj(mapOf("id" to s.handle(), "enabled" to s.boolean()))
             "modifier_organize" -> s.obj(mapOf("nodes" to organization))
             "modifier_move" -> s.obj(mapOf("id" to s.handle(), "index" to s.integer(0)))
-            "modifier_convert" -> s.obj(emptyMap())
+            "modifier_convert" -> s.obj(mapOf(
+                "mode" to s.choices("stack", "bake"),
+                "accept_differences" to s.boolean(),
+            ), emptySet())
             "modifier_initialize" -> s.obj(mapOf(
                 "modifiers" to s.choices(*WorkspaceInitialModifiers.entries.map { it.name.lowercase() }.toTypedArray()),
                 "preset" to initialPreset), setOf("modifiers"))
@@ -247,6 +252,15 @@ internal object WorkspaceModifierSchemas {
     val plan: JsonObject get() = s.obj(s.identity + mapOf("revision" to s.handle(), "group" to s.handle(), "entries" to s.array(addition, 0, 128),
         "plan" to s.array(s.obj(mapOf("id" to s.handle(), "type" to s.handle(), "version" to s.integer(1),
             "targets" to s.array(target, 1, 4096), "disposition" to s.choices("added", "reused", "applied"))))))
+    val convertPreviewRequest = s.obj(mapOf("mode" to s.choices("stack", "bake")), emptySet())
+    val convertPreview = s.obj(s.identity + mapOf(
+        "revision" to s.handle(),
+        "mode" to s.choices("stack", "bake"),
+        "exact_match" to s.boolean(),
+        "modifier_count" to s.integer(0),
+        "fields" to s.array(s.string()),
+        "objects" to s.dictionary(JsonObject(emptyMap())),
+    ))
     val catalog = s.obj(mapOf("baselines" to s.array(s.handle()),
         "presets" to s.array(s.obj(mapOf("id" to s.handle(), "name" to s.handle(), "name_key" to s.nullable(s.handle())))),
         "types" to s.array(s.obj(mapOf("type" to s.handle(), "version" to s.integer(1),

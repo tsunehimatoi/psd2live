@@ -111,18 +111,26 @@ internal fun ModelPresetsSection(
 
 	Column(modifier = Modifier.fillMaxWidth()) {
 		// Open or close every group, and reset every preset.
+		val migrationPreview = viewModel.legacyConversionPreview
 		PanelToolbar {
             io.github.psd2live.ui.components.CompactButton(tr("modifier.convert"), {
-                viewModel.editModifier("modifier_convert", kotlinx.serialization.json.JsonObject(emptyMap()))
-            }, enabled = !isBusy && state.previewModel != null, height = 22.dp)
+                viewModel.requestLegacyConversion("stack")
+            }, enabled = !isBusy && state.previewModel != null && migrationPreview?.loading != true, height = 22.dp)
+            io.github.psd2live.ui.components.CompactButton(tr("modifier.freeze"), {
+                viewModel.requestLegacyConversion("bake")
+            }, enabled = !isBusy && state.previewModel != null && migrationPreview?.loading != true, height = 22.dp)
             io.github.psd2live.ui.components.CompactButton(tr("modifier.upgradeModern"), {
+                viewModel.dismissLegacyConversionPreview()
                 viewModel.editModifier("modifier_switch", kotlinx.serialization.json.buildJsonObject {
                     put("group", kotlinx.serialization.json.JsonPrimitive("modern"))
                 })
-            }, enabled = !isBusy && state.previewModel != null, height = 22.dp)
+            }, enabled = !isBusy && state.previewModel != null && migrationPreview?.loading != true, height = 22.dp)
 			Spacer(Modifier.weight(1f))
 			PanelExpandCollapseButtons(onExpandAll = { expandAll(true) }, onCollapseAll = { expandAll(false) }, enabled = !state.meshOnly)
 			PanelResetButton(onClick = { viewModel.resetModelPresetsToDefault() }, enabled = !isBusy, tooltip = tr("settings.resetHint"))
+		}
+		if (migrationPreview != null) {
+			LegacyConversionPreviewBanner(migrationPreview, viewModel, enabled = !isBusy)
 		}
 
 		val mouthSummary = if (state.mouthOutlineEnabled) " · ${tr("mouth.outline")}" else ""
@@ -980,6 +988,93 @@ internal fun LayersTableView(
 						}
 					}
 					Divider(color = colors.divider.copy(alpha = 0.4f), thickness = 0.5.dp)
+				}
+			}
+		}
+	}
+}
+
+@Composable
+private fun LegacyConversionPreviewBanner(
+	preview: io.github.psd2live.ui.state.LegacyConversionPreview,
+	viewModel: PSD2LiveViewModel,
+	enabled: Boolean,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val shape = androidx.compose.foundation.shape.RoundedCornerShape(io.github.psd2live.ui.theme.Corners.Control)
+	Column(
+		modifier = Modifier
+			.fillMaxWidth()
+			.padding(horizontal = io.github.psd2live.ui.theme.Spacing.Margin, vertical = io.github.psd2live.ui.theme.Spacing.Gap)
+			.background(colors.panelElevated, shape)
+			.border(1.dp, colors.border, shape)
+			.padding(io.github.psd2live.ui.theme.Spacing.Margin),
+		verticalArrangement = Arrangement.spacedBy(io.github.psd2live.ui.theme.Spacing.Gap),
+	) {
+		when {
+			preview.loading -> {
+				Text(
+					text = tr("modifier.convert.preview.loading"),
+					style = typography.caption,
+					color = colors.textMuted,
+				)
+			}
+			preview.error != null -> {
+				InspectorHint(preview.error, warning = true)
+				Row(horizontalArrangement = Arrangement.spacedBy(io.github.psd2live.ui.theme.Spacing.Gap)) {
+					io.github.psd2live.ui.components.CompactButton(tr("modifier.freeze"), { viewModel.requestLegacyConversion("bake") }, enabled = enabled, height = 22.dp)
+					io.github.psd2live.ui.components.CompactButton(tr("action.cancel"), { viewModel.dismissLegacyConversionPreview() }, enabled = enabled, height = 22.dp)
+				}
+			}
+			else -> {
+				Text(
+					text = tr("modifier.convert.preview.diffTitle", preview.fields.joinToString(", ")),
+					style = typography.caption,
+					color = colors.warning,
+				)
+				if (preview.objects.isNotEmpty()) {
+					val summary = preview.objects.entries.joinToString("; ") { (kind, detail) ->
+						val obj = detail as? kotlinx.serialization.json.JsonObject
+						val added = (obj?.get("added") as? kotlinx.serialization.json.JsonObject)?.get("count")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: "0"
+						val removed = (obj?.get("removed") as? kotlinx.serialization.json.JsonObject)?.get("count")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: "0"
+						val changed = (obj?.get("changed") as? kotlinx.serialization.json.JsonObject)?.get("count")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: "0"
+						val order = (obj?.get("order_changed") as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+						val parts = buildList {
+							if (added != "0") add("+$added")
+							if (removed != "0") add("-$removed")
+							if (changed != "0") add("~$changed")
+							if (order) add("order")
+						}
+						if (parts.isEmpty()) kind else "$kind(${parts.joinToString(",")})"
+					}
+					Text(
+						text = summary,
+						style = typography.caption,
+						color = colors.textMuted,
+					)
+				}
+				Row(horizontalArrangement = Arrangement.spacedBy(io.github.psd2live.ui.theme.Spacing.Gap)) {
+					io.github.psd2live.ui.components.CompactButton(
+						text = tr("modifier.convert.preview.accept"),
+						onClick = { viewModel.commitLegacyConversion(preview.mode, acceptDifferences = true) },
+						enabled = enabled,
+						height = 22.dp,
+					)
+					if (preview.mode != "bake") {
+						io.github.psd2live.ui.components.CompactButton(
+							text = tr("modifier.convert.preview.useFreeze"),
+							onClick = { viewModel.requestLegacyConversion("bake") },
+							enabled = enabled,
+							height = 22.dp,
+						)
+					}
+					io.github.psd2live.ui.components.CompactButton(
+						text = tr("action.cancel"),
+						onClick = { viewModel.dismissLegacyConversionPreview() },
+						enabled = enabled,
+						height = 22.dp,
+					)
 				}
 			}
 		}

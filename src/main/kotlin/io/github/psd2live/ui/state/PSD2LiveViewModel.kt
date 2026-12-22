@@ -1901,6 +1901,10 @@ class PSD2LiveViewModel : AutoCloseable {
             ::selectedObjectTargets, scope, ::saveDocumentEdits, ::setErrorMessage)
     }
     internal val modifierAddition get() = modifiers.modifierAddition
+    internal val legacyConversionPreview get() = modifiers.legacyConversionPreview
+    internal fun requestLegacyConversion(mode: String = "stack") = modifiers.requestLegacyConversion(mode)
+    internal fun commitLegacyConversion(mode: String, acceptDifferences: Boolean) = modifiers.commitLegacyConversion(mode, acceptDifferences)
+    internal fun dismissLegacyConversionPreview() = modifiers.dismissLegacyConversionPreview()
     internal fun openModifierAddition(group: Boolean = false) = modifiers.openModifierAddition(group)
     internal fun dismissModifierAddition() = modifiers.dismissModifierAddition()
     internal fun previewModifierAddition(type: String?, group: String?, configuration: kotlinx.serialization.json.JsonObject? = null, preset: String? = null) =
@@ -1918,6 +1922,30 @@ class PSD2LiveViewModel : AutoCloseable {
         val pose = current.parameterValues + _livePose.value.ifEmpty { current.previewParameterValues }.takeIf { current.previewLive }.orEmpty()
         return workspace.host.turnStylePreview(expected, pose, current.effectiveVisibleLayerIds)
             ?: run { setErrorMessage(tr("modifier.stale")); null }
+    }
+
+    internal val geometryEditStage: String get() = canvasEditor.geometryEditStage
+    internal fun changeGeometryEditStage(stage: String) = canvasEditor.changeGeometryEditStage(stage)
+    internal fun addManualAdjustmentStage(onComplete: (String?) -> Unit = {}) {
+        val model = _state.value.previewModel ?: return
+        val selected = selectedObjectTargets()
+        val meshTargets = selected.filter { it.startsWith("mesh:") }.map { io.github.psd2live.core.modifier.ModifierTarget("mesh", it.substringAfter(':')) }
+        val deformerTargets = selected.filter { it.startsWith("warp:") || it.startsWith("rotation:") }
+            .map { io.github.psd2live.core.modifier.ModifierTarget("deformer", it.substringAfter(':')) }
+        val targets = (meshTargets + deformerTargets).ifEmpty {
+            model.authored.rig.puppet.drawables.filter { it.mesh != null }.map { io.github.psd2live.core.modifier.ModifierTarget("mesh", it.id.raw) }
+        }
+        if (targets.isEmpty()) return
+        editModifier("modifier_add", kotlinx.serialization.json.buildJsonObject {
+            put("type", io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE)
+            put("config", kotlinx.serialization.json.JsonObject(emptyMap()))
+            put("targets", kotlinx.serialization.json.JsonArray(targets.map { target ->
+                kotlinx.serialization.json.buildJsonObject {
+                    put("kind", target.kind)
+                    put("id", target.id)
+                }
+            }))
+        }, onComplete = onComplete)
     }
 
     internal fun editModifier(operation: String, request: kotlinx.serialization.json.JsonObject, expectedState: String? = modifierEditState(),

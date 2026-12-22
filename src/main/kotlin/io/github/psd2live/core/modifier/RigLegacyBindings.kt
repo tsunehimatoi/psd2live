@@ -6,9 +6,6 @@ import io.github.psd2live.core.*
 import io.github.psd2live.document.RigModule
 import io.github.psd2live.document.RigModules
 import io.github.psd2live.document.RecipeKnob
-import io.github.psd2live.format.model.Mesh
-import io.github.psd2live.format.model.RigIR
-import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.ParameterId
 
@@ -104,39 +101,6 @@ internal object RigLegacyBindings {
         val dependencies = instance.config["dependencies"]?.jsonObject.orEmpty()
         require(dependencies.keys == spec.related) { "${instance.id}: specify exactly the related providers ${spec.related}" }
         spec.related.forEach { put(it, dependencies.getValue(it).jsonPrimitive.content) }
-    }
-
-    private val seeThrough = object : ContextualModifierAlgorithmPlugin {
-        private val algorithm = SeeThroughAlgorithm()
-
-        override fun evaluate(input: RigIR, instance: RigModifierInstance, context: ModifierAlgorithmContext,
-                              checkpoint: () -> Unit): RigIR {
-            val evaluated = algorithm.evaluate(input, instance, context, checkpoint)
-            if (evaluated === input || instance.outputAliases.isEmpty()) return evaluated
-            val earlier = Json.decodeFromJsonElement(ListSerializer(RigModifierInstance.serializer()),
-                context.values.getValue("earlier_owners"))
-            val native = buildMap {
-                for (owner in earlier + instance) for ((local, id) in owner.outputAliases) {
-                    if (!local.startsWith("see-through:")) continue
-                    val original = local.removePrefix("see-through:")
-                    if (id == original + SeeThroughLayers.SUFFIX) put(id, original)
-                }
-            }
-            val order = evaluated.meshes.withIndex().associateBy { it.value.id }
-            val copies = evaluated.meshes.filter { it.textureSource != null && native[it.id]?.let(order::containsKey) == true }
-            if (copies.isEmpty()) return evaluated
-            fun original(copy: Mesh) = order.getValue(native.getValue(copy.id))
-            // The combined legacy pass appended feature copies in source order, then the windows in the bangs.
-            val (windows, features) = copies.partition { copy ->
-                val owner = original(copy).value
-                owner.invertMask && owner.maskedBy == copy.maskedBy
-            }
-            val sorted = (features.sortedBy { original(it).index } + windows).iterator()
-            val copiedIds = copies.mapTo(HashSet()) { it.id }
-            return evaluated.copy(meshes = evaluated.meshes.map { mesh ->
-                if (mesh.id in copiedIds) sorted.next().copy(selectable = false) else mesh
-            })
-        }
     }
 
     fun definition(spec: Spec, source: RigModifierSource?): RigModifierDefinition =
@@ -237,7 +201,7 @@ internal object RigLegacyBindings {
                 override fun changes(input: ModifierEvaluationInput, instance: RigModifierInstance, checkpoint: () -> Unit) =
                     lidFade.changes(input, instance.copy(version = 2), checkpoint)
             }
-            spec.seeThrough -> seeThrough
+            spec.seeThrough -> SeeThroughAlgorithm()
             spec.skinClip -> io.github.psd2live.algorithms.binding.SkinClipAlgorithm()
             spec.type == "eye/fitted" -> io.github.psd2live.algorithms.binding.BindingTransitionAlgorithm(
                 io.github.psd2live.algorithms.binding.EyeFittedSourceAlgorithm(),

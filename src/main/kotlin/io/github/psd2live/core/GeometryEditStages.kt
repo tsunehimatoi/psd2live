@@ -10,7 +10,9 @@ internal object GeometryEditStages {
     const val FIELD = "edit_stage"
     data class Resolved(val puppet: PuppetModel, val generator: String?, val report: JsonObject?)
     fun resolve(model: RigPreviewModel, stage: String): Resolved {
-        if (stage == "auto") return Resolved(model.rig.puppet, null, model.rig.modifierReport)
+        if (stage == "auto" || (stage == "final" && model.modifierEvaluation == null)) {
+            return Resolved(model.rig.puppet, null, model.rig.modifierReport)
+        }
         val snapshot = requireNotNull(model.modifierEvaluation) { "Editing stages require an evaluated modifier stack" }
         if (stage == "base") return Resolved(RigIrMapper.fromIr(snapshot.authored), null, null)
         val id = if (stage == "final") snapshot.entries.lastOrNull { it.status == ModifierStatus.ACTIVE }?.instance?.id

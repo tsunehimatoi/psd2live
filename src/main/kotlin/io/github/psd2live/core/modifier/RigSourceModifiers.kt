@@ -190,7 +190,7 @@ internal class RigModifierSource(
         // Coverage depends only on source pixels and semantics. Expand against the live model in the plugin.
         val sourceMeshes = layersByMesh.keys.map { Drawable(DrawableId(it), it, null, BlendMode.Normal, emptyList(), null, null) }
         SeeThroughLayers.candidates(materialBase.copy(drawables = sourceMeshes), config.alphaThreshold, analysis.source.groups) {
-            layers[layersByMesh[it.raw]]
+            layers[layersByMesh[it.raw]]?.takeIf { layer -> RigBuilder.inferredGroup(layer, analysis.anchors) == LayerGroup.HEAD }
         }
     }
 

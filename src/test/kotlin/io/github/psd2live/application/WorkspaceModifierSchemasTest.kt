@@ -42,6 +42,7 @@ class WorkspaceModifierSchemasTest {
         "swing" -> RigSwingEdit.single("template", "Swing", SwingKind.LATERAL, listOf("warp"), listOf("P")).toJson()
         BendAlgorithmPlugin.TYPE -> buildJsonObject { put("angleDegrees", 30) }
         "mesh.split" -> JsonObject(emptyMap())
+        io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE -> JsonObject(emptyMap())
         "shadow.world" -> ShadowWorldConfig.Default.toJson()
         "shadow.cast" -> CastShadowConfig(casters = listOf("target"), receivers = listOf("receiver")).toJson()
         "shadow.form" -> FormShadowConfig(targets = listOf("target")).toJson()
@@ -136,7 +137,7 @@ class WorkspaceModifierSchemasTest {
             }
         }
         assertEquals(setOf("skeleton.skin", "swing", "simulation", "physics", "motion", "mesh.split", BendAlgorithmPlugin.TYPE, "shadow.world", "shadow.cast", "shadow.form", "rig.scaffold", "eye", "brow", "mouth", "face", "body", "hair", "body/legacy", "face/legacy",
-            "eye/legacy", "brow/legacy", "mouth/legacy", "hair/legacy", "face/fitted", "eye/fitted", "brow/fitted", "mouth/fitted", "eye.smile", "eye.squash", "eye.wide", "eye.lid-fade", "eye.highlight", "eye.aftershock", "brow.shape", "brow.spring", "eye.emotion", "mouth.vowel", "eye.gaze-lid", "brow.blink", "brow.lid-coupling", "mouth.cheek-lid", "mouth.capture", "mouth.tongue", "mouth.jaw", "mouth.interior-depth", "mouth.spring", "mouth.outline", "expression.cheek", "expression.gloom", "expression.toggles", "face.skin-clip", "face.neck", "face.depth-turn", "eye.see-through", "brow.see-through", "hair/chains", "body.bust", "body.arms", "outfit.skirt", "outfit.ribbons", "outfit.creature"), WorkspaceModifierSchemas.types.toSet())
+            "eye/legacy", "brow/legacy", "mouth/legacy", "hair/legacy", "face/fitted", "eye/fitted", "brow/fitted", "mouth/fitted", "eye.smile", "eye.squash", "eye.wide", "eye.lid-fade", "eye.highlight", "eye.aftershock", "brow.shape", "brow.spring", "eye.emotion", "mouth.vowel", "eye.gaze-lid", "brow.blink", "brow.lid-coupling", "mouth.cheek-lid", "mouth.capture", "mouth.tongue", "mouth.jaw", "mouth.interior-depth", "mouth.spring", "mouth.outline", "expression.cheek", "expression.gloom", "expression.toggles", "face.skin-clip", "face.neck", "face.depth-turn", "eye.see-through", "brow.see-through", "hair/chains", "body.bust", "body.arms", "outfit.skirt", "outfit.ribbons", "outfit.creature", io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE), WorkspaceModifierSchemas.types.toSet())
     }
 
     @Test fun simulationSchemasAcceptTheDirectModeAndItsBlendLimits() {

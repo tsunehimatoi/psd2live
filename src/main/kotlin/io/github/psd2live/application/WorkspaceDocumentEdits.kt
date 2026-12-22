@@ -317,8 +317,9 @@ internal object WorkspaceDocumentEdits {
         val stage = GeometryEditStages.stage(edits)
         val selected = GeometryEditStages.resolve(model, stage)
         val clean = GeometryEditStages.clean(edits)
-        if (stage != "auto") GeometryEditStages.validateExplicit(selected.puppet, clean)
-        val recorded = if (stage != "auto" && selected.generator == null)
+        val explicit = stage != "auto" && !(stage == "final" && model.modifierEvaluation == null)
+        if (explicit) GeometryEditStages.validateExplicit(selected.puppet, clean)
+        val recorded = if (explicit && selected.generator == null)
             JournalRecording.Entries(RigAuthoringJournal.compile(selected.puppet, clean).second)
         else JournalRecording.record(selected.puppet, model.authored.rig.puppet, document.rigEdits, clean, model.primitiveSkins,
             selected.report, selected.generator)
@@ -421,6 +422,13 @@ internal object WorkspaceDocumentEdits {
 
         for (command in recorded.commands) {
             val owner = command["generator"]?.jsonPrimitive?.contentOrNull
+            // Explicit "final" stage always writes into the visible terminal manual-adjustment stage
+            // when active modifiers exist, rather than attaching overrides to an unrelated trailing modifier.
+            if (stage == "final" && currentStack.instances.any { it.enabled }) {
+                overrideTargetOf(command)?.let { (k, i) -> modifierTargetFor(k, i)?.let(terminalTargets::add) }
+                terminalCommands += command
+                continue
+            }
             if (owner?.startsWith("modifier:") == true &&
                 (GeneratedOverrides.isOverride(command) || command["op"]?.jsonPrimitive?.content in setOf("structure", "parameter_keys", "delete"))) {
                 val instance = owner.removePrefix("modifier:")

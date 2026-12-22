@@ -174,19 +174,26 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
         requestApply(last.id, all = true)
     }
     Column(Modifier.fillMaxSize()) {
-        val labels = listOf(tr("modifier.add"), tr("modifier.switch"), tr("modifier.apply.all"))
-        PanelToolbar(labels = labels, iconCount = 3) { labelsShown ->
+        val labels = listOf(tr("modifier.add"), tr("modifier.authorEdits.add"), tr("modifier.switch"), tr("modifier.apply.all"))
+        PanelToolbar(labels = labels, iconCount = 4) { labelsShown ->
             Box {
                 PanelToolButton(labels[0], labelsShown > 0, { vm.openModifierAddition() }, enabled, labels[0]) { IconAdd() }
                 if (vm.modifierAddition?.group == null && vm.modifierAddition != null) ModifierAdditionMenu(state, vm)
             }
+            PanelToolButton(
+                label = labels[1],
+                showLabel = labelsShown > 1,
+                onClick = { vm.addManualAdjustmentStage() },
+                enabled = enabled && state.previewModel != null,
+                tooltip = tr("modifier.authorEdits.add.tooltip"),
+            ) { IconDeformPath() }
             Box {
-                PanelToolButton(labels[1], labelsShown > 1, { vm.openModifierAddition(group = true) }, enabled, labels[1]) { IconFolder() }
+                PanelToolButton(labels[2], labelsShown > 2, { vm.openModifierAddition(group = true) }, enabled, labels[2]) { IconFolder() }
                 if (vm.modifierAddition?.group != null) ModifierAdditionMenu(state, vm)
             }
             PanelToolButton(
-                label = labels[2],
-                showLabel = labelsShown > 2,
+                label = labels[3],
+                showLabel = labelsShown > 3,
                 onClick = { requestApplyAll() },
                 enabled = canApplyAll,
                 tooltip = tr("modifier.apply.all.tooltip"),
@@ -211,7 +218,51 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
             Row(Modifier.fillMaxSize()) {
             Column(Modifier.weight(listRatio.coerceIn(minimum, maximum)).fillMaxHeight()) {
                 CompactTabBar(listOf(tr("modifier.mode.settings"), tr("modifier.mode.ordering")), if (editOrder) 1 else 0, { editOrder = it == 1 })
+                val activeEditStage = vm.geometryEditStage
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.panelElevated)
+                        .padding(horizontal = Spacing.Margin, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
+                ) {
+                    Text(
+                        text = tr("editor.deformation.stage"),
+                        style = LocalToolTypography.current.caption,
+                        color = colors.textMuted,
+                    )
+                    CompactButton(
+                        text = tr("editor.deformation.stage.base"),
+                        onClick = { vm.changeGeometryEditStage("base") },
+                        enabled = enabled,
+                        isPrimary = activeEditStage == "base",
+                        height = 19.dp,
+                    )
+                    CompactButton(
+                        text = tr("editor.deformation.stage.final"),
+                        onClick = { vm.changeGeometryEditStage("final") },
+                        enabled = enabled,
+                        isPrimary = activeEditStage == "final",
+                        height = 19.dp,
+                    )
+                    if (activeEditStage.startsWith("modifier:")) {
+                        val stageId = activeEditStage.removePrefix("modifier:")
+                        val stageInst = stack.instances.firstOrNull { it.id == stageId }
+                        val stageName = stageInst?.config?.get("name")?.jsonPrimitive?.contentOrNull
+                            ?: stageInst?.let { modifierName(it.type) } ?: stageId
+                        Text(
+                            text = stageName,
+                            style = LocalToolTypography.current.caption,
+                            color = colors.accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
                 ModifierStackList(stack, reports, vm, editOrder, enabled, selected?.id, upgradesById,
+                    activeEditStage = activeEditStage,
                     onRequestApply = { requestApply(it) }) { selectedId = it; page = 0 }
             }
             Box(Modifier.panelDivider(horizontal = true) { delta ->
@@ -329,8 +380,28 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                             when (page) {
                                 0 -> {
                                     if (isAppliedNode) {
-                                        InspectorHint(tr(if (selected.type == ModifierAuthorEdits.TYPE)
+                                        val isAuthorStage = selected.type == ModifierAuthorEdits.TYPE
+                                        InspectorHint(tr(if (isAuthorStage)
                                             "modifier.authorEdits.hint" else "modifier.applied.hint"))
+                                        if (isAuthorStage) {
+                                            val overrides = stack.overrides[selected.id].orEmpty()
+                                            val overrideTargets = overrides.mapNotNull { it["target"]?.jsonPrimitive?.contentOrNull ?: it["id"]?.jsonPrimitive?.contentOrNull }.distinct()
+                                            Text(
+                                                text = tr("modifier.authorEdits.summary", overrides.size, overrideTargets.size),
+                                                style = LocalToolTypography.current.caption,
+                                                color = colors.textMuted,
+                                            )
+                                            val stageKey = "modifier:${selected.id}"
+                                            val isEditingHere = vm.geometryEditStage == stageKey
+                                            CompactButton(
+                                                text = tr(if (isEditingHere) "modifier.stage.editingHere" else "modifier.stage.editHere"),
+                                                onClick = { vm.changeGeometryEditStage(stageKey) },
+                                                enabled = enabled && status == "active",
+                                                isPrimary = isEditingHere,
+                                                height = 24.dp,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
                                         CompactButton(
                                             text = tr("modifier.apply.mergeToBase"),
                                             onClick = { requestApply(selected.id) },

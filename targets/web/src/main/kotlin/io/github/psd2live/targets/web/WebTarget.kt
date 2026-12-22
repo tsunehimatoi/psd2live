@@ -3,6 +3,7 @@ package io.github.psd2live.targets.web
 import io.github.psd2live.format.compile.*
 import io.github.psd2live.format.model.*
 import io.github.psd2live.targets.runtime.P2lrt
+import io.github.psd2live.targets.runtime.P2lrtTarget
 
 /**
  * A folder that plays the rig in a browser: `index.html`, the player script `p2l.js`, the PSD2Live runtime
@@ -37,8 +38,15 @@ public object WebTarget : ExportTarget {
 		}
 	}
 
+	override val settings: List<TargetSetting> = listOf(
+		TargetSetting.Flag("hidden_parts", true),
+		TargetSetting.Flag("hidden_meshes", true),
+		TargetSetting.Flag("guide_parts", false),
+	)
+
 	override fun plan(ir: RigIR, options: ExportOptions): LoweredExport {
-		val rig = P2lrt.write(ir)
+		val prepared = P2lrtTarget.prepareIr(ir, options)
+		val rig = P2lrt.write(prepared)
 		val rigName = "${options.baseName}.p2lrt"
 		val page = resource("index.html").decodeToString()
 			.replace("{{TITLE}}", html(options.settings["title"] ?: options.baseName))
@@ -46,7 +54,7 @@ public object WebTarget : ExportTarget {
 			// ampersand or non-ASCII character still resolves when the page is opened.
 			.replace("{{RIG}}", js(java.net.URLEncoder.encode(rigName, Charsets.UTF_8).replace("+", "%20")))
 		return object : LoweredExport {
-			override val losses: List<LossEntry> = CapabilityScan.scan(ir, capabilities, options)
+			override val losses: List<LossEntry> = CapabilityScan.scan(prepared, capabilities, options)
 			override fun write(sink: OutputSink) {
 				sink.write("index.html", page.encodeToByteArray())
 				sink.write("p2l.js", resource("p2l.js"))

@@ -743,8 +743,7 @@ class PSD2LivePipeline {
 		val physics = PhysicsCatalog.active(model)
 		val cleaned = io.github.psd2live.core.interior.InteriorLifecycle.exportModel(rig.puppet, config.rigEdits, physics)
 		val idWarnings = RigIdCheck.checked(generatedLabel, cleaned)
-		val restPose = rig.modifierOutput?.restPose?.mapKeys { ParameterId(it.key) }
-            ?: if (imported) emptyMap() else mapOf(StandardParameters.MOUTH_OPEN to 1.0f)
+		val restPose = RigIrCompiler.restPoseOf(rig, config).mapKeys { ParameterId(it.key) }
 		val exportPuppet = restMeshesToCanvasSpaceRig(cleaned, restPose)
 		val outputRoot = outputDirectory.toAbsolutePath().normalize()
 		Files.createDirectories(outputRoot)

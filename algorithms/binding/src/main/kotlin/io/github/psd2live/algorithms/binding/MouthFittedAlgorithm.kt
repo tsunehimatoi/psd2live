@@ -35,10 +35,12 @@ class MouthFittedAlgorithm(
         val deformers = objectChanges(input.deformers, model.deformers) { it.id }
         val parts = objectChanges(input.parts, model.parts) { it.id }
         val textureBindings = tongues.mapNotNull { (copy, owner) -> input.textures.bindings[owner]?.let { copy to it } }.toMap()
+        val pose = input.restPose + (mouthOpen to 1f)
         return ModifierModelChanges(parameters = parameters, meshes = meshes, parts = parts, deformers = deformers,
             parameterTree = model.parameterTree.takeIf { it != input.parameterTree }?.let { ModifierFieldChange(input.parameterTree, it) },
             rootChildren = if (tongues.isEmpty()) null else model.rootChildren.takeIf { it != input.rootChildren }?.let { ModifierFieldChange(input.rootChildren, it) },
             renderRoot = if (tongues.isEmpty()) null else model.renderRoot.takeIf { it != input.renderRoot }?.let { ModifierFieldChange(input.renderRoot, it) },
+            restPose = pose.takeIf { it != input.restPose }?.let { ModifierFieldChange(input.restPose, it) },
             textures = textureBindings.takeIf { it.isNotEmpty() }?.let {
                 ModifierFieldChange(input.textures, input.textures.copy(bindings = input.textures.bindings + it))
             })

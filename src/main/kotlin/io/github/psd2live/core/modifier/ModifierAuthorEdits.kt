@@ -2,20 +2,32 @@ package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.RigIR
+import kotlinx.serialization.json.JsonObject
 
 /** An ordinary authoring stage; its existing override journal carries edits, while generators remain live. */
 internal object ModifierAuthorEdits {
     const val TYPE = "author/adjustments"
 
-    fun append(stack: RigModifierStack, targets: List<ModifierTarget>): RigModifierStack {
-        val next = stack.add(TYPE, 1, targets, presetGroup = "author_edits")
+    fun append(stack: RigModifierStack, targets: List<ModifierTarget>): RigModifierStack =
+        insert(stack, targets)
+
+    /** Insert an explicit, reorderable manual-adjustment stage at [index] (or at the end when null). */
+    fun insert(
+        stack: RigModifierStack,
+        targets: List<ModifierTarget>,
+        id: String? = null,
+        index: Int? = null,
+        config: JsonObject = JsonObject(emptyMap()),
+    ): RigModifierStack {
+        val next = stack.add(TYPE, 1, targets, config = config, presetGroup = "author_edits", id = id)
         val instance = next.instances.last()
         // An identity materialized stage has no frozen generator output or upstream read dependency.
         // Only its ordinary override journal modifies the current input, using the same replay as canvas edits.
         val empty = AppliedModifierNode.encode(RigIR(Canvas(1f, 1f), emptyList()))
         val node = AppliedModifierNode(empty, empty, instance.capability(provides = emptySet()), emptySet(), emptyMap(),
             setOf("mesh", "deformer", "part", "parameter", "hierarchy", "relations"), null, reads = emptyList())
-        return next.copy(appliedNodes = next.appliedNodes + (instance.id to node))
+        val attached = next.copy(appliedNodes = next.appliedNodes + (instance.id to node))
+        return if (index == null) attached else attached.move(instance.id, index.coerceIn(0, attached.instances.lastIndex))
     }
 
     /** Reuse or extend the terminal non-baseline author adjustment stage so consecutive post-modifier edits coalesce cleanly. */

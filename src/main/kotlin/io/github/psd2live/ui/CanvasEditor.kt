@@ -2337,7 +2337,7 @@ internal class CanvasEditor(
     var axis by mutableStateOf<String?>(null)
     private var deformationParameters by mutableStateOf<List<String>>(emptyList())
     var snapDeformationToKeys by mutableStateOf(true)
-    var geometryEditStage by mutableStateOf("auto")
+    var geometryEditStage by mutableStateOf("final")
         private set
     private var capturedEditStage: String? = null
     private var stageSourceOwner: RigPreviewModel? = null
@@ -2348,7 +2348,7 @@ internal class CanvasEditor(
         get() {
             val current = state.previewModel ?: return null
             val stage = effectiveEditStage
-            if (stage == "auto") return current.rig.puppet
+            if (stage == "auto" || stage == "final") return current.rig.puppet
             if (stageSourceOwner !== current || stageSourceKey != stage) {
                 stageSourceOwner = current; stageSourceKey = stage
                 stageSourcePuppet = runCatching { GeometryEditStages.resolve(current, stage).puppet }.getOrNull()
@@ -2356,27 +2356,37 @@ internal class CanvasEditor(
             return stageSourcePuppet
         }
     /** Static edit-stage puppet (non-live); safe for composition without per-drag recompositions. */
-    internal val stagePuppet: PuppetModel? get() = if (effectiveEditStage != "auto") editSource else null
+    internal val stagePuppet: PuppetModel? get() = if (effectiveEditStage != "auto" && effectiveEditStage != "final") editSource else null
     /** The renderer and tools use the same selected stage, including while no gesture is active. */
     val displayPuppet: PuppetModel? get() { flushPendingDrag(); return gesturePuppet ?: preview ?: stagePuppet }
-    fun geometryEditStages(): List<String> = if (state.previewModel?.modifierEvaluation == null) listOf("auto") else
-        listOf("auto", "base", "final") + state.previewModel!!.modifierEvaluation!!.entries
-            .filter { it.status == io.github.psd2live.core.modifier.ModifierStatus.ACTIVE }.map { "modifier:${it.instance.id}" }
+    fun geometryEditStages(): List<String> = if (state.previewModel?.modifierEvaluation == null) listOf("final") else
+        listOf("base") + state.previewModel!!.modifierEvaluation!!.entries
+            .filter { it.status == io.github.psd2live.core.modifier.ModifierStatus.ACTIVE }.map { "modifier:${it.instance.id}" } +
+            listOf("final")
     fun geometryEditStageLabel(stage: String): String = if (!stage.startsWith("modifier:")) tr("editor.deformation.stage.$stage") else {
-        val entry = state.previewModel?.modifierEvaluation?.entries?.firstOrNull { it.instance.id == stage.removePrefix("modifier:") }
-        val name = entry?.instance?.config?.get("name")?.jsonPrimitive?.contentOrNull ?: entry?.instance?.type ?: stage
-        tr("editor.deformation.stage.after", name, stage.removePrefix("modifier:"))
+        val id = stage.removePrefix("modifier:")
+        val entry = state.previewModel?.modifierEvaluation?.entries?.firstOrNull { it.instance.id == id }
+        val name = entry?.instance?.config?.get("name")?.jsonPrimitive?.contentOrNull
+            ?: entry?.instance?.type?.let { if (it == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE) tr("modifier.authorEdits") else it }
+            ?: stage
+        tr("editor.deformation.stage.after", name, id)
     }
     fun geometryEditStageDescription(stage: String): String = if (!stage.startsWith("modifier:")) tr("editor.deformation.stage.$stage.desc") else {
-        val entry = state.previewModel?.modifierEvaluation?.entries?.firstOrNull { it.instance.id == stage.removePrefix("modifier:") }
-        val name = entry?.instance?.config?.get("name")?.jsonPrimitive?.contentOrNull ?: entry?.instance?.type ?: stage
-        tr("editor.deformation.stage.after.desc", name, stage.removePrefix("modifier:"))
+        val id = stage.removePrefix("modifier:")
+        val entry = state.previewModel?.modifierEvaluation?.entries?.firstOrNull { it.instance.id == id }
+        val name = entry?.instance?.config?.get("name")?.jsonPrimitive?.contentOrNull
+            ?: entry?.instance?.type?.let { if (it == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE) tr("modifier.authorEdits") else it }
+            ?: stage
+        tr("editor.deformation.stage.after.desc", name, id)
     }
     fun changeGeometryEditStage(stage: String) {
         if (busy || dragging) return
+        val normalized = if (stage == "auto") "final" else stage
         try {
-            GeometryEditStages.resolve(requireNotNull(state.previewModel), stage)
-            cancel(); geometryEditStage = stage
+            if (normalized != "final" || state.previewModel?.modifierEvaluation != null) {
+                GeometryEditStages.resolve(requireNotNull(state.previewModel), normalized)
+            }
+            cancel(); geometryEditStage = normalized
             vertices = emptySet(); selectedEdges = emptySet(); selectedFaces = emptySet()
             error = null
         } catch (failure: IllegalArgumentException) { error = failure.message }
@@ -2737,7 +2747,7 @@ internal class CanvasEditor(
             if (value && !draggingState && hierarchyMode == EditHierarchyMode.DEFORM && !posing() && capturedEditPose == null) {
                 capturedEditPose = pose.mapKeys { ParameterId(it.key) }.toMap()
                 capturedCorrectionMode = geometryCorrectionMode
-                capturedEditStage = if (geometryEditStage == "final") GeometryEditStages.resolve(requireNotNull(state.previewModel), "final").generator ?: "base" else geometryEditStage
+                capturedEditStage = geometryEditStage
             }
             draggingState = value
         }
@@ -3080,7 +3090,7 @@ internal class CanvasEditor(
     fun reconcileWithDocument() {
         if (busy || dragging) return
         if (geometryEditStage !in geometryEditStages()) {
-            geometryEditStage = "auto"; error = tr("editor.deformation.stage.unavailable")
+            geometryEditStage = "final"; error = tr("editor.deformation.stage.unavailable")
         }
         val layerIds = state.previewModel?.analysis?.layers?.mapTo(HashSet()) { it.source.id.raw }
         if (layerIds != null) {

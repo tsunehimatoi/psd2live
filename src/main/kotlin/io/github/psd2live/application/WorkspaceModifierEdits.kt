@@ -16,7 +16,7 @@ internal object WorkspaceModifierEdits {
         val stack = after.config.rigEdits.modifierStack?.let(RigModifierStack::fromJson) ?: return
         val previous = before.modifierEvaluation?.entries.orEmpty().associateBy { it.instance.id }
         val invalid = after.modifierEvaluation?.entries.orEmpty().firstOrNull { entry ->
-            entry.instance.id in stack.appliedNodes && entry.status != ModifierStatus.ACTIVE &&
+            stack.isLockedApplied(entry.instance.id) && entry.status != ModifierStatus.ACTIVE &&
                 previous[entry.instance.id]?.let { it.status == entry.status && it.instance == entry.instance &&
                     it.error == entry.error && it.missingDependencies == entry.missingDependencies } != true
         }
@@ -117,7 +117,7 @@ internal object WorkspaceModifierEdits {
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
               work: WorkspaceRasterWork = WorkspaceRasterWork.Direct, draftInputs: WorkspaceModifierDraftInputs? = null): WorkspaceDocument {
         if (operation.operation == "modifier_initialize") return WorkspacePresetInitialize.apply(document, operation.request, work, draftInputs)
-        if (operation.operation == "modifier_convert") return WorkspaceModifierConversion.convert(document, model, work)
+        if (operation.operation == "modifier_convert") return WorkspaceModifierConversion.convert(document, model, operation.request, work)
         if (operation.operation == "modifier_switch") return WorkspacePresetSwitch.apply(
             document,
             operation.request.getValue("group").jsonPrimitive.content,
@@ -247,6 +247,17 @@ internal object WorkspaceModifierEdits {
             ModifierTarget(it.getValue("kind").jsonPrimitive.content, it.getValue("id").jsonPrimitive.content)
         } }
         val type = request.getValue("type").jsonPrimitive.content
+        val config = request.getValue("config").jsonObject
+        val requestedId = request["id"]?.jsonPrimitive?.content
+        if (type == ModifierAuthorEdits.TYPE) {
+            return ModifierAuthorEdits.insert(
+                stack = stack,
+                targets = targets,
+                id = requestedId,
+                index = request["index"]?.jsonPrimitive?.int,
+                config = config,
+            )
+        }
         val requestedPlugin = request["plugin"]?.let { Json.decodeFromJsonElement(ModifierPluginReference.serializer(), it) }
         val devEntry = requestedPlugin?.let { PluginDevArtifactStore.resolve(it) }
         val registry = if (devEntry != null) {
@@ -255,7 +266,6 @@ internal object WorkspaceModifierEdits {
             RigModifierAlgorithms.registry
         }
         val stored = registry.storedType(type)
-        val config = request.getValue("config").jsonObject
         val requestedVersion = request["version"]?.jsonPrimitive?.int
         val version = requestedVersion
             ?: devEntry?.manifest?.algorithms?.firstOrNull { it.type == type }?.version
@@ -265,7 +275,6 @@ internal object WorkspaceModifierEdits {
         if (devEntry != null) {
             PluginDevArtifactStore.adoptByReference(devEntry.reference, request["project_id"]?.jsonPrimitive?.contentOrNull ?: "workspace")
         }
-        val requestedId = request["id"]?.jsonPrimitive?.content
         val outputAliases = if (stored == "swing") {
             runCatching {
                 val chosenId = stack.peekNextId(requestedId)

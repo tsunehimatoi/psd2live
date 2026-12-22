@@ -153,11 +153,12 @@ class MouthFittedAlgorithmTest {
         val provider = ModifierUpstreamCapability("face.depth-turn", "face.depth-turn", 1, targets, "head")
         val captured = context.encode().withUpstream(listOf(provider))
         val changes = sourceAlgorithm.changes(input, instance, captured) {}
-        assertEquals(setOf("parameter", "mesh"), changes.writeKinds())
+        assertEquals(setOf("parameter", "mesh", "restPose"), changes.writeKinds())
         System.getProperty("psd2live.mouthFittedPackage")?.let {
             assertEquals(changes.apply(input), packagedChanges(Path.of(it), input, instance, captured).apply(input))
         }
         val candidate = changes.apply(input)
+        assertEquals(mapOf("ParamMouthOpenY" to 1f), candidate.restPose)
         assertEquals(bindingInput.filter { it.id != "untouched" }, candidate.meshes.filter { it.id != "untouched" })
         assertTrue(candidate.meshes.single { it.id == "open" }.shapes.any { it.parameter == "ParamAngleX" })
         assertEquals(meshes.last(), candidate.meshes.last())

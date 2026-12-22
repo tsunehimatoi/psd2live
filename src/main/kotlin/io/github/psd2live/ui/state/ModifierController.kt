@@ -10,6 +10,18 @@ import kotlinx.serialization.json.*
 /** A long-lived draft may follow pose-only commits, but never another document or project session. */
 internal data class ModifierEditOrigin(val projectId: String?, val generation: Long, val historyHead: String)
 
+/** Inline non-blocking legacy migration preview state. */
+internal data class LegacyConversionPreview(
+    val state: String,
+    val mode: String,
+    val loading: Boolean = false,
+    val exactMatch: Boolean = true,
+    val modifierCount: Int = 0,
+    val fields: List<String> = emptyList(),
+    val objects: JsonObject = JsonObject(emptyMap()),
+    val error: String? = null,
+)
+
 /** UI-only modifier session. Published documents and all commits remain owned by WorkspaceRuntime. */
 internal class ModifierController(
     private val state: () -> PSD2LiveState,
@@ -22,8 +34,12 @@ internal class ModifierController(
 ) : AutoCloseable {
     var modifierAddition by mutableStateOf<ModifierAddition?>(null)
         private set
+    var legacyConversionPreview by mutableStateOf<LegacyConversionPreview?>(null)
+        private set
     private var modifierPreviewJob: kotlinx.coroutines.Job? = null
+    private var legacyPreviewJob: kotlinx.coroutines.Job? = null
     private var modifierPreviewSequence = 0
+    private var legacyPreviewSequence = 0
     private var session = 0L
 
     fun openModifierAddition(group: Boolean = false) {
@@ -192,5 +208,69 @@ internal class ModifierController(
         }
     }
 
-    override fun close() = dismissModifierAddition()
+    fun dismissLegacyConversionPreview() {
+        legacyPreviewSequence++
+        legacyPreviewJob?.cancel()
+        legacyConversionPreview = null
+    }
+
+    fun requestLegacyConversion(mode: String = "stack") {
+        val workspace = readPort() ?: return
+        val expected = modifierEditState() ?: return
+        legacyPreviewJob?.cancel()
+        val sequence = ++legacyPreviewSequence
+        legacyConversionPreview = LegacyConversionPreview(state = expected, mode = mode, loading = true)
+        legacyPreviewJob = scope.launch {
+            try {
+                val report = withContext(Dispatchers.Default) {
+                    workspace.captureQueries().modifierConvertPreview(mode)
+                }
+                if (sequence != legacyPreviewSequence) return@launch
+                val token = report.getValue("state").jsonPrimitive.content
+                val exact = report.getValue("exact_match").jsonPrimitive.boolean
+                val count = report.getValue("modifier_count").jsonPrimitive.int
+                val fields = report.getValue("fields").jsonArray.map { it.jsonPrimitive.content }
+                val objects = report.getValue("objects").jsonObject
+                if (exact) {
+                    legacyConversionPreview = null
+                    editModifier("modifier_convert", buildJsonObject { put("mode", mode) }, expectedState = token)
+                } else {
+                    legacyConversionPreview = LegacyConversionPreview(
+                        state = token,
+                        mode = mode,
+                        loading = false,
+                        exactMatch = false,
+                        modifierCount = count,
+                        fields = fields,
+                        objects = objects,
+                    )
+                }
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                if (sequence == legacyPreviewSequence) {
+                    legacyConversionPreview = LegacyConversionPreview(
+                        state = expected,
+                        mode = mode,
+                        loading = false,
+                        exactMatch = false,
+                        error = failure.message ?: failure.javaClass.simpleName,
+                    )
+                }
+            }
+        }
+    }
+
+    fun commitLegacyConversion(mode: String, acceptDifferences: Boolean) {
+        val token = legacyConversionPreview?.state ?: modifierEditState() ?: return
+        dismissLegacyConversionPreview()
+        editModifier("modifier_convert", buildJsonObject {
+            put("mode", mode)
+            if (acceptDifferences) put("accept_differences", true)
+        }, expectedState = token)
+    }
+
+    override fun close() {
+        dismissModifierAddition()
+        dismissLegacyConversionPreview()
+    }
 }

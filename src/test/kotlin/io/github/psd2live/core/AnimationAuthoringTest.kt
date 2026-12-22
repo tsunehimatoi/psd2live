@@ -89,6 +89,25 @@ class AnimationAuthoringTest {
         assertEquals(listOf(MotionGenerator.curve(eyeCurve)), final.clips.last().curves)
     }
 
+    @Test fun deferredMotionTracksPreserveAuthoredClipOrderBeforeModifierClipsAndCurveOrder() {
+        val authored = IrParameter("head", "Head", -30f, 30f, 0f)
+        val generated = IrParameter("eye", "Eye", 0f, 1f, 1f)
+        val evaluatedCurve = Curve("head", 0f, -5f, emptyList())
+        val evaluatedClip = Clip("second", "Second", "Second", "second", 2f, 30f, false, curves = listOf(evaluatedCurve))
+        val modifierClip = Clip("mod_idle", "Idle", "Idle", "idle", 2f, 30f, true, curves = listOf(evaluatedCurve))
+        val input = RigIR(Canvas(1f, 1f), listOf(authored), clips = listOf(evaluatedClip))
+        val output = input.copy(parameters = input.parameters + generated, clips = listOf(evaluatedClip, modifierClip))
+        val eyeCurve = MotionCurve("eye", listOf(linearKey(0f, .5f)))
+        val firstGeneratedOnly = MotionClip("first", "First", curves = listOf(eyeCurve))
+        val secondMixed = MotionClip("second", "Second", curves = listOf(eyeCurve, MotionCurve("head", listOf(linearKey(0f, 0f)))))
+        val stack = RigModifierStack().add("motion", 1, listOf(io.github.psd2live.core.modifier.ModifierTarget("mesh", "m")),
+            MotionClips.toJson(MotionClip("mod_idle", "Idle")), id = "m1", outputAliases = mapOf("motion" to "mod_idle"))
+        val overlay = RigEditOverlay(modifierStack = stack.toJson(), motionClips = listOf(firstGeneratedOnly, secondMixed))
+        val final = RigIrCompiler.completeDeferredMotionTracks(input, output, listOf(head, eye), PipelineConfig(rigEdits = overlay))
+        assertEquals(listOf("first", "second", "mod_idle"), final.clips.map { it.id })
+        assertEquals(listOf("eye", "head"), final.clips[1].curves.map { it.parameter })
+    }
+
     @Test fun cubismDecimalNormalizationPreservesCurveIdsAndEvents() {
         val id = "modifier:m6:636861696e2d706172616d65746572"
         val text = Cubism3Json.normalize("""{"Id":"$id","Event":"2E+2","Next":-2E+2,"Small":1e-7,"Plain":0.0000001}""")

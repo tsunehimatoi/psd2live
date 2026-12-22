@@ -54,6 +54,7 @@ private data class ModifierStackRowEntry(
 internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, JsonObject>, vm: PSD2LiveViewModel,
     ordering: Boolean, enabled: Boolean, selectedId: String?,
     upgradesById: Map<String, ModifierUpgradeCandidate> = emptyMap(),
+    activeEditStage: String = "final",
     onRequestApply: (String) -> Unit = {},
     onSelect: (String) -> Unit) {
     val colors = LocalToolColors.current
@@ -329,9 +330,12 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                         modifier = Modifier.widthIn(min = 14.dp),
                                     )
                                 }
+                                val isLockedApplied = stack.isLockedApplied(instance.id)
+                                val isAuthorStage = instance.type == ModifierAuthorEdits.TYPE
+                                val isEditingStage = activeEditStage == "modifier:${instance.id}"
                                 CompactCheckbox(instance.enabled && status !in setOf("failed", "missing_dependency", "missing_plugin"), { value -> vm.editModifier("modifier_enable", buildJsonObject {
                                     put("id", instance.id); put("enabled", value)
-                                }) }, enabled = enabled && instance.id !in stack.appliedNodes)
+                                }) }, enabled = enabled && !isLockedApplied)
                                 val rowColor = when {
                                     conflict.severity == ModifierConflictSeverity.HARD -> if (instance.enabled) colors.error else colors.error.copy(alpha = 0.7f)
                                     conflict.severity == ModifierConflictSeverity.SOFT -> if (instance.enabled) colors.warning else colors.warning.copy(alpha = 0.7f)
@@ -339,13 +343,28 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                     else -> colors.textMuted
                                 }
                                 Text(
-                                    text = if (instance.id in stack.appliedNodes) tr("modifier.applied.name", name) else name,
+                                    text = if (isLockedApplied) tr("modifier.applied.name", name) else name,
                                     style = typography.body.copy(fontSize = 11.sp),
                                     color = rowColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
+                                if (isEditingStage) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(Corners.Control))
+                                            .background(colors.accent.copy(alpha = 0.18f))
+                                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                                    ) {
+                                        Text(
+                                            text = tr("modifier.stage.activeBadge"),
+                                            style = typography.caption.copy(fontSize = 9.5.sp),
+                                            color = colors.accent,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
                                 val badgeColor = when {
                                     status == "failed" -> colors.error
                                     conflict.severity == ModifierConflictSeverity.HARD -> colors.error
@@ -453,21 +472,28 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                         }
                                     }
                                 }
-                                if (instance.id !in stack.appliedNodes) ParameterDragHandle({ position, row -> startDrag(layout, position, row) }, rowCoords)
+                                if (!isLockedApplied) ParameterDragHandle({ position, row -> startDrag(layout, position, row) }, rowCoords)
                                 CompactIconButton({ vm.editModifier("modifier_remove", buildJsonObject { put("id", instance.id) }) },
-                                    enabled = enabled && instance.id !in stack.appliedNodes, tooltip = tr("modifier.remove"), size = 20.dp) { IconClose() }
+                                    enabled = enabled && !isLockedApplied, tooltip = tr("modifier.remove"), size = 20.dp) { IconClose() }
                             }
                             if (menu == instance.id) {
                                 val isApplied = instance.id in stack.appliedNodes
+                                val isLocked = stack.isLockedApplied(instance.id)
+                                val rowCount = if (isLocked) 2 else 4
                                 PressMenu(expanded = true, press = menuOffset, onDismissRequest = { menu = null }) {
-                                    GlidingColumn(Modifier.width(IntrinsicSize.Max), if (isApplied) 1 else 3, highlights = { true }) { rowIndex ->
+                                    GlidingColumn(Modifier.width(IntrinsicSize.Max), rowCount, highlights = { true }) { rowIndex ->
                                         when (rowIndex) {
                                             0 -> FloatingMenuRow(
+                                                label = tr("modifier.stage.editHere"),
+                                                onClick = { menu = null; vm.changeGeometryEditStage("modifier:${instance.id}") },
+                                                enabled = enabled && status == "active",
+                                            )
+                                            1 -> FloatingMenuRow(
                                                 label = tr(if (isApplied) "modifier.apply.mergeToBase" else "modifier.apply.menu"),
                                                 onClick = { menu = null; onRequestApply(instance.id) },
                                                 enabled = enabled && (isApplied || instance.enabled),
                                             )
-                                            1 -> FloatingMenuRow(
+                                            2 -> FloatingMenuRow(
                                                 label = tr(if (instance.enabled) "modifier.disable" else "modifier.enable"),
                                                 onClick = {
                                                     menu = null

@@ -2,6 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.recipe.of
 import io.github.psd2live.algorithms.motion.*
+import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.document.RecipeSubject
@@ -10,12 +11,74 @@ import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.project.AtlasArrangementCodec
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.config
+import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 
 /** Derive and verify a candidate entirely inside the document transaction. */
 internal object WorkspaceModifierConversion {
-    fun convert(document: WorkspaceDocument, model: RigPreviewModel, work: WorkspaceRasterWork): WorkspaceDocument {
+    enum class Mode(val wire: String) {
+        STACK("stack"),
+        BAKE("bake");
+
+        companion object {
+            fun parse(raw: String?): Mode = when (raw?.lowercase()) {
+                null, "stack" -> STACK
+                "bake" -> BAKE
+                else -> throw IllegalArgumentException("Unsupported modifier_convert mode: $raw (expected 'stack' or 'bake')")
+            }
+        }
+    }
+
+    data class Preview(
+        val mode: Mode,
+        val exactMatch: Boolean,
+        val fields: List<String>,
+        val objects: JsonObject,
+        val modifierCount: Int,
+        val candidate: WorkspaceDocument,
+    ) {
+        fun toJson(capture: WorkspaceCapture<RigPreviewModel>): JsonObject = buildJsonObject {
+            put("state", capture.state)
+            put("project_id", capture.projectId)
+            put("history_node_id", capture.historyHead)
+            put("revision", capture.revision)
+            put("mode", mode.wire)
+            put("exact_match", exactMatch)
+            put("modifier_count", modifierCount)
+            put("fields", JsonArray(fields.map(::JsonPrimitive)))
+            put("objects", objects)
+        }
+    }
+
+    fun convert(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        request: JsonObject = JsonObject(emptyMap()),
+        work: WorkspaceRasterWork = WorkspaceRasterWork.Direct,
+    ): WorkspaceDocument {
+        val mode = Mode.parse(request["mode"]?.jsonPrimitive?.contentOrNull)
+        val acceptDifferences = request["accept_differences"]?.jsonPrimitive?.booleanOrNull == true
+        val result = preview(document, model, mode, work)
+        if (!result.exactMatch && !acceptDifferences) {
+            throw WorkspaceModifierConversionMismatch(result.fields, result.objects)
+        }
+        return result.candidate
+    }
+
+    fun preview(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        mode: Mode = Mode.STACK,
+        work: WorkspaceRasterWork = WorkspaceRasterWork.Direct,
+    ): Preview {
         require(document.rigEdits.modifierStack == null) { "This project already uses a modifier stack" }
+        return when (mode) {
+            Mode.STACK -> previewStack(document, model, work)
+            Mode.BAKE -> previewBake(document, model, work)
+        }
+    }
+
+    private fun previewStack(document: WorkspaceDocument, model: RigPreviewModel, work: WorkspaceRasterWork): Preview {
         work.checkpoint()
         val prepared = capture(document, model)
         val stack = RigModifierStack.fromJson(requireNotNull(prepared.rigEdits.modifierStack))
@@ -23,7 +86,7 @@ internal object WorkspaceModifierConversion {
         val candidate = prepared.copy(rigEdits = prepared.rigEdits.copy(modifierStack = verifiedBakes.toJson()))
         work.progress(.5f, "Verifying converted model presets")
         val pipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
-        fun build(document: WorkspaceDocument) = pipeline.buildPreview(document.source, document.config(),
+        fun build(doc: WorkspaceDocument) = pipeline.buildPreview(doc.source, doc.config(),
             ProgressListener { _, _ -> work.checkpoint() })
         val converted = build(candidate)
         val captured = verifiedBakes.copy(instances = verifiedBakes.instances.map {
@@ -34,15 +97,143 @@ internal object WorkspaceModifierConversion {
         val verified = if (captured == verifiedBakes) converted else build(finished)
         val previous = meaningful(RigIrCompiler.compile(model, tileArt = true, simulations = true))
         val next = meaningful(RigIrCompiler.compile(verified, tileArt = true, simulations = true))
-        if (previous != next) throw mismatch(previous, next)
+        val diff = if (previous == next) null else mismatch(previous, next)
         work.checkpoint()
-        return finished
+        return Preview(
+            mode = Mode.STACK,
+            exactMatch = diff == null,
+            fields = diff?.fields.orEmpty(),
+            objects = diff?.objects ?: JsonObject(emptyMap()),
+            modifierCount = captured.instances.size,
+            candidate = finished,
+        )
+    }
+
+    /**
+     * Freeze the evaluated legacy model directly into ordinary authored content (checkpoint + empty stack).
+     * Leaves the legacy implicit generator behind so source layers can be edited or removed without re-fitting.
+     */
+    private fun previewBake(document: WorkspaceDocument, model: RigPreviewModel, work: WorkspaceRasterWork): Preview {
+        work.checkpoint()
+        work.progress(.2f, "Freezing legacy rig into static content")
+        val config = model.config
+        val compiled = RigIrCompiler.compile(model, tileArt = true, simulations = true)
+        val activePhysics = PhysicsCatalog.active(model)
+        val activeIds = activePhysics.mapTo(HashSet()) { it.id }
+        val dormantPhysics = document.rigEdits.physicsEdits.filter { it.id !in activeIds && it.id in document.rigEdits.disabledPhysicsIds }
+        val bakedPhysics = activePhysics + dormantPhysics
+        val physicsOrder = (activePhysics.map { it.id } + document.rigEdits.physicsOrder).distinct()
+
+        val authoredClips = MotionClips.reconcileParameters(document.rigEdits.motionClips, model.rig.puppet.parameters)
+        val authoredById = authoredClips.associateBy { it.id }
+        val driven = if (config.exportIncludePhysics) compiled.physics.groups.flatMapTo(HashSet()) { g -> g.outputs.map { it.parameter } } else emptySet()
+        val bakedClips = compiled.clips.map { clip ->
+            val existing = authoredById[clip.id]
+            val candidateTracks = existing?.curves
+                ?: RigIrCompiler.legacyMotionTracks(config, clip.id, if (clip.id == "Idle") driven else emptySet())
+            val presentParams = clip.curves.mapTo(HashSet()) { it.parameter }
+            val activeTracks = candidateTracks.filter { it.parameterId in presentParams }
+            val record = if (existing != null &&
+                activeTracks.map(MotionGenerator::curve) == clip.curves &&
+                existing.events.map { io.github.psd2live.format.model.ClipEvent(it.time, it.value) } == clip.events) {
+                existing.copy(curves = activeTracks)
+            } else if (activeTracks.map(MotionGenerator::curve) == clip.curves) {
+                MotionClip(
+                    id = clip.id, name = clip.name, loop = clip.loop, duration = clip.duration, fps = clip.fps,
+                    fadeIn = clip.fadeIn ?: 1f, fadeOut = clip.fadeOut ?: 1f, curves = activeTracks,
+                    events = clip.events.map { MotionEvent(it.time, it.value) }, fileStem = clip.file,
+                    exportGroup = clip.group, runtimeDefaultFades = clip.fadeIn == null && clip.fadeOut == null,
+                )
+            } else {
+                AppliedMotionRecords.record(clip, compiled.parameters)
+            }
+            record.copy(
+                id = clip.id, name = clip.name, builtin = null, enabled = true,
+                fileStem = clip.file, exportGroup = clip.group, duration = clip.duration, fps = clip.fps, loop = clip.loop,
+                fadeIn = clip.fadeIn ?: 1f, fadeOut = clip.fadeOut ?: 1f,
+                runtimeDefaultFades = clip.fadeIn == null && clip.fadeOut == null,
+                capturedRanges = compiled.parameters.filter { p -> record.curves.any { it.parameterId == p.id } }
+                    .associate { it.id to MotionParameterRange(it.min, it.max, it.repeat) },
+                parameterRoles = if (clip.id == "Blink") compiled.parameterRoles.filter { it.role == "EyeBlink" }
+                    .associate { it.role to it.parameters } else record.parameterRoles,
+            )
+        }
+        val activeClipIds = bakedClips.mapTo(HashSet()) { it.id }
+        val dormantClips = document.rigEdits.motionClips.filter { !it.enabled && it.id !in activeClipIds }
+        val allClips = (bakedClips + dormantClips).distinctBy { it.id }
+        val rawById = compiled.clips.associateBy { it.id }
+        val motionSources = document.rigEdits.motionSources.filterKeys { id -> allClips.any { it.id == id } }.toMutableMap()
+        for (clip in bakedClips) rawById[clip.id]?.let { motionSources[clip.id] = AppliedMotionRecords.source(clip, it) }
+
+        val sourceLayerIds = document.source.layers.mapTo(HashSet()) { it.id.raw }
+        val generatedTileIds = model.rig.puppet.atlas.tiles.filter { tile ->
+            tile.source?.layerKey?.let { it !in sourceLayerIds } == true
+        }.mapTo(HashSet()) { it.id.raw }
+        val generatedRasters = compiled.textures.tileArt.filter { it.tile in generatedTileIds }
+        val settings = if (generatedRasters.isNotEmpty()) {
+            AtlasArrangementCodec.with(document.settings, AtlasLayout.frozen(model.atlas))
+        } else document.settings
+
+        val bakedPuppet = RigIrMapper.fromIr(compiled).copy(
+            atlas = model.rig.puppet.atlas,
+            sources = model.rig.puppet.sources,
+        )
+        val bakedRig = model.rig.withModifierMeshes(bakedPuppet, generatedRasters).copy(
+            modifierOutput = null,
+            modifierReport = null,
+            authoredRestPose = compiled.restPose,
+            authoredVirtualBones = compiled.advanced.virtualBones,
+            authoredParameterRoles = compiled.parameterRoles,
+            seeThrough = null,
+            seeThroughCopies = emptyMap(),
+            seeThroughNotes = emptyList(),
+            seeThroughWindows = emptyMap(),
+        )
+        val bakedAuthored = AuthoredRig(bakedRig, model.authored.visibilityTargets)
+        val binding = model.sources.bindingKey ?: if (config.rigEdits.importedCmo3 != null) "cmo3-import"
+            else PSD2LivePipeline().bindingKey(document.source, RigModifierPipeline.ordinaryConfig(config).copy(meshOnly = true))
+        val checkpoint = RigCheckpoint.encode(bakedAuthored, binding)
+        val stack = RigModifierStack(meshOnlyExport = config.meshOnly)
+        val overlay = document.rigEdits.copy(
+            modifierStack = stack.toJson(),
+            authoringJournal = document.rigEdits.authoringJournal + checkpoint,
+            swingEdits = emptyList(),
+            simEdits = emptyList(),
+            interiorEffects = emptyList(),
+            physicsEdits = bakedPhysics,
+            physicsOrder = physicsOrder,
+            motionClips = allClips,
+            motionSources = motionSources,
+        )
+        val finished = document.copy(settings = settings, rigEdits = overlay)
+
+        work.progress(.6f, "Verifying frozen rig")
+        val pipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
+        val verified = pipeline.buildPreview(finished.source, finished.config(), ProgressListener { _, _ -> work.checkpoint() })
+        val checkSims = compiled.advanced.simulations.isEmpty()
+        val previous = meaningful(RigIrCompiler.compile(model, tileArt = true, simulations = checkSims))
+        val next = meaningful(RigIrCompiler.compile(verified, tileArt = true, simulations = checkSims))
+        val diff = if (previous == next) null else mismatch(previous, next)
+        work.checkpoint()
+        return Preview(
+            mode = Mode.BAKE,
+            exactMatch = diff == null,
+            fields = diff?.fields.orEmpty(),
+            objects = diff?.objects ?: JsonObject(emptyMap()),
+            modifierCount = 0,
+            candidate = finished,
+        )
     }
 
     internal fun capture(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
         val config = model.config
         val ordinaryOnly = config.meshOnly || config.rigEdits.importedCmo3 != null
-        val stack = dynamics(model, if (ordinaryOnly) RigModifierStack(meshOnlyExport = config.meshOnly) else bindings(model)).withSkeleton(model.config.rigEdits.skeleton)
+        val stack = if (ordinaryOnly) {
+            dynamics(model, RigModifierStack(meshOnlyExport = config.meshOnly)).withSkeleton(config.rigEdits.skeleton)
+        } else {
+            val baseStack = dynamics(model, bindings(model, includeSeeThrough = false)).withSkeleton(config.rigEdits.skeleton)
+            appendSeeThrough(model, baseStack)
+        }
         val journal = document.rigEdits.authoringJournal
         val candidateJournal = if (ordinaryOnly && config.rigEdits.importedCmo3 == null) {
             val binding = model.sources.bindingKey ?: PSD2LivePipeline().bindingKey(document.source, config)
@@ -86,6 +277,34 @@ internal object WorkspaceModifierConversion {
             compare("physics", previous.physics.groups, next.physics.groups) { it.id }
             compare("motion", previous.clips, next.clips) { it.id }
             compare("simulation", previous.advanced.simulations, next.advanced.simulations) { it.id }
+            if (previous.restPose != next.restPose) {
+                val before = previous.restPose
+                val after = next.restPose
+                putJsonObject("rest_pose") {
+                    fun entries(key: String, keys: Collection<String>, source: Map<String, Float>) {
+                        putJsonObject(key) {
+                            put("count", keys.size)
+                            putJsonObject("values") {
+                                keys.sorted().take(8).forEach { put(it, source.getValue(it)) }
+                            }
+                        }
+                    }
+                    entries("added", after.keys - before.keys, after)
+                    entries("removed", before.keys - after.keys, before)
+                    val changedKeys = before.keys.intersect(after.keys).filter { before[it] != after[it] }.sorted()
+                    putJsonObject("changed") {
+                        put("count", changedKeys.size)
+                        putJsonObject("values") {
+                            changedKeys.take(8).forEach { key ->
+                                putJsonObject(key) {
+                                    put("before", before.getValue(key))
+                                    put("after", after.getValue(key))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         return WorkspaceModifierConversionMismatch(fields, objects)
     }
@@ -133,7 +352,7 @@ internal object WorkspaceModifierConversion {
         return next
     }
 
-    internal fun bindings(model: RigPreviewModel): RigModifierStack {
+    internal fun bindings(model: RigPreviewModel, includeSeeThrough: Boolean = true): RigModifierStack {
         val config = model.config
         val fittedFace = RigModules.builds(RigModules.FACE_DEPTH_TURN, config, RecipeSubject.of(model.analysis))
         val targets = model.baseRig.puppet.drawables.filter { it.mesh != null && it.id.raw in model.baseRig.ownLayerIdByDrawableId }
@@ -162,7 +381,7 @@ internal object WorkspaceModifierConversion {
             stack = stack.add(type, version, targets, config, presetGroup = "converted", outputAliases = outputAliases)
             providers[type] = stack.instances.last().id
         }
-        val scaffoldVersion = if (config.rigEdits.skeleton?.enabled == true) 2 else 1
+        val scaffoldVersion = 2
         add(RigSourceModifiers.SCAFFOLD, scaffoldVersion, buildJsonObject {
             if (config.featureDisplacementEnabled) put("featureDisplacement", true)
             if (config.hairSimulationFront) put("frontHairSway", false)
@@ -218,7 +437,9 @@ internal object WorkspaceModifierConversion {
             if (chains.none { it.native.kind == io.github.psd2live.core.fit.HairKind.EAR }) add(RigModules.OUTFIT_CREATURE)
         }
         val modules = RigModules.modules.filterNot { it in replaced }.filter { RigModules.builds(it, config, subject) && !(fittedFace && it == RigModules.FACE_DEPTH_TURN) }
-            .mapNotNull { RigLegacyBindings.find(it.id) }.sortedBy {
+            .mapNotNull { RigLegacyBindings.find(it.id) }
+            .filter { includeSeeThrough || !it.seeThrough }
+            .sortedBy {
                 when {
                     it.seeThrough -> 2
                     it.mouthOutline -> 1
@@ -231,7 +452,7 @@ internal object WorkspaceModifierConversion {
             }
             val module = requireNotNull(spec.module)
             val values = when {
-                spec.seeThrough -> mapOf("opacity" to config.seeThroughOpacity * 100f)
+                spec.seeThrough -> mapOf("opacity" to config.seeThroughOpacity.coerceIn(SeeThroughLayers.OPACITY_RANGE) * 100f)
                 spec.mouthOutline -> mapOf("thickness" to config.mouthThickness)
                 else -> module.knobs.associate { it.id to config.recipe.value(module.id, it.id) }
             }
@@ -283,12 +504,49 @@ internal object WorkspaceModifierConversion {
         }
     }
 
-    private fun seeThroughAliases(model: RigPreviewModel, eyes: Boolean): Map<String, String> {
+    /** Append see-through modifiers after deformation, dynamics, and skeleton stages in execution order. */
+    private fun appendSeeThrough(model: RigPreviewModel, stack: RigModifierStack): RigModifierStack {
+        val scaffold = stack.instances.firstOrNull { it.type == RigSourceModifiers.SCAFFOLD } ?: return stack
+        val config = model.config
+        val subject = RecipeSubject.of(model.analysis)
+        val opacity = config.seeThroughOpacity.coerceIn(SeeThroughLayers.OPACITY_RANGE) * 100f
+        var next = stack
+        for (module in listOf(RigModules.EYE_SEE_THROUGH, RigModules.BROW_SEE_THROUGH)) {
+            if (!RigModules.builds(module, config, subject)) continue
+            val spec = RigLegacyBindings.spec(module.id)
+            val isEyes = module == RigModules.EYE_SEE_THROUGH
+            val version = config.recipe.modules[module.id]?.version ?: module.version
+            next = next.add(
+                type = spec.type,
+                version = version,
+                targets = scaffold.targets,
+                config = buildJsonObject {
+                    put("scaffold", scaffold.id)
+                    putJsonObject("values") { put("opacity", opacity) }
+                },
+                presetGroup = "converted",
+                outputAliases = seeThroughAliases(model, isEyes),
+            )
+        }
+        return next
+    }
+
+    private fun seeThroughAliases(model: RigPreviewModel, eyes: Boolean): Map<String, String> = buildMap {
         val rig = model.rig
         val originals = rig.seeThrough.orEmpty().filter { it.eyes == eyes }.mapTo(HashSet()) { it.original }
         if (eyes) originals += rig.seeThroughWindows.keys
-        return rig.seeThroughCopies.entries.filter { it.value in originals }
-            .associate { (copy, original) -> "see-through:$original" to copy }
+        for ((copy, original) in rig.seeThroughCopies) {
+            if (original in originals) put("see-through:$original", copy)
+        }
+        if (eyes) {
+            val partIds = rig.puppet.parts.mapTo(HashSet()) { it.id.raw }
+            for (bangId in rig.seeThroughWindows.keys) {
+                for (side in listOf("window-outside", "window-inside")) {
+                    val legacyPartId = "$bangId:$side${SeeThroughLayers.SUFFIX}"
+                    if (legacyPartId in partIds) put("see-through:$bangId:$side", legacyPartId)
+                }
+            }
+        }
     }
 }
 

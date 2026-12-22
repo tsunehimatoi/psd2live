@@ -206,6 +206,11 @@ internal class WorkspaceReadSession(
             put("history_node_id", snapshot.historyHead); put("revision", snapshot.revision)
         })
     }
+    override fun modifierConvertPreview(mode: String): JsonObject {
+        val snapshot = capture()
+        val parsed = WorkspaceModifierConversion.Mode.parse(mode)
+        return WorkspaceModifierConversion.preview(snapshot.document, snapshot.model, parsed).toJson(snapshot)
+    }
     override fun generatedOverrideIssues(): List<GeneratedOverrideIssue> = read.runtime.capture?.model?.rig?.overrideIssues.orEmpty()
     override fun supersededEntryNotes(): List<SupersededEntryNote> = read.runtime.capture?.model?.rig?.supersededEntryNotes.orEmpty()
     override fun seeThroughNotes(): List<Pair<String, String>> =

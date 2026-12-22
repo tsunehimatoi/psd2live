@@ -128,9 +128,6 @@ class BindingTransitionAlgorithm(
             )
         }
         fun <T> field(before: T, after: T) = if (before == after) null else ModifierFieldChange(before, after)
-        val restPose = if (context.values["rest_pose_open"]?.jsonPrimitive?.booleanOrNull == true) {
-            field(input.restPose, input.restPose + ("ParamMouthOpenY" to 1f))
-        } else null
         val physics = physics(input, instance, context, bound.parameters.mapTo(hashSetOf()) { it.id })
         return ModifierModelChanges(
             parameters = objects(input.parameters, bound.parameters) { it.id },
@@ -141,7 +138,6 @@ class BindingTransitionAlgorithm(
             parameterTree = field(input.parameterTree, bound.parameterTree),
             rootChildren = field(input.rootChildren, bound.rootChildren),
             renderRoot = field(input.renderRoot, bound.renderRoot),
-            restPose = restPose,
             physicsGroups = physics,
         )
     }

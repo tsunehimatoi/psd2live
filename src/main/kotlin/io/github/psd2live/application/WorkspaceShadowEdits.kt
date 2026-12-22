@@ -31,7 +31,7 @@ internal object WorkspaceShadowEdits {
         }
         if (document.rigEdits.modifierStack == null && candidate.rigEdits.modifierStack != null) {
             // Installing an empty stack would remove the implicit legacy bindings. Convert inside the edit transaction.
-            val converted = WorkspaceModifierConversion.convert(document, model, work)
+            val converted = WorkspaceModifierConversion.convert(document, model, work = work)
             return apply(operation, converted, model, work)
         }
         return candidate

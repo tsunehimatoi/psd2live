@@ -93,8 +93,12 @@ internal data class RigModifierStack(
         return copy(instances = instances + entry, nextId = Math.addExact(sequence, 1))
     }
 
+    /** True for baked/materialized generator nodes (locked in place), false for explicit manual-adjustment stages. */
+    fun isLockedApplied(id: String): Boolean =
+        id in appliedNodes && instances.firstOrNull { it.id == id }?.type != ModifierAuthorEdits.TYPE
+
     fun update(id: String, change: (RigModifierInstance) -> RigModifierInstance): RigModifierStack {
-        require(id !in appliedNodes) { "Applied content is edited on the canvas, not by changing its generator" }
+        require(!isLockedApplied(id)) { "Applied content is edited on the canvas, not by changing its generator" }
         val index = index(id)
         val updated = change(instances[index])
         require(updated.id == id && updated.type == instances[index].type && updated.version == instances[index].version &&
@@ -115,14 +119,19 @@ internal data class RigModifierStack(
     }
 
     fun remove(id: String): RigModifierStack {
-        require(id !in appliedNodes) { "Applied content is ordinary authored content; delete its objects or undo application" }
+        require(!isLockedApplied(id)) { "Applied content is ordinary authored content; delete its objects or undo application" }
         index(id)
-        return copy(instances = instances.filterNot { it.id == id }, retiredIds = retiredIds + id, pendingWeightEdits = pendingWeightEdits - id)
+        return copy(
+            instances = instances.filterNot { it.id == id },
+            retiredIds = retiredIds + id,
+            appliedNodes = appliedNodes - id,
+            pendingWeightEdits = pendingWeightEdits - id,
+        )
     }
 
     /** The index in the resulting list. Validation against providers happens before a candidate is published. */
     fun move(id: String, destination: Int): RigModifierStack {
-        require(id !in appliedNodes) { "Applied content retains its original evaluation position" }
+        require(!isLockedApplied(id)) { "Applied content retains its original evaluation position" }
         require(destination in instances.indices) { "Invalid modifier destination" }
         val entries = instances.toMutableList()
         val entry = entries.removeAt(index(id))

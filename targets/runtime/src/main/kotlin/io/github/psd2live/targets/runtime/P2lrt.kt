@@ -903,6 +903,7 @@ public object P2lrtTarget : ExportTarget {
 		TargetSetting.Flag("v1", false), TargetSetting.Flag("compress", false), TargetSetting.Flag("zstd", false),
 		TargetSetting.Flag("strip_names", false), TargetSetting.Text("pose_groups", "PartArmA|PartArmB; PartHatA|PartHatB"),
 		TargetSetting.Flag("advanced", true),
+		TargetSetting.Flag("hidden_parts", true), TargetSetting.Flag("hidden_meshes", true), TargetSetting.Flag("guide_parts", false),
 	)
 
 	/**
@@ -919,11 +920,17 @@ public object P2lrtTarget : ExportTarget {
 		return if (groups.isEmpty()) null else PoseIR(0.5f, groups)
 	}
 
-	override fun plan(ir: RigIR, options: ExportOptions): LoweredExport {
+	/** Applies shared runtime visibility pruning and optional pose groups before encoding `.p2lrt`. */
+	public fun prepareIr(ir: RigIR, options: ExportOptions): RigIR {
+		val visible = RigIrVisibility.filter(ir, RigIrVisibility.optionsFrom(options)).ir
 		val posed = options.setting("pose_groups")?.let(::poseGroups)
-		val ir = if (posed == null) ir else ir.copy(advanced = ir.advanced.copy(pose = posed))
+		return if (posed == null) visible else visible.copy(advanced = visible.advanced.copy(pose = posed))
+	}
+
+	override fun plan(ir: RigIR, options: ExportOptions): LoweredExport {
+		val prepared = prepareIr(ir, options)
 		val v1 = options.flag("v1", false)
-		val bytes = P2lrt.write(ir, P2lrt.Options(
+		val bytes = P2lrt.write(prepared, P2lrt.Options(
 			version = if (v1) 1 else 2,
 			compression = when {
 				!options.flag("compress", false) -> P2lrt.Compression.NONE
@@ -934,7 +941,7 @@ public object P2lrtTarget : ExportTarget {
 			advanced = options.flag("advanced", true),
 		))
 		return object : LoweredExport {
-			override val losses: List<LossEntry> = CapabilityScan.scan(ir, capabilities, options) + if (v1) P2lrt.version1Losses(ir) else emptyList()
+			override val losses: List<LossEntry> = CapabilityScan.scan(prepared, capabilities, options) + if (v1) P2lrt.version1Losses(prepared) else emptyList()
 			override fun write(sink: OutputSink) = sink.write("${options.baseName}.p2lrt", bytes)
 		}
 	}

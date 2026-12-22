@@ -18,7 +18,7 @@ internal fun registerModifierOperations(registry: WorkspaceOperationRegistry, wo
                     "Groups add independent instances with a common origin. Optional index inserts an item explicitly; omission appends. Omitted version selects the highest registered version. Moving changes evaluation order and invalid dependencies fail. " +
                     "modifier_organize changes presentation folders and sibling order only; evaluation order is unchanged. " +
                     "Apply materializes either the selected modifier at its original evaluation position (scope=selected) or the complete prefix (scope=prefix, default), and verifies the final result before committing. " +
-                    "Convert explicitly migrates a legacy project and commits only if the complete result matches. Other operations require an explicit stack. " +
+                    "Convert explicitly migrates a legacy project: mode=stack (default) rebuilds an editable modifier stack (refusing differences unless accept_differences=true); mode=bake freezes the evaluated legacy rig directly into ordinary static content with an empty stack. Other operations require an explicit stack. " +
                     "modifier_initialize finishes source import after splitting/naming artwork. Requires a pristine empty modifier stack; modifiers selects the original import mode and preset supplies custom choices only. Existing/applied stacks are rejected. " +
                     "modifier_switch replaces the entire preset using an ID from the preference preset library while preserving ordinary authored content; incompatible authored overrides block replacement. " +
                     "Returns a process job; use job_wait/job_get for its committed state."
@@ -32,7 +32,7 @@ internal fun registerModifierOperations(registry: WorkspaceOperationRegistry, wo
             "modifier_remove" -> "Remove a modifier instance from the modifier stack."
             "modifier_enable" -> "Enable or disable a modifier instance without removing it."
             "modifier_apply" -> "Materialize/bake a selected modifier or stack prefix into ordinary content."
-            "modifier_convert" -> "Migrate a legacy project to an explicit modifier stack."
+            "modifier_convert" -> "Migrate a legacy project to an explicit modifier stack or freeze it into static content."
             "modifier_organize" -> "Rearrange modifier presentation folders without changing evaluation order."
             "modifier_initialize" -> "Initialize an empty modifier stack after splitting/naming source artwork."
             "modifier_switch" -> "Replace the entire modifier stack with a saved preset from preferences."
@@ -42,7 +42,7 @@ internal fun registerModifierOperations(registry: WorkspaceOperationRegistry, wo
         })) { request, context ->
         startDocumentBatch(workspace, workspace, jobs, id, request.getValue("state").jsonPrimitive.content,
             when (id) {
-                "modifier_convert" -> "Converted model presets"
+                "modifier_convert" -> if (request["mode"]?.jsonPrimitive?.contentOrNull == "bake") "Froze legacy rig to static content" else "Converted model presets"
                 WorkspaceMouthArtwork.USE_OPENING -> "Used hidden opening artwork"
                 WorkspaceModifierUpgrade.OPERATION -> if (request["upgrade_all"]?.jsonPrimitive?.booleanOrNull == true) {
                     "Upgraded all modifiers"
@@ -80,6 +80,12 @@ internal fun registerModifierOperations(registry: WorkspaceOperationRegistry, wo
         workspaceBound = true, resultSchema = WorkspaceModifierSchemas.applyPlan)) { request, _ ->
         WorkspaceOperationOutput(workspace.captureQueries().modifierApplyPlan(request.getValue("id").jsonPrimitive.content,
             request["scope"]?.jsonPrimitive?.contentOrNull ?: "prefix"))
+    }
+    registry.register(WorkspaceOperationDefinition("modifier_convert_preview",
+        "Dry-run migrating a legacy project (mode=stack or mode=bake) without modifying the document. Returns exact_match, changed fields, and per-object/rest_pose details so callers can inspect differences before committing modifier_convert.",
+        WorkspaceModifierSchemas.convertPreviewRequest, WorkspaceOperationKind.QUERY, workspaceBound = true,
+        resultSchema = WorkspaceModifierSchemas.convertPreview)) { request, _ ->
+        WorkspaceOperationOutput(workspace.captureQueries().modifierConvertPreview(request["mode"]?.jsonPrimitive?.contentOrNull ?: "stack"))
     }
     registry.register(WorkspaceOperationDefinition("modifier_stack", "Read the captured stack, editable configurations and actual contributions. " +
         "Simulation bakes are summarized; geometry arrays are not returned. The state token identifies the snapshot to edit.",

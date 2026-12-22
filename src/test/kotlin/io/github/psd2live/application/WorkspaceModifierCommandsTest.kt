@@ -1186,7 +1186,8 @@ class WorkspaceModifierCommandsTest {
                 assertSame(editor.editSource, editor.displayPuppet)
                 assertEquals(1, editor.target(deformerId = "warp")!!.geometry.axes.size)
                 assertTrue("modifier:sway" in editor.geometryEditStages())
-                editor.changeGeometryEditStage("auto")
+                assertFalse("auto" in editor.geometryEditStages())
+                editor.changeGeometryEditStage("final")
                 assertNull(editor.displayPuppet)
                 assertSame(f.now.model.rig.puppet, editor.editSource)
             }
@@ -1366,7 +1367,9 @@ class WorkspaceModifierCommandsTest {
         edit("modifier:sway", mapOf(parameter to .35f))
         assertEquals(setOf("sway"), stack(f).overrides.keys)
         edit("final", mapOf(parameter to .35f))
-        assertEquals(setOf("sway", "motion-owner"), stack(f).overrides.keys)
+        val terminalStage = stack(f).instances.last()
+        assertEquals(ModifierAuthorEdits.TYPE, terminalStage.type)
+        assertEquals(setOf("sway", terminalStage.id), stack(f).overrides.keys)
         assertTrue(f.now.model.modifierEvaluation!!.entries.all { it.status == ModifierStatus.ACTIVE })
         assertEquals(RigIrCompiler.compile(f.now.model), RigIrCompiler.compile(f.builder.build(f.now.document)))
         val before = f.now
