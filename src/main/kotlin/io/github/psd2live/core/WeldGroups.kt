@@ -2,6 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.Glue
 import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformationEvaluator
 import kotlin.math.hypot
 
 /** One vertex of one mesh: [mesh] is the drawable id, [index] the vertex in its rest mesh. */
@@ -82,20 +83,36 @@ internal class WeldGroups private constructor(private val groupOf: Map<MeshVerte
          */
         fun ofModel(model: PuppetModel, tolerance: Float = 1e-2f, exists: (MeshVertex) -> Boolean = { true }): WeldGroups {
             val base = of(model.glues, exists)
+            val groupedDrawables = model.drawables.filter { d ->
+                d.mesh != null && d.influences.any { it.groupId != null }
+            }
+            if (groupedDrawables.isEmpty()) return base
+            // Evaluate rest world positions (without glue/influence pulls) so meshes under different
+            // parent deformers (e.g. warp 0..1 space vs canvas pixels) compare in one common world space.
+            val restWorldPositions = RigDeformationEvaluator().evaluate(
+                model.copy(
+                    glues = emptyList(),
+                    surfaceSlices = emptyList(),
+                    drawables = groupedDrawables.map { it.copy(influences = emptyList()) },
+                ),
+                emptyMap(),
+            ).worldPositions
             val byGroupId = LinkedHashMap<String, MutableList<Pair<MeshVertex, Pair<Float, Float>>>>()
-            for (drawable in model.drawables) {
+            for (drawable in groupedDrawables) {
                 val mesh = drawable.mesh ?: continue
+                val positions = restWorldPositions[drawable.id] ?: continue
+                val vertexCount = minOf(mesh.vertexCount, positions.size / 2)
                 for (inf in drawable.influences) {
                     val gid = inf.groupId ?: continue
                     val list = byGroupId.getOrPut(gid) { ArrayList() }
                     val sparse = inf.vertexIndices.isNotEmpty()
-                    val count = if (sparse) inf.vertexIndices.size else mesh.vertexCount
+                    val count = if (sparse) inf.vertexIndices.size else vertexCount
                     for (slot in 0 until count) {
                         val v = if (sparse) inf.vertexIndices[slot] else slot
-                        if (v !in 0 until mesh.vertexCount) continue
+                        if (v !in 0 until vertexCount) continue
                         if (inf.weights.getOrElse(slot) { 0f } == 0f) continue
                         val mv = MeshVertex(drawable.id.raw, v)
-                        if (exists(mv)) list += mv to (mesh.positions[v * 2] to mesh.positions[v * 2 + 1])
+                        if (exists(mv)) list += mv to (positions[v * 2] to positions[v * 2 + 1])
                     }
                 }
             }

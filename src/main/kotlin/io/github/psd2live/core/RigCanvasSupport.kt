@@ -82,6 +82,8 @@ internal object RigCanvasSupport {
 		prev: IncrementalMemo,
 	): RigDeformedGeometry? {
 		if (puppet.deformers !== prev.puppet.deformers ||
+			puppet.bones !== prev.puppet.bones ||
+			puppet.surfaceSlices !== prev.puppet.surfaceSlices ||
 			puppet.parameters !== prev.puppet.parameters ||
 			puppet.parts !== prev.puppet.parts ||
 			puppet.renderRoot !== prev.puppet.renderRoot ||
@@ -112,18 +114,20 @@ internal object RigCanvasSupport {
 		if (dirtyIds.size * 2 >= puppet.drawables.size) return null
 		val visibleIds = puppet.visibleDrawableIds()
 		val dirtyDrawables = puppet.drawables.filter { it.id in dirtyIds }
-		val subPuppet = puppet.copy(drawables = dirtyDrawables)
+		val dirtySlices = puppet.surfaceSlices.filter { it.meshId in dirtyIds }
+		val subPuppet = puppet.copy(drawables = dirtyDrawables, surfaceSlices = dirtySlices)
 		val subEval = evaluator.evaluate(subPuppet, parameters)
 		val prevGeom = prev.geometry
-		val worldPositions = HashMap<DrawableId, FloatArray>(prevGeom.worldPositions.size + dirtyIds.size)
+		val extraCount = dirtyIds.size + dirtySlices.size
+		val worldPositions = HashMap<DrawableId, FloatArray>(prevGeom.worldPositions.size + extraCount)
 		worldPositions.putAll(prevGeom.worldPositions)
-		val drawOrder = HashMap<DrawableId, Float>(prevGeom.drawOrder.size + dirtyIds.size)
+		val drawOrder = HashMap<DrawableId, Float>(prevGeom.drawOrder.size + extraCount)
 		drawOrder.putAll(prevGeom.drawOrder)
-		val opacity = HashMap<DrawableId, Float>(prevGeom.opacity.size + dirtyIds.size)
+		val opacity = HashMap<DrawableId, Float>(prevGeom.opacity.size + extraCount)
 		opacity.putAll(prevGeom.opacity)
-		val multiply = HashMap<DrawableId, ColorRgb>(prevGeom.multiplyColor.size + dirtyIds.size)
+		val multiply = HashMap<DrawableId, ColorRgb>(prevGeom.multiplyColor.size + extraCount)
 		multiply.putAll(prevGeom.multiplyColor)
-		val screen = HashMap<DrawableId, ColorRgb>(prevGeom.screenColor.size + dirtyIds.size)
+		val screen = HashMap<DrawableId, ColorRgb>(prevGeom.screenColor.size + extraCount)
 		screen.putAll(prevGeom.screenColor)
 		for (id in dirtyIds) {
 			worldPositions.remove(id)
@@ -135,6 +139,27 @@ internal object RigCanvasSupport {
 			val newWorld = subEval.worldPositions[id] ?: continue
 			val oldWorld = prevGeom.worldPositions[id]
 			worldPositions[id] = if (oldWorld != null && oldWorld.contentEquals(newWorld)) oldWorld else newWorld
+			subEval.drawOrder[id]?.let { drawOrder[id] = it }
+			subEval.opacity[id]?.let { opacity[id] = it }
+			subEval.multiplyColor[id]?.let { multiply[id] = it }
+			subEval.screenColor[id]?.let { screen[id] = it }
+		}
+		for (slice in dirtySlices) {
+			val id = slice.id
+			worldPositions.remove(id)
+			drawOrder.remove(id)
+			opacity.remove(id)
+			multiply.remove(id)
+			screen.remove(id)
+			if (id !in visibleIds) continue
+			val newWorld = subEval.worldPositions[id] ?: continue
+			val hostWorld = worldPositions[slice.meshId]
+			val oldWorld = prevGeom.worldPositions[id]
+			worldPositions[id] = when {
+				hostWorld != null && hostWorld.contentEquals(newWorld) -> hostWorld
+				oldWorld != null && oldWorld.contentEquals(newWorld) -> oldWorld
+				else -> newWorld
+			}
 			subEval.drawOrder[id]?.let { drawOrder[id] = it }
 			subEval.opacity[id]?.let { opacity[id] = it }
 			subEval.multiplyColor[id]?.let { multiply[id] = it }
@@ -195,9 +220,18 @@ internal object RigCanvasSupport {
 		highlightedLayerIds: Set<String>? = null,
 		dimmedAlphaMultiplier: Float = 0.55f,
 	) {
+		val sliceById = model.rig.puppet.surfaceSlices.associateBy { it.id }
 		paintScene(g, model.rig.puppet, geometry, viewport,
 			drawOrder = { displayOrder(model, it, geometry, drawOrderOverrides) },
-			pageImage = { model.atlas.pages.getOrNull(model.rig.pageByDrawableId[it.id.raw] ?: it.texturePage)?.image },
+			pageImage = { drawable ->
+				val page = model.rig.pageByDrawableId[drawable.id.raw]
+					?: sliceById[drawable.id]?.let { slice ->
+						if (slice.texturePage >= 0) slice.texturePage
+						else model.rig.pageByDrawableId[slice.meshId.raw] ?: drawable.texturePage
+					}
+					?: drawable.texturePage
+				model.atlas.pages.getOrNull(page)?.image
+			},
 		) { drawable ->
 			// Copies show with their original layer. Reference quads are rendered separately.
 			val layerId = model.rig.layerOf(drawable.id.raw)
@@ -232,7 +266,8 @@ internal object RigCanvasSupport {
 		g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
 		val baseDrawableById = puppet.drawables.associateBy { it.id }
 		val sliceDrawables = puppet.surfaceSlices.mapNotNull { slice ->
-			val hostMesh = baseDrawableById[slice.meshId]?.mesh ?: return@mapNotNull null
+			val host = baseDrawableById[slice.meshId] ?: return@mapNotNull null
+			val hostMesh = host.mesh ?: return@mapNotNull null
 			Drawable(
 				id = slice.id,
 				name = slice.name,
@@ -251,9 +286,9 @@ internal object RigCanvasSupport {
 				culling = slice.culling,
 				isVisible = slice.isVisible,
 				isSelectable = slice.isSelectable,
-				textureSourceId = slice.textureSourceId,
-				texturePage = slice.texturePage,
-				atlasTileId = slice.atlasTileId,
+				textureSourceId = slice.textureSourceId ?: host.textureSourceId,
+				texturePage = if (slice.texturePage >= 0) slice.texturePage else host.texturePage,
+				atlasTileId = slice.atlasTileId ?: host.atlasTileId,
 				userData = slice.userData,
 			)
 		}

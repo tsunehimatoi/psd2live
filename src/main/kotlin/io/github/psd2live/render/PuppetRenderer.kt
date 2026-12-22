@@ -284,7 +284,7 @@ class PuppetRenderer(
 	// thread reads it (pickGeometry); a PuppetModel is immutable, so the reference swap is a safe publish.
 	@Volatile
 	private var currentModel: PuppetModel = model
-	private var baseOrder: List<DrawableId> = model.drawables.map { it.id }
+	private var baseOrder: List<DrawableId> = model.drawables.map { it.id } + model.surfaceSlices.map { it.id }
 	private var currentRenderRoot: RenderGroup = model.renderRoot
 
 	// Effective Parts-panel visibility (own eyeball ∧ every ancestor part's), resolved once per change. Gates
@@ -478,8 +478,7 @@ class PuppetRenderer(
 			} else {
 				null
 			}
-		val atlasIndex = textures.atlasIndexByDrawableId[(slice.textureSourceId ?: slice.id).raw]
-			?: textures.atlasIndexByDrawableId[(host.textureSourceId ?: host.id).raw]
+		val atlasIndex = resolveSliceAtlasIndex(slice, host)
 		return GpuDrawable(
 			id = slice.id,
 			mesh = gpuMesh,
@@ -487,7 +486,7 @@ class PuppetRenderer(
 			vertexCount = vertexCount,
 			indexCount = slice.indices.size,
 			cpTexture = cpTexture,
-			atlasTexture = atlasIndex?.let { atlasHandles[it] },
+			atlasTexture = atlasIndex?.let { atlasHandles.getOrNull(it) },
 			color = fallbackColorFor(slice.id.raw),
 			blendMode = slice.blendMode,
 			alphaBlendMode = slice.alphaBlendMode,
@@ -642,6 +641,12 @@ class PuppetRenderer(
 		applyAtlasBinding()
 	}
 
+	private fun resolveSliceAtlasIndex(slice: SurfaceSlice, host: Drawable?): Int? =
+		textures.atlasIndexByDrawableId[(slice.textureSourceId ?: slice.id).raw]
+			?: host?.let { textures.atlasIndexByDrawableId[(it.textureSourceId ?: it.id).raw] }
+			?: slice.texturePage.takeIf { it >= 0 }
+			?: host?.texturePage?.takeIf { it >= 0 }
+
 	/**
 	 * Re-points every resident at its atlas page under the current [textures] - the atlas twin of
 	 * [applySourceLayerDisplay]'s stamp pass.  The index map is re-read per resident, not just the
@@ -649,12 +654,20 @@ class PuppetRenderer(
 	 * old texture.
 	 */
 	private fun applyAtlasBinding() {
-		val bindingSourceById = currentModel.drawables.associateBy({ it.id }, { it.textureSourceId ?: it.id })
+		val drawableById = currentModel.drawables.associateBy { it.id }
+		val sliceById = currentModel.surfaceSlices.associateBy { it.id }
 		for ((drawableId, gpuDrawable) in gpuById) {
 			// The atlas mapping is keyed by the SOURCE format's drawable ids, exactly as at upload: a
-			// session-created copy resolves its page through the drawable it was duplicated from.
-			val bindingKey = (bindingSourceById[drawableId] ?: drawableId).raw
-			gpuDrawable.atlasTexture = textures.atlasIndexByDrawableId[bindingKey]?.let { atlasHandles.getOrNull(it) }
+			// session-created copy resolves its page through the drawable it was duplicated from, and a
+			// surface slice falls back to its host drawable when it has no explicit page binding of its own.
+			val slice = sliceById[drawableId]
+			val atlasIndex = if (slice != null) {
+				resolveSliceAtlasIndex(slice, drawableById[slice.meshId])
+			} else {
+				val bindingKey = (drawableById[drawableId]?.textureSourceId ?: drawableId).raw
+				textures.atlasIndexByDrawableId[bindingKey]
+			}
+			gpuDrawable.atlasTexture = atlasIndex?.let { atlasHandles.getOrNull(it) }
 		}
 	}
 

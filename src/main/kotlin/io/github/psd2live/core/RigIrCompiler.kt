@@ -155,7 +155,7 @@ internal object RigIrCompiler {
         simAliases: Map<String, Set<String>> = emptyMap(),
     ): AdvancedIR {
         val meshVertices = base.meshes.associate { it.id to (it.geometry?.positions?.size?.div(2) ?: 0) }
-        val knownDeformers = (base.deformers.map { it.id } + advanced.virtualBones.map { it.id }).toHashSet()
+        val knownDeformers = (base.deformers.map { it.id } + base.bones.map { it.id } + advanced.virtualBones.map { it.id }).toHashSet()
         val simIndexById = LinkedHashMap<String, Int>()
         advanced.simulations.forEachIndexed { idx, sim ->
             simIndexById[sim.id] = idx

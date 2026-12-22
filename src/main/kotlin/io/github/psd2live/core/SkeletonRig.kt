@@ -701,11 +701,44 @@ internal object SkeletonRig {
 					},
 				)
 			}
+			val canvasBlendShapes = if (parentWorld == null || drawable.blendShapes.isEmpty()) drawable.blendShapes else {
+				val baseLocal = mesh.positions
+				val scratch = FloatArray(2)
+				drawable.blendShapes.map { binding ->
+					binding.copy(
+						forms = binding.forms.map { form ->
+							if (form == null || form.positionDeltas.isEmpty()) form else {
+								val d = form.positionDeltas
+								val out = FloatArray(canvasPos.size)
+								for (v in 0 until mesh.vertexCount) {
+									val vx = v * 2
+									parentWorld.apply(
+										baseLocal[vx] + d.getOrElse(vx) { 0f },
+										baseLocal[vx + 1] + d.getOrElse(vx + 1) { 0f },
+										scratch,
+										0,
+									)
+									out[vx] = scratch[0] - canvasPos[vx]
+									out[vx + 1] = scratch[1] - canvasPos[vx + 1]
+								}
+								MeshForm(
+									positionDeltas = out,
+									drawOrder = form.drawOrder,
+									opacity = form.opacity,
+									multiplyColor = form.multiplyColor,
+									screenColor = form.screenColor,
+								)
+							}
+						},
+					)
+				}
+			}
 			val nonSkeletonInfluences = drawable.influences.filterNot { it.source is InfluenceSource.Bone && it.id?.startsWith("infl:$id:bone:") == true }
 			updatedDrawables[drawableId] = drawable.copy(
 				parentDeformerId = null,
 				mesh = DrawableMesh(canvasPos.copyOf(), mesh.uvs.copyOf(), mesh.indices.copyOf()),
 				geometryGrid = canvasGrid,
+				blendShapes = canvasBlendShapes,
 				influences = nonSkeletonInfluences + boneInfluences,
 			)
 		}
@@ -806,10 +839,12 @@ internal object SkeletonRig {
 			}
 		}
 		if (newParams.isNotEmpty()) model = model.copy(parameters = model.parameters + newParams)
+		val defaults = model.parameters.associate { it.id to it.default }
 		val jointByDeformer = joints.associateBy { it.deformerId }
 		model = model.copy(bones = model.bones.map { bone ->
 			val skelBone = jointByDeformer[bone.id.raw] ?: return@map bone
-			val restForm = bone.geometryGrid?.cells?.firstOrNull()?.form ?: RotationPivotForm(bone.restX, bone.restY, 0f, 1f)
+			val restForm = rotationFormAt(bone.geometryGrid) { defaults[it] ?: 0f }
+				?: RotationPivotForm(bone.restX, bone.restY, 0f, 1f)
 			val bindings = poses.mapNotNull { pose ->
 				val keys = floatArrayOf(pose.min, 0f, pose.max).distinct().sorted().toFloatArray()
 				val turns = FloatArray(keys.size) { i -> SkeletonPoses.turnsAt(spec, pose, keys[i])[skelBone.id] ?: 0f }

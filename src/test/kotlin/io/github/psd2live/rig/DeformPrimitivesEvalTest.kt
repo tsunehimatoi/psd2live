@@ -342,4 +342,67 @@ class DeformPrimitivesEvalTest {
 		assertEquals(-2.5f, pos[1], 1e-4f)
 		assertTrue(abs(pos[0] - 10f) < 1e-4f)
 	}
+
+	@Test
+	fun dqsNormalizesScaleWhenTotalBoneWeightExceedsOne() {
+		val paramPose = ParameterId("ParamDqsOverweight")
+		val boneA = BoneId("bone_a")
+		val boneB = BoneId("bone_b")
+		val meshId = DrawableId("mesh_overweight")
+
+		fun scaledBone(id: BoneId) = Bone(
+			id = id,
+			name = id.raw,
+			restX = 60f,
+			restY = 20f,
+			length = 40f,
+			geometryGrid = KeyformGrid(
+				axes = listOf(KeyformAxis(paramPose, floatArrayOf(0f, 1f))),
+				cells = listOf(
+					KeyformCell(intArrayOf(0), RotationPivotForm(60f, 20f, 0f, 1f)),
+					KeyformCell(intArrayOf(1), RotationPivotForm(60f, 20f, 90f, 1.5f)),
+				),
+			),
+		)
+
+		val basePositions = floatArrayOf(100f, 20f, 60f, -20f)
+		fun modelWithWeights(weightsA: Float, weightsB: Float) = PuppetModel(
+			parameters = listOf(Parameter(paramPose, "Pose", 0f, 1f, 0f)),
+			parts = emptyList(),
+			deformers = emptyList(),
+			bones = listOf(scaledBone(boneA), scaledBone(boneB)),
+			drawables = listOf(
+				Drawable(
+					id = meshId,
+					name = "Mesh",
+					parentDeformerId = null,
+					blendMode = BlendMode.Normal,
+					maskedBy = emptyList(),
+					mesh = DrawableMesh(basePositions.copyOf(), floatArrayOf(0f, 0f, 1f, 1f), intArrayOf()),
+					geometryGrid = null,
+					influences = listOf(
+						DeformInfluence(InfluenceSource.Bone(boneA), floatArrayOf(weightsA, weightsA), InfluenceBlendMode.SKIN_DQS),
+						DeformInfluence(InfluenceSource.Bone(boneB), floatArrayOf(weightsB, weightsB), InfluenceBlendMode.SKIN_DQS),
+					),
+				),
+			),
+			rootChildren = listOf(OrgChild.Drawable(meshId)),
+			rootPartId = null,
+		)
+
+		val unitModel = modelWithWeights(1f, 0f)
+		val overweightModel = modelWithWeights(0.8f, 0.8f)
+
+		val restOverweight = evaluator.evaluate(overweightModel, mapOf(paramPose to 0f)).worldPositions.getValue(meshId)
+		assertEquals(100f, restOverweight[0], 1e-4f)
+		assertEquals(-20f, restOverweight[1], 1e-4f)
+		assertEquals(60f, restOverweight[2], 1e-4f)
+		assertEquals(20f, restOverweight[3], 1e-4f)
+
+		val posedUnit = evaluator.evaluate(unitModel, mapOf(paramPose to 1f)).worldPositions.getValue(meshId)
+		val posedOverweight = evaluator.evaluate(overweightModel, mapOf(paramPose to 1f)).worldPositions.getValue(meshId)
+		for (i in posedUnit.indices) {
+			assertEquals(posedUnit[i], posedOverweight[i], 1e-4f, "Overweight DQS must match unit-weight DQS at index $i")
+		}
+	}
 }
