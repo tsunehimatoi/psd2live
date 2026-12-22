@@ -128,6 +128,13 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 			for (inf in mesh.influences) {
 				addFromGrid(inf.localOffsets)
 				inf.intensityChannels.forEach(::addFromGrid)
+				for (mod in inf.intensityModulators) {
+					addFromGrid(mod.track)
+					mod.shapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+					for (b in mod.shapes) {
+						b.limits.firstOrNull { it.parameter == paramId }?.points?.forEach { set.add(it.value) }
+					}
+				}
 				inf.localShapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
 			}
 			for (d in ir.deformers) {
@@ -202,6 +209,13 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 			inf.localOffsets?.axes?.forEach { relevantParams.add(it.parameter) }
 			inf.localShapes.forEach { relevantParams.add(it.parameter) }
 			inf.intensityChannels.forEach { track -> track.axes.forEach { relevantParams.add(it.parameter) } }
+			for (mod in inf.intensityModulators) {
+				mod.track?.axes?.forEach { relevantParams.add(it.parameter) }
+				for (b in mod.shapes) {
+					relevantParams.add(b.parameter)
+					b.limits.forEach { relevantParams.add(it.parameter) }
+				}
+			}
 		}
 
 		val evalIrNoShapes = ir.copy(meshes = listOf(mesh.copy(shapes = emptyList())), glues = emptyList(), surfaceSlices = emptyList())
@@ -422,6 +436,13 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 		for (inf in mesh.influences) {
 			addFromGrid(inf.localOffsets)
 			inf.intensityChannels.forEach(::addFromGrid)
+			for (mod in inf.intensityModulators) {
+				addFromGrid(mod.track)
+				mod.shapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+				for (b in mod.shapes) {
+					b.limits.firstOrNull { it.parameter == paramId }?.points?.forEach { set.add(it.value) }
+				}
+			}
 			inf.localShapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
 		}
 		for (d in ir.deformers) {
