@@ -67,8 +67,8 @@ impl Parameter {
         if !value.is_finite() {
             return if self.default.is_finite() { self.default } else { 0.0 };
         }
-        // A repeating range wraps values outside it; both ends stay as they are.
-        if self.repeat && self.max > self.min && (value < self.min || value > self.max) {
+        // A repeating range wraps values into `[min, max)` (matching Cubism Core).
+        if self.repeat && self.max > self.min && (value < self.min || value >= self.max) {
             return (value - self.min).rem_euclid(self.max - self.min) + self.min;
         }
         value.clamp(self.min.min(self.max), self.max.max(self.min))

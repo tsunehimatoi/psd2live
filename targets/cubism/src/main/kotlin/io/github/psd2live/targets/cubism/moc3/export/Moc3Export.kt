@@ -50,17 +50,11 @@ public object Moc3Export {
 			effectiveCanvasToParent = canvasToParentSpace
 			seams = preLoweredSeams
 		} else {
-			val hadNativeWork = ir.bones.isNotEmpty() || ir.surfaceSlices.isNotEmpty() || ir.meshes.any { it.influences.isNotEmpty() }
 			val lateLowered = CubismLateLowering.lower(ir, target, options.enableInfluenceCompat)
 			noticeSink.addStripNotices(lateLowered.notices)
 			seams = lateLowered.seams
-			if (hadNativeWork && canvasToParentSpace == null) {
-				effectiveIr = restMeshesToCanvasSpace(lateLowered.ir, lateLowered.ir.restPose)
-				effectiveCanvasToParent = canvasToParentSpaceFor(effectiveIr, effectiveIr.restPose)
-			} else {
-				effectiveIr = lateLowered.ir
-				effectiveCanvasToParent = canvasToParentSpace
-			}
+			effectiveIr = lateLowered.ir
+			effectiveCanvasToParent = canvasToParentSpace ?: { _, positions -> positions }
 		}
 		val downgraded = Moc3VersionDowngrade.strip(effectiveIr, version)
 		noticeSink.addStripNotices(downgraded.notices)

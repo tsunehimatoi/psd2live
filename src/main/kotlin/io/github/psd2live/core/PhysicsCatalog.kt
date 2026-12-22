@@ -77,7 +77,7 @@ object PhysicsCatalog {
 		val resolved = rows.associateBy { it.id }.toMutableMap()
 		val userFirst = overlay.physicsEdits.mapNotNull { resolved[it.id] } + rows.filter { it.id !in authored }
 		for (row in userFirst) {
-			if (!row.enabled || row.issue != null) continue
+			if (!row.enabled || row.issue?.blocking == true) continue
 			val user = row.id in authored
 			val owner = row.setting.outputParameters.firstNotNullOfOrNull { p -> claimed[p]?.let { p to it } }
 			resolved[row.id] = when {
@@ -111,7 +111,7 @@ object PhysicsCatalog {
 		setting.parameters.firstOrNull { it !in available }?.let { return PhysicsIssue(PhysicsIssue.Code.MISSING_PARAMETER, it) }
 		if (setting.inputs.isEmpty()) return PhysicsIssue(PhysicsIssue.Code.NO_INPUT)
 		if (setting.outputs.isEmpty()) return PhysicsIssue(PhysicsIssue.Code.NO_OUTPUT)
-		setting.inputs.firstOrNull { input -> setting.outputs.any { it.parameter == input.parameter } }
+		setting.inputs.firstOrNull { input -> input.weight != 0f && setting.outputs.any { it.parameter == input.parameter } }
 			?.let { return PhysicsIssue(PhysicsIssue.Code.FEEDBACK, it.parameter) }
 		return null
 	}

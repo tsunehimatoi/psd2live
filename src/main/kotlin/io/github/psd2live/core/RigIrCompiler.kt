@@ -67,7 +67,7 @@ internal object RigIrCompiler {
         val physics = Physics(physicsGroups.map(Physics3Json::group), config.rigEdits.physicsFps.toFloat())
         val roles = generatedParameterRoles(ids, config)
         val generated = RigIrMapper.toIr(puppet, physics = physics, clips = clips(exported, config, physicsGroups, ids), parameterRoles = roles)
-            .copy(restPose = legacyMouthRest(config))
+            .copy(restPose = restPoseOf(exported, config))
         return assemble(analysis, atlas, exported, config, generated, config.meshOnly, tileArt, simulations)
     }
 
@@ -78,7 +78,7 @@ internal object RigIrCompiler {
         val available = parameterIds(rig)
         val claimed = HashSet<String>()
         val groups = PhysicsCatalog.ordered(config.rigEdits.physicsEdits, config.rigEdits.physicsOrder) { it.id }
-            .filter { it.id !in config.rigEdits.disabledPhysicsIds && PhysicsCatalog.issueOf(it, available) == null }
+            .filter { it.id !in config.rigEdits.disabledPhysicsIds && PhysicsCatalog.issueOf(it, available)?.blocking != true }
             .map { group ->
                 require(group.outputParameters.all { claimed.add(it) }) { "Ordinary physics groups have conflicting outputs" }
                 Physics3Json.group(group)
@@ -102,6 +102,12 @@ internal object RigIrCompiler {
     private fun authoredRoles(rig: BuiltRig, config: PipelineConfig, available: Set<String>): List<ParameterRole> =
         orderedParameterRoles(rig.authoredParameterRoles + parameterRoles(available, config.rigEdits.idRenames.parameters, blink = false))
             .filter { role -> role.parameters.all { it in available } }
+
+    internal fun restPoseOf(rig: BuiltRig, config: PipelineConfig): Map<String, Float> {
+        rig.modifierOutput?.let { return it.restPose }
+        val available = parameterIds(rig)
+        return legacyMouthRest(config) + rig.authoredRestPose.filterKeys { it in available }
+    }
 
     private fun legacyMouthRest(config: PipelineConfig): Map<String, Float> {
         if (config.rigEdits.importedCmo3 != null) return emptyMap()
@@ -365,12 +371,28 @@ internal object RigIrCompiler {
             val compiled = authoredClip(record, group, file, config)
             existing[record.id] = if (previous == null) compiled
             else {
-                val present = previous.curves.mapTo(HashSet()) { it.parameter }
-                val added = compiled.curves.filter { it.parameter in generatedParameters && it.parameter !in present }
-                previous.copy(curves = previous.curves + added)
+                val prevByParam = previous.curves.associateBy { it.parameter }
+                val compByParam = compiled.curves.associateBy { it.parameter }
+                val ordered = ArrayList<io.github.psd2live.format.model.Curve>()
+                val seen = HashSet<String>()
+                for (track in record.curves) {
+                    val param = track.parameterId
+                    if (!seen.add(param)) continue
+                    val curve = prevByParam[param] ?: compByParam[param]?.takeIf { param in generatedParameters }
+                    if (curve != null) ordered += curve
+                }
+                for (curve in previous.curves) {
+                    if (seen.add(curve.parameter)) ordered += curve
+                }
+                previous.copy(curves = ordered)
             }
         }
-        return output.copy(clips = existing.values.toList())
+        // Keep ordinary clips in authored motionClips order before modifier-produced clips,
+        // matching the base -> modifier stack evaluation order deterministically.
+        val ordinaryOrder = config.rigEdits.motionClips.filter { it.id !in owned }.mapNotNull { existing[it.id] }
+        val ordinaryIds = ordinaryOrder.mapTo(HashSet()) { it.id }
+        val modifierClips = existing.values.filter { it.id !in ordinaryIds }
+        return output.copy(clips = ordinaryOrder + modifierClips)
     }
 
     private fun authoredClip(clip: MotionClip, group: String, file: String, config: PipelineConfig): Clip =

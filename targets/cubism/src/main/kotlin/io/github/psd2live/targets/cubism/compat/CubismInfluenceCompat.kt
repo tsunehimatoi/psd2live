@@ -54,16 +54,21 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 	override fun lower(ir: RigIR, target: RuntimeTarget, notices: MutableList<ExportNotice>): LoweredInfluences {
 		val seams = ArrayList<CubismSeamRecord>()
 		val consumed = HashSet<Pair<String, Int>>() // (meshId, influenceIndex)
-		val mutatedMeshes = HashSet<String>() // meshes whose vertices are already modified by an emitted seam
+		val mutatedVertices = HashMap<String, HashSet<Int>>() // per-mesh vertices already modified by an emitted seam
 		val proxyMeshes = ArrayList<Mesh>()
 		val extraBindings = HashMap<String, Int>()
 		val fallbackMeshIds = HashSet<String>()
 
 		// Carry any legacy glues through first if a caller passed them.
 		for (legacy in ir.glues) {
-			seams.add(CubismSeamRecord.fromLegacyGlue(legacy))
-			mutatedMeshes.add(legacy.meshA)
-			mutatedMeshes.add(legacy.meshB)
+			val seam = CubismSeamRecord.fromLegacyGlue(legacy)
+			seams.add(seam)
+			val setA = mutatedVertices.getOrPut(seam.meshA) { HashSet() }
+			val setB = mutatedVertices.getOrPut(seam.meshB) { HashSet() }
+			for (p in seam.pairs) {
+				if (abs(p.weightA) >= WEIGHT_EPS) setA.add(p.vertexA)
+				if (abs(p.weightB) >= WEIGHT_EPS) setB.add(p.vertexB)
+			}
 		}
 
 		// Collect all WEIGHTED_SUM DeformerChain influences.
@@ -77,9 +82,26 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		}
 
 		val byMeshAll = allDeformerInfluences.groupBy { it.mesh.id }
+		val touchedByIndex = HashMap<Pair<String, Int>, Set<Int>>(allDeformerInfluences.size)
+		for (item in allDeformerInfluences) {
+			touchedByIndex[item.mesh.id to item.influenceIndex] = touchedVertices(item.mesh, item.influence)
+		}
+		fun hasVertexOverlapWithOther(item: IndexedInfluence): Boolean {
+			val mine = touchedByIndex[item.mesh.id to item.influenceIndex].orEmpty()
+			if (mine.isEmpty()) return false
+			val already = mutatedVertices[item.mesh.id]
+			if (already != null && mine.any { it in already }) return true
+			for (other in byMeshAll[item.mesh.id].orEmpty()) {
+				if (other.influenceIndex == item.influenceIndex) continue
+				val otherVerts = touchedByIndex[other.mesh.id to other.influenceIndex].orEmpty()
+				if (mine.any { it in otherVerts }) return true
+			}
+			return false
+		}
 
-		// Step 1: Group by non-null groupId in evaluation order to reconstruct exact 1:1 reciprocal seams
-		// (only when neither mesh participates in additional multi-source/chained influences).
+		// Step 1: Group by non-null groupId in evaluation order to reconstruct exact 1:1 reciprocal seams.
+		// Meshes participating in chains (e.g. skinning chains) can pair reciprocally on each seam as long
+		// as the vertex sets touched by distinct influences on the same mesh are disjoint.
 		val byGroup = allDeformerInfluences
 			.filter { it.influence.groupId != null }
 			.groupBy { it.influence.groupId!! }
@@ -91,19 +113,18 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			if (distinctMeshes.size == 2 && members.size == 2) {
 				val a = members[0]
 				val b = members[1]
-				if (byMeshAll[a.mesh.id].orEmpty().size != 1 || byMeshAll[b.mesh.id].orEmpty().size != 1) continue
 				val pairKeyA = a.mesh.id to a.influenceIndex
 				val pairKeyB = b.mesh.id to b.influenceIndex
 				if (pairKeyA in consumed || pairKeyB in consumed) continue
-				if (a.mesh.id in mutatedMeshes || b.mesh.id in mutatedMeshes) continue
+				if (hasVertexOverlapWithOther(a) || hasVertexOverlapWithOther(b)) continue
 				if (a.influence.intensityChannels.size > 1 || b.influence.intensityChannels.size > 1) continue
 				val seam = tryPairReciprocal(groupId, a.mesh, a.influence, b.mesh, b.influence)
 				if (seam != null) {
 					seams.add(seam)
 					consumed.add(pairKeyA)
 					consumed.add(pairKeyB)
-					mutatedMeshes.add(a.mesh.id)
-					mutatedMeshes.add(b.mesh.id)
+					mutatedVertices.getOrPut(a.mesh.id) { HashSet() }.addAll(touchedByIndex[pairKeyA].orEmpty())
+					mutatedVertices.getOrPut(b.mesh.id) { HashSet() }.addAll(touchedByIndex[pairKeyB].orEmpty())
 				}
 			}
 		}
@@ -155,14 +176,14 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 				}
 			}
 
-			// Single remaining influence: try direct one-way match against an existing unmutated mesh first.
-			if (remaining.size == 1 && mesh.id !in mutatedMeshes) {
+			// Single remaining influence: try direct one-way match against an existing mesh whose matched vertices are unmutated.
+			if (remaining.size == 1 && !hasVertexOverlapWithOther(remaining[0])) {
 				val single = remaining[0]
-				val direct = tryOneWayPartner(single.mesh, single.influence, ir.meshes, mutatedMeshes)
+				val direct = tryOneWayPartner(single.mesh, single.influence, ir.meshes, mutatedVertices)
 				if (direct != null) {
 					seams.add(direct)
 					consumed.add(single.mesh.id to single.influenceIndex)
-					mutatedMeshes.add(single.mesh.id)
+					mutatedVertices.getOrPut(single.mesh.id) { HashSet() }.addAll(touchedByIndex[single.mesh.id to single.influenceIndex].orEmpty())
 					continue
 				}
 			}
@@ -330,7 +351,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 						intensity = if (track != null) 1f else 1f,
 					),
 				)
-				mutatedMeshes.add(mesh.id)
+				mutatedVertices.getOrPut(mesh.id) { HashSet() }.addAll(activeVerts)
 			}
 		}
 
@@ -388,12 +409,25 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		val scaleA = if (track == null) infA.intensity else 1f
 		val scaleB = if (track == null) infB.intensity else 1f
 
-		// Map each vertex in infA to its matched vertex in meshB.
+		// Map each vertex in infA to its matched vertex in meshB, preferring vertices in infB's sparse set
+		// and avoiding reusing a vertex in meshB that is already paired.
 		val sparseA = infA.vertexIndices.shared()
 		val wA = infA.weights.shared()
 		val restA = infA.sourceRestPositions?.shared()
 		val nA = if (sparseA.isNotEmpty()) sparseA.size else countA
+		val sparseB = infB.vertexIndices.shared()
+		val wB = infB.weights.shared()
+		val restB = infB.sourceRestPositions?.shared()
+		val nB = if (sparseB.isNotEmpty()) sparseB.size else countB
+		val infBVerts = HashSet<Int>(nB).apply {
+			for (i in 0 until nB) {
+				if (i >= wB.size) break
+				if (abs(wB[i] * scaleB) >= WEIGHT_EPS) add(if (sparseB.isNotEmpty()) sparseB[i] else i)
+			}
+		}
 		val pairMap = LinkedHashMap<Pair<Int, Int>, Pair<Float, Float>>()
+		val pairedBByA = HashMap<Int, Int>()
+		val pairedAByB = HashMap<Int, Int>()
 
 		for (i in 0 until nA) {
 			if (i >= wA.size) break
@@ -402,15 +436,16 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			if (abs(weight) < WEIGHT_EPS) continue
 			val rx = if (restA != null && i * 2 + 1 < restA.size) restA[i * 2] else baseA[vA * 2]
 			val ry = if (restA != null && i * 2 + 1 < restA.size) restA[i * 2 + 1] else baseA[vA * 2 + 1]
-			val vB = findMatchingVertex(baseB, rx, ry) ?: return null
+			val vB = findMatchingVertex(baseB, rx, ry, preferred = infBVerts, excluded = pairedAByB.keys)
+				?: findMatchingVertex(baseB, rx, ry)
+				?: return null
 			pairMap[vA to vB] = weight to 0f
+			pairedBByA[vA] = vB
+			pairedAByB[vB] = vA
 		}
 
-		// Map each vertex in infB to its matched vertex in meshA.
-		val sparseB = infB.vertexIndices.shared()
-		val wB = infB.weights.shared()
-		val restB = infB.sourceRestPositions?.shared()
-		val nB = if (sparseB.isNotEmpty()) sparseB.size else countB
+		// Map each vertex in infB to its matched vertex in meshA, first checking if vB was already paired
+		// in loop 1 with a matching vA (critical when coincident vertices exist at the same rest position).
 		for (i in 0 until nB) {
 			if (i >= wB.size) break
 			val vB = if (sparseB.isNotEmpty()) sparseB[i] else i
@@ -418,7 +453,14 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			if (abs(weight) < WEIGHT_EPS) continue
 			val rx = if (restB != null && i * 2 + 1 < restB.size) restB[i * 2] else baseB[vB * 2]
 			val ry = if (restB != null && i * 2 + 1 < restB.size) restB[i * 2 + 1] else baseB[vB * 2 + 1]
-			val vA = findMatchingVertex(baseA, rx, ry) ?: return null
+			val existingA = pairedAByB[vB]
+			val vA = if (existingA != null && isWithinEps(baseA, existingA, rx, ry)) {
+				existingA
+			} else {
+				findMatchingVertex(baseA, rx, ry, excluded = pairedBByA.keys)
+					?: findMatchingVertex(baseA, rx, ry)
+					?: return null
+			}
 			val prev = pairMap[vA to vB]
 			pairMap[vA to vB] = (prev?.first ?: 0f) to weight
 		}
@@ -441,7 +483,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		meshA: Mesh,
 		infA: DeformInfluence,
 		allMeshes: List<Mesh>,
-		mutatedMeshes: Set<String>,
+		mutatedVertices: Map<String, Set<Int>>,
 	): CubismSeamRecord? {
 		val srcA = infA.source as? InfluenceSource.DeformerChain ?: return null
 		val baseA = meshA.geometry?.positions?.shared() ?: return null
@@ -454,14 +496,14 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		val scaleA = if (track == null) infA.intensity else 1f
 
 		for (candidate in allMeshes) {
-			if (candidate.id == meshA.id || candidate.id in mutatedMeshes) continue
+			if (candidate.id == meshA.id) continue
 			if (candidate.parent != srcA.deformerId) continue
-			// Only pair directly if localOffsets/localShapes compatibility is trivial (both absent).
+			val candidateMutated = mutatedVertices[candidate.id].orEmpty()
 			if ((infA.localOffsets != null) != (candidate.offsets != null)) continue
-			if (infA.localOffsets != null) continue
 			if (infA.localShapes.isNotEmpty() || candidate.shapes.isNotEmpty()) continue
 			val baseB = candidate.geometry?.positions?.shared() ?: continue
 			val pairs = ArrayList<CubismSeamPair>(nA)
+			val matchedIndices = ArrayList<Pair<Int, Int>>(nA) // (origInfIdx, vB)
 			var allMatched = true
 			for (i in 0 until nA) {
 				if (i >= wA.size) break
@@ -471,10 +513,16 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 				val rx = if (restA != null && i * 2 + 1 < restA.size) restA[i * 2] else baseA[vA * 2]
 				val ry = if (restA != null && i * 2 + 1 < restA.size) restA[i * 2 + 1] else baseA[vA * 2 + 1]
 				val vB = findMatchingVertex(baseB, rx, ry)
-				if (vB == null) { allMatched = false; break }
+				if (vB == null || vB in candidateMutated) { allMatched = false; break }
 				pairs.add(CubismSeamPair(vA, vB, weight, 0f))
+				matchedIndices.add(i to vB)
 			}
 			if (allMatched && pairs.isNotEmpty()) {
+				val infOffsets = infA.localOffsets
+				val candOffsets = candidate.offsets
+				if (infOffsets != null && candOffsets != null && !offsetsMatch(infOffsets, candOffsets, matchedIndices)) {
+					continue
+				}
 				return CubismSeamRecord(
 					id = infA.groupId ?: infA.id,
 					meshA = meshA.id,
@@ -488,11 +536,91 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		return null
 	}
 
-	private fun findMatchingVertex(positions: FloatArray, x: Float, y: Float): Int? {
+	private fun offsetsMatch(
+		infOffsets: KeyGrid<io.github.psd2live.format.model.MeshOffsets>,
+		candOffsets: KeyGrid<io.github.psd2live.format.model.MeshOffsets>,
+		matchedIndices: List<Pair<Int, Int>>,
+	): Boolean {
+		if (infOffsets.axes.size != candOffsets.axes.size || infOffsets.cells.size != candOffsets.cells.size) return false
+		for (i in infOffsets.axes.indices) {
+			val a = infOffsets.axes[i]
+			val b = candOffsets.axes[i]
+			if (a.parameter != b.parameter || a.keys.size != b.keys.size) return false
+			for (k in 0 until a.keys.size) {
+				if (abs(a.keys[k] - b.keys[k]) > 1e-5f) return false
+			}
+		}
+		for (c in infOffsets.cells.indices) {
+			val cellA = infOffsets.cells[c]
+			val cellB = candOffsets.cells[c]
+			if (cellA.coordinate != cellB.coordinate) return false
+			val dA = cellA.form.deltas.shared()
+			val dB = cellB.form.deltas.shared()
+			for ((oi, vB) in matchedIndices) {
+				if (oi * 2 + 1 >= dA.size || vB * 2 + 1 >= dB.size) return false
+				if (abs(dA[oi * 2] - dB[vB * 2]) > POS_MATCH_EPS || abs(dA[oi * 2 + 1] - dB[vB * 2 + 1]) > POS_MATCH_EPS) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+
+	private fun touchedVertices(mesh: Mesh, inf: DeformInfluence): Set<Int> {
+		val count = (mesh.geometry?.positions?.size ?: 0) / 2
+		if (count == 0) return emptySet()
+		val sparse = inf.vertexIndices.shared()
+		val isSparse = sparse.isNotEmpty()
+		val n = if (isSparse) sparse.size else count
+		val wArr = inf.weights.shared()
+		val staticScale = if (inf.intensityChannels.isEmpty()) inf.intensity else 1f
+		val out = HashSet<Int>(n)
+		for (i in 0 until n) {
+			if (i >= wArr.size) break
+			if (abs(wArr[i] * staticScale) < WEIGHT_EPS) continue
+			val v = if (isSparse) sparse[i] else i
+			if (v in 0 until count) out.add(v)
+		}
+		return out
+	}
+
+	private fun isWithinEps(positions: FloatArray, v: Int, x: Float, y: Float): Boolean {
+		if (v < 0 || v * 2 + 1 >= positions.size) return false
+		val dx = positions[v * 2] - x
+		val dy = positions[v * 2 + 1] - y
+		return dx * dx + dy * dy <= POS_MATCH_EPS * POS_MATCH_EPS
+	}
+
+	private fun findMatchingVertex(
+		positions: FloatArray,
+		x: Float,
+		y: Float,
+		preferred: Set<Int>? = null,
+		excluded: Set<Int>? = null,
+	): Int? {
 		val count = positions.size / 2
+		val epsSq = POS_MATCH_EPS * POS_MATCH_EPS
+		if (preferred != null) {
+			var bestIdx = -1
+			var bestDistSq = epsSq
+			for (v in preferred) {
+				if (v !in 0 until count) continue
+				if (excluded != null && v in excluded) continue
+				val dx = positions[v * 2] - x
+				val dy = positions[v * 2 + 1] - y
+				val d2 = dx * dx + dy * dy
+				if (d2 <= bestDistSq) {
+					bestDistSq = d2
+					bestIdx = v
+					if (d2 == 0f) return v
+				}
+			}
+			if (bestIdx >= 0) return bestIdx
+		}
 		var bestIdx = -1
-		var bestDistSq = POS_MATCH_EPS * POS_MATCH_EPS
+		var bestDistSq = epsSq
 		for (v in 0 until count) {
+			if (excluded != null && v in excluded) continue
 			val dx = positions[v * 2] - x
 			val dy = positions[v * 2 + 1] - y
 			val d2 = dx * dx + dy * dy

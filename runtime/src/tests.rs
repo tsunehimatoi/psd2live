@@ -148,7 +148,7 @@ fn keyforms_snap_to_keys_within_a_thousandth_and_blend_shapes_do_not() {
 fn a_repeating_parameter_keeps_both_ends_and_wraps_beyond() {
     let mut p = parameter("C", -30.0, 30.0, 0.0);
     p.repeat = true;
-    assert_eq!(p.normalize(30.0), 30.0);
+    assert_eq!(p.normalize(30.0), -30.0);
     assert_eq!(p.normalize(-30.0), -30.0);
     assert!((p.normalize(40.0) + 20.0).abs() < 1e-4);
 }

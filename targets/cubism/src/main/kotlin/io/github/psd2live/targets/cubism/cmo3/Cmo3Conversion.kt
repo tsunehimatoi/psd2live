@@ -70,9 +70,8 @@ public object Cmo3Conversion {
 			effectiveSeams = preLoweredSeams
 			lateNotices = emptyList()
 		} else {
-			val hadNativeWork = ir.bones.isNotEmpty() || ir.surfaceSlices.isNotEmpty() || ir.meshes.any { it.influences.isNotEmpty() }
 			val lateLowered = CubismLateLowering.lower(ir, target, enableInfluenceCompat)
-			loweredForCmo3 = if (hadNativeWork) restMeshesToCanvasSpace(lateLowered.ir, lateLowered.ir.restPose) else lateLowered.ir
+			loweredForCmo3 = lateLowered.ir
 			effectiveSeams = lateLowered.seams
 			lateNotices = lateLowered.notices
 		}
@@ -81,7 +80,8 @@ public object Cmo3Conversion {
 		val compatibleIr = Cmo3MeshSanitizer.sanitize(orders.ir)
 		val sourceImages = Cmo3SourceLayerWeb.inputsOf(compatibleIr, tileRasters)
 		val realDrawableIds = sourceImages.flatMapTo(HashSet()) { image -> image.layers.flatMap { layer -> layer.drawableIds } }
-		val cropPageIndexByDrawableId = pageIndexByDrawableId.filterKeys { drawableId -> drawableId !in realDrawableIds }
+		val allPageIndexByDrawableId = loweredForCmo3.textures.bindings + pageIndexByDrawableId
+		val cropPageIndexByDrawableId = allPageIndexByDrawableId.filterKeys { drawableId -> drawableId !in realDrawableIds }
 		val undedup = Cmo3AtlasUndedup.undeduplicate(compatibleIr, pages, cropPageIndexByDrawableId)
 		val effectiveIr = undedup.ir
 		val effectivePages = undedup.pages

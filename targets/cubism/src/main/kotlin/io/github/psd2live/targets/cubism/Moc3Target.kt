@@ -61,7 +61,7 @@ public object Moc3Target : ExportTarget {
 		val moc3Options = options(options)
 		val target = RuntimeTarget.parseOrDefault(ir.authoring.runtime)
 		val lateLowered = CubismLateLowering.lower(ir, target, moc3Options.enableInfluenceCompat)
-		val exportIr = restMeshesToCanvasSpace(lateLowered.ir, lateLowered.ir.restPose)
+		val exportIr = lateLowered.ir
 		val parameterIds = ir.parameters.mapTo(HashSet()) { it.id }
 		val textureFolder = "$baseName.${ir.textures.pages.firstOrNull()?.width ?: 0}"
 		val pages = ir.textures.pages.mapIndexed { index, page ->
@@ -99,7 +99,7 @@ public object Moc3Target : ExportTarget {
 			pages = pages,
 			sidecars = sidecars,
 			source = manifest,
-			canvasToParentSpace = canvasToParentSpaceFor(exportIr),
+			canvasToParentSpace = { _, positions -> positions },
 			options = moc3Options,
 			preLoweredSeams = lateLowered.seams,
 		)

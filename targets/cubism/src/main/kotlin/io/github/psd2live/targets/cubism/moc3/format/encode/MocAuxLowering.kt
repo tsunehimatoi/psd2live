@@ -90,19 +90,51 @@ internal fun auxiliarySections(context: MocLoweringContext): Map<Int, ByteArray>
 			}
 
 		/**
-		 * The integer draw order of one render-order [child] (its mesh's, or its sub-group part's).
-		 *
-		 * @param RenderOrderChild child A render-order child.
-		 * @return Int The floored draw order (`floor(0.001 + value)`).
+		 * The min/max integer draw order across all keyforms (and blend-shape deltas) of one render-order [child].
 		 */
-		fun childDrawOrder(child: RenderOrderChild): Int {
-			val drawOrderValue =
-				if (child.kind == 0) {
-					doc.artMeshes[child.index].keyforms.first().drawOrder
-				} else {
-					doc.parts[child.index].drawOrderKeyforms.first()
+		val meshBlendDrawMin = HashMap<Int, Float>()
+		val meshBlendDrawMax = HashMap<Int, Float>()
+		val partBlendDrawMin = HashMap<Int, Float>()
+		val partBlendDrawMax = HashMap<Int, Float>()
+		for (bs in doc.blendShapes) {
+			var minDelta = 0f
+			var maxDelta = 0f
+			for (kf in bs.keyforms) {
+				val d = when (kf) {
+					is io.github.psd2live.targets.cubism.moc3.format.model.BlendShapeKeyform.Mesh -> kf.form.drawOrder
+					is io.github.psd2live.targets.cubism.moc3.format.model.BlendShapeKeyform.Part -> kf.drawOrderDelta
+					else -> 0f
 				}
-			return (0.001f + drawOrderValue).toInt()
+				if (d < minDelta) minDelta = d
+				if (d > maxDelta) maxDelta = d
+			}
+			when (bs.target) {
+				io.github.psd2live.targets.cubism.moc3.format.model.BlendShapeTarget.ART_MESH -> {
+					meshBlendDrawMin[bs.targetIndex] = (meshBlendDrawMin[bs.targetIndex] ?: 0f) + minDelta
+					meshBlendDrawMax[bs.targetIndex] = (meshBlendDrawMax[bs.targetIndex] ?: 0f) + maxDelta
+				}
+				io.github.psd2live.targets.cubism.moc3.format.model.BlendShapeTarget.PART -> {
+					partBlendDrawMin[bs.targetIndex] = (partBlendDrawMin[bs.targetIndex] ?: 0f) + minDelta
+					partBlendDrawMax[bs.targetIndex] = (partBlendDrawMax[bs.targetIndex] ?: 0f) + maxDelta
+				}
+				else -> Unit
+			}
+		}
+
+		fun childDrawOrderBounds(child: RenderOrderChild): Pair<Int, Int> {
+			val orders =
+				if (child.kind == 0) {
+					doc.artMeshes[child.index].keyforms.map { it.drawOrder }
+				} else {
+					doc.parts[child.index].drawOrderKeyforms.toList()
+				}
+			val baseMin = orders.minOrNull() ?: 0f
+			val baseMax = orders.maxOrNull() ?: 0f
+			val bMin = if (child.kind == 0) (meshBlendDrawMin[child.index] ?: 0f) else (partBlendDrawMin[child.index] ?: 0f)
+			val bMax = if (child.kind == 0) (meshBlendDrawMax[child.index] ?: 0f) else (partBlendDrawMax[child.index] ?: 0f)
+			val lo = ((baseMin + bMin).coerceIn(0f, 1000f) + 0.001f).toInt()
+			val hi = ((baseMax + bMax).coerceIn(0f, 1000f) + 0.001f).toInt()
+			return lo to hi
 		}
 
 		val renderCounts = ArrayList<Int>()
@@ -110,11 +142,11 @@ internal fun auxiliarySections(context: MocLoweringContext): Map<Int, ByteArray>
 		val minDraw = ArrayList<Int>()
 		for (groupIndex in groups.indices) {
 			renderCounts.add(renderCount(groupIndex))
-			val childOrders = groups[groupIndex].children.map(::childDrawOrder)
+			val bounds = groups[groupIndex].children.map(::childDrawOrderBounds)
 			// MOC3 §5.6: an EMPTY group stores the max/min fold identities (-INT_MAX / INT_MAX),
 			// not a 500 default - probed on the ModelWithOffscreen family's childless groups.
-			maxDraw.add(childOrders.maxOrNull() ?: -Int.MAX_VALUE)
-			minDraw.add(childOrders.minOrNull() ?: Int.MAX_VALUE)
+			maxDraw.add(bounds.maxOfOrNull { it.second } ?: -Int.MAX_VALUE)
+			minDraw.add(bounds.minOfOrNull { it.first } ?: Int.MAX_VALUE)
 		}
 		sink.putInts(Section.RENDER_ORDER_GROUP_RENDER_COUNT, renderCounts)
 		sink.putInts(Section.RENDER_ORDER_GROUP_MAX_DRAW_ORDER, maxDraw)

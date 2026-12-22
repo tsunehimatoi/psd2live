@@ -376,6 +376,7 @@ internal class Cmo3StructureLowering(
 					CWarpDeformerSource().apply {
 						guid = freshGuidLike(template?.guid as? Guid, "CDeformerGuid")
 						id = freshIdLike(template?.id as? Id, "CDeformerId", editedDeformer.id)
+						isQuadTransform = editedDeformer.bilinear
 						keyforms = CArrayList<Any?>()
 					}
 				}

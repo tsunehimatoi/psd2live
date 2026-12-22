@@ -677,7 +677,7 @@ internal fun normalizeParameterValue(param: Parameter, raw: Float): Float {
 	val lo = minOf(param.min, param.max)
 	val hi = maxOf(param.min, param.max)
 	val span = hi - lo
-	if (param.repeat && span > 0f && (v < lo || v > hi)) {
+	if (param.repeat && span > 0f && (v < lo || v >= hi)) {
 		return ((v - lo).mod(span)) + lo
 	}
 	return v.coerceIn(lo, hi)

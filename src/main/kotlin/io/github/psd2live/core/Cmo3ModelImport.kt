@@ -297,7 +297,7 @@ internal object Cmo3ModelImport {
      * imported model is not written back as it came, so every edit of its pixels reaches the atlas and the exports.
      * [normalizeAllTextures] false keeps the imported pages for the layers no edit changed.
      */
-    fun baseRig(source: SourceArt, config: PipelineConfig, normalizeAllTextures: Boolean = true): Pair<PackedAtlas, BuiltRig> {
+    fun baseRig(source: SourceArt, config: PipelineConfig, normalizeAllTextures: Boolean = false): Pair<PackedAtlas, BuiltRig> {
         val doc = decode(requireNotNull(config.rigEdits.importedCmo3))
         val ids = config.rigEdits.importedLayerIds
         val layers = source.layers.associateBy { it.id.raw }

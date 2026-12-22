@@ -87,7 +87,7 @@ internal fun lowerArtMeshes(
 		}
 		ArtMesh(
 			id = ids.drawableId(drawable.id),
-			textureIndex = maxOf(drawable.page, 0),
+			textureIndex = maxOf(context.ir.textures.bindings[drawable.id] ?: drawable.page, 0),
 			constantFlags = constantFlagsOf(drawable, context.extendedBlendEnabled),
 			extendedBlend =
 				if (context.extendedBlendEnabled) packedBlendOf(drawable.blend, drawable.alphaBlend) else 0,

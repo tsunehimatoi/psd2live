@@ -133,7 +133,12 @@ internal object SeamInfluenceLifter {
 					?: overrides?.get(KeyableTarget(KeyformOwner.Glue(glue.meshA, glue.meshB), FormChannel.GLUE_INTENSITY))
 				) as? ChannelValue.Scalar
 
-			val dynamicTrack = if (overrideScalar == null) glue.channelGrids[FormChannel.GLUE_INTENSITY] else null
+			val rawTrack = if (overrideScalar == null) glue.channelGrids[FormChannel.GLUE_INTENSITY] else null
+			val constantFromTrack = rawTrack?.let { track ->
+				val values = track.cells.mapNotNull { (it.form as? ChannelValue.Scalar)?.value }
+				if (values.isNotEmpty() && values.all { abs(it - values[0]) < WEIGHT_EPS }) values[0] else null
+			}
+			val dynamicTrack = if (constantFromTrack != null) null else rawTrack
 			val dynamicChannelId = if (dynamicTrack != null) {
 				val existing = dynamicChannels.indexOf(dynamicTrack)
 				if (existing >= 0) existing else {
@@ -146,6 +151,7 @@ internal object SeamInfluenceLifter {
 			val staticIntensity = when {
 				overrideScalar != null -> overrideScalar.value
 				dynamicTrack != null -> 1f
+				constantFromTrack != null -> constantFromTrack
 				else -> glue.intensity
 			}
 			if (dynamicChannelId < 0 && abs(staticIntensity) < WEIGHT_EPS) continue

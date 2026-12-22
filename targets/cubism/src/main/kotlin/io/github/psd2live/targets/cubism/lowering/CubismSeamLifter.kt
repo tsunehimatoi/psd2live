@@ -103,14 +103,19 @@ internal object CubismSeamLifter {
 			if (vertCountA == 0 || vertCountB == 0 || seam.pairs.isEmpty()) continue
 
 			val groupId = seam.id?.takeIf { it.isNotEmpty() } ?: "Seam_${seam.meshA}_${seam.meshB}_$seamIndex"
-			val dynamicTrack = seam.channels[Channel.GLUE_INTENSITY]
+			val rawTrack = seam.channels[Channel.GLUE_INTENSITY]
+			val constantFromTrack = rawTrack?.let { track ->
+				val values = track.cells.mapNotNull { (it.form as? ChannelValue.Scalar)?.value }
+				if (values.isNotEmpty() && values.all { abs(it - values[0]) < WEIGHT_EPS }) values[0] else null
+			}
+			val dynamicTrack = if (constantFromTrack != null) null else rawTrack
 			val dynamicChannelId = if (dynamicTrack != null) {
 				dynamicChannels.add(dynamicTrack)
 				dynamicChannels.lastIndex
 			} else {
 				-1
 			}
-			val staticIntensity = if (dynamicTrack == null) seam.intensity else 1f
+			val staticIntensity = if (dynamicTrack == null) (constantFromTrack ?: seam.intensity) else 1f
 			if (dynamicTrack == null && abs(staticIntensity) < WEIGHT_EPS) continue
 
 			for (pair in seam.pairs) {

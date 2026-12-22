@@ -801,7 +801,7 @@ impl Evaluator {
                 let inherited_scr = host_parent.map_or(BLACK, |p| pose.deformer_screen[p]);
                 let op = if active { state.opacity.clamp(0.0, 1.0) * inherited_op } else { 0.0 };
                 pose.opacity.push(op);
-                pose.draw_order.push(state.draw_order);
+                pose.draw_order.push((state.draw_order.clamp(0.0, 1000.0) + 0.001).floor());
                 pose.multiply.push(multiply_rgb(clamp_rgb(state.multiply), inherited_mul));
                 pose.screen.push(screen_rgb(clamp_rgb(state.screen), inherited_scr));
                 continue;
@@ -839,7 +839,7 @@ impl Evaluator {
             let inherited_scr = mesh.parent.map_or(BLACK, |p| pose.deformer_screen[p]);
             let op = if active { state.opacity.clamp(0.0, 1.0) * inherited_op } else { 0.0 };
             pose.opacity.push(op);
-            pose.draw_order.push(state.draw_order);
+            pose.draw_order.push((state.draw_order.clamp(0.0, 1000.0) + 0.001).floor());
             pose.multiply.push(multiply_rgb(clamp_rgb(state.multiply), inherited_mul));
             pose.screen.push(screen_rgb(clamp_rgb(state.screen), inherited_scr));
         }

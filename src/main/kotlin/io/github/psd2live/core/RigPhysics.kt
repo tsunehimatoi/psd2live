@@ -10,6 +10,8 @@ enum class PhysicsOrigin { PRESET, SKELETON, SWING, SIMULATION, INTERIOR, CUSTOM
 data class PhysicsIssue(val code: Code, val parameter: String? = null, val group: String? = null) {
     enum class Code { MISSING_PARAMETER, NO_INPUT, NO_OUTPUT, FEEDBACK, OUTPUT_TAKEN }
 
+    val blocking: Boolean get() = code != Code.FEEDBACK
+
     val message: String get() = when (code) {
         Code.MISSING_PARAMETER -> "Parameter $parameter does not exist"
         Code.NO_INPUT -> "No input parameter"
@@ -34,7 +36,7 @@ data class PhysicsGroup(
     val id: String get() = setting.id
     /** A generated group the user replaced. */
     val overridden: Boolean get() = origin != PhysicsOrigin.CUSTOM && generated != null && generated != setting
-    val active: Boolean get() = enabled && issue == null && shadowedBy == null
+    val active: Boolean get() = enabled && (issue == null || !issue.blocking) && shadowedBy == null
 
     fun toJson() = buildJsonObject {
         put("origin", origin.name.lowercase())
