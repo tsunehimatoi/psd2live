@@ -57,6 +57,9 @@ public class SoftwareRasterizer(
 			val host = byId[s.meshId]
 			val hostGeom = host?.geometry
 			val geom = if (hostGeom != null) MeshGeometry(hostGeom.positions, s.uvs ?: hostGeom.uvs, s.indices) else null
+			val resolvedPage = s.page.takeIf { it >= 0 }
+				?: host?.let { ir.textures.bindings[it.id]?.takeIf { p -> p >= 0 } ?: it.page }
+				?: -1
 			put(
 				s.id,
 				Mesh(
@@ -78,7 +81,7 @@ public class SoftwareRasterizer(
 					visible = s.visible,
 					selectable = s.selectable,
 					textureSource = s.textureSource,
-					page = s.page,
+					page = resolvedPage,
 					tile = s.tile,
 					userData = s.userData,
 				),
@@ -283,7 +286,10 @@ public class SoftwareRasterizer(
 		fun y(v: Float) = (v - top) * scale
 	}
 
-	private fun texture(mesh: Mesh): Texture? = textures.getOrNull(ir.textures.bindings[mesh.id] ?: mesh.page)
+	private fun texture(mesh: Mesh): Texture? {
+		val page = ir.textures.bindings[mesh.id]?.takeIf { it >= 0 } ?: mesh.page
+		return textures.getOrNull(page)
+	}
 
 	/** Source-over union of the mask textures' alpha, 0..1 per pixel. */
 	private fun mask(ids: List<String>, pose: PoseGeometry, view: View): FloatArray {

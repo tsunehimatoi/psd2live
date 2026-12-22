@@ -96,13 +96,17 @@ class GltfNativePrimitivesTest {
 		assertEquals(listOf(2.0), nodes[1]["children"].arr())
 		assertEquals("bone_b", nodes[2]["name"].str())
 
-		// Mesh primitives share POSITION, JOINTS_0, WEIGHTS_0
+		// Mesh primitives share JOINTS_0 and WEIGHTS_0 while getting distinct POSITION Z layers
 		val mesh = doc["meshes"].arr().single().obj()
 		val primitives = mesh["primitives"].arr().map { it.obj() }
 		assertEquals(2, primitives.size)
 		val attrs0 = primitives[0]["attributes"].obj()
 		val attrs1 = primitives[1]["attributes"].obj()
-		assertEquals(attrs0["POSITION"], attrs1["POSITION"])
+		assertTrue(attrs0["POSITION"] != attrs1["POSITION"], "Each slice must have its own Z position buffer")
+		val accessors = doc["accessors"].arr().map { it.obj() }
+		val z0 = accessors[attrs0["POSITION"].num().toInt()]["min"].arr()[2].num()
+		val z1 = accessors[attrs1["POSITION"].num().toInt()]["min"].arr()[2].num()
+		assertTrue(z0 < z1, "hair_back Z ($z0) must be behind hair_front Z ($z1)")
 		assertEquals(attrs0["JOINTS_0"], attrs1["JOINTS_0"])
 		assertEquals(attrs0["WEIGHTS_0"], attrs1["WEIGHTS_0"])
 		assertNotNull(attrs0["JOINTS_0"])
@@ -218,6 +222,144 @@ class GltfNativePrimitivesTest {
 		// v2: unbound -> joint 1 (static_root) with weight 1.0, NOT bone_a (joint 0)
 		assertEquals(1, buf.getShort(jOff + 16).toInt())
 		assertEquals(1f, buf.getFloat(wOff + 32), 1e-5f)
+	}
+
+	@Test fun evaluatesDeformerParentedAndPivotedBonesFiltersInvalidSlicesAndInterleavesSliceDepth() {
+		val rest = floatArrayOf(10f, 10f, 90f, 10f, 90f, 90f, 10f, 90f)
+		val uvs = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
+		val rotDef = Deformer.Rotation(
+			id = "rot_def", name = "RotDef", parent = null, part = null,
+			baseAngle = 90f,
+			pivot = KeyGrid.single(Pivot(100f, 50f, 0f, 2f)),
+		)
+		val ir = RigIR(
+			canvas = Canvas(200f, 200f),
+			parameters = listOf(Parameter("P", "P", 0f, 1f, 0f)),
+			deformers = listOf(rotDef),
+			bones = listOf(
+				// Parented to rot_def (90 deg, scale 2 around (100, 50)): local (10, 0) -> canvas (100, 70), angle 90, scale 2
+				Bone(id = "b_under_def", name = "UnderDef", parent = "rot_def", restX = 10f, restY = 0f, restAngle = 0f, length = 20f),
+				// Child of b_under_def with non-trivial rest pivot: local (20, 5), angle +15, scale 1.5
+				Bone(
+					id = "b_pivoted", name = "Pivoted", parent = "b_under_def",
+					restX = 0f, restY = 0f, restAngle = 0f, length = 15f,
+					pivot = KeyGrid(
+						listOf(KeyAxis("P", Floats.values(0f, 1f))),
+						listOf(
+							KeyCell(Ints.values(0), Pivot(20f, 5f, 15f, 1.5f)),
+							KeyCell(Ints.values(1), Pivot(20f, 5f, 45f, 1.5f)),
+						),
+					),
+				),
+			),
+			meshes = listOf(
+				Mesh(
+					id = "hair_host", name = "Hair", parent = null,
+					geometry = MeshGeometry(Floats.values(*rest), Floats.values(*uvs), Ints.values(0, 1, 2, 0, 2, 3)),
+					offsets = null, page = -1,
+					influences = listOf(
+						DeformInfluence(InfluenceSource.Bone("b_under_def"), Floats.values(1f, 1f, 1f, 1f), InfluenceBlendMode.SKIN_LBS),
+					),
+				),
+				Mesh(
+					id = "face", name = "Face", parent = null,
+					geometry = MeshGeometry(Floats.values(*rest), Floats.values(*uvs), Ints.values(0, 1, 2, 0, 2, 3)),
+					offsets = null, drawOrder = 500f, page = 0,
+				),
+			),
+			surfaceSlices = listOf(
+				SurfaceSlice(id = "hair_back", name = "Back", meshId = "hair_host", indices = Ints.values(0, 1, 2), drawOrder = 300f, page = 0),
+				SurfaceSlice(id = "hair_unbound", name = "Unbound", meshId = "hair_host", indices = Ints.values(0, 1, 2), drawOrder = 400f, page = -1),
+				SurfaceSlice(id = "hair_front", name = "Front", meshId = "hair_host", indices = Ints.values(0, 2, 3), drawOrder = 700f, page = 0),
+			),
+			textures = Textures(pages = listOf(TexturePage(2, 2, png()))),
+		)
+
+		val eval = object : GeometryEvaluator {
+			override fun open(ir: RigIR): GeometrySession = object : GeometrySession {
+				override fun evaluate(parameters: Map<String, Float>) = PoseGeometry(
+					positions = mapOf("hair_host" to rest, "face" to rest, "hair_back" to rest, "hair_unbound" to rest, "hair_front" to rest),
+					opacity = mapOf("hair_host" to 1f, "face" to 1f, "hair_back" to 1f, "hair_unbound" to 1f, "hair_front" to 1f),
+					drawOrder = mapOf("hair_host" to 500f, "face" to 500f, "hair_back" to 300f, "hair_unbound" to 400f, "hair_front" to 700f),
+				)
+				override fun close() {}
+			}
+		}
+
+		val files = LinkedHashMap<String, ByteArray>()
+		Compiler.export(GltfTarget(eval), ir, ExportOptions("complex", settings = mapOf("sample_pairs" to "0", "pixels_per_meter" to "100"))) { p, b -> files[p] = b }
+		val glb = files.getValue("complex.glb")
+		val doc = parseGlbJson(glb)
+
+		// 1) Invalid slicePage=-1 slice is filtered out and never produces baseColorTexture.index == -1
+		val materials = doc["materials"].arr().map { it.obj() }
+		assertEquals(listOf("hair_back", "hair_front", "face"), materials.map { it["name"].str() })
+		for (mat in materials) {
+			val texIdx = mat["pbrMetallicRoughness"].obj()["baseColorTexture"].obj()["index"].num().toInt()
+			assertTrue(texIdx >= 0, "Material ${mat["name"]} must not reference texture index $texIdx")
+		}
+
+		// 2) Slices interleave with intermediate face mesh along Z: hair_back (0) < face (0.0005) < hair_front (0.001)
+		val gltfMeshes = doc["meshes"].arr().map { it.obj() }
+		val accessors = doc["accessors"].arr().map { it.obj() }
+		val hairMesh = gltfMeshes.first { it["name"].str() == "hair_host" }
+		val faceMesh = gltfMeshes.first { it["name"].str() == "face" }
+		val hairPrims = hairMesh["primitives"].arr().map { it.obj() }
+		assertEquals(2, hairPrims.size)
+		val zBack = accessors[hairPrims[0]["attributes"].obj()["POSITION"].num().toInt()]["min"].arr()[2].num()
+		val zFront = accessors[hairPrims[1]["attributes"].obj()["POSITION"].num().toInt()]["min"].arr()[2].num()
+		val zFace = accessors[faceMesh["primitives"].arr().single().obj()["attributes"].obj()["POSITION"].num().toInt()]["min"].arr()[2].num()
+		assertEquals(0.0, zBack, 1e-6)
+		assertEquals(0.0005, zFace, 1e-6)
+		assertEquals(0.001, zFront, 1e-6)
+
+		// 3) Deformer-parented bone and pivoted child bone transforms + IBM
+		val nodes = doc["nodes"].arr().map { it.obj() }
+		val bUnderDef = nodes.first { it["name"].str() == "b_under_def" }
+		val bPivoted = nodes.first { it["name"].str() == "b_pivoted" }
+		// Canvas (100, 70) on 200x200 at 100 ppm -> glTF ((100-100)/100, (200-70)/100) = (0.0, 1.3)
+		val t0 = bUnderDef["translation"].arr().map { it.num() }
+		assertEquals(0.0, t0[0], 1e-4)
+		assertEquals(1.3, t0[1], 1e-4)
+		val s0 = bUnderDef["scale"].arr().map { it.num() }
+		assertEquals(2.0, s0[0], 1e-4)
+		assertEquals(2.0, s0[1], 1e-4)
+		// Rotation: -90 deg around Z -> sin(-45)=-0.7071, cos(-45)=0.7071
+		val r0 = bUnderDef["rotation"].arr().map { it.num() }
+		assertEquals(-kotlin.math.sin(Math.PI / 4), r0[2], 1e-4)
+		assertEquals(kotlin.math.cos(Math.PI / 4), r0[3], 1e-4)
+
+		// Child b_pivoted local transform relative to b_under_def: (20, -5)/100 = (0.2, -0.05), scale 1.5, rot -15 deg
+		val t1 = bPivoted["translation"].arr().map { it.num() }
+		assertEquals(0.2, t1[0], 1e-4)
+		assertEquals(-0.05, t1[1], 1e-4)
+		val s1 = bPivoted["scale"].arr().map { it.num() }
+		assertEquals(1.5, s1[0], 1e-4)
+		assertEquals(1.5, s1[1], 1e-4)
+
+		// Verify IBM of b_under_def inverts world (0, 1.3), rot -90, scale 2: IBM * (0, 1.3, 0, 1) == (0, 0, 0, 1)
+		val buf = ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN)
+		buf.position(12)
+		val jsonLen = buf.int
+		buf.position(12 + 8 + jsonLen)
+		buf.int // binLen
+		buf.int // BIN magic
+		val binStart = buf.position()
+		val ibmAccIdx = doc["skins"].arr().single().obj()["inverseBindMatrices"].num().toInt()
+		val bufferViews = doc["bufferViews"].arr().map { it.obj() }
+		val ibmOff = binStart + bufferViews[accessors[ibmAccIdx]["bufferView"].num().toInt()]["byteOffset"].num().toInt()
+		val ia = buf.getFloat(ibmOff + 0 * 4)
+		val ic = buf.getFloat(ibmOff + 1 * 4)
+		val ib = buf.getFloat(ibmOff + 4 * 4)
+		val id = buf.getFloat(ibmOff + 5 * 4)
+		val itx = buf.getFloat(ibmOff + 12 * 4)
+		val ity = buf.getFloat(ibmOff + 13 * 4)
+		// Apply IBM to bone world origin (0, 1.3) -> (0, 0)
+		assertEquals(0f, ia * 0f + ib * 1.3f + itx, 1e-4f)
+		assertEquals(0f, ic * 0f + id * 1.3f + ity, 1e-4f)
+		// Apply IBM to world point (0, 1.3 - 0.2) = (0, 1.1) which is local +X = (0.1, 0) -> (0.1, 0)
+		assertEquals(0.1f, ia * 0f + ib * 1.1f + itx, 1e-4f)
+		assertEquals(0f, ic * 0f + id * 1.1f + ity, 1e-4f)
 	}
 
 	private fun Any?.num() = (this as Number).toDouble()

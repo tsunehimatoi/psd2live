@@ -1,14 +1,19 @@
 package io.github.psd2live.format.eval
 
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Bone
 import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.Channel
 import io.github.psd2live.format.model.ChannelValue
 import io.github.psd2live.format.model.ChildRef
 import io.github.psd2live.format.model.ColorBlend
 import io.github.psd2live.format.model.Composite
+import io.github.psd2live.format.model.DeformInfluence
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.GroupMode
+import io.github.psd2live.format.model.InfluenceBlendMode
+import io.github.psd2live.format.model.InfluenceSource
 import io.github.psd2live.format.model.Ints
 import io.github.psd2live.format.model.KeyAxis
 import io.github.psd2live.format.model.KeyCell
@@ -17,10 +22,12 @@ import io.github.psd2live.format.model.LatticePoints
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.MeshGeometry
 import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.MeshShape
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.ParameterNode
 import io.github.psd2live.format.model.Part
 import io.github.psd2live.format.model.Pivot
+import io.github.psd2live.format.model.PivotShape
 import io.github.psd2live.format.model.RenderGroup
 import io.github.psd2live.format.model.RenderMesh
 import io.github.psd2live.format.model.Rgb
@@ -160,6 +167,180 @@ class IrRigEditsTest {
 		val rc = unwrapped.deformers.single() as Deformer.Rotation
 		assertEquals(105f, rc.baseAngle, 1e-4f)
 		assertEquals(3f, rc.pivot!!.cells.single().form.scale, 1e-4f)
+	}
+
+	@Test
+	fun deformerDeletionTransformsInfluenceLocalOffsetsLocalShapesAndBoneShapes() {
+		val pMove = Parameter("Move", "Move", 0f, 1f, 0f)
+		val pBlend = Parameter("Blend", "Blend", 0f, 1f, 0f, blend = true)
+		val rot = Deformer.Rotation(
+			id = "rParent",
+			name = "rParent",
+			parent = null,
+			part = null,
+			baseAngle = 90f,
+			pivot = KeyGrid.single(Pivot(10f, 20f, 0f, 2f)),
+		)
+		val infWithRest = DeformInfluence(
+			source = InfluenceSource.DeformerChain("rParent"),
+			weights = Floats.values(1f),
+			blendMode = InfluenceBlendMode.WEIGHTED_SUM,
+			vertexIndices = Ints.values(0),
+			sourceRestPositions = Floats.values(3f, 1f),
+			localOffsets = KeyGrid(
+				listOf(KeyAxis("Move", Floats.values(0f, 1f))),
+				listOf(
+					KeyCell(Ints.values(0), MeshOffsets(Floats.values(0f, 0f))),
+					KeyCell(Ints.values(1), MeshOffsets(Floats.values(4f, -2f))),
+				),
+			),
+			localShapes = listOf(
+				BlendBinding(
+					parameter = "Blend",
+					keys = Floats.values(0f, 1f),
+					neutralIndex = 0,
+					shapes = listOf(null, MeshShape(Floats.values(1f, 5f), 500f, 1f, Rgb.White, Rgb.Black)),
+				),
+			),
+		)
+		val infNoRest = DeformInfluence(
+			source = InfluenceSource.DeformerChain("rParent"),
+			weights = Floats.values(0.5f),
+			blendMode = InfluenceBlendMode.WEIGHTED_SUM,
+			vertexIndices = Ints.values(1),
+			sourceRestPositions = null,
+			localOffsets = KeyGrid(
+				listOf(KeyAxis("Move", Floats.values(0f, 1f))),
+				listOf(
+					KeyCell(Ints.values(0), MeshOffsets(Floats.values(0f, 0f))),
+					KeyCell(Ints.values(1), MeshOffsets(Floats.values(2f, 3f))),
+				),
+			),
+		)
+		val meshInf = Mesh(
+			id = "mInf",
+			name = "mInf",
+			parent = null,
+			geometry = MeshGeometry(
+				Floats.values(0f, 0f, 5f, 2f, 10f, 0f),
+				Floats.values(0f, 0f, 1f, 0f, 0f, 1f),
+				Ints.values(0, 1, 2),
+			),
+			offsets = null,
+			influences = listOf(infWithRest, infNoRest),
+		)
+		val boneWithPivot = Bone(
+			id = "bPivot",
+			name = "bPivot",
+			parent = "rParent",
+			restX = 2f,
+			restY = 1f,
+			restAngle = 15f,
+			length = 10f,
+			pivot = KeyGrid(
+				listOf(KeyAxis("Move", Floats.values(0f, 1f))),
+				listOf(
+					KeyCell(Ints.values(0), Pivot(2f, 1f, 0f, 1f)),
+					KeyCell(Ints.values(1), Pivot(5f, 1f, 20f, 1.5f)),
+				),
+			),
+			shapes = listOf(
+				BlendBinding(
+					parameter = "Blend",
+					keys = Floats.values(0f, 1f),
+					neutralIndex = 0,
+					shapes = listOf(
+						null,
+						PivotShape(4f, 3f, 30f, 1.25f, flipX = false, flipY = false, opacity = 1f, multiply = Rgb.White, screen = Rgb.Black),
+					),
+				),
+			),
+		)
+		val boneNoPivot = Bone(
+			id = "bNoPivot",
+			name = "bNoPivot",
+			parent = "rParent",
+			restX = 3f,
+			restY = -1f,
+			restAngle = 10f,
+			length = 8f,
+			pivot = null,
+			shapes = listOf(
+				BlendBinding(
+					parameter = "Blend",
+					keys = Floats.values(0f, 1f),
+					neutralIndex = 0,
+					shapes = listOf(
+						null,
+						PivotShape(6f, 2f, 25f, 1.5f, flipX = false, flipY = false, opacity = 1f, multiply = Rgb.White, screen = Rgb.Black),
+					),
+				),
+			),
+		)
+		val skinnedMesh = Mesh(
+			id = "mSkin",
+			name = "mSkin",
+			parent = null,
+			geometry = MeshGeometry(
+				Floats.values(10f, 24f, 20f, 24f, 10f, 34f),
+				Floats.values(0f, 0f, 1f, 0f, 0f, 1f),
+				Ints.values(0, 1, 2),
+			),
+			offsets = null,
+			influences = listOf(
+				DeformInfluence(InfluenceSource.Bone("bPivot"), Floats.values(1f, 0.5f, 0f), InfluenceBlendMode.SKIN_LBS),
+				DeformInfluence(InfluenceSource.Bone("bNoPivot"), Floats.values(0f, 0.5f, 1f), InfluenceBlendMode.SKIN_LBS),
+			),
+		)
+		val ir = RigIR(
+			canvas = Canvas(100f, 100f),
+			parameters = listOf(pMove, pBlend),
+			deformers = listOf(rot),
+			meshes = listOf(meshInf, skinnedMesh),
+			bones = listOf(boneWithPivot, boneNoPivot),
+		)
+		val unwrapped = ir.withDeformerDeleted("rParent")
+		assertTrue(unwrapped.deformers.isEmpty())
+
+		// Check transformed bone shapes directly: (4, 3) rotated 90 deg scale 2 around (10, 20) -> (4, 28), scale 1.25 * 2 = 2.5
+		val ubPivot = unwrapped.bones.first { it.id == "bPivot" }
+		val ubShape = assertNotNull(ubPivot.shapes.single().shapes[1])
+		assertEquals(4f, ubShape.x, 1e-4f)
+		assertEquals(28f, ubShape.y, 1e-4f)
+		assertEquals(30f, ubShape.angle, 1e-4f)
+		assertEquals(2.5f, ubShape.scale, 1e-4f)
+
+		// Verify exact evaluation parity across rest, keyed, blended, and combined poses.
+		val poses = listOf(
+			mapOf("Move" to 0f, "Blend" to 0f),
+			mapOf("Move" to 1f, "Blend" to 0f),
+			mapOf("Move" to 0f, "Blend" to 1f),
+			mapOf("Move" to 0.6f, "Blend" to 0.75f),
+		)
+		for (pose in poses) {
+			val before = IrDeformationEvaluator.evaluate(ir, pose)
+			val after = IrDeformationEvaluator.evaluate(unwrapped, pose)
+			for (meshId in listOf("mInf", "mSkin")) {
+				val exp = before.worldPositions.getValue(meshId)
+				val act = after.worldPositions.getValue(meshId)
+				assertEquals(exp.size, act.size)
+				for (i in exp.indices) {
+					assertEquals(exp[i], act[i], 1e-3f, "$meshId[$i] at $pose")
+				}
+			}
+			val beforeWorlds = buildDeformerWorlds(ir, pose)
+			val afterWorlds = buildDeformerWorlds(unwrapped, pose)
+			for (boneId in listOf("bPivot", "bNoPivot")) {
+				val bw = (beforeWorlds.getValue(boneId) as IrRotationWorld).xform
+				val aw = (afterWorlds.getValue(boneId) as IrRotationWorld).xform
+				assertEquals(bw.ox, aw.ox, 1e-3f, "$boneId.ox at $pose")
+				assertEquals(bw.oy, aw.oy, 1e-3f, "$boneId.oy at $pose")
+				assertEquals(bw.c12, aw.c12, 1e-3f, "$boneId.c12 at $pose")
+				assertEquals(bw.c13, aw.c13, 1e-3f, "$boneId.c13 at $pose")
+				assertEquals(bw.c14, aw.c14, 1e-3f, "$boneId.c14 at $pose")
+				assertEquals(bw.c15, aw.c15, 1e-3f, "$boneId.c15 at $pose")
+			}
+		}
 	}
 
 	@Test

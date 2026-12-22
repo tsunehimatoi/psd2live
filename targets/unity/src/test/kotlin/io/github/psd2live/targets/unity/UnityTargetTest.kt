@@ -184,6 +184,95 @@ class UnityTargetTest {
 		assertClose(0.9, subMeshes[1]["tint"].obj()["a"].num())
 	}
 
+	@Test fun evaluatesDeformerParentedAndPivotedBonesAndFiltersUnboundSlices() {
+		val png = PngEncoder.encode(2, 2, intArrayOf(0xFFFF0000.toInt(), 0xFF00FF00.toInt(), 0xFF0000FF.toInt(), 0xFFFFFFFF.toInt()))
+		val rotDef = io.github.psd2live.format.model.Deformer.Rotation(
+			id = "rot_def", name = "RotDef", parent = null, part = null,
+			baseAngle = 90f,
+			pivot = KeyGrid.single(io.github.psd2live.format.model.Pivot(100f, 50f, 0f, 2f)),
+		)
+		val ir = RigIR(
+			canvas = Canvas(200f, 200f),
+			parameters = listOf(Parameter("P", "P", 0f, 1f, 0f)),
+			deformers = listOf(rotDef),
+			bones = listOf(
+				io.github.psd2live.format.model.Bone(id = "b_def", name = "UnderDef", parent = "rot_def", restX = 10f, restY = 0f, restAngle = 0f, length = 20f),
+				io.github.psd2live.format.model.Bone(
+					id = "b_piv", name = "Pivoted", parent = "b_def", restX = 0f, restY = 0f, restAngle = 0f, length = 15f,
+					pivot = KeyGrid(
+						listOf(KeyAxis("P", Floats.values(0f, 1f))),
+						listOf(
+							KeyCell(Ints.values(0), io.github.psd2live.format.model.Pivot(20f, 5f, 15f, 1.5f)),
+							KeyCell(Ints.values(1), io.github.psd2live.format.model.Pivot(20f, 5f, 45f, 1.5f)),
+						),
+					),
+				),
+			),
+			meshes = listOf(
+				Mesh(
+					id = "host", name = "Host", parent = null,
+					geometry = MeshGeometry(Floats.values(*rest), Floats.values(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f), Ints.values(0, 1, 2, 0, 2, 3)),
+					offsets = null, page = -1,
+					influences = listOf(
+						io.github.psd2live.format.model.DeformInfluence(
+							source = io.github.psd2live.format.model.InfluenceSource.Bone("b_def"),
+							weights = Floats.values(1f, 1f, 1f, 1f),
+							blendMode = io.github.psd2live.format.model.InfluenceBlendMode.SKIN_LBS,
+						),
+					),
+				),
+			),
+			surfaceSlices = listOf(
+				io.github.psd2live.format.model.SurfaceSlice(id = "slice_ok", name = "Ok", meshId = "host", indices = Ints.values(0, 1, 2), drawOrder = 300f, page = 0),
+				io.github.psd2live.format.model.SurfaceSlice(id = "slice_bad", name = "Bad", meshId = "host", indices = Ints.values(0, 2, 3), drawOrder = 700f, page = -1),
+			),
+			textures = Textures(pages = listOf(TexturePage(2, 2, Bytes.wrap(png)))),
+		)
+		val eval = object : GeometryEvaluator {
+			override fun open(ir: RigIR): GeometrySession = object : GeometrySession {
+				override fun evaluate(parameters: Map<String, Float>) = PoseGeometry(
+					positions = mapOf("host" to rest, "slice_ok" to rest, "slice_bad" to rest),
+					opacity = mapOf("host" to 1f, "slice_ok" to 1f, "slice_bad" to 1f),
+					drawOrder = mapOf("host" to 500f, "slice_ok" to 300f, "slice_bad" to 700f),
+				)
+				override fun close() {}
+			}
+		}
+		val files = LinkedHashMap<String, ByteArray>()
+		Compiler.export(UnityTarget(eval), ir, ExportOptions("Complex", settings = mapOf("sample_pairs" to "0"))) { p, b -> files[p] = b }
+		val doc = MiniJson(files.getValue("Complex.p2lunity").decodeToString()).value().obj()
+
+		// Unbound slice must be filtered out rather than throwing NoSuchElementException
+		val subMeshes = doc["meshes"].arr().single().obj()["subMeshes"].arr().map { it.obj() }
+		assertEquals(listOf("slice_ok"), subMeshes.map { it["id"].str() })
+		assertEquals(0.0, subMeshes.single()["texture"].num())
+
+		// Bones evaluated through rot_def and bone.pivot
+		val bones = doc["bones"].arr().map { it.obj() }
+		val bDef = bones.first { it["id"].str() == "b_def" }
+		val bPiv = bones.first { it["id"].str() == "b_piv" }
+		// Canvas (100, 70) on 200x200 at 100 ppu -> Unity (0.0, 1.3), rot -90, scale 2
+		assertClose(0.0, bDef["x"].num())
+		assertClose(1.3, bDef["y"].num())
+		assertClose(-90.0, bDef["rotation"].num())
+		assertClose(2.0, bDef["scaleX"].num())
+		assertClose(2.0, bDef["scaleY"].num())
+		// Row-major bindpose inverts world origin (0, 1.3) -> (0, 0)
+		val bp = bDef["bindpose"].arr().map { it.num() }
+		assertClose(0.0, bp[0] * 0.0 + bp[1] * 1.3 + bp[3])
+		assertClose(0.0, bp[4] * 0.0 + bp[5] * 1.3 + bp[7])
+		assertClose(0.1, bp[0] * 0.0 + bp[1] * 1.1 + bp[3])
+		assertClose(0.0, bp[4] * 0.0 + bp[5] * 1.1 + bp[7])
+
+		// Child b_piv local transform relative to b_def: (0.2, -0.05), rot -15, scale 1.5
+		assertEquals("b_def", bPiv["parent"].str())
+		assertClose(0.2, bPiv["x"].num())
+		assertClose(-0.05, bPiv["y"].num())
+		assertClose(-15.0, bPiv["rotation"].num())
+		assertClose(1.5, bPiv["scaleX"].num())
+		assertClose(1.5, bPiv["scaleY"].num())
+	}
+
 	private fun export(): Map<String, ByteArray> {
 		val png = PngEncoder.encode(2, 2, intArrayOf(0xFFFF0000.toInt(), 0xFFFF0000.toInt(), 0xFF0000FF.toInt(), 0xFF0000FF.toInt()))
 		val ir = RigIR(

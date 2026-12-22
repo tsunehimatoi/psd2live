@@ -31,6 +31,7 @@ import io.github.psd2live.format.model.RenderNode
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.TilePlacement
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -679,12 +680,70 @@ public fun RigIR.withDeformerDeleted(id: String): RigIR {
 		if (baseMesh.influences.none { (it.source as? InfluenceSource.DeformerChain)?.deformerId == id }) {
 			baseMesh
 		} else {
+			val origPositions = mesh.geometry?.positions
 			baseMesh.copy(
 				influences = baseMesh.influences.map { inf ->
 					val src = inf.source
 					if (src is InfluenceSource.DeformerChain && src.deformerId == id) {
-						val restPos = inf.sourceRestPositions?.let { if (mapper != null) mapInterleaved(it, mapper) else it }
-						inf.copy(source = InfluenceSource.DeformerChain(grandParent), sourceRestPositions = restPos)
+						if (mapper == null) {
+							inf.copy(source = InfluenceSource.DeformerChain(grandParent))
+						} else {
+							val oldRestBase: Floats? = inf.sourceRestPositions ?: origPositions?.let { pos ->
+								val sparse = inf.vertexIndices.shared()
+								if (sparse.isEmpty()) pos
+								else {
+									val p = pos.shared()
+									val out = FloatArray(sparse.size * 2)
+									for (i in sparse.indices) {
+										val v = sparse[i]
+										if (v >= 0 && v * 2 + 1 < p.size) {
+											out[i * 2] = p[v * 2]
+											out[i * 2 + 1] = p[v * 2 + 1]
+										}
+									}
+									Floats.wrap(out)
+								}
+							}
+							val restPos = when {
+								inf.sourceRestPositions != null -> mapInterleaved(inf.sourceRestPositions!!, mapper)
+								mesh.parent != id && oldRestBase != null -> mapInterleaved(oldRestBase, mapper)
+								else -> null
+							}
+							val localOffsets = inf.localOffsets?.let { grid ->
+								if (oldRestBase == null) grid
+								else KeyGrid(
+									grid.axes,
+									grid.cells.map { cell ->
+										KeyCell(cell.coordinate, MeshOffsets(mapDeltas(oldRestBase, cell.form.deltas, mapper)))
+									},
+								)
+							}
+							val localShapes = if (oldRestBase == null || inf.localShapes.isEmpty()) {
+								inf.localShapes
+							} else {
+								inf.localShapes.map { binding ->
+									binding.copy(
+										shapes = binding.shapes.map { shape ->
+											shape?.let {
+												MeshShape(
+													mapDeltas(oldRestBase, it.deltas, mapper),
+													it.drawOrder,
+													it.opacity,
+													it.multiply,
+													it.screen,
+												)
+											}
+										},
+									)
+								}
+							}
+							inf.copy(
+								source = InfluenceSource.DeformerChain(grandParent),
+								sourceRestPositions = restPos,
+								localOffsets = localOffsets,
+								localShapes = localShapes,
+							)
+						}
 					} else inf
 				},
 			)
@@ -700,18 +759,46 @@ public fun RigIR.withDeformerDeleted(id: String): RigIR {
 			val parentScale = rest?.scale ?: 1f
 			val scratch = FloatArray(2)
 			mapper.map(bone.restX, bone.restY, scratch)
-			bone.copy(
-				parent = grandParent,
-				restX = scratch[0],
-				restY = scratch[1],
-				restAngle = parentAngle + bone.restAngle,
-				length = bone.length * parentScale,
-				pivot = bone.pivot?.let { grid ->
+			val mappedRestX = scratch[0]
+			val mappedRestY = scratch[1]
+			val mappedPivot = when {
+				bone.pivot != null -> bone.pivot!!.let { grid ->
 					KeyGrid(grid.axes, grid.cells.map { cell ->
 						mapper.map(cell.form.x, cell.form.y, scratch)
 						KeyCell(cell.coordinate, Pivot(scratch[0], scratch[1], cell.form.angle, cell.form.scale * parentScale))
 					})
-				},
+				}
+				abs(parentScale - 1f) > 1e-6f -> KeyGrid.single(Pivot(mappedRestX, mappedRestY, 0f, parentScale))
+				else -> null
+			}
+			val mappedShapes = bone.shapes.map { binding ->
+				binding.copy(
+					shapes = binding.shapes.map { shape ->
+						shape?.let {
+							mapper.map(it.x, it.y, scratch)
+							PivotShape(
+								scratch[0],
+								scratch[1],
+								it.angle,
+								it.scale * parentScale,
+								it.flipX,
+								it.flipY,
+								it.opacity,
+								it.multiply,
+								it.screen,
+							)
+						}
+					},
+				)
+			}
+			bone.copy(
+				parent = grandParent,
+				restX = mappedRestX,
+				restY = mappedRestY,
+				restAngle = parentAngle + bone.restAngle,
+				length = bone.length * parentScale,
+				pivot = mappedPivot,
+				shapes = mappedShapes,
 			)
 		}
 	}

@@ -11,6 +11,7 @@ kotlin {
 
 dependencies {
 	api(project(":format-compile"))
+	implementation(project(":format-eval"))
 	testImplementation(kotlin("test"))
 	// MiniJson, the tests' JSON reader (MIT like this module).
 	testImplementation(testFixtures(project(":targets:spine")))

@@ -350,4 +350,51 @@ class RigIrVisibilityTest {
 		assertEquals(1, res.ir.renderRoot.children.size)
 		assertEquals("p_vis", (res.ir.renderRoot.children.single() as RenderGroup).part)
 	}
+
+	@Test fun resolveExcludesOrphanedSlicesWhoseHostIsPreExcludedAndDropsTheirMasks() {
+		val liveHost = Mesh("m_live", "Live", null, geometry = quad(), offsets = null, visible = true, page = 0)
+		val droppedHost = Mesh("m_dropped", "Dropped", null, geometry = null, offsets = null, visible = true, page = 0)
+		val orphanMask = Mesh("m_orphan_mask", "OrphanMask", null, geometry = quad(), offsets = null, visible = false, page = 0)
+		val liveMask = Mesh("m_live_mask", "LiveMask", null, geometry = quad(), offsets = null, visible = false, page = 0)
+		val liveMaskedByDroppedSlice = Mesh("m_user", "User", null, geometry = quad(), offsets = null, maskedBy = listOf("s_hidden_orphan"), visible = true, page = 0)
+
+		val orphanSlice = SurfaceSlice(
+			id = "s_orphan", name = "Orphan", meshId = "m_dropped", indices = Ints.values(0, 1, 2),
+			maskedBy = listOf("m_orphan_mask"), visible = true, page = 0,
+		)
+		val hiddenOrphanSlice = SurfaceSlice(
+			id = "s_hidden_orphan", name = "HiddenOrphan", meshId = "m_dropped", indices = Ints.values(0, 1, 2),
+			visible = false, page = 0,
+		)
+		val liveSlice = SurfaceSlice(
+			id = "s_live", name = "LiveSlice", meshId = "m_live", indices = Ints.values(0, 1, 2),
+			maskedBy = listOf("m_live_mask"), visible = true, page = 0,
+		)
+		val ir = RigIR(
+			canvas = Canvas(64f, 64f),
+			parameters = emptyList(),
+			meshes = listOf(liveHost, droppedHost, orphanMask, liveMask, liveMaskedByDroppedSlice),
+			surfaceSlices = listOf(orphanSlice, hiddenOrphanSlice, liveSlice),
+		)
+
+		val strict = RigIrVisibility.resolve(
+			ir = ir,
+			options = RigIrVisibility.Options(hiddenParts = false, hiddenMeshes = false, guideParts = false),
+			preExcludedMeshes = setOf("m_dropped"),
+		)
+		assertFalse("s_orphan" in strict.keptSlices, "Slice whose host is pre-excluded must not remain in keptSlices")
+		assertFalse("s_hidden_orphan" in strict.keptSlices, "Hidden slice on pre-excluded host must not be revived as a mask")
+		assertTrue("s_live" in strict.keptSlices)
+		assertFalse("m_orphan_mask" in strict.keptMeshes, "Hidden mask used only by orphaned slice must not be retained")
+		assertTrue("m_live_mask" in strict.keptMeshes, "Hidden mask used by surviving slice must be retained")
+
+		val permissive = RigIrVisibility.resolve(
+			ir = ir,
+			options = RigIrVisibility.Options(hiddenParts = true, hiddenMeshes = true, guideParts = true),
+			preExcludedMeshes = setOf("m_dropped"),
+		)
+		assertFalse("s_orphan" in permissive.keptSlices, "Orphaned slice must be excluded even when no visibility omissions occur")
+		assertFalse("s_hidden_orphan" in permissive.keptSlices)
+		assertTrue("s_live" in permissive.keptSlices)
+	}
 }

@@ -105,6 +105,10 @@ public object RigIrVisibility {
 			}
 		}
 
+		val preExcludedSlices = ir.surfaceSlices.mapNotNullTo(HashSet()) { slice ->
+			slice.id.takeIf { slice.meshId in preExcludedMeshes }
+		}
+
 		// Retain hidden meshes (never guide/hidden-part or pre-excluded meshes) that still serve as
 		// clip masks for surviving drawables/parts/render groups or as vertex hosts for surviving slices.
 		if (omittedMeshes.isNotEmpty() || omittedSlices.isNotEmpty()) {
@@ -112,8 +116,7 @@ public object RigIrVisibility {
 			while (changed) {
 				changed = false
 				for (slice in ir.surfaceSlices) {
-					if (slice.id in omittedSlices) continue
-					if (slice.meshId in preExcludedMeshes) continue
+					if (slice.id in omittedSlices || slice.id in preExcludedSlices) continue
 					val hostReason = omittedMeshes[slice.meshId] ?: continue
 					if (hostReason == OmissionReason.HIDDEN_MESH) {
 						omittedMeshes.remove(slice.meshId)
@@ -129,7 +132,7 @@ public object RigIrVisibility {
 					if (mesh.id !in omittedMeshes && mesh.id !in preExcludedMeshes) neededMasks.addAll(mesh.maskedBy)
 				}
 				for (slice in ir.surfaceSlices) {
-					if (slice.id !in omittedSlices) neededMasks.addAll(slice.maskedBy)
+					if (slice.id !in omittedSlices && slice.id !in preExcludedSlices) neededMasks.addAll(slice.maskedBy)
 				}
 				for (part in ir.parts) {
 					if (part.id in keptParts) neededMasks.addAll(part.composite.maskedBy)
@@ -140,7 +143,7 @@ public object RigIrVisibility {
 						omittedMeshes.remove(maskId)
 						changed = true
 					}
-					if (omittedSlices[maskId] == OmissionReason.HIDDEN_MESH) {
+					if (maskId !in preExcludedSlices && omittedSlices[maskId] == OmissionReason.HIDDEN_MESH) {
 						omittedSlices.remove(maskId)
 						changed = true
 					}
@@ -151,7 +154,9 @@ public object RigIrVisibility {
 		val keptMeshes = ir.meshes.mapNotNullTo(LinkedHashSet()) {
 			it.id.takeIf { id -> id !in omittedMeshes && id !in preExcludedMeshes }
 		}
-		val keptSlices = ir.surfaceSlices.mapNotNullTo(LinkedHashSet()) { it.id.takeIf { id -> id !in omittedSlices } }
+		val keptSlices = ir.surfaceSlices.mapNotNullTo(LinkedHashSet()) {
+			it.id.takeIf { id -> id !in omittedSlices && id !in preExcludedSlices }
+		}
 		return Resolution(keptParts, keptMeshes, keptSlices, omittedParts, omittedMeshes, omittedSlices, partByDrawable)
 	}
 

@@ -11,6 +11,7 @@ kotlin {
 
 dependencies {
 	api(project(":format-compile"))
+	implementation(project(":format-eval"))
 	testImplementation(kotlin("test"))
 	testImplementation(testFixtures(project(":targets:spine")))
 }

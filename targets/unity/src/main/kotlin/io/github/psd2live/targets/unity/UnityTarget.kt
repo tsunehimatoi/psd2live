@@ -1,10 +1,16 @@
 package io.github.psd2live.targets.unity
 
 import io.github.psd2live.format.compile.*
+import io.github.psd2live.format.eval.IrRotationWorld
+import io.github.psd2live.format.eval.buildBoneWorld
+import io.github.psd2live.format.eval.buildDeformerWorlds
+import io.github.psd2live.format.eval.rotationXform
 import io.github.psd2live.format.model.*
 import java.math.BigDecimal
 import java.security.MessageDigest
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
 
 /**
  * A Unity folder: `.p2lunity`, texture pages, and a one-time importer setup. Drop the folder into
@@ -37,14 +43,19 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 		val fps = options.setting("clip_fps")?.toFloatOrNull()?.takeIf { it > 0f } ?: 30f
 		val losses = ArrayList(CapabilityScan.scan(ir, capabilities, options, defaults = mapOf(
 			Feature.WARP_LATTICE to Handling.BAKED, Feature.BLEND_SHAPES to Handling.BAKED, Feature.GLUE to Handling.BAKED)))
-		val slicesByHost = ir.surfaceSlices.filter { it.visible }.groupBy { it.meshId }
+		val allVisibleSlicesByHost = ir.surfaceSlices.filter { it.visible }.groupBy { it.meshId }
+		val meshById = ir.meshes.associateBy { it.id }
+		val slicesByHost = allVisibleSlicesByHost.mapValues { (meshId, slices) ->
+			val host = meshById[meshId] ?: return@mapValues emptyList()
+			slices.filter { slicePage(ir, host, it) in ir.textures.pages.indices }
+		}.filterValues { it.isNotEmpty() }
 		val meshes = ir.meshes.filter { mesh ->
 			if (mesh.geometry == null) return@filter false
-			val slices = slicesByHost[mesh.id].orEmpty()
-			if (slices.isNotEmpty()) {
-				slices.any { slicePage(ir, mesh, it) >= 0 }
+			val allSlices = allVisibleSlicesByHost[mesh.id].orEmpty()
+			if (allSlices.isNotEmpty()) {
+				slicesByHost[mesh.id].orEmpty().isNotEmpty()
 			} else {
-				mesh.visible && (ir.textures.bindings[mesh.id] ?: mesh.page) >= 0
+				mesh.visible && (ir.textures.bindings[mesh.id] ?: mesh.page) in ir.textures.pages.indices
 			}
 		}
 		require(meshes.isNotEmpty()) { "No textured meshes to export" }
@@ -52,9 +63,9 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 			for (mesh in meshes) {
 				val slices = slicesByHost[mesh.id].orEmpty()
 				if (slices.isNotEmpty()) {
-					for (slice in slices) slicePage(ir, mesh, slice).takeIf { it >= 0 }?.let(::add)
+					for (slice in slices) slicePage(ir, mesh, slice).takeIf { it in ir.textures.pages.indices }?.let(::add)
 				} else {
-					(ir.textures.bindings[mesh.id] ?: mesh.page).takeIf { it >= 0 }?.let(::add)
+					(ir.textures.bindings[mesh.id] ?: mesh.page).takeIf { it in ir.textures.pages.indices }?.let(::add)
 				}
 			}
 		}.distinct().sorted()
@@ -158,50 +169,61 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 				}
 				enabled.forEach { visit(it, emptySet()) }
 			}
-			// World rest transforms in canvas space (y down): (x, y, angleDeg, scale, flipX, flipY)
-			class World(val x: Float, val y: Float, val angle: Float, val scale: Float, val flipX: Boolean, val flipY: Boolean)
-			val worlds = HashMap<String, World>()
-			for (b in ordered) {
-				val p = b.parent?.let { worlds[it] }
-				val lx = b.restX; val ly = b.restY; val la = b.restAngle
-				worlds[b.id] = if (p == null) {
-					World(lx, ly, la, 1f, b.flipX, b.flipY)
-				} else {
-					val px = (if (p.flipX) -lx else lx) * p.scale
-					val py = (if (p.flipY) -ly else ly) * p.scale
-					val rad = Math.toRadians(p.angle.toDouble())
-					val c = kotlin.math.cos(rad).toFloat(); val s = kotlin.math.sin(rad).toFloat()
-					val half = (if (p.flipY) 180f else 0f) + (if (p.scale < 0f) 180f else 0f)
-					World(p.x + px * c - py * s, p.y + px * s + py * c, p.angle + la + half, p.scale, b.flipX, b.flipY)
+			// World rest transforms evaluated through the full deformer + bone hierarchy in Unity space (Y up).
+			class Affine2D(val m00: Float, val m01: Float, val m10: Float, val m11: Float, val tx: Float, val ty: Float) {
+				fun inverse(): Affine2D {
+					val det = m00 * m11 - m01 * m10
+					if (abs(det) <= 1e-8f) return Affine2D(1f, 0f, 0f, 1f, 0f, 0f)
+					val ia = m11 / det; val ib = -m01 / det; val ic = -m10 / det; val id = m00 / det
+					return Affine2D(ia, ib, ic, id, -(ia * tx + ib * ty), -(ic * tx + id * ty))
 				}
+				operator fun times(o: Affine2D): Affine2D = Affine2D(
+					m00 * o.m00 + m01 * o.m10, m00 * o.m01 + m01 * o.m11,
+					m10 * o.m00 + m11 * o.m10, m10 * o.m01 + m11 * o.m11,
+					m00 * o.tx + m01 * o.ty + tx, m10 * o.tx + m11 * o.ty + ty,
+				)
 			}
+			val evalWorlds = buildDeformerWorlds(ir)
+			val worlds = HashMap<String, Affine2D>(ordered.size)
+			for (b in ordered) {
+				val xf = (evalWorlds[b.id] as? IrRotationWorld)?.xform
+					?: buildBoneWorld(b.copy(pivot = null), { 0f }, { 0f }, b.parent?.let { evalWorlds[it] })?.xform
+					?: rotationXform(b.restAngle, 1f, b.flipX, b.flipY, b.restX, b.restY)
+				worlds[b.id] = Affine2D(
+					m00 = xf.c12, m01 = -xf.c15,
+					m10 = -xf.c14, m11 = xf.c13,
+					tx = (xf.ox - ir.canvas.width / 2f) * scale,
+					ty = (ir.canvas.height - xf.oy) * scale,
+				)
+			}
+			fun clean(v: Float): Float = if (abs(v) < 1e-7f) 0f else v
 			return ordered.map { b ->
 				val w = worlds.getValue(b.id)
 				val parentId = b.parent?.takeIf { it in worlds }
-				val ux = (w.x - ir.canvas.width / 2f) * scale
-				val uy = (ir.canvas.height - w.y) * scale
-				val uRot = -w.angle
-				val rad = Math.toRadians(uRot.toDouble())
-				val c = kotlin.math.cos(rad).toFloat(); val s = kotlin.math.sin(rad).toFloat()
-				val sx = w.scale * (if (w.flipX) -1f else 1f)
-				val sy = w.scale * (if (w.flipY) -1f else 1f)
-				val m00 = c * sx; val m01 = -s * sy
-				val m10 = s * sx; val m11 = c * sy
-				val det = m00 * m11 - m01 * m10
-				val bindpose = if (abs(det) > 1e-8f) {
-					val ia = m11 / det; val ib = -m01 / det; val ic = -m10 / det; val id = m00 / det
-					val itx = -(ia * ux + ib * uy); val ity = -(ic * ux + id * uy)
-					floatArrayOf(ia, ib, 0f, itx, ic, id, 0f, ity, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+				val inv = w.inverse()
+				val bindpose = floatArrayOf(inv.m00, inv.m01, 0f, inv.tx, inv.m10, inv.m11, 0f, inv.ty, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+				val local = if (parentId == null) w else worlds.getValue(parentId).inverse() * w
+				val lenX = hypot(local.m00.toDouble(), local.m10.toDouble()).toFloat()
+				val lenY = hypot(local.m01.toDouble(), local.m11.toDouble()).toFloat()
+				val det = local.m00 * local.m11 - local.m01 * local.m10
+				val sx: Float; val sy: Float; val rotRad: Double
+				if (det >= 0f) {
+					if (b.flipX && b.flipY) {
+						sx = -lenX; sy = -lenY; rotRad = atan2(-local.m10.toDouble(), -local.m00.toDouble())
+					} else {
+						sx = lenX; sy = lenY; rotRad = atan2(local.m10.toDouble(), local.m00.toDouble())
+					}
 				} else {
-					floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+					if (b.flipX && !b.flipY) {
+						sx = -lenX; sy = lenY; rotRad = atan2(-local.m01.toDouble(), local.m11.toDouble())
+					} else {
+						sx = lenX; sy = -lenY; rotRad = atan2(local.m10.toDouble(), local.m00.toDouble())
+					}
 				}
-				val localX = if (parentId == null) ux else b.restX * scale
-				val localY = if (parentId == null) uy else -b.restY * scale
-				val localRot = -b.restAngle
 				BoneExport(
 					id = b.id, name = b.name, parent = parentId,
-					x = localX, y = localY, rotation = localRot,
-					scaleX = if (b.flipX) -1f else 1f, scaleY = if (b.flipY) -1f else 1f,
+					x = clean(local.tx), y = clean(local.ty), rotation = clean(Math.toDegrees(rotRad).toFloat()),
+					scaleX = clean(sx), scaleY = clean(sy),
 					length = b.length * scale, bindpose = bindpose,
 				)
 			}

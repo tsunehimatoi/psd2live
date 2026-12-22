@@ -1,8 +1,14 @@
 package io.github.psd2live.targets.dragonbones
 
 import io.github.psd2live.format.compile.*
+import io.github.psd2live.format.eval.IrRotationWorld
+import io.github.psd2live.format.eval.buildBoneWorld
+import io.github.psd2live.format.eval.buildDeformerWorlds
+import io.github.psd2live.format.eval.rotationXform
 import io.github.psd2live.format.model.*
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -104,10 +110,12 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 			val g = mesh.geometry ?: continue
 			if (!mesh.visible) continue
 			if (mesh.id in slicedHosts && (explicit.isEmpty() || mesh.id !in explicit)) continue
+			val page = ir.textures.bindings[mesh.id] ?: mesh.page
+			if (page !in ir.textures.pages.indices) continue
 			out += DbSurface(
 				id = mesh.id, hostMesh = mesh, indices = g.indices, uvs = g.uvs,
 				drawOrder = mesh.drawOrder, opacity = mesh.opacity, blend = mesh.blend,
-				multiply = mesh.multiply, screen = mesh.screen, page = ir.textures.bindings[mesh.id] ?: mesh.page,
+				multiply = mesh.multiply, screen = mesh.screen, page = page,
 			)
 		}
 		for (slice in visibleSlices) {
@@ -117,6 +125,7 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 				?: slice.page.takeIf { it >= 0 }
 				?: ir.textures.bindings[host.id]
 				?: host.page
+			if (page !in ir.textures.pages.indices) continue
 			out += DbSurface(
 				id = slice.id, hostMesh = host, indices = slice.indices, uvs = slice.uvs ?: g.uvs,
 				drawOrder = slice.drawOrder, opacity = slice.opacity, blend = slice.blend,
@@ -179,22 +188,53 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 				}
 				enabled.forEach { visit(it, emptySet()) }
 			}
-			val worlds = HashMap<String, FloatArray>()
+			val evalWorlds = buildDeformerWorlds(ir)
+			val worlds = HashMap<String, FloatArray>(topo.size)
+			fun clean(v: Float): Float = if (abs(v) < 1e-7f) 0f else v
 			return topo.map { b ->
-				val pId = b.parent?.takeIf { it in worlds }
-				val lx = if (pId == null) b.restX - cx else b.restX
-				val ly = if (pId == null) b.restY - bottom else b.restY
-				val la = b.restAngle
-				val sx = if (b.flipX) -1f else 1f
-				val sy = if (b.flipY) -1f else 1f
-				val rad = Math.toRadians(la.toDouble())
-				val c = kotlin.math.cos(rad).toFloat(); val s = kotlin.math.sin(rad).toFloat()
-				// 2D affine in y-down: x' = c*sx*x - s*sy*y + lx, y' = s*sx*x + c*sy*y + ly
-				val localM = floatArrayOf(c * sx, s * sx, -s * sy, c * sy, lx, ly)
-				val worldM = if (pId == null) localM else mulAffine(worlds.getValue(pId), localM)
+				val xf = (evalWorlds[b.id] as? IrRotationWorld)?.xform
+					?: buildBoneWorld(b.copy(pivot = null), { 0f }, { 0f }, b.parent?.let { evalWorlds[it] })?.xform
+					?: rotationXform(b.restAngle, 1f, b.flipX, b.flipY, b.restX, b.restY)
+				val worldM = floatArrayOf(xf.c12, xf.c14, xf.c15, xf.c13, xf.ox - cx, xf.oy - bottom)
 				worlds[b.id] = worldM
-				DbBoneData(b, pId ?: "root", lx, ly, la, sx, sy, worldM)
+				val pId = b.parent?.takeIf { it in worlds }
+				val localM = if (pId == null) worldM else mulAffine(invAffine(worlds.getValue(pId)), worldM)
+				val a = localM[0]; val bv = localM[1]; val c = localM[2]; val d = localM[3]
+				val lenX = hypot(a.toDouble(), bv.toDouble()).toFloat()
+				val lenY = hypot(c.toDouble(), d.toDouble()).toFloat()
+				val det = a * d - bv * c
+				val sx: Float; val sy: Float; val rotRad: Double
+				if (det >= 0f) {
+					if (b.flipX && b.flipY) {
+						sx = -lenX; sy = -lenY; rotRad = atan2(-bv.toDouble(), -a.toDouble())
+					} else {
+						sx = lenX; sy = lenY; rotRad = atan2(bv.toDouble(), a.toDouble())
+					}
+				} else {
+					if (b.flipX && !b.flipY) {
+						sx = -lenX; sy = lenY; rotRad = atan2(-c.toDouble(), d.toDouble())
+					} else {
+						sx = lenX; sy = -lenY; rotRad = atan2(bv.toDouble(), a.toDouble())
+					}
+				}
+				DbBoneData(
+					bone = b,
+					parentName = pId ?: "root",
+					localX = clean(localM[4]),
+					localY = clean(localM[5]),
+					localAngle = clean(Math.toDegrees(rotRad).toFloat()),
+					scaleX = clean(sx),
+					scaleY = clean(sy),
+					worldMatrix = worldM,
+				)
 			}
+		}
+
+		private fun invAffine(m: FloatArray): FloatArray {
+			val det = m[0] * m[3] - m[2] * m[1]
+			if (abs(det) <= 1e-8f) return floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f)
+			val ia = m[3] / det; val ib = -m[1] / det; val ic = -m[2] / det; val id = m[0] / det
+			return floatArrayOf(ia, ib, ic, id, -(ia * m[4] + ic * m[5]), -(ib * m[4] + id * m[5]))
 		}
 
 		/** DragonBones 2x3 matrix multiply: [a, b, c, d, tx, ty] where x' = a*x + c*y + tx, y' = b*x + d*y + ty. */
@@ -370,11 +410,11 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 				add(J.obj("name" to J.Str("root")))
 				for (b in bones) {
 					val transformEntries = buildList<Pair<String, J>> {
-						if (b.localX != 0f) add("x" to J.Num(b.localX))
-						if (b.localY != 0f) add("y" to J.Num(b.localY))
-						if (b.localAngle != 0f) { add("skX" to J.Num(b.localAngle)); add("skY" to J.Num(b.localAngle)) }
-						if (b.scaleX != 1f) add("scX" to J.Num(b.scaleX))
-						if (b.scaleY != 1f) add("scY" to J.Num(b.scaleY))
+						if (abs(b.localX) > 1e-6f) add("x" to J.Num(b.localX))
+						if (abs(b.localY) > 1e-6f) add("y" to J.Num(b.localY))
+						if (abs(b.localAngle) > 1e-6f) { add("skX" to J.Num(b.localAngle)); add("skY" to J.Num(b.localAngle)) }
+						if (abs(b.scaleX - 1f) > 1e-6f) add("scX" to J.Num(b.scaleX))
+						if (abs(b.scaleY - 1f) > 1e-6f) add("scY" to J.Num(b.scaleY))
 					}
 					add(J.obj(*listOfNotNull(
 						"name" to J.Str(b.bone.id),

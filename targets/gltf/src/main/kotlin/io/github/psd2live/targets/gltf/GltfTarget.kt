@@ -1,13 +1,21 @@
 package io.github.psd2live.targets.gltf
 
 import io.github.psd2live.format.compile.*
+import io.github.psd2live.format.eval.IrRotationWorld
+import io.github.psd2live.format.eval.buildBoneWorld
+import io.github.psd2live.format.eval.buildDeformerWorlds
+import io.github.psd2live.format.eval.rotationXform
 import io.github.psd2live.format.model.*
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /**
  * glTF 2.0 binary (`.glb`): every visible mesh becomes a flat, unlit, textured mesh in the rig's rest pose,
@@ -43,12 +51,17 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 		val fps = options.setting("clip_fps")?.toFloatOrNull()?.takeIf { it > 0f } ?: 30f
 		val losses = ArrayList(CapabilityScan.scan(ir, capabilities, options,
 			defaults = mapOf(Feature.WARP_LATTICE to Handling.BAKED, Feature.BLEND_SHAPES to Handling.BAKED, Feature.GLUE to Handling.BAKED)))
-		val slicesByHost = ir.surfaceSlices.filter { it.visible }.groupBy { it.meshId }
+		val allVisibleSlicesByHost = ir.surfaceSlices.filter { it.visible }.groupBy { it.meshId }
+		val meshById = ir.meshes.associateBy { it.id }
+		val slicesByHost = allVisibleSlicesByHost.mapValues { (meshId, slices) ->
+			val host = meshById[meshId] ?: return@mapValues emptyList()
+			slices.filter { slicePage(ir, host, it) in ir.textures.pages.indices }
+		}.filterValues { it.isNotEmpty() }
 		val meshes = ir.meshes.filter { mesh ->
 			if (mesh.geometry == null) return@filter false
-			val slices = slicesByHost[mesh.id].orEmpty()
-			if (slices.isNotEmpty()) slices.any { slicePage(ir, mesh, it) >= 0 }
-			else mesh.visible && (ir.textures.bindings[mesh.id] ?: mesh.page) >= 0
+			val allSlices = allVisibleSlicesByHost[mesh.id].orEmpty()
+			if (allSlices.isNotEmpty()) slicesByHost[mesh.id].orEmpty().isNotEmpty()
+			else mesh.visible && (ir.textures.bindings[mesh.id] ?: mesh.page) in ir.textures.pages.indices
 		}
 		val glb = evaluator.open(ir).use { session ->
 			val bake = ParameterBake(ir, session, linkedPairs = false)
@@ -251,6 +264,24 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 
 		fun glb(): ByteArray {
 			val rest = bake.rest
+			// Sort every rendered drawable (unsliced meshes + individual slices) back to front so depth-split
+			// slices get distinct Z layers and interleave properly with intermediate meshes.
+			class DrawableLayer(val id: String, val drawOrder: Float, val rigOrder: Int)
+			val drawableLayers = buildList {
+				var order = 0
+				for (mesh in meshes) {
+					val slices = slicesByHost[mesh.id].orEmpty()
+					if (slices.isEmpty()) {
+						add(DrawableLayer(mesh.id, rest.drawOrder[mesh.id] ?: mesh.drawOrder, order++))
+					} else {
+						for (slice in slices) {
+							add(DrawableLayer(slice.id, rest.drawOrder[slice.id] ?: slice.drawOrder, order++))
+						}
+					}
+				}
+			}.sortedWith(compareBy({ it.drawOrder }, { it.rigOrder }))
+			val layerByDrawable = drawableLayers.withIndex().associate { it.value.id to it.index }
+
 			// Back to front by rest draw order, then rig order.
 			val stacked = meshes.withIndex().sortedWith(compareBy({ meshDrawOrder(it.value) }, { it.index })).map { it.value }
 			val images = ir.textures.pages.map { page -> J.obj("bufferView" to J.Num(view(page.png.shared())), "mimeType" to J.Str("image/png")) }
@@ -262,23 +293,22 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 			val staticJointIndex = bones.size
 			var needsStaticRootJoint = false
 
-			for ((layer, mesh) in stacked.withIndex()) {
+			for (mesh in stacked) {
 				val g = mesh.geometry!!
 				val positions = rest.positions[mesh.id] ?: g.positions.shared()
 				val targets = targets(mesh)
 				meshTargets += targets
-				val position = floats(place(positions, layer * layerGap), 3, "VEC3", bounds = true)
 				val defaultUv = floats(g.uvs.shared(), 2, "VEC2", bounds = false)
 				val targetAccessors = targets.map { J.obj("POSITION" to J.Num(floats(it.deltas, 3, "VEC3", bounds = true))) }
 				val skinAttrs = skinAttributes(mesh, jointIndex, staticJointIndex)
 				if (skinAttrs?.usesStaticRoot == true) needsStaticRootJoint = true
 
 				val slices = slicesByHost[mesh.id].orEmpty()
-					.withIndex()
-					.sortedWith(compareBy({ rest.drawOrder[it.value.id] ?: it.value.drawOrder }, { it.index }))
-					.map { it.value }
+					.sortedBy { layerByDrawable.getValue(it.id) }
 
 				val primitives = if (slices.isEmpty()) {
+					val z = layerByDrawable.getValue(mesh.id) * layerGap
+					val position = floats(place(positions, z), 3, "VEC3", bounds = true)
 					val opacity = rest.opacity[mesh.id] ?: mesh.opacity
 					val matIdx = material(mesh.id, ir.textures.bindings[mesh.id] ?: mesh.page, mesh.multiply, opacity)
 					val attrs = buildList<Pair<String, J>> {
@@ -292,12 +322,14 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 						targetAccessors.takeIf { it.isNotEmpty() }?.let { "targets" to J.arr(it) }).toTypedArray()))
 				} else {
 					slices.map { slice ->
+						val z = layerByDrawable.getValue(slice.id) * layerGap
+						val slicePosition = floats(place(positions, z), 3, "VEC3", bounds = true)
 						val page = slicePage(ir, mesh, slice)
 						val opacity = rest.opacity[slice.id] ?: slice.opacity
 						val matIdx = material(slice.id, page, slice.multiply, opacity)
 						val uvAcc = slice.uvs?.let { floats(it.shared(), 2, "VEC2", bounds = false) } ?: defaultUv
 						val attrs = buildList<Pair<String, J>> {
-							add("POSITION" to J.Num(position))
+							add("POSITION" to J.Num(slicePosition))
 							add("TEXCOORD_0" to J.Num(uvAcc))
 							skinAttrs?.let { add("JOINTS_0" to J.Num(it.jointsAccessor)); add("WEIGHTS_0" to J.Num(it.weightsAccessor)) }
 						}
@@ -320,21 +352,31 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 			val rigChildren = ArrayList<Int>(stacked.indices.toList())
 			var skins: List<J>? = null
 			if (bones.isNotEmpty()) {
-				class World(val x: Float, val y: Float, val angle: Float, val scale: Float, val flipX: Boolean, val flipY: Boolean)
-				val worlds = HashMap<String, World>()
-				for (b in bones) {
-					val p = b.parent?.let { worlds[it] }
-					val lx = b.restX; val ly = b.restY; val la = b.restAngle
-					worlds[b.id] = if (p == null) {
-						World(lx, ly, la, 1f, b.flipX, b.flipY)
-					} else {
-						val px = (if (p.flipX) -lx else lx) * p.scale
-						val py = (if (p.flipY) -ly else ly) * p.scale
-						val rad = Math.toRadians(p.angle.toDouble())
-						val c = kotlin.math.cos(rad).toFloat(); val s = kotlin.math.sin(rad).toFloat()
-						val half = (if (p.flipY) 180f else 0f) + (if (p.scale < 0f) 180f else 0f)
-						World(p.x + px * c - py * s, p.y + px * s + py * c, p.angle + la + half, p.scale, b.flipX, b.flipY)
+				class Affine2D(val m00: Float, val m01: Float, val m10: Float, val m11: Float, val tx: Float, val ty: Float) {
+					fun inverse(): Affine2D {
+						val det = m00 * m11 - m01 * m10
+						if (abs(det) <= 1e-8f) return Affine2D(1f, 0f, 0f, 1f, 0f, 0f)
+						val ia = m11 / det; val ib = -m01 / det; val ic = -m10 / det; val id = m00 / det
+						return Affine2D(ia, ib, ic, id, -(ia * tx + ib * ty), -(ic * tx + id * ty))
 					}
+					operator fun times(o: Affine2D): Affine2D = Affine2D(
+						m00 * o.m00 + m01 * o.m10, m00 * o.m01 + m01 * o.m11,
+						m10 * o.m00 + m11 * o.m10, m10 * o.m01 + m11 * o.m11,
+						m00 * o.tx + m01 * o.ty + tx, m10 * o.tx + m11 * o.ty + ty,
+					)
+				}
+				val evalWorlds = buildDeformerWorlds(ir)
+				val worlds = HashMap<String, Affine2D>(bones.size)
+				for (b in bones) {
+					val xf = (evalWorlds[b.id] as? IrRotationWorld)?.xform
+						?: buildBoneWorld(b.copy(pivot = null), { 0f }, { 0f }, b.parent?.let { evalWorlds[it] })?.xform
+						?: rotationXform(b.restAngle, 1f, b.flipX, b.flipY, b.restX, b.restY)
+					worlds[b.id] = Affine2D(
+						m00 = xf.c12, m01 = -xf.c15,
+						m10 = -xf.c14, m11 = xf.c13,
+						tx = (xf.ox - ir.canvas.width / 2f) * scale,
+						ty = (ir.canvas.height - xf.oy) * scale,
+					)
 				}
 				val jointNodeOffset = nodes.size
 				val childJointNodes = HashMap<String, MutableList<Int>>()
@@ -346,44 +388,46 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 				}
 				val totalJoints = bones.size + if (needsStaticRootJoint) 1 else 0
 				val ibm = FloatArray(totalJoints * 16)
+				fun clean(v: Float): Float = if (abs(v) < 1e-7f) 0f else v
 				for ((i, b) in bones.withIndex()) {
 					val w = worlds.getValue(b.id)
 					val pId = b.parent?.takeIf { it in worlds }
-					val tx = if (pId == null) (w.x - ir.canvas.width / 2f) * scale else b.restX * scale
-					val ty = if (pId == null) (ir.canvas.height - w.y) * scale else -b.restY * scale
-					val rotRad = Math.toRadians((-b.restAngle).toDouble())
-					val sz = kotlin.math.sin(rotRad * 0.5).toFloat()
-					val cw = kotlin.math.cos(rotRad * 0.5).toFloat()
-					val sx = if (b.flipX) -1f else 1f
-					val sy = if (b.flipY) -1f else 1f
+					val local = if (pId == null) w else worlds.getValue(pId).inverse() * w
+					val tx = clean(local.tx)
+					val ty = clean(local.ty)
+					val lenX = hypot(local.m00.toDouble(), local.m10.toDouble()).toFloat()
+					val lenY = hypot(local.m01.toDouble(), local.m11.toDouble()).toFloat()
+					val det = local.m00 * local.m11 - local.m01 * local.m10
+					val sx: Float; val sy: Float; val rotRad: Double
+					if (det >= 0f) {
+						if (b.flipX && b.flipY) {
+							sx = -lenX; sy = -lenY; rotRad = atan2(-local.m10.toDouble(), -local.m00.toDouble())
+						} else {
+							sx = lenX; sy = lenY; rotRad = atan2(local.m10.toDouble(), local.m00.toDouble())
+						}
+					} else {
+						if (b.flipX && !b.flipY) {
+							sx = -lenX; sy = lenY; rotRad = atan2(-local.m01.toDouble(), local.m11.toDouble())
+						} else {
+							sx = lenX; sy = -lenY; rotRad = atan2(local.m10.toDouble(), local.m00.toDouble())
+						}
+					}
+					val sz = sin(rotRad * 0.5).toFloat()
+					val cw = cos(rotRad * 0.5).toFloat()
 					val kids = childJointNodes[b.id]
 					nodes += J.obj(*listOfNotNull(
 						"name" to J.Str(b.id),
-						if (tx != 0f || ty != 0f) "translation" to J.vec(tx, ty, 0f) else null,
+						if (abs(tx) > 1e-6f || abs(ty) > 1e-6f) "translation" to J.vec(tx, ty, 0f) else null,
 						if (abs(sz) > 1e-6f) "rotation" to J.vec(0f, 0f, sz, cw) else null,
-						if (sx != 1f || sy != 1f) "scale" to J.vec(sx, sy, 1f) else null,
+						if (abs(sx - 1f) > 1e-6f || abs(sy - 1f) > 1e-6f) "scale" to J.vec(clean(sx), clean(sy), 1f) else null,
 						kids?.let { "children" to J.arr(it.map { idx -> J.Num(idx) }) },
 					).toTypedArray())
 
 					// Inverse bind matrix (column-major 4x4 in glTF meters)
-					val ux = (w.x - ir.canvas.width / 2f) * scale
-					val uy = (ir.canvas.height - w.y) * scale
-					val wRad = Math.toRadians((-w.angle).toDouble())
-					val c = kotlin.math.cos(wRad).toFloat(); val s = kotlin.math.sin(wRad).toFloat()
-					val wsx = w.scale * (if (w.flipX) -1f else 1f)
-					val wsy = w.scale * (if (w.flipY) -1f else 1f)
-					val a = c * wsx; val bv = -s * wsy; val cv = s * wsx; val dv = c * wsy
-					val det = a * dv - bv * cv
+					val inv = w.inverse()
 					val base = i * 16
-					if (abs(det) > 1e-8f) {
-						val ia = dv / det; val ib = -bv / det; val ic = -cv / det; val id = a / det
-						val itx = -(ia * ux + ib * uy); val ity = -(ic * ux + id * uy)
-						// Column-major: col0=(ia, ic, 0, 0), col1=(ib, id, 0, 0), col2=(0,0,1,0), col3=(itx, ity, 0, 1)
-						ibm[base + 0] = ia; ibm[base + 1] = ic; ibm[base + 4] = ib; ibm[base + 5] = id
-						ibm[base + 10] = 1f; ibm[base + 12] = itx; ibm[base + 13] = ity; ibm[base + 15] = 1f
-					} else {
-						ibm[base + 0] = 1f; ibm[base + 5] = 1f; ibm[base + 10] = 1f; ibm[base + 15] = 1f
-					}
+					ibm[base + 0] = inv.m00; ibm[base + 1] = inv.m10; ibm[base + 4] = inv.m01; ibm[base + 5] = inv.m11
+					ibm[base + 10] = 1f; ibm[base + 12] = inv.tx; ibm[base + 13] = inv.ty; ibm[base + 15] = 1f
 				}
 				if (needsStaticRootJoint) {
 					val staticNodeIdx = jointNodeOffset + bones.size
