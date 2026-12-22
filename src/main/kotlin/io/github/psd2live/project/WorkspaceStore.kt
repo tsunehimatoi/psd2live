@@ -66,7 +66,7 @@ internal class WorkspaceStore(
 	 * Content-addressed files (snapshots, nodes, journal chunks, payloads, rasters) this store wrote or found. They
 	 * never change or go away, so a commit stats only the files new to it instead of every node of the history.
 	 */
-	private val stored = HashSet<Path>()
+	private val stored: MutableSet<Path> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 	@Volatile
 	internal var v3Session: V3ArchiveSession? = null
 
@@ -1104,6 +1104,18 @@ internal class WorkspaceStore(
 				})
 			}
 		}
+		if (source.layers.size >= 4) {
+			val distinct = LinkedHashMap<String, LayerRaster>()
+			source.layers.forEach { layer ->
+				val hash = WorkspaceRevisions.rasterDigest(layer.raster.rgba)
+				distinct.putIfAbsent(hash, layer.raster)
+			}
+			if (distinct.size >= 2) {
+				distinct.values.toList().parallelStream().forEach { r ->
+					persistRaster(project, r.rgba, r.width, r.height)
+				}
+			}
+		}
 		putJsonArray("layers") {
 			source.layers.forEach { layer ->
 				val workspaceLayer = layer as? WorkspaceSourceMetadata
@@ -1288,13 +1300,9 @@ internal class WorkspaceStore(
         if (isStored(path)) return hash
         val existing = rasterSource?.projectRoot(project.fileName.toString())?.resolve("blobs/$name")
         if (existing != null && linkRaster(existing, path)) { stored.add(path); return hash }
-        val image = RasterImages.rasterImage(width, height, rgba)
-        val bytes = ByteArrayOutputStream().use { out ->
-            javax.imageio.stream.MemoryCacheImageOutputStream(out).use { stream ->
-                javax.imageio.ImageIO.write(image, "png", stream)
-            }
-            out.toByteArray()
-        }
+        val bytes = io.github.psd2live.codec.image.PngCodec.write(
+            io.github.psd2live.document.art.RasterImage(width, height, rgba),
+        )
         writeImmutable(path, bytes)
 		stored.add(path)
 		return hash

@@ -157,18 +157,29 @@ object TileTurn {
  * not be modified once the page exists. Equality is identity, as the encodings are memoized on it.
  */
 class AtlasPage private constructor(
-	val image: BufferedImage,
+	private val eagerImage: BufferedImage?,
 	private val encoded: ByteArray?,
+	val width: Int,
+	val height: Int,
 	@Volatile private var base: AtlasPage?,
 	@Volatile private var dirtyRows: java.util.BitSet?,
 	/** What [AtlasLayout] composed this page from, or null for a page made otherwise. */
 	internal val recipe: AtlasLayout.Recipe? = null,
 ) {
 	/** A page whose canonical encoding is already known, as an imported model's pages are. */
-	constructor(image: BufferedImage, png: ByteArray) : this(image, png, null, null)
+	constructor(image: BufferedImage, png: ByteArray) : this(image, png, image.width, image.height, null, null)
 
 	/** A page encoded on first use. */
-	constructor(image: BufferedImage) : this(image, null, null, null)
+	constructor(image: BufferedImage) : this(image, null, image.width, image.height, null, null)
+
+	private val decodedImage: Lazy<BufferedImage>? = if (eagerImage != null) null else lazy {
+		val raster = io.github.psd2live.codec.image.PngCodec.read(requireNotNull(encoded))
+		PreviewRenderer.rasterImage(raster.width, raster.height, raster.rgba)
+	}
+
+	/** Decoded pixels; pages constructed from encoded PNG bytes decode on first access. */
+	val image: BufferedImage get() = eagerImage ?: decodedImage!!.value
+	internal val hasDecodedImage: Boolean get() = eagerImage != null || decodedImage?.isInitialized() == true
 
 	/** The canonical PNG (ImageIO), byte for byte what exports have always written. */
 	private val canonicalEncoding = lazy { encoded ?: AtlasPagePng.canonical(image) }
@@ -176,7 +187,7 @@ class AtlasPage private constructor(
 	internal val hasCanonicalPng: Boolean get() = encoded != null || canonicalEncoding.isInitialized()
 
 	private val stripEncoding = lazy {
-		val reused = base?.takeIf { it.image.width == image.width && it.image.height == image.height }?.strips
+		val reused = base?.takeIf { it.width == width && it.height == height }?.strips
 		AtlasPagePng.strips(image, reused, dirtyRows).also {
 			// Strips are all a derived page needs from its base: drop it, or every page would keep its history alive.
 			base = null; dirtyRows = null
@@ -186,12 +197,40 @@ class AtlasPage private constructor(
 	internal val strips: AtlasPagePng.Strips by stripEncoding
 
 	/** The same pixels as a quickly made, strip-wise PNG for the editor's runtime bundle. */
-	val previewPng: ByteArray by lazy { encoded ?: AtlasPagePng.assemble(image.width, image.height, strips) }
+	val previewPng: ByteArray by lazy { encoded ?: AtlasPagePng.assemble(width, height, strips) }
 
 	/** This page with [previewPng] as its PNG, for the preview bundle. One instance per page, so bytes keep their identity. */
-	internal val forPreview: AtlasPage by lazy { if (encoded != null) this else AtlasPage(image, previewPng, null, null) }
+	internal val forPreview: AtlasPage by lazy { if (encoded != null) this else AtlasPage(image, previewPng, width, height, null, null) }
 
 	companion object {
+		/**
+		 * A page backed by already-encoded PNG bytes whose [width] and [height] are read from the PNG IHDR
+		 * without decoding pixels until [image] is accessed.
+		 */
+		internal fun fromEncodedPng(png: ByteArray): AtlasPage {
+			val dims = pngDimensions(png)
+			if (dims != null) return AtlasPage(null, png, dims.first, dims.second, null, null)
+			val raster = io.github.psd2live.codec.image.PngCodec.read(png)
+			return AtlasPage(PreviewRenderer.rasterImage(raster.width, raster.height, raster.rgba), png)
+		}
+
+		private fun pngDimensions(png: ByteArray): Pair<Int, Int>? {
+			if (png.size < 24) return null
+			if (png[0] != 0x89.toByte() || png[1] != 0x50.toByte() || png[2] != 0x4E.toByte() || png[3] != 0x47.toByte() ||
+				png[4] != 0x0D.toByte() || png[5] != 0x0A.toByte() || png[6] != 0x1A.toByte() || png[7] != 0x0A.toByte()
+			) return null
+			val ihdrLen = ((png[8].toInt() and 0xFF) shl 24) or ((png[9].toInt() and 0xFF) shl 16) or
+				((png[10].toInt() and 0xFF) shl 8) or (png[11].toInt() and 0xFF)
+			if (ihdrLen < 13 || png[12] != 'I'.code.toByte() || png[13] != 'H'.code.toByte() ||
+				png[14] != 'D'.code.toByte() || png[15] != 'R'.code.toByte()
+			) return null
+			val w = ((png[16].toInt() and 0xFF) shl 24) or ((png[17].toInt() and 0xFF) shl 16) or
+				((png[18].toInt() and 0xFF) shl 8) or (png[19].toInt() and 0xFF)
+			val h = ((png[20].toInt() and 0xFF) shl 24) or ((png[21].toInt() and 0xFF) shl 16) or
+				((png[22].toInt() and 0xFF) shl 8) or (png[23].toInt() and 0xFF)
+			return if (w > 0 && h > 0) w to h else null
+		}
+
 		/**
 		 * A page composed from [recipe] whose pixels equal [base]'s outside [dirtyRows]: its preview encoding
 		 * reuses [base]'s strips there, if [base] has encoded them (a base that never needed them is not kept).
@@ -199,7 +238,7 @@ class AtlasPage private constructor(
 		 */
 		internal fun composed(image: BufferedImage, recipe: AtlasLayout.Recipe, base: AtlasPage?, dirtyRows: java.util.BitSet?): AtlasPage {
 			val reusable = base?.takeIf { it.stripEncoding.isInitialized() && dirtyRows != null }
-			return AtlasPage(image, null, reusable, dirtyRows.takeIf { reusable != null }, recipe)
+			return AtlasPage(image, null, image.width, image.height, reusable, dirtyRows.takeIf { reusable != null }, recipe)
 		}
 	}
 }

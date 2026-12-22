@@ -200,31 +200,43 @@ object LayerClassifier {
 	 * Stats by raster array. Rasters keep their identity across rebuilds - only a painted or replaced layer gets
 	 * a new one - so every rebuild after a paint scans just that layer.
 	 */
-	private val alphaStats = java.util.Collections.synchronizedMap(java.util.WeakHashMap<ByteArray, AlphaStats>())
+	private val alphaStatsStripes = Array(16) { io.github.psd2live.util.IdentityWeakCache<ByteArray, AlphaStats>() }
 
 	private fun alphaStats(raster: io.github.psd2live.document.art.LayerRaster, alphaThreshold: Int): AlphaStats {
-		alphaStats[raster.rgba]?.takeIf { it.width == raster.width && it.threshold == alphaThreshold }?.let { return it }
 		val rgba = raster.rgba
-		var minX = raster.width
-		var minY = raster.height
+		val stripe = alphaStatsStripes[System.identityHashCode(rgba) and 15]
+		val cached = stripe.getOrPut(rgba) { computeAlphaStats(raster, alphaThreshold) }
+		if (cached.width == raster.width && cached.threshold == alphaThreshold) return cached
+		return computeAlphaStats(raster, alphaThreshold).also { stripe.put(rgba, it) }
+	}
+
+	private fun computeAlphaStats(raster: io.github.psd2live.document.art.LayerRaster, alphaThreshold: Int): AlphaStats {
+		val rgba = raster.rgba
+		val width = raster.width
+		val height = raster.height
+		var minX = width
+		var minY = height
 		var maxX = -1
 		var maxY = -1
 		var count = 0
 		var sumX = 0L
 		var sumY = 0L
-		for (y in 0 until raster.height) {
-			for (x in 0 until raster.width) {
-				if ((rgba[(y * raster.width + x) * 4 + 3].toInt() and 0xff) < alphaThreshold) continue
-				minX = minOf(minX, x)
-				minY = minOf(minY, y)
-				maxX = maxOf(maxX, x)
-				maxY = maxOf(maxY, y)
-				count++
-				sumX += x
-				sumY += y
+		var idx = 3
+		for (y in 0 until height) {
+			for (x in 0 until width) {
+				if ((rgba[idx].toInt() and 0xff) >= alphaThreshold) {
+					if (x < minX) minX = x
+					if (y < minY) minY = y
+					if (x > maxX) maxX = x
+					if (y > maxY) maxY = y
+					count++
+					sumX += x
+					sumY += y
+				}
+				idx += 4
 			}
 		}
-		return AlphaStats(raster.width, alphaThreshold, minX, minY, maxX, maxY, count, sumX, sumY).also { alphaStats[rgba] = it }
+		return AlphaStats(width, alphaThreshold, minX, minY, maxX, maxY, count, sumX, sumY)
 	}
 
 	fun classify(layer: SourceLayer, alphaThreshold: Int): ClassifiedLayer {

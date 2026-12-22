@@ -50,12 +50,71 @@ internal object Cmo3ModelImport {
     data class Document(val puppet: PuppetModel, val atlas: PackedAtlas, val pages: Map<String, Int>,
                         val physics: List<RigPhysicsEdit>, val fps: Int?,
                         val densityByDrawableId: Map<String, Pair<Float, Float>> = emptyMap())
-    private var cached: Pair<String, Document>? = null
+    private class CachedDoc(
+        val keyRef: java.lang.ref.WeakReference<String>,
+        val length: Int,
+        val headSample: Int,
+        val tailSample: Int,
+        val docRef: java.lang.ref.SoftReference<Document>,
+    )
 
-    @Synchronized
+    private const val MAX_DECODE_CACHE = 16
+    private val decodeCache = ArrayDeque<CachedDoc>()
+
+    private fun sampleHead(s: String): Int {
+        val n = minOf(s.length, 64)
+        var h = 0
+        for (i in 0 until n) h = 31 * h + s[i].code
+        return h
+    }
+
+    private fun sampleTail(s: String): Int {
+        val start = maxOf(0, s.length - 64)
+        var h = 0
+        for (i in start until s.length) h = 31 * h + s[i].code
+        return h
+    }
+
+    private fun cacheDecoded(encoded: String, doc: Document) {
+        val entry = CachedDoc(
+            java.lang.ref.WeakReference(encoded),
+            encoded.length,
+            sampleHead(encoded),
+            sampleTail(encoded),
+            java.lang.ref.SoftReference(doc),
+        )
+        synchronized(decodeCache) {
+            val it = decodeCache.iterator()
+            while (it.hasNext()) {
+                val cur = it.next()
+                val k = cur.keyRef.get()
+                if (k == null || cur.docRef.get() == null || k === encoded) it.remove()
+            }
+            decodeCache.addFirst(entry)
+            while (decodeCache.size > MAX_DECODE_CACHE) decodeCache.removeLast()
+        }
+    }
+
     fun decode(encoded: String): Document {
-        cached?.takeIf { it.first == encoded }?.let { return it.second }
-        return read(Base64.getDecoder().decode(encoded)).also { cached = encoded to it }
+        val len = encoded.length
+        val hs = sampleHead(encoded)
+        val ts = sampleTail(encoded)
+        synchronized(decodeCache) {
+            val it = decodeCache.iterator()
+            while (it.hasNext()) {
+                val entry = it.next()
+                val k = entry.keyRef.get()
+                val d = entry.docRef.get()
+                if (k == null || d == null) {
+                    it.remove()
+                    continue
+                }
+                if (k === encoded || (entry.length == len && entry.headSample == hs && entry.tailSample == ts && k == encoded)) {
+                    return d
+                }
+            }
+        }
+        return read(Base64.getDecoder().decode(encoded)).also { cacheDecoded(encoded, it) }
     }
 
     fun read(bytes: ByteArray): Document {
@@ -63,10 +122,7 @@ internal object Cmo3ModelImport {
         val root = model.root as? CModelSource ?: error("Invalid CMO3 model root")
         val puppet = RigIrMapper.fromIr(Cmo3Import.fromModelSource(root))
         val textures = cmo3AtlasPages(root, model::extractLayerPng)
-        val pages = textures.pageBytes.map { png ->
-            val raster = PngCodec.read(png)
-            AtlasPage(PreviewRenderer.rasterImage(raster.width, raster.height, raster.rgba), png)
-        }
+        val pages = textures.pageBytes.map(AtlasPage::fromEncodedPng)
         val set = root.physicsSettingsSourceSet as? CPhysicsSettingsSourceSet
         val parameters = Cmo3Import.elementsOf((root.parameterSourceSet as? CParameterSourceSet)?._sources)
             .filterIsInstance<CParameterSource>().associate { Cmo3Import.uuidOf(it.guid) to Cmo3Import.idStrOf(it.id) }
@@ -148,12 +204,17 @@ internal object Cmo3ModelImport {
             val bindings = (old.rig.pageByDrawableId - incomingIds) + incoming.pages.mapValues { it.value + offset }
             val converted = Cmo3Conversion.freshCmo3(RigIrMapper.toIr(model.copy(atlas = PuppetAtlas.Empty, sources = emptyList(),
                 drawables = model.drawables.map { it.copy(atlasTileId = null, texturePage = bindings[it.id.raw] ?: -1) })),
-                pages.map { Cmo3Conversion.AtlasPage(it.png, it.image.width, it.image.height) }, bindings,
+                pages.map { Cmo3Conversion.AtlasPage(it.png, it.width, it.height) }, bindings,
                 "Imported model", System.currentTimeMillis(), 0)
             Cmo3.write(converted.model)
         } else bytes
         val baseline = Base64.getEncoder().encodeToString(document)
-        val decoded = decode(baseline)
+        val decoded = if (!replace) {
+            cacheDecoded(baseline, incoming)
+            incoming
+        } else {
+            decode(baseline)
+        }
         val importedLayers = layers(incoming, layerIds)
         val layers = if (replace) mergeById(current!!.analysis.source.layers, importedLayers) { it.id } else importedLayers
         val source = object : SourceArt {
@@ -378,15 +439,22 @@ internal object Cmo3ModelImport {
     private fun layers(doc: Document, ids: Map<String, String>): List<SourceLayer> = doc.puppet.drawables.mapIndexed { index, d ->
         val canvas = d.mesh?.positions?.takeIf { it.isNotEmpty() }
         val b = canvas?.let(::bounds) ?: Bounds(0f, 0f, 1f, 1f)
-        val left = floor(b.left).toInt()
-        val top = floor(b.top).toInt()
-        val boundsWidth = (ceil(b.right).toInt() - left).coerceAtLeast(1)
-        val boundsHeight = (ceil(b.bottom).toInt() - top).coerceAtLeast(1)
-        // Art denser than the canvas keeps its texels: the layer covers the same bounds with a denser raster.
-        val (width, height) = rasterSize(boundsWidth, boundsHeight, doc.densityByDrawableId[d.id.raw])
-        val raster = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
-        val page = doc.pages[d.id.raw]?.let { doc.atlas.pages[it].image }
+        val leftLong = floor(b.left.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+        val topLong = floor(b.top.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+        val rightLong = ceil(b.right.toDouble()).toLong().coerceIn(leftLong + 1L, Int.MAX_VALUE.toLong())
+        val bottomLong = ceil(b.bottom.toDouble()).toLong().coerceIn(topLong + 1L, Int.MAX_VALUE.toLong())
+        val left = leftLong.toInt()
+        val top = topLong.toInt()
+        val boundsWidth = (rightLong - leftLong).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        val boundsHeight = (bottomLong - topLong).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        val pageEntry = doc.pages[d.id.raw]?.let { doc.atlas.pages.getOrNull(it) }
         val mesh = d.mesh
+        val maxUvSpan = uvMaxTexelSpan(mesh?.uvs, pageEntry?.width ?: 0, pageEntry?.height ?: 0)
+        // Art denser than the canvas keeps its texels; stretched swatches stay bounded to their atlas texels
+        // and every layer stays within LayerSizeBudget.MAX_PIXELS.
+        val (width, height) = rasterSize(boundsWidth, boundsHeight, doc.densityByDrawableId[d.id.raw], maxUvSpan)
+        val raster = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
+        val page = pageEntry?.image
         if (page != null && mesh != null) {
             val g = raster.createGraphics()
             try {
@@ -412,10 +480,16 @@ internal object Cmo3ModelImport {
                 }
             } finally { g.dispose() }
         }
-        val rgba = ByteArray(width * height * 4)
-        for (y in 0 until height) for (x in 0 until width) {
-            val c = raster.getRGB(x, y); val i = (y * width + x) * 4
-            rgba[i] = (c ushr 16).toByte(); rgba[i + 1] = (c ushr 8).toByte(); rgba[i + 2] = c.toByte(); rgba[i + 3] = (c ushr 24).toByte()
+        val pixels = (raster.raster.dataBuffer as java.awt.image.DataBufferInt).data
+        val rgba = ByteArray(pixels.size * 4)
+        var dst = 0
+        for (p in pixels.indices) {
+            val c = pixels[p]
+            rgba[dst] = (c ushr 16).toByte()
+            rgba[dst + 1] = (c ushr 8).toByte()
+            rgba[dst + 2] = c.toByte()
+            rgba[dst + 3] = (c ushr 24).toByte()
+            dst += 4
         }
         object : SourceLayer {
             override val id = LayerId(ids.getValue(d.id.raw))
@@ -432,19 +506,77 @@ internal object Cmo3ModelImport {
     }
 
     /**
-     * The raster of a layer over [width] x [height] canvas units at [density] texels per unit, reduced
-     * uniformly to stay within the layer size budget ([LayerSizeBudget]); the bounds themselves without one.
+     * Maximum UV bounding extent in atlas texels along either axis, or null when no finite UVs/page exist.
+     * Using the maximum of U-span and V-span keeps rotated atlas tiles at full resolution while bounding
+     * stretched swatches to their actual atlas pixel count.
      */
-    internal fun rasterSize(width: Int, height: Int, density: Pair<Float, Float>?): Pair<Int, Int> {
-        if (density == null) return width to height
-        var x = minOf(density.first, LayerSizeBudget.MAX_DENSITY); var y = minOf(density.second, LayerSizeBudget.MAX_DENSITY)
-        val pixels = width.toDouble() * x * height * y
-        if (pixels > LayerSizeBudget.MAX_PIXELS) {
-            val shrink = kotlin.math.sqrt(LayerSizeBudget.MAX_PIXELS / pixels).toFloat()
-            x = (x * shrink).coerceAtLeast(1f); y = (y * shrink).coerceAtLeast(1f)
+    internal fun uvMaxTexelSpan(uvs: FloatArray?, pageWidth: Int, pageHeight: Int): Int? {
+        if (uvs == null || uvs.size < 2 || pageWidth <= 0 || pageHeight <= 0) return null
+        var minU = Float.POSITIVE_INFINITY
+        var minV = Float.POSITIVE_INFINITY
+        var maxU = Float.NEGATIVE_INFINITY
+        var maxV = Float.NEGATIVE_INFINITY
+        var i = 0
+        while (i + 1 < uvs.size) {
+            val u = uvs[i]; val v = uvs[i + 1]
+            if (u.isFinite() && v.isFinite()) {
+                if (u < minU) minU = u; if (u > maxU) maxU = u
+                if (v < minV) minV = v; if (v > maxV) maxV = v
+            }
+            i += 2
         }
-        val w = maxOf(width, kotlin.math.floor(width * x.toDouble() + 0.5).toInt())
-        val h = maxOf(height, kotlin.math.floor(height * y.toDouble() + 0.5).toInt())
-        return if (w.toLong() * h > LayerSizeBudget.MAX_PIXELS) width to height else w to h
+        if (minU > maxU || minV > maxV) return null
+        val spanU = ceil(((maxU - minU).coerceIn(0f, 1f).toDouble()) * pageWidth)
+        val spanV = ceil(((maxV - minV).coerceIn(0f, 1f).toDouble()) * pageHeight)
+        return maxOf(spanU, spanV).toInt().coerceAtLeast(1)
+    }
+
+    /**
+     * The raster of a layer over [width] x [height] canvas units at [density] texels per unit, bounded to
+     * [maxUvSpan] when the mesh stretches small atlas art over a large canvas area, and reduced uniformly
+     * to stay within [LayerSizeBudget.MAX_PIXELS].
+     */
+    internal fun rasterSize(
+        width: Int,
+        height: Int,
+        density: Pair<Float, Float>?,
+        maxUvSpan: Int? = null,
+    ): Pair<Int, Int> {
+        val baseW = width.coerceAtLeast(1)
+        val baseH = height.coerceAtLeast(1)
+        var targetW: Double
+        var targetH: Double
+        if (density != null) {
+            var x = minOf(density.first, LayerSizeBudget.MAX_DENSITY).coerceAtLeast(1f)
+            var y = minOf(density.second, LayerSizeBudget.MAX_DENSITY).coerceAtLeast(1f)
+            val pixels = baseW.toDouble() * x * baseH * y
+            if (pixels > LayerSizeBudget.MAX_PIXELS) {
+                val shrink = kotlin.math.sqrt(LayerSizeBudget.MAX_PIXELS / pixels).toFloat()
+                x = (x * shrink).coerceAtLeast(1f); y = (y * shrink).coerceAtLeast(1f)
+            }
+            targetW = maxOf(baseW.toDouble(), floor(baseW * x.toDouble() + 0.5))
+            targetH = maxOf(baseH.toDouble(), floor(baseH * y.toDouble() + 0.5))
+        } else {
+            targetW = baseW.toDouble()
+            targetH = baseH.toDouble()
+            val maxCanvas = maxOf(baseW, baseH)
+            if (maxUvSpan != null && maxUvSpan > 0 && maxUvSpan < maxCanvas) {
+                val scale = maxUvSpan.toDouble() / maxCanvas.toDouble()
+                targetW = floor(baseW * scale + 0.5).coerceAtLeast(1.0)
+                targetH = floor(baseH * scale + 0.5).coerceAtLeast(1.0)
+            }
+        }
+        val pixels = targetW * targetH
+        if (pixels > LayerSizeBudget.MAX_PIXELS) {
+            val shrink = kotlin.math.sqrt(LayerSizeBudget.MAX_PIXELS / pixels)
+            targetW = floor(targetW * shrink).coerceAtLeast(1.0)
+            targetH = floor(targetH * shrink).coerceAtLeast(1.0)
+        }
+        var w = targetW.toLong().coerceIn(1L, LayerSizeBudget.MAX_PIXELS).toInt()
+        var h = targetH.toLong().coerceIn(1L, LayerSizeBudget.MAX_PIXELS).toInt()
+        while (w.toLong() * h > LayerSizeBudget.MAX_PIXELS && (w > 1 || h > 1)) {
+            if (w >= h) w = (w - 1).coerceAtLeast(1) else h = (h - 1).coerceAtLeast(1)
+        }
+        return w to h
     }
 }

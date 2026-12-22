@@ -94,9 +94,10 @@ class PSD2LivePipeline {
                 throw failure
             }
 		}
-		val analysis = if (config.rigEdits.importedCmo3 != null) Cmo3ModelImport.analysis(source, config)
+		val imported = config.rigEdits.importedCmo3 != null
+		val analysis = if (imported) Cmo3ModelImport.analysis(source, config)
 			else RigBuildProfile.stage("pipeline: analyze") { RigGenerationSource.analyze(source, config) }
-		return buildPreviewInputs(analysis, config, progress, previousAtlas, ordinaryMaterials = false)
+		return buildPreviewInputs(analysis, config, progress, previousAtlas, ordinaryMaterials = false, importedAnalyzed = imported)
 	}
 
 	fun buildPreview(
@@ -108,9 +109,10 @@ class PSD2LivePipeline {
 
     internal fun buildOrdinaryPreview(source: SourceArt, config: PipelineConfig, progress: ProgressListener,
                                       previousAtlas: PackedAtlas?): RigPreviewModel {
-        val analysis = if (config.rigEdits.importedCmo3 != null) Cmo3ModelImport.analysis(source, config)
+        val imported = config.rigEdits.importedCmo3 != null
+        val analysis = if (imported) Cmo3ModelImport.analysis(source, config)
             else RigGenerationSource.analyze(source, config)
-        return buildPreviewInputs(analysis, config, progress, previousAtlas, ordinaryMaterials = true)
+        return buildPreviewInputs(analysis, config, progress, previousAtlas, ordinaryMaterials = true, importedAnalyzed = imported)
     }
 
     /** The standalone mesh export has historical static metadata and an empty modifier stack. */
@@ -144,7 +146,7 @@ class PSD2LivePipeline {
             !config.deferRig && config.rigPendingLayerIds.isEmpty()
 
     private fun buildPreviewInputs(analysis: PipelineAnalysis, config: PipelineConfig, progress: ProgressListener,
-                                   previousAtlas: PackedAtlas?, ordinaryMaterials: Boolean): RigPreviewModel {
+                                   previousAtlas: PackedAtlas?, ordinaryMaterials: Boolean, importedAnalyzed: Boolean = false): RigPreviewModel {
         if (config.rigEdits.modifierStack != null) {
             return io.github.psd2live.core.modifier.RigModifierPipeline.build(this, analysis.source, config, progress, previousAtlas)
         }
@@ -155,7 +157,7 @@ class PSD2LivePipeline {
             return RigLayerDeletion.preview(base, config, previousAtlas)
         }
         if (config.rigEdits.importedCmo3 != null) {
-            val importedAnalysis = Cmo3ModelImport.analysis(analysis.source, config)
+            val importedAnalysis = if (importedAnalyzed) analysis else Cmo3ModelImport.analysis(analysis.source, config)
             val (atlas, baseRig) = Cmo3ModelImport.baseRig(analysis.source, config)
             val rig = baseRig.withRigEdits(config.rigEdits, config.layerVisibility, config.drawOrderOverrides, SeeThroughLayers.Settings.of(config))
             val bundle = previewBundle(importedAnalysis, atlas, rig, config, ordinaryMaterials || deferRuntimeBundles)

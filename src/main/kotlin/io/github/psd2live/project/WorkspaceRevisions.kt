@@ -26,7 +26,8 @@ import java.util.WeakHashMap
  * Fields added after v1 enter the text only when present, so documents without them keep their revision.
  */
 internal object WorkspaceRevisions {
-	private val rasterDigests = Collections.synchronizedMap(WeakHashMap<ByteArray, String>())
+	private val rasterDigestStripes = Array(16) { IdentityWeakCache<ByteArray, String>() }
+	private fun rasterStripe(rgba: ByteArray) = rasterDigestStripes[System.identityHashCode(rgba) and 15]
 
 	fun of(document: WorkspaceDocument): String = JournalCheckpoints.of(document) ?: reference(document)
 
@@ -71,24 +72,65 @@ internal object WorkspaceRevisions {
         }
         var text = if (marked === rig) original else marked.toString()
         for ((marker, value) in substitutions) text = text.replace(marker, value)
-		fun strip(token: String) {
-			val index = text.lastIndexOf(token)
-			if (index >= 0) text = text.removeRange(index, index + token.length)
-		}
-		if (rig.motionSources.isEmpty()) strip(", motionSources={}")
-		if (rig.hitAreas.isEmpty()) strip(", hitAreas=[]")
-		if (rig.interiorEffects.isEmpty()) strip(", interiorEffects=[]")
-		if (rig.pose == null) strip(", pose=null")
-		if (rig.modifierStack == null) strip(", modifierStack=null")
-		if (rig.expressions == null) strip(", expressions=null")
-		if (rig.touchPolicies.isEmpty()) strip(", touchPolicies={}")
-		if (rig.meshColliders.isEmpty()) strip(", meshColliders=[]")
-		if (rig.colliders.isEmpty()) strip(", colliders=[]")
-		if (rig.dynamicSurfaces.isEmpty()) strip(", dynamicSurfaces=[]")
-		if (rig.logicGraph == null) strip(", logicGraph=null")
+		val tokens = ArrayList<String>(11)
+		if (rig.motionSources.isEmpty()) tokens.add(", motionSources={}")
+		if (rig.hitAreas.isEmpty()) tokens.add(", hitAreas=[]")
+		if (rig.interiorEffects.isEmpty()) tokens.add(", interiorEffects=[]")
+		if (rig.pose == null) tokens.add(", pose=null")
+		if (rig.modifierStack == null) tokens.add(", modifierStack=null")
+		if (rig.expressions == null) tokens.add(", expressions=null")
+		if (rig.touchPolicies.isEmpty()) tokens.add(", touchPolicies={}")
+		if (rig.meshColliders.isEmpty()) tokens.add(", meshColliders=[]")
+		if (rig.colliders.isEmpty()) tokens.add(", colliders=[]")
+		if (rig.dynamicSurfaces.isEmpty()) tokens.add(", dynamicSurfaces=[]")
+		if (rig.logicGraph == null) tokens.add(", logicGraph=null")
+		text = stripAllTokens(text, tokens)
 		// A motion clip without events reads as clips did before they had them.
 		if (rig.motionClips.any { it.events.isEmpty() }) text = text.replace(", events=[])", ")")
 		return text
+	}
+
+	/** Removes the last occurrence of each token in [tokens] in a single buffer pass when non-overlapping. */
+	internal fun stripAllTokens(input: String, tokens: List<String>): String {
+		if (tokens.isEmpty()) return input
+		val ranges = ArrayList<Long>(tokens.size)
+		for (token in tokens) {
+			val start = input.lastIndexOf(token)
+			if (start >= 0) ranges.add((start.toLong() shl 32) or (start + token.length).toLong())
+		}
+		if (ranges.isEmpty()) return input
+		ranges.sort()
+		var removed = 0
+		var prevEnd = 0
+		var overlaps = false
+		for (range in ranges) {
+			val start = (range ushr 32).toInt()
+			val end = range.toInt()
+			if (start < prevEnd) {
+				overlaps = true
+				break
+			}
+			removed += end - start
+			prevEnd = end
+		}
+		if (overlaps) {
+			var result = input
+			for (token in tokens) {
+				val idx = result.lastIndexOf(token)
+				if (idx >= 0) result = result.removeRange(idx, idx + token.length)
+			}
+			return result
+		}
+		val out = StringBuilder(input.length - removed)
+		var cursor = 0
+		for (range in ranges) {
+			val start = (range ushr 32).toInt()
+			val end = range.toInt()
+			if (start > cursor) out.append(input, cursor, start)
+			cursor = end
+		}
+		if (cursor < input.length) out.append(input, cursor, input.length)
+		return out.toString()
 	}
 
 	/** Everything after the rig overlay in the canonical text. */
@@ -142,12 +184,12 @@ internal object WorkspaceRevisions {
 	}
 
 	/** SHA-256 of an immutable raster, cached by array identity. */
-	fun rasterDigest(rgba: ByteArray): String = rasterDigests[rgba] ?: io.github.psd2live.util.StageProfiler.threadStage("raster: SHA-256") {
-        sha256(rgba).also { rasterDigests[rgba] = it }
+	fun rasterDigest(rgba: ByteArray): String = rasterStripe(rgba).getOrPut(rgba) {
+        io.github.psd2live.util.StageProfiler.threadStage("raster: SHA-256") { sha256(rgba) }
     }
 
 	/** Records [digest] as [rgba]'s SHA-256 when the caller has just verified it (a raster loaded from its digest-named blob). */
-	fun seedRasterDigest(rgba: ByteArray, digest: String) { rasterDigests[rgba] = digest }
+	fun seedRasterDigest(rgba: ByteArray, digest: String) { rasterStripe(rgba).put(rgba, digest) }
 
 	internal fun sha256(value: ByteArray): String = PackFileV3.sha256Hex(value)
 	internal fun hex(bytes: ByteArray): String = java.util.HexFormat.of().formatHex(bytes)
@@ -167,14 +209,21 @@ internal object WorkspaceRevisions {
 			val states: List<MessageDigest>,
 		)
 
-		private val chains = ArrayDeque<Chain>()
+		private val chains = ArrayDeque<SoftReference<Chain>>()
 
 		fun of(document: WorkspaceDocument): String? {
 			val parts = OverlayParts.of(document.rigEdits) ?: return null
 			val settings = document.settings.toString()
 			val journal = document.rigEdits.authoringJournal
 			val found = synchronized(chains) {
-				chains.firstOrNull { it.settings == settings && (it.before === parts.before || it.before == parts.before) }
+				val it = chains.iterator()
+				var hit: Chain? = null
+				while (it.hasNext()) {
+					val c = it.next().get()
+					if (c == null) { it.remove(); continue }
+					if (hit == null && c.settings == settings && (c.before === parts.before || c.before == parts.before)) hit = c
+				}
+				hit
 			}
 			var shared = 0
 			val states = ArrayList<MessageDigest>(journal.size)
@@ -197,8 +246,12 @@ internal object WorkspaceRevisions {
 			}
 			val chain = Chain(settings, parts.before, base, ArrayList(journal), states)
 			synchronized(chains) {
-				if (found != null) chains.remove(found)
-				chains.addFirst(chain)
+				val it = chains.iterator()
+				while (it.hasNext()) {
+					val c = it.next().get()
+					if (c == null || c === found) it.remove()
+				}
+				chains.addFirst(SoftReference(chain))
 				while (chains.size > CHAINS) chains.removeLast()
 			}
 			digest.update(parts.after.encodeToByteArray())
@@ -219,7 +272,7 @@ internal object WorkspaceRevisions {
 			require(all.count { it.name == "authoringJournal" } == 1)
 			all.filter { it.name != "authoringJournal" }.onEach { it.isAccessible = true }
 		}.getOrNull()
-		private val recent = ArrayDeque<Parts>()
+		private val recent = ArrayDeque<SoftReference<Parts>>()
 
 		private fun same(a: Any?, b: Any?): Boolean = a === b || ((a is Number || a is Boolean || a is Char) && a == b)
 
@@ -227,7 +280,12 @@ internal object WorkspaceRevisions {
 			val fields = fields ?: return null
 			val values = Array(fields.size) { fields[it].get(rig) }
 			synchronized(recent) {
-				recent.firstOrNull { parts -> values.indices.all { same(parts.values[it], values[it]) } }?.let { return it }
+				val it = recent.iterator()
+				while (it.hasNext()) {
+					val parts = it.next().get()
+					if (parts == null) { it.remove(); continue }
+					if (values.indices.all { idx -> same(parts.values[idx], values[idx]) }) return parts
+				}
 			}
 			val sentinel = JsonObject(mapOf("psd2live-journal-${UUID.randomUUID()}" to JsonNull))
 			val text = rigText(rig.copy(authoringJournal = listOf(sentinel)))
@@ -236,7 +294,7 @@ internal object WorkspaceRevisions {
 			if (at < 0 || text.indexOf(marker, at + 1) >= 0) return null
 			val parts = Parts(values, text.substring(0, at + 1), text.substring(at + marker.length - 1))
 			synchronized(recent) {
-				recent.addFirst(parts)
+				recent.addFirst(SoftReference(parts))
 				while (recent.size > CACHED) recent.removeLast()
 			}
 			return parts
