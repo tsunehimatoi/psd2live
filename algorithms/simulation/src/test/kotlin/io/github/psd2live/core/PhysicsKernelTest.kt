@@ -31,4 +31,33 @@ class PhysicsKernelTest {
             for (i in out.indices) assertEquals(expected.getValue(kernel.outputs[i]).toRawBits(), out[i].toRawBits(), "frame $frame")
         }
     }
+
+    @Test fun verticalInputsAndMultiWriterOutputsMatchBetweenEngineAndKernel() {
+        val ranges = listOf("tilt", "lift", "shared").associateWith { PhysicsEngine.Range(-30f, 30f, 0f) }
+        val group1 = RigPhysicsEdit(
+            "g1", "Group 1",
+            inputs = listOf(PhysicsInput("tilt", 100f, PhysicsSourceType.ANGLE), PhysicsInput("lift", 100f, PhysicsSourceType.Y)),
+            outputs = listOf(PhysicsOutput("shared", 1, 5f, 100f, PhysicsSourceType.ANGLE)),
+            segments = listOf(PhysicsSegment(10f, 0.85f, 0.9f, 1.3f)),
+        )
+        val group2 = RigPhysicsEdit(
+            "g2", "Group 2",
+            inputs = listOf(PhysicsInput("lift", 100f, PhysicsSourceType.Y, reflect = true)),
+            outputs = listOf(PhysicsOutput("shared", 1, 5f, 40f, PhysicsSourceType.ANGLE)),
+            segments = listOf(PhysicsSegment(8f, 0.8f, 0.85f, 1.1f)),
+        )
+        val engine = PhysicsEngine(listOf(group1, group2), ranges)
+        val kernel = PhysicsKernel(listOf(group1, group2), ranges)
+        val out = FloatArray(kernel.outputs.size)
+        var maxAbsY = 0f
+        repeat(120) { frame ->
+            val pose = mapOf("tilt" to 18f * sin(frame * 0.09f), "lift" to 22f * sin(frame * 0.13f))
+            val values = FloatArray(kernel.parameters.size) { pose[kernel.parameters[it]] ?: kernel.defaults[it] }
+            val expected = engine.step(pose, 1f / 60f)
+            assertTrue(kernel.step(values, 1f / 60f, out))
+            for (i in out.indices) assertEquals(expected.getValue(kernel.outputs[i]).toRawBits(), out[i].toRawBits(), "frame $frame")
+            maxAbsY = maxOf(maxAbsY, kotlin.math.abs(engine.strands[0].y[0]))
+        }
+        assertTrue(maxAbsY > 1f, "Y input must displace the pendulum root vertically")
+    }
 }

@@ -180,6 +180,7 @@ class PhysicsEngine(settings: List<RigPhysicsEdit>, ranges: Map<String, Range>, 
 			val weight = input.weight / MAXIMUM_WEIGHT
 			when (input.type) {
 				PhysicsSourceType.X -> tx += normalize(value, range, n.positionMin, n.positionMax, n.positionDefault, input.reflect) * weight
+				PhysicsSourceType.Y -> ty += normalize(value, range, n.positionMin, n.positionMax, n.positionDefault, input.reflect) * weight
 				PhysicsSourceType.ANGLE -> angle += normalize(value, range, n.angleMin, n.angleMax, n.angleDefault, input.reflect) * weight
 			}
 		}
@@ -235,6 +236,7 @@ class PhysicsEngine(settings: List<RigPhysicsEdit>, ranges: Map<String, Range>, 
 		val i = o.vertex
 		val raw = when (o.type) {
 			PhysicsSourceType.X -> s.x[i] - s.x[i - 1]
+			PhysicsSourceType.Y -> s.y[i] - s.y[i - 1]
 			PhysicsSourceType.ANGLE -> s.angle(i)
 		}
 		return if (o.reflect) -raw else raw

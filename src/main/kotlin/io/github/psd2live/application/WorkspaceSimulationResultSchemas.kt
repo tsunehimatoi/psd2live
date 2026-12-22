@@ -49,7 +49,7 @@ internal object WorkspaceSimulationResultSchemas {
     private val reportFields = mapOf("id" to s.handle(), "particles" to s.integer(0), "pinned" to s.integer(0),
         "calibration_residual_px" to s.number(), "rest_drift_px" to s.number(), "max_stretch_percent" to s.number(),
         "phases" to s.array(s.union(listOf(
-            s.obj(mapOf("input" to s.handle(), "type" to s.choices("x", "angle"), "peak_px" to s.number(), "after_release_px" to s.number())),
+            s.obj(mapOf("input" to s.handle(), "type" to s.choices("x", "y", "angle"), "peak_px" to s.number(), "after_release_px" to s.number())),
             s.obj(mapOf("input" to s.constant("wind"), "peak_px" to s.number(), "after_release_px" to s.number())),
         ))),
         "notes" to s.array(s.string(), 1, Int.MAX_VALUE))

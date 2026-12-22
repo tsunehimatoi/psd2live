@@ -52,5 +52,9 @@ internal object IrFrameRenderer : FrameRenderer {
 		}
 	}
 
-	private fun type(source: PhysicsSource) = if (source == PhysicsSource.ANGLE) PhysicsSourceType.ANGLE else PhysicsSourceType.X
+	private fun type(source: PhysicsSource) = when (source) {
+		PhysicsSource.X -> PhysicsSourceType.X
+		PhysicsSource.Y -> PhysicsSourceType.Y
+		PhysicsSource.ANGLE -> PhysicsSourceType.ANGLE
+	}
 }

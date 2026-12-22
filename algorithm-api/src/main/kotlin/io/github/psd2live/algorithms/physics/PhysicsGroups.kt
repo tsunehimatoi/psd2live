@@ -18,7 +18,11 @@ object PhysicsGroups {
         setting.normalization.let { IrPhysicsNormalization(it.positionMin, it.positionDefault, it.positionMax,
             it.angleMin, it.angleDefault, it.angleMax) })
 
-    private fun source(type: PhysicsSourceType) = if (type == PhysicsSourceType.ANGLE) PhysicsSource.ANGLE else PhysicsSource.X
+    private fun source(type: PhysicsSourceType) = when (type) {
+        PhysicsSourceType.X -> PhysicsSource.X
+        PhysicsSourceType.Y -> PhysicsSource.Y
+        PhysicsSourceType.ANGLE -> PhysicsSource.ANGLE
+    }
 
     fun validateAppend(input: RigIR, groups: List<PhysicsGroup>) = validateAppend(input.physics, groups)
 

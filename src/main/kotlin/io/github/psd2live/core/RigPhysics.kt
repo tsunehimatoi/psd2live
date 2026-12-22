@@ -6,11 +6,11 @@ import kotlinx.serialization.json.*
 /** Where a physics group comes from. Every generated group can be replaced or turned off. */
 enum class PhysicsOrigin { PRESET, SKELETON, SWING, SIMULATION, INTERIOR, CUSTOM, MODIFIER }
 
-/** Why a group does not reach the model. */
+/** Why a group does not reach the model, or a non-blocking warning about how it blends. */
 data class PhysicsIssue(val code: Code, val parameter: String? = null, val group: String? = null) {
     enum class Code { MISSING_PARAMETER, NO_INPUT, NO_OUTPUT, FEEDBACK, OUTPUT_TAKEN }
 
-    val blocking: Boolean get() = code != Code.FEEDBACK
+    val blocking: Boolean get() = code != Code.FEEDBACK && code != Code.OUTPUT_TAKEN
 
     val message: String get() = when (code) {
         Code.MISSING_PARAMETER -> "Parameter $parameter does not exist"

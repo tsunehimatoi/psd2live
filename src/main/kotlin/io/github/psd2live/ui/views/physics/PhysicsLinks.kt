@@ -197,7 +197,7 @@ internal fun OutputRow(
 			},
 			onDragFinish = { runtime.finishDraft(onCommitSetting) },
 		)
-		if (output.type == PhysicsSourceType.X) {
+		if (output.type != PhysicsSourceType.ANGLE) {
 			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
 				Text(tr("physics.outputX"), style = LocalToolTypography.current.caption.copy(fontSize = 9.5.sp), color = colors.warning, modifier = Modifier.weight(1f))
 				CompactButton(tr("physics.outputToAngle"), { onChange(output.copy(type = PhysicsSourceType.ANGLE)) }, height = 18.dp)

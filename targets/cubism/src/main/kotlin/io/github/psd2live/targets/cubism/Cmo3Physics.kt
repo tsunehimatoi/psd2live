@@ -37,23 +37,25 @@ public object Cmo3Physics {
 				name = rule.name
 				guid = guid("CPhysicsSettingsGuid", rule.name)
 				id = Id("CPhysicsSettingId").apply { idstr = rule.id }
-				// Cubism Editor projects travel sideways or tilt only; vertical travel (physics3's Y) stays out of them.
 				inputs = CArrayList<Any?>(
-					rule.inputs.filter { it.source != PhysicsSource.Y }.map { inputRule -> input(rule, parameterById, inputRule) },
+					rule.inputs.map { inputRule -> input(rule, parameterById, inputRule) },
 				)
 				outputs = CArrayList<Any?>(
-					rule.outputs.filter { it.source != PhysicsSource.Y }.map { outputRule ->
+					rule.outputs.map { outputRule ->
 						val output = parameterById[outputRule.parameter]
 							?: error("Physics output parameter not found: ${outputRule.parameter}")
 						CPhysicsOutput().apply {
 							guid = guid("CPhysicsDataGuid", "out_${rule.id}_${outputRule.parameter}")
 							destination = output.guid
 							vertexIndex = outputRule.vertex
-							val x = outputRule.source == PhysicsSource.X
-							translationScale = vector(if (x) outputRule.scale else 0f, 0f)
-							angleScale = if (x) 0f else outputRule.scale
+							translationScale = when (outputRule.source) {
+								PhysicsSource.X -> vector(outputRule.scale, 0f)
+								PhysicsSource.Y -> vector(0f, outputRule.scale)
+								PhysicsSource.ANGLE -> vector(0f, 0f)
+							}
+							angleScale = if (outputRule.source == PhysicsSource.ANGLE) outputRule.scale else 0f
 							weight = outputRule.weight
-							type = if (x) CPhysicsSourceType.SRC_TO_X else CPhysicsSourceType.SRC_TO_G_ANGLE
+							type = sourceType(outputRule.source)
 							isReverse = outputRule.reflect
 						}
 					},
@@ -89,12 +91,15 @@ public object Cmo3Physics {
 			angleScale = 0f
 			translationScale = vector(0f, 0f)
 			weight = input.weight
-			type = when (input.source) {
-				PhysicsSource.X, PhysicsSource.Y -> CPhysicsSourceType.SRC_TO_X
-				PhysicsSource.ANGLE -> CPhysicsSourceType.SRC_TO_G_ANGLE
-			}
+			type = sourceType(input.source)
 			isReverse = input.reflect
 		}
+	}
+
+	private fun sourceType(source: PhysicsSource): CPhysicsSourceType = when (source) {
+		PhysicsSource.X -> CPhysicsSourceType.SRC_TO_X
+		PhysicsSource.Y -> CPhysicsSourceType.SRC_TO_Y
+		PhysicsSource.ANGLE -> CPhysicsSourceType.SRC_TO_G_ANGLE
 	}
 
 	/** [segment] is null for the root particle. */

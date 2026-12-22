@@ -73,6 +73,8 @@ object PhysicsCatalog {
 			PhysicsGroup(edit, PhysicsOrigin.CUSTOM, null, enabled(edit.id, PhysicsOrigin.CUSTOM), issueOf(edit, available))
 		}, overlay.physicsOrder)
 		// The user's groups claim outputs in the order they were authored, then generated ones in order.
+		// Multiple user (or generated) groups may blend into the same output parameter in evaluation order,
+		// as Cubism does; a generated group still steps aside when a user group drives any of its outputs.
 		val claimed = HashMap<String, String>()
 		val resolved = rows.associateBy { it.id }.toMutableMap()
 		val userFirst = overlay.physicsEdits.mapNotNull { resolved[it.id] } + rows.filter { it.id !in authored }
@@ -83,7 +85,8 @@ object PhysicsCatalog {
 			resolved[row.id] = when {
 				owner == null -> row.also { r -> r.setting.outputParameters.forEach { claimed[it] = r.id } }
 				!user && owner.second in authored -> row.copy(shadowedBy = owner.second)
-				else -> row.copy(issue = PhysicsIssue(PhysicsIssue.Code.OUTPUT_TAKEN, owner.first, owner.second))
+				else -> row.also { r -> r.setting.outputParameters.forEach { claimed.putIfAbsent(it, r.id) } }
+					.let { r -> if (r.issue == null) r.copy(issue = PhysicsIssue(PhysicsIssue.Code.OUTPUT_TAKEN, owner.first, owner.second)) else r }
 			}
 		}
 		return rows.map { resolved.getValue(it.id) }

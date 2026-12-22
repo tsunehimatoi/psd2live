@@ -6,12 +6,14 @@ import kotlinx.serialization.json.*
 enum class PhysicsSourceType(val jsonName: String) {
     /** Sideways travel of the root; for an output, the vertex's sideways offset from the one above. */
     X("X"),
+    /** Vertical travel of the root; for an output, the vertex's vertical offset from the one above. */
+    Y("Y"),
     /** Tilt of gravity about the root; for an output, the segment's angle against the one above. */
     ANGLE("Angle");
 
     companion object {
         fun parse(text: String) = entries.firstOrNull { it.jsonName.equals(text, ignoreCase = true) || it.name.equals(text, ignoreCase = true) }
-            ?: throw IllegalArgumentException("Unknown physics type: $text (x or angle)")
+            ?: throw IllegalArgumentException("Unknown physics type: $text (x, y or angle)")
     }
 }
 

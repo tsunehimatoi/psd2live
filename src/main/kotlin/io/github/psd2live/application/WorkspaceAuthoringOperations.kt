@@ -645,7 +645,7 @@ internal fun registerAuthoringOperations(
         put("groups", buildJsonObject { put("type", "object"); put("additionalProperties", string()) })
         put("glue_roles", buildJsonObject { put("type", "object"); put("additionalProperties", choices("ignore", "pin", "constraint")) })
         put("inputs", arraySchema(objectSchema(buildJsonObject {
-            put("parameter", string()); put("weight", number()); put("type", choices("x", "angle")); put("reflect", boolean())
+            put("parameter", string()); put("weight", number()); put("type", choices("x", "y", "angle")); put("reflect", boolean())
         }, listOf("parameter")), 0, 16))
         put("input_ranges", buildJsonObject { put("type", "object"); put("additionalProperties", arraySchema(number(), 2, 2)) })
         put("vertical", buildJsonObject { put("type", JsonArray(listOf(JsonPrimitive("boolean"), JsonPrimitive("null")))) })

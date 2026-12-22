@@ -28,7 +28,7 @@ public enum class CLabelColorType { BLUE, CUSTOM, GREEN, ORANGE, PURPLE, RED, UN
 public enum class CMocExportType { SDK, }
 
 @SerialTag("CPhysicsSourceType")
-public enum class CPhysicsSourceType { SRC_TO_G_ANGLE, SRC_TO_X }
+public enum class CPhysicsSourceType { SRC_TO_G_ANGLE, SRC_TO_X, SRC_TO_Y }
 
 @SerialTag("CachedImageType")
 public enum class CachedImageType { SCALE_1, SCALE_2 }

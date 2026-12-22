@@ -244,7 +244,11 @@ class RuntimeConformanceTool {
 
 	private fun trace(dir: File, ir: RigIR, random: Random) {
 		val settings = ir.physics.groups.map { g ->
-			fun type(s: PhysicsSource) = if (s == PhysicsSource.ANGLE) io.github.psd2live.algorithms.physics.PhysicsSourceType.ANGLE else io.github.psd2live.algorithms.physics.PhysicsSourceType.X
+			fun type(s: PhysicsSource) = when (s) {
+				PhysicsSource.X -> io.github.psd2live.algorithms.physics.PhysicsSourceType.X
+				PhysicsSource.Y -> io.github.psd2live.algorithms.physics.PhysicsSourceType.Y
+				PhysicsSource.ANGLE -> io.github.psd2live.algorithms.physics.PhysicsSourceType.ANGLE
+			}
 			io.github.psd2live.algorithms.physics.RigPhysicsEdit(g.id, g.name,
 				g.inputs.map { io.github.psd2live.algorithms.physics.PhysicsInput(it.parameter, it.weight, type(it.source), it.reflect) },
 				g.outputs.map { io.github.psd2live.algorithms.physics.PhysicsOutput(it.parameter, it.vertex, it.scale, it.weight, type(it.source), it.reflect) },

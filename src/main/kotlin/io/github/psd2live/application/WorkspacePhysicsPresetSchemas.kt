@@ -8,7 +8,7 @@ internal object WorkspacePhysicsPresetSchemas {
     private val range = s.obj(mapOf("min" to s.number(), "default" to s.number(), "max" to s.number()))
     private val normalization = s.obj(mapOf("position" to range, "angle" to range))
     private val input = s.obj(mapOf("parameter" to s.handle(), "weight" to s.number(0, 100),
-        "type" to s.choices("x", "angle"), "reflect" to s.boolean()), setOf("parameter"))
+        "type" to s.choices("x", "y", "angle"), "reflect" to s.boolean()), setOf("parameter"))
     private val positive = JsonObject(s.number() + ("exclusiveMinimum" to JsonPrimitive(0)))
     private val segment = s.obj(mapOf("length" to positive, "mobility" to s.number(0, 1),
         "delay" to positive, "acceleration" to s.number(0)))

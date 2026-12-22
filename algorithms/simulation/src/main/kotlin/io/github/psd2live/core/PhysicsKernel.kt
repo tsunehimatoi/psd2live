@@ -150,6 +150,7 @@ class PhysicsKernel(settings: List<RigPhysicsEdit>, ranges: Map<String, PhysicsE
 			val weight = s.inputWeight[j]
 			when (input.type) {
 				PhysicsSourceType.X -> tx += PhysicsEngine.normalize(value, s.inputRange[j], n.positionMin, n.positionMax, n.positionDefault, input.reflect) * weight
+				PhysicsSourceType.Y -> ty += PhysicsEngine.normalize(value, s.inputRange[j], n.positionMin, n.positionMax, n.positionDefault, input.reflect) * weight
 				PhysicsSourceType.ANGLE -> angle += PhysicsEngine.normalize(value, s.inputRange[j], n.angleMin, n.angleMax, n.angleDefault, input.reflect) * weight
 			}
 		}
@@ -206,6 +207,7 @@ class PhysicsKernel(settings: List<RigPhysicsEdit>, ranges: Map<String, PhysicsE
 		val i = o.vertex
 		val raw = when (o.type) {
 			PhysicsSourceType.X -> s.x[i] - s.x[i - 1]
+			PhysicsSourceType.Y -> s.y[i] - s.y[i - 1]
 			PhysicsSourceType.ANGLE -> direction(if (i >= 2) s.x[i - 1] - s.x[i - 2] else 0f,
 				if (i >= 2) s.y[i - 1] - s.y[i - 2] else 1f, s.x[i] - s.x[i - 1], s.y[i] - s.y[i - 1])
 		}

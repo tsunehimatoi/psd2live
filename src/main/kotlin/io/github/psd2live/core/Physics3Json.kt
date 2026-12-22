@@ -19,9 +19,10 @@ object Physics3Json {
 
     /** Exact inverse for materializing generated groups as ordinary editable physics. */
     fun setting(group: IrPhysicsGroup): RigPhysicsEdit {
-        fun type(source: PhysicsSource): PhysicsSourceType {
-            require(source != PhysicsSource.Y) { "Vertical physics cannot be represented as an authored pendulum" }
-            return if (source == PhysicsSource.ANGLE) PhysicsSourceType.ANGLE else PhysicsSourceType.X
+        fun type(source: PhysicsSource): PhysicsSourceType = when (source) {
+            PhysicsSource.X -> PhysicsSourceType.X
+            PhysicsSource.Y -> PhysicsSourceType.Y
+            PhysicsSource.ANGLE -> PhysicsSourceType.ANGLE
         }
         return RigPhysicsEdit(group.id, group.name,
             group.inputs.map { PhysicsInput(it.parameter, it.weight, type(it.source), it.reflect) },
@@ -34,7 +35,11 @@ object Physics3Json {
 	fun read(text: String): Physics3 {
 		val file = io.github.psd2live.targets.cubism.moc3.format.Moc3.readPhysics3(text)
 		val names = file.meta.physicsDictionary.associate { it.id to it.name }
-		fun type(t: String) = if (t == "Angle") PhysicsSourceType.ANGLE else PhysicsSourceType.X
+		fun type(t: String) = when (t) {
+			"Angle" -> PhysicsSourceType.ANGLE
+			"Y" -> PhysicsSourceType.Y
+			else -> PhysicsSourceType.X
+		}
 		return Physics3(file.physicsSettings.mapIndexed { index, s ->
 			val id = s.id.takeIf { it.isNotBlank() && it.none(Char::isISOControl) } ?: "PhysicsSetting${index + 1}"
 			val n = s.normalization

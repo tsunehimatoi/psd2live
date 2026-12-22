@@ -22,9 +22,9 @@ internal object WorkspaceModifierSchemas {
     val target = s.obj(mapOf("kind" to s.choices("mesh", "deformer", "part", "layer"), "id" to s.handle()))
     private val range = s.obj(listOf("min", "default", "max").associateWith { s.number() })
     private val input = s.obj(mapOf("parameter" to s.handle(), "weight" to s.number(0, 100),
-        "type" to s.choices("x", "angle"), "reflect" to s.boolean()), setOf("parameter", "weight", "type"))
+        "type" to s.choices("x", "y", "angle"), "reflect" to s.boolean()), setOf("parameter", "weight", "type"))
     private val output = s.obj(mapOf("parameter" to s.handle(), "vertex" to s.integer(1), "scale" to s.number(),
-        "weight" to s.number(0, 100), "type" to s.choices("x", "angle"), "reflect" to s.boolean()), setOf("parameter", "vertex", "scale"))
+        "weight" to s.number(0, 100), "type" to s.choices("x", "y", "angle"), "reflect" to s.boolean()), setOf("parameter", "vertex", "scale"))
     private val segment = s.obj(mapOf("length" to s.number(0), "mobility" to s.number(0, 1), "delay" to s.number(0), "acceleration" to s.number(0)))
     val physics = s.obj(mapOf("id" to s.handle(), "name" to s.handle(), "inputs" to s.array(input), "outputs" to s.array(output),
         "segments" to s.array(segment, 1, RigPhysicsEdit.MAX_SEGMENTS), "normalization" to s.obj(mapOf("position" to range, "angle" to range))),

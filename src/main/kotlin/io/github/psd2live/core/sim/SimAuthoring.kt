@@ -182,7 +182,7 @@ object SimAuthoring {
                 val (heldPeak, _) = runPhase(high, hold)
                 val (releasePeak, final) = runPhase(emptyMap(), release)
                 add(buildJsonObject {
-                    put("input", input.parameter); put("type", if (input.type == PhysicsSourceType.X) "x" else "angle")
+                    put("input", input.parameter); put("type", input.type.name.lowercase())
                     put("peak_px", round(max(heldPeak, releasePeak))); put("after_release_px", round(final))
                 })
             }
