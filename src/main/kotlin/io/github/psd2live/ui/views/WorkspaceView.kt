@@ -97,6 +97,7 @@ import io.github.psd2live.ui.CreatePlacementKind
 import io.github.psd2live.ui.CreateRelation
 import io.github.psd2live.document.ComponentPalette
 import io.github.psd2live.ui.components.CompactToggleChip
+import io.github.psd2live.ui.components.IconBone
 import io.github.psd2live.ui.components.IconChevron
 import io.github.psd2live.ui.components.IconCollapseBranch
 import io.github.psd2live.ui.components.IconDeformPath
@@ -240,7 +241,7 @@ private const val TREE_DOT_OFFSET_DP = 7
 private const val TREE_ICON_SIZE_DP = 12
 private const val TREE_CHEVRON_WIDTH_DP = 10
 
-private enum class HierarchyIconKind { WARP, ROTATION, MESH }
+private enum class HierarchyIconKind { WARP, ROTATION, MESH, BONE, SURFACE_SLICE }
 
 @Composable
 private fun HierarchyTypeIcon(
@@ -252,6 +253,8 @@ private fun HierarchyTypeIcon(
 		HierarchyIconKind.WARP -> IconWarpDeformer(tint = tint, modifier = modifier)
 		HierarchyIconKind.ROTATION -> IconRotationDeformer(modifier = modifier, tint = tint)
 		HierarchyIconKind.MESH -> IconMeshWireframe(tint = tint, modifier = modifier)
+		HierarchyIconKind.BONE -> IconBone(tint = tint, modifier = modifier)
+		HierarchyIconKind.SURFACE_SLICE -> IconDepthSplit(tint = tint, modifier = modifier)
 	}
 }
 
@@ -1461,41 +1464,113 @@ private fun HierarchyTreeList(
 					contentType = { if (it is HierarchyFlatRow.DeformerRow) "deformer" else "drawable" },
 				) { row ->
 					when (row) {
-						is HierarchyFlatRow.DeformerRow -> DeformerTreeItem(
-							row = row,
-							state = state,
-							viewModel = viewModel,
-							expandedMap = expandedMap,
-							deformerChildrenMap = deformerChildrenMap,
-							treeDragState = treeDragState,
-							containerCoordinates = containerCoordinates,
-							itemBoundsMap = itemBoundsMap,
-							searchFilter = searchFilter,
-							selectedAncestorDeformerIds = selectedAncestorDeformerIds,
-							selectedDescendantLabelByAncestor = selectedDescendantLabelByAncestor,
-							isScrolling = isTreeScrolling,
-							onRequestCreate = onRequestCreate,
-						)
-						is HierarchyFlatRow.DrawableRow -> DrawableTreeItem(
-							drawable = row.drawable,
-							depth = row.depth,
-							isLastChild = row.isLastChild,
-							ancestorHasNextSibling = row.ancestorHasNextSibling,
-							model = model,
-							state = state,
-							viewModel = viewModel,
-							treeDragState = treeDragState,
-							containerCoordinates = containerCoordinates,
-							itemBoundsMap = itemBoundsMap,
-							relationUi = relationUi,
-							searchFilter = searchFilter,
-							ancestorPathActive = row.ancestorPathActive,
-							hasSelectedSiblingBelow = row.hasSelectedSiblingBelow,
-							onRequestSetOrder = onRequestSetOrder,
-							onRequestOpenDeformPaths = onRequestOpenDeformPaths,
-							onRequestCreate = onRequestCreate,
-							isScrolling = isTreeScrolling,
-						)
+						is HierarchyFlatRow.DeformerRow -> {
+							DeformerTreeItem(
+								row = row,
+								state = state,
+								viewModel = viewModel,
+								expandedMap = expandedMap,
+								deformerChildrenMap = deformerChildrenMap,
+								treeDragState = treeDragState,
+								containerCoordinates = containerCoordinates,
+								itemBoundsMap = itemBoundsMap,
+								searchFilter = searchFilter,
+								selectedAncestorDeformerIds = selectedAncestorDeformerIds,
+								selectedDescendantLabelByAncestor = selectedDescendantLabelByAncestor,
+								isScrolling = isTreeScrolling,
+								onRequestCreate = onRequestCreate,
+							)
+							val tailId = row.chain.tail.id.raw
+							val childBones = model.rig.puppet.bones.filter { it.parent == tailId }
+							if (childBones.isNotEmpty() && expandedMap[tailId] != false) {
+								for (bone in childBones) {
+									val boneSelected = state.selectedDeformerId == bone.id.raw
+									Row(
+										modifier = Modifier
+											.fillMaxWidth()
+											.height(TREE_ROW_HEIGHT_DP.dp)
+											.background(if (boneSelected) colors.accent.copy(alpha = 0.22f) else Color.Transparent)
+											.handCursor()
+											.clickable { viewModel.selectDeformer(bone.id.raw) }
+											.padding(start = (TREE_BASE_PADDING_DP + (row.depth + 1) * TREE_INDENT_STEP_DP).dp, end = 6.dp),
+										verticalAlignment = Alignment.CenterVertically,
+										horizontalArrangement = Arrangement.spacedBy(5.dp),
+									) {
+										HierarchyTypeIcon(
+											kind = HierarchyIconKind.BONE,
+											tint = if (boneSelected) colors.accent else colors.textPrimary,
+										)
+										Text(
+											text = bone.name,
+											style = typography.caption.copy(fontSize = 11.sp),
+											color = if (boneSelected) colors.accent else colors.textPrimary,
+											maxLines = 1,
+											overflow = TextOverflow.Ellipsis,
+											modifier = Modifier.weight(1f),
+										)
+										Text(
+											text = tr("canvas.hierarchy.boneBadge"),
+											style = typography.caption.copy(fontSize = 9.sp),
+											color = colors.textMuted,
+										)
+									}
+								}
+							}
+						}
+						is HierarchyFlatRow.DrawableRow -> {
+							DrawableTreeItem(
+								drawable = row.drawable,
+								depth = row.depth,
+								isLastChild = row.isLastChild,
+								ancestorHasNextSibling = row.ancestorHasNextSibling,
+								model = model,
+								state = state,
+								viewModel = viewModel,
+								treeDragState = treeDragState,
+								containerCoordinates = containerCoordinates,
+								itemBoundsMap = itemBoundsMap,
+								relationUi = relationUi,
+								searchFilter = searchFilter,
+								ancestorPathActive = row.ancestorPathActive,
+								hasSelectedSiblingBelow = row.hasSelectedSiblingBelow,
+								onRequestSetOrder = onRequestSetOrder,
+								onRequestOpenDeformPaths = onRequestOpenDeformPaths,
+								onRequestCreate = onRequestCreate,
+								isScrolling = isTreeScrolling,
+							)
+							val slices = relations.surfaceSlicesOf(row.drawable.id.raw)
+							for (slice in slices) {
+								val hostLayerId = model.rig.layerIdByDrawableId[row.drawable.id.raw] ?: row.drawable.id.raw
+								Row(
+									modifier = Modifier
+										.fillMaxWidth()
+										.height(TREE_ROW_HEIGHT_DP.dp)
+										.handCursor()
+										.clickable { viewModel.selectLayer(hostLayerId) }
+										.padding(start = (TREE_BASE_PADDING_DP + (row.depth + 1) * TREE_INDENT_STEP_DP).dp, end = 6.dp),
+									verticalAlignment = Alignment.CenterVertically,
+									horizontalArrangement = Arrangement.spacedBy(5.dp),
+								) {
+									HierarchyTypeIcon(
+										kind = HierarchyIconKind.SURFACE_SLICE,
+										tint = colors.textMuted,
+									)
+									Text(
+										text = slice.name,
+										style = typography.caption.copy(fontSize = 10.5.sp),
+										color = colors.textMuted,
+										maxLines = 1,
+										overflow = TextOverflow.Ellipsis,
+										modifier = Modifier.weight(1f),
+									)
+									Text(
+										text = "${tr("canvas.hierarchy.sliceBadge")} #${slice.drawOrder.roundToInt()}",
+										style = typography.caption.copy(fontSize = 9.sp),
+										color = colors.textMuted,
+									)
+								}
+							}
+						}
 					}
 				}
 

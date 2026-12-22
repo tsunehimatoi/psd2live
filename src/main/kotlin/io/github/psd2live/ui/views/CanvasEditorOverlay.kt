@@ -207,7 +207,11 @@ internal fun BoxScope.CanvasEditorOverlay(
         // Simulate holds several meshes like Edit does, and always shows the painted group on them: the
         // weights are what the mode is about, so they do not wait for the mesh toggle.
         val simulating = editor.hierarchyMode == EditHierarchyMode.SIMULATE
-        val meshTargets = (if (editing || simulating || editor.inElementFocus) editor.editMeshTargets() else emptyList()).ifEmpty { listOfNotNull(primaryMesh) }
+        val meshTargets = (when {
+            simulating -> editor.weightBindingMeshTargets()
+            editing || editor.inElementFocus -> editor.editMeshTargets()
+            else -> emptyList()
+        }).ifEmpty { listOfNotNull(primaryMesh) }
         val allowMeshWireframe = shouldRenderEditMeshWireframe(editor.hierarchyMode, editor.focusLevel, showEditMesh, meshWireframeScope)
         if ((allowMeshWireframe || simulating) && meshTargets.isNotEmpty()) {
             val screens = meshTargets.associate { it.id to editor.screen(it.geometry.points, it, viewport) }

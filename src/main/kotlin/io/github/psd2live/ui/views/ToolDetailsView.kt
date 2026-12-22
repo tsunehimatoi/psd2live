@@ -380,6 +380,20 @@ internal fun ToolDetailsView(
                             style = typography.caption.copy(fontSize = 10.5.sp),
                             color = colors.textMuted,
                         )
+                        CompactButton(
+                            text = tr("editor.weightBinding.openUnified"),
+                            onClick = {
+                                editor.openUnifiedWeightBinding(
+                                    drawableId = pair?.first ?: target?.id,
+                                    sourceKind = io.github.psd2live.ui.WeightBindingSourceKind.DEFORMER_CHAIN,
+                                    sourceId = editor.model.deformers.firstOrNull()?.id?.raw,
+                                    crossLayerSync = true,
+                                )
+                            },
+                            enabled = editor.editable,
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 24.dp,
+                        )
                     }
                 }
 
@@ -520,7 +534,7 @@ internal fun ToolDetailsView(
                 }
                 CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT -> {
                     val brush = editor.tool == CanvasTool.WEIGHT_PAINT
-                    Text(tr(if (brush) "editor.weightHint" else "editor.weightGradientHint"), style = typography.caption.copy(fontSize = 10.5.sp), color = colors.textMuted)
+                    WeightBindingToolPanel(editor = editor, isBrush = brush)
                 }
                 CanvasTool.SIM_OBSTACLE -> {
                     Text(editor.simObstacleTool.hint(), style = typography.caption.copy(fontSize = 10.5.sp), color = colors.textMuted)

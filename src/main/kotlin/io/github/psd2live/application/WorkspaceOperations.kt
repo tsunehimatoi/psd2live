@@ -19,6 +19,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
         val commands = WorkspaceCommands(workspace)
         registerAuthoringOperations(registry, workspace, commands, jobs, captureDirectory)
         registerCanvasWeightOperations(registry, workspace)
+        registerDeformPrimitiveOperations(registry, workspace)
         registerCanvasDeformOperations(registry, workspace)
         registerDrawOrderOperations(registry, workspace)
         registerHitAreaOperations(registry, workspace, workspace)

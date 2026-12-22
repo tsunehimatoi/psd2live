@@ -35,7 +35,7 @@ internal object WorkspaceDocumentEdits {
         setOf("put", "delete", "seed_builtin", "set_key", "delete_key", "remove_curve", "pose", "move_keys", "delete_keys", "paste_keys", "replace_keys", "preset", "create", "duplicate", "rename", "properties", "close_loop", "set_event", "delete_event").map { "motion_$it" } +
         setOf("warp", "rotation", "glue", "topology").map { "canvas_$it" } +
         setOf("put", "delete", "deform").map { "path_$it" } +
-        setOf("swing_put", "swing_delete", "interior_put", "interior_delete") + WorkspacePhysicsEdits.batchable + WorkspaceSimulationEdits.supported + WorkspaceCanvasWeightEdits.supported + WorkspaceCanvasDeformEdits.supported + WorkspaceTextureEdits.supported +
+        setOf("swing_put", "swing_delete", "interior_put", "interior_delete") + WorkspacePhysicsEdits.batchable + WorkspaceSimulationEdits.supported + WorkspaceCanvasWeightEdits.supported + WorkspaceDeformPrimitiveEdits.supported + WorkspaceCanvasDeformEdits.supported + WorkspaceTextureEdits.supported +
         WorkspaceLayoutEdits.supported + WorkspaceMaterialEdits.supported + WorkspaceHitAreaEdits.supported + WorkspaceRuntimeExtensionEdits.supported + WorkspaceSidecarEdits.supported + WorkspaceObjectEdits.supported + WorkspaceModifierEdits.supported + WorkspaceShadowEdits.supported
 
     /**
@@ -78,6 +78,7 @@ internal object WorkspaceDocumentEdits {
             in WorkspaceLayoutEdits.supported -> WorkspaceLayoutEdits.apply(operation, document, model, rasterWork)
             in WorkspaceMaterialEdits.supported -> WorkspaceMaterialEdits.apply(operation, document, model, rasterWork)
             in WorkspaceCanvasWeightEdits.supported -> WorkspaceCanvasWeightEdits.apply(operation, document, model)
+            in WorkspaceDeformPrimitiveEdits.supported -> WorkspaceDeformPrimitiveEdits.apply(operation, document, model)
             in WorkspaceCanvasDeformEdits.supported -> WorkspaceCanvasDeformEdits.apply(operation, document, model)
             in WorkspaceWarpEdits.supported -> WorkspaceWarpEdits.apply(document, model, request)
             in WorkspaceWarpControlEdits.supported -> WorkspaceWarpControlEdits.apply(operation, document, model)

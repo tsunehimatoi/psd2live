@@ -33,6 +33,24 @@ internal object WorkspaceInspectionResultSchemas {
             "selectable" to s.boolean(), "user_data" to s.string(), "quad" to s.boolean()), setOf("selectable")),
         "mesh_stats" to meshStats,
         "paths" to s.array(s.obj(pathFields), 1, Int.MAX_VALUE),
+        "influences" to s.array(s.obj(mapOf(
+            "id" to s.handle(),
+            "source_kind" to s.choices("bone", "deformer_chain"),
+            "source_id" to s.handle(),
+            "blend_mode" to s.choices("weighted_sum", "skin_lbs", "skin_dqs"),
+            "intensity" to s.number(),
+            "weighted_vertices" to s.integer(0),
+            "intensity_channels" to s.integer(0),
+            "group_id" to s.handle(),
+        ), setOf("source_kind", "blend_mode", "intensity", "weighted_vertices", "intensity_channels")), 1, Int.MAX_VALUE),
+        "surface_slices" to s.array(s.obj(mapOf(
+            "id" to s.handle(),
+            "name" to s.string(),
+            "triangles" to s.integer(0),
+            "draw_order" to s.number(),
+            "opacity" to s.number(),
+            "visible" to s.boolean(),
+        )), 1, Int.MAX_VALUE),
         "inherited" to s.array(s.obj(mapOf("target" to s.handle(), "name" to s.string(), "parameters" to s.array(s.handle())))))
     private val preview = s.obj(mapOf("values" to s.dictionary(s.number()), "locked" to s.array(s.handle())))
     private val shapeFields = mapOf("kind" to s.choices(*SwingKind.entries.map { it.name }.toTypedArray()),

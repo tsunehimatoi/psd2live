@@ -206,6 +206,55 @@ internal fun SkeletonTreeView(state: PSD2LiveState, viewModel: PSD2LiveViewModel
 		}
 
 		if (shown == null) {
+			val nativeBones = state.previewModel.rig.puppet.bones
+			if (nativeBones.isNotEmpty()) {
+				val puppet = state.previewModel.rig.puppet
+				val byId = nativeBones.associateBy { it.id.raw }
+				Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 2.dp)) {
+					for (bone in nativeBones) {
+						var depth = 0
+						var cur = bone.parent
+						val seen = HashSet<String>()
+						while (cur != null && cur in byId && seen.add(cur)) {
+							depth++
+							cur = byId[cur]?.parent
+						}
+						val selected = state.selectedDeformerId == bone.id.raw || editor.selectedBoneId == bone.id.raw
+						val boundCount = puppet.drawables.count { d ->
+							d.influences.any { it.source == io.github.psd2live.rig.model.InfluenceSource.Bone(bone.id) }
+						}
+						Row(
+							modifier = Modifier
+								.fillMaxWidth()
+								.height(ROW_HEIGHT_DP.dp)
+								.background(if (selected) colors.accent.copy(alpha = 0.22f) else Color.Transparent)
+								.handCursor()
+								.clickable { viewModel.selectDeformer(bone.id.raw) }
+								.padding(start = (BASE_PADDING_DP + depth * INDENT_STEP_DP).dp, end = 6.dp),
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(5.dp),
+						) {
+							IconBone(tint = if (selected) colors.accent else colors.textPrimary, modifier = Modifier.size(ICON_SIZE_DP.dp))
+							Text(
+								text = bone.name,
+								color = if (selected) colors.accent else colors.textPrimary,
+								style = typography.caption.copy(fontSize = 11.sp),
+								maxLines = 1,
+								overflow = TextOverflow.Ellipsis,
+								modifier = Modifier.weight(1f),
+							)
+							if (boundCount > 0) {
+								Text(
+									text = "$boundCount",
+									color = colors.textMuted,
+									style = typography.caption.copy(fontSize = 9.5.sp),
+								)
+							}
+						}
+					}
+				}
+				return@Column
+			}
 			Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
 				Text(tr("skeleton.tree.emptyHint"), color = colors.textMuted, style = typography.caption.copy(fontSize = 10.5.sp),
 					textAlign = TextAlign.Center, modifier = Modifier.padding(16.dp))

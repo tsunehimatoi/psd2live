@@ -1,11 +1,16 @@
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.BoneId
+import io.github.psd2live.rig.model.DeformInfluence
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.Glue
 import io.github.psd2live.rig.model.GluePair
+import io.github.psd2live.rig.model.InfluenceBlendMode
+import io.github.psd2live.rig.model.InfluenceSource
+import io.github.psd2live.rig.model.SurfaceSlice
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -105,6 +110,51 @@ class HierarchyRelationIndexTest {
 
 		val depthFocus = index.highlightsFor(setOf("sleeveBack"))
 		assertEquals(setOf("sleeveFront"), depthFocus.depthPeers)
+	}
+
+	@Test
+	fun indexesSurfaceSlicesAndDeformInfluencesWithSyncHighlights() {
+		val inflA = DeformInfluence(
+			source = InfluenceSource.Bone(BoneId("bone_arm")),
+			weights = floatArrayOf(1f, 0.5f, 0f),
+			blendMode = InfluenceBlendMode.SKIN_DQS,
+			id = "infl_a",
+			groupId = "sync_arm",
+		)
+		val inflB = DeformInfluence(
+			source = InfluenceSource.Bone(BoneId("bone_arm")),
+			weights = floatArrayOf(0.8f, 0.2f, 0f),
+			blendMode = InfluenceBlendMode.SKIN_DQS,
+			id = "infl_b",
+			groupId = "sync_arm",
+		)
+		val drawables = listOf(
+			mesh("armUpper", "Arm Upper").copy(influences = listOf(inflA)),
+			mesh("sleeve", "Sleeve").copy(influences = listOf(inflB)),
+		)
+		val slices = listOf(
+			SurfaceSlice(
+				id = DrawableId("sleeve_front"),
+				name = "Sleeve Front",
+				meshId = DrawableId("sleeve"),
+				indices = intArrayOf(0, 1, 2),
+				drawOrder = 600f,
+			),
+		)
+
+		val index = HierarchyRelationIndex.build(drawables, emptyList(), emptyList(), surfaceSlices = slices)
+		assertTrue(index.hasAnyRelations)
+		assertEquals(1, index.surfaceSlicesOf("sleeve").size)
+		assertEquals("sleeve_front", index.surfaceSlicesOf("sleeve").single().sliceId)
+		assertEquals(1, index.influencesOf("armUpper").size)
+		assertEquals(2, index.influencesOf("armUpper").single().weightedVertices)
+
+		val sleeveFocus = index.highlightsFor(setOf("sleeve"))
+		assertEquals(setOf("sleeve_front"), sleeveFocus.depthPeers)
+		assertEquals(setOf("armUpper"), sleeveFocus.gluePeers)
+
+		val sliceFocus = index.highlightsFor(setOf("sleeve_front"))
+		assertEquals(setOf("sleeve"), sliceFocus.depthPeers)
 	}
 
 	@Test

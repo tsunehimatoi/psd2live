@@ -78,14 +78,18 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.buildJsonObject
 import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.Bone
 import io.github.psd2live.rig.model.ColorRgb
+import io.github.psd2live.rig.model.DeformInfluence
 import io.github.psd2live.rig.model.DeformPath
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.InfluenceSource
 import io.github.psd2live.rig.model.OrgChild
 import io.github.psd2live.rig.model.PartId
+import io.github.psd2live.rig.model.SurfaceSlice
 import kotlin.math.roundToInt
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.theme.handCursor
@@ -111,19 +115,21 @@ internal fun InspectorPanelView(
     val layerDrawableId = state.previewModel?.rig?.ownLayerIdByDrawableId?.entries?.firstOrNull { it.value == selectedLayerId }?.key
         ?: selectedLayerId
 
+    // The skeleton is a target of its own; the editor that holds its selection is the one the tree drives.
+    val boneEditor = skeletonEditor(state, viewModel)
     val selectedDeformer = puppet?.deformers?.firstOrNull { it.id.raw == selectedDeformerId }
+    val selectedNativeBone = puppet?.bones?.firstOrNull { it.id.raw == selectedDeformerId || it.id.raw == boneEditor.selectedBoneId }
     val selectedDrawable = puppet?.drawables?.firstOrNull { it.id.raw == layerDrawableId || it.id.raw == selectedLayerId }
     // Overrides the last replay could not apply as recorded: the badge counts them all, the section lists the selection's.
     val overrideIssues = state.previewModel?.rig?.overrideIssues.orEmpty()
     var showAllOverrideIssues by remember { mutableStateOf(false) }
 
-    // The skeleton is a target of its own; the editor that holds its selection is the one the tree drives.
-    val boneEditor = skeletonEditor(state, viewModel)
     Column(modifier = modifier.fillMaxSize().background(colors.panelBackground)) {
         // What is being inspected, and on which canvas when there are several.
         PanelToolbar {
-            val selectedName = if (boneEditor.skeletonSelected) boneEditor.currentSkeleton?.bone(boneEditor.selectedBoneId ?: "")?.name
-                else selectedDeformer?.name ?: selectedDrawable?.name
+            val selectedName = if (boneEditor.skeletonSelected) {
+                boneEditor.currentSkeleton?.bone(boneEditor.selectedBoneId ?: "")?.name ?: selectedNativeBone?.name
+            } else selectedDeformer?.name ?: selectedNativeBone?.name ?: selectedDrawable?.name
             if (selectedName != null) {
                 PanelToolbarTitle(selectedName, modifier = Modifier.padding(start = 4.dp).weight(1f))
             } else {
@@ -158,6 +164,14 @@ internal fun InspectorPanelView(
             }
             when {
                 boneEditor.skeletonSelected && boneEditor.currentSkeleton != null -> BoneInspector(boneEditor, viewModel, state)
+                selectedDeformer == null && selectedNativeBone != null -> {
+                    NativeBoneInspector(
+                        bone = selectedNativeBone,
+                        puppet = puppet,
+                        editor = editor,
+                        viewModel = viewModel,
+                    )
+                }
                 selectedDeformer is Deformer.Warp -> {
                     WarpDeformerInspector(
                         warp = selectedDeformer,
@@ -746,8 +760,257 @@ private fun ArtMeshInspector(
         // 13b. 判定区域 (Hit Area)
         HitAreaInspectorRows(drawable, state, viewModel)
 
+        // 13c. 变形影响源 (Deform Influences) & 表面切片 (Surface Slices)
+        state.previewModel?.rig?.puppet?.let { puppet ->
+            DeformInfluencesInspectorSection(drawable = drawable, puppet = puppet, editor = editor)
+            val slices = puppet.surfaceSlices.filter { it.meshId == drawable.id }
+            if (slices.isNotEmpty()) {
+                SurfaceSlicesInspectorSection(slices = slices, hostName = drawable.name)
+            }
+        }
+
         // 14. 顶点信息 (Vertex Info X, Y)
         VertexInfoRows(editor = editor)
+    }
+}
+
+@Composable
+private fun DeformInfluencesInspectorSection(
+    drawable: Drawable,
+    puppet: io.github.psd2live.rig.model.PuppetModel,
+    editor: CanvasEditor,
+) {
+    val colors = LocalToolColors.current
+    val typography = LocalToolTypography.current
+    InspectorSectionBox(title = tr("inspector.influences")) {
+        if (drawable.influences.isEmpty()) {
+            Text(
+                text = tr("inspector.influences.empty"),
+                style = typography.caption.copy(fontSize = 10.sp),
+                color = colors.textMuted,
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (infl in drawable.influences) {
+                    val (srcKind, srcId, srcName) = when (val src = infl.source) {
+                        is InfluenceSource.Bone -> Triple(
+                            io.github.psd2live.ui.WeightBindingSourceKind.BONE,
+                            src.boneId.raw,
+                            puppet.bones.firstOrNull { it.id == src.boneId }?.name ?: src.boneId.raw,
+                        )
+                        is InfluenceSource.DeformerChain -> Triple(
+                            io.github.psd2live.ui.WeightBindingSourceKind.DEFORMER_CHAIN,
+                            src.deformerId?.raw,
+                            src.deformerId?.let { id -> puppet.deformers.firstOrNull { it.id == id }?.name ?: id.raw }
+                                ?: tr("editor.weightBinding.canvasRoot"),
+                        )
+                    }
+                    val weightedCount = infl.weights.count { kotlin.math.abs(it) > 1e-5f }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.panelElevated, RoundedCornerShape(3.dp))
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "$srcName · ${tr("editor.weightBinding.blendMode.${infl.blendMode.name.lowercase()}")}",
+                                style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "${(infl.intensity * 100f).roundToInt()}%",
+                                style = typography.caption.copy(fontSize = 10.sp),
+                                color = colors.textMuted,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = tr("inspector.influences.vertices", weightedCount) +
+                                    if (infl.intensityChannels.isNotEmpty()) " · ${tr("inspector.influences.channels", infl.intensityChannels.size)}" else "",
+                                style = typography.caption.copy(fontSize = 9.5.sp),
+                                color = colors.textMuted,
+                                modifier = Modifier.weight(1f),
+                            )
+                            CompactButton(
+                                text = tr("editor.weightBinding.paintThis"),
+                                onClick = {
+                                    editor.openUnifiedWeightBinding(
+                                        drawableId = drawable.id.raw,
+                                        sourceKind = srcKind,
+                                        sourceId = srcId,
+                                        influenceId = infl.id,
+                                    )
+                                },
+                                enabled = editor.editable,
+                                height = 20.dp,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .handCursor()
+                                    .clickable(enabled = editor.editable) {
+                                        editor.removeMeshInfluence(drawable.id.raw, infl.id, srcKind, srcId)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                IconClose(Modifier.size(9.dp), colors.textMuted)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        CompactButton(
+            text = tr("editor.weightBinding.openUnified"),
+            onClick = {
+                editor.openUnifiedWeightBinding(
+                    drawableId = drawable.id.raw,
+                    sourceKind = if (puppet.bones.isNotEmpty()) io.github.psd2live.ui.WeightBindingSourceKind.BONE
+                        else io.github.psd2live.ui.WeightBindingSourceKind.DEFORMER_CHAIN,
+                    sourceId = puppet.bones.firstOrNull()?.id?.raw ?: puppet.deformers.firstOrNull()?.id?.raw,
+                )
+            },
+            enabled = editor.editable,
+            modifier = Modifier.fillMaxWidth(),
+            height = 22.dp,
+        )
+    }
+}
+
+@Composable
+private fun SurfaceSlicesInspectorSection(
+    slices: List<SurfaceSlice>,
+    hostName: String,
+) {
+    val colors = LocalToolColors.current
+    val typography = LocalToolTypography.current
+    InspectorSectionBox(title = tr("inspector.surfaceSlices")) {
+        Text(
+            text = tr("inspector.surfaceSlices.sharedHost", hostName),
+            style = typography.caption.copy(fontSize = 9.5.sp),
+            color = colors.textMuted,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            for (slice in slices) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.panelElevated, RoundedCornerShape(3.dp))
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = slice.name,
+                        style = typography.caption.copy(fontSize = 10.5.sp),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "${tr("inspector.surfaceSlices.triangles", slice.indices.size / 3)} · #${slice.drawOrder.roundToInt()}",
+                        style = typography.caption.copy(fontSize = 9.5.sp),
+                        color = colors.textMuted,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeBoneInspector(
+    bone: Bone,
+    puppet: io.github.psd2live.rig.model.PuppetModel,
+    editor: CanvasEditor,
+    viewModel: PSD2LiveViewModel,
+) {
+    val colors = LocalToolColors.current
+    val typography = LocalToolTypography.current
+    val parentName = bone.parent?.let { pid ->
+        puppet.bones.firstOrNull { it.id.raw == pid }?.name
+            ?: puppet.deformers.firstOrNull { it.id.raw == pid }?.name
+            ?: pid
+    } ?: tr("inspector.none")
+    val boundMeshes = puppet.drawables.filter { d ->
+        d.influences.any { it.source == InfluenceSource.Bone(bone.id) }
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        InspectorSectionBox(title = tr("inspector.bone.native")) {
+            InspectorFormRow(tr("inspector.name")) {
+                Text(bone.name, style = typography.body.copy(fontSize = 11.sp), color = colors.textPrimary)
+            }
+            InspectorFormRow(tr("inspector.id")) {
+                Text(bone.id.raw, style = typography.caption.copy(fontSize = 10.sp), color = colors.textMuted)
+            }
+            InspectorFormRow(tr("inspector.bone.parent")) {
+                Text(parentName, style = typography.caption.copy(fontSize = 10.5.sp), color = colors.textPrimary)
+            }
+            InspectorFormRow(tr("inspector.bone.restPos")) {
+                Text("${"%.1f".format(bone.restX)}, ${"%.1f".format(bone.restY)}", style = typography.caption.copy(fontSize = 10.5.sp), color = colors.textMuted)
+            }
+            InspectorFormRow(tr("inspector.bone.restAngle")) {
+                Text("${"%.1f".format(bone.restAngle)}°", style = typography.caption.copy(fontSize = 10.5.sp), color = colors.textMuted)
+            }
+            InspectorFormRow(tr("inspector.bone.length")) {
+                Text("${"%.1f".format(bone.length)} px", style = typography.caption.copy(fontSize = 10.5.sp), color = colors.textMuted)
+            }
+            Text(
+                text = tr("inspector.bone.realtimeHint"),
+                style = typography.caption.copy(fontSize = 9.5.sp),
+                color = colors.textMuted,
+            )
+        }
+        InspectorSectionBox(title = tr("inspector.bone.boundMeshes")) {
+            if (boundMeshes.isEmpty()) {
+                Text(tr("inspector.influences.empty"), style = typography.caption.copy(fontSize = 10.sp), color = colors.textMuted)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (mesh in boundMeshes) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = mesh.name,
+                                style = typography.caption.copy(fontSize = 10.5.sp),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            CompactButton(
+                                text = tr("editor.weightBinding.paintThis"),
+                                onClick = {
+                                    editor.openUnifiedWeightBinding(
+                                        drawableId = mesh.id.raw,
+                                        sourceKind = io.github.psd2live.ui.WeightBindingSourceKind.BONE,
+                                        sourceId = bone.id.raw,
+                                    )
+                                },
+                                enabled = editor.editable,
+                                height = 20.dp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

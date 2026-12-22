@@ -158,6 +158,31 @@ internal val GLUE_DISTANCE = SliderOption("glue.distance", "editor.glueDistance"
 internal val WEIGHT_MODE = ChoiceOption("weight.mode", "editor.weightMode", { WeightPaintMode.entries }, { _, m -> tr(m.labelKey) },
     { it.weightPaintMode }, { e, m -> e.weightPaintMode = m })
 
+internal val WEIGHT_SOURCE_KIND = ChoiceOption("weight.sourceKind", "editor.weightBinding.source",
+    { io.github.psd2live.ui.WeightBindingSourceKind.entries },
+    { _, k -> tr(k.labelKey) },
+    { it.weightBindingSourceKind },
+    { e, k ->
+        e.weightBindingSourceKind = k
+        if (k == io.github.psd2live.ui.WeightBindingSourceKind.BONE && e.weightBindingSourceId == null) {
+            e.weightBindingSourceId = e.model.bones.firstOrNull()?.id?.raw ?: e.currentSkeleton?.bones?.firstOrNull()?.id
+            e.weightInfluenceBlendMode = io.github.psd2live.rig.model.InfluenceBlendMode.SKIN_DQS
+        } else if (k == io.github.psd2live.ui.WeightBindingSourceKind.DEFORMER_CHAIN) {
+            e.weightInfluenceBlendMode = io.github.psd2live.rig.model.InfluenceBlendMode.WEIGHTED_SUM
+        }
+    },
+    inline = false)
+
+internal val WEIGHT_BLEND_MODE = ChoiceOption("weight.blendMode", "editor.weightBinding.blendMode",
+    { io.github.psd2live.rig.model.InfluenceBlendMode.entries },
+    { _, m -> tr("editor.weightBinding.blendMode.${m.name.lowercase()}") },
+    { it.weightInfluenceBlendMode },
+    { e, m -> e.weightInfluenceBlendMode = m },
+    inline = false)
+
+internal val WEIGHT_SYNC_CROSS_LAYER = ToggleOption("weight.crossLayerSync", "editor.weightBinding.crossLayerSync",
+    { it.weightSyncCrossLayer }, { e, on -> e.weightSyncCrossLayer = on })
+
 // ─── Skeleton weights ───────────────────────────────────────────────────────
 
 internal val SKELETON_WEIGHT_MODE = ChoiceOption("skeleton.weightMode", "skeleton.tool.weights", { SkeletonWeightBrushMode.entries },
@@ -854,7 +879,13 @@ private fun MutableList<ToolOption>.addSimulate(editor: CanvasEditor) {
             { tool.clearAll() }, OptionIcon.ERASE, danger = true))
         return
     }
-    add(WEIGHT_KIND)
+    add(WEIGHT_SOURCE_KIND)
+    if (editor.weightBindingSourceKind == io.github.psd2live.ui.WeightBindingSourceKind.SIMULATION) {
+        add(WEIGHT_KIND)
+    } else {
+        add(WEIGHT_BLEND_MODE)
+    }
+    add(WEIGHT_SYNC_CROSS_LAYER)
     when (editor.tool) {
         CanvasTool.WEIGHT_PAINT -> {
             add(BRUSH_TIP)
@@ -892,6 +923,7 @@ private fun MutableList<ToolOption>.addSkeleton(editor: CanvasEditor) {
                 add(SKELETON_WEIGHT_RADIUS)
                 add(SKELETON_WEIGHT_STRENGTH)
                 if (editor.skeletonWeightBrushMode == SkeletonWeightBrushMode.REPLACE) add(SKELETON_WEIGHT_VALUE)
+                add(WEIGHT_SYNC_CROSS_LAYER)
             }
             add(NoteOption("skeleton.hint", { tr(it.skeletonEditSubTool.hintKey) }, place = OptionPlace.BAR))
             add(ActionOption("skeleton.cancel", "skeleton.panel.cancel", { it.skeletonDraft != null }, { it.cancelSkeletonEdit() },

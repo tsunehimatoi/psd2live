@@ -218,6 +218,13 @@ internal enum class SkeletonPoseSubTool(val labelKey: String) {
 
 internal enum class GlueWeightMode { BALANCE, A, B }
 
+/** Source targeted by the unified Weight Binding brush/gradient workflow. */
+internal enum class WeightBindingSourceKind(val apiName: String, val labelKey: String) {
+    SIMULATION("simulation", "editor.weightBinding.sourceKind.simulation"),
+    BONE("bone", "editor.weightBinding.sourceKind.bone"),
+    DEFORMER_CHAIN("deformer_chain", "editor.weightBinding.sourceKind.deformer"),
+}
+
 /** Glue's sub-tools and weight sides with the labels every picker shows them under. */
 internal val GLUE_SUB_TOOL_LABELS = listOf(
     GlueSubTool.BRUSH to "editor.glueBrush",
@@ -2150,6 +2157,18 @@ internal class CanvasEditor(
 
     /** The kind of vertex group the weight brush paints; each mesh has one group of each kind. */
     var weightGroupKind by mutableStateOf(VertexGroupKind.PIN)
+    /** Unified Weight Binding source kind: simulation group, native Bone, or DeformerChain influence. */
+    var weightBindingSourceKind by mutableStateOf(WeightBindingSourceKind.SIMULATION)
+    /** Source ID when painting a Bone or DeformerChain influence (null = canvas root for DeformerChain). */
+    var weightBindingSourceId by mutableStateOf<String?>(null)
+    /** Optional specific DeformInfluence ID being painted. */
+    var weightBindingInfluenceId by mutableStateOf<String?>(null)
+    /** Blend mode used when creating/painting a DeformInfluence. */
+    var weightInfluenceBlendMode by mutableStateOf(InfluenceBlendMode.WEIGHTED_SUM)
+    /** Base intensity (0..1) used when creating/painting a DeformInfluence. */
+    var weightInfluenceIntensity by mutableStateOf(1f)
+    /** Cross-Layer Sync (Seam Sync): paint the exact same spatial weight field across overlapping meshes in one stroke. */
+    var weightSyncCrossLayer by mutableStateOf(false)
     /** How strokes and gradients combine with the group; Alt swaps adding and subtracting for one stroke. */
     var weightPaintMode by mutableStateOf(WeightPaintMode.ADD)
     private var weightStroking = false
@@ -2832,7 +2851,7 @@ internal class CanvasEditor(
             if (editsMeshes()) {
                 var firstX = Float.NaN
                 var firstY = Float.NaN
-                for (t in editMeshTargets()) {
+                for (t in weightBindingMeshTargets()) {
                     val pts = t.geometry.points
                     for (idx in selection[t.id].orEmpty()) {
                         if (idx !in 0 until t.count) continue
@@ -7604,8 +7623,9 @@ internal class CanvasEditor(
         val base = editSource ?: return
         val generation = state.projectOpenGeneration
         try {
-            preview = localPreview ?: RigAuthoringJournal.compile(base,
-                io.github.psd2live.application.WorkspaceCanvasWeightEdits.commands(base, operation)).first
+            val isPrimitive = operation.operation in io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.supported
+            preview = localPreview ?: if (!isPrimitive) RigAuthoringJournal.compile(base,
+                io.github.psd2live.application.WorkspaceCanvasWeightEdits.commands(base, operation)).first else base
             busy = true; error = null
             val submitted = if (operation.operation == "vertex_group_paint") operation.copy(request =
                 JsonObject(operation.request + ("auto_bake" to JsonPrimitive(viewModel.simulationAutoBake.value)))) else operation
@@ -7666,18 +7686,132 @@ internal class CanvasEditor(
         if (stem !in taken) stem else generateSequence(2) { it + 1 }.map { "$stem$it" }.first { it !in taken }
     }
 
-    /** [drawableId]'s current weights in the brushed group, or null when it has no such group. */
-    fun vertexGroupWeights(drawableId: String): FloatArray? {
-        val mesh = model.drawables.firstOrNull { it.id.raw == drawableId }?.mesh ?: return null
-        return paintedGroup(drawableId)?.weights?.takeIf { it.size == mesh.vertexCount }
+    /** Active mesh targets for Weight Binding: single/selected meshes, plus overlapping meshes when Cross-Layer Sync is on. */
+    fun weightBindingMeshTargets(): List<CanvasTarget> {
+        val base = editMeshTargets()
+        if (!weightSyncCrossLayer || base.isEmpty()) return base
+        val primary = base.first()
+        val overlappingIds = io.github.psd2live.application.WorkspaceDeformPrimitiveEdits
+            .findOverlappingMeshes(model, DrawableId(primary.id), weightPose(model))
+        val byId = LinkedHashMap<String, CanvasTarget>()
+        for (t in base) byId[t.id] = t
+        for (id in overlappingIds) {
+            if (id.raw in byId) continue
+            val layerId = layerIdForDrawable(id.raw) ?: id.raw
+            target(model, layerId, null)?.takeIf { it.kind == "mesh" }?.let { byId[it.id] = it }
+        }
+        return byId.values.toList()
     }
 
-    /** What [drawableId]'s group becomes when the current stroke or gradient is released; its current weights between them. */
+    /** Switch directly into unified Weight Binding targeting a Bone, DeformerChain, or Simulation group. */
+    fun openUnifiedWeightBinding(
+        drawableId: String? = null,
+        sourceKind: WeightBindingSourceKind = WeightBindingSourceKind.DEFORMER_CHAIN,
+        sourceId: String? = null,
+        influenceId: String? = null,
+        crossLayerSync: Boolean = weightSyncCrossLayer,
+    ) {
+        if (drawableId != null) {
+            val layerId = layerIdForDrawable(drawableId) ?: drawableId
+            selectLayer(layerId)
+        }
+        weightBindingSourceKind = sourceKind
+        weightBindingSourceId = sourceId
+        weightBindingInfluenceId = influenceId
+        weightInfluenceBlendMode = if (sourceKind == WeightBindingSourceKind.BONE) InfluenceBlendMode.SKIN_DQS else InfluenceBlendMode.WEIGHTED_SUM
+        weightSyncCrossLayer = crossLayerSync
+        setHierarchyMode(EditHierarchyMode.SIMULATE)
+        tool = CanvasTool.WEIGHT_PAINT
+    }
+
+    /** Attach a new DeformInfluence to [drawableId] with initial zero weights ready for painting. */
+    fun addMeshInfluence(
+        drawableId: String,
+        sourceKind: WeightBindingSourceKind,
+        sourceId: String?,
+        blendMode: InfluenceBlendMode = if (sourceKind == WeightBindingSourceKind.BONE) InfluenceBlendMode.SKIN_DQS else InfluenceBlendMode.WEIGHTED_SUM,
+        intensity: Float = 1f,
+    ) {
+        val mesh = model.drawables.firstOrNull { it.id.raw == drawableId }?.mesh ?: return
+        val req = buildJsonObject {
+            put("mesh_id", drawableId)
+            put("source_kind", sourceKind.apiName)
+            if (sourceId != null) put("source_id", sourceId) else put("source_id", JsonNull)
+            put("blend_mode", blendMode.name.lowercase())
+            put("weights", JsonArray(List(mesh.vertexCount) { JsonPrimitive(0f) }))
+            put("intensity", intensity.coerceIn(0f, 1f))
+        }
+        commitWeightOperation(io.github.psd2live.application.WorkspaceDocumentOperation(
+            io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.OP_INFLUENCE_PUT,
+            req,
+        ))
+    }
+
+    /** Remove a DeformInfluence from [drawableId]. */
+    fun removeMeshInfluence(drawableId: String, influenceId: String?, sourceKind: WeightBindingSourceKind, sourceId: String?) {
+        val req = buildJsonObject {
+            put("mesh_id", drawableId)
+            if (influenceId != null) put("id", influenceId)
+            put("source_kind", sourceKind.apiName)
+            if (sourceId != null) put("source_id", sourceId) else put("source_id", JsonNull)
+        }
+        commitWeightOperation(io.github.psd2live.application.WorkspaceDocumentOperation(
+            io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.OP_INFLUENCE_DELETE,
+            req,
+        ))
+    }
+
+    /** Update the base intensity (0..1) of an existing DeformInfluence on [drawableId]. */
+    fun updateMeshInfluenceIntensity(drawableId: String, influence: DeformInfluence, intensity: Float) {
+        val mesh = model.drawables.firstOrNull { it.id.raw == drawableId }?.mesh ?: return
+        val dense = io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.existingDenseWeights(influence, mesh.vertexCount)
+        val (kind, srcId) = when (val src = influence.source) {
+            is InfluenceSource.Bone -> "bone" to src.boneId.raw
+            is InfluenceSource.DeformerChain -> "deformer_chain" to src.deformerId?.raw
+        }
+        val req = buildJsonObject {
+            put("mesh_id", drawableId)
+            influence.id?.let { put("id", it) }
+            put("source_kind", kind)
+            if (srcId != null) put("source_id", srcId) else put("source_id", JsonNull)
+            put("blend_mode", influence.blendMode.name.lowercase())
+            put("weights", JsonArray(dense.map(::JsonPrimitive)))
+            put("intensity", intensity.coerceIn(0f, 1f))
+            influence.groupId?.let { put("group_id", it) }
+            put("order", influence.order)
+        }
+        commitWeightOperation(io.github.psd2live.application.WorkspaceDocumentOperation(
+            io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.OP_INFLUENCE_PUT,
+            req,
+        ))
+    }
+
+    private fun activeInfluenceSource(): InfluenceSource? = when (weightBindingSourceKind) {
+        WeightBindingSourceKind.SIMULATION -> null
+        WeightBindingSourceKind.BONE -> weightBindingSourceId?.let { InfluenceSource.Bone(BoneId(it)) }
+        WeightBindingSourceKind.DEFORMER_CHAIN -> InfluenceSource.DeformerChain(weightBindingSourceId?.let(::DeformerId))
+    }
+
+    /** [drawableId]'s current weights in the active Weight Binding target (simulation group or DeformInfluence). */
+    fun vertexGroupWeights(drawableId: String): FloatArray? {
+        val drawable = model.drawables.firstOrNull { it.id.raw == drawableId } ?: return null
+        val mesh = drawable.mesh ?: return null
+        if (weightBindingSourceKind == WeightBindingSourceKind.SIMULATION) {
+            return paintedGroup(drawableId)?.weights?.takeIf { it.size == mesh.vertexCount }
+        }
+        val source = activeInfluenceSource() ?: return null
+        val influence = drawable.influences.firstOrNull { infl ->
+            (weightBindingInfluenceId != null && infl.id == weightBindingInfluenceId) || infl.source == source
+        } ?: return null
+        return io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.existingDenseWeights(influence, mesh.vertexCount)
+    }
+
+    /** What [drawableId]'s group or influence becomes when the current stroke or gradient is released. */
     fun paintedWeights(drawableId: String): FloatArray? {
         val reach = weightStroke[drawableId] ?: return vertexGroupWeights(drawableId)
         val base = vertexGroupWeights(drawableId) ?: FloatArray(reach.size)
         val neighbors = if (weightStrokeMode == WeightPaintMode.SMOOTH) {
-            editMeshTargets().firstOrNull { it.id == drawableId }?.let(::neighbors)
+            weightBindingMeshTargets().firstOrNull { it.id == drawableId }?.let(::neighbors)
         } else null
         return WeightPaint.apply(base, reach, weightStrokeMode, strength, neighbors)
     }
@@ -7698,9 +7832,9 @@ internal class CanvasEditor(
         }
     }.toMap()
 
-    /** How strongly a dab from [from] to [to] reaches each vertex of each edited mesh. */
+    /** How strongly a dab from [from] to [to] reaches each vertex of each active Weight Binding mesh. */
     private fun weightReach(from: Offset, to: Offset, viewport: CanvasViewport): Map<String, FloatArray> {
-        val targets = editMeshTargets()
+        val targets = weightBindingMeshTargets()
         if (targets.isEmpty()) return emptyMap()
         val source = preview ?: editSource ?: return emptyMap()
         val surfaces = io.github.psd2live.core.CanvasWeightAuthoring.surfaces(source,
@@ -7725,7 +7859,7 @@ internal class CanvasEditor(
         val center = cursor ?: return null
         var best: Pair<Offset, Float>? = null
         var bestDistance = WEIGHT_READOUT_REACH_PX
-        for (t in editMeshTargets()) {
+        for (t in weightBindingMeshTargets()) {
             val weights = paintedWeights(t.id)
             val points = screen(t.geometry.points, t, viewport)
             for (i in points.indices) {
@@ -7766,7 +7900,7 @@ internal class CanvasEditor(
             return
         }
         weightGradient = gradient.first to to
-        val targets = editMeshTargets()
+        val targets = weightBindingMeshTargets()
         val source = preview ?: editSource ?: return
         val surfaces = io.github.psd2live.core.CanvasWeightAuthoring.surfaces(source,
             targets.map { DrawableId(it.id) }, weightPose(source), connected = false)
@@ -7793,17 +7927,50 @@ internal class CanvasEditor(
     }
 
     private fun commitWeightStroke() {
-        val targets = editMeshTargets().map { it.id }
+        val targets = weightBindingMeshTargets().map { it.id }
         val vp = viewport ?: return
         val gradient = weightGradient
         val points = weightStrokePoints.toList()
         val strokePose = weightPose(model)
+        fun point(p: io.github.psd2live.core.CanvasBrushPoint) = JsonArray(listOf(JsonPrimitive(p.x), JsonPrimitive(p.y)))
+        if (weightBindingSourceKind != WeightBindingSourceKind.SIMULATION) {
+            val request = buildJsonObject {
+                put("action", if (gradient == null) "brush" else "gradient")
+                put("targets", JsonArray(targets.map(::JsonPrimitive)))
+                put("source_kind", weightBindingSourceKind.apiName)
+                if (weightBindingSourceId != null) put("source_id", weightBindingSourceId!!) else put("source_id", JsonNull)
+                weightBindingInfluenceId?.let { put("influence_id", it) }
+                put("blend_mode", weightInfluenceBlendMode.name.lowercase())
+                put("intensity", weightInfluenceIntensity.coerceIn(0f, 1f))
+                put("cross_layer_sync", weightSyncCrossLayer)
+                put("mode", weightStrokeMode.name.lowercase()); put("strength", strength)
+                put("pose", JsonObject(strokePose.mapValues { JsonPrimitive(it.value) }))
+                if (gradient == null) {
+                    val (field, batches) = io.github.psd2live.core.CanvasWeightStroke.encode(points)
+                    put(field, batches); put("radius", radius); put("hardness", hardness)
+                    put("shape", brushShape.name.lowercase()); put("angle", brushAngle); put("aspect", brushAspect)
+                    put("falloff", brushFalloff.name.lowercase()); put("connected_only", connectedOnly)
+                } else {
+                    put("from", point(weightCanvasPoint(gradient.first, vp)))
+                    put("to", point(weightCanvasPoint(gradient.second, vp)))
+                }
+            }
+            weightStroke = emptyMap()
+            weightGradient = null
+            weightStrokePoints.clear()
+            weightStrokePose = null
+            if (targets.isEmpty() || (gradient == null && points.isEmpty())) return
+            commitWeightOperation(io.github.psd2live.application.WorkspaceDocumentOperation(
+                io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.OP_WEIGHT_BINDING_PAINT,
+                buildJsonObject { put("edit", request) },
+            ))
+            return
+        }
         val request = buildJsonObject {
             put("action", if (gradient == null) "brush" else "gradient")
             put("targets", JsonArray(targets.map(::JsonPrimitive))); put("kind", weightGroupKind.jsonName)
             put("mode", weightStrokeMode.name.lowercase()); put("strength", strength)
             put("pose", JsonObject(strokePose.mapValues { JsonPrimitive(it.value) }))
-            fun point(p: io.github.psd2live.core.CanvasBrushPoint) = JsonArray(listOf(JsonPrimitive(p.x), JsonPrimitive(p.y)))
             if (gradient == null) {
                 val (field, batches) = io.github.psd2live.core.CanvasWeightStroke.encode(points)
                 put(field, batches); put("radius", radius); put("hardness", hardness)
@@ -7827,9 +7994,30 @@ internal class CanvasEditor(
         commitWeightOperation(io.github.psd2live.application.WorkspaceDocumentOperation("vertex_group_paint", buildJsonObject { put("edit", request) }), local)
     }
 
-    /** Fills or clears the brushed group on every edited mesh at once. */
+    /** Fills or clears the brushed group or influence on every active Weight Binding mesh at once. */
     fun fillVertexGroup(value: Float) {
-        val commands = editMeshTargets().mapNotNull { t ->
+        val targets = weightBindingMeshTargets()
+        if (targets.isEmpty()) return
+        if (weightBindingSourceKind != WeightBindingSourceKind.SIMULATION) {
+            commitWeightOperation(io.github.psd2live.application.WorkspaceDocumentOperation(
+                io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.OP_WEIGHT_BINDING_PAINT,
+                buildJsonObject {
+                    put("edit", buildJsonObject {
+                        put("action", if (value <= 0f) "clear" else "fill")
+                        if (value > 0f) put("value", value.coerceIn(0f, 1f))
+                        put("targets", JsonArray(targets.map { JsonPrimitive(it.id) }))
+                        put("source_kind", weightBindingSourceKind.apiName)
+                        if (weightBindingSourceId != null) put("source_id", weightBindingSourceId!!) else put("source_id", JsonNull)
+                        weightBindingInfluenceId?.let { put("influence_id", it) }
+                        put("blend_mode", weightInfluenceBlendMode.name.lowercase())
+                        put("intensity", weightInfluenceIntensity.coerceIn(0f, 1f))
+                        put("cross_layer_sync", weightSyncCrossLayer)
+                    })
+                },
+            ))
+            return
+        }
+        val commands = targets.mapNotNull { t ->
             val mesh = model.drawables.firstOrNull { it.id.raw == t.id }?.mesh ?: return@mapNotNull null
             VertexGroupJournal.encode(VertexGroup(paintedGroupName(t.id), DrawableId(t.id), weightGroupKind, FloatArray(mesh.vertexCount) { value.coerceIn(0f, 1f) }))
         }
@@ -7838,18 +8026,42 @@ internal class CanvasEditor(
         commitBatch(commands)
     }
 
-    /** Flips the brushed group (w -> 1 - w) on every edited mesh that has it. */
+    /** Flips the brushed group or influence (w -> 1 - w) on every active Weight Binding mesh that has it. */
     fun invertVertexGroup() {
-        val targets = editMeshTargets().map { it.id }
+        val targets = weightBindingMeshTargets().map { it.id }
         if (targets.isEmpty()) return
+        if (weightBindingSourceKind != WeightBindingSourceKind.SIMULATION) {
+            commitWeightOperation(io.github.psd2live.application.WorkspaceDocumentOperation(
+                io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.OP_WEIGHT_BINDING_PAINT,
+                buildJsonObject {
+                    put("edit", buildJsonObject {
+                        put("action", "invert")
+                        put("targets", JsonArray(targets.map(::JsonPrimitive)))
+                        put("source_kind", weightBindingSourceKind.apiName)
+                        if (weightBindingSourceId != null) put("source_id", weightBindingSourceId!!) else put("source_id", JsonNull)
+                        weightBindingInfluenceId?.let { put("influence_id", it) }
+                        put("cross_layer_sync", weightSyncCrossLayer)
+                    })
+                },
+            ))
+            return
+        }
         commitWeightOperation(io.github.psd2live.application.WorkspaceDocumentOperation("vertex_group_paint", buildJsonObject { put("edit", buildJsonObject {
             put("action", "invert"); put("targets", JsonArray(targets.map(::JsonPrimitive))); put("kind", weightGroupKind.jsonName)
         }) }))
     }
 
-    /** Removes the brushed group from every edited mesh that has it. */
+    /** Removes the brushed group or influence from every active Weight Binding mesh that has it. */
     fun deleteVertexGroup() {
-        val commands = editMeshTargets().mapNotNull { t -> paintedGroup(t.id)?.let { VertexGroupJournal.delete(t.id, it.name) } }
+        val targets = weightBindingMeshTargets()
+        if (targets.isEmpty()) return
+        if (weightBindingSourceKind != WeightBindingSourceKind.SIMULATION) {
+            for (t in targets) {
+                removeMeshInfluence(t.id, weightBindingInfluenceId, weightBindingSourceKind, weightBindingSourceId)
+            }
+            return
+        }
+        val commands = targets.mapNotNull { t -> paintedGroup(t.id)?.let { VertexGroupJournal.delete(t.id, it.name) } }
         if (commands.isEmpty()) return
         gestureState = null
         commitBatch(commands)

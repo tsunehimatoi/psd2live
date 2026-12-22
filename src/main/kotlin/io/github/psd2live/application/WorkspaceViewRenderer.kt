@@ -362,6 +362,23 @@ object WorkspaceViewRenderer {
 			g.color = heatColor(value)
 			g.fill(path)
 		}
+		for (slice in model.rig.puppet.surfaceSlices) {
+			val layerId = model.rig.layerIdByDrawableId[slice.id.raw]
+				?: model.rig.layerIdByDrawableId[slice.meshId.raw]
+				?: continue
+			val value = densities[layerId] ?: continue
+			val positions = geometry.worldPositions[slice.id] ?: geometry.worldPositions[slice.meshId] ?: continue
+			val path = java.awt.geom.Path2D.Double()
+			for (offset in slice.indices.indices step 3) {
+				val i = slice.indices[offset]; val j = slice.indices[offset + 1]; val k = slice.indices[offset + 2]
+				path.moveTo(viewport.x(positions[i * 2]), viewport.yFromWorld(positions[i * 2 + 1]))
+				path.lineTo(viewport.x(positions[j * 2]), viewport.yFromWorld(positions[j * 2 + 1]))
+				path.lineTo(viewport.x(positions[k * 2]), viewport.yFromWorld(positions[k * 2 + 1]))
+				path.closePath()
+			}
+			g.color = heatColor(value)
+			g.fill(path)
+		}
 		g.composite = saved
 	}
 

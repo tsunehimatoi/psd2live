@@ -78,6 +78,46 @@ internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                         }
                     }
                 }
+                val influences = drawable?.influences.orEmpty()
+                if (influences.isNotEmpty()) {
+                    putJsonArray("influences") {
+                        influences.forEach { infl ->
+                            add(buildJsonObject {
+                                infl.id?.let { put("id", it) }
+                                when (val src = infl.source) {
+                                    is InfluenceSource.Bone -> {
+                                        put("source_kind", "bone")
+                                        put("source_id", src.boneId.raw)
+                                    }
+                                    is InfluenceSource.DeformerChain -> {
+                                        put("source_kind", "deformer_chain")
+                                        src.deformerId?.let { put("source_id", it.raw) }
+                                    }
+                                }
+                                put("blend_mode", infl.blendMode.name.lowercase())
+                                put("intensity", infl.intensity)
+                                put("weighted_vertices", infl.weights.count { kotlin.math.abs(it) > 1e-5f })
+                                put("intensity_channels", infl.intensityChannels.size)
+                                infl.groupId?.let { put("group_id", it) }
+                            })
+                        }
+                    }
+                }
+                val slices = puppet?.surfaceSlices?.filter { it.meshId.raw == ref.id }.orEmpty()
+                if (slices.isNotEmpty()) {
+                    putJsonArray("surface_slices") {
+                        slices.forEach { slice ->
+                            add(buildJsonObject {
+                                put("id", slice.id.raw)
+                                put("name", slice.name)
+                                put("triangles", slice.indices.size / 3)
+                                put("draw_order", slice.drawOrder)
+                                put("opacity", slice.opacity)
+                                put("visible", slice.isVisible)
+                            })
+                        }
+                    }
+                }
             }
             // A short ownership chain explains inherited motion without returning ancestor geometry.
             val objects = queries.listRigObjectSummaries().associateBy { it.getValue("id").jsonPrimitive.content }

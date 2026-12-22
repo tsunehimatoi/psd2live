@@ -28,6 +28,8 @@ Outputs:
 Examples:
   psd2live targets
   psd2live export character.psd2live --target p2lrt --output dist/
+  psd2live export character.psd2live --target p2lrt --set advanced=false --output dist/
+  psd2live export character.psd2live --target moc3 --set influence_compat=false --output dist/
   psd2live export character.psd --target vtube-studio --set sdk_version=5.0
 
 Exit codes: 0 success, 1 export failure, 2 usage error."""

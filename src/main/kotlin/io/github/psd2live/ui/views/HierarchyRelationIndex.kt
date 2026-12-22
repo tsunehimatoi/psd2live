@@ -6,8 +6,12 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.SeeThroughLayers
 import io.github.psd2live.core.authoredMasksOf
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.rig.model.DeformInfluence
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.Glue
+import io.github.psd2live.rig.model.InfluenceBlendMode
+import io.github.psd2live.rig.model.InfluenceSource
+import io.github.psd2live.rig.model.SurfaceSlice
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -44,6 +48,26 @@ internal data class GlueLink(
 		else -> null
 	}
 }
+
+internal data class SurfaceSliceLink(
+	val sliceId: String,
+	val name: String,
+	val hostMeshId: String,
+	val triangleCount: Int,
+	val drawOrder: Float,
+)
+
+internal data class InfluenceLink(
+	val influenceId: String?,
+	val meshId: String,
+	val sourceKind: String,
+	val sourceId: String?,
+	val blendMode: InfluenceBlendMode,
+	val weightedVertices: Int,
+	val intensity: Float,
+	val channelCount: Int,
+	val groupId: String?,
+)
 
 internal data class RelationHighlight(
 	val maskSources: Set<String> = emptySet(),
@@ -82,9 +106,18 @@ internal class HierarchyRelationIndex(
 	val gluesByDrawable: Map<String, List<GlueLink>>,
 	val seeThroughCopyToOriginal: Map<String, String>,
 	val seeThroughOriginals: Set<String>,
+	val surfaceSlicesByHost: Map<String, List<SurfaceSliceLink>> = emptyMap(),
+	val surfaceSliceById: Map<String, SurfaceSliceLink> = emptyMap(),
+	val influencesByDrawable: Map<String, List<InfluenceLink>> = emptyMap(),
+	val drawablesByInfluenceGroup: Map<String, List<String>> = emptyMap(),
 ) {
 	val hasAnyRelations: Boolean
-		get() = masksByTarget.isNotEmpty() || depthSplits.isNotEmpty() || standaloneGlues.isNotEmpty()
+		get() = masksByTarget.isNotEmpty() || depthSplits.isNotEmpty() || standaloneGlues.isNotEmpty() ||
+			surfaceSliceById.isNotEmpty() || influencesByDrawable.isNotEmpty()
+
+	fun surfaceSlicesOf(hostMeshId: String): List<SurfaceSliceLink> = surfaceSlicesByHost[hostMeshId].orEmpty()
+
+	fun influencesOf(drawableId: String): List<InfluenceLink> = influencesByDrawable[drawableId].orEmpty()
 
 	fun isSeeThroughCopy(drawableId: String): Boolean = drawableId in seeThroughCopyToOriginal
 
@@ -150,6 +183,18 @@ internal class HierarchyRelationIndex(
 					if (peer !in focalDrawableIds) gluePeers += peer
 				}
 			}
+			for (slice in surfaceSlicesByHost[id].orEmpty()) {
+				if (slice.sliceId !in focalDrawableIds) depthPeers += slice.sliceId
+			}
+			surfaceSliceById[id]?.hostMeshId?.let { host ->
+				if (host !in focalDrawableIds) depthPeers += host
+			}
+			for (infl in influencesByDrawable[id].orEmpty()) {
+				val gid = infl.groupId ?: continue
+				for (peer in drawablesByInfluenceGroup[gid].orEmpty()) {
+					if (peer !in focalDrawableIds) gluePeers += peer
+				}
+			}
 		}
 
 		return RelationHighlight(
@@ -178,7 +223,8 @@ internal class HierarchyRelationIndex(
 
 		fun build(model: RigPreviewModel): HierarchyRelationIndex {
 			val puppet = model.rig.puppet
-			val presentIds = puppet.drawables.mapTo(HashSet()) { it.id.raw }
+			val presentIds = puppet.drawables.mapTo(HashSet()) { it.id.raw } +
+				puppet.surfaceSlices.mapTo(HashSet()) { it.id.raw }
 			val depthPairs = extractDepthSplitPairs(model, presentIds)
 			return build(
 				drawables = puppet.drawables,
@@ -186,6 +232,7 @@ internal class HierarchyRelationIndex(
 				depthPairs = depthPairs,
 				knownSeeThroughCopies = model.rig.seeThroughCopies,
 				knownSeeThroughWindows = model.rig.seeThroughWindows.keys,
+				surfaceSlices = puppet.surfaceSlices,
 			) { drawable ->
 				val authored = model.rig.authoredMasksOf(drawable)
 				authored.maskedBy.map { it.raw } to authored.invertMask
@@ -198,10 +245,12 @@ internal class HierarchyRelationIndex(
 			depthPairs: List<DepthSplitPair>,
 			knownSeeThroughCopies: Map<String, String> = emptyMap(),
 			knownSeeThroughWindows: Set<String> = emptySet(),
+			surfaceSlices: List<SurfaceSlice> = emptyList(),
 			authoredMasks: (Drawable) -> Pair<List<String>, Boolean> = { d -> d.maskedBy.map { it.raw } to d.invertMask },
 		): HierarchyRelationIndex {
 			val presentIds = drawables.mapTo(LinkedHashSet()) { it.id.raw }
-			val nameById = drawables.associate { it.id.raw to it.name }
+			val nameById = drawables.associate { it.id.raw to it.name } +
+				surfaceSlices.associate { it.id.raw to it.name }
 			val byId = drawables.associateBy { it.id.raw }
 
 			// Detect both legacy and modifier-generated see-through copies and windowed originals so their
@@ -305,6 +354,50 @@ internal class HierarchyRelationIndex(
 				}
 			}
 
+			val slicesByHostMut = LinkedHashMap<String, MutableList<SurfaceSliceLink>>()
+			val sliceByIdMut = LinkedHashMap<String, SurfaceSliceLink>()
+			for (slice in surfaceSlices) {
+				val hostId = slice.meshId.raw
+				if (hostId !in presentIds) continue
+				val link = SurfaceSliceLink(
+					sliceId = slice.id.raw,
+					name = slice.name,
+					hostMeshId = hostId,
+					triangleCount = slice.indices.size / 3,
+					drawOrder = slice.drawOrder,
+				)
+				slicesByHostMut.getOrPut(hostId) { mutableListOf() }.add(link)
+				sliceByIdMut[slice.id.raw] = link
+			}
+
+			val influencesByDrawableMut = LinkedHashMap<String, List<InfluenceLink>>()
+			val drawablesByGroupMut = LinkedHashMap<String, MutableList<String>>()
+			for (d in drawables) {
+				if (d.influences.isEmpty()) continue
+				val id = d.id.raw
+				val links = d.influences.map { infl ->
+					val (kind, srcId) = when (val s = infl.source) {
+						is InfluenceSource.Bone -> "bone" to s.boneId.raw
+						is InfluenceSource.DeformerChain -> "deformer_chain" to s.deformerId?.raw
+					}
+					infl.groupId?.let { gid ->
+						drawablesByGroupMut.getOrPut(gid) { mutableListOf() }.add(id)
+					}
+					InfluenceLink(
+						influenceId = infl.id,
+						meshId = id,
+						sourceKind = kind,
+						sourceId = srcId,
+						blendMode = infl.blendMode,
+						weightedVertices = infl.weights.count { kotlin.math.abs(it) > 1e-5f },
+						intensity = infl.intensity,
+						channelCount = infl.intensityChannels.size,
+						groupId = infl.groupId,
+					)
+				}
+				influencesByDrawableMut[id] = links
+			}
+
 			return HierarchyRelationIndex(
 				drawableNameById = nameById,
 				masksByTarget = masksByTarget,
@@ -316,6 +409,10 @@ internal class HierarchyRelationIndex(
 				gluesByDrawable = gluesByDrawableMut.mapValues { it.value.toList() },
 				seeThroughCopyToOriginal = seeThroughCopies,
 				seeThroughOriginals = seeThroughOriginals,
+				surfaceSlicesByHost = slicesByHostMut.mapValues { it.value.toList() },
+				surfaceSliceById = sliceByIdMut,
+				influencesByDrawable = influencesByDrawableMut,
+				drawablesByInfluenceGroup = drawablesByGroupMut.mapValues { it.value.distinct() },
 			)
 		}
 
