@@ -206,4 +206,113 @@ class IrNativePrimitivesEvalTest {
 		assertTrue(abs(iso.multiplyColor.red - 0.75f) < 1e-4f)
 		assertTrue(abs(iso.screenColor.red - 0.1f) < 1e-4f)
 	}
+
+	@Test
+	fun legacyRigIrGluesLiftChainDynamicIntensityAndSelfMesh() {
+		val pMove = Parameter("Move", "Move", 0f, 1f, 0f)
+		val pGate = Parameter("Gate", "Gate", 0f, 1f, 1f)
+		val rotB = Deformer.Rotation(
+			id = "R_B",
+			name = "R_B",
+			parent = null,
+			part = null,
+			baseAngle = 0f,
+			pivot = KeyGrid(
+				listOf(KeyAxis("Move", Floats.values(0f, 1f))),
+				listOf(
+					KeyCell(Ints.of(intArrayOf(0)), Pivot(0f, 0f, 0f, 1f)),
+					KeyCell(Ints.of(intArrayOf(1)), Pivot(40f, 0f, 0f, 1f)),
+				),
+			),
+		)
+		val meshA = Mesh(
+			id = "A",
+			name = "A",
+			parent = null,
+			geometry = MeshGeometry(Floats.values(0f, 0f, 10f, 0f, 0f, 10f), Floats.values(0f, 0f, 1f, 0f, 0f, 1f), Ints.of(intArrayOf(0, 1, 2))),
+			offsets = null,
+		)
+		val meshB = Mesh(
+			id = "B",
+			name = "B",
+			parent = "R_B",
+			geometry = MeshGeometry(Floats.values(20f, 0f, 30f, 0f, 20f, 10f), Floats.values(0f, 0f, 1f, 0f, 0f, 1f), Ints.of(intArrayOf(0, 1, 2))),
+			offsets = null,
+		)
+		val meshC = Mesh(
+			id = "C",
+			name = "C",
+			parent = null,
+			geometry = MeshGeometry(Floats.values(40f, 0f, 50f, 0f, 40f, 10f), Floats.values(0f, 0f, 1f, 0f, 0f, 1f), Ints.of(intArrayOf(0, 1, 2))),
+			offsets = KeyGrid(
+				listOf(KeyAxis("Move", Floats.values(0f, 1f))),
+				listOf(
+					KeyCell(Ints.of(intArrayOf(0)), MeshOffsets(Floats.values(0f, 0f, 0f, 0f, 0f, 0f))),
+					KeyCell(Ints.of(intArrayOf(1)), MeshOffsets(Floats.values(0f, 20f, 10f, 0f, 0f, 0f))),
+				),
+			),
+		)
+		val gateTrack = KeyGrid<ChannelValue>(
+			listOf(KeyAxis("Gate", Floats.values(0f, 1f))),
+			listOf(
+				KeyCell(Ints.of(intArrayOf(0)), ChannelValue.Scalar(0f)),
+				KeyCell(Ints.of(intArrayOf(1)), ChannelValue.Scalar(1f)),
+			),
+		)
+		val ir = RigIR(
+			canvas = Canvas(100f, 100f),
+			parameters = listOf(pMove, pGate),
+			deformers = listOf(rotB),
+			meshes = listOf(meshA, meshB, meshC),
+			glues = listOf(
+				Glue("G0", "A", "B", listOf(GluePair(0, 0, 0.3f, 0.5f)), intensity = 0.25f, channels = mapOf(Channel.GLUE_INTENSITY to gateTrack)),
+				Glue("G1", "B", "C", listOf(GluePair(0, 0, 0.4f, 0.6f)), intensity = 0.8f),
+				Glue("G2", "C", "C", listOf(GluePair(1, 0, 0.5f, 0f)), intensity = 1f),
+			),
+		)
+
+		IrDeformationEvaluator.open(ir).use { session ->
+			for ((mv, gate) in listOf(0f to 0f, 1f to 0f, 1f to 0.5f, 1f to 1f, 0.5f to 0.75f)) {
+				val params = mapOf("Move" to mv, "Gate" to gate)
+				val geo = IrDeformationEvaluator.evaluate(ir, params)
+				val pose = session.evaluate(params)
+
+				val a0 = floatArrayOf(0f, 0f)
+				val b0 = floatArrayOf(20f + 40f * mv, 0f)
+				val c0 = floatArrayOf(40f, 20f * mv)
+				val c1 = floatArrayOf(50f + 10f * mv, 0f)
+
+				// G0: intensity = gate (must not double-multiply static 0.25)
+				val a0Prev = a0.copyOf(); val b0Prev = b0.copyOf()
+				for (k in 0..1) {
+					a0[k] = a0Prev[k] + (b0Prev[k] - a0Prev[k]) * 0.3f * gate
+					b0[k] = b0Prev[k] + (a0Prev[k] - b0Prev[k]) * 0.5f * gate
+				}
+				// G1: intensity = 0.8
+				val b1Prev = b0.copyOf(); val c0Prev = c0.copyOf()
+				for (k in 0..1) {
+					b0[k] = b1Prev[k] + (c0Prev[k] - b1Prev[k]) * 0.4f * 0.8f
+					c0[k] = c0Prev[k] + (b1Prev[k] - c0Prev[k]) * 0.6f * 0.8f
+				}
+				// G2: C.v1 follows C.v0 with weight 0.5
+				for (k in 0..1) {
+					c1[k] = c1[k] + (c0[k] - c1[k]) * 0.5f
+				}
+
+				// Compare session canvas Y-down positions directly
+				assertEquals(a0[0], pose.positions.getValue("A")[0], 1e-4f)
+				assertEquals(a0[1], pose.positions.getValue("A")[1], 1e-4f)
+				assertEquals(b0[0], pose.positions.getValue("B")[0], 1e-4f)
+				assertEquals(b0[1], pose.positions.getValue("B")[1], 1e-4f)
+				assertEquals(c0[0], pose.positions.getValue("C")[0], 1e-4f)
+				assertEquals(c0[1], pose.positions.getValue("C")[1], 1e-4f)
+				assertEquals(c1[0], pose.positions.getValue("C")[2], 1e-4f)
+				assertEquals(c1[1], pose.positions.getValue("C")[3], 1e-4f)
+
+				// Compare evaluate() Y-up world positions
+				assertEquals(c0[0], geo.worldPositions.getValue("C")[0], 1e-4f)
+				assertEquals(-c0[1], geo.worldPositions.getValue("C")[1], 1e-4f)
+			}
+		}
+	}
 }

@@ -6,6 +6,7 @@ use crate::container::{self, Chunk};
 use crate::expression::{Blend, Expression};
 use crate::pose::PoseGroup;
 use crate::sim::Simulation;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 /// The newest major version this reader understands; version 1 is read too.
@@ -804,7 +805,7 @@ impl Rig {
             return err("Not a .p2lrt rig");
         }
         let version = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
-        let rig = if version == 1 {
+        let mut rig = if version == 1 {
             Reader::new(bytes, None).rig()?
         } else if version & 0xFFFF == 2 {
             read_chunks(bytes, verify_crc)?
@@ -812,6 +813,7 @@ impl Rig {
             return err(format!("Unsupported .p2lrt version {}", version & 0xFFFF));
         };
         rig.validate()?;
+        rig.lift_legacy_glues()?;
         Ok(rig)
     }
 
@@ -873,6 +875,225 @@ impl Rig {
                     return err(format!("Offsets of mesh {} do not match its vertices", mesh.id));
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Lifts historical cross-mesh `GLUE` records at load time into per-mesh independent
+    /// [DeformInfluence] (`WEIGHTED_SUM`) entries via exact symbolic linear expansion,
+    /// then clears `self.glues` so runtime evaluation has zero cross-mesh dependencies.
+    pub fn lift_legacy_glues(&mut self) -> Result<()> {
+        if self.glues.is_empty() {
+            return Ok(());
+        }
+        const WEIGHT_EPS: f32 = 1e-7;
+
+        #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+        struct TermKey {
+            origin_mesh: usize,
+            origin_vertex: usize,
+            channel_ids: Vec<usize>,
+        }
+
+        fn expr_of(
+            state: &mut BTreeMap<usize, BTreeMap<usize, BTreeMap<TermKey, f32>>>,
+            mesh_idx: usize,
+            vertex: usize,
+        ) -> BTreeMap<TermKey, f32> {
+            state
+                .entry(mesh_idx)
+                .or_default()
+                .entry(vertex)
+                .or_insert_with(|| {
+                    let mut m = BTreeMap::new();
+                    m.insert(TermKey { origin_mesh: mesh_idx, origin_vertex: vertex, channel_ids: Vec::new() }, 1.0);
+                    m
+                })
+                .clone()
+        }
+
+        fn merge_into(target: &mut BTreeMap<TermKey, f32>, key: TermKey, delta: f32) {
+            if delta.abs() < WEIGHT_EPS {
+                return;
+            }
+            if let Some(prev) = target.get_mut(&key) {
+                let next = *prev + delta;
+                if next.abs() < WEIGHT_EPS {
+                    target.remove(&key);
+                } else {
+                    *prev = next;
+                }
+            } else {
+                target.insert(key, delta);
+            }
+        }
+
+        let glues = std::mem::take(&mut self.glues);
+        let mut dynamic_channels: Vec<Grid<f32>> = Vec::new();
+        let mut state: BTreeMap<usize, BTreeMap<usize, BTreeMap<TermKey, f32>>> = BTreeMap::new();
+
+        for glue in &glues {
+            if glue.mesh_a >= self.meshes.len() || glue.mesh_b >= self.meshes.len() {
+                continue;
+            }
+            let vert_count_a = self.meshes[glue.mesh_a].vertex_count();
+            let vert_count_b = self.meshes[glue.mesh_b].vertex_count();
+            if vert_count_a == 0 || vert_count_b == 0 || glue.pairs.is_empty() {
+                continue;
+            }
+
+            let dynamic_track = glue
+                .channels
+                .iter()
+                .find(|(ch, _)| *ch == Channel::GlueIntensity)
+                .and_then(|(_, grid)| scalar_grid_from_channel(grid));
+            let dynamic_channel_id = if let Some(track) = dynamic_track {
+                dynamic_channels.push(track);
+                Some(dynamic_channels.len() - 1)
+            } else {
+                None
+            };
+            let static_intensity = if dynamic_channel_id.is_none() { glue.intensity } else { 1.0 };
+            if dynamic_channel_id.is_none() && static_intensity.abs() < WEIGHT_EPS {
+                continue;
+            }
+
+            for pair in &glue.pairs {
+                if pair.a >= vert_count_a || pair.b >= vert_count_b {
+                    continue;
+                }
+                if pair.weight_a.abs() < WEIGHT_EPS && pair.weight_b.abs() < WEIGHT_EPS {
+                    continue;
+                }
+
+                // Snapshot both sides before mutating either (simultaneous read semantics).
+                let snap_a = expr_of(&mut state, glue.mesh_a, pair.a);
+                let snap_b = expr_of(&mut state, glue.mesh_b, pair.b);
+
+                let mut apply_update = |target_mesh: usize,
+                                        target_vertex: usize,
+                                        self_snap: &BTreeMap<TermKey, f32>,
+                                        other_snap: &BTreeMap<TermKey, f32>,
+                                        weight: f32| {
+                    if weight.abs() < WEIGHT_EPS {
+                        return;
+                    }
+                    let mut next: BTreeMap<TermKey, f32> = BTreeMap::new();
+                    if let Some(ch_id) = dynamic_channel_id {
+                        // P_next = P_self + w * I * P_other - w * I * P_self
+                        for (k, &w) in self_snap {
+                            merge_into(&mut next, k.clone(), w);
+                        }
+                        for (k, &w) in other_snap {
+                            let mut next_ch = k.channel_ids.clone();
+                            next_ch.push(ch_id);
+                            next_ch.sort_unstable();
+                            merge_into(
+                                &mut next,
+                                TermKey { origin_mesh: k.origin_mesh, origin_vertex: k.origin_vertex, channel_ids: next_ch },
+                                w * weight,
+                            );
+                        }
+                        for (k, &w) in self_snap {
+                            let mut next_ch = k.channel_ids.clone();
+                            next_ch.push(ch_id);
+                            next_ch.sort_unstable();
+                            merge_into(
+                                &mut next,
+                                TermKey { origin_mesh: k.origin_mesh, origin_vertex: k.origin_vertex, channel_ids: next_ch },
+                                -w * weight,
+                            );
+                        }
+                    } else {
+                        let f = weight * static_intensity;
+                        let inv_f = 1.0 - f;
+                        for (k, &w) in self_snap {
+                            merge_into(&mut next, k.clone(), w * inv_f);
+                        }
+                        for (k, &w) in other_snap {
+                            merge_into(&mut next, k.clone(), w * f);
+                        }
+                    }
+                    state.entry(target_mesh).or_default().insert(target_vertex, next);
+                };
+
+                apply_update(glue.mesh_a, pair.a, &snap_a, &snap_b, pair.weight_a);
+                apply_update(glue.mesh_b, pair.b, &snap_b, &snap_a, pair.weight_b);
+            }
+        }
+
+        if state.is_empty() {
+            return Ok(());
+        }
+
+        let mut lifted_per_mesh: Vec<(usize, Vec<DeformInfluence>)> = Vec::with_capacity(state.len());
+        for (&mesh_idx, by_vertex) in &state {
+            let mut buckets: BTreeMap<(usize, Vec<usize>), Vec<(usize, usize, f32)>> = BTreeMap::new();
+            for (&v, terms) in by_vertex {
+                for (key, &weight) in terms {
+                    if key.origin_mesh == mesh_idx && key.origin_vertex == v {
+                        continue;
+                    }
+                    if weight.abs() < WEIGHT_EPS {
+                        continue;
+                    }
+                    buckets
+                        .entry((key.origin_mesh, key.channel_ids.clone()))
+                        .or_default()
+                        .push((v, key.origin_vertex, weight));
+                }
+            }
+            if buckets.is_empty() {
+                continue;
+            }
+            let mut lifted = Vec::with_capacity(buckets.len());
+            for ((origin_mesh, channel_ids), all_entries) in buckets {
+                let src_mesh = &self.meshes[origin_mesh];
+                let Some(src_geo) = &src_mesh.geometry else { continue };
+                let src_base = &src_geo.positions;
+                let tracks: Vec<Grid<f32>> = channel_ids.iter().map(|&id| dynamic_channels[id].clone()).collect();
+                let layers = partition_unique_lift_vertices(&all_entries);
+                for entries in layers {
+                    let count = entries.len();
+                    let mut vertex_indices = Vec::with_capacity(count);
+                    let mut weights = Vec::with_capacity(count);
+                    let mut rest_positions = Vec::with_capacity(count * 2);
+                    let mut origin_vertices = Vec::with_capacity(count);
+                    for &(target_v, origin_v, w) in &entries {
+                        vertex_indices.push(target_v as u32);
+                        weights.push(w);
+                        origin_vertices.push(origin_v);
+                        let src_idx = origin_v * 2;
+                        if src_idx + 1 < src_base.len() {
+                            rest_positions.push(src_base[src_idx]);
+                            rest_positions.push(src_base[src_idx + 1]);
+                        } else {
+                            rest_positions.push(0.0);
+                            rest_positions.push(0.0);
+                        }
+                    }
+                    let local_offsets = slice_lift_offsets(src_mesh.offsets.as_ref(), &origin_vertices)?;
+                    let local_shapes = slice_lift_shapes(&src_mesh.shapes, &origin_vertices);
+                    lifted.push(DeformInfluence {
+                        source: InfluenceSource::DeformerChain(src_mesh.parent),
+                        blend_mode: InfluenceBlendMode::WeightedSum,
+                        intensity: 1.0,
+                        weights,
+                        vertex_indices,
+                        intensity_channels: tracks.clone(),
+                        source_rest_positions: Some(rest_positions),
+                        local_offsets,
+                        local_shapes,
+                    });
+                }
+            }
+            if !lifted.is_empty() {
+                lifted_per_mesh.push((mesh_idx, lifted));
+            }
+        }
+
+        for (mesh_idx, lifted) in lifted_per_mesh {
+            self.meshes[mesh_idx].influences.extend(lifted);
         }
         Ok(())
     }
@@ -2492,4 +2713,117 @@ fn read_strings(data: &[u8]) -> Result<Vec<String>> {
         .windows(2)
         .map(|w| String::from_utf8(blob[w[0]..w[1]].to_vec()).map_err(|_| Error("Invalid UTF-8 in the string table".into())))
         .collect()
+}
+
+fn scalar_grid_from_channel(grid: &Grid<ChannelValue>) -> Option<Grid<f32>> {
+    let mut cells = Vec::with_capacity(grid.cells.len());
+    for (coord, val) in &grid.cells {
+        if let ChannelValue::Scalar(s) = *val {
+            cells.push((coord.clone(), s));
+        }
+    }
+    if cells.is_empty() {
+        return None;
+    }
+    Grid::new(grid.axes.clone(), cells).ok()
+}
+
+fn partition_unique_lift_vertices(entries: &[(usize, usize, f32)]) -> Vec<Vec<(usize, usize, f32)>> {
+    let mut layers: Vec<Vec<(usize, usize, f32)>> = Vec::new();
+    let mut seen: Vec<HashSet<usize>> = Vec::new();
+    for &entry in entries {
+        let mut placed = false;
+        for i in 0..layers.len() {
+            if seen[i].insert(entry.0) {
+                layers[i].push(entry);
+                placed = true;
+                break;
+            }
+        }
+        if !placed {
+            layers.push(vec![entry]);
+            let mut set = HashSet::new();
+            set.insert(entry.0);
+            seen.push(set);
+        }
+    }
+    layers
+}
+
+fn slice_lift_offsets(grid: Option<&Grid<Vec<f32>>>, origin_vertices: &[usize]) -> Result<Option<Grid<Vec<f32>>>> {
+    let Some(grid) = grid else { return Ok(None) };
+    if origin_vertices.is_empty() {
+        return Ok(None);
+    }
+    let mut any_non_zero = false;
+    let mut sliced_cells = Vec::with_capacity(grid.cells.len());
+    for (coord, src_deltas) in &grid.cells {
+        let mut out = vec![0.0f32; origin_vertices.len() * 2];
+        for (i, &ov) in origin_vertices.iter().enumerate() {
+            let src_idx = ov * 2;
+            if src_idx + 1 < src_deltas.len() {
+                let dx = src_deltas[src_idx];
+                let dy = src_deltas[src_idx + 1];
+                out[i * 2] = dx;
+                out[i * 2 + 1] = dy;
+                if dx != 0.0 || dy != 0.0 {
+                    any_non_zero = true;
+                }
+            }
+        }
+        sliced_cells.push((coord.clone(), out));
+    }
+    if any_non_zero {
+        Ok(Some(Grid::new(grid.axes.clone(), sliced_cells)?))
+    } else {
+        Ok(None)
+    }
+}
+
+fn slice_lift_shapes(bindings: &[Binding<MeshShape>], origin_vertices: &[usize]) -> Vec<Binding<MeshShape>> {
+    if bindings.is_empty() || origin_vertices.is_empty() {
+        return Vec::new();
+    }
+    let mut result = Vec::new();
+    for binding in bindings {
+        let mut any_non_zero = false;
+        let sliced_shapes = binding
+            .shapes
+            .iter()
+            .map(|shape_opt| {
+                shape_opt.as_ref().map(|shape| {
+                    let mut out = vec![0.0f32; origin_vertices.len() * 2];
+                    for (i, &ov) in origin_vertices.iter().enumerate() {
+                        let src_idx = ov * 2;
+                        if src_idx + 1 < shape.deltas.len() {
+                            let dx = shape.deltas[src_idx];
+                            let dy = shape.deltas[src_idx + 1];
+                            out[i * 2] = dx;
+                            out[i * 2 + 1] = dy;
+                            if dx != 0.0 || dy != 0.0 {
+                                any_non_zero = true;
+                            }
+                        }
+                    }
+                    MeshShape {
+                        deltas: out,
+                        draw_order: shape.draw_order,
+                        opacity: shape.opacity,
+                        multiply: shape.multiply,
+                        screen: shape.screen,
+                    }
+                })
+            })
+            .collect();
+        if any_non_zero {
+            result.push(Binding {
+                parameter: binding.parameter,
+                keys: binding.keys.clone(),
+                neutral: binding.neutral,
+                shapes: sliced_shapes,
+                limits: binding.limits.clone(),
+            });
+        }
+    }
+    result
 }

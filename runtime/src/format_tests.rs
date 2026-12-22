@@ -475,3 +475,212 @@ fn physics_version_2_carries_vertical_travel() {
 pub(crate) fn sample_v2_bytes() -> Vec<u8> {
     file(&core())
 }
+
+#[test]
+fn legacy_v2_glue_chunk_lifts_chain_dynamic_intensity_and_self_mesh_at_load_time() {
+    // Parameters: 0="Move" (0..1), 1="Gate" (0..1).
+    // Deformer 0="R_B" (rotation translating B along +X by 40*Move).
+    // Meshes:
+    //   0="A" (no parent), 3 vertices: (0,0), (10,0), (0,10)
+    //   1="B" (parent=R_B), 3 vertices: (20,0), (30,0), (20,10)
+    //   2="C" (no parent, local offsets on Move shifting v0 by (0,+20) and v1 by (+10,0)), 3 vertices: (40,0), (50,0), (40,10)
+    // Historical GLUE chunk:
+    //   G0: A <-> B, pair (0,0) wA=0.3, wB=0.5, static intensity=0.25 (ignored because dynamic GlueIntensity track is present: Gate 0->0, 1->1)
+    //   G1: B <-> C, pair (0,0) wB=0.4, wC=0.6, static intensity=0.8 (no dynamic track) -> forms chain A <-> B <-> C
+    //   G2: C <-> C (mesh_a == mesh_b), pair (1,0) wA=0.5, wB=0.0, static intensity=1.0
+    let mut w_str = strings(&["Move", "Gate", "R_B", "A", "B", "C", "G0", "G1", "G2"]);
+    let _ = &mut w_str;
+
+    let parm = W::default()
+        .u32(2)
+        // Move
+        .u32(0).u32(0).f32(0.0).f32(1.0).f32(0.0).u8(0)
+        // Gate
+        .u32(1).u32(1).f32(0.0).f32(1.0).f32(1.0).u8(0);
+
+    // Deformer 0: Rotation R_B, keyed on Move [0, 1] -> (0,0) to (40,0).
+    let defm = W::default()
+        .u32(1)
+        .u8(1) // Rotation
+        .u32(2) // id = "R_B"
+        .i32(-1) // parent = None
+        .i32(-1) // part = None
+        .u8(1 | 2) // visible | enabled
+        .f32(1.0) // opacity
+        .f32(1.0).f32(1.0).f32(1.0) // multiply
+        .f32(0.0).f32(0.0).f32(0.0) // screen
+        .f32(0.0) // base_angle
+        // pivot grid: 1 axis (param 0, 2 keys: 0.0, 1.0), 2 cells
+        .u16(1)
+        .u32(0).floats(&[0.0, 1.0])
+        .u32(2)
+        .u16(0).f32(0.0).f32(0.0).f32(0.0).f32(1.0)
+        .u16(1).f32(40.0).f32(0.0).f32(0.0).f32(1.0)
+        .u8(0) // channels
+        .u16(0); // shapes
+
+    let append_mesh = |mut w: W, str_idx: u32, parent: i32, positions: &[f32], with_c_offsets: bool| -> W {
+        w = w.u32(str_idx).u32(str_idx).i32(parent).u8(0).u8(0).u32(0).u8(4 | 8).i32(-1);
+        w = w.floats(positions)
+            .floats(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0])
+            .array(16, 3, &[0, 0, 1, 0, 2, 0]);
+        if with_c_offsets {
+            // 1 axis (param 0, keys [0, 1]), 2 cells
+            w = w.u16(1)
+                .u32(0).floats(&[0.0, 1.0])
+                .u32(2)
+                .u16(0).floats(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+                .u16(1).floats(&[0.0, 20.0, 10.0, 0.0, 0.0, 0.0]);
+        } else {
+            w = w.u16(0xFFFF);
+        }
+        w.u8(0) // channels
+            .f32(500.0).f32(1.0)
+            .f32(1.0).f32(1.0).f32(1.0)
+            .f32(0.0).f32(0.0).f32(0.0)
+            .u16(0) // shapes
+    };
+
+    let mut meshes_w = W::default().u32(3);
+    meshes_w = append_mesh(meshes_w, 3, -1, &[0.0, 0.0, 10.0, 0.0, 0.0, 10.0], false);
+    meshes_w = append_mesh(meshes_w, 4, 0, &[20.0, 0.0, 30.0, 0.0, 20.0, 10.0], false);
+    meshes_w = append_mesh(meshes_w, 5, -1, &[40.0, 0.0, 50.0, 0.0, 40.0, 10.0], true);
+
+    let draw = W::default()
+        .i32(-1).i32(500).u8(0).u8(0)
+        .u32(3).u8(1).u32(0).u8(1).u32(1).u8(1).u32(2);
+
+    // GLUE chunk: 3 glues
+    let glue = W::default()
+        .u32(3)
+        // G0: A(0) <-> B(1), intensity=0.25 (overridden by GlueIntensity channel 6 on Gate[0,1] -> [0,1])
+        .u32(6).u32(0).u32(1).f32(0.25)
+        .u32(1).u32(0).u32(0).f32(0.3).f32(0.5)
+        .u8(1) // 1 channel
+        .u8(6) // Channel::GlueIntensity
+        .u8(0) // Scalar
+        .u16(1).u32(1).floats(&[0.0, 1.0])
+        .u32(2)
+        .u16(0).f32(0.0)
+        .u16(1).f32(1.0)
+        // G1: B(1) <-> C(2), intensity=0.8, static
+        .u32(7).u32(1).u32(2).f32(0.8)
+        .u32(1).u32(0).u32(0).f32(0.4).f32(0.6)
+        .u8(0)
+        // G2: C(2) <-> C(2), pair (1, 0), wA=0.5, wB=0.0, intensity=1.0
+        .u32(8).u32(2).u32(2).f32(1.0)
+        .u32(1).u32(1).u32(0).f32(0.5).f32(0.0)
+        .u8(0);
+
+    let chunks = vec![
+        chunk("STRS", w_str),
+        chunk("CANV", W::default().f32(100.0).f32(100.0).f32(0.0).f32(0.0).f32(-1.0)),
+        chunk("PARM", parm),
+        chunk("DEFM", defm),
+        chunk("PART", W::default().u32(0)),
+        chunk("MESH", meshes_w),
+        chunk("DRAW", draw),
+        chunk("GLUE", glue),
+    ];
+
+    let rig = read(&chunks).unwrap();
+    assert!(rig.glues.is_empty(), "legacy GLUE chunk must be lifted and cleared at load time");
+    assert!(!rig.meshes[0].influences.is_empty());
+    assert!(!rig.meshes[1].influences.is_empty());
+    assert!(!rig.meshes[2].influences.is_empty());
+
+    let mut ev = crate::eval::Evaluator::new();
+    for &(mv, gate) in &[(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 0.5), (1.0, 1.0), (0.5, 0.75)] {
+        let pose = ev.evaluate(&rig, &[mv, gate]);
+
+        // Sequential reference computation of G0 -> G1 -> G2:
+        let mut a0 = [0.0f32, 0.0];
+        let mut b0 = [20.0 + 40.0 * mv, 0.0];
+        let mut c0 = [40.0, 20.0 * mv];
+        let mut c1 = [50.0 + 10.0 * mv, 0.0];
+
+        // G0: intensity = gate (NOT 0.25 * gate)
+        let (pa, pb) = (a0, b0);
+        for k in 0..2 {
+            a0[k] = pa[k] + (pb[k] - pa[k]) * 0.3 * gate;
+            b0[k] = pb[k] + (pa[k] - pb[k]) * 0.5 * gate;
+        }
+        // G1: intensity = 0.8
+        let (pb, pc) = (b0, c0);
+        for k in 0..2 {
+            b0[k] = pb[k] + (pc[k] - pb[k]) * 0.4 * 0.8;
+            c0[k] = pc[k] + (pb[k] - pc[k]) * 0.6 * 0.8;
+        }
+        // G2: C.v1 follows C.v0 with weight 0.5
+        for k in 0..2 {
+            c1[k] = c1[k] + (c0[k] - c1[k]) * 0.5;
+        }
+
+        for k in 0..2 {
+            assert!((pose.vertices[0][k] - a0[k]).abs() < 1e-4, "A.v0[{k}] at ({mv},{gate}): got {} want {}", pose.vertices[0][k], a0[k]);
+            assert!((pose.vertices[1][k] - b0[k]).abs() < 1e-4, "B.v0[{k}] at ({mv},{gate}): got {} want {}", pose.vertices[1][k], b0[k]);
+            assert!((pose.vertices[2][k] - c0[k]).abs() < 1e-4, "C.v0[{k}] at ({mv},{gate}): got {} want {}", pose.vertices[2][k], c0[k]);
+            assert!((pose.vertices[2][2 + k] - c1[k]).abs() < 1e-4, "C.v1[{k}] at ({mv},{gate}): got {} want {}", pose.vertices[2][2 + k], c1[k]);
+        }
+    }
+}
+
+#[test]
+fn legacy_v1_glue_table_lifts_at_load_time() {
+    let v1_str = |w: W, s: &str| -> W { w.u32(s.len() as u32).raw(s.as_bytes()) };
+    let v1_floats = |mut w: W, vals: &[f32]| -> W {
+        w = w.u32(vals.len() as u32);
+        for &v in vals {
+            w = w.f32(v);
+        }
+        w
+    };
+    let v1_indices = |mut w: W, vals: &[u32]| -> W {
+        w = w.u32(vals.len() as u32);
+        for &v in vals {
+            w = w.u32(v);
+        }
+        w
+    };
+
+    let mut w = W::default().raw(b"P2LRT\0\0\0").u32(1);
+    // Canvas
+    w = w.f32(100.0).f32(100.0).f32(0.0).f32(0.0).f32(-1.0);
+    // Parameters: 0
+    w = w.u32(0);
+    // Deformers: 0
+    w = w.u32(0);
+    // Parts: 0
+    w = w.u32(0);
+    // Meshes: 2 (A at x=0, B at x=20)
+    w = w.u32(2);
+    for (name, x0) in [("A", 0.0f32), ("B", 20.0f32)] {
+        w = v1_str(w, name);
+        w = v1_str(w, name);
+        w = w.i32(-1).u8(0).u8(0).u32(0).u8(4 | 8).i32(-1);
+        w = v1_floats(w, &[x0, 0.0, x0 + 10.0, 0.0, x0, 10.0]);
+        w = v1_floats(w, &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+        w = v1_indices(w, &[0, 1, 2]);
+        w = w.u16(0xFFFF).u8(0).f32(500.0).f32(1.0)
+            .f32(1.0).f32(1.0).f32(1.0)
+            .f32(0.0).f32(0.0).f32(0.0)
+            .u16(0);
+    }
+    // Glues: 1 (A.v0 <-> B.v0, wA=0.25, wB=0.75, intensity=1.0)
+    w = w.u32(1);
+    w = v1_str(w, "G_v1");
+    w = w.u32(0).u32(1).f32(1.0)
+        .u32(1).u32(0).u32(0).f32(0.25).f32(0.75)
+        .u8(0);
+    // Render root
+    w = w.i32(-1).i32(500).u8(0).u8(0).u32(2).u8(1).u32(0).u8(1).u32(1);
+    // Textures: 0, Physics: fps=0 + 0 groups, Clips: 0, Roles: 0
+    w = w.u32(0).f32(0.0).u32(0).u32(0).u32(0);
+
+    let rig = Rig::read(&w.0).unwrap();
+    assert!(rig.glues.is_empty());
+    let mut ev = crate::eval::Evaluator::new();
+    let pose = ev.evaluate(&rig, &[]);
+    assert!((pose.vertices[0][0] - 5.0).abs() < 1e-4, "A.v0.x = {}", pose.vertices[0][0]);
+    assert!((pose.vertices[1][0] - 5.0).abs() < 1e-4, "B.v0.x = {}", pose.vertices[1][0]);
+}

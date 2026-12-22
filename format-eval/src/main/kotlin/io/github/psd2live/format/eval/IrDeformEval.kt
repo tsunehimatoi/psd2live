@@ -12,7 +12,6 @@ import io.github.psd2live.format.model.Channels
 import io.github.psd2live.format.model.DeformInfluence
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
-import io.github.psd2live.format.model.GluePair
 import io.github.psd2live.format.model.InfluenceBlendMode
 import io.github.psd2live.format.model.InfluenceSource
 import io.github.psd2live.format.model.Ints
@@ -1490,23 +1489,26 @@ private fun deformMeshWorldFromCorners(
 	return world
 }
 
-/** CPU [RigIR] deformation evaluator matching the runtime and editor's keyform/deformer/glue math. */
+/** CPU [RigIR] deformation evaluator matching the runtime and editor's keyform/deformer/influence math. */
 public object IrDeformationEvaluator : GeometryEvaluator {
-	override fun open(ir: RigIR): GeometrySession = object : GeometrySession {
-		override fun evaluate(parameters: Map<String, Float>): PoseGeometry {
-			val geometry = evaluate(ir, parameters, emptyMap())
-			return PoseGeometry(
-				positions = geometry.worldPositions.entries.associate { (id, points) ->
-					id to FloatArray(points.size) { if (it % 2 == 0) points[it] else -points[it] }
-				},
-				opacity = geometry.opacity,
-				drawOrder = geometry.drawOrder,
-				multiplyColor = geometry.multiplyColor.mapValues { (_, c) -> floatArrayOf(c.red, c.green, c.blue) },
-				screenColor = geometry.screenColor.mapValues { (_, c) -> floatArrayOf(c.red, c.green, c.blue) },
-			)
-		}
+	override fun open(ir: RigIR): GeometrySession {
+		val prepared = liftLegacyGlues(ir)
+		return object : GeometrySession {
+			override fun evaluate(parameters: Map<String, Float>): PoseGeometry {
+				val geometry = evaluatePrepared(prepared, parameters, emptyMap())
+				return PoseGeometry(
+					positions = geometry.worldPositions.entries.associate { (id, points) ->
+						id to FloatArray(points.size) { if (it % 2 == 0) points[it] else -points[it] }
+					},
+					opacity = geometry.opacity,
+					drawOrder = geometry.drawOrder,
+					multiplyColor = geometry.multiplyColor.mapValues { (_, c) -> floatArrayOf(c.red, c.green, c.blue) },
+					screenColor = geometry.screenColor.mapValues { (_, c) -> floatArrayOf(c.red, c.green, c.blue) },
+				)
+			}
 
-		override fun close() {}
+			override fun close() {}
+		}
 	}
 
 	/** Evaluates [ir] at [parameters] (missing parameters fall back to their defaults) in world space (Y up). */
@@ -1514,6 +1516,12 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 		ir: RigIR,
 		parameters: Map<String, Float> = emptyMap(),
 		channelOverrides: Map<Pair<String, Channel>, ChannelValue> = emptyMap(),
+	): IrDeformedGeometry = evaluatePrepared(liftLegacyGlues(ir, channelOverrides), parameters, channelOverrides)
+
+	private fun evaluatePrepared(
+		ir: RigIR,
+		parameters: Map<String, Float>,
+		channelOverrides: Map<Pair<String, Channel>, ChannelValue>,
 	): IrDeformedGeometry {
 		val defaults = ir.parameters.associate { it.id to it.default }
 		val paramValue = normalizedParamLookup(ir, parameters)
@@ -1583,16 +1591,6 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 			opacities[mesh.id] = opacity
 			if (multiplyColor != Rgb.White) multiplyColors[mesh.id] = multiplyColor
 			if (screenColor != Rgb.Black) screenColors[mesh.id] = screenColor
-		}
-
-		for (glue in ir.glues) {
-			val vertsA = worldPositions[glue.meshA] ?: continue
-			val vertsB = worldPositions[glue.meshB] ?: continue
-			val override = overrides?.let {
-				glue.id?.let { id -> it[id to Channel.GLUE_INTENSITY] } ?: it["${glue.meshA}->${glue.meshB}" to Channel.GLUE_INTENSITY]
-			}
-			val intensity = glue.channels.scalarAt(Channel.GLUE_INTENSITY, glue.intensity, paramValue, override)
-			applyGluePairs(glue.pairs, intensity, vertsA, vertsB)
 		}
 
 		for (slice in ir.surfaceSlices) {
@@ -1706,20 +1704,295 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 	}
 }
 
-private fun applyGluePairs(pairs: List<GluePair>, intensity: Float, vertsA: FloatArray, vertsB: FloatArray) {
-	for (pair in pairs) {
-		val indexA = pair.a * 2
-		val indexB = pair.b * 2
-		if (indexA + 1 >= vertsA.size || indexB + 1 >= vertsB.size) continue
-		val ax = vertsA[indexA]
-		val ay = vertsA[indexA + 1]
-		val bx = vertsB[indexB]
-		val by = vertsB[indexB + 1]
-		vertsA[indexA] = (bx - ax) * pair.weightA * intensity + ax
-		vertsA[indexA + 1] = (by - ay) * pair.weightA * intensity + ay
-		vertsB[indexB] = (ax - bx) * pair.weightB * intensity + bx
-		vertsB[indexB + 1] = (ay - by) * pair.weightB * intensity + by
+private const val LEGACY_LIFT_WEIGHT_EPS: Float = 1e-7f
+
+private data class LegacyLiftTermKey(
+	val originMesh: String,
+	val originVertex: Int,
+	val channelIds: List<Int>,
+)
+
+private data class LegacyLiftTermMeta(
+	val weight: Float,
+	val groupId: String?,
+	val order: Int,
+)
+
+private data class LegacyLiftBucketKey(
+	val originMesh: String,
+	val channelIds: List<Int>,
+	val groupId: String?,
+	val order: Int,
+)
+
+private data class LegacyLiftVertexEntry(
+	val targetVertex: Int,
+	val originVertex: Int,
+	val weight: Float,
+)
+
+/**
+ * Lifts any legacy cross-mesh bindings (`ir.glues`) once at load/prepare time into per-mesh
+ * independent [DeformInfluence] (`WEIGHTED_SUM`) entries via exact symbolic linear expansion.
+ */
+private fun liftLegacyGlues(
+	ir: RigIR,
+	channelOverrides: Map<Pair<String, Channel>, ChannelValue> = emptyMap(),
+): RigIR {
+	if (ir.glues.isEmpty()) return ir
+	val meshById = ir.meshes.associateBy { it.id }
+	val dynamicChannels = ArrayList<KeyGrid<ChannelValue>>()
+	val state = HashMap<String, HashMap<Int, MutableMap<LegacyLiftTermKey, LegacyLiftTermMeta>>>()
+
+	fun exprOf(meshId: String, vertex: Int): MutableMap<LegacyLiftTermKey, LegacyLiftTermMeta> {
+		val byVertex = state.getOrPut(meshId) { HashMap() }
+		return byVertex.getOrPut(vertex) {
+			LinkedHashMap<LegacyLiftTermKey, LegacyLiftTermMeta>().apply {
+				put(LegacyLiftTermKey(meshId, vertex, emptyList()), LegacyLiftTermMeta(1f, null, -1))
+			}
+		}
 	}
+
+	fun mergeInto(
+		target: MutableMap<LegacyLiftTermKey, LegacyLiftTermMeta>,
+		key: LegacyLiftTermKey,
+		deltaWeight: Float,
+		groupId: String?,
+		order: Int,
+	) {
+		if (abs(deltaWeight) < LEGACY_LIFT_WEIGHT_EPS) return
+		val prev = target[key]
+		if (prev == null) {
+			target[key] = LegacyLiftTermMeta(deltaWeight, groupId, order)
+		} else {
+			val nextWeight = prev.weight + deltaWeight
+			if (abs(nextWeight) < LEGACY_LIFT_WEIGHT_EPS) {
+				target.remove(key)
+			} else {
+				target[key] = LegacyLiftTermMeta(nextWeight, prev.groupId ?: groupId, if (prev.order >= 0) prev.order else order)
+			}
+		}
+	}
+
+	for ((glueIndex, glue) in ir.glues.withIndex()) {
+		val meshA = meshById[glue.meshA] ?: continue
+		val meshB = meshById[glue.meshB] ?: continue
+		val vertCountA = (meshA.geometry?.positions?.size ?: 0) / 2
+		val vertCountB = (meshB.geometry?.positions?.size ?: 0) / 2
+		if (vertCountA == 0 || vertCountB == 0 || glue.pairs.isEmpty()) continue
+
+		val groupId = glue.id?.takeIf { it.isNotEmpty() } ?: "Seam_${glue.meshA}_${glue.meshB}_$glueIndex"
+		val override = channelOverrides.takeIf { it.isNotEmpty() }?.let {
+			glue.id?.let { id -> it[id to Channel.GLUE_INTENSITY] }
+				?: it["${glue.meshA}->${glue.meshB}" to Channel.GLUE_INTENSITY]
+		} as? ChannelValue.Scalar
+		val dynamicTrack = if (override != null) null else glue.channels[Channel.GLUE_INTENSITY]
+		val dynamicChannelId = if (dynamicTrack != null) {
+			dynamicChannels.add(dynamicTrack)
+			dynamicChannels.lastIndex
+		} else {
+			-1
+		}
+		val staticIntensity = when {
+			override != null -> override.value
+			dynamicTrack == null -> glue.intensity
+			else -> 1f
+		}
+		if (dynamicTrack == null && abs(staticIntensity) < LEGACY_LIFT_WEIGHT_EPS) continue
+
+		for (pair in glue.pairs) {
+			if (pair.a !in 0 until vertCountA || pair.b !in 0 until vertCountB) continue
+			if (abs(pair.weightA) < LEGACY_LIFT_WEIGHT_EPS && abs(pair.weightB) < LEGACY_LIFT_WEIGHT_EPS) continue
+
+			val snapA = exprOf(glue.meshA, pair.a).toMap()
+			val snapB = exprOf(glue.meshB, pair.b).toMap()
+
+			fun applyUpdate(
+				targetMesh: String,
+				targetVertex: Int,
+				selfSnap: Map<LegacyLiftTermKey, LegacyLiftTermMeta>,
+				otherSnap: Map<LegacyLiftTermKey, LegacyLiftTermMeta>,
+				weight: Float,
+			) {
+				if (abs(weight) < LEGACY_LIFT_WEIGHT_EPS) return
+				val next = LinkedHashMap<LegacyLiftTermKey, LegacyLiftTermMeta>()
+				if (dynamicChannelId < 0) {
+					val f = weight * staticIntensity
+					val invF = 1f - f
+					for ((k, meta) in selfSnap) {
+						mergeInto(next, k, meta.weight * invF, meta.groupId, meta.order)
+					}
+					for ((k, meta) in otherSnap) {
+						val g = meta.groupId ?: groupId
+						val o = if (meta.order >= 0) meta.order else glueIndex
+						mergeInto(next, k, meta.weight * f, g, o)
+					}
+				} else {
+					for ((k, meta) in selfSnap) {
+						mergeInto(next, k, meta.weight, meta.groupId, meta.order)
+					}
+					for ((k, meta) in otherSnap) {
+						val nextCh = (k.channelIds + dynamicChannelId).sorted()
+						val g = meta.groupId ?: groupId
+						val o = if (meta.order >= 0) meta.order else glueIndex
+						mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), meta.weight * weight, g, o)
+					}
+					for ((k, meta) in selfSnap) {
+						val nextCh = (k.channelIds + dynamicChannelId).sorted()
+						val g = meta.groupId ?: groupId
+						val o = if (meta.order >= 0) meta.order else glueIndex
+						mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), -meta.weight * weight, g, o)
+					}
+				}
+				state.getOrPut(targetMesh) { HashMap() }[targetVertex] = next
+			}
+
+			applyUpdate(glue.meshA, pair.a, snapA, snapB, pair.weightA)
+			applyUpdate(glue.meshB, pair.b, snapB, snapA, pair.weightB)
+		}
+	}
+
+	if (state.isEmpty()) return ir.copy(glues = emptyList())
+
+	val liftedMeshes = ir.meshes.map { mesh ->
+		val byVertex = state[mesh.id] ?: return@map mesh
+		val buckets = LinkedHashMap<LegacyLiftBucketKey, ArrayList<LegacyLiftVertexEntry>>()
+		for (v in byVertex.keys.sorted()) {
+			val terms = byVertex[v] ?: continue
+			for ((key, meta) in terms) {
+				if (key.originMesh == mesh.id && key.originVertex == v) continue
+				if (abs(meta.weight) < LEGACY_LIFT_WEIGHT_EPS) continue
+				val bucketKey = LegacyLiftBucketKey(
+					originMesh = key.originMesh,
+					channelIds = key.channelIds,
+					groupId = meta.groupId,
+					order = if (meta.order >= 0) meta.order else 0,
+				)
+				buckets.getOrPut(bucketKey) { ArrayList() }.add(LegacyLiftVertexEntry(v, key.originVertex, meta.weight))
+			}
+		}
+		if (buckets.isEmpty()) return@map mesh
+
+		val lifted = ArrayList<DeformInfluence>(buckets.size)
+		for ((bucketKey, allEntries) in buckets) {
+			val srcMesh = meshById[bucketKey.originMesh] ?: continue
+			val srcBase = srcMesh.geometry?.positions?.shared() ?: continue
+			val tracks = bucketKey.channelIds.map { dynamicChannels[it] }
+			val layers = partitionUniqueLiftVertices(allEntries)
+			for ((layerIdx, entries) in layers.withIndex()) {
+				val count = entries.size
+				val vertexIndices = IntArray(count)
+				val weights = FloatArray(count)
+				val restPositions = FloatArray(count * 2)
+				val originVertices = IntArray(count)
+				for (i in 0 until count) {
+					val e = entries[i]
+					vertexIndices[i] = e.targetVertex
+					weights[i] = e.weight
+					originVertices[i] = e.originVertex
+					val srcIdx = e.originVertex * 2
+					if (srcIdx + 1 < srcBase.size) {
+						restPositions[i * 2] = srcBase[srcIdx]
+						restPositions[i * 2 + 1] = srcBase[srcIdx + 1]
+					}
+				}
+				val slicedOffsets = sliceLiftOffsets(srcMesh.offsets, originVertices)
+				val slicedShapes = sliceLiftShapes(srcMesh.shapes, originVertices)
+				val idSuffix = if (layerIdx == 0) "" else "_$layerIdx"
+				val infId = bucketKey.groupId?.let { "${it}_${mesh.id}$idSuffix" }
+				lifted.add(
+					DeformInfluence(
+						source = InfluenceSource.DeformerChain(srcMesh.parent),
+						weights = Floats.wrap(weights),
+						blendMode = InfluenceBlendMode.WEIGHTED_SUM,
+						vertexIndices = Ints.wrap(vertexIndices),
+						intensity = 1f,
+						intensityChannels = tracks,
+						sourceRestPositions = Floats.wrap(restPositions),
+						localOffsets = slicedOffsets,
+						localShapes = slicedShapes,
+						id = infId,
+						groupId = bucketKey.groupId,
+						order = bucketKey.order,
+					),
+				)
+			}
+		}
+		if (lifted.isEmpty()) mesh else mesh.copy(influences = mesh.influences + lifted)
+	}
+	return ir.copy(meshes = liftedMeshes, glues = emptyList())
+}
+
+private fun partitionUniqueLiftVertices(entries: List<LegacyLiftVertexEntry>): List<List<LegacyLiftVertexEntry>> {
+	val layers = ArrayList<ArrayList<LegacyLiftVertexEntry>>()
+	val seenPerLayer = ArrayList<HashSet<Int>>()
+	for (entry in entries) {
+		var placed = false
+		for (i in layers.indices) {
+			if (seenPerLayer[i].add(entry.targetVertex)) {
+				layers[i].add(entry)
+				placed = true
+				break
+			}
+		}
+		if (!placed) {
+			layers.add(arrayListOf(entry))
+			seenPerLayer.add(hashSetOf(entry.targetVertex))
+		}
+	}
+	return layers
+}
+
+private fun sliceLiftOffsets(grid: KeyGrid<MeshOffsets>?, originVertices: IntArray): KeyGrid<MeshOffsets>? {
+	if (grid == null || originVertices.isEmpty()) return null
+	var anyNonZero = false
+	val slicedCells = ArrayList<KeyCell<MeshOffsets>>(grid.cells.size)
+	for (cell in grid.cells) {
+		val srcDeltas = cell.form.deltas.shared()
+		val out = FloatArray(originVertices.size * 2)
+		for (i in originVertices.indices) {
+			val srcIdx = originVertices[i] * 2
+			if (srcIdx + 1 < srcDeltas.size) {
+				val dx = srcDeltas[srcIdx]
+				val dy = srcDeltas[srcIdx + 1]
+				out[i * 2] = dx
+				out[i * 2 + 1] = dy
+				if (dx != 0f || dy != 0f) anyNonZero = true
+			}
+		}
+		slicedCells.add(KeyCell(cell.coordinate, MeshOffsets(Floats.wrap(out))))
+	}
+	return if (anyNonZero) KeyGrid(grid.axes, slicedCells) else null
+}
+
+private fun sliceLiftShapes(bindings: List<BlendBinding<MeshShape>>, originVertices: IntArray): List<BlendBinding<MeshShape>> {
+	if (bindings.isEmpty() || originVertices.isEmpty()) return emptyList()
+	val result = ArrayList<BlendBinding<MeshShape>>()
+	for (binding in bindings) {
+		var anyNonZero = false
+		val slicedShapes = binding.shapes.map { shape ->
+			if (shape == null) null
+			else {
+				val srcDeltas = shape.deltas.shared()
+				val out = FloatArray(originVertices.size * 2)
+				for (i in originVertices.indices) {
+					val srcIdx = originVertices[i] * 2
+					if (srcIdx + 1 < srcDeltas.size) {
+						val dx = srcDeltas[srcIdx]
+						val dy = srcDeltas[srcIdx + 1]
+						out[i * 2] = dx
+						out[i * 2 + 1] = dy
+						if (dx != 0f || dy != 0f) anyNonZero = true
+					}
+				}
+				shape.copy(deltas = Floats.wrap(out))
+			}
+		}
+		if (anyNonZero) {
+			result.add(binding.copy(shapes = slicedShapes))
+		}
+	}
+	return result
 }
 
 /**

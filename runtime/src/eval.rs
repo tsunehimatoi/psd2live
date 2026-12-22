@@ -1,4 +1,4 @@
-//! Evaluates a rig at parameter values: keyform grids, blend shapes, the deformer chain and glue,
+//! Evaluates a rig at parameter values: keyform grids, blend shapes, the deformer chain and influences,
 //! producing every mesh's vertices in canvas pixels (y down) with its opacity, colors and draw order.
 
 use crate::advanced::Advanced;
@@ -200,7 +200,6 @@ pub(crate) struct ChannelState {
     screen: Rgb,
     flip_x: bool,
     flip_y: bool,
-    glue_intensity: f32,
 }
 
 fn apply_channels(channels: &Channels, values: &[f32], state: &mut ChannelState, scratch: &mut Vec<(usize, f32)>) {
@@ -237,7 +236,7 @@ fn apply_channels(channels: &Channels, values: &[f32], state: &mut ChannelState,
         match channel {
             Channel::DrawOrder => state.draw_order = scalar,
             Channel::Opacity => state.opacity = scalar,
-            Channel::GlueIntensity => state.glue_intensity = scalar,
+            Channel::GlueIntensity => {}
             Channel::MultiplyColor => state.multiply = color,
             Channel::ScreenColor => state.screen = color,
             Channel::FlipX | Channel::FlipY => {}
@@ -871,41 +870,6 @@ impl Evaluator {
             pose.part_screen.push(clamp_rgb(part.composite.screen));
         }
         composite_states(&rig.render, &rig.parts, values, defaults, cells, pose);
-
-        for glue in &rig.glues {
-            let mut state = ChannelState {
-                draw_order: 0.0, opacity: 1.0, multiply: WHITE, screen: BLACK, flip_x: false, flip_y: false, glue_intensity: glue.intensity,
-            };
-            apply_channels(&glue.channels, values, &mut state, cells);
-            let intensity = state.glue_intensity;
-            if glue.mesh_a == glue.mesh_b {
-                let vertices = &mut pose.vertices[glue.mesh_a];
-                for pair in &glue.pairs {
-                    for k in 0..2 {
-                        let a = pair.a * 2 + k;
-                        let b = pair.b * 2 + k;
-                        let (pa, pb) = (vertices[a], vertices[b]);
-                        vertices[a] = pa + (pb - pa) * pair.weight_a * intensity;
-                        vertices[b] = pb + (pa - pb) * pair.weight_b * intensity;
-                    }
-                }
-                continue;
-            }
-            let (a, b) = if glue.mesh_a < glue.mesh_b {
-                let (left, right) = pose.vertices.split_at_mut(glue.mesh_b);
-                (&mut left[glue.mesh_a], &mut right[0])
-            } else {
-                let (left, right) = pose.vertices.split_at_mut(glue.mesh_a);
-                (&mut right[0], &mut left[glue.mesh_b])
-            };
-            for pair in &glue.pairs {
-                let (pa, pb) = ([a[pair.a * 2], a[pair.a * 2 + 1]], [b[pair.b * 2], b[pair.b * 2 + 1]]);
-                for k in 0..2 {
-                    a[pair.a * 2 + k] = pa[k] + (pb[k] - pa[k]) * pair.weight_a * intensity;
-                    b[pair.b * 2 + k] = pb[k] + (pa[k] - pb[k]) * pair.weight_b * intensity;
-                }
-            }
-        }
         pose
     }
 }
@@ -1083,7 +1047,7 @@ fn mesh_local_with_scratch(
 }
 
 fn deformer_state(d: &Deformer, values: &[f32], cells: &mut Vec<(usize, f32)>) -> ChannelState {
-    let mut state = ChannelState { draw_order: 0.0, opacity: d.opacity, multiply: d.multiply, screen: d.screen, flip_x: false, flip_y: false, glue_intensity: 1.0 };
+    let mut state = ChannelState { draw_order: 0.0, opacity: d.opacity, multiply: d.multiply, screen: d.screen, flip_x: false, flip_y: false };
     if let DeformerKind::Rotation { flip_x, flip_y, .. } = d.kind {
         state.flip_x = flip_x;
         state.flip_y = flip_y;
@@ -1104,13 +1068,13 @@ fn composite_states(
     if let (Some(p), Some(c)) = (g.part, &g.composite) {
         if p < pose.part_opacity.len() {
             let mut state = ChannelState {
-                draw_order: 0.0, opacity: c.opacity, multiply: c.multiply, screen: c.screen, flip_x: false, flip_y: false, glue_intensity: 1.0,
+                draw_order: 0.0, opacity: c.opacity, multiply: c.multiply, screen: c.screen, flip_x: false, flip_y: false,
             };
             apply_channels(&g.channels, values, &mut state, cells);
             if let Some(part) = parts.get(p) {
                 if !part.shapes.is_empty() {
                     let mut base = ChannelState {
-                        draw_order: 0.0, opacity: c.opacity, multiply: c.multiply, screen: c.screen, flip_x: false, flip_y: false, glue_intensity: 1.0,
+                        draw_order: 0.0, opacity: c.opacity, multiply: c.multiply, screen: c.screen, flip_x: false, flip_y: false,
                     };
                     apply_channels(&g.channels, defaults, &mut base, cells);
                     for binding in &part.shapes {
@@ -1427,7 +1391,7 @@ fn apply_influences(
 
 fn part_state(part: &Part, values: &[f32], cells: &mut Vec<(usize, f32)>) -> ChannelState {
     let mut state = ChannelState {
-        draw_order: part.draw_order as f32, opacity: 1.0, multiply: WHITE, screen: BLACK, flip_x: false, flip_y: false, glue_intensity: 1.0,
+        draw_order: part.draw_order as f32, opacity: 1.0, multiply: WHITE, screen: BLACK, flip_x: false, flip_y: false,
     };
     apply_channels(&part.channels, values, &mut state, cells);
     state
@@ -1435,7 +1399,7 @@ fn part_state(part: &Part, values: &[f32], cells: &mut Vec<(usize, f32)>) -> Cha
 
 fn mesh_state(mesh: &Mesh, values: &[f32], cells: &mut Vec<(usize, f32)>) -> ChannelState {
     let mut state = ChannelState {
-        draw_order: mesh.draw_order, opacity: mesh.opacity, multiply: mesh.multiply, screen: mesh.screen, flip_x: false, flip_y: false, glue_intensity: 1.0,
+        draw_order: mesh.draw_order, opacity: mesh.opacity, multiply: mesh.multiply, screen: mesh.screen, flip_x: false, flip_y: false,
     };
     apply_channels(&mesh.channels, values, &mut state, cells);
     state

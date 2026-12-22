@@ -88,6 +88,8 @@ fn a_cut_vertex_can_follow_another_vertex_on_its_mesh() {
         id: "partition-follow".into(), mesh_a: 0, mesh_b: 0, intensity: 1.0,
         pairs: vec![GluePair { a: 2, b: 0, weight_a: 0.5, weight_b: 0.0 }], channels: vec![],
     });
+    rig.lift_legacy_glues().unwrap();
+    assert!(rig.glues.is_empty());
     let after = &evaluator.evaluate(&rig, &[30.0]).vertices[0];
     assert_eq!(&after[..4], &before[..4]);
     assert_eq!(&after[6..], &before[6..]);
