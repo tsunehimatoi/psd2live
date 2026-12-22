@@ -443,11 +443,61 @@ impl Advanced {
         skip
     }
 
-    /// Bone [d]'s canvas frame at [values] (normalized), a rig deformer or a virtual bone.
+    /// Bone [d]'s canvas frame at [values] (normalized), a rig deformer, native bone, or virtual bone.
     pub fn bone_frame(&mut self, rig: &Rig, values: &[f32], d: usize) -> Option<Affine> {
-        let mut needed = vec![false; rig.deformer_count_with_bones()];
+        let deformer_count = rig.deformers.len();
+        let native_total = deformer_count + rig.bones.len();
+        if !rig.bones.is_empty() && d < native_total {
+            let mut needed = vec![false; native_total];
+            let mut at = Some(d);
+            while let Some(i) = at {
+                if i >= native_total || needed[i] {
+                    break;
+                }
+                needed[i] = true;
+                at = if i < deformer_count {
+                    rig.deformers[i].parent
+                } else {
+                    rig.bones[i - deformer_count].parent
+                };
+            }
+            let defaults: Vec<f32> = rig.parameters.iter().map(|p| p.normalize(p.default)).collect();
+            let mut cells = std::mem::take(&mut self.cells);
+            let mut frames: Vec<Option<Transform>> = vec![None; native_total];
+            let computed_order;
+            let order: &[usize] = if rig.transform_order.len() == native_total {
+                &rig.transform_order
+            } else {
+                computed_order = Rig::compute_transform_order(&rig.deformers, &rig.bones).unwrap_or_else(|_| (0..native_total).collect());
+                &computed_order
+            };
+            for &idx in order {
+                if idx >= native_total || !needed[idx] {
+                    continue;
+                }
+                if idx < deformer_count {
+                    let def = &rig.deformers[idx];
+                    let parent = def.parent.and_then(|p| frames.get(p)?.as_ref());
+                    frames[idx] = Some(deformer_frame(def, parent, values, &defaults, &mut cells, self.arc(rig, idx)).0);
+                } else {
+                    let b = &rig.bones[idx - deformer_count];
+                    let parent = b.parent.and_then(|p| frames.get(p)?.as_ref());
+                    frames[idx] = Some(crate::eval::bone_frame(b, parent, values, &defaults, &mut cells));
+                }
+            }
+            self.cells = cells;
+            return frames[d].as_ref().and_then(Affine::of);
+        }
+        let total = rig.deformer_count_with_bones();
+        if d >= total {
+            return None;
+        }
+        let mut needed = vec![false; total];
         let mut at = Some(d);
         while let Some(i) = at {
+            if i >= total || needed[i] {
+                break;
+            }
             needed[i] = true;
             at = rig.deformer_or_bone(i).parent;
         }
@@ -484,7 +534,7 @@ impl Advanced {
             let sim = &rig.extensions.simulations[k];
             let colliders = if collide { self.place_colliders(rig, sim, values, pose) } else { Vec::new() };
             let run = &mut self.runs[k];
-            if !run.place(sim, pose) {
+            if !run.place(rig, sim, pose) {
                 continue;
             }
             self.placed.extend_from_slice(&colliders);
@@ -508,7 +558,8 @@ impl Advanced {
                 }
                 let mut max_disp = 0.0f32;
                 for (spec, placed) in active_specs.iter().filter(|s| (s.sim_mask & sim_bit) != 0).zip(run.state.mesh_colliders.iter_mut()) {
-                    if let Some(verts) = pose.vertices.get(spec.mesh) {
+                    let verts = pose.vertices_for(rig, spec.mesh);
+                    if !verts.is_empty() {
                         max_disp = max_disp.max(placed.update_pose(verts));
                     }
                 }
@@ -524,9 +575,9 @@ impl Advanced {
                     if (w.sim_mask & sim_bit) == 0 { continue; }
                     let mut pts = Vec::with_capacity(w.points.len());
                     if let Some(m) = w.mesh {
-                        let Some(v) = pose.vertices.get(m) else { continue };
+                        let v = pose.vertices_for(rig, m);
                         if w.vertex * 2 + 1 >= v.len() { continue; }
-                        let rest = self.collider_mesh_rest.entry(m).or_insert_with(|| v.clone());
+                        let rest = self.collider_mesh_rest.entry(m).or_insert_with(|| v.to_vec());
                         let (cos_t, sin_t) = mesh_frame_rotation_canvas(rest, v, w.vertex, w.vertex);
                         let (ax, ay) = (v[w.vertex * 2], v[w.vertex * 2 + 1]);
                         for pair in w.points.chunks_exact(2) {
@@ -577,7 +628,7 @@ impl Advanced {
                     run.remain -= h;
                 }
             }
-            run.draw(sim, pose, sim.fps);
+            run.draw(rig, sim, pose, sim.fps);
         }
         // Decay transient inertia automatically every frame so cloth settles cleanly when velocity/accel is 0.
         let decay = (-18.0 * dt.max(0.0)).exp();
@@ -594,7 +645,7 @@ impl Advanced {
         }
         for (run, sim) in self.runs.iter().zip(&rig.extensions.simulations) {
             if run.started {
-                run.draw(sim, pose, sim.fps);
+                run.draw(rig, sim, pose, sim.fps);
             }
         }
     }
@@ -616,7 +667,7 @@ impl Advanced {
             let c = &rig.extensions.colliders[c];
             let (a, b) = match (c.mesh, c.deformer) {
                 (Some(m), _) => {
-                    let v = &pose.vertices[m];
+                    let v = pose.vertices_for(rig, m);
                     if c.vertex_a * 2 + 1 >= v.len() || c.vertex_b * 2 + 1 >= v.len() {
                         return None;
                     }
@@ -624,7 +675,7 @@ impl Advanced {
                     let mut pb = [v[c.vertex_b * 2], v[c.vertex_b * 2 + 1]];
                     if c.a[0] != 0.0 || c.a[1] != 0.0 || c.b[0] != 0.0 || c.b[1] != 0.0 {
                         // Rotate extended local offsets with the bound mesh's live 2D orientation (matches SimScene.kt).
-                        let rest = self.collider_mesh_rest.entry(m).or_insert_with(|| v.clone());
+                        let rest = self.collider_mesh_rest.entry(m).or_insert_with(|| v.to_vec());
                         let (cos_t, sin_t) = mesh_frame_rotation_canvas(rest, v, c.vertex_a, c.vertex_b);
                         pa[0] += c.a[0] * cos_t - c.a[1] * sin_t;
                         pa[1] += c.a[0] * sin_t + c.a[1] * cos_t;
@@ -863,11 +914,11 @@ impl SimRun {
 
     /// Goals and anchors from [pose]: each target vertex where the rig puts it, each pin on its own vertex or the
     /// vertex it follows. False when a target is missing from the pose.
-    fn place(&mut self, sim: &sim::Simulation, pose: &Pose) -> bool {
+    fn place(&mut self, rig: &Rig, sim: &sim::Simulation, pose: &Pose) -> bool {
         let s = &mut self.state;
         for (k, &(mesh, first)) in sim.targets.iter().enumerate() {
             let end = sim.targets.get(k + 1).map_or(sim.particles(), |t| t.1);
-            let v = &pose.vertices[mesh];
+            let v = pose.vertices_for(rig, mesh);
             if v.len() < (end - first) * 2 {
                 return false;
             }
@@ -878,7 +929,14 @@ impl SimRun {
         }
         for i in 0..sim.particles() {
             let (x, y) = match sim.anchors[i] {
-                Some((m, v)) => (pose.vertices[m][v * 2], -pose.vertices[m][v * 2 + 1]),
+                Some((m, v)) => {
+                    let verts = pose.vertices_for(rig, m);
+                    if v * 2 + 1 < verts.len() {
+                        (verts[v * 2], -verts[v * 2 + 1])
+                    } else {
+                        (s.goal_x[i], s.goal_y[i])
+                    }
+                }
                 None => (s.goal_x[i], s.goal_y[i]),
             };
             s.anchor_x[i] = x;
@@ -912,11 +970,15 @@ impl SimRun {
     }
 
     /// The particles over the targets in [pose], between the last two steps by the time left over.
-    fn draw(&self, sim: &sim::Simulation, pose: &mut Pose, fps: f32) {
+    fn draw(&self, rig: &Rig, sim: &sim::Simulation, pose: &mut Pose, fps: f32) {
         let alpha = (self.remain * fps).clamp(0.0, 1.0);
         for (k, &(mesh, first)) in sim.targets.iter().enumerate() {
             let end = sim.targets.get(k + 1).map_or(sim.particles(), |t| t.1);
-            let out = &mut pose.vertices[mesh];
+            let host = rig.host_mesh_index(mesh);
+            let Some(out) = pose.vertices.get_mut(host) else { continue };
+            if out.len() < (end - first) * 2 {
+                continue;
+            }
             for j in 0..end - first {
                 let i = (first + j) * 2;
                 let (px, py) = (self.previous[i], self.previous[i + 1]);

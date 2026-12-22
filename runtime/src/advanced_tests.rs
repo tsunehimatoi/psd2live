@@ -408,3 +408,83 @@ fn incremental_eval_matches_fresh_eval_across_advanced_modes_and_toggles() {
         );
     }
 }
+
+#[test]
+fn native_bone_collider_and_surface_slice_anchors_resolve_without_panic() {
+    let mut rig = hanging();
+    // Add a parameter + a native Bone (at transform index = deformers.len() = 0) that rotates 90 deg.
+    rig.parameters.push(Parameter {
+        id: "Turn".into(), name: "Turn".into(), min: 0.0, max: 90.0, default: 0.0, blend: false, repeat: false,
+    });
+    let bone = Bone {
+        id: "B_coll".into(), name: "B_coll".into(), parent: None, part: None,
+        visible: true, enabled: true, flip_x: false, flip_y: false,
+        rest_x: 10.0, rest_y: 20.0, rest_angle: 0.0, length: 40.0,
+        pivot: Some(axis_grid(0, &[0.0, 90.0], vec![
+            Pivot { x: 10.0, y: 20.0, angle: 0.0, scale: 1.0 },
+            Pivot { x: 10.0, y: 20.0, angle: 90.0, scale: 1.0 },
+        ])),
+        shapes: vec![],
+    };
+    let bone_transform_idx = rig.deformers.len();
+    rig.bones.push(bone);
+    rig.transform_order = Rig::compute_transform_order(&rig.deformers, &rig.bones).unwrap();
+
+    // Add a SurfaceSlice sharing host mesh 0's deformed vertices.
+    let slice_idx = rig.meshes.len();
+    rig.meshes.push(Mesh {
+        id: "strand_slice".into(), name: "strand_slice".into(), parent: None,
+        blend: 0, alpha_blend: 0, masked_by: vec![], invert_mask: false, culling: false,
+        visible: true, page: -1,
+        geometry: Some(Geometry { positions: vec![], uvs: vec![0.0; 10], indices: vec![0, 1, 2] }),
+        offsets: None, channels: vec![], draw_order: 501.0, opacity: 1.0, multiply: WHITE, screen: BLACK,
+        shapes: vec![], influences: vec![], slice_of: Some(0), slice_shapes: vec![],
+    });
+    // Point simulation target + pin anchor + mesh-attached collider + wall collider at the SurfaceSlice,
+    // and attach a second collider to the native Bone!
+    rig.extensions.simulations[0].targets = vec![(slice_idx, 0)];
+    rig.extensions.simulations[0].anchors[0] = Some((slice_idx, 0));
+    rig.extensions.colliders.clear();
+    rig.extensions.colliders.push(Collider {
+        id: "bone_ball".into(), capsule: false, deformer: Some(bone_transform_idx), mesh: None,
+        vertex_a: 0, vertex_b: 0, a: [20.0, 0.0], b: [20.0, 0.0], radius_a: 12.0, radius_b: 12.0, friction: 0.2,
+        mode: 0, stiffness: 1.0, restitution: 0.0, normal_angle: 90.0, open_arc_start: 0.0, open_arc_sweep: 0.0, inside: false,
+    });
+    rig.extensions.colliders.push(Collider {
+        id: "slice_ball".into(), capsule: false, deformer: None, mesh: Some(slice_idx),
+        vertex_a: 0, vertex_b: 0, a: [0.0, 0.0], b: [0.0, 0.0], radius_a: 8.0, radius_b: 8.0, friction: 0.1,
+        mode: 0, stiffness: 1.0, restitution: 0.0, normal_angle: 90.0, open_arc_start: 0.0, open_arc_sweep: 0.0, inside: false,
+    });
+    rig.extensions.simulations[0].colliders = vec![0, 1];
+    rig.extensions.wall_colliders.push(WallCollider {
+        id: "slice_wall".into(), mesh: Some(slice_idx), vertex: 0,
+        points: vec![0.0, 0.0, 20.0, 0.0], open_segments: vec![],
+        two_sided: true, flip_normal: false, friction: 0.1, stiffness: 1.0, restitution: 0.0, sim_mask: u32::MAX,
+    });
+
+    let mut adv = Advanced::new();
+    // Verify `bone_frame` resolves the native bone at Turn=90 deg directly (before/without pose.deformers):
+    // local (20, 0) rotated 90 deg around (10, 20) -> (10, 40) in canvas space (Y down).
+    let frame = adv.bone_frame(&rig, &[90.0], bone_transform_idx).expect("native bone frame");
+    let pt = frame.apply(20.0, 0.0);
+    assert!((pt[0] - 10.0).abs() < 1e-3 && (pt[1] - 40.0).abs() < 1e-3, "bone_frame applied={pt:?}");
+
+    // Step simulation with SIM | COLLISION enabled at Turn=90 deg: must not panic on SurfaceSlice target/anchor/wall/collider
+    // and must place the native-bone collider at (10, 40).
+    let enabled = adv.set(&rig, crate::advanced::SIM | crate::advanced::COLLISION);
+    assert_eq!(enabled, crate::advanced::SIM | crate::advanced::COLLISION);
+    let mut ev = Evaluator::new();
+    for frame in 0..5 {
+        let dt = if frame == 0 { 0.0 } else { 1.0 / 60.0 };
+        ev.evaluate_ext(&rig, &[90.0], Some(&mut adv));
+        adv.step_simulations(&rig, &[90.0], dt, &mut ev.pose);
+    }
+    let placed: Vec<[f32; 6]> = adv.placed_colliders().collect();
+    assert_eq!(placed.len(), 2);
+    assert!(
+        (placed[0][0] - 10.0).abs() < 1e-3 && (placed[0][1] - 40.0).abs() < 1e-3,
+        "native-bone collider placed at {:?}, expected (10, 40)",
+        placed[0]
+    );
+    assert!(ev.pose.vertices[0].iter().all(|v| v.is_finite()));
+}

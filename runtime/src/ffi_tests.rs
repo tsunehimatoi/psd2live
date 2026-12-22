@@ -987,3 +987,86 @@ fn dynamic_mesh_changes_and_shared_eval_plan_with_bones_and_overrides() {
         p2l_rig_free(b);
     }
 }
+
+#[test]
+fn surface_slice_reports_vertex_changes_bounds_and_hit_test_via_ffi() {
+    let mut host = mesh("Host", None, vec![0.0, 0.0, 40.0, 0.0, 40.0, 40.0, 0.0, 40.0]);
+    host.geometry = Some(Geometry {
+        positions: vec![0.0, 0.0, 40.0, 0.0, 40.0, 40.0, 0.0, 40.0],
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+        indices: vec![0, 1, 2, 0, 2, 3],
+    });
+    host.offsets = Some(
+        Grid::new(
+            vec![Axis { parameter: 0, keys: vec![0.0, 1.0] }],
+            vec![
+                (vec![0], vec![0.0; 8]),
+                (vec![1], vec![20.0, 10.0, 20.0, 10.0, 20.0, 10.0, 20.0, 10.0]),
+            ],
+        )
+        .unwrap(),
+    );
+    let slice = Mesh {
+        id: "Slice".into(),
+        name: "Slice".into(),
+        parent: None,
+        blend: 0,
+        alpha_blend: 0,
+        masked_by: vec![],
+        invert_mask: false,
+        culling: false,
+        visible: true,
+        page: -1,
+        geometry: Some(Geometry {
+            positions: vec![],
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+            indices: vec![0, 1, 2, 0, 2, 3],
+        }),
+        offsets: None,
+        channels: vec![],
+        draw_order: 600.0,
+        opacity: 1.0,
+        multiply: WHITE,
+        screen: BLACK,
+        shapes: vec![],
+        influences: vec![],
+        slice_of: Some(0),
+        slice_shapes: vec![],
+    };
+    let mut r = rig(vec![parameter("Shift", 0.0, 1.0, 0.0)], vec![], vec![host, slice]);
+    r.render.children = vec![RenderNode::Mesh(0), RenderNode::Mesh(1)];
+    r.hit_areas = vec![("HitSlice".into(), "Slice".into(), vec![1])];
+
+    let model = Arc::into_raw(read_model(|| Ok(r)).unwrap());
+    unsafe {
+        let h = p2l_rig_create(model, ptr::null_mut(), 0);
+        assert!(!h.is_null());
+        p2l_model_free(model);
+
+        // Idle frame after load: no changes yet.
+        p2l_evaluate(h);
+        assert_eq!(p2l_mesh_changes(h, 1), MESH_VISIBLE);
+
+        // Bounds and hit test at rest [0..40, 0..40].
+        let (mut x0, mut y0, mut x1, mut y1) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        assert!(p2l_mesh_bounds(h, 1, &mut x0, &mut y0, &mut x1, &mut y1));
+        assert_eq!([x0, y0, x1, y1], [0.0, 0.0, 40.0, 40.0]);
+        let (mut area, mut mesh_idx, mut u, mut v, mut occ) = (-1i32, -1i32, 0.0f32, 0.0f32, false);
+        assert!(p2l_hit_test_ex(h, 20.0, 20.0, 0, &mut area, &mut mesh_idx, &mut u, &mut v, &mut occ));
+        assert_eq!((area, mesh_idx, occ), (0, 1, false));
+
+        // Deforming the host mesh MUST flag MESH_VERTICES_CHANGED on the SurfaceSlice too!
+        p2l_set_parameter(h, 0, 1.0);
+        p2l_evaluate(h);
+        assert_eq!(p2l_mesh_changes(h, 0), MESH_VISIBLE | MESH_VERTICES_CHANGED);
+        assert_eq!(p2l_mesh_changes(h, 1), MESH_VISIBLE | MESH_VERTICES_CHANGED);
+        assert!(p2l_mesh_bounds(h, 1, &mut x0, &mut y0, &mut x1, &mut y1));
+        assert_eq!([x0, y0, x1, y1], [20.0, 10.0, 60.0, 50.0]);
+
+        // Second evaluation at same parameter clears MESH_VERTICES_CHANGED on the slice.
+        p2l_evaluate(h);
+        assert_eq!(p2l_mesh_changes(h, 1), MESH_VISIBLE);
+
+        p2l_rig_free(h);
+    }
+}

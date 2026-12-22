@@ -70,17 +70,299 @@ public object P2lrt {
 	internal fun extends(clip: Clip): Boolean =
 		clip.events.isNotEmpty() || clip.targetCurves.isNotEmpty() || clip.curves.any { it.fadeIn != null || it.fadeOut != null }
 
-	/** What version 1 cannot hold of [ir]: vertical physics and the clips' extensions. */
+	/** What version 1 cannot hold of [ir]: vertical physics, physics forces, clips' extensions, hit areas, native bones, influences, and surface slices. */
 	public fun version1Losses(ir: RigIR): List<LossEntry> = buildList {
 		if (usesVertical(ir)) add(LossEntry("*", Feature.PHYSICS, Handling.DROPPED, note = "Version 1 has no vertical physics travel; its inputs and outputs are left out"))
+		if (usesPhysicsForces(ir)) add(LossEntry("*", Feature.PHYSICS, Handling.DROPPED, note = "Version 1 has no custom physics gravity or wind forces"))
 		for (c in ir.clips.filter(::extends)) {
 			add(LossEntry(c.id, Feature.TIMELINE, Handling.DROPPED, note = "Version 1 has no clip events, part or rig opacity curves, blink or lip sync effects or curve fades"))
 		}
 		for (h in ir.hitAreas) add(LossEntry(h.id, Feature.STRUCTURE, Handling.DROPPED, note = "Version 1 has no hit areas"))
+		for (b in ir.bones) add(LossEntry(b.id, Feature.BONES, Handling.DROPPED, note = "Version 1 has no native bones"))
+		for (m in ir.meshes) {
+			if (m.influences.isNotEmpty()) {
+				add(LossEntry(m.id, Feature.SKINNING, Handling.DROPPED, note = "Version 1 has no mesh deform influences"))
+			}
+		}
+		for (s in ir.surfaceSlices) add(LossEntry(s.id, Feature.STRUCTURE, Handling.DROPPED, note = "Version 1 has no surface slices"))
 	}
 
 	public fun write(ir: RigIR, options: Options = Options()): ByteArray =
-		if (options.version == 1) Writer(ir, Out(null), false).v1() else Writer(ir, Out(Strings(), options.compactFloats), options.stripNames, options.compactFloats).v2(options)
+		if (options.version == 1) {
+			Writer(ir, Out(null), false).v1()
+		} else {
+			val prepared = if (ir.glues.isNotEmpty()) liftLegacyGlues(ir) else ir
+			Writer(prepared, Out(Strings(), options.compactFloats), options.stripNames, options.compactFloats).v2(options)
+		}
+
+	private const val LEGACY_LIFT_WEIGHT_EPS: Float = 1e-7f
+
+	private data class LegacyLiftTermKey(
+		val originMesh: String,
+		val originVertex: Int,
+		val channelIds: List<Int>,
+	)
+
+	private data class LegacyLiftTermMeta(
+		val weight: Float,
+		val groupId: String?,
+		val order: Int,
+	)
+
+	private data class LegacyLiftBucketKey(
+		val originMesh: String,
+		val channelIds: List<Int>,
+		val groupId: String?,
+		val order: Int,
+	)
+
+	private data class LegacyLiftVertexEntry(
+		val targetVertex: Int,
+		val originVertex: Int,
+		val weight: Float,
+	)
+
+	/**
+	 * Lifts unlifted legacy cross-mesh bindings (`ir.glues`) into per-mesh independent
+	 * [DeformInfluence] (`WEIGHTED_SUM`) entries before v2 encoding so v2 emits zero `GLUE` chunks
+	 * without silently dropping glue deformation (matching `IrDeformEval.kt` and `rig.rs`).
+	 */
+	internal fun liftLegacyGlues(ir: RigIR): RigIR {
+		if (ir.glues.isEmpty()) return ir
+		val meshById = ir.meshes.associateBy { it.id }
+		val dynamicChannels = ArrayList<KeyGrid<ChannelValue>>()
+		val state = HashMap<String, HashMap<Int, MutableMap<LegacyLiftTermKey, LegacyLiftTermMeta>>>()
+
+		fun exprOf(meshId: String, vertex: Int): MutableMap<LegacyLiftTermKey, LegacyLiftTermMeta> {
+			val byVertex = state.getOrPut(meshId) { HashMap() }
+			return byVertex.getOrPut(vertex) {
+				LinkedHashMap<LegacyLiftTermKey, LegacyLiftTermMeta>().apply {
+					put(LegacyLiftTermKey(meshId, vertex, emptyList()), LegacyLiftTermMeta(1f, null, -1))
+				}
+			}
+		}
+
+		fun mergeInto(
+			target: MutableMap<LegacyLiftTermKey, LegacyLiftTermMeta>,
+			key: LegacyLiftTermKey,
+			deltaWeight: Float,
+			groupId: String?,
+			order: Int,
+		) {
+			if (abs(deltaWeight) < LEGACY_LIFT_WEIGHT_EPS) return
+			val prev = target[key]
+			if (prev == null) {
+				target[key] = LegacyLiftTermMeta(deltaWeight, groupId, order)
+			} else {
+				val nextWeight = prev.weight + deltaWeight
+				if (abs(nextWeight) < LEGACY_LIFT_WEIGHT_EPS) {
+					target.remove(key)
+				} else {
+					target[key] = LegacyLiftTermMeta(nextWeight, prev.groupId ?: groupId, if (prev.order >= 0) prev.order else order)
+				}
+			}
+		}
+
+		for ((glueIndex, glue) in ir.glues.withIndex()) {
+			val meshA = meshById[glue.meshA] ?: continue
+			val meshB = meshById[glue.meshB] ?: continue
+			val vertCountA = (meshA.geometry?.positions?.size ?: 0) / 2
+			val vertCountB = (meshB.geometry?.positions?.size ?: 0) / 2
+			if (vertCountA == 0 || vertCountB == 0 || glue.pairs.isEmpty()) continue
+
+			val groupId = glue.id?.takeIf { it.isNotEmpty() } ?: "Seam_${glue.meshA}_${glue.meshB}_$glueIndex"
+			val dynamicTrack = glue.channels[Channel.GLUE_INTENSITY]
+			val dynamicChannelId = if (dynamicTrack != null) {
+				dynamicChannels.add(dynamicTrack)
+				dynamicChannels.lastIndex
+			} else {
+				-1
+			}
+			val staticIntensity = if (dynamicTrack == null) glue.intensity else 1f
+			if (dynamicTrack == null && abs(staticIntensity) < LEGACY_LIFT_WEIGHT_EPS) continue
+
+			for (pair in glue.pairs) {
+				if (pair.a !in 0 until vertCountA || pair.b !in 0 until vertCountB) continue
+				if (abs(pair.weightA) < LEGACY_LIFT_WEIGHT_EPS && abs(pair.weightB) < LEGACY_LIFT_WEIGHT_EPS) continue
+
+				val snapA = exprOf(glue.meshA, pair.a).toMap()
+				val snapB = exprOf(glue.meshB, pair.b).toMap()
+
+				fun applyUpdate(
+					targetMesh: String,
+					targetVertex: Int,
+					selfSnap: Map<LegacyLiftTermKey, LegacyLiftTermMeta>,
+					otherSnap: Map<LegacyLiftTermKey, LegacyLiftTermMeta>,
+					weight: Float,
+				) {
+					if (abs(weight) < LEGACY_LIFT_WEIGHT_EPS) return
+					val next = LinkedHashMap<LegacyLiftTermKey, LegacyLiftTermMeta>()
+					if (dynamicChannelId < 0) {
+						val f = weight * staticIntensity
+						val invF = 1f - f
+						for ((k, meta) in selfSnap) mergeInto(next, k, meta.weight * invF, meta.groupId, meta.order)
+						for ((k, meta) in otherSnap) {
+							mergeInto(next, k, meta.weight * f, meta.groupId ?: groupId, if (meta.order >= 0) meta.order else glueIndex)
+						}
+					} else {
+						for ((k, meta) in selfSnap) mergeInto(next, k, meta.weight, meta.groupId, meta.order)
+						for ((k, meta) in otherSnap) {
+							val nextCh = (k.channelIds + dynamicChannelId).sorted()
+							mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), meta.weight * weight, meta.groupId ?: groupId, if (meta.order >= 0) meta.order else glueIndex)
+						}
+						for ((k, meta) in selfSnap) {
+							val nextCh = (k.channelIds + dynamicChannelId).sorted()
+							mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), -meta.weight * weight, meta.groupId ?: groupId, if (meta.order >= 0) meta.order else glueIndex)
+						}
+					}
+					state.getOrPut(targetMesh) { HashMap() }[targetVertex] = next
+				}
+
+				applyUpdate(glue.meshA, pair.a, snapA, snapB, pair.weightA)
+				applyUpdate(glue.meshB, pair.b, snapB, snapA, pair.weightB)
+			}
+		}
+
+		if (state.isEmpty()) return ir.copy(glues = emptyList())
+
+		val liftedMeshes = ir.meshes.map { mesh ->
+			val byVertex = state[mesh.id] ?: return@map mesh
+			val buckets = LinkedHashMap<LegacyLiftBucketKey, ArrayList<LegacyLiftVertexEntry>>()
+			for (v in byVertex.keys.sorted()) {
+				val terms = byVertex[v] ?: continue
+				for ((key, meta) in terms) {
+					if (key.originMesh == mesh.id && key.originVertex == v) continue
+					if (abs(meta.weight) < LEGACY_LIFT_WEIGHT_EPS) continue
+					val bucketKey = LegacyLiftBucketKey(
+						originMesh = key.originMesh,
+						channelIds = key.channelIds,
+						groupId = meta.groupId,
+						order = if (meta.order >= 0) meta.order else 0,
+					)
+					buckets.getOrPut(bucketKey) { ArrayList() }.add(LegacyLiftVertexEntry(v, key.originVertex, meta.weight))
+				}
+			}
+			if (buckets.isEmpty()) return@map mesh
+
+			val lifted = ArrayList<DeformInfluence>(buckets.size)
+			for ((bucketKey, allEntries) in buckets) {
+				val srcMesh = meshById[bucketKey.originMesh] ?: continue
+				val srcBase = srcMesh.geometry?.positions?.shared() ?: continue
+				val tracks = bucketKey.channelIds.map { dynamicChannels[it] }
+				val layers = partitionUniqueLiftVertices(allEntries)
+				for ((layerIdx, entries) in layers.withIndex()) {
+					val count = entries.size
+					val vertexIndices = IntArray(count)
+					val weights = FloatArray(count)
+					val restPositions = FloatArray(count * 2)
+					val originVertices = IntArray(count)
+					for (i in 0 until count) {
+						val e = entries[i]
+						vertexIndices[i] = e.targetVertex
+						weights[i] = e.weight
+						originVertices[i] = e.originVertex
+						val srcIdx = e.originVertex * 2
+						if (srcIdx + 1 < srcBase.size) {
+							restPositions[i * 2] = srcBase[srcIdx]
+							restPositions[i * 2 + 1] = srcBase[srcIdx + 1]
+						}
+					}
+					val slicedOffsets = sliceLiftOffsets(srcMesh.offsets, originVertices)
+					val slicedShapes = sliceLiftShapes(srcMesh.shapes, originVertices)
+					val idSuffix = if (layerIdx == 0) "" else "_$layerIdx"
+					val infId = bucketKey.groupId?.let { "${it}_${mesh.id}$idSuffix" }
+					lifted.add(
+						DeformInfluence(
+							source = InfluenceSource.DeformerChain(srcMesh.parent),
+							weights = Floats.wrap(weights),
+							blendMode = InfluenceBlendMode.WEIGHTED_SUM,
+							vertexIndices = Ints.wrap(vertexIndices),
+							intensity = 1f,
+							intensityChannels = tracks,
+							sourceRestPositions = Floats.wrap(restPositions),
+							localOffsets = slicedOffsets,
+							localShapes = slicedShapes,
+							id = infId,
+							groupId = bucketKey.groupId,
+							order = bucketKey.order,
+						),
+					)
+				}
+			}
+			if (lifted.isEmpty()) mesh else mesh.copy(influences = mesh.influences + lifted)
+		}
+		return ir.copy(meshes = liftedMeshes, glues = emptyList())
+	}
+
+	private fun partitionUniqueLiftVertices(entries: List<LegacyLiftVertexEntry>): List<List<LegacyLiftVertexEntry>> {
+		val layers = ArrayList<ArrayList<LegacyLiftVertexEntry>>()
+		val seenPerLayer = ArrayList<HashSet<Int>>()
+		for (entry in entries) {
+			var placed = false
+			for (i in layers.indices) {
+				if (seenPerLayer[i].add(entry.targetVertex)) {
+					layers[i].add(entry)
+					placed = true
+					break
+				}
+			}
+			if (!placed) {
+				layers.add(arrayListOf(entry))
+				seenPerLayer.add(hashSetOf(entry.targetVertex))
+			}
+		}
+		return layers
+	}
+
+	private fun sliceLiftOffsets(grid: KeyGrid<MeshOffsets>?, originVertices: IntArray): KeyGrid<MeshOffsets>? {
+		if (grid == null || originVertices.isEmpty()) return null
+		var anyNonZero = false
+		val slicedCells = ArrayList<KeyCell<MeshOffsets>>(grid.cells.size)
+		for (cell in grid.cells) {
+			val srcDeltas = cell.form.deltas.shared()
+			val out = FloatArray(originVertices.size * 2)
+			for (i in originVertices.indices) {
+				val srcIdx = originVertices[i] * 2
+				if (srcIdx + 1 < srcDeltas.size) {
+					val dx = srcDeltas[srcIdx]
+					val dy = srcDeltas[srcIdx + 1]
+					out[i * 2] = dx
+					out[i * 2 + 1] = dy
+					if (dx != 0f || dy != 0f) anyNonZero = true
+				}
+			}
+			slicedCells.add(KeyCell(cell.coordinate, MeshOffsets(Floats.wrap(out))))
+		}
+		return if (anyNonZero) KeyGrid(grid.axes, slicedCells) else null
+	}
+
+	private fun sliceLiftShapes(bindings: List<BlendBinding<MeshShape>>, originVertices: IntArray): List<BlendBinding<MeshShape>> {
+		if (bindings.isEmpty() || originVertices.isEmpty()) return emptyList()
+		val result = ArrayList<BlendBinding<MeshShape>>()
+		for (binding in bindings) {
+			var anyNonZero = false
+			val slicedShapes = binding.shapes.map { shape ->
+				if (shape == null) null
+				else {
+					val srcDeltas = shape.deltas.shared()
+					val out = FloatArray(originVertices.size * 2)
+					for (i in originVertices.indices) {
+						val srcIdx = originVertices[i] * 2
+						if (srcIdx + 1 < srcDeltas.size) {
+							val dx = srcDeltas[srcIdx]
+							val dy = srcDeltas[srcIdx + 1]
+							out[i * 2] = dx
+							out[i * 2 + 1] = dy
+							if (dx != 0f || dy != 0f) anyNonZero = true
+						}
+					}
+					shape.copy(deltas = Floats.wrap(out))
+				}
+			}
+			if (anyNonZero) result.add(binding.copy(shapes = slicedShapes))
+		}
+		return result
+	}
 
 	/** Version 2's string table: each distinct string once, in first-use order; empty strings are not stored. */
 	private class Strings {
@@ -217,7 +499,15 @@ public object P2lrt {
 		}
 
 		private fun parameter(id: String) = parameterIndex[id] ?: throw IllegalArgumentException("Unknown parameter: $id")
-		private fun deformer(id: String?) = id?.let { transformIndex[it] ?: throw IllegalArgumentException("Unknown deformer/bone: $it") } ?: -1
+		private fun deformer(id: String?): Int {
+			if (id == null) return -1
+			if (v1Mode) {
+				deformerIndex[id]?.let { return it }
+				if (id in boneIndex) return -1
+				throw IllegalArgumentException("Unknown deformer: $id")
+			}
+			return transformIndex[id] ?: throw IllegalArgumentException("Unknown deformer/bone: $id")
+		}
 		private fun boneOnly(id: String) = boneIndex[id] ?: throw IllegalArgumentException("Unknown bone: $id")
 		private fun part(id: String?) = id?.let { partIndex[it] ?: throw IllegalArgumentException("Unknown part: $it") } ?: -1
 		private fun mesh(id: String) = meshIndex[id] ?: throw IllegalArgumentException("Unknown mesh: $id")
@@ -231,6 +521,8 @@ public object P2lrt {
 		}
 		/** Version 1 has no vertical travel: its physics leaves Y inputs and outputs out. */
 		private var vertical = true
+		/** Version 1 has no native bones or surface slices: bone parents become -1 and slice references are dropped. */
+		private var v1Mode = false
 		private fun physics(includeForces: Boolean = false) {
 			out.f32(ir.physics.fps ?: 0f)
 			if (includeForces) {
@@ -252,6 +544,7 @@ public object P2lrt {
 
 		fun v1(): ByteArray {
 			vertical = false
+			v1Mode = true
 			magic(); out.u32(1)
 			canvas(); parameters()
 			out.u32(deformers.size); deformers.forEach(::deformer)
@@ -489,10 +782,13 @@ public object P2lrt {
 					for (e in g) { out.u32(part(e.part)); val links = e.links.filter { it in partIndex }; out.u32(links.size); links.forEach { out.u32(part(it)) } }
 				}
 			}
-			val userData = ir.meshes.filter { it.userData.isNotEmpty() }
+			val userData = buildList {
+				for (m in ir.meshes) if (m.userData.isNotEmpty()) add(drawable(m.id) to m.userData)
+				for (s in ir.surfaceSlices) if (s.userData.isNotEmpty()) add(drawable(s.id) to s.userData)
+			}
 			if (userData.isNotEmpty()) chunks += chunk("UDAT", required = false) {
 				out.u32(userData.size)
-				userData.forEach { out.u8(0); out.u32(mesh(it.id)); out.str(it.userData) }
+				userData.forEach { (idx, data) -> out.u8(0); out.u32(idx); out.str(data) }
 			}
 			val gui = Gui(ir, parameterIndex)
 			if (!gui.isEmpty) chunks += chunk("PGUI", required = false) { gui.write() }
@@ -831,7 +1127,8 @@ public object P2lrt {
 
 		private fun composite(c: Composite) {
 			out.u8(c.blend.ordinal); out.u8(c.alphaBlend.ordinal)
-			out.u32(c.maskedBy.size); c.maskedBy.forEach { out.u32(drawable(it)) }
+			val masks = if (v1Mode) c.maskedBy.filter { it in meshIndex } else c.maskedBy
+			out.u32(masks.size); masks.forEach { out.u32(drawable(it)) }
 			out.u32(c.maskedByParts.size); c.maskedByParts.forEach { out.u32(part(it)) }
 			out.bool(c.invertMask); out.f32(c.opacity); out.rgb(c.multiply); out.rgb(c.screen)
 		}
@@ -839,7 +1136,8 @@ public object P2lrt {
 		private fun part(p: Part) {
 			out.str(p.id); name(p.name)
 			out.u8((if (p.visible) 1 else 0) or (if (p.sketch) 2 else 0)); out.u8(p.groupMode.ordinal); out.i32(p.drawOrder)
-			out.u32(p.children.size); p.children.forEach(::child)
+			val children = if (v1Mode) p.children.filter { it !is ChildRef.MeshRef || it.id in meshIndex } else p.children
+			out.u32(children.size); children.forEach(::child)
 			channels(p.channels); composite(p.composite)
 			bindings(p.shapes) { s -> out.f32(s.drawOrder); out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen) }
 		}
@@ -870,7 +1168,8 @@ public object P2lrt {
 
 		private fun mesh(m: Mesh) {
 			out.str(m.id); name(m.name); out.i32(deformer(m.parent)); out.u8(m.blend.ordinal); out.u8(m.alphaBlend.ordinal)
-			out.u32(m.maskedBy.size); m.maskedBy.forEach { out.u32(drawable(it)) }
+			val masks = if (v1Mode) m.maskedBy.filter { it in meshIndex } else m.maskedBy
+			out.u32(masks.size); masks.forEach { out.u32(drawable(it)) }
 			out.u8((if (m.invertMask) 1 else 0) or (if (m.culling) 2 else 0) or (if (m.visible) 4 else 0) or (if (m.geometry != null) 8 else 0))
 			out.i32(ir.textures.bindings[m.id] ?: m.page)
 			m.geometry?.let { g ->
@@ -891,8 +1190,9 @@ public object P2lrt {
 		private fun group(g: RenderGroup) {
 			out.i32(part(g.part)); out.i32(g.drawOrder); channels(g.channels)
 			out.bool(g.composite != null); g.composite?.let(::composite)
-			out.u32(g.children.size)
-			for (child in g.children) when (child) {
+			val children = if (v1Mode) g.children.filter { it !is RenderMesh || it.id in meshIndex } else g.children
+			out.u32(children.size)
+			for (child in children) when (child) {
 				is RenderMesh -> { out.u8(1); out.u32(drawable(child.id)) }
 				is RenderGroup -> { out.u8(0); group(child) }
 			}

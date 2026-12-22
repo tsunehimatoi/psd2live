@@ -83,11 +83,8 @@ impl AlphaMask {
     }
 }
 
-/// Computes the deformed canvas-space bounding box `[min_x, min_y, max_x, max_y]` of mesh [m].
-/// Returns `None` when the mesh has no vertices.
 #[inline]
-pub fn mesh_bounds(pose: &Pose, m: usize) -> Option<[f32; 4]> {
-    let verts = pose.vertices.get(m)?;
+fn verts_bounds(verts: &[f32]) -> Option<[f32; 4]> {
     if verts.len() < 2 {
         return None;
     }
@@ -107,6 +104,51 @@ pub fn mesh_bounds(pose: &Pose, m: usize) -> Option<[f32; 4]> {
     } else {
         None
     }
+}
+
+/// Computes the deformed canvas-space bounding box `[min_x, min_y, max_x, max_y]` of mesh [m].
+/// Returns `None` when the mesh has no vertices.
+#[inline]
+pub fn mesh_bounds(pose: &Pose, m: usize) -> Option<[f32; 4]> {
+    verts_bounds(pose.vertices.get(m)?)
+}
+
+/// Computes the deformed canvas-space bounding box `[min_x, min_y, max_x, max_y]` of drawable [m],
+/// resolving `SurfaceSlice` entries through their host mesh's deformed vertex buffer.
+#[inline]
+pub fn mesh_bounds_for(rig: &Rig, pose: &Pose, m: usize) -> Option<[f32; 4]> {
+    let verts = pose.vertices_for(rig, m);
+    if verts.len() < 2 {
+        return None;
+    }
+    if let Some(mesh) = rig.meshes.get(m) {
+        if mesh.slice_of.is_some() {
+            let g = mesh.geometry.as_ref()?;
+            let mut min_x = f32::INFINITY;
+            let mut min_y = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            let mut any = false;
+            for &idx in &g.indices {
+                let i = idx as usize;
+                if i * 2 + 1 >= verts.len() {
+                    continue;
+                }
+                let (x, y) = (verts[i * 2], verts[i * 2 + 1]);
+                if x < min_x { min_x = x; }
+                if x > max_x { max_x = x; }
+                if y < min_y { min_y = y; }
+                if y > max_y { max_y = y; }
+                any = true;
+            }
+            return if any && min_x.is_finite() && min_y.is_finite() && max_x.is_finite() && max_y.is_finite() {
+                Some([min_x, min_y, max_x, max_y])
+            } else {
+                None
+            };
+        }
+    }
+    verts_bounds(verts)
 }
 
 /// Builds per-mesh hit area lookup (`mesh_index -> first hit_area index, or -1`) and default policies.
@@ -141,12 +183,12 @@ fn test_mesh_point(
     alpha_mask: Option<&AlphaMask>,
 ) -> Option<(f32, f32)> {
     let g = rig.meshes.get(m)?.geometry.as_ref()?;
-    let v = pose.vertices.get(m)?;
+    let v = pose.vertices_for(rig, m);
     if v.len() < 6 {
         return None;
     }
     // Fast AABB rejection before scanning triangles.
-    let [min_x, min_y, max_x, max_y] = mesh_bounds(pose, m)?;
+    let [min_x, min_y, max_x, max_y] = mesh_bounds_for(rig, pose, m)?;
     if x < min_x || x > max_x || y < min_y || y > max_y {
         return None;
     }
@@ -267,7 +309,7 @@ pub fn compute_occupied_rects<'a, F>(
         let rect = if let Some(mask) = (mesh.page >= 0).then(|| mask_for_page(mesh.page as usize)).flatten() {
             opaque_mesh_bounds(rig, pose, m, mask)
         } else {
-            mesh_bounds(pose, m)
+            mesh_bounds_for(rig, pose, m)
         };
         let Some(r) = rect else { continue };
         if r[2] <= r[0] || r[3] <= r[1] {
@@ -316,10 +358,10 @@ pub fn compute_occupied_rects<'a, F>(
 /// are all fully transparent.
 fn opaque_mesh_bounds(rig: &Rig, pose: &Pose, m: usize, mask: &AlphaMask) -> Option<[f32; 4]> {
     let g = rig.meshes.get(m)?.geometry.as_ref()?;
-    let v = pose.vertices.get(m)?;
+    let v = pose.vertices_for(rig, m);
     let uvs = &g.uvs;
     if v.len() < 6 || uvs.len() < 6 {
-        return mesh_bounds(pose, m);
+        return mesh_bounds_for(rig, pose, m);
     }
     let mut min_x = f32::INFINITY;
     let mut min_y = f32::INFINITY;
@@ -546,5 +588,69 @@ mod tests {
         // Budget of 1 merges everything into one bounding rect [0,0,100,100].
         compute_occupied_rects(&rig, &eval.pose, &order, 1, &mut scratch, |_| None);
         assert_eq!(scratch, vec![[0.0, 0.0, 100.0, 100.0]]);
+    }
+
+    #[test]
+    fn surface_slice_hit_tests_and_appears_in_bounds_and_occupied_rects() {
+        // Host mesh is hidden (opacity 0); visible SurfaceSlice shares host's vertices and covers only triangle [0,1,2].
+        let mut host = quad_mesh("host", 10.0, 10.0, 20.0, 110.0, 120.0, 0);
+        host.opacity = 0.0;
+        let slice = Mesh {
+            id: "slice".into(),
+            name: "slice".into(),
+            parent: None,
+            blend: 0,
+            alpha_blend: 0,
+            masked_by: vec![],
+            invert_mask: false,
+            culling: false,
+            visible: true,
+            page: 0,
+            geometry: Some(Geometry {
+                positions: vec![],
+                uvs: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+                indices: vec![0, 1, 2],
+            }),
+            offsets: None,
+            channels: Channels::default(),
+            draw_order: 20.0,
+            opacity: 1.0,
+            multiply: [1.0; 3],
+            screen: [0.0; 3],
+            shapes: vec![],
+            influences: vec![],
+            slice_of: Some(0),
+            slice_shapes: vec![],
+        };
+        let rig = test_rig(
+            vec![host, slice],
+            vec![("HitSlice".into(), "Slice".into(), vec![1])],
+        );
+        let mut eval = Evaluator::new();
+        eval.evaluate(&rig, &[]);
+        assert!(eval.pose.vertices[1].is_empty(), "SurfaceSlice pose.vertices slot must stay empty");
+
+        let (mut cmds, mut order) = (Vec::new(), Vec::new());
+        eval.fill_render_lists(&rig, &mut cmds, &mut order);
+        let (mesh_area, policies) = build_mesh_touch_maps(&rig);
+
+        // Hit test inside slice triangle (0:(10,20), 1:(110,20), 2:(110,120)) -> (90, 40) hits slice!
+        let hit = hit_test_ex(&rig, &eval.pose, &order, &mesh_area, &policies, 90.0, 40.0, 0, |_| None).unwrap();
+        assert_eq!(hit.hit_area, 0);
+        assert_eq!(hit.mesh, 1);
+        assert!(!hit.occluded);
+        // Point in the other half of the host quad (20, 100) is outside slice's triangle [0,1,2].
+        assert!(hit_test_ex(&rig, &eval.pose, &order, &mesh_area, &policies, 20.0, 100.0, 0, |_| None).is_none());
+
+        // mesh_bounds_for and compute_occupied_rects (with and without alpha mask) include the slice.
+        assert_eq!(mesh_bounds_for(&rig, &eval.pose, 1), Some([10.0, 20.0, 110.0, 120.0]));
+        let mut scratch = Vec::new();
+        compute_occupied_rects(&rig, &eval.pose, &order, 4, &mut scratch, |_| None);
+        assert_eq!(scratch, vec![[10.0, 20.0, 110.0, 120.0]]);
+
+        let opaque_img = Image { width: 4, height: 4, rgba: vec![255; 4 * 4 * 4] };
+        let mask = AlphaMask::from_image(&opaque_img, DEFAULT_ALPHA_THRESHOLD).unwrap();
+        compute_occupied_rects(&rig, &eval.pose, &order, 4, &mut scratch, |_| Some(&mask));
+        assert_eq!(scratch, vec![[10.0, 20.0, 110.0, 120.0]]);
     }
 }

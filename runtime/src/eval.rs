@@ -718,6 +718,7 @@ impl RigFingerprint {
         }
         for b in &rig.bones {
             Self::mix(&mut h, b.parent.map_or(u64::MAX, |p| p as u64));
+            Self::mix(&mut h, b.enabled as u64);
         }
         for m in &rig.meshes {
             Self::mix(&mut h, m.parent.map_or(u64::MAX, |p| p as u64));
@@ -849,6 +850,7 @@ impl EvalPlan {
             }
             let mut cells = Vec::new();
             let mut scratch_base = Vec::new();
+            let mut bind_active = vec![true; total_transforms];
             let iter_order = |idx: usize| -> usize {
                 if rig.transform_order.len() == total_transforms {
                     rig.transform_order[idx]
@@ -863,14 +865,30 @@ impl EvalPlan {
                     let safe_parent = d.parent.filter(|&p| p < total_transforms);
                     let (parent_t, slot) = split_parent_child(&mut bind_transforms, safe_parent, idx);
                     deformer_frame_in_place(d, parent_t, &defaults, &defaults, &mut cells, &mut scratch_base, None, slot);
+                    let geom_in_range = match &d.kind {
+                        DeformerKind::Warp { lattice, .. } => lattice.as_ref().map_or(true, |g| grid_in_range(g, &defaults)),
+                        DeformerKind::Rotation { pivot, .. } => pivot.as_ref().map_or(true, |g| grid_in_range(g, &defaults)),
+                    };
+                    let parent_active = safe_parent.map_or(true, |p| bind_active[p]);
+                    bind_active[idx] = parent_active && geom_in_range;
                 } else if idx < total_transforms {
                     let b = &rig.bones[idx - deformer_count];
-                    let parent_t = b.parent.filter(|&p| p < total_transforms).map(|p| &bind_transforms[p]);
+                    let safe_parent = b.parent.filter(|&p| p < total_transforms);
+                    let parent_t = safe_parent.map(|p| &bind_transforms[p]);
                     bind_transforms[idx] = bone_frame(b, parent_t, &defaults, &defaults, &mut cells);
+                    let geom_in_range = b.pivot.as_ref().map_or(true, |g| grid_in_range(g, &defaults));
+                    let parent_active = safe_parent.map_or(true, |p| bind_active[p]);
+                    bind_active[idx] = b.enabled && parent_active && geom_in_range;
                 }
             }
             (0..bone_count)
-                .map(|bi| InverseBind::from_bind_transform(&bind_transforms[deformer_count + bi]))
+                .map(|bi| {
+                    if bind_active[deformer_count + bi] {
+                        InverseBind::from_bind_transform(&bind_transforms[deformer_count + bi])
+                    } else {
+                        InverseBind::INVALID
+                    }
+                })
                 .collect()
         } else {
             Vec::new()
@@ -1037,8 +1055,9 @@ impl EvalPlan {
         let mut sim_target_meshes = Vec::new();
         for sim in &rig.extensions.simulations {
             for &(target_mesh, _) in &sim.targets {
-                if target_mesh < mesh_count {
-                    sim_target_meshes.push(target_mesh as u32);
+                let host = rig.host_mesh_index(target_mesh);
+                if host < mesh_count {
+                    sim_target_meshes.push(host as u32);
                 }
             }
             for (param, _, offsets) in &sim.statics {
@@ -1191,7 +1210,7 @@ pub struct Evaluator {
     cells: Vec<(usize, f32)>,
     scratch_base: Vec<f32>,
     deformer_active_scratch: Vec<bool>,
-    bone_skins_scratch: Vec<BoneSkinTransform>,
+    bone_skins_scratch: Vec<Option<BoneSkinTransform>>,
     infl_scratch: InfluenceScratch,
     dirty_transforms: Vec<bool>,
     dirty_meshes: Vec<bool>,
@@ -1423,7 +1442,7 @@ impl Evaluator {
         pose.deformer_multiply.resize(total_transforms, WHITE);
         pose.deformer_screen.resize(total_transforms, BLACK);
         deformer_active.resize(total_transforms, true);
-        bone_skins.resize(bone_count, BoneSkinTransform::IDENTITY);
+        bone_skins.resize(bone_count, None);
 
         let iter_order = |idx: usize| -> usize {
             if rig.transform_order.len() == total_transforms { rig.transform_order[idx] } else { idx }
@@ -1480,10 +1499,14 @@ impl Evaluator {
                 let parent_active = b.parent.map_or(true, |p| deformer_active[p]);
                 let active = b.enabled && parent_active && geom_in_range;
                 deformer_active[idx] = active;
-                pose.deformer_opacity[idx] = b.parent.map_or(1.0, |p| pose.deformer_opacity[p]);
+                pose.deformer_opacity[idx] = if active { b.parent.map_or(1.0, |p| pose.deformer_opacity[p]) } else { 0.0 };
                 pose.deformer_multiply[idx] = b.parent.map_or(WHITE, |p| pose.deformer_multiply[p]);
                 pose.deformer_screen[idx] = b.parent.map_or(BLACK, |p| pose.deformer_screen[p]);
-                bone_skins[bi] = BoneSkinTransform::from_inv_bind(&plan.bone_inv_binds[bi], &pose.deformers[idx]);
+                bone_skins[bi] = if active && plan.bone_inv_binds[bi].valid {
+                    Some(BoneSkinTransform::from_inv_bind(&plan.bone_inv_binds[bi], &pose.deformers[idx]))
+                } else {
+                    None
+                };
             }
         }
 
@@ -1563,6 +1586,7 @@ impl Evaluator {
                     out,
                     &mesh.influences,
                     &pose.deformers,
+                    deformer_active,
                     bone_skins,
                     values,
                     defaults,
@@ -1852,7 +1876,7 @@ fn composite_states(
 }
 
 /// Evaluates a native [Bone]'s world transform given its parent transform.
-fn bone_frame(bone: &Bone, parent: Option<&Transform>, values: &[f32], defaults: &[f32], cells: &mut Vec<(usize, f32)>) -> Transform {
+pub(crate) fn bone_frame(bone: &Bone, parent: Option<&Transform>, values: &[f32], defaults: &[f32], cells: &mut Vec<(usize, f32)>) -> Transform {
     let mut p = if bone.pivot.is_some() {
         pivot_at(bone.pivot.as_ref(), values, cells)
     } else {
@@ -1902,7 +1926,8 @@ fn apply_influences(
     world: &mut [f32],
     influences: &[DeformInfluence],
     transforms: &[Transform],
-    bone_skins: &[BoneSkinTransform],
+    deformer_active: &[bool],
+    bone_skins: &[Option<BoneSkinTransform>],
     values: &[f32],
     defaults: &[f32],
     cells: &mut Vec<(usize, f32)>,
@@ -1921,6 +1946,17 @@ fn apply_influences(
         let mut phi = inf.intensity;
         for track in &inf.intensity_channels {
             phi *= eval_scalar_grid(track, values, cells);
+        }
+        let source_active = match inf.source {
+            InfluenceSource::Bone(bi) => bone_skins.get(bi).and_then(|s| *s).is_some(),
+            InfluenceSource::DeformerChain(Some(d_idx)) => {
+                transforms.get(d_idx).is_some()
+                    && deformer_active.get(d_idx).copied().unwrap_or(true)
+            }
+            InfluenceSource::DeformerChain(None) => true,
+        };
+        if !source_active {
+            phi = 0.0;
         }
         scratch.phis.push(phi);
         if phi != 0.0 {
@@ -1941,7 +1977,7 @@ fn apply_influences(
                 continue;
             }
             let InfluenceSource::Bone(bi) = inf.source else { continue };
-            let Some(skin) = bone_skins.get(bi) else { continue };
+            let Some(skin) = bone_skins.get(bi).and_then(|s| s.as_ref()) else { continue };
             let is_sparse = !inf.vertex_indices.is_empty();
             let count = if is_sparse { inf.vertex_indices.len() } else { vertex_count }.min(inf.weights.len());
             for i in 0..count {
@@ -2015,7 +2051,7 @@ fn apply_influences(
                 continue;
             }
             let InfluenceSource::Bone(bi) = inf.source else { continue };
-            let Some(skin) = bone_skins.get(bi) else { continue };
+            let Some(skin) = bone_skins.get(bi).and_then(|s| s.as_ref()) else { continue };
             let is_sparse = !inf.vertex_indices.is_empty();
             let count = if is_sparse { inf.vertex_indices.len() } else { vertex_count }.min(inf.weights.len());
             for i in 0..count {
@@ -2121,7 +2157,7 @@ fn apply_influences(
             let (self_x, self_y) = (world[vx], world[vx + 1]);
             let [fx, fy] = match inf.source {
                 InfluenceSource::Bone(bi) => {
-                    let Some(skin) = bone_skins.get(bi) else { continue };
+                    let Some(skin) = bone_skins.get(bi).and_then(|s| s.as_ref()) else { continue };
                     skin.apply_affine(self_x, self_y)
                 }
                 InfluenceSource::DeformerChain(def_opt) => {
@@ -2272,7 +2308,7 @@ mod skin_dqs_tests {
     fn skin_dqs(weights: &[f32], posed: &Transform) -> Vec<f32> {
         let bind = rotation(0.0, 1.0);
         let inv_bind = InverseBind::from_bind_transform(&bind);
-        let skins: Vec<BoneSkinTransform> = weights.iter().map(|_| BoneSkinTransform::from_inv_bind(&inv_bind, posed)).collect();
+        let skins: Vec<Option<BoneSkinTransform>> = weights.iter().map(|_| Some(BoneSkinTransform::from_inv_bind(&inv_bind, posed))).collect();
         let influences: Vec<DeformInfluence> = weights
             .iter()
             .enumerate()
@@ -2293,7 +2329,7 @@ mod skin_dqs_tests {
         let mut cells = Vec::new();
         let mut scratch = Vec::new();
         let mut infl_scratch = InfluenceScratch::default();
-        apply_influences(&base, &mut world, &influences, &[], &skins, &[], &[], &mut cells, &mut scratch, &mut infl_scratch);
+        apply_influences(&base, &mut world, &influences, &[], &[], &skins, &[], &[], &mut cells, &mut scratch, &mut infl_scratch);
         world
     }
 
@@ -2321,6 +2357,192 @@ mod skin_dqs_tests {
         // 90 degrees around (50, 0): (100, 0) -> (50, 50) in canvas space (Y down).
         let bent = skin_dqs(&[0.8, 0.8], &rotation(90.0, 1.0));
         assert!((bent[2] - 50.0).abs() < 1e-3 && (bent[3] - 50.0).abs() < 1e-3, "{bent:?}");
+    }
+
+    fn minimal_rig(parameters: Vec<Parameter>, deformers: Vec<Deformer>, bones: Vec<Bone>, meshes: Vec<Mesh>) -> Rig {
+        let transform_order = Rig::compute_transform_order(&deformers, &bones).unwrap();
+        let children = (0..meshes.len()).map(RenderNode::Mesh).collect();
+        Rig {
+            canvas: Canvas { width: 200.0, height: 200.0, origin_x: 0.0, origin_y: 0.0, pixels_per_unit: None },
+            parameters,
+            deformers,
+            bones,
+            parts: vec![],
+            meshes,
+            surface_slices: vec![],
+            glues: vec![],
+            render: RenderGroup { part: None, draw_order: 500, channels: vec![], composite: None, children },
+            textures: vec![],
+            physics_fps: 0.0,
+            physics_gravity: [0.0, -1.0],
+            physics_wind: [0.0, 0.0],
+            physics: vec![],
+            clips: vec![],
+            roles: vec![],
+            gui: None,
+            meta: vec![],
+            extensions: Extensions::default(),
+            expressions: vec![],
+            hit_areas: vec![],
+            user_data: vec![],
+            poses: vec![],
+            pose_fade_in: 0.0,
+            transform_order,
+        }
+    }
+
+    #[test]
+    fn disabled_bones_are_skipped_in_dqs_lbs_and_weighted_sum() {
+        let p = Parameter { id: "Angle".into(), name: "Angle".into(), min: -90.0, max: 90.0, default: 0.0, blend: false, repeat: false };
+        let pivot_grid = Grid::new(
+            vec![Axis { parameter: 0, keys: vec![0.0, 90.0] }],
+            vec![
+                (vec![0], Pivot { x: 0.0, y: 0.0, angle: 0.0, scale: 1.0 }),
+                (vec![1], Pivot { x: 0.0, y: 0.0, angle: 90.0, scale: 1.0 }),
+            ],
+        )
+        .unwrap();
+        let enabled_bone = Bone {
+            id: "B_on".into(), name: "B_on".into(), parent: None, part: None, visible: true, enabled: true,
+            flip_x: false, flip_y: false, rest_x: 0.0, rest_y: 0.0, rest_angle: 0.0, length: 50.0,
+            pivot: Some(pivot_grid.clone()), shapes: vec![],
+        };
+        let disabled_bone = Bone {
+            id: "B_off".into(), name: "B_off".into(), parent: None, part: None, visible: true, enabled: false,
+            flip_x: false, flip_y: false, rest_x: 0.0, rest_y: 0.0, rest_angle: 0.0, length: 50.0,
+            pivot: Some(pivot_grid), shapes: vec![],
+        };
+
+        for mode in [InfluenceBlendMode::SkinDqs, InfluenceBlendMode::SkinLbs, InfluenceBlendMode::WeightedSum] {
+            let mesh_only_disabled = Mesh {
+                id: "m".into(), name: "m".into(), parent: None, blend: 0, alpha_blend: 0,
+                masked_by: vec![], invert_mask: false, culling: false, visible: true, page: -1,
+                geometry: Some(Geometry { positions: vec![100.0, 0.0], uvs: vec![0.0, 0.0], indices: vec![] }),
+                offsets: None, channels: vec![], draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK,
+                shapes: vec![],
+                influences: vec![DeformInfluence {
+                    source: InfluenceSource::Bone(1),
+                    blend_mode: mode,
+                    intensity: 1.0,
+                    weights: vec![1.0],
+                    vertex_indices: vec![],
+                    intensity_channels: vec![],
+                    source_rest_positions: None,
+                    local_offsets: None,
+                    local_shapes: vec![],
+                }],
+                slice_of: None, slice_shapes: vec![],
+            };
+            let rig = minimal_rig(vec![p.clone()], vec![], vec![enabled_bone.clone(), disabled_bone.clone()], vec![mesh_only_disabled]);
+            let mut ev = Evaluator::new();
+            let pose = ev.evaluate(&rig, &[90.0]);
+            assert!(
+                (pose.vertices[0][0] - 100.0).abs() < 1e-4 && pose.vertices[0][1].abs() < 1e-4,
+                "disabled bone should leave vertex unchanged for {mode:?}, got {:?}",
+                pose.vertices[0]
+            );
+        }
+
+        // Mixed enabled (w=0.8) + disabled (w=0.8) in DQS: skipping the disabled bone gives w_sum=0.8
+        // (0.8 * rot90 + 0.2 * identity), NOT normalized 0.5/0.5 as if the disabled bone contributed identity.
+        let mk_mixed = |include_disabled: bool| {
+            let mut infs = vec![DeformInfluence {
+                source: InfluenceSource::Bone(0),
+                blend_mode: InfluenceBlendMode::SkinDqs,
+                intensity: 1.0,
+                weights: vec![0.8],
+                vertex_indices: vec![],
+                intensity_channels: vec![],
+                source_rest_positions: None,
+                local_offsets: None,
+                local_shapes: vec![],
+            }];
+            if include_disabled {
+                infs.push(DeformInfluence {
+                    source: InfluenceSource::Bone(1),
+                    blend_mode: InfluenceBlendMode::SkinDqs,
+                    intensity: 1.0,
+                    weights: vec![0.8],
+                    vertex_indices: vec![],
+                    intensity_channels: vec![],
+                    source_rest_positions: None,
+                    local_offsets: None,
+                    local_shapes: vec![],
+                });
+            }
+            let mesh = Mesh {
+                id: "m".into(), name: "m".into(), parent: None, blend: 0, alpha_blend: 0,
+                masked_by: vec![], invert_mask: false, culling: false, visible: true, page: -1,
+                geometry: Some(Geometry { positions: vec![100.0, 0.0], uvs: vec![0.0, 0.0], indices: vec![] }),
+                offsets: None, channels: vec![], draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK,
+                shapes: vec![], influences: infs, slice_of: None, slice_shapes: vec![],
+            };
+            minimal_rig(vec![p.clone()], vec![], vec![enabled_bone.clone(), disabled_bone.clone()], vec![mesh])
+        };
+        let mut ev_with = Evaluator::new();
+        let mut ev_without = Evaluator::new();
+        let v_with = ev_with.evaluate(&mk_mixed(true), &[90.0]).vertices[0].clone();
+        let v_without = ev_without.evaluate(&mk_mixed(false), &[90.0]).vertices[0].clone();
+        assert!((v_with[0] - v_without[0]).abs() < 1e-4 && (v_with[1] - v_without[1]).abs() < 1e-4, "with={v_with:?} without={v_without:?}");
+    }
+
+    #[test]
+    fn out_of_range_deformer_chain_influence_is_skipped() {
+        let p = Parameter { id: "Gate".into(), name: "Gate".into(), min: 0.0, max: 1.0, default: 0.0, blend: false, repeat: false };
+        // Rotation deformer whose authored key range is [0.5, 1.0] (out of range at Gate = 0.0).
+        let gated_rot = Deformer {
+            id: "R".into(), parent: None, part: None, visible: true, enabled: true,
+            opacity: 1.0, multiply: WHITE, screen: BLACK, channels: vec![],
+            kind: DeformerKind::Rotation {
+                base_angle: 0.0,
+                pivot: Some(
+                    Grid::new(
+                        vec![Axis { parameter: 0, keys: vec![0.5, 1.0] }],
+                        vec![
+                            (vec![0], Pivot { x: 40.0, y: 0.0, angle: 0.0, scale: 1.0 }),
+                            (vec![1], Pivot { x: 80.0, y: 0.0, angle: 0.0, scale: 1.0 }),
+                        ],
+                    )
+                    .unwrap(),
+                ),
+                flip_x: false,
+                flip_y: false,
+                shapes: vec![],
+            },
+        };
+        let mesh = Mesh {
+            id: "M".into(), name: "M".into(), parent: None, blend: 0, alpha_blend: 0,
+            masked_by: vec![], invert_mask: false, culling: false, visible: true, page: -1,
+            geometry: Some(Geometry { positions: vec![10.0, 5.0], uvs: vec![0.0, 0.0], indices: vec![] }),
+            offsets: None, channels: vec![], draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK,
+            shapes: vec![],
+            influences: vec![DeformInfluence {
+                source: InfluenceSource::DeformerChain(Some(0)),
+                blend_mode: InfluenceBlendMode::WeightedSum,
+                intensity: 1.0,
+                weights: vec![1.0],
+                vertex_indices: vec![],
+                intensity_channels: vec![],
+                source_rest_positions: Some(vec![10.0, 5.0]),
+                local_offsets: None,
+                local_shapes: vec![],
+            }],
+            slice_of: None, slice_shapes: vec![],
+        };
+        let rig = minimal_rig(vec![p], vec![gated_rot], vec![], vec![mesh]);
+        let mut ev = Evaluator::new();
+
+        // Out of range (Gate = 0.0): DeformerChain influence must be skipped -> vertex stays at (10, 5).
+        let out_of_range = ev.evaluate(&rig, &[0.0]).vertices[0].clone();
+        assert!((out_of_range[0] - 10.0).abs() < 1e-4 && (out_of_range[1] - 5.0).abs() < 1e-4, "out_of_range={out_of_range:?}");
+
+        // Move in range (Gate = 0.5): DeformerChain applies (+40, 0) -> vertex becomes (50, 5).
+        let in_range = ev.evaluate(&rig, &[0.5]).vertices[0].clone();
+        assert!((in_range[0] - 50.0).abs() < 1e-4 && (in_range[1] - 5.0).abs() < 1e-4, "in_range={in_range:?}");
+
+        // Move back out of range incrementally (Gate = 0.0): influence skipped again -> (10, 5).
+        let back_out = ev.evaluate(&rig, &[0.0]).vertices[0].clone();
+        assert!((back_out[0] - 10.0).abs() < 1e-4 && (back_out[1] - 5.0).abs() < 1e-4, "back_out={back_out:?}");
     }
 }
 

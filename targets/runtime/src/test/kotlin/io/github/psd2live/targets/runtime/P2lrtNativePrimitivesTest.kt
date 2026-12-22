@@ -1,5 +1,7 @@
 package io.github.psd2live.targets.runtime
 
+import io.github.psd2live.format.compile.Feature
+import io.github.psd2live.format.compile.Handling
 import io.github.psd2live.format.eval.IrDeformationEvaluator
 import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.format.eval.withDerivedRenderRoot
@@ -8,6 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -98,7 +101,7 @@ class P2lrtNativePrimitivesTest {
 			for (angle in listOf(-60f, 0f, 45f, 90f)) {
 				rig.set(mapOf("Angle" to angle, "Gate" to 1f))
 				rig.evaluate()
-				val kotlinPose = IrDeformationEvaluator.evaluate(ir.copy(glues = emptyList()), mapOf("Angle" to angle, "Gate" to 1f))
+				val kotlinPose = IrDeformationEvaluator.evaluate(ir, mapOf("Angle" to angle, "Gate" to 1f))
 				val kotlinVerts = kotlinPose.worldPositions.getValue("M0")
 				val rustHost = rig.vertices(0)
 				val rustSlice = rig.vertices(1)
@@ -129,5 +132,185 @@ class P2lrtNativePrimitivesTest {
 			offset += 40
 		}
 		return out
+	}
+
+	@Test
+	fun v1GuardsBoneParentsAndSurfaceSlicesAndReportsAllV1Losses() {
+		val p = Parameter("P", "P", 0f, 1f, 0f)
+		val bone = Bone("B0", "Bone0", restX = 10f, restY = 20f, restAngle = 0f, length = 30f)
+		val defUnderBone = Deformer.Rotation(
+			id = "R0", name = "Rot0", parent = "B0", part = null, baseAngle = 0f,
+			pivot = KeyGrid.single(Pivot(0f, 0f, 0f, 1f)),
+		)
+		val meshUnderBone = Mesh(
+			id = "M0", name = "Mesh0", parent = "B0",
+			geometry = MeshGeometry(
+				positions = Floats.values(0f, 0f, 20f, 0f, 20f, 20f),
+				uvs = Floats.values(0f, 0f, 1f, 0f, 1f, 1f),
+				indices = Ints.values(0, 1, 2),
+			),
+			offsets = null,
+			influences = listOf(DeformInfluence(InfluenceSource.Bone("B0"), Floats.values(1f, 1f, 1f), InfluenceBlendMode.SKIN_DQS)),
+			maskedBy = listOf("S0"),
+		)
+		val slice = SurfaceSlice(
+			id = "S0", name = "Slice0", meshId = "M0",
+			indices = Ints.values(0, 1, 2),
+			userData = "slice-tag",
+		)
+		val ir = RigIR(
+			canvas = Canvas(100f, 100f),
+			parameters = listOf(p),
+			deformers = listOf(defUnderBone),
+			bones = listOf(bone),
+			parts = listOf(Part("Part0", "Part0", listOf(ChildRef.MeshRef("M0"), ChildRef.MeshRef("S0")))),
+			rootChildren = listOf(ChildRef.PartRef("Part0")),
+			meshes = listOf(meshUnderBone),
+			surfaceSlices = listOf(slice),
+			physics = Physics(fps = 60f, gravityX = 0.25f, gravityY = -1f, windX = 0f, windY = 0f),
+		).withDerivedRenderRoot()
+
+		val losses = P2lrt.version1Losses(ir)
+		assertTrue(losses.any { it.objectId == "B0" && it.feature == Feature.BONES && it.handling == Handling.DROPPED }, "Expected bone loss: $losses")
+		assertTrue(losses.any { it.objectId == "M0" && it.feature == Feature.SKINNING && it.handling == Handling.DROPPED }, "Expected influence loss: $losses")
+		assertTrue(losses.any { it.objectId == "S0" && it.feature == Feature.STRUCTURE && it.handling == Handling.DROPPED }, "Expected surfaceSlice loss: $losses")
+		assertTrue(losses.any { it.objectId == "*" && it.feature == Feature.PHYSICS && it.handling == Handling.DROPPED && "forces" in it.note }, "Expected physics forces loss: $losses")
+
+		// v1 export must NOT emit out-of-range bone parent or surface slice indices, and must load cleanly in Rust.
+		val v1Bytes = P2lrt.write(ir, P2lrt.Options(version = 1))
+		val runtime = P2lRuntime.load() ?: return
+		runtime.load(v1Bytes).use { rig ->
+			rig.evaluate()
+			assertEquals(1, rig.meshIds.size)
+		}
+	}
+
+	@Test
+	fun v2WritesSurfaceSliceUserDataLiftsLegacyGluesAndRoundTripsNativeBoneCollider() {
+		val pMove = Parameter("Move", "Move", 0f, 1f, 0f)
+		val pGate = Parameter("Gate", "Gate", 0f, 1f, 1f)
+		val bone = Bone(
+			id = "B0", name = "Bone0", restX = 10f, restY = 20f, restAngle = 0f, length = 30f,
+			pivot = KeyGrid(
+				listOf(KeyAxis("Move", Floats.values(0f, 1f))),
+				listOf(
+					KeyCell(Ints.values(0), Pivot(10f, 20f, 0f, 1f)),
+					KeyCell(Ints.values(1), Pivot(10f, 20f, 90f, 1f)),
+				),
+			),
+		)
+		val meshA = Mesh(
+			id = "MA", name = "MeshA", parent = null,
+			geometry = MeshGeometry(
+				positions = Floats.values(0f, 0f, 20f, 0f, 20f, 20f),
+				uvs = Floats.values(0f, 0f, 1f, 0f, 1f, 1f),
+				indices = Ints.values(0, 1, 2),
+			),
+			offsets = KeyGrid(
+				listOf(KeyAxis("Move", Floats.values(0f, 1f))),
+				listOf(
+					KeyCell(Ints.values(0), MeshOffsets(Floats.values(0f, 0f, 0f, 0f, 0f, 0f))),
+					KeyCell(Ints.values(1), MeshOffsets(Floats.values(40f, 0f, 40f, 0f, 40f, 0f))),
+				),
+			),
+			userData = "host-meta",
+		)
+		val meshB = Mesh(
+			id = "MB", name = "MeshB", parent = null,
+			geometry = MeshGeometry(
+				positions = Floats.values(0f, 0f, 20f, 0f, 20f, 20f),
+				uvs = Floats.values(0f, 0f, 1f, 0f, 1f, 1f),
+				indices = Ints.values(0, 1, 2),
+			),
+			offsets = null,
+		)
+		val slice = SurfaceSlice(
+			id = "S0", name = "Slice0", meshId = "MA",
+			indices = Ints.values(0, 1, 2),
+			userData = "slice-meta",
+		)
+		val glue = Glue(
+			id = "G0",
+			meshA = "MA",
+			meshB = "MB",
+			pairs = listOf(GluePair(0, 0, 0.5f, 0.5f)),
+			channels = mapOf(
+				Channel.GLUE_INTENSITY to KeyGrid(
+					listOf(KeyAxis("Gate", Floats.values(0f, 1f))),
+					listOf(
+						KeyCell(Ints.values(0), ChannelValue.Scalar(0f)),
+						KeyCell(Ints.values(1), ChannelValue.Scalar(1f)),
+					),
+				),
+			),
+			intensity = 1f,
+		)
+		val collider = ColliderIR(
+			id = "bone_coll",
+			capsule = false,
+			deformer = "B0",
+			ax = 20f, ay = 0f, bx = 20f, by = 0f,
+			radiusA = 10f, radiusB = 10f,
+		)
+		val ir = RigIR(
+			canvas = Canvas(200f, 200f),
+			parameters = listOf(pMove, pGate),
+			bones = listOf(bone),
+			meshes = listOf(meshA, meshB),
+			surfaceSlices = listOf(slice),
+			glues = listOf(glue),
+			advanced = AdvancedIR(colliders = listOf(collider)),
+		).withDerivedRenderRoot()
+
+		val bytes = P2lrt.write(ir, P2lrt.Options(version = 2, advanced = true))
+		val chunks = readChunks(bytes)
+		assertFalse("GLUE" in chunks, "v2 must lift glues into INFL and emit zero GLUE chunks")
+		assertTrue("INFL" in chunks, "Expected lifted INFL chunk for unlifted ir.glues")
+		assertTrue("UDAT" in chunks, "Expected UDAT chunk for host + slice userData")
+		assertTrue("COLL" in chunks, "Expected COLL chunk for native-bone collider")
+		assertTrue("BONE" in chunks && chunks["BONE"] == 2)
+
+		// Verify UDAT contains 2 entries (host mesh 0 + slice drawable 2).
+		val udatBuf = ByteBuffer.wrap(readChunkData(bytes, "UDAT")).order(ByteOrder.LITTLE_ENDIAN)
+		assertEquals(2, udatBuf.getInt(0))
+
+		// Round-trip through native Rust runtime: native-bone COLL loads cleanly & lifted glue matches Kotlin eval.
+		val runtime = P2lRuntime.load() ?: return
+		runtime.load(bytes).use { rig ->
+			for ((mv, gate) in listOf(0f to 1f, 1f to 0f, 1f to 0.5f, 1f to 1f)) {
+				rig.set(mapOf("Move" to mv, "Gate" to gate))
+				rig.evaluate()
+				val expected = IrDeformationEvaluator.evaluate(ir, mapOf("Move" to mv, "Gate" to gate))
+				for ((idx, id) in listOf(0 to "MA", 1 to "MB")) {
+					val kVerts = expected.worldPositions.getValue(id)
+					val rVerts = rig.vertices(idx)
+					assertEquals(kVerts.size, rVerts.size)
+					for (v in 0 until kVerts.size / 2) {
+						val kx = kVerts[v * 2]
+						val ky = -kVerts[v * 2 + 1]
+						assertTrue(
+							abs(rVerts[v * 2] - kx) < 1e-3f && abs(rVerts[v * 2 + 1] - ky) < 1e-3f,
+							"Lifted glue mismatch on $id at move=$mv gate=$gate v=$v: rust=(${rVerts[v * 2]}, ${rVerts[v * 2 + 1]}) kotlin=($kx, $ky)",
+						)
+					}
+				}
+			}
+		}
+	}
+
+	private fun readChunkData(bytes: ByteArray, wantedTag: String): ByteArray {
+		val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+		val chunkCount = buf.getInt(16)
+		var offset = 32
+		repeat(chunkCount) {
+			val tag = String(bytes, offset, 4, Charsets.US_ASCII)
+			if (tag == wantedTag) {
+				val dataOffset = buf.getLong(offset + 8).toInt()
+				val dataLen = buf.getLong(offset + 16).toInt()
+				return bytes.copyOfRange(dataOffset, dataOffset + dataLen)
+			}
+			offset += 40
+		}
+		error("Chunk $wantedTag not found")
 	}
 }

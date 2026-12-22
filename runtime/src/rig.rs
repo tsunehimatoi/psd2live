@@ -837,22 +837,22 @@ impl Rig {
         }
         for c in &self.extensions.colliders {
             if let Some(m) = c.mesh {
-                if c.vertex_a.max(c.vertex_b) >= self.meshes[m].vertex_count() {
+                if c.vertex_a.max(c.vertex_b) >= self.meshes[self.host_mesh_index(m)].vertex_count() {
                     return err(format!("Collider {} rides vertices its mesh does not have", c.id));
                 }
             }
         }
         for sim in &self.extensions.simulations {
             let particles = sim.particles();
-            let last = sim.targets.last().map_or(0, |(m, first)| first + self.meshes[*m].vertex_count());
-            if last != particles || sim.targets.iter().enumerate().any(|(k, (m, first))| sim.targets.get(k + 1).map_or(false, |(_, next)| next - first != self.meshes[*m].vertex_count())) {
+            let last = sim.targets.last().map_or(0, |(m, first)| first + self.meshes[self.host_mesh_index(*m)].vertex_count());
+            if last != particles || sim.targets.iter().enumerate().any(|(k, (m, first))| sim.targets.get(k + 1).map_or(false, |(_, next)| next - first != self.meshes[self.host_mesh_index(*m)].vertex_count())) {
                 return err("A simulation's targets do not match their meshes");
             }
-            if sim.anchors.iter().flatten().any(|(m, v)| *m >= self.meshes.len() || *v >= self.meshes[*m].vertex_count()) {
+            if sim.anchors.iter().flatten().any(|(m, v)| *m >= self.meshes.len() || *v >= self.meshes[self.host_mesh_index(*m)].vertex_count()) {
                 return err("A simulation pins to a vertex the rig does not have");
             }
             for (_, keys, offsets) in &sim.statics {
-                if offsets.iter().any(|(m, per)| per.iter().any(|o| o.len() != self.meshes[*m].vertex_count() * 2) || per.len() != keys.len()) {
+                if offsets.iter().any(|(m, per)| per.iter().any(|o| o.len() != self.meshes[self.host_mesh_index(*m)].vertex_count() * 2) || per.len() != keys.len()) {
                     return err("A simulation's static offsets do not match their meshes");
                 }
             }
@@ -2507,6 +2507,7 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
     }
     if let Some((ver, data)) = chunk_ver("COLL") {
         let mut r = reader(data);
+        // `counts.1` already includes `deformers + native_bone_count`; add legacy virtual bones if present.
         r.deformers += extensions.virtual_bones.len();
         r.colliders(&mut extensions, ver)?;
         r.end("COLL")?;
@@ -2574,7 +2575,11 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
         r.end("MCOL")?;
         // Build boundary edges once the Rig's meshes are assembled below.
         for (mesh_idx, friction, margin, mode_code, ext_top, ext_bottom, ext_left, ext_right, stiffness, restitution, normal_angle, sim_mask, inside, open_edges) in specs {
-            if let Some(g) = meshes.get(mesh_idx).and_then(|m| m.geometry.as_ref()) {
+            let host_idx = meshes.get(mesh_idx).and_then(|m| m.slice_of).unwrap_or(mesh_idx);
+            if let (Some(g), Some(pos_g)) = (
+                meshes.get(mesh_idx).and_then(|m| m.geometry.as_ref()),
+                meshes.get(host_idx).and_then(|m| m.geometry.as_ref()),
+            ) {
                 let mode = match mode_code {
                     1 => crate::mesh_collider::MeshColliderMode::SideEnvelope,
                     2 => crate::mesh_collider::MeshColliderMode::OneWayFloor,
@@ -2607,7 +2612,7 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
                     let (i0, i1, i2) = (tri[0], tri[1], tri[2]);
                     let p = |i: u32| -> (f64, f64) {
                         let idx = i as usize * 2;
-                        if idx + 1 < g.positions.len() { (g.positions[idx] as f64, -(g.positions[idx + 1] as f64)) } else { (0.0, 0.0) }
+                        if idx + 1 < pos_g.positions.len() { (pos_g.positions[idx] as f64, -(pos_g.positions[idx + 1] as f64)) } else { (0.0, 0.0) }
                     };
                     let (a, b, c) = (p(i0), p(i1), p(i2));
                     area2 += (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);

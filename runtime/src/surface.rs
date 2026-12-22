@@ -27,7 +27,7 @@ pub struct SurfaceBinding {
 /// finding the deformed triangles covering each corner UV.
 pub fn surface_canvas_corners(rig: &Rig, pose: &Pose, surface: &DynamicSurface) -> Option<[[f32; 2]; 4]> {
     let g = rig.meshes.get(surface.mesh)?.geometry.as_ref()?;
-    let v = pose.vertices.get(surface.mesh)?;
+    let v = pose.vertices_for(rig, surface.mesh);
     if v.len() < 6 || g.uvs.len() < 6 {
         return None;
     }

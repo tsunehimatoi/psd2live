@@ -635,8 +635,9 @@ fn f32_slice_bits_differ(a: &[f32], b: &[f32]) -> bool {
 
 /// Sets each mesh's MESH_* bits from the pose against the one shown before (everything changed the first time).
 fn track_changes(h: &mut Handle) {
+    let rig = &h.model.rig;
     let pose = &h.evaluator.pose;
-    let n = h.model.rig.meshes.len();
+    let n = rig.meshes.len();
     let shown = &mut h.shown;
     shown.place_scratch.clear();
     shown.place_scratch.resize(n, -1i64);
@@ -656,17 +657,14 @@ fn track_changes(h: &mut Handle) {
         let place_m = shown.place_scratch[m];
         let visible = place_m >= 0 && opacity > 0.0;
         let mut bits = if visible { MESH_VISIBLE } else { 0 };
+        let cur_verts = pose.vertices_for(rig, m);
         if first {
             bits |= MESH_VISIBILITY_CHANGED | MESH_OPACITY_CHANGED | MESH_DRAW_ORDER_CHANGED | MESH_RENDER_ORDER_CHANGED | MESH_VERTICES_CHANGED | MESH_COLORS_CHANGED;
-            if let Some(v) = pose.vertices.get(m) {
-                shown.vertices[m].clone_from(v);
-            } else {
-                shown.vertices[m].clear();
-            }
+            shown.vertices[m].clear();
+            shown.vertices[m].extend_from_slice(cur_verts);
         } else {
             let was_visible = shown.place[m] >= 0 && shown.opacity[m] > 0.0;
             let changed = |bit: u32, differs: bool| if differs { bit } else { 0 };
-            let cur_verts = pose.vertices.get(m).map_or(&[][..], |v| &v[..]);
             let verts_differ = f32_slice_bits_differ(cur_verts, &shown.vertices[m]);
             if verts_differ {
                 shown.vertices[m].clear();
@@ -2399,7 +2397,7 @@ pub unsafe extern "C" fn p2l_mesh_bounds(
     max_y: *mut f32,
 ) -> bool {
     with!(handle, false, |h| {
-        let Some([x0, y0, x1, y1]) = crate::hit::mesh_bounds(&h.evaluator.pose, index as usize) else {
+        let Some([x0, y0, x1, y1]) = crate::hit::mesh_bounds_for(&h.model.rig, &h.evaluator.pose, index as usize) else {
             return false;
         };
         put(min_x, x0);
@@ -2955,7 +2953,7 @@ pub unsafe extern "C" fn p2l_frame_telemetry(
             | MESH_COLORS_CHANGED;
         for (m, &bits) in h.changes.iter().enumerate() {
             if bits & change_mask != 0 {
-                if let Some([x0, y0, x1, y1]) = crate::hit::mesh_bounds(&h.evaluator.pose, m) {
+                if let Some([x0, y0, x1, y1]) = crate::hit::mesh_bounds_for(&h.model.rig, &h.evaluator.pose, m) {
                     min_x = min_x.min(x0);
                     min_y = min_y.min(y0);
                     max_x = max_x.max(x1);
