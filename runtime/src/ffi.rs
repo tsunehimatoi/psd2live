@@ -83,6 +83,9 @@ pub struct Model {
     cubism: Option<crate::cubism::CubismModelData>,
     /// Fitted skinning for each SKIN/EXACT_LINKS combination, initialized by a host's preparation thread.
     skinning: [std::sync::OnceLock<Arc<crate::advanced::PreparedSkinning>>; 4],
+    /// Static per-model evaluation plan (precomputed inverse bind matrices and parameter dependency tables),
+    /// shared read-only across all rig handles created from this model.
+    eval_plan: std::sync::OnceLock<Arc<crate::eval::EvalPlan>>,
     parameter_ids: Vec<CString>,
     parameter_names: Vec<CString>,
     mesh_ids: Vec<CString>,
@@ -236,6 +239,7 @@ impl Model {
             #[cfg(feature = "cubism-host")]
             cubism: None,
             skinning: std::array::from_fn(|_| std::sync::OnceLock::new()),
+            eval_plan: std::sync::OnceLock::new(),
             parameter_ids: c_strings(rig.parameters.iter().map(|p| &p.id)),
             parameter_names: c_strings(rig.parameters.iter().map(|p| &p.name)),
             mesh_ids: c_strings(rig.meshes.iter().map(|m| &m.id)),
@@ -476,6 +480,7 @@ impl Handle {
         if let Some(c) = &model.cubism {
             physics.wind = c.initial_wind;
         }
+        let eval_plan = model.eval_plan.get_or_init(|| Arc::new(crate::eval::EvalPlan::build(rig))).clone();
         let mut handle = Handle {
             #[cfg(feature = "cubism-host")]
             cubism,
@@ -487,7 +492,7 @@ impl Handle {
             external_spring: ExternalSpring::default(),
             advanced: Advanced::new(),
             failure: OnceCell::new(),
-            evaluator: Evaluator::new(),
+            evaluator: Evaluator::with_plan(rig, eval_plan),
             layers: vec![Layer::new()],
             events: Vec::new(),
             opacity: 1.0,

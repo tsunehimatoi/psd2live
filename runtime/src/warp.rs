@@ -39,22 +39,54 @@ impl Frame {
 #[inline(always)]
 fn triangle(q00: [f64; 2], q10: [f64; 2], q01: [f64; 2], q11: [f64; 2], s: f64, t: f64) -> [f64; 2] {
     if s + t <= 1.0 {
-        [q00[0] + s * (q10[0] - q00[0]) + t * (q01[0] - q00[0]), q00[1] + s * (q10[1] - q00[1]) + t * (q01[1] - q00[1])]
-    } else {
         [
-            q11[0] + (1.0 - s) * (q01[0] - q11[0]) + (1.0 - t) * (q10[0] - q11[0]),
-            q11[1] + (1.0 - s) * (q01[1] - q11[1]) + (1.0 - t) * (q10[1] - q11[1]),
+            q00[0] + s * (q10[0] - q00[0]) + t * (q01[0] - q00[0]),
+            q00[1] + s * (q10[1] - q00[1]) + t * (q01[1] - q00[1]),
+        ]
+    } else {
+        let os = 1.0 - s;
+        let ot = 1.0 - t;
+        [
+            q11[0] + os * (q01[0] - q11[0]) + ot * (q10[0] - q11[0]),
+            q11[1] + os * (q01[1] - q11[1]) + ot * (q10[1] - q11[1]),
         ]
     }
 }
 
 #[inline(always)]
 fn bilinear(q00: [f64; 2], q10: [f64; 2], q01: [f64; 2], q11: [f64; 2], s: f64, t: f64) -> [f64; 2] {
-    let mut out = [0.0; 2];
-    for k in 0..2 {
-        out[k] = (1.0 - s) * (1.0 - t) * q00[k] + s * (1.0 - t) * q10[k] + (1.0 - s) * t * q01[k] + s * t * q11[k];
-    }
-    out
+    let os = 1.0 - s;
+    let ot = 1.0 - t;
+    let w00 = os * ot;
+    let w10 = s * ot;
+    let w01 = os * t;
+    let w11 = s * t;
+    [
+        w00 * q00[0] + w10 * q10[0] + w01 * q01[0] + w11 * q11[0],
+        w00 * q00[1] + w10 * q10[1] + w01 * q01[1] + w11 * q11[1],
+    ]
+}
+
+/// Loads the four `[x, y]` corners of cell `(i, j)` without per-access bounds checks.
+///
+/// # Safety
+/// Caller must guarantee `columns > 0`, `rows > 0`, `i < columns`, `j < rows`,
+/// `row_stride == (columns + 1) * 2`, and `pts.len() >= (rows + 1) * row_stride`.
+#[inline(always)]
+unsafe fn cell_corners_unchecked(
+    pts: &[f32],
+    row_stride: usize,
+    i: usize,
+    j: usize,
+) -> ([f64; 2], [f64; 2], [f64; 2], [f64; 2]) {
+    let base = j * row_stride + i * 2;
+    let base_next = base + row_stride;
+    (
+        [*pts.get_unchecked(base) as f64, *pts.get_unchecked(base + 1) as f64],
+        [*pts.get_unchecked(base + 2) as f64, *pts.get_unchecked(base + 3) as f64],
+        [*pts.get_unchecked(base_next) as f64, *pts.get_unchecked(base_next + 1) as f64],
+        [*pts.get_unchecked(base_next + 2) as f64, *pts.get_unchecked(base_next + 3) as f64],
+    )
 }
 
 /// A lattice ready to map points: its control points in the target space.
@@ -77,18 +109,65 @@ impl Lattice<'_> {
         [p[0] as f32, p[1] as f32]
     }
 
-    /// Maps an interleaved `(x, y)` slice in place, hoisting lattice constants and lazily computing the
-    /// exterior affine [`Frame`] at most once across the entire slice.
+    /// Maps an interleaved `(x, y)` slice in place, hoisting lattice constants and bounds checks once,
+    /// using a branch-free interior fast path when all points lie in `[0, 1]^2`, and computing the
+    /// exterior affine [`Frame`] at most once otherwise.
     pub fn map_slice(&self, coords: &mut [f32]) {
+        let even_len = coords.len() & !1;
+        if even_len == 0 {
+            return;
+        }
         let (columns, rows) = (self.columns, self.rows);
+        let cols_p1 = columns.checked_add(1).expect("lattice columns overflow");
+        let rows_p1 = rows.checked_add(1).expect("lattice rows overflow");
+        let row_stride = cols_p1.checked_mul(2).expect("lattice row stride overflow");
+        let expected_len = rows_p1.checked_mul(row_stride).expect("lattice size overflow");
+        let pts = self.points;
+        assert!(columns > 0 && rows > 0 && pts.len() >= expected_len, "lattice points buffer too small");
+
         let col_f = columns as f64;
         let row_f = rows as f64;
         let last_col = columns - 1;
         let last_row = rows - 1;
-        let row_stride = (columns + 1) * 2;
-        let pts = self.points;
-        let mut cached_frame: Option<Frame> = None;
+        let coords = &mut coords[..even_len];
 
+        // Fast SIMD-friendly pre-scan: most mesh vertices sit inside the unit square `[0, 1]^2`.
+        let all_interior = coords.iter().all(|&c| (0.0..=1.0).contains(&c));
+
+        if all_interior {
+            if self.bilinear {
+                for pair in coords.chunks_exact_mut(2) {
+                    let fx = (pair[0] as f64) * col_f;
+                    let fy = (pair[1] as f64) * row_f;
+                    let i = (fx as usize).min(last_col);
+                    let j = (fy as usize).min(last_row);
+                    let (s, t) = (fx - i as f64, fy - j as f64);
+                    // SAFETY: `columns > 0`, `rows > 0`, `i <= last_col < columns`, `j <= last_row < rows`,
+                    // and `pts.len() >= (rows + 1) * row_stride` was asserted above.
+                    let (q00, q10, q01, q11) = unsafe { cell_corners_unchecked(pts, row_stride, i, j) };
+                    let p = bilinear(q00, q10, q01, q11, s, t);
+                    pair[0] = p[0] as f32;
+                    pair[1] = p[1] as f32;
+                }
+            } else {
+                for pair in coords.chunks_exact_mut(2) {
+                    let fx = (pair[0] as f64) * col_f;
+                    let fy = (pair[1] as f64) * row_f;
+                    let i = (fx as usize).min(last_col);
+                    let j = (fy as usize).min(last_row);
+                    let (s, t) = (fx - i as f64, fy - j as f64);
+                    // SAFETY: same bounds invariant asserted above.
+                    let (q00, q10, q01, q11) = unsafe { cell_corners_unchecked(pts, row_stride, i, j) };
+                    let p = triangle(q00, q10, q01, q11, s, t);
+                    pair[0] = p[0] as f32;
+                    pair[1] = p[1] as f32;
+                }
+            }
+            return;
+        }
+
+        // At least one point lies outside `[0, 1]^2`: precompute `Frame` once up front.
+        let frame = Frame::new(pts, columns, rows);
         if self.bilinear {
             for pair in coords.chunks_exact_mut(2) {
                 let (u, v) = (pair[0] as f64, pair[1] as f64);
@@ -98,19 +177,11 @@ impl Lattice<'_> {
                     let i = (fx as usize).min(last_col);
                     let j = (fy as usize).min(last_row);
                     let (s, t) = (fx - i as f64, fy - j as f64);
-                    let base = j * row_stride + i * 2;
-                    let base_next = base + row_stride;
-                    bilinear(
-                        [pts[base] as f64, pts[base + 1] as f64],
-                        [pts[base + 2] as f64, pts[base + 3] as f64],
-                        [pts[base_next] as f64, pts[base_next + 1] as f64],
-                        [pts[base_next + 2] as f64, pts[base_next + 3] as f64],
-                        s,
-                        t,
-                    )
+                    // SAFETY: same bounds invariant asserted above.
+                    let (q00, q10, q01, q11) = unsafe { cell_corners_unchecked(pts, row_stride, i, j) };
+                    bilinear(q00, q10, q01, q11, s, t)
                 } else {
-                    let frame = cached_frame.get_or_insert_with(|| Frame::new(pts, columns, rows));
-                    self.map_exterior(u, v, frame)
+                    self.map_exterior(u, v, &frame)
                 };
                 pair[0] = p[0] as f32;
                 pair[1] = p[1] as f32;
@@ -124,19 +195,11 @@ impl Lattice<'_> {
                     let i = (fx as usize).min(last_col);
                     let j = (fy as usize).min(last_row);
                     let (s, t) = (fx - i as f64, fy - j as f64);
-                    let base = j * row_stride + i * 2;
-                    let base_next = base + row_stride;
-                    triangle(
-                        [pts[base] as f64, pts[base + 1] as f64],
-                        [pts[base + 2] as f64, pts[base + 3] as f64],
-                        [pts[base_next] as f64, pts[base_next + 1] as f64],
-                        [pts[base_next + 2] as f64, pts[base_next + 3] as f64],
-                        s,
-                        t,
-                    )
+                    // SAFETY: same bounds invariant asserted above.
+                    let (q00, q10, q01, q11) = unsafe { cell_corners_unchecked(pts, row_stride, i, j) };
+                    triangle(q00, q10, q01, q11, s, t)
                 } else {
-                    let frame = cached_frame.get_or_insert_with(|| Frame::new(pts, columns, rows));
-                    self.map_exterior(u, v, frame)
+                    self.map_exterior(u, v, &frame)
                 };
                 pair[0] = p[0] as f32;
                 pair[1] = p[1] as f32;
@@ -160,6 +223,7 @@ impl Lattice<'_> {
         self.map_exterior(u, v, &frame)
     }
 
+    #[cold]
     fn map_exterior(&self, u: f64, v: f64, frame: &Frame) -> [f64; 2] {
         let (columns, rows) = (self.columns, self.rows);
         if !(-2.0..=3.0).contains(&u) || !(-2.0..=3.0).contains(&v) {
@@ -226,6 +290,55 @@ mod tests {
                 assert!((got[0] - want[0]).abs() < 1e-3 && (got[1] - want[1]).abs() < 1e-3, "{:?} vs {:?}", got, want);
                 assert_eq!([batch[idx * 2], batch[idx * 2 + 1]], got);
             }
+        }
+    }
+
+    #[test]
+    fn map_slice_matches_map_bit_for_bit_for_interior_and_mixed_slices() {
+        // Non-affine distorted 3x4 lattice to exercise interior cells, boundaries, diagonals, and exterior fallback.
+        let (cols, rows) = (3usize, 4usize);
+        let mut points = Vec::with_capacity((cols + 1) * (rows + 1) * 2);
+        for r in 0..=rows {
+            for c in 0..=cols {
+                let u = c as f32 / cols as f32;
+                let v = r as f32 / rows as f32;
+                let x = 25.0 + 180.0 * u + 17.0 * (v * std::f32::consts::PI).sin() + 12.0 * u * v;
+                let y = -10.0 + 210.0 * v - 14.0 * (u * std::f32::consts::PI).cos() + 9.0 * u * u;
+                points.extend_from_slice(&[x, y]);
+            }
+        }
+
+        let interior_samples: Vec<(f32, f32)> = vec![
+            (0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0),
+            (0.5, 0.5), (1.0 / 3.0, 0.25), (2.0 / 3.0, 0.75),
+            (0.11, 0.19), (0.87, 0.93), (0.3333333, 0.7499999),
+            (0.49, 0.51), (0.51, 0.49), (0.0001, 0.9999),
+        ];
+        let mut mixed_samples = interior_samples.clone();
+        mixed_samples.extend_from_slice(&[
+            (-0.25, 0.5), (1.25, 0.5), (0.5, -1.9), (0.5, 2.9),
+            (-2.0, -2.0), (3.0, 3.0), (-4.5, 5.25), (6.0, -3.5),
+        ]);
+
+        for bilinear in [true, false] {
+            let lattice = Lattice { points: &points, columns: cols, rows, bilinear };
+            for samples in [&interior_samples, &mixed_samples] {
+                let mut batch: Vec<f32> = samples.iter().flat_map(|&(u, v)| [u, v]).collect();
+                lattice.map_slice(&mut batch);
+                for (idx, &(u, v)) in samples.iter().enumerate() {
+                    let want = lattice.map(u, v);
+                    assert_eq!(batch[idx * 2].to_bits(), want[0].to_bits(), "x mismatch at ({u}, {v}) bilinear={bilinear}");
+                    assert_eq!(batch[idx * 2 + 1].to_bits(), want[1].to_bits(), "y mismatch at ({u}, {v}) bilinear={bilinear}");
+                }
+            }
+            // Empty and odd-length tail safety.
+            let mut empty: [f32; 0] = [];
+            lattice.map_slice(&mut empty);
+            let mut odd = [0.25f32, 0.75, 42.0];
+            lattice.map_slice(&mut odd);
+            let want = lattice.map(0.25, 0.75);
+            assert_eq!([odd[0].to_bits(), odd[1].to_bits()], [want[0].to_bits(), want[1].to_bits()]);
+            assert_eq!(odd[2], 42.0);
         }
     }
 }

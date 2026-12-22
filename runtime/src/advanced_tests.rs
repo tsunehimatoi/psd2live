@@ -333,3 +333,78 @@ fn a_link_baked_along_an_arc_interpolates_on_it() {
         assert!((chord[0] - 20.0).hypot(chord[1] - 30.0) < 50.0 - 1e-2);
     }
 }
+
+#[test]
+fn incremental_eval_matches_fresh_eval_across_advanced_modes_and_toggles() {
+    // 1. Virtual-bone SKIN + toggling SKIN on/off on a reused Evaluator.
+    let (mut rig_vb, _) = arm();
+    let bone = rig_vb.deformers.pop().unwrap();
+    rig_vb.extensions.virtual_bones.push(bone);
+    let mut adv_inc = Advanced::new();
+    let mut adv_fresh = Advanced::new();
+    let mut ev_inc = Evaluator::new();
+
+    for &(flags, angle) in &[
+        (0u32, 0.0f32),
+        (SKIN, 0.0),
+        (SKIN, 0.0),
+        (SKIN, 22.5),
+        (SKIN, -48.0),
+        (0, -48.0),
+        (0, 15.0),
+        (SKIN, 15.0),
+    ] {
+        adv_inc.set(&rig_vb, flags);
+        adv_fresh.set(&rig_vb, flags);
+        let got = ev_inc.evaluate_ext(&rig_vb, &[angle], Some(&mut adv_inc)).vertices[0].clone();
+        let want = Evaluator::new().evaluate_ext(&rig_vb, &[angle], Some(&mut adv_fresh)).vertices[0].clone();
+        assert_eq!(
+            got.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            want.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "SKIN virtual bone parity failed at flags={flags}, angle={angle}"
+        );
+    }
+
+    // 2. EXACT_LINKS arc toggle and incremental sweep on a reused Evaluator.
+    let keys = [-60.0, 0.0, 60.0];
+    let at = |a: f32| { let q = rotate(0.0, 50.0, a); Pivot { x: 20.0 + q[0], y: 30.0 + q[1], angle: a, scale: 1.0 } };
+    let mut rig_arc = base_rig(
+        vec![Parameter { id: "Link".into(), name: "Link".into(), min: -60.0, max: 60.0, default: 0.0, blend: false, repeat: false }],
+        vec![rotation("host", None, None), rotation("child", Some(0), Some(axis_grid(0, &keys, keys.iter().map(|k| at(*k)).collect())))],
+        vec![],
+    );
+    rig_arc.extensions.arcs.push(Arc { deformer: 1, parameter: 0, center: [20.0, 30.0] });
+    let mut adv_arc_inc = Advanced::new();
+    let mut adv_arc_fresh = Advanced::new();
+    let mut ev_arc = Evaluator::new();
+    for &(flags, angle) in &[(0u32, 15.0f32), (EXACT_LINKS, 15.0), (EXACT_LINKS, 15.0), (EXACT_LINKS, -35.0), (0, -35.0)] {
+        adv_arc_inc.set(&rig_arc, flags);
+        adv_arc_fresh.set(&rig_arc, flags);
+        let got = format!("{:?}", ev_arc.evaluate_ext(&rig_arc, &[angle], Some(&mut adv_arc_inc)).deformers[1]);
+        let want = format!("{:?}", Evaluator::new().evaluate_ext(&rig_arc, &[angle], Some(&mut adv_arc_fresh)).deformers[1]);
+        assert_eq!(got, want, "EXACT_LINKS parity failed at flags={flags}, angle={angle}");
+    }
+
+    // 3. SIM mode: repeated frames with identical parameters must still regenerate clean goal vertices before stepping.
+    let rig_sim = hanging();
+    let mut adv_sim_inc = Advanced::new();
+    let mut adv_sim_fresh = Advanced::new();
+    adv_sim_inc.set(&rig_sim, crate::advanced::SIM | crate::advanced::COLLISION);
+    adv_sim_fresh.set(&rig_sim, crate::advanced::SIM | crate::advanced::COLLISION);
+    let mut ev_sim = Evaluator::new();
+    for frame in 0..30 {
+        let dt = if frame == 0 { 0.0 } else { 1.0 / 60.0 };
+        ev_sim.evaluate_ext(&rig_sim, &[], Some(&mut adv_sim_inc));
+        adv_sim_inc.step_simulations(&rig_sim, &[], dt, &mut ev_sim.pose);
+
+        let mut fresh_ev = Evaluator::new();
+        fresh_ev.evaluate_ext(&rig_sim, &[], Some(&mut adv_sim_fresh));
+        adv_sim_fresh.step_simulations(&rig_sim, &[], dt, &mut fresh_ev.pose);
+
+        assert_eq!(
+            ev_sim.pose.vertices[0].iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            fresh_ev.pose.vertices[0].iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "SIM parity mismatch at frame {frame}"
+        );
+    }
+}

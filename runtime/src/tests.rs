@@ -426,3 +426,374 @@ fn render_mask_skips_inactive_masks() {
     crate::render::render(&scene_on, crate::render::Affine { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 }, 8, 8, &mut out_on, false);
     assert!(out_on.iter().any(|&v| v > 0.5), "Active mask mesh (even with visible=false) must contribute coverage");
 }
+
+fn assert_pose_bit_exact(got: &crate::eval::Pose, want: &crate::eval::Pose, label: &str) {
+    assert_eq!(got.vertices.len(), want.vertices.len(), "{label}: vertices count");
+    for (m, (gv, wv)) in got.vertices.iter().zip(&want.vertices).enumerate() {
+        let gb: Vec<u32> = gv.iter().map(|v| v.to_bits()).collect();
+        let wb: Vec<u32> = wv.iter().map(|v| v.to_bits()).collect();
+        assert_eq!(gb, wb, "{label}: mesh {m} vertices mismatch");
+    }
+    let bits_f32 = |s: &[f32]| -> Vec<u32> { s.iter().map(|v| v.to_bits()).collect() };
+    let bits_rgb = |s: &[Rgb]| -> Vec<[u32; 3]> { s.iter().map(|c| [c[0].to_bits(), c[1].to_bits(), c[2].to_bits()]).collect() };
+    assert_eq!(bits_f32(&got.opacity), bits_f32(&want.opacity), "{label}: opacity");
+    assert_eq!(bits_f32(&got.draw_order), bits_f32(&want.draw_order), "{label}: draw_order");
+    assert_eq!(bits_rgb(&got.multiply), bits_rgb(&want.multiply), "{label}: multiply");
+    assert_eq!(bits_rgb(&got.screen), bits_rgb(&want.screen), "{label}: screen");
+    assert_eq!(got.mesh_active, want.mesh_active, "{label}: mesh_active");
+    assert_eq!(bits_f32(&got.deformer_opacity), bits_f32(&want.deformer_opacity), "{label}: deformer_opacity");
+    assert_eq!(bits_rgb(&got.deformer_multiply), bits_rgb(&want.deformer_multiply), "{label}: deformer_multiply");
+    assert_eq!(bits_rgb(&got.deformer_screen), bits_rgb(&want.deformer_screen), "{label}: deformer_screen");
+    assert_eq!(bits_f32(&got.part_draw_order), bits_f32(&want.part_draw_order), "{label}: part_draw_order");
+    assert_eq!(bits_f32(&got.part_opacity), bits_f32(&want.part_opacity), "{label}: part_opacity");
+    assert_eq!(bits_rgb(&got.part_multiply), bits_rgb(&want.part_multiply), "{label}: part_multiply");
+    assert_eq!(bits_rgb(&got.part_screen), bits_rgb(&want.part_screen), "{label}: part_screen");
+    assert_eq!(got.deformers.len(), want.deformers.len(), "{label}: deformer count");
+    for (i, (gd, wd)) in got.deformers.iter().zip(&want.deformers).enumerate() {
+        match (gd, wd) {
+            (
+                crate::eval::Transform::Warp { points: gp, columns: gc, rows: gr, bilinear: gb, scale: gs },
+                crate::eval::Transform::Warp { points: wp, columns: wc, rows: wr, bilinear: wb, scale: ws },
+            ) => {
+                assert_eq!((gc, gr, gb, gs.to_bits()), (wc, wr, wb, ws.to_bits()), "{label}: warp {i} meta");
+                assert_eq!(bits_f32(gp), bits_f32(wp), "{label}: warp {i} points");
+            }
+            (
+                crate::eval::Transform::Rotation { origin: go, angle: ga, scale: gs, flip_x: gfx, flip_y: gfy },
+                crate::eval::Transform::Rotation { origin: wo, angle: wa, scale: ws, flip_x: wfx, flip_y: wfy },
+            ) => {
+                assert_eq!(
+                    ([go[0].to_bits(), go[1].to_bits()], ga.to_bits(), gs.to_bits(), gfx, gfy),
+                    ([wo[0].to_bits(), wo[1].to_bits()], wa.to_bits(), ws.to_bits(), wfx, wfy),
+                    "{label}: rotation {i}"
+                );
+            }
+            _ => panic!("{label}: transform kind mismatch at {i}"),
+        }
+    }
+}
+
+#[test]
+fn incremental_dirty_eval_matches_fresh_full_eval_across_hierarchy_bones_influences_and_slices() {
+    use crate::eval::{hit_area_at, render_commands, render_order};
+
+    let mut p0 = parameter("Rot", -1.0, 1.0, 0.0);
+    p0.repeat = true;
+    let p1 = parameter("Warp", 0.0, 1.0, 0.25);
+    let p2 = parameter("BoneA", -90.0, 90.0, 0.0);
+    let p3 = parameter("BoneB", -90.0, 90.0, 0.0);
+    let p4 = blend_parameter("Blend", 0.0, 1.0);
+    let p5 = parameter("Gate", 0.0, 1.0, 0.5);
+
+    // Deformer 0: Root rotation keyed on P0 with opacity & color channels on P0 and shape on P4.
+    let mut d_rot = rotation(
+        "RootRot",
+        None,
+        5.0,
+        grid(0, &[-1.0, 0.0, 1.0], vec![pivot(50.0, 40.0, -30.0, 0.9), pivot(50.0, 40.0, 0.0, 1.0), pivot(50.0, 40.0, 30.0, 1.1)]),
+        false,
+        false,
+    );
+    d_rot.channels = vec![
+        (Channel::Opacity, grid(0, &[-1.0, 1.0], vec![ChannelValue::Scalar(0.6), ChannelValue::Scalar(1.0)])),
+        (Channel::MultiplyColor, grid(0, &[-1.0, 1.0], vec![ChannelValue::Color([0.8, 0.9, 1.0]), ChannelValue::Color(WHITE)])),
+    ];
+    if let DeformerKind::Rotation { shapes, .. } = &mut d_rot.kind {
+        shapes.push(Binding {
+            parameter: 4,
+            keys: vec![0.0, 1.0],
+            neutral: 0,
+            shapes: vec![None, Some(PivotShape { pivot: pivot(60.0, 45.0, 15.0, 1.2), flip_x: false, flip_y: false, opacity: 0.8, multiply: [0.9, 0.8, 1.0], screen: [0.1, 0.0, 0.0] })],
+            limits: vec![],
+        });
+    }
+
+    // Deformer 1: Child 1x1 warp under RootRot, keyed on P1.
+    let d_warp = deformer(
+        "ChildWarp",
+        Some(0),
+        DeformerKind::Warp {
+            columns: 1,
+            rows: 1,
+            bilinear: true,
+            lattice: Some(grid(
+                1,
+                &[0.0, 1.0],
+                vec![
+                    vec![0.0, 0.0, 100.0, 0.0, 0.0, 100.0, 100.0, 100.0],
+                    vec![-10.0, 5.0, 120.0, -5.0, 5.0, 115.0, 110.0, 125.0],
+                ],
+            )),
+            shapes: vec![],
+        },
+    );
+
+    // Bone 0 (unified transform 2) under ChildWarp, keyed on P2.
+    let bone0 = Bone {
+        id: "B0".into(),
+        name: "B0".into(),
+        parent: Some(1),
+        part: None,
+        visible: true,
+        enabled: true,
+        flip_x: false,
+        flip_y: false,
+        rest_x: 0.2,
+        rest_y: 0.3,
+        rest_angle: 10.0,
+        length: 40.0,
+        pivot: Some(grid(
+            2,
+            &[-90.0, 0.0, 90.0],
+            vec![pivot(0.2, 0.3, -45.0, 0.9), pivot(0.2, 0.3, 0.0, 1.0), pivot(0.2, 0.3, 45.0, 1.15)],
+        )),
+        shapes: vec![],
+    };
+    // Bone 1 (unified transform 3) under Bone 0 (transform 2), keyed on P3 with blend shape on P4.
+    let bone1 = Bone {
+        id: "B1".into(),
+        name: "B1".into(),
+        parent: Some(2),
+        part: None,
+        visible: true,
+        enabled: true,
+        flip_x: false,
+        flip_y: false,
+        rest_x: 20.0,
+        rest_y: 0.0,
+        rest_angle: -5.0,
+        length: 30.0,
+        pivot: Some(grid(
+            3,
+            &[-90.0, 0.0, 90.0],
+            vec![pivot(20.0, 0.0, -60.0, 1.0), pivot(20.0, 0.0, 0.0, 1.0), pivot(20.0, 0.0, 60.0, 1.0)],
+        )),
+        shapes: vec![Binding {
+            parameter: 4,
+            keys: vec![0.0, 1.0],
+            neutral: 0,
+            shapes: vec![None, Some(PivotShape { pivot: pivot(25.0, 5.0, 12.0, 1.1), flip_x: false, flip_y: false, opacity: 1.0, multiply: WHITE, screen: BLACK })],
+            limits: vec![],
+        }],
+    };
+
+    // Mesh 0: Host mesh under ChildWarp, with offsets on P0, blend shape on P4, draw order on P1.
+    let mut m0 = mesh("Host", Some(1), vec![0.1, 0.1, 0.9, 0.1, 0.5, 0.9]);
+    m0.offsets = Some(grid(0, &[-0.8, 0.8], vec![vec![0.0; 6], vec![0.05, -0.02, -0.03, 0.04, 0.02, -0.05]]));
+    m0.channels = vec![(Channel::DrawOrder, grid(1, &[0.0, 1.0], vec![ChannelValue::Scalar(400.0), ChannelValue::Scalar(600.0)]))];
+    m0.shapes = vec![Binding {
+        parameter: 4,
+        keys: vec![0.0, 1.0],
+        neutral: 0,
+        shapes: vec![None, Some(MeshShape { deltas: vec![0.02, 0.03, -0.01, 0.02, 0.0, -0.04], draw_order: 550.0, opacity: 0.75, multiply: [0.9, 1.0, 0.8], screen: [0.05, 0.0, 0.0] })],
+        limits: vec![],
+    }];
+
+    // Mesh 1: DQS bone-skinned mesh driven by Bone 0 & Bone 1 with intensity channel on P5.
+    let mut m1 = mesh("DqsMesh", None, vec![10.0, 20.0, 40.0, 20.0, 25.0, 60.0, 55.0, 50.0]);
+    m1.geometry.as_mut().unwrap().indices = vec![0, 1, 2, 1, 3, 2];
+    m1.influences = vec![
+        DeformInfluence {
+            source: InfluenceSource::Bone(0),
+            blend_mode: InfluenceBlendMode::SkinDqs,
+            intensity: 1.0,
+            weights: vec![0.8, 0.5, 0.2, 0.0],
+            vertex_indices: vec![],
+            intensity_channels: vec![grid(5, &[0.0, 1.0], vec![0.25, 1.0])],
+            source_rest_positions: None,
+            local_offsets: None,
+            local_shapes: vec![],
+        },
+        DeformInfluence {
+            source: InfluenceSource::Bone(1),
+            blend_mode: InfluenceBlendMode::SkinDqs,
+            intensity: 1.0,
+            weights: vec![0.5, 0.8, 1.0],
+            vertex_indices: vec![1, 2, 3],
+            intensity_channels: vec![],
+            source_rest_positions: None,
+            local_offsets: None,
+            local_shapes: vec![],
+        },
+    ];
+
+    // Mesh 2: LBS bone-skinned mesh driven by Bone 0 & Bone 1.
+    let mut m2 = mesh("LbsMesh", None, vec![5.0, 5.0, 35.0, 5.0, 20.0, 45.0]);
+    m2.influences = vec![
+        DeformInfluence {
+            source: InfluenceSource::Bone(0),
+            blend_mode: InfluenceBlendMode::SkinLbs,
+            intensity: 0.9,
+            weights: vec![0.7, 0.4, 0.1],
+            vertex_indices: vec![],
+            intensity_channels: vec![],
+            source_rest_positions: None,
+            local_offsets: None,
+            local_shapes: vec![],
+        },
+        DeformInfluence {
+            source: InfluenceSource::Bone(1),
+            blend_mode: InfluenceBlendMode::SkinLbs,
+            intensity: 1.0,
+            weights: vec![0.3, 0.6, 0.9],
+            vertex_indices: vec![],
+            intensity_channels: vec![grid(5, &[0.0, 1.0], vec![0.0, 1.0])],
+            source_rest_positions: None,
+            local_offsets: None,
+            local_shapes: vec![],
+        },
+    ];
+
+    // Mesh 3: WeightedSum INFL pulling from ChildWarp (transform 1) with local_offsets (P2) + local_shapes (P4) and Bone 1.
+    let mut m3 = mesh("WeightedMesh", None, vec![0.2, 0.2, 0.8, 0.2, 0.5, 0.8]);
+    m3.influences = vec![
+        DeformInfluence {
+            source: InfluenceSource::DeformerChain(Some(1)),
+            blend_mode: InfluenceBlendMode::WeightedSum,
+            intensity: 0.8,
+            weights: vec![0.5, 0.75, 1.0],
+            vertex_indices: vec![],
+            intensity_channels: vec![grid(5, &[0.0, 1.0], vec![0.5, 1.0])],
+            source_rest_positions: Some(vec![0.2, 0.2, 0.8, 0.2, 0.5, 0.8]),
+            local_offsets: Some(grid(2, &[-90.0, 90.0], vec![vec![-0.05; 6], vec![0.05; 6]])),
+            local_shapes: vec![Binding {
+                parameter: 4,
+                keys: vec![0.0, 1.0],
+                neutral: 0,
+                shapes: vec![None, Some(MeshShape { deltas: vec![0.03, -0.02, 0.01, 0.04, -0.03, 0.01], draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK })],
+                limits: vec![],
+            }],
+        },
+        DeformInfluence {
+            source: InfluenceSource::Bone(1),
+            blend_mode: InfluenceBlendMode::WeightedSum,
+            intensity: 0.4,
+            weights: vec![0.25, 0.5],
+            vertex_indices: vec![0, 2],
+            intensity_channels: vec![],
+            source_rest_positions: None,
+            local_offsets: None,
+            local_shapes: vec![],
+        },
+    ];
+
+    // Mesh 4: SurfaceSlice sharing Host mesh 0, with its own channels (P5) and slice_shapes (P4).
+    let mut m4 = mesh("SliceOfHost", None, vec![]);
+    m4.geometry = None;
+    m4.slice_of = Some(0);
+    m4.channels = vec![(Channel::Opacity, grid(5, &[0.0, 1.0], vec![ChannelValue::Scalar(0.2), ChannelValue::Scalar(0.9)]))];
+    m4.slice_shapes = vec![Binding {
+        parameter: 4,
+        keys: vec![0.0, 1.0],
+        neutral: 0,
+        shapes: vec![None, Some(PartShape { draw_order: 700.0, opacity: 0.5, multiply: [0.7, 0.8, 0.9], screen: [0.1, 0.2, 0.0] })],
+        limits: vec![],
+    }];
+
+    let comp = Composite {
+        blend: 0, alpha_blend: 0, masked_by: vec![], masked_by_parts: vec![], invert_mask: false, opacity: 1.0, multiply: WHITE, screen: BLACK,
+    };
+    let mut r = rig(vec![p0, p1, p2, p3, p4, p5], vec![d_rot, d_warp], vec![m0, m1, m2, m3, m4]);
+    r.bones = vec![bone0, bone1];
+    r.transform_order = Rig::compute_transform_order(&r.deformers, &r.bones).unwrap();
+    r.parts = vec![Part {
+        id: "IsoPart".into(),
+        name: "IsoPart".into(),
+        visible: true,
+        sketch: false,
+        group_mode: 2,
+        draw_order: 500,
+        children: vec![Child::Mesh(0), Child::Mesh(4)],
+        channels: vec![(Channel::DrawOrder, grid(5, &[0.0, 1.0], vec![ChannelValue::Scalar(200.0), ChannelValue::Scalar(800.0)]))],
+        composite: comp.clone(),
+        shapes: vec![Binding {
+            parameter: 4,
+            keys: vec![0.0, 1.0],
+            neutral: 0,
+            shapes: vec![None, Some(PartShape { draw_order: 650.0, opacity: 0.4, multiply: [0.8, 0.7, 0.6], screen: [0.05, 0.1, 0.15] })],
+            limits: vec![],
+        }],
+    }];
+    r.render.children = vec![
+        RenderNode::Group(RenderGroup {
+            part: Some(0),
+            draw_order: 500,
+            channels: vec![(Channel::Opacity, grid(5, &[0.0, 1.0], vec![ChannelValue::Scalar(0.3), ChannelValue::Scalar(1.0)]))],
+            composite: Some(comp),
+            children: vec![RenderNode::Mesh(0), RenderNode::Mesh(4)],
+        }),
+        RenderNode::Mesh(1),
+        RenderNode::Mesh(2),
+        RenderNode::Mesh(3),
+    ];
+    r.hit_areas = vec![("Body".into(), "Body".into(), vec![0, 1, 2])];
+
+    let sequence: Vec<[f32; 6]> = vec![
+        [0.0, 0.25, 0.0, 0.0, 0.0, 0.5],     // initial defaults
+        [0.0, 0.25, 0.0, 0.0, 0.0, 0.5],     // zero-change fast path
+        [0.0, 0.25, 35.0, 0.0, 0.0, 0.5],    // only BoneA changes
+        [0.0, 0.25, 35.0, -45.0, 0.0, 0.5],  // only BoneB changes
+        [0.0, 0.8, 35.0, -45.0, 0.0, 0.5],   // only ChildWarp changes (cascades to bones & meshes)
+        [0.4, 0.8, 35.0, -45.0, 0.0, 0.5],   // only RootRot changes
+        [0.95, 0.8, 35.0, -45.0, 0.0, 0.5],  // P0 out of Host offsets [-0.8, 0.8] -> active=false cascades to Slice!
+        [1.2, 0.8, 35.0, -45.0, 0.0, 0.5],   // P0 wraps via repeat -> -0.8 -> active=true again!
+        [1.2, 0.8, 35.0, -45.0, 0.7, 0.5],   // only Blend changes
+        [1.2, 0.8, 35.0, -45.0, 0.7, 0.0],   // only Gate changes (slice/parts/intensity)
+        [1.2, 0.8, 35.0, -45.0, 0.7, 1.0],   // Gate changes back up
+        [-0.5, 0.1, -60.0, 75.0, 0.3, 0.8],  // all parameters change at once
+        [0.0, 0.25, 0.0, 0.0, 0.0, 0.5],     // return to defaults
+    ];
+
+    let mut inc = Evaluator::new();
+    for (step, params) in sequence.iter().enumerate() {
+        let mut fresh = Evaluator::new();
+        let want = fresh.evaluate(&r, params);
+        let got = inc.evaluate(&r, params);
+        let label = format!("step {step} params={params:?}");
+        assert_pose_bit_exact(got, want, &label);
+        assert_eq!(render_order(&r, got), render_order(&r, want), "{label}: render_order");
+        assert_eq!(render_commands(&r, got), render_commands(&r, want), "{label}: render_commands");
+        let want_hit = hit_area_at(&r, want, 80.0, 70.0);
+        assert_eq!(inc.hit_area_at(&r, 80.0, 70.0), want_hit, "{label}: hit_area_at");
+    }
+}
+
+#[test]
+fn evaluator_handles_rig_swap_invalidate_and_external_pose_channel_mutations() {
+    let mut m_a = mesh("A", None, vec![0.0, 0.0, 10.0, 0.0, 0.0, 10.0]);
+    m_a.offsets = Some(grid(0, &[0.0, 1.0], vec![vec![0.0; 6], vec![20.0; 6]]));
+    let r_a = rig(vec![parameter("P0", 0.0, 1.0, 0.0), parameter("Unused", 0.0, 1.0, 0.0)], vec![], vec![m_a]);
+
+    let mut m_b = mesh("B", None, vec![5.0, 5.0, 15.0, 5.0, 5.0, 15.0]);
+    m_b.opacity = 0.75;
+    m_b.multiply = [0.5, 0.6, 0.7];
+    m_b.screen = [0.1, 0.2, 0.3];
+    let r_b = rig(vec![parameter("Q0", 0.0, 1.0, 0.0)], vec![], vec![m_b]);
+
+    let mut ev = Evaluator::new();
+    let p1 = ev.evaluate(&r_a, &[0.5, 0.0]).clone();
+    assert_pose_bit_exact(&p1, Evaluator::new().evaluate(&r_a, &[0.5, 0.0]), "r_a initial");
+
+    // Simulate external pose mutations (like PosePlayer::apply and ffi::apply_pose_overrides).
+    ev.pose.opacity[0] *= 0.25;
+    ev.pose.multiply[0] = [0.1, 0.2, 0.3];
+    ev.pose.screen[0] = [0.9, 0.8, 0.7];
+
+    // Zero-parameter-change fast path must restore clean pre-override opacity/multiply/screen!
+    let p2 = ev.evaluate(&r_a, &[0.5, 0.0]).clone();
+    assert_pose_bit_exact(&p2, &p1, "r_a restored on zero-change fast path");
+
+    // Changing only an unrelated parameter must also restore clean scalars on skipped meshes.
+    ev.pose.opacity[0] = 0.0;
+    let p3 = ev.evaluate(&r_a, &[0.5, 1.0]).clone();
+    assert_pose_bit_exact(&p3, Evaluator::new().evaluate(&r_a, &[0.5, 1.0]), "r_a restored on unrelated param change");
+
+    // Swapping rigs on the same Evaluator must rebuild plan and produce exact parity.
+    let pb = ev.evaluate(&r_b, &[0.0]).clone();
+    assert_pose_bit_exact(&pb, Evaluator::new().evaluate(&r_b, &[0.0]), "r_b after swap");
+
+    // Swapping back + explicit invalidate() must also match fresh evaluation.
+    ev.invalidate();
+    let pa_back = ev.evaluate(&r_a, &[0.75, 0.0]).clone();
+    assert_pose_bit_exact(&pa_back, Evaluator::new().evaluate(&r_a, &[0.75, 0.0]), "r_a after swap back");
+}

@@ -1,9 +1,10 @@
 //! Evaluates a rig at parameter values: keyform grids, blend shapes, the deformer chain and influences,
 //! producing every mesh's vertices in canvas pixels (y down) with its opacity, colors and draw order.
 
-use crate::advanced::Advanced;
+use crate::advanced::{Advanced, SIM};
 use crate::rig::*;
 use crate::warp::Lattice;
+use std::sync::Arc as StdArc;
 
 /// One axis' bracketing keys and the weight of the upper one.
 #[derive(Clone, Copy)]
@@ -344,15 +345,21 @@ pub fn render_commands(rig: &Rig, pose: &Pose) -> Vec<i32> {
 
 /// Populates `hidden[m] = true` for every mesh underneath a `!part.visible` ancestor part; returns `false`
 /// (leaving `hidden` empty) on the common fast path where all parts are visible.
-fn collect_part_hidden_meshes(rig: &Rig, hidden: &mut Vec<bool>) -> bool {
+fn collect_part_hidden_meshes_with_scratch(
+    rig: &Rig,
+    hidden: &mut Vec<bool>,
+    seen_parts: &mut Vec<bool>,
+    stack: &mut Vec<usize>,
+) -> bool {
     if rig.parts.iter().all(|p| p.visible) {
         hidden.clear();
         return false;
     }
     hidden.clear();
     hidden.resize(rig.meshes.len(), false);
-    let mut seen_parts = vec![false; rig.parts.len()];
-    let mut stack = Vec::new();
+    seen_parts.clear();
+    seen_parts.resize(rig.parts.len(), false);
+    stack.clear();
     for (p, part) in rig.parts.iter().enumerate() {
         if !part.visible && !seen_parts[p] {
             stack.push(p);
@@ -374,6 +381,12 @@ fn collect_part_hidden_meshes(rig: &Rig, hidden: &mut Vec<bool>) -> bool {
         }
     }
     true
+}
+
+fn collect_part_hidden_meshes(rig: &Rig, hidden: &mut Vec<bool>) -> bool {
+    let mut seen_parts = Vec::new();
+    let mut stack = Vec::new();
+    collect_part_hidden_meshes_with_scratch(rig, hidden, &mut seen_parts, &mut stack)
 }
 
 #[inline]
@@ -423,7 +436,9 @@ fn walk_render_inner(
             scratch.push((key, idx));
         }
         let end = scratch.len();
-        scratch[start..end].sort_by_key(|c| c.0);
+        // `(key, idx)` has strictly increasing `idx`, so unstable lexicographical sort preserves
+        // exact tree order on ties with zero heap allocation.
+        scratch[start..end].sort_unstable();
         for pos in start..end {
             let child_idx = scratch[pos].1;
             match &g.children[child_idx] {
@@ -453,11 +468,7 @@ fn walk_render_inner(
     group(rig, pose, part_hidden, &rig.render, scratch, visit);
 }
 
-/// The first hit area (in file order) one of whose visible meshes covers canvas point ([x], [y]) in [pose].
-pub fn hit_area_at(rig: &Rig, pose: &Pose, x: f32, y: f32) -> Option<usize> {
-    let mut part_hidden = Vec::new();
-    let has_hidden = collect_part_hidden_meshes(rig, &mut part_hidden);
-    let hidden_slice = if has_hidden { &part_hidden[..] } else { &[][..] };
+fn hit_area_at_with_hidden(rig: &Rig, pose: &Pose, hidden_slice: &[bool], x: f32, y: f32) -> Option<usize> {
     let covers = |m: usize| -> bool {
         let Some(g) = &rig.meshes[m].geometry else { return false };
         let v = pose.vertices_for(rig, m);
@@ -473,6 +484,14 @@ pub fn hit_area_at(rig: &Rig, pose: &Pose, x: f32, y: f32) -> Option<usize> {
         })
     };
     rig.hit_areas.iter().position(|(_, _, meshes)| meshes.iter().any(|m| covers(*m)))
+}
+
+/// The first hit area (in file order) one of whose visible meshes covers canvas point ([x], [y]) in [pose].
+pub fn hit_area_at(rig: &Rig, pose: &Pose, x: f32, y: f32) -> Option<usize> {
+    let mut part_hidden = Vec::new();
+    let has_hidden = collect_part_hidden_meshes(rig, &mut part_hidden);
+    let hidden_slice = if has_hidden { &part_hidden[..] } else { &[][..] };
+    hit_area_at_with_hidden(rig, pose, hidden_slice, x, y)
 }
 
 /// Where a deformer places its children: a lattice of canvas points or a rotation frame.
@@ -555,6 +574,49 @@ impl Pose {
     }
 }
 
+/// Precomputed inverse of a bone's static bind-pose world transform `T_bind^-1`,
+/// so steady-state frames compute `S = T_posed * T_bind^-1` without re-evaluating the bind tree.
+#[derive(Clone, Copy, Debug)]
+struct InverseBind {
+    valid: bool,
+    inv00: f32,
+    inv01: f32,
+    inv10: f32,
+    inv11: f32,
+    inv_tx: f32,
+    inv_ty: f32,
+}
+
+impl InverseBind {
+    const INVALID: InverseBind = InverseBind {
+        valid: false,
+        inv00: 0.0,
+        inv01: 0.0,
+        inv10: 0.0,
+        inv11: 0.0,
+        inv_tx: 0.0,
+        inv_ty: 0.0,
+    };
+
+    fn from_bind_transform(bind: &Transform) -> InverseBind {
+        let Transform::Rotation { origin: bo, angle: ba, scale: bs, flip_x: bfx, flip_y: bfy } = bind else {
+            return Self::INVALID;
+        };
+        let (bsn, bcs) = ba.to_radians().sin_cos();
+        let (bfx_s, bfy_s) = (if *bfx { -1.0 } else { 1.0 }, if *bfy { -1.0 } else { 1.0 });
+        let (bc12, bc13, bc14, bc15) = (bcs * bs * bfx_s, bfy_s * bcs * bs, bfx_s * bs * bsn, -bsn * bs * bfy_s);
+        let det = bc12 * bc13 - bc15 * bc14;
+        if det.abs() < 1e-12 {
+            return Self::INVALID;
+        }
+        let inv_det = 1.0 / det;
+        let (inv00, inv01, inv10, inv11) = (bc13 * inv_det, -bc15 * inv_det, -bc14 * inv_det, bc12 * inv_det);
+        let inv_tx = -(inv00 * bo[0] + inv01 * bo[1]);
+        let inv_ty = -(inv10 * bo[0] + inv11 * bo[1]);
+        InverseBind { valid: true, inv00, inv01, inv10, inv11, inv_tx, inv_ty }
+    }
+}
+
 /// Per-bone skinning delta transform `S = T_posed * T_bind^-1` in canvas space (Y down),
 /// carrying both 2D affine coefficients (`SKIN_LBS`) and 2D unit dual quaternion + scale (`SKIN_DQS`).
 #[derive(Clone, Copy, Debug)]
@@ -574,33 +636,24 @@ impl BoneSkinTransform {
         [self.a00 * x + self.a01 * y + self.tx, self.a10 * x + self.a11 * y + self.ty]
     }
 
-    fn from_transforms(bind: &Transform, posed: &Transform) -> BoneSkinTransform {
-        let (Transform::Rotation { origin: bo, angle: ba, scale: bs, flip_x: bfx, flip_y: bfy },
-             Transform::Rotation { origin: po, angle: pa, scale: ps, flip_x: pfx, flip_y: pfy }) = (bind, posed) else {
-            return Self::IDENTITY;
-        };
-        let (bsn, bcs) = ba.to_radians().sin_cos();
-        let (bfx_s, bfy_s) = (if *bfx { -1.0 } else { 1.0 }, if *bfy { -1.0 } else { 1.0 });
-        let (bc12, bc13, bc14, bc15) = (bcs * bs * bfx_s, bfy_s * bcs * bs, bfx_s * bs * bsn, -bsn * bs * bfy_s);
-        let det = bc12 * bc13 - bc15 * bc14;
-        if det.abs() < 1e-12 {
+    #[inline]
+    fn from_inv_bind(inv: &InverseBind, posed: &Transform) -> BoneSkinTransform {
+        if !inv.valid {
             return Self::IDENTITY;
         }
-        let inv_det = 1.0 / det;
-        let (inv00, inv01, inv10, inv11) = (bc13 * inv_det, -bc15 * inv_det, -bc14 * inv_det, bc12 * inv_det);
-        let inv_tx = -(inv00 * bo[0] + inv01 * bo[1]);
-        let inv_ty = -(inv10 * bo[0] + inv11 * bo[1]);
-
+        let Transform::Rotation { origin: po, angle: pa, scale: ps, flip_x: pfx, flip_y: pfy } = posed else {
+            return Self::IDENTITY;
+        };
         let (psn, pcs) = pa.to_radians().sin_cos();
         let (pfx_s, pfy_s) = (if *pfx { -1.0 } else { 1.0 }, if *pfy { -1.0 } else { 1.0 });
         let (pc12, pc13, pc14, pc15) = (pcs * ps * pfx_s, pfy_s * pcs * ps, pfx_s * ps * psn, -psn * ps * pfy_s);
 
-        let a00 = pc12 * inv00 + pc15 * inv10;
-        let a01 = pc12 * inv01 + pc15 * inv11;
-        let a10 = pc14 * inv00 + pc13 * inv10;
-        let a11 = pc14 * inv01 + pc13 * inv11;
-        let tx = pc12 * inv_tx + pc15 * inv_ty + po[0];
-        let ty = pc14 * inv_tx + pc13 * inv_ty + po[1];
+        let a00 = pc12 * inv.inv00 + pc15 * inv.inv10;
+        let a01 = pc12 * inv.inv01 + pc15 * inv.inv11;
+        let a10 = pc14 * inv.inv00 + pc13 * inv.inv10;
+        let a11 = pc14 * inv.inv01 + pc13 * inv.inv11;
+        let tx = pc12 * inv.inv_tx + pc15 * inv.inv_ty + po[0];
+        let ty = pc14 * inv.inv_tx + pc13 * inv.inv_ty + po[1];
 
         let scale_raw = (a00 as f64).hypot(a10 as f64) as f32;
         let scale = if scale_raw > 1e-8 { scale_raw } else { 1.0 };
@@ -613,16 +666,544 @@ impl BoneSkinTransform {
     }
 }
 
+/// Borrows `(&transforms[parent], &mut transforms[idx])` without cloning any `Transform::Warp` buffer.
+#[inline]
+fn split_parent_child(transforms: &mut [Transform], parent: Option<usize>, idx: usize) -> (Option<&Transform>, &mut Transform) {
+    match parent {
+        None => (None, &mut transforms[idx]),
+        Some(p) if p < idx => {
+            let (left, right) = transforms.split_at_mut(idx);
+            (Some(&left[p]), &mut right[0])
+        }
+        Some(p) if p > idx => {
+            let (left, right) = transforms.split_at_mut(p);
+            (Some(&right[0]), &mut left[idx])
+        }
+        // Degenerate self-parent guard (cannot happen in valid acyclic rigs).
+        Some(_) => (None, &mut transforms[idx]),
+    }
+}
+
+/// Structural fingerprint of a [`Rig`] used to detect rig swaps or in-place topology mutations in tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RigFingerprint {
+    rig_ptr: usize,
+    params_ptr: usize,
+    params_len: usize,
+    deformers_ptr: usize,
+    deformers_len: usize,
+    bones_ptr: usize,
+    bones_len: usize,
+    meshes_ptr: usize,
+    meshes_len: usize,
+    parts_ptr: usize,
+    parts_len: usize,
+    transform_order_ptr: usize,
+    transform_order_len: usize,
+    ext_counts: (usize, usize, usize, usize),
+    topology_hash: u64,
+}
+
+impl RigFingerprint {
+    #[inline]
+    fn mix(h: &mut u64, v: u64) {
+        *h ^= v;
+        *h = h.wrapping_mul(0x100000001b3);
+    }
+
+    fn of(rig: &Rig) -> RigFingerprint {
+        let mut h = 0xcbf29ce484222325u64;
+        for d in &rig.deformers {
+            Self::mix(&mut h, d.parent.map_or(u64::MAX, |p| p as u64));
+        }
+        for b in &rig.bones {
+            Self::mix(&mut h, b.parent.map_or(u64::MAX, |p| p as u64));
+        }
+        for m in &rig.meshes {
+            Self::mix(&mut h, m.parent.map_or(u64::MAX, |p| p as u64));
+            Self::mix(&mut h, m.slice_of.map_or(u64::MAX, |s| s as u64));
+            Self::mix(&mut h, m.influences.len() as u64);
+            Self::mix(&mut h, m.influences.as_ptr() as usize as u64);
+        }
+        RigFingerprint {
+            rig_ptr: rig as *const Rig as usize,
+            params_ptr: rig.parameters.as_ptr() as usize,
+            params_len: rig.parameters.len(),
+            deformers_ptr: rig.deformers.as_ptr() as usize,
+            deformers_len: rig.deformers.len(),
+            bones_ptr: rig.bones.as_ptr() as usize,
+            bones_len: rig.bones.len(),
+            meshes_ptr: rig.meshes.as_ptr() as usize,
+            meshes_len: rig.meshes.len(),
+            parts_ptr: rig.parts.as_ptr() as usize,
+            parts_len: rig.parts.len(),
+            transform_order_ptr: rig.transform_order.as_ptr() as usize,
+            transform_order_len: rig.transform_order.len(),
+            ext_counts: (
+                rig.extensions.arcs.len(),
+                rig.extensions.skins.len(),
+                rig.extensions.simulations.len(),
+                rig.extensions.virtual_bones.len(),
+            ),
+            topology_hash: h,
+        }
+    }
+}
+
+/// Static per-rig evaluation plan: precomputed inverse bind matrices and CSR parameter dependency tables.
+/// Immutable once built and safe to share across [`Evaluator`] instances via `Arc<EvalPlan>`.
+pub(crate) struct EvalPlan {
+    defaults: Vec<f32>,
+    bone_inv_binds: Vec<InverseBind>,
+    param_transforms_offsets: Vec<u32>,
+    param_transforms: Vec<u32>,
+    param_meshes_offsets: Vec<u32>,
+    param_meshes: Vec<u32>,
+    param_parts_offsets: Vec<u32>,
+    param_parts: Vec<u32>,
+    param_affects_composite: Vec<bool>,
+    transform_meshes_offsets: Vec<u32>,
+    transform_meshes: Vec<u32>,
+    mesh_slices_offsets: Vec<u32>,
+    mesh_slices: Vec<u32>,
+    sim_target_meshes: Vec<u32>,
+}
+
+fn flatten_csr(mut lists: Vec<Vec<u32>>) -> (Vec<u32>, Vec<u32>) {
+    let mut offsets = Vec::with_capacity(lists.len() + 1);
+    let mut total = 0usize;
+    for list in &mut lists {
+        list.sort_unstable();
+        list.dedup();
+        total += list.len();
+    }
+    let mut data = Vec::with_capacity(total);
+    offsets.push(0);
+    for list in lists {
+        data.extend_from_slice(&list);
+        offsets.push(data.len() as u32);
+    }
+    (offsets, data)
+}
+
+fn visit_grid_params<F>(grid: &Grid<F>, visit: &mut impl FnMut(usize)) {
+    for axis in &grid.axes {
+        visit(axis.parameter);
+    }
+}
+
+fn visit_channels_params(channels: &Channels, visit: &mut impl FnMut(usize)) {
+    for (_, grid) in channels {
+        visit_grid_params(grid, visit);
+    }
+}
+
+fn visit_bindings_params<S>(bindings: &[Binding<S>], visit: &mut impl FnMut(usize)) {
+    for b in bindings {
+        visit(b.parameter);
+        for lim in &b.limits {
+            visit(lim.parameter);
+        }
+    }
+}
+
+fn visit_deformer_params(d: &Deformer, visit: &mut impl FnMut(usize)) {
+    visit_channels_params(&d.channels, visit);
+    match &d.kind {
+        DeformerKind::Warp { lattice, shapes, .. } => {
+            if let Some(g) = lattice {
+                visit_grid_params(g, visit);
+            }
+            visit_bindings_params(shapes, visit);
+        }
+        DeformerKind::Rotation { pivot, shapes, .. } => {
+            if let Some(g) = pivot {
+                visit_grid_params(g, visit);
+            }
+            visit_bindings_params(shapes, visit);
+        }
+    }
+}
+
+impl EvalPlan {
+    pub(crate) fn build(rig: &Rig) -> EvalPlan {
+        let param_count = rig.parameters.len();
+        let deformer_count = rig.deformers.len();
+        let bone_count = rig.bones.len();
+        let total_transforms = deformer_count + bone_count;
+        let mesh_count = rig.meshes.len();
+
+        let defaults: Vec<f32> = rig.parameters.iter().map(|p| p.normalize(p.default)).collect();
+
+        // Precompute static bind-pose inverse matrices once per rig when native bones exist.
+        let bone_inv_binds = if bone_count > 0 {
+            let mut bind_transforms = Vec::with_capacity(total_transforms);
+            for _ in 0..total_transforms {
+                bind_transforms.push(Transform::Rotation {
+                    origin: [0.0, 0.0],
+                    angle: 0.0,
+                    scale: 1.0,
+                    flip_x: false,
+                    flip_y: false,
+                });
+            }
+            let mut cells = Vec::new();
+            let mut scratch_base = Vec::new();
+            let iter_order = |idx: usize| -> usize {
+                if rig.transform_order.len() == total_transforms {
+                    rig.transform_order[idx]
+                } else {
+                    idx
+                }
+            };
+            for step in 0..total_transforms {
+                let idx = iter_order(step);
+                if idx < deformer_count {
+                    let d = &rig.deformers[idx];
+                    let safe_parent = d.parent.filter(|&p| p < total_transforms);
+                    let (parent_t, slot) = split_parent_child(&mut bind_transforms, safe_parent, idx);
+                    deformer_frame_in_place(d, parent_t, &defaults, &defaults, &mut cells, &mut scratch_base, None, slot);
+                } else if idx < total_transforms {
+                    let b = &rig.bones[idx - deformer_count];
+                    let parent_t = b.parent.filter(|&p| p < total_transforms).map(|p| &bind_transforms[p]);
+                    bind_transforms[idx] = bone_frame(b, parent_t, &defaults, &defaults, &mut cells);
+                }
+            }
+            (0..bone_count)
+                .map(|bi| InverseBind::from_bind_transform(&bind_transforms[deformer_count + bi]))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let mut p_transforms: Vec<Vec<u32>> = vec![Vec::new(); param_count];
+        let mut p_meshes: Vec<Vec<u32>> = vec![Vec::new(); param_count];
+        let mut p_parts: Vec<Vec<u32>> = vec![Vec::new(); param_count];
+        let mut param_affects_composite = vec![false; param_count];
+        let mut t_meshes: Vec<Vec<u32>> = vec![Vec::new(); total_transforms];
+        let mut m_slices: Vec<Vec<u32>> = vec![Vec::new(); mesh_count];
+
+        // 1. Deformer & Bone parameter dependencies.
+        for (i, d) in rig.deformers.iter().enumerate() {
+            visit_deformer_params(d, &mut |p| {
+                if p < param_count {
+                    p_transforms[p].push(i as u32);
+                }
+            });
+        }
+        for (bi, b) in rig.bones.iter().enumerate() {
+            let idx = (deformer_count + bi) as u32;
+            if let Some(g) = &b.pivot {
+                visit_grid_params(g, &mut |p| {
+                    if p < param_count {
+                        p_transforms[p].push(idx);
+                    }
+                });
+            }
+            visit_bindings_params(&b.shapes, &mut |p| {
+                if p < param_count {
+                    p_transforms[p].push(idx);
+                }
+            });
+        }
+        for arc in &rig.extensions.arcs {
+            if arc.deformer < deformer_count && arc.parameter < param_count {
+                p_transforms[arc.parameter].push(arc.deformer as u32);
+            }
+        }
+
+        // 2. Mesh parameter, transform, influence, and slice dependencies.
+        for (m, mesh) in rig.meshes.iter().enumerate() {
+            let m_u32 = m as u32;
+            visit_channels_params(&mesh.channels, &mut |p| {
+                if p < param_count {
+                    p_meshes[p].push(m_u32);
+                }
+            });
+            if let Some(host) = mesh.slice_of {
+                visit_bindings_params(&mesh.slice_shapes, &mut |p| {
+                    if p < param_count {
+                        p_meshes[p].push(m_u32);
+                    }
+                });
+                if host < mesh_count {
+                    m_slices[host].push(m_u32);
+                    if let Some(hp) = rig.meshes[host].parent {
+                        if hp < total_transforms {
+                            t_meshes[hp].push(m_u32);
+                        }
+                    }
+                }
+                continue;
+            }
+            if let Some(g) = &mesh.offsets {
+                visit_grid_params(g, &mut |p| {
+                    if p < param_count {
+                        p_meshes[p].push(m_u32);
+                    }
+                });
+            }
+            visit_bindings_params(&mesh.shapes, &mut |p| {
+                if p < param_count {
+                    p_meshes[p].push(m_u32);
+                }
+            });
+            if let Some(parent) = mesh.parent {
+                if parent < total_transforms {
+                    t_meshes[parent].push(m_u32);
+                }
+            }
+            for inf in &mesh.influences {
+                for track in &inf.intensity_channels {
+                    visit_grid_params(track, &mut |p| {
+                        if p < param_count {
+                            p_meshes[p].push(m_u32);
+                        }
+                    });
+                }
+                if let Some(g) = &inf.local_offsets {
+                    visit_grid_params(g, &mut |p| {
+                        if p < param_count {
+                            p_meshes[p].push(m_u32);
+                        }
+                    });
+                }
+                visit_bindings_params(&inf.local_shapes, &mut |p| {
+                    if p < param_count {
+                        p_meshes[p].push(m_u32);
+                    }
+                });
+                match inf.source {
+                    InfluenceSource::Bone(bi) => {
+                        let t_idx = deformer_count + bi;
+                        if t_idx < total_transforms {
+                            t_meshes[t_idx].push(m_u32);
+                        }
+                    }
+                    InfluenceSource::DeformerChain(Some(t_idx)) => {
+                        if t_idx < total_transforms {
+                            t_meshes[t_idx].push(m_u32);
+                        }
+                    }
+                    InfluenceSource::DeformerChain(None) => {}
+                }
+            }
+        }
+
+        // 3. Advanced extensions (SKIN axes/bones/virtual_bones, SIM statics & target meshes).
+        let total_with_vb = rig.deformer_count_with_bones();
+        let mut vb_stack = Vec::new();
+        let mut vb_seen = Vec::new();
+        for skin in &rig.extensions.skins {
+            let m = skin.mesh;
+            if m >= mesh_count {
+                continue;
+            }
+            let m_u32 = m as u32;
+            for &(p, _) in &skin.axes {
+                if p < param_count {
+                    p_meshes[p].push(m_u32);
+                }
+            }
+            vb_stack.clear();
+            vb_stack.extend_from_slice(&skin.bones);
+            if let Some(home) = rig.meshes[m].parent {
+                vb_stack.push(home);
+            }
+            vb_seen.clear();
+            vb_seen.resize(total_with_vb, false);
+            while let Some(d_idx) = vb_stack.pop() {
+                if d_idx >= total_with_vb || vb_seen[d_idx] {
+                    continue;
+                }
+                vb_seen[d_idx] = true;
+                let d = rig.deformer_or_bone(d_idx);
+                visit_deformer_params(d, &mut |p| {
+                    if p < param_count {
+                        p_meshes[p].push(m_u32);
+                    }
+                });
+                for arc in &rig.extensions.arcs {
+                    if arc.deformer == d_idx && arc.parameter < param_count {
+                        p_meshes[arc.parameter].push(m_u32);
+                    }
+                }
+                if let Some(parent) = d.parent {
+                    vb_stack.push(parent);
+                }
+            }
+        }
+
+        let mut sim_target_meshes = Vec::new();
+        for sim in &rig.extensions.simulations {
+            for &(target_mesh, _) in &sim.targets {
+                if target_mesh < mesh_count {
+                    sim_target_meshes.push(target_mesh as u32);
+                }
+            }
+            for (param, _, offsets) in &sim.statics {
+                if *param < param_count {
+                    for &(m, _) in offsets {
+                        if m < mesh_count {
+                            p_meshes[*param].push(m as u32);
+                        }
+                    }
+                }
+            }
+        }
+        sim_target_meshes.sort_unstable();
+        sim_target_meshes.dedup();
+
+        // 4. Part & isolated RenderGroup composite parameter dependencies.
+        for (pt, part) in rig.parts.iter().enumerate() {
+            let pt_u32 = pt as u32;
+            visit_channels_params(&part.channels, &mut |p| {
+                if p < param_count {
+                    p_parts[p].push(pt_u32);
+                }
+            });
+            visit_bindings_params(&part.shapes, &mut |p| {
+                if p < param_count {
+                    p_parts[p].push(pt_u32);
+                }
+            });
+        }
+        fn collect_composite_deps(
+            g: &RenderGroup,
+            parts: &[Part],
+            param_affects_composite: &mut [bool],
+        ) {
+            if let (Some(pt), Some(_)) = (g.part, &g.composite) {
+                visit_channels_params(&g.channels, &mut |p| {
+                    if let Some(slot) = param_affects_composite.get_mut(p) {
+                        *slot = true;
+                    }
+                });
+                if let Some(part) = parts.get(pt) {
+                    visit_bindings_params(&part.shapes, &mut |p| {
+                        if let Some(slot) = param_affects_composite.get_mut(p) {
+                            *slot = true;
+                        }
+                    });
+                }
+            }
+            for child in &g.children {
+                if let RenderNode::Group(cg) = child {
+                    collect_composite_deps(cg, parts, param_affects_composite);
+                }
+            }
+        }
+        collect_composite_deps(&rig.render, &rig.parts, &mut param_affects_composite);
+
+        let (param_transforms_offsets, param_transforms) = flatten_csr(p_transforms);
+        let (param_meshes_offsets, param_meshes) = flatten_csr(p_meshes);
+        let (param_parts_offsets, param_parts) = flatten_csr(p_parts);
+        let (transform_meshes_offsets, transform_meshes) = flatten_csr(t_meshes);
+        let (mesh_slices_offsets, mesh_slices) = flatten_csr(m_slices);
+
+        EvalPlan {
+            defaults,
+            bone_inv_binds,
+            param_transforms_offsets,
+            param_transforms,
+            param_meshes_offsets,
+            param_meshes,
+            param_parts_offsets,
+            param_parts,
+            param_affects_composite,
+            transform_meshes_offsets,
+            transform_meshes,
+            mesh_slices_offsets,
+            mesh_slices,
+            sim_target_meshes,
+        }
+    }
+
+    #[inline]
+    fn param_transforms(&self, p: usize) -> &[u32] {
+        let s = self.param_transforms_offsets[p] as usize;
+        let e = self.param_transforms_offsets[p + 1] as usize;
+        &self.param_transforms[s..e]
+    }
+
+    #[inline]
+    fn param_meshes(&self, p: usize) -> &[u32] {
+        let s = self.param_meshes_offsets[p] as usize;
+        let e = self.param_meshes_offsets[p + 1] as usize;
+        &self.param_meshes[s..e]
+    }
+
+    #[inline]
+    fn param_parts(&self, p: usize) -> &[u32] {
+        let s = self.param_parts_offsets[p] as usize;
+        let e = self.param_parts_offsets[p + 1] as usize;
+        &self.param_parts[s..e]
+    }
+
+    #[inline]
+    fn transform_meshes(&self, t: usize) -> &[u32] {
+        let s = self.transform_meshes_offsets[t] as usize;
+        let e = self.transform_meshes_offsets[t + 1] as usize;
+        &self.transform_meshes[s..e]
+    }
+
+    #[inline]
+    fn mesh_slices(&self, m: usize) -> &[u32] {
+        let s = self.mesh_slices_offsets[m] as usize;
+        let e = self.mesh_slices_offsets[m + 1] as usize;
+        &self.mesh_slices[s..e]
+    }
+}
+
+/// Per-vertex accumulator for Dual Quaternion Skinning (`SKIN_DQS`), packed for cache locality.
+#[derive(Clone, Copy, Default)]
+struct DqsAccum {
+    total_w: f32,
+    rw: f32,
+    rz: f32,
+    dx: f32,
+    dy: f32,
+    scale: f32,
+    ref_rw: f32,
+    ref_rz: f32,
+    has_ref: bool,
+}
+
+/// Reusable scratch buffers for [`apply_influences`] so steady-state skinning and weighted-sum passes allocate nothing.
+#[derive(Default)]
+struct InfluenceScratch {
+    phis: Vec<f32>,
+    dqs: Vec<DqsAccum>,
+    lbs_w: Vec<f32>,
+    lbs_accum: Vec<f32>,
+    delta_accum: Vec<f32>,
+    local_deltas: Vec<f32>,
+}
+
 #[derive(Default)]
 pub struct Evaluator {
+    plan: Option<StdArc<EvalPlan>>,
+    plan_fingerprint: Option<RigFingerprint>,
+    has_prev_eval: bool,
+    last_advanced_enabled: u32,
     values: Vec<f32>,
-    defaults: Vec<f32>,
+    prev_values: Vec<f32>,
     cells: Vec<(usize, f32)>,
     scratch_base: Vec<f32>,
     deformer_active_scratch: Vec<bool>,
-    bind_transforms_scratch: Vec<Transform>,
     bone_skins_scratch: Vec<BoneSkinTransform>,
+    infl_scratch: InfluenceScratch,
+    dirty_transforms: Vec<bool>,
+    dirty_meshes: Vec<bool>,
+    dirty_parts: Vec<bool>,
+    /// Pre-override evaluated mesh channels, restored for clean meshes so external `poses.apply` /
+    /// `apply_pose_overrides` mutations between frames never accumulate or stick.
+    base_mesh_opacity: Vec<f32>,
+    base_mesh_multiply: Vec<Rgb>,
+    base_mesh_screen: Vec<Rgb>,
     part_hidden_scratch: Vec<bool>,
+    part_seen_scratch: Vec<bool>,
+    part_stack_scratch: Vec<usize>,
     render_sort_scratch: Vec<(i64, usize)>,
     pub pose: Pose,
 }
@@ -632,6 +1213,33 @@ impl Evaluator {
         Evaluator::default()
     }
 
+    /// Creates an evaluator pre-primed with a shared [`EvalPlan`] (used by `ffi::Handle::new` so
+    /// multiple instances of the same `Model` share one precomputed bind-inverse & dependency table).
+    pub(crate) fn with_plan(rig: &Rig, plan: StdArc<EvalPlan>) -> Evaluator {
+        Evaluator {
+            plan: Some(plan),
+            plan_fingerprint: Some(RigFingerprint::of(rig)),
+            ..Evaluator::default()
+        }
+    }
+
+    /// Forces the next evaluation to recompute the entire rig regardless of cached parameter values.
+    pub fn invalidate(&mut self) {
+        self.has_prev_eval = false;
+    }
+
+    /// Allocation-free `hit_area_at` reusing this evaluator's scratch buffers against its current [`Pose`].
+    pub fn hit_area_at(&mut self, rig: &Rig, x: f32, y: f32) -> Option<usize> {
+        let has_hidden = collect_part_hidden_meshes_with_scratch(
+            rig,
+            &mut self.part_hidden_scratch,
+            &mut self.part_seen_scratch,
+            &mut self.part_stack_scratch,
+        );
+        let hidden_slice = if has_hidden { &self.part_hidden_scratch[..] } else { &[][..] };
+        hit_area_at_with_hidden(rig, &self.pose, hidden_slice, x, y)
+    }
+
     /// Populates both [commands] (`p2l_render_commands`) and [order] (`p2l_render_order`) in a single
     /// allocation-free walk over [rig]'s render tree.
     pub fn fill_render_lists(&mut self, rig: &Rig, commands: &mut Vec<i32>, order: &mut Vec<u32>) {
@@ -639,7 +1247,12 @@ impl Evaluator {
         order.clear();
         commands.reserve(rig.meshes.len());
         order.reserve(rig.meshes.len());
-        let has_hidden = collect_part_hidden_meshes(rig, &mut self.part_hidden_scratch);
+        let has_hidden = collect_part_hidden_meshes_with_scratch(
+            rig,
+            &mut self.part_hidden_scratch,
+            &mut self.part_seen_scratch,
+            &mut self.part_stack_scratch,
+        );
         let hidden_slice = if has_hidden { &self.part_hidden_scratch[..] } else { &[][..] };
         walk_render_inner(rig, &self.pose, hidden_slice, &mut self.render_sort_scratch, &mut |c| {
             if c >= 0 {
@@ -663,32 +1276,143 @@ impl Evaluator {
 
     /// [evaluate] with the advanced features [advanced] has on; `None`, or none on, is exactly [evaluate].
     pub fn evaluate_ext(&mut self, rig: &Rig, parameters: &[f32], mut advanced: Option<&mut Advanced>) -> &Pose {
-        self.values.clear();
-        self.defaults.clear();
-        self.values.reserve(rig.parameters.len());
-        self.defaults.reserve(rig.parameters.len());
-        for (i, p) in rig.parameters.iter().enumerate() {
-            self.values.push(p.normalize(parameters.get(i).copied().unwrap_or(p.default)));
-            self.defaults.push(p.normalize(p.default));
+        let fp = RigFingerprint::of(rig);
+        let mut plan_rebuilt = false;
+        if self.plan_fingerprint != Some(fp) || self.plan.is_none() {
+            self.plan = Some(StdArc::new(EvalPlan::build(rig)));
+            self.plan_fingerprint = Some(fp);
+            self.has_prev_eval = false;
+            plan_rebuilt = true;
         }
-        if let Some(a) = advanced.as_deref_mut() {
-            a.override_parameters(rig, &mut self.values, &self.defaults);
-        }
-        let (values, defaults, cells, scratch_base, deformer_active, bind_transforms, bone_skins) = (
-            &self.values,
-            &self.defaults,
-            &mut self.cells,
-            &mut self.scratch_base,
-            &mut self.deformer_active_scratch,
-            &mut self.bind_transforms_scratch,
-            &mut self.bone_skins_scratch,
-        );
-        let pose = &mut self.pose;
 
-        // Step 2: Topologically evaluate all DEFM (0..D) and native BONE (D..D+B) world transform frames.
+        // Normalize current parameters and detect any in-place mutation of `Parameter::default`.
+        self.values.clear();
+        self.values.reserve(rig.parameters.len());
+        let mut defaults_changed = false;
+        {
+            let cached_defaults = &self.plan.as_deref().unwrap().defaults;
+            for (i, p) in rig.parameters.iter().enumerate() {
+                self.values.push(p.normalize(parameters.get(i).copied().unwrap_or(p.default)));
+                if !plan_rebuilt && p.normalize(p.default).to_bits() != cached_defaults[i].to_bits() {
+                    defaults_changed = true;
+                }
+            }
+        }
+        if defaults_changed {
+            self.plan = Some(StdArc::new(EvalPlan::build(rig)));
+            self.has_prev_eval = false;
+        }
+
+        let advanced_enabled = advanced.as_deref().map_or(0, |a| a.enabled());
+        if let Some(a) = advanced.as_deref_mut() {
+            let defaults = &self.plan.as_deref().unwrap().defaults;
+            a.override_parameters(rig, &mut self.values, defaults);
+        }
+
         let deformer_count = rig.deformers.len();
         let bone_count = rig.bones.len();
         let total_transforms = deformer_count + bone_count;
+        let mesh_count = rig.meshes.len();
+        let part_count = rig.parts.len();
+
+        let full_eval = !self.has_prev_eval
+            || self.last_advanced_enabled != advanced_enabled
+            || self.prev_values.len() != self.values.len()
+            || self.pose.deformers.len() != total_transforms
+            || self.pose.vertices.len() != mesh_count
+            || self.pose.part_draw_order.len() != part_count;
+
+        let plan = self.plan.as_deref().unwrap();
+        let defaults = plan.defaults.as_slice();
+        let (
+            values,
+            prev_values,
+            cells,
+            scratch_base,
+            deformer_active,
+            bone_skins,
+            infl_scratch,
+            dirty_transforms,
+            dirty_meshes,
+            dirty_parts,
+            base_mesh_opacity,
+            base_mesh_multiply,
+            base_mesh_screen,
+            pose,
+        ) = (
+            &self.values,
+            &mut self.prev_values,
+            &mut self.cells,
+            &mut self.scratch_base,
+            &mut self.deformer_active_scratch,
+            &mut self.bone_skins_scratch,
+            &mut self.infl_scratch,
+            &mut self.dirty_transforms,
+            &mut self.dirty_meshes,
+            &mut self.dirty_parts,
+            &mut self.base_mesh_opacity,
+            &mut self.base_mesh_multiply,
+            &mut self.base_mesh_screen,
+            &mut self.pose,
+        );
+
+        let sim_active = (advanced_enabled & SIM) != 0;
+        let mut any_composite_dirty = full_eval;
+
+        if !full_eval {
+            let mut any_param_changed = false;
+            for (v, pv) in values.iter().zip(prev_values.iter()) {
+                if v.to_bits() != pv.to_bits() {
+                    any_param_changed = true;
+                    break;
+                }
+            }
+            if !any_param_changed && !sim_active {
+                // Zero parameters changed and no live simulation overwrote vertices:
+                // restore clean pre-override mesh scalars and return immediately.
+                pose.opacity.copy_from_slice(base_mesh_opacity);
+                pose.multiply.copy_from_slice(base_mesh_multiply);
+                pose.screen.copy_from_slice(base_mesh_screen);
+                return pose;
+            }
+
+            dirty_transforms.clear();
+            dirty_transforms.resize(total_transforms, false);
+            dirty_meshes.clear();
+            dirty_meshes.resize(mesh_count, false);
+            dirty_parts.clear();
+            dirty_parts.resize(part_count, false);
+
+            if any_param_changed {
+                for (p, (&v, &pv)) in values.iter().zip(prev_values.iter()).enumerate() {
+                    if v.to_bits() == pv.to_bits() {
+                        continue;
+                    }
+                    for &t in plan.param_transforms(p) {
+                        dirty_transforms[t as usize] = true;
+                    }
+                    for &m in plan.param_meshes(p) {
+                        dirty_meshes[m as usize] = true;
+                    }
+                    for &pt in plan.param_parts(p) {
+                        dirty_parts[pt as usize] = true;
+                    }
+                    if plan.param_affects_composite[p] {
+                        any_composite_dirty = true;
+                    }
+                }
+            }
+            if sim_active {
+                // Live simulations overwrite `pose.vertices[target]` in place after `evaluate_ext`,
+                // so target meshes must always regenerate clean goal vertices each frame.
+                for &m in &plan.sim_target_meshes {
+                    dirty_meshes[m as usize] = true;
+                }
+            }
+        }
+
+        // Step 2: Topologically evaluate all dirty DEFM (0..D) and native BONE (D..D+B) world transform frames
+        // and per-bone skinning deltas `T_posed * T_bind^-1` using cached static inverse bind matrices.
         if pose.deformers.len() > total_transforms {
             pose.deformers.truncate(total_transforms);
         }
@@ -699,6 +1423,7 @@ impl Evaluator {
         pose.deformer_multiply.resize(total_transforms, WHITE);
         pose.deformer_screen.resize(total_transforms, BLACK);
         deformer_active.resize(total_transforms, true);
+        bone_skins.resize(bone_count, BoneSkinTransform::IDENTITY);
 
         let iter_order = |idx: usize| -> usize {
             if rig.transform_order.len() == total_transforms { rig.transform_order[idx] } else { idx }
@@ -707,9 +1432,20 @@ impl Evaluator {
             let idx = iter_order(step);
             if idx < deformer_count {
                 let d = &rig.deformers[idx];
+                if !full_eval {
+                    if d.parent.is_some_and(|p| p < total_transforms && dirty_transforms[p]) {
+                        dirty_transforms[idx] = true;
+                    }
+                    if !dirty_transforms[idx] {
+                        continue;
+                    }
+                    for &m in plan.transform_meshes(idx) {
+                        dirty_meshes[m as usize] = true;
+                    }
+                }
                 let arc = advanced.as_deref().and_then(|a| a.arc(rig, idx));
-                let parent_t = d.parent.map(|p| pose.deformers[p].clone());
-                let state = deformer_frame_in_place(d, parent_t.as_ref(), values, defaults, cells, scratch_base, arc, &mut pose.deformers[idx]);
+                let (parent_t, slot) = split_parent_child(&mut pose.deformers, d.parent, idx);
+                let state = deformer_frame_in_place(d, parent_t, values, defaults, cells, scratch_base, arc, slot);
                 let geom_in_range = match &d.kind {
                     DeformerKind::Warp { lattice, .. } => lattice.as_ref().map_or(true, |g| grid_in_range(g, values)),
                     DeformerKind::Rotation { pivot, .. } => pivot.as_ref().map_or(true, |g| grid_in_range(g, values)),
@@ -725,9 +1461,21 @@ impl Evaluator {
                 pose.deformer_multiply[idx] = multiply_rgb(clamp_rgb(state.multiply), inherited_mul);
                 pose.deformer_screen[idx] = screen_rgb(clamp_rgb(state.screen), inherited_scr);
             } else {
-                let b = &rig.bones[idx - deformer_count];
-                let parent_t = b.parent.map(|p| pose.deformers[p].clone());
-                pose.deformers[idx] = bone_frame(b, parent_t.as_ref(), values, defaults, cells);
+                let bi = idx - deformer_count;
+                let b = &rig.bones[bi];
+                if !full_eval {
+                    if b.parent.is_some_and(|p| p < total_transforms && dirty_transforms[p]) {
+                        dirty_transforms[idx] = true;
+                    }
+                    if !dirty_transforms[idx] {
+                        continue;
+                    }
+                    for &m in plan.transform_meshes(idx) {
+                        dirty_meshes[m as usize] = true;
+                    }
+                }
+                let parent_t = b.parent.map(|p| &pose.deformers[p]);
+                pose.deformers[idx] = bone_frame(b, parent_t, values, defaults, cells);
                 let geom_in_range = b.pivot.as_ref().map_or(true, |g| grid_in_range(g, values));
                 let parent_active = b.parent.map_or(true, |p| deformer_active[p]);
                 let active = b.enabled && parent_active && geom_in_range;
@@ -735,51 +1483,39 @@ impl Evaluator {
                 pose.deformer_opacity[idx] = b.parent.map_or(1.0, |p| pose.deformer_opacity[p]);
                 pose.deformer_multiply[idx] = b.parent.map_or(WHITE, |p| pose.deformer_multiply[p]);
                 pose.deformer_screen[idx] = b.parent.map_or(BLACK, |p| pose.deformer_screen[p]);
+                bone_skins[bi] = BoneSkinTransform::from_inv_bind(&plan.bone_inv_binds[bi], &pose.deformers[idx]);
             }
         }
 
-        // Compute per-bone skinning delta transforms `T_posed * T_bind^-1` when native bones are present.
-        bone_skins.clear();
-        if bone_count > 0 {
-            if bind_transforms.len() > total_transforms {
-                bind_transforms.truncate(total_transforms);
-            }
-            while bind_transforms.len() < total_transforms {
-                bind_transforms.push(Transform::Rotation { origin: [0.0, 0.0], angle: 0.0, scale: 1.0, flip_x: false, flip_y: false });
-            }
-            for step in 0..total_transforms {
-                let idx = iter_order(step);
-                if idx < deformer_count {
-                    let d = &rig.deformers[idx];
-                    let parent_t = d.parent.map(|p| bind_transforms[p].clone());
-                    deformer_frame_in_place(d, parent_t.as_ref(), defaults, defaults, cells, scratch_base, None, &mut bind_transforms[idx]);
-                } else {
-                    let b = &rig.bones[idx - deformer_count];
-                    let parent_t = b.parent.map(|p| bind_transforms[p].clone());
-                    bind_transforms[idx] = bone_frame(b, parent_t.as_ref(), defaults, defaults, cells);
+        // Propagate dirty host meshes to any SurfaceSlice meshes referencing them.
+        if !full_eval {
+            for m in 0..mesh_count {
+                if dirty_meshes[m] {
+                    for &slice_m in plan.mesh_slices(m) {
+                        dirty_meshes[slice_m as usize] = true;
+                    }
                 }
-            }
-            bone_skins.reserve(bone_count);
-            for bi in 0..bone_count {
-                let idx = deformer_count + bi;
-                bone_skins.push(BoneSkinTransform::from_transforms(&bind_transforms[idx], &pose.deformers[idx]));
             }
         }
 
         // Step 3 & Step 4: Independent host mesh evaluation (with native INFL) + SLCE surface slice dispatch.
-        let mesh_count = rig.meshes.len();
         pose.vertices.resize(mesh_count, Vec::new());
-        pose.opacity.clear();
-        pose.draw_order.clear();
-        pose.multiply.clear();
-        pose.screen.clear();
-        pose.mesh_active.clear();
-        pose.opacity.reserve(mesh_count);
-        pose.draw_order.reserve(mesh_count);
-        pose.multiply.reserve(mesh_count);
-        pose.screen.reserve(mesh_count);
-        pose.mesh_active.reserve(mesh_count);
+        pose.opacity.resize(mesh_count, 1.0);
+        pose.draw_order.resize(mesh_count, 0.0);
+        pose.multiply.resize(mesh_count, WHITE);
+        pose.screen.resize(mesh_count, BLACK);
+        pose.mesh_active.resize(mesh_count, true);
+        base_mesh_opacity.resize(mesh_count, 1.0);
+        base_mesh_multiply.resize(mesh_count, WHITE);
+        base_mesh_screen.resize(mesh_count, BLACK);
+
         for (m, mesh) in rig.meshes.iter().enumerate() {
+            if !full_eval && !dirty_meshes[m] {
+                pose.opacity[m] = base_mesh_opacity[m];
+                pose.multiply[m] = base_mesh_multiply[m];
+                pose.screen[m] = base_mesh_screen[m];
+                continue;
+            }
             if let Some(host) = mesh.slice_of {
                 // Step 4: SLCE surface slice — shares host's deformed vertex buffer (zero vertex computation/copy).
                 pose.vertices[m].clear();
@@ -794,16 +1530,21 @@ impl Evaluator {
                     }
                 }
                 let active = pose.mesh_active.get(host).copied().unwrap_or(true);
-                pose.mesh_active.push(active);
+                pose.mesh_active[m] = active;
                 let host_parent = rig.meshes[host].parent;
                 let inherited_op = host_parent.map_or(1.0, |p| pose.deformer_opacity[p]);
                 let inherited_mul = host_parent.map_or(WHITE, |p| pose.deformer_multiply[p]);
                 let inherited_scr = host_parent.map_or(BLACK, |p| pose.deformer_screen[p]);
                 let op = if active { state.opacity.clamp(0.0, 1.0) * inherited_op } else { 0.0 };
-                pose.opacity.push(op);
-                pose.draw_order.push((state.draw_order.clamp(0.0, 1000.0) + 0.001).floor());
-                pose.multiply.push(multiply_rgb(clamp_rgb(state.multiply), inherited_mul));
-                pose.screen.push(screen_rgb(clamp_rgb(state.screen), inherited_scr));
+                let mul = multiply_rgb(clamp_rgb(state.multiply), inherited_mul);
+                let scr = screen_rgb(clamp_rgb(state.screen), inherited_scr);
+                pose.opacity[m] = op;
+                pose.draw_order[m] = (state.draw_order.clamp(0.0, 1000.0) + 0.001).floor();
+                pose.multiply[m] = mul;
+                pose.screen[m] = scr;
+                base_mesh_opacity[m] = op;
+                base_mesh_multiply[m] = mul;
+                base_mesh_screen[m] = scr;
                 continue;
             }
 
@@ -827,49 +1568,62 @@ impl Evaluator {
                     defaults,
                     cells,
                     scratch_base,
+                    infl_scratch,
                 );
             }
             let geom_in_range = mesh.offsets.as_ref().map_or(true, |g| grid_in_range(g, values));
             let parent_active = mesh.parent.map_or(true, |p| deformer_active[p]);
             let active = parent_active && geom_in_range;
-            pose.mesh_active.push(active);
+            pose.mesh_active[m] = active;
 
             let inherited_op = mesh.parent.map_or(1.0, |p| pose.deformer_opacity[p]);
             let inherited_mul = mesh.parent.map_or(WHITE, |p| pose.deformer_multiply[p]);
             let inherited_scr = mesh.parent.map_or(BLACK, |p| pose.deformer_screen[p]);
             let op = if active { state.opacity.clamp(0.0, 1.0) * inherited_op } else { 0.0 };
-            pose.opacity.push(op);
-            pose.draw_order.push((state.draw_order.clamp(0.0, 1000.0) + 0.001).floor());
-            pose.multiply.push(multiply_rgb(clamp_rgb(state.multiply), inherited_mul));
-            pose.screen.push(screen_rgb(clamp_rgb(state.screen), inherited_scr));
+            let mul = multiply_rgb(clamp_rgb(state.multiply), inherited_mul);
+            let scr = screen_rgb(clamp_rgb(state.screen), inherited_scr);
+            pose.opacity[m] = op;
+            pose.draw_order[m] = (state.draw_order.clamp(0.0, 1000.0) + 0.001).floor();
+            pose.multiply[m] = mul;
+            pose.screen[m] = scr;
+            base_mesh_opacity[m] = op;
+            base_mesh_multiply[m] = mul;
+            base_mesh_screen[m] = scr;
         }
 
         // Step 5: DRAW render tree & isolated Part composite states (including part.shapes deltas).
-        pose.part_draw_order.clear();
-        pose.part_draw_order.reserve(rig.parts.len());
-        pose.part_opacity.clear();
-        pose.part_multiply.clear();
-        pose.part_screen.clear();
-        pose.part_opacity.reserve(rig.parts.len());
-        pose.part_multiply.reserve(rig.parts.len());
-        pose.part_screen.reserve(rig.parts.len());
-        for part in &rig.parts {
-            let mut state = part_state(part, values, cells);
-            if !part.shapes.is_empty() {
-                let base = part_state(part, defaults, cells);
-                for binding in &part.shapes {
-                    let (blended, count) = blend(binding, values);
-                    for (s, w) in blended[..count].iter().flatten() {
-                        toward(&mut state, &base, s.opacity, Some(s.draw_order), s.multiply, s.screen, *w);
+        pose.part_draw_order.resize(part_count, 0.0);
+        pose.part_opacity.resize(part_count, 1.0);
+        pose.part_multiply.resize(part_count, WHITE);
+        pose.part_screen.resize(part_count, BLACK);
+        for (p, part) in rig.parts.iter().enumerate() {
+            if full_eval || dirty_parts[p] {
+                let mut state = part_state(part, values, cells);
+                if !part.shapes.is_empty() {
+                    let base = part_state(part, defaults, cells);
+                    for binding in &part.shapes {
+                        let (blended, count) = blend(binding, values);
+                        for (s, w) in blended[..count].iter().flatten() {
+                            toward(&mut state, &base, s.opacity, Some(s.draw_order), s.multiply, s.screen, *w);
+                        }
                     }
                 }
+                pose.part_draw_order[p] = state.draw_order;
             }
-            pose.part_draw_order.push(state.draw_order);
-            pose.part_opacity.push(part.composite.opacity.clamp(0.0, 1.0));
-            pose.part_multiply.push(clamp_rgb(part.composite.multiply));
-            pose.part_screen.push(clamp_rgb(part.composite.screen));
+            if full_eval {
+                pose.part_opacity[p] = part.composite.opacity.clamp(0.0, 1.0);
+                pose.part_multiply[p] = clamp_rgb(part.composite.multiply);
+                pose.part_screen[p] = clamp_rgb(part.composite.screen);
+            }
         }
-        composite_states(&rig.render, &rig.parts, values, defaults, cells, pose);
+        if any_composite_dirty {
+            composite_states(&rig.render, &rig.parts, values, defaults, cells, pose);
+        }
+
+        prev_values.clear();
+        prev_values.extend_from_slice(values);
+        self.has_prev_eval = true;
+        self.last_advanced_enabled = advanced_enabled;
         pose
     }
 }
@@ -1153,6 +1907,7 @@ fn apply_influences(
     defaults: &[f32],
     cells: &mut Vec<(usize, f32)>,
     scratch_base: &mut Vec<f32>,
+    scratch: &mut InfluenceScratch,
 ) {
     let vertex_count = world.len() / 2;
     if vertex_count == 0 {
@@ -1160,13 +1915,14 @@ fn apply_influences(
     }
     let mut has_lbs = false;
     let mut has_dqs = false;
-    let mut phis: Vec<f32> = Vec::with_capacity(influences.len());
+    scratch.phis.clear();
+    scratch.phis.reserve(influences.len());
     for inf in influences {
         let mut phi = inf.intensity;
         for track in &inf.intensity_channels {
             phi *= eval_scalar_grid(track, values, cells);
         }
-        phis.push(phi);
+        scratch.phis.push(phi);
         if phi != 0.0 {
             match inf.blend_mode {
                 InfluenceBlendMode::SkinLbs => has_lbs = true,
@@ -1178,16 +1934,9 @@ fn apply_influences(
 
     // 1. Bone skinning pass (DQS or LBS).
     if has_dqs {
-        let mut total_w = vec![0.0f32; vertex_count];
-        let mut rw_acc = vec![0.0f32; vertex_count];
-        let mut rz_acc = vec![0.0f32; vertex_count];
-        let mut dx_acc = vec![0.0f32; vertex_count];
-        let mut dy_acc = vec![0.0f32; vertex_count];
-        let mut scale_acc = vec![0.0f32; vertex_count];
-        let mut ref_rw = vec![0.0f32; vertex_count];
-        let mut ref_rz = vec![0.0f32; vertex_count];
-        let mut has_ref = vec![false; vertex_count];
-        for (inf, &phi) in influences.iter().zip(&phis) {
+        scratch.dqs.clear();
+        scratch.dqs.resize(vertex_count, DqsAccum::default());
+        for (inf, &phi) in influences.iter().zip(&scratch.phis) {
             if phi == 0.0 || !matches!(inf.blend_mode, InfluenceBlendMode::SkinDqs | InfluenceBlendMode::SkinLbs) {
                 continue;
             }
@@ -1205,30 +1954,34 @@ fn apply_influences(
                     continue;
                 }
                 let (mut rw, mut rz, mut dx, mut dy) = (skin.rw, skin.rz, skin.dx, skin.dy);
-                if !has_ref[v] {
-                    ref_rw[v] = rw;
-                    ref_rz[v] = rz;
-                    has_ref[v] = true;
-                } else if rw * ref_rw[v] + rz * ref_rz[v] < 0.0 {
-                    rw = -rw; rz = -rz; dx = -dx; dy = -dy;
+                let acc = &mut scratch.dqs[v];
+                if !acc.has_ref {
+                    acc.ref_rw = rw;
+                    acc.ref_rz = rz;
+                    acc.has_ref = true;
+                } else if rw * acc.ref_rw + rz * acc.ref_rz < 0.0 {
+                    rw = -rw;
+                    rz = -rz;
+                    dx = -dx;
+                    dy = -dy;
                 }
-                rw_acc[v] += alpha * rw;
-                rz_acc[v] += alpha * rz;
-                dx_acc[v] += alpha * dx;
-                dy_acc[v] += alpha * dy;
-                scale_acc[v] += alpha * skin.scale;
-                total_w[v] += alpha;
+                acc.rw += alpha * rw;
+                acc.rz += alpha * rz;
+                acc.dx += alpha * dx;
+                acc.dy += alpha * dy;
+                acc.scale += alpha * skin.scale;
+                acc.total_w += alpha;
             }
         }
-        for v in 0..vertex_count {
-            let w_sum = total_w[v];
+        for (v, acc) in scratch.dqs.iter().enumerate() {
+            let w_sum = acc.total_w;
             if w_sum == 0.0 {
                 continue;
             }
-            let (mut rw, mut rz, mut dx, mut dy, mut scale) = (rw_acc[v], rz_acc[v], dx_acc[v], dy_acc[v], scale_acc[v]);
+            let (mut rw, mut rz, mut dx, mut dy, mut scale) = (acc.rw, acc.rz, acc.dx, acc.dy, acc.scale);
             let rem = 1.0 - w_sum;
             if rem > 1e-6 {
-                let sign = if ref_rw[v] < 0.0 { -1.0 } else { 1.0 };
+                let sign = if acc.ref_rw < 0.0 { -1.0 } else { 1.0 };
                 rw += rem * sign;
                 scale += rem;
             } else if w_sum > 1.0 {
@@ -1239,7 +1992,10 @@ fn apply_influences(
                 continue;
             }
             let inv = 1.0 / norm;
-            rw *= inv; rz *= inv; dx *= inv; dy *= inv;
+            rw *= inv;
+            rz *= inv;
+            dx *= inv;
+            dy *= inv;
             let cos_a = rw * rw - rz * rz;
             let sin_a = 2.0 * rw * rz;
             let tx = 2.0 * (dx * rw - dy * rz);
@@ -1250,9 +2006,11 @@ fn apply_influences(
             world[vx + 1] = scale * (sin_a * px + cos_a * py) + ty;
         }
     } else if has_lbs {
-        let mut total_w = vec![0.0f32; vertex_count];
-        let mut accum = vec![0.0f32; world.len()];
-        for (inf, &phi) in influences.iter().zip(&phis) {
+        scratch.lbs_w.clear();
+        scratch.lbs_w.resize(vertex_count, 0.0);
+        scratch.lbs_accum.clear();
+        scratch.lbs_accum.resize(world.len(), 0.0);
+        for (inf, &phi) in influences.iter().zip(&scratch.phis) {
             if phi == 0.0 || inf.blend_mode != InfluenceBlendMode::SkinLbs {
                 continue;
             }
@@ -1271,26 +2029,26 @@ fn apply_influences(
                 }
                 let vx = v * 2;
                 let p = skin.apply_affine(world[vx], world[vx + 1]);
-                accum[vx] += alpha * p[0];
-                accum[vx + 1] += alpha * p[1];
-                total_w[v] += alpha;
+                scratch.lbs_accum[vx] += alpha * p[0];
+                scratch.lbs_accum[vx + 1] += alpha * p[1];
+                scratch.lbs_w[v] += alpha;
             }
         }
         for v in 0..vertex_count {
-            let w = total_w[v];
+            let w = scratch.lbs_w[v];
             if w == 0.0 {
                 continue;
             }
             let rem = 1.0 - w;
             let vx = v * 2;
-            world[vx] = rem * world[vx] + accum[vx];
-            world[vx + 1] = rem * world[vx + 1] + accum[vx + 1];
+            world[vx] = rem * world[vx] + scratch.lbs_accum[vx];
+            world[vx + 1] = rem * world[vx + 1] + scratch.lbs_accum[vx + 1];
         }
     }
 
     // 2. WEIGHTED_SUM pass: P' = P_self + sum_k w_k * phi_k * (F_k - P_self).
-    let mut delta_accum: Option<Vec<f32>> = None;
-    for (inf, &phi) in influences.iter().zip(&phis) {
+    let mut has_delta = false;
+    for (inf, &phi) in influences.iter().zip(&scratch.phis) {
         if phi == 0.0 || inf.blend_mode != InfluenceBlendMode::WeightedSum {
             continue;
         }
@@ -1301,17 +2059,18 @@ fn apply_influences(
         }
 
         // Precompute local offsets + local blend shape deltas if present.
-        let mut local_deltas: Option<Vec<f32>> = None;
+        let mut has_local = false;
         if let Some(grid) = &inf.local_offsets {
             if grid_in_range(grid, values) {
                 weights(grid, values, cells);
-                let mut buf = vec![0.0f32; count * 2];
+                scratch.local_deltas.clear();
+                scratch.local_deltas.resize(count * 2, 0.0);
                 for &(cell, w) in cells.iter() {
-                    for (o, d) in buf.iter_mut().zip(&grid.cells[cell].1) {
+                    for (o, d) in scratch.local_deltas.iter_mut().zip(&grid.cells[cell].1) {
                         *o += d * w;
                     }
                 }
-                local_deltas = Some(buf);
+                has_local = true;
             }
         }
         if !inf.local_shapes.is_empty() {
@@ -1327,18 +2086,28 @@ fn apply_influences(
                     }
                 }
             }
-            let buf = local_deltas.get_or_insert_with(|| vec![0.0f32; count * 2]);
+            if !has_local {
+                scratch.local_deltas.clear();
+                scratch.local_deltas.resize(count * 2, 0.0);
+                has_local = true;
+            }
             for binding in &inf.local_shapes {
                 let (blended, bcount) = blend(binding, values);
                 for (s, w) in blended[..bcount].iter().flatten() {
-                    for ((o, d), b) in buf.iter_mut().zip(&s.deltas).zip(&*scratch_base) {
+                    for ((o, d), b) in scratch.local_deltas.iter_mut().zip(&s.deltas).zip(&*scratch_base) {
                         *o += (d - b) * *w;
                     }
                 }
             }
         }
 
-        let acc = delta_accum.get_or_insert_with(|| vec![0.0f32; world.len()]);
+        if !has_delta {
+            scratch.delta_accum.clear();
+            scratch.delta_accum.resize(world.len(), 0.0);
+            has_delta = true;
+        }
+        let acc = &mut scratch.delta_accum;
+        let local_deltas = if has_local { Some(scratch.local_deltas.as_slice()) } else { None };
         for i in 0..count {
             let alpha = inf.weights[i] * phi;
             if alpha == 0.0 {
@@ -1363,7 +2132,7 @@ fn apply_influences(
                     } else {
                         (self_x, self_y)
                     };
-                    if let Some(ld) = &local_deltas {
+                    if let Some(ld) = local_deltas {
                         if i * 2 + 1 < ld.len() {
                             lx += ld[i * 2];
                             ly += ld[i * 2 + 1];
@@ -1384,8 +2153,8 @@ fn apply_influences(
             acc[vx + 1] += alpha * (fy - self_y);
         }
     }
-    if let Some(acc) = delta_accum {
-        for (w, d) in world.iter_mut().zip(&acc) {
+    if has_delta {
+        for (w, d) in world.iter_mut().zip(&scratch.delta_accum) {
             *w += *d;
         }
     }
@@ -1498,7 +2267,8 @@ mod skin_dqs_tests {
 
     fn skin_dqs(weights: &[f32], posed: &Transform) -> Vec<f32> {
         let bind = rotation(0.0, 1.0);
-        let skins: Vec<BoneSkinTransform> = weights.iter().map(|_| BoneSkinTransform::from_transforms(&bind, posed)).collect();
+        let inv_bind = InverseBind::from_bind_transform(&bind);
+        let skins: Vec<BoneSkinTransform> = weights.iter().map(|_| BoneSkinTransform::from_inv_bind(&inv_bind, posed)).collect();
         let influences: Vec<DeformInfluence> = weights
             .iter()
             .enumerate()
@@ -1518,7 +2288,8 @@ mod skin_dqs_tests {
         let mut world = POSITIONS.to_vec();
         let mut cells = Vec::new();
         let mut scratch = Vec::new();
-        apply_influences(&base, &mut world, &influences, &[], &skins, &[], &[], &mut cells, &mut scratch);
+        let mut infl_scratch = InfluenceScratch::default();
+        apply_influences(&base, &mut world, &influences, &[], &skins, &[], &[], &mut cells, &mut scratch, &mut infl_scratch);
         world
     }
 
