@@ -31,41 +31,76 @@ internal sealed interface Frame {
 	}
 }
 
-/** Evaluates every deformer's frame at parameter values; the deformer geometry the bones are keyed from. */
+/** Evaluates every deformer and native bone frame at parameter values; the geometry the bones are keyed from. */
 internal class DeformerFrames(private val ir: RigIR) {
-	private val parameters = ir.parameters.associateBy { it.id }
-	private val byId = ir.deformers.associateBy { it.id }
-	/** Parents before children. */
-	val ordered: List<Deformer> = buildList {
-		val seen = HashSet<String>()
-		fun visit(d: Deformer, path: Set<String>) {
-			if (d.id in seen || d.id in path) return
-			d.parent?.let { byId[it] }?.let { visit(it, path + d.id) }
-			if (seen.add(d.id)) add(d)
+	internal sealed interface Node {
+		val id: String
+		val parent: String?
+		class Warp(val deformer: Deformer.Warp) : Node {
+			override val id: String get() = deformer.id
+			override val parent: String? get() = deformer.parent
 		}
-		ir.deformers.forEach { visit(it, emptySet()) }
-	}
-	private val dense = IdentityHashMap<KeyGrid<*>, IntArray>()
-	/** Only rotations and what they hang from are evaluated. */
-	private val needed: Set<String> = buildSet {
-		for (r in ir.deformers.filterIsInstance<Deformer.Rotation>()) {
-			var current: String? = r.id
-			while (current != null && add(current)) current = byId[current]?.parent
+		class Rotation(val deformer: Deformer.Rotation) : Node {
+			override val id: String get() = deformer.id
+			override val parent: String? get() = deformer.parent
+		}
+		class NativeBone(val bone: Bone) : Node {
+			override val id: String get() = bone.id
+			override val parent: String? get() = bone.parent
 		}
 	}
 
-	/** Frames of every rotation and the deformers above it at [values] (missing parameters at their defaults). */
+	private val parameters = ir.parameters.associateBy { it.id }
+	private val byId: Map<String, Node> = buildMap {
+		for (d in ir.deformers) put(d.id, when (d) {
+			is Deformer.Warp -> Node.Warp(d)
+			is Deformer.Rotation -> Node.Rotation(d)
+		})
+		for (b in ir.bones) if (b.enabled) put(b.id, Node.NativeBone(b))
+	}
+	/** Parents before children (both deformers and native bones). */
+	val orderedNodes: List<Node> = buildList {
+		val seen = HashSet<String>()
+		fun visit(node: Node, path: Set<String>) {
+			if (node.id in seen || node.id in path) return
+			node.parent?.let { byId[it] }?.let { visit(it, path + node.id) }
+			if (seen.add(node.id)) add(node)
+		}
+		for (d in ir.deformers) byId[d.id]?.let { visit(it, emptySet()) }
+		for (b in ir.bones) if (b.enabled) byId[b.id]?.let { visit(it, emptySet()) }
+	}
+	/** Parents before children (deformers only). */
+	val ordered: List<Deformer> = orderedNodes.mapNotNull {
+		when (it) {
+			is Node.Warp -> it.deformer
+			is Node.Rotation -> it.deformer
+			is Node.NativeBone -> null
+		}
+	}
+	private val dense = IdentityHashMap<KeyGrid<*>, IntArray>()
+	/** Only rotations, native bones, and what they hang from are evaluated. */
+	private val needed: Set<String> = buildSet {
+		for (node in orderedNodes) {
+			if (node is Node.Rotation || node is Node.NativeBone) {
+				var current: String? = node.id
+				while (current != null && add(current)) current = byId[current]?.parent
+			}
+		}
+	}
+
+	/** Frames of every rotation, native bone, and the deformers above them at [values] (missing parameters at their defaults). */
 	fun at(values: Map<String, Float>): Map<String, Frame> {
 		val v = HashMap<String, Float>()
 		val d = HashMap<String, Float>()
 		for (p in ir.parameters) { v[p.id] = normalize(p, values[p.id] ?: p.default); d[p.id] = normalize(p, p.default) }
 		val frames = HashMap<String, Frame>()
-		for (deformer in ordered) {
-			if (deformer.id !in needed) continue
-			val parent = deformer.parent?.let { frames[it] }
-			frames[deformer.id] = when (deformer) {
-				is Deformer.Warp -> warp(deformer, parent, v, d)
-				is Deformer.Rotation -> rotation(deformer, parent, v, d)
+		for (node in orderedNodes) {
+			if (node.id !in needed) continue
+			val parent = node.parent?.let { frames[it] }
+			frames[node.id] = when (node) {
+				is Node.Warp -> warp(node.deformer, parent, v, d)
+				is Node.Rotation -> rotation(node.deformer, parent, v, d)
+				is Node.NativeBone -> nativeBone(node.bone, parent, v, d)
 			}
 		}
 		return frames
@@ -106,21 +141,37 @@ internal class DeformerFrames(private val ir: RigIR) {
 		r.channels[Channel.FLIP_X]?.let { grid -> flag(grid, v)?.let { flipX = it } }
 		r.channels[Channel.FLIP_Y]?.let { grid -> flag(grid, v)?.let { flipY = it } }
 		val angle = p[2] + r.baseAngle
-		return when (parent) {
-			null -> Frame.Rotation(p[0], p[1], angle, p[3], flipX, flipY)
-			is Frame.Rotation -> {
-				val origin = parent.apply(p[0], p[1])
-				val half = (if (parent.flipY) 180f else 0f) + (if (parent.scale < 0f) 180f else 0f)
-				Frame.Rotation(origin[0], origin[1], parent.angle + angle + half, parent.scale * p[3], flipX, flipY)
-			}
-			is Frame.Warp -> {
-				val origin = parent.apply(p[0], p[1])
-				val above = parent.apply(p[0], p[1] - 0.1f)
-				val turn = Math.toDegrees(atan2((above[1] - origin[1]).toDouble(), (above[0] - origin[0]).toDouble())).toFloat() + 90f
-				Frame.Rotation(origin[0], origin[1], angle + turn, p[3] * parent.scale, flipX, flipY)
+		return composeRotation(p[0], p[1], angle, p[3], flipX, flipY, parent)
+	}
+
+	private fun nativeBone(b: Bone, parent: Frame?, v: Map<String, Float>, d: Map<String, Float>): Frame.Rotation {
+		val p = if (b.pivot != null) pivot(b.pivot, v) else floatArrayOf(b.restX, b.restY, 0f, 1f)
+		if (b.shapes.isNotEmpty()) {
+			val base = if (b.pivot != null) pivot(b.pivot, d) else floatArrayOf(b.restX, b.restY, 0f, 1f)
+			for (binding in b.shapes) for ((shape, weight) in blend(binding, v)) {
+				p[0] += (shape.x - base[0]) * weight; p[1] += (shape.y - base[1]) * weight
+				p[2] += (shape.angle - base[2]) * weight; p[3] += (shape.scale - base[3]) * weight
 			}
 		}
+		val angle = p[2] + b.restAngle
+		return composeRotation(p[0], p[1], angle, p[3], b.flipX, b.flipY, parent)
 	}
+
+	private fun composeRotation(x: Float, y: Float, angle: Float, scale: Float, flipX: Boolean, flipY: Boolean, parent: Frame?): Frame.Rotation =
+		when (parent) {
+			null -> Frame.Rotation(x, y, angle, scale, flipX, flipY)
+			is Frame.Rotation -> {
+				val origin = parent.apply(x, y)
+				val half = (if (parent.flipY) 180f else 0f) + (if (parent.scale < 0f) 180f else 0f)
+				Frame.Rotation(origin[0], origin[1], parent.angle + angle + half, parent.scale * scale, flipX, flipY)
+			}
+			is Frame.Warp -> {
+				val origin = parent.apply(x, y)
+				val above = parent.apply(x, y - 0.1f)
+				val turn = Math.toDegrees(atan2((above[1] - origin[1]).toDouble(), (above[0] - origin[0]).toDouble())).toFloat() + 90f
+				Frame.Rotation(origin[0], origin[1], angle + turn, scale * parent.scale, flipX, flipY)
+			}
+		}
 
 	private fun lattice(grid: KeyGrid<LatticePoints>?, size: Int, values: Map<String, Float>): FloatArray {
 		val points = FloatArray(size)

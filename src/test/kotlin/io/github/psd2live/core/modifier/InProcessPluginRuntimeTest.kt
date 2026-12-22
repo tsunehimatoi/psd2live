@@ -105,7 +105,8 @@ class InProcessPluginRuntimeTest {
                                 before.getPage(),
                                 before.getTile(),
                                 before.getShapes(),
-                                before.getUserData()
+                                before.getUserData(),
+                                before.getInfluences()
                             );
                             ModifierObjectChanges<Mesh> meshChanges = new ModifierObjectChanges<>(
                                 Collections.emptyList(),

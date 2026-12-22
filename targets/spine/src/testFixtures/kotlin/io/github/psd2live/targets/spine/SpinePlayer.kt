@@ -77,21 +77,66 @@ public class SpinePlayer(private val root: Map<String, Any?>) {
 			val name = slot["name"] as String
 			val attachment = attachments[name]?.get(slot["attachment"]) ?: continue
 			if (attachment["type"] != "mesh" && attachment["type"] != "clipping") continue
-			val vertices = (attachment["vertices"] as List<Number>).map { it.toDouble() }.toDoubleArray()
-			for ((animationName, time) in tracks) {
-				val deform = (((animation(animationName)?.get("attachments") as Map<String, Any?>?)?.get("default") as Map<String, Any?>?)
-					?.get(name) as Map<String, Any?>?)?.get(slot["attachment"]) as Map<String, Any?>? ?: continue
-				val keys = deform["deform"] as List<Map<String, Any?>>
-				sample(keys, time) { key ->
-					val values = DoubleArray(vertices.size)
-					val start = num(key, "offset", 0.0).toInt()
-					(key["vertices"] as List<Number>?)?.forEachIndexed { k, v -> values[start + k] = v.toDouble() }
-					values
-				}?.let { d -> for (k in vertices.indices) vertices[k] += d[k] }
-			}
-			val m = world[boneIndex.getValue(slot["bone"] as String)]
-			out[name] = DoubleArray(vertices.size) { k ->
-				if (k % 2 == 0) m[0] * vertices[k] + m[1] * vertices[k + 1] + m[4] else m[2] * vertices[k - 1] + m[3] * vertices[k] + m[5]
+			val rawVertices = (attachment["vertices"] as List<Number>).map { it.toDouble() }.toDoubleArray()
+			val uvs = (attachment["uvs"] as List<Number>?)
+			val weighted = attachment["type"] == "mesh" && uvs != null && rawVertices.size > uvs.size
+			if (!weighted) {
+				val vertices = rawVertices.copyOf()
+				for ((animationName, time) in tracks) {
+					val deform = (((animation(animationName)?.get("attachments") as Map<String, Any?>?)?.get("default") as Map<String, Any?>?)
+						?.get(name) as Map<String, Any?>?)?.get(slot["attachment"]) as Map<String, Any?>? ?: continue
+					val keys = deform["deform"] as List<Map<String, Any?>>
+					sample(keys, time) { key ->
+						val values = DoubleArray(vertices.size)
+						val start = num(key, "offset", 0.0).toInt()
+						(key["vertices"] as List<Number>?)?.forEachIndexed { k, v -> values[start + k] = v.toDouble() }
+						values
+					}?.let { d -> for (k in vertices.indices) vertices[k] += d[k] }
+				}
+				val m = world[boneIndex.getValue(slot["bone"] as String)]
+				out[name] = DoubleArray(vertices.size) { k ->
+					if (k % 2 == 0) m[0] * vertices[k] + m[1] * vertices[k + 1] + m[4] else m[2] * vertices[k - 1] + m[3] * vertices[k] + m[5]
+				}
+			} else {
+				val vertexCount = uvs.size / 2
+				var totalEntries = 0
+				var p = 0
+				while (p < rawVertices.size) {
+					val bc = rawVertices[p++].toInt()
+					totalEntries += bc
+					p += bc * 4
+				}
+				val deformAccum = DoubleArray(totalEntries * 2)
+				for ((animationName, time) in tracks) {
+					val deform = (((animation(animationName)?.get("attachments") as Map<String, Any?>?)?.get("default") as Map<String, Any?>?)
+						?.get(name) as Map<String, Any?>?)?.get(slot["attachment"]) as Map<String, Any?>? ?: continue
+					val keys = deform["deform"] as List<Map<String, Any?>>
+					sample(keys, time) { key ->
+						val values = DoubleArray(deformAccum.size)
+						val start = num(key, "offset", 0.0).toInt()
+						(key["vertices"] as List<Number>?)?.forEachIndexed { k, v -> values[start + k] = v.toDouble() }
+						values
+					}?.let { d -> for (k in deformAccum.indices) deformAccum[k] += d[k] }
+				}
+				val worldOut = DoubleArray(vertexCount * 2)
+				var cursor = 0
+				var deformCursor = 0
+				for (v in 0 until vertexCount) {
+					val bc = rawVertices[cursor++].toInt()
+					var wx = 0.0; var wy = 0.0
+					repeat(bc) {
+						val bIdx = rawVertices[cursor++].toInt()
+						val lx = rawVertices[cursor++] + deformAccum[deformCursor++]
+						val ly = rawVertices[cursor++] + deformAccum[deformCursor++]
+						val w = rawVertices[cursor++]
+						val m = world[bIdx]
+						wx += (m[0] * lx + m[1] * ly + m[4]) * w
+						wy += (m[2] * lx + m[3] * ly + m[5]) * w
+					}
+					worldOut[v * 2] = wx
+					worldOut[v * 2 + 1] = wy
+				}
+				out[name] = worldOut
 			}
 		}
 		return out

@@ -31,18 +31,24 @@ object AlgorithmResultValidation {
             require(link.horizontal in parameters && link.vertical in parameters) { "Missing parameter link reference" }
         }
         val meshes = ids(rig.meshes.map { it.id })
+        val surfaceSlices = ids(rig.surfaceSlices.map { it.id })
+        require(surfaceSlices.none { it in meshes }) { "Surface slice ID collides with mesh ID" }
+        val renderables = meshes + surfaceSlices
         val deformers = ids(rig.deformers.map { it.id })
+        val bones = ids(rig.bones.map { it.id })
+        require(bones.none { it in deformers }) { "Bone ID collides with deformer ID" }
+        val transformNodes = deformers + bones
         val parts = ids(rig.parts.map { it.id })
         ids(rig.physics.groups.map { it.id }); ids(rig.clips.map { it.id }); ids(rig.glues.mapNotNull { it.id })
         finite(rig.canvas.width, rig.canvas.height, rig.canvas.originX, rig.canvas.originY)
         require(rig.canvas.width > 0 && rig.canvas.height > 0)
         rig.parameters.forEach { p -> finite(p.min, p.max, p.default); require(p.min < p.max && p.default in p.min..p.max) }
-        val parents = rig.deformers.associate { it.id to it.parent }
+        val parents = rig.deformers.associate { it.id to it.parent } + rig.bones.associate { it.id to it.parent }
         val done = HashSet<String>()
-        for (id in deformers) {
+        for (id in transformNodes) {
             val chain = HashSet<String>(); var current: String? = id
             while (current != null && current !in done) {
-                require(current in deformers && chain.add(current)) { "Missing or cyclic output deformer parent" }
+                require(current in transformNodes && chain.add(current)) { "Missing or cyclic output deformer/bone parent" }
                 current = parents[current]
             }
             done += chain
@@ -75,7 +81,7 @@ object AlgorithmResultValidation {
         fun children(owner: String?, values: List<ChildRef>) {
             require(values.distinct().size == values.size) { "Duplicate hierarchy child" }
             values.forEach { child -> when (child) {
-                is ChildRef.MeshRef -> require(child.id in meshes) { "Missing hierarchy mesh" }
+                is ChildRef.MeshRef -> require(child.id in renderables) { "Missing hierarchy mesh or surface slice" }
                 is ChildRef.PartRef -> {
                     require(child.id in parts) { "Missing hierarchy part" }
                     if (owner != null) require(partParents.put(child.id, owner) == null) { "Part has multiple parents" }
@@ -105,11 +111,16 @@ object AlgorithmResultValidation {
                 is Deformer.Rotation -> { finite(d.baseAngle); grid(d.pivot) { finite(it.x, it.y, it.angle, it.scale) } }
             }
         }
+        rig.bones.forEach { b ->
+            require(b.part == null || b.part in parts)
+            finite(b.restX, b.restY, b.restAngle, b.length)
+            grid(b.pivot) { finite(it.x, it.y, it.angle, it.scale) }
+        }
         rig.meshes.forEach { m ->
             require(m.parent == null || m.parent in deformers)
-            require(m.maskedBy.all { it in meshes && it != m.id } && (m.textureSource == null || m.textureSource in meshes)) {
-                "Invalid output mesh references for ${m.id}: masks=${m.maskedBy.filter { it !in meshes || it == m.id }}, " +
-                    "textureSource=${m.textureSource?.takeIf { it !in meshes }}"
+            require(m.maskedBy.all { it in renderables && it != m.id } && (m.textureSource == null || m.textureSource in renderables)) {
+                "Invalid output mesh references for ${m.id}: masks=${m.maskedBy.filter { it !in renderables || it == m.id }}, " +
+                    "textureSource=${m.textureSource?.takeIf { it !in renderables }}"
             }
             finite(m.opacity, m.drawOrder); require(m.opacity in 0f..1f)
             channels(m.channels)
@@ -123,9 +134,36 @@ object AlgorithmResultValidation {
                         throw IllegalArgumentException("Invalid offsets for ${m.id}: ${failure.message}", failure)
                     }
                 }
+                val vertexCount = g.positions.size / 2
+                m.influences.forEach { inf ->
+                    when (val src = inf.source) {
+                        is InfluenceSource.Bone -> require(src.boneId in bones) { "Missing influence bone: ${src.boneId}" }
+                        is InfluenceSource.DeformerChain -> require(src.deformerId == null || src.deformerId in deformers) { "Missing influence deformer: ${src.deformerId}" }
+                    }
+                    finite(inf.intensity)
+                    require(inf.weights.shared().all(Float::isFinite)) { "Non-finite influence weights on ${m.id}" }
+                    if (inf.vertexIndices.size == 0) {
+                        require(inf.weights.size == vertexCount) { "Dense influence weight count mismatch on ${m.id}" }
+                    } else {
+                        require(inf.weights.size == inf.vertexIndices.size) { "Sparse influence weight count mismatch on ${m.id}" }
+                        require(inf.vertexIndices.shared().all { it in 0 until vertexCount }) { "Sparse influence vertex index out of range on ${m.id}" }
+                    }
+                    inf.intensityChannels.forEach { ch -> grid(ch) { form -> if (form is ChannelValue.Scalar) finite(form.value) } }
+                }
             }
         }
         val meshById = rig.meshes.associateBy { it.id }
+        rig.surfaceSlices.forEach { s ->
+            require(s.meshId in meshes) { "Surface slice ${s.id} references missing host mesh ${s.meshId}" }
+            require(s.part == null || s.part in parts)
+            require(s.maskedBy.all { it in renderables && it != s.id }) { "Invalid surface slice masks on ${s.id}" }
+            require(s.textureSource == null || s.textureSource in renderables) { "Invalid surface slice textureSource on ${s.id}" }
+            finite(s.opacity, s.drawOrder); require(s.opacity in 0f..1f)
+            channels(s.channels)
+            val hostVertexCount = meshById.getValue(s.meshId).geometry?.positions?.size?.div(2) ?: 0
+            require(s.indices.size % 3 == 0 && s.indices.shared().all { it in 0 until hostVertexCount }) { "Invalid surface slice indices on ${s.id}" }
+            s.uvs?.let { vector(it, hostVertexCount * 2) }
+        }
         rig.glues.forEach { glue ->
             require(glue.meshA in meshes && glue.meshB in meshes)
             val a = meshById.getValue(glue.meshA).geometry?.positions?.size?.div(2) ?: 0

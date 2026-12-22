@@ -58,6 +58,33 @@ internal object CanvasWeightAuthoring {
     fun group(model: PuppetModel, id: DrawableId, kind: VertexGroupKind, name: String? = null): VertexGroup? =
         model.vertexGroups.firstOrNull { it.drawableId == id && if (name == null) it.kind == kind else it.name == name }
 
+    /**
+     * Reads dense per-vertex weights (`0..1`) for a [DeformInfluence] on [drawableId], matched by
+     * [influenceId] or [source]. Returns a zeroed array of length `vertexCount` when no matching
+     * influence exists yet.
+     */
+    fun influenceWeights(
+        model: PuppetModel,
+        drawableId: DrawableId,
+        influenceId: String? = null,
+        source: InfluenceSource? = null,
+    ): FloatArray {
+        val drawable = model.drawables.firstOrNull { it.id == drawableId } ?: return FloatArray(0)
+        val count = drawable.mesh?.vertexCount ?: return FloatArray(0)
+        val match = drawable.influences.firstOrNull { inf ->
+            (influenceId != null && inf.id == influenceId) || (influenceId == null && source != null && inf.source == source)
+        } ?: return FloatArray(count)
+        if (match.vertexIndices.isEmpty()) {
+            return FloatArray(count) { i -> match.weights.getOrElse(i) { 0f }.coerceIn(0f, 1f) }
+        }
+        val dense = FloatArray(count)
+        for (slot in match.vertexIndices.indices) {
+            val v = match.vertexIndices[slot]
+            if (v in 0 until count) dense[v] = match.weights.getOrElse(slot) { 0f }.coerceIn(0f, 1f)
+        }
+        return dense
+    }
+
     fun name(model: PuppetModel, id: DrawableId, kind: VertexGroupKind, requested: String? = null): String {
         requested?.let { require(it.isNotBlank() && it.none(Char::isISOControl)); return it }
         group(model, id, kind)?.let { return it.name }

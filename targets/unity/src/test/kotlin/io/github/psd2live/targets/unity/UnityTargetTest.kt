@@ -99,6 +99,91 @@ class UnityTargetTest {
 		}
 	}
 
+	@Test fun exportsNativeBonesSkinWeightsAndSurfaceSliceSubMeshes() {
+		val png = PngEncoder.encode(2, 2, intArrayOf(0xFFFF0000.toInt(), 0xFF00FF00.toInt(), 0xFF0000FF.toInt(), 0xFFFFFFFF.toInt()))
+		val ir = RigIR(
+			canvas = Canvas(100f, 100f),
+			parameters = listOf(Parameter("ParamX", "X", 0f, 1f, 0f)),
+			bones = listOf(
+				io.github.psd2live.format.model.Bone(id = "bone_root", name = "RootBone", restX = 50f, restY = 50f, restAngle = 0f, length = 30f),
+				io.github.psd2live.format.model.Bone(id = "bone_tip", name = "TipBone", parent = "bone_root", restX = 30f, restY = 0f, restAngle = 0f, length = 20f),
+			),
+			meshes = listOf(
+				Mesh(
+					id = "hair_host", name = "Hair", parent = null,
+					geometry = MeshGeometry(
+						Floats.values(*rest),
+						Floats.values(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f),
+						Ints.values(0, 1, 2, 0, 2, 3),
+					),
+					offsets = null,
+					page = 0,
+					influences = listOf(
+						io.github.psd2live.format.model.DeformInfluence(
+							source = io.github.psd2live.format.model.InfluenceSource.Bone("bone_root"),
+							weights = Floats.values(1f, 0.5f, 0.5f, 1f),
+							blendMode = io.github.psd2live.format.model.InfluenceBlendMode.SKIN_LBS,
+						),
+						io.github.psd2live.format.model.DeformInfluence(
+							source = io.github.psd2live.format.model.InfluenceSource.Bone("bone_tip"),
+							weights = Floats.values(0f, 0.5f, 0.5f, 0f),
+							blendMode = io.github.psd2live.format.model.InfluenceBlendMode.SKIN_LBS,
+						),
+					),
+				),
+			),
+			surfaceSlices = listOf(
+				io.github.psd2live.format.model.SurfaceSlice(
+					id = "hair_back", name = "Back", meshId = "hair_host",
+					indices = Ints.values(0, 1, 2), drawOrder = 300f, opacity = 0.8f, page = 0,
+				),
+				io.github.psd2live.format.model.SurfaceSlice(
+					id = "hair_front", name = "Front", meshId = "hair_host",
+					indices = Ints.values(0, 2, 3), drawOrder = 700f, opacity = 0.9f, page = 0,
+				),
+			),
+			textures = Textures(pages = listOf(TexturePage(2, 2, Bytes.wrap(png)))),
+		)
+		val eval = object : GeometryEvaluator {
+			override fun open(ir: RigIR): GeometrySession = object : GeometrySession {
+				override fun evaluate(parameters: Map<String, Float>): PoseGeometry = PoseGeometry(
+					positions = mapOf("hair_host" to rest, "hair_back" to rest, "hair_front" to rest),
+					opacity = mapOf("hair_host" to 1f, "hair_back" to 0.8f, "hair_front" to 0.9f),
+					drawOrder = mapOf("hair_host" to 500f, "hair_back" to 300f, "hair_front" to 700f),
+				)
+				override fun close() {}
+			}
+		}
+		val files = LinkedHashMap<String, ByteArray>()
+		Compiler.export(UnityTarget(eval), ir, ExportOptions("Skinned", settings = mapOf("sample_pairs" to "0"))) { p, b -> files[p] = b }
+		val doc = MiniJson(files.getValue("Skinned.p2lunity").decodeToString()).value().obj()
+
+		val bones = doc["bones"].arr().map { it.obj() }
+		assertEquals(listOf("bone_root", "bone_tip"), bones.map { it["id"].str() })
+		assertEquals("bone_root", bones[1]["parent"].str())
+		assertEquals(16, bones[0]["bindpose"].arr().size)
+		// bone_root at canvas (50, 50) -> Unity (0, 0.5) -> inverse translation (0, -0.5)
+		assertClose(0.0, bones[0]["bindpose"].arr()[3].num())
+		assertClose(-0.5, bones[0]["bindpose"].arr()[7].num())
+
+		val mesh = doc["meshes"].arr().single().obj()
+		assertEquals("hair_host", mesh["id"].str())
+		val boneIndices = mesh["boneIndices"].arr().map { it.num().toInt() }
+		val boneWeights = mesh["boneWeights"].arr().map { it.num() }
+		assertEquals(16, boneIndices.size)
+		assertEquals(1, boneIndices[0]) // vertex 0 -> bone_root (index 1)
+		assertClose(1.0, boneWeights[0])
+		assertClose(0.5, boneWeights[4]) // vertex 1 -> 0.5 + 0.5
+		assertClose(0.5, boneWeights[5])
+
+		val subMeshes = mesh["subMeshes"].arr().map { it.obj() }
+		assertEquals(listOf("hair_back", "hair_front"), subMeshes.map { it["id"].str() })
+		assertEquals(listOf(0.0, 1.0, 2.0), subMeshes[0]["triangles"].arr())
+		assertEquals(listOf(0.0, 2.0, 3.0), subMeshes[1]["triangles"].arr())
+		assertClose(0.8, subMeshes[0]["tint"].obj()["a"].num())
+		assertClose(0.9, subMeshes[1]["tint"].obj()["a"].num())
+	}
+
 	private fun export(): Map<String, ByteArray> {
 		val png = PngEncoder.encode(2, 2, intArrayOf(0xFFFF0000.toInt(), 0xFFFF0000.toInt(), 0xFF0000FF.toInt(), 0xFF0000FF.toInt()))
 		val ir = RigIR(

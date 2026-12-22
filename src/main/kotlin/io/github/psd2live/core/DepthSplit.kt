@@ -352,30 +352,96 @@ internal object DepthSplit {
             blendShapes = drawable.blendShapes.map { binding -> binding.copy(forms = binding.forms.map { form ->
                 form?.let { MeshForm(it.positionDeltas, order, it.opacity, it.multiplyColor, it.screenColor) }
             }) })
-        val prior = model.drawables.firstOrNull { it.id == id }
-        val front = atOrder(source.copy(id = id, name = command.getValue("front_name").jsonPrimitive.content,
-            mesh = DrawableMesh(mesh.positions.copyOf(), uvs, mesh.indices.copyOf()),
-            atlasTileId = tileId, texturePage = to.pageIndex, textureSourceId = null,
-            isVisible = prior?.isVisible ?: source.isVisible,
-        ), command.getValue("front_order").jsonPrimitive.float)
+        val priorDrawable = model.drawables.firstOrNull { it.id == id }
+        val priorSlice = model.surfaceSlices.firstOrNull { it.id == id }
         val back = atOrder(source.copy(name = command.getValue("back_name").jsonPrimitive.content),
             command.getValue("back_order").jsonPrimitive.float)
-        // A=rear remains the original rig. B=front follows it completely, including deformation
-        // produced later by simulation and pre-existing glues; averaging would move the original.
         val glueId = command.getValue("glue_id").jsonPrimitive.content
-        val glue = Glue(source.id, id, (0 until mesh.vertexCount).map { GluePair(it, it, 0f, 1f) }, id = glueId)
+        // Native SurfaceSlice: front shares rear's deformed vertex buffer directly (zero extra evaluation, zero drift, zero follower glue).
+        val frontSlice = SurfaceSlice(
+            id = id,
+            name = command.getValue("front_name").jsonPrimitive.content,
+            meshId = source.id,
+            indices = mesh.indices.copyOf(),
+            uvs = uvs,
+            partId = model.partByDrawable()[source.id],
+            blendMode = source.blendMode,
+            alphaBlendMode = source.alphaBlendMode,
+            maskedBy = source.maskedBy,
+            invertMask = source.invertMask,
+            channelGrids = ChannelGrids(source.channelGrids.gridsByChannel - FormChannel.DRAW_ORDER),
+            drawOrder = command.getValue("front_order").jsonPrimitive.float,
+            opacity = source.opacity,
+            multiplyColor = source.multiplyColor,
+            screenColor = source.screenColor,
+            culling = source.culling,
+            isVisible = priorSlice?.isVisible ?: priorDrawable?.isVisible ?: source.isVisible,
+            isSelectable = priorSlice?.isSelectable ?: source.isSelectable,
+            textureSourceId = null,
+            texturePage = to.pageIndex,
+            atlasTileId = tileId,
+            userData = priorSlice?.userData ?: "",
+        )
         fun children(old: List<OrgChild>): List<OrgChild> = old.filterNot { it == OrgChild.Drawable(id) }.flatMap {
             if (it == OrgChild.Drawable(source.id)) listOf(it, OrgChild.Drawable(id)) else listOf(it)
         }
         return model.copy(
-            drawables = model.drawables.filterNot { it.id == id }.map { if (it.id == source.id) back else it } + front,
+            drawables = model.drawables.filterNot { it.id == id }.map { if (it.id == source.id) back else it },
+            surfaceSlices = model.surfaceSlices.filterNot { it.id == id } + frontSlice,
             parts = model.parts.map { it.copy(children = children(it.children)) },
             rootChildren = children(model.rootChildren),
-            glues = model.glues.filterNot { it.id == glueId } + glue,
-            deformPaths = model.deformPaths.filterNot { it.drawableId == id } + model.deformPaths
-                .filter { it.drawableId == source.id }.map { it.copy(id = "$glueId/${it.id}", drawableId = id) },
-            vertexGroups = model.vertexGroups.filterNot { it.drawableId == id } + model.vertexGroups
-                .filter { it.drawableId == source.id }.map { it.copy(drawableId = id, weights = it.weights.copyOf()) },
+            glues = model.glues.filterNot { it.id == glueId },
+            deformPaths = model.deformPaths.filterNot { it.drawableId == id },
+            vertexGroups = model.vertexGroups.filterNot { it.drawableId == id },
+        ).withDerivedRenderRoot()
+    }
+
+    /** Converts a front slice drawable into a native [SurfaceSlice] sharing [host]'s deformed vertex buffer. */
+    internal fun toSurfaceSlice(model: PuppetModel, host: Drawable, front: Drawable): SurfaceSlice {
+        val frontMesh = requireNotNull(front.mesh)
+        return SurfaceSlice(
+            id = front.id,
+            name = front.name,
+            meshId = host.id,
+            indices = frontMesh.indices.copyOf(),
+            uvs = frontMesh.uvs.copyOf(),
+            partId = model.partByDrawable()[host.id],
+            blendMode = front.blendMode,
+            alphaBlendMode = front.alphaBlendMode,
+            maskedBy = front.maskedBy,
+            invertMask = front.invertMask,
+            channelGrids = ChannelGrids(front.channelGrids.gridsByChannel - FormChannel.DRAW_ORDER),
+            drawOrder = front.drawOrder,
+            opacity = front.opacity,
+            multiplyColor = front.multiplyColor,
+            screenColor = front.screenColor,
+            culling = front.culling,
+            isVisible = front.isVisible,
+            isSelectable = front.isSelectable,
+            textureSourceId = front.textureSourceId,
+            texturePage = front.texturePage,
+            atlasTileId = front.atlasTileId,
+            userData = front.userData,
+        )
+    }
+
+    /**
+     * Promotes a depth-split front drawable + one-way follower [Glue] (identified by [glueId]) into a
+     * native [SurfaceSlice] sharing the rear drawable's deformed vertex buffer.
+     */
+    internal fun promoteFollowerGlueToSurfaceSlice(model: PuppetModel, glueId: String): PuppetModel {
+        val weld = model.glues.firstOrNull { it.id == glueId } ?: return model
+        val back = model.drawables.firstOrNull { it.id == weld.meshA } ?: return model
+        val front = model.drawables.firstOrNull { it.id == weld.meshB } ?: return model
+        if (back.mesh == null || front.mesh == null) return model
+        if (back.mesh!!.vertexCount != front.mesh!!.vertexCount) return model
+        val slice = toSurfaceSlice(model, back, front)
+        return model.copy(
+            drawables = model.drawables.filterNot { it.id == front.id },
+            surfaceSlices = model.surfaceSlices.filterNot { it.id == front.id } + slice,
+            glues = model.glues.filterNot { it.id == glueId },
+            deformPaths = model.deformPaths.filterNot { it.drawableId == front.id },
+            vertexGroups = model.vertexGroups.filterNot { it.drawableId == front.id },
         ).withDerivedRenderRoot()
     }
 
@@ -398,9 +464,20 @@ internal object DepthSplit {
                 }
                 ArtPrimitiveJournal.OP -> {
                     val depth = entry["depth"] as? JsonObject ?: return@forEachIndexed
-                    val glueId = depth["glue_id"]?.jsonPrimitive?.contentOrNull ?: return@forEachIndexed
-                    val weld = glueById[glueId] ?: return@forEachIndexed
-                    pairs += Triple(weld.meshA.raw, weld.meshB.raw, index)
+                    val glueId = depth["glue_id"]?.jsonPrimitive?.contentOrNull
+                    val weld = glueId?.let { glueById[it] }
+                    if (weld != null) {
+                        pairs += Triple(weld.meshA.raw, weld.meshB.raw, index)
+                    } else {
+                        val backLayer = depth["back"]?.jsonPrimitive?.contentOrNull
+                        val frontLayer = depth["front"]?.jsonPrimitive?.contentOrNull
+                        val primitives = ArtPrimitiveJournal.primitives(entry)
+                        val backId = primitives.firstOrNull { it["layer_id"]?.jsonPrimitive?.contentOrNull == backLayer }?.get("id")?.jsonPrimitive?.contentOrNull
+                        val frontId = primitives.firstOrNull { it["layer_id"]?.jsonPrimitive?.contentOrNull == frontLayer }?.get("id")?.jsonPrimitive?.contentOrNull
+                        if (backId != null && frontId != null) {
+                            pairs += Triple(backId, frontId, index)
+                        }
+                    }
                 }
             }
         }
@@ -423,47 +500,22 @@ internal object DepthSplit {
         }
 
         val byId = model.drawables.associateBy { it.id.raw }
-        val updates = LinkedHashMap<DrawableId, Drawable>()
-        val targetBackByFront = LinkedHashMap<DrawableId, DrawableId>()
+        var current = model
         for ((backId, frontId, createdAt) in pairs) {
             val back = byId[backId] ?: continue
             val front = byId[frontId] ?: continue
-            if (front.parentDeformerId == back.parentDeformerId) continue
             if (explicitlyReparentedAfter(frontId, createdAt)) continue
-            val updatedMesh = front.mesh?.let { frontMesh ->
-                val oldMap = drawableSpaceMappingRig(model, emptyMap(), front.id)
-                val probeModel = model.copy(drawables = model.drawables.map {
-                    if (it.id == front.id) it.copy(parentDeformerId = back.parentDeformerId) else it
-                })
-                val newMap = drawableSpaceMappingRig(probeModel, emptyMap(), front.id)
-                if (oldMap != null && newMap != null) {
-                    val world = oldMap.localToWorld(frontMesh.positions)
-                    val seed = back.mesh?.positions?.takeIf { it.size == frontMesh.positions.size } ?: frontMesh.positions
-                    val local = newMap.worldToLocal(world, seed, (0 until frontMesh.vertexCount).toSet())
-                    if (local.size == frontMesh.positions.size) {
-                        DrawableMesh(local, frontMesh.uvs.copyOf(), frontMesh.indices.copyOf())
-                    } else frontMesh
-                } else frontMesh
-            }
-            updates[front.id] = front.copy(parentDeformerId = back.parentDeformerId, mesh = updatedMesh)
-            targetBackByFront[front.id] = back.id
-        }
-        if (updates.isEmpty()) return model
-
-        fun placeBesideBack(children: List<OrgChild>): List<OrgChild> {
-            val withoutFronts = children.filterNot { it is OrgChild.Drawable && it.id in targetBackByFront }
-            return withoutFronts.flatMap { child ->
-                if (child is OrgChild.Drawable) {
-                    val attached = targetBackByFront.entries.filter { it.value == child.id }.map { OrgChild.Drawable(it.key) }
-                    if (attached.isEmpty()) listOf(child) else listOf(child) + attached
-                } else listOf(child)
+            if (back.mesh != null && front.mesh != null && back.mesh!!.vertexCount == front.mesh!!.vertexCount) {
+                val slice = toSurfaceSlice(current, back, front)
+                current = current.copy(
+                    drawables = current.drawables.filterNot { it.id == front.id },
+                    surfaceSlices = current.surfaceSlices.filterNot { it.id == front.id } + slice,
+                    glues = current.glues.filterNot { it.meshA == back.id && it.meshB == front.id },
+                    deformPaths = current.deformPaths.filterNot { it.drawableId == front.id },
+                    vertexGroups = current.vertexGroups.filterNot { it.drawableId == front.id },
+                )
             }
         }
-
-        return model.copy(
-            drawables = model.drawables.map { updates[it.id] ?: it },
-            parts = model.parts.map { it.copy(children = placeBesideBack(it.children)) },
-            rootChildren = placeBesideBack(model.rootChildren),
-        ).withDerivedRenderRoot()
+        return if (current === model) model else current.withDerivedRenderRoot()
     }
 }

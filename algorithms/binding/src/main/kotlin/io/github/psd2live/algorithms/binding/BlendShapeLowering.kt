@@ -72,7 +72,10 @@ class BlendShapeLowering(
 		val isBlend = model.parameters.associate { it.id to it.blend }
 		val defaults = model.parameters.associate { it.id to it.default }
 		val bindings = model.meshes.flatMap { it.shapes } +
+			model.meshes.flatMap { m -> m.influences.flatMap { it.localShapes } } +
 			model.deformers.flatMap { d -> if (d is Deformer.Warp) d.shapes else if (d is Deformer.Rotation) d.shapes else emptyList() } +
+			model.bones.flatMap { it.shapes } +
+			model.surfaceSlices.flatMap { it.shapes } +
 			model.parts.flatMap { it.shapes }
 		val ordinary = bindings.filter { isBlend[it.parameter] == false }
 		if (ordinary.isEmpty()) return if (model.meshes.indices.all { model.meshes[it] === generated.meshes[it] }) generated else model
@@ -112,7 +115,15 @@ class BlendShapeLowering(
 	private fun gridParameters(model: RigIR): Set<String> = buildSet {
 		fun add(grid: KeyGrid<*>?) { grid?.axes?.forEach { add(it.parameter) } }
 		fun add(channels: Channels) { channels.values.forEach { add(it) } }
-		for (d in model.meshes) { add(d.offsets); add(d.channels) }
+		for (d in model.meshes) {
+			add(d.offsets); add(d.channels)
+			for (inf in d.influences) {
+				inf.intensityChannels.forEach(::add)
+				add(inf.localOffsets)
+			}
+		}
+		for (b in model.bones) add(b.pivot)
+		for (s in model.surfaceSlices) add(s.channels)
 		for (d in model.deformers) when (d) {
 			is Deformer.Warp -> { add(d.lattice); add(d.channels) }
 			is Deformer.Rotation -> { add(d.pivot); add(d.channels) }

@@ -879,7 +879,7 @@ internal class RigModifierSource(
 
     fun ribbonsContext(instance: RigModifierInstance): ModifierAlgorithmContext =
         io.github.psd2live.core.modifier.source.RigStaticSourceCollector.ribbonsSourceInputs(
-            analysis, sourceConfig(), meshCache, meshesByLayer, instance.targets.mapTo(HashSet()) { it.id },
+            analysis, sourceConfig(), meshCache, meshesByLayer, instance.targets.mapTo(HashSet()) { it.id } - skeletonMeshes,
             sharedOutfitTargets(instance, "outfit.skirt"), precedingExpressionIds(instance), outfitMeshContext(instance)).withChainLabels()
 
     fun creatureContext(instance: RigModifierInstance): ModifierAlgorithmContext =

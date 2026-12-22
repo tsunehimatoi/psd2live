@@ -24,7 +24,7 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 	override val id: String = "gltf"
 	override val family: TargetFamily = TargetFamily.RIG
 	override val description: String = "glTF 2.0 binary with morph targets (.glb)"
-	override val capabilities: CapabilityProfile = CapabilityProfile(parameterGrid = 1, timeline = true)
+	override val capabilities: CapabilityProfile = CapabilityProfile(bones = true, skinning = true, parameterGrid = 1, timeline = true)
 	override val settings: List<TargetSetting> = listOf(
 		TargetSetting.CLIPS, TargetSetting.Number("clip_fps", 30.0, 1.0, 120.0, 1.0, 0),
 		TargetSetting.Number("pixels_per_meter", 1000.0, 1.0, 100000.0, 100.0, 0), TargetSetting.SAMPLE_PAIRS,
@@ -41,12 +41,18 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 		val fps = options.setting("clip_fps")?.toFloatOrNull()?.takeIf { it > 0f } ?: 30f
 		val losses = ArrayList(CapabilityScan.scan(ir, capabilities, options,
 			defaults = mapOf(Feature.WARP_LATTICE to Handling.BAKED, Feature.BLEND_SHAPES to Handling.BAKED, Feature.GLUE to Handling.BAKED)))
-		val meshes = ir.meshes.filter { it.visible && it.geometry != null && it.page >= 0 }
+		val slicesByHost = ir.surfaceSlices.filter { it.visible }.groupBy { it.meshId }
+		val meshes = ir.meshes.filter { mesh ->
+			if (mesh.geometry == null) return@filter false
+			val slices = slicesByHost[mesh.id].orEmpty()
+			if (slices.isNotEmpty()) slices.any { slicePage(ir, mesh, it) >= 0 }
+			else mesh.visible && (ir.textures.bindings[mesh.id] ?: mesh.page) >= 0
+		}
 		val glb = evaluator.open(ir).use { session ->
 			val bake = ParameterBake(ir, session, linkedPairs = false)
 			losses += bake.crossTermLosses(options.int("sample_pairs", 48))
 			val clips = if (options.flag("clips", true)) ir.clips else emptyList()
-			Writer(ir, meshes, bake, scale, fps, clips).glb()
+			Writer(ir, meshes, slicesByHost, bake, session, scale, fps, clips).glb()
 		}
 		return object : LoweredExport {
 			override val losses: List<LossEntry> = losses
@@ -54,13 +60,26 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 		}
 	}
 
+	private fun slicePage(ir: RigIR, host: Mesh, slice: SurfaceSlice): Int =
+		ir.textures.bindings[slice.id]
+			?: slice.page.takeIf { it >= 0 }
+			?: ir.textures.bindings[host.id]
+			?: host.page
+
 	private inner class Writer(
-		val ir: RigIR, val meshes: List<Mesh>, val bake: ParameterBake, val scale: Float, val fps: Float, val clips: List<Clip>,
+		val ir: RigIR, val meshes: List<Mesh>, val slicesByHost: Map<String, List<SurfaceSlice>>,
+		val bake: ParameterBake, val session: GeometrySession, val scale: Float, val fps: Float, val clips: List<Clip>,
 	) {
 		private val binary = ByteArrayOutputStream()
 		private val bufferViews = ArrayList<J>()
 		private val accessors = ArrayList<J>()
-		private val axes = bake.axes
+		private val axes: List<BakeAxis> = bake.axes + extraGltfAxes(ir, bake.axes)
+		private val allSamples: Map<BakeAxis, List<List<PoseGeometry>>> = buildMap {
+			putAll(bake.samples)
+			for (axis in axes) if (axis !in this) {
+				put(axis, axis.xKeys.indices.map { xi -> axis.yKeys.indices.map { yi -> session.evaluate(axis.pose(xi, yi)) } })
+			}
+		}
 		private val parameterIndex = ir.parameters.withIndex().associate { it.value.id to it.index }
 
 		/** Appends [bytes] aligned to 4 as a buffer view; returns its index. */
@@ -88,6 +107,14 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 			return accessors.size - 1
 		}
 
+		private fun uShorts4(values: ShortArray): Int {
+			val buffer = ByteBuffer.allocate(values.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+			values.forEach(buffer::putShort)
+			val view = view(buffer.array(), 34962)
+			accessors += J.obj("bufferView" to J.Num(view), "componentType" to J.Num(5123), "count" to J.Num(values.size / 4), "type" to J.Str("VEC4"))
+			return accessors.size - 1
+		}
+
 		private fun indices(values: Ints): Int {
 			val buffer = ByteBuffer.allocate(values.size * 4).order(ByteOrder.LITTLE_ENDIAN)
 			for (i in 0 until values.size) buffer.putInt(values[i])
@@ -106,10 +133,16 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 			}
 		}
 
+		private fun offsetsOf(axis: BakeAxis, xi: Int, meshId: String): FloatArray {
+			val restPos = bake.rest.positions[meshId] ?: ir.meshes.first { it.id == meshId }.geometry!!.positions.shared()
+			val posed = allSamples.getValue(axis)[xi][0].positions[meshId] ?: restPos
+			return FloatArray(restPos.size) { posed[it] - restPos[it] }
+		}
+
 		/** The targets of [mesh]: every key, other than the default, of every parameter that moves it. */
 		private fun targets(mesh: Mesh): List<Target> = axes.flatMap { axis ->
 			axis.xKeys.indices.filter { axis.xKeys[it] != axis.x.default }.mapNotNull { xi ->
-				val offsets = bake.offsets(axis, xi, 0, mesh.id)
+				val offsets = offsetsOf(axis, xi, mesh.id)
 				if (offsets.all { abs(it) < 1e-3f }) return@mapNotNull null
 				val deltas = FloatArray(offsets.size / 2 * 3) { i -> when (i % 3) { 0 -> offsets[i / 3 * 2] * scale; 1 -> -offsets[i / 3 * 2 + 1] * scale; else -> 0f } }
 				Target(axes.indexOf(axis), xi, "${axis.x.id}=${axis.xKeys[xi]}", deltas)
@@ -130,40 +163,223 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 			}
 		}
 
+		private fun orderedBones(): List<Bone> {
+			val enabled = ir.bones.filter { it.enabled }
+			if (enabled.isEmpty()) return emptyList()
+			val byId = enabled.associateBy { it.id }
+			return buildList {
+				val seen = HashSet<String>()
+				fun visit(b: Bone, path: Set<String>) {
+					if (b.id in seen || b.id in path) return
+					b.parent?.let { byId[it] }?.let { visit(it, path + b.id) }
+					if (seen.add(b.id)) add(b)
+				}
+				enabled.forEach { visit(it, emptySet()) }
+			}
+		}
+
+		private fun meshDrawOrder(mesh: Mesh): Float {
+			val slices = slicesByHost[mesh.id].orEmpty()
+			if (slices.isNotEmpty()) return slices.minOf { bake.rest.drawOrder[it.id] ?: it.drawOrder }
+			return bake.rest.drawOrder[mesh.id] ?: mesh.drawOrder
+		}
+
+		private fun material(name: String, texturePage: Int, multiply: Rgb, opacity: Float): Int {
+			materials += J.obj(
+				"name" to J.Str(name),
+				"pbrMetallicRoughness" to J.obj(
+					"baseColorTexture" to J.obj("index" to J.Num(texturePage)),
+					"baseColorFactor" to J.vec(multiply.red, multiply.green, multiply.blue, opacity),
+					"metallicFactor" to J.Num(0), "roughnessFactor" to J.Num(1)),
+				"alphaMode" to J.Str("BLEND"), "doubleSided" to J.Bool(true),
+				"extensions" to J.obj("KHR_materials_unlit" to J.obj()))
+			return materials.size - 1
+		}
+
+		private val materials = ArrayList<J>()
+
+		private fun skinAttributes(mesh: Mesh, jointIndex: Map<String, Int>): Pair<Int, Int>? {
+			val boneInfs = mesh.influences.filter { inf ->
+				val src = inf.source
+				src is InfluenceSource.Bone && src.boneId in jointIndex
+			}
+			if (boneInfs.isEmpty()) return null
+			val vCount = mesh.geometry!!.positions.size / 2
+			val perVertex = Array(vCount) { LinkedHashMap<Int, Float>() }
+			for (inf in boneInfs) {
+				val jIdx = jointIndex.getValue((inf.source as InfluenceSource.Bone).boneId)
+				val scaleW = inf.intensity
+				if (inf.vertexIndices.size == 0) {
+					val limit = minOf(vCount, inf.weights.size)
+					for (v in 0 until limit) {
+						val w = inf.weights[v] * scaleW
+						if (w > 1e-5f) perVertex[v].merge(jIdx, w, Float::plus)
+					}
+				} else {
+					val limit = minOf(inf.vertexIndices.size, inf.weights.size)
+					for (k in 0 until limit) {
+						val v = inf.vertexIndices[k]
+						if (v !in 0 until vCount) continue
+						val w = inf.weights[k] * scaleW
+						if (w > 1e-5f) perVertex[v].merge(jIdx, w, Float::plus)
+					}
+				}
+			}
+			if (perVertex.all { it.isEmpty() }) return null
+			val joints = ShortArray(vCount * 4)
+			val weights = FloatArray(vCount * 4)
+			for (v in 0 until vCount) {
+				val map = perVertex[v]
+				val sum = map.values.sum()
+				if (sum <= 1e-5f) map[0] = 1f
+				val top4 = map.entries.sortedByDescending { it.value }.take(4)
+				val norm = top4.sumOf { it.value.toDouble() }.toFloat().coerceAtLeast(1e-6f)
+				for (j in top4.indices) {
+					joints[v * 4 + j] = top4[j].key.toShort()
+					weights[v * 4 + j] = top4[j].value / norm
+				}
+			}
+			return uShorts4(joints) to floats(weights, 4, "VEC4", bounds = false)
+		}
+
 		fun glb(): ByteArray {
 			val rest = bake.rest
 			// Back to front by rest draw order, then rig order.
-			val stacked = meshes.withIndex().sortedWith(compareBy({ rest.drawOrder[it.value.id] ?: it.value.drawOrder }, { it.index })).map { it.value }
+			val stacked = meshes.withIndex().sortedWith(compareBy({ meshDrawOrder(it.value) }, { it.index })).map { it.value }
 			val images = ir.textures.pages.map { page -> J.obj("bufferView" to J.Num(view(page.png.shared())), "mimeType" to J.Str("image/png")) }
-			val gltfMeshes = ArrayList<J>(); val materials = ArrayList<J>(); val nodes = ArrayList<J>()
+			val gltfMeshes = ArrayList<J>(); val nodes = ArrayList<J>()
 			val meshTargets = ArrayList<List<Target>>()
+
+			val bones = orderedBones()
+			val jointIndex = bones.withIndex().associate { it.value.id to it.index }
+
 			for ((layer, mesh) in stacked.withIndex()) {
 				val g = mesh.geometry!!
 				val positions = rest.positions[mesh.id] ?: g.positions.shared()
 				val targets = targets(mesh)
 				meshTargets += targets
 				val position = floats(place(positions, layer * layerGap), 3, "VEC3", bounds = true)
-				val uv = floats(g.uvs.shared(), 2, "VEC2", bounds = false)
+				val defaultUv = floats(g.uvs.shared(), 2, "VEC2", bounds = false)
 				val targetAccessors = targets.map { J.obj("POSITION" to J.Num(floats(it.deltas, 3, "VEC3", bounds = true))) }
-				val opacity = rest.opacity[mesh.id] ?: mesh.opacity
-				materials += J.obj(
-					"name" to J.Str(mesh.id),
-					"pbrMetallicRoughness" to J.obj(
-						"baseColorTexture" to J.obj("index" to J.Num(ir.textures.bindings[mesh.id] ?: mesh.page)),
-						"baseColorFactor" to J.vec(mesh.multiply.red, mesh.multiply.green, mesh.multiply.blue, opacity),
-						"metallicFactor" to J.Num(0), "roughnessFactor" to J.Num(1)),
-					"alphaMode" to J.Str("BLEND"), "doubleSided" to J.Bool(true),
-					"extensions" to J.obj("KHR_materials_unlit" to J.obj()))
-				val primitive = J.obj(*listOfNotNull(
-					"attributes" to J.obj("POSITION" to J.Num(position), "TEXCOORD_0" to J.Num(uv)),
-					"indices" to J.Num(indices(g.indices)), "material" to J.Num(materials.size - 1),
-					targetAccessors.takeIf { it.isNotEmpty() }?.let { "targets" to J.arr(it) }).toTypedArray())
-				gltfMeshes += J.obj(*listOfNotNull("name" to J.Str(mesh.id), "primitives" to J.arr(listOf(primitive)),
+				val skinAttrs = skinAttributes(mesh, jointIndex)
+
+				val slices = slicesByHost[mesh.id].orEmpty()
+					.withIndex()
+					.sortedWith(compareBy({ rest.drawOrder[it.value.id] ?: it.value.drawOrder }, { it.index }))
+					.map { it.value }
+
+				val primitives = if (slices.isEmpty()) {
+					val opacity = rest.opacity[mesh.id] ?: mesh.opacity
+					val matIdx = material(mesh.id, ir.textures.bindings[mesh.id] ?: mesh.page, mesh.multiply, opacity)
+					val attrs = buildList<Pair<String, J>> {
+						add("POSITION" to J.Num(position))
+						add("TEXCOORD_0" to J.Num(defaultUv))
+						skinAttrs?.let { (jAcc, wAcc) -> add("JOINTS_0" to J.Num(jAcc)); add("WEIGHTS_0" to J.Num(wAcc)) }
+					}
+					listOf(J.obj(*listOfNotNull(
+						"attributes" to J.Obj(attrs),
+						"indices" to J.Num(indices(g.indices)), "material" to J.Num(matIdx),
+						targetAccessors.takeIf { it.isNotEmpty() }?.let { "targets" to J.arr(it) }).toTypedArray()))
+				} else {
+					slices.map { slice ->
+						val page = slicePage(ir, mesh, slice)
+						val opacity = rest.opacity[slice.id] ?: slice.opacity
+						val matIdx = material(slice.id, page, slice.multiply, opacity)
+						val uvAcc = slice.uvs?.let { floats(it.shared(), 2, "VEC2", bounds = false) } ?: defaultUv
+						val attrs = buildList<Pair<String, J>> {
+							add("POSITION" to J.Num(position))
+							add("TEXCOORD_0" to J.Num(uvAcc))
+							skinAttrs?.let { (jAcc, wAcc) -> add("JOINTS_0" to J.Num(jAcc)); add("WEIGHTS_0" to J.Num(wAcc)) }
+						}
+						J.obj(*listOfNotNull(
+							"attributes" to J.Obj(attrs),
+							"indices" to J.Num(indices(slice.indices)), "material" to J.Num(matIdx),
+							targetAccessors.takeIf { it.isNotEmpty() }?.let { "targets" to J.arr(it) }).toTypedArray())
+					}
+				}
+				gltfMeshes += J.obj(*listOfNotNull("name" to J.Str(mesh.id), "primitives" to J.arr(primitives),
 					targets.takeIf { it.isNotEmpty() }?.let { "weights" to J.floats(FloatArray(it.size)) },
 					targets.takeIf { it.isNotEmpty() }?.let { t -> "extras" to J.obj("targetNames" to J.arr(t.map { J.Str(it.name) })) }).toTypedArray())
-				nodes += J.obj("name" to J.Str(mesh.id), "mesh" to J.Num(gltfMeshes.size - 1))
+				nodes += J.obj(*listOfNotNull(
+					"name" to J.Str(mesh.id),
+					"mesh" to J.Num(gltfMeshes.size - 1),
+					if (skinAttrs != null) "skin" to J.Num(0) else null,
+				).toTypedArray())
 			}
-			nodes += J.obj("name" to J.Str("rig"), "children" to J.arr(stacked.indices.map { J.Num(it) }))
+
+			val rigChildren = ArrayList<Int>(stacked.indices.toList())
+			var skins: List<J>? = null
+			if (bones.isNotEmpty()) {
+				class World(val x: Float, val y: Float, val angle: Float, val scale: Float, val flipX: Boolean, val flipY: Boolean)
+				val worlds = HashMap<String, World>()
+				for (b in bones) {
+					val p = b.parent?.let { worlds[it] }
+					val lx = b.restX; val ly = b.restY; val la = b.restAngle
+					worlds[b.id] = if (p == null) {
+						World(lx, ly, la, 1f, b.flipX, b.flipY)
+					} else {
+						val px = (if (p.flipX) -lx else lx) * p.scale
+						val py = (if (p.flipY) -ly else ly) * p.scale
+						val rad = Math.toRadians(p.angle.toDouble())
+						val c = kotlin.math.cos(rad).toFloat(); val s = kotlin.math.sin(rad).toFloat()
+						val half = (if (p.flipY) 180f else 0f) + (if (p.scale < 0f) 180f else 0f)
+						World(p.x + px * c - py * s, p.y + px * s + py * c, p.angle + la + half, p.scale, b.flipX, b.flipY)
+					}
+				}
+				val jointNodeOffset = nodes.size
+				val childJointNodes = HashMap<String, MutableList<Int>>()
+				for ((i, b) in bones.withIndex()) {
+					val nodeIdx = jointNodeOffset + i
+					val pId = b.parent?.takeIf { it in worlds }
+					if (pId != null) childJointNodes.getOrPut(pId) { ArrayList() } += nodeIdx
+					else rigChildren += nodeIdx
+				}
+				val ibm = FloatArray(bones.size * 16)
+				for ((i, b) in bones.withIndex()) {
+					val w = worlds.getValue(b.id)
+					val pId = b.parent?.takeIf { it in worlds }
+					val tx = if (pId == null) (w.x - ir.canvas.width / 2f) * scale else b.restX * scale
+					val ty = if (pId == null) (ir.canvas.height - w.y) * scale else -b.restY * scale
+					val rotRad = Math.toRadians((-b.restAngle).toDouble())
+					val sz = kotlin.math.sin(rotRad * 0.5).toFloat()
+					val cw = kotlin.math.cos(rotRad * 0.5).toFloat()
+					val sx = if (b.flipX) -1f else 1f
+					val sy = if (b.flipY) -1f else 1f
+					val kids = childJointNodes[b.id]
+					nodes += J.obj(*listOfNotNull(
+						"name" to J.Str(b.id),
+						if (tx != 0f || ty != 0f) "translation" to J.vec(tx, ty, 0f) else null,
+						if (abs(sz) > 1e-6f) "rotation" to J.vec(0f, 0f, sz, cw) else null,
+						if (sx != 1f || sy != 1f) "scale" to J.vec(sx, sy, 1f) else null,
+						kids?.let { "children" to J.arr(it.map { idx -> J.Num(idx) }) },
+					).toTypedArray())
+
+					// Inverse bind matrix (column-major 4x4 in glTF meters)
+					val ux = (w.x - ir.canvas.width / 2f) * scale
+					val uy = (ir.canvas.height - w.y) * scale
+					val wRad = Math.toRadians((-w.angle).toDouble())
+					val c = kotlin.math.cos(wRad).toFloat(); val s = kotlin.math.sin(wRad).toFloat()
+					val wsx = w.scale * (if (w.flipX) -1f else 1f)
+					val wsy = w.scale * (if (w.flipY) -1f else 1f)
+					val a = c * wsx; val bv = -s * wsy; val cv = s * wsx; val dv = c * wsy
+					val det = a * dv - bv * cv
+					val base = i * 16
+					if (abs(det) > 1e-8f) {
+						val ia = dv / det; val ib = -bv / det; val ic = -cv / det; val id = a / det
+						val itx = -(ia * ux + ib * uy); val ity = -(ic * ux + id * uy)
+						// Column-major: col0=(ia, ic, 0, 0), col1=(ib, id, 0, 0), col2=(0,0,1,0), col3=(itx, ity, 0, 1)
+						ibm[base + 0] = ia; ibm[base + 1] = ic; ibm[base + 4] = ib; ibm[base + 5] = id
+						ibm[base + 10] = 1f; ibm[base + 12] = itx; ibm[base + 13] = ity; ibm[base + 15] = 1f
+					} else {
+						ibm[base + 0] = 1f; ibm[base + 5] = 1f; ibm[base + 10] = 1f; ibm[base + 15] = 1f
+					}
+				}
+				val ibmAccessor = floats(ibm, 16, "MAT4", bounds = false, target = null)
+				val jointNodes = bones.indices.map { J.Num(jointNodeOffset + it) }
+				skins = listOf(J.obj("name" to J.Str("skeleton"), "joints" to J.arr(jointNodes), "inverseBindMatrices" to J.Num(ibmAccessor)))
+			}
+
+			nodes += J.obj("name" to J.Str("rig"), "children" to J.arr(rigChildren.map { J.Num(it) }))
 			val animations = clips.mapNotNull { clip -> animation(clip, meshTargets) }
 			val parameters = axes.map { axis ->
 				J.obj("id" to J.Str(axis.x.id), "name" to J.Str(axis.x.name), "min" to J.Num(axis.x.min), "max" to J.Num(axis.x.max),
@@ -176,6 +392,7 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 				"scene" to J.Num(0),
 				"scenes" to J.arr(listOf(J.obj("nodes" to J.arr(listOf(J.Num(nodes.size - 1)))))),
 				"nodes" to J.arr(nodes), "meshes" to J.arr(gltfMeshes), "materials" to J.arr(materials),
+				skins?.let { "skins" to J.arr(it) },
 				"textures" to J.arr(images.indices.map { J.obj("source" to J.Num(it), "sampler" to J.Num(0)) }),
 				"images" to J.arr(images),
 				"samplers" to J.arr(listOf(J.obj("magFilter" to J.Num(9729), "minFilter" to J.Num(9729), "wrapS" to J.Num(33071), "wrapT" to J.Num(33071)))),
@@ -216,5 +433,32 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 		out.putInt(jsonLength); out.putInt(0x4E4F534A); out.put(json); repeat(jsonLength - json.size) { out.put(' '.code.toByte()) }
 		if (binLength > 0) { out.putInt(binLength); out.putInt(0x004E4942); out.put(bin); repeat(binLength - bin.size) { out.put(0) } }
 		return out.array()
+	}
+}
+
+private fun extraGltfAxes(ir: RigIR, base: List<BakeAxis>): List<BakeAxis> {
+	val existing = base.mapTo(HashSet()) { it.x.id }
+	val keys = HashMap<String, MutableSet<Float>>()
+	fun grid(grid: KeyGrid<*>?) {
+		grid?.axes?.forEach { axis ->
+			val set = keys.getOrPut(axis.parameter) { HashSet() }
+			for (i in 0 until axis.keys.size) set += axis.keys[i]
+		}
+	}
+	fun channels(channels: Channels) = channels.values.forEach(::grid)
+	fun shapes(bindings: List<BlendBinding<*>>) = bindings.forEach { b ->
+		val set = keys.getOrPut(b.parameter) { HashSet() }
+		for (i in 0 until b.keys.size) set += b.keys[i]
+	}
+	for (bone in ir.bones) { grid(bone.pivot); shapes(bone.shapes) }
+	for (mesh in ir.meshes) for (inf in mesh.influences) {
+		inf.intensityChannels.forEach(::grid)
+		grid(inf.localOffsets)
+		shapes(inf.localShapes)
+	}
+	for (slice in ir.surfaceSlices) { channels(slice.channels); shapes(slice.shapes) }
+	return ir.parameters.filter { it.id !in existing && it.id in keys && it.max > it.min }.map { p ->
+		val ks = (keys[p.id].orEmpty() + listOf(p.min, p.default, p.max)).filter { it in p.min..p.max }.distinct().sorted()
+		BakeAxis(p, ks, null, listOf(p.default))
 	}
 }

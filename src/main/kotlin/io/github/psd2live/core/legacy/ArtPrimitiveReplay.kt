@@ -537,6 +537,10 @@ internal object ArtPrimitiveReplay {
 			val names = groups.mapTo(HashSet()) { it.name }
 			result = result.copy(vertexGroups = result.vertexGroups.filterNot { it.drawableId == id && it.name in names } + groups)
 		}
+		val depthGlueId = (command["depth"] as? JsonObject)?.get("glue_id")?.jsonPrimitive?.contentOrNull
+		if (depthGlueId != null) {
+			result = DepthSplit.promoteFollowerGlueToSurfaceSlice(result, depthGlueId)
+		}
 		return result.withDerivedRenderRoot()
 	}
 

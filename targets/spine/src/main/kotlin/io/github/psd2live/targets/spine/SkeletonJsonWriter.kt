@@ -42,8 +42,25 @@ internal object SkeletonJsonWriter {
 	}
 
 	private fun attachment(attachment: SkAttachment, slots: List<SkSlot>): J = when (attachment) {
-		is SkAttachment.Mesh -> J.obj("type" to J.Str("mesh"), "path" to J.Str(attachment.path), "uvs" to J.floats(attachment.uvs),
-			"triangles" to J.arr(attachment.triangles.map { J.Num(it) }), "vertices" to J.floats(attachment.vertices))
+		is SkAttachment.Mesh -> {
+			val vertices = if (attachment.weights == null) {
+				J.floats(attachment.vertices)
+			} else {
+				val flat = ArrayList<J>()
+				for (v in attachment.weights) {
+					flat += J.Num(v.bones.size)
+					for (j in v.bones.indices) {
+						flat += J.Num(v.bones[j])
+						flat += J.Num(v.localX[j])
+						flat += J.Num(v.localY[j])
+						flat += J.Num(v.weights[j])
+					}
+				}
+				J.arr(flat)
+			}
+			J.obj("type" to J.Str("mesh"), "path" to J.Str(attachment.path), "uvs" to J.floats(attachment.uvs),
+				"triangles" to J.arr(attachment.triangles.map { J.Num(it) }), "vertices" to vertices)
+		}
 		is SkAttachment.Clipping -> J.obj("type" to J.Str("clipping"), "end" to J.Str(slots[attachment.end].name),
 			"vertexCount" to J.Num(attachment.vertices.size / 2), "vertices" to J.floats(attachment.vertices))
 	}

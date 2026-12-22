@@ -98,11 +98,23 @@ public class MiniSkel(bytes: ByteArray) {
 				entries[name] = when (flags and 7) {
 					2 -> {
 						val path = if (flags and 16 != 0) ref() else name
-						check(flags and (32 or 64 or 128) == 0) { "Mesh color, sequence or weights" }
+						check(flags and (32 or 64) == 0) { "Mesh color or sequence" }
+						val weighted = flags and 128 != 0
 						val hull = varint()
 						val count = varint()
 						vertexCounts[slot to name] = count
-						val vertices = floats(count * 2)
+						val vertices = if (!weighted) floats(count * 2) else buildList {
+							repeat(count) {
+								val boneCount = varint()
+								add(boneCount.toDouble())
+								repeat(boneCount) {
+									add(varint().toDouble())
+									add(float())
+									add(float())
+									add(float())
+								}
+							}
+						}
 						val uvs = floats(count * 2)
 						val triangles = List((2 * count - hull - 2) * 3) { varint().toDouble() }
 						linkedMapOf("type" to "mesh", "path" to path, "uvs" to uvs, "triangles" to triangles, "vertices" to vertices, "hull" to hull)

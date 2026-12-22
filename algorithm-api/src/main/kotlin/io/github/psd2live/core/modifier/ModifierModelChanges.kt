@@ -90,14 +90,46 @@ data class ModifierModelChanges(
     val authoring: ModifierFieldChange<Authoring>? = null,
     val advanced: ModifierFieldChange<AdvancedIR>? = null,
     val hitAreas: ModifierFieldChange<List<HitAreaIR>>? = null,
+    val bones: ModifierObjectChanges<Bone> = ModifierObjectChanges(),
+    val surfaceSlices: ModifierObjectChanges<SurfaceSlice> = ModifierObjectChanges(),
     /** Packed only by the host, after ordinary changes; owners refer to that intermediate candidate. */
     val rasters: List<ModifierRasterOutput> = emptyList(),
 ) {
+    /** Binary/source-compatible constructor for JVM plugins compiled against the 21-argument signature. */
+    constructor(
+        parameters: ModifierObjectChanges<Parameter>,
+        parts: ModifierObjectChanges<Part>,
+        deformers: ModifierObjectChanges<Deformer>,
+        meshes: ModifierObjectChanges<Mesh>,
+        physicsGroups: ModifierObjectChanges<PhysicsGroup>,
+        clips: ModifierObjectChanges<Clip>,
+        canvas: ModifierFieldChange<Canvas>?,
+        parameterLinks: ModifierFieldChange<List<ParameterLink>>?,
+        parameterTree: ModifierFieldChange<List<ParameterNode>>?,
+        parameterRoles: ModifierFieldChange<List<ParameterRole>>?,
+        rootChildren: ModifierFieldChange<List<ChildRef>>?,
+        rootPart: ModifierFieldChange<String?>?,
+        glues: ModifierFieldChange<List<Glue>>?,
+        renderRoot: ModifierFieldChange<RenderGroup>?,
+        textures: ModifierFieldChange<Textures>?,
+        physicsFps: ModifierFieldChange<Float?>?,
+        restPose: ModifierFieldChange<Map<String, Float>>?,
+        authoring: ModifierFieldChange<Authoring>?,
+        advanced: ModifierFieldChange<AdvancedIR>?,
+        hitAreas: ModifierFieldChange<List<HitAreaIR>>?,
+        rasters: List<ModifierRasterOutput>,
+    ) : this(
+        parameters, parts, deformers, meshes, physicsGroups, clips, canvas, parameterLinks, parameterTree,
+        parameterRoles, rootChildren, rootPart, glues, renderRoot, textures, physicsFps, restPose, authoring,
+        advanced, hitAreas, ModifierObjectChanges(), ModifierObjectChanges(), rasters,
+    )
     fun contributions(): List<ModifierObjectContribution> = buildList {
         addAll(parameters.contributions("parameter") { it.id })
         addAll(parts.contributions("part") { it.id })
         addAll(deformers.contributions("deformer") { it.id })
         addAll(meshes.contributions("mesh") { it.id })
+        addAll(bones.contributions("bone") { it.id })
+        addAll(surfaceSlices.contributions("surfaceSlice") { it.id })
         addAll(physicsGroups.contributions("physics") { it.id })
         addAll(clips.contributions("motion") { it.id })
         addAll(rasters.map { ModifierObjectContribution("mesh", it.mesh.id, ModifierChangeAction.ADD) })
@@ -109,6 +141,8 @@ data class ModifierModelChanges(
         if (parts.hasWrites) add("part")
         if (deformers.hasWrites) add("deformer")
         if (meshes.hasWrites) add("mesh")
+        if (bones.hasWrites) add("bone")
+        if (surfaceSlices.hasWrites) add("surfaceSlice")
         if (physicsGroups.hasWrites || physicsFps != null) add("physics")
         if (clips.hasWrites) add("motion")
         if (canvas != null) add("canvas")
@@ -144,6 +178,8 @@ data class ModifierModelChanges(
             parts = parts.apply(input.parts, { it.id }, checkpoint),
             deformers = deformers.apply(input.deformers, { it.id }, checkpoint),
             meshes = meshes.apply(input.meshes, { it.id }, checkpoint),
+            bones = bones.apply(input.bones, { it.id }, checkpoint),
+            surfaceSlices = surfaceSlices.apply(input.surfaceSlices, { it.id }, checkpoint),
             clips = clips.apply(input.clips, { it.id }, checkpoint),
             canvas = field(canvas, input.canvas),
             parameterLinks = field(parameterLinks, input.parameterLinks),

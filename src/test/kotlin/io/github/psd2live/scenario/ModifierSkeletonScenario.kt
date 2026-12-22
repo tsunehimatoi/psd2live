@@ -223,7 +223,7 @@ class ModifierSkeletonScenario {
         assertTrue(binding.meshes[arm] == SkeletonMount.BoneHierarchy, "arm parent: ${puppet.drawables.single { it.id.raw == arm }.parentDeformerId}")
         assertTrue(binding.issues.none { it.mesh == arm })
         assertTrue(puppet.parameters.any { it.id.raw == "ParamArmRA" })
-        assertTrue(puppet.deformers.any { it.id.raw.startsWith("DeformSkel_") })
+        assertTrue(puppet.bones.any { it.id.raw.startsWith("DeformSkel_") } || puppet.deformers.any { it.id.raw.startsWith("DeformSkel_") })
         assertTrue(motion(arm, "ParamArmRA", 45f) > 10)
         assertTrue(motion(mesh("sleeve_l"), "ParamArmRA", 45f) < 1)
         for (name in listOf("Wave", "Cheer")) {

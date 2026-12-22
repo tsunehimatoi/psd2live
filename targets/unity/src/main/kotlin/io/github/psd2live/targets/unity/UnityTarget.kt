@@ -20,7 +20,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 	override val id: String = "unity"
 	override val family: TargetFamily = TargetFamily.RIG
 	override val description: String = "Unity prefab with blend shapes (.p2lunity)"
-	override val capabilities: CapabilityProfile = CapabilityProfile(parameterGrid = 1, timeline = true)
+	override val capabilities: CapabilityProfile = CapabilityProfile(bones = true, skinning = true, parameterGrid = 1, timeline = true)
 	override val settings: List<TargetSetting> = listOf(
 		TargetSetting.CLIPS,
 		TargetSetting.Number("clip_fps", 30.0, 1.0, 120.0, 1.0, 0),
@@ -37,12 +37,32 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 		val fps = options.setting("clip_fps")?.toFloatOrNull()?.takeIf { it > 0f } ?: 30f
 		val losses = ArrayList(CapabilityScan.scan(ir, capabilities, options, defaults = mapOf(
 			Feature.WARP_LATTICE to Handling.BAKED, Feature.BLEND_SHAPES to Handling.BAKED, Feature.GLUE to Handling.BAKED)))
-		val meshes = ir.meshes.filter { it.visible && it.geometry != null && (ir.textures.bindings[it.id] ?: it.page) >= 0 }
+		val slicesByHost = ir.surfaceSlices.filter { it.visible }.groupBy { it.meshId }
+		val meshes = ir.meshes.filter { mesh ->
+			if (mesh.geometry == null) return@filter false
+			val slices = slicesByHost[mesh.id].orEmpty()
+			if (slices.isNotEmpty()) {
+				slices.any { slicePage(ir, mesh, it) >= 0 }
+			} else {
+				mesh.visible && (ir.textures.bindings[mesh.id] ?: mesh.page) >= 0
+			}
+		}
 		require(meshes.isNotEmpty()) { "No textured meshes to export" }
-		val pages = meshes.map { ir.textures.bindings[it.id] ?: it.page }.distinct().sorted()
+		val pages = buildList {
+			for (mesh in meshes) {
+				val slices = slicesByHost[mesh.id].orEmpty()
+				if (slices.isNotEmpty()) {
+					for (slice in slices) slicePage(ir, mesh, slice).takeIf { it >= 0 }?.let(::add)
+				} else {
+					(ir.textures.bindings[mesh.id] ?: mesh.page).takeIf { it >= 0 }?.let(::add)
+				}
+			}
+		}.distinct().sorted()
 		require(pages.all { it in ir.textures.pages.indices && ir.textures.pages[it].png.size > 0 }) { "Texture pages have no pixels" }
 		for (mesh in meshes) if (mesh.screen != Rgb.Black)
 			losses += LossEntry(mesh.id, Feature.BLEND_MODE, Handling.DROPPED, note = "Screen color is not written")
+		for (slice in ir.surfaceSlices) if (slice.visible && slice.screen != Rgb.Black)
+			losses += LossEntry(slice.id, Feature.BLEND_MODE, Handling.DROPPED, note = "Screen color is not written")
 
 		val built = evaluator.open(ir).use { session ->
 			val bake = ParameterBake(ir, session, linkedPairs = false)
@@ -50,7 +70,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 			if (opacityVaries(meshes, bake)) losses += LossEntry("*", Feature.TIMELINE, Handling.DROPPED,
 				note = "Opacity curves are not written; each mesh keeps its rest opacity")
 			val clips = if (options.flag("clips", true)) ir.clips else emptyList()
-			Document(options.baseName, ir, meshes, pages, bake, scale, fps, clips)
+			Document(options.baseName, ir, meshes, slicesByHost, pages, bake, session, scale, fps, clips)
 		}
 		val script = UnityTarget::class.java.getResourceAsStream("/unity/Psd2LiveUnityImporter.cs")?.readBytes()
 			?: error("Unity importer script is missing from resources")
@@ -76,24 +96,173 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 		} } }
 	}
 
+	private fun slicePage(ir: RigIR, host: Mesh, slice: SurfaceSlice): Int =
+		ir.textures.bindings[slice.id]
+			?: slice.page.takeIf { it >= 0 }
+			?: ir.textures.bindings[host.id]
+			?: host.page
+
+	private class BoneExport(
+		val id: String,
+		val name: String,
+		val parent: String?,
+		val x: Float,
+		val y: Float,
+		val rotation: Float,
+		val scaleX: Float,
+		val scaleY: Float,
+		val length: Float,
+		val bindpose: FloatArray,
+	)
+
+	private class MeshSkin(val indices: IntArray, val weights: FloatArray)
+
 	private class Document(
-		val name: String, val ir: RigIR, val meshes: List<Mesh>, val pages: List<Int>, val bake: ParameterBake,
+		val name: String, val ir: RigIR, val meshes: List<Mesh>, val slicesByHost: Map<String, List<SurfaceSlice>>,
+		val pages: List<Int>, val bake: ParameterBake, val session: GeometrySession,
 		val scale: Float, val fps: Float, val clips: List<Clip>,
 	) {
 		private val pageIndex = pages.withIndex().associate { it.value to it.index }
-		private val axes = bake.axes
 		private val rest = bake.rest
-		private val stacked = meshes.withIndex().sortedWith(compareBy({ rest.drawOrder[it.value.id] ?: it.value.drawOrder }, { it.index })).map { it.value }
+		private val axes: List<BakeAxis> = bake.axes + extraUnityAxes(ir, bake.axes)
+		private val allSamples: Map<BakeAxis, List<List<PoseGeometry>>> = buildMap {
+			putAll(bake.samples)
+			for (axis in axes) if (axis !in this) {
+				put(axis, axis.xKeys.indices.map { xi -> axis.yKeys.indices.map { yi -> session.evaluate(axis.pose(xi, yi)) } })
+			}
+		}
+		private val stacked = meshes.withIndex().sortedWith(compareBy({ meshDrawOrder(it.value) }, { it.index })).map { it.value }
+		private val bones: List<BoneExport> = buildBones()
+		private val boneIndex: Map<String, Int> = bones.withIndex().associate { it.value.id to it.index + 1 }
+		private val skins: List<MeshSkin?> = stacked.map { skinOf(it) }
 		private val shapes = stacked.map { shapesOf(it) }
 		private val motions = motions()
 		private val poses = poses()
+
+		private fun meshDrawOrder(mesh: Mesh): Float {
+			val slices = slicesByHost[mesh.id].orEmpty()
+			if (slices.isNotEmpty()) return slices.minOf { rest.drawOrder[it.id] ?: it.drawOrder }
+			return rest.drawOrder[mesh.id] ?: mesh.drawOrder
+		}
+
+		private fun buildBones(): List<BoneExport> {
+			val enabled = ir.bones.filter { it.enabled }
+			if (enabled.isEmpty()) return emptyList()
+			val byId = enabled.associateBy { it.id }
+			val ordered = buildList {
+				val seen = HashSet<String>()
+				fun visit(b: Bone, path: Set<String>) {
+					if (b.id in seen || b.id in path) return
+					b.parent?.let { byId[it] }?.let { visit(it, path + b.id) }
+					if (seen.add(b.id)) add(b)
+				}
+				enabled.forEach { visit(it, emptySet()) }
+			}
+			// World rest transforms in canvas space (y down): (x, y, angleDeg, scale, flipX, flipY)
+			class World(val x: Float, val y: Float, val angle: Float, val scale: Float, val flipX: Boolean, val flipY: Boolean)
+			val worlds = HashMap<String, World>()
+			for (b in ordered) {
+				val p = b.parent?.let { worlds[it] }
+				val lx = b.restX; val ly = b.restY; val la = b.restAngle
+				worlds[b.id] = if (p == null) {
+					World(lx, ly, la, 1f, b.flipX, b.flipY)
+				} else {
+					val px = (if (p.flipX) -lx else lx) * p.scale
+					val py = (if (p.flipY) -ly else ly) * p.scale
+					val rad = Math.toRadians(p.angle.toDouble())
+					val c = kotlin.math.cos(rad).toFloat(); val s = kotlin.math.sin(rad).toFloat()
+					val half = (if (p.flipY) 180f else 0f) + (if (p.scale < 0f) 180f else 0f)
+					World(p.x + px * c - py * s, p.y + px * s + py * c, p.angle + la + half, p.scale, b.flipX, b.flipY)
+				}
+			}
+			return ordered.map { b ->
+				val w = worlds.getValue(b.id)
+				val parentId = b.parent?.takeIf { it in worlds }
+				val ux = (w.x - ir.canvas.width / 2f) * scale
+				val uy = (ir.canvas.height - w.y) * scale
+				val uRot = -w.angle
+				val rad = Math.toRadians(uRot.toDouble())
+				val c = kotlin.math.cos(rad).toFloat(); val s = kotlin.math.sin(rad).toFloat()
+				val sx = w.scale * (if (w.flipX) -1f else 1f)
+				val sy = w.scale * (if (w.flipY) -1f else 1f)
+				val m00 = c * sx; val m01 = -s * sy
+				val m10 = s * sx; val m11 = c * sy
+				val det = m00 * m11 - m01 * m10
+				val bindpose = if (abs(det) > 1e-8f) {
+					val ia = m11 / det; val ib = -m01 / det; val ic = -m10 / det; val id = m00 / det
+					val itx = -(ia * ux + ib * uy); val ity = -(ic * ux + id * uy)
+					floatArrayOf(ia, ib, 0f, itx, ic, id, 0f, ity, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+				} else {
+					floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+				}
+				val localX = if (parentId == null) ux else b.restX * scale
+				val localY = if (parentId == null) uy else -b.restY * scale
+				val localRot = -b.restAngle
+				BoneExport(
+					id = b.id, name = b.name, parent = parentId,
+					x = localX, y = localY, rotation = localRot,
+					scaleX = if (b.flipX) -1f else 1f, scaleY = if (b.flipY) -1f else 1f,
+					length = b.length * scale, bindpose = bindpose,
+				)
+			}
+		}
+
+		private fun skinOf(mesh: Mesh): MeshSkin? {
+			val boneInfs = mesh.influences.filter { inf ->
+				val src = inf.source
+				src is InfluenceSource.Bone && src.boneId in boneIndex
+			}
+			if (boneInfs.isEmpty()) return null
+			val vCount = mesh.geometry!!.positions.size / 2
+			val perVertex = Array(vCount) { LinkedHashMap<Int, Float>() }
+			for (inf in boneInfs) {
+				val bIdx = boneIndex.getValue((inf.source as InfluenceSource.Bone).boneId)
+				val scaleW = inf.intensity
+				if (inf.vertexIndices.size == 0) {
+					val limit = minOf(vCount, inf.weights.size)
+					for (v in 0 until limit) {
+						val w = inf.weights[v] * scaleW
+						if (w > 1e-5f) perVertex[v].merge(bIdx, w, Float::plus)
+					}
+				} else {
+					val limit = minOf(inf.vertexIndices.size, inf.weights.size)
+					for (k in 0 until limit) {
+						val v = inf.vertexIndices[k]
+						if (v !in 0 until vCount) continue
+						val w = inf.weights[k] * scaleW
+						if (w > 1e-5f) perVertex[v].merge(bIdx, w, Float::plus)
+					}
+				}
+			}
+			if (perVertex.all { it.isEmpty() }) return null
+			val indices = IntArray(vCount * 4)
+			val weights = FloatArray(vCount * 4)
+			for (v in 0 until vCount) {
+				val map = perVertex[v]
+				val sum = map.values.sum()
+				if (sum <= 1e-5f) map[0] = 1f else if (sum < 1f - 1e-4f) map.merge(0, 1f - sum, Float::plus)
+				val top4 = map.entries.sortedByDescending { it.value }.take(4)
+				val norm = top4.sumOf { it.value.toDouble() }.toFloat().coerceAtLeast(1e-6f)
+				for (j in top4.indices) {
+					indices[v * 4 + j] = top4[j].key
+					weights[v * 4 + j] = top4[j].value / norm
+				}
+			}
+			return MeshSkin(indices, weights)
+		}
+
+		private fun offsetsOf(axis: BakeAxis, key: Int, meshId: String): FloatArray {
+			val restPos = rest.positions[meshId] ?: ir.meshes.first { it.id == meshId }.geometry!!.positions.shared()
+			val posed = allSamples.getValue(axis)[key][0].positions[meshId] ?: restPos
+			return FloatArray(restPos.size) { posed[it] - restPos[it] }
+		}
 
 		private fun shapesOf(mesh: Mesh): List<ShapeKey> {
 			val used = HashSet<String>()
 			return axes.flatMap { axis ->
 				val parameter = axes.indexOf(axis)
 				axis.xKeys.indices.filter { axis.xKeys[it] != axis.x.default }.mapNotNull { key ->
-					val offsets = bake.offsets(axis, key, 0, mesh.id)
+					val offsets = offsetsOf(axis, key, mesh.id)
 					if (offsets.all { abs(it) < 1e-3f }) return@mapNotNull null
 					var name = unityShapeName(axis.x.id, axis.xKeys[key])
 					var suffix = 2
@@ -184,6 +353,25 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 		fun json(): String = buildString {
 			append("{\"version\":1,\"name\":").append(jsonString(name))
 			append(",\"pixelsPerUnit\":").append(jsonFloat(1f / scale))
+			if (bones.isNotEmpty()) {
+				append(",\"bones\":[")
+				bones.forEachIndexed { index, bone ->
+					if (index > 0) append(',')
+					append("{\"id\":").append(jsonString(bone.id))
+					append(",\"name\":").append(jsonString(bone.name))
+					if (bone.parent != null) append(",\"parent\":").append(jsonString(bone.parent))
+					append(",\"x\":").append(jsonFloat(bone.x))
+					append(",\"y\":").append(jsonFloat(bone.y))
+					append(",\"z\":0.0")
+					append(",\"rotation\":").append(jsonFloat(bone.rotation))
+					append(",\"scaleX\":").append(jsonFloat(bone.scaleX))
+					append(",\"scaleY\":").append(jsonFloat(bone.scaleY))
+					append(",\"length\":").append(jsonFloat(bone.length))
+					append(",\"bindpose\":").append(jsonFloats(bone.bindpose))
+					append('}')
+				}
+				append(']')
+			}
 			append(",\"textures\":[")
 			pages.forEachIndexed { index, page ->
 				if (index > 0) append(',')
@@ -198,8 +386,24 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 				val color = floatArrayOf(mesh.multiply.red, mesh.multiply.green, mesh.multiply.blue, opacity)
 				val uvs = geometry.uvs.shared()
 				val flipped = FloatArray(uvs.size) { if (it % 2 == 0) uvs[it] else 1f - uvs[it] }
+				val slices = slicesByHost[mesh.id].orEmpty()
+					.withIndex()
+					.sortedWith(compareBy({ rest.drawOrder[it.value.id] ?: it.value.drawOrder }, { it.index }))
+					.map { it.value }
+				val primaryPage = if (slices.isNotEmpty()) {
+					slices.firstNotNullOfOrNull { s ->
+						(ir.textures.bindings[s.id] ?: s.page.takeIf { it >= 0 } ?: ir.textures.bindings[mesh.id] ?: mesh.page).takeIf { it >= 0 }
+					} ?: pages.first()
+				} else {
+					ir.textures.bindings[mesh.id] ?: mesh.page
+				}
+				val triangles = if (slices.isNotEmpty() && geometry.indices.size == 0) {
+					slices.flatMap { s -> (0 until s.indices.size).map { s.indices[it] } }.toIntArray()
+				} else {
+					geometry.indices.shared()
+				}
 				append("{\"id\":").append(jsonString(mesh.id))
-				append(",\"texture\":").append(pageIndex.getValue(ir.textures.bindings[mesh.id] ?: mesh.page))
+				append(",\"texture\":").append(pageIndex.getValue(primaryPage))
 				append(",\"sortingOrder\":").append(index)
 				append(",\"tint\":{\"r\":").append(jsonFloat(color[0]))
 				append(",\"g\":").append(jsonFloat(color[1]))
@@ -207,7 +411,38 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 				append(",\"a\":").append(jsonFloat(color[3])).append('}')
 				append(",\"vertices\":").append(jsonFloats(place(positions, -index * 0.0001f)))
 				append(",\"uvs\":").append(jsonFloats(flipped))
-				append(",\"triangles\":").append(geometry.indices.shared().joinToString(",", "[", "]"))
+				append(",\"triangles\":").append(triangles.joinToString(",", "[", "]"))
+				val skin = skins[index]
+				if (skin != null) {
+					append(",\"boneIndices\":").append(skin.indices.joinToString(",", "[", "]"))
+					append(",\"boneWeights\":").append(jsonFloats(skin.weights))
+				}
+				if (slices.isNotEmpty()) {
+					append(",\"subMeshes\":[")
+					slices.forEachIndexed { subIndex, slice ->
+						if (subIndex > 0) append(',')
+						val sPage = ir.textures.bindings[slice.id]
+							?: slice.page.takeIf { it >= 0 }
+							?: ir.textures.bindings[mesh.id]
+							?: mesh.page
+						val sOpacity = rest.opacity[slice.id] ?: slice.opacity
+						append("{\"id\":").append(jsonString(slice.id))
+						append(",\"texture\":").append(pageIndex.getValue(sPage))
+						append(",\"sortingOrder\":").append(subIndex)
+						append(",\"tint\":{\"r\":").append(jsonFloat(slice.multiply.red))
+						append(",\"g\":").append(jsonFloat(slice.multiply.green))
+						append(",\"b\":").append(jsonFloat(slice.multiply.blue))
+						append(",\"a\":").append(jsonFloat(sOpacity)).append('}')
+						append(",\"triangles\":").append(slice.indices.shared().joinToString(",", "[", "]"))
+						slice.uvs?.let { sliceUv ->
+							val raw = sliceUv.shared()
+							val sFlipped = FloatArray(raw.size) { if (it % 2 == 0) raw[it] else 1f - raw[it] }
+							append(",\"uvs\":").append(jsonFloats(sFlipped))
+						}
+						append('}')
+					}
+					append(']')
+				}
 				append(",\"blendShapes\":[")
 				shapes[index].forEachIndexed { shape, key ->
 					if (shape > 0) append(',')
@@ -247,6 +482,33 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 internal fun unityToken(text: String): String = buildString {
 	for (character in text) append(if (character.isLetterOrDigit() || character == '_') character else '_')
 }.ifEmpty { "param" }
+
+private fun extraUnityAxes(ir: RigIR, base: List<BakeAxis>): List<BakeAxis> {
+	val existing = base.mapTo(HashSet()) { it.x.id }
+	val keys = HashMap<String, MutableSet<Float>>()
+	fun grid(grid: KeyGrid<*>?) {
+		grid?.axes?.forEach { axis ->
+			val set = keys.getOrPut(axis.parameter) { HashSet() }
+			for (i in 0 until axis.keys.size) set += axis.keys[i]
+		}
+	}
+	fun channels(channels: Channels) = channels.values.forEach(::grid)
+	fun shapes(bindings: List<BlendBinding<*>>) = bindings.forEach { b ->
+		val set = keys.getOrPut(b.parameter) { HashSet() }
+		for (i in 0 until b.keys.size) set += b.keys[i]
+	}
+	for (bone in ir.bones) { grid(bone.pivot); shapes(bone.shapes) }
+	for (mesh in ir.meshes) for (inf in mesh.influences) {
+		inf.intensityChannels.forEach(::grid)
+		grid(inf.localOffsets)
+		shapes(inf.localShapes)
+	}
+	for (slice in ir.surfaceSlices) { channels(slice.channels); shapes(slice.shapes) }
+	return ir.parameters.filter { it.id !in existing && it.id in keys && it.max > it.min }.map { p ->
+		val ks = (keys[p.id].orEmpty() + listOf(p.min, p.default, p.max)).filter { it in p.min..p.max }.distinct().sorted()
+		BakeAxis(p, ks, null, listOf(p.default))
+	}
+}
 
 internal fun unityShapeName(parameterId: String, key: Float): String = unityToken(parameterId) + "_" + keyToken(key)
 

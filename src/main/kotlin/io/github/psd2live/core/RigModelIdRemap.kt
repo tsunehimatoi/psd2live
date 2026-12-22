@@ -4,12 +4,15 @@ import io.github.psd2live.algorithms.binding.GeometryResidual
 import io.github.psd2live.rig.edit.VertexSource as RigVertexSource
 import io.github.psd2live.rig.edit.toIr
 import io.github.psd2live.rig.model.BlendShapeBinding
+import io.github.psd2live.rig.model.Bone
 import io.github.psd2live.rig.model.ChannelGrids
+import io.github.psd2live.rig.model.DeformInfluence
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.Glue
+import io.github.psd2live.rig.model.InfluenceSource
 import io.github.psd2live.rig.model.KeyformAxis
 import io.github.psd2live.rig.model.KeyformGrid
 import io.github.psd2live.rig.model.MeshDeltaForm
@@ -25,6 +28,7 @@ import io.github.psd2live.rig.model.RenderDrawable
 import io.github.psd2live.rig.model.RenderGroup
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.RenderNode
+import io.github.psd2live.rig.model.SurfaceSlice
 
 /** Rewrites ID references across a [PuppetModel] while preserving unchanged subobject identities. */
 internal class RigModelIdRemap(
@@ -55,16 +59,53 @@ internal class RigModelIdRemap(
 			binding.copy(parameterId = parameter(binding.parameterId), limits = binding.limits.map { it.copy(parameterId = parameter(it.parameterId)) })
 		}
 
+	fun influence(value: DeformInfluence): DeformInfluence {
+		val src = when (val s = value.source) {
+			is InfluenceSource.Bone -> s
+			is InfluenceSource.DeformerChain -> InfluenceSource.DeformerChain(s.deformerId?.let(::deformer))
+		}
+		val chans = if (parameters.isEmpty() || value.intensityChannels.isEmpty()) value.intensityChannels
+			else value.intensityChannels.map { requireNotNull(grid(it)) }
+		val offsets = grid(value.localOffsets)
+		val shapes = blendShapes(value.localShapes)
+		if (src == value.source && chans == value.intensityChannels && offsets === value.localOffsets && shapes === value.localShapes) return value
+		return value.copy(source = src, intensityChannels = chans, localOffsets = offsets, localShapes = shapes)
+	}
+
+	fun bone(value: Bone): Bone {
+		val mappedParent = value.parent?.let { p -> deformers[DeformerId(p)]?.raw ?: p }
+		val mappedPart = value.partId?.let(::part)
+		val geometry = grid(value.geometryGrid)
+		val shapes = blendShapes(value.blendShapes)
+		if (mappedParent == value.parent && mappedPart == value.partId && geometry === value.geometryGrid && shapes === value.blendShapes) return value
+		return value.copy(parent = mappedParent, partId = mappedPart, geometryGrid = geometry, blendShapes = shapes)
+	}
+
+	fun surfaceSlice(value: SurfaceSlice): SurfaceSlice {
+		val tracks = channels(value.channelGrids)
+		val shapes = blendShapes(value.blendShapes)
+		return value.copy(
+			id = drawable(value.id),
+			meshId = drawable(value.meshId),
+			partId = value.partId?.let(::part),
+			maskedBy = if (drawables.isEmpty()) value.maskedBy else value.maskedBy.map(::drawable),
+			textureSourceId = value.textureSourceId?.let(::drawable),
+			channelGrids = tracks,
+			blendShapes = shapes,
+		)
+	}
+
 	fun drawable(value: Drawable): Drawable {
 		val geometry = grid(value.geometryGrid)
 		val tracks = channels(value.channelGrids)
 		val shapes = blendShapes(value.blendShapes)
+		val infls = if (value.influences.isEmpty() || (deformers.isEmpty() && parameters.isEmpty())) value.influences else value.influences.map(::influence)
 		if (drawable(value.id) == value.id && value.parentDeformerId?.let(::deformer) == value.parentDeformerId &&
 			value.maskedBy.none { drawable(it) != it } && value.textureSourceId?.let(::drawable) == value.textureSourceId &&
-			geometry === value.geometryGrid && tracks === value.channelGrids && shapes === value.blendShapes) return value
+			geometry === value.geometryGrid && tracks === value.channelGrids && shapes === value.blendShapes && infls == value.influences) return value
 		return value.copy(id = drawable(value.id), parentDeformerId = value.parentDeformerId?.let(::deformer),
 			maskedBy = if (drawables.isEmpty()) value.maskedBy else value.maskedBy.map(::drawable), textureSourceId = value.textureSourceId?.let(::drawable),
-			geometryGrid = geometry, channelGrids = tracks, blendShapes = shapes)
+			geometryGrid = geometry, channelGrids = tracks, blendShapes = shapes, influences = infls)
 	}
 
 	fun deformer(value: Deformer): Deformer = when (value) {
@@ -112,6 +153,8 @@ internal class RigModelIdRemap(
 		parameterTree = if (parameters.isEmpty() && groups.isEmpty()) value.parameterTree else value.parameterTree.map(::node),
 		deformPaths = if (drawables.isEmpty()) value.deformPaths else value.deformPaths.map { it.copy(drawableId = drawable(it.drawableId)) },
 		vertexGroups = if (drawables.isEmpty()) value.vertexGroups else value.vertexGroups.map { it.copy(drawableId = drawable(it.drawableId)) },
+		bones = if (value.bones.isEmpty() || (deformers.isEmpty() && parts.isEmpty() && parameters.isEmpty())) value.bones else value.bones.map(::bone),
+		surfaceSlices = if (value.surfaceSlices.isEmpty() || (drawables.isEmpty() && parts.isEmpty() && parameters.isEmpty())) value.surfaceSlices else value.surfaceSlices.map(::surfaceSlice),
 	)
 }
 

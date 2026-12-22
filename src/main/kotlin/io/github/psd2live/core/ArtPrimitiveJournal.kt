@@ -134,7 +134,8 @@ internal object ArtPrimitiveJournal {
 	fun pruneAtlas(model: PuppetModel, overlay: RigEditOverlay): PuppetModel {
 		val superseded = supersededLayers(overlay)
 		if (superseded.isEmpty()) return model
-		val used = model.drawables.mapNotNullTo(HashSet()) { it.atlasTileId }
+		val used = model.drawables.mapNotNullTo(HashSet()) { it.atlasTileId } +
+			model.surfaceSlices.mapNotNull { it.atlasTileId }
 		fun gone(key: String) = superseded.any { key == it || key.startsWith("$it:") }
 		val removed = model.atlas.tiles.filter { tile -> tile.id !in used && tile.source?.layerKey?.let(::gone) == true }
 		if (removed.isEmpty()) return model

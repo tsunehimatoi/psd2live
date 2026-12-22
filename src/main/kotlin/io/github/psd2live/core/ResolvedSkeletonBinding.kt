@@ -64,7 +64,8 @@ data class SkeletonBindingInput(
                 else treeDeformers[roots[owner.id]].orEmpty()
             when {
                 mesh?.mesh == null || id in ineffective -> SkeletonMount.Unbound
-                generateSequence(mesh.parentDeformerId) { live[it]?.parent }.any { it in handled } -> SkeletonMount.BoneHierarchy
+                mesh.influences.any { it.source is InfluenceSource.Bone } ||
+                    generateSequence(mesh.parentDeformerId) { live[it]?.parent }.any { it in handled } -> SkeletonMount.BoneHierarchy
                 else -> SkeletonMount.ParentPreserved
             }
         }

@@ -458,6 +458,25 @@ class SimScene private constructor(
                 }
             }
 
+            // Native DeformInfluence pins: any influence whose groupId/id is marked PIN in glueRoles anchors its weighted vertices.
+            for (mesh in model.meshes) {
+                val baseOffset = offsets[mesh.id] ?: continue
+                val count = counts.getValue(mesh.id)
+                for (inf in mesh.influences) {
+                    val key = inf.groupId ?: inf.id ?: continue
+                    if (edit.glueRoles[key] != GlueRole.PIN) continue
+                    val sparse = inf.vertexIndices.size > 0
+                    val weightCount = inf.weights.size
+                    for (slot in 0 until weightCount) {
+                        val v = if (sparse) inf.vertexIndices[slot] else slot
+                        if (v !in 0 until count) continue
+                        val strength = (kotlin.math.abs(inf.weights[slot]) * inf.intensity).coerceIn(0f, 1f)
+                        val idx = baseOffset + v
+                        if (strength > pin[idx]) pin[idx] = strength
+                    }
+                }
+            }
+
             // Path length along the mesh from the nearest firmly pinned particle: it roots the long-range
             // limits and runs the grain away from the pins.
             val neighbours = Array(total) { ArrayList<Int>() }

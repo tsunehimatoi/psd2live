@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import io.github.psd2live.rig.model.buildRigDeformerWorlds
+import io.github.psd2live.rig.eval.buildTransformWorlds
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
 
@@ -62,8 +62,9 @@ internal object SkeletonPoseSolver {
 		rest: Map<io.github.psd2live.rig.model.DeformerId, io.github.psd2live.rig.eval.DeformerWorld>? = null,
 	): Map<String, (Double, Double) -> DoubleArray> {
 		val defaults = model.parameters.associate { it.id to it.default }
-		val worlds = buildRigDeformerWorlds(model.deformers, { values[it] ?: defaults[it] ?: 0f }, { defaults[it] ?: 0f })
-		val rest = rest ?: buildRigDeformerWorlds(model.deformers, { defaults[it] ?: 0f }, { defaults[it] ?: 0f })
+		val worlds = buildTransformWorlds(model.deformers, model.bones, { values[it] ?: defaults[it] ?: 0f }, { defaults[it] ?: 0f })
+		val restWorlds = if (rest != null && model.bones.isEmpty()) rest.mapKeys { it.key.raw }
+			else buildTransformWorlds(model.deformers, model.bones, { defaults[it] ?: 0f }, { defaults[it] ?: 0f })
 		val bones = SkeletonRig.limbBones(spec)
 		val ids = bones.mapTo(HashSet()) { it.id }
 		val legs = SkeletonRig.legs(spec)
@@ -81,9 +82,10 @@ internal object SkeletonPoseSolver {
 		val joints = if (legs.isEmpty() || SkeletonPoses.legPoses.all { legValue(it) == 0f }) emptyMap() else legJoints(model, legs, spec)
 		fun poseTurn(bone: SkeletonBone): Double = joints[bone.id]?.turnAt(legValue)?.toDouble() ?: 0.0
 		for (bone in bones) {
-			val id = SkeletonRig.deformerOf(model, bone)
-			val world = worlds[id]
-			val restWorld = rest[id]
+			val nativeId = bone.deformerId
+			val fallbackId = SkeletonRig.deformerOf(model, bone).raw
+			val world = worlds[nativeId] ?: worlds[fallbackId]
+			val restWorld = restWorlds[nativeId] ?: restWorlds[fallbackId]
 			val parent = SkeletonRig.limbParent(spec, bone, ids)?.let { frames[it.id] }
 			frames[bone.id] = when {
 				world != null && restWorld != null -> { x, y ->

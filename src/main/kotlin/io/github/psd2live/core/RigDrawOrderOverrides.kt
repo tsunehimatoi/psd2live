@@ -17,5 +17,11 @@ internal fun BuiltRig.withDrawOrderOverrides(overrides: Map<String, Float>): Bui
                 form?.let { MeshForm(it.positionDeltas, order, it.opacity, it.multiplyColor, it.screenColor) }
             }) })
     }
-    return if (!changed) this else copy(puppet = puppet.copy(drawables = drawables).withDerivedRenderRoot())
+    val slices = puppet.surfaceSlices.map { slice ->
+        val order = overrides[ownLayerIdByDrawableId[slice.id.raw]] ?: overrides[slice.id.raw] ?: return@map slice
+        require(order.isFinite() && order in 0f..1000f) { "Draw order must be within 0..1000" }
+        changed = true
+        slice.copy(drawOrder = order, channelGrids = ChannelGrids(slice.channelGrids.gridsByChannel - FormChannel.DRAW_ORDER))
+    }
+    return if (!changed) this else copy(puppet = puppet.copy(drawables = drawables, surfaceSlices = slices).withDerivedRenderRoot())
 }

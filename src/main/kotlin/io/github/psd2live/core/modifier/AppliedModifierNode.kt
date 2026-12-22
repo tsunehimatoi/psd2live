@@ -203,6 +203,8 @@ internal data class AppliedModifierNode(
                 parts = objects(before.parts, after.parts, current.parts) { it.id },
                 deformers = objects(before.deformers, after.deformers, current.deformers) { it.id },
                 meshes = objects(before.meshes, after.meshes, current.meshes) { it.id },
+                bones = objects(before.bones, after.bones, current.bones) { it.id },
+                surfaceSlices = objects(before.surfaceSlices, after.surfaceSlices, current.surfaceSlices) { it.id },
                 clips = objects(before.clips, after.clips, current.clips) { it.id },
                 physics = current.physics.copy(groups = objects(before.physics.groups, after.physics.groups, current.physics.groups) { it.id },
                     fps = field(before.physics.fps, after.physics.fps, current.physics.fps)),

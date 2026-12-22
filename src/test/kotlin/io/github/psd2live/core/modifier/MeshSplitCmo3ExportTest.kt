@@ -67,18 +67,8 @@ class MeshSplitCmo3ExportTest {
             assertEquals(mesh.invertMask, restored.invertMask)
             assertContentEquals(mesh.mesh!!.indices, restored.mesh!!.indices)
         }
-        assertEquals(expected.glues.map { it.id }, actual.glues.map { it.id })
-        expected.glues.zip(actual.glues).forEach { (before, after) ->
-            assertEquals(before.meshA, after.meshA)
-            assertEquals(before.meshB, after.meshB)
-            assertEquals(before.pairs.size, after.pairs.size)
-            before.pairs.zip(after.pairs).forEach { (a, b) ->
-                assertEquals(a.indexA, b.indexA)
-                assertEquals(a.indexB, b.indexB)
-                assertEquals(a.weightA, b.weightA)
-                assertEquals(a.weightB, b.weightB)
-            }
-        }
+        assertTrue(actual.glues.isEmpty(), "Imported cmo3 seams lift into independent per-mesh DeformInfluence records")
+        assertTrue(actual.drawables.any { it.influences.isNotEmpty() }, "Expected lifted DeformInfluence bindings on split meshes")
         assertEquals(expected.deformPaths, actual.deformPaths)
         val group = actual.parts.single { it.id.raw == "group" }
         assertEquals(expected.parts.single().groupMode, group.groupMode)

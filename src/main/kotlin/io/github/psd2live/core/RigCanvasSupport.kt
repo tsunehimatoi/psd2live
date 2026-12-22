@@ -230,9 +230,37 @@ internal object RigCanvasSupport {
 	) {
 		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
 		g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
-		val drawableById = puppet.drawables.associateBy { it.id }
+		val baseDrawableById = puppet.drawables.associateBy { it.id }
+		val sliceDrawables = puppet.surfaceSlices.mapNotNull { slice ->
+			val hostMesh = baseDrawableById[slice.meshId]?.mesh ?: return@mapNotNull null
+			Drawable(
+				id = slice.id,
+				name = slice.name,
+				parentDeformerId = null,
+				blendMode = slice.blendMode,
+				maskedBy = slice.maskedBy,
+				mesh = DrawableMesh(hostMesh.positions, slice.uvs ?: hostMesh.uvs, slice.indices),
+				geometryGrid = null,
+				channelGrids = slice.channelGrids,
+				drawOrder = slice.drawOrder,
+				opacity = slice.opacity,
+				multiplyColor = slice.multiplyColor,
+				screenColor = slice.screenColor,
+				invertMask = slice.invertMask,
+				alphaBlendMode = slice.alphaBlendMode,
+				culling = slice.culling,
+				isVisible = slice.isVisible,
+				isSelectable = slice.isSelectable,
+				textureSourceId = slice.textureSourceId,
+				texturePage = slice.texturePage,
+				atlasTileId = slice.atlasTileId,
+				userData = slice.userData,
+			)
+		}
+		val allDrawables = if (sliceDrawables.isEmpty()) puppet.drawables else puppet.drawables + sliceDrawables
+		val drawableById = allDrawables.associateBy { it.id }
 		val opacityById = buildMap {
-			for (drawable in puppet.drawables) {
+			for (drawable in allDrawables) {
 				if (drawable.mesh == null || drawable.id !in geometry.worldPositions) continue
 				val opacity = ((geometry.opacity[drawable.id] ?: drawable.opacity) * opacityScale(drawable)).coerceIn(0f, 1f)
 				if (opacity > 0.001f) put(drawable.id, opacity)
@@ -280,9 +308,9 @@ internal object RigCanvasSupport {
 		val originalComposite = g.composite
 		try {
 			if (hasRenderGroups(puppet)) {
-				paintPlan(g, renderPlanRig(puppet.renderRoot, puppet.drawables.associate { it.id to drawOrder(it) }, geometry.partDrawOrders))
+				paintPlan(g, renderPlanRig(puppet.renderRoot, allDrawables.associate { it.id to drawOrder(it) }, geometry.partDrawOrders))
 			} else {
-				for (drawable in puppet.drawables.filter { it.id in opacityById }.sortedBy(drawOrder)) {
+				for (drawable in allDrawables.filter { it.id in opacityById }.sortedBy(drawOrder)) {
 					paintMesh(g, drawable.id, originalClip)
 				}
 			}

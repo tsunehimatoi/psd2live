@@ -42,12 +42,12 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 		require(frameRate in 1..120) { "frame_rate must be within 1..120" }
 		val losses = ArrayList(CapabilityScan.scan(ir, capabilities, options, defaults = mapOf(
 			Feature.PARAMETERS to Handling.BAKED, Feature.WARP_LATTICE to Handling.BAKED, Feature.BLEND_SHAPES to Handling.BAKED, Feature.GLUE to Handling.BAKED)))
-		val meshes = ir.meshes.filter { it.visible && it.geometry != null }
+		val surfaces = collectDbSurfaces(ir)
 		val name = options.baseName
 		val skeleton = evaluator.open(ir).use { session ->
 			val bake = ParameterBake(ir, session, linkedPairs = false)
 			losses += bake.crossTermLosses(options.int("sample_pairs", 48))
-			Skeleton(ir, options, meshes, bake, session, frameRate, losses).json(name)
+			Skeleton(ir, options, surfaces, bake, session, frameRate, losses).json(name)
 		}
 		val atlases = ir.textures.pages.mapIndexed { index, page ->
 			J.obj("name" to J.Str(name), "imagePath" to J.Str("${name}_tex_$index.png"), "width" to J.Num(page.width), "height" to J.Num(page.height),
@@ -71,23 +71,204 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 		const val DEFORM_BUDGET = 32000
 	}
 
+	private class DbSurface(
+		val id: String,
+		val hostMesh: Mesh,
+		val indices: Ints,
+		val uvs: Floats,
+		val drawOrder: Float,
+		val opacity: Float,
+		val blend: ColorBlend,
+		val multiply: Rgb,
+		val screen: Rgb,
+		val page: Int,
+	) {
+		val influences: List<DeformInfluence> get() = hostMesh.influences
+		val vertexCount: Int get() = hostMesh.geometry!!.positions.size / 2
+	}
+
+	private fun renderRootIds(node: RenderNode, out: MutableSet<String>) {
+		when (node) {
+			is RenderMesh -> out += node.id
+			is RenderGroup -> node.children.forEach { renderRootIds(it, out) }
+		}
+	}
+
+	private fun collectDbSurfaces(ir: RigIR): List<DbSurface> {
+		val byId = ir.meshes.associateBy { it.id }
+		val visibleSlices = ir.surfaceSlices.filter { it.visible && byId[it.meshId]?.geometry != null }
+		val slicedHosts = visibleSlices.map { it.meshId }.toSet()
+		val explicit = HashSet<String>().also { renderRootIds(ir.renderRoot, it) }
+		val out = ArrayList<DbSurface>()
+		for (mesh in ir.meshes) {
+			val g = mesh.geometry ?: continue
+			if (!mesh.visible) continue
+			if (mesh.id in slicedHosts && (explicit.isEmpty() || mesh.id !in explicit)) continue
+			out += DbSurface(
+				id = mesh.id, hostMesh = mesh, indices = g.indices, uvs = g.uvs,
+				drawOrder = mesh.drawOrder, opacity = mesh.opacity, blend = mesh.blend,
+				multiply = mesh.multiply, screen = mesh.screen, page = ir.textures.bindings[mesh.id] ?: mesh.page,
+			)
+		}
+		for (slice in visibleSlices) {
+			val host = byId.getValue(slice.meshId)
+			val g = host.geometry!!
+			val page = ir.textures.bindings[slice.id]
+				?: slice.page.takeIf { it >= 0 }
+				?: ir.textures.bindings[host.id]
+				?: host.page
+			out += DbSurface(
+				id = slice.id, hostMesh = host, indices = slice.indices, uvs = slice.uvs ?: g.uvs,
+				drawOrder = slice.drawOrder, opacity = slice.opacity, blend = slice.blend,
+				multiply = slice.multiply, screen = slice.screen, page = page,
+			)
+		}
+		return out
+	}
+
+	private class DbBoneData(
+		val bone: Bone,
+		val parentName: String,
+		val localX: Float,
+		val localY: Float,
+		val localAngle: Float,
+		val scaleX: Float,
+		val scaleY: Float,
+		val worldMatrix: FloatArray, // [a, b, c, d, tx, ty] in armature space (y down)
+	)
+
+	private class DbSurfaceSkin(
+		val weights: List<J>,
+		val bonePose: List<J>,
+	)
+
 	private class Skeleton(
-		val ir: RigIR, val options: ExportOptions, meshes: List<Mesh>, val bake: ParameterBake, val session: GeometrySession,
+		val ir: RigIR, val options: ExportOptions, surfaces: List<DbSurface>, val bake: ParameterBake, val session: GeometrySession,
 		val frameRate: Int, val losses: MutableList<LossEntry>,
 	) {
 		val rest = bake.rest
+		val allAxes: List<BakeAxis> = bake.axes + extraDbAxes(ir, bake.axes)
+		val allSamples: Map<BakeAxis, List<List<PoseGeometry>>> = buildMap {
+			putAll(bake.samples)
+			for (axis in allAxes) if (axis !in this) {
+				put(axis, axis.xKeys.indices.map { xi -> axis.yKeys.indices.map { yi -> session.evaluate(axis.pose(xi, yi)) } })
+			}
+		}
 		val tolerance = options.float("key_tolerance", 0.25f)
-		val ordered = meshes.withIndex().sortedWith(compareBy({ rest.drawOrder[it.value.id] ?: it.value.drawOrder }, { it.index })).map { it.value }
+		val ordered = surfaces.withIndex().sortedWith(compareBy({ rest.drawOrder[it.value.id] ?: it.value.drawOrder }, { it.index })).map { it.value }
 		val slotIndex = ordered.withIndex().associate { it.value.id to it.index }
 		// Armature space: origin at the canvas' bottom center, y down, in pixels.
 		val cx = ir.canvas.width / 2f
 		val bottom = ir.canvas.height
 		fun place(points: FloatArray) = FloatArray(points.size) { if (it % 2 == 0) points[it] - cx else points[it] - bottom }
 
+		val bones: List<DbBoneData> = buildBones()
+		/** Armature bone index (0 = root, 1..N = native bones). */
+		val boneIndex: Map<String, Int> = bones.withIndex().associate { it.value.bone.id to it.index + 1 }
+
+		private fun buildBones(): List<DbBoneData> {
+			val enabled = ir.bones.filter { it.enabled }
+			if (enabled.isEmpty()) return emptyList()
+			val byId = enabled.associateBy { it.id }
+			val topo = buildList {
+				val seen = HashSet<String>()
+				fun visit(b: Bone, path: Set<String>) {
+					if (b.id in seen || b.id in path) return
+					b.parent?.let { byId[it] }?.let { visit(it, path + b.id) }
+					if (seen.add(b.id)) add(b)
+				}
+				enabled.forEach { visit(it, emptySet()) }
+			}
+			val worlds = HashMap<String, FloatArray>()
+			return topo.map { b ->
+				val pId = b.parent?.takeIf { it in worlds }
+				val lx = if (pId == null) b.restX - cx else b.restX
+				val ly = if (pId == null) b.restY - bottom else b.restY
+				val la = b.restAngle
+				val sx = if (b.flipX) -1f else 1f
+				val sy = if (b.flipY) -1f else 1f
+				val rad = Math.toRadians(la.toDouble())
+				val c = kotlin.math.cos(rad).toFloat(); val s = kotlin.math.sin(rad).toFloat()
+				// 2D affine in y-down: x' = c*sx*x - s*sy*y + lx, y' = s*sx*x + c*sy*y + ly
+				val localM = floatArrayOf(c * sx, s * sx, -s * sy, c * sy, lx, ly)
+				val worldM = if (pId == null) localM else mulAffine(worlds.getValue(pId), localM)
+				worlds[b.id] = worldM
+				DbBoneData(b, pId ?: "root", lx, ly, la, sx, sy, worldM)
+			}
+		}
+
+		/** DragonBones 2x3 matrix multiply: [a, b, c, d, tx, ty] where x' = a*x + c*y + tx, y' = b*x + d*y + ty. */
+		private fun mulAffine(p: FloatArray, l: FloatArray): FloatArray = floatArrayOf(
+			p[0] * l[0] + p[2] * l[1],
+			p[1] * l[0] + p[3] * l[1],
+			p[0] * l[2] + p[2] * l[3],
+			p[1] * l[2] + p[3] * l[3],
+			p[0] * l[4] + p[2] * l[5] + p[4],
+			p[1] * l[4] + p[3] * l[5] + p[5],
+		)
+
+		private fun surfacePositions(surface: DbSurface, pose: PoseGeometry): FloatArray =
+			pose.positions[surface.id]
+				?: pose.positions[surface.hostMesh.id]
+				?: rest.positions[surface.id]
+				?: rest.positions[surface.hostMesh.id]
+				?: surface.hostMesh.geometry!!.positions.shared()
+
+		private fun surfaceSkin(surface: DbSurface): DbSurfaceSkin? {
+			val boneInfs = surface.influences.filter { inf ->
+				val src = inf.source
+				src is InfluenceSource.Bone && src.boneId in boneIndex
+			}
+			if (boneInfs.isEmpty()) return null
+			val vCount = surface.vertexCount
+			val perVertex = Array(vCount) { LinkedHashMap<Int, Float>() }
+			for (inf in boneInfs) {
+				val bIdx = boneIndex.getValue((inf.source as InfluenceSource.Bone).boneId)
+				val scaleW = inf.intensity
+				if (inf.vertexIndices.size == 0) {
+					val limit = minOf(vCount, inf.weights.size)
+					for (v in 0 until limit) {
+						val w = inf.weights[v] * scaleW
+						if (w > 1e-5f) perVertex[v].merge(bIdx, w, Float::plus)
+					}
+				} else {
+					val limit = minOf(inf.vertexIndices.size, inf.weights.size)
+					for (k in 0 until limit) {
+						val v = inf.vertexIndices[k]
+						if (v !in 0 until vCount) continue
+						val w = inf.weights[k] * scaleW
+						if (w > 1e-5f) perVertex[v].merge(bIdx, w, Float::plus)
+					}
+				}
+			}
+			if (perVertex.all { it.isEmpty() }) return null
+			val usedBones = LinkedHashSet<Int>()
+			val weightsOut = ArrayList<J>()
+			for (v in 0 until vCount) {
+				val map = perVertex[v]
+				val sum = map.values.sum()
+				if (sum <= 1e-5f) map[0] = 1f else if (sum < 1f - 1e-4f) map.merge(0, 1f - sum, Float::plus)
+				val norm = map.values.sum()
+				weightsOut += J.Num(map.size)
+				for ((bIdx, rawW) in map) {
+					usedBones += bIdx
+					weightsOut += J.Num(bIdx)
+					weightsOut += J.Num(rawW / norm)
+				}
+			}
+			val bonePoseOut = ArrayList<J>()
+			for (bIdx in usedBones) {
+				bonePoseOut += J.Num(bIdx)
+				val m = if (bIdx == 0) floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f) else bones[bIdx - 1].worldMatrix
+				for (v in m) bonePoseOut += J.Num(v)
+			}
+			return DbSurfaceSkin(weightsOut, bonePoseOut)
+		}
+
 		fun percent(value: Float) = (value.coerceIn(0f, 1f) * 100f).roundToInt()
 
-		fun color(mesh: Mesh, opacity: Float): J = J.obj("aM" to J.Num(percent(opacity)),
-			"rM" to J.Num(percent(mesh.multiply.red)), "gM" to J.Num(percent(mesh.multiply.green)), "bM" to J.Num(percent(mesh.multiply.blue)))
+		fun color(surface: DbSurface, opacity: Float): J = J.obj("aM" to J.Num(percent(opacity)),
+			"rM" to J.Num(percent(surface.multiply.red)), "gM" to J.Num(percent(surface.multiply.green)), "bM" to J.Num(percent(surface.multiply.blue)))
 
 		fun blend(mode: ColorBlend) = when (mode) {
 			ColorBlend.ADD, ColorBlend.ADD_GLOW, ColorBlend.ADD_PREMULTIPLIED -> "add"
@@ -121,10 +302,10 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 			val ffd = ArrayList<J>(); val slots = ArrayList<J>()
 			val frames = samples.map { it.first }
 			val times = frames.map { it.toFloat() }
-			val moving = ordered.mapNotNull { mesh ->
-				val restPositions = rest.positions.getValue(mesh.id)
-				val offsets = samples.map { (_, pose) -> val posed = pose.positions[mesh.id] ?: restPositions; FloatArray(posed.size) { posed[it] - restPositions[it] } }
-				if (offsets.any { values -> values.any { abs(it) > 1e-4f } }) mesh to offsets else null
+			val moving = ordered.mapNotNull { surface ->
+				val restPositions = surfacePositions(surface, rest)
+				val offsets = samples.map { (_, pose) -> val posed = surfacePositions(surface, pose); FloatArray(posed.size) { posed[it] - restPositions[it] } }
+				if (offsets.any { values -> values.any { abs(it) > 1e-4f } }) surface to offsets else null
 			}
 			// The runtime addresses an animation's deform floats (every frame holds all its mesh's vertices) with
 			// 16-bit offsets: past the budget, keys are dropped at doubling tolerances until the animation fits.
@@ -149,21 +330,21 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 			if (floats() > DEFORM_BUDGET) losses += LossEntry(name, Feature.STRUCTURE, Handling.APPROXIMATED,
 				note = "The animation's deform data exceeds what the DragonBones runtime addresses")
 			for ((index, entry) in moving.withIndex()) {
-				val (mesh, offsets) = entry
+				val (surface, offsets) = entry
 				val keys = kept[index]
 				val keptDurations = durations(keys.map { frames[it] })
-				ffd += J.obj("name" to J.Str(mesh.id), "slot" to J.Str(mesh.id), "frame" to J.arr(keys.mapIndexed { i, k ->
+				ffd += J.obj("name" to J.Str(surface.id), "slot" to J.Str(surface.id), "frame" to J.arr(keys.mapIndexed { i, k ->
 					deformFrame(keptDurations[i], offsets[k], i == keys.size - 1)
 				}))
 			}
-			for (mesh in ordered) {
-				val restOpacity = rest.opacity[mesh.id] ?: mesh.opacity
-				val opacities = samples.map { (_, pose) -> pose.opacity[mesh.id] ?: restOpacity }
+			for (surface in ordered) {
+				val restOpacity = rest.opacity[surface.id] ?: surface.opacity
+				val opacities = samples.map { (_, pose) -> pose.opacity[surface.id] ?: restOpacity }
 				if (opacities.any { percent(it) != percent(restOpacity) }) {
 					val all = durations(frames)
-					slots += J.obj("name" to J.Str(mesh.id), "colorFrame" to J.arr(opacities.mapIndexed { i, opacity ->
+					slots += J.obj("name" to J.Str(surface.id), "colorFrame" to J.arr(opacities.mapIndexed { i, opacity ->
 						J.obj(*listOfNotNull("duration" to J.Num(all[i]), if (i + 1 < opacities.size) "tweenEasing" to J.Num(0) else null,
-							"value" to color(mesh, opacity)).toTypedArray())
+							"value" to color(surface, opacity)).toTypedArray())
 					}))
 				}
 			}
@@ -173,7 +354,7 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 			val entries = mutableListOf<Pair<String, J>>("name" to J.Str(name), "duration" to J.Num(duration), "playTimes" to J.Num(playTimes))
 			if (ffd.isNotEmpty()) entries += "ffd" to J.arr(ffd)
 			if (slots.isNotEmpty()) entries += "slot" to J.arr(slots)
-			if (orders.any { it != ordered.map(Mesh::id) }) {
+			if (orders.any { it != ordered.map(DbSurface::id) }) {
 				val all = durations(frames)
 				entries += "zOrder" to J.obj("frame" to J.arr(orders.mapIndexed { i, order ->
 					// Moved slots by their setup index with the offset to their place; the rest keep their order.
@@ -185,31 +366,56 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 		}
 
 		fun json(name: String): String {
-			val slots = ordered.map { mesh ->
-				J.obj("name" to J.Str(mesh.id), "parent" to J.Str("root"), "color" to color(mesh, rest.opacity[mesh.id] ?: mesh.opacity),
-					"blendMode" to J.Str(blend(mesh.blend)))
+			val boneEntries = buildList<J> {
+				add(J.obj("name" to J.Str("root")))
+				for (b in bones) {
+					val transformEntries = buildList<Pair<String, J>> {
+						if (b.localX != 0f) add("x" to J.Num(b.localX))
+						if (b.localY != 0f) add("y" to J.Num(b.localY))
+						if (b.localAngle != 0f) { add("skX" to J.Num(b.localAngle)); add("skY" to J.Num(b.localAngle)) }
+						if (b.scaleX != 1f) add("scX" to J.Num(b.scaleX))
+						if (b.scaleY != 1f) add("scY" to J.Num(b.scaleY))
+					}
+					add(J.obj(*listOfNotNull(
+						"name" to J.Str(b.bone.id),
+						"parent" to J.Str(b.parentName),
+						if (b.bone.length > 0f) "length" to J.Num(b.bone.length) else null,
+						if (transformEntries.isNotEmpty()) "transform" to J.Obj(transformEntries) else null,
+					).toTypedArray()))
+				}
+			}
+			val slots = ordered.map { surface ->
+				J.obj("name" to J.Str(surface.id), "parent" to J.Str("root"), "color" to color(surface, rest.opacity[surface.id] ?: surface.opacity),
+					"blendMode" to J.Str(blend(surface.blend)))
 			}
 			ordered.filter { it.screen != Rgb.Black }.forEach { losses += LossEntry(it.id, Feature.BLEND_MODE, Handling.DROPPED, note = "Screen color is not written") }
-			val displays = ordered.map { mesh ->
-				val g = mesh.geometry!!
-				val page = ir.textures.bindings[mesh.id] ?: mesh.page
-				J.obj("name" to J.Str(mesh.id), "display" to J.arr(listOf(J.obj(
-					"type" to J.Str("mesh"), "name" to J.Str(mesh.id), "path" to J.Str("page$page"),
-					"vertices" to J.floats(place(rest.positions.getValue(mesh.id))),
-					"uvs" to J.floats(g.uvs.shared()),
-					"triangles" to J.arr((0 until g.indices.size).map { J.Num(g.indices[it]) }),
-				))))
+			val displays = ordered.map { surface ->
+				val skin = surfaceSkin(surface)
+				val displayEntries = buildList<Pair<String, J>> {
+					add("type" to J.Str("mesh"))
+					add("name" to J.Str(surface.id))
+					add("path" to J.Str("page${surface.page}"))
+					add("vertices" to J.floats(place(surfacePositions(surface, rest))))
+					add("uvs" to J.floats(surface.uvs.shared()))
+					add("triangles" to J.arr((0 until surface.indices.size).map { J.Num(surface.indices[it]) }))
+					if (skin != null) {
+						add("slotPose" to J.floats(floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f)))
+						add("bonePose" to J.arr(skin.bonePose))
+						add("weights" to J.arr(skin.weights))
+					}
+				}
+				J.obj("name" to J.Str(surface.id), "display" to J.arr(listOf(J.Obj(displayEntries))))
 			}
 			var quantized = false
 			val animations = ArrayList<J>()
-			for (axis in bake.axes) {
+			for (axis in allAxes) {
 				val p = axis.x
 				// Keys rounded to frames; two keys on one frame keep the later.
 				val byFrame = LinkedHashMap<Int, PoseGeometry>()
 				axis.xKeys.indices.forEach { xi ->
 					val exact = (axis.xKeys[xi] - p.min) / (p.max - p.min) * frameRate
 					if (abs(exact - exact.roundToInt()) > 1e-3f) quantized = true
-					byFrame[exact.roundToInt()] = bake.samples.getValue(axis)[xi][0]
+					byFrame[exact.roundToInt()] = allSamples.getValue(axis)[xi][0]
 				}
 				animations += animation("param/${p.id}", frameRate, 1, byFrame.entries.sortedBy { it.key }.map { it.key to it.value })
 			}
@@ -232,7 +438,7 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 				"frameRate" to J.Num(frameRate), "name" to J.Str(name), "version" to J.Str("5.5"), "compatibleVersion" to J.Str("5.5"),
 				"armature" to J.arr(listOf(J.obj(
 					"type" to J.Str("Armature"), "frameRate" to J.Num(frameRate), "name" to J.Str(name),
-					"bone" to J.arr(listOf(J.obj("name" to J.Str("root")))),
+					"bone" to J.arr(boneEntries),
 					"slot" to J.arr(slots),
 					"skin" to J.arr(listOf(J.obj("name" to J.Str(""), "slot" to J.arr(displays)))),
 					"animation" to J.arr(animations),
@@ -240,5 +446,32 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 			)
 			return StringBuilder().also(document::write).toString()
 		}
+	}
+}
+
+private fun extraDbAxes(ir: RigIR, base: List<BakeAxis>): List<BakeAxis> {
+	val existing = base.mapTo(HashSet()) { it.x.id }
+	val keys = HashMap<String, MutableSet<Float>>()
+	fun grid(grid: KeyGrid<*>?) {
+		grid?.axes?.forEach { axis ->
+			val set = keys.getOrPut(axis.parameter) { HashSet() }
+			for (i in 0 until axis.keys.size) set += axis.keys[i]
+		}
+	}
+	fun channels(channels: Channels) = channels.values.forEach(::grid)
+	fun shapes(bindings: List<BlendBinding<*>>) = bindings.forEach { b ->
+		val set = keys.getOrPut(b.parameter) { HashSet() }
+		for (i in 0 until b.keys.size) set += b.keys[i]
+	}
+	for (bone in ir.bones) { grid(bone.pivot); shapes(bone.shapes) }
+	for (mesh in ir.meshes) for (inf in mesh.influences) {
+		inf.intensityChannels.forEach(::grid)
+		grid(inf.localOffsets)
+		shapes(inf.localShapes)
+	}
+	for (slice in ir.surfaceSlices) { channels(slice.channels); shapes(slice.shapes) }
+	return ir.parameters.filter { it.id !in existing && it.id in keys && it.max > it.min }.map { p ->
+		val ks = (keys[p.id].orEmpty() + listOf(p.min, p.default, p.max)).filter { it in p.min..p.max }.distinct().sorted()
+		BakeAxis(p, ks, null, listOf(p.default))
 	}
 }

@@ -11,7 +11,7 @@ object AlgorithmChanges {
     const val CAPABILITY = "model_changes_v1"
     const val RASTER_CAPABILITY = "model_changes_v2"
     private val empty = RigIR(Canvas(0f, 0f), emptyList())
-    private val objectNames = setOf("parameters", "parts", "deformers", "meshes", "physicsGroups", "clips")
+    private val objectNames = setOf("parameters", "parts", "deformers", "meshes", "bones", "surfaceSlices", "physicsGroups", "clips")
     private val fieldNames = setOf("canvas", "parameterLinks", "parameterTree", "parameterRoles", "rootChildren", "rootPart", "glues", "renderRoot", "textures", "physicsFps", "restPose", "authoring", "advanced", "hitAreas")
 
     fun encode(changes: ModifierModelChanges, allowRasters: Boolean = false, write: (ByteArray) -> JsonObject): JsonObject {
@@ -25,6 +25,8 @@ object AlgorithmChanges {
             parts = if (prior) before(changes.parts) else after(changes.parts),
             deformers = if (prior) before(changes.deformers) else after(changes.deformers),
             meshes = if (prior) before(changes.meshes) else after(changes.meshes),
+            bones = if (prior) before(changes.bones) else after(changes.bones),
+            surfaceSlices = if (prior) before(changes.surfaceSlices) else after(changes.surfaceSlices),
             clips = if (prior) before(changes.clips) else after(changes.clips),
             canvas = field(changes.canvas, empty.canvas, prior),
             parameterLinks = field(changes.parameterLinks, empty.parameterLinks, prior),
@@ -54,6 +56,8 @@ object AlgorithmChanges {
                 if (!changes.parts.isEmpty) put("parts", counts(changes.parts))
                 if (!changes.deformers.isEmpty) put("deformers", counts(changes.deformers))
                 if (!changes.meshes.isEmpty) put("meshes", counts(changes.meshes))
+                if (!changes.bones.isEmpty) put("bones", counts(changes.bones))
+                if (!changes.surfaceSlices.isEmpty) put("surfaceSlices", counts(changes.surfaceSlices))
                 if (!changes.physicsGroups.isEmpty) put("physicsGroups", counts(changes.physicsGroups))
                 if (!changes.clips.isEmpty) put("clips", counts(changes.clips))
             }
@@ -113,6 +117,8 @@ object AlgorithmChanges {
             parts = objects("parts", before.parts, after.parts),
             deformers = objects("deformers", before.deformers, after.deformers),
             meshes = objects("meshes", before.meshes, after.meshes),
+            bones = objects("bones", before.bones, after.bones),
+            surfaceSlices = objects("surfaceSlices", before.surfaceSlices, after.surfaceSlices),
             physicsGroups = objects("physicsGroups", before.physics.groups, after.physics.groups),
             clips = objects("clips", before.clips, after.clips),
             canvas = field("canvas", before.canvas, after.canvas),

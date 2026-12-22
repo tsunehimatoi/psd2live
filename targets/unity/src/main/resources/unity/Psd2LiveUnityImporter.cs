@@ -384,6 +384,7 @@ namespace PSD2Live.UnityExport
             public int version;
             public string name;
             public float pixelsPerUnit;
+            public BoneSource[] bones;
             public TextureSource[] textures;
             public MeshSource[] meshes;
             public ClipSource[] clips;
@@ -391,9 +392,36 @@ namespace PSD2Live.UnityExport
         }
 
         [Serializable]
+        public class BoneSource
+        {
+            public string id;
+            public string name;
+            public string parent;
+            public float x;
+            public float y;
+            public float z;
+            public float rotation;
+            public float scaleX;
+            public float scaleY;
+            public float length;
+            public float[] bindpose;
+        }
+
+        [Serializable]
         public class TextureSource
         {
             public string file;
+        }
+
+        [Serializable]
+        public class SubMeshSource
+        {
+            public string id;
+            public int texture;
+            public int sortingOrder;
+            public Tint tint;
+            public int[] triangles;
+            public float[] uvs;
         }
 
         [Serializable]
@@ -406,6 +434,9 @@ namespace PSD2Live.UnityExport
             public float[] vertices;
             public float[] uvs;
             public int[] triangles;
+            public int[] boneIndices;
+            public float[] boneWeights;
+            public SubMeshSource[] subMeshes;
             public ShapeSource[] blendShapes;
         }
 

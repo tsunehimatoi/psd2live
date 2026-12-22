@@ -45,15 +45,19 @@ internal class Clipping(val points: List<Pair<String, Int>>, val hull: Boolean) 
 		}
 
 		/** The outline of a single mask, or the convex hull of every mask's outline; null without geometry. */
-		fun polygon(masks: List<Mesh>, rest: PoseGeometry): Clipping? {
-			val shaped = masks.filter { it.geometry != null && rest.positions.containsKey(it.id) }
+		fun polygon(masks: List<Mesh>, rest: PoseGeometry): Clipping? =
+			polygonFromSurfaces(masks.mapNotNull { m -> m.geometry?.let { Triple(m.id, it.indices, it.positions.size / 2) } }, rest)
+
+		/** The outline of a single mask surface (mesh or slice), or the convex hull of several; null without geometry. */
+		fun polygonFromSurfaces(masks: List<Triple<String, Ints, Int>>, rest: PoseGeometry): Clipping? {
+			val shaped = masks.filter { rest.positions.containsKey(it.first) }
 			if (shaped.isEmpty()) return null
-			val outlines = shaped.associateWith { loops(it.geometry!!.indices) }
+			val outlines = shaped.associateWith { loops(it.second) }
 			val single = shaped.singleOrNull()
-			if (single != null && outlines.getValue(single).size == 1) return Clipping(outlines.getValue(single)[0].map { single.id to it }, hull = false)
-			val candidates = shaped.flatMap { mesh ->
-				val loops = outlines.getValue(mesh)
-				(if (loops.isEmpty()) (0 until mesh.geometry!!.positions.size / 2).toList() else loops.flatten()).map { mesh.id to it }
+			if (single != null && outlines.getValue(single).size == 1) return Clipping(outlines.getValue(single)[0].map { single.first to it }, hull = false)
+			val candidates = shaped.flatMap { surface ->
+				val loops = outlines.getValue(surface)
+				(if (loops.isEmpty()) (0 until surface.third).toList() else loops.flatten()).map { surface.first to it }
 			}.distinct()
 			fun x(p: Pair<String, Int>) = rest.positions.getValue(p.first)[p.second * 2]
 			fun y(p: Pair<String, Int>) = rest.positions.getValue(p.first)[p.second * 2 + 1]

@@ -249,7 +249,7 @@ internal fun RigEditOverlay.finish(authored: PuppetModel, notes: List<Superseded
 		// Edits of generated keyforms merge with what the generators produce now.
 		val overrides = if (authoringJournal.none(GeneratedOverrides::isOverride)) GeneratedOverrides.Outcome(model, emptyList())
 			else GeneratedOverrides.applyAll(model, forwarded, ArtPrimitiveJournal.replacementDrawables(this).keys)
-		model = overrides.model
+		model = DeformInfluenceJournal.liftAllLegacyGlues(overrides.model)
 		return GeneratedOverrides.Outcome(RigStructureEdits.replay(model, generatedPanelEdits + deferredJournalEdits).withParametersSyncedFromTree(), overrides.issues, notes)
 	}
 
@@ -337,10 +337,12 @@ internal fun AuthoredRig.withJournalMeshes(commands: List<JsonObject>): Authored
 			}
 			for (primitive in ArtPrimitiveJournal.primitives(command)) {
 				val id = primitive.getValue("id").jsonPrimitive.content
-				val drawable = model.drawables.singleOrNull { it.id.raw == id } ?: continue
+				val texturePage = model.drawables.singleOrNull { it.id.raw == id }?.texturePage
+					?: model.surfaceSlices.singleOrNull { it.id.raw == id }?.texturePage
+					?: continue
 				layers[id] = primitive.getValue("layer_id").jsonPrimitive.content
 				visible += id to layers.getValue(id)
-				pages[id] = drawable.texturePage
+				pages[id] = texturePage
 				val edges = primitive.getValue("neutral_bounds").jsonArray.map { it.jsonPrimitive.float }
 				require(edges.size == 4 && edges.all(Float::isFinite) && edges[2] >= edges[0] && edges[3] >= edges[1]) {
 					"Invalid art primitive neutral bounds"
@@ -389,7 +391,10 @@ internal fun AuthoredRig.finished(overlay: RigEditOverlay, layerVisibility: Map<
 	var model = outcome.model
 	for ((id, layer) in visibilityTargets) {
 		val visible = layerVisibility[layer] ?: continue
-		model = model.copy(drawables = model.drawables.map { if (it.id.raw == id) it.copy(isVisible = visible) else it })
+		model = model.copy(
+			drawables = model.drawables.map { if (it.id.raw == id) it.copy(isVisible = visible) else it },
+			surfaceSlices = model.surfaceSlices.map { if (it.id.raw == id) it.copy(isVisible = visible) else it },
+		)
 	}
 	model = ArtPrimitiveJournal.pruneAtlas(model, overlay)
 	model = DepthSplit.alignFrontParents(model, overlay)

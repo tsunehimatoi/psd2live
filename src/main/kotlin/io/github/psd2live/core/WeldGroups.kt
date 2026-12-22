@@ -1,6 +1,8 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.Glue
+import io.github.psd2live.rig.model.PuppetModel
+import kotlin.math.hypot
 
 /** One vertex of one mesh: [mesh] is the drawable id, [index] the vertex in its rest mesh. */
 internal data class MeshVertex(val mesh: String, val index: Int)
@@ -62,6 +64,70 @@ internal class WeldGroups private constructor(private val groupOf: Map<MeshVerte
                     val ra = root(a)
                     val rb = root(b)
                     if (ra != rb) parent[rb] = ra
+                }
+            }
+            if (parent.isEmpty()) return EMPTY
+            val byRoot = LinkedHashMap<MeshVertex, MutableList<MeshVertex>>()
+            for (vertex in parent.keys.sortedWith(compareBy({ it.mesh }, { it.index }))) {
+                byRoot.getOrPut(root(vertex)) { ArrayList() } += vertex
+            }
+            val groupOf = HashMap<MeshVertex, List<MeshVertex>>()
+            for (group in byRoot.values) for (member in group) groupOf[member] = group
+            return WeldGroups(groupOf)
+        }
+
+        /**
+         * Edit-time synchronized selection/drag groups from both legacy [PuppetModel.glues] and
+         * coincident vertices across meshes sharing a [io.github.psd2live.rig.model.DeformInfluence.groupId].
+         */
+        fun ofModel(model: PuppetModel, tolerance: Float = 1e-2f, exists: (MeshVertex) -> Boolean = { true }): WeldGroups {
+            val base = of(model.glues, exists)
+            val byGroupId = LinkedHashMap<String, MutableList<Pair<MeshVertex, Pair<Float, Float>>>>()
+            for (drawable in model.drawables) {
+                val mesh = drawable.mesh ?: continue
+                for (inf in drawable.influences) {
+                    val gid = inf.groupId ?: continue
+                    val list = byGroupId.getOrPut(gid) { ArrayList() }
+                    val sparse = inf.vertexIndices.isNotEmpty()
+                    val count = if (sparse) inf.vertexIndices.size else mesh.vertexCount
+                    for (slot in 0 until count) {
+                        val v = if (sparse) inf.vertexIndices[slot] else slot
+                        if (v !in 0 until mesh.vertexCount) continue
+                        if (inf.weights.getOrElse(slot) { 0f } == 0f) continue
+                        val mv = MeshVertex(drawable.id.raw, v)
+                        if (exists(mv)) list += mv to (mesh.positions[v * 2] to mesh.positions[v * 2 + 1])
+                    }
+                }
+            }
+            if (byGroupId.isEmpty()) return base
+            val parent = HashMap<MeshVertex, MeshVertex>()
+            fun root(vertex: MeshVertex): MeshVertex {
+                var current = vertex
+                while (true) {
+                    val next = parent.getValue(current)
+                    if (next == current) return current
+                    parent[current] = parent.getValue(next)
+                    current = next
+                }
+            }
+            fun union(a: MeshVertex, b: MeshVertex) {
+                parent.putIfAbsent(a, a)
+                parent.putIfAbsent(b, b)
+                val ra = root(a); val rb = root(b)
+                if (ra != rb) parent[rb] = ra
+            }
+            for (group in base.groups) {
+                for (i in 1 until group.size) union(group[0], group[i])
+            }
+            for (entries in byGroupId.values) {
+                for (i in entries.indices) {
+                    val (va, pa) = entries[i]
+                    for (j in i + 1 until entries.size) {
+                        val (vb, pb) = entries[j]
+                        if (va.mesh != vb.mesh && hypot((pa.first - pb.first).toDouble(), (pa.second - pb.second).toDouble()) <= tolerance) {
+                            union(va, vb)
+                        }
+                    }
                 }
             }
             if (parent.isEmpty()) return EMPTY

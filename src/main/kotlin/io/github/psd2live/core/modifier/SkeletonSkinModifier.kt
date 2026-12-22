@@ -18,7 +18,7 @@ internal object SkeletonSkinModifier {
 
     fun definition(source: RigModifierSource?) = RigModifierDefinition(
         type = TYPE, version = 1,
-        composableKinds = setOf("mesh", "deformer", "part", "parameter", "glue", "vertex_group", "hierarchy"),
+        composableKinds = setOf("mesh", "deformer", "bone", "part", "parameter", "glue", "vertex_group", "hierarchy"),
         authorContext = {
             ModifierAlgorithmContext(buildJsonObject {
                 source?.config?.rigEdits?.skeleton?.let { put("skeleton", bakeSpec(it).toJson()) }
@@ -31,8 +31,7 @@ internal object SkeletonSkinModifier {
                 checkpoint()
                 val model = RigBuildProfile.stage("skeleton: read puppet") { RigIrMapper.fromIr(input) }
                 val binding = bindingInput(model, author, skel)
-                var virtual = emptyList<Deformer.Rotation>()
-                val puppet = skin(model, binding, author) { virtual = it }
+                val puppet = skin(model, binding, author)
                 val available = puppet.parameters.mapTo(hashSetOf()) { it.id.raw }
                 val claimed = input.physics.groups.flatMapTo(hashSetOf()) { group -> Physics3Json.setting(group).outputParameters }
                 val rules = if (author.stack.meshOnlyExport || instance.config["followPhysics"]?.jsonPrimitive?.booleanOrNull == false) emptyList()
@@ -41,7 +40,7 @@ internal object SkeletonSkinModifier {
                             input.physics.groups.none { it.id == rule.id }
                     }
                 val generated = RigBuildProfile.stage("skeleton: write puppet") { input.withPuppet(puppet) }
-                generated.copy(advanced = generated.advanced.copy(virtualBones = virtual.map { RigIrMapper.deformerToIr(it) as io.github.psd2live.format.model.Deformer.Rotation }), physics = input.physics.copy(groups = input.physics.groups + rules.map(Physics3Json::group)))
+                generated.copy(physics = input.physics.copy(groups = input.physics.groups + rules.map(Physics3Json::group)))
             }
         },
     )
@@ -72,8 +71,7 @@ internal object SkeletonSkinModifier {
         return SkeletonBindingInput(spec, context.bodyFrame, frames)
     }
 
-    private fun skin(model: PuppetModel, binding: SkeletonBindingInput, source: RigModifierSource,
-                     folded: (List<Deformer.Rotation>) -> Unit): PuppetModel {
+    private fun skin(model: PuppetModel, binding: SkeletonBindingInput, source: RigModifierSource): PuppetModel {
         val spec = binding.canonicalSpec()
         val config = source.config
         val frames = binding.frames
@@ -85,10 +83,10 @@ internal object SkeletonSkinModifier {
             .mapTo(hashSetOf()) { it.id.raw }
         val locked = RigBuilder.handEditedTopology(config) + SkeletonCanvasSkin.lockedTopology(canonical, config.rigEdits, carried)
         val remap = RigModelIdRemap(deformers = frames)
-        val baked = RigBuildProfile.stage("skeleton: bind limbs") { SkeletonRig.apply(canonical, spec, binding.frame, locked, stance, carried, source.meshCache) { removed ->
-            folded(removed.map { remap.deformer(it) as Deformer.Rotation })
-        } }
-        val posed = RigBuildProfile.stage("skeleton: canvas skin") { SkeletonCanvasSkin.cached(baked, spec, carried, source.meshCache) }
+        val skinned = RigBuildProfile.stage("skeleton: bind native limbs") {
+            SkeletonRig.applyNative(canonical, spec, binding.frame, locked, stance, carried, source.meshCache)
+        }
+        val posed = RigBuildProfile.stage("skeleton: canvas skin") { SkeletonCanvasSkin.cached(skinned, spec, carried, source.meshCache) }
         val groups = spec.manualWeights.keys.filter { id -> posed.vertexGroups.none { it.drawableId.raw == id && it.kind == io.github.psd2live.rig.model.VertexGroupKind.BONE } }.flatMap { id ->
             val map = SkeletonManualWeights.capture(spec, posed, id) ?: return@flatMap emptyList()
             SkeletonManualWeights.treeIds(spec, id).map { bone ->

@@ -134,7 +134,7 @@ internal object SkeletonBinaryWriter {
 
 	/** Unused vertices a mesh needs so that its triangle count fits the binary layout. */
 	private fun padding(mesh: SkAttachment.Mesh): Int {
-		val vertices = mesh.vertices.size / 2
+		val vertices = mesh.uvs.size / 2
 		val triangles = mesh.triangles.size / 3
 		return maxOf(0, (triangles + 2 - 2 * vertices + 1) / 2)
 	}
@@ -143,15 +143,35 @@ internal object SkeletonBinaryWriter {
 		when (attachment) {
 			is SkAttachment.Mesh -> {
 				val pad = padding(attachment)
-				val count = attachment.vertices.size / 2 + pad
+				val count = attachment.uvs.size / 2 + pad
 				val triangles = attachment.triangles.size / 3
-				// The path is always written (it names the atlas region), so flag 16.
-				out.byte(TYPE_MESH or 16)
+				val weights = attachment.weights
+				val weighted = weights != null
+				// The path is always written (it names the atlas region), so flag 16; flag 128 marks weighted vertices.
+				out.byte(TYPE_MESH or 16 or (if (weighted) 128 else 0))
 				out.varint(ref(attachment.path))
 				out.varint(2 * count - 2 - triangles)
 				out.varint(count)
-				attachment.vertices.forEach(out::float)
-				repeat(pad) { out.float(attachment.vertices[0]); out.float(attachment.vertices[1]) }
+				if (weights != null) {
+					for (v in weights) {
+						out.varint(v.bones.size)
+						for (j in v.bones.indices) {
+							out.varint(v.bones[j])
+							out.float(v.localX[j]); out.float(v.localY[j]); out.float(v.weights[j])
+						}
+					}
+					repeat(pad) {
+						val v0 = weights[0]
+						out.varint(v0.bones.size)
+						for (j in v0.bones.indices) {
+							out.varint(v0.bones[j])
+							out.float(v0.localX[j]); out.float(v0.localY[j]); out.float(v0.weights[j])
+						}
+					}
+				} else {
+					attachment.vertices.forEach(out::float)
+					repeat(pad) { out.float(attachment.vertices[0]); out.float(attachment.vertices[1]) }
+				}
 				attachment.uvs.forEach(out::float)
 				repeat(pad) { out.float(attachment.uvs[0]); out.float(attachment.uvs[1]) }
 				attachment.triangles.forEach(out::varint)

@@ -48,6 +48,76 @@ internal class MeshSplitReferences(
         })
     }
 
+    private fun remapInfluences(mesh: Mesh, split: MeshSplitResult, pieceIndex: Int): List<DeformInfluence> {
+        if (mesh.influences.isEmpty()) return emptyList()
+        val srcVerts = split.sourceVertices[pieceIndex]
+        val pieceId = split.pieces[pieceIndex].id
+        return mesh.influences.mapNotNull { inf ->
+            if (inf.vertexIndices.size == 0) {
+                if (inf.weights.size != split.vertices.size)
+                    throw MeshSplitRejected("mesh.split.invalid_influence", "influence:${inf.id ?: "?"} mesh:${split.original.id}")
+                val w = FloatArray(srcVerts.size) { inf.weights[srcVerts[it]] }
+                if (w.all { it == 0f }) return@mapNotNull null
+                val rest = inf.sourceRestPositions?.let { rp ->
+                    FloatArray(srcVerts.size * 2) { j -> rp[srcVerts[j / 2] * 2 + (j % 2)] }.let(Floats::wrap)
+                }
+                val offsets = inf.localOffsets?.let { grid ->
+                    grid.copy(cells = grid.cells.map { cell ->
+                        cell.copy(form = MeshOffsets(Floats.wrap(FloatArray(srcVerts.size * 2) { j ->
+                            cell.form.deltas[srcVerts[j / 2] * 2 + (j % 2)]
+                        })))
+                    })
+                }
+                val shapes = inf.localShapes.map { b ->
+                    b.copy(shapes = b.shapes.map { s ->
+                        s?.copy(deltas = Floats.wrap(FloatArray(srcVerts.size * 2) { j ->
+                            s.deltas[srcVerts[j / 2] * 2 + (j % 2)]
+                        }))
+                    })
+                }
+                inf.copy(weights = Floats.wrap(w), sourceRestPositions = rest, localOffsets = offsets, localShapes = shapes)
+            } else {
+                val keptIdx = ArrayList<Int>()
+                val keptW = ArrayList<Float>()
+                val keptPos = if (inf.sourceRestPositions != null) ArrayList<Float>() else null
+                val keptSlots = ArrayList<Int>()
+                for (slot in 0 until inf.vertexIndices.size) {
+                    val mapped = split.vertices.getOrNull(inf.vertexIndices[slot])
+                    if (mapped != null && mapped.mesh == pieceId) {
+                        keptIdx += mapped.index
+                        keptW += inf.weights[slot]
+                        keptSlots += slot
+                        inf.sourceRestPositions?.let { rp ->
+                            keptPos!! += rp[slot * 2]; keptPos += rp[slot * 2 + 1]
+                        }
+                    }
+                }
+                if (keptIdx.isEmpty()) return@mapNotNull null
+                val offsets = inf.localOffsets?.let { grid ->
+                    grid.copy(cells = grid.cells.map { cell ->
+                        cell.copy(form = MeshOffsets(Floats.wrap(FloatArray(keptSlots.size * 2) { j ->
+                            cell.form.deltas[keptSlots[j / 2] * 2 + (j % 2)]
+                        })))
+                    })
+                }
+                val shapes = inf.localShapes.map { b ->
+                    b.copy(shapes = b.shapes.map { s ->
+                        s?.copy(deltas = Floats.wrap(FloatArray(keptSlots.size * 2) { j ->
+                            s.deltas[keptSlots[j / 2] * 2 + (j % 2)]
+                        }))
+                    })
+                }
+                inf.copy(
+                    vertexIndices = Ints.wrap(keptIdx.toIntArray()),
+                    weights = Floats.wrap(keptW.toFloatArray()),
+                    sourceRestPositions = keptPos?.let { Floats.wrap(it.toFloatArray()) },
+                    localOffsets = offsets,
+                    localShapes = shapes,
+                )
+            }
+        }
+    }
+
     private fun mesh(mesh: Mesh): Mesh = mesh.copy(
         maskedBy = ids(mesh.maskedBy),
         // Every piece keeps the entire original tile, page and UV coordinate system. The first
@@ -133,6 +203,10 @@ internal class MeshSplitReferences(
             if (collider.mesh in splits)
                 throw MeshSplitRejected("mesh.split.collider_reference", "collider:${collider.id} mesh:${collider.mesh}")
         }
+        input.surfaceSlices.forEach { slice ->
+            if (slice.meshId in splits)
+                throw MeshSplitRejected("mesh.split.surface_slice_reference", "slice:${slice.id} mesh:${slice.meshId}")
+        }
         val glues = glues()
         val glueIds = HashSet<String>()
         glues.mapNotNull { it.id }.forEach {
@@ -151,13 +225,25 @@ internal class MeshSplitReferences(
         return ModifierModelChanges(
             meshes = ModifierObjectChanges(
                 removed = splits.values.map { it.original },
-                added = splits.values.flatMap { it.pieces }.map(::mesh),
+                added = splits.values.flatMap { split ->
+                    split.pieces.mapIndexed { pieceIndex, piece ->
+                        mesh(piece.copy(influences = remapInfluences(split.original, split, pieceIndex)))
+                    }
+                },
                 updated = input.meshes.filter { it.id !in splits }.mapNotNull {
                     checkpoint()
                     val updated = mesh(it)
                     if (it == updated) null else ModifierObjectUpdate(it, updated)
                 },
             ),
+            surfaceSlices = ModifierObjectChanges(updated = input.surfaceSlices.mapNotNull { slice ->
+                checkpoint()
+                val updated = slice.copy(
+                    maskedBy = ids(slice.maskedBy),
+                    textureSource = slice.textureSource?.let { splits[it]?.pieces?.first()?.id ?: it },
+                )
+                if (slice == updated) null else ModifierObjectUpdate(slice, updated)
+            }),
             parts = ModifierObjectChanges(updated = input.parts.mapNotNull {
                 checkpoint()
                 val updated = it.copy(children = children(it.children), composite = composite(it.composite))

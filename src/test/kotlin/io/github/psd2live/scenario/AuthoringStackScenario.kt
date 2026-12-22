@@ -33,7 +33,7 @@ class AuthoringStackScenario {
 		expect("rotation", motion(sleeve, "ParamWing", 1f) > 10.0) { "the rotation does not swing the sleeve" }
 
 		edit("glue the sleeve to the top", "canvas_glue", req("id" to "ShoulderGlue", "mesh_a" to sleeve, "mesh_b" to top, "distance" to 8))
-		expect("glue", puppet.glues.isNotEmpty()) { "no glue was made" }
+		expect("glue", puppet.glues.isNotEmpty() || puppet.drawables.any { d -> d.influences.any { it.groupId == "ShoulderGlue" } }) { "no glue was made" }
 
 		// A blend key names the mesh's own axes too, at their rest (the generated head turn and jaw key the face itself).
 		val faceAxes = puppet.drawables.single { it.id.raw == face }.geometryGrid?.axes.orEmpty()
@@ -60,7 +60,7 @@ class AuthoringStackScenario {
 		faded("widened")
 		reopen()
 		faded("reopened")
-		expect("reopened", motion(face, "ParamPuff", 1f) > 1.0 && puppet.glues.isNotEmpty()) { "the blend shape or glue was lost on reopen" }
+		expect("reopened", motion(face, "ParamPuff", 1f) > 1.0 && (puppet.glues.isNotEmpty() || puppet.drawables.any { d -> d.influences.any { it.groupId == "ShoulderGlue" } })) { "the blend shape or glue was lost on reopen" }
 		edit("export moc3 too", "settings_update", req("changes" to mapOf("exportMoc3" to true)))
 		exportMatchesEditor(this)
 	}

@@ -100,6 +100,7 @@ internal object SkeletonCanvasSkin {
 			val parameters = tree.mapTo(HashSet()) { ParameterId(it.parameterId) }
 			val chain = generateSequence(drawable.parentDeformerId) { deformers[it]?.parent }
 			if (chain.any { it.raw in limb }) continue
+			if (drawable.influences.any { inf -> val s = inf.source; s is io.github.psd2live.rig.model.InfluenceSource.Bone && s.boneId.raw in limb }) continue
 			if (drawable.geometryGrid?.axes.orEmpty().any { it.parameterId in parameters }) continue
 			if (drawable.blendShapes.any { it.parameterId in parameters }) continue
 			out += id
