@@ -111,14 +111,15 @@ class SoftwareRenderParityTest {
 			meshes += quad("top_${b}_$a", x + 1f, y + 1f, 5f, 0.55f, 0.2f, 450f, b, a)
 		}
 		// Overlapping hidden masks, a back-facing mask, and both normal and inverted clipping.
+		// In RigIR's canvas convention (y down), flip=false has positive area (front-facing), flip=true has negative area (back-facing).
 		meshes += quad("mask", 2f, 40f, 9f, 0.6f, 0.6f, 300f, visible = false)
-		meshes += quad("overlap", 7f, 40f, 12f, 0.4f, 0.2f, 300f, visible = false, culling = true, flip = true)
-		meshes += quad("culledMask", 2f, 38f, 20f, 0.6f, 0.6f, 300f, visible = false, culling = true)
+		meshes += quad("overlap", 7f, 40f, 12f, 0.4f, 0.2f, 300f, visible = false, culling = true)
+		meshes += quad("culledMask", 2f, 38f, 20f, 0.6f, 0.6f, 300f, visible = false, culling = true, flip = true)
 		val masks = listOf("mask", "overlap", "culledMask")
 		meshes += quad("masked", 1f, 38f, 12f, 0.3f, 0.3f, 460f, maskedBy = masks)
 		meshes += quad("unmasked", 14f, 38f, 12f, 0.3f, 0.3f, 460f, maskedBy = masks, invert = true)
-		meshes += quad("front", 28f, 38f, 8f, 0.5f, 0.5f, 460f, culling = true, flip = true)
-		meshes += quad("back", 38f, 38f, 8f, 0.5f, 0.5f, 460f, culling = true)
+		meshes += quad("front", 28f, 38f, 8f, 0.5f, 0.5f, 460f, culling = true)
+		meshes += quad("back", 38f, 38f, 8f, 0.5f, 0.5f, 460f, culling = true, flip = true)
 		meshes += quad("colored", 48f, 38f, 8f, 0.5f, 0.2f, 460f, channels = mapOf(
 			Channel.MULTIPLY_COLOR to color("A", Rgb(1f, 0.2f, 0.4f), Rgb(0.5f, 1f, 1f)), Channel.SCREEN_COLOR to color("A", Rgb.Black, Rgb(0f, 0.3f, 0f))))
 		meshes.forEach { root += RenderMesh(it.id) }

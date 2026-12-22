@@ -139,6 +139,31 @@ public object P2lrt {
 			if (strings != null) array(if (short) U16 else U32, v.size) else u32(v.size)
 			for (i in 0 until v.size) if (short) u16(v[i]) else u32(v[i])
 		}
+		/**
+		 * Writes mesh/slice triangle indices in `.p2lrt` runtime winding (`(b - a) × (c - a) < 0` in canvas
+		 * coordinates, y down — GPU CCW front faces, matching `Live2DCubismCore`'s load-time reversal of
+		 * on-disk `.moc3` triangles). `RigIR` keeps on-disk Cubism/mesher winding (`(b - a) × (c - a) > 0`),
+		 * so each triangle `(a, b, c)` is emitted as `(c, b, a)`.
+		 */
+		fun triangleIndices(v: Ints) {
+			val count = v.size
+			val short = strings != null && (0 until count).all { v[it] in 0..0xFFFF }
+			if (strings != null) array(if (short) U16 else U32, count) else u32(count)
+			val triEnd = count - (count % 3)
+			var i = 0
+			while (i < triEnd) {
+				if (short) {
+					u16(v[i + 2]); u16(v[i + 1]); u16(v[i])
+				} else {
+					u32(v[i + 2]); u32(v[i + 1]); u32(v[i])
+				}
+				i += 3
+			}
+			while (i < count) {
+				if (short) u16(v[i]) else u32(v[i])
+				i++
+			}
+		}
 		fun bytes(v: ByteArray) { if (strings != null) array(U8, v.size) else u32(v.size); buffer.write(v) }
 		fun raw(v: ByteArray) { buffer.write(v) }
 		fun pad(alignment: Int) { while (buffer.size() % alignment != 0) buffer.write(0) }
@@ -792,7 +817,7 @@ public object P2lrt {
 			val flags = (if (s.invertMask) 1 else 0) or (if (s.culling) 2 else 0) or (if (s.visible) 4 else 0) or (if (hasUvs) 8 else 0)
 			out.u8(flags)
 			out.i32(ir.textures.bindings[s.id] ?: s.page)
-			out.indices(s.indices)
+			out.triangleIndices(s.indices)
 			if (hasUvs) out.floatsUnorm16(s.uvs!!)
 			channels(s.channels)
 			out.f32(s.drawOrder); out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen)
@@ -849,7 +874,7 @@ public object P2lrt {
 			out.u8((if (m.invertMask) 1 else 0) or (if (m.culling) 2 else 0) or (if (m.visible) 4 else 0) or (if (m.geometry != null) 8 else 0))
 			out.i32(ir.textures.bindings[m.id] ?: m.page)
 			m.geometry?.let { g ->
-				out.floatsF16(g.positions); out.floatsUnorm16(g.uvs); out.indices(g.indices)
+				out.floatsF16(g.positions); out.floatsUnorm16(g.uvs); out.triangleIndices(g.indices)
 			}
 			grid(compactMeshOffsets(m.offsets)) { out.floatsF16(it.deltas) }
 			channels(m.channels)

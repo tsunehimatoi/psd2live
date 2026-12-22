@@ -345,7 +345,8 @@ public class SoftwareRasterizer(
 
 	/**
 	 * Calls [fragment] for every pixel center inside [mesh]'s triangles with its texture coordinates; with [cull], only
-	 * for Cubism's front faces, those turning counter-clockwise as the picture shows them (negative area, y down).
+	 * for front faces in `RigIR`'s canvas convention (`(b - a) × (c - a) > 0`, y down — matching `.cmo3`/`.moc3` on-disk
+	 * winding and the editor's OpenGL renderer, before `.p2lrt` / `Live2DCubismCore` reverses each triangle to GPU CCW).
 	 */
 	private inline fun triangles(mesh: Mesh, pose: PoseGeometry, view: View, cull: Boolean = false, fragment: (Int, Float, Float) -> Unit) {
 		val g = mesh.geometry ?: return
@@ -358,20 +359,23 @@ public class SoftwareRasterizer(
 			val bx = view.x(p[ib * 2]); val by = view.y(p[ib * 2 + 1])
 			val cx = view.x(p[ic * 2]); val cy = view.y(p[ic * 2 + 1])
 			val area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
-			if (abs(area) < 1e-12f || (cull && area > 0f)) continue
+			if (abs(area) < 1e-12f || (cull && area < 0f)) continue
 			val x0 = max(view.x0, floor(min(ax, min(bx, cx)) - 0.5f).toInt()); val x1 = min(view.x1, ceil(max(ax, max(bx, cx)) - 0.5f).toInt())
 			val y0 = max(view.y0, floor(min(ay, min(by, cy)) - 0.5f).toInt()); val y1 = min(view.y1, ceil(max(ay, max(by, cy)) - 0.5f).toInt())
 			if (x0 > x1 || y0 > y1) continue
 			val inv = 1f / area
+			val edgeSign = if (area < 0f) 1f else -1f
 			for (y in y0..y1) {
 				val py = y + 0.5f
 				for (x in x0..x1) {
 					val px = x + 0.5f
-					// Barycentric weights; a top-left rule keeps shared edges from drawing twice.
+					// Barycentric weights; a top-left rule (canonicalized by winding sign) keeps shared edges water-tight.
 					val w0 = ((bx - px) * (cy - py) - (by - py) * (cx - px)) * inv
 					val w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) * inv
 					val w2 = 1f - w0 - w1
-					if (!inside(w0, by - cy, cx - bx) || !inside(w1, cy - ay, ax - cx) || !inside(w2, ay - by, bx - ax)) continue
+					if (!inside(w0, (by - cy) * edgeSign, (cx - bx) * edgeSign) ||
+						!inside(w1, (cy - ay) * edgeSign, (ax - cx) * edgeSign) ||
+						!inside(w2, (ay - by) * edgeSign, (bx - ax) * edgeSign)) continue
 					val u = w0 * uv[ia * 2] + w1 * uv[ib * 2] + w2 * uv[ic * 2]
 					val v = w0 * uv[ia * 2 + 1] + w1 * uv[ib * 2 + 1] + w2 * uv[ic * 2 + 1]
 					fragment((y - view.y0) * view.width + x - view.x0, u, v)
