@@ -35,13 +35,21 @@ object Physics3Json {
 		val file = io.github.psd2live.targets.cubism.moc3.format.Moc3.readPhysics3(text)
 		val names = file.meta.physicsDictionary.associate { it.id to it.name }
 		fun type(t: String) = if (t == "Angle") PhysicsSourceType.ANGLE else PhysicsSourceType.X
-		return Physics3(file.physicsSettings.map { s ->
+		return Physics3(file.physicsSettings.mapIndexed { index, s ->
+			val id = s.id.takeIf { it.isNotBlank() && it.none(Char::isISOControl) } ?: "PhysicsSetting${index + 1}"
 			val n = s.normalization
 			RigPhysicsEdit(
-				id = s.id,
-				name = names[s.id]?.takeIf { it.isNotBlank() } ?: s.id,
-				inputs = s.input.map { PhysicsInput(it.source.id, it.weight.content.toFloat(), type(it.type), it.reflect) },
-				outputs = s.output.map { PhysicsOutput(it.destination.id, it.vertexIndex, it.scale.content.toFloat(), it.weight.content.toFloat(), type(it.type), it.reflect) },
+				id = id,
+				name = names[id]?.takeIf { it.isNotBlank() && it.none(Char::isISOControl) } ?: id,
+				inputs = s.input.mapNotNull { input ->
+					val parameter = input.source.id.takeIf { it.isNotBlank() && it.none(Char::isISOControl) } ?: return@mapNotNull null
+					PhysicsInput(parameter, input.weight.content.toFloat(), type(input.type), input.reflect)
+				},
+				outputs = s.output.mapNotNull { output ->
+					val parameter = output.destination.id.takeIf { it.isNotBlank() && it.none(Char::isISOControl) } ?: return@mapNotNull null
+					if (output.vertexIndex < 1) return@mapNotNull null
+					PhysicsOutput(parameter, output.vertexIndex, output.scale.content.toFloat(), output.weight.content.toFloat(), type(output.type), output.reflect)
+				},
 				segments = s.vertices.drop(1).map { v ->
 					PhysicsSegment(v.radius.content.toFloat(), v.mobility.content.toFloat(), v.delay.content.toFloat(), v.acceleration.content.toFloat())
 				},

@@ -66,7 +66,7 @@ internal fun DynamicsSliders(
 	commitSetting: (RigPhysicsEdit) -> Unit,
 ) {
 	fun current(): RigPhysicsEdit = runtime.currentSetting(setting)
-	fun shown(s: RigPhysicsEdit): PhysicsSegment = segment?.let { s.segments.getOrNull(it) } ?: s.segments.first()
+	fun shown(s: RigPhysicsEdit): PhysicsSegment = segment?.let { s.segments.getOrNull(it) } ?: s.segments.firstOrNull() ?: PhysicsSegment()
 	val baseShown = shown(setting)
 	fun startDraft() = runtime.beginDraft(current())
 	fun finishDraft() = runtime.finishDraft(commitSetting)

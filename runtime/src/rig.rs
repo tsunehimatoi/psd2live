@@ -2255,9 +2255,7 @@ impl<'a> Reader<'a> {
             angle_default: self.f32()?,
             angle_max: self.f32()?,
         };
-        if outputs.iter().any(|o| o.vertex > segments.len()) {
-            return err(format!("Physics group {} outputs a vertex it does not have", id));
-        }
+        // An output past the strand's tip (or on its root) is kept and writes nothing, as in Cubism.
         Ok(PhysicsGroup { id, name, inputs, outputs, segments, normalization })
     }
 

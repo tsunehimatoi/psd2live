@@ -369,4 +369,58 @@ mod tests {
         strand.update(V2::new(0.0, 0.0), 0.0, V2::new(0.0, 1.0), V2::new(0.0, 0.0), 0.001, 1.0 / 30.0);
         assert!(strand.particles.iter().all(|particle| particle.position.x.is_finite() && particle.position.y.is_finite()));
     }
+
+    #[test]
+    fn high_link_counts_anchor_only_out_of_range_vertex_and_zero_norm_stay_safe() {
+        use crate::rig::{PhysicsInput, PhysicsOutput};
+        let inputs: Vec<PhysicsInput> = (0..18)
+            .map(|i| PhysicsInput { parameter: i, weight: 50.0, source: PhysicsSource::Angle, reflect: false })
+            .collect();
+        let outputs: Vec<PhysicsOutput> = (0..20)
+            .map(|i| PhysicsOutput { parameter: i, vertex: i + 1, scale: 1.0, weight: 100.0, source: PhysicsSource::Angle, reflect: false })
+            .collect();
+        let many = PhysicsGroup {
+            id: "many".into(),
+            name: "many".into(),
+            inputs,
+            outputs,
+            segments: vec![PhysicsSegment { length: 5.0, mobility: 0.9, delay: 0.9, acceleration: 1.2 }; 18],
+            normalization: Normalization {
+                position_min: 0.0,
+                position_default: 0.0,
+                position_max: 0.0,
+                angle_min: 0.0,
+                angle_default: 0.0,
+                angle_max: 0.0,
+            },
+        };
+        let anchor_only = PhysicsGroup {
+            id: "anchor".into(),
+            name: "anchor".into(),
+            inputs: vec![PhysicsInput { parameter: 0, weight: 100.0, source: PhysicsSource::Angle, reflect: false }],
+            outputs: vec![PhysicsOutput { parameter: 21, vertex: 1, scale: 1.0, weight: 100.0, source: PhysicsSource::Angle, reflect: false }],
+            segments: vec![],
+            normalization: Normalization {
+                position_min: -10.0,
+                position_default: 0.0,
+                position_max: 10.0,
+                angle_min: -10.0,
+                angle_default: 0.0,
+                angle_max: 10.0,
+            },
+        };
+        let mut strand_many = Strand::new(&many, V2::new(0.0, 1.0));
+        strand_many.update(V2::new(1.0, 0.0), 10.0, V2::new(0.0, 1.0), V2::new(0.0, 0.0), 0.001, 1.0 / 30.0);
+        assert!(strand_many.output(&many.outputs[17]).is_some());
+        assert!(strand_many.output(&many.outputs[18]).is_none());
+        assert!(strand_many.output(&many.outputs[19]).is_none());
+
+        let mut strand_anchor = Strand::new(&anchor_only, V2::new(0.0, 1.0));
+        strand_anchor.update(V2::new(1.0, 0.0), 10.0, V2::new(0.0, 1.0), V2::new(0.0, 0.0), 0.001, 1.0 / 30.0);
+        assert!(strand_anchor.output(&anchor_only.outputs[0]).is_none());
+
+        // Zero-width normalization evaluates cleanly to 0 without NaN.
+        let n = normalize(15.0, -30.0, 30.0, 0.0, 0.0, 0.0, false);
+        assert!(n.is_finite() && n == 0.0);
+    }
 }

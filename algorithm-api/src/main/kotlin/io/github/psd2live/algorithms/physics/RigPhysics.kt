@@ -15,7 +15,7 @@ enum class PhysicsSourceType(val jsonName: String) {
     }
 }
 
-/** One parameter feeding a pendulum. [weight] is a percentage of the normalized range. */
+/** One parameter feeding a pendulum. [weight] is a percentage of the normalized range; Cubism scales by it unclamped. */
 data class PhysicsInput(
     val parameter: String,
     val weight: Float = 100f,
@@ -24,7 +24,7 @@ data class PhysicsInput(
 ) {
     init {
         require(parameter.isNotBlank() && parameter.none(Char::isISOControl)) { "Physics input parameter is required" }
-        require(weight.isFinite() && weight in 0f..100f) { "Physics input weight must be within 0..100" }
+        require(weight.isFinite()) { "Physics input weight must be finite" }
     }
 
     fun toJson() = buildJsonObject {
@@ -38,7 +38,10 @@ data class PhysicsInput(
     }
 }
 
-/** A parameter written from vertex [vertex] (1 = the first segment's tip) of a pendulum. */
+/**
+ * A parameter written from vertex [vertex] (1 = the first segment's tip) of a pendulum. A vertex past the
+ * strand's tip writes nothing, as in Cubism; [weight] at or above 100 overwrites the parameter.
+ */
 data class PhysicsOutput(
     val parameter: String,
     val vertex: Int = 1,
@@ -50,7 +53,7 @@ data class PhysicsOutput(
     init {
         require(parameter.isNotBlank() && parameter.none(Char::isISOControl)) { "Physics output parameter is required" }
         require(vertex >= 1) { "Physics output vertex starts at 1" }
-        require(scale.isFinite() && weight.isFinite() && weight in 0f..100f) { "Physics output scale/weight out of range" }
+        require(scale.isFinite() && weight.isFinite()) { "Physics output scale and weight must be finite" }
     }
 
     fun toJson() = buildJsonObject {
@@ -94,7 +97,10 @@ data class PhysicsSegment(
     }
 }
 
-/** The span a full-range input maps to: root travel for X inputs, degrees of gravity tilt for Angle ones. */
+/**
+ * The span a full-range input maps to: root travel for X inputs, degrees of gravity tilt for Angle ones.
+ * Cubism reads the bounds in either order, and a span without width moves nothing.
+ */
 data class PhysicsNormalization(
     val positionMin: Float = -10f,
     val positionDefault: Float = 0f,
@@ -104,9 +110,9 @@ data class PhysicsNormalization(
     val angleMax: Float = 10f,
 ) {
     init {
-        require(listOf(positionMin, positionDefault, positionMax, angleMin, angleDefault, angleMax).all(Float::isFinite))
-        require(positionMin < positionMax && positionDefault in positionMin..positionMax) { "Position normalization needs min < default < max" }
-        require(angleMin < angleMax && angleDefault in angleMin..angleMax) { "Angle normalization needs min < default < max" }
+        require(listOf(positionMin, positionDefault, positionMax, angleMin, angleDefault, angleMax).all(Float::isFinite)) {
+            "Physics normalization values must be finite"
+        }
     }
 
     fun toJson() = buildJsonObject {
@@ -128,6 +134,10 @@ data class PhysicsNormalization(
  * A Cubism physics setting: a strand of [segments] hanging from a root that [inputs] push and tilt,
  * with [outputs] reading its vertices. Generated groups and user groups share this shape; a user group
  * with a generated group's ID replaces that group.
+ *
+ * Any setting a Cubism file can hold is valid: any number of links and segments (a strand without
+ * segments moves nothing), a parameter linked more than once, and outputs past the tip, which write
+ * nothing. [MAX_SEGMENTS] and [MAX_LINKS] bound what the editor adds, not what a setting may hold.
  */
 data class RigPhysicsEdit(
     val id: String,
@@ -139,11 +149,6 @@ data class RigPhysicsEdit(
 ) {
     init {
         require(listOf(id, name).all { it.isNotBlank() && it.none(Char::isISOControl) }) { "Physics ID and name are required" }
-        require(segments.size in 1..MAX_SEGMENTS) { "A pendulum has 1..$MAX_SEGMENTS segments" }
-        require(inputs.size <= MAX_LINKS && outputs.size <= MAX_LINKS) { "At most $MAX_LINKS inputs and outputs" }
-        require(outputs.all { it.vertex <= segments.size }) { "Physics output vertex exceeds the segment count" }
-        require(inputs.map { it.parameter }.distinct().size == inputs.size) { "A parameter feeds a pendulum once" }
-        require(outputs.map { it.parameter }.distinct().size == outputs.size) { "A pendulum writes a parameter once" }
     }
 
     val totalLength: Float get() = segments.sumOf { it.length.toDouble() }.toFloat()
@@ -154,9 +159,10 @@ data class RigPhysicsEdit(
 
     /** Fewer or more segments; new ones copy the last, and outputs past the tip move to it. */
     fun withSegmentCount(count: Int): RigPhysicsEdit {
-        val n = count.coerceIn(1, MAX_SEGMENTS)
+        val n = count.coerceIn(1, maxOf(MAX_SEGMENTS, segments.size))
         if (n == segments.size) return this
-        val next = if (n < segments.size) segments.take(n) else segments + List(n - segments.size) { segments.last() }
+        val filler = segments.lastOrNull() ?: PhysicsSegment()
+        val next = if (n < segments.size) segments.take(n) else segments + List(n - segments.size) { filler }
         val moved = outputs.map { if (it.vertex > n) it.copy(vertex = n) else it }
         return copy(segments = next, outputs = moved.distinctBy { it.parameter })
     }
@@ -194,12 +200,14 @@ data class RigPhysicsEdit(
         if (from == to) return this
         val order = segments.indices.toMutableList().also { it.add(to, it.removeAt(from)) }
         val placeOf = order.withIndex().associate { (place, old) -> old to place }
-        return copy(segments = order.map { segments[it] }, outputs = outputs.map { it.copy(vertex = placeOf.getValue(it.vertex - 1) + 1) })
+        return copy(segments = order.map { segments[it] },
+            outputs = outputs.map { o -> placeOf[o.vertex - 1]?.let { o.copy(vertex = it + 1) } ?: o })
     }
 
     /** Stretches every segment so the strand is [total] long. */
     fun withTotalLength(total: Float): RigPhysicsEdit {
         require(total.isFinite() && total > 0f) { "Physics length must be positive" }
+        if (segments.isEmpty()) return this
         val k = total / totalLength
         return copy(segments = segments.map { it.copy(length = it.length * k) })
     }
@@ -221,7 +229,7 @@ data class RigPhysicsEdit(
         var next = copy(name = o.string("name") ?: name)
         o["segments"]?.let { value ->
             next = if (value is JsonPrimitive) next.withSegmentCount(value.int)
-            else next.copy(segments = value.jsonArray.mapIndexed { i, s -> PhysicsSegment.fromJson(s.jsonObject, next.segments.getOrElse(i) { next.segments.last() }) },
+            else next.copy(segments = value.jsonArray.mapIndexed { i, s -> PhysicsSegment.fromJson(s.jsonObject, next.segments.getOrElse(i) { next.segments.lastOrNull() ?: PhysicsSegment() }) },
                 outputs = next.outputs.filter { it.vertex <= value.jsonArray.size })
         }
         o["segment_count"]?.jsonPrimitive?.int?.let { next = next.withSegmentCount(it) }

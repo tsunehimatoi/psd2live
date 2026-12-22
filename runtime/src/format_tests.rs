@@ -472,6 +472,23 @@ fn physics_version_2_carries_vertical_travel() {
     assert!(error(&v3).contains("PHYS"));
 }
 
+#[test]
+fn physics_chunk_accepts_out_of_range_output_vertex_and_zero_segments() {
+    let mut chunks = core();
+    chunks[0] = chunk("STRS", strings(&["A", "M", "g"]));
+    // Group with 0 segments and an output targeting vertex 3 (past the tip), as Cubism allows.
+    let phys = W::default().f32(0.0).u32(1).u32(2).u32(2)
+        .u32(1).u32(0).f32(100.0).u8(1).u8(0)
+        .u32(1).u32(0).u32(3).f32(1.0).f32(100.0).u8(1).u8(0)
+        .u32(0)
+        .f32(0.0).f32(0.0).f32(0.0).f32(0.0).f32(0.0).f32(0.0);
+    chunks.push(C { version: 2, ..chunk("PHYS", phys) });
+    let rig = read(&chunks).unwrap();
+    assert_eq!(rig.physics.len(), 1);
+    assert!(rig.physics[0].segments.is_empty());
+    assert_eq!(rig.physics[0].outputs[0].vertex, 3);
+}
+
 pub(crate) fn sample_v2_bytes() -> Vec<u8> {
     file(&core())
 }

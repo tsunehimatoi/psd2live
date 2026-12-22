@@ -121,12 +121,15 @@ public object Moc3 : FormatCodec<MocDocument> {
 	public fun writeModel3(model: Model3Json): String = SidecarJson.encodeToString(model)
 
 	/**
-	 * Parses a `physics3.json` rig definition.
+	 * Parses a `physics3.json` rig definition. An empty file (or one holding only a byte order mark and
+	 * whitespace) is a rig without settings, as the Cubism Framework leaves a model whose physics file is empty.
 	 *
 	 * @param String text The file contents.
 	 * @return Physics3Json The parsed rig definition.
 	 */
-	public fun readPhysics3(text: String): Physics3Json = SidecarJson.decodeFromString(text)
+	public fun readPhysics3(text: String): Physics3Json = text.removePrefix("\uFEFF").let { body ->
+		if (body.isBlank()) Physics3Json() else SidecarJson.decodeFromString(body)
+	}
 
 	/**
 	 * Serializes a `physics3.json` rig definition.
