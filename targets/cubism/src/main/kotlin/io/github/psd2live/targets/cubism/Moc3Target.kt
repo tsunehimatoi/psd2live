@@ -11,6 +11,7 @@ import io.github.psd2live.format.model.Physics
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.targets.cubism.internal.canvasToParentSpaceFor
 import io.github.psd2live.targets.cubism.internal.restMeshesToCanvasSpace
+import io.github.psd2live.targets.cubism.lowering.CubismLateLowering
 import io.github.psd2live.targets.cubism.moc3.Moc3ExportOptions
 import io.github.psd2live.targets.cubism.moc3.Moc3Sidecars
 import io.github.psd2live.targets.cubism.moc3.format.Moc3
@@ -39,6 +40,7 @@ public object Moc3Target : ExportTarget {
 	override val settings: List<TargetSetting> = listOf(
 		TargetSetting.Flag("physics", true), TargetSetting.Flag("user_data", true), TargetSetting.Flag("display_info", true),
 		TargetSetting.Flag("hidden_parts", true), TargetSetting.Flag("hidden_meshes", true), TargetSetting.Flag("guide_parts", false),
+		TargetSetting.Flag("influence_compat", true),
 		TargetSetting.Number("pixels_per_unit", null, 1.0, 100000.0, 1.0, 0),
 	)
 
@@ -50,13 +52,16 @@ public object Moc3Target : ExportTarget {
 		includeUserData = options.flag("user_data", true),
 		includeDisplayInfo = options.flag("display_info", true),
 		pixelsPerUnitOverride = options.setting("pixels_per_unit")?.toFloatOrNull()?.takeIf { it > 0f },
+		enableInfluenceCompat = options.flag("influence_compat", true),
 	)
 
 	/** The bundle and the lowering's notices, for hosts that keep the files in memory. */
 	public fun bundle(ir: RigIR, options: ExportOptions): Moc3Sidecars.Bundle {
 		val baseName = options.baseName
 		val moc3Options = options(options)
-		val exportIr = restMeshesToCanvasSpace(ir, ir.restPose)
+		val target = RuntimeTarget.parseOrDefault(ir.authoring.runtime)
+		val lateLowered = CubismLateLowering.lower(ir, target, moc3Options.enableInfluenceCompat)
+		val exportIr = restMeshesToCanvasSpace(lateLowered.ir, lateLowered.ir.restPose)
 		val parameterIds = ir.parameters.mapTo(HashSet()) { it.id }
 		val textureFolder = "$baseName.${ir.textures.pages.firstOrNull()?.width ?: 0}"
 		val pages = ir.textures.pages.mapIndexed { index, page ->
@@ -87,8 +92,17 @@ public object Moc3Target : ExportTarget {
 			},
 			hitAreas = hitAreas(ir),
 		)
-		return Moc3Sidecars.bundle(exportIr, baseName, pages = pages, sidecars = sidecars, source = manifest,
-			canvasToParentSpace = canvasToParentSpaceFor(exportIr), options = moc3Options)
+		return Moc3Sidecars.bundleInternal(
+			exportIr,
+			baseName,
+			version = target.mocVersion(),
+			pages = pages,
+			sidecars = sidecars,
+			source = manifest,
+			canvasToParentSpace = canvasToParentSpaceFor(exportIr),
+			options = moc3Options,
+			preLoweredSeams = lateLowered.seams,
+		)
 	}
 
 	/** What the physics3, motion3 and exp3 texts of a bundle depend on. */

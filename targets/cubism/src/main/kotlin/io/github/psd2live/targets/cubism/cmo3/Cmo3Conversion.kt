@@ -13,6 +13,8 @@ import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CTextureManager
 import io.github.psd2live.targets.cubism.cmo3FileFormatVersion
 import io.github.psd2live.targets.cubism.cmo3TargetVersionNo
 import io.github.psd2live.targets.cubism.internal.RasterImage
+import io.github.psd2live.targets.cubism.internal.restMeshesToCanvasSpace
+import io.github.psd2live.targets.cubism.lowering.CubismLateLowering
 import io.github.psd2live.targets.cubism.moc3.export.Moc3VersionDowngrade
 import kotlin.math.roundToInt
 
@@ -41,9 +43,40 @@ public object Cmo3Conversion {
 		obfuscateKey: Int,
 		tileRasters: (String) -> RasterImage? = { null },
 		modelThumbnail: RasterImage? = null,
+		enableInfluenceCompat: Boolean = true,
+	): Result = freshCmo3Internal(
+		ir, pages, pageIndexByDrawableId, modelName, nowMillis, obfuscateKey,
+		tileRasters, modelThumbnail, enableInfluenceCompat, preLoweredSeams = null,
+	)
+
+	internal fun freshCmo3Internal(
+		ir: RigIR,
+		pages: List<AtlasPage>,
+		pageIndexByDrawableId: Map<String, Int>,
+		modelName: String,
+		nowMillis: Long,
+		obfuscateKey: Int,
+		tileRasters: (String) -> RasterImage?,
+		modelThumbnail: RasterImage?,
+		enableInfluenceCompat: Boolean,
+		preLoweredSeams: List<io.github.psd2live.targets.cubism.lowering.CubismSeamRecord>?,
 	): Result {
 		val target = RuntimeTarget.parseOrDefault(ir.authoring.runtime)
-		val downgrade = Moc3VersionDowngrade.stripForCmo3(ir, target)
+		val loweredForCmo3: RigIR
+		val effectiveSeams: List<io.github.psd2live.targets.cubism.lowering.CubismSeamRecord>
+		val lateNotices: List<ExportNotice>
+		if (preLoweredSeams != null) {
+			loweredForCmo3 = ir
+			effectiveSeams = preLoweredSeams
+			lateNotices = emptyList()
+		} else {
+			val hadNativeWork = ir.bones.isNotEmpty() || ir.surfaceSlices.isNotEmpty() || ir.meshes.any { it.influences.isNotEmpty() }
+			val lateLowered = CubismLateLowering.lower(ir, target, enableInfluenceCompat)
+			loweredForCmo3 = if (hadNativeWork) restMeshesToCanvasSpace(lateLowered.ir, lateLowered.ir.restPose) else lateLowered.ir
+			effectiveSeams = lateLowered.seams
+			lateNotices = lateLowered.notices
+		}
+		val downgrade = Moc3VersionDowngrade.stripForCmo3(loweredForCmo3, target)
 		val orders = Cmo3DrawOrders.integral(downgrade.ir)
 		val compatibleIr = Cmo3MeshSanitizer.sanitize(orders.ir)
 		val sourceImages = Cmo3SourceLayerWeb.inputsOf(compatibleIr, tileRasters)
@@ -106,7 +139,7 @@ public object Cmo3Conversion {
 					?: effectivePageIndexByDrawableId[mesh.id]?.let { pageIndex -> chain.pageFallbackBindings.getOrNull(pageIndex) }
 			binding?.let { resolved -> bindings[mesh.id] = resolved }
 		}
-		val report = Cmo3Export.apply(effectiveIr, model, bindings)
+		val report = Cmo3Export.apply(effectiveIr, model, bindings, enableInfluenceCompat = enableInfluenceCompat, preLoweredSeams = effectiveSeams)
 		val everyDrawableIsReal = sourceImages.isNotEmpty() && effectiveIr.meshes.all { mesh -> mesh.id in realDrawableIds }
 		val leading = ArrayList<ExportNotice>()
 		if (!everyDrawableIsReal) {
@@ -119,7 +152,7 @@ public object Cmo3Conversion {
 			val nameById = effectiveIr.meshes.associate { mesh -> mesh.id to mesh.name }
 			leading.add(ExportNotice.SharedAtlasSlotKept(undedup.sharedDrawableIds.map { drawableId -> nameById[drawableId] ?: drawableId }))
 		}
-		return Result(model, report.copy(notices = downgrade.notices + leading + report.notices), effectiveIr)
+		return Result(model, report.copy(notices = lateNotices + downgrade.notices + leading + report.notices), effectiveIr)
 	}
 
 	private fun rebindPageResources(chain: Cmo3ImageChainBuilder.BuiltImageChain, model: Cmo3Model) {

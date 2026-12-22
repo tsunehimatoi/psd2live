@@ -3,6 +3,7 @@ package io.github.psd2live.targets.cubism
 import io.github.psd2live.format.model.*
 import io.github.psd2live.targets.cubism.internal.tileLineageRoot
 import io.github.psd2live.targets.cubism.internal.vertexCount
+import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 
 internal enum class ParameterField { NAME, RANGE, KIND, REPEAT }
 
@@ -74,7 +75,12 @@ internal data class RigDiff(
 				document.isEmpty()
 }
 
-internal fun diffRigs(baseline: RigIR, edited: RigIR): RigDiff =
+internal fun diffRigs(
+	baseline: RigIR,
+	edited: RigIR,
+	baselineSeams: List<CubismSeamRecord> = baseline.glues.map(CubismSeamRecord::fromLegacyGlue),
+	editedSeams: List<CubismSeamRecord> = edited.glues.map(CubismSeamRecord::fromLegacyGlue),
+): RigDiff =
 	RigDiff(
 		parameters = diffEntities(baseline.parameters, edited.parameters, Parameter::id, ::parameterFields),
 		parameterGroups = diffEntities(
@@ -86,7 +92,7 @@ internal fun diffRigs(baseline: RigIR, edited: RigIR): RigDiff =
 		parts = diffEntities(baseline.parts, edited.parts, Part::id, ::partFields),
 		deformers = diffEntities(baseline.deformers, edited.deformers, Deformer::id, ::deformerFields),
 		drawables = diffEntities(baseline.meshes, edited.meshes, Mesh::id, ::meshEntityFields),
-		glues = diffGlues(baseline.glues, edited.glues),
+		glues = diffSeams(baselineSeams, editedSeams),
 		atlasTiles = diffAtlasTiles(baseline.textures.tiles, edited.textures.tiles),
 		document = documentFields(baseline, edited),
 	)
@@ -241,20 +247,20 @@ private fun geometryFields(baseline: MeshGeometry?, edited: MeshGeometry?): Set<
 	}
 }
 
-private fun diffGlues(baselineGlues: List<Glue>, editedGlues: List<Glue>): List<GlueDiff> {
-	if (baselineGlues === editedGlues) return emptyList()
-	val baselineByPair = baselineGlues.groupBy { it.meshA to it.meshB }
-	val editedByPair = editedGlues.groupBy { it.meshA to it.meshB }
+private fun diffSeams(baselineSeams: List<CubismSeamRecord>, editedSeams: List<CubismSeamRecord>): List<GlueDiff> {
+	if (baselineSeams === editedSeams) return emptyList()
+	val baselineByPair = baselineSeams.groupBy { it.meshA to it.meshB }
+	val editedByPair = editedSeams.groupBy { it.meshA to it.meshB }
 	val diffs = ArrayList<GlueDiff>()
 	for ((pair, baselineList) in baselineByPair) {
 		val editedList = editedByPair[pair].orEmpty()
 		for (ordinal in baselineList.indices) {
-			val editedGlue = editedList.getOrNull(ordinal)
-			if (editedGlue == null) {
+			val editedSeam = editedList.getOrNull(ordinal)
+			if (editedSeam == null) {
 				diffs.add(GlueDiff.Deleted(pair.first, pair.second, ordinal))
 				continue
 			}
-			val fields = glueFields(baselineList[ordinal], editedGlue)
+			val fields = seamFields(baselineList[ordinal], editedSeam)
 			if (fields.isNotEmpty()) diffs.add(GlueDiff.Changed(pair.first, pair.second, ordinal, fields))
 		}
 	}
@@ -267,12 +273,12 @@ private fun diffGlues(baselineGlues: List<Glue>, editedGlues: List<Glue>): List<
 	return diffs
 }
 
-private fun glueFields(baseline: Glue, edited: Glue): Set<GlueField> {
+private fun seamFields(baseline: CubismSeamRecord, edited: CubismSeamRecord): Set<GlueField> {
 	if (baseline === edited) return emptySet()
 	return buildSet {
 		val pairsEqual = baseline.pairs.size == edited.pairs.size && baseline.pairs.indices.all { i ->
 			val b = baseline.pairs[i]; val e = edited.pairs[i]
-			b.a == e.a && b.b == e.b && floatEq(b.weightA, e.weightA) && floatEq(b.weightB, e.weightB)
+			b.vertexA == e.vertexA && b.vertexB == e.vertexB && floatEq(b.weightA, e.weightA) && floatEq(b.weightB, e.weightB)
 		}
 		if (!pairsEqual) add(GlueField.PAIRS)
 		if (!channelsEqual(baseline.channels, edited.channels)) add(GlueField.CHANNELS)

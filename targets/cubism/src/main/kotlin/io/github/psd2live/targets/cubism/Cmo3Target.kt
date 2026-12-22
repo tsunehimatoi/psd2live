@@ -16,6 +16,7 @@ import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
 import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.targets.cubism.internal.RasterImage
 import io.github.psd2live.targets.cubism.internal.restMeshesToCanvasSpace
+import io.github.psd2live.targets.cubism.lowering.CubismLateLowering
 
 /**
  * A Cubism Editor project (`.cmo3`): the baked rig with editable source layers and physics. Generator
@@ -33,7 +34,11 @@ public class Cmo3Target(
 	override val id: String = "cmo3"
 	override val family: TargetFamily = TargetFamily.RIG
 	override val description: String = "Cubism Editor project (.cmo3)"
-	override val settings: List<TargetSetting> = listOf(TargetSetting.Text("timestamp", "epoch milliseconds"), TargetSetting.CLIPS)
+	override val settings: List<TargetSetting> = listOf(
+		TargetSetting.Text("timestamp", "epoch milliseconds"),
+		TargetSetting.CLIPS,
+		TargetSetting.Flag("influence_compat", true),
+	)
 	override val capabilities: CapabilityProfile = CapabilityProfile(
 		warpLattice = true, parameterGrid = 3, blendShapes = true, timeline = true,
 		physics = PhysicsSupport.PARAMETER_PENDULUM, blendModes = ColorBlend.entries.toSet(),
@@ -99,16 +104,20 @@ public class Cmo3Target(
 		if (options.flag(TargetSetting.CLIPS.key, true)) Can3.losses(ir) else emptyList()
 
 	private fun convertLowered(ir: RigIR, options: ExportOptions, decorate: (CModelSource) -> Unit): Cmo3Conversion.Result {
+		val enableInfluenceCompat = options.flag("influence_compat", true)
+		val target = RuntimeTarget.parseOrDefault(ir.authoring.runtime)
+		val lateLowered = CubismLateLowering.lower(ir, target, enableInfluenceCompat)
+		val loweredIr = lateLowered.ir
 		// CMO3 stores rest meshes in canvas space, but evaluates mesh forms in their parent's space.
 		// Keep an explicit static form for unkeyed children before rebasing their rest mesh for export,
 		// and for unkeyed deformers so every deformer in CMO3 carries a default keyform.
-		val withStaticChildren = ir.copy(
-			meshes = ir.meshes.map { mesh ->
+		val withStaticChildren = loweredIr.copy(
+			meshes = loweredIr.meshes.map { mesh ->
 				val geometry = mesh.geometry
 				if (mesh.parent == null || geometry == null || mesh.offsets != null) mesh
 				else mesh.copy(offsets = KeyGrid.single(MeshOffsets(Floats.wrap(FloatArray(geometry.positions.size)))))
 			},
-			deformers = ir.deformers.map { deformer ->
+			deformers = loweredIr.deformers.map { deformer ->
 				when (deformer) {
 					is Deformer.Warp ->
 						if (deformer.lattice != null) deformer
@@ -119,20 +128,23 @@ public class Cmo3Target(
 				}
 			},
 		)
-		val exportIr = restMeshesToCanvasSpace(withStaticChildren, ir.restPose)
-		val pages = ir.textures.pages.mapIndexed { index, page ->
+		val exportIr = restMeshesToCanvasSpace(withStaticChildren, loweredIr.restPose)
+		val pages = loweredIr.textures.pages.mapIndexed { index, page ->
 			require(page.png.size > 0) { "Texture page $index has no pixels" }
 			Cmo3Conversion.AtlasPage(page.png.shared(), page.width, page.height)
 		}
-		val art = ir.textures.tileArt.associate { it.tile to RasterImage(it.width, it.height, it.rgba.shared()) }
-		val converted = Cmo3Conversion.freshCmo3(
+		val art = loweredIr.textures.tileArt.associate { it.tile to RasterImage(it.width, it.height, it.rgba.shared()) }
+		val converted = Cmo3Conversion.freshCmo3Internal(
 			ir = exportIr,
 			pages = pages,
-			pageIndexByDrawableId = ir.textures.bindings,
+			pageIndexByDrawableId = loweredIr.textures.bindings,
 			modelName = options.baseName,
 			nowMillis = options.setting("timestamp")?.toLongOrNull() ?: 0L,
 			obfuscateKey = 0x42,
 			tileRasters = { tile -> art[tile] },
+			modelThumbnail = null,
+			enableInfluenceCompat = enableInfluenceCompat,
+			preLoweredSeams = lateLowered.seams,
 		)
 		val root = converted.model.root as CModelSource
 		if (ir.physics.groups.isNotEmpty()) Cmo3Physics.inject(root, ir.physics.groups, ir.physics.fps?.toInt() ?: 0)

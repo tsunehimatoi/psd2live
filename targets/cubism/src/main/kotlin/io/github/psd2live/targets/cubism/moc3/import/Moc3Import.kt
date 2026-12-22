@@ -7,6 +7,7 @@ import io.github.psd2live.targets.cubism.RuntimeTarget
 import io.github.psd2live.targets.cubism.internal.partByMesh
 import io.github.psd2live.targets.cubism.internal.withChannelsCompacted
 import io.github.psd2live.targets.cubism.internal.withDerivedRenderRoot
+import io.github.psd2live.targets.cubism.lowering.CubismSeamLifter
 import io.github.psd2live.targets.cubism.moc3.format.MocDocument
 import io.github.psd2live.targets.cubism.moc3.format.json.Cdi3Json
 import io.github.psd2live.targets.cubism.runtimeTargetOfMocVersion
@@ -33,14 +34,17 @@ public object Moc3Import {
 		val parameterTree = importParameterTree(context)
 		val deformers = importDeformers(context)
 		val drawables = importDrawables(context)
-		val glues = importGlues(context)
+		val seamRecords = importSeamRecords(context)
 
 		val renderRoot = importRenderRoot(context)
 		val panelIndexByDrawable = panelIndexesFrom(renderRoot)
 		val importedParts = importParts(context, panelIndexByDrawable)
 
 		val orderedDrawables =
-			drawables.sortedByDescending { drawable -> panelIndexByDrawable[drawable.id] ?: Int.MAX_VALUE }
+			CubismSeamLifter.lift(
+				drawables.sortedByDescending { drawable -> panelIndexByDrawable[drawable.id] ?: Int.MAX_VALUE },
+				seamRecords,
+			)
 
 		val target = runtimeTarget ?: runtimeTargetOfMocVersion(document.version)
 		val model =
@@ -61,7 +65,7 @@ public object Moc3Import {
 				rootPart = null,
 				deformers = deformers,
 				meshes = orderedDrawables,
-				glues = glues,
+				glues = emptyList(),
 				authoring = Authoring(runtime = target.name),
 			)
 		val withDeformerParts =

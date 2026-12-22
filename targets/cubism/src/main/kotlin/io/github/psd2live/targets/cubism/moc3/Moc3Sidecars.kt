@@ -80,8 +80,20 @@ public object Moc3Sidecars {
 		source: Model3Json? = null,
 		canvasToParentSpace: CanvasToParentSpace? = null,
 		options: Moc3ExportOptions = Moc3ExportOptions.Default,
+	): Bundle = bundleInternal(ir, basename, version, pages, sidecars, source, canvasToParentSpace, options, preLoweredSeams = null)
+
+	internal fun bundleInternal(
+		ir: RigIR,
+		basename: String,
+		version: MocVersion,
+		pages: List<AtlasPage>,
+		sidecars: List<PassThroughSidecar>,
+		source: Model3Json?,
+		canvasToParentSpace: CanvasToParentSpace?,
+		options: Moc3ExportOptions,
+		preLoweredSeams: List<io.github.psd2live.targets.cubism.lowering.CubismSeamRecord>?,
 	): Bundle {
-		val lowered = Moc3Export.toMocDocument(ir, version, canvasToParentSpace, options)
+		val lowered = Moc3Export.toMocDocumentInternal(ir, version, canvasToParentSpace, options, preLoweredSeams)
 		val resolvedSidecars = if (writesModelIds(ir, lowered.writtenIds)) sidecars
 			else sidecars.mapNotNull { sidecar -> withWrittenIds(sidecar, ir, lowered.writtenIds) }
 		val mocBytes = Moc3.write(lowered.document)

@@ -83,7 +83,10 @@ internal fun RigIR.withDerivedRenderRoot(): RigIR = copy(renderRoot = deriveRend
 
 internal fun RigIR.deriveRenderRoot(): RenderGroup {
 	val partById = parts.associateBy { it.id }
-	val meshIds = meshes.mapTo(HashSet()) { it.id }
+	val meshIds = HashSet<String>(meshes.size + surfaceSlices.size).apply {
+		meshes.forEach { add(it.id) }
+		surfaceSlices.forEach { add(it.id) }
+	}
 	val maskSubtrees by lazy { drawablesByPartSubtree() }
 
 	fun resolvedComposite(part: Part): Composite? {
@@ -121,7 +124,10 @@ internal fun RigIR.deriveRenderRoot(): RenderGroup {
 		}
 	}
 	collectPlaced(root)
-	val missing = meshes.map { it.id }.filter { it !in placed }.map { RenderMesh(it) }
+	val slicedHosts = surfaceSlices.mapTo(HashSet()) { it.meshId }
+	val missingMeshes = meshes.map { it.id }.filter { it !in placed && it !in slicedHosts }.map { RenderMesh(it) }
+	val missingSlices = surfaceSlices.map { it.id }.filter { it !in placed }.map { RenderMesh(it) }
+	val missing = missingMeshes + missingSlices
 	return if (missing.isEmpty()) root else root.copy(children = root.children + missing)
 }
 
@@ -824,13 +830,42 @@ internal fun RigIR.withChannelsCompacted(): RigIR {
 	return copy(
 		meshes = meshes.map { mesh ->
 			val compacted = mesh.channels.compactedTracks(axisSpansRange)
-			if (compacted.constants.isEmpty() && compacted.channels === mesh.channels) mesh
+			val compactedInfluences = mesh.influences.map { inf ->
+				if (inf.intensityChannels.isEmpty()) inf
+				else {
+					var scale = inf.intensity
+					val kept = ArrayList<KeyGrid<ChannelValue>>(inf.intensityChannels.size)
+					for (track in inf.intensityChannels) {
+						when (val res = track.compacted(ChannelValueInterpolator, ChannelValueKind.SCALAR, axisSpansRange)) {
+							is CompactionResult.Constant -> scale *= (res.form as? ChannelValue.Scalar)?.value ?: 1f
+							is CompactionResult.Reduced -> kept.add(res.grid)
+						}
+					}
+					if (kept.size == inf.intensityChannels.size && scale == inf.intensity) inf
+					else inf.copy(intensity = scale, intensityChannels = kept)
+				}
+			}
+			val channelsUnchanged = compacted.constants.isEmpty() && compacted.channels === mesh.channels
+			val influencesUnchanged = compactedInfluences == mesh.influences
+			if (channelsUnchanged && influencesUnchanged) mesh
 			else mesh.copy(
 				channels = compacted.channels,
 				drawOrder = compacted.constants.scalarOr(Channel.DRAW_ORDER, mesh.drawOrder),
 				opacity = compacted.constants.scalarOr(Channel.OPACITY, mesh.opacity),
 				multiply = compacted.constants.colorOr(Channel.MULTIPLY_COLOR, mesh.multiply),
 				screen = compacted.constants.colorOr(Channel.SCREEN_COLOR, mesh.screen),
+				influences = compactedInfluences,
+			)
+		},
+		surfaceSlices = surfaceSlices.map { slice ->
+			val compacted = slice.channels.compactedTracks(axisSpansRange)
+			if (compacted.constants.isEmpty() && compacted.channels === slice.channels) slice
+			else slice.copy(
+				channels = compacted.channels,
+				drawOrder = compacted.constants.scalarOr(Channel.DRAW_ORDER, slice.drawOrder),
+				opacity = compacted.constants.scalarOr(Channel.OPACITY, slice.opacity),
+				multiply = compacted.constants.colorOr(Channel.MULTIPLY_COLOR, slice.multiply),
+				screen = compacted.constants.colorOr(Channel.SCREEN_COLOR, slice.screen),
 			)
 		},
 		deformers = deformers.map { it.withChannelsCompacted(axisSpansRange) },

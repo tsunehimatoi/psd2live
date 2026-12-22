@@ -52,6 +52,7 @@ import io.github.psd2live.targets.cubism.cmo3.format.model.type.GVector2
 import io.github.psd2live.targets.cubism.cmo3.format.type.CArrayList
 import io.github.psd2live.targets.cubism.internal.partByMesh
 import io.github.psd2live.targets.cubism.internal.vertexCount
+import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 
 internal class Cmo3StructureLowering(
 	private val modelSource: CModelSource,
@@ -60,6 +61,7 @@ internal class Cmo3StructureLowering(
 	private val edited: RigIR,
 	private val notices: MutableList<ExportNotice>,
 	private val drawableBindings: Map<String, Cmo3DrawableTextureBinding> = emptyMap(),
+	private val editedSeams: List<CubismSeamRecord> = edited.glues.map(CubismSeamRecord::fromLegacyGlue),
 ) {
 	var deletedAnything: Boolean = false
 		private set
@@ -401,7 +403,7 @@ internal class Cmo3StructureLowering(
 		return true
 	}
 
-	fun synthesizeGlue(editedGlue: Glue, ordinal: Int): Boolean {
+	fun synthesizeGlue(editedGlue: CubismSeamRecord, ordinal: Int): Boolean {
 		val subject = "${editedGlue.meshA}~${editedGlue.meshB}"
 		val sourceSet = modelSource.affecterSourceSet as? CAffecterSourceSet
 		if (sourceSet == null) {
@@ -480,7 +482,7 @@ internal class Cmo3StructureLowering(
 				index.drawableIdStrByUuid[Cmo3Import.uuidOf(source.targetArtMeshB_guid)]
 		}
 		val ordinals = HashMap<Pair<String, String>, Int>()
-		val ordered = edited.glues.mapNotNull { glue ->
+		val ordered = editedSeams.mapNotNull { glue ->
 			val pair = glue.meshA to glue.meshB
 			val ordinal = ordinals.getOrDefault(pair, 0)
 			ordinals[pair] = ordinal + 1
@@ -579,7 +581,7 @@ internal class Cmo3StructureLowering(
 				editor.ensureChildSlot(editableMesh, "GEditableMesh2", "edgePriority", "pointUid")
 			}
 		}
-		for (glue in edited.glues) {
+		for (glue in editedSeams) {
 			if (glue.meshA != editedDrawable.id && glue.meshB != editedDrawable.id) {
 				continue
 			}
@@ -591,9 +593,9 @@ internal class Cmo3StructureLowering(
 		return true
 	}
 
-	fun lowerGluePairsFor(editedGlue: Glue): Boolean {
+	fun lowerGluePairsFor(editedGlue: CubismSeamRecord): Boolean {
 		val subject = "${editedGlue.meshA}+${editedGlue.meshB}"
-		val editedByPair = edited.glues.filter { it.meshA == editedGlue.meshA && it.meshB == editedGlue.meshB }
+		val editedByPair = editedSeams.filter { it.meshA == editedGlue.meshA && it.meshB == editedGlue.meshB }
 		val ordinal = editedByPair.indexOfFirst { it === editedGlue }.coerceAtLeast(0)
 		val glueSource =
 			index.glueSources.filter { candidate ->
@@ -615,8 +617,8 @@ internal class Cmo3StructureLowering(
 		val uids = LongArray(pairCount * 2)
 		for (pairIndex in 0 until pairCount) {
 			val pair = editedGlue.pairs[pairIndex]
-			val uidA = uidTableA.getOrNull(pair.a)
-			val uidB = uidTableB.getOrNull(pair.b)
+			val uidA = uidTableA.getOrNull(pair.vertexA)
+			val uidB = uidTableB.getOrNull(pair.vertexB)
 			if (uidA == null || uidB == null) {
 				unsupported(ExportEntityCategory.Glue, subject, ExportNoticeReason.GluePairIndexesPastUidTable)
 				return false

@@ -1,22 +1,22 @@
 package io.github.psd2live.targets.cubism.moc3.export
 
-import io.github.psd2live.format.model.Glue
 import io.github.psd2live.targets.cubism.ExportEntityCategory
 import io.github.psd2live.targets.cubism.ExportNoticeReason
+import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 import io.github.psd2live.targets.cubism.moc3.format.moc.Sections
 import java.security.MessageDigest
 
 /** The id each object is written under, one namespace per moc id space. */
 internal class Moc3ExportIds(
 	plan: Moc3IndexPlan,
-	glues: List<Glue>,
+	seams: List<CubismSeamRecord>,
 	noticeSink: Moc3ExportNotices,
 ) {
 	private val parameterSpace = Moc3IdSpace(ExportEntityCategory.Parameter, plan.parameters.map { parameter -> parameter.id }, noticeSink)
 	private val partSpace = Moc3IdSpace(ExportEntityCategory.Part, plan.parts.map { part -> part.id }, noticeSink)
 	private val deformerSpace = Moc3IdSpace(ExportEntityCategory.Deformer, plan.deformers.map { deformer -> deformer.id }, noticeSink)
 	private val drawableSpace = Moc3IdSpace(ExportEntityCategory.Drawable, plan.drawables.map { drawable -> drawable.id }, noticeSink)
-	private val glueSpace = Moc3IdSpace(ExportEntityCategory.Glue, glues.mapNotNull { glue -> glue.id }, noticeSink)
+	private val glueSpace = Moc3IdSpace(ExportEntityCategory.Glue, seams.mapNotNull { seam -> seam.id }, noticeSink)
 
 	fun parameterId(id: String): String = parameterSpace.writtenId(id)
 

@@ -56,6 +56,7 @@ import io.github.psd2live.targets.cubism.colorCompositionOf
 import io.github.psd2live.targets.cubism.internal.composeAffine
 import io.github.psd2live.targets.cubism.internal.inversePlacementAffine
 import io.github.psd2live.targets.cubism.internal.tileLineageRoot
+import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 
 internal class Cmo3PropertyLowering(
 	private val target: Cmo3Model,
@@ -66,6 +67,7 @@ internal class Cmo3PropertyLowering(
 	private val notices: MutableList<ExportNotice>,
 	private val pagesRecomposed: Boolean = false,
 	private val reconciledTileIds: Set<String> = emptySet(),
+	private val editedSeams: List<CubismSeamRecord> = edited.glues.map(CubismSeamRecord::fromLegacyGlue),
 ) {
 	private val editedParameterById = edited.parameters.associateBy(Parameter::id)
 	private val editedPartById = edited.parts.associateBy(Part::id)
@@ -78,7 +80,7 @@ internal class Cmo3PropertyLowering(
 
 	private val weldDivergedDrawableNames = ArrayList<String>()
 	private val keyforms = Cmo3KeyformLowering(index, editor, baseline, notices)
-	private val structure = Cmo3StructureLowering(index.modelSource, index, editor, edited, notices)
+	private val structure = Cmo3StructureLowering(index.modelSource, index, editor, edited, notices, editedSeams = editedSeams)
 
 	private fun unsupported(
 		category: ExportEntityCategory,
@@ -507,7 +509,7 @@ internal class Cmo3PropertyLowering(
 				val meshB = index.drawableIdStrByUuid[Cmo3Import.uuidOf(glueSource.targetArtMeshB_guid)]
 				meshA to meshB
 			}
-		val editedByPair = edited.glues.groupBy { glue -> glue.meshA to glue.meshB }
+		val editedByPair = editedSeams.groupBy { glue -> glue.meshA to glue.meshB }
 		for (diff in diffs) {
 			val subject = "${diff.meshA}+${diff.meshB}"
 			when (diff) {

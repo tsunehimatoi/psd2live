@@ -12,8 +12,6 @@ import io.github.psd2live.format.model.ChildRef
 import io.github.psd2live.format.model.Composite
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
-import io.github.psd2live.format.model.Glue
-import io.github.psd2live.format.model.GluePair
 import io.github.psd2live.format.model.GroupMode
 import io.github.psd2live.format.model.Ints
 import io.github.psd2live.format.model.KeyAxis
@@ -90,6 +88,9 @@ import io.github.psd2live.targets.cubism.internal.fanOutRotation
 import io.github.psd2live.targets.cubism.internal.fanOutWarp
 import io.github.psd2live.targets.cubism.internal.withChannelsCompacted
 import io.github.psd2live.targets.cubism.internal.withDerivedRenderRoot
+import io.github.psd2live.targets.cubism.lowering.CubismSeamLifter
+import io.github.psd2live.targets.cubism.lowering.CubismSeamPair
+import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 import io.github.psd2live.targets.cubism.runtimeTargetOfCmo3Target
 
 /** Maps a parsed CMO3 model graph into [RigIR]. */
@@ -364,10 +365,11 @@ public object Cmo3Import {
 					put(id, buildMap { pointUid.forEachIndexed { vertexIndex, uid -> put(uid, vertexIndex) } })
 				}
 			}
-		val glues =
+		val seamRecords =
 			elementsOf((modelSource.affecterSourceSet as? CAffecterSourceSet)?._sources)
 				.filterIsInstance<CGlueSource>()
-				.mapNotNull { glue -> glueOf(glue, drawableIdByUuid, uidToIndexByDrawableId, paramIdByUuid) }
+				.mapNotNull { glue -> seamRecordOf(glue, drawableIdByUuid, uidToIndexByDrawableId, paramIdByUuid) }
+		val liftedMeshes = CubismSeamLifter.lift(meshes, seamRecords)
 
 		val rootChildrenFromTree = orgChildrenOf((rootPart as? CPartSource)?._childGuids)
 		val placedDrawableIds =
@@ -376,7 +378,7 @@ public object Cmo3Import {
 				parts.forEach { part -> part.children.forEach { child -> if (child is ChildRef.MeshRef) add(child.id) } }
 			}
 		val rootChildren =
-			rootChildrenFromTree + meshes.mapNotNull { mesh -> if (mesh.id in placedDrawableIds) null else ChildRef.MeshRef(mesh.id) }
+			rootChildrenFromTree + liftedMeshes.mapNotNull { mesh -> if (mesh.id in placedDrawableIds) null else ChildRef.MeshRef(mesh.id) }
 
 		val canvas = modelSource.canvas as? CImageCanvas
 		val canvasWidth = (canvas?.pixelWidth ?: 0).toFloat()
@@ -397,8 +399,8 @@ public object Cmo3Import {
 				rootChildren = rootChildren,
 				rootPart = rootPartId,
 				deformers = deformers,
-				meshes = meshes,
-				glues = glues,
+				meshes = liftedMeshes,
+				glues = emptyList(),
 				textures = atlasIngest.textures,
 				authoring = Authoring(
 					runtime = runtimeTarget.name,
@@ -453,12 +455,48 @@ public object Cmo3Import {
 	internal fun editableMeshOf(source: CArtMeshSource): GEditableMesh2? =
 		elementsOf(source._extensions).filterIsInstance<CEditableMeshExtension>().firstOrNull()?.editableMesh as? GEditableMesh2
 
-	private fun glueOf(
+	internal fun readSeamRecords(modelSource: CModelSource): List<CubismSeamRecord> {
+		val parameterSources =
+			elementsOf((modelSource.parameterSourceSet as? CParameterSourceSet)?._sources)
+				.filterIsInstance<CParameterSource>()
+		val drawableSources =
+			elementsOf((modelSource.drawableSourceSet as? CDrawableSourceSet)?._sources)
+				.filterIsInstance<CArtMeshSource>()
+		val drawableIdByUuid =
+			buildMap {
+				for (drawable in drawableSources) {
+					val uuid = uuidOf(drawable.guid) ?: continue
+					val id = idStrOf(drawable.id) ?: continue
+					put(uuid, id)
+				}
+			}
+		val paramIdByUuid =
+			buildMap {
+				for (param in parameterSources) {
+					val uuid = uuidOf(param.guid) ?: continue
+					val id = idStrOf(param.id) ?: continue
+					put(uuid, id)
+				}
+			}
+		val uidToIndexByDrawableId =
+			buildMap {
+				for (source in drawableSources) {
+					val id = idStrOf(source.id) ?: continue
+					val pointUid = editableMeshOf(source)?.pointUid as? IntArray ?: continue
+					put(id, buildMap { pointUid.forEachIndexed { vertexIndex, uid -> put(uid, vertexIndex) } })
+				}
+			}
+		return elementsOf((modelSource.affecterSourceSet as? CAffecterSourceSet)?._sources)
+			.filterIsInstance<CGlueSource>()
+			.mapNotNull { glue -> seamRecordOf(glue, drawableIdByUuid, uidToIndexByDrawableId, paramIdByUuid) }
+	}
+
+	private fun seamRecordOf(
 		glue: CGlueSource,
 		drawableIdByUuid: Map<String, String>,
 		uidToIndexByDrawableId: Map<String, Map<Int, Int>>,
 		paramIdByUuid: Map<String, String>,
-	): Glue? {
+	): CubismSeamRecord? {
 		val meshA = drawableIdByUuid[uuidOf(glue.targetArtMeshA_guid)] ?: return null
 		val meshB = drawableIdByUuid[uuidOf(glue.targetArtMeshB_guid)] ?: return null
 		val weights = glue.weights as? FloatArray ?: return null
@@ -466,16 +504,16 @@ public object Cmo3Import {
 		val uidToIndexA = uidToIndexByDrawableId[meshA] ?: return null
 		val uidToIndexB = uidToIndexByDrawableId[meshB] ?: return null
 		val pairCount = minOf(weights.size, uids.size) / 2
-		val pairs = ArrayList<GluePair>(pairCount)
+		val pairs = ArrayList<CubismSeamPair>(pairCount)
 		for (pairIndex in 0 until pairCount) {
 			val indexA = uidToIndexA[uids[pairIndex * 2].toInt()] ?: continue
 			val indexB = uidToIndexB[uids[pairIndex * 2 + 1].toInt()] ?: continue
-			pairs.add(GluePair(indexA, indexB, weights[pairIndex * 2], weights[pairIndex * 2 + 1]))
+			pairs.add(CubismSeamPair(indexA, indexB, weights[pairIndex * 2], weights[pairIndex * 2 + 1]))
 		}
 		val intensityTrack =
 			buildGrid(glue.keyformGridSource, glue.keyforms, paramIdByUuid) { form -> (form as? CGlueForm)?.intensity }
 				?.asChannelTrack { intensity -> ChannelValue.Scalar(intensity) }
-		return Glue(
+		return CubismSeamRecord(
 			id = idStrOf(glue.id),
 			meshA = meshA,
 			meshB = meshB,

@@ -57,6 +57,7 @@ import io.github.psd2live.targets.cubism.internal.FormInterpolator
 import io.github.psd2live.targets.cubism.internal.LatticePointsInterpolator
 import io.github.psd2live.targets.cubism.internal.MeshOffsetsInterpolator
 import io.github.psd2live.targets.cubism.internal.PivotInterpolator
+import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 
 internal class Cmo3KeyformLowering(
 	private val index: Cmo3GraphIndex,
@@ -786,7 +787,7 @@ internal class Cmo3KeyformLowering(
 		}
 	}
 
-	fun lowerGlue(source: CGlueSource, editedGlue: Glue) {
+	fun lowerGlue(source: CGlueSource, editedGlue: CubismSeamRecord) {
 		val subject = "${editedGlue.meshA}+${editedGlue.meshB}"
 		val statics = mapOf<Channel, ChannelValue>(Channel.GLUE_INTENSITY to ChannelValue.Scalar(editedGlue.intensity))
 		val bundle =

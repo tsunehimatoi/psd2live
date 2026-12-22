@@ -17,12 +17,15 @@ import io.github.psd2live.targets.cubism.ParameterField
 import io.github.psd2live.targets.cubism.ParameterGroupField
 import io.github.psd2live.targets.cubism.PartField
 import io.github.psd2live.targets.cubism.RigDiff
+import io.github.psd2live.targets.cubism.RuntimeTarget
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3Model
 import io.github.psd2live.targets.cubism.cmo3.format.edit
 import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CTextureManager
 import io.github.psd2live.targets.cubism.diffRigs
 import io.github.psd2live.targets.cubism.internal.RasterImage
+import io.github.psd2live.targets.cubism.lowering.CubismLateLowering
+import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 
 /** Lowers an edited [RigIR] back onto the retained CMO3 graph it was imported from. */
 public object Cmo3Export {
@@ -62,21 +65,39 @@ public object Cmo3Export {
 		tileRasters: (String) -> RasterImage? = { null },
 		nowMillis: Long = 0L,
 		modelThumbnail: RasterImage? = null,
+		enableInfluenceCompat: Boolean = true,
+		preLoweredSeams: List<CubismSeamRecord>? = null,
 	): ExportReport {
 		val modelSource = target.root as? CModelSource ?: error("CMO3 model root is not a CModelSource")
 		val baseline = Cmo3Import.fromModelSource(modelSource)
-		val diff = diffRigs(baseline, edited)
-		val glueOrderUnchanged = baseline.glues.map { it.meshA to it.meshB } == edited.glues.map { it.meshA to it.meshB }
-		if (diff.isEmpty && baseline.authoring.paths == edited.authoring.paths && glueOrderUnchanged) {
-			return ExportReport(ExportFormat.Cmo3, emptyList())
-		}
+		val baselineSeams = Cmo3Import.readSeamRecords(modelSource)
 		val notices = ArrayList<ExportNotice>()
+		val effectiveEdited: RigIR
+		val effectiveSeams: List<CubismSeamRecord>
+		if (preLoweredSeams != null) {
+			effectiveEdited = edited
+			effectiveSeams = preLoweredSeams
+		} else {
+			val lowered = CubismLateLowering.lower(
+				edited,
+				RuntimeTarget.parseOrDefault(edited.authoring.runtime),
+				enableInfluenceCompat,
+			)
+			notices.addAll(lowered.notices)
+			effectiveEdited = lowered.ir
+			effectiveSeams = lowered.seams
+		}
+		val diff = diffRigs(baseline, effectiveEdited, baselineSeams, effectiveSeams)
+		val glueOrderUnchanged = baselineSeams.map { it.meshA to it.meshB } == effectiveSeams.map { it.meshA to it.meshB }
+		if (diff.isEmpty && baseline.authoring.paths == effectiveEdited.authoring.paths && glueOrderUnchanged) {
+			return ExportReport(ExportFormat.Cmo3, notices)
+		}
 		val editor = target.edit()
-		val webResult = Cmo3AtlasWebLowering(target, modelSource, baseline, edited, editor, tileRasters, nowMillis).reconcile(recomposedPages)
+		val webResult = Cmo3AtlasWebLowering(target, modelSource, baseline, effectiveEdited, editor, tileRasters, nowMillis).reconcile(recomposedPages)
 		val pagesRecomposed = webResult.pagesRecomposed
 		if (modelThumbnail != null) {
 			(modelSource.textureManager as? CTextureManager)?.let { textureManager ->
-				Cmo3RetainedLayerWeb(target, textureManager, editor, edited, tileRasters, nowMillis).replaceModelIcons(modelSource, modelThumbnail)
+				Cmo3RetainedLayerWeb(target, textureManager, editor, effectiveEdited, tileRasters, nowMillis).replaceModelIcons(modelSource, modelThumbnail)
 			}
 		}
 		val bindings =
@@ -92,9 +113,10 @@ public object Cmo3Export {
 				modelSource,
 				Cmo3GraphIndex(modelSource),
 				editor,
-				edited,
+				effectiveEdited,
 				notices,
 				bindings,
+				effectiveSeams,
 			)
 
 		fun refreshedStructural(): Cmo3StructureLowering {
@@ -103,16 +125,17 @@ public object Cmo3Export {
 				modelSource,
 				Cmo3GraphIndex(modelSource),
 				editor,
-				edited,
+				effectiveEdited,
 				notices,
 				bindings,
+				effectiveSeams,
 			)
 		}
 
-		val editedParameterById = edited.parameters.associateBy(Parameter::id)
-		val editedPartById = edited.parts.associateBy(Part::id)
-		val editedDeformerById = edited.deformers.associateBy(Deformer::id)
-		val editedDrawableById = edited.meshes.associateBy(Mesh::id)
+		val editedParameterById = effectiveEdited.parameters.associateBy(Parameter::id)
+		val editedPartById = effectiveEdited.parts.associateBy(Part::id)
+		val editedDeformerById = effectiveEdited.deformers.associateBy(Deformer::id)
+		val editedDrawableById = effectiveEdited.meshes.associateBy(Mesh::id)
 		val synthesizedParameters = HashSet<String>()
 		val synthesizedGroups = HashSet<String>()
 		val synthesizedParts = HashSet<String>()
@@ -179,7 +202,7 @@ public object Cmo3Export {
 			}
 		}
 		structural = refreshedStructural()
-		val editedGluesByPair = edited.glues.groupBy { glue -> glue.meshA to glue.meshB }
+		val editedGluesByPair = effectiveSeams.groupBy { glue -> glue.meshA to glue.meshB }
 		for (glueDiff in diff.glues) {
 			when (glueDiff) {
 				is GlueDiff.Created ->
@@ -272,10 +295,11 @@ public object Cmo3Export {
 				index = Cmo3GraphIndex(modelSource),
 				editor = editor,
 				baseline = baseline,
-				edited = edited,
+				edited = effectiveEdited,
 				notices = notices,
 				pagesRecomposed = pagesRecomposed,
 				reconciledTileIds = webResult.reconciledTileIds,
+				editedSeams = effectiveSeams,
 			)
 		lowering.lowerParameters(upgradedDiff.parameters)
 		lowering.lowerParameterGroups(upgradedDiff.parameterGroups)
@@ -287,7 +311,7 @@ public object Cmo3Export {
 		lowering.lowerAtlasTiles(upgradedDiff.atlasTiles)
 		lowering.lowerDocument(upgradedDiff.document)
 		refreshedStructural().preserveGlueEvaluationOrder()
-		Cmo3DeformPaths.write(edited, baseline, Cmo3GraphIndex(modelSource), editor)
+		Cmo3DeformPaths.write(effectiveEdited, baseline, Cmo3GraphIndex(modelSource), editor)
 
 		if (anyDeleted) {
 			editor.pruneUnreachableShared()

@@ -11,6 +11,8 @@ public data class Moc3ExportOptions(
 	val includeUserData: Boolean = true,
 	val includeDisplayInfo: Boolean = true,
 	val pixelsPerUnitOverride: Float? = null,
+	/** Whether to use the pluggable multi-source compatibility translator; false falls back to keyform baking. */
+	val enableInfluenceCompat: Boolean = true,
 ) {
 	public companion object {
 		/** The options-less behavior: exactly what the lowering did before options existed. */
