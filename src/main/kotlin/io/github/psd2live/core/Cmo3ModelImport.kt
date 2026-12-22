@@ -16,9 +16,11 @@ import io.github.psd2live.targets.cubism.cmo3.format.model.type.GVector2
 import io.github.psd2live.rig.model.*
 import java.util.Base64
 import kotlinx.serialization.json.jsonPrimitive
-import java.awt.image.BufferedImage
-import java.awt.geom.AffineTransform
-import java.awt.geom.Path2D
+import java.awt.image.DataBufferInt
+import java.nio.ByteBuffer
+import java.util.zip.DataFormatException
+import java.util.zip.Inflater
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import io.github.psd2live.core.legacy.RigMeshActivation
@@ -127,7 +129,11 @@ internal object Cmo3ModelImport {
         val parameters = Cmo3Import.elementsOf((root.parameterSourceSet as? CParameterSourceSet)?._sources)
             .filterIsInstance<CParameterSource>().associate { Cmo3Import.uuidOf(it.guid) to Cmo3Import.idStrOf(it.id) }
         fun parameter(guid: Any?): String = parameters[Cmo3Import.uuidOf(guid)] ?: error("CMO3 physics references an unknown parameter")
-        fun type(value: Any?) = if (value == CPhysicsSourceType.SRC_TO_X) PhysicsSourceType.X else PhysicsSourceType.ANGLE
+        fun type(value: Any?) = when (value) {
+            CPhysicsSourceType.SRC_TO_X -> PhysicsSourceType.X
+            CPhysicsSourceType.SRC_TO_Y -> PhysicsSourceType.Y
+            else -> PhysicsSourceType.ANGLE
+        }
         val settings = Cmo3Import.elementsOf(set?._sourceCubismPhysics).filterIsInstance<CPhysicsSettingsSource>()
         val ids = uniqueIds(settings.map { Cmo3Import.idStrOf(it.id) ?: error("CMO3 physics ID missing") })
         val physics = settings.mapIndexed { index, s ->
@@ -135,9 +141,13 @@ internal object Cmo3ModelImport {
                 ids[index], s.name.orEmpty().ifBlank { ids[index] },
                 Cmo3Import.elementsOf(s.inputs).filterIsInstance<CPhysicsInput>().map { PhysicsInput(parameter(it.source), it.weight, type(it.type), it.isReverse) },
                 Cmo3Import.elementsOf(s.outputs).filterIsInstance<CPhysicsOutput>().map {
-                    PhysicsOutput(parameter(it.destination), it.vertexIndex,
-                        if (type(it.type) == PhysicsSourceType.X) (it.translationScale as? GVector2)?.x ?: 0f else it.angleScale,
-                        it.weight, type(it.type), it.isReverse)
+                    val outType = type(it.type)
+                    val scale = when (outType) {
+                        PhysicsSourceType.X -> (it.translationScale as? GVector2)?.x ?: 0f
+                        PhysicsSourceType.Y -> (it.translationScale as? GVector2)?.y ?: 0f
+                        PhysicsSourceType.ANGLE -> it.angleScale
+                    }
+                    PhysicsOutput(parameter(it.destination), it.vertexIndex, scale, it.weight, outType, it.isReverse)
                 },
                 Cmo3Import.elementsOf(s.vertices).filterIsInstance<CPhysicsVertex>().drop(1).map {
                     PhysicsSegment(it.radius, it.mobility, it.delay, it.acceleration)
@@ -431,77 +441,742 @@ internal object Cmo3ModelImport {
     }
 
     private fun bounds(points: FloatArray): Bounds {
-        val xs = points.indices.filter { it % 2 == 0 }.map { points[it] }
-        val ys = points.indices.filter { it % 2 == 1 }.map { points[it] }
-        return Bounds(xs.min(), ys.min(), xs.max(), ys.max())
+        var minX = Float.POSITIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        var i = 0
+        while (i + 1 < points.size) {
+            val x = points[i]
+            val y = points[i + 1]
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+            i += 2
+        }
+        return Bounds(minX, minY, maxX, maxY)
     }
 
-    private fun layers(doc: Document, ids: Map<String, String>): List<SourceLayer> = doc.puppet.drawables.mapIndexed { index, d ->
-        val canvas = d.mesh?.positions?.takeIf { it.isNotEmpty() }
-        val b = canvas?.let(::bounds) ?: Bounds(0f, 0f, 1f, 1f)
-        val leftLong = floor(b.left.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
-        val topLong = floor(b.top.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
-        val rightLong = ceil(b.right.toDouble()).toLong().coerceIn(leftLong + 1L, Int.MAX_VALUE.toLong())
-        val bottomLong = ceil(b.bottom.toDouble()).toLong().coerceIn(topLong + 1L, Int.MAX_VALUE.toLong())
-        val left = leftLong.toInt()
-        val top = topLong.toInt()
-        val boundsWidth = (rightLong - leftLong).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
-        val boundsHeight = (bottomLong - topLong).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
-        val pageEntry = doc.pages[d.id.raw]?.let { doc.atlas.pages.getOrNull(it) }
-        val mesh = d.mesh
-        val maxUvSpan = uvMaxTexelSpan(mesh?.uvs, pageEntry?.width ?: 0, pageEntry?.height ?: 0)
-        // Art denser than the canvas keeps its texels; stretched swatches stay bounded to their atlas texels
-        // and every layer stays within LayerSizeBudget.MAX_PIXELS.
-        val (width, height) = rasterSize(boundsWidth, boundsHeight, doc.densityByDrawableId[d.id.raw], maxUvSpan)
-        val raster = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
-        val page = pageEntry?.image
-        if (page != null && mesh != null) {
-            val g = raster.createGraphics()
-            try {
-                if (width != boundsWidth || height != boundsHeight)
-                    g.scale(width / boundsWidth.toDouble(), height / boundsHeight.toDouble())
-                // Reconstruct the rest artwork through the mesh, including rotated atlas materials.
-                // Cropping the UV bounding box would also bring neighboring packed art into the layer.
-                for (t in mesh.indices.indices step 3) {
-                    val a = mesh.indices[t] * 2; val c = mesh.indices[t + 1] * 2; val e = mesh.indices[t + 2] * 2
-                    val xy = requireNotNull(canvas); val uv = mesh.uvs
-                    val destination = AffineTransform((xy[c] - xy[a]).toDouble(), (xy[c + 1] - xy[a + 1]).toDouble(),
-                        (xy[e] - xy[a]).toDouble(), (xy[e + 1] - xy[a + 1]).toDouble(), (xy[a] - left).toDouble(), (xy[a + 1] - top).toDouble())
-                    val texture = AffineTransform(((uv[c] - uv[a]) * page.width).toDouble(), ((uv[c + 1] - uv[a + 1]) * page.height).toDouble(),
-                        ((uv[e] - uv[a]) * page.width).toDouble(), ((uv[e + 1] - uv[a + 1]) * page.height).toDouble(),
-                        (uv[a] * page.width).toDouble(), (uv[a + 1] * page.height).toDouble())
-                    if (kotlin.math.abs(texture.determinant) < 1e-10) continue
-                    destination.concatenate(texture.createInverse())
-                    g.clip = Path2D.Float().apply {
-                        moveTo(xy[a] - left, xy[a + 1] - top); lineTo(xy[c] - left, xy[c + 1] - top)
-                        lineTo(xy[e] - left, xy[e + 1] - top); closePath()
-                    }
-                    g.drawImage(page, destination, null)
+    internal fun layers(doc: Document, ids: Map<String, String>): List<SourceLayer> {
+        val drawables = doc.puppet.drawables
+        if (drawables.isEmpty()) return emptyList()
+        // Group drawables by atlas page so each page is decoded at most once and released
+        // immediately after its layers are rasterized (peak heap stays at 1 decoded page).
+        val byPage = LinkedHashMap<Int, ArrayList<Int>>()
+        for (index in drawables.indices) {
+            val pageIdx = doc.pages[drawables[index].id.raw]?.takeIf { it in doc.atlas.pages.indices } ?: -1
+            byPage.getOrPut(pageIdx) { ArrayList() }.add(index)
+        }
+        val result = arrayOfNulls<SourceLayer>(drawables.size)
+        for ((pageIdx, drawableIndices) in byPage) {
+            val pageEntry = if (pageIdx >= 0) doc.atlas.pages[pageIdx] else null
+            val needsPixels = pageEntry != null && drawableIndices.any { idx ->
+                val mesh = drawables[idx].mesh
+                mesh != null && mesh.positions.isNotEmpty() && mesh.indices.size >= 3
+            }
+            val pageRgba = if (needsPixels) decodeAtlasPageRgba(pageEntry!!) else null
+            val pageWidth = pageEntry?.width ?: 0
+            val pageHeight = pageEntry?.height ?: 0
+            for (index in drawableIndices) {
+                val d = drawables[index]
+                val canvas = d.mesh?.positions?.takeIf { it.isNotEmpty() }
+                val b = canvas?.let(::bounds) ?: Bounds(0f, 0f, 1f, 1f)
+                val leftLong = floor(b.left.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+                val topLong = floor(b.top.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+                val rightLong = ceil(b.right.toDouble()).toLong().coerceIn(leftLong + 1L, Int.MAX_VALUE.toLong())
+                val bottomLong = ceil(b.bottom.toDouble()).toLong().coerceIn(topLong + 1L, Int.MAX_VALUE.toLong())
+                val left = leftLong.toInt()
+                val top = topLong.toInt()
+                val boundsWidth = (rightLong - leftLong).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+                val boundsHeight = (bottomLong - topLong).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+                val mesh = d.mesh
+                val maxUvSpan = uvMaxTexelSpan(mesh?.uvs, pageWidth, pageHeight)
+                // Art denser than the canvas keeps its texels; stretched swatches stay bounded to their atlas texels
+                // and every layer stays within LayerSizeBudget.MAX_PIXELS.
+                val (width, height) = rasterSize(boundsWidth, boundsHeight, doc.densityByDrawableId[d.id.raw], maxUvSpan)
+                val rgba = ByteArray(width * height * 4)
+                if (pageRgba != null && mesh != null && canvas != null && mesh.indices.size >= 3 && pageWidth > 0 && pageHeight > 0) {
+                    // Reconstruct the rest artwork through the mesh, including rotated atlas materials.
+                    // Cropping the UV bounding box would also bring neighboring packed art into the layer.
+                    rasterizeMesh(
+                        rgba = rgba,
+                        width = width,
+                        height = height,
+                        boundsWidth = boundsWidth,
+                        boundsHeight = boundsHeight,
+                        left = left,
+                        top = top,
+                        xy = canvas,
+                        uv = mesh.uvs,
+                        indices = mesh.indices,
+                        pageRgba = pageRgba,
+                        pageWidth = pageWidth,
+                        pageHeight = pageHeight,
+                    )
                 }
-            } finally { g.dispose() }
+                result[index] = object : SourceLayer {
+                    override val id = LayerId(ids.getValue(d.id.raw))
+                    override val name = d.name
+                    override val groupPath = ""
+                    override val order = index
+                    override val visible = d.isVisible
+                    override val bounds = LayerBounds(left, top, boundsWidth, boundsHeight)
+                    override val opacity = d.opacity
+                    override val clipped = false
+                    override val blend = LayerBlend.Normal
+                    override val raster = LayerRaster(width, height, rgba)
+                }
+            }
         }
-        val pixels = (raster.raster.dataBuffer as java.awt.image.DataBufferInt).data
-        val rgba = ByteArray(pixels.size * 4)
-        var dst = 0
-        for (p in pixels.indices) {
-            val c = pixels[p]
-            rgba[dst] = (c ushr 16).toByte()
-            rgba[dst + 1] = (c ushr 8).toByte()
-            rgba[dst + 2] = c.toByte()
-            rgba[dst + 3] = (c ushr 24).toByte()
-            dst += 4
+        return List(drawables.size) { result[it]!! }
+    }
+
+    /**
+     * Decodes [page] directly to straight-alpha RGBA8888 without materializing or retaining a
+     * `BufferedImage` on [AtlasPage]. Falls back to [PngCodec.read] for non-8-bit, interlaced,
+     * palette, grayscale, or tRNS PNGs.
+     */
+    private fun decodeAtlasPageRgba(page: AtlasPage): ByteArray {
+        if (page.hasDecodedImage) {
+            val img = page.image
+            val w = img.width
+            val h = img.height
+            val pixels = (img.raster.dataBuffer as? DataBufferInt)?.data
+                ?: IntArray(w * h).also { img.getRGB(0, 0, w, h, it, 0, w) }
+            val out = ByteArray(pixels.size * 4)
+            var dst = 0
+            for (i in pixels.indices) {
+                val c = pixels[i]
+                out[dst] = (c ushr 16).toByte()
+                out[dst + 1] = (c ushr 8).toByte()
+                out[dst + 2] = c.toByte()
+                out[dst + 3] = (c ushr 24).toByte()
+                dst += 4
+            }
+            return out
         }
-        object : SourceLayer {
-            override val id = LayerId(ids.getValue(d.id.raw))
-            override val name = d.name
-            override val groupPath = ""
-            override val order = index
-            override val visible = d.isVisible
-            override val bounds = LayerBounds(left, top, boundsWidth, boundsHeight)
-            override val opacity = d.opacity
-            override val clipped = false
-            override val blend = LayerBlend.Normal
-            override val raster = LayerRaster(width, height, rgba)
+        val png = page.png
+        return decodePngToRgbaFast(png, page.width, page.height) ?: PngCodec.read(png).rgba
+    }
+
+    private val PNG_SIG = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
+
+    /**
+     * Streaming 8-bit non-interlaced RGB/RGBA PNG decoder that inflates and unfilters directly into
+     * the destination RGBA buffer (zero intermediate full-image copies). Ignores ancillary chunks
+     * other than `tRNS` to match [PngCodec.read]. Returns null to fall back to [PngCodec.read].
+     */
+    private fun decodePngToRgbaFast(png: ByteArray, expectedWidth: Int, expectedHeight: Int): ByteArray? {
+        if (png.size < 33) return null
+        for (i in 0 until 8) if (png[i] != PNG_SIG[i]) return null
+        val buffer = ByteBuffer.wrap(png)
+        buffer.position(8)
+        var width = 0
+        var height = 0
+        var channels = 0
+        val idatOffsets = ArrayList<Int>()
+        val idatLengths = ArrayList<Int>()
+        var first = true
+        while (true) {
+            if (buffer.remaining() < 12) return null
+            val length = buffer.int
+            if (length < 0 || length > buffer.remaining() - 8) return null
+            val typePos = buffer.position()
+            val data = typePos + 4
+            buffer.position(data + length + 4)
+            val b0 = png[typePos]
+            val b1 = png[typePos + 1]
+            val b2 = png[typePos + 2]
+            val b3 = png[typePos + 3]
+            if (first) {
+                if (length != 13 || b0 != 'I'.code.toByte() || b1 != 'H'.code.toByte() ||
+                    b2 != 'D'.code.toByte() || b3 != 'R'.code.toByte()
+                ) return null
+                first = false
+                val header = ByteBuffer.wrap(png, data, 13)
+                width = header.int
+                height = header.int
+                val depth = png[data + 8].toInt() and 0xFF
+                val colour = png[data + 9].toInt() and 0xFF
+                val compression = png[data + 10].toInt() and 0xFF
+                val filter = png[data + 11].toInt() and 0xFF
+                val interlace = png[data + 12].toInt() and 0xFF
+                if (depth != 8 || compression != 0 || filter != 0 || interlace != 0) return null
+                channels = when (colour) {
+                    6 -> 4
+                    2 -> 3
+                    else -> return null
+                }
+                if (width != expectedWidth || height != expectedHeight || width <= 0 || height <= 0) return null
+                if (width.toLong() * height * 4L > Int.MAX_VALUE) return null
+                continue
+            }
+            when {
+                b0 == 'I'.code.toByte() && b1 == 'D'.code.toByte() && b2 == 'A'.code.toByte() && b3 == 'T'.code.toByte() -> {
+                    idatOffsets.add(data)
+                    idatLengths.add(length)
+                }
+                b0 == 'I'.code.toByte() && b1 == 'E'.code.toByte() && b2 == 'N'.code.toByte() && b3 == 'D'.code.toByte() ->
+                    break
+                b0 == 't'.code.toByte() && b1 == 'R'.code.toByte() && b2 == 'N'.code.toByte() && b3 == 'S'.code.toByte() ->
+                    return null
+                (b0.toInt() and 0x20) != 0 -> {} // Ancillary chunk (gAMA, cHRM, iCCP, sRGB, pHYs, tEXt, etc.)
+                else -> return null // Unknown critical chunk
+            }
+        }
+        if (idatOffsets.isEmpty()) return null
+        return if (channels == 4) {
+            inflateRgbaInPlace(png, idatOffsets, idatLengths, width, height)
+        } else {
+            inflateRgbToRgba(png, idatOffsets, idatLengths, width, height)
+        }
+    }
+
+    private fun inflateRgbaInPlace(
+        png: ByteArray,
+        idatOffsets: List<Int>,
+        idatLengths: List<Int>,
+        width: Int,
+        height: Int,
+    ): ByteArray? {
+        val stride = width * 4
+        val out = ByteArray(stride * height)
+        val chunkBuf = ByteArray(65_536)
+        var bufPos = 0
+        var bufEnd = 0
+        var idatIndex = 0
+        val inflater = Inflater()
+        try {
+            fun refill(): Boolean {
+                bufPos = 0
+                bufEnd = 0
+                while (bufEnd == 0) {
+                    val n = inflater.inflate(chunkBuf, 0, chunkBuf.size)
+                    if (n > 0) {
+                        bufEnd = n
+                        return true
+                    }
+                    if (inflater.finished() || inflater.needsDictionary()) return false
+                    if (inflater.needsInput()) {
+                        if (idatIndex == idatOffsets.size) return false
+                        inflater.setInput(png, idatOffsets[idatIndex], idatLengths[idatIndex])
+                        idatIndex++
+                    }
+                }
+                return true
+            }
+            for (y in 0 until height) {
+                if (bufPos >= bufEnd && !refill()) return null
+                val filterType = chunkBuf[bufPos++].toInt() and 0xFF
+                val rowStart = y * stride
+                var filled = 0
+                while (filled < stride) {
+                    if (bufPos >= bufEnd && !refill()) return null
+                    val take = minOf(stride - filled, bufEnd - bufPos)
+                    System.arraycopy(chunkBuf, bufPos, out, rowStart + filled, take)
+                    bufPos += take
+                    filled += take
+                }
+                if (!unfilterInPlace(out, rowStart, stride, 4, filterType, hasPrev = y > 0)) return null
+            }
+            return out
+        } catch (_: DataFormatException) {
+            return null
+        } finally {
+            inflater.end()
+        }
+    }
+
+    private fun inflateRgbToRgba(
+        png: ByteArray,
+        idatOffsets: List<Int>,
+        idatLengths: List<Int>,
+        width: Int,
+        height: Int,
+    ): ByteArray? {
+        val rgbStride = width * 3
+        val out = ByteArray(width * height * 4)
+        var row = ByteArray(rgbStride)
+        var prev = ByteArray(rgbStride)
+        val chunkBuf = ByteArray(65_536)
+        var bufPos = 0
+        var bufEnd = 0
+        var idatIndex = 0
+        val inflater = Inflater()
+        try {
+            fun refill(): Boolean {
+                bufPos = 0
+                bufEnd = 0
+                while (bufEnd == 0) {
+                    val n = inflater.inflate(chunkBuf, 0, chunkBuf.size)
+                    if (n > 0) {
+                        bufEnd = n
+                        return true
+                    }
+                    if (inflater.finished() || inflater.needsDictionary()) return false
+                    if (inflater.needsInput()) {
+                        if (idatIndex == idatOffsets.size) return false
+                        inflater.setInput(png, idatOffsets[idatIndex], idatLengths[idatIndex])
+                        idatIndex++
+                    }
+                }
+                return true
+            }
+            for (y in 0 until height) {
+                if (bufPos >= bufEnd && !refill()) return null
+                val filterType = chunkBuf[bufPos++].toInt() and 0xFF
+                var filled = 0
+                while (filled < rgbStride) {
+                    if (bufPos >= bufEnd && !refill()) return null
+                    val take = minOf(rgbStride - filled, bufEnd - bufPos)
+                    System.arraycopy(chunkBuf, bufPos, row, filled, take)
+                    bufPos += take
+                    filled += take
+                }
+                if (!unfilterRow(row, prev, rgbStride, 3, filterType, hasPrev = y > 0)) return null
+                var o = y * width * 4
+                var s = 0
+                for (x in 0 until width) {
+                    out[o] = row[s]
+                    out[o + 1] = row[s + 1]
+                    out[o + 2] = row[s + 2]
+                    out[o + 3] = (-1).toByte()
+                    o += 4
+                    s += 3
+                }
+                val swap = prev
+                prev = row
+                row = swap
+            }
+            return out
+        } catch (_: DataFormatException) {
+            return null
+        } finally {
+            inflater.end()
+        }
+    }
+
+    private fun unfilterInPlace(
+        buf: ByteArray,
+        rowStart: Int,
+        stride: Int,
+        bpp: Int,
+        filterType: Int,
+        hasPrev: Boolean,
+    ): Boolean {
+        val rowEnd = rowStart + stride
+        when (filterType) {
+            0 -> {}
+            1 -> {
+                for (i in rowStart + bpp until rowEnd) {
+                    buf[i] = (buf[i] + buf[i - bpp]).toByte()
+                }
+            }
+            2 -> {
+                if (hasPrev) {
+                    val prevStart = rowStart - stride
+                    for (i in 0 until stride) {
+                        buf[rowStart + i] = (buf[rowStart + i] + buf[prevStart + i]).toByte()
+                    }
+                }
+            }
+            3 -> {
+                if (hasPrev) {
+                    val prevStart = rowStart - stride
+                    val firstEnd = minOf(bpp, stride)
+                    for (i in 0 until firstEnd) {
+                        buf[rowStart + i] = (buf[rowStart + i] + ((buf[prevStart + i].toInt() and 0xFF) ushr 1)).toByte()
+                    }
+                    for (i in bpp until stride) {
+                        val a = buf[rowStart + i - bpp].toInt() and 0xFF
+                        val b = buf[prevStart + i].toInt() and 0xFF
+                        buf[rowStart + i] = (buf[rowStart + i] + ((a + b) ushr 1)).toByte()
+                    }
+                } else {
+                    for (i in rowStart + bpp until rowEnd) {
+                        buf[i] = (buf[i] + ((buf[i - bpp].toInt() and 0xFF) ushr 1)).toByte()
+                    }
+                }
+            }
+            4 -> {
+                if (hasPrev) {
+                    val prevStart = rowStart - stride
+                    val firstEnd = minOf(bpp, stride)
+                    for (i in 0 until firstEnd) {
+                        buf[rowStart + i] = (buf[rowStart + i] + buf[prevStart + i]).toByte()
+                    }
+                    for (i in bpp until stride) {
+                        val a = buf[rowStart + i - bpp].toInt() and 0xFF
+                        val b = buf[prevStart + i].toInt() and 0xFF
+                        val c = buf[prevStart + i - bpp].toInt() and 0xFF
+                        val p = a + b - c
+                        val pa = if (p >= a) p - a else a - p
+                        val pb = if (p >= b) p - b else b - p
+                        val pc = if (p >= c) p - c else c - p
+                        val pred = if (pa <= pb && pa <= pc) a else if (pb <= pc) b else c
+                        buf[rowStart + i] = (buf[rowStart + i] + pred).toByte()
+                    }
+                } else {
+                    for (i in rowStart + bpp until rowEnd) {
+                        buf[i] = (buf[i] + buf[i - bpp]).toByte()
+                    }
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun unfilterRow(
+        row: ByteArray,
+        prev: ByteArray,
+        stride: Int,
+        bpp: Int,
+        filterType: Int,
+        hasPrev: Boolean,
+    ): Boolean {
+        when (filterType) {
+            0 -> {}
+            1 -> for (i in bpp until stride) row[i] = (row[i] + row[i - bpp]).toByte()
+            2 -> if (hasPrev) for (i in 0 until stride) row[i] = (row[i] + prev[i]).toByte()
+            3 -> {
+                if (hasPrev) {
+                    val firstEnd = minOf(bpp, stride)
+                    for (i in 0 until firstEnd) row[i] = (row[i] + ((prev[i].toInt() and 0xFF) ushr 1)).toByte()
+                    for (i in bpp until stride) {
+                        val a = row[i - bpp].toInt() and 0xFF
+                        val b = prev[i].toInt() and 0xFF
+                        row[i] = (row[i] + ((a + b) ushr 1)).toByte()
+                    }
+                } else {
+                    for (i in bpp until stride) row[i] = (row[i] + ((row[i - bpp].toInt() and 0xFF) ushr 1)).toByte()
+                }
+            }
+            4 -> {
+                if (hasPrev) {
+                    val firstEnd = minOf(bpp, stride)
+                    for (i in 0 until firstEnd) row[i] = (row[i] + prev[i]).toByte()
+                    for (i in bpp until stride) {
+                        val a = row[i - bpp].toInt() and 0xFF
+                        val b = prev[i].toInt() and 0xFF
+                        val c = prev[i - bpp].toInt() and 0xFF
+                        val p = a + b - c
+                        val pa = if (p >= a) p - a else a - p
+                        val pb = if (p >= b) p - b else b - p
+                        val pc = if (p >= c) p - c else c - p
+                        val pred = if (pa <= pb && pa <= pc) a else if (pb <= pc) b else c
+                        row[i] = (row[i] + pred).toByte()
+                    }
+                } else {
+                    for (i in bpp until stride) row[i] = (row[i] + row[i - bpp]).toByte()
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    /**
+     * Pure-Kotlin scanline triangle rasterizer with top-left fill rule (crack-free shared edges)
+     * and premultiplied-alpha bilinear texture sampling. Allocates zero temporary objects.
+     */
+    private fun rasterizeMesh(
+        rgba: ByteArray,
+        width: Int,
+        height: Int,
+        boundsWidth: Int,
+        boundsHeight: Int,
+        left: Int,
+        top: Int,
+        xy: FloatArray,
+        uv: FloatArray,
+        indices: IntArray,
+        pageRgba: ByteArray,
+        pageWidth: Int,
+        pageHeight: Int,
+    ) {
+        val scaleX = width.toDouble() / boundsWidth.toDouble()
+        val scaleY = height.toDouble() / boundsHeight.toDouble()
+        val pageWf = pageWidth.toDouble()
+        val pageHf = pageHeight.toDouble()
+        val maxTexX = pageWidth - 1
+        val maxTexY = pageHeight - 1
+        val pageStride = pageWidth * 4
+        val dstStride = width * 4
+        val widthD = width.toDouble()
+        val heightD = height.toDouble()
+        val vertexLimit = minOf(xy.size, uv.size)
+        val triEnd = indices.size - 2
+        var t = 0
+        while (t < triEnd) {
+            val a = indices[t] * 2
+            val c = indices[t + 1] * 2
+            val e = indices[t + 2] * 2
+            t += 3
+            if (a < 0 || c < 0 || e < 0 || a + 1 >= vertexLimit || c + 1 >= vertexLimit || e + 1 >= vertexLimit) continue
+
+            val x0 = (xy[a].toDouble() - left) * scaleX
+            val y0 = (xy[a + 1].toDouble() - top) * scaleY
+            var x1 = (xy[c].toDouble() - left) * scaleX
+            var y1 = (xy[c + 1].toDouble() - top) * scaleY
+            var x2 = (xy[e].toDouble() - left) * scaleX
+            var y2 = (xy[e + 1].toDouble() - top) * scaleY
+
+            val u0 = uv[a].toDouble() * pageWf
+            val v0 = uv[a + 1].toDouble() * pageHf
+            var u1 = uv[c].toDouble() * pageWf
+            var v1 = uv[c + 1].toDouble() * pageHf
+            var u2 = uv[e].toDouble() * pageWf
+            var v2 = uv[e + 1].toDouble() * pageHf
+
+            if (!(x0 + y0 + x1 + y1 + x2 + y2 + u0 + v0 + u1 + v1 + u2 + v2).isFinite()) continue
+
+            var det = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+            if (abs(det) < 1e-10) continue
+            if (det < 0.0) {
+                var tmp = x1; x1 = x2; x2 = tmp
+                tmp = y1; y1 = y2; y2 = tmp
+                tmp = u1; u1 = u2; u2 = tmp
+                tmp = v1; v1 = v2; v2 = tmp
+                det = -det
+            }
+
+            val yMin = minOf(y0, minOf(y1, y2))
+            val yMax = maxOf(y0, maxOf(y1, y2))
+            if (yMax <= 0.5 || yMin >= heightD + 0.5) continue
+            val pyStart = if (yMin <= 0.5) 0 else ceil(yMin - 0.5).toInt()
+            val pyEnd = if (yMax >= heightD + 0.5) height - 1 else ceil(yMax - 0.5).toInt() - 1
+            if (pyStart > pyEnd) continue
+
+            val invDet = 1.0 / det
+            val dx1 = x1 - x0
+            val dy1 = y1 - y0
+            val dx2 = x2 - x0
+            val dy2 = y2 - y0
+            val du1 = u1 - u0
+            val dv1 = v1 - v0
+            val du2 = u2 - u0
+            val dv2 = v2 - v0
+            val dudx = (du1 * dy2 - du2 * dy1) * invDet
+            val dudy = (du2 * dx1 - du1 * dx2) * invDet
+            val dvdx = (dv1 * dy2 - dv2 * dy1) * invDet
+            val dvdy = (dv2 * dx1 - dv1 * dx2) * invDet
+
+            // Canonical upper-to-lower edge slopes so shared edges evaluate bit-identically in adjacent triangles.
+            // kind: 0 = horizontal, 1 = left edge (goes up, ay > by), -1 = right edge (goes down, ay < by).
+            val e0Kind: Int; val e0TopX: Double; val e0TopY: Double; val e0Slope: Double; val e0TopHoriz: Boolean
+            if (abs(y0 - y1) < 1e-12) {
+                e0Kind = 0; e0TopX = 0.0; e0TopY = y0; e0Slope = 0.0; e0TopHoriz = x1 > x0
+            } else if (y0 > y1) {
+                e0Kind = 1; e0TopX = x1; e0TopY = y1; e0Slope = (x0 - x1) / (y0 - y1); e0TopHoriz = false
+            } else {
+                e0Kind = -1; e0TopX = x0; e0TopY = y0; e0Slope = (x1 - x0) / (y1 - y0); e0TopHoriz = false
+            }
+
+            val e1Kind: Int; val e1TopX: Double; val e1TopY: Double; val e1Slope: Double; val e1TopHoriz: Boolean
+            if (abs(y1 - y2) < 1e-12) {
+                e1Kind = 0; e1TopX = 0.0; e1TopY = y1; e1Slope = 0.0; e1TopHoriz = x2 > x1
+            } else if (y1 > y2) {
+                e1Kind = 1; e1TopX = x2; e1TopY = y2; e1Slope = (x1 - x2) / (y1 - y2); e1TopHoriz = false
+            } else {
+                e1Kind = -1; e1TopX = x1; e1TopY = y1; e1Slope = (x2 - x1) / (y2 - y1); e1TopHoriz = false
+            }
+
+            val e2Kind: Int; val e2TopX: Double; val e2TopY: Double; val e2Slope: Double; val e2TopHoriz: Boolean
+            if (abs(y2 - y0) < 1e-12) {
+                e2Kind = 0; e2TopX = 0.0; e2TopY = y2; e2Slope = 0.0; e2TopHoriz = x0 > x2
+            } else if (y2 > y0) {
+                e2Kind = 1; e2TopX = x0; e2TopY = y0; e2Slope = (x2 - x0) / (y2 - y0); e2TopHoriz = false
+            } else {
+                e2Kind = -1; e2TopX = x2; e2TopY = y2; e2Slope = (x0 - x2) / (y0 - y2); e2TopHoriz = false
+            }
+
+            for (py in pyStart..pyEnd) {
+                val y = py + 0.5
+                var pxMin = 0
+                var pxMax = width - 1
+
+                when (e0Kind) {
+                    0 -> if (if (e0TopHoriz) y < e0TopY else y >= e0TopY) continue
+                    1 -> {
+                        val xe = e0TopX + (y - e0TopY) * e0Slope
+                        if (xe > widthD) continue
+                        if (xe > 0.0) {
+                            val v = ceil(xe - 0.5).toInt()
+                            if (v > pxMin) pxMin = v
+                        }
+                    }
+                    else -> {
+                        val xe = e0TopX + (y - e0TopY) * e0Slope
+                        if (xe <= 0.0) continue
+                        if (xe < widthD) {
+                            val v = ceil(xe - 0.5).toInt() - 1
+                            if (v < pxMax) pxMax = v
+                        }
+                    }
+                }
+
+                when (e1Kind) {
+                    0 -> if (if (e1TopHoriz) y < e1TopY else y >= e1TopY) continue
+                    1 -> {
+                        val xe = e1TopX + (y - e1TopY) * e1Slope
+                        if (xe > widthD) continue
+                        if (xe > 0.0) {
+                            val v = ceil(xe - 0.5).toInt()
+                            if (v > pxMin) pxMin = v
+                        }
+                    }
+                    else -> {
+                        val xe = e1TopX + (y - e1TopY) * e1Slope
+                        if (xe <= 0.0) continue
+                        if (xe < widthD) {
+                            val v = ceil(xe - 0.5).toInt() - 1
+                            if (v < pxMax) pxMax = v
+                        }
+                    }
+                }
+
+                when (e2Kind) {
+                    0 -> if (if (e2TopHoriz) y < e2TopY else y >= e2TopY) continue
+                    1 -> {
+                        val xe = e2TopX + (y - e2TopY) * e2Slope
+                        if (xe > widthD) continue
+                        if (xe > 0.0) {
+                            val v = ceil(xe - 0.5).toInt()
+                            if (v > pxMin) pxMin = v
+                        }
+                    }
+                    else -> {
+                        val xe = e2TopX + (y - e2TopY) * e2Slope
+                        if (xe <= 0.0) continue
+                        if (xe < widthD) {
+                            val v = ceil(xe - 0.5).toInt() - 1
+                            if (v < pxMax) pxMax = v
+                        }
+                    }
+                }
+
+                if (pxMin > pxMax) continue
+
+                val rx = (pxMin + 0.5) - x0
+                val ry = y - y0
+                var u = u0 + rx * dudx + ry * dudy
+                var v = v0 + rx * dvdx + ry * dvdy
+                var dst = py * dstStride + pxMin * 4
+
+                for (px in pxMin..pxMax) {
+                    if (u >= -1e-4 && u <= pageWf + 1e-4 && v >= -1e-4 && v <= pageHf + 1e-4) {
+                        val tx = u - 0.5
+                        val ty = v - 0.5
+                        var ix0 = floor(tx).toInt()
+                        var iy0 = floor(ty).toInt()
+                        var wx = ((tx - ix0) * 256.0 + 0.5).toInt()
+                        var wy = ((ty - iy0) * 256.0 + 0.5).toInt()
+                        if (wx >= 256) { ix0++; wx = 0 }
+                        if (wy >= 256) { iy0++; wy = 0 }
+
+                        val sr: Int
+                        val sg: Int
+                        val sb: Int
+                        val sa: Int
+                        if (wx == 0 && wy == 0) {
+                            val cx = if (ix0 < 0) 0 else if (ix0 > maxTexX) maxTexX else ix0
+                            val cy = if (iy0 < 0) 0 else if (iy0 > maxTexY) maxTexY else iy0
+                            val src = cy * pageStride + cx * 4
+                            sa = pageRgba[src + 3].toInt() and 0xFF
+                            if (sa == 0) {
+                                u += dudx; v += dvdx; dst += 4
+                                continue
+                            }
+                            sr = pageRgba[src].toInt() and 0xFF
+                            sg = pageRgba[src + 1].toInt() and 0xFF
+                            sb = pageRgba[src + 2].toInt() and 0xFF
+                        } else {
+                            val cx0 = if (ix0 < 0) 0 else if (ix0 > maxTexX) maxTexX else ix0
+                            val cx1 = if (ix0 + 1 < 0) 0 else if (ix0 + 1 > maxTexX) maxTexX else ix0 + 1
+                            val cy0 = if (iy0 < 0) 0 else if (iy0 > maxTexY) maxTexY else iy0
+                            val cy1 = if (iy0 + 1 < 0) 0 else if (iy0 + 1 > maxTexY) maxTexY else iy0 + 1
+                            val row0 = cy0 * pageStride
+                            val row1 = cy1 * pageStride
+                            val s00 = row0 + cx0 * 4
+                            val s10 = row0 + cx1 * 4
+                            val s01 = row1 + cx0 * 4
+                            val s11 = row1 + cx1 * 4
+
+                            val a00 = pageRgba[s00 + 3].toInt() and 0xFF
+                            val a10 = pageRgba[s10 + 3].toInt() and 0xFF
+                            val a01 = pageRgba[s01 + 3].toInt() and 0xFF
+                            val a11 = pageRgba[s11 + 3].toInt() and 0xFF
+                            if ((a00 or a10 or a01 or a11) == 0) {
+                                u += dudx; v += dvdx; dst += 4
+                                continue
+                            }
+                            val invWx = 256 - wx
+                            val invWy = 256 - wy
+                            val w00 = invWx * invWy
+                            val w10 = wx * invWy
+                            val w01 = invWx * wy
+                            val w11 = wx * wy
+
+                            if ((a00 and a10 and a01 and a11) == 255) {
+                                sr = (w00 * (pageRgba[s00].toInt() and 0xFF) + w10 * (pageRgba[s10].toInt() and 0xFF) +
+                                    w01 * (pageRgba[s01].toInt() and 0xFF) + w11 * (pageRgba[s11].toInt() and 0xFF) + 32768) ushr 16
+                                sg = (w00 * (pageRgba[s00 + 1].toInt() and 0xFF) + w10 * (pageRgba[s10 + 1].toInt() and 0xFF) +
+                                    w01 * (pageRgba[s01 + 1].toInt() and 0xFF) + w11 * (pageRgba[s11 + 1].toInt() and 0xFF) + 32768) ushr 16
+                                sb = (w00 * (pageRgba[s00 + 2].toInt() and 0xFF) + w10 * (pageRgba[s10 + 2].toInt() and 0xFF) +
+                                    w01 * (pageRgba[s01 + 2].toInt() and 0xFF) + w11 * (pageRgba[s11 + 2].toInt() and 0xFF) + 32768) ushr 16
+                                sa = 255
+                            } else {
+                                val wa00 = w00 * a00
+                                val wa10 = w10 * a10
+                                val wa01 = w01 * a01
+                                val wa11 = w11 * a11
+                                val aSum = wa00 + wa10 + wa01 + wa11
+                                sa = (aSum + 32768) ushr 16
+                                if (sa == 0) {
+                                    u += dudx; v += dvdx; dst += 4
+                                    continue
+                                }
+                                val half = aSum.toLong() ushr 1
+                                sr = ((wa00.toLong() * (pageRgba[s00].toInt() and 0xFF) + wa10.toLong() * (pageRgba[s10].toInt() and 0xFF) +
+                                    wa01.toLong() * (pageRgba[s01].toInt() and 0xFF) + wa11.toLong() * (pageRgba[s11].toInt() and 0xFF) + half) / aSum).toInt()
+                                sg = ((wa00.toLong() * (pageRgba[s00 + 1].toInt() and 0xFF) + wa10.toLong() * (pageRgba[s10 + 1].toInt() and 0xFF) +
+                                    wa01.toLong() * (pageRgba[s01 + 1].toInt() and 0xFF) + wa11.toLong() * (pageRgba[s11 + 1].toInt() and 0xFF) + half) / aSum).toInt()
+                                sb = ((wa00.toLong() * (pageRgba[s00 + 2].toInt() and 0xFF) + wa10.toLong() * (pageRgba[s10 + 2].toInt() and 0xFF) +
+                                    wa01.toLong() * (pageRgba[s01 + 2].toInt() and 0xFF) + wa11.toLong() * (pageRgba[s11 + 2].toInt() and 0xFF) + half) / aSum).toInt()
+                            }
+                        }
+
+                        val dstA = rgba[dst + 3].toInt() and 0xFF
+                        if (dstA == 0 || sa == 255) {
+                            rgba[dst] = sr.toByte()
+                            rgba[dst + 1] = sg.toByte()
+                            rgba[dst + 2] = sb.toByte()
+                            rgba[dst + 3] = sa.toByte()
+                        } else {
+                            val invSa = 255 - sa
+                            val outA = sa + ((dstA * invSa + 127) / 255)
+                            if (outA > 0) {
+                                val srcW = sa * 255
+                                val dstW = dstA * invSa
+                                val denom = srcW + dstW
+                                val half = denom ushr 1
+                                val dstR = rgba[dst].toInt() and 0xFF
+                                val dstG = rgba[dst + 1].toInt() and 0xFF
+                                val dstB = rgba[dst + 2].toInt() and 0xFF
+                                rgba[dst] = ((sr * srcW + dstR * dstW + half) / denom).toByte()
+                                rgba[dst + 1] = ((sg * srcW + dstG * dstW + half) / denom).toByte()
+                                rgba[dst + 2] = ((sb * srcW + dstB * dstW + half) / denom).toByte()
+                                rgba[dst + 3] = outA.toByte()
+                            }
+                        }
+                    }
+                    u += dudx
+                    v += dvdx
+                    dst += 4
+                }
+            }
         }
     }
 
