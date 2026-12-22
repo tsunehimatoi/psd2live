@@ -17,7 +17,7 @@ internal sealed interface DrawableAction {
 
 	/**
 	 * The backend has never seen this drawable - an Object-mode duplicate, or one skipped at load for
-	 * having no geometry. Upload it whole. Never part of the load-time glue layout, so it welds nothing.
+	 * having no geometry. Upload it whole.
 	 */
 	class Upload(val drawable: Drawable) : DrawableAction {
 		override val drawableId: DrawableId get() = drawable.id

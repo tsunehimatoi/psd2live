@@ -8,11 +8,8 @@ import org.lwjgl.opengl.GL15
 import org.lwjgl.opengl.GL20
 import org.lwjgl.opengl.GL21
 import org.lwjgl.opengl.GL30
-import org.lwjgl.opengl.GL31
 import org.lwjgl.opengl.GL32
 import io.github.psd2live.document.art.RasterImage
-import io.github.psd2live.render.device.DeformCapturePipeline
-import io.github.psd2live.render.device.DeformedPositionStore
 import io.github.psd2live.render.device.FrameEncoder
 import io.github.psd2live.render.device.GpuMesh
 import io.github.psd2live.render.device.GpuTexture
@@ -34,13 +31,10 @@ import io.github.psd2live.render.glsl.axisFragmentShader
 import io.github.psd2live.render.glsl.axisVertexShader
 import io.github.psd2live.render.glsl.compositeFragmentShader
 import io.github.psd2live.render.glsl.compositeVertexShader
-import io.github.psd2live.render.glsl.glueVertexShader
 import io.github.psd2live.render.glsl.gridFragmentShader
 import io.github.psd2live.render.glsl.gridVertexShader
 import io.github.psd2live.render.glsl.puppetFragmentShader
 import io.github.psd2live.render.glsl.puppetVertexShader
-import io.github.psd2live.render.glsl.tfDeformVertexShader
-import io.github.psd2live.render.glsl.tfDiscardFragmentShader
 import io.github.psd2live.rig.eval.flipRowsVertically
 import java.nio.ByteBuffer
 
@@ -52,9 +46,7 @@ import java.nio.ByteBuffer
  * assumes a GL context is current on the calling thread; the host makes it so.
  *
  * A near-transliteration of this becomes the Android GLES 3.0 device: the calls are the same, differing
- * only in binding style (LWJGL statics vs the GLES out-param form) and the one place GLES 3.0 lacks a
- * texture buffer (the glue store, [createDeformedPositionStore], where the GLES port repacks as a 2D
- * texture behind [DeformedPositionStore]).
+ * only in binding style (LWJGL statics vs the GLES out-param form).
  */
 class GlRenderDevice : RenderDevice, AutoCloseable {
 	// An empty VAO for the attribute-less draws (grid, axis lines, atlas page): a core profile still
@@ -63,7 +55,6 @@ class GlRenderDevice : RenderDevice, AutoCloseable {
 
 	// Pipelines are immutable and reused every frame, so they are cached by their spec rather than rebuilt.
 	private val renderPipelines = HashMap<RenderPipelineSpec, GlRenderPipeline>()
-	private var deformCapturePipeline: GlDeformCapturePipeline? = null
 
 	private fun ensureEmptyVao(): Int {
 		if (emptyVao == 0) {
@@ -144,20 +135,6 @@ class GlRenderDevice : RenderDevice, AutoCloseable {
 		GL20.glEnableVertexAttribArray(1)
 		GL20.glVertexAttribPointer(1, 2, GL11.GL_FLOAT, false, 2 * Float.SIZE_BYTES, 0L)
 
-		var glueVbo = 0
-		spec.glueAttributes?.let { attributes ->
-			glueVbo = GL15.glGenBuffers()
-			GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, glueVbo)
-			GL15.glBufferData(GL15.GL_ARRAY_BUFFER, interleaveGlueAttributes(attributes), GL15.GL_STATIC_DRAW)
-			val stride = 3 * Int.SIZE_BYTES
-			GL20.glEnableVertexAttribArray(2)
-			GL30.glVertexAttribIPointer(2, 1, GL11.GL_INT, stride, 0L)
-			GL20.glEnableVertexAttribArray(3)
-			GL30.glVertexAttribIPointer(3, 1, GL11.GL_INT, stride, Int.SIZE_BYTES.toLong())
-			GL20.glEnableVertexAttribArray(4)
-			GL20.glVertexAttribPointer(4, 1, GL11.GL_FLOAT, false, stride, (2 * Int.SIZE_BYTES).toLong())
-		}
-
 		var indexEbo = 0
 		if (spec.indices.isNotEmpty()) {
 			val indexBuffer =
@@ -171,7 +148,7 @@ class GlRenderDevice : RenderDevice, AutoCloseable {
 		}
 
 		GL30.glBindVertexArray(0)
-		return GlMesh(vao, positionVbo, uvVbo, glueVbo, indexEbo, vertexCount, spec.indices.size)
+		return GlMesh(vao, positionVbo, uvVbo, indexEbo, vertexCount, spec.indices.size)
 	}
 
 	override fun updateMeshPositions(mesh: GpuMesh, restPositions: FloatArray) {
@@ -228,36 +205,11 @@ class GlRenderDevice : RenderDevice, AutoCloseable {
 		}
 	}
 
-	override fun createDeformedPositionStore(vertexCapacity: Int): DeformedPositionStore {
-		val buffer = GL15.glGenBuffers()
-		GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, buffer)
-		GL15.glBufferData(GL31.GL_TEXTURE_BUFFER, vertexCapacity.toLong() * 2 * Float.SIZE_BYTES, GL15.GL_DYNAMIC_COPY)
-		val textureBuffer = GL11.glGenTextures()
-		GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, textureBuffer)
-		GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER, GL30.GL_RG32F, buffer)
-		return GlDeformedPositionStore(buffer, textureBuffer, vertexCapacity)
-	}
-
 	override fun createRenderPipeline(spec: RenderPipelineSpec): RenderPipeline =
 		renderPipelines.getOrPut(spec) {
 			val (vertexSource, fragmentSource) = sourcesFor(spec.purpose)
 			val program = linkGlProgram(vertexSource, fragmentSource, spec.purpose.name)
 			GlRenderPipeline(program, spec.blend, spec.cullBackFaces, GlUniformLocations(program))
-		}
-
-	override fun createDeformCapturePipeline(): DeformCapturePipeline =
-		deformCapturePipeline ?: run {
-			val program = attachGlShaders(tfDeformVertexShader(DIALECT), tfDiscardFragmentShader(DIALECT))
-			GL30.glTransformFeedbackVaryings(program, arrayOf("outWorld"), GL30.GL_INTERLEAVED_ATTRIBS)
-			GL20.glLinkProgram(program)
-			val linked = GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) != GL11.GL_FALSE
-			detachAndDeleteShaders(program)
-			if (!linked) {
-				val log = GL20.glGetProgramInfoLog(program)
-				GL20.glDeleteProgram(program)
-				error("deform-capture program link failed: $log")
-			}
-			GlDeformCapturePipeline(program, GlUniformLocations(program)).also { deformCapturePipeline = it }
 		}
 
 	/** Frees cached programs, the empty VAO, and recycled PBOs while this context is current. */
@@ -266,8 +218,6 @@ class GlRenderDevice : RenderDevice, AutoCloseable {
 			GL20.glDeleteProgram(pipeline.program)
 		}
 		renderPipelines.clear()
-		deformCapturePipeline?.let { GL20.glDeleteProgram(it.program) }
-		deformCapturePipeline = null
 		if (emptyVao != 0) {
 			GL30.glDeleteVertexArrays(emptyVao)
 			emptyVao = 0
@@ -287,18 +237,9 @@ class GlRenderDevice : RenderDevice, AutoCloseable {
 		GL30.glDeleteVertexArrays(glMesh.vao)
 		GL15.glDeleteBuffers(glMesh.positionVbo)
 		GL15.glDeleteBuffers(glMesh.uvVbo)
-		if (glMesh.glueVbo != 0) {
-			GL15.glDeleteBuffers(glMesh.glueVbo)
-		}
 		if (glMesh.indexEbo != 0) {
 			GL15.glDeleteBuffers(glMesh.indexEbo)
 		}
-	}
-
-	override fun destroyDeformedPositionStore(store: DeformedPositionStore) {
-		val glStore = store as GlDeformedPositionStore
-		GL15.glDeleteBuffers(glStore.buffer)
-		GL11.glDeleteTextures(glStore.textureBuffer)
 	}
 
 	override fun destroyRenderTarget(target: RenderTarget) {
@@ -501,7 +442,6 @@ class GlRenderDevice : RenderDevice, AutoCloseable {
 	private fun sourcesFor(purpose: PipelinePurpose): Pair<String, String> =
 		when (purpose) {
 			PipelinePurpose.PuppetDeformDraw -> puppetVertexShader(DIALECT) to puppetFragmentShader(DIALECT)
-			PipelinePurpose.PuppetGlueDraw -> glueVertexShader(DIALECT) to puppetFragmentShader(DIALECT)
 			PipelinePurpose.AtlasPageDraw -> atlasPageVertexShader(DIALECT) to puppetFragmentShader(DIALECT)
 			PipelinePurpose.GridBackdrop -> gridVertexShader(DIALECT) to gridFragmentShader(DIALECT)
 			PipelinePurpose.WorldAxisLine -> axisVertexShader(DIALECT) to axisFragmentShader(DIALECT)
@@ -568,29 +508,6 @@ class GlRenderDevice : RenderDevice, AutoCloseable {
 
 /** This backend is desktop OpenGL 3.3 core; the shared GLSL is emitted for it. */
 private val DIALECT = GlslDialect.Core330
-
-/**
- * Interleaves a mesh's planned weld attributes into the 12-byte-per-vertex form the glue VAO reads:
- * int partner global index, int glue index, float weld weight, in the native byte order [BufferUtils]
- * allocates - which is what `glVertexAttribIPointer` reads back.
- *
- * The layout is GL's; `io.github.psd2live.rig.eval.planGlueLayout` decided the values.  A free function, not
- * a device method, since it touches no device state.
- *
- * @param GlueVertexAttributes attributes The mesh's planned per-vertex weld attributes.
- * @return ByteBuffer The interleaved buffer, flipped and ready to upload.
- */
-private fun interleaveGlueAttributes(attributes: io.github.psd2live.rig.eval.GlueVertexAttributes): ByteBuffer {
-	val vertexCount = attributes.partnerIndex.size
-	val buffer = BufferUtils.createByteBuffer(vertexCount * 3 * Int.SIZE_BYTES)
-	for (vertexIndex in 0 until vertexCount) {
-		buffer.putInt(attributes.partnerIndex[vertexIndex])
-		buffer.putInt(attributes.glueIndex[vertexIndex])
-		buffer.putFloat(attributes.weldWeight[vertexIndex])
-	}
-	buffer.flip()
-	return buffer
-}
 
 /**
  * Links a GL program from vertex + fragment source, throwing with the info log on failure.

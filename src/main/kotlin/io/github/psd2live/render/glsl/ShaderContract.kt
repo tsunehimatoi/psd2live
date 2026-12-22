@@ -30,28 +30,18 @@ internal const val MAX_CORNERS = 16
 internal const val MAX_BLEND_CORNERS = 32
 
 /**
- * The most glue affecters one model can weld on the GPU.
- *
- * Sizes the `glueIntensity` uniform array.  A model's glue #65 and beyond render UNWELDED rather than
- * failing - the renderer drops them when resolving the pose.  A shader contract, so raising it means
- * raising the array here and re-checking the uniform budget, not just editing a number.
- */
-internal const val MAX_GLUES = io.github.psd2live.rig.eval.MAX_GLUES
-
-/**
  * How strongly a selected drawable tints toward the selection accent (0 = untinted, 1 = fully the accent).
  * A subtle wash, so the art stays readable under the highlight.
  */
 internal const val SELECTION_TINT_STRENGTH = 0.35f
 
 // Texture units, shared across every program so the per-mesh deform uniforms can be set the same way
-// regardless of which program is bound. atlas/mask are fragment-stage; delta/cp/position are
-// vertex-stage (texture fetch).
+// regardless of which program is bound. atlas/mask are fragment-stage; delta/cp are vertex-stage
+// (texture fetch).
 internal const val UNIT_ATLAS = 0
 internal const val UNIT_MASK = 1
 internal const val UNIT_DELTA = 2
 internal const val UNIT_CP = 3
-internal const val UNIT_POSITION = 4
 
 // The composite pass's two extra fragment samplers: the rendered layer (the isolated subtree's
 // buffer) and the destination snapshot it blends against.

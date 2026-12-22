@@ -247,4 +247,225 @@ class NativeDeformPrimitivesCoreTest {
         assertTrue(a.influences.any { it.groupId == "GlueLegacy" && it.blendMode == InfluenceBlendMode.WEIGHTED_SUM })
         assertTrue(b.influences.any { it.groupId == "GlueLegacy" && it.blendMode == InfluenceBlendMode.WEIGHTED_SUM })
     }
+
+    private fun twoPointDrawable(
+        id: String,
+        positions: FloatArray,
+        parent: DeformerId? = null,
+        geometryGrid: KeyformGrid<MeshDeltaForm>? = null,
+        blendShapes: List<BlendShapeBinding<MeshForm>> = emptyList(),
+    ): Drawable = Drawable(
+        id = DrawableId(id),
+        name = id,
+        parentDeformerId = parent,
+        blendMode = BlendMode.Normal,
+        maskedBy = emptyList(),
+        mesh = DrawableMesh(
+            positions = positions,
+            uvs = FloatArray(positions.size),
+            indices = intArrayOf(0, 1, 2),
+        ),
+        geometryGrid = geometryGrid,
+        blendShapes = blendShapes,
+        drawOrder = 500f,
+    )
+
+    @Test
+    fun liftAllLegacyGluesPreservesSourceBlendShapesIntoLocalShapes() {
+        val paramId = ParameterId("ParamSmile")
+        val param = Parameter(paramId, "Smile", min = 0f, max = 1f, default = 0f)
+        val meshA = twoPointDrawable("MeshA", floatArrayOf(0f, 0f, 10f, 0f, 0f, 10f))
+        val blendForm = MeshForm(positionDeltas = floatArrayOf(20f, 40f, 0f, 0f, 0f, 0f))
+        val meshB = twoPointDrawable(
+            "MeshB",
+            floatArrayOf(100f, 50f, 110f, 50f, 100f, 60f),
+            blendShapes = listOf(
+                BlendShapeBinding(
+                    parameterId = paramId,
+                    keys = floatArrayOf(0f, 1f),
+                    neutralIndex = 0,
+                    forms = listOf(null, blendForm),
+                ),
+            ),
+        )
+        val glue = Glue(
+            meshA = DrawableId("MeshA"),
+            meshB = DrawableId("MeshB"),
+            pairs = listOf(GluePair(indexA = 0, indexB = 0, weightA = 0.5f, weightB = 0.5f)),
+            intensity = 1f,
+            id = "GlueBlend",
+        )
+        val model = PuppetModel(
+            parameters = listOf(param),
+            parts = emptyList(),
+            deformers = emptyList(),
+            drawables = listOf(meshA, meshB),
+            glues = listOf(glue),
+            rootChildren = listOf(OrgChild.Drawable(meshA.id), OrgChild.Drawable(meshB.id)),
+            rootPartId = null,
+            canvasWidth = 400f,
+            canvasHeight = 400f,
+        ).withDerivedRenderRoot()
+
+        val lifted = DeformInfluenceJournal.liftAllLegacyGlues(model)
+        assertTrue(lifted.glues.isEmpty())
+        val liftedA = lifted.drawables.single { it.id == DrawableId("MeshA") }
+        val inflA = liftedA.influences.single()
+        assertEquals(1, inflA.localShapes.size, "Source blendShapes must be sliced into DeformInfluence.localShapes")
+        assertContentEquals(floatArrayOf(20f, 40f), inflA.localShapes.single().forms[1]!!.positionDeltas)
+
+        // At ParamSmile = 1: A0 = (0, 0), B0 = (120, 90) -> welded midpoint = (60, 45), world Y negated = (60, -45).
+        val eval = RigDeformationEvaluator()
+        val liftedPos = eval.evaluate(lifted, mapOf(paramId to 1f)).worldPositions.getValue(DrawableId("MeshA"))
+        assertEquals(60f, liftedPos[0], 1e-4f)
+        assertEquals(-45f, liftedPos[1], 1e-4f)
+
+        // Direct in-memory evaluation of unlifted PuppetModel with model.glues must match identically.
+        val directPos = eval.evaluate(model, mapOf(paramId to 1f)).worldPositions.getValue(DrawableId("MeshA"))
+        assertContentEquals(liftedPos, directPos)
+    }
+
+    @Test
+    fun liftAllLegacyGluesExpandsChainedSeamsWithExactCrossTermsAndOrder() {
+        val meshA = twoPointDrawable("MeshA", floatArrayOf(0f, 0f, 10f, 0f, 0f, 10f))
+        val meshB = twoPointDrawable("MeshB", floatArrayOf(100f, 0f, 110f, 0f, 100f, 10f))
+        val meshC = twoPointDrawable("MeshC", floatArrayOf(200f, 100f, 210f, 100f, 200f, 110f))
+        // Step 1: A0 <-> B0 (wA = 0.5, wB = 0.4) -> A0' = 0.5*A0 + 0.5*B0 = (50, 0), B0_1 = 0.6*B0 + 0.4*A0 = (60, 0)
+        // Step 2: B0 <-> C0 (wB = 0.25, wC = 0.5) ->
+        //   B0'' = 0.75*B0_1 + 0.25*C0 = 0.75*(60, 0) + 0.25*(200, 100) = (95, 25)
+        //   C0'  = 0.5*C0 + 0.5*B0_1  = 0.5*(200, 100) + 0.5*(60, 0)    = (130, 50)
+        val glue1 = Glue(
+            meshA = DrawableId("MeshA"),
+            meshB = DrawableId("MeshB"),
+            pairs = listOf(GluePair(0, 0, weightA = 0.5f, weightB = 0.4f)),
+            intensity = 1f,
+            id = "GlueAB",
+        )
+        val glue2 = Glue(
+            meshA = DrawableId("MeshB"),
+            meshB = DrawableId("MeshC"),
+            pairs = listOf(GluePair(0, 0, weightA = 0.25f, weightB = 0.5f)),
+            intensity = 1f,
+            id = "GlueBC",
+        )
+        val model = PuppetModel(
+            parameters = emptyList(),
+            parts = emptyList(),
+            deformers = emptyList(),
+            drawables = listOf(meshA, meshB, meshC),
+            glues = listOf(glue1, glue2),
+            rootChildren = listOf(OrgChild.Drawable(meshA.id), OrgChild.Drawable(meshB.id), OrgChild.Drawable(meshC.id)),
+            rootPartId = null,
+            canvasWidth = 400f,
+            canvasHeight = 400f,
+        ).withDerivedRenderRoot()
+
+        val lifted = DeformInfluenceJournal.liftAllLegacyGlues(model)
+        assertTrue(lifted.glues.isEmpty())
+        val liftedC = lifted.drawables.single { it.id == DrawableId("MeshC") }
+        // C0 must receive exact cross-terms from BOTH A (order 0) and B (order 1).
+        assertEquals(2, liftedC.influences.size)
+        assertTrue(liftedC.influences.any { it.order == 0 && it.groupId == "GlueAB" })
+        assertTrue(liftedC.influences.any { it.order == 1 && it.groupId == "GlueBC" })
+
+        val evaluated = RigDeformationEvaluator().evaluate(lifted, emptyMap()).worldPositions
+        val posA = evaluated.getValue(DrawableId("MeshA"))
+        val posB = evaluated.getValue(DrawableId("MeshB"))
+        val posC = evaluated.getValue(DrawableId("MeshC"))
+        assertEquals(50f, posA[0], 1e-4f)
+        assertEquals(0f, posA[1], 1e-4f)
+        assertEquals(95f, posB[0], 1e-4f)
+        assertEquals(-25f, posB[1], 1e-4f)
+        assertEquals(130f, posC[0], 1e-4f)
+        assertEquals(-50f, posC[1], 1e-4f)
+    }
+
+    @Test
+    fun liftAllLegacyGluesHandlesSelfSeamsWithoutDroppingEitherSide() {
+        val meshA = twoPointDrawable("MeshA", floatArrayOf(0f, 0f, 50f, 0f, 100f, 20f))
+        // Self-seam on MeshA between v0=(0,0) and v2=(100,20):
+        //   v0' = v0 + (v2 - v0) * 0.4 = (40, 8)
+        //   v2' = v2 + (v0 - v2) * 0.6 = (40, 8)
+        val selfGlue = Glue(
+            meshA = DrawableId("MeshA"),
+            meshB = DrawableId("MeshA"),
+            pairs = listOf(GluePair(indexA = 0, indexB = 2, weightA = 0.4f, weightB = 0.6f)),
+            intensity = 1f,
+            id = "GlueSelf",
+        )
+        val model = PuppetModel(
+            parameters = emptyList(),
+            parts = emptyList(),
+            deformers = emptyList(),
+            drawables = listOf(meshA),
+            glues = listOf(selfGlue),
+            rootChildren = listOf(OrgChild.Drawable(meshA.id)),
+            rootPartId = null,
+            canvasWidth = 400f,
+            canvasHeight = 400f,
+        ).withDerivedRenderRoot()
+
+        val lifted = DeformInfluenceJournal.liftAllLegacyGlues(model)
+        assertTrue(lifted.glues.isEmpty())
+        val liftedA = lifted.drawables.single()
+        assertTrue(liftedA.influences.isNotEmpty())
+        val touchedTargets = liftedA.influences.flatMap { it.vertexIndices.toList() }.toSet()
+        assertEquals(setOf(0, 2), touchedTargets, "Both v0 and v2 must be preserved on a self-seam")
+
+        val pos = RigDeformationEvaluator().evaluate(lifted, emptyMap()).worldPositions.getValue(DrawableId("MeshA"))
+        assertEquals(40f, pos[0], 1e-4f)
+        assertEquals(-8f, pos[1], 1e-4f)
+        assertEquals(40f, pos[4], 1e-4f)
+        assertEquals(-8f, pos[5], 1e-4f)
+    }
+
+    @Test
+    fun liftAllLegacyGluesDoesNotDoubleMultiplyStaticIntensityWhenDynamicTrackIsPresent() {
+        val paramId = ParameterId("ParamGlue")
+        val param = Parameter(paramId, "Glue", min = 0f, max = 1f, default = 0f)
+        val meshA = twoPointDrawable("MeshA", floatArrayOf(0f, 0f, 10f, 0f, 0f, 10f))
+        val meshB = twoPointDrawable("MeshB", floatArrayOf(100f, 0f, 110f, 0f, 100f, 10f))
+        val track = KeyformGrid<ChannelValue>(
+            axes = listOf(KeyformAxis(paramId, floatArrayOf(0f, 1f))),
+            cells = listOf(
+                KeyformCell(intArrayOf(0), ChannelValue.Scalar(0f)),
+                KeyformCell(intArrayOf(1), ChannelValue.Scalar(0.8f)),
+            ),
+        )
+        // Static glue.intensity = 0.5f, but dynamic track overrides it: at ParamGlue=1, effective intensity is 0.8f (NOT 0.4f).
+        val glue = Glue(
+            meshA = DrawableId("MeshA"),
+            meshB = DrawableId("MeshB"),
+            pairs = listOf(GluePair(0, 0, weightA = 0.5f, weightB = 0.5f)),
+            channelGrids = ChannelGrids(mapOf(FormChannel.GLUE_INTENSITY to track)),
+            intensity = 0.5f,
+            id = "GlueDynamic",
+        )
+        val model = PuppetModel(
+            parameters = listOf(param),
+            parts = emptyList(),
+            deformers = emptyList(),
+            drawables = listOf(meshA, meshB),
+            glues = listOf(glue),
+            rootChildren = listOf(OrgChild.Drawable(meshA.id), OrgChild.Drawable(meshB.id)),
+            rootPartId = null,
+            canvasWidth = 400f,
+            canvasHeight = 400f,
+        ).withDerivedRenderRoot()
+
+        val lifted = DeformInfluenceJournal.liftAllLegacyGlues(model)
+        val liftedA = lifted.drawables.single { it.id == DrawableId("MeshA") }
+        val inflA = liftedA.influences.single()
+        assertEquals(1f, inflA.intensity, 1e-6f, "Static intensity must be 1f when dynamic intensity channel is present")
+        assertEquals(1, inflA.intensityChannels.size)
+
+        val eval = RigDeformationEvaluator()
+        // At ParamGlue = 0: track = 0 -> A0 stays at 0
+        val pos0 = eval.evaluate(lifted, mapOf(paramId to 0f)).worldPositions.getValue(DrawableId("MeshA"))
+        assertEquals(0f, pos0[0], 1e-4f)
+
+        // At ParamGlue = 1: track = 0.8 -> A0 = 0 + (100 - 0) * 0.5 * 0.8 = 40 (NOT 20!)
+        val pos1 = eval.evaluate(lifted, mapOf(paramId to 1f)).worldPositions.getValue(DrawableId("MeshA"))
+        assertEquals(40f, pos1[0], 1e-4f)
+    }
 }

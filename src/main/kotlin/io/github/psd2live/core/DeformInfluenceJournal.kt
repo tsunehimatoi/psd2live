@@ -334,92 +334,14 @@ internal object DeformInfluenceJournal {
      * Losslessly lifts a legacy cross-mesh [glue] into independent per-mesh [DeformInfluence] bindings
      * on [glue.meshA] and [glue.meshB] (zero cross-mesh vertex reads).
      */
-    fun liftLegacyGlue(model: PuppetModel, glue: Glue): PuppetModel {
-        val drawableA = model.drawables.firstOrNull { it.id == glue.meshA } ?: return model
-        val drawableB = model.drawables.firstOrNull { it.id == glue.meshB } ?: return model
-        val meshA = drawableA.mesh ?: return model
-        val meshB = drawableB.mesh ?: return model
-        val intensityChannels = glue.channelGrids[FormChannel.GLUE_INTENSITY]?.let(::listOf).orEmpty()
-        val stem = glue.id ?: "glue:${glue.meshA.raw}:${glue.meshB.raw}"
-
-        fun buildSide(
-            ownDrawable: Drawable,
-            otherDrawable: Drawable,
-            otherMesh: DrawableMesh,
-            suffix: String,
-            ownIndex: (GluePair) -> Int,
-            otherIndex: (GluePair) -> Int,
-            ownWeight: (GluePair) -> Float,
-        ): DeformInfluence? {
-            val idx = ArrayList<Int>()
-            val w = ArrayList<Float>()
-            val restPos = ArrayList<Float>()
-            for (pair in glue.pairs) {
-                val weight = ownWeight(pair)
-                val oi = ownIndex(pair)
-                val ti = otherIndex(pair)
-                if (weight == 0f || oi !in 0 until ownDrawable.mesh!!.vertexCount || ti !in 0 until otherMesh.vertexCount) continue
-                idx += oi
-                w += weight
-                restPos += otherMesh.positions[ti * 2]
-                restPos += otherMesh.positions[ti * 2 + 1]
-            }
-            if (idx.isEmpty()) return null
-            val otherIndices = glue.pairs.mapNotNull { pair ->
-                val weight = ownWeight(pair)
-                val oi = ownIndex(pair)
-                val ti = otherIndex(pair)
-                if (weight == 0f || oi !in 0 until ownDrawable.mesh!!.vertexCount || ti !in 0 until otherMesh.vertexCount) null else ti
-            }
-            val localOffsets = otherDrawable.geometryGrid?.let { grid ->
-                KeyformGrid(
-                    grid.axes,
-                    grid.cells.map { cell ->
-                        val sparse = FloatArray(otherIndices.size * 2) { j ->
-                            val v = otherIndices[j / 2]
-                            cell.form.positionDeltas.getOrElse(v * 2 + (j % 2)) { 0f }
-                        }
-                        KeyformCell(cell.coordinate, MeshDeltaForm(sparse))
-                    },
-                )
-            }
-            return DeformInfluence(
-                source = InfluenceSource.DeformerChain(otherDrawable.parentDeformerId),
-                weights = w.toFloatArray(),
-                blendMode = InfluenceBlendMode.WEIGHTED_SUM,
-                vertexIndices = idx.toIntArray(),
-                intensity = glue.intensity,
-                intensityChannels = intensityChannels,
-                sourceRestPositions = restPos.toFloatArray(),
-                localOffsets = localOffsets,
-                id = "infl:$stem:$suffix",
-                groupId = glue.id,
-            )
-        }
-
-        val inflA = buildSide(drawableA, drawableB, meshB, "a", { it.indexA }, { it.indexB }, { it.weightA })
-        val inflB = buildSide(drawableB, drawableA, meshA, "b", { it.indexB }, { it.indexA }, { it.weightB })
-        if (inflA == null && inflB == null) return model
-        return model.copy(drawables = model.drawables.map { d ->
-            when (d.id) {
-                glue.meshA -> if (inflA == null) d else d.copy(influences = d.influences.filterNot { it.id == inflA.id } + inflA)
-                glue.meshB -> if (inflB == null) d else d.copy(influences = d.influences.filterNot { it.id == inflB.id } + inflB)
-                else -> d
-            }
-        })
-    }
+    fun liftLegacyGlue(model: PuppetModel, glue: Glue): PuppetModel =
+        io.github.psd2live.rig.eval.SeamInfluenceLifter.lift(model, listOf(glue), clearGlues = false)
 
     /**
      * Lifts every remaining legacy [Glue] in [model] into independent per-mesh [DeformInfluence]
-     * records and clears [PuppetModel.glues] so downstream evaluation and export operate purely on
-     * native per-mesh influences.
+     * records via exact symbolic linear expansion and clears [PuppetModel.glues] so downstream
+     * evaluation and export operate purely on native per-mesh influences.
      */
-    fun liftAllLegacyGlues(model: PuppetModel): PuppetModel {
-        if (model.glues.isEmpty()) return model
-        var current = model
-        for (glue in model.glues) {
-            current = liftLegacyGlue(current, glue)
-        }
-        return current.copy(glues = emptyList())
-    }
+    fun liftAllLegacyGlues(model: PuppetModel): PuppetModel =
+        io.github.psd2live.rig.eval.SeamInfluenceLifter.liftAll(model)
 }

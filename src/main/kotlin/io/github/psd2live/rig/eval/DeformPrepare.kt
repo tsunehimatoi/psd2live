@@ -10,7 +10,6 @@ import io.github.psd2live.rig.model.ColorRgb
 import io.github.psd2live.rig.model.DEFAULT_DRAW_ORDER
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.FormChannel
-import io.github.psd2live.rig.model.GluePair
 import io.github.psd2live.rig.model.KeyableTarget
 import io.github.psd2live.rig.model.KeyformOwner
 import io.github.psd2live.rig.model.Parameter
@@ -60,23 +59,14 @@ internal class SliceDeformInputs(
  */
 private val REST_CORNERS: List<WeightedCell> = listOf(WeightedCell(0, 1f))
 
-/** A glue affecter with its pose-blended weld [intensity] already resolved, so the apply pass is param-free. */
-internal class GlueInputs(
-	val meshA: DrawableId,
-	val meshB: DrawableId,
-	val pairs: List<GluePair>,
-	val intensity: Float,
-)
-
 /**
  * The full per-pose, backend-neutral deform inputs ([preparePose]'s output): per-drawable weights + baked
- * transforms and the resolved glues. The CPU finishes it per vertex via [applyCpuDeform]; the GPU path
+ * transforms and per-part render state. The CPU finishes it per vertex via [applyCpuDeform]; the GPU path
  * uploads the same data as uniforms instead of re-uploading every deformed vertex - that re-use is exactly
  * why the deformation is split into a cheap "prepare" and a backend-specific "apply".
  */
 internal class PoseDeformInputs(
 	val drawables: List<DrawableDeformInputs>,
-	val glues: List<GlueInputs>,
 	/** Pose-blended draw order per grouped part (animated part order); missing → the static value. */
 	val partDrawOrders: Map<PartId, Float> = emptyMap(),
 	/**
@@ -117,7 +107,8 @@ internal fun preparePose(
 	parameters: Map<ParameterId, Float>,
 	channelOverrides: Map<KeyableTarget, ChannelValue> = emptyMap(),
 ): PoseDeformInputs {
-	val paramById = model.parameters.associateBy { it.id }
+	val evalModel = if (model.glues.isEmpty()) model else SeamInfluenceLifter.liftAll(model, channelOverrides)
+	val paramById = evalModel.parameters.associateBy { it.id }
 	val paramValue: (ParameterId) -> Float = { id ->
 		val p = paramById[id]
 		if (p != null) {
@@ -132,11 +123,11 @@ internal fun preparePose(
 	// constructing its KeyableTarget key - the per-frame path otherwise allocated a handful of key
 	// objects per entity purely to probe an empty map.
 	val overrides = channelOverrides.takeIf { pending -> pending.isNotEmpty() }
-	val transformWorlds = buildTransformWorlds(model.deformers, model.bones, paramValue, defaultValue, channelOverrides)
-	val boneSkins = computeBoneSkinTransforms(model.deformers, model.bones, transformWorlds, defaultValue)
-	val drawables = ArrayList<DrawableDeformInputs>(model.drawables.size)
-	val hostParentWorlds = if (model.surfaceSlices.isNotEmpty()) HashMap<DrawableId, DeformerWorld?>(model.drawables.size) else null
-	for (drawable in model.drawables) {
+	val transformWorlds = buildTransformWorlds(evalModel.deformers, evalModel.bones, paramValue, defaultValue, channelOverrides)
+	val boneSkins = computeBoneSkinTransforms(evalModel.deformers, evalModel.bones, transformWorlds, defaultValue)
+	val drawables = ArrayList<DrawableDeformInputs>(evalModel.drawables.size)
+	val hostParentWorlds = if (evalModel.surfaceSlices.isNotEmpty()) HashMap<DrawableId, DeformerWorld?>(evalModel.drawables.size) else null
+	for (drawable in evalModel.drawables) {
 		if (drawable.mesh?.positions == null) {
 			continue
 		}
@@ -249,8 +240,8 @@ internal fun preparePose(
 			),
 		)
 	}
-	val slices = if (model.surfaceSlices.isEmpty()) emptyList() else ArrayList<SliceDeformInputs>(model.surfaceSlices.size).also { out ->
-		for (slice in model.surfaceSlices) {
+	val slices = if (evalModel.surfaceSlices.isEmpty()) emptyList() else ArrayList<SliceDeformInputs>(evalModel.surfaceSlices.size).also { out ->
+		for (slice in evalModel.surfaceSlices) {
 			val sliceOwner = KeyformOwner.Drawable(slice.id)
 			var drawOrder = slice.channelGrids.scalarAt(
 				FormChannel.DRAW_ORDER, slice.drawOrder, paramValue,
@@ -311,22 +302,6 @@ internal fun preparePose(
 			out.add(SliceDeformInputs(slice.id, slice.meshId, drawOrder, opacity, multiplyColor, screenColor))
 		}
 	}
-	val glues =
-		model.glues.map { glue ->
-			GlueInputs(
-				meshA = glue.meshA,
-				meshB = glue.meshB,
-				pairs = glue.pairs,
-				intensity =
-					glue.channelGrids.scalarAt(
-						FormChannel.GLUE_INTENSITY,
-						glue.intensity,
-						paramValue,
-						(overrides?.get(KeyableTarget(KeyformOwner.Glue(glue.meshA, glue.meshB, glue.id), FormChannel.GLUE_INTENSITY))
-                            ?: overrides?.get(KeyableTarget(KeyformOwner.Glue(glue.meshA, glue.meshB), FormChannel.GLUE_INTENSITY))),
-					),
-			)
-		}
 	// Blend each group's (animated) part draw order, so the renderer can position whole groups per
 	// pose - part groups with parameter-driven draw order swap front/back as their parameter moves.
 	// The same walk blends each ISOLATED group's composite channels (opacity, multiply/screen
@@ -338,7 +313,7 @@ internal fun preparePose(
 	// needs the part itself.  Taken from the model, which memoizes it: this runs once per rendered
 	// frame, so building the map here would allocate one entry per part per frame for data that is
 	// immutable across all of them.
-	val partsById = model.partById
+	val partsById = evalModel.partById
 
 	fun blendGroupStates(group: RenderGroup) {
 		val partId = group.partId
@@ -421,13 +396,13 @@ internal fun preparePose(
 			}
 		}
 	}
-	blendGroupStates(model.renderRoot)
-	return PoseDeformInputs(drawables, glues, partDrawOrders, partCompositeStates, slices)
+	blendGroupStates(evalModel.renderRoot)
+	return PoseDeformInputs(drawables, partDrawOrders, partCompositeStates, slices)
 }
 
 /**
  * Finishes [inputs] on the CPU: per drawable, blends the active corners into local positions, pushes them
- * through the baked parent transform, negates Y, then welds the glue pairs in place. Output is identical
+ * through the baked parent transform, applies per-mesh influences, and negates Y. Output is identical
  * to evaluating the model in one pass.
  *
  * @param PuppetModel      model  The rig (for each drawable's base positions + grid).
@@ -464,7 +439,6 @@ internal fun applyCpuDeform(model: PuppetModel, inputs: PoseDeformInputs): Defor
 		if (drawableInputs.multiplyColor != ColorRgb.MultiplyIdentity) multiplyColors[drawableInputs.drawableId] = drawableInputs.multiplyColor
 		if (drawableInputs.screenColor != ColorRgb.ScreenIdentity) screenColors[drawableInputs.drawableId] = drawableInputs.screenColor
 	}
-	applyGluesResolved(inputs.glues, worldPositions)
 	for (slice in inputs.slices) {
 		val hostPositions = worldPositions[slice.meshId] ?: continue
 		worldPositions[slice.sliceId] = hostPositions
@@ -475,34 +449,4 @@ internal fun applyCpuDeform(model: PuppetModel, inputs: PoseDeformInputs): Defor
 	}
 	return DeformedGeometry(worldPositions, drawOrders, opacities, multiplyColors, screenColors,
 		inputs.partDrawOrders, inputs.partCompositeStates)
-}
-
-/**
- * Seam-welds each glue's vertex pairs in place from pre-resolved intensities: `A' = A + (B−A)·wA·i`,
- * `B' = B + (A−B)·wB·i` (the Umamo C++ Runtime's `applyGlue`, on the Y-flipped world buffers).
- *
- * @param List<GlueInputs>            glues          The resolved glue affecters.
- * @param Map<DrawableId,FloatArray> worldPositions Per-drawable deformed positions (mutated).
- */
-internal fun applyGluesResolved(glues: List<GlueInputs>, worldPositions: Map<DrawableId, FloatArray>) {
-	for (glue in glues) {
-		val vertsA = worldPositions[glue.meshA] ?: continue
-		val vertsB = worldPositions[glue.meshB] ?: continue
-		val intensity = glue.intensity
-		for (pair in glue.pairs) {
-			val indexA = pair.indexA * 2
-			val indexB = pair.indexB * 2
-			if (indexA + 1 >= vertsA.size || indexB + 1 >= vertsB.size) {
-				continue
-			}
-			val ax = vertsA[indexA]
-			val ay = vertsA[indexA + 1]
-			val bx = vertsB[indexB]
-			val by = vertsB[indexB + 1]
-			vertsA[indexA] = (bx - ax) * pair.weightA * intensity + ax
-			vertsA[indexA + 1] = (by - ay) * pair.weightA * intensity + ay
-			vertsB[indexB] = (ax - bx) * pair.weightB * intensity + bx
-			vertsB[indexB + 1] = (ay - by) * pair.weightB * intensity + by
-		}
-	}
 }

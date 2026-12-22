@@ -4,8 +4,6 @@ import io.github.psd2live.rig.eval.ContentBounds
 import io.github.psd2live.rig.eval.ViewportCamera
 import io.github.psd2live.rig.eval.BlendColumnLayout
 import io.github.psd2live.rig.eval.DrawableAction
-import io.github.psd2live.rig.eval.GlueLayout
-import io.github.psd2live.rig.eval.GlueVertexAttributes
 import io.github.psd2live.rig.eval.ModelDiff
 import io.github.psd2live.rig.eval.PosedAabb
 import io.github.psd2live.rig.eval.PosedDrawable
@@ -20,16 +18,11 @@ import io.github.psd2live.rig.eval.fallbackColorFor
 import io.github.psd2live.rig.eval.keyformCellCount
 import io.github.psd2live.rig.eval.packedAlphaModeOf
 import io.github.psd2live.rig.eval.packedColorModeOf
-import io.github.psd2live.rig.eval.planGlueLayout
-import io.github.psd2live.rig.eval.requiresSequentialGlue
 import io.github.psd2live.rig.eval.resolvePose
-import io.github.psd2live.rig.eval.sameGpuGlueLayout
 import io.github.psd2live.rig.eval.unionBounds
 import io.github.psd2live.render.device.AxisLineUniforms
 import io.github.psd2live.render.device.CompositeUniforms
-import io.github.psd2live.render.device.DeformCapturePipeline
 import io.github.psd2live.render.device.DeformUniforms
-import io.github.psd2live.render.device.DeformedPositionStore
 import io.github.psd2live.render.device.DrawTextures
 import io.github.psd2live.render.device.FragmentUniforms
 import io.github.psd2live.render.device.FrameEncoder
@@ -66,7 +59,6 @@ import io.github.psd2live.rig.eval.deformMeshWorldFromCorners
 import io.github.psd2live.rig.eval.preparePose
 import io.github.psd2live.render.glsl.MAX_BLEND_CORNERS
 import io.github.psd2live.render.glsl.MAX_CORNERS
-import io.github.psd2live.render.glsl.MAX_GLUES
 import io.github.psd2live.render.glsl.SELECTION_TINT_STRENGTH
 import io.github.psd2live.rig.model.WeightedCell
 import io.github.psd2live.rig.model.cellsByLinearIndex
@@ -102,13 +94,11 @@ private const val UNDERLAY_TEXTURE_CACHE_SIZE = 4
  * GPU-deforming puppet renderer, over a [RenderDevice].
  *
  * The keyform morph + deformer cascade run in the vertex shader; the CPU only prepares the cheap per-pose
- * data.  Glue (seam-welding vertex pairs across two meshes) is a two-pass GPU step: pass 1
- * transform-feedback-deforms every glue-involved mesh into one shared position store, pass 2 renders the
- * visible glue meshes welding own + partner positions read from that store.  Non-glue meshes render in a
- * single deform pass.  Draws in Cubism render order with per-drawable opacity, blend, and masks.
+ * data (and evaluates meshes that exceed [MAX_CORNERS] or carry per-mesh `DeformInfluence` bindings).
+ * Every mesh renders independently in a single deform pass with per-drawable opacity, blend, and masks.
  *
- * This class holds NO GL - every GPU operation goes through [device], and every decision (glue layout,
- * pose resolution, model diff) is a backend-neutral call into `io.github.psd2live.rig.eval`.  A second
+ * This class holds NO GL - every GPU operation goes through [device], and every decision (pose
+ * resolution, model diff) is a backend-neutral call into `io.github.psd2live.rig.eval`.  A second
  * backend is therefore a second [RenderDevice], not a second renderer.  It runs on the render thread; the
  * host makes [device]'s context current there.
  */
@@ -122,12 +112,10 @@ class PuppetRenderer(
 	// Draw pipelines by blend x cull, plus the fixed-purpose ones, created lazily and reused every frame.
 	// Cull is index [0]=double-sided / [1]=back-face-culled so the per-draw lookup allocates no key.
 	private val puppetPipelines = Array(2) { HashMap<BlendMode, RenderPipeline>() }
-	private val gluePipelines = Array(2) { HashMap<BlendMode, RenderPipeline>() }
 	private var atlasPagePipeline: RenderPipeline? = null
 	private var gridPipeline: RenderPipeline? = null
 	private var axisPipeline: RenderPipeline? = null
 	private var compositePipeline: RenderPipeline? = null
-	private var capturePipeline: DeformCapturePipeline? = null
 
 	// Rest-pose content extent, computed lazily and reused for contentBounds()/the fit fallback; re-armed
 	// by updateModel/setShownDrawables so the framing follows geometry and visibility edits.
@@ -205,15 +193,6 @@ class PuppetRenderer(
 	private var sideTargetCapacityWidth = 0
 	private var sideTargetCapacityHeight = 0
 
-	// The shared pass-1 deformed-position store; null when the model has no glue.
-	private var store: DeformedPositionStore? = null
-	private var glueIntensities = FloatArray(MAX_GLUES) { 1f }
-
-	// Pass 1 only needs to re-deform the shared store when the pose changed; on a static pose its contents
-	// are unchanged. Set by setPose, consumed by render. Gating here also confines the write→read barrier
-	// to pose-change frames.
-	private var glueBufferDirty = true
-
 	// Reused per-draw uniform + texture scratch, refilled each draw rather than allocated. Render-thread only.
 	private val deformScratch = DeformUniforms()
 	private val fragmentScratch = FragmentUniforms()
@@ -227,9 +206,7 @@ class PuppetRenderer(
 
 	/**
 	 * A drawable resident on the GPU.  Static residency (mesh, delta texture, optional warp control-point
-	 * texture, atlas) plus the per-pose state setPose stamps onto it.  [isGlueMesh] meshes are deformed in
-	 * pass 1 (even index-less anchors, whose positions are weld partners) and rendered via the glue pipeline
-	 * in pass 2.
+	 * texture, atlas) plus the per-pose state setPose stamps onto it.
 	 */
 	private class GpuDrawable(
 		val id: DrawableId,
@@ -260,8 +237,6 @@ class PuppetRenderer(
 		var culling: Boolean,
 		var maskIds: List<DrawableId>,
 		var invertMask: Boolean,
-		val isGlueMesh: Boolean,
-		val glueBaseOffset: Int,
 		/** The static blend-shape column assignment in [deltaTexture] (empty when binding-free). */
 		val blendLayout: BlendColumnLayout,
 		/**
@@ -313,16 +288,12 @@ class PuppetRenderer(
 	private var currentRenderRoot: RenderGroup = model.renderRoot
 
 	// Effective Parts-panel visibility (own eyeball ∧ every ancestor part's), resolved once per change. Gates
-	// only the drawn list; hidden meshes that are mask sources or glue partners still deform. Render-thread only.
+	// only the drawn list; hidden meshes that are mask sources still deform. Render-thread only.
 	private var shownDrawableIds: Set<DrawableId> = model.visibleDrawableIds()
-	// The single-partner shader represents independent pairs. Shared vertices require the
-	// CPU evaluator's ordered weld algebra; upload its final positions once per pose.
-	private var cpuGluePositions: Map<DrawableId, FloatArray> = emptyMap()
-	// Meshes posed with more corners than the deform shader blends: setPose uploads their CPU-deformed
-	// positions, and they draw like a sequential-glue mesh, undeformed by the shader.
-	private var cpuOverflowIds: Set<DrawableId> = emptySet()
-    private var gpuGlueLayoutValid = true
-	private var glueDeformList: List<GpuDrawable> = emptyList()
+	// Meshes evaluated on CPU for this pose (exceeding MAX_CORNERS or carrying per-mesh DeformInfluences):
+	// setPose uploads their posed canvas-space positions once per pose and retains world-space positions here
+	// for exact composite scissor bounds.
+	private var cpuDeformedWorldPositions: Map<DrawableId, FloatArray> = emptyMap()
 	private var gpuById: Map<DrawableId, GpuDrawable> = emptyMap()
 
 	// The pose's resolved render plan (back-to-front with composite boundaries) and the per-isolated-part
@@ -348,11 +319,6 @@ class PuppetRenderer(
 	// the subtree's bounds.  Both on by default.
 	internal var compositeFlattenEnabled = true
 	internal var compositeBoundsScissorEnabled = true
-
-	// Glue weld partners by drawable (both directions), rebuilt with residency: a glue mesh's welded
-	// vertices stay inside the hull of its own and its partners' unwelded bounds, so the bounds walk
-	// unions the partner extents in.
-	private var gluePartnersById: Map<DrawableId, List<DrawableId>> = emptyMap()
 
 	// The uploaded atlas pages, index-parallel to PuppetTextures.atlases. Retained so a structural reconcile
 	// in updateModel can bind a newly-uploaded drawable to its page.
@@ -387,11 +353,10 @@ class PuppetRenderer(
 	private var worldAxesVisible = false
 
 	/**
-	 * Creates the pipelines, uploads the atlas page(s), lays out the shared glue store, and uploads each
-	 * drawable's static data.  Must run with the device's context current.
+	 * Creates the pipelines, uploads the atlas page(s), and uploads each drawable's static data.
+	 * Must run with the device's context current.
 	 */
 	fun initGl() {
-		capturePipeline = device.createDeformCapturePipeline()
 		atlasPagePipeline = device.createRenderPipeline(RenderPipelineSpec(PipelinePurpose.AtlasPageDraw, PipelineBlend.Normal))
 		gridPipeline = device.createRenderPipeline(RenderPipelineSpec(PipelinePurpose.GridBackdrop, PipelineBlend.Opaque))
 		axisPipeline = device.createRenderPipeline(RenderPipelineSpec(PipelinePurpose.WorldAxisLine, PipelineBlend.Opaque))
@@ -401,24 +366,9 @@ class PuppetRenderer(
 			textures.atlases.map { device.createTexture(it.width, it.height, TextureFormat.Rgba8, TextureFilter.Linear, it.rgba) }
 		val warpDeformerIds = model.deformers.filterIsInstance<Deformer.Warp>().map { it.id }.toSet()
 
-		// Glue addressing is planned in commonMain; the device holds the store and the interleaved attrs.
-		val glueLayout = planGlueLayout(model)
-		store?.let { device.destroyDeformedPositionStore(it) }
-		store = if (glueLayout.globalVertexCount > 0) {
-			device.createDeformedPositionStore(glueLayout.globalVertexCount)
-		} else {
-			null
-		}
-
 		val uploaded = ArrayList<GpuDrawable>()
 		for (drawable in model.drawables) {
-			val gpuDrawable =
-				uploadDrawable(
-					drawable = drawable,
-					glueAttributes = glueLayout.attributesById[drawable.id],
-					glueBaseOffset = glueLayout.baseOffsetById[drawable.id] ?: 0,
-					warpDeformerIds = warpDeformerIds,
-				) ?: continue
+			val gpuDrawable = uploadDrawable(drawable = drawable, warpDeformerIds = warpDeformerIds) ?: continue
 			uploaded.add(gpuDrawable)
 		}
 		val hostById = model.drawables.associateBy { it.id }
@@ -427,26 +377,20 @@ class PuppetRenderer(
 			uploadSurfaceSlice(slice, host, warpDeformerIds)?.let { uploaded.add(it) }
 		}
 		gpuById = uploaded.associateBy { it.id }
-		glueDeformList = uploaded.filter { it.isGlueMesh }
 		renderableById = gpuById.mapValues { (_, resident) -> resident.indexCount > 0 }
-		rebuildGluePartners(model)
 	}
 
 	/**
 	 * Uploads one drawable's static GPU data and returns its resident [GpuDrawable], or null when it draws
-	 * nothing (no mesh, no keyforms, empty geometry, or a triangle-less non-glue mesh).  Shared by [initGl]
-	 * and the structural reconcile in [updateModel]; must run with the device's context current.
+	 * nothing (no mesh, empty geometry, or no triangles).  Shared by [initGl] and the structural reconcile
+	 * in [updateModel]; must run with the device's context current.
 	 *
-	 * @param Drawable                drawable        The model drawable.
-	 * @param GlueVertexAttributes?  glueAttributes  Its planned weld attributes, or null when not glued.
-	 * @param Int                     glueBaseOffset  Its base index in the shared glue store (0 when not glued).
-	 * @param Set<DeformerId>         warpDeformerIds The model's warp deformers.
+	 * @param Drawable        drawable        The model drawable.
+	 * @param Set<DeformerId> warpDeformerIds The model's warp deformers.
 	 * @return GpuDrawable? The uploaded drawable, or null when it draws nothing.
 	 */
 	private fun uploadDrawable(
 		drawable: Drawable,
-		glueAttributes: GlueVertexAttributes?,
-		glueBaseOffset: Int,
 		warpDeformerIds: Set<DeformerId>,
 	): GpuDrawable? {
 		val mesh = drawable.mesh ?: return null
@@ -454,12 +398,8 @@ class PuppetRenderer(
 		// its rest mesh. Refusing to upload it would leave a freshly created (or freshly unbound) drawable
 		// invisible - the one state where the rigger most needs to see it.
 		val grid = drawable.geometryGrid
-		if (mesh.positions.isEmpty()) {
+		if (mesh.positions.isEmpty() || mesh.indices.isEmpty()) {
 			return null
-		}
-		val isGlue = glueAttributes != null
-		if (!isGlue && mesh.indices.isEmpty()) {
-			return null // a non-glue mesh with no triangles draws nothing and is no weld partner
 		}
 		val cellCount = keyformCellCount(grid)
 		val vertexCount = mesh.positions.size / 2
@@ -478,7 +418,7 @@ class PuppetRenderer(
 			}
 		val deltaTexture =
 			device.createFloatTexture(cellCount + blendLayout.blendColumnCount, vertexCount, TextureFilter.Nearest, texels)
-		val gpuMesh = device.createMesh(MeshSpec(mesh.positions, mesh.uvs, mesh.indices, glueAttributes))
+		val gpuMesh = device.createMesh(MeshSpec(mesh.positions, mesh.uvs, mesh.indices))
 		// A warp-parented drawable needs a control-point texture setPose re-specifies each pose. Created as a
 		// 1x1 placeholder here so updateFloatTexture always has a handle to overwrite.
 		val cpTexture =
@@ -504,8 +444,6 @@ class PuppetRenderer(
 			culling = drawable.culling,
 			maskIds = drawable.maskedBy,
 			invertMask = drawable.invertMask,
-			isGlueMesh = isGlue,
-			glueBaseOffset = glueBaseOffset,
 			blendLayout = blendLayout,
 			boundsBase = mesh.positions,
 			boundsCells = cells,
@@ -533,7 +471,7 @@ class PuppetRenderer(
 			}
 		val deltaTexture =
 			device.createFloatTexture(cellCount + blendLayout.blendColumnCount, vertexCount, TextureFilter.Nearest, texels)
-		val gpuMesh = device.createMesh(MeshSpec(hostMesh.positions, slice.uvs ?: hostMesh.uvs, slice.indices, null))
+		val gpuMesh = device.createMesh(MeshSpec(hostMesh.positions, slice.uvs ?: hostMesh.uvs, slice.indices))
 		val cpTexture =
 			if (host.parentDeformerId in warpDeformerIds) {
 				device.createFloatTexture(1, 1, TextureFilter.Nearest, FloatArray(2))
@@ -556,8 +494,6 @@ class PuppetRenderer(
 			culling = slice.culling,
 			maskIds = slice.maskedBy,
 			invertMask = slice.invertMask,
-			isGlueMesh = false,
-			glueBaseOffset = 0,
 			blendLayout = blendLayout,
 			boundsBase = hostMesh.positions,
 			boundsCells = cells,
@@ -746,13 +682,11 @@ class PuppetRenderer(
 	 * context-lifetime objects.
 	 */
 	fun disposeGl() {
-        cpuGluePositions = emptyMap()
-		cpuOverflowIds = emptySet()
+		cpuDeformedWorldPositions = emptyMap()
 		for (gpuDrawable in gpuById.values) {
 			deleteDrawable(gpuDrawable)
 		}
 		gpuById = emptyMap()
-		glueDeformList = emptyList()
 		renderableById = emptyMap()
 		for (texture in layerTextures.values) {
 			device.destroyTexture(texture)
@@ -772,7 +706,6 @@ class PuppetRenderer(
 		// currentModel (not the construction-time model) so a deformer reparent / reorder re-evaluates here.
 		val inputs = preparePose(currentModel, parameters, channelOverrides)
 		lastPoseInputs = inputs // publish for on-demand picking (CPU deform re-run at click time)
-		glueBufferDirty = true // the pose moved: pass 1 must re-deform the shared store next render
 		// Resolve first, in backend-neutral terms; then apply onto the resident drawables and upload.
 		val resolved =
 			resolvePose(
@@ -781,7 +714,6 @@ class PuppetRenderer(
 				shownIds = shownDrawableIds,
 				baseOrder = baseOrder,
 				renderRoot = currentRenderRoot,
-				glueIntensities = glueIntensities,
 			)
 		for (gpuDrawable in gpuById.values) {
 			gpuDrawable.visible = false
@@ -809,62 +741,41 @@ class PuppetRenderer(
 		val overflowing = resolved.posed.values.filter { posedDrawable ->
 			posedDrawable.corners.size > MAX_CORNERS || posedDrawable.influences.isNotEmpty()
 		}
-		val participants = currentModel.glues.flatMapTo(HashSet()) { listOf(it.meshA, it.meshB) }
-		val sequentialGlue =
-			requiresSequentialGlue(currentModel) ||
-				!gpuGlueLayoutValid && currentModel.glues.isNotEmpty() ||
-				overflowing.any { posedDrawable -> posedDrawable.drawableId in participants }
-		if (sequentialGlue) {
-			val evaluated = applyCpuDeform(currentModel, inputs)
-            cpuGluePositions = evaluated.worldPositions.filterKeys { it in participants }
-			for ((id, positions) in cpuGluePositions) {
-				val resident = gpuById[id] ?: continue
-				// The direct deform shader negates canvas Y, so convert world Y back here.
-				device.updateMeshPositions(resident.mesh, FloatArray(positions.size) { i -> if (i % 2 == 0) positions[i] else -positions[i] })
-			}
-		} else if (cpuGluePositions.isNotEmpty()) {
-			for (id in cpuGluePositions.keys) {
-				val resident = gpuById[id] ?: continue
-				currentModel.drawables.singleOrNull { it.id == id }?.mesh?.let { device.updateMeshPositions(resident.mesh, it.positions) }
-			}
-			cpuGluePositions = emptyMap()
-		}
-		val overflowIds = HashSet<DrawableId>()
-		val cpuHostCache = HashMap<DrawableId, FloatArray>()
+		val nextCpuWorldPositions = HashMap<DrawableId, FloatArray>(overflowing.size)
+		val cpuHostWorldCache = HashMap<DrawableId, FloatArray>()
+		val cpuHostCanvasCache = HashMap<DrawableId, FloatArray>()
 		for (posedDrawable in overflowing) {
 			val id = posedDrawable.drawableId
 			val resident = gpuById[id] ?: continue
-			if (id in cpuGluePositions) {
-				continue
-			}
 			val hostId = posedDrawable.sliceHostId ?: id
-			val canvasPositions = cpuHostCache[hostId] ?: run {
+			val worldPositions = cpuHostWorldCache[hostId] ?: run {
 				val drawable = currentModel.drawables.singleOrNull { it.id == hostId } ?: return@run null
 				val base = drawable.mesh?.positions ?: return@run null
-				val positions = deformMeshWorldFromCorners(
+				deformMeshWorldFromCorners(
 					drawable.geometryGrid,
 					base,
 					posedDrawable.corners,
 					posedDrawable.parentWorld,
 					posedDrawable.blend,
 					posedDrawable.influences,
-				)
-				FloatArray(positions.size) { i -> if (i % 2 == 0) positions[i] else -positions[i] }.also { cpuHostCache[hostId] = it }
+				).also { cpuHostWorldCache[hostId] = it }
 			} ?: continue
+			val canvasPositions = cpuHostCanvasCache[hostId] ?: FloatArray(worldPositions.size) { i ->
+				if (i % 2 == 0) worldPositions[i] else -worldPositions[i]
+			}.also { cpuHostCanvasCache[hostId] = it }
 			device.updateMeshPositions(resident.mesh, canvasPositions)
-			overflowIds += id
+			nextCpuWorldPositions[id] = worldPositions
 		}
-		// A mesh back under the limit (or now uploaded as a glue mesh) returns to its rest positions for the shader.
-		for (id in cpuOverflowIds) {
-			if (id in overflowIds || id in cpuGluePositions) {
+		// A mesh back under the shader limit returns to its rest positions for GPU deformation.
+		for (id in cpuDeformedWorldPositions.keys) {
+			if (id in nextCpuWorldPositions) {
 				continue
 			}
 			val resident = gpuById[id] ?: continue
 			val hostId = currentModel.sliceById[id]?.meshId ?: id
 			currentModel.drawables.singleOrNull { it.id == hostId }?.mesh?.let { device.updateMeshPositions(resident.mesh, it.positions) }
 		}
-		cpuOverflowIds = overflowIds
-		// resolvePose filled glueIntensities (this renderer's own array) in place - no copy needed.
+		cpuDeformedWorldPositions = nextCpuWorldPositions
 		currentPlan = resolved.renderPlan
 		currentCompositeStates = inputs.partCompositeStates
 		prepareCompositeAuxState()
@@ -890,15 +801,14 @@ class PuppetRenderer(
 		val flattenable = HashSet<PartId>()
 		val compositeBounds = HashMap<PartId, PosedAabb>()
 		val extendedBounds = HashMap<DrawableId, PosedAabb>()
-		// Memoized per-drawable UNWELDED world bounds; a glue mesh's welded bounds union its posed
-		// partners' in (welds move each side within the hull of both unwelded shapes).
+		// Memoized per-drawable world bounds.
 		val ownBoundsById = HashMap<DrawableId, PosedAabb?>()
 
 		fun ownWorldBounds(id: DrawableId): PosedAabb? {
 			if (id in ownBoundsById) {
 				return ownBoundsById[id]
 			}
-			cpuGluePositions[id]?.let { points ->
+			cpuDeformedWorldPositions[id]?.let { points ->
 				if (points.isNotEmpty()) {
 					val bounds = PosedAabb(points.indices.step(2).minOf { points[it] }, points.indices.step(2).minOf { points[it + 1] },
 						points.indices.step(2).maxOf { points[it] }, points.indices.step(2).maxOf { points[it + 1] })
@@ -920,18 +830,6 @@ class PuppetRenderer(
 			return bounds
 		}
 
-		fun weldedWorldBounds(id: DrawableId): PosedAabb? {
-			var bounds = ownWorldBounds(id) ?: return null
-			for (partnerId in gluePartnersById[id].orEmpty()) {
-				if (gpuById[partnerId]?.visible != true) {
-					continue // an unposed partner welds at zero intensity and moves nothing
-				}
-				val partnerBounds = ownWorldBounds(partnerId) ?: return null
-				bounds = unionBounds(bounds, partnerBounds)
-			}
-			return bounds
-		}
-
 		// Walks one composite subtree, returning its bounds (null = at least one drawn child had no
 		// computable bounds) and whether its CONTENT is flatten-transparent: every drawn drawable
 		// plain Normal/Over, and every nested composite itself blending Normal/Over (its internals
@@ -948,7 +846,7 @@ class PuppetRenderer(
 						if (gpuDrawable.blendMode != BlendMode.Normal || gpuDrawable.alphaBlendMode != AlphaBlendMode.Over) {
 							contentFlattenable = false
 						}
-						val childBounds = weldedWorldBounds(child.id)
+						val childBounds = ownWorldBounds(child.id)
 						if (childBounds == null) {
 							boundsComplete = false
 						} else {
@@ -985,7 +883,7 @@ class PuppetRenderer(
 				is RenderPlanDrawable -> {
 					val gpuDrawable = gpuById[node.id] ?: continue
 					if (gpuDrawable.isExtendedBlend) {
-						weldedWorldBounds(node.id)?.let { extendedBounds[node.id] = it }
+						ownWorldBounds(node.id)?.let { extendedBounds[node.id] = it }
 					}
 				}
 
@@ -1092,29 +990,24 @@ class PuppetRenderer(
 	 * four tiers are applied here as device calls: a reorder / reparent needs no buffer work; a base-mesh
 	 * move re-uploads positions; a UV edit re-uploads UVs; a structural change frees and re-uploads whole.
 	 *
-	 * Structural limits: a session-created drawable never joins the load-time glue layout (glues reference
-	 * source ids, so a fresh id welds nothing), and a REMESHED glue mesh degrades to an unwelded draw (its
-	 * store region and weld attrs index the old vertex order and are not remapped here).
-	 *
 	 * The diff compares against [currentModel] and therefore runs BEFORE the reassignment, keeping the
 	 * invariant "GPU buffer contents === currentModel's arrays".
 	 *
 	 * @param PuppetModel newModel The current model.
 	 */
 	fun updateModel(newModel: PuppetModel) {
-        gpuGlueLayoutValid = gpuGlueLayoutValid && sameGpuGlueLayout(currentModel, newModel)
 		val warpDeformerIds = newModel.deformers.filterIsInstance<Deformer.Warp>().map { it.id }.toSet()
 		val diff = diffModel(currentModel, newModel, gpuById.mapValues { (_, resident) -> resident.vertexCount })
 		val reconciled = LinkedHashMap<DrawableId, GpuDrawable>()
 		for (action in diff.actions) {
 			when (action) {
 				is DrawableAction.Upload ->
-					uploadDrawable(action.drawable, glueAttributes = null, glueBaseOffset = 0, warpDeformerIds = warpDeformerIds)
+					uploadDrawable(action.drawable, warpDeformerIds = warpDeformerIds)
 						?.let { reconciled[action.drawableId] = it }
 
 				is DrawableAction.Reupload -> {
 					gpuById[action.drawableId]?.let { deleteDrawable(it) }
-					uploadDrawable(action.drawable, glueAttributes = null, glueBaseOffset = 0, warpDeformerIds = warpDeformerIds)
+					uploadDrawable(action.drawable, warpDeformerIds = warpDeformerIds)
 						?.let { reconciled[action.drawableId] = it }
 				}
 
@@ -1151,35 +1044,14 @@ class PuppetRenderer(
 			uploadSurfaceSlice(slice, host, warpDeformerIds)?.let { reconciled[slice.id] = it }
 		}
 		gpuById = reconciled
-		glueDeformList = reconciled.values.filter { it.isGlueMesh }
 		renderableById = reconciled.mapValues { (_, resident) -> resident.indexCount > 0 }
 		currentModel = newModel
 		currentRenderRoot = newModel.renderRoot
 		baseOrder = newModel.drawables.map { it.id } + newModel.surfaceSlices.map { it.id }
-		rebuildGluePartners(newModel)
 		// A rebuilt resident comes back on its atlas page, so re-point the whole set at the artwork the
 		// document displays from - otherwise an edit silently drops that drawable back to the atlas.
 		applySourceLayerDisplay()
 		bboxReady = false
-	}
-
-	/** Rebuilds the two-way glue partner map the composite bounds walk unions across. */
-	private fun rebuildGluePartners(fromModel: PuppetModel) {
-		if (fromModel.glues.isEmpty()) {
-			gluePartnersById = emptyMap()
-			return
-		}
-		val partners = HashMap<DrawableId, MutableList<DrawableId>>()
-		for ((glueIndex, glue) in fromModel.glues.withIndex()) {
-			// Glues past MAX_GLUES render unwelded (resolvePose / planGlueLayout skip them by the same
-			// index), so their partners move nothing - don't union those extents into the bounds.
-			if (glueIndex >= MAX_GLUES) {
-				break
-			}
-			partners.getOrPut(glue.meshA) { ArrayList() }.add(glue.meshB)
-			partners.getOrPut(glue.meshB) { ArrayList() }.add(glue.meshA)
-		}
-		gluePartnersById = partners
 	}
 
 	/**
@@ -1243,33 +1115,6 @@ class PuppetRenderer(
 	fun render(target: RenderTarget, viewportWidth: Int, viewportHeight: Int) {
 		ensureSideTargets(viewportWidth, viewportHeight)
 		val frame = device.beginFrame()
-
-		// Pass 1: capture every glue mesh's deformed positions into the shared store. Only when the pose
-		// changed - a static pose leaves the store (and pass 2's reads of it) unchanged.
-		val activeStore = store
-		if (activeStore != null && glueBufferDirty && cpuGluePositions.isEmpty()) {
-			val capture = frame.beginDeformCapturePass(capturePipeline!!, activeStore)
-			for (gpuDrawable in glueDeformList) {
-				if (gpuDrawable.corners == null) {
-					continue
-				}
-				fillDeform(deformScratch, gpuDrawable)
-				texturesScratch.atlas = null
-				texturesScratch.maskCoverage = null
-				texturesScratch.deltaTexture = gpuDrawable.deltaTexture
-				texturesScratch.warpControlPoints = gpuDrawable.cpTexture
-				capture.captureDeformedPositions(
-					gpuDrawable.mesh,
-					deformScratch,
-					texturesScratch,
-					gpuDrawable.glueBaseOffset,
-					gpuDrawable.vertexCount,
-				)
-			}
-			capture.end()
-			frame.barrier(activeStore)
-			glueBufferDirty = false
-		}
 
 		val camera = effectiveCamera(viewportWidth, viewportHeight)
 		val transform = camera.worldToNdc(viewportWidth, viewportHeight)
@@ -1827,24 +1672,20 @@ class PuppetRenderer(
 		masked: Boolean,
 		maskCoverage: GpuTexture?,
 	) {
-		pass.setPipeline(pipelineFor(gpuDrawable.isGlueMesh && gpuDrawable.id !in cpuGluePositions, blendMode, gpuDrawable.culling))
+		pass.setPipeline(pipelineFor(blendMode, gpuDrawable.culling))
 		pass.setCamera(affine, sideTargetCapacityWidth, sideTargetCapacityHeight)
 		fillFragment(fragmentScratch, gpuDrawable, opacity, highlight, isActive, masked)
 		// Reused per draw rather than allocating a bundle per drawable per frame, matching the deform /
-		// fragment scratch. A glue draw does not deform, so it needs no delta / control-point textures.
+		// fragment scratch.
 		texturesScratch.atlas = gpuDrawable.activeTexture()
 		texturesScratch.maskCoverage = maskCoverage
-		if (gpuDrawable.id in cpuGluePositions || gpuDrawable.id in cpuOverflowIds) {
+		if (gpuDrawable.id in cpuDeformedWorldPositions) {
 			texturesScratch.deltaTexture = null
 			texturesScratch.warpControlPoints = null
 			deformScratch.cornerCount = 0
 			deformScratch.blendCount = 0
 			deformScratch.parentType = 0
 			pass.drawPuppetMesh(gpuDrawable.mesh, deformScratch, fragmentScratch, texturesScratch)
-		} else if (gpuDrawable.isGlueMesh) {
-			texturesScratch.deltaTexture = null
-			texturesScratch.warpControlPoints = null
-			pass.drawGlueMesh(gpuDrawable.mesh, store!!, gpuDrawable.glueBaseOffset, glueIntensities, fragmentScratch, texturesScratch)
 		} else {
 			texturesScratch.deltaTexture = gpuDrawable.deltaTexture
 			texturesScratch.warpControlPoints = gpuDrawable.cpTexture
@@ -1853,12 +1694,11 @@ class PuppetRenderer(
 		}
 	}
 
-	/** The cached draw pipeline for a glue vs non-glue mesh at a blend mode and cull state. */
-	private fun pipelineFor(isGlueMesh: Boolean, blendMode: BlendMode, cullBackFaces: Boolean): RenderPipeline {
-		val cache = (if (isGlueMesh) gluePipelines else puppetPipelines)[if (cullBackFaces) 1 else 0]
+	/** The cached draw pipeline for a mesh at a blend mode and cull state. */
+	private fun pipelineFor(blendMode: BlendMode, cullBackFaces: Boolean): RenderPipeline {
+		val cache = puppetPipelines[if (cullBackFaces) 1 else 0]
 		return cache.getOrPut(blendMode) {
-			val purpose = if (isGlueMesh) PipelinePurpose.PuppetGlueDraw else PipelinePurpose.PuppetDeformDraw
-			device.createRenderPipeline(RenderPipelineSpec(purpose, blendOf(blendMode), cullBackFaces))
+			device.createRenderPipeline(RenderPipelineSpec(PipelinePurpose.PuppetDeformDraw, blendOf(blendMode), cullBackFaces))
 		}
 	}
 

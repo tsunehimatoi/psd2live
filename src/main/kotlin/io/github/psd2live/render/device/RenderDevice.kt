@@ -81,7 +81,7 @@ public interface RenderDevice {
 	/**
 	 * Uploads a mesh's static residency.
 	 *
-	 * @param MeshSpec spec The mesh's rest geometry and, for a glue mesh, its weld attributes.
+	 * @param MeshSpec spec The mesh's rest geometry.
 	 * @return GpuMesh The resident mesh.
 	 */
 	fun createMesh(spec: MeshSpec): GpuMesh
@@ -111,27 +111,12 @@ public interface RenderDevice {
 	fun createRenderTarget(spec: RenderTargetSpec): RenderTarget
 
 	/**
-	 * Allocates the shared pass-1 deformed-position store.
-	 *
-	 * @param Int vertexCapacity The total glue vertex count across every glue mesh.
-	 * @return DeformedPositionStore The store.
-	 */
-	fun createDeformedPositionStore(vertexCapacity: Int): DeformedPositionStore
-
-	/**
 	 * Returns the draw pipeline for [spec], creating it on first ask.  Pipelines are immutable and reused.
 	 *
 	 * @param RenderPipelineSpec spec Which draw, and how it blends.
 	 * @return RenderPipeline The pipeline.
 	 */
 	fun createRenderPipeline(spec: RenderPipelineSpec): RenderPipeline
-
-	/**
-	 * Returns the pipeline that evaluates the deform per vertex and writes positions without drawing.
-	 *
-	 * @return DeformCapturePipeline The pipeline.
-	 */
-	fun createDeformCapturePipeline(): DeformCapturePipeline
 
 	/** Frees [texture]. */
 	fun destroyTexture(texture: GpuTexture)
@@ -141,9 +126,6 @@ public interface RenderDevice {
 
 	/** Frees [target]. */
 	fun destroyRenderTarget(target: RenderTarget)
-
-	/** Frees the buffer and texture view allocated by [createDeformedPositionStore]. */
-	fun destroyDeformedPositionStore(store: DeformedPositionStore)
 
 	// --- Frame recording ---
 
@@ -304,8 +286,6 @@ public interface ReadbackTicket
 
 /**
  * One frame's recorded work.  Passes run in the order they are begun.
- *
- * A pass that reads what an earlier pass wrote must be separated from it by [barrier].
  */
 public interface FrameEncoder {
 	/**
@@ -315,33 +295,6 @@ public interface FrameEncoder {
 	 * @return RenderPassEncoder The pass encoder.
 	 */
 	fun beginRenderPass(spec: RenderPassSpec): RenderPassEncoder
-
-	/**
-	 * Begins the deform-capture pass (glue pass 1).
-	 *
-	 * @param DeformCapturePipeline pipeline The capture pipeline.
-	 * @param DeformedPositionStore store    Where the deformed positions land.
-	 * @return DeformCapturePassEncoder The pass encoder.
-	 */
-	fun beginDeformCapturePass(pipeline: DeformCapturePipeline, store: DeformedPositionStore): DeformCapturePassEncoder
-
-	/**
-	 * Declares that work after this point reads [store] as written by work before it, so the backend
-	 * orders the write against the read.
-	 *
-	 * A declared DEPENDENCY, not an instruction to stall - which is what lets each backend meet it its own
-	 * way.  The GL device issues `glFinish`: the WSL d3d12/Mesa stack does not reliably order transform
-	 * feedback's writes before a later texture read, so pass 2 sampled a half-written store and produced
-	 * garbage welds while a parameter moved.  `glMemoryBarrier` cannot help - feedback writes are
-	 * coherent-pipeline writes, outside its scope - so the full sync is the honest fix.  A Metal backend
-	 * would implement this as a genuine no-op, since it tracks the dependency itself within a command
-	 * buffer; that is correct, not a stub.
-	 *
-	 * The renderer calls it only on pose-change frames, so a static pose pays nothing.
-	 *
-	 * @param DeformedPositionStore store The store written before and read after.
-	 */
-	fun barrier(store: DeformedPositionStore)
 
 	/** Submits the frame. */
 	fun endFrame()
@@ -461,25 +414,6 @@ public interface RenderPassEncoder {
 	fun drawPuppetMesh(mesh: GpuMesh, deform: DeformUniforms, fragment: FragmentUniforms, textures: DrawTextures)
 
 	/**
-	 * Draws one glue art mesh, welding against pass-1's positions.
-	 *
-	 * @param GpuMesh                mesh             The mesh.
-	 * @param DeformedPositionStore  store            The shared pass-1 positions.
-	 * @param Int                    baseVertexOffset This mesh's first vertex index in the store.
-	 * @param FloatArray             glueIntensities  Per-glue weld intensity, by glue index.
-	 * @param FragmentUniforms       fragment         Its appearance (marshal, do not retain).
-	 * @param DrawTextures           textures         The textures it samples.
-	 */
-	fun drawGlueMesh(
-		mesh: GpuMesh,
-		store: DeformedPositionStore,
-		baseVertexOffset: Int,
-		glueIntensities: FloatArray,
-		fragment: FragmentUniforms,
-		textures: DrawTextures,
-	)
-
-	/**
 	 * Draws the atlas-page underlay quad.
 	 *
 	 * @param GpuTexture       atlas      The page.
@@ -513,35 +447,6 @@ public interface RenderPassEncoder {
 	 * @param AxisLineUniforms uniforms The line's inputs.
 	 */
 	fun drawAxisLine(uniforms: AxisLineUniforms)
-
-	/** Ends the pass. */
-	fun end()
-}
-
-/** Records the pass-1 deform capture. */
-public interface DeformCapturePassEncoder {
-	/**
-	 * Evaluates the deform for every vertex of [mesh] and writes each result into the store at
-	 * [destinationVertexOffset] plus the vertex's own index.  Draws nothing.
-	 *
-	 * The name describes the EFFECT, not the mechanism, which is what lets the mechanism change without
-	 * touching the renderer: the GL family runs it as transform feedback today and may become a
-	 * point-scatter render once the store is a 2D texture (a texture cannot be a feedback target); Metal
-	 * has no transform feedback at all and would use a compute kernel.  None of that reaches here.
-	 *
-	 * @param GpuMesh         mesh                   The mesh to deform.
-	 * @param DeformUniforms  deform                 Its per-pose deform inputs (marshal, do not retain).
-	 * @param DrawTextures    textures               Its delta and warp control-point textures.
-	 * @param Int             destinationVertexOffset This mesh's base index in the store.
-	 * @param Int             vertexCount            How many vertices to capture.
-	 */
-	fun captureDeformedPositions(
-		mesh: GpuMesh,
-		deform: DeformUniforms,
-		textures: DrawTextures,
-		destinationVertexOffset: Int,
-		vertexCount: Int,
-	)
 
 	/** Ends the pass. */
 	fun end()

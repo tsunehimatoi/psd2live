@@ -12,9 +12,6 @@ package io.github.psd2live.render.glsl
 /**
  * The live-render vertex shader: deforms via [DEFORM_GLSL]'s `deformWorld`, then projects.
  *
- * The deform body is shared with the glue pass-1 capture shader and the GPU-vs-CPU validation test, so
- * all three exercise identical math rather than three hand-kept copies.
- *
  * @param GlslDialect dialect The target flavor.
  * @return String The ready-to-compile source.
  */
@@ -28,45 +25,6 @@ internal fun puppetVertexShader(dialect: GlslDialect): String =
 		"void main() {\n" +
 		"	vUv = inUv;\n" +
 		"	vec2 world = deformWorld(inBase);\n" +
-		"	gl_Position = vec4(world.x * worldToNdc.x + worldToNdc.z, world.y * worldToNdc.y + worldToNdc.w, 0.0, 1.0);\n" +
-		"}\n"
-
-/**
- * The glue pass-2 vertex shader: welds against pass-1's shared positions, then projects.
- *
- * Positions are NOT deformed here - pass 1 already wrote them to the shared position buffer (world
- * space, post-Y-flip).  Each vertex reads its own deformed position and, when it is a glued seam vertex,
- * its partner's, and applies `own + (partner − own)·w·intensity` on the GPU, matching the CPU
- * `applyGluesResolved`.  Non-glued vertices pass through unchanged.
- *
- * @param GlslDialect dialect The target flavor.
- * @return String The ready-to-compile source.
- * @warning The [GlslDialect.Es300] output is NOT compilable as-is: `samplerBuffer` is GLES 3.2, and the
- *   Android baseline is 3.0.  Making it portable means repacking the shared position buffer as a regular
- *   2D texture indexed `(i % width, i / width)` - see TODO.md § Android GLES renderer backend option (b).
- *   The parameter is accepted here so the seam exists, not because ES works today.
- */
-internal fun glueVertexShader(dialect: GlslDialect): String =
-	glslHeader(dialect) +
-		"layout(location = 1) in vec2 inUv;\n" +
-		"layout(location = 2) in int inPartnerIndex;\n" + // partner vertex's global index, or own when not glued
-		"layout(location = 3) in int inGlueIndex;\n" + // which glue (for its per-pose intensity), or -1
-		"layout(location = 4) in float inWeldWeight;\n" + // this vertex's weld weight (0 when not glued)
-		"uniform vec4 worldToNdc;\n" +
-		"uniform samplerBuffer positionBuffer;\n" + // RG = pass-1 deformed world positions, by global index
-		"uniform int baseOffset;\n" + // this mesh's base index in positionBuffer
-		"uniform float glueIntensity[$MAX_GLUES];\n" +
-		"out vec2 vUv;\n" +
-		"void main() {\n" +
-		"	vUv = inUv;\n" +
-		"	vec2 own = texelFetch(positionBuffer, baseOffset + gl_VertexID).rg;\n" +
-		"	vec2 world = own;\n" +
-		// Skip the partner read when the weld is a no-op: a zero per-pose intensity also flags an unposed
-		// partner (set CPU-side), whose position-buffer region is uninitialised - so it is never read.
-		"	if (inGlueIndex >= 0 && inWeldWeight != 0.0 && glueIntensity[inGlueIndex] != 0.0) {\n" +
-		"		vec2 partner = texelFetch(positionBuffer, inPartnerIndex).rg;\n" +
-		"		vec2 welded = own + (partner - own) * (inWeldWeight * glueIntensity[inGlueIndex]); if (welded.x == welded.x && welded.y == welded.y && distance(welded, own) < 100000.0) { world = welded; }\n" +
-		"	}\n" +
 		"	gl_Position = vec4(world.x * worldToNdc.x + worldToNdc.z, world.y * worldToNdc.y + worldToNdc.w, 0.0, 1.0);\n" +
 		"}\n"
 

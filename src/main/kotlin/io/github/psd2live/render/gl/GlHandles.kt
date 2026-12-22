@@ -1,8 +1,6 @@
 package io.github.psd2live.render.gl
 
 import org.lwjgl.opengl.GL20
-import io.github.psd2live.render.device.DeformCapturePipeline
-import io.github.psd2live.render.device.DeformedPositionStore
 import io.github.psd2live.render.device.GpuMesh
 import io.github.psd2live.render.device.GpuTexture
 import io.github.psd2live.render.device.PipelineBlend
@@ -19,14 +17,12 @@ internal class GlTexture(val handle: Int) : GpuTexture
  * A mesh's GL residency: the VAO plus every buffer it references.
  *
  * The buffers are kept individually, not just the VAO, because they outlive their bindings: an edit
- * re-uploads [positionVbo] / [uvVbo] in place, and freeing the mesh must free all of them.  0 where the
- * mesh has none - an index-less glue anchor has no [indexEbo], a non-glue mesh no [glueVbo].
+ * re-uploads [positionVbo] / [uvVbo] in place, and freeing the mesh must free all of them.
  */
 internal class GlMesh(
 	val vao: Int,
 	val positionVbo: Int,
 	val uvVbo: Int,
-	val glueVbo: Int,
 	val indexEbo: Int,
 	val vertexCount: Int,
 	val indexCount: Int,
@@ -48,18 +44,6 @@ internal class GlRenderTarget(
 ) : RenderTarget {
 	override val sampledTexture: GpuTexture? = if (colorTexture != 0) GlTexture(colorTexture) else null
 }
-
-/**
- * The shared pass-1 position store: a buffer plus the texture-buffer view pass 2 samples it through.
- *
- * A texture buffer object today, which is desktop-GL only (GLES has them at 3.2, and the Android baseline
- * is 3.0).  The GLES port repacks this as a 2D texture; nothing above the device sees the difference.
- */
-internal class GlDeformedPositionStore(
-	val buffer: Int,
-	val textureBuffer: Int,
-	val vertexCapacity: Int,
-) : DeformedPositionStore
 
 /**
  * Every uniform any of this backend's programs declares, resolved once at pipeline creation.
@@ -85,7 +69,6 @@ internal class GlUniformLocations(program: Int) {
 	val maskTexture = GL20.glGetUniformLocation(program, "maskTexture")
 	val deltaTex = GL20.glGetUniformLocation(program, "deltaTex")
 	val cpTex = GL20.glGetUniformLocation(program, "cpTex")
-	val positionBuffer = GL20.glGetUniformLocation(program, "positionBuffer")
 
 	// Deform
 	val cornerCount = GL20.glGetUniformLocation(program, "cornerCount")
@@ -99,10 +82,6 @@ internal class GlUniformLocations(program: Int) {
 	val warpCols = GL20.glGetUniformLocation(program, "warpCols")
 	val warpRows = GL20.glGetUniformLocation(program, "warpRows")
 	val warpBilinear = GL20.glGetUniformLocation(program, "warpBilinear")
-
-	// Glue
-	val baseOffset = GL20.glGetUniformLocation(program, "baseOffset")
-	val glueIntensity = GL20.glGetUniformLocation(program, "glueIntensity")
 
 	// Fragment
 	val useTexture = GL20.glGetUniformLocation(program, "useTexture")
@@ -148,9 +127,3 @@ internal class GlRenderPipeline(
 	val cullBackFaces: Boolean,
 	val locations: GlUniformLocations,
 ) : RenderPipeline
-
-/** The transform-feedback program that captures deformed positions without rasterizing. */
-internal class GlDeformCapturePipeline(
-	val program: Int,
-	val locations: GlUniformLocations,
-) : DeformCapturePipeline

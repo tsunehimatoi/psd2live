@@ -1,7 +1,5 @@
 package io.github.psd2live.render.device
 
-import io.github.psd2live.rig.eval.GlueVertexAttributes
-
 // The device's opaque handles and the specs used to create them.
 //
 // Handles are interfaces with no members on purpose: a caller can hold one and hand it back, and can do
@@ -12,16 +10,13 @@ import io.github.psd2live.rig.eval.GlueVertexAttributes
 public interface GpuTexture
 
 /**
- * One mesh's vertex + index residency: rest positions, UVs, indices, and - for a glue mesh - the
- * per-vertex weld attributes.  Whatever the backend needs to issue one indexed draw of it.
+ * One mesh's vertex + index residency: rest positions, UVs, and indices. Whatever the backend needs
+ * to issue one indexed draw of it.
  */
 public interface GpuMesh
 
 /** A compiled, immutable draw pipeline: shader stages, blend, and attribute layout, fixed at creation. */
 public interface RenderPipeline
-
-/** A compiled pipeline that evaluates the deform per vertex and writes positions, drawing nothing. */
-public interface DeformCapturePipeline
 
 /**
  * A surface a pass renders into.
@@ -34,16 +29,6 @@ public interface RenderTarget {
 	/** This target's contents as a sampleable texture, or null when created with `sampled = false`. */
 	val sampledTexture: GpuTexture?
 }
-
-/**
- * The shared store of pass-1 deformed world positions, addressed by GLOBAL vertex index across every
- * glue-involved mesh (see `io.github.psd2live.rig.eval.planGlueLayout`).
- *
- * How the GPU actually holds it is the backend's business - a texture buffer on desktop GL today, and a
- * 2D texture once the GLES 3.0 path lands, since texture buffers are 3.2 there.  The renderer only ever
- * says "the store", which is why that change does not reach it.
- */
-public interface DeformedPositionStore
 
 /** A texture/target pixel format.  Only the two the renderer actually uses. */
 public enum class TextureFormat {
@@ -93,11 +78,8 @@ public enum class TextureWrap {
  * lacking one.
  */
 public enum class PipelinePurpose {
-	/** A non-glue art mesh: deform in the vertex stage, project, sample the atlas. */
+	/** An art mesh: deform in the vertex stage, project, sample the atlas. */
 	PuppetDeformDraw,
-
-	/** A glue art mesh: read pass-1 own/partner positions, weld, project, sample the atlas. */
-	PuppetGlueDraw,
 
 	/** The UV editor's flat atlas-page underlay quad (attribute-less; corners from the vertex index). */
 	AtlasPageDraw,
@@ -175,15 +157,12 @@ public data class RenderTargetSpec(
 /**
  * A mesh's static residency to upload.
  *
- * @property FloatArray            restPositions  Rest positions, interleaved x,y.
- * @property FloatArray            uvs            Atlas UVs, interleaved u,v.
- * @property IntArray              indices        Triangle indices.  EMPTY IS LEGAL: a zero-triangle glue
- *   anchor draws nothing and exists only so its deformed positions can be a weld partner.
- * @property GlueVertexAttributes? glueAttributes Per-vertex weld attributes, or null for a non-glue mesh.
+ * @property FloatArray restPositions Rest positions, interleaved x,y.
+ * @property FloatArray uvs           Atlas UVs, interleaved u,v.
+ * @property IntArray   indices       Triangle indices.
  */
 public class MeshSpec(
 	val restPositions: FloatArray,
 	val uvs: FloatArray,
 	val indices: IntArray,
-	val glueAttributes: GlueVertexAttributes?,
 )

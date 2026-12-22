@@ -6,7 +6,7 @@ import io.github.psd2live.rig.model.PuppetModel
 /**
  * CPU implementation of [DeformationEvaluator]. Deformation is split into a cheap, backend-neutral
  * [preparePose] (keyform weights + baked deformer transforms) and the per-vertex [applyCpuDeform] that
- * finishes it (blend → cascade → Y-flip → glue). The GPU path reuses the same [preparePose] and
+ * finishes it (blend → cascade → influences → Y-flip). The GPU path reuses the same [preparePose] and
  * uploads its inputs to a vertex shader instead of finishing on the CPU.
  */
 class CpuDeformationEvaluator : DeformationEvaluator {

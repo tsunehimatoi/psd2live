@@ -1,11 +1,8 @@
 package io.github.psd2live.render.glsl
 
 /**
- * The shared GLSL for Umamo's GPU deformation - the per-vertex morph + deformer cascade. Both the live
- * renderer (`PuppetRenderer`, which projects the result to `gl_Position`) and the GPU-vs-CPU
- * transform-feedback test (which captures the world position) prepend their own `#version` + in/out
- * declarations and `main`, then call [deformWorld]. Sharing this snippet means the test exercises the
- * exact deform math the renderer ships, not a hand-kept copy.
+ * The shared GLSL for per-vertex GPU deformation (morph + deformer cascade). [puppetVertexShader]
+ * prepends its `#version` + in/out declarations and `main`, then calls [deformWorld].
  *
  * The uniforms it declares are filled per pose from the backend-neutral `PoseDeformInputs`:
  *  - [deltaTex] - RG = a keyform cell's per-vertex delta; texel (col = cell linear index, row = vertex id).
@@ -199,8 +196,7 @@ internal const val DEFORM_GLSL =
 	}
 
 	// Full per-vertex deform: blend base + Σ wᵢ·Δᵢ (active cells fetched from deltaTex by gl_VertexID),
-	// push through the parent transform (rotation affine / warp lattice / none), then negate Y. Glue is
-	// not applied here (a cross-mesh post-pass) - matches the CPU deform before its glue weld.
+	// push through the parent transform (rotation affine / warp lattice / none), then negate Y.
 	vec2 deformWorld(vec2 base) {
 		vec2 local = base;
 		for (int corner = 0; corner < cornerCount && corner < $MAX_CORNERS; corner++) {
@@ -226,36 +222,3 @@ internal const val DEFORM_GLSL =
 		return world;
 	}
 	"""
-
-/**
- * The transform-feedback deform shader: runs [DEFORM_GLSL]'s `deformWorld` and captures the result as
- * `outWorld` (no projection).
- *
- * Used by the renderer's glue pass 1 to write every glue mesh's deformed world positions into the shared
- * position buffer, and by the GPU-vs-CPU validation test - which is the point: the test pins the exact
- * deform body that ships, not a copy of it.  Its varying `outWorld` must be registered via
- * `glTransformFeedbackVaryings` before linking.
- *
- * Transform feedback is core in GL 3.3 AND GLES 3.0, so both dialects can run this as-is.
- *
- * @param GlslDialect dialect The target flavor.
- * @return String The ready-to-compile source.
- */
-internal fun tfDeformVertexShader(dialect: GlslDialect): String =
-	glslHeader(dialect) +
-		"layout(location = 0) in vec2 inBase;\n" +
-		"out vec2 outWorld;\n" +
-		DEFORM_GLSL.trimIndent() + "\n" +
-		"void main() {\n" +
-		"	outWorld = deformWorld(inBase);\n" +
-		"	gl_Position = vec4(0.0, 0.0, 0.0, 1.0);\n" +
-		"}\n"
-
-/**
- * The do-nothing fragment stage the transform-feedback program links against - it captures vertices and
- * rasterizes nothing, but a program still needs a fragment shader to link.
- *
- * @param GlslDialect dialect The target flavor.
- * @return String The ready-to-compile source.
- */
-internal fun tfDiscardFragmentShader(dialect: GlslDialect): String = glslHeader(dialect) + "void main() {}\n"

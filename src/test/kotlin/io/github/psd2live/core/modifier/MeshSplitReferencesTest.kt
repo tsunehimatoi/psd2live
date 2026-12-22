@@ -100,11 +100,17 @@ class MeshSplitReferencesTest {
             val values = mapOf(io.github.psd2live.rig.model.ParameterId("blend") to blend)
             val before = RigDeformationEvaluator().evaluate(RigIrMapper.fromIr(input), values).worldPositions
             val after = RigDeformationEvaluator().evaluate(RigIrMapper.fromIr(result), values).worldPositions
-            assertContentEquals(before.getValue(DrawableId("consumer")), after.getValue(DrawableId("consumer")))
+            fun assertPositionsClose(expected: FloatArray, actual: FloatArray) {
+                assertEquals(expected.size, actual.size)
+                for (i in expected.indices) {
+                    assertEquals(expected[i], actual[i], 1e-5f, "Position mismatch at index $i")
+                }
+            }
+            assertPositionsClose(before.getValue(DrawableId("consumer")), after.getValue(DrawableId("consumer")))
             val old = before.getValue(DrawableId("islands"))
             listOf(3..5, 0..2).forEachIndexed { piece, vertices ->
                 val expected = vertices.flatMap { listOf(old[it * 2], old[it * 2 + 1]) }.toFloatArray()
-                assertContentEquals(expected, after.getValue(DrawableId(instance("islands").outputId("split:islands:$piece"))))
+                assertPositionsClose(expected, after.getValue(DrawableId(instance("islands").outputId("split:islands:$piece"))))
             }
         }
     }

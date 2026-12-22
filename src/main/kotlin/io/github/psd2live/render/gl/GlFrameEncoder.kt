@@ -6,13 +6,9 @@ import org.lwjgl.opengl.GL13
 import org.lwjgl.opengl.GL14
 import org.lwjgl.opengl.GL20
 import org.lwjgl.opengl.GL30
-import org.lwjgl.opengl.GL31
 import io.github.psd2live.render.device.AxisLineUniforms
 import io.github.psd2live.render.device.CompositeUniforms
-import io.github.psd2live.render.device.DeformCapturePassEncoder
-import io.github.psd2live.render.device.DeformCapturePipeline
 import io.github.psd2live.render.device.DeformUniforms
-import io.github.psd2live.render.device.DeformedPositionStore
 import io.github.psd2live.render.device.DrawTextures
 import io.github.psd2live.render.device.FragmentUniforms
 import io.github.psd2live.render.device.FrameEncoder
@@ -30,7 +26,6 @@ import io.github.psd2live.render.glsl.UNIT_DELTA
 import io.github.psd2live.render.glsl.UNIT_DEST
 import io.github.psd2live.render.glsl.UNIT_LAYER
 import io.github.psd2live.render.glsl.UNIT_MASK
-import io.github.psd2live.render.glsl.UNIT_POSITION
 import java.nio.FloatBuffer
 import java.nio.IntBuffer
 
@@ -69,24 +64,6 @@ internal class GlFrameEncoder(private val emptyVao: Int) : FrameEncoder {
 		return GlRenderPassEncoder(emptyVao)
 	}
 
-	override fun beginDeformCapturePass(pipeline: DeformCapturePipeline, store: DeformedPositionStore): DeformCapturePassEncoder {
-		val glPipeline = pipeline as GlDeformCapturePipeline
-		GL20.glUseProgram(glPipeline.program)
-		GL20.glUniform1i(glPipeline.locations.deltaTex, UNIT_DELTA)
-		GL20.glUniform1i(glPipeline.locations.cpTex, UNIT_CP)
-		// Discard the rasterizer: the capture writes positions via transform feedback and draws nothing.
-		GL11.glEnable(GL30.GL_RASTERIZER_DISCARD)
-		return GlDeformCapturePassEncoder(glPipeline, store as GlDeformedPositionStore)
-	}
-
-	override fun barrier(store: DeformedPositionStore) {
-		// The declared write→read dependency on the position store. The WSL d3d12/Mesa stack does not order
-		// transform-feedback writes before a later texture-buffer read, and glMemoryBarrier does not cover
-		// feedback writes (they are coherent-pipeline writes), so the full sync is the only reliable fix.
-		// Called only on pose-change frames, so a static pose pays nothing.
-		GL11.glFinish()
-	}
-
 	override fun endFrame() {
 		// Nothing to submit on GL: the calls already ran. A command-buffer backend would commit here.
 	}
@@ -98,11 +75,8 @@ internal class GlRenderPassEncoder(private val emptyVao: Int) : RenderPassEncode
 	private val current: GlRenderPipeline get() = pipeline ?: error("setPipeline before drawing")
 
 	// Per-program state is re-established only when the program actually switches. A uniform keeps its value
-	// on the program object across binds, and the renderer passes the same camera / glue state for a whole
-	// pass, so re-sending them per draw (as the pre-device renderer's useProgramFor did NOT) is wasted work:
-	// a run of same-blend drawables would otherwise churn glUseProgram + blend + samplers + camera every draw.
+	// on the program object across binds, and the renderer passes the same camera for a whole pass.
 	private var cameraApplied = false
-	private var glueStateApplied = false
 
 	// Scratch for the corner uniform arrays, reused across draws so the per-draw marshalling never allocates.
 	private val cornerCellScratch = BufferUtils.createIntBuffer(io.github.psd2live.render.glsl.MAX_CORNERS)
@@ -115,7 +89,6 @@ internal class GlRenderPassEncoder(private val emptyVao: Int) : RenderPassEncode
 		}
 		this.pipeline = glPipeline
 		cameraApplied = false
-		glueStateApplied = false
 		GL20.glUseProgram(glPipeline.program)
 		applyBlend(glPipeline.blend)
 		applyCull(glPipeline.cullBackFaces)
@@ -125,7 +98,6 @@ internal class GlRenderPassEncoder(private val emptyVao: Int) : RenderPassEncode
 		GL20.glUniform1i(locations.maskTexture, UNIT_MASK)
 		GL20.glUniform1i(locations.deltaTex, UNIT_DELTA)
 		GL20.glUniform1i(locations.cpTex, UNIT_CP)
-		GL20.glUniform1i(locations.positionBuffer, UNIT_POSITION)
 		GL20.glUniform1i(locations.layerTexture, UNIT_LAYER)
 		GL20.glUniform1i(locations.destTexture, UNIT_DEST)
 	}
@@ -142,30 +114,6 @@ internal class GlRenderPassEncoder(private val emptyVao: Int) : RenderPassEncode
 
 	override fun drawPuppetMesh(mesh: GpuMesh, deform: DeformUniforms, fragment: FragmentUniforms, textures: DrawTextures) {
 		marshalDeformUniforms(current.locations, deform, textures, cornerCellScratch, cornerWeightScratch)
-		setFragmentUniforms(current, fragment, textures)
-		val glMesh = mesh as GlMesh
-		GL30.glBindVertexArray(glMesh.vao)
-		GL11.glDrawElements(GL11.GL_TRIANGLES, glMesh.indexCount, GL11.GL_UNSIGNED_INT, 0L)
-	}
-
-	override fun drawGlueMesh(
-		mesh: GpuMesh,
-		store: DeformedPositionStore,
-		baseVertexOffset: Int,
-		glueIntensities: FloatArray,
-		fragment: FragmentUniforms,
-		textures: DrawTextures,
-	) {
-		val locations = current.locations
-		// The weld intensities and the position texture buffer are constant across the pass, so bind them
-		// once per glue-program bind (matching the old useProgramFor), not per glue draw.
-		if (!glueStateApplied) {
-			glueStateApplied = true
-			GL20.glUniform1fv(locations.glueIntensity, glueIntensities)
-			GL13.glActiveTexture(GL13.GL_TEXTURE0 + UNIT_POSITION)
-			GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, (store as GlDeformedPositionStore).textureBuffer)
-		}
-		GL20.glUniform1i(locations.baseOffset, baseVertexOffset)
 		setFragmentUniforms(current, fragment, textures)
 		val glMesh = mesh as GlMesh
 		GL30.glBindVertexArray(glMesh.vao)
@@ -259,62 +207,14 @@ internal class GlRenderPassEncoder(private val emptyVao: Int) : RenderPassEncode
 	}
 }
 
-/** Records the pass-1 deform capture into the shared position store. */
-internal class GlDeformCapturePassEncoder(
-	private val pipeline: GlDeformCapturePipeline,
-	private val store: GlDeformedPositionStore,
-) : DeformCapturePassEncoder {
-	private val cornerCellScratch = BufferUtils.createIntBuffer(io.github.psd2live.render.glsl.MAX_CORNERS)
-	private val cornerWeightScratch = BufferUtils.createFloatBuffer(io.github.psd2live.render.glsl.MAX_CORNERS)
-
-	override fun captureDeformedPositions(
-		mesh: GpuMesh,
-		deform: DeformUniforms,
-		textures: DrawTextures,
-		destinationVertexOffset: Int,
-		vertexCount: Int,
-	) {
-		try {
-			marshalDeformUniforms(pipeline.locations, deform, textures, cornerCellScratch, cornerWeightScratch)
-			GL30.glBindVertexArray((mesh as GlMesh).vao)
-			GL30.glBindBufferRange(
-				GL30.GL_TRANSFORM_FEEDBACK_BUFFER,
-				0,
-				store.buffer,
-				destinationVertexOffset.toLong() * 2 * Float.SIZE_BYTES,
-				vertexCount.toLong() * 2 * Float.SIZE_BYTES,
-			)
-			GL30.glBeginTransformFeedback(GL11.GL_POINTS)
-			try {
-				GL11.glDrawArrays(GL11.GL_POINTS, 0, vertexCount)
-			} finally {
-				GL30.glEndTransformFeedback()
-			}
-		} catch (failure: Throwable) {
-			GL11.glDisable(GL30.GL_RASTERIZER_DISCARD)
-			throw failure
-		}
-	}
-
-	override fun end() {
-		GL11.glDisable(GL30.GL_RASTERIZER_DISCARD)
-		GL30.glBindVertexArray(0)
-		GL20.glUseProgram(0)
-	}
-}
-
 /**
  * Marshals a mesh's per-pose deform uniforms and binds its delta (and, for a warp parent, control-point)
  * texture.
  *
- * Shared by the pass-2 draw and the pass-1 capture so the two paths cannot diverge: they feed the exact
- * same deform inputs to the exact same DEFORM_GLSL, which is what lets GpuDeformValidationTest's pin on the
- * draw path also stand for the capture path.  Both pass their own reused scratch buffers.
- *
- * @param GlUniformLocations locations         The bound program's uniform locations.
- * @param DeformUniforms     deform            The per-pose deform inputs.
- * @param DrawTextures       textures          The delta and (warp) control-point textures to bind.
- * @param IntBuffer          cornerCellScratch Reused scratch for the corner-cell uniform array.
+ * @param GlUniformLocations locations           The bound program's uniform locations.
+ * @param DeformUniforms     deform              The per-pose deform inputs.
+ * @param DrawTextures       textures            The delta and (warp) control-point textures to bind.
+ * @param IntBuffer          cornerCellScratch   Reused scratch for the corner-cell uniform array.
  * @param FloatBuffer        cornerWeightScratch Reused scratch for the corner-weight uniform array.
  */
 private fun marshalDeformUniforms(
