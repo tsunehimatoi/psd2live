@@ -1,11 +1,15 @@
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.targets.cubism.ExportNotice
 import io.github.psd2live.targets.cubism.ExportReport
 import io.github.psd2live.targets.cubism.RuntimeTarget
 import io.github.psd2live.targets.cubism.internal.canvasToParentSpaceFor
 import io.github.psd2live.targets.cubism.internal.restMeshesToCanvasSpace
-import io.github.psd2live.targets.cubism.lowering.CubismLateLowering
+import io.github.psd2live.targets.cubism.lowering.CubismBoneLowering
+import io.github.psd2live.targets.cubism.lowering.CubismInfluenceLowering
+import io.github.psd2live.targets.cubism.lowering.CubismSliceLowering
+import io.github.psd2live.targets.cubism.lowering.LoweredCubismRig
 import io.github.psd2live.targets.cubism.moc3.Moc3ExportOptions
 import io.github.psd2live.targets.cubism.moc3.format.Moc3
 import io.github.psd2live.targets.cubism.moc3.format.MocDocument
@@ -33,6 +37,42 @@ public object Moc3Export {
 		options: Moc3ExportOptions = Moc3ExportOptions.Default,
 	): Lowered = toMocDocumentInternal(ir, version, canvasToParentSpace, options, preLoweredSeams = null)
 
+	/**
+	 * Runs late-lowering while resolving export eligibility before influence lowering so visible
+	 * meshes never pair with hidden/guide/excluded partners that would later be pruned (leaving the
+	 * seam dropped instead of emitting a hidden proxy).
+	 */
+	internal fun lowerEligibleLate(
+		ir: RigIR,
+		target: RuntimeTarget,
+		canvasToParentSpace: CanvasToParentSpace?,
+		options: Moc3ExportOptions,
+	): LoweredCubismRig {
+		val notices = ArrayList<ExportNotice>()
+		val bonesLowered = CubismBoneLowering.lower(ir, target, notices)
+		val slicesLowered = CubismSliceLowering.lower(bonesLowered)
+		val effectiveC2P = canvasToParentSpace ?: { _, positions -> positions }
+		val preEligibility = resolveExportEligibility(slicesLowered, effectiveC2P, options)
+		if (preEligibility.droppedDrawables.isEmpty()) {
+			val influencesLowered = CubismInfluenceLowering.lower(slicesLowered, target, options.enableInfluenceCompat, notices)
+			return LoweredCubismRig(influencesLowered.ir, influencesLowered.seams, notices)
+		}
+		val eligibleIds = preEligibility.drawables.mapTo(HashSet()) { it.id }
+		val filteredIr = slicesLowered.copy(meshes = slicesLowered.meshes.filter { it.id in eligibleIds })
+		val influencesLowered = CubismInfluenceLowering.lower(filteredIr, target, options.enableInfluenceCompat, notices)
+		// Re-attach excluded meshes (with cleared influences) in their original slots so downstream
+		// resolveExportEligibility still reports their exact drop reasons in ExportReport while
+		// excluding them from the MOC3.
+		val loweredById = influencesLowered.ir.meshes.associateBy { it.id }
+		val origIds = slicesLowered.meshes.mapTo(HashSet()) { it.id }
+		val newProxies = influencesLowered.ir.meshes.filter { it.id !in origIds }
+		val restoredMeshes = slicesLowered.meshes.map { orig ->
+			loweredById[orig.id] ?: orig.copy(influences = emptyList())
+		} + newProxies
+		val restoredIr = influencesLowered.ir.copy(meshes = restoredMeshes)
+		return LoweredCubismRig(restoredIr, influencesLowered.seams, notices)
+	}
+
 	internal fun toMocDocumentInternal(
 		ir: RigIR,
 		version: MocVersion,
@@ -50,11 +90,12 @@ public object Moc3Export {
 			effectiveCanvasToParent = canvasToParentSpace
 			seams = preLoweredSeams
 		} else {
-			val lateLowered = CubismLateLowering.lower(ir, target, options.enableInfluenceCompat)
+			val effectiveC2P = canvasToParentSpace ?: { _, positions -> positions }
+			val lateLowered = lowerEligibleLate(ir, target, effectiveC2P, options)
 			noticeSink.addStripNotices(lateLowered.notices)
 			seams = lateLowered.seams
 			effectiveIr = lateLowered.ir
-			effectiveCanvasToParent = canvasToParentSpace ?: { _, positions -> positions }
+			effectiveCanvasToParent = effectiveC2P
 		}
 		val downgraded = Moc3VersionDowngrade.strip(effectiveIr, version)
 		noticeSink.addStripNotices(downgraded.notices)

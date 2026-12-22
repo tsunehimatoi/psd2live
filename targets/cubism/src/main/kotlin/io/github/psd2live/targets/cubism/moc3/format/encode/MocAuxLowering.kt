@@ -153,30 +153,27 @@ internal fun auxiliarySections(context: MocLoweringContext): Map<Int, ByteArray>
 		sink.putInts(Section.RENDER_ORDER_GROUP_MIN_DRAW_ORDER, minDraw)
 	}
 
+	// 152 & 160: per-part inverse of OFFSCREEN_OWNER_PART (-1 for offscreen-less parts).
+	// Both are PER_PART tables required in MOC3 v6 even when doc.offscreens is empty;
+	// SectionSink skips them automatically for versions < v6 where indexIn(version) < 0.
+	val offscreenByPart = IntArray(doc.parts.size) { -1 }
+	for ((offscreenIndex, offscreen) in doc.offscreens.withIndex()) {
+		if (offscreen.ownerPartIndex in offscreenByPart.indices) {
+			offscreenByPart[offscreen.ownerPartIndex] = offscreenIndex
+		}
+	}
+	sink.putInts(Section.OFFSCREEN_BY_PART, offscreenByPart)
+	// 160 gets the SAME inverse map, and it must be written: the runtime reads it as a per-part
+	// offscreen index, so leaving it empty makes it read the neighbouring section's bytes as part
+	// indices and fail consistency checks or crash inside Core.
+	sink.putInts(Section.OFFSCREEN_BY_PART_ALIAS, offscreenByPart)
+
 	// offscreens: per-object scalar sections + keyform tables
 	if (doc.offscreens.isNotEmpty()) {
 		sink.putInts(Section.OFFSCREEN_OWNER_PART, doc.offscreens.map { it.ownerPartIndex })
 		sink.putBytes(Section.OFFSCREEN_CONSTANT_FLAGS, ByteArray(doc.offscreens.size) { doc.offscreens[it].constantFlags.toByte() })
 		sink.putInts(Section.OFFSCREEN_BLEND_MODE, doc.offscreens.map { it.blendMode })
 		sink.putInts(Section.OFFSCREEN_MASK_COUNT, doc.offscreens.map { it.maskCount })
-		// 152: the per-part inverse of OFFSCREEN_OWNER_PART (-1 for offscreen-less parts).
-		val offscreenByPart = IntArray(doc.parts.size) { -1 }
-		for ((offscreenIndex, offscreen) in doc.offscreens.withIndex()) {
-			if (offscreen.ownerPartIndex in offscreenByPart.indices) {
-				offscreenByPart[offscreen.ownerPartIndex] = offscreenIndex
-			}
-		}
-		sink.putInts(Section.OFFSCREEN_BY_PART, offscreenByPart.toList())
-		// 160 gets the SAME inverse map, and it must be written: the runtime reads it as a per-part
-		// offscreen index, so leaving it empty makes it read the neighbouring section's bytes as part
-		// indices and take the core down (not a rejected file - a segfault inside it).
-		//
-		// The two columns are byte-identical in every corpus file but modelA, where 152 is the exact
-		// inverse of the offscreen owner column (155) and 160 names a different, larger set of parts
-		// that matches no owner.  Which makes 152 the reconstructible one and 160 an editor-internal
-		// artifact, in the same class as the keyform-binding numbering: we write the consistent
-		// inverse in both rather than reproduce a divergence we cannot derive.
-		sink.putInts(Section.OFFSCREEN_BY_PART_ALIAS, offscreenByPart.toList())
 		// 158: cumulative mask base (the scan of 159; MOC3 §5.6, OffscreenKeyformProbeTest).
 		val maskBases = ArrayList<Int>()
 		var maskBaseCursor = 0

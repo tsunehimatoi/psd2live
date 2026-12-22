@@ -11,9 +11,9 @@ import io.github.psd2live.format.model.Physics
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.targets.cubism.internal.canvasToParentSpaceFor
 import io.github.psd2live.targets.cubism.internal.restMeshesToCanvasSpace
-import io.github.psd2live.targets.cubism.lowering.CubismLateLowering
 import io.github.psd2live.targets.cubism.moc3.Moc3ExportOptions
 import io.github.psd2live.targets.cubism.moc3.Moc3Sidecars
+import io.github.psd2live.targets.cubism.moc3.export.Moc3Export
 import io.github.psd2live.targets.cubism.moc3.format.Moc3
 import io.github.psd2live.targets.cubism.moc3.format.json.FileReferences
 import io.github.psd2live.targets.cubism.moc3.format.json.Model3Expression
@@ -60,7 +60,7 @@ public object Moc3Target : ExportTarget {
 		val baseName = options.baseName
 		val moc3Options = options(options)
 		val target = RuntimeTarget.parseOrDefault(ir.authoring.runtime)
-		val lateLowered = CubismLateLowering.lower(ir, target, moc3Options.enableInfluenceCompat)
+		val lateLowered = Moc3Export.lowerEligibleLate(ir, target, { _, positions -> positions }, moc3Options)
 		val exportIr = lateLowered.ir
 		val parameterIds = ir.parameters.mapTo(HashSet()) { it.id }
 		val textureFolder = "$baseName.${ir.textures.pages.firstOrNull()?.width ?: 0}"
