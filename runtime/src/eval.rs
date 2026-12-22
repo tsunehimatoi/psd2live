@@ -1231,6 +1231,8 @@ fn apply_influences(
                 let sign = if ref_rw[v] < 0.0 { -1.0 } else { 1.0 };
                 rw += rem * sign;
                 scale += rem;
+            } else if w_sum > 1.0 {
+                scale /= w_sum;
             }
             let norm = (rw * rw + rz * rz).sqrt();
             if norm < 1e-8 {
@@ -1481,5 +1483,68 @@ fn rotation_frame(parent: Option<&Transform>, mut p: Pivot, base_angle: f32, fli
             }
             Transform::Rotation { origin, angle: p.angle - inherited.to_degrees(), scale: p.scale * scale, flip_x, flip_y }
         }
+    }
+}
+
+#[cfg(test)]
+mod skin_dqs_tests {
+    use super::*;
+
+    const POSITIONS: [f32; 6] = [50.0, -10.0, 100.0, 0.0, 30.0, 20.0];
+
+    fn rotation(angle: f32, scale: f32) -> Transform {
+        Transform::Rotation { origin: [50.0, 0.0], angle, scale, flip_x: false, flip_y: false }
+    }
+
+    fn skin_dqs(weights: &[f32], posed: &Transform) -> Vec<f32> {
+        let bind = rotation(0.0, 1.0);
+        let skins: Vec<BoneSkinTransform> = weights.iter().map(|_| BoneSkinTransform::from_transforms(&bind, posed)).collect();
+        let influences: Vec<DeformInfluence> = weights
+            .iter()
+            .enumerate()
+            .map(|(i, &w)| DeformInfluence {
+                source: InfluenceSource::Bone(i),
+                blend_mode: InfluenceBlendMode::SkinDqs,
+                intensity: 1.0,
+                weights: vec![w; POSITIONS.len() / 2],
+                vertex_indices: Vec::new(),
+                intensity_channels: Vec::new(),
+                source_rest_positions: None,
+                local_offsets: None,
+                local_shapes: Vec::new(),
+            })
+            .collect();
+        let base = POSITIONS.to_vec();
+        let mut world = POSITIONS.to_vec();
+        let mut cells = Vec::new();
+        let mut scratch = Vec::new();
+        apply_influences(&base, &mut world, &influences, &[], &skins, &[], &[], &mut cells, &mut scratch);
+        world
+    }
+
+    #[test]
+    fn overweight_dqs_keeps_rest_pose() {
+        for weights in [[0.8f32, 0.8], [1.0, 0.6]] {
+            let out = skin_dqs(&weights, &rotation(0.0, 1.0));
+            for (a, e) in out.iter().zip(POSITIONS.iter()) {
+                assert!((a - e).abs() < 1e-5, "{weights:?}: got {out:?}, expected {POSITIONS:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn overweight_dqs_matches_unit_weight_when_posed() {
+        for posed in [rotation(90.0, 1.0), rotation(30.0, 2.0), rotation(-45.0, 0.5)] {
+            let expected = skin_dqs(&[1.0], &posed);
+            for weights in [[0.8f32, 0.8], [1.0, 0.6]] {
+                let out = skin_dqs(&weights, &posed);
+                for (a, e) in out.iter().zip(expected.iter()) {
+                    assert!((a - e).abs() < 1e-4, "{weights:?} {posed:?}: got {out:?}, expected {expected:?}");
+                }
+            }
+        }
+        // 90 degrees around (50, 0): (100, 0) -> (50, 50) in canvas space (Y down).
+        let bent = skin_dqs(&[0.8, 0.8], &rotation(90.0, 1.0));
+        assert!((bent[2] - 50.0).abs() < 1e-3 && (bent[3] - 50.0).abs() < 1e-3, "{bent:?}");
     }
 }

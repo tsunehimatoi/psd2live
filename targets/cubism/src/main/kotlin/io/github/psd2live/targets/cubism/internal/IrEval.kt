@@ -1120,6 +1120,8 @@ private fun applyIrBoneSkinDqs(world: FloatArray, vertexCount: Int, resolved: Li
 			val sign = if (refRw[v] < 0f) -1f else 1f
 			rw += rem * sign
 			scale += rem
+		} else if (wSum > 1f) {
+			scale /= wSum
 		}
 		val norm = sqrt(rw * rw + rz * rz)
 		if (norm < 1e-8f) continue
