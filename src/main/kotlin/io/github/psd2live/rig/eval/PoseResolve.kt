@@ -21,6 +21,8 @@ internal class PosedDrawable(
 	val multiplyColor: ColorRgb = ColorRgb.MultiplyIdentity,
 	val screenColor: ColorRgb = ColorRgb.ScreenIdentity,
 	val blend: MeshBlendState? = null,
+	val influences: List<ResolvedInfluence> = emptyList(),
+	val sliceHostId: DrawableId? = null,
 )
 
 /**
@@ -72,15 +74,17 @@ internal fun resolvePose(
 	glueIntensities: FloatArray,
 ): ResolvedPose {
 	// LinkedHashMap: iteration follows inputs.drawables order, which the backend's per-pose uploads walk.
-	val posed = LinkedHashMap<DrawableId, PosedDrawable>(inputs.drawables.size)
-	val drawOrderById = HashMap<DrawableId, Float>(inputs.drawables.size)
+	val posed = LinkedHashMap<DrawableId, PosedDrawable>(inputs.drawables.size + inputs.slices.size)
+	val drawOrderById = HashMap<DrawableId, Float>(inputs.drawables.size + inputs.slices.size)
+	val hostDeformById = if (inputs.slices.isNotEmpty()) HashMap<DrawableId, DrawableDeformInputs>(inputs.drawables.size) else null
 	for (drawableInputs in inputs.drawables) {
-		if (drawableInputs.drawableId !in renderableById) {
-			continue // not resident: the backend has nothing to draw it with
-		}
 		val corners = drawableInputs.corners ?: continue // hidden at this pose
 		if (drawableInputs.isParented && drawableInputs.parentWorld == null) {
 			continue // a hidden ancestor deformer produced no transform, so the mesh has no geometry
+		}
+		hostDeformById?.put(drawableInputs.drawableId, drawableInputs)
+		if (drawableInputs.drawableId !in renderableById) {
+			continue // not resident: the backend has nothing to draw it with
 		}
 		posed[drawableInputs.drawableId] =
 			PosedDrawable(
@@ -91,8 +95,27 @@ internal fun resolvePose(
 				drawableInputs.multiplyColor,
 				drawableInputs.screenColor,
 				drawableInputs.blend,
+				drawableInputs.influences,
 			)
 		drawOrderById[drawableInputs.drawableId] = drawableInputs.drawOrder
+	}
+	for (sliceInputs in inputs.slices) {
+		if (sliceInputs.sliceId !in renderableById) continue
+		val host = hostDeformById?.get(sliceInputs.meshId) ?: continue
+		val hostCorners = host.corners ?: continue
+		posed[sliceInputs.sliceId] =
+			PosedDrawable(
+				drawableId = sliceInputs.sliceId,
+				corners = hostCorners,
+				parentWorld = host.parentWorld,
+				opacity = sliceInputs.opacity,
+				multiplyColor = sliceInputs.multiplyColor,
+				screenColor = sliceInputs.screenColor,
+				blend = host.blend,
+				influences = host.influences,
+				sliceHostId = sliceInputs.meshId,
+			)
+		drawOrderById[sliceInputs.sliceId] = sliceInputs.drawOrder
 	}
 
 	// Weld intensity per pose, gated on BOTH meshes being posed. Pass 1 only writes a posed glue mesh's

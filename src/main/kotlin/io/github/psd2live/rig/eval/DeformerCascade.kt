@@ -88,18 +88,18 @@ internal fun cascadeDeformerChannels(local: DeformerChannels, parent: DeformerWo
 	val parentMultiply = parent?.accumulatedMultiplyColor ?: ColorRgb.MultiplyIdentity
 	val parentScreen = parent?.accumulatedScreenColor ?: ColorRgb.ScreenIdentity
 	return DeformerChannels(
-		opacity = local.opacity * parentOpacity,
+		opacity = (local.opacity * parentOpacity).coerceIn(0f, 1f),
 		multiplyColor =
 			ColorRgb(
-				local.multiplyColor.red * parentMultiply.red,
-				local.multiplyColor.green * parentMultiply.green,
-				local.multiplyColor.blue * parentMultiply.blue,
+				(local.multiplyColor.red * parentMultiply.red).coerceIn(0f, 1f),
+				(local.multiplyColor.green * parentMultiply.green).coerceIn(0f, 1f),
+				(local.multiplyColor.blue * parentMultiply.blue).coerceIn(0f, 1f),
 			),
 		screenColor =
 			ColorRgb(
-				screenCompose(local.screenColor.red, parentScreen.red),
-				screenCompose(local.screenColor.green, parentScreen.green),
-				screenCompose(local.screenColor.blue, parentScreen.blue),
+				screenCompose(local.screenColor.red, parentScreen.red).coerceIn(0f, 1f),
+				screenCompose(local.screenColor.green, parentScreen.green).coerceIn(0f, 1f),
+				screenCompose(local.screenColor.blue, parentScreen.blue).coerceIn(0f, 1f),
 			),
 	)
 }
@@ -198,7 +198,7 @@ fun buildDeformerWorlds(
 				continue
 			}
 			val parentWorld = parentId?.let { worlds[it] }
-			val world = buildDeformerWorld(deformer, paramValue, defaultValue, parentWorld, channelOverrides)
+			val world = buildSingleDeformerWorld(deformer, paramValue, defaultValue, parentWorld, channelOverrides)
 			if (world != null) {
 				worlds[deformer.id] = world
 				built = true
@@ -222,7 +222,7 @@ fun buildDeformerWorlds(
  * @param Map            channelOverrides Pending unkeyed channel edits, which win over a deformer's stored channel value.
  * @return DeformerWorld? The world transform, or null when hidden.
  */
-private fun buildDeformerWorld(
+internal fun buildSingleDeformerWorld(
 	deformer: Deformer,
 	paramValue: (ParameterId) -> Float,
 	defaultValue: (ParameterId) -> Float,
@@ -515,6 +515,7 @@ internal fun deformMeshWorldFromCorners(
 	corners: List<WeightedCell>,
 	parent: DeformerWorld?,
 	blend: MeshBlendState? = null,
+	influences: List<ResolvedInfluence> = emptyList(),
 ): FloatArray {
 	val local = blendLocalFromCorners(grid, base, corners)
 	// Blend shapes: additive per-vertex deltas (form minus the grid-at-default reference) on top of
@@ -538,6 +539,11 @@ internal fun deformMeshWorldFromCorners(
 			world[vertexIndex * 2] = local[vertexIndex * 2]
 			world[vertexIndex * 2 + 1] = local[vertexIndex * 2 + 1]
 		}
+	}
+	if (influences.isNotEmpty()) {
+		applyInfluencesPreFlip(base, world, influences)
+	}
+	for (vertexIndex in 0 until vertexCount) {
 		world[vertexIndex * 2 + 1] = -world[vertexIndex * 2 + 1]
 	}
 	return world

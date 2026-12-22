@@ -29,7 +29,7 @@ public object RigIrObjects {
 	public fun split(ir: RigIR): Objects = Objects(
 		encode(Kind.FRAME, RigIrBinary.encodingVersion(ir)) { it.rig(ir.copy(deformers = emptyList(), meshes = emptyList())) },
 		ir.deformers.map { deformer -> encode(Kind.DEFORMER) { it.deformer(deformer) } },
-		ir.meshes.map { mesh -> encode(Kind.MESH) { it.mesh(mesh) } },
+		ir.meshes.map { mesh -> encode(Kind.MESH, if (mesh.influences.isNotEmpty()) RigIrBinary.NATIVE_PRIMITIVES else 6) { it.mesh(mesh) } },
 	)
 
 	public fun join(objects: Objects): RigIR = decode(objects.frame, Kind.FRAME) { it.rig() }.copy(

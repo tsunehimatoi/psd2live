@@ -13,10 +13,12 @@ import io.github.psd2live.rig.model.FormChannel
 import io.github.psd2live.rig.model.GluePair
 import io.github.psd2live.rig.model.KeyableTarget
 import io.github.psd2live.rig.model.KeyformOwner
+import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RenderGroup
+import kotlin.math.floor
 
 /**
  * Backend-neutral per-pose deform inputs for one drawable - the cheap output of [preparePose]: which
@@ -36,6 +38,17 @@ internal class DrawableDeformInputs(
 	val multiplyColor: ColorRgb = ColorRgb.MultiplyIdentity,
 	val screenColor: ColorRgb = ColorRgb.ScreenIdentity,
 	val blend: MeshBlendState? = null,
+	val influences: List<ResolvedInfluence> = emptyList(),
+)
+
+/** Per-pose resolved attributes for one [SurfaceSlice] sharing [meshId]'s deformed vertex buffer. */
+internal class SliceDeformInputs(
+	val sliceId: DrawableId,
+	val meshId: DrawableId,
+	val drawOrder: Float,
+	val opacity: Float,
+	val multiplyColor: ColorRgb = ColorRgb.MultiplyIdentity,
+	val screenColor: ColorRgb = ColorRgb.ScreenIdentity,
 )
 
 /**
@@ -72,7 +85,21 @@ internal class PoseDeformInputs(
 	 * so the composite pass never has to re-derive them.
 	 */
 	val partCompositeStates: Map<PartId, PartRenderState> = emptyMap(),
+	/** Resolved surface slices sharing their host mesh's deformed vertex buffer. */
+	val slices: List<SliceDeformInputs> = emptyList(),
 )
+
+private fun normalizeParameterValue(param: Parameter, raw: Float): Float {
+	val span = param.max - param.min
+	if (span <= 0f) return param.min
+	return if (param.repeat) {
+		val offset = raw - param.min
+		val wrapped = offset - floor((offset / span).toDouble()).toFloat() * span
+		param.min + wrapped
+	} else {
+		raw.coerceIn(param.min, param.max)
+	}
+}
 
 /**
  * Computes the cheap, backend-neutral deform inputs for [model] at [parameters]: the multilinear keyform
@@ -90,15 +117,25 @@ internal fun preparePose(
 	parameters: Map<ParameterId, Float>,
 	channelOverrides: Map<KeyableTarget, ChannelValue> = emptyMap(),
 ): PoseDeformInputs {
-	val defaults = model.parameters.associate { it.id to it.default }
-	val paramValue: (ParameterId) -> Float = { parameters[it] ?: defaults[it] ?: 0f }
-	val defaultValue: (ParameterId) -> Float = { defaults[it] ?: 0f }
+	val paramById = model.parameters.associateBy { it.id }
+	val paramValue: (ParameterId) -> Float = { id ->
+		val p = paramById[id]
+		if (p != null) {
+			val raw = parameters[id] ?: p.default
+			normalizeParameterValue(p, raw)
+		} else {
+			parameters[id] ?: 0f
+		}
+	}
+	val defaultValue: (ParameterId) -> Float = { paramById[it]?.default ?: 0f }
 	// Null in the steady state (no pending unkeyed edit), so every lookup below short-circuits before
 	// constructing its KeyableTarget key - the per-frame path otherwise allocated a handful of key
 	// objects per entity purely to probe an empty map.
 	val overrides = channelOverrides.takeIf { pending -> pending.isNotEmpty() }
-	val deformerWorlds = buildDeformerWorlds(model.deformers, paramValue, defaultValue, channelOverrides)
+	val transformWorlds = buildTransformWorlds(model.deformers, model.bones, paramValue, defaultValue, channelOverrides)
+	val boneSkins = computeBoneSkinTransforms(model.deformers, model.bones, transformWorlds, defaultValue)
 	val drawables = ArrayList<DrawableDeformInputs>(model.drawables.size)
+	val hostParentWorlds = if (model.surfaceSlices.isNotEmpty()) HashMap<DrawableId, DeformerWorld?>(model.drawables.size) else null
 	for (drawable in model.drawables) {
 		if (drawable.mesh?.positions == null) {
 			continue
@@ -110,8 +147,10 @@ internal fun preparePose(
 		val grid = drawable.geometryGrid
 		val corners = if (grid != null) gridCorners(grid, paramValue) else REST_CORNERS
 		val parentDeformerId = drawable.parentDeformerId
-		val parentWorld = parentDeformerId?.let { deformerWorlds[it] }
+		val parentWorld = parentDeformerId?.let { transformWorlds[it.raw] }
+		hostParentWorlds?.put(drawable.id, parentWorld)
 		val blend = meshBlendState(drawable, paramValue, defaultValue)
+		val resolvedInfluences = resolveInfluences(drawable.influences, transformWorlds, boneSkins, paramValue, defaultValue)
 		// Each channel resolves against its own track and falls back to the drawable's static; a channel
 		// out of range never hides, which is the geometry grid's decision alone (corners == null above).
 		val drawableOwner = KeyformOwner.Drawable(drawable.id)
@@ -173,12 +212,15 @@ internal fun preparePose(
 			multiplyColor = multiplyColor.coerceToUnit()
 			screenColor = screenColor.coerceToUnit()
 		}
+		opacity = opacity.coerceIn(0f, 1f)
+		multiplyColor = multiplyColor.coerceToUnit()
+		screenColor = screenColor.coerceToUnit()
 		// Then the parent deformer chain's accumulated channels. A deformer's opacity multiplies, its
 		// multiply color multiplies, its screen color screens - each already folded over every ancestor
 		// deformer by buildDeformerWorlds, so one composition here covers the whole chain. Clamped
 		// because a blended color can leave [0,1] at the ends of a keyed range.
 		parentWorld?.let { world ->
-			opacity *= world.accumulatedOpacity
+			opacity = (opacity * world.accumulatedOpacity).coerceIn(0f, 1f)
 			multiplyColor =
 				ColorRgb(
 					(multiplyColor.red * world.accumulatedMultiplyColor.red).coerceIn(0f, 1f),
@@ -203,8 +245,71 @@ internal fun preparePose(
 				multiplyColor = multiplyColor,
 				screenColor = screenColor,
 				blend = blend,
+				influences = resolvedInfluences,
 			),
 		)
+	}
+	val slices = if (model.surfaceSlices.isEmpty()) emptyList() else ArrayList<SliceDeformInputs>(model.surfaceSlices.size).also { out ->
+		for (slice in model.surfaceSlices) {
+			val sliceOwner = KeyformOwner.Drawable(slice.id)
+			var drawOrder = slice.channelGrids.scalarAt(
+				FormChannel.DRAW_ORDER, slice.drawOrder, paramValue,
+				overrides?.get(KeyableTarget(sliceOwner, FormChannel.DRAW_ORDER)),
+			)
+			var opacity = slice.channelGrids.scalarAt(
+				FormChannel.OPACITY, slice.opacity, paramValue,
+				overrides?.get(KeyableTarget(sliceOwner, FormChannel.OPACITY)),
+			)
+			var multiplyColor = slice.channelGrids.colorAt(
+				FormChannel.MULTIPLY_COLOR, slice.multiplyColor, paramValue,
+				overrides?.get(KeyableTarget(sliceOwner, FormChannel.MULTIPLY_COLOR)),
+			)
+			var screenColor = slice.channelGrids.colorAt(
+				FormChannel.SCREEN_COLOR, slice.screenColor, paramValue,
+				overrides?.get(KeyableTarget(sliceOwner, FormChannel.SCREEN_COLOR)),
+			)
+			if (slice.blendShapes.isNotEmpty()) {
+				val refOrder = slice.channelGrids.scalarAt(FormChannel.DRAW_ORDER, slice.drawOrder, defaultValue)
+				val refOpacity = slice.channelGrids.scalarAt(FormChannel.OPACITY, slice.opacity, defaultValue)
+				val refMul = slice.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, slice.multiplyColor, defaultValue)
+				val refScr = slice.channelGrids.colorAt(FormChannel.SCREEN_COLOR, slice.screenColor, defaultValue)
+				for (binding in slice.blendShapes) {
+					val active = activeBlendKeys(binding, paramValue(binding.parameterId), limitMultiplier(binding.limits, paramValue))
+					for (key in active) {
+						val form = binding.forms[key.keyIndex] ?: continue
+						drawOrder += key.weight * (form.drawOrder - refOrder)
+						opacity += key.weight * (form.opacity - refOpacity)
+						multiplyColor = ColorRgb(
+							multiplyColor.red + key.weight * (form.multiplyColor.red - refMul.red),
+							multiplyColor.green + key.weight * (form.multiplyColor.green - refMul.green),
+							multiplyColor.blue + key.weight * (form.multiplyColor.blue - refMul.blue),
+						)
+						screenColor = ColorRgb(
+							screenColor.red + key.weight * (form.screenColor.red - refScr.red),
+							screenColor.green + key.weight * (form.screenColor.green - refScr.green),
+							screenColor.blue + key.weight * (form.screenColor.blue - refScr.blue),
+						)
+					}
+				}
+			}
+			opacity = opacity.coerceIn(0f, 1f)
+			multiplyColor = multiplyColor.coerceToUnit()
+			screenColor = screenColor.coerceToUnit()
+			hostParentWorlds?.get(slice.meshId)?.let { world ->
+				opacity = (opacity * world.accumulatedOpacity).coerceIn(0f, 1f)
+				multiplyColor = ColorRgb(
+					(multiplyColor.red * world.accumulatedMultiplyColor.red).coerceIn(0f, 1f),
+					(multiplyColor.green * world.accumulatedMultiplyColor.green).coerceIn(0f, 1f),
+					(multiplyColor.blue * world.accumulatedMultiplyColor.blue).coerceIn(0f, 1f),
+				)
+				screenColor = ColorRgb(
+					screenCompose(screenColor.red, world.accumulatedScreenColor.red).coerceIn(0f, 1f),
+					screenCompose(screenColor.green, world.accumulatedScreenColor.green).coerceIn(0f, 1f),
+					screenCompose(screenColor.blue, world.accumulatedScreenColor.blue).coerceIn(0f, 1f),
+				)
+			}
+			out.add(SliceDeformInputs(slice.id, slice.meshId, drawOrder, opacity, multiplyColor, screenColor))
+		}
 	}
 	val glues =
 		model.glues.map { glue ->
@@ -262,26 +367,52 @@ internal fun preparePose(
 		if (partId != null && composite != null) {
 			// Each composite channel resolves independently against its own static, so an isolated part
 			// can key opacity alone without dragging its tints onto the same axes.
+			var compOpacity = channels.scalarAt(
+				FormChannel.OPACITY,
+				composite.opacity,
+				paramValue,
+				partOwner?.let { owner -> overrides?.get(KeyableTarget(owner, FormChannel.OPACITY)) },
+			)
+			var compMultiply = channels.colorAt(
+				FormChannel.MULTIPLY_COLOR,
+				composite.multiplyColor,
+				paramValue,
+				partOwner?.let { owner -> overrides?.get(KeyableTarget(owner, FormChannel.MULTIPLY_COLOR)) },
+			)
+			var compScreen = channels.colorAt(
+				FormChannel.SCREEN_COLOR,
+				composite.screenColor,
+				paramValue,
+				partOwner?.let { owner -> overrides?.get(KeyableTarget(owner, FormChannel.SCREEN_COLOR)) },
+			)
+			partsById[partId]?.let { part ->
+				deformerBlendChannelDeltas(
+					part.blendShapes,
+					channels,
+					composite.opacity,
+					composite.multiplyColor,
+					composite.screenColor,
+					paramValue,
+					defaultValue,
+				) { form -> DeformerBlendChannelDeltas(form.opacity, form.multiplyColor, form.screenColor) }?.let { deltas ->
+					compOpacity += deltas.opacity
+					compMultiply = ColorRgb(
+						compMultiply.red + deltas.multiplyColor.red,
+						compMultiply.green + deltas.multiplyColor.green,
+						compMultiply.blue + deltas.multiplyColor.blue,
+					)
+					compScreen = ColorRgb(
+						compScreen.red + deltas.screenColor.red,
+						compScreen.green + deltas.screenColor.green,
+						compScreen.blue + deltas.screenColor.blue,
+					)
+				}
+			}
 			partCompositeStates[partId] =
 				PartRenderState(
-					channels.scalarAt(
-						FormChannel.OPACITY,
-						composite.opacity,
-						paramValue,
-						partOwner?.let { owner -> overrides?.get(KeyableTarget(owner, FormChannel.OPACITY)) },
-					),
-					channels.colorAt(
-						FormChannel.MULTIPLY_COLOR,
-						composite.multiplyColor,
-						paramValue,
-						partOwner?.let { owner -> overrides?.get(KeyableTarget(owner, FormChannel.MULTIPLY_COLOR)) },
-					),
-					channels.colorAt(
-						FormChannel.SCREEN_COLOR,
-						composite.screenColor,
-						paramValue,
-						partOwner?.let { owner -> overrides?.get(KeyableTarget(owner, FormChannel.SCREEN_COLOR)) },
-					),
+					compOpacity.coerceIn(0f, 1f),
+					compMultiply.coerceToUnit(),
+					compScreen.coerceToUnit(),
 				)
 		}
 		for (child in group.children) {
@@ -291,7 +422,7 @@ internal fun preparePose(
 		}
 	}
 	blendGroupStates(model.renderRoot)
-	return PoseDeformInputs(drawables, glues, partDrawOrders, partCompositeStates)
+	return PoseDeformInputs(drawables, glues, partDrawOrders, partCompositeStates, slices)
 }
 
 /**
@@ -320,13 +451,28 @@ internal fun applyCpuDeform(model: PuppetModel, inputs: PoseDeformInputs): Defor
 		val base = drawable.mesh?.positions ?: continue
 		// A null grid is an unkeyed drawable, which deforms to its rest mesh - see preparePose.
 		worldPositions[drawableInputs.drawableId] =
-			deformMeshWorldFromCorners(drawable.geometryGrid, base, corners, drawableInputs.parentWorld, drawableInputs.blend)
+			deformMeshWorldFromCorners(
+				drawable.geometryGrid,
+				base,
+				corners,
+				drawableInputs.parentWorld,
+				drawableInputs.blend,
+				drawableInputs.influences,
+			)
 		drawOrders[drawableInputs.drawableId] = drawableInputs.drawOrder
 		opacities[drawableInputs.drawableId] = drawableInputs.opacity
 		if (drawableInputs.multiplyColor != ColorRgb.MultiplyIdentity) multiplyColors[drawableInputs.drawableId] = drawableInputs.multiplyColor
 		if (drawableInputs.screenColor != ColorRgb.ScreenIdentity) screenColors[drawableInputs.drawableId] = drawableInputs.screenColor
 	}
 	applyGluesResolved(inputs.glues, worldPositions)
+	for (slice in inputs.slices) {
+		val hostPositions = worldPositions[slice.meshId] ?: continue
+		worldPositions[slice.sliceId] = hostPositions
+		drawOrders[slice.sliceId] = slice.drawOrder
+		opacities[slice.sliceId] = slice.opacity
+		if (slice.multiplyColor != ColorRgb.MultiplyIdentity) multiplyColors[slice.sliceId] = slice.multiplyColor
+		if (slice.screenColor != ColorRgb.ScreenIdentity) screenColors[slice.sliceId] = slice.screenColor
+	}
 	return DeformedGeometry(worldPositions, drawOrders, opacities, multiplyColors, screenColors,
 		inputs.partDrawOrders, inputs.partCompositeStates)
 }

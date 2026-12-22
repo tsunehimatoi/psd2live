@@ -5,15 +5,20 @@ import io.github.psd2live.document.RuntimeTarget
 import io.github.psd2live.format.model.*
 import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.Composite
+import io.github.psd2live.format.model.Bone as IrBone
 import io.github.psd2live.format.model.Deformer as IrDeformer
+import io.github.psd2live.format.model.DeformInfluence as IrDeformInfluence
 import io.github.psd2live.format.model.DeformPath as IrDeformPath
 import io.github.psd2live.format.model.Glue as IrGlue
 import io.github.psd2live.format.model.GluePair as IrGluePair
+import io.github.psd2live.format.model.InfluenceBlendMode as IrInfluenceBlendMode
+import io.github.psd2live.format.model.InfluenceSource as IrInfluenceSource
 import io.github.psd2live.format.model.Parameter as IrParameter
 import io.github.psd2live.format.model.ParameterLink as IrParameterLink
 import io.github.psd2live.format.model.ParameterNode as IrParameterNode
 import io.github.psd2live.format.model.Part as IrPart
 import io.github.psd2live.format.model.RenderGroup as IrRenderGroup
+import io.github.psd2live.format.model.SurfaceSlice as IrSurfaceSlice
 import io.github.psd2live.format.model.VertexGroup as IrVertexGroup
 import io.github.psd2live.format.model.ChannelValue as IrChannelValue
 
@@ -259,7 +264,9 @@ object RigIrMapper {
 				rootChildren = m.rootChildren.map(::child),
 				rootPart = m.rootPartId?.raw,
 				deformers = m.deformers.map(::deformerToIr),
+				bones = m.bones.map(::boneToIr),
 				meshes = m.drawables.map(::meshToIr),
+				surfaceSlices = m.surfaceSlices.map(::surfaceSliceToIr),
 				glues = m.glues.map(::glueToIr),
 				renderRoot = renderGroup(m.renderRoot),
 				textures = Textures(
@@ -365,6 +372,8 @@ object RigIrMapper {
 			vertexGroups = r.authoring.vertexGroups.map { g ->
 				cachedFromIr(g) { VertexGroup(it.name, DrawableId(it.mesh), VertexGroupKind.parse(it.kind), it.weights.shared()) }
 			},
+			bones = r.bones.map(::boneFromIr),
+			surfaceSlices = r.surfaceSlices.map(::surfaceSliceFromIr),
 		)
 	}
 
@@ -477,6 +486,155 @@ object RigIrMapper {
 			textureSource = d.textureSourceId?.raw, page = d.texturePage, tile = d.atlasTileId?.raw,
 			shapes = d.blendShapes.map(::meshBindingToIr),
 			userData = d.userData,
+			influences = d.influences.map(::influenceToIr),
+		)
+	}
+
+	fun boneToIr(bone: Bone): IrBone = cachedToIr(bone) { b ->
+		IrBone(
+			id = b.id.raw,
+			name = b.name,
+			parent = b.parent,
+			part = b.partId?.raw,
+			restX = b.restX,
+			restY = b.restY,
+			restAngle = b.restAngle,
+			length = b.length,
+			pivot = b.geometryGrid?.let(::rotationGridToIr),
+			shapes = b.blendShapes.map(::rotationBindingToIr),
+			flipX = b.flipX,
+			flipY = b.flipY,
+			selectable = b.isSelectable,
+			visible = b.isVisible,
+			enabled = b.isEnabled,
+		)
+	}
+
+	fun boneFromIr(bone: IrBone): Bone = cachedFromIr(bone) { b ->
+		Bone(
+			id = BoneId(b.id),
+			name = b.name,
+			parent = b.parent,
+			partId = b.part?.let(::PartId),
+			restX = b.restX,
+			restY = b.restY,
+			restAngle = b.restAngle,
+			length = b.length,
+			geometryGrid = b.pivot?.let(::rotationGridFromIr),
+			blendShapes = b.shapes.map(::rotationBindingFromIr),
+			flipX = b.flipX,
+			flipY = b.flipY,
+			isSelectable = b.selectable,
+			isVisible = b.visible,
+			isEnabled = b.enabled,
+		)
+	}
+
+	fun influenceToIr(influence: DeformInfluence): IrDeformInfluence = cachedToIr(influence) { inf ->
+		IrDeformInfluence(
+			source = when (val s = inf.source) {
+				is InfluenceSource.Bone -> IrInfluenceSource.Bone(s.boneId.raw)
+				is InfluenceSource.DeformerChain -> IrInfluenceSource.DeformerChain(s.deformerId?.raw)
+			},
+			weights = floats(inf.weights),
+			blendMode = when (inf.blendMode) {
+				InfluenceBlendMode.WEIGHTED_SUM -> IrInfluenceBlendMode.WEIGHTED_SUM
+				InfluenceBlendMode.SKIN_LBS -> IrInfluenceBlendMode.SKIN_LBS
+				InfluenceBlendMode.SKIN_DQS -> IrInfluenceBlendMode.SKIN_DQS
+			},
+			vertexIndices = if (inf.vertexIndices.isEmpty()) Ints.Empty else Ints.wrap(inf.vertexIndices),
+			intensity = inf.intensity,
+			intensityChannels = inf.intensityChannels.map(::channelGridToIr),
+			sourceRestPositions = inf.sourceRestPositions?.let(::floats),
+			localOffsets = inf.localOffsets?.let(::meshGridToIr),
+			localShapes = inf.localShapes.map(::meshBindingToIr),
+			id = inf.id,
+			groupId = inf.groupId,
+			order = inf.order,
+		)
+	}
+
+	fun influenceFromIr(influence: IrDeformInfluence): DeformInfluence = cachedFromIr(influence) { inf ->
+		DeformInfluence(
+			source = when (val s = inf.source) {
+				is IrInfluenceSource.Bone -> InfluenceSource.Bone(BoneId(s.boneId))
+				is IrInfluenceSource.DeformerChain -> InfluenceSource.DeformerChain(s.deformerId?.let(::DeformerId))
+			},
+			weights = inf.weights.shared(),
+			blendMode = when (inf.blendMode) {
+				IrInfluenceBlendMode.WEIGHTED_SUM -> InfluenceBlendMode.WEIGHTED_SUM
+				IrInfluenceBlendMode.SKIN_LBS -> InfluenceBlendMode.SKIN_LBS
+				IrInfluenceBlendMode.SKIN_DQS -> InfluenceBlendMode.SKIN_DQS
+			},
+			vertexIndices = inf.vertexIndices.shared(),
+			intensity = inf.intensity,
+			intensityChannels = inf.intensityChannels.map(::channelGridFromIr),
+			sourceRestPositions = inf.sourceRestPositions?.shared(),
+			localOffsets = inf.localOffsets?.let(::meshGridFromIr),
+			localShapes = inf.localShapes.map(::meshBindingFromIr),
+			id = inf.id,
+			groupId = inf.groupId,
+			order = inf.order,
+		)
+	}
+
+	fun surfaceSliceToIr(slice: SurfaceSlice): IrSurfaceSlice = cachedToIr(slice) { s ->
+		IrSurfaceSlice(
+			id = s.id.raw,
+			name = s.name,
+			meshId = s.meshId.raw,
+			indices = Ints.wrap(s.indices),
+			uvs = s.uvs?.let(::floats),
+			part = s.partId?.raw,
+			blend = colorBlend(s.blendMode),
+			alphaBlend = alphaBlend(s.alphaBlendMode),
+			maskedBy = s.maskedBy.map { it.raw },
+			invertMask = s.invertMask,
+			channels = channels(s.channelGrids),
+			drawOrder = s.drawOrder,
+			opacity = s.opacity,
+			multiply = rgb(s.multiplyColor),
+			screen = rgb(s.screenColor),
+			culling = s.culling,
+			visible = s.isVisible,
+			selectable = s.isSelectable,
+			textureSource = s.textureSourceId?.raw,
+			page = s.texturePage,
+			tile = s.atlasTileId?.raw,
+			shapes = s.blendShapes.map { b ->
+				cachedToIr(b) { binding(it) { f -> PartShape(f.drawOrder, f.opacity, rgb(f.multiplyColor), rgb(f.screenColor)) } }
+			},
+			userData = s.userData,
+		)
+	}
+
+	fun surfaceSliceFromIr(slice: IrSurfaceSlice): SurfaceSlice = cachedFromIr(slice) { s ->
+		SurfaceSlice(
+			id = DrawableId(s.id),
+			name = s.name,
+			meshId = DrawableId(s.meshId),
+			indices = s.indices.shared(),
+			uvs = s.uvs?.shared(),
+			partId = s.part?.let(::PartId),
+			blendMode = blendMode(s.blend),
+			alphaBlendMode = alphaBlendMode(s.alphaBlend),
+			maskedBy = s.maskedBy.map(::DrawableId),
+			invertMask = s.invertMask,
+			channelGrids = channelGrids(s.channels),
+			drawOrder = s.drawOrder,
+			opacity = s.opacity,
+			multiplyColor = color(s.multiply),
+			screenColor = color(s.screen),
+			culling = s.culling,
+			isVisible = s.visible,
+			isSelectable = s.selectable,
+			textureSourceId = s.textureSource?.let(::DrawableId),
+			texturePage = s.page,
+			atlasTileId = s.tile?.let(::AtlasTileId),
+			blendShapes = s.shapes.map { b ->
+				cachedFromIr(b) { binding(it) { f -> PartForm(f.drawOrder, f.opacity, color(f.multiply), color(f.screen)) } }
+			},
+			userData = s.userData,
 		)
 	}
 
@@ -581,6 +739,7 @@ object RigIrMapper {
 			atlasTileId = m.tile?.let(::AtlasTileId),
 			blendShapes = m.shapes.map(::meshBindingFromIr),
 			userData = m.userData,
+			influences = m.influences.map(::influenceFromIr),
 		)
 	}
 

@@ -20,16 +20,23 @@ import java.io.IOException
  * and so on - which DEFLATE compresses far better than interleaved floats; values and order are unchanged.
  */
 public object RigIrBinary {
-	public const val VERSION: Int = 7
+	public const val VERSION: Int = 8
 	/** The first version writing float arrays as byte planes. */
 	internal const val PLANAR_FLOATS: Int = 5
 	/** The first version with the rig's own hit areas ([RigIR.hitAreas]). */
 	internal const val HIT_AREAS: Int = 6
+	/** The first version with native [Bone], [DeformInfluence], [SurfaceSlice], and [Physics] initial forces. */
+	internal const val NATIVE_PRIMITIVES: Int = 8
 	private const val MAGIC = 0x50524952 // "PRIR"
 
-	internal fun encodingVersion(ir: RigIR): Int = if (ir.clips.any { clip ->
-        clip.events.isNotEmpty() || clip.targetCurves.isNotEmpty() || clip.curves.any { it.fadeIn != null || it.fadeOut != null }
-    }) VERSION else 6
+	internal fun encodingVersion(ir: RigIR): Int = when {
+		ir.bones.isNotEmpty() || ir.surfaceSlices.isNotEmpty() || ir.meshes.any { it.influences.isNotEmpty() } ||
+			ir.physics.gravityX != 0f || ir.physics.gravityY != -1f || ir.physics.windX != 0f || ir.physics.windY != 0f -> NATIVE_PRIMITIVES
+		ir.clips.any { clip ->
+			clip.events.isNotEmpty() || clip.targetCurves.isNotEmpty() || clip.curves.any { it.fadeIn != null || it.fadeOut != null }
+		} -> 7
+		else -> 6
+	}
 
 	public fun encode(ir: RigIR): ByteArray {
 		val bytes = ByteArrayOutputStream(1 shl 16)
@@ -110,6 +117,10 @@ public object RigIrBinary {
 			authoring(ir.authoring)
 			advanced(ir.advanced)
 			list(ir.hitAreas) { string(it.id); string(it.name); list(it.meshes, ::string) }
+			if (version >= NATIVE_PRIMITIVES) {
+				list(ir.bones, ::bone)
+				list(ir.surfaceSlices, ::surfaceSlice)
+			}
 		}
 
 		fun advanced(a: AdvancedIR) {
@@ -222,6 +233,49 @@ public object RigIrBinary {
 			nullable(mesh.tile, ::string)
 			list(mesh.shapes) { binding(it) { s -> floats(s.deltas); float(s.drawOrder); float(s.opacity); rgb(s.multiply); rgb(s.screen) } }
 			string(mesh.userData)
+			if (version >= NATIVE_PRIMITIVES) list(mesh.influences, ::deformInfluence)
+		}
+
+		fun bone(bone: Bone) {
+			string(bone.id); string(bone.name); nullable(bone.parent, ::string); nullable(bone.part, ::string)
+			float(bone.restX); float(bone.restY); float(bone.restAngle); float(bone.length)
+			nullable(bone.pivot) { grid(it) { p -> float(p.x); float(p.y); float(p.angle); float(p.scale) } }
+			list(bone.shapes) { binding(it) { s ->
+				float(s.x); float(s.y); float(s.angle); float(s.scale); bool(s.flipX); bool(s.flipY); float(s.opacity); rgb(s.multiply); rgb(s.screen)
+			} }
+			bool(bone.flipX); bool(bone.flipY); bool(bone.selectable); bool(bone.visible); bool(bone.enabled)
+		}
+
+		fun deformInfluence(inf: DeformInfluence) {
+			when (val source = inf.source) {
+				is InfluenceSource.Bone -> { int(0); string(source.boneId) }
+				is InfluenceSource.DeformerChain -> { int(1); nullable(source.deformerId, ::string) }
+			}
+			floats(inf.weights); enum(inf.blendMode); ints(inf.vertexIndices); float(inf.intensity)
+			list(inf.intensityChannels) { track ->
+				grid(track) { value ->
+					when (value) {
+						is ChannelValue.Scalar -> { int(0); float(value.value) }
+						is ChannelValue.Color -> { int(1); rgb(value.color) }
+						is ChannelValue.Flag -> { int(2); bool(value.value) }
+					}
+				}
+			}
+			nullable(inf.sourceRestPositions, ::floats)
+			nullable(inf.localOffsets) { grid(it) { form -> floats(form.deltas) } }
+			list(inf.localShapes) { binding(it) { s -> floats(s.deltas); float(s.drawOrder); float(s.opacity); rgb(s.multiply); rgb(s.screen) } }
+			nullable(inf.id, ::string); nullable(inf.groupId, ::string); int(inf.order)
+		}
+
+		fun surfaceSlice(slice: SurfaceSlice) {
+			string(slice.id); string(slice.name); string(slice.meshId); ints(slice.indices); nullable(slice.uvs, ::floats)
+			nullable(slice.part, ::string); enum(slice.blend); enum(slice.alphaBlend)
+			list(slice.maskedBy, ::string); bool(slice.invertMask)
+			channels(slice.channels); float(slice.drawOrder); float(slice.opacity); rgb(slice.multiply); rgb(slice.screen)
+			bool(slice.culling); bool(slice.visible); bool(slice.selectable); nullable(slice.textureSource, ::string)
+			int(slice.page); nullable(slice.tile, ::string)
+			list(slice.shapes) { binding(it) { s -> float(s.drawOrder); float(s.opacity); rgb(s.multiply); rgb(s.screen) } }
+			string(slice.userData)
 		}
 
 		fun renderGroup(group: RenderGroup) {
@@ -258,6 +312,9 @@ public object RigIrBinary {
 				g.normalization.let { float(it.positionMin); float(it.positionDefault); float(it.positionMax); float(it.angleMin); float(it.angleDefault); float(it.angleMax) }
 			}
 			nullable(p.fps, ::float)
+			if (version >= NATIVE_PRIMITIVES) {
+				float(p.gravityX); float(p.gravityY); float(p.windX); float(p.windY)
+			}
 		}
 
 		private fun segments(values: List<CurveSegment>) = list(values) { s ->
@@ -369,8 +426,10 @@ public object RigIrBinary {
 			val authoring = authoring()
 			val advanced = advanced()
 			val hitAreas = if (version < HIT_AREAS) emptyList() else list { HitAreaIR(string(), string(), list(::string)) }
+			val bones = if (version < NATIVE_PRIMITIVES) emptyList() else list(::bone)
+			val surfaceSlices = if (version < NATIVE_PRIMITIVES) emptyList() else list(::surfaceSlice)
 			return RigIR(canvas, parameters, links, tree, roles, parts, rootChildren, rootPart, deformers, meshes, glues, renderRoot,
-				textures, physics, clips, restPose, authoring, advanced, hitAreas)
+				textures, physics, clips, restPose, authoring, advanced, hitAreas, bones, surfaceSlices)
 		}
 
 		fun advanced(): AdvancedIR {
@@ -453,7 +512,47 @@ public object RigIrBinary {
 			val culling = bool(); val visible = bool(); val selectable = bool(); val textureSource = nullable(::string); val page = int()
 			val tile = nullable(::string)
 			val shapes = list { binding { MeshShape(floats(), float(), float(), rgb(), rgb()) } }
+			val userData = string()
+			val influences = if (version < NATIVE_PRIMITIVES) emptyList() else list(::deformInfluence)
 			return Mesh(id, name, parent, blend, alpha, maskedBy, invert, geometry, offsets, channels, drawOrder, opacity, multiply, screen,
+				culling, visible, selectable, textureSource, page, tile, shapes, userData, influences)
+		}
+
+		fun bone(): Bone {
+			val id = string(); val name = string(); val parent = nullable(::string); val part = nullable(::string)
+			val restX = float(); val restY = float(); val restAngle = float(); val length = float()
+			val pivot = nullable { grid { Pivot(float(), float(), float(), float()) } }
+			val shapes = list { binding { PivotShape(float(), float(), float(), float(), bool(), bool(), float(), rgb(), rgb()) } }
+			return Bone(id, name, parent, part, restX, restY, restAngle, length, pivot, shapes, bool(), bool(), bool(), bool(), bool())
+		}
+
+		fun deformInfluence(): DeformInfluence {
+			val source = when (tag(1)) {
+				0 -> InfluenceSource.Bone(string())
+				else -> InfluenceSource.DeformerChain(nullable(::string))
+			}
+			val weights = floats(); val blendMode = enum<InfluenceBlendMode>(); val vertexIndices = ints(); val intensity = float()
+			val intensityChannels = list {
+				grid {
+					when (tag(2)) { 0 -> ChannelValue.Scalar(float()); 1 -> ChannelValue.Color(rgb()); else -> ChannelValue.Flag(bool()) }
+				}
+			}
+			val sourceRestPositions = nullable(::floats)
+			val localOffsets = nullable { grid { MeshOffsets(floats()) } }
+			val localShapes = list { binding { MeshShape(floats(), float(), float(), rgb(), rgb()) } }
+			return DeformInfluence(source, weights, blendMode, vertexIndices, intensity, intensityChannels, sourceRestPositions, localOffsets, localShapes,
+				nullable(::string), nullable(::string), int())
+		}
+
+		fun surfaceSlice(): SurfaceSlice {
+			val id = string(); val name = string(); val meshId = string(); val indices = ints(); val uvs = nullable(::floats)
+			val part = nullable(::string); val blend = enum<ColorBlend>(); val alpha = enum<AlphaBlend>()
+			val maskedBy = list(::string); val invert = bool()
+			val channels = channels(); val drawOrder = float(); val opacity = float(); val multiply = rgb(); val screen = rgb()
+			val culling = bool(); val visible = bool(); val selectable = bool(); val textureSource = nullable(::string)
+			val page = int(); val tile = nullable(::string)
+			val shapes = list { binding { PartShape(float(), float(), rgb(), rgb()) } }
+			return SurfaceSlice(id, name, meshId, indices, uvs, part, blend, alpha, maskedBy, invert, channels, drawOrder, opacity, multiply, screen,
 				culling, visible, selectable, textureSource, page, tile, shapes, string())
 		}
 
@@ -474,13 +573,21 @@ public object RigIrBinary {
 			return Textures(pages, bindings, tilePages, tiles, bool(), int(), int(), list { TileArt(string(), int(), int(), bytes()) })
 		}
 
-		fun physics() = Physics(list {
-			PhysicsGroup(string(), string(),
-				list { PhysicsInput(string(), float(), enum(), bool()) },
-				list { PhysicsOutput(string(), int(), float(), float(), enum(), bool()) },
-				list { PhysicsSegment(float(), float(), float(), float()) },
-				PhysicsNormalization(float(), float(), float(), float(), float(), float()))
-		}, nullable(::float))
+		fun physics(): Physics {
+			val groups = list {
+				PhysicsGroup(string(), string(),
+					list { PhysicsInput(string(), float(), enum(), bool()) },
+					list { PhysicsOutput(string(), int(), float(), float(), enum(), bool()) },
+					list { PhysicsSegment(float(), float(), float(), float()) },
+					PhysicsNormalization(float(), float(), float(), float(), float(), float()))
+			}
+			val fps = nullable(::float)
+			return if (version >= NATIVE_PRIMITIVES) {
+				Physics(groups, fps, float(), float(), float(), float())
+			} else {
+				Physics(groups, fps)
+			}
+		}
 
 		private fun segments(): List<CurveSegment> = list {
 			when (tag(3)) {

@@ -48,6 +48,44 @@ public class SoftwareRasterizer(
 		}
 	}.toList()
 
+	private val sliceHost: Map<String, String> = ir.surfaceSlices.associate { it.id to it.meshId }
+
+	private val meshes: Map<String, Mesh> = buildMap(ir.meshes.size + ir.surfaceSlices.size) {
+		val byId = ir.meshes.associateBy { it.id }
+		for (m in ir.meshes) put(m.id, m)
+		for (s in ir.surfaceSlices) {
+			val host = byId[s.meshId]
+			val hostGeom = host?.geometry
+			val geom = if (hostGeom != null) MeshGeometry(hostGeom.positions, s.uvs ?: hostGeom.uvs, s.indices) else null
+			put(
+				s.id,
+				Mesh(
+					id = s.id,
+					name = s.name,
+					parent = host?.parent,
+					blend = s.blend,
+					alphaBlend = s.alphaBlend,
+					maskedBy = s.maskedBy,
+					invertMask = s.invertMask,
+					geometry = geom,
+					offsets = null,
+					channels = s.channels,
+					drawOrder = s.drawOrder,
+					opacity = s.opacity,
+					multiply = s.multiply,
+					screen = s.screen,
+					culling = s.culling,
+					visible = s.visible,
+					selectable = s.selectable,
+					textureSource = s.textureSource,
+					page = s.page,
+					tile = s.tile,
+					userData = s.userData,
+				),
+			)
+		}
+	}
+
 	private val hidden: Set<String> = run {
 		val out = HashSet<String>()
 		fun hide(part: Part) {
@@ -57,13 +95,11 @@ public class SoftwareRasterizer(
 			}
 		}
 		ir.parts.filter { !it.visible }.forEach(::hide)
-		ir.meshes.filter { !it.visible || it.geometry == null }.forEach { out += it.id }
+		meshes.values.filter { !it.visible || it.geometry == null }.forEach { out += it.id }
 		out
 	}
 
-	private val meshes = ir.meshes.associateBy { it.id }
-
-	/** The render tree, with the meshes it leaves out appended to the root's children in rig order. */
+	/** The render tree, with the meshes and slices it leaves out appended to the root's children in rig order. */
 	private val tree: RenderGroup = run {
 		val placed = HashSet<String>()
 		fun collect(node: RenderNode) {
@@ -73,7 +109,7 @@ public class SoftwareRasterizer(
 			}
 		}
 		collect(ir.renderRoot)
-		val missing = ir.meshes.filter { it.id !in placed }.map { RenderMesh(it.id) }
+		val missing = (ir.meshes.map { it.id } + ir.surfaceSlices.map { it.id }).filter { it !in placed }.map { RenderMesh(it) }
 		if (missing.isEmpty()) ir.renderRoot else ir.renderRoot.copy(children = ir.renderRoot.children + missing)
 	}
 
@@ -158,10 +194,13 @@ public class SoftwareRasterizer(
 			render(poses[i].first, poses[i].second, parts.getOrNull(i) ?: emptyMap(), frame, null, 0, 0, frame.outputWidth - 1, frame.outputHeight - 1)
 		}
 
+	private fun positionsOf(pose: PoseGeometry, id: String): FloatArray? =
+		pose.positions[id] ?: sliceHost[id]?.let { pose.positions[it] }
+
 	/** The frame pixels (x0, y0, x1, y1, inclusive) [triangles] can scan for [mesh], or null when there are none. */
 	private fun region(pose: PoseGeometry, frame: FrameSpec, mesh: String): IntArray? {
 		val w = frame.outputWidth; val h = frame.outputHeight
-		val p = pose.positions[mesh] ?: return null
+		val p = positionsOf(pose, mesh) ?: return null
 		val scale = min(w / frame.width, h / frame.height)
 		var minX = Float.POSITIVE_INFINITY; var minY = Float.POSITIVE_INFINITY
 		var maxX = Float.NEGATIVE_INFINITY; var maxY = Float.NEGATIVE_INFINITY
@@ -189,7 +228,7 @@ public class SoftwareRasterizer(
 		}
 		val scale = min(frame.outputWidth / frame.width, frame.outputHeight / frame.height)
 		val view = View(scale, frame.left, frame.top, x0, y0, x1, y1)
-		val drawn = ir.meshes.filter { it.id !in hidden && (only == null || it.id in only) && pose.positions.containsKey(it.id) }.mapTo(HashSet()) { it.id }
+		val drawn = meshes.keys.filter { it !in hidden && (only == null || it in only) && positionsOf(pose, it) != null }.toHashSet()
 		val masks = HashMap<List<String>, FloatArray>()
 		fun key(node: RenderNode): Int = orderKey(when (node) {
 			is RenderMesh -> pose.drawOrder[node.id] ?: meshes[node.id]?.drawOrder ?: RigIR.DEFAULT_DRAW_ORDER.toFloat()
@@ -310,7 +349,7 @@ public class SoftwareRasterizer(
 	 */
 	private inline fun triangles(mesh: Mesh, pose: PoseGeometry, view: View, cull: Boolean = false, fragment: (Int, Float, Float) -> Unit) {
 		val g = mesh.geometry ?: return
-		val p = pose.positions[mesh.id] ?: return
+		val p = positionsOf(pose, mesh.id) ?: return
 		val uv = g.uvs.shared()
 		val idx = g.indices
 		for (t in 0 until idx.size / 3) {

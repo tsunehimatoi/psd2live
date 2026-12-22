@@ -7,6 +7,7 @@ import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.RenderDrawable
 import io.github.psd2live.rig.model.RenderGroup
 import io.github.psd2live.rig.model.RenderNode
+import kotlin.math.floor
 
 /**
  * A node of the resolved per-pose render plan: the back-to-front order WITH the isolated group
@@ -48,8 +49,8 @@ fun renderPlan(
 ): List<RenderPlanNode> {
 	fun sortKey(node: RenderNode): Int =
 		when (node) {
-			is RenderDrawable -> ((drawOrder[node.id] ?: DEFAULT_DRAW_ORDER.toFloat()) + 0.001f).toInt()
-			is RenderGroup -> node.partId?.let { partDrawOrders[it] }?.let { (it + 0.001f).toInt() } ?: node.drawOrder
+			is RenderDrawable -> floor(((drawOrder[node.id] ?: DEFAULT_DRAW_ORDER.toFloat()) + 0.001f).toDouble()).toInt()
+			is RenderGroup -> node.partId?.let { partDrawOrders[it] }?.let { floor((it + 0.001f).toDouble()).toInt() } ?: node.drawOrder
 		}
 
 	fun emit(group: RenderGroup, into: ArrayList<RenderPlanNode>) {
@@ -144,4 +145,4 @@ fun renderOrder(
  * @return List<DrawableId> The drawables in back-to-front paint order.
  */
 fun paintOrder(baseOrder: List<DrawableId>, drawOrder: Map<DrawableId, Float>): List<DrawableId> =
-	baseOrder.sortedBy { ((drawOrder[it] ?: DEFAULT_DRAW_ORDER.toFloat()) + 0.001f).toInt() }
+	baseOrder.sortedBy { floor(((drawOrder[it] ?: DEFAULT_DRAW_ORDER.toFloat()) + 0.001f).toDouble()).toInt() }

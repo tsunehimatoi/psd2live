@@ -115,20 +115,42 @@ public class IrColors(private val ir: RigIR) {
 		}
 	}
 
-	/** Colors of every mesh at [values]; parameters left out sit at their defaults. */
-	public fun at(values: Map<String, Float>): Map<String, MeshColor> = ir.meshes.associate { mesh ->
-		var color = base(mesh, values)
-		if (mesh.shapes.isNotEmpty()) {
-			val rest = base(mesh, emptyMap())
-			val m = floatArrayOf(color.multiply.red, color.multiply.green, color.multiply.blue)
-			val s = floatArrayOf(color.screen.red, color.screen.green, color.screen.blue)
-			for (binding in mesh.shapes) shapes(binding, values) { shape, weight ->
-				m[0] += (shape.multiply.red - rest.multiply.red) * weight; m[1] += (shape.multiply.green - rest.multiply.green) * weight; m[2] += (shape.multiply.blue - rest.multiply.blue) * weight
-				s[0] += (shape.screen.red - rest.screen.red) * weight; s[1] += (shape.screen.green - rest.screen.green) * weight; s[2] += (shape.screen.blue - rest.screen.blue) * weight
+	/** Colors of every mesh and surface slice at [values]; parameters left out sit at their defaults. */
+	public fun at(values: Map<String, Float>): Map<String, MeshColor> {
+		val out = HashMap<String, MeshColor>(ir.meshes.size + ir.surfaceSlices.size)
+		for (mesh in ir.meshes) {
+			var color = base(mesh, values)
+			if (mesh.shapes.isNotEmpty()) {
+				val rest = base(mesh, emptyMap())
+				val m = floatArrayOf(color.multiply.red, color.multiply.green, color.multiply.blue)
+				val s = floatArrayOf(color.screen.red, color.screen.green, color.screen.blue)
+				for (binding in mesh.shapes) shapes(binding, values) { shape, weight ->
+					m[0] += (shape.multiply.red - rest.multiply.red) * weight; m[1] += (shape.multiply.green - rest.multiply.green) * weight; m[2] += (shape.multiply.blue - rest.multiply.blue) * weight
+					s[0] += (shape.screen.red - rest.screen.red) * weight; s[1] += (shape.screen.green - rest.screen.green) * weight; s[2] += (shape.screen.blue - rest.screen.blue) * weight
+				}
+				color = MeshColor(Rgb(m[0].coerceIn(0f, 1f), m[1].coerceIn(0f, 1f), m[2].coerceIn(0f, 1f)),
+					Rgb(s[0].coerceIn(0f, 1f), s[1].coerceIn(0f, 1f), s[2].coerceIn(0f, 1f)))
 			}
-			color = MeshColor(Rgb(m[0], m[1], m[2]), Rgb(s[0], s[1], s[2]))
+			out[mesh.id] = color
 		}
-		mesh.id to color
+		for (slice in ir.surfaceSlices) {
+			var mul = slice.channels[Channel.MULTIPLY_COLOR]?.let { color(it, values) } ?: slice.multiply
+			var scr = slice.channels[Channel.SCREEN_COLOR]?.let { color(it, values) } ?: slice.screen
+			if (slice.shapes.isNotEmpty()) {
+				val restMul = slice.channels[Channel.MULTIPLY_COLOR]?.let { color(it, emptyMap()) } ?: slice.multiply
+				val restScr = slice.channels[Channel.SCREEN_COLOR]?.let { color(it, emptyMap()) } ?: slice.screen
+				val m = floatArrayOf(mul.red, mul.green, mul.blue)
+				val s = floatArrayOf(scr.red, scr.green, scr.blue)
+				for (binding in slice.shapes) shapes(binding, values) { shape, weight ->
+					m[0] += (shape.multiply.red - restMul.red) * weight; m[1] += (shape.multiply.green - restMul.green) * weight; m[2] += (shape.multiply.blue - restMul.blue) * weight
+					s[0] += (shape.screen.red - restScr.red) * weight; s[1] += (shape.screen.green - restScr.green) * weight; s[2] += (shape.screen.blue - restScr.blue) * weight
+				}
+				mul = Rgb(m[0].coerceIn(0f, 1f), m[1].coerceIn(0f, 1f), m[2].coerceIn(0f, 1f))
+				scr = Rgb(s[0].coerceIn(0f, 1f), s[1].coerceIn(0f, 1f), s[2].coerceIn(0f, 1f))
+			}
+			out[slice.id] = MeshColor(mul, scr)
+		}
+		return out
 	}
 
 	private fun drawOrder(part: Part, values: Map<String, Float>): Float =
@@ -136,17 +158,34 @@ public class IrColors(private val ir: RigIR) {
 
 	/** Every part at [values] by its id; parameters left out sit at their defaults. */
 	public fun parts(values: Map<String, Float>): Map<String, PartComposite> = ir.parts.associate { part ->
-		var order = drawOrder(part, values)
-		if (part.shapes.isNotEmpty()) {
-			val rest = drawOrder(part, emptyMap())
-			for (binding in part.shapes) shapes(binding, values) { shape, weight -> order += (shape.drawOrder - rest) * weight }
-		}
 		val group = isolated[part.id]
 		val composite = group?.composite ?: part.composite
 		val channels = group?.channels.orEmpty()
-		part.id to PartComposite(order,
-			(channels[Channel.OPACITY]?.let { scalar(it, values) } ?: composite.opacity).coerceIn(0f, 1f),
-			channels[Channel.MULTIPLY_COLOR]?.let { color(it, values) } ?: composite.multiply,
-			channels[Channel.SCREEN_COLOR]?.let { color(it, values) } ?: composite.screen)
+		var order = drawOrder(part, values)
+		var opacity = channels[Channel.OPACITY]?.let { scalar(it, values) } ?: composite.opacity
+		var multiply = channels[Channel.MULTIPLY_COLOR]?.let { color(it, values) } ?: composite.multiply
+		var screen = channels[Channel.SCREEN_COLOR]?.let { color(it, values) } ?: composite.screen
+		if (part.shapes.isNotEmpty()) {
+			val restOrder = drawOrder(part, emptyMap())
+			val restOpacity = channels[Channel.OPACITY]?.let { scalar(it, emptyMap()) } ?: composite.opacity
+			val restMul = channels[Channel.MULTIPLY_COLOR]?.let { color(it, emptyMap()) } ?: composite.multiply
+			val restScr = channels[Channel.SCREEN_COLOR]?.let { color(it, emptyMap()) } ?: composite.screen
+			var mr = multiply.red; var mg = multiply.green; var mb = multiply.blue
+			var sr = screen.red; var sg = screen.green; var sb = screen.blue
+			for (binding in part.shapes) shapes(binding, values) { shape, weight ->
+				order += (shape.drawOrder - restOrder) * weight
+				opacity += (shape.opacity - restOpacity) * weight
+				mr += (shape.multiply.red - restMul.red) * weight; mg += (shape.multiply.green - restMul.green) * weight; mb += (shape.multiply.blue - restMul.blue) * weight
+				sr += (shape.screen.red - restScr.red) * weight; sg += (shape.screen.green - restScr.green) * weight; sb += (shape.screen.blue - restScr.blue) * weight
+			}
+			multiply = Rgb(mr.coerceIn(0f, 1f), mg.coerceIn(0f, 1f), mb.coerceIn(0f, 1f))
+			screen = Rgb(sr.coerceIn(0f, 1f), sg.coerceIn(0f, 1f), sb.coerceIn(0f, 1f))
+		}
+		part.id to PartComposite(
+			order,
+			opacity.coerceIn(0f, 1f),
+			Rgb(multiply.red.coerceIn(0f, 1f), multiply.green.coerceIn(0f, 1f), multiply.blue.coerceIn(0f, 1f)),
+			Rgb(screen.red.coerceIn(0f, 1f), screen.green.coerceIn(0f, 1f), screen.blue.coerceIn(0f, 1f)),
+		)
 	}
 }

@@ -44,7 +44,14 @@ public data class TextureTile(
 public data class SourceRef(val source: String, val layer: String, val stableKey: Boolean)
 
 /** A rig of pendulums driven by parameters and writing parameters. [fps] null means the runtime default. */
-public data class Physics(val groups: List<PhysicsGroup> = emptyList(), val fps: Float? = null)
+public data class Physics(
+	val groups: List<PhysicsGroup> = emptyList(),
+	val fps: Float? = null,
+	val gravityX: Float = 0f,
+	val gravityY: Float = -1f,
+	val windX: Float = 0f,
+	val windY: Float = 0f,
+)
 
 /**
  * X is sideways travel of the root (or of a vertex); ANGLE is tilt (or a segment's angle); Y is vertical travel,

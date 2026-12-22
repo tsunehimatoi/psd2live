@@ -85,6 +85,7 @@ import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RenderGroup
+import io.github.psd2live.rig.model.SurfaceSlice
 import io.github.psd2live.rig.model.visibleDrawableIds
 import kotlin.concurrent.Volatile
 import kotlin.math.ceil
@@ -420,6 +421,11 @@ class PuppetRenderer(
 				) ?: continue
 			uploaded.add(gpuDrawable)
 		}
+		val hostById = model.drawables.associateBy { it.id }
+		for (slice in model.surfaceSlices) {
+			val host = hostById[slice.meshId] ?: continue
+			uploadSurfaceSlice(slice, host, warpDeformerIds)?.let { uploaded.add(it) }
+		}
 		gpuById = uploaded.associateBy { it.id }
 		glueDeformList = uploaded.filter { it.isGlueMesh }
 		renderableById = gpuById.mapValues { (_, resident) -> resident.indexCount > 0 }
@@ -502,6 +508,58 @@ class PuppetRenderer(
 			glueBaseOffset = glueBaseOffset,
 			blendLayout = blendLayout,
 			boundsBase = mesh.positions,
+			boundsCells = cells,
+		)
+	}
+
+	private fun uploadSurfaceSlice(
+		slice: SurfaceSlice,
+		host: Drawable,
+		warpDeformerIds: Set<DeformerId>,
+	): GpuDrawable? {
+		val hostMesh = host.mesh ?: return null
+		if (hostMesh.positions.isEmpty() || slice.indices.isEmpty()) return null
+		val grid = host.geometryGrid
+		val cellCount = keyformCellCount(grid)
+		val vertexCount = hostMesh.positions.size / 2
+		val cells = if (grid != null) cellsByLinearIndex(grid) else emptyMap()
+		val blendLayout = blendColumnLayout(host, cellCount)
+		val defaults = currentModel.parameters.associate { it.id to it.default }
+		val texels =
+			if (blendLayout.blendColumnCount > 0) {
+				buildDeltaTexelsWithBlend(grid, host, { defaults[it] ?: 0f }, vertexCount, blendLayout, cells)
+			} else {
+				buildDeltaTexels(grid, vertexCount, cellCount, cells)
+			}
+		val deltaTexture =
+			device.createFloatTexture(cellCount + blendLayout.blendColumnCount, vertexCount, TextureFilter.Nearest, texels)
+		val gpuMesh = device.createMesh(MeshSpec(hostMesh.positions, slice.uvs ?: hostMesh.uvs, slice.indices, null))
+		val cpTexture =
+			if (host.parentDeformerId in warpDeformerIds) {
+				device.createFloatTexture(1, 1, TextureFilter.Nearest, FloatArray(2))
+			} else {
+				null
+			}
+		val atlasIndex = textures.atlasIndexByDrawableId[(slice.textureSourceId ?: slice.id).raw]
+			?: textures.atlasIndexByDrawableId[(host.textureSourceId ?: host.id).raw]
+		return GpuDrawable(
+			id = slice.id,
+			mesh = gpuMesh,
+			deltaTexture = deltaTexture,
+			vertexCount = vertexCount,
+			indexCount = slice.indices.size,
+			cpTexture = cpTexture,
+			atlasTexture = atlasIndex?.let { atlasHandles[it] },
+			color = fallbackColorFor(slice.id.raw),
+			blendMode = slice.blendMode,
+			alphaBlendMode = slice.alphaBlendMode,
+			culling = slice.culling,
+			maskIds = slice.maskedBy,
+			invertMask = slice.invertMask,
+			isGlueMesh = false,
+			glueBaseOffset = 0,
+			blendLayout = blendLayout,
+			boundsBase = hostMesh.positions,
 			boundsCells = cells,
 		)
 	}
@@ -746,10 +804,11 @@ class PuppetRenderer(
 			gpuDrawable.blend = posedDrawable.blend
 			gpuDrawable.visible = true
 		}
-		// The deform shader blends at most MAX_CORNERS corners, but a mesh posed with five or more fractional
-		// axes has more; those are deformed on the CPU and uploaded instead. A glue mesh among them sends the
-		// whole weld through the sequential CPU path, which blends every corner.
-		val overflowing = resolved.posed.values.filter { posedDrawable -> posedDrawable.corners.size > MAX_CORNERS }
+		// The deform shader blends at most MAX_CORNERS corners, and meshes with multi-source influences
+		// (bones or deformer chains) evaluate on the CPU and upload their posed positions once per pose.
+		val overflowing = resolved.posed.values.filter { posedDrawable ->
+			posedDrawable.corners.size > MAX_CORNERS || posedDrawable.influences.isNotEmpty()
+		}
 		val participants = currentModel.glues.flatMapTo(HashSet()) { listOf(it.meshA, it.meshB) }
 		val sequentialGlue =
 			requiresSequentialGlue(currentModel) ||
@@ -771,16 +830,28 @@ class PuppetRenderer(
 			cpuGluePositions = emptyMap()
 		}
 		val overflowIds = HashSet<DrawableId>()
+		val cpuHostCache = HashMap<DrawableId, FloatArray>()
 		for (posedDrawable in overflowing) {
 			val id = posedDrawable.drawableId
 			val resident = gpuById[id] ?: continue
 			if (id in cpuGluePositions) {
 				continue
 			}
-			val drawable = currentModel.drawables.singleOrNull { it.id == id } ?: continue
-			val base = drawable.mesh?.positions ?: continue
-			val positions = deformMeshWorldFromCorners(drawable.geometryGrid, base, posedDrawable.corners, posedDrawable.parentWorld, posedDrawable.blend)
-			device.updateMeshPositions(resident.mesh, FloatArray(positions.size) { i -> if (i % 2 == 0) positions[i] else -positions[i] })
+			val hostId = posedDrawable.sliceHostId ?: id
+			val canvasPositions = cpuHostCache[hostId] ?: run {
+				val drawable = currentModel.drawables.singleOrNull { it.id == hostId } ?: return@run null
+				val base = drawable.mesh?.positions ?: return@run null
+				val positions = deformMeshWorldFromCorners(
+					drawable.geometryGrid,
+					base,
+					posedDrawable.corners,
+					posedDrawable.parentWorld,
+					posedDrawable.blend,
+					posedDrawable.influences,
+				)
+				FloatArray(positions.size) { i -> if (i % 2 == 0) positions[i] else -positions[i] }.also { cpuHostCache[hostId] = it }
+			} ?: continue
+			device.updateMeshPositions(resident.mesh, canvasPositions)
 			overflowIds += id
 		}
 		// A mesh back under the limit (or now uploaded as a glue mesh) returns to its rest positions for the shader.
@@ -789,7 +860,8 @@ class PuppetRenderer(
 				continue
 			}
 			val resident = gpuById[id] ?: continue
-			currentModel.drawables.singleOrNull { it.id == id }?.mesh?.let { device.updateMeshPositions(resident.mesh, it.positions) }
+			val hostId = currentModel.sliceById[id]?.meshId ?: id
+			currentModel.drawables.singleOrNull { it.id == hostId }?.mesh?.let { device.updateMeshPositions(resident.mesh, it.positions) }
 		}
 		cpuOverflowIds = overflowIds
 		// resolvePose filled glueIntensities (this renderer's own array) in place - no copy needed.
@@ -1072,12 +1144,18 @@ class PuppetRenderer(
 		for (drawableId in diff.removed) {
 			gpuById[drawableId]?.let { deleteDrawable(it) }
 		}
+		// Re-upload surface slices cleanly against the updated host drawables.
+		val newHostById = newModel.drawables.associateBy { it.id }
+		for (slice in newModel.surfaceSlices) {
+			val host = newHostById[slice.meshId] ?: continue
+			uploadSurfaceSlice(slice, host, warpDeformerIds)?.let { reconciled[slice.id] = it }
+		}
 		gpuById = reconciled
 		glueDeformList = reconciled.values.filter { it.isGlueMesh }
 		renderableById = reconciled.mapValues { (_, resident) -> resident.indexCount > 0 }
 		currentModel = newModel
 		currentRenderRoot = newModel.renderRoot
-		baseOrder = newModel.drawables.map { it.id }
+		baseOrder = newModel.drawables.map { it.id } + newModel.surfaceSlices.map { it.id }
 		rebuildGluePartners(newModel)
 		// A rebuilt resident comes back on its atlas page, so re-point the whole set at the artwork the
 		// document displays from - otherwise an edit silently drops that drawable back to the atlas.

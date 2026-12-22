@@ -24,8 +24,11 @@ data class PuppetModel(
 	val sources: List<ArtSource> = emptyList(),
 	val deformPaths: List<DeformPath> = emptyList(),
 	val vertexGroups: List<VertexGroup> = emptyList(),
+	val bones: List<Bone> = emptyList(),
+	val surfaceSlices: List<SurfaceSlice> = emptyList(),
 ) {
 	val partById: Map<PartId, Part> by lazy { parts.associateBy { part -> part.id } }
+	val sliceById: Map<DrawableId, SurfaceSlice> by lazy { surfaceSlices.associateBy { slice -> slice.id } }
 }
 
 const val DEFAULT_DRAW_ORDER = 500
@@ -78,19 +81,21 @@ data class Drawable(
 	val atlasTileId: AtlasTileId? = null,
 	val blendShapes: List<BlendShapeBinding<MeshForm>> = emptyList(),
 	val userData: String = "",
+	val influences: List<DeformInfluence> = emptyList(),
 )
 
 fun PuppetModel.visibleDrawableIds(): Set<DrawableId> {
 	val partById = parts.associateBy { it.id }
 	val drawableById = drawables.associateBy { it.id }
+	val sliceById = surfaceSlices.associateBy { it.id }
 	val shown = HashSet<DrawableId>()
 
 	fun walk(children: List<OrgChild>, ancestorsVisible: Boolean) {
 		for (child in children) {
 			when (child) {
 				is OrgChild.Drawable -> {
-					val drawable = drawableById[child.id] ?: continue
-					if (ancestorsVisible && drawable.isVisible) {
+					val visible = drawableById[child.id]?.isVisible ?: sliceById[child.id]?.isVisible ?: continue
+					if (ancestorsVisible && visible) {
 						shown.add(child.id)
 					}
 				}

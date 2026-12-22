@@ -12,6 +12,9 @@ value class DrawableId(val raw: String)
 value class DeformerId(val raw: String)
 
 @JvmInline
+value class BoneId(val raw: String)
+
+@JvmInline
 value class ParameterId(val raw: String)
 
 @JvmInline

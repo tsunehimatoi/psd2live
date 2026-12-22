@@ -13,6 +13,7 @@ public object CapabilityScan {
 		fun handling(feature: Feature, fallback: Handling) = options.handling[feature] ?: defaults[feature] ?: fallback
 		val losses = ArrayList<LossEntry>()
 		val meshIds = ir.meshes.mapTo(HashSet()) { it.id }
+		ir.surfaceSlices.mapTo(meshIds) { it.id }
 		for (area in ir.hitAreas) {
 			if (!profile.hitAreas) losses += LossEntry(area.id, Feature.STRUCTURE, Handling.DROPPED, note = "Hit areas are not supported by this target")
 			else for (mesh in area.meshes.filterNot(meshIds::contains))
@@ -38,11 +39,14 @@ public object CapabilityScan {
 				is Deformer.Warp -> deformer.lattice?.let { grid(deformer.id, it.axes.size) }
 				is Deformer.Rotation -> deformer.pivot?.let { grid(deformer.id, it.axes.size) }
 			} }
+			ir.bones.forEach { bone -> bone.pivot?.let { grid(bone.id, it.axes.size) } }
 		}
 		if (!profile.blendShapes) {
 			val owners = ir.meshes.filter { it.shapes.isNotEmpty() }.map { it.id } +
 				ir.deformers.filter { (it as? Deformer.Warp)?.shapes?.isNotEmpty() == true || (it as? Deformer.Rotation)?.shapes?.isNotEmpty() == true }.map { it.id } +
-				ir.parts.filter { it.shapes.isNotEmpty() }.map { it.id }
+				ir.bones.filter { it.shapes.isNotEmpty() }.map { it.id } +
+				ir.parts.filter { it.shapes.isNotEmpty() }.map { it.id } +
+				ir.surfaceSlices.filter { it.shapes.isNotEmpty() }.map { it.id }
 			owners.forEach { losses += LossEntry(it, Feature.BLEND_SHAPES, handling(Feature.BLEND_SHAPES, Handling.BAKED), note = "Additive blend shapes are baked into keyforms") }
 		}
 		for (mesh in ir.meshes) {
@@ -54,6 +58,16 @@ public object CapabilityScan {
 					note = if (profile.masks == MaskSupport.POLYGON) "Texture mask becomes a clipping polygon" else "Mask is not supported")
 			if (Channel.DRAW_ORDER in mesh.channels && !profile.keyedDrawOrder)
 				losses += LossEntry(mesh.id, Feature.KEYED_DRAW_ORDER, handling(Feature.KEYED_DRAW_ORDER, Handling.APPROXIMATED), note = "Keyed draw order is sampled")
+		}
+		for (slice in ir.surfaceSlices) {
+			if (slice.blend !in profile.blendModes)
+				losses += LossEntry(slice.id, Feature.BLEND_MODE, handling(Feature.BLEND_MODE, Handling.APPROXIMATED),
+					note = "Blend mode ${slice.blend.name.lowercase()} falls back to normal")
+			if (slice.maskedBy.isNotEmpty() && profile.masks != MaskSupport.TEXTURE_ALPHA)
+				losses += LossEntry(slice.id, Feature.MASK, handling(Feature.MASK, if (profile.masks == MaskSupport.POLYGON) Handling.APPROXIMATED else Handling.DROPPED),
+					note = if (profile.masks == MaskSupport.POLYGON) "Texture mask becomes a clipping polygon" else "Mask is not supported")
+			if (Channel.DRAW_ORDER in slice.channels && !profile.keyedDrawOrder)
+				losses += LossEntry(slice.id, Feature.KEYED_DRAW_ORDER, handling(Feature.KEYED_DRAW_ORDER, Handling.APPROXIMATED), note = "Keyed draw order is sampled")
 		}
 		if (!profile.glue) ir.glues.forEach {
 			losses += LossEntry(it.id ?: "${it.meshA}+${it.meshB}", Feature.GLUE, handling(Feature.GLUE, Handling.BAKED), note = "Glue is baked into both meshes' keys")

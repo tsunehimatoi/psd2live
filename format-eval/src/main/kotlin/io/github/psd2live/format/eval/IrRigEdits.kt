@@ -6,9 +6,11 @@ import io.github.psd2live.format.model.ChannelValue
 import io.github.psd2live.format.model.Channels
 import io.github.psd2live.format.model.ChildRef
 import io.github.psd2live.format.model.Composite
+import io.github.psd2live.format.model.DeformInfluence
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.GroupMode
+import io.github.psd2live.format.model.InfluenceSource
 import io.github.psd2live.format.model.Ints
 import io.github.psd2live.format.model.KeyCell
 import io.github.psd2live.format.model.KeyGrid
@@ -161,6 +163,7 @@ public fun RigIR.deformerSelfAndDescendants(id: String): Set<String> {
 public fun RigIR.deriveRenderRoot(): RenderGroup {
 	val partById = parts.associateBy { it.id }
 	val meshIds = meshes.mapTo(HashSet()) { it.id }
+	surfaceSlices.mapTo(meshIds) { it.id }
 	val maskSubtrees by lazy { meshesByPartSubtree() }
 
 	fun resolvedComposite(part: Part): Composite? {
@@ -199,7 +202,7 @@ public fun RigIR.deriveRenderRoot(): RenderGroup {
 		}
 	}
 	collectPlaced(root)
-	val missing = meshes.map { it.id }.filter { it !in placed }.map { RenderMesh(it) }
+	val missing = (meshes.map { it.id } + surfaceSlices.map { it.id }).filter { it !in placed }.map { RenderMesh(it) }
 	return if (missing.isEmpty()) root else root.copy(children = root.children + missing)
 }
 
@@ -210,13 +213,14 @@ public fun RigIR.withDerivedRenderRoot(): RigIR = copy(renderRoot = deriveRender
 public fun RigIR.visibleMeshIds(): Set<String> {
 	val partById = parts.associateBy { it.id }
 	val meshById = meshes.associateBy { it.id }
+	val sliceById = surfaceSlices.associateBy { it.id }
 	val shown = HashSet<String>()
 	fun walk(children: List<ChildRef>, ancestorsVisible: Boolean) {
 		for (child in children) {
 			when (child) {
 				is ChildRef.MeshRef -> {
-					val mesh = meshById[child.id] ?: continue
-					if (ancestorsVisible && mesh.visible) shown.add(child.id)
+					val visible = meshById[child.id]?.visible ?: sliceById[child.id]?.visible ?: continue
+					if (ancestorsVisible && visible) shown.add(child.id)
 				}
 				is ChildRef.PartRef -> {
 					val part = partById[child.id] ?: continue
@@ -336,7 +340,34 @@ private fun RigIR.withoutParameter(id: String): RigIR {
 		val collapsed = mesh.offsets?.withAxisCollapsed(id, keepValue)
 		val scrubbed = mesh.channels.withAxisCollapsedLifting(id, keepValue)
 		val nextShapes = mesh.shapes.dropParam()
-		if (collapsed === mesh.offsets && scrubbed.channels === mesh.channels && nextShapes.size == mesh.shapes.size) {
+		var infChanged = false
+		val nextInfluences = if (mesh.influences.isEmpty()) mesh.influences else mesh.influences.map { inf ->
+			var mult = inf.intensity
+			var tracksChanged = false
+			val nextTracks = ArrayList<KeyGrid<ChannelValue>>(inf.intensityChannels.size)
+			for (track in inf.intensityChannels) {
+				val collapsedTrack = track.withAxisCollapsed(id, keepValue)
+				if (collapsedTrack !== track) tracksChanged = true
+				if (collapsedTrack == null) {
+					tracksChanged = true
+				} else if (collapsedTrack.axes.isEmpty()) {
+					val scalar = collapsedTrack.cells.firstOrNull()?.form as? ChannelValue.Scalar
+					if (scalar != null) mult *= scalar.value
+					tracksChanged = true
+				} else {
+					nextTracks.add(collapsedTrack)
+				}
+			}
+			val nextLocalOffsets = inf.localOffsets?.withAxisCollapsed(id, keepValue)
+			val nextLocalShapes = inf.localShapes.dropParam()
+			if (!tracksChanged && nextLocalOffsets === inf.localOffsets && nextLocalShapes.size == inf.localShapes.size) {
+				inf
+			} else {
+				infChanged = true
+				inf.copy(intensity = mult, intensityChannels = nextTracks, localOffsets = nextLocalOffsets, localShapes = nextLocalShapes)
+			}
+		}
+		if (collapsed === mesh.offsets && scrubbed.channels === mesh.channels && nextShapes.size == mesh.shapes.size && !infChanged) {
 			mesh
 		} else {
 			mesh.copy(
@@ -346,6 +377,30 @@ private fun RigIR.withoutParameter(id: String): RigIR {
 				opacity = scrubbed.lifted.scalarOr(Channel.OPACITY, mesh.opacity),
 				multiply = scrubbed.lifted.colorOr(Channel.MULTIPLY_COLOR, mesh.multiply),
 				screen = scrubbed.lifted.colorOr(Channel.SCREEN_COLOR, mesh.screen),
+				shapes = nextShapes,
+				influences = nextInfluences,
+			)
+		}
+	}
+
+	val newBones = bones.map { bone ->
+		val collapsed = bone.pivot?.withAxisCollapsed(id, keepValue)
+		val nextShapes = bone.shapes.dropParam()
+		if (collapsed === bone.pivot && nextShapes.size == bone.shapes.size) bone else bone.copy(pivot = collapsed, shapes = nextShapes)
+	}
+
+	val newSlices = surfaceSlices.map { slice ->
+		val scrubbed = slice.channels.withAxisCollapsedLifting(id, keepValue)
+		val nextShapes = slice.shapes.dropParam()
+		if (scrubbed.channels === slice.channels && nextShapes.size == slice.shapes.size) {
+			slice
+		} else {
+			slice.copy(
+				channels = scrubbed.channels,
+				drawOrder = scrubbed.lifted.scalarOr(Channel.DRAW_ORDER, slice.drawOrder),
+				opacity = scrubbed.lifted.scalarOr(Channel.OPACITY, slice.opacity),
+				multiply = scrubbed.lifted.colorOr(Channel.MULTIPLY_COLOR, slice.multiply),
+				screen = scrubbed.lifted.colorOr(Channel.SCREEN_COLOR, slice.screen),
 				shapes = nextShapes,
 			)
 		}
@@ -431,6 +486,8 @@ private fun RigIR.withoutParameter(id: String): RigIR {
 		deformers = newDeformers,
 		parts = newParts,
 		glues = newGlues,
+		bones = newBones,
+		surfaceSlices = newSlices,
 	)
 }
 
@@ -618,9 +675,47 @@ public fun RigIR.withDeformerDeleted(id: String): RigIR {
 		if (other.parent == id) mapDeformerThrough(other, grandParent, mapper, deletedRotation, defaultValue) else other
 	}
 	val updatedMeshes = meshes.map { mesh ->
-		if (mesh.parent == id) mapMeshThrough(mesh, grandParent, mapper) else mesh
+		val baseMesh = if (mesh.parent == id) mapMeshThrough(mesh, grandParent, mapper) else mesh
+		if (baseMesh.influences.none { (it.source as? InfluenceSource.DeformerChain)?.deformerId == id }) {
+			baseMesh
+		} else {
+			baseMesh.copy(
+				influences = baseMesh.influences.map { inf ->
+					val src = inf.source
+					if (src is InfluenceSource.DeformerChain && src.deformerId == id) {
+						val restPos = inf.sourceRestPositions?.let { if (mapper != null) mapInterleaved(it, mapper) else it }
+						inf.copy(source = InfluenceSource.DeformerChain(grandParent), sourceRestPositions = restPos)
+					} else inf
+				},
+			)
+		}
 	}
-	return copy(deformers = updatedDeformers, meshes = updatedMeshes).withDerivedRenderRoot()
+	val updatedBones = bones.map { bone ->
+		if (bone.parent != id) bone
+		else if (mapper == null) bone.copy(parent = grandParent)
+		else {
+			val rest = deletedRotation?.let { rotationFormAt(it.pivot, defaultValue) }
+			val parentFlipY = deletedRotation?.let { it.channels.flagAt(Channel.FLIP_Y, it.flipY, defaultValue) } == true
+			val parentAngle = (deletedRotation?.baseAngle ?: 0f) + (rest?.angle ?: 0f) + (if (parentFlipY) 180f else 0f)
+			val parentScale = rest?.scale ?: 1f
+			val scratch = FloatArray(2)
+			mapper.map(bone.restX, bone.restY, scratch)
+			bone.copy(
+				parent = grandParent,
+				restX = scratch[0],
+				restY = scratch[1],
+				restAngle = parentAngle + bone.restAngle,
+				length = bone.length * parentScale,
+				pivot = bone.pivot?.let { grid ->
+					KeyGrid(grid.axes, grid.cells.map { cell ->
+						mapper.map(cell.form.x, cell.form.y, scratch)
+						KeyCell(cell.coordinate, Pivot(scratch[0], scratch[1], cell.form.angle, cell.form.scale * parentScale))
+					})
+				},
+			)
+		}
+	}
+	return copy(deformers = updatedDeformers, meshes = updatedMeshes, bones = updatedBones).withDerivedRenderRoot()
 }
 
 private fun RigIR.containsOrgChild(child: ChildRef): Boolean =

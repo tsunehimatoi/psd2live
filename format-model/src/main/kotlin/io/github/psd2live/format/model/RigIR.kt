@@ -41,6 +41,10 @@ public data class RigIR(
 	 * none; the PSD2Live runtime then falls back to [AdvancedIR.hitAreas].
 	 */
 	val hitAreas: List<HitAreaIR> = emptyList(),
+	/** First-class native skeletal bones evaluated alongside [deformers]. */
+	val bones: List<Bone> = emptyList(),
+	/** Drawable surface slices sharing a host mesh's deformed vertex buffer. */
+	val surfaceSlices: List<SurfaceSlice> = emptyList(),
 ) {
 	public companion object {
 		public const val DEFAULT_DRAW_ORDER: Int = 500
@@ -180,6 +184,102 @@ public data class Mesh(
 	val page: Int = -1,
 	val tile: String? = null,
 	val shapes: List<BlendBinding<MeshShape>> = emptyList(),
+	val userData: String = "",
+	/** Per-mesh independent weighted deformation influences (bones and/or deformer chains). */
+	val influences: List<DeformInfluence> = emptyList(),
+)
+
+/**
+ * First-class skeletal joint evaluated alongside [Deformer] nodes in the core transform hierarchy.
+ * Geometry ([restX], [restY], [restAngle], [length], [pivot]) lives in the space of [parent]
+ * (a [Deformer] id, another [Bone] id, or canvas pixels at the root).
+ */
+public data class Bone(
+	val id: String,
+	val name: String,
+	val parent: String? = null,
+	val part: String? = null,
+	val restX: Float = 0f,
+	val restY: Float = 0f,
+	val restAngle: Float = 0f,
+	val length: Float = 0f,
+	val pivot: KeyGrid<Pivot>? = null,
+	val shapes: List<BlendBinding<PivotShape>> = emptyList(),
+	val flipX: Boolean = false,
+	val flipY: Boolean = false,
+	val selectable: Boolean = true,
+	val visible: Boolean = true,
+	val enabled: Boolean = true,
+)
+
+/** Transform source driving a [DeformInfluence] on a mesh. */
+public sealed interface InfluenceSource {
+	/** Skinning transform of a native [Bone] relative to its rest/bind pose. */
+	public data class Bone(val boneId: String) : InfluenceSource
+	/** Deformer chain ending at [deformerId] (or canvas root space when null). */
+	public data class DeformerChain(val deformerId: String?) : InfluenceSource
+}
+
+/** How a [DeformInfluence] combines with the mesh's own evaluated vertex positions. */
+public enum class InfluenceBlendMode {
+	/** Residual affine weighted sum: `P' = P_self + sum_k w_k * phi_k * (F_k - P_self)`. */
+	WEIGHTED_SUM,
+	/** Linear blend skinning across bone influences. */
+	SKIN_LBS,
+	/** 2D dual-quaternion skinning across bone influences. */
+	SKIN_DQS,
+}
+
+/**
+ * One per-mesh independent deformation influence. Evaluates purely from its [source] transform and
+ * local data, without reading vertices from any other mesh.
+ *
+ * When [vertexIndices] is empty, [weights] is dense (`0 until vertexCount`); otherwise [vertexIndices]
+ * gives the sparse vertex indices addressed by [weights] (and optional [sourceRestPositions] / [localOffsets]).
+ * Effective modulation is `phi(p) = intensity * product(intensityChannels)`.
+ */
+public data class DeformInfluence(
+	val source: InfluenceSource,
+	val weights: Floats,
+	val blendMode: InfluenceBlendMode = InfluenceBlendMode.WEIGHTED_SUM,
+	val vertexIndices: Ints = Ints.Empty,
+	val intensity: Float = 1f,
+	val intensityChannels: List<KeyGrid<ChannelValue>> = emptyList(),
+	val sourceRestPositions: Floats? = null,
+	val localOffsets: KeyGrid<MeshOffsets>? = null,
+	val localShapes: List<BlendBinding<MeshShape>> = emptyList(),
+	val id: String? = null,
+	val groupId: String? = null,
+	val order: Int = 0,
+)
+
+/**
+ * A drawable slice that shares the deformed vertex buffer of [meshId] while owning its own triangle
+ * indices, optional UV override, texture binding, draw order, blend/mask state, and render channels.
+ */
+public data class SurfaceSlice(
+	val id: String,
+	val name: String,
+	val meshId: String,
+	val indices: Ints,
+	val uvs: Floats? = null,
+	val part: String? = null,
+	val blend: ColorBlend = ColorBlend.NORMAL,
+	val alphaBlend: AlphaBlend = AlphaBlend.OVER,
+	val maskedBy: List<String> = emptyList(),
+	val invertMask: Boolean = false,
+	val channels: Channels = emptyMap(),
+	val drawOrder: Float = RigIR.DEFAULT_DRAW_ORDER.toFloat(),
+	val opacity: Float = 1f,
+	val multiply: Rgb = Rgb.White,
+	val screen: Rgb = Rgb.Black,
+	val culling: Boolean = false,
+	val visible: Boolean = true,
+	val selectable: Boolean = true,
+	val textureSource: String? = null,
+	val page: Int = -1,
+	val tile: String? = null,
+	val shapes: List<BlendBinding<PartShape>> = emptyList(),
 	val userData: String = "",
 )
 
