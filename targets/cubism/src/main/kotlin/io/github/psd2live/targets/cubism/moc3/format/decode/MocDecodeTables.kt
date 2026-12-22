@@ -140,4 +140,7 @@ internal class KeyformValueTables(sections: MocSections) {
 
 	/** Rotation Y-reflection flags (section 67). */
 	val rotationReflectY: IntArray = sections.intArray(Section.ROTATION_REFLECT_Y)
+
+	/** Glue intensity rows (section 100, base rows followed by v5+ blend-shape delta rows). */
+	val glueIntensity: FloatArray = sections.floatArray(Section.GLUE_INTENSITIES)
 }

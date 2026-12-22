@@ -64,6 +64,7 @@ internal fun blendShapeSections(context: MocLoweringContext): Map<Int, ByteArray
 			BlendShapeTarget.ART_MESH to doc.artMeshes.sumOf { it.keyforms.size },
 			BlendShapeTarget.ROTATION to rotations.sumOf { it.keyforms.size },
 			BlendShapeTarget.PART to doc.parts.sumOf { it.drawOrderKeyforms.size },
+			BlendShapeTarget.GLUE to doc.glues.sumOf { it.intensityKeyforms.size },
 		)
 	val recordBases = ArrayList<Int>()
 	for (record in layout.recordsInFileOrder) {
@@ -143,6 +144,7 @@ internal fun blendShapeSections(context: MocLoweringContext): Map<Int, ByteArray
 	val meshRecordOffset = layout.warpRecords.size
 	val partRecordOffset = meshRecordOffset + layout.meshRecords.size
 	val rotationRecordOffset = partRecordOffset + layout.partRecords.size
+	val glueRecordOffset = rotationRecordOffset + layout.rotationRecords.size
 	putTrio(
 		layout.warpRecords,
 		0,
@@ -174,6 +176,14 @@ internal fun blendShapeSections(context: MocLoweringContext): Map<Int, ByteArray
 		Section.BLENDSHAPE_ROTATION_OBJECT,
 		Section.BLENDSHAPE_ROTATION_RECORD_START,
 		Section.BLENDSHAPE_ROTATION_RECORD_COUNT,
+	)
+	putTrio(
+		layout.glueRecords,
+		glueRecordOffset,
+		{ glueIndex -> glueIndex },
+		Section.BLENDSHAPE_GLUE_OBJECT,
+		Section.BLENDSHAPE_GLUE_RECORD_START,
+		Section.BLENDSHAPE_GLUE_RECORD_COUNT,
 	)
 	return sink.toMap()
 }

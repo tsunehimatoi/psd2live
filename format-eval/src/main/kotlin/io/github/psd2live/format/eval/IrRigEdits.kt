@@ -359,13 +359,46 @@ private fun RigIR.withoutParameter(id: String): RigIR {
 					nextTracks.add(collapsedTrack)
 				}
 			}
+			var modsChanged = false
+			val nextMods = ArrayList<io.github.psd2live.format.model.IntensityModulator>(inf.intensityModulators.size)
+			for (mod in inf.intensityModulators) {
+				val collapsedTrack = mod.track?.withAxisCollapsed(id, keepValue)
+				val nextModShapes = mod.shapes.dropParam()
+				if (collapsedTrack !== mod.track || nextModShapes.size != mod.shapes.size) modsChanged = true
+				val resolvedBase: Float
+				val resolvedTrack: KeyGrid<ChannelValue>?
+				if (collapsedTrack != null && collapsedTrack.axes.isEmpty()) {
+					resolvedBase = (collapsedTrack.cells.firstOrNull()?.form as? ChannelValue.Scalar)?.value ?: mod.base
+					resolvedTrack = null
+					modsChanged = true
+				} else {
+					resolvedBase = mod.base
+					resolvedTrack = collapsedTrack
+				}
+				if (nextModShapes.isEmpty() && resolvedTrack == null) {
+					mult *= resolvedBase
+					modsChanged = true
+				} else if (nextModShapes.isEmpty() && resolvedTrack != null) {
+					nextTracks.add(resolvedTrack)
+					tracksChanged = true
+					modsChanged = true
+				} else {
+					nextMods.add(mod.copy(base = resolvedBase, track = resolvedTrack, shapes = nextModShapes))
+				}
+			}
 			val nextLocalOffsets = inf.localOffsets?.withAxisCollapsed(id, keepValue)
 			val nextLocalShapes = inf.localShapes.dropParam()
-			if (!tracksChanged && nextLocalOffsets === inf.localOffsets && nextLocalShapes.size == inf.localShapes.size) {
+			if (!tracksChanged && !modsChanged && nextLocalOffsets === inf.localOffsets && nextLocalShapes.size == inf.localShapes.size) {
 				inf
 			} else {
 				infChanged = true
-				inf.copy(intensity = mult, intensityChannels = nextTracks, localOffsets = nextLocalOffsets, localShapes = nextLocalShapes)
+				inf.copy(
+					intensity = mult,
+					intensityChannels = nextTracks,
+					intensityModulators = nextMods,
+					localOffsets = nextLocalOffsets,
+					localShapes = nextLocalShapes,
+				)
 			}
 		}
 		if (collapsed === mesh.offsets && scrubbed.channels === mesh.channels && nextShapes.size == mesh.shapes.size && !infChanged) {

@@ -547,13 +547,32 @@ public object Cmo3Import {
 		val intensityTrack =
 			buildGrid(glue.keyformGridSource, glue.keyforms, paramIdByUuid) { form -> (form as? CGlueForm)?.intensity }
 				?.asChannelTrack { intensity -> ChannelValue.Scalar(intensity) }
+		val morphGuids =
+			elementsOf((glue.keyformMorphTargetSet as? KeyFormMorphTargetSet)?._morphTargets)
+				.filterIsInstance<KeyFormMorphTarget>()
+				.mapNotNull { uuidOf(it.keyformGuid) }
+				.toSet()
+		val staticIntensity =
+			if (intensityTrack == null) {
+				elementsOf(glue.keyforms)
+					.filterIsInstance<CGlueForm>()
+					.firstOrNull { uuidOf(it.guid) !in morphGuids }
+					?.intensity ?: 1f
+			} else {
+				1f
+			}
+		val shapes =
+			blendShapeBindingsOf(glue.keyformMorphTargetSet, glue.keyforms, paramIdByUuid) { form ->
+				(form as? CGlueForm)?.intensity
+			}
 		return CubismSeamRecord(
 			id = idStrOf(glue.id),
 			meshA = meshA,
 			meshB = meshB,
 			pairs = pairs,
 			channels = channelsOf(Channel.GLUE_INTENSITY to intensityTrack),
-			intensity = 1f,
+			intensity = staticIntensity,
+			shapes = shapes,
 		)
 	}
 

@@ -132,4 +132,63 @@ class RigIrBinaryNativePrimitivesTest {
 		val joined = RigIrObjects.join(split)
 		assertEquals(ir, joined)
 	}
+
+	@Test
+	fun roundTripsIntensityModulatorsInV9AndObjects() {
+		val pBase = Parameter("P_Base", "Base", 0f, 1f, 0f)
+		val pMorph = Parameter("P_Morph", "Morph", 0f, 1f, 0f, blend = true)
+		val pGate = Parameter("P_Gate", "Gate", 0f, 1f, 1f)
+		val mod = IntensityModulator(
+			base = 0.75f,
+			track = KeyGrid(
+				listOf(KeyAxis("P_Base", Floats.values(0f, 1f))),
+				listOf(
+					KeyCell(Ints.of(intArrayOf(0)), ChannelValue.Scalar(1f)),
+					KeyCell(Ints.of(intArrayOf(1)), ChannelValue.Scalar(0.5f)),
+				),
+			),
+			shapes = listOf(
+				BlendBinding(
+					parameter = "P_Morph",
+					keys = Floats.values(0f, 1f),
+					neutralIndex = 0,
+					shapes = listOf(null, 0f),
+					limits = listOf(BlendLimit("P_Gate", listOf(BlendLimitPoint(0f, 0f), BlendLimitPoint(1f, 1f)))),
+				),
+			),
+		)
+		val inf = DeformInfluence(
+			source = InfluenceSource.DeformerChain(null),
+			weights = Floats.values(0.5f),
+			blendMode = InfluenceBlendMode.WEIGHTED_SUM,
+			vertexIndices = Ints.of(intArrayOf(0)),
+			intensity = 1f,
+			intensityModulators = listOf(mod),
+			sourceRestPositions = Floats.values(20f, 30f),
+			id = "inf_mod",
+		)
+		val mesh = Mesh(
+			id = "Mesh_Mod",
+			name = "Mod",
+			parent = null,
+			geometry = MeshGeometry(
+				positions = Floats.values(0f, 0f, 10f, 0f, 0f, 10f),
+				uvs = Floats.values(0f, 0f, 1f, 0f, 0f, 1f),
+				indices = Ints.of(intArrayOf(0, 1, 2)),
+			),
+			offsets = null,
+			influences = listOf(inf),
+		)
+		val ir = RigIR(
+			canvas = Canvas(128f, 128f),
+			parameters = listOf(pBase, pMorph, pGate),
+			parts = listOf(Part("Part_0", "P0", listOf(ChildRef.MeshRef("Mesh_Mod")))),
+			rootChildren = listOf(ChildRef.PartRef("Part_0")),
+			meshes = listOf(mesh),
+		)
+
+		val encoded = RigIrBinary.encode(ir)
+		assertEquals(ir, RigIrBinary.decode(encoded))
+		assertEquals(ir, RigIrObjects.join(RigIrObjects.split(ir)))
+	}
 }

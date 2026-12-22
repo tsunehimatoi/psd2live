@@ -297,6 +297,13 @@ pub enum InfluenceBlendMode {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct IntensityModulator {
+    pub base: f32,
+    pub track: Option<Grid<f32>>,
+    pub shapes: Vec<Binding<f32>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct DeformInfluence {
     pub source: InfluenceSource,
     pub blend_mode: InfluenceBlendMode,
@@ -304,6 +311,7 @@ pub struct DeformInfluence {
     pub weights: Vec<f32>,
     pub vertex_indices: Vec<u32>,
     pub intensity_channels: Vec<Grid<f32>>,
+    pub intensity_modulators: Vec<IntensityModulator>,
     pub source_rest_positions: Option<Vec<f32>>,
     pub local_offsets: Option<Grid<Vec<f32>>>,
     pub local_shapes: Vec<Binding<MeshShape>>,
@@ -1081,6 +1089,7 @@ impl Rig {
                         weights,
                         vertex_indices,
                         intensity_channels: tracks.clone(),
+                        intensity_modulators: Vec::new(),
                         source_rest_positions: Some(rest_positions),
                         local_offsets,
                         local_shapes,
@@ -1447,6 +1456,19 @@ impl<'a> Reader<'a> {
             } else {
                 Vec::new()
             };
+            let intensity_modulators = if flags & 16 != 0 {
+                let mod_count = self.u16()? as usize;
+                let mut mods = Vec::with_capacity(mod_count);
+                for _ in 0..mod_count {
+                    let base = self.f32()?;
+                    let track = self.grid(|r| r.f32())?;
+                    let shapes = self.bindings(|r| r.f32())?;
+                    mods.push(IntensityModulator { base, track, shapes });
+                }
+                mods
+            } else {
+                Vec::new()
+            };
             meshes[mesh_idx].influences.push(DeformInfluence {
                 source,
                 blend_mode,
@@ -1454,6 +1476,7 @@ impl<'a> Reader<'a> {
                 weights,
                 vertex_indices,
                 intensity_channels,
+                intensity_modulators,
                 source_rest_positions,
                 local_offsets,
                 local_shapes,

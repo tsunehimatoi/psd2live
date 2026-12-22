@@ -20,16 +20,19 @@ import java.io.IOException
  * and so on - which DEFLATE compresses far better than interleaved floats; values and order are unchanged.
  */
 public object RigIrBinary {
-	public const val VERSION: Int = 8
+	public const val VERSION: Int = 9
 	/** The first version writing float arrays as byte planes. */
 	internal const val PLANAR_FLOATS: Int = 5
 	/** The first version with the rig's own hit areas ([RigIR.hitAreas]). */
 	internal const val HIT_AREAS: Int = 6
 	/** The first version with native [Bone], [DeformInfluence], [SurfaceSlice], and [Physics] initial forces. */
 	internal const val NATIVE_PRIMITIVES: Int = 8
+	/** The first version with blended scalar [IntensityModulator]s on [DeformInfluence]. */
+	internal const val INTENSITY_MODULATORS: Int = 9
 	private const val MAGIC = 0x50524952 // "PRIR"
 
 	internal fun encodingVersion(ir: RigIR): Int = when {
+		ir.meshes.any { mesh -> mesh.influences.any { it.intensityModulators.isNotEmpty() } } -> INTENSITY_MODULATORS
 		ir.bones.isNotEmpty() || ir.surfaceSlices.isNotEmpty() || ir.meshes.any { it.influences.isNotEmpty() } ||
 			ir.physics.gravityX != 0f || ir.physics.gravityY != -1f || ir.physics.windX != 0f || ir.physics.windY != 0f -> NATIVE_PRIMITIVES
 		ir.clips.any { clip ->
@@ -265,6 +268,21 @@ public object RigIrBinary {
 			nullable(inf.localOffsets) { grid(it) { form -> floats(form.deltas) } }
 			list(inf.localShapes) { binding(it) { s -> floats(s.deltas); float(s.drawOrder); float(s.opacity); rgb(s.multiply); rgb(s.screen) } }
 			nullable(inf.id, ::string); nullable(inf.groupId, ::string); int(inf.order)
+			if (version >= INTENSITY_MODULATORS) {
+				list(inf.intensityModulators) { mod ->
+					float(mod.base)
+					nullable(mod.track) { track ->
+						grid(track) { value ->
+							when (value) {
+								is ChannelValue.Scalar -> { int(0); float(value.value) }
+								is ChannelValue.Color -> { int(1); rgb(value.color) }
+								is ChannelValue.Flag -> { int(2); bool(value.value) }
+							}
+						}
+					}
+					list(mod.shapes) { binding(it) { s -> float(s) } }
+				}
+			}
 		}
 
 		fun surfaceSlice(slice: SurfaceSlice) {
@@ -540,8 +558,25 @@ public object RigIrBinary {
 			val sourceRestPositions = nullable(::floats)
 			val localOffsets = nullable { grid { MeshOffsets(floats()) } }
 			val localShapes = list { binding { MeshShape(floats(), float(), float(), rgb(), rgb()) } }
-			return DeformInfluence(source, weights, blendMode, vertexIndices, intensity, intensityChannels, sourceRestPositions, localOffsets, localShapes,
-				nullable(::string), nullable(::string), int())
+			val id = nullable(::string); val groupId = nullable(::string); val order = int()
+			val intensityModulators = if (version < INTENSITY_MODULATORS) {
+				emptyList()
+			} else {
+				list {
+					val base = float()
+					val track = nullable {
+						grid {
+							when (tag(2)) { 0 -> ChannelValue.Scalar(float()); 1 -> ChannelValue.Color(rgb()); else -> ChannelValue.Flag(bool()) }
+						}
+					}
+					val shapes = list { binding { float() } }
+					IntensityModulator(base, track, shapes)
+				}
+			}
+			return DeformInfluence(
+				source, weights, blendMode, vertexIndices, intensity, intensityChannels, intensityModulators,
+				sourceRestPositions, localOffsets, localShapes, id, groupId, order,
+			)
 		}
 
 		fun surfaceSlice(): SurfaceSlice {

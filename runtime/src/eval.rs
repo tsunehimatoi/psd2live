@@ -998,6 +998,20 @@ impl EvalPlan {
                         }
                     });
                 }
+                for m_mod in &inf.intensity_modulators {
+                    if let Some(g) = &m_mod.track {
+                        visit_grid_params(g, &mut |p| {
+                            if p < param_count {
+                                p_meshes[p].push(m_u32);
+                            }
+                        });
+                    }
+                    visit_bindings_params(&m_mod.shapes, &mut |p| {
+                        if p < param_count {
+                            p_meshes[p].push(m_u32);
+                        }
+                    });
+                }
                 if let Some(g) = &inf.local_offsets {
                     visit_grid_params(g, &mut |p| {
                         if p < param_count {
@@ -2104,6 +2118,18 @@ fn apply_influences(
         for track in &inf.intensity_channels {
             phi *= eval_scalar_grid(track, values, cells);
         }
+        for m_mod in &inf.intensity_modulators {
+            let base_val = m_mod.track.as_ref().map_or(m_mod.base, |g| eval_scalar_grid(g, values, cells));
+            let ref_val = m_mod.track.as_ref().map_or(m_mod.base, |g| eval_scalar_grid(g, defaults, cells));
+            let mut eff = base_val;
+            for binding in &m_mod.shapes {
+                let (blended, count) = blend(binding, values);
+                for (s, w) in blended[..count].iter().flatten() {
+                    eff += (*s - ref_val) * *w;
+                }
+            }
+            phi *= eff.clamp(0.0, 1.0);
+        }
         let source_active = match inf.source {
             InfluenceSource::Bone(bi) => bone_skins.get(bi).and_then(|s| *s).is_some(),
             InfluenceSource::DeformerChain(Some(d_idx)) => {
@@ -2476,6 +2502,7 @@ mod skin_dqs_tests {
                 weights: vec![w; POSITIONS.len() / 2],
                 vertex_indices: Vec::new(),
                 intensity_channels: Vec::new(),
+                intensity_modulators: Vec::new(),
                 source_rest_positions: None,
                 local_offsets: None,
                 local_shapes: Vec::new(),
@@ -2584,6 +2611,7 @@ mod skin_dqs_tests {
                     weights: vec![1.0],
                     vertex_indices: vec![],
                     intensity_channels: vec![],
+                    intensity_modulators: vec![],
                     source_rest_positions: None,
                     local_offsets: None,
                     local_shapes: vec![],
@@ -2610,6 +2638,7 @@ mod skin_dqs_tests {
                 weights: vec![0.8],
                 vertex_indices: vec![],
                 intensity_channels: vec![],
+                intensity_modulators: vec![],
                 source_rest_positions: None,
                 local_offsets: None,
                 local_shapes: vec![],
@@ -2622,6 +2651,7 @@ mod skin_dqs_tests {
                     weights: vec![0.8],
                     vertex_indices: vec![],
                     intensity_channels: vec![],
+                    intensity_modulators: vec![],
                     source_rest_positions: None,
                     local_offsets: None,
                     local_shapes: vec![],
@@ -2680,6 +2710,7 @@ mod skin_dqs_tests {
                 weights: vec![1.0],
                 vertex_indices: vec![],
                 intensity_channels: vec![],
+                intensity_modulators: vec![],
                 source_rest_positions: Some(vec![10.0, 5.0]),
                 local_offsets: None,
                 local_shapes: vec![],
@@ -2932,6 +2963,52 @@ mod skin_dqs_tests {
         assert_eq!(ev.evaluate(&rig, &[-0.105, 0.0]).draw_order[0], 493.0);
         // Exact integer sum: Base=-0.1 -> 494.0, Morph=0.5 -> delta=-20.0 => 474.
         assert_eq!(ev.evaluate(&rig, &[-0.1, 0.5]).draw_order[0], 474.0);
+    }
+
+    #[test]
+    fn intensity_modulator_blends_and_clamps_incrementally() {
+        let p_morph = Parameter { id: "Morph".into(), name: "Morph".into(), min: 0.0, max: 1.0, default: 0.0, repeat: false, blend: true };
+        let p_boost = Parameter { id: "Boost".into(), name: "Boost".into(), min: 0.0, max: 1.0, default: 0.0, repeat: false, blend: true };
+        let modulator = IntensityModulator {
+            base: 0.5,
+            track: None,
+            shapes: vec![
+                Binding { parameter: 0, keys: vec![0.0, 1.0], neutral: 0, shapes: vec![None, Some(-0.5)], limits: vec![] },
+                Binding { parameter: 1, keys: vec![0.0, 1.0], neutral: 0, shapes: vec![None, Some(1.5)], limits: vec![] },
+            ],
+        };
+        let mesh = Mesh {
+            id: "ModMesh".into(), name: "ModMesh".into(), parent: None, blend: 0, alpha_blend: 0,
+            masked_by: vec![], invert_mask: false, culling: false, visible: true, page: -1,
+            geometry: Some(Geometry { positions: vec![0.0, 0.0, 10.0, 0.0, 0.0, 10.0], uvs: vec![0.0; 6], indices: vec![0, 1, 2] }),
+            offsets: None, channels: vec![], draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK,
+            shapes: vec![],
+            influences: vec![DeformInfluence {
+                source: InfluenceSource::DeformerChain(None),
+                blend_mode: InfluenceBlendMode::WeightedSum,
+                intensity: 1.0,
+                weights: vec![0.5, 0.5, 0.5],
+                vertex_indices: vec![0, 1, 2],
+                intensity_channels: vec![],
+                intensity_modulators: vec![modulator],
+                source_rest_positions: Some(vec![100.0, 0.0, 110.0, 0.0, 100.0, 10.0]),
+                local_offsets: None,
+                local_shapes: vec![],
+            }],
+            slice_of: None, slice_shapes: vec![],
+        };
+        let rig = minimal_rig(vec![p_morph, p_boost], vec![], vec![], vec![mesh]);
+        let mut ev = Evaluator::new();
+        // Neutral (0, 0): base=0.5 -> v0.x = 0 + 0.5 * 0.5 * 100 = 25.0.
+        assert!((ev.evaluate(&rig, &[0.0, 0.0]).vertices[0][0] - 25.0).abs() < 1e-4);
+        // Morph=0.5 -> raw=0.0 -> v0.x = 0.0 (incremental dirty tracking on Morph).
+        assert!((ev.evaluate(&rig, &[0.5, 0.0]).vertices[0][0] - 0.0).abs() < 1e-4);
+        // Morph=1.0 -> raw=-0.5 clamped to 0.0 -> v0.x = 0.0.
+        assert!((ev.evaluate(&rig, &[1.0, 0.0]).vertices[0][0] - 0.0).abs() < 1e-4);
+        // Boost=0.5 -> raw=1.0 -> v0.x = 50.0.
+        assert!((ev.evaluate(&rig, &[0.0, 0.5]).vertices[0][0] - 50.0).abs() < 1e-4);
+        // Boost=1.0 -> raw=1.5 clamped to 1.0 -> v0.x = 50.0.
+        assert!((ev.evaluate(&rig, &[0.0, 1.0]).vertices[0][0] - 50.0).abs() < 1e-4);
     }
 }
 

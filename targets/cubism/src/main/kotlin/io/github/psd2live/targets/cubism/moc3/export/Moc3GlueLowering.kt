@@ -9,15 +9,22 @@ import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 import io.github.psd2live.targets.cubism.moc3.format.model.GlueVertexPair
 import io.github.psd2live.targets.cubism.moc3.format.model.Glue as MocGlue
 
+internal class LoweredGlues(
+	val glues: List<MocGlue>,
+	val keptSeams: List<CubismSeamRecord>,
+)
+
 internal fun lowerGlues(
 	seams: List<CubismSeamRecord>,
 	context: Moc3ExportContext,
 	pool: Moc3KeyformPool,
 	ids: Moc3ExportIds,
 	noticeSink: Moc3ExportNotices,
-): List<MocGlue> {
+): LoweredGlues {
 	val plan = context.plan
-	return seams.mapIndexedNotNull { seamIndex, seam ->
+	val glues = ArrayList<MocGlue>(seams.size)
+	val keptSeams = ArrayList<CubismSeamRecord>(seams.size)
+	seams.forEachIndexed { seamIndex, seam ->
 		val meshA = plan.drawableIndex(seam.meshA)
 		val meshB = plan.drawableIndex(seam.meshB)
 		if (meshA < 0 || meshB < 0) {
@@ -26,7 +33,7 @@ internal fun lowerGlues(
 				seam.id ?: "Glue$seamIndex",
 				ExportNoticeReason.GlueNamesAnUnknownDrawable,
 			)
-			return@mapIndexedNotNull null
+			return@forEachIndexed
 		}
 		val keyforms =
 			lowerObjectKeyforms(
@@ -41,20 +48,24 @@ internal fun lowerGlues(
 		noticeSink.reportDemotions(ExportEntityCategory.Glue, glueId, keyforms)
 		val bundle = keyforms?.bundle
 		val cellCount = maxOf(bundle?.cells?.size ?: 0, 1)
-		MocGlue(
-			id = ids.glueId(glueId),
-			meshAIndex = meshA,
-			meshBIndex = meshB,
-			keyformBindingIndex = keyforms?.bindingIndex ?: 0,
-			pairs =
-				seam.pairs.map { pair ->
-					GlueVertexPair(pair.vertexA, pair.vertexB, pair.weightA, pair.weightB)
-				},
-			intensityKeyforms =
-				FloatArray(cellCount) { cellIndex ->
-					bundle?.let { scalarOf(it, cellIndex, Channel.GLUE_INTENSITY, seam.intensity) }
-						?: seam.intensity
-				},
+		glues.add(
+			MocGlue(
+				id = ids.glueId(glueId),
+				meshAIndex = meshA,
+				meshBIndex = meshB,
+				keyformBindingIndex = keyforms?.bindingIndex ?: 0,
+				pairs =
+					seam.pairs.map { pair ->
+						GlueVertexPair(pair.vertexA, pair.vertexB, pair.weightA, pair.weightB)
+					},
+				intensityKeyforms =
+					FloatArray(cellCount) { cellIndex ->
+						bundle?.let { scalarOf(it, cellIndex, Channel.GLUE_INTENSITY, seam.intensity) }
+							?: seam.intensity
+					},
+			),
 		)
+		keptSeams.add(seam)
 	}
+	return LoweredGlues(glues, keptSeams)
 }

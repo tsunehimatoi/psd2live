@@ -13,6 +13,7 @@ import io.github.psd2live.format.model.Glue as IrGlue
 import io.github.psd2live.format.model.GluePair as IrGluePair
 import io.github.psd2live.format.model.InfluenceBlendMode as IrInfluenceBlendMode
 import io.github.psd2live.format.model.InfluenceSource as IrInfluenceSource
+import io.github.psd2live.format.model.IntensityModulator as IrIntensityModulator
 import io.github.psd2live.format.model.Parameter as IrParameter
 import io.github.psd2live.format.model.ParameterLink as IrParameterLink
 import io.github.psd2live.format.model.ParameterNode as IrParameterNode
@@ -545,6 +546,13 @@ object RigIrMapper {
 			vertexIndices = if (inf.vertexIndices.isEmpty()) Ints.Empty else Ints.wrap(inf.vertexIndices),
 			intensity = inf.intensity,
 			intensityChannels = inf.intensityChannels.map(::channelGridToIr),
+			intensityModulators = inf.intensityModulators.map { mod ->
+				IrIntensityModulator(
+					base = mod.base,
+					track = mod.track?.let(::channelGridToIr),
+					shapes = mod.shapes.map { b -> binding(b) { it } },
+				)
+			},
 			sourceRestPositions = inf.sourceRestPositions?.let(::floats),
 			localOffsets = inf.localOffsets?.let(::meshGridToIr),
 			localShapes = inf.localShapes.map(::meshBindingToIr),
@@ -569,6 +577,13 @@ object RigIrMapper {
 			vertexIndices = inf.vertexIndices.shared(),
 			intensity = inf.intensity,
 			intensityChannels = inf.intensityChannels.map(::channelGridFromIr),
+			intensityModulators = inf.intensityModulators.map { mod ->
+				IntensityModulator(
+					base = mod.base,
+					track = mod.track?.let(::channelGridFromIr),
+					shapes = mod.shapes.map { b -> binding(b) { it } },
+				)
+			},
 			sourceRestPositions = inf.sourceRestPositions?.shared(),
 			localOffsets = inf.localOffsets?.let(::meshGridFromIr),
 			localShapes = inf.localShapes.map(::meshBindingFromIr),

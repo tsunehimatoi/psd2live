@@ -1,6 +1,7 @@
 package io.github.psd2live.targets.cubism.moc3.format.encode
 
 import io.github.psd2live.targets.cubism.moc3.format.moc.Section
+import io.github.psd2live.targets.cubism.moc3.format.model.BlendShapeKeyform
 import io.github.psd2live.targets.cubism.moc3.format.model.RenderOrderChild
 
 /**
@@ -36,6 +37,14 @@ internal fun auxiliarySections(context: MocLoweringContext): Map<Int, ByteArray>
 			keyOffset.add(intensities.size)
 			keyCount.add(glue.intensityKeyforms.size)
 			glue.intensityKeyforms.forEach { intensities.add(it) }
+		}
+		if (context.hasBlendShapes) {
+			for (record in context.blendLayout.glueRecords) {
+				for (keyform in record.keyforms) {
+					val glueDelta = keyform as? BlendShapeKeyform.Glue ?: continue
+					intensities.add(glueDelta.intensityDelta)
+				}
+			}
 		}
 		sink.putInts(Section.GLUE_VERTEX_START, vertexStart)
 		sink.putInts(Section.GLUE_VERTEX_COUNT, glueVertexCount)

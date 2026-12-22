@@ -970,6 +970,19 @@ private fun resolveIrInfluences(
 	for (inf in influences) {
 		var phi = inf.intensity
 		for (track in inf.intensityChannels) phi *= trackScalarAt(track, 1f, paramValue)
+		for (mod in inf.intensityModulators) {
+			val baseVal = mod.track?.let { trackScalarAt(it, mod.base, paramValue) } ?: mod.base
+			val refVal = mod.track?.let { trackScalarAt(it, mod.base, defaultValue) } ?: mod.base
+			var eff = baseVal
+			for (binding in mod.shapes) {
+				val active = activeBlendKeys(binding, paramValue(binding.parameter), limitMultiplier(binding.limits, paramValue))
+				for (key in active) {
+					val target = binding.shapes[key.keyIndex] ?: continue
+					eff += key.weight * (target - refVal)
+				}
+			}
+			phi *= eff.coerceIn(0f, 1f)
+		}
 		if (phi == 0f) continue
 		val source = inf.source
 		val boneSkin = (source as? InfluenceSource.Bone)?.let { boneSkins[it.boneId] }

@@ -1089,7 +1089,8 @@ public object P2lrt {
 			val hasRest = inf.sourceRestPositions != null
 			val hasOffsets = inf.localOffsets != null
 			val hasShapes = inf.localShapes.isNotEmpty()
-			val flags = (if (hasIndices) 1 else 0) or (if (hasRest) 2 else 0) or (if (hasOffsets) 4 else 0) or (if (hasShapes) 8 else 0)
+			val hasModulators = inf.intensityModulators.isNotEmpty()
+			val flags = (if (hasIndices) 1 else 0) or (if (hasRest) 2 else 0) or (if (hasOffsets) 4 else 0) or (if (hasShapes) 8 else 0) or (if (hasModulators) 16 else 0)
 			out.u8(flags)
 			out.f32(inf.intensity)
 			out.floats(inf.weights)
@@ -1102,6 +1103,14 @@ public object P2lrt {
 			if (hasOffsets) grid(inf.localOffsets) { out.floatsF16(it.deltas) }
 			if (hasShapes) bindings(inf.localShapes) { s ->
 				out.floatsF16(s.deltas); out.f32(s.drawOrder); out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen)
+			}
+			if (hasModulators) {
+				out.u16(inf.intensityModulators.size)
+				for (mod in inf.intensityModulators) {
+					out.f32(mod.base)
+					grid(mod.track) { v -> out.f32((v as? ChannelValue.Scalar)?.value ?: 1f) }
+					bindings(mod.shapes) { s -> out.f32(s) }
+				}
 			}
 		}
 

@@ -193,6 +193,7 @@ internal object DeformInfluenceJournal {
             vertexIndices = vertexIndices,
             intensity = intensity,
             intensityChannels = intensityChannels,
+            intensityModulators = prior?.intensityModulators.orEmpty(),
             sourceRestPositions = preservedSourceRest,
             localOffsets = preservedLocalOffsets,
             localShapes = preservedLocalShapes,

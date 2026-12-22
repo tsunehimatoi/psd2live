@@ -919,6 +919,7 @@ fn dynamic_mesh_changes_and_shared_eval_plan_with_bones_and_overrides() {
         weights: vec![1.0, 1.0, 1.0],
         vertex_indices: vec![],
         intensity_channels: vec![],
+        intensity_modulators: vec![],
         source_rest_positions: None,
         local_offsets: None,
         local_shapes: vec![],

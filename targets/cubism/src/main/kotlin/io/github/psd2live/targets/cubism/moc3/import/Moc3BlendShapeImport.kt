@@ -169,6 +169,31 @@ internal fun partBlendShapesOf(
 	}
 }
 
+internal fun glueBlendShapesOf(
+	context: Moc3ImportContext,
+	staticIntensity: Float,
+	channelGrids: Channels,
+	records: List<MocBlendShape>,
+): List<BlendBinding<Float>> {
+	if (records.isEmpty() || context.mocDocument.version < MocVersion.V50) {
+		return emptyList()
+	}
+	val defaultValue: (String) -> Float = context::defaultValueOf
+	val referenceIntensity = channelGrids.scalarAt(Channel.GLUE_INTENSITY, staticIntensity, defaultValue)
+	return records.mapNotNull { record ->
+		val payloads =
+			record.keyforms.map { keyform ->
+				(keyform as? BlendShapeKeyform.Glue)?.intensityDelta ?: return@mapNotNull null
+			}
+		if (payloads.size != record.keyPositions.size) {
+			return@mapNotNull null
+		}
+		bindingOfRecord(context, record) { keyIndex ->
+			referenceIntensity + payloads[keyIndex]
+		}
+	}
+}
+
 private fun <TForm : Any> bindingOfRecord(
 	context: Moc3ImportContext,
 	record: MocBlendShape,

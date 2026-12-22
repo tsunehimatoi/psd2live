@@ -801,8 +801,16 @@ internal class Cmo3KeyformLowering(
 				requireGeometry = false,
 				hasExistingForms = Cmo3Import.elementsOf(source.keyforms).isNotEmpty(),
 			) ?: return
+		val template = templateForm<CGlueForm>(source.keyforms, index.glueSources.map { it.keyforms })
+		val gridForms: List<ACForm>
 		if (bundle.axes.isEmpty() && bundle.cells.isEmpty()) {
-			val forms = Cmo3Import.elementsOf(source.keyforms).filterIsInstance<CGlueForm>()
+			val morphGuids = existingMorphForms(source.keyformMorphTargetSet, source.keyforms)
+				.mapNotNull { Cmo3Import.uuidOf(it.guid) }
+				.toSet()
+			val forms =
+				Cmo3Import.elementsOf(source.keyforms)
+					.filterIsInstance<CGlueForm>()
+					.filter { Cmo3Import.uuidOf(it.guid) !in morphGuids }
 			if (forms.isEmpty() && editedGlue.intensity != 1f) {
 				unsupported(ExportEntityCategory.Glue, subject, ExportNoticeReason.StaticGlueIntensityWithoutKeyforms)
 				return
@@ -811,32 +819,57 @@ internal class Cmo3KeyformLowering(
 				form.intensity = editedGlue.intensity
 				editor.ensureChildSlot(form, "CGlueForm", "intensity")
 			}
-			return
+			gridForms = forms
+		} else {
+			val existingForms = existingFormsByValues(source.keyformGridSource, source.keyforms)
+			val builtForms = ArrayList<ACForm>(bundle.cells.size)
+			for (cell in bundle.cells) {
+				val form =
+					existingForms[valueKey(cell.values)] as? CGlueForm
+						?: CGlueForm().apply {
+							guid = freshGuidLike(template?.guid as? Guid)
+							isAnimatedForm = template?.isAnimatedForm ?: false
+							isLocalAnimatedForm = template?.isLocalAnimatedForm ?: false
+							_source = source
+							notes = template?.notes ?: ""
+						}
+				scalarOf(cell.channels[Channel.GLUE_INTENSITY])?.let { intensity ->
+					form.intensity = intensity
+					editor.ensureChildSlot(form, "CGlueForm", "intensity")
+				}
+				builtForms.add(form)
+			}
+			if (!writeGridWeb(source, subject, source.keyformGridSource, { source.keyformGridSource = it }, bundle, builtForms)) {
+				return
+			}
+			gridForms = builtForms
 		}
-		val existingForms = existingFormsByValues(source.keyformGridSource, source.keyforms)
-		val template = templateForm<CGlueForm>(source.keyforms, index.glueSources.map { it.keyforms })
-		val gridForms = ArrayList<ACForm>(bundle.cells.size)
-		for (cell in bundle.cells) {
-			val form =
-				existingForms[valueKey(cell.values)] as? CGlueForm
-					?: CGlueForm().apply {
-						guid = freshGuidLike(template?.guid as? Guid)
-						isAnimatedForm = template?.isAnimatedForm ?: false
-						isLocalAnimatedForm = template?.isLocalAnimatedForm ?: false
-						_source = source
-						notes = template?.notes ?: ""
-					}
-			scalarOf(cell.channels[Channel.GLUE_INTENSITY])?.let { intensity ->
+		val morphForms =
+			rebuildMorphTargets(
+				ownerSource = source,
+				subject = subject,
+				currentSet = source.keyformMorphTargetSet,
+				assignSet = { source.keyformMorphTargetSet = it },
+				formsField = source.keyforms,
+				bindings = editedGlue.shapes,
+			) { existing, intensity: Float ->
+				val form =
+					existing as? CGlueForm
+						?: CGlueForm().apply {
+							guid = freshGuidLike(template?.guid as? Guid)
+							isAnimatedForm = template?.isAnimatedForm ?: false
+							isLocalAnimatedForm = template?.isLocalAnimatedForm ?: false
+							_source = source
+							notes = template?.notes ?: ""
+						}
 				form.intensity = intensity
 				editor.ensureChildSlot(form, "CGlueForm", "intensity")
+				form
+			} ?: existingMorphForms(source.keyformMorphTargetSet, source.keyforms)
+		if (bundle.axes.isNotEmpty() || bundle.cells.isNotEmpty() || editedGlue.shapes.isNotEmpty() || source.keyformMorphTargetSet != null) {
+			writePool(source, "CGlueSource", "keyforms", "targetArtMeshA_guid", source.keyforms, gridForms, morphForms) {
+				source.keyforms = it
 			}
-			gridForms.add(form)
-		}
-		if (!writeGridWeb(source, subject, source.keyformGridSource, { source.keyformGridSource = it }, bundle, gridForms)) {
-			return
-		}
-		writePool(source, "CGlueSource", "keyforms", "targetArtMeshA_guid", source.keyforms, gridForms, emptyList()) {
-			source.keyforms = it
 		}
 	}
 

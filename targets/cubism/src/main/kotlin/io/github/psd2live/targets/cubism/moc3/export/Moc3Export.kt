@@ -113,7 +113,8 @@ public object Moc3Export {
 		val parts = loweredParts.records
 		val deformers = lowerDeformers(context, pool, ids, noticeSink)
 		val artMeshes = lowerArtMeshes(context, pool, ids, noticeSink)
-		val glues = lowerGlues(seams, context, pool, ids, noticeSink)
+		val loweredGlues = lowerGlues(seams, context, pool, ids, noticeSink)
+		val glues = loweredGlues.glues
 
 		noticeSink.reportDroppedDrawables(eligibility.droppedDrawables)
 
@@ -156,6 +157,8 @@ public object Moc3Export {
 							{ rotation -> context.rotationScaleFactorFor(rotation) },
 							context.colorsEnabled,
 							noticeSink,
+							glues = loweredGlues.keptSeams,
+							glueBlendShapesEnabled = version.byteValue >= 5,
 						)
 					},
 			)

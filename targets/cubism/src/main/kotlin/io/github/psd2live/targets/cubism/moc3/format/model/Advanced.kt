@@ -51,8 +51,8 @@ public data class Offscreen(
 	}
 }
 
-/** Which kind of object a [BlendShape] deltas (warps/meshes moc 4+; rotations/parts moc 5+). */
-public enum class BlendShapeTarget { WARP, ART_MESH, ROTATION, PART }
+/** Which kind of object a [BlendShape] deltas (warps/meshes moc 4+; rotations/parts/glues moc 5+). */
+public enum class BlendShapeTarget { WARP, ART_MESH, ROTATION, PART, GLUE }
 
 /**
  * One key's extracted delta payload of a [BlendShape] record, per target kind.
@@ -76,6 +76,9 @@ public sealed class BlendShapeKeyform {
 
 	/** A part record's per-key delta (draw order only - MOC3 §5.6 section 58 delta rows). */
 	public data class Part(val drawOrderDelta: Float) : BlendShapeKeyform()
+
+	/** A glue record's per-key delta (intensity only - MOC3 v5+ §5.6 section 100 delta rows). */
+	public data class Glue(val intensityDelta: Float) : BlendShapeKeyform()
 }
 
 /**

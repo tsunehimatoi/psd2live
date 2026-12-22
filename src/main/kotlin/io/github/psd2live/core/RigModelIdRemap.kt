@@ -66,10 +66,16 @@ internal class RigModelIdRemap(
 		}
 		val chans = if (parameters.isEmpty() || value.intensityChannels.isEmpty()) value.intensityChannels
 			else value.intensityChannels.map { requireNotNull(grid(it)) }
+		val mods = if (parameters.isEmpty() || value.intensityModulators.isEmpty()) value.intensityModulators
+			else value.intensityModulators.map { mod ->
+				val t = grid(mod.track)
+				val sh = blendShapes(mod.shapes)
+				if (t === mod.track && sh === mod.shapes) mod else mod.copy(track = t, shapes = sh)
+			}
 		val offsets = grid(value.localOffsets)
 		val shapes = blendShapes(value.localShapes)
-		if (src == value.source && chans == value.intensityChannels && offsets === value.localOffsets && shapes === value.localShapes) return value
-		return value.copy(source = src, intensityChannels = chans, localOffsets = offsets, localShapes = shapes)
+		if (src == value.source && chans == value.intensityChannels && mods == value.intensityModulators && offsets === value.localOffsets && shapes === value.localShapes) return value
+		return value.copy(source = src, intensityChannels = chans, intensityModulators = mods, localOffsets = offsets, localShapes = shapes)
 	}
 
 	fun bone(value: Bone): Bone {

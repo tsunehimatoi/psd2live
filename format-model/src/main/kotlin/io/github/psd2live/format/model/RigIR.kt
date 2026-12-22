@@ -231,12 +231,22 @@ public enum class InfluenceBlendMode {
 }
 
 /**
+ * A blended scalar intensity factor: evaluates base (from [track] if present, else [base])
+ * plus additive blend-shape deltas from [shapes].
+ */
+public data class IntensityModulator(
+	val base: Float = 1f,
+	val track: KeyGrid<ChannelValue>? = null,
+	val shapes: List<BlendBinding<Float>> = emptyList(),
+)
+
+/**
  * One per-mesh independent deformation influence. Evaluates purely from its [source] transform and
  * local data, without reading vertices from any other mesh.
  *
  * When [vertexIndices] is empty, [weights] is dense (`0 until vertexCount`); otherwise [vertexIndices]
  * gives the sparse vertex indices addressed by [weights] (and optional [sourceRestPositions] / [localOffsets]).
- * Effective modulation is `phi(p) = intensity * product(intensityChannels)`.
+ * Effective modulation is `phi(p) = intensity * product(intensityChannels) * product(intensityModulators)`.
  */
 public data class DeformInfluence(
 	val source: InfluenceSource,
@@ -245,6 +255,7 @@ public data class DeformInfluence(
 	val vertexIndices: Ints = Ints.Empty,
 	val intensity: Float = 1f,
 	val intensityChannels: List<KeyGrid<ChannelValue>> = emptyList(),
+	val intensityModulators: List<IntensityModulator> = emptyList(),
 	val sourceRestPositions: Floats? = null,
 	val localOffsets: KeyGrid<MeshOffsets>? = null,
 	val localShapes: List<BlendBinding<MeshShape>> = emptyList(),

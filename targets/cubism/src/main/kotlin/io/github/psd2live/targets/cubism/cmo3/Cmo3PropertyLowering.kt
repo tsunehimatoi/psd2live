@@ -532,7 +532,7 @@ internal class Cmo3PropertyLowering(
 					if (GlueField.PAIRS in diff.fields) {
 						structure.lowerGluePairsFor(editedGlue)
 					}
-					if (GlueField.CHANNELS in diff.fields || GlueField.INTENSITY in diff.fields) {
+					if (GlueField.CHANNELS in diff.fields || GlueField.INTENSITY in diff.fields || GlueField.SHAPES in diff.fields) {
 						keyforms.lowerGlue(glueSource, editedGlue)
 					}
 				}

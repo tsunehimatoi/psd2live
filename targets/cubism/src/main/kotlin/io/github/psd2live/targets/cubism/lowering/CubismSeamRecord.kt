@@ -1,5 +1,6 @@
 package io.github.psd2live.targets.cubism.lowering
 
+import io.github.psd2live.format.model.BlendBinding
 import io.github.psd2live.format.model.Channel
 import io.github.psd2live.format.model.ChannelValue
 import io.github.psd2live.format.model.Channels
@@ -27,6 +28,7 @@ internal data class CubismSeamRecord(
 	val pairs: List<CubismSeamPair>,
 	val channels: Channels = emptyMap(),
 	val intensity: Float = 1f,
+	val shapes: List<BlendBinding<Float>> = emptyList(),
 ) {
 	companion object {
 		fun fromLegacyGlue(glue: Glue): CubismSeamRecord = CubismSeamRecord(
@@ -51,5 +53,5 @@ internal data class CubismSeamRecord(
 	fun intensityTrack() = channels[Channel.GLUE_INTENSITY]
 
 	fun staticIntensityOrNull(): Float? =
-		if (Channel.GLUE_INTENSITY in channels) null else intensity
+		if (Channel.GLUE_INTENSITY in channels || shapes.isNotEmpty()) null else intensity
 }

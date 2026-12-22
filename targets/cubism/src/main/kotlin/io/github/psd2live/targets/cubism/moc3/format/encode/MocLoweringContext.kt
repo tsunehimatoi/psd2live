@@ -130,6 +130,7 @@ internal fun hasColorDeltaRows(doc: MocDocument): Boolean =
 				is BlendShapeKeyform.Mesh -> keyform.form.multiplyColor != null
 				is BlendShapeKeyform.Rotation -> keyform.form.multiplyColor != null
 				is BlendShapeKeyform.Part -> false
+				is BlendShapeKeyform.Glue -> false
 			}
 		}
 	}
@@ -147,6 +148,7 @@ internal class BlendShapeLayout(doc: MocDocument) {
 	val meshRecords: List<BlendShape>
 	val partRecords: List<BlendShape>
 	val rotationRecords: List<BlendShape>
+	val glueRecords: List<BlendShape>
 	val recordsInFileOrder: List<BlendShape>
 	val warpLocalByDeformer: Map<Int, Int>
 	val rotationLocalByDeformer: Map<Int, Int>
@@ -181,7 +183,8 @@ internal class BlendShapeLayout(doc: MocDocument) {
 		rotationRecords =
 			doc.blendShapes.filter { it.target == BlendShapeTarget.ROTATION }
 				.sortedBy { rotationLocal[it.targetIndex] ?: Int.MAX_VALUE }
-		recordsInFileOrder = warpRecords + meshRecords + partRecords + rotationRecords
+		glueRecords = doc.blendShapes.filter { it.target == BlendShapeTarget.GLUE }.sortedBy { it.targetIndex }
+		recordsInFileOrder = warpRecords + meshRecords + partRecords + rotationRecords + glueRecords
 
 		// Distinct bindings: (parameter, keys, neutral), first-occurrence order re-sorted by
 		// parameter (stable, so within-parameter order stays first-occurrence).

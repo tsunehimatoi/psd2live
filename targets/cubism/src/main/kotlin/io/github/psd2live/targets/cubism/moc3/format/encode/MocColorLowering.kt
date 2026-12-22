@@ -117,7 +117,7 @@ internal fun colorSections(context: MocLoweringContext): Map<Int, ByteArray> {
 		if (context.hasBlendShapes && context.hasColorDeltaRows) {
 			val blendLayout = context.blendLayout
 			for (record in blendLayout.recordsInFileOrder) {
-				if (record.target == BlendShapeTarget.PART) {
+				if (record.target == BlendShapeTarget.PART || record.target == BlendShapeTarget.GLUE) {
 					continue
 				}
 				for (keyform in record.keyforms) {
@@ -137,8 +137,8 @@ internal fun colorSections(context: MocLoweringContext): Map<Int, ByteArray> {
 							appendDeltaColors(keyform.form.multiplyColor, keyform.form.screenColor)
 						}
 
-						// A part owns no color rows at all, so it contributes no reference either.
-						is BlendShapeKeyform.Part -> Unit
+						// Parts and glues own no color rows at all, so they contribute no reference either.
+						is BlendShapeKeyform.Part, is BlendShapeKeyform.Glue -> Unit
 					}
 				}
 			}

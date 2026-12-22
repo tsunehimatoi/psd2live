@@ -37,6 +37,16 @@ enum class InfluenceBlendMode {
 }
 
 /**
+ * A blended scalar intensity factor: evaluates base (from [track] if present, else [base])
+ * plus additive blend-shape deltas from [shapes].
+ */
+data class IntensityModulator(
+	val base: Float = 1f,
+	val track: KeyformGrid<ChannelValue>? = null,
+	val shapes: List<BlendShapeBinding<Float>> = emptyList(),
+)
+
+/**
  * Per-mesh independent deformation influence (bones or deformer chains), evaluated without reading
  * any other mesh's vertices.
  */
@@ -47,6 +57,7 @@ data class DeformInfluence(
 	val vertexIndices: IntArray = IntArray(0),
 	val intensity: Float = 1f,
 	val intensityChannels: List<KeyformGrid<ChannelValue>> = emptyList(),
+	val intensityModulators: List<IntensityModulator> = emptyList(),
 	val sourceRestPositions: FloatArray? = null,
 	val localOffsets: KeyformGrid<MeshDeltaForm>? = null,
 	val localShapes: List<BlendShapeBinding<MeshForm>> = emptyList(),
@@ -63,6 +74,7 @@ data class DeformInfluence(
 			vertexIndices.contentEquals(other.vertexIndices) &&
 			intensity == other.intensity &&
 			intensityChannels == other.intensityChannels &&
+			intensityModulators == other.intensityModulators &&
 			(sourceRestPositions == null && other.sourceRestPositions == null ||
 				sourceRestPositions != null && other.sourceRestPositions != null && sourceRestPositions.contentEquals(other.sourceRestPositions)) &&
 			localOffsets == other.localOffsets &&
@@ -79,6 +91,7 @@ data class DeformInfluence(
 		result = 31 * result + vertexIndices.contentHashCode()
 		result = 31 * result + intensity.hashCode()
 		result = 31 * result + intensityChannels.hashCode()
+		result = 31 * result + intensityModulators.hashCode()
 		result = 31 * result + (sourceRestPositions?.contentHashCode() ?: 0)
 		result = 31 * result + (localOffsets?.hashCode() ?: 0)
 		result = 31 * result + localShapes.hashCode()

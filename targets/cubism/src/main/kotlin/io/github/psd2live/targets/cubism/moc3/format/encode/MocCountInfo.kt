@@ -81,7 +81,7 @@ internal fun countInfoSection(context: MocLoweringContext): ByteArray {
 	countInfo[19] = doc.renderOrderGroups.sumOf { it.children.size }
 	countInfo[20] = doc.glues.size
 	countInfo[21] = 2 * doc.glues.sumOf { it.pairs.size }
-	countInfo[22] = doc.glues.sumOf { it.intensityKeyforms.size }
+	countInfo[22] = doc.glues.sumOf { it.intensityKeyforms.size } + deltaRowsOf(blendLayout?.glueRecords)
 
 	/**
 	 * Writes CountInfo field [fieldIndex] when the version's block is wide enough.
@@ -121,7 +121,7 @@ internal fun countInfoSection(context: MocLoweringContext): ByteArray {
 		putField(31, blendLayout.pool.sumOf { it.keyPositions.size })
 		putField(32, blendLayout.partRecords.map { it.targetIndex }.distinct().size)
 		putField(33, blendLayout.rotationRecords.map { it.targetIndex }.distinct().size)
-		// 34: glue blend shapes - corpus-empty, unmodeled (stays zero).
+		putField(34, blendLayout.glueRecords.map { it.targetIndex }.distinct().size)
 	}
 	putField(35, doc.offscreens.size)
 	putField(36, offscreenKeyformTotal)

@@ -19,6 +19,7 @@ import io.github.psd2live.targets.cubism.internal.meshGridDefaultDeltas
 import io.github.psd2live.targets.cubism.internal.rotationFormAt
 import io.github.psd2live.targets.cubism.internal.scalarAt
 import io.github.psd2live.targets.cubism.internal.warpControlPointsAt
+import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 import io.github.psd2live.targets.cubism.moc3.MocCanvasMapping
 import io.github.psd2live.targets.cubism.moc3.PointSpace
 import io.github.psd2live.targets.cubism.moc3.convertDeltasToMoc
@@ -42,6 +43,8 @@ internal fun lowerBlendShapes(
 	scaleFactorOf: (Deformer.Rotation) -> Float,
 	colorsEnabled: Boolean,
 	noticeSink: Moc3ExportNotices,
+	glues: List<CubismSeamRecord> = emptyList(),
+	glueBlendShapesEnabled: Boolean = false,
 ): List<BlendShape> {
 	val defaultByParameter = parameters.associate { parameter -> parameter.id to parameter.default }
 	val defaultValue: (String) -> Float = { id -> defaultByParameter[id] ?: 0f }
@@ -71,6 +74,7 @@ internal fun lowerBlendShapes(
 					BlendShapeTarget.ART_MESH -> ExportEntityCategory.Drawable
 					BlendShapeTarget.WARP, BlendShapeTarget.ROTATION -> ExportEntityCategory.Deformer
 					BlendShapeTarget.PART -> ExportEntityCategory.Part
+					BlendShapeTarget.GLUE -> ExportEntityCategory.Glue
 				}
 			noticeSink.unsupported(category, subject, ExportNoticeReason.BlendShapeOnNormalParameter(binding.parameter))
 		}
@@ -263,6 +267,23 @@ internal fun lowerBlendShapes(
 		for (binding in part.shapes) {
 			addRecord(BlendShapeTarget.PART, localIndex, part.id, binding) { form: PartShape? ->
 				BlendShapeKeyform.Part(if (form == null) 0f else form.drawOrder - referenceDrawOrder)
+			}
+		}
+	}
+
+	// ---- glues (MOC3 v5+ sections 149-151) ----
+	if (glueBlendShapesEnabled) {
+		glues.forEachIndexed { glueIndex, seam ->
+			if (seam.shapes.isEmpty()) {
+				return@forEachIndexed
+			}
+			val subject = seam.id ?: "${seam.meshA}+${seam.meshB}"
+			val referenceIntensity =
+				seam.channels.scalarAt(Channel.GLUE_INTENSITY, seam.intensity, defaultValue)
+			for (binding in seam.shapes) {
+				addRecord(BlendShapeTarget.GLUE, glueIndex, subject, binding) { form: Float? ->
+					BlendShapeKeyform.Glue(if (form == null) 0f else form - referenceIntensity)
+				}
 			}
 		}
 	}

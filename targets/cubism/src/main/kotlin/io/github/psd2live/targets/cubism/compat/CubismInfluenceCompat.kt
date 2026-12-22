@@ -56,6 +56,18 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		const val SOLVE_TOL = 1e-3f
 	}
 
+	private data class DynamicIntensity(
+		val track: KeyGrid<ChannelValue>?,
+		val base: Float,
+		val shapes: List<BlendBinding<Float>>,
+	)
+
+	private fun dynamicFactorCount(inf: DeformInfluence): Int =
+		inf.intensityChannels.size + inf.intensityModulators.size
+
+	private fun isDynamicInfluence(inf: DeformInfluence): Boolean =
+		inf.intensityChannels.isNotEmpty() || inf.intensityModulators.isNotEmpty()
+
 	private data class IndexedInfluence(
 		val mesh: Mesh,
 		val influenceIndex: Int,
@@ -157,7 +169,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 				val pairKeyB = b.mesh.id to b.influenceIndex
 				if (pairKeyA in consumed || pairKeyB in consumed) continue
 				if (hasVertexOverlapWithOther(a) || hasVertexOverlapWithOther(b)) continue
-				if (a.influence.intensityChannels.size > 1 || b.influence.intensityChannels.size > 1) continue
+				if (dynamicFactorCount(a.influence) > 1 || dynamicFactorCount(b.influence) > 1) continue
 				val seam = tryPairReciprocal(seamKey.groupId, a.mesh, a.influence, b.mesh, b.influence)
 				if (seam != null) {
 					seams.add(seam)
@@ -211,9 +223,9 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			val rawRemaining = byMesh[mesh.id].orEmpty().filter { (mesh.id to it.influenceIndex) !in consumed }
 			if (rawRemaining.isEmpty()) continue
 
-			// If any remaining influence has 2+ dynamic intensity channels (unreconstructed multi-dynamic
+			// If any remaining influence has 2+ dynamic intensity factors (unreconstructed multi-dynamic
 			// cross-term), bake this mesh cleanly via CubismInfluenceBakeFallback.
-			if (rawRemaining.any { it.influence.intensityChannels.size >= 2 }) {
+			if (rawRemaining.any { dynamicFactorCount(it.influence) >= 2 }) {
 				fallbackMeshIds.add(mesh.id)
 				continue
 			}
@@ -234,12 +246,12 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			}
 
 			// Check if every vertex has at most one dynamic influence (standard case).
-			val hasAnyDynamic = rawRemaining.any { it.influence.intensityChannels.isNotEmpty() }
+			val hasAnyDynamic = rawRemaining.any { isDynamicInfluence(it.influence) }
 			if (hasAnyDynamic && rawRemaining.size > 1) {
 				val dynamicVerts = HashSet<Int>()
 				var overlap = false
 				for (item in rawRemaining) {
-					if (item.influence.intensityChannels.isEmpty()) continue
+					if (!isDynamicInfluence(item.influence)) continue
 					val sparse = item.influence.vertexIndices.shared()
 					val count = if (sparse.isNotEmpty()) sparse.size else vertexCount
 					val wArr = item.influence.weights.shared()
@@ -278,13 +290,13 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			// produces exact results for all parameter values:
 			//   P_1 = P_0 + u_D * I(p) * (P_D - P_0)
 			//   P_2 = (1 - u_S) * P_1 + u_S * P_S = (1 - u_S)*P_0 + u_S*P_S + (1 - u_S)*u_D*I(p)*(P_D - P_0)
-			val remaining = rawRemaining.sortedBy { if (it.influence.intensityChannels.isNotEmpty()) 0 else 1 }
+			val remaining = rawRemaining.sortedBy { if (isDynamicInfluence(it.influence)) 0 else 1 }
 
 			val kCount = remaining.size
 			val perInfWeights = Array(kCount) { FloatArray(vertexCount) }
 			val perInfRest = Array(kCount) { FloatArray(vertexCount * 2) }
 			val perInfActive = Array(kCount) { BooleanArray(vertexCount) }
-			val isDynamicStage = BooleanArray(kCount) { remaining[it].influence.intensityChannels.isNotEmpty() }
+			val isDynamicStage = BooleanArray(kCount) { isDynamicInfluence(remaining[it].influence) }
 			val meshBase = meshGeo.positions.shared()
 
 			for (k in 0 until kCount) {
@@ -380,7 +392,10 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 				val pairs = activeVerts.mapIndexed { localIdx, v ->
 					CubismSeamPair(vertexA = v, vertexB = localIdx, weightA = factoredWeights[k][v], weightB = 0f)
 				}
-				val track = inf.intensityChannels.firstOrNull()
+				val mod = inf.intensityModulators.firstOrNull()
+				val track = mod?.track ?: inf.intensityChannels.firstOrNull()
+				val baseIntensity = mod?.base ?: 1f
+				val seamShapes = mod?.shapes.orEmpty()
 				val seamId = inf.id ?: "Seam_${mesh.id}_$k"
 				seams.add(
 					CubismSeamRecord(
@@ -389,7 +404,8 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 						meshB = proxyId,
 						pairs = pairs,
 						channels = channelsOf(Channel.GLUE_INTENSITY to track),
-						intensity = 1f,
+						intensity = baseIntensity,
+						shapes = seamShapes,
 					),
 				)
 				mutatedVertices.getOrPut(mesh.id) { HashSet() }.addAll(activeVerts)
@@ -629,12 +645,12 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		existingMeshIds: Set<String>,
 		fallbackPage: Int,
 	): ReconstructedComponent? {
-		// Canonicalize dynamic intensity channels within this component.
-		val channelList = ArrayList<KeyGrid<ChannelValue>>()
-		val channelIdMap = HashMap<KeyGrid<ChannelValue>, Int>()
-		fun channelIdOf(track: KeyGrid<ChannelValue>): Int =
-			channelIdMap.getOrPut(track) {
-				channelList.add(track)
+		// Canonicalize dynamic intensity factors (pure grids or blended modulators) within this component.
+		val channelList = ArrayList<DynamicIntensity>()
+		val channelIdMap = HashMap<DynamicIntensity, Int>()
+		fun channelIdOf(factor: DynamicIntensity): Int =
+			channelIdMap.getOrPut(factor) {
+				channelList.add(factor)
 				channelList.lastIndex
 			}
 
@@ -699,7 +715,11 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			val n = if (isSparse) sparse.size else countA
 			val wArr = inf.weights.shared()
 			val restA = inf.sourceRestPositions?.shared()
-			val chIds = inf.intensityChannels.map(::channelIdOf).sorted()
+			val chIds =
+				(
+					inf.intensityChannels.map { channelIdOf(DynamicIntensity(it, 1f, emptyList())) } +
+						inf.intensityModulators.map { channelIdOf(DynamicIntensity(it.track, it.base, it.shapes)) }
+				).sorted()
 			val scale = inf.intensity
 
 			val bucketId = Triple(mesh.id, seamKey, chIds)
@@ -1103,14 +1123,15 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 
 		val outSeams = forwardList.map { (key, chId, seamSpec) ->
 			val (mA, mB, pairs) = seamSpec
-			val track = if (chId >= 0) channelList[chId] else null
+			val dyn = if (chId >= 0) channelList[chId] else null
 			CubismSeamRecord(
 				id = key.groupId,
 				meshA = mA,
 				meshB = mB,
 				pairs = pairs,
-				channels = channelsOf(Channel.GLUE_INTENSITY to track),
-				intensity = 1f,
+				channels = channelsOf(Channel.GLUE_INTENSITY to dyn?.track),
+				intensity = dyn?.base ?: 1f,
+				shapes = dyn?.shapes.orEmpty(),
 			)
 		}
 		return ReconstructedComponent(outSeams, createdProxies)
@@ -1722,7 +1743,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		val srcA = infA.source as? InfluenceSource.DeformerChain ?: return null
 		val srcB = infB.source as? InfluenceSource.DeformerChain ?: return null
 		if (srcA.deformerId != meshB.parent || srcB.deformerId != meshA.parent) return null
-		if (infA.intensityChannels != infB.intensityChannels) return null
+		if (infA.intensityChannels != infB.intensityChannels || infA.intensityModulators != infB.intensityModulators) return null
 
 		val matcherA = VertexDeltaMatcher.create(infA, meshB) ?: return null
 		val matcherB = VertexDeltaMatcher.create(infB, meshA) ?: return null
@@ -1733,7 +1754,10 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		val countB = baseB.size / 2
 		if (countA == 0 || countB == 0) return null
 
-		val track = infA.intensityChannels.firstOrNull()
+		val mod = infA.intensityModulators.firstOrNull()
+		val track = mod?.track ?: infA.intensityChannels.firstOrNull()
+		val baseIntensity = mod?.base ?: 1f
+		val seamShapes = mod?.shapes.orEmpty()
 		val scaleA = infA.intensity
 		val scaleB = infB.intensity
 
@@ -1862,7 +1886,8 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			meshB = meshB.id,
 			pairs = pairs,
 			channels = channelsOf(Channel.GLUE_INTENSITY to track),
-			intensity = 1f,
+			intensity = baseIntensity,
+			shapes = seamShapes,
 		)
 	}
 
@@ -1880,7 +1905,10 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		val wA = infA.weights.shared()
 		val restA = infA.sourceRestPositions?.shared()
 		val nA = if (sparseA.isNotEmpty()) sparseA.size else countA
-		val track = infA.intensityChannels.firstOrNull()
+		val mod = infA.intensityModulators.firstOrNull()
+		val track = mod?.track ?: infA.intensityChannels.firstOrNull()
+		val baseIntensity = mod?.base ?: 1f
+		val seamShapes = mod?.shapes.orEmpty()
 		val scaleA = infA.intensity
 
 		for (candidate in allMeshes) {
@@ -1914,7 +1942,8 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 					meshB = candidate.id,
 					pairs = pairs,
 					channels = channelsOf(Channel.GLUE_INTENSITY to track),
-					intensity = 1f,
+					intensity = baseIntensity,
+					shapes = seamShapes,
 				)
 			}
 		}

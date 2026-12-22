@@ -58,8 +58,7 @@ public object Sections {
 	public const val CI_BLENDSHAPE_PARTS: Int = 32
 	public const val CI_BLENDSHAPE_ROTATIONS: Int = 33
 
-	// MOC3 v5+ §5.6: glue blend-shape objects (sections 149-151).  Zero in every corpus sample, and
-	// the lowering deliberately writes zero here, so nothing downstream models a glue blend shape yet.
+	// MOC3 v5+ §5.6: glue blend-shape objects (sections 149-151).
 	public const val CI_BLENDSHAPE_GLUES: Int = 34
 
 	// MOC3 v6 §5.1 CountInfo field 35: offscreen render targets (sections 152-163).

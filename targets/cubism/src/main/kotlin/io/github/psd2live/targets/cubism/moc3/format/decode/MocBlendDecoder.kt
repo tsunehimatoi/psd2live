@@ -105,7 +105,7 @@ internal class BlendColorDeltas(
 	private val recordColorRow: IntArray
 
 	init {
-		val partOwnedRecord = partOwnedRecords(sections, recordCount)
+		val colorlessRecord = colorlessRecords(sections, recordCount)
 		val colorReadRecord = colorReadRecords(sections, recordCount)
 		// Measure the read extent over exactly the rows that will be dereferenced: the record
 		// tables carry a few TRAILING records referenced by no group on every blend corpus model,
@@ -114,7 +114,7 @@ internal class BlendColorDeltas(
 		var requiredRowEnd = deltaTables.colorDeltaRowStart
 		var rowProbeCursor = deltaTables.colorDeltaRowStart
 		for (recordIndex in 0 until recordCount) {
-			if (!partOwnedRecord[recordIndex]) {
+			if (!colorlessRecord[recordIndex]) {
 				val rowEnd = rowProbeCursor + bindingKeyCount[recordBinding[recordIndex]]
 				if (colorReadRecord[recordIndex] && rowEnd > requiredRowEnd) {
 					requiredRowEnd = rowEnd
@@ -126,7 +126,7 @@ internal class BlendColorDeltas(
 		if (colorTables.isPresent && requiredRowEnd <= colorTables.rowCount) {
 			var colorRowCursor = deltaTables.colorDeltaRowStart
 			for (recordIndex in 0 until recordCount) {
-				if (!partOwnedRecord[recordIndex]) {
+				if (!colorlessRecord[recordIndex]) {
 					rows[recordIndex] = colorRowCursor
 					colorRowCursor += bindingKeyCount[recordBinding[recordIndex]]
 				}
@@ -136,23 +136,40 @@ internal class BlendColorDeltas(
 	}
 
 	/**
-	 * Marks the records owned by a part object group, which carry no color rows.
+	 * Marks the records owned by part or glue object groups, which carry no color rows.
 	 *
 	 * @param MocSections sections    The model's typed sections.
 	 * @param Int         recordCount Total blend-shape records.
 	 * @return BooleanArray One flag per record.
 	 */
-	private fun partOwnedRecords(sections: MocSections, recordCount: Int): BooleanArray {
+	private fun colorlessRecords(sections: MocSections, recordCount: Int): BooleanArray {
 		val owned = BooleanArray(recordCount)
-		if (!sections.isPresent(Section.BLENDSHAPE_PART_OBJECT)) {
-			return owned
-		}
-		val partRecordStarts = sections.intArray(Section.BLENDSHAPE_PART_RECORD_START)
-		val partRecordCounts = sections.intArray(Section.BLENDSHAPE_PART_RECORD_COUNT)
-		for (groupIndex in partRecordStarts.indices) {
-			val partRecordEnd = partRecordStarts[groupIndex] + partRecordCounts[groupIndex]
-			for (recordIndex in partRecordStarts[groupIndex] until partRecordEnd) {
-				owned[recordIndex] = true
+		val groups =
+			listOf(
+				Triple(
+					Section.BLENDSHAPE_PART_OBJECT,
+					Section.BLENDSHAPE_PART_RECORD_START,
+					Section.BLENDSHAPE_PART_RECORD_COUNT,
+				),
+				Triple(
+					Section.BLENDSHAPE_GLUE_OBJECT,
+					Section.BLENDSHAPE_GLUE_RECORD_START,
+					Section.BLENDSHAPE_GLUE_RECORD_COUNT,
+				),
+			)
+		for ((objectSection, startSection, countSection) in groups) {
+			if (!sections.isPresent(objectSection)) {
+				continue
+			}
+			val recordStarts = sections.intArray(startSection)
+			val recordCounts = sections.intArray(countSection)
+			for (groupIndex in recordStarts.indices) {
+				val recordEnd = recordStarts[groupIndex] + recordCounts[groupIndex]
+				for (recordIndex in recordStarts[groupIndex] until recordEnd) {
+					if (recordIndex in 0 until recordCount) {
+						owned[recordIndex] = true
+					}
+				}
 			}
 		}
 		return owned
@@ -331,6 +348,15 @@ internal class BlendShapeDecoder(
 				BlendShapeTarget.PART,
 				null,
 			)
+		// MOC3 v5+ §5.6 sections 149-151: glue blend shapes (the object index is a glue index).
+		blendShapes +=
+			groupRecords(
+				Section.BLENDSHAPE_GLUE_OBJECT,
+				Section.BLENDSHAPE_GLUE_RECORD_START,
+				Section.BLENDSHAPE_GLUE_RECORD_COUNT,
+				BlendShapeTarget.GLUE,
+				null,
+			)
 		return blendShapes
 	}
 
@@ -428,6 +454,8 @@ internal class BlendShapeDecoder(
 				BlendShapeTarget.ROTATION -> rotationDelta(recordIndex, keyIndex, deltaRow)
 				// MOC3 §5.6: part delta rows are draw-order floats in section 58.
 				BlendShapeTarget.PART -> BlendShapeKeyform.Part(keyformValues.partDrawOrder[deltaRow])
+				// MOC3 v5+ §5.6: glue delta rows are intensity floats in section 100.
+				BlendShapeTarget.GLUE -> BlendShapeKeyform.Glue(keyformValues.glueIntensity[deltaRow])
 			}
 		}
 

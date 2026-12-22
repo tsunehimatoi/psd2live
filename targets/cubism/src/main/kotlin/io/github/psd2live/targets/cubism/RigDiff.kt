@@ -22,7 +22,7 @@ internal enum class DrawableField {
 	GEOMETRY, CHANNELS, STATICS, BLEND_SHAPES,
 }
 
-internal enum class GlueField { PAIRS, CHANNELS, INTENSITY }
+internal enum class GlueField { PAIRS, CHANNELS, INTENSITY, SHAPES }
 
 internal enum class AtlasTileField { PLACEMENT, METADATA }
 
@@ -284,6 +284,7 @@ private fun seamFields(baseline: CubismSeamRecord, edited: CubismSeamRecord): Se
 		if (!pairsEqual) add(GlueField.PAIRS)
 		if (!channelsEqual(baseline.channels, edited.channels)) add(GlueField.CHANNELS)
 		if (!floatEq(baseline.intensity, edited.intensity)) add(GlueField.INTENSITY)
+		if (!blendShapesEqual(baseline.shapes, edited.shapes, ::floatEq)) add(GlueField.SHAPES)
 	}
 }
 

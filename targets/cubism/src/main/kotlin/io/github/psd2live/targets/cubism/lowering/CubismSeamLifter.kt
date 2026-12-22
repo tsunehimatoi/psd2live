@@ -7,6 +7,7 @@ import io.github.psd2live.format.model.DeformInfluence
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.InfluenceBlendMode
 import io.github.psd2live.format.model.InfluenceSource
+import io.github.psd2live.format.model.IntensityModulator
 import io.github.psd2live.format.model.Ints
 import io.github.psd2live.format.model.KeyCell
 import io.github.psd2live.format.model.KeyGrid
@@ -54,12 +55,18 @@ internal object CubismSeamLifter {
 		val weight: Float,
 	)
 
+	private data class DynamicFactor(
+		val track: KeyGrid<ChannelValue>?,
+		val base: Float,
+		val shapes: List<BlendBinding<Float>>,
+	)
+
 	fun lift(meshes: List<Mesh>, seams: List<CubismSeamRecord>): List<Mesh> {
 		if (seams.isEmpty()) return meshes
 		val meshById = meshes.associateBy { it.id }
 
-		// Track dynamic intensity channels by ordinal id so TermKey has structural equality.
-		val dynamicChannels = ArrayList<KeyGrid<ChannelValue>>()
+		// Track dynamic intensity factors (pure grids or blended modulators) by ordinal id so TermKey has structural equality.
+		val dynamicFactors = ArrayList<DynamicFactor>()
 
 		// Symbolic state: meshId -> (vertexIndex -> mutable map of TermKey -> TermMeta).
 		// Only vertices touched by at least one seam are materialized.
@@ -109,14 +116,16 @@ internal object CubismSeamLifter {
 				if (values.isNotEmpty() && values.all { abs(it - values[0]) < WEIGHT_EPS }) values[0] else null
 			}
 			val dynamicTrack = if (constantFromTrack != null) null else rawTrack
-			val dynamicChannelId = if (dynamicTrack != null) {
-				dynamicChannels.add(dynamicTrack)
-				dynamicChannels.lastIndex
+			val baseIntensity = if (dynamicTrack == null) (constantFromTrack ?: seam.intensity) else seam.intensity
+			val hasShapes = seam.shapes.isNotEmpty()
+			val dynamicChannelId = if (dynamicTrack != null || hasShapes) {
+				dynamicFactors.add(DynamicFactor(track = dynamicTrack, base = baseIntensity, shapes = seam.shapes))
+				dynamicFactors.lastIndex
 			} else {
 				-1
 			}
-			val staticIntensity = if (dynamicTrack == null) (constantFromTrack ?: seam.intensity) else 1f
-			if (dynamicTrack == null && abs(staticIntensity) < WEIGHT_EPS) continue
+			val staticIntensity = if (dynamicChannelId < 0) baseIntensity else 1f
+			if (dynamicChannelId < 0 && abs(staticIntensity) < WEIGHT_EPS) continue
 
 			for (pair in seam.pairs) {
 				if (pair.vertexA !in 0 until vertCountA || pair.vertexB !in 0 until vertCountB) continue
@@ -198,7 +207,16 @@ internal object CubismSeamLifter {
 			for ((bucketKey, allEntries) in buckets) {
 				val srcMesh = meshById[bucketKey.originMesh] ?: continue
 				val srcBase = srcMesh.geometry?.positions?.shared() ?: continue
-				val tracks = bucketKey.channelIds.map { dynamicChannels[it] }
+				val tracks = ArrayList<KeyGrid<ChannelValue>>()
+				val modulators = ArrayList<IntensityModulator>()
+				for (fid in bucketKey.channelIds) {
+					val f = dynamicFactors[fid]
+					if (f.shapes.isNotEmpty()) {
+						modulators.add(IntensityModulator(base = f.base, track = f.track, shapes = f.shapes))
+					} else if (f.track != null) {
+						tracks.add(f.track)
+					}
+				}
 
 				// Partition into layers with unique targetVertex (handles rare multi-source-vertex on same targetVertex).
 				val layers = partitionUniqueVertices(allEntries)
@@ -231,6 +249,7 @@ internal object CubismSeamLifter {
 							vertexIndices = Ints.wrap(vertexIndices),
 							intensity = 1f,
 							intensityChannels = tracks,
+							intensityModulators = modulators,
 							sourceRestPositions = Floats.wrap(restPositions),
 							localOffsets = slicedOffsets,
 							localShapes = slicedShapes,
