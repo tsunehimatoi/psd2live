@@ -42,15 +42,18 @@ pub(crate) fn mesh(id: &str, parent: Option<usize>, positions: Vec<f32>) -> Mesh
         id: id.into(), name: id.into(), parent, blend: 0, alpha_blend: 0, masked_by: vec![], invert_mask: false, culling: false, visible: true, page: -1,
         geometry: Some(Geometry { uvs: vec![0.0; n], indices: vec![0, 1, 2], positions }),
         offsets: None, channels: vec![], draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK, shapes: vec![],
+        influences: vec![], slice_of: None, slice_shapes: vec![],
     }
 }
 
 pub(crate) fn rig(parameters: Vec<Parameter>, deformers: Vec<Deformer>, meshes: Vec<Mesh>) -> Rig {
+    let transform_order = (0..deformers.len()).collect();
     Rig {
         canvas: Canvas { width: 512.0, height: 512.0, origin_x: 0.0, origin_y: 0.0, pixels_per_unit: None },
-        parameters, deformers, parts: vec![], meshes, glues: vec![],
+        parameters, deformers, bones: vec![], parts: vec![], meshes, surface_slices: vec![], glues: vec![],
         render: RenderGroup { part: None, draw_order: 500, channels: vec![], composite: None, children: vec![] },
-        textures: vec![], physics_fps: 0.0, physics: vec![], clips: vec![], roles: vec![], gui: None, meta: vec![], expressions: vec![], hit_areas: vec![], user_data: vec![], poses: vec![], pose_fade_in: 0.0, extensions: Extensions::default(),
+        textures: vec![], physics_fps: 0.0, physics_gravity: [0.0, -1.0], physics_wind: [0.0, 0.0], physics: vec![], clips: vec![], roles: vec![], gui: None, meta: vec![], expressions: vec![], hit_areas: vec![], user_data: vec![], poses: vec![], pose_fade_in: 0.0, extensions: Extensions::default(),
+        transform_order,
     }
 }
 
@@ -345,4 +348,81 @@ fn hidden_parts_and_out_of_range_keyform_axes_omit_meshes_from_render_and_hit_te
     assert!((pose_on.vertices[0][0] - 5.0).abs() < 1e-4);
     assert_eq!(render_order(&r, pose_on), vec![0, 2]);
     assert_eq!(hit_area_at(&r, pose_on, 8.0, 5.0), Some(0));
+}
+
+#[test]
+fn parity_eps_span_isolated_part_blend_shapes_and_physics_forces() {
+    // 1. EPS_SPAN = 0.0015 guard: keys closer than 0.0015 produce fraction = 0.
+    let s = crate::eval::span(&[0.0, 0.001], 0.0005);
+    assert_eq!(s.t, 0.0);
+
+    // 2. Isolated Part BlendShapes apply opacity/multiply/screen deltas to part composite state.
+    let comp = Composite {
+        blend: 0, alpha_blend: 0, masked_by: vec![], masked_by_parts: vec![], invert_mask: false, opacity: 1.0, multiply: WHITE, screen: BLACK,
+    };
+    let mut r = rig(vec![parameter("B", 0.0, 1.0, 0.0)], vec![], vec![mesh("M0", None, vec![0.0, 0.0, 10.0, 0.0, 0.0, 10.0])]);
+    r.parts = vec![Part {
+        id: "P_Iso".into(), name: "Iso".into(), visible: true, sketch: false, group_mode: 2, draw_order: 500,
+        children: vec![Child::Mesh(0)], channels: vec![], composite: comp.clone(),
+        shapes: vec![Binding {
+            parameter: 0,
+            keys: vec![0.0, 1.0],
+            neutral: 0,
+            shapes: vec![None, Some(PartShape { draw_order: 500.0, opacity: 0.4, multiply: [0.5, 0.5, 0.5], screen: [0.2, 0.2, 0.2] })],
+            limits: vec![],
+        }],
+    }];
+    r.render.children = vec![RenderNode::Group(RenderGroup {
+        part: Some(0), draw_order: 500, channels: vec![], composite: Some(comp), children: vec![RenderNode::Mesh(0)],
+    })];
+    let mut e = Evaluator::new();
+    let pose = e.evaluate(&r, &[0.5]);
+    assert!((pose.part_opacity[0] - 0.7).abs() < 1e-4, "got {}", pose.part_opacity[0]);
+    assert!((pose.part_multiply[0][0] - 0.75).abs() < 1e-4);
+    assert!((pose.part_screen[0][0] - 0.1).abs() < 1e-4);
+
+    // 3. Physics initializes gravity and wind from Rig.
+    r.physics_gravity = [0.5, -0.5];
+    r.physics_wind = [0.25, -0.1];
+    let phys = crate::physics::Physics::new(&r);
+    assert_eq!(phys.gravity, (0.5, 0.5));
+    assert_eq!(phys.wind, (0.25, 0.1));
+}
+
+#[test]
+fn render_mask_skips_inactive_masks() {
+    let mut mask_mesh = mesh("Mask", None, vec![0.0, 0.0, 8.0, 0.0, 8.0, 8.0, 0.0, 8.0]);
+    mask_mesh.visible = false;
+    mask_mesh.page = 0;
+    mask_mesh.geometry.as_mut().unwrap().indices = vec![0, 1, 2, 0, 2, 3];
+    mask_mesh.geometry.as_mut().unwrap().uvs = vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
+    // Mask is only active when parameter 0 is in [0.5, 1.0].
+    mask_mesh.offsets = Some(grid(0, &[0.5, 1.0], vec![vec![0.0; 8], vec![0.0; 8]]));
+
+    let mut target_mesh = mesh("Target", None, vec![0.0, 0.0, 8.0, 0.0, 8.0, 8.0, 0.0, 8.0]);
+    target_mesh.page = 0;
+    target_mesh.masked_by = vec![0];
+    target_mesh.geometry.as_mut().unwrap().indices = vec![0, 1, 2, 0, 2, 3];
+    target_mesh.geometry.as_mut().unwrap().uvs = vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
+
+    let mut r = rig(vec![parameter("T", 0.0, 1.0, 0.0)], vec![], vec![mask_mesh, target_mesh]);
+    r.render.children = vec![RenderNode::Mesh(0), RenderNode::Mesh(1)];
+    let mut e = Evaluator::new();
+    let tex = crate::png::Image { width: 2, height: 2, rgba: vec![255; 16] };
+
+    // At T = 0.0, mask is out of range (mesh_active[0] == false) -> 0 coverage -> target draws 0 alpha.
+    let pose_off = e.evaluate(&r, &[0.0]);
+    let cmds_off = crate::eval::render_commands(&r, pose_off);
+    let scene_off = crate::render::Scene { rig: &r, pose: pose_off, commands: &cmds_off, textures: &[Some(&tex)], groups: &[] };
+    let mut out_off = vec![0.0f32; 8 * 8 * 4];
+    crate::render::render(&scene_off, crate::render::Affine { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 }, 8, 8, &mut out_off, false);
+    assert!(out_off.iter().all(|&v| v == 0.0), "Inactive mask mesh must not contribute coverage");
+
+    // At T = 0.75, mask is in range (even though visible = false) -> contributes coverage -> target draws!
+    let pose_on = e.evaluate(&r, &[0.75]);
+    let cmds_on = crate::eval::render_commands(&r, pose_on);
+    let scene_on = crate::render::Scene { rig: &r, pose: pose_on, commands: &cmds_on, textures: &[Some(&tex)], groups: &[] };
+    let mut out_on = vec![0.0f32; 8 * 8 * 4];
+    crate::render::render(&scene_on, crate::render::Affine { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 }, 8, 8, &mut out_on, false);
+    assert!(out_on.iter().any(|&v| v > 0.5), "Active mask mesh (even with visible=false) must contribute coverage");
 }

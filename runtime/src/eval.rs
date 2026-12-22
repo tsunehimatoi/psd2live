@@ -15,6 +15,8 @@ pub(crate) struct Span {
 
 /// Keyform grids take a key exactly when the value is this close to it; blend shapes do not snap.
 const KEY_SNAP: f32 = 0.001;
+/// Adjacent keys closer than this span treat the interpolation fraction as zero (matching `IrKeyGridEval`).
+const EPS_SPAN: f32 = 0.0015;
 
 #[inline]
 pub(crate) fn span(keys: &[f32], value: f32) -> Span {
@@ -40,7 +42,7 @@ pub(crate) fn span(keys: &[f32], value: f32) -> Span {
         return span_exact(keys, keys[j + 1]);
     }
     let width = keys[j + 1] - keys[j];
-    let t = if width > 0.0 { (value - keys[j]) / width } else { 0.0 };
+    let t = if width >= EPS_SPAN { (value - keys[j]) / width } else { 0.0 };
     Span { lo: j, hi: j + 1, t }
 }
 
@@ -71,7 +73,7 @@ fn span_exact(keys: &[f32], value: f32) -> Span {
     }
     let j = bracket_index(keys, value);
     let width = keys[j + 1] - keys[j];
-    let t = if width > 0.0 { (value - keys[j]) / width } else { 0.0 };
+    let t = if width >= EPS_SPAN { (value - keys[j]) / width } else { 0.0 };
     Span { lo: j, hi: j + 1, t }
 }
 
@@ -302,10 +304,10 @@ fn blend<'a, S>(binding: &'a Binding<S>, values: &[f32]) -> ([Option<(&'a S, f32
     (out, count)
 }
 
-/// A draw order as the sort key: plus a thousandth, truncated, so nearly tied blended orders tie.
+/// A draw order as the sort key: clamped to `[0, 1000]`, plus a thousandth, floored, so nearly tied blended orders tie.
 #[inline]
 fn order_key(value: f32) -> i64 {
-    (value + 0.001).floor() as i64
+    (value.clamp(0.0, 1000.0) + 0.001).floor() as i64
 }
 
 /// Meshes back to front: each render group sorts its children by draw order (a group by its part's
@@ -458,8 +460,9 @@ pub fn hit_area_at(rig: &Rig, pose: &Pose, x: f32, y: f32) -> Option<usize> {
     let has_hidden = collect_part_hidden_meshes(rig, &mut part_hidden);
     let hidden_slice = if has_hidden { &part_hidden[..] } else { &[][..] };
     let covers = |m: usize| -> bool {
-        let (Some(g), Some(v)) = (&rig.meshes[m].geometry, pose.vertices.get(m)) else { return false };
-        if !mesh_draws_in_pose(rig, pose, m, hidden_slice) || pose.opacity.get(m).map_or(true, |o| *o <= 0.0) {
+        let Some(g) = &rig.meshes[m].geometry else { return false };
+        let v = pose.vertices_for(rig, m);
+        if v.is_empty() || !mesh_draws_in_pose(rig, pose, m, hidden_slice) || pose.opacity.get(m).map_or(true, |o| *o <= 0.0) {
             return false;
         }
         g.indices.chunks_exact(3).any(|t| {
@@ -544,6 +547,73 @@ pub struct Pose {
     pub part_screen: Vec<Rgb>,
 }
 
+impl Pose {
+    /// Deformed vertex buffer for drawable [m] (resolves `SurfaceSlice` entries to their host mesh with zero copy).
+    #[inline]
+    pub fn vertices_for(&self, rig: &Rig, m: usize) -> &[f32] {
+        let host = rig.host_mesh_index(m);
+        self.vertices.get(host).map(|v| v.as_slice()).unwrap_or(&[])
+    }
+}
+
+/// Per-bone skinning delta transform `S = T_posed * T_bind^-1` in canvas space (Y down),
+/// carrying both 2D affine coefficients (`SKIN_LBS`) and 2D unit dual quaternion + scale (`SKIN_DQS`).
+#[derive(Clone, Copy, Debug)]
+struct BoneSkinTransform {
+    a00: f32, a01: f32, a10: f32, a11: f32, tx: f32, ty: f32,
+    rw: f32, rz: f32, dx: f32, dy: f32, scale: f32,
+}
+
+impl BoneSkinTransform {
+    const IDENTITY: BoneSkinTransform = BoneSkinTransform {
+        a00: 1.0, a01: 0.0, a10: 0.0, a11: 1.0, tx: 0.0, ty: 0.0,
+        rw: 1.0, rz: 0.0, dx: 0.0, dy: 0.0, scale: 1.0,
+    };
+
+    #[inline]
+    fn apply_affine(&self, x: f32, y: f32) -> [f32; 2] {
+        [self.a00 * x + self.a01 * y + self.tx, self.a10 * x + self.a11 * y + self.ty]
+    }
+
+    fn from_transforms(bind: &Transform, posed: &Transform) -> BoneSkinTransform {
+        let (Transform::Rotation { origin: bo, angle: ba, scale: bs, flip_x: bfx, flip_y: bfy },
+             Transform::Rotation { origin: po, angle: pa, scale: ps, flip_x: pfx, flip_y: pfy }) = (bind, posed) else {
+            return Self::IDENTITY;
+        };
+        let (bsn, bcs) = ba.to_radians().sin_cos();
+        let (bfx_s, bfy_s) = (if *bfx { -1.0 } else { 1.0 }, if *bfy { -1.0 } else { 1.0 });
+        let (bc12, bc13, bc14, bc15) = (bcs * bs * bfx_s, bfy_s * bcs * bs, bfx_s * bs * bsn, -bsn * bs * bfy_s);
+        let det = bc12 * bc13 - bc15 * bc14;
+        if det.abs() < 1e-12 {
+            return Self::IDENTITY;
+        }
+        let inv_det = 1.0 / det;
+        let (inv00, inv01, inv10, inv11) = (bc13 * inv_det, -bc15 * inv_det, -bc14 * inv_det, bc12 * inv_det);
+        let inv_tx = -(inv00 * bo[0] + inv01 * bo[1]);
+        let inv_ty = -(inv10 * bo[0] + inv11 * bo[1]);
+
+        let (psn, pcs) = pa.to_radians().sin_cos();
+        let (pfx_s, pfy_s) = (if *pfx { -1.0 } else { 1.0 }, if *pfy { -1.0 } else { 1.0 });
+        let (pc12, pc13, pc14, pc15) = (pcs * ps * pfx_s, pfy_s * pcs * ps, pfx_s * ps * psn, -psn * ps * pfy_s);
+
+        let a00 = pc12 * inv00 + pc15 * inv10;
+        let a01 = pc12 * inv01 + pc15 * inv11;
+        let a10 = pc14 * inv00 + pc13 * inv10;
+        let a11 = pc14 * inv01 + pc13 * inv11;
+        let tx = pc12 * inv_tx + pc15 * inv_ty + po[0];
+        let ty = pc14 * inv_tx + pc13 * inv_ty + po[1];
+
+        let scale_raw = (a00 as f64).hypot(a10 as f64) as f32;
+        let scale = if scale_raw > 1e-8 { scale_raw } else { 1.0 };
+        let half = (a10 as f64).atan2(a00 as f64) * 0.5;
+        let rw = half.cos() as f32;
+        let rz = half.sin() as f32;
+        let dx = 0.5 * (tx * rw + ty * rz);
+        let dy = 0.5 * (ty * rw - tx * rz);
+        BoneSkinTransform { a00, a01, a10, a11, tx, ty, rw, rz, dx, dy, scale }
+    }
+}
+
 #[derive(Default)]
 pub struct Evaluator {
     values: Vec<f32>,
@@ -551,6 +621,8 @@ pub struct Evaluator {
     cells: Vec<(usize, f32)>,
     scratch_base: Vec<f32>,
     deformer_active_scratch: Vec<bool>,
+    bind_transforms_scratch: Vec<Transform>,
+    bone_skins_scratch: Vec<BoneSkinTransform>,
     part_hidden_scratch: Vec<bool>,
     render_sort_scratch: Vec<(i64, usize)>,
     pub pose: Pose,
@@ -603,58 +675,99 @@ impl Evaluator {
         if let Some(a) = advanced.as_deref_mut() {
             a.override_parameters(rig, &mut self.values, &self.defaults);
         }
-        let (values, defaults, cells, scratch_base, deformer_active) = (
+        let (values, defaults, cells, scratch_base, deformer_active, bind_transforms, bone_skins) = (
             &self.values,
             &self.defaults,
             &mut self.cells,
             &mut self.scratch_base,
             &mut self.deformer_active_scratch,
+            &mut self.bind_transforms_scratch,
+            &mut self.bone_skins_scratch,
         );
         let pose = &mut self.pose;
 
-        // Reuse existing Transform::Warp lattice allocations across frames instead of dropping and reallocating.
+        // Step 2: Topologically evaluate all DEFM (0..D) and native BONE (D..D+B) world transform frames.
         let deformer_count = rig.deformers.len();
-        if pose.deformers.len() > deformer_count {
-            pose.deformers.truncate(deformer_count);
+        let bone_count = rig.bones.len();
+        let total_transforms = deformer_count + bone_count;
+        if pose.deformers.len() > total_transforms {
+            pose.deformers.truncate(total_transforms);
         }
-        pose.deformer_opacity.clear();
-        pose.deformer_multiply.clear();
-        pose.deformer_screen.clear();
-        deformer_active.clear();
-        pose.deformer_opacity.reserve(deformer_count);
-        pose.deformer_multiply.reserve(deformer_count);
-        pose.deformer_screen.reserve(deformer_count);
-        deformer_active.reserve(deformer_count);
-        for (i, d) in rig.deformers.iter().enumerate() {
-            let arc = advanced.as_deref().and_then(|a| a.arc(rig, i));
-            let state = if i < pose.deformers.len() {
-                let (head, tail) = pose.deformers.split_at_mut(i);
-                let parent = d.parent.map(|p| &head[p]);
-                deformer_frame_in_place(d, parent, values, defaults, cells, scratch_base, arc, &mut tail[0])
+        while pose.deformers.len() < total_transforms {
+            pose.deformers.push(Transform::Rotation { origin: [0.0, 0.0], angle: 0.0, scale: 1.0, flip_x: false, flip_y: false });
+        }
+        pose.deformer_opacity.resize(total_transforms, 1.0);
+        pose.deformer_multiply.resize(total_transforms, WHITE);
+        pose.deformer_screen.resize(total_transforms, BLACK);
+        deformer_active.resize(total_transforms, true);
+
+        let iter_order = |idx: usize| -> usize {
+            if rig.transform_order.len() == total_transforms { rig.transform_order[idx] } else { idx }
+        };
+        for step in 0..total_transforms {
+            let idx = iter_order(step);
+            if idx < deformer_count {
+                let d = &rig.deformers[idx];
+                let arc = advanced.as_deref().and_then(|a| a.arc(rig, idx));
+                let parent_t = d.parent.map(|p| pose.deformers[p].clone());
+                let state = deformer_frame_in_place(d, parent_t.as_ref(), values, defaults, cells, scratch_base, arc, &mut pose.deformers[idx]);
+                let geom_in_range = match &d.kind {
+                    DeformerKind::Warp { lattice, .. } => lattice.as_ref().map_or(true, |g| grid_in_range(g, values)),
+                    DeformerKind::Rotation { pivot, .. } => pivot.as_ref().map_or(true, |g| grid_in_range(g, values)),
+                };
+                let parent_active = d.parent.map_or(true, |p| deformer_active[p]);
+                let active = parent_active && geom_in_range;
+                deformer_active[idx] = active;
+
+                let inherited_op = d.parent.map_or(1.0, |p| pose.deformer_opacity[p]);
+                let inherited_mul = d.parent.map_or(WHITE, |p| pose.deformer_multiply[p]);
+                let inherited_scr = d.parent.map_or(BLACK, |p| pose.deformer_screen[p]);
+                pose.deformer_opacity[idx] = if active { state.opacity.clamp(0.0, 1.0) * inherited_op } else { 0.0 };
+                pose.deformer_multiply[idx] = multiply_rgb(clamp_rgb(state.multiply), inherited_mul);
+                pose.deformer_screen[idx] = screen_rgb(clamp_rgb(state.screen), inherited_scr);
             } else {
-                let parent = d.parent.map(|p| &pose.deformers[p]);
-                let (transform, st) = deformer_frame(d, parent, values, defaults, cells, arc);
-                pose.deformers.push(transform);
-                st
-            };
-            let geom_in_range = match &d.kind {
-                DeformerKind::Warp { lattice, .. } => lattice.as_ref().map_or(true, |g| grid_in_range(g, values)),
-                DeformerKind::Rotation { pivot, .. } => pivot.as_ref().map_or(true, |g| grid_in_range(g, values)),
-            };
-            let parent_active = d.parent.map_or(true, |p| deformer_active[p]);
-            let active = parent_active && geom_in_range;
-            deformer_active.push(active);
-
-            let inherited_op = d.parent.map_or(1.0, |p| pose.deformer_opacity[p]);
-            let inherited_mul = d.parent.map_or(WHITE, |p| pose.deformer_multiply[p]);
-            let inherited_scr = d.parent.map_or(BLACK, |p| pose.deformer_screen[p]);
-            // Each stage clamps, so blend shapes cannot carry an object outside [0, 1].
-            let op = if active { state.opacity.clamp(0.0, 1.0) * inherited_op } else { 0.0 };
-            pose.deformer_opacity.push(op);
-            pose.deformer_multiply.push(multiply_rgb(clamp_rgb(state.multiply), inherited_mul));
-            pose.deformer_screen.push(screen_rgb(clamp_rgb(state.screen), inherited_scr));
+                let b = &rig.bones[idx - deformer_count];
+                let parent_t = b.parent.map(|p| pose.deformers[p].clone());
+                pose.deformers[idx] = bone_frame(b, parent_t.as_ref(), values, defaults, cells);
+                let geom_in_range = b.pivot.as_ref().map_or(true, |g| grid_in_range(g, values));
+                let parent_active = b.parent.map_or(true, |p| deformer_active[p]);
+                let active = b.enabled && parent_active && geom_in_range;
+                deformer_active[idx] = active;
+                pose.deformer_opacity[idx] = b.parent.map_or(1.0, |p| pose.deformer_opacity[p]);
+                pose.deformer_multiply[idx] = b.parent.map_or(WHITE, |p| pose.deformer_multiply[p]);
+                pose.deformer_screen[idx] = b.parent.map_or(BLACK, |p| pose.deformer_screen[p]);
+            }
         }
 
+        // Compute per-bone skinning delta transforms `T_posed * T_bind^-1` when native bones are present.
+        bone_skins.clear();
+        if bone_count > 0 {
+            if bind_transforms.len() > total_transforms {
+                bind_transforms.truncate(total_transforms);
+            }
+            while bind_transforms.len() < total_transforms {
+                bind_transforms.push(Transform::Rotation { origin: [0.0, 0.0], angle: 0.0, scale: 1.0, flip_x: false, flip_y: false });
+            }
+            for step in 0..total_transforms {
+                let idx = iter_order(step);
+                if idx < deformer_count {
+                    let d = &rig.deformers[idx];
+                    let parent_t = d.parent.map(|p| bind_transforms[p].clone());
+                    deformer_frame_in_place(d, parent_t.as_ref(), defaults, defaults, cells, scratch_base, None, &mut bind_transforms[idx]);
+                } else {
+                    let b = &rig.bones[idx - deformer_count];
+                    let parent_t = b.parent.map(|p| bind_transforms[p].clone());
+                    bind_transforms[idx] = bone_frame(b, parent_t.as_ref(), defaults, defaults, cells);
+                }
+            }
+            bone_skins.reserve(bone_count);
+            for bi in 0..bone_count {
+                let idx = deformer_count + bi;
+                bone_skins.push(BoneSkinTransform::from_transforms(&bind_transforms[idx], &pose.deformers[idx]));
+            }
+        }
+
+        // Step 3 & Step 4: Independent host mesh evaluation (with native INFL) + SLCE surface slice dispatch.
         let mesh_count = rig.meshes.len();
         pose.vertices.resize(mesh_count, Vec::new());
         pose.opacity.clear();
@@ -668,6 +781,33 @@ impl Evaluator {
         pose.screen.reserve(mesh_count);
         pose.mesh_active.reserve(mesh_count);
         for (m, mesh) in rig.meshes.iter().enumerate() {
+            if let Some(host) = mesh.slice_of {
+                // Step 4: SLCE surface slice — shares host's deformed vertex buffer (zero vertex computation/copy).
+                pose.vertices[m].clear();
+                let mut state = mesh_state(mesh, values, cells);
+                if !mesh.slice_shapes.is_empty() {
+                    let base = mesh_state(mesh, defaults, cells);
+                    for binding in &mesh.slice_shapes {
+                        let (blended, count) = blend(binding, values);
+                        for (s, w) in blended[..count].iter().flatten() {
+                            toward(&mut state, &base, s.opacity, Some(s.draw_order), s.multiply, s.screen, *w);
+                        }
+                    }
+                }
+                let active = pose.mesh_active.get(host).copied().unwrap_or(true);
+                pose.mesh_active.push(active);
+                let host_parent = rig.meshes[host].parent;
+                let inherited_op = host_parent.map_or(1.0, |p| pose.deformer_opacity[p]);
+                let inherited_mul = host_parent.map_or(WHITE, |p| pose.deformer_multiply[p]);
+                let inherited_scr = host_parent.map_or(BLACK, |p| pose.deformer_screen[p]);
+                let op = if active { state.opacity.clamp(0.0, 1.0) * inherited_op } else { 0.0 };
+                pose.opacity.push(op);
+                pose.draw_order.push(state.draw_order);
+                pose.multiply.push(multiply_rgb(clamp_rgb(state.multiply), inherited_mul));
+                pose.screen.push(screen_rgb(clamp_rgb(state.screen), inherited_scr));
+                continue;
+            }
+
             let out = &mut pose.vertices[m];
             let state = mesh_local_with_scratch(mesh, values, defaults, cells, scratch_base, out);
             if let Some(a) = advanced.as_deref_mut() {
@@ -675,6 +815,20 @@ impl Evaluator {
             }
             if let Some(parent) = mesh.parent {
                 pose.deformers[parent].apply_slice(out);
+            }
+            if !mesh.influences.is_empty() {
+                let base_positions = mesh.geometry.as_ref().map(|g| g.positions.as_slice()).unwrap_or(&[]);
+                apply_influences(
+                    base_positions,
+                    out,
+                    &mesh.influences,
+                    &pose.deformers,
+                    bone_skins,
+                    values,
+                    defaults,
+                    cells,
+                    scratch_base,
+                );
             }
             let geom_in_range = mesh.offsets.as_ref().map_or(true, |g| grid_in_range(g, values));
             let parent_active = mesh.parent.map_or(true, |p| deformer_active[p]);
@@ -691,8 +845,15 @@ impl Evaluator {
             pose.screen.push(screen_rgb(clamp_rgb(state.screen), inherited_scr));
         }
 
+        // Step 5: DRAW render tree & isolated Part composite states (including part.shapes deltas).
         pose.part_draw_order.clear();
         pose.part_draw_order.reserve(rig.parts.len());
+        pose.part_opacity.clear();
+        pose.part_multiply.clear();
+        pose.part_screen.clear();
+        pose.part_opacity.reserve(rig.parts.len());
+        pose.part_multiply.reserve(rig.parts.len());
+        pose.part_screen.reserve(rig.parts.len());
         for part in &rig.parts {
             let mut state = part_state(part, values, cells);
             if !part.shapes.is_empty() {
@@ -705,19 +866,11 @@ impl Evaluator {
                 }
             }
             pose.part_draw_order.push(state.draw_order);
-        }
-        pose.part_opacity.clear();
-        pose.part_multiply.clear();
-        pose.part_screen.clear();
-        pose.part_opacity.reserve(rig.parts.len());
-        pose.part_multiply.reserve(rig.parts.len());
-        pose.part_screen.reserve(rig.parts.len());
-        for part in &rig.parts {
             pose.part_opacity.push(part.composite.opacity.clamp(0.0, 1.0));
-            pose.part_multiply.push(part.composite.multiply);
-            pose.part_screen.push(part.composite.screen);
+            pose.part_multiply.push(clamp_rgb(part.composite.multiply));
+            pose.part_screen.push(clamp_rgb(part.composite.screen));
         }
-        composite_states(&rig.render, values, cells, pose);
+        composite_states(&rig.render, &rig.parts, values, defaults, cells, pose);
 
         for glue in &rig.glues {
             let mut state = ChannelState {
@@ -939,22 +1092,335 @@ fn deformer_state(d: &Deformer, values: &[f32], cells: &mut Vec<(usize, f32)>) -
     state
 }
 
-/// Each isolated group's composite state into [pose]: the group's channels over its composite's statics.
-fn composite_states(g: &RenderGroup, values: &[f32], cells: &mut Vec<(usize, f32)>, pose: &mut Pose) {
+/// Each isolated group's composite state into [pose]: the group's channels and part blend shapes over its composite's statics.
+fn composite_states(
+    g: &RenderGroup,
+    parts: &[Part],
+    values: &[f32],
+    defaults: &[f32],
+    cells: &mut Vec<(usize, f32)>,
+    pose: &mut Pose,
+) {
     if let (Some(p), Some(c)) = (g.part, &g.composite) {
         if p < pose.part_opacity.len() {
             let mut state = ChannelState {
                 draw_order: 0.0, opacity: c.opacity, multiply: c.multiply, screen: c.screen, flip_x: false, flip_y: false, glue_intensity: 1.0,
             };
             apply_channels(&g.channels, values, &mut state, cells);
+            if let Some(part) = parts.get(p) {
+                if !part.shapes.is_empty() {
+                    let mut base = ChannelState {
+                        draw_order: 0.0, opacity: c.opacity, multiply: c.multiply, screen: c.screen, flip_x: false, flip_y: false, glue_intensity: 1.0,
+                    };
+                    apply_channels(&g.channels, defaults, &mut base, cells);
+                    for binding in &part.shapes {
+                        let (blended, count) = blend(binding, values);
+                        for (s, w) in blended[..count].iter().flatten() {
+                            toward(&mut state, &base, s.opacity, None, s.multiply, s.screen, *w);
+                        }
+                    }
+                }
+            }
             pose.part_opacity[p] = state.opacity.clamp(0.0, 1.0);
-            pose.part_multiply[p] = state.multiply;
-            pose.part_screen[p] = state.screen;
+            pose.part_multiply[p] = clamp_rgb(state.multiply);
+            pose.part_screen[p] = clamp_rgb(state.screen);
         }
     }
     for child in &g.children {
         if let RenderNode::Group(child) = child {
-            composite_states(child, values, cells, pose);
+            composite_states(child, parts, values, defaults, cells, pose);
+        }
+    }
+}
+
+/// Evaluates a native [Bone]'s world transform given its parent transform.
+fn bone_frame(bone: &Bone, parent: Option<&Transform>, values: &[f32], defaults: &[f32], cells: &mut Vec<(usize, f32)>) -> Transform {
+    let mut p = if bone.pivot.is_some() {
+        pivot_at(bone.pivot.as_ref(), values, cells)
+    } else {
+        Pivot { x: bone.rest_x, y: bone.rest_y, angle: 0.0, scale: 1.0 }
+    };
+    if !bone.shapes.is_empty() {
+        let b = if bone.pivot.as_ref().is_some_and(|g| grid_in_range(g, defaults)) {
+            pivot_at(bone.pivot.as_ref(), defaults, cells)
+        } else {
+            Pivot { x: bone.rest_x, y: bone.rest_y, angle: 0.0, scale: 1.0 }
+        };
+        for binding in &bone.shapes {
+            let (blended, count) = blend(binding, values);
+            for (s, w) in blended[..count].iter().flatten() {
+                p.x += (s.pivot.x - b.x) * *w;
+                p.y += (s.pivot.y - b.y) * *w;
+                p.angle += (s.pivot.angle - b.angle) * *w;
+                p.scale += (s.pivot.scale - b.scale) * *w;
+            }
+        }
+    }
+    rotation_frame(parent, p, bone.rest_angle, bone.flip_x, bone.flip_y)
+}
+
+#[inline]
+fn eval_scalar_grid(grid: &Grid<f32>, values: &[f32], cells: &mut Vec<(usize, f32)>) -> f32 {
+    if !grid_in_range(grid, values) {
+        return 1.0;
+    }
+    weights(grid, values, cells);
+    if cells.is_empty() {
+        return 1.0;
+    }
+    let mut sum = 0.0f32;
+    for &(cell, w) in cells.iter() {
+        sum += grid.cells[cell].1 * w;
+    }
+    sum
+}
+
+/// Applies per-mesh independent [DeformInfluence] bindings in canvas space (Y down):
+/// 1. Bone skinning (`SKIN_DQS` or `SKIN_LBS`);
+/// 2. Residual affine weighted sum (`WEIGHTED_SUM`): `P' = P_self + sum_k w_k * phi_k * (F_k - P_self)`.
+#[allow(clippy::too_many_arguments)]
+fn apply_influences(
+    base: &[f32],
+    world: &mut [f32],
+    influences: &[DeformInfluence],
+    transforms: &[Transform],
+    bone_skins: &[BoneSkinTransform],
+    values: &[f32],
+    defaults: &[f32],
+    cells: &mut Vec<(usize, f32)>,
+    scratch_base: &mut Vec<f32>,
+) {
+    let vertex_count = world.len() / 2;
+    if vertex_count == 0 {
+        return;
+    }
+    let mut has_lbs = false;
+    let mut has_dqs = false;
+    let mut phis: Vec<f32> = Vec::with_capacity(influences.len());
+    for inf in influences {
+        let mut phi = inf.intensity;
+        for track in &inf.intensity_channels {
+            phi *= eval_scalar_grid(track, values, cells);
+        }
+        phis.push(phi);
+        if phi != 0.0 {
+            match inf.blend_mode {
+                InfluenceBlendMode::SkinLbs => has_lbs = true,
+                InfluenceBlendMode::SkinDqs => has_dqs = true,
+                InfluenceBlendMode::WeightedSum => {}
+            }
+        }
+    }
+
+    // 1. Bone skinning pass (DQS or LBS).
+    if has_dqs {
+        let mut total_w = vec![0.0f32; vertex_count];
+        let mut rw_acc = vec![0.0f32; vertex_count];
+        let mut rz_acc = vec![0.0f32; vertex_count];
+        let mut dx_acc = vec![0.0f32; vertex_count];
+        let mut dy_acc = vec![0.0f32; vertex_count];
+        let mut scale_acc = vec![0.0f32; vertex_count];
+        let mut ref_rw = vec![0.0f32; vertex_count];
+        let mut ref_rz = vec![0.0f32; vertex_count];
+        let mut has_ref = vec![false; vertex_count];
+        for (inf, &phi) in influences.iter().zip(&phis) {
+            if phi == 0.0 || !matches!(inf.blend_mode, InfluenceBlendMode::SkinDqs | InfluenceBlendMode::SkinLbs) {
+                continue;
+            }
+            let InfluenceSource::Bone(bi) = inf.source else { continue };
+            let Some(skin) = bone_skins.get(bi) else { continue };
+            let is_sparse = !inf.vertex_indices.is_empty();
+            let count = if is_sparse { inf.vertex_indices.len() } else { vertex_count }.min(inf.weights.len());
+            for i in 0..count {
+                let alpha = inf.weights[i] * phi;
+                if alpha == 0.0 {
+                    continue;
+                }
+                let v = if is_sparse { inf.vertex_indices[i] as usize } else { i };
+                if v >= vertex_count {
+                    continue;
+                }
+                let (mut rw, mut rz, mut dx, mut dy) = (skin.rw, skin.rz, skin.dx, skin.dy);
+                if !has_ref[v] {
+                    ref_rw[v] = rw;
+                    ref_rz[v] = rz;
+                    has_ref[v] = true;
+                } else if rw * ref_rw[v] + rz * ref_rz[v] < 0.0 {
+                    rw = -rw; rz = -rz; dx = -dx; dy = -dy;
+                }
+                rw_acc[v] += alpha * rw;
+                rz_acc[v] += alpha * rz;
+                dx_acc[v] += alpha * dx;
+                dy_acc[v] += alpha * dy;
+                scale_acc[v] += alpha * skin.scale;
+                total_w[v] += alpha;
+            }
+        }
+        for v in 0..vertex_count {
+            let w_sum = total_w[v];
+            if w_sum == 0.0 {
+                continue;
+            }
+            let (mut rw, mut rz, mut dx, mut dy, mut scale) = (rw_acc[v], rz_acc[v], dx_acc[v], dy_acc[v], scale_acc[v]);
+            let rem = 1.0 - w_sum;
+            if rem > 1e-6 {
+                let sign = if ref_rw[v] < 0.0 { -1.0 } else { 1.0 };
+                rw += rem * sign;
+                scale += rem;
+            }
+            let norm = (rw * rw + rz * rz).sqrt();
+            if norm < 1e-8 {
+                continue;
+            }
+            let inv = 1.0 / norm;
+            rw *= inv; rz *= inv; dx *= inv; dy *= inv;
+            let cos_a = rw * rw - rz * rz;
+            let sin_a = 2.0 * rw * rz;
+            let tx = 2.0 * (dx * rw - dy * rz);
+            let ty = 2.0 * (dy * rw + dx * rz);
+            let vx = v * 2;
+            let (px, py) = (world[vx], world[vx + 1]);
+            world[vx] = scale * (cos_a * px - sin_a * py) + tx;
+            world[vx + 1] = scale * (sin_a * px + cos_a * py) + ty;
+        }
+    } else if has_lbs {
+        let mut total_w = vec![0.0f32; vertex_count];
+        let mut accum = vec![0.0f32; world.len()];
+        for (inf, &phi) in influences.iter().zip(&phis) {
+            if phi == 0.0 || inf.blend_mode != InfluenceBlendMode::SkinLbs {
+                continue;
+            }
+            let InfluenceSource::Bone(bi) = inf.source else { continue };
+            let Some(skin) = bone_skins.get(bi) else { continue };
+            let is_sparse = !inf.vertex_indices.is_empty();
+            let count = if is_sparse { inf.vertex_indices.len() } else { vertex_count }.min(inf.weights.len());
+            for i in 0..count {
+                let alpha = inf.weights[i] * phi;
+                if alpha == 0.0 {
+                    continue;
+                }
+                let v = if is_sparse { inf.vertex_indices[i] as usize } else { i };
+                if v >= vertex_count {
+                    continue;
+                }
+                let vx = v * 2;
+                let p = skin.apply_affine(world[vx], world[vx + 1]);
+                accum[vx] += alpha * p[0];
+                accum[vx + 1] += alpha * p[1];
+                total_w[v] += alpha;
+            }
+        }
+        for v in 0..vertex_count {
+            let w = total_w[v];
+            if w == 0.0 {
+                continue;
+            }
+            let rem = 1.0 - w;
+            let vx = v * 2;
+            world[vx] = rem * world[vx] + accum[vx];
+            world[vx + 1] = rem * world[vx + 1] + accum[vx + 1];
+        }
+    }
+
+    // 2. WEIGHTED_SUM pass: P' = P_self + sum_k w_k * phi_k * (F_k - P_self).
+    let mut delta_accum: Option<Vec<f32>> = None;
+    for (inf, &phi) in influences.iter().zip(&phis) {
+        if phi == 0.0 || inf.blend_mode != InfluenceBlendMode::WeightedSum {
+            continue;
+        }
+        let is_sparse = !inf.vertex_indices.is_empty();
+        let count = if is_sparse { inf.vertex_indices.len() } else { vertex_count }.min(inf.weights.len());
+        if count == 0 {
+            continue;
+        }
+
+        // Precompute local offsets + local blend shape deltas if present.
+        let mut local_deltas: Option<Vec<f32>> = None;
+        if let Some(grid) = &inf.local_offsets {
+            if grid_in_range(grid, values) {
+                weights(grid, values, cells);
+                let mut buf = vec![0.0f32; count * 2];
+                for &(cell, w) in cells.iter() {
+                    for (o, d) in buf.iter_mut().zip(&grid.cells[cell].1) {
+                        *o += d * w;
+                    }
+                }
+                local_deltas = Some(buf);
+            }
+        }
+        if !inf.local_shapes.is_empty() {
+            scratch_base.clear();
+            scratch_base.resize(count * 2, 0.0);
+            if let Some(grid) = &inf.local_offsets {
+                if grid_in_range(grid, defaults) {
+                    weights(grid, defaults, cells);
+                    for &(cell, w) in cells.iter() {
+                        for (o, d) in scratch_base.iter_mut().zip(&grid.cells[cell].1) {
+                            *o += d * w;
+                        }
+                    }
+                }
+            }
+            let buf = local_deltas.get_or_insert_with(|| vec![0.0f32; count * 2]);
+            for binding in &inf.local_shapes {
+                let (blended, bcount) = blend(binding, values);
+                for (s, w) in blended[..bcount].iter().flatten() {
+                    for ((o, d), b) in buf.iter_mut().zip(&s.deltas).zip(&*scratch_base) {
+                        *o += (d - b) * *w;
+                    }
+                }
+            }
+        }
+
+        let acc = delta_accum.get_or_insert_with(|| vec![0.0f32; world.len()]);
+        for i in 0..count {
+            let alpha = inf.weights[i] * phi;
+            if alpha == 0.0 {
+                continue;
+            }
+            let v = if is_sparse { inf.vertex_indices[i] as usize } else { i };
+            if v >= vertex_count {
+                continue;
+            }
+            let vx = v * 2;
+            let (self_x, self_y) = (world[vx], world[vx + 1]);
+            let [fx, fy] = match inf.source {
+                InfluenceSource::Bone(bi) => {
+                    let Some(skin) = bone_skins.get(bi) else { continue };
+                    skin.apply_affine(self_x, self_y)
+                }
+                InfluenceSource::DeformerChain(def_opt) => {
+                    let (mut lx, mut ly) = if let Some(rest) = &inf.source_rest_positions {
+                        if i * 2 + 1 < rest.len() { (rest[i * 2], rest[i * 2 + 1]) } else { (base[vx], base[vx + 1]) }
+                    } else if vx + 1 < base.len() {
+                        (base[vx], base[vx + 1])
+                    } else {
+                        (self_x, self_y)
+                    };
+                    if let Some(ld) = &local_deltas {
+                        if i * 2 + 1 < ld.len() {
+                            lx += ld[i * 2];
+                            ly += ld[i * 2 + 1];
+                        }
+                    }
+                    if let Some(d_idx) = def_opt {
+                        if let Some(t) = transforms.get(d_idx) {
+                            t.apply(lx, ly)
+                        } else {
+                            continue;
+                        }
+                    } else {
+                        [lx, ly]
+                    }
+                }
+            };
+            acc[vx] += alpha * (fx - self_x);
+            acc[vx + 1] += alpha * (fy - self_y);
+        }
+    }
+    if let Some(acc) = delta_accum {
+        for (w, d) in world.iter_mut().zip(&acc) {
+            *w += *d;
         }
     }
 }
@@ -1020,13 +1486,36 @@ fn rotation_frame(parent: Option<&Transform>, mut p: Pivot, base_angle: f32, fli
             Transform::Rotation { origin, angle: angle + p.angle + half, scale: scale * p.scale, flip_x, flip_y }
         }
         Some(warp @ Transform::Warp { scale, .. }) => {
-            // The frame stays rigid: it turns with the lattice's direction along v, measured from a point
-            // a tenth of the lattice above the pivot, and keeps the scale of the rotation above the lattice.
+            // The frame stays rigid: it turns with the lattice's direction along v, with degenerate-warp
+            // fallback probing ±disp * probe_scale (up to 10 iterations) matching `IrDeformEval`.
             let origin = warp.apply(p.x, p.y);
-            let above = warp.apply(p.x, p.y - 0.1);
-            // Measured toward the point above, so a collapsed lattice turns by a quarter.
-            let turn = (above[1] - origin[1]).atan2(above[0] - origin[0]).to_degrees() + 90.0;
-            Transform::Rotation { origin, angle: p.angle + turn, scale: p.scale * scale, flip_x, flip_y }
+            let disp = -0.1f32;
+            let mut dx = 0.0f32;
+            let mut dy = 0.0f32;
+            let mut probe_scale = 1.0f32;
+            for _ in 0..10 {
+                let probe = warp.apply(p.x, p.y + disp * probe_scale);
+                dx = probe[0] - origin[0];
+                dy = probe[1] - origin[1];
+                if dx != 0.0 || dy != 0.0 {
+                    break;
+                }
+                let probe_neg = warp.apply(p.x, p.y - disp * probe_scale);
+                dx = origin[0] - probe_neg[0];
+                dy = origin[1] - probe_neg[1];
+                if dx != 0.0 || dy != 0.0 {
+                    break;
+                }
+                probe_scale *= 0.1;
+            }
+            let mut inherited = (disp as f64).atan2(0.0) as f32 - (dy as f64).atan2(dx as f64) as f32;
+            while inherited > std::f32::consts::PI {
+                inherited -= std::f32::consts::TAU;
+            }
+            while inherited < -std::f32::consts::PI {
+                inherited += std::f32::consts::TAU;
+            }
+            Transform::Rotation { origin, angle: p.angle - inherited.to_degrees(), scale: p.scale * scale, flip_x, flip_y }
         }
     }
 }

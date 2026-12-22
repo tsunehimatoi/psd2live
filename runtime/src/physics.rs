@@ -72,29 +72,36 @@ struct Strand {
 }
 
 impl Strand {
-    fn new(group: &PhysicsGroup) -> Strand {
+    fn new(group: &PhysicsGroup, base_gravity: V2) -> Strand {
+        let g = if base_gravity.x == 0.0 && base_gravity.y == 0.0 { V2::new(0.0, 1.0) } else { base_gravity.normalized() };
         let mut particles = Vec::with_capacity(group.segments.len() + 1);
         let root = Particle {
             radius: 0.0, mobility: 0.0, delay: 0.0, acceleration: 0.0,
-            position: V2::default(), last_position: V2::default(), last_gravity: V2::new(0.0, 1.0), velocity: V2::default(),
+            position: V2::default(), last_position: V2::default(), last_gravity: g, velocity: V2::default(),
         };
         particles.push(root);
         for s in &group.segments {
             let above = particles.last().unwrap().position;
-            let position = above.add(V2::new(0.0, s.length));
+            let position = above.add(g.scale(s.length));
             particles.push(Particle {
                 radius: s.length, mobility: s.mobility, delay: s.delay, acceleration: s.acceleration,
-                position, last_position: position, last_gravity: V2::new(0.0, 1.0), velocity: V2::default(),
+                position, last_position: position, last_gravity: g, velocity: V2::default(),
             });
         }
         Strand { particles, current: vec![0.0; group.outputs.len()], previous: vec![0.0; group.outputs.len()] }
     }
 
-    fn update(&mut self, translation: V2, total_angle: f32, wind: V2, threshold: f32, dt: f32) {
+    fn rotated_gravity(base_gravity: V2, total_angle: f32) -> V2 {
+        let radian = total_angle.to_radians();
+        let (sin, cos) = radian.sin_cos();
+        let g = if base_gravity.x == 0.0 && base_gravity.y == 0.0 { V2::new(0.0, 1.0) } else { base_gravity };
+        V2::new(g.x * cos + g.y * sin, -g.x * sin + g.y * cos).normalized()
+    }
+
+    fn update(&mut self, translation: V2, total_angle: f32, base_gravity: V2, wind: V2, threshold: f32, dt: f32) {
         let p = &mut self.particles;
         p[0].position = translation;
-        let radian = total_angle.to_radians();
-        let gravity = V2::new(radian.sin(), radian.cos()).normalized();
+        let gravity = Self::rotated_gravity(base_gravity, total_angle);
         for i in 1..p.len() {
             let force = gravity.scale(p[i].acceleration).add(wind);
             p[i].last_position = p[i].position;
@@ -121,12 +128,11 @@ impl Strand {
 
     /// Hangs the strand at rest from [translation]: each particle along the force it feels, still, as Cubism's
     /// stabilization places it.
-    fn settle(&mut self, translation: V2, total_angle: f32, wind: V2, threshold: f32) {
+    fn settle(&mut self, translation: V2, total_angle: f32, base_gravity: V2, wind: V2, threshold: f32) {
         let p = &mut self.particles;
         p[0].position = translation;
         p[0].last_position = translation;
-        let radian = total_angle.to_radians();
-        let gravity = V2::new(radian.sin(), radian.cos()).normalized();
+        let gravity = Self::rotated_gravity(base_gravity, total_angle);
         for i in 1..p.len() {
             let force = gravity.scale(p[i].acceleration).add(wind);
             let direction = if force.x == 0.0 && force.y == 0.0 { gravity } else { force.normalized() };
@@ -195,6 +201,8 @@ pub struct Physics {
     input_caches: Option<Vec<f32>>,
     caches: Vec<f32>,
     remain: f32,
+    /// Base gravity direction in strand space (x right, y down); default `(0.0, 1.0)`.
+    pub gravity: (f32, f32),
     /// What every strand feels besides gravity, in the strands' units (x right, y down), as Cubism's wind.
     pub wind: (f32, f32),
 }
@@ -222,7 +230,17 @@ fn inputs(rig: &Rig, group: &PhysicsGroup, values: &[f32]) -> (V2, f32) {
 
 impl Physics {
     pub fn new(rig: &Rig) -> Physics {
-        Physics { strands: rig.physics.iter().map(Strand::new).collect(), input_caches: None, caches: Vec::new(), remain: 0.0, wind: (0.0, 0.0) }
+        let gravity = (rig.physics_gravity[0], -rig.physics_gravity[1]);
+        let base_g = V2::new(gravity.0, gravity.1);
+        let wind = (rig.physics_wind[0], -rig.physics_wind[1]);
+        Physics {
+            strands: rig.physics.iter().map(|g| Strand::new(g, base_g)).collect(),
+            input_caches: None,
+            caches: Vec::new(),
+            remain: 0.0,
+            gravity,
+            wind,
+        }
     }
 
     /// Whether every pendulum strand has come to rest (velocities and last step displacements negligible).
@@ -247,10 +265,11 @@ impl Physics {
     /// Puts every strand at rest under the pose [values] (one per parameter) and writes its outputs into them,
     /// so physics starts from equilibrium instead of swinging into it.
     pub fn stabilize(&mut self, rig: &Rig, values: &mut [f32]) {
+        let base_g = V2::new(self.gravity.0, self.gravity.1);
         let wind = V2::new(self.wind.0, self.wind.1);
         for (group, strand) in rig.physics.iter().zip(self.strands.iter_mut()) {
             let (translation, angle) = inputs(rig, group, values);
-            strand.settle(translation, angle, wind, MOVEMENT_THRESHOLD * group.normalization.position_max);
+            strand.settle(translation, angle, base_g, wind, MOVEMENT_THRESHOLD * group.normalization.position_max);
             for (k, o) in group.outputs.iter().enumerate() {
                 if let Some(raw) = strand.output(o) {
                     strand.current[k] = raw;
@@ -282,6 +301,7 @@ impl Physics {
         let input = self.input_caches.get_or_insert_with(|| values.to_vec());
         self.caches.resize(values.len(), 0.0);
         let h = if rig.physics_fps > 0.0 { 1.0 / rig.physics_fps } else { dt };
+        let base_g = V2::new(self.gravity.0, self.gravity.1);
         let wind = V2::new(self.wind.0, self.wind.1);
         while self.remain >= h {
             let weight = h / self.remain;
@@ -295,7 +315,7 @@ impl Physics {
                 }
                 strand.previous.copy_from_slice(&strand.current);
                 let (translation, angle) = inputs(rig, group, &self.caches);
-                strand.update(translation, angle, wind, MOVEMENT_THRESHOLD * group.normalization.position_max, h);
+                strand.update(translation, angle, base_g, wind, MOVEMENT_THRESHOLD * group.normalization.position_max, h);
                 for (k, o) in group.outputs.iter().enumerate() {
                     if let Some(raw) = strand.output(o) {
                         strand.current[k] = raw;
@@ -345,8 +365,8 @@ mod tests {
                 angle_max: 10.0,
             },
         };
-        let mut strand = Strand::new(&group);
-        strand.update(V2::new(0.0, 0.0), 0.0, V2::new(0.0, 0.0), 0.001, 1.0 / 30.0);
+        let mut strand = Strand::new(&group, V2::new(0.0, 1.0));
+        strand.update(V2::new(0.0, 0.0), 0.0, V2::new(0.0, 1.0), V2::new(0.0, 0.0), 0.001, 1.0 / 30.0);
         assert!(strand.particles.iter().all(|particle| particle.position.x.is_finite() && particle.position.y.is_finite()));
     }
 }

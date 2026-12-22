@@ -11,11 +11,12 @@ use std::fmt;
 /// The newest major version this reader understands; version 1 is read too.
 pub const VERSION: u32 = 2;
 /// The chunks this reader understands, with the newest version of each.
-pub const CHUNKS: [(&str, u16); 28] = [
+pub const CHUNKS: [(&str, u16); 30] = [
     ("STRS", 1), ("CANV", 1), ("PARM", 1), ("DEFM", 1), ("PART", 1), ("MESH", 1), ("GLUE", 1),
-    ("DRAW", 1), ("TEXR", 1), ("PHYS", 2), ("CLIP", 1), ("ROLE", 1), ("PGUI", 1), ("META", 1),
-    ("BONE", 1), ("SKIN", 1), ("COLL", 2), ("MCOL", 1), ("WALL", 1), ("SIMS", 2), ("EXPR", 1), ("HITA", 1), ("TOCH", 1), ("GRPH", 1), ("SURF", 1), ("UDAT", 1), ("POSE", 1),
-    ("CEXT", 1),
+    ("DRAW", 1), ("TEXR", 1), ("PHYS", 3), ("CLIP", 1), ("ROLE", 1), ("PGUI", 1), ("META", 1),
+    ("BONE", 2), ("INFL", 1), ("SLCE", 1), ("SKIN", 1), ("COLL", 2), ("MCOL", 1), ("WALL", 1),
+    ("SIMS", 2), ("EXPR", 1), ("HITA", 1), ("TOCH", 1), ("GRPH", 1), ("SURF", 1), ("UDAT", 1),
+    ("POSE", 1), ("CEXT", 1),
 ];
 
 #[derive(Debug)]
@@ -261,6 +262,75 @@ pub struct Geometry {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct Bone {
+    pub id: String,
+    pub name: String,
+    /// Unified transform parent index (`0..deformers.len()` for a deformer, `deformers.len()..` for a bone).
+    pub parent: Option<usize>,
+    pub part: Option<usize>,
+    pub visible: bool,
+    pub enabled: bool,
+    pub flip_x: bool,
+    pub flip_y: bool,
+    pub rest_x: f32,
+    pub rest_y: f32,
+    pub rest_angle: f32,
+    pub length: f32,
+    pub pivot: Option<Grid<Pivot>>,
+    pub shapes: Vec<Binding<PivotShape>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InfluenceSource {
+    /// Index into `Rig::bones`.
+    Bone(usize),
+    /// Unified transform index (`0..deformers.len()` for deformer, `deformers.len()..` for bone), or `None` for canvas root.
+    DeformerChain(Option<usize>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InfluenceBlendMode {
+    WeightedSum,
+    SkinLbs,
+    SkinDqs,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeformInfluence {
+    pub source: InfluenceSource,
+    pub blend_mode: InfluenceBlendMode,
+    pub intensity: f32,
+    pub weights: Vec<f32>,
+    pub vertex_indices: Vec<u32>,
+    pub intensity_channels: Vec<Grid<f32>>,
+    pub source_rest_positions: Option<Vec<f32>>,
+    pub local_offsets: Option<Grid<Vec<f32>>>,
+    pub local_shapes: Vec<Binding<MeshShape>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SurfaceSlice {
+    pub id: String,
+    pub name: String,
+    pub mesh: usize,
+    pub blend: u8,
+    pub alpha_blend: u8,
+    pub masked_by: Vec<usize>,
+    pub invert_mask: bool,
+    pub culling: bool,
+    pub visible: bool,
+    pub page: i32,
+    pub indices: Vec<u32>,
+    pub uvs: Option<Vec<f32>>,
+    pub channels: Channels,
+    pub draw_order: f32,
+    pub opacity: f32,
+    pub multiply: Rgb,
+    pub screen: Rgb,
+    pub shapes: Vec<Binding<PartShape>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Mesh {
     pub id: String,
     pub name: String,
@@ -280,6 +350,11 @@ pub struct Mesh {
     pub multiply: Rgb,
     pub screen: Rgb,
     pub shapes: Vec<Binding<MeshShape>>,
+    pub influences: Vec<DeformInfluence>,
+    /// When `Some(host)`, this drawable is a `SurfaceSlice` sharing `meshes[host]`'s deformed vertex buffer.
+    pub slice_of: Option<usize>,
+    /// Blend shapes for a `SurfaceSlice` (`PartShape` deltas on draw order, opacity, multiply, screen).
+    pub slice_shapes: Vec<Binding<PartShape>>,
 }
 
 impl Mesh {
@@ -631,13 +706,19 @@ pub struct Rig {
     pub canvas: Canvas,
     pub parameters: Vec<Parameter>,
     pub deformers: Vec<Deformer>,
+    pub bones: Vec<Bone>,
     pub parts: Vec<Part>,
     pub meshes: Vec<Mesh>,
+    pub surface_slices: Vec<SurfaceSlice>,
     pub glues: Vec<Glue>,
     pub render: RenderGroup,
     pub textures: Vec<Texture>,
     /// Physics steps per second, or 0 for the runtime's default.
     pub physics_fps: f32,
+    /// Initial physics gravity direction (Y up, Cubism default `[0.0, -1.0]`).
+    pub physics_gravity: [f32; 2],
+    /// Initial physics wind vector (Y up, Cubism default `[0.0, 0.0]`).
+    pub physics_wind: [f32; 2],
     pub physics: Vec<PhysicsGroup>,
     pub clips: Vec<Clip>,
     pub roles: Vec<Role>,
@@ -655,9 +736,54 @@ pub struct Rig {
     /// Part poses and how long the shown part takes to fade in.
     pub poses: Vec<PoseGroup>,
     pub pose_fade_in: f32,
+    /// Precomputed topological order over `deformers` (`0..deformers.len()`) and `bones` (`deformers.len()..`).
+    pub transform_order: Vec<usize>,
 }
 
 impl Rig {
+    /// Host mesh index for drawable [m] (resolves `SurfaceSlice` entries to their host mesh).
+    #[inline]
+    pub fn host_mesh_index(&self, m: usize) -> usize {
+        self.meshes.get(m).and_then(|mesh| mesh.slice_of).unwrap_or(m)
+    }
+
+    /// Computes a topological evaluation order across [deformers] (`0..D`) and [bones] (`D..D+B`).
+    pub fn compute_transform_order(deformers: &[Deformer], bones: &[Bone]) -> Result<Vec<usize>> {
+        let d_len = deformers.len();
+        let total = d_len + bones.len();
+        if bones.is_empty() {
+            return Ok((0..d_len).collect());
+        }
+        let mut order = Vec::with_capacity(total);
+        // 0 = unvisited, 1 = visiting, 2 = done
+        let mut state = vec![0u8; total];
+        fn visit(idx: usize, deformers: &[Deformer], bones: &[Bone], state: &mut [u8], order: &mut Vec<usize>) -> Result<()> {
+            match state[idx] {
+                2 => return Ok(()),
+                1 => return err("Transform hierarchy (deformers/bones) contains a cycle"),
+                _ => {}
+            }
+            state[idx] = 1;
+            let parent = if idx < deformers.len() {
+                deformers[idx].parent
+            } else {
+                bones[idx - deformers.len()].parent
+            };
+            if let Some(p) = parent {
+                if p < state.len() {
+                    visit(p, deformers, bones, state, order)?;
+                }
+            }
+            state[idx] = 2;
+            order.push(idx);
+            Ok(())
+        }
+        for i in 0..total {
+            visit(i, deformers, bones, &mut state, &mut order)?;
+        }
+        Ok(order)
+    }
+
     /// Deformer [i] counting the virtual bones after the rig's own.
     pub fn deformer_or_bone(&self, i: usize) -> &Deformer {
         self.deformers.get(i).unwrap_or_else(|| &self.extensions.virtual_bones[i - self.deformers.len()])
@@ -958,15 +1084,18 @@ impl<'a> Reader<'a> {
         for _ in 0..n {
             textures.push(Texture { width: self.u32()?, height: self.u32()?, kind: TextureKind::Png, data: self.bytes_field()?, uri: String::new() });
         }
-        let (physics_fps, physics) = self.physics()?;
+        let (physics_fps, physics_gravity, physics_wind, physics) = self.physics(1)?;
         let clips = self.clips()?;
         let roles = self.roles()?;
         if self.at != self.bytes.len() {
             return err("Trailing bytes after the rig");
         }
+        let transform_order = (0..deformers.len()).collect();
         Ok(Rig {
-            canvas, parameters, deformers, parts, meshes, glues, render, textures, physics_fps, physics, clips, roles, gui: None, meta: vec![],
+            canvas, parameters, deformers, bones: vec![], parts, meshes, surface_slices: vec![], glues, render, textures,
+            physics_fps, physics_gravity, physics_wind, physics, clips, roles, gui: None, meta: vec![],
             extensions: Extensions::default(), expressions: vec![], hit_areas: vec![], user_data: vec![], poses: vec![], pose_fade_in: 0.0,
+            transform_order,
         })
     }
 
@@ -993,13 +1122,13 @@ impl<'a> Reader<'a> {
         Ok(parameters)
     }
 
-    /// Deformers, each parent before its children.
+    /// Deformers, each deformer parent before its children (bone parents are validated by topological sort).
     fn deformers(&mut self, count: usize) -> Result<Vec<Deformer>> {
         let mut deformers: Vec<Deformer> = Vec::with_capacity(count);
         for i in 0..count {
             let d = self.deformer()?;
             if let Some(parent) = d.parent {
-                if parent >= i {
+                if parent >= i && parent < count {
                     return err("A deformer's parent must come before it");
                 }
             }
@@ -1008,15 +1137,168 @@ impl<'a> Reader<'a> {
         Ok(deformers)
     }
 
+    fn native_bones(&mut self) -> Result<Vec<Bone>> {
+        let n = self.count(20)?;
+        let mut bones = Vec::with_capacity(n);
+        for _ in 0..n {
+            let id = self.str()?;
+            let name = self.str()?;
+            let parent = self.optional(self.deformers, "deformer/bone")?;
+            let part = self.optional(self.parts, "part")?;
+            let flags = self.u8()?;
+            let (rest_x, rest_y, rest_angle, length) = (self.f32()?, self.f32()?, self.f32()?, self.f32()?);
+            let pivot = self.grid(|r| Ok(Pivot { x: r.f32()?, y: r.f32()?, angle: r.f32()?, scale: r.f32()? }))?;
+            let shapes = self.bindings(|r| {
+                Ok(PivotShape {
+                    pivot: Pivot { x: r.f32()?, y: r.f32()?, angle: r.f32()?, scale: r.f32()? },
+                    flip_x: r.bool()?,
+                    flip_y: r.bool()?,
+                    opacity: r.f32()?,
+                    multiply: r.rgb()?,
+                    screen: r.rgb()?,
+                })
+            })?;
+            bones.push(Bone {
+                id,
+                name,
+                parent,
+                part,
+                visible: flags & 1 != 0,
+                enabled: flags & 2 != 0,
+                flip_x: flags & 4 != 0,
+                flip_y: flags & 8 != 0,
+                rest_x,
+                rest_y,
+                rest_angle,
+                length,
+                pivot,
+                shapes,
+            });
+        }
+        Ok(bones)
+    }
+
+    fn influences(&mut self, host_mesh_count: usize, bone_count: usize, meshes: &mut [Mesh]) -> Result<()> {
+        let n = self.count(12)?;
+        for _ in 0..n {
+            let mesh_idx = self.index(host_mesh_count, "mesh")?;
+            let source_kind = self.u8()?;
+            let source_index = self.i32()?;
+            let source = match source_kind {
+                0 => {
+                    if source_index < 0 || (source_index as usize) >= bone_count {
+                        return err(format!("Invalid influence bone reference {}", source_index));
+                    }
+                    InfluenceSource::Bone(source_index as usize)
+                }
+                1 => {
+                    if source_index < 0 {
+                        InfluenceSource::DeformerChain(None)
+                    } else if (source_index as usize) < self.deformers {
+                        InfluenceSource::DeformerChain(Some(source_index as usize))
+                    } else {
+                        return err(format!("Invalid influence deformer reference {}", source_index));
+                    }
+                }
+                _ => return err(format!("Unknown influence source kind {}", source_kind)),
+            };
+            let blend_mode = match self.u8()? {
+                0 => InfluenceBlendMode::WeightedSum,
+                1 => InfluenceBlendMode::SkinLbs,
+                2 => InfluenceBlendMode::SkinDqs,
+                m => return err(format!("Unknown influence blend mode {}", m)),
+            };
+            let flags = self.u8()?;
+            let intensity = self.f32()?;
+            let weights = self.floats()?;
+            let vertex_indices = if flags & 1 != 0 { self.indices()? } else { Vec::new() };
+            let ch_count = self.u16()? as usize;
+            let mut intensity_channels = Vec::with_capacity(ch_count);
+            for _ in 0..ch_count {
+                if let Some(g) = self.grid(|r| r.f32())? {
+                    intensity_channels.push(g);
+                }
+            }
+            let source_rest_positions = if flags & 2 != 0 { Some(self.floats()?) } else { None };
+            let local_offsets = if flags & 4 != 0 { self.grid(|r| r.floats())? } else { None };
+            let local_shapes = if flags & 8 != 0 {
+                self.bindings(|r| Ok(MeshShape { deltas: r.floats()?, draw_order: r.f32()?, opacity: r.f32()?, multiply: r.rgb()?, screen: r.rgb()? }))?
+            } else {
+                Vec::new()
+            };
+            meshes[mesh_idx].influences.push(DeformInfluence {
+                source,
+                blend_mode,
+                intensity,
+                weights,
+                vertex_indices,
+                intensity_channels,
+                source_rest_positions,
+                local_offsets,
+                local_shapes,
+            });
+        }
+        Ok(())
+    }
+
+    fn surface_slices(&mut self, host_mesh_count: usize) -> Result<Vec<SurfaceSlice>> {
+        let n = self.count(20)?;
+        let mut slices = Vec::with_capacity(n);
+        for _ in 0..n {
+            let id = self.str()?;
+            let name = self.str()?;
+            let mesh = self.index(host_mesh_count, "slice host mesh")?;
+            let (blend, alpha_blend) = (self.u8()?, self.u8()?);
+            let mask_count = self.count(4)?;
+            let masked_by = (0..mask_count).map(|_| self.index(self.meshes, "mesh")).collect::<Result<Vec<_>>>()?;
+            let flags = self.u8()?;
+            let page = self.i32()?;
+            let indices = self.indices()?;
+            if indices.len() % 3 != 0 {
+                return err(format!("Surface slice {} has invalid triangle index count", id));
+            }
+            let uvs = if flags & 8 != 0 { Some(self.floats()?) } else { None };
+            let channels = self.channels()?;
+            let (draw_order, opacity, multiply, screen) = (self.f32()?, self.f32()?, self.rgb()?, self.rgb()?);
+            let shapes = self.bindings(|r| Ok(PartShape { draw_order: r.f32()?, opacity: r.f32()?, multiply: r.rgb()?, screen: r.rgb()? }))?;
+            slices.push(SurfaceSlice {
+                id,
+                name,
+                mesh,
+                blend,
+                alpha_blend,
+                masked_by,
+                invert_mask: flags & 1 != 0,
+                culling: flags & 2 != 0,
+                visible: flags & 4 != 0,
+                page,
+                indices,
+                uvs,
+                channels,
+                draw_order,
+                opacity,
+                multiply,
+                screen,
+                shapes,
+            });
+        }
+        Ok(slices)
+    }
+
     fn glues(&mut self) -> Result<Vec<Glue>> {
         let n = self.count(1)?;
         (0..n).map(|_| self.glue()).collect()
     }
 
-    fn physics(&mut self) -> Result<(f32, Vec<PhysicsGroup>)> {
+    fn physics(&mut self, version: u16) -> Result<(f32, [f32; 2], [f32; 2], Vec<PhysicsGroup>)> {
         let fps = self.f32()?;
+        let (gravity, wind) = if version >= 3 {
+            ([self.f32()?, self.f32()?], [self.f32()?, self.f32()?])
+        } else {
+            ([0.0, -1.0], [0.0, 0.0])
+        };
         let n = self.count(1)?;
-        Ok((fps, (0..n).map(|_| self.physics_group()).collect::<Result<Vec<_>>>()?))
+        Ok((fps, gravity, wind, (0..n).map(|_| self.physics_group()).collect::<Result<Vec<_>>>()?))
     }
 
     fn clips(&mut self) -> Result<Vec<Clip>> {
@@ -1669,6 +1951,7 @@ impl<'a> Reader<'a> {
         Ok(Mesh {
             id, name, parent, blend, alpha_blend, masked_by, invert_mask: flags & 1 != 0, culling: flags & 2 != 0, visible: flags & 4 != 0,
             page, geometry, offsets, channels, draw_order, opacity, multiply, screen, shapes,
+            influences: Vec::new(), slice_of: None, slice_shapes: Vec::new(),
         })
     }
 
@@ -1866,7 +2149,17 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
     // Records refer forward (deformers to parts, parts to meshes); each table starts with its count.
     let count = |data: &[u8]| if data.len() < 4 { err("Truncated chunk") } else { Ok(u32::from_le_bytes(data[..4].try_into().unwrap()) as usize) };
     let (parm, defm, part, mesh) = (need("PARM")?, need("DEFM")?, need("PART")?, need("MESH")?);
-    let counts = (count(parm)?, count(defm)?, count(part)?, count(mesh)?);
+    let native_bone_count = match chunk_ver("BONE") {
+        Some((2, data)) => count(data)?,
+        _ => 0,
+    };
+    let slice_count = match chunk("SLCE") {
+        Some(data) => count(data)?,
+        None => 0,
+    };
+    let host_mesh_count = count(mesh)?;
+    let counts = (count(parm)?, count(defm)? + native_bone_count, count(part)?, host_mesh_count + slice_count);
+    let deformer_count = count(defm)?;
     let reader = |data| {
         let mut r = Reader::new(data, strings);
         (r.parameters, r.deformers, r.parts, r.meshes) = counts;
@@ -1882,16 +2175,62 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
     r.end("PARM")?;
     let mut r = reader(defm);
     r.count(1)?;
-    let deformers = r.deformers(counts.1)?;
+    let deformers = r.deformers(deformer_count)?;
     r.end("DEFM")?;
+    let mut bones = vec![];
+    if let Some((2, data)) = chunk_ver("BONE") {
+        let mut r = reader(data);
+        bones = r.native_bones()?;
+        r.end("BONE")?;
+    }
+    let transform_order = Rig::compute_transform_order(&deformers, &bones)?;
     let mut r = reader(part);
     r.count(1)?;
     let parts = (0..counts.2).map(|_| r.part()).collect::<Result<Vec<_>>>()?;
     r.end("PART")?;
     let mut r = reader(mesh);
     r.count(1)?;
-    let meshes = (0..counts.3).map(|_| r.mesh()).collect::<Result<Vec<_>>>()?;
+    let mut meshes = (0..host_mesh_count).map(|_| r.mesh()).collect::<Result<Vec<_>>>()?;
     r.end("MESH")?;
+    if let Some(data) = chunk("INFL") {
+        let mut r = reader(data);
+        r.influences(host_mesh_count, bones.len(), &mut meshes)?;
+        r.end("INFL")?;
+    }
+    let mut surface_slices = vec![];
+    if let Some(data) = chunk("SLCE") {
+        let mut r = reader(data);
+        surface_slices = r.surface_slices(host_mesh_count)?;
+        r.end("SLCE")?;
+        for s in &surface_slices {
+            let host_uvs = meshes[s.mesh].geometry.as_ref().map(|g| g.uvs.clone()).unwrap_or_default();
+            let uvs = s.uvs.clone().unwrap_or(host_uvs);
+            let host_parent = meshes[s.mesh].parent;
+            meshes.push(Mesh {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                parent: host_parent,
+                blend: s.blend,
+                alpha_blend: s.alpha_blend,
+                masked_by: s.masked_by.clone(),
+                invert_mask: s.invert_mask,
+                culling: s.culling,
+                visible: s.visible,
+                page: s.page,
+                geometry: Some(Geometry { positions: Vec::new(), uvs, indices: s.indices.clone() }),
+                offsets: None,
+                channels: s.channels.clone(),
+                draw_order: s.draw_order,
+                opacity: s.opacity,
+                multiply: s.multiply,
+                screen: s.screen,
+                shapes: Vec::new(),
+                influences: Vec::new(),
+                slice_of: Some(s.mesh),
+                slice_shapes: s.shapes.clone(),
+            });
+        }
+    }
     let mut r = reader(need("DRAW")?);
     let render = r.group(0)?;
     r.end("DRAW")?;
@@ -1908,10 +2247,10 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
         textures = r.textures()?;
         r.end("TEXR")?;
     }
-    let (mut physics_fps, mut physics) = (0.0, vec![]);
-    if let Some(data) = chunk("PHYS") {
+    let (mut physics_fps, mut physics_gravity, mut physics_wind, mut physics) = (0.0, [0.0, -1.0], [0.0, 0.0], vec![]);
+    if let Some((ver, data)) = chunk_ver("PHYS") {
         let mut r = reader(data);
-        (physics_fps, physics) = r.physics()?;
+        (physics_fps, physics_gravity, physics_wind, physics) = r.physics(ver)?;
         r.end("PHYS")?;
     }
     let mut clips = vec![];
@@ -1936,7 +2275,7 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
     let meta = if r.bytes.is_empty() { vec![] } else { r.meta()? };
     r.end("META")?;
     let mut extensions = Extensions::default();
-    if let Some(data) = chunk("BONE") {
+    if let Some((1, data)) = chunk_ver("BONE") {
         let mut r = reader(data);
         r.bones(&mut extensions)?;
         r.end("BONE")?;
@@ -2132,8 +2471,9 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
         r.end("CEXT")?;
     }
     let rig = Rig {
-        canvas, parameters, deformers, parts, meshes, glues, render, textures, physics_fps, physics, clips, roles, gui, meta, extensions,
-        expressions, hit_areas, user_data, poses, pose_fade_in,
+        canvas, parameters, deformers, bones, parts, meshes, surface_slices, glues, render, textures,
+        physics_fps, physics_gravity, physics_wind, physics, clips, roles, gui, meta, extensions,
+        expressions, hit_areas, user_data, poses, pose_fade_in, transform_order,
     };
     rig.validate_extensions()?;
     Ok(rig)

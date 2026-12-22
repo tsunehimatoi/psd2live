@@ -403,6 +403,9 @@ mod tests {
             multiply: [1.0; 3],
             screen: [0.0; 3],
             shapes: vec![],
+            influences: vec![],
+            slice_of: None,
+            slice_shapes: vec![],
         }
     }
 
@@ -412,12 +415,16 @@ mod tests {
             canvas: Canvas { width: 200.0, height: 200.0, origin_x: 100.0, origin_y: 100.0, pixels_per_unit: Some(100.0) },
             parameters: vec![],
             deformers: vec![],
+            bones: vec![],
             parts: vec![],
             meshes,
+            surface_slices: vec![],
             glues: vec![],
             render: RenderGroup { part: None, composite: None, channels: Channels::default(), draw_order: 0, children },
             textures: vec![],
             physics_fps: 0.0,
+            physics_gravity: [0.0, -1.0],
+            physics_wind: [0.0, 0.0],
             physics: vec![],
             clips: vec![],
             roles: vec![],
@@ -429,6 +436,7 @@ mod tests {
             user_data: vec![],
             poses: vec![],
             pose_fade_in: 0.0,
+            transform_order: vec![],
         }
     }
 

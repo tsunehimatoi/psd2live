@@ -21,12 +21,14 @@ fn axis_grid<F>(parameter: usize, keys: &[f32], forms: Vec<F>) -> Grid<F> {
 }
 
 fn base_rig(parameters: Vec<Parameter>, deformers: Vec<Deformer>, meshes: Vec<Mesh>) -> Rig {
+    let transform_order = (0..deformers.len()).collect();
     Rig {
         canvas: Canvas { width: 512.0, height: 512.0, origin_x: 0.0, origin_y: 0.0, pixels_per_unit: None },
-        parameters, deformers, parts: vec![], meshes, glues: vec![],
+        parameters, deformers, bones: vec![], parts: vec![], meshes, surface_slices: vec![], glues: vec![],
         render: RenderGroup { part: None, draw_order: 500, channels: vec![], composite: None, children: vec![] },
-        textures: vec![], physics_fps: 0.0, physics: vec![], clips: vec![], roles: vec![], gui: None, meta: vec![], expressions: vec![], hit_areas: vec![], user_data: vec![], poses: vec![], pose_fade_in: 0.0,
+        textures: vec![], physics_fps: 0.0, physics_gravity: [0.0, -1.0], physics_wind: [0.0, 0.0], physics: vec![], clips: vec![], roles: vec![], gui: None, meta: vec![], expressions: vec![], hit_areas: vec![], user_data: vec![], poses: vec![], pose_fade_in: 0.0,
         extensions: Extensions::default(),
+        transform_order,
     }
 }
 
@@ -54,6 +56,7 @@ pub(crate) fn arm() -> (Rig, Vec<f32>) {
         visible: true, page: -1,
         geometry: Some(Geometry { positions: rest.clone(), uvs: vec![0.0; rest.len()], indices: vec![0, 1, 2, 2, 3, 4] }),
         offsets: Some(axis_grid(0, &KEYS, offsets)), channels: vec![], draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK, shapes: vec![],
+        influences: vec![], slice_of: None, slice_shapes: vec![],
     };
     let mut rig = base_rig(
         vec![Parameter { id: "Elbow".into(), name: "Elbow".into(), min: -90.0, max: 90.0, default: 0.0, blend: false, repeat: false }],
@@ -159,6 +162,7 @@ fn hanging() -> Rig {
         visible: true, page: -1,
         geometry: Some(Geometry { positions: vec![0.0, 0.0, 20.0, 0.0, 10.0, 30.0], uvs: vec![0.0; 6], indices: vec![0, 1, 2] }),
         offsets: None, channels: vec![], draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK, shapes: vec![],
+        influences: vec![], slice_of: None, slice_shapes: vec![],
     };
     let mut rig = base_rig(vec![], vec![], vec![mesh]);
     let sim = Simulation {

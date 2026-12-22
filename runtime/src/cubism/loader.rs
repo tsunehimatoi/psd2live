@@ -914,6 +914,9 @@ fn build_from_moc_and_manifest(
                 multiply: mul_colors.get(m).map_or(WHITE, |c| [c[0], c[1], c[2]]),
                 screen: scr_colors.get(m).map_or(BLACK, |c| [c[0], c[1], c[2]]),
                 shapes: Vec::new(),
+                influences: Vec::new(),
+                slice_of: None,
+                slice_shapes: Vec::new(),
             });
         }
         (meshes, target_offscreens, max_tex)
@@ -1193,12 +1196,16 @@ fn build_from_moc_and_manifest(
         canvas,
         parameters,
         deformers: Vec::new(),
+        bones: Vec::new(),
         parts,
         meshes,
+        surface_slices: Vec::new(),
         glues: Vec::new(),
         render,
         textures,
         physics_fps,
+        physics_gravity: [0.0, -1.0],
+        physics_wind: [0.0, 0.0],
         physics,
         clips,
         roles,
@@ -1210,6 +1217,7 @@ fn build_from_moc_and_manifest(
         user_data,
         poses,
         pose_fade_in,
+        transform_order: Vec::new(),
     };
 
     let model_data = CubismModelData {

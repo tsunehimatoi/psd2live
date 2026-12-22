@@ -59,6 +59,10 @@ public object P2lrt {
 	internal fun usesVertical(ir: RigIR): Boolean =
 		ir.physics.groups.any { g -> g.inputs.any { it.source == PhysicsSource.Y } || g.outputs.any { it.source == PhysicsSource.Y } }
 
+	/** Whether [ir]'s physics has non-default gravity or wind forces, requiring version 3 of the physics chunk. */
+	internal fun usesPhysicsForces(ir: RigIR): Boolean =
+		ir.physics.gravityX != 0f || ir.physics.gravityY != -1f || ir.physics.windX != 0f || ir.physics.windY != 0f
+
 	/** Whether [clip] carries what only CEXT holds. */
 	internal fun extends(clip: Clip): Boolean =
 		clip.events.isNotEmpty() || clip.targetCurves.isNotEmpty() || clip.curves.any { it.fadeIn != null || it.fadeOut != null }
@@ -143,14 +147,26 @@ public object P2lrt {
 		private fun name(v: String) = out.str(if (stripNames) "" else v)
 		private val parameterIndex = ir.parameters.withIndex().associate { it.value.id to it.index }
 		private val deformers = parentsFirst(ir.deformers)
+		private val bones = bonesParentsFirst(ir.bones)
 		private val deformerIndex = deformers.withIndex().associate { it.value.id to it.index }
+		private val boneIndex = bones.withIndex().associate { it.value.id to it.index }
+		private val transformIndex: Map<String, Int> = buildMap(deformers.size + bones.size) {
+			deformers.forEachIndexed { i, d -> put(d.id, i) }
+			bones.forEachIndexed { i, b -> put(b.id, deformers.size + i) }
+		}
 		private val partIndex = ir.parts.withIndex().associate { it.value.id to it.index }
 		private val meshIndex = ir.meshes.withIndex().associate { it.value.id to it.index }
+		private val drawableIndex: Map<String, Int> = buildMap(ir.meshes.size + ir.surfaceSlices.size) {
+			ir.meshes.forEachIndexed { i, m -> put(m.id, i) }
+			ir.surfaceSlices.forEachIndexed { i, s -> put(s.id, ir.meshes.size + i) }
+		}
 
 		private fun parameter(id: String) = parameterIndex[id] ?: throw IllegalArgumentException("Unknown parameter: $id")
-		private fun deformer(id: String?) = id?.let { deformerIndex[it] ?: throw IllegalArgumentException("Unknown deformer: $it") } ?: -1
+		private fun deformer(id: String?) = id?.let { transformIndex[it] ?: throw IllegalArgumentException("Unknown deformer/bone: $it") } ?: -1
+		private fun boneOnly(id: String) = boneIndex[id] ?: throw IllegalArgumentException("Unknown bone: $id")
 		private fun part(id: String?) = id?.let { partIndex[it] ?: throw IllegalArgumentException("Unknown part: $it") } ?: -1
 		private fun mesh(id: String) = meshIndex[id] ?: throw IllegalArgumentException("Unknown mesh: $id")
+		private fun drawable(id: String) = drawableIndex[id] ?: throw IllegalArgumentException("Unknown drawable: $id")
 
 		private fun magic() { "P2LRT".forEach { out.u8(it.code) }; out.u8(0); out.u8(0); out.u8(0) }
 		private fun canvas() = with(ir.canvas) { out.f32(width); out.f32(height); out.f32(originX); out.f32(originY); out.f32(pixelsPerUnit ?: -1f) }
@@ -160,7 +176,14 @@ public object P2lrt {
 		}
 		/** Version 1 has no vertical travel: its physics leaves Y inputs and outputs out. */
 		private var vertical = true
-		private fun physics() { out.f32(ir.physics.fps ?: 0f); out.u32(ir.physics.groups.size); ir.physics.groups.forEach(::physics) }
+		private fun physics(includeForces: Boolean = false) {
+			out.f32(ir.physics.fps ?: 0f)
+			if (includeForces) {
+				out.f32(ir.physics.gravityX); out.f32(ir.physics.gravityY)
+				out.f32(ir.physics.windX); out.f32(ir.physics.windY)
+			}
+			out.u32(ir.physics.groups.size); ir.physics.groups.forEach(::physics)
+		}
 		private fun roles() {
 			out.u32(ir.parameterRoles.size)
 			for (role in ir.parameterRoles) {
@@ -195,18 +218,34 @@ public object P2lrt {
 			chunks += chunk("CANV") { canvas() }
 			chunks += chunk("PARM") { parameters() }
 			chunks += chunk("DEFM") { out.u32(deformers.size); deformers.forEach(::deformer) }
+			if (bones.isNotEmpty()) {
+				chunks += chunk("BONE") { out.u32(bones.size); bones.forEach(::nativeBone) }.let { Chunk(it.tag, it.required, it.data, it.compressible, 2) }
+			}
 			chunks += chunk("PART") { out.u32(ir.parts.size); ir.parts.forEach(::part) }
 			chunks += chunk("MESH") { out.u32(ir.meshes.size); ir.meshes.forEach(::mesh) }
-			if (ir.glues.isNotEmpty()) chunks += chunk("GLUE") { out.u32(ir.glues.size); ir.glues.forEach(::glue) }
+			val allInfluences = ir.meshes.withIndex().flatMap { (mIdx, m) -> m.influences.map { mIdx to it } }
+			if (allInfluences.isNotEmpty()) {
+				chunks += chunk("INFL") {
+					out.u32(allInfluences.size)
+					for ((mIdx, inf) in allInfluences) influence(mIdx, inf)
+				}
+			}
+			if (ir.surfaceSlices.isNotEmpty()) {
+				chunks += chunk("SLCE") { out.u32(ir.surfaceSlices.size); ir.surfaceSlices.forEach(::surfaceSlice) }
+			}
 			chunks += chunk("DRAW") { group(ir.renderRoot) }
 			if (ir.textures.pages.isNotEmpty()) chunks += chunk("TEXR", compressible = false) {
 				out.u32(ir.textures.pages.size)
 				for (page in ir.textures.pages) { out.u8(0); out.u32(page.width); out.u32(page.height); out.bytes(page.png.shared()) }
 			}
-			if (ir.physics.groups.isNotEmpty() || ir.physics.fps != null) {
-				// Vertical travel needs version 2 of the chunk, which a runtime that predates it refuses by name.
-				val version = if (P2lrt.usesVertical(ir)) 2 else 1
-				chunks += chunk("PHYS") { physics() }.let { Chunk(it.tag, it.required, it.data, it.compressible, version) }
+			val hasForces = P2lrt.usesPhysicsForces(ir)
+			if (ir.physics.groups.isNotEmpty() || ir.physics.fps != null || hasForces) {
+				val version = when {
+					hasForces -> 3
+					P2lrt.usesVertical(ir) -> 2
+					else -> 1
+				}
+				chunks += chunk("PHYS") { physics(includeForces = version >= 3) }.let { Chunk(it.tag, it.required, it.data, it.compressible, version) }
 			}
 			if (ir.clips.isNotEmpty()) chunks += chunk("CLIP") { out.u32(ir.clips.size); ir.clips.forEach(::clip) }
 			// Events, curves on parts and the rig, and curve fades: optional, so an older runtime plays the clips' parameters.
@@ -229,10 +268,10 @@ public object P2lrt {
 				}
 			}
 			// The document's own hit areas, else those derived from the rig.
-			val hitAreas = ir.hitAreas.ifEmpty { ir.advanced.hitAreas }.map { h -> h to h.meshes.filter { it in meshIndex } }.filter { it.second.isNotEmpty() }
+			val hitAreas = ir.hitAreas.ifEmpty { ir.advanced.hitAreas }.map { h -> h to h.meshes.filter { it in drawableIndex } }.filter { it.second.isNotEmpty() }
 			if (hitAreas.isNotEmpty()) chunks += chunk("HITA", required = false) {
 				out.u32(hitAreas.size)
-				for ((h, meshes) in hitAreas) { out.str(h.id); name(h.name); out.u32(meshes.size); meshes.forEach { out.u32(mesh(it)) } }
+				for ((h, meshes) in hitAreas) { out.str(h.id); name(h.name); out.u32(meshes.size); meshes.forEach { out.u32(drawable(it)) } }
 			}
 			val meshColliders = ir.advanced.meshColliders.filter { it.mesh in meshIndex }
 			if (meshColliders.isNotEmpty()) {
@@ -399,12 +438,8 @@ public object P2lrt {
 			return container(chunks, options)
 		}
 
-		/** The advanced chunks the rig offers, each a `(tag, version, body)` triple: BONE, SKIN, COLL, SIMS. */
+		/** The optional advanced chunks the rig offers: real-time soft-body physics (`COLL`, `SIMS`). */
 		private fun advanced(): List<Triple<String, Int, () -> Unit>> {
-			val arcs = AdvancedData.arcs(ir)
-			val skins = AdvancedData.skins(ir)
-			val byId = ir.advanced.virtualBones.associateBy { it.id }
-			// Simulations whose meshes and parameters all made it into the file, and the colliders they or standalone COLL entries use.
 			val sims = ir.advanced.simulations.filter { sim ->
 				sim.targets.all { it.mesh in meshIndex } && sim.particles.anchorMesh.all { it.isEmpty() || it in meshIndex } &&
 					sim.statics.all { st -> st.parameter in parameterIndex && st.offsets.keys.all { it in meshIndex } }
@@ -412,38 +447,11 @@ public object P2lrt {
 			val colliders = ir.advanced.colliders.filter { c ->
 				(sims.any { c.id in it.colliders } || '#' !in c.id) &&
 					(c.mesh == null || c.mesh in meshIndex) &&
-					(c.deformer == null || c.deformer in deformerIndex || c.deformer in byId)
+					(c.deformer == null || c.deformer in transformIndex)
 			}
-			val bones = (skins.flatMap { it.bones } + arcs.map { it.deformer } + colliders.mapNotNull { it.deformer }.filter { it in byId }).distinct()
-			// The virtual bones the skins, arcs, and colliders use, and the ones above them.
-			val needed = HashSet<String>()
-			fun need(id: String?) { if (id != null && id in byId && needed.add(id)) need(byId.getValue(id).parent) }
-			bones.forEach(::need)
-			val virtual = ir.advanced.virtualBones.filter { it.id in needed }
-			val virtualIndex = virtual.withIndex().associate { it.value.id to deformers.size + it.index }
-			fun bone(id: String?): Int = id?.let { virtualIndex[it] } ?: deformer(id)
 			val colliderIndex = colliders.withIndex().associate { it.value.id to it.index }
 			val groupIndex = ir.physics.groups.withIndex().associate { it.value.id to it.index }
 			return buildList {
-				if (bones.isNotEmpty()) add(Triple("BONE", 1) {
-					extensionHeader(EXACT_LINKS, H2 or H3, arcs.map { bone(it.deformer) })
-					out.u32(virtual.size); virtual.forEach { deformer(it, bone(it.parent)) }
-					out.u32(bones.size); bones.forEach { out.u32(bone(it)); out.str(it) }
-					out.u32(arcs.size)
-					for (a in arcs) { out.u32(bone(a.deformer)); out.u32(parameter(a.parameter)); out.f32(a.centerX); out.f32(a.centerY) }
-				})
-				if (skins.isNotEmpty()) add(Triple("SKIN", 1) {
-					extensionHeader(SKIN, H4)
-					out.u32(skins.size)
-					for (s in skins) {
-						out.u32(mesh(s.mesh))
-						out.u32(s.axes.size); s.axes.forEach { (p, keys) -> out.u32(parameter(p)); out.floats(keys) }
-						out.u32(s.bones.size); s.bones.forEach { out.u32(bone(it)) }
-						out.indices(s.weights?.from ?: Ints.Empty)
-                        out.indices(s.weights?.to ?: Ints.Empty)
-                        out.floats(s.weights?.amount ?: Floats.Empty)
-					}
-				})
 				if (colliders.isNotEmpty()) {
 					val collV2 = colliders.any {
 						it.mode != 0 || it.stiffness != 1f || it.restitution != 0f || it.normalAngle != 90f ||
@@ -453,7 +461,7 @@ public object P2lrt {
 						extensionHeader(COLLISION, H6)
 						out.u32(colliders.size)
 						for (c in colliders) {
-							out.str(c.id); out.bool(c.capsule); out.i32(c.deformer?.let(::bone) ?: -1); out.i32(c.mesh?.let(::mesh) ?: -1)
+							out.str(c.id); out.bool(c.capsule); out.i32(c.deformer?.let(::deformer) ?: -1); out.i32(c.mesh?.let(::mesh) ?: -1)
 							out.u32(c.vertexA); out.u32(c.vertexB)
 							out.f32(c.ax); out.f32(c.ay); out.f32(c.bx); out.f32(c.by); out.f32(c.radiusA); out.f32(c.radiusB); out.f32(c.friction)
 							if (collV2) {
@@ -686,14 +694,68 @@ public object P2lrt {
 			}
 		}
 
+		private fun nativeBone(b: Bone) {
+			out.str(b.id); name(b.name); out.i32(deformer(b.parent)); out.i32(part(b.part))
+			val flags = (if (b.visible) 1 else 0) or (if (b.enabled) 2 else 0) or (if (b.flipX) 4 else 0) or (if (b.flipY) 8 else 0)
+			out.u8(flags)
+			out.f32(b.restX); out.f32(b.restY); out.f32(b.restAngle); out.f32(b.length)
+			grid(b.pivot) { out.f32(it.x); out.f32(it.y); out.f32(it.angle); out.f32(it.scale) }
+			bindings(b.shapes) { s ->
+				out.f32(s.x); out.f32(s.y); out.f32(s.angle); out.f32(s.scale); out.bool(s.flipX); out.bool(s.flipY)
+				out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen)
+			}
+		}
+
+		private fun influence(meshIdx: Int, inf: DeformInfluence) {
+			out.u32(meshIdx)
+			when (val src = inf.source) {
+				is InfluenceSource.Bone -> { out.u8(0); out.i32(boneOnly(src.boneId)) }
+				is InfluenceSource.DeformerChain -> { out.u8(1); out.i32(deformer(src.deformerId)) }
+			}
+			out.u8(inf.blendMode.ordinal)
+			val hasIndices = inf.vertexIndices.size > 0
+			val hasRest = inf.sourceRestPositions != null
+			val hasOffsets = inf.localOffsets != null
+			val hasShapes = inf.localShapes.isNotEmpty()
+			val flags = (if (hasIndices) 1 else 0) or (if (hasRest) 2 else 0) or (if (hasOffsets) 4 else 0) or (if (hasShapes) 8 else 0)
+			out.u8(flags)
+			out.f32(inf.intensity)
+			out.floats(inf.weights)
+			if (hasIndices) out.indices(inf.vertexIndices)
+			out.u16(inf.intensityChannels.size)
+			for (track in inf.intensityChannels) {
+				grid(track) { v -> out.f32((v as? ChannelValue.Scalar)?.value ?: 1f) }
+			}
+			if (hasRest) out.floats(inf.sourceRestPositions!!)
+			if (hasOffsets) grid(inf.localOffsets) { out.floats(it.deltas) }
+			if (hasShapes) bindings(inf.localShapes) { s ->
+				out.floats(s.deltas); out.f32(s.drawOrder); out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen)
+			}
+		}
+
+		private fun surfaceSlice(s: SurfaceSlice) {
+			out.str(s.id); name(s.name); out.u32(mesh(s.meshId))
+			out.u8(s.blend.ordinal); out.u8(s.alphaBlend.ordinal)
+			out.u32(s.maskedBy.size); s.maskedBy.forEach { out.u32(drawable(it)) }
+			val hasUvs = s.uvs != null
+			val flags = (if (s.invertMask) 1 else 0) or (if (s.culling) 2 else 0) or (if (s.visible) 4 else 0) or (if (hasUvs) 8 else 0)
+			out.u8(flags)
+			out.i32(ir.textures.bindings[s.id] ?: s.page)
+			out.indices(s.indices)
+			if (hasUvs) out.floats(s.uvs!!)
+			channels(s.channels)
+			out.f32(s.drawOrder); out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen)
+			bindings(s.shapes) { sh -> out.f32(sh.drawOrder); out.f32(sh.opacity); out.rgb(sh.multiply); out.rgb(sh.screen) }
+		}
+
 		private fun child(ref: ChildRef) = when (ref) {
 			is ChildRef.PartRef -> { out.u8(0); out.u32(part(ref.id)) }
-			is ChildRef.MeshRef -> { out.u8(1); out.u32(mesh(ref.id)) }
+			is ChildRef.MeshRef -> { out.u8(1); out.u32(drawable(ref.id)) }
 		}
 
 		private fun composite(c: Composite) {
 			out.u8(c.blend.ordinal); out.u8(c.alphaBlend.ordinal)
-			out.u32(c.maskedBy.size); c.maskedBy.forEach { out.u32(mesh(it)) }
+			out.u32(c.maskedBy.size); c.maskedBy.forEach { out.u32(drawable(it)) }
 			out.u32(c.maskedByParts.size); c.maskedByParts.forEach { out.u32(part(it)) }
 			out.bool(c.invertMask); out.f32(c.opacity); out.rgb(c.multiply); out.rgb(c.screen)
 		}
@@ -708,7 +770,7 @@ public object P2lrt {
 
 		private fun mesh(m: Mesh) {
 			out.str(m.id); name(m.name); out.i32(deformer(m.parent)); out.u8(m.blend.ordinal); out.u8(m.alphaBlend.ordinal)
-			out.u32(m.maskedBy.size); m.maskedBy.forEach { out.u32(mesh(it)) }
+			out.u32(m.maskedBy.size); m.maskedBy.forEach { out.u32(drawable(it)) }
 			out.u8((if (m.invertMask) 1 else 0) or (if (m.culling) 2 else 0) or (if (m.visible) 4 else 0) or (if (m.geometry != null) 8 else 0))
 			out.i32(ir.textures.bindings[m.id] ?: m.page)
 			m.geometry?.let { g ->
@@ -731,7 +793,7 @@ public object P2lrt {
 			out.bool(g.composite != null); g.composite?.let(::composite)
 			out.u32(g.children.size)
 			for (child in g.children) when (child) {
-				is RenderMesh -> { out.u8(1); out.u32(mesh(child.id)) }
+				is RenderMesh -> { out.u8(1); out.u32(drawable(child.id)) }
 				is RenderGroup -> { out.u8(0); group(child) }
 			}
 		}
@@ -806,6 +868,18 @@ public object P2lrt {
 				deformers.forEach { visit(it, emptySet()) }
 				return ordered.values.toList()
 			}
+			fun bonesParentsFirst(bones: List<Bone>): List<Bone> {
+				val byId = bones.associateBy { it.id }
+				val ordered = LinkedHashMap<String, Bone>()
+				fun visit(b: Bone, path: Set<String>) {
+					if (b.id in ordered) return
+					require(b.id !in path) { "Bone parents form a cycle at ${b.id}" }
+					b.parent?.let { byId[it] }?.let { visit(it, path + b.id) }
+					ordered[b.id] = b
+				}
+				bones.forEach { visit(it, emptySet()) }
+				return ordered.values.toList()
+			}
 		}
 	}
 }
@@ -816,8 +890,9 @@ public object P2lrtTarget : ExportTarget {
 	override val family: TargetFamily = TargetFamily.RIG
 	override val description: String = "PSD2Live runtime rig (.p2lrt)"
 	override val capabilities: CapabilityProfile = CapabilityProfile(
-		warpLattice = true, parameterGrid = 8, blendShapes = true, timeline = true, physics = PhysicsSupport.PARAMETER_PENDULUM,
-		blendModes = ColorBlend.entries.toSet(), masks = MaskSupport.TEXTURE_ALPHA, keyedDrawOrder = true, glue = true, hitAreas = true,
+		bones = true, skinning = true, warpLattice = true, parameterGrid = 8, blendShapes = true, timeline = true,
+		physics = PhysicsSupport.PARAMETER_PENDULUM, blendModes = ColorBlend.entries.toSet(), masks = MaskSupport.TEXTURE_ALPHA,
+		keyedDrawOrder = true, glue = false, hitAreas = true,
 	)
 
 	/**

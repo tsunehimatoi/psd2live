@@ -445,12 +445,16 @@ mod tests {
                 Parameter { id: "AngleZ".into(), name: "AngleZ".into(), min: -30.0, max: 30.0, default: 0.0, repeat: false, blend: false },
             ],
             deformers: vec![],
+            bones: vec![],
             parts: vec![],
             meshes: vec![],
+            surface_slices: vec![],
             glues: vec![],
             render: RenderGroup { part: None, composite: None, channels: Channels::default(), draw_order: 0, children: vec![] },
             textures: vec![],
             physics_fps: 0.0,
+            physics_gravity: [0.0, -1.0],
+            physics_wind: [0.0, 0.0],
             physics: vec![],
             clips: vec![
                 Clip { id: "idle".into(), name: "Idle".into(), group: "Idle".into(), duration: 1.0, fps: 30.0, looping: true, fade_in: Some(0.2), fade_out: Some(0.2), curves: vec![], extras: ClipExtras::default() },
@@ -465,6 +469,7 @@ mod tests {
             user_data: vec![],
             poses: vec![],
             pose_fade_in: 0.0,
+            transform_order: vec![],
         }
     }
 

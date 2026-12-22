@@ -173,6 +173,9 @@ fn mask<'a>(scene: &Scene, ids: &[u32], transform: Affine, width: usize, height:
     for &id in ids {
         let m = id as usize;
         let Some(mesh) = scene.rig.meshes.get(m) else { continue };
+        if !scene.pose.mesh_active.get(m).copied().unwrap_or(true) {
+            continue;
+        }
         let Some(texture) = texture(scene, mesh) else { continue };
         let mut _bounds = None;
         triangles(scene, m, mesh, transform, width, height, mesh.culling, &mut _bounds, |pixel, u, v| {
@@ -283,7 +286,11 @@ fn triangles(
     touched_bounds: &mut Option<(usize, usize, usize, usize)>,
     mut fragment: impl FnMut(usize, f32, f32),
 ) {
-    let (Some(g), Some(p)) = (&mesh.geometry, scene.pose.vertices.get(m)) else { return };
+    let Some(g) = &mesh.geometry else { return };
+    let p = scene.pose.vertices_for(scene.rig, m);
+    if p.is_empty() {
+        return;
+    }
     // A mirroring transform turns every face over.
     let mirrored = transform.a * transform.d - transform.b * transform.c < 0.0;
     for t in g.indices.chunks_exact(3) {

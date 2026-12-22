@@ -128,12 +128,18 @@ fn compare(dir: &Path) -> Result<Report, String> {
             at += n as usize * 4;
             if !opacity.is_nan() { report.opacity = report.opacity.max((pose.opacity[m] - opacity).abs()); }
             if !draw_order.is_nan() { report.draw_order = report.draw_order.max((pose.draw_order[m] - draw_order).abs()); }
-            let got = &pose.vertices[m];
+            let got = pose.vertices_for(&rig, m);
             if got.len() != want.len() {
                 return Err(format!("mesh {} has {} values, expected {}", mesh.id, got.len(), want.len()));
             }
             if env::var("P2L_FRAMES").ok().map_or(false, |v| v == pose_index.to_string()) && m == 0 {
-                for (i, t) in pose.deformers.iter().enumerate() { if let p2l_runtime::Transform::Rotation { .. } = t { eprintln!("  frame {} {:?}", rig.deformers[i].id, t); } }
+                for (i, t) in pose.deformers.iter().enumerate() {
+                    if let p2l_runtime::Transform::Rotation { .. } = t {
+                        if let Some(d) = rig.deformers.get(i) {
+                            eprintln!("  frame {} {:?}", d.id, t);
+                        }
+                    }
+                }
             }
             if env::var("P2L_DEBUG").is_ok() {
                 let e = got.iter().zip(&want).map(|(g, w)| (g - w).abs()).fold(0f32, f32::max);

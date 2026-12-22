@@ -1813,7 +1813,14 @@ pub unsafe extern "C" fn p2l_mesh_name(handle: *const Handle, index: u32) -> *co
 
 #[no_mangle]
 pub unsafe extern "C" fn p2l_mesh_vertex_count(handle: *const Handle, index: u32) -> u32 {
-    with!(handle, 0, |h| h.model.rig.meshes.get(index as usize).map_or(0, |m| m.vertex_count() as u32))
+    with!(handle, 0, |h| {
+        let i = index as usize;
+        if i >= h.model.rig.meshes.len() {
+            return 0;
+        }
+        let host = h.model.rig.host_mesh_index(i);
+        h.model.rig.meshes.get(host).map_or(0, |m| m.vertex_count() as u32)
+    })
 }
 
 /// Texture coordinates, two per vertex.
@@ -1877,7 +1884,14 @@ pub unsafe extern "C" fn p2l_mesh_masks(handle: *const Handle, index: u32, out: 
 /// Deformed vertices in canvas pixels (y down), two per vertex, from the last evaluation.
 #[no_mangle]
 pub unsafe extern "C" fn p2l_mesh_vertices(handle: *const Handle, index: u32) -> *const f32 {
-    with!(handle, ptr::null(), |h| h.evaluator.pose.vertices.get(index as usize).map_or(ptr::null(), |v| v.as_ptr()))
+    with!(handle, ptr::null(), |h| {
+        let i = index as usize;
+        if i >= h.model.rig.meshes.len() {
+            return ptr::null();
+        }
+        let host = h.model.rig.host_mesh_index(i);
+        h.evaluator.pose.vertices.get(host).map_or(ptr::null(), |v| v.as_ptr())
+    })
 }
 
 /// The mesh's opacity at the last evaluation; NaN for no such mesh.
