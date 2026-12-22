@@ -1302,6 +1302,7 @@ internal class WorkspaceStore(
         if (existing != null && linkRaster(existing, path)) { stored.add(path); return hash }
         val bytes = io.github.psd2live.codec.image.PngCodec.write(
             io.github.psd2live.document.art.RasterImage(width, height, rgba),
+            compressionLevel = java.util.zip.Deflater.BEST_SPEED,
         )
         writeImmutable(path, bytes)
 		stored.add(path)

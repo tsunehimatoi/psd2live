@@ -101,22 +101,13 @@ public object PngCodec : RasterCodec {
 	 * @param RasterImage model The image to encode.
 	 * @return ByteArray The complete `.png` file.
 	 */
-	override fun write(model: RasterImage): ByteArray {
-		val out = Buffer()
-		out.write(PNG_SIGNATURE)
+	override fun write(model: RasterImage): ByteArray = write(model, compressionLevel = -1)
 
-		// PNG spec §11.2.2 IHDR: width, height, bitDepth=8, colourType=6 (RGBA), compression=0, filter=0, interlace=0.
-		val ihdr = Buffer()
-		ihdr.writeInt(model.width)
-		ihdr.writeInt(model.height)
-		ihdr.writeByte(8)
-		ihdr.writeByte(COLOR_RGBA)
-		ihdr.writeByte(0)
-		ihdr.writeByte(0)
-		ihdr.writeByte(0)
-		writeChunk(out, "IHDR", ihdr.readByteArray())
-
-		// Raw filtered scanlines: a leading filter byte (0=None) then width*4 RGBA bytes per row.
+	/**
+	 * Encodes a [RasterImage] as an 8-bit RGBA (color type 6), non-interlaced PNG at [compressionLevel]
+	 * (e.g. [java.util.zip.Deflater.BEST_SPEED] for fast lossless persistence).
+	 */
+	public fun write(model: RasterImage, compressionLevel: Int): ByteArray {
 		val rowBytes = model.width * 4
 		val filtered = ByteArray(model.height * (1 + rowBytes))
 		var destination = 0
@@ -127,9 +118,36 @@ public object PngCodec : RasterCodec {
 			destination += rowBytes
 			source += rowBytes
 		}
-		writeChunk(out, "IDAT", deflateIdat(filtered))
-		writeChunk(out, "IEND", ByteArray(0))
-		return out.readByteArray()
+		val idat = deflateIdat(filtered, compressionLevel)
+		val ihdr = byteArrayOf(
+			(model.width ushr 24).toByte(), (model.width ushr 16).toByte(), (model.width ushr 8).toByte(), model.width.toByte(),
+			(model.height ushr 24).toByte(), (model.height ushr 16).toByte(), (model.height ushr 8).toByte(), model.height.toByte(),
+			8, COLOR_RGBA.toByte(), 0, 0, 0,
+		)
+		val totalSize = PNG_SIGNATURE.size + (12 + ihdr.size) + (12 + idat.size) + 12
+		val out = ByteArray(totalSize)
+		var pos = 0
+		PNG_SIGNATURE.copyInto(out, pos); pos += PNG_SIGNATURE.size
+		pos = putChunk(out, pos, IHDR_BYTES, ihdr)
+		pos = putChunk(out, pos, IDAT_BYTES, idat)
+		putChunk(out, pos, IEND_BYTES, EMPTY_BYTES)
+		return out
+	}
+
+	private val IHDR_BYTES = byteArrayOf('I'.code.toByte(), 'H'.code.toByte(), 'D'.code.toByte(), 'R'.code.toByte())
+	private val IDAT_BYTES = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), 'A'.code.toByte(), 'T'.code.toByte())
+	private val IEND_BYTES = byteArrayOf('I'.code.toByte(), 'E'.code.toByte(), 'N'.code.toByte(), 'D'.code.toByte())
+	private val EMPTY_BYTES = ByteArray(0)
+
+	private fun putChunk(out: ByteArray, start: Int, typeBytes: ByteArray, data: ByteArray): Int {
+		var p = start
+		val len = data.size
+		out[p++] = (len ushr 24).toByte(); out[p++] = (len ushr 16).toByte(); out[p++] = (len ushr 8).toByte(); out[p++] = len.toByte()
+		typeBytes.copyInto(out, p); p += 4
+		if (len > 0) { data.copyInto(out, p); p += len }
+		val crc = crc32Of(typeBytes, data).toInt()
+		out[p++] = (crc ushr 24).toByte(); out[p++] = (crc ushr 16).toByte(); out[p++] = (crc ushr 8).toByte(); out[p++] = crc.toByte()
+		return p
 	}
 
 	/** The IHDR fields the decoder needs. */

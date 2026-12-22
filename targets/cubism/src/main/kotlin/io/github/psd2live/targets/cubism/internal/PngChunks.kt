@@ -141,4 +141,4 @@ internal fun inflateIdat(bytes: ByteArray, offset: Int, length: Int, expectedSiz
  * @param ByteArray data The raw, filtered scanline bytes.
  * @return ByteArray The zlib-wrapped deflate stream.
  */
-internal fun deflateIdat(data: ByteArray): ByteArray = deflateZlib(data)
+internal fun deflateIdat(data: ByteArray, level: Int = -1): ByteArray = deflateZlib(data, level)

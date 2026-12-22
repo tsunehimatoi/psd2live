@@ -551,43 +551,38 @@ internal object Cmo3ImageChainBuilder {
 				continue
 			}
 			val winding = if (doubledArea > 0.0) 1.0 else -1.0
-			val firstColumn = kotlin.math.floor(minOf(cornerAx, cornerBx, cornerCx)).toInt().coerceIn(0, cropWidth - 1) - 1
-			val lastColumn = kotlin.math.ceil(maxOf(cornerAx, cornerBx, cornerCx)).toInt().coerceIn(0, cropWidth - 1) + 1
-			val firstRow = kotlin.math.floor(minOf(cornerAy, cornerBy, cornerCy)).toInt().coerceIn(0, cropHeight - 1) - 1
-			val lastRow = kotlin.math.ceil(maxOf(cornerAy, cornerBy, cornerCy)).toInt().coerceIn(0, cropHeight - 1) + 1
-			for (rowIndex in maxOf(0, firstRow)..minOf(cropHeight - 1, lastRow)) {
-				val pointY = rowIndex + 0.5
-				for (columnIndex in maxOf(0, firstColumn)..minOf(cropWidth - 1, lastColumn)) {
-					val flatIndex = rowIndex * cropWidth + columnIndex
-					if (covered[flatIndex]) {
-						continue
-					}
-					val pointX = columnIndex + 0.5
-					if (overlapsEdge(cornerAx, cornerAy, cornerBx, cornerBy, pointX, pointY, winding) &&
-						overlapsEdge(cornerBx, cornerBy, cornerCx, cornerCy, pointX, pointY, winding) &&
-						overlapsEdge(cornerCx, cornerCy, cornerAx, cornerAy, pointX, pointY, winding)
-					) {
+			val firstColumn = maxOf(0, kotlin.math.floor(minOf(cornerAx, cornerBx, cornerCx)).toInt().coerceIn(0, cropWidth - 1) - 1)
+			val lastColumn = minOf(cropWidth - 1, kotlin.math.ceil(maxOf(cornerAx, cornerBx, cornerCx)).toInt().coerceIn(0, cropWidth - 1) + 1)
+			val firstRow = maxOf(0, kotlin.math.floor(minOf(cornerAy, cornerBy, cornerCy)).toInt().coerceIn(0, cropHeight - 1) - 1)
+			val lastRow = minOf(cropHeight - 1, kotlin.math.ceil(maxOf(cornerAy, cornerBy, cornerCy)).toInt().coerceIn(0, cropHeight - 1) + 1)
+			// Precompute linear edge equations e(x, y) = dxStep * x + dyStep * y + c >= 0 once per triangle.
+			val ex0 = cornerBx - cornerAx; val ey0 = cornerBy - cornerAy
+			val dx0 = -winding * ey0; val dy0 = winding * ex0
+			val c0 = winding * (ey0 * cornerAx - ex0 * cornerAy) + 0.5 * (kotlin.math.abs(ex0) + kotlin.math.abs(ey0))
+			val ex1 = cornerCx - cornerBx; val ey1 = cornerCy - cornerBy
+			val dx1 = -winding * ey1; val dy1 = winding * ex1
+			val c1 = winding * (ey1 * cornerBx - ex1 * cornerBy) + 0.5 * (kotlin.math.abs(ex1) + kotlin.math.abs(ey1))
+			val ex2 = cornerAx - cornerCx; val ey2 = cornerAy - cornerCy
+			val dx2 = -winding * ey2; val dy2 = winding * ex2
+			val c2 = winding * (ey2 * cornerCx - ex2 * cornerCy) + 0.5 * (kotlin.math.abs(ex2) + kotlin.math.abs(ey2))
+			val startX = firstColumn + 0.5
+			var rowE0 = dx0 * startX + dy0 * (firstRow + 0.5) + c0
+			var rowE1 = dx1 * startX + dy1 * (firstRow + 0.5) + c1
+			var rowE2 = dx2 * startX + dy2 * (firstRow + 0.5) + c2
+			for (rowIndex in firstRow..lastRow) {
+				var e0 = rowE0; var e1 = rowE1; var e2 = rowE2
+				val rowBase = rowIndex * cropWidth
+				for (columnIndex in firstColumn..lastColumn) {
+					val flatIndex = rowBase + columnIndex
+					if (!covered[flatIndex] && e0 >= 0.0 && e1 >= 0.0 && e2 >= 0.0) {
 						covered[flatIndex] = true
 					}
+					e0 += dx0; e1 += dx1; e2 += dx2
 				}
+				rowE0 += dy0; rowE1 += dy1; rowE2 += dy2
 			}
 		}
 		return dilate(covered, cropWidth, cropHeight, COVERAGE_BLEED_MARGIN)
-	}
-
-	private fun overlapsEdge(
-		fromX: Double,
-		fromY: Double,
-		toX: Double,
-		toY: Double,
-		pointX: Double,
-		pointY: Double,
-		winding: Double,
-	): Boolean {
-		val edgeX = toX - fromX
-		val edgeY = toY - fromY
-		val edgeValue = winding * (edgeX * (pointY - fromY) - edgeY * (pointX - fromX))
-		return edgeValue + 0.5 * (kotlin.math.abs(edgeX) + kotlin.math.abs(edgeY)) >= 0.0
 	}
 
 	private fun dilate(covered: BooleanArray, width: Int, height: Int, margin: Int): BooleanArray {

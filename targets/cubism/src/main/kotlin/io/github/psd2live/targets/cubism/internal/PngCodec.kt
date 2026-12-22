@@ -51,6 +51,7 @@ internal object PngCodec {
 	 * @return RasterImage The decoded image.
 	 */
 	fun read(bytes: ByteArray): RasterImage {
+		tryReadFast8Bit(bytes)?.let { return it }
 		val chunks = readChunks(bytes)
 		val ihdrChunk = chunks.firstOrNull { it.type == "IHDR" } ?: throw IllegalArgumentException("PNG has no IHDR")
 		val header = parseHeader(ihdrChunk.data)
@@ -97,22 +98,7 @@ internal object PngCodec {
 	 * @param RasterImage model The image to encode.
 	 * @return ByteArray The complete `.png` file.
 	 */
-	fun write(model: RasterImage): ByteArray {
-		val out = Buffer()
-		out.write(PNG_SIGNATURE)
-
-		// PNG spec §11.2.2 IHDR: width, height, bitDepth=8, colourType=6 (RGBA), compression=0, filter=0, interlace=0.
-		val ihdr = Buffer()
-		ihdr.writeInt(model.width)
-		ihdr.writeInt(model.height)
-		ihdr.writeByte(8)
-		ihdr.writeByte(COLOR_RGBA)
-		ihdr.writeByte(0)
-		ihdr.writeByte(0)
-		ihdr.writeByte(0)
-		writeChunk(out, "IHDR", ihdr.readByteArray())
-
-		// Raw filtered scanlines: a leading filter byte (0=None) then width*4 RGBA bytes per row.
+	fun write(model: RasterImage, compressionLevel: Int = java.util.zip.Deflater.BEST_SPEED): ByteArray {
 		val rowBytes = model.width * 4
 		val filtered = ByteArray(model.height * (1 + rowBytes))
 		var destination = 0
@@ -123,9 +109,167 @@ internal object PngCodec {
 			destination += rowBytes
 			source += rowBytes
 		}
-		writeChunk(out, "IDAT", deflateIdat(filtered))
-		writeChunk(out, "IEND", ByteArray(0))
-		return out.readByteArray()
+		val idat = deflateIdat(filtered, compressionLevel)
+		val ihdr = byteArrayOf(
+			(model.width ushr 24).toByte(), (model.width ushr 16).toByte(), (model.width ushr 8).toByte(), model.width.toByte(),
+			(model.height ushr 24).toByte(), (model.height ushr 16).toByte(), (model.height ushr 8).toByte(), model.height.toByte(),
+			8, COLOR_RGBA.toByte(), 0, 0, 0,
+		)
+		val totalSize = PNG_SIGNATURE.size + (12 + ihdr.size) + (12 + idat.size) + 12
+		val out = ByteArray(totalSize)
+		var pos = 0
+		PNG_SIGNATURE.copyInto(out, pos); pos += PNG_SIGNATURE.size
+		pos = putChunk(out, pos, IHDR_BYTES, ihdr)
+		pos = putChunk(out, pos, IDAT_BYTES, idat)
+		putChunk(out, pos, IEND_BYTES, EMPTY_BYTES)
+		return out
+	}
+
+	private val IHDR_BYTES = byteArrayOf('I'.code.toByte(), 'H'.code.toByte(), 'D'.code.toByte(), 'R'.code.toByte())
+	private val IDAT_BYTES = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), 'A'.code.toByte(), 'T'.code.toByte())
+	private val IEND_BYTES = byteArrayOf('I'.code.toByte(), 'E'.code.toByte(), 'N'.code.toByte(), 'D'.code.toByte())
+	private val EMPTY_BYTES = ByteArray(0)
+
+	private fun putChunk(out: ByteArray, start: Int, typeBytes: ByteArray, data: ByteArray): Int {
+		var p = start
+		val len = data.size
+		out[p++] = (len ushr 24).toByte(); out[p++] = (len ushr 16).toByte(); out[p++] = (len ushr 8).toByte(); out[p++] = len.toByte()
+		typeBytes.copyInto(out, p); p += 4
+		if (len > 0) { data.copyInto(out, p); p += len }
+		val crc = crc32Of(typeBytes, data).toInt()
+		out[p++] = (crc ushr 24).toByte(); out[p++] = (crc ushr 16).toByte(); out[p++] = (crc ushr 8).toByte(); out[p++] = crc.toByte()
+		return p
+	}
+
+	/**
+	 * Streaming fast path for 8-bit non-interlaced RGBA (color type 6) without tRNS: verifies every
+	 * chunk CRC with hardware CRC32, inflates IDAT in 64 KB chunks, and unfilters directly in-place
+	 * into the destination RGBA buffer (zero chunk copies, zero intermediate raw scanline buffer).
+	 */
+	private fun tryReadFast8Bit(bytes: ByteArray): RasterImage? {
+		if (!matchesPngSignature(bytes)) return null
+		var cursor = PNG_SIGNATURE.size
+		var width = 0
+		var height = 0
+		var hasIhdr = false
+		val idatRanges = ArrayList<IntArray>(4)
+		val crc = java.util.zip.CRC32()
+		while (cursor + 8 <= bytes.size) {
+			val length = readU32BE(bytes, cursor).toInt()
+			val typeStart = cursor + 4
+			val dataStart = cursor + 8
+			val dataEnd = dataStart + length
+			if (length < 0 || dataEnd + 4 > bytes.size) return null
+			val storedCrc = readU32BE(bytes, dataEnd)
+			crc.reset()
+			crc.update(bytes, typeStart, 4 + length)
+			if (crc.value != storedCrc) return null
+			val b0 = bytes[typeStart]; val b1 = bytes[typeStart + 1]; val b2 = bytes[typeStart + 2]; val b3 = bytes[typeStart + 3]
+			if (b0 == 'I'.code.toByte() && b1 == 'H'.code.toByte() && b2 == 'D'.code.toByte() && b3 == 'R'.code.toByte()) {
+				if (length < 13) return null
+				width = readU32BE(bytes, dataStart).toInt()
+				height = readU32BE(bytes, dataStart + 4).toInt()
+				val bitDepth = bytes[dataStart + 8].toInt() and 0xFF
+				val colorType = bytes[dataStart + 9].toInt() and 0xFF
+				val interlace = bytes[dataStart + 12].toInt() and 0xFF
+				if (width <= 0 || height <= 0 || width.toLong() * height * 4 > Int.MAX_VALUE) return null
+				if (bitDepth != 8 || colorType != COLOR_RGBA || interlace != 0) return null
+				hasIhdr = true
+			} else if (b0 == 'I'.code.toByte() && b1 == 'D'.code.toByte() && b2 == 'A'.code.toByte() && b3 == 'T'.code.toByte()) {
+				idatRanges.add(intArrayOf(dataStart, length))
+			} else if (b0 == 't'.code.toByte() && b1 == 'R'.code.toByte() && b2 == 'N'.code.toByte() && b3 == 'S'.code.toByte()) {
+				return null
+			} else if (b0 == 'I'.code.toByte() && b1 == 'E'.code.toByte() && b2 == 'N'.code.toByte() && b3 == 'D'.code.toByte()) {
+				break
+			}
+			cursor = dataEnd + 4
+		}
+		if (!hasIhdr || idatRanges.isEmpty()) return null
+		val stride = width * 4
+		val out = ByteArray(stride * height)
+		val chunkBuf = ByteArray(65_536)
+		var bufPos = 0
+		var bufEnd = 0
+		var idatIdx = 0
+		val inflater = java.util.zip.Inflater()
+		try {
+			fun refill(): Boolean {
+				bufPos = 0; bufEnd = 0
+				while (bufEnd == 0) {
+					val n = inflater.inflate(chunkBuf, 0, chunkBuf.size)
+					if (n > 0) { bufEnd = n; return true }
+					if (inflater.finished() || inflater.needsDictionary()) return false
+					if (inflater.needsInput()) {
+						if (idatIdx == idatRanges.size) return false
+						val seg = idatRanges[idatIdx++]
+						inflater.setInput(bytes, seg[0], seg[1])
+					}
+				}
+				return true
+			}
+			for (y in 0 until height) {
+				if (bufPos == bufEnd && !refill()) return null
+				val filterType = chunkBuf[bufPos++].toInt() and 0xFF
+				val rowStart = y * stride
+				var copied = 0
+				while (copied < stride) {
+					if (bufPos == bufEnd && !refill()) return null
+					val take = minOf(stride - copied, bufEnd - bufPos)
+					chunkBuf.copyInto(out, rowStart + copied, bufPos, bufPos + take)
+					bufPos += take
+					copied += take
+				}
+				if (!unfilterRgbaInPlace(out, rowStart, stride, filterType, y > 0)) return null
+			}
+		} catch (_: java.util.zip.DataFormatException) {
+			return null
+		} finally {
+			inflater.end()
+		}
+		return RasterImage(width, height, out)
+	}
+
+	private fun unfilterRgbaInPlace(out: ByteArray, rowStart: Int, stride: Int, filterType: Int, hasPrev: Boolean): Boolean {
+		when (filterType) {
+			FILTER_NONE -> return true
+			FILTER_SUB -> {
+				for (i in 4 until stride) {
+					out[rowStart + i] = ((out[rowStart + i].toInt() and 0xFF) + (out[rowStart + i - 4].toInt() and 0xFF)).toByte()
+				}
+			}
+			FILTER_UP -> {
+				if (hasPrev) {
+					val prevStart = rowStart - stride
+					for (i in 0 until stride) {
+						out[rowStart + i] = ((out[rowStart + i].toInt() and 0xFF) + (out[prevStart + i].toInt() and 0xFF)).toByte()
+					}
+				}
+			}
+			FILTER_AVERAGE -> {
+				val prevStart = rowStart - stride
+				for (i in 0 until stride) {
+					val left = if (i >= 4) out[rowStart + i - 4].toInt() and 0xFF else 0
+					val up = if (hasPrev) out[prevStart + i].toInt() and 0xFF else 0
+					out[rowStart + i] = ((out[rowStart + i].toInt() and 0xFF) + ((left + up) ushr 1)).toByte()
+				}
+			}
+			FILTER_PAETH -> {
+				val prevStart = rowStart - stride
+				for (i in 0 until stride) {
+					val a = if (i >= 4) out[rowStart + i - 4].toInt() and 0xFF else 0
+					val b = if (hasPrev) out[prevStart + i].toInt() and 0xFF else 0
+					val c = if (hasPrev && i >= 4) out[prevStart + i - 4].toInt() and 0xFF else 0
+					val p = a + b - c
+					val pa = kotlin.math.abs(p - a)
+					val pb = kotlin.math.abs(p - b)
+					val pc = kotlin.math.abs(p - c)
+					val pred = if (pa <= pb && pa <= pc) a else if (pb <= pc) b else c
+					out[rowStart + i] = ((out[rowStart + i].toInt() and 0xFF) + pred).toByte()
+				}
+			}
+			else -> return false
+		}
+		return true
 	}
 
 	/** The IHDR fields the decoder needs. */

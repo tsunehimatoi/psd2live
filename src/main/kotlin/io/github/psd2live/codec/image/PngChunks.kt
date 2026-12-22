@@ -1,7 +1,6 @@
 package io.github.psd2live.codec.image
 
 import okio.Buffer
-import io.github.psd2live.codec.binary.Crc32
 import io.github.psd2live.codec.binary.deflateZlib
 import io.github.psd2live.codec.binary.inflateZlib
 
@@ -97,7 +96,7 @@ internal fun readChunks(bytes: ByteArray): List<PngChunk> {
  * @return Long The CRC-32 value.
  */
 internal fun crc32Of(type: ByteArray, data: ByteArray): Long {
-	val crc = Crc32()
+	val crc = java.util.zip.CRC32()
 	crc.update(type)
 	crc.update(data)
 	return crc.value
@@ -144,4 +143,4 @@ internal fun inflateIdat(bytes: ByteArray, offset: Int, length: Int, expectedSiz
  * @param ByteArray data The raw, filtered scanline bytes.
  * @return ByteArray The zlib-wrapped deflate stream.
  */
-internal fun deflateIdat(data: ByteArray): ByteArray = deflateZlib(data)
+internal fun deflateIdat(data: ByteArray, level: Int = -1): ByteArray = deflateZlib(data, level)

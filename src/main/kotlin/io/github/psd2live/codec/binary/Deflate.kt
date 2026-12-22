@@ -1,12 +1,9 @@
 package io.github.psd2live.codec.binary
 
-import okio.Buffer
-import okio.Deflater
-import okio.DeflaterSink
-import okio.IOException
-import okio.Inflater
-import okio.InflaterSource
-import okio.buffer
+import java.io.ByteArrayOutputStream
+import java.util.zip.DataFormatException
+import java.util.zip.Deflater
+import java.util.zip.Inflater
 
 /*
  * DEFLATE for the raster codecs and the CMO3 CAFF container.
@@ -55,7 +52,8 @@ internal fun inflateRawDeflate(source: ByteArray, sourceOffset: Int, sourceLengt
  * @param ByteArray source The raw bytes to compress.
  * @return ByteArray The zlib-wrapped deflate stream.
  */
-internal fun deflateZlib(source: ByteArray): ByteArray = deflate(source, DEFAULT_COMPRESSION_LEVEL, rawDeflate = false)
+internal fun deflateZlib(source: ByteArray, level: Int = DEFAULT_COMPRESSION_LEVEL): ByteArray =
+	deflate(source, level, rawDeflate = false)
 
 /**
  * Compresses [source] to a raw (unwrapped) deflate stream, for embedding as a ZIP entry's payload.
@@ -81,34 +79,40 @@ private fun inflate(source: ByteArray, sourceOffset: Int, sourceLength: Int, max
 		return ByteArray(0)
 	}
 	val available = minOf(sourceLength, source.size - sourceOffset)
-	val compressed = Buffer().write(source, sourceOffset, available)
-	// A raw stream has no trailer, and zlib wants a byte of lookahead past the final block to notice
-	// it is finished; without it the inflater asks for more input at the very end and okio raises EOF.
-	// java.util.zip documents the same "extra dummy byte" requirement for its nowrap mode.
-	if (rawDeflate) {
-		compressed.writeByte(0)
-	}
-	val inflated = Buffer()
-	val inflaterSource = InflaterSource(compressed, Inflater(rawDeflate))
+	val inflater = Inflater(rawDeflate)
 	try {
-		while (inflated.size < maximumSize) {
-			if (inflaterSource.read(inflated, maximumSize - inflated.size) == -1L) {
+		inflater.setInput(source, sourceOffset, available)
+		var dummyFed = false
+		val chunk = ByteArray(minOf(maximumSize, 65_536))
+		val out = ByteArrayOutputStream(minOf(maximumSize, maxOf(available * 2, 4096)))
+		var total = 0
+		while (total < maximumSize && !inflater.finished()) {
+			val n = inflater.inflate(chunk, 0, minOf(chunk.size, maximumSize - total))
+			if (n > 0) {
+				out.write(chunk, 0, n)
+				total += n
+			} else if (inflater.finished()) {
 				break
+			} else if (inflater.needsDictionary()) {
+				throw IllegalArgumentException("compressed stream requires preset dictionary")
+			} else if (inflater.needsInput()) {
+				if (rawDeflate && !dummyFed) {
+					dummyFed = true
+					inflater.setInput(DUMMY_ZERO)
+				} else {
+					throw IllegalArgumentException("compressed stream is truncated or corrupt")
+				}
 			}
 		}
-	} catch (failure: IOException) {
+		return out.toByteArray()
+	} catch (failure: DataFormatException) {
 		throw IllegalArgumentException("compressed stream is truncated or corrupt", failure)
 	} finally {
-		// Releases the inflater.  On a truncated stream close() can itself raise, which must not mask
-		// the bytes already recovered.
-		try {
-			inflaterSource.close()
-		} catch (_: IOException) {
-			// Already best-effort.
-		}
+		inflater.end()
 	}
-	return inflated.readByteArray()
 }
+
+private val DUMMY_ZERO = byteArrayOf(0)
 
 /**
  * The shared deflate path.
@@ -119,10 +123,18 @@ private fun inflate(source: ByteArray, sourceOffset: Int, sourceLength: Int, max
  * @return ByteArray The compressed stream.
  */
 private fun deflate(source: ByteArray, level: Int, rawDeflate: Boolean): ByteArray {
-	val deflated = Buffer()
-	val sink = DeflaterSink(deflated, Deflater(level, rawDeflate)).buffer()
-	sink.write(source)
-	// Finishes the stream and releases the deflater.
-	sink.close()
-	return deflated.readByteArray()
+	val deflater = Deflater(level, rawDeflate)
+	try {
+		deflater.setInput(source)
+		deflater.finish()
+		val out = ByteArrayOutputStream(maxOf(source.size / 3, 256))
+		val buf = ByteArray(65_536)
+		while (!deflater.finished()) {
+			val n = deflater.deflate(buf)
+			if (n > 0) out.write(buf, 0, n)
+		}
+		return out.toByteArray()
+	} finally {
+		deflater.end()
+	}
 }

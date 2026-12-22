@@ -8,8 +8,7 @@ import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceLayer
 import io.github.psd2live.document.art.isFullyTransparent
-import java.util.Collections
-import java.util.WeakHashMap
+import io.github.psd2live.util.IdentityWeakCache
 
 /**
  * The canvas-resolution view of a layer whose raster is not one pixel per canvas unit over its integer bounds.
@@ -29,15 +28,21 @@ import java.util.WeakHashMap
  */
 internal object CanvasDensity {
 	private data class Key(val bounds: LayerBounds, val rect: LayerCanvasRect?)
-	private val proxies = Collections.synchronizedMap(WeakHashMap<ByteArray, Pair<Key, LayerRaster>>())
-	private val aligned = Collections.synchronizedMap(WeakHashMap<ByteArray, Pair<Key, LayerRaster>>())
+	private val proxyStripes = Array(16) { IdentityWeakCache<ByteArray, Pair<Key, LayerRaster>>() }
+	private val alignedStripes = Array(16) { IdentityWeakCache<ByteArray, Pair<Key, LayerRaster>>() }
 
-	/** Whether [layer]'s raster is not its integer bounds at one pixel per canvas unit. */
+	private fun proxyCache(rgba: ByteArray) = proxyStripes[System.identityHashCode(rgba) and 15]
+	private fun alignedCache(rgba: ByteArray) = alignedStripes[System.identityHashCode(rgba) and 15]
+
+	/** Whether [layer]'s raster is denser than (or offset from) its integer bounds within the canvas pixel budget. */
 	fun dense(layer: SourceLayer): Boolean {
 		if (layer is CanvasDensityLayer) return false
 		val raster = layer.raster
 		if (raster.width <= 0 || raster.height <= 0 || layer.bounds.width <= 0 || layer.bounds.height <= 0) return false
 		if (raster.width == layer.bounds.width && raster.height == layer.bounds.height && layer.storedCanvasRect == null) return false
+		val boundsPixels = layer.bounds.width.toLong() * layer.bounds.height.toLong()
+		if (boundsPixels > LayerSizeBudget.MAX_PIXELS) return false
+		if (layer.storedCanvasRect == null && raster.width <= layer.bounds.width && raster.height <= layer.bounds.height) return false
 		return !raster.isFullyTransparent()
 	}
 
@@ -45,16 +50,21 @@ internal object CanvasDensity {
 	fun canvasLayer(layer: SourceLayer): SourceLayer {
 		if (!dense(layer)) return layer
 		val key = Key(layer.bounds, layer.storedCanvasRect)
-		proxies[layer.raster.rgba]?.takeIf { it.first == key }?.let { return CanvasDensityLayer(layer, it.second) }
+		val cache = proxyCache(layer.raster.rgba)
+		val cached = cache.getOrPut(layer.raster.rgba) { key to canvasRaster(layer) }
+		if (cached.first == key) return CanvasDensityLayer(layer, cached.second)
 		val raster = canvasRaster(layer)
-		proxies[layer.raster.rgba] = key to raster
+		cache.put(layer.raster.rgba, key to raster)
 		return CanvasDensityLayer(layer, raster)
 	}
 
 	/** [layer]'s raster resampled onto its integer bounds, one pixel per canvas unit; outside its rectangle is transparent. */
 	fun canvasRaster(layer: SourceLayer): LayerRaster {
-		val space = LayerSpace.of(layer)
 		val bounds = layer.bounds
+		if (bounds.width <= 0 || bounds.height <= 0 || bounds.width.toLong() * bounds.height.toLong() > LayerSizeBudget.MAX_PIXELS) {
+			return layer.raster
+		}
+		val space = LayerSpace.of(layer)
 		val rgba = RasterResample.resample(layer.raster.rgba, layer.raster.width, layer.raster.height, bounds.width, bounds.height,
 			((bounds.left - space.left) * space.scaleX).toDouble(), space.scaleX.toDouble(),
 			((bounds.top - space.top) * space.scaleY).toDouble(), space.scaleY.toDouble())
@@ -70,15 +80,20 @@ internal object CanvasDensity {
 	fun alignedRaster(layer: SourceLayer): LayerRaster {
 		val rect = layer.storedCanvasRect ?: return layer.raster
 		val key = Key(layer.bounds, rect)
-		aligned[layer.raster.rgba]?.takeIf { it.first == key }?.let { return it.second }
-		val space = LayerSpace.of(layer)
-		val bounds = layer.bounds
-		val width = Math.round(bounds.width * space.scaleX.toDouble()).toInt().coerceAtLeast(1)
-		val height = Math.round(bounds.height * space.scaleY.toDouble()).toInt().coerceAtLeast(1)
-		val rgba = RasterResample.resample(layer.raster.rgba, layer.raster.width, layer.raster.height, width, height,
-			(bounds.left - space.left) * space.scaleX.toDouble(), space.scaleX.toDouble() * bounds.width / width,
-			(bounds.top - space.top) * space.scaleY.toDouble(), space.scaleY.toDouble() * bounds.height / height)
-		return LayerRaster(width, height, rgba).also { aligned[layer.raster.rgba] = key to it }
+		val cache = alignedCache(layer.raster.rgba)
+		val compute: () -> LayerRaster = {
+			val space = LayerSpace.of(layer)
+			val bounds = layer.bounds
+			val width = Math.round(bounds.width * space.scaleX.toDouble()).toInt().coerceAtLeast(1)
+			val height = Math.round(bounds.height * space.scaleY.toDouble()).toInt().coerceAtLeast(1)
+			val rgba = RasterResample.resample(layer.raster.rgba, layer.raster.width, layer.raster.height, width, height,
+				(bounds.left - space.left) * space.scaleX.toDouble(), space.scaleX.toDouble() * bounds.width / width,
+				(bounds.top - space.top) * space.scaleY.toDouble(), space.scaleY.toDouble() * bounds.height / height)
+			LayerRaster(width, height, rgba)
+		}
+		val cached = cache.getOrPut(layer.raster.rgba) { key to compute() }
+		if (cached.first == key) return cached.second
+		return compute().also { cache.put(layer.raster.rgba, key to it) }
 	}
 }
 

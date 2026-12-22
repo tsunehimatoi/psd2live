@@ -75,23 +75,31 @@ internal object ZstdFrameCodec {
 
 	fun compress(bytes: ByteArray, level: Int = LEVEL_INCREMENTAL, forceDeflate: Boolean = false): Pair<PackFrameCodec, ByteArray> {
 		if (bytes.isEmpty()) return PackFrameCodec.RAW to bytes
+		val effectiveLevel = if (level < LEVEL_REPACK && bytes.size >= 512 * 1024) 1 else level
 		if (!forceDeflate && isZstdAvailable) {
 			val compressed = runCatching {
-				if (level >= LEVEL_REPACK && bytes.size >= 256 * 1024) {
+				if (effectiveLevel >= LEVEL_REPACK && bytes.size >= 256 * 1024) {
 					ZstdCompressCtx().use { ctx ->
-						ctx.setLevel(level)
+						ctx.setLevel(effectiveLevel)
 						ctx.setLong(22)
 						ctx.compress(bytes)
 					}
 				} else {
-					Zstd.compress(bytes, level)
+					Zstd.compress(bytes, effectiveLevel)
 				}
 			}.getOrNull()
 			if (compressed != null) {
 				return if (compressed.size < bytes.size) PackFrameCodec.ZSTD to compressed else PackFrameCodec.RAW to bytes
 			}
 		}
-		val deflated = deflate(bytes, if (level >= LEVEL_REPACK) Deflater.BEST_COMPRESSION else Deflater.DEFAULT_COMPRESSION)
+		val deflated = deflate(
+			bytes,
+			when {
+				effectiveLevel >= LEVEL_REPACK -> Deflater.BEST_COMPRESSION
+				effectiveLevel <= 1 -> Deflater.BEST_SPEED
+				else -> Deflater.DEFAULT_COMPRESSION
+			},
+		)
 		return if (deflated.size < bytes.size) PackFrameCodec.DEFLATE to deflated else PackFrameCodec.RAW to bytes
 	}
 

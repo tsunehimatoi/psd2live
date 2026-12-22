@@ -4,7 +4,6 @@ import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.targets.cubism.ExportNotice
 import io.github.psd2live.targets.cubism.ExportReport
 import io.github.psd2live.targets.cubism.RuntimeTarget
-import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3Model
 import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CImageResource
 import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
@@ -118,18 +117,16 @@ public object Cmo3Conversion {
 				sourceImages = sourceImages,
 			)
 		val model =
-			Cmo3.read(
-				Cmo3FreshFile.assemble(
-					skeleton.root,
-					skeleton.iconEntries.map { icon ->
-						Cmo3FreshFile.PngEntry(
-							icon.path,
-							icon.pngBytes,
-						)
-					} + chain.pngEntries,
-					obfuscateKey,
-					fileFormatVersion = effectiveTarget.cmo3FileFormatVersion(),
-				),
+			Cmo3FreshFile.buildModel(
+				skeleton.root,
+				skeleton.iconEntries.map { icon ->
+					Cmo3FreshFile.PngEntry(
+						icon.path,
+						icon.pngBytes,
+					)
+				} + chain.pngEntries,
+				obfuscateKey,
+				fileFormatVersion = effectiveTarget.cmo3FileFormatVersion(),
 			)
 		rebindPageResources(chain, model)
 		val bindings = HashMap<String, Cmo3DrawableTextureBinding>()

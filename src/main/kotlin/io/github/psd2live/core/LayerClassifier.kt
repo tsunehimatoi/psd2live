@@ -243,27 +243,33 @@ object LayerClassifier {
 		val stats = alphaStats(layer.raster, alphaThreshold)
 		val minX = stats.minX; val minY = stats.minY; val maxX = stats.maxX; val maxY = stats.maxY
 		val count = stats.count; val sumX = stats.sumX; val sumY = stats.sumY
+		val rw = layer.raster.width
+		val rh = layer.raster.height
+		val bw = layer.bounds.width.coerceAtLeast(0)
+		val bh = layer.bounds.height.coerceAtLeast(0)
+		val scaleX = if (rw > 0 && bw > 0 && rw != bw) bw.toFloat() / rw.toFloat() else 1f
+		val scaleY = if (rh > 0 && bh > 0 && rh != bh) bh.toFloat() / rh.toFloat() else 1f
 		val bounds = if (count == 0) {
 			Bounds(
 				layer.bounds.left.toFloat(),
 				layer.bounds.top.toFloat(),
-				(layer.bounds.left + layer.bounds.width.coerceAtLeast(0)).toFloat(),
-				(layer.bounds.top + layer.bounds.height.coerceAtLeast(0)).toFloat(),
+				(layer.bounds.left + bw).toFloat(),
+				(layer.bounds.top + bh).toFloat(),
 			)
 		} else {
 			Bounds(
-				(layer.bounds.left + minX).toFloat(),
-				(layer.bounds.top + minY).toFloat(),
-				(layer.bounds.left + maxX + 1).toFloat(),
-				(layer.bounds.top + maxY + 1).toFloat(),
+				layer.bounds.left + minX * scaleX,
+				layer.bounds.top + minY * scaleY,
+				layer.bounds.left + (maxX + 1) * scaleX,
+				layer.bounds.top + (maxY + 1) * scaleY,
 			)
 		}
 		return ClassifiedLayer(
 			source = layer,
 			semantic = IrisGroupSide.inherit(layer, classifyArtwork(layer.name, layer.groupPath), alphaThreshold, count),
 			bounds = bounds,
-			centroidX = if (count == 0) bounds.centerX else layer.bounds.left + sumX.toFloat() / count,
-			centroidY = if (count == 0) bounds.centerY else layer.bounds.top + sumY.toFloat() / count,
+			centroidX = if (count == 0) bounds.centerX else layer.bounds.left + (sumX.toFloat() / count) * scaleX,
+			centroidY = if (count == 0) bounds.centerY else layer.bounds.top + (sumY.toFloat() / count) * scaleY,
 			opaquePixels = count,
 		)
 	}
