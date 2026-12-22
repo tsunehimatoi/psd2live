@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.CRC32
 import java.util.zip.Deflater
+import kotlin.math.abs
 
 /**
  * `.p2lrt`, the compiled rig the PSD2Live runtime plays. Version 2 (the default) holds the records below in
@@ -48,6 +49,8 @@ public object P2lrt {
 		val version: Int = VERSION, val compression: Compression = Compression.NONE, val stripNames: Boolean = false,
 		/** Version 2 only: the chunks the runtime's advanced mode reads (bones, arcs, skins). */
 		val advanced: Boolean = true,
+		/** Version 2 only: encode positions/deltas/lattice points as IEEE f16 and [0, 1] UVs as unorm16 when in range. */
+		val compactFloats: Boolean = false,
 	) {
 		init { require(version == 1 || version == 2) { "Unsupported .p2lrt version $version" } }
 	}
@@ -77,7 +80,7 @@ public object P2lrt {
 	}
 
 	public fun write(ir: RigIR, options: Options = Options()): ByteArray =
-		if (options.version == 1) Writer(ir, Out(null), false).v1() else Writer(ir, Out(Strings()), options.stripNames).v2(options)
+		if (options.version == 1) Writer(ir, Out(null), false).v1() else Writer(ir, Out(Strings(), options.compactFloats), options.stripNames, options.compactFloats).v2(options)
 
 	/** Version 2's string table: each distinct string once, in first-use order; empty strings are not stored. */
 	private class Strings {
@@ -86,7 +89,7 @@ public object P2lrt {
 	}
 
 	/** Bytes being written: one version 1 stream, or one version 2 chunk when [strings] is set. */
-	private class Out(val strings: Strings?) {
+	private class Out(val strings: Strings?, val compactFloats: Boolean = false) {
 		private val buffer = ByteArrayOutputStream()
 		private val scratch = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
 		fun u8(v: Int) { buffer.write(v) }
@@ -107,6 +110,30 @@ public object P2lrt {
 		}
 		fun floats(v: Floats) { if (strings != null) array(F32, v.size) else u32(v.size); for (i in 0 until v.size) f32(v[i]) }
 		fun floats(v: FloatArray) { if (strings != null) array(F32, v.size) else u32(v.size); v.forEach(::f32) }
+		fun floatsF16(v: Floats) {
+			if (strings == null || !compactFloats || !canEncodeF16(v)) { floats(v); return }
+			array(F16, v.size)
+			for (i in 0 until v.size) u16(java.lang.Float.floatToFloat16(v[i]).toInt() and 0xFFFF)
+		}
+		fun floatsUnorm16(v: Floats) {
+			if (strings == null || !compactFloats || !canEncodeUnorm16(v)) { floats(v); return }
+			array(UNORM16, v.size)
+			for (i in 0 until v.size) u16((v[i] * 65535f + 0.5f).toInt().coerceIn(0, 65535))
+		}
+		private fun canEncodeF16(v: Floats): Boolean {
+			for (i in 0 until v.size) {
+				val x = v[i]
+				if (!x.isFinite() || abs(x) > MAX_F16) return false
+			}
+			return true
+		}
+		private fun canEncodeUnorm16(v: Floats): Boolean {
+			for (i in 0 until v.size) {
+				val x = v[i]
+				if (!x.isFinite() || x < 0f || x > 1f) return false
+			}
+			return true
+		}
 		fun indices(v: Ints) {
 			val short = strings != null && (0 until v.size).all { v[it] in 0..0xFFFF }
 			if (strings != null) array(if (short) U16 else U32, v.size) else u32(v.size)
@@ -121,6 +148,9 @@ public object P2lrt {
 	}
 
 	private const val F32 = 0
+	private const val F16 = 1
+	private const val UNORM16 = 2
+	private const val MAX_F16 = 65504f
 	private const val U16 = 16
 	private const val U32 = 17
 	private const val U8 = 32
@@ -142,7 +172,7 @@ public object P2lrt {
 
 	private class Chunk(val tag: String, val required: Boolean, val data: ByteArray, val compressible: Boolean = true, val version: Int = 1)
 
-	private class Writer(private val ir: RigIR, private var out: Out, private val stripNames: Boolean) {
+	private class Writer(private val ir: RigIR, private var out: Out, private val stripNames: Boolean, private val compactFloats: Boolean = false) {
 		/** A display name: empty when names are stripped. */
 		private fun name(v: String) = out.str(if (stripNames) "" else v)
 		private val parameterIndex = ir.parameters.withIndex().associate { it.value.id to it.index }
@@ -184,11 +214,14 @@ public object P2lrt {
 			}
 			out.u32(ir.physics.groups.size); ir.physics.groups.forEach(::physics)
 		}
-		private fun roles() {
-			out.u32(ir.parameterRoles.size)
-			for (role in ir.parameterRoles) {
-				val present = role.parameters.filter { it in parameterIndex }
-				out.str(role.role); out.u32(present.size); present.forEach { out.u32(parameter(it)) }
+		private fun nonEmptyRoles(): List<Pair<String, List<String>>> = ir.parameterRoles.mapNotNull { role ->
+			val present = role.parameters.filter { it in parameterIndex }
+			if (present.isEmpty()) null else role.role to present
+		}
+		private fun roles(entries: List<Pair<String, List<String>>> = nonEmptyRoles()) {
+			out.u32(entries.size)
+			for ((role, present) in entries) {
+				out.str(role); out.u32(present.size); present.forEach { out.u32(parameter(it)) }
 			}
 		}
 
@@ -209,10 +242,17 @@ public object P2lrt {
 			return out.result()
 		}
 
+		private class ClipExtra(
+			val index: Int,
+			val events: List<ClipEvent>,
+			val targets: List<TargetCurve>,
+			val faded: List<IndexedValue<Curve>>,
+		)
+
 		fun v2(options: Options): ByteArray {
 			val strings = out.strings!!
 			fun chunk(tag: String, required: Boolean = true, compressible: Boolean = true, body: () -> Unit): Chunk {
-				out = Out(strings); body(); return Chunk(tag, required, out.result(), compressible)
+				out = Out(strings, compactFloats); body(); return Chunk(tag, required, out.result(), compressible)
 			}
 			val chunks = ArrayList<Chunk>()
 			chunks += chunk("CANV") { canvas() }
@@ -249,12 +289,18 @@ public object P2lrt {
 			}
 			if (ir.clips.isNotEmpty()) chunks += chunk("CLIP") { out.u32(ir.clips.size); ir.clips.forEach(::clip) }
 			// Events, curves on parts and the rig, and curve fades: optional, so an older runtime plays the clips' parameters.
-			val extended = ir.clips.withIndex().filter { (_, c) -> P2lrt.extends(c) }
+			val extended = ir.clips.withIndex().mapNotNull { (i, c) ->
+				val events = c.events.sortedBy { it.time }
+				val targets = c.targetCurves.filter { t -> (t.target as? CurveTarget.PartOpacity)?.let { it.part in partIndex } ?: true }
+				val faded = c.curves.filter { it.parameter in parameterIndex }.withIndex().filter { (_, k) -> k.fadeIn != null || k.fadeOut != null }
+				if (events.isEmpty() && targets.isEmpty() && faded.isEmpty()) null else ClipExtra(i, events, targets, faded)
+			}
 			if (extended.isNotEmpty()) chunks += chunk("CEXT", required = false) {
 				out.u32(extended.size)
-				for ((i, c) in extended) clipExtras(i, c)
+				for (extra in extended) clipExtras(extra)
 			}
-			if (ir.parameterRoles.isNotEmpty()) chunks += chunk("ROLE") { roles() }
+			val nonEmptyRoles = nonEmptyRoles()
+			if (nonEmptyRoles.isNotEmpty()) chunks += chunk("ROLE") { roles(nonEmptyRoles) }
 			if (options.advanced) advanced().forEach { (tag, version, body) ->
 				chunks += chunk(tag, required = false) { body() }.let { Chunk(it.tag, it.required, it.data, it.compressible, version) }
 			}
@@ -273,41 +319,43 @@ public object P2lrt {
 				out.u32(hitAreas.size)
 				for ((h, meshes) in hitAreas) { out.str(h.id); name(h.name); out.u32(meshes.size); meshes.forEach { out.u32(drawable(it)) } }
 			}
-			val meshColliders = ir.advanced.meshColliders.filter { it.mesh in meshIndex }
-			if (meshColliders.isNotEmpty()) {
-				chunks += chunk("MCOL", required = false) {
-					out.u32(meshColliders.size)
-					for (mc in meshColliders) {
-						out.u32(mesh(mc.mesh)); out.f32(mc.friction); out.f32(mc.margin)
-						out.u8(mc.mode.coerceIn(0, 4))
-						out.f32(mc.extendTop); out.f32(mc.extendBottom); out.f32(mc.extendLeft); out.f32(mc.extendRight)
-						out.f32(mc.stiffness.coerceIn(0.05f, 1f))
-						out.f32(mc.restitution.coerceIn(0f, 1f))
-						out.f32(mc.normalAngle)
-						out.u32(mc.simMask)
-						out.bool(mc.inside)
-						out.u32(mc.openEdges.size)
-						for (e in mc.openEdges) out.u32(e)
+			if (options.advanced) {
+				val meshColliders = ir.advanced.meshColliders.filter { it.mesh in meshIndex }
+				if (meshColliders.isNotEmpty()) {
+					chunks += chunk("MCOL", required = false) {
+						out.u32(meshColliders.size)
+						for (mc in meshColliders) {
+							out.u32(mesh(mc.mesh)); out.f32(mc.friction); out.f32(mc.margin)
+							out.u8(mc.mode.coerceIn(0, 4))
+							out.f32(mc.extendTop); out.f32(mc.extendBottom); out.f32(mc.extendLeft); out.f32(mc.extendRight)
+							out.f32(mc.stiffness.coerceIn(0.05f, 1f))
+							out.f32(mc.restitution.coerceIn(0f, 1f))
+							out.f32(mc.normalAngle)
+							out.u32(mc.simMask)
+							out.bool(mc.inside)
+							out.u32(mc.openEdges.size)
+							for (e in mc.openEdges) out.u32(e)
+						}
 					}
 				}
-			}
-			val wallColliders = ir.advanced.wallColliders.filter { it.mesh == null || it.mesh in meshIndex }
-			if (wallColliders.isNotEmpty()) {
-				chunks += chunk("WALL", required = false) {
-					out.u32(wallColliders.size)
-					for (w in wallColliders) {
-						out.str(w.id)
-						out.i32(w.mesh?.let(::mesh) ?: -1)
-						out.u32(w.vertex)
-						out.floats(w.points)
-						out.u32(w.openSegments.size)
-						for (seg in w.openSegments) out.u32(seg)
-						out.bool(w.twoSided)
-						out.bool(w.flipNormal)
-						out.f32(w.friction.coerceIn(0f, 1f))
-						out.f32(w.stiffness.coerceIn(0.05f, 1f))
-						out.f32(w.restitution.coerceIn(0f, 1f))
-						out.u32(w.simMask)
+				val wallColliders = ir.advanced.wallColliders.filter { it.mesh == null || it.mesh in meshIndex }
+				if (wallColliders.isNotEmpty()) {
+					chunks += chunk("WALL", required = false) {
+						out.u32(wallColliders.size)
+						for (w in wallColliders) {
+							out.str(w.id)
+							out.i32(w.mesh?.let(::mesh) ?: -1)
+							out.u32(w.vertex)
+							out.floats(w.points)
+							out.u32(w.openSegments.size)
+							for (seg in w.openSegments) out.u32(seg)
+							out.bool(w.twoSided)
+							out.bool(w.flipNormal)
+							out.f32(w.friction.coerceIn(0f, 1f))
+							out.f32(w.stiffness.coerceIn(0.05f, 1f))
+							out.f32(w.restitution.coerceIn(0f, 1f))
+							out.u32(w.simMask)
+						}
 					}
 				}
 			}
@@ -548,7 +596,10 @@ public object P2lrt {
 			private fun prune(nodes: List<ParameterNode>, known: Map<String, Int>): List<ParameterNode> = nodes.mapNotNull { node ->
 				when (node) {
 					is ParameterNode.Param -> node.takeIf { it.id in known }
-					is ParameterNode.Group -> node.copy(children = prune(node.children, known))
+					is ParameterNode.Group -> {
+						val children = prune(node.children, known)
+						if (children.isEmpty()) null else node.copy(children = children)
+					}
 				}
 			}
 
@@ -680,9 +731,9 @@ public object P2lrt {
 			when (d) {
 				is Deformer.Warp -> {
 					out.u32(d.columns); out.u32(d.rows)
-					grid(d.lattice) { out.floats(it.points) }
+					grid(d.lattice) { out.floatsF16(it.points) }
 					channels(d.channels)
-					bindings(d.shapes) { s -> out.floats(s.points); out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen) }
+					bindings(d.shapes) { s -> out.floatsF16(s.points); out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen) }
 				}
 				is Deformer.Rotation -> {
 					out.f32(d.baseAngle)
@@ -726,10 +777,10 @@ public object P2lrt {
 			for (track in inf.intensityChannels) {
 				grid(track) { v -> out.f32((v as? ChannelValue.Scalar)?.value ?: 1f) }
 			}
-			if (hasRest) out.floats(inf.sourceRestPositions!!)
-			if (hasOffsets) grid(inf.localOffsets) { out.floats(it.deltas) }
+			if (hasRest) out.floatsF16(inf.sourceRestPositions!!)
+			if (hasOffsets) grid(inf.localOffsets) { out.floatsF16(it.deltas) }
 			if (hasShapes) bindings(inf.localShapes) { s ->
-				out.floats(s.deltas); out.f32(s.drawOrder); out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen)
+				out.floatsF16(s.deltas); out.f32(s.drawOrder); out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen)
 			}
 		}
 
@@ -742,7 +793,7 @@ public object P2lrt {
 			out.u8(flags)
 			out.i32(ir.textures.bindings[s.id] ?: s.page)
 			out.indices(s.indices)
-			if (hasUvs) out.floats(s.uvs!!)
+			if (hasUvs) out.floatsUnorm16(s.uvs!!)
 			channels(s.channels)
 			out.f32(s.drawOrder); out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen)
 			bindings(s.shapes) { sh -> out.f32(sh.drawOrder); out.f32(sh.opacity); out.rgb(sh.multiply); out.rgb(sh.screen) }
@@ -768,18 +819,42 @@ public object P2lrt {
 			bindings(p.shapes) { s -> out.f32(s.drawOrder); out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen) }
 		}
 
+		private fun isAllZero(v: Floats): Boolean {
+			for (i in 0 until v.size) if (v[i] != 0f) return false
+			return true
+		}
+
+		/**
+		 * Omits all-zero delta cells from [Mesh.offsets] so untouched keyforms cost zero storage.
+		 * When every cell is zero on a keyed grid, preserves `axes` with one empty-delta cell so
+		 * `grid_in_range` visibility gating and `Grid::new`'s non-empty-cell invariant stay intact.
+		 */
+		private fun compactMeshOffsets(grid: KeyGrid<MeshOffsets>?): KeyGrid<MeshOffsets>? {
+			if (grid == null) return null
+			val nonZero = grid.cells.filter { !isAllZero(it.form.deltas) }
+			return when {
+				nonZero.size == grid.cells.size -> grid
+				nonZero.isNotEmpty() -> grid.copy(cells = nonZero)
+				grid.axes.isEmpty() -> null
+				else -> {
+					val firstCoord = grid.cells.firstOrNull()?.coordinate ?: Ints.wrap(IntArray(grid.axes.size))
+					grid.copy(cells = listOf(KeyCell(firstCoord, MeshOffsets(Floats.Empty))))
+				}
+			}
+		}
+
 		private fun mesh(m: Mesh) {
 			out.str(m.id); name(m.name); out.i32(deformer(m.parent)); out.u8(m.blend.ordinal); out.u8(m.alphaBlend.ordinal)
 			out.u32(m.maskedBy.size); m.maskedBy.forEach { out.u32(drawable(it)) }
 			out.u8((if (m.invertMask) 1 else 0) or (if (m.culling) 2 else 0) or (if (m.visible) 4 else 0) or (if (m.geometry != null) 8 else 0))
 			out.i32(ir.textures.bindings[m.id] ?: m.page)
 			m.geometry?.let { g ->
-				out.floats(g.positions); out.floats(g.uvs); out.indices(g.indices)
+				out.floatsF16(g.positions); out.floatsUnorm16(g.uvs); out.indices(g.indices)
 			}
-			grid(m.offsets) { out.floats(it.deltas) }
+			grid(compactMeshOffsets(m.offsets)) { out.floatsF16(it.deltas) }
 			channels(m.channels)
 			out.f32(m.drawOrder); out.f32(m.opacity); out.rgb(m.multiply); out.rgb(m.screen)
-			bindings(m.shapes) { s -> out.floats(s.deltas); out.f32(s.drawOrder); out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen) }
+			bindings(m.shapes) { s -> out.floatsF16(s.deltas); out.f32(s.drawOrder); out.f32(s.opacity); out.rgb(s.multiply); out.rgb(s.screen) }
 		}
 
 		private fun glue(g: Glue) {
@@ -832,14 +907,12 @@ public object P2lrt {
 			}
 		}
 
-		/** Clip [index]'s CEXT record: its events, its curves on other targets and its own curves' fades. */
-		private fun clipExtras(index: Int, c: Clip) {
-			out.u32(index)
-			val events = c.events.sortedBy { it.time }
-			out.u32(events.size); events.forEach { out.f32(it.time); out.str(it.value) }
-			val targets = c.targetCurves.filter { t -> (t.target as? CurveTarget.PartOpacity)?.let { it.part in partIndex } ?: true }
-			out.u32(targets.size)
-			for (t in targets) {
+		/** Clip [extra.index]'s CEXT record: its events, its curves on other targets and its own curves' fades. */
+		private fun clipExtras(extra: ClipExtra) {
+			out.u32(extra.index)
+			out.u32(extra.events.size); extra.events.forEach { out.f32(it.time); out.str(it.value) }
+			out.u32(extra.targets.size)
+			for (t in extra.targets) {
 				when (val target = t.target) {
 					is CurveTarget.PartOpacity -> { out.u8(1); out.i32(part(target.part)) }
 					CurveTarget.ModelOpacity -> { out.u8(2); out.i32(-1) }
@@ -850,9 +923,8 @@ public object P2lrt {
 				points(t.startTime, t.startValue, t.segments)
 			}
 			// Fades refer to the curves as CLIP wrote them: those on parameters the rig has.
-			val faded = c.curves.filter { it.parameter in parameterIndex }.withIndex().filter { (_, k) -> k.fadeIn != null || k.fadeOut != null }
-			out.u32(faded.size)
-			for ((i, k) in faded) { out.u32(i); out.f32(k.fadeIn ?: -1f); out.f32(k.fadeOut ?: -1f) }
+			out.u32(extra.faded.size)
+			for ((i, k) in extra.faded) { out.u32(i); out.f32(k.fadeIn ?: -1f); out.f32(k.fadeOut ?: -1f) }
 		}
 
 		private companion object {
@@ -901,7 +973,8 @@ public object P2lrtTarget : ExportTarget {
 	 */
 	override val settings: List<TargetSetting> = listOf(
 		TargetSetting.Flag("v1", false), TargetSetting.Flag("compress", false), TargetSetting.Flag("zstd", false),
-		TargetSetting.Flag("strip_names", false), TargetSetting.Text("pose_groups", "PartArmA|PartArmB; PartHatA|PartHatB"),
+		TargetSetting.Flag("strip_names", false), TargetSetting.Flag("compact_floats", false),
+		TargetSetting.Text("pose_groups", "PartArmA|PartArmB; PartHatA|PartHatB"),
 		TargetSetting.Flag("advanced", true),
 		TargetSetting.Flag("hidden_parts", true), TargetSetting.Flag("hidden_meshes", true), TargetSetting.Flag("guide_parts", false),
 	)
@@ -939,6 +1012,7 @@ public object P2lrtTarget : ExportTarget {
 			},
 			stripNames = options.flag("strip_names", false),
 			advanced = options.flag("advanced", true),
+			compactFloats = options.flag("compact_floats", false),
 		))
 		return object : LoweredExport {
 			override val losses: List<LossEntry> = CapabilityScan.scan(prepared, capabilities, options) + if (v1) P2lrt.version1Losses(prepared) else emptyList()

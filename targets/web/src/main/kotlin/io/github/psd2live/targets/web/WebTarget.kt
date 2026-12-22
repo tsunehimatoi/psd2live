@@ -39,6 +39,11 @@ public object WebTarget : ExportTarget {
 	}
 
 	override val settings: List<TargetSetting> = listOf(
+		TargetSetting.Flag("compress", false),
+		TargetSetting.Flag("zstd", false),
+		TargetSetting.Flag("strip_names", false),
+		TargetSetting.Flag("compact_floats", false),
+		TargetSetting.Flag("advanced", true),
 		TargetSetting.Flag("hidden_parts", true),
 		TargetSetting.Flag("hidden_meshes", true),
 		TargetSetting.Flag("guide_parts", false),
@@ -46,7 +51,16 @@ public object WebTarget : ExportTarget {
 
 	override fun plan(ir: RigIR, options: ExportOptions): LoweredExport {
 		val prepared = P2lrtTarget.prepareIr(ir, options)
-		val rig = P2lrt.write(prepared)
+		val rig = P2lrt.write(prepared, P2lrt.Options(
+			compression = when {
+				!options.flag("compress", false) -> P2lrt.Compression.NONE
+				options.flag("zstd", false) -> P2lrt.Compression.ZSTD
+				else -> P2lrt.Compression.DEFLATE
+			},
+			stripNames = options.flag("strip_names", false),
+			advanced = options.flag("advanced", true),
+			compactFloats = options.flag("compact_floats", false),
+		))
 		val rigName = "${options.baseName}.p2lrt"
 		val page = resource("index.html").decodeToString()
 			.replace("{{TITLE}}", html(options.settings["title"] ?: options.baseName))
