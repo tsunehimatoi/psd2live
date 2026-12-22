@@ -2,6 +2,7 @@ package io.github.psd2live.targets.cubism.lowering
 
 import io.github.psd2live.format.model.BlendBinding
 import io.github.psd2live.format.model.Bone
+import io.github.psd2live.format.model.Channel
 import io.github.psd2live.format.model.DeformInfluence
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
@@ -26,8 +27,10 @@ import io.github.psd2live.targets.cubism.RuntimeTarget
 import io.github.psd2live.targets.cubism.internal.IrDeformationEvaluator
 import io.github.psd2live.targets.cubism.internal.IrMeshSpaceMapping
 import io.github.psd2live.targets.cubism.internal.buildTransformWorlds
+import io.github.psd2live.targets.cubism.internal.colorAt
 import io.github.psd2live.targets.cubism.internal.meshGridDefaultDeltas
 import io.github.psd2live.targets.cubism.internal.normalizeParameterValue
+import io.github.psd2live.targets.cubism.internal.scalarAt
 import kotlin.math.abs
 import kotlin.math.ceil
 
@@ -136,8 +139,12 @@ internal object CubismBoneLowering {
 			return set
 		}
 
-		// Evaluate pre-influence rest pose once for base geometry rebasing.
-		val restWorlds = buildTransformWorlds(allDeformers, emptyList(), defaultValue, defaultValue)
+		// Evaluate pre-influence default pose once for base geometry rebasing.
+		val normalizedDefaultValue: (String) -> Float = { id ->
+			val raw = defaults[id] ?: 0f
+			paramsById[id]?.let { normalizeParameterValue(it, raw) } ?: raw
+		}
+		val restWorlds = buildTransformWorlds(allDeformers, emptyList(), normalizedDefaultValue, defaultValue)
 
 		val loweredMeshes = ir.meshes.map { mesh ->
 			val boneInfluences = mesh.influences.filter { it.source is InfluenceSource.Bone }
@@ -273,8 +280,8 @@ internal object CubismBoneLowering {
 				)
 			}
 
-			fun evalLocalDeltasAt(pose: Map<String, Float>): FloatArray {
-				val evaluated = IrDeformationEvaluator.evaluate(evalIr, pose)
+			fun evalLocalDeltasFor(evalTarget: RigIR, pose: Map<String, Float>): FloatArray {
+				val evaluated = IrDeformationEvaluator.evaluate(evalTarget, pose)
 				val worldYNeg = evaluated.worldPositions[mesh.id] ?: return FloatArray(vertexCount * 2)
 				val paramFn: (String) -> Float = { id ->
 					val raw = pose[id] ?: defaults[id] ?: 0f
@@ -285,6 +292,8 @@ internal object CubismBoneLowering {
 				val localAtPose = IrMeshSpaceMapping(homeWorldAtPose).worldToLocal(worldYNeg, homeRestLocal, allVertexSet)
 				return FloatArray(localAtPose.size) { i -> localAtPose[i] - homeRestLocal[i] }
 			}
+
+			fun evalLocalDeltasAt(pose: Map<String, Float>): FloatArray = evalLocalDeltasFor(evalIr, pose)
 
 			fun sampleKeysFor(paramId: String): FloatArray {
 				val p = paramsById[paramId] ?: return floatArrayOf(0f)
@@ -342,14 +351,19 @@ internal object CubismBoneLowering {
 				if (anyNonZero) KeyGrid(axes, cells) else null
 			}
 
-			// 5. Rebase existing mesh.shapes from old parent space into homeBoneId space, then merge
-			// corrective BlendBinding<MeshShape> for uncoupled blendParams (Cubism 5.0+).
+			// 5. Rebase existing mesh.shapes from old parent space into homeBoneId space through the exact
+			// default-pose skinning pipeline, then merge corrective BlendBinding<MeshShape> for uncoupled
+			// blendParams (Cubism 5.0+).
+			val oldRefDeltas = meshGridDefaultDeltas(mesh, defaultValue)
 			val newRefDeltas = newOffsets?.let { grid ->
 				meshGridDefaultDeltas(mesh.copy(offsets = grid), defaultValue)
 			}
-			val oldParentRestWorld = mesh.parent?.let { restWorlds[it] }
+			val refDrawOrder = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, defaultValue)
+			val refOpacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, defaultValue)
+			val refMultiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, defaultValue)
+			val refScreen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, defaultValue)
 			val homeMapping = IrMeshSpaceMapping(homeRestWorld)
-			val oldBase = geo.positions.shared()
+			val rawExistingByParam = mesh.shapes.associateBy { it.parameter }
 			val convertedExistingShapes = mesh.shapes.map { binding ->
 				binding.copy(
 					shapes = binding.shapes.mapIndexed { idx, form ->
@@ -357,21 +371,22 @@ internal object CubismBoneLowering {
 							form
 						} else {
 							val oldDeltas = form.deltas.shared()
-							val worldYNeg = FloatArray(vertexCount * 2)
-							val scratch = FloatArray(2)
-							for (v in 0 until vertexCount) {
-								val c = v * 2
-								val lx = oldBase[c] + (if (c < oldDeltas.size) oldDeltas[c] else 0f)
-								val ly = oldBase[c + 1] + (if (c + 1 < oldDeltas.size) oldDeltas[c + 1] else 0f)
-								if (oldParentRestWorld != null) {
-									oldParentRestWorld.apply(lx, ly, scratch, 0)
-									worldYNeg[c] = scratch[0]
-									worldYNeg[c + 1] = -scratch[1]
-								} else {
-									worldYNeg[c] = lx
-									worldYNeg[c + 1] = -ly
-								}
+							val fullDeltas = FloatArray(vertexCount * 2) { i ->
+								if (i < oldDeltas.size) oldDeltas[i] else (oldRefDeltas?.getOrNull(i) ?: 0f)
 							}
+							val shapeEvalIr = ir.copy(
+								meshes = listOf(
+									mesh.copy(
+										offsets = KeyGrid.single(MeshOffsets(Floats.wrap(fullDeltas))),
+										shapes = emptyList(),
+										influences = boneInfluences,
+									),
+								),
+								glues = emptyList(),
+								surfaceSlices = emptyList(),
+							)
+							val worldYNeg = IrDeformationEvaluator.evaluate(shapeEvalIr, emptyMap()).worldPositions[mesh.id]
+								?: restWorldYNeg
 							val homeLocal = homeMapping.worldToLocal(worldYNeg, homeRestLocal, allVertexSet)
 							val converted = FloatArray(vertexCount * 2) { i ->
 								(homeLocal[i] - homeRestLocal[i]) + (newRefDeltas?.getOrNull(i) ?: 0f)
@@ -396,15 +411,32 @@ internal object CubismBoneLowering {
 				val mergedKeys = (existing.keys.shared().toList() + boneKeys.toList()).distinct().sorted().toFloatArray()
 				val def = existing.keys.shared().getOrNull(existing.neutralIndex) ?: defaults[pid] ?: 0f
 				val neutralIdx = mergedKeys.indexOfFirst { abs(it - def) < 1e-4f }.takeIf { it >= 0 } ?: 0
+				val rawExisting = rawExistingByParam[pid]
+				val evalIrWithExisting = if (rawExisting != null) {
+					ir.copy(
+						meshes = listOf(
+							mesh.copy(
+								shapes = listOf(rawExisting.copy(limits = emptyList())),
+								influences = boneInfluences,
+							),
+						),
+						glues = emptyList(),
+						surfaceSlices = emptyList(),
+					)
+				} else {
+					evalIr
+				}
 				val shapes = mergedKeys.indices.map { idx ->
 					if (idx == neutralIdx) {
 						null
 					} else {
 						val value = mergedKeys[idx]
-						val boneDeltas = evalLocalDeltasAt(mapOf(pid to value))
-						val existingSample = sampleExistingShape(existing, value, mesh, newRefDeltas)
+						val combinedRel = evalLocalDeltasFor(evalIrWithExisting, mapOf(pid to value))
+						val existingSample = sampleExistingShape(
+							existing, value, mesh, newRefDeltas, refDrawOrder, refOpacity, refMultiply, refScreen,
+						)
 						val combined = FloatArray(vertexCount * 2) { i ->
-							existingSample.deltas[i] + boneDeltas[i]
+							combinedRel[i] + (newRefDeltas?.getOrNull(i) ?: 0f)
 						}
 						MeshShape(
 							deltas = Floats.wrap(combined),
@@ -435,10 +467,10 @@ internal object CubismBoneLowering {
 						}
 						MeshShape(
 							deltas = Floats.wrap(withRef),
-							drawOrder = mesh.drawOrder,
-							opacity = mesh.opacity,
-							multiply = mesh.multiply,
-							screen = mesh.screen,
+							drawOrder = refDrawOrder,
+							opacity = refOpacity,
+							multiply = refMultiply,
+							screen = refScreen,
 						)
 					}
 				}
@@ -476,17 +508,21 @@ internal object CubismBoneLowering {
 		value: Float,
 		mesh: Mesh,
 		refDeltas: FloatArray?,
+		refDrawOrder: Float,
+		refOpacity: Float,
+		refMultiply: Rgb,
+		refScreen: Rgb,
 	): SampledMeshShape {
 		val coordCount = mesh.geometry!!.positions.size
 		val outDeltas = FloatArray(coordCount) { i -> refDeltas?.getOrNull(i) ?: 0f }
-		var drawOrder = mesh.drawOrder
-		var opacity = mesh.opacity
-		var mr = mesh.multiply.red
-		var mg = mesh.multiply.green
-		var mb = mesh.multiply.blue
-		var sr = mesh.screen.red
-		var sg = mesh.screen.green
-		var sb = mesh.screen.blue
+		var drawOrder = refDrawOrder
+		var opacity = refOpacity
+		var mr = refMultiply.red
+		var mg = refMultiply.green
+		var mb = refMultiply.blue
+		var sr = refScreen.red
+		var sg = refScreen.green
+		var sb = refScreen.blue
 		val keys = binding.keys.shared()
 		if (keys.size >= 2) {
 			var lo = 0
@@ -504,14 +540,14 @@ internal object CubismBoneLowering {
 				val fd = form.deltas.shared()
 				val n = minOf(coordCount, fd.size)
 				for (i in 0 until n) outDeltas[i] += w * (fd[i] - (refDeltas?.getOrNull(i) ?: 0f))
-				drawOrder += w * (form.drawOrder - mesh.drawOrder)
-				opacity += w * (form.opacity - mesh.opacity)
-				mr += w * (form.multiply.red - mesh.multiply.red)
-				mg += w * (form.multiply.green - mesh.multiply.green)
-				mb += w * (form.multiply.blue - mesh.multiply.blue)
-				sr += w * (form.screen.red - mesh.screen.red)
-				sg += w * (form.screen.green - mesh.screen.green)
-				sb += w * (form.screen.blue - mesh.screen.blue)
+				drawOrder += w * (form.drawOrder - refDrawOrder)
+				opacity += w * (form.opacity - refOpacity)
+				mr += w * (form.multiply.red - refMultiply.red)
+				mg += w * (form.multiply.green - refMultiply.green)
+				mb += w * (form.multiply.blue - refMultiply.blue)
+				sr += w * (form.screen.red - refScreen.red)
+				sg += w * (form.screen.green - refScreen.green)
+				sb += w * (form.screen.blue - refScreen.blue)
 			}
 			accumulate(lo, 1f - frac)
 			if (frac > 0f) accumulate(lo + 1, frac)

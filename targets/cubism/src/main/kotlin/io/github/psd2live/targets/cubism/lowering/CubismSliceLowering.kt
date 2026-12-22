@@ -67,7 +67,7 @@ internal object CubismSliceLowering {
 			val hostDefaultDeltas = meshGridDefaultDeltas(mesh, defaultValue) ?: FloatArray(hostGeo.positions.size)
 
 			for (slice in slices) {
-				val slicePage = if (slice.page >= 0) slice.page else hostPage
+				val slicePage = if (slice.page >= 0) slice.page else (existingBindings[slice.id]?.takeIf { it >= 0 } ?: hostPage)
 				if (slicePage >= 0) existingBindings[slice.id] = slicePage
 				val sliceShapes = combineSliceShapes(mesh, slice, hostDefaultDeltas, defaultValue)
 				val sliceMesh = Mesh(
@@ -135,25 +135,57 @@ internal object CubismSliceLowering {
 			return out
 		}
 
+		val sliceIdsByHost = slicesByHost.mapValues { (_, list) -> list.map { it.id } }
+		fun rewriteMeshIds(ids: List<String>): List<String> =
+			if (ids.none { it in replacedHosts }) ids
+			else ids.flatMap { id -> if (id in replacedHosts) sliceIdsByHost[id].orEmpty() else listOf(id) }.distinct()
+
 		val updatedParts = ir.parts.map { part: Part ->
 			val extras = extraChildrenByPart[part.id].orEmpty()
 			val hasHost = part.children.any { it is ChildRef.MeshRef && it.id in replacedHosts }
-			if (!hasHost && extras.isEmpty()) part
-			else part.copy(children = rewriteChildren(part.children, extras))
+			val nextChildren = if (!hasHost && extras.isEmpty()) part.children else rewriteChildren(part.children, extras)
+			val nextMaskedBy = rewriteMeshIds(part.composite.maskedBy)
+			if (nextChildren === part.children && nextMaskedBy === part.composite.maskedBy) {
+				part
+			} else {
+				part.copy(
+					children = nextChildren,
+					composite = if (nextMaskedBy === part.composite.maskedBy) part.composite else part.composite.copy(maskedBy = nextMaskedBy),
+				)
+			}
 		}
 		val updatedRootChildren = rewriteChildren(ir.rootChildren, extraRootChildren)
 
-		// Rewrite maskedBy references pointing to a replaced host mesh to point to its slices.
-		val sliceIdsByHost = slicesByHost.mapValues { (_, list) -> list.map { it.id } }
+		// Rewrite maskedBy and hit-area references pointing to a replaced host mesh to point to its slices.
 		val finalMeshes = expandedMeshes.map { m ->
-			if (m.maskedBy.none { it in replacedHosts }) m
-			else m.copy(maskedBy = m.maskedBy.flatMap { id -> sliceIdsByHost[id] ?: listOf(id) }.distinct())
+			val nextMaskedBy = rewriteMeshIds(m.maskedBy)
+			if (nextMaskedBy === m.maskedBy) m else m.copy(maskedBy = nextMaskedBy)
+		}
+		val updatedHitAreas = if (ir.hitAreas.none { ha -> ha.meshes.any { it in replacedHosts } }) {
+			ir.hitAreas
+		} else {
+			ir.hitAreas.map { ha ->
+				val nextMeshes = rewriteMeshIds(ha.meshes)
+				if (nextMeshes === ha.meshes) ha else ha.copy(meshes = nextMeshes)
+			}
+		}
+		val updatedAdvanced = if (ir.advanced.hitAreas.none { ha -> ha.meshes.any { it in replacedHosts } }) {
+			ir.advanced
+		} else {
+			ir.advanced.copy(
+				hitAreas = ir.advanced.hitAreas.map { ha ->
+					val nextMeshes = rewriteMeshIds(ha.meshes)
+					if (nextMeshes === ha.meshes) ha else ha.copy(meshes = nextMeshes)
+				},
+			)
 		}
 
 		return ir.copy(
 			meshes = finalMeshes,
 			parts = updatedParts,
 			rootChildren = updatedRootChildren,
+			hitAreas = updatedHitAreas,
+			advanced = updatedAdvanced,
 			surfaceSlices = emptyList(),
 			textures = ir.textures.copy(bindings = existingBindings),
 		).withDerivedRenderRoot()

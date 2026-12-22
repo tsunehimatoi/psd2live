@@ -1,6 +1,7 @@
 package io.github.psd2live.targets.cubism.lowering
 
 import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Channel
 import io.github.psd2live.format.model.DeformInfluence
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
@@ -13,6 +14,7 @@ import io.github.psd2live.format.model.KeyGrid
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.MeshOffsets
 import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.targets.cubism.ExportNotice
 import io.github.psd2live.targets.cubism.RuntimeFeature
@@ -20,7 +22,10 @@ import io.github.psd2live.targets.cubism.RuntimeTarget
 import io.github.psd2live.targets.cubism.internal.IrDeformationEvaluator
 import io.github.psd2live.targets.cubism.internal.IrMeshSpaceMapping
 import io.github.psd2live.targets.cubism.internal.buildTransformWorlds
+import io.github.psd2live.targets.cubism.internal.colorAt
+import io.github.psd2live.targets.cubism.internal.meshGridDefaultDeltas
 import io.github.psd2live.targets.cubism.internal.normalizeParameterValue
+import io.github.psd2live.targets.cubism.internal.scalarAt
 import kotlin.math.abs
 
 /** Output of lowering per-mesh [DeformInfluence] bindings for Cubism export. */
@@ -177,11 +182,7 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 			}
 		},
 		collectKeysForParam: (String, Mesh) -> FloatArray = { pid, m ->
-			val p = paramsById[pid]
-			val s = LinkedHashSet<Float>()
-			if (p != null) { s.add(p.min); s.add(p.default.coerceIn(p.min, p.max)); s.add(p.max) } else s.add(0f)
-			m.offsets?.axes?.firstOrNull { it.parameter == pid }?.keys?.shared()?.forEach { s.add(it) }
-			s.sorted().toFloatArray()
+			defaultCollectKeysForParam(ir, paramsById, pid, m)
 		},
 	): Mesh {
 		val geo = mesh.geometry ?: return mesh.copy(influences = emptyList())
@@ -189,6 +190,7 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 		val vertexCount = base.size / 2
 		if (vertexCount == 0) return mesh.copy(influences = emptyList())
 
+		val defaultValue: (String) -> Float = { defaults[it] ?: 0f }
 		val relevantParams = LinkedHashSet<String>()
 		mesh.offsets?.axes?.forEach { relevantParams.add(it.parameter) }
 		collectDeformerChainParams(mesh.parent, relevantParams)
@@ -202,32 +204,33 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 			inf.intensityChannels.forEach { track -> track.axes.forEach { relevantParams.add(it.parameter) } }
 		}
 
-		val evalIr = ir.copy(meshes = listOf(mesh), glues = emptyList(), surfaceSlices = emptyList())
+		val evalIrNoShapes = ir.copy(meshes = listOf(mesh.copy(shapes = emptyList())), glues = emptyList(), surfaceSlices = emptyList())
 		val allVertices = (0 until vertexCount).toSet()
 
-		fun deltasAt(pose: Map<String, Float>): FloatArray {
-			val evaluated = IrDeformationEvaluator.evaluate(evalIr, pose)
+		fun deltasFor(evalTarget: RigIR, pose: Map<String, Float>): FloatArray {
+			val evaluated = IrDeformationEvaluator.evaluate(evalTarget, pose)
 			val worldYNeg = evaluated.worldPositions[mesh.id] ?: return FloatArray(base.size)
 			val paramFn: (String) -> Float = { id ->
 				val raw = pose[id] ?: defaults[id] ?: 0f
 				paramsById[id]?.let { normalizeParameterValue(it, raw) } ?: raw
 			}
-			val worlds = buildTransformWorlds(ir.deformers, ir.bones, paramFn, { defaults[it] ?: 0f })
+			val worlds = buildTransformWorlds(ir.deformers, ir.bones, paramFn, defaultValue)
 			val parentWorld = mesh.parent?.let { worlds[it] }
 			val local = IrMeshSpaceMapping(parentWorld).worldToLocal(worldYNeg, base, allVertices)
 			return FloatArray(local.size) { i -> local[i] - base[i] }
 		}
 
+		val existingOffsetParams = mesh.offsets?.axes?.mapTo(HashSet()) { it.parameter }.orEmpty()
 		val blendParams = if (supportsBlendShapes) {
-			relevantParams.filter { pid -> paramsById[pid]?.blend == true }.toSet()
+			relevantParams.filter { pid -> paramsById[pid]?.blend == true && pid !in existingOffsetParams }.toSet()
 		} else {
 			emptySet()
 		}
 		val gridParams = relevantParams.filter { it !in blendParams }.take(MAX_GRID_AXES)
+		val restDeltas = deltasFor(evalIrNoShapes, emptyMap())
 
 		val newOffsets: KeyGrid<MeshOffsets>? = if (gridParams.isEmpty()) {
-			val restDeltas = deltasAt(emptyMap())
-			if (restDeltas.any { abs(it) > DELTA_EPS }) KeyGrid.single(MeshOffsets(Floats.wrap(restDeltas))) else mesh.offsets
+			if (restDeltas.any { abs(it) > DELTA_EPS }) KeyGrid.single(MeshOffsets(Floats.wrap(restDeltas))) else null
 		} else {
 			val rawKeys = LinkedHashMap<String, FloatArray>()
 			for (pid in gridParams) rawKeys[pid] = collectKeysForParam(pid, mesh)
@@ -237,34 +240,203 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 			val cells = coords.map { coord ->
 				val pose = HashMap<String, Float>(axes.size)
 				for (a in axes.indices) pose[axes[a].parameter] = axes[a].keys[coord[a]]
-				val deltas = deltasAt(pose)
+				val deltas = deltasFor(evalIrNoShapes, pose)
 				if (!anyNonZero && deltas.any { abs(it) > DELTA_EPS }) anyNonZero = true
 				KeyCell(Ints.wrap(coord), MeshOffsets(Floats.wrap(deltas)))
 			}
 			if (anyNonZero) KeyGrid(axes, cells) else null
 		}
 
+		val oldRefDeltas = meshGridDefaultDeltas(mesh, defaultValue)
+		val newRefDeltas = newOffsets?.let { meshGridDefaultDeltas(mesh.copy(offsets = it), defaultValue) }
+		val refDrawOrder = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, defaultValue)
+		val refOpacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, defaultValue)
+		val refMultiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, defaultValue)
+		val refScreen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, defaultValue)
+
 		val newShapes = ArrayList<BlendBinding<MeshShape>>(mesh.shapes.size + blendParams.size)
-		val existingShapeParams = mesh.shapes.mapTo(HashSet()) { it.parameter }
-		newShapes.addAll(mesh.shapes)
+		val mergedParams = HashSet<String>()
+		for (existing in mesh.shapes) {
+			val pid = existing.parameter
+			if (pid !in blendParams) {
+				// Adjust existing BlendShape deltas when newOffsets or static influences shift the default pose.
+				val adjustedShapes = existing.shapes.mapIndexed { idx, form ->
+					if (form == null || idx == existing.neutralIndex) {
+						form
+					} else {
+						val oldDeltas = form.deltas.shared()
+						val fullDeltas = FloatArray(base.size) { i ->
+							if (i < oldDeltas.size) oldDeltas[i] else (oldRefDeltas?.getOrNull(i) ?: 0f)
+						}
+						val shapeEvalIr = ir.copy(
+							meshes = listOf(
+								mesh.copy(
+									offsets = KeyGrid.single(MeshOffsets(Floats.wrap(fullDeltas))),
+									shapes = emptyList(),
+								),
+							),
+							glues = emptyList(),
+							surfaceSlices = emptyList(),
+						)
+						val shapedDeltas = deltasFor(shapeEvalIr, emptyMap())
+						val adjusted = FloatArray(base.size) { i ->
+							(shapedDeltas[i] - restDeltas[i]) + (newRefDeltas?.getOrNull(i) ?: 0f)
+						}
+						form.copy(deltas = Floats.wrap(adjusted))
+					}
+				}
+				newShapes.add(existing.copy(shapes = adjustedShapes))
+				continue
+			}
+
+			// Merge colliding blend-parameter influences with the existing BlendBinding instead of skipping.
+			mergedParams.add(pid)
+			val infKeys = collectKeysForParam(pid, mesh)
+			val mergedKeys = (existing.keys.shared().toList() + infKeys.toList()).distinct().sorted().toFloatArray()
+			val def = existing.keys.shared().getOrNull(existing.neutralIndex) ?: defaults[pid] ?: 0f
+			val neutralIdx = mergedKeys.indexOfFirst { abs(it - def) < 1e-4f }.takeIf { it >= 0 } ?: 0
+			val evalIrWithExisting = ir.copy(
+				meshes = listOf(mesh.copy(shapes = listOf(existing.copy(limits = emptyList())))),
+				glues = emptyList(),
+				surfaceSlices = emptyList(),
+			)
+			val mergedShapes = mergedKeys.indices.map { idx ->
+				if (idx == neutralIdx) {
+					null
+				} else {
+					val value = mergedKeys[idx]
+					val poseDeltas = deltasFor(evalIrWithExisting, mapOf(pid to value))
+					val combined = FloatArray(base.size) { i ->
+						(poseDeltas[i] - restDeltas[i]) + (newRefDeltas?.getOrNull(i) ?: 0f)
+					}
+					val channels = sampleShapeChannels(existing, value, refDrawOrder, refOpacity, refMultiply, refScreen)
+					MeshShape(
+						deltas = Floats.wrap(combined),
+						drawOrder = channels.drawOrder,
+						opacity = channels.opacity,
+						multiply = channels.multiply,
+						screen = channels.screen,
+					)
+				}
+			}
+			newShapes.add(existing.copy(keys = Floats.wrap(mergedKeys), neutralIndex = neutralIdx, shapes = mergedShapes))
+		}
+
 		for (pid in blendParams) {
-			if (pid in existingShapeParams) continue
+			if (pid in mergedParams) continue
 			val keys = collectKeysForParam(pid, mesh)
 			val def = defaults[pid] ?: 0f
 			val neutralIdx = keys.indexOfFirst { abs(it - def) < 1e-4f }.takeIf { it >= 0 } ?: 0
 			var anyNonZero = false
 			val shapes = keys.indices.map { idx ->
-				if (idx == neutralIdx) null
-				else {
-					val deltas = deltasAt(mapOf(pid to keys[idx]))
-					if (deltas.any { abs(it) > DELTA_EPS }) anyNonZero = true
-					MeshShape(Floats.wrap(deltas), mesh.drawOrder, mesh.opacity, mesh.multiply, mesh.screen)
+				if (idx == neutralIdx) {
+					null
+				} else {
+					val poseDeltas = deltasFor(evalIrNoShapes, mapOf(pid to keys[idx]))
+					val withRef = FloatArray(base.size) { i ->
+						val diff = poseDeltas[i] - restDeltas[i]
+						if (!anyNonZero && abs(diff) > DELTA_EPS) anyNonZero = true
+						diff + (newRefDeltas?.getOrNull(i) ?: 0f)
+					}
+					MeshShape(Floats.wrap(withRef), refDrawOrder, refOpacity, refMultiply, refScreen)
 				}
 			}
 			if (anyNonZero) newShapes.add(BlendBinding(pid, Floats.wrap(keys), neutralIdx, shapes))
 		}
 
 		return mesh.copy(offsets = newOffsets, shapes = newShapes, influences = emptyList())
+	}
+
+	private class SampledShapeChannels(
+		val drawOrder: Float,
+		val opacity: Float,
+		val multiply: Rgb,
+		val screen: Rgb,
+	)
+
+	private fun sampleShapeChannels(
+		binding: BlendBinding<MeshShape>,
+		value: Float,
+		refDrawOrder: Float,
+		refOpacity: Float,
+		refMultiply: Rgb,
+		refScreen: Rgb,
+	): SampledShapeChannels {
+		var drawOrder = refDrawOrder
+		var opacity = refOpacity
+		var mr = refMultiply.red
+		var mg = refMultiply.green
+		var mb = refMultiply.blue
+		var sr = refScreen.red
+		var sg = refScreen.green
+		var sb = refScreen.blue
+		val keys = binding.keys.shared()
+		if (keys.size >= 2) {
+			var lo = 0
+			while (lo + 1 < keys.size && keys[lo + 1] <= value) lo++
+			val span = if (lo + 1 < keys.size) keys[lo + 1] - keys[lo] else 0f
+			val frac = when {
+				value <= keys[0] -> 0f
+				lo + 1 >= keys.size -> 0f
+				span > 0f -> (value - keys[lo]) / span
+				else -> 0f
+			}
+			fun accumulate(idx: Int, w: Float) {
+				if (idx == binding.neutralIndex || w <= 0f) return
+				val form = binding.shapes.getOrNull(idx) ?: return
+				drawOrder += w * (form.drawOrder - refDrawOrder)
+				opacity += w * (form.opacity - refOpacity)
+				mr += w * (form.multiply.red - refMultiply.red)
+				mg += w * (form.multiply.green - refMultiply.green)
+				mb += w * (form.multiply.blue - refMultiply.blue)
+				sr += w * (form.screen.red - refScreen.red)
+				sg += w * (form.screen.green - refScreen.green)
+				sb += w * (form.screen.blue - refScreen.blue)
+			}
+			accumulate(lo, 1f - frac)
+			if (frac > 0f) accumulate(lo + 1, frac)
+		}
+		return SampledShapeChannels(drawOrder, opacity, Rgb(mr, mg, mb), Rgb(sr, sg, sb))
+	}
+
+	private fun defaultCollectKeysForParam(
+		ir: RigIR,
+		paramsById: Map<String, io.github.psd2live.format.model.Parameter>,
+		paramId: String,
+		mesh: Mesh,
+	): FloatArray {
+		val set = LinkedHashSet<Float>()
+		val p = paramsById[paramId]
+		if (p != null) {
+			set.add(p.min)
+			set.add(p.default.coerceIn(p.min, p.max))
+			set.add(p.max)
+		} else {
+			set.add(0f)
+		}
+		fun addFromGrid(grid: KeyGrid<*>?) {
+			grid?.axes?.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+		}
+		addFromGrid(mesh.offsets)
+		mesh.shapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+		for (inf in mesh.influences) {
+			addFromGrid(inf.localOffsets)
+			inf.intensityChannels.forEach(::addFromGrid)
+			inf.localShapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+		}
+		for (d in ir.deformers) {
+			when (d) {
+				is Deformer.Warp -> {
+					addFromGrid(d.lattice)
+					d.shapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+				}
+				is Deformer.Rotation -> {
+					addFromGrid(d.pivot)
+					d.shapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+				}
+			}
+		}
+		return set.sorted().toFloatArray()
 	}
 
 	private fun thinToBudget(keysByParam: Map<String, FloatArray>, defaults: Map<String, Float>, maxCells: Int): List<KeyAxis> {

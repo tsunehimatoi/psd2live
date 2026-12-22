@@ -17,6 +17,7 @@ import io.github.psd2live.format.model.MeshShape
 import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.targets.cubism.ExportNotice
+import io.github.psd2live.targets.cubism.RuntimeFeature
 import io.github.psd2live.targets.cubism.RuntimeTarget
 import io.github.psd2live.targets.cubism.internal.channelsOf
 import io.github.psd2live.targets.cubism.internal.withDerivedRenderRoot
@@ -179,6 +180,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		if (remainingGrouped.isNotEmpty()) {
 			reconstructGroupedSeamChains(
 				remainingGrouped = remainingGrouped,
+				byMeshAll = byMeshAll,
 				allMeshes = ir.meshes,
 				touchedByIndex = touchedByIndex,
 				mutatedVertices = mutatedVertices,
@@ -219,6 +221,17 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			val vertexCount = meshGeo.positions.size / 2
 			if (vertexCount == 0) continue
 
+			// If any remaining influence overlaps a vertex already mutated by an earlier seam
+			// (e.g. a legacy glue), route to clean bake so evaluation order is preserved.
+			val alreadyMutated = mutatedVertices[mesh.id]
+			if (alreadyMutated != null && rawRemaining.any { item ->
+					touchedByIndex[item.mesh.id to item.influenceIndex].orEmpty().any { it in alreadyMutated }
+				}
+			) {
+				fallbackMeshIds.add(mesh.id)
+				continue
+			}
+
 			// Check if every vertex has at most one dynamic influence (standard case).
 			val hasAnyDynamic = rawRemaining.any { it.influence.intensityChannels.isNotEmpty() }
 			if (hasAnyDynamic && rawRemaining.size > 1) {
@@ -229,9 +242,10 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 					val sparse = item.influence.vertexIndices.shared()
 					val count = if (sparse.isNotEmpty()) sparse.size else vertexCount
 					val wArr = item.influence.weights.shared()
+					val scale = item.influence.intensity
 					for (i in 0 until count) {
 						if (i >= wArr.size) break
-						if (abs(wArr[i]) < WEIGHT_EPS) continue
+						if (abs(wArr[i] * scale) < WEIGHT_EPS) continue
 						val v = if (sparse.isNotEmpty()) sparse[i] else i
 						if (v in 0 until vertexCount && !dynamicVerts.add(v)) {
 							overlap = true
@@ -279,10 +293,10 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 				val count = if (isSparse) sparse.size else vertexCount
 				val wArr = inf.weights.shared()
 				val restOverride = inf.sourceRestPositions?.shared()
-				val staticScale = if (inf.intensityChannels.isEmpty()) inf.intensity else 1f
+				val scale = inf.intensity
 				for (i in 0 until count) {
 					if (i >= wArr.size) break
-					val w = wArr[i] * staticScale
+					val w = wArr[i] * scale
 					if (abs(w) < WEIGHT_EPS) continue
 					val v = if (isSparse) sparse[i] else i
 					if (v !in 0 until vertexCount) continue
@@ -380,10 +394,21 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			}
 		}
 
-		// Clear influences on all meshes (baking any fallbackMeshIds via CubismInfluenceBakeFallback).
+		val supportsBlendShapes = target.supports(RuntimeFeature.MeshWarpBlendShapes)
+		// Clear influences on all meshes (baking any fallbackMeshIds via CubismInfluenceBakeFallback,
+		// strictly on unconsumed influences so already-emitted seams never double-deform).
 		val finalMeshes = ir.meshes.map { mesh ->
 			if (mesh.id in fallbackMeshIds) {
-				CubismInfluenceBakeFallback.bakeSingleMesh(ir, mesh)
+				val unconsumed = mesh.influences.filterIndexed { idx, _ -> (mesh.id to idx) !in consumed }
+				if (unconsumed.isEmpty()) {
+					mesh.copy(influences = emptyList())
+				} else {
+					CubismInfluenceBakeFallback.bakeSingleMesh(
+						ir = ir,
+						mesh = mesh.copy(influences = unconsumed),
+						supportsBlendShapes = supportsBlendShapes,
+					)
+				}
 			} else if (mesh.influences.isEmpty()) {
 				mesh
 			} else {
@@ -501,6 +526,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 
 	private fun reconstructGroupedSeamChains(
 		remainingGrouped: List<IndexedInfluence>,
+		byMeshAll: Map<String, List<IndexedInfluence>>,
 		allMeshes: List<Mesh>,
 		touchedByIndex: Map<Pair<String, Int>, Set<Int>>,
 		mutatedVertices: MutableMap<String, HashSet<Int>>,
@@ -540,12 +566,20 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 
 		val components = remainingGrouped.groupBy { find(it.mesh.id) }.values
 		for (comp in components) {
-			// Skip if any vertex in this component is already mutated by an earlier seam.
-			val hasAlreadyMutated = comp.any { item ->
-				val already = mutatedVertices[item.mesh.id] ?: return@any false
-				touchedByIndex[item.mesh.id to item.influenceIndex].orEmpty().any { it in already }
+			// Skip if any vertex in this component is already mutated by an earlier seam
+			// or overlaps an out-of-component (e.g. ungrouped) influence on the same mesh.
+			val compKeys = comp.mapTo(HashSet()) { it.mesh.id to it.influenceIndex }
+			val hasExternalOverlap = comp.any { item ->
+				val mine = touchedByIndex[item.mesh.id to item.influenceIndex].orEmpty()
+				if (mine.isEmpty()) return@any false
+				val already = mutatedVertices[item.mesh.id]
+				if (already != null && mine.any { it in already }) return@any true
+				byMeshAll[item.mesh.id].orEmpty().any { other ->
+					(other.mesh.id to other.influenceIndex) !in compKeys &&
+						mine.any { it in touchedByIndex[other.mesh.id to other.influenceIndex].orEmpty() }
+				}
 			}
-			if (hasAlreadyMutated) continue
+			if (hasExternalOverlap) continue
 
 			val reconstructed = tryReconstructComponent(
 				comp = comp,
@@ -661,7 +695,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			val wArr = inf.weights.shared()
 			val restA = inf.sourceRestPositions?.shared()
 			val chIds = inf.intensityChannels.map(::channelIdOf).sorted()
-			val staticScale = if (chIds.isEmpty()) inf.intensity else 1f
+			val scale = inf.intensity
 
 			val bucketId = Triple(mesh.id, seamKey, chIds)
 			val alreadyUsedOrigins = usedOriginForBucket.getOrPut(bucketId) { HashSet() }
@@ -669,7 +703,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			val activeEntries = ArrayList<Int>(n)
 			for (i in 0 until n) {
 				if (i >= wArr.size) break
-				val w = wArr[i] * staticScale
+				val w = wArr[i] * scale
 				if (abs(w) < WEIGHT_EPS) continue
 				val vA = if (isSparse) sparse[i] else i
 				if (vA !in 0 until countA) continue
@@ -698,7 +732,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 				val (originMesh, vertByEntry) = matchedMesh
 				for (i in activeEntries) {
 					val vA = if (isSparse) sparse[i] else i
-					val w = wArr[i] * staticScale
+					val w = wArr[i] * scale
 					val vOrig = vertByEntry[i] ?: return null
 					val entry = ResolvedEntry(vA, w, OriginRef.MeshVertex(originMesh.id, vOrig), chIds, seamKey)
 					meshEntries.add(entry)
@@ -707,7 +741,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			} else {
 				for (i in activeEntries) {
 					val vA = if (isSparse) sparse[i] else i
-					val w = wArr[i] * staticScale
+					val w = wArr[i] * scale
 					val rx = if (restA != null && i * 2 + 1 < restA.size) restA[i * 2] else baseA[vA * 2]
 					val ry = if (restA != null && i * 2 + 1 < restA.size) restA[i * 2 + 1] else baseA[vA * 2 + 1]
 					val ext = internExternal(seamKey, src.deformerId, rx, ry, inf, i, mesh)
@@ -1626,8 +1660,8 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		if (countA == 0 || countB == 0) return null
 
 		val track = infA.intensityChannels.firstOrNull()
-		val scaleA = if (track == null) infA.intensity else 1f
-		val scaleB = if (track == null) infB.intensity else 1f
+		val scaleA = infA.intensity
+		val scaleB = infB.intensity
 
 		val sparseA = infA.vertexIndices.shared()
 		val wA = infA.weights.shared()
@@ -1773,7 +1807,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		val restA = infA.sourceRestPositions?.shared()
 		val nA = if (sparseA.isNotEmpty()) sparseA.size else countA
 		val track = infA.intensityChannels.firstOrNull()
-		val scaleA = if (track == null) infA.intensity else 1f
+		val scaleA = infA.intensity
 
 		for (candidate in allMeshes) {
 			if (candidate.id == meshA.id) continue
@@ -1940,6 +1974,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			private fun bindingStructureMatches(a: BlendBinding<MeshShape>, b: BlendBinding<MeshShape>): Boolean {
 				if (a.parameter != b.parameter || a.neutralIndex != b.neutralIndex) return false
 				if (a.keys.size != b.keys.size || a.shapes.size != b.shapes.size) return false
+				if (a.limits != b.limits) return false
 				for (k in 0 until a.keys.size) {
 					if (abs(a.keys[k] - b.keys[k]) > 1e-5f) return false
 				}
@@ -1960,11 +1995,11 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		val isSparse = sparse.isNotEmpty()
 		val n = if (isSparse) sparse.size else count
 		val wArr = inf.weights.shared()
-		val staticScale = if (inf.intensityChannels.isEmpty()) inf.intensity else 1f
+		val scale = inf.intensity
 		val out = HashSet<Int>(n)
 		for (i in 0 until n) {
 			if (i >= wArr.size) break
-			if (abs(wArr[i] * staticScale) < WEIGHT_EPS) continue
+			if (abs(wArr[i] * scale) < WEIGHT_EPS) continue
 			val v = if (isSparse) sparse[i] else i
 			if (v in 0 until count) out.add(v)
 		}
