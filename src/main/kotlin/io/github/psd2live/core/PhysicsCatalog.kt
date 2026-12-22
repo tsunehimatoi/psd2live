@@ -112,8 +112,8 @@ object PhysicsCatalog {
 
 	fun issueOf(setting: RigPhysicsEdit, available: Set<String>): PhysicsIssue? {
 		setting.parameters.firstOrNull { it !in available }?.let { return PhysicsIssue(PhysicsIssue.Code.MISSING_PARAMETER, it) }
-		if (setting.inputs.isEmpty()) return PhysicsIssue(PhysicsIssue.Code.NO_INPUT)
 		if (setting.outputs.isEmpty()) return PhysicsIssue(PhysicsIssue.Code.NO_OUTPUT)
+		if (setting.inputs.isEmpty()) return PhysicsIssue(PhysicsIssue.Code.NO_INPUT)
 		setting.inputs.firstOrNull { input -> input.weight != 0f && setting.outputs.any { it.parameter == input.parameter } }
 			?.let { return PhysicsIssue(PhysicsIssue.Code.FEEDBACK, it.parameter) }
 		return null

@@ -346,6 +346,14 @@ public object Cmo3Import {
 							defaultByParameter[paramId] ?: 0f
 						}
 					}
+				val fixedBlendOpacity =
+					if (applyMeshBlendDrawOrder) {
+						null
+					} else {
+						meshChannels.scalarAt(Channel.OPACITY, 1f) { paramId ->
+							defaultByParameter[paramId] ?: 0f
+						}
+					}
 				Mesh(
 					id = id,
 					name = source.localName ?: id,
@@ -363,7 +371,7 @@ public object Cmo3Import {
 					channels = meshChannels,
 					shapes =
 						blendShapeBindingsOf(source.keyformMorphTargetSet, source.keyforms, paramIdByUuid) { form ->
-							meshMorphForm(form, basePositions, fixedBlendDrawOrder)
+							meshMorphForm(form, basePositions, fixedBlendDrawOrder, fixedBlendOpacity)
 						},
 					tile = atlasIngest.tileIdByDrawableId[id],
 				)
@@ -741,13 +749,18 @@ public object Cmo3Import {
 		)
 	}
 
-	private fun meshMorphForm(form: Any, base: FloatArray?, fixedDrawOrder: Float? = null): MeshShape? {
+	private fun meshMorphForm(
+		form: Any,
+		base: FloatArray?,
+		fixedDrawOrder: Float? = null,
+		fixedOpacity: Float? = null,
+	): MeshShape? {
 		val artForm = form as? CArtMeshForm ?: return null
 		val positions = artForm.positions as? FloatArray ?: return null
 		return MeshShape(
 			deltas = Floats.wrap(deltaVsBase(base, positions)),
 			drawOrder = fixedDrawOrder ?: artForm.drawOrder.toFloat(),
-			opacity = artForm.opacity,
+			opacity = fixedOpacity ?: artForm.opacity,
 			multiply = colorRgbOf(artForm.multiplyColor) ?: Rgb.White,
 			screen = colorRgbOf(artForm.screenColor) ?: Rgb.Black,
 		)

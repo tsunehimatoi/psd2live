@@ -153,4 +153,37 @@ class PhysicsCatalogAndVerticalSourceTest {
 		assertEquals(setting.inputs, reparsed.inputs)
 		assertEquals(setting.outputs, reparsed.outputs)
 	}
+
+	@Test
+	fun emptyInputPhysicsGroupWithOutputsRemainsActiveWhileOutputlessStaysBlocked() {
+		val noInput = RigPhysicsEdit(
+			id = "ResetGroup",
+			name = "Rest Reset",
+			inputs = emptyList(),
+			outputs = listOf(PhysicsOutput("ParamHairFront", vertex = 1, scale = 1f, weight = 100f, type = PhysicsSourceType.ANGLE)),
+			segments = listOf(PhysicsSegment(10f, 0.9f, 0.9f, 1.2f)),
+		)
+		val emptyGroup = RigPhysicsEdit(
+			id = "BlankGroup",
+			name = "Blank",
+			inputs = emptyList(),
+			outputs = emptyList(),
+			segments = listOf(PhysicsSegment(10f, 0.9f, 0.9f, 1.2f)),
+		)
+		val overlay = RigEditOverlay(physicsEdits = listOf(noInput, emptyGroup))
+		val available = setOf("ParamHairFront")
+		val presets = PhysicsGenerator.Presets(false, false, false)
+
+		val rows = PhysicsCatalog.groups(presets, presets, overlay, available).associateBy { it.id }
+
+		val resetRow = assertNotNull(rows["ResetGroup"])
+		assertEquals(PhysicsIssue.Code.NO_INPUT, resetRow.issue?.code)
+		assertFalse(resetRow.issue!!.blocking)
+		assertTrue(resetRow.active, "Empty-input physics group with outputs must stay active to match Cubism evaluation")
+
+		val blankRow = assertNotNull(rows["BlankGroup"])
+		assertEquals(PhysicsIssue.Code.NO_OUTPUT, blankRow.issue?.code)
+		assertTrue(blankRow.issue!!.blocking)
+		assertFalse(blankRow.active, "Outputless physics group must remain blocked")
+	}
 }

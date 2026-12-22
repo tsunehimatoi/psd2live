@@ -112,8 +112,8 @@ internal fun lowerArtMeshes(
 					ArtMeshKeyform(
 						vertexPositions = convertPointsToMoc(space, absolute, context.canvas),
 						opacity =
-							(bundle?.let { scalarOf(it, cellIndex, Channel.OPACITY, drawable.opacity) }
-								?: drawable.opacity).coerceIn(0f, 1f),
+							bundle?.let { scalarOf(it, cellIndex, Channel.OPACITY, drawable.opacity) }
+								?: drawable.opacity,
 						drawOrder =
 							(bundle?.let { scalarOf(it, cellIndex, Channel.DRAW_ORDER, drawable.drawOrder) }
 								?: drawable.drawOrder).coerceIn(0f, 1000f),

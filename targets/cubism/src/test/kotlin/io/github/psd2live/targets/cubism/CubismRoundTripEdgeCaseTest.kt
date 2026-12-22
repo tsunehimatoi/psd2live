@@ -20,7 +20,11 @@ import io.github.psd2live.format.model.Part
 import io.github.psd2live.format.model.Pivot
 import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Conversion
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
 import io.github.psd2live.targets.cubism.compat.CubismInfluenceCompat
+import io.github.psd2live.targets.cubism.internal.PngCodec
+import io.github.psd2live.targets.cubism.internal.RasterImage
 import io.github.psd2live.targets.cubism.internal.MeshOffsetsInterpolator
 import io.github.psd2live.targets.cubism.lowering.CubismSeamLifter
 import io.github.psd2live.targets.cubism.lowering.CubismSeamPair
@@ -59,7 +63,7 @@ class CubismRoundTripEdgeCaseTest {
 			meshes = listOf(
 				Mesh(
 					id = "MeshA", name = "MeshA", parent = null, geometry = geo, offsets = null,
-					drawOrder = 20f, opacity = 1f, page = 0, shapes = listOf(binding),
+					drawOrder = 20f, opacity = 0.3f, page = 0, shapes = listOf(binding),
 				),
 			),
 		)
@@ -68,11 +72,13 @@ class CubismRoundTripEdgeCaseTest {
 		val v4Imported = Moc3Import.toIr(v4Doc)
 		val v4Shape = v4Imported.meshes.single().shapes.single().shapes[1]!!
 		assertEquals(20f, v4Shape.drawOrder, 1e-4f, "MOC3 v4 should ignore ArtMesh blend-shape drawOrder deltas")
+		assertEquals(0.3f, v4Shape.opacity, 1e-4f, "MOC3 v4 should ignore ArtMesh blend-shape opacity deltas")
 
 		val v5Doc = Moc3.read(Moc3.write(Moc3Export.toMocDocument(baseIr, MocVersion.V50).document))
 		val v5Imported = Moc3Import.toIr(v5Doc)
 		val v5Shape = v5Imported.meshes.single().shapes.single().shapes[1]!!
 		assertEquals(500f, v5Shape.drawOrder, 1e-4f, "MOC3 v5 should preserve ArtMesh blend-shape drawOrder deltas")
+		assertEquals(1f, v5Shape.opacity, 1e-4f, "MOC3 v5 should preserve ArtMesh blend-shape opacity deltas")
 	}
 
 	@Test
@@ -194,5 +200,72 @@ class CubismRoundTripEdgeCaseTest {
 		val s2 = lowered.seams.last()
 		assertEquals("S2", s2.id)
 		assertEquals(2, s2.pairs.size, "Both direct (0,0) and indirect (1,1) pairs must be recovered")
+	}
+
+	@Test
+	fun artMeshKeyformOpacitiesPreserveUnclampedSynthesizedCornersAcrossMoc3AndCmo3() {
+		val geo = MeshGeometry(
+			Floats.values(0f, 0f, 10f, 0f, 0f, 10f),
+			Floats.values(0f, 0f, 1f, 0f, 0f, 1f),
+			Ints.values(0, 1, 2),
+		)
+		val axes = listOf(
+			KeyAxis("ParamA", Floats.values(0f, 1f)),
+			KeyAxis("ParamB", Floats.values(0f, 1f)),
+		)
+		val rawOpacities = listOf(1.00005f, 0.5f, 0.5f, -0.5f)
+		val opacityGrid = KeyGrid<ChannelValue>(
+			axes,
+			listOf(
+				KeyCell(Ints.values(0, 0), ChannelValue.Scalar(rawOpacities[0])),
+				KeyCell(Ints.values(1, 0), ChannelValue.Scalar(rawOpacities[1])),
+				KeyCell(Ints.values(0, 1), ChannelValue.Scalar(rawOpacities[2])),
+				KeyCell(Ints.values(1, 1), ChannelValue.Scalar(rawOpacities[3])),
+			),
+		)
+		val mesh = Mesh(
+			id = "CornerMesh",
+			name = "CornerMesh",
+			parent = null,
+			geometry = geo,
+			offsets = null,
+			channels = mapOf(Channel.OPACITY to opacityGrid),
+			page = 0,
+		)
+		val ir = RigIR(
+			canvas = Canvas(100f, 100f),
+			parameters = listOf(
+				Parameter("ParamA", "A", 0f, 1f, 0f),
+				Parameter("ParamB", "B", 0f, 1f, 0f),
+			),
+			parts = listOf(Part("Part0", "Part0", listOf(ChildRef.MeshRef("CornerMesh")))),
+			rootChildren = listOf(ChildRef.PartRef("Part0")),
+			meshes = listOf(mesh),
+		)
+
+		// 1. MOC3 round-trip preserves negative and >1 corner opacities verbatim.
+		val mocDoc = Moc3Export.toMocDocument(ir).document
+		val mocBytes = Moc3.write(mocDoc)
+		val rereadMoc = Moc3.read(mocBytes)
+		val mocOps = rereadMoc.artMeshes.single().keyforms.map { it.opacity }
+		for (i in rawOpacities.indices) {
+			assertEquals(rawOpacities[i], mocOps[i], 1e-6f, "MOC3 corner $i opacity should stay unclamped")
+		}
+
+		// 2. CMO3 round-trip preserves negative and >1 corner opacities verbatim.
+		val png1x1 = PngCodec.write(RasterImage(1, 1, byteArrayOf(-1, -1, -1, -1)))
+		val cmo = Cmo3Conversion.freshCmo3(
+			ir = ir,
+			pages = listOf(Cmo3Conversion.AtlasPage(png1x1, 1, 1)),
+			pageIndexByDrawableId = mapOf("CornerMesh" to 0),
+			modelName = "Synthetic",
+			nowMillis = 0L,
+			obfuscateKey = 0,
+		)
+		val reimported = Cmo3Import.toIr(cmo.model.root as io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource)
+		val cmoOps = reimported.meshes.single().channels[Channel.OPACITY]!!.cells.map { (it.form as ChannelValue.Scalar).value }
+		for (i in rawOpacities.indices) {
+			assertEquals(rawOpacities[i], cmoOps[i], 1e-6f, "CMO3 corner $i opacity should stay unclamped")
+		}
 	}
 }

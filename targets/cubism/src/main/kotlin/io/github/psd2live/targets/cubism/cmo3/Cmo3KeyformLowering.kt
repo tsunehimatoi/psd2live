@@ -424,7 +424,7 @@ internal class Cmo3KeyformLowering(
 				editor.ensureChildSlot(form, "ACDrawableForm", "drawOrder", "opacity")
 			}
 			scalarOf(channels[Channel.OPACITY])?.let { opacity ->
-				form.opacity = opacity.coerceIn(0f, 1f)
+				form.opacity = opacity
 				editor.ensureChildSlot(form, "ACDrawableForm", "opacity", "multiplyColor")
 			}
 			colorOf(channels[Channel.MULTIPLY_COLOR])?.let { color ->

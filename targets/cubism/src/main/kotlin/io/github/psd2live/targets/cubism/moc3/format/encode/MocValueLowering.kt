@@ -52,7 +52,7 @@ internal fun valueTableSections(context: MocLoweringContext): Map<Int, ByteArray
 			meshPositionIndex.add(positionValues.position / 4)
 			positionValues.writeFloats(keyform.vertexPositions)
 			padTo16Floats(positionValues, keyform.vertexPositions.size)
-			meshOpacity.add(keyform.opacity.coerceIn(0f, 1f))
+			meshOpacity.add(keyform.opacity)
 			meshDrawOrder.add(keyform.drawOrder.coerceIn(0f, 1000f))
 		}
 	}

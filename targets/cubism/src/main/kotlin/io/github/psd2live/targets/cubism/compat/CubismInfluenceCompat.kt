@@ -90,6 +90,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		val sourceEntryIndex: Int,
 		val referencePage: Int,
 		val referenceTile: String?,
+		val referenceMeshId: String? = null,
 	)
 
 	override fun lower(ir: RigIR, target: RuntimeTarget, notices: MutableList<ExportNotice>): LoweredInfluences {
@@ -371,6 +372,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 					origEntryIndices = origEntryIndices,
 					page = if (mesh.page >= 0) mesh.page else fallbackPage,
 					tile = mesh.tile,
+					textureSource = mesh.textureSource ?: mesh.id,
 				)
 				proxyMeshes.add(proxyMesh)
 				if (proxyMesh.page >= 0) extraBindings[proxyId] = proxyMesh.page
@@ -446,6 +448,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		origEntryIndices: IntArray,
 		page: Int,
 		tile: String?,
+		textureSource: String? = null,
 	): Mesh {
 		val activeCount = restXs.size
 		val proxyVertCount = maxOf(activeCount, 3)
@@ -519,6 +522,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			selectable = false,
 			page = page,
 			tile = tile,
+			textureSource = textureSource,
 		)
 	}
 
@@ -667,6 +671,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 						sourceEntryIndex = entryIdx,
 						referencePage = if (refMesh.page >= 0) refMesh.page else fallbackPage,
 						referenceTile = refMesh.tile,
+						referenceMeshId = refMesh.textureSource ?: refMesh.id,
 					),
 				)
 				OriginRef.External(groupKey, idx)
@@ -819,6 +824,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 					origEntryIndices = IntArray(specs.size) { specs[it].sourceEntryIndex },
 					page = firstSpec.referencePage,
 					tile = firstSpec.referenceTile,
+					textureSource = firstSpec.referenceMeshId,
 				)
 			} else {
 				buildCombinedExternalProxyMesh(proxyId, specs)
@@ -1454,6 +1460,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			selectable = false,
 			page = first.referencePage,
 			tile = first.referenceTile,
+			textureSource = first.referenceMeshId,
 		)
 	}
 

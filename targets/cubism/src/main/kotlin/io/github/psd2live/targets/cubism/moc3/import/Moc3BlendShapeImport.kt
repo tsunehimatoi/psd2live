@@ -41,7 +41,7 @@ internal fun meshBlendShapesOf(
 		drawable.channels.colorAt(Channel.MULTIPLY_COLOR, drawable.multiply, defaultValue)
 	val referenceScreen =
 		drawable.channels.colorAt(Channel.SCREEN_COLOR, drawable.screen, defaultValue)
-	val applyDrawOrder = context.mocDocument.version >= MocVersion.V50
+	val applyBlendChannels = context.mocDocument.version >= MocVersion.V50
 	return records.mapNotNull { record ->
 		val payloads =
 			record.keyforms.map { keyform ->
@@ -59,9 +59,9 @@ internal fun meshBlendShapesOf(
 							context.convertDeltas(space, payloads[keyIndex].vertexPositions),
 						),
 					),
-				// Pre-v5.0 Cubism runtimes ignore draw-order deltas on ArtMesh blend shapes.
-				drawOrder = if (applyDrawOrder) referenceDrawOrder + payloads[keyIndex].drawOrder else referenceDrawOrder,
-				opacity = referenceOpacity + payloads[keyIndex].opacity,
+				// Pre-v5.0 Cubism runtimes ignore draw-order and opacity deltas on ArtMesh blend shapes.
+				drawOrder = if (applyBlendChannels) referenceDrawOrder + payloads[keyIndex].drawOrder else referenceDrawOrder,
+				opacity = if (applyBlendChannels) referenceOpacity + payloads[keyIndex].opacity else referenceOpacity,
 				multiply = addColorDelta(referenceMultiply, payloads[keyIndex].multiplyColor),
 				screen = addColorDelta(referenceScreen, payloads[keyIndex].screenColor),
 			)

@@ -10,7 +10,7 @@ enum class PhysicsOrigin { PRESET, SKELETON, SWING, SIMULATION, INTERIOR, CUSTOM
 data class PhysicsIssue(val code: Code, val parameter: String? = null, val group: String? = null) {
     enum class Code { MISSING_PARAMETER, NO_INPUT, NO_OUTPUT, FEEDBACK, OUTPUT_TAKEN }
 
-    val blocking: Boolean get() = code != Code.FEEDBACK && code != Code.OUTPUT_TAKEN
+    val blocking: Boolean get() = code != Code.FEEDBACK && code != Code.OUTPUT_TAKEN && code != Code.NO_INPUT
 
     val message: String get() = when (code) {
         Code.MISSING_PARAMETER -> "Parameter $parameter does not exist"
