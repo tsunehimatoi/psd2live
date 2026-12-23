@@ -86,22 +86,25 @@ internal class DeformerChannels(
  * @return DeformerChannels The accumulated channels to hand to children and descendant drawables.
  */
 internal fun cascadeDeformerChannels(local: DeformerChannels, parent: DeformerWorld?): DeformerChannels {
+	val localOpacity = local.opacity.coerceAtLeast(0f)
+	val clampedMultiply = local.multiplyColor.coerceToUnit()
+	val clampedScreen = local.screenColor.coerceToUnit()
 	val parentOpacity = parent?.accumulatedOpacity ?: 1f
 	val parentMultiply = parent?.accumulatedMultiplyColor ?: ColorRgb.MultiplyIdentity
 	val parentScreen = parent?.accumulatedScreenColor ?: ColorRgb.ScreenIdentity
 	return DeformerChannels(
-		opacity = (local.opacity * parentOpacity).coerceIn(0f, 1f),
+		opacity = localOpacity * parentOpacity,
 		multiplyColor =
 			ColorRgb(
-				(local.multiplyColor.red * parentMultiply.red).coerceIn(0f, 1f),
-				(local.multiplyColor.green * parentMultiply.green).coerceIn(0f, 1f),
-				(local.multiplyColor.blue * parentMultiply.blue).coerceIn(0f, 1f),
+				(clampedMultiply.red * parentMultiply.red).coerceIn(0f, 1f),
+				(clampedMultiply.green * parentMultiply.green).coerceIn(0f, 1f),
+				(clampedMultiply.blue * parentMultiply.blue).coerceIn(0f, 1f),
 			),
 		screenColor =
 			ColorRgb(
-				screenCompose(local.screenColor.red, parentScreen.red).coerceIn(0f, 1f),
-				screenCompose(local.screenColor.green, parentScreen.green).coerceIn(0f, 1f),
-				screenCompose(local.screenColor.blue, parentScreen.blue).coerceIn(0f, 1f),
+				screenCompose(clampedScreen.red, parentScreen.red).coerceIn(0f, 1f),
+				screenCompose(clampedScreen.green, parentScreen.green).coerceIn(0f, 1f),
+				screenCompose(clampedScreen.blue, parentScreen.blue).coerceIn(0f, 1f),
 			),
 	)
 }
@@ -313,6 +316,7 @@ private fun buildWarpWorld(
 					paramValue,
 					defaultValue,
 				) { form -> DeformerBlendChannelDeltas(form.opacity, form.multiplyColor, form.screenColor) },
+				hasBlendShapes = warp.blendShapes.isNotEmpty(),
 			),
 			parentWorld,
 		)
@@ -408,6 +412,7 @@ fun buildRotationWorld(
 					paramValue,
 					defaultValue,
 				) { form -> DeformerBlendChannelDeltas(form.opacity, form.multiplyColor, form.screenColor) },
+				hasBlendShapes = rotation.blendShapes.isNotEmpty(),
 			),
 			parentWorld,
 		)
@@ -547,9 +552,12 @@ internal fun deformMeshWorldFromCorners(
 internal fun withBlendChannelDeltas(
 	local: DeformerChannels,
 	deltas: DeformerBlendChannelDeltas?,
+	hasBlendShapes: Boolean = false,
 ): DeformerChannels {
 	if (deltas == null) {
-		return local
+		if (!hasBlendShapes && local.opacity >= 0f) return local
+		val opacity = if (hasBlendShapes) local.opacity.coerceIn(0f, 1f) else local.opacity.coerceAtLeast(0f)
+		return DeformerChannels(opacity, local.multiplyColor.coerceToUnit(), local.screenColor.coerceToUnit())
 	}
 	return DeformerChannels(
 		(local.opacity + deltas.opacity).coerceIn(0f, 1f),

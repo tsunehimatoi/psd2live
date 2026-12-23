@@ -81,6 +81,7 @@ internal fun warpBlendShapesOf(
 	val referenceMultiply =
 		warp.channels.colorAt(Channel.MULTIPLY_COLOR, warp.multiply, defaultValue)
 	val referenceScreen = warp.channels.colorAt(Channel.SCREEN_COLOR, warp.screen, defaultValue)
+	val applyBlendChannels = context.mocDocument.version >= MocVersion.V50
 	return records.mapNotNull { record ->
 		val payloads =
 			record.keyforms.map { keyform ->
@@ -92,7 +93,8 @@ internal fun warpBlendShapesOf(
 		bindingOfRecord(context, record) { keyIndex ->
 			LatticeShape(
 				points = Floats.wrap(addReference(reference, context.convertDeltas(space, payloads[keyIndex].controlPoints))),
-				opacity = referenceOpacity + payloads[keyIndex].opacity,
+				// Pre-v5.0 runtimes ignore opacity deltas on deformer blend shapes.
+				opacity = if (applyBlendChannels) referenceOpacity + payloads[keyIndex].opacity else referenceOpacity,
 				multiply = addColorDelta(referenceMultiply, payloads[keyIndex].multiplyColor),
 				screen = addColorDelta(referenceScreen, payloads[keyIndex].screenColor),
 			)
@@ -116,6 +118,7 @@ internal fun rotationBlendShapesOf(
 		rotation.channels.colorAt(Channel.MULTIPLY_COLOR, rotation.multiply, defaultValue)
 	val referenceScreen =
 		rotation.channels.colorAt(Channel.SCREEN_COLOR, rotation.screen, defaultValue)
+	val applyBlendChannels = context.mocDocument.version >= MocVersion.V50
 	return records.mapNotNull { record ->
 		val payloads =
 			record.keyforms.map { keyform ->
@@ -134,7 +137,8 @@ internal fun rotationBlendShapesOf(
 				scale = reference.scale + payloads[keyIndex].scale * scaleFactor,
 				flipX = rotation.channels.flagAt(Channel.FLIP_X, rotation.flipX, defaultValue),
 				flipY = rotation.channels.flagAt(Channel.FLIP_Y, rotation.flipY, defaultValue),
-				opacity = referenceOpacity + payloads[keyIndex].opacity,
+				// Pre-v5.0 runtimes ignore opacity deltas on deformer blend shapes.
+				opacity = if (applyBlendChannels) referenceOpacity + payloads[keyIndex].opacity else referenceOpacity,
 				multiply = addColorDelta(referenceMultiply, payloads[keyIndex].multiplyColor),
 				screen = addColorDelta(referenceScreen, payloads[keyIndex].screenColor),
 			)

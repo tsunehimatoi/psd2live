@@ -229,14 +229,14 @@ private class DeformerBlendChannelDeltas(
 )
 
 private fun cascadeDeformerChannels(local: DeformerChannels, parent: IrDeformerWorld?): DeformerChannels {
-	val clampedOpacity = local.opacity.coerceIn(0f, 1f)
+	val localOpacity = local.opacity.coerceAtLeast(0f)
 	val clampedMultiply = local.multiplyColor.coerceToUnit()
 	val clampedScreen = local.screenColor.coerceToUnit()
 	val parentOpacity = parent?.accumulatedOpacity ?: 1f
 	val parentMultiply = parent?.accumulatedMultiplyColor ?: Rgb.White
 	val parentScreen = parent?.accumulatedScreenColor ?: Rgb.Black
 	return DeformerChannels(
-		opacity = (clampedOpacity * parentOpacity).coerceIn(0f, 1f),
+		opacity = localOpacity * parentOpacity,
 		multiplyColor = Rgb(
 			clampedMultiply.red * parentMultiply.red,
 			clampedMultiply.green * parentMultiply.green,
@@ -250,9 +250,14 @@ private fun cascadeDeformerChannels(local: DeformerChannels, parent: IrDeformerW
 	)
 }
 
-private fun withBlendChannelDeltas(local: DeformerChannels, deltas: DeformerBlendChannelDeltas?): DeformerChannels {
+private fun withBlendChannelDeltas(
+	local: DeformerChannels,
+	deltas: DeformerBlendChannelDeltas?,
+	hasBlendShapes: Boolean,
+): DeformerChannels {
 	if (deltas == null) {
-		return DeformerChannels(local.opacity.coerceIn(0f, 1f), local.multiplyColor.coerceToUnit(), local.screenColor.coerceToUnit())
+		val opacity = if (hasBlendShapes) local.opacity.coerceIn(0f, 1f) else local.opacity.coerceAtLeast(0f)
+		return DeformerChannels(opacity, local.multiplyColor.coerceToUnit(), local.screenColor.coerceToUnit())
 	}
 	return DeformerChannels(
 		(local.opacity + deltas.opacity).coerceIn(0f, 1f),
@@ -974,6 +979,7 @@ private fun buildWarpWorld(
 			deformerBlendChannelDeltas(warp.shapes, warp.channels, warp.opacity, warp.multiply, warp.screen, paramValue, defaultValue) {
 				DeformerBlendChannelDeltas(it.opacity, it.multiply, it.screen)
 			},
+			hasBlendShapes = warp.shapes.isNotEmpty(),
 		),
 		parentWorld,
 	)
@@ -1021,6 +1027,7 @@ public fun buildRotationWorld(
 			deformerBlendChannelDeltas(rotation.shapes, rotation.channels, rotation.opacity, rotation.multiply, rotation.screen, paramValue, defaultValue) {
 				DeformerBlendChannelDeltas(it.opacity, it.multiply, it.screen)
 			},
+			hasBlendShapes = rotation.shapes.isNotEmpty(),
 		),
 		parentWorld,
 	)

@@ -6,6 +6,8 @@ import io.github.psd2live.format.model.Bytes
 import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.Channel
 import io.github.psd2live.format.model.ChannelValue
+import io.github.psd2live.format.model.Composite
+import io.github.psd2live.format.model.GroupMode
 import io.github.psd2live.format.model.ChildRef
 import io.github.psd2live.format.model.DeformInfluence
 import io.github.psd2live.format.model.Deformer
@@ -159,6 +161,61 @@ class Moc3V6OffscreenAndSeamCompatTest {
 		val sectionsV5 = MocSections(MocCodec.read(mocBytesV5))
 		assertFalse(sectionsV5.isPresent(Section.OFFSCREEN_BY_PART))
 		assertFalse(sectionsV5.isPresent(Section.OFFSCREEN_BY_PART_ALIAS))
+	}
+
+	@Test
+	fun moc3V6MultiKeyformOffscreenMapsPerPartKeyformInSection160() {
+		val pA = Parameter("ParamA", "ParamA", 0f, 1f, 0f)
+		val opGrid = KeyGrid<ChannelValue>(
+			listOf(KeyAxis("ParamA", Floats.values(0f, 1f))),
+			listOf(
+				KeyCell(Ints.values(0), ChannelValue.Scalar(0f)),
+				KeyCell(Ints.values(1), ChannelValue.Scalar(1f)),
+			),
+		)
+		val ir = RigIR(
+			canvas = Canvas(256f, 256f, 128f, -128f, 256f),
+			parameters = listOf(pA),
+			parts = listOf(
+				Part(
+					id = "PartIsoAnim",
+					name = "PartIsoAnim",
+					children = listOf(ChildRef.MeshRef("MeshA")),
+					groupMode = GroupMode.ISOLATED,
+					channels = mapOf(Channel.OPACITY to opGrid),
+					composite = Composite(opacity = 1f),
+				),
+				Part(
+					id = "PartPlain",
+					name = "PartPlain",
+					children = listOf(ChildRef.MeshRef("MeshB")),
+				),
+				Part(
+					id = "PartIsoStatic",
+					name = "PartIsoStatic",
+					children = listOf(ChildRef.MeshRef("MeshC")),
+					groupMode = GroupMode.ISOLATED,
+					composite = Composite(opacity = 0.5f),
+				),
+			),
+			rootChildren = listOf(
+				ChildRef.PartRef("PartIsoAnim"),
+				ChildRef.PartRef("PartPlain"),
+				ChildRef.PartRef("PartIsoStatic"),
+			),
+			meshes = listOf(
+				quadMesh("MeshA", null),
+				quadMesh("MeshB", null, x0 = 50f),
+				quadMesh("MeshC", null, x0 = 100f),
+			),
+		).withDerivedRenderRoot()
+
+		val (mocBytes, _) = Moc3Export.write(ir, MocVersion.V53)
+		val sections = MocSections(MocCodec.read(mocBytes))
+		// Section 152 is per-part (3 entries: offscreen 0, none, offscreen 1).
+		assertContentEquals(intArrayOf(0, -1, 1), sections.intArray(Section.OFFSCREEN_BY_PART))
+		// Section 160 is per-part-keyform (4 entries: PartIsoAnim has 2 forms [0, 1], PartPlain has 1 [-1], PartIsoStatic has 1 [2]).
+		assertContentEquals(intArrayOf(0, 1, -1, 2), sections.intArray(Section.OFFSCREEN_BY_PART_ALIAS))
 	}
 
 	@Test

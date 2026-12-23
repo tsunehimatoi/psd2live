@@ -475,6 +475,9 @@ fn walk_render_inner(
                     }
                     match (child.part, &child.composite) {
                         (Some(p), Some(_)) => {
+                            if pose.part_opacity.get(p).copied().unwrap_or(1.0) <= 0.0 {
+                                continue;
+                            }
                             visit(-2 - p as i32);
                             group(rig, pose, part_hidden, child, scratch, visit);
                             visit(RENDER_END_GROUP);
@@ -1634,7 +1637,7 @@ impl Evaluator {
                 let inherited_op = d.parent.map_or(1.0, |p| pose.deformer_opacity[p]);
                 let inherited_mul = d.parent.map_or(WHITE, |p| pose.deformer_multiply[p]);
                 let inherited_scr = d.parent.map_or(BLACK, |p| pose.deformer_screen[p]);
-                pose.deformer_opacity[idx] = if active { state.opacity.clamp(0.0, 1.0) * inherited_op } else { 0.0 };
+                pose.deformer_opacity[idx] = if active { state.opacity.max(0.0) * inherited_op } else { 0.0 };
                 pose.deformer_multiply[idx] = multiply_rgb(clamp_rgb(state.multiply), inherited_mul);
                 pose.deformer_screen[idx] = screen_rgb(clamp_rgb(state.screen), inherited_scr);
             } else {
@@ -1891,6 +1894,7 @@ fn deformer_frame_in_place(
                             toward(&mut state, &base, s.opacity, None, s.multiply, s.screen, *w);
                         }
                     }
+                    state.opacity = state.opacity.clamp(0.0, 1.0);
                 }
                 if let Some(parent) = parent {
                     parent.apply_slice(points);
@@ -1916,6 +1920,7 @@ fn deformer_frame_in_place(
                         toward(&mut state, &base, s.opacity, None, s.multiply, s.screen, *w);
                     }
                 }
+                state.opacity = state.opacity.clamp(0.0, 1.0);
             }
             if let (Some(arc), Some(grid)) = (arc, pivot) {
                 along_arc(grid, arc, values, &mut p);
@@ -2891,7 +2896,7 @@ mod skin_dqs_tests {
         // At Fade=1.0, raw 1.5 * 1.0 clamps to 1.0 at final output.
         assert!((ev.evaluate(&rig, &[1.0]).opacity[0] - 1.0).abs() < 1e-6);
 
-        // Over-unity deformer opacity IS clamped to 1.0 before multiplying child deformers/meshes.
+        // Over-unity plain deformer opacity multiplies child deformers/meshes before final clamp (1.5 * 0.5 = 0.75).
         let d_over = Deformer {
             id: "Over".into(), parent: None, part: None, visible: true, enabled: true,
             kind: DeformerKind::Rotation { base_angle: 0.0, pivot: None, flip_x: false, flip_y: false, shapes: vec![] },
@@ -2911,7 +2916,7 @@ mod skin_dqs_tests {
         };
         let rig2 = minimal_rig(vec![], vec![d_over, d_half], vec![], vec![m_under]);
         let mut ev2 = Evaluator::new();
-        assert!((ev2.evaluate(&rig2, &[]).opacity[0] - 0.5).abs() < 1e-6);
+        assert!((ev2.evaluate(&rig2, &[]).opacity[0] - 0.75).abs() < 1e-6);
     }
 
     #[test]

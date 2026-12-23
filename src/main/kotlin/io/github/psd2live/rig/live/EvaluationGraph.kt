@@ -364,17 +364,21 @@ public class EvaluationGraph private constructor(
 							scrR = (scrR + blendSR).coerceIn(0f, 1f)
 							scrG = (scrG + blendSG).coerceIn(0f, 1f)
 							scrB = (scrB + blendSB).coerceIn(0f, 1f)
+						} else {
+							opacity = opacity.coerceIn(0f, 1f)
 						}
+					} else {
+						opacity = opacity.coerceAtLeast(0f)
 					}
 
 					if (parentIdx >= 0) {
-						opacity = (opacity * rig.deformerOpacity[parentIdx]).coerceIn(0f, 1f)
-						multR = (multR * rig.deformerMultiplyR[parentIdx]).coerceIn(0f, 1f)
-						multG = (multG * rig.deformerMultiplyG[parentIdx]).coerceIn(0f, 1f)
-						multB = (multB * rig.deformerMultiplyB[parentIdx]).coerceIn(0f, 1f)
-						scrR = screenCompose(scrR, rig.deformerScreenR[parentIdx]).coerceIn(0f, 1f)
-						scrG = screenCompose(scrG, rig.deformerScreenG[parentIdx]).coerceIn(0f, 1f)
-						scrB = screenCompose(scrB, rig.deformerScreenB[parentIdx]).coerceIn(0f, 1f)
+						opacity *= rig.deformerOpacity[parentIdx]
+						multR = (multR.coerceIn(0f, 1f) * rig.deformerMultiplyR[parentIdx]).coerceIn(0f, 1f)
+						multG = (multG.coerceIn(0f, 1f) * rig.deformerMultiplyG[parentIdx]).coerceIn(0f, 1f)
+						multB = (multB.coerceIn(0f, 1f) * rig.deformerMultiplyB[parentIdx]).coerceIn(0f, 1f)
+						scrR = screenCompose(scrR.coerceIn(0f, 1f), rig.deformerScreenR[parentIdx]).coerceIn(0f, 1f)
+						scrG = screenCompose(scrG.coerceIn(0f, 1f), rig.deformerScreenG[parentIdx]).coerceIn(0f, 1f)
+						scrB = screenCompose(scrB.coerceIn(0f, 1f), rig.deformerScreenB[parentIdx]).coerceIn(0f, 1f)
 
 						val ptCount = rig.warpCpCount[dIdx]
 						for (pi in 0 until ptCount) {
@@ -383,7 +387,6 @@ public class EvaluationGraph private constructor(
 						}
 						rig.deformerAccY[dIdx] = rig.deformerAccY[parentIdx]
 					} else {
-						opacity = opacity.coerceIn(0f, 1f)
 						multR = multR.coerceIn(0f, 1f); multG = multG.coerceIn(0f, 1f); multB = multB.coerceIn(0f, 1f)
 						scrR = scrR.coerceIn(0f, 1f); scrG = scrG.coerceIn(0f, 1f); scrB = scrB.coerceIn(0f, 1f)
 						rig.deformerAccY[dIdx] = 1f
@@ -473,7 +476,11 @@ public class EvaluationGraph private constructor(
 							scrR = (scrR + blendSR).coerceIn(0f, 1f)
 							scrG = (scrG + blendSG).coerceIn(0f, 1f)
 							scrB = (scrB + blendSB).coerceIn(0f, 1f)
+						} else {
+							opacity = opacity.coerceIn(0f, 1f)
 						}
+					} else {
+						opacity = opacity.coerceAtLeast(0f)
 					}
 
 					val fxCh = d.flipXChannel
@@ -491,18 +498,17 @@ public class EvaluationGraph private constructor(
 					val worldOriginY: Float
 					val worldAngle: Float
 					if (parentIdx < 0) {
-						opacity = opacity.coerceIn(0f, 1f)
 						multR = multR.coerceIn(0f, 1f); multG = multG.coerceIn(0f, 1f); multB = multB.coerceIn(0f, 1f)
 						scrR = scrR.coerceIn(0f, 1f); scrG = scrG.coerceIn(0f, 1f); scrB = scrB.coerceIn(0f, 1f)
 						worldOriginX = originX
 						worldOriginY = originY
 						worldAngle = angleDegrees
 					} else {
-						opacity = (opacity * rig.deformerOpacity[parentIdx]).coerceIn(0f, 1f)
-						multR = (multR * rig.deformerMultiplyR[parentIdx]).coerceIn(0f, 1f)
-						multG = (multG * rig.deformerMultiplyG[parentIdx]).coerceIn(0f, 1f)
-						multB = (multB * rig.deformerMultiplyB[parentIdx]).coerceIn(0f, 1f)
-						scrR = screenCompose(scrR, rig.deformerScreenR[parentIdx]).coerceIn(0f, 1f)
+						opacity *= rig.deformerOpacity[parentIdx]
+						multR = (multR.coerceIn(0f, 1f) * rig.deformerMultiplyR[parentIdx]).coerceIn(0f, 1f)
+						multG = (multG.coerceIn(0f, 1f) * rig.deformerMultiplyG[parentIdx]).coerceIn(0f, 1f)
+						multB = (multB.coerceIn(0f, 1f) * rig.deformerMultiplyB[parentIdx]).coerceIn(0f, 1f)
+						scrR = screenCompose(scrR.coerceIn(0f, 1f), rig.deformerScreenR[parentIdx]).coerceIn(0f, 1f)
 						scrG = screenCompose(scrG, rig.deformerScreenG[parentIdx]).coerceIn(0f, 1f)
 						scrB = screenCompose(scrB, rig.deformerScreenB[parentIdx]).coerceIn(0f, 1f)
 

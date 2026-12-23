@@ -162,20 +162,37 @@ internal fun auxiliarySections(context: MocLoweringContext): Map<Int, ByteArray>
 		sink.putInts(Section.RENDER_ORDER_GROUP_MIN_DRAW_ORDER, minDraw)
 	}
 
-	// 152 & 160: per-part inverse of OFFSCREEN_OWNER_PART (-1 for offscreen-less parts).
-	// Both are PER_PART tables required in MOC3 v6 even when doc.offscreens is empty;
-	// SectionSink skips them automatically for versions < v6 where indexIn(version) < 0.
+	// 152: per-part inverse of OFFSCREEN_OWNER_PART (-1 for offscreen-less parts).
+	// 160: per-part-keyform index into the offscreen keyform tables (-1 when the part owns no offscreen
+	// or for trailing part blend-shape delta rows). Both are required in MOC3 v6 even when doc.offscreens
+	// is empty; SectionSink skips them automatically for versions < v6 where indexIn(version) < 0.
 	val offscreenByPart = IntArray(doc.parts.size) { -1 }
+	val offscreenKeyformBaseByPart = IntArray(doc.parts.size) { -1 }
+	var offscreenKeyformCursor = 0
 	for ((offscreenIndex, offscreen) in doc.offscreens.withIndex()) {
 		if (offscreen.ownerPartIndex in offscreenByPart.indices) {
 			offscreenByPart[offscreen.ownerPartIndex] = offscreenIndex
+			offscreenKeyformBaseByPart[offscreen.ownerPartIndex] = offscreenKeyformCursor
 		}
+		offscreenKeyformCursor += offscreen.keyforms.size
 	}
 	sink.putInts(Section.OFFSCREEN_BY_PART, offscreenByPart)
-	// 160 gets the SAME inverse map, and it must be written: the runtime reads it as a per-part
-	// offscreen index, so leaving it empty makes it read the neighbouring section's bytes as part
-	// indices and fail consistency checks or crash inside Core.
-	sink.putInts(Section.OFFSCREEN_BY_PART_ALIAS, offscreenByPart)
+	val partKeyformToOffscreenKeyform = ArrayList<Int>(doc.parts.sumOf { it.drawOrderKeyforms.size })
+	for ((partIndex, part) in doc.parts.withIndex()) {
+		val base = offscreenKeyformBaseByPart[partIndex]
+		val count = part.drawOrderKeyforms.size
+		if (base >= 0) {
+			for (k in 0 until count) partKeyformToOffscreenKeyform.add(base + k)
+		} else {
+			for (k in 0 until count) partKeyformToOffscreenKeyform.add(-1)
+		}
+	}
+	if (context.hasBlendShapes) {
+		for (record in context.blendLayout.partRecords) {
+			repeat(record.keyPositions.size) { partKeyformToOffscreenKeyform.add(-1) }
+		}
+	}
+	sink.putInts(Section.OFFSCREEN_BY_PART_ALIAS, partKeyformToOffscreenKeyform)
 
 	// offscreens: per-object scalar sections + keyform tables
 	if (doc.offscreens.isNotEmpty()) {

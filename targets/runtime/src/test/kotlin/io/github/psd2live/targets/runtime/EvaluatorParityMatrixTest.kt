@@ -6,6 +6,7 @@ import io.github.psd2live.format.eval.withDerivedRenderRoot
 import io.github.psd2live.format.model.*
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -423,5 +424,76 @@ class EvaluatorParityMatrixTest {
 		val pose1 = IrDeformationEvaluator.evaluate(ir, mapOf("B" to 1f))
 		assertTrue(abs(pose1.opacity.getValue("M_Blend") - 0.5f) < 1e-4f, "Expected 0.5, got ${pose1.opacity["M_Blend"]}")
 		assertTrue(abs(pose1.opacity.getValue("M_Plain") - 0.8f) < 1e-4f, "Expected 0.8, got ${pose1.opacity["M_Plain"]}")
+	}
+
+	@Test
+	fun deformerOpacityChainOverOneAndZeroOpacityIsolatedGroupCullMatchAcrossEvaluators() {
+		val p = Parameter("P", "P", 0f, 1f, 0f)
+		// Parent deformer with opacity 1.6 > 1.0, child deformer with opacity 0.5 -> product 0.8 (not 0.5).
+		val parent = Deformer.Rotation(
+			id = "R_Parent",
+			name = "R_Parent",
+			parent = null,
+			part = null,
+			baseAngle = 0f,
+			opacity = 1.6f,
+			pivot = KeyGrid(emptyList(), listOf(KeyCell(Ints.values(), Pivot(0f, 0f, 0f, 1f)))),
+		)
+		val child = Deformer.Rotation(
+			id = "R_Child",
+			name = "R_Child",
+			parent = "R_Parent",
+			part = null,
+			baseAngle = 0f,
+			opacity = 0.5f,
+			pivot = KeyGrid(emptyList(), listOf(KeyCell(Ints.values(), Pivot(0f, 0f, 0f, 1f)))),
+		)
+		val geo = MeshGeometry(
+			positions = Floats.values(0f, 0f, 10f, 0f, 0f, 10f),
+			uvs = Floats.values(0f, 0f, 1f, 0f, 0f, 1f),
+			indices = Ints.values(0, 1, 2),
+		)
+		val mChain = Mesh(id = "M_Chain", name = "M_Chain", parent = "R_Child", geometry = geo, offsets = null, opacity = 1f)
+		val mIso = Mesh(id = "M_Iso", name = "M_Iso", parent = null, geometry = geo, offsets = null, opacity = 1f)
+		val opTrack = KeyGrid<ChannelValue>(
+			listOf(KeyAxis("P", Floats.values(0f, 1f))),
+			listOf(
+				KeyCell(Ints.values(0), ChannelValue.Scalar(0f)),
+				KeyCell(Ints.values(1), ChannelValue.Scalar(1f)),
+			),
+		)
+		val ir = RigIR(
+			canvas = Canvas(200f, 200f),
+			parameters = listOf(p),
+			parts = listOf(
+				Part(id = "PartMain", name = "PartMain", children = listOf(ChildRef.MeshRef("M_Chain"))),
+				Part(
+					id = "PartIso",
+					name = "PartIso",
+					children = listOf(ChildRef.MeshRef("M_Iso")),
+					groupMode = GroupMode.ISOLATED,
+					channels = mapOf(Channel.OPACITY to opTrack),
+					composite = Composite(opacity = 1f),
+				),
+			),
+			rootChildren = listOf(ChildRef.PartRef("PartMain"), ChildRef.PartRef("PartIso")),
+			deformers = listOf(parent, child),
+			meshes = listOf(mChain, mIso),
+		).withDerivedRenderRoot()
+
+		assertKotlinMatchesRust(ir, listOf(mapOf("P" to 0f), mapOf("P" to 1f)))
+		val pose0 = IrDeformationEvaluator.evaluate(ir, mapOf("P" to 0f))
+		assertTrue(abs(pose0.opacity.getValue("M_Chain") - 0.8f) < 1e-4f, "Expected 0.8, got ${pose0.opacity["M_Chain"]}")
+
+		val rt = P2lRuntime.load(nativeRuntimeLibrary()) ?: error("Failed to load native runtime")
+		val bytes = P2lrt.write(ir, P2lrt.Options(version = 2, advanced = false))
+		rt.load(bytes).use { rig ->
+			rig.set(mapOf("P" to 0f))
+			rig.evaluate()
+			assertEquals(listOf("M_Chain"), rig.renderOrder().map { rig.meshIds[it] }, "Zero-opacity isolated group must be culled from renderOrder")
+			rig.set(mapOf("P" to 1f))
+			rig.evaluate()
+			assertEquals(setOf("M_Chain", "M_Iso"), rig.renderOrder().map { rig.meshIds[it] }.toSet())
+		}
 	}
 }
