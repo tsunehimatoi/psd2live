@@ -214,12 +214,25 @@ class PSD2LivePipeline {
 		val inputs = generationInputs(analysis, config, progress, previousAtlas)
 		// Another atlas: [rebind] moves the texture coordinates onto it through the canvas (the data is the authored rig);
 		// otherwise the caller builds by generation, which binds exactly.
-		// An authored rig stored before the base recorded what the bangs cover cannot make the copies: generate.
-		if (authored.rig.seeThrough == null && SeeThroughLayers.Settings.of(config).enabled) return null
+		if (inputs.bindingKey != bindingKey && !rebind) return null
+		// An authored rig stored before the current see-through rules keeps its stored mesh topology instead of forcing
+		// a cold mesher rebuild: derive current candidates directly from the stored authored puppet and layer analysis.
+		val seeThroughSettings = SeeThroughLayers.Settings.of(config)
+		val resolvedAuthored = if (authored.rig.seeThrough == null && seeThroughSettings.enabled) {
+			val layersById = inputs.analyses.textures.layers.associateBy { it.source.id.raw }
+			val candidates = SeeThroughLayers.candidates(
+				authored.rig.puppet,
+				config.alphaThreshold,
+				inputs.analyses.textures.source.groups,
+			) { id ->
+				val layerId = authored.rig.layerIdByDrawableId[id.raw] ?: return@candidates null
+				layersById[layerId]?.takeIf { RigBuilder.inferredGroup(it, inputs.analyses.textures.anchors) == LayerGroup.HEAD }
+			}
+			authored.copy(rig = authored.rig.copy(seeThrough = candidates))
+		} else authored
 		@Suppress("NAME_SHADOWING")
-		val authored = if (inputs.bindingKey != bindingKey && !rebind) return null else
-			// Older stored rigs can carry placeholder tile sizes even under the correct binding key.
-			PuppetSourceAtlas.build(inputs.analyses.textures, inputs.atlas).let { (atlas, sources) -> authored.reboundTo(atlas, sources) }
+		// Older stored rigs can carry placeholder tile sizes even under the correct binding key.
+		val authored = PuppetSourceAtlas.build(inputs.analyses.textures, inputs.atlas).let { (atlas, sources) -> resolvedAuthored.reboundTo(atlas, sources) }
 		val (atlas, rig) = RigLayerDeletion.compact(inputs.atlas, inputs.visible, inputs.visible,
 			authored.finished(config.rigEdits, config.layerVisibility, config.drawOrderOverrides, SeeThroughLayers.Settings.of(config)), config, previousAtlas)
 		val runtimeBundle = buildRuntimeBundle("psd2live-preview", inputs.visible, atlas, rig, config).first

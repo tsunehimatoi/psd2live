@@ -154,21 +154,54 @@ internal object SkeletonCanvasSkin {
 	}
 
 	/**
-	 * The vertex counts [journal]'s vertex-addressed records expect of each mesh: geometry edits, vertex groups and
-	 * generated overrides of a mesh.
+	 * The vertex counts [journal]'s vertex-addressed records expect of each mesh: geometry edits, keyform sets,
+	 * vertex groups and generated overrides of a mesh.
 	 */
-	fun addressedCounts(journal: List<JsonObject>): Map<String, Set<Int>> {
+	fun addressedCounts(journal: List<JsonObject>): Map<String, Set<Int>> =
+		LinkedHashMap<String, MutableSet<Int>>().also { collectAddressedCounts(it, journal) }
+
+	/**
+	 * The vertex counts [overlay]'s journal, legacy `keyformSetEdits`, and optional [extraCommands]
+	 * (such as downstream modifier-stack overrides) expect of each mesh.
+	 */
+	fun addressedCounts(overlay: RigEditOverlay, extraCommands: List<JsonObject> = emptyList()): Map<String, Set<Int>> {
 		val counts = LinkedHashMap<String, MutableSet<Int>>()
-		fun add(id: String?, count: Int?) { if (id != null && count != null) counts.getOrPut(id) { LinkedHashSet() } += count }
-		for (command in journal) when (command["op"]?.jsonPrimitive?.contentOrNull) {
+		collectAddressedCounts(counts, overlay.authoringJournal)
+		if (extraCommands.isNotEmpty()) collectAddressedCounts(counts, extraCommands)
+		for (edit in overlay.keyformSetEdits) {
+			if (edit.target.kind == RigTargetKind.ART_MESH) {
+				val size = edit.geometry?.positionDeltas?.size ?: continue
+				if (size > 0 && size % 2 == 0) {
+					counts.getOrPut(edit.target.id) { LinkedHashSet() } += size / 2
+				}
+			}
+		}
+		return counts
+	}
+
+	private fun collectAddressedCounts(counts: MutableMap<String, MutableSet<Int>>, commands: List<JsonObject>) {
+		fun add(id: String?, count: Int?) {
+			if (!id.isNullOrBlank() && count != null && count > 0) {
+				counts.getOrPut(id) { LinkedHashSet() } += count
+			}
+		}
+		for (command in commands) when (command["op"]?.jsonPrimitive?.contentOrNull) {
 			"canvas_geometry" -> if (command["kind"]?.jsonPrimitive?.contentOrNull !in setOf("warp", "rotation"))
 				add(command["id"]?.jsonPrimitive?.contentOrNull, CanvasGeometryJournal.size(command)?.div(2))
+			"set" -> {
+				val target = command["target"]?.jsonPrimitive?.contentOrNull
+				val kind = target?.substringBefore(':', "")
+				if (kind != null && runCatching { RigTargetKind.fromString(kind) }.getOrNull() == RigTargetKind.ART_MESH) {
+					val id = target.substringAfter(':', "")
+					val deltas = (command["geometry"] as? JsonObject)?.get("positionDeltas") as? JsonArray
+					if (deltas != null && deltas.size % 2 == 0) add(id, deltas.size / 2)
+				}
+			}
 			VertexGroupJournal.PUT -> add(command["target"]?.jsonPrimitive?.contentOrNull?.removePrefix("mesh:"), (command["weights"] as? JsonArray)?.size)
 			GeneratedOverrides.OP -> command["target"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("mesh:") && !GeneratedOverrides.isChannelOverride(command) }?.let { target ->
 				add(target.removePrefix("mesh:"), (command["points"] as? JsonArray)?.size?.div(2))
 			}
 		}
-		return counts
 	}
 
 	/**
@@ -176,14 +209,30 @@ internal object SkeletonCanvasSkin {
 	 * the vertex count the mesh has before the skeleton refines it in [model] (a record written while the mesh was
 	 * not refined), which new vertices would no longer match.
 	 */
-	fun lockedTopology(model: PuppetModel, overlay: RigEditOverlay, placed: Set<String>): Set<String> {
+	fun lockedTopology(
+		model: PuppetModel,
+		overlay: RigEditOverlay,
+		placed: Set<String>,
+		extraCommands: List<JsonObject> = emptyList(),
+	): Set<String> {
 		val bound = boundMeshes(overlay)
 		if (placed.isEmpty() && bound.isEmpty()) return emptySet()
-		val counts = addressedCounts(overlay.authoringJournal)
+		val rawCounts = addressedCounts(overlay, extraCommands)
+		fun countsFor(id: String): Set<Int>? {
+			val direct = rawCounts[id]
+			val stripped = id.removePrefix("artmesh_").takeIf { it != id }?.let(rawCounts::get)
+			val prefixed = if (id.startsWith("artmesh_")) null else rawCounts["artmesh_$id"]
+			if (stripped == null && prefixed == null) return direct
+			return buildSet {
+				direct?.let(::addAll)
+				stripped?.let(::addAll)
+				prefixed?.let(::addAll)
+			}.takeIf { it.isNotEmpty() }
+		}
 		fun count(id: String) = model.drawables.firstOrNull { it.id.raw == id }?.mesh?.vertexCount
-		val locked = placed.filterTo(LinkedHashSet()) { id -> count(id)?.let { counts[id]?.contains(it) } == true }
+		val locked = placed.filterTo(LinkedHashSet()) { id -> count(id)?.let { countsFor(id)?.contains(it) } == true }
 		// Any other bound mesh whose records all expect its unrefined vertices: written before the skeleton bound it.
-		bound.filterTo(locked) { id -> count(id)?.let { counts[id] == setOf(it) } == true }
+		bound.filterTo(locked) { id -> count(id)?.let { countsFor(id) == setOf(it) } == true }
 		return locked
 	}
 

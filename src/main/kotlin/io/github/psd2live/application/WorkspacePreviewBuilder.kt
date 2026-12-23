@@ -84,11 +84,23 @@ internal class WorkspacePreviewBuilder(
         // Modifier edits own their generation boundary; never fold a reordered stack into a legacy regeneration.
         if (input.rigEdits.modifierStack != null || current.config.rigEdits.modifierStack != null) {
             val config = input.config()
-            if (!checkpoints(current, config, deletionOnly = true)) return input
-            // Modifier prefixes also replay the ordinary journal and no longer have the deleted artwork.
-            return runInterruptible(Dispatchers.Default) {
-                input.copy(rigEdits = materialized(current, config).rigEdits)
+            if (checkpoints(current, config, deletionOnly = true)) {
+                // Modifier prefixes also replay the ordinary journal and no longer have the deleted artwork.
+                return runInterruptible(Dispatchers.Default) {
+                    input.copy(rigEdits = materialized(current, config).rigEdits)
+                }
             }
+            if (input.rigEdits.modifierStack != null && current.config.rigEdits.modifierStack != null &&
+                current.analysis.source == input.source && current.config.layerOverrides == config.layerOverrides) {
+                val changed = pipeline.meshSettingsChangedDrawableIds(current, config)
+                if (changed.isNotEmpty() && hasOrdinaryMeshVertexEdits(input.rigEdits, changed)) {
+                    val progress = progress(0.3f, 0.6f)
+                    return runInterruptible(Dispatchers.Default) {
+                        migrateModifierOrdinaryMeshes(input, current, config, changed, progress)
+                    }
+                }
+            }
+            return input
         }
         val progress = progress(0.3f, 0.6f)
         return runInterruptible(Dispatchers.Default) {
@@ -194,8 +206,61 @@ internal class WorkspacePreviewBuilder(
         // A deleted layer takes its artwork along: nothing before its deletion (its own creation record) may replay again.
         val added = config.rigEdits.authoringJournal.subList(before.authoringJournal.size, config.rigEdits.authoringJournal.size)
         if (added.any { it["op"]?.jsonPrimitive?.contentOrNull == io.github.psd2live.core.LayerDeletionJournal.OP }) return true
+        // Freeze recovered topology-drifted history behind a checkpoint on the next continuing edit.
+        if (deletionOnly && current.rig.supersededEntryNotes.isNotEmpty() && added.isNotEmpty()) return true
         if (deletionOnly || !before.checkpointsBeforeEntries) return false
         return before.replaysLegacy || config.rigEdits.authoringJournal.size > before.authoringJournal.size
+    }
+
+    private fun hasOrdinaryMeshVertexEdits(overlay: io.github.psd2live.document.RigEditOverlay, changed: Set<String>): Boolean {
+        if (io.github.psd2live.core.MeshGenerationBaseline.present(overlay)) return true
+        val addressed = io.github.psd2live.core.SkeletonCanvasSkin.addressedCounts(overlay).keys
+        fun matchesChanged(id: String): Boolean =
+            id in changed || "artmesh_$id" in changed || id.removePrefix("artmesh_") in changed
+        if (addressed.any(::matchesChanged)) return true
+        return overlay.authoringJournal.any { command ->
+            val op = command["op"]?.jsonPrimitive?.contentOrNull
+            (op == "canvas_topology" || op == io.github.psd2live.core.RasterMeshJournal.OP) &&
+                command["id"]?.jsonPrimitive?.contentOrNull?.let(::matchesChanged) == true
+        }
+    }
+
+    private fun migrateModifierOrdinaryMeshes(
+        input: WorkspaceDocument,
+        current: RigPreviewModel,
+        config: io.github.psd2live.document.PipelineConfig,
+        changed: Set<String>,
+        progress: ProgressListener,
+    ): WorkspaceDocument {
+        val ordinaryCurrent = io.github.psd2live.core.modifier.RigModifierPipeline.ordinaryConfig(current.config).copy(meshOnly = true)
+        val ordinaryNext = io.github.psd2live.core.modifier.RigModifierPipeline.ordinaryConfig(config).copy(meshOnly = true)
+        val frozen = io.github.psd2live.core.MaterializedMeshRebuild.freeze(current.copy(config = ordinaryCurrent), ordinaryNext)
+        val fullConfig = io.github.psd2live.core.RigLayerDeletion.generationConfig(frozen)
+        val preceding = if (ordinaryNext.rigEdits.importedCmo3 == null) {
+            pipeline.buildOrdinaryPreview(
+                current.analysis.source,
+                fullConfig,
+                ProgressListener { message, fraction -> progress.update(message, fraction * 0.25) },
+                current.modifierAuthorAtlas ?: current.atlas,
+            )
+        } else {
+            io.github.psd2live.core.Cmo3ModelImport.paintingPreview(pipeline, current.analysis.source, fullConfig)
+        }
+        val changedOrdinary = pipeline.meshSettingsChangedDrawableIds(preceding.copy(config = ordinaryCurrent), fullConfig)
+            .filterTo(LinkedHashSet()) { it in changed }
+        if (changedOrdinary.isEmpty()) return input
+        val migrated = io.github.psd2live.core.MaterializedMeshRebuild.prepare(
+            pipeline,
+            preceding,
+            fullConfig,
+            changedOrdinary,
+            ProgressListener { message, fraction -> progress.update(message, 0.25 + fraction * 0.75) },
+        )
+        return input.copy(
+            rigEdits = input.rigEdits.copy(authoringJournal = migrated.rigEdits.authoringJournal),
+            generationSource = migrated.generationSource ?: input.generationSource,
+            meshSource = migrated.meshSource ?: input.meshSource,
+        )
     }
 
     /**

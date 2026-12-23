@@ -127,13 +127,101 @@ private fun RigEditOverlay.replayEntry(state: ReplayState, command: JsonObject, 
 			else -> RigAuthoringJournal.replay(model, command, skins)
 		}, state.notes)
 	} catch (failure: java.util.concurrent.CancellationException) { throw failure } catch (failure: RuntimeException) {
-		val stubs = stubTolerance[command] ?: throw failure
-		if (!StubTolerance.onlyStubs(model, command, stubs)) throw failure
-		ReplayState(model, state.notes + SupersededEntryNote(authoringJournal.indexOfFirst { it === command },
-			command["op"]?.jsonPrimitive?.contentOrNull.orEmpty(), StubTolerance.targets(model, command, stubs).sorted(),
-			failure.message ?: failure.javaClass.simpleName))
+		val index = authoringJournal.indexOfFirst { it === command }.coerceAtLeast(0)
+		val stubs = stubTolerance[command]
+		if (stubs != null && StubTolerance.onlyStubs(model, command, stubs)) {
+			return ReplayState(model, state.notes + SupersededEntryNote(index,
+				command["op"]?.jsonPrimitive?.contentOrNull.orEmpty(), StubTolerance.targets(model, command, stubs).sorted(),
+				failure.message ?: failure.javaClass.simpleName))
+		}
+		if (checkpointIndex < 0) {
+			recoverUncheckpointedMeshDrift(model, command, skins, failure, index)?.let { (recovered, note) ->
+				return ReplayState(recovered, state.notes + note)
+			}
+		}
+		throw failure
 	}
 }
+
+/**
+ * Recovers an uncheckpointed historical mesh-vertex edit (`set`, `copy`, `canvas_geometry`, or `vertex_group_put`)
+ * whose recorded vertex count no longer matches a freshly regenerated base mesh (for example when opening an older
+ * archive after a mesher upgrade). Preserves any non-geometry channels on `set`/`copy` and records a
+ * [SupersededEntryNote] instead of failing project open. Returns null for any non-topology failure so invalid edits
+ * and explicit `mesh_baseline` guards still fail strictly.
+ */
+private fun recoverUncheckpointedMeshDrift(
+	model: PuppetModel,
+	command: JsonObject,
+	skins: PrimitiveSkins,
+	failure: RuntimeException,
+	index: Int,
+): Pair<PuppetModel, SupersededEntryNote>? {
+	val op = command["op"]?.jsonPrimitive?.contentOrNull ?: return null
+	val detail = failure.message ?: failure.javaClass.simpleName
+	return when (op) {
+		"set" -> {
+			if (failure.message?.contains("position deltas size mismatch") != true) return null
+			val targetText = command["target"]?.jsonPrimitive?.contentOrNull ?: return null
+			val ref = runCatching { RigAuthoringJournal.target(model, targetText) }.getOrNull() ?: return null
+			if (ref.kind != RigTargetKind.ART_MESH) return null
+			val deltas = (command["geometry"] as? JsonObject)?.get("positionDeltas") as? kotlinx.serialization.json.JsonArray ?: return null
+			val drawable = model.findDrawable(ref.id) ?: return null
+			val expected = drawable.mesh?.positions?.size ?: return null
+			if (deltas.size == expected) return null
+			val recovered = if ((command["channels"] as? JsonObject)?.isNotEmpty() == true) {
+				RigAuthoringJournal.replay(model, JsonObject(command - "geometry"), skins)
+			} else model
+			recovered to SupersededEntryNote(index, op, listOf(drawable.id.raw), detail)
+		}
+		"copy" -> {
+			if (failure.message?.contains("position deltas size mismatch") != true) return null
+			val srcText = command["target"]?.jsonPrimitive?.contentOrNull ?: return null
+			val dstText = command["destination"]?.jsonPrimitive?.contentOrNull ?: srcText
+			val srcRef = runCatching { RigAuthoringJournal.target(model, srcText) }.getOrNull() ?: return null
+			val dstRef = runCatching { RigAuthoringJournal.target(model, dstText) }.getOrNull() ?: return null
+			if (srcRef.kind != RigTargetKind.ART_MESH || dstRef.kind != RigTargetKind.ART_MESH) return null
+			val srcDrawable = model.findDrawable(srcRef.id) ?: return null
+			val dstDrawable = model.findDrawable(dstRef.id) ?: return null
+			val fromCoord = (command["from"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.float } ?: return null
+			val srcSize = srcDrawable.geometryGrid?.let { findCellAtCoordinate(it, fromCoord) }?.form?.positionDeltas?.size ?: return null
+			val dstExpected = dstDrawable.mesh?.positions?.size ?: return null
+			if (srcSize == dstExpected) return null
+			val requestedChannels = (command["channels"] as? kotlinx.serialization.json.JsonArray)?.map { it.jsonPrimitive.content }
+			val retainedChannels = retainedNonGeometryChannels(requestedChannels)
+			val recovered = if (retainedChannels.isEmpty()) model else {
+				val channelsOnly = JsonObject(command + ("channels" to kotlinx.serialization.json.JsonArray(retainedChannels.map { kotlinx.serialization.json.JsonPrimitive(it) })))
+				RigAuthoringJournal.replay(model, channelsOnly, skins)
+			}
+			recovered to SupersededEntryNote(index, op, listOf(dstDrawable.id.raw), detail)
+		}
+		"canvas_geometry" -> {
+			if (command["mesh_baseline"] != null) return null
+			if (command["kind"]?.jsonPrimitive?.contentOrNull in setOf("warp", "rotation")) return null
+			val id = command["id"]?.jsonPrimitive?.contentOrNull ?: return null
+			val drawable = model.drawables.singleOrNull { it.id.raw == id } ?: return null
+			val expected = drawable.mesh?.positions?.size ?: return null
+			val actual = CanvasGeometryJournal.size(command) ?: return null
+			if (actual == expected) return null
+			model to SupersededEntryNote(index, op, listOf(drawable.id.raw), detail)
+		}
+		VertexGroupJournal.PUT -> {
+			val targetText = command["target"]?.jsonPrimitive?.contentOrNull ?: return null
+			if (!targetText.startsWith("mesh:")) return null
+			val id = targetText.removePrefix("mesh:")
+			val drawable = model.drawables.singleOrNull { it.id.raw == id } ?: return null
+			val expected = drawable.mesh?.vertexCount ?: return null
+			val actual = (command["weights"] as? kotlinx.serialization.json.JsonArray)?.size ?: return null
+			if (actual == expected) return null
+			model to SupersededEntryNote(index, op, listOf(drawable.id.raw), detail)
+		}
+		else -> null
+	}
+}
+
+private fun retainedNonGeometryChannels(channels: List<String>?): List<String> =
+	channels?.filterNot { it.equals("geometry", ignoreCase = true) }
+		?: listOf("opacity", "draw_order", "multiply_color", "screen_color", "flip_x", "flip_y")
 internal fun RigEditOverlay.generatedPanelEdit(edit: JsonObject): Boolean =
 	edit["kind"]?.jsonPrimitive?.contentOrNull == "parameter" &&
 		edit["action"]?.jsonPrimitive?.contentOrNull in setOf("move", "link") &&
@@ -173,19 +261,55 @@ internal fun RigEditOverlay.replayAuthored(base: PuppetModel, skins: PrimitiveSk
 			val journalWarpIds = structureEdits.filter { it["action"]?.jsonPrimitive?.contentOrNull == "create_warp" }.map { it.getValue("id").jsonPrimitive.content }.toSet()
 			for (warp in warpEdits) if (warp.id !in journalWarpIds) model = warp.applyTo(model)
 			model = RigStructureEdits.replay(model, earlyStructureEdits)
+			val legacyNotes = ArrayList<SupersededEntryNote>()
 			// 3. Apply keyform sets
-			for (set in keyformSetEdits) {
-				model = applyKeyformSet(model, set)
+			for ((setIndex, set) in keyformSetEdits.withIndex()) {
+				val deltas = set.geometry?.positionDeltas
+				val drawable = if (set.target.kind == RigTargetKind.ART_MESH && deltas != null) model.findDrawable(set.target.id) else null
+				val expected = drawable?.mesh?.positions?.size
+				if (drawable != null && expected != null && deltas != null && deltas.size != expected) {
+					if (set.channels != null) {
+						model = applyKeyformSet(model, set.copy(geometry = null))
+					}
+					legacyNotes += SupersededEntryNote(
+						setIndex,
+						"keyform_set",
+						listOf(drawable.id.raw),
+						"Mesh ${set.target.id} position deltas size mismatch: expected $expected, got ${deltas.size}",
+					)
+				} else {
+					model = applyKeyformSet(model, set)
+				}
 			}
 			// 4. Apply keyform copies
-			for (copy in keyformCopyEdits) {
-				model = applyKeyformCopy(model, copy)
+			for ((copyIndex, copy) in keyformCopyEdits.withIndex()) {
+				val copyGeometry = copy.channels == null || copy.channels.any { it.equals("geometry", ignoreCase = true) }
+				val srcDrawable = if (copyGeometry && copy.sourceTarget.kind == RigTargetKind.ART_MESH && copy.destinationTarget.kind == RigTargetKind.ART_MESH) {
+					model.findDrawable(copy.sourceTarget.id)
+				} else null
+				val dstDrawable = if (srcDrawable != null) model.findDrawable(copy.destinationTarget.id) else null
+				val srcSize = srcDrawable?.geometryGrid?.let { findCellAtCoordinate(it, copy.sourceCoordinate) }?.form?.positionDeltas?.size
+				val dstExpected = dstDrawable?.mesh?.positions?.size
+				if (dstDrawable != null && srcSize != null && dstExpected != null && srcSize != dstExpected) {
+					val retained = retainedNonGeometryChannels(copy.channels)
+					if (retained.isNotEmpty()) {
+						model = applyKeyformCopy(model, copy.copy(channels = retained))
+					}
+					legacyNotes += SupersededEntryNote(
+						copyIndex,
+						"keyform_copy",
+						listOf(dstDrawable.id.raw),
+						"Mesh ${copy.destinationTarget.id} position deltas size mismatch: expected $dstExpected, got $srcSize",
+					)
+				} else {
+					model = applyKeyformCopy(model, copy)
+				}
 			}
 			// 5. Apply keyform deletions
 			for (delete in keyformDeleteEdits) {
 				model = applyKeyformDelete(model, delete)
 			}
-			ReplayState(model, emptyList())
+			ReplayState(model, legacyNotes)
 		}) { state, command -> replayEntry(state, command, skins) }
 		return AuthoredReplay(replayed.model, replayed.notes)
 	}

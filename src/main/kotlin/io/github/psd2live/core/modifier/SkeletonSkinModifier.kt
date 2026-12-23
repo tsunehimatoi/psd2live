@@ -81,7 +81,11 @@ internal object SkeletonSkinModifier {
         // Public carriers are replaced by the anatomical hierarchy. Keep authored and instance-local parents.
         val carried = canonical.drawables.filter { it.id.raw in bound && it.parentDeformerId != null && it.parentDeformerId !in frameIds }
             .mapTo(hashSetOf()) { it.id.raw }
-        val locked = RigBuilder.handEditedTopology(config) + SkeletonCanvasSkin.lockedTopology(canonical, config.rigEdits, carried)
+        val skinIndex = source.stack.instances.indexOfFirst { it.type == TYPE }.coerceAtLeast(0)
+        val downstreamOverrides = source.stack.instances.drop(skinIndex)
+            .flatMap { source.stack.overrides[it.id].orEmpty() }
+        val locked = RigBuilder.handEditedTopology(config) +
+            SkeletonCanvasSkin.lockedTopology(canonical, config.rigEdits, carried, downstreamOverrides)
         val remap = RigModelIdRemap(deformers = frames)
         val skinned = RigBuildProfile.stage("skeleton: bind native limbs") {
             SkeletonRig.applyNative(canonical, spec, binding.frame, locked, stance, carried, source.meshCache)

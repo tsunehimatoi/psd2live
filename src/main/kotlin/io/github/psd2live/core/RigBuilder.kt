@@ -2391,7 +2391,7 @@ object RigBuilder {
 		val canvasSkinned = SkeletonCanvasSkin.placedByRecords(config.rigEdits)
 		val addressed = canvasSkinned + SkeletonCanvasSkin.boundMeshes(config.rigEdits)
 		return listOf(handEditedTopology(config), skinnedRecords(skeleton, config), canvasSkinned,
-			SkeletonCanvasSkin.addressedCounts(config.rigEdits.authoringJournal).filterKeys { it in addressed })
+			SkeletonCanvasSkin.addressedCounts(config.rigEdits).filterKeys { it in addressed })
 	}
 
 	internal fun handEditedTopology(config: PipelineConfig): Set<String> =
