@@ -99,15 +99,20 @@ fun main(arguments: Array<String>) {
 			System.err.println(companionLaunch.errorMessage)
 			exitProcess(CLI_EXIT_USAGE_ERROR)
 		}
-		prepareDesktopGraphics()
+		prepareDesktopGraphics(armRecovery = false)
 		runGui(companionOptions = companionLaunch.options, companionOpenFile = companionLaunch.openFile)
 		return
 	}
 	val filesToOpen = io.github.psd2live.ui.utils.MacShell.guiFiles(command)
 	if (filesToOpen != null) {
-		prepareDesktopGraphics()
-		filesToOpen.forEach { io.github.psd2live.ui.utils.MacShell.enqueue(it) }
-		runGui()
+		prepareDesktopGraphics(armRecovery = true)
+		try {
+			filesToOpen.forEach { io.github.psd2live.ui.utils.MacShell.enqueue(it) }
+			runGui()
+		} finally {
+			// Reached only on normal/Java-exception exits; native GPU driver crashes terminate the OS process directly.
+			runCatching { AppSettings.finishGraphicsStartupSession() }
+		}
 		return
 	}
 	// CLI and headless MCP paths render images on the CPU and never open a window.
@@ -178,13 +183,13 @@ private fun parseDesktopCompanionLaunch(rawCommand: List<String>): CompanionLaun
 	return null
 }
 
-private fun prepareDesktopGraphics() {
+private fun prepareDesktopGraphics(armRecovery: Boolean = true) {
 	SessionLog.install(Path.of(System.getProperty("user.home"), ".psd2live", "logs"))
 	io.github.psd2live.render.NativeLibraryPaths.configureBeforeGraphics()
-	// Canvases draw on the GPU in Skia's own OpenGL context, so Skia must draw the window with OpenGL; the editor
-	// starts with the user's graphics settings (or progressive safe-mode fallback after an unfinished GPU startup),
-	// before its first window.
-	val startupGraphics = AppSettings.beginGraphicsStartupSession()
+	// Canvases draw on the GPU in Skia's own context, so Skia must start with the user's graphics settings
+	// (or progressive safe-mode fallback after an unfinished native GPU startup) before its first window.
+	// Companion mode applies stored settings read-only so background MCP sessions never downgrade GUI prefs.
+	val startupGraphics = if (armRecovery) AppSettings.beginGraphicsStartupSession() else AppSettings.graphics
 	io.github.psd2live.render.GraphicsSettings.applyAtStartup(startupGraphics)
 }
 
@@ -382,6 +387,8 @@ private fun runGui(
 	val watchdog = ExitWatchdog()
 	val shutdownHook = Thread({
 		watchdog.arm()
+		// A JVM shutdown hook runs on SIGTERM/Ctrl+C/logoff and never runs on a native GPU crash (SIGSEGV/AV).
+		runCatching { AppSettings.finishGraphicsStartupSession() }
 		shutdown()
 	}, "psd2live-shutdown-hook")
 	Runtime.getRuntime().addShutdownHook(shutdownHook)
@@ -692,8 +699,9 @@ private fun runGui(
 	}
 	watchdog.arm()
 	shutdown()
+	// Any graceful JVM return (including caught Java exceptions) was not a native GPU driver crash.
+	runCatching { AppSettings.finishGraphicsStartupSession() }.onFailure { it.printStackTrace() }
 	if (status == 0 && (quitByUser.get() || companionMode)) {
-		runCatching { AppSettings.finishGraphicsStartupSession() }.onFailure { it.printStackTrace() }
 		runCatching { AppSettings.finishCanvasBackgroundSession() }.onFailure { it.printStackTrace() }
 	}
 	runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }

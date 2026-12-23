@@ -313,13 +313,20 @@ internal object SkikoInternals {
 	val snapshotInvalidationTrackerClass: Class<*>? by lazy { findClass(SNAPSHOT_INVALIDATION_TRACKER_CLASS) }
 
 	/** Walks a wrapped [SkikoRenderDelegate] chain to find the underlying `ComposeSceneMediator`. */
-	fun mediatorOf(delegate: SkikoRenderDelegate, depth: Int = 0): Any? {
-		if (delegate.javaClass.name == COMPOSE_SCENE_MEDIATOR_CLASS) return delegate
+	fun mediatorOf(delegate: SkikoRenderDelegate, depth: Int = 0): Any? =
+		findWrappedDelegate(delegate, COMPOSE_SCENE_MEDIATOR_CLASS, depth)
+
+	internal fun findWrappedDelegate(delegate: SkikoRenderDelegate, targetClassName: String, depth: Int = 0): Any? {
+		if (delegate.javaClass.name == targetClassName) return delegate
 		if (depth > 4) return null
-		for (f in delegate.javaClass.declaredFields) {
-			if (!SkikoRenderDelegate::class.java.isAssignableFrom(f.type)) continue
-			val next = runCatching { f.isAccessible = true; f.get(delegate) as? SkikoRenderDelegate }.getOrNull() ?: continue
-			mediatorOf(next, depth + 1)?.let { return it }
+		var cls: Class<*>? = delegate.javaClass
+		while (cls != null && cls != Any::class.java) {
+			for (f in cls.declaredFields) {
+				if (!SkikoRenderDelegate::class.java.isAssignableFrom(f.type)) continue
+				val next = runCatching { f.isAccessible = true; f.get(delegate) as? SkikoRenderDelegate }.getOrNull() ?: continue
+				findWrappedDelegate(next, targetClassName, depth + 1)?.let { return it }
+			}
+			cls = cls.superclass
 		}
 		return null
 	}

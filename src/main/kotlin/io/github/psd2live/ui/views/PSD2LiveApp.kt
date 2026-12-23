@@ -222,19 +222,23 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 	// Which renderers draw this window and the editing canvas: a window composited in software makes every
 	// panel and animation slow on its own, so the log says so instead of leaving it to be guessed.
 	LaunchedEffect(window) {
-		// Canvases draw on the GPU in this window's Skia context when it draws with OpenGL.
+		// Canvases draw on the GPU in this window's Skia context when it draws with a GPU backend.
 		window?.let(io.github.psd2live.render.SkiaGpu::capturePrimary)
-		val api = window?.let { runCatching { it.renderApi.name }.getOrNull() } ?: return@LaunchedEffect
-		viewModel.addLog(tr("log.renderer.window", api), level = if (api.startsWith("SOFTWARE")) LogLevel.WARNING else LogLevel.INFO, tag = "Render")
+		val api = window?.let { runCatching { it.renderApi.name }.getOrNull() }
+		if (api != null) {
+			viewModel.addLog(tr("log.renderer.window", api), level = if (api.startsWith("SOFTWARE")) LogLevel.WARNING else LogLevel.INFO, tag = "Render")
+		}
 		if (AppSettings.consumeGraphicsRecoveryNotice() != io.github.psd2live.render.GraphicsStartupRecovery.Step.NONE) {
 			viewModel.addLog(tr("log.renderer.recovery", tr(AppSettings.graphics.renderPath.labelKey)), level = LogLevel.WARNING, tag = "Render")
 		}
 		io.github.psd2live.render.GraphicsSettings.appliedEnvironment.takeIf { it.isNotEmpty() }?.let { environment ->
 			viewModel.addLog(tr("log.renderer.environment", environment.entries.joinToString(" ") { "${it.key}=${it.value}" }), tag = "Render")
 		}
-		androidx.compose.runtime.withFrameNanos { }
-		kotlinx.coroutines.delay(500L)
-		AppSettings.finishGraphicsStartupSession()
+		if (window != null) {
+			androidx.compose.runtime.withFrameNanos { }
+			kotlinx.coroutines.delay(500L)
+			AppSettings.finishGraphicsStartupSession()
+		}
 	}
 	val canvasRenderer by io.github.psd2live.render.SkiaGpu.status.collectAsState()
 	LaunchedEffect(canvasRenderer) {

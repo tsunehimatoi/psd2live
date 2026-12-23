@@ -657,14 +657,15 @@ fun CanvasViewportComposable(
 	val previewWarpFrame = if (mode == CanvasMode.PREVIEW && previewWarpIds.isNotEmpty()) frameFlow.collectAsState().value else null
 	val previewWarpPose = if (mode == CanvasMode.PREVIEW) informationPose(previewWarpFrame) else canvasState.parameterValues
 
+	val latestPreviewGpu by rememberUpdatedState(previewGpu)
 	LaunchedEffect(frameFlow) {
 		frameFlow.collect { frame ->
 			if (frame == null) {
 				fpsCounter.reset()
-				camera.setFps(0f, previewGpu, previewHole.get())
+				camera.setFps(0f, latestPreviewGpu, previewHole.get())
 			} else {
 				val measured = fpsCounter.record(System.nanoTime())
-				if (measured != null) camera.setFps(measured, previewGpu, previewHole.get())
+				if (measured != null) camera.setFps(measured, latestPreviewGpu, previewHole.get())
 			}
 		}
 	}
@@ -827,6 +828,7 @@ fun CanvasViewportComposable(
 	LaunchedEffect(renderKey, mode, previewModel, canvasState.animationEnabled, canvasState.mouseTrackingEnabled, hasViewSize, pausedPoseKey, pumpInterval, physicsLive, scrubNeedsPump, previewBackend, previewAdvanced, previewGpu, runtimeSimulates, interactiveActive) {
 		if (previewModel != null && hasViewSize) {
 			if (mode == CanvasMode.PREVIEW) {
+				val softwarePreviewFallback = previewGpu == null || !previewGpu.gl33Supported
 				fun requestFrame(deltaTime: Float, frameNanos: Long) {
 					val sz = currentViewSize
 					if (sz.width <= 0 || sz.height <= 0) return
@@ -843,6 +845,10 @@ fun CanvasViewportComposable(
 						gpu = previewGpu,
 					)
 					if (!previewHole.get()) previewTick.intValue++
+					if (softwarePreviewFallback && frameFlow.value == null) {
+						val measured = fpsCounter.record(System.nanoTime())
+						if (measured != null) camera.setFps(measured, previewGpu, compositedActive = false)
+					}
 				}
 				// The window's own frames, not Compose's: a waiter on Compose's clock has it draw the whole window
 				// every frame. On the immediate EDT dispatcher, the frame request runs at the start of that frame.

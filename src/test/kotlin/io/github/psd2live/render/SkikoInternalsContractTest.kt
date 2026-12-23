@@ -177,6 +177,28 @@ class SkikoInternalsContractTest {
 		assertEquals(42, field.getInt(ChildHolder()))
 	}
 
+	private class LeafRenderDelegate : org.jetbrains.skiko.SkikoRenderDelegate {
+		override fun onRender(canvas: org.jetbrains.skia.Canvas, width: Int, height: Int, nanoTime: Long) = Unit
+	}
+
+	private abstract class BaseRenderWrapper(
+		val delegate: org.jetbrains.skiko.SkikoRenderDelegate,
+	) : org.jetbrains.skiko.SkikoRenderDelegate
+
+	@Test fun mediatorLookupWalksSuperclassDelegateFields() {
+		val leaf = LeafRenderDelegate()
+		val innerWrapper = object : BaseRenderWrapper(leaf) {
+			override fun onRender(canvas: org.jetbrains.skia.Canvas, width: Int, height: Int, nanoTime: Long) =
+				delegate.onRender(canvas, width, height, nanoTime)
+		}
+		val outerWrapper = object : org.jetbrains.skiko.SkikoRenderDelegate {
+			override fun onRender(canvas: org.jetbrains.skia.Canvas, width: Int, height: Int, nanoTime: Long) =
+				innerWrapper.onRender(canvas, width, height, nanoTime)
+		}
+		val found = SkikoInternals.findWrappedDelegate(outerWrapper, LeafRenderDelegate::class.java.name)
+		assertTrue(found === leaf, "Expected superclass-walking delegate search to reach leaf mediator")
+	}
+
 	@Test fun zeroSizeTargetDoesNotPoisonMultisampledWindowSamples() {
 		val previous = GraphicsSettings.current
 		try {

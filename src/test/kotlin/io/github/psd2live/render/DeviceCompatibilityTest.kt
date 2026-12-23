@@ -99,6 +99,40 @@ class DeviceCompatibilityTest {
 	}
 
 	@Test
+	fun concurrentLiveProcessDoesNotTriggerStartupRecoveryOrClearOwnerMarker() = withPreferences { preferences ->
+		val alivePids = mutableSetOf(1001L, 2002L)
+		val first = GraphicsStartupRecovery(preferences, currentPid = 1001L, isPidAlive = { it in alivePids })
+		val out1 = first.begin()
+		assertEquals(GraphicsStartupRecovery.Step.NONE, out1.step)
+		assertEquals(RenderPath.GPU, out1.options.renderPath)
+		assertTrue(out1.options.windowCache)
+
+		// Second instance launches while PID 1001 is still alive -> must NOT downgrade global prefs.
+		val second = GraphicsStartupRecovery(preferences, currentPid = 2002L, isPidAlive = { it in alivePids })
+		val out2 = second.begin()
+		assertEquals(GraphicsStartupRecovery.Step.NONE, out2.step)
+		assertEquals(RenderPath.GPU, out2.options.renderPath)
+		assertTrue(out2.options.windowCache)
+		assertTrue(preferences.getBoolean(GraphicsStartupRecovery.KEY_PENDING, false))
+		assertEquals(1001L, preferences.getLong(GraphicsStartupRecovery.KEY_PENDING_PID, -1L))
+
+		// Second instance finishing must not prematurely disarm PID 1001's marker.
+		second.finish()
+		assertTrue(preferences.getBoolean(GraphicsStartupRecovery.KEY_PENDING, false))
+		assertEquals(1001L, preferences.getLong(GraphicsStartupRecovery.KEY_PENDING_PID, -1L))
+
+		// First instance actually dies natively -> third instance now detects dead PID and degrades to SAFE_OPENGL.
+		alivePids.remove(1001L)
+		val third = GraphicsStartupRecovery(preferences, currentPid = 3003L, isPidAlive = { it in alivePids })
+		val out3 = third.begin()
+		assertEquals(GraphicsStartupRecovery.Step.SAFE_OPENGL, out3.step)
+		assertEquals(RenderPath.SOFTWARE_CANVAS, out3.options.renderPath)
+		assertEquals(3003L, preferences.getLong(GraphicsStartupRecovery.KEY_PENDING_PID, -1L))
+		third.finish()
+		assertFalse(preferences.getBoolean(GraphicsStartupRecovery.KEY_PENDING, true))
+	}
+
+	@Test
 	fun nativeLibraryPathsRedirectsLwjglWhenTmpIsMountedNoExec() {
 		val prop = "org.lwjgl.system.SharedLibraryExtractPath"
 		val oldProp = System.getProperty(prop)

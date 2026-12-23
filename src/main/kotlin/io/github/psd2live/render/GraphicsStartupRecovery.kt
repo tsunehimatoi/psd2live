@@ -15,7 +15,11 @@ import java.util.prefs.Preferences
  * 2. Second consecutive interrupted startup ([Step.SOFTWARE]): switches the entire window to [RenderPath.SOFTWARE]
  *    (`skiko.renderApi=SOFTWARE`), bypassing the system OpenGL driver completely.
  */
-class GraphicsStartupRecovery(private val preferences: Preferences) {
+class GraphicsStartupRecovery(
+	private val preferences: Preferences,
+	private val currentPid: Long = ProcessHandle.current().pid(),
+	private val isPidAlive: (Long) -> Boolean = { pid -> ProcessHandle.of(pid).map { it.isAlive }.orElse(false) },
+) {
 	enum class Step {
 		NONE,
 		SAFE_OPENGL,
@@ -27,46 +31,70 @@ class GraphicsStartupRecovery(private val preferences: Preferences) {
 		val step: Step,
 	)
 
+	@Volatile private var armed = false
+
 	fun begin(): Outcome {
 		val stored = GraphicsOptions.stored { key -> preferences.get(key, null) }
 		if (stored.renderPath == RenderPath.SOFTWARE) {
-			clearMarkers()
+			if (!isOwnedByAnotherLiveProcess()) clearMarkers()
+			armed = false
 			return Outcome(stored, Step.NONE)
 		}
 		if (preferences.getBoolean(KEY_PENDING, false)) {
+			if (isOwnedByAnotherLiveProcess()) {
+				// Another live PSD2Live process is currently starting up; never misclassify a concurrent launch as a crash.
+				armed = false
+				return Outcome(stored, Step.NONE)
+			}
 			val failures = (preferences.getInt(KEY_FAILURES, 0) + 1).coerceAtMost(2)
 			val safeGl = safeOpenGl(stored)
 			return if (failures == 1 && stored != safeGl) {
 				persistOptions(safeGl)
 				preferences.putBoolean(KEY_PENDING, true)
 				preferences.putInt(KEY_FAILURES, 1)
+				preferences.putLong(KEY_PENDING_PID, currentPid)
 				preferences.flush()
+				armed = true
 				Outcome(safeGl, Step.SAFE_OPENGL)
 			} else {
 				val software = safeSoftware(stored)
 				persistOptions(software)
 				preferences.putBoolean(KEY_PENDING, false)
 				preferences.putInt(KEY_FAILURES, 0)
+				preferences.remove(KEY_PENDING_PID)
 				preferences.flush()
+				armed = false
 				Outcome(software, Step.SOFTWARE)
 			}
 		}
 		preferences.putBoolean(KEY_PENDING, true)
 		preferences.putInt(KEY_FAILURES, 0)
+		preferences.putLong(KEY_PENDING_PID, currentPid)
 		preferences.flush()
+		armed = true
 		return Outcome(stored, Step.NONE)
 	}
 
-	/** Marks graphics startup healthy once the window has rendered its initial frames (or on clean user exit). */
+	/** Marks graphics startup healthy once the window has rendered its initial frames (or on clean/graceful exit). */
 	fun finish() {
-		clearMarkers()
+		if (!armed) return
+		armed = false
+		if (!isOwnedByAnotherLiveProcess()) clearMarkers()
+	}
+
+	private fun isOwnedByAnotherLiveProcess(): Boolean {
+		val pendingPid = preferences.getLong(KEY_PENDING_PID, -1L)
+		return pendingPid > 0L && pendingPid != currentPid && isPidAlive(pendingPid)
 	}
 
 	private fun clearMarkers() {
-		val dirty = preferences.getBoolean(KEY_PENDING, false) || preferences.getInt(KEY_FAILURES, 0) != 0
+		val dirty = preferences.getBoolean(KEY_PENDING, false) ||
+			preferences.getInt(KEY_FAILURES, 0) != 0 ||
+			preferences.getLong(KEY_PENDING_PID, -1L) != -1L
 		if (!dirty) return
 		preferences.putBoolean(KEY_PENDING, false)
 		preferences.putInt(KEY_FAILURES, 0)
+		preferences.remove(KEY_PENDING_PID)
 		preferences.flush()
 	}
 
@@ -79,6 +107,7 @@ class GraphicsStartupRecovery(private val preferences: Preferences) {
 	companion object {
 		internal const val KEY_PENDING = "graphics_startup_pending"
 		internal const val KEY_FAILURES = "graphics_startup_failures"
+		internal const val KEY_PENDING_PID = "graphics_startup_pending_pid"
 
 		internal fun safeOpenGl(base: GraphicsOptions): GraphicsOptions = base.copy(
 			renderPath = RenderPath.SOFTWARE_CANVAS,
