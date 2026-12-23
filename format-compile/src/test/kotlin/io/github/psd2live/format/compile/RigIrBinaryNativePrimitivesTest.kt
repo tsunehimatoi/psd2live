@@ -190,5 +190,108 @@ class RigIrBinaryNativePrimitivesTest {
 		val encoded = RigIrBinary.encode(ir)
 		assertEquals(ir, RigIrBinary.decode(encoded))
 		assertEquals(ir, RigIrObjects.join(RigIrObjects.split(ir)))
+
+		// FRAME object omits meshes so legacy v4 workers do not see a v8/v9 frame version bump.
+		val split = RigIrObjects.split(ir)
+		val frameStream = java.io.DataInputStream(split.frame.inputStream())
+		assertEquals(0x5052494F, frameStream.readInt())
+		assertEquals(6, frameStream.readInt())
+	}
+
+	@Test
+	fun roundTripsExtendedAdvancedIrV10FieldsAndObjects() {
+		val ir = RigIR(
+			canvas = Canvas(128f, 128f),
+			parameters = listOf(Parameter("P1", "P1", -1f, 1f, 0f)),
+			meshes = listOf(
+				Mesh(
+					id = "m1",
+					name = "m1",
+					parent = null,
+					geometry = MeshGeometry(Floats.values(0f, 0f, 10f, 0f, 0f, 10f), Floats.values(0f, 0f, 1f, 0f, 0f, 1f), Ints.values(0, 1, 2)),
+					offsets = null,
+				),
+			),
+			advanced = AdvancedIR(
+				simulations = listOf(
+					SimulationIR(
+						id = "sim1", fps = 60f, substeps = 4, gravityX = 0f, gravityY = -9.8f, windX = 0f, windY = 0f, pinCompliance = 0f,
+						targets = listOf(SimTarget("m1", 3)),
+						particles = SimParticles(
+							invMass = Floats.values(0f, 1f, 1f),
+							damping = Floats.values(0.9f, 0.9f, 0.9f),
+							windFactor = Floats.values(0f, 1f, 1f),
+							pinWeight = Floats.values(1f, 0f, 0f),
+							goalCompliance = Floats.values(0f, 1f, 1f),
+							goalOffsetX = Floats.values(0f, 0f, 0f),
+							goalOffsetY = Floats.values(0f, 0f, 0f),
+							anchorMesh = listOf("", "", ""),
+							anchorVertex = Ints.values(0, 1, 2),
+							collKind = Ints.values(0, 2, 3),
+							collWeight = Floats.values(0f, 1f, 0.5f),
+							collDirX = Floats.values(0f, 1f, 0f),
+							collDirY = Floats.values(0f, 0f, 1f),
+						),
+						stretch = SimStretch(Ints.Empty, Ints.Empty, Floats.Empty, Floats.Empty, Floats.Empty),
+						triangles = SimTriangles(Ints.Empty, Ints.Empty, Ints.Empty, Floats.Empty),
+						bends = SimBends(Ints.Empty, Ints.Empty, Floats.Empty),
+						welds = SimWelds(Ints.Empty, Ints.Empty, Floats.Empty, Floats.Empty, Floats.Empty),
+						longRange = SimLongRange(Ints.Empty, Ints.Empty, Floats.Empty),
+						parameters = emptyList(),
+						physicsGroups = emptyList(),
+						statics = emptyList(),
+						colliders = listOf("col1"),
+					),
+				),
+				colliders = listOf(
+					ColliderIR(
+						id = "col1", capsule = false, radiusA = 12f,
+						mode = 2, stiffness = 0.7f, restitution = 0.3f, normalAngle = 45f,
+						openArcStart = 10f, openArcSweep = 90f, inside = true,
+					),
+				),
+				touchPolicies = mapOf("m1" to 2),
+				logicGraph = LogicGraphIR(
+					registerCount = 4,
+					stateSlots = 1,
+					inputs = listOf(GraphInputIR("in0", 0.5f)),
+					ops = listOf(
+						GraphOpIR.ReadInput(0, 0),
+						GraphOpIR.Const(1, 0.25f),
+						GraphOpIR.Add(0, 1, 2),
+						GraphOpIR.WriteParam("P1", 2, 1, GraphWriteMode.ADD),
+					),
+					machines = listOf(
+						StateMachineIR(
+							id = "sm1",
+							initialState = "idle",
+							states = listOf(SmStateIR("idle", clip = "c1", layer = 0, fadeIn = 0.2f)),
+							transitions = listOf(SmTransitionIR(from = null, to = "idle", condReg = 2, priority = 1, fadeTime = 0.1f)),
+						),
+					),
+				),
+				meshColliders = listOf(
+					MeshColliderIR(
+						mesh = "m1", friction = 0.4f, margin = 2f, mode = 1,
+						extendTop = 1f, extendBottom = 2f, extendLeft = 3f, extendRight = 4f,
+						stiffness = 0.8f, restitution = 0.1f, normalAngle = 60f, simMask = 3,
+						openEdges = listOf(0, 2), inside = true,
+					),
+				),
+				dynamicSurfaces = listOf(DynamicSurfaceIR("surf1", "m1", 0.1f, 0.2f, 0.9f, 0.2f, 0.9f, 0.8f, 0.1f, 0.8f)),
+				wallColliders = listOf(
+					WallColliderIR(
+						id = "wall1", mesh = "m1", vertex = 1,
+						points = Floats.values(0f, 0f, 20f, 10f),
+						openSegments = listOf(0), twoSided = true, flipNormal = true,
+						friction = 0.3f, stiffness = 0.9f, restitution = 0.2f, simMask = 5,
+					),
+				),
+			),
+		)
+
+		val encoded = RigIrBinary.encode(ir)
+		assertEquals(ir, RigIrBinary.decode(encoded))
+		assertEquals(ir, RigIrObjects.join(RigIrObjects.split(ir)))
 	}
 }

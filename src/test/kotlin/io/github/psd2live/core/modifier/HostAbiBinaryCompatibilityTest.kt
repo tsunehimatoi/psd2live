@@ -381,4 +381,35 @@ class HostAbiBinaryCompatibilityTest {
             ModifierPluginStore.deleteTree(workDir)
         }
     }
+
+    @Test
+    fun canonicalAbiComponentPositionsEnumOrdinalsAndHostClassIsolation() {
+        val changes = ModifierModelChanges()
+        val comp21Method = ModifierModelChanges::class.java.getMethod("component21")
+        assertEquals(List::class.java, comp21Method.returnType, "ModifierModelChanges.component21() must remain rasters (List)")
+        assertEquals(changes.rasters, comp21Method.invoke(changes))
+
+        val surf = DynamicSurfaceIR("s1", "m1")
+        val adv = AdvancedIR(dynamicSurfaces = listOf(surf))
+        assertEquals(listOf(surf), adv.component10(), "AdvancedIR.component10() must remain dynamicSurfaces")
+
+        val infl = DeformInfluence(source = InfluenceSource.Bone("b1"), weights = Floats.values(1f), order = 7)
+        assertEquals(7, infl.component12(), "DeformInfluence.component12() must remain order")
+
+        assertEquals(0, io.github.psd2live.algorithms.physics.PhysicsSourceType.X.ordinal)
+        assertEquals(1, io.github.psd2live.algorithms.physics.PhysicsSourceType.ANGLE.ordinal)
+        assertEquals(2, io.github.psd2live.algorithms.physics.PhysicsSourceType.Y.ordinal)
+
+        val shadowDir = Files.createTempDirectory("abi-isolation-test-")
+        val loader = InProcessPluginRuntime.PluginClassLoader(emptyArray(), javaClass.classLoader, shadowDir)
+        try {
+            assertFailsWith<ClassNotFoundException> {
+                loader.loadClass(InProcessPluginRuntime::class.java.name)
+            }
+            assertEquals(RigIR::class.java, loader.loadClass(RigIR::class.java.name))
+        } finally {
+            loader.close()
+            ModifierPluginStore.deleteTree(shadowDir)
+        }
+    }
 }

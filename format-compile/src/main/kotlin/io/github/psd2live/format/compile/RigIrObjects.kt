@@ -26,18 +26,21 @@ public object RigIrObjects {
 	public class Objects(public val frame: ByteArray, public val deformers: List<ByteArray>, public val meshes: List<ByteArray>)
 
 	// Keep representable inputs usable by existing workers; new motion channels must never be dropped to downgrade.
-	public fun split(ir: RigIR): Objects = Objects(
-		encode(Kind.FRAME, RigIrBinary.encodingVersion(ir)) { it.rig(ir.copy(deformers = emptyList(), meshes = emptyList())) },
-		ir.deformers.map { deformer -> encode(Kind.DEFORMER) { it.deformer(deformer) } },
-		ir.meshes.map { mesh ->
-			val meshVersion = when {
-				mesh.influences.any { it.intensityModulators.isNotEmpty() } -> RigIrBinary.INTENSITY_MODULATORS
-				mesh.influences.isNotEmpty() -> RigIrBinary.NATIVE_PRIMITIVES
-				else -> 6
-			}
-			encode(Kind.MESH, meshVersion) { it.mesh(mesh) }
-		},
-	)
+	public fun split(ir: RigIR): Objects {
+		val frameIr = ir.copy(deformers = emptyList(), meshes = emptyList())
+		return Objects(
+			encode(Kind.FRAME, RigIrBinary.encodingVersion(frameIr)) { it.rig(frameIr) },
+			ir.deformers.map { deformer -> encode(Kind.DEFORMER) { it.deformer(deformer) } },
+			ir.meshes.map { mesh ->
+				val meshVersion = when {
+					mesh.influences.any { it.intensityModulators.isNotEmpty() } -> RigIrBinary.INTENSITY_MODULATORS
+					mesh.influences.isNotEmpty() -> RigIrBinary.NATIVE_PRIMITIVES
+					else -> 6
+				}
+				encode(Kind.MESH, meshVersion) { it.mesh(mesh) }
+			},
+		)
+	}
 
 	public fun join(objects: Objects): RigIR = decode(objects.frame, Kind.FRAME) { it.rig() }.copy(
 		deformers = objects.deformers.map { bytes -> decode(bytes, Kind.DEFORMER) { it.deformer() } },

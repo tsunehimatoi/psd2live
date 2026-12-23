@@ -52,6 +52,8 @@ class ModifierEvaluationInput(private val model: RigIR, private val author: Modi
                     "part" -> index(model.parts) { it.id }
                     "physics" -> index(model.physics.groups) { it.id }
                     "motion" -> index(model.clips) { it.id }
+                    "bone" -> index(model.bones) { it.id }
+                    "surfaceSlice" -> index(model.surfaceSlices) { it.id }
                     else -> error("Unknown object section: ${key.section}")
                 }
             }
@@ -72,6 +74,8 @@ class ModifierEvaluationInput(private val model: RigIR, private val author: Modi
             "rootChildren" -> model.rootChildren
             "rootPart" -> model.rootPart
             "glue" -> model.glues
+            "bone" -> model.bones
+            "surfaceSlice" -> model.surfaceSlices
             "renderRoot" -> model.renderRoot
             "textures" -> model.textures
             "restPose" -> model.restPose
@@ -98,6 +102,8 @@ class ModifierEvaluationInput(private val model: RigIR, private val author: Modi
     val rootChildren: List<ChildRef> get() = read("rootChildren")
     val rootPart: String? get() = read("rootPart")
     val glues: List<Glue> get() = read("glue")
+    val bones: List<Bone> get() = read("bone")
+    val surfaceSlices: List<SurfaceSlice> get() = read("surfaceSlice")
     val renderRoot: RenderGroup get() = read("renderRoot")
     val textures: Textures get() = read("textures")
     val restPose: Map<String, Float> get() = read("restPose")
@@ -113,6 +119,8 @@ class ModifierEvaluationInput(private val model: RigIR, private val author: Modi
     fun part(id: String): Part? = read("part", id)
     fun physics(id: String): PhysicsGroup? = read("physics", id)
     fun motion(id: String): Clip? = read("motion", id)
+    fun bone(id: String): Bone? = read("bone", id)
+    fun surfaceSlice(id: String): SurfaceSlice? = read("surfaceSlice", id)
 
     /** Immediate parent first; coordinates remain in each object's declared local frame. */
     fun parentsOfMesh(id: String): List<Deformer> {

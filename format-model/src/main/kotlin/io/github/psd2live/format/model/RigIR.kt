@@ -442,13 +442,13 @@ public data class DeformInfluence(
 	val vertexIndices: Ints = Ints.Empty,
 	val intensity: Float = 1f,
 	val intensityChannels: List<KeyGrid<ChannelValue>> = emptyList(),
-	val intensityModulators: List<IntensityModulator> = emptyList(),
 	val sourceRestPositions: Floats? = null,
 	val localOffsets: KeyGrid<MeshOffsets>? = null,
 	val localShapes: List<BlendBinding<MeshShape>> = emptyList(),
 	val id: String? = null,
 	val groupId: String? = null,
 	val order: Int = 0,
+	val intensityModulators: List<IntensityModulator> = emptyList(),
 ) {
 	@Deprecated("Binary compatibility for plugins compiled against 12-field DeformInfluence", level = DeprecationLevel.HIDDEN)
 	public constructor(

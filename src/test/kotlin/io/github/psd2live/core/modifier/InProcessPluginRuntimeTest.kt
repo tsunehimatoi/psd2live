@@ -122,9 +122,9 @@ class InProcessPluginRuntimeTest {
                                 new ModifierObjectChanges<>(),
                                 new ModifierObjectChanges<>(),
                                 null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                                Collections.emptyList(),
                                 new ModifierObjectChanges<>(),
-                                new ModifierObjectChanges<>(),
-                                Collections.emptyList()
+                                new ModifierObjectChanges<>()
                             );
                         }
 

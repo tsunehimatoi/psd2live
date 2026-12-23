@@ -90,10 +90,10 @@ data class ModifierModelChanges(
     val authoring: ModifierFieldChange<Authoring>? = null,
     val advanced: ModifierFieldChange<AdvancedIR>? = null,
     val hitAreas: ModifierFieldChange<List<HitAreaIR>>? = null,
-    val bones: ModifierObjectChanges<Bone> = ModifierObjectChanges(),
-    val surfaceSlices: ModifierObjectChanges<SurfaceSlice> = ModifierObjectChanges(),
     /** Packed only by the host, after ordinary changes; owners refer to that intermediate candidate. */
     val rasters: List<ModifierRasterOutput> = emptyList(),
+    val bones: ModifierObjectChanges<Bone> = ModifierObjectChanges(),
+    val surfaceSlices: ModifierObjectChanges<SurfaceSlice> = ModifierObjectChanges(),
 ) {
     /** Binary-compatible constructor for JVM plugins compiled against the 21-argument signature. */
     @Deprecated("Binary compatibility for plugins compiled against 21-field ModifierModelChanges", level = DeprecationLevel.HIDDEN)
@@ -122,7 +122,7 @@ data class ModifierModelChanges(
     ) : this(
         parameters, parts, deformers, meshes, physicsGroups, clips, canvas, parameterLinks, parameterTree,
         parameterRoles, rootChildren, rootPart, glues, renderRoot, textures, physicsFps, restPose, authoring,
-        advanced, hitAreas, ModifierObjectChanges(), ModifierObjectChanges(), rasters,
+        advanced, hitAreas, rasters, ModifierObjectChanges(), ModifierObjectChanges(),
     )
 
     @Deprecated("Binary compatibility for plugins compiled against 21-field ModifierModelChanges", level = DeprecationLevel.HIDDEN)

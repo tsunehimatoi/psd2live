@@ -26,10 +26,10 @@ public data class AdvancedIR(
 	val logicGraph: LogicGraphIR? = null,
 	/** Optional ArtMesh-as-Collider CCD surfaces (`MCOL` chunk). */
 	val meshColliders: List<MeshColliderIR> = emptyList(),
-	/** Optional freehand polyline barrier walls (`WALL` chunk). */
-	val wallColliders: List<WallColliderIR> = emptyList(),
 	/** Optional embedded dynamic surfaces (video/screen/UI ArtMeshes, `SURF` chunk). */
 	val dynamicSurfaces: List<DynamicSurfaceIR> = emptyList(),
+	/** Optional freehand polyline barrier walls (`WALL` chunk). */
+	val wallColliders: List<WallColliderIR> = emptyList(),
 ) {
 	val isEmpty: Boolean get() = virtualBones.isEmpty() && simulations.isEmpty() && colliders.isEmpty() && expressions.isEmpty() &&
 		hitAreas.isEmpty() && pose == null && touchPolicies.isEmpty() && (logicGraph == null || logicGraph.isEmpty) &&

@@ -20,7 +20,7 @@ import java.io.IOException
  * and so on - which DEFLATE compresses far better than interleaved floats; values and order are unchanged.
  */
 public object RigIrBinary {
-	public const val VERSION: Int = 9
+	public const val VERSION: Int = 10
 	/** The first version writing float arrays as byte planes. */
 	internal const val PLANAR_FLOATS: Int = 5
 	/** The first version with the rig's own hit areas ([RigIR.hitAreas]). */
@@ -29,9 +29,27 @@ public object RigIrBinary {
 	internal const val NATIVE_PRIMITIVES: Int = 8
 	/** The first version with blended scalar [IntensityModulator]s on [DeformInfluence]. */
 	internal const val INTENSITY_MODULATORS: Int = 9
+	/** The first version with extended [AdvancedIR] fields (touch policies, logic graph, mesh/wall colliders, dynamic surfaces, extended collider/particle fields). */
+	internal const val ADVANCED_V2: Int = 10
 	private const val MAGIC = 0x50524952 // "PRIR"
 
+	private fun hasAdvancedV2Fields(a: AdvancedIR): Boolean =
+		a.touchPolicies.isNotEmpty() ||
+			a.logicGraph != null ||
+			a.meshColliders.isNotEmpty() ||
+			a.wallColliders.isNotEmpty() ||
+			a.dynamicSurfaces.isNotEmpty() ||
+			a.colliders.any { c ->
+				c.mode != 0 || c.stiffness != 1f || c.restitution != 0f || c.normalAngle != 90f ||
+					c.openArcStart != 0f || c.openArcSweep != 0f || c.inside
+			} ||
+			a.simulations.any { s ->
+				val p = s.particles
+				p.collKind.size > 0 || p.collWeight.size > 0 || p.collDirX.size > 0 || p.collDirY.size > 0
+			}
+
 	internal fun encodingVersion(ir: RigIR): Int = when {
+		hasAdvancedV2Fields(ir.advanced) -> ADVANCED_V2
 		ir.meshes.any { mesh -> mesh.influences.any { it.intensityModulators.isNotEmpty() } } -> INTENSITY_MODULATORS
 		ir.bones.isNotEmpty() || ir.surfaceSlices.isNotEmpty() || ir.meshes.any { it.influences.isNotEmpty() } ||
 			ir.physics.gravityX != 0f || ir.physics.gravityY != -1f || ir.physics.windX != 0f || ir.physics.windY != 0f -> NATIVE_PRIMITIVES
@@ -134,6 +152,9 @@ public object RigIrBinary {
 				s.particles.let { p ->
 					floats(p.invMass); floats(p.damping); floats(p.windFactor); floats(p.pinWeight); floats(p.goalCompliance)
 					floats(p.goalOffsetX); floats(p.goalOffsetY); list(p.anchorMesh, ::string); ints(p.anchorVertex)
+					if (version >= ADVANCED_V2) {
+						ints(p.collKind); floats(p.collWeight); floats(p.collDirX); floats(p.collDirY)
+					}
 				}
 				s.stretch.let { ints(it.a); ints(it.b); floats(it.rest); floats(it.compliance); floats(it.compressionCompliance) }
 				s.triangles.let { ints(it.a); ints(it.b); ints(it.c); floats(it.areaCompliance) }
@@ -147,6 +168,10 @@ public object RigIrBinary {
 			list(a.colliders) { c ->
 				string(c.id); bool(c.capsule); nullable(c.deformer, ::string); nullable(c.mesh, ::string); int(c.vertexA); int(c.vertexB)
 				float(c.ax); float(c.ay); float(c.bx); float(c.by); float(c.radiusA); float(c.radiusB); float(c.friction)
+				if (version >= ADVANCED_V2) {
+					int(c.mode); float(c.stiffness); float(c.restitution); float(c.normalAngle)
+					float(c.openArcStart); float(c.openArcSweep); bool(c.inside)
+				}
 			}
 			list(a.expressions) { e ->
 				string(e.id); string(e.name); float(e.fadeIn); float(e.fadeOut)
@@ -154,6 +179,78 @@ public object RigIrBinary {
 			}
 			list(a.hitAreas) { string(it.id); string(it.name); list(it.meshes, ::string) }
 			nullable(a.pose) { p -> float(p.fadeIn); list(p.groups) { g -> list(g) { string(it.part); list(it.links, ::string) } } }
+			if (version >= ADVANCED_V2) {
+				list(a.touchPolicies.entries.toList()) { string(it.key); int(it.value) }
+				nullable(a.logicGraph, ::logicGraph)
+				list(a.meshColliders) { m ->
+					string(m.mesh); float(m.friction); float(m.margin); int(m.mode)
+					float(m.extendTop); float(m.extendBottom); float(m.extendLeft); float(m.extendRight)
+					float(m.stiffness); float(m.restitution); float(m.normalAngle); int(m.simMask)
+					list(m.openEdges, ::int); bool(m.inside)
+				}
+				list(a.dynamicSurfaces) { s ->
+					string(s.id); string(s.mesh)
+					float(s.tlU); float(s.tlV); float(s.trU); float(s.trV)
+					float(s.brU); float(s.brV); float(s.blU); float(s.blV)
+				}
+				list(a.wallColliders) { w ->
+					string(w.id); nullable(w.mesh, ::string); int(w.vertex); floats(w.points)
+					list(w.openSegments, ::int); bool(w.twoSided); bool(w.flipNormal)
+					float(w.friction); float(w.stiffness); float(w.restitution); int(w.simMask)
+				}
+			}
+		}
+
+		private fun logicGraph(g: LogicGraphIR) {
+			int(g.registerCount); int(g.stateSlots)
+			list(g.inputs) { string(it.name); float(it.defaultValue) }
+			list(g.ops) { op ->
+				when (op) {
+					is GraphOpIR.Const -> { int(0); int(op.dst); float(op.value) }
+					is GraphOpIR.ReadTime -> { int(1); int(op.dst) }
+					is GraphOpIR.ReadDt -> { int(2); int(op.dst) }
+					is GraphOpIR.ReadInput -> { int(3); int(op.slot); int(op.dst) }
+					is GraphOpIR.ReadParam -> { int(4); string(op.param); int(op.dst) }
+					is GraphOpIR.ReadState -> { int(5); int(op.sm); int(op.state); int(op.dst) }
+					is GraphOpIR.ReadStateTime -> { int(6); int(op.sm); int(op.dst) }
+					is GraphOpIR.Add -> { int(7); int(op.a); int(op.b); int(op.dst) }
+					is GraphOpIR.Sub -> { int(8); int(op.a); int(op.b); int(op.dst) }
+					is GraphOpIR.Mul -> { int(9); int(op.a); int(op.b); int(op.dst) }
+					is GraphOpIR.Div -> { int(10); int(op.a); int(op.b); int(op.dst) }
+					is GraphOpIR.Neg -> { int(11); int(op.a); int(op.dst) }
+					is GraphOpIR.Abs -> { int(12); int(op.a); int(op.dst) }
+					is GraphOpIR.Min -> { int(13); int(op.a); int(op.b); int(op.dst) }
+					is GraphOpIR.Max -> { int(14); int(op.a); int(op.b); int(op.dst) }
+					is GraphOpIR.Clamp -> { int(15); int(op.x); int(op.lo); int(op.hi); int(op.dst) }
+					is GraphOpIR.Mix -> { int(16); int(op.a); int(op.b); int(op.t); int(op.dst) }
+					is GraphOpIR.Smoothstep -> { int(17); int(op.edge0); int(op.edge1); int(op.x); int(op.dst) }
+					is GraphOpIR.Sin -> { int(18); int(op.a); int(op.dst) }
+					is GraphOpIR.Cos -> { int(19); int(op.a); int(op.dst) }
+					is GraphOpIR.Sqrt -> { int(20); int(op.a); int(op.dst) }
+					is GraphOpIR.Lt -> { int(21); int(op.a); int(op.b); int(op.dst) }
+					is GraphOpIR.Le -> { int(22); int(op.a); int(op.b); int(op.dst) }
+					is GraphOpIR.Gt -> { int(23); int(op.a); int(op.b); int(op.dst) }
+					is GraphOpIR.Ge -> { int(24); int(op.a); int(op.b); int(op.dst) }
+					is GraphOpIR.And -> { int(25); int(op.a); int(op.b); int(op.dst) }
+					is GraphOpIR.Or -> { int(26); int(op.a); int(op.b); int(op.dst) }
+					is GraphOpIR.Not -> { int(27); int(op.a); int(op.dst) }
+					is GraphOpIR.Select -> { int(28); int(op.cond); int(op.tVal); int(op.fVal); int(op.dst) }
+					is GraphOpIR.SmoothDamp -> { int(29); int(op.target); int(op.smoothTime); int(op.stateSlot); int(op.dst) }
+					is GraphOpIR.Spring -> { int(30); int(op.target); int(op.stiffness); int(op.damping); int(op.stateSlot); int(op.dst) }
+					is GraphOpIR.WriteParam -> { int(31); string(op.param); int(op.src); int(op.weight); enum(op.mode) }
+					is GraphOpIR.SetExpression -> { int(32); string(op.expression); int(op.active) }
+				}
+			}
+			list(g.machines) { sm ->
+				string(sm.id); string(sm.initialState)
+				list(sm.states) { s ->
+					string(s.id); nullable(s.clip, ::string); int(s.layer); float(s.fadeIn)
+					nullable(s.onFinish, ::string); nullable(s.expression, ::string)
+				}
+				list(sm.transitions) { t ->
+					nullable(t.from, ::string); string(t.to); int(t.condReg); int(t.priority); float(t.fadeTime)
+				}
+			}
 		}
 
 		fun parameterNode(node: ParameterNode) {
@@ -456,7 +553,12 @@ public object RigIrBinary {
 				val id = string(); val fps = float(); val substeps = int()
 				val gx = float(); val gy = float(); val wx = float(); val wy = float(); val pin = float()
 				val targets = list { SimTarget(string(), int()) }
-				val particles = SimParticles(floats(), floats(), floats(), floats(), floats(), floats(), floats(), list(::string), ints())
+				val particles = if (version >= ADVANCED_V2) {
+					SimParticles(floats(), floats(), floats(), floats(), floats(), floats(), floats(), list(::string), ints(),
+						ints(), floats(), floats(), floats())
+				} else {
+					SimParticles(floats(), floats(), floats(), floats(), floats(), floats(), floats(), list(::string), ints())
+				}
 				val stretch = SimStretch(ints(), ints(), floats(), floats(), floats())
 				val triangles = SimTriangles(ints(), ints(), ints(), floats())
 				val bends = SimBends(ints(), ints(), floats())
@@ -468,12 +570,98 @@ public object RigIrBinary {
 					parameters, groups, statics, list(::string))
 			}
 			val colliders = list {
-				ColliderIR(string(), bool(), nullable(::string), nullable(::string), int(), int(), float(), float(), float(), float(), float(), float(), float())
+				val id = string(); val capsule = bool(); val deformer = nullable(::string); val mesh = nullable(::string)
+				val vertexA = int(); val vertexB = int(); val ax = float(); val ay = float(); val bx = float(); val by = float()
+				val radiusA = float(); val radiusB = float(); val friction = float()
+				if (version >= ADVANCED_V2) {
+					ColliderIR(id, capsule, deformer, mesh, vertexA, vertexB, ax, ay, bx, by, radiusA, radiusB, friction,
+						int(), float(), float(), float(), float(), float(), bool())
+				} else {
+					ColliderIR(id, capsule, deformer, mesh, vertexA, vertexB, ax, ay, bx, by, radiusA, radiusB, friction)
+				}
 			}
 			val expressions = list { ExpressionIR(string(), string(), float(), float(), list { ExpressionParameter(string(), enum(), float()) }) }
 			val hitAreas = list { HitAreaIR(string(), string(), list(::string)) }
 			val pose = nullable { PoseIR(float(), list { list { PoseEntry(string(), list(::string)) } }) }
-			return AdvancedIR(bones, simulations, colliders, expressions, hitAreas, pose)
+			if (version < ADVANCED_V2) {
+				return AdvancedIR(bones, simulations, colliders, expressions, hitAreas, pose)
+			}
+			val touchPolicies = map(::int)
+			val logicGraph = nullable(::logicGraph)
+			val meshColliders = list {
+				MeshColliderIR(string(), float(), float(), int(), float(), float(), float(), float(),
+					float(), float(), float(), int(), list(::int), bool())
+			}
+			val dynamicSurfaces = list {
+				DynamicSurfaceIR(string(), string(), float(), float(), float(), float(), float(), float(), float(), float())
+			}
+			val wallColliders = list {
+				WallColliderIR(string(), nullable(::string), int(), floats(), list(::int), bool(), bool(), float(), float(), float(), int())
+			}
+			return AdvancedIR(
+				virtualBones = bones,
+				simulations = simulations,
+				colliders = colliders,
+				expressions = expressions,
+				hitAreas = hitAreas,
+				pose = pose,
+				touchPolicies = touchPolicies,
+				logicGraph = logicGraph,
+				meshColliders = meshColliders,
+				dynamicSurfaces = dynamicSurfaces,
+				wallColliders = wallColliders,
+			)
+		}
+
+		private fun logicGraph(): LogicGraphIR {
+			val registerCount = int(); val stateSlots = int()
+			val inputs = list { GraphInputIR(string(), float()) }
+			val ops = list<GraphOpIR> {
+				when (tag(32)) {
+					0 -> GraphOpIR.Const(int(), float())
+					1 -> GraphOpIR.ReadTime(int())
+					2 -> GraphOpIR.ReadDt(int())
+					3 -> GraphOpIR.ReadInput(int(), int())
+					4 -> GraphOpIR.ReadParam(string(), int())
+					5 -> GraphOpIR.ReadState(int(), int(), int())
+					6 -> GraphOpIR.ReadStateTime(int(), int())
+					7 -> GraphOpIR.Add(int(), int(), int())
+					8 -> GraphOpIR.Sub(int(), int(), int())
+					9 -> GraphOpIR.Mul(int(), int(), int())
+					10 -> GraphOpIR.Div(int(), int(), int())
+					11 -> GraphOpIR.Neg(int(), int())
+					12 -> GraphOpIR.Abs(int(), int())
+					13 -> GraphOpIR.Min(int(), int(), int())
+					14 -> GraphOpIR.Max(int(), int(), int())
+					15 -> GraphOpIR.Clamp(int(), int(), int(), int())
+					16 -> GraphOpIR.Mix(int(), int(), int(), int())
+					17 -> GraphOpIR.Smoothstep(int(), int(), int(), int())
+					18 -> GraphOpIR.Sin(int(), int())
+					19 -> GraphOpIR.Cos(int(), int())
+					20 -> GraphOpIR.Sqrt(int(), int())
+					21 -> GraphOpIR.Lt(int(), int(), int())
+					22 -> GraphOpIR.Le(int(), int(), int())
+					23 -> GraphOpIR.Gt(int(), int(), int())
+					24 -> GraphOpIR.Ge(int(), int(), int())
+					25 -> GraphOpIR.And(int(), int(), int())
+					26 -> GraphOpIR.Or(int(), int(), int())
+					27 -> GraphOpIR.Not(int(), int())
+					28 -> GraphOpIR.Select(int(), int(), int(), int())
+					29 -> GraphOpIR.SmoothDamp(int(), int(), int(), int())
+					30 -> GraphOpIR.Spring(int(), int(), int(), int(), int())
+					31 -> GraphOpIR.WriteParam(string(), int(), int(), enum())
+					else -> GraphOpIR.SetExpression(string(), int())
+				}
+			}
+			val machines = list {
+				StateMachineIR(
+					id = string(),
+					initialState = string(),
+					states = list { SmStateIR(string(), nullable(::string), int(), float(), nullable(::string), nullable(::string)) },
+					transitions = list { SmTransitionIR(nullable(::string), string(), int(), int(), float()) },
+				)
+			}
+			return LogicGraphIR(registerCount, stateSlots, inputs, ops, machines)
 		}
 
 		fun parameterNode(): ParameterNode = when (tag(1)) {
@@ -574,8 +762,8 @@ public object RigIrBinary {
 				}
 			}
 			return DeformInfluence(
-				source, weights, blendMode, vertexIndices, intensity, intensityChannels, intensityModulators,
-				sourceRestPositions, localOffsets, localShapes, id, groupId, order,
+				source, weights, blendMode, vertexIndices, intensity, intensityChannels,
+				sourceRestPositions, localOffsets, localShapes, id, groupId, order, intensityModulators,
 			)
 		}
 
