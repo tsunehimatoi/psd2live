@@ -9,7 +9,6 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import java.awt.image.BufferedImage
-import java.awt.image.DataBufferInt
 import java.nio.ByteOrder
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -50,25 +49,20 @@ internal object NativePageTextures {
 		val height = image.height
 		val pixelCount = width * height
 		val filterCode = filtering.toNativeFilter(mipmaps)
-		val raster = (image.raster.dataBuffer as? DataBufferInt)?.data?.takeIf { it.size == pixelCount }
 		val littleEndian = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
-		val premultipliedInput = littleEndian && raster != null && image.type == BufferedImage.TYPE_INT_ARGB_PRE
-		val source = if (littleEndian && raster != null && (premultipliedInput || image.type == BufferedImage.TYPE_INT_ARGB)) {
-			raster
-		} else {
-			image.getRGB(0, 0, width, height, null, 0, width)
-		}
+		val intData = PageTextures.wholeIntRaster(image, pixelCount)
 		val id = when {
-			premultipliedInput -> device.uploadTexture(
-				source,
-				width,
-				height,
-				format = P2lRuntime.GPU_PIXEL_BGRA8_PREMUL,
-				mipmaps = mipmaps,
-				filtering = filterCode,
-			)
-			littleEndian && pixelCount >= PARALLEL_PREMULTIPLY_THRESHOLD -> {
-				val premul = PageTextures.premultiplyArgb(source, pixelCount)
+			littleEndian && intData != null && image.type == BufferedImage.TYPE_INT_ARGB && pixelCount < PARALLEL_PREMULTIPLY_THRESHOLD ->
+				device.uploadTexture(
+					intData,
+					width,
+					height,
+					format = P2lRuntime.GPU_PIXEL_BGRA8_STRAIGHT,
+					mipmaps = mipmaps,
+					filtering = filterCode,
+				)
+			littleEndian -> {
+				val premul = PageTextures.toPremultipliedArgb(image)
 				device.uploadTexture(
 					premul,
 					width,
@@ -78,18 +72,11 @@ internal object NativePageTextures {
 					filtering = filterCode,
 				)
 			}
-			littleEndian -> device.uploadTexture(
-				source,
-				width,
-				height,
-				format = P2lRuntime.GPU_PIXEL_BGRA8_STRAIGHT,
-				mipmaps = mipmaps,
-				filtering = filterCode,
-			)
 			else -> {
+				val premul = PageTextures.toPremultipliedArgb(image)
 				val rgba = ByteArray(pixelCount * 4)
 				for (i in 0 until pixelCount) {
-					val c = source[i]
+					val c = premul[i]
 					val o = i * 4
 					rgba[o] = (c ushr 16).toByte()
 					rgba[o + 1] = (c ushr 8).toByte()
@@ -100,7 +87,7 @@ internal object NativePageTextures {
 					rgba,
 					width,
 					height,
-					format = P2lRuntime.GPU_PIXEL_RGBA8_STRAIGHT,
+					format = P2lRuntime.GPU_PIXEL_RGBA8_PREMUL,
 					mipmaps = mipmaps,
 					filtering = filterCode,
 				)

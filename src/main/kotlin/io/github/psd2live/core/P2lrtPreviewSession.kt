@@ -321,27 +321,14 @@ class P2lrtPreviewSession(
 		val digest = sha256Bytes(qdBytes)
 
 		val assetsByPath = bundle.assets.associateBy { it.path }
-		val atlasFallback = model.atlas.pages.map { it.image }
-		val pages = if (fingerprint.texturePaths.isEmpty()) {
-			reuseUnchangedPages(previous?.pages, atlasFallback)
-		} else {
-			fingerprint.texturePaths.mapIndexed { pageIndex, path ->
-				val prevFp = previous?.cubismFingerprint
-				val prevPages = previous?.pages
-				if (prevFp != null && prevPages != null && pageIndex < prevPages.size &&
-					prevFp.textureHash(pageIndex) == fingerprint.textureHash(pageIndex)
-				) {
-					prevPages[pageIndex]
-				} else {
-					val pngBytes = assetsByPath[path]?.bytes
-					val decoded = pngBytes?.let { bytes ->
-						runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull()
-					}?.takeIf { it.width > 1 || it.height > 1 || atlasFallback.getOrNull(pageIndex) == null }
-					decoded ?: atlasFallback.getOrNull(pageIndex)
-						?: BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB)
-				}
-			}
-		}
+		val pages = resolveCubismPreviewPages(
+			texturePaths = fingerprint.texturePaths,
+			assetsByPath = assetsByPath,
+			atlasPages = model.atlas.pages,
+			fingerprint = fingerprint,
+			previousFingerprint = previous?.cubismFingerprint,
+			previousPages = previous?.pages,
+		)
 
 		val reused = previous?.shared?.takeIf { it.digest.contentEquals(digest) && it.retain() }
 		if (reused != null) {
@@ -832,6 +819,50 @@ class P2lrtPreviewSession(
 			}
 			return next
 		}
+
+		internal fun resolveCubismPreviewPages(
+			texturePaths: List<String>,
+			assetsByPath: Map<String, CubismRuntimeAsset>,
+			atlasPages: List<AtlasPage>,
+			fingerprint: CubismBundleFingerprint,
+			previousFingerprint: CubismBundleFingerprint?,
+			previousPages: List<BufferedImage>?,
+		): List<BufferedImage> {
+			if (texturePaths.isEmpty()) {
+				return reuseUnchangedPages(previousPages, atlasPages.map { it.image })
+			}
+			val resolved = texturePaths.mapIndexed { pageIndex, path ->
+				if (previousFingerprint != null && previousPages != null && pageIndex < previousPages.size &&
+					previousFingerprint.textureHash(pageIndex) == fingerprint.textureHash(pageIndex)
+				) {
+					previousPages[pageIndex]
+				} else {
+					val pngBytes = assetsByPath[path]?.bytes
+					val atlasPage = atlasPages.getOrNull(pageIndex)
+					val matchedAtlas = pngBytes?.let { bytes ->
+						atlasPage?.takeIf { it.matchesEncodedPng(bytes) }
+							?: atlasPages.firstOrNull { it.matchesEncodedPng(bytes) }
+					}
+					if (matchedAtlas != null) {
+						matchedAtlas.image
+					} else {
+						val decoded = pngBytes?.let(::decodePreviewPageImage)
+							?.takeIf { it.width > 1 || it.height > 1 || atlasPage == null }
+						decoded ?: atlasPage?.image
+							?: BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB)
+					}
+				}
+			}
+			return reuseUnchangedPages(previousPages, resolved)
+		}
+
+		private fun decodePreviewPageImage(bytes: ByteArray): BufferedImage? =
+			runCatching {
+				val raster = io.github.psd2live.codec.image.PngCodec.read(bytes)
+				PreviewRenderer.rasterImage(raster.width, raster.height, raster.rgba)
+			}.getOrNull() ?: runCatching {
+				ImageIO.read(ByteArrayInputStream(bytes))
+			}.getOrNull()
 
 		/**
 		 * Samples a Cubism runtime bundle's motion directly in memory through `p2lrt`'s Cubism Host Layer,

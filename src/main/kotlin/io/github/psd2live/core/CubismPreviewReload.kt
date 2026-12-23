@@ -154,6 +154,8 @@ internal fun decodeRgbaTexture(image: java.awt.image.BufferedImage): PreparedRgb
 
 /** Decodes PNG bytes off the EDT into straight-alpha RGBA; null if the bytes cannot be decoded. */
 internal fun decodeRgbaTexture(pngBytes: ByteArray): PreparedRgbaTexture? {
+	val fast = runCatching { io.github.psd2live.codec.image.PngCodec.read(pngBytes) }.getOrNull()
+	if (fast != null) return PreparedRgbaTexture(fast.width, fast.height, fast.rgba)
 	val image = runCatching { javax.imageio.ImageIO.read(java.io.ByteArrayInputStream(pngBytes)) }.getOrNull() ?: return null
 	return decodeRgbaTexture(image)
 }

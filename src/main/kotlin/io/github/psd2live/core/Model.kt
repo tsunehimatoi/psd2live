@@ -197,7 +197,14 @@ class AtlasPage private constructor(
 	internal val strips: AtlasPagePng.Strips by stripEncoding
 
 	/** The same pixels as a quickly made, strip-wise PNG for the editor's runtime bundle. */
-	val previewPng: ByteArray by lazy { encoded ?: AtlasPagePng.assemble(width, height, strips) }
+	private val previewEncoding = lazy { encoded ?: AtlasPagePng.assemble(width, height, strips) }
+	val previewPng: ByteArray by previewEncoding
+
+	/** True when [bytes] is already one of this page's live PNG encodings, without forcing lazy encoding. */
+	internal fun matchesEncodedPng(bytes: ByteArray): Boolean =
+		bytes === encoded ||
+			(canonicalEncoding.isInitialized() && bytes === canonicalEncoding.value) ||
+			(previewEncoding.isInitialized() && bytes === previewEncoding.value)
 
 	/** This page with [previewPng] as its PNG, for the preview bundle. One instance per page, so bytes keep their identity. */
 	internal val forPreview: AtlasPage by lazy { if (encoded != null) this else AtlasPage(image, previewPng, width, height, null, null) }
