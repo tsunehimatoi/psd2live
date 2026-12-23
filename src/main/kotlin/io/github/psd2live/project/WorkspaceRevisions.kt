@@ -70,9 +70,15 @@ internal object WorkspaceRevisions {
                 value
             }
         }
-        var text = if (marked === rig) original else marked.toString()
+		if (rig.meshSeeds.isNotEmpty()) {
+			val sorted = rig.meshSeeds.toSortedMap()
+			if (sorted.keys.toList() != rig.meshSeeds.keys.toList()) {
+				marked = marked.copy(meshSeeds = sorted)
+			}
+		}
+		var text = if (marked === rig) original else marked.toString()
         for ((marker, value) in substitutions) text = text.replace(marker, value)
-		val tokens = ArrayList<String>(11)
+		val tokens = ArrayList<String>(12)
 		if (rig.motionSources.isEmpty()) tokens.add(", motionSources={}")
 		if (rig.hitAreas.isEmpty()) tokens.add(", hitAreas=[]")
 		if (rig.interiorEffects.isEmpty()) tokens.add(", interiorEffects=[]")
@@ -84,6 +90,7 @@ internal object WorkspaceRevisions {
 		if (rig.colliders.isEmpty()) tokens.add(", colliders=[]")
 		if (rig.dynamicSurfaces.isEmpty()) tokens.add(", dynamicSurfaces=[]")
 		if (rig.logicGraph == null) tokens.add(", logicGraph=null")
+		if (rig.meshSeeds.isEmpty()) tokens.add(", meshSeeds={}")
 		text = stripAllTokens(text, tokens)
 		// A motion clip without events reads as clips did before they had them.
 		if (rig.motionClips.any { it.events.isEmpty() }) text = text.replace(", events=[])", ")")

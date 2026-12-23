@@ -43,18 +43,14 @@ class MouthDepthAlgorithm : ReadingModifierAlgorithmPlugin {
             require(ModifierTarget("mesh", id) in instance.targets)
             val layer = measurements.layers.getValue(id)
             val target = vertices.targets.getValue(id)
-            val material = raw.getValue(target.canonical)
-            val points = material.rigPositions
             val mesh = requireNotNull(input.mesh(id))
             val frame = layer.frame
             val parent = target.parent?.let { ScaffoldBinding.deformerId(scaffoldInstance, id, it) }
-            val positions = FloatArray(points.size) { i ->
-                if (target.parent == null) points[i]
-                else if (i % 2 == 0) (points[i] - frame.left) / frame.width.coerceAtLeast(1e-4f)
-                else (points[i] - frame.top) / frame.height.coerceAtLeast(1e-4f)
+            val geometry = requireNotNull(mesh.geometry)
+            require(mesh.parent == parent && geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
+                "Mouth interior depth v2 requires an unedited source frame: $id"
             }
-            require(mesh.parent == parent && mesh.geometry == MeshGeometry(Floats.wrap(positions), Floats.wrap(material.atlasUvs),
-                Ints.wrap(material.triangles))) { "Mouth interior depth v2 requires an unedited source frame: $id" }
+            val points = IncomingRigMesh.rigPositions(mesh, frame, parent, checkpoint)
 
             val data = descriptor.jsonObject
             val depth = data.getValue("depth").jsonPrimitive.float

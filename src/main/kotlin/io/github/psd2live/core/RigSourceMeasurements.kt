@@ -96,12 +96,15 @@ internal object RigSourceMeasurements {
 		var area = 0.0; var weightedX = 0.0; var weightedY = 0.0
 		for (offset in part.triangles.indices step 3) {
 			val a = part.triangles[offset] * 2; val b = part.triangles[offset + 1] * 2; val c = part.triangles[offset + 2] * 2
-			val triangle = kotlin.math.abs((p[b] - p[a]).toDouble() * (p[c + 1] - p[a + 1]) - (p[b + 1] - p[a + 1]).toDouble() * (p[c] - p[a]))
+			val ax = (p[a] - left).toDouble(); val ay = (p[a + 1] - top).toDouble()
+			val bx = (p[b] - left).toDouble(); val by = (p[b + 1] - top).toDouble()
+			val cx = (p[c] - left).toDouble(); val cy = (p[c + 1] - top).toDouble()
+			val triangle = kotlin.math.abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax))
 			area += triangle
-			weightedX += triangle * (p[a] + p[b] + p[c]) / 3.0
-			weightedY += triangle * (p[a + 1] + p[b + 1] + p[c + 1]) / 3.0
+			weightedX += triangle * (ax + bx + cx) / 3.0
+			weightedY += triangle * (ay + by + cy) / 3.0
 		}
-		return if (area > 1e-10) MeshFootprint(bounds, (weightedX / area).toFloat(), (weightedY / area).toFloat())
+		return if (area > 1e-10) MeshFootprint(bounds, (left + weightedX / area).toFloat(), (top + weightedY / area).toFloat())
 		else MeshFootprint(bounds, bounds.centerX, bounds.centerY)
 	}
 

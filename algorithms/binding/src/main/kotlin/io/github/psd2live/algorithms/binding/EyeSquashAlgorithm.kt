@@ -33,27 +33,29 @@ class EyeSquashAlgorithm : ReadingModifierAlgorithmPlugin {
                 "Eye squash v2 cannot lower fitted head-turn carriers"
             }
             val geometry = requireNotNull(mesh.geometry)
-            require(geometry.uvs == Floats.wrap(measured.raw.atlasUvs) && geometry.indices == Ints.wrap(measured.raw.triangles)) {
-                "Eye squash requires the captured iris topology"
+            require(geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
+                "Eye squash requires valid iris geometry"
             }
+            val rigPositions = IncomingRigMesh.rigPositionsThroughCarrier(
+                input, mesh, measured.frame, measured.parent, checkpoint = checkpoint,
+            )
             val opening = EyeModules.open(measured.side)
             val jelly = "ParamEyeBallForm"
             require(input.parameter(opening) != null && input.parameter(jelly) != null)
-            val before = grid(measured, jelly, opening, null, checkpoint)
-            val after = grid(measured, jelly, opening,
+            val before = grid(measured, rigPositions, jelly, opening, null, checkpoint)
+            val after = grid(measured, rigPositions, jelly, opening,
                 if (wide) floatArrayOf(0f, measured.crease, 1f, 2f) else floatArrayOf(0f, measured.crease, 1f), checkpoint)
-            val offsets = residual(input, mesh, measured, before, after, checkpoint)
+            val offsets = residual(input, mesh, measured, rigPositions, before, after, checkpoint)
             val updated = mesh.copy(offsets = offsets)
             ModifierObjectUpdate(mesh, updated).takeIf { updated != mesh }
         }
         return ModifierModelChanges(meshes = ModifierObjectChanges(updated = updates))
     }
 
-    private fun grid(source: EyeSquashInputs, jelly: String, opening: String, opens: FloatArray?,
+    private fun grid(source: EyeSquashInputs, positions: FloatArray, jelly: String, opening: String, opens: FloatArray?,
                      checkpoint: () -> Unit): KeyGrid<MeshOffsets> {
         val jellies = floatArrayOf(-1f, 0f, 1f)
         val axes = listOf(KeyAxis(jelly, Floats.wrap(jellies))) + opens.orEmptyAxes(opening)
-        val positions = source.raw.rigPositions
         val bottom = positions.indices.filter { it % 2 == 1 }.maxOf { positions[it] }
         val cells = buildList {
             for ((o, open) in (opens ?: floatArrayOf(1f)).withIndex()) for ((j, amount) in jellies.withIndex()) {
@@ -77,16 +79,17 @@ class EyeSquashAlgorithm : ReadingModifierAlgorithmPlugin {
         if (this == null) emptyList() else listOf(KeyAxis(opening, Floats.wrap(this)))
 
     private fun residual(input: ModifierEvaluationInput, mesh: Mesh, source: EyeSquashInputs,
+                         rigPositions: FloatArray,
                          before: KeyGrid<MeshOffsets>, after: KeyGrid<MeshOffsets>, checkpoint: () -> Unit): KeyGrid<MeshOffsets>? {
         val geometry = requireNotNull(mesh.geometry)
-        val original = FloatArray(source.raw.rigPositions.size) { i ->
-            val value = source.raw.rigPositions[i]
+        val original = FloatArray(rigPositions.size) { i ->
+            val value = rigPositions[i]
             if (source.parent == null) value
             else if (i % 2 == 0) (value - source.frame.left) / source.frame.width.coerceAtLeast(1e-4f)
             else (value - source.frame.top) / source.frame.height.coerceAtLeast(1e-4f)
         }
         val positions = Floats.wrap(original)
-        if (mesh.parent == source.parent && geometry.positions == positions && mesh.offsets == before && mesh.shapes.isEmpty())
+        if (mesh.parent == source.parent && mesh.offsets == before && mesh.shapes.isEmpty())
             return after
         val liveBranch = input.parentsOfMesh(mesh.id)
         val canonicalBranch = buildList {

@@ -414,8 +414,8 @@ internal object RigStaticSourceCollector {
             val placement = atlas.placementByLayerId[layerId] ?: return@mapNotNull null
             val (parent, frame) = frameContext.parentAndFrame(layer, frameConfig)
             val source = RigBuilder.buildGridMesh(
-                layer, frame, context.headSpaceFor(layer, config), config, cache,
-                MeshResolution.unitScale(config, context.analysis.source),
+                layer, frame, frameContext.headSpaceFor(layer, frameConfig), frameConfig, cache,
+                MeshResolution.unitScale(frameConfig, frameContext.analysis.source),
             )
             val raw = ScaffoldMesh.RawMesh(
                 source.rigPositions,

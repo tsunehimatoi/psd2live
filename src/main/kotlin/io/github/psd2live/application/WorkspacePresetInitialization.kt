@@ -60,7 +60,7 @@ internal object WorkspacePresetInitialization {
         require(stack.instances.isEmpty()) { "Initialize presets only into an empty stack" }
         pipeline.deferRuntimeBundles = true
         pipeline.rawSourceRotations = restoreSourceRotations && cliBindings != null && freshSource(config)
-        val baseDocument = if (document.rigEdits.checkpointIndex < 0) document else {
+        var baseDocument = if (document.rigEdits.checkpointIndex < 0) document else {
             val stripped = document.rigEdits.copy(authoringJournal = document.rigEdits.authoringJournal.filterNot {
                 RigCheckpoint.isRecord(it) || it["op"]?.jsonPrimitive?.contentOrNull == ArtPrimitiveJournal.OP
             })
@@ -184,6 +184,32 @@ internal object WorkspacePresetInitialization {
         }
         if (cliBindings != null) stack = cliBindings.bindings(model, stack)
         stack = stack.withSkeleton(skeleton)
+        if (baseDocument.rigEdits.importedCmo3 == null) {
+            val seedConfig = RigMeshSeed.seedRecipeConfig(configOf(baseDocument), stack)
+            val fittedTags = RigMeshSeed.fittedLidTags(seedConfig)
+            val existingSeeds = baseDocument.rigEdits.meshSeeds
+            val editedLayers = baseDocument.meshOverrides.keys + baseDocument.rigEdits.authoringJournal.mapNotNull { entry ->
+                if (entry["op"]?.jsonPrimitive?.contentOrNull in setOf("canvas_topology", RasterMeshJournal.OP)) {
+                    val id = entry["id"]?.jsonPrimitive?.contentOrNull
+                    id?.let { model.baseRig.layerIdByDrawableId[it] ?: it }
+                } else null
+            }
+            val layersToSeed = model.analysis.layers.mapNotNull { layer ->
+                val layerId = layer.source.id.raw
+                when {
+                    layer.opaquePixels <= 0 -> null
+                    layerId !in existingSeeds -> layerId
+                    layer.semantic.tag in fittedTags && layerId !in editedLayers -> layerId
+                    else -> null
+                }
+            }.toSet()
+            if (layersToSeed.isNotEmpty()) {
+                val captured = RigMeshSeed.captureNeutral(model, seedConfig, pipeline.meshCache, layersToSeed)
+                if (captured.isNotEmpty()) {
+                    baseDocument = baseDocument.copy(rigEdits = baseDocument.rigEdits.copy(meshSeeds = existingSeeds + captured))
+                }
+            }
+        }
         model = build("binding preview")
         if (choices.skeleton && skeleton == null) {
             skeleton = SkeletonAutoBuilder.build(model)
@@ -261,7 +287,7 @@ internal object WorkspacePresetInitialization {
     }
 
     internal fun freshSource(config: PipelineConfig): Boolean =
-        config.rigEdits.copy(modifierStack = null) == RigEditOverlay.Empty &&
+        config.rigEdits.copy(modifierStack = null, meshSeeds = emptyMap()) == RigEditOverlay.Empty &&
             config.meshOverrides.isEmpty() && config.parentOverrides.isEmpty() &&
             !config.deferRig && config.rigPendingLayerIds.isEmpty()
 }

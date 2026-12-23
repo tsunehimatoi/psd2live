@@ -54,9 +54,11 @@ class EyeEmotionAlgorithm : ReadingModifierAlgorithmPlugin {
             val material = source.targets[target.id] ?: return@mapNotNull null
             val layer = captured.art.layerForTarget(target.id)
             val lid = EyeModules.meshOf(layer.tag, layer.role) ?: return@mapNotNull null
-            val raw = captured.topology.getValue(material.layer)
             val frame = material.frame.let { Bounds(it.left, it.top, it.right, it.bottom) }
             val side = Side.valueOf(layer.side)
+            val mesh = requireNotNull(input.mesh(target.id)) { "Missing fitted lid: ${target.id}" }
+            require(mesh.parent == material.parent) { "Eye emotion v2 cannot migrate a fitted lid carrier: ${target.id}" }
+            val rigPositions = IncomingRigMesh.rigPositions(mesh, frame, material.parent, checkpoint)
             val wide = preceding.lastOrNull { it.capability == "eye.wide" && target in it.targets }
             val smile = preceding.lastOrNull { it.capability == "eye.smile" && target in it.targets }
             val wideValues = wide?.config?.get("values")?.jsonObject.orEmpty()
@@ -71,34 +73,21 @@ class EyeEmotionAlgorithm : ReadingModifierAlgorithmPlugin {
             )
             val motion = motion(lidOptions)
             fun shapes(options: EyeOptions): List<BlendBinding<MeshShape>> = if (side == Side.NONE) {
-                val owner = List(raw.rigPositions.size / 2) { i ->
-                    motion.sideAt(layer.id, raw.rigPositions[i * 2], raw.rigPositions[i * 2 + 1])
+                val owner = List(rigPositions.size / 2) { i ->
+                    motion.sideAt(layer.id, rigPositions[i * 2], rigPositions[i * 2 + 1])
                 }
                 motion.rigs.flatMap { (eyeSide, eye) ->
-                    EyeModules.lidShapes(lid, eyeSide, raw.rigPositions, frame, eye, options, layer.id).map { shape ->
+                    EyeModules.lidShapes(lid, eyeSide, rigPositions, frame, eye, options, layer.id).map { shape ->
                         shape.copy(shapes = shape.shapes.map { form -> form?.let {
                             meshShape(FloatArray(it.deltas.size) { i -> if (owner[i / 2] == eyeSide) it.deltas[i] else 0f })
                         } })
                     }
                 }
-            } else motion.rigs[side]?.let { EyeModules.lidShapes(lid, side, raw.rigPositions, frame, it, options, layer.id) }.orEmpty()
+            } else motion.rigs[side]?.let { EyeModules.lidShapes(lid, side, rigPositions, frame, it, options, layer.id) }.orEmpty()
             val bindings = shapes(lidOptions)
             if (bindings.isEmpty()) return@mapNotNull null
-            val mesh = requireNotNull(input.mesh(target.id)) { "Missing fitted lid: ${target.id}" }
-            val geometry = requireNotNull(mesh.geometry)
-            require(mesh.parent == material.parent) { "Eye emotion v2 cannot migrate a fitted lid carrier: ${target.id}" }
-            val original = Floats.wrap(FloatArray(raw.rigPositions.size) { i ->
-                val value = raw.rigPositions[i]
-                if (material.parent == null) value
-                else if (i % 2 == 0) (value - frame.left) / frame.width.coerceAtLeast(1e-4f)
-                else (value - frame.top) / frame.height.coerceAtLeast(1e-4f)
-            })
-            require(geometry.positions.size == original.size &&
-                (0 until original.size).all { kotlin.math.abs(geometry.positions[it] - original[it]) <= 1e-4f } &&
-                geometry.uvs == Floats.wrap(raw.atlasUvs) &&
-                geometry.indices == Ints.wrap(raw.triangles)) { "Eye emotion v2 requires the captured lid topology and positions: ${target.id}" }
-            val expected = if (side == Side.NONE) EyeModules.pairedLidGrid(lid, layer.id, raw.rigPositions, frame, motion)
-            else EyeModules.lidGrid(lid, side, raw.rigPositions, frame, motion.rigs.getValue(side), motion.options, layer.id)
+            val expected = if (side == Side.NONE) EyeModules.pairedLidGrid(lid, layer.id, rigPositions, frame, motion)
+            else EyeModules.lidGrid(lid, side, rigPositions, frame, motion.rigs.getValue(side), motion.options, layer.id)
             require(mesh.offsets == expected || (expected != null &&
                 expected.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true })) {
                 "Eye emotion v2 cannot migrate edited or lowered lid geometry: ${target.id}"

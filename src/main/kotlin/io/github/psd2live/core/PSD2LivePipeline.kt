@@ -624,7 +624,7 @@ class PSD2LivePipeline {
 		return RigPreviewModel(effectiveAnalysis, atlas, rig, rebasedConfig, runtimeBundle, PreviewRigSources.of(baseRig))
 	}
 
-	private fun globalMeshControlsChanged(before: PipelineConfig, config: PipelineConfig) =
+	internal fun globalMeshControlsChanged(before: PipelineConfig, config: PipelineConfig) =
 		before.meshSpacing != config.meshSpacing || before.meshOuterMargin != config.meshOuterMargin ||
 		before.meshEdgeMode != config.meshEdgeMode || before.meshEdgeWidth != config.meshEdgeWidth ||
 		before.meshMaxEdgeDistance != config.meshMaxEdgeDistance || before.meshInteriorDensity != config.meshInteriorDensity ||

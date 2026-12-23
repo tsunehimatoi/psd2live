@@ -62,46 +62,36 @@ class BrowShapeAlgorithm : ReadingModifierAlgorithmPlugin {
         val height = "ParamBrow${side}Y"
         val angle = "ParamBrow${side}Angle"
         require(input.parameter(height)?.let { it.min == -1f && it.max == 1f && it.default == 0f && !it.blend } == true)
-        val raw = target.raw
         val geometry = requireNotNull(mesh.geometry)
-        val positions = FloatArray(raw.rigPositions.size) { i ->
-            if (i % 1024 == 0) checkpoint()
-            val value = raw.rigPositions[i]
-            if (target.parent == null) value
-            else if (i % 2 == 0) (value - target.frame.left) / target.frame.width.coerceAtLeast(1e-4f)
-            else (value - target.frame.top) / target.frame.height.coerceAtLeast(1e-4f)
+        require(mesh.parent == target.parent && geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
+            "Brow shape v2 requires the fitted source mesh and parent frame"
         }
-        val parentOk = mesh.parent == target.parent
-        val sizeOk = geometry.positions.size == positions.size
-        val posOk = sizeOk && (0 until positions.size).all { kotlin.math.abs(geometry.positions[it] - positions[it]) <= 1e-4f }
-        val uvOk = geometry.uvs == Floats.wrap(raw.atlasUvs)
-        val idxOk = geometry.indices == Ints.wrap(raw.triangles)
-        require(parentOk && posOk && uvOk && idxOk) { "Brow shape v2 requires the fitted source mesh and parent frame" }
+        val rigPositions = IncomingRigMesh.rigPositions(mesh, target.frame, target.parent, checkpoint)
 
         val travel = target.eye?.let { it.opening * it.width * lift } ?: (target.fit.length * .25f * lift / .45f)
-        val expectedOffsets = BrowRig(target.fit, travel, BrowOptions(), checkpoint).grid(raw.rigPositions, target.frame, height, angle)
+        val expectedOffsets = BrowRig(target.fit, travel, BrowOptions(), checkpoint).grid(rigPositions, target.frame, height, angle)
         val extraAxes = mesh.offsets != expectedOffsets &&
             expectedOffsets.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true }
         require((mesh.offsets == expectedOffsets || extraAxes) && mesh.shapes.isEmpty() && mesh.channels.isEmpty()) {
             "Brow shape v2 requires the unedited fitted height grid, without earlier mesh motion or drawing tracks"
         }
         val rig = BrowRig(target.fit, travel, BrowOptions(shape = true, shapeStrength = strength), checkpoint)
-        val afterOffsets = rig.grid(raw.rigPositions, target.frame, height, angle)
+        val afterOffsets = rig.grid(rigPositions, target.frame, height, angle)
         val mergedOffsets = if (!extraAxes) afterOffsets else {
             // Residual composition samples only declared live parameters. The angle is new
             // in this change, so resolving solely against input silently drops its motion.
             val parameters = input.parameters + addedParameters
             val branch = input.parentsOfMesh(mesh.id)
             val current = RigIR(input.canvas, parameters, deformers = branch, meshes = listOf(mesh))
-            val canonical = mesh.copy(geometry = geometry.copy(positions = Floats.wrap(positions)), offsets = null, shapes = emptyList(), channels = emptyMap())
+            val canonical = mesh.copy(offsets = null, shapes = emptyList(), channels = emptyMap())
             val stationary = BindingProjection.retain(RigIR(input.canvas, input.parameters,
                 deformers = branch, meshes = listOf(canonical)), emptySet(), checkpoint = checkpoint)
             fun projection(offsets: KeyGrid<MeshOffsets>) = stationary.copy(parameters = current.parameters,
                 meshes = listOf(canonical.copy(offsets = offsets)))
-            val vertices = List(positions.size / 2) { VertexSource.FromOld(it) }
+            val vertices = List(geometry.positions.size / 2) { VertexSource.FromOld(it) }
             GeometryResidual.geometry(current, projection(expectedOffsets), projection(afterOffsets), mesh.id, vertices, vertices, checkpoint)
         }
-        val shapes = rig.shapes(raw.rigPositions, target.frame, "ParamBrow${side}X",
+        val shapes = rig.shapes(rigPositions, target.frame, "ParamBrow${side}X",
             "ParamBrow${side}Form", EyeModules.open(target.fit.side), wide = false).map { shape ->
             shape.copy(shapes = shape.shapes.map { form ->
                 form?.let { MeshShape(it.deltas, mesh.drawOrder, mesh.opacity, mesh.multiply, mesh.screen) }

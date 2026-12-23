@@ -34,7 +34,12 @@ internal object WorkspaceGenerationEdits {
         val drop = pending + refreshed
         val seeded = seeded(document, model)
         return seeded.copy(
-            rigEdits = seeded.rigEdits.let { it.copy(authoringJournal = it.authoringJournal + RigMeshSeed.refresh(refreshed)) },
+            rigEdits = seeded.rigEdits.let {
+                it.copy(
+                    authoringJournal = it.authoringJournal + RigMeshSeed.refresh(refreshed),
+                    meshSeeds = it.meshSeeds - refreshed,
+                )
+            },
             layerOverrides = document.layerOverrides + generation.pendingClassifications,
             generationSource = document.generationSource?.without(drop),
             meshSource = document.meshSource?.without(drop),
@@ -58,7 +63,8 @@ internal object WorkspaceGenerationEdits {
             .filterValues { it.size == 1 }.mapValues { it.value.single() }
         val candidate = seed.copy(
             rigEdits = seed.rigEdits.copy(splitDrawableIds = pins + seed.rigEdits.splitDrawableIds,
-                authoringJournal = seed.rigEdits.authoringJournal + RigMeshSeed.refresh(refreshed)),
+                authoringJournal = seed.rigEdits.authoringJournal + RigMeshSeed.refresh(refreshed),
+                meshSeeds = seed.rigEdits.meshSeeds - refreshed),
             layerOverrides = seed.layerOverrides + generation.pendingClassifications,
             generationSource = seed.generationSource?.without(pending + refreshed),
             meshSource = seed.meshSource?.without(pending + refreshed),

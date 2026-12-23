@@ -112,6 +112,8 @@ internal object ProjectFormatV2 {
 	private val materialFolderV1Keys = setOf("id", "name", "parentId", "tags")
 	private val clipKeys = listOf("motions", "motionSources", "motionPresets", "expressions", "pose")
 	private const val JOURNAL = "authoringJournal"
+	private const val MESH_SEEDS = "meshSeeds"
+	private const val MESH_SEEDS_NODE = "mesh-seeds"
 	private const val SIMULATIONS = "simulations"
 	private const val OVERRIDE = "generated_override"
 	private val auxiliaryFolders = listOf("assets", "views", "view-images", "workflow")
@@ -244,13 +246,16 @@ internal object ProjectFormatV2 {
 		for ((kind, value) in plainParts(snapshot)) nodes[kind] = node(root, kind, value)
 		val bakes = LinkedHashSet<String>()
 		snapshot["rigEdits"]?.jsonObject?.let { rig ->
-			val definitions = LinkedHashMap(rig.filterKeys { it != JOURNAL && it !in clipKeys })
+			val definitions = LinkedHashMap(rig.filterKeys { it != JOURNAL && it != MESH_SEEDS && it !in clipKeys })
 			(definitions[SIMULATIONS] as? JsonArray)?.let { simulations ->
 				definitions[SIMULATIONS] = WorkspaceStore.shareBakes(simulations) { hash, bytes ->
 					if (bakes.add(hash)) root.resolve(BAKES).resolve("$hash.bin").let { if (!Files.exists(it)) write(it, bytes) }
 				}
 			}
 			nodes["rig"] = node(root, "rig", JsonObject(mapOf("rigEdits" to JsonObject(definitions))))
+			(rig[MESH_SEEDS] as? JsonObject)?.takeIf { it.isNotEmpty() }?.let { seeds ->
+				nodes[MESH_SEEDS_NODE] = node(root, MESH_SEEDS_NODE, JsonObject(mapOf(MESH_SEEDS to seeds)))
+			}
 			rig[JOURNAL]?.jsonArray?.let { journal ->
 				val (generated, authored) = journal.withIndex().partition { (_, command) ->
 					(command as? JsonObject)?.get("op")?.jsonPrimitive?.contentOrNull == OVERRIDE
@@ -385,7 +390,7 @@ internal object ProjectFormatV2 {
 		val schema = index["schema"]?.jsonPrimitive?.intOrNull
 		require(schema in REVISION_SCHEMA..REVISION_SCHEMA_BAKES) { "Unsupported revision schema" }
 		val nodes = index.getValue("nodes").jsonObject.mapValues { it.value.jsonPrimitive.content }
-		val unknown = nodes.keys - (listOf("source", "layers", "settings", "rig", "journal", "document") + sourceParts.values + layoutParts.values).toSet()
+		val unknown = nodes.keys - (listOf("source", "layers", "settings", "rig", "journal", MESH_SEEDS_NODE, "document") + sourceParts.values + layoutParts.values).toSet()
 		require(unknown.isEmpty()) { "Unsupported document nodes: $unknown" }
 		val payloads = index["payloads"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty()
 		require(if (schema!! >= REVISION_SCHEMA_RIG) true else (schema == REVISION_SCHEMA_PAYLOADS) == payloads.isNotEmpty()) {
@@ -458,9 +463,10 @@ internal object ProjectFormatV2 {
 				val remaining = authored.orEmpty().iterator()
 				edits[JOURNAL] = JsonArray(List(size) { i -> placed[i] ?: remaining.next() })
 			}
+			value(MESH_SEEDS_NODE)?.get(MESH_SEEDS)?.let { edits[MESH_SEEDS] = it }
 			index["clips"]?.jsonPrimitive?.content?.let { edits.putAll(load("document/clips", "clips", it).getValue("value").jsonObject) }
 			snapshot["rigEdits"] = JsonObject(edits)
-		} else require(nodes["journal"] == null && index["overrides"] == null && index["clips"] == null) { "Journal without rig definitions" }
+		} else require(nodes["journal"] == null && nodes[MESH_SEEDS_NODE] == null && index["overrides"] == null && index["clips"] == null) { "Journal without rig definitions" }
 		return JsonObject(snapshot)
 	}
 

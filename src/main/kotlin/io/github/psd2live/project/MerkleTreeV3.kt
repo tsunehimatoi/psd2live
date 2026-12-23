@@ -136,7 +136,7 @@ internal object MerkleTreeV3 {
 	)
 	private val rigDedicatedKeys = setOf(
 		"importedCmo3", "modifierStack", "physics", "warps", "swings", "interiorEffects",
-		"keyformSets", "hitAreas", "simulations", "authoringJournal",
+		"keyformSets", "hitAreas", "simulations", "authoringJournal", "meshSeeds",
 	) + clipKeys
 
 	private const val JOURNAL = "authoringJournal"
@@ -230,6 +230,15 @@ internal object MerkleTreeV3 {
 				pluginReferences.addAll(RigModifierJson.pluginReferenceObjects(stack))
 				rigEntries["modifierStack"] = writeModifierStackTree(stack, store, commitOrder, capabilities)
 				schemas[ProjectSchemaRegistry.RIG_MODIFIERS] = 1
+			}
+
+			// 3b. meshSeeds (split per layer ID with binary float encoding)
+			(rig["meshSeeds"] as? JsonObject)?.takeIf { it.isNotEmpty() }?.let { seeds ->
+				val seedEntries = LinkedHashMap<String, String>()
+				for (layerId in seeds.keys.sorted()) {
+					seedEntries[layerId] = putJsonBlob("rig/meshSeeds/$layerId", seeds.getValue(layerId), preferBinaryFloat = true)
+				}
+				rigEntries["meshSeeds"] = putTree("rig/meshSeeds", seedEntries)
 			}
 
 			// 4. physics, warps, swings, hitAreas (float arrays auto-shuffled when present)
@@ -447,6 +456,16 @@ internal object MerkleTreeV3 {
 			rigEntries["core"]?.let { rig.putAll(readJsonObject(it, store)) }
 			rigEntries["importedCmo3"]?.let { rig["importedCmo3"] = readJsonElement(it, store) }
 			rigEntries["modifierStack"]?.let { rig["modifierStack"] = readModifierStack(it, store) }
+			rigEntries["meshSeeds"]?.let { seedsHash ->
+				val seedsTree = readJsonObject(seedsHash, store)
+				require(seedsTree["kind"]?.jsonPrimitive?.contentOrNull == "tree") { "Expected meshSeeds tree object: $seedsHash" }
+				val entries = seedsTree.getValue("entries").jsonObject
+				val map = LinkedHashMap<String, JsonElement>(entries.size)
+				for ((layerId, hashElem) in entries) {
+					map[layerId] = readJsonObject(hashElem.jsonPrimitive.content, store)
+				}
+				rig["meshSeeds"] = JsonObject(map)
+			}
 			rigEntries["physics"]?.let { rig["physics"] = readJsonElement(it, store) }
 			rigEntries["warps"]?.let { rig["warps"] = readJsonElement(it, store) }
 			rigEntries["swings"]?.let { rig["swings"] = readJsonElement(it, store) }

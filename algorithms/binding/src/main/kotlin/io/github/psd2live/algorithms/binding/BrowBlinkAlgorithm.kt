@@ -67,18 +67,11 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
             }
             val mesh = requireNotNull(input.mesh(id)) { "Brow blink v2 requires the fitted source mesh: $id" }
             val geometry = requireNotNull(mesh.geometry) { "Brow blink v2 requires source mesh geometry: $id" }
-            val raw = target.raw
             val frame = target.frame
-            val expected = Floats.wrap(FloatArray(raw.rigPositions.size) { i ->
-                if (i % 1024 == 0) checkpoint()
-                val value = raw.rigPositions[i]
-                if (target.parent == null) value
-                else if (i % 2 == 0) (value - frame.left) / frame.width.coerceAtLeast(1e-4f)
-                else (value - frame.top) / frame.height.coerceAtLeast(1e-4f)
-            })
-            require(mesh.parent == target.parent && geometry == MeshGeometry(expected, Floats.wrap(raw.atlasUvs), Ints.wrap(raw.triangles))) {
+            require(mesh.parent == target.parent && geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
                 "Brow blink v2 requires the fitted source mesh and parent frame: $id"
             }
+            val rigPositions = IncomingRigMesh.rigPositions(mesh, frame, target.parent, checkpoint)
             val shape = providers.lastOrNull { it.capability == "brow.shape" }
             val strength = shape?.let { knob(it.config, "strength", 100f, 0f..200f) } ?: 1f
             val travel = target.eye?.let { it.opening * it.width * lift } ?: (target.fit.length * .25f * lift / .45f)
@@ -100,7 +93,7 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
             val parent = mesh.parent?.let(input::deformer)
             val model = RigIR(input.canvas, input.parameters, meshes = listOfNotNull(mesh, lid?.copy(shapes = emptyList())),
                 deformers = listOfNotNull(parent))
-            val blink = rig.blinkShapes(raw.rigPositions, frame, open, openParam.max, smile).map { binding ->
+            val blink = rig.blinkShapes(rigPositions, frame, open, openParam.max, smile).map { binding ->
                 binding.copy(shapes = binding.shapes.map { form -> form?.let {
                     MeshShape(it.deltas, mesh.drawOrder, mesh.opacity, mesh.multiply, mesh.screen)
                 } })

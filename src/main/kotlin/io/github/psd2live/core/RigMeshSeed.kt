@@ -31,11 +31,113 @@ internal object RigMeshSeed {
     }
 
     fun layers(overlay: RigEditOverlay): Map<String, ResolvedPart> = buildMap {
+        for ((layerId, primitive) in overlay.meshSeeds) {
+            ArtPrimitiveV2.decodePrimitive(primitive, 0).let { put(layerId, it) }
+        }
         for (record in overlay.authoringJournal) {
             if (record["op"]?.jsonPrimitive?.contentOrNull != OP) continue
             val mesh = record.getValue("mesh")
             if (mesh == JsonNull) remove(record.getValue("layer_id").jsonPrimitive.content)
             else ArtPrimitiveV2.decodePrimitive(mesh.jsonObject, 0).let { put(it.layerId, it) }
+        }
+    }
+
+    /** Neutral canvas-space solidified meshes (`fixed_topology = false`) for [layers] (or all opaque source layers). */
+    fun captureNeutral(
+        model: RigPreviewModel,
+        config: PipelineConfig = model.config,
+        cache: PreviewMeshCache? = null,
+        layers: Set<String>? = null,
+    ): Map<String, JsonObject> {
+        val base = model.baseRig
+        val drawableByLayer = LinkedHashMap<String, String>()
+        val sourceIdByLayer = LinkedHashMap<String, String>()
+        for (rig in listOf(base, model.rig)) {
+            for (drawable in rig.puppet.drawables) {
+                val layerId = rig.ownLayerIdByDrawableId[drawable.id.raw]
+                    ?: rig.layerIdByDrawableId[drawable.id.raw]
+                    ?: continue
+                if (layerId !in drawableByLayer) drawableByLayer[layerId] = drawable.id.raw
+                if (layerId !in sourceIdByLayer) {
+                    val tile = rig.puppet.atlas.tiles.firstOrNull { it.id == drawable.atlasTileId }
+                    tile?.source?.sourceId?.raw?.let { sourceIdByLayer[layerId] = it }
+                }
+            }
+        }
+        val analysis = model.modifierAuthorAnalysis ?: model.analysis
+        val unitScale = MeshResolution.unitScale(config, analysis.source)
+        val unitFrame = Bounds(0f, 0f, 1f, 1f)
+        fun floats(values: FloatArray) = JsonArray(values.map(::JsonPrimitive))
+        return buildMap {
+            for (layer in analysis.layers) {
+                val layerId = layer.source.id.raw
+                if (layer.source is MouthLipLayer || MouthLipLayer.isLipId(layerId)) continue
+                if (layers != null && layerId !in layers) continue
+                if (layer.opaquePixels <= 0) continue
+                val drawableId = drawableByLayer[layerId] ?: continue
+                val sourceId = sourceIdByLayer[layerId] ?: layerId
+                val built = RigBuilder.buildGridMesh(
+                    layer, unitFrame, headSpace = null, config = config,
+                    meshCache = cache, unitScale = unitScale, useSeed = false,
+                )
+                val canvas = built.rigPositions
+                val bounds = layer.source.bounds
+                val canvasUvs = FloatArray(built.mesh.uvs.size) { index ->
+                    built.mesh.uvs[index] + if (index % 2 == 0) bounds.left else bounds.top
+                }
+                val triangles = built.mesh.indices
+                if (canvas.isEmpty() || triangles.isEmpty()) continue
+                val semantic = layer.semantic
+                put(layerId, buildJsonObject {
+                    put("id", drawableId); put("layer_id", layerId); put("source_id", sourceId); put("name", layer.source.name)
+                    put("parent", JsonNull)
+                    put("source_bounds", floats(floatArrayOf(bounds.left.toFloat(), bounds.top.toFloat(),
+                        (bounds.left + bounds.width).toFloat(), (bounds.top + bounds.height).toFloat())))
+                    put("neutral_bounds", floats(floatArrayOf(
+                        canvas.indices.step(2).minOf { canvas[it] }, canvas.indices.step(2).minOf { canvas[it + 1] },
+                        canvas.indices.step(2).maxOf { canvas[it] }, canvas.indices.step(2).maxOf { canvas[it + 1] })))
+                    put("classification", ArtPrimitiveV2.encodeClassification(LayerClassificationOverride(
+                        semantic.type, semantic.tag, semantic.side, semantic.parameter, semantic.switchId)))
+                    putJsonObject("mesh") {
+                        put("canvas_positions", floats(canvas)); put("canvas_uvs", floats(canvasUvs))
+                        put("triangles", JsonArray(triangles.map(::JsonPrimitive)))
+                    }
+                    put("fixed_topology", false); put("frozen_axes", JsonArray(emptyList())); put("authored", JsonObject(emptyMap()))
+                })
+            }
+        }.toSortedMap()
+    }
+
+    /** Effective recipe config for solidifying base meshes: enables `fittedLid` density when fitted bindings are active. */
+    fun seedRecipeConfig(config: PipelineConfig, stack: io.github.psd2live.core.modifier.RigModifierStack?): PipelineConfig {
+        if (stack == null) return config
+        val instances = stack.instances.filter { it.enabled }
+        val applied = stack.appliedCapabilities
+        val eyeFitted = instances.any {
+            it.type == "eye/fitted" || (it.type == "eye" && (it.config["mode"]?.jsonPrimitive?.contentOrNull ?: "fitted") != "legacy")
+        } || applied.any { it.type == "eye/fitted" }
+        val browFitted = instances.any {
+            it.type == "brow/fitted" || (it.type == "brow" && (it.config["mode"]?.jsonPrimitive?.contentOrNull ?: "fitted") != "legacy")
+        } || applied.any { it.type == "brow/fitted" }
+        val mouthFitted = instances.any {
+            it.type == "mouth/fitted" || (it.type == "mouth" && (it.config["mode"]?.jsonPrimitive?.contentOrNull ?: "fitted") != "legacy")
+        } || applied.any { it.type == "mouth/fitted" }
+        val bases = LinkedHashMap(config.recipe.bases)
+        if (eyeFitted) bases["eye"] = BaseChoice(RigModules.EYE_FITTED.id)
+        if (browFitted) bases["brow"] = BaseChoice(RigModules.BROW_FITTED.id)
+        if (mouthFitted) bases["mouth"] = BaseChoice(RigModules.MOUTH_FITTED.id)
+        return config.copy(recipe = config.recipe.copy(modern = config.recipe.modern || eyeFitted || browFitted || mouthFitted, bases = bases))
+    }
+
+    /** Layer tags whose default mesh density increases under fitted eye/brow/mouth bindings. */
+    fun fittedLidTags(config: PipelineConfig): Set<SemanticTag> = buildSet {
+        if (config.recipe.base("eye") === RigModules.EYE_FITTED) {
+            add(SemanticTag.EYELASH); add(SemanticTag.EYEWHITE); add(SemanticTag.EYE_CLOSE)
+        }
+        if (config.recipe.base("brow") === RigModules.BROW_FITTED) add(SemanticTag.EYEBROW)
+        if (config.recipe.base("mouth") === RigModules.MOUTH_FITTED) {
+            add(SemanticTag.MOUTH); add(SemanticTag.MOUTH_OPEN); add(SemanticTag.MOUTH_CLOSE)
+            add(SemanticTag.TONGUE); add(SemanticTag.TOOTH_T); add(SemanticTag.TOOTH_B)
         }
     }
 

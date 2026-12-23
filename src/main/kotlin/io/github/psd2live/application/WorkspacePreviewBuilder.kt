@@ -92,6 +92,7 @@ internal class WorkspacePreviewBuilder(
             }
             if (input.rigEdits.modifierStack != null && current.config.rigEdits.modifierStack != null &&
                 current.analysis.source == input.source && current.config.layerOverrides == config.layerOverrides) {
+                val droppedSeeds = current.config.rigEdits.meshSeeds.keys - input.rigEdits.meshSeeds.keys
                 val changed = pipeline.meshSettingsChangedDrawableIds(current, config) +
                     pipeline.meshSettingsChangedDrawableIds(
                         current.copy(rig = current.baseRig, config = io.github.psd2live.core.modifier.RigModifierPipeline.ordinaryConfig(current.config).copy(meshOnly = true)),
@@ -101,6 +102,15 @@ internal class WorkspacePreviewBuilder(
                     val progress = progress(0.3f, 0.6f)
                     return runInterruptible(Dispatchers.Default) {
                         migrateModifierOrdinaryMeshes(input, current, config, changed, progress)
+                    }
+                }
+                if (droppedSeeds.isNotEmpty() && input.rigEdits.importedCmo3 == null) {
+                    return runInterruptible(Dispatchers.Default) {
+                        val stack = io.github.psd2live.core.modifier.RigModifierStack.fromJson(requireNotNull(input.rigEdits.modifierStack))
+                        val seedConfig = io.github.psd2live.core.RigMeshSeed.seedRecipeConfig(config, stack)
+                        val refreshed = io.github.psd2live.core.RigMeshSeed.captureNeutral(current, seedConfig, pipeline.meshCache, droppedSeeds)
+                        if (refreshed.isEmpty()) input
+                        else input.copy(rigEdits = input.rigEdits.copy(meshSeeds = input.rigEdits.meshSeeds + refreshed))
                     }
                 }
             }
@@ -163,9 +173,18 @@ internal class WorkspacePreviewBuilder(
                 current.config.layerOverrides != config.layerOverrides) document
             else {
                 val changed = pipeline.meshSettingsChangedDrawableIds(current, config)
-                if (changed.isEmpty()) document else {
-                    val prepared = pipeline.rebuildPreview(current, config, progress).config
-                    document.copy(rigEdits = prepared.rigEdits, generationSource = prepared.generationSource,
+                val droppedSeeds = current.config.rigEdits.meshSeeds.keys - document.rigEdits.meshSeeds.keys
+                if (changed.isEmpty() && droppedSeeds.isEmpty()) document else {
+                    val prepared = if (changed.isEmpty()) config else pipeline.rebuildPreview(current, config, progress).config
+                    val reseeded = if (droppedSeeds.isNotEmpty() && prepared.rigEdits.importedCmo3 == null &&
+                        prepared.rigEdits.authoringJournal == document.rigEdits.authoringJournal) {
+                        val refreshed = io.github.psd2live.core.RigMeshSeed.captureNeutral(current, prepared, pipeline.meshCache, droppedSeeds)
+                        prepared.rigEdits.copy(meshSeeds = prepared.rigEdits.meshSeeds + refreshed)
+                    } else if (droppedSeeds.isNotEmpty() && prepared.rigEdits.authoringJournal != document.rigEdits.authoringJournal) {
+                        // A topology migration record replays on top of the pre-edit seed baseline.
+                        prepared.rigEdits.copy(meshSeeds = current.config.rigEdits.meshSeeds + prepared.rigEdits.meshSeeds)
+                    } else prepared.rigEdits
+                    document.copy(rigEdits = reseeded, generationSource = prepared.generationSource,
                         meshSource = prepared.meshSource)
                 }
             }
@@ -226,6 +245,8 @@ internal class WorkspacePreviewBuilder(
             val op = command["op"]?.jsonPrimitive?.contentOrNull
             val targetId = when (op) {
                 "canvas_topology", io.github.psd2live.core.RasterMeshJournal.OP -> command["id"]?.jsonPrimitive?.contentOrNull
+                io.github.psd2live.core.VertexGroupJournal.PUT,
+                io.github.psd2live.core.VertexGroupJournal.DELETE -> command["target"]?.jsonPrimitive?.contentOrNull?.removePrefix("mesh:")
                 io.github.psd2live.core.DeformInfluenceJournal.OP_PUT,
                 io.github.psd2live.core.DeformInfluenceJournal.SLICE_PUT -> command["mesh_id"]?.jsonPrimitive?.contentOrNull
                 "path_put" -> command["drawable_id"]?.jsonPrimitive?.contentOrNull
@@ -245,7 +266,10 @@ internal class WorkspacePreviewBuilder(
     ): WorkspaceDocument {
         val ordinaryCurrent = io.github.psd2live.core.modifier.RigModifierPipeline.ordinaryConfig(current.config).copy(meshOnly = true)
         val ordinaryNext = io.github.psd2live.core.modifier.RigModifierPipeline.ordinaryConfig(config).copy(meshOnly = true)
-        val frozen = io.github.psd2live.core.MaterializedMeshRebuild.freeze(current.copy(config = ordinaryCurrent), ordinaryNext)
+        // Preserve the pre-edit meshSeeds as the replay baseline so existing journal entries
+        // (such as vertex groups) replay cleanly before MaterializedMeshRebuild appends raster_mesh_replace.
+        val baselineEdits = ordinaryNext.rigEdits.copy(meshSeeds = current.config.rigEdits.meshSeeds + ordinaryNext.rigEdits.meshSeeds)
+        val frozen = io.github.psd2live.core.MaterializedMeshRebuild.freeze(current.copy(config = ordinaryCurrent), ordinaryNext.copy(rigEdits = baselineEdits))
         val fullConfig = io.github.psd2live.core.RigLayerDeletion.generationConfig(frozen)
         val preceding = if (ordinaryNext.rigEdits.importedCmo3 == null) {
             pipeline.buildOrdinaryPreview(
@@ -272,6 +296,7 @@ internal class WorkspacePreviewBuilder(
                 authoringJournal = migrated.rigEdits.authoringJournal,
                 splitBaselineLayerIds = migrated.rigEdits.splitBaselineLayerIds,
                 splitDrawableIds = migrated.rigEdits.splitDrawableIds,
+                meshSeeds = baselineEdits.meshSeeds,
             ),
             generationSource = migrated.generationSource ?: input.generationSource,
             meshSource = migrated.meshSource ?: input.meshSource,

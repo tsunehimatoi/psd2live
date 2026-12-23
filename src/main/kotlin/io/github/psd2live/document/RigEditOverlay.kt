@@ -198,6 +198,8 @@ data class RigEditOverlay(
     val logicGraph: RigLogicGraphEdit? = null,
     /** Standalone 2.5D collision capsules and spheres (`COLL` v2 chunk). */
     val colliders: List<RigCollider> = emptyList(),
+    /** Solidified neutral base meshes keyed by source layer ID so reopening never re-runs procedural meshing. */
+    val meshSeeds: Map<String, JsonObject> = emptyMap(),
 ) {
 	init {
         modifierStack?.let({ RigModifierHooks.validator?.invoke(it) })

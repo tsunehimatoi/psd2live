@@ -300,7 +300,7 @@ class MouthLayersTest {
 		val (_, preview) = io.github.psd2live.application.WorkspacePresetInitialization.prepare(document,
 			io.github.psd2live.application.WorkspaceRasterWork.Direct)
 		val entry = assertNotNull(preview.modifierEvaluation?.entries?.singleOrNull { it.instance.type in setOf("mouth.tongue", "mouth") })
-		assertEquals(io.github.psd2live.core.modifier.ModifierStatus.ACTIVE, entry.status)
+		assertEquals(io.github.psd2live.core.modifier.ModifierStatus.ACTIVE, entry.status, "error=${entry.error}")
 		val companion = preview.rig.puppet.drawables.single { it.textureSourceId != null && preview.rig.layerIdByDrawableId[it.id.raw] == "tongue" }
 		assertTrue(companion.maskedBy.isEmpty())
 		assertNotNull(companion.textureSourceId)

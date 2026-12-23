@@ -187,11 +187,24 @@ internal class WorkspaceSourceImporter(
         // A new project keeps its first layout: the atlas is arranged on request, not on every edit. The stored
         // arrangement is that layout exactly, so the model it builds is this one.
         val arrangement = AtlasLayout.frozen(built.modifierAuthorAtlas ?: built.atlas)
-        val preview = built.copy(config = built.config.copy(atlasArrangement = arrangement), atlas = built.atlas.copy(arranged = true))
-            .retainModifierCachesFrom(built)
+        val newlySeeded = built.config.rigEdits.meshSeeds.isEmpty() && built.config.rigEdits.importedCmo3 == null
+        val solidifiedRigEdits = if (newlySeeded) {
+            val stack = built.config.rigEdits.modifierStack?.let(io.github.psd2live.core.modifier.RigModifierStack::fromJson)
+            val seeds = RigMeshSeed.captureNeutral(built, RigMeshSeed.seedRecipeConfig(built.config, stack))
+            if (seeds.isEmpty()) built.config.rigEdits else built.config.rigEdits.copy(meshSeeds = seeds)
+        } else built.config.rigEdits
         // The preview was generated from effective settings; the document keeps the raw ones it was given.
-        val prepared = document.copy(rigEdits = preview.config.rigEdits,
-            settings = AtlasArrangementCodec.with(WorkspaceSettingsCodec.encode(WorkspaceSettingsPolicy.restoreRaw(preview.config, config)), arrangement))
+        val prepared = document.copy(rigEdits = solidifiedRigEdits,
+            settings = AtlasArrangementCodec.with(WorkspaceSettingsCodec.encode(WorkspaceSettingsPolicy.restoreRaw(built.config, config)), arrangement))
+        val preview = if (newlySeeded && solidifiedRigEdits.meshSeeds.isNotEmpty()) {
+            val rebuilt = build(prepared)
+            rebuilt.copy(config = rebuilt.config.copy(atlasArrangement = arrangement), atlas = rebuilt.atlas.copy(arranged = true))
+                .retainModifierCachesFrom(rebuilt)
+        } else {
+            built.copy(config = built.config.copy(atlasArrangement = arrangement, rigEdits = solidifiedRigEdits),
+                atlas = built.atlas.copy(arranged = true))
+                .retainModifierCachesFrom(built)
+        }
         val id = newProjectId()
         return installPrepared(state, id, prepared, preview,
             auxiliary = JsonObject(sourceAuxiliary + WorkspaceAuxiliaryCodec.encode(WorkspaceAuxiliaryData()) +

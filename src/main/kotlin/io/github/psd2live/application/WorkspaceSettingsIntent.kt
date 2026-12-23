@@ -24,6 +24,8 @@ internal class WorkspaceSettingsIntent private constructor(
     val settings: JsonObject,
     /** Parameters every workspace's authored pose returns to its default, except where that workspace locked it. */
     val released: Released,
+    /** Solidified base mesh layers whose effective mesh generation inputs changed under this settings patch. */
+    val invalidatedMeshSeeds: Set<String> = emptySet(),
 ) {
     sealed interface Released {
         data object None : Released
@@ -33,7 +35,9 @@ internal class WorkspaceSettingsIntent private constructor(
 
     /** The document and authored poses after this patch; other auxiliary data is untouched. */
     fun apply(draft: WorkspaceDraft, model: RigPreviewModel): WorkspaceDraft {
-        val document = draft.document.copy(settings = settings)
+        val rigEdits = if (invalidatedMeshSeeds.isEmpty()) draft.document.rigEdits
+            else draft.document.rigEdits.copy(meshSeeds = draft.document.rigEdits.meshSeeds - invalidatedMeshSeeds)
+        val document = draft.document.copy(settings = settings, rigEdits = rigEdits)
         val parameters = model.rig.puppet.parameters
         val released = when (val released = released) {
             Released.None -> return draft.copy(document = document)
@@ -72,7 +76,34 @@ internal class WorkspaceSettingsIntent private constructor(
             val after = WorkspaceSettingsCodec.decode(settings)
             val minimum = minimumAtlasSize(RigLayerDeletion.generationAnalysis(model.analysis, model.config), after.texturePadding)
             if (after.atlasSize < minimum) settings = JsonObject(settings + ("atlasSize" to JsonPrimitive(minimum)))
-            return WorkspaceSettingsIntent(settings, released(document, model, before, after))
+            val invalidated = invalidatedMeshSeeds(document, model, before, after)
+            return WorkspaceSettingsIntent(settings, released(document, model, before, after), invalidated)
+        }
+
+        private fun invalidatedMeshSeeds(
+            document: WorkspaceDocument,
+            model: RigPreviewModel,
+            before: PipelineConfig,
+            after: PipelineConfig,
+        ): Set<String> {
+            val seeds = document.rigEdits.meshSeeds
+            if (seeds.isEmpty()) return emptySet()
+            val beforeEffective = document.config()
+            val afterEffective = document.copy(settings = WorkspaceSettingsCodec.encode(after)).config()
+            if (!io.github.psd2live.core.PSD2LivePipeline().globalMeshControlsChanged(beforeEffective, afterEffective)) return emptySet()
+            val beforeUnit = io.github.psd2live.core.MeshResolution.unitScale(beforeEffective, document.source)
+            val afterUnit = io.github.psd2live.core.MeshResolution.unitScale(afterEffective, document.source)
+            val traceOrUnitChanged = beforeEffective.meshTrace != afterEffective.meshTrace || beforeUnit != afterUnit
+            return model.analysis.layers.mapNotNullTo(LinkedHashSet()) { layer ->
+                val id = layer.source.id.raw
+                if (id !in seeds) return@mapNotNullTo null
+                val changed = traceOrUnitChanged ||
+                    beforeEffective.alphaThresholdFor(id) != afterEffective.alphaThresholdFor(id) ||
+                    beforeEffective.alphaCoverageFor(id) != afterEffective.alphaCoverageFor(id) ||
+                    io.github.psd2live.core.RigSourceMeasurements.meshSettings(layer, beforeEffective) !=
+                        io.github.psd2live.core.RigSourceMeasurements.meshSettings(layer, afterEffective)
+                id.takeIf { changed }
+            }
         }
 
         /** Pure display projection of the same linked settings the commit applies. */

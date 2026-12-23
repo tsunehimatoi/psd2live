@@ -808,6 +808,7 @@ internal class WorkspaceStore(
             if (document.rigEdits.colliders.isNotEmpty()) putJsonArray("colliders") { document.rigEdits.colliders.forEach { add(RuntimeExtensionSpecs.colliderToJson(it)) } }
             if (document.rigEdits.dynamicSurfaces.isNotEmpty()) putJsonArray("dynamicSurfaces") { document.rigEdits.dynamicSurfaces.forEach { add(RuntimeExtensionSpecs.surfaceToJson(it)) } }
             document.rigEdits.logicGraph?.takeIf { !it.isEmpty }?.let { put("logicGraph", RuntimeExtensionSpecs.logicGraphToJson(it)) }
+            if (document.rigEdits.meshSeeds.isNotEmpty()) put("meshSeeds", JsonObject(document.rigEdits.meshSeeds.toSortedMap()))
 			putJsonArray("parameters") {
 				document.rigEdits.parameterEdits.forEach { edit ->
 					add(buildJsonObject {
@@ -962,6 +963,7 @@ internal class WorkspaceStore(
             colliders = rigEditObject.optionalArray("colliders").map { RuntimeExtensionSpecs.colliderFromJson(it.jsonObject) },
             dynamicSurfaces = rigEditObject.optionalArray("dynamicSurfaces").map { RuntimeExtensionSpecs.surfaceFromJson(it.jsonObject) },
             logicGraph = rigEditObject["logicGraph"]?.jsonObject?.let(RuntimeExtensionSpecs::logicGraphFromJson),
+            meshSeeds = rigEditObject["meshSeeds"]?.jsonObject?.mapValues { it.value.jsonObject }.orEmpty(),
 			parameterEdits = rigEditObject.optionalArray("parameters").map { element ->
 				val edit = element.jsonObject
 				RigParameterEdit(

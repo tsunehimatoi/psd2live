@@ -67,26 +67,17 @@ class BrowSpringAlgorithm : ReadingModifierAlgorithmPlugin {
         val angle = "ParamBrow${side}Angle"
         require(input.parameter(height)?.let { it.min == -1f && it.max == 1f && it.default == 0f && !it.blend } == true)
         if (options.shape) require(input.parameter(angle)?.let { it.min == -1f && it.max == 1f && it.default == 0f && !it.blend } == true)
-        val raw = target.raw
         val frame = target.frame
-        val positions = FloatArray(raw.rigPositions.size) { index ->
-            if (index % 1024 == 0) checkpoint()
-            val coordinate = raw.rigPositions[index]
-            if (target.branch.isEmpty()) coordinate
-            else if (index % 2 == 0) (coordinate - frame.left) / frame.width.coerceAtLeast(1e-4f)
-            else (coordinate - frame.top) / frame.height.coerceAtLeast(1e-4f)
-        }
         val geometry = requireNotNull(mesh.geometry)
-        require(geometry.positions.size == positions.size && geometry.uvs == Floats.wrap(raw.atlasUvs) &&
-            geometry.indices == Ints.wrap(raw.triangles)) { "Brow spring requires the captured vertex correspondence: ${mesh.id}" }
+        require(geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
+            "Brow spring requires valid vertex positions: ${mesh.id}"
+        }
         val travel = target.eye?.let { it.opening * it.width * lift } ?: (target.fit.length * .25f * lift / .45f)
         val rig = BrowRig(target.fit, travel, options, checkpoint)
         val spring = "ParamBrow${side}Spring"
         require(mesh.shapes.none { it.parameter == spring } && mesh.offsets?.axes.orEmpty().none { it.parameter == spring }) {
             "Brow spring already has a track: ${mesh.id}"
         }
-        val shape = rig.shapes(raw.rigPositions, frame, "ParamBrow${side}X", "ParamBrow${side}Form",
-            EyeModules.open(target.fit.side), wide = false, spring = spring).single { it.parameter == spring }
         val branch = input.parentsOfMesh(mesh.id)
         val current = RigIR(input.canvas, input.parameters, meshes = listOf(mesh), deformers = branch)
         val defaults = current.parameters.associate { it.id to it.default }
@@ -100,8 +91,19 @@ class BrowSpringAlgorithm : ReadingModifierAlgorithmPlugin {
         val sourceParent = target.branch.firstOrNull()?.let { fingerprint ->
             branch.firstOrNull { BrowSpringInputs.fingerprint(it) == fingerprint }?.id
         }
-        val sourcePositions = if (sourceParent != null) positions else raw.rigPositions
-        val sourceMesh = mesh.copy(parent = sourceParent, geometry = geometry.copy(positions = Floats.wrap(sourcePositions)),
+        val rigPositions = IncomingRigMesh.rigPositionsThroughCarrier(
+            input, mesh, frame, sourceParent, branch, checkpoint,
+        )
+        val shape = rig.shapes(rigPositions, frame, "ParamBrow${side}X", "ParamBrow${side}Form",
+            EyeModules.open(target.fit.side), wide = false, spring = spring).single { it.parameter == spring }
+        val normalizedPositions = FloatArray(rigPositions.size) { index ->
+            if (index % 1024 == 0) checkpoint()
+            val coordinate = rigPositions[index]
+            if (sourceParent == null) coordinate
+            else if (index % 2 == 0) (coordinate - frame.left) / frame.width.coerceAtLeast(1e-4f)
+            else (coordinate - frame.top) / frame.height.coerceAtLeast(1e-4f)
+        }
+        val sourceMesh = mesh.copy(parent = sourceParent, geometry = geometry.copy(positions = Floats.wrap(normalizedPositions)),
             offsets = null, shapes = emptyList())
         val previous = RigIR(input.canvas, input.parameters, meshes = listOf(sourceMesh), deformers = branch)
         val generated = shape.copy(shapes = shape.shapes.map { form -> form?.let {
@@ -110,7 +112,7 @@ class BrowSpringAlgorithm : ReadingModifierAlgorithmPlugin {
             MeshShape(delta, order, opacity, multiply, screen)
         } })
         val desired = previous.copy(meshes = listOf(sourceMesh.copy(shapes = listOf(generated))))
-        val correspondence = (0 until positions.size / 2).map { VertexSource.FromOld(it) }
+        val correspondence = (0 until rigPositions.size / 2).map { VertexSource.FromOld(it) }
         val contribution = current.copy(meshes = listOf(mesh.copy(shapes = emptyList())))
         val merged = MeshBlendResidual.merge(contribution, contribution, previous, desired, mesh.id,
             correspondence, correspondence, checkpoint)

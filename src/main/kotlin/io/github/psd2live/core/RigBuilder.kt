@@ -1837,7 +1837,7 @@ object RigBuilder {
 				else stableSplitDrawableId(layer.source.id.raw, stableDrawableIds.values)
 			reservedDrawableIds += id
 			val seed = seeds[layer.source.id.raw]
-			val parts = if (seed != null) {
+			val parts = if (seed != null && (seed.fixedTopology || seed.parent != null || seed.frozenAxes.isNotEmpty())) {
 				val switches = if (materialsOnly) emptyMap() else expressions.switchKeys
 				val (drawable, bounds) = pinnedPart(seed, layer, context, config, shouldBuildDeformers, switches, stages,
 					0f, placement.page)
@@ -2609,6 +2609,7 @@ object RigBuilder {
 			}),
 			matchingEyeWhiteBounds(rigLayer, context.eyeWhiteLayers),
 			MeshResolution.unitScale(config, context.analysis.source), meshConfigFor(rigLayer, meshConfig), config.meshOverrides[layer.source.id.raw],
+			RigMeshSeed.layers(config.rigEdits)[layer.source.id.raw],
 			io.github.psd2live.i18n.I18n.currentLanguage.tag)
 		return stages.get(RigStageCache.MESH, 1024, key, build)
 	}
@@ -2707,7 +2708,7 @@ object RigBuilder {
 		val rigBounds: Bounds, val rigCentroidX: Float, val rigCentroidY: Float,
 		val parent: DeformerId?, val parentFrame: Bounds, val headSpace: HeadCoordinateSpace?,
 		val face: List<Any?>?, val eyeWhites: List<Bounds>, val unitScale: Float,
-		val config: PipelineConfig, val override: MeshSettings?, val language: String,
+		val config: PipelineConfig, val override: MeshSettings?, val seed: ResolvedPart?, val language: String,
 	)
 
 	/** Every value of [rig], which has no equality of its own. */
@@ -3573,7 +3574,8 @@ object RigBuilder {
 		// All consumers read these arrays as captured source geometry. Motion settings only affect the frame
 		// and whether the contour replaces the source boundary.
 		val key = listOf(layer, parent == null, frame, space, unitScale, meshSettings(layer, config), config.meshTrace,
-			config.alphaThresholdFor(layer.source.id.raw), contour, placement, page.width, page.height)
+			config.alphaThresholdFor(layer.source.id.raw), contour, placement, page.width, page.height,
+			RigMeshSeed.layers(config.rigEdits)[layer.source.id.raw])
 		return stages.get("fitted mouth source mesh", 128, key, build)
 	}
 
@@ -3730,7 +3732,25 @@ object RigBuilder {
 		config: PipelineConfig,
 		meshCache: PreviewMeshCache?,
 		unitScale: Float,
+		useSeed: Boolean = true,
 	): MeshData {
+		val seed = if (useSeed) RigMeshSeed.layers(config.rigEdits)[layer.source.id.raw] else null
+		if (seed != null && seed.positions.isNotEmpty() && seed.triangles.isNotEmpty()) {
+			val canvas = seed.positions
+			val positions = FloatArray(canvas.size)
+			val rig = FloatArray(canvas.size)
+			val uvs = FloatArray(seed.canvasUvs.size)
+			for (index in canvas.indices step 2) {
+				val rigPoint = headSpace?.toAligned(canvas[index], canvas[index + 1]) ?: (canvas[index] to canvas[index + 1])
+				rig[index] = rigPoint.first
+				rig[index + 1] = rigPoint.second
+				positions[index] = normalizeX(rigPoint.first, parentFrame)
+				positions[index + 1] = normalizeY(rigPoint.second, parentFrame)
+				uvs[index] = seed.canvasUvs[index] - layer.source.bounds.left
+				uvs[index + 1] = seed.canvasUvs[index + 1] - layer.source.bounds.top
+			}
+			return MeshData(DrawableMesh(positions, uvs, seed.triangles.copyOf()), rig)
+		}
 		val (settings, unitSpacing) = meshSettings(layer, config)
 		val effectiveSpacing = unitSpacing * unitScale
 

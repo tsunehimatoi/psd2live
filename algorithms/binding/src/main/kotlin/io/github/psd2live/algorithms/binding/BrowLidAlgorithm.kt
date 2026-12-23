@@ -59,9 +59,18 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
             val material = measured.targets[target.id] ?: return@mapNotNull null
             val layer = source.art.layerForTarget(target.id)
             val side = Side.valueOf(layer.side)
-            val raw = source.topology.getValue(material.layer)
-            val positions = raw.rigPositions
             val frame = material.frame.run { Bounds(left, top, right, bottom) }
+            val mesh = requireNotNull(input.mesh(target.id))
+            val geometry = requireNotNull(mesh.geometry)
+            val branch = input.parentsOfMesh(target.id)
+            val loweredCarrier = mesh.parent != material.parent
+            require((!loweredCarrier || (mesh.parent != null && (material.parent == null || branch.any { it.id == material.parent }))) &&
+                geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
+                "Brow and lid v2 requires the fitted eye source mesh and parent frame: ${target.id}"
+            }
+            val positions = IncomingRigMesh.rigPositionsThroughCarrier(
+                input, mesh, frame, material.parent, branch, checkpoint,
+            )
             val lid = EyeModules.meshOf(layer.tag, layer.role)
             val shapes = when {
                 lid != null -> motion.rigs.filterKeys { side == Side.NONE || side == it }.flatMap { (owner, rig) ->
@@ -80,29 +89,8 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
                 else -> emptyList()
             }
             if (shapes.isEmpty()) return@mapNotNull null
-            val mesh = requireNotNull(input.mesh(target.id))
-            val geometry = requireNotNull(mesh.geometry)
-            val branch = input.parentsOfMesh(target.id)
-            val loweredCarrier = mesh.parent != material.parent
-            require((!loweredCarrier || (mesh.parent != null && (material.parent == null || branch.any { it.id == material.parent }))) &&
-                geometry.positions.size == positions.size &&
-                geometry.uvs == Floats.wrap(raw.atlasUvs) &&
-                geometry.indices == Ints.wrap(raw.triangles) &&
-                mesh.shapes.none { binding -> shapes.any { it.parameter == binding.parameter } }) {
-                "Brow and lid v2 requires the fitted eye source mesh and parent frame: ${target.id} " +
-                    "(pos=${geometry.positions.size}/${positions.size}, uvs=${geometry.uvs == Floats.wrap(raw.atlasUvs)}, " +
-                    "idx=${geometry.indices == Ints.wrap(raw.triangles)}, overlap=${mesh.shapes.map { it.parameter }.intersect(shapes.map { it.parameter }.toSet())})"
-            }
-            if (!loweredCarrier) {
-                val points = FloatArray(positions.size) { i ->
-                    val point = positions[i]
-                    if (material.parent == null) point
-                    else if (i % 2 == 0) (point - frame.left) / frame.width.coerceAtLeast(1e-4f)
-                    else (point - frame.top) / frame.height.coerceAtLeast(1e-4f)
-                }
-                require((0 until positions.size).all { kotlin.math.abs(geometry.positions[it] - points[it]) <= 1e-4f }) {
-                    "Brow and lid v2 requires the fitted eye source mesh and parent frame: ${target.id}"
-                }
+            require(mesh.shapes.none { binding -> shapes.any { it.parameter == binding.parameter } }) {
+                "Brow and lid v2 requires eye meshes without duplicate brow coupling shapes: ${target.id}"
             }
             val parameterIds = shapes.mapTo(hashSetOf()) { it.parameter }
 
@@ -119,13 +107,6 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
             val drawable = model.meshes.first()
             val scaledShapes = if (!loweredCarrier) shapes else {
                 val mapping = requireNotNull(meshSpaceMapping(model, emptyMap(), drawable.id))
-                val world = mapping.localToWorld(geometry.positions.shared())
-                require((world.indices step 2).all { i ->
-                    val x = positions[i]
-                    val y = positions[i + 1]
-                    val canvas = measured.alignment?.canvas(x, y) ?: (x to y)
-                    kotlin.math.abs(world[i] - canvas.first) <= .5f && kotlin.math.abs(-world[i + 1] - canvas.second) <= .5f
-                }) { "Brow and lid v2 requires the fitted eye source mesh and parent frame: ${target.id}" }
                 val corners = mapping.localToWorld(floatArrayOf(0f, 0f, 1f, 1f))
                 val carrierW = kotlin.math.abs(corners[2] - corners[0]).coerceAtLeast(1e-4f)
                 val carrierH = kotlin.math.abs(corners[3] - corners[1]).coerceAtLeast(1e-4f)

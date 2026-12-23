@@ -222,10 +222,19 @@ internal object WorkspaceModifierPlan {
         val applied = ModelPresets.apply(RigEditOverlay(simEdits = existing), model.rig.puppet,
             model.analysis, model.rig.layerIdByDrawableId, ModelPresets.Preset.parse(preset), layers, model.config.alphaThreshold, allowNoLooseClothing)
         var next = stack
+        val restPositionsByMesh = model.rig.puppet.drawables.mapNotNull { drawable ->
+            drawable.mesh?.let { drawable.id.raw to RigSimulationWeights.normalizedRestPositions(it.positions) }
+        }.toMap()
         val entries = applied.overlay.simEdits.filter { it.id in applied.simulationIds }.map { simulation ->
             require(simulation.inputs.isNotEmpty()) { "Add body or head movement before adding a simulation" }
             val weights = applied.overlay.authoringJournal.filter { command ->
                 command["target"]?.jsonPrimitive?.content?.removePrefix("mesh:") in simulation.targets
+            }.map { command ->
+                val targetId = command["target"]?.jsonPrimitive?.content?.removePrefix("mesh:")
+                val rest = targetId?.let(restPositionsByMesh::get)
+                if (rest != null && rest.size == command["weights"]?.jsonArray?.size?.times(2)) {
+                    JsonObject(command + (RigSimulationWeights.REST_POSITIONS_KEY to JsonArray(rest.map(::JsonPrimitive))))
+                } else command
             }
             val config = JsonObject(simulation.toJson() + mapOf("automatic_weights" to JsonArray(weights)))
             next = next.add("simulation", 1, simulation.targets.map { ModifierTarget("mesh", it) }, config)

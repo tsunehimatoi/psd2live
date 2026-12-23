@@ -54,39 +54,30 @@ class EyeSmileAlgorithm : ReadingModifierAlgorithmPlugin {
             val layer = captured.art.layerForTarget(target.id)
             val wide = preceding.lastOrNull { it.capability == "eye.wide" && target in it.targets }
             val options = EyeOptions(wide = wide != null, wideLift = knob(wide?.config?.get("values")?.jsonObject.orEmpty(), "lift", 10f, 0f..80f))
-            val raw = captured.topology.getValue(material.layer)
             val frame = material.frame.let { Bounds(it.left, it.top, it.right, it.bottom) }
-            val afterOffsets = grid(layer, raw.rigPositions, frame, motion(options.copy(smile = true, smileArc = arch, smilePush = push)))
-                ?: return@mapNotNull null
             val mesh = requireNotNull(input.mesh(target.id)) { "Missing fitted lid: ${target.id}" }
             require(mesh.parent == material.parent) { "Eye smile v2 cannot migrate a fitted lid carrier: ${target.id}" }
             val geometry = requireNotNull(mesh.geometry)
-            require(geometry.uvs == Floats.wrap(raw.atlasUvs) && geometry.indices == Ints.wrap(raw.triangles)) {
-                "Eye smile v2 requires the captured lid topology: ${target.id}"
-            }
-            val original = Floats.wrap(FloatArray(raw.rigPositions.size) { i ->
-                val value = raw.rigPositions[i]
-                if (material.parent == null) value
-                else if (i % 2 == 0) (value - frame.left) / frame.width.coerceAtLeast(1e-4f)
-                else (value - frame.top) / frame.height.coerceAtLeast(1e-4f)
-            })
-            val before = grid(layer, raw.rigPositions, frame, motion(options))
+            val rigPositions = IncomingRigMesh.rigPositions(mesh, frame, material.parent, checkpoint)
+            val afterOffsets = grid(layer, rigPositions, frame, motion(options.copy(smile = true, smileArc = arch, smilePush = push)))
+                ?: return@mapNotNull null
+            val before = grid(layer, rigPositions, frame, motion(options))
             val unchanged = if (before != null) mesh.offsets == before else mesh.offsets?.let {
                 it.axes.isEmpty() && it.cells.singleOrNull()?.form?.deltas?.shared()?.all { value -> value == 0f } == true
             } ?: true
-            if (geometry.positions == original && unchanged && mesh.shapes.isEmpty()) {
+            if (unchanged && mesh.shapes.isEmpty()) {
                 return@mapNotNull ModifierObjectUpdate(mesh, mesh.copy(offsets = afterOffsets))
             }
             val parameters = (mesh.offsets?.axes.orEmpty() + afterOffsets.axes).map { it.parameter }.distinct()
                 .mapNotNull { id -> input.parameter(id) ?: declaredById[id] }
             val branch = input.parentsOfMesh(mesh.id)
             val current = RigIR(input.canvas, parameters, deformers = branch, meshes = listOf(mesh))
-            val canonical = mesh.copy(geometry = geometry.copy(positions = original), offsets = null, shapes = emptyList(), channels = emptyMap())
+            val canonical = mesh.copy(offsets = null, shapes = emptyList(), channels = emptyMap())
             val stationary = BindingProjection.retain(RigIR(input.canvas, input.parameters + declared,
                 deformers = branch, meshes = listOf(canonical)), emptySet(), checkpoint = checkpoint)
             fun projection(offsets: KeyGrid<MeshOffsets>?) = stationary.copy(parameters = current.parameters,
                 meshes = listOf(canonical.copy(offsets = offsets)))
-            val vertices = List(original.size / 2) { VertexSource.FromOld(it) }
+            val vertices = List(geometry.positions.size / 2) { VertexSource.FromOld(it) }
             val merged = GeometryResidual.geometry(current, projection(before), projection(afterOffsets), mesh.id, vertices, vertices, checkpoint)
             ModifierObjectUpdate(mesh, mesh.copy(offsets = merged)).takeIf { it.before != it.after }
         }

@@ -170,8 +170,12 @@ internal object WorkspaceDocumentEdits {
     }
 
     /** Document-only view of [WorkspaceSettingsIntent]; draft commands also apply its authored-pose releases. */
-    fun settings(document: WorkspaceDocument, model: RigPreviewModel, changes: JsonObject): WorkspaceDocument =
-        document.copy(settings = WorkspaceSettingsIntent.parse(document, model, changes).settings)
+    fun settings(document: WorkspaceDocument, model: RigPreviewModel, changes: JsonObject): WorkspaceDocument {
+        val intent = WorkspaceSettingsIntent.parse(document, model, changes)
+        val rigEdits = if (intent.invalidatedMeshSeeds.isEmpty()) document.rigEdits
+            else document.rigEdits.copy(meshSeeds = document.rigEdits.meshSeeds - intent.invalidatedMeshSeeds)
+        return document.copy(settings = intent.settings, rigEdits = rigEdits)
+    }
 
     /**
      * [document] with layer [id] classified as [classification]. A generated layer keeps the classification the rig was
@@ -199,7 +203,11 @@ internal object WorkspaceDocumentEdits {
     fun mesh(document: WorkspaceDocument, model: RigPreviewModel, id: String, changes: JsonObject?, reset: Boolean): WorkspaceDocument {
         require(reset || changes?.isNotEmpty() == true) { "Provide layer mesh changes or reset" }
         require(document.source.layers.any { it.id.raw == id } && id !in document.deletedLayerIds) { "Layer not found: $id" }
-        if (reset) return document.copy(meshOverrides = document.meshOverrides - id)
+        if (reset) {
+            if (id !in document.meshOverrides) return document
+            val rigEdits = if (id in document.rigEdits.meshSeeds) document.rigEdits.copy(meshSeeds = document.rigEdits.meshSeeds - id) else document.rigEdits
+            return document.copy(meshOverrides = document.meshOverrides - id, rigEdits = rigEdits)
+        }
         val change = requireNotNull(changes)
         val allowed = setOf("outerMargin", "edgeMode", "edgeWidth", "maxEdgeDistance", "interiorDensity", "fillAlgorithm", "suppressBoundaryDiagonals", "fillParameters", "wrap", "alphaCoverage", "alphaThreshold")
         require(change.keys.all { it in allowed }) { "Unknown layer mesh setting" }
@@ -218,7 +226,9 @@ internal object WorkspaceDocumentEdits {
             number("wrap", base.wrap, io.github.psd2live.core.MeshWrap.range),
             change["alphaCoverage"]?.jsonPrimitive?.boolean ?: base.alphaCoverage,
             alphaThreshold)
-        return if (settings == base) document else document.copy(meshOverrides = document.meshOverrides + (id to settings))
+        if (settings == base) return document
+        val rigEdits = if (id in document.rigEdits.meshSeeds) document.rigEdits.copy(meshSeeds = document.rigEdits.meshSeeds - id) else document.rigEdits
+        return document.copy(meshOverrides = document.meshOverrides + (id to settings), rigEdits = rigEdits)
     }
 
     fun parameter(document: WorkspaceDocument, model: RigPreviewModel, mode: String, request: JsonObject): WorkspaceDocument {

@@ -142,7 +142,17 @@ internal object WorkspaceMeshPointEdits {
                 val command = raw.jsonObject
                 val mesh = command.getValue("target").jsonPrimitive.content.removePrefix("mesh:")
                 val group = groups[mesh to command.getValue("name").jsonPrimitive.content]
-                if (mesh !in meshes || group == null) raw else JsonObject(command + ("weights" to JsonArray(group.weights.map(::JsonPrimitive))))
+                if (mesh !in meshes || group == null) raw else {
+                    val rest = surface.drawables.singleOrNull { it.id.raw == mesh }?.mesh?.positions
+                        ?.let(RigSimulationWeights::normalizedRestPositions)
+                    val extra = if (rest != null && rest.size == group.weights.size * 2) {
+                        mapOf(
+                            "weights" to JsonArray(group.weights.map(::JsonPrimitive)),
+                            RigSimulationWeights.REST_POSITIONS_KEY to JsonArray(rest.map(::JsonPrimitive)),
+                        )
+                    } else mapOf("weights" to JsonArray(group.weights.map(::JsonPrimitive)))
+                    JsonObject((command - RigSimulationWeights.REST_POSITIONS_KEY) + extra)
+                }
             }
             sim.copy(config = JsonObject(sim.config + ("automatic_weights" to JsonArray(migrated))))
         }

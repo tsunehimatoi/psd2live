@@ -61,10 +61,13 @@ class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
                 }
             }
             val layer = captured.art.layerForTarget(target.id)
-            val raw = captured.topology.getValue(material.layer)
             val mesh = requireNotNull(input.mesh(target.id))
-            val before = geometry(layer, material, raw.rigPositions, eyes, prior, source)
-            val after = geometry(layer, material, raw.rigPositions, eyes, widened, source)
+            val frame = material.frame.bounds()
+            val rigPositions = if (mesh.parent == material.parent && mesh.geometry != null) {
+                IncomingRigMesh.rigPositions(mesh, frame, material.parent, checkpoint)
+            } else captured.topology.getValue(material.layer).rigPositions
+            val before = geometry(layer, material, rigPositions, eyes, prior, source)
+            val after = geometry(layer, material, rigPositions, eyes, widened, source)
             val opacityBefore = opacity(layer, material, eyes, prior)
             val opacityAfter = opacity(layer, material, eyes, widened)
             if (before == after && opacityBefore == opacityAfter) return@mapNotNull null
@@ -75,7 +78,7 @@ class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
                 }
             }
             val offsets = if (before == after) mesh.offsets else
-                widenGeometry(input, mesh, material, raw, requireNotNull(before), requireNotNull(after), checkpoint)
+                widenGeometry(input, mesh, material, requireNotNull(before), requireNotNull(after), checkpoint)
             val channels = if (opacityBefore == opacityAfter) mesh.channels else
                 mesh.channels + (Channel.OPACITY to widenOpacity(input, mesh, material, opacityBefore, requireNotNull(opacityAfter), checkpoint))
             val updated = mesh.copy(offsets = offsets, channels = channels)
@@ -121,30 +124,23 @@ class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
     }
 
     private fun widenGeometry(input: ModifierEvaluationInput, mesh: Mesh, material: EyeWideInputs.Target,
-                              raw: ScaffoldMesh.RawMesh, before: KeyGrid<MeshOffsets>, after: KeyGrid<MeshOffsets>,
+                              before: KeyGrid<MeshOffsets>, after: KeyGrid<MeshOffsets>,
                               checkpoint: () -> Unit): KeyGrid<MeshOffsets>? {
         val geometry = requireNotNull(mesh.geometry)
-        require(geometry.uvs == Floats.wrap(raw.atlasUvs) && geometry.indices == Ints.wrap(raw.triangles)) {
-            "Eye widening v2 requires the captured eye topology"
-        }
         require(mesh.parent == material.parent) { "Eye widening v2 requires the fitted eye's parent frame" }
-        val frame = material.frame.bounds()
-        val original = Floats.wrap(FloatArray(raw.rigPositions.size) { i ->
-            val value = raw.rigPositions[i]
-            if (material.parent == null) value
-            else if (i % 2 == 0) (value - frame.left) / frame.width.coerceAtLeast(1e-4f)
-            else (value - frame.top) / frame.height.coerceAtLeast(1e-4f)
-        })
-        if (geometry.positions == original && mesh.offsets == before) return after
+        require(geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
+            "Eye widening v2 requires valid eye geometry"
+        }
+        if (mesh.offsets == before) return after
         val parameters = (mesh.offsets?.axes.orEmpty() + after.axes).map { it.parameter }.distinct().mapNotNull(input::parameter)
         val branch = input.parentsOfMesh(mesh.id)
         val current = RigIR(input.canvas, parameters, deformers = branch, meshes = listOf(mesh))
-        val canonical = mesh.copy(geometry = geometry.copy(positions = original), offsets = null, shapes = emptyList(), channels = emptyMap())
+        val canonical = mesh.copy(offsets = null, shapes = emptyList(), channels = emptyMap())
         val stationary = BindingProjection.retain(RigIR(input.canvas, input.parameters,
             deformers = branch, meshes = listOf(canonical)), emptySet(), checkpoint = checkpoint)
         fun projection(offsets: KeyGrid<MeshOffsets>) = stationary.copy(parameters = current.parameters,
             meshes = listOf(canonical.copy(offsets = offsets)))
-        val vertices = List(original.size / 2) { VertexSource.FromOld(it) }
+        val vertices = List(geometry.positions.size / 2) { VertexSource.FromOld(it) }
         return GeometryResidual.geometry(current, projection(before), projection(after), mesh.id, vertices, vertices, checkpoint)
     }
 
