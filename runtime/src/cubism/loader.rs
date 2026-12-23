@@ -942,6 +942,7 @@ fn build_from_moc_and_manifest(
     let mut textures: Vec<Texture> = Vec::new();
     let mut physics_fps = 0.0f32;
     let mut physics: Vec<PhysicsGroup> = Vec::new();
+    let mut initial_gravity = (0.0f32, -1.0f32);
     let mut initial_wind = (0.0f32, 0.0f32);
     let mut clips: Vec<Clip> = Vec::new();
     let mut clip_sounds: Vec<CString> = Vec::new();
@@ -1003,8 +1004,9 @@ fn build_from_moc_and_manifest(
                 if let Ok(path) = join_rel(base_dir, phys_rel) {
                     if let Some(bytes) = bundle.read(&path) {
                         if let Ok(phys_json) = JsonValue::parse(&bytes) {
-                            let (fps, wind, groups) = parse_physics3(&phys_json, &param_by_id);
+                            let (fps, gravity, wind, groups) = parse_physics3(&phys_json, &param_by_id);
                             physics_fps = fps;
+                            initial_gravity = gravity;
                             initial_wind = wind;
                             physics = groups;
                         }
@@ -1207,8 +1209,8 @@ fn build_from_moc_and_manifest(
         render,
         textures,
         physics_fps,
-        physics_gravity: [0.0, -1.0],
-        physics_wind: [0.0, 0.0],
+        physics_gravity: [initial_gravity.0, initial_gravity.1],
+        physics_wind: [initial_wind.0, initial_wind.1],
         physics,
         clips,
         roles,
@@ -1442,12 +1444,16 @@ fn parse_cdi3(
     Gui { snaps, joysticks, nodes }
 }
 
-fn parse_physics3(phys: &JsonValue, param_by_id: &HashMap<String, usize>) -> (f32, (f32, f32), Vec<PhysicsGroup>) {
+fn parse_physics3(phys: &JsonValue, param_by_id: &HashMap<String, usize>) -> (f32, (f32, f32), (f32, f32), Vec<PhysicsGroup>) {
     let mut fps = 0.0f32;
+    let mut gravity = (0.0f32, -1.0f32);
     let mut wind = (0.0f32, 0.0f32);
     let mut names: HashMap<String, String> = HashMap::new();
     if let Some(meta) = phys.get("Meta") {
         fps = meta.f32_field("Fps").unwrap_or(0.0).max(0.0);
+        if let Some(g) = meta.get("EffectiveForces").and_then(|e| e.get("Gravity")) {
+            gravity = (g.f32_field("X").unwrap_or(0.0), g.f32_field("Y").unwrap_or(-1.0));
+        }
         if let Some(w) = meta.get("EffectiveForces").and_then(|e| e.get("Wind")) {
             wind = (w.f32_field("X").unwrap_or(0.0), w.f32_field("Y").unwrap_or(0.0));
         }
@@ -1460,11 +1466,18 @@ fn parse_physics3(phys: &JsonValue, param_by_id: &HashMap<String, usize>) -> (f3
         }
     }
 
-    let parse_source = |s: Option<&str>| -> PhysicsSource {
+    let parse_input_source = |s: Option<&str>| -> PhysicsSource {
         match s {
             Some("Y") => PhysicsSource::Y,
             Some("Angle") => PhysicsSource::Angle,
             _ => PhysicsSource::X,
+        }
+    };
+    let parse_output_source = |s: Option<&str>| -> PhysicsSource {
+        match s {
+            Some("X") => PhysicsSource::X,
+            Some("Y") => PhysicsSource::Y,
+            _ => PhysicsSource::Angle,
         }
     };
 
@@ -1482,8 +1495,8 @@ fn parse_physics3(phys: &JsonValue, param_by_id: &HashMap<String, usize>) -> (f3
                     let Some(&parameter) = param_by_id.get(pid) else { continue };
                     inputs.push(PhysicsInput {
                         parameter,
-                        weight: inp.f32_field("Weight").unwrap_or(100.0),
-                        source: parse_source(inp.str_field("Type")),
+                        weight: inp.f32_field("Weight").unwrap_or(0.0),
+                        source: parse_input_source(inp.str_field("Type")),
                         reflect: inp.bool_field("Reflect").unwrap_or(false),
                     });
                 }
@@ -1499,8 +1512,8 @@ fn parse_physics3(phys: &JsonValue, param_by_id: &HashMap<String, usize>) -> (f3
                         parameter,
                         vertex: out.get("VertexIndex").and_then(JsonValue::as_usize).unwrap_or(1),
                         scale: out.f32_field("Scale").unwrap_or(1.0),
-                        weight: out.f32_field("Weight").unwrap_or(100.0),
-                        source: parse_source(out.str_field("Type")),
+                        weight: out.f32_field("Weight").unwrap_or(0.0),
+                        source: parse_output_source(out.str_field("Type")),
                         reflect: out.bool_field("Reflect").unwrap_or(false),
                     });
                 }
@@ -1522,18 +1535,18 @@ fn parse_physics3(phys: &JsonValue, param_by_id: &HashMap<String, usize>) -> (f3
             let pos = norm.and_then(|n| n.get("Position"));
             let ang = norm.and_then(|n| n.get("Angle"));
             let normalization = Normalization {
-                position_min: pos.and_then(|p| p.f32_field("Minimum")).unwrap_or(-10.0),
+                position_min: pos.and_then(|p| p.f32_field("Minimum")).unwrap_or(0.0),
                 position_default: pos.and_then(|p| p.f32_field("Default")).unwrap_or(0.0),
-                position_max: pos.and_then(|p| p.f32_field("Maximum")).unwrap_or(10.0),
-                angle_min: ang.and_then(|a| a.f32_field("Minimum")).unwrap_or(-10.0),
+                position_max: pos.and_then(|p| p.f32_field("Maximum")).unwrap_or(0.0),
+                angle_min: ang.and_then(|a| a.f32_field("Minimum")).unwrap_or(0.0),
                 angle_default: ang.and_then(|a| a.f32_field("Default")).unwrap_or(0.0),
-                angle_max: ang.and_then(|a| a.f32_field("Maximum")).unwrap_or(10.0),
+                angle_max: ang.and_then(|a| a.f32_field("Maximum")).unwrap_or(0.0),
             };
 
             groups.push(PhysicsGroup { id, name, inputs, outputs, segments, normalization });
         }
     }
-    (fps, wind, groups)
+    (fps, gravity, wind, groups)
 }
 
 fn parse_pose3(pose_json: &JsonValue, part_by_id: &HashMap<String, usize>) -> (f32, Vec<PoseGroup>) {

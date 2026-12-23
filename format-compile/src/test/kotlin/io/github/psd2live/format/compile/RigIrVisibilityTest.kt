@@ -397,4 +397,41 @@ class RigIrVisibilityTest {
 		assertFalse("s_hidden_orphan" in permissive.keptSlices)
 		assertTrue("s_live" in permissive.keptSlices)
 	}
+
+	@Test fun preservesMaskedByPartsTransformOwnerPartsAndSliceHostPageFallback() {
+		val visible = Mesh("m_vis", "Visible", "d_owner", geometry = quad(), offsets = null, visible = true, page = 0)
+		val hiddenUnused = Mesh("m_unused", "Unused", null, geometry = quad(), offsets = null, visible = false, page = 1)
+		val hiddenMask = Mesh("m_mask", "Mask", null, geometry = quad(), offsets = null, visible = false, page = 0)
+		val host = Mesh("m_host", "Host", "b_owner", geometry = quad(), offsets = null, visible = false, page = 2)
+		val slice = SurfaceSlice("s_vis", "Slice", meshId = "m_host", indices = Ints.values(0, 1, 2), part = "p_vis", visible = true, page = -1)
+		val def = Deformer.Rotation("d_owner", "OwnerDef", parent = null, part = "p_def_owner", baseAngle = 0f, pivot = null)
+		val bone = Bone("b_owner", "OwnerBone", parent = null, part = "p_bone_owner")
+		val parts = listOf(
+			Part("p_vis", "Visible", listOf(ChildRef.MeshRef("m_vis"), ChildRef.MeshRef("m_unused"), ChildRef.MeshRef("m_host"), ChildRef.MeshRef("s_vis")),
+				groupMode = GroupMode.ISOLATED, composite = Composite(maskedByParts = listOf("p_mask"))),
+			Part("p_mask", "MaskPart", listOf(ChildRef.MeshRef("m_mask")), visible = true),
+			Part("p_def_owner", "DefOwner", emptyList(), visible = true),
+			Part("p_bone_owner", "BoneOwner", emptyList(), visible = true),
+		)
+		val ir = RigIR(
+			canvas = Canvas(64f, 64f),
+			parameters = emptyList(),
+			parts = parts,
+			rootChildren = parts.map { ChildRef.PartRef(it.id) },
+			deformers = listOf(def),
+			bones = listOf(bone),
+			meshes = listOf(visible, hiddenUnused, hiddenMask, host),
+			surfaceSlices = listOf(slice),
+			textures = Textures(
+				pages = listOf(page(1), page(2), page(3)),
+				bindings = mapOf("m_vis" to 0, "m_unused" to 1, "m_mask" to 0, "m_host" to 2),
+			),
+		)
+		val res = RigIrVisibility.filter(ir, RigIrVisibility.Options(hiddenParts = false, hiddenMeshes = false, guideParts = false))
+		assertTrue("m_mask" in res.keptMeshes, "Hidden mesh in maskedByParts target must be retained")
+		assertTrue("p_def_owner" in res.keptParts, "Owning part of live deformer must be retained")
+		assertTrue("p_bone_owner" in res.keptParts, "Owning part of live bone must be retained")
+		assertEquals(2, res.ir.textures.pages.size, "Unused page 1 should compact out while retaining slice host page 2 -> 1")
+		assertEquals(1, res.ir.meshes.single { it.id == "m_host" }.page)
+	}
 }

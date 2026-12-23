@@ -74,7 +74,7 @@ fn span_exact(keys: &[f32], value: f32) -> Span {
     }
     let j = bracket_index(keys, value);
     let width = keys[j + 1] - keys[j];
-    let t = if width >= EPS_SPAN { (value - keys[j]) / width } else { 0.0 };
+    let t = if width > 0.0 { (value - keys[j]) / width } else { 0.0 };
     Span { lo: j, hi: j + 1, t }
 }
 
@@ -265,14 +265,24 @@ fn piecewise(points: &[(f32, f32)], x: f32) -> f32 {
             if x <= points[0].0 {
                 return points[0].1;
             }
-            for w in points.windows(2) {
-                if x <= w[1].0 {
-                    let width = w[1].0 - w[0].0;
-                    let t = if width > 0.0 { (x - w[0].0) / width } else { 1.0 };
-                    return w[0].1 + (w[1].1 - w[0].1) * t;
-                }
+            if x >= points[points.len() - 1].0 {
+                return points[points.len() - 1].1;
             }
-            points[points.len() - 1].1
+            let mut lower = 0usize;
+            while lower + 1 < points.len() && points[lower + 1].0 <= x {
+                lower += 1;
+            }
+            if lower + 1 >= points.len() {
+                return points[points.len() - 1].1;
+            }
+            let (x0, w0) = points[lower];
+            let (x1, w1) = points[lower + 1];
+            let width = x1 - x0;
+            if width > 0.0 {
+                w0 + ((x - x0) / width) * (w1 - w0)
+            } else {
+                w0
+            }
         }
     }
 }
@@ -1165,6 +1175,13 @@ impl EvalPlan {
                     }
                 }
             }
+            for (bi, b) in rig.bones.iter().enumerate() {
+                if let Some(p) = b.part {
+                    if p < part_count {
+                        part_deformers[p].push((deformer_count + bi) as u32);
+                    }
+                }
+            }
         }
         let mut desc_meshes = Vec::new();
         let mut desc_transforms = Vec::new();
@@ -1638,7 +1655,12 @@ impl Evaluator {
                 pose.deformers[idx] = bone_frame(b, parent_t, values, defaults, cells);
                 let geom_in_range = b.pivot.as_ref().map_or(true, |g| grid_in_range(g, values));
                 let parent_active = b.parent.map_or(true, |p| deformer_active[p]);
-                let active = b.enabled && parent_active && geom_in_range;
+                let part_ok = if plan.has_part_channels {
+                    b.part.map_or(true, |p| pose.part_active.get(p).copied().unwrap_or(true))
+                } else {
+                    true
+                };
+                let active = b.enabled && parent_active && geom_in_range && part_ok;
                 deformer_active[idx] = active;
                 pose.deformer_opacity[idx] = if active { b.parent.map_or(1.0, |p| pose.deformer_opacity[p]) } else { 0.0 };
                 pose.deformer_multiply[idx] = b.parent.map_or(WHITE, |p| pose.deformer_multiply[p]);
@@ -1786,11 +1808,21 @@ impl Evaluator {
                 let mut state = part_state(part, values, cells);
                 if !part.shapes.is_empty() {
                     let base = part_state(part, defaults, cells);
+                    let mut blend_do = 0.0f32;
+                    let mut has_blend_do = false;
                     for binding in &part.shapes {
                         let (blended, count) = blend(binding, values);
                         for (s, w) in blended[..count].iter().flatten() {
-                            toward(&mut state, &base, s.opacity, Some(s.draw_order), s.multiply, s.screen, *w);
+                            let d_do = s.draw_order - base.draw_order;
+                            if d_do != 0.0 {
+                                blend_do += d_do * *w;
+                                has_blend_do = true;
+                            }
+                            toward(&mut state, &base, s.opacity, None, s.multiply, s.screen, *w);
                         }
+                    }
+                    if has_blend_do {
+                        state.draw_order = (state.draw_order + 0.001).floor() + (blend_do + 0.001).floor();
                     }
                 }
                 pose.part_draw_order[p] = state.draw_order;
@@ -2073,13 +2105,13 @@ pub(crate) fn bone_frame(bone: &Bone, parent: Option<&Transform>, values: &[f32]
 }
 
 #[inline]
-fn eval_scalar_grid(grid: &Grid<f32>, values: &[f32], cells: &mut Vec<(usize, f32)>) -> f32 {
+fn eval_scalar_grid(grid: &Grid<f32>, values: &[f32], cells: &mut Vec<(usize, f32)>, fallback: f32) -> f32 {
     if !grid_in_range(grid, values) {
-        return 1.0;
+        return fallback;
     }
     weights(grid, values, cells);
     if cells.is_empty() {
-        return 1.0;
+        return fallback;
     }
     let mut sum = 0.0f32;
     for &(cell, w) in cells.iter() {
@@ -2116,11 +2148,11 @@ fn apply_influences(
     for inf in influences {
         let mut phi = inf.intensity;
         for track in &inf.intensity_channels {
-            phi *= eval_scalar_grid(track, values, cells);
+            phi *= eval_scalar_grid(track, values, cells, 1.0);
         }
         for m_mod in &inf.intensity_modulators {
-            let base_val = m_mod.track.as_ref().map_or(m_mod.base, |g| eval_scalar_grid(g, values, cells));
-            let ref_val = m_mod.track.as_ref().map_or(m_mod.base, |g| eval_scalar_grid(g, defaults, cells));
+            let base_val = m_mod.track.as_ref().map_or(m_mod.base, |g| eval_scalar_grid(g, values, cells, m_mod.base));
+            let ref_val = m_mod.track.as_ref().map_or(m_mod.base, |g| eval_scalar_grid(g, defaults, cells, m_mod.base));
             let mut eff = base_val;
             for binding in &m_mod.shapes {
                 let (blended, count) = blend(binding, values);
@@ -2446,23 +2478,36 @@ fn rotation_frame(parent: Option<&Transform>, mut p: Pivot, base_angle: f32, fli
             let disp = -0.1f32;
             let mut dx = 0.0f32;
             let mut dy = 0.0f32;
+            let mut found = false;
+            let ulp = |v: f32| -> f32 {
+                let a = v.abs();
+                if !a.is_finite() {
+                    return 0.0;
+                }
+                let next = f32::from_bits(a.to_bits() + 1);
+                next - a
+            };
+            let eps_x = 4.0 * ulp(origin[0]);
+            let eps_y = 4.0 * ulp(origin[1]);
             let mut probe_scale = 1.0f32;
             for _ in 0..10 {
                 let probe = warp.apply(p.x, p.y + disp * probe_scale);
                 dx = probe[0] - origin[0];
                 dy = probe[1] - origin[1];
-                if dx != 0.0 || dy != 0.0 {
+                if dx.abs() > eps_x || dy.abs() > eps_y {
+                    found = true;
                     break;
                 }
                 let probe_neg = warp.apply(p.x, p.y - disp * probe_scale);
                 dx = origin[0] - probe_neg[0];
                 dy = origin[1] - probe_neg[1];
-                if dx != 0.0 || dy != 0.0 {
+                if dx.abs() > eps_x || dy.abs() > eps_y {
+                    found = true;
                     break;
                 }
                 probe_scale *= 0.1;
             }
-            let mut inherited = if dx == 0.0 && dy == 0.0 {
+            let mut inherited = if !found {
                 0.0
             } else {
                 (disp as f64).atan2(0.0) as f32 - (dy as f64).atan2(dx as f64) as f32
@@ -3009,6 +3054,97 @@ mod skin_dqs_tests {
         assert!((ev.evaluate(&rig, &[0.0, 0.5]).vertices[0][0] - 50.0).abs() < 1e-4);
         // Boost=1.0 -> raw=1.5 clamped to 1.0 -> v0.x = 50.0.
         assert!((ev.evaluate(&rig, &[0.0, 1.0]).vertices[0][0] - 50.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn intensity_modulator_out_of_range_track_falls_back_to_mod_base_and_bone_part_gates_active() {
+        let p_track = Parameter { id: "PTrack".into(), name: "Track".into(), min: -1.0, max: 2.0, default: 0.0, blend: false, repeat: false };
+        let p_part = Parameter { id: "PPart".into(), name: "Part".into(), min: 0.0, max: 2.0, default: 0.0, blend: false, repeat: false };
+        let track_grid = Grid::new(
+            vec![Axis { parameter: 0, keys: vec![0.0, 1.0] }],
+            vec![(vec![0], 0.9), (vec![1], 0.9)],
+        ).unwrap();
+        let modulator = crate::rig::IntensityModulator {
+            base: 0.2,
+            track: Some(track_grid),
+            shapes: vec![],
+        };
+        let bone = Bone {
+            id: "Bone0".into(), name: "Bone0".into(), parent: None, part: Some(0),
+            rest_x: 0.0, rest_y: 0.0, rest_angle: 0.0, length: 20.0,
+            pivot: Some(Grid::new(
+                vec![Axis { parameter: 0, keys: vec![-1.0, 0.0, 2.0] }],
+                vec![
+                    (vec![0], Pivot { x: 0.0, y: 0.0, angle: 0.0, scale: 1.0 }),
+                    (vec![1], Pivot { x: 0.0, y: 0.0, angle: 0.0, scale: 1.0 }),
+                    (vec![2], Pivot { x: 0.0, y: 0.0, angle: 90.0, scale: 1.0 }),
+                ],
+            ).unwrap()),
+            shapes: vec![], flip_x: false, flip_y: false, visible: true, enabled: true,
+        };
+        let mesh = Mesh {
+            id: "M0".into(), name: "M0".into(), parent: None, blend: 0, alpha_blend: 0,
+            masked_by: vec![], invert_mask: false, culling: false, visible: true, page: -1,
+            geometry: Some(Geometry { positions: vec![10.0, 0.0, 20.0, 0.0, 10.0, 10.0], uvs: vec![0.0; 6], indices: vec![0, 1, 2] }),
+            offsets: None, channels: vec![], draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK,
+            shapes: vec![],
+            influences: vec![
+                DeformInfluence {
+                    source: InfluenceSource::Bone(0),
+                    blend_mode: InfluenceBlendMode::SkinLbs,
+                    intensity: 1.0,
+                    weights: vec![1.0, 1.0, 1.0],
+                    vertex_indices: vec![],
+                    intensity_channels: vec![],
+                    intensity_modulators: vec![],
+                    source_rest_positions: None,
+                    local_offsets: None,
+                    local_shapes: vec![],
+                },
+                DeformInfluence {
+                    source: InfluenceSource::DeformerChain(None),
+                    blend_mode: InfluenceBlendMode::WeightedSum,
+                    intensity: 1.0,
+                    weights: vec![1.0],
+                    vertex_indices: vec![0],
+                    intensity_channels: vec![],
+                    intensity_modulators: vec![modulator],
+                    source_rest_positions: Some(vec![110.0, 0.0]),
+                    local_offsets: None,
+                    local_shapes: vec![],
+                },
+            ],
+            slice_of: None, slice_shapes: vec![],
+        };
+        let part = Part {
+            id: "Part0".into(), name: "Part0".into(),
+            children: vec![],
+            visible: true,
+            sketch: false,
+            channels: vec![(
+                Channel::Opacity,
+                Grid::new(
+                    vec![Axis { parameter: 1, keys: vec![0.0, 1.0] }],
+                    vec![(vec![0], ChannelValue::Scalar(1.0)), (vec![1], ChannelValue::Scalar(1.0))],
+                ).unwrap(),
+            )],
+            draw_order: 500,
+            group_mode: 0,
+            composite: Composite {
+                blend: 0, alpha_blend: 0, opacity: 1.0, multiply: WHITE, screen: BLACK,
+                masked_by: vec![], masked_by_parts: vec![], invert_mask: false,
+            },
+            shapes: vec![],
+        };
+        let mut rig = minimal_rig(vec![p_track, p_part], vec![], vec![bone], vec![mesh]);
+        rig.parts = vec![part];
+        let mut ev = Evaluator::new();
+        // Track out of range (-0.5) -> fallback must be mod.base=0.2 (not 1.0): x = 10 + 0.2*(110-10) = 30.0.
+        let pose_oor = ev.evaluate(&rig, &[-0.5, 0.0]);
+        assert!((pose_oor.vertices[0][0] - 30.0).abs() < 1e-4, "expected 30.0, got {}", pose_oor.vertices[0][0]);
+        // Part0 out of range (PPart=2.0) -> Bone0 deactivates even when PTrack=2.0 (90 deg), so bone does not rotate vertex 0!
+        let pose_part_oor = ev.evaluate(&rig, &[2.0, 2.0]);
+        assert!((pose_part_oor.vertices[0][0] - 30.0).abs() < 1e-4, "expected bone inactive at PPart=2.0, got {}", pose_part_oor.vertices[0][0]);
     }
 }
 

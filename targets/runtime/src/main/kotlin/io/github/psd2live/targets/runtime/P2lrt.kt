@@ -583,10 +583,11 @@ public object P2lrt {
 			chunks += chunk("MESH") { out.u32(ir.meshes.size); ir.meshes.forEach(::mesh) }
 			val allInfluences = ir.meshes.withIndex().flatMap { (mIdx, m) -> m.influences.map { mIdx to it } }
 			if (allInfluences.isNotEmpty()) {
+				val inflVersion = if (allInfluences.any { (_, inf) -> inf.intensityModulators.isNotEmpty() }) 2 else 1
 				chunks += chunk("INFL") {
 					out.u32(allInfluences.size)
 					for ((mIdx, inf) in allInfluences) influence(mIdx, inf)
-				}
+				}.let { Chunk(it.tag, it.required, it.data, it.compressible, inflVersion) }
 			}
 			if (ir.surfaceSlices.isNotEmpty()) {
 				chunks += chunk("SLCE") { out.u32(ir.surfaceSlices.size); ir.surfaceSlices.forEach(::surfaceSlice) }
@@ -1121,7 +1122,12 @@ public object P2lrt {
 			val hasUvs = s.uvs != null
 			val flags = (if (s.invertMask) 1 else 0) or (if (s.culling) 2 else 0) or (if (s.visible) 4 else 0) or (if (hasUvs) 8 else 0)
 			out.u8(flags)
-			out.i32(ir.textures.bindings[s.id] ?: s.page)
+			val slicePage = (ir.textures.bindings[s.id] ?: s.page).let { page ->
+				if (page >= 0) page else ir.meshes.firstOrNull { it.id == s.meshId }?.let { host ->
+					ir.textures.bindings[host.id] ?: host.page
+				} ?: page
+			}
+			out.i32(slicePage)
 			out.triangleIndices(s.indices)
 			if (hasUvs) out.floatsUnorm16(s.uvs!!)
 			channels(s.channels)
@@ -1327,11 +1333,11 @@ public object P2lrtTarget : ExportTarget {
 		return if (groups.isEmpty()) null else PoseIR(0.5f, groups)
 	}
 
-	/** Applies shared runtime visibility pruning and optional pose groups before encoding `.p2lrt`. */
+	/** Applies optional pose groups and shared runtime visibility pruning before encoding `.p2lrt`. */
 	public fun prepareIr(ir: RigIR, options: ExportOptions): RigIR {
-		val visible = RigIrVisibility.filter(ir, RigIrVisibility.optionsFrom(options)).ir
 		val posed = options.setting("pose_groups")?.let(::poseGroups)
-		return if (posed == null) visible else visible.copy(advanced = visible.advanced.copy(pose = posed))
+		val withPose = if (posed == null) ir else ir.copy(advanced = ir.advanced.copy(pose = posed))
+		return RigIrVisibility.filter(withPose, RigIrVisibility.optionsFrom(options)).ir
 	}
 
 	override fun plan(ir: RigIR, options: ExportOptions): LoweredExport {

@@ -955,10 +955,8 @@ impl<B: GpuBackend> GpuEngine<B> {
         for &(mid, tid) in &key {
             let m = mid as usize;
             let Some(mesh) = handle.model.rig.meshes.get(m) else { continue };
-            let (Some(g), Some(pos)) = (&mesh.geometry, handle.evaluator.pose.vertices.get(m))
-            else {
-                continue;
-            };
+            let Some(g) = mesh.geometry.as_ref() else { continue };
+            let pos = handle.evaluator.pose.vertices_for(&handle.model.rig, m);
             if g.indices.is_empty() || pos.is_empty() {
                 continue;
             }
@@ -1027,9 +1025,10 @@ impl<B: GpuBackend> GpuEngine<B> {
         if opacity <= 0.0 {
             return;
         }
-        let (Some(g), Some(pos)) = (&mesh.geometry, handle.evaluator.pose.vertices.get(m)) else {
+        let Some(g) = mesh.geometry.as_ref() else {
             return;
         };
+        let pos = handle.evaluator.pose.vertices_for(&handle.model.rig, m);
         if g.indices.is_empty() || pos.is_empty() {
             return;
         }
@@ -1038,7 +1037,7 @@ impl<B: GpuBackend> GpuEngine<B> {
         if tid == 0 {
             return;
         }
-        let Some(bounds) = crate::hit::mesh_bounds(&handle.evaluator.pose, m) else { return };
+        let Some(bounds) = crate::hit::mesh_bounds_for(&handle.model.rig, &handle.evaluator.pose, m) else { return };
         let Some(mesh_sc) = project_bounds_to_scissor(bounds, view_tr, draw_w, draw_h) else {
             return;
         };

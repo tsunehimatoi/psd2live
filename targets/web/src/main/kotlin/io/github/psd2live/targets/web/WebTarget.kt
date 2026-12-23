@@ -16,7 +16,7 @@ public object WebTarget : ExportTarget {
 	override val family: TargetFamily = TargetFamily.RIG
 	override val description: String = "Web player (HTML, WebAssembly runtime, WebGL)"
 	override val capabilities: CapabilityProfile = CapabilityProfile(
-		warpLattice = true, parameterGrid = 8, blendShapes = true, timeline = true, physics = PhysicsSupport.PARAMETER_PENDULUM,
+		bones = true, skinning = true, warpLattice = true, parameterGrid = 8, blendShapes = true, timeline = true, physics = PhysicsSupport.PARAMETER_PENDULUM,
 		blendModes = ColorBlend.entries.toSet(),
 		masks = MaskSupport.TEXTURE_ALPHA, keyedDrawOrder = true, glue = true, hitAreas = true,
 	)

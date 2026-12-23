@@ -15,7 +15,7 @@ pub const VERSION: u32 = 2;
 pub const CHUNKS: [(&str, u16); 30] = [
     ("STRS", 1), ("CANV", 1), ("PARM", 1), ("DEFM", 1), ("PART", 1), ("MESH", 1), ("GLUE", 1),
     ("DRAW", 1), ("TEXR", 1), ("PHYS", 3), ("CLIP", 1), ("ROLE", 1), ("PGUI", 1), ("META", 1),
-    ("BONE", 2), ("INFL", 1), ("SLCE", 1), ("SKIN", 1), ("COLL", 2), ("MCOL", 1), ("WALL", 1),
+    ("BONE", 2), ("INFL", 2), ("SLCE", 1), ("SKIN", 1), ("COLL", 2), ("MCOL", 1), ("WALL", 1),
     ("SIMS", 2), ("EXPR", 1), ("HITA", 1), ("TOCH", 1), ("GRPH", 1), ("SURF", 1), ("UDAT", 1),
     ("POSE", 1), ("CEXT", 1),
 ];
@@ -2265,8 +2265,8 @@ impl<'a> Reader<'a> {
         let mut segments = Vec::with_capacity(n);
         for _ in 0..n {
             let length = self.f32()?;
-            if !(length.is_finite() && length > 0.0) {
-                return err(format!("Physics group {id} has a segment with non-positive length"));
+            if !(length.is_finite() && length >= 0.0) {
+                return err(format!("Physics group {id} has a segment with negative length"));
             }
             segments.push(PhysicsSegment { length, mobility: self.f32()?, delay: self.f32()?, acceleration: self.f32()? });
         }
@@ -2458,7 +2458,7 @@ fn read_chunks(bytes: &[u8], verify_crc: bool) -> Result<Rig> {
                 invert_mask: s.invert_mask,
                 culling: s.culling,
                 visible: s.visible,
-                page: s.page,
+                page: if s.page >= 0 { s.page } else { meshes[s.mesh].page },
                 geometry: Some(Geometry { positions: Vec::new(), uvs, indices: s.indices.clone() }),
                 offsets: None,
                 channels: s.channels.clone(),

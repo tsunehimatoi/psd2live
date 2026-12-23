@@ -97,9 +97,25 @@ public object RigIrVisibility {
 			}
 		}
 
+		val partsById = ir.parts.associateBy { it.id }
+		fun collectPartMeshSubtree(partId: String, target: MutableSet<String>, visited: MutableSet<String>) {
+			if (!visited.add(partId)) return
+			val p = partsById[partId] ?: return
+			for (child in p.children) {
+				when (child) {
+					is ChildRef.MeshRef -> target.add(child.id)
+					is ChildRef.PartRef -> collectPartMeshSubtree(child.id, target, visited)
+				}
+			}
+		}
+
 		fun collectRenderGroupMasks(group: RenderGroup, target: MutableSet<String>) {
 			if (group.part != null && group.part !in keptParts) return
 			group.composite?.maskedBy?.let(target::addAll)
+			group.composite?.maskedByParts?.let { maskParts ->
+				val visited = HashSet<String>()
+				for (mp in maskParts) collectPartMeshSubtree(mp, target, visited)
+			}
 			for (child in group.children) {
 				if (child is RenderGroup) collectRenderGroupMasks(child, target)
 			}
@@ -135,7 +151,13 @@ public object RigIrVisibility {
 					if (slice.id !in omittedSlices && slice.id !in preExcludedSlices) neededMasks.addAll(slice.maskedBy)
 				}
 				for (part in ir.parts) {
-					if (part.id in keptParts) neededMasks.addAll(part.composite.maskedBy)
+					if (part.id in keptParts) {
+						neededMasks.addAll(part.composite.maskedBy)
+						if (part.composite.maskedByParts.isNotEmpty()) {
+							val visited = HashSet<String>()
+							for (mp in part.composite.maskedByParts) collectPartMeshSubtree(mp, neededMasks, visited)
+						}
+					}
 				}
 				collectRenderGroupMasks(ir.renderRoot, neededMasks)
 				for (maskId in neededMasks) {
@@ -195,6 +217,38 @@ public object RigIrVisibility {
 			addAll(keptSlices)
 		}
 
+		// Compute surviving transform subtrees BEFORE empty-part pruning so parts owning live
+		// deformers/bones/virtual-bones (e.g. range-gated cross-part deformer owners) are protected.
+		val deformersById = ir.deformers.associateBy { it.id }
+		val bonesById = ir.bones.associateBy { it.id }
+		val virtualBonesById = ir.advanced.virtualBones.associateBy { it.id }
+		val liveTransforms = LinkedHashSet<String>()
+		for (mesh in rawMeshes) {
+			mesh.parent?.let(liveTransforms::add)
+			for (inf in mesh.influences) {
+				when (val src = inf.source) {
+					is InfluenceSource.Bone -> liveTransforms += src.boneId
+					is InfluenceSource.DeformerChain -> src.deformerId?.let(liveTransforms::add)
+				}
+			}
+		}
+		for (collider in ir.advanced.colliders) {
+			if (collider.mesh == null || collider.mesh in finalKeptMeshes) {
+				collider.deformer?.let(liveTransforms::add)
+			}
+		}
+		for (vb in ir.advanced.virtualBones) {
+			vb.parent?.let(liveTransforms::add)
+		}
+		val pendingTransforms = ArrayDeque<String>(liveTransforms)
+		while (pendingTransforms.isNotEmpty()) {
+			val id = pendingTransforms.removeFirst()
+			val parent = deformersById[id]?.parent ?: bonesById[id]?.parent ?: virtualBonesById[id]?.parent
+			if (parent != null && liveTransforms.add(parent)) {
+				pendingTransforms.addLast(parent)
+			}
+		}
+
 		// Prune empty non-protected parts bottom-up so folders that only held omitted objects do not linger.
 		val protectedParts = LinkedHashSet<String>()
 		ir.rootPart?.let(protectedParts::add)
@@ -211,6 +265,14 @@ public object RigIrVisibility {
 		}
 		for (slice in rawSlices) {
 			slice.part?.let(protectedParts::add)
+		}
+		for (tId in liveTransforms) {
+			deformersById[tId]?.part?.let(protectedParts::add)
+			bonesById[tId]?.part?.let(protectedParts::add)
+			virtualBonesById[tId]?.part?.let(protectedParts::add)
+		}
+		for (vb in ir.advanced.virtualBones) {
+			vb.part?.let(protectedParts::add)
 		}
 		for (part in ir.parts) {
 			if (part.id in keptParts) protectedParts.addAll(part.composite.maskedByParts)
@@ -243,42 +305,16 @@ public object RigIrVisibility {
 			}
 		}
 
-		// Prune dead deformer and bone subtrees not referenced by any surviving mesh, influence, collider, or virtual bone.
-		val deformersById = ir.deformers.associateBy { it.id }
-		val bonesById = ir.bones.associateBy { it.id }
-		val virtualBonesById = ir.advanced.virtualBones.associateBy { it.id }
-		val liveTransforms = LinkedHashSet<String>()
-		for (mesh in rawMeshes) {
-			mesh.parent?.let(liveTransforms::add)
-			for (inf in mesh.influences) {
-				when (val src = inf.source) {
-					is InfluenceSource.Bone -> liveTransforms += src.boneId
-					is InfluenceSource.DeformerChain -> src.deformerId?.let(liveTransforms::add)
-				}
-			}
-		}
-		for (collider in ir.advanced.colliders) {
-			if (collider.mesh == null || collider.mesh in finalKeptMeshes) {
-				collider.deformer?.let(liveTransforms::add)
-			}
-		}
-		for (vb in ir.advanced.virtualBones) {
-			vb.parent?.let(liveTransforms::add)
-		}
-		val pendingTransforms = ArrayDeque<String>(liveTransforms)
-		while (pendingTransforms.isNotEmpty()) {
-			val id = pendingTransforms.removeFirst()
-			val parent = deformersById[id]?.parent ?: bonesById[id]?.parent ?: virtualBonesById[id]?.parent
-			if (parent != null && liveTransforms.add(parent)) {
-				pendingTransforms.addLast(parent)
-			}
-		}
-
 		// Determine referenced texture pages among surviving drawables, drop completely unused pages,
 		// and clear dead pixels on shared pages that lost at least one drawable.
 		val rawMeshesById = rawMeshes.associateBy { it.id }
+		val allMeshesById = ir.meshes.associateBy { it.id }
 		fun resolvedMeshPage(mesh: Mesh): Int = ir.textures.bindings[mesh.id] ?: mesh.page
-		fun resolvedSlicePage(slice: SurfaceSlice): Int = ir.textures.bindings[slice.id] ?: slice.page
+		fun resolvedSlicePage(slice: SurfaceSlice): Int {
+			val explicit = ir.textures.bindings[slice.id] ?: slice.page
+			if (explicit >= 0) return explicit
+			return allMeshesById[slice.meshId]?.let(::resolvedMeshPage) ?: explicit
+		}
 
 		val usedPages = LinkedHashSet<Int>()
 		for (mesh in rawMeshes) {

@@ -478,7 +478,7 @@ impl Handle {
         let mut physics = Physics::new(rig);
         #[cfg(feature = "cubism-host")]
         if let Some(c) = &model.cubism {
-            physics.wind = c.initial_wind;
+            physics.wind = (c.initial_wind.0, -c.initial_wind.1);
         }
         let eval_plan = model.eval_plan.get_or_init(|| Arc::new(crate::eval::EvalPlan::build(rig))).clone();
         let mut handle = Handle {
