@@ -1,5 +1,6 @@
 package io.github.psd2live.targets.cubism.moc3.format.encode
 
+import io.github.psd2live.targets.cubism.moc3.format.moc.ParameterType
 import io.github.psd2live.targets.cubism.moc3.format.moc.Section
 import io.github.psd2live.targets.cubism.moc3.format.model.WarpDeformer
 
@@ -24,7 +25,7 @@ internal fun structuralSections(context: MocLoweringContext): Map<Int, ByteArray
 	sink.putFloats(Section.PARAM_DEFAULT, doc.parameters.map { it.defaultValue })
 	sink.putInts(Section.PARAM_REPEAT, doc.parameters.map { if (it.repeats) 1 else 0 })
 	if (doc.parameters.any { it.type != null }) {
-		sink.putInts(Section.PARAM_TYPE, doc.parameters.map { it.type!!.number })
+		sink.putInts(Section.PARAM_TYPE, doc.parameters.map { (it.type ?: ParameterType.NORMAL).number })
 	}
 
 	// parts

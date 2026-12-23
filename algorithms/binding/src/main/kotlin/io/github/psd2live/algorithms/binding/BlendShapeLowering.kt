@@ -48,6 +48,8 @@ class BlendShapeLowering(
 	/** Most keyforms a mesh's grid takes folded shapes into, and most vertex values over all of them. */
 	private val MESH_CELLS = 256
 	private val MESH_VALUES = 120_000
+	/** Hard upper bound on any lowered keyform grid to prevent 32-bit Int overflow or OOM. */
+	private val MAX_LOWERED_CELLS = 65_536L
 	/** Most keyforms one carrying warp takes; and its lattice, cells a side. */
 	private val WARP_CELLS = 64
 	private val LATTICE = 8
@@ -181,11 +183,24 @@ class BlendShapeLowering(
 		}
 	}
 
-	private fun cellCount(axes: List<KeyAxis>) = axes.fold(1L) { n, a -> n * a.keys.size }
+	private fun cellCount(axes: List<KeyAxis>): Long {
+		var n = 1L
+		for (a in axes) {
+			val size = a.keys.size.toLong()
+			if (size <= 0L) return 0L
+			if (n > Long.MAX_VALUE / size) return Long.MAX_VALUE
+			n *= size
+		}
+		return n
+	}
 
 	/** Every cell of a full grid over [axes], with the pose at it; parameters off the axes at their defaults. */
 	private fun <T> cells(axes: List<KeyAxis>, value: (String) -> Float, form: ((String) -> Float) -> T): List<KeyCell<T>> {
-		val count = cellCount(axes).toInt()
+		val total = cellCount(axes)
+		require(total in 0L..MAX_LOWERED_CELLS) {
+			"BlendShapeLowering keyform grid over ${axes.map { it.parameter }} requires $total cells (limit $MAX_LOWERED_CELLS)"
+		}
+		val count = total.toInt()
 		return (0 until count).map { linear ->
 			checkpoint()
 			var rest = linear

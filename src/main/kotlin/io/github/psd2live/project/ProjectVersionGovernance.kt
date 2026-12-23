@@ -63,6 +63,7 @@ internal object ProjectSchemaRegistry {
 	const val RIG_CORE = "rig.core"
 	const val RIG_IMPORTED_CMO3 = "rig.importedCmo3"
 	const val RIG_MODIFIERS = "rig.modifiers"
+	const val RIG_MESH_SEEDS = "rig.meshSeeds"
 	const val RIG_PHYSICS = "rig.physics"
 	const val RIG_WARPS = "rig.warps"
 	const val RIG_SWINGS = "rig.swings"
@@ -84,6 +85,7 @@ internal object ProjectSchemaRegistry {
 		RIG_CORE to 1,
 		RIG_IMPORTED_CMO3 to 1,
 		RIG_MODIFIERS to 1,
+		RIG_MESH_SEEDS to 1,
 		RIG_PHYSICS to 1,
 		RIG_WARPS to 1,
 		RIG_SWINGS to 1,
@@ -204,7 +206,7 @@ internal object ProjectVersionGovernance {
 		val unsupportedSchemas = LinkedHashMap<String, Int>()
 		for ((subtree, version) in manifest.schemaRegistry) {
 			val max = maxSchemas[subtree]
-			if (version <= 0 || (max != null && version > max)) {
+			if (version <= 0 || max == null || version > max) {
 				unsupportedSchemas[subtree] = version
 			}
 		}

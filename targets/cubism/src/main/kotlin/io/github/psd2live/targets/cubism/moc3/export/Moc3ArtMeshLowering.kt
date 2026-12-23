@@ -60,7 +60,13 @@ internal fun lowerArtMeshes(
 		val bundle = keyforms?.bundle
 		val cellCount = maxOf(bundle?.cells?.size ?: 0, 1)
 		val triangleIndices =
-			ShortArray(indices.size) { index -> indices[index].toShort() }
+			ShortArray(indices.size) { index ->
+				val vertexIndex = indices[index]
+				require(vertexIndex in 0..0xFFFF) {
+					"ArtMesh ${drawable.id} triangle vertex index $vertexIndex exceeds MOC3 16-bit limit (65535)"
+				}
+				vertexIndex.toShort()
+			}
 		val effectivePage = context.ir.textures.bindings[drawable.id] ?: drawable.page
 		if (effectivePage < 0) {
 			noticeSink.unsupported(

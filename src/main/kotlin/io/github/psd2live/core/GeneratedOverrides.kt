@@ -620,7 +620,7 @@ internal object GeneratedOverrides {
                 channelCell(stagePuppet, kind, id, channel, key) != null
         }
         val expectedBinding = command["geometry_binding"]?.jsonPrimitive?.contentOrNull
-        if (expectedBinding != null && geometryBinding(stagePuppet, kind, id) != expectedBinding) return false
+        if (expectedBinding != null && !matchesGeometryBinding(stagePuppet, kind, id, expectedBinding)) return false
         if (command["preserve_children"]?.jsonPrimitive?.booleanOrNull == true &&
             command["children_binding"] != childrenBinding(stagePuppet, id)) return false
         val blendParam = command["blend_parameter"]?.jsonPrimitive?.contentOrNull
@@ -655,8 +655,21 @@ internal object GeneratedOverrides {
         return true
     }
 
-    /** Conservative vertex identity and local-space contract; never reapply offsets to an equal-sized remesh. */
-    internal fun geometryBinding(model: PuppetModel, kind: String, id: String): String {
+    /**
+     * Conservative vertex identity and local-space contract; never reapply offsets to an equal-sized remesh,
+     * while remaining invariant across unrelated atlas repacks by hashing canvas-space UVs (or positions when
+     * no atlas tile is attached) instead of raw packed atlas UV bits.
+     */
+    internal fun geometryBinding(model: PuppetModel, kind: String, id: String): String =
+        bindingHash(model, kind, id, legacyAtlasUvs = false)
+
+    internal fun matchesGeometryBinding(model: PuppetModel, kind: String, id: String, expected: String?): Boolean {
+        if (expected == null) return false
+        if (expected == geometryBinding(model, kind, id)) return true
+        return kind == "mesh" && expected == bindingHash(model, kind, id, legacyAtlasUvs = true)
+    }
+
+    private fun bindingHash(model: PuppetModel, kind: String, id: String, legacyAtlasUvs: Boolean): String {
         val description = buildString {
             val parent = if (kind == "rotation") {
                 val rotation = model.deformers.firstOrNull { it.id.raw == id } as? Deformer.Rotation ?: return "missing"
@@ -672,7 +685,18 @@ internal object GeneratedOverrides {
                 append("mesh:${mesh.positions.size}:")
                 mesh.indices.forEach { append(it).append(',') }
                 append(':')
-                mesh.uvs.forEach { append(it.toRawBits()).append(',') }
+                if (legacyAtlasUvs) {
+                    mesh.uvs.forEach { append(it.toRawBits()).append(',') }
+                } else {
+                    val canvas = runCatching { RasterMeshJournal.TextureCoordinates(model, drawable).toCanvas(mesh.uvs) }.getOrNull()
+                    if (canvas != null) {
+                        append("canvas:")
+                        canvas.forEach { append(kotlin.math.round(it * 100f).toInt()).append(',') }
+                    } else {
+                        append("pos:")
+                        mesh.positions.forEach { append(kotlin.math.round(it * 1000f).toInt()).append(',') }
+                    }
+                }
                 drawable.parentDeformerId
             }
             var ancestor = parent
@@ -718,7 +742,7 @@ internal object GeneratedOverrides {
 		fun orphaned(reason: GeneratedOverrideOrphanReason) = Outcome(model, listOf(GeneratedOverrideIssue(GeneratedOverrideIssueKind.ORPHANED, generator, target, key, points.size / 2, points.size / 2, reason)))
         val preserveChildren = command["preserve_children"]?.jsonPrimitive?.booleanOrNull == true
         if (preserveChildren && (kind != "warp" || command["children_binding"] != childrenBinding(model, id) ||
-                command["geometry_binding"]?.jsonPrimitive?.content != geometryBinding(model, kind, id)))
+                !matchesGeometryBinding(model, kind, id, command["geometry_binding"]?.jsonPrimitive?.contentOrNull)))
             return orphaned(GeneratedOverrideOrphanReason.SHAPE_MISMATCH)
 		val sourceAxes = command["source_axes"]?.jsonArray
         val keyed = if (command["insert_keys"]?.jsonPrimitive?.booleanOrNull == true) {
@@ -737,7 +761,7 @@ internal object GeneratedOverrides {
 		if (current.size != points.size) return orphaned(GeneratedOverrideOrphanReason.SHAPE_MISMATCH)
 		val mode = command["merge_mode"]?.jsonPrimitive?.contentOrNull ?: "absolute"
 		require(mode in setOf("absolute", "delta")) { "Unknown geometry merge mode: $mode" }
-		if (mode == "delta" && command["geometry_binding"]?.jsonPrimitive?.content != geometryBinding(model, kind, id))
+		if (mode == "delta" && !matchesGeometryBinding(model, kind, id, command["geometry_binding"]?.jsonPrimitive?.contentOrNull))
 			return orphaned(GeneratedOverrideOrphanReason.SHAPE_MISMATCH)
 		fun pairs(values: List<Float>) = (0 until values.size / 2).associateWith { values[it * 2] to values[it * 2 + 1] }
 		val merged = ThreeWayMerge.merge(pairs(base), pairs(current.toList()), pairs(points)) { a, b ->
@@ -849,7 +873,7 @@ internal object GeneratedOverrides {
 			return orphaned(GeneratedOverrideOrphanReason.MISSING_KEYFORM)
 		val mode = command["merge_mode"]?.jsonPrimitive?.contentOrNull ?: "absolute"
 		require(mode in setOf("absolute", "delta")) { "Unknown geometry merge mode: $mode" }
-		if (mode == "delta" && command["geometry_binding"]?.jsonPrimitive?.content != geometryBinding(model, kind, id))
+		if (mode == "delta" && !matchesGeometryBinding(model, kind, id, command["geometry_binding"]?.jsonPrimitive?.contentOrNull))
 			return orphaned(GeneratedOverrideOrphanReason.SHAPE_MISMATCH)
 		val seeded = if (blendPoints(model, kind, id, parameterId, value) != null) model else runCatching {
 			val coord = mapOf(parameterId.raw to value)

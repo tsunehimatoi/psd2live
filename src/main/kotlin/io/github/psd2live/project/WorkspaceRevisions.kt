@@ -275,7 +275,9 @@ internal object WorkspaceRevisions {
 
 		private const val CACHED = 8
 		private val fields: List<Field>? = runCatching {
-			val all = RigEditOverlay::class.java.declaredFields.filter { !Modifier.isStatic(it.modifiers) }
+			val all = RigEditOverlay::class.java.declaredFields.filter {
+				!Modifier.isStatic(it.modifiers) && !it.isSynthetic && !it.name.endsWith("\$delegate")
+			}
 			require(all.count { it.name == "authoringJournal" } == 1)
 			all.filter { it.name != "authoringJournal" }.onEach { it.isAccessible = true }
 		}.getOrNull()

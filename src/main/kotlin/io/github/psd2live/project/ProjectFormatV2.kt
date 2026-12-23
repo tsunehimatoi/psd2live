@@ -112,8 +112,8 @@ internal object ProjectFormatV2 {
 	private val materialFolderV1Keys = setOf("id", "name", "parentId", "tags")
 	private val clipKeys = listOf("motions", "motionSources", "motionPresets", "expressions", "pose")
 	private const val JOURNAL = "authoringJournal"
-	private const val MESH_SEEDS = "meshSeeds"
-	private const val MESH_SEEDS_NODE = "mesh-seeds"
+	internal const val MESH_SEEDS = "meshSeeds"
+	internal const val MESH_SEEDS_NODE = "mesh-seeds"
 	private const val SIMULATIONS = "simulations"
 	private const val OVERRIDE = "generated_override"
 	private val auxiliaryFolders = listOf("assets", "views", "view-images", "workflow")

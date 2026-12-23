@@ -239,6 +239,7 @@ internal object MerkleTreeV3 {
 					seedEntries[layerId] = putJsonBlob("rig/meshSeeds/$layerId", seeds.getValue(layerId), preferBinaryFloat = true)
 				}
 				rigEntries["meshSeeds"] = putTree("rig/meshSeeds", seedEntries)
+				schemas[ProjectSchemaRegistry.RIG_MESH_SEEDS] = 1
 			}
 
 			// 4. physics, warps, swings, hitAreas (float arrays auto-shuffled when present)

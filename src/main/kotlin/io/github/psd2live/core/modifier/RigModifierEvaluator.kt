@@ -233,6 +233,10 @@ internal class RigModifierEvaluator(
         evaluate(authored, stack, cache, context to isolateFailures, reuseCapturedAuthorInputs, isolateFailures, it, onProgress, checkpoint)
     }
 
+    private fun sameAuthoredIr(saved: RigIR, current: RigIR): Boolean =
+        saved == current || (saved.textures.pages.isEmpty() && current.textures.pages.isNotEmpty() &&
+            saved == current.copy(textures = current.textures.copy(pages = emptyList())))
+
     // Reuse captures only when the caller's context keys all author inputs outside the evaluated prefix.
     private fun evaluate(authored: RigIR, stack: RigModifierStack, cache: RigModifierEvaluationCache?, context: Any,
                          reuseCapturedAuthorInputs: Boolean,
@@ -249,7 +253,7 @@ internal class RigModifierEvaluator(
         val exclusive = HashMap<Pair<String, ModifierTarget>, Pair<String, String>>()
         val writers = HashMap<Pair<String, String>, Pair<String, RigModifierDefinition>>()
         val previous = cache?.snapshot?.takeIf { it.plugins == pluginRevision }
-        val saved = previous?.takeIf { it.context == context && it.authored == authored &&
+        val saved = previous?.takeIf { it.context == context && sameAuthoredIr(it.authored, authored) &&
             it.stack.appliedCapabilities == stack.appliedCapabilities }
         val authorContexts = HashMap<String, ModifierAlgorithmContext>()
         fun capture(instance: RigModifierInstance): ModifierAlgorithmContext = authorContexts.getOrPut(instance.id) {

@@ -456,7 +456,7 @@ internal object LegacyProjectMigrator {
 		val nodes = index.getValue("nodes").jsonObject.mapValues { it.value.jsonPrimitive.content }
 		val sourceParts = mapOf("generationSource" to "generation-source", "meshSource" to "mesh-source", "placementSource" to "placement-source")
 		val layoutParts = mapOf(WorkspaceLayoutCodec.LAYOUT to "layout", WorkspaceLayoutCodec.MATERIALS to "materials")
-		val allowedKinds = (listOf("source", "layers", "settings", "rig", "journal", "document") + sourceParts.values + layoutParts.values).toSet()
+		val allowedKinds = (listOf("source", "layers", "settings", "rig", "journal", ProjectFormatV2.MESH_SEEDS_NODE, "document") + sourceParts.values + layoutParts.values).toSet()
 		val unknown = nodes.keys - allowedKinds
 		require(unknown.isEmpty()) { "Unsupported v2 document nodes: $unknown" }
 
@@ -555,12 +555,15 @@ internal object LegacyProjectMigrator {
 				val remaining = authored.orEmpty().iterator()
 				edits["authoringJournal"] = JsonArray(List(size) { i -> placed[i] ?: remaining.next() })
 			}
+			value(ProjectFormatV2.MESH_SEEDS_NODE)?.get(ProjectFormatV2.MESH_SEEDS)?.let {
+				edits[ProjectFormatV2.MESH_SEEDS] = it
+			}
 			index["clips"]?.jsonPrimitive?.content?.let {
 				edits.putAll(load("document/clips", "clips", it).getValue("value").jsonObject)
 			}
 			snapshot["rigEdits"] = JsonObject(edits)
 		} else {
-			require(nodes["journal"] == null && index["overrides"] == null && index["clips"] == null) {
+			require(nodes["journal"] == null && nodes[ProjectFormatV2.MESH_SEEDS_NODE] == null && index["overrides"] == null && index["clips"] == null) {
 				"Journal without rig definitions"
 			}
 		}

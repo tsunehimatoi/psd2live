@@ -29,6 +29,9 @@ internal fun auxiliarySections(context: MocLoweringContext): Map<Int, ByteArray>
 			vertexStart.add(weights.size)
 			glueVertexCount.add(glue.pairs.size * 2)
 			for (pair in glue.pairs) {
+				require(pair.vertexA in 0..0xFFFF && pair.vertexB in 0..0xFFFF) {
+					"Glue ${glue.id} vertex indices (${pair.vertexA}, ${pair.vertexB}) exceed MOC3 16-bit limit (65535)"
+				}
 				weights.add(pair.weightA)
 				weights.add(pair.weightB)
 				indices.add(pair.vertexA.toShort())

@@ -154,10 +154,12 @@ internal object RigStaticSourceCollector {
         val curve = if (config.mouthShape == "custom") config.mouthCurve else MouthCurve.preset(config.mouthShape)
         val unit = Bounds(0f, 0f, 1f, 1f)
         val unitScale = MeshResolution.unitScale(config, context.analysis.source)
+        val seeds = io.github.psd2live.core.RigMeshSeed.layers(config.rigEdits)
         cache.prefetch(context.analysis.layers.mapNotNull { layer ->
             if (canonicalByLayer[layer.source.id.raw] == null || atlas.placementByLayerId[layer.source.id.raw] == null ||
+                layer.source.id.raw in seeds ||
                 layer.opaquePixels == 0 || layer.semantic.tag in setOf(SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)) null
-            else MeshResolution.input(layer.source, config.meshTrace, unitScale, config.meshAlphaCoverage) to RigBuilder.meshSettings(layer, config).first
+            else MeshResolution.input(layer.source, config.meshTrace, unitScale, config.alphaCoverageFor(layer.source.id.raw)) to RigBuilder.meshSettings(layer, config).first
         }, config.alphaThreshold)
         val materials = context.analysis.layers.mapNotNull { layer ->
             val id = canonicalByLayer[layer.source.id.raw] ?: return@mapNotNull null
@@ -470,7 +472,7 @@ internal object RigStaticSourceCollector {
             moves = effective.recipe.moves,
             eyeParts = effective.recipe.eyeParts,
         ))
-        val meshContext = if (meshConfig == effective) context else RigBuilder.rigContext(analysis, meshConfig, cache)
+        val meshContext = if (meshConfig == scaffoldConfig) context else RigBuilder.rigContext(analysis, meshConfig, cache)
         val sourceParents = RigBuilder.faceTurnAndLean(context, effective, RigBuilder.stagesOf(cache)).associateBy { it.id }
         val parameters = RigBuilder.standardParameters(context, effective) + RigBuilder.moduleParameters(context, effective, emptyList())
         val targets = targetLayers.mapNotNull { (id, layerId) ->
@@ -481,7 +483,7 @@ internal object RigStaticSourceCollector {
             val placement = atlas.placementByLayerId[layerId] ?: return@mapNotNull null
             val (parent, frame) = frameContext.parentAndFrame(layer, frameEffective)
             val data = RigBuilder.buildGridMesh(
-                layer, frame, meshContext.headSpaceFor(layer, meshConfig), meshConfig, cache,
+                layer, frame, frameContext.headSpaceFor(layer, frameEffective), meshConfig, cache,
                 MeshResolution.unitScale(meshConfig, meshContext.analysis.source),
             )
             val raw = ScaffoldMesh.RawMesh(

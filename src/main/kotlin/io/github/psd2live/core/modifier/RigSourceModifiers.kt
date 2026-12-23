@@ -354,7 +354,7 @@ internal class RigModifierSource(
         val upstream = activeBefore(instance).map {
             ModifierUpstreamCapability(it.type, it.type, it.version, it.targets, it.id, it.config)
         }
-        return RigBuilder.lidFadeSourceInputs(analysis, sourceConfig(), meshCache, targetLayers).withUpstream(upstream)
+        return RigBuilder.lidFadeSourceInputs(analysis, eyeConfig(instance), meshCache, targetLayers).withUpstream(upstream)
     }
 
     fun eyeSquashContext(instance: RigModifierInstance): ModifierAlgorithmContext {
@@ -362,7 +362,7 @@ internal class RigModifierSource(
         val base = instance.config["base"]?.jsonPrimitive?.content
         val fitted = activeBefore(instance).singleOrNull { it.id == base }
         val scaffold = provider(instance)
-        return RigBuilder.eyeSquashSourceInputs(analysis, atlas, sourceConfig(), meshCache, targetLayers) { target, deformer ->
+        return RigBuilder.eyeSquashSourceInputs(analysis, atlas, eyeConfig(instance), meshCache, targetLayers) { target, deformer ->
             val owner = if (io.github.psd2live.algorithms.binding.ScaffoldFramesContext.owns(deformer)) scaffold
             else (fitted ?: instance)
             RigSourceModifiers.deformerId(owner, target, deformer)
@@ -472,7 +472,7 @@ internal class RigModifierSource(
     fun eyeHighlightContext(instance: RigModifierInstance): ModifierAlgorithmContext {
         val targetLayers = instance.targets.mapNotNull { t -> layersByMesh[t.id]?.let { t.id to it } }.toMap()
         return io.github.psd2live.core.modifier.source.RigStaticSourceCollector.eyeHighlightSourceInputs(
-            analysis, sourceConfig(), meshCache, targetLayers, eyeSubParentId(instance),
+            analysis, eyeConfig(instance), meshCache, targetLayers, eyeSubParentId(instance),
         )
     }
 
@@ -1444,12 +1444,15 @@ internal class RigModifierSource(
 
     fun mouthJawContext(instance: RigModifierInstance): ModifierAlgorithmContext {
         val cfg = activeRecipeConfig(instance)
-        val rig = RigBuilder.rigContext(analysis, cfg, meshCache, neutralScaffold = true).fittedMouth(cfg)?.rig
+        val rigContext = RigBuilder.rigContext(analysis, cfg, meshCache, neutralScaffold = true)
+        val rig = rigContext.fittedMouth(cfg)?.rig
         val targetLayers = instance.targets.mapNotNull { t -> layersByMesh[t.id]?.let { layersById[it] }?.let { t.id to it } }
             .filter { (_, layer) ->
                 val tag = layer.semantic.tag
                 tag == SemanticTag.FACE || tag == SemanticTag.NOSE ||
-                    (tag == SemanticTag.FACE_DETAIL && rig != null && rig.fit.toMouth(layer.centroidX, layer.centroidY).second > 0f)
+                    (tag == SemanticTag.FACE_DETAIL && rig != null && rigContext.rigLayer(layer).let { aligned ->
+                        rig.fit.toMouth(aligned.centroidX, aligned.centroidY).second > 0f
+                    })
             }.toMap()
         val scaffold = instance.config["scaffold"]
         val preceding = activeBefore(instance).filter { it.config["scaffold"] == scaffold }
