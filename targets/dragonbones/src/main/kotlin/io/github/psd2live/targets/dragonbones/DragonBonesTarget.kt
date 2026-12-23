@@ -4,6 +4,7 @@ import io.github.psd2live.format.compile.*
 import io.github.psd2live.format.eval.IrRotationWorld
 import io.github.psd2live.format.eval.buildBoneWorld
 import io.github.psd2live.format.eval.buildDeformerWorlds
+import io.github.psd2live.format.eval.restInfluenceIntensity
 import io.github.psd2live.format.eval.rotationXform
 import io.github.psd2live.format.model.*
 import kotlin.math.abs
@@ -264,7 +265,8 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 			val perVertex = Array(vCount) { LinkedHashMap<Int, Float>() }
 			for (inf in boneInfs) {
 				val bIdx = boneIndex.getValue((inf.source as InfluenceSource.Bone).boneId)
-				val scaleW = inf.intensity
+				val scaleW = restInfluenceIntensity(ir, inf)
+				if (scaleW <= 1e-5f) continue
 				if (inf.vertexIndices.size == 0) {
 					val limit = minOf(vCount, inf.weights.size)
 					for (v in 0 until limit) {
@@ -502,10 +504,15 @@ private fun extraDbAxes(ir: RigIR, base: List<BakeAxis>): List<BakeAxis> {
 	fun shapes(bindings: List<BlendBinding<*>>) = bindings.forEach { b ->
 		val set = keys.getOrPut(b.parameter) { HashSet() }
 		for (i in 0 until b.keys.size) set += b.keys[i]
+		b.limits.forEach { lim ->
+			val lset = keys.getOrPut(lim.parameter) { HashSet() }
+			lim.points.forEach { pt -> lset += pt.value }
+		}
 	}
 	for (bone in ir.bones) { grid(bone.pivot); shapes(bone.shapes) }
 	for (mesh in ir.meshes) for (inf in mesh.influences) {
 		inf.intensityChannels.forEach(::grid)
+		inf.intensityModulators.forEach { mod -> grid(mod.track); shapes(mod.shapes) }
 		grid(inf.localOffsets)
 		shapes(inf.localShapes)
 	}

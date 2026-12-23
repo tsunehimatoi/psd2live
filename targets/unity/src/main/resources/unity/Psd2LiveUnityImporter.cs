@@ -1,4 +1,4 @@
-// psd2live-importer 8
+// psd2live-importer 9
 // Imports a PSD2Live .p2lunity file as a prefab. Meshes combine only while they share a texture
 // and sit next to each other in draw order, so a part on an earlier page can still render in
 // front. The Animator default state is Idle when that clip exists, and the prefab uses the
@@ -15,7 +15,7 @@ using UnityEngine.Rendering;
 
 namespace PSD2Live.UnityExport
 {
-    [ScriptedImporter(8, "p2lunity")]
+    [ScriptedImporter(9, "p2lunity")]
     public sealed class Psd2LiveUnityImporter : ScriptedImporter
     {
         public override void OnImportAsset(AssetImportContext ctx)
@@ -36,11 +36,37 @@ namespace PSD2Live.UnityExport
             }
 
             var root = new GameObject(string.IsNullOrEmpty(document.name) ? "PSD2Live" : document.name);
-            var bone = new GameObject("Root");
-            bone.transform.SetParent(root.transform, false);
-            var paths = new Dictionary<string, string>();
+            var rootBone = new GameObject("Root");
+            rootBone.transform.SetParent(root.transform, false);
+            var boneTransforms = new List<Transform> { rootBone.transform };
+            var bindposes = new List<Matrix4x4> { Matrix4x4.identity };
+            var boneById = new Dictionary<string, Transform>();
+            if (document.bones != null)
+            {
+                foreach (var src in document.bones)
+                {
+                    var boneGo = new GameObject(string.IsNullOrEmpty(src.name) ? Safe(src.id) : Safe(src.name));
+                    Transform parent = !string.IsNullOrEmpty(src.parent) && boneById.TryGetValue(src.parent, out var foundParent)
+                        ? foundParent
+                        : rootBone.transform;
+                    boneGo.transform.SetParent(parent, false);
+                    boneGo.transform.localPosition = new Vector3(src.x, src.y, src.z);
+                    boneGo.transform.localRotation = Quaternion.Euler(0f, 0f, src.rotation);
+                    var sx = Mathf.Abs(src.scaleX) < 1e-6f ? 1f : src.scaleX;
+                    var sy = Mathf.Abs(src.scaleY) < 1e-6f ? 1f : src.scaleY;
+                    boneGo.transform.localScale = new Vector3(sx, sy, 1f);
+                    boneTransforms.Add(boneGo.transform);
+                    bindposes.Add(ParseBindpose(src.bindpose));
+                    if (!string.IsNullOrEmpty(src.id)) boneById[src.id] = boneGo.transform;
+                }
+            }
+            var boneArray = boneTransforms.ToArray();
+            var bindposeArray = bindposes.ToArray();
+
+            var expanded = ExpandSubMeshes(document.meshes);
+            var paths = new Dictionary<string, List<string>>();
             var usedNames = new HashSet<string>();
-            var groups = GroupContiguous(document.meshes);
+            var groups = GroupContiguous(expanded);
 
             for (var groupIndex = 0; groupIndex < groups.Count; groupIndex++)
             {
@@ -50,9 +76,13 @@ namespace PSD2Live.UnityExport
                     : group.Count == 1
                         ? Unique(Safe(group[0].id), usedNames)
                         : Unique("Page" + group[0].texture, usedNames);
-                foreach (var source in group) paths[source.id] = nodeName;
+                foreach (var source in group)
+                {
+                    AddPath(paths, source.id, nodeName);
+                    if (!string.IsNullOrEmpty(source.trackHostId)) AddPath(paths, source.trackHostId, nodeName);
+                }
 
-                var mesh = CombineMeshes(group);
+                var mesh = CombineMeshes(group, bindposeArray, out var hasSkinWeights);
                 var material = CreateMaterial(nodeName, TextureOf(textures, group[0].texture), Color.white);
                 ctx.AddObjectToAsset("mesh_" + nodeName, mesh);
                 ctx.AddObjectToAsset("material_" + nodeName, material);
@@ -62,12 +92,12 @@ namespace PSD2Live.UnityExport
                 var renderer = node.AddComponent<SkinnedMeshRenderer>();
                 renderer.sharedMesh = mesh;
                 renderer.sharedMaterial = material;
-                renderer.bones = new[] { bone.transform };
-                renderer.rootBone = bone.transform;
+                renderer.bones = hasSkinWeights ? boneArray : new[] { rootBone.transform };
+                renderer.rootBone = rootBone.transform;
                 renderer.localBounds = mesh.bounds;
                 renderer.updateWhenOffscreen = false;
                 renderer.skinnedMotionVectors = false;
-                renderer.quality = SkinQuality.Bone1;
+                renderer.quality = hasSkinWeights ? SkinQuality.Bone4 : SkinQuality.Bone1;
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
                 renderer.receiveShadows = false;
                 renderer.lightProbeUsage = LightProbeUsage.Off;
@@ -86,23 +116,85 @@ namespace PSD2Live.UnityExport
             ctx.SetMainObject(root);
         }
 
-        static Mesh CombineMeshes(List<MeshSource> sources)
+        static void AddPath(Dictionary<string, List<string>> map, string id, string path)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            if (!map.TryGetValue(id, out var list))
+            {
+                list = new List<string>();
+                map[id] = list;
+            }
+            if (!list.Contains(path)) list.Add(path);
+        }
+
+        static Matrix4x4 ParseBindpose(float[] raw)
+        {
+            if (raw == null || raw.Length < 16) return Matrix4x4.identity;
+            var m = new Matrix4x4();
+            m.SetRow(0, new Vector4(raw[0], raw[1], raw[2], raw[3]));
+            m.SetRow(1, new Vector4(raw[4], raw[5], raw[6], raw[7]));
+            m.SetRow(2, new Vector4(raw[8], raw[9], raw[10], raw[11]));
+            m.SetRow(3, new Vector4(raw[12], raw[13], raw[14], raw[15]));
+            return m;
+        }
+
+        static List<MeshSource> ExpandSubMeshes(MeshSource[] meshes)
+        {
+            var result = new List<MeshSource>();
+            if (meshes == null) return result;
+            foreach (var mesh in meshes)
+            {
+                if (mesh.subMeshes == null || mesh.subMeshes.Length == 0)
+                {
+                    result.Add(mesh);
+                    continue;
+                }
+                foreach (var sub in mesh.subMeshes)
+                {
+                    result.Add(new MeshSource
+                    {
+                        id = string.IsNullOrEmpty(sub.id) ? mesh.id : sub.id,
+                        trackHostId = mesh.id,
+                        texture = sub.texture,
+                        sortingOrder = mesh.sortingOrder * 100 + sub.sortingOrder,
+                        tint = sub.tint != null ? sub.tint : mesh.tint,
+                        vertices = mesh.vertices,
+                        uvs = (sub.uvs != null && sub.uvs.Length > 0) ? sub.uvs : mesh.uvs,
+                        triangles = sub.triangles,
+                        boneIndices = mesh.boneIndices,
+                        boneWeights = mesh.boneWeights,
+                        blendShapes = mesh.blendShapes,
+                    });
+                }
+            }
+            return result;
+        }
+
+        static Mesh CombineMeshes(List<MeshSource> sources, Matrix4x4[] bindposes, out bool hasSkinWeights)
         {
             var counts = new int[sources.Count];
             var total = 0;
             var tinted = false;
+            hasSkinWeights = false;
+            var boneCount = bindposes != null && bindposes.Length > 0 ? bindposes.Length : 1;
             for (var s = 0; s < sources.Count; s++)
             {
                 counts[s] = sources[s].vertices.Length / 3;
                 total += counts[s];
                 if (!IsWhite(sources[s].tint)) tinted = true;
+                if (sources[s].boneIndices != null && sources[s].boneWeights != null
+                    && sources[s].boneIndices.Length >= counts[s] * 4
+                    && sources[s].boneWeights.Length >= counts[s] * 4)
+                {
+                    hasSkinWeights = true;
+                }
             }
 
             var vertices = new Vector3[total];
             var uvs = new Vector2[total];
             var colors = tinted ? new Color[total] : null;
             var weights = new BoneWeight[total];
-            var weight = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+            var defaultWeight = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
             var triangles = new List<int>();
             var shapeDeltas = new Dictionary<string, Vector3[]>();
             var shapeOrder = new List<string>();
@@ -113,12 +205,32 @@ namespace PSD2Live.UnityExport
                 var source = sources[s];
                 var count = counts[s];
                 var color = ColorOf(source.tint);
+                var sourceHasSkin = source.boneIndices != null && source.boneWeights != null
+                    && source.boneIndices.Length >= count * 4
+                    && source.boneWeights.Length >= count * 4;
                 for (var i = 0; i < count; i++)
                 {
                     var at = vertex + i;
                     vertices[at] = new Vector3(source.vertices[i * 3], source.vertices[i * 3 + 1], source.vertices[i * 3 + 2]);
                     uvs[at] = new Vector2(source.uvs[i * 2], source.uvs[i * 2 + 1]);
-                    weights[at] = weight;
+                    if (sourceHasSkin)
+                    {
+                        var b0 = Mathf.Clamp(source.boneIndices[i * 4], 0, boneCount - 1);
+                        var b1 = Mathf.Clamp(source.boneIndices[i * 4 + 1], 0, boneCount - 1);
+                        var b2 = Mathf.Clamp(source.boneIndices[i * 4 + 2], 0, boneCount - 1);
+                        var b3 = Mathf.Clamp(source.boneIndices[i * 4 + 3], 0, boneCount - 1);
+                        weights[at] = new BoneWeight
+                        {
+                            boneIndex0 = b0, weight0 = source.boneWeights[i * 4],
+                            boneIndex1 = b1, weight1 = source.boneWeights[i * 4 + 1],
+                            boneIndex2 = b2, weight2 = source.boneWeights[i * 4 + 2],
+                            boneIndex3 = b3, weight3 = source.boneWeights[i * 4 + 3],
+                        };
+                    }
+                    else
+                    {
+                        weights[at] = defaultWeight;
+                    }
                     if (colors != null) colors[at] = color;
                 }
                 if (source.triangles != null)
@@ -147,7 +259,7 @@ namespace PSD2Live.UnityExport
             if (colors != null) mesh.colors = colors;
             mesh.triangles = triangles.ToArray();
             mesh.boneWeights = weights;
-            mesh.bindposes = new[] { Matrix4x4.identity };
+            mesh.bindposes = hasSkinWeights ? bindposes : new[] { Matrix4x4.identity };
             var bounds = new Bounds(vertices.Length > 0 ? vertices[0] : Vector3.zero, Vector3.zero);
             for (var i = 0; i < vertices.Length; i++) bounds.Encapsulate(vertices[i]);
             foreach (var name in shapeOrder)
@@ -165,7 +277,7 @@ namespace PSD2Live.UnityExport
         /// One renderer per contiguous draw-order run on the same texture. Merging a whole page
         /// would put every part of that page on one side of the other pages.
         /// </summary>
-        static List<List<MeshSource>> GroupContiguous(MeshSource[] meshes)
+        static List<List<MeshSource>> GroupContiguous(List<MeshSource> meshes)
         {
             var groups = new List<List<MeshSource>>();
             List<MeshSource> current = null;
@@ -173,7 +285,8 @@ namespace PSD2Live.UnityExport
             if (meshes == null) return groups;
             foreach (var mesh in meshes)
             {
-                if (current == null || mesh.texture != texture)
+                var splitForSlice = !string.IsNullOrEmpty(mesh.trackHostId);
+                if (current == null || mesh.texture != texture || splitForSlice || (current.Count > 0 && !string.IsNullOrEmpty(current[0].trackHostId)))
                 {
                     current = new List<MeshSource>();
                     groups.Add(current);
@@ -213,7 +326,7 @@ namespace PSD2Live.UnityExport
         static bool IsWhite(Tint tint) =>
             tint == null || (tint.r >= 0.999f && tint.g >= 0.999f && tint.b >= 0.999f && tint.a >= 0.999f);
 
-        static List<AnimationClip> BuildClips(ClipSource[] sources, Dictionary<string, string> paths)
+        static List<AnimationClip> BuildClips(ClipSource[] sources, Dictionary<string, List<string>> paths)
         {
             var clips = new List<AnimationClip>();
             if (sources == null) return clips;
@@ -229,11 +342,14 @@ namespace PSD2Live.UnityExport
                     var chosenPath = new Dictionary<string, string>();
                     foreach (var track in source.tracks)
                     {
-                        if (!paths.TryGetValue(track.mesh, out var path) || track.times == null || track.times.Length == 0) continue;
-                        var key = path + "\n" + track.shape;
-                        if (chosen.TryGetValue(key, out var current) && current.times.Length >= track.times.Length) continue;
-                        chosen[key] = track;
-                        chosenPath[key] = path;
+                        if (!paths.TryGetValue(track.mesh, out var meshPaths) || track.times == null || track.times.Length == 0) continue;
+                        foreach (var path in meshPaths)
+                        {
+                            var key = path + "\n" + track.shape;
+                            if (chosen.TryGetValue(key, out var current) && current.times.Length >= track.times.Length) continue;
+                            chosen[key] = track;
+                            chosenPath[key] = path;
+                        }
                     }
                     foreach (var pair in chosen)
                     {
@@ -428,6 +544,7 @@ namespace PSD2Live.UnityExport
         public class MeshSource
         {
             public string id;
+            [NonSerialized] public string trackHostId;
             public int texture;
             public int sortingOrder;
             public Tint tint;

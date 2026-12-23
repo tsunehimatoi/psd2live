@@ -4,6 +4,7 @@ import io.github.psd2live.format.compile.*
 import io.github.psd2live.format.eval.IrRotationWorld
 import io.github.psd2live.format.eval.buildBoneWorld
 import io.github.psd2live.format.eval.buildDeformerWorlds
+import io.github.psd2live.format.eval.restInfluenceIntensity
 import io.github.psd2live.format.eval.rotationXform
 import io.github.psd2live.format.model.*
 import java.math.BigDecimal
@@ -49,24 +50,28 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 			val host = meshById[meshId] ?: return@mapValues emptyList()
 			slices.filter { slicePage(ir, host, it) in ir.textures.pages.indices }
 		}.filterValues { it.isNotEmpty() }
+		val explicitRenderIds = HashSet<String>().also { collectRenderRootIds(ir.renderRoot, it) }
+		val keepHostWithSlices = HashSet<String>()
 		val meshes = ir.meshes.filter { mesh ->
 			if (mesh.geometry == null) return@filter false
 			val allSlices = allVisibleSlicesByHost[mesh.id].orEmpty()
+			val hostTextured = mesh.visible && (ir.textures.bindings[mesh.id] ?: mesh.page) in ir.textures.pages.indices
 			if (allSlices.isNotEmpty()) {
-				slicesByHost[mesh.id].orEmpty().isNotEmpty()
+				val keepHost = hostTextured && explicitRenderIds.isNotEmpty() && mesh.id in explicitRenderIds
+				if (keepHost) keepHostWithSlices += mesh.id
+				keepHost || slicesByHost[mesh.id].orEmpty().isNotEmpty()
 			} else {
-				mesh.visible && (ir.textures.bindings[mesh.id] ?: mesh.page) in ir.textures.pages.indices
+				hostTextured
 			}
 		}
 		require(meshes.isNotEmpty()) { "No textured meshes to export" }
 		val pages = buildList {
 			for (mesh in meshes) {
 				val slices = slicesByHost[mesh.id].orEmpty()
-				if (slices.isNotEmpty()) {
-					for (slice in slices) slicePage(ir, mesh, slice).takeIf { it in ir.textures.pages.indices }?.let(::add)
-				} else {
+				if (slices.isEmpty() || mesh.id in keepHostWithSlices) {
 					(ir.textures.bindings[mesh.id] ?: mesh.page).takeIf { it in ir.textures.pages.indices }?.let(::add)
 				}
+				for (slice in slices) slicePage(ir, mesh, slice).takeIf { it in ir.textures.pages.indices }?.let(::add)
 			}
 		}.distinct().sorted()
 		require(pages.all { it in ir.textures.pages.indices && ir.textures.pages[it].png.size > 0 }) { "Texture pages have no pixels" }
@@ -81,7 +86,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 			if (opacityVaries(meshes, bake)) losses += LossEntry("*", Feature.TIMELINE, Handling.DROPPED,
 				note = "Opacity curves are not written; each mesh keeps its rest opacity")
 			val clips = if (options.flag("clips", true)) ir.clips else emptyList()
-			Document(options.baseName, ir, meshes, slicesByHost, pages, bake, session, scale, fps, clips)
+			Document(options.baseName, ir, meshes, slicesByHost, keepHostWithSlices, pages, bake, session, scale, fps, clips)
 		}
 		val script = UnityTarget::class.java.getResourceAsStream("/unity/Psd2LiveUnityImporter.cs")?.readBytes()
 			?: error("Unity importer script is missing from resources")
@@ -113,6 +118,13 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 			?: ir.textures.bindings[host.id]
 			?: host.page
 
+	private fun collectRenderRootIds(node: RenderNode, out: MutableSet<String>) {
+		when (node) {
+			is RenderMesh -> out += node.id
+			is RenderGroup -> node.children.forEach { collectRenderRootIds(it, out) }
+		}
+	}
+
 	private class BoneExport(
 		val id: String,
 		val name: String,
@@ -130,6 +142,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 
 	private class Document(
 		val name: String, val ir: RigIR, val meshes: List<Mesh>, val slicesByHost: Map<String, List<SurfaceSlice>>,
+		val keepHostWithSlices: Set<String>,
 		val pages: List<Int>, val bake: ParameterBake, val session: GeometrySession,
 		val scale: Float, val fps: Float, val clips: List<Clip>,
 	) {
@@ -239,7 +252,8 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 			val perVertex = Array(vCount) { LinkedHashMap<Int, Float>() }
 			for (inf in boneInfs) {
 				val bIdx = boneIndex.getValue((inf.source as InfluenceSource.Bone).boneId)
-				val scaleW = inf.intensity
+				val scaleW = restInfluenceIntensity(ir, inf)
+				if (scaleW <= 1e-5f) continue
 				if (inf.vertexIndices.size == 0) {
 					val limit = minOf(vCount, inf.weights.size)
 					for (v in 0 until limit) {
@@ -441,8 +455,21 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 				}
 				if (slices.isNotEmpty()) {
 					append(",\"subMeshes\":[")
-					slices.forEachIndexed { subIndex, slice ->
-						if (subIndex > 0) append(',')
+					var emitted = 0
+					if (mesh.id in keepHostWithSlices) {
+						val hPage = ir.textures.bindings[mesh.id] ?: mesh.page
+						append("{\"id\":").append(jsonString(mesh.id))
+						append(",\"texture\":").append(pageIndex.getValue(hPage))
+						append(",\"sortingOrder\":").append(emitted++)
+						append(",\"tint\":{\"r\":").append(jsonFloat(color[0]))
+						append(",\"g\":").append(jsonFloat(color[1]))
+						append(",\"b\":").append(jsonFloat(color[2]))
+						append(",\"a\":").append(jsonFloat(color[3])).append('}')
+						append(",\"triangles\":").append(geometry.indices.shared().joinToString(",", "[", "]"))
+						append('}')
+					}
+					slices.forEachIndexed { _, slice ->
+						if (emitted > 0) append(',')
 						val sPage = ir.textures.bindings[slice.id]
 							?: slice.page.takeIf { it >= 0 }
 							?: ir.textures.bindings[mesh.id]
@@ -450,7 +477,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 						val sOpacity = rest.opacity[slice.id] ?: slice.opacity
 						append("{\"id\":").append(jsonString(slice.id))
 						append(",\"texture\":").append(pageIndex.getValue(sPage))
-						append(",\"sortingOrder\":").append(subIndex)
+						append(",\"sortingOrder\":").append(emitted++)
 						append(",\"tint\":{\"r\":").append(jsonFloat(slice.multiply.red))
 						append(",\"g\":").append(jsonFloat(slice.multiply.green))
 						append(",\"b\":").append(jsonFloat(slice.multiply.blue))
@@ -518,10 +545,15 @@ private fun extraUnityAxes(ir: RigIR, base: List<BakeAxis>): List<BakeAxis> {
 	fun shapes(bindings: List<BlendBinding<*>>) = bindings.forEach { b ->
 		val set = keys.getOrPut(b.parameter) { HashSet() }
 		for (i in 0 until b.keys.size) set += b.keys[i]
+		b.limits.forEach { lim ->
+			val lset = keys.getOrPut(lim.parameter) { HashSet() }
+			lim.points.forEach { pt -> lset += pt.value }
+		}
 	}
 	for (bone in ir.bones) { grid(bone.pivot); shapes(bone.shapes) }
 	for (mesh in ir.meshes) for (inf in mesh.influences) {
 		inf.intensityChannels.forEach(::grid)
+		inf.intensityModulators.forEach { mod -> grid(mod.track); shapes(mod.shapes) }
 		grid(inf.localOffsets)
 		shapes(inf.localShapes)
 	}
