@@ -51,4 +51,37 @@ internal object ModifierAuthorEdits {
         val appended = append(stack, normalized)
         return appended to appended.instances.last().id
     }
+
+    /**
+     * Reuse or insert an explicit manual-adjustment stage immediately after [afterId] (or reuse [afterId]
+     * itself when it is already an enabled non-baseline manual stage). Keeps procedural modifiers free of
+     * hidden overrides while preserving deterministic evaluation order.
+     */
+    fun ensureAfter(stack: RigModifierStack, afterId: String, targets: List<ModifierTarget>): Pair<RigModifierStack, String> {
+        val normalized = targets.distinct()
+        val idx = stack.index(afterId)
+        val at = stack.instances[idx]
+        fun reusable(inst: RigModifierInstance?): Boolean =
+            inst != null && inst.type == TYPE && inst.enabled && inst.id in stack.appliedNodes &&
+                stack.overrides[inst.id].orEmpty().none { "mesh_baseline" in it }
+        fun expand(index: Int): Pair<RigModifierStack, String> {
+            val inst = stack.instances[index]
+            if (inst.targets.containsAll(normalized)) return stack to inst.id
+            val merged = (inst.targets + normalized).distinct()
+            val updatedInstance = inst.copy(targets = merged)
+            val updatedNode = stack.appliedNodes.getValue(inst.id).let { node ->
+                node.copy(capability = node.capability.copy(targets = merged))
+            }
+            val next = stack.copy(
+                instances = stack.instances.toMutableList().apply { set(index, updatedInstance) },
+                appliedNodes = stack.appliedNodes + (inst.id to updatedNode),
+            )
+            return next to inst.id
+        }
+        if (reusable(at)) return expand(idx)
+        val following = stack.instances.getOrNull(idx + 1)
+        if (reusable(following)) return expand(idx + 1)
+        val inserted = insert(stack, normalized, index = idx + 1)
+        return inserted to inserted.instances[idx + 1].id
+    }
 }

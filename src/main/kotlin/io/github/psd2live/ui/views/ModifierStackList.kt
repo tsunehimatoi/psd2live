@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -55,7 +56,10 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
     ordering: Boolean, enabled: Boolean, selectedId: String?,
     upgradesById: Map<String, ModifierUpgradeCandidate> = emptyMap(),
     activeEditStage: String = "final",
+    scrollToId: String? = null,
     onRequestApply: (String) -> Unit = {},
+    onInsertManualAfter: (Int) -> Unit = {},
+    onExtractOverrides: (String) -> Unit = {},
     onSelect: (String) -> Unit) {
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
@@ -101,6 +105,15 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
     val orderById = remember(stack) {
         HashMap<String, Int>(stack.instances.size).apply {
             stack.instances.forEachIndexed { idx, inst -> put(inst.id, idx + 1) }
+        }
+    }
+    val cursorOrderNumber = remember(activeEditStage, orderById, stack.instances.size) {
+        when {
+            activeEditStage == "base" -> 0
+            activeEditStage == "final" || activeEditStage == "auto" -> stack.instances.size + 1
+            activeEditStage.startsWith("modifier:") -> orderById[activeEditStage.removePrefix("modifier:")] ?: (stack.instances.size + 1)
+            activeEditStage.startsWith("after:") -> orderById[activeEditStage.removePrefix("after:")] ?: (stack.instances.size + 1)
+            else -> stack.instances.size + 1
         }
     }
     val childrenByParent = remember(nodes) { nodes.groupBy { it.parent } }
@@ -160,6 +173,14 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
             visit(null, 0)
         }
         result
+    }
+
+    LaunchedEffect(scrollToId, visible.size, ordering) {
+        val target = scrollToId ?: return@LaunchedEffect
+        val idx = visible.indexOfFirst { it.node.id == target }
+        if (idx >= 0) {
+            listState.animateScrollToItem(if (ordering) idx + 1 else idx)
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -229,6 +250,17 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                 state = listState,
                 modifier = Modifier.fillMaxSize().padding(end = Spacing.Margin),
             ) {
+                if (ordering) {
+                    item(key = "__stage_anchor_base__", contentType = "stage_anchor") {
+                        StageBoundaryAnchorRow(
+                            label = tr("editor.deformation.stage.base.anchor"),
+                            tooltip = tr("editor.deformation.stage.base.desc"),
+                            active = activeEditStage == "base",
+                            enabled = enabled,
+                            onClick = { vm.changeGeometryEditStage("base") },
+                        )
+                    }
+                }
                 items(
                     items = visible,
                     key = { it.node.id },
@@ -287,19 +319,23 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                             val conflict = conflicts[instance.id] ?: ModifierConflict.NONE
                             val guideColor = colors.divider.copy(alpha = 0.45f)
                             val accentColor = colors.accent
+                            val isLockedApplied = stack.isLockedApplied(instance.id)
+                            val isAuthorStage = instance.type == ModifierAuthorEdits.TYPE
+                            val isEditingStage = activeEditStage == "modifier:${instance.id}" || activeEditStage == "after:${instance.id}"
+                            val isDownstream = entry.orderNumber > cursorOrderNumber
+                            val hasLegacyOverrides = !isAuthorStage && stack.overrides[instance.id].orEmpty().isNotEmpty()
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(25.dp)
+                                    .alpha(if (isDownstream) 0.5f else 1f)
                                     .background(when {
                                         isSelected -> colors.selection
+                                        isEditingStage -> colors.accent.copy(alpha = 0.08f)
                                         hovered && !drag.isDragging -> colors.controlHover
                                         else -> Color.Transparent
                                     })
                                     .drawBehind {
-                                        if (isSelected) {
-                                            drawRect(accentColor, topLeft = Offset.Zero, size = androidx.compose.ui.geometry.Size(2.dp.toPx(), size.height))
-                                        }
                                         for (level in 1..depth) {
                                             val x = (4 + (level - 1) * 8 + 4).dp.toPx()
                                             drawLine(guideColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
@@ -330,9 +366,6 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                         modifier = Modifier.widthIn(min = 14.dp),
                                     )
                                 }
-                                val isLockedApplied = stack.isLockedApplied(instance.id)
-                                val isAuthorStage = instance.type == ModifierAuthorEdits.TYPE
-                                val isEditingStage = activeEditStage == "modifier:${instance.id}"
                                 CompactCheckbox(instance.enabled && status !in setOf("failed", "missing_dependency", "missing_plugin"), { value -> vm.editModifier("modifier_enable", buildJsonObject {
                                     put("id", instance.id); put("enabled", value)
                                 }) }, enabled = enabled && !isLockedApplied)
@@ -362,6 +395,22 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                             style = typography.caption.copy(fontSize = 9.5.sp),
                                             color = colors.accent,
                                             maxLines = 1,
+                                        )
+                                    }
+                                }
+                                if (status == "active" && (ordering || hovered || isEditingStage)) {
+                                    val stageTarget = if (isAuthorStage) "modifier:${instance.id}" else "after:${instance.id}"
+                                    CompactIconButton(
+                                        onClick = {
+                                            vm.changeGeometryEditStage(if (isEditingStage) "final" else stageTarget)
+                                        },
+                                        enabled = enabled,
+                                        tooltip = tr(if (isEditingStage) "modifier.stage.returnFinal" else "modifier.stage.editHere"),
+                                        size = 20.dp,
+                                    ) {
+                                        IconPin(
+                                            pinned = isEditingStage,
+                                            tint = if (isEditingStage) colors.accent else colors.textMuted,
                                         )
                                     }
                                 }
@@ -479,21 +528,48 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                             if (menu == instance.id) {
                                 val isApplied = instance.id in stack.appliedNodes
                                 val isLocked = stack.isLockedApplied(instance.id)
-                                val rowCount = if (isLocked) 2 else 4
+                                val stageTarget = if (isAuthorStage) "modifier:${instance.id}" else "after:${instance.id}"
+                                val canRestore = status == "missing_plugin" && upgradesById[instance.id] != null
+                                val menuItems = buildList<String> {
+                                    add("editHere")
+                                    add("insertManual")
+                                    if (canRestore) add("restore")
+                                    if (hasLegacyOverrides) add("extractOverrides")
+                                    add("apply")
+                                    if (!isLocked) {
+                                        add("toggle")
+                                        add("remove")
+                                    }
+                                }
                                 PressMenu(expanded = true, press = menuOffset, onDismissRequest = { menu = null }) {
-                                    GlidingColumn(Modifier.width(IntrinsicSize.Max), rowCount, highlights = { true }) { rowIndex ->
-                                        when (rowIndex) {
-                                            0 -> FloatingMenuRow(
+                                    GlidingColumn(Modifier.width(IntrinsicSize.Max), menuItems.size, highlights = { true }) { rowIndex ->
+                                        when (menuItems[rowIndex]) {
+                                            "editHere" -> FloatingMenuRow(
                                                 label = tr("modifier.stage.editHere"),
-                                                onClick = { menu = null; vm.changeGeometryEditStage("modifier:${instance.id}") },
+                                                onClick = { menu = null; vm.changeGeometryEditStage(stageTarget) },
                                                 enabled = enabled && status == "active",
                                             )
-                                            1 -> FloatingMenuRow(
+                                            "insertManual" -> FloatingMenuRow(
+                                                label = tr("modifier.authorEdits.insertBelow"),
+                                                onClick = { menu = null; onInsertManualAfter(entry.orderNumber) },
+                                                enabled = enabled,
+                                            )
+                                            "restore" -> FloatingMenuRow(
+                                                label = tr("modifier.recovery.restoreCurrent"),
+                                                onClick = { menu = null; vm.upgradeModifier(instance.id) },
+                                                enabled = enabled,
+                                            )
+                                            "extractOverrides" -> FloatingMenuRow(
+                                                label = tr("modifier.overrides.extract"),
+                                                onClick = { menu = null; onExtractOverrides(instance.id) },
+                                                enabled = enabled,
+                                            )
+                                            "apply" -> FloatingMenuRow(
                                                 label = tr(if (isApplied) "modifier.apply.mergeToBase" else "modifier.apply.menu"),
                                                 onClick = { menu = null; onRequestApply(instance.id) },
                                                 enabled = enabled && (isApplied || instance.enabled),
                                             )
-                                            2 -> FloatingMenuRow(
+                                            "toggle" -> FloatingMenuRow(
                                                 label = tr(if (instance.enabled) "modifier.disable" else "modifier.enable"),
                                                 onClick = {
                                                     menu = null
@@ -522,9 +598,96 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                         }
                     }
                 }
+                if (ordering) {
+                    item(key = "__stage_anchor_final__", contentType = "stage_anchor") {
+                        StageBoundaryAnchorRow(
+                            label = tr("editor.deformation.stage.final.anchor"),
+                            tooltip = tr("editor.deformation.stage.final.desc"),
+                            active = activeEditStage == "final" || activeEditStage == "auto",
+                            enabled = enabled,
+                            onClick = { vm.changeGeometryEditStage("final") },
+                        )
+                    }
+                }
             }
             VerticalScrollbar(rememberScrollbarAdapter(listState), Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp))
             ParameterDragPreview(drag, preview)
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StageBoundaryAnchorRow(
+    label: String,
+    tooltip: String,
+    active: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalToolColors.current
+    val typography = LocalToolTypography.current
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    TooltipArea(
+        tooltip = {
+            Surface(
+                color = colors.panelElevated,
+                shape = RoundedCornerShape(Corners.Control),
+                border = BorderStroke(1.dp, colors.border),
+                elevation = 4.dp,
+            ) {
+                Text(
+                    text = tooltip,
+                    style = typography.caption.copy(fontSize = 10.sp),
+                    color = colors.textPrimary,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp).widthIn(max = 260.dp),
+                )
+            }
+        },
+        delayMillis = Motion.TooltipDelay,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp)
+                .background(
+                    when {
+                        active -> colors.accent.copy(alpha = 0.14f)
+                        hovered && enabled -> colors.controlHover
+                        else -> colors.panelElevated.copy(alpha = 0.45f)
+                    },
+                )
+                .hoverable(interaction)
+                .handCursor(enabled)
+                .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = label,
+                style = typography.caption.copy(fontSize = 10.5.sp),
+                color = if (active) colors.accent else colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (active) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(Corners.Control))
+                        .background(colors.accent.copy(alpha = 0.18f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = tr("modifier.stage.activeBadge"),
+                        style = typography.caption.copy(fontSize = 9.5.sp),
+                        color = colors.accent,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }

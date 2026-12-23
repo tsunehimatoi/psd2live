@@ -306,7 +306,13 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                 validateEdit = { index, before, previousModel, candidate, model ->
                     val edit = resolvedEdits[index] ?: edits[index]
                     try {
-                        if (edit.operation == WorkspaceModifierUpgrade.OPERATION) WorkspaceModifierUpgrade.validateUpgrade(before, candidate, model)
+                        if (edit.operation == WorkspaceModifierUpgrade.OPERATION) WorkspaceModifierUpgrade.validateUpgrade(
+                            before,
+                            previousModel,
+                            candidate,
+                            model,
+                            isUpgradeAll = edit.request["upgrade_all"]?.jsonPrimitive?.booleanOrNull == true,
+                        )
                         if (WorkspaceMaterialEdits.targetedPlacement(edit)) WorkspaceMaterialEdits.validatePlacement(edit, before, candidate, model)
                         else WorkspaceAssetLayerEdits.validatePlacement(edit, before, previousModel, candidate, model)
                     } catch (failure: Exception) {

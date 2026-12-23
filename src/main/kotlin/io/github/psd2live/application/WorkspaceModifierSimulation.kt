@@ -65,7 +65,8 @@ internal object WorkspaceModifierSimulation {
 
     fun prepare(document: WorkspaceDocument, stack: RigModifierStack, work: WorkspaceRasterWork,
                 allowRebake: Boolean = true, validatedPrefix: Int = 0, isolateFailures: Boolean = true,
-                pipeline: PSD2LivePipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }, evaluated: RigPreviewModel? = null): RigModifierStack {
+                pipeline: PSD2LivePipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }, evaluated: RigPreviewModel? = null,
+                preserveManualBakes: Boolean = false): RigModifierStack {
         require(validatedPrefix in 0..stack.instances.size)
         pipeline.reuseModifierInputs(evaluated)
         var next = stack
@@ -106,7 +107,8 @@ internal object WorkspaceModifierSimulation {
             val availableMotions = upstream.clips.mapTo(HashSet()) { it.id }
             if (source.trainingClips.keys.any { it !in availableMotions }) continue
             if (source.bake != null && !SimBake.stale(RigIrMapper.toIr(weighted), source) &&
-                RigModifierInput.simulationMatches(upstream, source, instance.inputFingerprint)) {
+                (RigModifierInput.simulationMatches(upstream, source, instance.inputFingerprint) ||
+                    (!source.autoBake && preserveManualBakes))) {
                 if (instance.inputFingerprint != fingerprint) next = next.update(instance.id) { it.copy(inputFingerprint = fingerprint) }
                 continue
             }

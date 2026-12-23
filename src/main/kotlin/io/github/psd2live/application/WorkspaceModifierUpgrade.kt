@@ -36,7 +36,7 @@ internal object WorkspaceModifierUpgrade {
             if (instance.id in stack.appliedNodes) return@mapNotNull null
             val current = instance.plugin ?: return@mapNotNull null
             val latest = findLatestRunnable(instance, current, runnable, store) ?: return@mapNotNull null
-            if (!isUpgrade(current, latest.reference, store)) return@mapNotNull null
+            if (!isUpgrade(instance, current, latest.reference, store)) return@mapNotNull null
             ModifierUpgradeCandidate(
                 instanceId = instance.id,
                 type = instance.type,
@@ -59,13 +59,21 @@ internal object WorkspaceModifierUpgrade {
             val candidates = detect(stack, store)
             if (candidates.isEmpty()) return stack
             val runnable = store.runnablePackages()
+            val evaluator = io.github.psd2live.core.modifier.RigModifierAlgorithms.evaluator()
             return candidates.fold(stack) { acc, candidate ->
                 val instance = acc.instances[acc.index(candidate.instanceId)]
                 val pkg = runnable.firstOrNull { it.reference == candidate.latestRef }
                     ?: store.findRunnable(candidate.latestRef)
-                    ?: error("Target plugin package is not runnable: ${candidate.latestRef.id}@${candidate.latestRef.version}")
+                    ?: return@fold acc
                 val targetAlgVersion = matchingAlgorithm(pkg, instance)?.version ?: instance.version
-                acc.rebind(instance.id, candidate.latestRef, targetAlgVersion)
+                val rebound = acc.rebind(instance.id, candidate.latestRef, targetAlgVersion)
+                if (runCatching { evaluator.validateOrder(rebound) }.isSuccess) {
+                    rebound
+                } else {
+                    relocateAfterRequiredProviders(rebound, instance.id, evaluator)
+                        ?.takeIf { runCatching { evaluator.validateOrder(it) }.isSuccess }
+                        ?: acc
+                }
             }
         }
         val instanceId = requireNotNull(request["instance_id"]?.jsonPrimitive?.contentOrNull) {
@@ -98,7 +106,7 @@ internal object WorkspaceModifierUpgrade {
             ) { "No available runnable version $targetVersion for plugin ${current.id}" }
         } else {
             val latest = findLatestRunnable(instance, current, runnable, store) ?: return stack
-            if (!isUpgrade(current, latest.reference, store)) return stack
+            if (!isUpgrade(instance, current, latest.reference, store)) return stack
             latest
         }
         if (targetPkg.reference == current) return stack
@@ -110,6 +118,14 @@ internal object WorkspaceModifierUpgrade {
         before: WorkspaceDocument,
         candidate: WorkspaceDocument,
         model: RigPreviewModel,
+    ) = validateUpgrade(before, null, candidate, model, isUpgradeAll = false)
+
+    fun validateUpgrade(
+        before: WorkspaceDocument,
+        beforeModel: RigPreviewModel?,
+        candidate: WorkspaceDocument,
+        model: RigPreviewModel,
+        isUpgradeAll: Boolean = false,
     ) {
         val beforeStack = before.rigEdits.modifierStack?.let(RigModifierStack::fromJson) ?: return
         val afterStack = candidate.rigEdits.modifierStack?.let(RigModifierStack::fromJson) ?: return
@@ -119,17 +135,61 @@ internal object WorkspaceModifierUpgrade {
             prev != null && (prev.plugin != after.plugin || prev.version != after.version)
         }.mapTo(HashSet()) { it.id }
         if (upgradedIds.isEmpty()) return
+        val beforeEntries = beforeModel?.modifierEvaluation?.entries.orEmpty().associateBy { it.instance.id }
         val afterEntries = model.modifierEvaluation?.entries.orEmpty().associateBy { it.instance.id }
         for (id in upgradedIds) {
             val instance = afterStack.instances.firstOrNull { it.id == id } ?: continue
             if (!instance.enabled) continue
-            val entry = afterEntries[id]
-            if (entry != null && entry.status != ModifierStatus.ACTIVE) {
-                throw IllegalArgumentException(
-                    "Upgrading modifier $id failed (${entry.status.name.lowercase()}): ${entry.error ?: entry.missingDependencies.joinToString()}",
-                )
+            val entry = afterEntries[id] ?: continue
+            if (entry.status == ModifierStatus.ACTIVE) continue
+            val prevStatus = beforeEntries[id]?.status
+            // Do not reject an upgrade batch because of a pre-existing broken/missing modifier
+            // (e.g. a deleted target layer or missing parameter). Always reject regressions of
+            // previously active modifiers.
+            if (prevStatus != null && prevStatus != ModifierStatus.ACTIVE) {
+                if (isUpgradeAll || prevStatus != ModifierStatus.MISSING_PLUGIN || entry.status == ModifierStatus.MISSING_DEPENDENCY) {
+                    continue
+                }
+            }
+            throw IllegalArgumentException(
+                "Upgrading modifier $id failed (${entry.status.name.lowercase()}): ${entry.error ?: entry.missingDependencies.joinToString()}",
+            )
+        }
+    }
+
+    private fun relocateAfterRequiredProviders(
+        stack: RigModifierStack,
+        instanceId: String,
+        evaluator: io.github.psd2live.core.modifier.RigModifierEvaluator,
+    ): RigModifierStack? {
+        val registry = io.github.psd2live.core.modifier.RigModifierAlgorithms.registry
+        val idx = stack.index(instanceId)
+        val instance = stack.instances[idx]
+        val definition = registry.definitionOrNull(instance) ?: return null
+        if (definition.requires.isEmpty()) return null
+        val providers = runCatching { definition.providers(instance) }.getOrDefault(emptyMap())
+        var requiredAfterIndex = idx
+        for (req in definition.requires) {
+            val explicitProvider = providers[req]
+            for (target in instance.targets) {
+                val earlier = stack.appliedCapabilities.any {
+                    registry.provides(it, req) && target in it.targets && (explicitProvider == null || it.id == explicitProvider)
+                } || stack.instances.take(idx).any { cand ->
+                    cand.enabled && target in cand.targets && (explicitProvider == null || cand.id == explicitProvider) &&
+                        (stack.appliedNodes[cand.id]?.capability?.let { registry.provides(it, req) } ?: registry.provides(cand, req))
+                }
+                if (earlier) continue
+                val laterIdx = stack.instances.indexOfLast { cand ->
+                    cand.enabled && cand.id != instanceId && target in cand.targets &&
+                        (explicitProvider == null || cand.id == explicitProvider) &&
+                        (stack.appliedNodes[cand.id]?.capability?.let { registry.provides(it, req) } ?: registry.provides(cand, req))
+                }
+                if (laterIdx > requiredAfterIndex) requiredAfterIndex = laterIdx
             }
         }
+        if (requiredAfterIndex <= idx) return null
+        val moved = stack.move(instanceId, requiredAfterIndex)
+        return moved.takeIf { runCatching { evaluator.validateOrder(it) }.isSuccess }
     }
 
     private fun matchingAlgorithm(pkg: InstalledModifierPlugin, instance: RigModifierInstance): ModifierPluginAlgorithm? =
@@ -155,6 +215,7 @@ internal object WorkspaceModifierUpgrade {
         )
 
     private fun isUpgrade(
+        instance: RigModifierInstance,
         current: ModifierPluginReference,
         candidate: ModifierPluginReference,
         store: ModifierPluginStore,
@@ -165,7 +226,9 @@ internal object WorkspaceModifierUpgrade {
         return when {
             cmp > 0 -> true
             cmp < 0 -> false
-            else -> candidate == BuiltinModifierPlugins.entry(current.id)?.reference || store.findRunnable(current) == null
+            // Same semantic version: build-digest differences alone are never upgrades;
+            // only offer rebinding when the current reference is actually unavailable.
+            else -> !io.github.psd2live.core.modifier.ModifierPluginCatalog.available(instance, store)
         }
     }
 }

@@ -434,6 +434,9 @@ internal object WorkspaceDocumentEdits {
         val ordinary = ArrayList<JsonObject>()
         val terminalCommands = ArrayList<JsonObject>()
         val terminalTargets = ArrayList<ModifierTarget>()
+        val afterStageId = if (stage.startsWith("after:")) stage.removePrefix("after:") else null
+        val afterStageCommands = ArrayList<JsonObject>()
+        val afterStageTargets = ArrayList<ModifierTarget>()
         val currentInstanceIds = currentStack.instances.mapTo(HashSet()) { it.id }
 
         fun findMatchingDownstreamStage(afterIndex: Int, command: JsonObject): String? {
@@ -451,6 +454,13 @@ internal object WorkspaceDocumentEdits {
 
         for (command in recorded.commands) {
             val owner = command["generator"]?.jsonPrimitive?.contentOrNull
+            // Explicit "after:<id>" routes into an explicit reorderable manual stage right after <id>,
+            // keeping procedural modifiers free of hidden overrides.
+            if (afterStageId != null && afterStageId in currentInstanceIds) {
+                terminalTargetOf(command)?.let(afterStageTargets::add)
+                afterStageCommands += command
+                continue
+            }
             // Explicit "final" stage always writes into the visible terminal manual-adjustment stage
             // when active modifiers exist, rather than attaching overrides to an unrelated trailing modifier.
             if (stage == "final" && currentStack.instances.any { it.enabled }) {
@@ -490,6 +500,25 @@ internal object WorkspaceDocumentEdits {
                     ordinary += command
                 }
             }
+        }
+        if (afterStageId != null && afterStageCommands.isNotEmpty()) {
+            val effectiveTargets = afterStageTargets.distinct().ifEmpty {
+                currentStack.instances.firstOrNull { it.id == afterStageId }?.targets.orEmpty().ifEmpty {
+                    listOfNotNull(
+                        finalPuppet.drawables.firstOrNull { it.mesh != null }?.let { ModifierTarget("mesh", it.id.raw) }
+                            ?: finalPuppet.deformers.firstOrNull()?.let { ModifierTarget("deformer", it.id.raw) }
+                            ?: finalPuppet.parts.firstOrNull()?.let { ModifierTarget("part", it.id.raw) },
+                    )
+                }
+            }
+            val (updated, authorOwner) = ModifierAuthorEdits.ensureAfter(currentStack, afterStageId, effectiveTargets)
+            currentStack = updated
+            val rewritten = afterStageCommands.map { cmd ->
+                if (GeneratedOverrides.isOverride(cmd) || cmd["generator"]?.jsonPrimitive?.contentOrNull == "modifier:$afterStageId") {
+                    JsonObject(cmd + ("generator" to JsonPrimitive("modifier:$authorOwner")))
+                } else cmd
+            }
+            currentStack = currentStack.withOverrides(authorOwner, currentStack.overrides[authorOwner].orEmpty() + rewritten)
         }
         if (terminalCommands.isNotEmpty()) {
             val effectiveTargets = terminalTargets.distinct().ifEmpty {

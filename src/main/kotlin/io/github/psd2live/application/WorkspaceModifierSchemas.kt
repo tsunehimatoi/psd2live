@@ -200,7 +200,8 @@ internal object WorkspaceModifierSchemas {
                 "skeleton" to s.boolean(), "group" to s.handle(),
                 "richness" to s.choices("base", "minimal", "standard", "full"),
             ), setOf("group"))
-            "modifier_remove", WorkspaceMouthArtwork.USE_OPENING -> s.obj(mapOf("id" to s.handle()))
+            "modifier_remove", "modifier_extract_overrides", WorkspaceMouthArtwork.USE_OPENING -> s.obj(mapOf("id" to s.handle()))
+            "modifier_freeze_ir" -> s.obj(emptyMap())
             "modifier_apply" -> s.obj(mapOf("id" to s.handle(), "scope" to s.choices("prefix", "selected")), setOf("id"))
             WorkspaceModifierUpgrade.OPERATION -> s.union(listOf(
                 s.obj(mapOf("instance_id" to s.handle(), "target_version" to s.handle()), setOf("instance_id")),

@@ -110,14 +110,20 @@ internal object WorkspaceModifierConversion {
     }
 
     /**
-     * Freeze the evaluated legacy model directly into ordinary authored content (checkpoint + empty stack).
-     * Leaves the legacy implicit generator behind so source layers can be edited or removed without re-fitting.
+     * Freeze the currently evaluated/restored model directly into ordinary authored static content
+     * (checkpoint + empty stack). Used by both legacy bake migration and Path 1.3 recovery for
+     * modifier stacks with missing or incompatible plugins.
      */
-    private fun previewBake(document: WorkspaceDocument, model: RigPreviewModel, work: WorkspaceRasterWork): Preview {
+    fun freezeEvaluatedModel(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        work: WorkspaceRasterWork,
+        allowMissingPlugins: Boolean = false,
+    ): WorkspaceDocument {
         work.checkpoint()
-        work.progress(.2f, "Freezing legacy rig into static content")
+        work.progress(.2f, "Freezing rig into static content")
         val config = model.config
-        val compiled = RigIrCompiler.compile(model, tileArt = true, simulations = true)
+        val compiled = RigIrCompiler.compile(model, tileArt = true, simulations = true, allowMissingPlugins = allowMissingPlugins)
         val activePhysics = PhysicsCatalog.active(model)
         val activeIds = activePhysics.mapTo(HashSet()) { it.id }
         val dormantPhysics = document.rigEdits.physicsEdits.filter { it.id !in activeIds }
@@ -206,7 +212,15 @@ internal object WorkspaceModifierConversion {
             motionClips = allClips,
             motionSources = motionSources,
         )
-        val finished = document.copy(settings = settings, rigEdits = overlay)
+        return document.copy(settings = settings, rigEdits = overlay)
+    }
+
+    /**
+     * Freeze the evaluated legacy model directly into ordinary authored content (checkpoint + empty stack).
+     * Leaves the legacy implicit generator behind so source layers can be edited or removed without re-fitting.
+     */
+    private fun previewBake(document: WorkspaceDocument, model: RigPreviewModel, work: WorkspaceRasterWork): Preview {
+        val finished = freezeEvaluatedModel(document, model, work)
 
         work.progress(.6f, "Verifying frozen rig")
         val pipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }

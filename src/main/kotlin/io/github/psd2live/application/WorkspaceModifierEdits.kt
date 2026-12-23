@@ -95,6 +95,11 @@ internal object WorkspaceModifierEdits {
                 if (idx < 0) return
                 idx
             }
+            stage.startsWith("after:") -> {
+                val idx = afterStack.instances.indexOfFirst { it.id == stage.removePrefix("after:") }
+                if (idx < 0) return
+                idx
+            }
             else -> return
         }
         val overwriter = after.modifierEvaluation?.entries.orEmpty()
@@ -112,12 +117,14 @@ internal object WorkspaceModifierEdits {
 
     val supported = setOf("modifier_add", "modifier_add_group", "modifier_update", "modifier_enable",
         "modifier_remove", "modifier_move", "modifier_organize", "modifier_apply", "modifier_convert", "modifier_switch", "modifier_initialize",
+        "modifier_freeze_ir", "modifier_extract_overrides",
         WorkspaceModifierUpgrade.OPERATION, WorkspaceMouthArtwork.USE_OPENING)
 
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
               work: WorkspaceRasterWork = WorkspaceRasterWork.Direct, draftInputs: WorkspaceModifierDraftInputs? = null): WorkspaceDocument {
         if (operation.operation == "modifier_initialize") return WorkspacePresetInitialize.apply(document, operation.request, work, draftInputs)
         if (operation.operation == "modifier_convert") return WorkspaceModifierConversion.convert(document, model, operation.request, work)
+        if (operation.operation == "modifier_freeze_ir") return WorkspaceModifierConversion.freezeEvaluatedModel(document, model, work, allowMissingPlugins = true)
         if (operation.operation == "modifier_switch") return WorkspacePresetSwitch.apply(
             document,
             operation.request.getValue("group").jsonPrimitive.content,
@@ -173,6 +180,7 @@ internal object WorkspaceModifierEdits {
             "modifier_apply" -> return if (request["scope"]?.jsonPrimitive?.contentOrNull == "selected")
                 applySelected(document, model, stack, requireNotNull(id), work)
                 else applyPrefix(document, model, stack, requireNotNull(id), work)
+            "modifier_extract_overrides" -> extractOverrides(stack, requireNotNull(id))
             else -> error("Unsupported modifier edit: ${operation.operation}")
         }
         // Rebuilding every candidate also validates batches. Order checks are cheap enough to fail before rebuilding.
@@ -186,7 +194,8 @@ internal object WorkspaceModifierEdits {
         val simulationPipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
         var prepared = WorkspaceModifierSimulation.prepare(candidate, next, work,
             validatedPrefix = if (candidate == document) WorkspaceModifierSimulation.unchangedPrefix(stack, next) else 0,
-            pipeline = simulationPipeline, evaluated = model)
+            pipeline = simulationPipeline, evaluated = model,
+            preserveManualBakes = operation.operation == WorkspaceModifierUpgrade.OPERATION)
         val preparedPrefix = simulationPipeline.modifierCache.snapshot
         if (preparedPrefix != null && preparedPrefix !== model.modifierEvaluation) draftInputs?.pipeline = simulationPipeline
         if (operation.operation == "modifier_add_group") {
@@ -470,5 +479,22 @@ internal object WorkspaceModifierEdits {
             else "Applying modifiers would change the current result ($fields)"
         }
         return candidate
+    }
+
+    /** Move legacy overrides attached to a procedural modifier into an explicit reorderable manual-edit stage immediately after it. */
+    private fun extractOverrides(stack: RigModifierStack, id: String): RigModifierStack {
+        val idx = stack.index(id)
+        val instance = stack.instances[idx]
+        require(instance.type != ModifierAuthorEdits.TYPE) { "Manual edit stage $id already holds its edits explicitly" }
+        val existing = stack.overrides[id].orEmpty()
+        if (existing.isEmpty()) return stack
+        val inserted = ModifierAuthorEdits.insert(stack, instance.targets, index = idx + 1)
+        val authorId = inserted.instances[idx + 1].id
+        val rewritten = existing.map { cmd ->
+            if (cmd["generator"]?.jsonPrimitive?.contentOrNull == "modifier:$id") {
+                JsonObject(cmd + ("generator" to JsonPrimitive("modifier:$authorId")))
+            } else cmd
+        }
+        return inserted.withOverrides(id, emptyList()).withOverrides(authorId, rewritten)
     }
 }

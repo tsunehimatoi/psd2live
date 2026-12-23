@@ -141,6 +141,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
     }
     val colors = LocalToolColors.current
     var selectedId by remember { mutableStateOf<String?>(null) }
+    var scrollToId by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableIntStateOf(0) }
     var editOrder by rememberSaveable { mutableStateOf(false) }
     var updatingCodeFor by remember { mutableStateOf<RigModifierInstance?>(null) }
@@ -174,26 +175,27 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
         requestApply(last.id, all = true)
     }
     Column(Modifier.fillMaxSize()) {
-        val labels = listOf(tr("modifier.add"), tr("modifier.authorEdits.add"), tr("modifier.switch"), tr("modifier.apply.all"))
-        PanelToolbar(labels = labels, iconCount = 4) { labelsShown ->
+        val labels = listOf(tr("modifier.add"), tr("modifier.switch"), tr("modifier.apply.all"))
+        PanelToolbar(labels = labels, iconCount = 3) { labelsShown ->
             Box {
                 PanelToolButton(labels[0], labelsShown > 0, { vm.openModifierAddition() }, enabled, labels[0]) { IconAdd() }
-                if (vm.modifierAddition?.group == null && vm.modifierAddition != null) ModifierAdditionMenu(state, vm)
+                if (vm.modifierAddition?.group == null && vm.modifierAddition != null) ModifierAdditionMenu(state, vm) { newId ->
+                    selectedId = newId
+                    scrollToId = newId
+                    page = 0
+                }
             }
-            PanelToolButton(
-                label = labels[1],
-                showLabel = labelsShown > 1,
-                onClick = { vm.addManualAdjustmentStage() },
-                enabled = enabled && state.previewModel != null,
-                tooltip = tr("modifier.authorEdits.add.tooltip"),
-            ) { IconDeformPath() }
             Box {
-                PanelToolButton(labels[2], labelsShown > 2, { vm.openModifierAddition(group = true) }, enabled, labels[2]) { IconFolder() }
-                if (vm.modifierAddition?.group != null) ModifierAdditionMenu(state, vm)
+                PanelToolButton(labels[1], labelsShown > 1, { vm.openModifierAddition(group = true) }, enabled, labels[1]) { IconFolder() }
+                if (vm.modifierAddition?.group != null) ModifierAdditionMenu(state, vm) { newId ->
+                    selectedId = newId
+                    scrollToId = newId
+                    page = 0
+                }
             }
             PanelToolButton(
-                label = labels[3],
-                showLabel = labelsShown > 3,
+                label = labels[2],
+                showLabel = labelsShown > 2,
                 onClick = { requestApplyAll() },
                 enabled = canApplyAll,
                 tooltip = tr("modifier.apply.all.tooltip"),
@@ -210,6 +212,46 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                 )
             }
         }
+        val missingPluginIds = remember(stack, reports) {
+            stack.instances.filter { inst ->
+                inst.enabled && reports[inst.id]?.get("status")?.jsonPrimitive?.contentOrNull == "missing_plugin"
+            }.map { it.id }
+        }
+        if (missingPluginIds.isNotEmpty()) {
+            val canRestoreAll = missingPluginIds.any { it in upgradesById }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.warning.copy(alpha = 0.12f))
+                    .padding(horizontal = Spacing.Margin, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
+            ) {
+                Text(
+                    text = tr("modifier.recovery.banner", missingPluginIds.size),
+                    style = LocalToolTypography.current.caption,
+                    color = colors.warning,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (canRestoreAll) {
+                    CompactButton(
+                        text = tr("modifier.recovery.restoreAll"),
+                        onClick = { vm.upgradeAllModifiers() },
+                        enabled = enabled,
+                        height = 20.dp,
+                    )
+                }
+                CompactButton(
+                    text = tr("modifier.recovery.freezeIr"),
+                    onClick = { vm.freezeEvaluatedIr() },
+                    enabled = enabled,
+                    height = 20.dp,
+                )
+            }
+            Divider(color = colors.divider, thickness = 1.dp)
+        }
         var splitWidthPx by remember { mutableIntStateOf(0) }
         Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { if (splitWidthPx != it.width) splitWidthPx = it.width }) {
             val extent = if (splitWidthPx > 0) splitWidthPx.toFloat() else with(density) { 640.dp.toPx() }
@@ -219,51 +261,76 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
             Column(Modifier.weight(listRatio.coerceIn(minimum, maximum)).fillMaxHeight()) {
                 CompactTabBar(listOf(tr("modifier.mode.settings"), tr("modifier.mode.ordering")), if (editOrder) 1 else 0, { editOrder = it == 1 })
                 val activeEditStage = vm.geometryEditStage
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    ModifierStackList(
+                        stack = stack,
+                        reports = reports,
+                        vm = vm,
+                        ordering = editOrder,
+                        enabled = enabled,
+                        selectedId = selected?.id,
+                        upgradesById = upgradesById,
+                        activeEditStage = activeEditStage,
+                        scrollToId = scrollToId,
+                        onRequestApply = { requestApply(it) },
+                        onInsertManualAfter = { index ->
+                            vm.addManualAdjustmentStage(index = index, onCreated = { newId ->
+                                selectedId = newId
+                                scrollToId = newId
+                                page = 0
+                            })
+                        },
+                        onExtractOverrides = { id -> vm.extractModifierOverrides(id) },
+                    ) { selectedId = it; page = 0 }
+                }
+                Divider(color = colors.divider, thickness = 1.dp)
+                val isFinalStage = activeEditStage == "final" || activeEditStage == "auto"
+                val stageSummary = when {
+                    isFinalStage -> tr("editor.deformation.stage.final")
+                    activeEditStage == "base" -> tr("editor.deformation.stage.base")
+                    activeEditStage.startsWith("modifier:") || activeEditStage.startsWith("after:") -> {
+                        val stageId = activeEditStage.substringAfter(':')
+                        val idx = stack.instances.indexOfFirst { it.id == stageId }
+                        val stageInst = stack.instances.getOrNull(idx)
+                        val stageName = stageInst?.config?.get("name")?.jsonPrimitive?.contentOrNull
+                            ?: stageInst?.let { modifierName(it.type) } ?: stageId
+                        if (idx >= 0) "#${idx + 1} $stageName" else stageName
+                    }
+                    else -> tr("editor.deformation.stage.final")
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.panelElevated)
-                        .padding(horizontal = Spacing.Margin, vertical = 3.dp),
+                        .background(if (isFinalStage) colors.panelElevated else colors.accent.copy(alpha = 0.10f))
+                        .padding(horizontal = Spacing.Margin, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
                 ) {
                     Text(
-                        text = tr("editor.deformation.stage"),
+                        text = tr("modifier.stage.cursorStatus", stageSummary),
                         style = LocalToolTypography.current.caption,
-                        color = colors.textMuted,
+                        color = if (isFinalStage) colors.textMuted else colors.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    CompactButton(
-                        text = tr("editor.deformation.stage.base"),
-                        onClick = { vm.changeGeometryEditStage("base") },
-                        enabled = enabled,
-                        isPrimary = activeEditStage == "base",
-                        height = 19.dp,
-                    )
-                    CompactButton(
-                        text = tr("editor.deformation.stage.final"),
-                        onClick = { vm.changeGeometryEditStage("final") },
-                        enabled = enabled,
-                        isPrimary = activeEditStage == "final",
-                        height = 19.dp,
-                    )
-                    if (activeEditStage.startsWith("modifier:")) {
-                        val stageId = activeEditStage.removePrefix("modifier:")
-                        val stageInst = stack.instances.firstOrNull { it.id == stageId }
-                        val stageName = stageInst?.config?.get("name")?.jsonPrimitive?.contentOrNull
-                            ?: stageInst?.let { modifierName(it.type) } ?: stageId
-                        Text(
-                            text = stageName,
-                            style = LocalToolTypography.current.caption,
-                            color = colors.accent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
+                    if (!editOrder) {
+                        CompactButton(
+                            text = tr("modifier.stage.viewInOrder"),
+                            onClick = { editOrder = true },
+                            enabled = enabled,
+                            height = 19.dp,
+                        )
+                    }
+                    if (!isFinalStage) {
+                        CompactButton(
+                            text = tr("modifier.stage.returnFinalShort"),
+                            onClick = { vm.changeGeometryEditStage("final") },
+                            enabled = enabled,
+                            height = 19.dp,
                         )
                     }
                 }
-                ModifierStackList(stack, reports, vm, editOrder, enabled, selected?.id, upgradesById,
-                    activeEditStage = activeEditStage,
-                    onRequestApply = { requestApply(it) }) { selectedId = it; page = 0 }
             }
             Box(Modifier.panelDivider(horizontal = true) { delta ->
                 listRatio = (listRatio.coerceIn(minimum, maximum) + delta / extent).coerceIn(minimum, maximum)
@@ -379,6 +446,29 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                             }
                             when (page) {
                                 0 -> {
+                                    if (status == "missing_plugin") {
+                                        val recoveryUpgrade = upgradesById[selected.id]
+                                        InspectorHint(tr("modifier.recovery.itemHint"), warning = true)
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.Gap)) {
+                                            if (recoveryUpgrade != null) {
+                                                CompactButton(
+                                                    text = tr("modifier.recovery.restoreCurrent"),
+                                                    onClick = { vm.upgradeModifier(selected.id) },
+                                                    enabled = enabled,
+                                                    isPrimary = true,
+                                                    height = 24.dp,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                            CompactButton(
+                                                text = tr("modifier.recovery.freezeIr"),
+                                                onClick = { vm.freezeEvaluatedIr() },
+                                                enabled = enabled,
+                                                height = 24.dp,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                    }
                                     if (isAppliedNode) {
                                         val isAuthorStage = selected.type == ModifierAuthorEdits.TYPE
                                         InspectorHint(tr(if (isAuthorStage)
@@ -410,6 +500,17 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                             modifier = Modifier.fillMaxWidth(),
                                         )
                                     } else {
+                                        val legacyOverrides = stack.overrides[selected.id].orEmpty()
+                                        if (legacyOverrides.isNotEmpty()) {
+                                            InspectorHint(tr("modifier.overrides.legacyHint", legacyOverrides.size))
+                                            CompactButton(
+                                                text = tr("modifier.overrides.extract"),
+                                                onClick = { vm.extractModifierOverrides(selected.id) },
+                                                enabled = enabled,
+                                                height = 24.dp,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
                                         ModifierSourceValues(selected, state, enabled, vm) { updatingCodeFor = it }
                                         ModifierModulePhysicsValues(selected, report, state, enabled, vm)
                                         ModifierNativeValues(selected.type, selected.config, state, enabled, vm, instanceId = selected.id) { config, captured, done ->
@@ -729,6 +830,9 @@ private fun ModifierInfoTab(
     val pluginId = instance.plugin?.id ?: installedPlugin?.reference?.id
     val pluginVersion = instance.plugin?.version ?: installedPlugin?.reference?.version
     val isBuiltin = pluginId == null || pluginId.startsWith("builtin.")
+    val isEmbedded = remember(instance.plugin, pluginRevision) {
+        instance.plugin?.let { ModifierPluginStore.shared.resolveEmbeddedPlugin(it)?.isRunnable == true } == true
+    }
     val description = modifierDescription(instance.type, instance.config["id"]?.jsonPrimitive?.contentOrNull)
 
     RememberedModifierSection(
@@ -741,7 +845,13 @@ private fun ModifierInfoTab(
         }
         InspectorFormRow(tr("modifier.info.source")) {
             Text(
-                text = tr(if (isBuiltin) "modifier.info.source.builtin" else "modifier.info.source.external"),
+                text = tr(
+                    when {
+                        isEmbedded -> "modifier.info.source.embedded"
+                        isBuiltin -> "modifier.info.source.builtin"
+                        else -> "modifier.info.source.external"
+                    },
+                ),
                 style = typography.caption,
                 color = colors.textPrimary,
             )
@@ -1152,7 +1262,11 @@ internal fun ModifierContributions(report: JsonObject, state: PSD2LiveState, vm:
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun ModifierAdditionMenu(state: PSD2LiveState, vm: PSD2LiveViewModel) {
+private fun ModifierAdditionMenu(
+    state: PSD2LiveState,
+    vm: PSD2LiveViewModel,
+    onManualStageCreated: (String) -> Unit = {},
+) {
     val dialog = vm.modifierAddition ?: return
     val groups = dialog.group != null
     if (groups) {
@@ -1233,9 +1347,21 @@ private fun ModifierAdditionMenu(state: PSD2LiveState, vm: PSD2LiveViewModel) {
         val count: Int,
         val conflict: ModifierConflict,
         val customExtension: CustomExtensionEntry? = null,
+        val isManualStage: Boolean = false,
     )
     fun rowsFor(cat: String): List<AddRow> {
         val rows = mutableListOf<AddRow>()
+        if (cat == "advanced") {
+            rows += AddRow(
+                type = ModifierAuthorEdits.TYPE,
+                preset = null,
+                label = tr("modifier.authorEdits"),
+                description = tr("modifier.authorEdits.add.tooltip"),
+                count = 0,
+                conflict = ModifierConflict.NONE,
+                isManualStage = true,
+            )
+        }
         fun add(type: String, preset: String?, label: String) {
             val availability = state.previewModel?.let { dialog.availability(it, type, preset) }
             val conflict = state.previewModel?.let { ModifierConflictAnalysis.additionConflict(it, dialog.targets, type, preset) } ?: ModifierConflict.NONE
@@ -1320,18 +1446,18 @@ private fun ModifierAdditionMenu(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                             val row = activeRows[index]
                             if (!dialog.committing && (selectedRow?.type != row.type || selectedRow?.preset != row.preset)) {
                                 selectedRow = row
-                                if (row.customExtension == null) {
+                                if (row.customExtension == null && !row.isManualStage) {
                                     vm.previewModifierAddition(row.type, null, preset = row.preset)
                                 }
                             }
                         }) { index ->
                         val row = activeRows[index]
-                        val isSelected = if (row.customExtension != null) selectedRow === row else (dialog.type == row.type && dialog.preset == row.preset)
+                        val isSelected = if (row.customExtension != null || row.isManualStage) selectedRow === row else (dialog.type == row.type && dialog.preset == row.preset)
                         FloatingMenuRow(
                             label = row.label,
                             onClick = {
                                 selectedRow = row
-                                if (row.customExtension == null) {
+                                if (row.customExtension == null && !row.isManualStage) {
                                     vm.previewModifierAddition(row.type, null, preset = row.preset)
                                 }
                             },
@@ -1348,8 +1474,9 @@ private fun ModifierAdditionMenu(state: PSD2LiveState, vm: PSD2LiveViewModel) {
         }
         val detailColumn: @Composable () -> Unit = {
             val selectedCustom = selectedRow?.customExtension
-            if (activeType != null || selectedCustom != null) {
-                val displayType = selectedCustom?.algorithm?.type ?: activeType!!
+            val isManualStage = selectedRow?.isManualStage == true
+            if (activeType != null || selectedCustom != null || isManualStage) {
+                val displayType = selectedCustom?.algorithm?.type ?: if (isManualStage) ModifierAuthorEdits.TYPE else activeType!!
                 val activeTitle = selectedRow?.takeIf { it.type == displayType && it.preset == activePreset }?.label
                     ?: selectedCustom?.algorithm?.name
                     ?: modifierName(displayType)
@@ -1435,10 +1562,16 @@ private fun ModifierAdditionMenu(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                     FloatingMenuDivider()
                     Box(Modifier.fillMaxWidth().padding(6.dp)) {
                         val customExt = selectedRow?.customExtension
+                        val manualRow = selectedRow?.isManualStage == true
                         CompactButton(
                             text = tr("modifier.add"),
                             onClick = {
-                                if (customExt != null) {
+                                if (manualRow) {
+                                    vm.addManualAdjustmentStage(onCreated = { newId ->
+                                        vm.dismissModifierAddition()
+                                        onManualStageCreated(newId)
+                                    })
+                                } else if (customExt != null) {
                                     vm.editModifier("modifier_add", buildJsonObject {
                                         put("type", customExt.algorithm.type)
                                         put("version", customExt.algorithm.version)
@@ -1456,7 +1589,7 @@ private fun ModifierAdditionMenu(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                     vm.confirmModifierAddition()
                                 }
                             },
-                            enabled = if (customExt != null) !dialog.committing
+                            enabled = if (customExt != null || manualRow) !dialog.committing
                             else !dialog.loading && dialog.error == null && dialog.plan?.get("entries")?.jsonArray?.isNotEmpty() == true,
                             isPrimary = true,
                             height = 24.dp,
@@ -1468,7 +1601,7 @@ private fun ModifierAdditionMenu(state: PSD2LiveState, vm: PSD2LiveViewModel) {
         }
         Row(Modifier.height(IntrinsicSize.Min)) {
             if (opensLeft) {
-                if (activeType != null || selectedRow?.customExtension != null) {
+                if (activeType != null || selectedRow?.customExtension != null || selectedRow?.isManualStage == true) {
                     detailColumn()
                     Box(Modifier.width(1.dp).fillMaxHeight().background(colors.divider))
                 }
@@ -1483,7 +1616,7 @@ private fun ModifierAdditionMenu(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                     Box(Modifier.width(1.dp).fillMaxHeight().background(colors.divider))
                     itemColumn()
                 }
-                if (activeType != null || selectedRow?.customExtension != null) {
+                if (activeType != null || selectedRow?.customExtension != null || selectedRow?.isManualStage == true) {
                     Box(Modifier.width(1.dp).fillMaxHeight().background(colors.divider))
                     detailColumn()
                 }

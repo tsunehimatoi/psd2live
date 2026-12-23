@@ -31,7 +31,7 @@ internal object ModifierPluginCatalog {
                 fun native(instance: RigModifierInstance): RigModifierInstance {
                     // Reject only consumers of this exact package. An unused incompatible historical
                     // version must not prevent unrelated projects from constructing their registry.
-                    require(ReleasedBindingCompatibility.matchesRequirements(entry.reference, adapter, algorithm) &&
+                    require(adapter.requires == algorithm.requires &&
                         adapter.exclusiveFamily == algorithm.exclusiveFamily &&
                         adapter.composableKinds == algorithm.composableKinds && adapter.provides == algorithm.provides &&
                         (isBuiltin || adapter.changeWrites?.let { allowed -> algorithm.writes.all { it in allowed } } != false)) {
@@ -42,15 +42,10 @@ internal object ModifierPluginCatalog {
                 fun adaptedParameters(instance: RigModifierInstance): List<io.github.psd2live.format.model.Parameter> {
                     val base = adapter.parameters(instance)
                     val manifestRanges = algorithm.parameters.associateBy { it.id }
-                    val isHistoricalBuiltin = isBuiltin && entry.reference != BuiltinModifierPlugins.reference(adapter.type, adapter.version)
                     return base.map { param ->
                         val declared = manifestRanges[param.id]
-                        when {
-                            declared != null -> param.copy(min = declared.min, max = declared.max, default = declared.default)
-                            isHistoricalBuiltin && param.id == "ParamAngleX" -> param.copy(min = -45f, max = 45f, default = 0f)
-                            isHistoricalBuiltin && param.id == "ParamAngleY" -> param.copy(min = -30f, max = 30f, default = 0f)
-                            else -> param
-                        }
+                        if (declared != null) param.copy(min = declared.min, max = declared.max, default = declared.default)
+                        else param
                     }
                 }
                 val worker = object : ContextualModifierAlgorithmPlugin, ModifierOptionalUpstream, ModifierVersionSelection {
@@ -111,18 +106,23 @@ internal object ModifierPluginCatalog {
     fun available(instance: RigModifierInstance, store: ModifierPluginStore = ModifierPluginStore.shared,
                   overlayPackages: List<InstalledModifierPlugin> = emptyList()): Boolean {
         if (instance.plugin == null && instance.type == SkeletonSkinModifier.TYPE && instance.version == 1) return true
-        instance.plugin?.let { exact ->
-            val matched = overlayPackages.firstOrNull { it.reference == exact }
-                ?: store.packages().firstOrNull { it.reference == exact }
-                ?: store.findRunnable(exact)
-            if (matched != null && matched.manifest.algorithms.any { algorithm ->
-                    algorithm.version == instance.version && (algorithm.type == instance.type || instance.type in algorithm.aliases)
-                }) return store.resolution(exact, overlayPackages).available
-        }
         val resolvedVersion = BuiltinModifierPlugins.resolveVersion(instance.type, instance.version, instance.plugin)
         val builtin = BuiltinModifierPlugins.reference(instance.type, resolvedVersion)
+        val plugin = instance.plugin
+        val sameVersionBuiltin = plugin != null &&
+            BuiltinModifierPlugins.isSameVersionBuiltinReference(instance.type, instance.version, plugin)
+        plugin?.let { exact ->
+            if (!sameVersionBuiltin || store.resolveEmbeddedPlugin(exact)?.isRunnable == true) {
+                val matched = overlayPackages.firstOrNull { it.reference == exact }
+                    ?: store.packages().firstOrNull { it.reference == exact }
+                    ?: store.findRunnable(exact)
+                if (matched != null && matched.manifest.algorithms.any { algorithm ->
+                        algorithm.version == instance.version && (algorithm.type == instance.type || instance.type in algorithm.aliases)
+                    }) return store.resolution(exact, overlayPackages).available
+            }
+        }
         val reference = instance.plugin ?: builtin ?: return false
-        val isBuiltin = reference == builtin || BuiltinModifierPlugins.matches(instance)
+        val isBuiltin = reference == builtin || sameVersionBuiltin || BuiltinModifierPlugins.matches(instance)
         if (!isBuiltin) {
             val manifest = (overlayPackages.firstOrNull { it.reference == reference }
                 ?: store.packages().firstOrNull { it.reference == reference }
@@ -138,7 +138,8 @@ internal object ModifierPluginCatalog {
                   store: ModifierPluginStore = ModifierPluginStore.shared,
                   overlayPackages: List<InstalledModifierPlugin> = emptyList()): Boolean {
         if (plugin == null && type == SkeletonSkinModifier.TYPE && version == 1) return true
-        if (plugin != null) {
+        val sameVersionBuiltin = plugin != null && BuiltinModifierPlugins.isSameVersionBuiltinReference(type, version, plugin)
+        if (plugin != null && (!sameVersionBuiltin || store.resolveEmbeddedPlugin(plugin)?.isRunnable == true)) {
             val entry = overlayPackages.firstOrNull { it.reference == plugin }
                 ?: store.packages().firstOrNull { it.reference == plugin }
                 ?: store.findRunnable(plugin)
@@ -151,9 +152,9 @@ internal object ModifierPluginCatalog {
         val resolvedVersion = BuiltinModifierPlugins.resolveVersion(type, version, plugin)
         val builtin = BuiltinModifierPlugins.reference(type, resolvedVersion)
         val reference = plugin?.takeUnless {
-            it.id == "builtin" || BuiltinModifierPlugins.isHistoricalBuiltinReference(type, version, it)
+            it.id == "builtin" || BuiltinModifierPlugins.isHistoricalBuiltinReference(type, version, it) || sameVersionBuiltin
         } ?: builtin
-        return reference?.let { store.resolution(it).available } ?: store.builtinsEnabled()
+        return reference?.let { store.resolution(it, overlayPackages).available } ?: store.builtinsEnabled()
     }
 
     fun algorithm(type: String, version: Int? = null, store: ModifierPluginStore = ModifierPluginStore.shared): Pair<InstalledModifierPlugin, ModifierPluginAlgorithm>? {

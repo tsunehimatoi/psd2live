@@ -356,4 +356,182 @@ class LegacyMigrationAndManualStageTest {
         val stackAfterPart = RigModifierStack.fromJson(afterPartSetDoc.rigEdits.modifierStack!!)
         assertTrue(stackAfterPart.instances.any { it.type == ModifierAuthorEdits.TYPE && it.targets.any { t -> t.kind == "part" && t.id == partId } })
     }
+
+    @Test fun afterStageCreatesExplicitManualStageAndExtractOverridesPreservesIr(): Unit = runBlocking {
+        val doc = legacyProject(withExtraChest = false, withSeeThrough = false, withUserMotion = false)
+        val builder = WorkspacePreviewBuilder()
+        val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { d, prev -> builder.build(d, prev) })
+        val commands = WorkspaceDocumentCommands(runtime)
+        runtime.install(runtime.state.value.state, "after-stage", doc, builder.build(doc))
+        commands.execute(
+            runtime.capture().projectId, runtime.capture().state, "Bake legacy",
+            listOf(WorkspaceDocumentOperation("modifier_convert", buildJsonObject { put("mode", "bake") })),
+            MutationAuthor.USER,
+        )
+        val meshId = runtime.capture().model.rig.puppet.drawables.first { it.mesh != null }.id.raw
+        val swing1 = RigSwingEdit.single("sw1", "Swing 1", SwingKind.LATERAL, listOf(meshId), listOf("ParamSw1"))
+        val swing2 = RigSwingEdit.single("sw2", "Swing 2", SwingKind.LATERAL, listOf(meshId), listOf("ParamSw2"))
+        commands.execute(
+            runtime.capture().projectId, runtime.capture().state, "Add two swings",
+            listOf(
+                WorkspaceDocumentOperation("modifier_add", buildJsonObject {
+                    put("type", "swing"); put("id", "sw1"); put("config", swing1.toJson())
+                    putJsonArray("targets") { addJsonObject { put("kind", "mesh"); put("id", meshId) } }
+                }),
+                WorkspaceDocumentOperation("modifier_add", buildJsonObject {
+                    put("type", "swing"); put("id", "sw2"); put("config", swing2.toJson())
+                    putJsonArray("targets") { addJsonObject { put("kind", "mesh"); put("id", meshId) } }
+                }),
+            ),
+            MutationAuthor.USER,
+        )
+
+        // Editing at after:sw1 must NOT hide overrides on sw1; it inserts an explicit reorderable author stage right after sw1.
+        val snap = runtime.capture()
+        val sourceAtSw1 = GeometryEditStages.resolve(snap.model, "after:sw1").puppet
+        val pts = RigGeometryTools.geometry(sourceAtSw1, "mesh", meshId, emptyMap()).points
+        val moved = pts.copyOf().apply { this[0] += 1.5f }
+        commands.executeJournal(
+            snap.projectId, snap.state, "Edit after sw1",
+            buildJsonArray {
+                addJsonObject {
+                    put("op", "canvas_geometry")
+                    put("kind", "mesh")
+                    put("id", meshId)
+                    put("edit_stage", "after:sw1")
+                    put("correction_mode", "delta")
+                    put("preserve_image", false)
+                    putJsonObject("key") {}
+                    put("points", JsonArray(moved.map(::JsonPrimitive)))
+                }
+            },
+            MutationAuthor.USER,
+        )
+        val afterEditStack = RigModifierStack.fromJson(runtime.capture().document.rigEdits.modifierStack!!)
+        assertTrue(afterEditStack.overrides["sw1"].isNullOrEmpty(), "Procedural modifier sw1 must stay free of hidden overrides")
+        assertEquals(3, afterEditStack.instances.size)
+        assertEquals("sw1", afterEditStack.instances[0].id)
+        assertEquals(ModifierAuthorEdits.TYPE, afterEditStack.instances[1].type)
+        assertEquals("sw2", afterEditStack.instances[2].id)
+        val explicitId = afterEditStack.instances[1].id
+        assertTrue(afterEditStack.overrides[explicitId].orEmpty().isNotEmpty())
+
+        // A second edit at after:sw1 coalesces cleanly into the same explicit manual stage.
+        val snap2 = runtime.capture()
+        val pts2 = RigGeometryTools.geometry(GeometryEditStages.resolve(snap2.model, "after:sw1").puppet, "mesh", meshId, emptyMap()).points
+        val moved2 = pts2.copyOf().apply { this[1] += 2.0f }
+        commands.executeJournal(
+            snap2.projectId, snap2.state, "Second edit after sw1",
+            buildJsonArray {
+                addJsonObject {
+                    put("op", "canvas_geometry")
+                    put("kind", "mesh")
+                    put("id", meshId)
+                    put("edit_stage", "after:sw1")
+                    put("correction_mode", "delta")
+                    put("preserve_image", false)
+                    putJsonObject("key") {}
+                    put("points", JsonArray(moved2.map(::JsonPrimitive)))
+                }
+            },
+            MutationAuthor.USER,
+        )
+        val coalescedStack = RigModifierStack.fromJson(runtime.capture().document.rigEdits.modifierStack!!)
+        assertEquals(3, coalescedStack.instances.size, "Consecutive edits at after:sw1 must coalesce into one manual stage")
+        assertEquals(explicitId, coalescedStack.instances[1].id)
+
+        // Legacy override extraction moves procedural overrides into an explicit stage while keeping compiled IR identical.
+        val snap3 = runtime.capture()
+        val legacyPts = RigGeometryTools.geometry(GeometryEditStages.resolve(snap3.model, "modifier:sw2").puppet, "mesh", meshId, emptyMap()).points
+        val legacyMoved = legacyPts.copyOf().apply { this[0] -= 0.75f }
+        commands.executeJournal(
+            snap3.projectId, snap3.state, "Legacy procedural override on sw2",
+            buildJsonArray {
+                addJsonObject {
+                    put("op", "canvas_geometry")
+                    put("kind", "mesh")
+                    put("id", meshId)
+                    put("edit_stage", "modifier:sw2")
+                    put("correction_mode", "delta")
+                    put("preserve_image", false)
+                    putJsonObject("key") {}
+                    put("points", JsonArray(legacyMoved.map(::JsonPrimitive)))
+                }
+            },
+            MutationAuthor.USER,
+        )
+        val beforeExtract = runtime.capture()
+        assertTrue(RigModifierStack.fromJson(beforeExtract.document.rigEdits.modifierStack!!).overrides["sw2"].orEmpty().isNotEmpty())
+        val irBefore = RigIrCompiler.compile(beforeExtract.model)
+
+        commands.execute(
+            beforeExtract.projectId, beforeExtract.state, "Extract overrides",
+            listOf(WorkspaceDocumentOperation("modifier_extract_overrides", buildJsonObject { put("id", "sw2") })),
+            MutationAuthor.USER,
+        )
+        val afterExtract = runtime.capture()
+        val extractedStack = RigModifierStack.fromJson(afterExtract.document.rigEdits.modifierStack!!)
+        assertTrue(extractedStack.overrides["sw2"].isNullOrEmpty(), "sw2 overrides must be cleared after extraction")
+        assertEquals(ModifierAuthorEdits.TYPE, extractedStack.instances.last().type)
+        assertEquals(irBefore, RigIrCompiler.compile(afterExtract.model), "Extracting overrides must preserve IR identically")
+    }
+
+    @Test fun manualStageReorderingAroundSeeThroughIsDeterministicAcrossRebuildsAndUndo(): Unit = runBlocking {
+        val doc = legacyProject(withExtraChest = false, withSeeThrough = true, withUserMotion = false)
+        val builder = WorkspacePreviewBuilder()
+        val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { d, prev -> builder.build(d, prev) })
+        val commands = WorkspaceDocumentCommands(runtime)
+        runtime.install(runtime.state.value.state, "see-through-order", doc, builder.build(doc))
+
+        // Convert to explicit stack so see-through modifiers are explicit, reorderable nodes.
+        commands.execute(
+            runtime.capture().projectId, runtime.capture().state, "Convert to stack",
+            listOf(WorkspaceDocumentOperation("modifier_convert", buildJsonObject {
+                put("mode", "stack")
+                put("accept_differences", true)
+            })),
+            MutationAuthor.USER,
+        )
+        val stack0 = RigModifierStack.fromJson(requireNotNull(runtime.capture().document.rigEdits.modifierStack))
+        val seeThroughIdx = stack0.instances.indexOfFirst {
+            it.type in setOf(RigModules.EYE_SEE_THROUGH.id, RigModules.BROW_SEE_THROUGH.id)
+        }
+        assertTrue(seeThroughIdx >= 0, "Expected explicit see-through modifier in converted stack: ${stack0.instances.map { it.type }}")
+        val targetMeshId = runtime.capture().model.rig.puppet.drawables.first { it.mesh != null }.id.raw
+
+        // Insert an explicit manual stage right after the see-through modifier.
+        commands.execute(
+            runtime.capture().projectId, runtime.capture().state, "Insert manual after see-through",
+            listOf(WorkspaceDocumentOperation("modifier_add", buildJsonObject {
+                put("id", "manual_st")
+                put("type", ModifierAuthorEdits.TYPE)
+                put("index", seeThroughIdx + 1)
+                putJsonObject("config") { put("name", "Manual After SeeThrough") }
+                putJsonArray("targets") { addJsonObject { put("kind", "mesh"); put("id", targetMeshId) } }
+            })),
+            MutationAuthor.USER,
+        )
+        val afterInsert = runtime.capture()
+        val irAfterInsert = RigIrCompiler.compile(afterInsert.model)
+        assertEquals(irAfterInsert, RigIrCompiler.compile(builder.build(afterInsert.document)), "Rebuild after insert must be deterministic")
+
+        // Move the manual stage before the see-through modifier and verify deterministic rebuild & undo.
+        commands.execute(
+            afterInsert.projectId, afterInsert.state, "Move manual before see-through",
+            listOf(WorkspaceDocumentOperation("modifier_move", buildJsonObject {
+                put("id", "manual_st")
+                put("index", seeThroughIdx)
+            })),
+            MutationAuthor.USER,
+        )
+        val afterMove = runtime.capture()
+        val movedStack = RigModifierStack.fromJson(requireNotNull(afterMove.document.rigEdits.modifierStack))
+        assertEquals("manual_st", movedStack.instances[seeThroughIdx].id)
+        val irAfterMove = RigIrCompiler.compile(afterMove.model)
+        assertEquals(irAfterMove, RigIrCompiler.compile(builder.build(afterMove.document)), "Rebuild after move must be deterministic")
+
+        // Undo restores exact pre-move order and IR.
+        runtime.checkout(afterMove.projectId, afterMove.state, afterInsert.historyHead)
+        assertEquals(irAfterInsert, RigIrCompiler.compile(runtime.capture().model))
+    }
 }

@@ -54,10 +54,20 @@ internal object BuiltinModifierPlugins {
     fun entry(type: String, version: Int): Entry? = byAlgorithm[type to canonicalVersion(type, version)]
     fun entry(id: String): Entry? = entries.firstOrNull { it.reference.id == id }
     fun reference(type: String, version: Int): ModifierPluginReference? = entry(type, version)?.reference
+    fun isSameVersionBuiltinReference(type: String, version: Int, plugin: ModifierPluginReference): Boolean {
+        val resolvedVersion = resolveVersion(type, version, plugin)
+        val canonical = reference(type, resolvedVersion) ?: return false
+        if (plugin.id != canonical.id || plugin.dependencyDigests.isNotEmpty()) return false
+        val pinned = runCatching { ModifierPluginVersion.parse(plugin.version, legacy = true) }.getOrNull() ?: return false
+        val current = runCatching { ModifierPluginVersion.parse(canonical.version, legacy = true) }.getOrNull() ?: return false
+        return pinned == current
+    }
+
     fun matches(instance: RigModifierInstance): Boolean {
         val plugin = instance.plugin ?: return false
         return plugin == reference(instance.type, instance.version) ||
-            isHistoricalBuiltinReference(instance.type, instance.version, plugin)
+            isHistoricalBuiltinReference(instance.type, instance.version, plugin) ||
+            isSameVersionBuiltinReference(instance.type, instance.version, plugin)
     }
 
     /** Bundled and installed entries participate in the same package dependency graph. */

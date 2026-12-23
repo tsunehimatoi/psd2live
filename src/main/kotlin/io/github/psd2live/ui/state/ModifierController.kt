@@ -209,7 +209,15 @@ internal class ModifierController(
             tr("modifier.upgrade.history.all"),
             listOf(io.github.psd2live.application.WorkspaceDocumentOperation(io.github.psd2live.application.WorkspaceModifierUpgrade.OPERATION, request)),
         ) { failure ->
-            if (failure != null) reportError(failure)
+            if (failure != null) {
+                reportError(failure)
+            } else {
+                val afterStack = state().rigEdits.modifierStack?.let(io.github.psd2live.core.modifier.RigModifierStack::fromJson)
+                val remaining = afterStack?.let { io.github.psd2live.application.WorkspaceModifierUpgrade.detect(it) }.orEmpty()
+                if (remaining.isNotEmpty()) {
+                    reportError(tr("modifier.upgrade.partialSkipped", remaining.size))
+                }
+            }
             onComplete(failure)
         }
     }

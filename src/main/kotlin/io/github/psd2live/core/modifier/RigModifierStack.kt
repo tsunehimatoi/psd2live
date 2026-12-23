@@ -115,7 +115,11 @@ internal data class RigModifierStack(
         require(id !in appliedNodes) { "Applied content has no running algorithm to replace" }
         val idx = index(id)
         val updated = instances[idx].copy(plugin = plugin, version = version)
-        return copy(instances = instances.toMutableList().apply { set(idx, updated) }, pendingWeightEdits = pendingWeightEdits - id)
+        return copy(
+            instances = instances.toMutableList().apply { set(idx, updated) },
+            pendingWeightEdits = pendingWeightEdits - id,
+            initializationFailures = initializationFailures - id,
+        )
     }
 
     fun remove(id: String): RigModifierStack {

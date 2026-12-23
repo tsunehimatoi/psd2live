@@ -37,12 +37,16 @@ internal fun registerModifierOperations(registry: WorkspaceOperationRegistry, wo
             "modifier_initialize" -> "Initialize an empty modifier stack after splitting/naming source artwork."
             "modifier_switch" -> "Replace the entire modifier stack with a saved preset from preferences."
             WorkspaceMouthArtwork.USE_OPENING -> "Enable hidden open-mouth artwork for an active fitted Mouth modifier."
+            "modifier_freeze_ir" -> "Freeze the currently evaluated or restored IR directly into ordinary static content and clear the modifier stack (Path 1.3 recovery; undoable)."
+            "modifier_extract_overrides" -> "Extract legacy overrides attached to a procedural modifier into an explicit reorderable manual-edit stage immediately after it."
             WorkspaceModifierUpgrade.OPERATION -> "Upgrade one or all outdated modifier instances to a newer plugin version."
             else -> "Edit explicit modifier stack content in one atomic history commit."
         })) { request, context ->
         startDocumentBatch(workspace, workspace, jobs, id, request.getValue("state").jsonPrimitive.content,
             when (id) {
                 "modifier_convert" -> if (request["mode"]?.jsonPrimitive?.contentOrNull == "bake") "Froze legacy rig to static content" else "Converted model presets"
+                "modifier_freeze_ir" -> "Froze evaluated IR to static content"
+                "modifier_extract_overrides" -> "Extracted manual edits to explicit stage"
                 WorkspaceMouthArtwork.USE_OPENING -> "Used hidden opening artwork"
                 WorkspaceModifierUpgrade.OPERATION -> if (request["upgrade_all"]?.jsonPrimitive?.booleanOrNull == true) {
                     "Upgraded all modifiers"

@@ -52,7 +52,15 @@ class WorkspaceBuiltinPluginsTest {
             assertEquals(registry.definition(legacy), registry.definition(pinned))
             assertNull(RigModifierStack.fromJson(RigModifierStack(instances = listOf(legacy)).toJson()).instances.single().plugin)
             assertEquals(legacy.outputId("对象:é"), pinned.outputId("对象:é"))
-            assertFailsWith<IllegalArgumentException> { registry.definition(pinned.copy(plugin = entry.reference.copy(digest = "0".repeat(64)))) }
+            // Same semantic version with a different build digest resolves to the current host builtin.
+            assertEquals(
+                registry.definition(pinned),
+                registry.definition(pinned.copy(plugin = entry.reference.copy(digest = "0".repeat(64)))),
+            )
+            // Different semantic version with an unknown digest must still be rejected rather than silently rewritten.
+            assertFailsWith<IllegalArgumentException> {
+                registry.definition(pinned.copy(plugin = entry.reference.copy(version = "0.0.1", digest = "0".repeat(64))))
+            }
         }
         assertEquals("modifier:m1:e5afb9e8b1a13ac3a9", RigModifierInstance("m1", "motion", 1, targets).outputId("对象:é"))
     }

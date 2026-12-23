@@ -106,7 +106,8 @@ internal class RigModifierRegistry(definitions: List<RigModifierDefinition>) {
         val resolvedVersion = BuiltinModifierPlugins.resolveVersion(type, version, plugin)
         val canonical = BuiltinModifierPlugins.reference(type, resolvedVersion)
         val historicalBuiltin = plugin != null && BuiltinModifierPlugins.isHistoricalBuiltinReference(type, version, plugin)
-        if (plugin != null && (plugin == canonical || historicalBuiltin || plugin.id == "builtin")) {
+        val sameVersionBuiltin = plugin != null && BuiltinModifierPlugins.isSameVersionBuiltinReference(type, version, plugin)
+        if (plugin != null && (plugin == canonical || historicalBuiltin || sameVersionBuiltin || plugin.id == "builtin")) {
             entries[Triple(type, resolvedVersion, null)]?.let { return it }
         }
         return entries[Triple(type, resolvedVersion, plugin)]

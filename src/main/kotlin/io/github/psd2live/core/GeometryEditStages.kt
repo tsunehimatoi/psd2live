@@ -15,9 +15,13 @@ internal object GeometryEditStages {
         }
         val snapshot = requireNotNull(model.modifierEvaluation) { "Editing stages require an evaluated modifier stack" }
         if (stage == "base") return Resolved(RigIrMapper.fromIr(snapshot.authored), null, null)
-        val id = if (stage == "final") snapshot.entries.lastOrNull { it.status == ModifierStatus.ACTIVE }?.instance?.id
-            ?: return Resolved(RigIrMapper.fromIr(snapshot.authored), null, null)
-        else { require(stage.startsWith("modifier:")) { "Unknown edit stage: $stage" }; stage.removePrefix("modifier:") }
+        val id = when {
+            stage == "final" -> snapshot.entries.lastOrNull { it.status == ModifierStatus.ACTIVE }?.instance?.id
+                ?: return Resolved(RigIrMapper.fromIr(snapshot.authored), null, null)
+            stage.startsWith("modifier:") -> stage.removePrefix("modifier:")
+            stage.startsWith("after:") -> stage.removePrefix("after:")
+            else -> throw IllegalArgumentException("Unknown edit stage: $stage")
+        }
         val index = snapshot.stack.index(id)
         require(snapshot.entries[index].status == ModifierStatus.ACTIVE) { "The edit stage is not active: $id" }
         val entries = model.rig.modifierReport?.get("entries")?.jsonArray.orEmpty().take(index + 1)

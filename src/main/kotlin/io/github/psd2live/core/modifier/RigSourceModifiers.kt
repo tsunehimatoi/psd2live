@@ -1237,15 +1237,16 @@ internal class RigModifierSource(
         val (native, context) = RigFittedMouthModuleSource.context(this, scaffold, precedingWithFitted, activeModule = null, neutralScaffold = true)
         val targetLayers = instance.targets.mapNotNull { t -> layersByMesh[t.id]?.let { layersById[it] }?.let { t.id to it } }.toMap()
         val measured = RigFittedMouthModuleSource.measure(this, native, context, precedingWithFitted, targetLayers)
-        // Older workers have a strict input schema. The exact released fitted-mouth worker already
-        // supports the coarse scaffold used to upgrade untouched mouths before depth bindings run.
+        // Older pre-1.0.68 workers did not support the coarse scaffold field; check semantic version cleanly.
         val pinned = instance.plugin
-        if (pinned != null && pinned.id.startsWith("builtin.") && BuiltinModifierPlugins.entry(pinned.id)?.reference != pinned &&
-            !ReleasedBindingCompatibility.supportsFittedMouthSource(pinned)) {
-            // A repackaged worker may have the current payload and contract under a different release or display name.
-            val bundled = BundledAlgorithmArtifacts.find(instance.type, instance.version)?.manifest
-            val saved = ModifierPluginStore.shared.findRunnable(pinned)?.manifest
-            if (bundled == null || saved == null || saved.copy(name = bundled.name, version = bundled.version) != bundled) return measured
+        if (pinned != null && pinned.id.startsWith("builtin.") &&
+            !BuiltinModifierPlugins.isSameVersionBuiltinReference(instance.type, instance.version, pinned)) {
+            val parsedVersion = runCatching { ModifierPluginVersion.parse(pinned.version, legacy = true) }.getOrNull()
+            if (parsedVersion == null || parsedVersion < ModifierPluginVersion.parse("1.0.68")) {
+                val bundled = BundledAlgorithmArtifacts.find(instance.type, instance.version)?.manifest
+                val saved = ModifierPluginStore.shared.findRunnable(pinned)?.manifest
+                if (bundled == null || saved == null || saved.copy(name = bundled.name, version = bundled.version) != bundled) return measured
+            }
         }
         val ordinary = sourceScaffoldContext(scaffold)
         return ModifierAlgorithmContext(JsonObject(measured.values + mapOf(

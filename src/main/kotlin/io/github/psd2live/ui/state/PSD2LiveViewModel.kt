@@ -1928,8 +1928,14 @@ class PSD2LiveViewModel : AutoCloseable {
 
     internal val geometryEditStage: String get() = canvasEditor.geometryEditStage
     internal fun changeGeometryEditStage(stage: String) = canvasEditor.changeGeometryEditStage(stage)
-    internal fun addManualAdjustmentStage(onComplete: (String?) -> Unit = {}) {
+    internal fun addManualAdjustmentStage(
+        index: Int? = null,
+        onCreated: (String) -> Unit = {},
+        onComplete: (String?) -> Unit = {},
+    ) {
         val model = _state.value.previewModel ?: return
+        val stack = _state.value.rigEdits.modifierStack?.let(io.github.psd2live.core.modifier.RigModifierStack::fromJson) ?: return
+        val newId = stack.peekNextId()
         val selected = selectedObjectTargets()
         val meshTargets = selected.filter { it.startsWith("mesh:") }.map { io.github.psd2live.core.modifier.ModifierTarget("mesh", it.substringAfter(':')) }
         val deformerTargets = selected.filter { it.startsWith("warp:") || it.startsWith("rotation:") }
@@ -1939,14 +1945,32 @@ class PSD2LiveViewModel : AutoCloseable {
         }
         if (targets.isEmpty()) return
         editModifier("modifier_add", kotlinx.serialization.json.buildJsonObject {
+            put("id", newId)
             put("type", io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE)
             put("config", kotlinx.serialization.json.JsonObject(emptyMap()))
+            index?.let { put("index", it.coerceIn(0, stack.instances.size)) }
             put("targets", kotlinx.serialization.json.JsonArray(targets.map { target ->
                 kotlinx.serialization.json.buildJsonObject {
                     put("kind", target.kind)
                     put("id", target.id)
                 }
             }))
+        }) { failure ->
+            if (failure == null) {
+                onCreated(newId)
+                changeGeometryEditStage("modifier:$newId")
+            }
+            onComplete(failure)
+        }
+    }
+
+    internal fun freezeEvaluatedIr(onComplete: (String?) -> Unit = {}) {
+        editModifier("modifier_freeze_ir", kotlinx.serialization.json.JsonObject(emptyMap()), onComplete = onComplete)
+    }
+
+    internal fun extractModifierOverrides(instanceId: String, onComplete: (String?) -> Unit = {}) {
+        editModifier("modifier_extract_overrides", kotlinx.serialization.json.buildJsonObject {
+            put("id", instanceId)
         }, onComplete = onComplete)
     }
 

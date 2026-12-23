@@ -389,4 +389,122 @@ class WorkspaceModifierUpgradeTest {
             )
         }
     }
+
+    @Test
+    fun sameVersionDifferentBuildDigestDoesNotTriggerUpgradeAndResolvesNatively(): Unit = runBlocking {
+        val f = fixture()
+        val (initialStack, latestMotion, latestPhysics) = outdatedStack(f.target)
+        val rebuiltMotion = latestMotion.copy(digest = "c".repeat(64))
+        val rebuiltPhysics = latestPhysics.copy(digest = "d".repeat(64))
+        val sameVersionStack = initialStack
+            .rebind("m1", rebuiltMotion, 1)
+            .rebind("m2", rebuiltPhysics, 1)
+        val doc = f.now.document.copy(rigEdits = f.now.document.rigEdits.copy(modifierStack = sameVersionStack.toJson()))
+        val built = f.builder.build(doc)
+
+        assertTrue(
+            WorkspaceModifierUpgrade.detect(sameVersionStack).isEmpty(),
+            "Same semantic version with only a different build digest must not trigger fake upgrades",
+        )
+        assertTrue(
+            built.modifierEvaluation?.entries.orEmpty().all { it.status == ModifierStatus.ACTIVE },
+            "Same-version builtins with shifted build digests must evaluate natively without MISSING_PLUGIN",
+        )
+    }
+
+    @Test
+    fun rebindClearsInitializationFailuresAndUpgradeAllToleratesPreExistingFailures(): Unit = runBlocking {
+        val f = fixture()
+        val (initialStack, latestMotion, latestPhysics) = outdatedStack(f.target)
+        val withFailure = initialStack.copy(initializationFailures = mapOf("m1" to "stale init failure"))
+        val rebound = withFailure.rebind("m1", latestMotion, 1)
+        assertFalse("m1" in rebound.initializationFailures, "rebind must clear stale initializationFailures")
+
+        // m2 is broken because it targets a nonexistent parameter, yet upgrade_all must still upgrade m1 & m2 without vetoing on pre-existing failure.
+        val brokenPhysics = RigPhysicsEdit(
+            id = "p-broken",
+            name = "Broken Physics",
+            inputs = listOf(PhysicsInput("NonExistentParam")),
+            outputs = listOf(PhysicsOutput("ParamOutput")),
+        )
+        val mixedStack = RigModifierStack()
+            .add("motion", 1, listOf(f.target), initialStack.instances[0].config, id = "m1", plugin = initialStack.instances[0].plugin)
+            .add("physics", 1, listOf(f.target), brokenPhysics.toJson(), id = "m2", plugin = initialStack.instances[1].plugin)
+        val doc = f.now.document.copy(rigEdits = f.now.document.rigEdits.copy(modifierStack = mixedStack.toJson()))
+        f.runtime.install(f.now.state, "upgrade-mixed", doc, f.builder.build(doc))
+
+        val commit = f.edit(WorkspaceModifierUpgrade.OPERATION, buildJsonObject { put("upgrade_all", true) })
+        assertTrue(commit.applied)
+        val after = RigModifierStack.fromJson(requireNotNull(f.now.document.rigEdits.modifierStack))
+        assertEquals(latestMotion, after.instances.first { it.id == "m1" }.plugin)
+        assertEquals(latestPhysics, after.instances.first { it.id == "m2" }.plugin)
+        assertEquals(ModifierStatus.ACTIVE, f.now.model.modifierEvaluation?.entries?.first { it.instance.id == "m1" }?.status)
+    }
+
+    @Test
+    fun freezeEvaluatedIrClearsStackWithMissingPluginAndIsUndoable(): Unit = runBlocking {
+        val f = fixture()
+        val (initialStack, _, _) = outdatedStack(f.target)
+        val missingRef = ModifierPluginReference("com.example.missing", "1.0.0", "f".repeat(64))
+        val stackWithMissing = initialStack.rebind("m1", missingRef, 1)
+        val doc = f.now.document.copy(rigEdits = f.now.document.rigEdits.copy(modifierStack = stackWithMissing.toJson()))
+        f.runtime.install(f.now.state, "freeze-ir", doc, f.builder.build(doc))
+        val beforeHead = f.now.historyHead
+
+        val frozen = f.edit("modifier_freeze_ir", buildJsonObject {})
+        assertTrue(frozen.applied)
+        val frozenStack = RigModifierStack.fromJson(requireNotNull(f.now.document.rigEdits.modifierStack))
+        assertTrue(frozenStack.instances.isEmpty(), "modifier_freeze_ir must clear the modifier stack")
+
+        // Undo restores the original stack cleanly
+        f.runtime.checkout(f.now.projectId, f.now.state, beforeHead)
+        val restored = RigModifierStack.fromJson(requireNotNull(f.now.document.rigEdits.modifierStack))
+        assertEquals(2, restored.instances.size)
+        assertEquals(missingRef, restored.instances.first { it.id == "m1" }.plugin)
+    }
+
+    @Test
+    fun upstreamUpgradePreservesDownstreamManualBakeSimulation(): Unit = runBlocking {
+        val f = fixture()
+        val (initialStack, latestMotion, _) = outdatedStack(f.target)
+        val motionInst = initialStack.instances[0]
+        val simEdit = io.github.psd2live.algorithms.simulation.RigSimEdit(
+            id = "cloth_sim",
+            name = "Cloth",
+            kind = io.github.psd2live.algorithms.simulation.SimKind.CLOTH,
+            targets = listOf(f.target.id),
+            inputs = listOf(PhysicsInput("ParamInput")),
+            autoBake = true,
+        )
+        val baseStack = RigModifierStack()
+            .add("motion", 1, listOf(f.target), motionInst.config, id = "m1", plugin = latestMotion)
+            .add("simulation", 1, listOf(f.target), simEdit.toJson(), id = "sim1")
+        val docWithSim = f.now.document.copy(rigEdits = f.now.document.rigEdits.copy(modifierStack = baseStack.toJson()))
+        val bakedStack = WorkspaceModifierSimulation.prepare(docWithSim, baseStack, WorkspaceRasterWork.Direct)
+        val bakedSimInst = bakedStack.instances.first { it.id == "sim1" }
+        val bakedSimEdit = io.github.psd2live.algorithms.simulation.RigSimEdit.fromJson(bakedSimInst.config)
+        assertNotNull(bakedSimEdit.bake, "Simulation must have an initial bake")
+
+        // Turn off autoBake on the downstream simulation, simulate an outdated upstream motion plugin and mismatched fingerprint.
+        val manualBakeSimConfig = kotlinx.serialization.json.JsonObject(
+            bakedSimInst.config + bakedSimEdit.copy(autoBake = false).toJson(),
+        )
+        val staleStack = bakedStack
+            .rebind("m1", requireNotNull(motionInst.plugin), 1)
+            .update("sim1") { it.copy(config = manualBakeSimConfig, inputFingerprint = "stale-upstream-fingerprint") }
+        val staleDoc = docWithSim.copy(rigEdits = docWithSim.rigEdits.copy(modifierStack = staleStack.toJson()))
+        f.runtime.install(f.now.state, "sim-manual-bake-upgrade", staleDoc, f.builder.build(staleDoc))
+
+        val commit = f.edit(WorkspaceModifierUpgrade.OPERATION, buildJsonObject { put("instance_id", "m1") })
+        assertTrue(commit.applied)
+        val after = RigModifierStack.fromJson(requireNotNull(f.now.document.rigEdits.modifierStack))
+        assertEquals(latestMotion, after.instances.first { it.id == "m1" }.plugin)
+        val simAfter = after.instances.first { it.id == "sim1" }
+        assertTrue(simAfter.enabled, "Downstream autoBake=false simulation must remain enabled after upstream upgrade")
+        assertFalse("sim1" in after.initializationFailures, "Downstream simulation must not record an initialization failure")
+        assertEquals(
+            ModifierStatus.ACTIVE,
+            f.now.model.modifierEvaluation?.entries?.first { it.instance.id == "sim1" }?.status,
+        )
+    }
 }

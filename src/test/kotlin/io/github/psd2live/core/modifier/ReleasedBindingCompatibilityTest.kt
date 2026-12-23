@@ -21,33 +21,9 @@ import kotlinx.serialization.json.putJsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ReleasedBindingCompatibilityTest {
-    @Test fun onlyKnownHistoricalHairCanUseTheStricterHostDependencies() {
-        val releasedHair = ModifierPluginReference("builtin.68616972.v1", "1.0.67",
-            "2ef615df15e70574377a7fb9ce391e463cb3fed13816a00a1cda0313090f6003")
-        val sourceBuildHair = releasedHair.copy(digest = "18396c7a24bc2016607b56ca44ec0d369ced7abff61469b60ebd04587089b57c")
-        val adapter = BuiltinModifierPlugins.definitions(null).single { it.type == "hair" }
-        val manifest = ModifierPluginAlgorithm("${releasedHair.id}/part", name = "Hair",
-            requires = setOf("rig.scaffold"), configSchema = JsonObject(emptyMap()), defaults = JsonObject(emptyMap()))
-        for (pin in listOf(releasedHair, sourceBuildHair)) {
-            assertTrue(ReleasedBindingCompatibility.matchesRequirements(pin, adapter, manifest))
-            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin.copy(digest = "0".repeat(64)), adapter, manifest))
-            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin.copy(id = "example.hair"), adapter, manifest))
-            assertTrue(ReleasedBindingCompatibility.matchesRequirements(pin.copy(version = "1.0.68"), adapter, manifest))
-            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin.copy(version = "1.0.68",
-                dependencyDigests = mapOf("example@1.0.0" to "0".repeat(64))), adapter, manifest))
-            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin.copy(version = "1.0.69"), adapter, manifest))
-            val otherLock = pin.copy(dependencyDigests = mapOf("example@1.0.0" to "0".repeat(64)))
-            assertFalse(ReleasedBindingCompatibility.matchesRequirements(otherLock, adapter, manifest))
-            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin, adapter, manifest.copy(type = "${pin.id}/other")))
-            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin, adapter, manifest.copy(requires = emptySet())))
-            assertFalse(ReleasedBindingCompatibility.matchesRequirements(pin, adapter.copy(requires = setOf("rig.scaffold", "other")), manifest))
-        }
-    }
-
     @Test fun everyBuiltinPluginMatchesItsNativeSourceAdapterContract() {
         val captured = BuiltinModifierPlugins.definitions(null)
         val bundledPackages = BuiltinModifierPlugins.entries.map { entry ->
@@ -84,35 +60,28 @@ class ReleasedBindingCompatibilityTest {
         }
     }
 
-    @Test fun releasedEyeSmileDeclaresOnlyTheCapturedStandardAxes() {
-        val releasedSmile = ModifierPluginReference("builtin.6579652e736d696c65.v1", "1.0.67",
-            "a22360dfc577d82cacc22ac7da9d2c30fc56e17fa43a9e433bcad422e2c78b5b")
-        val ids = mapOf("ParamEyeLSmile" to "Left eye smile", "ParamEyeRSmile" to "Right eye smile")
-        val measurements = EyeSmileInputs(0f, null, emptyMap(), emptyMap(), emptyMap(), emptyMap(), ids, "Eyes")
-        val topology = ScaffoldMeshContext.capture(emptyList()).resources.getValue("source_meshes")
-        val context = measurements.encode(ModifierSourceInputs(emptyList(), emptyMap()), topology)
-        val instance = RigModifierInstance("smile", "eye.smile", 1, listOf(ModifierTarget("mesh", "lid")), plugin = releasedSmile)
-        val declared = ReleasedBindingCompatibility.workerParameters(releasedSmile, instance, context) {}
-        assertEquals(ids.map { (id, name) -> Parameter(id, name, 0f, 1f, 0f) }, declared)
-
-        val rig = RigIR(Canvas(1f, 1f), emptyList())
-        val output = rig.copy(parameters = declared)
-        val algorithm = ModifierPluginAlgorithm("${releasedSmile.id}/smile", name = "Smile", writes = setOf("parameter"),
-            configSchema = JsonObject(emptyMap()), defaults = JsonObject(emptyMap()))
-        assertEquals(output, ModifierPluginOutput.validate(rig, output, instance, algorithm, declared))
-        val repackaged = releasedSmile.copy(digest = "0".repeat(64))
-        val unapproved = ReleasedBindingCompatibility.workerParameters(repackaged, instance, context) {}
-        assertTrue(unapproved.isEmpty())
-        assertFailsWith<IllegalArgumentException> {
-            ModifierPluginOutput.validate(rig, output, instance, algorithm, unapproved)
-        }
-        assertFailsWith<IllegalArgumentException> {
-            ModifierPluginOutput.validate(rig, rig.copy(parameters = listOf(declared.first().copy(max = 2f))),
-                instance, algorithm, declared)
-        }
+    @Test fun incompatibleRequiresContractIsRejectedTransparentlyWithoutBlackBoxOverrides() {
+        val captured = BuiltinModifierPlugins.definitions(null)
+        val hairEntry = requireNotNull(BuiltinModifierPlugins.entry(RigSourceModifiers.HAIR, 1))
+        val hairManifest = requireNotNull(hairEntry.artifact).manifest
+        val mismatchedRef = hairEntry.reference.copy(version = "1.0.67", digest = "a".repeat(64))
+        val mismatchedManifest = hairManifest.copy(
+            version = "1.0.67",
+            algorithms = hairManifest.algorithms.map { it.copy(requires = setOf("rig.scaffold")) },
+        )
+        val pkg = InstalledModifierPlugin(mismatchedManifest, mismatchedRef, java.nio.file.Path.of("."), enabled = true)
+        val defs = ModifierPluginCatalog.definitions(
+            captured = captured,
+            references = setOf(mismatchedRef),
+            overlayPackages = listOf(pkg),
+        )
+        val def = defs.single { it.type == RigSourceModifiers.HAIR && it.pluginReference == mismatchedRef }
+        val instance = RigModifierInstance("hair", RigSourceModifiers.HAIR, 1,
+            listOf(ModifierTarget("mesh", "hair")), plugin = mismatchedRef)
+        assertFailsWith<IllegalArgumentException> { def.providers(instance) }
     }
 
-    @Test fun historicalFacePluginsKeepLegacyAngleRangesWhileManifestDeclaredPackagesUseVtsRanges() {
+    @Test fun manifestDeclaredParameterRangesAreHonoredWithoutHiddenHistoricalRewrites() {
         val currentEntry = requireNotNull(BuiltinModifierPlugins.entry("face/fitted", 1))
         val currentArtifact = requireNotNull(currentEntry.artifact)
         val currentManifest = currentArtifact.manifest
@@ -124,38 +93,34 @@ class ReleasedBindingCompatibilityTest {
 
         val captured = BuiltinModifierPlugins.definitions(null)
         val dummyRoot = java.nio.file.Path.of(".")
-        val historicalRef = currentEntry.reference.copy(version = "1.0.68", digest = "a".repeat(64))
-        val historicalManifest = currentManifest.copy(
+        val noParamsRef = currentEntry.reference.copy(version = "1.0.68", digest = "a".repeat(64))
+        val noParamsManifest = currentManifest.copy(
             version = "1.0.68",
             algorithms = listOf(currentAlg.copy(parameters = emptyList())),
         )
-        val historicalPkg = InstalledModifierPlugin(historicalManifest, historicalRef, dummyRoot, enabled = true)
-        val futureRef = currentEntry.reference.copy(version = "1.0.70", digest = "b".repeat(64))
-        val futurePkg = InstalledModifierPlugin(currentManifest.copy(version = "1.0.70"), futureRef, dummyRoot, enabled = true)
+        val noParamsPkg = InstalledModifierPlugin(noParamsManifest, noParamsRef, dummyRoot, enabled = true)
+        val customRangeRef = currentEntry.reference.copy(version = "1.0.70", digest = "b".repeat(64))
+        val customRangePkg = InstalledModifierPlugin(currentManifest.copy(version = "1.0.70"), customRangeRef, dummyRoot, enabled = true)
 
         val defs = ModifierPluginCatalog.definitions(
             captured = captured,
-            references = setOf(historicalRef, futureRef),
-            overlayPackages = listOf(historicalPkg, futurePkg),
+            references = setOf(noParamsRef, customRangeRef),
+            overlayPackages = listOf(noParamsPkg, customRangePkg),
         )
         val instance = RigModifierInstance("face", "face/fitted", 1, listOf(ModifierTarget("mesh", "skin")))
 
-        val historicalDef = defs.single { it.type == "face/fitted" && it.pluginReference == historicalRef }
-        val historicalParams = historicalDef.parameters(instance.copy(plugin = historicalRef)).associateBy { it.id }
-        assertEquals(-45f, historicalParams.getValue("ParamAngleX").min)
-        assertEquals(45f, historicalParams.getValue("ParamAngleX").max)
-        assertEquals(-30f, historicalParams.getValue("ParamAngleY").min)
-        assertEquals(30f, historicalParams.getValue("ParamAngleY").max)
+        // Without manifest-declared overrides, adapter parameters stay transparent (no secret -45..45 rewrite).
+        val adapterParams = currentEntry.definition.parameters(instance).associateBy { it.id }
+        val noParamsDef = defs.single { it.type == "face/fitted" && it.pluginReference == noParamsRef }
+        val resolvedNoParams = noParamsDef.parameters(instance.copy(plugin = noParamsRef)).associateBy { it.id }
+        assertEquals(adapterParams.getValue("ParamAngleX").min, resolvedNoParams.getValue("ParamAngleX").min)
+        assertEquals(adapterParams.getValue("ParamAngleX").max, resolvedNoParams.getValue("ParamAngleX").max)
+        assertEquals(adapterParams.getValue("ParamAngleY").min, resolvedNoParams.getValue("ParamAngleY").min)
+        assertEquals(adapterParams.getValue("ParamAngleY").max, resolvedNoParams.getValue("ParamAngleY").max)
 
-        val rig = RigIR(Canvas(1f, 1f), emptyList())
-        val historicalOutput = rig.copy(parameters = historicalParams.values.toList())
-        assertEquals(historicalOutput, ModifierPluginOutput.validate(
-            rig, historicalOutput, instance.copy(plugin = historicalRef), historicalManifest.algorithms.single(),
-            historicalParams.values.toList(),
-        ))
-
-        val futureDef = defs.single { it.type == "face/fitted" && it.pluginReference == futureRef }
-        val futureParams = futureDef.parameters(instance.copy(plugin = futureRef)).associateBy { it.id }
+        // Manifest-declared ranges remain honored explicitly.
+        val futureDef = defs.single { it.type == "face/fitted" && it.pluginReference == customRangeRef }
+        val futureParams = futureDef.parameters(instance.copy(plugin = customRangeRef)).associateBy { it.id }
         assertEquals(-30f, futureParams.getValue("ParamAngleX").min)
         assertEquals(30f, futureParams.getValue("ParamAngleX").max)
         assertEquals(-20f, futureParams.getValue("ParamAngleY").min)
@@ -174,7 +139,6 @@ class ReleasedBindingCompatibilityTest {
             Parameter("ParamAngleY", "角度 Y", -20f, 20f, 0f),
             Parameter("ParamEyeLOpen", "左眼开闭", 0f, 1f, 1f),
         )
-        // Emitted with English / Japanese display names while preserving exact structural contracts.
         val localizedOutput = rig.copy(parameters = listOf(
             Parameter("ParamMouthForm", "Mouth Form", -1f, 1f, 0f),
             Parameter("ParamMouthOpenY", "Mouth Open", 0f, 1f, 0f),
@@ -184,7 +148,6 @@ class ReleasedBindingCompatibilityTest {
         ))
         assertEquals(localizedOutput, ModifierPluginOutput.validate(rig, localizedOutput, instance, algorithm, declared))
 
-        // Structural changes (min, max, default, blend, repeat, keys) must still be rejected.
         val structuralViolations = listOf(
             declared.first().copy(min = -2f),
             declared.first().copy(max = 2f),
@@ -202,50 +165,23 @@ class ReleasedBindingCompatibilityTest {
         }
     }
 
-    @Test fun historicalMeshSplitRequirementsAreAcceptedUpTo1068() {
-        val adapter = BuiltinModifierPlugins.definitions(null).single { it.type == "mesh.split" }
-        val splitId = "builtin.6d6573682e73706c6974.v1"
-        val legacyManifest = ModifierPluginAlgorithm("$splitId/split", name = "Mesh split",
-            requires = setOf("rig.scaffold"), configSchema = JsonObject(emptyMap()), defaults = JsonObject(emptyMap()))
-        val v1067 = ModifierPluginReference(splitId, "1.0.67", "a".repeat(64))
-        val v1068 = ModifierPluginReference(splitId, "1.0.68", "b".repeat(64))
-        val v1069 = ModifierPluginReference(splitId, "1.0.69", "c".repeat(64))
-        assertTrue(ReleasedBindingCompatibility.matchesRequirements(v1067, adapter, legacyManifest))
-        assertTrue(ReleasedBindingCompatibility.matchesRequirements(v1068, adapter, legacyManifest))
-        assertFalse(ReleasedBindingCompatibility.matchesRequirements(v1069, adapter, legacyManifest))
-        assertFalse(ReleasedBindingCompatibility.matchesRequirements(v1068.copy(id = "example.split"), adapter, legacyManifest))
-        assertFalse(ReleasedBindingCompatibility.matchesRequirements(
-            v1068.copy(dependencyDigests = mapOf("example@1.0.0" to "0".repeat(64))), adapter, legacyManifest))
-    }
-
-    @Test fun versionedBuiltinWorkersDeclareDynamicAxesAndSupportFittedMouthSource() {
-        val mouthId = "builtin.6d6f7574682f666974746564.v1"
-        assertTrue(ReleasedBindingCompatibility.supportsFittedMouthSource(
-            ModifierPluginReference(mouthId, "1.0.67", "9322eb8660390d4b371459637ef2fdd8664d5e009c9a8114e61196567dbbcb9a")))
-        assertFalse(ReleasedBindingCompatibility.supportsFittedMouthSource(
-            ModifierPluginReference(mouthId, "1.0.67", "0".repeat(64))))
-        assertTrue(ReleasedBindingCompatibility.supportsFittedMouthSource(
-            ModifierPluginReference(mouthId, "1.0.68", "a".repeat(64))))
-        assertTrue(ReleasedBindingCompatibility.supportsFittedMouthSource(
-            ModifierPluginReference(mouthId, "1.0.69", "b".repeat(64))))
-        assertFalse(ReleasedBindingCompatibility.supportsFittedMouthSource(
-            ModifierPluginReference(mouthId, "1.0.68", "a".repeat(64), mapOf("dep@1.0.0" to "0".repeat(64)))))
-
-        val smile1068 = ModifierPluginReference("builtin.6579652e736d696c65.v1", "1.0.68", "a".repeat(64))
+    @Test fun builtinWorkersDeriveDynamicAxesByCanonicalIdWithoutDigestHardcoding() {
+        val smileRef = ModifierPluginReference("builtin.6579652e736d696c65.v1", "1.0.69", "a".repeat(64))
         val smileIds = mapOf("ParamEyeLSmile" to "Left eye smile", "ParamEyeRSmile" to "Right eye smile")
         val smileMeasurements = EyeSmileInputs(0f, null, emptyMap(), emptyMap(), emptyMap(), emptyMap(), smileIds, "Eyes")
         val topology = ScaffoldMeshContext.capture(emptyList()).resources.getValue("source_meshes")
         val smileContext = smileMeasurements.encode(ModifierSourceInputs(emptyList(), emptyMap()), topology)
-        val smileInstance = RigModifierInstance("smile", "eye.smile", 1, listOf(ModifierTarget("mesh", "lid")), plugin = smile1068)
-        assertEquals(
-            smileIds.map { (id, name) -> Parameter(id, name, 0f, 1f, 0f) },
-            ReleasedBindingCompatibility.workerParameters(smile1068, smileInstance, smileContext) {},
-        )
+        val smileInstance = RigModifierInstance("smile", "eye.smile", 1, listOf(ModifierTarget("mesh", "lid")), plugin = smileRef)
+        val declared = ReleasedBindingCompatibility.workerParameters(smileRef, smileInstance, smileContext) {}
+        assertEquals(smileIds.map { (id, name) -> Parameter(id, name, 0f, 1f, 0f) }, declared)
 
-        // Eye part plugin running as a worker also receives dynamic sub-feature parameters (e.g. smile).
-        val eyePart1068 = ModifierPluginReference("builtin.657965.v1", "1.0.68", "c".repeat(64))
+        // Third-party plugin IDs or dependency-locked repackages are never granted builtin dynamic axes.
+        val foreignRef = ModifierPluginReference("com.example.smile", "1.0.0", "0".repeat(64))
+        assertTrue(ReleasedBindingCompatibility.workerParameters(foreignRef, smileInstance, smileContext) {}.isEmpty())
+
+        val eyePartRef = ModifierPluginReference("builtin.657965.v1", "1.0.69", "c".repeat(64))
         val eyePartInstance = RigModifierInstance("eye", "eye", 1, listOf(ModifierTarget("mesh", "lid")),
-            config = buildJsonObject { put("scaffold", "m1"); put("smile", true) }, plugin = eyePart1068)
+            config = buildJsonObject { put("scaffold", "m1"); put("smile", true) }, plugin = eyePartRef)
         val eyePartContext = ModifierAlgorithmContext(
             values = buildJsonObject {
                 put("mode", "fitted")
@@ -255,12 +191,11 @@ class ReleasedBindingCompatibilityTest {
         )
         assertEquals(
             smileIds.map { (id, name) -> Parameter(id, name, 0f, 1f, 0f) },
-            ReleasedBindingCompatibility.workerParameters(eyePart1068, eyePartInstance, eyePartContext) {},
+            ReleasedBindingCompatibility.workerParameters(eyePartRef, eyePartInstance, eyePartContext) {},
         )
 
-        // Arm swing 1.0.68 worker declares ParamArmLSwing / ParamArmRSwing when handwear layers are present.
-        val arms1068 = ModifierPluginReference("builtin.626f64792e61726d73.v1", "1.0.68", "d".repeat(64))
-        val armsInstance = RigModifierInstance("arms", "body.arms", 1, listOf(ModifierTarget("mesh", "arm")), plugin = arms1068)
+        val armsRef = ModifierPluginReference("builtin.626f64792e61726d73.v1", "1.0.69", "d".repeat(64))
+        val armsInstance = RigModifierInstance("arms", "body.arms", 1, listOf(ModifierTarget("mesh", "arm")), plugin = armsRef)
         val bodyBounds = Bounds(0f, 0f, 100f, 200f)
         val headInput = ScaffoldHead.Input(
             bodyFrame = bodyBounds,
@@ -294,7 +229,7 @@ class ReleasedBindingCompatibilityTest {
             put("branches", branchesJson)
             putJsonObject("parameter_names") { put("L", "Left arm swing"); put("R", "Right arm swing") }
         })
-        val armParams = ReleasedBindingCompatibility.workerParameters(arms1068, armsInstance, armsContext) {}
+        val armParams = ReleasedBindingCompatibility.workerParameters(armsRef, armsInstance, armsContext) {}
         assertEquals(listOf("ParamArmLSwing", "ParamArmRSwing"), armParams.map { it.id })
     }
 }

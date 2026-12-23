@@ -2344,6 +2344,7 @@ internal class CanvasEditor(
     private var stageSourceKey: String? = null
     private var stageSourcePuppet: PuppetModel? = null
     private val effectiveEditStage get() = if (hierarchyMode == EditHierarchyMode.DEFORM) capturedEditStage ?: geometryEditStage else "auto"
+    private val previewEditStage get() = if (hierarchyMode == EditHierarchyMode.PAINT) "final" else capturedEditStage ?: geometryEditStage
     internal val editSource: PuppetModel?
         get() {
             val current = state.previewModel ?: return null
@@ -2355,29 +2356,49 @@ internal class CanvasEditor(
             }
             return stageSourcePuppet
         }
-    /** Static edit-stage puppet (non-live); safe for composition without per-drag recompositions. */
-    internal val stagePuppet: PuppetModel? get() = if (effectiveEditStage != "auto" && effectiveEditStage != "final") editSource else null
+    /** Static edit-stage puppet (non-live); reflects the stack cursor across Edit/Deform/Select modes. */
+    internal val stagePuppet: PuppetModel?
+        get() {
+            val current = state.previewModel ?: return null
+            val stage = previewEditStage
+            if (stage == "auto" || stage == "final") return null
+            if (stageSourceOwner !== current || stageSourceKey != stage) {
+                stageSourceOwner = current; stageSourceKey = stage
+                stageSourcePuppet = runCatching { GeometryEditStages.resolve(current, stage).puppet }.getOrNull()
+            }
+            return stageSourcePuppet
+        }
     /** The renderer and tools use the same selected stage, including while no gesture is active. */
     val displayPuppet: PuppetModel? get() { flushPendingDrag(); return gesturePuppet ?: preview ?: stagePuppet }
     fun geometryEditStages(): List<String> = if (state.previewModel?.modifierEvaluation == null) listOf("final") else
         listOf("base") + state.previewModel!!.modifierEvaluation!!.entries
-            .filter { it.status == io.github.psd2live.core.modifier.ModifierStatus.ACTIVE }.map { "modifier:${it.instance.id}" } +
+            .filter { it.status == io.github.psd2live.core.modifier.ModifierStatus.ACTIVE }
+            .map { entry ->
+                if (entry.instance.type == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE) "modifier:${entry.instance.id}"
+                else "after:${entry.instance.id}"
+            } +
             listOf("final")
-    fun geometryEditStageLabel(stage: String): String = if (!stage.startsWith("modifier:")) tr("editor.deformation.stage.$stage") else {
-        val id = stage.removePrefix("modifier:")
-        val entry = state.previewModel?.modifierEvaluation?.entries?.firstOrNull { it.instance.id == id }
-        val name = entry?.instance?.config?.get("name")?.jsonPrimitive?.contentOrNull
-            ?: entry?.instance?.type?.let { if (it == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE) tr("modifier.authorEdits") else it }
-            ?: stage
-        tr("editor.deformation.stage.after", name, id)
+    private fun stageInstanceId(stage: String): String? = when {
+        stage.startsWith("modifier:") -> stage.removePrefix("modifier:")
+        stage.startsWith("after:") -> stage.removePrefix("after:")
+        else -> null
     }
-    fun geometryEditStageDescription(stage: String): String = if (!stage.startsWith("modifier:")) tr("editor.deformation.stage.$stage.desc") else {
-        val id = stage.removePrefix("modifier:")
+    fun geometryEditStageLabel(stage: String): String {
+        val id = stageInstanceId(stage) ?: return tr("editor.deformation.stage.$stage")
         val entry = state.previewModel?.modifierEvaluation?.entries?.firstOrNull { it.instance.id == id }
         val name = entry?.instance?.config?.get("name")?.jsonPrimitive?.contentOrNull
-            ?: entry?.instance?.type?.let { if (it == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE) tr("modifier.authorEdits") else it }
+            ?: entry?.instance?.type?.let { if (it == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE) tr("modifier.authorEdits") else io.github.psd2live.ui.views.modifierName(it) }
             ?: stage
-        tr("editor.deformation.stage.after.desc", name, id)
+        return if (entry?.instance?.type == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE) name
+        else tr("editor.deformation.stage.after", name, id)
+    }
+    fun geometryEditStageDescription(stage: String): String {
+        val id = stageInstanceId(stage) ?: return tr("editor.deformation.stage.$stage.desc")
+        val entry = state.previewModel?.modifierEvaluation?.entries?.firstOrNull { it.instance.id == id }
+        val name = entry?.instance?.config?.get("name")?.jsonPrimitive?.contentOrNull
+            ?: entry?.instance?.type?.let { if (it == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE) tr("modifier.authorEdits") else io.github.psd2live.ui.views.modifierName(it) }
+            ?: stage
+        return tr("editor.deformation.stage.after.desc", name, id)
     }
     fun changeGeometryEditStage(stage: String) {
         if (busy || dragging) return
@@ -2391,8 +2412,28 @@ internal class CanvasEditor(
             error = null
         } catch (failure: IllegalArgumentException) { error = failure.message }
     }
-    private fun editStageCommand(command: JsonObject): JsonObject =
-        GeometryEditStages.withStage(GeometryEditIntent.withMode(command, capturedCorrectionMode ?: geometryCorrectionMode), effectiveEditStage)
+    /** When editing at `after:<id>`, advance the stack cursor onto the newly created/updated manual stage right after `<id>`. */
+    private fun advanceAfterStageCursor() {
+        if (!geometryEditStage.startsWith("after:")) return
+        val afterId = geometryEditStage.removePrefix("after:")
+        val stack = state.previewModel?.modifierEvaluation?.stack ?: return
+        val idx = stack.instances.indexOfFirst { it.id == afterId }
+        val next = stack.instances.getOrNull(idx + 1) ?: return
+        if (next.type == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE && next.enabled) {
+            geometryEditStage = "modifier:${next.id}"
+        }
+    }
+    private fun editStageCommand(command: JsonObject): JsonObject {
+        val op = command["op"]?.jsonPrimitive?.contentOrNull
+        val stageForOp = when {
+            hierarchyMode == EditHierarchyMode.DEFORM -> capturedEditStage ?: geometryEditStage
+            hierarchyMode == EditHierarchyMode.SELECT &&
+                op in setOf("canvas_geometry", "set", io.github.psd2live.core.RigBezierJournal.OP) ->
+                capturedEditStage ?: geometryEditStage
+            else -> "auto"
+        }
+        return GeometryEditStages.withStage(GeometryEditIntent.withMode(command, capturedCorrectionMode ?: geometryCorrectionMode), stageForOp)
+    }
     private fun snapEditToNearestKeys(kind: String, id: String, onReady: () -> Unit): Boolean =
         snapEditTargetsToNearestKeys(listOf(kind to id), onReady)
     private fun snapEditTargetsToNearestKeys(targets: List<Pair<String, String>>, onReady: () -> Unit): Boolean {
@@ -3089,7 +3130,10 @@ internal class CanvasEditor(
      */
     fun reconcileWithDocument() {
         if (busy || dragging) return
-        if (geometryEditStage !in geometryEditStages()) {
+        val validStage = geometryEditStage in geometryEditStages() ||
+            (geometryEditStage.startsWith("modifier:") && "after:${geometryEditStage.removePrefix("modifier:")}" in geometryEditStages()) ||
+            (geometryEditStage.startsWith("after:") && "modifier:${geometryEditStage.removePrefix("after:")}" in geometryEditStages())
+        if (!validStage) {
             geometryEditStage = "final"; error = tr("editor.deformation.stage.unavailable")
         }
         val layerIds = state.previewModel?.analysis?.layers?.mapTo(HashSet()) { it.source.id.raw }
@@ -5734,6 +5778,7 @@ internal class CanvasEditor(
             viewModel.saveAuthoringEdits(expected, JsonArray(result.second.map { editStageCommand(it) })) { failure ->
                 busy = false; preview = null; pending = null; gestureState = null; error = failure
                 endTransformBox()
+                if (failure == null) advanceAfterStageCursor()
                 if (failure == null) onSuccess?.invoke()
                 if (failure == null) commands.lastOrNull { it["op"]?.jsonPrimitive?.content in setOf("canvas_create_warp", "canvas_create_rotation") }?.let {
                     finishCreateSession(it.getValue("id").jsonPrimitive.content)
@@ -7258,6 +7303,7 @@ internal class CanvasEditor(
         busy = true; error = null
         viewModel.saveDocumentEdits(expected, "Deformed canvas geometry", listOf(operation)) { failure ->
             busy = false; preview = null; gestureState = null; error = failure
+            if (failure == null) advanceAfterStageCursor()
             endTransformBox()
         }
     }

@@ -3157,6 +3157,17 @@ fun CanvasViewportComposable(
 					}
 				}
 			}
+			// Non-final stack cursor notice: always make it obvious when the canvas is showing an upstream snapshot.
+			if (mode == CanvasMode.EDIT && editor.hierarchyMode != EditHierarchyMode.PAINT && editor.geometryEditStage != "final") {
+				io.github.psd2live.ui.views.texture.NoticeBanner(
+					listOf(tr("canvas.editStage.notice", editor.geometryEditStageLabel(editor.geometryEditStage)) to colors.accent),
+					onClose = { editor.changeGeometryEditStage("final"); focusRequester.requestFocus() },
+					modifier = Modifier.align(Alignment.TopCenter).padding(top = 52.dp),
+					actions = listOf(
+						tr("modifier.stage.returnFinal") to { editor.changeGeometryEditStage("final"); focusRequester.requestFocus() },
+					),
+				)
+			}
 			// Merges an earlier version made that this one makes differently: offered where the trouble shows, not only in Tools.
 			if (canvasState.staleRegenerations > 0 && !canvasState.staleRegenerationsDismissed && viewModel.canUpdateGeneration(canvasState)) {
 				io.github.psd2live.ui.views.texture.NoticeBanner(

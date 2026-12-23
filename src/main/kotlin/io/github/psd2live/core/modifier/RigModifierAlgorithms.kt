@@ -30,7 +30,12 @@ internal object RigModifierAlgorithms {
             val references = stack?.let {
                 buildSet {
                     fun include(type: String, version: Int, plugin: ModifierPluginReference?) {
-                        if (plugin != null && plugin != BuiltinModifierPlugins.reference(type, version)) add(plugin)
+                        if (plugin == null || plugin == BuiltinModifierPlugins.reference(type, version)) return
+                        // A same-version builtin whose JAR digest shifted across builds runs natively on
+                        // the host builtin unless the project explicitly carries a trusted embedded copy.
+                        if (BuiltinModifierPlugins.isSameVersionBuiltinReference(type, version, plugin) &&
+                            ModifierPluginStore.shared.resolveEmbeddedPlugin(plugin)?.isRunnable != true) return
+                        add(plugin)
                     }
                     it.instances.filterNot { entry -> entry.id in it.appliedNodes }
                         .forEach { entry -> include(entry.type, entry.version, entry.plugin) }
