@@ -112,12 +112,44 @@ fun PuppetModel.withMeshTopologyEdit(id: DrawableId, edit: MeshTopologyEdit): Pu
 		}
 	}
 
+	val newInfluences =
+		drawable.influences.map { inf ->
+			remapDeformInfluence(inf, edit.vertexSources, oldMesh.vertexCount)
+		}
+
 	val newDrawables =
 		drawables.map { candidate ->
 			if (candidate.id == id) {
-				candidate.copy(mesh = edit.newMesh, geometryGrid = newGeometry, blendShapes = newBlendShapes)
+				candidate.copy(mesh = edit.newMesh, geometryGrid = newGeometry, blendShapes = newBlendShapes, influences = newInfluences)
 			} else {
 				candidate
+			}
+		}
+	val newSurfaceSlices =
+		if (surfaceSlices.isEmpty()) surfaceSlices else surfaceSlices.map { slice ->
+			if (slice.meshId != id) {
+				slice
+			} else {
+				val remappedUvs = slice.uvs?.let { oldUvs ->
+					remapMeshDeltas(MeshDeltaForm(oldUvs), edit.vertexSources, oldMesh.vertexCount).positionDeltas
+				}
+				val remappedIndices = if (slice.indices.contentEquals(oldMesh.indices)) {
+					edit.newMesh.indices.copyOf()
+				} else {
+					val out = ArrayList<Int>(slice.indices.size)
+					var t = 0
+					while (t + 2 < slice.indices.size) {
+						val a = oldToNewIndex.getOrElse(slice.indices[t]) { -1 }
+						val b = oldToNewIndex.getOrElse(slice.indices[t + 1]) { -1 }
+						val c = oldToNewIndex.getOrElse(slice.indices[t + 2]) { -1 }
+						if (a >= 0 && b >= 0 && c >= 0) {
+							out.add(a); out.add(b); out.add(c)
+						}
+						t += 3
+					}
+					out.toIntArray()
+				}
+				slice.copy(indices = remappedIndices, uvs = remappedUvs)
 			}
 		}
 	val newGlues =
@@ -141,7 +173,85 @@ fun PuppetModel.withMeshTopologyEdit(id: DrawableId, edit: MeshTopologyEdit): Pu
 	val newVertexGroups = vertexGroups.map { group ->
 		if (group.drawableId != id) group else group.copy(weights = remapVertexWeights(group, edit.vertexSources, oldMesh.vertexCount))
 	}
-	return copy(drawables = newDrawables, glues = newGlues, vertexGroups = newVertexGroups)
+	return copy(drawables = newDrawables, surfaceSlices = newSurfaceSlices, glues = newGlues, vertexGroups = newVertexGroups)
+}
+
+private fun remapDeformInfluence(
+	inf: DeformInfluence,
+	vertexSources: List<VertexSource>,
+	oldVertexCount: Int,
+): DeformInfluence {
+	fun toDenseScalar(values: FloatArray, indices: IntArray): FloatArray {
+		val dense = FloatArray(oldVertexCount)
+		if (indices.isEmpty()) {
+			val limit = minOf(oldVertexCount, values.size)
+			for (i in 0 until limit) dense[i] = values[i]
+		} else {
+			val limit = minOf(indices.size, values.size)
+			for (k in 0 until limit) {
+				val v = indices[k]
+				if (v in 0 until oldVertexCount) dense[v] = values[k]
+			}
+		}
+		return dense
+	}
+	fun toDenseCoords(values: FloatArray, indices: IntArray): FloatArray {
+		val dense = FloatArray(oldVertexCount * 2)
+		if (indices.isEmpty()) {
+			val limit = minOf(oldVertexCount * 2, values.size)
+			for (i in 0 until limit) dense[i] = values[i]
+		} else {
+			val limit = minOf(indices.size, values.size / 2)
+			for (k in 0 until limit) {
+				val v = indices[k]
+				if (v in 0 until oldVertexCount) {
+					dense[v * 2] = values[k * 2]
+					dense[v * 2 + 1] = values[k * 2 + 1]
+				}
+			}
+		}
+		return dense
+	}
+	val denseWeights = toDenseScalar(inf.weights, inf.vertexIndices)
+	val weightPairs = FloatArray(oldVertexCount * 2) { if (it % 2 == 0) denseWeights[it / 2] else 0f }
+	val remappedWeightsPairs = remapMeshDeltas(MeshDeltaForm(weightPairs), vertexSources, oldVertexCount).positionDeltas
+	val newWeights = FloatArray(vertexSources.size) { remappedWeightsPairs[it * 2].coerceIn(0f, 1f) }
+	val newSourceRest = inf.sourceRestPositions?.let { oldRest ->
+		remapMeshDeltas(MeshDeltaForm(toDenseCoords(oldRest, inf.vertexIndices)), vertexSources, oldVertexCount).positionDeltas
+	}
+	val newLocalOffsets = inf.localOffsets?.let { grid ->
+		KeyformGrid(
+			axes = grid.axes,
+			cells = grid.cells.map { cell ->
+				KeyformCell(
+					cell.coordinate,
+					remapMeshDeltas(MeshDeltaForm(toDenseCoords(cell.form.positionDeltas, inf.vertexIndices)), vertexSources, oldVertexCount),
+				)
+			},
+		)
+	}
+	val newLocalShapes = inf.localShapes.map { binding ->
+		binding.copy(
+			forms = binding.forms.map { form ->
+				form?.let {
+					MeshForm(
+						remapMeshDeltas(MeshDeltaForm(toDenseCoords(it.positionDeltas, inf.vertexIndices)), vertexSources, oldVertexCount).positionDeltas,
+						it.drawOrder,
+						it.opacity,
+						it.multiplyColor,
+						it.screenColor,
+					)
+				}
+			},
+		)
+	}
+	return inf.copy(
+		weights = newWeights,
+		vertexIndices = IntArray(0),
+		sourceRestPositions = newSourceRest,
+		localOffsets = newLocalOffsets,
+		localShapes = newLocalShapes,
+	)
 }
 
 private fun remapVertexWeights(group: VertexGroup, vertexSources: List<VertexSource>, oldVertexCount: Int): FloatArray {

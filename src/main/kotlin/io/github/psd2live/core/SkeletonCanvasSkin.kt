@@ -198,10 +198,34 @@ internal object SkeletonCanvasSkin {
 				}
 			}
 			VertexGroupJournal.PUT -> add(command["target"]?.jsonPrimitive?.contentOrNull?.removePrefix("mesh:"), (command["weights"] as? JsonArray)?.size)
+			DeformInfluenceJournal.OP_PUT -> {
+				val sparse = command["vertex_indices"] as? JsonArray
+				if (sparse == null || sparse.isEmpty()) {
+					add(command["mesh_id"]?.jsonPrimitive?.contentOrNull, (command["weights"] as? JsonArray)?.size)
+				}
+			}
 			GeneratedOverrides.OP -> command["target"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("mesh:") && !GeneratedOverrides.isChannelOverride(command) }?.let { target ->
 				add(target.removePrefix("mesh:"), (command["points"] as? JsonArray)?.size?.div(2))
 			}
 		}
+	}
+
+	private fun collectTopologyBoundMeshes(commands: List<JsonObject>): Set<String> {
+		val ids = LinkedHashSet<String>()
+		for (command in commands) when (command["op"]?.jsonPrimitive?.contentOrNull) {
+			DeformInfluenceJournal.OP_PUT -> {
+				val sparse = command["vertex_indices"] as? JsonArray
+				if (sparse != null && sparse.isNotEmpty()) {
+					command["mesh_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let(ids::add)
+				}
+			}
+			DeformInfluenceJournal.SLICE_PUT ->
+				command["mesh_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let(ids::add)
+			"path_put" -> (command["drawable_id"]?.jsonPrimitive?.contentOrNull
+				?: command["target"]?.jsonPrimitive?.contentOrNull?.removePrefix("mesh:"))
+				?.takeIf { it.isNotBlank() }?.let(ids::add)
+		}
+		return ids
 	}
 
 	/**
@@ -218,6 +242,10 @@ internal object SkeletonCanvasSkin {
 		val bound = boundMeshes(overlay)
 		if (placed.isEmpty() && bound.isEmpty()) return emptySet()
 		val rawCounts = addressedCounts(overlay, extraCommands)
+		val topologyBound = collectTopologyBoundMeshes(overlay.authoringJournal) +
+			collectTopologyBoundMeshes(extraCommands)
+		fun matchesTopologyBound(id: String): Boolean =
+			id in topologyBound || id.removePrefix("artmesh_") in topologyBound || "artmesh_$id" in topologyBound
 		fun countsFor(id: String): Set<Int>? {
 			val direct = rawCounts[id]
 			val stripped = id.removePrefix("artmesh_").takeIf { it != id }?.let(rawCounts::get)
@@ -230,9 +258,13 @@ internal object SkeletonCanvasSkin {
 			}.takeIf { it.isNotEmpty() }
 		}
 		fun count(id: String) = model.drawables.firstOrNull { it.id.raw == id }?.mesh?.vertexCount
-		val locked = placed.filterTo(LinkedHashSet()) { id -> count(id)?.let { countsFor(id)?.contains(it) } == true }
+		val locked = placed.filterTo(LinkedHashSet()) { id ->
+			matchesTopologyBound(id) || count(id)?.let { countsFor(id)?.contains(it) } == true
+		}
 		// Any other bound mesh whose records all expect its unrefined vertices: written before the skeleton bound it.
-		bound.filterTo(locked) { id -> count(id)?.let { countsFor(id) == setOf(it) } == true }
+		bound.filterTo(locked) { id ->
+			matchesTopologyBound(id) || count(id)?.let { countsFor(id) == setOf(it) } == true
+		}
 		return locked
 	}
 

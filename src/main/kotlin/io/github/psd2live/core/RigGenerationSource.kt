@@ -327,6 +327,38 @@ internal object RigGenerationSource {
             pages[drawable.id.raw] = next.page
             drawable.copy(mesh = DrawableMesh(mesh.positions, uvs, mesh.indices), texturePage = next.page)
         }
+        val drawableById = drawables.associateBy { it.id }
+        val surfaceSlices = if (rig.puppet.surfaceSlices.isEmpty()) rig.puppet.surfaceSlices else rig.puppet.surfaceSlices.map { slice ->
+            val tileId = slice.atlasTileId
+            val layerKey = tileId?.let { rig.puppet.atlas.tileById[it]?.source?.layerKey }
+                ?: rig.layerOf(slice.id.raw)
+            val old = layerKey?.let(from.placementByLayerId::get)
+            val next = layerKey?.let(to.placementByLayerId::get)
+            val oldLayer = layerKey?.let(oldLayers::get)
+            val newLayer = layerKey?.let(newLayers::get)
+            if (old != null && next != null && oldLayer != null && newLayer != null) {
+                fun sliceTex(atlas: PackedAtlas, placement: AtlasPlacement, layer: ClassifiedLayer): LayerTexture {
+                    val page = atlas.pages[placement.page]
+                    return if (layer.source is CanvasDensityLayer || CanvasDensity.dense(layer.source))
+                        LayerTexture.packed(layer, placement, page.image.width, page.image.height)
+                    else LayerTexture.packed(layer.source.bounds, placement, page.image.width, page.image.height)
+                }
+                val sameAddress = old == next && oldLayer.source.bounds == newLayer.source.bounds &&
+                    from.pages[old.page].image.width == to.pages[next.page].image.width &&
+                    from.pages[old.page].image.height == to.pages[next.page].image.height
+                val uvs = slice.uvs?.let { currentUvs ->
+                    if (sameAddress) currentUvs else sliceTex(from, old, oldLayer).remap(currentUvs, sliceTex(to, next, newLayer))
+                }
+                if (slice.id.raw in pages) pages[slice.id.raw] = next.page
+                slice.copy(uvs = uvs, texturePage = next.page)
+            } else {
+                val hostPage = drawableById[slice.meshId]?.texturePage
+                if (hostPage != null && slice.texturePage >= 0) {
+                    if (slice.id.raw in pages) pages[slice.id.raw] = hostPage
+                    slice.copy(texturePage = hostPage)
+                } else slice
+            }
+        }
         val (atlas, sources) = PuppetSourceAtlas.build(textures, to)
         // Parked version 2 parts keep canvas-unit texture coordinates; only the page they sample follows the layout.
         val skins = rig.primitiveSkins
@@ -334,7 +366,7 @@ internal object RigGenerationSource {
             skins.partLayers[id]?.let { layer -> to.placementByLayerId[layer]?.let { drawable.copy(texturePage = it.page) } } ?: drawable
         }, skins.glues, skins.paths, skins.generatedAxes, skins.stubs, skins.generatedMasks, skins.partSlots, skins.ownership,
             skins.deferredParents, skins.partLayers, skins.neutralBounds, skins.replaces, skins.resolved)
-        return rig.copy(puppet = rig.puppet.copy(drawables = drawables, atlas = atlas, sources = sources), pageByDrawableId = pages,
+        return rig.copy(puppet = rig.puppet.copy(drawables = drawables, surfaceSlices = surfaceSlices, atlas = atlas, sources = sources), pageByDrawableId = pages,
             primitiveSkins = parked)
     }
 

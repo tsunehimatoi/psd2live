@@ -188,10 +188,13 @@ internal object WorkspaceCanvasWeightEdits {
         } else if (action == "gradient") {
             val from = point(request.getValue("from")); val to = point(request.getValue("to"))
             for (at in surfaces.indices) CanvasWeightAuthoring.gradient(surfaces[at].points, from, to).copyInto(reaches[at])
+        } else if (action == "fill" || action == "clear") {
+            val fillVal = if (action == "clear") 0f else (request["value"]?.jsonPrimitive?.floatOrNull ?: 1f).coerceIn(0f, 1f)
+            for (at in reaches.indices) reaches[at].fill(fillVal)
         }
-        val mode = request["mode"]?.jsonPrimitive?.content?.uppercase()?.let(CanvasWeightAuthoring.Mode::valueOf)
+        val mode = request["mode"]?.jsonPrimitive?.contentOrNull?.uppercase()?.let(CanvasWeightAuthoring.Mode::valueOf)
             ?: CanvasWeightAuthoring.Mode.ADD
-        val strength = request["strength"]?.jsonPrimitive?.float ?: 1f
+        val strength = request["strength"]?.jsonPrimitive?.floatOrNull ?: 1f
         return buildJsonArray {
             for ((at, id) in targets.withIndex()) {
                 canvasWeightCheckpoint()
@@ -199,9 +202,13 @@ internal object WorkspaceCanvasWeightEdits {
                 if (action == "invert" && existing == null) continue
                 require(existing == null || existing.kind == kind) { "Group name belongs to a different weight kind" }
                 val base = existing?.weights ?: FloatArray(reaches[at].size)
-                val weights = if (action == "invert") CanvasWeightAuthoring.invert(base) else CanvasWeightAuthoring.apply(base,
-                    reaches[at], mode, strength, if (mode == CanvasWeightAuthoring.Mode.SMOOTH)
-                        MeshTopology.buildVertexAdjacency(base.size, model.drawables.single { it.id == id }.mesh!!.indices) else null)
+                val weights = when (action) {
+                    "invert" -> CanvasWeightAuthoring.invert(base)
+                    "fill", "clear" -> reaches[at]
+                    else -> CanvasWeightAuthoring.apply(base,
+                        reaches[at], mode, strength, if (mode == CanvasWeightAuthoring.Mode.SMOOTH)
+                            MeshTopology.buildVertexAdjacency(base.size, model.drawables.single { it.id == id }.mesh!!.indices) else null)
+                }
                 // A dab that reaches nothing never invents an empty group, matching the canvas.
                 if (existing == null && weights.none { it > 0f }) continue
                 add(VertexGroupJournal.encode(VertexGroup(CanvasWeightAuthoring.name(model, id, kind, name), id, kind, weights)))

@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.float
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import io.github.psd2live.rig.edit.Pose
 import io.github.psd2live.rig.edit.channelValueAt
@@ -135,7 +136,7 @@ private fun RigEditOverlay.replayEntry(state: ReplayState, command: JsonObject, 
 				failure.message ?: failure.javaClass.simpleName))
 		}
 		if (checkpointIndex < 0) {
-			recoverUncheckpointedMeshDrift(model, command, skins, failure, index)?.let { (recovered, note) ->
+			recoverUncheckpointedMeshDrift(model, command, skins, failure, index, state.notes)?.let { (recovered, note) ->
 				return ReplayState(recovered, state.notes + note)
 			}
 		}
@@ -156,6 +157,7 @@ private fun recoverUncheckpointedMeshDrift(
 	skins: PrimitiveSkins,
 	failure: RuntimeException,
 	index: Int,
+	priorNotes: List<SupersededEntryNote>,
 ): Pair<PuppetModel, SupersededEntryNote>? {
 	val op = command["op"]?.jsonPrimitive?.contentOrNull ?: return null
 	val detail = failure.message ?: failure.javaClass.simpleName
@@ -213,6 +215,50 @@ private fun recoverUncheckpointedMeshDrift(
 			val expected = drawable.mesh?.vertexCount ?: return null
 			val actual = (command["weights"] as? kotlinx.serialization.json.JsonArray)?.size ?: return null
 			if (actual == expected) return null
+			model to SupersededEntryNote(index, op, listOf(drawable.id.raw), detail)
+		}
+		DeformInfluenceJournal.OP_PUT -> {
+			val id = command["mesh_id"]?.jsonPrimitive?.contentOrNull ?: return null
+			val drawable = model.drawables.singleOrNull { it.id.raw == id } ?: return null
+			val expected = drawable.mesh?.vertexCount ?: return null
+			val sparse = command["vertex_indices"] as? kotlinx.serialization.json.JsonArray
+			val drifted = if (sparse == null || sparse.isEmpty()) {
+				val actual = (command["weights"] as? kotlinx.serialization.json.JsonArray)?.size ?: return null
+				actual != expected
+			} else {
+				sparse.any { it.jsonPrimitive.intOrNull?.let { idx -> idx !in 0 until expected } == true }
+			}
+			if (!drifted) return null
+			model to SupersededEntryNote(index, op, listOf(drawable.id.raw), detail)
+		}
+		DeformInfluenceJournal.SLICE_PUT -> {
+			val id = command["mesh_id"]?.jsonPrimitive?.contentOrNull ?: return null
+			val drawable = model.drawables.singleOrNull { it.id.raw == id } ?: return null
+			val mesh = drawable.mesh ?: return null
+			val indices = command["indices"] as? kotlinx.serialization.json.JsonArray
+			val uvs = command["uvs"] as? kotlinx.serialization.json.JsonArray
+			val drifted = (indices != null && indices.any { it.jsonPrimitive.intOrNull?.let { idx -> idx !in 0 until mesh.vertexCount } == true }) ||
+				(uvs != null && uvs.size != mesh.positions.size)
+			if (!drifted) return null
+			model to SupersededEntryNote(index, op, listOf(drawable.id.raw), detail)
+		}
+		"path_put" -> {
+			val id = command["drawable_id"]?.jsonPrimitive?.contentOrNull
+				?: command["target"]?.jsonPrimitive?.contentOrNull?.removePrefix("mesh:")
+				?: return null
+			val drawable = model.drawables.singleOrNull { it.id.raw == id } ?: return null
+			if (drawable.mesh == null) return null
+			val isTopologyFailure = failure is IndexOutOfBoundsException ||
+				failure.message?.contains("mesh triangle", ignoreCase = true) == true
+			if (!isTopologyFailure) return null
+			model to SupersededEntryNote(index, op, listOf(drawable.id.raw), detail)
+		}
+		"parameter_keys" -> {
+			val targetText = command["target"]?.jsonPrimitive?.contentOrNull ?: return null
+			val ref = runCatching { RigAuthoringJournal.target(model, targetText) }.getOrNull() ?: return null
+			if (ref.kind != RigTargetKind.ART_MESH) return null
+			val drawable = model.findDrawable(ref.id) ?: return null
+			if (priorNotes.none { drawable.id.raw in it.targets }) return null
 			model to SupersededEntryNote(index, op, listOf(drawable.id.raw), detail)
 		}
 		else -> null

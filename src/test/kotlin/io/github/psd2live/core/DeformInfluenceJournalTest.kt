@@ -438,4 +438,65 @@ class DeformInfluenceJournalTest {
         assertContentEquals(floatArrayOf(0f, 0f, 3f, 4f, 0f, 0f, 7f, 8f), assertNotNull(dense2.localOffsets).cells[1].form.positionDeltas)
         assertContentEquals(floatArrayOf(0f, 0f, 30f, 40f, 0f, 0f, 70f, 80f), dense2.localShapes.single().forms[1]!!.positionDeltas)
     }
+
+    @Test
+    fun bonePutMapsExistingParameterRangeAndPreservesOmittedGridAndPart() {
+        val param = Parameter(
+            id = ParameterId("ParamArm"),
+            name = "Arm",
+            min = 0f,
+            max = 1f,
+            default = 0.25f,
+        )
+        val model = PuppetModel(
+            parameters = listOf(param),
+            parts = listOf(Part(PartId("PartArm"), "Arm", emptyList())),
+            deformers = emptyList(),
+            drawables = emptyList(),
+            rootChildren = emptyList(),
+            rootPartId = null,
+        )
+
+        val created = DeformInfluenceJournal.apply(
+            model,
+            buildJsonObject {
+                put("op", DeformInfluenceJournal.BONE_PUT)
+                put("id", "Bone_Arm")
+                put("name", "Arm")
+                put("part_id", "PartArm")
+                put("rest_x", 10f)
+                put("rest_y", 20f)
+                put("rest_angle", 0f)
+                put("length", 40f)
+                put("parameter_id", "ParamArm")
+                put("min_angle", -30f)
+                put("max_angle", 60f)
+            },
+        )
+        val bone = created.bones.single()
+        val grid = assertNotNull(bone.geometryGrid)
+        assertContentEquals(floatArrayOf(0f, 0.25f, 1f), grid.axes.single().keys)
+        assertEquals(-30f, grid.cells[0].form.angle, 1e-4f)
+        assertEquals(0f, grid.cells[1].form.angle, 1e-4f)
+        assertEquals(60f, grid.cells[2].form.angle, 1e-4f)
+        assertEquals(PartId("PartArm"), bone.partId)
+
+        // Updating without parameter_id / part_id preserves prior grid & partId.
+        val updated = DeformInfluenceJournal.apply(
+            created,
+            buildJsonObject {
+                put("op", DeformInfluenceJournal.BONE_PUT)
+                put("id", "Bone_Arm")
+                put("name", "Arm Renamed")
+                put("rest_x", 10f)
+                put("rest_y", 20f)
+                put("rest_angle", 0f)
+                put("length", 45f)
+            },
+        )
+        val updatedBone = updated.bones.single()
+        assertEquals("Arm Renamed", updatedBone.name)
+        assertEquals(PartId("PartArm"), updatedBone.partId)
+        assertEquals(grid, updatedBone.geometryGrid)
+    }
 }

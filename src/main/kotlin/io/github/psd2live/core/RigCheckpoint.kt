@@ -84,7 +84,7 @@ internal object RigCheckpoint {
 internal fun PuppetModel.reboundTo(atlas: PuppetAtlas, sources: List<ArtSource>): PuppetModel {
 	if (this.atlas == atlas && this.sources == sources) return this
 	val target = copy(atlas = atlas, sources = sources)
-	return target.copy(drawables = drawables.map { drawable ->
+	val reboundDrawables = drawables.map { drawable ->
 		val mesh = drawable.mesh ?: return@map drawable
 		val tile = drawable.atlasTileId?.let { atlas.tileById[it] } ?: return@map drawable
 		val placed = drawable.copy(texturePage = tile.placement?.pageIndex ?: -1)
@@ -96,7 +96,33 @@ internal fun PuppetModel.reboundTo(atlas: PuppetAtlas, sources: List<ArtSource>)
 			from.offsetOriginX == to.offsetOriginX && from.offsetOriginY == to.offsetOriginY) return@map placed
 		val canvas = runCatching { RasterMeshJournal.TextureCoordinates(this, drawable).toCanvas(mesh.uvs) }.getOrNull() ?: return@map drawable
 		placed.copy(mesh = DrawableMesh(mesh.positions, RasterMeshJournal.TextureCoordinates(target, placed).toUvs(canvas), mesh.indices))
-	})
+	}
+	val reboundDrawableById = reboundDrawables.associateBy { it.id }
+	val originalDrawableById = drawables.associateBy { it.id }
+	val reboundSlices = if (surfaceSlices.isEmpty()) surfaceSlices else surfaceSlices.map { slice ->
+		val tileId = slice.atlasTileId
+		if (tileId == null) {
+			val hostPage = reboundDrawableById[slice.meshId]?.texturePage
+			return@map if (hostPage != null && slice.texturePage >= 0) slice.copy(texturePage = hostPage) else slice
+		}
+		val tile = atlas.tileById[tileId] ?: return@map slice
+		val nextPage = tile.placement?.pageIndex ?: -1
+		val uvs = slice.uvs ?: return@map slice.copy(texturePage = nextPage)
+		val host = originalDrawableById[slice.meshId] ?: return@map slice.copy(texturePage = nextPage)
+		val fromProbe = host.copy(atlasTileId = tileId, texturePage = slice.texturePage)
+		val toProbe = host.copy(atlasTileId = tileId, texturePage = nextPage)
+		val from = runCatching { LayerTexture.of(this, fromProbe).texture }.getOrNull()
+		val to = runCatching { LayerTexture.of(target, toProbe).texture }.getOrNull()
+		if (from != null && to != null && from.space == to.space && from.placement == to.placement &&
+			from.pageWidth == to.pageWidth && from.pageHeight == to.pageHeight &&
+			from.offsetOriginX == to.offsetOriginX && from.offsetOriginY == to.offsetOriginY) {
+			return@map slice.copy(texturePage = nextPage)
+		}
+		val canvas = runCatching { RasterMeshJournal.TextureCoordinates(this, fromProbe).toCanvas(uvs) }.getOrNull()
+			?: return@map slice.copy(texturePage = nextPage)
+		slice.copy(texturePage = nextPage, uvs = RasterMeshJournal.TextureCoordinates(target, toProbe).toUvs(canvas))
+	}
+	return target.copy(drawables = reboundDrawables, surfaceSlices = reboundSlices)
 }
 
 /** [authored] bound to [atlas] and [sources], its page map following. */
@@ -105,5 +131,6 @@ internal fun AuthoredRig.reboundTo(atlas: PuppetAtlas, sources: List<ArtSource>)
 	if (puppet === rig.puppet) return this
 	val pages = rig.pageByDrawableId.toMutableMap()
 	for (drawable in puppet.drawables) if (drawable.id.raw in pages) pages[drawable.id.raw] = drawable.texturePage
+	for (slice in puppet.surfaceSlices) if (slice.id.raw in pages && slice.texturePage >= 0) pages[slice.id.raw] = slice.texturePage
 	return copy(rig = rig.copy(puppet = puppet, pageByDrawableId = pages))
 }

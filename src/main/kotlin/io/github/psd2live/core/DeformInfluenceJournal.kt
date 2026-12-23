@@ -322,6 +322,10 @@ internal object DeformInfluenceJournal {
         val name = command["name"]?.jsonPrimitive?.contentOrNull ?: host.name
         val indices = command["indices"]?.jsonArray?.map { it.jsonPrimitive.int }?.toIntArray()
             ?: hostMesh.indices.copyOf()
+        require(indices.size % 3 == 0) { "Surface slice indices length (${indices.size}) must be a multiple of 3" }
+        require(indices.all { it in 0 until hostMesh.vertexCount }) {
+            "Surface slice indices contain an out-of-range vertex index for host mesh vertex count (${hostMesh.vertexCount})"
+        }
         val drawOrder = command["draw_order"]?.jsonPrimitive?.float ?: host.drawOrder
         val hasExplicitOpacity = command["opacity"]?.takeUnless { it is JsonNull } != null
         val opacity = command["opacity"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.float ?: host.opacity
@@ -333,6 +337,11 @@ internal object DeformInfluenceJournal {
         var tileId = host.atlasTileId
         var texturePage = host.texturePage
         var uvs = command["uvs"]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray()
+        if (uvs != null) {
+            require(uvs.size == hostMesh.positions.size) {
+                "Surface slice uvs length (${uvs.size}) must match host mesh positions length (${hostMesh.positions.size})"
+            }
+        }
         if (layerId != null) {
             val resolvedTileId = PuppetSourceAtlas.tileIdFor(layerId, textureSourceRaw ?: PuppetSourceAtlas.SOURCE_ID_RAW)
             val tile = model.atlas.tiles.firstOrNull { it.id == resolvedTileId }
@@ -425,11 +434,18 @@ internal object DeformInfluenceJournal {
                 cur = boneById[cur]?.parent ?: deformerById[cur]?.parent?.raw
             }
         }
-        val partId = command["part_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.let(::PartId)
+        val prior = model.bones.firstOrNull { it.id == boneId }
+        val hasPartIdField = "part_id" in command
+        val partId = if (hasPartIdField) {
+            command["part_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull?.let(::PartId)
+        } else {
+            prior?.partId
+        }
         val restX = command["rest_x"]?.jsonPrimitive?.float ?: 0f
         val restY = command["rest_y"]?.jsonPrimitive?.float ?: 0f
         val restAngle = command["rest_angle"]?.jsonPrimitive?.float ?: 0f
         val length = command["length"]?.jsonPrimitive?.float ?: 0f
+        val hasParamField = "parameter_id" in command
         val paramRaw = command["parameter_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
         val rawMinAngle = command["min_angle"]?.jsonPrimitive?.float ?: -45f
         val rawMaxAngle = command["max_angle"]?.jsonPrimitive?.float ?: 45f
@@ -438,23 +454,45 @@ internal object DeformInfluenceJournal {
         val direction = command["direction"]?.jsonPrimitive?.float ?: 1f
 
         var updated = model
-        val grid = if (paramRaw != null) {
-            val paramId = ParameterId(paramRaw)
-            val existingParam = updated.parameters.firstOrNull { it.id == paramId }
-            val defaultAngle = (existingParam?.default ?: 0f).coerceIn(minAngle, maxAngle)
-            if (existingParam == null) {
-                updated = updated.withParameterCreated(paramId, name, ParameterKind.NORMAL)
-                    .withParameterRange(paramId, minAngle, defaultAngle, maxAngle)
+        val grid = when {
+            paramRaw != null -> {
+                val paramId = ParameterId(paramRaw)
+                val existingParam = updated.parameters.firstOrNull { it.id == paramId }
+                if (existingParam == null) {
+                    val defaultAngle = 0f.coerceIn(minAngle, maxAngle)
+                    updated = updated.withParameterCreated(paramId, name, ParameterKind.NORMAL)
+                        .withParameterRange(paramId, minAngle, defaultAngle, maxAngle)
+                    val keys = floatArrayOf(minAngle, defaultAngle, maxAngle).distinct().sorted().toFloatArray()
+                    KeyformGrid(
+                        listOf(KeyformAxis(paramId, keys)),
+                        keys.indices.map { i -> KeyformCell(intArrayOf(i), RotationPivotForm(restX, restY, keys[i] * direction, 1f)) },
+                    )
+                } else {
+                    val pMin = minOf(existingParam.min, existingParam.max)
+                    val pMax = maxOf(existingParam.min, existingParam.max)
+                    val pDef = existingParam.default.coerceIn(pMin, pMax)
+                    val keys = floatArrayOf(pMin, pDef, pMax).distinct().sorted().toFloatArray()
+                    val defAngle = 0f.coerceIn(minAngle, maxAngle)
+                    val angleForKey: (Float) -> Float = { k ->
+                        when {
+                            keys.size <= 1 -> defAngle
+                            k <= pMin -> minAngle
+                            k >= pMax -> maxAngle
+                            k == pDef -> defAngle
+                            k < pDef && pDef > pMin -> minAngle + ((k - pMin) / (pDef - pMin)) * (defAngle - minAngle)
+                            pMax > pDef -> defAngle + ((k - pDef) / (pMax - pDef)) * (maxAngle - defAngle)
+                            else -> defAngle
+                        } * direction
+                    }
+                    KeyformGrid(
+                        listOf(KeyformAxis(paramId, keys)),
+                        keys.indices.map { i -> KeyformCell(intArrayOf(i), RotationPivotForm(restX, restY, angleForKey(keys[i]), 1f)) },
+                    )
+                }
             }
-            val keys = floatArrayOf(minAngle, defaultAngle, maxAngle).distinct().sorted().toFloatArray()
-            KeyformGrid(
-                listOf(KeyformAxis(paramId, keys)),
-                keys.indices.map { i -> KeyformCell(intArrayOf(i), RotationPivotForm(restX, restY, keys[i] * direction, 1f)) },
-            )
-        } else {
-            KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), RotationPivotForm(restX, restY, 0f, 1f))))
+            !hasParamField && prior?.geometryGrid != null -> prior.geometryGrid
+            else -> KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), RotationPivotForm(restX, restY, 0f, 1f))))
         }
-        val prior = updated.bones.firstOrNull { it.id == boneId }
         val bone = Bone(
             id = boneId,
             name = name,

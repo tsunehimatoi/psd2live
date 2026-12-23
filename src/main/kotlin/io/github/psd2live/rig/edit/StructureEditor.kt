@@ -459,24 +459,38 @@ private fun PuppetModel.removingDrawables(ids: Set<DrawableId>): PuppetModel {
 	if (ids.isEmpty()) {
 		return this
 	}
+	val droppedSlices = surfaceSlices.filter { slice -> slice.id in ids || slice.meshId in ids }.mapTo(HashSet()) { it.id }
+	val allRemoved = if (droppedSlices.isEmpty()) ids else ids + droppedSlices
 	val remaining =
-		drawables.filterNot { drawable -> drawable.id in ids }
+		drawables.filterNot { drawable -> drawable.id in allRemoved }
 			.map { drawable ->
-				val cleanedMasks = drawable.maskedBy.filterNot { maskId -> maskId in ids }
+				val cleanedMasks = drawable.maskedBy.filterNot { maskId -> maskId in allRemoved }
 				if (cleanedMasks.size != drawable.maskedBy.size) drawable.copy(maskedBy = cleanedMasks) else drawable
 			}
-	val cleanedGlues = glues.filterNot { glue -> glue.meshA in ids || glue.meshB in ids }
-	val cleanedRoot = rootChildren.filterNot { child -> child is OrgChild.Drawable && child.id in ids }
+	val remainingSlices =
+		surfaceSlices.filterNot { slice -> slice.id in allRemoved }
+			.map { slice ->
+				val cleanedMasks = slice.maskedBy.filterNot { maskId -> maskId in allRemoved }
+				if (cleanedMasks.size != slice.maskedBy.size) slice.copy(maskedBy = cleanedMasks) else slice
+			}
+	val cleanedGlues = glues.filterNot { glue -> glue.meshA in allRemoved || glue.meshB in allRemoved }
+	val cleanedRoot = rootChildren.filterNot { child -> child is OrgChild.Drawable && child.id in allRemoved }
 	val cleanedParts =
 		parts.map { part ->
-			val kids = part.children.filterNot { child -> child is OrgChild.Drawable && child.id in ids }
+			val kids = part.children.filterNot { child -> child is OrgChild.Drawable && child.id in allRemoved }
 			if (kids.size != part.children.size) part.copy(children = kids) else part
 		}
-	return copy(drawables = remaining, glues = cleanedGlues, rootChildren = cleanedRoot, parts = cleanedParts)
+	return copy(
+		drawables = remaining,
+		surfaceSlices = remainingSlices,
+		glues = cleanedGlues,
+		rootChildren = cleanedRoot,
+		parts = cleanedParts,
+	)
 }
 
 fun PuppetModel.withDrawablesDeleted(ids: Set<DrawableId>): PuppetModel {
-	if (drawables.none { it.id in ids }) {
+	if (drawables.none { it.id in ids } && surfaceSlices.none { it.id in ids || it.meshId in ids }) {
 		return this
 	}
 	return removingDrawables(ids).withDerivedRenderRoot()

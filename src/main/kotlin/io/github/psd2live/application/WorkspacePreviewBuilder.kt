@@ -92,8 +92,12 @@ internal class WorkspacePreviewBuilder(
             }
             if (input.rigEdits.modifierStack != null && current.config.rigEdits.modifierStack != null &&
                 current.analysis.source == input.source && current.config.layerOverrides == config.layerOverrides) {
-                val changed = pipeline.meshSettingsChangedDrawableIds(current, config)
-                if (changed.isNotEmpty() && hasOrdinaryMeshVertexEdits(input.rigEdits, changed)) {
+                val changed = pipeline.meshSettingsChangedDrawableIds(current, config) +
+                    pipeline.meshSettingsChangedDrawableIds(
+                        current.copy(rig = current.baseRig, config = io.github.psd2live.core.modifier.RigModifierPipeline.ordinaryConfig(current.config).copy(meshOnly = true)),
+                        io.github.psd2live.core.modifier.RigModifierPipeline.ordinaryConfig(config).copy(meshOnly = true),
+                    )
+                if (changed.isNotEmpty() && (input.rigEdits.checkpointIndex >= 0 || hasOrdinaryMeshVertexEdits(input.rigEdits, changed))) {
                     val progress = progress(0.3f, 0.6f)
                     return runInterruptible(Dispatchers.Default) {
                         migrateModifierOrdinaryMeshes(input, current, config, changed, progress)
@@ -206,8 +210,8 @@ internal class WorkspacePreviewBuilder(
         // A deleted layer takes its artwork along: nothing before its deletion (its own creation record) may replay again.
         val added = config.rigEdits.authoringJournal.subList(before.authoringJournal.size, config.rigEdits.authoringJournal.size)
         if (added.any { it["op"]?.jsonPrimitive?.contentOrNull == io.github.psd2live.core.LayerDeletionJournal.OP }) return true
-        // Freeze recovered topology-drifted history behind a checkpoint on the next continuing edit.
-        if (deletionOnly && current.rig.supersededEntryNotes.isNotEmpty() && added.isNotEmpty()) return true
+        // Freeze recovered topology-drifted history behind a checkpoint once on the next continuing edit.
+        if (deletionOnly && before.checkpointIndex < 0 && current.rig.supersededEntryNotes.isNotEmpty() && added.isNotEmpty()) return true
         if (deletionOnly || !before.checkpointsBeforeEntries) return false
         return before.replaysLegacy || config.rigEdits.authoringJournal.size > before.authoringJournal.size
     }
@@ -220,8 +224,15 @@ internal class WorkspacePreviewBuilder(
         if (addressed.any(::matchesChanged)) return true
         return overlay.authoringJournal.any { command ->
             val op = command["op"]?.jsonPrimitive?.contentOrNull
-            (op == "canvas_topology" || op == io.github.psd2live.core.RasterMeshJournal.OP) &&
-                command["id"]?.jsonPrimitive?.contentOrNull?.let(::matchesChanged) == true
+            val targetId = when (op) {
+                "canvas_topology", io.github.psd2live.core.RasterMeshJournal.OP -> command["id"]?.jsonPrimitive?.contentOrNull
+                io.github.psd2live.core.DeformInfluenceJournal.OP_PUT,
+                io.github.psd2live.core.DeformInfluenceJournal.SLICE_PUT -> command["mesh_id"]?.jsonPrimitive?.contentOrNull
+                "path_put" -> command["drawable_id"]?.jsonPrimitive?.contentOrNull
+                    ?: command["target"]?.jsonPrimitive?.contentOrNull?.removePrefix("mesh:")
+                else -> null
+            }
+            targetId?.let(::matchesChanged) == true
         }
     }
 
@@ -257,7 +268,11 @@ internal class WorkspacePreviewBuilder(
             ProgressListener { message, fraction -> progress.update(message, 0.25 + fraction * 0.75) },
         )
         return input.copy(
-            rigEdits = input.rigEdits.copy(authoringJournal = migrated.rigEdits.authoringJournal),
+            rigEdits = input.rigEdits.copy(
+                authoringJournal = migrated.rigEdits.authoringJournal,
+                splitBaselineLayerIds = migrated.rigEdits.splitBaselineLayerIds,
+                splitDrawableIds = migrated.rigEdits.splitDrawableIds,
+            ),
             generationSource = migrated.generationSource ?: input.generationSource,
             meshSource = migrated.meshSource ?: input.meshSource,
         )

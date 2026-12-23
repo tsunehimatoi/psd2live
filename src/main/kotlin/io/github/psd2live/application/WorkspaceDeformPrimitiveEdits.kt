@@ -74,7 +74,7 @@ internal object WorkspaceDeformPrimitiveEdits {
                 put("kind", groupKind)
                 edit["influence_id"]?.let { put("name", it) }
                 put("action", edit.getValue("action"))
-                for (key in listOf("pose", "mode", "strength", "points", "point_batches", "radius", "hardness",
+                for (key in listOf("pose", "mode", "strength", "value", "points", "point_batches", "radius", "hardness",
                     "shape", "angle", "aspect", "falloff", "connected_only", "from", "to")) {
                     edit[key]?.let { put(key, it) }
                 }
