@@ -165,6 +165,8 @@ internal object ProjectFormatV2 {
 	 */
 	private fun isCurrent(index: JsonObject, snapshot: JsonObject): Boolean {
 		val rig = snapshot["rigEdits"] as? JsonObject ?: return true
+		val hasSeeds = (rig[MESH_SEEDS] as? JsonObject)?.isNotEmpty() == true
+		if (hasSeeds != (index["nodes"]?.jsonObject?.containsKey(MESH_SEEDS_NODE) == true)) return false
 		val baked = (rig[SIMULATIONS] as? JsonArray).orEmpty().any { (it as? JsonObject)?.get("bake") is JsonObject }
 		if (baked && index["bakes"] == null) return false
 		if (!needsNewerSchema(snapshot) || index["payloads"] != null) return true
@@ -384,6 +386,19 @@ internal object ProjectFormatV2 {
 		return if ("expressions" in value || "pose" in value || events) NODE_SCHEMA_SIDECARS else NODE_SCHEMA
 	}
 
+	/** Strict maximum supported node schema per v2 node [kind]; rejects unknown future schema revisions instead of dropping fields. */
+	internal fun maxNodeSchemaOf(kind: String): Int = when (kind) {
+		"rig" -> NODE_SCHEMA_MODIFIERS
+		"settings" -> NODE_SCHEMA_EYE_PARTS
+		"clips" -> NODE_SCHEMA_MOTION_SOURCES
+		"layout" -> NODE_SCHEMA_HD_CANDIDATES
+		"materials" -> NODE_SCHEMA_HD
+		"source", in sourceParts.values -> NODE_SCHEMA_TRANSFORMS
+		"layers" -> NODE_SCHEMA_TEXTURES
+		"journal", "document", "overrides", MESH_SEEDS_NODE -> NODE_SCHEMA
+		else -> throw IllegalArgumentException("Unsupported document node kind: $kind")
+	}
+
 	/** The snapshot a revision [index] names, read from the nodes under [root]. */
 	internal fun join(root: Path, index: JsonObject, cache: MutableMap<String, JsonObject> = HashMap(),
 		hasRigObject: (String) -> Boolean = { Files.isRegularFile(root.resolve(RIG_OBJECTS).resolve("$it.bin")) }): JsonObject {
@@ -408,14 +423,7 @@ internal object ProjectFormatV2 {
 		}
 		fun load(folder: String, kind: String, hash: String): JsonObject {
 			val value = cache.getOrPut("$folder/$hash") { read(root, folder, hash) }
-			val newest = when (kind) {
-				"rig" -> NODE_SCHEMA_MODIFIERS
-				"settings" -> NODE_SCHEMA_EYE_PARTS
-				"clips" -> NODE_SCHEMA_MOTION_SOURCES
-				"layout" -> NODE_SCHEMA_HD_CANDIDATES
-				"materials" -> NODE_SCHEMA_HD
-				else -> NODE_SCHEMA_LAYOUT
-			}
+			val newest = maxNodeSchemaOf(kind)
 			require(value["schema"]?.jsonPrimitive?.intOrNull in NODE_SCHEMA..newest && value["kind"]?.jsonPrimitive?.contentOrNull == kind) {
 				"Unsupported document node: $kind $hash"
 			}

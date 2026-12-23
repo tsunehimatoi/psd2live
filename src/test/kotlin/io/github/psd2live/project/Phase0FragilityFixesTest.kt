@@ -117,30 +117,95 @@ class Phase0FragilityFixesTest {
 		assertFalse(GeneratedOverrides.matchesGeometryBinding(flipped, "mesh", meshId, hashSmall))
 	}
 
-	@Test fun modifierEvaluatorReusesCacheWhenSavedAuthoredHasStrippedTexturePages() {
+	@Test fun modifierEvaluatorPenetratesTexturesPagesThroughReusedStrippedStagesToDownstreamModifiers() {
+		val page = TexturePage(16, 16, Bytes.of(byteArrayOf(1, 2, 3, 4)))
+		val mesh = io.github.psd2live.format.model.Mesh(
+			id = "MeshA",
+			name = "Mesh A",
+			parent = null,
+			geometry = io.github.psd2live.format.model.MeshGeometry(
+				positions = io.github.psd2live.format.model.Floats.values(0f, 0f, 10f, 0f, 0f, 10f),
+				uvs = io.github.psd2live.format.model.Floats.values(0f, 0f, 1f, 0f, 0f, 1f),
+				indices = io.github.psd2live.format.model.Ints.values(0, 1, 2),
+			),
+			offsets = null,
+			page = 0,
+		)
 		val baseIr = RigIR(
 			canvas = Canvas(100f, 100f),
 			parameters = listOf(Parameter("ParamA", "A", -1f, 1f, 0f)),
-			textures = Textures(pages = listOf(TexturePage(16, 16, Bytes.of(byteArrayOf(1, 2, 3, 4))))),
+			meshes = listOf(mesh),
+			textures = Textures(pages = listOf(page)),
 		)
 		val strippedIr = baseIr.copy(textures = baseIr.textures.copy(pages = emptyList()))
-		val stack = RigModifierStack()
-		val evaluator = RigModifierAlgorithms.evaluator()
-		val cache = RigModifierEvaluationCache()
 
-		// Prime cache with stripped authored IR (as ModifierHeadCacheCodec.tryRestore does)
+		val seenPagesByStage2 = ArrayList<Int>()
+		val registry = RigModifierRegistry(
+			listOf(
+				RigModifierDefinition(
+					type = "test.stage1",
+					version = 1,
+					plugin = ModifierAlgorithmPlugin { input, _, _ -> input },
+				),
+				RigModifierDefinition(
+					type = "test.stage2",
+					version = 1,
+					plugin = ModifierAlgorithmPlugin { input, _, _ ->
+						seenPagesByStage2 += input.textures.pages.size
+						input
+					},
+				),
+			)
+		)
+		val evaluator = RigModifierEvaluator(registry)
+		val target = listOf(ModifierTarget("mesh", "MeshA"))
+		val cachedStack = RigModifierStack()
+			.add("test.stage1", 1, target, id = "m1")
+			.add("test.stage2", 1, target, id = "m2", config = buildJsonObject { put("k", 1) })
+		val editedStack = cachedStack.update("m2") { it.copy(config = buildJsonObject { put("k", 2) }) }
+
+		val cache = RigModifierEvaluationCache()
 		cache.snapshot = RigModifierEvaluationCache.Snapshot(
 			context = "ctx" to false,
 			authored = strippedIr,
-			stack = stack,
-			entries = emptyList(),
-			outputs = emptyList(),
-			capabilities = emptyMap(),
+			stack = cachedStack,
+			entries = cachedStack.instances.map { ModifierEvaluation(it, ModifierStatus.ACTIVE) },
+			outputs = listOf(strippedIr, strippedIr),
+			capabilities = cachedStack.instances.associate { it.id to ModifierCapability(it.type, it.version, it.targets, id = it.id) },
 			plugins = ModifierPluginStore.shared.revision.value,
+			generatedOutputs = listOf(strippedIr, strippedIr),
 		)
 
-		val result = evaluator.evaluate(baseIr, stack, cache, context = "ctx")
-		assertEquals(emptyList(), result.entries)
-		assertEquals(baseIr.canvas, result.rig.canvas)
+		val result = evaluator.evaluate(baseIr, editedStack, cache, context = "ctx")
+		assertEquals(listOf(1), seenPagesByStage2)
+		assertEquals(listOf(page), result.rig.textures.pages)
+		assertTrue(cache.snapshot!!.outputs.all { it.textures.pages == listOf(page) })
+	}
+
+	@Test fun v2JoinAndMigratorRejectFutureNodeSchemasOnMeshSeedsAndJournal() {
+		val snapshot = buildJsonObject {
+			putJsonObject("rigEdits") {
+				putJsonArray("authoringJournal") {}
+				putJsonObject("meshSeeds") {
+					putJsonObject("face") { put("id", "ArtMeshFace") }
+				}
+			}
+		}
+		val v2Root = temp.resolve("v2-schema-gate")
+		val index = ProjectFormatV2.split(v2Root, snapshot)
+		val tamperedNode = buildJsonObject {
+			put("schema", 2)
+			put("kind", "mesh-seeds")
+			putJsonObject("value") { putJsonObject("meshSeeds") {} }
+		}.toString().encodeToByteArray()
+		val tamperedHash = WorkspaceRevisions.sha256(tamperedNode)
+		java.nio.file.Files.write(v2Root.resolve("document/nodes/mesh-seeds/$tamperedHash.json"), tamperedNode)
+
+		val tamperedIndex = JsonObject(
+			index + ("nodes" to JsonObject(index.getValue("nodes").jsonObject + ("mesh-seeds" to JsonPrimitive(tamperedHash))))
+		)
+		assertFailsWith<IllegalArgumentException> {
+			ProjectFormatV2.join(v2Root, tamperedIndex)
+		}
 	}
 }

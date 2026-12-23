@@ -646,6 +646,9 @@ internal class Cmo3StructureLowering(
 			for (cornerIndex in 0 until 3) {
 				val endpointA = indices[triangleStart + cornerIndex]
 				val endpointB = indices[triangleStart + (cornerIndex + 1) % 3]
+				require(endpointA in 0..0xFFFF && endpointB in 0..0xFFFF) {
+					"CMO3 mesh triangle vertex indices ($endpointA, $endpointB) exceed 16-bit limit (65535)"
+				}
 				if (endpointA == endpointB) continue
 				val low = minOf(endpointA, endpointB)
 				val high = maxOf(endpointA, endpointB)

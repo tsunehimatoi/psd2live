@@ -359,8 +359,7 @@ internal class RigModifierSource(
 
     fun eyeSquashContext(instance: RigModifierInstance): ModifierAlgorithmContext {
         val targetLayers = instance.targets.mapNotNull { t -> layersByMesh[t.id]?.let { t.id to it } }.toMap()
-        val base = instance.config["base"]?.jsonPrimitive?.content
-        val fitted = activeBefore(instance).singleOrNull { it.id == base }
+        val fitted = resolveFittedEyeBase(instance)
         val scaffold = provider(instance)
         return RigBuilder.eyeSquashSourceInputs(analysis, atlas, eyeConfig(instance), meshCache, targetLayers) { target, deformer ->
             val owner = if (io.github.psd2live.algorithms.binding.ScaffoldFramesContext.owns(deformer)) scaffold
@@ -391,10 +390,7 @@ internal class RigModifierSource(
         )
     }
 
-    private fun eyeConfig(instance: RigModifierInstance): PipelineConfig {
-        if (instance.type == RigSourceModifiers.EYE) {
-            return if ((instance.config["mode"]?.jsonPrimitive?.content ?: "fitted") == "fitted") fittedEyeConfig(instance) else sourceConfig()
-        }
+    private fun resolveFittedEyeBase(instance: RigModifierInstance): RigModifierInstance? {
         val baseId = instance.config["dependencies"]?.jsonObject?.get("eye/fitted")?.jsonPrimitive?.content
             ?: instance.config["base"]?.jsonPrimitive?.content
         val base = if (baseId != null) {
@@ -403,9 +399,16 @@ internal class RigModifierSource(
             activeBefore(instance).lastOrNull {
                 isFittedEyeInstance(it) && it.config["scaffold"] == instance.config["scaffold"]
             }
-        } ?: return sourceConfig()
+        } ?: return null
         val fitted = base.type == "eye/fitted" || (base.type == "eye" && (base.config["mode"]?.jsonPrimitive?.content ?: "fitted") == "fitted")
-        if (!fitted) return sourceConfig()
+        return base.takeIf { fitted }
+    }
+
+    private fun eyeConfig(instance: RigModifierInstance): PipelineConfig {
+        if (instance.type == RigSourceModifiers.EYE) {
+            return if ((instance.config["mode"]?.jsonPrimitive?.content ?: "fitted") == "fitted") fittedEyeConfig(instance) else sourceConfig()
+        }
+        val base = resolveFittedEyeBase(instance) ?: return sourceConfig()
         return fittedEyeConfig(base)
     }
 

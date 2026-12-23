@@ -488,14 +488,7 @@ internal object LegacyProjectMigrator {
 
 		fun load(folder: String, kind: String, hash: String): JsonObject {
 			val value = cache.getOrPut("$folder/$hash") { readNodeZip(folder, hash) }
-			val newest = when (kind) {
-				"rig" -> ProjectFormatV2.NODE_SCHEMA_MODIFIERS
-				"settings" -> ProjectFormatV2.NODE_SCHEMA_EYE_PARTS
-				"clips" -> ProjectFormatV2.NODE_SCHEMA_MOTION_SOURCES
-				"layout" -> ProjectFormatV2.NODE_SCHEMA_HD_CANDIDATES
-				"materials" -> ProjectFormatV2.NODE_SCHEMA_HD
-				else -> ProjectFormatV2.NODE_SCHEMA_LAYOUT
-			}
+			val newest = ProjectFormatV2.maxNodeSchemaOf(kind)
 			require(value["schema"]?.jsonPrimitive?.intOrNull in ProjectFormatV2.NODE_SCHEMA..newest &&
 				value["kind"]?.jsonPrimitive?.contentOrNull == kind) {
 				"Unsupported v2 document node: $kind $hash"

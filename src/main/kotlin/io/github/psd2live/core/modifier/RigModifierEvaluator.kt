@@ -237,6 +237,11 @@ internal class RigModifierEvaluator(
         saved == current || (saved.textures.pages.isEmpty() && current.textures.pages.isNotEmpty() &&
             saved == current.copy(textures = current.textures.copy(pages = emptyList())))
 
+    private fun rehydrateTextures(ir: RigIR, authored: RigIR): RigIR =
+        if (ir.textures.pages.isEmpty() && authored.textures.pages.isNotEmpty()) {
+            ir.copy(textures = ir.textures.copy(pages = authored.textures.pages))
+        } else ir
+
     // Reuse captures only when the caller's context keys all author inputs outside the evaluated prefix.
     private fun evaluate(authored: RigIR, stack: RigModifierStack, cache: RigModifierEvaluationCache?, context: Any,
                          reuseCapturedAuthorInputs: Boolean,
@@ -496,9 +501,9 @@ internal class RigModifierEvaluator(
                     authorContexts[instance.id] = it
                     if (it != ModifierAlgorithmContext.Empty) RigBuildProfile.count("modifier author context cache hits")
                 }
-                current = saved.outputs[index]
+                current = rehydrateTextures(saved.outputs[index], authored)
                 entries += entry
-                generatedOutputs += saved.generatedOutputs.getOrNull(index)
+                generatedOutputs += saved.generatedOutputs.getOrNull(index)?.let { rehydrateTextures(it, authored) }
                 outputs += current
                 if (entry.status == ModifierStatus.ACTIVE) {
                     definition.exclusiveFamily?.let { family -> instance.targets.forEach { exclusive[family to it] = instance.id to instance.type } }
