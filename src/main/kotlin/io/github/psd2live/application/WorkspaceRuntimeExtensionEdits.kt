@@ -538,6 +538,11 @@ internal object WorkspaceRuntimeExtensionEdits {
 
         val defaultCapsule = (meshId != null && vertexA != vertexB) || ax != bx || ay != by || radiusA != radiusB
         val capsule = request["capsule"]?.jsonPrimitive?.booleanOrNull ?: existing?.capsule ?: defaultCapsule
+        val pairAnchors = if (meshId != null) {
+            val canvasMesh = io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig(model.rig.puppet)
+                .drawables.firstOrNull { it.id.raw == meshId }?.mesh
+            canvasMesh?.let { io.github.psd2live.core.MeshSpatialResampler.captureVertexPairAnchors(vertexA, vertexB, it.positions) }
+        } else null
 
         val updated = RigCollider(
             id = newId,
@@ -562,6 +567,10 @@ internal object WorkspaceRuntimeExtensionEdits {
             inside = request["inside"]?.jsonPrimitive?.booleanOrNull ?: existing?.inside ?: false,
             simIds = request["sim_ids"]?.jsonArray?.map { it.jsonPrimitive.content.trim() }?.filter(String::isNotEmpty)?.distinct()
                 ?: existing?.simIds.orEmpty(),
+            anchorAX = pairAnchors?.get(0),
+            anchorAY = pairAnchors?.get(1),
+            anchorBX = pairAnchors?.get(2),
+            anchorBY = pairAnchors?.get(3),
         )
         return if (existing != null) {
             currentList.map { if (it.id == id) updated else it }
@@ -591,9 +600,19 @@ internal object WorkspaceRuntimeExtensionEdits {
             normalAngle = request["normal_angle"]?.jsonPrimitive?.floatOrNull ?: existing?.normalAngle ?: 90f,
             simIds = request["sim_ids"]?.jsonArray?.map { it.jsonPrimitive.content.trim() }?.filter(String::isNotEmpty)?.distinct()
                 ?: existing?.simIds.orEmpty(),
-            openEdges = request["open_edges"]?.jsonArray?.map { it.jsonPrimitive.int }?.distinct()?.sorted()
-                ?: existing?.openEdges.orEmpty(),
+            openEdges = (request["open_edges"]?.jsonArray?.map { it.jsonPrimitive.int }?.distinct()?.sorted()
+                ?: existing?.openEdges.orEmpty()),
             inside = request["inside"]?.jsonPrimitive?.booleanOrNull ?: existing?.inside ?: false,
+            openEdgeAnchors = run {
+                val nextOpen = request["open_edges"]?.jsonArray?.map { it.jsonPrimitive.int }?.distinct()?.sorted()
+                    ?: existing?.openEdges.orEmpty()
+                if (nextOpen.isEmpty()) emptyList() else {
+                    val canvasMesh = io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig(model.rig.puppet)
+                        .drawables.firstOrNull { it.id.raw == meshId }?.mesh
+                    if (canvasMesh != null) io.github.psd2live.core.MeshSpatialResampler.captureOpenEdgeAnchors(nextOpen, canvasMesh.positions, canvasMesh.indices)
+                    else existing?.openEdgeAnchors.orEmpty()
+                }
+            },
         )
         return if (existing != null) {
             currentList.map { if (it.meshId == meshId) updated else it }

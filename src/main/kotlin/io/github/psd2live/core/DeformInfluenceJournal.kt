@@ -44,6 +44,7 @@ internal object DeformInfluenceJournal {
         intensityChannels: List<KeyformGrid<ChannelValue>> = emptyList(),
         groupId: String? = null,
         order: Int = 0,
+        meshPositions: FloatArray? = null,
     ): JsonObject = buildJsonObject {
         put("op", OP_PUT)
         put("mesh_id", meshId)
@@ -62,6 +63,16 @@ internal object DeformInfluenceJournal {
         putJsonArray("weights") { weights.forEach { add(it) } }
         if (vertexIndices.isNotEmpty()) {
             putJsonArray("vertex_indices") { vertexIndices.forEach { add(it) } }
+        }
+        if (meshPositions != null && meshPositions.size >= 2) {
+            val fullNorm = io.github.psd2live.core.modifier.RigSimulationWeights.normalizedRestPositions(meshPositions)
+            if (vertexIndices.isEmpty() && fullNorm.size == weights.size * 2) {
+                putJsonArray("rest_positions") { fullNorm.forEach { add(it) } }
+            } else if (vertexIndices.isNotEmpty() && vertexIndices.all { it * 2 + 1 < fullNorm.size }) {
+                putJsonArray("rest_positions") {
+                    for (idx in vertexIndices) { add(fullNorm[idx * 2]); add(fullNorm[idx * 2 + 1]) }
+                }
+            }
         }
         if (intensity != 1f) put("intensity", intensity)
         if (intensityChannels.isNotEmpty()) {
@@ -151,13 +162,48 @@ internal object DeformInfluenceJournal {
             ?.let { parseBlendMode(it, source) }
             ?: prior?.blendMode
             ?: parseBlendMode(null, source)
-        val weights = command.getValue("weights").jsonArray.map { it.jsonPrimitive.float }.toFloatArray()
-        val vertexIndices = command["vertex_indices"]?.jsonArray?.map { it.jsonPrimitive.int }?.toIntArray() ?: IntArray(0)
-        if (vertexIndices.isEmpty()) {
-            require(weights.size == mesh.vertexCount) { "Dense influence weights (${weights.size}) must match mesh vertex count (${mesh.vertexCount})" }
+        val rawWeights = command.getValue("weights").jsonArray.map { it.jsonPrimitive.float }.toFloatArray()
+        val rawIndices = command["vertex_indices"]?.jsonArray?.map { it.jsonPrimitive.int }?.toIntArray() ?: IntArray(0)
+        val restAnchors = command["rest_positions"]?.jsonArray
+        val (weights, vertexIndices) = if (rawIndices.isEmpty() && rawWeights.size != mesh.vertexCount &&
+            restAnchors != null && restAnchors.size == rawWeights.size * 2 && rawWeights.isNotEmpty() && mesh.vertexCount > 0) {
+            val srcNorm = FloatArray(restAnchors.size) { restAnchors[it].jsonPrimitive.float }
+            val dstNorm = io.github.psd2live.core.modifier.RigSimulationWeights.normalizedRestPositions(mesh.positions)
+            val resampled = FloatArray(mesh.vertexCount) { v ->
+                val tx = dstNorm[v * 2]; val ty = dstNorm[v * 2 + 1]
+                var best = 0; var bestD = Float.POSITIVE_INFINITY
+                for (i in rawWeights.indices) {
+                    val d = kotlin.math.hypot(srcNorm[i * 2] - tx, srcNorm[i * 2 + 1] - ty)
+                    if (d < bestD) { bestD = d; best = i }
+                }
+                rawWeights[best].coerceIn(0f, 1f)
+            }
+            resampled to IntArray(0)
+        } else if (rawIndices.isNotEmpty() && rawWeights.size == rawIndices.size &&
+            rawIndices.any { it !in 0 until mesh.vertexCount } &&
+            restAnchors != null && restAnchors.size == rawWeights.size * 2 && mesh.vertexCount > 0) {
+            val srcNorm = FloatArray(restAnchors.size) { restAnchors[it].jsonPrimitive.float }
+            val dstNorm = io.github.psd2live.core.modifier.RigSimulationWeights.normalizedRestPositions(mesh.positions)
+            val mergedByVertex = LinkedHashMap<Int, Float>()
+            for (i in rawWeights.indices) {
+                val sx = srcNorm[i * 2]; val sy = srcNorm[i * 2 + 1]
+                var best = 0; var bestD = Float.POSITIVE_INFINITY
+                for (v in 0 until mesh.vertexCount) {
+                    val d = kotlin.math.hypot(dstNorm[v * 2] - sx, dstNorm[v * 2 + 1] - sy)
+                    if (d < bestD) { bestD = d; best = v }
+                }
+                mergedByVertex[best] = maxOf(mergedByVertex[best] ?: 0f, rawWeights[i].coerceIn(0f, 1f))
+            }
+            val sortedEntries = mergedByVertex.entries.sortedBy { it.key }
+            FloatArray(sortedEntries.size) { sortedEntries[it].value } to IntArray(sortedEntries.size) { sortedEntries[it].key }
         } else {
-            require(weights.size == vertexIndices.size) { "Sparse influence weights (${weights.size}) must match vertex_indices (${vertexIndices.size})" }
-            require(vertexIndices.all { it in 0 until mesh.vertexCount }) { "Sparse influence vertex index out of range" }
+            if (rawIndices.isEmpty()) {
+                require(rawWeights.size == mesh.vertexCount) { "Dense influence weights (${rawWeights.size}) must match mesh vertex count (${mesh.vertexCount})" }
+            } else {
+                require(rawWeights.size == rawIndices.size) { "Sparse influence weights (${rawWeights.size}) must match vertex_indices (${rawIndices.size})" }
+                require(rawIndices.all { it in 0 until mesh.vertexCount }) { "Sparse influence vertex index out of range" }
+            }
+            rawWeights to rawIndices
         }
         val intensity = command["intensity"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.floatOrNull
             ?: prior?.intensity

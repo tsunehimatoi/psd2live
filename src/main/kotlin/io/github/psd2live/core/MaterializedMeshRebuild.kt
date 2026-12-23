@@ -80,9 +80,12 @@ internal object MaterializedMeshRebuild {
             if (RasterMeshJournal.isNoOp(model, command)) continue
             val mesh = requireNotNull(previous.mesh)
             val plan = RasterMeshJournal.prepare(previousPositions?.let { DrawableMesh(it, mesh.uvs, mesh.indices) } ?: mesh, replacement, checkpoint)
+            val nextModel = RasterMeshJournal.replay(model, command)
+            val transitions = MeshSpatialResampler.transitionsBetween(model, nextModel, setOf(raw))
             overlay = migrateSimulations(overlay, raw, mesh.vertexCount, plan.sources, checkpoint)
+            overlay = MeshSpatialResampler.resampleOverlay(overlay, transitions, resampleJournal = false, migrateSimBakes = true)
             overlay = overlay.copy(authoringJournal = overlay.authoringJournal + command)
-            model = RasterMeshJournal.replay(model, command)
+            model = nextModel
         }
         progress.update("Replaying regenerated meshes", 1.0)
         return config.copy(rigEdits = overlay)

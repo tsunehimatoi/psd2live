@@ -264,6 +264,11 @@ data class SimCollider(
     val openArcSweep: Float = 0f,
     /** When true, flips the blocking side inward so particles stay inside the capsule while passing through open arcs. */
     val inside: Boolean = false,
+    /** Optional normalized [0, 1] rest bounding-box anchors for vertices [a] and [b] across remeshes. */
+    val anchorAX: Float? = null,
+    val anchorAY: Float? = null,
+    val anchorBX: Float? = null,
+    val anchorBY: Float? = null,
 ) {
     init {
         require(mesh.isNotBlank() && a >= 0 && b >= 0) { "A collider needs a mesh and its vertices" }
@@ -274,6 +279,7 @@ data class SimCollider(
         require(restitution.isFinite() && restitution in 0f..1f) { "Collider restitution is within 0..1" }
         require(normalAngle.isFinite()) { "Collider normalAngle must be finite" }
         require(openArcStart.isFinite() && openArcSweep.isFinite() && openArcSweep in 0f..360f) { "Open arc must be finite and 0..360" }
+        require(listOfNotNull(anchorAX, anchorAY, anchorBX, anchorBY).all(Float::isFinite)) { "Collider rest anchors must be finite" }
     }
 
     val isCapsule: Boolean get() = b != a || offsetAX != offsetBX || offsetAY != offsetBY
@@ -292,12 +298,16 @@ data class SimCollider(
         if (normalAngle != 90f) put("normal_angle", normalAngle)
         if (openArcSweep > 0f) { put("open_arc_start", openArcStart); put("open_arc_sweep", openArcSweep) }
         if (inside) put("inside", true)
+        if (anchorAX != null && anchorAY != null) { put("anchor_ax", anchorAX); put("anchor_ay", anchorAY) }
+        if (anchorBX != null && anchorBY != null) { put("anchor_bx", anchorBX); put("anchor_by", anchorBY) }
     }
 
     companion object {
         fun fromJson(o: JsonObject): SimCollider {
             val a = requireNotNull(o["a"]?.jsonPrimitive?.intOrNull) { "A collider needs vertex a" }
             val radius = requireNotNull(o.number("radius")) { "A collider needs a radius" }
+            val ax = o.number("anchor_ax"); val ay = o.number("anchor_ay")
+            val bx = o.number("anchor_bx"); val by = o.number("anchor_by")
             return SimCollider(
                 mesh = requireNotNull(o.string("mesh")) { "A collider needs a mesh" },
                 a = a,
@@ -316,6 +326,10 @@ data class SimCollider(
                 openArcStart = o.number("open_arc_start") ?: 0f,
                 openArcSweep = (o.number("open_arc_sweep") ?: 0f).coerceIn(0f, 360f),
                 inside = o["inside"]?.jsonPrimitive?.booleanOrNull ?: false,
+                anchorAX = if (ax != null && ay != null) ax else null,
+                anchorAY = if (ax != null && ay != null) ay else null,
+                anchorBX = if (bx != null && by != null) bx else null,
+                anchorBY = if (bx != null && by != null) by else null,
             )
         }
     }
@@ -338,19 +352,27 @@ data class SimWallCollider(
     val friction: Float = 0.2f,
     val stiffness: Float = 1f,
     val restitution: Float = 0f,
+    /** Optional normalized [0, 1] rest bounding-box anchor for [vertex] on [mesh] across remeshes. */
+    val anchorX: Float? = null,
+    val anchorY: Float? = null,
 ) {
     init {
         require(id.isNotBlank()) { "Wall collider needs an id" }
         require(points.size >= 4 && points.size % 2 == 0 && points.all(Float::isFinite)) { "Wall needs at least 2 finite 2D points" }
         require(vertex >= 0) { "Wall anchor vertex must be >= 0" }
         require(friction in 0f..1f && stiffness in 0.05f..1f && restitution in 0f..1f) { "Wall physics values out of range" }
+        require(listOfNotNull(anchorX, anchorY).all(Float::isFinite)) { "Wall rest anchor must be finite" }
     }
 
     val segmentCount: Int get() = (points.size / 2 - 1).coerceAtLeast(0)
 
     fun toJson() = buildJsonObject {
         put("id", id)
-        mesh?.let { put("mesh", it); if (vertex != 0) put("vertex", vertex) }
+        mesh?.let {
+            put("mesh", it)
+            if (vertex != 0) put("vertex", vertex)
+            if (anchorX != null && anchorY != null) { put("anchor_x", anchorX); put("anchor_y", anchorY) }
+        }
         putJsonArray("points") { points.forEach { add(it) } }
         if (openSegments.isNotEmpty()) putJsonArray("open_segments") { openSegments.distinct().sorted().forEach { add(it) } }
         if (twoSided) put("two_sided", true)
@@ -361,18 +383,23 @@ data class SimWallCollider(
     }
 
     companion object {
-        fun fromJson(o: JsonObject): SimWallCollider = SimWallCollider(
-            id = requireNotNull(o.string("id")) { "Wall collider needs an id" },
-            mesh = o.string("mesh"),
-            vertex = o["vertex"]?.jsonPrimitive?.intOrNull ?: 0,
-            points = requireNotNull(o["points"]?.jsonArray).map { it.jsonPrimitive.float },
-            openSegments = o["open_segments"]?.jsonArray?.mapNotNull { it.jsonPrimitive.intOrNull }.orEmpty(),
-            twoSided = o["two_sided"]?.jsonPrimitive?.booleanOrNull ?: false,
-            flipNormal = o["flip_normal"]?.jsonPrimitive?.booleanOrNull ?: false,
-            friction = (o.number("friction") ?: 0.2f).coerceIn(0f, 1f),
-            stiffness = (o.number("stiffness") ?: 1f).coerceIn(0.05f, 1f),
-            restitution = (o.number("restitution") ?: 0f).coerceIn(0f, 1f),
-        )
+        fun fromJson(o: JsonObject): SimWallCollider {
+            val ax = o.number("anchor_x"); val ay = o.number("anchor_y")
+            return SimWallCollider(
+                id = requireNotNull(o.string("id")) { "Wall collider needs an id" },
+                mesh = o.string("mesh"),
+                vertex = o["vertex"]?.jsonPrimitive?.intOrNull ?: 0,
+                points = requireNotNull(o["points"]?.jsonArray).map { it.jsonPrimitive.float },
+                openSegments = o["open_segments"]?.jsonArray?.mapNotNull { it.jsonPrimitive.intOrNull }.orEmpty(),
+                twoSided = o["two_sided"]?.jsonPrimitive?.booleanOrNull ?: false,
+                flipNormal = o["flip_normal"]?.jsonPrimitive?.booleanOrNull ?: false,
+                friction = (o.number("friction") ?: 0.2f).coerceIn(0f, 1f),
+                stiffness = (o.number("stiffness") ?: 1f).coerceIn(0.05f, 1f),
+                restitution = (o.number("restitution") ?: 0f).coerceIn(0f, 1f),
+                anchorX = if (ax != null && ay != null) ax else null,
+                anchorY = if (ax != null && ay != null) ay else null,
+            )
+        }
     }
 }
 

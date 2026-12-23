@@ -24,7 +24,7 @@ enum class CollisionVertexKind(val code: Int, val jsonName: String) {
 	}
 }
 
-/** One painted vertex in a simulation target mesh's collision map. */
+/** One painted vertex in a simulation target mesh's collision map, with optional normalized [0, 1] rest coordinates. */
 data class CollisionVertexPaint(
 	val vertex: Int,
 	val kind: CollisionVertexKind,
@@ -33,25 +33,32 @@ data class CollisionVertexPaint(
 	/** World-space (Y-up) unit keep-out direction used when [kind] == [CollisionVertexKind.DIRECTED]. */
 	val dirX: Float = 0f,
 	val dirY: Float = 0f,
+	/** Optional normalized [0, 1] rest bounding-box X/Y anchor for automatic remesh resampling. */
+	val rx: Float? = null,
+	val ry: Float? = null,
 ) {
 	init {
 		require(vertex >= 0) { "Collision paint vertex index must be non-negative" }
 		require(weight.isFinite() && weight in 0f..1f) { "Collision paint weight must be in 0..1" }
 		require(dirX.isFinite() && dirY.isFinite()) { "Collision paint direction must be finite" }
+		require((rx == null) == (ry == null)) { "Collision paint rest coordinates rx and ry must be paired" }
+		require(rx == null || (rx.isFinite() && ry!!.isFinite())) { "Collision paint rest coordinates must be finite" }
 	}
 
 	fun normalized(): CollisionVertexPaint {
+		val nRx = rx?.coerceIn(0f, 1f)
+		val nRy = ry?.coerceIn(0f, 1f)
 		if (kind == CollisionVertexKind.NONE || weight <= 1e-4f) {
-			return CollisionVertexPaint(vertex, CollisionVertexKind.NONE, 0f, 0f, 0f)
+			return CollisionVertexPaint(vertex, CollisionVertexKind.NONE, 0f, 0f, 0f, nRx, nRy)
 		}
 		if (kind == CollisionVertexKind.SOLID) {
-			return CollisionVertexPaint(vertex, CollisionVertexKind.SOLID, weight, 0f, 0f)
+			return CollisionVertexPaint(vertex, CollisionVertexKind.SOLID, weight, 0f, 0f, nRx, nRy)
 		}
 		val len = hypot(dirX.toDouble(), dirY.toDouble()).toFloat()
 		return if (len > 1e-5f) {
-			CollisionVertexPaint(vertex, CollisionVertexKind.DIRECTED, weight, dirX / len, dirY / len)
+			CollisionVertexPaint(vertex, CollisionVertexKind.DIRECTED, weight, dirX / len, dirY / len, nRx, nRy)
 		} else {
-			CollisionVertexPaint(vertex, CollisionVertexKind.SOLID, weight, 0f, 0f)
+			CollisionVertexPaint(vertex, CollisionVertexKind.SOLID, weight, 0f, 0f, nRx, nRy)
 		}
 	}
 }
@@ -89,12 +96,16 @@ object SimCollisionPaint {
 			val mesh = obj.getValue("mesh").jsonPrimitive.content
 			val verts = obj["vertices"]?.jsonArray.orEmpty().map { vEl ->
 				val v = vEl.jsonObject
+				val rxVal = v["rx"]?.jsonPrimitive?.floatOrNull
+				val ryVal = v["ry"]?.jsonPrimitive?.floatOrNull
 				CollisionVertexPaint(
 					vertex = v.getValue("v").jsonPrimitive.int,
 					kind = CollisionVertexKind.parse(v["k"]?.jsonPrimitive?.contentOrNull),
 					weight = (v["w"]?.jsonPrimitive?.floatOrNull ?: 1f).coerceIn(0f, 1f),
 					dirX = v["dx"]?.jsonPrimitive?.floatOrNull ?: 0f,
 					dirY = v["dy"]?.jsonPrimitive?.floatOrNull ?: 0f,
+					rx = if (rxVal != null && ryVal != null) rxVal else null,
+					ry = if (rxVal != null && ryVal != null) ryVal else null,
 				).normalized()
 			}.filter { it.kind != CollisionVertexKind.NONE && it.weight > 1e-4f }.sortedBy { it.vertex }
 			SimMeshCollisionPaint(mesh, verts)
@@ -118,6 +129,10 @@ object SimCollisionPaint {
 								if (v.kind == CollisionVertexKind.DIRECTED) {
 									put("dx", v.dirX)
 									put("dy", v.dirY)
+								}
+								if (v.rx != null && v.ry != null) {
+									put("rx", v.rx)
+									put("ry", v.ry)
 								}
 							}
 						}
@@ -189,7 +204,17 @@ object SimCollisionPaint {
 				out += CollisionVertexPaint(i, CollisionVertexKind.DIRECTED, 1f, 1f, 0f)
 			}
 		}
-		return SimMeshCollisionPaint(meshId, out)
+		return withRestAnchors(SimMeshCollisionPaint(meshId, out), positions)
+	}
+
+	/** Attaches normalized [0, 1] bounding-box rest coordinates to every painted vertex in [paint]. */
+	fun withRestAnchors(paint: SimMeshCollisionPaint, positions: FloatArray): SimMeshCollisionPaint {
+		val count = positions.size / 2
+		if (count <= 0 || paint.vertices.isEmpty()) return paint
+		val norm = io.github.psd2live.core.modifier.RigSimulationWeights.normalizedRestPositions(positions)
+		return paint.copy(vertices = paint.vertices.map { v ->
+			if (v.vertex in 0 until count) v.copy(rx = norm[v.vertex * 2], ry = norm[v.vertex * 2 + 1]) else v
+		})
 	}
 
 	/** Starting preset "All Solid": paints all non-pinned vertices as isotropic 2D solid collision. */

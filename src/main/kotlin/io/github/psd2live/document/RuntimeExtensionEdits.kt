@@ -29,6 +29,8 @@ data class RigMeshCollider(
 	val openEdges: List<Int> = emptyList(),
 	/** When true, flips wall blocking normals inward (keeps particles inside while passing through openEdges). */
 	val inside: Boolean = false,
+	/** Optional normalized [0, 1] rest segment anchors `[x0, y0, x1, y1, ...]` for remapping [openEdges] across remeshes. */
+	val openEdgeAnchors: List<Float> = emptyList(),
 ) {
 	init {
 		require(meshId.isNotBlank()) { "Mesh collider meshId must not be blank" }
@@ -38,6 +40,7 @@ data class RigMeshCollider(
 		require(stiffness.isFinite() && stiffness in 0.05f..1f) { "Mesh collider stiffness must be in 0.05..1" }
 		require(restitution.isFinite() && restitution in 0f..1f) { "Mesh collider restitution must be in 0..1" }
 		require(normalAngle.isFinite()) { "Mesh collider normalAngle must be finite" }
+		require(openEdgeAnchors.size % 4 == 0 && openEdgeAnchors.all(Float::isFinite)) { "openEdgeAnchors must be finite 4-tuples" }
 	}
 }
 
@@ -70,6 +73,11 @@ data class RigCollider(
 	val openArcSweep: Float = 0f,
 	val inside: Boolean = false,
 	val simIds: List<String> = emptyList(),
+	/** Optional normalized [0, 1] rest bounding-box anchors for [vertexA] and [vertexB] across remeshes. */
+	val anchorAX: Float? = null,
+	val anchorAY: Float? = null,
+	val anchorBX: Float? = null,
+	val anchorBY: Float? = null,
 ) {
 	init {
 		require(id.isNotBlank()) { "Collider id must not be blank" }
@@ -86,6 +94,7 @@ data class RigCollider(
 		require(restitution.isFinite() && restitution in 0f..1f) { "Collider restitution must be in 0..1" }
 		require(normalAngle.isFinite()) { "Collider normalAngle must be finite" }
 		require(openArcStart.isFinite() && openArcSweep.isFinite() && openArcSweep in 0f..360f) { "Collider open arc must be finite and in 0..360" }
+		require(listOfNotNull(anchorAX, anchorAY, anchorBX, anchorBY).all(Float::isFinite)) { "Collider rest anchors must be finite" }
 	}
 }
 
@@ -182,25 +191,33 @@ internal object RuntimeExtensionSpecs {
 		if (c.normalAngle != 90f) put("normalAngle", c.normalAngle)
 		if (c.simIds.isNotEmpty()) putJsonArray("simIds") { c.simIds.forEach { add(it) } }
 		if (c.openEdges.isNotEmpty()) putJsonArray("openEdges") { c.openEdges.distinct().sorted().forEach { add(it) } }
+		if (c.openEdges.isNotEmpty() && c.openEdgeAnchors.isNotEmpty()) {
+			putJsonArray("openEdgeAnchors") { c.openEdgeAnchors.forEach { add(it) } }
+		}
 		if (c.inside) put("inside", true)
 	}
 
-	fun meshColliderFromJson(json: JsonObject): RigMeshCollider = RigMeshCollider(
-		meshId = json.getValue("meshId").jsonPrimitive.content,
-		friction = json["friction"]?.jsonPrimitive?.floatOrNull ?: 0.2f,
-		margin = json["margin"]?.jsonPrimitive?.floatOrNull ?: 1.0f,
-		mode = json["mode"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 4) ?: 0,
-		extendTop = json["extendTop"]?.jsonPrimitive?.floatOrNull ?: 0f,
-		extendBottom = json["extendBottom"]?.jsonPrimitive?.floatOrNull ?: 0f,
-		extendLeft = json["extendLeft"]?.jsonPrimitive?.floatOrNull ?: 0f,
-		extendRight = json["extendRight"]?.jsonPrimitive?.floatOrNull ?: 0f,
+	fun meshColliderFromJson(json: JsonObject): RigMeshCollider {
+		val rawAnchors = json["openEdgeAnchors"]?.jsonArray?.mapNotNull { it.jsonPrimitive.floatOrNull }.orEmpty()
+		val validAnchors = if (rawAnchors.size % 4 == 0) rawAnchors else emptyList()
+		return RigMeshCollider(
+			meshId = json.getValue("meshId").jsonPrimitive.content,
+			friction = json["friction"]?.jsonPrimitive?.floatOrNull ?: 0.2f,
+			margin = json["margin"]?.jsonPrimitive?.floatOrNull ?: 1.0f,
+			mode = json["mode"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 4) ?: 0,
+			extendTop = json["extendTop"]?.jsonPrimitive?.floatOrNull ?: 0f,
+			extendBottom = json["extendBottom"]?.jsonPrimitive?.floatOrNull ?: 0f,
+			extendLeft = json["extendLeft"]?.jsonPrimitive?.floatOrNull ?: 0f,
+			extendRight = json["extendRight"]?.jsonPrimitive?.floatOrNull ?: 0f,
 		stiffness = (json["stiffness"]?.jsonPrimitive?.floatOrNull ?: 1f).coerceIn(0.05f, 1f),
-		restitution = (json["restitution"]?.jsonPrimitive?.floatOrNull ?: 0f).coerceIn(0f, 1f),
-		normalAngle = json["normalAngle"]?.jsonPrimitive?.floatOrNull ?: 90f,
-		simIds = json["simIds"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
-		openEdges = json["openEdges"]?.jsonArray?.mapNotNull { it.jsonPrimitive.intOrNull }.orEmpty(),
-		inside = json["inside"]?.jsonPrimitive?.booleanOrNull ?: false,
-	)
+			restitution = (json["restitution"]?.jsonPrimitive?.floatOrNull ?: 0f).coerceIn(0f, 1f),
+			normalAngle = json["normalAngle"]?.jsonPrimitive?.floatOrNull ?: 90f,
+			simIds = json["simIds"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
+			openEdges = json["openEdges"]?.jsonArray?.mapNotNull { it.jsonPrimitive.intOrNull }.orEmpty(),
+			inside = json["inside"]?.jsonPrimitive?.booleanOrNull ?: false,
+			openEdgeAnchors = validAnchors,
+		)
+	}
 
 	fun colliderToJson(c: RigCollider): JsonObject = buildJsonObject {
 		put("id", c.id)
@@ -224,10 +241,20 @@ internal object RuntimeExtensionSpecs {
 		if (c.openArcSweep > 0f) put("openArcSweep", c.openArcSweep)
 		if (c.inside) put("inside", true)
 		if (c.simIds.isNotEmpty()) putJsonArray("simIds") { c.simIds.forEach { add(it) } }
+		if (c.meshId != null && c.anchorAX != null && c.anchorAY != null) {
+			put("anchorAX", c.anchorAX); put("anchorAY", c.anchorAY)
+		}
+		if (c.meshId != null && c.anchorBX != null && c.anchorBY != null) {
+			put("anchorBX", c.anchorBX); put("anchorBY", c.anchorBY)
+		}
 	}
 
 	fun colliderFromJson(json: JsonObject): RigCollider {
 		val radiusA = json.getValue("radiusA").jsonPrimitive.float
+		val anchorAX = json["anchorAX"]?.jsonPrimitive?.floatOrNull
+		val anchorAY = json["anchorAY"]?.jsonPrimitive?.floatOrNull
+		val anchorBX = json["anchorBX"]?.jsonPrimitive?.floatOrNull
+		val anchorBY = json["anchorBY"]?.jsonPrimitive?.floatOrNull
 		return RigCollider(
 			id = json.getValue("id").jsonPrimitive.content,
 			capsule = json["capsule"]?.jsonPrimitive?.booleanOrNull ?: false,
@@ -250,6 +277,10 @@ internal object RuntimeExtensionSpecs {
 			openArcSweep = (json["openArcSweep"]?.jsonPrimitive?.floatOrNull ?: 0f).coerceIn(0f, 360f),
 			inside = json["inside"]?.jsonPrimitive?.booleanOrNull ?: false,
 			simIds = json["simIds"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
+			anchorAX = if (anchorAX != null && anchorAY != null) anchorAX else null,
+			anchorAY = if (anchorAX != null && anchorAY != null) anchorAY else null,
+			anchorBX = if (anchorBX != null && anchorBY != null) anchorBX else null,
+			anchorBY = if (anchorBX != null && anchorBY != null) anchorBY else null,
 		)
 	}
 

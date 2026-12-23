@@ -115,7 +115,16 @@ internal class WorkspacePreviewBuilder(
                         val seedConfig = io.github.psd2live.core.RigMeshSeed.seedRecipeConfig(config, stack)
                         val refreshed = io.github.psd2live.core.RigMeshSeed.captureNeutral(current, seedConfig, pipeline.meshCache, droppedSeeds)
                         if (refreshed.isEmpty()) input
-                        else input.copy(rigEdits = input.rigEdits.copy(meshSeeds = input.rigEdits.meshSeeds + refreshed))
+                        else {
+                            val transitions = seedTransitions(current.config.rigEdits.meshSeeds, refreshed, current.config.rigEdits)
+                            val resampled = io.github.psd2live.core.MeshSpatialResampler.resampleOverlay(
+                                input.rigEdits.copy(meshSeeds = input.rigEdits.meshSeeds + refreshed),
+                                transitions,
+                                resampleJournal = true,
+                                migrateSimBakes = true,
+                            )
+                            input.copy(rigEdits = resampled)
+                        }
                     }
                 }
             }
@@ -184,7 +193,13 @@ internal class WorkspacePreviewBuilder(
                     val reseeded = if (droppedSeeds.isNotEmpty() && prepared.rigEdits.importedCmo3 == null &&
                         prepared.rigEdits.authoringJournal == document.rigEdits.authoringJournal) {
                         val refreshed = io.github.psd2live.core.RigMeshSeed.captureNeutral(current, prepared, pipeline.meshCache, droppedSeeds)
-                        prepared.rigEdits.copy(meshSeeds = prepared.rigEdits.meshSeeds + refreshed)
+                        val transitions = seedTransitions(current.config.rigEdits.meshSeeds, refreshed, current.config.rigEdits)
+                        io.github.psd2live.core.MeshSpatialResampler.resampleOverlay(
+                            prepared.rigEdits.copy(meshSeeds = prepared.rigEdits.meshSeeds + refreshed),
+                            transitions,
+                            resampleJournal = true,
+                            migrateSimBakes = true,
+                        )
                     } else if (droppedSeeds.isNotEmpty() && prepared.rigEdits.authoringJournal != document.rigEdits.authoringJournal) {
                         // A topology migration record replays on top of the pre-edit seed baseline.
                         prepared.rigEdits.copy(meshSeeds = current.config.rigEdits.meshSeeds + prepared.rigEdits.meshSeeds)
@@ -296,16 +311,57 @@ internal class WorkspacePreviewBuilder(
             changedOrdinary,
             ProgressListener { message, fraction -> progress.update(message, 0.25 + fraction * 0.75) },
         )
+        val addedCommands = migrated.rigEdits.authoringJournal.drop(fullConfig.rigEdits.authoringJournal.size)
+        val replayedPuppet = addedCommands.fold(preceding.rig.puppet) { acc, cmd ->
+            if (cmd["op"]?.jsonPrimitive?.contentOrNull == io.github.psd2live.core.RasterMeshJournal.OP) {
+                io.github.psd2live.core.RasterMeshJournal.replay(acc, cmd)
+            } else acc
+        }
+        val transitions = io.github.psd2live.core.MeshSpatialResampler.transitionsBetween(preceding.rig.puppet, replayedPuppet, changedOrdinary)
+        val resampledInputOverlay = io.github.psd2live.core.MeshSpatialResampler.resampleOverlay(
+            input.rigEdits,
+            transitions,
+            resampleJournal = false,
+            migrateSimBakes = true,
+        )
         return input.copy(
-            rigEdits = input.rigEdits.copy(
+            rigEdits = resampledInputOverlay.copy(
                 authoringJournal = migrated.rigEdits.authoringJournal,
                 splitBaselineLayerIds = migrated.rigEdits.splitBaselineLayerIds,
                 splitDrawableIds = migrated.rigEdits.splitDrawableIds,
                 meshSeeds = baselineEdits.meshSeeds,
+                skeleton = migrated.rigEdits.skeleton ?: resampledInputOverlay.skeleton,
+                colliders = migrated.rigEdits.colliders,
+                meshColliders = migrated.rigEdits.meshColliders,
+                simEdits = migrated.rigEdits.simEdits,
             ),
             generationSource = migrated.generationSource ?: input.generationSource,
             meshSource = migrated.meshSource ?: input.meshSource,
         )
+    }
+
+    private fun seedTransitions(
+        previousSeeds: Map<String, kotlinx.serialization.json.JsonObject>,
+        refreshedSeeds: Map<String, kotlinx.serialization.json.JsonObject>,
+        overlay: io.github.psd2live.document.RigEditOverlay,
+    ): Map<String, io.github.psd2live.core.MeshSpatialResampler.MeshTransition> {
+        val renames = io.github.psd2live.core.RigIdConversion.renames(overlay.authoringJournal).of("mesh")
+        val out = LinkedHashMap<String, io.github.psd2live.core.MeshSpatialResampler.MeshTransition>()
+        for ((layerId, newJson) in refreshedSeeds) {
+            val oldJson = previousSeeds[layerId] ?: continue
+            val oldSeed = io.github.psd2live.core.ArtPrimitiveV2.decodePrimitive(oldJson, 0)
+            val newSeed = io.github.psd2live.core.ArtPrimitiveV2.decodePrimitive(newJson, 0)
+            if (oldSeed.positions.contentEquals(newSeed.positions) && oldSeed.triangles.contentEquals(newSeed.triangles)) continue
+            val currentMeshId = renames[newSeed.drawableId.raw] ?: newSeed.drawableId.raw
+            out[currentMeshId] = io.github.psd2live.core.MeshSpatialResampler.MeshTransition(
+                meshId = currentMeshId,
+                oldCanvasPositions = oldSeed.positions,
+                oldIndices = oldSeed.triangles,
+                newCanvasPositions = newSeed.positions,
+                newIndices = newSeed.triangles,
+            )
+        }
+        return out
     }
 
     /**

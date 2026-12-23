@@ -17,9 +17,15 @@ internal object VertexGroupJournal {
     const val DELETE = "vertex_group_delete"
     const val RULE = "vertex_group_rule"
 
-    fun encode(group: VertexGroup): JsonObject = buildJsonObject {
+    const val REST_POSITIONS_KEY = "rest_positions"
+
+    fun encode(group: VertexGroup, restPositions: FloatArray? = null): JsonObject = buildJsonObject {
         put("op", PUT); put("target", "mesh:${group.drawableId.raw}"); put("name", group.name); put("kind", group.kind.jsonName)
         put("weights", JsonArray(group.weights.map { JsonPrimitive(round(it)) }))
+        if (restPositions != null && restPositions.size == group.weights.size * 2) {
+            val norm = io.github.psd2live.core.modifier.RigSimulationWeights.normalizedRestPositions(restPositions)
+            put(REST_POSITIONS_KEY, JsonArray(norm.map { JsonPrimitive(round(it)) }))
+        }
     }
 
     fun delete(drawableId: String, name: String): JsonObject = buildJsonObject {
@@ -36,8 +42,26 @@ internal object VertexGroupJournal {
         val kindName = command.getValue("kind").jsonPrimitive.content
         if (kindName.lowercase() in VertexGroupKind.RETIRED) return model
         val mesh = requireNotNull(model.drawables.singleOrNull { it.id == drawableId }?.mesh) { "Mesh not found: ${drawableId.raw}" }
-        val weights = command.getValue("weights").jsonArray.map { it.jsonPrimitive.float }.toFloatArray()
-        require(weights.size == mesh.vertexCount) { "Vertex group has ${weights.size} weights for ${mesh.vertexCount} vertices" }
+        val storedWeights = command.getValue("weights").jsonArray.map { it.jsonPrimitive.float }.toFloatArray()
+        val restAnchors = command[REST_POSITIONS_KEY]?.jsonArray
+        val weights = if (storedWeights.size == mesh.vertexCount) {
+            storedWeights
+        } else if (restAnchors != null && restAnchors.size == storedWeights.size * 2 && storedWeights.isNotEmpty() && mesh.vertexCount > 0) {
+            val srcNorm = FloatArray(restAnchors.size) { restAnchors[it].jsonPrimitive.float }
+            val dstNorm = io.github.psd2live.core.modifier.RigSimulationWeights.normalizedRestPositions(mesh.positions)
+            FloatArray(mesh.vertexCount) { v ->
+                val tx = dstNorm[v * 2]; val ty = dstNorm[v * 2 + 1]
+                var best = 0; var bestD = Float.POSITIVE_INFINITY
+                for (i in storedWeights.indices) {
+                    val d = hypot(srcNorm[i * 2] - tx, srcNorm[i * 2 + 1] - ty)
+                    if (d < bestD) { bestD = d; best = i }
+                }
+                storedWeights[best].coerceIn(0f, 1f)
+            }
+        } else {
+            require(storedWeights.size == mesh.vertexCount) { "Vertex group has ${storedWeights.size} weights for ${mesh.vertexCount} vertices" }
+            storedWeights
+        }
         val kind = VertexGroupKind.parse(kindName)
         val group = VertexGroup(name, drawableId, kind, weights)
         val others = model.vertexGroups.filterNot { it.drawableId == drawableId && it.name == name }
@@ -127,7 +151,7 @@ internal object VertexGroupJournal {
                 else -> throw IllegalArgumentException("Unknown mode: $mode (replace, max, min, add, subtract)")
             }
         }
-        return encode(VertexGroup(name, drawableId, kind, combined))
+        return encode(VertexGroup(name, drawableId, kind, combined), canvas)
     }
 
     /** Per-vertex weight of [drawableId]'s side of every glue it shares with another mesh; 0 where unglued. */

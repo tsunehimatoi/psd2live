@@ -158,6 +158,33 @@ data class SkeletonWeightMap private constructor(
         return if (id == drawableId) this else copy(drawableId = id, groups = groups.map { it.copy(mesh = id) })
     }
 
+    /** Spatially resamples these authored bone weights onto a rebuilt mesh's rest canvas [targetPositions] and [targetTriangles]. */
+    fun resampleTo(targetPositions: FloatArray, targetTriangles: IntArray): SkeletonWeightMap {
+        val targetCount = targetPositions.size / 2
+        if (targetCount == 0) return fromRows(drawableId, emptyList(), emptyList(), emptyList())
+        val oldCount = positions.size / 2
+        val newRows = List(targetCount) { v ->
+            val x = targetPositions[v * 2]
+            val y = targetPositions[v * 2 + 1]
+            sample(x, y)?.mapValues { (_, w) -> w.coerceIn(0f, 1f) }?.filterValues { it > 1e-5f }?.toSortedMap()
+                ?: if (oldCount == 0) emptyMap() else {
+                    var bestIdx = 0
+                    var bestDist2 = Float.POSITIVE_INFINITY
+                    for (i in 0 until oldCount) {
+                        val dx = positions[i * 2] - x
+                        val dy = positions[i * 2 + 1] - y
+                        val d2 = dx * dx + dy * dy
+                        if (d2 < bestDist2) {
+                            bestDist2 = d2
+                            bestIdx = i
+                        }
+                    }
+                    weights[bestIdx].mapValues { (_, w) -> w.coerceIn(0f, 1f) }.filterValues { it > 1e-5f }.toSortedMap()
+                }
+        }
+        return fromRows(drawableId, targetPositions.toList(), targetTriangles.toList(), newRows)
+    }
+
     fun toJson() = buildJsonObject {
         putJsonArray("positions") { positions.forEach { add(JsonPrimitive(it)) } }
         putJsonArray("triangles") { triangles.forEach { add(JsonPrimitive(it)) } }
