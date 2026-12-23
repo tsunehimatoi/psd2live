@@ -24,13 +24,13 @@ import io.github.psd2live.targets.cubism.ExportNotice
 import io.github.psd2live.targets.cubism.ExportNoticeReason
 import io.github.psd2live.targets.cubism.RuntimeFeature
 import io.github.psd2live.targets.cubism.RuntimeTarget
-import io.github.psd2live.targets.cubism.internal.IrDeformationEvaluator
-import io.github.psd2live.targets.cubism.internal.IrMeshSpaceMapping
-import io.github.psd2live.targets.cubism.internal.buildTransformWorlds
-import io.github.psd2live.targets.cubism.internal.colorAt
-import io.github.psd2live.targets.cubism.internal.meshGridDefaultDeltas
-import io.github.psd2live.targets.cubism.internal.normalizeParameterValue
-import io.github.psd2live.targets.cubism.internal.scalarAt
+import io.github.psd2live.format.eval.IrDeformationEvaluator
+import io.github.psd2live.format.eval.IrMeshSpaceMapping
+import io.github.psd2live.format.eval.buildTransformWorlds
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.meshGridDefaultDeltas
+import io.github.psd2live.format.eval.normalizeParameterValue
+import io.github.psd2live.format.eval.scalarAt
 import kotlin.math.abs
 import kotlin.math.ceil
 

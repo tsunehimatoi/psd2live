@@ -1,5 +1,6 @@
 package io.github.psd2live.targets.cubism.internal
 
+import io.github.psd2live.format.eval.IrDeformationEvaluator
 import io.github.psd2live.format.model.*
 import kotlin.test.Test
 import kotlin.test.assertEquals

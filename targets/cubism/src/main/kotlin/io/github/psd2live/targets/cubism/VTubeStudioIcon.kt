@@ -7,7 +7,7 @@ import io.github.psd2live.format.compile.PoseGeometry
 import io.github.psd2live.format.compile.render.IrColors
 import io.github.psd2live.format.compile.render.SoftwareRasterizer
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.targets.cubism.internal.IrDeformationEvaluator
+import io.github.psd2live.format.eval.IrDeformationEvaluator
 import kotlin.math.roundToInt
 
 private const val ICON_SIZE = 512

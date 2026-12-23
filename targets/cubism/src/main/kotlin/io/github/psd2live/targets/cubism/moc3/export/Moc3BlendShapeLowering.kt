@@ -14,11 +14,11 @@ import io.github.psd2live.format.model.PivotShape
 import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.targets.cubism.ExportEntityCategory
 import io.github.psd2live.targets.cubism.ExportNoticeReason
-import io.github.psd2live.targets.cubism.internal.colorAt
-import io.github.psd2live.targets.cubism.internal.meshGridDefaultDeltas
-import io.github.psd2live.targets.cubism.internal.rotationFormAt
-import io.github.psd2live.targets.cubism.internal.scalarAt
-import io.github.psd2live.targets.cubism.internal.warpControlPointsAt
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.meshGridDefaultDeltas
+import io.github.psd2live.format.eval.rotationFormAt
+import io.github.psd2live.format.eval.scalarAt
+import io.github.psd2live.format.eval.warpControlPointsAt
 import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 import io.github.psd2live.targets.cubism.moc3.MocCanvasMapping
 import io.github.psd2live.targets.cubism.moc3.PointSpace

@@ -1,5 +1,6 @@
 package io.github.psd2live.rig.live
 
+import io.github.psd2live.format.eval.probeInheritedAngleRadians
 import io.github.psd2live.format.model.ExpressionBlend
 import io.github.psd2live.format.model.RigIR
 import java.util.PriorityQueue
@@ -505,45 +506,32 @@ public class EvaluationGraph private constructor(
 						scrG = screenCompose(scrG, rig.deformerScreenG[parentIdx]).coerceIn(0f, 1f)
 						scrB = screenCompose(scrB, rig.deformerScreenB[parentIdx]).coerceIn(0f, 1f)
 
-						val disp = if (rig.deformerKind[parentIdx] == CompiledRig.DEFORMER_ROTATION) -10f else -0.1f
 						rig.applyDeformerWorld(parentIdx, originX, originY, probeScratch, 0)
 						val worldPosX = probeScratch[0]
 						val worldPosY = probeScratch[1]
-						var dx = 0f
-						var dy = 0f
-						var found = false
-						val epsX = 4f * Math.ulp(worldPosX)
-						val epsY = 4f * Math.ulp(worldPosY)
-						var probeScale = 1f
-						var iter = 0
-						while (iter < 10) {
-							rig.applyDeformerWorld(parentIdx, originX, originY + disp * probeScale, probeScratch, 0)
-							dx = probeScratch[0] - worldPosX
-							dy = probeScratch[1] - worldPosY
-							if (abs(dx) > epsX || abs(dy) > epsY) {
-								found = true
-								break
-							}
-							rig.applyDeformerWorld(parentIdx, originX, originY - disp * probeScale, probeScratch, 0)
-							dx = worldPosX - probeScratch[0]
-							dy = worldPosY - probeScratch[1]
-							if (abs(dx) > epsX || abs(dy) > epsY) {
-								found = true
-								break
-							}
-							probeScale *= 0.1f
-							iter++
-						}
-						val inherited = if (!found) 0f else wrapRadians(atan2f(disp, 0f) - atan2f(dy, dx))
 						worldOriginX = worldPosX
 						worldOriginY = worldPosY
-						worldAngle = angleDegrees - inherited * 180f / PI_F
+						worldAngle = if (rig.deformerKind[parentIdx] == CompiledRig.DEFORMER_ROTATION) {
+							val half = (if (rig.rotFlipY[parentIdx]) 180f else 0f) + (if (rig.deformerAccY[parentIdx] < 0f) 180f else 0f)
+							rig.rotWorldAngle[parentIdx] + angleDegrees + half
+						} else {
+							val inherited = probeInheritedAngleRadians(
+								originX,
+								originY,
+								worldPosX,
+								worldPosY,
+								-0.1f,
+								probeScratch,
+							) { px, py, out, outIdx -> rig.applyDeformerWorld(parentIdx, px, py, out, outIdx) }
+							angleDegrees - inherited * 180f / PI_F
+						}
 					}
 
 					rig.deformerOpacity[dIdx] = opacity
 					rig.deformerMultiplyR[dIdx] = multR; rig.deformerMultiplyG[dIdx] = multG; rig.deformerMultiplyB[dIdx] = multB
 					rig.deformerScreenR[dIdx] = scrR; rig.deformerScreenG[dIdx] = scrG; rig.deformerScreenB[dIdx] = scrB
 					rig.deformerAccY[dIdx] = scale
+					rig.rotWorldAngle[dIdx] = worldAngle
 					writeRotationXform(
 						angleDegrees = worldAngle,
 						scale = scale,
@@ -670,7 +658,7 @@ public class EvaluationGraph private constructor(
 				scrR = scrR.coerceIn(0f, 1f); scrG = scrG.coerceIn(0f, 1f); scrB = scrB.coerceIn(0f, 1f)
 			}
 
-			opacity = opacity.coerceIn(0f, 1f)
+			opacity = opacity.coerceAtLeast(0f)
 			multR = multR.coerceIn(0f, 1f); multG = multG.coerceIn(0f, 1f); multB = multB.coerceIn(0f, 1f)
 			scrR = scrR.coerceIn(0f, 1f); scrG = scrG.coerceIn(0f, 1f); scrB = scrB.coerceIn(0f, 1f)
 			if (parentIdx >= 0) {
@@ -682,6 +670,7 @@ public class EvaluationGraph private constructor(
 				scrG = screenCompose(scrG, rig.deformerScreenG[parentIdx]).coerceIn(0f, 1f)
 				scrB = screenCompose(scrB, rig.deformerScreenB[parentIdx]).coerceIn(0f, 1f)
 			}
+			opacity = opacity.coerceIn(0f, 1f)
 
 			var vertsChanged = firstEval
 			if (parentIdx >= 0) {

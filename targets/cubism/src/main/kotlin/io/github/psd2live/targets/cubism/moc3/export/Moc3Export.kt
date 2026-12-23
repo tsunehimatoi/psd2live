@@ -4,8 +4,8 @@ import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.targets.cubism.ExportNotice
 import io.github.psd2live.targets.cubism.ExportReport
 import io.github.psd2live.targets.cubism.RuntimeTarget
-import io.github.psd2live.targets.cubism.internal.canvasToParentSpaceFor
-import io.github.psd2live.targets.cubism.internal.restMeshesToCanvasSpace
+import io.github.psd2live.format.eval.canvasToParentSpaceFor
+import io.github.psd2live.format.eval.restMeshesToCanvasSpace
 import io.github.psd2live.targets.cubism.lowering.CubismBoneLowering
 import io.github.psd2live.targets.cubism.lowering.CubismInfluenceLowering
 import io.github.psd2live.targets.cubism.lowering.CubismSliceLowering

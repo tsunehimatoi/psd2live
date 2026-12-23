@@ -1,5 +1,10 @@
 package io.github.psd2live.rig.eval
 
+import io.github.psd2live.format.eval.BoneSkinEntry
+import io.github.psd2live.format.eval.BoneSkinMatrix
+import io.github.psd2live.format.eval.applyBoneSkinDqs as kernelApplyBoneSkinDqs
+import io.github.psd2live.format.eval.applyBoneSkinLbs as kernelApplyBoneSkinLbs
+import io.github.psd2live.format.eval.probeInheritedAngleRadians
 import io.github.psd2live.rig.model.Bone
 import io.github.psd2live.rig.model.BoneId
 import io.github.psd2live.rig.model.ChannelValue
@@ -30,60 +35,13 @@ import kotlin.math.sqrt
  * carrying both its 2D affine coefficients (for [InfluenceBlendMode.SKIN_LBS]) and its 2D unit
  * dual quaternion + uniform scale (for [InfluenceBlendMode.SKIN_DQS]).
  */
-internal class BoneSkinTransform(
-	val a00: Float,
-	val a01: Float,
-	val a10: Float,
-	val a11: Float,
-	val tx: Float,
-	val ty: Float,
-	val rw: Float,
-	val rz: Float,
-	val dx: Float,
-	val dy: Float,
-	val scale: Float,
-) {
-	fun applyAffine(x: Float, y: Float, out: FloatArray, outIndex: Int) {
-		out[outIndex] = a00 * x + a01 * y + tx
-		out[outIndex + 1] = a10 * x + a11 * y + ty
-	}
+internal typealias BoneSkinTransform = BoneSkinMatrix
 
-	companion object {
-		val Identity: BoneSkinTransform = BoneSkinTransform(
-			a00 = 1f, a01 = 0f, a10 = 0f, a11 = 1f, tx = 0f, ty = 0f,
-			rw = 1f, rz = 0f, dx = 0f, dy = 0f, scale = 1f,
-		)
-
-		fun fromWorldPair(bind: RotationXform, posed: RotationXform): BoneSkinTransform {
-			// RotationXform: x' = c12*x + c15*y + ox, y' = c14*x + c13*y + oy
-			val det = bind.c12 * bind.c13 - bind.c15 * bind.c14
-			if (abs(det) < 1e-12f) return Identity
-			val invDet = 1f / det
-			val inv00 = bind.c13 * invDet
-			val inv01 = -bind.c15 * invDet
-			val inv10 = -bind.c14 * invDet
-			val inv11 = bind.c12 * invDet
-			val invTx = -(inv00 * bind.ox + inv01 * bind.oy)
-			val invTy = -(inv10 * bind.ox + inv11 * bind.oy)
-
-			val a00 = posed.c12 * inv00 + posed.c15 * inv10
-			val a01 = posed.c12 * inv01 + posed.c15 * inv11
-			val a10 = posed.c14 * inv00 + posed.c13 * inv10
-			val a11 = posed.c14 * inv01 + posed.c13 * inv11
-			val tx = posed.c12 * invTx + posed.c15 * invTy + posed.ox
-			val ty = posed.c14 * invTx + posed.c13 * invTy + posed.oy
-
-			val scale = hypot(a00.toDouble(), a10.toDouble()).toFloat().let { if (it > 1e-8f) it else 1f }
-			val angle = atan2(a10.toDouble(), a00.toDouble())
-			val half = angle * 0.5
-			val rw = cos(half).toFloat()
-			val rz = sin(half).toFloat()
-			val dx = 0.5f * (tx * rw + ty * rz)
-			val dy = 0.5f * (ty * rw - tx * rz)
-			return BoneSkinTransform(a00, a01, a10, a11, tx, ty, rw, rz, dx, dy, scale)
-		}
-	}
-}
+private fun boneSkinFromWorldPair(bind: RotationXform, posed: RotationXform): BoneSkinMatrix =
+	BoneSkinMatrix.fromWorldAffinePair(
+		bind.c12, bind.c13, bind.c14, bind.c15, bind.ox, bind.oy,
+		posed.c12, posed.c13, posed.c14, posed.c15, posed.ox, posed.oy,
+	)
 
 /**
  * Evaluates all [deformers] and [bones] topologically in one unified pass (parents before children),
@@ -201,44 +159,19 @@ internal fun buildBoneWorld(
 		worldOriginX = originX
 		worldOriginY = originY
 		worldAngle = angleDegrees
+	} else if (parentWorld is RotationWorld) {
+		val scratch = FloatArray(2)
+		parentWorld.apply(originX, originY, scratch, 0)
+		worldOriginX = scratch[0]
+		worldOriginY = scratch[1]
+		val half = (if (parentWorld.flipY) 180f else 0f) + (if (parentWorld.accY < 0f) 180f else 0f)
+		worldAngle = parentWorld.worldAngle + angleDegrees + half
 	} else {
-		val disp = if (parentWorld is RotationWorld) -10f else -0.1f
 		val scratch = FloatArray(2)
 		parentWorld.apply(originX, originY, scratch, 0)
 		val worldPosX = scratch[0]
 		val worldPosY = scratch[1]
-		var dx = 0f
-		var dy = 0f
-		var found = false
-		val epsX = 4f * Math.ulp(worldPosX)
-		val epsY = 4f * Math.ulp(worldPosY)
-		var probeScale = 1f
-		var iteration = 0
-		while (iteration < 10) {
-			parentWorld.apply(originX, originY + disp * probeScale, scratch, 0)
-			dx = scratch[0] - worldPosX
-			dy = scratch[1] - worldPosY
-			if (abs(dx) > epsX || abs(dy) > epsY) {
-				found = true
-				break
-			}
-			parentWorld.apply(originX, originY - disp * probeScale, scratch, 0)
-			dx = worldPosX - scratch[0]
-			dy = worldPosY - scratch[1]
-			if (abs(dx) > epsX || abs(dy) > epsY) {
-				found = true
-				break
-			}
-			probeScale *= 0.1f
-			iteration++
-		}
-		var inherited = if (!found) {
-			0f
-		} else {
-			atan2(disp.toDouble(), 0.0).toFloat() - atan2(dy.toDouble(), dx.toDouble()).toFloat()
-		}
-		while (inherited > PI_F) inherited -= 2f * PI_F
-		while (inherited < -PI_F) inherited += 2f * PI_F
+		val inherited = probeInheritedAngleRadians(originX, originY, worldPosX, worldPosY, -0.1f, scratch, parentWorld::apply)
 		worldOriginX = worldPosX
 		worldOriginY = worldPosY
 		worldAngle = angleDegrees - inherited * 180f / PI_F
@@ -249,6 +182,8 @@ internal fun buildBoneWorld(
 		parentWorld?.accumulatedOpacity ?: 1f,
 		parentWorld?.accumulatedMultiplyColor ?: ColorRgb.MultiplyIdentity,
 		parentWorld?.accumulatedScreenColor ?: ColorRgb.ScreenIdentity,
+		worldAngle,
+		bone.flipY,
 	)
 }
 
@@ -288,14 +223,16 @@ internal fun computeBoneSkinTransforms(
 	bones: List<Bone>,
 	posedWorlds: Map<String, DeformerWorld>,
 	defaultValue: (ParameterId) -> Float,
+	inactiveTransforms: Set<String> = emptySet(),
 ): Map<BoneId, BoneSkinTransform> {
 	if (bones.isEmpty()) return emptyMap()
 	val bindWorlds = buildTransformWorlds(deformers, bones, defaultValue, defaultValue)
 	val skins = HashMap<BoneId, BoneSkinTransform>(bones.size)
 	for (bone in bones) {
+		if (bone.id.raw in inactiveTransforms) continue
 		val posed = posedWorlds[bone.id.raw] as? RotationWorld ?: continue
 		val bind = bindWorlds[bone.id.raw] as? RotationWorld ?: continue
-		skins[bone.id] = BoneSkinTransform.fromWorldPair(bind.xform, posed.xform)
+		skins[bone.id] = boneSkinFromWorldPair(bind.xform, posed.xform)
 	}
 	return skins
 }
@@ -318,6 +255,7 @@ internal fun resolveInfluences(
 	boneSkins: Map<BoneId, BoneSkinTransform>,
 	paramValue: (ParameterId) -> Float,
 	defaultValue: (ParameterId) -> Float,
+	inactiveTransforms: Set<String> = emptySet(),
 ): List<ResolvedInfluence> {
 	if (influences.isEmpty()) return emptyList()
 	val resolved = ArrayList<ResolvedInfluence>(influences.size)
@@ -341,7 +279,9 @@ internal fun resolveInfluences(
 		}
 		if (phi == 0f) continue
 		val boneSkin = (inf.source as? InfluenceSource.Bone)?.let { boneSkins[it.boneId] }
-		val deformerWorld = (inf.source as? InfluenceSource.DeformerChain)?.deformerId?.let { transformWorlds[it.raw] }
+		val deformerWorld = (inf.source as? InfluenceSource.DeformerChain)?.deformerId?.let { id ->
+			if (id.raw in inactiveTransforms) null else transformWorlds[id.raw]
+		}
 		if (inf.source is InfluenceSource.Bone && boneSkin == null) continue
 		if (inf.source is InfluenceSource.DeformerChain && inf.source.deformerId != null && deformerWorld == null) continue
 
@@ -516,121 +456,28 @@ internal fun applyInfluencesPreFlip(
 }
 
 private fun applyBoneSkinLbs(world: FloatArray, vertexCount: Int, influences: List<ResolvedInfluence>) {
-	val totalWeight = FloatArray(vertexCount)
-	val accum = FloatArray(world.size)
-	val scratch = FloatArray(2)
-	for (res in influences) {
-		val inf = res.influence
-		if (inf.blendMode != InfluenceBlendMode.SKIN_LBS) continue
-		val skin = res.boneSkin ?: continue
-		val phi = res.effectiveIntensity
-		val sparse = inf.vertexIndices
-		val isSparse = sparse.isNotEmpty()
-		val count = if (isSparse) sparse.size else vertexCount
-		val weights = inf.weights
-		for (i in 0 until count) {
-			if (i >= weights.size) break
-			val alpha = weights[i] * phi
-			if (alpha == 0f) continue
-			val v = if (isSparse) sparse[i] else i
-			if (v < 0 || v >= vertexCount) continue
-			val vx = v * 2
-			skin.applyAffine(world[vx], world[vx + 1], scratch, 0)
-			accum[vx] += alpha * scratch[0]
-			accum[vx + 1] += alpha * scratch[1]
-			totalWeight[v] += alpha
-		}
+	val entries = influences.mapNotNull { res ->
+		val skin = res.boneSkin ?: return@mapNotNull null
+		val mode = res.influence.blendMode
+		if (mode != InfluenceBlendMode.SKIN_LBS) return@mapNotNull null
+		BoneSkinEntry(skin, res.effectiveIntensity, res.influence.vertexIndices, res.influence.weights, isLbs = true, isDqs = false)
 	}
-	for (v in 0 until vertexCount) {
-		val w = totalWeight[v]
-		if (w == 0f) continue
-		val rem = 1f - w
-		val vx = v * 2
-		world[vx] = rem * world[vx] + accum[vx]
-		world[vx + 1] = rem * world[vx + 1] + accum[vx + 1]
-	}
+	if (entries.isNotEmpty()) kernelApplyBoneSkinLbs(world, vertexCount, entries)
 }
 
 private fun applyBoneSkinDqs(world: FloatArray, vertexCount: Int, influences: List<ResolvedInfluence>) {
-	val totalWeight = FloatArray(vertexCount)
-	val rwAcc = FloatArray(vertexCount)
-	val rzAcc = FloatArray(vertexCount)
-	val dxAcc = FloatArray(vertexCount)
-	val dyAcc = FloatArray(vertexCount)
-	val scaleAcc = FloatArray(vertexCount)
-	val refRw = FloatArray(vertexCount)
-	val refRz = FloatArray(vertexCount)
-	val hasRef = BooleanArray(vertexCount)
-
-	for (res in influences) {
-		val inf = res.influence
-		if (inf.blendMode != InfluenceBlendMode.SKIN_DQS && inf.blendMode != InfluenceBlendMode.SKIN_LBS) continue
-		val skin = res.boneSkin ?: continue
-		val phi = res.effectiveIntensity
-		val sparse = inf.vertexIndices
-		val isSparse = sparse.isNotEmpty()
-		val count = if (isSparse) sparse.size else vertexCount
-		val weights = inf.weights
-		for (i in 0 until count) {
-			if (i >= weights.size) break
-			val alpha = weights[i] * phi
-			if (alpha == 0f) continue
-			val v = if (isSparse) sparse[i] else i
-			if (v < 0 || v >= vertexCount) continue
-			var rw = skin.rw
-			var rz = skin.rz
-			var dx = skin.dx
-			var dy = skin.dy
-			if (!hasRef[v]) {
-				refRw[v] = rw
-				refRz[v] = rz
-				hasRef[v] = true
-			} else if (rw * refRw[v] + rz * refRz[v] < 0f) {
-				rw = -rw
-				rz = -rz
-				dx = -dx
-				dy = -dy
-			}
-			rwAcc[v] += alpha * rw
-			rzAcc[v] += alpha * rz
-			dxAcc[v] += alpha * dx
-			dyAcc[v] += alpha * dy
-			scaleAcc[v] += alpha * skin.scale
-			totalWeight[v] += alpha
-		}
+	val entries = influences.mapNotNull { res ->
+		val skin = res.boneSkin ?: return@mapNotNull null
+		val mode = res.influence.blendMode
+		if (mode != InfluenceBlendMode.SKIN_DQS && mode != InfluenceBlendMode.SKIN_LBS) return@mapNotNull null
+		BoneSkinEntry(
+			skin,
+			res.effectiveIntensity,
+			res.influence.vertexIndices,
+			res.influence.weights,
+			isLbs = mode == InfluenceBlendMode.SKIN_LBS,
+			isDqs = mode == InfluenceBlendMode.SKIN_DQS,
+		)
 	}
-
-	for (v in 0 until vertexCount) {
-		val wSum = totalWeight[v]
-		if (wSum == 0f) continue
-		var rw = rwAcc[v]
-		var rz = rzAcc[v]
-		var dx = dxAcc[v]
-		var dy = dyAcc[v]
-		var scale = scaleAcc[v]
-		val rem = 1f - wSum
-		if (rem > 1e-6f) {
-			val sign = if (refRw[v] < 0f) -1f else 1f
-			rw += rem * sign
-			scale += rem
-		} else if (wSum > 1f) {
-			scale /= wSum
-		}
-		val norm = sqrt(rw * rw + rz * rz)
-		if (norm < 1e-8f) continue
-		val invNorm = 1f / norm
-		rw *= invNorm
-		rz *= invNorm
-		dx *= invNorm
-		dy *= invNorm
-		val cosA = rw * rw - rz * rz
-		val sinA = 2f * rw * rz
-		val tx = 2f * (dx * rw - dy * rz)
-		val ty = 2f * (dy * rw + dx * rz)
-		val vx = v * 2
-		val px = world[vx]
-		val py = world[vx + 1]
-		world[vx] = scale * (cosA * px - sinA * py) + tx
-		world[vx + 1] = scale * (sinA * px + cosA * py) + ty
-	}
+	if (entries.isNotEmpty()) kernelApplyBoneSkinDqs(world, vertexCount, entries)
 }

@@ -1,5 +1,8 @@
 package io.github.psd2live.rig.eval
 
+import io.github.psd2live.format.eval.normalizeParameterScalar
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.Part
 import io.github.psd2live.rig.model.WeightedCell
 import io.github.psd2live.rig.model.colorAt
 import io.github.psd2live.rig.model.gridCorners
@@ -79,20 +82,65 @@ internal class PoseDeformInputs(
 	val slices: List<SliceDeformInputs> = emptyList(),
 )
 
-private fun normalizeParameterValue(param: Parameter, raw: Float): Float {
-	val lo = minOf(param.min, param.max)
-	val hi = maxOf(param.min, param.max)
-	val span = hi - lo
-	if (span <= 0f) return lo
-	val value = if (raw.isFinite()) raw else param.default
-	return if (param.repeat) {
-		if (value in lo..hi) return value
-		val offset = value - lo
-		val wrapped = offset - floor((offset / span).toDouble()).toFloat() * span
-		(lo + wrapped).coerceIn(lo, hi)
-	} else {
-		value.coerceIn(lo, hi)
+private fun normalizeParameterValue(param: Parameter, raw: Float): Float =
+	normalizeParameterScalar(param.min, param.max, param.default, param.repeat, raw)
+
+private fun inactivePartIds(parts: List<Part>, paramValue: (ParameterId) -> Float): Set<PartId> {
+	if (parts.none { !it.channelGrids.isEmpty }) return emptySet()
+	val parentByPart = HashMap<PartId, PartId>()
+	for (part in parts) {
+		for (child in part.children) {
+			if (child is OrgChild.Part) parentByPart[child.id] = part.id
+		}
 	}
+	val ownOk = HashMap<PartId, Boolean>(parts.size)
+	for (part in parts) {
+		ownOk[part.id] = part.channelGrids.gridsByChannel.values.all { gridCorners(it, paramValue) != null }
+	}
+	val memo = HashMap<PartId, Boolean>(parts.size)
+	fun isActive(id: PartId, depth: Int = 0): Boolean {
+		memo[id]?.let { return it }
+		if (depth > parts.size) return true
+		val self = ownOk[id] ?: true
+		val parentId = parentByPart[id]
+		val result = self && (parentId == null || isActive(parentId, depth + 1))
+		memo[id] = result
+		return result
+	}
+	val inactive = HashSet<PartId>()
+	for (part in parts) {
+		if (!isActive(part.id)) inactive.add(part.id)
+	}
+	return inactive
+}
+
+private fun inactiveTransformIds(model: PuppetModel, inactiveParts: Set<PartId>): Set<String> {
+	if (inactiveParts.isEmpty()) return emptySet()
+	val parentOf = HashMap<String, String?>(model.deformers.size + model.bones.size)
+	val partOf = HashMap<String, PartId?>(model.deformers.size + model.bones.size)
+	for (d in model.deformers) {
+		parentOf[d.id.raw] = d.parent?.raw
+		partOf[d.id.raw] = d.partId
+	}
+	for (b in model.bones) {
+		parentOf[b.id.raw] = b.parent
+		partOf[b.id.raw] = b.partId
+	}
+	val memo = HashMap<String, Boolean>(parentOf.size)
+	fun isInactive(id: String, depth: Int = 0): Boolean {
+		memo[id]?.let { return it }
+		if (depth > parentOf.size) return false
+		val ownInactive = partOf[id]?.let { it in inactiveParts } ?: false
+		val parentId = parentOf[id]
+		val result = ownInactive || (parentId != null && parentId in parentOf && isInactive(parentId, depth + 1))
+		memo[id] = result
+		return result
+	}
+	val out = HashSet<String>()
+	for (id in parentOf.keys) {
+		if (isInactive(id)) out.add(id)
+	}
+	return out
 }
 
 /**
@@ -127,25 +175,35 @@ internal fun preparePose(
 	// constructing its KeyableTarget key - the per-frame path otherwise allocated a handful of key
 	// objects per entity purely to probe an empty map.
 	val overrides = channelOverrides.takeIf { pending -> pending.isNotEmpty() }
+	val inactiveParts = inactivePartIds(evalModel.parts, paramValue)
+	val inactiveTransforms = inactiveTransformIds(evalModel, inactiveParts)
+	val inactiveDrawablesFromParts = if (inactiveParts.isEmpty()) emptySet() else HashSet<DrawableId>().also { out ->
+		for (part in evalModel.parts) {
+			if (part.id !in inactiveParts) continue
+			for (child in part.children) {
+				if (child is OrgChild.Drawable) out.add(child.id)
+			}
+		}
+	}
 	val transformWorlds = buildTransformWorlds(evalModel.deformers, evalModel.bones, paramValue, defaultValue, channelOverrides)
-	val boneSkins = computeBoneSkinTransforms(evalModel.deformers, evalModel.bones, transformWorlds, defaultValue)
+	val boneSkins = computeBoneSkinTransforms(evalModel.deformers, evalModel.bones, transformWorlds, defaultValue, inactiveTransforms)
 	val drawables = ArrayList<DrawableDeformInputs>(evalModel.drawables.size)
 	val hostParentWorlds = if (evalModel.surfaceSlices.isNotEmpty()) HashMap<DrawableId, DeformerWorld?>(evalModel.drawables.size) else null
+	val hostInactive = if (evalModel.surfaceSlices.isNotEmpty()) HashSet<DrawableId>() else null
 	for (drawable in evalModel.drawables) {
 		if (drawable.mesh?.positions == null) {
 			continue
 		}
-		// An UNKEYED drawable renders at its rest mesh rather than vanishing: one full-weight corner into
-		// an empty cell map contributes no deltas, and every blend site already treats a missing cell as a
-		// zero contribution. Null corners keep meaning HIDDEN (a pose outside a keyed grid's range), so
-		// "no grid" and "out of range" stay distinguishable - they are opposite outcomes.
 		val grid = drawable.geometryGrid
 		val corners = if (grid != null) gridCorners(grid, paramValue) else REST_CORNERS
 		val parentDeformerId = drawable.parentDeformerId
 		val parentWorld = parentDeformerId?.let { transformWorlds[it.raw] }
 		hostParentWorlds?.put(drawable.id, parentWorld)
+		val drawableInactive = (drawable.id in inactiveDrawablesFromParts) ||
+			(parentDeformerId != null && parentDeformerId.raw in inactiveTransforms)
+		if (drawableInactive) hostInactive?.add(drawable.id)
 		val blend = meshBlendState(drawable, paramValue, defaultValue)
-		val resolvedInfluences = resolveInfluences(drawable.influences, transformWorlds, boneSkins, paramValue, defaultValue)
+		val resolvedInfluences = resolveInfluences(drawable.influences, transformWorlds, boneSkins, paramValue, defaultValue, inactiveTransforms)
 		// Each channel resolves against its own track and falls back to the drawable's static; a channel
 		// out of range never hides, which is the geometry grid's decision alone (corners == null above).
 		val drawableOwner = KeyformOwner.Drawable(drawable.id)
@@ -204,16 +262,10 @@ internal fun preparePose(
 					)
 			}
 			opacity = opacity.coerceIn(0f, 1f)
-			multiplyColor = multiplyColor.coerceToUnit()
-			screenColor = screenColor.coerceToUnit()
 		}
-		opacity = opacity.coerceIn(0f, 1f)
+		opacity = opacity.coerceAtLeast(0f)
 		multiplyColor = multiplyColor.coerceToUnit()
 		screenColor = screenColor.coerceToUnit()
-		// Then the parent deformer chain's accumulated channels. A deformer's opacity multiplies, its
-		// multiply color multiplies, its screen color screens - each already folded over every ancestor
-		// deformer by buildDeformerWorlds, so one composition here covers the whole chain. Clamped
-		// because a blended color can leave [0,1] at the ends of a keyed range.
 		parentWorld?.let { world ->
 			opacity = (opacity * world.accumulatedOpacity).coerceIn(0f, 1f)
 			multiplyColor =
@@ -229,6 +281,7 @@ internal fun preparePose(
 					screenCompose(screenColor.blue, world.accumulatedScreenColor.blue).coerceIn(0f, 1f),
 				)
 		}
+		opacity = if (drawableInactive) 0f else opacity.coerceIn(0f, 1f)
 		drawables.add(
 			DrawableDeformInputs(
 				drawableId = drawable.id,
@@ -286,8 +339,9 @@ internal fun preparePose(
 						)
 					}
 				}
+				opacity = opacity.coerceIn(0f, 1f)
 			}
-			opacity = opacity.coerceIn(0f, 1f)
+			opacity = opacity.coerceAtLeast(0f)
 			multiplyColor = multiplyColor.coerceToUnit()
 			screenColor = screenColor.coerceToUnit()
 			hostParentWorlds?.get(slice.meshId)?.let { world ->
@@ -303,6 +357,9 @@ internal fun preparePose(
 					screenCompose(screenColor.blue, world.accumulatedScreenColor.blue).coerceIn(0f, 1f),
 				)
 			}
+			val sliceInactive = (hostInactive != null && slice.meshId in hostInactive) ||
+				(slice.partId != null && slice.partId in inactiveParts)
+			opacity = if (sliceInactive) 0f else opacity.coerceIn(0f, 1f)
 			out.add(SliceDeformInputs(slice.id, slice.meshId, drawOrder, opacity, multiplyColor, screenColor))
 		}
 	}

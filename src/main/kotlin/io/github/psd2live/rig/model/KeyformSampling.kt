@@ -1,38 +1,19 @@
 package io.github.psd2live.rig.model
 
-const val EPS_KEY: Float = 1e-5f
+import io.github.psd2live.format.eval.EPS_KEY as IR_EPS_KEY
+import io.github.psd2live.format.eval.EPS_SPAN as IR_EPS_SPAN
+import io.github.psd2live.format.eval.bindBracket as irBindBracket
 
-const val EPS_SPAN: Float = 1.5e-5f
+const val EPS_KEY: Float = IR_EPS_KEY
+
+const val EPS_SPAN: Float = IR_EPS_SPAN
 
 data class AxisBracket(val index: Int, val fraction: Float)
 
 data class WeightedCell(val linearIndex: Int, val weight: Float)
 
-fun bindBracket(keys: FloatArray, value: Float): AxisBracket? {
-	val keyCount = keys.size
-	if (keyCount <= 1) {
-		if (keyCount == 0) {
-			return AxisBracket(0, 0f)
-		}
-		return if (value > keys[0] - EPS_KEY && value < keys[0] + EPS_KEY) AxisBracket(0, 0f) else null
-	}
-	if (value < keys[0] - EPS_KEY || value >= keys[keyCount - 1] + EPS_KEY) {
-		return null
-	}
-	if (value < keys[0] + EPS_KEY) {
-		return AxisBracket(0, 0f)
-	}
-	var hi = 1
-	while (hi < keyCount && keys[hi] + EPS_KEY <= value) {
-		hi++
-	}
-	if (value <= keys[hi] - EPS_KEY) {
-		val span = keys[hi] - keys[hi - 1]
-		val fraction = if (span >= EPS_SPAN) (value - keys[hi - 1]) / span else 0f
-		return AxisBracket(hi - 1, fraction)
-	}
-	return AxisBracket(hi, 0f)
-}
+fun bindBracket(keys: FloatArray, value: Float): AxisBracket? =
+	irBindBracket(keys, value)?.let { AxisBracket(it.index, it.fraction) }
 
 fun gridCorners(grid: KeyformGrid<*>, paramValue: (ParameterId) -> Float): List<WeightedCell>? {
 	var corners = mutableListOf(WeightedCell(0, 1f))

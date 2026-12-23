@@ -1,8 +1,8 @@
 package io.github.psd2live.targets.cubism.moc3
 
 import io.github.psd2live.format.model.*
-import io.github.psd2live.targets.cubism.internal.canvasToParentSpaceFor
-import io.github.psd2live.targets.cubism.internal.restMeshesToCanvasSpace
+import io.github.psd2live.format.eval.canvasToParentSpaceFor
+import io.github.psd2live.format.eval.restMeshesToCanvasSpace
 import io.github.psd2live.targets.cubism.moc3.format.Moc3
 import kotlin.test.Test
 import kotlin.test.assertContentEquals

@@ -1724,6 +1724,7 @@ impl Evaluator {
                     if has_blend_do {
                         state.draw_order = (state.draw_order + 0.001).floor() + (blend_do + 0.001).floor();
                     }
+                    state.opacity = state.opacity.clamp(0.0, 1.0);
                 }
                 let part_ok = if plan.has_part_channels {
                     plan.mesh_part[m].map_or(true, |p| pose.part_active[p])
@@ -2023,6 +2024,7 @@ fn mesh_local_with_scratch(
         if has_blend_do {
             state.draw_order = (state.draw_order + 0.001).floor() + (blend_do + 0.001).floor();
         }
+        state.opacity = state.opacity.clamp(0.0, 1.0);
     }
     state
 }

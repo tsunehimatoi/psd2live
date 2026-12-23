@@ -37,7 +37,7 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-internal const val PI_F: Float = 3.1415927f
+internal const val PI_F: Float = DEFORM_PI_F
 
 private const val WARP_INVERSE_MAX_ITERATIONS: Int = 20
 private const val WARP_INVERSE_JACOBIAN_STEP: Float = 1e-4f
@@ -88,251 +88,6 @@ public fun rotationXform(
 		ox = ox,
 		oy = oy,
 	)
-}
-
-internal fun warpInGrid(
-	cp: FloatArray,
-	cols: Int,
-	rows: Int,
-	bilinear: Boolean,
-	u: Float,
-	v: Float,
-	out: FloatArray,
-	outIndex: Int,
-): Boolean {
-	if (u < 0f || v < 0f || u >= 1f || v >= 1f) return false
-	val pointsPerRow = cols + 1
-	val gridU = cols * u
-	val gridV = rows * v
-	val cellU = gridU - gridU.toInt()
-	val cellV = gridV - gridV.toInt()
-	val cellIndex = gridV.toInt() * pointsPerRow + gridU.toInt()
-	val p00 = cellIndex * 2
-	val p10 = (cellIndex + 1) * 2
-	val p01 = (cellIndex + pointsPerRow) * 2
-	val p11 = (cellIndex + pointsPerRow + 1) * 2
-	if (!bilinear) {
-		if (cellU + cellV <= 1f) {
-			out[outIndex] = cp[p10] * cellU + cp[p00] * (1 - cellU - cellV) + cp[p01] * cellV
-			out[outIndex + 1] = (1 - cellU - cellV) * cp[p00 + 1] + cp[p10 + 1] * cellU + cp[p01 + 1] * cellV
-		} else {
-			val weight = (cellU - 1) + cellV
-			out[outIndex] = cp[p01] * (1 - cellU) + cp[p11] * weight + cp[p10] * (1 - cellV)
-			out[outIndex + 1] = weight * cp[p11 + 1] + (1 - cellU) * cp[p01 + 1] + (1 - cellV) * cp[p10 + 1]
-		}
-	} else {
-		val invCellV = 1 - cellV
-		out[outIndex] =
-			cp[p10] * cellU * invCellV + cp[p00] * (1 - cellU) * invCellV + cp[p01] * (1 - cellU) * cellV + cp[p11] * cellU * cellV
-		out[outIndex + 1] =
-			invCellV * cp[p10 + 1] * cellU + cp[p00 + 1] * (1 - cellU) * invCellV + (1 - cellU) * cp[p01 + 1] * cellV + cellU * cp[p11 + 1] * cellV
-	}
-	return true
-}
-
-internal fun warpExtrap(cp: FloatArray, cols: Int, rows: Int, u: Float, v: Float, out: FloatArray, outIndex: Int) {
-	val pointsPerRow = cols + 1
-	val lastRowBase = rows * pointsPerRow
-	val topLeftX = cp[0]
-	val topLeftY = cp[1]
-	val topRightX = cp[cols * 2]
-	val topRightY = cp[cols * 2 + 1]
-	val botLeftX = cp[lastRowBase * 2]
-	val botLeftY = cp[lastRowBase * 2 + 1]
-	val botRightX = cp[(cols + lastRowBase) * 2]
-	val botRightY = cp[(cols + lastRowBase) * 2 + 1]
-	val gridU = cols * u
-	val gridV = rows * v
-	val dUx = ((botRightX - topLeftX) + (topRightX - botLeftX)) * 0.5f
-	val dVx = ((botRightX - topLeftX) - (topRightX - botLeftX)) * 0.5f
-	val dUy = ((botRightY - topLeftY) + (topRightY - botLeftY)) * 0.5f
-	val dVy = ((botRightY - topLeftY) - (topRightY - botLeftY)) * 0.5f
-	val originX = (topLeftX + topRightX + botLeftX + botRightX) * 0.25f - (botRightX - topLeftX) * 0.5f
-	val originY = (topLeftY + topRightY + botLeftY + botRightY) * 0.25f - (botRightY - topLeftY) * 0.5f
-	if (u <= -2f || u >= 3f || v <= -2f || v >= 3f) {
-		out[outIndex] = dUx * u + originX + dVx * v
-		out[outIndex + 1] = dVy * v + dUy * u + originY
-		return
-	}
-	var blendU = 0f
-	var blendV = 0f
-	var corner0x = 0f
-	var corner0y = 0f
-	var corner1x = 0f
-	var corner1y = 0f
-	var corner2x = 0f
-	var corner2y = 0f
-	var corner3x = 0f
-	var corner3y = 0f
-	if (u <= 0f) {
-		blendU = (u + 2f) * 0.5f
-		corner3x = originX - 2f * dUx
-		corner3y = originY - 2f * dUy
-		if (v <= 0f) {
-			corner2x = topLeftX
-			corner2y = topLeftY
-			blendV = (v + 2f) * 0.5f
-			corner1x = originX - 2f * dVx
-			corner0x = corner3x - 2f * dVx
-			corner1y = originY - 2f * dVy
-			corner0y = corner3y - 2f * dVy
-		} else if (v < 1f) {
-			var loIdx = gridV.toInt()
-			val edgeHi: Float
-			val hiIdx: Int
-			if (rows == loIdx) {
-				loIdx = rows - 1
-				hiIdx = rows
-				edgeHi = rows.toFloat()
-			} else {
-				hiIdx = loIdx + 1
-				edgeHi = (loIdx + 1).toFloat()
-			}
-			blendV = gridV - loIdx
-			val edgeLo = loIdx.toFloat() / rows
-			corner1x = cp[loIdx * pointsPerRow * 2]
-			corner1y = cp[loIdx * pointsPerRow * 2 + 1]
-			corner2x = cp[hiIdx * pointsPerRow * 2]
-			corner2y = cp[hiIdx * pointsPerRow * 2 + 1]
-			corner0x = edgeLo * dVx + corner3x
-			corner0y = edgeLo * dVy + corner3y
-			corner3x = (edgeHi / rows) * dVx + corner3x
-			corner3y = (edgeHi / rows) * dVy + corner3y
-		} else {
-			corner1x = botLeftX
-			corner1y = botLeftY
-			blendV = (v - 1f) * 0.5f
-			corner0x = corner3x + dVx
-			corner0y = corner3y + dVy
-			corner3x = 3f * dVx + corner3x
-			corner2x = 3f * dVx + originX
-			corner3y = 3f * dVy + corner3y
-			corner2y = 3f * dVy + originY
-		}
-	} else if (u < 1f) {
-		if (v <= 0f) {
-			var loIdx = gridU.toInt()
-			val edgeX: Float
-			val edgeY: Float
-			val edgeHi: Float
-			if (cols == loIdx) {
-				loIdx = cols - 1
-				edgeX = topRightX
-				edgeY = topRightY
-				edgeHi = cols.toFloat()
-			} else {
-				edgeX = cp[(loIdx + 1) * 2]
-				edgeY = cp[(loIdx + 1) * 2 + 1]
-				edgeHi = (loIdx + 1).toFloat()
-			}
-			corner2y = edgeY
-			blendV = (v + 2f) * 0.5f
-			blendU = gridU - loIdx
-			val edgeLo = loIdx.toFloat() / cols
-			corner3x = cp[loIdx * 2]
-			corner3y = cp[loIdx * 2 + 1]
-			corner2x = edgeX
-			corner0x = (edgeLo * dUx + originX) - 2f * dVx
-			corner0y = (edgeLo * dUy + originY) - 2f * dVy
-			corner1x = ((edgeHi / cols) * dUx + originX) - 2f * dVx
-			corner1y = ((edgeHi / cols) * dUy + originY) - 2f * dVy
-		} else if (v >= 1f) {
-			var loIdx = gridU.toInt()
-			val edgeHi: Float
-			val hiIdx: Int
-			if (cols == loIdx) {
-				loIdx = cols - 1
-				hiIdx = cols
-				edgeHi = cols.toFloat()
-			} else {
-				hiIdx = loIdx + 1
-				edgeHi = (loIdx + 1).toFloat()
-			}
-			blendV = (v - 1f) * 0.5f
-			blendU = gridU - loIdx
-			val edgeLo = loIdx.toFloat() / cols
-			corner0x = cp[(loIdx + lastRowBase) * 2]
-			corner0y = cp[(loIdx + lastRowBase) * 2 + 1]
-			corner1x = cp[(lastRowBase + hiIdx) * 2]
-			corner1y = cp[(lastRowBase + hiIdx) * 2 + 1]
-			corner2x = (edgeHi / cols) * dUx + originX + 3f * dVx
-			corner3x = edgeLo * dUx + originX + 3f * dVx
-			corner3y = edgeLo * dUy + originY + 3f * dVy
-			corner2y = (edgeHi / cols) * dUy + originY + 3f * dVy
-		} else {
-			out[outIndex] = originX + dUx * u + dVx * v
-			out[outIndex + 1] = originY + dVy * v + dUy * u
-			return
-		}
-	} else {
-		blendU = (u - 1f) * 0.5f
-		corner2x = 3f * dUx + originX
-		corner2y = 3f * dUy + originY
-		if (v <= 0f) {
-			corner3x = topRightX
-			corner3y = topRightY
-			blendV = (v + 2f) * 0.5f
-			corner0x = (originX + dUx) - 2f * dVx
-			corner1x = corner2x - 2f * dVx
-			corner1y = corner2y - 2f * dVy
-			corner0y = (originY + dUy) - 2f * dVy
-		} else if (v < 1f) {
-			var loIdx = gridV.toInt()
-			val edgeHi: Float
-			val hiIdx: Int
-			if (rows == loIdx) {
-				loIdx = rows - 1
-				hiIdx = rows
-				edgeHi = rows.toFloat()
-			} else {
-				hiIdx = loIdx + 1
-				edgeHi = (loIdx + 1).toFloat()
-			}
-			blendV = gridV - loIdx
-			corner0x = cp[(loIdx * pointsPerRow + cols) * 2]
-			corner0y = cp[(loIdx * pointsPerRow + cols) * 2 + 1]
-			corner3x = cp[(hiIdx * pointsPerRow + cols) * 2]
-			corner3y = cp[(hiIdx * pointsPerRow + cols) * 2 + 1]
-			val edgeLo = loIdx.toFloat() / rows
-			corner1x = edgeLo * dVx + corner2x
-			corner1y = edgeLo * dVy + corner2y
-			corner2x = (edgeHi / rows) * dVx + corner2x
-			corner2y = (edgeHi / rows) * dVy + corner2y
-		} else {
-			corner0x = botRightX
-			corner0y = botRightY
-			blendV = (v - 1f) * 0.5f
-			corner1x = corner2x + dVx
-			corner1y = corner2y + dVy
-			corner3x = originX + dUx + 3f * dVx
-			corner2x = 3f * dVx + corner2x
-			corner3y = originY + dUy + 3f * dVy
-			corner2y = 3f * dVy + corner2y
-		}
-	}
-	if (blendU + blendV <= 1f) {
-		out[outIndex] = (corner1x - corner0x) * blendU + corner0x + (corner3x - corner0x) * blendV
-		out[outIndex + 1] = (corner1y - corner0y) * blendU + corner0y + (corner3y - corner0y) * blendV
-	} else {
-		out[outIndex] = (corner3x - corner2x) * (1f - blendU) + corner2x + (corner1x - corner2x) * (1f - blendV)
-		out[outIndex + 1] = (1f - blendU) * (corner3y - corner2y) + corner2y + (1f - blendV) * (corner1y - corner2y)
-	}
-}
-
-/** Warp-transforms `(u, v)` through [cp] (in-grid or extrapolated outside `[0, 1)^2`). */
-public fun warpApply(
-	cp: FloatArray,
-	cols: Int,
-	rows: Int,
-	bilinear: Boolean,
-	u: Float,
-	v: Float,
-	out: FloatArray,
-	outIndex: Int,
-) {
-	if (!warpInGrid(cp, cols, rows, bilinear, u, v, out, outIndex)) {
-		warpExtrap(cp, cols, rows, u, v, out, outIndex)
-	}
 }
 
 /** The squared convergence tolerance for the warp inverse, scaled to [cp]'s bounding extent. */
@@ -453,6 +208,8 @@ public class IrRotationWorld(
 	override val accumulatedOpacity: Float = 1f,
 	override val accumulatedMultiplyColor: Rgb = Rgb.White,
 	override val accumulatedScreenColor: Rgb = Rgb.Black,
+	public val worldAngle: Float = 0f,
+	public val flipY: Boolean = false,
 ) : IrDeformerWorld {
 	override fun apply(x: Float, y: Float, out: FloatArray, outIndex: Int) {
 		xform.apply(x, y, out, outIndex)
@@ -515,28 +272,11 @@ private fun withBlendChannelDeltas(local: DeformerChannels, deltas: DeformerBlen
 internal class ActiveBlendKey(val keyIndex: Int, val weight: Float)
 
 internal fun activeBlendKeys(binding: BlendBinding<*>, value: Float, limitMultiplier: Float): List<ActiveBlendKey> {
-	if (limitMultiplier <= 0f) return emptyList()
 	val keys = binding.keys
-	if (keys.size < 2) return emptyList()
-	var lowerKeyIndex = 0
-	while (lowerKeyIndex + 1 < keys.size && keys[lowerKeyIndex + 1] <= value) {
-		lowerKeyIndex++
-	}
-	val span = if (lowerKeyIndex + 1 < keys.size) keys[lowerKeyIndex + 1] - keys[lowerKeyIndex] else 0f
-	val fraction = when {
-		value <= keys[0] -> 0f
-		lowerKeyIndex + 1 >= keys.size -> 0f
-		span > 0f -> (value - keys[lowerKeyIndex]) / span
-		else -> 0f
-	}
+	if (limitMultiplier <= 0f || keys.size < 2) return emptyList()
 	val active = ArrayList<ActiveBlendKey>(2)
-	val lowerWeight = (1f - fraction) * limitMultiplier
-	if (lowerKeyIndex != binding.neutralIndex && lowerWeight > 0f) {
-		active.add(ActiveBlendKey(lowerKeyIndex, lowerWeight))
-	}
-	val upperWeight = fraction * limitMultiplier
-	if (fraction > 0f && lowerKeyIndex + 1 != binding.neutralIndex && upperWeight > 0f) {
-		active.add(ActiveBlendKey(lowerKeyIndex + 1, upperWeight))
+	evalBlendBracket(keys.size, { keys[it] }, binding.neutralIndex, value, limitMultiplier) { keyIndex, weight ->
+		active.add(ActiveBlendKey(keyIndex, weight))
 	}
 	return active
 }
@@ -546,26 +286,7 @@ internal fun limitMultiplier(limits: List<BlendLimit>, paramValue: (String) -> F
 	for (limit in limits) {
 		val points = limit.points
 		if (points.isEmpty()) continue
-		val value = paramValue(limit.parameter)
-		val capped = when {
-			value <= points.first().value -> points.first().weight
-			value >= points.last().value -> points.last().weight
-			else -> {
-				var lowerPointIndex = 0
-				while (lowerPointIndex + 1 < points.size && points[lowerPointIndex + 1].value <= value) {
-					lowerPointIndex++
-				}
-				val lower = points[lowerPointIndex]
-				val upper = points[lowerPointIndex + 1]
-				val span = upper.value - lower.value
-				if (span > 0f) {
-					val fraction = (value - lower.value) / span
-					lower.weight + fraction * (upper.weight - lower.weight)
-				} else {
-					lower.weight
-				}
-			}
-		}
+		val capped = evalPiecewiseLimit(points.size, { points[it].value }, { points[it].weight }, paramValue(limit.parameter))
 		if (capped < multiplier) multiplier = capped
 	}
 	return multiplier
@@ -672,16 +393,12 @@ private fun rotationBlendDeltas(
 	return if (contributed) RotationBlendDeltas(originX, originY, angle, scale) else null
 }
 
-internal fun normalizeParameterValue(param: Parameter, raw: Float): Float {
-	val v = if (raw.isFinite()) raw else param.default
-	val lo = minOf(param.min, param.max)
-	val hi = maxOf(param.min, param.max)
-	val span = hi - lo
-	if (param.repeat && span > 0f && (v < lo || v >= hi)) {
-		return ((v - lo).mod(span)) + lo
-	}
-	return v.coerceIn(lo, hi)
-}
+/**
+ * Normalizes [raw] into [param]'s `[min, max]` range (non-finite falls back to `param.default`).
+ * Repeating parameters preserve both endpoints `[lo, hi]` and wrap values strictly outside.
+ */
+public fun normalizeParameterValue(param: Parameter, raw: Float): Float =
+	normalizeParameterScalar(param.min, param.max, param.default, param.repeat, raw)
 
 private fun normalizedParamLookup(ir: RigIR, parameters: Map<String, Float>): (String) -> Float {
 	val byId = ir.parameters.associateBy { it.id }
@@ -828,44 +545,19 @@ public fun buildBoneWorld(
 		worldOriginX = originX
 		worldOriginY = originY
 		worldAngle = angleDegrees
+	} else if (parentWorld is IrRotationWorld) {
+		val scratch = FloatArray(2)
+		parentWorld.apply(originX, originY, scratch, 0)
+		worldOriginX = scratch[0]
+		worldOriginY = scratch[1]
+		val half = (if (parentWorld.flipY) 180f else 0f) + (if (parentWorld.accY < 0f) 180f else 0f)
+		worldAngle = parentWorld.worldAngle + angleDegrees + half
 	} else {
-		val disp = if (parentWorld is IrRotationWorld) -10f else -0.1f
 		val scratch = FloatArray(2)
 		parentWorld.apply(originX, originY, scratch, 0)
 		val worldPosX = scratch[0]
 		val worldPosY = scratch[1]
-		var dx = 0f
-		var dy = 0f
-		var found = false
-		val epsX = 4f * Math.ulp(worldPosX)
-		val epsY = 4f * Math.ulp(worldPosY)
-		var probeScale = 1f
-		var iteration = 0
-		while (iteration < 10) {
-			parentWorld.apply(originX, originY + disp * probeScale, scratch, 0)
-			dx = scratch[0] - worldPosX
-			dy = scratch[1] - worldPosY
-			if (abs(dx) > epsX || abs(dy) > epsY) {
-				found = true
-				break
-			}
-			parentWorld.apply(originX, originY - disp * probeScale, scratch, 0)
-			dx = worldPosX - scratch[0]
-			dy = worldPosY - scratch[1]
-			if (abs(dx) > epsX || abs(dy) > epsY) {
-				found = true
-				break
-			}
-			probeScale *= 0.1f
-			iteration++
-		}
-		var inherited = if (!found) {
-			0f
-		} else {
-			atan2(disp.toDouble(), 0.0).toFloat() - atan2(dy.toDouble(), dx.toDouble()).toFloat()
-		}
-		while (inherited > PI_F) inherited -= 2f * PI_F
-		while (inherited < -PI_F) inherited += 2f * PI_F
+		val inherited = probeInheritedAngleRadians(originX, originY, worldPosX, worldPosY, -0.1f, scratch, parentWorld::apply)
 		worldOriginX = worldPosX
 		worldOriginY = worldPosY
 		worldAngle = angleDegrees - inherited * 180f / PI_F
@@ -876,46 +568,73 @@ public fun buildBoneWorld(
 		parentWorld?.accumulatedOpacity ?: 1f,
 		parentWorld?.accumulatedMultiplyColor ?: Rgb.White,
 		parentWorld?.accumulatedScreenColor ?: Rgb.Black,
+		worldAngle,
+		bone.flipY,
 	)
 }
 
-internal class IrBoneSkinTransform(
-	val a00: Float, val a01: Float, val a10: Float, val a11: Float, val tx: Float, val ty: Float,
-	val rw: Float, val rz: Float, val dx: Float, val dy: Float, val scale: Float,
-) {
-	fun applyAffine(x: Float, y: Float, out: FloatArray, outIndex: Int) {
-		out[outIndex] = a00 * x + a01 * y + tx
-		out[outIndex + 1] = a10 * x + a11 * y + ty
-	}
-
-	companion object {
-		val Identity: IrBoneSkinTransform = IrBoneSkinTransform(1f, 0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
-
-		fun fromWorldPair(bind: IrRotationXform, posed: IrRotationXform): IrBoneSkinTransform {
-			val det = bind.c12 * bind.c13 - bind.c15 * bind.c14
-			if (abs(det) < 1e-12f) return Identity
-			val invDet = 1f / det
-			val inv00 = bind.c13 * invDet
-			val inv01 = -bind.c15 * invDet
-			val inv10 = -bind.c14 * invDet
-			val inv11 = bind.c12 * invDet
-			val invTx = -(inv00 * bind.ox + inv01 * bind.oy)
-			val invTy = -(inv10 * bind.ox + inv11 * bind.oy)
-			val a00 = posed.c12 * inv00 + posed.c15 * inv10
-			val a01 = posed.c12 * inv01 + posed.c15 * inv11
-			val a10 = posed.c14 * inv00 + posed.c13 * inv10
-			val a11 = posed.c14 * inv01 + posed.c13 * inv11
-			val tx = posed.c12 * invTx + posed.c15 * invTy + posed.ox
-			val ty = posed.c14 * invTx + posed.c13 * invTy + posed.oy
-			val scale = hypot(a00.toDouble(), a10.toDouble()).toFloat().let { if (it > 1e-8f) it else 1f }
-			val half = atan2(a10.toDouble(), a00.toDouble()) * 0.5
-			val rw = cos(half).toFloat()
-			val rz = sin(half).toFloat()
-			val dx = 0.5f * (tx * rw + ty * rz)
-			val dy = 0.5f * (ty * rw - tx * rz)
-			return IrBoneSkinTransform(a00, a01, a10, a11, tx, ty, rw, rz, dx, dy, scale)
+private fun inactivePartIds(parts: List<Part>, paramValue: (String) -> Float): Set<String> {
+	if (parts.none { it.channels.isNotEmpty() }) return emptySet()
+	val parentByPart = HashMap<String, String>()
+	for (part in parts) {
+		for (child in part.children) {
+			if (child is io.github.psd2live.format.model.ChildRef.PartRef) {
+				parentByPart[child.id] = part.id
+			}
 		}
 	}
+	val ownOk = HashMap<String, Boolean>(parts.size)
+	for (part in parts) {
+		ownOk[part.id] = part.channels.values.all { gridCorners(it, paramValue) != null }
+	}
+	val activeMemo = HashMap<String, Boolean>(parts.size)
+	fun isActive(id: String, depth: Int = 0): Boolean {
+		activeMemo[id]?.let { return it }
+		if (depth > parts.size) return true
+		val self = ownOk[id] ?: true
+		val parentId = parentByPart[id]
+		val result = self && (parentId == null || isActive(parentId, depth + 1))
+		activeMemo[id] = result
+		return result
+	}
+	val inactive = HashSet<String>()
+	for (part in parts) {
+		if (!isActive(part.id)) inactive.add(part.id)
+	}
+	return inactive
+}
+
+private fun inactiveTransformIds(
+	deformers: List<Deformer>,
+	bones: List<Bone>,
+	inactiveParts: Set<String>,
+): Set<String> {
+	if (inactiveParts.isEmpty()) return emptySet()
+	val parentOf = HashMap<String, String?>(deformers.size + bones.size)
+	val partOf = HashMap<String, String?>(deformers.size + bones.size)
+	for (d in deformers) {
+		parentOf[d.id] = d.parent
+		partOf[d.id] = d.part
+	}
+	for (b in bones) {
+		parentOf[b.id] = b.parent
+		partOf[b.id] = b.part
+	}
+	val memo = HashMap<String, Boolean>(parentOf.size)
+	fun isInactive(id: String, depth: Int = 0): Boolean {
+		memo[id]?.let { return it }
+		if (depth > parentOf.size) return false
+		val ownInactive = partOf[id]?.let { it in inactiveParts } ?: false
+		val parentId = parentOf[id]
+		val result = ownInactive || (parentId != null && parentId in parentOf && isInactive(parentId, depth + 1))
+		memo[id] = result
+		return result
+	}
+	val out = HashSet<String>()
+	for (id in parentOf.keys) {
+		if (isInactive(id)) out.add(id)
+	}
+	return out
 }
 
 internal fun computeBoneSkinTransforms(
@@ -923,14 +642,21 @@ internal fun computeBoneSkinTransforms(
 	bones: List<Bone>,
 	posedWorlds: Map<String, IrDeformerWorld>,
 	defaultValue: (String) -> Float,
-): Map<String, IrBoneSkinTransform> {
+	inactiveTransforms: Set<String> = emptySet(),
+): Map<String, BoneSkinMatrix> {
 	if (bones.isEmpty()) return emptyMap()
 	val bindWorlds = buildTransformWorlds(deformers, bones, defaultValue, defaultValue)
-	val skins = HashMap<String, IrBoneSkinTransform>(bones.size)
+	val skins = HashMap<String, BoneSkinMatrix>(bones.size)
 	for (bone in bones) {
+		if (bone.id in inactiveTransforms) continue
 		val posed = posedWorlds[bone.id] as? IrRotationWorld ?: continue
 		val bind = bindWorlds[bone.id] as? IrRotationWorld ?: continue
-		skins[bone.id] = IrBoneSkinTransform.fromWorldPair(bind.xform, posed.xform)
+		val bx = bind.xform
+		val px = posed.xform
+		skins[bone.id] = BoneSkinMatrix.fromWorldAffinePair(
+			bx.c12, bx.c13, bx.c14, bx.c15, bx.ox, bx.oy,
+			px.c12, px.c13, px.c14, px.c15, px.ox, px.oy,
+		)
 	}
 	return skins
 }
@@ -938,7 +664,7 @@ internal fun computeBoneSkinTransforms(
 private class ResolvedIrInfluence(
 	val influence: DeformInfluence,
 	val effectiveIntensity: Float,
-	val boneSkin: IrBoneSkinTransform?,
+	val boneSkin: BoneSkinMatrix?,
 	val deformerWorld: IrDeformerWorld?,
 	val localCorners: List<WeightedCell>?,
 	val localBlendContributions: List<MeshBlendContribution>,
@@ -961,9 +687,10 @@ private fun trackScalarAt(grid: KeyGrid<ChannelValue>, fallback: Float, paramVal
 private fun resolveIrInfluences(
 	influences: List<DeformInfluence>,
 	transformWorlds: Map<String, IrDeformerWorld>,
-	boneSkins: Map<String, IrBoneSkinTransform>,
+	boneSkins: Map<String, BoneSkinMatrix>,
 	paramValue: (String) -> Float,
 	defaultValue: (String) -> Float,
+	inactiveTransforms: Set<String> = emptySet(),
 ): List<ResolvedIrInfluence> {
 	if (influences.isEmpty()) return emptyList()
 	val resolved = ArrayList<ResolvedIrInfluence>(influences.size)
@@ -986,7 +713,9 @@ private fun resolveIrInfluences(
 		if (phi == 0f) continue
 		val source = inf.source
 		val boneSkin = (source as? InfluenceSource.Bone)?.let { boneSkins[it.boneId] }
-		val deformerWorld = (source as? InfluenceSource.DeformerChain)?.deformerId?.let { transformWorlds[it] }
+		val deformerWorld = (source as? InfluenceSource.DeformerChain)?.deformerId?.let { id ->
+			if (id in inactiveTransforms) null else transformWorlds[id]
+		}
 		if (source is InfluenceSource.Bone && boneSkin == null) continue
 		if (source is InfluenceSource.DeformerChain && source.deformerId != null && deformerWorld == null) continue
 		val localOffsets = inf.localOffsets
@@ -1143,100 +872,30 @@ private fun applyIrInfluencesPreFlip(base: FloatArray, world: FloatArray, influe
 }
 
 private fun applyIrBoneSkinLbs(world: FloatArray, vertexCount: Int, influences: List<ResolvedIrInfluence>) {
-	val totalWeight = FloatArray(vertexCount)
-	val accum = FloatArray(world.size)
-	val scratch = FloatArray(2)
-	for (res in influences) {
-		val inf = res.influence
-		if (inf.blendMode != InfluenceBlendMode.SKIN_LBS) continue
-		val skin = res.boneSkin ?: continue
-		val phi = res.effectiveIntensity
-		val sparse = inf.vertexIndices.shared()
-		val isSparse = sparse.isNotEmpty()
-		val count = if (isSparse) sparse.size else vertexCount
-		val weights = inf.weights.shared()
-		for (i in 0 until count) {
-			if (i >= weights.size) break
-			val alpha = weights[i] * phi
-			if (alpha == 0f) continue
-			val v = if (isSparse) sparse[i] else i
-			if (v < 0 || v >= vertexCount) continue
-			val vx = v * 2
-			skin.applyAffine(world[vx], world[vx + 1], scratch, 0)
-			accum[vx] += alpha * scratch[0]
-			accum[vx + 1] += alpha * scratch[1]
-			totalWeight[v] += alpha
-		}
+	val entries = influences.mapNotNull { res ->
+		val skin = res.boneSkin ?: return@mapNotNull null
+		val mode = res.influence.blendMode
+		if (mode != InfluenceBlendMode.SKIN_LBS) return@mapNotNull null
+		BoneSkinEntry(skin, res.effectiveIntensity, res.influence.vertexIndices.shared(), res.influence.weights.shared(), isLbs = true, isDqs = false)
 	}
-	for (v in 0 until vertexCount) {
-		val w = totalWeight[v]
-		if (w == 0f) continue
-		val rem = 1f - w
-		val vx = v * 2
-		world[vx] = rem * world[vx] + accum[vx]
-		world[vx + 1] = rem * world[vx + 1] + accum[vx + 1]
-	}
+	if (entries.isNotEmpty()) applyBoneSkinLbs(world, vertexCount, entries)
 }
 
 private fun applyIrBoneSkinDqs(world: FloatArray, vertexCount: Int, influences: List<ResolvedIrInfluence>) {
-	val totalWeight = FloatArray(vertexCount)
-	val rwAcc = FloatArray(vertexCount); val rzAcc = FloatArray(vertexCount)
-	val dxAcc = FloatArray(vertexCount); val dyAcc = FloatArray(vertexCount)
-	val scaleAcc = FloatArray(vertexCount)
-	val refRw = FloatArray(vertexCount); val refRz = FloatArray(vertexCount)
-	val hasRef = BooleanArray(vertexCount)
-	for (res in influences) {
-		val inf = res.influence
-		if (inf.blendMode != InfluenceBlendMode.SKIN_DQS && inf.blendMode != InfluenceBlendMode.SKIN_LBS) continue
-		val skin = res.boneSkin ?: continue
-		val phi = res.effectiveIntensity
-		val sparse = inf.vertexIndices.shared()
-		val isSparse = sparse.isNotEmpty()
-		val count = if (isSparse) sparse.size else vertexCount
-		val weights = inf.weights.shared()
-		for (i in 0 until count) {
-			if (i >= weights.size) break
-			val alpha = weights[i] * phi
-			if (alpha == 0f) continue
-			val v = if (isSparse) sparse[i] else i
-			if (v < 0 || v >= vertexCount) continue
-			var rw = skin.rw; var rz = skin.rz; var dx = skin.dx; var dy = skin.dy
-			if (!hasRef[v]) {
-				refRw[v] = rw; refRz[v] = rz; hasRef[v] = true
-			} else if (rw * refRw[v] + rz * refRz[v] < 0f) {
-				rw = -rw; rz = -rz; dx = -dx; dy = -dy
-			}
-			rwAcc[v] += alpha * rw; rzAcc[v] += alpha * rz
-			dxAcc[v] += alpha * dx; dyAcc[v] += alpha * dy
-			scaleAcc[v] += alpha * skin.scale
-			totalWeight[v] += alpha
-		}
+	val entries = influences.mapNotNull { res ->
+		val skin = res.boneSkin ?: return@mapNotNull null
+		val mode = res.influence.blendMode
+		if (mode != InfluenceBlendMode.SKIN_DQS && mode != InfluenceBlendMode.SKIN_LBS) return@mapNotNull null
+		BoneSkinEntry(
+			skin,
+			res.effectiveIntensity,
+			res.influence.vertexIndices.shared(),
+			res.influence.weights.shared(),
+			isLbs = mode == InfluenceBlendMode.SKIN_LBS,
+			isDqs = mode == InfluenceBlendMode.SKIN_DQS,
+		)
 	}
-	for (v in 0 until vertexCount) {
-		val wSum = totalWeight[v]
-		if (wSum == 0f) continue
-		var rw = rwAcc[v]; var rz = rzAcc[v]; var dx = dxAcc[v]; var dy = dyAcc[v]; var scale = scaleAcc[v]
-		val rem = 1f - wSum
-		if (rem > 1e-6f) {
-			val sign = if (refRw[v] < 0f) -1f else 1f
-			rw += rem * sign
-			scale += rem
-		} else if (wSum > 1f) {
-			scale /= wSum
-		}
-		val norm = sqrt(rw * rw + rz * rz)
-		if (norm < 1e-8f) continue
-		val invNorm = 1f / norm
-		rw *= invNorm; rz *= invNorm; dx *= invNorm; dy *= invNorm
-		val cosA = rw * rw - rz * rz
-		val sinA = 2f * rw * rz
-		val tx = 2f * (dx * rw - dy * rz)
-		val ty = 2f * (dy * rw + dx * rz)
-		val vx = v * 2
-		val px = world[vx]; val py = world[vx + 1]
-		world[vx] = scale * (cosA * px - sinA * py) + tx
-		world[vx + 1] = scale * (sinA * px + cosA * py) + ty
-	}
+	if (entries.isNotEmpty()) applyBoneSkinDqs(world, vertexCount, entries)
 }
 
 /** Builds every deformer's world transform top-down (parents first). */
@@ -1383,44 +1042,19 @@ public fun buildRotationWorld(
 		worldOriginX = originX
 		worldOriginY = originY
 		worldAngle = angleDegrees
+	} else if (parentWorld is IrRotationWorld) {
+		val scratch = FloatArray(2)
+		parentWorld.apply(originX, originY, scratch, 0)
+		worldOriginX = scratch[0]
+		worldOriginY = scratch[1]
+		val half = (if (parentWorld.flipY) 180f else 0f) + (if (parentWorld.accY < 0f) 180f else 0f)
+		worldAngle = parentWorld.worldAngle + angleDegrees + half
 	} else {
-		val disp = if (parentWorld is IrRotationWorld) -10f else -0.1f
 		val scratch = FloatArray(2)
 		parentWorld.apply(originX, originY, scratch, 0)
 		val worldPosX = scratch[0]
 		val worldPosY = scratch[1]
-		var dx = 0f
-		var dy = 0f
-		var found = false
-		val epsX = 4f * Math.ulp(worldPosX)
-		val epsY = 4f * Math.ulp(worldPosY)
-		var probeScale = 1f
-		var iteration = 0
-		while (iteration < 10) {
-			parentWorld.apply(originX, originY + disp * probeScale, scratch, 0)
-			dx = scratch[0] - worldPosX
-			dy = scratch[1] - worldPosY
-			if (abs(dx) > epsX || abs(dy) > epsY) {
-				found = true
-				break
-			}
-			parentWorld.apply(originX, originY - disp * probeScale, scratch, 0)
-			dx = worldPosX - scratch[0]
-			dy = worldPosY - scratch[1]
-			if (abs(dx) > epsX || abs(dy) > epsY) {
-				found = true
-				break
-			}
-			probeScale *= 0.1f
-			iteration++
-		}
-		var inherited = if (!found) {
-			0f
-		} else {
-			atan2(disp.toDouble(), 0.0).toFloat() - atan2(dy.toDouble(), dx.toDouble()).toFloat()
-		}
-		while (inherited > PI_F) inherited -= 2f * PI_F
-		while (inherited < -PI_F) inherited += 2f * PI_F
+		val inherited = probeInheritedAngleRadians(originX, originY, worldPosX, worldPosY, -0.1f, scratch, parentWorld::apply)
 		worldOriginX = worldPosX
 		worldOriginY = worldPosY
 		worldAngle = angleDegrees - inherited * 180f / PI_F
@@ -1431,6 +1065,8 @@ public fun buildRotationWorld(
 		channels.opacity,
 		channels.multiplyColor,
 		channels.screenColor,
+		worldAngle,
+		flipY,
 	)
 }
 
@@ -1596,8 +1232,18 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 		val paramValue = normalizedParamLookup(ir, parameters)
 		val defaultValue: (String) -> Float = { defaults[it] ?: 0f }
 		val overrides = channelOverrides.takeIf { it.isNotEmpty() }
+		val inactiveParts = inactivePartIds(ir.parts, paramValue)
+		val inactiveTransforms = inactiveTransformIds(ir.deformers, ir.bones, inactiveParts)
+		val inactiveMeshesFromParts = if (inactiveParts.isEmpty()) emptySet() else HashSet<String>().also { out ->
+			for (part in ir.parts) {
+				if (part.id !in inactiveParts) continue
+				for (child in part.children) {
+					if (child is io.github.psd2live.format.model.ChildRef.MeshRef) out.add(child.id)
+				}
+			}
+		}
 		val deformerWorlds = buildTransformWorlds(ir.deformers, ir.bones, paramValue, defaultValue, channelOverrides)
-		val boneSkins = computeBoneSkinTransforms(ir.deformers, ir.bones, deformerWorlds, defaultValue)
+		val boneSkins = computeBoneSkinTransforms(ir.deformers, ir.bones, deformerWorlds, defaultValue, inactiveTransforms)
 
 		val totalDrawables = ir.meshes.size + ir.surfaceSlices.size
 		val worldPositions = HashMap<String, FloatArray>(totalDrawables)
@@ -1606,6 +1252,7 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 		val multiplyColors = HashMap<String, Rgb>()
 		val screenColors = HashMap<String, Rgb>()
 		val hostParentWorlds = if (ir.surfaceSlices.isEmpty()) null else HashMap<String, IrDeformerWorld?>(ir.meshes.size)
+		val hostInactive = if (ir.surfaceSlices.isEmpty()) null else HashSet<String>()
 
 		for (mesh in ir.meshes) {
 			val base = mesh.geometry?.positions?.shared() ?: continue
@@ -1614,9 +1261,12 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 			val parentWorld = mesh.parent?.let { deformerWorlds[it] }
 			if (mesh.parent != null && parentWorld == null) continue
 			hostParentWorlds?.put(mesh.id, parentWorld)
+			val meshInactive = (mesh.id in inactiveMeshesFromParts) ||
+				(mesh.parent != null && mesh.parent in inactiveTransforms)
+			if (meshInactive) hostInactive?.add(mesh.id)
 
 			val blend = meshBlendState(mesh, paramValue, defaultValue)
-			val resolvedInfluences = resolveIrInfluences(mesh.influences, deformerWorlds, boneSkins, paramValue, defaultValue)
+			val resolvedInfluences = resolveIrInfluences(mesh.influences, deformerWorlds, boneSkins, paramValue, defaultValue, inactiveTransforms)
 			var drawOrder = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, paramValue, overrides?.get(mesh.id to Channel.DRAW_ORDER))
 			var opacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, paramValue, overrides?.get(mesh.id to Channel.OPACITY))
 			var multiplyColor = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, paramValue, overrides?.get(mesh.id to Channel.MULTIPLY_COLOR))
@@ -1637,8 +1287,9 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 						screenColor.blue + contribution.weight * (form.screen.blue - blend.referenceScreenColor.blue),
 					)
 				}
+				opacity = opacity.coerceIn(0f, 1f)
 			}
-			opacity = opacity.coerceIn(0f, 1f)
+			opacity = opacity.coerceAtLeast(0f)
 			multiplyColor = multiplyColor.coerceToUnit()
 			screenColor = screenColor.coerceToUnit()
 			parentWorld?.let { world ->
@@ -1654,6 +1305,7 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 					screenCompose(screenColor.blue, world.accumulatedScreenColor.blue).coerceIn(0f, 1f),
 				)
 			}
+			opacity = if (meshInactive) 0f else opacity.coerceIn(0f, 1f)
 
 			worldPositions[mesh.id] = deformMeshWorldFromCorners(grid, base, corners, parentWorld, blend, resolvedInfluences)
 			drawOrders[mesh.id] = drawOrder
@@ -1664,6 +1316,8 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 
 		for (slice in ir.surfaceSlices) {
 			val hostVerts = worldPositions[slice.meshId] ?: continue
+			val sliceInactive = (hostInactive != null && slice.meshId in hostInactive) ||
+				(slice.part != null && slice.part in inactiveParts)
 			var drawOrder = slice.channels.scalarAt(Channel.DRAW_ORDER, slice.drawOrder, paramValue, overrides?.get(slice.id to Channel.DRAW_ORDER))
 			var opacity = slice.channels.scalarAt(Channel.OPACITY, slice.opacity, paramValue, overrides?.get(slice.id to Channel.OPACITY))
 			var multiplyColor = slice.channels.colorAt(Channel.MULTIPLY_COLOR, slice.multiply, paramValue, overrides?.get(slice.id to Channel.MULTIPLY_COLOR))
@@ -1691,8 +1345,9 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 						)
 					}
 				}
+				opacity = opacity.coerceIn(0f, 1f)
 			}
-			opacity = opacity.coerceIn(0f, 1f)
+			opacity = opacity.coerceAtLeast(0f)
 			multiplyColor = multiplyColor.coerceToUnit()
 			screenColor = screenColor.coerceToUnit()
 			hostParentWorlds?.get(slice.meshId)?.let { world ->
@@ -1708,6 +1363,7 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 					screenCompose(screenColor.blue, world.accumulatedScreenColor.blue).coerceIn(0f, 1f),
 				)
 			}
+			opacity = if (sliceInactive) 0f else opacity.coerceIn(0f, 1f)
 			worldPositions[slice.id] = hostVerts
 			drawOrders[slice.id] = drawOrder
 			opacities[slice.id] = opacity

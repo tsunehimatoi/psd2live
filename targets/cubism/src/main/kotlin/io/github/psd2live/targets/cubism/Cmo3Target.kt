@@ -15,7 +15,7 @@ import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
 import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.targets.cubism.internal.RasterImage
-import io.github.psd2live.targets.cubism.internal.restMeshesToCanvasSpace
+import io.github.psd2live.format.eval.restMeshesToCanvasSpace
 import io.github.psd2live.targets.cubism.lowering.CubismLateLowering
 
 /**

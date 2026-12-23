@@ -90,7 +90,7 @@ import io.github.psd2live.targets.cubism.internal.channelsOf
 import io.github.psd2live.targets.cubism.internal.fanOutMesh
 import io.github.psd2live.targets.cubism.internal.fanOutRotation
 import io.github.psd2live.targets.cubism.internal.fanOutWarp
-import io.github.psd2live.targets.cubism.internal.scalarAt
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.targets.cubism.internal.withChannelsCompacted
 import io.github.psd2live.targets.cubism.internal.withDerivedRenderRoot
 import io.github.psd2live.targets.cubism.lowering.CubismSeamLifter
@@ -354,17 +354,17 @@ public object Cmo3Import {
 					if (applyMeshBlendDrawOrder) {
 						null
 					} else {
-						meshChannels.scalarAt(Channel.DRAW_ORDER, RigIR.DEFAULT_DRAW_ORDER.toFloat()) { paramId ->
+						meshChannels.scalarAt(Channel.DRAW_ORDER, RigIR.DEFAULT_DRAW_ORDER.toFloat(), { paramId ->
 							defaultByParameter[paramId] ?: 0f
-						}
+						})
 					}
 				val fixedBlendOpacity =
 					if (applyMeshBlendDrawOrder) {
 						null
 					} else {
-						meshChannels.scalarAt(Channel.OPACITY, 1f) { paramId ->
+						meshChannels.scalarAt(Channel.OPACITY, 1f, { paramId ->
 							defaultByParameter[paramId] ?: 0f
-						}
+						})
 					}
 				Mesh(
 					id = id,

@@ -74,6 +74,7 @@ public class CompiledRig private constructor(
 	public val rotC15: FloatArray,
 	public val rotOx: FloatArray,
 	public val rotOy: FloatArray,
+	public val rotWorldAngle: FloatArray,
 	public val rotFlipX: BooleanArray,
 	public val rotFlipY: BooleanArray,
 	public val partDrawOrder: FloatArray,
@@ -442,6 +443,7 @@ public class CompiledRig private constructor(
 			val rotC15 = FloatArray(deformerCount)
 			val rotOx = FloatArray(deformerCount)
 			val rotOy = FloatArray(deformerCount)
+			val rotWorldAngle = FloatArray(deformerCount)
 			val rotFlipX = BooleanArray(deformerCount)
 			val rotFlipY = BooleanArray(deformerCount)
 
@@ -793,6 +795,7 @@ public class CompiledRig private constructor(
 				warpCpCount = warpCpCount,
 				warpControlPoints = warpControlPoints,
 				rotC12 = rotC12, rotC13 = rotC13, rotC14 = rotC14, rotC15 = rotC15, rotOx = rotOx, rotOy = rotOy,
+				rotWorldAngle = rotWorldAngle,
 				rotFlipX = rotFlipX, rotFlipY = rotFlipY,
 				partDrawOrder = partDrawOrder,
 				partHasAnimatedDrawOrder = partHasAnimatedDrawOrder,

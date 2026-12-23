@@ -30,7 +30,7 @@ import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.SurfaceSlice
 import io.github.psd2live.format.model.Textures
-import io.github.psd2live.targets.cubism.internal.IrDeformationEvaluator
+import io.github.psd2live.format.eval.IrDeformationEvaluator
 import io.github.psd2live.targets.cubism.internal.withDerivedRenderRoot
 import io.github.psd2live.targets.cubism.lowering.CubismBoneLowering
 import io.github.psd2live.targets.cubism.lowering.CubismInfluenceBakeFallback

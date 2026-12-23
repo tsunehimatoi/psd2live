@@ -12,10 +12,10 @@ import io.github.psd2live.format.model.PartShape
 import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.SurfaceSlice
-import io.github.psd2live.targets.cubism.internal.colorAt
-import io.github.psd2live.targets.cubism.internal.meshGridDefaultDeltas
+import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.meshGridDefaultDeltas
 import io.github.psd2live.targets.cubism.internal.partByMesh
-import io.github.psd2live.targets.cubism.internal.scalarAt
+import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.targets.cubism.internal.withDerivedRenderRoot
 import kotlin.math.abs
 

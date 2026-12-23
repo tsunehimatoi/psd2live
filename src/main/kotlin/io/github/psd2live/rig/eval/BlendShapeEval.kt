@@ -1,5 +1,7 @@
 package io.github.psd2live.rig.eval
 
+import io.github.psd2live.format.eval.evalBlendBracket
+import io.github.psd2live.format.eval.evalPiecewiseLimit
 import io.github.psd2live.rig.model.colorAt
 import io.github.psd2live.rig.model.meshGridDefaultDeltas
 import io.github.psd2live.rig.model.rotationFormAt
@@ -54,79 +56,22 @@ internal fun activeBlendKeys(
 	value: Float,
 	limitMultiplier: Float,
 ): List<ActiveBlendKey> {
-	if (limitMultiplier <= 0f) {
-		return emptyList()
-	}
 	val keys = binding.keys
-	if (keys.size < 2) {
-		// A lone key is necessarily the neutral (ingest always inserts it): nothing to add.
-		return emptyList()
-	}
-	// Saturating bracket, no epsilon: grid = last key <= value, clamped to the ends.
-	var lowerKeyIndex = 0
-	while (lowerKeyIndex + 1 < keys.size && keys[lowerKeyIndex + 1] <= value) {
-		lowerKeyIndex++
-	}
-	val span = if (lowerKeyIndex + 1 < keys.size) keys[lowerKeyIndex + 1] - keys[lowerKeyIndex] else 0f
-	val fraction =
-		when {
-			value <= keys[0] -> 0f
-			lowerKeyIndex + 1 >= keys.size -> 0f
-			span > 0f -> (value - keys[lowerKeyIndex]) / span
-			else -> 0f
-		}
+	if (limitMultiplier <= 0f || keys.size < 2) return emptyList()
 	val active = ArrayList<ActiveBlendKey>(2)
-	val lowerWeight = (1f - fraction) * limitMultiplier
-	if (lowerKeyIndex != binding.neutralIndex && lowerWeight > 0f) {
-		active.add(ActiveBlendKey(lowerKeyIndex, lowerWeight))
-	}
-	val upperWeight = fraction * limitMultiplier
-	if (fraction > 0f && lowerKeyIndex + 1 != binding.neutralIndex && upperWeight > 0f) {
-		active.add(ActiveBlendKey(lowerKeyIndex + 1, upperWeight))
+	evalBlendBracket(keys.size, { keys[it] }, binding.neutralIndex, value, limitMultiplier) { keyIndex, weight ->
+		active.add(ActiveBlendKey(keyIndex, weight))
 	}
 	return active
 }
 
-/**
- * The binding's blend-weight limit multiplier at the current pose: the MINIMUM over its limit
- * curves, each an end-clamped piecewise-linear (value, weight) map over another parameter.
- * 1 when the binding has no limits.
- *
- * @param List     limits     The binding's limit curves.
- * @param Function paramValue Current value per parameter id.
- * @return Float The multiplier in [0..1] (whatever the curves yield).
- */
 internal fun limitMultiplier(limits: List<BlendWeightLimit>, paramValue: (ParameterId) -> Float): Float {
 	var multiplier = 1f
 	for (limit in limits) {
 		val points = limit.points
-		if (points.isEmpty()) {
-			continue
-		}
-		val value = paramValue(limit.parameterId)
-		val capped =
-			when {
-				value <= points.first().value -> points.first().weight
-				value >= points.last().value -> points.last().weight
-				else -> {
-					var lowerPointIndex = 0
-					while (lowerPointIndex + 1 < points.size && points[lowerPointIndex + 1].value <= value) {
-						lowerPointIndex++
-					}
-					val lower = points[lowerPointIndex]
-					val upper = points[lowerPointIndex + 1]
-					val span = upper.value - lower.value
-					if (span > 0f) {
-						val fraction = (value - lower.value) / span
-						lower.weight + fraction * (upper.weight - lower.weight)
-					} else {
-						lower.weight
-					}
-				}
-			}
-		if (capped < multiplier) {
-			multiplier = capped
-		}
+		if (points.isEmpty()) continue
+		val capped = evalPiecewiseLimit(points.size, { points[it].value }, { points[it].weight }, paramValue(limit.parameterId))
+		if (capped < multiplier) multiplier = capped
 	}
 	return multiplier
 }

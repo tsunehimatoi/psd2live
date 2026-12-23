@@ -13,6 +13,7 @@ kotlin {
 
 dependencies {
 	api(project(":format-compile"))
+	implementation(project(":format-eval"))
 	implementation(kotlin("reflect"))
 	implementation("org.jdom:jdom:1.1.3")
 	implementation("com.squareup.okio:okio:3.17.0")

@@ -1,5 +1,6 @@
 package io.github.psd2live.rig.eval
 
+import io.github.psd2live.format.eval.probeInheritedAngleRadians
 import io.github.psd2live.rig.model.WeightedCell
 import io.github.psd2live.rig.model.cellsByLinearIndex
 import io.github.psd2live.rig.model.colorAt
@@ -150,6 +151,8 @@ class RotationWorld(
 	override val accumulatedOpacity: Float = 1f,
 	override val accumulatedMultiplyColor: ColorRgb = ColorRgb.MultiplyIdentity,
 	override val accumulatedScreenColor: ColorRgb = ColorRgb.ScreenIdentity,
+	val worldAngle: Float = 0f,
+	val flipY: Boolean = false,
 ) : DeformerWorld {
 	/**
 	 * Applies the rotation affine to `(x, y)`.
@@ -428,50 +431,19 @@ fun buildRotationWorld(
 		worldOriginX = originX
 		worldOriginY = originY
 		worldAngle = angleDegrees
+	} else if (parentWorld is RotationWorld) {
+		val scratch = FloatArray(2)
+		parentWorld.apply(originX, originY, scratch, 0)
+		worldOriginX = scratch[0]
+		worldOriginY = scratch[1]
+		val half = (if (parentWorld.flipY) 180f else 0f) + (if (parentWorld.accY < 0f) 180f else 0f)
+		worldAngle = parentWorld.worldAngle + angleDegrees + half
 	} else {
-		// Probe the parent's local rotation at the origin: displace along -Y and read the resulting
-		// direction. -10 step for a rotation parent, -0.1 for a warp (degenerate steps shrink ×0.1).
-		val disp = if (parentWorld is RotationWorld) -10f else -0.1f
 		val scratch = FloatArray(2)
 		parentWorld.apply(originX, originY, scratch, 0)
 		val worldPosX = scratch[0]
 		val worldPosY = scratch[1]
-		var dx = 0f
-		var dy = 0f
-		var found = false
-		val epsX = 4f * Math.ulp(worldPosX)
-		val epsY = 4f * Math.ulp(worldPosY)
-		var probeScale = 1f
-		var iteration = 0
-		while (iteration < 10) {
-			parentWorld.apply(originX, originY + disp * probeScale, scratch, 0)
-			dx = scratch[0] - worldPosX
-			dy = scratch[1] - worldPosY
-			if (abs(dx) > epsX || abs(dy) > epsY) {
-				found = true
-				break
-			}
-			parentWorld.apply(originX, originY - disp * probeScale, scratch, 0)
-			dx = worldPosX - scratch[0]
-			dy = worldPosY - scratch[1]
-			if (abs(dx) > epsX || abs(dy) > epsY) {
-				found = true
-				break
-			}
-			probeScale *= 0.1f
-			iteration++
-		}
-		var inherited = if (!found) {
-			0f
-		} else {
-			atan2(disp.toDouble(), 0.0).toFloat() - atan2(dy.toDouble(), dx.toDouble()).toFloat()
-		}
-		while (inherited > PI_F) {
-			inherited -= 2f * PI_F
-		}
-		while (inherited < -PI_F) {
-			inherited += 2f * PI_F
-		}
+		val inherited = probeInheritedAngleRadians(originX, originY, worldPosX, worldPosY, -0.1f, scratch, parentWorld::apply)
 		worldOriginX = worldPosX
 		worldOriginY = worldPosY
 		worldAngle = angleDegrees - inherited * 180f / PI_F
@@ -482,6 +454,8 @@ fun buildRotationWorld(
 		channels.opacity,
 		channels.multiplyColor,
 		channels.screenColor,
+		worldAngle,
+		flipY,
 	)
 }
 
