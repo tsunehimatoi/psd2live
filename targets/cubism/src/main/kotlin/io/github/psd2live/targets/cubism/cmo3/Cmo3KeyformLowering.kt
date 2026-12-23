@@ -13,6 +13,7 @@ import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.MeshOffsets
 import io.github.psd2live.format.model.MeshShape
 import io.github.psd2live.format.model.Part
+import io.github.psd2live.format.model.PartShape
 import io.github.psd2live.format.model.Pivot
 import io.github.psd2live.format.model.PivotShape
 import io.github.psd2live.format.model.Rgb
@@ -704,7 +705,7 @@ internal class Cmo3KeyformLowering(
 		}
 	}
 
-	fun lowerPart(source: CPartSource, editedPart: Part) {
+	fun lowerPart(source: CPartSource, editedPart: Part, rebuildMorphs: Boolean = false) {
 		val subject = editedPart.id
 		val isPre53 = source.colorComposition == null
 		val statics =
@@ -729,47 +730,92 @@ internal class Cmo3KeyformLowering(
 			unsupported(ExportEntityCategory.Part, subject, ExportNoticeReason.FractionalDrawOrderNotStorable)
 			return
 		}
-		if (bundle.axes.isEmpty()) {
+		if (bundle.axes.isEmpty() && !rebuildMorphs) {
 			return
 		}
-		val existingForms = existingFormsByValues(source.keyformGridSource, source.keyforms)
 		val template = templateForm<CPartForm>(source.keyforms, index.userPartSources.map { it.keyforms })
-		val gridForms = ArrayList<ACForm>(bundle.cells.size)
-		for (cell in bundle.cells) {
-			val existing = existingForms[valueKey(cell.values)] as? CPartForm
-			val form =
-				existing
-					?: CPartForm().apply {
-						guid = freshGuidLike(template?.guid as? Guid)
-						isAnimatedForm = template?.isAnimatedForm ?: false
-						isLocalAnimatedForm = template?.isLocalAnimatedForm ?: false
-						_source = source
-						notes = template?.notes ?: ""
-						multiplyColor = Cmo3SkeletonBuilder.identityMultiplyColor()
-						screenColor = Cmo3SkeletonBuilder.identityScreenColor()
-					}
-			scalarOf(cell.channels[Channel.DRAW_ORDER])?.let { drawOrder ->
-				form.drawOrder = drawOrder.toInt().coerceIn(0, 1000)
-				editor.ensureChildSlot(form, "CPartForm", "drawOrder", "opacity")
-			}
-			scalarOf(cell.channels[Channel.OPACITY])?.let { opacity ->
-				if (!(isPre53 && opacity == 1f && existing != null)) {
-					form.opacity = opacity.coerceIn(0f, 1f)
-					editor.ensureChildSlot(form, "CPartForm", "opacity", "multiplyColor")
+		val gridForms: List<ACForm>
+		if (bundle.axes.isNotEmpty()) {
+			val existingForms = existingFormsByValues(source.keyformGridSource, source.keyforms)
+			val builtForms = ArrayList<ACForm>(bundle.cells.size)
+			for (cell in bundle.cells) {
+				val existing = existingForms[valueKey(cell.values)] as? CPartForm
+				val form =
+					existing
+						?: CPartForm().apply {
+							guid = freshGuidLike(template?.guid as? Guid)
+							isAnimatedForm = template?.isAnimatedForm ?: false
+							isLocalAnimatedForm = template?.isLocalAnimatedForm ?: false
+							_source = source
+							notes = template?.notes ?: ""
+							multiplyColor = Cmo3SkeletonBuilder.identityMultiplyColor()
+							screenColor = Cmo3SkeletonBuilder.identityScreenColor()
+						}
+				scalarOf(cell.channels[Channel.DRAW_ORDER])?.let { drawOrder ->
+					form.drawOrder = drawOrder.toInt().coerceIn(0, 1000)
+					editor.ensureChildSlot(form, "CPartForm", "drawOrder", "opacity")
 				}
+				scalarOf(cell.channels[Channel.OPACITY])?.let { opacity ->
+					if (!(isPre53 && opacity == 1f && existing != null)) {
+						form.opacity = opacity.coerceIn(0f, 1f)
+						editor.ensureChildSlot(form, "CPartForm", "opacity", "multiplyColor")
+					}
+				}
+				colorOf(cell.channels[Channel.MULTIPLY_COLOR])?.let { color ->
+					writeFormColor(form, "CPartForm", "multiplyColor", "screenColor", form.multiplyColor, { form.multiplyColor = it }, color, Rgb.White)
+				}
+				colorOf(cell.channels[Channel.SCREEN_COLOR])?.let { color ->
+					writeFormColor(form, "CPartForm", "screenColor", null, form.screenColor, { form.screenColor = it }, color, Rgb.Black)
+				}
+				builtForms.add(form)
 			}
-			colorOf(cell.channels[Channel.MULTIPLY_COLOR])?.let { color ->
-				writeFormColor(form, "CPartForm", "multiplyColor", "screenColor", form.multiplyColor, { form.multiplyColor = it }, color, Rgb.White)
+			if (!writeGridWeb(source, subject, source.keyformGridSource, { source.keyformGridSource = it }, bundle, builtForms)) {
+				return
 			}
-			colorOf(cell.channels[Channel.SCREEN_COLOR])?.let { color ->
-				writeFormColor(form, "CPartForm", "screenColor", null, form.screenColor, { form.screenColor = it }, color, Rgb.Black)
-			}
-			gridForms.add(form)
+			gridForms = builtForms
+		} else {
+			val morphGuids = existingMorphForms(source.keyformMorphTargetSet, source.keyforms)
+				.mapNotNull { Cmo3Import.uuidOf(it.guid) }
+				.toSet()
+			gridForms = Cmo3Import.elementsOf(source.keyforms)
+				.filterIsInstance<ACForm>()
+				.filter { Cmo3Import.uuidOf(it.guid) !in morphGuids }
 		}
-		if (!writeGridWeb(source, subject, source.keyformGridSource, { source.keyformGridSource = it }, bundle, gridForms)) {
-			return
-		}
-		writePool(source, "CPartSource", "keyforms", "enableDrawOrderGroup", source.keyforms, gridForms, emptyList()) {
+		val morphForms =
+			if (rebuildMorphs) {
+				rebuildMorphTargets(
+					ownerSource = source,
+					subject = subject,
+					currentSet = source.keyformMorphTargetSet,
+					assignSet = { source.keyformMorphTargetSet = it },
+					formsField = source.keyforms,
+					bindings = editedPart.shapes,
+				) { existing, shape: PartShape ->
+					val form =
+						existing as? CPartForm
+							?: CPartForm().apply {
+								guid = freshGuidLike(template?.guid as? Guid)
+								isAnimatedForm = template?.isAnimatedForm ?: false
+								isLocalAnimatedForm = template?.isLocalAnimatedForm ?: false
+								_source = source
+								notes = template?.notes ?: ""
+								multiplyColor = Cmo3SkeletonBuilder.identityMultiplyColor()
+								screenColor = Cmo3SkeletonBuilder.identityScreenColor()
+							}
+					form.drawOrder = shape.drawOrder.toInt().coerceIn(0, 1000)
+					editor.ensureChildSlot(form, "CPartForm", "drawOrder", "opacity")
+					if (!(isPre53 && shape.opacity == 1f && existing != null)) {
+						form.opacity = shape.opacity.coerceIn(0f, 1f)
+						editor.ensureChildSlot(form, "CPartForm", "opacity", "multiplyColor")
+					}
+					writeFormColor(form, "CPartForm", "multiplyColor", "screenColor", form.multiplyColor, { form.multiplyColor = it }, shape.multiply, Rgb.White)
+					writeFormColor(form, "CPartForm", "screenColor", null, form.screenColor, { form.screenColor = it }, shape.screen, Rgb.Black)
+					form
+				} ?: existingMorphForms(source.keyformMorphTargetSet, source.keyforms)
+			} else {
+				existingMorphForms(source.keyformMorphTargetSet, source.keyforms)
+			}
+		writePool(source, "CPartSource", "keyforms", "enableDrawOrderGroup", source.keyforms, gridForms, morphForms) {
 			source.keyforms = it
 		}
 	}

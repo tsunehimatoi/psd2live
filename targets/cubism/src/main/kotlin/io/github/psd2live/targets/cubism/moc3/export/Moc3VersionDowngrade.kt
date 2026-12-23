@@ -19,6 +19,7 @@ import io.github.psd2live.targets.cubism.internal.isIsolated
 import io.github.psd2live.targets.cubism.internal.isLegacy
 import io.github.psd2live.targets.cubism.internal.varies
 import io.github.psd2live.targets.cubism.internal.without
+import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 import io.github.psd2live.targets.cubism.moc3.format.moc.MocVersion
 import io.github.psd2live.targets.cubism.moc3.format.moc.Section
 import io.github.psd2live.targets.cubism.nearestLegacyBlendMode
@@ -156,6 +157,22 @@ public object Moc3VersionDowngrade {
 			}
 		report(RuntimeFeature.MeshWarpBlendShapes, affected)
 		return if (affected.isEmpty()) ir else ir.copy(meshes = meshes, deformers = deformers)
+	}
+
+	internal fun stripSeams(
+		seams: List<CubismSeamRecord>,
+		target: RuntimeTarget,
+	): Pair<List<CubismSeamRecord>, List<ExportNotice>> {
+		if (seams.isEmpty() || target.supports(RuntimeFeature.ExtendedBlendShapes)) return seams to emptyList()
+		val affected = ArrayList<String>()
+		val stripped = seams.map { seam ->
+			if (seam.shapes.isEmpty()) seam else {
+				affected.add(seam.id ?: "${seam.meshA}:${seam.meshB}")
+				seam.copy(shapes = emptyList())
+			}
+		}
+		if (affected.isEmpty()) return seams to emptyList()
+		return stripped to listOf(ExportNotice.FeatureStripped(RuntimeFeature.ExtendedBlendShapes, affected))
 	}
 
 	private fun stripExtendedBlendShapes(ir: RigIR, report: Reporter): RigIR {

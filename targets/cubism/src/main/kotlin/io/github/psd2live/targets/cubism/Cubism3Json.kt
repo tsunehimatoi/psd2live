@@ -87,7 +87,14 @@ public object Cubism3Json {
 	}
 
 	/** The physics3 JSON of [groups]; [fps] 0 leaves the frame rate to the runtime. Null when there are none. */
-	public fun physics3(groups: List<PhysicsGroup>, fps: Int): String? {
+	public fun physics3(
+		groups: List<PhysicsGroup>,
+		fps: Int,
+		gravityX: Float = 0f,
+		gravityY: Float = -1f,
+		windX: Float = 0f,
+		windY: Float = 0f,
+	): String? {
 		if (groups.isEmpty()) return null
 		val dictionary = groups.map { "{ \"Id\": ${quote(it.id)}, \"Name\": ${quote(it.name)} }" }
 		return """
@@ -99,7 +106,7 @@ public object Cubism3Json {
 		    "TotalOutputCount": ${groups.sumOf { it.outputs.size }},
 		    "VertexCount": ${groups.sumOf { it.segments.size + 1 }},
 		    ${if (fps > 0) "\"Fps\": $fps," else ""}
-		    "EffectiveForces": { "Gravity": { "X": 0, "Y": -1 }, "Wind": { "X": 0, "Y": 0 } },
+		    "EffectiveForces": { "Gravity": { "X": $gravityX, "Y": $gravityY }, "Wind": { "X": $windX, "Y": $windY } },
 		    "PhysicsDictionary": [${dictionary.joinToString(",")}]
 		  },
 		  "PhysicsSettings": [${groups.joinToString(",", transform = ::settingJson)}]

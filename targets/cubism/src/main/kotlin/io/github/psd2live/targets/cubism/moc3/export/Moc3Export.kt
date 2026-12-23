@@ -79,26 +79,30 @@ public object Moc3Export {
 		canvasToParentSpace: CanvasToParentSpace?,
 		options: Moc3ExportOptions,
 		preLoweredSeams: List<io.github.psd2live.targets.cubism.lowering.CubismSeamRecord>?,
+		preLoweredNotices: List<ExportNotice> = emptyList(),
 	): Lowered {
 		val noticeSink = Moc3ExportNotices()
 		val target = runtimeTargetOfMocVersion(version)
 		val effectiveIr: RigIR
 		val effectiveCanvasToParent: CanvasToParentSpace?
-		val seams: List<io.github.psd2live.targets.cubism.lowering.CubismSeamRecord>
+		val rawSeams: List<io.github.psd2live.targets.cubism.lowering.CubismSeamRecord>
 		if (preLoweredSeams != null) {
+			noticeSink.addStripNotices(preLoweredNotices)
 			effectiveIr = ir
 			effectiveCanvasToParent = canvasToParentSpace
-			seams = preLoweredSeams
+			rawSeams = preLoweredSeams
 		} else {
 			val effectiveC2P = canvasToParentSpace ?: { _, positions -> positions }
 			val lateLowered = lowerEligibleLate(ir, target, effectiveC2P, options)
 			noticeSink.addStripNotices(lateLowered.notices)
-			seams = lateLowered.seams
+			rawSeams = lateLowered.seams
 			effectiveIr = lateLowered.ir
 			effectiveCanvasToParent = effectiveC2P
 		}
 		val downgraded = Moc3VersionDowngrade.strip(effectiveIr, version)
 		noticeSink.addStripNotices(downgraded.notices)
+		val (seams, seamStripNotices) = Moc3VersionDowngrade.stripSeams(rawSeams, target)
+		noticeSink.addStripNotices(seamStripNotices)
 		val downgradedIr = downgraded.ir
 		val eligibility = resolveExportEligibility(downgradedIr, effectiveCanvasToParent, options)
 		val plan = Moc3IndexPlan.of(downgradedIr, eligibility.drawables, eligibility.parts)

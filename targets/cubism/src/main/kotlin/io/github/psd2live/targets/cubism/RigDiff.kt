@@ -9,7 +9,7 @@ internal enum class ParameterField { NAME, RANGE, KIND, REPEAT }
 
 internal enum class ParameterGroupField { NAME, INITIALLY_OPEN, CHILDREN, LABEL_COLOR }
 
-internal enum class PartField { NAME, VISIBLE, SKETCH, SELECTABLE, GROUP_MODE, DRAW_ORDER, CHILDREN, CHANNELS, COMPOSITE }
+internal enum class PartField { NAME, VISIBLE, SKETCH, SELECTABLE, GROUP_MODE, DRAW_ORDER, CHILDREN, CHANNELS, COMPOSITE, SHAPES }
 
 internal enum class DeformerField {
 	KIND, NAME, PARENT, PART, VISIBLE, SELECTABLE, LATTICE, QUAD_TRANSFORM, BASE_ANGLE, HANDLE_LENGTH,
@@ -150,6 +150,7 @@ private fun partFields(baseline: Part, edited: Part): Set<PartField> = buildSet 
 	if (baseline.children != edited.children) add(PartField.CHILDREN)
 	if (!channelsEqual(baseline.channels, edited.channels)) add(PartField.CHANNELS)
 	if (baseline.composite != edited.composite) add(PartField.COMPOSITE)
+	if (!blendShapesEqual(baseline.shapes, edited.shapes, ::partShapeEqual)) add(PartField.SHAPES)
 }
 
 private fun deformerFields(baseline: Deformer, edited: Deformer): Set<DeformerField> = buildSet {
@@ -423,3 +424,7 @@ private fun pivotShapeEqual(baseline: PivotShape, edited: PivotShape): Boolean =
 		floatEq(baseline.angle, edited.angle) && floatEq(baseline.scale, edited.scale) &&
 		baseline.flipX == edited.flipX && baseline.flipY == edited.flipY &&
 		floatEq(baseline.opacity, edited.opacity) && baseline.multiply == edited.multiply && baseline.screen == edited.screen)
+
+private fun partShapeEqual(baseline: PartShape, edited: PartShape): Boolean =
+	baseline === edited || (floatEq(baseline.drawOrder, edited.drawOrder) && floatEq(baseline.opacity, edited.opacity) &&
+		baseline.multiply == edited.multiply && baseline.screen == edited.screen)

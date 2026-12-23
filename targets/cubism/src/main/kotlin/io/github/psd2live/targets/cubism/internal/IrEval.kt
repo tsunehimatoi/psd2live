@@ -475,9 +475,17 @@ private fun cascadeDeformerChannels(local: DeformerChannels, parent: IrDeformerW
 	val pm = parent?.accumulatedMultiplyColor ?: Rgb.White
 	val ps = parent?.accumulatedScreenColor ?: Rgb.Black
 	return DeformerChannels(
-		opacity = local.opacity * po,
-		multiply = Rgb(local.multiply.red * pm.red, local.multiply.green * pm.green, local.multiply.blue * pm.blue),
-		screen = Rgb(screenCompose(local.screen.red, ps.red), screenCompose(local.screen.green, ps.green), screenCompose(local.screen.blue, ps.blue)),
+		opacity = (local.opacity * po).coerceIn(0f, 1f),
+		multiply = Rgb(
+			(local.multiply.red * pm.red).coerceIn(0f, 1f),
+			(local.multiply.green * pm.green).coerceIn(0f, 1f),
+			(local.multiply.blue * pm.blue).coerceIn(0f, 1f),
+		),
+		screen = Rgb(
+			screenCompose(local.screen.red, ps.red).coerceIn(0f, 1f),
+			screenCompose(local.screen.green, ps.green).coerceIn(0f, 1f),
+			screenCompose(local.screen.blue, ps.blue).coerceIn(0f, 1f),
+		),
 	)
 }
 
@@ -657,8 +665,10 @@ internal fun normalizeParameterValue(parameter: Parameter, value: Float): Float 
 	val hi = max(parameter.min, parameter.max)
 	val span = hi - lo
 	if (span <= 0f) return lo
-	if (!parameter.repeat) return value.coerceIn(lo, hi)
-	val offset = value - lo
+	val finite = if (value.isFinite()) value else parameter.default
+	if (!parameter.repeat) return finite.coerceIn(lo, hi)
+	if (finite in lo..hi) return finite
+	val offset = finite - lo
 	val wrapped = offset - floor(offset / span) * span
 	return (lo + wrapped).coerceIn(lo, hi)
 }
@@ -902,6 +912,19 @@ private fun resolveIrInfluences(
 	for (inf in influences) {
 		var phi = inf.intensity
 		for (track in inf.intensityChannels) phi *= trackScalarAt(track, 1f, paramValue)
+		for (mod in inf.intensityModulators) {
+			val baseVal = mod.track?.let { trackScalarAt(it, mod.base, paramValue) } ?: mod.base
+			val refVal = mod.track?.let { trackScalarAt(it, mod.base, defaultValue) } ?: mod.base
+			var eff = baseVal
+			for (binding in mod.shapes) {
+				val active = activeBlendKeys(binding, paramValue(binding.parameter), limitMultiplier(binding.limits, paramValue))
+				for (key in active) {
+					val target = binding.shapes[key.keyIndex] ?: continue
+					eff += key.weight * (target - refVal)
+				}
+			}
+			phi *= eff.coerceIn(0f, 1f)
+		}
 		if (phi == 0f) continue
 		val src = inf.source
 		val boneSkin = (src as? InfluenceSource.Bone)?.let { boneSkins[it.boneId] }
@@ -1184,14 +1207,14 @@ internal object IrDeformationEvaluator {
 			val blend = meshBlendState(mesh, paramValue, defaultValue)
 
 			var drawOrder = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, paramValue)
-			var opacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, paramValue).coerceIn(0f, 1f)
+			var opacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, paramValue)
 			if (blend != null) {
 				for (contribution in blend.contributions) {
 					drawOrder += contribution.weight * (contribution.form.drawOrder - blend.referenceDrawOrder)
 					opacity += contribution.weight * (contribution.form.opacity - blend.referenceOpacity)
 				}
-				opacity = opacity.coerceIn(0f, 1f)
 			}
+			opacity = opacity.coerceIn(0f, 1f)
 			parentWorld?.let { opacity = (opacity * it.accumulatedOpacity).coerceIn(0f, 1f) }
 
 			val cells = if (grid != null) cellsByLinearIndex(grid) else emptyMap()
@@ -1245,7 +1268,7 @@ internal object IrDeformationEvaluator {
 			val hostMesh = ir.meshes.firstOrNull { it.id == slice.meshId }
 			val hostParentWorld = hostMesh?.parent?.let { transformWorlds[it] }
 			var drawOrder = slice.channels.scalarAt(Channel.DRAW_ORDER, slice.drawOrder, paramValue)
-			var opacity = slice.channels.scalarAt(Channel.OPACITY, slice.opacity, paramValue).coerceIn(0f, 1f)
+			var opacity = slice.channels.scalarAt(Channel.OPACITY, slice.opacity, paramValue)
 			if (slice.shapes.isNotEmpty()) {
 				val refDrawOrder = slice.channels.scalarAt(Channel.DRAW_ORDER, slice.drawOrder, defaultValue)
 				val refOpacity = slice.channels.scalarAt(Channel.OPACITY, slice.opacity, defaultValue)
@@ -1257,8 +1280,8 @@ internal object IrDeformationEvaluator {
 						opacity += key.weight * (form.opacity - refOpacity)
 					}
 				}
-				opacity = opacity.coerceIn(0f, 1f)
 			}
+			opacity = opacity.coerceIn(0f, 1f)
 			hostParentWorld?.let { opacity = (opacity * it.accumulatedOpacity).coerceIn(0f, 1f) }
 			worldPositions[slice.id] = hostVerts
 			drawOrders[slice.id] = drawOrder
@@ -1344,8 +1367,13 @@ internal fun warpInverseToleranceSquared(cp: FloatArray): Float {
 internal fun meshSpaceMapping(ir: RigIR, parameters: Map<String, Float>, meshId: String): IrMeshSpaceMapping? {
 	val mesh = ir.meshes.firstOrNull { it.id == meshId } ?: return null
 	val parentId = mesh.parent ?: return IrMeshSpaceMapping(null)
+	val paramsById = ir.parameters.associateBy { it.id }
 	val defaults = ir.parameters.associate { it.id to it.default }
-	val paramValue: (String) -> Float = { parameters[it] ?: defaults[it] ?: 0f }
+	val paramValue: (String) -> Float = { id ->
+		val raw = parameters[id] ?: defaults[id] ?: 0f
+		val def = paramsById[id]
+		if (def != null) normalizeParameterValue(def, raw) else raw
+	}
 	val parentWorld = buildTransformWorlds(ir.deformers, ir.bones, paramValue) { defaults[it] ?: 0f }[parentId] ?: return null
 	return IrMeshSpaceMapping(parentWorld)
 }

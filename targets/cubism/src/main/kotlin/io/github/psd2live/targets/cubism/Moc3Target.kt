@@ -90,7 +90,7 @@ public object Moc3Target : ExportTarget {
 			groups = ir.parameterRoles.filter { it.role == "EyeBlink" || it.role == "LipSync" }.mapNotNull { role ->
 				role.parameters.filter(parameterIds::contains).takeIf { it.isNotEmpty() }?.let { Model3Group("Parameter", role.role, it) }
 			},
-			hitAreas = hitAreas(ir),
+			hitAreas = hitAreas(exportIr),
 		)
 		return Moc3Sidecars.bundleInternal(
 			exportIr,
@@ -102,6 +102,7 @@ public object Moc3Target : ExportTarget {
 			canvasToParentSpace = { _, positions -> positions },
 			options = moc3Options,
 			preLoweredSeams = lateLowered.seams,
+			preLoweredNotices = lateLowered.notices,
 		)
 	}
 
@@ -120,8 +121,8 @@ public object Moc3Target : ExportTarget {
 
 	/** What model3 cannot say about the document's hit areas: their own IDs, and more than one mesh each. */
 	public fun hitAreaLosses(ir: RigIR): List<LossEntry> {
-		val meshes = ir.meshes.mapTo(HashSet()) { it.id }
-		return ir.hitAreas.mapNotNull { area -> area.meshes.count(meshes::contains).takeIf { it > 1 }?.let { count ->
+		val drawables = ir.meshes.mapTo(HashSet()) { it.id } + ir.surfaceSlices.map { it.id }
+		return ir.hitAreas.mapNotNull { area -> area.meshes.count(drawables::contains).takeIf { it > 1 }?.let { count ->
 			LossEntry(area.id, Feature.STRUCTURE, Handling.APPROXIMATED,
 				note = "model3 hit areas name one ArtMesh each: $count entries named ${area.name}, which a host testing only the first entry by name reads as its first mesh")
 		} }
@@ -149,7 +150,14 @@ public object Moc3Target : ExportTarget {
 
 	private fun sidecarTexts(key: SidecarKey): SidecarTexts {
 		synchronized(sidecarCache) { sidecarCache[key] }?.let { return it }
-		val physics = Cubism3Json.physics3(key.physics.groups, key.physics.fps?.toInt() ?: 0)?.let(Cubism3Json::normalize)
+		val physics = Cubism3Json.physics3(
+			key.physics.groups,
+			key.physics.fps?.toInt() ?: 0,
+			gravityX = key.physics.gravityX,
+			gravityY = key.physics.gravityY,
+			windX = key.physics.windX,
+			windY = key.physics.windY,
+		)?.let(Cubism3Json::normalize)
 		val motions = key.clips.mapNotNull { clip ->
 			val json = Cubism3Json.motion3(clip, key.parameterIds) ?: return@mapNotNull null
 			Triple(clip.group, "${key.baseName}.${clip.file}.motion3.json", Cubism3Json.normalize(json))

@@ -99,11 +99,17 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 				when (d) {
 					is Deformer.Warp -> {
 						d.lattice?.axes?.forEach { into.add(it.parameter) }
-						d.shapes.forEach { into.add(it.parameter) }
+						for (b in d.shapes) {
+							into.add(b.parameter)
+							b.limits.forEach { into.add(it.parameter) }
+						}
 					}
 					is Deformer.Rotation -> {
 						d.pivot?.axes?.forEach { into.add(it.parameter) }
-						d.shapes.forEach { into.add(it.parameter) }
+						for (b in d.shapes) {
+							into.add(b.parameter)
+							b.limits.forEach { into.add(it.parameter) }
+						}
 					}
 				}
 				cur = d.parent
@@ -123,29 +129,32 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 			fun addFromGrid(grid: KeyGrid<*>?) {
 				grid?.axes?.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
 			}
+			fun addFromShapes(bindings: List<BlendBinding<*>>) {
+				for (b in bindings) {
+					if (b.parameter == paramId) b.keys.shared().forEach { set.add(it) }
+					b.limits.firstOrNull { it.parameter == paramId }?.points?.forEach { set.add(it.value) }
+				}
+			}
 			addFromGrid(mesh.offsets)
-			mesh.shapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+			addFromShapes(mesh.shapes)
 			for (inf in mesh.influences) {
 				addFromGrid(inf.localOffsets)
 				inf.intensityChannels.forEach(::addFromGrid)
 				for (mod in inf.intensityModulators) {
 					addFromGrid(mod.track)
-					mod.shapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
-					for (b in mod.shapes) {
-						b.limits.firstOrNull { it.parameter == paramId }?.points?.forEach { set.add(it.value) }
-					}
+					addFromShapes(mod.shapes)
 				}
-				inf.localShapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+				addFromShapes(inf.localShapes)
 			}
 			for (d in ir.deformers) {
 				when (d) {
 					is Deformer.Warp -> {
 						addFromGrid(d.lattice)
-						d.shapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+						addFromShapes(d.shapes)
 					}
 					is Deformer.Rotation -> {
 						addFromGrid(d.pivot)
-						d.shapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+						addFromShapes(d.shapes)
 					}
 				}
 			}
@@ -178,11 +187,17 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 				when (d) {
 					is Deformer.Warp -> {
 						d.lattice?.axes?.forEach { into.add(it.parameter) }
-						d.shapes.forEach { into.add(it.parameter) }
+						for (b in d.shapes) {
+							into.add(b.parameter)
+							b.limits.forEach { into.add(it.parameter) }
+						}
 					}
 					is Deformer.Rotation -> {
 						d.pivot?.axes?.forEach { into.add(it.parameter) }
-						d.shapes.forEach { into.add(it.parameter) }
+						for (b in d.shapes) {
+							into.add(b.parameter)
+							b.limits.forEach { into.add(it.parameter) }
+						}
 					}
 				}
 				cur = d.parent
@@ -431,29 +446,32 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 		fun addFromGrid(grid: KeyGrid<*>?) {
 			grid?.axes?.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
 		}
+		fun addFromShapes(bindings: List<BlendBinding<*>>) {
+			for (b in bindings) {
+				if (b.parameter == paramId) b.keys.shared().forEach { set.add(it) }
+				b.limits.firstOrNull { it.parameter == paramId }?.points?.forEach { set.add(it.value) }
+			}
+		}
 		addFromGrid(mesh.offsets)
-		mesh.shapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+		addFromShapes(mesh.shapes)
 		for (inf in mesh.influences) {
 			addFromGrid(inf.localOffsets)
 			inf.intensityChannels.forEach(::addFromGrid)
 			for (mod in inf.intensityModulators) {
 				addFromGrid(mod.track)
-				mod.shapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
-				for (b in mod.shapes) {
-					b.limits.firstOrNull { it.parameter == paramId }?.points?.forEach { set.add(it.value) }
-				}
+				addFromShapes(mod.shapes)
 			}
-			inf.localShapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+			addFromShapes(inf.localShapes)
 		}
 		for (d in ir.deformers) {
 			when (d) {
 				is Deformer.Warp -> {
 					addFromGrid(d.lattice)
-					d.shapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+					addFromShapes(d.shapes)
 				}
 				is Deformer.Rotation -> {
 					addFromGrid(d.pivot)
-					d.shapes.firstOrNull { it.parameter == paramId }?.keys?.shared()?.forEach { set.add(it) }
+					addFromShapes(d.shapes)
 				}
 			}
 		}

@@ -481,9 +481,12 @@ internal object Cmo3ModelImport {
             for (index in drawableIndices) {
                 val d = drawables[index]
                 val canvas = d.mesh?.positions?.takeIf { it.isNotEmpty() }
-                val b = canvas?.let(::bounds) ?: Bounds(0f, 0f, 1f, 1f)
-                val leftLong = floor(b.left.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
-                val topLong = floor(b.top.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+                val rawBounds = canvas?.let(::bounds)
+                val b = if (rawBounds != null && rawBounds.left.isFinite() && rawBounds.top.isFinite() &&
+                    rawBounds.right.isFinite() && rawBounds.bottom.isFinite()
+                ) rawBounds else Bounds(0f, 0f, 1f, 1f)
+                val leftLong = floor(b.left.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong() - 1L)
+                val topLong = floor(b.top.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong() - 1L)
                 val rightLong = ceil(b.right.toDouble()).toLong().coerceIn(leftLong + 1L, Int.MAX_VALUE.toLong())
                 val bottomLong = ceil(b.bottom.toDouble()).toLong().coerceIn(topLong + 1L, Int.MAX_VALUE.toLong())
                 val left = leftLong.toInt()
@@ -542,8 +545,19 @@ internal object Cmo3ModelImport {
             val img = page.image
             val w = img.width
             val h = img.height
-            val pixels = (img.raster.dataBuffer as? DataBufferInt)?.data
-                ?: IntArray(w * h).also { img.getRGB(0, 0, w, h, it, 0, w) }
+            val raster = img.raster
+            val rawIntData = (raster.dataBuffer as? DataBufferInt)?.data
+            val directArgb = img.type == java.awt.image.BufferedImage.TYPE_INT_ARGB &&
+                rawIntData != null &&
+                raster.dataBuffer.offset == 0 &&
+                raster.sampleModelTranslateX == 0 &&
+                raster.sampleModelTranslateY == 0 &&
+                rawIntData.size == w * h
+            val pixels = if (directArgb) {
+                rawIntData!!
+            } else {
+                IntArray(w * h).also { img.getRGB(0, 0, w, h, it, 0, w) }
+            }
             val out = ByteArray(pixels.size * 4)
             var dst = 0
             for (i in pixels.indices) {

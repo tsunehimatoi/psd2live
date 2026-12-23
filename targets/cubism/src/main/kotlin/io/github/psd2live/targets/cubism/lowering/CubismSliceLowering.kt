@@ -62,6 +62,7 @@ internal object CubismSliceLowering {
 			} else {
 				replacedHosts.add(mesh.id)
 			}
+			val disambiguateInfluences = hostIsRendered || slices.size > 1
 			val hostPartId = ownerPartByMesh[mesh.id]
 			val hostPage = existingBindings[mesh.id] ?: mesh.page
 			val hostDefaultDeltas = meshGridDefaultDeltas(mesh, defaultValue) ?: FloatArray(hostGeo.positions.size)
@@ -70,6 +71,16 @@ internal object CubismSliceLowering {
 				val slicePage = if (slice.page >= 0) slice.page else (existingBindings[slice.id]?.takeIf { it >= 0 } ?: hostPage)
 				if (slicePage >= 0) existingBindings[slice.id] = slicePage
 				val sliceShapes = combineSliceShapes(mesh, slice, hostDefaultDeltas, defaultValue)
+				val sliceInfluences = if (!disambiguateInfluences || mesh.influences.isEmpty()) {
+					mesh.influences
+				} else {
+					mesh.influences.map { inf ->
+						inf.copy(
+							id = inf.id?.let { "$it#slice:${slice.id}" },
+							groupId = inf.groupId?.let { "$it#slice:${slice.id}" },
+						)
+					}
+				}
 				val sliceMesh = Mesh(
 					id = slice.id,
 					name = slice.name,
@@ -97,7 +108,7 @@ internal object CubismSliceLowering {
 					tile = slice.tile ?: mesh.tile,
 					shapes = sliceShapes,
 					userData = slice.userData.ifEmpty { mesh.userData },
-					influences = mesh.influences,
+					influences = sliceInfluences,
 				)
 				expandedMeshes.add(sliceMesh)
 
@@ -180,8 +191,28 @@ internal object CubismSliceLowering {
 			)
 		}
 
+		val updatedGlues = if (ir.glues.none { g -> g.meshA in replacedHosts || g.meshB in replacedHosts }) {
+			ir.glues
+		} else {
+			ir.glues.flatMap { glue ->
+				val targetsA = if (glue.meshA in replacedHosts) sliceIdsByHost[glue.meshA].orEmpty() else listOf(glue.meshA)
+				val targetsB = if (glue.meshB in replacedHosts) sliceIdsByHost[glue.meshB].orEmpty() else listOf(glue.meshB)
+				val single = targetsA.size == 1 && targetsB.size == 1
+				buildList {
+					for (a in targetsA) {
+						for (b in targetsB) {
+							if (a == b && glue.meshA != glue.meshB) continue
+							val newId = if (single) glue.id else glue.id?.let { "$it#$a:$b" }
+							add(glue.copy(id = newId, meshA = a, meshB = b))
+						}
+					}
+				}
+			}
+		}
+
 		return ir.copy(
 			meshes = finalMeshes,
+			glues = updatedGlues,
 			parts = updatedParts,
 			rootChildren = updatedRootChildren,
 			hitAreas = updatedHitAreas,

@@ -956,4 +956,136 @@ class CubismLoweringRegressionTest {
 			assertTrue(maxErr(expected, actual) < 1e-2f, "Cubism 4.x bake diverged at $pose")
 		}
 	}
+
+	@Test
+	fun cubismIrEvalHonorsIntensityModulatorsAndBoneLoweringSkipsDisabledBones() {
+		val pMorph = Parameter("ParamMorph", "Morph", 0f, 1f, 0f, blend = true)
+		val pRot = Parameter("ParamRot", "Rot", -1f, 1f, 0f)
+		val mod = io.github.psd2live.format.model.IntensityModulator(
+			base = 0f,
+			shapes = listOf(
+				BlendBinding(
+					parameter = "ParamMorph",
+					keys = Floats.values(0f, 1f),
+					neutralIndex = 0,
+					shapes = listOf(null, 1f),
+				),
+			),
+		)
+		val disabledBone = Bone(
+			id = "DisabledBone",
+			name = "Disabled",
+			restX = 50f,
+			restY = 50f,
+			length = 40f,
+			pivot = KeyGrid(
+				listOf(KeyAxis("ParamRot", Floats.values(-1f, 0f, 1f))),
+				listOf(
+					KeyCell(Ints.values(0), Pivot(50f, 50f, -45f, 1f)),
+					KeyCell(Ints.values(1), Pivot(50f, 50f, 0f, 1f)),
+					KeyCell(Ints.values(2), Pivot(50f, 50f, 45f, 1f)),
+				),
+			),
+			enabled = false,
+		)
+		val mesh = quadMesh(
+			"ModMesh",
+			parent = null,
+			influences = listOf(
+				DeformInfluence(
+					source = InfluenceSource.DeformerChain(null),
+					weights = Floats.values(1f),
+					blendMode = InfluenceBlendMode.WEIGHTED_SUM,
+					vertexIndices = Ints.values(0),
+					intensity = 1f,
+					intensityModulators = listOf(mod),
+					sourceRestPositions = Floats.values(40f, 0f),
+				),
+				DeformInfluence(
+					source = InfluenceSource.Bone("DisabledBone"),
+					weights = Floats.values(1f, 1f, 1f, 1f),
+					blendMode = InfluenceBlendMode.SKIN_LBS,
+				),
+			),
+		)
+		val ir = RigIR(
+			canvas = Canvas(256f, 256f),
+			parameters = listOf(pMorph, pRot),
+			parts = listOf(Part("PartMain", "Main", listOf(ChildRef.MeshRef("ModMesh")))),
+			rootChildren = listOf(ChildRef.PartRef("PartMain")),
+			meshes = listOf(mesh),
+			bones = listOf(disabledBone),
+		).withDerivedRenderRoot()
+
+		val at0 = IrDeformationEvaluator.evaluate(ir, mapOf("ParamMorph" to 0f)).worldPositions.getValue("ModMesh")
+		val at1 = IrDeformationEvaluator.evaluate(ir, mapOf("ParamMorph" to 1f)).worldPositions.getValue("ModMesh")
+		assertEquals(0f, at0[0], 1e-4f)
+		assertEquals(40f, at1[0], 1e-4f)
+
+		// Disabled bone must not be lowered into a Rotation deformer.
+		val lowered = CubismBoneLowering.lower(ir, RuntimeTarget.Cubism50)
+		assertTrue(lowered.deformers.none { it.id == "DisabledBone" })
+		assertTrue(lowered.bones.isEmpty())
+	}
+
+	@Test
+	fun moc3V4StripsSeamBlendShapesAndEmitsFeatureStrippedNotice() {
+		val pBlend = Parameter("ParamBlend", "Blend", 0f, 1f, 0f, blend = true)
+		val mA = quadMesh("MeshA", null, x0 = 0f, y0 = 0f, size = 50f)
+		val mB = quadMesh("MeshB", null, x0 = 50f, y0 = 0f, size = 50f)
+		val mod = io.github.psd2live.format.model.IntensityModulator(
+			base = 0.5f,
+			shapes = listOf(
+				BlendBinding(
+					parameter = "ParamBlend",
+					keys = Floats.values(0f, 1f),
+					neutralIndex = 0,
+					shapes = listOf(null, 1f),
+				),
+			),
+		)
+		val ir = RigIR(
+			canvas = Canvas(256f, 256f),
+			parameters = listOf(pBlend),
+			parts = listOf(Part("PartMain", "Main", listOf(ChildRef.MeshRef("MeshA"), ChildRef.MeshRef("MeshB")))),
+			rootChildren = listOf(ChildRef.PartRef("PartMain")),
+			meshes = listOf(
+				mA.copy(
+					influences = listOf(
+						DeformInfluence(
+							source = InfluenceSource.DeformerChain(null),
+							weights = Floats.values(0.5f),
+							blendMode = InfluenceBlendMode.WEIGHTED_SUM,
+							vertexIndices = Ints.values(1),
+							intensity = 1f,
+							intensityModulators = listOf(mod),
+							sourceRestPositions = Floats.values(50f, 0f),
+							groupId = "seam1",
+						),
+					),
+				),
+				mB.copy(
+					influences = listOf(
+						DeformInfluence(
+							source = InfluenceSource.DeformerChain(null),
+							weights = Floats.values(0.5f),
+							blendMode = InfluenceBlendMode.WEIGHTED_SUM,
+							vertexIndices = Ints.values(0),
+							intensity = 1f,
+							intensityModulators = listOf(mod),
+							sourceRestPositions = Floats.values(50f, 0f),
+							groupId = "seam1",
+						),
+					),
+				),
+			),
+		).withDerivedRenderRoot()
+
+		val (bytes, report) = Moc3Export.write(ir, MocVersion.V42)
+		assertTrue(bytes.isNotEmpty())
+		assertTrue(
+			report.notices.any { it is ExportNotice.FeatureStripped && it.feature == RuntimeFeature.ExtendedBlendShapes },
+			"v4.2 export must report stripped ExtendedBlendShapes on seam records: notices=${report.notices}",
+		)
+	}
 }

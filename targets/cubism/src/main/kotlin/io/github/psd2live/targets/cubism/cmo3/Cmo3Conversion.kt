@@ -59,22 +59,24 @@ public object Cmo3Conversion {
 		modelThumbnail: RasterImage?,
 		enableInfluenceCompat: Boolean,
 		preLoweredSeams: List<io.github.psd2live.targets.cubism.lowering.CubismSeamRecord>?,
+		preLoweredNotices: List<ExportNotice> = emptyList(),
 	): Result {
 		val target = RuntimeTarget.parseOrDefault(ir.authoring.runtime)
 		val loweredForCmo3: RigIR
-		val effectiveSeams: List<io.github.psd2live.targets.cubism.lowering.CubismSeamRecord>
+		val rawSeams: List<io.github.psd2live.targets.cubism.lowering.CubismSeamRecord>
 		val lateNotices: List<ExportNotice>
 		if (preLoweredSeams != null) {
 			loweredForCmo3 = ir
-			effectiveSeams = preLoweredSeams
-			lateNotices = emptyList()
+			rawSeams = preLoweredSeams
+			lateNotices = preLoweredNotices
 		} else {
 			val lateLowered = CubismLateLowering.lower(ir, target, enableInfluenceCompat)
 			loweredForCmo3 = lateLowered.ir
-			effectiveSeams = lateLowered.seams
+			rawSeams = lateLowered.seams
 			lateNotices = lateLowered.notices
 		}
 		val downgrade = Moc3VersionDowngrade.stripForCmo3(loweredForCmo3, target)
+		val (effectiveSeams, seamStripNotices) = Moc3VersionDowngrade.stripSeams(rawSeams, target)
 		val orders = Cmo3DrawOrders.integral(downgrade.ir)
 		val compatibleIr = Cmo3MeshSanitizer.sanitize(orders.ir)
 		val sourceImages = Cmo3SourceLayerWeb.inputsOf(compatibleIr, tileRasters)
@@ -149,7 +151,7 @@ public object Cmo3Conversion {
 			val nameById = effectiveIr.meshes.associate { mesh -> mesh.id to mesh.name }
 			leading.add(ExportNotice.SharedAtlasSlotKept(undedup.sharedDrawableIds.map { drawableId -> nameById[drawableId] ?: drawableId }))
 		}
-		return Result(model, report.copy(notices = lateNotices + downgrade.notices + leading + report.notices), effectiveIr)
+		return Result(model, report.copy(notices = lateNotices + downgrade.notices + seamStripNotices + leading + report.notices), effectiveIr)
 	}
 
 	private fun rebindPageResources(chain: Cmo3ImageChainBuilder.BuiltImageChain, model: Cmo3Model) {

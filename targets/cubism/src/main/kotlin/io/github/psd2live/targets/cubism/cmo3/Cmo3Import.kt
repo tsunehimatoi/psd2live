@@ -26,6 +26,7 @@ import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.ParameterLink
 import io.github.psd2live.format.model.ParameterNode
 import io.github.psd2live.format.model.Part
+import io.github.psd2live.format.model.PartShape
 import io.github.psd2live.format.model.PivotShape
 import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
@@ -273,6 +274,17 @@ public object Cmo3Import {
 					drawOrder = partStaticDrawOrder(source),
 					channels = partChannelsOf(source),
 					composite = partCompositeOf(source),
+					shapes =
+						blendShapeBindingsOf(source.keyformMorphTargetSet, source.keyforms, paramIdByUuid) { form ->
+							(form as? CPartForm)?.let {
+								PartShape(
+									drawOrder = it.drawOrder.toFloat(),
+									opacity = resolvedPartOpacity(it.opacity, isPre53Part(source)),
+									multiply = colorRgbOf(it.multiplyColor) ?: Rgb.White,
+									screen = colorRgbOf(it.screenColor) ?: Rgb.Black,
+								)
+							}
+						},
 				)
 			}
 
@@ -546,6 +558,7 @@ public object Cmo3Import {
 		}
 		val intensityTrack =
 			buildGrid(glue.keyformGridSource, glue.keyforms, paramIdByUuid) { form -> (form as? CGlueForm)?.intensity }
+				?.takeIf { it.axes.isNotEmpty() }
 				?.asChannelTrack { intensity -> ChannelValue.Scalar(intensity) }
 		val morphGuids =
 			elementsOf((glue.keyformMorphTargetSet as? KeyFormMorphTargetSet)?._morphTargets)

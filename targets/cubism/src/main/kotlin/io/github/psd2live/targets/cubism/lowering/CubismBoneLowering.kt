@@ -60,11 +60,23 @@ internal object CubismBoneLowering {
 		val hasBoneInfluences = ir.meshes.any { m -> m.influences.any { it.source is InfluenceSource.Bone } }
 		if (!hasBones && !hasBoneInfluences) return ir
 
-		val boneById = ir.bones.associateBy { it.id }
+		val rawBoneById = ir.bones.associateBy { it.id }
 		val deformerById = ir.deformers.associateBy { it.id }
+		fun isBoneEffectivelyEnabled(boneId: String): Boolean {
+			var cur: String? = boneId
+			val guard = HashSet<String>()
+			while (cur != null && guard.add(cur)) {
+				val b = rawBoneById[cur] ?: break
+				if (!b.enabled) return false
+				cur = b.parent
+			}
+			return true
+		}
+		val activeBones = ir.bones.filter { isBoneEffectivelyEnabled(it.id) }
+		val boneById = activeBones.associateBy { it.id }
 		val existingDeformerIds = deformerById.keys
-		val loweredRotations = ArrayList<Deformer.Rotation>(ir.bones.size)
-		for (bone in ir.bones) {
+		val loweredRotations = ArrayList<Deformer.Rotation>(activeBones.size)
+		for (bone in activeBones) {
 			if (bone.id in existingDeformerIds) continue
 			loweredRotations.add(
 				Deformer.Rotation(
@@ -98,16 +110,25 @@ internal object CubismBoneLowering {
 			val bone = boneById[nodeId]
 			if (bone != null) {
 				bone.pivot?.axes?.forEach { collected.add(it.parameter) }
-				bone.shapes.forEach { collected.add(it.parameter) }
+				for (shape in bone.shapes) {
+					collected.add(shape.parameter)
+					shape.limits.forEach { collected.add(it.parameter) }
+				}
 			} else {
 				when (val d = deformerById[nodeId]) {
 					is Deformer.Warp -> {
 						d.lattice?.axes?.forEach { collected.add(it.parameter) }
-						d.shapes.forEach { collected.add(it.parameter) }
+						for (shape in d.shapes) {
+							collected.add(shape.parameter)
+							shape.limits.forEach { collected.add(it.parameter) }
+						}
 					}
 					is Deformer.Rotation -> {
 						d.pivot?.axes?.forEach { collected.add(it.parameter) }
-						d.shapes.forEach { collected.add(it.parameter) }
+						for (shape in d.shapes) {
+							collected.add(shape.parameter)
+							shape.limits.forEach { collected.add(it.parameter) }
+						}
 					}
 					null -> Unit
 				}
@@ -147,12 +168,17 @@ internal object CubismBoneLowering {
 		val restWorlds = buildTransformWorlds(allDeformers, emptyList(), normalizedDefaultValue, defaultValue)
 
 		val loweredMeshes = ir.meshes.map { mesh ->
-			val boneInfluences = mesh.influences.filter { it.source is InfluenceSource.Bone }
-			if (boneInfluences.isEmpty()) return@map mesh
+			val boneInfluences = mesh.influences.filter {
+				val src = it.source
+				src is InfluenceSource.Bone && src.boneId in boneById
+			}
+			val otherInfluences = mesh.influences.filterNot { it.source is InfluenceSource.Bone }
+			if (boneInfluences.isEmpty()) {
+				return@map if (otherInfluences.size == mesh.influences.size) mesh else mesh.copy(influences = otherInfluences)
+			}
 			val geo = mesh.geometry ?: return@map mesh
 			val vertexCount = geo.positions.size / 2
 			if (vertexCount == 0) return@map mesh
-			val otherInfluences = mesh.influences.filterNot { it.source is InfluenceSource.Bone }
 
 			// 1. Choose home bone (highest total weight load; break ties by most proximal bone).
 			val loadByBone = LinkedHashMap<String, Double>()
@@ -197,10 +223,17 @@ internal object CubismBoneLowering {
 				val bid = (inf.source as InfluenceSource.Bone).boneId
 				val chain = transformAncestors(bid)
 				val relativeNodes = (chain - homeAncestors) + (homeAncestors - chain)
-				if (inf.intensityChannels.isNotEmpty()) hasDynamicBoneIntensity = true
+				if (inf.intensityChannels.isNotEmpty() || inf.intensityModulators.isNotEmpty()) hasDynamicBoneIntensity = true
 				val pSet = LinkedHashSet<String>()
 				for (rn in relativeNodes) pSet.addAll(ownParamsOf(rn))
 				for (track in inf.intensityChannels) track.axes.forEach { pSet.add(it.parameter) }
+				for (mod in inf.intensityModulators) {
+					mod.track?.axes?.forEach { pSet.add(it.parameter) }
+					for (b in mod.shapes) {
+						pSet.add(b.parameter)
+						b.limits.forEach { pSet.add(it.parameter) }
+					}
+				}
 				val sparse = inf.vertexIndices.shared()
 				val weights = inf.weights.shared()
 				val count = if (sparse.isNotEmpty()) sparse.size else vertexCount
@@ -302,7 +335,7 @@ internal object CubismBoneLowering {
 				val aboveRange = p.max - def
 				fun fitSide(limit: Float, span: Float): Int {
 					if (span < 1e-4f) return 0
-					val maxSteps = ceil(span / MIN_STEP_DEGREES).toInt().coerceIn(1, 8)
+					val maxSteps = if (span > MIN_STEP_DEGREES) ceil(span / MIN_STEP_DEGREES).toInt().coerceIn(2, 8) else 8
 					var n = 1
 					while (n < maxSteps) {
 						var ok = true

@@ -145,6 +145,7 @@ public class Cmo3Target(
 			modelThumbnail = null,
 			enableInfluenceCompat = enableInfluenceCompat,
 			preLoweredSeams = lateLowered.seams,
+			preLoweredNotices = lateLowered.notices,
 		)
 		val root = converted.model.root as CModelSource
 		if (ir.physics.groups.isNotEmpty()) Cmo3Physics.inject(root, ir.physics.groups, ir.physics.fps?.toInt() ?: 0)

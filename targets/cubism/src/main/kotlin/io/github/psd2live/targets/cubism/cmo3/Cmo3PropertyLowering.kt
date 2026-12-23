@@ -181,6 +181,8 @@ internal class Cmo3PropertyLowering(
 						unsupported(ExportEntityCategory.Part, diff.id, ExportNoticeReason.NoMatchingSourceToReconcile)
 						continue
 					}
+					val rebuildPartKeyforms = PartField.CHANNELS in diff.fields || PartField.SHAPES in diff.fields
+					var partKeyformsLowered = false
 					for (field in diff.fields) {
 						when (field) {
 							PartField.NAME -> lowerLocalName(source, editedPart.name)
@@ -198,7 +200,10 @@ internal class Cmo3PropertyLowering(
 							}
 							PartField.DRAW_ORDER -> lowerPartDrawOrder(source, editedPart)
 							PartField.CHILDREN -> rebuildOrgChildren(source, editedPart.children)
-							PartField.CHANNELS -> keyforms.lowerPart(source, editedPart)
+							PartField.CHANNELS, PartField.SHAPES -> if (rebuildPartKeyforms && !partKeyformsLowered) {
+								keyforms.lowerPart(source, editedPart, rebuildMorphs = PartField.SHAPES in diff.fields)
+								partKeyformsLowered = true
+							}
 							PartField.COMPOSITE -> lowerPartComposite(source, diff.id, baselinePart, editedPart)
 						}
 					}
