@@ -216,7 +216,11 @@ class PhysicsEngine(settings: List<RigPhysicsEdit>, ranges: Map<String, Range>, 
 			var nx = px - s.x[i - 1]
 			var ny = py - s.y[i - 1]
 			val length = sqrt(nx * nx + ny * ny)
-			nx /= length; ny /= length
+			if (length > 1e-8f) {
+				nx /= length; ny /= length
+			} else {
+				nx = 0f; ny = 0f
+			}
 			px = s.x[i - 1] + nx * segment.length
 			py = s.y[i - 1] + ny * segment.length
 			if (kotlin.math.abs(px) < threshold) px = 0f

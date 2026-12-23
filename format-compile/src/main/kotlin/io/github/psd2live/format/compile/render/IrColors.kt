@@ -108,7 +108,7 @@ public class IrColors(private val ir: RigIR) {
 	private inline fun <S> shapes(binding: BlendBinding<S>, values: Map<String, Float>, shape: (S, Float) -> Unit) {
 		// Blend shapes interpolate between their keys without snapping; the neutral key adds nothing.
 		val (lo, hi, t) = span(binding.keys, value(values, binding.parameter), snap = false)
-		val factor = binding.limits.fold(1f) { acc, l -> acc * limit(l, values) }
+		val factor = binding.limits.fold(1f) { acc, l -> minOf(acc, limit(l, values)) }
 		for ((key, w) in listOf(lo to 1f - t, hi to t)) {
 			if (w <= 0f || key == binding.neutralIndex) continue
 			shape(binding.shapes[key] ?: continue, w * factor)

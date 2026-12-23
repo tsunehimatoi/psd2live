@@ -112,7 +112,10 @@ public class SoftwareRasterizer(
 			}
 		}
 		collect(ir.renderRoot)
-		val missing = (ir.meshes.map { it.id } + ir.surfaceSlices.map { it.id }).filter { it !in placed }.map { RenderMesh(it) }
+		val slicedHosts = ir.surfaceSlices.mapTo(HashSet()) { it.meshId }
+		val missing = (ir.meshes.map { it.id }.filter { it !in slicedHosts } + ir.surfaceSlices.map { it.id })
+			.filter { it !in placed }
+			.map { RenderMesh(it) }
 		if (missing.isEmpty()) ir.renderRoot else ir.renderRoot.copy(children = ir.renderRoot.children + missing)
 	}
 

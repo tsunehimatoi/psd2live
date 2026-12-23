@@ -1021,6 +1021,34 @@ private fun resolveIrInfluences(
 	return resolved
 }
 
+/**
+ * Evaluates a [DeformInfluence]'s effective intensity multiplier at [ir]'s default parameter pose
+ * (`intensity * intensityChannels * intensityModulators`). Used by static-skinning export targets
+ * so bone skin weights match the rest-pose evaluation semantics.
+ */
+public fun restInfluenceIntensity(ir: RigIR, influence: DeformInfluence): Float {
+	val paramsById = ir.parameters.associateBy { it.id }
+	val defaultValue: (String) -> Float = { id ->
+		val p = paramsById[id]
+		if (p != null) normalizeParameterValue(p, p.default) else 0f
+	}
+	var phi = influence.intensity
+	for (track in influence.intensityChannels) phi *= trackScalarAt(track, 1f, defaultValue)
+	for (mod in influence.intensityModulators) {
+		val baseVal = mod.track?.let { trackScalarAt(it, mod.base, defaultValue) } ?: mod.base
+		var eff = baseVal
+		for (binding in mod.shapes) {
+			val active = activeBlendKeys(binding, defaultValue(binding.parameter), limitMultiplier(binding.limits, defaultValue))
+			for (key in active) {
+				val target = binding.shapes[key.keyIndex] ?: continue
+				eff += key.weight * (target - baseVal)
+			}
+		}
+		phi *= eff.coerceIn(0f, 1f)
+	}
+	return phi
+}
+
 private fun applyIrInfluencesPreFlip(base: FloatArray, world: FloatArray, influences: List<ResolvedIrInfluence>) {
 	if (influences.isEmpty()) return
 	val vertexCount = world.size / 2
@@ -2297,7 +2325,10 @@ private fun clampedDefaultsFor(ir: RigIR, hiddenIds: List<String>): Map<String, 
  * rebasing `offsets` and `shapes` so `base + delta` continues to reconstruct parent-space positions.
  */
 public fun restMeshesToCanvasSpace(ir: RigIR, initialPoseOverrides: Map<String, Float> = emptyMap()): RigIR {
-	val preGlue = ir.copy(glues = emptyList())
+	val preGlue = ir.copy(
+		glues = emptyList(),
+		meshes = ir.meshes.map { if (it.influences.isEmpty()) it else it.copy(influences = emptyList()) },
+	)
 	val defaultPose = IrDeformationEvaluator.evaluate(preGlue, initialPoseOverrides)
 	val fallback = defaultPoseFallbackFor(ir, defaultPose)
 	val clampedPose = fallback?.let { rescue ->
@@ -2362,7 +2393,10 @@ public fun canvasToParentSpaceFor(
 	ir: RigIR,
 	initialPoseOverrides: Map<String, Float> = emptyMap(),
 ): (String, FloatArray) -> FloatArray? {
-	val preGlue = ir.copy(glues = emptyList())
+	val preGlue = ir.copy(
+		glues = emptyList(),
+		meshes = ir.meshes.map { if (it.influences.isEmpty()) it else it.copy(influences = emptyList()) },
+	)
 	val defaultPose = IrDeformationEvaluator.evaluate(preGlue, initialPoseOverrides)
 	val fallback = defaultPoseFallbackFor(ir, defaultPose)
 

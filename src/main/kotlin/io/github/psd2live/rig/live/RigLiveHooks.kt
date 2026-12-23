@@ -179,6 +179,10 @@ public class RigClipMotionHook private constructor(
  */
 public class RigPendulumPhysicsHook private constructor(
 	private val fps: Float?,
+	private val baseGravityX: Float,
+	private val baseGravityY: Float,
+	private val windX: Float,
+	private val windY: Float,
 	private val touchedSlots: IntArray,
 	private val strands: Array<Strand>,
 ) : EvaluationGraph.PhysicsHook {
@@ -212,6 +216,8 @@ public class RigPendulumPhysicsHook private constructor(
 		val outputWeight: FloatArray,
 		val outputSource: IntArray,
 		val outputReflect: BooleanArray,
+		val restGravityX: Float,
+		val restGravityY: Float,
 	) {
 		val n: Int = segmentCount + 1
 		val x: FloatArray = FloatArray(n)
@@ -220,8 +226,8 @@ public class RigPendulumPhysicsHook private constructor(
 		val lastY: FloatArray = FloatArray(n)
 		val vx: FloatArray = FloatArray(n)
 		val vy: FloatArray = FloatArray(n)
-		var gravityX: Float = 0f
-		var gravityY: Float = 1f
+		var gravityX: Float = restGravityX
+		var gravityY: Float = restGravityY
 		val current: FloatArray = FloatArray(outputBusSlot.size)
 		val previous: FloatArray = FloatArray(outputBusSlot.size)
 
@@ -230,13 +236,17 @@ public class RigPendulumPhysicsHook private constructor(
 		}
 
 		fun reset() {
-			gravityX = 0f
-			gravityY = 1f
-			var at = 0f
+			gravityX = restGravityX
+			gravityY = restGravityY
+			var ax = 0f
+			var ay = 0f
 			for (i in 0 until n) {
-				if (i > 0) at += length[i - 1]
-				x[i] = 0f; y[i] = at
-				lastX[i] = 0f; lastY[i] = at
+				if (i > 0) {
+					ax += restGravityX * length[i - 1]
+					ay += restGravityY * length[i - 1]
+				}
+				x[i] = ax; y[i] = ay
+				lastX[i] = ax; lastY[i] = ay
 				vx[i] = 0f; vy[i] = 0f
 			}
 			current.fill(0f)
@@ -351,8 +361,12 @@ public class RigPendulumPhysicsHook private constructor(
 		s.x[0] = tx
 		s.y[0] = ty
 		val totalRadian = (totalAngle / 180f * PI_F).toDouble()
-		var gx = sin(totalRadian).toFloat()
-		var gy = cos(totalRadian).toFloat()
+		val sinA = sin(totalRadian).toFloat()
+		val cosA = cos(totalRadian).toFloat()
+		val bgx = if (baseGravityX == 0f && baseGravityY == 0f) 0f else baseGravityX
+		val bgy = if (baseGravityX == 0f && baseGravityY == 0f) 1f else baseGravityY
+		var gx = bgx * cosA + bgy * sinA
+		var gy = -bgx * sinA + bgy * cosA
 		val gl = sqrt(gx * gx + gy * gy)
 		if (gl > 1e-9f) {
 			gx /= gl
@@ -365,8 +379,8 @@ public class RigPendulumPhysicsHook private constructor(
 		val cosTurn = cos(turn.toDouble()).toFloat()
 		val sinTurn = sin(turn.toDouble()).toFloat()
 		for (i in 1 until s.n) {
-			val forceX = gx * s.acceleration[i - 1]
-			val forceY = gy * s.acceleration[i - 1]
+			val forceX = gx * s.acceleration[i - 1] + windX
+			val forceY = gy * s.acceleration[i - 1] + windY
 			s.lastX[i] = s.x[i]
 			s.lastY[i] = s.y[i]
 			val delay = s.delay[i - 1] * dt * 30f
@@ -384,7 +398,7 @@ public class RigPendulumPhysicsHook private constructor(
 				ny /= len
 			} else {
 				nx = 0f
-				ny = 1f
+				ny = 0f
 			}
 			px = s.x[i - 1] + nx * s.length[i - 1]
 			py = s.y[i - 1] + ny * s.length[i - 1]
@@ -528,6 +542,11 @@ public class RigPendulumPhysicsHook private constructor(
 
 				val segCount = group.segments.size
 				val n = group.normalization
+				val rawGx = physics.gravityX
+				val rawGy = -physics.gravityY
+				val rawGLen = sqrt(rawGx * rawGx + rawGy * rawGy)
+				val restGx = if (rawGLen > 1e-9f) rawGx / rawGLen else 0f
+				val restGy = if (rawGLen > 1e-9f) rawGy / rawGLen else 1f
 				strands.add(
 					Strand(
 						segmentCount = segCount,
@@ -553,12 +572,18 @@ public class RigPendulumPhysicsHook private constructor(
 						outputWeight = outWeight,
 						outputSource = outSource,
 						outputReflect = outReflect,
+						restGravityX = restGx,
+						restGravityY = restGy,
 					),
 				)
 			}
 
 			return RigPendulumPhysicsHook(
 				fps = physics.fps,
+				baseGravityX = physics.gravityX,
+				baseGravityY = -physics.gravityY,
+				windX = physics.windX,
+				windY = -physics.windY,
 				touchedSlots = touchedList.toIntArray(),
 				strands = strands.toTypedArray(),
 			)

@@ -44,7 +44,7 @@ public class LiveParameterBus(public val slots: ParameterSlotTable) {
 		val hi = maxValues[slot]
 		if (lo >= hi) return lo
 		if ((flags[slot] and FLAG_REPEAT) != 0) {
-			if (value >= lo && value <= hi) return value
+			if (value in lo..hi) return value
 			val span = hi - lo
 			var wrapped = (value - lo) % span
 			if (wrapped < 0f) wrapped += span

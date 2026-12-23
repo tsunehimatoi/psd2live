@@ -203,7 +203,10 @@ public fun RigIR.deriveRenderRoot(): RenderGroup {
 		}
 	}
 	collectPlaced(root)
-	val missing = (meshes.map { it.id } + surfaceSlices.map { it.id }).filter { it !in placed }.map { RenderMesh(it) }
+	val slicedHosts = surfaceSlices.mapTo(HashSet()) { it.meshId }
+	val missing = (meshes.map { it.id }.filter { it !in slicedHosts } + surfaceSlices.map { it.id })
+		.filter { it !in placed }
+		.map { RenderMesh(it) }
 	return if (missing.isEmpty()) root else root.copy(children = root.children + missing)
 }
 
@@ -335,7 +338,12 @@ public fun RigIR.withParametersDeleted(ids: Iterable<String>, checkpoint: () -> 
 private fun RigIR.withoutParameter(id: String): RigIR {
 	val deleted = parameters.firstOrNull { it.id == id } ?: return this
 	val keepValue = deleted.default
-	fun <T> List<BlendBinding<T>>.dropParam(): List<BlendBinding<T>> = filterNot { it.parameter == id }
+	fun <T> List<BlendBinding<T>>.dropParam(): List<BlendBinding<T>> =
+		mapNotNull { binding ->
+			if (binding.parameter == id) null
+			else if (binding.limits.any { it.parameter == id }) binding.copy(limits = binding.limits.filterNot { it.parameter == id })
+			else binding
+		}
 
 	val newMeshes = meshes.map { mesh ->
 		val collapsed = mesh.offsets?.withAxisCollapsed(id, keepValue)

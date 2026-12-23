@@ -80,14 +80,18 @@ internal class PoseDeformInputs(
 )
 
 private fun normalizeParameterValue(param: Parameter, raw: Float): Float {
-	val span = param.max - param.min
-	if (span <= 0f) return param.min
+	val lo = minOf(param.min, param.max)
+	val hi = maxOf(param.min, param.max)
+	val span = hi - lo
+	if (span <= 0f) return lo
+	val value = if (raw.isFinite()) raw else param.default
 	return if (param.repeat) {
-		val offset = raw - param.min
+		if (value in lo..hi) return value
+		val offset = value - lo
 		val wrapped = offset - floor((offset / span).toDouble()).toFloat() * span
-		param.min + wrapped
+		(lo + wrapped).coerceIn(lo, hi)
 	} else {
-		raw.coerceIn(param.min, param.max)
+		value.coerceIn(lo, hi)
 	}
 }
 

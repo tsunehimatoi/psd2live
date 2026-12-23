@@ -4,6 +4,7 @@ import io.github.psd2live.format.model.ExpressionBlend
 import io.github.psd2live.format.model.RigIR
 import java.util.PriorityQueue
 import kotlin.math.abs
+import kotlin.math.floor
 
 /**
  * Deterministic, topologically sorted, zero-allocation frame evaluation pipeline:
@@ -366,13 +367,13 @@ public class EvaluationGraph private constructor(
 					}
 
 					if (parentIdx >= 0) {
-						opacity *= rig.deformerOpacity[parentIdx]
-						multR *= rig.deformerMultiplyR[parentIdx]
-						multG *= rig.deformerMultiplyG[parentIdx]
-						multB *= rig.deformerMultiplyB[parentIdx]
-						scrR = screenCompose(scrR, rig.deformerScreenR[parentIdx])
-						scrG = screenCompose(scrG, rig.deformerScreenG[parentIdx])
-						scrB = screenCompose(scrB, rig.deformerScreenB[parentIdx])
+						opacity = (opacity * rig.deformerOpacity[parentIdx]).coerceIn(0f, 1f)
+						multR = (multR * rig.deformerMultiplyR[parentIdx]).coerceIn(0f, 1f)
+						multG = (multG * rig.deformerMultiplyG[parentIdx]).coerceIn(0f, 1f)
+						multB = (multB * rig.deformerMultiplyB[parentIdx]).coerceIn(0f, 1f)
+						scrR = screenCompose(scrR, rig.deformerScreenR[parentIdx]).coerceIn(0f, 1f)
+						scrG = screenCompose(scrG, rig.deformerScreenG[parentIdx]).coerceIn(0f, 1f)
+						scrB = screenCompose(scrB, rig.deformerScreenB[parentIdx]).coerceIn(0f, 1f)
 
 						val ptCount = rig.warpCpCount[dIdx]
 						for (pi in 0 until ptCount) {
@@ -381,6 +382,9 @@ public class EvaluationGraph private constructor(
 						}
 						rig.deformerAccY[dIdx] = rig.deformerAccY[parentIdx]
 					} else {
+						opacity = opacity.coerceIn(0f, 1f)
+						multR = multR.coerceIn(0f, 1f); multG = multG.coerceIn(0f, 1f); multB = multB.coerceIn(0f, 1f)
+						scrR = scrR.coerceIn(0f, 1f); scrG = scrG.coerceIn(0f, 1f); scrB = scrB.coerceIn(0f, 1f)
 						rig.deformerAccY[dIdx] = 1f
 					}
 
@@ -486,17 +490,20 @@ public class EvaluationGraph private constructor(
 					val worldOriginY: Float
 					val worldAngle: Float
 					if (parentIdx < 0) {
+						opacity = opacity.coerceIn(0f, 1f)
+						multR = multR.coerceIn(0f, 1f); multG = multG.coerceIn(0f, 1f); multB = multB.coerceIn(0f, 1f)
+						scrR = scrR.coerceIn(0f, 1f); scrG = scrG.coerceIn(0f, 1f); scrB = scrB.coerceIn(0f, 1f)
 						worldOriginX = originX
 						worldOriginY = originY
 						worldAngle = angleDegrees
 					} else {
-						opacity *= rig.deformerOpacity[parentIdx]
-						multR *= rig.deformerMultiplyR[parentIdx]
-						multG *= rig.deformerMultiplyG[parentIdx]
-						multB *= rig.deformerMultiplyB[parentIdx]
-						scrR = screenCompose(scrR, rig.deformerScreenR[parentIdx])
-						scrG = screenCompose(scrG, rig.deformerScreenG[parentIdx])
-						scrB = screenCompose(scrB, rig.deformerScreenB[parentIdx])
+						opacity = (opacity * rig.deformerOpacity[parentIdx]).coerceIn(0f, 1f)
+						multR = (multR * rig.deformerMultiplyR[parentIdx]).coerceIn(0f, 1f)
+						multG = (multG * rig.deformerMultiplyG[parentIdx]).coerceIn(0f, 1f)
+						multB = (multB * rig.deformerMultiplyB[parentIdx]).coerceIn(0f, 1f)
+						scrR = screenCompose(scrR, rig.deformerScreenR[parentIdx]).coerceIn(0f, 1f)
+						scrG = screenCompose(scrG, rig.deformerScreenG[parentIdx]).coerceIn(0f, 1f)
+						scrB = screenCompose(scrB, rig.deformerScreenB[parentIdx]).coerceIn(0f, 1f)
 
 						val disp = if (rig.deformerKind[parentIdx] == CompiledRig.DEFORMER_ROTATION) -10f else -0.1f
 						rig.applyDeformerWorld(parentIdx, originX, originY, probeScratch, 0)
@@ -663,8 +670,11 @@ public class EvaluationGraph private constructor(
 				scrR = scrR.coerceIn(0f, 1f); scrG = scrG.coerceIn(0f, 1f); scrB = scrB.coerceIn(0f, 1f)
 			}
 
+			opacity = opacity.coerceIn(0f, 1f)
+			multR = multR.coerceIn(0f, 1f); multG = multG.coerceIn(0f, 1f); multB = multB.coerceIn(0f, 1f)
+			scrR = scrR.coerceIn(0f, 1f); scrG = scrG.coerceIn(0f, 1f); scrB = scrB.coerceIn(0f, 1f)
 			if (parentIdx >= 0) {
-				opacity *= rig.deformerOpacity[parentIdx]
+				opacity = (opacity * rig.deformerOpacity[parentIdx]).coerceIn(0f, 1f)
 				multR = (multR * rig.deformerMultiplyR[parentIdx]).coerceIn(0f, 1f)
 				multG = (multG * rig.deformerMultiplyG[parentIdx]).coerceIn(0f, 1f)
 				multB = (multB * rig.deformerMultiplyB[parentIdx]).coerceIn(0f, 1f)
@@ -835,12 +845,12 @@ public class EvaluationGraph private constructor(
 			keys[i] = if (!group.childIsGroup[i]) {
 				val mIdx = group.childIndex[i]
 				val doVal = if (mIdx >= 0) rig.meshDrawOrder[mIdx] else RigIR.DEFAULT_DRAW_ORDER.toFloat()
-				(doVal + 0.001f).toInt()
+				floor((doVal + 0.001f).toDouble()).toInt()
 			} else {
 				val cg = group.childGroups[i]!!
 				val cPartIdx = cg.partIndex
 				if (cPartIdx >= 0 && rig.partHasAnimatedDrawOrder[cPartIdx]) {
-					(rig.partDrawOrder[cPartIdx] + 0.001f).toInt()
+					floor((rig.partDrawOrder[cPartIdx] + 0.001f).toDouble()).toInt()
 				} else {
 					cg.staticDrawOrder
 				}
