@@ -2568,6 +2568,12 @@ internal class WorkspaceHost<V>(
             val pending = _pendingUntrustedPlugins.value
             val pendingBySha = pending?.plugins?.associateBy { it.sha256.lowercase() }.orEmpty()
             val descriptorsBySha = synchronized(embeddedPluginLock) {
+                val projectId = activeEmbeddedProjectId
+                val provider = activeEmbeddedProvider
+                if (projectId != null && provider != null) {
+                    provider.allowAll(normalizedTargets)
+                    pluginStore.registerProjectEmbeddedProvider(projectId, provider)
+                }
                 openedEmbeddedDescriptors.associateBy { it.sha256.lowercase() }
             }
             for (sha in normalizedTargets) {
@@ -2580,12 +2586,6 @@ internal class WorkspaceHost<V>(
                 )
             }
             synchronized(embeddedPluginLock) {
-                val projectId = activeEmbeddedProjectId
-                val provider = activeEmbeddedProvider
-                if (projectId != null && provider != null) {
-                    provider.allowAll(normalizedTargets)
-                    pluginStore.registerProjectEmbeddedProvider(projectId, provider)
-                }
                 val remaining = _pendingUntrustedPlugins.value?.plugins
                     ?.filterNot { it.sha256.lowercase() in normalizedTargets }
                     .orEmpty()

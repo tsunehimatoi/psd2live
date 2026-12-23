@@ -345,7 +345,36 @@ internal object WorkspaceDocumentEdits {
     private fun modifierTargetFor(kind: String, id: String): ModifierTarget? = when (kind) {
         "mesh", "art_mesh", "ART_MESH" -> ModifierTarget("mesh", id)
         "warp", "rotation", "warp_deformer", "rotation_deformer", "deformer" -> ModifierTarget("deformer", id)
+        "part", "PART" -> ModifierTarget("part", id)
         else -> null
+    }
+
+    private fun terminalTargetOf(command: JsonObject): ModifierTarget? {
+        overrideTargetOf(command)?.let { (k, i) -> modifierTargetFor(k, i)?.let { return it } }
+        val targetStr = command["target"]?.jsonPrimitive?.contentOrNull
+        if (!targetStr.isNullOrBlank()) {
+            val raw = targetStr.substringBefore(':', "")
+            val id = targetStr.substringAfter(':', "")
+            if (id.isNotBlank()) {
+                modifierTargetFor(raw, id)?.let { return it }
+            }
+        }
+        val destStr = command["destination"]?.jsonPrimitive?.contentOrNull
+        if (!destStr.isNullOrBlank()) {
+            val raw = destStr.substringBefore(':', "")
+            val id = destStr.substringAfter(':', "")
+            if (id.isNotBlank()) {
+                modifierTargetFor(raw, id)?.let { return it }
+            }
+        }
+        val meshId = command["mesh_id"]?.jsonPrimitive?.contentOrNull
+        if (!meshId.isNullOrBlank()) return ModifierTarget("mesh", meshId)
+        val kind = command["kind"]?.jsonPrimitive?.contentOrNull
+        val id = command["id"]?.jsonPrimitive?.contentOrNull
+        if (!kind.isNullOrBlank() && !id.isNullOrBlank()) {
+            modifierTargetFor(kind, id)?.let { return it }
+        }
+        return null
     }
 
     private fun overrideTargetOf(command: JsonObject): Pair<String, String>? {
@@ -425,7 +454,7 @@ internal object WorkspaceDocumentEdits {
             // Explicit "final" stage always writes into the visible terminal manual-adjustment stage
             // when active modifiers exist, rather than attaching overrides to an unrelated trailing modifier.
             if (stage == "final" && currentStack.instances.any { it.enabled }) {
-                overrideTargetOf(command)?.let { (k, i) -> modifierTargetFor(k, i)?.let(terminalTargets::add) }
+                terminalTargetOf(command)?.let(terminalTargets::add)
                 terminalCommands += command
                 continue
             }
@@ -463,7 +492,15 @@ internal object WorkspaceDocumentEdits {
             }
         }
         if (terminalCommands.isNotEmpty()) {
-            val (updated, terminalOwner) = ModifierAuthorEdits.ensureTerminal(currentStack, terminalTargets)
+            val effectiveTargets = terminalTargets.distinct().ifEmpty {
+                listOfNotNull(
+                    finalPuppet.drawables.firstOrNull { it.mesh != null }?.let { ModifierTarget("mesh", it.id.raw) }
+                        ?: finalPuppet.deformers.firstOrNull()?.let { ModifierTarget("deformer", it.id.raw) }
+                        ?: finalPuppet.parts.firstOrNull()?.let { ModifierTarget("part", it.id.raw) }
+                        ?: currentStack.instances.firstNotNullOfOrNull { it.targets.firstOrNull() },
+                )
+            }
+            val (updated, terminalOwner) = ModifierAuthorEdits.ensureTerminal(currentStack, effectiveTargets)
             currentStack = updated
             val rewritten = terminalCommands.map { cmd ->
                 if (GeneratedOverrides.isOverride(cmd)) JsonObject(cmd + ("generator" to JsonPrimitive("modifier:$terminalOwner"))) else cmd

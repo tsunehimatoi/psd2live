@@ -177,6 +177,9 @@ internal object WorkspaceModifierEdits {
         }
         // Rebuilding every candidate also validates batches. Order checks are cheap enough to fail before rebuilding.
         RigModifierAlgorithms.evaluator().validateOrder(next)
+        if (operation.operation == "modifier_move") {
+            validateAuthorMoveOrder(next, model)
+        }
         if (next == stack) return document
         val candidate = if (operation.operation == "modifier_move" && next != stack)
             movePhysicsOrder(document, model, next, requireNotNull(id)) else document
@@ -217,6 +220,54 @@ internal object WorkspaceModifierEdits {
             captureParameterProviders(instance.copy(config = JsonObject(
                 instance.config.filterKeys { it == "automatic_weights" } + config)), model)
         }
+
+    /** Prevents reordering an author/adjustments node ahead of a modifier that created an entity it edits. */
+    private fun validateAuthorMoveOrder(stack: RigModifierStack, model: RigPreviewModel) {
+        val reportEntries = model.rig.modifierReport?.get("entries")?.jsonArray.orEmpty()
+        if (reportEntries.isEmpty()) return
+        val creatorByEntity = HashMap<Pair<String, String>, String>()
+        for (row in reportEntries) {
+            val entry = row.jsonObject
+            val modifierId = entry["id"]?.jsonPrimitive?.contentOrNull ?: continue
+            for (item in entry["contributions"]?.jsonArray.orEmpty()) {
+                val obj = item.jsonObject
+                if (obj["change"]?.jsonPrimitive?.contentOrNull != "added") continue
+                val kind = obj["kind"]?.jsonPrimitive?.contentOrNull ?: continue
+                val entityId = obj["id"]?.jsonPrimitive?.contentOrNull ?: continue
+                creatorByEntity.putIfAbsent(kind to entityId, modifierId)
+            }
+        }
+        if (creatorByEntity.isEmpty()) return
+        val posById = stack.instances.withIndex().associate { it.value.id to it.index }
+        for ((index, instance) in stack.instances.withIndex()) {
+            if (!instance.enabled || instance.type != ModifierAuthorEdits.TYPE) continue
+            val referenced = LinkedHashSet<Pair<String, String>>()
+            for (t in instance.targets) referenced += t.kind to t.id
+            for (cmd in stack.overrides[instance.id].orEmpty()) {
+                cmd["mesh_id"]?.jsonPrimitive?.contentOrNull?.let { referenced += "mesh" to it }
+                cmd["deformer_id"]?.jsonPrimitive?.contentOrNull?.let { referenced += "deformer" to it }
+                cmd["parameter_id"]?.jsonPrimitive?.contentOrNull?.let { referenced += "parameter" to it }
+                cmd["part_id"]?.jsonPrimitive?.contentOrNull?.let { referenced += "part" to it }
+                cmd["bone_id"]?.jsonPrimitive?.contentOrNull?.let { referenced += "bone" to it }
+                cmd["target"]?.jsonPrimitive?.contentOrNull?.let { raw ->
+                    when {
+                        raw.startsWith("mesh:") -> referenced += "mesh" to raw.removePrefix("mesh:")
+                        raw.startsWith("deformer:") -> referenced += "deformer" to raw.removePrefix("deformer:")
+                        raw.startsWith("parameter:") -> referenced += "parameter" to raw.removePrefix("parameter:")
+                        raw.startsWith("part:") -> referenced += "part" to raw.removePrefix("part:")
+                        raw.startsWith("bone:") -> referenced += "bone" to raw.removePrefix("bone:")
+                    }
+                }
+            }
+            for ((kind, entityId) in referenced) {
+                val creator = creatorByEntity[kind to entityId] ?: continue
+                val creatorPos = posById[creator] ?: continue
+                if (stack.instances[creatorPos].enabled && creatorPos > index) {
+                    throw IllegalArgumentException("${instance.id} must follow $creator for $kind:$entityId")
+                }
+            }
+        }
+    }
 
     /** Moving a producer supersedes its captured group order while keeping ordinary groups in their slots. */
     private fun movePhysicsOrder(document: WorkspaceDocument, model: RigPreviewModel, stack: RigModifierStack, moved: String): WorkspaceDocument {

@@ -1124,6 +1124,8 @@ internal class RigModifierEvaluator(
             }
         }
         compare("glue", before.glues, after.glues) { it.id ?: "${it.meshA.length}:${it.meshA}${it.meshB}" }
+        compare("bone", before.bones, after.bones) { it.id }
+        compare("surfaceSlice", before.surfaceSlices, after.surfaceSlices) { it.id }
         compare("physics", before.physics.groups, after.physics.groups) { it.id }
         compare("motion", before.clips, after.clips) { it.id }
         if (before.parameterLinks != after.parameterLinks) add(ModifierContribution("relations", "parameter-links", ModifierChange.MODIFIED))

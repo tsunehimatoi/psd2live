@@ -25,7 +25,7 @@ internal object ModifierAuthorEdits {
         // Only its ordinary override journal modifies the current input, using the same replay as canvas edits.
         val empty = AppliedModifierNode.encode(RigIR(Canvas(1f, 1f), emptyList()))
         val node = AppliedModifierNode(empty, empty, instance.capability(provides = emptySet()), emptySet(), emptyMap(),
-            setOf("mesh", "deformer", "part", "parameter", "hierarchy", "relations"), null, reads = emptyList())
+            setOf("mesh", "deformer", "part", "parameter", "hierarchy", "relations", "bone", "surfaceSlice"), null, reads = emptyList())
         val attached = next.copy(appliedNodes = next.appliedNodes + (instance.id to node))
         return if (index == null) attached else attached.move(instance.id, index.coerceIn(0, attached.instances.lastIndex))
     }

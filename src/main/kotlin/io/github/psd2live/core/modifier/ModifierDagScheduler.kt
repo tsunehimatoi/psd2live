@@ -1,5 +1,6 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.format.model.Bone
 import io.github.psd2live.format.model.Clip
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Mesh
@@ -7,6 +8,7 @@ import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.Part
 import io.github.psd2live.format.model.PhysicsGroup
 import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.format.model.SurfaceSlice
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -250,6 +252,14 @@ internal object ModifierDagMerge {
         if (!okHitAreas) return null
         val (okFps, physicsFps) = mergeScalar(base.physics.fps, current.physics.fps, candidate.physics.fps)
         if (!okFps) return null
+        val (okGravityX, gravityX) = mergeScalar(base.physics.gravityX, current.physics.gravityX, candidate.physics.gravityX)
+        if (!okGravityX) return null
+        val (okGravityY, gravityY) = mergeScalar(base.physics.gravityY, current.physics.gravityY, candidate.physics.gravityY)
+        if (!okGravityY) return null
+        val (okWindX, windX) = mergeScalar(base.physics.windX, current.physics.windX, candidate.physics.windX)
+        if (!okWindX) return null
+        val (okWindY, windY) = mergeScalar(base.physics.windY, current.physics.windY, candidate.physics.windY)
+        if (!okWindY) return null
 
         val parameters = mergeKeyedList(base.parameters, current.parameters, candidate.parameters, Parameter::id) ?: return null
         val meshes = mergeKeyedList(base.meshes, current.meshes, candidate.meshes, Mesh::id) ?: return null
@@ -258,6 +268,8 @@ internal object ModifierDagMerge {
         val physicsGroups = mergeKeyedList(base.physics.groups, current.physics.groups, candidate.physics.groups, PhysicsGroup::id) ?: return null
         val clips = mergeKeyedList(base.clips, current.clips, candidate.clips, Clip::id) ?: return null
         val glues = mergeKeyedList(base.glues, current.glues, candidate.glues) { it.id ?: "${it.meshA.length}:${it.meshA}${it.meshB}" } ?: return null
+        val bones = mergeKeyedList(base.bones, current.bones, candidate.bones, Bone::id) ?: return null
+        val surfaceSlices = mergeKeyedList(base.surfaceSlices, current.surfaceSlices, candidate.surfaceSlices, SurfaceSlice::id) ?: return null
 
         return current.copy(
             canvas = canvas,
@@ -271,9 +283,18 @@ internal object ModifierDagMerge {
             deformers = deformers,
             meshes = meshes,
             glues = glues,
+            bones = bones,
+            surfaceSlices = surfaceSlices,
             renderRoot = renderRoot,
             textures = textures,
-            physics = current.physics.copy(fps = physicsFps, groups = physicsGroups),
+            physics = current.physics.copy(
+                fps = physicsFps,
+                groups = physicsGroups,
+                gravityX = gravityX,
+                gravityY = gravityY,
+                windX = windX,
+                windY = windY,
+            ),
             clips = clips,
             restPose = restPose,
             authoring = authoring,

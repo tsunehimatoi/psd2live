@@ -288,4 +288,72 @@ class LegacyMigrationAndManualStageTest {
         assertNull(frozen.document.rigEdits.skeleton, "Committed baked document must not retain stale legacy skeleton")
         assertNotNull(frozen.document.rigEdits.modifierStack)
     }
+
+    @Test fun bakeModePreservesUserMotionsAndFinalStageHandlesChannelOnlyAndPartEdits(): Unit = runBlocking {
+        val doc = legacyProject(withExtraChest = false, withSeeThrough = false, withUserMotion = true)
+        val builder = WorkspacePreviewBuilder()
+        val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { d, prev -> builder.build(d, prev) })
+        val commands = WorkspaceDocumentCommands(runtime)
+        runtime.install(runtime.state.value.state, "legacy-user-motion", doc, builder.build(doc))
+
+        val before = runtime.capture()
+        val preview = WorkspaceModifierConversion.preview(before.document, before.model, WorkspaceModifierConversion.Mode.BAKE)
+        assertTrue(preview.exactMatch, "Bake mode must preserve user motions and match IR exactly: fields=${preview.fields}")
+        assertTrue(preview.candidate.rigEdits.motionClips.any { it.id == "user_wave" }, "User motion clip must be preserved by bake mode")
+
+        commands.execute(
+            before.projectId, before.state, "Bake legacy",
+            listOf(WorkspaceDocumentOperation("modifier_convert", buildJsonObject { put("mode", "bake") })),
+            MutationAuthor.USER,
+        )
+        val meshId = runtime.capture().model.rig.puppet.drawables.first { it.mesh != null }.id.raw
+        val paramId = runtime.capture().model.rig.puppet.parameters.first().id.raw
+        val partId = runtime.capture().model.rig.puppet.parts.first().id.raw
+        val swing = RigSwingEdit.single("sw_final", "Swing Final", SwingKind.LATERAL, listOf(meshId), listOf("ParamSwFinal"))
+        commands.execute(
+            runtime.capture().projectId, runtime.capture().state, "Add swing",
+            listOf(
+                WorkspaceDocumentOperation("modifier_add", buildJsonObject {
+                    put("type", "swing"); put("id", "sw_final"); put("config", swing.toJson())
+                    putJsonArray("targets") { addJsonObject { put("kind", "mesh"); put("id", meshId) } }
+                }),
+            ),
+            MutationAuthor.USER,
+        )
+
+        // Channel-only set and part edits at edit_stage="final" must not fail with empty targets.
+        val snap = runtime.capture()
+        val afterMeshSetDoc = WorkspaceDocumentEdits.journal(
+            snap.document,
+            snap.model,
+            buildJsonArray {
+                addJsonObject {
+                    put("op", "set")
+                    put("edit_stage", "final")
+                    put("target", "mesh:$meshId")
+                    putJsonObject("key") { put(paramId, 0f) }
+                    putJsonObject("channels") { put("opacity", 0.5f) }
+                }
+            },
+        )
+        val stackAfterMesh = RigModifierStack.fromJson(afterMeshSetDoc.rigEdits.modifierStack!!)
+        assertTrue(stackAfterMesh.instances.any { it.type == ModifierAuthorEdits.TYPE && it.targets.isNotEmpty() })
+
+        // Part-level edit at edit_stage="final" also succeeds cleanly.
+        val afterPartSetDoc = WorkspaceDocumentEdits.journal(
+            afterMeshSetDoc,
+            builder.build(afterMeshSetDoc),
+            buildJsonArray {
+                addJsonObject {
+                    put("op", "set")
+                    put("edit_stage", "final")
+                    put("target", "part:$partId")
+                    putJsonObject("key") { put(paramId, 0f) }
+                    putJsonObject("channels") { put("opacity", 0.8f) }
+                }
+            },
+        )
+        val stackAfterPart = RigModifierStack.fromJson(afterPartSetDoc.rigEdits.modifierStack!!)
+        assertTrue(stackAfterPart.instances.any { it.type == ModifierAuthorEdits.TYPE && it.targets.any { t -> t.kind == "part" && t.id == partId } })
+    }
 }

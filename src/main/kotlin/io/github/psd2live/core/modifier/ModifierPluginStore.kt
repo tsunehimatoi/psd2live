@@ -178,7 +178,7 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
                     token.isNotBlank() && token.length <= 128 && token.none(Char::isISOControl)
                 }) { "Invalid plugin creates/modifies declaration" }
                 require(it.derivedOutputs.size <= 128 && it.derivedOutputs.distinct().size == it.derivedOutputs.size &&
-                    it.derivedOutputs.all { rule -> rule.kind in setOf("mesh", "deformer", "part", "parameter", "physics", "motion", "glue") &&
+                    it.derivedOutputs.all { rule -> rule.kind in setOf("mesh", "deformer", "part", "parameter", "physics", "motion", "glue", "bone", "surfaceSlice") &&
                         (rule.kind in it.writes || "*" in it.writes) }) { "Invalid derived output rules" }
                 ModifierPluginSchema.check(it.configSchema)
                 ModifierPluginSchema.validate(it.defaults, it.configSchema)
@@ -438,13 +438,19 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
             require(checked.reference.id == reference.id && checked.reference.version == reference.version) {
                 "Embedded plugin identity mismatch: expected ${reference.id}@${reference.version}"
             }
+            if (reference.dependencyDigests.isNotEmpty() && checked.reference.dependencyDigests.isNotEmpty()) {
+                require(checked.reference.dependencyDigests == reference.dependencyDigests) {
+                    "Embedded plugin dependency digests mismatch for ${reference.id}@${reference.version}"
+                }
+            }
             synchronized(lock) {
                 if (!Files.isDirectory(targetDir)) {
                     movePackage(packageDir, targetDir)
                 }
                 val materialized = checked.copy(
                     directory = targetDir,
-                    reference = checked.reference.copy(dependencyDigests = reference.dependencyDigests),
+                    reference = if (checked.reference.dependencyDigests.isNotEmpty()) checked.reference
+                    else checked.reference.copy(dependencyDigests = reference.dependencyDigests),
                 )
                 materializedEmbedded[sha256] = materialized
                 return materialized
@@ -540,7 +546,11 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
             ?: devArtifactResolver(reference)
             ?: resolveEmbeddedPlugin(reference)?.takeIf { it.isRunnable }?.entry
             ?: throw NoSuchElementException("Plugin reference is not installed, enabled, or trusted: ${reference.id}@${reference.version}")
-        require(inspectDirectory(entry.directory, entry.gitCommit).reference.copy(dependencyDigests = reference.dependencyDigests) == reference) { "Plugin contents changed after installation" }
+        val inspected = inspectDirectory(entry.directory, entry.gitCommit).reference
+        if (reference.dependencyDigests.isNotEmpty() && inspected.dependencyDigests.isNotEmpty()) {
+            require(inspected.dependencyDigests == reference.dependencyDigests) { "Plugin dependency digests changed after installation" }
+        }
+        require(inspected.copy(dependencyDigests = reference.dependencyDigests) == reference) { "Plugin contents changed after installation" }
         entry
     }
     fun workerPackage(reference: ModifierPluginReference): InstalledModifierPlugin {

@@ -12,6 +12,8 @@ internal object ModifierInputCache {
             deformers = if ("deformer" in kinds) rig.deformers else emptyList(),
             parts = if ("part" in kinds) rig.parts else emptyList(),
             glues = if ("glue" in kinds) rig.glues else emptyList(),
+            bones = if ("bone" in kinds) rig.bones else emptyList(),
+            surfaceSlices = if ("surfaceSlice" in kinds) rig.surfaceSlices else emptyList(),
             clips = if ("motion" in kinds) rig.clips else emptyList(),
             physics = if ("physics" in kinds) rig.physics else io.github.psd2live.format.model.Physics(),
             textures = if ("textures" in kinds) rig.textures else io.github.psd2live.format.model.Textures(),
@@ -33,13 +35,15 @@ internal object ModifierInputCache {
             "physics" -> rig.physics
             "motion" -> rig.clips
             "glue" -> rig.glues
+            "bone" -> rig.bones
+            "surfaceSlice" -> rig.surfaceSlices
             "textures" -> rig.textures
             "hierarchy" -> listOf(rig.rootPart, rig.rootChildren, rig.parameterTree, rig.renderRoot)
             "relations" -> listOf(rig.parameterLinks, rig.parameterRoles, rig.meshes)
             else -> rig
         } } + listOf(rig.canvas, rig.restPose, rig.authoring, rig.advanced, rig.hitAreas)
     }
-    private val known = setOf("mesh", "deformer", "part", "parameter", "physics", "motion", "glue", "textures", "hierarchy", "relations")
+    private val known = setOf("mesh", "deformer", "part", "parameter", "physics", "motion", "glue", "bone", "surfaceSlice", "textures", "hierarchy", "relations")
 
     /** Replace only changed components; untouched components always come from the actual upstream input. */
     class Patch(before: RigIR, after: RigIR) {
@@ -59,6 +63,8 @@ internal object ModifierInputCache {
         private val deformers = Field(before.deformers, after.deformers)
         private val meshes = Field(before.meshes, after.meshes)
         private val glues = Field(before.glues, after.glues)
+        private val bones = Field(before.bones, after.bones)
+        private val surfaceSlices = Field(before.surfaceSlices, after.surfaceSlices)
         private val renderRoot = Field(before.renderRoot, after.renderRoot)
         private val textures = Field(before.textures, after.textures)
         private val physics = Field(before.physics, after.physics)
@@ -80,6 +86,8 @@ internal object ModifierInputCache {
             deformers = deformers.apply(current.deformers),
             meshes = meshes.apply(current.meshes),
             glues = glues.apply(current.glues),
+            bones = bones.apply(current.bones),
+            surfaceSlices = surfaceSlices.apply(current.surfaceSlices),
             renderRoot = renderRoot.apply(current.renderRoot),
             textures = textures.apply(current.textures),
             physics = physics.apply(current.physics),

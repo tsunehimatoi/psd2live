@@ -19,9 +19,22 @@ internal object SkeletonSkinModifier {
     fun definition(source: RigModifierSource?) = RigModifierDefinition(
         type = TYPE, version = 1,
         composableKinds = setOf("mesh", "deformer", "bone", "part", "parameter", "glue", "vertex_group", "hierarchy"),
-        authorContext = {
+        authorContext = { instance ->
             ModifierAlgorithmContext(buildJsonObject {
                 source?.config?.rigEdits?.skeleton?.let { put("skeleton", bakeSpec(it).toJson()) }
+                if (source != null) {
+                    val downstream = downstreamOverridesFor(source.stack, instance.id)
+                    if (downstream.isNotEmpty()) {
+                        val counts = SkeletonCanvasSkin.addressedCounts(downstream)
+                        if (counts.isNotEmpty()) {
+                            putJsonObject("downstreamCounts") {
+                                for ((id, set) in counts.toSortedMap()) {
+                                    put(id, JsonArray(set.sorted().map(::JsonPrimitive)))
+                                }
+                            }
+                        }
+                    }
+                }
             })
         },
         plugin = ModifierAlgorithmPlugin { input, instance, checkpoint ->
@@ -31,7 +44,7 @@ internal object SkeletonSkinModifier {
                 checkpoint()
                 val model = RigBuildProfile.stage("skeleton: read puppet") { RigIrMapper.fromIr(input) }
                 val binding = bindingInput(model, author, skel)
-                val puppet = skin(model, binding, author)
+                val puppet = skin(model, binding, author, instance.id)
                 val available = puppet.parameters.mapTo(hashSetOf()) { it.id.raw }
                 val claimed = input.physics.groups.flatMapTo(hashSetOf()) { group -> Physics3Json.setting(group).outputParameters }
                 val rules = if (author.stack.meshOnlyExport || instance.config["followPhysics"]?.jsonPrimitive?.booleanOrNull == false) emptyList()
@@ -71,7 +84,16 @@ internal object SkeletonSkinModifier {
         return SkeletonBindingInput(spec, context.bodyFrame, frames)
     }
 
-    private fun skin(model: PuppetModel, binding: SkeletonBindingInput, source: RigModifierSource): PuppetModel {
+    private fun downstreamOverridesFor(stack: RigModifierStack, instanceId: String): List<JsonObject> {
+        val skinIndex = stack.instances.indexOfFirst { it.id == instanceId }
+            .takeIf { it >= 0 }
+            ?: stack.instances.indexOfFirst { it.type == TYPE && it.enabled }.coerceAtLeast(0)
+        return stack.instances.drop(skinIndex)
+            .filter { it.enabled }
+            .flatMap { stack.overrides[it.id].orEmpty() }
+    }
+
+    private fun skin(model: PuppetModel, binding: SkeletonBindingInput, source: RigModifierSource, instanceId: String): PuppetModel {
         val spec = binding.canonicalSpec()
         val config = source.config
         val frames = binding.frames
@@ -81,9 +103,7 @@ internal object SkeletonSkinModifier {
         // Public carriers are replaced by the anatomical hierarchy. Keep authored and instance-local parents.
         val carried = canonical.drawables.filter { it.id.raw in bound && it.parentDeformerId != null && it.parentDeformerId !in frameIds }
             .mapTo(hashSetOf()) { it.id.raw }
-        val skinIndex = source.stack.instances.indexOfFirst { it.type == TYPE }.coerceAtLeast(0)
-        val downstreamOverrides = source.stack.instances.drop(skinIndex)
-            .flatMap { source.stack.overrides[it.id].orEmpty() }
+        val downstreamOverrides = downstreamOverridesFor(source.stack, instanceId)
         val locked = RigBuilder.handEditedTopology(config) +
             SkeletonCanvasSkin.lockedTopology(canonical, config.rigEdits, carried, downstreamOverrides)
         val remap = RigModelIdRemap(deformers = frames)

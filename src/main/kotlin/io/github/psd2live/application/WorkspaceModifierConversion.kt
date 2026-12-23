@@ -120,7 +120,7 @@ internal object WorkspaceModifierConversion {
         val compiled = RigIrCompiler.compile(model, tileArt = true, simulations = true)
         val activePhysics = PhysicsCatalog.active(model)
         val activeIds = activePhysics.mapTo(HashSet()) { it.id }
-        val dormantPhysics = document.rigEdits.physicsEdits.filter { it.id !in activeIds && it.id in document.rigEdits.disabledPhysicsIds }
+        val dormantPhysics = document.rigEdits.physicsEdits.filter { it.id !in activeIds }
         val bakedPhysics = activePhysics + dormantPhysics
         val physicsOrder = (activePhysics.map { it.id } + document.rigEdits.physicsOrder).distinct()
 
@@ -159,7 +159,7 @@ internal object WorkspaceModifierConversion {
             )
         }
         val activeClipIds = bakedClips.mapTo(HashSet()) { it.id }
-        val dormantClips = document.rigEdits.motionClips.filter { !it.enabled && it.id !in activeClipIds }
+        val dormantClips = document.rigEdits.motionClips.filter { it.id !in activeClipIds }
         val allClips = (bakedClips + dormantClips).distinctBy { it.id }
         val rawById = compiled.clips.associateBy { it.id }
         val motionSources = document.rigEdits.motionSources.filterKeys { id -> allClips.any { it.id == id } }.toMutableMap()
@@ -228,11 +228,14 @@ internal object WorkspaceModifierConversion {
     internal fun capture(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
         val config = model.config
         val ordinaryOnly = config.meshOnly || config.rigEdits.importedCmo3 != null
-        val stack = if (ordinaryOnly) {
-            dynamics(model, RigModifierStack(meshOnlyExport = config.meshOnly)).withSkeleton(config.rigEdits.skeleton)
-        } else {
-            val baseStack = dynamics(model, bindings(model, includeSeeThrough = false)).withSkeleton(config.rigEdits.skeleton)
-            appendSeeThrough(model, baseStack)
+        val checkpointedLegacy = !ordinaryOnly && document.rigEdits.checkpointIndex >= 0
+        val stack = when {
+            ordinaryOnly -> dynamics(model, RigModifierStack(meshOnlyExport = config.meshOnly)).withSkeleton(config.rigEdits.skeleton)
+            checkpointedLegacy -> addPresetPhysicsAndMotions(model, dynamics(model, RigModifierStack(meshOnlyExport = config.meshOnly)))
+            else -> {
+                val baseStack = dynamics(model, bindings(model, includeSeeThrough = false)).withSkeleton(config.rigEdits.skeleton)
+                appendSeeThrough(model, baseStack)
+            }
         }
         val journal = document.rigEdits.authoringJournal
         val candidateJournal = if (ordinaryOnly && config.rigEdits.importedCmo3 == null) {
@@ -244,7 +247,12 @@ internal object WorkspaceModifierConversion {
         } }
         val settings = if (generatedArt) AtlasArrangementCodec.with(document.settings, AtlasLayout.frozen(model.atlas)) else document.settings
         return document.copy(settings = settings, rigEdits = document.rigEdits.copy(
-            modifierStack = stack.toJson(), authoringJournal = candidateJournal, swingEdits = emptyList(), simEdits = emptyList(),
+            modifierStack = stack.toJson(),
+            authoringJournal = candidateJournal,
+            skeleton = if (checkpointedLegacy) null else document.rigEdits.skeleton,
+            swingEdits = emptyList(),
+            simEdits = emptyList(),
+            interiorEffects = emptyList(),
             physicsOrder = (PhysicsCatalog.active(model).map { it.id } + document.rigEdits.physicsOrder).distinct()))
     }
 
@@ -458,6 +466,23 @@ internal object WorkspaceModifierConversion {
             }
             capture(spec, config.recipe.modules[module.id]?.version ?: module.version, values)
             modules.remove(spec)
+        }
+        return addPresetPhysicsAndMotions(model, stack, targets)
+    }
+
+    private fun addPresetPhysicsAndMotions(
+        model: RigPreviewModel,
+        initial: RigModifierStack,
+        explicitTargets: List<ModifierTarget>? = null,
+    ): RigModifierStack {
+        val config = model.config
+        val targets = explicitTargets ?: model.rig.puppet.drawables
+            .filter { it.mesh != null }
+            .map { ModifierTarget("mesh", it.id.raw) }
+        if (targets.isEmpty()) return initial
+        var stack = initial
+        fun add(type: String, version: Int, config: JsonObject, outputAliases: Map<String, String> = emptyMap()) {
+            stack = stack.add(type, version, targets, config, presetGroup = "converted", outputAliases = outputAliases)
         }
         val authoredPhysics = config.rigEdits.physicsEdits.mapTo(HashSet()) { it.id }
         for (group in PhysicsCatalog.active(model)) {

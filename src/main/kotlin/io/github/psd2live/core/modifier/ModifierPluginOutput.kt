@@ -12,8 +12,8 @@ internal object ModifierPluginOutput {
         "parameter_add", "mesh_opacity", "mesh_positions", "mesh_masked_by", "mesh_clone", "mesh_channel_grid_set", "structure", "set", "parameter_keys", "delete", "copy", "warp",
         "canvas_geometry", "canvas_topology", "canvas_create_warp", "canvas_create_rotation", "canvas_create_glue", "canvas_glue_edit",
         "path_put", "path_delete", "vertex_group_put", "vertex_group_delete")
-    val components = setOf("mesh", "deformer", "part", "parameter", "physics", "motion", "glue", "textures", "hierarchy", "relations",
-        "canvas", "authoring", "advanced", "hit_areas", "rest_pose", "*")
+    val components = setOf("mesh", "deformer", "part", "parameter", "physics", "motion", "glue", "bone", "surfaceSlice",
+        "textures", "hierarchy", "relations", "canvas", "authoring", "advanced", "hit_areas", "rest_pose", "*")
     fun sidecars(before: RigIR, after: RigIR): List<ModifierContribution> = buildList {
         fun changed(kind: String, id: String, a: Any?, b: Any?) {
             if (a != b) add(ModifierContribution(kind, id, ModifierChange.MODIFIED))
@@ -27,6 +27,10 @@ internal object ModifierPluginOutput {
         changed("hierarchy", "render-root", before.renderRoot, after.renderRoot)
         changed("hierarchy", "root-part", before.rootPart, after.rootPart)
         changed("physics", "fps", before.physics.fps, after.physics.fps)
+        changed("physics", "gravity-x", before.physics.gravityX, after.physics.gravityX)
+        changed("physics", "gravity-y", before.physics.gravityY, after.physics.gravityY)
+        changed("physics", "wind-x", before.physics.windX, after.physics.windX)
+        changed("physics", "wind-y", before.physics.windY, after.physics.windY)
     }
     fun apply(rig: RigIR, instance: RigModifierInstance, algorithm: ModifierPluginAlgorithm, commands: JsonArray, checkpoint: () -> Unit): RigIR =
         apply(rig, instance, algorithm, commands, checkpoint, emptyList())
@@ -275,6 +279,10 @@ internal object ModifierPluginOutput {
         field("hierarchy", rig.renderRoot, output.renderRoot)
         field("hierarchy", rig.rootPart, output.rootPart)
         field("physics", rig.physics.fps, output.physics.fps)
+        field("physics", rig.physics.gravityX, output.physics.gravityX)
+        field("physics", rig.physics.gravityY, output.physics.gravityY)
+        field("physics", rig.physics.windX, output.physics.windX)
+        field("physics", rig.physics.windY, output.physics.windY)
         require(declaredParameters.map { it.id }.distinct().size == declaredParameters.size) { "Duplicate captured shared parameter" }
         val approved = declaredParameters.associateBy { it.id }
         val existing = rig.parameters.mapTo(HashSet()) { it.id }

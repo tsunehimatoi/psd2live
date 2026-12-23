@@ -146,7 +146,10 @@ internal class InProcessPluginRuntime(
                 } else {
                     try {
                         findClass(name)
-                    } catch (_: ClassNotFoundException) {
+                    } catch (missing: ClassNotFoundException) {
+                        if (name.startsWith("io.github.psd2live.")) {
+                            throw ClassNotFoundException("Plugin classloader blocked access to host-internal class: $name", missing)
+                        }
                         parent.loadClass(name)
                     }
                 }
