@@ -237,9 +237,104 @@ internal data class RigModifierStack(
         },
             appliedNodes = appliedNodes + authorNodes.mapValues { (_, node) ->
                 node.copy(capability = node.capability.copy(targets = retarget(node.capability.targets)))
-            }, overrides = overrides.mapValues { (id, commands) ->
+            },
+            overrides = overrides.mapValues { (id, commands) ->
                 if (id in appliedNodes && id !in authorNodes) commands else commands.map(::rewrite)
+            },
+            pendingWeightEdits = if (meshes.isEmpty()) pendingWeightEdits else pendingWeightEdits.mapValues { (_, list) ->
+                list.map { item -> meshes[item.mesh]?.let { item.copy(mesh = it) } ?: item }
+            },
+        )
+    }
+
+    /** Forward parameter ID renames across modifier provider maps and embedded physics/swing/motion/simulation configs. */
+    fun forwardParameters(parameters: Map<String, String>): RigModifierStack {
+        if (parameters.isEmpty()) return this
+        fun remapParam(id: String): String = parameters[id] ?: id
+        fun forwardPhysicsJson(raw: JsonObject): JsonObject =
+            io.github.psd2live.core.RigIdConversion.forward(
+                io.github.psd2live.algorithms.physics.RigPhysicsEdit.fromJson(raw),
+                parameters,
+            ).toJson()
+        fun forwardConfig(type: String, config: JsonObject): JsonObject = when (type) {
+            "physics" -> runCatching { forwardPhysicsJson(config) }.getOrDefault(config)
+            "swing" -> runCatching {
+                val sw = io.github.psd2live.algorithms.swing.RigSwingEdit.fromJson(config)
+                if (sw.parameterIds.none { it in parameters }) config
+                else sw.copy(motions = sw.motions.map { m -> m.copy(parameterIds = m.parameterIds.map(::remapParam)) }).toJson()
+            }.getOrDefault(config)
+            "motion" -> runCatching {
+                val clip = io.github.psd2live.core.MotionClips.fromJson(config)
+                val nextCurves = clip.curves.map { c -> if (c.parameterId in parameters) c.copy(parameterId = remapParam(c.parameterId)) else c }
+                val nextRanges = clip.capturedRanges.entries.associate { (k, v) -> remapParam(k) to v }
+                val nextRoles = clip.parameterRoles.mapValues { (_, ids) -> ids.map(::remapParam) }
+                if (nextCurves == clip.curves && nextRanges == clip.capturedRanges && nextRoles == clip.parameterRoles) config
+                else io.github.psd2live.core.MotionClips.toJson(clip.copy(curves = nextCurves, capturedRanges = nextRanges, parameterRoles = nextRoles))
+            }.getOrDefault(config)
+            "simulation" -> forwardSimulationParameters(config, parameters)
+            else -> config
+        }
+        return copy(
+            instances = instances.map { instance ->
+                if (instance.id in appliedNodes) instance
+                else {
+                    val nextProviders = if (instance.parameterProviders.keys.none { it in parameters }) instance.parameterProviders
+                    else instance.parameterProviders.entries.associate { (k, v) -> remapParam(k) to v }
+                    val nextConfig = forwardConfig(instance.type, instance.config)
+                    if (nextProviders === instance.parameterProviders && nextConfig === instance.config) instance
+                    else instance.copy(parameterProviders = nextProviders, config = nextConfig)
+                }
+            },
+            appliedCapabilities = appliedCapabilities.map { cap ->
+                val nextConfig = forwardConfig(cap.type, cap.config)
+                if (nextConfig === cap.config) cap else cap.copy(config = nextConfig)
+            },
+        )
+    }
+
+    private fun forwardSimulationParameters(config: JsonObject, parameters: Map<String, String>): JsonObject {
+        fun remap(id: String) = parameters[id] ?: id
+        val updated = config.toMutableMap()
+        (config["inputs"] as? JsonArray)?.let { arr ->
+            updated["inputs"] = JsonArray(arr.map { el ->
+                val obj = el as? JsonObject ?: return@map el
+                val p = (obj["parameter"] as? JsonPrimitive)?.contentOrNull ?: return@map el
+                if (p in parameters) JsonObject(obj + ("parameter" to JsonPrimitive(remap(p)))) else el
             })
+        }
+        (config["input_ranges"] as? JsonObject)?.let { ranges ->
+            if (ranges.keys.any { it in parameters }) updated["input_ranges"] = JsonObject(ranges.entries.associate { (k, v) -> remap(k) to v })
+        }
+        (config["static_inputs"] as? JsonArray)?.let { arr ->
+            updated["static_inputs"] = JsonArray(arr.map { el ->
+                val p = (el as? JsonPrimitive)?.contentOrNull
+                if (p != null && p in parameters) JsonPrimitive(remap(p)) else el
+            })
+        }
+        (config["force_inputs"] as? JsonArray)?.let { arr ->
+            updated["force_inputs"] = JsonArray(arr.map { el ->
+                val p = (el as? JsonPrimitive)?.contentOrNull
+                if (p != null && p in parameters) JsonPrimitive(remap(p)) else el
+            })
+        }
+        (config["output_names"] as? JsonObject)?.let { names ->
+            if (names.keys.any { it in parameters }) updated["output_names"] = JsonObject(names.entries.associate { (k, v) -> remap(k) to v })
+        }
+        (config["outputs"] as? JsonObject)?.let { outs ->
+            updated["outputs"] = JsonObject(outs.entries.associate { (k, v) ->
+                val obj = v as? JsonObject
+                val idVal = (obj?.get("id") as? JsonPrimitive)?.contentOrNull
+                val nextVal = if (obj != null && idVal != null && idVal in parameters) JsonObject(obj + ("id" to JsonPrimitive(remap(idVal)))) else v
+                remap(k) to nextVal
+            })
+        }
+        (config["bake"] as? JsonObject)?.let { bakeObj ->
+            runCatching {
+                val bake = io.github.psd2live.algorithms.simulation.SimBakeResult.fromJson(bakeObj)
+                updated["bake"] = io.github.psd2live.core.RigIdConversion.forwardBake(bake, emptyMap(), parameters).toJson()
+            }
+        }
+        return JsonObject(updated)
     }
 
     private fun retargetSimulation(config: JsonObject, source: String, back: String, glueKeys: Map<String, String>): JsonObject {
@@ -257,10 +352,26 @@ internal data class RigModifierStack(
             })
         }
         retargetObjects("obstacles", "mesh", sourceId, backId)
+        retargetObjects("walls", "mesh", sourceId, backId)
         retargetObjects(io.github.psd2live.core.sim.SimTextureDirections.FIELD, "mesh", sourceId, backId)
+        retargetObjects(io.github.psd2live.core.sim.SimCollisionPaint.FIELD, "mesh", sourceId, backId)
         retargetObjects("automatic_weights", "target", JsonPrimitive("mesh:$source"), JsonPrimitive("mesh:$back"))
         (config["glue_roles"] as? JsonObject)?.let { roles ->
-            updated["glue_roles"] = JsonObject(roles.mapKeys { glueKeys[it.key] ?: it.key })
+            updated["glue_roles"] = JsonObject(roles.mapKeys { (key, _) ->
+                glueKeys[key] ?: key.split('|').let { parts ->
+                    if (parts.size == 2 && (parts[0] == source || parts[1] == source)) {
+                        val a = if (parts[0] == source) back else parts[0]
+                        val b = if (parts[1] == source) back else parts[1]
+                        if (a <= b) "$a|$b" else "$b|$a"
+                    } else key
+                }
+            })
+        }
+        (config["bake"] as? JsonObject)?.let { bakeObj ->
+            runCatching {
+                val bake = io.github.psd2live.algorithms.simulation.SimBakeResult.fromJson(bakeObj)
+                updated["bake"] = io.github.psd2live.core.RigIdConversion.forwardBake(bake, mapOf(source to back), emptyMap()).toJson()
+            }
         }
         return JsonObject(updated)
     }

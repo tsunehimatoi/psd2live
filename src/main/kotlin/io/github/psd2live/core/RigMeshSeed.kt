@@ -108,6 +108,39 @@ internal object RigMeshSeed {
         }.toSortedMap()
     }
 
+    /**
+     * Stable `layerId -> drawableId` pins combining [existing] pins, solidified [seeds], and single-mesh layers of [model].
+     * Existing pins take precedence so tag edits, layer reorders, and sibling deletions never renumber any generated mesh.
+     */
+    fun pinnedDrawableIds(
+        model: RigPreviewModel,
+        existing: Map<String, String> = model.config.rigEdits.splitDrawableIds,
+        seeds: Map<String, JsonObject> = model.config.rigEdits.meshSeeds,
+        validLayerIds: Set<String>? = null,
+    ): Map<String, String> {
+        fun allowed(layerId: String): Boolean =
+            !MouthLipLayer.isLipId(layerId) &&
+                (validLayerIds == null || layerId in validLayerIds || validLayerIds.any { layerId.startsWith("$it:") })
+
+        val merged = LinkedHashMap<String, String>()
+        for ((layerId, seed) in seeds) {
+            if (!allowed(layerId)) continue
+            seed["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { merged[layerId] = it }
+        }
+        val owned = model.stableLayerIdByDrawableId.entries.groupBy({ it.value }, { it.key })
+        for ((layerId, meshes) in owned) {
+            if (meshes.size == 1 && allowed(layerId) && layerId !in merged) {
+                merged[layerId] = meshes.single()
+            }
+        }
+        for ((layerId, drawableId) in existing) {
+            if (allowed(layerId) && drawableId.isNotBlank()) {
+                merged[layerId] = drawableId
+            }
+        }
+        return merged.toSortedMap()
+    }
+
     /** Effective recipe config for solidifying base meshes: enables `fittedLid` density when fitted bindings are active. */
     fun seedRecipeConfig(config: PipelineConfig, stack: io.github.psd2live.core.modifier.RigModifierStack?): PipelineConfig {
         if (stack == null) return config

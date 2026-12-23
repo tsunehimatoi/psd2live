@@ -61,16 +61,18 @@ internal class WorkspacePreviewBuilder(
      * one. A layer's mesh keeps its ID for good once pinned; new layers get theirs when they first generate.
      */
     private fun pinnedIdentities(document: WorkspaceDocument, current: RigPreviewModel, config: io.github.psd2live.document.PipelineConfig): WorkspaceDocument {
-        if (!pipeline.materializable(current.config) || !pipeline.materializable(config)) return document
+        if (!document.layout.generation.generated || current.config.rigEdits.importedCmo3 != null || config.rigEdits.importedCmo3 != null) return document
+        if (document.rigEdits.modifierStack == null && current.config.rigEdits.modifierStack == null &&
+            (!pipeline.materializable(current.config) || !pipeline.materializable(config))) return document
         val layers = document.source.layers.mapTo(HashSet()) { it.id.raw }
-        val sameLayers = current.analysis.source.layers.size == layers.size && current.analysis.source.layers.all { it.id.raw in layers }
-        if (sameLayers && !RigGenerationChange.changed(current, config)) return document
+        val sameLayers = current.analysis.source.layers.size == document.source.layers.size &&
+            current.analysis.source.layers.zip(document.source.layers).all { (a, b) -> a.id == b.id && a.order == b.order }
+        if (sameLayers && current.config.layerOverrides == config.layerOverrides &&
+            (document.rigEdits.modifierStack != null || !RigGenerationChange.changed(current, config))) return document
         val pins = document.rigEdits.splitDrawableIds
-        val owned = current.stableLayerIdByDrawableId.entries.groupBy({ it.value }, { it.key })
-        val added = owned.filter { (layer, meshes) -> layer !in pins && meshes.size == 1 &&
-            (layer in layers || layers.any { layer.startsWith("$it:") }) }.mapValues { it.value.single() }
-        if (added.isEmpty()) return document
-        return document.copy(rigEdits = document.rigEdits.copy(splitDrawableIds = pins + added))
+        val merged = io.github.psd2live.core.RigMeshSeed.pinnedDrawableIds(current, pins, document.rigEdits.meshSeeds, layers)
+        if (merged == pins) return document
+        return document.copy(rigEdits = document.rigEdits.copy(splitDrawableIds = merged))
     }
 
     /**
@@ -80,7 +82,10 @@ internal class WorkspacePreviewBuilder(
         return normalizeGenerated(input, current)
     }
 
-    private suspend fun normalizeGenerated(input: WorkspaceDocument, current: RigPreviewModel): WorkspaceDocument {
+    private suspend fun normalizeGenerated(rawInput: WorkspaceDocument, current: RigPreviewModel): WorkspaceDocument {
+        val input = if (rawInput.rigEdits.modifierStack != null || current.config.rigEdits.modifierStack != null) {
+            pinnedIdentities(rawInput, current, rawInput.config())
+        } else rawInput
         // Modifier edits own their generation boundary; never fold a reordered stack into a legacy regeneration.
         if (input.rigEdits.modifierStack != null || current.config.rigEdits.modifierStack != null) {
             val config = input.config()

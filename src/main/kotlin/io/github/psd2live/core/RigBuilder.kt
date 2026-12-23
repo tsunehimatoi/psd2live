@@ -1659,8 +1659,9 @@ object RigBuilder {
 	 * journal itself says which naming it speaks. Empty when the document was never split.
 	 */
 	private fun splitStableDrawableIds(inputAnalysis: PipelineAnalysis, config: PipelineConfig): Map<String, DrawableId> {
-		if (config.rigEdits.splitDrawableIds.isNotEmpty()) {
-			return config.rigEdits.splitDrawableIds.mapValues { DrawableId(it.value) }
+		if (config.rigEdits.splitDrawableIds.isNotEmpty() || config.rigEdits.meshSeeds.isNotEmpty()) {
+			val fromSeeds = RigMeshSeed.layers(config.rigEdits).mapValues { it.value.drawableId }
+			return fromSeeds + config.rigEdits.splitDrawableIds.mapValues { DrawableId(it.value) }
 		}
 		val splitBaselineIds = config.rigEdits.splitBaselineLayerIds
 		val splitNamed = config.rigEdits.referencesSplitDrawable() ||
@@ -1829,7 +1830,7 @@ object RigBuilder {
 			val (parentId, parentFrame) = context.parentAndFrame(layer, config)
 			val id = stableDrawableIds[layer.source.id.raw]
 				?: if (stableDrawableIds.isEmpty()) uniqueDrawableId(layer, idCounts)
-				else if (config.rigEdits.splitDrawableIds.isNotEmpty()) {
+				else if (config.rigEdits.splitDrawableIds.isNotEmpty() || config.rigEdits.meshSeeds.isNotEmpty()) {
 					var candidate = uniqueDrawableId(layer, idCounts)
 					while (candidate in reservedDrawableIds) candidate = uniqueDrawableId(layer, idCounts)
 					candidate

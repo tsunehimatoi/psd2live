@@ -71,23 +71,32 @@ internal object WorkspaceGenerationEdits {
             layout = seed.layout.copy(generation = WorkspaceGeneration.Generated.copy(
                 refreshLayerIds = generation.refreshLayerIds - refreshed)),
         )
-        if (group == "none") return candidate
         val stack = RigModifierStack.fromJson(requireNotNull(candidate.rigEdits.modifierStack))
-        if (group == WorkspaceModifierPlan.RECOMMENDED_GROUP && stack.instances.isEmpty() && stack.appliedCapabilities.isEmpty())
+        if (group == WorkspaceModifierPlan.RECOMMENDED_GROUP && stack.instances.isEmpty() && stack.appliedCapabilities.isEmpty() && group != "none")
             return WorkspacePresetSwitch.apply(candidate, "modern", work)
+        val built = PSD2LivePipeline().buildPreview(candidate.source, candidate.config())
+        val solidifiedCandidate = if (candidate.rigEdits.importedCmo3 == null) {
+            val unseeded = built.analysis.layers.mapNotNull { layer ->
+                layer.source.id.raw.takeIf { layer.opaquePixels > 0 && it !in candidate.rigEdits.meshSeeds && it !in candidate.layout.referenceLayerIds }
+            }.toSet()
+            val newSeeds = if (unseeded.isEmpty()) emptyMap()
+            else RigMeshSeed.captureNeutral(built, RigMeshSeed.seedRecipeConfig(built.config, stack), layers = unseeded)
+            val allSeeds = candidate.rigEdits.meshSeeds + newSeeds
+            val allPins = RigMeshSeed.pinnedDrawableIds(built, candidate.rigEdits.splitDrawableIds, allSeeds)
+            candidate.copy(rigEdits = candidate.rigEdits.copy(meshSeeds = allSeeds, splitDrawableIds = allPins))
+        } else candidate
+        if (group == "none") return solidifiedCandidate
         val covered = (stack.instances.filter { it.type == RigSourceModifiers.SCAFFOLD }.flatMap { it.targets } +
             stack.appliedCapabilities.filter { it.type == RigSourceModifiers.SCAFFOLD }.flatMap { it.targets }).mapTo(HashSet()) { it.id }
-        // Use the candidate's classifications and mesh seeds, not the stale pre-generation preview.
-        val built = PSD2LivePipeline().buildPreview(candidate.source, candidate.config())
         val targets = built.rig.puppet.drawables.filter { it.mesh != null && it.id.raw !in covered &&
-            built.rig.ownLayerIdByDrawableId[it.id.raw]?.let { layer -> layer !in candidate.layout.referenceLayerIds } == true }
-        if (targets.isEmpty()) return candidate
+            built.rig.ownLayerIdByDrawableId[it.id.raw]?.let { layer -> layer !in solidifiedCandidate.layout.referenceLayerIds } == true }
+        if (targets.isEmpty()) return solidifiedCandidate
         val skin = stack.instances.singleOrNull { it.type == SkeletonSkinModifier.TYPE && it.id !in stack.appliedNodes }
         val next = WorkspaceModifierPlan.plan(built, stack, buildJsonObject {
             put("group", group)
             putJsonArray("targets") { targets.forEach { addJsonObject { put("kind", "mesh"); put("id", it.id.raw) } } }
         }).first
-        return candidate.copy(rigEdits = candidate.rigEdits.copy(modifierStack = (if (skin == null) next else {
+        return solidifiedCandidate.copy(rigEdits = solidifiedCandidate.rigEdits.copy(modifierStack = (if (skin == null) next else {
             val later = next.instances.filterNot { it.id == skin.id }.indexOfFirst {
                 it.type in setOf("geometry.bend", "simulation", "swing", "physics", "motion") || it.type.startsWith("shadow.")
             }

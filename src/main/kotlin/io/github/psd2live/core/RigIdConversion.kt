@@ -1,6 +1,12 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*
+import io.github.psd2live.algorithms.simulation.*
+import io.github.psd2live.algorithms.swing.*
+import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.document.*
+import io.github.psd2live.document.interior.NativeInteriorEffect
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.*
 
@@ -188,6 +194,243 @@ internal object RigIdConversion {
 		if (renames.isEmpty() || edit.parameters.none { it in renames }) edit
 		else edit.copy(inputs = edit.inputs.map { it.copy(parameter = renames[it.parameter] ?: it.parameter) },
 			outputs = edit.outputs.map { it.copy(parameter = renames[it.parameter] ?: it.parameter) })
+
+	fun forwardTargetRef(ref: RigTargetRef, meshes: Map<String, String>, deformers: Map<String, String>, parts: Map<String, String>): RigTargetRef = when (ref.kind) {
+		RigTargetKind.ART_MESH -> meshes[ref.id]?.let { ref.copy(id = it) } ?: ref
+		RigTargetKind.WARP_DEFORMER, RigTargetKind.ROTATION_DEFORMER -> deformers[ref.id]?.let { ref.copy(id = it) } ?: ref
+		RigTargetKind.PART -> parts[ref.id]?.let { ref.copy(id = it) } ?: ref
+		RigTargetKind.GLUE -> {
+			val nextA = meshes[ref.id] ?: ref.id
+			val nextB = ref.secondaryId?.let { meshes[it] ?: it }
+			if (nextA == ref.id && nextB == ref.secondaryId) ref else ref.copy(id = nextA, secondaryId = nextB)
+		}
+	}
+
+	fun forwardBake(bake: SimBakeResult, meshes: Map<String, String>, parameters: Map<String, String>): SimBakeResult {
+		if (meshes.isEmpty() && parameters.isEmpty()) return bake
+		fun remapMesh(id: String) = meshes[id] ?: id
+		fun remapParam(id: String) = parameters[id] ?: id
+		fun forwardAxis(axis: SimBakedAxis): SimBakedAxis = SimBakedAxis(
+			parameter = remapParam(axis.parameter),
+			keys = axis.keys,
+			offsets = if (meshes.isEmpty()) axis.offsets else axis.offsets.entries.associate { (m, per) -> remapMesh(m) to per },
+			limits = if (parameters.isEmpty()) axis.limits else axis.limits.map { l ->
+				if (l.parameter in parameters) io.github.psd2live.format.model.BlendLimit(remapParam(l.parameter), l.points) else l
+			},
+			normalWeight = axis.normalWeight,
+		)
+		return SimBakeResult(
+			fingerprint = bake.fingerprint,
+			vertexCounts = if (meshes.isEmpty()) bake.vertexCounts else bake.vertexCounts.entries.associate { (m, c) -> remapMesh(m) to c },
+			statics = bake.statics.map(::forwardAxis),
+			modes = bake.modes.map { it.withAxis(forwardAxis(it.axis)) },
+			physics = bake.physics?.let { forward(it, parameters) },
+			fit = bake.fit,
+			maxErrorPx = bake.maxErrorPx,
+			peak = bake.peak,
+			clipped = bake.clipped,
+			jerk = bake.jerk,
+			extraPhysics = bake.extraPhysics.map { forward(it, parameters) },
+			inputs = if (parameters.isEmpty()) bake.inputs else bake.inputs.map { chk ->
+				if (chk.parameter in parameters) SimInputCheck(remapParam(chk.parameter), chk.motionPx, chk.rigid, chk.group, chk.forced) else chk
+			},
+			visual = bake.visual,
+			method = bake.method,
+		)
+	}
+
+	fun forwardSimEdit(sim: RigSimEdit, meshes: Map<String, String>, parameters: Map<String, String>): RigSimEdit {
+		if (meshes.isEmpty() && parameters.isEmpty()) return sim
+		fun remapMesh(id: String) = meshes[id] ?: id
+		fun remapParam(id: String) = parameters[id] ?: id
+		val nextGlueRoles = if (meshes.isEmpty() || sim.glueRoles.isEmpty()) sim.glueRoles else sim.glueRoles.entries.associate { (key, role) ->
+			val parts = key.split('|')
+			val nextKey = if (parts.size == 2) {
+				val a = remapMesh(parts[0]); val b = remapMesh(parts[1])
+				if (a <= b) "$a|$b" else "$b|$a"
+			} else key
+			nextKey to role
+		}
+		return sim.copy(
+			targets = if (meshes.isEmpty()) sim.targets else sim.targets.map(::remapMesh),
+			glueRoles = nextGlueRoles,
+			inputs = if (parameters.isEmpty()) sim.inputs else sim.inputs.map { if (it.parameter in parameters) it.copy(parameter = remapParam(it.parameter)) else it },
+			inputRanges = if (parameters.isEmpty()) sim.inputRanges else sim.inputRanges.entries.associate { (k, v) -> remapParam(k) to v },
+			staticInputs = if (parameters.isEmpty()) sim.staticInputs else sim.staticInputs?.map(::remapParam),
+			forcedInputs = if (parameters.isEmpty()) sim.forcedInputs else sim.forcedInputs.map(::remapParam),
+			outputNames = if (parameters.isEmpty()) sim.outputNames else sim.outputNames.entries.associate { (k, v) -> remapParam(k) to v },
+			outputs = if (parameters.isEmpty()) sim.outputs else sim.outputs.entries.associate { (k, v) ->
+				remapParam(k) to (v.id?.let { id -> if (id in parameters) v.copy(id = remapParam(id)) else v } ?: v)
+			},
+			colliders = if (meshes.isEmpty()) sim.colliders else sim.colliders.map { if (it.mesh in meshes) it.copy(mesh = remapMesh(it.mesh)) else it },
+			textureDirections = if (meshes.isEmpty()) sim.textureDirections else sim.textureDirections.map { if (it.mesh in meshes) it.copy(mesh = remapMesh(it.mesh)) else it },
+			collisionPaint = if (meshes.isEmpty()) sim.collisionPaint else sim.collisionPaint.map { if (it.mesh in meshes) it.copy(mesh = remapMesh(it.mesh)) else it },
+			walls = if (meshes.isEmpty()) sim.walls else sim.walls.map { w -> w.mesh?.let { m -> if (m in meshes) w.copy(mesh = remapMesh(m)) else w } ?: w },
+			bake = sim.bake?.let { forwardBake(it, meshes, parameters) },
+		)
+	}
+
+	fun forwardInteriorEffect(effect: NativeInteriorEffect, meshes: Map<String, String>, parameters: Map<String, String>): NativeInteriorEffect {
+		val nextTarget = meshes[effect.target] ?: effect.target
+		val touchesParams = parameters.isNotEmpty() && (
+			effect.sources.any { it.id in parameters } ||
+			effect.created.any { it in parameters } ||
+			effect.generated.any { it.id in parameters } ||
+			effect.bindings.any { b -> b.parameter in parameters || b.limits.any { it.parameter in parameters } } ||
+			effect.groups.any { g -> g.parameters.any { it in parameters } }
+		)
+		if (nextTarget == effect.target && !touchesParams) return effect
+		fun remapParam(id: String) = parameters[id] ?: id
+		fun remapParamDef(p: io.github.psd2live.format.model.Parameter) = if (p.id in parameters) p.copy(id = remapParam(p.id)) else p
+		return NativeInteriorEffect(
+			id = effect.id,
+			target = nextTarget,
+			name = effect.name,
+			enabled = effect.enabled,
+			settings = effect.settings,
+			motion = effect.motion,
+			sources = if (!touchesParams) effect.sources else effect.sources.map(::remapParamDef),
+			created = if (!touchesParams) effect.created else effect.created.mapTo(LinkedHashSet(), ::remapParam),
+			generated = if (!touchesParams) effect.generated else effect.generated.map(::remapParamDef),
+			bindings = if (!touchesParams) effect.bindings else effect.bindings.map { b ->
+				b.copy(
+					parameter = remapParam(b.parameter),
+					limits = b.limits.map { l -> if (l.parameter in parameters) l.copy(parameter = remapParam(l.parameter)) else l },
+				)
+			},
+			groups = if (!touchesParams) effect.groups else effect.groups.map { forward(it, parameters) },
+			meshStamp = effect.meshStamp,
+			guides = effect.guides,
+			errorPixels = effect.errorPixels,
+			tolerancePixels = effect.tolerancePixels,
+			sourceHash = effect.sourceHash,
+		)
+	}
+
+	fun forwardLogicGraph(graph: RigLogicGraphEdit, parameters: Map<String, String>): RigLogicGraphEdit {
+		if (parameters.isEmpty()) return graph
+		var nextScript = graph.script
+		if (nextScript.isNotBlank()) {
+			val tokenPattern = Regex("\\b(${parameters.keys.joinToString("|") { Regex.escape(it) }})\\b")
+			nextScript = tokenPattern.replace(nextScript) { m -> parameters[m.value] ?: m.value }
+		}
+		val nextNodes = graph.nodes.map { node ->
+			val cfg = if (node.config.values.none { it in parameters }) node.config
+			else node.config.mapValues { (k, v) ->
+				if (k in setOf("param", "parameter", "parameterId", "target", "input", "output") && v in parameters) parameters.getValue(v) else v
+			}
+			val defs = if (node.defaults.keys.none { it in parameters }) node.defaults
+			else node.defaults.entries.associate { (k, v) -> (parameters[k] ?: k) to v }
+			if (cfg === node.config && defs === node.defaults) node else node.copy(config = cfg, defaults = defs)
+		}
+		return if (nextScript == graph.script && nextNodes == graph.nodes) graph else graph.copy(script = nextScript, nodes = nextNodes)
+	}
+
+	/** Unified side-table ID forwarding across every reference held by [RigEditOverlay]. */
+	fun forwardOverlay(overlay: RigEditOverlay, renames: List<Rename>): RigEditOverlay {
+		if (renames.isEmpty()) return overlay
+		val parameters = renames.filter { it.kind == "parameter" }.associate { it.from to it.to }
+		val deformers = renames.filter { it.namespace == "deformer" }.associate { it.from to it.to }
+		val meshes = renames.filter { it.kind == "mesh" }.associate { it.from to it.to }
+		val parts = renames.filter { it.kind == "part" }.associate { it.from to it.to }
+
+		var next = overlay
+		for (rename in renames) {
+			if (rename.kind == "parameter" || rename.kind == "part") {
+				next = ModelSidecars.withIdRenamed(next, rename.kind, rename.from, rename.to)
+			}
+		}
+		if (meshes.isNotEmpty()) {
+			next = RigHitAreas.replacingMeshes(next, meshes.mapValues { listOf(it.value) })
+		}
+
+		val nextModifierStack = next.modifierStack?.let { raw ->
+			val replacements = renames.mapNotNull { rename ->
+				val kind = rename.namespace.takeIf { it in setOf("mesh", "deformer", "part") } ?: return@mapNotNull null
+				ModifierTarget(kind, rename.from) to listOf(ModifierTarget(kind, rename.to))
+			}.toMap()
+			RigModifierStack.fromJson(raw)
+				.let { if (replacements.isEmpty()) it else it.retarget(replacements) }
+				.let { if (parameters.isEmpty()) it else it.forwardParameters(parameters) }
+				.toJson()
+		}
+
+		val nextSkeleton = next.skeleton?.let { sk ->
+			if (next.modifierStack == null || (meshes.isEmpty() && parameters.isEmpty())) sk
+			else sk.copy(
+				bones = if (meshes.isEmpty()) sk.bones else sk.bones.map { b ->
+					if (b.drawableIds.none { it in meshes }) b else b.copy(drawableIds = b.drawableIds.map { meshes[it] ?: it })
+				},
+				manualWeights = if (meshes.isEmpty() || sk.manualWeights.keys.none { it in meshes }) sk.manualWeights
+				else sk.manualWeights.entries.associate { (m, w) -> (meshes[m] ?: m) to w },
+				savedPoses = if (parameters.isEmpty()) sk.savedPoses else sk.savedPoses.mapValues { (_, poseMap) ->
+					if (poseMap.keys.none { it in parameters }) poseMap else poseMap.entries.associate { (p, v) -> (parameters[p] ?: p) to v }
+				},
+			)
+		}
+
+		return next.copy(
+			skeleton = nextSkeleton,
+			parameterEdits = if (parameters.isEmpty()) next.parameterEdits else next.parameterEdits.map { if (it.id in parameters) it.copy(id = parameters.getValue(it.id)) else it },
+			deletedParameterIds = if (parameters.isEmpty()) next.deletedParameterIds else next.deletedParameterIds - parameters.values.toSet(),
+			keyformSetEdits = next.keyformSetEdits.map { s ->
+				s.copy(
+					target = forwardTargetRef(s.target, meshes, deformers, parts),
+					coordinate = if (parameters.isEmpty() || s.coordinate.keys.none { it in parameters }) s.coordinate
+					else s.coordinate.entries.associate { (k, v) -> (parameters[k] ?: k) to v },
+				)
+			},
+			keyformDeleteEdits = next.keyformDeleteEdits.map { d ->
+				d.copy(
+					target = forwardTargetRef(d.target, meshes, deformers, parts),
+					parameterId = parameters[d.parameterId] ?: d.parameterId,
+				)
+			},
+			keyformCopyEdits = next.keyformCopyEdits.map { c ->
+				c.copy(
+					sourceTarget = forwardTargetRef(c.sourceTarget, meshes, deformers, parts),
+					sourceCoordinate = if (parameters.isEmpty() || c.sourceCoordinate.keys.none { it in parameters }) c.sourceCoordinate
+					else c.sourceCoordinate.entries.associate { (k, v) -> (parameters[k] ?: k) to v },
+					destinationTarget = forwardTargetRef(c.destinationTarget, meshes, deformers, parts),
+					destinationCoordinate = if (parameters.isEmpty() || c.destinationCoordinate.keys.none { it in parameters }) c.destinationCoordinate
+					else c.destinationCoordinate.entries.associate { (k, v) -> (parameters[k] ?: k) to v },
+				)
+			},
+			warpEdits = if (deformers.isEmpty() && meshes.isEmpty()) next.warpEdits else next.warpEdits.map { w ->
+				w.copy(
+					id = deformers[w.id] ?: w.id,
+					parentId = deformers[w.parentId] ?: w.parentId,
+					meshIds = if (meshes.isEmpty()) w.meshIds else w.meshIds.map { meshes[it] ?: it },
+				)
+			},
+			physicsEdits = if (parameters.isEmpty()) next.physicsEdits else next.physicsEdits.map { forward(it, parameters) },
+			swingEdits = if (deformers.isEmpty() && parameters.isEmpty()) next.swingEdits else next.swingEdits.map { sw ->
+				sw.copy(
+					targets = if (deformers.isEmpty()) sw.targets else sw.targets.map { deformers[it] ?: it },
+					motions = if (parameters.isEmpty()) sw.motions else sw.motions.map { m ->
+						if (m.parameterIds.none { it in parameters }) m else m.copy(parameterIds = m.parameterIds.map { parameters[it] ?: it })
+					},
+				)
+			},
+			simEdits = if (meshes.isEmpty() && parameters.isEmpty()) next.simEdits else next.simEdits.map { forwardSimEdit(it, meshes, parameters) },
+			interiorEffects = if (meshes.isEmpty() && parameters.isEmpty()) next.interiorEffects else next.interiorEffects.map { forwardInteriorEffect(it, meshes, parameters) },
+			modifierStack = nextModifierStack,
+			touchPolicies = if (meshes.isEmpty() || next.touchPolicies.keys.none { it in meshes }) next.touchPolicies
+			else next.touchPolicies.entries.associate { (m, p) -> (meshes[m] ?: m) to p },
+			meshColliders = if (meshes.isEmpty()) next.meshColliders else next.meshColliders.map { mc ->
+				if (mc.meshId in meshes) mc.copy(meshId = meshes.getValue(mc.meshId)) else mc
+			},
+			dynamicSurfaces = if (meshes.isEmpty()) next.dynamicSurfaces else next.dynamicSurfaces.map { ds ->
+				if (ds.meshId in meshes) ds.copy(meshId = meshes.getValue(ds.meshId)) else ds
+			},
+			logicGraph = next.logicGraph?.let { forwardLogicGraph(it, parameters) },
+			colliders = if (meshes.isEmpty() && deformers.isEmpty()) next.colliders else next.colliders.map { col ->
+				val nextMesh = col.meshId?.let { meshes[it] ?: it }
+				val nextDef = col.deformerId?.let { deformers[it] ?: it }
+				if (nextMesh == col.meshId && nextDef == col.deformerId) col else col.copy(meshId = nextMesh, deformerId = nextDef)
+			},
+		)
+	}
 }
 
 /**

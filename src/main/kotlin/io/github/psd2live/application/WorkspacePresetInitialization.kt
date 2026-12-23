@@ -203,11 +203,11 @@ internal object WorkspacePresetInitialization {
                     else -> null
                 }
             }.toSet()
-            if (layersToSeed.isNotEmpty()) {
-                val captured = RigMeshSeed.captureNeutral(model, seedConfig, pipeline.meshCache, layersToSeed)
-                if (captured.isNotEmpty()) {
-                    baseDocument = baseDocument.copy(rigEdits = baseDocument.rigEdits.copy(meshSeeds = existingSeeds + captured))
-                }
+            val captured = if (layersToSeed.isNotEmpty()) RigMeshSeed.captureNeutral(model, seedConfig, pipeline.meshCache, layersToSeed) else emptyMap()
+            val nextSeeds = if (captured.isEmpty()) existingSeeds else existingSeeds + captured
+            val pinnedIds = RigMeshSeed.pinnedDrawableIds(model, baseDocument.rigEdits.splitDrawableIds, nextSeeds)
+            if (captured.isNotEmpty() || pinnedIds != baseDocument.rigEdits.splitDrawableIds) {
+                baseDocument = baseDocument.copy(rigEdits = baseDocument.rigEdits.copy(meshSeeds = nextSeeds, splitDrawableIds = pinnedIds))
             }
         }
         model = build("binding preview")
@@ -287,7 +287,7 @@ internal object WorkspacePresetInitialization {
     }
 
     internal fun freshSource(config: PipelineConfig): Boolean =
-        config.rigEdits.copy(modifierStack = null, meshSeeds = emptyMap()) == RigEditOverlay.Empty &&
+        config.rigEdits.copy(modifierStack = null, meshSeeds = emptyMap(), splitDrawableIds = emptyMap()) == RigEditOverlay.Empty &&
             config.meshOverrides.isEmpty() && config.parentOverrides.isEmpty() &&
             !config.deferRig && config.rigPendingLayerIds.isEmpty()
 }

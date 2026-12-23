@@ -216,46 +216,31 @@ internal object WorkspaceObjectEdits {
 		if (RigIdConversion.ids(shown, rename.namespace).contains(id) && !RigIdConversion.ids(authored, rename.namespace).contains(id))
 			return owned("${rename.kind} $id belongs to a swing, simulation or interior effect; its ID follows that generator")
 		val overlay = document.rigEdits
-		// The skeleton bakes into the generated rig before the journal replays, under the IDs it names; renaming what
-		// it binds would leave the bake and the conversion naming different objects.
+		// On legacy non-stack documents, the skeleton bakes before the journal replays; on modifierStack documents,
+		// SkeletonSkinModifier runs post-journal and RigIdConversion.forwardOverlay forwards drawableIds/manualWeights/savedPoses.
 		overlay.skeleton?.let { skeleton ->
 			val bones = skeleton.bones
 			when (rename.kind) {
-				"mesh" -> if (bones.any { id in it.drawableIds } || id in skeleton.manualWeights)
+				"mesh" -> if (overlay.modifierStack == null && (bones.any { id in it.drawableIds } || id in skeleton.manualWeights))
 					return owned("Mesh $id is bound to the skeleton; unbind it before converting its ID")
-				"parameter" -> if (bones.any { it.parameterId == id } || skeleton.savedPoses.values.any { id in it })
+				"parameter" -> if (bones.any { it.parameterId == id } || (overlay.modifierStack == null && skeleton.savedPoses.values.any { id in it }))
 					return owned("Parameter $id belongs to the skeleton; its ID follows the bone")
 				"warp", "rotation" -> bones.firstOrNull { it.deformerId == id }?.let { return owned("Deformer $id belongs to the bone ${it.id}; its ID follows the bone") }
 			}
 		}
-		when (rename.kind) {
-			"mesh" -> {
-				overlay.simEdits.firstOrNull { sim -> id in sim.targets || sim.colliders.any { it.mesh == id } }
-					?.let { return owned("Mesh $id is simulated by ${it.id}; remove the simulation before converting its ID") }
-				overlay.interiorEffects.firstOrNull { it.target == id }
-					?.let { return owned("Mesh $id has the interior effect ${it.id}; remove it before converting its ID") }
-			}
-			"parameter" -> {
-				// What a deleted parameter left under the new ID would be overwritten by the converted one's.
-				overlay.motionClips.firstOrNull { clip -> clip.curves.any { it.parameterId == rename.to } }
-					?.let { return leftover("Motion ${it.id} still has a curve on the deleted parameter ${rename.to}; remove it before converting $id to that ID") }
-				overlay.expressions.orEmpty().firstOrNull { expression -> expression.entries.any { it.parameterId == rename.to } }
-					?.let { return leftover("Expression ${it.id} still has an entry on the deleted parameter ${rename.to}; remove it before converting $id to that ID") }
-				overlay.simEdits.firstOrNull { sim -> sim.inputs.any { it.parameter == id } || id in sim.inputRanges || id in sim.staticInputs.orEmpty() ||
-					id in sim.forcedInputs || id in sim.outputs || id in sim.outputNames }
-					?.let { return owned("Parameter $id drives the simulation ${it.id}; remove it from the simulation before converting its ID") }
-				overlay.interiorEffects.firstOrNull { effect -> effect.sources.any { it.id == id } || id in effect.parameterIds }
-					?.let { return owned("Parameter $id drives the interior effect ${it.id}; remove it before converting its ID") }
-				overlay.swingEdits.firstOrNull { id in it.parameterIds }?.let { return owned("Parameter $id belongs to the swing ${it.id}") }
-			}
+		if (rename.kind == "parameter") {
+			// What a deleted parameter left under the new ID would be overwritten by the converted one's.
+			overlay.motionClips.firstOrNull { clip -> clip.curves.any { it.parameterId == rename.to } }
+				?.let { return leftover("Motion ${it.id} still has a curve on the deleted parameter ${rename.to}; remove it before converting $id to that ID") }
+			overlay.expressions.orEmpty().firstOrNull { expression -> expression.entries.any { it.parameterId == rename.to } }
+				?.let { return leftover("Expression ${it.id} still has an entry on the deleted parameter ${rename.to}; remove it before converting $id to that ID") }
 		}
 		return null
 	}
 
 	/**
-	 * [document] with [renames] converted: one `convert_id` entry for the rig, and the document's own references -
-	 * motion curves, expressions, the pose, hit areas, the user's physics groups, swing targets - renamed with it in the
-	 * same edit.
+	 * [document] with [renames] converted: one `convert_id` entry for the rig, and every side table in [WorkspaceDocument]
+	 * and [RigEditOverlay] forwarded atomically in the same edit.
 	 */
 	fun convert(document: WorkspaceDocument, model: RigPreviewModel, renames: List<RigIdConversion.Rename>): WorkspaceDocument {
 		RigIdConversion.refusal(model.rig.puppet, renames)?.let { throw it }
@@ -265,34 +250,31 @@ internal object WorkspaceObjectEdits {
 		val parameters = renames.filter { it.kind == "parameter" }.associate { it.from to it.to }
 		val deformers = renames.filter { it.namespace == "deformer" }.associate { it.from to it.to }
 		val meshes = renames.filter { it.kind == "mesh" }.associate { it.from to it.to }
-		var overlay = journaled.rigEdits
-		// Motion curves and expression entries name parameters, the pose names parts, hit areas name meshes.
-		for (rename in renames) if (rename.kind == "parameter" || rename.kind == "part")
-			overlay = ModelSidecars.withIdRenamed(overlay, rename.kind, rename.from, rename.to)
-		overlay = RigHitAreas.replacingMeshes(overlay, meshes.mapValues { listOf(it.value) })
+
 		val orders = journaled.settings["drawOrderOverrides"]?.jsonObject
 		val layerIds = model.analysis.layers.mapTo(HashSet()) { it.source.id.raw }
 		val movedOrders = orders?.mapKeys { (id, _) -> if (id in layerIds) id else meshes[id] ?: id }
 		val settings = if (orders == movedOrders) journaled.settings else
 			JsonObject(journaled.settings + ("drawOrderOverrides" to JsonObject(requireNotNull(movedOrders))))
+
+		val parentOverrides = if (deformers.isEmpty() || journaled.parentOverrides.isEmpty()) journaled.parentOverrides
+		else journaled.parentOverrides.entries.associate { (target, parent) ->
+			val nextKey = if (target in layerIds) target else deformers[target] ?: target
+			val nextParent = parent?.let { deformers[it] ?: it }
+			nextKey to nextParent
+		}
+
 		fun pins(points: List<PinPoint>) = points.map { point -> point.mapKeys { parameters[it.key] ?: it.key } }
 		val layout = if (parameters.isEmpty()) journaled.layout else journaled.layout.copy(
 			referencePins = journaled.layout.referencePins.mapValues { (_, points) -> pins(points) },
 			references = journaled.layout.references.map { it.copy(pins = pins(it.pins)) })
-		val modifiers = overlay.modifierStack?.let { raw ->
-			val replacements = renames.mapNotNull { rename ->
-				val kind = rename.namespace.takeIf { it in setOf("mesh", "deformer", "part") } ?: return@mapNotNull null
-				ModifierTarget(kind, rename.from) to listOf(ModifierTarget(kind, rename.to))
-			}.toMap()
-			RigModifierStack.fromJson(raw).retarget(replacements).toJson()
-		}
-		return journaled.copy(settings = settings, layout = layout, rigEdits = overlay.copy(
-			modifierStack = modifiers,
-			physicsEdits = overlay.physicsEdits.map { RigIdConversion.forward(it, parameters) },
-			swingEdits = if (deformers.isEmpty()) overlay.swingEdits else overlay.swingEdits.map { swing ->
-				if (swing.targets.none { it in deformers }) swing else swing.copy(targets = swing.targets.map { deformers[it] ?: it })
-			},
-		))
+
+		return journaled.copy(
+			parentOverrides = parentOverrides,
+			settings = settings,
+			layout = layout,
+			rigEdits = RigIdConversion.forwardOverlay(journaled.rigEdits, renames),
+		)
 	}
 
 	/**

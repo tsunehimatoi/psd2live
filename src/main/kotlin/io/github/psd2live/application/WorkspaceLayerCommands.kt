@@ -47,10 +47,17 @@ internal object WorkspaceLayerEdits {
 
     private fun delete(document: WorkspaceDocument, model: RigPreviewModel, id: String): WorkspaceDocument {
         val remaining = document.source.layers.filterNot { it.id.raw == id }
+        val remainingIds = remaining.mapTo(HashSet()) { it.id.raw }
         // Its meshes, and the ones generated from it under derived IDs (mouth lip ribbons, legacy halves).
         val meshes = model.rig.layerIdByDrawableId.filter { (_, layer) -> layer == id || layer.startsWith("$id:") }.keys
         fun without(source: io.github.psd2live.document.art.SourceArt?) = source?.let { art ->
             if (art.layers.none { it.id.raw == id }) art else WorkspaceSourceArt(art.widthPx, art.heightPx, art.layers.filterNot { it.id.raw == id }, art.groups)
+        }
+        val nextSeeds = document.rigEdits.meshSeeds.filterKeys { it != id && !it.startsWith("$id:") }
+        val nextPinnedIds = if (document.layout.generation.generated && document.rigEdits.importedCmo3 == null) {
+            RigMeshSeed.pinnedDrawableIds(model, document.rigEdits.splitDrawableIds - id, nextSeeds, remainingIds)
+        } else {
+            document.rigEdits.splitDrawableIds.filterKeys { it != id && !it.startsWith("$id:") }
         }
         val candidate = document.copy(
             source = WorkspaceSourceArt(document.source.widthPx, document.source.heightPx,
@@ -59,11 +66,14 @@ internal object WorkspaceLayerEdits {
             layerVisibility = document.layerVisibility - id, layerOverrides = document.layerOverrides - id,
             parentOverrides = document.parentOverrides - id, meshOverrides = document.meshOverrides - id,
             textureOverrides = document.textureOverrides - id, deletedLayerIds = document.deletedLayerIds - id,
-            layout = document.layout.retaining(remaining.mapTo(HashSet()) { it.id.raw }),
+            layout = document.layout.retaining(remainingIds),
             // Its meshes leave the hit areas, so a later mesh given a freed ID does not join them.
-            rigEdits = RigHitAreas.replacingMeshes(document.rigEdits.copy(splitDrawableIds = document.rigEdits.splitDrawableIds - id,
-                assetLayers = document.rigEdits.assetLayers - id, calibrationLayerIds = document.rigEdits.calibrationLayerIds - id),
-                meshes.associateWith { emptyList() }))
+            rigEdits = RigHitAreas.replacingMeshes(document.rigEdits.copy(
+                splitDrawableIds = nextPinnedIds,
+                meshSeeds = nextSeeds,
+                assetLayers = document.rigEdits.assetLayers - id,
+                calibrationLayerIds = document.rigEdits.calibrationLayerIds - id,
+            ), meshes.associateWith { emptyList() }))
         if (meshes.isEmpty()) return candidate
         return candidate.copy(rigEdits = candidate.rigEdits.copy(authoringJournal = candidate.rigEdits.authoringJournal +
             LayerDeletionJournal.encode(id, meshes)))

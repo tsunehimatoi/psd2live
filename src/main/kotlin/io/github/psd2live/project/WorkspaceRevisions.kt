@@ -1,216 +1,484 @@
 package io.github.psd2live.project
 
+import io.github.psd2live.algorithms.motion.MotionData
 import io.github.psd2live.document.*
-import io.github.psd2live.document.RigEditOverlay
-import io.github.psd2live.algorithms.motion.MotionClip
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
 import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.util.IdentityWeakCache
+import kotlinx.serialization.json.*
+import java.io.ByteArrayOutputStream
 import java.lang.ref.SoftReference
-import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.security.MessageDigest
-import java.util.Collections
-import java.util.UUID
-import java.util.WeakHashMap
 
 /**
- * v1 revision identity, shared by GUI and application commands. Raster buffers are immutable.
+ * Deterministic canonical structured revision identity, shared by GUI and application commands.
  *
- * The identity is the SHA-256 of one canonical text ([reference] builds it whole). [of] computes the same hash
- * without rebuilding that text: the rig overlay's text around its authoring journal is cached by the identity of
- * the overlay's other fields, and the digest state after each journal entry is kept, so a document that appends
- * to (or shares a prefix with) a recently hashed journal only hashes its new entries.
- *
- * Fields added after v1 enter the text only when present, so documents without them keep their revision.
+ * Replaces fragile `data class.toString()` + `lastIndexOf` string slicing with length-prefixed canonical
+ * binary encoding over sorted maps, sorted sets, normalized IEEE floats (`-0.0 -> +0.0`), and recursively
+ * key-sorted JSON trees. [of] uses an incremental [MessageDigest.clone] chain across `authoringJournal`
+ * appends and always produces the exact same SHA-256 digest as [reference].
  */
 internal object WorkspaceRevisions {
+	private const val FORMAT_TAG = "psd2live-canonical-revision-v2"
+	private const val EXPECTED_OVERLAY_FIELDS = 35
+
+	init {
+		val actualOverlayFields = RigEditOverlay::class.java.declaredFields.count {
+			!Modifier.isStatic(it.modifiers) && !it.isSynthetic && !it.name.endsWith("\$delegate")
+		}
+		check(actualOverlayFields == EXPECTED_OVERLAY_FIELDS) {
+			"RigEditOverlay field count changed ($actualOverlayFields != $EXPECTED_OVERLAY_FIELDS); update WorkspaceRevisions canonical encoder"
+		}
+	}
+
 	private val rasterDigestStripes = Array(16) { IdentityWeakCache<ByteArray, String>() }
 	private fun rasterStripe(rgba: ByteArray) = rasterDigestStripes[System.identityHashCode(rgba) and 15]
 
-	fun of(document: WorkspaceDocument): String = JournalCheckpoints.of(document) ?: reference(document)
+	fun of(document: WorkspaceDocument): String = JournalCheckpoints.of(document)
 
-	/** The revision from the whole canonical text; [of] must always agree with it. */
+	/** Full uncached canonical digest; [of] must always agree with it byte-for-byte. */
 	internal fun reference(document: WorkspaceDocument): String {
-		val canonical = "|settings:" + document.settings + "|rig:" + rigText(document.rigEdits) + tail(document)
-		return "revision-${sha256(canonical.encodeToByteArray())}"
+		val digest = MessageDigest.getInstance("SHA-256")
+		val settingsBytes = canonicalBytes { writeJson(document.settings) }
+		val overlayPrefix = encodeOverlayNonJournal(document.rigEdits)
+		updateHeader(digest, settingsBytes, overlayPrefix)
+		val journal = document.rigEdits.authoringJournal
+		for (entry in journal) {
+			updateLengthPrefixed(digest, JournalEntryCanonical.bytes(entry))
+		}
+		updateLengthPrefixed(digest, encodeJournalCountAndTail(journal.size, document))
+		return "revision-${hex(digest.digest())}"
 	}
 
-	// An empty optional field must not change the identity of pre-feature documents.
-	private fun rigText(rig: RigEditOverlay): String {
-        val original = rig.toString()
-        var marked = rig
-        val substitutions = LinkedHashMap<String, String>()
-        if (rig.motionClips.isNotEmpty()) {
-            // Splice at the field boundary: names and event values may contain field-like text.
-            var marker: MotionClip
-            do {
-                val id = "psd2live-motion-${UUID.randomUUID()}"
-                marker = MotionClip(id, id)
-            } while (marker.toString() in original)
-            marked = marked.copy(motionClips = listOf(marker))
-            substitutions["[$marker]"] = rig.motionClips.joinToString(prefix = "[", postfix = "]") { clip ->
-                val clipText = if (clip.capturedRanges.isEmpty()) clip.toString().removeSuffix(", capturedRanges={})") + ")" else clip.toString()
-                if (clip.fileStem == null) clipText.removeSuffix(", fileStem=null)") + ")" else clipText
-            }
-        }
-        if (rig.simEdits.any { it.textureDirections.isEmpty() || it.collisionPaint.isEmpty() || it.walls.isEmpty() }) {
-            val sample = rig.simEdits.first()
-            val marker = generateSequence {
-                val id = "psd2live-simulation-${UUID.randomUUID()}"
-                sample.copy(id = id, name = id)
-            }.first { it.toString() !in original }
-            marked = marked.copy(simEdits = listOf(marker))
-            substitutions["[$marker]"] = rig.simEdits.joinToString(prefix = "[", postfix = "]") { edit ->
-                var value = edit.toString()
-                if (edit.walls.isEmpty()) value = value.removeSuffix(", walls=[])") + ")"
-                if (edit.collisionPaint.isEmpty()) value = value.removeSuffix(", collisionPaint=[])") + ")"
-                if (edit.textureDirections.isEmpty()) value = value.removeSuffix(", textureDirections=[])") + ")"
-                value
-            }
-        }
-		if (rig.meshSeeds.isNotEmpty()) {
-			val sorted = rig.meshSeeds.toSortedMap()
-			if (sorted.keys.toList() != rig.meshSeeds.keys.toList()) {
-				marked = marked.copy(meshSeeds = sorted)
-			}
-		}
-		var text = if (marked === rig) original else marked.toString()
-        for ((marker, value) in substitutions) text = text.replace(marker, value)
-		val tokens = ArrayList<String>(12)
-		if (rig.motionSources.isEmpty()) tokens.add(", motionSources={}")
-		if (rig.hitAreas.isEmpty()) tokens.add(", hitAreas=[]")
-		if (rig.interiorEffects.isEmpty()) tokens.add(", interiorEffects=[]")
-		if (rig.pose == null) tokens.add(", pose=null")
-		if (rig.modifierStack == null) tokens.add(", modifierStack=null")
-		if (rig.expressions == null) tokens.add(", expressions=null")
-		if (rig.touchPolicies.isEmpty()) tokens.add(", touchPolicies={}")
-		if (rig.meshColliders.isEmpty()) tokens.add(", meshColliders=[]")
-		if (rig.colliders.isEmpty()) tokens.add(", colliders=[]")
-		if (rig.dynamicSurfaces.isEmpty()) tokens.add(", dynamicSurfaces=[]")
-		if (rig.logicGraph == null) tokens.add(", logicGraph=null")
-		if (rig.meshSeeds.isEmpty()) tokens.add(", meshSeeds={}")
-		text = stripAllTokens(text, tokens)
-		// A motion clip without events reads as clips did before they had them.
-		if (rig.motionClips.any { it.events.isEmpty() }) text = text.replace(", events=[])", ")")
-		return text
+	private fun updateHeader(digest: MessageDigest, settingsBytes: ByteArray, overlayPrefix: ByteArray) {
+		updateLengthPrefixed(digest, FORMAT_TAG.encodeToByteArray())
+		updateLengthPrefixed(digest, settingsBytes)
+		updateLengthPrefixed(digest, overlayPrefix)
 	}
 
-	/** Removes the last occurrence of each token in [tokens] in a single buffer pass when non-overlapping. */
-	internal fun stripAllTokens(input: String, tokens: List<String>): String {
-		if (tokens.isEmpty()) return input
-		val ranges = ArrayList<Long>(tokens.size)
-		for (token in tokens) {
-			val start = input.lastIndexOf(token)
-			if (start >= 0) ranges.add((start.toLong() shl 32) or (start + token.length).toLong())
-		}
-		if (ranges.isEmpty()) return input
-		ranges.sort()
-		var removed = 0
-		var prevEnd = 0
-		var overlaps = false
-		for (range in ranges) {
-			val start = (range ushr 32).toInt()
-			val end = range.toInt()
-			if (start < prevEnd) {
-				overlaps = true
-				break
-			}
-			removed += end - start
-			prevEnd = end
-		}
-		if (overlaps) {
-			var result = input
-			for (token in tokens) {
-				val idx = result.lastIndexOf(token)
-				if (idx >= 0) result = result.removeRange(idx, idx + token.length)
-			}
-			return result
-		}
-		val out = StringBuilder(input.length - removed)
-		var cursor = 0
-		for (range in ranges) {
-			val start = (range ushr 32).toInt()
-			val end = range.toInt()
-			if (start > cursor) out.append(input, cursor, start)
-			cursor = end
-		}
-		if (cursor < input.length) out.append(input, cursor, input.length)
-		return out.toString()
+	private fun updateLengthPrefixed(digest: MessageDigest, bytes: ByteArray) {
+		val n = bytes.size
+		digest.update(byteArrayOf((n ushr 24).toByte(), (n ushr 16).toByte(), (n ushr 8).toByte(), n.toByte()))
+		digest.update(bytes)
 	}
 
-	/** Everything after the rig overlay in the canonical text. */
-	private fun tail(document: WorkspaceDocument): String = buildString {
-		document.source.groups.forEach { group ->
-			append("|group:").append(group.path).append(':').append(group.name).append(':').append(group.visible)
-			append(':').append(group.opacity).append(':').append(group.clipped).append(':').append(group.blend).append(':').append(group.passThrough)
+	private class CanonicalWriter {
+		private val out = ByteArrayOutputStream(512)
+
+		fun toByteArray(): ByteArray = out.toByteArray()
+
+		fun writeByte(v: Int) {
+			out.write(v and 0xff)
 		}
-		append("|canvas:").append(document.source.widthPx).append('x').append(document.source.heightPx)
-		appendLayers(document.source)
-		document.layerVisibility.toSortedMap().forEach { (key, value) -> append("|v:").append(key).append('=').append(value) }
-		document.deletedLayerIds.sorted().forEach { append("|d:").append(it) }
-		document.layerOverrides.toSortedMap().forEach { (key, value) -> append("|o:").append(key).append('=').append(value) }
-		document.parentOverrides.toSortedMap().forEach { (key, value) -> append("|p:").append(key).append('=').append(value) }
-		document.meshOverrides.toSortedMap().forEach { (key, value) -> append("|m:").append(key).append('=').append(value) }
-		// Absent for documents without texture overrides.
-		document.storedTextureOverrides.toSortedMap().forEach { (key, value) ->
-			append("|t:").append(key).append('=').append(TextureOverrideCodec.canonical(value))
+
+		fun writeBoolean(v: Boolean) {
+			out.write(if (v) 1 else 0)
 		}
-		document.rigEdits.deletedParameterIds.sorted().forEach { append("|pd:").append(it) }
-		document.rigEdits.parameterEdits.forEach { edit -> append("|pe:").append(edit) }
-		// Omit the field entirely for v1 documents without a separate generation input.
-		listOf("generation" to document.generationSource, "meshSource" to document.meshSource).forEach { (kind, source) ->
-			if (source == null) return@forEach
-			append("|$kind:").append(source.widthPx).append('x').append(source.heightPx)
-			source.groups.forEach { group ->
-				append("|group:").append(group.path).append(':').append(group.name).append(':').append(group.visible)
-				append(':').append(group.opacity).append(':').append(group.clipped).append(':').append(group.blend).append(':').append(group.passThrough)
+
+		fun writeInt(v: Int) {
+			out.write((v ushr 24) and 0xff)
+			out.write((v ushr 16) and 0xff)
+			out.write((v ushr 8) and 0xff)
+			out.write(v and 0xff)
+		}
+
+		fun writeLong(v: Long) {
+			writeInt((v ushr 32).toInt())
+			writeInt(v.toInt())
+		}
+
+		fun writeFloat(v: Float) {
+			val bits = if (v == 0f) 0 else v.toRawBits()
+			writeInt(bits)
+		}
+
+		fun writeDouble(v: Double) {
+			val bits = if (v == 0.0) 0L else v.toRawBits()
+			writeLong(bits)
+		}
+
+		fun writeBytes(bytes: ByteArray) {
+			writeInt(bytes.size)
+			out.write(bytes, 0, bytes.size)
+		}
+
+		fun writeString(s: String) {
+			writeBytes(s.encodeToByteArray())
+		}
+
+		fun writeNullableString(s: String?) {
+			if (s == null) writeByte(0) else {
+				writeByte(1)
+				writeString(s)
 			}
-			appendLayers(source)
 		}
-		// Absent for documents without Layout state.
-		append(WorkspaceLayoutCodec.canonical(document.layout))
+
+		fun writeSortedStringSet(values: Set<String>) {
+			val sorted = values.sorted()
+			writeInt(sorted.size)
+			for (item in sorted) writeString(item)
+		}
+
+		fun writeStringList(values: List<String>) {
+			writeInt(values.size)
+			for (item in values) writeString(item)
+		}
+
+		fun writeSortedStringMap(values: Map<String, String>) {
+			val sorted = values.toSortedMap()
+			writeInt(sorted.size)
+			for ((k, v) in sorted) {
+				writeString(k)
+				writeString(v)
+			}
+		}
+
+		fun writeJson(element: JsonElement) {
+			when (element) {
+				is JsonNull -> writeByte(0)
+				is JsonPrimitive -> {
+					if (element.isString) {
+						writeByte(1)
+						writeString(element.content)
+					} else {
+						val b = element.booleanOrNull
+						if (b != null) {
+							writeByte(2)
+							writeBoolean(b)
+						} else {
+							val l = element.longOrNull
+							if (l != null && '.' !in element.content && 'e' !in element.content && 'E' !in element.content) {
+								writeByte(3)
+								writeLong(l)
+							} else {
+								val d = element.doubleOrNull
+								if (d != null && d.isFinite()) {
+									writeByte(4)
+									writeDouble(d)
+								} else {
+									writeByte(5)
+									writeString(element.content)
+								}
+							}
+						}
+					}
+				}
+				is JsonArray -> {
+					writeByte(6)
+					writeInt(element.size)
+					for (child in element) writeJson(child)
+				}
+				is JsonObject -> {
+					writeByte(7)
+					val sorted = element.entries.sortedBy { it.key }
+					writeInt(sorted.size)
+					for ((k, v) in sorted) {
+						writeString(k)
+						writeJson(v)
+					}
+				}
+			}
+		}
 	}
 
-	private fun StringBuilder.appendLayers(source: SourceArt) {
-		source.layers.forEachIndexed { index, layer ->
-			append("|layer:").append(index).append(':').append(layer.id.raw)
-			if (!layer.idIsStable) append("|fallback-key")
-			append(':').append(layer.name).append(':').append(layer.groupPath).append(':').append(layer.kind)
-			append(':').append(layer.visible).append(':').append(layer.order).append(':').append(layer.bounds)
-			append(':').append(layer.opacity).append(':').append(layer.clipped).append(':').append(layer.blend).append(':').append(layer.channelMask)
-			append(':').append(layer.raster.width).append('x').append(layer.raster.height)
-			append(':').append(rasterDigest(layer.raster.rgba))
-			// Only a float rectangle that differs from the integer bounds is part of the identity.
-			layer.storedCanvasRect?.let { rect ->
-				append(":rect=").append(rect.left).append(',').append(rect.top).append(',').append(rect.width).append(',').append(rect.height)
-			}
-			layer.transform.takeUnless { it.isIdentity }?.let { append(":transform=").append(it.toList().joinToString(",")) }
+	private inline fun canonicalBytes(block: CanonicalWriter.() -> Unit): ByteArray =
+		CanonicalWriter().apply(block).toByteArray()
+
+	private fun CanonicalWriter.writeTargetRef(ref: RigTargetRef) {
+		writeString(ref.kind.name)
+		writeString(ref.id)
+		writeNullableString(ref.secondaryId)
+		writeNullableString(ref.glueId)
+	}
+
+	private fun CanonicalWriter.writeChannelsEdit(ch: RigKeyformChannelsEdit?) {
+		if (ch == null) {
+			writeByte(0)
+			return
 		}
+		writeByte(1)
+		if (ch.opacity == null) writeByte(0) else { writeByte(1); writeFloat(ch.opacity!!) }
+		if (ch.drawOrder == null) writeByte(0) else { writeByte(1); writeFloat(ch.drawOrder!!) }
+		if (ch.multiplyColor == null) writeByte(0) else {
+			writeByte(1)
+			val mc = ch.multiplyColor!!
+			writeInt(mc.size)
+			for (v in mc) writeFloat(v)
+		}
+		if (ch.screenColor == null) writeByte(0) else {
+			writeByte(1)
+			val sc = ch.screenColor!!
+			writeInt(sc.size)
+			for (v in sc) writeFloat(v)
+		}
+		if (ch.flipX == null) writeByte(0) else { writeByte(1); writeBoolean(ch.flipX!!) }
+		if (ch.flipY == null) writeByte(0) else { writeByte(1); writeBoolean(ch.flipY!!) }
+		if (ch.glueIntensity == null) writeByte(0) else { writeByte(1); writeFloat(ch.glueIntensity!!) }
+	}
+
+	/** Canonical structured encoding of all 34 non-journal fields of [RigEditOverlay]. */
+	private fun encodeOverlayNonJournal(rig: RigEditOverlay): ByteArray = canonicalBytes {
+		writeNullableString(rig.importedCmo3)
+		writeSortedStringMap(rig.importedLayerIds)
+		if (rig.skeleton == null) writeByte(0) else { writeByte(1); writeJson(rig.skeleton.toJson()) }
+		writeInt(rig.parameterEdits.size)
+		for (p in rig.parameterEdits) {
+			writeString(p.id); writeString(p.name)
+			writeFloat(p.min); writeFloat(p.max); writeFloat(p.default)
+			writeString(p.kind.name); writeBoolean(p.repeat); writeBoolean(p.created)
+		}
+		writeSortedStringSet(rig.deletedParameterIds)
+		writeInt(rig.keyformSetEdits.size)
+		for (s in rig.keyformSetEdits) {
+			writeTargetRef(s.target)
+			val coord = s.coordinate.toSortedMap()
+			writeInt(coord.size)
+			for ((k, v) in coord) { writeString(k); writeFloat(v) }
+			val geo = s.geometry
+			if (geo == null) writeByte(0) else {
+				writeByte(1)
+				if (geo.controlPoints == null) writeByte(0) else {
+					writeByte(1); writeInt(geo.controlPoints.size); for (v in geo.controlPoints) writeFloat(v)
+				}
+				if (geo.originX == null) writeByte(0) else { writeByte(1); writeFloat(geo.originX) }
+				if (geo.originY == null) writeByte(0) else { writeByte(1); writeFloat(geo.originY) }
+				if (geo.angle == null) writeByte(0) else { writeByte(1); writeFloat(geo.angle) }
+				if (geo.scale == null) writeByte(0) else { writeByte(1); writeFloat(geo.scale) }
+				if (geo.positionDeltas == null) writeByte(0) else {
+					writeByte(1); writeInt(geo.positionDeltas.size); for (v in geo.positionDeltas) writeFloat(v)
+				}
+			}
+			writeChannelsEdit(s.channels)
+		}
+		writeInt(rig.keyformDeleteEdits.size)
+		for (d in rig.keyformDeleteEdits) {
+			writeTargetRef(d.target)
+			writeString(d.parameterId)
+			if (d.keyValue == null) writeByte(0) else { writeByte(1); writeFloat(d.keyValue) }
+			writeNullableString(d.channel)
+		}
+		writeInt(rig.keyformCopyEdits.size)
+		for (c in rig.keyformCopyEdits) {
+			writeTargetRef(c.sourceTarget)
+			val srcCoord = c.sourceCoordinate.toSortedMap()
+			writeInt(srcCoord.size)
+			for ((k, v) in srcCoord) { writeString(k); writeFloat(v) }
+			writeTargetRef(c.destinationTarget)
+			val dstCoord = c.destinationCoordinate.toSortedMap()
+			writeInt(dstCoord.size)
+			for ((k, v) in dstCoord) { writeString(k); writeFloat(v) }
+			if (c.channels == null) writeByte(0) else { writeByte(1); writeStringList(c.channels) }
+		}
+		writeInt(rig.warpEdits.size)
+		for (w in rig.warpEdits) writeJson(w.toJson())
+		writeInt(rig.physicsEdits.size)
+		for (p in rig.physicsEdits) writeJson(p.toJson())
+		writeSortedStringSet(rig.disabledPhysicsIds)
+		writeStringList(rig.physicsOrder)
+		writeInt(rig.physicsFps)
+		writeInt(rig.swingEdits.size)
+		for (sw in rig.swingEdits) writeJson(sw.toJson())
+		val sortedAssets = rig.assetLayers.toSortedMap()
+		writeInt(sortedAssets.size)
+		for ((k, v) in sortedAssets) { writeString(k); writeJson(v) }
+		writeSortedStringSet(rig.calibrationLayerIds)
+		writeSortedStringSet(rig.splitBaselineLayerIds)
+		writeSortedStringMap(rig.splitDrawableIds)
+		writeInt(rig.structureEdits.size)
+		for (st in rig.structureEdits) writeJson(st)
+		writeInt(rig.motionClips.size)
+		for (mc in rig.motionClips) writeJson(MotionData.toJson(mc))
+		val sortedSources = rig.motionSources.toSortedMap()
+		writeInt(sortedSources.size)
+		for ((k, v) in sortedSources) { writeString(k); writeJson(v) }
+		writeJson(MotionPresetSettings.toJson(rig.motionPresets))
+		writeInt(rig.simEdits.size)
+		for (sim in rig.simEdits) writeJson(sim.toJson())
+		writeInt(rig.interiorEffects.size)
+		for (ie in rig.interiorEffects) writeJson(ie.toJson())
+		writeInt(rig.hitAreas.size)
+		for (ha in rig.hitAreas) writeJson(RigHitAreaSpec.toJson(ha))
+		if (rig.expressions == null) writeByte(0) else {
+			writeByte(1)
+			writeInt(rig.expressions.size)
+			for (ex in rig.expressions) writeJson(ModelSidecarSpecs.toJson(ex))
+		}
+		if (rig.pose == null) writeByte(0) else { writeByte(1); writeJson(ModelSidecarSpecs.toJson(rig.pose)) }
+		if (rig.modifierStack == null) writeByte(0) else { writeByte(1); writeJson(rig.modifierStack) }
+		val sortedTouch = rig.touchPolicies.toSortedMap()
+		writeInt(sortedTouch.size)
+		for ((k, v) in sortedTouch) { writeString(k); writeInt(v) }
+		writeInt(rig.meshColliders.size)
+		for (mc in rig.meshColliders) writeJson(RuntimeExtensionSpecs.meshColliderToJson(mc))
+		writeInt(rig.dynamicSurfaces.size)
+		for (ds in rig.dynamicSurfaces) writeJson(RuntimeExtensionSpecs.surfaceToJson(ds))
+		val lg = rig.logicGraph?.takeIf { !it.isEmpty }
+		if (lg == null) writeByte(0) else { writeByte(1); writeJson(RuntimeExtensionSpecs.logicGraphToJson(lg)) }
+		writeInt(rig.colliders.size)
+		for (col in rig.colliders) writeJson(RuntimeExtensionSpecs.colliderToJson(col))
+		val sortedSeeds = rig.meshSeeds.toSortedMap()
+		writeInt(sortedSeeds.size)
+		for ((k, v) in sortedSeeds) { writeString(k); writeJson(v) }
+	}
+
+	private fun CanonicalWriter.writeSourceArt(source: SourceArt) {
+		writeInt(source.widthPx)
+		writeInt(source.heightPx)
+		writeInt(source.groups.size)
+		for (group in source.groups) {
+			writeString(group.path)
+			writeString(group.name)
+			writeBoolean(group.visible)
+			writeFloat(group.opacity)
+			writeBoolean(group.clipped)
+			writeString(group.blend.name)
+			writeBoolean(group.passThrough)
+		}
+		writeInt(source.layers.size)
+		for (layer in source.layers) {
+			writeString(layer.id.raw)
+			writeBoolean(layer.idIsStable)
+			writeString(layer.name)
+			writeString(layer.groupPath)
+			writeString(layer.kind.name)
+			writeBoolean(layer.visible)
+			writeInt(layer.order)
+			writeInt(layer.bounds.left); writeInt(layer.bounds.top)
+			writeInt(layer.bounds.width); writeInt(layer.bounds.height)
+			writeFloat(layer.opacity)
+			writeBoolean(layer.clipped)
+			writeString(layer.blend.name)
+			writeBoolean(layer.channelMask.red); writeBoolean(layer.channelMask.green)
+			writeBoolean(layer.channelMask.blue); writeBoolean(layer.channelMask.alpha)
+			writeInt(layer.raster.width)
+			writeInt(layer.raster.height)
+			writeString(rasterDigest(layer.raster.rgba))
+			val rect = layer.storedCanvasRect
+			if (rect == null) writeByte(0) else {
+				writeByte(1)
+				writeFloat(rect.left); writeFloat(rect.top); writeFloat(rect.width); writeFloat(rect.height)
+			}
+			val xf = layer.transform.takeUnless { it.isIdentity }
+			if (xf == null) writeByte(0) else {
+				writeByte(1)
+				val elems = xf.toList()
+				writeInt(elems.size)
+				for (v in elems) writeFloat(v)
+			}
+		}
+	}
+
+	private fun encodeJournalCountAndTail(journalCount: Int, document: WorkspaceDocument): ByteArray = canonicalBytes {
+		writeInt(journalCount)
+		writeSourceArt(document.source)
+
+		val vis = document.layerVisibility.toSortedMap()
+		writeInt(vis.size)
+		for ((k, v) in vis) { writeString(k); writeBoolean(v) }
+
+		writeSortedStringSet(document.deletedLayerIds)
+
+		val ov = document.layerOverrides.toSortedMap()
+		writeInt(ov.size)
+		for ((k, v) in ov) {
+			writeString(k)
+			writeString(v.type.name); writeString(v.tag.name); writeString(v.side.name)
+			writeString(v.parameter); writeInt(v.switchId); writeNullableString(v.role?.name)
+		}
+
+		val po = document.parentOverrides.toSortedMap()
+		writeInt(po.size)
+		for ((k, v) in po) { writeString(k); writeNullableString(v) }
+
+		val mo = document.meshOverrides.toSortedMap()
+		writeInt(mo.size)
+		for ((k, s) in mo) {
+			writeString(k)
+			writeFloat(s.outerMargin); writeString(s.edgeMode.name); writeFloat(s.edgeWidth)
+			writeFloat(s.maxEdgeDistance); writeFloat(s.interiorDensity); writeString(s.fillAlgorithm.name)
+			writeBoolean(s.suppressBoundaryDiagonals)
+			writeJson(WorkspaceSettingsCodec.encodeFillParameters(s.fillParameters))
+			writeFloat(s.wrap)
+			if (s.alphaCoverage == null) writeByte(0) else { writeByte(1); writeBoolean(s.alphaCoverage) }
+			if (s.alphaThreshold == null) writeByte(0) else { writeByte(1); writeInt(s.alphaThreshold) }
+		}
+
+		val to = document.storedTextureOverrides.toSortedMap()
+		writeInt(to.size)
+		for ((k, v) in to) { writeString(k); writeString(TextureOverrideCodec.canonical(v)) }
+
+		if (document.generationSource == null) writeByte(0) else { writeByte(1); writeSourceArt(document.generationSource) }
+		if (document.meshSource == null) writeByte(0) else { writeByte(1); writeSourceArt(document.meshSource) }
+
+		writeString(WorkspaceLayoutCodec.canonical(document.layout))
 	}
 
 	/** SHA-256 of an immutable raster, cached by array identity. */
 	fun rasterDigest(rgba: ByteArray): String = rasterStripe(rgba).getOrPut(rgba) {
-        io.github.psd2live.util.StageProfiler.threadStage("raster: SHA-256") { sha256(rgba) }
-    }
+		io.github.psd2live.util.StageProfiler.threadStage("raster: SHA-256") { sha256(rgba) }
+	}
 
-	/** Records [digest] as [rgba]'s SHA-256 when the caller has just verified it (a raster loaded from its digest-named blob). */
+	/** Records [digest] as [rgba]'s SHA-256 when the caller has just verified it. */
 	fun seedRasterDigest(rgba: ByteArray, digest: String) { rasterStripe(rgba).put(rgba, digest) }
 
 	internal fun sha256(value: ByteArray): String = PackFileV3.sha256Hex(value)
 	internal fun hex(bytes: ByteArray): String = java.util.HexFormat.of().formatHex(bytes)
 
-	/**
-	 * The canonical text is `prefix + entry0 + ", " + entry1 + ... + suffix + tail`: the overlay's data-class text
-	 * with the journal list spliced out. Digest states after each entry are kept for a few recent chains.
-	 */
+	/** Canonical bytes of one authoring-journal entry, cached softly by entry reference identity. */
+	private object JournalEntryCanonical {
+		private val cache = IdentityWeakCache<JsonObject, SoftReference<ByteArray>>()
+
+		fun bytes(entry: JsonObject): ByteArray {
+			cache.getOrPut(entry) { SoftReference(canonicalBytes { writeJson(entry) }) }.get()?.let { return it }
+			return canonicalBytes { writeJson(entry) }.also { cache.put(entry, SoftReference(it)) }
+		}
+	}
+
+	/** Caches canonical non-journal overlay bytes by the reference identity of [RigEditOverlay]'s 34 non-journal fields. */
+	private object OverlayPrefixCache {
+		class Entry(val values: Array<Any?>, val bytes: ByteArray)
+
+		private const val CACHED = 8
+		private val recent = ArrayDeque<SoftReference<Entry>>()
+
+		private fun snapshotValues(rig: RigEditOverlay): Array<Any?> = arrayOf(
+			rig.importedCmo3, rig.importedLayerIds, rig.skeleton, rig.parameterEdits, rig.deletedParameterIds,
+			rig.keyformSetEdits, rig.keyformDeleteEdits, rig.keyformCopyEdits, rig.warpEdits, rig.physicsEdits,
+			rig.disabledPhysicsIds, rig.physicsOrder, rig.physicsFps, rig.swingEdits, rig.assetLayers,
+			rig.calibrationLayerIds, rig.splitBaselineLayerIds, rig.splitDrawableIds, rig.structureEdits,
+			rig.motionClips, rig.motionSources, rig.motionPresets, rig.simEdits, rig.interiorEffects,
+			rig.hitAreas, rig.expressions, rig.pose, rig.modifierStack, rig.touchPolicies,
+			rig.meshColliders, rig.dynamicSurfaces, rig.logicGraph, rig.colliders, rig.meshSeeds,
+		)
+
+		private fun same(a: Any?, b: Any?): Boolean = a === b || ((a is Number || a is Boolean || a is Char) && a == b)
+
+		fun bytesOf(rig: RigEditOverlay): ByteArray {
+			val values = snapshotValues(rig)
+			synchronized(recent) {
+				val it = recent.iterator()
+				while (it.hasNext()) {
+					val entry = it.next().get()
+					if (entry == null) { it.remove(); continue }
+					if (values.indices.all { idx -> same(entry.values[idx], values[idx]) }) return entry.bytes
+				}
+			}
+			val encoded = encodeOverlayNonJournal(rig)
+			synchronized(recent) {
+				recent.addFirst(SoftReference(Entry(values, encoded)))
+				while (recent.size > CACHED) recent.removeLast()
+			}
+			return encoded
+		}
+	}
+
+	/** Incremental SHA-256 chain across `authoringJournal` prefixes so appending commands only hashes new entries. */
 	private object JournalCheckpoints {
 		private const val CHAINS = 4
 
 		private class Chain(
-			val settings: String,
-			val before: String,
+			val settingsBytes: ByteArray,
+			val overlayPrefix: ByteArray,
 			val base: MessageDigest,
 			val entries: List<JsonObject>,
 			val states: List<MessageDigest>,
@@ -218,9 +486,9 @@ internal object WorkspaceRevisions {
 
 		private val chains = ArrayDeque<SoftReference<Chain>>()
 
-		fun of(document: WorkspaceDocument): String? {
-			val parts = OverlayParts.of(document.rigEdits) ?: return null
-			val settings = document.settings.toString()
+		fun of(document: WorkspaceDocument): String {
+			val settingsBytes = canonicalBytes { writeJson(document.settings) }
+			val overlayPrefix = OverlayPrefixCache.bytesOf(document.rigEdits)
 			val journal = document.rigEdits.authoringJournal
 			val found = synchronized(chains) {
 				val it = chains.iterator()
@@ -228,7 +496,12 @@ internal object WorkspaceRevisions {
 				while (it.hasNext()) {
 					val c = it.next().get()
 					if (c == null) { it.remove(); continue }
-					if (hit == null && c.settings == settings && (c.before === parts.before || c.before == parts.before)) hit = c
+					if (hit == null &&
+						(c.overlayPrefix === overlayPrefix || c.overlayPrefix.contentEquals(overlayPrefix)) &&
+						c.settingsBytes.contentEquals(settingsBytes)
+					) {
+						hit = c
+					}
 				}
 				hit
 			}
@@ -242,16 +515,14 @@ internal object WorkspaceRevisions {
 				for (i in 0 until shared) states.add(found.states[i])
 			} else {
 				base = MessageDigest.getInstance("SHA-256")
-				base.update("|settings:".encodeToByteArray()); base.update(settings.encodeToByteArray())
-				base.update("|rig:".encodeToByteArray()); base.update(parts.before.encodeToByteArray())
+				updateHeader(base, settingsBytes, overlayPrefix)
 			}
 			val digest = (if (shared == 0) base else states[shared - 1]).clone() as MessageDigest
 			for (i in shared until journal.size) {
-				if (i > 0) digest.update(SEPARATOR)
-				digest.update(JournalEntryText.bytes(journal[i]))
+				updateLengthPrefixed(digest, JournalEntryCanonical.bytes(journal[i]))
 				states.add(digest.clone() as MessageDigest)
 			}
-			val chain = Chain(settings, parts.before, base, ArrayList(journal), states)
+			val chain = Chain(settingsBytes, overlayPrefix, base, ArrayList(journal), states)
 			synchronized(chains) {
 				val it = chains.iterator()
 				while (it.hasNext()) {
@@ -261,52 +532,8 @@ internal object WorkspaceRevisions {
 				chains.addFirst(SoftReference(chain))
 				while (chains.size > CHAINS) chains.removeLast()
 			}
-			digest.update(parts.after.encodeToByteArray())
-			digest.update(tail(document).encodeToByteArray())
+			updateLengthPrefixed(digest, encodeJournalCountAndTail(journal.size, document))
 			return "revision-${hex(digest.digest())}"
-		}
-
-		private val SEPARATOR = ", ".encodeToByteArray()
-	}
-
-	/** The overlay's text before and after its journal entries, cached by the identity of its other fields. */
-	private object OverlayParts {
-		class Parts(val values: Array<Any?>, val before: String, val after: String)
-
-		private const val CACHED = 8
-		private val fields: List<Field>? = runCatching {
-			val all = RigEditOverlay::class.java.declaredFields.filter {
-				!Modifier.isStatic(it.modifiers) && !it.isSynthetic && !it.name.endsWith("\$delegate")
-			}
-			require(all.count { it.name == "authoringJournal" } == 1)
-			all.filter { it.name != "authoringJournal" }.onEach { it.isAccessible = true }
-		}.getOrNull()
-		private val recent = ArrayDeque<SoftReference<Parts>>()
-
-		private fun same(a: Any?, b: Any?): Boolean = a === b || ((a is Number || a is Boolean || a is Char) && a == b)
-
-		fun of(rig: RigEditOverlay): Parts? {
-			val fields = fields ?: return null
-			val values = Array(fields.size) { fields[it].get(rig) }
-			synchronized(recent) {
-				val it = recent.iterator()
-				while (it.hasNext()) {
-					val parts = it.next().get()
-					if (parts == null) { it.remove(); continue }
-					if (values.indices.all { idx -> same(parts.values[idx], values[idx]) }) return parts
-				}
-			}
-			val sentinel = JsonObject(mapOf("psd2live-journal-${UUID.randomUUID()}" to JsonNull))
-			val text = rigText(rig.copy(authoringJournal = listOf(sentinel)))
-			val marker = "[$sentinel]"
-			val at = text.indexOf(marker)
-			if (at < 0 || text.indexOf(marker, at + 1) >= 0) return null
-			val parts = Parts(values, text.substring(0, at + 1), text.substring(at + marker.length - 1))
-			synchronized(recent) {
-				recent.addFirst(SoftReference(parts))
-				while (recent.size > CACHED) recent.removeLast()
-			}
-			return parts
 		}
 	}
 }
@@ -334,9 +561,7 @@ internal object JournalEntryDigests {
 }
 
 /**
- * The UTF-8 text of authoring-journal commands, cached by entry identity. Writing an entry's numbers out costs
- * several times what hashing the text does, and a revision whose overlay or settings changed hashes the whole
- * journal again. Held softly: the text comes back from the entry when memory runs low.
+ * The UTF-8 text of authoring-journal commands, cached by entry identity.
  */
 internal object JournalEntryText {
 	private val cache = IdentityWeakCache<JsonObject, SoftReference<ByteArray>>()

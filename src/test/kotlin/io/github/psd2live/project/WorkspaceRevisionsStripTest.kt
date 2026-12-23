@@ -11,60 +11,20 @@ import io.github.psd2live.document.art.SourceLayer
 import io.github.psd2live.history.WorkspaceHistoryTree
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 
 class WorkspaceRevisionsStripTest {
-	@Test
-	fun stripAllTokensMatchesSequentialLastIndexRemoval() {
-		val tokens = listOf(
-			", motionSources={}",
-			", hitAreas=[]",
-			", interiorEffects=[]",
-			", pose=null",
-			", modifierStack=null",
-			", expressions=null",
-			", touchPolicies={}",
-			", meshColliders=[]",
-			", colliders=[]",
-			", dynamicSurfaces=[]",
-			", logicGraph=null",
-		)
-		val payload = "A".repeat(4096)
-		val input = "RigEditOverlay(importedCmo3=$payload, pose=null, motionSources={}, hitAreas=[], " +
-			"interiorEffects=[], modifierStack=null, expressions=null, touchPolicies={}, " +
-			"meshColliders=[], colliders=[], dynamicSurfaces=[], logicGraph=null)"
-
-		var expected = input
-		for (token in tokens) {
-			val idx = expected.lastIndexOf(token)
-			if (idx >= 0) expected = expected.removeRange(idx, idx + token.length)
-		}
-		assertEquals(expected, WorkspaceRevisions.stripAllTokens(input, tokens))
-	}
-
-	@Test
-	fun stripAllTokensHandlesOverlappingFallbackIdentically() {
-		val input = "prefix_abab_suffix"
-		val tokens = listOf("aba", "bab")
-		var expected = input
-		for (token in tokens) {
-			val idx = expected.lastIndexOf(token)
-			if (idx >= 0) expected = expected.removeRange(idx, idx + token.length)
-		}
-		assertEquals(expected, WorkspaceRevisions.stripAllTokens(input, tokens))
-	}
-
-	@Test
-	fun revisionOfMatchesReferenceAndStoreRoundTripsStraightAlphaLosslessly() {
-		val rgba = byteArrayOf(
-			17, 34, 51, 0,       // non-zero RGB with zero alpha must round-trip losslessly
-			255.toByte(), 0, 128.toByte(), 1,
-			12, 34, 56, 127,
-			200.toByte(), 150.toByte(), 100, 255.toByte(),
-		)
+	private fun simpleDoc(
+		rigEdits: RigEditOverlay = RigEditOverlay.Empty,
+		settings: JsonObject = JsonObject(emptyMap()),
+	): WorkspaceDocument {
+		val rgba = byteArrayOf(17, 34, 51, 0, 255.toByte(), 0, 128.toByte(), 1, 12, 34, 56, 127, 200.toByte(), 150.toByte(), 100, 255.toByte())
 		val layer = object : SourceLayer {
 			override val id = LayerId("layer-1")
 			override val name = "Layer 1"
@@ -83,17 +43,61 @@ class WorkspaceRevisionsStripTest {
 			override val layers = listOf(layer)
 			override val groups = emptyList<SourceGroup>()
 		}
-		val doc = WorkspaceDocument(
+		return WorkspaceDocument(
 			source = source,
 			layerVisibility = emptyMap(),
 			deletedLayerIds = emptySet(),
 			layerOverrides = emptyMap(),
 			parentOverrides = emptyMap(),
-			rigEdits = RigEditOverlay(importedCmo3 = "BASE64PAYLOAD"),
-			settings = JsonObject(emptyMap()),
+			rigEdits = rigEdits,
+			settings = settings,
 			meshOverrides = emptyMap(),
 			layout = WorkspaceLayout.Empty,
 		)
+	}
+
+	@Test
+	fun canonicalRevisionIsInvariantToMapOrderAndNormalizesSignedZero() {
+		val docA = simpleDoc(
+			rigEdits = RigEditOverlay(
+				touchPolicies = linkedMapOf("meshB" to 2, "meshA" to 1),
+				deletedParameterIds = linkedSetOf("ParamB", "ParamA"),
+			),
+			settings = JsonObject(linkedMapOf("z" to JsonPrimitive(1), "a" to JsonPrimitive(-0.0))),
+		)
+		val docB = simpleDoc(
+			rigEdits = RigEditOverlay(
+				touchPolicies = linkedMapOf("meshA" to 1, "meshB" to 2),
+				deletedParameterIds = linkedSetOf("ParamA", "ParamB"),
+			),
+			settings = JsonObject(linkedMapOf("a" to JsonPrimitive(+0.0), "z" to JsonPrimitive(1))),
+		)
+		assertEquals(WorkspaceRevisions.reference(docA), WorkspaceRevisions.of(docA))
+		assertEquals(WorkspaceRevisions.of(docA), WorkspaceRevisions.of(docB))
+	}
+
+	@Test
+	fun canonicalRevisionIncrementalJournalChainMatchesReferenceAndDistinguishesFieldSpoofing() {
+		val base = simpleDoc(
+			rigEdits = RigEditOverlay(
+				importedCmo3 = "RigEditOverlay(pose=null, touchPolicies={meshA=1}, authoringJournal=[])",
+				authoringJournal = listOf(buildJsonObject { put("op", JsonPrimitive("step1")) }),
+			)
+		)
+		val step2 = base.copy(
+			rigEdits = base.rigEdits.copy(
+				authoringJournal = base.rigEdits.authoringJournal + buildJsonObject { put("op", JsonPrimitive("step2")) }
+			)
+		)
+		assertEquals(WorkspaceRevisions.reference(base), WorkspaceRevisions.of(base))
+		assertEquals(WorkspaceRevisions.reference(step2), WorkspaceRevisions.of(step2))
+		assertNotEquals(WorkspaceRevisions.of(base), WorkspaceRevisions.of(step2))
+	}
+
+	@Test
+	fun revisionOfMatchesReferenceAndStoreRoundTripsStraightAlphaLosslessly() {
+		val doc = simpleDoc(rigEdits = RigEditOverlay(importedCmo3 = "BASE64PAYLOAD"))
+		val rgba = doc.source.layers.single().raster.rgba
 		assertEquals(WorkspaceRevisions.reference(doc), WorkspaceRevisions.of(doc))
 
 		val tempDir = Files.createTempDirectory("p2l-store-roundtrip-")

@@ -55,21 +55,27 @@ class AppliedMotionFileTest {
         assertEquals("halfway", json.getValue("UserData").jsonArray.single().jsonObject.getValue("Value").jsonPrimitive.content)
     }
 
-    @Test fun oldRevisionIdentityPreservesFieldLikeTextInClipNamesAndEvents() {
-        val clip = MotionClip("old", "Name, fileStem=null)", events = listOf(MotionEvent(0f, "Value, fileStem=null)")))
-        val overlay = RigEditOverlay.Empty.copy(motionClips = listOf(clip))
-        val oldClip = (clip.toString().removeSuffix(", capturedRanges={})") + ")").removeSuffix(", fileStem=null)") + ")"
-        val oldOverlay = overlay.toString().replace("[${clip}]", "[$oldClip]")
-            .replace(", motionSources={}", "").replace(", hitAreas=[]", "").replace(", interiorEffects=[]", "")
-            .replace(", pose=null", "").replace(", modifierStack=null", "").replace(", expressions=null", "")
-            .replace(", touchPolicies={}", "").replace(", meshColliders=[]", "").replace(", colliders=[]", "")
-            .replace(", dynamicSurfaces=[]", "").replace(", logicGraph=null", "").replace(", meshSeeds={}", "")
-        val expected = "revision-" + WorkspaceRevisions.sha256(("|settings:{}|rig:$oldOverlay|canvas:1x1").encodeToByteArray())
-        val document = WorkspaceDocument(WorkspaceSourceArt(1, 1, emptyList(), emptyList()),
-            emptyMap(), emptySet(), emptyMap(), emptyMap(), overlay)
+    @Test fun canonicalRevisionIdentityIsolatesFieldLikeTextAndUnsortedMaps() {
+        val clipA = MotionClip("old", "Name, fileStem=stem_a", events = listOf(MotionEvent(0f, "Value, authoringJournal=[]")))
+        val clipB = MotionClip("old", "Name", events = listOf(MotionEvent(0f, "Value, authoringJournal=[]")), fileStem = "stem_a")
+        val docA = WorkspaceDocument(
+            WorkspaceSourceArt(1, 1, emptyList(), emptyList()),
+            emptyMap(), emptySet(), emptyMap(), emptyMap(),
+            RigEditOverlay.Empty.copy(
+                motionClips = listOf(clipA),
+                touchPolicies = linkedMapOf("MeshB" to 1, "MeshA" to 2),
+            ),
+        )
+        val docAReordered = docA.copy(
+            rigEdits = docA.rigEdits.copy(
+                touchPolicies = linkedMapOf("MeshA" to 2, "MeshB" to 1),
+            ),
+        )
+        val docB = docA.copy(rigEdits = docA.rigEdits.copy(motionClips = listOf(clipB)))
         repeat(3) {
-            assertEquals(expected, WorkspaceRevisions.reference(document))
-            assertEquals(expected, WorkspaceRevisions.of(document))
+            assertEquals(WorkspaceRevisions.reference(docA), WorkspaceRevisions.of(docA))
+            assertEquals(WorkspaceRevisions.of(docA), WorkspaceRevisions.of(docAReordered))
+            assertNotEquals(WorkspaceRevisions.of(docA), WorkspaceRevisions.of(docB))
         }
     }
 

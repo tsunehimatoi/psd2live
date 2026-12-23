@@ -191,7 +191,15 @@ internal class WorkspaceSourceImporter(
         val solidifiedRigEdits = if (newlySeeded) {
             val stack = built.config.rigEdits.modifierStack?.let(io.github.psd2live.core.modifier.RigModifierStack::fromJson)
             val seeds = RigMeshSeed.captureNeutral(built, RigMeshSeed.seedRecipeConfig(built.config, stack))
-            if (seeds.isEmpty()) built.config.rigEdits else built.config.rigEdits.copy(meshSeeds = seeds)
+            val pinnedIds = RigMeshSeed.pinnedDrawableIds(built, built.config.rigEdits.splitDrawableIds, seeds)
+            if (seeds.isEmpty() && pinnedIds == built.config.rigEdits.splitDrawableIds) built.config.rigEdits
+            else built.config.rigEdits.copy(
+                meshSeeds = if (seeds.isEmpty()) built.config.rigEdits.meshSeeds else seeds,
+                splitDrawableIds = pinnedIds,
+            )
+        } else if (built.config.rigEdits.importedCmo3 == null && built.config.rigEdits.splitDrawableIds.isEmpty()) {
+            val pinnedIds = RigMeshSeed.pinnedDrawableIds(built, built.config.rigEdits.splitDrawableIds, built.config.rigEdits.meshSeeds)
+            if (pinnedIds.isEmpty()) built.config.rigEdits else built.config.rigEdits.copy(splitDrawableIds = pinnedIds)
         } else built.config.rigEdits
         // The preview was generated from effective settings; the document keeps the raw ones it was given.
         val prepared = document.copy(rigEdits = solidifiedRigEdits,
