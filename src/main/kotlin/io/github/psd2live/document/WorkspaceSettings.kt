@@ -11,6 +11,7 @@ data class HistoryCompactionSettings(
 	val historySizeThresholdMb: Int = DEFAULT_SIZE_THRESHOLD_MB,
 	val historyHotKeepSteps: Int = DEFAULT_HOT_KEEP_STEPS,
 	val historyReflogRetentionDays: Int = DEFAULT_REFLOG_RETENTION_DAYS,
+	val persistFullHistoryOnSave: Boolean = true,
 ) {
 	init {
 		require(historyStepThreshold in STEP_THRESHOLD_RANGE) {

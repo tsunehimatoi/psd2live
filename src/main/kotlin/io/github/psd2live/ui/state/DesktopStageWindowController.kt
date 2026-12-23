@@ -421,6 +421,7 @@ class DesktopStageWindowController(
             "hierarchy" -> tr("dock.hierarchy")
             "skeleton" -> tr("dock.skeleton")
             "history" -> tr("dock.history")
+            "storage" -> tr("dock.storage")
             "log" -> tr("dock.log")
             "animationEditor" -> tr("dock.animationEditor")
             "logicGraph" -> tr("logicGraph.page.tab")

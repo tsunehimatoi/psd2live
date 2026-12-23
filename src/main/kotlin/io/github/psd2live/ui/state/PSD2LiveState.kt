@@ -572,6 +572,8 @@ data class PSD2LiveState(
     val externalOnlyPlugins: List<ExternalOnlyPluginHint> = emptyList(),
     /** Estimated history/project archive size in bytes used to evaluate compaction thresholds. */
     val projectHistorySizeBytes: Long = 0L,
+    /** Four-ledger storage breakdown inspected from the currently saved `.psd2live` archive. */
+    val projectStorageLedger: ProjectStorageLedgerSnapshot? = null,
     /** The open generation for which the user dismissed the non-blocking compaction banner. */
     val historyCompactionBannerDismissedGeneration: Long = -1L,
     /** Whether a background history compaction action (repack/prune/squash/shallow save) is running. */

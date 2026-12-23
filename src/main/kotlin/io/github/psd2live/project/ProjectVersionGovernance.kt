@@ -290,6 +290,19 @@ internal data class ProjectStorageStats(
 	val estimatedHistoryBytes: Long,
 	val branchCount: Int,
 	val tagCount: Int,
+	/** Ledger 1: Current HEAD state (source, workspace, HEAD-reachable assets & rig objects, auxiliary). */
+	val headStateBytes: Long = 0L,
+	/** Ledger 2: Embedded plugin packages (`plugins/`). */
+	val embeddedPluginBytes: Long = 0L,
+	val embeddedPluginCount: Int = 0,
+	/** Ledger 3: Persisted history & snapshots (`objects/`, `history/`, `refs/`, plus deleted historical rasters/rig objects). */
+	val persistedHistoryBytes: Long = 0L,
+	val historicalRasterCount: Int = 0,
+	val historicalRasterBytes: Long = 0L,
+	val milestoneCount: Int = 1,
+	/** Ledger 4: Disposable acceleration caches (`cache/`). */
+	val cacheBytes: Long = 0L,
+	val cacheEntryCount: Int = 0,
 )
 
 internal data class ProjectGcResult(

@@ -487,6 +487,7 @@ object AppSettings {
 			historySizeThresholdMb = preferences.getInt(KEY_HISTORY_SIZE_THRESHOLD_MB, HistoryCompactionPreferences.DEFAULT_SIZE_THRESHOLD_MB),
 			historyHotKeepSteps = preferences.getInt(KEY_HISTORY_HOT_KEEP_STEPS, HistoryCompactionPreferences.DEFAULT_HOT_KEEP_STEPS),
 			historyReflogRetentionDays = preferences.getInt(KEY_HISTORY_REFLOG_RETENTION_DAYS, HistoryCompactionPreferences.DEFAULT_REFLOG_RETENTION_DAYS),
+			persistFullHistoryOnSave = preferences.getBoolean("history.persistFullHistoryOnSave", true),
 		).normalized()
 	}.getOrDefault(HistoryCompactionPreferences())
 
@@ -504,6 +505,7 @@ object AppSettings {
 				preferences.putInt(KEY_HISTORY_SIZE_THRESHOLD_MB, normalized.historySizeThresholdMb)
 				preferences.putInt(KEY_HISTORY_HOT_KEEP_STEPS, normalized.historyHotKeepSteps)
 				preferences.putInt(KEY_HISTORY_REFLOG_RETENTION_DAYS, normalized.historyReflogRetentionDays)
+				preferences.putBoolean("history.persistFullHistoryOnSave", normalized.persistFullHistoryOnSave)
 				preferences.flush()
 			}
 		}

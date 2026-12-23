@@ -1296,7 +1296,7 @@ private fun floatingTitle(id: String, state: PSD2LiveState, viewModel: PSD2LiveV
 }
 
 /** Modules that read neither the authored nor the published pose; see [withoutPose]. */
-private val POSELESS_MODULES = setOf("hierarchy", "skeleton", "history", "log", "settings", "layers")
+private val POSELESS_MODULES = setOf("hierarchy", "skeleton", "history", "storage", "log", "settings", "layers")
 
 /**
  * [state], or the instance given last time when the two differ only in pose values (the preview publishing its
@@ -1382,6 +1382,7 @@ internal fun DockModuleContent(
 		)
 		"skeleton" -> Box(Modifier.fillMaxSize().graphicsLayer { clip = true }) { SkeletonTreeView(poseless, vm) }
 		"history" -> HistoryTreeView(poseless, vm, Modifier.fillMaxSize().graphicsLayer { clip = true })
+		"storage" -> ProjectStoragePanelView(poseless, vm, Modifier.fillMaxSize().graphicsLayer { clip = true })
 		"log" -> BottomLogDock(poseless, vm, Modifier.fillMaxSize().graphicsLayer { clip = true }, fillDock = true)
 		"animationEditor" -> AnimationEditorView(state, vm)
 		"logicGraph" -> LogicGraphPanel(state, vm)

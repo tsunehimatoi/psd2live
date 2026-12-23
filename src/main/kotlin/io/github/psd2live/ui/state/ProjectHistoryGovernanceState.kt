@@ -21,6 +21,7 @@ data class HistoryCompactionPreferences(
 	val historySizeThresholdMb: Int = DEFAULT_SIZE_THRESHOLD_MB,
 	val historyHotKeepSteps: Int = DEFAULT_HOT_KEEP_STEPS,
 	val historyReflogRetentionDays: Int = DEFAULT_REFLOG_RETENTION_DAYS,
+	val persistFullHistoryOnSave: Boolean = true,
 ) {
 	fun normalized(): HistoryCompactionPreferences = copy(
 		historyStepThreshold = historyStepThreshold.coerceIn(0, MAX_STEP_THRESHOLD),
@@ -58,6 +59,7 @@ data class HistoryCompactionPreferences(
 			historySizeThresholdMb = safe.historySizeThresholdMb,
 			historyHotKeepSteps = safe.historyHotKeepSteps,
 			historyReflogRetentionDays = safe.historyReflogRetentionDays,
+			persistFullHistoryOnSave = safe.persistFullHistoryOnSave,
 		)
 	}
 
@@ -81,6 +83,7 @@ data class HistoryCompactionPreferences(
 				historySizeThresholdMb = settings.historySizeThresholdMb,
 				historyHotKeepSteps = settings.historyHotKeepSteps,
 				historyReflogRetentionDays = settings.historyReflogRetentionDays,
+				persistFullHistoryOnSave = settings.persistFullHistoryOnSave,
 			).normalized()
 	}
 }
@@ -97,12 +100,35 @@ data class HistoryCompactionAlert(
 	val estimatedSizeMb: Double get() = estimatedSizeBytes.toDouble() / HistoryCompactionPreferences.BYTES_PER_MB
 }
 
-/** Compaction actions offered by the non-blocking compaction strip and Settings -> Project & History. */
+/** Four-ledger storage breakdown displayed by the docked Project Storage inspector. */
+@Immutable
+data class ProjectStorageLedgerSnapshot(
+	val formatVersion: Int,
+	val archiveSizeBytes: Long,
+	val headStateBytes: Long,
+	val embeddedPluginBytes: Long,
+	val embeddedPluginCount: Int,
+	val persistedHistoryBytes: Long,
+	val historyNodeCount: Int,
+	val milestoneCount: Int,
+	val historicalRasterCount: Int,
+	val historicalRasterBytes: Long,
+	val cacheBytes: Long,
+	val cacheEntryCount: Int,
+	val packCount: Int,
+	val looseObjectCount: Int,
+	val branchCount: Int,
+	val tagCount: Int,
+)
+
+/** Compaction actions offered by the non-blocking compaction strip, Project Storage panel, and Settings -> Project & History. */
 enum class HistoryCompactionAction {
 	REPACK,
 	PRUNE_BRANCHES,
 	SQUASH_COLD,
 	SHALLOW_SAVE,
+	PURGE_TO_MILESTONES,
+	CLEAR_CACHE,
 }
 
 data class HistoryCompactionActionResult(
@@ -112,20 +138,32 @@ data class HistoryCompactionActionResult(
 )
 
 /**
- * UI-to-backend bridge for history compaction operations.
- * Post-merge, this connects directly to `ProjectRepository.repack/gc/saveShallow` and `WorkspaceHost` Git history ops.
+ * UI-to-backend bridge for history compaction and Project Storage ledger operations.
+ * Connects directly to `ProjectRepository.repack/gc/clearCache/saveShallow` and `WorkspaceHost` Git history ops.
  */
 interface HistoryCompactionActionBridge {
 	fun inspectHistorySizeBytes(projectFile: Path?): Long =
 		projectFile?.let { runCatching { if (Files.isRegularFile(it)) Files.size(it) else 0L }.getOrDefault(0L) } ?: 0L
 
+	fun inspectStorageLedger(projectFile: Path?): ProjectStorageLedgerSnapshot? = null
+
 	suspend fun repack(projectFile: Path?): HistoryCompactionActionResult
 	suspend fun pruneUnusedBranches(): HistoryCompactionActionResult
 	suspend fun squashColdHistory(hotKeepSteps: Int): HistoryCompactionActionResult
 	suspend fun saveShallowCopy(targetPath: Path): HistoryCompactionActionResult
+	suspend fun purgeToMilestones(projectFile: Path?): HistoryCompactionActionResult =
+		HistoryCompactionActionResult(HistoryCompactionAction.PURGE_TO_MILESTONES, "")
+	suspend fun clearAccelerationCache(projectFile: Path?): HistoryCompactionActionResult =
+		HistoryCompactionActionResult(HistoryCompactionAction.CLEAR_CACHE, "")
 }
 
 internal object DefaultHistoryCompactionActionBridge : HistoryCompactionActionBridge {
+	override fun inspectStorageLedger(projectFile: Path?): ProjectStorageLedgerSnapshot? {
+		val path = projectFile?.takeIf { Files.isRegularFile(it) } ?: return null
+		val stats = io.github.psd2live.project.ProjectFormatV3.inspectStats(path) ?: return null
+		return stats.toLedgerSnapshot()
+	}
+
 	override suspend fun repack(projectFile: Path?): HistoryCompactionActionResult =
 		HistoryCompactionActionResult(HistoryCompactionAction.REPACK, "")
 
@@ -138,6 +176,26 @@ internal object DefaultHistoryCompactionActionBridge : HistoryCompactionActionBr
 	override suspend fun saveShallowCopy(targetPath: Path): HistoryCompactionActionResult =
 		HistoryCompactionActionResult(HistoryCompactionAction.SHALLOW_SAVE, targetPath.fileName?.toString().orEmpty())
 }
+
+internal fun io.github.psd2live.project.ProjectStorageStats.toLedgerSnapshot(): ProjectStorageLedgerSnapshot =
+	ProjectStorageLedgerSnapshot(
+		formatVersion = formatVersion,
+		archiveSizeBytes = archiveSizeBytes,
+		headStateBytes = headStateBytes,
+		embeddedPluginBytes = embeddedPluginBytes,
+		embeddedPluginCount = embeddedPluginCount,
+		persistedHistoryBytes = persistedHistoryBytes,
+		historyNodeCount = historyNodeCount,
+		milestoneCount = milestoneCount,
+		historicalRasterCount = historicalRasterCount,
+		historicalRasterBytes = historicalRasterBytes,
+		cacheBytes = cacheBytes,
+		cacheEntryCount = cacheEntryCount,
+		packCount = packCount,
+		looseObjectCount = looseObjectCount,
+		branchCount = branchCount,
+		tagCount = tagCount,
+	)
 
 /** State for the open-time legacy v1/v2 project migration dialog. */
 @Immutable

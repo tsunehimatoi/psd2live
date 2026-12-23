@@ -1,6 +1,7 @@
 package io.github.psd2live.project
 
 import io.github.psd2live.document.RigModifierJson
+import io.github.psd2live.document.RigObjects
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -227,7 +228,7 @@ internal object MerkleTreeV3 {
 
 			// 3. modifierStack (split by modifier instance ID)
 			(rig["modifierStack"] as? JsonObject)?.let { stack ->
-				pluginReferences.addAll(RigModifierJson.pluginReferenceObjects(stack))
+				pluginReferences.addAll(RigModifierJson.runtimePluginReferenceObjects(stack))
 				rigEntries["modifierStack"] = writeModifierStackTree(stack, store, commitOrder, capabilities)
 				schemas[ProjectSchemaRegistry.RIG_MODIFIERS] = 1
 			}
@@ -681,10 +682,76 @@ internal object MerkleTreeV3 {
 			val stackHash = (rigTree["entries"] as? JsonObject)?.get("modifierStack")?.jsonPrimitive?.contentOrNull ?: continue
 			if (!seenModifierStacks.add(stackHash)) continue
 			runCatching { readModifierStack(stackHash, store) }.getOrNull()?.let { stack ->
-				refs.addAll(RigModifierJson.pluginReferenceObjects(stack))
+				refs.addAll(RigModifierJson.runtimePluginReferenceObjects(stack))
 			}
 		}
 		return refs
+	}
+
+	/**
+	 * Collects all external ZIP archive blobs reachable from [rootTreeHashes]:
+	 * - `first`: raster filenames under `assets/` (referenced by `source`, `*-source`, and `materials`)
+	 * - `second`: rig checkpoint object SHA-256 hashes under `rig/objects/<hash>.bin`
+	 */
+	fun collectReachableExternalBlobs(
+		rootTreeHashes: Collection<String>,
+		store: V3ObjectStore,
+	): Pair<Set<String>, Set<String>> {
+		val rasterFiles = LinkedHashSet<String>()
+		val rigObjectHashes = LinkedHashSet<String>()
+		val seenRasterBlobs = HashSet<String>()
+		val seenRigTrees = HashSet<String>()
+		val seenJournalTrees = HashSet<String>()
+		val seenJournalChunks = HashSet<String>()
+		val seenOverrides = HashSet<String>()
+		val rasterSubtrees = listOf("source", "generation-source", "mesh-source", "placement-source", "materials", "extensions")
+		for (rootHash in rootTreeHashes.distinct()) {
+			val rootObj = store.get(rootHash) ?: continue
+			if (rootObj.type != PackObjectType.TREE) continue
+			val rootTree = runCatching { ByteShuffleFloatCodec.decodeJson(rootObj.encoding, rootObj.bytes).jsonObject }.getOrNull() ?: continue
+			val rootEntries = rootTree["entries"] as? JsonObject ?: continue
+			for (key in rasterSubtrees) {
+				val blobHash = rootEntries[key]?.jsonPrimitive?.contentOrNull ?: continue
+				if (!seenRasterBlobs.add(blobHash)) continue
+				runCatching { readJsonObject(blobHash, store) }.getOrNull()?.let { blob ->
+					rasterFiles.addAll(WorkspaceStore.rasterFiles(blob))
+				}
+			}
+			val rigHash = rootEntries["rig"]?.jsonPrimitive?.contentOrNull ?: continue
+			if (!seenRigTrees.add(rigHash)) continue
+			val rigObj = store.get(rigHash) ?: continue
+			if (rigObj.type != PackObjectType.TREE) continue
+			val rigTree = runCatching { ByteShuffleFloatCodec.decodeJson(rigObj.encoding, rigObj.bytes).jsonObject }.getOrNull() ?: continue
+			val rigEntries = rigTree["entries"] as? JsonObject ?: continue
+			rigEntries["journal"]?.jsonPrimitive?.contentOrNull?.let { journalHash ->
+				if (seenJournalTrees.add(journalHash)) {
+					runCatching { readJsonElement(journalHash, store) }.getOrNull()?.let { elem ->
+						if (elem is JsonObject && elem["kind"]?.jsonPrimitive?.contentOrNull == "journal-tree") {
+							for (chunkElem in (elem["chunks"] as? JsonArray).orEmpty()) {
+								val chunkHash = chunkElem.jsonPrimitive.contentOrNull ?: continue
+								if (!seenJournalChunks.add(chunkHash)) continue
+								runCatching { readJsonElement(chunkHash, store) }.getOrNull()?.let { chunk ->
+									val list = (chunk as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+									rigObjectHashes.addAll(RigObjects.checkpointHashes(list))
+								}
+							}
+						} else if (elem is JsonArray) {
+							rigObjectHashes.addAll(RigObjects.checkpointHashes(elem.mapNotNull { it as? JsonObject }))
+						}
+					}
+				}
+			}
+			rigEntries["overrides"]?.jsonPrimitive?.contentOrNull?.let { ovHash ->
+				if (seenOverrides.add(ovHash)) {
+					runCatching { readJsonObject(ovHash, store) }.getOrNull()?.let { ovObj ->
+						val commands = (ovObj["entries"] as? JsonArray).orEmpty()
+							.mapNotNull { (it as? JsonObject)?.get("command") as? JsonObject }
+						rigObjectHashes.addAll(RigObjects.checkpointHashes(commands))
+					}
+				}
+			}
+		}
+		return rasterFiles to rigObjectHashes
 	}
 
 	private fun collectBakeRefs(elem: JsonElement, onHash: (String) -> Unit) {

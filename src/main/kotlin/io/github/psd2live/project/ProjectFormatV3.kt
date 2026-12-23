@@ -1,6 +1,7 @@
 package io.github.psd2live.project
 
 import io.github.psd2live.AppVersion
+import io.github.psd2live.document.RigObjects
 import io.github.psd2live.history.WorkspaceHistoryNode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -860,47 +861,136 @@ internal object ProjectFormatV3 {
 					tagCount = 0,
 				)
 			}
-			val commits = zip.getEntry(HISTORY_INDEX)?.let { e ->
-				decodeHistoryIndex(zip.getInputStream(e).use { it.readBytes() })
-			}.orEmpty()
+		}
+		V3ArchiveSession.open(path).use { session ->
+			val commits = session.commits
+			val headCommit = commits.firstOrNull { it.id == session.refs.headNodeId } ?: commits.lastOrNull()
+			val (headRasters, headCheckpointRigObjects) = if (headCommit != null) {
+				MerkleTreeV3.collectReachableExternalBlobs(listOf(headCommit.treeHash), session.objectStore)
+			} else {
+				emptySet<String>() to emptySet()
+			}
+			val headRigObjects = LinkedHashSet(headCheckpointRigObjects)
+			if (headCommit != null) {
+				val revEntry = "${MaterializedRigStore.FOLDER}/revisions/${headCommit.revisionId}.json"
+				runCatching { session.readStoredOrEntryBytes(revEntry) }.getOrNull()?.let { bytes ->
+					runCatching { json.parseToJsonElement(bytes.decodeToString()).jsonObject }.getOrNull()?.let { idx ->
+						headRigObjects.addAll(RigObjects.materializedHashes(idx))
+					}
+				}
+			}
 			var packCount = 0
 			var packBytes = 0L
 			var looseCount = 0
 			var looseBytes = 0L
 			var branchCount = 0
 			var tagCount = 0
-			for (e in zip.entries()) {
+			var headStateBytes = 0L
+			var embeddedPluginBytes = 0L
+			var embeddedPluginCount = 0
+			var refsAndHistoryMetaBytes = 0L
+			var historicalRasterCount = 0
+			var historicalRasterBytes = 0L
+			var historicalRigBytes = 0L
+			var cacheBytes = 0L
+			var cacheEntryCount = 0
+			val rigObjectsPrefix = "${ProjectFormatV2.RIG_OBJECTS}/"
+			val rigRevisionsPrefix = "${MaterializedRigStore.FOLDER}/revisions/"
+			val cachePrefix = "cache/"
+			for (e in session.zipFile.entries()) {
 				if (e.isDirectory) continue
 				val sz = e.size.coerceAtLeast(0L)
+				val name = e.name
 				when {
-					e.name.startsWith(OBJECTS_PACK_PREFIX) && e.name.endsWith(".p2lp") -> {
+					name.startsWith(OBJECTS_PACK_PREFIX) && name.endsWith(".p2lp") -> {
 						packCount++
 						packBytes += sz
 					}
-					e.name.startsWith(OBJECTS_PACK_PREFIX) && e.name.endsWith(".p2li") -> {
+					name.startsWith(OBJECTS_PACK_PREFIX) && name.endsWith(".p2li") -> {
 						packBytes += sz
 					}
-					e.name.startsWith(OBJECTS_LOOSE_PREFIX) -> {
+					name.startsWith(OBJECTS_LOOSE_PREFIX) -> {
 						looseCount++
 						looseBytes += sz
 					}
-					e.name.startsWith(REFS_HEADS_PREFIX) && e.name.endsWith(".json") -> branchCount++
-					e.name.startsWith(REFS_TAGS_PREFIX) && e.name.endsWith(".json") -> tagCount++
+					name.startsWith(REFS_HEADS_PREFIX) && name.endsWith(".json") -> {
+						branchCount++
+						refsAndHistoryMetaBytes += sz
+					}
+					name.startsWith(REFS_TAGS_PREFIX) && name.endsWith(".json") -> {
+						tagCount++
+						refsAndHistoryMetaBytes += sz
+					}
+					name.startsWith("history/") || name.startsWith("refs/") -> {
+						refsAndHistoryMetaBytes += sz
+					}
+					name.startsWith(ProjectEmbeddedPlugins.PLUGINS_PREFIX) -> {
+						embeddedPluginBytes += sz
+						if (name.endsWith(ProjectEmbeddedPlugins.PLUGIN_BLOB_EXTENSION)) embeddedPluginCount++
+					}
+					name.startsWith(cachePrefix) -> {
+						cacheBytes += sz
+						cacheEntryCount++
+					}
+					name.startsWith("assets/") -> {
+						val rel = name.removePrefix("assets/")
+						if (headCommit == null || rel in headRasters) {
+							headStateBytes += sz
+						} else {
+							historicalRasterCount++
+							historicalRasterBytes += sz
+						}
+					}
+					name.startsWith(rigObjectsPrefix) -> {
+						val file = name.removePrefix(rigObjectsPrefix)
+						if (headCommit != null && file.endsWith(".bin") && '/' !in file && file.removeSuffix(".bin") !in headRigObjects) {
+							historicalRigBytes += sz
+						} else {
+							headStateBytes += sz
+						}
+					}
+					name.startsWith(rigRevisionsPrefix) -> {
+						val file = name.removePrefix(rigRevisionsPrefix)
+						if (headCommit != null && file.endsWith(".json") && '/' !in file && file.removeSuffix(".json") != headCommit.revisionId) {
+							historicalRigBytes += sz
+						} else {
+							headStateBytes += sz
+						}
+					}
+					else -> {
+						headStateBytes += sz
+					}
 				}
 			}
 			val totalObjBytes = packBytes + looseBytes
+			val persistedHistoryBytes = totalObjBytes + refsAndHistoryMetaBytes + historicalRasterBytes + historicalRigBytes
 			val looseRatio = if (totalObjBytes > 0L) looseBytes.toDouble() / totalObjBytes.toDouble() else 0.0
+			val milestoneIds = buildSet {
+				session.refs.headNodeId.takeIf { it.isNotBlank() }?.let(::add)
+				commits.firstOrNull { it.parentId == null }?.id?.let(::add)
+				addAll(session.refs.branches.values)
+				addAll(session.refs.tags.values)
+			}
 			ProjectStorageStats(
-				formatVersion = containerVersion,
+				formatVersion = session.manifest.containerVersion,
 				archiveSizeBytes = archiveSize,
 				historyNodeCount = commits.size,
 				packCount = packCount,
 				looseObjectCount = looseCount,
 				looseRatio = looseRatio,
 				totalObjectBytes = totalObjBytes,
-				estimatedHistoryBytes = totalObjBytes,
+				estimatedHistoryBytes = persistedHistoryBytes,
 				branchCount = branchCount,
 				tagCount = tagCount,
+				headStateBytes = headStateBytes,
+				embeddedPluginBytes = embeddedPluginBytes,
+				embeddedPluginCount = embeddedPluginCount,
+				persistedHistoryBytes = persistedHistoryBytes,
+				historicalRasterCount = historicalRasterCount,
+				historicalRasterBytes = historicalRasterBytes,
+				milestoneCount = milestoneIds.size.coerceAtLeast(1),
+				cacheBytes = cacheBytes,
+				cacheEntryCount = cacheEntryCount,
 			)
 		}
 	}.getOrNull()
@@ -944,8 +1034,23 @@ internal object ProjectFormatV3 {
 			}
 			require(keptCommits.isNotEmpty()) { "GC cannot prune all commits" }
 			val keptTreeHashes = keptCommits.map { it.treeHash }.distinct()
+			val keptRevisionIds = keptCommits.mapTo(HashSet()) { it.revisionId }
 			val reachableWithPaths = MerkleTreeV3.collectReachableWithPaths(keptTreeHashes, session.objectStore)
 			val reachablePluginRefs = MerkleTreeV3.collectPluginReferences(keptTreeHashes, session.objectStore)
+			val (reachableRasters, checkpointRigObjects) = MerkleTreeV3.collectReachableExternalBlobs(keptTreeHashes, session.objectStore)
+			val reachableRigObjects = LinkedHashSet(checkpointRigObjects)
+			val rigRevisionsPrefix = "${MaterializedRigStore.FOLDER}/revisions/"
+			for (entryName in session.listEntriesWithPrefix(rigRevisionsPrefix)) {
+				val fileName = entryName.removePrefix(rigRevisionsPrefix)
+				if ('/' in fileName || !fileName.endsWith(".json")) continue
+				val rev = fileName.removeSuffix(".json")
+				if (rev !in keptRevisionIds) continue
+				runCatching { session.readStoredOrEntryBytes(entryName) }.getOrNull()?.let { bytes ->
+					runCatching { json.parseToJsonElement(bytes.decodeToString()).jsonObject }.getOrNull()?.let { idx ->
+						reachableRigObjects.addAll(RigObjects.materializedHashes(idx))
+					}
+				}
+			}
 			progress(0.3)
 
 			val reachablePluginSha256s = reachablePluginRefs.mapNotNull { ProjectEmbeddedPlugins.extractReferenceSha256(it) }.toSet()
@@ -970,9 +1075,6 @@ internal object ProjectFormatV3 {
 				.count { it.endsWith(ProjectEmbeddedPlugins.PLUGIN_BLOB_EXTENSION) }
 			val removedPluginBlobs = (existingPluginBlobCount - keptPluginBlobPaths.size).coerceAtLeast(0)
 
-			val allExistingHashes = session.allObjectHashes()
-			removedObjects = (allExistingHashes - reachableWithPaths.keys).size + removedPluginBlobs
-
 			val inputs = ArrayList<PackObjectInput>(reachableWithPaths.size)
 			for ((h, pathAndOrder) in reachableWithPaths) {
 				val obj = session.objectStore.get(h) ?: continue
@@ -993,7 +1095,9 @@ internal object ProjectFormatV3 {
 			progress(0.6)
 
 			val entries = ArrayList<ArchiveSourceEntry>()
-			// Copy all non-pack, non-loose, non-history-index, non-refs, non-plugins entries verbatim
+			var removedExternalBlobs = 0
+			val rigObjectsPrefix = "${ProjectFormatV2.RIG_OBJECTS}/"
+			// Copy reachable non-pack, non-loose, non-history-index, non-refs, non-plugins entries
 			val zip = session.zipFile
 			for (ze in zip.entries()) {
 				if (ze.isDirectory) continue
@@ -1009,8 +1113,31 @@ internal object ProjectFormatV3 {
 					name == ProjectEmbeddedPlugins.PLUGINS_INDEX ||
 					(name.startsWith(ProjectEmbeddedPlugins.PLUGINS_PREFIX) && name.endsWith(ProjectEmbeddedPlugins.PLUGIN_BLOB_EXTENSION))
 				) continue
+				if (name.startsWith("assets/")) {
+					val rel = name.removePrefix("assets/")
+					if (rel !in reachableRasters) {
+						removedExternalBlobs++
+						continue
+					}
+				}
+				if (name.startsWith(rigRevisionsPrefix)) {
+					val file = name.removePrefix(rigRevisionsPrefix)
+					if (file.endsWith(".json") && '/' !in file && file.removeSuffix(".json") !in keptRevisionIds) {
+						removedExternalBlobs++
+						continue
+					}
+				}
+				if (name.startsWith(rigObjectsPrefix)) {
+					val file = name.removePrefix(rigObjectsPrefix)
+					if (file.endsWith(".bin") && '/' !in file && file.removeSuffix(".bin") !in reachableRigObjects) {
+						removedExternalBlobs++
+						continue
+					}
+				}
 				entries += ArchiveSourceEntry.ZipCopy(name, zip, name, session)
 			}
+			val allExistingHashes = session.allObjectHashes()
+			removedObjects = (allExistingHashes - reachableWithPaths.keys).size + removedPluginBlobs + removedExternalBlobs
 			for (blobPath in keptPluginBlobPaths.sorted()) {
 				entries += ArchiveSourceEntry.ZipCopy(blobPath, zip, blobPath, session)
 			}
@@ -1068,6 +1195,42 @@ internal object ProjectFormatV3 {
 			afterBytes = afterSize,
 		)
 		return stats to gcResult
+	}
+
+	/**
+	 * Strips disposable acceleration caches (`cache/`) from a v3 archive without touching authored state,
+	 * embedded plugins, or persisted history.
+	 */
+	fun clearCache(path: Path, progress: (Double) -> Unit = {}): ProjectStorageStats {
+		val session = V3ArchiveSession.open(path)
+		try {
+			val cachePrefix = "cache/"
+			val entries = ArrayList<ArchiveSourceEntry>()
+			val zip = session.zipFile
+			for (ze in zip.entries()) {
+				if (ze.isDirectory) continue
+				val name = ze.name
+				if (name == ProjectArchive.MANIFEST || name.startsWith(cachePrefix)) continue
+				entries += ArchiveSourceEntry.ZipCopy(name, zip, name, session)
+			}
+			val optCaps = LinkedHashSet(session.manifest.optionalCapabilities).apply {
+				remove(ProjectCapabilities.CACHE_HEAD_V1)
+			}
+			writeStoredArchive(
+				target = path,
+				projectId = session.manifest.projectId,
+				entries = entries,
+				requiredCapabilities = session.manifest.requiredCapabilities,
+				optionalCapabilities = optCaps,
+				schemaRegistry = session.manifest.schemaRegistry,
+				pluginReferences = session.manifest.pluginReferences,
+				progress = progress,
+				beforeReplace = { session.close() },
+			)
+		} finally {
+			runCatching { session.close() }
+		}
+		return requireNotNull(inspectStats(path)) { "Failed to inspect archive after clearing cache" }
 	}
 
 	internal fun sanitizeRefName(name: String): String =

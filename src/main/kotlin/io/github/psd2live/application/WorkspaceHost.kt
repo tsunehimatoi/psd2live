@@ -2344,9 +2344,11 @@ internal class WorkspaceHost<V>(
             flushProjectPersistence()
             val thumbnail = withContext(Dispatchers.Default) { thumbnailOf(capture) }
             val projectRefs = runtime.refs().toProjectRefsState(capture.history.headNodeId)
+            val persistFullHistory = defaultCompactionSettings().persistFullHistoryOnSave
             repository.save(io.github.psd2live.project.ProjectSaveCapture(capture.projectId, capture.history,
                 capture.presentation, io.github.psd2live.project.OwnedProjectSource.resolve(capture.store.root, capture.auxiliary),
-                capture.store, capture.spatial, capture.tasks, capture.auxiliary, thumbnail), path,
+                capture.store, capture.spatial, capture.tasks, capture.auxiliary, thumbnail,
+                persistFullHistory = persistFullHistory), path,
                 progress = { stage, fraction ->
                     when (stage) {
                         io.github.psd2live.project.ProjectStage.STAGING -> progress(WorkspaceProjectStep.STAGING, path, 0.15f, 0.4f, fraction)
@@ -2423,6 +2425,40 @@ internal class WorkspaceHost<V>(
         withContext(Dispatchers.IO) {
             workspaceStore.withDetachedV3Session(path) {
                 io.github.psd2live.project.ProjectFormatV3.repackOrGc(path, keepNodeIds = null).first
+            }
+        }
+    }
+
+    /**
+     * Purges unreferenced intermediate commits, deleted historical rasters, unreachable plugins, and rig objects
+     * from the v3 archive at [path], keeping only milestones (HEAD, root, branches, and tags) while leaving the
+     * live in-memory Session Undo tree untouched.
+     */
+    internal suspend fun purgeProjectToMilestones(
+        path: Path,
+    ): Pair<io.github.psd2live.project.ProjectStorageStats, io.github.psd2live.project.ProjectGcResult> = saves.withLock {
+        withContext(Dispatchers.IO) {
+            workspaceStore.withDetachedV3Session(path) {
+                val keepIds = io.github.psd2live.project.V3ArchiveSession.open(path).use { session ->
+                    buildSet {
+                        session.refs.headNodeId.takeIf { it.isNotBlank() }?.let(::add)
+                        session.commits.firstOrNull { it.parentId == null }?.id?.let(::add)
+                        addAll(session.refs.branches.values)
+                        addAll(session.refs.tags.values)
+                    }
+                }
+                io.github.psd2live.project.ProjectFormatV3.repackOrGc(path, keepNodeIds = keepIds)
+            }
+        }
+    }
+
+    /** Clears disposable acceleration caches (`cache/`) from the v3 archive at [path]. */
+    internal suspend fun clearProjectAccelerationCache(
+        path: Path,
+    ): io.github.psd2live.project.ProjectStorageStats = saves.withLock {
+        withContext(Dispatchers.IO) {
+            workspaceStore.withDetachedV3Session(path) {
+                io.github.psd2live.project.ProjectFormatV3.clearCache(path)
             }
         }
     }

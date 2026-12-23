@@ -182,11 +182,41 @@ internal class DesktopHistoryCompactionBridge(
         )
     }
 
+    override fun inspectStorageLedger(projectFile: Path?): ProjectStorageLedgerSnapshot? {
+        val path = projectFile?.takeIf { Files.isRegularFile(it) } ?: return null
+        val stats = io.github.psd2live.project.ProjectFormatV3.inspectStats(path) ?: return null
+        return stats.toLedgerSnapshot()
+    }
+
     override suspend fun saveShallowCopy(targetPath: Path): HistoryCompactionActionResult {
         workspace.host.saveShallowCopy(targetPath)
         return HistoryCompactionActionResult(
             action = HistoryCompactionAction.SHALLOW_SAVE,
             message = targetPath.fileName?.toString().orEmpty(),
+        )
+    }
+
+    override suspend fun purgeToMilestones(projectFile: Path?): HistoryCompactionActionResult {
+        val path = projectFile?.takeIf { Files.isRegularFile(it) }
+            ?: return HistoryCompactionActionResult(HistoryCompactionAction.PURGE_TO_MILESTONES, "")
+        val (_, gc) = workspace.host.purgeProjectToMilestones(path)
+        return HistoryCompactionActionResult(
+            action = HistoryCompactionAction.PURGE_TO_MILESTONES,
+            message = "",
+            reclaimedBytes = gc.reclaimedBytes,
+        )
+    }
+
+    override suspend fun clearAccelerationCache(projectFile: Path?): HistoryCompactionActionResult {
+        val path = projectFile?.takeIf { Files.isRegularFile(it) }
+            ?: return HistoryCompactionActionResult(HistoryCompactionAction.CLEAR_CACHE, "")
+        val before = Files.size(path)
+        workspace.host.clearProjectAccelerationCache(path)
+        val after = Files.size(path)
+        return HistoryCompactionActionResult(
+            action = HistoryCompactionAction.CLEAR_CACHE,
+            message = "",
+            reclaimedBytes = (before - after).coerceAtLeast(0L),
         )
     }
 }

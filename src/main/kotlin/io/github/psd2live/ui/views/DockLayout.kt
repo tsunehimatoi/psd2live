@@ -113,7 +113,7 @@ internal fun reconcileDockModules(
         if (result?.allModules()?.contains(module) != true) {
             val anchor = result?.allModules()?.firstOrNull(::isCanvasModule) ?: result?.allModules()?.firstOrNull()
             val side = when (module) {
-                "history", "atlas", "materials" -> DockSide.LEFT
+                "history", "storage", "atlas", "materials" -> DockSide.LEFT
                 "texture" -> DockSide.RIGHT
                 else -> DockSide.BOTTOM
             }
@@ -332,7 +332,7 @@ private fun DockNode.firstLeaf(): DockNode = first?.firstLeaf() ?: this
  * known modules, otherwise its preset's. Hidden modules are still in it; the dock projects them out.
  */
 internal fun workspaceDockRoot(workspace: EditorWorkspace): DockNode {
-    val allowed = DEFAULT_DOCK_MODULES + setOf("history") + TEXTURE_DOCK_MODULES + LAYOUT_DOCK_MODULES + workspace.canvases.map { it.id }
+    val allowed = DEFAULT_DOCK_MODULES + setOf("history", "storage") + TEXTURE_DOCK_MODULES + LAYOUT_DOCK_MODULES + workspace.canvases.map { it.id }
     val saved = workspace.layoutJson?.let { raw ->
         runCatching { dockJson.decodeFromString<DockNode>(raw) }.getOrNull()?.remove("export")
     }?.takeIf { node -> node.allModules().all { it in allowed } }

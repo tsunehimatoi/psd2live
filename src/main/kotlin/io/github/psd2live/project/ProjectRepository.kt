@@ -54,17 +54,15 @@ internal class ProjectRepository(
 	 * Saves a shallow v3 copy containing only [keepNodeIds] (always including HEAD).
 	 * Pruned parent links are detached cleanly so the resulting archive is a valid self-contained v3 project.
 	 */
-	suspend fun saveShallow(
-		capture: ProjectSaveCapture,
-		path: Path,
-		keepNodeIds: Set<String> = setOf(capture.history.headNodeId),
-		progress: ProjectProgress = ProjectProgress.NONE,
-	): String {
-		val keptIds = keepNodeIds + capture.history.headNodeId
-		val byId = capture.history.selections.associateBy { it.node.id }
-		val filtered = capture.history.selections.filter { it.node.id in keptIds }
-		require(filtered.isNotEmpty()) { "Shallow save must keep at least HEAD" }
-		val presentIds = filtered.map { it.node.id }.toSet()
+	private fun filterHistoryState(
+		history: WorkspaceHistoryState<WorkspaceDocument>,
+		keepNodeIds: Set<String>,
+	): WorkspaceHistoryState<WorkspaceDocument> {
+		val keptIds = keepNodeIds + history.headNodeId
+		val byId = history.selections.associateBy { it.node.id }
+		val filtered = history.selections.filter { it.node.id in keptIds }
+		require(filtered.isNotEmpty()) { "Filtered save must keep at least HEAD" }
+		val presentIds = filtered.mapTo(HashSet()) { it.node.id }
 		var rootAssigned = false
 		var rootId: String? = null
 		val remapped = filtered.map { sel ->
@@ -83,9 +81,18 @@ internal class ProjectRepository(
 			} else cursor
 			if (adjustedParent == sel.node.parentId) sel else sel.copy(node = sel.node.copy(parentId = adjustedParent))
 		}
-		val shallowState = WorkspaceHistoryState(capture.history.headNodeId, remapped)
+		return WorkspaceHistoryState(history.headNodeId, remapped)
+	}
+
+	suspend fun saveShallow(
+		capture: ProjectSaveCapture,
+		path: Path,
+		keepNodeIds: Set<String> = setOf(capture.history.headNodeId),
+		progress: ProjectProgress = ProjectProgress.NONE,
+	): String {
+		val shallowState = filterHistoryState(capture.history, keepNodeIds)
 		return saveV3(
-			capture = capture.copy(history = shallowState),
+			capture = capture.copy(history = shallowState, persistFullHistory = true),
 			path = path,
 			progress = progress,
 			refs = ProjectRefsState(headNodeId = capture.history.headNodeId),
@@ -105,6 +112,12 @@ internal class ProjectRepository(
 	suspend fun gc(path: Path, reachableNodeIds: Set<String>, progress: (Double) -> Unit = {}): ProjectGcResult = saves.withLock {
 		withContext(Dispatchers.IO) {
 			ProjectFormatV3.repackOrGc(path, keepNodeIds = reachableNodeIds, progress = progress).second
+		}
+	}
+
+	suspend fun clearCache(path: Path, progress: (Double) -> Unit = {}): ProjectStorageStats = saves.withLock {
+		withContext(Dispatchers.IO) {
+			ProjectFormatV3.clearCache(path, progress = progress)
 		}
 	}
 
@@ -141,20 +154,36 @@ internal class ProjectRepository(
 						InMemoryV3ObjectStore()
 					}
 
+					val baseRefs = refs ?: (if (canReuseSession) existingSession!!.refs.copy(headNodeId = capture.history.headNodeId) else ProjectRefsState(headNodeId = capture.history.headNodeId))
+					val effectiveHistory = if (capture.persistFullHistory) {
+						capture.history
+					} else {
+						val milestoneKeepIds = buildSet {
+							add(capture.history.headNodeId)
+							capture.history.selections.firstOrNull { it.node.parentId == null }?.node?.id?.let(::add)
+							addAll(baseRefs.branches.values)
+							addAll(baseRefs.tags.values)
+						}
+						filterHistoryState(capture.history, milestoneKeepIds)
+					}
+					val keptNodeIds = effectiveHistory.selections.mapTo(HashSet()) { it.node.id }
+					val effectiveRefs = baseRefs.copy(
+						branches = baseRefs.branches.filterValues { it in keptNodeIds },
+						tags = baseRefs.tags.filterValues { it in keptNodeIds },
+					)
+
 					val requiredCaps = LinkedHashSet<String>()
 					val schemaRegistry = LinkedHashMap<String, Int>()
-					val pluginRefs = LinkedHashSet<JsonObject>()
 					if (canReuseSession) {
 						requiredCaps.addAll(existingSession!!.manifest.requiredCapabilities)
 						schemaRegistry.putAll(existingSession.manifest.schemaRegistry)
-						pluginRefs.addAll(existingSession.manifest.pluginReferences)
 					}
 
 					val treeBySnapshotHash = LinkedHashMap<String, String>()
 					val newRigObjectHashes = LinkedHashSet<String>()
-					val commitRecords = ArrayList<ProjectFormatV3.CommitRecord>(capture.history.selections.size)
+					val commitRecords = ArrayList<ProjectFormatV3.CommitRecord>(effectiveHistory.selections.size)
 
-					capture.history.selections.forEachIndexed { idx, selection ->
+					effectiveHistory.selections.forEachIndexed { idx, selection ->
 						val snapHash = selection.node.snapshotHash
 						val existingTree = if (canReuseSession) existingSession!!.treeHashForSnapshotHash(snapHash) else null
 						val treeHash = existingTree ?: treeBySnapshotHash.getOrPut(snapHash) {
@@ -164,11 +193,15 @@ internal class ProjectRepository(
 							val written = MerkleTreeV3.writeSnapshot(encoded, overlayStore, commitOrder = idx)
 							requiredCaps.addAll(written.usedCapabilities)
 							schemaRegistry.putAll(written.usedSchemas)
-							pluginRefs.addAll(written.pluginReferences)
 							written.rootTreeHash
 						}
 						commitRecords += ProjectFormatV3.CommitRecord.fromNode(selection.node, treeHash)
 					}
+					val keptTreeHashes = commitRecords.map { it.treeHash }.distinct()
+					val keptRevisionIds = commitRecords.mapTo(HashSet()) { it.revisionId }
+					val pluginRefs = LinkedHashSet(MerkleTreeV3.collectPluginReferences(keptTreeHashes, overlayStore))
+					val (reachableRasters, checkpointRigObjects) = MerkleTreeV3.collectReachableExternalBlobs(keptTreeHashes, overlayStore)
+					val reachableRigObjects = LinkedHashSet(checkpointRigObjects).apply { addAll(newRigObjectHashes) }
 					staged(1)
 
 					// Auxiliary data, spatial metadata, tasks
@@ -245,20 +278,160 @@ internal class ProjectRepository(
 					addEntry(sourceArchiveEntry)
 					staged(3)
 
-					// Packfiles: incremental reuse or auto-repack
+					// Determine reachable materialized rig revisions & objects before deciding auto-repack
+					var droppedExistingEntries = false
+					val rigRevisionsPrefix = "${MaterializedRigStore.FOLDER}/revisions/"
+					if (canReuseSession) {
+						if (existingSession!!.commits.any { it.id !in keptNodeIds }) droppedExistingEntries = true
+						val reachablePluginShas = pluginRefs.mapNotNull { ProjectEmbeddedPlugins.extractReferenceSha256(it) }.toSet()
+						val reachablePluginIdVers = pluginRefs.mapNotNull { ref ->
+							val id = ProjectEmbeddedPlugins.extractReferenceId(ref) ?: return@mapNotNull null
+							val ver = ProjectEmbeddedPlugins.extractReferenceVersion(ref) ?: return@mapNotNull null
+							id to ver
+						}.toSet()
+						if (existingSession.listEmbeddedPlugins().any { desc ->
+							desc.sha256.lowercase() !in reachablePluginShas && (desc.pluginId to desc.version) !in reachablePluginIdVers
+						}) {
+							droppedExistingEntries = true
+						}
+						for (revEntry in existingSession.listEntriesWithPrefix(rigRevisionsPrefix)) {
+							val fileName = revEntry.removePrefix(rigRevisionsPrefix)
+							if ('/' in fileName || !fileName.endsWith(".json")) continue
+							val rev = fileName.removeSuffix(".json")
+							if (rev in keptRevisionIds) {
+								runCatching { existingSession.readStoredOrEntryBytes(revEntry) }.getOrNull()?.let { bytes ->
+									runCatching { json.parseToJsonElement(bytes.decodeToString()).jsonObject }.getOrNull()?.let { idx ->
+										reachableRigObjects.addAll(RigObjects.materializedHashes(idx))
+									}
+								}
+							} else {
+								droppedExistingEntries = true
+							}
+						}
+						for (assetEntry in existingSession.listEntriesWithPrefix("assets/")) {
+							if (assetEntry.removePrefix("assets/") !in reachableRasters) droppedExistingEntries = true
+						}
+					}
+
+					// Assets (reuse reachable existing session assets in-place first, then add newly staged reachable blobs)
+					if (canReuseSession) {
+						for (assetEntry in existingSession!!.listEntriesWithPrefix("assets/")) {
+							if (assetEntry.removePrefix("assets/") in reachableRasters) {
+								addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(assetEntry, existingSession.zipFile, assetEntry, existingSession))
+							}
+						}
+					}
+					val stagedBlobs = stagingProject.resolve("blobs")
+					if (Files.isDirectory(stagedBlobs)) {
+						Files.walk(stagedBlobs).use { paths ->
+							paths.filter(Files::isRegularFile).forEach { file ->
+								val rel = stagedBlobs.relativize(file).toString().replace('\\', '/')
+								if (rel in reachableRasters) {
+									addEntry(ProjectFormatV3.ArchiveSourceEntry.FilePath("assets/$rel", file))
+								}
+							}
+						}
+					}
+
+					// Auxiliary files
+					for (folder in listOf("assets", "views", "view-images", "workflow")) {
+						val dir = stagingProject.resolve(folder)
+						if (Files.isDirectory(dir)) {
+							Files.walk(dir).use { paths ->
+								paths.filter(Files::isRegularFile).forEach { file ->
+									val rel = dir.relativize(file).toString().replace('\\', '/')
+									addEntry(ProjectFormatV3.ArchiveSourceEntry.FilePath("auxiliary/$folder/$rel", file))
+								}
+							}
+						}
+					}
+					val tasksFile = stagingProject.resolve("tasks.json")
+					if (Files.isRegularFile(tasksFile)) {
+						addEntry(ProjectFormatV3.ArchiveSourceEntry.FilePath("auxiliary/tasks.json", tasksFile))
+					}
+
+					// Rig objects & materialized rigs (strictly filtered to reachable revisions & object hashes)
+					val existingSessionRigObjects = HashSet<String>()
+					if (canReuseSession) {
+						val prefix = "${ProjectFormatV2.RIG_OBJECTS}/"
+						for (rigEntry in existingSession!!.listEntriesWithPrefix(prefix)) {
+							val fileName = rigEntry.removePrefix(prefix)
+							if (fileName.endsWith(".bin") && '/' !in fileName) {
+								existingSessionRigObjects.add(fileName.removeSuffix(".bin"))
+							}
+						}
+					}
+					// Only invoke MaterializedRigStore for loaded selections in effectiveHistory (avoid forcing lazy history loads!)
+					val loadedSelections = effectiveHistory.selections.filter { it.isLoaded }
+					if (loadedSelections.isNotEmpty()) {
+						val loadedState = WorkspaceHistoryState(
+							headNodeId = effectiveHistory.headNodeId,
+							selections = loadedSelections,
+						)
+						MaterializedRigStore.write(root, loadedState, emptyMap(), skipObjectHashes = existingSessionRigObjects)
+					}
+					val stagedRevisionsDir = root.resolve("${MaterializedRigStore.FOLDER}/revisions")
+					if (Files.isDirectory(stagedRevisionsDir)) {
+						Files.list(stagedRevisionsDir).use { files ->
+							files.filter(Files::isRegularFile).forEach { file ->
+								runCatching { json.parseToJsonElement(Files.readString(file)).jsonObject }.getOrNull()?.let { idx ->
+									reachableRigObjects.addAll(RigObjects.materializedHashes(idx))
+								}
+							}
+						}
+					}
+					val reusedRigObjectHashes = HashSet<String>()
+					if (canReuseSession) {
+						for (revEntry in existingSession!!.listEntriesWithPrefix(rigRevisionsPrefix)) {
+							val fileName = revEntry.removePrefix(rigRevisionsPrefix)
+							if ('/' !in fileName && fileName.endsWith(".json") && fileName.removeSuffix(".json") in keptRevisionIds) {
+								addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(revEntry, existingSession.zipFile, revEntry, existingSession))
+							}
+						}
+						val prefix = "${ProjectFormatV2.RIG_OBJECTS}/"
+						for (rigEntry in existingSession.listEntriesWithPrefix(prefix)) {
+							val fileName = rigEntry.removePrefix(prefix)
+							if (fileName.endsWith(".bin") && '/' !in fileName) {
+								val hash = fileName.removeSuffix(".bin")
+								if (hash in reachableRigObjects) {
+									addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(rigEntry, existingSession.zipFile, rigEntry, existingSession))
+									reusedRigObjectHashes.add(hash)
+								} else {
+									droppedExistingEntries = true
+								}
+							} else {
+								addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(rigEntry, existingSession.zipFile, rigEntry, existingSession))
+							}
+						}
+					}
+					if (newRigObjectHashes.isNotEmpty()) {
+						RigObjects.writeTo(
+							root.resolve(ProjectFormatV2.RIG_OBJECTS),
+							newRigObjectHashes.filter { it in reachableRigObjects },
+							reusedRigObjectHashes,
+						)
+					}
+					val rigDir = root.resolve(MaterializedRigStore.FOLDER)
+					if (Files.isDirectory(rigDir)) {
+						Files.walk(rigDir).use { paths ->
+							paths.filter(Files::isRegularFile).forEach { file ->
+								val rel = rigDir.relativize(file).toString().replace('\\', '/')
+								addEntry(ProjectFormatV3.ArchiveSourceEntry.FilePath("${MaterializedRigStore.FOLDER}/$rel", file))
+							}
+						}
+					}
+
+					// Packfiles: incremental reuse or auto-repack (force repack when entries/commits were pruned)
 					var needsAutoRepack = false
 					if (canReuseSession) {
 						val composite = overlayStore as CompositeV3ObjectStore
 						val pending = composite.pendingInputs()
 						val existingPackCount = existingSession!!.packEntryPairs.size
 						val projectedPackCount = existingPackCount + if (pending.isNotEmpty()) 1 else 0
-						needsAutoRepack = projectedPackCount > ProjectFormatV3.AUTO_REPACK_MAX_PACKS
+						needsAutoRepack = droppedExistingEntries || projectedPackCount > ProjectFormatV3.AUTO_REPACK_MAX_PACKS
 
 						if (needsAutoRepack) {
-							val reachableWithPaths = MerkleTreeV3.collectReachableWithPaths(
-								commitRecords.map { it.treeHash }.distinct(),
-								composite,
-							)
+							val reachableWithPaths = MerkleTreeV3.collectReachableWithPaths(keptTreeHashes, composite)
 							val allInputs = ArrayList<PackObjectInput>(reachableWithPaths.size)
 							for ((h, pathAndOrder) in reachableWithPaths) {
 								val obj = composite.get(h) ?: continue
@@ -297,8 +470,20 @@ internal class ProjectRepository(
 							}
 						}
 					} else {
-						val mem = overlayStore as InMemoryV3ObjectStore
-						val packed = PackFileV3Writer.write(mem.allInputs(), compressionLevel = ZstdFrameCodec.LEVEL_INCREMENTAL)
+						val reachableWithPaths = MerkleTreeV3.collectReachableWithPaths(keptTreeHashes, overlayStore)
+						val allInputs = ArrayList<PackObjectInput>(reachableWithPaths.size)
+						for ((h, pathAndOrder) in reachableWithPaths) {
+							val obj = overlayStore.get(h) ?: continue
+							allInputs += PackObjectInput(
+								hash = obj.hash,
+								type = obj.type,
+								encoding = obj.encoding,
+								bytes = obj.bytes,
+								pathKey = pathAndOrder.first,
+								commitOrder = pathAndOrder.second,
+							)
+						}
+						val packed = PackFileV3Writer.write(allInputs, compressionLevel = ZstdFrameCodec.LEVEL_INCREMENTAL)
 						if (packed.usesZstd) requiredCaps.add(ProjectCapabilities.PACK_ZSTD_V1)
 						if (packed.usesDeflate) requiredCaps.add(ProjectCapabilities.PACK_DEFLATE_V1)
 						addEntry(ProjectFormatV3.ArchiveSourceEntry.Bytes("${ProjectFormatV3.OBJECTS_PACK_PREFIX}pack-${packed.packId}.p2lp", packed.packBytes))
@@ -307,77 +492,8 @@ internal class ProjectRepository(
 
 					// History index & refs
 					addEntry(ProjectFormatV3.ArchiveSourceEntry.Bytes(ProjectFormatV3.HISTORY_INDEX, ProjectFormatV3.encodeHistoryIndex(commitRecords)))
-					val effectiveRefs = refs ?: (if (canReuseSession) existingSession!!.refs.copy(headNodeId = capture.history.headNodeId) else ProjectRefsState(headNodeId = capture.history.headNodeId))
-					for (refEntry in ProjectFormatV3.encodeRefsEntries(effectiveRefs, capture.history.selections.map { it.node.id })) {
+					for (refEntry in ProjectFormatV3.encodeRefsEntries(effectiveRefs, commitRecords.map { it.id })) {
 						addEntry(refEntry)
-					}
-					staged(4)
-
-					// Assets (reuse existing session assets in-place first, then add newly staged blobs)
-					if (canReuseSession) {
-						for (assetEntry in existingSession!!.listEntriesWithPrefix("assets/")) {
-							addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(assetEntry, existingSession.zipFile, assetEntry, existingSession))
-						}
-					}
-					val stagedBlobs = stagingProject.resolve("blobs")
-					if (Files.isDirectory(stagedBlobs)) {
-						Files.walk(stagedBlobs).use { paths ->
-							paths.filter(Files::isRegularFile).forEach { file ->
-								val rel = stagedBlobs.relativize(file).toString().replace('\\', '/')
-								addEntry(ProjectFormatV3.ArchiveSourceEntry.FilePath("assets/$rel", file))
-							}
-						}
-					}
-
-					// Auxiliary files
-					for (folder in listOf("assets", "views", "view-images", "workflow")) {
-						val dir = stagingProject.resolve(folder)
-						if (Files.isDirectory(dir)) {
-							Files.walk(dir).use { paths ->
-								paths.filter(Files::isRegularFile).forEach { file ->
-									val rel = dir.relativize(file).toString().replace('\\', '/')
-									addEntry(ProjectFormatV3.ArchiveSourceEntry.FilePath("auxiliary/$folder/$rel", file))
-								}
-							}
-						}
-					}
-					val tasksFile = stagingProject.resolve("tasks.json")
-					if (Files.isRegularFile(tasksFile)) {
-						addEntry(ProjectFormatV3.ArchiveSourceEntry.FilePath("auxiliary/tasks.json", tasksFile))
-					}
-
-					// Rig objects & materialized rigs
-					val existingRigObjectHashes = HashSet<String>()
-					if (canReuseSession) {
-						val prefix = "${ProjectFormatV2.RIG_OBJECTS}/"
-						for (rigEntry in existingSession!!.listEntriesWithPrefix(prefix)) {
-							addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(rigEntry, existingSession.zipFile, rigEntry, existingSession))
-							val fileName = rigEntry.removePrefix(prefix)
-							if (fileName.endsWith(".bin") && '/' !in fileName) {
-								existingRigObjectHashes.add(fileName.removeSuffix(".bin"))
-							}
-						}
-					}
-					if (newRigObjectHashes.isNotEmpty()) {
-						RigObjects.writeTo(root.resolve(ProjectFormatV2.RIG_OBJECTS), newRigObjectHashes, existingRigObjectHashes)
-					}
-					// Only invoke MaterializedRigStore for loaded selections (avoid forcing lazy history loads!)
-					val loadedSelections = capture.history.selections.filter { it.isLoaded }
-					if (loadedSelections.isNotEmpty()) {
-						val loadedState = WorkspaceHistoryState(
-							headNodeId = capture.history.headNodeId,
-							selections = loadedSelections,
-						)
-						MaterializedRigStore.write(root, loadedState, emptyMap(), skipObjectHashes = existingRigObjectHashes)
-					}
-					val rigDir = root.resolve(MaterializedRigStore.FOLDER)
-					if (Files.isDirectory(rigDir)) {
-						Files.walk(rigDir).use { paths ->
-							paths.filter(Files::isRegularFile).forEach { file ->
-								val rel = rigDir.relativize(file).toString().replace('\\', '/')
-								addEntry(ProjectFormatV3.ArchiveSourceEntry.FilePath("${MaterializedRigStore.FOLDER}/$rel", file))
-							}
-						}
 					}
 					staged(5)
 
@@ -904,6 +1020,8 @@ internal data class ProjectSaveCapture(
 	val auxiliary: JsonObject = JsonObject(emptyMap()),
 	/** The PNG written as [ProjectThumbnail.ENTRY]; null leaves the archive without one. */
 	val thumbnail: ByteArray? = null,
+	/** When false, persists only milestones (HEAD + root + tags + branches) while keeping full Session Undo in memory. */
+	val persistFullHistory: Boolean = true,
 ) {
 	val assetCatalog = WorkspaceAssetCatalog.read(auxiliary) ?: store.existingAssetCatalog(projectId)
 }

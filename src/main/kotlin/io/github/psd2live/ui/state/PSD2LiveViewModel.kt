@@ -3192,10 +3192,15 @@ class PSD2LiveViewModel : AutoCloseable {
                             val target = requireNotNull(shallowTargetPath) { "Shallow save target path is required" }
                             historyCompactionBridge.saveShallowCopy(target)
                         }
+                        HistoryCompactionAction.PURGE_TO_MILESTONES ->
+                            historyCompactionBridge.purgeToMilestones(projectFile)
+                        HistoryCompactionAction.CLEAR_CACHE ->
+                            historyCompactionBridge.clearAccelerationCache(projectFile)
                     }
                 }
-                val refreshedSize = withContext(Dispatchers.IO) {
-                    historyCompactionBridge.inspectHistorySizeBytes(projectFile)
+                val (refreshedSize, refreshedLedger) = withContext(Dispatchers.IO) {
+                    historyCompactionBridge.inspectHistorySizeBytes(projectFile) to
+                        historyCompactionBridge.inspectStorageLedger(projectFile)
                 }
                 val feedback = result.message.ifBlank {
                     when (action) {
@@ -3203,6 +3208,8 @@ class PSD2LiveViewModel : AutoCloseable {
                         HistoryCompactionAction.PRUNE_BRANCHES -> tr("history.compaction.done.prune")
                         HistoryCompactionAction.SQUASH_COLD -> tr("history.compaction.done.squash")
                         HistoryCompactionAction.SHALLOW_SAVE -> tr("history.compaction.done.shallowSave")
+                        HistoryCompactionAction.PURGE_TO_MILESTONES -> tr("storage.action.done.purgeMilestones")
+                        HistoryCompactionAction.CLEAR_CACHE -> tr("storage.action.done.clearCache")
                     }
                 }
                 updateState { current ->
@@ -3210,6 +3217,7 @@ class PSD2LiveViewModel : AutoCloseable {
                     current.copy(
                         historyCompactionBusy = false,
                         projectHistorySizeBytes = refreshedSize,
+                        projectStorageLedger = refreshedLedger,
                         statusText = feedback,
                     ).withLog(feedback, tag = "History")
                 }
@@ -3239,17 +3247,26 @@ class PSD2LiveViewModel : AutoCloseable {
         }
     }
 
+    fun refreshProjectStorageLedger() {
+        val cur = _state.value
+        refreshProjectHistorySizeAsync(cur.projectFile?.let(Path::of), cur.projectOpenGeneration)
+    }
+
     private fun refreshProjectHistorySizeAsync(projectFile: Path?, generation: Long) {
         historySizeRefreshJob?.cancel()
         historySizeRefreshJob = scope.launch {
-            val sizeBytes = runCatching {
+            val (sizeBytes, ledger) = runCatching {
                 withContext(Dispatchers.IO) {
-                    historyCompactionBridge.inspectHistorySizeBytes(projectFile)
+                    historyCompactionBridge.inspectHistorySizeBytes(projectFile) to
+                        historyCompactionBridge.inspectStorageLedger(projectFile)
                 }
-            }.getOrDefault(0L)
+            }.getOrDefault(0L to null)
             updateState { current ->
                 if (current.projectOpenGeneration != generation) current
-                else current.copy(projectHistorySizeBytes = sizeBytes.coerceAtLeast(0L))
+                else current.copy(
+                    projectHistorySizeBytes = sizeBytes.coerceAtLeast(0L),
+                    projectStorageLedger = ledger,
+                )
             }
         }
     }
@@ -3283,6 +3300,7 @@ class PSD2LiveViewModel : AutoCloseable {
             legacyMigrationPrompt = null,
             historyCompactionBusy = false,
             projectHistorySizeBytes = 0L,
+            projectStorageLedger = null,
             projectOpenGeneration = nextGeneration,
             recentFiles = AppSettings.recentFiles(),
         ))

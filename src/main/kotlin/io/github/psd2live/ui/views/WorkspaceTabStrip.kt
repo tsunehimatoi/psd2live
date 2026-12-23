@@ -105,6 +105,7 @@ internal val WINDOW_MODULES = listOf(
 	"hierarchy",
 	"skeleton",
 	"history",
+	"storage",
 	"log",
 	"animationEditor",
 	"logicGraph",
@@ -857,6 +858,7 @@ internal fun moduleTitle(id: String): String = when {
 		"hierarchy" -> "dock.hierarchy"
 		"skeleton" -> "dock.skeleton"
 		"history" -> "dock.history"
+		"storage" -> "dock.storage"
 		"log" -> "dock.log"
 		"animationEditor" -> "dock.animationEditor"
 		"logicGraph" -> "logicGraph.page.tab"

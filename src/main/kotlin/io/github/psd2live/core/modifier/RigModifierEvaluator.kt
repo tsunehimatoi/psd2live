@@ -902,10 +902,17 @@ internal class RigModifierEvaluator(
                 it.instance.capability(definition.appliedConfig(it.instance), definition.provides)
             }
         }
-        val baked = prefix.entries.filter { it.status == ModifierStatus.ACTIVE }.mapTo(HashSet()) { it.instance.id }
-        val remaining = stack.copy(instances = stack.instances.drop(end), overrides = stack.overrides - baked,
-            appliedNodes = stack.appliedNodes - consumed, pendingWeightEdits = stack.pendingWeightEdits - consumed,
-            retiredIds = stack.retiredIds + consumed, appliedCapabilities = (stack.appliedCapabilities + capabilities).distinct())
+        val remaining = stack.copy(
+            instances = stack.instances.drop(end),
+            overrides = stack.overrides - consumed,
+            appliedNodes = stack.appliedNodes - consumed,
+            pendingWeightEdits = stack.pendingWeightEdits - consumed,
+            initializationFailures = stack.initializationFailures - consumed,
+            retryRevisions = stack.retryRevisions - consumed,
+            organization = stack.organization?.filter { it.name != null || it.id !in consumed },
+            retiredIds = stack.retiredIds + consumed,
+            appliedCapabilities = (stack.appliedCapabilities + capabilities).distinct(),
+        )
         val result = evaluate(prefix.rig, remaining, checkpoint = checkpoint)
         require(result.entries.none { entry -> entry.instance.enabled &&
             (entry.status != ModifierStatus.ACTIVE || entry.overrideIssues.any {
@@ -940,8 +947,13 @@ internal class RigModifierEvaluator(
             patchInputs = snapshot.entries[index].contributions.filter { it.change in setOf(ModifierChange.MODIFIED, ModifierChange.REMOVED) }
                 .map { ModifierWrite(it.kind, it.id) }.distinct())
             .captureMotion(instance).capturePhysics()
-        val candidate = stack.copy(appliedNodes = stack.appliedNodes + (id to node), overrides = stack.overrides - id,
-            pendingWeightEdits = stack.pendingWeightEdits - id)
+        val candidate = stack.copy(
+            appliedNodes = stack.appliedNodes + (id to node),
+            overrides = stack.overrides - id,
+            pendingWeightEdits = stack.pendingWeightEdits - id,
+            initializationFailures = stack.initializationFailures - id,
+            retryRevisions = stack.retryRevisions - id,
+        )
         val verified = evaluate(authored, candidate, checkpoint = checkpoint)
         require(verified.rig == complete.rig && verified.entries.all { !it.instance.enabled || it.status == ModifierStatus.ACTIVE }) {
             "Applying the selected modifier would change the retained result"
