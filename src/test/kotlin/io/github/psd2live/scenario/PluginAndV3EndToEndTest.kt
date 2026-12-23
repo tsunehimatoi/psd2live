@@ -252,6 +252,8 @@ class PluginAndV3EndToEndTest {
                                 new ModifierObjectChanges<>(),
                                 new ModifierObjectChanges<>(),
                                 null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                                new ModifierObjectChanges<>(),
+                                new ModifierObjectChanges<>(),
                                 Collections.emptyList()
                             );
                         }

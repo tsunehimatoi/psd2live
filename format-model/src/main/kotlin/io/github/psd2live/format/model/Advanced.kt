@@ -34,6 +34,97 @@ public data class AdvancedIR(
 	val isEmpty: Boolean get() = virtualBones.isEmpty() && simulations.isEmpty() && colliders.isEmpty() && expressions.isEmpty() &&
 		hitAreas.isEmpty() && pose == null && touchPolicies.isEmpty() && (logicGraph == null || logicGraph.isEmpty) &&
 		meshColliders.isEmpty() && wallColliders.isEmpty() && dynamicSurfaces.isEmpty()
+
+	@Deprecated("Binary compatibility for plugins compiled against 6-field AdvancedIR", level = DeprecationLevel.HIDDEN)
+	public constructor(
+		virtualBones: List<Deformer.Rotation> = emptyList(),
+		simulations: List<SimulationIR> = emptyList(),
+		colliders: List<ColliderIR> = emptyList(),
+		expressions: List<ExpressionIR> = emptyList(),
+		hitAreas: List<HitAreaIR> = emptyList(),
+		pose: PoseIR? = null,
+	) : this(
+		virtualBones = virtualBones,
+		simulations = simulations,
+		colliders = colliders,
+		expressions = expressions,
+		hitAreas = hitAreas,
+		pose = pose,
+	)
+
+	@Deprecated("Binary compatibility for plugins compiled against 10-field AdvancedIR", level = DeprecationLevel.HIDDEN)
+	public constructor(
+		virtualBones: List<Deformer.Rotation> = emptyList(),
+		simulations: List<SimulationIR> = emptyList(),
+		colliders: List<ColliderIR> = emptyList(),
+		expressions: List<ExpressionIR> = emptyList(),
+		hitAreas: List<HitAreaIR> = emptyList(),
+		pose: PoseIR? = null,
+		touchPolicies: Map<String, Int> = emptyMap(),
+		logicGraph: LogicGraphIR? = null,
+		meshColliders: List<MeshColliderIR> = emptyList(),
+		dynamicSurfaces: List<DynamicSurfaceIR> = emptyList(),
+	) : this(
+		virtualBones = virtualBones,
+		simulations = simulations,
+		colliders = colliders,
+		expressions = expressions,
+		hitAreas = hitAreas,
+		pose = pose,
+		touchPolicies = touchPolicies,
+		logicGraph = logicGraph,
+		meshColliders = meshColliders,
+		wallColliders = emptyList(),
+		dynamicSurfaces = dynamicSurfaces,
+	)
+
+	@Deprecated("Binary compatibility for plugins compiled against 6-field AdvancedIR", level = DeprecationLevel.HIDDEN)
+	public fun copy(
+		virtualBones: List<Deformer.Rotation> = this.virtualBones,
+		simulations: List<SimulationIR> = this.simulations,
+		colliders: List<ColliderIR> = this.colliders,
+		expressions: List<ExpressionIR> = this.expressions,
+		hitAreas: List<HitAreaIR> = this.hitAreas,
+		pose: PoseIR? = this.pose,
+	): AdvancedIR = copy(
+		virtualBones = virtualBones,
+		simulations = simulations,
+		colliders = colliders,
+		expressions = expressions,
+		hitAreas = hitAreas,
+		pose = pose,
+		touchPolicies = this.touchPolicies,
+		logicGraph = this.logicGraph,
+		meshColliders = this.meshColliders,
+		wallColliders = this.wallColliders,
+		dynamicSurfaces = this.dynamicSurfaces,
+	)
+
+	@Deprecated("Binary compatibility for plugins compiled against 10-field AdvancedIR", level = DeprecationLevel.HIDDEN)
+	public fun copy(
+		virtualBones: List<Deformer.Rotation> = this.virtualBones,
+		simulations: List<SimulationIR> = this.simulations,
+		colliders: List<ColliderIR> = this.colliders,
+		expressions: List<ExpressionIR> = this.expressions,
+		hitAreas: List<HitAreaIR> = this.hitAreas,
+		pose: PoseIR? = this.pose,
+		touchPolicies: Map<String, Int> = this.touchPolicies,
+		logicGraph: LogicGraphIR? = this.logicGraph,
+		meshColliders: List<MeshColliderIR> = this.meshColliders,
+		dynamicSurfaces: List<DynamicSurfaceIR> = this.dynamicSurfaces,
+	): AdvancedIR = copy(
+		virtualBones = virtualBones,
+		simulations = simulations,
+		colliders = colliders,
+		expressions = expressions,
+		hitAreas = hitAreas,
+		pose = pose,
+		touchPolicies = touchPolicies,
+		logicGraph = logicGraph,
+		meshColliders = meshColliders,
+		wallColliders = this.wallColliders,
+		dynamicSurfaces = dynamicSurfaces,
+	)
 }
 
 /** A freehand open/closed polyline barrier wall (`WALL` chunk). */
@@ -77,7 +168,55 @@ public data class MeshColliderIR(
 	val openEdges: List<Int> = emptyList(),
 	/** When true, flips wall blocking normals inward (keeps particles inside while passing through [openEdges]). */
 	val inside: Boolean = false,
-)
+) {
+	@Deprecated("Binary compatibility for plugins compiled against 8-field MeshColliderIR", level = DeprecationLevel.HIDDEN)
+	public constructor(
+		mesh: String,
+		friction: Float = 0.2f,
+		margin: Float = 1.0f,
+		mode: Int = 0,
+		extendTop: Float = 0f,
+		extendBottom: Float = 0f,
+		extendLeft: Float = 0f,
+		extendRight: Float = 0f,
+	) : this(
+		mesh = mesh,
+		friction = friction,
+		margin = margin,
+		mode = mode,
+		extendTop = extendTop,
+		extendBottom = extendBottom,
+		extendLeft = extendLeft,
+		extendRight = extendRight,
+	)
+
+	@Deprecated("Binary compatibility for plugins compiled against 8-field MeshColliderIR", level = DeprecationLevel.HIDDEN)
+	public fun copy(
+		mesh: String = this.mesh,
+		friction: Float = this.friction,
+		margin: Float = this.margin,
+		mode: Int = this.mode,
+		extendTop: Float = this.extendTop,
+		extendBottom: Float = this.extendBottom,
+		extendLeft: Float = this.extendLeft,
+		extendRight: Float = this.extendRight,
+	): MeshColliderIR = copy(
+		mesh = mesh,
+		friction = friction,
+		margin = margin,
+		mode = mode,
+		extendTop = extendTop,
+		extendBottom = extendBottom,
+		extendLeft = extendLeft,
+		extendRight = extendRight,
+		stiffness = this.stiffness,
+		restitution = this.restitution,
+		normalAngle = this.normalAngle,
+		simMask = this.simMask,
+		openEdges = this.openEdges,
+		inside = this.inside,
+	)
+}
 
 /** An embedded ArtMesh dynamic surface (phone/monitor screen) with 4-corner UV calibration (`SURF` chunk). */
 public data class DynamicSurfaceIR(
@@ -149,7 +288,57 @@ public data class SimParticles(
 	val collWeight: Floats = Floats.Empty,
 	val collDirX: Floats = Floats.Empty,
 	val collDirY: Floats = Floats.Empty,
-)
+) {
+	@Deprecated("Binary compatibility for plugins compiled against 9-field SimParticles", level = DeprecationLevel.HIDDEN)
+	public constructor(
+		invMass: Floats,
+		damping: Floats,
+		windFactor: Floats,
+		pinWeight: Floats,
+		goalCompliance: Floats,
+		goalOffsetX: Floats,
+		goalOffsetY: Floats,
+		anchorMesh: List<String>,
+		anchorVertex: Ints,
+	) : this(
+		invMass = invMass,
+		damping = damping,
+		windFactor = windFactor,
+		pinWeight = pinWeight,
+		goalCompliance = goalCompliance,
+		goalOffsetX = goalOffsetX,
+		goalOffsetY = goalOffsetY,
+		anchorMesh = anchorMesh,
+		anchorVertex = anchorVertex,
+	)
+
+	@Deprecated("Binary compatibility for plugins compiled against 9-field SimParticles", level = DeprecationLevel.HIDDEN)
+	public fun copy(
+		invMass: Floats = this.invMass,
+		damping: Floats = this.damping,
+		windFactor: Floats = this.windFactor,
+		pinWeight: Floats = this.pinWeight,
+		goalCompliance: Floats = this.goalCompliance,
+		goalOffsetX: Floats = this.goalOffsetX,
+		goalOffsetY: Floats = this.goalOffsetY,
+		anchorMesh: List<String> = this.anchorMesh,
+		anchorVertex: Ints = this.anchorVertex,
+	): SimParticles = copy(
+		invMass = invMass,
+		damping = damping,
+		windFactor = windFactor,
+		pinWeight = pinWeight,
+		goalCompliance = goalCompliance,
+		goalOffsetX = goalOffsetX,
+		goalOffsetY = goalOffsetY,
+		anchorMesh = anchorMesh,
+		anchorVertex = anchorVertex,
+		collKind = this.collKind,
+		collWeight = this.collWeight,
+		collDirX = this.collDirX,
+		collDirY = this.collDirY,
+	)
+}
 
 public data class SimStretch(val a: Ints, val b: Ints, val rest: Floats, val compliance: Floats, val compressionCompliance: Floats)
 public data class SimTriangles(val a: Ints, val b: Ints, val c: Ints, val areaCompliance: Floats)
@@ -184,4 +373,145 @@ public data class ColliderIR(
 	val openArcStart: Float = 0f,
 	val openArcSweep: Float = 0f,
 	val inside: Boolean = false,
-)
+) {
+	@Deprecated("Binary compatibility for plugins compiled against 13-field ColliderIR", level = DeprecationLevel.HIDDEN)
+	public constructor(
+		id: String,
+		capsule: Boolean,
+		deformer: String? = null,
+		mesh: String? = null,
+		vertexA: Int = 0,
+		vertexB: Int = 0,
+		ax: Float = 0f,
+		ay: Float = 0f,
+		bx: Float = 0f,
+		by: Float = 0f,
+		radiusA: Float,
+		radiusB: Float = radiusA,
+		friction: Float = 0f,
+	) : this(
+		id = id,
+		capsule = capsule,
+		deformer = deformer,
+		mesh = mesh,
+		vertexA = vertexA,
+		vertexB = vertexB,
+		ax = ax,
+		ay = ay,
+		bx = bx,
+		by = by,
+		radiusA = radiusA,
+		radiusB = radiusB,
+		friction = friction,
+	)
+
+	@Deprecated("Binary compatibility for plugins compiled against 14-field ColliderIR", level = DeprecationLevel.HIDDEN)
+	public constructor(
+		id: String,
+		capsule: Boolean,
+		deformer: String? = null,
+		mesh: String? = null,
+		vertexA: Int = 0,
+		vertexB: Int = 0,
+		ax: Float = 0f,
+		ay: Float = 0f,
+		bx: Float = 0f,
+		by: Float = 0f,
+		radiusA: Float,
+		radiusB: Float = radiusA,
+		friction: Float = 0f,
+		mode: Int = 0,
+	) : this(
+		id = id,
+		capsule = capsule,
+		deformer = deformer,
+		mesh = mesh,
+		vertexA = vertexA,
+		vertexB = vertexB,
+		ax = ax,
+		ay = ay,
+		bx = bx,
+		by = by,
+		radiusA = radiusA,
+		radiusB = radiusB,
+		friction = friction,
+		mode = mode,
+	)
+
+	@Deprecated("Binary compatibility for plugins compiled against 13-field ColliderIR", level = DeprecationLevel.HIDDEN)
+	public fun copy(
+		id: String = this.id,
+		capsule: Boolean = this.capsule,
+		deformer: String? = this.deformer,
+		mesh: String? = this.mesh,
+		vertexA: Int = this.vertexA,
+		vertexB: Int = this.vertexB,
+		ax: Float = this.ax,
+		ay: Float = this.ay,
+		bx: Float = this.bx,
+		by: Float = this.by,
+		radiusA: Float = this.radiusA,
+		radiusB: Float = this.radiusB,
+		friction: Float = this.friction,
+	): ColliderIR = copy(
+		id = id,
+		capsule = capsule,
+		deformer = deformer,
+		mesh = mesh,
+		vertexA = vertexA,
+		vertexB = vertexB,
+		ax = ax,
+		ay = ay,
+		bx = bx,
+		by = by,
+		radiusA = radiusA,
+		radiusB = radiusB,
+		friction = friction,
+		mode = this.mode,
+		stiffness = this.stiffness,
+		restitution = this.restitution,
+		normalAngle = this.normalAngle,
+		openArcStart = this.openArcStart,
+		openArcSweep = this.openArcSweep,
+		inside = this.inside,
+	)
+
+	@Deprecated("Binary compatibility for plugins compiled against 14-field ColliderIR", level = DeprecationLevel.HIDDEN)
+	public fun copy(
+		id: String = this.id,
+		capsule: Boolean = this.capsule,
+		deformer: String? = this.deformer,
+		mesh: String? = this.mesh,
+		vertexA: Int = this.vertexA,
+		vertexB: Int = this.vertexB,
+		ax: Float = this.ax,
+		ay: Float = this.ay,
+		bx: Float = this.bx,
+		by: Float = this.by,
+		radiusA: Float = this.radiusA,
+		radiusB: Float = this.radiusB,
+		friction: Float = this.friction,
+		mode: Int = this.mode,
+	): ColliderIR = copy(
+		id = id,
+		capsule = capsule,
+		deformer = deformer,
+		mesh = mesh,
+		vertexA = vertexA,
+		vertexB = vertexB,
+		ax = ax,
+		ay = ay,
+		bx = bx,
+		by = by,
+		radiusA = radiusA,
+		radiusB = radiusB,
+		friction = friction,
+		mode = mode,
+		stiffness = this.stiffness,
+		restitution = this.restitution,
+		normalAngle = this.normalAngle,
+		openArcStart = this.openArcStart,
+		openArcSweep = this.openArcSweep,
+		inside = this.inside,
+	)
+}

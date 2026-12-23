@@ -51,7 +51,33 @@ public data class Physics(
 	val gravityY: Float = -1f,
 	val windX: Float = 0f,
 	val windY: Float = 0f,
-)
+) {
+	@Deprecated("Binary compatibility for plugins compiled against 2-field Physics", level = DeprecationLevel.HIDDEN)
+	public constructor(
+		groups: List<PhysicsGroup> = emptyList(),
+		fps: Float? = null,
+	) : this(
+		groups = groups,
+		fps = fps,
+		gravityX = 0f,
+		gravityY = -1f,
+		windX = 0f,
+		windY = 0f,
+	)
+
+	@Deprecated("Binary compatibility for plugins compiled against 2-field Physics", level = DeprecationLevel.HIDDEN)
+	public fun copy(
+		groups: List<PhysicsGroup> = this.groups,
+		fps: Float? = this.fps,
+	): Physics = copy(
+		groups = groups,
+		fps = fps,
+		gravityX = this.gravityX,
+		gravityY = this.gravityY,
+		windX = this.windX,
+		windY = this.windY,
+	)
+}
 
 /**
  * X is sideways travel of the root (or of a vertex); ANGLE is tilt (or a segment's angle); Y is vertical travel,

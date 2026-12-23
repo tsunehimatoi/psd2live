@@ -444,6 +444,11 @@ internal class InProcessPluginRuntime(
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             throw CancellationException("In-process plugin evaluation interrupted").apply { initCause(interrupted) }
+        } catch (linkage: LinkageError) {
+            throw IllegalStateException(
+                "In-process plugin ${entry.reference.id}@${entry.reference.version} is binary-incompatible with host ABI: ${linkage.message ?: linkage.javaClass.simpleName}",
+                linkage,
+            )
         } finally {
             Thread.currentThread().contextClassLoader = previousTccl
             release(loaded)
@@ -528,6 +533,12 @@ internal class InProcessPluginRuntime(
                 closeLoaderQuietly(loader)
             } else {
                 runCatching { ModifierPluginStore.deleteTree(shadowDir) }
+            }
+            if (failure is LinkageError) {
+                throw IllegalStateException(
+                    "In-process plugin ${verified.reference.id}@${verified.reference.version} failed ABI linkage while loading: ${failure.message ?: failure.javaClass.simpleName}",
+                    failure,
+                )
             }
             throw failure
         }
