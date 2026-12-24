@@ -58,7 +58,9 @@ internal object MacShell {
 		if (command.any { it.startsWith("-") }) return null
 		val paths = command.map { runCatching { Path.of(it) }.getOrNull() ?: return null }
 		if (paths.any { !Files.isRegularFile(it) ||
-			!(it.fileName.toString().endsWith(".psd", true) || it.fileName.toString().endsWith(".psd2live", true)) }) return null
+			!(it.fileName.toString().endsWith(".psd", true) ||
+				it.fileName.toString().endsWith(".psd2live", true) ||
+				it.fileName.toString().endsWith(".p2l", true)) }) return null
 		return paths.map { it.toAbsolutePath().normalize().toString() }
 	}
 

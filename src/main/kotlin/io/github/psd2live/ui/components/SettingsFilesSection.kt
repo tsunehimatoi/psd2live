@@ -19,6 +19,7 @@ import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
+import io.github.psd2live.ui.utils.CliLauncherInstaller
 import io.github.psd2live.ui.utils.DesktopUtils
 import io.github.psd2live.util.AppPreferences
 import kotlinx.coroutines.Dispatchers
@@ -128,7 +129,70 @@ internal fun SettingsFilesSection(state: PSD2LiveState, viewModel: PSD2LiveViewM
 				RowAction(tr("dialog.agent.copy")) { DesktopUtils.copyToClipboard(prefsDisplay) }
 			},
 		)
+		CliLauncherRow()
 		SettingsHint(tr("settings.files.data.clearHint"))
+	}
+}
+
+/** Optional user-level `psd2live` CLI symlink management (macOS/Linux) or status display (Windows). */
+@Composable
+private fun CliLauncherRow() {
+	val scope = rememberCoroutineScope()
+	var generation by remember { mutableStateOf(0) }
+	var cliState by remember { mutableStateOf<CliLauncherInstaller.State?>(null) }
+	var errorMessage by remember { mutableStateOf<String?>(null) }
+	LaunchedEffect(generation) {
+		cliState = withContext(Dispatchers.IO) { CliLauncherInstaller.detect() }
+	}
+	val state = cliState ?: return
+	val infoText = when (state.kind) {
+		CliLauncherInstaller.StatusKind.INSTALLED_USER,
+		CliLauncherInstaller.StatusKind.INSTALLED_SYSTEM,
+		-> tr("settings.files.data.cli.installed")
+		CliLauncherInstaller.StatusKind.NOT_INSTALLED -> tr("settings.files.data.cli.notInstalled")
+		CliLauncherInstaller.StatusKind.CONFLICT -> tr("settings.files.data.cli.conflict")
+	}
+	val primaryAction = when {
+		state.canManageSymlink && state.kind == CliLauncherInstaller.StatusKind.NOT_INSTALLED ->
+			RowAction(tr("settings.files.data.cli.install")) {
+				scope.launch {
+					val outcome = withContext(Dispatchers.IO) { CliLauncherInstaller.installUserSymlink(state) }
+					errorMessage = outcome.exceptionOrNull()?.message
+					generation++
+				}
+			}
+		state.openDirectory != null ->
+			RowAction(tr("settings.files.open"), Files.isDirectory(state.openDirectory)) {
+				DesktopUtils.openDirectory(state.openDirectory)
+			}
+		else -> null
+	}
+	val secondaryAction = when {
+		state.canManageSymlink && state.kind == CliLauncherInstaller.StatusKind.INSTALLED_USER ->
+			RowAction(tr("settings.files.data.cli.remove")) {
+				scope.launch {
+					val outcome = withContext(Dispatchers.IO) { CliLauncherInstaller.removeUserSymlink(state) }
+					errorMessage = outcome.exceptionOrNull()?.message
+					generation++
+				}
+			}
+		!state.canManageSymlink ->
+			RowAction(tr("dialog.agent.copy")) {
+				DesktopUtils.copyToClipboard((state.openDirectory ?: state.displayPath).toString())
+			}
+		else -> null
+	}
+	EntryRow(
+		label = tr("settings.files.data.cli"),
+		value = state.displayPath.toString(),
+		info = infoText,
+		open = primaryAction,
+		clear = secondaryAction,
+	)
+	if (errorMessage != null) {
+		SettingsHint(errorMessage!!)
+	} else if (state.kind == CliLauncherInstaller.StatusKind.INSTALLED_USER && !state.userBinOnPath) {
+		SettingsHint(tr("settings.files.data.cli.pathHint", state.displayPath.parent?.toString() ?: "~/.local/bin"))
 	}
 }
 

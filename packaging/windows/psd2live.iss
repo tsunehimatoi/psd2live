@@ -32,10 +32,13 @@ AppCopyright=© 2026 PSD2Live. Licensed under GPL-3.0.
 VersionInfoVersion={#AppVersion}
 VersionInfoDescription=PSD2Live Setup
 ; Let the user choose between current-user (no UAC, recommended) and all-users (UAC) on a fresh install.
-; Upgrades automatically reuse the existing install mode and folder (UsePreviousPrivileges=yes).
+; Upgrades automatically reuse the existing install mode, folder, and selected tasks.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline
 UsePreviousPrivileges=yes
+UsePreviousTasks=yes
+ChangesAssociations=yes
+ChangesEnvironment=yes
 #if Arch == "arm64"
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
@@ -107,22 +110,64 @@ en.ClearDataPrompt=Also delete your PSD2Live data?%n%nSettings, the workspace st
 zh.ClearDataPrompt=同时删除 PSD2Live 的数据吗？%n%n包括当前 Windows 用户的设置、工作区存储（已打开工程的工作副本与编辑历史）以及下载的运行时和模型。已保存的工程（.psd2live）和你放在安装目录里的文件会保留。
 ja.ClearDataPrompt=PSD2Live のデータも削除しますか？%n%nこの Windows ユーザーの設定、ワークスペース（開いたプロジェクトの作業コピーと編集履歴）、ダウンロードしたランタイムとモデルが対象です。保存したプロジェクト（.psd2live）とインストール先に置いたファイルは残ります。
 ko.ClearDataPrompt=PSD2Live 데이터도 삭제할까요?%n%n이 Windows 사용자의 설정, 작업 공간 저장소(연 프로젝트의 작업 사본과 편집 기록), 다운로드한 런타임과 모델이 삭제됩니다. 저장한 프로젝트(.psd2live)와 설치 폴더에 넣은 파일은 유지됩니다.
+en.TaskGroupShortcuts=Shortcuts:
+zh.TaskGroupShortcuts=快捷方式：
+ja.TaskGroupShortcuts=ショートカット:
+ko.TaskGroupShortcuts=바로 가기:
+en.TaskGroupIntegration=System integration:
+zh.TaskGroupIntegration=系统集成：
+ja.TaskGroupIntegration=システム統合:
+ko.TaskGroupIntegration=시스템 통합:
+en.TaskStartMenuIcon=Create a Start Menu shortcut
+zh.TaskStartMenuIcon=创建开始菜单快捷方式
+ja.TaskStartMenuIcon=スタートメニューにショートカットを作成する
+ko.TaskStartMenuIcon=시작 메뉴 바로 가기 만들기
+en.TaskDesktopIcon=Create a desktop shortcut
+zh.TaskDesktopIcon=创建桌面快捷方式
+ja.TaskDesktopIcon=デスクトップにショートカットを作成する
+ko.TaskDesktopIcon=바탕 화면 바로 가기 만들기
+en.TaskAssociateFiles=Associate .psd2live and .p2l project files with PSD2Live
+zh.TaskAssociateFiles=关联 .psd2live 与 .p2l 工程文件
+ja.TaskAssociateFiles=.psd2live および .p2l プロジェクトファイルを関連付ける
+ko.TaskAssociateFiles=.psd2live 및 .p2l 프로젝트 파일 연결
+en.TaskAddToPath=Add psd2live command-line tool to PATH
+zh.TaskAddToPath=将 psd2live 命令行工具添加到 PATH
+ja.TaskAddToPath=コマンドラインツール psd2live を PATH に追加する
+ko.TaskAddToPath=psd2live 명령줄 도구를 PATH에 추가
+en.ProjectFileDesc=PSD2Live Project
+zh.ProjectFileDesc=PSD2Live 工程
+ja.ProjectFileDesc=PSD2Live プロジェクト
+ko.ProjectFileDesc=PSD2Live 프로젝트
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "startmenuicon"; Description: "{cm:TaskStartMenuIcon}"; GroupDescription: "{cm:TaskGroupShortcuts}"
+Name: "desktopicon"; Description: "{cm:TaskDesktopIcon}"; GroupDescription: "{cm:TaskGroupShortcuts}"; Flags: unchecked
+Name: "associatefiles"; Description: "{cm:TaskAssociateFiles}"; GroupDescription: "{cm:TaskGroupIntegration}"
+Name: "addtopath"; Description: "{cm:TaskAddToPath}"; GroupDescription: "{cm:TaskGroupIntegration}"; Flags: unchecked
 
 [InstallDelete]
 ; What the previous version installed, so files it had and this one has not do not linger. Files the user put in the
 ; installation folder itself stay.
 Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\bin"
 Type: filesandordirs; Name: "{app}\runtime"
 
 [Files]
 Source: "{#AppImage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\PSD2Live"; Filename: "{app}\PSD2Live.exe"
+Name: "{group}\PSD2Live"; Filename: "{app}\PSD2Live.exe"; Tasks: startmenuicon
 Name: "{autodesktop}\PSD2Live"; Filename: "{app}\PSD2Live.exe"; Tasks: desktopicon
+
+[Registry]
+; HKA targets HKCU in current-user mode (no UAC needed) and HKLM in all-users mode.
+Root: HKA; Subkey: "Software\Classes\PSD2Live.Project"; ValueType: string; ValueName: ""; ValueData: "{cm:ProjectFileDesc}"; Flags: uninsdeletekey; Tasks: associatefiles
+Root: HKA; Subkey: "Software\Classes\PSD2Live.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\PSD2Live.exe,0"; Tasks: associatefiles
+Root: HKA; Subkey: "Software\Classes\PSD2Live.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\PSD2Live.exe"" ""%1"""; Tasks: associatefiles
+Root: HKA; Subkey: "Software\Classes\.psd2live"; ValueType: string; ValueName: ""; ValueData: "PSD2Live.Project"; Flags: uninsdeletevalue; Tasks: associatefiles
+Root: HKA; Subkey: "Software\Classes\.psd2live\OpenWithProgids"; ValueType: string; ValueName: "PSD2Live.Project"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associatefiles
+Root: HKA; Subkey: "Software\Classes\.p2l"; ValueType: string; ValueName: ""; ValueData: "PSD2Live.Project"; Flags: uninsdeletevalue; Tasks: associatefiles
+Root: HKA; Subkey: "Software\Classes\.p2l\OpenWithProgids"; ValueType: string; ValueName: "PSD2Live.Project"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associatefiles
 
 [Run]
 Filename: "{app}\PSD2Live.exe"; Description: "{cm:LaunchProgram,PSD2Live}"; Flags: nowait postinstall skipifsilent runasoriginaluser
@@ -456,6 +501,71 @@ begin
     ClearUserData := MsgBox(CustomMessage('ClearDataPrompt'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
 
+function NormalizePathEntry(const S: String): String;
+begin
+  Result := RemoveBackslashUnlessRoot(Trim(S));
+end;
+
+// Adds or removes Entry in the active scope's PATH (HKCU\Environment for current-user, HKLM for all-users),
+// preserving REG_EXPAND_SZ and avoiding duplicates or partial-name collisions.
+procedure UpdatePathEntry(const Entry: String; ShouldExist: Boolean);
+var
+  RootKey: Integer;
+  SubKey, CurrentPath, NormalizedTarget, Segment, NormalizedSegment, NewPath: String;
+  P: Integer;
+  Found: Boolean;
+begin
+  NormalizedTarget := Uppercase(NormalizePathEntry(Entry));
+  if NormalizedTarget = '' then Exit;
+  if IsAdminInstallMode then begin
+    RootKey := HKLM;
+    SubKey := 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+  end else begin
+    RootKey := HKCU;
+    SubKey := 'Environment';
+  end;
+  CurrentPath := '';
+  RegQueryStringValue(RootKey, SubKey, 'Path', CurrentPath);
+  NewPath := '';
+  Found := False;
+  while CurrentPath <> '' do begin
+    P := Pos(';', CurrentPath);
+    if P > 0 then begin
+      Segment := Copy(CurrentPath, 1, P - 1);
+      Delete(CurrentPath, 1, P);
+    end else begin
+      Segment := CurrentPath;
+      CurrentPath := '';
+    end;
+    NormalizedSegment := Uppercase(NormalizePathEntry(Segment));
+    if NormalizedSegment = '' then Continue;
+    if NormalizedSegment = NormalizedTarget then begin
+      Found := True;
+      if not ShouldExist then Continue;
+      // Keep only the first occurrence if duplicates existed.
+      if Pos(';' + NormalizedTarget + ';', ';' + Uppercase(NewPath) + ';') > 0 then Continue;
+    end;
+    if NewPath <> '' then NewPath := NewPath + ';';
+    NewPath := NewPath + Trim(Segment);
+  end;
+  if ShouldExist and not Found then begin
+    if NewPath <> '' then NewPath := NewPath + ';';
+    NewPath := NewPath + NormalizePathEntry(Entry);
+  end;
+  if (ShouldExist and not Found) or ((not ShouldExist) and Found) then begin
+    if not RegWriteExpandStringValue(RootKey, SubKey, 'Path', NewPath) then
+      Log('Failed to update PATH in registry.')
+    else
+      Log('Updated PATH entry (' + Entry + ', present=' + IntToStr(Ord(ShouldExist)) + ').');
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    UpdatePathEntry(ExpandConstant('{app}\bin'), WizardIsTaskSelected('addtopath'));
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Code: Integer;
@@ -464,4 +574,6 @@ begin
     Exec(ExpandConstant('{app}\PSD2Live.exe'), '--clear-user-data', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
     Log(Format('--clear-user-data exited with %d', [Code]));
   end;
+  if CurUninstallStep = usPostUninstall then
+    UpdatePathEntry(ExpandConstant('{app}\bin'), False);
 end;

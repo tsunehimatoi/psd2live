@@ -683,6 +683,13 @@ compose.desktop {
 				menuGroup = "PSD2Live"
 				upgradeUuid = "8e9c4b1a-2d3e-4f5a-6b7c-8d9e0f1a2b3c"
 			}
+
+			linux {
+				iconFile.set(project.file("src/main/resources/icons/psd2live.png"))
+				menuGroup = "Graphics"
+				appCategory = "Graphics"
+				debMaintainer = "PSD2Live <https://github.com/tsunehimatoi/psd2live/issues>"
+			}
 		}
 	}
 }
@@ -693,19 +700,99 @@ compose.desktop {
 // https://github.com/openjdk/jdk/commit/54c5e41cbaabcd21d7bbf8f5667b2e35cfe12dd7
 if (hostOs == "linux") afterEvaluate {
 	val packageName = compose.desktop.application.nativeDistributions.packageName!!
+	val linuxMimeXml = file("packaging/linux/psd2live-mime.xml")
+	val linuxInstallDesktopSh = file("packaging/linux/install-desktop.sh")
 	for (variant in listOf("", "Release")) {
 		val image = tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>("create${variant}Distributable")
 		tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>("package${variant}Deb") {
 			// Use the patched image as jpackage's --app-image input for the Debian installer.
 			appImage.set(image.flatMap { it.destinationDir.dir(packageName) })
+			inputs.file(linuxMimeXml)
+			doLast {
+				// Add /usr/bin/psd2live symlink, .psd2live/.p2l MIME XML, StartupWMClass, and cache refresh hooks.
+				val debFile = destinationDir.get().asFile.walkTopDown().firstOrNull { it.isFile && it.extension == "deb" }
+					?: return@doLast
+				val workDir = temporaryDir.resolve("deb-repack").apply { deleteRecursively(); mkdirs() }
+				fun runDpkg(vararg args: String) {
+					val process = ProcessBuilder(listOf("dpkg-deb") + args).redirectErrorStream(true).start()
+					val out = process.inputStream.bufferedReader().readText()
+					val exit = process.waitFor()
+					if (exit != 0) throw GradleException("dpkg-deb ${args.joinToString(" ")} failed (exit $exit): $out")
+				}
+				runDpkg("-R", debFile.absolutePath, workDir.absolutePath)
+				val optBin = workDir.resolve("opt").walkTopDown()
+					.firstOrNull { it.isFile && it.name == packageName && it.parentFile?.name == "bin" }
+				if (optBin != null) {
+					val targetPath = "/" + optBin.relativeTo(workDir).invariantSeparatorsPath
+					val usrBin = workDir.resolve("usr/bin").apply { mkdirs() }
+					val cliLink = usrBin.resolve("psd2live").toPath()
+					Files.deleteIfExists(cliLink)
+					Files.createSymbolicLink(cliLink, File(targetPath).toPath())
+				}
+
+				val mimeDir = workDir.resolve("usr/share/mime/packages").apply { mkdirs() }
+				linuxMimeXml.copyTo(mimeDir.resolve("psd2live.xml"), overwrite = true)
+
+				workDir.walkTopDown().filter { it.isFile && it.extension == "desktop" }.forEach { desktop ->
+					val lines = desktop.readLines().toMutableList()
+					fun upsert(key: String, value: String) {
+						val idx = lines.indexOfFirst { it.startsWith("$key=") }
+						if (idx >= 0) lines[idx] = "$key=$value" else lines.add("$key=$value")
+					}
+					upsert("Categories", "Graphics;2DGraphics;")
+					upsert("MimeType", "application/x-psd2live;")
+					upsert("StartupWMClass", "io-github-psd2live-MainKt")
+					desktop.writeText(lines.joinToString("\n", postfix = "\n"))
+				}
+
+				val refreshSnippet = """
+					if command -v update-mime-database >/dev/null 2>&1; then
+					    update-mime-database /usr/share/mime >/dev/null 2>&1 || true
+					fi
+					if command -v update-desktop-database >/dev/null 2>&1; then
+					    update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+					fi
+				""".trimIndent() + "\n"
+				for (scriptName in listOf("postinst", "postrm")) {
+					val script = workDir.resolve("DEBIAN/$scriptName")
+					if (script.isFile) {
+						val lines = script.readLines()
+						if (lines.none { "update-mime-database" in it }) {
+							val exitIdx = lines.indexOfLast { it.trim() == "exit 0" }
+							val updated = if (exitIdx >= 0) {
+								lines.take(exitIdx) + refreshSnippet.trimEnd().lines() + lines.drop(exitIdx)
+							} else {
+								lines + refreshSnippet.trimEnd().lines()
+							}
+							script.writeText(updated.joinToString("\n", postfix = "\n"))
+						}
+					} else {
+						script.writeText("#!/bin/sh\nset -e\n$refreshSnippet")
+					}
+					script.setExecutable(true, false)
+				}
+
+				val rebuilt = temporaryDir.resolve("${debFile.name}.rebuilt")
+				rebuilt.delete()
+				runDpkg("--root-owner-group", "-b", workDir.absolutePath, rebuilt.absolutePath)
+				Files.move(rebuilt.toPath(), debFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+			}
 		}
 	}
 	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
 		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
 			val name = packageName
 			val image = destinationDir.dir(name)
+			inputs.files(linuxMimeXml, linuxInstallDesktopSh)
 			doLast {
-				val app = image.get().asFile.resolve("lib/app")
+				// Ship optional user-level integration helper in the portable .tar.gz archive.
+				val rootDir = image.get().asFile
+				linuxMimeXml.copyTo(rootDir.resolve("psd2live-mime.xml"), overwrite = true)
+				val scriptOut = rootDir.resolve("install-desktop.sh")
+				linuxInstallDesktopSh.copyTo(scriptOut, overwrite = true)
+				scriptOut.setExecutable(true, false)
+
+				val app = rootDir.resolve("lib/app")
 				val config = app.resolve("$name.cfg")
 				val lines = config.readLines()
 				val entries = lines.filter { it.startsWith("app.classpath=") }
@@ -916,6 +1003,34 @@ if (hostOs == "windows") afterEvaluate {
 					target.setWritable(true)
 					Files.move(patched.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
 				}
+				// Console CLI shim so `psd2live` on PATH attaches stdout/stderr/exit codes to terminals
+				// (PSD2Live.exe is a GUI-subsystem launcher) while bare `psd2live` opens the GUI cleanly.
+				val rootDir = image.get().asFile
+				val appDir = rootDir.resolve("app")
+				val mainJar = appDir.listFiles { f -> f.isFile && f.name.startsWith("psd2live-") && f.extension == "jar" }
+					?.map { it.name }?.sorted()?.firstOrNull()
+				val cpExpr = if (mainJar != null) "%APPDIR%\\$mainJar;%APPDIR%\\*" else "%APPDIR%\\*"
+				val commonJvm = "-XX:+UseG1GC -XX:MaxGCPauseMillis=15 -XX:+UseCompactObjectHeaders -XX:MaxRAMPercentage=50 " +
+					"--enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow " +
+					"-Dfile.encoding=UTF-8 -Dsun.java2d.uiScale.enabled=true \"-Djpackage.app-path=%ROOT%\\$name.exe\""
+				val binDir = rootDir.resolve("bin").apply { mkdirs() }
+				binDir.resolve("psd2live.cmd").writeText(
+					"@echo off\r\n" +
+						"setlocal\r\n" +
+						"set \"ROOT=%~dp0..\"\r\n" +
+						"if \"%~1\"==\"\" (\r\n" +
+						"    start \"\" \"%ROOT%\\$name.exe\"\r\n" +
+						"    exit /b 0\r\n" +
+						")\r\n" +
+						"set \"APPDIR=%ROOT%\\app\"\r\n" +
+						"if exist \"%APPDIR%\\psd2live.aot\" (\r\n" +
+						"    \"%ROOT%\\runtime\\bin\\java.exe\" $commonJvm \"-XX:AOTMode=auto\" \"-XX:AOTCache=%APPDIR%\\psd2live.aot\" -cp \"$cpExpr\" io.github.psd2live.MainKt %*\r\n" +
+						") else (\r\n" +
+						"    \"%ROOT%\\runtime\\bin\\java.exe\" $commonJvm -cp \"$cpExpr\" io.github.psd2live.MainKt %*\r\n" +
+						")\r\n" +
+						"exit /b %ERRORLEVEL%\r\n",
+					Charsets.UTF_8,
+				)
 			}
 		}
 	val createDistributable = tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>("createDistributable")

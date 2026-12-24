@@ -1,0 +1,118 @@
+package io.github.psd2live.ui.utils
+
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class CliLauncherInstallerTest {
+	@TempDir lateinit var temp: Path
+
+	@Test fun returnsNullWhenRunningFromSourceWithoutPackagedLauncher() {
+		assertNull(CliLauncherInstaller.detect(osName = "Windows 11", jpackageAppPath = null, userHome = temp.toString(), envPath = ""))
+		assertNull(CliLauncherInstaller.detect(osName = "Mac OS X", jpackageAppPath = "", userHome = temp.toString(), envPath = ""))
+	}
+
+	@Test fun detectsWindowsCliShimAndPathStatus() {
+		val installDir = Files.createDirectories(temp.resolve("PSD2Live"))
+		val exe = Files.writeString(installDir.resolve("PSD2Live.exe"), "exe")
+		val binDir = Files.createDirectories(installDir.resolve("bin"))
+		val shim = Files.writeString(binDir.resolve("psd2live.cmd"), "@echo off\r\n")
+
+		val notOnPath = CliLauncherInstaller.detect(
+			osName = "Windows 11",
+			jpackageAppPath = exe.toString(),
+			userHome = temp.toString(),
+			envPath = "C:\\Windows\\System32",
+		)
+		assertNotNull(notOnPath)
+		assertEquals(CliLauncherInstaller.StatusKind.NOT_INSTALLED, notOnPath.kind)
+		assertEquals(shim.toAbsolutePath().normalize(), notOnPath.displayPath)
+		assertFalse(notOnPath.canManageSymlink)
+		assertFalse(notOnPath.userBinOnPath)
+
+		val onPath = CliLauncherInstaller.detect(
+			osName = "Windows 11",
+			jpackageAppPath = exe.toString(),
+			userHome = temp.toString(),
+			envPath = "C:\\Windows\\System32${File.pathSeparator}\"${binDir.toString().uppercase()}\\\"",
+		)
+		assertNotNull(onPath)
+		assertEquals(CliLauncherInstaller.StatusKind.INSTALLED_SYSTEM, onPath.kind)
+		assertTrue(onPath.userBinOnPath)
+	}
+
+	@Test fun detectsConflictWhenRegularFileOccupiesUserCliLink() {
+		val home = Files.createDirectories(temp.resolve("home"))
+		val app = Files.createDirectories(temp.resolve("PSD2Live.app/Contents/MacOS"))
+		val launcher = Files.writeString(app.resolve("PSD2Live"), "bin")
+		val userBin = Files.createDirectories(home.resolve(".local/bin"))
+		Files.writeString(userBin.resolve("psd2live"), "unrelated-tool")
+
+		val detected = CliLauncherInstaller.detect(
+			osName = "Mac OS X",
+			jpackageAppPath = launcher.toString(),
+			userHome = home.toString(),
+			envPath = userBin.toString(),
+		)
+		assertNotNull(detected)
+		assertEquals(CliLauncherInstaller.StatusKind.CONFLICT, detected.kind)
+		assertFalse(detected.canManageSymlink)
+	}
+
+	@Test fun installsAndRemovesUserSymlinkWhenSupportedByPlatform() {
+		val home = Files.createDirectories(temp.resolve("unix-home"))
+		val app = Files.createDirectories(temp.resolve("PSD2Live.app/Contents/MacOS"))
+		val launcher = Files.writeString(app.resolve("PSD2Live"), "bin")
+		val userBin = home.resolve(".local/bin")
+
+		val initial = CliLauncherInstaller.detect(
+			osName = "Mac OS X",
+			jpackageAppPath = launcher.toString(),
+			userHome = home.toString(),
+			envPath = "/usr/bin",
+		)
+		assertNotNull(initial)
+		assertEquals(CliLauncherInstaller.StatusKind.NOT_INSTALLED, initial.kind)
+		assertTrue(initial.canManageSymlink)
+		assertFalse(initial.userBinOnPath)
+
+		val installedResult = CliLauncherInstaller.installUserSymlink(initial)
+		// Unprivileged Windows without Developer Mode may forbid creating symlinks; skip symlink assertion then.
+		if (installedResult.isFailure && System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)) {
+			return
+		}
+		assertTrue(installedResult.isSuccess, "Symlink install failed: ${installedResult.exceptionOrNull()}")
+		val installed = CliLauncherInstaller.detect(
+			osName = "Mac OS X",
+			jpackageAppPath = launcher.toString(),
+			userHome = home.toString(),
+			envPath = userBin.toString(),
+		)
+		assertNotNull(installed)
+		assertEquals(CliLauncherInstaller.StatusKind.INSTALLED_USER, installed.kind)
+		assertTrue(installed.userBinOnPath)
+
+		assertTrue(CliLauncherInstaller.removeUserSymlink(installed).getOrThrow())
+		assertFalse(Files.exists(userBin.resolve("psd2live")))
+	}
+
+	@Test fun macShellGuiFilesAcceptsPsd2LiveAndP2lProjectFiles() {
+		val p2l = Files.writeString(temp.resolve("character.p2l"), "future")
+		val psd2live = Files.writeString(temp.resolve("model.psd2live"), "current")
+		val txt = Files.writeString(temp.resolve("readme.txt"), "text")
+
+		val accepted = MacShell.guiFiles(listOf(p2l.toString(), psd2live.toString()))
+		assertEquals(
+			listOf(p2l.toAbsolutePath().normalize().toString(), psd2live.toAbsolutePath().normalize().toString()),
+			accepted,
+		)
+		assertNull(MacShell.guiFiles(listOf(txt.toString())))
+	}
+}

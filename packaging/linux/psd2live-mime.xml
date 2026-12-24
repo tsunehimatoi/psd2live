@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-psd2live">
+    <comment>PSD2Live Project</comment>
+    <comment xml:lang="zh_CN">PSD2Live 工程</comment>
+    <comment xml:lang="ja">PSD2Live プロジェクト</comment>
+    <comment xml:lang="ko">PSD2Live 프로젝트</comment>
+    <glob pattern="*.psd2live"/>
+    <glob pattern="*.p2l"/>
+  </mime-type>
+</mime-info>

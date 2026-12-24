@@ -40,21 +40,10 @@
 			<key>CFBundleTypeExtensions</key>
 			<array>
 				<string>psd2live</string>
+				<string>p2l</string>
 			</array>
 			<key>LSHandlerRank</key>
 			<string>Owner</string>
-		</dict>
-		<dict>
-			<key>CFBundleTypeName</key>
-			<string>Photoshop Document</string>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>CFBundleTypeExtensions</key>
-			<array>
-				<string>psd</string>
-			</array>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
 		</dict>
 	</array>
 </dict>
