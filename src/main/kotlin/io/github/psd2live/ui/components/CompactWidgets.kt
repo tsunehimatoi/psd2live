@@ -490,6 +490,78 @@ fun IconPin(
 	}
 }
 
+/** Pipeline edit-stage cursor: a downward playhead pointer above a horizontal stage cutoff line. */
+@Composable
+fun IconStageCursor(
+	active: Boolean,
+	modifier: Modifier = Modifier.size(12.dp),
+	tint: Color = LocalToolColors.current.textMuted,
+) = GridIcon(modifier, tint) {
+	val head = path {
+		m(4.6f, 2.8f)
+		l(13.4f, 2.8f)
+		l(13.4f, 6.4f)
+		l(9f, 11.0f)
+		l(4.6f, 6.4f)
+		z()
+	}
+	if (active) {
+		fill(head)
+		outline(head, ICON_FINE)
+	} else {
+		outline(head)
+	}
+	line(2.8f, 14.6f, 15.2f, 14.6f, width = if (active) 1.6f else ICON_LINE)
+}
+
+/** Manual sculpting / authored overrides indicator: a diagonal stylus nib. */
+@Composable
+fun IconManualEdits(
+	modifier: Modifier = Modifier.size(12.dp),
+	tint: Color = LocalToolColors.current.textMuted,
+) = GridIcon(modifier, tint) {
+	shape(path {
+		m(12.2f, 2.8f)
+		l(15.2f, 5.8f)
+		l(6.8f, 14.2f)
+		l(3.0f, 15.0f)
+		l(3.8f, 11.2f)
+		z()
+	})
+	line(10.4f, 4.6f, 13.4f, 7.6f, width = ICON_FINE)
+}
+
+/** Compact directional dependency arrow: up for upstream provider, down for downstream consumer. */
+@Composable
+fun IconFlowDirection(
+	upstream: Boolean,
+	modifier: Modifier = Modifier.size(11.dp),
+	tint: Color = LocalToolColors.current.textMuted,
+) = GridIcon(modifier, tint) {
+	if (upstream) {
+		line(9f, 14.4f, 9f, 4.0f)
+		chevron(9f, 4.0f, 0f, -1f, 3.8f)
+	} else {
+		line(9f, 3.6f, 9f, 14.0f)
+		chevron(9f, 14.0f, 0f, 1f, 3.8f)
+	}
+}
+
+/** Pipeline terminal marker: hollow diamond for base model input, checked frame for final output. */
+@Composable
+fun IconPipelineTerminal(
+	isEnd: Boolean,
+	modifier: Modifier = Modifier.size(11.dp),
+	tint: Color = LocalToolColors.current.textMuted,
+) = GridIcon(modifier, tint) {
+	if (!isEnd) {
+		shape(path { m(9f, 3.0f); l(15.0f, 9.0f); l(9f, 15.0f); l(3.0f, 9.0f); z() })
+	} else {
+		panel(2.8f, 2.8f, 12.4f, 12.4f, 2.4f)
+		outline(path { m(5.8f, 9.2f); l(8.0f, 11.4f); l(12.2f, 6.8f) }, 1.5f)
+	}
+}
+
 /** A bin: delete. */
 @Composable
 fun IconTrash(

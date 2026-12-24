@@ -429,11 +429,12 @@ internal fun ModifierWhiteBoxContractTab(
                             color = colors.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
-                        Text(
-                            text = tr("modifier.relation.downstream"),
-                            style = typography.caption.copy(fontSize = 9.5.sp),
-                            color = colors.textMuted,
+                        IconFlowDirection(
+                            upstream = false,
+                            modifier = Modifier.size(10.dp),
+                            tint = colors.textMuted,
                         )
                     }
                 }

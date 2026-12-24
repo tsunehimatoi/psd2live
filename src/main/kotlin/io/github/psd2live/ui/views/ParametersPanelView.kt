@@ -1221,8 +1221,8 @@ internal fun buildParameterPanelRows(
 internal fun ParameterDragHandle(
 	onDragPress: (localPos: Offset, rowCoords: LayoutCoordinates) -> Unit,
 	rowCoords: LayoutCoordsBox,
+	tint: Color = LocalToolColors.current.textMuted,
 ) {
-	val colors = LocalToolColors.current
 	val handleCoords = remember { LayoutCoordsBox() }
 	Box(
 		modifier = Modifier
@@ -1244,7 +1244,7 @@ internal fun ParameterDragHandle(
 			},
 		contentAlignment = Alignment.Center,
 	) {
-		IconDragHandle(modifier = Modifier.size(11.dp), tint = colors.textMuted)
+		IconDragHandle(modifier = Modifier.size(11.dp), tint = tint)
 	}
 }
 @OptIn(ExperimentalComposeUiApi::class)

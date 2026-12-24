@@ -6,11 +6,16 @@ import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.window.Dialog
+import io.github.psd2live.ui.views.texture.FloatingMenu
+import io.github.psd2live.ui.views.texture.FloatingMenuRadio
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
 import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.texture.FloatingMenuDivider
@@ -287,54 +292,134 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                             })
                         },
                         onExtractOverrides = { id -> vm.extractModifierOverrides(id) },
+                        onLocateInOrder = { id ->
+                            selectedId = id
+                            editOrder = true
+                            scrollToId = id
+                        },
+                        onInspectContract = { id ->
+                            selectedId = id
+                            page = 2
+                        },
                     ) { selectedId = it; page = 0 }
                 }
-                Divider(color = colors.divider, thickness = 1.dp)
                 val isFinalStage = activeEditStage == "final" || activeEditStage == "auto"
-                val stageSummary = when {
-                    isFinalStage -> tr("editor.deformation.stage.final")
-                    activeEditStage == "base" -> tr("editor.deformation.stage.base")
-                    activeEditStage.startsWith("modifier:") || activeEditStage.startsWith("after:") -> {
-                        val stageId = activeEditStage.substringAfter(':')
-                        val idx = stack.instances.indexOfFirst { it.id == stageId }
-                        val stageInst = stack.instances.getOrNull(idx)
-                        val stageName = stageInst?.config?.get("name")?.jsonPrimitive?.contentOrNull
-                            ?: stageInst?.let { modifierName(it.type) } ?: stageId
-                        if (idx >= 0) "#${idx + 1} $stageName" else stageName
+                val showStageFooter = !editOrder || !isFinalStage
+                if (showStageFooter) {
+                    val stageSummary = when {
+                        isFinalStage -> tr("editor.deformation.stage.final.anchor")
+                        activeEditStage == "base" -> tr("editor.deformation.stage.base.anchor")
+                        activeEditStage.startsWith("modifier:") || activeEditStage.startsWith("after:") -> {
+                            val stageId = activeEditStage.substringAfter(':')
+                            val idx = stack.instances.indexOfFirst { it.id == stageId }
+                            val stageInst = stack.instances.getOrNull(idx)
+                            val stageName = stageInst?.config?.get("name")?.jsonPrimitive?.contentOrNull
+                                ?: stageInst?.let { modifierName(it.type) } ?: stageId
+                            if (idx >= 0) "#${idx + 1} $stageName" else stageName
+                        }
+                        else -> tr("editor.deformation.stage.final.anchor")
                     }
-                    else -> tr("editor.deformation.stage.final")
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(if (isFinalStage) colors.panelElevated else colors.accent.copy(alpha = 0.10f))
-                        .padding(horizontal = Spacing.Margin, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
-                ) {
-                    Text(
-                        text = tr("modifier.stage.cursorStatus", stageSummary),
-                        style = LocalToolTypography.current.caption,
-                        color = if (isFinalStage) colors.textMuted else colors.accent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (!editOrder) {
-                        CompactButton(
-                            text = tr("modifier.stage.viewInOrder"),
-                            onClick = { editOrder = true },
-                            enabled = enabled,
-                            height = 19.dp,
-                        )
-                    }
-                    if (!isFinalStage) {
-                        CompactButton(
-                            text = tr("modifier.stage.returnFinalShort"),
-                            onClick = { vm.changeGeometryEditStage("final") },
-                            enabled = enabled,
-                            height = 19.dp,
-                        )
+                    var stageMenuOpen by remember { mutableStateOf(false) }
+                    val footerInteraction = remember { MutableInteractionSource() }
+                    val footerHovered by footerInteraction.collectIsHoveredAsState()
+                    Divider(color = colors.divider, thickness = 1.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(26.dp)
+                            .background(if (isFinalStage) colors.panelElevated else colors.accent.copy(alpha = 0.10f))
+                            .padding(horizontal = Spacing.Gap),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(Corners.Control))
+                                    .background(if (footerHovered && enabled) colors.controlHover else androidx.compose.ui.graphics.Color.Transparent)
+                                    .hoverable(footerInteraction)
+                                    .handCursor(enabled)
+                                    .clickable(enabled = enabled, interactionSource = footerInteraction, indication = null) {
+                                        stageMenuOpen = !stageMenuOpen
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                IconStageCursor(
+                                    active = !isFinalStage,
+                                    modifier = Modifier.size(11.dp),
+                                    tint = if (isFinalStage) colors.textMuted else colors.accent,
+                                )
+                                Text(
+                                    text = tr("modifier.stage.cursorStatus", stageSummary),
+                                    style = LocalToolTypography.current.caption,
+                                    color = if (isFinalStage) colors.textMuted else colors.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconChevron(
+                                    expanded = stageMenuOpen,
+                                    modifier = Modifier.size(9.dp),
+                                    tint = if (isFinalStage) colors.textMuted else colors.accent,
+                                )
+                            }
+                            FloatingMenu(
+                                expanded = stageMenuOpen,
+                                onDismiss = { stageMenuOpen = false },
+                                width = 200.dp,
+                                alignment = Alignment.BottomStart,
+                                rise = true,
+                            ) {
+                                MenuGlide(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        FloatingMenuRadio(
+                                            label = tr("editor.deformation.stage.final.anchor"),
+                                            selected = isFinalStage,
+                                            onSelect = {
+                                                stageMenuOpen = false
+                                                vm.changeGeometryEditStage("final")
+                                            },
+                                            enabled = enabled,
+                                            icon = { tint -> IconPipelineTerminal(isEnd = true, modifier = Modifier.size(11.dp), tint = tint) },
+                                        )
+                                        FloatingMenuRadio(
+                                            label = tr("editor.deformation.stage.base.anchor"),
+                                            selected = activeEditStage == "base",
+                                            onSelect = {
+                                                stageMenuOpen = false
+                                                vm.changeGeometryEditStage("base")
+                                            },
+                                            enabled = enabled,
+                                            icon = { tint -> IconPipelineTerminal(isEnd = false, modifier = Modifier.size(11.dp), tint = tint) },
+                                        )
+                                        if (!editOrder) {
+                                            FloatingMenuDivider()
+                                            FloatingMenuRow(
+                                                label = tr("modifier.menu.manageInOrder"),
+                                                onClick = {
+                                                    stageMenuOpen = false
+                                                    editOrder = true
+                                                },
+                                                enabled = enabled,
+                                                bar = false,
+                                                icon = { tint -> IconStageCursor(active = false, modifier = Modifier.size(11.dp), tint = tint) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (!isFinalStage) {
+                            CompactButton(
+                                text = tr("modifier.stage.returnFinalShort"),
+                                onClick = { vm.changeGeometryEditStage("final") },
+                                enabled = enabled,
+                                height = 19.dp,
+                            )
+                        }
                     }
                 }
             }
@@ -502,8 +587,8 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                             val stageKey = "modifier:${selected.id}"
                                             val isEditingHere = vm.geometryEditStage == stageKey
                                             CompactButton(
-                                                text = tr(if (isEditingHere) "modifier.stage.editingHere" else "modifier.stage.editHere"),
-                                                onClick = { vm.changeGeometryEditStage(stageKey) },
+                                                text = tr(if (isEditingHere) "modifier.stage.returnFinal" else "modifier.stage.editHere"),
+                                                onClick = { vm.changeGeometryEditStage(if (isEditingHere) "final" else stageKey) },
                                                 enabled = enabled && status == "active",
                                                 isPrimary = isEditingHere,
                                                 height = 24.dp,

@@ -21,7 +21,9 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.application.ModifierUpgradeCandidate
@@ -36,7 +38,8 @@ import io.github.psd2live.ui.theme.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.ui.views.texture.FloatingMenuDivider
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
-import io.github.psd2live.ui.views.tooloptions.GlidingColumn
+import io.github.psd2live.ui.views.texture.FloatingMenuSection
+import io.github.psd2live.ui.views.texture.MenuGlide
 import io.github.psd2live.rig.model.ParameterGroupId
 import io.github.psd2live.rig.model.ParameterNode
 
@@ -61,6 +64,8 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
     onRequestApply: (String) -> Unit = {},
     onInsertManualAfter: (Int) -> Unit = {},
     onExtractOverrides: (String) -> Unit = {},
+    onLocateInOrder: (String) -> Unit = {},
+    onInspectContract: (String) -> Unit = {},
     onSelect: (String) -> Unit) {
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
@@ -279,9 +284,10 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                         StageBoundaryAnchorRow(
                             label = tr("editor.deformation.stage.base.anchor"),
                             tooltip = tr("editor.deformation.stage.base.desc"),
+                            isEnd = false,
                             active = activeEditStage == "base",
                             enabled = enabled,
-                            onClick = { vm.changeGeometryEditStage("base") },
+                            onClick = { vm.changeGeometryEditStage(if (activeEditStage == "base") "final" else "base") },
                         )
                     }
                 }
@@ -341,14 +347,22 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                             val isSelected = selectedId == instance.id
                             val isUpstreamProvider = !isSelected && instance.id in activeRelations.upstreamProviders
                             val isDownstreamConsumer = !isSelected && !isUpstreamProvider && instance.id in activeRelations.downstreamConsumers
-                            val status = reports[instance.id]?.get("status")?.jsonPrimitive?.content ?: "loading"
+                            val report = reports[instance.id]
+                            val status = report?.get("status")?.jsonPrimitive?.content ?: "loading"
                             val conflict = conflicts[instance.id] ?: ModifierConflict.NONE
                             val guideColor = colors.divider.copy(alpha = 0.45f)
                             val isLockedApplied = stack.isLockedApplied(instance.id)
                             val isAuthorStage = instance.type == ModifierAuthorEdits.TYPE
                             val isEditingStage = activeEditStage == "modifier:${instance.id}" || activeEditStage == "after:${instance.id}"
                             val isDownstream = entry.orderNumber > cursorOrderNumber
-                            val hasLegacyOverrides = !isAuthorStage && stack.overrides[instance.id].orEmpty().isNotEmpty()
+                            val overridesList = stack.overrides[instance.id].orEmpty()
+                            val overrideCount = overridesList.size
+                            val hasLegacyOverrides = !isAuthorStage && overrideCount > 0
+                            val overrideIssues = report?.get("override_issues")?.jsonArray.orEmpty()
+                            val hasOrphanedOverride = overrideIssues.any { it.jsonObject["kind"]?.jsonPrimitive?.contentOrNull == "orphaned" }
+                            val hasConflictOverride = overrideIssues.any { it.jsonObject["kind"]?.jsonPrimitive?.contentOrNull == "conflict" }
+                            val hasPendingWeights = stack.pendingWeightEdits[instance.id].orEmpty().isNotEmpty()
+                            val upgrade = upgradesById[instance.id]
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -356,9 +370,8 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                     .alpha(if (isDownstream) 0.5f else 1f)
                                     .background(when {
                                         isSelected -> colors.selection
-                                        isEditingStage -> colors.accent.copy(alpha = 0.08f)
-                                        isUpstreamProvider -> colors.accent.copy(alpha = 0.06f)
-                                        isDownstreamConsumer -> colors.controlBackground.copy(alpha = 0.55f)
+                                        isEditingStage -> colors.accent.copy(alpha = 0.09f)
+                                        isUpstreamProvider -> colors.accent.copy(alpha = 0.05f)
                                         hovered && !drag.isDragging -> colors.controlHover
                                         else -> Color.Transparent
                                     })
@@ -383,19 +396,25 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                     }
                                     .padding(start = (6 + depth * 8).dp, end = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 if (ordering) {
                                     Text(
                                         text = "${entry.orderNumber}",
                                         style = typography.caption.copy(fontSize = 9.5.sp),
                                         color = colors.textMuted,
-                                        modifier = Modifier.widthIn(min = 14.dp),
+                                        modifier = Modifier.widthIn(min = 16.dp),
                                     )
                                 }
                                 CompactCheckbox(instance.enabled && status !in setOf("failed", "missing_dependency", "missing_plugin"), { value -> vm.editModifier("modifier_enable", buildJsonObject {
                                     put("id", instance.id); put("enabled", value)
                                 }) }, enabled = enabled && !isLockedApplied)
+                                if (isAuthorStage) {
+                                    IconManualEdits(
+                                        modifier = Modifier.size(11.dp),
+                                        tint = if (isSelected) colors.accent else colors.textMuted,
+                                    )
+                                }
                                 val rowColor = when {
                                     conflict.severity == ModifierConflictSeverity.HARD -> if (instance.enabled) colors.error else colors.error.copy(alpha = 0.7f)
                                     conflict.severity == ModifierConflictSeverity.SOFT -> if (instance.enabled) colors.warning else colors.warning.copy(alpha = 0.7f)
@@ -403,80 +422,85 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                     else -> colors.textMuted
                                 }
                                 Text(
-                                    text = if (isLockedApplied) tr("modifier.applied.name", name) else name,
+                                    text = name,
                                     style = typography.body.copy(fontSize = 11.sp),
                                     color = rowColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).padding(start = 1.dp),
                                 )
-                                if (isUpstreamProvider || isDownstreamConsumer) {
-                                    val relationLabel = tr(if (isUpstreamProvider) "modifier.relation.upstream" else "modifier.relation.downstream")
-                                    val relationTooltip = tr(if (isUpstreamProvider) "modifier.relation.upstream.tooltip" else "modifier.relation.downstream.tooltip")
-                                    val relationColor = if (isUpstreamProvider) colors.accent else colors.textMuted
-                                    TooltipArea(
-                                        tooltip = {
-                                            Surface(
-                                                color = colors.panelElevated,
-                                                shape = RoundedCornerShape(Corners.Control),
-                                                border = BorderStroke(1.dp, colors.border),
-                                                elevation = 4.dp,
-                                            ) {
-                                                Text(
-                                                    text = relationTooltip,
-                                                    style = typography.caption.copy(fontSize = 10.sp),
-                                                    color = colors.textPrimary,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                                                )
-                                            }
-                                        },
-                                        delayMillis = Motion.TooltipDelay,
-                                    ) {
+                                // Content & state micro-indicators (manual edits, solidified lock, non-override alerts, plugin upgrades)
+                                if (isAuthorStage && overrideCount > 0) {
+                                    val targetCount = remember(overridesList) {
+                                        overridesList.mapNotNull { it["target"]?.jsonPrimitive?.contentOrNull ?: it["id"]?.jsonPrimitive?.contentOrNull }.distinct().size
+                                    }
+                                    ModifierRowTooltip(tr("modifier.authorEdits.summary", overrideCount, targetCount)) {
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(Corners.Control))
-                                                .background(if (isUpstreamProvider) colors.accent.copy(alpha = 0.15f) else colors.controlBackground)
-                                                .border(1.dp, if (isUpstreamProvider) colors.accent.copy(alpha = 0.35f) else colors.border, RoundedCornerShape(Corners.Control))
+                                                .background(colors.controlBackground.copy(alpha = 0.75f))
                                                 .padding(horizontal = 4.dp, vertical = 1.dp),
+                                            contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
-                                                text = relationLabel,
+                                                text = "$overrideCount",
                                                 style = typography.caption.copy(fontSize = 9.sp),
-                                                color = relationColor,
+                                                color = colors.textMuted,
                                                 maxLines = 1,
                                             )
                                         }
                                     }
-                                }
-                                if (isEditingStage) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(Corners.Control))
-                                            .background(colors.accent.copy(alpha = 0.18f))
-                                            .padding(horizontal = 4.dp, vertical = 1.dp),
-                                    ) {
-                                        Text(
-                                            text = tr("modifier.stage.activeBadge"),
-                                            style = typography.caption.copy(fontSize = 9.5.sp),
-                                            color = colors.accent,
-                                            maxLines = 1,
-                                        )
+                                } else if (hasLegacyOverrides) {
+                                    val editTone = when {
+                                        hasOrphanedOverride -> colors.error
+                                        hasConflictOverride -> colors.warning
+                                        else -> colors.accent.copy(alpha = 0.85f)
+                                    }
+                                    val editTooltip = when {
+                                        hasOrphanedOverride -> tr("modifier.overrides.orphanedTooltip", overrideCount)
+                                        hasConflictOverride -> tr("modifier.overrides.conflictTooltip", overrideCount)
+                                        else -> tr("modifier.overrides.badgeTooltip", overrideCount)
+                                    }
+                                    ModifierRowTooltip(editTooltip, textColor = if (hasOrphanedOverride || hasConflictOverride) editTone else colors.textPrimary) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clip(RoundedCornerShape(Corners.Control))
+                                                .background(editTone.copy(alpha = if (hasOrphanedOverride || hasConflictOverride) 0.16f else 0.11f))
+                                                .then(
+                                                    if (hasOrphanedOverride || hasConflictOverride) {
+                                                        Modifier.handCursor().clickable(
+                                                            interactionSource = remember(instance.id) { MutableInteractionSource() },
+                                                            indication = null,
+                                                        ) { onInspectContract(instance.id) }
+                                                    } else Modifier,
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            IconManualEdits(modifier = Modifier.size(10.dp), tint = editTone)
+                                        }
+                                    }
+                                } else if (hasPendingWeights) {
+                                    ModifierRowTooltip(tr("modifier.pendingWeight.tooltip"), textColor = colors.warning) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clip(RoundedCornerShape(Corners.Control))
+                                                .background(colors.warning.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            IconManualEdits(modifier = Modifier.size(10.dp), tint = colors.warning)
+                                        }
                                     }
                                 }
-                                if (status == "active" && (ordering || hovered || isEditingStage)) {
-                                    val stageTarget = if (isAuthorStage) "modifier:${instance.id}" else "after:${instance.id}"
-                                    CompactIconButton(
-                                        onClick = {
-                                            vm.changeGeometryEditStage(if (isEditingStage) "final" else stageTarget)
-                                        },
-                                        enabled = enabled,
-                                        tooltip = tr(if (isEditingStage) "modifier.stage.returnFinal" else "modifier.stage.editHere"),
-                                        size = 20.dp,
-                                    ) {
-                                        IconPin(
-                                            pinned = isEditingStage,
-                                            tint = if (isEditingStage) colors.accent else colors.textMuted,
-                                        )
+                                if (isLockedApplied) {
+                                    ModifierRowTooltip(tr("modifier.applied.lockTooltip")) {
+                                        Box(
+                                            modifier = Modifier.size(16.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            IconLock(locked = true, modifier = Modifier.size(10.dp), tint = colors.textMuted)
+                                        }
                                     }
                                 }
                                 val badgeColor = when {
@@ -492,24 +516,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                     else -> null
                                 }
                                 if (badgeColor != null && badgeText != null) {
-                                    TooltipArea(
-                                        tooltip = {
-                                            Surface(
-                                                color = colors.panelElevated,
-                                                shape = RoundedCornerShape(Corners.Control),
-                                                border = BorderStroke(1.dp, colors.border),
-                                                elevation = 4.dp,
-                                            ) {
-                                                Text(
-                                                    text = badgeText,
-                                                    style = typography.caption.copy(fontSize = 10.sp),
-                                                    color = badgeColor,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                                                )
-                                            }
-                                        },
-                                        delayMillis = Motion.TooltipDelay,
-                                    ) {
+                                    ModifierRowTooltip(badgeText, textColor = badgeColor) {
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(Corners.Control))
@@ -525,33 +532,15 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                         }
                                     }
                                 }
-                                val upgrade = upgradesById[instance.id]
                                 if (upgrade != null) {
                                     val chipInteraction = remember(instance.id) { MutableInteractionSource() }
                                     val chipHovered by chipInteraction.collectIsHoveredAsState()
                                     val chipLabel = if (upgrade.currentRef.version != upgrade.latestRef.version) {
-                                        "${upgrade.currentRef.version} → ${upgrade.latestRef.version}"
+                                        "${upgrade.currentRef.version}→${upgrade.latestRef.version}"
                                     } else {
                                         tr("modifier.upgrade.action")
                                     }
-                                    TooltipArea(
-                                        tooltip = {
-                                            Surface(
-                                                color = colors.panelElevated,
-                                                shape = RoundedCornerShape(Corners.Control),
-                                                border = BorderStroke(1.dp, colors.border),
-                                                elevation = 4.dp,
-                                            ) {
-                                                Text(
-                                                    text = tr("modifier.upgrade.tooltip", upgrade.currentRef.version, upgrade.latestRef.version),
-                                                    style = typography.caption.copy(fontSize = 10.sp),
-                                                    color = colors.textPrimary,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                                                )
-                                            }
-                                        },
-                                        delayMillis = Motion.TooltipDelay,
-                                    ) {
+                                    ModifierRowTooltip(tr("modifier.upgrade.tooltip", upgrade.currentRef.version, upgrade.latestRef.version)) {
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(Corners.Control))
@@ -562,11 +551,6 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                                         else -> colors.accent.copy(alpha = 0.16f)
                                                     },
                                                 )
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = if (enabled) colors.accent.copy(alpha = 0.45f) else colors.border,
-                                                    shape = RoundedCornerShape(Corners.Control),
-                                                )
                                                 .hoverable(chipInteraction)
                                                 .then(if (enabled) Modifier.handCursor() else Modifier)
                                                 .clickable(
@@ -574,78 +558,184 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                                     interactionSource = chipInteraction,
                                                     indication = null,
                                                 ) { vm.upgradeModifier(instance.id) }
-                                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                                .padding(horizontal = 4.dp, vertical = 1.dp),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
                                                 text = chipLabel,
-                                                style = typography.caption.copy(fontSize = 9.5.sp),
+                                                style = typography.caption.copy(fontSize = 9.sp),
                                                 color = if (enabled) colors.accent else colors.textMuted,
                                                 maxLines = 1,
                                             )
                                         }
                                     }
                                 }
-                                if (!isLockedApplied) ParameterDragHandle({ position, row -> startDrag(layout, position, row) }, rowCoords)
-                                CompactIconButton({ vm.editModifier("modifier_remove", buildJsonObject { put("id", instance.id) }) },
-                                    enabled = enabled && !isLockedApplied, tooltip = tr("modifier.remove"), size = 20.dp) { IconClose() }
+                                // Fixed 4-column zero-jitter trailing rail: [Relation 16dp] [StageCursor 18dp] [Remove 18dp] [Drag 14dp]
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    // Column 1: Upstream / Downstream flow direction (16dp fixed)
+                                    if (isUpstreamProvider || isDownstreamConsumer) {
+                                        val relationTooltip = tr(if (isUpstreamProvider) "modifier.relation.upstream.tooltip" else "modifier.relation.downstream.tooltip")
+                                        ModifierRowTooltip(relationTooltip) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(RoundedCornerShape(Corners.Control))
+                                                    .background(if (isUpstreamProvider) colors.accent.copy(alpha = 0.14f) else Color.Transparent),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                IconFlowDirection(
+                                                    upstream = isUpstreamProvider,
+                                                    modifier = Modifier.size(10.dp),
+                                                    tint = if (isUpstreamProvider) colors.accent else colors.textMuted,
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Spacer(Modifier.width(16.dp))
+                                    }
+                                    // Column 2: Edit stage cursor (18dp fixed)
+                                    if (status == "active" && (isEditingStage || hovered || isSelected)) {
+                                        val stageTarget = if (isAuthorStage) "modifier:${instance.id}" else "after:${instance.id}"
+                                        ModifierRowGhostIconButton(
+                                            onClick = {
+                                                vm.changeGeometryEditStage(if (isEditingStage) "final" else stageTarget)
+                                            },
+                                            enabled = enabled,
+                                            active = isEditingStage,
+                                            tooltip = tr(if (isEditingStage) "modifier.stage.returnFinal" else "modifier.stage.editHere"),
+                                        ) { tint ->
+                                            IconStageCursor(
+                                                active = isEditingStage,
+                                                modifier = Modifier.size(11.dp),
+                                                tint = tint,
+                                            )
+                                        }
+                                    } else {
+                                        Spacer(Modifier.width(18.dp))
+                                    }
+                                    // Column 3: Remove action (18dp fixed, hover-only, borderless)
+                                    if (hovered && enabled && !isLockedApplied) {
+                                        ModifierRowGhostIconButton(
+                                            onClick = { vm.editModifier("modifier_remove", buildJsonObject { put("id", instance.id) }) },
+                                            enabled = enabled,
+                                            danger = true,
+                                            tooltip = tr("modifier.remove"),
+                                        ) { tint ->
+                                            IconClose(modifier = Modifier.size(9.dp), tint = tint)
+                                        }
+                                    } else {
+                                        Spacer(Modifier.width(18.dp))
+                                    }
+                                    // Column 4: Drag handle (14dp fixed, flush right, aligned with folder rows)
+                                    if (!isLockedApplied) {
+                                        val handleAlpha = when {
+                                            hovered || isSelected -> 0.9f
+                                            ordering -> 0.45f
+                                            else -> 0.28f
+                                        }
+                                        ParameterDragHandle(
+                                            onDragPress = { position, row -> startDrag(layout, position, row) },
+                                            rowCoords = rowCoords,
+                                            tint = colors.textMuted.copy(alpha = handleAlpha),
+                                        )
+                                    } else {
+                                        Spacer(Modifier.width(14.dp))
+                                    }
+                                }
                             }
                             if (menu == instance.id) {
                                 val isApplied = instance.id in stack.appliedNodes
                                 val isLocked = stack.isLockedApplied(instance.id)
                                 val stageTarget = if (isAuthorStage) "modifier:${instance.id}" else "after:${instance.id}"
-                                val canRestore = status == "missing_plugin" && upgradesById[instance.id] != null
-                                val menuItems = buildList<String> {
-                                    add("editHere")
-                                    add("insertManual")
-                                    if (canRestore) add("restore")
-                                    if (hasLegacyOverrides) add("extractOverrides")
-                                    add("apply")
-                                    if (!isLocked) {
-                                        add("toggle")
-                                        add("remove")
-                                    }
-                                }
+                                val canRestore = status == "missing_plugin" && upgrade != null
+                                val canUpgrade = upgrade != null && !canRestore
                                 PressMenu(expanded = true, press = menuOffset, onDismissRequest = { menu = null }) {
-                                    GlidingColumn(Modifier.width(IntrinsicSize.Max), menuItems.size, highlights = { true }) { rowIndex ->
-                                        when (menuItems[rowIndex]) {
-                                            "editHere" -> FloatingMenuRow(
-                                                label = tr("modifier.stage.editHere"),
-                                                onClick = { menu = null; vm.changeGeometryEditStage(stageTarget) },
+                                    MenuGlide(Modifier.width(IntrinsicSize.Max).widthIn(min = 196.dp)) {
+                                        Column(Modifier.width(IntrinsicSize.Max).widthIn(min = 196.dp)) {
+                                            FloatingMenuSection(tr("modifier.menu.section.stage"))
+                                            FloatingMenuRow(
+                                                label = tr(if (isEditingStage) "modifier.stage.returnFinal" else "modifier.menu.editHere"),
+                                                onClick = {
+                                                    menu = null
+                                                    vm.changeGeometryEditStage(if (isEditingStage) "final" else stageTarget)
+                                                },
+                                                selected = isEditingStage,
+                                                bar = false,
                                                 enabled = enabled && status == "active",
+                                                icon = { tint -> IconStageCursor(active = isEditingStage, modifier = Modifier.size(12.dp), tint = if (isEditingStage) colors.accent else tint) },
                                             )
-                                            "insertManual" -> FloatingMenuRow(
+                                            FloatingMenuRow(
                                                 label = tr("modifier.authorEdits.insertBelow"),
                                                 onClick = { menu = null; onInsertManualAfter(entry.orderNumber) },
                                                 enabled = enabled,
+                                                icon = { tint -> IconManualEdits(modifier = Modifier.size(12.dp), tint = tint) },
                                             )
-                                            "restore" -> FloatingMenuRow(
-                                                label = tr("modifier.recovery.restoreCurrent"),
-                                                onClick = { menu = null; vm.upgradeModifier(instance.id) },
-                                                enabled = enabled,
-                                            )
-                                            "extractOverrides" -> FloatingMenuRow(
-                                                label = tr("modifier.overrides.extract"),
-                                                onClick = { menu = null; onExtractOverrides(instance.id) },
-                                                enabled = enabled,
-                                            )
-                                            "apply" -> FloatingMenuRow(
+                                            if (hasLegacyOverrides) {
+                                                FloatingMenuRow(
+                                                    label = tr("modifier.overrides.extract"),
+                                                    onClick = { menu = null; onExtractOverrides(instance.id) },
+                                                    enabled = enabled,
+                                                    warning = hasOrphanedOverride || hasConflictOverride,
+                                                    trailing = tr("modifier.overrides.countShort", overrideCount),
+                                                    icon = { tint -> IconManualEdits(modifier = Modifier.size(12.dp), tint = tint) },
+                                                )
+                                            }
+                                            if (!ordering) {
+                                                FloatingMenuRow(
+                                                    label = tr("modifier.menu.locateInOrder"),
+                                                    onClick = { menu = null; onLocateInOrder(instance.id) },
+                                                    enabled = enabled,
+                                                    trailing = "#${entry.orderNumber}",
+                                                    icon = { tint -> IconFlowDirection(upstream = false, modifier = Modifier.size(11.dp), tint = tint) },
+                                                )
+                                            }
+                                            FloatingMenuDivider()
+                                            if (canRestore) {
+                                                FloatingMenuRow(
+                                                    label = tr("modifier.recovery.restoreCurrent"),
+                                                    onClick = { menu = null; vm.upgradeModifier(instance.id) },
+                                                    enabled = enabled,
+                                                    warning = true,
+                                                    icon = { tint -> IconReset(modifier = Modifier.size(11.dp), tint = tint) },
+                                                )
+                                            }
+                                            if (canUpgrade) {
+                                                FloatingMenuRow(
+                                                    label = tr("modifier.upgrade.action"),
+                                                    onClick = { menu = null; vm.upgradeModifier(instance.id) },
+                                                    enabled = enabled,
+                                                    trailing = "v${upgrade.latestRef.version}",
+                                                    icon = { tint -> IconReset(modifier = Modifier.size(11.dp), tint = tint) },
+                                                )
+                                            }
+                                            FloatingMenuRow(
                                                 label = tr(if (isApplied) "modifier.apply.mergeToBase" else "modifier.apply.menu"),
                                                 onClick = { menu = null; onRequestApply(instance.id) },
                                                 enabled = enabled && (isApplied || instance.enabled),
+                                                icon = { tint -> IconCheck(modifier = Modifier.size(11.dp), tint = tint) },
                                             )
-                                            "toggle" -> FloatingMenuRow(
-                                                label = tr(if (instance.enabled) "modifier.disable" else "modifier.enable"),
-                                                onClick = {
-                                                    menu = null
-                                                    vm.editModifier("modifier_enable", buildJsonObject {
-                                                        put("id", instance.id); put("enabled", !instance.enabled)
-                                                    })
-                                                },
-                                                enabled = enabled,
+                                            FloatingMenuRow(
+                                                label = tr("modifier.menu.inspectFlow"),
+                                                onClick = { menu = null; onInspectContract(instance.id) },
+                                                enabled = true,
+                                                icon = { tint -> IconInfo(modifier = Modifier.size(11.dp), tint = tint) },
                                             )
-                                            else -> {
+                                            if (!isLocked) {
                                                 FloatingMenuDivider()
+                                                FloatingMenuRow(
+                                                    label = tr(if (instance.enabled) "modifier.disable" else "modifier.enable"),
+                                                    onClick = {
+                                                        menu = null
+                                                        vm.editModifier("modifier_enable", buildJsonObject {
+                                                            put("id", instance.id); put("enabled", !instance.enabled)
+                                                        })
+                                                    },
+                                                    enabled = enabled,
+                                                    icon = { tint -> IconEye(visible = !instance.enabled, modifier = Modifier.size(12.dp), tint = tint) },
+                                                )
                                                 FloatingMenuRow(
                                                     label = tr("modifier.remove"),
                                                     onClick = {
@@ -654,6 +744,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                                     },
                                                     enabled = enabled,
                                                     danger = true,
+                                                    icon = { tint -> IconTrash(modifier = Modifier.size(12.dp), tint = tint) },
                                                 )
                                             }
                                         }
@@ -668,6 +759,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                         StageBoundaryAnchorRow(
                             label = tr("editor.deformation.stage.final.anchor"),
                             tooltip = tr("editor.deformation.stage.final.desc"),
+                            isEnd = true,
                             active = activeEditStage == "final" || activeEditStage == "auto",
                             enabled = enabled,
                             onClick = { vm.changeGeometryEditStage("final") },
@@ -683,17 +775,13 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StageBoundaryAnchorRow(
-    label: String,
-    tooltip: String,
-    active: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
+private fun ModifierRowTooltip(
+    text: String,
+    textColor: Color = LocalToolColors.current.textPrimary,
+    content: @Composable () -> Unit,
 ) {
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
     TooltipArea(
         tooltip = {
             Surface(
@@ -703,56 +791,146 @@ private fun StageBoundaryAnchorRow(
                 elevation = 4.dp,
             ) {
                 Text(
-                    text = tooltip,
+                    text = text,
                     style = typography.caption.copy(fontSize = 10.sp),
-                    color = colors.textPrimary,
+                    color = textColor,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp).widthIn(max = 260.dp),
                 )
             }
         },
         delayMillis = Motion.TooltipDelay,
-    ) {
-        Row(
+        content = content,
+    )
+}
+
+@Composable
+private fun ModifierRowGhostIconButton(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    active: Boolean = false,
+    danger: Boolean = false,
+    tooltip: String? = null,
+    size: Dp = 18.dp,
+    content: @Composable (Color) -> Unit,
+) {
+    val colors = LocalToolColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val bgColor = when {
+        active -> colors.accent.copy(alpha = if (hovered && enabled) 0.24f else 0.16f)
+        hovered && enabled && danger -> colors.error.copy(alpha = 0.14f)
+        hovered && enabled -> colors.controlHover
+        else -> Color.Transparent
+    }
+    val tint = when {
+        !enabled -> colors.textDisabled
+        active -> colors.accent
+        hovered && danger -> colors.error
+        hovered -> colors.textPrimary
+        else -> colors.textMuted
+    }
+    val button = @Composable {
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp)
-                .background(
-                    when {
-                        active -> colors.accent.copy(alpha = 0.14f)
-                        hovered && enabled -> colors.controlHover
-                        else -> colors.panelElevated.copy(alpha = 0.45f)
-                    },
-                )
+                .size(size)
+                .clip(RoundedCornerShape(Corners.Control))
+                .background(bgColor)
                 .hoverable(interaction)
                 .handCursor(enabled)
-                .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick),
+            contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = label,
-                style = typography.caption.copy(fontSize = 10.5.sp),
-                color = if (active) colors.accent else colors.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (active) {
+            content(tint)
+        }
+    }
+    if (!tooltip.isNullOrBlank()) {
+        ModifierRowTooltip(tooltip) { button() }
+    } else {
+        button()
+    }
+}
+
+@Composable
+private fun StageBoundaryAnchorRow(
+    label: String,
+    tooltip: String,
+    isEnd: Boolean,
+    active: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalToolColors.current
+    val typography = LocalToolTypography.current
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    ModifierRowTooltip(tooltip) {
+        Column(Modifier.fillMaxWidth()) {
+            if (isEnd) Divider(color = colors.divider.copy(alpha = 0.55f), thickness = 1.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .background(
+                        when {
+                            active -> colors.accent.copy(alpha = 0.09f)
+                            hovered && enabled -> colors.controlHover
+                            else -> colors.panelElevated.copy(alpha = 0.4f)
+                        },
+                    )
+                    .hoverable(interaction)
+                    .handCursor(enabled)
+                    .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick)
+                    .padding(start = 6.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(Corners.Control))
-                        .background(colors.accent.copy(alpha = 0.18f))
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                    modifier = Modifier.width(16.dp),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text(
-                        text = tr("modifier.stage.activeBadge"),
-                        style = typography.caption.copy(fontSize = 9.5.sp),
-                        color = colors.accent,
-                        maxLines = 1,
+                    IconPipelineTerminal(
+                        isEnd = isEnd,
+                        modifier = Modifier.size(11.dp),
+                        tint = if (active) colors.accent else colors.textMuted,
                     )
                 }
+                Text(
+                    text = label,
+                    style = typography.caption.copy(
+                        fontSize = 10.5.sp,
+                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                    ),
+                    color = if (active) colors.accent else colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                // Align IconStageCursor strictly with modifier rows' Column 2 in the 4-column trailing rail
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    Spacer(Modifier.width(16.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(RoundedCornerShape(Corners.Control))
+                            .background(if (active) colors.accent.copy(alpha = 0.16f) else Color.Transparent),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (active || (hovered && enabled)) {
+                            IconStageCursor(
+                                active = active,
+                                modifier = Modifier.size(11.dp),
+                                tint = if (active) colors.accent else colors.textMuted,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(18.dp))
+                    Spacer(Modifier.width(14.dp))
+                }
             }
+            if (!isEnd) Divider(color = colors.divider.copy(alpha = 0.55f), thickness = 1.dp)
         }
     }
 }
