@@ -20,6 +20,11 @@ enum class GeneratedOverrideRule(val severity: String, val category: String) {
 	 */
 	SUPERSEDED_ENTRY_SKIPPED("info", "coverage"),
 	/**
+	 * An unsolidified legacy journal entry failed due to mesh vertex-count drift against regenerated meshes and dropped
+	 * its geometry/weight/path payload; surfaced explicitly as a validity warning rather than silent info.
+	 */
+	UNCHECKPOINTED_MESH_DRIFT_DROPPED("warning", "validity"),
+	/**
 	 * The settings ask for a copy of a brow or eye line over the bangs the generated base found, but none was made: its
 	 * original or every bang over it is gone (split, replaced or deleted since), or another mesh has the copy's id.
 	 */
@@ -72,7 +77,11 @@ object GeneratedOverrideQuality {
 	}
 
 	fun finding(note: SupersededEntryNote): JsonObject {
-		val rule = GeneratedOverrideRule.SUPERSEDED_ENTRY_SKIPPED
+		val rule = if (note.dataLost) {
+			GeneratedOverrideRule.UNCHECKPOINTED_MESH_DRIFT_DROPPED
+		} else {
+			GeneratedOverrideRule.SUPERSEDED_ENTRY_SKIPPED
+		}
 		return buildJsonObject {
 			put("code", rule.name)
 			put("severity", rule.severity)

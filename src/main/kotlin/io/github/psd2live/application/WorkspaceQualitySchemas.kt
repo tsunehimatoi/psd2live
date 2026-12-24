@@ -29,8 +29,8 @@ internal object WorkspaceQualitySchemas {
         "domain" to s.constant(GeneratedOverrideQuality.DOMAIN), "target" to s.handle(), "evidence" to evidence,
     ))
     private val finding = s.union(listOf(
-        finding(GeneratedOverrideRule.entries - GeneratedOverrideRule.SUPERSEDED_ENTRY_SKIPPED - GeneratedOverrideRule.SEE_THROUGH_DROPPED, evidence),
-        finding(listOf(GeneratedOverrideRule.SUPERSEDED_ENTRY_SKIPPED), skipped),
+        finding(GeneratedOverrideRule.entries - GeneratedOverrideRule.SUPERSEDED_ENTRY_SKIPPED - GeneratedOverrideRule.UNCHECKPOINTED_MESH_DRIFT_DROPPED - GeneratedOverrideRule.SEE_THROUGH_DROPPED, evidence),
+        finding(listOf(GeneratedOverrideRule.SUPERSEDED_ENTRY_SKIPPED, GeneratedOverrideRule.UNCHECKPOINTED_MESH_DRIFT_DROPPED), skipped),
         finding(listOf(GeneratedOverrideRule.SEE_THROUGH_DROPPED), seeThrough),
     ))
     private val check = s.obj(mapOf("id" to s.handle(), "scope" to s.string(), "complete" to s.boolean()))

@@ -1974,6 +1974,22 @@ class PSD2LiveViewModel : AutoCloseable {
         }, onComplete = onComplete)
     }
 
+    internal fun pruneOrphanedModifierOverrides(instanceId: String, onComplete: (String?) -> Unit = {}) {
+        editModifier("modifier_prune_orphaned_overrides", kotlinx.serialization.json.buildJsonObject {
+            put("id", instanceId)
+        }, onComplete = onComplete)
+    }
+
+    internal fun applyModifierFix(
+        fix: io.github.psd2live.core.modifier.ModifierFixAction,
+        stack: io.github.psd2live.core.modifier.RigModifierStack? = null,
+        onComplete: (String?) -> Unit = {},
+    ) = modifiers.applyModifierFix(fix, stack, onComplete)
+
+    internal fun reportModifierError(message: String) {
+        setErrorMessage(message)
+    }
+
     internal fun editModifier(operation: String, request: kotlinx.serialization.json.JsonObject, expectedState: String? = modifierEditState(),
                               onComplete: (String?) -> Unit = {}) = modifiers.editModifier(operation, request, expectedState, onComplete)
     internal fun editModifiers(operations: List<io.github.psd2live.application.WorkspaceDocumentOperation>, expectedState: String? = modifierEditState(),
@@ -3116,12 +3132,20 @@ class PSD2LiveViewModel : AutoCloseable {
     }
 
     fun convertAndOpenLegacyProject(keepBackup: Boolean) {
+        executeLegacyMigration(io.github.psd2live.migration.ProjectMigrationPath.LOSSLESS_SOLIDIFY, keepBackup)
+    }
+
+    fun executeLegacyMigration(
+        path: io.github.psd2live.migration.ProjectMigrationPath,
+        keepBackup: Boolean,
+    ) {
         val prompt = _state.value.legacyMigrationPrompt ?: return
         if (prompt.inProgress || openingProjectJob?.isActive == true) return
         openingProjectJob = scope.launch {
             updateState {
                 it.copy(
                     legacyMigrationPrompt = prompt.copy(
+                        selectedPath = path,
                         inProgress = true,
                         progress = 0f,
                         errorMessage = null,
@@ -3130,7 +3154,7 @@ class PSD2LiveViewModel : AutoCloseable {
             }
             try {
                 val migrated = withContext(Dispatchers.IO) {
-                    legacyMigrationBridge.migrateToV3(prompt.file, keepBackup) { fraction ->
+                    legacyMigrationBridge.executeMigration(prompt.file, path, keepBackup) { fraction ->
                         updateState { current ->
                             val active = current.legacyMigrationPrompt ?: return@updateState current
                             current.copy(legacyMigrationPrompt = active.copy(progress = fraction.coerceIn(0f, 1f)))
@@ -3139,13 +3163,61 @@ class PSD2LiveViewModel : AutoCloseable {
                 }
                 updateState { it.copy(legacyMigrationPrompt = null) }
                 val generation = _state.value.projectOpenGeneration
-                openProjectNow(migrated.targetFile, discardUnsaved = true)
+                if (migrated.readOnly) {
+                    val desktop = workspaceBackend as? DesktopWorkspace
+                    if (desktop != null) {
+                        executeUserProject({ desktop.openProjectAsCopy(migrated.targetFile, discardUnsaved = true) }, discardRejectedDraft = true)
+                    } else {
+                        openProjectNow(migrated.targetFile, discardUnsaved = true)
+                    }
+                } else {
+                    openProjectNow(migrated.targetFile, discardUnsaved = true)
+                    if (_state.value.projectOpenGeneration != generation) {
+                        val hasModifierStack = _state.value.rigEdits.modifierStack != null
+                        val postOp = when (path) {
+                            io.github.psd2live.migration.ProjectMigrationPath.IMPORT_PURE_IR ->
+                                io.github.psd2live.application.WorkspaceDocumentOperation(
+                                    "modifier_freeze_ir",
+                                    kotlinx.serialization.json.JsonObject(emptyMap()),
+                                )
+                            io.github.psd2live.migration.ProjectMigrationPath.RECOMPUTE_MODERN ->
+                                if (!hasModifierStack) {
+                                    io.github.psd2live.application.WorkspaceDocumentOperation(
+                                        "modifier_convert",
+                                        kotlinx.serialization.json.buildJsonObject {
+                                            put("mode", "stack")
+                                            put("accept_differences", true)
+                                        },
+                                    )
+                                } else null
+                            io.github.psd2live.migration.ProjectMigrationPath.LOSSLESS_SOLIDIFY ->
+                                if (!hasModifierStack) {
+                                    io.github.psd2live.application.WorkspaceDocumentOperation(
+                                        "modifier_convert",
+                                        kotlinx.serialization.json.buildJsonObject {
+                                            put("mode", "bake")
+                                        },
+                                    )
+                                } else null
+                            io.github.psd2live.migration.ProjectMigrationPath.READ_ONLY_INSPECT -> null
+                        }
+                        val port = workspaceBackend
+                        val stateToken = port?.stateToken()
+                        if (postOp != null && port != null && stateToken != null) {
+                            withContext(Dispatchers.Default) {
+                                port.applyDocumentEdits(stateToken, "Migrate legacy project (${path.wire})", listOf(postOp), MutationAuthor.USER)
+                                port.saveProject()
+                            }
+                        }
+                    }
+                }
                 if (_state.value.projectOpenGeneration != generation) {
                     leaveStartPage()
-                    val statusMsg = if (migrated.backupFile != null) {
-                        tr("project.migration.doneWithBackup", migrated.backupFile.fileName?.toString().orEmpty())
-                    } else {
-                        tr("project.migration.doneCleaned")
+                    val statusMsg = when {
+                        migrated.readOnly -> tr("project.migration.doneReadOnly")
+                        migrated.backupFile != null ->
+                            tr("project.migration.doneWithBackup", migrated.backupFile.fileName?.toString().orEmpty())
+                        else -> tr("project.migration.doneCleaned")
                     }
                     updateState { it.copy(statusText = statusMsg).withLog(statusMsg, tag = "Project") }
                 }

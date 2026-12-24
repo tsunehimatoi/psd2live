@@ -6,6 +6,7 @@ import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.edit.withParametersSyncedFromTree
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -118,6 +119,60 @@ internal object RigModifierAlgorithms {
             val updated = rig.withPuppet(model)
             ModifierOverrideResult(updated, issues, updated.parameters.filter { it.id in parameterOverrides }.associateBy { it.id })
         }
+    }
+
+    /** Retains only override commands that apply without producing ORPHANED issues against [rig]. */
+    internal fun filterValidOverrides(
+        rig: RigIR,
+        instance: RigModifierInstance,
+        commands: List<JsonObject>,
+        source: RigModifierSource? = null,
+        stack: RigModifierStack? = null,
+    ): List<JsonObject> {
+        if (commands.isEmpty()) return emptyList()
+        val protectedOpacity by lazy { MouthVisibilityCustomization.protectedTracks(source, stack) }
+        var model = RigIrMapper.fromIr(rig)
+        val retained = ArrayList<JsonObject>(commands.size)
+        for (command in commands) {
+            if (GeneratedOverrides.isOverride(command)) {
+                val result = GeneratedOverrides.apply(model, command)
+                if (result.issues.none { it.kind == GeneratedOverrideIssueKind.ORPHANED }) {
+                    model = result.model
+                    retained += command
+                }
+            } else if (command["op"]?.jsonPrimitive?.content == "structure" && command["generator"]?.jsonPrimitive?.content == "modifier:${instance.id}") {
+                try {
+                    model = RigAuthoringJournal.apply(model, command)
+                    retained += command
+                } catch (_: IllegalArgumentException) {
+                    // Drop superseded/orphaned structure edit
+                }
+            } else if (command["op"]?.jsonPrimitive?.content in setOf("parameter_keys", "delete") &&
+                command["generator"]?.jsonPrimitive?.content == "modifier:${instance.id}") {
+                val changed = try {
+                    val edited = RigAuthoringJournal.apply(model, command)
+                    if (command["target"] == null && command["parameter"]?.jsonPrimitive?.content == ClosedMouthVisibility.PARAMETER.raw)
+                        MouthVisibilityCustomization.keepOpacity(model, edited, protectedOpacity)
+                    else edited
+                } catch (_: IllegalArgumentException) {
+                    model
+                } catch (_: NoSuchElementException) {
+                    model
+                }
+                if (changed !== model) {
+                    model = changed
+                    retained += command
+                }
+            } else {
+                try {
+                    model = RigAuthoringJournal.apply(model, command)
+                    retained += command
+                } catch (_: IllegalArgumentException) {
+                    // Drop unapplicable command
+                }
+            }
+        }
+        return retained
     }
 
     internal fun simulationOutputs(instance: RigModifierInstance, source: RigSimEdit): RigSimEdit =

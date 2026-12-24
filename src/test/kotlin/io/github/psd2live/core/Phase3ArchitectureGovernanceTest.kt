@@ -1,0 +1,388 @@
+package io.github.psd2live.core
+
+import io.github.psd2live.application.WorkspaceModelPresetEntry
+import io.github.psd2live.application.WorkspacePresetSwitch
+import io.github.psd2live.application.WorkspacePreviewBuilder
+import io.github.psd2live.application.WorkspaceSettingsResultTypes
+import io.github.psd2live.application.mergeProjectSettings
+import io.github.psd2live.application.validateOperationSchema
+import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.core.quality.GeneratedOverrideQuality
+import io.github.psd2live.core.quality.GeneratedOverrideRule
+import io.github.psd2live.document.PipelineConfig
+import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.WorkspaceSettingsSchema
+import io.github.psd2live.format.compile.CapabilityProfile
+import io.github.psd2live.format.compile.CapabilityScan
+import io.github.psd2live.format.compile.ExportOptions
+import io.github.psd2live.format.compile.Feature
+import io.github.psd2live.format.compile.Handling
+import io.github.psd2live.format.compile.PhysicsSupport
+import io.github.psd2live.format.model.Canvas
+import io.github.psd2live.format.model.Channel
+import io.github.psd2live.format.model.ChannelValue
+import io.github.psd2live.format.model.Clip
+import io.github.psd2live.format.model.Curve
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.Part
+import io.github.psd2live.format.model.Physics
+import io.github.psd2live.format.model.PhysicsGroup
+import io.github.psd2live.format.model.PhysicsInput
+import io.github.psd2live.format.model.PhysicsNormalization
+import io.github.psd2live.format.model.PhysicsOutput
+import io.github.psd2live.format.model.PhysicsSegment
+import io.github.psd2live.format.model.PhysicsSource
+import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.migration.ProjectMigrationGateway
+import io.github.psd2live.migration.ProjectMigrationPath
+import io.github.psd2live.project.SyntheticProject
+import io.github.psd2live.rig.model.ArtSource
+import io.github.psd2live.rig.model.ArtSourceId
+import io.github.psd2live.rig.model.ArtSourceLayer
+import io.github.psd2live.rig.model.AtlasPage
+import io.github.psd2live.rig.model.AtlasPlacement
+import io.github.psd2live.rig.model.AtlasTile
+import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetAtlas
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.SourceLayerRef
+import io.github.psd2live.rig.model.withDerivedRenderRoot
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class Phase3ArchitectureGovernanceTest {
+	@TempDir lateinit var temp: Path
+
+	private fun singleMeshPuppet(meshId: String, vertexCount: Int): PuppetModel {
+		val positions = FloatArray(vertexCount * 2) { idx -> (idx * 4).toFloat() }
+		val uvs = FloatArray(vertexCount * 2) { 0.5f }
+		val indices = intArrayOf(0, 1, 2)
+		val tileId = PuppetSourceAtlas.tileIdFor("layer:$meshId", PuppetSourceAtlas.SOURCE_ID_RAW)
+		val drawable = Drawable(
+			id = DrawableId(meshId),
+			name = meshId,
+			parentDeformerId = null,
+			blendMode = BlendMode.Normal,
+			maskedBy = emptyList(),
+			mesh = DrawableMesh(positions, uvs, indices),
+			geometryGrid = null,
+			drawOrder = 500f,
+			atlasTileId = tileId,
+			texturePage = 0,
+		)
+		val tile = AtlasTile(
+			id = tileId,
+			name = meshId,
+			width = 64,
+			height = 64,
+			placement = AtlasPlacement(0, 0f, 0f, 1f, 1f, 0f),
+			source = SourceLayerRef(ArtSourceId(PuppetSourceAtlas.SOURCE_ID_RAW), "layer:$meshId", true),
+		)
+		return PuppetModel(
+			parameters = listOf(io.github.psd2live.rig.model.Parameter(ParameterId("ParamX"), "X", -1f, 0f, 1f)),
+			parts = emptyList(),
+			deformers = emptyList(),
+			drawables = listOf(drawable),
+			rootChildren = listOf(OrgChild.Drawable(drawable.id)),
+			rootPartId = null,
+			canvasWidth = 256f,
+			canvasHeight = 256f,
+			atlas = PuppetAtlas(pages = listOf(AtlasPage(256, 256)), tiles = listOf(tile)),
+			sources = listOf(
+				ArtSource(
+					id = ArtSourceId(PuppetSourceAtlas.SOURCE_ID_RAW),
+					name = "src",
+					path = null,
+					format = "psd",
+					layers = listOf(ArtSourceLayer("layer:$meshId", meshId, "", 64, 64, 64, 64, true)),
+				),
+			),
+		).withDerivedRenderRoot()
+	}
+
+	@Test
+	fun wave3aSolidifiedOverlaysFailStrictlyWhileUnsolidifiedDriftEmitsWarningNeverInfo() {
+		val puppet = singleMeshPuppet("ArtMeshHair", vertexCount = 12)
+		val driftedSet = buildJsonObject {
+			put("op", "set")
+			put("target", "mesh:ArtMeshHair")
+			put("key", buildJsonObject { put("ParamX", 1.0) })
+			put("geometry", buildJsonObject { put("positionDeltas", JsonArray(List(40) { JsonPrimitive(1.0) })) })
+		}
+
+		// 1. Unsolidified legacy overlay: isolates drift and emits WARNING (never lies as INFO).
+		val unsolidifiedOutcome = RigEditOverlay(authoringJournal = listOf(driftedSet)).applyToReporting(puppet)
+		assertEquals(1, unsolidifiedOutcome.notes.size)
+		val note = unsolidifiedOutcome.notes.single()
+		assertTrue(note.dataLost)
+		val report = GeneratedOverrideQuality.report(unsolidifiedOutcome.issues, unsolidifiedOutcome.notes)
+		val finding = report.getValue("findings").jsonArray.single().jsonObject
+		assertEquals(GeneratedOverrideRule.UNCHECKPOINTED_MESH_DRIFT_DROPPED.name, finding.getValue("code").jsonPrimitive.content)
+		assertEquals("warning", finding.getValue("severity").jsonPrimitive.content)
+		assertEquals("validity", finding.getValue("category").jsonPrimitive.content)
+
+		// 2. Solidified modern overlay (non-empty meshSeeds): zero silent fallback, fails strictly!
+		val dummySeed = buildJsonObject {
+			put("id", "ArtMeshHair")
+			put("layer_id", "layer:ArtMeshHair")
+			put("source_id", PuppetSourceAtlas.SOURCE_ID_RAW)
+			put("name", "ArtMeshHair")
+			put("source_bounds", JsonArray(listOf(0f, 0f, 64f, 64f).map(::JsonPrimitive)))
+			put("neutral_bounds", JsonArray(listOf(0f, 0f, 64f, 64f).map(::JsonPrimitive)))
+			put("classification", buildJsonObject {
+				put("type", "PRESET")
+				put("tag", "FRONT_HAIR")
+				put("side", "NONE")
+			})
+			put("mesh", buildJsonObject {
+				put("canvas_positions", JsonArray(List(24) { JsonPrimitive(0f) }))
+				put("canvas_uvs", JsonArray(List(24) { JsonPrimitive(0f) }))
+				put("triangles", JsonArray(listOf(0, 1, 2).map(::JsonPrimitive)))
+			})
+			put("fixed_topology", false)
+			put("frozen_axes", JsonArray(emptyList()))
+			put("authored", buildJsonObject {})
+		}
+		val solidifiedOverlay = RigEditOverlay(
+			meshSeeds = mapOf("layer:ArtMeshHair" to dummySeed),
+			authoringJournal = listOf(driftedSet),
+		)
+		assertFailsWith<IllegalArgumentException> {
+			solidifiedOverlay.applyToReporting(puppet)
+		}
+	}
+
+	@Test
+	fun wave3aMigrationGatewayCreatesBakBackupAndIsolatesReadOnlyInspection() {
+		val archiveFile = temp.resolve("character.psd2live")
+		ZipOutputStream(Files.newOutputStream(archiveFile)).use { zip ->
+			zip.putNextEntry(ZipEntry("manifest.json"))
+			zip.write("""{"format":"PSD2Live","containerVersion":3,"minReaderVersion":3,"projectId":"p1"}""".toByteArray(Charsets.UTF_8))
+			zip.closeEntry()
+		}
+		val originalBytes = Files.readAllBytes(archiveFile)
+
+		assertEquals(temp.resolve("character.bak.psd2live"), ProjectMigrationGateway.backupPathFor(archiveFile))
+
+		// Path D: Read-only inspection leaves original file completely untouched and writes no .bak sibling.
+		val readOnlyOut = ProjectMigrationGateway.prepareArchive(
+			source = archiveFile,
+			path = ProjectMigrationPath.READ_ONLY_INSPECT,
+			keepBackup = true,
+		)
+		assertTrue(readOnlyOut.readOnly)
+		assertNull(readOnlyOut.backupFile)
+		assertNotEquals(archiveFile, readOnlyOut.targetFile)
+		assertFalse(Files.exists(ProjectMigrationGateway.backupPathFor(archiveFile)))
+		assertTrue(originalBytes.contentEquals(Files.readAllBytes(archiveFile)))
+
+		// Path A: Lossless solidify creates canonical .bak.psd2live backup when keepBackup=true.
+		val solidifyOut = ProjectMigrationGateway.prepareArchive(
+			source = archiveFile,
+			path = ProjectMigrationPath.LOSSLESS_SOLIDIFY,
+			keepBackup = true,
+		)
+		assertFalse(solidifyOut.readOnly)
+		assertEquals(archiveFile, solidifyOut.targetFile)
+		val bak = assertNotNull(solidifyOut.backupFile)
+		assertTrue(Files.isRegularFile(bak))
+		assertEquals("character.bak.psd2live", bak.fileName.toString())
+	}
+
+	@Test
+	fun wave3bUnifiedSettingsSchemaValidatesAndRoundtripsAllRegisteredFields() {
+		val initial = WorkspaceSettingsCodec.encode(PipelineConfig())
+		validateOperationSchema(initial, WorkspaceSettingsResultTypes.settings, "settings")
+
+		// Previously missing in WorkspaceSettingsEdits: hairSimulationFront, hairSimulationBack, drawOrderStep
+		assertTrue("hairSimulationFront" in WorkspaceSettingsSchema.editableProjectSettingKeys)
+		assertTrue("hairSimulationBack" in WorkspaceSettingsSchema.editableProjectSettingKeys)
+		assertTrue("drawOrderStep" in WorkspaceSettingsSchema.editableProjectSettingKeys)
+
+		val updated = mergeProjectSettings(
+			initial,
+			buildJsonObject {
+				put("hairSimulationFront", true)
+				put("hairSimulationBack", true)
+				put("drawOrderStep", 25)
+			},
+		)
+		assertTrue(updated.getValue("hairSimulationFront").jsonPrimitive.boolean)
+		assertTrue(updated.getValue("hairSimulationBack").jsonPrimitive.boolean)
+		assertEquals(25, updated.getValue("drawOrderStep").jsonPrimitive.int)
+		validateOperationSchema(updated, WorkspaceSettingsResultTypes.settings, "settings")
+
+		val decoded = WorkspaceSettingsCodec.decode(updated)
+		assertTrue(decoded.hairSimulationFront)
+		assertTrue(decoded.hairSimulationBack)
+		assertEquals(25, decoded.drawOrderStep)
+
+		assertFailsWith<IllegalArgumentException> {
+			mergeProjectSettings(initial, buildJsonObject { put("drawOrderStep", 999) })
+		}
+	}
+
+	@Test
+	fun wave3bTypedPresetSwitchNeverCorruptsSchemaKeysOrDisplayNamesOnIdCollision() = runBlocking {
+		val project = SyntheticProject(temp.resolve("preset-collision"), 1, 64, 1)
+		val doc = project.tree.head().snapshot
+		val model = WorkspacePreviewBuilder().build(doc)
+		val realMeshId = model.rig.puppet.drawables.single().id.raw
+		val realMeshName = model.rig.puppet.drawables.single().name
+
+		// Template uses a source mesh ID named "style" (colliding with shadow.world's "style" property & "CEL" enum!)
+		// and "name" in targetNames. Typed structural remapping must NEVER corrupt JSON keys or non-reference strings.
+		val collidingOldTarget = ModifierTarget("mesh", "style")
+		val shadowWorldCfg = buildJsonObject {
+			put("style", "CEL")
+			put("colorMode", "CUSTOM")
+			put("customColor", "style")
+			put("intensity", 1.0)
+		}
+		val shadowCastCfg = buildJsonObject {
+			put("name", "style")
+			put("casters", JsonArray(listOf(JsonPrimitive("style"))))
+			put("receivers", JsonArray(listOf(JsonPrimitive("style"))))
+			put("placement", "BELOW_CASTER")
+			put(
+				"receiversByCaster",
+				buildJsonObject {
+					put("style", JsonArray(listOf(JsonPrimitive("style"))))
+				},
+			)
+		}
+		val template = RigModifierStack()
+			.add("shadow.world", 1, listOf(collidingOldTarget), shadowWorldCfg, id = "m1")
+			.add("shadow.cast", 1, listOf(collidingOldTarget), shadowCastCfg, id = "m2")
+
+		val preset = WorkspaceModelPresetEntry(
+			id = "p-collision",
+			name = "Collision Test",
+			stack = template.toJson(),
+			targetNames = mapOf("style" to realMeshName),
+		)
+		val instantiated = WorkspacePresetSwitch.instantiate(preset, RigModifierStack(), model)
+
+		val worldOut = instantiated.instances[0].config
+		assertTrue("style" in worldOut, "Schema property key 'style' must never be renamed to target mesh ID: $worldOut")
+		assertEquals("CEL", worldOut.getValue("style").jsonPrimitive.content)
+		assertEquals("style", worldOut.getValue("customColor").jsonPrimitive.content, "Non-reference customColor string must stay untouched")
+
+		val castOut = instantiated.instances[1].config
+		assertEquals("style", castOut.getValue("name").jsonPrimitive.content, "Display name must never be ID-remapped")
+		assertEquals(listOf(realMeshId), castOut.getValue("casters").jsonArray.map { it.jsonPrimitive.content })
+		assertEquals(listOf(realMeshId), castOut.getValue("receivers").jsonArray.map { it.jsonPrimitive.content })
+		val byCaster = castOut.getValue("receiversByCaster").jsonObject
+		assertEquals(setOf(realMeshId), byCaster.keys)
+		assertEquals(listOf(realMeshId), byCaster.getValue(realMeshId).jsonArray.map { it.jsonPrimitive.content })
+	}
+
+	@Test
+	fun wave3cCapabilityScanDetectsMultiAxisChannelGridsAndMissingParameters() {
+		val fourAxes = listOf(
+			KeyAxis("P1", Floats.of(floatArrayOf(-1f, 1f))),
+			KeyAxis("P2", Floats.of(floatArrayOf(-1f, 1f))),
+			KeyAxis("P3", Floats.of(floatArrayOf(-1f, 1f))),
+			KeyAxis("P4", Floats.of(floatArrayOf(-1f, 1f))),
+		)
+		val opacityGrid = KeyGrid<ChannelValue>(
+			axes = fourAxes,
+			cells = listOf(KeyCell(Ints.of(intArrayOf(0, 0, 0, 0)), ChannelValue.Scalar(1f))),
+		)
+		val ir = RigIR(
+			canvas = Canvas(256f, 256f),
+			parameters = listOf(
+				Parameter("P1", "P1", -1f, 1f, 0f),
+				Parameter("P2", "P2", -1f, 1f, 0f),
+				Parameter("P3", "P3", -1f, 1f, 0f),
+				Parameter("P4", "P4", -1f, 1f, 0f),
+			),
+			parts = listOf(
+				Part(
+					id = "PartFace",
+					name = "Face",
+					children = emptyList(),
+					channels = mapOf(Channel.OPACITY to opacityGrid),
+				),
+			),
+			physics = Physics(
+				groups = listOf(
+					PhysicsGroup(
+						id = "PhysHair",
+						name = "Hair",
+						inputs = listOf(PhysicsInput("ParamMissingInput", 100f, PhysicsSource.X, false)),
+						outputs = listOf(PhysicsOutput("P1", 1, 1f, 100f, PhysicsSource.ANGLE, false)),
+						segments = listOf(PhysicsSegment(10f, 0.9f, 0.9f, 1f)),
+						normalization = PhysicsNormalization(-10f, 0f, 10f, -10f, 0f, 10f),
+					),
+				),
+			),
+			clips = listOf(
+				Clip(
+					id = "Idle",
+					name = "Idle",
+					group = "Idle",
+					file = "Idle",
+					duration = 1f,
+					fps = 30f,
+					loop = true,
+					curves = listOf(Curve("ParamMissingCurve", 0f, 0f, emptyList())),
+				),
+			),
+		)
+		val cubismProfile = CapabilityProfile(
+			warpLattice = true,
+			parameterGrid = 3,
+			blendShapes = true,
+			timeline = true,
+			physics = PhysicsSupport.PARAMETER_PENDULUM,
+		)
+		val losses = CapabilityScan.scan(ir, cubismProfile, ExportOptions("hero"))
+
+		assertTrue(
+			losses.any { it.objectId == "PartFace" && it.feature == Feature.PARAMETER_GRID && it.handling == Handling.APPROXIMATED },
+			"Expected 4-axis part channel grid overflow loss, got: $losses",
+		)
+		assertTrue(
+			losses.any { it.objectId == "PhysHair" && it.feature == Feature.PARAMETERS && it.handling == Handling.DROPPED },
+			"Expected missing physics parameter loss, got: $losses",
+		)
+		assertTrue(
+			losses.any { it.objectId == "Idle" && it.feature == Feature.PARAMETERS && it.handling == Handling.DROPPED },
+			"Expected missing motion clip parameter loss, got: $losses",
+		)
+	}
+}

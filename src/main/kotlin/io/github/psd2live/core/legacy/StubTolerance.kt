@@ -7,8 +7,18 @@ import kotlinx.serialization.json.*
  * A journal entry before a version 2 split that failed only on drawables the split supersedes, so replay skipped it
  * ([StubTolerance]): its [index] in the journal, its [op], the superseded [targets] it names and the failure [detail].
  */
-data class SupersededEntryNote(val index: Int, val op: String, val targets: List<String>, val detail: String) {
-	fun describe(): String = "Skipped $op: it addresses only ${targets.joinToString()}, superseded by a later split ($detail)"
+data class SupersededEntryNote(
+	val index: Int,
+	val op: String,
+	val targets: List<String>,
+	val detail: String,
+	val dataLost: Boolean = false,
+) {
+	fun describe(): String = if (dataLost) {
+		"Dropped drifted uncheckpointed $op on ${targets.joinToString()} ($detail)"
+	} else {
+		"Skipped $op: it addresses only ${targets.joinToString()}, superseded by a later split ($detail)"
+	}
 }
 
 

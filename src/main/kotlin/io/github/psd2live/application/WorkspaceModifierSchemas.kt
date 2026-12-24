@@ -2,6 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.modifier.BendAlgorithmPlugin
 import io.github.psd2live.core.modifier.ModifierAuthorEdits
+import io.github.psd2live.core.modifier.ModifierRole
 import io.github.psd2live.core.modifier.RigModifierAlgorithms
 import io.github.psd2live.core.modifier.RigLegacyBindings
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
@@ -13,12 +14,16 @@ import kotlinx.serialization.json.*
 /** Native generator configurations, shared by insertion, update and captured-stack observations. */
 internal object WorkspaceModifierSchemas {
     private val s = WorkspaceResultSchema
-    val applyPlan = s.obj(s.identity + mapOf("revision" to s.handle(), "through" to s.handle(), "mode" to s.choices("prefix", "selected"),
-        "consumed" to s.array(s.handle()), "materialized" to s.array(s.handle()), "disabled" to s.array(s.handle()),
+    private val roleChoice = s.choices(*ModifierRole.entries.map { it.wire }.toTypedArray())
+    private val consumedEntry = s.obj(mapOf("id" to s.handle(), "type" to s.handle(), "role" to roleChoice, "enabled" to s.boolean()))
+    private val applyPlanFields = s.identity + mapOf("revision" to s.handle(), "through" to s.handle(), "mode" to s.choices("prefix", "selected"),
+        "consumed" to s.array(s.handle()), "consumed_entries" to s.array(consumedEntry), "retired_plugins" to s.array(s.string()),
+        "materialized" to s.array(s.handle()), "disabled" to s.array(s.handle()),
         "retained" to s.array(s.handle()), "baked_overrides" to s.integer(0), "dormant_overrides" to s.integer(0),
         "dependencies" to s.array(s.obj(mapOf("provider" to s.handle(), "consumer" to s.handle(), "reason" to s.handle()))),
         "blockers" to s.array(s.obj(mapOf("id" to s.handle(), "reason" to s.handle()))),
-        "fixed_conflicts" to s.integer(0), "can_apply" to s.boolean(), "requires_result_validation" to s.constant(true)))
+        "fixed_conflicts" to s.integer(0), "can_apply" to s.boolean(), "requires_result_validation" to s.constant(true))
+    val applyPlan = s.obj(applyPlanFields, applyPlanFields.keys - setOf("consumed_entries", "retired_plugins"))
     val target = s.obj(mapOf("kind" to s.choices("mesh", "deformer", "part", "layer"), "id" to s.handle()))
     private val range = s.obj(listOf("min", "default", "max").associateWith { s.number() })
     private val input = s.obj(mapOf("parameter" to s.handle(), "weight" to s.number(0, 100),
@@ -200,7 +205,7 @@ internal object WorkspaceModifierSchemas {
                 "skeleton" to s.boolean(), "group" to s.handle(),
                 "richness" to s.choices("base", "minimal", "standard", "full"),
             ), setOf("group"))
-            "modifier_remove", "modifier_extract_overrides", WorkspaceMouthArtwork.USE_OPENING -> s.obj(mapOf("id" to s.handle()))
+            "modifier_remove", "modifier_extract_overrides", "modifier_prune_orphaned_overrides", WorkspaceMouthArtwork.USE_OPENING -> s.obj(mapOf("id" to s.handle()))
             "modifier_freeze_ir" -> s.obj(emptyMap())
             "modifier_apply" -> s.obj(mapOf("id" to s.handle(), "scope" to s.choices("prefix", "selected")), setOf("id"))
             WorkspaceModifierUpgrade.OPERATION -> s.union(listOf(
@@ -226,18 +231,18 @@ internal object WorkspaceModifierSchemas {
     private val overrideIssue = s.obj(mapOf("kind" to s.choices("orphaned", "conflict"), "target" to s.handle(),
         "key" to s.dictionary(s.number()), "points" to s.integer(0), "total" to s.integer(0),
         "reason" to s.nullable(s.choices("missing_keyform", "shape_mismatch", "superseded")), "channel" to s.nullable(s.handle())))
-    private val observedFields = mapOf("id" to s.handle(), "version" to s.integer(1), "enabled" to s.boolean(),
+    private val observedFields = mapOf("id" to s.handle(), "version" to s.integer(1), "role" to roleChoice, "enabled" to s.boolean(),
         "targets" to s.array(target, 1, 4096), "status" to s.choices("active", "disabled", "failed", "missing_dependency", "missing_plugin"),
         "effective_enabled" to s.boolean(), "error" to s.string(),
         "parameter_providers" to s.dictionary(s.handle()), "missing_dependencies" to s.array(s.handle()), "contributions" to s.array(contribution), "group" to s.handle(),
         "owned_keyforms" to s.array(ownedKeyform), "override_issues" to s.array(overrideIssue))
     /** Candidate observations, without configuration or geometry payloads, for the shared dry-run result. */
-    val reportEntries: JsonObject get() = s.array(s.obj(observedFields - "group" + ("type" to s.handle()), observedFields.keys - "group" - "error" + "type"))
+    val reportEntries: JsonObject get() = s.array(s.obj(observedFields - "group" + ("type" to s.handle()), observedFields.keys - "group" - "error" - "role" + "type"))
     val stack: JsonObject get() = s.obj(s.identity + mapOf("revision" to s.handle(), "legacy" to s.boolean(),
         "entries" to s.array(s.union(types.map { type ->
             val fields = fields(type, summary = true) + observedFields + mapOf("applied" to s.boolean()) + if (type == "simulation") mapOf("bake" to WorkspaceSimulationResultSchemas.bakeSummary) else emptyMap()
-            s.obj(fields, fields.keys - "group" - "bake" - "plugin" - "error")
-        } + s.obj(pluginFields + observedFields + mapOf("applied" to s.boolean()), (pluginFields.keys + observedFields.keys + "applied") - "group" - "plugin" - "error"))), "retired_ids" to s.array(s.handle()), "next_id" to s.integer(1), "organization" to organization))
+            s.obj(fields, fields.keys - "group" - "bake" - "plugin" - "error" - "role")
+        } + s.obj(pluginFields + observedFields + mapOf("applied" to s.boolean()), (pluginFields.keys + observedFields.keys + "applied") - "group" - "plugin" - "error" - "role"))), "retired_ids" to s.array(s.handle()), "next_id" to s.integer(1), "organization" to organization))
     val planRequest: JsonObject get() = s.union(listOf(
         s.obj(mapOf("type" to s.choices(*WorkspaceModifierPlan.sourceTypes.toTypedArray()), "targets" to s.array(target, 1, 4096))),
         s.obj(mapOf("group" to s.choices(*WorkspaceModifierPlan.groups.keys.toTypedArray()), "targets" to s.array(target, 1, 4096)))) +
@@ -264,8 +269,8 @@ internal object WorkspaceModifierSchemas {
     ))
     val catalog = s.obj(mapOf("baselines" to s.array(s.handle()),
         "presets" to s.array(s.obj(mapOf("id" to s.handle(), "name" to s.handle(), "name_key" to s.nullable(s.handle())))),
-        "types" to s.array(s.obj(mapOf("type" to s.handle(), "version" to s.integer(1),
-        "requires" to s.array(s.handle()), "provides" to s.array(s.handle()), "exclusive_family" to s.nullable(s.handle())))),
+        "types" to s.array(s.obj(mapOf("type" to s.handle(), "version" to s.integer(1), "role" to roleChoice,
+        "requires" to s.array(s.handle()), "optional_upstream" to s.array(s.handle()), "provides" to s.array(s.handle()), "exclusive_family" to s.nullable(s.handle())), setOf("type", "version", "requires", "provides", "exclusive_family"))),
         "groups" to s.array(s.obj(mapOf("id" to s.handle(), "algorithm" to s.choices("legacy", "modern"),
             "richness" to s.choices("minimal", "standard", "full"), "types" to s.array(s.handle()))))))
 }

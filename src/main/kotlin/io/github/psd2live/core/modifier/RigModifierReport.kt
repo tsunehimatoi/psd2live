@@ -13,6 +13,7 @@ internal fun RigModifierResult.report(): JsonObject = buildJsonObject {
             put("id", entry.instance.id)
             put("type", entry.instance.type)
             put("version", entry.instance.version)
+            put("role", ModifierRole.forInstance(entry.instance).wire)
             put("enabled", entry.instance.enabled)
             put("status", entry.status.name.lowercase())
             put("effective_enabled", entry.status == ModifierStatus.ACTIVE)

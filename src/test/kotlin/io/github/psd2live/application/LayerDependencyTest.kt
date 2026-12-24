@@ -88,7 +88,7 @@ class LayerDependencyTest {
 	}
 
 	@Test fun headlessLayersNameNoUi() {
-		val offenders = listOf("application", "agent", "project", "core", "rig", "history", "document", "codec", "util").flatMap { layer ->
+		val offenders = listOf("migration", "application", "agent", "project", "core", "rig", "history", "document", "codec", "util").flatMap { layer ->
 			files(layer).mapNotNull { file ->
 				forbidden.find(textByFile.getValue(file))?.let { "${sources.relativize(file)}: ${it.value}" }
 			}

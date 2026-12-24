@@ -39,6 +39,7 @@ internal fun registerModifierOperations(registry: WorkspaceOperationRegistry, wo
             WorkspaceMouthArtwork.USE_OPENING -> "Enable hidden open-mouth artwork for an active fitted Mouth modifier."
             "modifier_freeze_ir" -> "Freeze the currently evaluated or restored IR directly into ordinary static content and clear the modifier stack (Path 1.3 recovery; undoable)."
             "modifier_extract_overrides" -> "Extract legacy overrides attached to a procedural modifier into an explicit reorderable manual-edit stage immediately after it."
+            "modifier_prune_orphaned_overrides" -> "Remove orphaned post-modifier override commands on a modifier instance while retaining valid overrides."
             WorkspaceModifierUpgrade.OPERATION -> "Upgrade one or all outdated modifier instances to a newer plugin version."
             else -> "Edit explicit modifier stack content in one atomic history commit."
         })) { request, context ->
@@ -47,6 +48,7 @@ internal fun registerModifierOperations(registry: WorkspaceOperationRegistry, wo
                 "modifier_convert" -> if (request["mode"]?.jsonPrimitive?.contentOrNull == "bake") "Froze legacy rig to static content" else "Converted model presets"
                 "modifier_freeze_ir" -> "Froze evaluated IR to static content"
                 "modifier_extract_overrides" -> "Extracted manual edits to explicit stage"
+                "modifier_prune_orphaned_overrides" -> "Pruned orphaned modifier overrides"
                 WorkspaceMouthArtwork.USE_OPENING -> "Used hidden opening artwork"
                 WorkspaceModifierUpgrade.OPERATION -> if (request["upgrade_all"]?.jsonPrimitive?.booleanOrNull == true) {
                     "Upgraded all modifiers"
@@ -61,7 +63,9 @@ internal fun registerModifierOperations(registry: WorkspaceOperationRegistry, wo
         resultSchema = WorkspaceModifierSchemas.catalog)) { _, _ -> WorkspaceOperationOutput(buildJsonObject {
             putJsonArray("types") { RigModifierAlgorithms.registry.definitions.forEach { definition -> addJsonObject {
                 put("type", definition.type); put("version", definition.version)
+                put("role", definition.role.wire)
                 put("requires", JsonArray(definition.requires.sorted().map(::JsonPrimitive)))
+                put("optional_upstream", JsonArray(definition.optionalUpstream.sorted().map(::JsonPrimitive)))
                 put("provides", JsonArray(definition.provides.sorted().map(::JsonPrimitive)))
                 put("exclusive_family", definition.exclusiveFamily?.let(::JsonPrimitive) ?: JsonNull)
             } } }

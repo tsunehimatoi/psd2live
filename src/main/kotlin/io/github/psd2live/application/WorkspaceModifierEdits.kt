@@ -117,7 +117,7 @@ internal object WorkspaceModifierEdits {
 
     val supported = setOf("modifier_add", "modifier_add_group", "modifier_update", "modifier_enable",
         "modifier_remove", "modifier_move", "modifier_organize", "modifier_apply", "modifier_convert", "modifier_switch", "modifier_initialize",
-        "modifier_freeze_ir", "modifier_extract_overrides",
+        "modifier_freeze_ir", "modifier_extract_overrides", "modifier_prune_orphaned_overrides",
         WorkspaceModifierUpgrade.OPERATION, WorkspaceMouthArtwork.USE_OPENING)
 
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
@@ -181,6 +181,7 @@ internal object WorkspaceModifierEdits {
                 applySelected(document, model, stack, requireNotNull(id), work)
                 else applyPrefix(document, model, stack, requireNotNull(id), work)
             "modifier_extract_overrides" -> extractOverrides(stack, requireNotNull(id))
+            "modifier_prune_orphaned_overrides" -> pruneOrphanedOverrides(stack, requireNotNull(id), model)
             else -> error("Unsupported modifier edit: ${operation.operation}")
         }
         // Rebuilding every candidate also validates batches. Order checks are cheap enough to fail before rebuilding.
@@ -496,5 +497,37 @@ internal object WorkspaceModifierEdits {
             } else cmd
         }
         return inserted.withOverrides(id, emptyList()).withOverrides(authorId, rewritten)
+    }
+
+    /** Drops orphaned post-modifier overrides on [id] while retaining override commands that still bind cleanly. */
+    private fun pruneOrphanedOverrides(stack: RigModifierStack, id: String, model: RigPreviewModel): RigModifierStack {
+        val idx = stack.index(id)
+        val instance = stack.instances[idx]
+        val existing = stack.overrides[id].orEmpty()
+        if (existing.isEmpty()) return stack
+        val source = RigModifierSource.of(model)
+        val cachedStageIr = if (instance.enabled) {
+            model.modifierEvaluation?.let { snap ->
+                snap.generatedOutputs.getOrNull(idx)?.takeIf {
+                    snap.stack.instances.getOrNull(idx)?.id == id
+                }
+            }
+        } else null
+        val stageIr = cachedStageIr ?: run {
+            val probeInstance = if (instance.enabled) instance else instance.copy(enabled = true)
+            val prefix = stack.copy(
+                instances = stack.instances.take(idx) + probeInstance,
+                overrides = stack.overrides - id,
+            )
+            ModifierPluginStore.shared.withArchivedBundles(prefix.runtimePluginReferences()) {
+                ModifierPluginWorkers.openSession().use { session ->
+                    RigModifierAlgorithms.evaluator(source, prefix, workerSession = session)
+                        .evaluate(RigModifierPipeline.input(model), prefix, isolateFailures = true)
+                        .rig
+                }
+            }
+        }
+        val retained = RigModifierAlgorithms.filterValidOverrides(stageIr, instance, existing, source, stack)
+        return if (retained.size == existing.size) stack else stack.withOverrides(id, retained)
     }
 }

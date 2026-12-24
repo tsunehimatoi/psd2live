@@ -110,12 +110,111 @@ internal object ExportService {
 			Files.write(file, bytes)
 		}
 		val pluginLosses = if (allowMissingPlugins) missingPluginLosses(preview) else emptyList()
+		val modifierLosses = modifierDiagnosticAndBakeLosses(preview, advanced)
+		val runtimeLosses = runtimeBoundaryLosses(preview, ir, advanced, allowMissingPlugins)
+		val driftLosses = uncheckpointedDriftLosses(preview)
 		return report.copy(
 			losses = report.losses +
 				io.github.psd2live.core.interior.InteriorLifecycle.losses(preview.rig.puppet, preview.config.rigEdits) +
-				pluginLosses,
+				pluginLosses +
+				modifierLosses +
+				runtimeLosses +
+				driftLosses,
 		)
 	}
+
+	private fun modifierDiagnosticAndBakeLosses(
+		preview: RigPreviewModel,
+		advancedRuntimeTarget: Boolean,
+	): List<io.github.psd2live.format.compile.LossEntry> {
+		val stackJson = preview.config.rigEdits.modifierStack ?: return emptyList()
+		val stack = io.github.psd2live.core.modifier.RigModifierStack.fromJson(stackJson)
+		val entriesById = preview.rig.modifierReport?.get("entries")
+			?.let { it as? kotlinx.serialization.json.JsonArray }
+			?.mapNotNull { el ->
+				val obj = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+				val id = (obj["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+				id to obj
+			}
+			?.toMap()
+			.orEmpty()
+		val losses = ArrayList<io.github.psd2live.format.compile.LossEntry>()
+		for (instance in stack.instances) {
+			if (!instance.enabled) continue
+			val reportObj = entriesById[instance.id]
+			val status = (reportObj?.get("status") as? kotlinx.serialization.json.JsonPrimitive)?.content
+			when (status) {
+				"failed" -> losses += io.github.psd2live.format.compile.LossEntry(
+					objectId = instance.id,
+					feature = io.github.psd2live.format.compile.Feature.STRUCTURE,
+					handling = io.github.psd2live.format.compile.Handling.DROPPED,
+					note = "Modifier ${instance.type}@${instance.version} failed evaluation and its output was omitted",
+				)
+				"missing_dependency" -> losses += io.github.psd2live.format.compile.LossEntry(
+					objectId = instance.id,
+					feature = io.github.psd2live.format.compile.Feature.PARAMETERS,
+					handling = io.github.psd2live.format.compile.Handling.DROPPED,
+					note = "Modifier ${instance.type}@${instance.version} has unsatisfied upstream dependencies and did not evaluate",
+				)
+			}
+			if (!advancedRuntimeTarget && instance.type == "simulation" && instance.config["bake"] == null) {
+				losses += io.github.psd2live.format.compile.LossEntry(
+					objectId = instance.id,
+					feature = io.github.psd2live.format.compile.Feature.PHYSICS,
+					handling = io.github.psd2live.format.compile.Handling.DROPPED,
+					note = "Simulation modifier ${instance.id} has no baked modal response; target cannot run live FEM simulation",
+				)
+			}
+		}
+		return losses
+	}
+
+	private fun runtimeBoundaryLosses(
+		preview: RigPreviewModel,
+		compiledIr: io.github.psd2live.format.model.RigIR,
+		advancedRuntimeTarget: Boolean,
+		allowMissingPlugins: Boolean,
+	): List<io.github.psd2live.format.compile.LossEntry> {
+		val losses = ArrayList<io.github.psd2live.format.compile.LossEntry>()
+		if (advancedRuntimeTarget) {
+			val sims = compiledIr.advanced.simulations
+			if (sims.size > 32) {
+				for (overflow in sims.drop(32)) {
+					losses += io.github.psd2live.format.compile.LossEntry(
+						objectId = overflow.id,
+						feature = io.github.psd2live.format.compile.Feature.PHYSICS,
+						handling = io.github.psd2live.format.compile.Handling.DROPPED,
+						note = "Simulation group ${overflow.id} exceeds the 32-group runtime simulation bitmask ceiling",
+					)
+				}
+			}
+		} else {
+			val fullAdvanced = runCatching {
+				RigIrCompiler.compile(preview, tileArt = false, simulations = true, allowMissingPlugins = allowMissingPlugins).advanced
+			}.getOrNull()
+			if (fullAdvanced != null) {
+				for (vbone in fullAdvanced.virtualBones) {
+					losses += io.github.psd2live.format.compile.LossEntry(
+						objectId = vbone.id,
+						feature = io.github.psd2live.format.compile.Feature.BONES,
+						handling = io.github.psd2live.format.compile.Handling.DROPPED,
+						note = "Runtime virtual bone ${vbone.id} is not carried by non-runtime export target",
+					)
+				}
+			}
+		}
+		return losses
+	}
+
+	private fun uncheckpointedDriftLosses(preview: RigPreviewModel): List<io.github.psd2live.format.compile.LossEntry> =
+		preview.rig.supersededEntryNotes.filter { it.dataLost }.map { note ->
+			io.github.psd2live.format.compile.LossEntry(
+				objectId = note.targets.firstOrNull() ?: "journal:${note.index}",
+				feature = io.github.psd2live.format.compile.Feature.STRUCTURE,
+				handling = io.github.psd2live.format.compile.Handling.DROPPED,
+				note = note.describe(),
+			)
+		}
 
 	private fun missingPluginLosses(preview: RigPreviewModel): List<io.github.psd2live.format.compile.LossEntry> {
 		val stackJson = preview.config.rigEdits.modifierStack ?: return emptyList()

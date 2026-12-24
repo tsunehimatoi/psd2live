@@ -143,25 +143,32 @@ internal object WorkspaceSettingsResultTypes {
     val layerMesh = s.obj(meshFields + ("overridden" to s.boolean()))
     /** A stored override leaves out a wrap of zero and inherited alphaCoverage / alphaThreshold. */
     private val storedMesh = s.obj(meshFields, meshFields.keys - "wrap" - "alphaCoverage" - "alphaThreshold")
-    private val booleanFields = listOf("meshSuppressBoundaryDiagonals", "meshOnly", "generateDeformers", "featureDisplacementEnabled", "mouthOutlineEnabled",
-        "seeThroughBrows", "seeThroughEyes", "exportMotions", "motionBasic", "motionIdle", "motionBlink", "motionNod", "motionShake", "motionSkeleton", "generatePhysics",
-        "physicsFrontHair", "physicsBackHair", "physicsEyeJelly", "hairSimulationFront", "hairSimulationBack", "exportCmo3", "exportMoc3", "exportJson", "exportCan3",
-        "exportHiddenParts", "exportHiddenDrawables", "exportGuideImageParts", "exportIncludePhysics", "exportIncludeUserData", "exportIncludeDisplayInfo")
-    private val settingFields = booleanFields.associateWith { s.boolean() } +
-        listOf("atlasSize", "meshSpacing", "texturePadding", "alphaThreshold").associateWith { s.integer() } +
-        listOf("meshOuterMargin", "meshEdgeWidth", "meshMaxEdgeDistance", "meshInteriorDensity", "headStrength", "bodyStrength", "mouthThickness", "seeThroughOpacity").associateWith { s.number() } +
-        mapOf("meshEdgeMode" to meshFields.getValue("edgeMode"), "meshFillAlgorithm" to meshFields.getValue("fillAlgorithm"),
-            "meshUnits" to s.choices(*io.github.psd2live.document.MeshUnits.entries.map { it.name }.toTypedArray()),
-            "meshFillParameters" to fill, "meshOverrides" to s.dictionary(storedMesh), "drawOrderOverrides" to s.dictionary(s.number()),
-            "drawOrderStep" to s.integer(1, 100),
-            "rigTuning" to s.obj(RigTuning.fields.associate { it.id to s.number() }), "mouthShape" to s.choices("flat", "smile", "w", "custom"),
-            "mouthCurve" to s.array(s.obj(mapOf("x" to s.number(), "y" to s.number()))), "mouthColor" to s.nullable(s.integer(0, 0xFFFFFF)),
-            "runtimeTarget" to s.choices(*RuntimeTarget.entries.map { it.name }.toTypedArray()), "exportPixelsPerUnit" to s.nullable(s.number()),
-            "meshTrace" to s.choices(*io.github.psd2live.document.MeshTrace.entries.map { it.name }.toTypedArray()),
-            "meshWrap" to s.number(), "meshAlphaCoverage" to s.boolean(), "rig" to RigModuleSchemas.stored)
+    private val scalarSettingFields = io.github.psd2live.document.WorkspaceSettingsSchema.pipelineScalars.associate { field ->
+        field.key to when (field) {
+            is io.github.psd2live.document.WorkspaceSettingsSchema.BooleanField -> s.boolean()
+            is io.github.psd2live.document.WorkspaceSettingsSchema.IntField ->
+                if (field.key == "drawOrderStep") s.integer(field.range.first, field.range.last) else s.integer()
+            is io.github.psd2live.document.WorkspaceSettingsSchema.FloatField -> s.number()
+            is io.github.psd2live.document.WorkspaceSettingsSchema.NullableIntField ->
+                s.nullable(s.integer(field.range.first, field.range.last))
+            is io.github.psd2live.document.WorkspaceSettingsSchema.NullableFloatField -> s.nullable(s.number())
+            is io.github.psd2live.document.WorkspaceSettingsSchema.EnumField ->
+                s.choices(*field.choices.toTypedArray())
+        }
+    }
+    private val optionalScalarKeys = io.github.psd2live.document.WorkspaceSettingsSchema.pipelineScalars
+        .filter { it.omitWhenDefaultOnEncode }.mapTo(HashSet()) { it.key }
+    private val settingFields = scalarSettingFields + mapOf(
+        "meshFillParameters" to fill,
+        "meshOverrides" to s.dictionary(storedMesh),
+        "drawOrderOverrides" to s.dictionary(s.number()),
+        "rigTuning" to s.obj(RigTuning.fields.associate { it.id to s.number() }),
+        "mouthCurve" to s.array(s.obj(mapOf("x" to s.number(), "y" to s.number()))),
+        "rig" to RigModuleSchemas.stored,
+    )
     /**
      * A canvas-traced project leaves the trace out, one without wrap the wrap, as projects saved before them did, and one
      * saved before rig modules the rig.
      */
-    val settings = s.obj(settingFields, settingFields.keys - "meshTrace" - "meshWrap" - "meshAlphaCoverage" - "rig")
+    val settings = s.obj(settingFields, settingFields.keys - optionalScalarKeys - "rig")
 }

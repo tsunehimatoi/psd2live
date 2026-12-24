@@ -30,16 +30,37 @@ public object CapabilityScan {
 		if (!profile.warpLattice) for (warp in ir.deformers.filterIsInstance<Deformer.Warp>())
 			losses += LossEntry(warp.id, Feature.WARP_LATTICE, handling(Feature.WARP_LATTICE, Handling.BAKED), note = "Warp lattice is baked into per-vertex mesh keys")
 		if (profile.parameterGrid > 0) {
+			val reportedOverflow = HashSet<String>()
 			fun grid(id: String, axes: Int) {
-				if (axes > profile.parameterGrid) losses += LossEntry(id, Feature.PARAMETER_GRID, handling(Feature.PARAMETER_GRID, Handling.APPROXIMATED),
-					note = "$axes-axis keyform grid exceeds the target's ${profile.parameterGrid} axes")
+				if (axes > profile.parameterGrid && reportedOverflow.add(id)) {
+					losses += LossEntry(id, Feature.PARAMETER_GRID, handling(Feature.PARAMETER_GRID, Handling.APPROXIMATED),
+						note = "$axes-axis keyform grid exceeds the target's ${profile.parameterGrid} axes")
+				}
 			}
-			ir.meshes.forEach { mesh -> mesh.offsets?.let { grid(mesh.id, it.axes.size) } }
-			ir.deformers.forEach { deformer -> when (deformer) {
-				is Deformer.Warp -> deformer.lattice?.let { grid(deformer.id, it.axes.size) }
-				is Deformer.Rotation -> deformer.pivot?.let { grid(deformer.id, it.axes.size) }
-			} }
+			ir.meshes.forEach { mesh ->
+				mesh.offsets?.let { grid(mesh.id, it.axes.size) }
+				mesh.channels.values.forEach { grid(mesh.id, it.axes.size) }
+				mesh.influences.forEach { inf ->
+					inf.localOffsets?.let { grid(mesh.id, it.axes.size) }
+					inf.intensityChannels.forEach { grid(mesh.id, it.axes.size) }
+				}
+			}
+			ir.surfaceSlices.forEach { slice ->
+				slice.channels.values.forEach { grid(slice.id, it.axes.size) }
+			}
+			ir.deformers.forEach { deformer ->
+				when (deformer) {
+					is Deformer.Warp -> deformer.lattice?.let { grid(deformer.id, it.axes.size) }
+					is Deformer.Rotation -> deformer.pivot?.let { grid(deformer.id, it.axes.size) }
+				}
+				deformer.channels.values.forEach { grid(deformer.id, it.axes.size) }
+			}
 			ir.bones.forEach { bone -> bone.pivot?.let { grid(bone.id, it.axes.size) } }
+			ir.parts.forEach { part -> part.channels.values.forEach { grid(part.id, it.axes.size) } }
+			ir.glues.forEach { glue ->
+				val glueId = glue.id ?: "${glue.meshA}+${glue.meshB}"
+				glue.channels.values.forEach { grid(glueId, it.axes.size) }
+			}
 		}
 		if (!profile.blendShapes) {
 			val owners = ir.meshes.filter { it.shapes.isNotEmpty() }.map { it.id } +
@@ -72,11 +93,40 @@ public object CapabilityScan {
 		if (!profile.glue) ir.glues.forEach {
 			losses += LossEntry(it.id ?: "${it.meshA}+${it.meshB}", Feature.GLUE, handling(Feature.GLUE, Handling.BAKED), note = "Glue is baked into both meshes' keys")
 		}
-		if (ir.physics.groups.isNotEmpty() && profile.physics == PhysicsSupport.NONE) ir.physics.groups.forEach {
-			losses += LossEntry(it.id, Feature.PHYSICS, handling(Feature.PHYSICS, Handling.DROPPED), note = "Physics is not supported by this target")
+		val declaredParameters = ir.parameters.mapTo(HashSet()) { it.id }
+		if (ir.physics.groups.isNotEmpty()) {
+			if (profile.physics == PhysicsSupport.NONE) {
+				ir.physics.groups.forEach {
+					losses += LossEntry(it.id, Feature.PHYSICS, handling(Feature.PHYSICS, Handling.DROPPED), note = "Physics is not supported by this target")
+				}
+			} else {
+				for (group in ir.physics.groups) {
+					val missingParams = (group.inputs.map { it.parameter } + group.outputs.map { it.parameter })
+						.filterNot(declaredParameters::contains)
+						.distinct()
+					for (missingParam in missingParams) {
+						losses += LossEntry(group.id, Feature.PARAMETERS, Handling.DROPPED,
+							note = "Physics group ${group.name} references missing parameter $missingParam")
+					}
+				}
+			}
 		}
-		if (ir.clips.isNotEmpty() && !profile.timeline) ir.clips.forEach {
-			losses += LossEntry(it.id, Feature.TIMELINE, handling(Feature.TIMELINE, Handling.DROPPED), note = "Motion clips are not written")
+		if (ir.clips.isNotEmpty()) {
+			if (!profile.timeline) {
+				ir.clips.forEach {
+					losses += LossEntry(it.id, Feature.TIMELINE, handling(Feature.TIMELINE, Handling.DROPPED), note = "Motion clips are not written")
+				}
+			} else {
+				for (clip in ir.clips) {
+					val missingParams = clip.curves.map { it.parameter }
+						.filterNot(declaredParameters::contains)
+						.distinct()
+					for (missingParam in missingParams) {
+						losses += LossEntry(clip.id, Feature.PARAMETERS, Handling.DROPPED,
+							note = "Motion clip ${clip.name} curve references missing parameter $missingParam")
+					}
+				}
+			}
 		}
 		ir.textures.pages.forEachIndexed { index, page ->
 			if (maxOf(page.width, page.height) > profile.maxTextureSize || (profile.powerOfTwo && (!pow2(page.width) || !pow2(page.height))))

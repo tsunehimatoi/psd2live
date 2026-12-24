@@ -4,10 +4,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.window.Dialog
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
 import io.github.psd2live.ui.views.texture.FloatingMenuSection
@@ -149,6 +151,9 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
     val selected = remember(stack, selectedId) {
         stack.instances.firstOrNull { it.id == selectedId } ?: stack.instances.firstOrNull()
     }
+    val selectedContract = remember(stack, selected?.id, reports) {
+        selected?.let { ModifierContractAnalysis.inspect(stack, it.id, reports) }
+    }
     val enabled = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
     val canApplyAll = enabled && stack.instances.isNotEmpty()
     var listRatio by rememberSaveable { mutableFloatStateOf(0.38f) }
@@ -269,6 +274,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                         ordering = editOrder,
                         enabled = enabled,
                         selectedId = selected?.id,
+                        relations = selectedContract?.relations ?: ModifierStackRelations.Empty,
                         upgradesById = upgradesById,
                         activeEditStage = activeEditStage,
                         scrollToId = scrollToId,
@@ -369,7 +375,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                             listOf(
                                 tr("modifier.adjust"),
                                 tr("modifier.targetList"),
-                                tr("modifier.details"),
+                                tr("modifier.contract.tab"),
                                 tr("modifier.info"),
                             ),
                             page,
@@ -422,10 +428,22 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(Spacing.Margin),
                             verticalArrangement = Arrangement.spacedBy(Spacing.Margin),
                         ) {
-                            val missing = report?.get("missing_dependencies")?.jsonArray.orEmpty()
-                            val failure = report?.get("error")?.jsonPrimitive?.contentOrNull ?: stack.initializationFailures[selected.id]
-                            if (failure != null) InspectorHint(tr("modifier.failure", failure), warning = true)
-                            if (missing.isNotEmpty()) InspectorHint(tr("modifier.dependencies", missing.joinToString { it.jsonPrimitive.content }), warning = true)
+                            val activeDiagnostics = selectedContract?.diagnostics.orEmpty()
+                            if (page != 2 && activeDiagnostics.isNotEmpty()) {
+                                ModifierDiagnosticsCards(
+                                    diagnostics = activeDiagnostics.filter { it.kind != ModifierDiagnosticKind.LEGACY_OVERRIDES },
+                                    stack = stack,
+                                    enabled = enabled,
+                                    canRestorePlugin = status == "missing_plugin" && upgradesById[selected.id] != null,
+                                    onApplyFix = { fix -> vm.applyModifierFix(fix, stack) },
+                                    onRestorePlugin = { vm.upgradeModifier(selected.id) },
+                                    onFreezeIr = { vm.freezeEvaluatedIr() },
+                                    onSelectInstance = { targetId ->
+                                        selectedId = targetId
+                                        scrollToId = targetId
+                                    },
+                                )
+                            }
                             val missingExternalHint = selected.plugin?.let { pluginRef ->
                                 state.externalOnlyPlugins.firstOrNull { hint ->
                                     !hint.installedLocally && (
@@ -566,25 +584,22 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                     }
                                 }
                                 2 -> {
-                                    val hasBehavior = remember(selected.type, selected.version) {
-                                        val alg = (ModifierPluginCatalog.algorithm(selected.type, selected.version)
-                                            ?: ModifierPluginCatalog.algorithm(selected.type))?.second
-                                        alg != null && (alg.creates.isNotEmpty() || alg.modifies.isNotEmpty())
-                                    }
-                                    val hasDeps = RigLegacyBindings.find(selected.type)?.let {
-                                        runCatching { RigLegacyBindings.providers(selected) }.getOrDefault(emptyMap()).isNotEmpty()
-                                    } == true
-                                    if (hasBehavior || hasDeps) {
-                                        RememberedModifierSection(
-                                            stateKey = "${selected.id}:behavior",
-                                            title = tr("modifier.section.behavior"),
-                                            defaultExpanded = true,
-                                        ) {
-                                            ModifierBehaviorPreview(selected.type, selected.version)
-                                            ModifierDependencies(selected, stack, enabled, vm)
-                                        }
-                                    }
-                                    report?.let { ModifierContributions(it, state, vm) }
+                                    ModifierWhiteBoxContractTab(
+                                        selected = selected,
+                                        contract = selectedContract,
+                                        stack = stack,
+                                        report = report,
+                                        state = state,
+                                        contentNames = contentNames,
+                                        enabled = enabled,
+                                        canRestorePlugin = status == "missing_plugin" && upgradesById[selected.id] != null,
+                                        vm = vm,
+                                        onSelectInstance = { targetId ->
+                                            selectedId = targetId
+                                            scrollToId = targetId
+                                        },
+                                        onOpenTargetsTab = { page = 1 },
+                                    )
                                 }
                                 3 -> ModifierInfoTab(selected, stack, reports, report, status)
                             }
@@ -611,7 +626,10 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                 onInspectBlocker = { blockedId ->
                     applyingRequest = null
                     selectedId = blockedId
-                    page = 0
+                    page = 2
+                },
+                onPruneOrphanedBlocker = { blockedId ->
+                    vm.pruneOrphanedModifierOverrides(blockedId)
                 },
                 onApply = { scope ->
                     applyingRequest = null
@@ -635,6 +653,7 @@ private fun ModifierApplyDialog(
     enabled: Boolean,
     applyAll: Boolean = false,
     onInspectBlocker: (String) -> Unit,
+    onPruneOrphanedBlocker: (String) -> Unit = {},
     onApply: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -660,6 +679,8 @@ private fun ModifierApplyDialog(
         val inst = stack.instances.firstOrNull { it.id == id } ?: return id
         return inst.config["name"]?.jsonPrimitive?.contentOrNull ?: modifierName(inst.type)
     }
+    val consumedEntries = prefixPlan?.get("consumed_entries")?.jsonArray.orEmpty().map { it.jsonObject }
+    val retiredPlugins = prefixPlan?.get("retired_plugins")?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
     val materialized = prefixPlan?.get("materialized")?.jsonArray.orEmpty().map { instanceLabel(it.jsonPrimitive.content) }
     val disabled = prefixPlan?.get("disabled")?.jsonArray.orEmpty().map { instanceLabel(it.jsonPrimitive.content) }
     val retainedCount = prefixPlan?.get("retained")?.jsonArray?.size ?: 0
@@ -670,7 +691,7 @@ private fun ModifierApplyDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         ModalPanel(
-            modifier = Modifier.width(420.dp),
+            modifier = Modifier.width(440.dp),
             title = tr(if (applyAll) "modifier.apply.all" else "modifier.apply.dialog.title"),
             subtitle = if (applyAll) null else targetName,
             onDismiss = onDismiss,
@@ -728,9 +749,44 @@ private fun ModifierApplyDialog(
                 style = typography.caption,
                 color = colors.textPrimary,
             )
+            Text(
+                text = tr("modifier.apply.dialog.physicalExitHint"),
+                style = typography.caption,
+                color = colors.textMuted,
+            )
             if (prefixPlan != null) {
                 ModifierCard {
-                    if (materialized.isNotEmpty()) {
+                    if (consumedEntries.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            for (row in consumedEntries.take(8)) {
+                                val entryId = row.getValue("id").jsonPrimitive.content
+                                val roleWire = row.getValue("role").jsonPrimitive.content
+                                val entryEnabled = row.getValue("enabled").jsonPrimitive.boolean
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
+                                ) {
+                                    Text(
+                                        text = instanceLabel(entryId),
+                                        style = typography.caption,
+                                        color = if (entryEnabled) colors.textPrimary else colors.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    ModifierRolePill(roleWire)
+                                }
+                            }
+                            if (consumedEntries.size > 8) {
+                                Text(
+                                    text = tr("modifier.count", consumedEntries.size),
+                                    style = typography.caption,
+                                    color = colors.textMuted,
+                                )
+                            }
+                        }
+                    } else if (materialized.isNotEmpty()) {
                         Text(
                             text = tr("modifier.apply.dialog.bakeList", materialized.joinToString("、")),
                             style = typography.caption,
@@ -758,6 +814,13 @@ private fun ModifierApplyDialog(
                             color = colors.textMuted,
                         )
                     }
+                    if (retiredPlugins.isNotEmpty()) {
+                        Text(
+                            text = tr("modifier.apply.dialog.retiredPlugins", retiredPlugins.size, retiredPlugins.joinToString(", ")),
+                            style = typography.caption,
+                            color = colors.accent,
+                        )
+                    }
                 }
             }
             if (fixedConflicts > 0) {
@@ -775,12 +838,27 @@ private fun ModifierApplyDialog(
                         "missing_report" -> tr("modifier.status.loading")
                         else -> tr("modifier.status.$reason")
                     }
-                    CompactButton(
-                        text = tr("modifier.apply.inspect", label, explanation),
-                        onClick = { onInspectBlocker(blockedId) },
-                        height = 24.dp,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CompactButton(
+                            text = tr("modifier.apply.inspect", label, explanation),
+                            onClick = { onInspectBlocker(blockedId) },
+                            height = 24.dp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (reason == "override_orphaned") {
+                            CompactButton(
+                                text = tr("modifier.fix.pruneOrphanedShort"),
+                                onClick = { onPruneOrphanedBlocker(blockedId) },
+                                enabled = enabled,
+                                isPrimary = true,
+                                height = 24.dp,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -996,7 +1074,7 @@ private fun ModifierInfoTab(
 }
 
 @Composable
-private fun ModifierDependencies(instance: RigModifierInstance, stack: RigModifierStack, enabled: Boolean, vm: PSD2LiveViewModel) {
+internal fun ModifierDependencies(instance: RigModifierInstance, stack: RigModifierStack, enabled: Boolean, vm: PSD2LiveViewModel) {
     val spec = RigLegacyBindings.find(instance.type) ?: return
     val capabilities = stack.appliedCapabilities + stack.instances.take(stack.index(instance.id)).map { it.capability() }
     val providers = runCatching { RigLegacyBindings.providers(instance) }.getOrElse { return }
@@ -1139,7 +1217,7 @@ private fun ModifierSourceValues(
 }
 
 @Composable
-private fun ModifierBehaviorPreview(type: String, version: Int? = null) {
+internal fun ModifierBehaviorPreview(type: String, version: Int? = null) {
     val algorithm = remember(type, version) {
         (version?.let { ModifierPluginCatalog.algorithm(type, it) } ?: ModifierPluginCatalog.algorithm(type))?.second
     } ?: return

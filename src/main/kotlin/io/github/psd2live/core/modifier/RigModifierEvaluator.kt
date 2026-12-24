@@ -26,6 +26,7 @@ internal data class RigModifierDefinition(
     val version: Int,
     val requires: Set<String> = emptySet(),
     val exclusiveFamily: String? = null,
+    val role: ModifierRole = ModifierRole.infer(type, requires, exclusiveFamily),
     val parameters: (RigModifierInstance) -> List<Parameter> = { emptyList() },
     val validate: (RigIR, RigModifierInstance) -> Unit = { _, _ -> },
     val composableKinds: Set<String> = emptySet(),

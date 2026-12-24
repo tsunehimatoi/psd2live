@@ -330,21 +330,12 @@ internal object WorkspaceSettingsCodec {
     }
 
     fun encode(config: PipelineConfig): JsonObject = buildJsonObject {
-        put("atlasSize", config.atlasSize)
-        put("meshSpacing", config.meshSpacing)
-        put("meshUnits", config.meshUnits.name)
-        // Absent means the canvas trace, so the settings of projects saved before it keep their exact text.
-        if (config.meshTrace != MeshTrace.CANVAS) put("meshTrace", config.meshTrace.name)
-        if (config.meshAlphaCoverage) put("meshAlphaCoverage", true)
-        // Absent means no wrap, likewise.
-        if (config.meshWrap != 0f) put("meshWrap", config.meshWrap)
-        put("meshOuterMargin", config.meshOuterMargin)
-        put("meshEdgeMode", config.meshEdgeMode.name)
-        put("meshEdgeWidth", config.meshEdgeWidth)
-        put("meshMaxEdgeDistance", config.meshMaxEdgeDistance)
-        put("meshInteriorDensity", config.meshInteriorDensity)
-        put("meshFillAlgorithm", config.meshFillAlgorithm.name)
-        put("meshSuppressBoundaryDiagonals", config.meshSuppressBoundaryDiagonals)
+        fun scalar(key: String) = WorkspaceSettingsSchema.putEncodedScalar(this, config, key)
+        listOf(
+            "atlasSize", "meshSpacing", "meshUnits", "meshTrace", "meshAlphaCoverage", "meshWrap",
+            "meshOuterMargin", "meshEdgeMode", "meshEdgeWidth", "meshMaxEdgeDistance", "meshInteriorDensity",
+            "meshFillAlgorithm", "meshSuppressBoundaryDiagonals",
+        ).forEach(::scalar)
         put("meshFillParameters", encodeFillParameters(config.meshFillParameters))
         putJsonObject("meshOverrides") {
             config.meshOverrides.toSortedMap().forEach { (k, v) ->
@@ -364,130 +355,38 @@ internal object WorkspaceSettingsCodec {
             }
         }
         putJsonObject("drawOrderOverrides") { config.drawOrderOverrides.toSortedMap().forEach { (k, v) -> put(k, v) } }
-        put("drawOrderStep", config.drawOrderStep)
-        put("texturePadding", config.texturePadding)
-        put("alphaThreshold", config.alphaThreshold)
-        put("headStrength", config.headTurnStrength)
-        put("bodyStrength", config.bodyStrength)
+        listOf("drawOrderStep", "texturePadding", "alphaThreshold", "headStrength", "bodyStrength").forEach(::scalar)
         put("rigTuning", encodeRigTuning(config.rigTuning))
         // Absent means the legacy recipe, so the settings of projects saved before it keep their exact text.
         if (config.recipe.modern) put(RIG, encodeRecipe(config.recipe))
-        put("meshOnly", config.meshOnly)
-        put("generateDeformers", config.generateDeformers)
-        put("featureDisplacementEnabled", config.featureDisplacementEnabled)
-        put("mouthOutlineEnabled", config.mouthOutlineEnabled)
-        put("mouthShape", config.mouthShape)
+        listOf("meshOnly", "generateDeformers", "featureDisplacementEnabled", "mouthOutlineEnabled", "mouthShape").forEach(::scalar)
         putJsonArray("mouthCurve") { config.mouthCurve.points.forEach { p ->
             add(buildJsonObject { put("x", p.x); put("y", p.y) })
         } }
-        put("mouthColor", config.mouthColor?.let(::JsonPrimitive) ?: JsonNull)
-        put("mouthThickness", config.mouthThickness)
-        put("seeThroughBrows", config.seeThroughBrows)
-        put("seeThroughEyes", config.seeThroughEyes)
-        put("seeThroughOpacity", config.seeThroughOpacity)
-        put("exportMotions", config.exportMotions)
-        put("motionBasic", config.motionBasic)
-        put("motionIdle", config.motionIdle)
-        put("motionBlink", config.motionBlink)
-        put("motionNod", config.motionNod)
-        put("motionShake", config.motionShake)
-        put("motionSkeleton", config.motionSkeleton)
-        put("generatePhysics", config.generatePhysics)
-        put("physicsFrontHair", config.physicsFrontHair)
-        put("physicsBackHair", config.physicsBackHair)
-        put("physicsEyeJelly", config.physicsEyeJelly)
-        put("hairSimulationFront", config.hairSimulationFront)
-        put("hairSimulationBack", config.hairSimulationBack)
-        put("exportCmo3", config.exportCmo3)
-        put("exportMoc3", config.exportMoc3)
-        put("exportJson", config.exportJson)
-        put("exportCan3", config.exportCan3)
-        put("runtimeTarget", config.runtimeTarget.name)
-        put("exportHiddenParts", config.exportHiddenParts)
-        put("exportHiddenDrawables", config.exportHiddenDrawables)
-        put("exportGuideImageParts", config.exportGuideImageParts)
-        put("exportIncludePhysics", config.exportIncludePhysics)
-        put("exportIncludeUserData", config.exportIncludeUserData)
-        put("exportIncludeDisplayInfo", config.exportIncludeDisplayInfo)
-        put("exportPixelsPerUnit", config.exportPixelsPerUnit?.let(::JsonPrimitive) ?: JsonNull)
+        listOf(
+            "mouthColor", "mouthThickness",
+            "seeThroughBrows", "seeThroughEyes", "seeThroughOpacity",
+            "exportMotions", "motionBasic", "motionIdle", "motionBlink", "motionNod", "motionShake", "motionSkeleton",
+            "generatePhysics", "physicsFrontHair", "physicsBackHair", "physicsEyeJelly",
+            "hairSimulationFront", "hairSimulationBack",
+            "exportCmo3", "exportMoc3", "exportJson", "exportCan3", "runtimeTarget",
+            "exportHiddenParts", "exportHiddenDrawables", "exportGuideImageParts",
+            "exportIncludePhysics", "exportIncludeUserData", "exportIncludeDisplayInfo", "exportPixelsPerUnit",
+        ).forEach(::scalar)
     }
+
     /** A stored [MeshSettings.wrap]: absent or invalid is no wrap. */
     fun decodeWrap(value: JsonElement?): Float = (value as? JsonPrimitive)?.floatOrNull
         ?.takeIf { it.isFinite() }?.coerceIn(MeshWrapRange) ?: 0f
 
-    /** Decode the existing v1 setting names without constructing UI state. */
-    fun decode(value: JsonObject, base: PipelineConfig = PipelineConfig()): PipelineConfig = base.copy(
-        atlasSize = value["atlasSize"]?.jsonPrimitive?.intOrNull ?: base.atlasSize,
-        drawOrderOverrides = value["drawOrderOverrides"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float.coerceIn(0f, 1000f) } ?: base.drawOrderOverrides,
-        // A settings payload without a step is a document generated with consecutive orders, whose authored orders assume them.
-        drawOrderStep = value["drawOrderStep"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 100)
-            ?: if ("atlasSize" in value) LEGACY_DRAW_ORDER_STEP else base.drawOrderStep,
-        texturePadding = value["texturePadding"]?.jsonPrimitive?.intOrNull ?: base.texturePadding,
-        meshSpacing = value["meshSpacing"]?.jsonPrimitive?.intOrNull ?: base.meshSpacing,
-        // v1 settings written before units measured every length in source pixels.
-        meshUnits = value["meshUnits"]?.jsonPrimitive?.contentOrNull
-            ?.let { runCatching { MeshUnits.valueOf(it) }.getOrNull() }
-            ?: if ("meshSpacing" in value) MeshUnits.PIXELS else base.meshUnits,
-        // Complete settings without a trace were saved before the texture trace, or chose the canvas one.
-        meshTrace = value["meshTrace"]?.jsonPrimitive?.contentOrNull
-            ?.let { runCatching { MeshTrace.valueOf(it) }.getOrNull() }
-            ?: if ("meshSpacing" in value) MeshTrace.CANVAS else base.meshTrace,
-        // Complete settings without a wrap wrap nothing.
-        meshWrap = value["meshWrap"]?.let(::decodeWrap) ?: if ("meshSpacing" in value) 0f else base.meshWrap,
-        meshAlphaCoverage = value["meshAlphaCoverage"]?.jsonPrimitive?.booleanOrNull
-            ?: if ("meshSpacing" in value) false else base.meshAlphaCoverage,
-        meshOuterMargin = value["meshOuterMargin"]?.jsonPrimitive?.floatOrNull ?: base.meshOuterMargin,
-        meshEdgeMode = value["meshEdgeMode"]?.jsonPrimitive?.contentOrNull?.let { runCatching { MeshEdgeMode.valueOf(it) }.getOrNull() } ?: base.meshEdgeMode,
-        meshEdgeWidth = value["meshEdgeWidth"]?.jsonPrimitive?.floatOrNull ?: value["meshInnerMargin"]?.jsonPrimitive?.floatOrNull?.let { (value["meshOuterMargin"]?.jsonPrimitive?.floatOrNull ?: base.meshOuterMargin) + it } ?: base.meshEdgeWidth,
-        meshMaxEdgeDistance = value["meshMaxEdgeDistance"]?.jsonPrimitive?.floatOrNull ?: base.meshMaxEdgeDistance,
-        meshInteriorDensity = value["meshInteriorDensity"]?.jsonPrimitive?.floatOrNull ?: base.meshInteriorDensity,
-        meshFillAlgorithm = value["meshFillAlgorithm"]?.jsonPrimitive?.contentOrNull?.let { runCatching { MeshFillAlgorithm.valueOf(it) }.getOrNull() } ?: base.meshFillAlgorithm,
-        meshSuppressBoundaryDiagonals = value["meshSuppressBoundaryDiagonals"]?.jsonPrimitive?.booleanOrNull ?: base.meshSuppressBoundaryDiagonals,
-        meshFillParameters = decodeFillParameters(value["meshFillParameters"], base.meshFillParameters),
-        alphaThreshold = value["alphaThreshold"]?.jsonPrimitive?.intOrNull ?: base.alphaThreshold,
-        headTurnStrength = value["headStrength"]?.jsonPrimitive?.floatOrNull ?: base.headTurnStrength,
-        bodyStrength = value["bodyStrength"]?.jsonPrimitive?.floatOrNull ?: base.bodyStrength,
-        rigTuning = decodeRigTuning(value["rigTuning"] ?: value["bodyTuning"], base.rigTuning),
-        // Complete settings without a recipe were saved before it: they generate as they did.
-        recipe = if (RIG in value) decodeRecipe(value[RIG])
-            else if ("atlasSize" in value) RigRecipe.Legacy else base.recipe,
-        meshOnly = value["meshOnly"]?.jsonPrimitive?.booleanOrNull ?: base.meshOnly,
-        generateDeformers = value["generateDeformers"]?.jsonPrimitive?.booleanOrNull ?: base.generateDeformers,
-        featureDisplacementEnabled = value["featureDisplacementEnabled"]?.jsonPrimitive?.booleanOrNull ?: base.featureDisplacementEnabled,
-        mouthOutlineEnabled = value["mouthOutlineEnabled"]?.jsonPrimitive?.booleanOrNull ?: base.mouthOutlineEnabled,
-        mouthShape = value["mouthShape"]?.jsonPrimitive?.contentOrNull?.takeIf { it in listOf("flat", "smile", "w", "custom") } ?: base.mouthShape,
-        mouthCurve = decodeMouthCurve(value["mouthCurve"]) ?: base.mouthCurve,
-        mouthColor = if ("mouthColor" in value) value["mouthColor"]?.jsonPrimitive?.intOrNull?.takeIf { it in 0..0xFFFFFF } else base.mouthColor,
-        mouthThickness = value["mouthThickness"]?.jsonPrimitive?.floatOrNull ?: base.mouthThickness,
-        // Complete settings saved before the copies over the bangs make none.
-        seeThroughBrows = value["seeThroughBrows"]?.jsonPrimitive?.booleanOrNull ?: if ("atlasSize" in value) false else base.seeThroughBrows,
-        seeThroughEyes = value["seeThroughEyes"]?.jsonPrimitive?.booleanOrNull ?: if ("atlasSize" in value) false else base.seeThroughEyes,
-        seeThroughOpacity = value["seeThroughOpacity"]?.jsonPrimitive?.floatOrNull?.takeIf { it.isFinite() }
-            ?.coerceIn(SeeThroughDefaults.OPACITY_RANGE) ?: base.seeThroughOpacity,
-        exportMotions = value["exportMotions"]?.jsonPrimitive?.booleanOrNull ?: base.exportMotions,
-        motionBasic = value["motionBasic"]?.jsonPrimitive?.booleanOrNull ?: base.motionBasic,
-        motionIdle = value["motionIdle"]?.jsonPrimitive?.booleanOrNull ?: base.motionIdle,
-        motionBlink = value["motionBlink"]?.jsonPrimitive?.booleanOrNull ?: base.motionBlink,
-        motionNod = value["motionNod"]?.jsonPrimitive?.booleanOrNull ?: base.motionNod,
-        motionShake = value["motionShake"]?.jsonPrimitive?.booleanOrNull ?: base.motionShake,
-        motionSkeleton = value["motionSkeleton"]?.jsonPrimitive?.booleanOrNull ?: base.motionSkeleton,
-        generatePhysics = value["generatePhysics"]?.jsonPrimitive?.booleanOrNull ?: base.generatePhysics,
-        physicsFrontHair = value["physicsFrontHair"]?.jsonPrimitive?.booleanOrNull ?: base.physicsFrontHair,
-        physicsBackHair = value["physicsBackHair"]?.jsonPrimitive?.booleanOrNull ?: base.physicsBackHair,
-        physicsEyeJelly = value["physicsEyeJelly"]?.jsonPrimitive?.booleanOrNull ?: base.physicsEyeJelly,
-        hairSimulationFront = value["hairSimulationFront"]?.jsonPrimitive?.booleanOrNull ?: base.hairSimulationFront,
-        hairSimulationBack = value["hairSimulationBack"]?.jsonPrimitive?.booleanOrNull ?: base.hairSimulationBack,
-        exportCmo3 = value["exportCmo3"]?.jsonPrimitive?.booleanOrNull ?: base.exportCmo3,
-        exportMoc3 = value["exportMoc3"]?.jsonPrimitive?.booleanOrNull ?: base.exportMoc3,
-        exportJson = value["exportJson"]?.jsonPrimitive?.booleanOrNull ?: base.exportJson,
-        exportCan3 = value["exportCan3"]?.jsonPrimitive?.booleanOrNull ?: base.exportCan3,
-        runtimeTarget = value["runtimeTarget"]?.jsonPrimitive?.contentOrNull?.let { runCatching { RuntimeTarget.valueOf(it) }.getOrNull() } ?: base.runtimeTarget,
-        exportHiddenParts = value["exportHiddenParts"]?.jsonPrimitive?.booleanOrNull ?: base.exportHiddenParts,
-        exportHiddenDrawables = value["exportHiddenDrawables"]?.jsonPrimitive?.booleanOrNull ?: base.exportHiddenDrawables,
-        exportGuideImageParts = value["exportGuideImageParts"]?.jsonPrimitive?.booleanOrNull ?: base.exportGuideImageParts,
-        exportIncludePhysics = value["exportIncludePhysics"]?.jsonPrimitive?.booleanOrNull ?: base.exportIncludePhysics,
-        exportIncludeUserData = value["exportIncludeUserData"]?.jsonPrimitive?.booleanOrNull ?: base.exportIncludeUserData,
-        exportIncludeDisplayInfo = value["exportIncludeDisplayInfo"]?.jsonPrimitive?.booleanOrNull ?: base.exportIncludeDisplayInfo,
-        exportPixelsPerUnit = if ("exportPixelsPerUnit" in value) value["exportPixelsPerUnit"]?.jsonPrimitive?.floatOrNull?.takeIf { it > 0f } else base.exportPixelsPerUnit,
-    )
+    /** Decode workspace setting fields via [WorkspaceSettingsSchema] without constructing UI state. */
+    fun decode(value: JsonObject, base: PipelineConfig = PipelineConfig()): PipelineConfig =
+        WorkspaceSettingsSchema.decodeScalars(value, base).copy(
+            drawOrderOverrides = value["drawOrderOverrides"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float.coerceIn(0f, 1000f) } ?: base.drawOrderOverrides,
+            meshFillParameters = decodeFillParameters(value["meshFillParameters"], base.meshFillParameters),
+            rigTuning = decodeRigTuning(value["rigTuning"] ?: value["bodyTuning"], base.rigTuning),
+            recipe = if (RIG in value) decodeRecipe(value[RIG])
+                else if ("atlasSize" in value) RigRecipe.Legacy else base.recipe,
+            mouthCurve = decodeMouthCurve(value["mouthCurve"]) ?: base.mouthCurve,
+        )
 }

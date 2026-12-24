@@ -97,11 +97,24 @@ internal object ModifierApplyPlan {
                 }) block("override_orphaned")
             }
         }.distinct()
+        val beforePluginRefs = stack.runtimePluginReferences().filterNot { it.id.startsWith("builtin.") }.toSet()
+        val retainedPluginRefs = (remaining.filterNot { it.id in stack.appliedNodes }.mapNotNull { it.plugin } +
+            stack.appliedCapabilities.filter { it.provides == null }.mapNotNull { it.plugin }).toSet()
+        val retiredPlugins = (beforePluginRefs - retainedPluginRefs).map { "${it.id}@${it.version}" }.sorted()
         fun ids(values: List<RigModifierInstance>) = JsonArray(values.map { JsonPrimitive(it.id) })
         return buildJsonObject {
             put("through", id); put("mode", scope)
             put("consumed", ids(prefix)); put("materialized", ids(prefix.filter { it.enabled }))
             put("disabled", ids(prefix.filterNot { it.enabled })); put("retained", ids(remaining))
+            putJsonArray("consumed_entries") {
+                for (inst in prefix) addJsonObject {
+                    put("id", inst.id)
+                    put("type", inst.type)
+                    put("role", ModifierRole.forInstance(inst, stack, registry).wire)
+                    put("enabled", inst.enabled)
+                }
+            }
+            put("retired_plugins", JsonArray(retiredPlugins.map(::JsonPrimitive)))
             put("baked_overrides", prefix.filter { it.enabled }.sumOf { stack.overrides[it.id].orEmpty().size })
             put("dormant_overrides", prefix.filterNot { it.enabled }.sumOf { stack.overrides[it.id].orEmpty().size })
             put("dependencies", JsonArray(dependencies)); put("blockers", JsonArray(blockers))

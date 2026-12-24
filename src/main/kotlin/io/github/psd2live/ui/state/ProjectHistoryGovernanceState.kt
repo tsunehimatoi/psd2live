@@ -2,6 +2,8 @@ package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.Immutable
 import io.github.psd2live.document.HistoryCompactionSettings
+import io.github.psd2live.migration.ProjectMigrationGateway
+import io.github.psd2live.migration.ProjectMigrationPath
 import io.github.psd2live.project.LegacyMigrationOptions
 import io.github.psd2live.project.LegacyProjectMigrator
 import io.github.psd2live.project.ProjectFormatDetector
@@ -197,11 +199,12 @@ internal fun io.github.psd2live.project.ProjectStorageStats.toLedgerSnapshot(): 
 		tagCount = tagCount,
 	)
 
-/** State for the open-time legacy v1/v2 project migration dialog. */
+/** State for the open-time explicit project migration gateway dialog (Paths A / B / C / D). */
 @Immutable
 data class LegacyMigrationPromptState(
 	val file: Path,
 	val detectedVersion: Int,
+	val selectedPath: ProjectMigrationPath = ProjectMigrationPath.LOSSLESS_SOLIDIFY,
 	val inProgress: Boolean = false,
 	val progress: Float = 0f,
 	val errorMessage: String? = null,
@@ -213,7 +216,15 @@ data class LegacyMigrationPromptState(
 			val name = fileName
 			val suffix = ".psd2live"
 			val stem = if (name.endsWith(suffix, ignoreCase = true)) name.dropLast(suffix.length) else name
-			return "$stem.v$detectedVersion$suffix"
+			return if (detectedVersion in 1..2) "$stem.v$detectedVersion$suffix" else "$stem.bak$suffix"
+		}
+
+	val canonicalBakFileName: String
+		get() {
+			val name = fileName
+			val suffix = ".psd2live"
+			val stem = if (name.endsWith(suffix, ignoreCase = true)) name.dropLast(suffix.length) else name
+			return "$stem.bak$suffix"
 		}
 }
 
@@ -221,11 +232,12 @@ data class LegacyMigrationActionResult(
 	val targetFile: Path,
 	val backupFile: Path? = null,
 	val migratedRevisionCount: Int = 0,
+	val path: ProjectMigrationPath = ProjectMigrationPath.LOSSLESS_SOLIDIFY,
+	val readOnly: Boolean = false,
 )
 
 /**
- * UI-to-storage bridge for open-time legacy project format detection and v3 conversion.
- * Post-merge, this delegates directly to `ProjectFormatDetector.detect` and `LegacyProjectMigrator.migrate`.
+ * UI-to-storage bridge for open-time legacy project format detection and explicit 4-path migration gateway.
  */
 interface LegacyProjectMigrationBridge {
 	/** Returns 1 or 2 when [file] is a legacy v1/v2 `.psd2live` archive; null for v3+ or non-project files. */
@@ -237,13 +249,22 @@ interface LegacyProjectMigrationBridge {
 		keepBackup: Boolean,
 		onProgress: (Float) -> Unit = {},
 	): LegacyMigrationActionResult
+
+	/** Executes explicit migration [path] (A: lossless solidify, B: modern recompute, C: pure IR, D: read-only). */
+	suspend fun executeMigration(
+		file: Path,
+		path: ProjectMigrationPath,
+		keepBackup: Boolean,
+		onProgress: (Float) -> Unit = {},
+	): LegacyMigrationActionResult = migrateToV3(file, keepBackup, onProgress).copy(
+		path = path,
+		readOnly = path == ProjectMigrationPath.READ_ONLY_INSPECT,
+	)
 }
 
 internal object DefaultLegacyProjectMigrationBridge : LegacyProjectMigrationBridge {
-	override fun detectLegacyVersion(file: Path): Int? {
-		val detected = ProjectFormatDetector.detect(file) ?: return null
-		return detected.containerVersion.takeIf { detected.isLegacy && it in 1..2 }
-	}
+	override fun detectLegacyVersion(file: Path): Int? =
+		ProjectMigrationGateway.detectLegacyContainerVersion(file)
 
 	override suspend fun migrateToV3(
 		file: Path,
@@ -261,6 +282,29 @@ internal object DefaultLegacyProjectMigrationBridge : LegacyProjectMigrationBrid
 			targetFile = result.targetFile,
 			backupFile = result.backupFile,
 			migratedRevisionCount = result.migratedRevisionCount,
+		)
+	}
+
+	override suspend fun executeMigration(
+		file: Path,
+		path: ProjectMigrationPath,
+		keepBackup: Boolean,
+		onProgress: (Float) -> Unit,
+	): LegacyMigrationActionResult {
+		val caller = currentCoroutineContext()
+		val prepared = ProjectMigrationGateway.prepareArchive(
+			source = file,
+			path = path,
+			keepBackup = keepBackup,
+			progress = onProgress,
+			checkCancelled = { caller.ensureActive() },
+		)
+		return LegacyMigrationActionResult(
+			targetFile = prepared.targetFile,
+			backupFile = prepared.backupFile,
+			migratedRevisionCount = prepared.migratedRevisionCount,
+			path = prepared.path,
+			readOnly = prepared.readOnly,
 		)
 	}
 }

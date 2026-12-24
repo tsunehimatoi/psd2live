@@ -867,6 +867,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 				onConvertToV3 = viewModel::convertAndOpenLegacyProject,
 				onOpenCompatibility = viewModel::openLegacyProjectInCompatibilityMode,
 				onCancel = viewModel::dismissLegacyMigrationPrompt,
+				onExecuteMigration = viewModel::executeLegacyMigration,
 			)
 		}
 		state.projectConflictPrompt?.let { prompt ->

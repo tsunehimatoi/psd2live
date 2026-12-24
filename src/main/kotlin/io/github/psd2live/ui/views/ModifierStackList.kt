@@ -54,6 +54,7 @@ private data class ModifierStackRowEntry(
 @Composable
 internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, JsonObject>, vm: PSD2LiveViewModel,
     ordering: Boolean, enabled: Boolean, selectedId: String?,
+    relations: ModifierStackRelations = ModifierStackRelations.Empty,
     upgradesById: Map<String, ModifierUpgradeCandidate> = emptyMap(),
     activeEditStage: String = "final",
     scrollToId: String? = null,
@@ -65,6 +66,10 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
     val typography = LocalToolTypography.current
     val nodes = remember(stack) { RigModifierOrganization.nodes(stack) }
     val conflicts = remember(stack, reports) { ModifierConflictAnalysis.stackConflicts(stack, reports) }
+    val activeRelations = remember(stack, reports, selectedId, relations) {
+        if (relations != ModifierStackRelations.Empty || selectedId == null) relations
+        else ModifierContractAnalysis.relations(stack, reports, selectedId)
+    }
     val collapsed = remember { mutableStateMapOf<String, Boolean>() }
     var renaming by remember { mutableStateOf<String?>(null) }
     var renameDraft by remember { mutableStateOf("") }
@@ -232,9 +237,28 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                             is ParamDropTarget.Append, ParamDropTarget.Root -> remaining.size
                             else -> null
                         }
-                        if (enabled && index != null && index != stack.index(item.id)) vm.editModifier("modifier_move", buildJsonObject {
-                            put("id", item.id); put("index", index)
-                        }, expected)
+                        if (enabled && index != null && index != stack.index(item.id)) {
+                            val violation = ModifierContractAnalysis.validateMove(stack, item.id, index, reports)
+                            if (violation != null) {
+                                val movingLabel = instanceById[violation.movingId]?.let {
+                                    it.config["name"]?.jsonPrimitive?.contentOrNull ?: modifierName(it.type)
+                                } ?: violation.movingId
+                                val relatedLabel = instanceById[violation.relatedId]?.let {
+                                    it.config["name"]?.jsonPrimitive?.contentOrNull ?: modifierName(it.type)
+                                } ?: violation.relatedId
+                                val message = when (violation.kind) {
+                                    ModifierMoveViolationKind.CONSUMER_BEFORE_PROVIDER ->
+                                        tr("modifier.move.blocked.consumerBeforeProvider", movingLabel, relatedLabel, violation.detail)
+                                    ModifierMoveViolationKind.PROVIDER_AFTER_CONSUMER ->
+                                        tr("modifier.move.blocked.providerAfterConsumer", movingLabel, relatedLabel, violation.detail)
+                                }
+                                vm.reportModifierError(message)
+                            } else {
+                                vm.editModifier("modifier_move", buildJsonObject {
+                                    put("id", item.id); put("index", index)
+                                }, expected)
+                            }
+                        }
                     } else {
                         val parent = when (target) {
                             is ParamDropTarget.Nest -> target.folderId
@@ -315,10 +339,11 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                             val interaction = remember { MutableInteractionSource() }
                             val hovered by interaction.collectIsHoveredAsState()
                             val isSelected = selectedId == instance.id
+                            val isUpstreamProvider = !isSelected && instance.id in activeRelations.upstreamProviders
+                            val isDownstreamConsumer = !isSelected && !isUpstreamProvider && instance.id in activeRelations.downstreamConsumers
                             val status = reports[instance.id]?.get("status")?.jsonPrimitive?.content ?: "loading"
                             val conflict = conflicts[instance.id] ?: ModifierConflict.NONE
                             val guideColor = colors.divider.copy(alpha = 0.45f)
-                            val accentColor = colors.accent
                             val isLockedApplied = stack.isLockedApplied(instance.id)
                             val isAuthorStage = instance.type == ModifierAuthorEdits.TYPE
                             val isEditingStage = activeEditStage == "modifier:${instance.id}" || activeEditStage == "after:${instance.id}"
@@ -332,6 +357,8 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                     .background(when {
                                         isSelected -> colors.selection
                                         isEditingStage -> colors.accent.copy(alpha = 0.08f)
+                                        isUpstreamProvider -> colors.accent.copy(alpha = 0.06f)
+                                        isDownstreamConsumer -> colors.controlBackground.copy(alpha = 0.55f)
                                         hovered && !drag.isDragging -> colors.controlHover
                                         else -> Color.Transparent
                                     })
@@ -383,6 +410,44 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
+                                if (isUpstreamProvider || isDownstreamConsumer) {
+                                    val relationLabel = tr(if (isUpstreamProvider) "modifier.relation.upstream" else "modifier.relation.downstream")
+                                    val relationTooltip = tr(if (isUpstreamProvider) "modifier.relation.upstream.tooltip" else "modifier.relation.downstream.tooltip")
+                                    val relationColor = if (isUpstreamProvider) colors.accent else colors.textMuted
+                                    TooltipArea(
+                                        tooltip = {
+                                            Surface(
+                                                color = colors.panelElevated,
+                                                shape = RoundedCornerShape(Corners.Control),
+                                                border = BorderStroke(1.dp, colors.border),
+                                                elevation = 4.dp,
+                                            ) {
+                                                Text(
+                                                    text = relationTooltip,
+                                                    style = typography.caption.copy(fontSize = 10.sp),
+                                                    color = colors.textPrimary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        },
+                                        delayMillis = Motion.TooltipDelay,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(Corners.Control))
+                                                .background(if (isUpstreamProvider) colors.accent.copy(alpha = 0.15f) else colors.controlBackground)
+                                                .border(1.dp, if (isUpstreamProvider) colors.accent.copy(alpha = 0.35f) else colors.border, RoundedCornerShape(Corners.Control))
+                                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                                        ) {
+                                            Text(
+                                                text = relationLabel,
+                                                style = typography.caption.copy(fontSize = 9.sp),
+                                                color = relationColor,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
                                 if (isEditingStage) {
                                     Box(
                                         modifier = Modifier

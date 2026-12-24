@@ -22,14 +22,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.migration.ProjectMigrationPath
 import io.github.psd2live.ui.state.LegacyMigrationPromptState
 import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 
 /**
- * Open-time prompt shown when opening a legacy v1 or v2 `.psd2live` project.
- * Lets the user convert to v3 (with backup ON by default, or verified cleanup) or open in compatibility mode.
+ * Open-time explicit migration gateway shown when opening a legacy or unsolidified `.psd2live` project.
+ * Presents four transparent migration paths (A: Lossless solidify, B: Modern recompute, C: Pure IR, D: Read-only)
+ * with `.bak.psd2live` backup protection enabled by default.
  */
 @Composable
 internal fun LegacyProjectMigrationDialog(
@@ -37,9 +39,13 @@ internal fun LegacyProjectMigrationDialog(
 	onConvertToV3: (keepBackup: Boolean) -> Unit,
 	onOpenCompatibility: () -> Unit,
 	onCancel: () -> Unit,
+	onExecuteMigration: (path: ProjectMigrationPath, keepBackup: Boolean) -> Unit = { path, keepBackup ->
+		if (path == ProjectMigrationPath.READ_ONLY_INSPECT) onOpenCompatibility() else onConvertToV3(keepBackup)
+	},
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
+	var selectedPath by remember(prompt.file, prompt.detectedVersion) { mutableStateOf(prompt.selectedPath) }
 	var keepBackup by remember(prompt.file, prompt.detectedVersion) { mutableStateOf(true) }
 
 	ModalDialogFrame(
@@ -48,10 +54,10 @@ internal fun LegacyProjectMigrationDialog(
 		onDismiss = onCancel,
 		dismissible = !prompt.inProgress,
 		tone = ModalTone.NONE,
-		width = 500.dp,
-		bodySpacing = 12.dp,
+		width = 540.dp,
+		bodySpacing = 10.dp,
 		onConfirm = {
-			if (!prompt.inProgress) onConvertToV3(keepBackup)
+			if (!prompt.inProgress) onExecuteMigration(selectedPath, keepBackup)
 		},
 		footerStart = {
 			CompactButton(
@@ -63,12 +69,18 @@ internal fun LegacyProjectMigrationDialog(
 		footer = {
 			CompactButton(
 				text = tr("project.migration.openCompat"),
-				onClick = onOpenCompatibility,
+				onClick = { onExecuteMigration(ProjectMigrationPath.READ_ONLY_INSPECT, false) },
 				enabled = !prompt.inProgress,
 			)
 			CompactButton(
-				text = tr("project.migration.convertNow"),
-				onClick = { onConvertToV3(keepBackup) },
+				text = tr(
+					if (selectedPath == ProjectMigrationPath.READ_ONLY_INSPECT) {
+						"project.migration.pathD.confirm"
+					} else {
+						"project.migration.convertNow"
+					},
+				),
+				onClick = { onExecuteMigration(selectedPath, keepBackup) },
 				enabled = !prompt.inProgress,
 				isPrimary = true,
 			)
@@ -85,47 +97,87 @@ internal fun LegacyProjectMigrationDialog(
 			verticalArrangement = Arrangement.spacedBy(8.dp),
 		) {
 			Text(
-				text = tr("project.migration.oldFileHandling"),
+				text = tr("project.migration.paths.heading"),
 				style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
 				color = colors.textMuted,
 			)
 
-			Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-				CompactRadioButton(
-					selected = keepBackup,
-					onClick = { keepBackup = true },
-					enabled = !prompt.inProgress,
-					label = tr("project.migration.keepBackup", prompt.backupFileName),
-				)
-				Text(
-					text = tr("project.migration.keepBackup.desc"),
-					style = typography.captionSmall.copy(lineHeight = 14.sp),
-					color = colors.textMuted,
-					modifier = Modifier.padding(start = 24.dp),
-				)
-			}
-
-			Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-				CompactRadioButton(
-					selected = !keepBackup,
-					onClick = { keepBackup = false },
-					enabled = !prompt.inProgress,
-					label = tr("project.migration.cleanupOld"),
-				)
-				Text(
-					text = tr("project.migration.cleanupOld.desc"),
-					style = typography.captionSmall.copy(lineHeight = 14.sp),
-					color = colors.textMuted,
-					modifier = Modifier.padding(start = 24.dp),
-				)
+			val pathSpecs = listOf(
+				Triple(ProjectMigrationPath.LOSSLESS_SOLIDIFY, "project.migration.pathA.title", "project.migration.pathA.desc"),
+				Triple(ProjectMigrationPath.RECOMPUTE_MODERN, "project.migration.pathB.title", "project.migration.pathB.desc"),
+				Triple(ProjectMigrationPath.IMPORT_PURE_IR, "project.migration.pathC.title", "project.migration.pathC.desc"),
+				Triple(ProjectMigrationPath.READ_ONLY_INSPECT, "project.migration.pathD.title", "project.migration.pathD.desc"),
+			)
+			for ((path, titleKey, descKey) in pathSpecs) {
+				Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+					CompactRadioButton(
+						selected = selectedPath == path,
+						onClick = { selectedPath = path },
+						enabled = !prompt.inProgress,
+						label = tr(titleKey),
+					)
+					Text(
+						text = tr(descKey),
+						style = typography.captionSmall.copy(lineHeight = 14.sp),
+						color = colors.textMuted,
+						modifier = Modifier.padding(start = 24.dp),
+					)
+				}
 			}
 		}
 
-		Text(
-			text = tr("project.migration.compatHint"),
-			style = typography.captionSmall.copy(lineHeight = 14.sp),
-			color = colors.textMuted,
-		)
+		if (selectedPath != ProjectMigrationPath.READ_ONLY_INSPECT) {
+			Column(
+				modifier = Modifier
+					.fillMaxWidth()
+					.background(colors.inputBackground, RoundedCornerShape(Corners.Control))
+					.border(BorderStroke(1.dp, colors.divider), RoundedCornerShape(Corners.Control))
+					.padding(10.dp),
+				verticalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				Text(
+					text = tr("project.migration.oldFileHandling"),
+					style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+					color = colors.textMuted,
+				)
+
+				Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+					CompactRadioButton(
+						selected = keepBackup,
+						onClick = { keepBackup = true },
+						enabled = !prompt.inProgress,
+						label = tr("project.migration.keepBackup", prompt.canonicalBakFileName),
+					)
+					Text(
+						text = tr("project.migration.keepBackup.desc"),
+						style = typography.captionSmall.copy(lineHeight = 14.sp),
+						color = colors.textMuted,
+						modifier = Modifier.padding(start = 24.dp),
+					)
+				}
+
+				Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+					CompactRadioButton(
+						selected = !keepBackup,
+						onClick = { keepBackup = false },
+						enabled = !prompt.inProgress,
+						label = tr("project.migration.cleanupOld"),
+					)
+					Text(
+						text = tr("project.migration.cleanupOld.desc"),
+						style = typography.captionSmall.copy(lineHeight = 14.sp),
+						color = colors.textMuted,
+						modifier = Modifier.padding(start = 24.dp),
+					)
+				}
+			}
+		} else {
+			Text(
+				text = tr("project.migration.compatHint"),
+				style = typography.captionSmall.copy(lineHeight = 14.sp),
+				color = colors.textMuted,
+			)
+		}
 
 		if (prompt.inProgress) {
 			Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {

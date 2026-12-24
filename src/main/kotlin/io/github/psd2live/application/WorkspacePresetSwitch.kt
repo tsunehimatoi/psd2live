@@ -8,6 +8,52 @@ import kotlinx.serialization.json.*
 
 /** Whole replacement is prepared inside the existing document candidate/CAS transaction. */
 internal object WorkspacePresetSwitch {
+    /** JSON object fields whose keys are user/rig entity IDs (rather than fixed schema property names). */
+    private val ID_KEYED_MAP_FIELDS = setOf(
+        "receiversByCaster",
+        "groups",
+        "glue_roles",
+        "input_ranges",
+        "output_names",
+        "vertex_counts",
+        "offsets",
+        "limits",
+        "key",
+        "from",
+        "eyeParts",
+        "outputAliases",
+    )
+
+    /** String fields holding display text, enum constants, CSS colors, or operation codes that must never be ID-remapped. */
+    private val NON_REFERENCE_STRING_FIELDS = setOf(
+        "name",
+        "op",
+        "action",
+        "kind",
+        "type",
+        "mode",
+        "style",
+        "colorMode",
+        "customColor",
+        "colorOverride",
+        "compositeMode",
+        "placement",
+        "proxy",
+        "method",
+        "channel",
+        "reason",
+        "file",
+        "fileStem",
+        "group",
+        "exportGroup",
+        "fingerprint",
+    )
+
+    /** Array fields holding display names rather than entity IDs. */
+    private val NON_REFERENCE_ARRAY_FIELDS = setOf(
+        "names",
+    )
+
     fun apply(document: WorkspaceDocument, id: String, work: WorkspaceRasterWork, model: RigPreviewModel? = null,
               richness: String? = null, draftInputs: WorkspaceModifierDraftInputs? = null, skeleton: Boolean = false): WorkspaceDocument {
         val preset = WorkspaceModelPresetLibrary.shared.get(id)
@@ -98,20 +144,64 @@ internal object WorkspacePresetSwitch {
             }
             return generated(value)
         }
-        fun json(value: JsonElement): JsonElement = when (value) {
-            is JsonObject -> JsonObject(value.map { (key, child) -> remap(key) to json(child) }.toMap())
-            is JsonArray -> JsonArray(value.map(::json))
-            is JsonPrimitive -> if (value.isString) JsonPrimitive(remap(value.content)) else value
-        }
         fun provider(id: String): String = requireNotNull(ids[id]) { "Preset depends on an external modifier: $id" }
-        fun configuration(config: JsonObject): JsonObject {
-            val remapped = json(config).jsonObject.toMutableMap()
-            for (key in listOf("scaffold", "base")) config[key]?.jsonPrimitive?.content?.let { remapped[key] = JsonPrimitive(provider(it)) }
-            config["dependencies"]?.jsonObject?.let { dependencies ->
-                remapped["dependencies"] = JsonObject(dependencies.mapValues { JsonPrimitive(provider(it.value.jsonPrimitive.content)) })
+
+        /**
+         * Schema-aware structural JSON remapper:
+         * - Preserves fixed schema property keys (never remaps property names unless inside an explicit [ID_KEYED_MAP_FIELDS] map).
+         * - Preserves display names, enum discriminators, operation codes, and CSS colors ([NON_REFERENCE_STRING_FIELDS]).
+         * - Remaps typed target, parameter, deformer, mesh, and modifier-owned output IDs deterministically.
+         */
+        fun migrateFieldValue(parentField: String?, value: JsonElement, insideIdKeyedMap: Boolean = false): JsonElement = when (value) {
+            is JsonObject -> {
+                if (parentField == "targets" && value.keys.containsAll(listOf("kind", "id")) && value["id"] is JsonPrimitive) {
+                    // Typed ModifierTarget `{ "kind": "mesh", "id": "..." }`
+                    val mapped = LinkedHashMap<String, JsonElement>(value.size)
+                    for ((k, v) in value) {
+                        mapped[k] = if (k == "id" && v is JsonPrimitive && v.isString) JsonPrimitive(remap(v.content)) else v
+                    }
+                    JsonObject(mapped)
+                } else if (parentField == "dependencies") {
+                    JsonObject(value.mapValues { (_, child) ->
+                        if (child is JsonPrimitive && child.isString) JsonPrimitive(provider(child.content)) else child
+                    })
+                } else if (parentField == "subConfigs") {
+                    JsonObject(value.mapValues { (_, subObj) ->
+                        migrateSubConfig(subObj.jsonObject, ::migrateFieldValue, ::provider)
+                    })
+                } else {
+                    val mapKeysAreIds = insideIdKeyedMap ||
+                        parentField in ID_KEYED_MAP_FIELDS ||
+                        (parentField == "outputs" && value.values.all { it is JsonObject })
+                    val mapped = LinkedHashMap<String, JsonElement>(value.size)
+                    for ((key, child) in value) {
+                        val nextKey = if (mapKeysAreIds) remap(key) else key
+                        val nextVal = when {
+                            !mapKeysAreIds && (key == "scaffold" || key == "base") && child is JsonPrimitive && child.isString ->
+                                JsonPrimitive(provider(child.content))
+                            !mapKeysAreIds && key in NON_REFERENCE_STRING_FIELDS -> child
+                            !mapKeysAreIds && key in NON_REFERENCE_ARRAY_FIELDS -> child
+                            else -> migrateFieldValue(if (mapKeysAreIds) parentField else key, child, insideIdKeyedMap = false)
+                        }
+                        mapped[nextKey] = nextVal
+                    }
+                    JsonObject(mapped)
+                }
             }
-            return JsonObject(remapped)
+            is JsonArray -> {
+                if (parentField in NON_REFERENCE_ARRAY_FIELDS) value
+                else JsonArray(value.map { elem -> migrateFieldValue(parentField, elem, insideIdKeyedMap = false) })
+            }
+            is JsonPrimitive -> {
+                if (value.isString && parentField !in NON_REFERENCE_STRING_FIELDS) {
+                    JsonPrimitive(remap(value.content))
+                } else value
+            }
         }
+
+        fun configuration(config: JsonObject): JsonObject =
+            migrateFieldValue(parentField = null, value = config).jsonObject
+
         val instances = template.instances.map { entry ->
             val resolvedVersion = BuiltinModifierPlugins.resolveVersion(entry.type, entry.version, entry.plugin)
             entry.copy(
@@ -126,7 +216,7 @@ internal object WorkspacePresetSwitch {
         return reserved.copy(instances = instances, organization = tree, meshOnlyExport = template.meshOnlyExport,
             overrides = reserved.overrides + template.overrides.map { (id, commands) ->
                 provider(id) to commands.map { command ->
-                    val remapped = json(command).jsonObject.toMutableMap()
+                    val remapped = migrateFieldValue(parentField = null, value = command).jsonObject.toMutableMap()
                     command["providers"]?.jsonArray?.let { providers ->
                         remapped["providers"] = JsonArray(providers.map { JsonPrimitive(provider(it.jsonPrimitive.content)) })
                     }
@@ -138,5 +228,20 @@ internal object WorkspacePresetSwitch {
             RigModifierAlgorithms.evaluator().validateOrder(stack)
             RigModifierOrganization.validate(stack, RigModifierOrganization.nodes(stack))
         }
+    }
+
+    private fun migrateSubConfig(
+        subConfig: JsonObject,
+        migrateField: (String?, JsonElement, Boolean) -> JsonElement,
+        provider: (String) -> String,
+    ): JsonObject {
+        val remapped = migrateField(null, subConfig, false).jsonObject.toMutableMap()
+        for (key in listOf("scaffold", "base")) {
+            subConfig[key]?.jsonPrimitive?.contentOrNull?.let { remapped[key] = JsonPrimitive(provider(it)) }
+        }
+        subConfig["dependencies"]?.jsonObject?.let { deps ->
+            remapped["dependencies"] = JsonObject(deps.mapValues { JsonPrimitive(provider(it.value.jsonPrimitive.content)) })
+        }
+        return JsonObject(remapped)
     }
 }

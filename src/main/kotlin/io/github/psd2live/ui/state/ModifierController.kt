@@ -185,6 +185,66 @@ internal class ModifierController(
         }
     }
 
+    fun applyModifierFix(
+        fix: io.github.psd2live.core.modifier.ModifierFixAction,
+        stack: io.github.psd2live.core.modifier.RigModifierStack? = null,
+        onComplete: (String?) -> Unit = {},
+    ) {
+        val activeStack = stack ?: state().rigEdits.modifierStack?.let(io.github.psd2live.core.modifier.RigModifierStack::fromJson)
+        val operations = when (fix) {
+            is io.github.psd2live.core.modifier.ModifierFixAction.EnableUpstream -> buildList {
+                for (providerId in fix.providerIds) {
+                    add(WorkspaceDocumentOperation("modifier_enable", buildJsonObject {
+                        put("id", providerId)
+                        put("enabled", true)
+                    }))
+                }
+                if (fix.moveInstanceId != null && fix.moveDestinationIndex != null) {
+                    add(WorkspaceDocumentOperation("modifier_move", buildJsonObject {
+                        put("id", fix.moveInstanceId)
+                        put("index", fix.moveDestinationIndex)
+                    }))
+                }
+            }
+            is io.github.psd2live.core.modifier.ModifierFixAction.MoveAfterDependencies -> listOf(
+                WorkspaceDocumentOperation("modifier_move", buildJsonObject {
+                    put("id", fix.instanceId)
+                    put("index", fix.destinationIndex)
+                }),
+            )
+            is io.github.psd2live.core.modifier.ModifierFixAction.RebindProviders -> {
+                val instance = activeStack?.instances?.firstOrNull { it.id == fix.instanceId }
+                listOf(
+                    WorkspaceDocumentOperation("modifier_update", buildJsonObject {
+                        put("id", fix.instanceId)
+                        put("type", fix.type)
+                        put("config", fix.updatedConfig)
+                        instance?.plugin?.let { plugin ->
+                            put("plugin", Json.encodeToJsonElement(io.github.psd2live.core.modifier.ModifierPluginReference.serializer(), plugin))
+                        }
+                    }),
+                )
+            }
+            is io.github.psd2live.core.modifier.ModifierFixAction.PruneOrphanedOverrides -> listOf(
+                WorkspaceDocumentOperation("modifier_prune_orphaned_overrides", buildJsonObject {
+                    put("id", fix.instanceId)
+                }),
+            )
+            is io.github.psd2live.core.modifier.ModifierFixAction.ExtractManualOverrides -> listOf(
+                WorkspaceDocumentOperation("modifier_extract_overrides", buildJsonObject {
+                    put("id", fix.instanceId)
+                }),
+            )
+            is io.github.psd2live.core.modifier.ModifierFixAction.RetryEvaluation -> listOf(
+                WorkspaceDocumentOperation("modifier_enable", buildJsonObject {
+                    put("id", fix.instanceId)
+                    put("enabled", true)
+                }),
+            )
+        }
+        editModifiers(operations, onComplete = onComplete)
+    }
+
     fun upgradeModifier(instanceId: String, targetVersion: String? = null, onComplete: (String?) -> Unit = {}) {
         val expected = modifierEditState() ?: run { onComplete(tr("modifier.stale")); return }
         val request = buildJsonObject {

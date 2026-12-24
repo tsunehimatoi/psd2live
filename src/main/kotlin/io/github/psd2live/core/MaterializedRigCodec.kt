@@ -39,6 +39,7 @@ internal object MaterializedRigCodec {
 			put("warnings", JsonArray(rig.warnings.map(::JsonPrimitive)))
 			put("skipped", JsonArray(rig.supersededEntryNotes.map { note -> buildJsonObject {
 				put("index", note.index); put("op", note.op); put("targets", JsonArray(note.targets.map(::JsonPrimitive))); put("detail", note.detail)
+				if (note.dataLost) put("data_lost", true)
 			} }))
 			put("visibility", JsonArray(authored.visibilityTargets.map { (id, layer) -> JsonArray(listOf(JsonPrimitive(id), JsonPrimitive(layer))) }))
 			// Absent in rigs stored before the base recorded them: unknown, not none.
@@ -78,7 +79,8 @@ internal object MaterializedRigCodec {
 			supersededEntryNotes = header.getValue("skipped").jsonArray.map { element ->
 				val note = element.jsonObject
 				SupersededEntryNote(note.getValue("index").jsonPrimitive.int, note.getValue("op").jsonPrimitive.content,
-					note.getValue("targets").jsonArray.map { it.jsonPrimitive.content }, note.getValue("detail").jsonPrimitive.content)
+					note.getValue("targets").jsonArray.map { it.jsonPrimitive.content }, note.getValue("detail").jsonPrimitive.content,
+					dataLost = note["data_lost"]?.jsonPrimitive?.booleanOrNull == true)
 			},
 			// Recorded by other rules (before every eye part was, without the field): unknown, so the preview generates.
 			seeThrough = header["see_through"]?.takeIf { header["see_through_rules"]?.jsonPrimitive?.intOrNull == SeeThroughLayers.CANDIDATE_RULES }
