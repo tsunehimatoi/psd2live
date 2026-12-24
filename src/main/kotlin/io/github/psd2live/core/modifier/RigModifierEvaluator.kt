@@ -50,6 +50,8 @@ internal data class RigModifierDefinition(
     val upstreamInputs: Boolean = false,
     val authorContext: (RigModifierInstance) -> ModifierAlgorithmContext = { ModifierAlgorithmContext.Empty },
     val workerAuthorContext: ((RigModifierInstance) -> ModifierAlgorithmContext)? = null,
+    val irAuthorContext: ((RigIR, RigModifierInstance) -> ModifierAlgorithmContext)? = null,
+    val workerIrAuthorContext: ((RigIR, RigModifierInstance) -> ModifierAlgorithmContext)? = null,
 ) {
     val optionalUpstream: Set<String> get() = (plugin as? ModifierOptionalUpstream)?.optionalUpstream.orEmpty()
     val explicitVersion: Boolean get() = type == (plugin as? ModifierVersionSelection)?.canonicalOptInType
@@ -261,10 +263,15 @@ internal class RigModifierEvaluator(
         val saved = previous?.takeIf { it.context == context && sameAuthoredIr(it.authored, authored) &&
             it.stack.appliedCapabilities == stack.appliedCapabilities }
         val authorContexts = HashMap<String, ModifierAlgorithmContext>()
-        fun capture(instance: RigModifierInstance): ModifierAlgorithmContext = authorContexts.getOrPut(instance.id) {
+        val authorContextInputs = HashMap<String, RigIR>()
+        fun capture(stageIr: RigIR, instance: RigModifierInstance): ModifierAlgorithmContext {
+            if (authorContextInputs[instance.id] === stageIr) {
+                authorContexts[instance.id]?.let { return it }
+            }
             checkpoint()
-            val base = requireNotNull(definitions[stack.index(instance.id)]).authorContext(instance)
-            if (instance.type == ShadowAlgorithmPlugin.TYPE_CAST || instance.type == ShadowAlgorithmPlugin.TYPE_FORM) {
+            val def = requireNotNull(definitions[stack.index(instance.id)])
+            val base = def.irAuthorContext?.invoke(stageIr, instance) ?: def.authorContext(instance)
+            val resolved = if (instance.type == ShadowAlgorithmPlugin.TYPE_CAST || instance.type == ShadowAlgorithmPlugin.TYPE_FORM) {
                 val world = stack.instances.lastOrNull { it.enabled && it.type == ShadowAlgorithmPlugin.TYPE_WORLD }
                 if (world != null) ModifierAlgorithmContext(
                     kotlinx.serialization.json.JsonObject(
@@ -274,22 +281,27 @@ internal class RigModifierEvaluator(
                     base.upstream,
                 ) else base
             } else base
+            authorContextInputs[instance.id] = stageIr
+            authorContexts[instance.id] = resolved
+            return resolved
         }
-        fun sameAuthorContext(instance: RigModifierInstance): Boolean = try {
-            saved?.authorContexts?.get(instance.id)?.let { it == capture(instance) } ?: true
+        fun sameAuthorContext(stageIr: RigIR, instance: RigModifierInstance): Boolean = try {
+            saved?.authorContexts?.get(instance.id)?.let { it == capture(stageIr, instance) } ?: true
         } catch (failure: Exception) {
             if (!isolateFailures || failure is java.util.concurrent.CancellationException ||
                 failure is InterruptedException || Thread.currentThread().isInterrupted) throw failure
             // Re-evaluate inside the instance boundary so a broken capture is reported locally.
             false
         }
-        val reuse = saved?.stack?.instances?.zip(stack.instances)?.takeWhile { (a, b) ->
+        val reuse = saved?.stack?.instances?.zip(stack.instances)?.withIndex()?.takeWhile { (idx, pair) ->
+            val (a, b) = pair
+            val stageInput = if (idx == 0) authored else rehydrateTextures(saved.outputs[idx - 1], authored)
             saved.stack.pendingWeightEdits[a.id] == stack.pendingWeightEdits[b.id] &&
                 a == b && saved.stack.overrides[a.id].orEmpty() == stack.overrides[b.id].orEmpty() &&
                 saved.stack.appliedNodes[a.id] == stack.appliedNodes[b.id] &&
                 saved.stack.retryRevisions[a.id] == stack.retryRevisions[b.id] &&
                 saved.stack.initializationFailures[a.id] == stack.initializationFailures[b.id] &&
-                ((reuseCapturedAuthorInputs && b.type != SkeletonSkinModifier.TYPE) || sameAuthorContext(b))
+                ((reuseCapturedAuthorInputs && b.type != SkeletonSkinModifier.TYPE) || sameAuthorContext(stageInput, b))
         }?.size ?: 0
         val outputs = ArrayList<RigIR>()
         val generatedOutputs = ArrayList<RigIR?>()
@@ -346,7 +358,7 @@ internal class RigModifierEvaluator(
                     continue
                 }
 
-                val candCaptured = runCatching { capture(candInstance) }.getOrNull() ?: continue
+                val candCaptured = runCatching { capture(waveBase, candInstance) }.getOrNull() ?: continue
                 val candAuthorContext = if (candDef.upstreamInputs || candDef.plugin is ReadingModifierAlgorithmPlugin) {
                     val capabilities = (candDef.requires + candDef.optionalUpstream).sorted().flatMap { required ->
                         available.filter {
@@ -584,7 +596,7 @@ internal class RigModifierEvaluator(
                             saved.stack.appliedNodes[prevInstance.id] == stack.appliedNodes[instance.id] &&
                             saved.stack.retryRevisions[prevInstance.id] == stack.retryRevisions[instance.id] &&
                             saved.stack.initializationFailures[prevInstance.id] == stack.initializationFailures[instance.id] &&
-                            ((reuseCapturedAuthorInputs && instance.type != SkeletonSkinModifier.TYPE) || sameAuthorContext(instance))
+                            ((reuseCapturedAuthorInputs && instance.type != SkeletonSkinModifier.TYPE) || sameAuthorContext(before, instance))
                     }
                 } else null
                 val generated: RigIR = if (savedGenerated != null) {
@@ -597,7 +609,7 @@ internal class RigModifierEvaluator(
                     savedGenerated
                 } else run {
                     io.github.psd2live.core.RigBuildProfile.count("modifier cache misses")
-                val capturedContext = RigBuildProfile.modifierStage("input", instance.type) { capture(instance) }
+                val capturedContext = RigBuildProfile.modifierStage("input", instance.type) { capture(before, instance) }
                 val authorContext = if (definition.upstreamInputs || definition.plugin is ReadingModifierAlgorithmPlugin) {
                     val providers = definition.providers(instance)
                     val capabilities = (definition.requires + definition.optionalUpstream).sorted().flatMap { required ->
@@ -702,7 +714,7 @@ internal class RigModifierEvaluator(
                                         // Source capture stays on the caller. A rejected probe is validated in stack order.
                                         val nextContext = try {
                                             if (nextDefinition.motionInputs(next).all { id -> before.clips.any { it.id == id } })
-                                                capture(next).withUpstream(emptyList())
+                                                capture(before, next).withUpstream(emptyList())
                                             else null
                                         } catch (_: IllegalArgumentException) { null }
                                         if (nextContext != null && algorithmInstance(next) == next) ahead.start(index + 1, next, nextPlugin, before, nextContext)

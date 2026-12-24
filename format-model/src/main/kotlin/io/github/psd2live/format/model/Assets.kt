@@ -167,7 +167,7 @@ public sealed interface CurveSegment {
 
 /**
  * Editor-side content that travels with the rig but that no runtime format plays: the artwork inventory,
- * deform paths, vertex weight groups and the runtime the document was authored for.
+ * deform paths, vertex weight groups, solidified anatomical landmarks, and the runtime the document was authored for.
  */
 public data class Authoring(
 	val runtime: String = "Cubism50",
@@ -175,7 +175,128 @@ public data class Authoring(
 	val sources: List<SourceFile> = emptyList(),
 	val paths: List<DeformPath> = emptyList(),
 	val vertexGroups: List<VertexGroup> = emptyList(),
+	val landmarks: MetaRigLandmarks? = null,
+) {
+	@Deprecated("Binary compatibility for plugins compiled against 5-field Authoring", level = DeprecationLevel.HIDDEN)
+	public constructor(
+		runtime: String = "Cubism50",
+		rendersFromSourceLayers: Boolean = false,
+		sources: List<SourceFile> = emptyList(),
+		paths: List<DeformPath> = emptyList(),
+		vertexGroups: List<VertexGroup> = emptyList(),
+	) : this(
+		runtime = runtime,
+		rendersFromSourceLayers = rendersFromSourceLayers,
+		sources = sources,
+		paths = paths,
+		vertexGroups = vertexGroups,
+		landmarks = null,
+	)
+
+	@Deprecated("Binary compatibility for plugins compiled against 5-field Authoring", level = DeprecationLevel.HIDDEN)
+	public fun copy(
+		runtime: String = this.runtime,
+		rendersFromSourceLayers: Boolean = this.rendersFromSourceLayers,
+		sources: List<SourceFile> = this.sources,
+		paths: List<DeformPath> = this.paths,
+		vertexGroups: List<VertexGroup> = this.vertexGroups,
+	): Authoring = copy(
+		runtime = runtime,
+		rendersFromSourceLayers = rendersFromSourceLayers,
+		sources = sources,
+		paths = paths,
+		vertexGroups = vertexGroups,
+		landmarks = this.landmarks,
+	)
+}
+
+/** Axis-aligned canvas-space rectangle (pixels, Y down) for solidified anatomical landmarks. */
+public data class LandmarkRect(
+	val left: Float,
+	val top: Float,
+	val right: Float,
+	val bottom: Float,
+) {
+	public val width: Float get() = right - left
+	public val height: Float get() = bottom - top
+	public val centerX: Float get() = (left + right) * 0.5f
+	public val centerY: Float get() = (top + bottom) * 0.5f
+}
+
+/** Solidified head-tilt coordinate alignment so modifiers project head-space features without raw PSD re-analysis. */
+public data class HeadAlignmentLandmark(
+	val originX: Float,
+	val originY: Float,
+	val cosAngle: Float,
+	val sinAngle: Float,
+	val initialAngleZ: Float,
+) {
+	public fun toAligned(x: Float, y: Float): Pair<Float, Float> {
+		val dx = x - originX
+		val dy = y - originY
+		return (originX + cosAngle * dx + sinAngle * dy) to (originY - sinAngle * dx + cosAngle * dy)
+	}
+
+	public fun toCanvas(x: Float, y: Float): Pair<Float, Float> {
+		val dx = x - originX
+		val dy = y - originY
+		return (originX + cosAngle * dx - sinAngle * dy) to (originY + sinAngle * dx + cosAngle * dy)
+	}
+}
+
+/** Solidified per-side (`LEFT` or `RIGHT`) eye anatomical anchors in canvas space. */
+public data class EyeLandmark(
+	val side: String,
+	val whiteBounds: LandmarkRect? = null,
+	val lashBounds: LandmarkRect? = null,
+	val irisBounds: LandmarkRect? = null,
+	val centroidX: Float = 0f,
+	val centroidY: Float = 0f,
+	val centerline: Floats? = null,
 )
+
+/** Solidified mouth aperture bounds and lip vertical anchors in canvas space. */
+public data class MouthLandmark(
+	val apertureBounds: LandmarkRect,
+	val upperLipY: Float,
+	val lowerLipY: Float,
+)
+
+/** Solidified per-mesh semantic classification and rest-space bounding anchor keyed by stable [mesh] drawable ID. */
+public data class MeshLandmark(
+	val mesh: String,
+	val layer: String? = null,
+	val semanticTag: String = "UNKNOWN",
+	val side: String = "NONE",
+	val role: String? = null,
+	val group: String? = null,
+	val restBounds: LandmarkRect,
+	val centroidX: Float,
+	val centroidY: Float,
+)
+
+/**
+ * First-class Meta-Rig Landmarks solidified into [RigIR.authoring] so binding and effect modifiers consume
+ * `RigIR + MetaRigLandmarks` directly and compose cleanly with upstream manual mesh/landmark edits.
+ */
+public data class MetaRigLandmarks(
+	val faceCenterX: Float,
+	val faceCenterY: Float,
+	val headBounds: LandmarkRect? = null,
+	val headAlignment: HeadAlignmentLandmark? = null,
+	val torsoBounds: LandmarkRect? = null,
+	val legsBounds: LandmarkRect? = null,
+	val standingY: Float? = null,
+	val eyes: List<EyeLandmark> = emptyList(),
+	val mouth: MouthLandmark? = null,
+	val meshes: List<MeshLandmark> = emptyList(),
+) {
+	public fun meshById(id: String): MeshLandmark? = meshes.firstOrNull { it.mesh == id }
+	public fun eyeBySide(side: String): EyeLandmark? = eyes.firstOrNull { it.side == side }
+}
+
+/** Convenience accessor for solidified Meta-Rig Landmarks carried on [RigIR.authoring]. */
+public val RigIR.landmarks: MetaRigLandmarks? get() = authoring.landmarks
 
 public data class SourceFile(
 	val id: String, val name: String, val path: String?, val format: String,

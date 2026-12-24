@@ -809,6 +809,7 @@ internal class WorkspaceStore(
             if (document.rigEdits.dynamicSurfaces.isNotEmpty()) putJsonArray("dynamicSurfaces") { document.rigEdits.dynamicSurfaces.forEach { add(RuntimeExtensionSpecs.surfaceToJson(it)) } }
             document.rigEdits.logicGraph?.takeIf { !it.isEmpty }?.let { put("logicGraph", RuntimeExtensionSpecs.logicGraphToJson(it)) }
             if (document.rigEdits.meshSeeds.isNotEmpty()) put("meshSeeds", JsonObject(document.rigEdits.meshSeeds.toSortedMap()))
+            document.rigEdits.landmarks?.let { put("landmarks", io.github.psd2live.document.MetaRigLandmarksJson.toJson(it)) }
 			putJsonArray("parameters") {
 				document.rigEdits.parameterEdits.forEach { edit ->
 					add(buildJsonObject {
@@ -964,6 +965,7 @@ internal class WorkspaceStore(
             dynamicSurfaces = rigEditObject.optionalArray("dynamicSurfaces").map { RuntimeExtensionSpecs.surfaceFromJson(it.jsonObject) },
             logicGraph = rigEditObject["logicGraph"]?.jsonObject?.let(RuntimeExtensionSpecs::logicGraphFromJson),
             meshSeeds = rigEditObject["meshSeeds"]?.jsonObject?.mapValues { it.value.jsonObject }.orEmpty(),
+            landmarks = rigEditObject["landmarks"]?.jsonObject?.let(io.github.psd2live.document.MetaRigLandmarksJson::fromJson),
 			parameterEdits = rigEditObject.optionalArray("parameters").map { element ->
 				val edit = element.jsonObject
 				RigParameterEdit(

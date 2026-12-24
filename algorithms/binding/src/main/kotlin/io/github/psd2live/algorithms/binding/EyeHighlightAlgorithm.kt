@@ -125,16 +125,20 @@ class EyeHighlightAlgorithm : ReadingModifierAlgorithmPlugin {
                 MeshShape(deltas, order, opacity, multiply, screen)
             } }) }
         val withHighlight = drawable.copy(shapes = shapes)
-        val lowered = BlendShapeLowering({ _, _ -> error("Eye highlight v2 cannot create a lowered head-turn carrier") }, checkpoint)
-            .lawful(model.copy(meshes = listOf(withHighlight)))
-        require(lowered.parameters == model.parameters) { "Eye highlight v2 requires bound head angles" }
-        val result = lowered.meshes.single()
         val priorOpacity = if (mesh.channels == channels || mesh.shapes.isEmpty()) opacity else {
             mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, rest)
         }
         val existing = if (priorOpacity == opacity) mesh.shapes else mesh.shapes.map { binding ->
             binding.copy(shapes = binding.shapes.map { it?.copy(opacity = opacity + (it.opacity - priorOpacity)) })
         }
+        var carrierRequested = false
+        val lowered = BlendShapeLowering({ _, _ -> carrierRequested = true; "__deferred_highlight_carrier__" }, checkpoint)
+            .lawful(model.copy(meshes = listOf(withHighlight)))
+        require(lowered.parameters == model.parameters) { "Eye highlight v2 requires bound head angles" }
+        if (carrierRequested) {
+            return mesh.copy(channels = channels, shapes = shapes + existing)
+        }
+        val result = lowered.meshes.single()
         return mesh.copy(offsets = result.offsets, channels = result.channels, shapes = result.shapes + existing)
     }
 

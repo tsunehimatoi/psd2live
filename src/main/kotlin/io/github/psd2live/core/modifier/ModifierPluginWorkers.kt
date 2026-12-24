@@ -518,7 +518,10 @@ internal object ModifierPluginWorkers {
             check(!closed) { "Algorithm plugin was stopped" }
             check(process.isAlive) { "Algorithm plugin process exited" }
             checkpoint()
-            val input = ModifierInputCache.project(rig, algorithm.reads + algorithm.writes)
+            val projectedInput = ModifierInputCache.project(rig, algorithm.reads + algorithm.writes)
+            val sendsLandmarks = "landmarks" in algorithm.reads || "landmarks" in algorithm.writes
+            val input = if (sendsLandmarks || projectedInput.authoring.landmarks == null) projectedInput
+                else projectedInput.copy(authoring = projectedInput.authoring.copy(landmarks = null))
             val cacheKey = entry.reference to instance.id
             val previousResult = readResults[cacheKey]
             val invalidation = when {
@@ -727,7 +730,10 @@ internal object ModifierPluginWorkers {
                 val projected = AlgorithmObjects.decode(objects, delta.getValue("mesh_order").jsonArray,
                     delta.getValue("deformer_order").jsonArray, ::readResponseBlob)
                 checkpoint()
-                val merged = ModifierInputCache.Patch(input, projected).apply(rig)
+                val rawMerged = ModifierInputCache.Patch(input, projected).apply(rig)
+                val merged = if (!sendsLandmarks && rig.authoring.landmarks != null && rawMerged.authoring.landmarks == null) {
+                    rawMerged.copy(authoring = rawMerged.authoring.copy(landmarks = rig.authoring.landmarks))
+                } else rawMerged
                 AlgorithmResultValidation.validate(merged)
                 ModifierPluginOutput.validate(rig, merged, instance, algorithm, declaredParameters)
             } ?: run {

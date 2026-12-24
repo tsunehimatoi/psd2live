@@ -20,13 +20,47 @@ internal class RigModifierSource(
     internal val atlas: PackedAtlas,
     internal val config: PipelineConfig,
     internal val layersByMesh: Map<String, String>,
-    copiedMeshes: Set<String> = emptySet(),
+    private val copiedMeshes: Set<String> = emptySet(),
     private val materialBase: PuppetModel,
     internal val meshCache: PreviewMeshCache = PreviewMeshCache(),
     internal val rawArtwork: io.github.psd2live.document.art.SourceArt = analysis.source,
 ) {
     fun resolveRasters(input: RigIR, outputs: List<ModifierRasterOutput>, checkpoint: () -> Unit): RigIR =
         RigModifierRasterAssets.attach(input, outputs, config, checkpoint)
+    private val initialLandmarks by lazy {
+        io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.capture(
+            analysis, config, layersByMesh, meshCache,
+        )
+    }
+    private val stageProjections = java.util.WeakHashMap<RigIR, RigModifierSource>()
+    private val rawDefinitionsByKey: Map<Pair<String, Int>, RigModifierDefinition> by lazy {
+        RigSourceModifiers.rawDefinitions(this).associateBy { it.type to it.version }
+    }
+
+    internal fun definitionFor(type: String, version: Int): RigModifierDefinition =
+        rawDefinitionsByKey.getValue(type to version)
+
+    // Returns a stage-scoped RigModifierSource reflecting live stageIr geometry and MetaRigLandmarks,
+    // or `this` identically when no spatial or landmark delta exists upstream.
+    internal fun forStage(stageIr: RigIR): RigModifierSource {
+        synchronized(sourceMemoLock) {
+            stageProjections[stageIr]?.let { return it }
+        }
+        val baseline = config.rigEdits.landmarks ?: initialLandmarks
+        val effectiveIr = if (stageIr.authoring.landmarks != null) stageIr
+            else stageIr.copy(authoring = stageIr.authoring.copy(landmarks = baseline))
+        val projectedAnalysis = io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.projectOntoAnalysis(
+            analysis, effectiveIr, layersByMesh, baseline,
+        )
+        val projected = if (projectedAnalysis === analysis) this else RigModifierSource(
+            projectedAnalysis, atlas, config, layersByMesh, copiedMeshes, materialBase, meshCache, rawArtwork,
+        )
+        synchronized(sourceMemoLock) {
+            stageProjections[stageIr] = projected
+        }
+        return projected
+    }
+
     internal val skeletonContext by lazy {
         RigBuildProfile.stage("skeleton: frame context") {
             RigBuilder.rigContext(analysis, config.copy(generateDeformers = false), meshCache)
@@ -164,6 +198,16 @@ internal class RigModifierSource(
 
     /** Packages [sourceArtworkViewV1] as a standalone [ModifierAlgorithmContext] under `source_artwork/1`. */
     fun sourceArtworkContext(): ModifierAlgorithmContext = sourceArtworkSnapshotV1.toContext()
+
+    // Stage-scoped source_artwork/1 snapshot reflecting live upstream stageIr geometry and landmarks.
+    fun sourceArtworkContext(stageIr: RigIR): ModifierAlgorithmContext {
+        val baseline = config.rigEdits.landmarks ?: initialLandmarks
+        val effectiveIr = if (stageIr.authoring.landmarks != null) stageIr
+            else stageIr.copy(authoring = stageIr.authoring.copy(landmarks = baseline))
+        return io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.projectSourceArtworkViewV1(
+            effectiveIr, sourceArtworkSnapshotV1, layersByMesh, baseline,
+        ).toContext()
+    }
 
     fun skinClipContext(instance: RigModifierInstance): ModifierAlgorithmContext {
         val clips = sourceClips
@@ -2106,7 +2150,7 @@ internal object RigSourceModifiers {
         ),
     )
 
-    fun definitions(source: RigModifierSource?): List<RigModifierDefinition> = listOf(1, 2).map { version ->
+    internal fun rawDefinitions(source: RigModifierSource?): List<RigModifierDefinition> = listOf(1, 2).map { version ->
         RigModifierDefinition(SCAFFOLD, version, exclusiveFamily = SCAFFOLD, appliedConfig = { it.config },
             validate = { _, instance ->
                 require(instance.config.keys.all { it in setOf("featureDisplacement", "corrections", "frontHairSway", "backHairSway") }) { "Unknown binding scaffold configuration" }
@@ -2123,6 +2167,28 @@ internal object RigSourceModifiers {
             changeWrites = setOf("mesh", "part", "deformer", "hierarchy"),
             authorContext = { requireNotNull(source).scaffoldContext(it) })
     } + partDefinitions(source) + RigLegacyBindings.specs.map { RigLegacyBindings.definition(it, source) }
+
+    fun definitions(source: RigModifierSource?): List<RigModifierDefinition> {
+        val raw = rawDefinitions(source)
+        if (source == null) return raw
+        return raw.map { def ->
+            def.copy(
+                irAuthorContext = { beforeIr, instance ->
+                    val staged = source.forStage(beforeIr)
+                    if (staged === source) def.authorContext(instance)
+                    else staged.definitionFor(def.type, def.version).authorContext(instance)
+                },
+                workerIrAuthorContext = def.workerAuthorContext?.let { workerFn ->
+                    { beforeIr, instance ->
+                        val staged = source.forStage(beforeIr)
+                        if (staged === source) workerFn(instance)
+                        else (staged.definitionFor(def.type, def.version).workerAuthorContext
+                            ?: staged.definitionFor(def.type, def.version).authorContext)(instance)
+                    }
+                },
+            )
+        }
+    }
 
     /** Version 2 retains the source hierarchy; version 1 keeps persisted per-mesh identities replayable. */
     fun deformerId(instance: RigModifierInstance, mesh: String, canonical: String, shared: Boolean = instance.type == SCAFFOLD && instance.version >= 2) =

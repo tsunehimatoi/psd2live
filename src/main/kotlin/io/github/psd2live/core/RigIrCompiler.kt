@@ -58,7 +58,8 @@ internal object RigIrCompiler {
             val evaluated = RigIrMapper.toIr(rig.puppet, physics = output.physics, clips = output.clips, parameterRoles = roles)
                 .copy(restPose = output.restPose)
             val assembled = assemble(analysis, atlas, rig, config, evaluated, authoredMeshOnly(config), tileArt, simulations = false, applyExtensions = !simulations)
-            return if (simulations) assembled.copy(advanced = modifierSimulations(rig, config, output, assembled, assembled.advanced)) else assembled
+            return if (simulations) assembled.copy(advanced = modifierSimulations(rig, config, output, assembled, assembled.advanced))
+                else CubismBlendShapes.lawfulIr(assembled)
         }
         val physicsGroups = PhysicsCatalog.active(analysis, config, rig.puppet.parameters.mapTo(linkedSetOf()) { it.id.raw }, rig.puppet)
         val puppet = io.github.psd2live.core.interior.InteriorLifecycle.exportModel(rig.puppet, config.rigEdits, physicsGroups)
@@ -68,7 +69,8 @@ internal object RigIrCompiler {
         val roles = generatedParameterRoles(ids, config)
         val generated = RigIrMapper.toIr(puppet, physics = physics, clips = clips(exported, config, physicsGroups, ids), parameterRoles = roles)
             .copy(restPose = restPoseOf(exported, config))
-        return assemble(analysis, atlas, exported, config, generated, config.meshOnly, tileArt, simulations)
+        val assembled = assemble(analysis, atlas, exported, config, generated, config.meshOnly, tileArt, simulations)
+        return if (simulations) assembled else CubismBlendShapes.lawfulIr(assembled)
     }
 
     /** Compile editable author content without consulting the legacy preset settings. */
@@ -84,7 +86,7 @@ internal object RigIrCompiler {
             clips = motions, parameterRoles = rig.authoredParameterRoles.filter { role -> role.parameters.all { it in available } }).copy(
             restPose = (if (meshOnly) legacyMouthRest(config) else emptyMap()) + rig.authoredRestPose.filterKeys { it in available },
         )
-        return assemble(analysis, atlas, rig, config, authored, meshOnly, tileArt, simulations = false, includeExpressions = false)
+        return assemble(analysis, atlas, rig, config, authored, meshOnly, tileArt, simulations = false, includeExpressions = false, syncLandmarks = false)
     }
 
     private fun authoredMeshOnly(config: PipelineConfig): Boolean {
@@ -127,13 +129,18 @@ internal object RigIrCompiler {
 
     private fun assemble(analysis: PipelineAnalysis, atlas: PackedAtlas, rig: BuiltRig, config: PipelineConfig,
                          base: RigIR, meshOnly: Boolean, tileArt: Boolean, simulations: Boolean,
-                         includeExpressions: Boolean = true, applyExtensions: Boolean = true): RigIR {
+                         includeExpressions: Boolean = true, applyExtensions: Boolean = true,
+                         syncLandmarks: Boolean = true): RigIR {
         val puppet = rig.puppet
         val baseAdvanced = advanced(rig, config, base, simulations).copy(
             expressions = if (meshOnly || !includeExpressions) emptyList() else RuntimeExtras.expressions(config.rigEdits, parameterIds(rig)),
             hitAreas = RuntimeExtras.hitAreas(puppet, analysis, rig.layerIdByDrawableId),
             pose = if (meshOnly) null else RuntimeExtras.pose(config.rigEdits, puppet.parts.mapTo(HashSet()) { it.id.raw }),
         )
+        val baseLandmarks = base.authoring.landmarks ?: config.rigEdits.landmarks
+        val syncedLandmarks = if (baseLandmarks == null || !syncLandmarks) baseLandmarks else {
+            io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.syncWithIr(base, baseLandmarks)
+        }
         return base.copy(
             textures = base.textures.copy(
                 pages = atlas.pages.parallelStream().map { TexturePage(it.width, it.height, Bytes.wrap(it.png)) }.toList(),
@@ -142,6 +149,7 @@ internal object RigIrCompiler {
                     TileArt(tile.raw, raster.width, raster.height, Bytes.wrap(raster.rgba))
                 } else if (config.rigEdits.modifierStack != null) rig.modifierRasterAssets else emptyList(),
             ),
+            authoring = if (syncedLandmarks == base.authoring.landmarks) base.authoring else base.authoring.copy(landmarks = syncedLandmarks),
             advanced = if (applyExtensions) applyRuntimeExtensions(base = base, config = config, meshOnly = meshOnly, advanced = baseAdvanced) else baseAdvanced,
             hitAreas = RigHitAreas.toIr(config.rigEdits.hitAreas),
         )

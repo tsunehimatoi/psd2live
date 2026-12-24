@@ -302,11 +302,39 @@ internal object WorkspaceDraftRebase {
                 logicGraph = mergeField("rigEdits.logicGraph", base.logicGraph, draft.logicGraph, next.logicGraph, conflicts),
                 colliders = mergeKeyedList("rigEdits.colliders", base.colliders, draft.colliders, next.colliders, conflicts) { it.id },
                 meshSeeds = mergeMap("rigEdits.meshSeeds", base.meshSeeds, draft.meshSeeds, next.meshSeeds, conflicts),
+                landmarks = mergeLandmarks(base.landmarks, draft.landmarks, next.landmarks, conflicts),
             )
         } catch (_: IllegalArgumentException) {
             while (conflicts.size > beforeConflictCount) conflicts.removeAt(conflicts.lastIndex)
             conflicts += "rigEdits"
             next
         }
+    }
+
+    private fun mergeLandmarks(
+        base: io.github.psd2live.format.model.MetaRigLandmarks?,
+        draft: io.github.psd2live.format.model.MetaRigLandmarks?,
+        next: io.github.psd2live.format.model.MetaRigLandmarks?,
+        conflicts: MutableList<String>,
+    ): io.github.psd2live.format.model.MetaRigLandmarks? {
+        if (draft == base) return next
+        if (next == base || draft == next) return draft
+        if (draft == null || next == null) {
+            conflicts += "rigEdits.landmarks"
+            return next
+        }
+        val b = base ?: next
+        return io.github.psd2live.format.model.MetaRigLandmarks(
+            faceCenterX = mergeField("rigEdits.landmarks.faceCenterX", b.faceCenterX, draft.faceCenterX, next.faceCenterX, conflicts),
+            faceCenterY = mergeField("rigEdits.landmarks.faceCenterY", b.faceCenterY, draft.faceCenterY, next.faceCenterY, conflicts),
+            headBounds = mergeField("rigEdits.landmarks.headBounds", b.headBounds, draft.headBounds, next.headBounds, conflicts),
+            headAlignment = mergeField("rigEdits.landmarks.headAlignment", b.headAlignment, draft.headAlignment, next.headAlignment, conflicts),
+            torsoBounds = mergeField("rigEdits.landmarks.torsoBounds", b.torsoBounds, draft.torsoBounds, next.torsoBounds, conflicts),
+            legsBounds = mergeField("rigEdits.landmarks.legsBounds", b.legsBounds, draft.legsBounds, next.legsBounds, conflicts),
+            standingY = mergeField("rigEdits.landmarks.standingY", b.standingY, draft.standingY, next.standingY, conflicts),
+            eyes = mergeKeyedList("rigEdits.landmarks.eyes", b.eyes, draft.eyes, next.eyes, conflicts) { it.side },
+            mouth = mergeField("rigEdits.landmarks.mouth", b.mouth, draft.mouth, next.mouth, conflicts),
+            meshes = mergeKeyedList("rigEdits.landmarks.meshes", b.meshes, draft.meshes, next.meshes, conflicts) { it.mesh },
+        )
     }
 }

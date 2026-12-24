@@ -192,10 +192,20 @@ internal class WorkspaceSourceImporter(
             val stack = built.config.rigEdits.modifierStack?.let(io.github.psd2live.core.modifier.RigModifierStack::fromJson)
             val seeds = RigMeshSeed.captureNeutral(built, RigMeshSeed.seedRecipeConfig(built.config, stack))
             val pinnedIds = RigMeshSeed.pinnedDrawableIds(built, built.config.rigEdits.splitDrawableIds, seeds)
-            if (seeds.isEmpty() && pinnedIds == built.config.rigEdits.splitDrawableIds) built.config.rigEdits
+            val layersByMesh = LinkedHashMap<String, String>(built.rig.layerIdByDrawableId)
+            for ((layerId, meshId) in pinnedIds) layersByMesh.putIfAbsent(meshId, layerId)
+            val solidifiedLandmarks = built.config.rigEdits.landmarks
+                ?: io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.capture(
+                    built.modifierAuthorAnalysis ?: built.analysis,
+                    built.config,
+                    layersByMesh,
+                )
+            if (seeds.isEmpty() && pinnedIds == built.config.rigEdits.splitDrawableIds &&
+                solidifiedLandmarks == built.config.rigEdits.landmarks) built.config.rigEdits
             else built.config.rigEdits.copy(
                 meshSeeds = if (seeds.isEmpty()) built.config.rigEdits.meshSeeds else seeds,
                 splitDrawableIds = pinnedIds,
+                landmarks = solidifiedLandmarks,
             )
         } else if (built.config.rigEdits.importedCmo3 == null && built.config.rigEdits.splitDrawableIds.isEmpty()) {
             val pinnedIds = RigMeshSeed.pinnedDrawableIds(built, built.config.rigEdits.splitDrawableIds, built.config.rigEdits.meshSeeds)

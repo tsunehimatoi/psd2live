@@ -26,6 +26,7 @@ data class PuppetModel(
 	val vertexGroups: List<VertexGroup> = emptyList(),
 	val bones: List<Bone> = emptyList(),
 	val surfaceSlices: List<SurfaceSlice> = emptyList(),
+	val landmarks: io.github.psd2live.format.model.MetaRigLandmarks? = null,
 ) {
 	val partById: Map<PartId, Part> by lazy { parts.associateBy { part -> part.id } }
 	val sliceById: Map<DrawableId, SurfaceSlice> by lazy { surfaceSlices.associateBy { slice -> slice.id } }

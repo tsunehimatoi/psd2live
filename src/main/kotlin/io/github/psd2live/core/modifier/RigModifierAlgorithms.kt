@@ -49,10 +49,13 @@ internal object RigModifierAlgorithms {
             val sourceArtworkContext: (() -> ModifierAlgorithmContext)? = source?.let { src ->
                 { src.sourceArtworkContext() }
             }
+            val irSourceArtworkContext: ((RigIR) -> ModifierAlgorithmContext)? = source?.let { src ->
+                { rig -> src.sourceArtworkContext(rig) }
+            }
             val workers = if (references?.isEmpty() == true && overlayPackages.isEmpty()) emptyList() else ModifierPluginCatalog.definitions(
                 captured = builtins, resolveRasters = resolveRasters, references = references, workerSession = workerSession,
                 overlayPackages = overlayPackages, referencePinsContext = referencePinsContext,
-                sourceArtworkContext = sourceArtworkContext)
+                sourceArtworkContext = sourceArtworkContext, irSourceArtworkContext = irSourceArtworkContext)
             RigModifierRegistry(builtins + workers)
         }
 

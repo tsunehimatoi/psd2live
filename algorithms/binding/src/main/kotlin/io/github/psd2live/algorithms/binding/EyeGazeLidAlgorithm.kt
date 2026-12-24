@@ -2,6 +2,7 @@ package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.meshSpaceMapping
 import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
@@ -26,9 +27,7 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
         require(preceding.none { it.capability == TYPE }) {
             "Lid gaze v2 cannot replace an earlier gaze binding on the same mesh"
         }
-        require(preceding.none { it.capability in coupled }) {
-            "Lid gaze v2 cannot compose with preceding coupled lid bindings"
-        }
+        val hasPrecedingCoupled = preceding.any { it.capability in coupled }
 
         val fits = fits(captured, checkpoint)
         if (fits.isEmpty() || captured.art.layers.none { it.tag == "EYELASH" }) return ModifierModelChanges()
@@ -58,8 +57,12 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
             val frame = material.frame.let { Bounds(it.left, it.top, it.right, it.bottom) }
             val side = Side.valueOf(layer.side)
             val mesh = requireNotNull(input.mesh(target.id)) { "Missing fitted lid: ${target.id}" }
-            require(mesh.parent == material.parent) { "Lid gaze v2 cannot migrate a fitted lid carrier: ${target.id}" }
-            val rigPositions = IncomingRigMesh.rigPositions(mesh, frame, material.parent, checkpoint)
+            val branch = input.parentsOfMesh(target.id)
+            val loweredCarrier = mesh.parent != material.parent
+            require(!loweredCarrier || (mesh.parent != null && (material.parent == null || branch.any { it.id == material.parent }))) {
+                "Lid gaze v2 cannot migrate a fitted lid carrier: ${target.id}"
+            }
+            val rigPositions = IncomingRigMesh.rigPositionsThroughCarrier(input, mesh, frame, material.parent, branch, checkpoint)
             val wide = preceding.lastOrNull { it.capability == "eye.wide" && target in it.targets }
             val smile = preceding.lastOrNull { it.capability == "eye.smile" && target in it.targets }
             val wideValues = wide?.config?.get("values")?.jsonObject.orEmpty()
@@ -87,20 +90,49 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
             } else motion.rigs[side]?.let { EyeModules.lidShapes(lid, side, rigPositions, frame, it, options, layer.id) }.orEmpty()
             val gaze = shapes(lidOptions)
             if (gaze.isEmpty()) return@mapNotNull null
-            val expected = if (side == Side.NONE) EyeModules.pairedLidGrid(lid, layer.id, rigPositions, frame, motion)
-            else EyeModules.lidGrid(lid, side, rigPositions, frame, motion.rigs.getValue(side), motion.options, layer.id)
-            require(mesh.offsets == expected || (expected != null &&
-                expected.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true })) {
-                "Lid gaze v2 cannot migrate edited or lowered lid geometry: ${target.id}"
+            if (!loweredCarrier) {
+                val expected = if (side == Side.NONE) EyeModules.pairedLidGrid(lid, layer.id, rigPositions, frame, motion)
+                else EyeModules.lidGrid(lid, side, rigPositions, frame, motion.rigs.getValue(side), motion.options, layer.id)
+                require(mesh.offsets == expected || (expected != null &&
+                    expected.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true })) {
+                    "Lid gaze v2 cannot migrate edited or lowered lid geometry: ${target.id}"
+                }
             }
-            // Shapes and captured topology share this unchanged parent-local frame. Ancestor
-            // motion (including the scaffold's neutral warps) composes after these local deltas;
-            // it need not map the undeformed vertices back onto the original PSD pixels.
             val previousShapes = neutralized(shapes(lidOptions.copy(gaze = false)), mesh, live)
-            require(shapesMatch(previousShapes, mesh.shapes)) {
-                "Lid gaze v2 cannot migrate edited or lowered lid shapes: ${target.id}"
+            if (!loweredCarrier && !hasPrecedingCoupled) {
+                require(shapesMatch(previousShapes, mesh.shapes)) {
+                    "Lid gaze v2 cannot migrate edited or lowered lid shapes: ${target.id}"
+                }
+                mesh to mesh.copy(shapes = neutralized(gaze, mesh, live))
+            } else {
+                val baseParamIds = previousShapes.mapTo(hashSetOf()) { it.parameter }
+                val gazeAdded = gaze.filter { it.parameter !in baseParamIds }
+                if (gazeAdded.isEmpty()) return@mapNotNull null
+                require(mesh.shapes.none { existing -> gazeAdded.any { it.parameter == existing.parameter } }) {
+                    "Lid gaze v2 cannot duplicate existing gaze shapes: ${target.id}"
+                }
+                val scaledAdded = if (!loweredCarrier) gazeAdded else {
+                    val carrierModel = RigIR(input.canvas, live, deformers = branch, meshes = listOf(mesh))
+                    val mapping = requireNotNull(meshSpaceMapping(carrierModel, emptyMap(), mesh.id))
+                    val corners = mapping.localToWorld(floatArrayOf(0f, 0f, 1f, 1f))
+                    val carrierW = kotlin.math.abs(corners[2] - corners[0]).coerceAtLeast(1e-4f)
+                    val carrierH = kotlin.math.abs(corners[3] - corners[1]).coerceAtLeast(1e-4f)
+                    val refW = if (material.parent == null) 1f else frame.width
+                    val refH = if (material.parent == null) 1f else frame.height
+                    val sx = refW / carrierW
+                    val sy = refH / carrierH
+                    gazeAdded.map { binding ->
+                        binding.copy(shapes = binding.shapes.map { form ->
+                            form?.let {
+                                MeshShape(Floats.wrap(FloatArray(it.deltas.size) { k ->
+                                    it.deltas[k] * (if (k % 2 == 0) sx else sy)
+                                }), it.drawOrder, it.opacity, it.multiply, it.screen)
+                            }
+                        })
+                    }
+                }
+                mesh to mesh.copy(shapes = mesh.shapes + neutralized(scaledAdded, mesh, live))
             }
-            mesh to mesh.copy(shapes = neutralized(gaze, mesh, live))
         }
 
         val links = input.parameterLinks
@@ -120,22 +152,39 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
                 require(carrier is Deformer.Warp)
                 independentGaze(carrier, side, fitted.config["tuning"]?.jsonObject.orEmpty())
             }
-        // Shared gaze is an ordinary grid axis on the upstream iris warp, so the same
-        // Cubism lowering used by the legacy binder must fold the lid's shared gaze.
         val carrierRefs = carriers.keys.mapNotNull(input::deformer)
         val byId = carrierUpdates.associateBy { it.before.id }
-        val branches = lids.mapNotNull { (mesh, _) -> mesh.parent?.let(input::deformer) }
+        val branches = lids.flatMap { (mesh, _) -> input.parentsOfMesh(mesh.id) }
         val contextDeformers = (carrierRefs + branches).distinctBy { it.id }
-        val model = RigIR(input.canvas, live.filterNot { it.id in declaredIds } + declared,
+        val allParams = live.filterNot { it.id in declaredIds } + declared
+        val model = RigIR(input.canvas, allParams,
             deformers = contextDeformers.map { byId[it.id]?.after ?: it })
+        val used = (lids.flatMap { (_, m) -> m.shapes.map { it.parameter } } +
+            model.deformers.flatMap { deformer -> when (deformer) {
+                is Deformer.Warp -> deformer.shapes.map { it.parameter }
+                is Deformer.Rotation -> deformer.shapes.map { it.parameter }
+            } }).toSet()
+        val witnesses = allParams.filter { !it.blend && it.id !in declaredIds && it.id in used }.map { parameter ->
+            val keys = listOf(parameter.min, parameter.default, parameter.max).distinct().sorted().toFloatArray()
+            Mesh(
+                id = "__gaze_axis_witness__:${parameter.id}",
+                name = parameter.id,
+                parent = null,
+                geometry = MeshGeometry(Floats.values(0f, 0f), Floats.values(0f, 0f), Ints.values()),
+                offsets = KeyGrid(
+                    listOf(KeyAxis(parameter.id, Floats.wrap(keys))),
+                    keys.indices.map { KeyCell(Ints.values(it), MeshOffsets(Floats.values(0f, 0f))) },
+                ),
+            )
+        }
         val localizedName = input.context.values.getValue("shapeName").jsonPrimitive.content
         val lowered = BlendShapeLowering({ _, name -> localizedName.replace("{meshName}", name) }, checkpoint)
-            .lawful(model.copy(meshes = lids.map { it.second }))
+            .lawful(model.copy(meshes = lids.map { it.second } + witnesses))
         val newCarriers = lowered.deformers.drop(contextDeformers.size)
         val remap = ModelIdRemap(deformers = newCarriers.associate { carrier ->
             carrier.id to ScaffoldBinding.deformerId(instance, "", carrier.id, shared = true)
         })
-        val updates = lids.zip(lowered.meshes).map { (lid, mesh) ->
+        val updates = lids.zip(lowered.meshes.take(lids.size)).map { (lid, mesh) ->
             val before = lid.first
             val after = remap.drawable(mesh)
             ModifierObjectUpdate(before, before.copy(parent = after.parent, geometry = after.geometry,

@@ -429,6 +429,7 @@ internal object RigIdConversion {
 				val nextDef = col.deformerId?.let { deformers[it] ?: it }
 				if (nextMesh == col.meshId && nextDef == col.deformerId) col else col.copy(meshId = nextMesh, deformerId = nextDef)
 			},
+			landmarks = if (meshes.isEmpty()) next.landmarks else next.landmarks?.let { MetaRigLandmarksJson.forwardMeshes(it, meshes) },
 		)
 	}
 }

@@ -313,6 +313,7 @@ object RigIrMapper {
 					vertexGroups = m.vertexGroups.map { g ->
 						cachedToIr(g) { IrVertexGroup(it.name, it.drawableId.raw, it.kind.jsonName, Floats.wrap(it.weights)) }
 					},
+					landmarks = m.landmarks,
 				),
 			)
 		}
@@ -375,6 +376,7 @@ object RigIrMapper {
 			},
 			bones = r.bones.map(::boneFromIr),
 			surfaceSlices = r.surfaceSlices.map(::surfaceSliceFromIr),
+			landmarks = r.authoring.landmarks,
 		)
 	}
 

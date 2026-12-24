@@ -184,6 +184,8 @@ internal object WorkspacePresetInitialization {
         }
         if (cliBindings != null) stack = cliBindings.bindings(model, stack)
         stack = stack.withSkeleton(skeleton)
+        val hadIncomingLandmarks = baseDocument.rigEdits.landmarks != null
+        var solidifiedLayersByMesh: Map<String, String> = model.baseRig.layerIdByDrawableId
         if (baseDocument.rigEdits.importedCmo3 == null) {
             val seedConfig = RigMeshSeed.seedRecipeConfig(configOf(baseDocument), stack)
             val fittedTags = RigMeshSeed.fittedLidTags(seedConfig)
@@ -206,11 +208,42 @@ internal object WorkspacePresetInitialization {
             val captured = if (layersToSeed.isNotEmpty()) RigMeshSeed.captureNeutral(model, seedConfig, pipeline.meshCache, layersToSeed) else emptyMap()
             val nextSeeds = if (captured.isEmpty()) existingSeeds else existingSeeds + captured
             val pinnedIds = RigMeshSeed.pinnedDrawableIds(model, baseDocument.rigEdits.splitDrawableIds, nextSeeds)
-            if (captured.isNotEmpty() || pinnedIds != baseDocument.rigEdits.splitDrawableIds) {
-                baseDocument = baseDocument.copy(rigEdits = baseDocument.rigEdits.copy(meshSeeds = nextSeeds, splitDrawableIds = pinnedIds))
+            val layersByMesh = LinkedHashMap<String, String>(model.baseRig.layerIdByDrawableId)
+            for ((layerId, meshId) in pinnedIds) layersByMesh.putIfAbsent(meshId, layerId)
+            solidifiedLayersByMesh = layersByMesh
+            val nextLandmarks = baseDocument.rigEdits.landmarks
+                ?: io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.capture(
+                    model.modifierAuthorAnalysis ?: model.analysis,
+                    configOf(baseDocument),
+                    layersByMesh,
+                    pipeline.meshCache,
+                    model.rig.modifierOutput,
+                )
+            if (captured.isNotEmpty() || pinnedIds != baseDocument.rigEdits.splitDrawableIds ||
+                nextLandmarks != baseDocument.rigEdits.landmarks) {
+                baseDocument = baseDocument.copy(rigEdits = baseDocument.rigEdits.copy(
+                    meshSeeds = nextSeeds,
+                    splitDrawableIds = pinnedIds,
+                    landmarks = nextLandmarks,
+                ))
             }
         }
         model = build("binding preview")
+        if (!hadIncomingLandmarks && baseDocument.rigEdits.importedCmo3 == null) {
+            val bindingIr = model.rig.modifierOutput
+            if (bindingIr != null) {
+                val anchoredLandmarks = io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.capture(
+                    model.modifierAuthorAnalysis ?: model.analysis,
+                    configOf(baseDocument),
+                    solidifiedLayersByMesh,
+                    pipeline.meshCache,
+                    bindingIr,
+                )
+                if (anchoredLandmarks != baseDocument.rigEdits.landmarks) {
+                    baseDocument = baseDocument.copy(rigEdits = baseDocument.rigEdits.copy(landmarks = anchoredLandmarks))
+                }
+            }
+        }
         if (choices.skeleton && skeleton == null) {
             skeleton = SkeletonAutoBuilder.build(model)
             stack = stack.withSkeleton(skeleton)
@@ -287,7 +320,7 @@ internal object WorkspacePresetInitialization {
     }
 
     internal fun freshSource(config: PipelineConfig): Boolean =
-        config.rigEdits.copy(modifierStack = null, meshSeeds = emptyMap(), splitDrawableIds = emptyMap()) == RigEditOverlay.Empty &&
+        config.rigEdits.copy(modifierStack = null, meshSeeds = emptyMap(), splitDrawableIds = emptyMap(), landmarks = null) == RigEditOverlay.Empty &&
             config.meshOverrides.isEmpty() && config.parentOverrides.isEmpty() &&
             !config.deferRig && config.rigPendingLayerIds.isEmpty()
 }

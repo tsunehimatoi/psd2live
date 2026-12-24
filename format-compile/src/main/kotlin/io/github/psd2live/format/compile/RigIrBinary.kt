@@ -20,7 +20,7 @@ import java.io.IOException
  * and so on - which DEFLATE compresses far better than interleaved floats; values and order are unchanged.
  */
 public object RigIrBinary {
-	public const val VERSION: Int = 10
+	public const val VERSION: Int = 11
 	/** The first version writing float arrays as byte planes. */
 	internal const val PLANAR_FLOATS: Int = 5
 	/** The first version with the rig's own hit areas ([RigIR.hitAreas]). */
@@ -31,6 +31,8 @@ public object RigIrBinary {
 	internal const val INTENSITY_MODULATORS: Int = 9
 	/** The first version with extended [AdvancedIR] fields (touch policies, logic graph, mesh/wall colliders, dynamic surfaces, extended collider/particle fields). */
 	internal const val ADVANCED_V2: Int = 10
+	/** The first version with solidified Meta-Rig Landmarks ([Authoring.landmarks]). */
+	internal const val META_RIG_LANDMARKS: Int = 11
 	private const val MAGIC = 0x50524952 // "PRIR"
 
 	private fun hasAdvancedV2Fields(a: AdvancedIR): Boolean =
@@ -49,6 +51,7 @@ public object RigIrBinary {
 			}
 
 	internal fun encodingVersion(ir: RigIR): Int = when {
+		ir.authoring.landmarks != null -> META_RIG_LANDMARKS
 		hasAdvancedV2Fields(ir.advanced) -> ADVANCED_V2
 		ir.meshes.any { mesh -> mesh.influences.any { it.intensityModulators.isNotEmpty() } } -> INTENSITY_MODULATORS
 		ir.bones.isNotEmpty() || ir.surfaceSlices.isNotEmpty() || ir.meshes.any { it.influences.isNotEmpty() } ||
@@ -482,6 +485,36 @@ public object RigIrBinary {
 				float(p.width); float(p.hardness); bool(p.closed); int(p.editLevel)
 			}
 			list(a.vertexGroups) { string(it.name); string(it.mesh); string(it.kind); floats(it.weights) }
+			if (version >= META_RIG_LANDMARKS) nullable(a.landmarks, ::metaRigLandmarks)
+		}
+
+		fun landmarkRect(r: LandmarkRect) { float(r.left); float(r.top); float(r.right); float(r.bottom) }
+
+		fun metaRigLandmarks(l: MetaRigLandmarks) {
+			float(l.faceCenterX); float(l.faceCenterY)
+			nullable(l.headBounds, ::landmarkRect)
+			nullable(l.headAlignment) { h ->
+				float(h.originX); float(h.originY); float(h.cosAngle); float(h.sinAngle); float(h.initialAngleZ)
+			}
+			nullable(l.torsoBounds, ::landmarkRect)
+			nullable(l.legsBounds, ::landmarkRect)
+			nullable(l.standingY, ::float)
+			list(l.eyes) { e ->
+				string(e.side)
+				nullable(e.whiteBounds, ::landmarkRect)
+				nullable(e.lashBounds, ::landmarkRect)
+				nullable(e.irisBounds, ::landmarkRect)
+				float(e.centroidX); float(e.centroidY)
+				nullable(e.centerline, ::floats)
+			}
+			nullable(l.mouth) { m ->
+				landmarkRect(m.apertureBounds); float(m.upperLipY); float(m.lowerLipY)
+			}
+			list(l.meshes) { m ->
+				string(m.mesh); nullable(m.layer, ::string); string(m.semanticTag); string(m.side)
+				nullable(m.role, ::string); nullable(m.group, ::string)
+				landmarkRect(m.restBounds); float(m.centroidX); float(m.centroidY)
+			}
 		}
 	}
 
@@ -835,6 +868,43 @@ public object RigIrBinary {
 				TargetCurve(target, float(), float(), segments(), nullable(::float), nullable(::float))
 			} else emptyList())
 
+		fun landmarkRect() = LandmarkRect(float(), float(), float(), float())
+
+		fun metaRigLandmarks() = MetaRigLandmarks(
+			faceCenterX = float(),
+			faceCenterY = float(),
+			headBounds = nullable(::landmarkRect),
+			headAlignment = nullable { HeadAlignmentLandmark(float(), float(), float(), float(), float()) },
+			torsoBounds = nullable(::landmarkRect),
+			legsBounds = nullable(::landmarkRect),
+			standingY = nullable(::float),
+			eyes = list {
+				EyeLandmark(
+					side = string(),
+					whiteBounds = nullable(::landmarkRect),
+					lashBounds = nullable(::landmarkRect),
+					irisBounds = nullable(::landmarkRect),
+					centroidX = float(),
+					centroidY = float(),
+					centerline = nullable(::floats),
+				)
+			},
+			mouth = nullable { MouthLandmark(landmarkRect(), float(), float()) },
+			meshes = list {
+				MeshLandmark(
+					mesh = string(),
+					layer = nullable(::string),
+					semanticTag = string(),
+					side = string(),
+					role = nullable(::string),
+					group = nullable(::string),
+					restBounds = landmarkRect(),
+					centroidX = float(),
+					centroidY = float(),
+				)
+			},
+		)
+
 		fun authoring() = Authoring(string(), bool(),
 			list {
 				SourceFile(string(), string(), nullable(::string), string(),
@@ -842,6 +912,7 @@ public object RigIrBinary {
 					nullable(::string), nullable { input.readLong() })
 			},
 			list { DeformPath(string(), string(), list { PathPoint(int(), int(), int(), float(), float(), float(), bool()) }, float(), float(), bool(), int()) },
-			list { VertexGroup(string(), string(), string(), floats()) })
+			list { VertexGroup(string(), string(), string(), floats()) },
+			if (version >= META_RIG_LANDMARKS) nullable(::metaRigLandmarks) else null)
 	}
 }

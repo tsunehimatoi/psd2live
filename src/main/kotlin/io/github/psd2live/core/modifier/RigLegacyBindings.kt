@@ -228,19 +228,28 @@ internal object RigLegacyBindings {
             spec.type == "eye.gaze-lid" -> object : ContextualModifierAlgorithmPlugin by io.github.psd2live.algorithms.binding.BindingTransitionAlgorithm(
                 io.github.psd2live.algorithms.binding.EyeGazeLidAlgorithm(),
                 io.github.psd2live.algorithms.binding.EyeGazeLidAlgorithm.VERSION), ModifierOptionalUpstream {
-                override val optionalUpstream = setOf(
-                    "eye.wide", "psd2live.native.core/eye-wide",
-                    "eye.smile", "psd2live.native.core/eye-smile",
-                    "eye.emotion", "psd2live.native.core/eye-emotion",
-                    "eye.aftershock", "psd2live.native.core/eye-aftershock",
-                    "brow.lid-coupling", "psd2live.native.core/brow-lid-coupling")
+                override val optionalUpstream = io.github.psd2live.algorithms.binding.EyeGazeLidAlgorithm.optionalUpstream + setOf(
+                    "psd2live.native.core/eye-wide",
+                    "psd2live.native.core/eye-smile",
+                    "psd2live.native.core/eye-emotion",
+                    "psd2live.native.core/eye-aftershock",
+                    "psd2live.native.core/brow-lid-coupling",
+                )
             }
             spec.type == "eye.highlight" -> io.github.psd2live.algorithms.binding.BindingTransitionAlgorithm(
                 io.github.psd2live.algorithms.binding.EyeHighlightAlgorithm(),
                 io.github.psd2live.algorithms.binding.EyeHighlightAlgorithm.VERSION)
-            spec.type == "eye.aftershock" -> io.github.psd2live.algorithms.binding.BindingTransitionAlgorithm(
+            spec.type == "eye.aftershock" -> object : ContextualModifierAlgorithmPlugin by io.github.psd2live.algorithms.binding.BindingTransitionAlgorithm(
                 io.github.psd2live.algorithms.binding.EyeAftershockAlgorithm(),
-                io.github.psd2live.algorithms.binding.EyeAftershockAlgorithm.VERSION)
+                io.github.psd2live.algorithms.binding.EyeAftershockAlgorithm.VERSION), ModifierOptionalUpstream {
+                override val optionalUpstream = io.github.psd2live.algorithms.binding.EyeAftershockAlgorithm.optionalUpstream + setOf(
+                    "psd2live.native.core/eye-wide",
+                    "psd2live.native.core/eye-smile",
+                    "psd2live.native.core/eye-emotion",
+                    "psd2live.native.core/eye-gaze-lid",
+                    "psd2live.native.core/brow-lid-coupling",
+                )
+            }
             spec.type == "brow/fitted" -> object : ContextualModifierAlgorithmPlugin by io.github.psd2live.algorithms.binding.BindingTransitionAlgorithm(
                 io.github.psd2live.algorithms.binding.BrowFittedAlgorithm(), 1), ModifierOptionalUpstream {
                 override val optionalUpstream = setOf("eye/fitted", "eye")
@@ -257,9 +266,20 @@ internal object RigLegacyBindings {
                 io.github.psd2live.algorithms.binding.BrowSpringAlgorithm.VERSION), ModifierOptionalUpstream {
                 override val optionalUpstream = setOf("eye/fitted", "brow.shape", "psd2live.native.core/brow-shape")
             }
-            spec.type == "brow.lid-coupling" -> io.github.psd2live.algorithms.binding.BindingTransitionAlgorithm(
+            spec.type == "brow.lid-coupling" -> object : ContextualModifierAlgorithmPlugin by io.github.psd2live.algorithms.binding.BindingTransitionAlgorithm(
                 io.github.psd2live.algorithms.binding.BrowLidAlgorithm(),
-                io.github.psd2live.algorithms.binding.BrowLidAlgorithm.VERSION)
+                io.github.psd2live.algorithms.binding.BrowLidAlgorithm.VERSION), ModifierOptionalUpstream {
+                override val optionalUpstream = io.github.psd2live.algorithms.binding.BrowLidAlgorithm.optionalUpstream + setOf(
+                    "psd2live.native.core/eye-wide",
+                    "psd2live.native.core/eye-smile",
+                    "psd2live.native.core/eye-emotion",
+                    "psd2live.native.core/eye-gaze-lid",
+                    "psd2live.native.core/eye-aftershock",
+                    "psd2live.native.core/brow-shape",
+                    "psd2live.native.core/brow-spring",
+                    "psd2live.native.core/brow-blink",
+                )
+            }
             spec.type == "brow.blink" -> object : ContextualModifierAlgorithmPlugin by io.github.psd2live.algorithms.binding.BindingTransitionAlgorithm(
                 io.github.psd2live.algorithms.binding.BrowBlinkAlgorithm(),
                 io.github.psd2live.algorithms.binding.BrowBlinkAlgorithm.VERSION), ModifierOptionalUpstream {

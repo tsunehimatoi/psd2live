@@ -34,9 +34,6 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
         require(preceding.none { it.capability == TYPE }) {
             "Blink aftershock v2 cannot replace an earlier aftershock on the same mesh"
         }
-        require(preceding.none { it.capability in coupled }) {
-            "Blink aftershock v2 cannot compose with preceding coupled lid bindings"
-        }
 
         val fits = fits(captured, checkpoint)
         if (fits.isEmpty() || captured.art.layers.none { it.tag == "EYELASH" }) return ModifierModelChanges()
@@ -72,12 +69,12 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
             val frame = material.frame.let { Bounds(it.left, it.top, it.right, it.bottom) }
             val side = Side.valueOf(layer.side)
             val mesh = requireNotNull(input.mesh(target.id)) { "Missing fitted lid: ${target.id}" }
-            val geometry = requireNotNull(mesh.geometry)
+            requireNotNull(mesh.geometry)
+            val branch = input.parentsOfMesh(target.id)
             val loweredCarrier = mesh.parent != material.parent
-            require(!loweredCarrier || (mesh.parent != null && input.deformer(mesh.parent!!)?.parent == material.parent)) {
+            require(!loweredCarrier || (mesh.parent != null && (material.parent == null || branch.any { it.id == material.parent }))) {
                 "Blink aftershock v2 cannot migrate a fitted lid carrier: ${target.id}"
             }
-            val branch = input.parentsOfMesh(target.id)
             val rigPositions = IncomingRigMesh.rigPositionsThroughCarrier(
                 input, mesh, frame, material.parent, branch, checkpoint,
             )

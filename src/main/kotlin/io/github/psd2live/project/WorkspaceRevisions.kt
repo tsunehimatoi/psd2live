@@ -20,7 +20,7 @@ import java.security.MessageDigest
  */
 internal object WorkspaceRevisions {
 	private const val FORMAT_TAG = "psd2live-canonical-revision-v2"
-	private const val EXPECTED_OVERLAY_FIELDS = 35
+	private const val EXPECTED_OVERLAY_FIELDS = 36
 
 	init {
 		val actualOverlayFields = RigEditOverlay::class.java.declaredFields.count {
@@ -319,6 +319,11 @@ internal object WorkspaceRevisions {
 		val sortedSeeds = rig.meshSeeds.toSortedMap()
 		writeInt(sortedSeeds.size)
 		for ((k, v) in sortedSeeds) { writeString(k); writeJson(v) }
+		val lm = rig.landmarks
+		if (lm == null) writeByte(0) else {
+			writeByte(1)
+			writeJson(io.github.psd2live.document.MetaRigLandmarksJson.toJson(lm))
+		}
 	}
 
 	private fun CanonicalWriter.writeSourceArt(source: SourceArt) {
@@ -434,7 +439,7 @@ internal object WorkspaceRevisions {
 		}
 	}
 
-	/** Caches canonical non-journal overlay bytes by the reference identity of [RigEditOverlay]'s 34 non-journal fields. */
+	/** Caches canonical non-journal overlay bytes by the reference identity of [RigEditOverlay]'s 35 non-journal fields. */
 	private object OverlayPrefixCache {
 		class Entry(val values: Array<Any?>, val bytes: ByteArray)
 
@@ -449,6 +454,7 @@ internal object WorkspaceRevisions {
 			rig.motionClips, rig.motionSources, rig.motionPresets, rig.simEdits, rig.interiorEffects,
 			rig.hitAreas, rig.expressions, rig.pose, rig.modifierStack, rig.touchPolicies,
 			rig.meshColliders, rig.dynamicSurfaces, rig.logicGraph, rig.colliders, rig.meshSeeds,
+			rig.landmarks,
 		)
 
 		private fun same(a: Any?, b: Any?): Boolean = a === b || ((a is Number || a is Boolean || a is Char) && a == b)

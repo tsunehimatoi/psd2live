@@ -9,7 +9,8 @@ internal object ModifierPluginCatalog {
                     workerSession: ModifierPluginWorkers.Session? = null,
                     overlayPackages: List<InstalledModifierPlugin> = emptyList(),
                     referencePinsContext: (() -> ModifierAlgorithmContext)? = null,
-                    sourceArtworkContext: (() -> ModifierAlgorithmContext)? = null): List<RigModifierDefinition> {
+                    sourceArtworkContext: (() -> ModifierAlgorithmContext)? = null,
+                    irSourceArtworkContext: ((io.github.psd2live.format.model.RigIR) -> ModifierAlgorithmContext)? = null): List<RigModifierDefinition> {
         val defaults = store.defaultPackages().mapTo(HashSet()) { it.reference }
         val devResolved = if (references == null) emptyList() else references.mapNotNull { store.findRunnable(it) }
         val candidates = (overlayPackages + devResolved + store.runnablePackages()).distinctBy { it.reference }
@@ -65,6 +66,9 @@ internal object ModifierPluginCatalog {
                 adapter.copy(type = type, pluginReference = entry.reference, plugin = worker,
                     parameters = { adaptedParameters(native(it)) },
                     authorContext = { (adapter.workerAuthorContext ?: adapter.authorContext)(native(it)) },
+                    irAuthorContext = (adapter.workerIrAuthorContext ?: adapter.irAuthorContext)?.let { fn ->
+                        { rig, it -> fn(rig, native(it)) }
+                    },
                     validate = { rig, instance -> adapter.validate(rig, native(instance)) },
                     providers = { adapter.providers(native(it)) },
                     resolveParameter = { instance, before, declared -> adapter.resolveParameter(native(instance), before, declared) },
@@ -87,6 +91,11 @@ internal object ModifierPluginCatalog {
                         ({ _: RigModifierInstance -> sourceArtworkContext() })
                     else -> ({ _: RigModifierInstance -> ModifierAlgorithmContext.Empty })
                 }
+                val standaloneIrAuthorCtx: ((io.github.psd2live.format.model.RigIR, RigModifierInstance) -> ModifierAlgorithmContext)? = when {
+                    algorithm.authorContext == SourceArtworkAbiV1.SCHEMA && irSourceArtworkContext != null ->
+                        ({ rig: io.github.psd2live.format.model.RigIR, _: RigModifierInstance -> irSourceArtworkContext(rig) })
+                    else -> null
+                }
                 RigModifierDefinition(type, algorithm.version, requires = algorithm.requires, provides = algorithm.provides,
                 references = { before, after, _ -> ModifierPluginOutput.sidecars(before, after) },
                 parameters = { algorithm.parameters.map { it.definition() } },
@@ -97,7 +106,8 @@ internal object ModifierPluginCatalog {
                 },
                 pluginReference = entry.reference, plugin = worker, cacheReads = algorithm.reads + algorithm.writes,
                 dagReads = algorithm.reads, dagWrites = algorithm.writes,
-                upstreamInputs = algorithm.contextVersion >= 2, authorContext = standaloneAuthorCtx)
+                upstreamInputs = algorithm.contextVersion >= 2, authorContext = standaloneAuthorCtx,
+                irAuthorContext = standaloneIrAuthorCtx)
             }
         }.map { it.copy(defaultSelection = entry.reference in defaults) } }
     }

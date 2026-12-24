@@ -142,7 +142,26 @@ class MouthCheekLidAlgorithm : ReadingModifierAlgorithmPlugin {
             val order = drawable.channels.scalarAt(Channel.DRAW_ORDER, drawable.drawOrder, atDefault)
             val multiply = drawable.channels.colorAt(Channel.MULTIPLY_COLOR, drawable.multiply, atDefault)
             val screen = drawable.channels.colorAt(Channel.SCREEN_COLOR, drawable.screen, atDefault)
-            val newShapes = shapes.map { shape -> shape.copy(shapes = shape.shapes.map { form ->
+            val loweredCarrier = mesh.parent != material.parent
+            val scaledShapes = if (!loweredCarrier) shapes else {
+                val corners = mapping.localToWorld(floatArrayOf(0f, 0f, 1f, 1f))
+                val carrierW = kotlin.math.abs(corners[2] - corners[0]).coerceAtLeast(1e-4f)
+                val carrierH = kotlin.math.abs(corners[3] - corners[1]).coerceAtLeast(1e-4f)
+                val refW = if (material.parent == null) 1f else frame.width
+                val refH = if (material.parent == null) 1f else frame.height
+                val sx = refW / carrierW
+                val sy = refH / carrierH
+                shapes.map { binding ->
+                    binding.copy(shapes = binding.shapes.map { form ->
+                        form?.let {
+                            MeshShape(Floats.wrap(FloatArray(it.deltas.size) { k ->
+                                it.deltas[k] * (if (k % 2 == 0) sx else sy)
+                            }), it.drawOrder, it.opacity, it.multiply, it.screen)
+                        }
+                    })
+                }
+            }
+            val newShapes = scaledShapes.map { shape -> shape.copy(shapes = shape.shapes.map { form ->
                 form?.let { MeshShape(it.deltas, order, opacity, multiply, screen) }
             }) }
             // This is a local lowering pass. Ordinary axes may be keyed on meshes outside

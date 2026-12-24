@@ -223,7 +223,13 @@ internal data class AppliedModifierNode(
                 renderRoot = field(before.renderRoot, after.renderRoot, current.renderRoot),
                 textures = field(before.textures, after.textures, current.textures),
                 restPose = field(before.restPose, after.restPose, current.restPose),
-                authoring = field(before.authoring, after.authoring, current.authoring),
+                authoring = field(
+                    before.authoring.copy(landmarks = null),
+                    after.authoring.copy(landmarks = null),
+                    current.authoring.copy(landmarks = null),
+                ).copy(
+                    landmarks = field(before.authoring.landmarks, after.authoring.landmarks, current.authoring.landmarks),
+                ),
                 advanced = field(before.advanced, after.advanced, current.advanced),
                 hitAreas = field(before.hitAreas, after.hitAreas, current.hitAreas),
             )

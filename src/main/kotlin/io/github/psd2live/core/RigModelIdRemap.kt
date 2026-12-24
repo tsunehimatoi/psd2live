@@ -161,6 +161,10 @@ internal class RigModelIdRemap(
 		vertexGroups = if (drawables.isEmpty()) value.vertexGroups else value.vertexGroups.map { it.copy(drawableId = drawable(it.drawableId)) },
 		bones = if (value.bones.isEmpty() || (deformers.isEmpty() && parts.isEmpty() && parameters.isEmpty())) value.bones else value.bones.map(::bone),
 		surfaceSlices = if (value.surfaceSlices.isEmpty() || (drawables.isEmpty() && parts.isEmpty() && parameters.isEmpty())) value.surfaceSlices else value.surfaceSlices.map(::surfaceSlice),
+		landmarks = if (drawables.isEmpty() || value.landmarks == null) value.landmarks else io.github.psd2live.document.MetaRigLandmarksJson.forwardMeshes(
+			value.landmarks,
+			drawables.entries.associate { it.key.raw to it.value.raw },
+		),
 	)
 }
 

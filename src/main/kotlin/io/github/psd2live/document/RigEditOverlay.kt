@@ -200,6 +200,8 @@ data class RigEditOverlay(
     val colliders: List<RigCollider> = emptyList(),
     /** Solidified neutral base meshes keyed by source layer ID so reopening never re-runs procedural meshing. */
     val meshSeeds: Map<String, JsonObject> = emptyMap(),
+    /** Solidified Meta-Rig Landmarks anchored in canvas rest space so modifiers evaluate purely from IR + Landmarks. */
+    val landmarks: io.github.psd2live.format.model.MetaRigLandmarks? = null,
 ) {
 	init {
         modifierStack?.let({ RigModifierHooks.validator?.invoke(it) })

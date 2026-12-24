@@ -137,7 +137,7 @@ internal object MerkleTreeV3 {
 	)
 	private val rigDedicatedKeys = setOf(
 		"importedCmo3", "modifierStack", "physics", "warps", "swings", "interiorEffects",
-		"keyformSets", "hitAreas", "simulations", "authoringJournal", "meshSeeds",
+		"keyformSets", "hitAreas", "simulations", "authoringJournal", "meshSeeds", "landmarks",
 	) + clipKeys
 
 	private const val JOURNAL = "authoringJournal"
@@ -241,6 +241,10 @@ internal object MerkleTreeV3 {
 				}
 				rigEntries["meshSeeds"] = putTree("rig/meshSeeds", seedEntries)
 				schemas[ProjectSchemaRegistry.RIG_MESH_SEEDS] = 1
+			}
+			(rig["landmarks"] as? JsonObject)?.let { landmarks ->
+				rigEntries["landmarks"] = putJsonBlob("rig/landmarks", landmarks, preferBinaryFloat = true)
+				schemas[ProjectSchemaRegistry.RIG_LANDMARKS] = 1
 			}
 
 			// 4. physics, warps, swings, hitAreas (float arrays auto-shuffled when present)
@@ -468,6 +472,7 @@ internal object MerkleTreeV3 {
 				}
 				rig["meshSeeds"] = JsonObject(map)
 			}
+			rigEntries["landmarks"]?.let { rig["landmarks"] = readJsonElement(it, store) }
 			rigEntries["physics"]?.let { rig["physics"] = readJsonElement(it, store) }
 			rigEntries["warps"]?.let { rig["warps"] = readJsonElement(it, store) }
 			rigEntries["swings"]?.let { rig["swings"] = readJsonElement(it, store) }

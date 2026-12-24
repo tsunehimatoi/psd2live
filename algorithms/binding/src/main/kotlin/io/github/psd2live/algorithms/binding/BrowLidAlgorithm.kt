@@ -101,11 +101,13 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
                 else !parameter.blend && parameter.default == 0f && parameter.min == -1f && parameter.max == 1f &&
                     (id.endsWith("Angle") || browMeshes.any { other -> other.offsets?.axes.orEmpty().any { it.parameter == id } })
             }) { "Brow and lid v2 requires ordinary fitted brow axes" }
+            val liveShapes = shapes.filter { input.parameter(it.parameter) != null }
+            if (liveShapes.isEmpty()) return@mapNotNull null
             val nativeId = nativeIds.getValue(target.id).jsonPrimitive.content
             val model = RigIR(input.canvas, parameters, meshes = listOf(mesh.copy(id = nativeId)) + browMeshes,
                 deformers = branch)
             val drawable = model.meshes.first()
-            val scaledShapes = if (!loweredCarrier) shapes else {
+            val scaledShapes = if (!loweredCarrier) liveShapes else {
                 val mapping = requireNotNull(meshSpaceMapping(model, emptyMap(), drawable.id))
                 val corners = mapping.localToWorld(floatArrayOf(0f, 0f, 1f, 1f))
                 val carrierW = kotlin.math.abs(corners[2] - corners[0]).coerceAtLeast(1e-4f)
@@ -114,7 +116,7 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
                 val refH = if (material.parent == null) 1f else frame.height
                 val sx = refW / carrierW
                 val sy = refH / carrierH
-                shapes.map { binding ->
+                liveShapes.map { binding ->
                     binding.copy(shapes = binding.shapes.map { form ->
                         form?.let {
                             MeshShape(Floats.wrap(FloatArray(it.deltas.size) { k ->
@@ -129,10 +131,24 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
             val restOrder = drawable.channels.scalarAt(Channel.DRAW_ORDER, drawable.drawOrder, atDefault)
             val restMultiply = drawable.channels.colorAt(Channel.MULTIPLY_COLOR, drawable.multiply, atDefault)
             val restScreen = drawable.channels.colorAt(Channel.SCREEN_COLOR, drawable.screen, atDefault)
+            val newShapes = scaledShapes.map { shape -> shape.copy(shapes = shape.shapes.map { form ->
+                form?.let { MeshShape(it.deltas, restOrder, restOpacity, restMultiply, restScreen) }
+            }) }
+            val used = ((drawable.shapes + newShapes).map { it.parameter } +
+                model.deformers.flatMap { deformer -> when (deformer) {
+                    is Deformer.Warp -> deformer.shapes.map { it.parameter }
+                    is Deformer.Rotation -> deformer.shapes.map { it.parameter }
+                } }).toSet()
+            val witnesses = parameters.filter { !it.blend && it.id in used }.map { parameter ->
+                val keys = listOf(parameter.min, parameter.default, parameter.max).distinct().sorted().toFloatArray()
+                drawable.copy(id = "$nativeId:axis:${parameter.id}",
+                    parent = null, shapes = emptyList(), channels = emptyMap(),
+                    offsets = KeyGrid(
+                        listOf(KeyAxis(parameter.id, Floats.wrap(keys))),
+                        keys.indices.map { KeyCell(Ints.values(it), MeshOffsets(Floats.wrap(FloatArray(geometry.positions.size)))) }))
+            }
             val lowered = lowering.lawful(model.copy(meshes = listOf(drawable.copy(
-                shapes = drawable.shapes + scaledShapes.map { shape -> shape.copy(shapes = shape.shapes.map { form ->
-                    form?.let { MeshShape(it.deltas, restOrder, restOpacity, restMultiply, restScreen) }
-                }) })) + model.meshes.drop(1)))
+                shapes = drawable.shapes + newShapes)) + model.meshes.drop(1) + witnesses))
             val added = lowered.deformers.drop(model.deformers.size)
             val remap = ModelIdRemap(deformers = added.associate {
                 it.id to ScaffoldBinding.deformerId(instance, target.id, it.id, shared = true)
@@ -156,8 +172,9 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
         const val VERSION = 2
         const val ENTRYPOINT = "builtin.62726f772e6c69642d636f75706c696e67.v2/coupling"
         val WRITES = setOf("mesh", "deformer")
-        private val unsupported = setOf(TYPE, "face/fitted", "face.depth-turn", "eye.gaze-lid", "mouth.cheek-lid")
-        val optionalUpstream = unsupported + setOf("brow.shape", "brow.spring", "brow.blink", "eye.smile",
+        private val unsupported = setOf(TYPE)
+        val optionalUpstream = setOf(TYPE, "face/fitted", "face.depth-turn", "eye.gaze-lid", "mouth.cheek-lid",
+            "brow.shape", "brow.spring", "brow.blink", "eye.smile",
             "eye.wide", "eye.squash", "eye.lid-fade", "eye.highlight", "eye.emotion", "eye.aftershock")
 
         private fun knob(config: JsonObject, name: String, default: Float, range: ClosedFloatingPointRange<Float>) =
