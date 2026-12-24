@@ -1,10 +1,10 @@
 package io.github.psd2live.i18n
 
+import io.github.psd2live.util.AppPreferences
 import java.text.MessageFormat
 import java.util.Locale
 import java.util.MissingResourceException
 import java.util.ResourceBundle
-import java.util.prefs.Preferences
 
 enum class AppLanguage(
 	val tag: String,
@@ -30,7 +30,7 @@ enum class AppLanguage(
 object I18n {
 	private const val BUNDLE_NAME = "i18n.Messages"
 	private const val PREFERENCE_KEY = "language"
-	private val preferences by lazy { Preferences.userNodeForPackage(I18n::class.java) }
+	private val preferences by lazy { AppPreferences.userNodeForPackage(I18n::class.java) }
 
 	private data class State(val language: AppLanguage, val bundle: ResourceBundle)
 

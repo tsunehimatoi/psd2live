@@ -27,6 +27,7 @@ import java.security.MessageDigest
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
+import io.github.psd2live.util.AppPreferences
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -61,7 +62,7 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
                                    private val inProcessRuntime: InProcessPluginRuntime = InProcessPluginRuntime.shared) {
     companion object {
         val shared by lazy {
-            val prefs = Preferences.userRoot().node("io.github.psd2live.settings/algorithm-plugins")
+            val prefs = AppPreferences.userRoot().node("io.github.psd2live.settings/algorithm-plugins")
             ModifierPluginStore(Path.of(prefs.get("directory", Path.of(System.getProperty("user.home"), ".psd2live", "plugins").toString())), prefs,
                 bundledWorkers = true)
         }

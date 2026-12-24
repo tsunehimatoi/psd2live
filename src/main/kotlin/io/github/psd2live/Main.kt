@@ -389,6 +389,7 @@ private fun runGui(
 		watchdog.arm()
 		// A JVM shutdown hook runs on SIGTERM/Ctrl+C/logoff and never runs on a native GPU crash (SIGSEGV/AV).
 		runCatching { AppSettings.finishGraphicsStartupSession() }
+		runCatching { io.github.psd2live.util.AppPreferences.flushAll() }
 		shutdown()
 	}, "psd2live-shutdown-hook")
 	Runtime.getRuntime().addShutdownHook(shutdownHook)
@@ -704,6 +705,7 @@ private fun runGui(
 	if (status == 0 && (quitByUser.get() || companionMode)) {
 		runCatching { AppSettings.finishCanvasBackgroundSession() }.onFailure { it.printStackTrace() }
 	}
+	runCatching { io.github.psd2live.util.AppPreferences.flushAll() }
 	runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
 	instanceLock?.close()
 	// AWT, Skiko and pooled threads would otherwise keep the JVM alive.

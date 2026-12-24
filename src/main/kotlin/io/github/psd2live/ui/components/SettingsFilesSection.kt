@@ -20,6 +20,7 @@ import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.utils.DesktopUtils
+import io.github.psd2live.util.AppPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,18 +39,13 @@ internal object AppDataFolders {
 	val headlessStore: Path get() = Path.of(System.getProperty("user.home"), "psd2live-mcp")
 	val temp: Path get() = Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize()
 
-	/**
-	 * Where the settings live: Java Preferences, whose store depends on the system, under the `io/github/psd2live`
-	 * and `io.github.psd2live.*` nodes. Not a folder to open, so the page shows it as text.
-	 */
-	val preferences: String get() {
-		val os = System.getProperty("os.name").orEmpty().lowercase()
-		return when {
-			os.contains("win") -> "HKEY_CURRENT_USER\\Software\\JavaSoft\\Prefs"
-			os.contains("mac") -> "~/Library/Preferences/com.apple.java.util.prefs.plist"
-			else -> "~/.java/.userPrefs"
-		}
-	}
+	/** The active file-backed preferences file, or null when running in temporary memory or platform store. */
+	val preferencesFile: Path? get() = AppPreferences.storageFile()
+
+	/** Where settings currently live: `preferences.json` path (default), temporary in-memory, or platform store. */
+	val preferences: String get() = AppPreferences.storageLocationDescription(
+		memoryLabel = tr("settings.files.data.preferences.memory"),
+	)
 
 	/**
 	 * What earlier runs left in the system's temporary folder: the preview, download, upscale and motion sample
@@ -119,10 +115,18 @@ internal fun SettingsFilesSection(state: PSD2LiveState, viewModel: PSD2LiveViewM
 		FolderRow(tr("settings.files.data.assetBridgeCache"), AppDataFolders.assetBridgeCache, clearable = true)
 		FolderRow(tr("settings.files.data.headlessStore"), AppDataFolders.headlessStore)
 		TempLeftoversRow()
+		val prefsFile = AppDataFolders.preferencesFile
+		val prefsDisplay = AppDataFolders.preferences
 		EntryRow(
 			label = tr("settings.files.data.preferences"),
-			value = AppDataFolders.preferences,
-			open = RowAction(tr("dialog.agent.copy")) { DesktopUtils.copyToClipboard(AppDataFolders.preferences) },
+			value = prefsDisplay,
+			open = if (prefsFile != null && prefsFile.parent != null) {
+				RowAction(tr("settings.files.open"), Files.isDirectory(prefsFile.parent)) {
+					DesktopUtils.openDirectory(prefsFile.parent)
+				}
+			} else {
+				RowAction(tr("dialog.agent.copy")) { DesktopUtils.copyToClipboard(prefsDisplay) }
+			},
 		)
 		SettingsHint(tr("settings.files.data.clearHint"))
 	}

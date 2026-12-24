@@ -68,4 +68,26 @@ class CanvasBackgroundRecoveryTest {
 		restarted.finish()
 		assertFalse(preferences.getBoolean("canvas_bg_desktop_pending", true))
 	}
+
+	@Test fun inaccessiblePreferencesDefaultsSafelyWithoutThrowing() {
+		val denied = object : java.util.prefs.AbstractPreferences(null, "") {
+			private fun fail(): Nothing = throw SecurityException("Access is denied")
+			override fun putSpi(key: String, value: String) = fail()
+			override fun getSpi(key: String): String? = fail()
+			override fun removeSpi(key: String) = fail()
+			override fun removeNodeSpi() = fail()
+			override fun keysSpi(): Array<String> = fail()
+			override fun childrenNamesSpi(): Array<String> = fail()
+			override fun childSpi(name: String): java.util.prefs.AbstractPreferences = fail()
+			override fun syncSpi() = fail()
+			override fun flushSpi() = fail()
+		}
+		val session = CanvasBackgroundRecovery(denied)
+		assertEquals(CanvasBackgroundKind.CHECKER, session.kind)
+		session.begin()
+		assertEquals(CanvasBackgroundKind.CHECKER, session.kind)
+		session.select(CanvasBackgroundKind.SOLID)
+		assertEquals(CanvasBackgroundKind.SOLID, session.kind)
+		session.finish()
+	}
 }

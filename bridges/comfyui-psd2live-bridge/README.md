@@ -7,7 +7,7 @@ Official ComfyUI custom nodes for exchanging Live2D layers, Straight RGBA textur
 - **Zero extra Python dependencies**: MCP communication uses only the Python standard library (`urllib`), and image/tensor helpers use only ComfyUI's built-in `numpy`, `Pillow`, and `torch`.
 - **Loopback-only security**: Endpoint validation strictly restricts requests to `http://127.0.0.1`, `http://localhost`, or `http://[::1]` so bearer tokens are never sent off-machine.
 - **Live2D Straight RGBA safety**: Includes Alpha Bleeding before RGB-only upscalers, clean Straight RGBA recombination with zeroed transparent RGB, automatic 16 MP clamping, and lightweight alignment drift detection.
-- **Cross-platform discovery**: Auto-discovers the active PSD2Live endpoint and token from environment variables, Windows Java Preferences registry, or `~/.psd2live/mcp-runtime.json` (with PID liveness verification).
+- **Cross-platform discovery**: Auto-discovers the active PSD2Live endpoint and token from environment variables, `~/.psd2live/preferences.json` (with legacy Windows Registry fallback), or `~/.psd2live/mcp-runtime.json` (with PID liveness verification).
 
 ## Installation
 
@@ -27,7 +27,7 @@ Start PSD2Live with its local Agent MCP server enabled (default `http://127.0.0.
 In **PSD2Live Connect**, leave `endpoint` and `token` empty for automatic discovery:
 
 1. `PSD2LIVE_MCP_ENDPOINT` / `PSD2LIVE_MCP_TOKEN` environment variables (if set)
-2. Windows Registry (`HKCU\Software\JavaSoft\Prefs\io\github\psd2live\agent`)
+2. `~/.psd2live/preferences.json` (or `PSD2LIVE_PREFS_DIR` / `PSD2LIVE_PREFS_FILE`, with fallback to legacy Windows Registry `HKCU\Software\JavaSoft\Prefs\io\github\psd2live\agent`)
 3. `~/.psd2live/mcp-runtime.json` (verified against the running process PID)
 
 ## Nodes

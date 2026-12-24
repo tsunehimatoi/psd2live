@@ -32,7 +32,7 @@ import java.time.Duration
 import java.util.Base64
 import java.util.Locale
 import java.util.UUID
-import java.util.prefs.Preferences
+import io.github.psd2live.util.AppPreferences
 
 internal const val CLI_EXIT_OK = 0
 internal const val CLI_EXIT_OPERATION_ERROR = 1
@@ -249,7 +249,7 @@ internal object McpTargetResolver {
 	}.getOrNull()
 
 	internal fun readSavedPreferencesToken(): String? = runCatching {
-		Preferences.userNodeForPackage(AgentMcpCredentials::class.java)
+		AppPreferences.userNodeForPackage(AgentMcpCredentials::class.java)
 			.get("agent_mcp_bearer_token", null)
 			?.trim()
 			?.takeIf { it.isNotEmpty() }

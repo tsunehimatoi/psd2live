@@ -2,6 +2,7 @@ package io.github.psd2live.agent
 
 import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.application.WorkspaceOperations
+import io.github.psd2live.util.AppPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,36 +33,46 @@ interface AgentMcpSettingsStore {
     fun save(settings: AgentMcpSettings)
 }
 
-/** Per-user Java preferences. The stdio proxy reads the token and port keys from the same node. */
+/** Per-user preferences. The stdio proxy reads the token and port keys from the same node. */
 class PreferencesAgentMcpSettingsStore(
-    private val preferences: Preferences = Preferences.userNodeForPackage(AgentMcpCredentials::class.java),
+    private val preferences: Preferences = AppPreferences.userNodeForPackage(AgentMcpCredentials::class.java),
 ) : AgentMcpSettingsStore {
+    @Volatile private var fallbackToken: String? = null
+
     override fun load(): AgentMcpSettings {
-        val token = preferences.get(TOKEN_KEY, null)?.takeIf(AgentMcpCredentials::isValidToken)
-            ?: AgentMcpCredentials.generateToken().also { preferences.put(TOKEN_KEY, it) }
-        val profile = AgentToolProfile.fromKey(preferences.get(PROFILE_KEY, null)) ?: AgentToolProfile.CORE
-        val shape = AgentToolShape.fromKey(preferences.get(SHAPE_KEY, null)) ?: AgentToolShape.fromProfile(profile)
-        val scope = AgentCapabilityScope.fromKey(preferences.get(SCOPE_KEY, null)) ?: AgentCapabilityScope.ALL
+        val token = runCatching { preferences.get(TOKEN_KEY, null) }.getOrNull()?.takeIf(AgentMcpCredentials::isValidToken)
+            ?: fallbackToken?.takeIf(AgentMcpCredentials::isValidToken)
+            ?: AgentMcpCredentials.generateToken().also { generated ->
+                fallbackToken = generated
+                runCatching { preferences.put(TOKEN_KEY, generated) }
+            }
+        val profile = AgentToolProfile.fromKey(runCatching { preferences.get(PROFILE_KEY, null) }.getOrNull()) ?: AgentToolProfile.CORE
+        val shape = AgentToolShape.fromKey(runCatching { preferences.get(SHAPE_KEY, null) }.getOrNull()) ?: AgentToolShape.fromProfile(profile)
+        val scope = AgentCapabilityScope.fromKey(runCatching { preferences.get(SCOPE_KEY, null) }.getOrNull()) ?: AgentCapabilityScope.ALL
         return AgentMcpSettings(
-            enabled = preferences.getBoolean(ENABLED_KEY, true),
-            port = preferences.getInt(PORT_KEY, DEFAULT_MCP_PORT).takeIf { it in 1024..65535 } ?: DEFAULT_MCP_PORT,
+            enabled = runCatching { preferences.getBoolean(ENABLED_KEY, true) }.getOrDefault(true),
+            port = runCatching { preferences.getInt(PORT_KEY, DEFAULT_MCP_PORT) }.getOrDefault(DEFAULT_MCP_PORT)
+                .takeIf { it in 1024..65535 } ?: DEFAULT_MCP_PORT,
             token = token,
             profile = shape.toLegacyProfile(),
             shape = shape,
             scope = scope,
-            strictScope = preferences.getBoolean(STRICT_SCOPE_KEY, false),
+            strictScope = runCatching { preferences.getBoolean(STRICT_SCOPE_KEY, false) }.getOrDefault(false),
         )
     }
 
     override fun save(settings: AgentMcpSettings) {
-        preferences.putBoolean(ENABLED_KEY, settings.enabled)
-        preferences.putInt(PORT_KEY, settings.port)
-        preferences.put(TOKEN_KEY, settings.token)
-        preferences.put(PROFILE_KEY, settings.shape.toLegacyProfile().key)
-        preferences.put(SHAPE_KEY, settings.shape.key)
-        preferences.put(SCOPE_KEY, settings.scope.key)
-        preferences.putBoolean(STRICT_SCOPE_KEY, settings.strictScope)
-        runCatching { preferences.flush() }
+        fallbackToken = settings.token
+        runCatching {
+            preferences.putBoolean(ENABLED_KEY, settings.enabled)
+            preferences.putInt(PORT_KEY, settings.port)
+            preferences.put(TOKEN_KEY, settings.token)
+            preferences.put(PROFILE_KEY, settings.shape.toLegacyProfile().key)
+            preferences.put(SHAPE_KEY, settings.shape.key)
+            preferences.put(SCOPE_KEY, settings.scope.key)
+            preferences.putBoolean(STRICT_SCOPE_KEY, settings.strictScope)
+            preferences.flush()
+        }
     }
 
     private companion object {

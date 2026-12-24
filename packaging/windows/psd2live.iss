@@ -31,9 +31,11 @@ AppUpdatesURL=https://github.com/tsunehimatoi/psd2live/releases
 AppCopyright=© 2026 PSD2Live. Licensed under GPL-3.0.
 VersionInfoVersion={#AppVersion}
 VersionInfoDescription=PSD2Live Setup
-; All users by default, as the MSI packages installed; the dialog or /CURRENTUSER installs for the current user only.
-PrivilegesRequired=admin
+; Let the user choose between current-user (no UAC, recommended) and all-users (UAC) on a fresh install.
+; Upgrades automatically reuse the existing install mode and folder (UsePreviousPrivileges=yes).
+PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline
+UsePreviousPrivileges=yes
 #if Arch == "arm64"
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
@@ -93,6 +95,14 @@ en.LegacyRemoveFailed=The installed PSD2Live %1 could not be removed (error %2).
 zh.LegacyRemoveFailed=无法移除已安装的 PSD2Live %1（错误 %2）。请在「设置 > 应用」中卸载它，然后重新运行安装程序。
 ja.LegacyRemoveFailed=インストール済みの PSD2Live %1 を削除できませんでした（エラー %2）。「設定 > アプリ」からアンインストールしてから、もう一度セットアップを実行してください。
 ko.LegacyRemoveFailed=설치된 PSD2Live %1을(를) 제거하지 못했습니다(오류 %2). [설정 > 앱]에서 제거한 뒤 설치 프로그램을 다시 실행하세요.
+en.RemovingOtherScope=Removing the previous PSD2Live %1 installation from the other install mode (your user data is kept)...
+zh.RemovingOtherScope=正在移除另一安装模式下的旧版 PSD2Live %1（将保留你的用户数据）……
+ja.RemovingOtherScope=別のインストールモードで導入された PSD2Live %1 を削除しています（ユーザーデータは保持されます）...
+ko.RemovingOtherScope=다른 설치 모드로 설치된 이전 PSD2Live %1을(를) 제거하는 중입니다(사용자 데이터는 유지됩니다)...
+en.OtherScopeRemoveFailed=The previous PSD2Live %1 installation in the other install mode could not be removed (error %2). Uninstall it in Settings > Apps (keep your data), then run this setup again.
+zh.OtherScopeRemoveFailed=无法移除另一安装模式下的旧版 PSD2Live %1（错误 %2）。请在「设置 > 应用」中先卸载它（保留用户数据），然后重新运行安装程序。
+ja.OtherScopeRemoveFailed=別のインストールモードの PSD2Live %1 を削除できませんでした（エラー %2）。「設定 > アプリ」からアンインストール（データは保持）してから、もう一度セットアップを実行してください。
+ko.OtherScopeRemoveFailed=다른 설치 모드의 PSD2Live %1을(를) 제거하지 못했습니다(오류 %2). [설정 > 앱]에서 제거(데이터 유지)한 뒤 설치 프로그램을 다시 실행하세요.
 en.ClearDataPrompt=Also delete your PSD2Live data?%n%nSettings, the workspace store (working copies and edit history of opened projects) and downloaded runtimes and models of this Windows user. Saved projects (.psd2live) and files you put in the installation folder are kept.
 zh.ClearDataPrompt=同时删除 PSD2Live 的数据吗？%n%n包括当前 Windows 用户的设置、工作区存储（已打开工程的工作副本与编辑历史）以及下载的运行时和模型。已保存的工程（.psd2live）和你放在安装目录里的文件会保留。
 ja.ClearDataPrompt=PSD2Live のデータも削除しますか？%n%nこの Windows ユーザーの設定、ワークスペース（開いたプロジェクトの作業コピーと編集履歴）、ダウンロードしたランタイムとモデルが対象です。保存したプロジェクト（.psd2live）とインストール先に置いたファイルは残ります。
@@ -121,6 +131,8 @@ Filename: "{app}\PSD2Live.exe"; Description: "{cm:LaunchProgram,PSD2Live}"; Flag
 const
   // The MSI packages of 3.1.x and earlier (jpackage --win-upgrade-uuid).
   LegacyUpgradeCode = '{8E9C4B1A-2D3E-4F5A-6B7C-8D9E0F1A2B3C}';
+  // Inno Setup's own uninstall key (matches AppId above), checked in the opposite hive when switching install modes.
+  InnoUninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D4FE9F65-F78D-46BB-8927-24BE9617E4AC}_is1';
   // Where the MSI packages recorded their folder; jpackage's RemoveFolderEx in 3.0.0 and earlier read the folder it
   // empties on uninstall from the version's subkey.
   LegacyRecordKey = 'Software\PSD2Live\PSD2Live';
@@ -138,8 +150,18 @@ type
     PerMachine: Boolean;
   end;
 
+  TOtherScopeInstall = record
+    Found: Boolean;
+    RootKey: Integer;
+    PerMachine: Boolean;
+    Version: String;
+    Folder: String;
+    UninstallExe: String;
+  end;
+
 var
   LegacyProducts: array of TLegacyProduct;
+  OtherScopeInstall: TOtherScopeInstall;
   ClearUserData: Boolean;
 
 function MsiEnumRelatedProducts(UpgradeCode: String; Reserved, Index: DWORD; ProductBuf: String): Cardinal;
@@ -199,9 +221,51 @@ begin
   Log(Format('Installed MSI versions of PSD2Live: %d', [GetArrayLength(LegacyProducts)]));
 end;
 
+procedure FindOtherScopeInstall;
+var
+  UninstallStr, Location, Version: String;
+  Root: Integer;
+  PerMachine: Boolean;
+begin
+  OtherScopeInstall.Found := False;
+  if IsAdminInstallMode then begin
+    Root := HKCU;
+    PerMachine := False;
+    if not RegKeyExists(Root, InnoUninstallKey) then Exit;
+  end else begin
+    PerMachine := True;
+    if RegKeyExists(HKLM64, InnoUninstallKey) then
+      Root := HKLM64
+    else if RegKeyExists(HKLM32, InnoUninstallKey) then
+      Root := HKLM32
+    else
+      Exit;
+  end;
+  UninstallStr := '';
+  Location := '';
+  Version := '';
+  RegQueryStringValue(Root, InnoUninstallKey, 'UninstallString', UninstallStr);
+  RegQueryStringValue(Root, InnoUninstallKey, 'InstallLocation', Location);
+  RegQueryStringValue(Root, InnoUninstallKey, 'DisplayVersion', Version);
+  UninstallStr := RemoveQuotes(Trim(UninstallStr));
+  if Location <> '' then Location := RemoveBackslashUnlessRoot(Location);
+  if (UninstallStr = '') or not FileExists(UninstallStr) then begin
+    Log('Opposite-scope uninstall entry has no runnable uninstaller; skipping: ' + UninstallStr);
+    Exit;
+  end;
+  OtherScopeInstall.Found := True;
+  OtherScopeInstall.RootKey := Root;
+  OtherScopeInstall.PerMachine := PerMachine;
+  OtherScopeInstall.Version := Version;
+  OtherScopeInstall.Folder := Location;
+  OtherScopeInstall.UninstallExe := UninstallStr;
+  Log(Format('Found opposite-scope PSD2Live %s (%s) at %s', [Version, UninstallStr, Location]));
+end;
+
 function InitializeSetup(): Boolean;
 begin
   FindLegacyProducts;
+  FindOtherScopeInstall;
   Result := True;
 end;
 
@@ -278,8 +342,10 @@ begin
   WizardForm.PreparingLabel.Visible := True;
   // Without the record, the RemoveFolderEx of 3.0.0 and earlier finds no folder and removes only its own files,
   // leaving projects saved in the folder; 3.0.1 and later never empty it.
-  if P.PerMachine then RegDeleteKeyIncludingSubkeys(HKLM64, LegacyRecordKey)
-  else RegDeleteKeyIncludingSubkeys(HKCU, LegacyRecordKey);
+  if P.PerMachine then begin
+    if IsAdmin then RegDeleteKeyIncludingSubkeys(HKLM64, LegacyRecordKey);
+  end else
+    RegDeleteKeyIncludingSubkeys(HKCU, LegacyRecordKey);
   // Windows Installer moves every file it removes into the volume's Config.Msi first, and where it cannot, the
   // uninstall fails ("Error writing to file ...\app\*.rbf", #14). The files go here, so it only unregisters. A
   // current-user setup cannot delete a per-machine install's files; msiexec removes them then.
@@ -304,25 +370,73 @@ begin
     Result := FmtMessage(CustomMessage('LegacyRemoveFailed'), [P.Version, IntToStr(Code)]);
 end;
 
+function RemoveOtherScopeInstall: String;
+var
+  Params: String;
+  Code, Attempts: Integer;
+  Started: Boolean;
+begin
+  Result := '';
+  if not OtherScopeInstall.Found then Exit;
+  WizardForm.PreparingLabel.Caption := FmtMessage(CustomMessage('RemovingOtherScope'), [OtherScopeInstall.Version]);
+  WizardForm.PreparingLabel.Visible := True;
+  // Never pass /CLEARUSERDATA=1 when switching install modes: preserve user preferences, workspaces, and models.
+  Params := '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART';
+  Log('Removing opposite-scope PSD2Live ' + OtherScopeInstall.Version + ': "' + OtherScopeInstall.UninstallExe + '" ' + Params);
+  if OtherScopeInstall.PerMachine and not IsAdmin then
+    Started := ShellExec('runas', OtherScopeInstall.UninstallExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code)
+  else
+    Started := Exec(OtherScopeInstall.UninstallExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if not Started then begin
+    Log(Format('Opposite-scope uninstaller failed to start (error %d)', [Code]));
+    Result := FmtMessage(CustomMessage('OtherScopeRemoveFailed'), [OtherScopeInstall.Version, IntToStr(Code)]);
+    Exit;
+  end;
+  if Code <> ERROR_SUCCESS then begin
+    Log(Format('Opposite-scope uninstaller exited with %d', [Code]));
+    Result := FmtMessage(CustomMessage('OtherScopeRemoveFailed'), [OtherScopeInstall.Version, IntToStr(Code)]);
+    Exit;
+  end;
+  // Inno Setup's unins000.exe spawns a temp copy so it can delete itself; wait until its uninstall key disappears.
+  Attempts := 0;
+  while RegKeyExists(OtherScopeInstall.RootKey, InnoUninstallKey) and (Attempts < 300) do begin
+    Sleep(200);
+    Attempts := Attempts + 1;
+  end;
+  if RegKeyExists(OtherScopeInstall.RootKey, InnoUninstallKey) then begin
+    Log('Timed out waiting for opposite-scope uninstaller to finish.');
+    Result := FmtMessage(CustomMessage('OtherScopeRemoveFailed'), [OtherScopeInstall.Version, 'timeout']);
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Folders: TArrayOfString;
-  I: Integer;
+  I, FolderCount: Integer;
 begin
   Result := '';
-  SetArrayLength(Folders, GetArrayLength(LegacyProducts) + 1);
+  FolderCount := GetArrayLength(LegacyProducts) + 1;
+  if OtherScopeInstall.Found and (OtherScopeInstall.Folder <> '') then
+    FolderCount := FolderCount + 1;
+  SetArrayLength(Folders, FolderCount);
   Folders[0] := ExpandConstant('{app}');
   for I := 0 to GetArrayLength(LegacyProducts) - 1 do Folders[I + 1] := LegacyProducts[I].Folder;
+  if OtherScopeInstall.Found and (OtherScopeInstall.Folder <> '') then
+    Folders[FolderCount - 1] := OtherScopeInstall.Folder;
   if not WaitForAppClosed(Folders) then begin
     Result := CustomMessage('AppStillRunning');
     Exit;
   end;
+  // Remove any opposite-scope Inno Setup install (for example when switching between all-users and current-user)
+  // before copying new files so shortcuts and Apps & Features do not end up duplicated.
+  Result := RemoveOtherScopeInstall;
+  if Result <> '' then Exit;
   // Before any file is copied: the MSI uninstall removes the files at its paths, which are the ones setup writes.
   for I := 0 to GetArrayLength(LegacyProducts) - 1 do begin
     Result := RemoveLegacyProduct(LegacyProducts[I]);
     if Result <> '' then Exit;
   end;
-  RegDeleteKeyIfEmpty(HKLM64, 'Software\PSD2Live');
+  if IsAdmin then RegDeleteKeyIfEmpty(HKLM64, 'Software\PSD2Live');
   RegDeleteKeyIfEmpty(HKCU, 'Software\PSD2Live');
 end;
 

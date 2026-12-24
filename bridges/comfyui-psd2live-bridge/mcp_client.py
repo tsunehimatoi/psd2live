@@ -30,9 +30,12 @@ REQUEST_TIMEOUT_SECONDS = float(os.environ.get("PSD2LIVE_MCP_TIMEOUT", "60"))
 ENDPOINT_ENV = "PSD2LIVE_MCP_ENDPOINT"
 TOKEN_ENV = "PSD2LIVE_MCP_TOKEN"
 RUNTIME_FILE_ENV = "PSD2LIVE_MCP_RUNTIME_FILE"
+PREFS_FILE_ENV = "PSD2LIVE_PREFS_FILE"
+PREFS_DIR_ENV = "PSD2LIVE_PREFS_DIR"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 TRANSIENT_HTTP_STATUSES = {408, 425, 429, 502, 503, 504}
 JAVA_PREFS_SUBKEY = r"Software\JavaSoft\Prefs\io\github\psd2live\agent"
+AGENT_PREFS_NODE = "/io/github/psd2live/agent"
 
 
 class McpError(RuntimeError):
@@ -57,8 +60,33 @@ def _decode_java_preferences_value(value: str) -> str:
     return "".join(result)
 
 
+def _preferences_file_path() -> Path:
+    file_override = os.environ.get(PREFS_FILE_ENV)
+    if file_override and file_override.strip():
+        return Path(file_override.strip())
+    dir_override = os.environ.get(PREFS_DIR_ENV)
+    if dir_override and dir_override.strip():
+        return Path(dir_override.strip()) / "preferences.json"
+    return Path.home() / ".psd2live" / "preferences.json"
+
+
+def _read_preferences_json(name: str) -> str | None:
+    """Read a value PSD2Live saved in its JSON preferences store."""
+    path = _preferences_file_path()
+    try:
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        nodes = data.get("nodes") if isinstance(data, dict) else None
+        agent = nodes.get(AGENT_PREFS_NODE) if isinstance(nodes, dict) else None
+        value = agent.get(name) if isinstance(agent, dict) else None
+        return str(value) if isinstance(value, str) and value else None
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None
+
+
 def _read_windows_registry(name: str) -> str | None:
-    """Read a value PSD2Live saved in its Java Preferences node on Windows."""
+    """Read a value PSD2Live saved in its legacy Java Preferences node on Windows."""
     if winreg is None:
         return None
     try:
@@ -67,6 +95,14 @@ def _read_windows_registry(name: str) -> str | None:
         return _decode_java_preferences_value(str(value))
     except OSError:
         return None
+
+
+def _read_saved_preference(name: str) -> str | None:
+    """Read a saved MCP preference from preferences.json, falling back to legacy Windows Registry."""
+    value = _read_preferences_json(name)
+    if value is not None:
+        return value
+    return _read_windows_registry(name)
 
 
 def _is_pid_alive(pid: int) -> bool:
@@ -185,9 +221,9 @@ def discover_endpoint(
         if info and info.get("endpoint"):
             return str(info["endpoint"])
 
-    reg_port = _read_windows_registry("agent_mcp_port")
-    if reg_port and reg_port.isdigit():
-        return require_local_endpoint(f"http://127.0.0.1:{reg_port}/mcp")
+    saved_port = _read_saved_preference("agent_mcp_port")
+    if saved_port and saved_port.isdigit():
+        return require_local_endpoint(f"http://127.0.0.1:{saved_port}/mcp")
 
     info = read_runtime_info(runtime_path, check_pid=check_pid)
     if info and info.get("endpoint"):
@@ -215,9 +251,9 @@ def discover_token(
         if info and info.get("token"):
             return str(info["token"])
 
-    reg_token = _read_windows_registry("agent_mcp_bearer_token")
-    if reg_token and reg_token.strip():
-        return reg_token.strip()
+    saved_token = _read_saved_preference("agent_mcp_bearer_token")
+    if saved_token and saved_token.strip():
+        return saved_token.strip()
 
     info = read_runtime_info(runtime_path, check_pid=check_pid)
     if info and info.get("token"):

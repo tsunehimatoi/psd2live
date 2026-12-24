@@ -2,6 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.PhysicsPresets
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
+import io.github.psd2live.util.AppPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -119,7 +120,7 @@ class WorkspacePhysicsPresetLibrary internal constructor(private val storage: Wo
 
     companion object {
         val shared: WorkspacePhysicsPresetLibrary by lazy {
-            WorkspacePhysicsPresetLibrary(PreferencesPhysicsPresetStorage(Preferences.userRoot().node("io.github.psd2live.settings/physics-presets")))
+            WorkspacePhysicsPresetLibrary(PreferencesPhysicsPresetStorage(AppPreferences.userRoot().node("io.github.psd2live.settings/physics-presets")))
         }
     }
 }

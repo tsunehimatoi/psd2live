@@ -2,6 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.util.AppPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
@@ -110,6 +111,6 @@ internal class WorkspaceModelPresetLibrary(private val node: Preferences) {
         }.sortedWith(compareBy<WorkspaceModelPresetEntry> { defaults.indexOfFirst { item -> item.id == it.id }.let { rank -> if (rank < 0) Int.MAX_VALUE else rank } }.thenBy { it.name })
     }
     companion object {
-        val shared by lazy { WorkspaceModelPresetLibrary(Preferences.userRoot().node("io.github.psd2live.settings/model-presets")) }
+        val shared by lazy { WorkspaceModelPresetLibrary(AppPreferences.userRoot().node("io.github.psd2live.settings/model-presets")) }
     }
 }

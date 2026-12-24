@@ -121,7 +121,7 @@ import io.github.psd2live.document.art.SourceArt
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.prefs.Preferences
+import io.github.psd2live.util.AppPreferences
 import io.github.psd2live.ui.theme.CustomTheme
 import io.github.psd2live.ui.theme.ThemeCatalog
 import io.github.psd2live.ui.theme.ThemeCodec
@@ -2895,7 +2895,7 @@ class PSD2LiveViewModel : AutoCloseable {
     }
 	private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 	internal val pipeline = PSD2LivePipeline()
-	private val preferences by lazy { Preferences.userNodeForPackage(PSD2LiveViewModel::class.java) }
+	private val preferences by lazy { AppPreferences.userNodeForPackage(PSD2LiveViewModel::class.java) }
 	private var workspaceBackend: WorkspaceBackend? = null
     private val projectLifecycle by lazy {
         ProjectLifecycleController({ _state.value }, { updateState(it) },

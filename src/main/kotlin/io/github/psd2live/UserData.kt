@@ -1,9 +1,9 @@
 package io.github.psd2live
 
 import io.github.psd2live.project.WorkspaceStore
+import io.github.psd2live.util.AppPreferences
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.prefs.Preferences
 
 /**
  * What the app keeps for the user outside projects: the workspace store, downloaded runtimes and caches under
@@ -51,13 +51,9 @@ internal class UserData(
 	}
 
 	companion object {
-		/** `io/github/psd2live` (package nodes) and the root nodes named `io.github.psd2live.*`. */
+		/** Clears active preferences (`preferences.json` / nodes) and best-effort removes legacy Java Preferences nodes. */
 		fun clearPreferenceNodes() {
-			val root = Preferences.userRoot()
-			if (root.nodeExists("io/github/psd2live")) root.node("io/github/psd2live").removeNode()
-			root.childrenNames().filter { it == "io.github.psd2live" || it.startsWith("io.github.psd2live.") }
-				.forEach { root.node(it).removeNode() }
-			root.flush()
+			AppPreferences.clearPsd2LiveNodes()
 		}
 	}
 }

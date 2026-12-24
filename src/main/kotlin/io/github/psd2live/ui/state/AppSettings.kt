@@ -4,6 +4,7 @@ import io.github.psd2live.core.finish
 import io.github.psd2live.ui.theme.CustomTheme
 import io.github.psd2live.ui.theme.ThemeCatalog
 import io.github.psd2live.ui.theme.ThemeCodec
+import io.github.psd2live.util.AppPreferences
 import java.awt.GraphicsEnvironment
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -22,7 +23,7 @@ object AppSettings {
 	private const val KEY_DARK_THEME = "dark_theme"
 
 	private val preferences by lazy {
-		Preferences.userRoot().node(PREFS_NODE_NAME)
+		AppPreferences.userRoot().node(PREFS_NODE_NAME)
 	}
 
 	/** The window's windowed size in dp, the one every other mode returns to; 1280 x 820 the first time. */
@@ -438,8 +439,13 @@ object AppSettings {
 
 	private val canvasBackgroundRecovery by lazy { CanvasBackgroundRecovery(preferences) }
 
-	fun beginCanvasBackgroundSession() = canvasBackgroundRecovery.begin()
-	fun finishCanvasBackgroundSession() = canvasBackgroundRecovery.finish()
+	fun beginCanvasBackgroundSession() {
+		runCatching { canvasBackgroundRecovery.begin() }
+	}
+
+	fun finishCanvasBackgroundSession() {
+		runCatching { canvasBackgroundRecovery.finish() }
+	}
 	private const val KEY_CANVAS_BG_SOLID = "canvas_bg_solid"
 	private const val KEY_CANVAS_BG_CHECKER_LIGHT = "canvas_bg_checker_light"
 	private const val KEY_CANVAS_BG_CHECKER_DARK = "canvas_bg_checker_dark"
@@ -462,7 +468,7 @@ object AppSettings {
 			)
 		}.getOrDefault(CanvasBackground())
 		set(value) {
-			canvasBackgroundRecovery.select(value.kind)
+			runCatching { canvasBackgroundRecovery.select(value.kind) }
 			runCatching {
 				preferences.putInt(KEY_CANVAS_BG_SOLID, value.solidColor ?: -1)
 				preferences.putInt(KEY_CANVAS_BG_CHECKER_LIGHT, value.checkerLight ?: -1)

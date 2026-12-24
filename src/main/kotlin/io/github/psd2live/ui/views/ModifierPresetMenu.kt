@@ -99,15 +99,17 @@ internal data class ModifierPresetSelection(
 /** Kept outside the popup so dismissing it or restarting the app retains every control. */
 internal class ModifierPresetSelectionStore(private val node: java.util.prefs.Preferences) {
     private val json = kotlinx.serialization.json.Json { encodeDefaults = true }
-    fun load(): ModifierPresetSelection? = node.get("selection", null)?.let {
+    fun load(): ModifierPresetSelection? = runCatching { node.get("selection", null) }.getOrNull()?.let {
         runCatching { json.decodeFromString(ModifierPresetSelection.serializer(), it) }.getOrNull()
     }
     fun save(selection: ModifierPresetSelection) {
-        node.put("selection", json.encodeToString(ModifierPresetSelection.serializer(), selection))
-        node.flush()
+        runCatching {
+            node.put("selection", json.encodeToString(ModifierPresetSelection.serializer(), selection))
+            node.flush()
+        }
     }
     companion object {
-        val shared by lazy { ModifierPresetSelectionStore(java.util.prefs.Preferences.userRoot()
+        val shared by lazy { ModifierPresetSelectionStore(io.github.psd2live.util.AppPreferences.userRoot()
             .node("io.github.psd2live.settings/modifier-preset-menu")) }
     }
 }
