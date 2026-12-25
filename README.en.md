@@ -23,22 +23,31 @@ or plug into Agent pipelines headlessly and embed the open runtime into apps & r
 
 </div>
 
-| Audience | Core use | Jump to |
-| --- | --- | --- |
-| **Creators** | Standalone 2D rigging, cloth simulation, logic graphs, and animation, with optional lightweight auto-rigging | [Desktop Editor](#desktop-editor) |
-| **AI & Automation** | Drive the full core engine and branching history via desktop, companion, or headless CLI / MCP | [Headless Engine & Agents](#headless-engine--agents) · [README4AGENT](README4AGENT.md) |
-| **Developers & Hosts** | Embed the MIT-licensed `p2l-runtime` & `.p2lrt` ecosystem, or compile to Cubism and open formats | [p2lrt Runtime Ecosystem](#p2lrt-runtime-ecosystem) · [Export & Compatibility](#export--compatibility) |
+## Ecosystem Overview
+
+Built on a neutral rigging IR and a single headless core engine, the PSD2Live suite splits into focused components for creators, AI automation, runtime embedding, and standalone model viewing:
+
+| Component | Role & Core Capabilities | Entrypoint / Repository | License |
+| --- | --- | --- | --- |
+| **`p2l-desktop`** | Full desktop 2D rigging & animation editor; includes **`p2l companion`** tray mode to pop out individual Dock panels on demand | `p2l` / `p2l-desktop` (this repo) | GPL-3.0 |
+| **`p2l-cli`** | Pure headless CLI engine: multi-instance daemons (`server`), parameterized RPC (`call`), offline manual (`help`), and batch export / lip-sync | `p2l` / `p2l-cli` (this repo) | GPL-3.0 |
+| **`p2l-mcp`** | Local MCP interface for AI Agents (Streamable HTTP & native Stdio bridge), sharing branching history and atomic commits with the editor | `p2l mcp` / `p2l-mcp` ([README4AGENT](README4AGENT.md)) | GPL-3.0 |
+| **`p2l-runtime`** | Pure-Rust embeddable runtime & unified C ABI (1.8) for `.p2lrt` and optional `.moc3` host loading, with multi-backend native GPU & software renderers | [`runtime/`](runtime/) · [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) | MIT |
+| **`p2l-player`** | Standalone lightweight cross-platform Live2D viewer built on `p2l-runtime` for `.p2lrt` & Cubism models, transparent desktop, pin, parameters, and motions | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) | MIT |
+| **Extensions & Add-ons** | Standalone algorithm/modifier plugin SDK ([`plugin-sdk/`](plugin-sdk/)), ComfyUI bridge ([`bridges/`](bridges/comfyui-psd2live-bridge/README.md)), and community examples | [`psd2live-examples`](https://github.com/tsunehimatoi/psd2live-examples) | MIT / GPL-3.0 |
 
 ```mermaid
 flowchart LR
-    subgraph EXP["Exposure Interfaces"]
-        CLI["CLI (Batch · server · call)"] --> MCP["MCP (HTTP / Stdio)"]
-        GUI["Desktop GUI (Optional · Editor / Companion)"]
+    subgraph EXP["Frontends & Interfaces"]
+        GUI["p2l-desktop (Desktop Editor · companion)"]
+        CLI["p2l-cli (Batch · server · call)"]
+        MCP["p2l-mcp (HTTP / Stdio)"]
+        CLI --> MCP
     end
 
     subgraph IN["Inputs & Extensions"]
         SRC["Blank Canvas · Images / SVG · PSD · .cmo3"]
-        PLG["Code Plugins (JAR / WASM / Process)"]
+        PLG["plugin-sdk · ComfyUI Bridge"]
     end
 
     subgraph CORE["Headless Core Engine"]
@@ -47,23 +56,31 @@ flowchart LR
         API <--> IR
     end
 
-    subgraph OUT["Multi-Target Delivery"]
+    subgraph OUT["Runtime, Viewer & Multi-Target Delivery"]
         direction TB
-        O1[".p2lrt → p2l-runtime Ecosystem"]
+        O1[".p2lrt → p2l-runtime (MIT · Multi-Backend GPU)"]
+        O4["p2l-player (Standalone Viewer) · Web · Godot · Unity"]
         O2[".moc3 / .cmo3 → Cubism · VTS"]
         O3["Video · Frames · PSD · Open Formats"]
-        O1 -.->|"Optional Host"| O2
+        O1 --> O4
+        O2 -.->|"Optional cubism-host"| O1
     end
 
+    GUI <-.-> API
     CLI <--> API
     MCP <--> API
-    GUI <-.-> API
     SRC --> IR
     PLG -.-> IR
     IR --> O1
     IR --> O2
     IR --> O3
 ```
+
+| Audience | Recommended Entry | Jump to |
+| --- | --- | --- |
+| **Creators** | Author 2D rigs, cloth simulation, logic graphs, and animations in `p2l-desktop`, with optional lightweight auto-rigging | [Desktop Editor](#desktop-editor) |
+| **AI & Automation** | Drive the full core engine and branching history via `p2l-cli` / `p2l-mcp` or `p2l companion` | [Headless Engine & Agents](#headless-engine--agents) · [README4AGENT](README4AGENT.md) |
+| **Developers & Preview** | Embed the MIT-licensed `p2l-runtime`, preview models with `p2l-player`, or compile to Cubism and open formats | [p2lrt Runtime & Viewer](#p2lrt-runtime--viewer) · [Export & Compatibility](#export--compatibility) |
 
 > [!NOTE]
 > **About the showcase demos**: All character samples and interactive demos on this page were generated directly by AI or automated pipelines without manual touch-ups, solely to illustrate pipeline and runtime capabilities. In production, human artistry and manual refinement remain essential for top visual quality; these demos do not represent the upper bound of model quality.
@@ -72,7 +89,7 @@ flowchart LR
 
 ## Desktop Editor
 
-A standalone, full-featured 2D rigging and animation environment—start from a blank canvas, images, SVG, layered PSD, or `.cmo3`, with every edit stored as replayable history and branches.
+A standalone, full-featured 2D rigging and animation environment (CLI entrypoints `p2l` / `p2l-desktop`)—start from a blank canvas, images, SVG, layered PSD, or `.cmo3`, with every edit stored as replayable history and branches.
 
 <table>
 <tr>
@@ -124,13 +141,13 @@ To establish a fast baseline, import a layered PSD (recognizing Chinese, English
 > [!NOTE]
 > PSD2Live **provides complete foundational capabilities only—it does not bundle modeling skills, aesthetic policies, or image-generation models**. Pair it with any preferred Agent or external skill while keeping full review and rollback control on the same branching history tree. For release selection, CLI / MCP usage, and multi-process orchestration, see [**README4AGENT.md**](README4AGENT.md).
 
-Desktop, Companion, and Pure Headless modes share the exact same authoring commands, state machine, and branching history:
+Desktop, Companion, and Pure Headless modes share the exact same authoring commands, state machine, and branching history through a unified launcher family (`p2l` smart router, `p2l-desktop` GUI, `p2l-cli` headless console, and `p2l-mcp` MCP shortcut):
 
 | Mode | Best for | How to connect |
 | --- | --- | --- |
-| **Desktop Co-Editing** | Creators inspecting and editing live alongside AI | Local MCP listener enabled by default; copy config in **Settings → MCP** |
-| **Desktop Companion** | Agent-led workflows popping up preview or single panels on demand | Resident tray via `p2l companion`, on-demand windows, one-click full editor |
-| **Pure Headless** | Servers, CI, containers, and cloud Agents | Standalone headless bundle or cross-platform Fat JAR with software rendering and native `mcp stdio` |
+| **Desktop Co-Editing (`p2l-desktop`)** | Creators inspecting and editing live alongside AI | Local MCP listener enabled by default; copy config in **Settings → MCP** |
+| **Desktop Companion (`p2l companion`)** | Agent-led workflows popping up preview or single panels on demand | Resident tray mode with on-demand Dock windows and one-click full editor |
+| **Pure Headless (`p2l-cli` / `p2l-mcp`)** | Servers, CI, containers, and cloud Agents | Standalone headless bundle or cross-platform Fat JAR with software rendering and native `p2l-mcp stdio` |
 
 - **Auditable Collaboration**: Human and AI edits share one branching history tree with dry-run validation, atomic batch commits, branch diffs, and instant rollback.
 - **Complete CLI & MCP Interface**: Multi-instance daemon management (`server`), command execution (`call`), offline manual search (`help`), and native Stdio transport—see [MCP Authoring & API](docs/en/agent/MCP_AUTHORING.md).
@@ -138,9 +155,9 @@ Desktop, Companion, and Pure Headless modes share the exact same authoring comma
 
 ---
 
-## p2lrt Runtime Ecosystem
+## p2lrt Runtime & Viewer
 
-To keep file format, core evaluation library, third-party compatibility, and host integrations cleanly decoupled, PSD2Live separates its runtime stack into four layers (all MIT-licensed; delivered models have no dependency on PSD2Live):
+To keep file format, core evaluation library, third-party compatibility, host integrations, and end-user model viewing cleanly decoupled, PSD2Live separates its runtime stack into independent layers (all MIT-licensed; delivered models have no dependency on PSD2Live):
 
 ```mermaid
 flowchart LR
@@ -150,18 +167,19 @@ flowchart LR
         F2[".moc3 / .model3.json (External Models)"]
     end
 
-    subgraph CORE["2. p2l-runtime Core Library (MIT · Rust · Unified C ABI)"]
+    subgraph CORE["2. p2l-runtime Core Library (MIT · Rust · C ABI 1.8)"]
         direction TB
         R1["Evaluation · Physics · XPBD Sim · Logic Graph · Hit Test"]
-        R2["Built-in Native GPU (Metal / D3D12) & Software Renderer"]
+        R2["Native GPU (D3D12 / D3D11 / Metal / OpenGL·ES / Vulkan) & Software"]
         H1["3. Optional .moc3 Host Adapter (User-Supplied Cubism Core)"]
     end
 
-    subgraph BIND["4. Language Bindings & Host Integrations"]
+    subgraph BIND["4. Viewer, Language Bindings & Host Integrations"]
         direction TB
-        B1["C / C++ · .NET / Unity · Android / iOS"]
+        B0["p2l-player (Standalone Lightweight Viewer)"]
+        B1["C / C++ · .NET / Unity · Android / iOS / HarmonyOS NEXT"]
         B2["Web Player (WASM + WebGL) · Godot 4 Node"]
-        B3["PSD2Live Editor Live Preview"]
+        B3["p2l-desktop Editor Live Preview"]
     end
 
     F1 --> R1
@@ -174,8 +192,9 @@ flowchart LR
 | Layer | Responsibility | License & Boundary |
 | --- | --- | --- |
 | **`.p2lrt` Model File** | Compiled chunked binary container: Cubism-equivalent core chunks plus optional extension chunks for runtime skinning, XPBD simulation, colliders, logic graphs, and dynamic surfaces (dual-mode in one file) | Open format spec; does not store editor project state (save `.psd2live` for editing) |
-| **`p2l-runtime` Core Library** | Pure Rust library in [`runtime/`](runtime/) exposing a single C ABI ([`p2l_runtime.h`](runtime/include/p2l_runtime.h)): deformation, pendulum physics, live XPBD, logic graphs, hit testing, and built-in Metal / D3D12 / software renderers | MIT; default build has zero third-party SDK dependencies |
-| **`.moc3` Host Adapter** | Optional compile-time feature (off by default) mounted onto the same C ABI / WASM interface to load both `.p2lrt` and `.moc3` when paired with user-obtained `Live2DCubismCore` | MIT clean-room adapter; no official SDK binaries distributed |
+| **`p2l-runtime` Core Library** | Pure Rust library in [`runtime/`](runtime/) exposing a single C ABI 1.8 ([`p2l_runtime.h`](runtime/include/p2l_runtime.h)): deformation, pendulum physics, live XPBD, logic graphs, hit testing, and built-in **Direct3D 12, Direct3D 11, Metal (macOS / iOS), OpenGL 3.3 / ES 3.0, Vulkan 1.1+, and software renderers** | MIT; default build has zero third-party SDK dependencies |
+| **`.moc3` Host Adapter** | Optional compile-time feature (off by default) mounted onto the same C ABI / WASM interface to load both `.p2lrt` and `.moc3` across Windows, macOS, Linux, Android, iOS, and HarmonyOS NEXT when paired with user-obtained `Live2DCubismCore` | MIT clean-room adapter; no official SDK binaries distributed |
+| **`p2l-player` Standalone Viewer** | Standalone repository [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player): lightweight pure-Rust cross-platform viewer built on `p2l-runtime` for `.p2lrt` & `.moc3` / `.model3.json` / `.zip` models, with transparent desktop mode, always-on-top pin, parameter sliders, and motion playback styled to match `p2l-desktop` | MIT; focused on preview, parameters, and animation |
 | **Language Bindings & Hosts** | C / C++ SDK, .NET / Unity, Android / iOS, Web player (WASM + WebGL), Godot 4 `P2LCharacter` ([`runtime/godot/`](runtime/godot/)), mirrored to [`p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) | MIT; see [language bindings](runtime/bindings/README.md) |
 
 ### Live Interactive Demo
@@ -248,7 +267,7 @@ Get the latest builds from [Releases](https://github.com/tsunehimatoi/psd2live/r
 
 | Platform | Packages | Notes |
 | --- | --- | --- |
-| Windows x64 / ARM64 | Portable ZIP, EXE, Headless Portable ZIP | Bundled runtime; installer registers `p2l` CLI on PATH; video export auto-detects FFmpeg on PATH or downloads/installs it on demand via Settings / `p2l ffmpeg`; headless builds target CLI / MCP automation |
+| Windows x64 / ARM64 | Portable ZIP, EXE, Headless Portable ZIP | Bundled runtime; installer registers `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` on PATH; video export auto-detects FFmpeg on PATH or downloads/installs it on demand via Settings / `p2l ffmpeg`; headless builds target CLI / MCP automation |
 | Linux x86_64 / arm64 | Deb, tar.gz, Headless Portable tar.gz | Bundled runtime; supports X11 and native Wayland |
 | macOS 13+ | DMG, Headless Portable tar.gz | Bundled runtime; right-click → Open in Finder when unnotarized |
 | Cross-platform Headless | `PSD2Live-*-headless.jar` | Requires local Java 25+; designed for CI, servers, and Agent pipelines |

@@ -1,8 +1,12 @@
-# Using the PSD2Live runtime from other languages and platforms
+# Using `p2l-runtime` from Other Languages and Platforms
 
-The runtime exposes one backward-compatible C ABI in `include/p2l_runtime.h`. All paths and commands below are relative to the `runtime/` directory.
+`p2l-runtime` is the MIT-licensed playback core of the [PSD2Live](../../README.md) ecosystem (`p2l-desktop`, `p2l-cli` / `p2l-mcp`, `p2l-runtime`, and the standalone lightweight viewer [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)). It exposes one backward-compatible **C ABI 1.8** in `include/p2l_runtime.h`. All paths and commands below are relative to the `runtime/` directory.
 
-Build the library with `cargo build --release` in `runtime/` (`p2l_runtime.dll` / `libp2l_runtime.so` / `libp2l_runtime.dylib`, plus a static library). Check `P2L_ABI_COMPATIBLE(p2l_abi_version())` at startup, then either draw meshes yourself following the header's rules or call the built-in software renderer `p2l_render`.
+Build the library with `cargo build --release` in `runtime/` (`p2l_runtime.dll` / `libp2l_runtime.so` / `libp2l_runtime.dylib`, plus a static library). Check `P2L_ABI_COMPATIBLE(p2l_abi_version())` at startup, then either:
+- Render directly with the built-in hardware-accelerated GPU backends (`p2l_gpu_*`: **Direct3D 12**, **Direct3D 11**, **Metal** on macOS & iOS, **OpenGL 3.3 Core / OpenGL ES 3.0**, **Vulkan 1.1+**) or the built-in software renderer (`p2l_render`), or
+- Draw meshes yourself in any engine following the compositing rules at the top of `include/p2l_runtime.h`.
+
+> Looking for a complete native Rust + GPU reference host? Check out [`p2l-player`](https://github.com/tsunehimatoi/p2l-player), which integrates `p2l_gpu_*` across D3D12, D3D11, Metal, OpenGL 3.3, Vulkan, and Software.
 
 ## Default `.p2lrt` Build & Optional `.moc3` Host Layer
 
@@ -60,7 +64,7 @@ For Unity:
 
 `P2LCharacter` renders the rig via `p2l_render` each frame and exposes `Rig` for parameters, expressions, motion groups, hit areas, gaze, and lip sync.
 
-## Android
+## Android, iOS & HarmonyOS NEXT
 
 `build_android.sh` builds `libp2l_runtime.so` for `arm64-v8a`, `armeabi-v7a`, and `x86_64` with the NDK's clang into `target/android/<abi>/` (Unity: `Assets/Plugins/Android/libs/<abi>/`; Android apps: `jniLibs/<abi>/`):
 
@@ -70,7 +74,8 @@ rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-and
 ANDROID_NDK_HOME=/path/to/ndk ./build_android.sh
 ```
 
-iOS builds a static library (`libp2l_runtime.a`) on macOS via `cargo build --release --lib --target aarch64-apple-ios`.
+- **iOS**: build a static library (`libp2l_runtime.a`) on macOS via `cargo build --release --lib --target aarch64-apple-ios` (supports native iOS Metal via `p2l_gpu_create_metal`, OpenGL ES 3.0, Vulkan/MoltenVK, and Software; `--features cubism-host` / `--features cubism-sdk` resolves iOS `Live2DCubismCore` archives).
+- **HarmonyOS NEXT (`ohos`)**: supports OpenGL ES 3.0, Vulkan, and Software rendering alongside optional `--features cubism-host` dynamic Core discovery.
 
 ## WebAssembly and Godot
 

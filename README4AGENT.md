@@ -5,11 +5,22 @@
 
 ---
 
-## 1. Core Boundary: Foundational Engine, Not Modeling Skills
+## 1. Ecosystem Overview & Core Boundary
+
+The PSD2Live suite splits cleanly across authoring, headless automation, embeddable playback, and lightweight viewing:
+
+| Component | Role | Entrypoint / Repository | License |
+| --- | --- | --- | --- |
+| **`p2l-desktop`** | Full desktop 2D rigging & animation editor; includes **`p2l companion`** tray mode for Agent-driven on-demand Dock windows (`stage_*`) | `p2l` / `p2l-desktop` (this repo) | GPL-3.0 |
+| **`p2l-cli`** | Headless CLI engine: multi-instance `server`, shell-first `call`, offline `help`, and batch `export` / `animation` | `p2l` / `p2l-cli` (this repo) | GPL-3.0 |
+| **`p2l-mcp`** | Local MCP server (Streamable HTTP) and native `stdio` bridge sharing the exact same commands and branching history | `p2l mcp` / `p2l-mcp` (this repo) | GPL-3.0 |
+| **`p2l-runtime`** | Pure-Rust embeddable runtime (C ABI 1.8) for `.p2lrt` and optional `.moc3` host loading, with D3D12 / D3D11 / Metal / OpenGL·ES / Vulkan / Software renderers | [`runtime/`](runtime/) · [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) | MIT |
+| **`p2l-player`** | Standalone lightweight cross-platform model viewer built on `p2l-runtime` (`.p2lrt` & Cubism models, transparent desktop, pin, parameters, animation) | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) | MIT |
+| **`plugin-sdk` & Bridges** | External algorithm/modifier plugin SDK ([`plugin-sdk/`](plugin-sdk/)), ComfyUI bridge ([`bridges/`](bridges/comfyui-psd2live-bridge/README.md)), and examples | [`psd2live-examples`](https://github.com/tsunehimatoi/psd2live-examples) | MIT / GPL-3.0 |
 
 PSD2Live provides **complete, deterministic 2D rigging & animation infrastructure**—not bundled modeling skills, character-design prompts, or aesthetic judgment.
 
-- **What PSD2Live gives you**: full programmatic control over projects, layers, painting, adaptive meshing (`StreamlineMesher`), deformers, parameters, keyforms, non-destructive modifiers, 2D physics & cloth simulation, ABI 1.6 interactive extensions (touch policies, logic graphs, colliders, dynamic surfaces), visual rendering, Git-style branching history, hot-reloaded code plugins, and multi-target export (`.moc3`, `.cmo3`, `.p2lrt`, WebGL, Godot, video/GIF, PSD, etc.).
+- **What PSD2Live gives you**: full programmatic control over projects, layers, painting, adaptive meshing (`StreamlineMesher`), deformers, parameters, keyforms, non-destructive modifiers, 2D physics & cloth simulation, interactive runtime extensions (depth-aware touch policies, logic graphs, colliders, dynamic surfaces — C ABI 1.8), visual rendering, Git-style branching history, hot-reloaded code plugins, and multi-target export (`.moc3`, `.cmo3`, `.p2lrt`, WebGL, Godot, video/GIF, PSD, etc.).
 - **What PSD2Live does NOT bundle**:
   - No built-in "auto-rigging skill" or creative direction recipes—bring your own planning/workflow or user-supplied skills (community examples & references live in [`psd2live-examples`](https://github.com/tsunehimatoi/psd2live-examples)).
   - No built-in image generation model—new raster artwork must come from local files, built-in paint commands (`source_paint_*`), or your host environment's image generator.
@@ -119,7 +130,7 @@ Control context overhead and allowed capabilities independently via CLI flags, `
 | Dimension | Values | Guidance |
 | --- | --- | --- |
 | `--shape` | `minimal` / `grouped` (default) / `flat` | Use `minimal` (~10 core/meta tools + `workspace_call`) or `grouped` (core + family tools) to keep tool lists compact; use `flat` only when a host requires one top-level schema per operation. |
-| `--scope` | `cubism` / `p2lrt` / `all` (default) | Use `cubism` when producing `.moc3`/`.cmo3` deliverables, `p2lrt` for ABI 1.6 interactive runtime authoring, or `all` when building/hot-reloading algorithm plugins. Add `--strict-scope` to reject out-of-scope calls even through `workspace_call`. |
+| `--scope` | `cubism` / `p2lrt` / `all` (default) | Use `cubism` when producing `.moc3`/`.cmo3` deliverables, `p2lrt` for interactive `.p2lrt` runtime authoring, or `all` when building/hot-reloading algorithm plugins. Add `--strict-scope` to reject out-of-scope calls even through `workspace_call`. |
 
 ### C. Desktop Companion Mode & On-Demand Stage Windows (`stage_*`)
 

@@ -1,10 +1,36 @@
 # p2l-runtime
 
-Standalone MIT-licensed runtime for playing `.p2lrt` rigs compiled by [PSD2Live](https://github.com/tsunehimatoi/psd2live) — deformation, physics, cloth/hair XPBD simulation, procedural behaviors, logic graph VM, hit testing, and software/GPU rendering through one backward-compatible C ABI.
+Standalone MIT-licensed runtime for playing `.p2lrt` rigs compiled by [PSD2Live](https://github.com/tsunehimatoi/psd2live) — deformation, pendulum physics, cloth/hair XPBD simulation, procedural behaviors, logic graph VM, depth-ordered pixel-accurate hit testing, dynamic external surfaces, and multi-backend native GPU / software rendering through one backward-compatible **C ABI 1.8**.
 
 > [!NOTE]
-> This repository is an **automated MIT distribution mirror** synced from [`psd2live/runtime`](https://github.com/tsunehimatoi/psd2live/tree/main/runtime).
+> This repository is an **automated MIT distribution mirror** synced from [`psd2live/runtime`](https://github.com/tsunehimatoi/psd2live/tree/master/runtime).
 > Please submit code pull requests to the main `psd2live` repository.
+
+## PSD2Live Ecosystem
+
+`p2l-runtime` is the open, embeddable playback layer of the **PSD2Live (`P2L`)** 2D rigging & animation suite:
+
+| Component | Role | Repository |
+| --- | --- | --- |
+| **`p2l-desktop`** | Full desktop 2D rigging & animation editor (+ `p2l companion` tray mode) | [`tsunehimatoi/psd2live`](https://github.com/tsunehimatoi/psd2live) |
+| **`p2l-cli` / `p2l-mcp`** | Headless CLI engine (`server`, `call`, `export`, `help`) & local MCP bridge for AI Agents | [`tsunehimatoi/psd2live`](https://github.com/tsunehimatoi/psd2live) |
+| **`p2l-runtime`** *(this repo)* | MIT pure-Rust core runtime, C ABI 1.8, multi-backend GPU renderers & language bindings | [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) |
+| **`p2l-player`** | MIT standalone lightweight cross-platform Live2D viewer powered by `p2l-runtime` | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) |
+
+## Platform & GPU Backend Matrix (ABI 1.8)
+
+Built-in zero-external-runtime-dependency renderers (`p2l_gpu_*` + `p2l_render`) alongside host mesh-data extraction:
+
+| Backend | Windows | macOS | Linux | Android | iOS | HarmonyOS NEXT | Web |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Direct3D 12** | ✓ | — | — | — | — | — | — |
+| **Direct3D 11** | ✓ | — | — | — | — | — | — |
+| **Metal** | — | ✓ | — | — | ✓ | — | — |
+| **OpenGL 3.3 / ES 3.0** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | WebGL (WASM) |
+| **Vulkan 1.1+** | ✓ | ✓ *(MoltenVK)* | ✓ | ✓ | ✓ *(MoltenVK)* | ✓ | — |
+| **Software (`p2l_render`)** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+Looking for a ready-to-run desktop viewer? See **[`p2l-player`](https://github.com/tsunehimatoi/p2l-player)** — a lightweight cross-platform model viewer built directly on `p2l-runtime` with hardware-accelerated rendering, transparent desktop mode, always-on-top pin, parameter tracks, and animation playback.
 
 ## Build Variants
 

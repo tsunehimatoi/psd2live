@@ -23,22 +23,31 @@
 
 </div>
 
-| 面向 | 核心用途 | 跳转 |
-| --- | --- | --- |
-| **创作者** | 独立完成 2D 绑定、布料模拟、逻辑图与动画精修，需要时辅以轻量自动起手 | [桌面编辑器](#桌面编辑器) |
-| **AI 与自动化** | 通过桌面、伴侣或无头 CLI / MCP 驱动完整底层引擎与可回退分支历史 | [无头引擎与 Agent](#无头引擎与-agent) · [README4AGENT](README4AGENT.md) |
-| **开发者与宿主** | 嵌入 MIT 开源 `p2l-runtime` 与 `.p2lrt` 生态，或编译导出 Cubism 与多种开放格式 | [p2lrt 运行时生态](#p2lrt-运行时生态) · [导出与兼容](#导出与兼容) |
+## 体系总览
+
+PSD2Live 以一套中立绑定 IR 与统一核心引擎为底座，拆分为面向创作者、AI 自动化、嵌入集成与日常预览的多个组件——按需组合，互不强耦合：
+
+| 组件 | 定位与核心用途 | 入口 / 仓库 | 许可 |
+| --- | --- | --- | --- |
+| **`p2l-desktop`** | 完整桌面 2D 绑定与动画编辑器；支持 **`p2l companion`** 托盘伴侣模式，按需弹出单个 Dock 预览或编辑面板 | `p2l` / `p2l-desktop`（本仓库） | GPL-3.0 |
+| **`p2l-cli`** | 纯无头命令行引擎：多实例守护进程（`server`）、参数化调用（`call`）、离线手册检索（`help`）与批量导出 / 口型烘焙 | `p2l` / `p2l-cli`（本仓库） | GPL-3.0 |
+| **`p2l-mcp`** | 面向 AI Agent 的本地 MCP 接入层（Streamable HTTP 与原生 Stdio 桥接），与桌面端共享分支历史与原子批量提交 | `p2l mcp` / `p2l-mcp`（[README4AGENT](README4AGENT.md)） | GPL-3.0 |
+| **`p2l-runtime`** | 纯 Rust 轻量嵌入运行时与统一 C ABI（1.8）：驱动 `.p2lrt` 及可选 `.moc3` Host 适配层，内置多后端原生 GPU 与软件渲染 | [`runtime/`](runtime/) · [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) | MIT |
+| **`p2l-player`** | 独立轻量的跨平台模型预览器：基于 `p2l-runtime`，支持 `.p2lrt` 与 Cubism 模型、透明桌面、置顶、参数滑块与动画播放 | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) | MIT |
+| **扩展与生态周边** | 算法 / 修改器代码插件 SDK（[`plugin-sdk/`](plugin-sdk/)）、ComfyUI 桥接（[`bridges/`](bridges/comfyui-psd2live-bridge/README.md)）与社区示例库 | [`psd2live-examples`](https://github.com/tsunehimatoi/psd2live-examples) | MIT / GPL-3.0 |
 
 ```mermaid
 flowchart LR
-    subgraph EXP["暴露方式"]
-        CLI["CLI（批处理 · server · call）"] --> MCP["MCP（HTTP / Stdio）"]
-        GUI["桌面 GUI（可选 · 编辑器 / 伴侣）"]
+    subgraph EXP["前端与接口"]
+        GUI["p2l-desktop（桌面编辑器 · companion）"]
+        CLI["p2l-cli（批处理 · server · call）"]
+        MCP["p2l-mcp（HTTP / Stdio）"]
+        CLI --> MCP
     end
 
     subgraph IN["输入与扩展"]
         SRC["空画布 · 图片 / SVG · PSD · .cmo3"]
-        PLG["代码插件（JAR / WASM / 进程）"]
+        PLG["plugin-sdk · ComfyUI 桥接"]
     end
 
     subgraph CORE["无界面核心引擎"]
@@ -47,23 +56,31 @@ flowchart LR
         API <--> IR
     end
 
-    subgraph OUT["多目标交付"]
+    subgraph OUT["运行时、预览器与多目标交付"]
         direction TB
-        O1[".p2lrt → p2l-runtime 生态"]
+        O1[".p2lrt → p2l-runtime（MIT · 多后端 GPU）"]
+        O4["p2l-player（独立轻量预览器）· Web · Godot · Unity"]
         O2[".moc3 / .cmo3 → Cubism · VTS"]
         O3["视频 · 序列帧 · PSD · 开放格式"]
-        O1 -.->|"可选 Host 兼容"| O2
+        O1 --> O4
+        O2 -.->|"可选 cubism-host"| O1
     end
 
+    GUI <-.-> API
     CLI <--> API
     MCP <--> API
-    GUI <-.-> API
     SRC --> IR
     PLG -.-> IR
     IR --> O1
     IR --> O2
     IR --> O3
 ```
+
+| 面向 | 推荐入口 | 跳转 |
+| --- | --- | --- |
+| **创作者** | 使用 `p2l-desktop` 完成 2D 绑定、布料模拟、逻辑图与动画精修，需要时辅以轻量自动起手 | [桌面编辑器](#桌面编辑器) |
+| **AI 与自动化** | 通过 `p2l-cli` / `p2l-mcp` 或 `p2l companion` 驱动完整底层引擎与可回退分支历史 | [无头引擎与 Agent](#无头引擎与-agent) · [README4AGENT](README4AGENT.md) |
+| **开发者与日常预览** | 嵌入 MIT 开源 `p2l-runtime`、直接使用 `p2l-player` 预览模型，或编译导出 Cubism 与多种开放格式 | [p2lrt 运行时与预览器](#p2lrt-运行时与预览器) · [导出与兼容](#导出与兼容) |
 
 > [!NOTE]
 > **关于演示素材**：本页中的角色示例与交互演示均由 AI 或自动流程直接生成、未经人工介入，仅用于展示管线与运行时能力。在实际制作中，人工介入与精修仍是提升成片质量的关键环节，演示效果不代表模型质量上限。
@@ -72,7 +89,7 @@ flowchart LR
 
 ## 桌面编辑器
 
-独立完整的 2D 绑定与动画创作环境——支持从空画布、单图 / 多图、SVG、分层 PSD 或 `.cmo3` 起步，所有编辑以可重放记录与分支历史保存。
+独立完整的 2D 绑定与动画创作环境（命令行入口 `p2l` / `p2l-desktop`）——支持从空画布、单图 / 多图、SVG、分层 PSD 或 `.cmo3` 起步，所有编辑以可重放记录与分支历史保存。
 
 <table>
 <tr>
@@ -124,13 +141,13 @@ flowchart LR
 > [!NOTE]
 > PSD2Live **只提供完备的底层基础能力，本身不内置建模 Skill、审美策略或图像生成模型**。你可以自由搭配偏好的 Agent 或外部 Skill，在同一棵可回退的分支历史树上随时审阅、接手或还原。面向 AI Agent 的发行包选型、CLI / MCP 协议与多进程指南见 [**README4AGENT.md**](README4AGENT.md)。
 
-桌面、伴侣与无头三种形态共用完全一致的工程命令、状态机与分支历史：
+桌面、伴侣与无头三种形态共用完全一致的工程命令、状态机与分支历史，并通过统一命令族入口调用（`p2l` 智能路由、`p2l-desktop` 桌面 GUI、`p2l-cli` 无头控制台、`p2l-mcp` MCP 快捷入口）：
 
 | 运行形态 | 适用场景 | 接入方式 |
 | --- | --- | --- |
-| **桌面协同** | 创作者边看边改，与 AI 共享实时画布 | 默认监听本地 MCP，在 **设置 → MCP** 复制配置 |
-| **桌面伴侣** | Agent 主导流程，按需弹出预览或单个面板 | `p2l companion` 托盘常驻，支持按需弹窗与一键展开主编辑器 |
-| **纯无头引擎** | 服务器、CI、容器与云端 Agent | 独立无头便携包或跨平台 Fat JAR，支持软件渲染与原生 `mcp stdio` |
+| **桌面协同（`p2l-desktop`）** | 创作者边看边改，与 AI 共享实时画布 | 默认监听本地 MCP，在 **设置 → MCP** 复制配置 |
+| **桌面伴侣（`p2l companion`）** | Agent 主导流程，按需弹出预览或单个面板 | 托盘常驻，支持按需弹窗与一键展开主编辑器 |
+| **纯无头引擎（`p2l-cli` / `p2l-mcp`）** | 服务器、CI、容器与云端 Agent | 独立无头便携包或跨平台 Fat JAR，支持软件渲染与原生 `p2l-mcp stdio` |
 
 - **安全可控的协作流**：AI 与人工编辑写入同一棵分支历史树，支持干跑预检、原子批量提交、分支对比与一键回退。
 - **完备 CLI 与 MCP 接入**：提供多实例守护进程管理（`server`）、参数调用（`call`）、离线手册检索（`help`）与原生 Stdio 接入，详见 [MCP 使用与接口](docs/zh/agent/MCP_AUTHORING.md)。
@@ -138,9 +155,9 @@ flowchart LR
 
 ---
 
-## p2lrt 运行时生态
+## p2lrt 运行时与预览器
 
-为清晰解耦格式、核心库、第三方兼容与宿主集成，PSD2Live 的运行时体系分为四个独立层次（均以 MIT 许可开放，交付模型不依赖 PSD2Live）：
+为清晰解耦格式、核心库、第三方兼容、宿主集成与终端预览，PSD2Live 的运行时体系分为四个独立层次（均以 MIT 许可开放，交付模型不依赖 PSD2Live）：
 
 ```mermaid
 flowchart LR
@@ -150,18 +167,19 @@ flowchart LR
         F2[".moc3 / .model3.json（外部模型）"]
     end
 
-    subgraph CORE["2. p2l-runtime 核心库（MIT · Rust · 统一 C ABI）"]
+    subgraph CORE["2. p2l-runtime 核心库（MIT · Rust · C ABI 1.8）"]
         direction TB
         R1["求值 · 物理 · XPBD 模拟 · 逻辑图 · 点击测试"]
-        R2["内置原生 GPU（Metal / D3D12）与软件渲染"]
+        R2["原生 GPU（D3D12 / D3D11 / Metal / OpenGL·ES / Vulkan）与软件渲染"]
         H1["3. 可选 .moc3 Host 适配层（对接自备 Cubism Core）"]
     end
 
-    subgraph BIND["4. 语言绑定与宿主集成"]
+    subgraph BIND["4. 预览器、语言绑定与宿主集成"]
         direction TB
-        B1["C / C++ · .NET / Unity · Android / iOS"]
+        B0["p2l-player（独立轻量跨平台预览器）"]
+        B1["C / C++ · .NET / Unity · Android / iOS / HarmonyOS NEXT"]
         B2["Web 播放器（WASM + WebGL）· Godot 4 节点"]
-        B3["PSD2Live 编辑器实时预览"]
+        B3["p2l-desktop 编辑器实时预览"]
     end
 
     F1 --> R1
@@ -174,8 +192,9 @@ flowchart LR
 | 层级 | 职责与定位 | 许可与边界 |
 | --- | --- | --- |
 | **`.p2lrt` 模型文件** | 编译后的分块二进制交付格式：核心层与 Cubism 等价；运行时蒙皮、XPBD 模拟、碰撞体、逻辑图与动态表面作为可选扩展块共存（同文件双模式） | 开放格式规范，不含编辑工程状态（编辑仍保存 `.psd2live`） |
-| **`p2l-runtime` 核心运行时** | [`runtime/`](runtime/) 下的纯 Rust 库与统一 C ABI（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）：变形求值、摆锤物理、实时 XPBD、逻辑图、点击测试及内置 Metal / D3D12 / 软件渲染器 | MIT，默认构建零第三方 SDK 依赖 |
-| **`.moc3` Host 适配层** | 可选编译特性（默认关闭）：挂载在同一套 C ABI / WASM 接口上，搭配用户自行获取的官方 `Live2DCubismCore` 时同时加载 `.p2lrt` 与 `.moc3` | MIT 净室适配层，仓库与发行包不分发官方 SDK |
+| **`p2l-runtime` 核心运行时** | [`runtime/`](runtime/) 下的纯 Rust 库与统一 C ABI 1.8（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）：变形求值、摆锤物理、实时 XPBD、逻辑图、点击测试，以及内置 **Direct3D 12、Direct3D 11、Metal（macOS / iOS）、OpenGL 3.3 / ES 3.0、Vulkan 1.1+ 与软件渲染器** | MIT，默认构建零第三方 SDK 依赖 |
+| **`.moc3` Host 适配层** | 可选编译特性（默认关闭）：挂载在同一套 C ABI / WASM 接口上，搭配用户自行获取的官方 `Live2DCubismCore` 时，可在 Windows / macOS / Linux / Android / iOS / HarmonyOS NEXT 上同时加载 `.p2lrt` 与 `.moc3` | MIT 净室适配层，仓库与发行包不分发官方 SDK |
+| **`p2l-player` 独立预览器** | 独立仓库 [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player)：基于 `p2l-runtime` 的纯 Rust 轻量跨平台预览器，支持 `.p2lrt` 与 `.moc3` / `.model3.json` / `.zip`、透明桌面、置顶、参数滑块与动画播放，视觉风格与 `p2l-desktop` 一致 | MIT，专注预览 / 参数 / 动画播放 |
 | **语言绑定与宿主集成** | C / C++ SDK、.NET / Unity、Android / iOS、Web 播放器（WASM + WebGL）、Godot 4 `P2LCharacter`（[`runtime/godot/`](runtime/godot/)），同步发布至 [`p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) | MIT，详见[多语言绑定](runtime/bindings/README.md) |
 
 ### 实时交互演示
@@ -248,7 +267,7 @@ flowchart LR
 
 | 平台 | 发行包 | 说明 |
 | --- | --- | --- |
-| Windows x64 / ARM64 | 便携版 ZIP、EXE、无头便携版 ZIP | 自带运行时，安装器支持注册 `p2l` 命令行至 PATH；视频导出自动使用 PATH 中的 FFmpeg 或在设置 / `p2l ffmpeg` 中按需下载安装；无头版用于 CLI / MCP 自动化 |
+| Windows x64 / ARM64 | 便携版 ZIP、EXE、无头便携版 ZIP | 自带运行时，安装器支持注册 `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` 至 PATH；视频导出自动使用 PATH 中的 FFmpeg 或在设置 / `p2l ffmpeg` 中按需下载安装；无头版用于 CLI / MCP 自动化 |
 | Linux x86_64 / arm64 | Deb、tar.gz、无头便携版 tar.gz | 自带运行时，支持 X11 与原生 Wayland |
 | macOS 13+ | DMG、无头便携版 tar.gz | 自带运行时，未公证时在访达中右键打开 |
 | 跨平台无头包 | `PSD2Live-*-headless.jar` | 需本机 Java 25+，面向 CI、服务器与 Agent 管线 |

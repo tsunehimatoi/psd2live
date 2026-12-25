@@ -23,22 +23,31 @@
 
 </div>
 
-| 대상 | 핵심 용도 | 바로가기 |
-| --- | --- | --- |
-| **창작자** | 2D 리깅, 천 시뮬레이션, 로직 그래프, 애니메이션을 단독 완결 (선택적 자동 초기 세팅) | [데스크톱 편집기](#데스크톱-편집기) |
-| **AI & 자동화** | 데스크톱·컴패니언·헤드리스 CLI / MCP로 동일한 기반 엔진과 분기 히스토리 제어 | [헤드리스 엔진과 Agent](#헤드리스-엔진과-agent) · [README4AGENT](README4AGENT.md) |
-| **개발자 & 호스트** | MIT 오픈소스 `p2l-runtime` 및 `.p2lrt` 생태계 임베드 또는 Cubism 등 다중 포맷 내보내기 | [p2lrt 런타임 생태계](#p2lrt-런타임-생태계) · [내보내기와 호환성](#내보내기와-호환성) |
+## 전체 생태계 구성
+
+PSD2Live는 중립 리그 IR과 단일 헤드리스 코어 엔진을 기반으로 제작·AI 자동화·임베디드 런타임·일상 미리보기를 담당하는 구성 요소들로 느슨하게 결합되어 있습니다.
+
+| 구성 요소 | 역할 및 핵심 용도 | 진입점 / 저장소 | 라이선스 |
+| --- | --- | --- | --- |
+| **`p2l-desktop`** | 완전한 데스크톱 2D 리깅 및 애니메이션 편집기; 필요한 Dock 창만 띄우는 **`p2l companion`** 트레이 모드 포함 | `p2l` / `p2l-desktop` (본 저장소) | GPL-3.0 |
+| **`p2l-cli`** | 순수 헤드리스 CLI 엔진: 다중 인스턴스 데몬(`server`), 매개변수 호출(`call`), 오프라인 매뉴얼(`help`), 일괄 내보내기·립싱크 | `p2l` / `p2l-cli` (본 저장소) | GPL-3.0 |
+| **`p2l-mcp`** | AI Agent용 로컬 MCP 연동 계층(Streamable HTTP 및 네이티브 Stdio 브리지), 편집기와 분기 히스토리·원자적 커밋 공유 | `p2l mcp` / `p2l-mcp` ([README4AGENT](README4AGENT.md)) | GPL-3.0 |
+| **`p2l-runtime`** | 순수 Rust 경량 임베디드 런타임 및 단일 C ABI(1.8): `.p2lrt`와 선택형 `.moc3` Host 로드, 멀티 백엔드 네이티브 GPU·소프트웨어 렌더링 내장 | [`runtime/`](runtime/) · [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) | MIT |
+| **`p2l-player`** | `p2l-runtime` 기반 독립 경량 크로스 플랫폼 모델 뷰어: `.p2lrt` 및 Cubism 모델, 투명 데스크톱, 항상 위 고정, 파라미터·모션 재생 | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) | MIT |
+| **확장 및 주변 도구** | 독립 알고리즘/모디파이어 플러그인 SDK([`plugin-sdk/`](plugin-sdk/)), ComfyUI 브리지([`bridges/`](bridges/comfyui-psd2live-bridge/README.md)), 커뮤니티 예제 | [`psd2live-examples`](https://github.com/tsunehimatoi/psd2live-examples) | MIT / GPL-3.0 |
 
 ```mermaid
 flowchart LR
-    subgraph EXP["노출 인터페이스"]
-        CLI["CLI (배치 · server · call)"] --> MCP["MCP (HTTP / Stdio)"]
-        GUI["데스크톱 GUI (선택 · 편집기 / 컴패니언)"]
+    subgraph EXP["프런트엔드 및 인터페이스"]
+        GUI["p2l-desktop (데스크톱 편집기 · companion)"]
+        CLI["p2l-cli (배치 · server · call)"]
+        MCP["p2l-mcp (HTTP / Stdio)"]
+        CLI --> MCP
     end
 
     subgraph IN["입력과 확장"]
         SRC["빈 캔버스 · 이미지 / SVG · PSD · .cmo3"]
-        PLG["코드 플러그인 (JAR / WASM / 프로세스)"]
+        PLG["plugin-sdk · ComfyUI 브리지"]
     end
 
     subgraph CORE["헤드리스 코어 엔진"]
@@ -47,23 +56,31 @@ flowchart LR
         API <--> IR
     end
 
-    subgraph OUT["멀티 타깃 배포"]
+    subgraph OUT["런타임 · 뷰어 · 멀티 타깃 배포"]
         direction TB
-        O1[".p2lrt → p2l-runtime 생태계"]
+        O1[".p2lrt → p2l-runtime (MIT · 멀티 GPU)"]
+        O4["p2l-player (독립 경량 뷰어) · Web · Godot · Unity"]
         O2[".moc3 / .cmo3 → Cubism · VTS"]
         O3["영상 · 시퀀스 · PSD · 오픈 포맷"]
-        O1 -.->|"선택 Host 호환"| O2
+        O1 --> O4
+        O2 -.->|"선택 cubism-host"| O1
     end
 
+    GUI <-.-> API
     CLI <--> API
     MCP <--> API
-    GUI <-.-> API
     SRC --> IR
     PLG -.-> IR
     IR --> O1
     IR --> O2
     IR --> O3
 ```
+
+| 대상 | 권장 진입점 | 바로가기 |
+| --- | --- | --- |
+| **창작자** | `p2l-desktop`으로 2D 리깅, 천 시뮬레이션, 로직 그래프, 애니메이션을 단독 완결 (선택적 자동 초기 세팅) | [데스크톱 편집기](#데스크톱-편집기) |
+| **AI & 자동화** | `p2l-cli` / `p2l-mcp` 또는 `p2l companion`으로 동일한 기반 엔진과 분기 히스토리 제어 | [헤드리스 엔진과 Agent](#헤드리스-엔진과-agent) · [README4AGENT](README4AGENT.md) |
+| **개발자 & 미리보기** | MIT 오픈소스 `p2l-runtime` 임베드, `p2l-player`로 바로 모델 확인, 또는 Cubism 등 다중 포맷 내보내기 | [p2lrt 런타임과 뷰어](#p2lrt-런타임과-뷰어) · [내보내기와 호환성](#내보내기와-호환성) |
 
 > [!NOTE]
 > **데모 에셋 안내**: 이 페이지의 캐릭터 예시와 인터랙티브 데모는 파이프라인과 런타임 역량을 보여주기 위해 AI 또는 자동화 절차로 직접 생성되었으며 수동 보정을 거치지 않았습니다. 실제 제작에서는 완성도를 높이기 위한 수동 개입과 정교한 마감이 여전히 핵심이며, 본 데모는 모델 품질의 상한을 의미하지 않습니다.
@@ -72,7 +89,7 @@ flowchart LR
 
 ## 데스크톱 편집기
 
-독립적으로 완결되는 2D 리깅 및 애니메이션 제작 환경——빈 캔버스, 단일/다중 이미지, SVG, 레이어 PSD, `.cmo3`에서 시작할 수 있으며 모든 편집이 재생 가능한 분기 히스토리로 저장됩니다.
+독립적으로 완결되는 2D 리깅 및 애니메이션 제작 환경(CLI 진입점 `p2l` / `p2l-desktop`)——빈 캔버스, 단일/다중 이미지, SVG, 레이어 PSD, `.cmo3`에서 시작할 수 있으며 모든 편집이 재생 가능한 분기 히스토리로 저장됩니다.
 
 <table>
 <tr>
@@ -124,13 +141,13 @@ flowchart LR
 > [!NOTE]
 > PSD2Live는 **완비된 기반 역량만 제공하며, 모델링 Skill·심미 전략·이미지 생성 모델은 내장하지 않습니다**. 원하는 Agent나 외부 Skill과 자유롭게 결합하면서 동일한 분기 히스토리 트리에서 언제든 검토·인계·복원할 수 있습니다. AI Agent용 릴리스 선택, CLI / MCP 제어, 다중 프로세스 가이드는 [**README4AGENT.md**](README4AGENT.md)를 참고하세요.
 
-데스크톱, 컴패니언, 순수 헤드리스 세 형태가 완전히 동일한 편집 명령, 상태 머신, 분기 히스토리를 공유합니다.
+데스크톱, 컴패니언, 순수 헤드리스 세 형태가 완전히 동일한 편집 명령, 상태 머신, 분기 히스토리를 공유하며 통합 런처 계열(`p2l` 자동 분기, `p2l-desktop` GUI, `p2l-cli` 헤드리스, `p2l-mcp` MCP 진입점)로 호출합니다.
 
 | 실행 형태 | 적합한 용도 | 연결 방식 |
 | --- | --- | --- |
-| **데스크톱 협업** | 창작자가 실시간 화면을 보며 AI와 공동 작업 | 로컬 MCP 기본 대기; **설정 → MCP**에서 구성 복사 |
-| **데스크톱 컴패니언** | Agent 주도 작업 중 필요할 때만 미리보기·단일 패널 표시 | `p2l companion` 트레이 상주, 온디맨드 창 표시 및 원클릭 전체 편집기 전환 |
-| **순수 헤드리스** | 서버, CI, 컨테이너, 클라우드 Agent | 독립 헤드리스 번들 또는 Fat JAR; 소프트웨어 렌더링 및 네이티브 `mcp stdio` 지원 |
+| **데스크톱 협업(`p2l-desktop`)** | 창작자가 실시간 화면을 보며 AI와 공동 작업 | 로컬 MCP 기본 대기; **설정 → MCP**에서 구성 복사 |
+| **데스크톱 컴패니언(`p2l companion`)** | Agent 주도 작업 중 필요할 때만 미리보기·단일 패널 표시 | 트레이 상주, 온디맨드 창 표시 및 원클릭 전체 편집기 전환 |
+| **순수 헤드리스(`p2l-cli` / `p2l-mcp`)** | 서버, CI, 컨테이너, 클라우드 Agent | 독립 헤드리스 번들 또는 Fat JAR; 소프트웨어 렌더링 및 네이티브 `p2l-mcp stdio` 지원 |
 
 - **검증 가능한 안전한 협업**: 사람과 AI의 편집이 같은 분기 히스토리에 기록되어 드라이런 검증, 원자적 일괄 커밋, 분기 비교 및 즉시 롤백을 지원합니다.
 - **완전한 CLI & MCP 연동**: 다중 인스턴스 데몬 관리(`server`), 명령 실행(`call`), 오프라인 매뉴얼 검색(`help`) 및 네이티브 Stdio 지원(자세한 내용은 [MCP 사용과 API](docs/ko/agent/MCP_AUTHORING.md)).
@@ -138,9 +155,9 @@ flowchart LR
 
 ---
 
-## p2lrt 런타임 생태계
+## p2lrt 런타임과 뷰어
 
-포맷·코어 라이브러리·서드파티 호환·호스트 통합을 명확히 분리하기 위해 PSD2Live 런타임 체계는 네 개의 독립 계층으로 나뉩니다(모두 MIT 라이선스로 제공되며 완성 모델은 PSD2Live에 의존하지 않습니다).
+포맷·코어 라이브러리·서드파티 호환·호스트 통합·독립 뷰어를 명확히 분리하기 위해 PSD2Live 런타임 체계는 독립 계층으로 나뉩니다(모두 MIT 라이선스로 제공되며 완성 모델은 PSD2Live에 의존하지 않습니다).
 
 ```mermaid
 flowchart LR
@@ -150,18 +167,19 @@ flowchart LR
         F2[".moc3 / .model3.json (외부 모델)"]
     end
 
-    subgraph CORE["2. p2l-runtime 코어 라이브러리 (MIT · Rust · 단일 C ABI)"]
+    subgraph CORE["2. p2l-runtime 코어 라이브러리 (MIT · Rust · C ABI 1.8)"]
         direction TB
         R1["평가 · 물리 · XPBD 시뮬레이션 · 로직 그래프 · 히트 테스트"]
-        R2["내장 네이티브 GPU (Metal / D3D12) 및 소프트웨어 렌더러"]
+        R2["네이티브 GPU (D3D12 / D3D11 / Metal / OpenGL·ES / Vulkan) 및 소프트웨어"]
         H1["3. 선택형 .moc3 Host 어댑터 (사용자 확보 Cubism Core 연동)"]
     end
 
-    subgraph BIND["4. 언어 바인딩 및 호스트 통합"]
+    subgraph BIND["4. 뷰어 · 언어 바인딩 · 호스트 통합"]
         direction TB
-        B1["C / C++ · .NET / Unity · Android / iOS"]
+        B0["p2l-player (독립 경량 크로스 플랫폼 뷰어)"]
+        B1["C / C++ · .NET / Unity · Android / iOS / HarmonyOS NEXT"]
         B2["웹 플레이어 (WASM + WebGL) · Godot 4 노드"]
-        B3["PSD2Live 편집기 실시간 미리보기"]
+        B3["p2l-desktop 편집기 실시간 미리보기"]
     end
 
     F1 --> R1
@@ -174,8 +192,9 @@ flowchart LR
 | 계층 | 역할과 위치 | 라이선스와 경계 |
 | --- | --- | --- |
 | **`.p2lrt` 모델 파일** | 컴파일된 청크 바이너리 배포 포맷: Cubism 등가 코어 블록에 더해 런타임 스키닝·XPBD 시뮬레이션·콜라이더·로직 그래프·동적 서피스를 선택 확장 블록으로 공존(단일 파일 듀얼 모드) | 오픈 포맷 규격; 편집 프로젝트 상태 미포함(작업 저장은 `.psd2live`) |
-| **`p2l-runtime` 코어 라이브러리** | [`runtime/`](runtime/)의 순수 Rust 라이브러리 및 단일 C ABI([`p2l_runtime.h`](runtime/include/p2l_runtime.h)): 변형 평가, 진자 물리, 실시간 XPBD, 로직 그래프, 히트 테스트, 내장 Metal / D3D12 / 소프트웨어 렌더러 | MIT; 기본 빌드 기준 서드파티 SDK 의존성 없음 |
-| **`.moc3` Host 어댑터 계층** | 선택적 컴파일 기능(기본 비활성): 동일 C ABI / WASM 인터페이스에 결합해 사용자가 직접 확보한 공식 `Live2DCubismCore`와 함께 `.p2lrt` 및 `.moc3`를 동시 로드 | MIT 클린룸 어댑터; 공식 SDK 바이너리 미배포 |
+| **`p2l-runtime` 코어 라이브러리** | [`runtime/`](runtime/)의 순수 Rust 라이브러리 및 단일 C ABI 1.8([`p2l_runtime.h`](runtime/include/p2l_runtime.h)): 변형 평가, 진자 물리, 실시간 XPBD, 로직 그래프, 히트 테스트 및 **Direct3D 12·Direct3D 11·Metal(macOS / iOS)·OpenGL 3.3 / ES 3.0·Vulkan 1.1+·소프트웨어 렌더러** 내장 | MIT; 기본 빌드 기준 서드파티 SDK 의존성 없음 |
+| **`.moc3` Host 어댑터 계층** | 선택적 컴파일 기능(기본 비활성): 동일 C ABI / WASM 인터페이스에 결합해 사용자가 직접 확보한 공식 `Live2DCubismCore`와 함께 Windows / macOS / Linux / Android / iOS / HarmonyOS NEXT에서 `.p2lrt` 및 `.moc3`를 동시 로드 | MIT 클린룸 어댑터; 공식 SDK 바이너리 미배포 |
+| **`p2l-player` 독립 뷰어** | 독립 저장소 [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player): `p2l-runtime` 기반 순수 Rust 경량 크로스 플랫폼 뷰어로 `.p2lrt` 및 `.moc3` / `.model3.json` / `.zip` 재생, 투명 데스크톱, 항상 위 고정, 파라미터 슬라이더·모션 재생을 `p2l-desktop` 통일 UI로 제공 | MIT; 미리보기·파라미터·재생에 집중 |
 | **언어 바인딩 및 호스트 통합** | C / C++ SDK, .NET / Unity, Android / iOS, 웹 플레이어(WASM + WebGL), Godot 4 `P2LCharacter`([`runtime/godot/`](runtime/godot/)) 제공 및 [`p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) 동기화 배포 | MIT([언어 바인딩](runtime/bindings/README.md) 참고) |
 
 ### 실시간 인터랙티브 데모
@@ -248,7 +267,7 @@ flowchart LR
 
 | 플랫폼 | 패키지 | 설명 |
 | --- | --- | --- |
-| Windows x64 / ARM64 | 포터블 ZIP, EXE, 헤드리스 ZIP | 런타임 내장; 설치 프로그램에서 `p2l` CLI PATH 등록 지원; 동영상 내보내기는 PATH의 FFmpeg 자동 감지 또는 설정 / `p2l ffmpeg`를 통한 온디맨드 다운로드 설치 지원; 헤드리스 빌드는 CLI / MCP 자동화용 |
+| Windows x64 / ARM64 | 포터블 ZIP, EXE, 헤드리스 ZIP | 런타임 내장; 설치 프로그램에서 `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` PATH 등록 지원; 동영상 내보내기는 PATH의 FFmpeg 자동 감지 또는 설정 / `p2l ffmpeg`를 통한 온디맨드 다운로드 설치 지원; 헤드리스 빌드는 CLI / MCP 자동화용 |
 | Linux x86_64 / arm64 | Deb, tar.gz, 헤드리스 tar.gz | 런타임 내장; X11 및 네이티브 Wayland 지원 |
 | macOS 13+ | DMG, 헤드리스 tar.gz | 런타임 내장; 미공증 시 Finder에서 우클릭 → 열기 |
 | 크로스 플랫폼 헤드리스 | `PSD2Live-*-headless.jar` | 로컬 Java 25+ 필요; CI, 서버, Agent 파이프라인용 |

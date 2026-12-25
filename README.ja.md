@@ -23,22 +23,31 @@
 
 </div>
 
-| 対象 | 主な用途 | ジャンプ |
-| --- | --- | --- |
-| **クリエイター** | 2D リギング、布シミュレーション、ロジックグラフ、アニメーションを単独完結（軽量な自動セットアップ併用可） | [デスクトップエディター](#デスクトップエディター) |
-| **AI と自動化** | デスクトップ・コンパニオン・ヘッドレス CLI / MCP から共通の基盤エンジンと分岐履歴を操作 | [ヘッドレスエンジンと Agent](#ヘッドレスエンジンと-agent) · [README4AGENT](README4AGENT.md) |
-| **開発者とホスト** | MIT ライセンスの `p2l-runtime`・`.p2lrt` エコシステムを組み込み、または Cubism 等へ書き出し | [p2lrt ランタイムエコシステム](#p2lrt-ランタイムエコシステム) · [書き出しと互換性](#書き出しと互換性) |
+## エコシステム全体像
+
+PSD2Live は中立リグ IR と単一のヘッドレスコアエンジンを基盤に、制作・AI 自動化・組み込みランタイム・日常プレビューの各コンポーネントへ疎結合に分割されています。
+
+| コンポーネント | 役割と主な機能 | 入口 / リポジトリ | ライセンス |
+| --- | --- | --- | --- |
+| **`p2l-desktop`** | 本格的なデスクトップ 2D リギング＆アニメーションエディター。必要な Dock だけを表示する **`p2l companion`** トレイモードも内蔵 | `p2l` / `p2l-desktop`（本リポジトリ） | GPL-3.0 |
+| **`p2l-cli`** | 純粋なヘッドレス CLI エンジン：複数インスタンス管理（`server`）、コマンド実行（`call`）、オフライン検索（`help`）、バッチ書き出し・リップシンク | `p2l` / `p2l-cli`（本リポジトリ） | GPL-3.0 |
+| **`p2l-mcp`** | AI Agent 向けローカル MCP 接続層（Streamable HTTP / ネイティブ Stdio）。エディターと分岐履歴・原子的バッチコミットを共有 | `p2l mcp` / `p2l-mcp`（[README4AGENT](README4AGENT.md)） | GPL-3.0 |
+| **`p2l-runtime`** | 純 Rust 製の軽量組み込みランタイム＆統一 C ABI（1.8）。`.p2lrt` と任意の `.moc3` Host 読み込みに対応し、多バックエンド GPU／ソフトウェア描画を内蔵 | [`runtime/`](runtime/) · [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) | MIT |
+| **`p2l-player`** | `p2l-runtime` ベースの軽量クロスプラットフォーム単体ビューアー。`.p2lrt`・Cubism モデル再生、透過デスクトップ、最前面固定、パラメータ調整に対応 | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) | MIT |
+| **拡張と周辺エコシステム** | 独立プラグイン SDK（[`plugin-sdk/`](plugin-sdk/)）、ComfyUI ブリッジ（[`bridges/`](bridges/comfyui-psd2live-bridge/README.md)）、コミュニティ作例集 | [`psd2live-examples`](https://github.com/tsunehimatoi/psd2live-examples) | MIT / GPL-3.0 |
 
 ```mermaid
 flowchart LR
-    subgraph EXP["公開インターフェース"]
-        CLI["CLI（バッチ · server · call）"] --> MCP["MCP（HTTP / Stdio）"]
-        GUI["デスクトップ GUI（任意 · エディター / コンパニオン）"]
+    subgraph EXP["フロントエンドと接続口"]
+        GUI["p2l-desktop（デスクトップエディター · companion）"]
+        CLI["p2l-cli（バッチ · server · call）"]
+        MCP["p2l-mcp（HTTP / Stdio）"]
+        CLI --> MCP
     end
 
     subgraph IN["入力と拡張"]
         SRC["空キャンバス · 画像 / SVG · PSD · .cmo3"]
-        PLG["コードプラグイン（JAR / WASM / プロセス）"]
+        PLG["plugin-sdk · ComfyUI ブリッジ"]
     end
 
     subgraph CORE["ヘッドレスコアエンジン"]
@@ -47,23 +56,31 @@ flowchart LR
         API <--> IR
     end
 
-    subgraph OUT["マルチターゲット書き出し"]
+    subgraph OUT["ランタイム・ビューアー・マルチターゲット書き出し"]
         direction TB
-        O1[".p2lrt → p2l-runtime エコシステム"]
+        O1[".p2lrt → p2l-runtime（MIT · マルチ GPU）"]
+        O4["p2l-player（軽量ビューアー）· Web · Godot · Unity"]
         O2[".moc3 / .cmo3 → Cubism · VTS"]
         O3["動画 · 連番 · PSD · オープン形式"]
-        O1 -.->|"任意 Host 互換"| O2
+        O1 --> O4
+        O2 -.->|"任意 cubism-host"| O1
     end
 
+    GUI <-.-> API
     CLI <--> API
     MCP <--> API
-    GUI <-.-> API
     SRC --> IR
     PLG -.-> IR
     IR --> O1
     IR --> O2
     IR --> O3
 ```
+
+| 対象 | おすすめの入口 | ジャンプ |
+| --- | --- | --- |
+| **クリエイター** | `p2l-desktop` で 2D リギング、布シミュレーション、ロジックグラフ、アニメーションを単独完結（軽量な自動セットアップ併用可） | [デスクトップエディター](#デスクトップエディター) |
+| **AI と自動化** | `p2l-cli` / `p2l-mcp` または `p2l companion` から共通の基盤エンジンと分岐履歴を操作 | [ヘッドレスエンジンと Agent](#ヘッドレスエンジンと-agent) · [README4AGENT](README4AGENT.md) |
+| **開発者と日常プレビュー** | MIT ライセンスの `p2l-runtime` を組み込み、`p2l-player` でモデル確認、または Cubism 等へ書き出し | [p2lrt ランタイムとビューアー](#p2lrt-ランタイムとビューアー) · [書き出しと互換性](#書き出しと互換性) |
 
 > [!NOTE]
 > **デモ素材について**：本ページに掲載するキャラクター例とインタラクティブデモは、パイプラインおよびランタイム機能を示す目的で AI または自動処理により直接生成したもので、手作業による調整は行っていません。実際の制作では、仕上がり品質を高めるために人手による調整・仕上げが不可欠であり、これらのデモはモデル品質の上限を示すものではありません。
@@ -72,7 +89,7 @@ flowchart LR
 
 ## デスクトップエディター
 
-独立して完結する 2D リギング＆アニメーション制作環境——空キャンバス、単体／複数画像、SVG、階層 PSD、`.cmo3` から開始でき、すべての編集を再再生可能な分岐履歴として保存します。
+独立して完結する 2D リギング＆アニメーション制作環境（CLI 入口 `p2l` / `p2l-desktop`）——空キャンバス、単体／複数画像、SVG、階層 PSD、`.cmo3` から開始でき、すべての編集を再再生可能な分岐履歴として保存します。
 
 <table>
 <tr>
@@ -124,13 +141,13 @@ flowchart LR
 > [!NOTE]
 > PSD2Live は**完全な基盤機能のみを提供し、モデリング用 Skill・美的方針・画像生成モデルは内蔵しません**。任意の Agent や外部 Skill と組み合わせつつ、同じ分岐履歴ツリー上でいつでもレビュー・引き継ぎ・復元できます。AI Agent 向けのリリース選定・CLI / MCP 操作・マルチプロセス管理は [**README4AGENT.md**](README4AGENT.md) をご覧ください。
 
-デスクトップ・コンパニオン・純粋ヘッドレスの 3 形態で、完全に同一の編集コマンド・ステートマシン・分岐履歴を共有します。
+デスクトップ・コンパニオン・純粋ヘッドレスの 3 形態で、完全に同一の編集コマンド・ステートマシン・分岐履歴を共有し、統一ランチャー群（`p2l` 自動判定、`p2l-desktop` GUI、`p2l-cli` ヘッドレス、`p2l-mcp` MCP 入口）から呼び出せます。
 
 | 実行形態 | 主な用途 | 接続方法 |
 | --- | --- | --- |
-| **デスクトップ協調** | クリエイターがリアルタイム画面を見ながら AI と共同編集 | ローカル MCP を既定で待ち受け。**設定 → MCP** から設定をコピー |
-| **デスクトップコンパニオン** | Agent 主導で必要なときだけプレビューや単体パネルを表示 | `p2l companion` でトレイ常駐。オンデマンド表示からフルエディターへ展開 |
-| **純粋ヘッドレス** | サーバー、CI、コンテナ、クラウド Agent | ヘッドレスポータブル版または Fat JAR。ソフトウェア描画とネイティブ `mcp stdio` に対応 |
+| **デスクトップ協調（`p2l-desktop`）** | クリエイターがリアルタイム画面を見ながら AI と共同編集 | ローカル MCP を既定で待ち受け。**設定 → MCP** から設定をコピー |
+| **デスクトップコンパニオン（`p2l companion`）** | Agent 主導で必要なときだけプレビューや単体パネルを表示 | トレイ常駐し、オンデマンド表示からフルエディターへ展開 |
+| **純粋ヘッドレス（`p2l-cli` / `p2l-mcp`）** | サーバー、CI、コンテナ、クラウド Agent | ヘッドレスポータブル版または Fat JAR。ソフトウェア描画とネイティブ `p2l-mcp stdio` に対応 |
 
 - **監査可能で安全な協業**：人と AI の編集が同じ分岐履歴に入り、ドライラン検証・原子的バッチコミット・差分比較・即時ロールバックに対応。
 - **完全な CLI と MCP**：複数インスタンスのデーモン管理（`server`）、コマンド実行（`call`）、オフラインマニュアル検索（`help`）、ネイティブ Stdio 接続を標準搭載（詳細は [MCP 利用と API](docs/ja/agent/MCP_AUTHORING.md)）。
@@ -138,9 +155,9 @@ flowchart LR
 
 ---
 
-## p2lrt ランタイムエコシステム
+## p2lrt ランタイムとビューアー
 
-モデル形式・コアライブラリ・サードパーティ互換・ホスト統合を明確に分離するため、PSD2Live のランタイム体系は 4 つの独立した層で構成されています（いずれも MIT ライセンスで提供され、納品モデルは PSD2Live に依存しません）。
+モデル形式・コアライブラリ・サードパーティ互換・ホスト統合・単体ビューアーを明確に分離するため、PSD2Live のランタイム体系は独立した層で構成されています（いずれも MIT ライセンスで提供され、納品モデルは PSD2Live に依存しません）。
 
 ```mermaid
 flowchart LR
@@ -150,18 +167,19 @@ flowchart LR
         F2[".moc3 / .model3.json（外部モデル）"]
     end
 
-    subgraph CORE["2. p2l-runtime コアライブラリ（MIT · Rust · 統一 C ABI）"]
+    subgraph CORE["2. p2l-runtime コアライブラリ（MIT · Rust · C ABI 1.8）"]
         direction TB
         R1["評価 · 物理 · XPBD 模擬 · ロジックグラフ · ヒット判定"]
-        R2["内蔵ネイティブ GPU（Metal / D3D12）＆ ソフトウェア描画"]
+        R2["ネイティブ GPU（D3D12 / D3D11 / Metal / OpenGL·ES / Vulkan）＆ ソフトウェア描画"]
         H1["3. オプション .moc3 Host アダプター（自前 Cubism Core 連携）"]
     end
 
-    subgraph BIND["4. 言語バインディングとホスト統合"]
+    subgraph BIND["4. ビューアー・言語バインディング・ホスト統合"]
         direction TB
-        B1["C / C++ · .NET / Unity · Android / iOS"]
+        B0["p2l-player（単体軽量クロスプラットフォームビューアー）"]
+        B1["C / C++ · .NET / Unity · Android / iOS / HarmonyOS NEXT"]
         B2["Web プレイヤー（WASM + WebGL）· Godot 4 ノード"]
-        B3["PSD2Live エディター リアルタイムプレビュー"]
+        B3["p2l-desktop エディター リアルタイムプレビュー"]
     end
 
     F1 --> R1
@@ -174,8 +192,9 @@ flowchart LR
 | 層 | 役割と位置づけ | ライセンスと境界 |
 | --- | --- | --- |
 | **`.p2lrt` モデルファイル** | コンパイル済みチャンクバイナリ形式。Cubism 互換コア層に加え、リアルタイムスキニング・XPBD 模擬・コライダー・ロジックグラフ・動的サーフェスを任意拡張ブロックとして格納（単一ファイル両モード対応） | オープン仕様。編集用プロジェクト状態は含まない（作業保存は `.psd2live`） |
-| **`p2l-runtime` コアライブラリ** | [`runtime/`](runtime/) の純 Rust ライブラリと統一 C ABI（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）。変形評価・振り子物理・リアルタイム XPBD・ロジックグラフ・ヒット判定、および Metal / D3D12 / ソフトウェア描画を内蔵 | MIT。標準ビルドはサードパーティ SDK 依存ゼロ |
-| **`.moc3` Host アダプター層** | オプションのコンパイル機能（既定オフ）。同一の C ABI / WASM インターフェースに載せ、利用者が独自入手した公式 `Live2DCubismCore` と組んで `.p2lrt` と `.moc3` の両方を読み込み可能 | MIT クリーンルーム実装。公式 SDK バイナリは非配布 |
+| **`p2l-runtime` コアライブラリ** | [`runtime/`](runtime/) の純 Rust ライブラリと統一 C ABI 1.8（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）。変形評価・振り子物理・リアルタイム XPBD・ロジックグラフ・ヒット判定、および **Direct3D 12・Direct3D 11・Metal（macOS / iOS）・OpenGL 3.3 / ES 3.0・Vulkan 1.1+・ソフトウェア描画**を内蔵 | MIT。標準ビルドはサードパーティ SDK 依存ゼロ |
+| **`.moc3` Host アダプター層** | オプションのコンパイル機能（既定オフ）。同一の C ABI / WASM インターフェースに載せ、利用者が独自入手した公式 `Live2DCubismCore` と組んで Windows / macOS / Linux / Android / iOS / HarmonyOS NEXT で `.p2lrt` と `.moc3` の両方を読み込み可能 | MIT クリーンルーム実装。公式 SDK バイナリは非配布 |
+| **`p2l-player` 単体ビューアー** | 独立リポジトリ [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player)：`p2l-runtime` ベースの純 Rust 軽量クロスプラットフォームビューアー。`.p2lrt` と `.moc3` / `.model3.json` / `.zip` の再生、透過デスクトップ、最前面固定、パラメータ調整・アニメーション再生を `p2l-desktop` 統一 UI で提供 | MIT。プレビュー・パラメータ・再生に特化 |
 | **言語バインディング＆ホスト統合** | C / C++ SDK、.NET / Unity、Android / iOS、Web プレイヤー（WASM + WebGL）、Godot 4 `P2LCharacter`（[`runtime/godot/`](runtime/godot/)）を提供し、[`p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) へ同期配布 | MIT（詳細は[言語バインディング一覧](runtime/bindings/README.md)） |
 
 ### リアルタイムインタラクティブデモ
@@ -248,7 +267,7 @@ flowchart LR
 
 | プラットフォーム | パッケージ | 備考 |
 | --- | --- | --- |
-| Windows x64 / ARM64 | ポータブル ZIP、EXE、ヘッドレス ZIP | ランタイム同梱。インストーラーで `p2l` CLI を PATH 登録可能。動画書き出しは PATH 上の FFmpeg を自動検出、または設定 / `p2l ffmpeg` から任意導入。ヘッドレス版は CLI / MCP 自動化向け |
+| Windows x64 / ARM64 | ポータブル ZIP、EXE、ヘッドレス ZIP | ランタイム同梱。インストーラーで `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` を PATH 登録可能。動画書き出しは PATH 上の FFmpeg を自動検出、または設定 / `p2l ffmpeg` から任意導入。ヘッドレス版は CLI / MCP 自動化向け |
 | Linux x86_64 / arm64 | Deb、tar.gz、ヘッドレス tar.gz | ランタイム同梱。X11 とネイティブ Wayland に対応 |
 | macOS 13 以降 | DMG、ヘッドレス tar.gz | ランタイム同梱。未公証時は Finder から右クリックで起動 |
 | クロスプラットフォームヘッドレス | `PSD2Live-*-headless.jar` | ローカル Java 25+ が必要。CI・サーバー・Agent パイプライン向け |
