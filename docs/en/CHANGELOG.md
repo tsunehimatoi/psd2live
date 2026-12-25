@@ -7,6 +7,12 @@
 
 Only changes a user can notice are recorded. Versions v1.4.2 and earlier are on [Releases](https://github.com/tsunehimatoi/psd2live/releases).
 
+## v4.1.3 · 2026-12-26
+
+### Fixes
+
+- **Fix Windows Packaged Desktop Startup Failure.** Preserved the bundled `runtime\bin` DLL directory while excluding the working directory from Windows DLL searches, fixing a startup failure in packaged `v4.1.2` `PSD2Live.exe` builds when loading `awt.dll` dependencies (`v4.1.3` supersedes `v4.1.2`).
+
 ## v4.1.2 · 2026-12-26
 
 ### Security & Fixes
