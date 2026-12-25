@@ -162,9 +162,15 @@ mod sys_dl {
     use std::ffi::{c_char, c_int, c_void, CStr, CString};
     use std::path::Path;
 
+    #[cfg(all(target_os = "android", target_pointer_width = "32"))]
+    const RTLD_NOW: c_int = 0;
+    #[cfg(not(all(target_os = "android", target_pointer_width = "32")))]
     const RTLD_NOW: c_int = 2;
 
-    #[cfg_attr(target_os = "linux", link(name = "dl"))]
+    #[cfg_attr(
+        any(target_os = "linux", target_os = "android", target_env = "ohos"),
+        link(name = "dl")
+    )]
     extern "C" {
         fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
         fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
@@ -563,8 +569,19 @@ pub fn ensure_core() -> Result<Arc<CubismCoreApi>, String> {
             return Ok(api);
         }
     }
-    let path = discover_library_path().ok_or_else(not_installed_message)?;
-    let api = CubismCoreApi::load_dynamic(&path)?;
+    let api = if let Some(path) = discover_library_path() {
+        CubismCoreApi::load_dynamic(&path)?
+    } else {
+        #[cfg(any(target_os = "android", target_env = "ohos"))]
+        {
+            CubismCoreApi::load_dynamic(Path::new(platform_lib_name()))
+                .map_err(|_| not_installed_message())?
+        }
+        #[cfg(not(any(target_os = "android", target_env = "ohos")))]
+        {
+            return Err(not_installed_message());
+        }
+    };
     if let Ok(mut guard) = core_slot().write() {
         *guard = Some(Arc::clone(&api));
     }
@@ -647,7 +664,7 @@ fn not_installed_message() -> String {
 fn platform_lib_name() -> &'static str {
     if cfg!(target_os = "windows") {
         "Live2DCubismCore.dll"
-    } else if cfg!(target_os = "macos") {
+    } else if cfg!(any(target_os = "macos", target_os = "ios")) {
         "libLive2DCubismCore.dylib"
     } else {
         "libLive2DCubismCore.so"
@@ -656,9 +673,33 @@ fn platform_lib_name() -> &'static str {
 
 fn platform_dir_tag() -> &'static str {
     if cfg!(target_os = "windows") {
-        if cfg!(target_arch = "aarch64") { "windows-arm64" } else if cfg!(target_arch = "x86") { "windows-x86" } else { "windows-x64" }
+        if cfg!(target_arch = "aarch64") {
+            "windows-arm64"
+        } else if cfg!(target_arch = "x86") {
+            "windows-x86"
+        } else {
+            "windows-x64"
+        }
     } else if cfg!(target_os = "macos") {
         if cfg!(target_arch = "aarch64") { "macos-arm64" } else { "macos-x64" }
+    } else if cfg!(target_os = "ios") {
+        if cfg!(target_arch = "aarch64") { "ios-arm64" } else { "ios-x64" }
+    } else if cfg!(target_os = "android") {
+        if cfg!(target_arch = "aarch64") {
+            "android-arm64-v8a"
+        } else if cfg!(target_arch = "arm") {
+            "android-armeabi-v7a"
+        } else if cfg!(target_arch = "x86") {
+            "android-x86"
+        } else {
+            "android-x86_64"
+        }
+    } else if cfg!(target_env = "ohos") {
+        if cfg!(target_arch = "aarch64") {
+            "ohos-arm64-v8a"
+        } else {
+            "ohos-x86_64"
+        }
     } else if cfg!(target_arch = "aarch64") {
         "linux-arm64"
     } else {
@@ -751,6 +792,51 @@ fn resolve_library_candidate(path: &Path) -> Option<PathBuf> {
         candidates.push(core_lib.join("macos").join(arch).join(name));
         candidates.push(core_lib.join("macos").join("universal").join(name));
         candidates.push(core_lib.join("macos").join(name));
+    } else if cfg!(target_os = "ios") {
+        let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" };
+        if let Some(parent) = core_lib.parent() {
+            candidates.push(parent.join("dll").join("ios").join(arch).join(name));
+            candidates.push(parent.join("dll").join("ios").join(name));
+        }
+        candidates.push(core_lib.join("ios").join(arch).join(name));
+        candidates.push(core_lib.join("ios").join("universal").join(name));
+        candidates.push(core_lib.join("ios").join(name));
+        candidates.push(path.join("Live2DCubismCore.framework").join("Live2DCubismCore"));
+        candidates.push(
+            core_lib
+                .join("ios")
+                .join(arch)
+                .join("Live2DCubismCore.framework")
+                .join("Live2DCubismCore"),
+        );
+    } else if cfg!(target_os = "android") {
+        let abi = if cfg!(target_arch = "aarch64") {
+            "arm64-v8a"
+        } else if cfg!(target_arch = "arm") {
+            "armeabi-v7a"
+        } else if cfg!(target_arch = "x86") {
+            "x86"
+        } else {
+            "x86_64"
+        };
+        if let Some(parent) = core_lib.parent() {
+            candidates.push(parent.join("dll").join("android").join(abi).join(name));
+        }
+        candidates.push(core_lib.join("android").join(abi).join(name));
+        candidates.push(path.join("android").join(abi).join(name));
+        candidates.push(path.join(abi).join(name));
+    } else if cfg!(target_env = "ohos") {
+        let abi = if cfg!(target_arch = "aarch64") {
+            "arm64-v8a"
+        } else {
+            "x86_64"
+        };
+        if let Some(parent) = core_lib.parent() {
+            candidates.push(parent.join("dll").join("ohos").join(abi).join(name));
+        }
+        candidates.push(core_lib.join("ohos").join(abi).join(name));
+        candidates.push(path.join("ohos").join(abi).join(name));
+        candidates.push(path.join(abi).join(name));
     } else {
         let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" };
         if let Some(parent) = core_lib.parent() {

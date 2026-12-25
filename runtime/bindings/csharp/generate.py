@@ -26,7 +26,7 @@ def parameter(declaration):
 def parameter_of(declaration, name):
     kind = re.sub(r'\s+', ' ', declaration[:-len(name)]).replace(' *', '*').strip()
     kind = kind.replace('const ', '')
-    if kind in ('P2lRig*', 'P2lModel*', 'P2lGpu*', 'P2lGpuTarget*', 'void*'):
+    if kind in ('P2lRig*', 'P2lModel*', 'P2lGpu*', 'P2lGpuTarget*', 'P2lVulkanInit*', 'P2lGlGetProcAddress', 'void*'):
         return 'IntPtr ' + name
     if kind in ('P2lLog', 'P2lAllocate', 'P2lFree'):
         return kind + ' ' + name

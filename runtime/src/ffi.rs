@@ -16,7 +16,7 @@ use crate::pose::PosePlayer;
 use crate::rig::{Child, Composite, CurveTarget, GuiLabel, RenderGroup, RenderNode, Rig, TextureKind};
 use std::any::Any;
 use std::cell::OnceCell;
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::ptr;
@@ -26,7 +26,9 @@ use std::sync::Arc;
 /// The ABI version, `p2l_abi_version`: the major changes when a function changes or goes, the minor when
 /// functions are added. Kept equal to `P2L_ABI_VERSION_MAJOR` / `_MINOR` in the header.
 pub const ABI_MAJOR: u32 = 1;
-pub const ABI_MINOR: u32 = 7;
+pub const ABI_MINOR: u32 = 8;
+
+pub use crate::gpu::{GlGetProcAddress, VulkanInit};
 
 /// `p2l_model_kind` values.
 pub const MODEL_NONE: i32 = 0;
@@ -2991,7 +2993,7 @@ pub extern "C" fn p2l_abi_version() -> u32 {
     ABI_MAJOR << 16 | ABI_MINOR
 }
 
-// --- native multi-platform GPU renderer (ABI 1.7) ---
+// --- native multi-platform GPU renderer (ABI 1.7 / 1.8) ---
 
 #[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_probe_skiko_metal(
@@ -3080,6 +3082,73 @@ pub unsafe extern "C" fn p2l_gpu_create_d3d12(
 ) -> *mut crate::gpu::GpuDevice {
     match panic::catch_unwind(AssertUnwindSafe(|| {
         crate::gpu::GpuDevice::new_d3d12(d3d12_device, d3d12_command_queue)
+    })) {
+        Ok(Ok(dev)) => Box::into_raw(Box::new(dev)),
+        Ok(Err(msg)) => {
+            write_error(&msg, error, error_capacity);
+            ptr::null_mut()
+        }
+        Err(payload) => {
+            write_error(&panic_message(payload.as_ref()), error, error_capacity);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_create_opengl(
+    loader: Option<GlGetProcAddress>,
+    user: *mut c_void,
+    is_gles: bool,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> *mut crate::gpu::GpuDevice {
+    match panic::catch_unwind(AssertUnwindSafe(|| {
+        crate::gpu::GpuDevice::new_opengl(loader, user, is_gles)
+    })) {
+        Ok(Ok(dev)) => Box::into_raw(Box::new(dev)),
+        Ok(Err(msg)) => {
+            write_error(&msg, error, error_capacity);
+            ptr::null_mut()
+        }
+        Err(payload) => {
+            write_error(&panic_message(payload.as_ref()), error, error_capacity);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_create_d3d11(
+    d3d11_device: u64,
+    d3d11_context: u64,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> *mut crate::gpu::GpuDevice {
+    match panic::catch_unwind(AssertUnwindSafe(|| {
+        crate::gpu::GpuDevice::new_d3d11(d3d11_device, d3d11_context)
+    })) {
+        Ok(Ok(dev)) => Box::into_raw(Box::new(dev)),
+        Ok(Err(msg)) => {
+            write_error(&msg, error, error_capacity);
+            ptr::null_mut()
+        }
+        Err(payload) => {
+            write_error(&panic_message(payload.as_ref()), error, error_capacity);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_create_vulkan(
+    init: *const VulkanInit,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> *mut crate::gpu::GpuDevice {
+    match panic::catch_unwind(AssertUnwindSafe(|| {
+        let init_ref = if init.is_null() { None } else { Some(&*init) };
+        crate::gpu::GpuDevice::new_vulkan(init_ref)
     })) {
         Ok(Ok(dev)) => Box::into_raw(Box::new(dev)),
         Ok(Err(msg)) => {

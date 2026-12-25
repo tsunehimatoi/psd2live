@@ -72,9 +72,10 @@ extern "C" {
  * group queries, and rig settled state. 1.6 adds depth-ordered pixel-accurate hit testing with pass-through
  * and occluder touch policies, mesh bounds, and zero-readback occupied rectangle clustering. 1.7 adds native
  * same-device/same-queue Metal and Direct3D 12 GPU rendering (plus a reference software GPU backend) for zero-copy
- * rig previews and binary canvas/atlas scene streams. */
+ * rig previews and binary canvas/atlas scene streams. 1.8 adds native OpenGL 3.3 Core / OpenGL ES 3.0,
+ * Direct3D 11, and Vulkan 1.1+ GPU backends alongside iOS Metal and Android/iOS/HarmonyOS NEXT Cubism host support. */
 #define P2L_ABI_VERSION_MAJOR 1
-#define P2L_ABI_VERSION_MINOR 7
+#define P2L_ABI_VERSION_MINOR 8
 #define P2L_ABI_VERSION ((P2L_ABI_VERSION_MAJOR << 16) | P2L_ABI_VERSION_MINOR)
 #define P2L_ABI_COMPATIBLE(v) (((v) >> 16) == P2L_ABI_VERSION_MAJOR && ((v) & 0xffffu) >= P2L_ABI_VERSION_MINOR)
 /* The ABI the library implements, major << 16 | minor. */
@@ -513,13 +514,29 @@ const char *p2l_texture_info(const P2lRig *rig, uint32_t index, int32_t *kind, u
  * - void     p2l_wasm_free_instance(uint32_t instance_id);
  * - void     p2l_wasm_free_template(uint32_t template_id); */
 
-/* Native GPU renderer (ABI 1.7): shares the host window's Metal (id<MTLDevice> + id<MTLCommandQueue>) or Direct3D 12
- * (ID3D12Device* + ID3D12CommandQueue*) context on the render thread without readback, or runs on the cross-platform
+/* Native GPU renderer (ABI 1.7 / 1.8): shares the host window's Metal (macOS/iOS id<MTLDevice> + id<MTLCommandQueue>),
+ * Direct3D 12 (ID3D12Device* + ID3D12CommandQueue*), Direct3D 11 (ID3D11Device* + ID3D11DeviceContext*), OpenGL 3.3
+ * Core / OpenGL ES 3.0, or Vulkan 1.1+ context on the render thread without readback, or runs on the cross-platform
  * reference software backend (P2L_GPU_BACKEND_SOFTWARE) for headless tests and driverless environments. */
 #define P2L_GPU_BACKEND_NONE 0
 #define P2L_GPU_BACKEND_SOFTWARE 1
 #define P2L_GPU_BACKEND_METAL 2
 #define P2L_GPU_BACKEND_D3D12 3
+#define P2L_GPU_BACKEND_OPENGL 4
+#define P2L_GPU_BACKEND_D3D11 5
+#define P2L_GPU_BACKEND_VULKAN 6
+
+typedef const void *(*P2lGlGetProcAddress)(const char *symbol, void *user);
+
+typedef struct P2lVulkanInit {
+    uint32_t struct_size;
+    uint32_t graphics_queue_family;
+    uint64_t instance;
+    uint64_t physical_device;
+    uint64_t device;
+    uint64_t graphics_queue;
+    const void *get_instance_proc_addr;
+} P2lVulkanInit;
 
 #define P2L_GPU_PIXEL_BGRA8_PREMUL 0
 #define P2L_GPU_PIXEL_RGBA8_PREMUL 1
@@ -548,6 +565,9 @@ bool p2l_gpu_probe_skiko_d3d12(uint64_t directx_device_ptr, uint64_t expected_hw
 bool p2l_gpu_enable_skiko_d3d12_tearing(uint64_t directx_device_ptr, uint64_t expected_hwnd);
 P2lGpu *p2l_gpu_create_metal(uint64_t mtl_device, uint64_t mtl_command_queue, char *error, size_t error_capacity);
 P2lGpu *p2l_gpu_create_d3d12(uint64_t d3d12_device, uint64_t d3d12_command_queue, char *error, size_t error_capacity);
+P2lGpu *p2l_gpu_create_opengl(P2lGlGetProcAddress loader, void *user, bool is_gles, char *error, size_t error_capacity);
+P2lGpu *p2l_gpu_create_d3d11(uint64_t d3d11_device, uint64_t d3d11_context, char *error, size_t error_capacity);
+P2lGpu *p2l_gpu_create_vulkan(const P2lVulkanInit *init, char *error, size_t error_capacity);
 P2lGpu *p2l_gpu_create_software(void);
 void p2l_gpu_destroy(P2lGpu *gpu);
 int32_t p2l_gpu_backend(const P2lGpu *gpu);

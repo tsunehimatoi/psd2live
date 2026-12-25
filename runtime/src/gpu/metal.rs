@@ -1,4 +1,4 @@
-//! Native macOS Metal `GpuBackend` (`P2L_GPU_BACKEND_METAL`), sharing Skiko/Skia's `id<MTLDevice>`
+//! Native macOS / iOS Metal `GpuBackend` (`P2L_GPU_BACKEND_METAL`), sharing Skiko/Skia's `id<MTLDevice>`
 //! and `id<MTLCommandQueue>` on the same queue with zero readback and zero external crate dependencies.
 
 use super::{
@@ -161,6 +161,7 @@ const MTL_TEXTURE_USAGE_SHADER_READ: NSUInteger = 1;
 const MTL_TEXTURE_USAGE_RENDER_TARGET: NSUInteger = 4;
 
 const MTL_STORAGE_MODE_SHARED: NSUInteger = 0;
+#[cfg(target_os = "macos")]
 const MTL_STORAGE_MODE_MANAGED: NSUInteger = 1;
 const MTL_STORAGE_MODE_PRIVATE: NSUInteger = 2;
 
@@ -569,7 +570,9 @@ impl MetalBackend {
                 name_str.replace('\0', "")
             })
             .unwrap();
-            let has_unified_memory = if class_respondsToSelector(
+            let has_unified_memory = if cfg!(target_os = "ios") {
+                true
+            } else if class_respondsToSelector(
                 object_getClass(device),
                 sel(c"hasUnifiedMemory"),
             ) {
@@ -578,7 +581,7 @@ impl MetalBackend {
                 cfg!(target_arch = "aarch64")
             };
 
-            // Load precompiled metallib when built on macOS, falling back to runtime MSL compilation.
+            // Load precompiled metallib when built on macOS/iOS, falling back to runtime MSL compilation.
             let mut err_ns: Id = ptr::null_mut();
             let mut library: Id = ptr::null_mut();
             #[cfg(p2l_precompiled_metal_shaders)]
@@ -892,12 +895,22 @@ impl MetalBackend {
         set_uint(desc, sel(c"setMipmapLevelCount:"), mip_levels.max(1) as NSUInteger);
         set_uint(desc, sel(c"setSampleCount:"), samples.max(1) as NSUInteger);
         set_uint(desc, sel(c"setUsage:"), usage);
+        #[cfg(target_os = "macos")]
         let storage = if gpu_only_private || samples > 1 || format == MTL_PIXEL_FORMAT_STENCIL8 {
             MTL_STORAGE_MODE_PRIVATE
         } else if unified_mem {
             MTL_STORAGE_MODE_SHARED
         } else {
             MTL_STORAGE_MODE_MANAGED
+        };
+        #[cfg(target_os = "ios")]
+        let storage = {
+            let _ = unified_mem;
+            if gpu_only_private || samples > 1 || format == MTL_PIXEL_FORMAT_STENCIL8 {
+                MTL_STORAGE_MODE_PRIVATE
+            } else {
+                MTL_STORAGE_MODE_SHARED
+            }
         };
         set_uint(desc, sel(c"setStorageMode:"), storage);
         let tex = create_f(device, sel(c"newTextureWithDescriptor:"), desc);
@@ -1618,6 +1631,7 @@ impl GpuBackend for MetalBackend {
             let get_id: unsafe extern "C" fn(Id, Sel) -> Id = transmute(objc_msgSend as *const ());
             let set_id: unsafe extern "C" fn(Id, Sel, Id) = transmute(objc_msgSend as *const ());
 
+            #[cfg(target_os = "macos")]
             if !self.has_unified_memory {
                 let sync_cmd = get_id(self.queue, sel(c"commandBuffer"));
                 if !sync_cmd.is_null() {
@@ -1631,6 +1645,13 @@ impl GpuBackend for MetalBackend {
                 }
             } else if !target.last_cmd_buf.is_null() {
                 call0(target.last_cmd_buf, sel(c"waitUntilCompleted"));
+            }
+            #[cfg(target_os = "ios")]
+            {
+                let _ = (get_id, set_id);
+                if !target.last_cmd_buf.is_null() {
+                    call0(target.last_cmd_buf, sel(c"waitUntilCompleted"));
+                }
             }
 
             let get_bytes: unsafe extern "C" fn(

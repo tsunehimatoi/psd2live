@@ -20,7 +20,7 @@ namespace PSD2Live.Runtime
         // Keep a delegate given to the runtime alive (in a static field) for as long as the runtime may call it.
 
         public const uint ABI_VERSION_MAJOR = 1;
-        public const uint ABI_VERSION_MINOR = 7;
+        public const uint ABI_VERSION_MINOR = 8;
         public const uint LOG_ERROR = 0;
         public const uint LOG_WARNING = 1;
         public const uint LOAD_VERIFY_CRC = 1;
@@ -98,6 +98,9 @@ namespace PSD2Live.Runtime
         public const uint GPU_BACKEND_SOFTWARE = 1;
         public const uint GPU_BACKEND_METAL = 2;
         public const uint GPU_BACKEND_D3D12 = 3;
+        public const uint GPU_BACKEND_OPENGL = 4;
+        public const uint GPU_BACKEND_D3D11 = 5;
+        public const uint GPU_BACKEND_VULKAN = 6;
         public const uint GPU_PIXEL_BGRA8_PREMUL = 0;
         public const uint GPU_PIXEL_RGBA8_PREMUL = 1;
         public const uint GPU_PIXEL_RGBA8_STRAIGHT = 2;
@@ -520,6 +523,12 @@ namespace PSD2Live.Runtime
         public static extern IntPtr p2l_gpu_create_metal(ulong mtl_device, ulong mtl_command_queue, byte[] error, UIntPtr error_capacity);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_gpu_create_d3d12(ulong d3d12_device, ulong d3d12_command_queue, byte[] error, UIntPtr error_capacity);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern IntPtr p2l_gpu_create_opengl(IntPtr loader, IntPtr user, [MarshalAs(UnmanagedType.I1)] bool is_gles, byte[] error, UIntPtr error_capacity);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern IntPtr p2l_gpu_create_d3d11(ulong d3d11_device, ulong d3d11_context, byte[] error, UIntPtr error_capacity);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern IntPtr p2l_gpu_create_vulkan(IntPtr init, byte[] error, UIntPtr error_capacity);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_gpu_create_software();
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

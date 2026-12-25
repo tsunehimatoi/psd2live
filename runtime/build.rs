@@ -22,17 +22,27 @@ fn main() {
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    let target_abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
 
-    // Native OS graphics libraries for `runtime/src/gpu/` (Metal on macOS, Direct3D 12 on Windows).
+    // Native OS graphics libraries for `runtime/src/gpu/` (Metal on macOS/iOS, Direct3D 12 on Windows;
+    // Direct3D 11, OpenGL/GLES, and Vulkan are loaded dynamically via their OS loaders).
     match target_os.as_str() {
-        "macos" => {
+        "macos" | "ios" => {
             println!("cargo:rustc-link-lib=framework=Metal");
             println!("cargo:rustc-link-lib=framework=Foundation");
             println!("cargo:rustc-link-lib=framework=QuartzCore");
             println!("cargo:rustc-link-lib=dylib=objc");
             #[cfg(target_os = "macos")]
-            if precompile_metal_shaders() {
-                println!("cargo:rustc-cfg=p2l_precompiled_metal_shaders");
+            {
+                let sdk = match (target_os.as_str(), target_abi.as_str()) {
+                    ("ios", "sim") => "iphonesimulator",
+                    ("ios", _) => "iphoneos",
+                    _ => "macosx",
+                };
+                if precompile_metal_shaders(sdk) {
+                    println!("cargo:rustc-cfg=p2l_precompiled_metal_shaders");
+                }
             }
         }
         "windows" => {
@@ -79,7 +89,7 @@ fn main() {
         );
     };
 
-    let Some(found) = find_core_in_sdk(&root, &target_os, &target_arch, &link_pref) else {
+    let Some(found) = find_core_in_sdk(&root, &target_os, &target_arch, &target_env, &target_abi, &link_pref) else {
         panic!(
             "Could not locate a matching Live2DCubismCore library for {target_os}/{target_arch} under `{}`.\n\
              Set `CUBISM_CORE_LIBRARY` directly to the library file or verify your `CUBISM_SDK_ROOT`.",
@@ -112,7 +122,14 @@ fn emit_library_file(file: &Path, target_os: &str, link_pref: &str) {
     println!("cargo:rustc-link-lib={}={}", if is_static { "static" } else { "dylib" }, link_name);
 }
 
-fn find_core_in_sdk(root: &Path, target_os: &str, target_arch: &str, link_pref: &str) -> Option<PathBuf> {
+fn find_core_in_sdk(
+    root: &Path,
+    target_os: &str,
+    target_arch: &str,
+    target_env: &str,
+    target_abi: &str,
+    link_pref: &str,
+) -> Option<PathBuf> {
     let core_lib = if root.join("Core").join("lib").is_dir() {
         root.join("Core").join("lib")
     } else if root.join("lib").is_dir() {
@@ -123,7 +140,8 @@ fn find_core_in_sdk(root: &Path, target_os: &str, target_arch: &str, link_pref: 
 
     let prefer_static = link_pref == "static";
     let mut candidates: Vec<PathBuf> = Vec::new();
-    match target_os {
+    let effective_os = if target_env == "ohos" { "ohos" } else { target_os };
+    match effective_os {
         "linux" => {
             let arch = match target_arch {
                 "x86_64" => "x86_64",
@@ -139,6 +157,63 @@ fn find_core_in_sdk(root: &Path, target_os: &str, target_arch: &str, link_pref: 
             candidates.push(core_lib.join("linux").join(arch).join("libLive2DCubismCore.a"));
             candidates.push(core_lib.join("libLive2DCubismCore.so"));
             candidates.push(core_lib.join("libLive2DCubismCore.a"));
+        }
+        "android" => {
+            let abi = match target_arch {
+                "aarch64" => "arm64-v8a",
+                "arm" => "armeabi-v7a",
+                "x86_64" => "x86_64",
+                "x86" => "x86",
+                other => other,
+            };
+            if prefer_static {
+                candidates.push(core_lib.join("android").join(abi).join("libLive2DCubismCore.a"));
+            }
+            candidates.push(core_lib.join("android").join(abi).join("libLive2DCubismCore.so"));
+            candidates.push(core_lib.join("android").join(abi).join("libLive2DCubismCore.a"));
+            candidates.push(core_lib.join(abi).join("libLive2DCubismCore.so"));
+            candidates.push(core_lib.join("libLive2DCubismCore.so"));
+            candidates.push(core_lib.join("libLive2DCubismCore.a"));
+        }
+        "ohos" => {
+            let abi = match target_arch {
+                "aarch64" => "arm64-v8a",
+                "x86_64" => "x86_64",
+                "arm" => "armeabi-v7a",
+                other => other,
+            };
+            if prefer_static {
+                candidates.push(core_lib.join("ohos").join(abi).join("libLive2DCubismCore.a"));
+            }
+            candidates.push(core_lib.join("ohos").join(abi).join("libLive2DCubismCore.so"));
+            candidates.push(core_lib.join("ohos").join(abi).join("libLive2DCubismCore.a"));
+            candidates.push(core_lib.join(abi).join("libLive2DCubismCore.so"));
+            candidates.push(core_lib.join("libLive2DCubismCore.so"));
+            candidates.push(core_lib.join("libLive2DCubismCore.a"));
+        }
+        "ios" => {
+            let arch = match target_arch {
+                "aarch64" => "arm64",
+                "x86_64" => "x86_64",
+                other => other,
+            };
+            let release_dirs = if target_abi == "sim" {
+                ["Release-iphonesimulator", "Release-iphoneos"]
+            } else {
+                ["Release-iphoneos", "Release-iphonesimulator"]
+            };
+            candidates.push(core_lib.join("ios").join(arch).join("libLive2DCubismCore.a"));
+            for rel in release_dirs {
+                candidates.push(core_lib.join("ios").join(rel).join("libLive2DCubismCore.a"));
+            }
+            candidates.push(core_lib.join("ios").join("universal").join("libLive2DCubismCore.a"));
+            candidates.push(core_lib.join("ios").join("libLive2DCubismCore.a"));
+            if !prefer_static {
+                candidates.push(core_lib.join("ios").join(arch).join("libLive2DCubismCore.dylib"));
+                candidates.push(core_lib.join("ios").join("libLive2DCubismCore.dylib"));
+            }
+            candidates.push(core_lib.join("libLive2DCubismCore.a"));
+            candidates.push(core_lib.join("libLive2DCubismCore.dylib"));
         }
         "macos" => {
             let arch = match target_arch {
@@ -273,7 +348,7 @@ fn precompile_d3d12_shaders() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn precompile_metal_shaders() -> bool {
+fn precompile_metal_shaders(sdk: &str) -> bool {
     use std::process::Command;
 
     let Ok(out_dir) = env::var("OUT_DIR") else { return false };
@@ -283,7 +358,7 @@ fn precompile_metal_shaders() -> bool {
     let lib_path = PathBuf::from(&out_dir).join("p2l_metal.metallib");
 
     let ok_air = Command::new("xcrun")
-        .args(["-sdk", "macosx", "metal", "-O2", "-c"])
+        .args(["-sdk", sdk, "metal", "-O2", "-c"])
         .arg(&metal_src)
         .arg("-o")
         .arg(&air_path)
@@ -295,7 +370,7 @@ fn precompile_metal_shaders() -> bool {
     }
 
     Command::new("xcrun")
-        .args(["-sdk", "macosx", "metallib"])
+        .args(["-sdk", sdk, "metallib"])
         .arg(&air_path)
         .arg("-o")
         .arg(&lib_path)
