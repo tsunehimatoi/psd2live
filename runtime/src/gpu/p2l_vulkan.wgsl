@@ -235,7 +235,7 @@ fn blendColor3(colorMode: i32, Cb: vec3<f32>, Cs: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn p2l_composite_fs(input: FullOut) -> @location(0) vec4<f32> {
-    let modes = bitcast<vec4<i32>>(u.v0);
+    let modes = u.i5;
     let color_mode = modes.x;
     let alpha_mode = modes.y;
     let use_mask = modes.z;

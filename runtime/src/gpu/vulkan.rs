@@ -94,7 +94,19 @@ impl DynamicLib {
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             let h = dlopen(name.as_ptr(), 2 | 4); // RTLD_NOW | RTLD_LOCAL
 
-            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
+            #[cfg(all(
+                unix,
+                not(any(target_os = "macos", target_os = "ios")),
+                target_os = "android",
+                target_pointer_width = "32"
+            ))]
+            let h = dlopen(name.as_ptr(), 0); // 32-bit Android Bionic RTLD_NOW == 0
+
+            #[cfg(all(
+                unix,
+                not(any(target_os = "macos", target_os = "ios")),
+                not(all(target_os = "android", target_pointer_width = "32"))
+            ))]
             let h = dlopen(name.as_ptr(), 2); // RTLD_NOW | RTLD_LOCAL
 
             if !h.is_null() {
@@ -171,6 +183,7 @@ type VkSemaphore = u64;
 const VK_FALSE: VkBool32 = 0;
 const VK_TRUE: VkBool32 = 1;
 const VK_SUCCESS: VkResult = 0;
+const VK_ERROR_DEVICE_LOST: VkResult = -4;
 const VK_ERROR_INCOMPATIBLE_DRIVER: VkResult = -9;
 const VK_SUBPASS_EXTERNAL: u32 = !0u32;
 const VK_QUEUE_FAMILY_IGNORED: u32 = !0u32;
@@ -252,6 +265,7 @@ const VK_QUEUE_GRAPHICS_BIT: VkFlags = 0x0000_0001;
 const VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT: VkFlags = 0x0000_0001;
 const VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT: VkFlags = 0x0000_0002;
 const VK_MEMORY_PROPERTY_HOST_COHERENT_BIT: VkFlags = 0x0000_0004;
+const VK_MEMORY_PROPERTY_HOST_CACHED_BIT: VkFlags = 0x0000_0008;
 
 // VkBufferUsageFlagBits
 const VK_BUFFER_USAGE_TRANSFER_SRC_BIT: VkFlags = 0x0000_0001;
@@ -275,11 +289,13 @@ const VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT: VkFlags = 0x0000_0020;
 
 // VkImageLayout
 const VK_IMAGE_LAYOUT_UNDEFINED: u32 = 0;
+const VK_IMAGE_LAYOUT_GENERAL: u32 = 1;
 const VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL: u32 = 2;
 const VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL: u32 = 3;
 const VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL: u32 = 5;
 const VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL: u32 = 6;
 const VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL: u32 = 7;
+const VK_IMAGE_LAYOUT_PRESENT_SRC_KHR: u32 = 1000001002;
 
 // VkImageAspectFlagBits
 const VK_IMAGE_ASPECT_COLOR_BIT: VkFlags = 0x0000_0001;
@@ -1643,9 +1659,235 @@ struct DescKey {
     samp0: VkSampler,
 }
 
+const HOST_SLAB_SIZE: u64 = 8 * 1024 * 1024;
+const HOST_SLAB_MAX_ALLOC: u64 = 4 * 1024 * 1024;
+
+#[derive(Clone, Copy, Default)]
+struct HostMemHandle {
+    /// `Some((slab_id, offset, size))` if sub-allocated from `HostSlabPool`,
+    /// `None` if backed by a dedicated `VkDeviceMemory` allocation in `memory`.
+    slab: Option<(usize, u64, u64)>,
+    memory: VkDeviceMemory,
+}
+
+impl HostMemHandle {
+    #[inline]
+    fn is_valid(&self) -> bool {
+        self.slab.is_some() || self.memory != 0
+    }
+}
+
+struct HostSlab {
+    mem_type_idx: u32,
+    memory: VkDeviceMemory,
+    size: u64,
+    mapped: *mut u8,
+    /// Disjoint free byte ranges `(offset, len)` kept sorted by `offset` and coalesced.
+    free_spans: Vec<(u64, u64)>,
+}
+
+#[derive(Default)]
+struct HostSlabPool {
+    slabs: Vec<Option<HostSlab>>,
+}
+
+#[inline]
+fn align_up_u64(value: u64, align: u64) -> Option<u64> {
+    let a = align.max(1);
+    let rem = value % a;
+    if rem == 0 {
+        Some(value)
+    } else {
+        value.checked_add(a - rem)
+    }
+}
+
+impl HostSlabPool {
+    unsafe fn alloc(
+        &mut self,
+        dev: VkDevice,
+        dev_fns: &VkDeviceFns,
+        mem_type_idx: u32,
+        size: u64,
+        align: u64,
+    ) -> Result<(HostMemHandle, VkDeviceMemory, u64, *mut u8), VkResult> {
+        let alloc_size = size.max(1);
+        let alloc_align = align.max(64);
+
+        // Try existing slabs of the matching memory type first.
+        for (slab_id, slot) in self.slabs.iter_mut().enumerate() {
+            let Some(slab) = slot.as_mut() else {
+                continue;
+            };
+            if slab.mem_type_idx != mem_type_idx {
+                continue;
+            }
+            if let Some((offset, actual_size)) = Self::try_alloc_in_slab(slab, alloc_size, alloc_align) {
+                let handle = HostMemHandle {
+                    slab: Some((slab_id, offset, actual_size)),
+                    memory: 0,
+                };
+                return Ok((handle, slab.memory, offset, slab.mapped.add(offset as usize)));
+            }
+        }
+
+        // Allocate a new persistently mapped host-visible slab.
+        let slab_size = HOST_SLAB_SIZE.max(alloc_size);
+        let mai = VkMemoryAllocateInfo {
+            sType: VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            pNext: ptr::null(),
+            allocationSize: slab_size,
+            memoryTypeIndex: mem_type_idx,
+        };
+        let mut memory: VkDeviceMemory = 0;
+        let r = (dev_fns.allocate_memory)(dev, &mai, ptr::null(), &mut memory);
+        if r != VK_SUCCESS || memory == 0 {
+            return Err(r);
+        }
+        let mut mapped: *mut c_void = ptr::null_mut();
+        let mr = (dev_fns.map_memory)(dev, memory, 0, VK_WHOLE_SIZE, 0, &mut mapped);
+        if mr != VK_SUCCESS || mapped.is_null() {
+            (dev_fns.free_memory)(dev, memory, ptr::null());
+            return Err(if mr != VK_SUCCESS { mr } else { -1 });
+        }
+        let mut slab = HostSlab {
+            mem_type_idx,
+            memory,
+            size: slab_size,
+            mapped: mapped as *mut u8,
+            free_spans: vec![(0, slab_size)],
+        };
+        let Some((offset, actual_size)) = Self::try_alloc_in_slab(&mut slab, alloc_size, alloc_align) else {
+            (dev_fns.unmap_memory)(dev, memory);
+            (dev_fns.free_memory)(dev, memory, ptr::null());
+            return Err(-1);
+        };
+        let ptr_out = slab.mapped.add(offset as usize);
+        let slab_id = if let Some(empty_idx) = self.slabs.iter().position(|s| s.is_none()) {
+            self.slabs[empty_idx] = Some(slab);
+            empty_idx
+        } else {
+            let idx = self.slabs.len();
+            self.slabs.push(Some(slab));
+            idx
+        };
+        let handle = HostMemHandle {
+            slab: Some((slab_id, offset, actual_size)),
+            memory: 0,
+        };
+        Ok((handle, memory, offset, ptr_out))
+    }
+
+    fn try_alloc_in_slab(slab: &mut HostSlab, size: u64, align: u64) -> Option<(u64, u64)> {
+        for idx in 0..slab.free_spans.len() {
+            let (span_off, span_len) = slab.free_spans[idx];
+            let Some(aligned) = align_up_u64(span_off, align) else {
+                continue;
+            };
+            let Some(end) = aligned.checked_add(size) else {
+                continue;
+            };
+            let Some(span_end) = span_off.checked_add(span_len) else {
+                continue;
+            };
+            if end <= span_end {
+                let left_len = aligned - span_off;
+                let right_len = span_end - end;
+                if left_len > 0 && right_len > 0 {
+                    slab.free_spans[idx] = (span_off, left_len);
+                    slab.free_spans.insert(idx + 1, (end, right_len));
+                } else if left_len > 0 {
+                    slab.free_spans[idx] = (span_off, left_len);
+                } else if right_len > 0 {
+                    slab.free_spans[idx] = (end, right_len);
+                } else {
+                    slab.free_spans.remove(idx);
+                }
+                return Some((aligned, size));
+            }
+        }
+        None
+    }
+
+    unsafe fn free(
+        &mut self,
+        dev: VkDevice,
+        dev_fns: &VkDeviceFns,
+        slab_id: usize,
+        offset: u64,
+        size: u64,
+    ) {
+        if size == 0 {
+            return;
+        }
+        let Some(Some(slab)) = self.slabs.get_mut(slab_id) else {
+            return;
+        };
+        let pos = slab
+            .free_spans
+            .binary_search_by_key(&offset, |&(o, _)| o)
+            .unwrap_or_else(|p| p);
+        slab.free_spans.insert(pos, (offset, size));
+        // Coalesce with next span
+        if pos + 1 < slab.free_spans.len() {
+            let (cur_o, cur_l) = slab.free_spans[pos];
+            let (nxt_o, nxt_l) = slab.free_spans[pos + 1];
+            if cur_o + cur_l == nxt_o {
+                slab.free_spans[pos] = (cur_o, cur_l + nxt_l);
+                slab.free_spans.remove(pos + 1);
+            }
+        }
+        // Coalesce with previous span
+        if pos > 0 {
+            let (prv_o, prv_l) = slab.free_spans[pos - 1];
+            let (cur_o, cur_l) = slab.free_spans[pos];
+            if prv_o + prv_l == cur_o {
+                slab.free_spans[pos - 1] = (prv_o, prv_l + cur_l);
+                slab.free_spans.remove(pos);
+            }
+        }
+
+        // Release completely empty extra slabs (keep one slab of the same memory type warm).
+        let is_completely_free = slab.free_spans.len() == 1
+            && slab.free_spans[0].0 == 0
+            && slab.free_spans[0].1 == slab.size;
+        let mem_type_idx = slab.mem_type_idx;
+        if is_completely_free {
+            let peer_count = self
+                .slabs
+                .iter()
+                .enumerate()
+                .filter(|&(i, s)| i != slab_id && s.as_ref().is_some_and(|sl| sl.mem_type_idx == mem_type_idx))
+                .count();
+            if peer_count > 0 {
+                if let Some(old) = self.slabs[slab_id].take() {
+                    if old.memory != 0 {
+                        (dev_fns.unmap_memory)(dev, old.memory);
+                        (dev_fns.free_memory)(dev, old.memory, ptr::null());
+                    }
+                }
+            }
+        }
+    }
+
+    unsafe fn destroy_all(&mut self, dev: VkDevice, dev_fns: &VkDeviceFns) {
+        for slab in self.slabs.drain(..).flatten() {
+            if slab.memory != 0 {
+                (dev_fns.unmap_memory)(dev, slab.memory);
+                (dev_fns.free_memory)(dev, slab.memory, ptr::null());
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn active_slab_count(&self) -> usize {
+        self.slabs.iter().filter(|s| s.is_some()).count()
+    }
+}
+
 struct VkBufferAlloc {
     buffer: VkBuffer,
-    memory: VkDeviceMemory,
+    mem: HostMemHandle,
     capacity: usize,
     mapped: *mut u8,
 }
@@ -1654,7 +1896,7 @@ impl Default for VkBufferAlloc {
     fn default() -> Self {
         Self {
             buffer: 0,
-            memory: 0,
+            mem: HostMemHandle::default(),
             capacity: 0,
             mapped: ptr::null_mut(),
         }
@@ -1710,7 +1952,7 @@ struct VkOffscreen {
 }
 
 enum RetiredResource {
-    Buffer(VkBuffer, VkDeviceMemory),
+    Buffer(VkBuffer, HostMemHandle),
     Image(VkImage, VkDeviceMemory, VkImageView),
     Framebuffer(VkFramebuffer),
 }
@@ -1719,7 +1961,7 @@ struct PendingUpload {
     fence: VkFence,
     cmd_buf: VkCommandBuffer,
     staging_buf: VkBuffer,
-    staging_mem: VkDeviceMemory,
+    staging_mem: HostMemHandle,
     seq: u64,
 }
 
@@ -1736,7 +1978,7 @@ struct FrameSlot {
     ubo_cursor: usize,
     vtx_buf: VkBufferAlloc,
     vtx_cursor: usize,
-    old_buffers: Vec<(VkBuffer, VkDeviceMemory)>,
+    old_buffers: Vec<(VkBuffer, HostMemHandle)>,
 }
 
 pub struct VulkanTarget {
@@ -1796,7 +2038,7 @@ pub struct VulkanBackend {
     render_passes: HashMap<RenderPassKey, VkRenderPass>,
     pipelines: HashMap<PsoKey, VkPipeline>,
 
-    // Per-frame execution rings + async upload pool
+    // Per-frame execution rings + async upload pool + host slab pool
     frames: Vec<FrameSlot>,
     frame_cursor: usize,
     upload_pool: VkCommandPool,
@@ -1804,6 +2046,9 @@ pub struct VulkanBackend {
     next_seq: u64,
     completed_seq: u64,
     retired: VecDeque<(u64, RetiredResource)>,
+    host_slabs: HostSlabPool,
+    readback_buf: VkBufferAlloc,
+    device_lost: bool,
 
     // Offscreen shared surfaces
     layers: Vec<VkOffscreen>,
@@ -1861,6 +2106,8 @@ fn layout_stage_and_access(layout: u32) -> (VkFlags, VkFlags) {
             VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_ACCESS_TRANSFER_WRITE_BIT,
         ),
+        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR => (VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0),
+        // Covers VK_IMAGE_LAYOUT_GENERAL and any future external layout
         _ => (
             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
             VK_ACCESS_COLOR_ATTACHMENT_READ_BIT
@@ -1893,9 +2140,66 @@ impl VulkanBackend {
     }
 
     unsafe fn new_inner(init: Option<&VulkanInit>) -> Result<Self, String> {
+        if let Some(i) = init {
+            if i.struct_size != 0 && (i.struct_size as usize) < std::mem::size_of::<VulkanInit>() {
+                return Err(format!(
+                    "VulkanInit.struct_size ({}) is smaller than expected ({})",
+                    i.struct_size,
+                    std::mem::size_of::<VulkanInit>()
+                ));
+            }
+            let any_handle = i.instance != 0
+                || i.physical_device != 0
+                || i.device != 0
+                || i.graphics_queue != 0;
+            let all_handles = i.instance != 0
+                && i.physical_device != 0
+                && i.device != 0
+                && i.graphics_queue != 0;
+            if any_handle && !all_handles {
+                return Err(
+                    "VulkanInit has partial borrow handles; instance, physical_device, device, and graphics_queue must all be non-zero or all be zero"
+                        .to_string(),
+                );
+            }
+        }
+
         let borrow_mode = init.is_some_and(|i| {
-            i.device != 0 && i.physical_device != 0 && i.graphics_queue != 0
+            i.instance != 0 && i.device != 0 && i.physical_device != 0 && i.graphics_queue != 0
         });
+
+        struct OwnedVkGuard {
+            inst: VkInstance,
+            dev: VkDevice,
+            owns_inst: bool,
+            owns_dev: bool,
+            destroy_inst: Option<unsafe extern "system" fn(VkInstance, *const c_void)>,
+            destroy_dev: Option<unsafe extern "system" fn(VkDevice, *const c_void)>,
+        }
+        impl Drop for OwnedVkGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    if self.owns_dev && !self.dev.is_null() {
+                        if let Some(dd) = self.destroy_dev {
+                            dd(self.dev, ptr::null());
+                        }
+                    }
+                    if self.owns_inst && !self.inst.is_null() {
+                        if let Some(di) = self.destroy_inst {
+                            di(self.inst, ptr::null());
+                        }
+                    }
+                }
+            }
+        }
+        let mut init_guard = OwnedVkGuard {
+            inst: ptr::null_mut(),
+            dev: ptr::null_mut(),
+            owns_inst: false,
+            owns_dev: false,
+            destroy_inst: None,
+            destroy_dev: None,
+        };
 
         // 1. Resolve vkGetInstanceProcAddr (from VulkanInit or dynamic platform loader).
         let mut dyn_lib: Option<DynamicLib> = None;
@@ -1959,6 +2263,7 @@ impl VulkanBackend {
                 .ok();
 
                 let mut enable_portability = false;
+                let mut has_get_phys_props2 = false;
                 if let Some(f) = enum_inst_ext {
                     let mut count = 0u32;
                     if f(ptr::null(), &mut count, ptr::null_mut()) == VK_SUCCESS && count > 0 {
@@ -1968,7 +2273,8 @@ impl VulkanBackend {
                                 let s = CStr::from_ptr(e.extensionName.as_ptr());
                                 if s == c"VK_KHR_portability_enumeration" {
                                     enable_portability = true;
-                                    break;
+                                } else if s == c"VK_KHR_get_physical_device_properties2" {
+                                    has_get_phys_props2 = true;
                                 }
                             }
                         }
@@ -1977,9 +2283,14 @@ impl VulkanBackend {
 
                 let mut inst_exts: Vec<*const c_char> = Vec::new();
                 let mut inst_flags: VkFlags = 0;
+                let mut added_get_phys_props2 = false;
                 if enable_portability {
                     inst_exts.push(c"VK_KHR_portability_enumeration".as_ptr());
                     inst_flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+                    if has_get_phys_props2 {
+                        inst_exts.push(c"VK_KHR_get_physical_device_properties2".as_ptr());
+                        added_get_phys_props2 = true;
+                    }
                 }
 
                 let mut app_info = VkApplicationInfo {
@@ -2009,15 +2320,30 @@ impl VulkanBackend {
                 let mut res = create_instance(&inst_ci, ptr::null(), &mut inst);
                 if res == VK_ERROR_INCOMPATIBLE_DRIVER {
                     app_info.apiVersion = vk_make_version(1, 0, 0);
+                    if has_get_phys_props2 && !added_get_phys_props2 {
+                        inst_exts.push(c"VK_KHR_get_physical_device_properties2".as_ptr());
+                    }
                     inst_ci.pApplicationInfo = &app_info;
+                    inst_ci.enabledExtensionCount = inst_exts.len() as u32;
+                    inst_ci.ppEnabledExtensionNames = if inst_exts.is_empty() {
+                        ptr::null()
+                    } else {
+                        inst_exts.as_ptr()
+                    };
                     res = create_instance(&inst_ci, ptr::null(), &mut inst);
                 }
                 if res != VK_SUCCESS || inst.is_null() {
                     return Err(format!("vkCreateInstance failed (VkResult={res})"));
                 }
 
-                let destroy_instance: unsafe extern "system" fn(VkInstance, *const c_void) =
-                    load_inst_sym(gipa, inst, dyn_lib.as_ref(), c"vkDestroyInstance")?;
+                init_guard.inst = inst;
+                init_guard.owns_inst = true;
+                init_guard.destroy_inst =
+                    load_inst_sym(gipa, inst, dyn_lib.as_ref(), c"vkDestroyInstance").ok();
+                if init_guard.destroy_inst.is_none() {
+                    return Err("Failed to load Vulkan instance symbol `vkDestroyInstance`".to_string());
+                }
+
                 let enum_phys: unsafe extern "system" fn(
                     VkInstance,
                     *mut u32,
@@ -2076,12 +2402,10 @@ impl VulkanBackend {
 
                 let mut pd_count = 0u32;
                 if enum_phys(inst, &mut pd_count, ptr::null_mut()) != VK_SUCCESS || pd_count == 0 {
-                    destroy_instance(inst, ptr::null());
                     return Err("No Vulkan physical devices found".to_string());
                 }
                 let mut pds = vec![ptr::null_mut(); pd_count as usize];
                 if enum_phys(inst, &mut pd_count, pds.as_mut_ptr()) != VK_SUCCESS {
-                    destroy_instance(inst, ptr::null());
                     return Err("vkEnumeratePhysicalDevices failed".to_string());
                 }
 
@@ -2118,7 +2442,6 @@ impl VulkanBackend {
                 }
 
                 let Some((_, phys, qfam)) = best else {
-                    destroy_instance(inst, ptr::null());
                     return Err("No graphics-capable Vulkan physical device found".to_string());
                 };
 
@@ -2176,21 +2499,21 @@ impl VulkanBackend {
                 let mut dev: VkDevice = ptr::null_mut();
                 let dres = create_device(phys, &dci, ptr::null(), &mut dev);
                 if dres != VK_SUCCESS || dev.is_null() {
-                    destroy_instance(inst, ptr::null());
                     return Err(format!("vkCreateDevice failed (VkResult={dres})"));
                 }
 
+                init_guard.dev = dev;
+                init_guard.owns_dev = true;
+
                 let gdpa: PFN_vkGetDeviceProcAddr =
                     load_inst_sym(gipa, inst, dyn_lib.as_ref(), c"vkGetDeviceProcAddr")?;
+                init_guard.destroy_dev =
+                    load_dev_sym(gdpa, gipa, inst, dev, c"vkDestroyDevice").ok();
                 let get_queue: unsafe extern "system" fn(VkDevice, u32, u32, *mut VkQueue) =
                     load_dev_sym(gdpa, gipa, inst, dev, c"vkGetDeviceQueue")?;
                 let mut q: VkQueue = ptr::null_mut();
                 get_queue(dev, qfam, 0, &mut q);
                 if q.is_null() {
-                    let destroy_dev: unsafe extern "system" fn(VkDevice, *const c_void) =
-                        load_dev_sym(gdpa, gipa, inst, dev, c"vkDestroyDevice")?;
-                    destroy_dev(dev, ptr::null());
-                    destroy_instance(inst, ptr::null());
                     return Err("vkGetDeviceQueue returned null queue".to_string());
                 }
 
@@ -2355,18 +2678,14 @@ impl VulkanBackend {
             }
         }
         if stencil_format == 0 {
-            if owns_device {
-                (dev_fns.destroy_device)(device, ptr::null());
-            }
-            if owns_instance {
-                if let Some(di) = inst_fns.destroy_instance {
-                    di(instance, ptr::null());
-                }
-            }
             return Err("No stencil-capable Vulkan depth/stencil format found".to_string());
         }
 
         let ubo_align = (limits.minUniformBufferOffsetAlignment as usize).max(16);
+
+        // Transfer ownership of instance/device from `init_guard` to `VulkanBackend`.
+        init_guard.owns_dev = false;
+        init_guard.owns_inst = false;
 
         let mut backend = Self {
             _lib: dyn_lib,
@@ -2409,6 +2728,9 @@ impl VulkanBackend {
             next_seq: 1,
             completed_seq: 0,
             retired: VecDeque::new(),
+            host_slabs: HostSlabPool::default(),
+            readback_buf: VkBufferAlloc::default(),
+            device_lost: false,
             layers: Vec::new(),
             mask_offscreen: None,
             snapshot_img: None,
@@ -2614,16 +2936,32 @@ impl VulkanBackend {
                 (self.dev_fns.destroy_command_pool)(self.device, cmd_pool, ptr::null());
                 return Err(format!("vkCreateFence failed ({r})"));
             }
-            let desc_pool = self.create_descriptor_pool_chunk()?;
-            let ubo_buf = self
-                .create_host_buffer(512 * 1024, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
-                .ok_or_else(|| "Failed to create Vulkan uniform ring buffer".to_string())?;
-            let vtx_buf = self
-                .create_host_buffer(
-                    2 * 1024 * 1024,
-                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                )
-                .ok_or_else(|| "Failed to create Vulkan transient vertex/index buffer".to_string())?;
+            let desc_pool = match self.create_descriptor_pool_chunk() {
+                Ok(p) => p,
+                Err(e) => {
+                    (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
+                    (self.dev_fns.destroy_command_pool)(self.device, cmd_pool, ptr::null());
+                    return Err(e);
+                }
+            };
+            let Some(mut ubo_buf) =
+                self.create_host_buffer(512 * 1024, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
+            else {
+                (self.dev_fns.destroy_descriptor_pool)(self.device, desc_pool, ptr::null());
+                (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
+                (self.dev_fns.destroy_command_pool)(self.device, cmd_pool, ptr::null());
+                return Err("Failed to create Vulkan uniform ring buffer".to_string());
+            };
+            let Some(vtx_buf) = self.create_host_buffer(
+                2 * 1024 * 1024,
+                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+            ) else {
+                self.destroy_buffer_alloc(&mut ubo_buf);
+                (self.dev_fns.destroy_descriptor_pool)(self.device, desc_pool, ptr::null());
+                (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
+                (self.dev_fns.destroy_command_pool)(self.device, cmd_pool, ptr::null());
+                return Err("Failed to create Vulkan transient vertex/index buffer".to_string());
+            };
             self.frames.push(FrameSlot {
                 cmd_pool,
                 cmd_buf,
@@ -2740,7 +3078,26 @@ impl VulkanBackend {
         None
     }
 
-    unsafe fn create_host_buffer(&self, size: usize, usage: VkFlags) -> Option<VkBufferAlloc> {
+    #[inline]
+    fn note_vk_result(&mut self, res: VkResult) -> VkResult {
+        if res == VK_ERROR_DEVICE_LOST {
+            self.device_lost = true;
+        }
+        res
+    }
+
+    #[inline]
+    fn check_vk(&mut self, res: VkResult) -> bool {
+        self.note_vk_result(res) == VK_SUCCESS
+    }
+
+    unsafe fn create_host_buffer_with_pref(
+        &mut self,
+        size: usize,
+        usage: VkFlags,
+        preferred: VkFlags,
+        use_slab: bool,
+    ) -> Option<VkBufferAlloc> {
         let cap = size.max(256);
         let bci = VkBufferCreateInfo {
             sType: VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -2753,7 +3110,8 @@ impl VulkanBackend {
             pQueueFamilyIndices: ptr::null(),
         };
         let mut buffer: VkBuffer = 0;
-        if (self.dev_fns.create_buffer)(self.device, &bci, ptr::null(), &mut buffer) != VK_SUCCESS {
+        let r = (self.dev_fns.create_buffer)(self.device, &bci, ptr::null(), &mut buffer);
+        if !self.check_vk(r) || buffer == 0 {
             return None;
         }
         let mut req = std::mem::zeroed::<VkMemoryRequirements>();
@@ -2761,11 +3119,41 @@ impl VulkanBackend {
         let Some(mem_idx) = self.find_memory_type(
             req.memoryTypeBits,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+            preferred,
         ) else {
             (self.dev_fns.destroy_buffer)(self.device, buffer, ptr::null());
             return None;
         };
+
+        if use_slab && req.size <= HOST_SLAB_MAX_ALLOC {
+            match self
+                .host_slabs
+                .alloc(self.device, &self.dev_fns, mem_idx, req.size, req.alignment)
+            {
+                Ok((handle, slab_mem, offset, mapped)) => {
+                    let br = (self.dev_fns.bind_buffer_memory)(self.device, buffer, slab_mem, offset);
+                    if !self.check_vk(br) {
+                        if let Some((sid, off, sz)) = handle.slab {
+                            self.host_slabs.free(self.device, &self.dev_fns, sid, off, sz);
+                        }
+                        (self.dev_fns.destroy_buffer)(self.device, buffer, ptr::null());
+                        return None;
+                    }
+                    return Some(VkBufferAlloc {
+                        buffer,
+                        mem: handle,
+                        capacity: cap,
+                        mapped,
+                    });
+                }
+                Err(er) => {
+                    self.note_vk_result(er);
+                    (self.dev_fns.destroy_buffer)(self.device, buffer, ptr::null());
+                    return None;
+                }
+            }
+        }
+
         let mai = VkMemoryAllocateInfo {
             sType: VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
             pNext: ptr::null(),
@@ -2773,46 +3161,66 @@ impl VulkanBackend {
             memoryTypeIndex: mem_idx,
         };
         let mut memory: VkDeviceMemory = 0;
-        if (self.dev_fns.allocate_memory)(self.device, &mai, ptr::null(), &mut memory) != VK_SUCCESS {
+        let ar = (self.dev_fns.allocate_memory)(self.device, &mai, ptr::null(), &mut memory);
+        if !self.check_vk(ar) || memory == 0 {
             (self.dev_fns.destroy_buffer)(self.device, buffer, ptr::null());
             return None;
         }
-        if (self.dev_fns.bind_buffer_memory)(self.device, buffer, memory, 0) != VK_SUCCESS {
+        let br = (self.dev_fns.bind_buffer_memory)(self.device, buffer, memory, 0);
+        if !self.check_vk(br) {
             (self.dev_fns.free_memory)(self.device, memory, ptr::null());
             (self.dev_fns.destroy_buffer)(self.device, buffer, ptr::null());
             return None;
         }
         let mut mapped: *mut c_void = ptr::null_mut();
-        if (self.dev_fns.map_memory)(self.device, memory, 0, VK_WHOLE_SIZE, 0, &mut mapped)
-            != VK_SUCCESS
-            || mapped.is_null()
-        {
+        let mr = (self.dev_fns.map_memory)(self.device, memory, 0, VK_WHOLE_SIZE, 0, &mut mapped);
+        if !self.check_vk(mr) || mapped.is_null() {
             (self.dev_fns.free_memory)(self.device, memory, ptr::null());
             (self.dev_fns.destroy_buffer)(self.device, buffer, ptr::null());
             return None;
         }
         Some(VkBufferAlloc {
             buffer,
-            memory,
+            mem: HostMemHandle { slab: None, memory },
             capacity: cap,
             mapped: mapped as *mut u8,
         })
     }
 
-    unsafe fn destroy_buffer_alloc(&self, buf: &mut VkBufferAlloc) {
-        if buf.buffer != 0 {
-            (self.dev_fns.destroy_buffer)(self.device, buf.buffer, ptr::null());
-            buf.buffer = 0;
+    unsafe fn create_host_buffer(&mut self, size: usize, usage: VkFlags) -> Option<VkBufferAlloc> {
+        self.create_host_buffer_with_pref(size, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, true)
+    }
+
+    unsafe fn create_readback_buffer(&mut self, size: usize) -> Option<VkBufferAlloc> {
+        self.create_host_buffer_with_pref(
+            size,
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+            false,
+        )
+    }
+
+    unsafe fn destroy_buffer_handle(&mut self, buffer: VkBuffer, mem: HostMemHandle) {
+        if buffer != 0 {
+            (self.dev_fns.destroy_buffer)(self.device, buffer, ptr::null());
         }
-        if buf.memory != 0 {
-            if !buf.mapped.is_null() {
-                (self.dev_fns.unmap_memory)(self.device, buf.memory);
-                buf.mapped = ptr::null_mut();
-            }
-            (self.dev_fns.free_memory)(self.device, buf.memory, ptr::null());
-            buf.memory = 0;
+        if let Some((slab_id, offset, size)) = mem.slab {
+            self.host_slabs
+                .free(self.device, &self.dev_fns, slab_id, offset, size);
+        } else if mem.memory != 0 {
+            (self.dev_fns.free_memory)(self.device, mem.memory, ptr::null());
         }
+    }
+
+    unsafe fn destroy_buffer_alloc(&mut self, buf: &mut VkBufferAlloc) {
+        if buf.mem.slab.is_none() && buf.mem.memory != 0 && !buf.mapped.is_null() {
+            (self.dev_fns.unmap_memory)(self.device, buf.mem.memory);
+        }
+        buf.mapped = ptr::null_mut();
+        let b = std::mem::replace(&mut buf.buffer, 0);
+        let m = std::mem::take(&mut buf.mem);
         buf.capacity = 0;
+        self.destroy_buffer_handle(b, m);
     }
 
     unsafe fn create_image_alloc(
@@ -3502,7 +3910,11 @@ impl VulkanBackend {
     }
 
     unsafe fn supports_msaa(&self, samples: u32) -> bool {
-        let mask = self.limits.framebufferColorSampleCounts & self.limits.framebufferStencilSampleCounts;
+        let mut mask =
+            self.limits.framebufferColorSampleCounts & self.limits.framebufferStencilSampleCounts;
+        if (self.stencil_aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 {
+            mask &= self.limits.framebufferDepthSampleCounts;
+        }
         if (mask & samples) == 0 {
             return false;
         }
@@ -3527,9 +3939,10 @@ impl VulkanBackend {
                 0,
                 &mut d_ifp,
             );
-            if r1 == VK_SUCCESS && r2 == VK_SUCCESS {
-                return (c_ifp.sampleCounts & samples) != 0 && (d_ifp.sampleCounts & samples) != 0;
+            if r1 != VK_SUCCESS || r2 != VK_SUCCESS {
+                return false;
             }
+            return (c_ifp.sampleCounts & samples) != 0 && (d_ifp.sampleCounts & samples) != 0;
         }
         true
     }
@@ -3552,15 +3965,10 @@ impl VulkanBackend {
         self.samplers[idx]
     }
 
-    unsafe fn destroy_retired(&self, res: RetiredResource) {
+    unsafe fn destroy_retired(&mut self, res: RetiredResource) {
         match res {
             RetiredResource::Buffer(b, m) => {
-                if b != 0 {
-                    (self.dev_fns.destroy_buffer)(self.device, b, ptr::null());
-                }
-                if m != 0 {
-                    (self.dev_fns.free_memory)(self.device, m, ptr::null());
-                }
+                self.destroy_buffer_handle(b, m);
             }
             RetiredResource::Image(i, m, v) => {
                 if v != 0 {
@@ -3603,15 +4011,11 @@ impl VulkanBackend {
         // Reclaim finished async uploads
         let mut remaining = VecDeque::with_capacity(self.pending_uploads.len());
         while let Some(up) = self.pending_uploads.pop_front() {
-            if (self.dev_fns.get_fence_status)(self.device, up.fence) == VK_SUCCESS {
+            let st = (self.dev_fns.get_fence_status)(self.device, up.fence);
+            if self.check_vk(st) {
                 (self.dev_fns.destroy_fence)(self.device, up.fence, ptr::null());
                 (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &up.cmd_buf);
-                if up.staging_buf != 0 {
-                    (self.dev_fns.destroy_buffer)(self.device, up.staging_buf, ptr::null());
-                }
-                if up.staging_mem != 0 {
-                    (self.dev_fns.free_memory)(self.device, up.staging_mem, ptr::null());
-                }
+                self.destroy_buffer_handle(up.staging_buf, up.staging_mem);
             } else {
                 remaining.push_back(up);
             }
@@ -3619,18 +4023,19 @@ impl VulkanBackend {
         self.pending_uploads = remaining;
 
         // Poll in-flight frame fences without blocking
-        for f in &mut self.frames {
-            if f.submitted && (self.dev_fns.get_fence_status)(self.device, f.fence) == VK_SUCCESS {
-                f.submitted = false;
-                for (b, m) in f.old_buffers.drain(..) {
-                    if b != 0 {
-                        (self.dev_fns.destroy_buffer)(self.device, b, ptr::null());
-                    }
-                    if m != 0 {
-                        (self.dev_fns.free_memory)(self.device, m, ptr::null());
-                    }
+        let mut completed_old_bufs: Vec<(VkBuffer, HostMemHandle)> = Vec::new();
+        for idx in 0..self.frames.len() {
+            if self.frames[idx].submitted {
+                let fence = self.frames[idx].fence;
+                let st = (self.dev_fns.get_fence_status)(self.device, fence);
+                if self.check_vk(st) {
+                    self.frames[idx].submitted = false;
+                    completed_old_bufs.append(&mut self.frames[idx].old_buffers);
                 }
             }
+        }
+        for (b, m) in completed_old_bufs {
+            self.destroy_buffer_handle(b, m);
         }
 
         self.recompute_completed_seq();
@@ -3658,15 +4063,15 @@ impl VulkanBackend {
     }
 
     fn retire_buffer_alloc(&mut self, mut buf: VkBufferAlloc, seq: u64) {
-        if buf.memory != 0 && !buf.mapped.is_null() {
+        if buf.mem.slab.is_none() && buf.mem.memory != 0 && !buf.mapped.is_null() {
             unsafe {
-                (self.dev_fns.unmap_memory)(self.device, buf.memory);
+                (self.dev_fns.unmap_memory)(self.device, buf.mem.memory);
             }
-            buf.mapped = ptr::null_mut();
         }
-        if buf.buffer != 0 || buf.memory != 0 {
+        buf.mapped = ptr::null_mut();
+        if buf.buffer != 0 || buf.mem.is_valid() {
             self.retired
-                .push_back((seq, RetiredResource::Buffer(buf.buffer, buf.memory)));
+                .push_back((seq, RetiredResource::Buffer(buf.buffer, buf.mem)));
         }
     }
 
@@ -3676,34 +4081,37 @@ impl VulkanBackend {
         }
     }
 
+    fn retire_offscreen(&mut self, off: VkOffscreen, seq: u64) {
+        self.retire_fb(off.fb, seq);
+        self.retire_image_alloc(off.color, seq);
+        if let Some(st) = off.stencil {
+            self.retire_image_alloc(st, seq);
+        }
+    }
+
     unsafe fn wait_all_in_flight(&mut self) {
-        for up in self.pending_uploads.drain(..) {
-            let _ = (self.dev_fns.wait_for_fences)(self.device, 1, &up.fence, VK_TRUE, u64::MAX);
-            self.completed_seq = self.completed_seq.max(up.seq);
+        let mut uploads = std::mem::take(&mut self.pending_uploads);
+        for up in uploads.drain(..) {
+            let wr = (self.dev_fns.wait_for_fences)(self.device, 1, &up.fence, VK_TRUE, u64::MAX);
+            let _ = self.check_vk(wr);
             (self.dev_fns.destroy_fence)(self.device, up.fence, ptr::null());
             (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &up.cmd_buf);
-            if up.staging_buf != 0 {
-                (self.dev_fns.destroy_buffer)(self.device, up.staging_buf, ptr::null());
-            }
-            if up.staging_mem != 0 {
-                (self.dev_fns.free_memory)(self.device, up.staging_mem, ptr::null());
-            }
+            self.destroy_buffer_handle(up.staging_buf, up.staging_mem);
         }
-        for f in &mut self.frames {
-            if f.submitted {
-                let _ = (self.dev_fns.wait_for_fences)(self.device, 1, &f.fence, VK_TRUE, u64::MAX);
-                f.submitted = false;
-                self.completed_seq = self.completed_seq.max(f.submit_seq);
+        let mut old_bufs: Vec<(VkBuffer, HostMemHandle)> = Vec::new();
+        for idx in 0..self.frames.len() {
+            if self.frames[idx].submitted {
+                let fence = self.frames[idx].fence;
+                let wr = (self.dev_fns.wait_for_fences)(self.device, 1, &fence, VK_TRUE, u64::MAX);
+                let _ = self.check_vk(wr);
+                self.frames[idx].submitted = false;
             }
-            for (b, m) in f.old_buffers.drain(..) {
-                if b != 0 {
-                    (self.dev_fns.destroy_buffer)(self.device, b, ptr::null());
-                }
-                if m != 0 {
-                    (self.dev_fns.free_memory)(self.device, m, ptr::null());
-                }
-            }
+            old_bufs.append(&mut self.frames[idx].old_buffers);
         }
+        for (b, m) in old_bufs {
+            self.destroy_buffer_handle(b, m);
+        }
+        self.recompute_completed_seq();
         while let Some((_, res)) = self.retired.pop_front() {
             self.destroy_retired(res);
         }
@@ -3751,12 +4159,26 @@ impl VulkanBackend {
         mips: &[MipLevel<'_>],
         wait_sync: bool,
     ) -> bool {
+        if self.device_lost {
+            return false;
+        }
         let mut total_bytes = 0usize;
         let mut offsets = Vec::with_capacity(mips.len());
         for m in mips {
-            total_bytes = align_up(total_bytes, 16);
-            offsets.push(total_bytes);
-            total_bytes += (m.width as usize) * (m.height as usize) * 4;
+            let Some(aligned) = total_bytes.checked_add(15).map(|v| v & !15) else {
+                return false;
+            };
+            let Some(mip_bytes) = (m.width as usize)
+                .checked_mul(m.height as usize)
+                .and_then(|px| px.checked_mul(4))
+            else {
+                return false;
+            };
+            let Some(next_total) = aligned.checked_add(mip_bytes) else {
+                return false;
+            };
+            offsets.push(aligned);
+            total_bytes = next_total;
         }
         let Some(mut staging) =
             self.create_host_buffer(total_bytes.max(16), VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
@@ -3778,8 +4200,10 @@ impl VulkanBackend {
                 dst.fill(0);
             }
         }
-        // Unmap before retiring/transferring
-        (self.dev_fns.unmap_memory)(self.device, staging.memory);
+        // Unmap dedicated staging buffer before retiring/transferring (slab buffers remain persistently mapped).
+        if staging.mem.slab.is_none() && staging.mem.memory != 0 && !staging.mapped.is_null() {
+            (self.dev_fns.unmap_memory)(self.device, staging.mem.memory);
+        }
         staging.mapped = ptr::null_mut();
 
         let Some((cmd, fence)) = self.alloc_upload_cmd_and_fence() else {
@@ -3832,9 +4256,9 @@ impl VulkanBackend {
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         );
-        img.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
-        if (self.dev_fns.end_command_buffer)(cmd) != VK_SUCCESS {
+        let er = (self.dev_fns.end_command_buffer)(cmd);
+        if !self.check_vk(er) {
             (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
             (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
             self.destroy_buffer_alloc(&mut staging);
@@ -3851,28 +4275,42 @@ impl VulkanBackend {
             signalSemaphoreCount: 0,
             pSignalSemaphores: ptr::null(),
         };
-        if (self.dev_fns.queue_submit)(self.queue, 1, &si, fence) != VK_SUCCESS {
+        let sr = (self.dev_fns.queue_submit)(self.queue, 1, &si, fence);
+        if !self.check_vk(sr) {
             (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
             (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
             self.destroy_buffer_alloc(&mut staging);
             return false;
         }
 
+        // Commit layout only after submit succeeded.
+        img.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
         let seq = self.next_seq;
         self.next_seq += 1;
 
         if wait_sync {
-            let _ = (self.dev_fns.wait_for_fences)(self.device, 1, &fence, VK_TRUE, u64::MAX);
-            self.completed_seq = self.completed_seq.max(seq);
+            let wr = (self.dev_fns.wait_for_fences)(self.device, 1, &fence, VK_TRUE, u64::MAX);
+            if !self.check_vk(wr) {
+                self.pending_uploads.push_back(PendingUpload {
+                    fence,
+                    cmd_buf: cmd,
+                    staging_buf: staging.buffer,
+                    staging_mem: staging.mem,
+                    seq,
+                });
+                return false;
+            }
             (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
             (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
             self.destroy_buffer_alloc(&mut staging);
+            self.recompute_completed_seq();
         } else {
             self.pending_uploads.push_back(PendingUpload {
                 fence,
                 cmd_buf: cmd,
                 staging_buf: staging.buffer,
-                staging_mem: staging.memory,
+                staging_mem: staging.mem,
                 seq,
             });
         }
@@ -3881,30 +4319,6 @@ impl VulkanBackend {
 
     unsafe fn upload_image_mips_sync(&mut self, img: &mut VkImageAlloc, mips: &[MipLevel<'_>]) -> bool {
         self.upload_image_mips_async(img, mips, true)
-    }
-
-    unsafe fn ensure_offscreen(
-        &mut self,
-        w: u32,
-        h: u32,
-        with_stencil: bool,
-        existing: Option<VkOffscreen>,
-    ) -> Option<VkOffscreen> {
-        if let Some(off) = existing {
-            if off.width >= w && off.height >= h {
-                return Some(off);
-            }
-            let nw = w.max(off.width).max(64);
-            let nh = h.max(off.height).max(64);
-            let seq = self.pending_retire_seq();
-            self.retire_fb(off.fb, seq);
-            self.retire_image_alloc(off.color, seq);
-            if let Some(st) = off.stencil {
-                self.retire_image_alloc(st, seq);
-            }
-            return self.make_offscreen(nw, nh, with_stencil);
-        }
-        self.make_offscreen(w.max(64), h.max(64), with_stencil)
     }
 
     unsafe fn make_offscreen(
@@ -3968,10 +4382,6 @@ impl VulkanBackend {
         }
         let nw = self.snapshot_img.as_ref().map_or(w, |s| s.width.max(w)).max(64);
         let nh = self.snapshot_img.as_ref().map_or(h, |s| s.height.max(h)).max(64);
-        if let Some(old) = self.snapshot_img.take() {
-            let seq = self.pending_retire_seq();
-            self.retire_image_alloc(old, seq);
-        }
         let img = self.create_image_alloc(
             nw,
             nh,
@@ -3982,7 +4392,10 @@ impl VulkanBackend {
             VK_IMAGE_ASPECT_COLOR_BIT,
         )?;
         let view = img.view;
-        self.snapshot_img = Some(img);
+        if let Some(old) = self.snapshot_img.replace(img) {
+            let seq = self.pending_retire_seq();
+            self.retire_image_alloc(old, seq);
+        }
         Some(view)
     }
 
@@ -4020,10 +4433,10 @@ impl VulkanBackend {
             let new_cap = (self.frames[slot_idx].ubo_buf.capacity * 2).max(aligned_off + size + 4096);
             let new_buf = self.create_host_buffer(new_cap, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)?;
             let old = std::mem::replace(&mut self.frames[slot_idx].ubo_buf, new_buf);
-            if old.memory != 0 && !old.mapped.is_null() {
-                (self.dev_fns.unmap_memory)(self.device, old.memory);
+            if old.mem.slab.is_none() && old.mem.memory != 0 && !old.mapped.is_null() {
+                (self.dev_fns.unmap_memory)(self.device, old.mem.memory);
             }
-            self.frames[slot_idx].old_buffers.push((old.buffer, old.memory));
+            self.frames[slot_idx].old_buffers.push((old.buffer, old.mem));
             self.frames[slot_idx].ubo_cursor = 0;
         }
         let off = align_up(self.frames[slot_idx].ubo_cursor, self.ubo_align);
@@ -4051,10 +4464,10 @@ impl VulkanBackend {
                 VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
             )?;
             let old = std::mem::replace(&mut self.frames[slot_idx].vtx_buf, new_buf);
-            if old.memory != 0 && !old.mapped.is_null() {
-                (self.dev_fns.unmap_memory)(self.device, old.memory);
+            if old.mem.slab.is_none() && old.mem.memory != 0 && !old.mapped.is_null() {
+                (self.dev_fns.unmap_memory)(self.device, old.mem.memory);
             }
-            self.frames[slot_idx].old_buffers.push((old.buffer, old.memory));
+            self.frames[slot_idx].old_buffers.push((old.buffer, old.mem));
             self.frames[slot_idx].vtx_cursor = 0;
         }
         let off = align_up(self.frames[slot_idx].vtx_cursor, align);
@@ -4282,6 +4695,91 @@ impl VulkanBackend {
             );
         }
     }
+    /// Clear a freshly allocated multisampled color target (`layout == VK_IMAGE_LAYOUT_UNDEFINED`)
+    /// to transparent black via a render pass clear (`vkCmdClearColorImage` does not accept MSAA).
+    unsafe fn clear_fresh_msaa_target(
+        &mut self,
+        cmd: VkCommandBuffer,
+        target: &mut VulkanTarget,
+    ) -> bool {
+        let Some(msaa) = target.msaa_img.as_ref() else {
+            return false;
+        };
+        if msaa.layout != VK_IMAGE_LAYOUT_UNDEFINED {
+            return true;
+        }
+        let m_img = msaa.image;
+        let m_w = msaa.width;
+        let m_h = msaa.height;
+        let samples = target.effective_samples.max(1) as u8;
+        let msaa_fb = target.msaa_fb;
+        if msaa_fb == 0 {
+            return false;
+        }
+        let has_ds = target.ds_img.is_some();
+        if let Some(ds) = target.ds_img.as_mut() {
+            self.transition_alloc(
+                cmd,
+                ds,
+                self.stencil_aspect,
+                VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            );
+        }
+        self.cmd_transition_image(
+            cmd,
+            m_img,
+            VK_IMAGE_ASPECT_COLOR_BIT,
+            1,
+            VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        );
+        if let Some(m) = target.msaa_img.as_mut() {
+            m.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
+        let Some(rp) = self.render_pass_for(RenderPassKey {
+            samples,
+            has_stencil: has_ds,
+        }) else {
+            return false;
+        };
+        let rp_bi = VkRenderPassBeginInfo {
+            sType: VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+            pNext: ptr::null(),
+            renderPass: rp,
+            framebuffer: msaa_fb,
+            renderArea: VkRect2D {
+                offset: VkOffset2D { x: 0, y: 0 },
+                extent: VkExtent2D {
+                    width: m_w,
+                    height: m_h,
+                },
+            },
+            clearValueCount: 0,
+            pClearValues: ptr::null(),
+        };
+        (self.dev_fns.cmd_begin_render_pass)(cmd, &rp_bi, VK_SUBPASS_CONTENTS_INLINE);
+        let ca = VkClearAttachment {
+            aspectMask: VK_IMAGE_ASPECT_COLOR_BIT,
+            colorAttachment: 0,
+            clearValue: VkClearValue {
+                color: VkClearColorValue { float32: [0.0; 4] },
+            },
+        };
+        let cr = VkClearRect {
+            rect: VkRect2D {
+                offset: VkOffset2D { x: 0, y: 0 },
+                extent: VkExtent2D {
+                    width: m_w,
+                    height: m_h,
+                },
+            },
+            baseArrayLayer: 0,
+            layerCount: 1,
+        };
+        (self.dev_fns.cmd_clear_attachments)(cmd, 1, &ca, 1, &cr);
+        (self.dev_fns.cmd_end_render_pass)(cmd);
+        true
+    }
 }
 
 impl Drop for VulkanBackend {
@@ -4304,30 +4802,34 @@ impl Drop for VulkanBackend {
                     img.memory = 0;
                 }
             };
-            let destroy_buf = |dev_fns: &VkDeviceFns, buf: &mut VkBufferAlloc| {
-                if buf.buffer != 0 {
-                    (dev_fns.destroy_buffer)(dev, buf.buffer, ptr::null());
-                    buf.buffer = 0;
-                }
-                if buf.memory != 0 {
-                    if !buf.mapped.is_null() {
-                        (dev_fns.unmap_memory)(dev, buf.memory);
-                        buf.mapped = ptr::null_mut();
+            let destroy_buf =
+                |dev_fns: &VkDeviceFns, slabs: &mut HostSlabPool, buf: &mut VkBufferAlloc| {
+                    if buf.mem.slab.is_none() && buf.mem.memory != 0 && !buf.mapped.is_null() {
+                        (dev_fns.unmap_memory)(dev, buf.mem.memory);
                     }
-                    (dev_fns.free_memory)(dev, buf.memory, ptr::null());
-                    buf.memory = 0;
-                }
-                buf.capacity = 0;
-            };
+                    buf.mapped = ptr::null_mut();
+                    if buf.buffer != 0 {
+                        (dev_fns.destroy_buffer)(dev, buf.buffer, ptr::null());
+                        buf.buffer = 0;
+                    }
+                    if let Some((sid, off, sz)) = buf.mem.slab.take() {
+                        slabs.free(dev, dev_fns, sid, off, sz);
+                    } else if buf.mem.memory != 0 {
+                        (dev_fns.free_memory)(dev, buf.mem.memory, ptr::null());
+                        buf.mem.memory = 0;
+                    }
+                    buf.capacity = 0;
+                };
 
             for (_, mut te) in self.textures.drain() {
                 destroy_img(&self.dev_fns, &mut te.img);
             }
             for (_, mut m) in self.meshes.drain() {
-                destroy_buf(&self.dev_fns, &mut m.pos);
-                destroy_buf(&self.dev_fns, &mut m.uv);
-                destroy_buf(&self.dev_fns, &mut m.idx);
+                destroy_buf(&self.dev_fns, &mut self.host_slabs, &mut m.pos);
+                destroy_buf(&self.dev_fns, &mut self.host_slabs, &mut m.uv);
+                destroy_buf(&self.dev_fns, &mut self.host_slabs, &mut m.idx);
             }
+            destroy_buf(&self.dev_fns, &mut self.host_slabs, &mut self.readback_buf);
             for mut l in self.layers.drain(..) {
                 if l.fb != 0 {
                     (self.dev_fns.destroy_framebuffer)(dev, l.fb, ptr::null());
@@ -4363,8 +4865,8 @@ impl Drop for VulkanBackend {
             }
 
             for f in &mut self.frames {
-                destroy_buf(&self.dev_fns, &mut f.ubo_buf);
-                destroy_buf(&self.dev_fns, &mut f.vtx_buf);
+                destroy_buf(&self.dev_fns, &mut self.host_slabs, &mut f.ubo_buf);
+                destroy_buf(&self.dev_fns, &mut self.host_slabs, &mut f.vtx_buf);
                 for &dp in &f.desc_pools {
                     if dp != 0 {
                         (self.dev_fns.destroy_descriptor_pool)(dev, dp, ptr::null());
@@ -4377,6 +4879,7 @@ impl Drop for VulkanBackend {
                     (self.dev_fns.destroy_command_pool)(dev, f.cmd_pool, ptr::null());
                 }
             }
+            self.host_slabs.destroy_all(dev, &self.dev_fns);
             if self.upload_pool != 0 {
                 (self.dev_fns.destroy_command_pool)(self.device, self.upload_pool, ptr::null());
             }
@@ -4437,12 +4940,18 @@ impl GpuBackend for VulkanBackend {
     }
 
     fn upload_texture(&mut self, mips: &[MipLevel<'_>], filtering: i32) -> Option<u32> {
+        if self.device_lost {
+            return None;
+        }
         let first = mips.first()?;
         if first.width == 0 || first.height == 0 {
             return None;
         }
         unsafe {
             self.reclaim_completed();
+            if self.device_lost {
+                return None;
+            }
             let mut img = self.create_image_alloc(
                 first.width,
                 first.height,
@@ -4472,13 +4981,25 @@ impl GpuBackend for VulkanBackend {
         h: u32,
         bgra_premul: &[u8],
     ) -> bool {
+        if self.device_lost {
+            return false;
+        }
         let Some(entry) = self.textures.get(&tex_id) else {
             return false;
         };
-        if w == 0 || h == 0 || x + w > entry.img.width || y + h > entry.img.height {
+        if w == 0
+            || h == 0
+            || x.checked_add(w).is_none_or(|x1| x1 > entry.img.width)
+            || y.checked_add(h).is_none_or(|y1| y1 > entry.img.height)
+        {
             return false;
         }
-        let byte_len = (w as usize) * (h as usize) * 4;
+        let Some(byte_len) = (w as usize)
+            .checked_mul(h as usize)
+            .and_then(|px| px.checked_mul(4))
+        else {
+            return false;
+        };
         if bgra_premul.len() < byte_len {
             return false;
         }
@@ -4488,6 +5009,9 @@ impl GpuBackend for VulkanBackend {
 
         unsafe {
             self.reclaim_completed();
+            if self.device_lost {
+                return false;
+            }
             let Some(mut staging) =
                 self.create_host_buffer(byte_len.max(16), VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
             else {
@@ -4499,7 +5023,9 @@ impl GpuBackend for VulkanBackend {
             } else {
                 dst.copy_from_slice(&bgra_premul[..byte_len]);
             }
-            (self.dev_fns.unmap_memory)(self.device, staging.memory);
+            if staging.mem.slab.is_none() && staging.mem.memory != 0 && !staging.mapped.is_null() {
+                (self.dev_fns.unmap_memory)(self.device, staging.mem.memory);
+            }
             staging.mapped = ptr::null_mut();
 
             let Some((cmd, fence)) = self.alloc_upload_cmd_and_fence() else {
@@ -4551,7 +5077,8 @@ impl GpuBackend for VulkanBackend {
                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             );
-            if (self.dev_fns.end_command_buffer)(cmd) != VK_SUCCESS {
+            let er = (self.dev_fns.end_command_buffer)(cmd);
+            if !self.check_vk(er) {
                 (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
                 (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
                 self.destroy_buffer_alloc(&mut staging);
@@ -4568,7 +5095,8 @@ impl GpuBackend for VulkanBackend {
                 signalSemaphoreCount: 0,
                 pSignalSemaphores: ptr::null(),
             };
-            if (self.dev_fns.queue_submit)(self.queue, 1, &si, fence) != VK_SUCCESS {
+            let sr = (self.dev_fns.queue_submit)(self.queue, 1, &si, fence);
+            if !self.check_vk(sr) {
                 (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
                 (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
                 self.destroy_buffer_alloc(&mut staging);
@@ -4583,7 +5111,7 @@ impl GpuBackend for VulkanBackend {
                 fence,
                 cmd_buf: cmd,
                 staging_buf: staging.buffer,
-                staging_mem: staging.memory,
+                staging_mem: staging.mem,
                 seq,
             });
         }
@@ -4612,11 +5140,14 @@ impl GpuBackend for VulkanBackend {
         uvs: Option<&[f32]>,
         indices: Option<&[u32]>,
     ) -> bool {
-        if mesh_id == 0 {
+        if mesh_id == 0 || self.device_lost {
             return false;
         }
         unsafe {
             self.reclaim_completed();
+            if self.device_lost {
+                return false;
+            }
             let completed = self.completed_seq;
             let existing_idle = self
                 .meshes
@@ -4781,13 +5312,52 @@ impl GpuBackend for VulkanBackend {
         samples: u32,
         scale: u32,
     ) -> Option<TargetInfo> {
+        if self.device_lost {
+            return None;
+        }
+        let max_img = if self.limits.maxImageDimension2D > 0 {
+            self.limits.maxImageDimension2D
+        } else {
+            2048
+        };
+        let max_w = if self.limits.maxFramebufferWidth > 0 {
+            max_img.min(self.limits.maxFramebufferWidth)
+        } else {
+            max_img
+        };
+        let max_h = if self.limits.maxFramebufferHeight > 0 {
+            max_img.min(self.limits.maxFramebufferHeight)
+        } else {
+            max_img
+        };
+
         let w = width.max(1);
         let h = height.max(1);
-        let cap_w = ((w.max(target.capacity_width) + 63) / 64) * 64;
-        let cap_h = ((h.max(target.capacity_height) + 63) / 64) * 64;
+        if w > max_w || h > max_h {
+            return None;
+        }
+        let raw_w = w.max(target.capacity_width);
+        let raw_h = h.max(target.capacity_height);
+        let cap_w = raw_w
+            .checked_add(63)
+            .map(|v| (v / 64) * 64)
+            .unwrap_or(max_w)
+            .min(max_w);
+        let cap_h = raw_h
+            .checked_add(63)
+            .map(|v| (v / 64) * 64)
+            .unwrap_or(max_h)
+            .min(max_h);
+        if cap_w < w || cap_h < h {
+            return None;
+        }
 
-        let max_dim = self.limits.maxImageDimension2D.max(2048);
-        let eff_scale = if scale >= 2 && cap_w * 2 <= max_dim && cap_h * 2 <= max_dim && cap_w <= 8192 && cap_h <= 8192 {
+        let eff_scale = if scale >= 2
+            && cap_w.checked_mul(2).is_some_and(|w2| w2 <= max_w)
+            && cap_h.checked_mul(2).is_some_and(|h2| h2 <= max_h)
+            && cap_w <= 8192
+            && cap_h <= 8192
+        {
             2
         } else {
             1
@@ -4933,9 +5503,36 @@ impl GpuBackend for VulkanBackend {
     }
 
     fn notify_target_state(&mut self, target: &mut Self::Target, native_state: u32) {
-        if native_state <= 8 {
-            target.external_layout = native_state;
-            target.resolve_img.layout = native_state;
+        match native_state {
+            VK_IMAGE_LAYOUT_UNDEFINED => {
+                // Host discarded/undefined contents; preserve a valid target layout for external handoff.
+                target.resolve_img.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+                if matches!(
+                    target.external_layout,
+                    VK_IMAGE_LAYOUT_GENERAL
+                        | VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                        | VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                        | VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+                        | VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+                        | VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+                ) {
+                    // keep existing valid external_layout
+                } else {
+                    target.external_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                }
+            }
+            VK_IMAGE_LAYOUT_GENERAL
+            | VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+            | VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+            | VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+            | VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+            | VK_IMAGE_LAYOUT_PRESENT_SRC_KHR => {
+                target.external_layout = native_state;
+                target.resolve_img.layout = native_state;
+            }
+            _ => {
+                // Reject illegal layouts (e.g. PREINITIALIZED=8, depth/stencil=3/4, unknown values).
+            }
         }
     }
 
@@ -4946,26 +5543,40 @@ impl GpuBackend for VulkanBackend {
         height: u32,
         out_rgba_premul: &mut [u8],
     ) -> bool {
+        if self.device_lost {
+            return false;
+        }
         let w = width as usize;
         let h = height as usize;
+        let Some(byte_len) = w.checked_mul(h).and_then(|px| px.checked_mul(4)) else {
+            return false;
+        };
         if target.resolve_img.image == 0
             || w == 0
             || h == 0
             || width > target.capacity_width
             || height > target.capacity_height
-            || out_rgba_premul.len() < w * h * 4
+            || out_rgba_premul.len() < byte_len
         {
             return false;
         }
-        let byte_len = w * h * 4;
         unsafe {
-            let Some(mut rb) =
-                self.create_host_buffer(byte_len.max(16), VK_BUFFER_USAGE_TRANSFER_DST_BIT)
-            else {
+            self.reclaim_completed();
+            if self.device_lost {
                 return false;
-            };
+            }
+            if self.readback_buf.buffer == 0 || self.readback_buf.capacity < byte_len {
+                let new_cap = byte_len.next_power_of_two().max(64 * 1024);
+                let Some(new_rb) = self.create_readback_buffer(new_cap) else {
+                    return false;
+                };
+                let mut old = std::mem::replace(&mut self.readback_buf, new_rb);
+                self.destroy_buffer_alloc(&mut old);
+            }
+            let rb_buffer = self.readback_buf.buffer;
+            let rb_mapped = self.readback_buf.mapped;
+
             let Some((cmd, fence)) = self.alloc_upload_cmd_and_fence() else {
-                self.destroy_buffer_alloc(&mut rb);
                 return false;
             };
 
@@ -4999,7 +5610,7 @@ impl GpuBackend for VulkanBackend {
                 cmd,
                 target.resolve_img.image,
                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                rb.buffer,
+                rb_buffer,
                 1,
                 &region,
             );
@@ -5016,12 +5627,11 @@ impl GpuBackend for VulkanBackend {
                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                 restore_layout,
             );
-            target.resolve_img.layout = restore_layout;
 
-            if (self.dev_fns.end_command_buffer)(cmd) != VK_SUCCESS {
+            let er = (self.dev_fns.end_command_buffer)(cmd);
+            if !self.check_vk(er) {
                 (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
                 (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
-                self.destroy_buffer_alloc(&mut rb);
                 return false;
             }
             let si = VkSubmitInfo {
@@ -5035,22 +5645,46 @@ impl GpuBackend for VulkanBackend {
                 signalSemaphoreCount: 0,
                 pSignalSemaphores: ptr::null(),
             };
-            if (self.dev_fns.queue_submit)(self.queue, 1, &si, fence) != VK_SUCCESS {
+            let sr = (self.dev_fns.queue_submit)(self.queue, 1, &si, fence);
+            if !self.check_vk(sr) {
                 (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
                 (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
-                self.destroy_buffer_alloc(&mut rb);
                 return false;
             }
-            let _ = (self.dev_fns.wait_for_fences)(self.device, 1, &fence, VK_TRUE, u64::MAX);
+
+            // Commit layout only after submit succeeded.
+            target.resolve_img.layout = restore_layout;
+
+            let wr = (self.dev_fns.wait_for_fences)(self.device, 1, &fence, VK_TRUE, u64::MAX);
+            if !self.check_vk(wr) {
+                // Keep in-flight fence/cmd/readback buffer alive until GPU drains or Drop runs.
+                let mut detached = std::mem::take(&mut self.readback_buf);
+                if detached.mem.slab.is_none()
+                    && detached.mem.memory != 0
+                    && !detached.mapped.is_null()
+                {
+                    (self.dev_fns.unmap_memory)(self.device, detached.mem.memory);
+                }
+                detached.mapped = ptr::null_mut();
+                let seq = self.next_seq;
+                self.next_seq += 1;
+                self.pending_uploads.push_back(PendingUpload {
+                    fence,
+                    cmd_buf: cmd,
+                    staging_buf: detached.buffer,
+                    staging_mem: detached.mem,
+                    seq,
+                });
+                return false;
+            }
             (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
             (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
 
-            let src = std::slice::from_raw_parts(rb.mapped, byte_len);
+            let src = std::slice::from_raw_parts(rb_mapped, byte_len);
             out_rgba_premul[..byte_len].copy_from_slice(src);
             if self.color_format == VK_FORMAT_B8G8R8A8_UNORM {
                 bgra_to_rgba_in_place(&mut out_rgba_premul[..byte_len]);
             }
-            self.destroy_buffer_alloc(&mut rb);
         }
         true
     }
@@ -5067,7 +5701,7 @@ impl GpuBackend for VulkanBackend {
         scratch: &FrameScratch,
         ops: &[LowOp],
     ) -> bool {
-        if target.resolve_img.image == 0 {
+        if self.device_lost || target.resolve_img.image == 0 {
             return false;
         }
         let scale = target.effective_scale.max(1);
@@ -5076,38 +5710,44 @@ impl GpuBackend for VulkanBackend {
 
         unsafe {
             self.reclaim_completed();
+            if self.device_lost {
+                return false;
+            }
 
             // Acquire next frame slot and wait for its fence if still in flight.
             let slot_idx = self.frame_cursor;
             self.frame_cursor = (self.frame_cursor + 1) % self.frames.len();
             if self.frames[slot_idx].submitted {
                 let fence = self.frames[slot_idx].fence;
-                let _ = (self.dev_fns.wait_for_fences)(self.device, 1, &fence, VK_TRUE, u64::MAX);
+                let wr = (self.dev_fns.wait_for_fences)(self.device, 1, &fence, VK_TRUE, u64::MAX);
+                if !self.check_vk(wr) {
+                    return false;
+                }
                 self.frames[slot_idx].submitted = false;
-                self.completed_seq = self.completed_seq.max(self.frames[slot_idx].submit_seq);
                 let old_bufs: Vec<_> = self.frames[slot_idx].old_buffers.drain(..).collect();
                 for (b, m) in old_bufs {
-                    if b != 0 {
-                        (self.dev_fns.destroy_buffer)(self.device, b, ptr::null());
-                    }
-                    if m != 0 {
-                        (self.dev_fns.free_memory)(self.device, m, ptr::null());
-                    }
+                    self.destroy_buffer_handle(b, m);
                 }
             }
             self.reclaim_completed();
+            if self.device_lost {
+                return false;
+            }
 
             let fence = self.frames[slot_idx].fence;
-            if (self.dev_fns.reset_fences)(self.device, 1, &fence) != VK_SUCCESS {
+            let rfr = (self.dev_fns.reset_fences)(self.device, 1, &fence);
+            if !self.check_vk(rfr) {
                 return false;
             }
             let cmd_pool = self.frames[slot_idx].cmd_pool;
-            if (self.dev_fns.reset_command_pool)(self.device, cmd_pool, 0) != VK_SUCCESS {
+            let rcpr = (self.dev_fns.reset_command_pool)(self.device, cmd_pool, 0);
+            if !self.check_vk(rcpr) {
                 return false;
             }
             let pools: Vec<VkDescriptorPool> = self.frames[slot_idx].desc_pools.clone();
             for dp in pools {
-                let _ = (self.dev_fns.reset_descriptor_pool)(self.device, dp, 0);
+                let rdp = (self.dev_fns.reset_descriptor_pool)(self.device, dp, 0);
+                let _ = self.note_vk_result(rdp);
             }
             self.frames[slot_idx].active_desc_pool = 0;
             self.frames[slot_idx].desc_cache.clear();
@@ -5122,9 +5762,74 @@ impl GpuBackend for VulkanBackend {
                 flags: VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
                 pInheritanceInfo: ptr::null(),
             };
-            if (self.dev_fns.begin_command_buffer)(cmd, &bi) != VK_SUCCESS {
+            let bcr = (self.dev_fns.begin_command_buffer)(cmd, &bi);
+            if !self.check_vk(bcr) {
                 return false;
             }
+
+            // Snapshot layouts so any recording/end/submit error restores exact GPU image layouts.
+            let saved_resolve_layout = target.resolve_img.layout;
+            let saved_msaa_layout = target.msaa_img.as_ref().map(|m| m.layout);
+            let saved_ssaa_layout = target.ssaa_img.as_ref().map(|s| s.layout);
+            let saved_ds_layout = target.ds_img.as_ref().map(|d| d.layout);
+            let mut saved_offscreen_layouts: HashMap<VkImage, u32> = HashMap::new();
+            for l in &self.layers {
+                saved_offscreen_layouts.insert(l.color.image, l.color.layout);
+                if let Some(ref st) = l.stencil {
+                    saved_offscreen_layouts.insert(st.image, st.layout);
+                }
+            }
+            if let Some(ref m) = self.mask_offscreen {
+                saved_offscreen_layouts.insert(m.color.image, m.color.layout);
+                if let Some(ref st) = m.stencil {
+                    saved_offscreen_layouts.insert(st.image, st.layout);
+                }
+            }
+            if let Some(ref s) = self.snapshot_img {
+                saved_offscreen_layouts.insert(s.image, s.layout);
+            }
+            let restore_layouts = |this: &mut Self, target: &mut VulkanTarget| {
+                target.resolve_img.layout = saved_resolve_layout;
+                if let (Some(m), Some(lay)) = (target.msaa_img.as_mut(), saved_msaa_layout) {
+                    m.layout = lay;
+                }
+                if let (Some(s), Some(lay)) = (target.ssaa_img.as_mut(), saved_ssaa_layout) {
+                    s.layout = lay;
+                }
+                if let (Some(d), Some(lay)) = (target.ds_img.as_mut(), saved_ds_layout) {
+                    d.layout = lay;
+                }
+                for l in &mut this.layers {
+                    l.color.layout = saved_offscreen_layouts
+                        .get(&l.color.image)
+                        .copied()
+                        .unwrap_or(VK_IMAGE_LAYOUT_UNDEFINED);
+                    if let Some(st) = l.stencil.as_mut() {
+                        st.layout = saved_offscreen_layouts
+                            .get(&st.image)
+                            .copied()
+                            .unwrap_or(VK_IMAGE_LAYOUT_UNDEFINED);
+                    }
+                }
+                if let Some(m) = this.mask_offscreen.as_mut() {
+                    m.color.layout = saved_offscreen_layouts
+                        .get(&m.color.image)
+                        .copied()
+                        .unwrap_or(VK_IMAGE_LAYOUT_UNDEFINED);
+                    if let Some(st) = m.stencil.as_mut() {
+                        st.layout = saved_offscreen_layouts
+                            .get(&st.image)
+                            .copied()
+                            .unwrap_or(VK_IMAGE_LAYOUT_UNDEFINED);
+                    }
+                }
+                if let Some(s) = this.snapshot_img.as_mut() {
+                    s.layout = saved_offscreen_layouts
+                        .get(&s.image)
+                        .copied()
+                        .unwrap_or(VK_IMAGE_LAYOUT_UNDEFINED);
+                }
+            };
 
             // Active render pass tracking
             let mut in_render_pass = false;
@@ -5188,10 +5893,21 @@ impl GpuBackend for VulkanBackend {
                             );
                         }
                         if target.effective_samples > 1 {
-                            let Some(msaa) = target.msaa_img.as_mut() else {
+                            if target.msaa_img.is_none() {
                                 return false;
-                            };
-                            this.ensure_color_attachment_ready(cmd, msaa);
+                            }
+                            if target
+                                .msaa_img
+                                .as_ref()
+                                .is_some_and(|m| m.layout == VK_IMAGE_LAYOUT_UNDEFINED)
+                            {
+                                if !this.clear_fresh_msaa_target(cmd, target) {
+                                    return false;
+                                }
+                            } else if let Some(msaa) = target.msaa_img.as_mut() {
+                                this.ensure_color_attachment_ready(cmd, msaa);
+                            }
+                            let msaa = target.msaa_img.as_ref().unwrap();
                             (
                                 target.msaa_fb,
                                 target.effective_samples as u8,
@@ -5223,14 +5939,18 @@ impl GpuBackend for VulkanBackend {
                             };
                             this.layers.push(created);
                         }
-                        let taken = this.layers.swap_remove(d as usize);
-                        let Some(ensured) = this.ensure_offscreen(draw_w, draw_h, true, Some(taken))
-                        else {
-                            return false;
-                        };
-                        let len = this.layers.len();
-                        this.layers.push(ensured);
-                        this.layers.swap(d as usize, len);
+                        if this.layers[d as usize].width < draw_w
+                            || this.layers[d as usize].height < draw_h
+                        {
+                            let nw = draw_w.max(this.layers[d as usize].width).max(64);
+                            let nh = draw_h.max(this.layers[d as usize].height).max(64);
+                            let Some(replacement) = this.make_offscreen(nw, nh, true) else {
+                                return false;
+                            };
+                            let old = std::mem::replace(&mut this.layers[d as usize], replacement);
+                            let seq = this.pending_retire_seq();
+                            this.retire_offscreen(old, seq);
+                        }
 
                         let l = &mut this.layers[d as usize];
                         let color_img = l.color.image;
@@ -5307,14 +6027,82 @@ impl GpuBackend for VulkanBackend {
                         (l.fb, 1, l.stencil.is_some(), l.width, l.height)
                     }
                     PassTarget::Mask => {
-                        let prev = this.mask_offscreen.take();
-                        let Some(mut m) = this.ensure_offscreen(draw_w, draw_h, false, prev) else {
-                            return false;
+                        let needs_create = this
+                            .mask_offscreen
+                            .as_ref()
+                            .is_none_or(|m| m.width < draw_w || m.height < draw_h);
+                        if needs_create {
+                            let nw = this
+                                .mask_offscreen
+                                .as_ref()
+                                .map_or(draw_w, |m| m.width.max(draw_w))
+                                .max(64);
+                            let nh = this
+                                .mask_offscreen
+                                .as_ref()
+                                .map_or(draw_h, |m| m.height.max(draw_h))
+                                .max(64);
+                            let Some(replacement) = this.make_offscreen(nw, nh, false) else {
+                                return false;
+                            };
+                            if let Some(old) = this.mask_offscreen.replace(replacement) {
+                                let seq = this.pending_retire_seq();
+                                this.retire_offscreen(old, seq);
+                            }
+                        }
+                        let (m_img, m_layout, m_fb, m_w, m_h) = {
+                            let m = this.mask_offscreen.as_ref().unwrap();
+                            (m.color.image, m.color.layout, m.fb, m.width, m.height)
                         };
-                        this.ensure_color_attachment_ready(cmd, &mut m.color);
-                        let res = (m.fb, 1, false, m.width, m.height);
-                        this.mask_offscreen = Some(m);
-                        res
+                        if m_layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL {
+                            if m_layout == VK_IMAGE_LAYOUT_UNDEFINED {
+                                this.cmd_transition_image(
+                                    cmd,
+                                    m_img,
+                                    VK_IMAGE_ASPECT_COLOR_BIT,
+                                    1,
+                                    VK_IMAGE_LAYOUT_UNDEFINED,
+                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                );
+                                let zero = VkClearColorValue { float32: [0.0; 4] };
+                                let range = VkImageSubresourceRange {
+                                    aspectMask: VK_IMAGE_ASPECT_COLOR_BIT,
+                                    baseMipLevel: 0,
+                                    levelCount: 1,
+                                    baseArrayLayer: 0,
+                                    layerCount: 1,
+                                };
+                                (this.dev_fns.cmd_clear_color_image)(
+                                    cmd,
+                                    m_img,
+                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                    &zero,
+                                    1,
+                                    &range,
+                                );
+                                this.cmd_transition_image(
+                                    cmd,
+                                    m_img,
+                                    VK_IMAGE_ASPECT_COLOR_BIT,
+                                    1,
+                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                );
+                            } else {
+                                this.cmd_transition_image(
+                                    cmd,
+                                    m_img,
+                                    VK_IMAGE_ASPECT_COLOR_BIT,
+                                    1,
+                                    m_layout,
+                                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                );
+                            }
+                            if let Some(m) = this.mask_offscreen.as_mut() {
+                                m.color.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                            }
+                        }
+                        (m_fb, 1, false, m_w, m_h)
                     }
                 };
 
@@ -5378,6 +6166,7 @@ impl GpuBackend for VulkanBackend {
                         ) {
                             end_rp(self, &mut in_render_pass);
                             let _ = (self.dev_fns.end_command_buffer)(cmd);
+                            restore_layouts(self, target);
                             return false;
                         }
                         if let Some(rect) = clear_color {
@@ -5517,22 +6306,40 @@ impl GpuBackend for VulkanBackend {
                                     if idx_len == 0 || pos_len == 0 {
                                         continue;
                                     }
-                                    let pos_bytes = std::slice::from_raw_parts(
-                                        scratch.floats[pos_offset..].as_ptr() as *const u8,
-                                        pos_len * 4,
-                                    );
-                                    let uv_slice = if uv_len > 0 {
-                                        &scratch.floats[uv_offset..uv_offset + uv_len]
-                                    } else {
-                                        &scratch.floats[pos_offset..pos_offset + pos_len]
+                                    let Some(pos_slice) = pos_offset
+                                        .checked_add(pos_len)
+                                        .and_then(|end| scratch.floats.get(pos_offset..end))
+                                    else {
+                                        continue;
                                     };
+                                    let uv_slice = if uv_len > 0 {
+                                        let Some(s) = uv_offset
+                                            .checked_add(uv_len)
+                                            .and_then(|end| scratch.floats.get(uv_offset..end))
+                                        else {
+                                            continue;
+                                        };
+                                        s
+                                    } else {
+                                        pos_slice
+                                    };
+                                    let Some(idx_slice) = idx_offset
+                                        .checked_add(idx_len)
+                                        .and_then(|end| scratch.indices.get(idx_offset..end))
+                                    else {
+                                        continue;
+                                    };
+                                    let pos_bytes = std::slice::from_raw_parts(
+                                        pos_slice.as_ptr() as *const u8,
+                                        pos_slice.len() * 4,
+                                    );
                                     let uv_bytes = std::slice::from_raw_parts(
                                         uv_slice.as_ptr() as *const u8,
                                         uv_slice.len() * 4,
                                     );
                                     let idx_bytes = std::slice::from_raw_parts(
-                                        scratch.indices[idx_offset..].as_ptr() as *const u8,
-                                        idx_len * 4,
+                                        idx_slice.as_ptr() as *const u8,
+                                        idx_slice.len() * 4,
                                     );
                                     let (Some((pb, po)), Some((ub, uo)), Some((ib, io))) = (
                                         self.stage_transient_bytes(slot_idx, pos_bytes, 16),
@@ -5594,6 +6401,7 @@ impl GpuBackend for VulkanBackend {
                                     resume_pass,
                                 ) {
                                     let _ = (self.dev_fns.end_command_buffer)(cmd);
+                                    restore_layouts(self, target);
                                     return false;
                                 }
                             }
@@ -5777,6 +6585,11 @@ impl GpuBackend for VulkanBackend {
                         {
                             continue;
                         }
+                        if let PassTarget::Layer(d) = dst {
+                            if d == src_depth || d as usize >= self.layers.len() {
+                                continue;
+                            }
+                        }
                         // End current render pass before barriers & snapshot copy/resolve.
                         end_rp(self, &mut in_render_pass);
 
@@ -5812,6 +6625,16 @@ impl GpuBackend for VulkanBackend {
                         // Snapshot `dst` within clamped `scissor` into `self.snapshot_img`.
                         match dst {
                             PassTarget::Root if target.effective_samples > 1 => {
+                                if target
+                                    .msaa_img
+                                    .as_ref()
+                                    .is_some_and(|m| m.layout == VK_IMAGE_LAYOUT_UNDEFINED)
+                                    && !self.clear_fresh_msaa_target(cmd, target)
+                                {
+                                    let _ = (self.dev_fns.end_command_buffer)(cmd);
+                                    restore_layouts(self, target);
+                                    return false;
+                                }
                                 let Some(msaa) = target.msaa_img.as_mut() else {
                                     continue;
                                 };
@@ -6124,6 +6947,7 @@ impl GpuBackend for VulkanBackend {
                             dst,
                         ) {
                             let _ = (self.dev_fns.end_command_buffer)(cmd);
+                            restore_layouts(self, target);
                             return false;
                         }
 
@@ -6139,17 +6963,17 @@ impl GpuBackend for VulkanBackend {
                             continue;
                         };
                         let uni = ShaderUniforms {
-                            v0: [
-                                f32::from_bits(color_mode as u32),
-                                f32::from_bits(alpha_mode as u32),
-                                f32::from_bits(if matches!(mask, MaskSampling::None) { 0 } else { 1 }),
-                                f32::from_bits(if matches!(mask, MaskSampling::Inverted) { 1 } else { 0 }),
-                            ],
+                            v0: [0.0; 4],
                             v1: [multiply[0], multiply[1], multiply[2], opacity],
                             v2: [screen[0], screen[1], screen[2], 0.0],
                             v3: [0.0; 4],
                             v4: [0.0; 4],
-                            i5: [0; 4],
+                            i5: [
+                                color_mode as i32,
+                                alpha_mode as i32,
+                                if matches!(mask, MaskSampling::None) { 0 } else { 1 },
+                                if matches!(mask, MaskSampling::Inverted) { 1 } else { 0 },
+                            ],
                             v6: [0.0; 4],
                             v7: [0.0; 4],
                             v8: [0.0; 4],
@@ -6203,9 +7027,16 @@ impl GpuBackend for VulkanBackend {
                         if !in_render_pass || seg_count == 0 || scissor[2] == 0 || scissor[3] == 0 {
                             continue;
                         }
+                        let Some(seg_floats) = seg_count
+                            .checked_mul(4)
+                            .and_then(|n| seg_offset.checked_add(n))
+                            .and_then(|end| scratch.floats.get(seg_offset..end))
+                        else {
+                            continue;
+                        };
                         let seg_bytes = std::slice::from_raw_parts(
-                            scratch.floats[seg_offset..].as_ptr() as *const u8,
-                            seg_count * 16,
+                            seg_floats.as_ptr() as *const u8,
+                            seg_floats.len() * 4,
                         );
                         let Some((vb, vb_off)) = self.stage_transient_bytes(slot_idx, seg_bytes, 16)
                         else {
@@ -6291,9 +7122,16 @@ impl GpuBackend for VulkanBackend {
                         if !in_render_pass || pt_count == 0 || scissor[2] == 0 || scissor[3] == 0 {
                             continue;
                         }
+                        let Some(pt_floats) = pt_count
+                            .checked_mul(2)
+                            .and_then(|n| pt_offset.checked_add(n))
+                            .and_then(|end| scratch.floats.get(pt_offset..end))
+                        else {
+                            continue;
+                        };
                         let pt_bytes = std::slice::from_raw_parts(
-                            scratch.floats[pt_offset..].as_ptr() as *const u8,
-                            pt_count * 8,
+                            pt_floats.as_ptr() as *const u8,
+                            pt_floats.len() * 4,
                         );
                         let Some((vb, vb_off)) = self.stage_transient_bytes(slot_idx, pt_bytes, 16)
                         else {
@@ -6371,6 +7209,17 @@ impl GpuBackend for VulkanBackend {
             let out_h = height.max(1);
 
             if target.effective_samples > 1 && target.msaa_img.is_some() {
+                // Ensure fresh msaa_img (e.g. empty ops) never resolves uninitialized VRAM.
+                if target
+                    .msaa_img
+                    .as_ref()
+                    .is_some_and(|m| m.layout == VK_IMAGE_LAYOUT_UNDEFINED)
+                    && !self.clear_fresh_msaa_target(cmd, target)
+                {
+                    let _ = (self.dev_fns.end_command_buffer)(cmd);
+                    restore_layouts(self, target);
+                    return false;
+                }
                 let msaa = target.msaa_img.as_mut().unwrap();
                 let m_img = msaa.image;
                 let m_prev = msaa.layout;
@@ -6439,6 +7288,12 @@ impl GpuBackend for VulkanBackend {
                 );
                 target.resolve_img.layout = ext_layout;
             } else if scale == 2 && target.ssaa_img.is_some() && target.resolve_no_ds_fb != 0 {
+                // Ensure fresh ssaa_img (e.g. empty ops) never downsamples uninitialized VRAM.
+                if let Some(ssaa) = target.ssaa_img.as_mut() {
+                    if ssaa.layout == VK_IMAGE_LAYOUT_UNDEFINED {
+                        self.ensure_color_attachment_ready(cmd, ssaa);
+                    }
+                }
                 let (ssaa_img_h, ssaa_view, ssaa_w, ssaa_h, ssaa_prev) = {
                     let s = target.ssaa_img.as_ref().unwrap();
                     (s.image, s.view, s.width, s.height, s.layout)
@@ -6564,10 +7419,16 @@ impl GpuBackend for VulkanBackend {
                 );
                 target.resolve_img.layout = ext_layout;
             } else {
+                // Ensure fresh resolve_img (e.g. empty ops) is initialized before external handoff.
+                if target.resolve_img.layout == VK_IMAGE_LAYOUT_UNDEFINED {
+                    self.ensure_color_attachment_ready(cmd, &mut target.resolve_img);
+                }
                 self.transition_alloc(cmd, &mut target.resolve_img, VK_IMAGE_ASPECT_COLOR_BIT, ext_layout);
             }
 
-            if (self.dev_fns.end_command_buffer)(cmd) != VK_SUCCESS {
+            let er = (self.dev_fns.end_command_buffer)(cmd);
+            if !self.check_vk(er) {
+                restore_layouts(self, target);
                 return false;
             }
             let si = VkSubmitInfo {
@@ -6581,7 +7442,9 @@ impl GpuBackend for VulkanBackend {
                 signalSemaphoreCount: 0,
                 pSignalSemaphores: ptr::null(),
             };
-            if (self.dev_fns.queue_submit)(self.queue, 1, &si, fence) != VK_SUCCESS {
+            let sr = (self.dev_fns.queue_submit)(self.queue, 1, &si, fence);
+            if !self.check_vk(sr) {
+                restore_layouts(self, target);
                 return false;
             }
             self.frames[slot_idx].submitted = true;
@@ -6597,7 +7460,8 @@ mod tests {
     use super::*;
     use crate::gpu::{
         software::SoftwareBackend, GpuEngine, CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP,
-        CMD_FILL_BATCH, CMD_LINE_BATCH, CMD_POINT_BATCH, CMD_TEXTURE_QUAD, FILTER_BILINEAR,
+        CMD_FILL_BATCH, CMD_LINE_BATCH, CMD_POINT_BATCH, CMD_POLYLINE_BATCH, CMD_TEXTURE_QUAD,
+        FILTER_BILINEAR, GROUP_FLAG_INVERT_MASK, LEAF_FLAG_HAS_TINT, LEAF_FLAG_INVERT_MASK,
         PIXEL_RGBA8_PREMUL, PIXEL_RGBA8_STRAIGHT, QUAD_FLAG_NEAREST_MAG,
     };
 
@@ -7120,5 +7984,406 @@ mod tests {
         sw.backend.destroy_target(sw_small);
         vk.backend.destroy_target(vk_tgt);
         sw.backend.destroy_target(sw_tgt);
+    }
+
+    #[test]
+    fn vulkan_init_validation_rejects_bad_struct_size_and_partial_handles() {
+        let too_small = VulkanInit {
+            struct_size: 4,
+            graphics_queue_family: 0,
+            instance: 0,
+            physical_device: 0,
+            device: 0,
+            graphics_queue: 0,
+            get_instance_proc_addr: ptr::null(),
+        };
+        assert!(VulkanBackend::new(Some(&too_small)).is_err());
+
+        // Partial borrow handles must return Err instead of silently falling back to standalone.
+        let partials = [
+            VulkanInit {
+                struct_size: std::mem::size_of::<VulkanInit>() as u32,
+                graphics_queue_family: 0,
+                instance: 1,
+                physical_device: 0,
+                device: 0,
+                graphics_queue: 0,
+                get_instance_proc_addr: ptr::null(),
+            },
+            VulkanInit {
+                struct_size: std::mem::size_of::<VulkanInit>() as u32,
+                graphics_queue_family: 0,
+                instance: 0,
+                physical_device: 1,
+                device: 2,
+                graphics_queue: 3,
+                get_instance_proc_addr: ptr::null(),
+            },
+            VulkanInit {
+                struct_size: std::mem::size_of::<VulkanInit>() as u32,
+                graphics_queue_family: 0,
+                instance: 1,
+                physical_device: 2,
+                device: 3,
+                graphics_queue: 0,
+                get_instance_proc_addr: ptr::null(),
+            },
+        ];
+        for init in &partials {
+            assert!(
+                VulkanBackend::new(Some(init)).is_err(),
+                "Partial VulkanInit handles must fail: {init:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn vulkan_hardware_inverted_masks_polyline_nested_groups_and_tint_parity() {
+        let Ok(backend) = VulkanBackend::new(None) else {
+            return;
+        };
+        let mut vk = GpuEngine::new(backend);
+        let mut sw = GpuEngine::new(SoftwareBackend::new());
+
+        // Solid red, green, blue, and left-half mask (x < 8 opaque, x >= 8 transparent).
+        let mut red = vec![0u8; 16 * 16 * 4];
+        let mut green = vec![0u8; 16 * 16 * 4];
+        let mut blue = vec![0u8; 16 * 16 * 4];
+        let mut mask = vec![0u8; 16 * 16 * 4];
+        for y in 0..16usize {
+            for x in 0..16usize {
+                let i = (y * 16 + x) * 4;
+                red[i..i + 4].copy_from_slice(&[200, 40, 40, 255]);
+                green[i..i + 4].copy_from_slice(&[40, 200, 60, 220]);
+                blue[i..i + 4].copy_from_slice(&[40, 80, 220, 200]);
+                let a = if x < 8 { 255 } else { 0 };
+                mask[i..i + 4].copy_from_slice(&[255, 255, 255, a]);
+            }
+        }
+        let vk_red = vk.upload_texture(Some(&red), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+        let vk_green = vk.upload_texture(Some(&green), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+        let vk_blue = vk.upload_texture(Some(&blue), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+        let vk_mask = vk.upload_texture(Some(&mask), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+
+        let sw_red = sw.upload_texture(Some(&red), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+        let sw_green = sw.upload_texture(Some(&green), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+        let sw_blue = sw.upload_texture(Some(&blue), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+        let sw_mask = sw.upload_texture(Some(&mask), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+
+        let full_pos = [0.0f32, 0.0, 64.0, 0.0, 0.0, 64.0, 64.0, 64.0];
+        let inner_pos = [8.0f32, 8.0, 56.0, 8.0, 8.0, 56.0, 56.0, 56.0];
+        let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let idx = [0u32, 2, 1, 1, 2, 3];
+        assert!(vk.sync_mesh(1, Some(&full_pos), Some(&uvs), Some(&idx)));
+        assert!(vk.sync_mesh(2, Some(&inner_pos), Some(&uvs), Some(&idx)));
+        assert!(sw.sync_mesh(1, Some(&full_pos), Some(&uvs), Some(&idx)));
+        assert!(sw.sync_mesh(2, Some(&inner_pos), Some(&uvs), Some(&idx)));
+
+        let mut vk_tgt = vk.backend.create_target().unwrap();
+        let mut sw_tgt = sw.backend.create_target().unwrap();
+        let _ = vk.backend.ensure_target(&mut vk_tgt, 64, 64, 0, 1).unwrap();
+        let _ = sw.backend.ensure_target(&mut sw_tgt, 64, 64, 0, 1).unwrap();
+
+        // 1. Inverted masks (LEAF_FLAG_INVERT_MASK & GROUP_FLAG_INVERT_MASK) + LEAF_FLAG_HAS_TINT
+        let build_inv_and_tint = |t_r: u32, t_g: u32, t_b: u32, t_m: u32| -> Vec<u32> {
+            let mut c = Vec::new();
+            // Base red quad with tint wash (LEAF_FLAG_HAS_TINT)
+            c.extend_from_slice(&[CMD_DRAW_LEAF, 1, t_r, 0, 0, LEAF_FLAG_HAS_TINT]);
+            c.push(1.0f32.to_bits());
+            c.extend_from_slice(&[1.0f32.to_bits(); 3]);
+            c.extend_from_slice(&[0.0f32.to_bits(); 3]);
+            // Premultiplied tint wash RGBA
+            for f in [0.1f32, 0.2, 0.3, 0.35] {
+                c.push(f.to_bits());
+            }
+            c.push(0); // no masks
+
+            // Leaf with LEAF_FLAG_INVERT_MASK: drawn ONLY on right half (x >= 32)
+            c.extend_from_slice(&[CMD_DRAW_LEAF, 1, t_g, 0, 0, LEAF_FLAG_INVERT_MASK]);
+            c.push(0.8f32.to_bits());
+            c.extend_from_slice(&[1.0f32.to_bits(); 3]);
+            c.extend_from_slice(&[0.0f32.to_bits(); 3]);
+            c.push(1);
+            c.push(1);
+            c.push(t_m);
+
+            // Isolated group with GROUP_FLAG_INVERT_MASK + Screen blend (10): drawn ONLY on right half
+            c.extend_from_slice(&[CMD_BEGIN_GROUP, 10, 0, GROUP_FLAG_INVERT_MASK]);
+            c.push(0.75f32.to_bits());
+            c.extend_from_slice(&[1.0f32.to_bits(); 3]);
+            c.extend_from_slice(&[0.0f32.to_bits(); 3]);
+            c.push(1);
+            c.push(1);
+            c.push(t_m);
+            push_leaf(&mut c, 2, t_b, 0, 0, 1.0, &[]);
+            c.push(CMD_END_GROUP);
+            c
+        };
+        assert!(vk.draw_canvas_scene(&mut vk_tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &build_inv_and_tint(vk_red, vk_green, vk_blue, vk_mask)));
+        assert!(sw.draw_canvas_scene(&mut sw_tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &build_inv_and_tint(sw_red, sw_green, sw_blue, sw_mask)));
+
+        let mut vk_px = vec![0u8; 64 * 64 * 4];
+        let mut sw_px = vec![0u8; 64 * 64 * 4];
+        assert!(vk.backend.read_target_pixels(&mut vk_tgt, 64, 64, &mut vk_px));
+        assert!(sw.backend.read_target_pixels(&mut sw_tgt, 64, 64, &mut sw_px));
+
+        // Left half (16, 32): masked out -> tinted red only; Right half (48, 32): green + blue screen group
+        let left_off = (32 * 64 + 16) * 4;
+        let right_off = (32 * 64 + 48) * 4;
+        assert_ne!(&vk_px[left_off..left_off + 4], &vk_px[right_off..right_off + 4]);
+        for &(px, py) in &[(16usize, 32usize), (48, 32), (4, 4), (60, 4)] {
+            let off = (py * 64 + px) * 4;
+            for ch in 0..4 {
+                let diff = (vk_px[off + ch] as i32 - sw_px[off + ch] as i32).abs();
+                assert!(
+                    diff <= 3,
+                    "inv-mask/tint pixel ({px},{py}) ch {ch} mismatch: vk={:?} sw={:?}",
+                    &vk_px[off..off + 4],
+                    &sw_px[off..off + 4],
+                );
+            }
+        }
+
+        // 2. Nested isolated groups: PassTarget::Layer(1) -> PassTarget::Layer(0) -> Root
+        let build_nested = |t_r: u32, t_g: u32, t_b: u32| -> Vec<u32> {
+            let mut c = Vec::new();
+            push_leaf(&mut c, 1, t_r, 0, 0, 1.0, &[]);
+            // Outer group -> Layer(0), Screen blend (10)
+            c.extend_from_slice(&[CMD_BEGIN_GROUP, 10, 0, 0]);
+            c.push(0.9f32.to_bits());
+            c.extend_from_slice(&[1.0f32.to_bits(); 3]);
+            c.extend_from_slice(&[0.0f32.to_bits(); 3]);
+            c.push(0);
+            push_leaf(&mut c, 1, t_g, 0, 0, 0.7, &[]);
+            // Inner group -> Layer(1), Multiply blend (6) composited into Layer(0)
+            c.extend_from_slice(&[CMD_BEGIN_GROUP, 6, 0, 0]);
+            c.push(0.8f32.to_bits());
+            c.extend_from_slice(&[1.0f32.to_bits(); 3]);
+            c.extend_from_slice(&[0.0f32.to_bits(); 3]);
+            c.push(0);
+            push_leaf(&mut c, 2, t_b, 0, 0, 1.0, &[]);
+            c.push(CMD_END_GROUP);
+            c.push(CMD_END_GROUP);
+            c
+        };
+        assert!(vk.draw_canvas_scene(&mut vk_tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &build_nested(vk_red, vk_green, vk_blue)));
+        assert!(sw.draw_canvas_scene(&mut sw_tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &build_nested(sw_red, sw_green, sw_blue)));
+        assert!(vk.backend.read_target_pixels(&mut vk_tgt, 64, 64, &mut vk_px));
+        assert!(sw.backend.read_target_pixels(&mut sw_tgt, 64, 64, &mut sw_px));
+        assert!(vk.backend.layers.len() >= 2, "Nested isolated groups must allocate Layer(0) and Layer(1)");
+        for &(px, py) in &[(4usize, 4usize), (32, 32), (50, 50)] {
+            let off = (py * 64 + px) * 4;
+            for ch in 0..4 {
+                let diff = (vk_px[off + ch] as i32 - sw_px[off + ch] as i32).abs();
+                assert!(
+                    diff <= 3,
+                    "nested group pixel ({px},{py}) ch {ch} mismatch: vk={:?} sw={:?}",
+                    &vk_px[off..off + 4],
+                    &sw_px[off..off + 4],
+                );
+            }
+        }
+
+        // 3. CMD_POLYLINE_BATCH (`once_stencil` prevents double-blending at joins/corners)
+        let mut poly_cmds = vec![
+            CMD_POLYLINE_BATCH,
+            0x80_FF_FF_00, // 50% alpha yellow
+            6.0f32.to_bits(),
+            1, // closed
+            4, // 4 vertices
+        ];
+        for f in [16.0f32, 16.0, 48.0, 16.0, 48.0, 48.0, 16.0, 48.0] {
+            poly_cmds.push(f.to_bits());
+        }
+        assert!(vk.draw_canvas_scene(&mut vk_tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &poly_cmds));
+        assert!(sw.draw_canvas_scene(&mut sw_tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &poly_cmds));
+        assert!(vk.backend.read_target_pixels(&mut vk_tgt, 64, 64, &mut vk_px));
+        assert!(sw.backend.read_target_pixels(&mut sw_tgt, 64, 64, &mut sw_px));
+        // Corner vertex (16, 16) and edge midpoint (32, 16) must both have single-pass ~50% alpha (~128), not double-blended (~192)
+        for &(px, py) in &[(16usize, 16usize), (32, 16), (48, 48), (32, 32)] {
+            let off = (py * 64 + px) * 4;
+            for ch in 0..4 {
+                let diff = (vk_px[off + ch] as i32 - sw_px[off + ch] as i32).abs();
+                assert!(
+                    diff <= 4,
+                    "polyline once_stencil pixel ({px},{py}) ch {ch} mismatch: vk={:?} sw={:?}",
+                    &vk_px[off..off + 4],
+                    &sw_px[off..off + 4],
+                );
+            }
+        }
+        let corner_alpha = vk_px[(16 * 64 + 16) * 4 + 3];
+        assert!(
+            (corner_alpha as i32 - 128).abs() <= 4,
+            "polyline corner double-blended: alpha={corner_alpha}"
+        );
+
+        vk.backend.destroy_target(vk_tgt);
+        sw.backend.destroy_target(sw_tgt);
+    }
+
+    #[test]
+    fn vulkan_hardware_notify_target_state_partial_clear_empty_ops_and_bounds() {
+        let Ok(mut backend) = VulkanBackend::new(None) else {
+            return;
+        };
+        let mut tgt = backend.create_target().unwrap();
+        let _ = backend.ensure_target(&mut tgt, 32, 32, 0, 1).unwrap();
+
+        // Overflow checks in ensure_target and update_texture
+        assert!(backend.ensure_target(&mut tgt, u32::MAX, 32, 0, 1).is_none());
+        let white = [255u8; 4 * 4 * 4];
+        let tex = backend
+            .upload_texture(&[MipLevel { width: 4, height: 4, bgra_premul: &white }], FILTER_NEAREST)
+            .unwrap();
+        assert!(!backend.update_texture(tex, u32::MAX, 0, 2, 2, &white));
+        assert!(!backend.update_texture(tex, 0, u32::MAX, 2, 2, &white));
+
+        // 1. notify_target_state validation: reject illegal layouts (PREINITIALIZED=8, depth/stencil=3,4, bogus)
+        backend.notify_target_state(&mut tgt, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        assert_eq!(tgt.external_layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        assert_eq!(tgt.resolve_img.layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        for illegal in [3u32, 4, 8, 9, 123456] {
+            backend.notify_target_state(&mut tgt, illegal);
+            assert_eq!(tgt.external_layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            assert_eq!(tgt.resolve_img.layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+
+        // Valid PRESENT_SRC_KHR handoff
+        backend.notify_target_state(&mut tgt, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        assert_eq!(tgt.external_layout, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        assert_eq!(tgt.resolve_img.layout, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+
+        // UNDEFINED must set resolve_img.layout=UNDEFINED while keeping external_layout valid
+        backend.notify_target_state(&mut tgt, VK_IMAGE_LAYOUT_UNDEFINED);
+        assert_eq!(tgt.resolve_img.layout, VK_IMAGE_LAYOUT_UNDEFINED);
+        assert_eq!(tgt.external_layout, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+
+        // Execute empty ops on fresh/UNDEFINED target: must clear to transparent black and transition to external_layout
+        let scratch = FrameScratch::default();
+        assert!(backend.execute_frame(&mut tgt, 32, 32, &scratch, &[]));
+        assert_eq!(tgt.resolve_img.layout, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        let mut px = vec![0xAAu8; 32 * 32 * 4];
+        assert!(backend.read_target_pixels(&mut tgt, 32, 32, &mut px));
+        assert!(px.iter().all(|&b| b == 0), "empty ops on UNDEFINED target must read transparent black");
+
+        // Partial sub-rect clear on fresh 4x MSAA target must initialize outside pixels to transparent black
+        let mut msaa_tgt = backend.create_target().unwrap();
+        let _ = backend.ensure_target(&mut msaa_tgt, 32, 32, 4, 1).unwrap();
+        let ops = [LowOp::BeginPass {
+            pass: PassTarget::Root,
+            clear_color: Some([8, 8, 16, 16]),
+            clear_stencil: true,
+        }];
+        assert!(backend.execute_frame(&mut msaa_tgt, 32, 32, &scratch, &ops));
+        px.fill(0xAA);
+        assert!(backend.read_target_pixels(&mut msaa_tgt, 32, 32, &mut px));
+        assert!(px.iter().all(|&b| b == 0), "partial clear on fresh MSAA target must not expose uninitialized VRAM");
+
+        // Empty ops on fresh 4x MSAA and 2x SSAA targets must not resolve/downsample garbage
+        let mut msaa_empty = backend.create_target().unwrap();
+        let _ = backend.ensure_target(&mut msaa_empty, 32, 32, 4, 1).unwrap();
+        assert!(backend.execute_frame(&mut msaa_empty, 32, 32, &scratch, &[]));
+        px.fill(0xAA);
+        assert!(backend.read_target_pixels(&mut msaa_empty, 32, 32, &mut px));
+        assert!(px.iter().all(|&b| b == 0), "empty ops on fresh MSAA target must read transparent black");
+
+        let mut ssaa_empty = backend.create_target().unwrap();
+        let _ = backend.ensure_target(&mut ssaa_empty, 32, 32, 0, 2).unwrap();
+        assert!(backend.execute_frame(&mut ssaa_empty, 32, 32, &scratch, &[]));
+        px.fill(0xAA);
+        assert!(backend.read_target_pixels(&mut ssaa_empty, 32, 32, &mut px));
+        assert!(px.iter().all(|&b| b == 0), "empty ops on fresh SSAA target must read transparent black");
+
+        // device_lost latching fails fast
+        backend.device_lost = true;
+        assert!(!backend.execute_frame(&mut tgt, 32, 32, &scratch, &[]));
+        assert!(!backend.read_target_pixels(&mut tgt, 32, 32, &mut px));
+        backend.device_lost = false;
+
+        backend.free_texture(tex);
+        backend.destroy_target(tgt);
+        backend.destroy_target(msaa_tgt);
+        backend.destroy_target(msaa_empty);
+        backend.destroy_target(ssaa_empty);
+    }
+
+    #[test]
+    fn vulkan_hardware_inflight_free_and_host_slab_allocator_stress() {
+        let Ok(backend) = VulkanBackend::new(None) else {
+            return;
+        };
+        let mut vk = GpuEngine::new(backend);
+        let mut tgt = vk.backend.create_target().unwrap();
+        let _ = vk.backend.ensure_target(&mut tgt, 64, 64, 0, 1).unwrap();
+
+        let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let idx = [0u32, 2, 1, 1, 2, 3];
+        let tex_pixels = [200u8, 100, 50, 255].repeat(16 * 16);
+
+        // 1. Free textures and meshes immediately while uploads & frames are in flight across 8 frames.
+        for frame in 0..8u32 {
+            let tid = vk
+                .upload_texture(Some(&tex_pixels), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
+                .unwrap();
+            // Also upload a texture and immediately free it while upload is still pending!
+            let orphan_tid = vk
+                .upload_texture(Some(&tex_pixels), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
+                .unwrap();
+            vk.backend.free_texture(orphan_tid);
+
+            let mid = 100 + frame;
+            let shift = (frame as f32) * 2.0;
+            let pos = [shift, 0.0, 32.0 + shift, 0.0, shift, 32.0, 32.0 + shift, 32.0];
+            assert!(vk.sync_mesh(mid, Some(&pos), Some(&uvs), Some(&idx)));
+
+            let mut cmds = Vec::new();
+            push_leaf(&mut cmds, mid, tid, 0, 0, 1.0, &[]);
+            assert!(vk.draw_canvas_scene(&mut tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &cmds));
+
+            // Immediately free both texture and mesh while frame is still in flight on GPU!
+            vk.backend.free_texture(tid);
+            vk.free_mesh(mid);
+        }
+
+        // 2. Stress test 500 deformed meshes across 6 frames in flight: host slab allocator must keep
+        //    VkDeviceMemory allocations tiny (well below Vulkan's 4096 maxMemoryAllocationCount limit).
+        let mesh_count = 500u32;
+        let base_tex = vk
+            .upload_texture(Some(&tex_pixels), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
+            .unwrap();
+        let init_pos = [0.0f32, 0.0, 8.0, 0.0, 0.0, 8.0, 8.0, 8.0];
+        for id in 1..=mesh_count {
+            assert!(vk.sync_mesh(id, Some(&init_pos), Some(&uvs), Some(&idx)));
+        }
+        let mut cmds = Vec::with_capacity(mesh_count as usize * 16);
+        for id in 1..=mesh_count {
+            push_leaf(&mut cmds, id, base_tex, 0, 0, 1.0, &[]);
+        }
+        for frame in 0..6u32 {
+            let dx = (frame as f32) * 0.5;
+            for id in 1..=mesh_count {
+                let p = [dx, 0.0, 8.0 + dx, 0.0, dx, 8.0, 8.0 + dx, 8.0];
+                assert!(vk.sync_mesh(id, Some(&p), None, None));
+            }
+            assert!(vk.draw_canvas_scene(&mut tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &cmds));
+        }
+
+        let slab_count = vk.backend.host_slabs.active_slab_count();
+        assert!(
+            slab_count <= 4,
+            "HostSlabPool used {slab_count} VkDeviceMemory slabs for 500 deformed meshes across 6 frames (expected <= 4)"
+        );
+
+        let mut px = vec![0u8; 64 * 64 * 4];
+        assert!(vk.backend.read_target_pixels(&mut tgt, 64, 64, &mut px));
+        let off = (4 * 64 + 4) * 4;
+        assert_eq!(&px[off..off + 4], &[200, 100, 50, 255]);
+
+        for id in 1..=mesh_count {
+            vk.free_mesh(id);
+        }
+        vk.backend.free_texture(base_tex);
+        vk.backend.destroy_target(tgt);
     }
 }
