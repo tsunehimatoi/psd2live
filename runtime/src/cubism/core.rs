@@ -697,6 +697,8 @@ fn platform_dir_tag() -> &'static str {
     } else if cfg!(target_env = "ohos") {
         if cfg!(target_arch = "aarch64") {
             "ohos-arm64-v8a"
+        } else if cfg!(target_arch = "arm") {
+            "ohos-armeabi-v7a"
         } else {
             "ohos-x86_64"
         }
@@ -828,6 +830,8 @@ fn resolve_library_candidate(path: &Path) -> Option<PathBuf> {
     } else if cfg!(target_env = "ohos") {
         let abi = if cfg!(target_arch = "aarch64") {
             "arm64-v8a"
+        } else if cfg!(target_arch = "arm") {
+            "armeabi-v7a"
         } else {
             "x86_64"
         };

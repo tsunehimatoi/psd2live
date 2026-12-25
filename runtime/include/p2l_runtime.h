@@ -528,6 +528,16 @@ const char *p2l_texture_info(const P2lRig *rig, uint32_t index, int32_t *kind, u
 
 typedef const void *(*P2lGlGetProcAddress)(const char *symbol, void *user);
 
+/* Initialization descriptor for p2l_gpu_create_vulkan:
+ * - struct_size: must be sizeof(P2lVulkanInit) (or >= sizeof(P2lVulkanInit) for forward-compatible extensions),
+ *   or 0 for default sizing. Smaller non-zero sizes are rejected before reading the remaining fields.
+ * - Borrow mode: when physical_device, device, and graphics_queue are non-zero (together with the matching
+ *   instance and graphics_queue_family), the backend borrows the host's Vulkan objects for zero-copy sharing
+ *   and will NOT destroy them on p2l_gpu_destroy.
+ * - Standalone mode: when [init] is NULL or those handles are zero, the backend creates and owns a standalone
+ *   Vulkan 1.1 instance, device, and graphics queue.
+ * - get_instance_proc_addr: optional host PFN_vkGetInstanceProcAddr; when NULL, the runtime dynamically loads
+ *   the platform Vulkan loader. */
 typedef struct P2lVulkanInit {
     uint32_t struct_size;
     uint32_t graphics_queue_family;
@@ -582,6 +592,15 @@ bool p2l_gpu_sync_mesh(P2lGpu *gpu, uint32_t mesh_id, const float *positions, ui
                        const float *uvs, uint32_t uv_floats, const uint32_t *indices, uint32_t index_count);
 void p2l_gpu_free_mesh(P2lGpu *gpu, uint32_t mesh_id);
 P2lGpuTarget *p2l_gpu_target_create(P2lGpu *gpu);
+/* Ensures [target] has a backing texture of at least [width] x [height] with the requested MSAA [samples] and
+ * supersampling [scale]. Non-NULL output pointers receive the native texture handle, allocated capacity, and
+ * backend-specific native pixel format in [out_native_format]:
+ * - Metal:        MTLPixelFormatBGRA8Unorm (80)
+ * - Direct3D 12:  DXGI_FORMAT_R8G8B8A8_UNORM (28)
+ * - Direct3D 11:  DXGI_FORMAT_B8G8R8A8_UNORM (87)
+ * - OpenGL/GLES:  GL_RGBA8 (0x8058)
+ * - Vulkan:       VkFormat (e.g. VK_FORMAT_B8G8R8A8_UNORM 44 or VK_FORMAT_R8G8B8A8_UNORM 37)
+ * - Software:     P2L_GPU_PIXEL_RGBA8_PREMUL (1) */
 bool p2l_gpu_target_ensure(P2lGpu *gpu, P2lGpuTarget *target, uint32_t width, uint32_t height, uint32_t samples,
                            uint32_t scale, uint64_t *out_native_texture, uint32_t *out_capacity_width,
                            uint32_t *out_capacity_height, int32_t *out_native_format);

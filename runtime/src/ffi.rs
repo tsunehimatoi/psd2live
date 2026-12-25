@@ -3147,7 +3147,24 @@ pub unsafe extern "C" fn p2l_gpu_create_vulkan(
     error_capacity: usize,
 ) -> *mut crate::gpu::GpuDevice {
     match panic::catch_unwind(AssertUnwindSafe(|| {
-        let init_ref = if init.is_null() { None } else { Some(&*init) };
+        let init_ref = if init.is_null() {
+            None
+        } else {
+            let expected = std::mem::size_of::<VulkanInit>();
+            let struct_size = ptr::addr_of!((*init).struct_size).read_unaligned() as usize;
+            if struct_size != 0 && struct_size < expected {
+                return Err(format!(
+                    "VulkanInit.struct_size ({struct_size}) is smaller than required size ({expected})"
+                ));
+            }
+            if (init as usize) % std::mem::align_of::<VulkanInit>() != 0 {
+                return Err(format!(
+                    "VulkanInit pointer is misaligned (required {}-byte alignment)",
+                    std::mem::align_of::<VulkanInit>()
+                ));
+            }
+            Some(&*init)
+        };
         crate::gpu::GpuDevice::new_vulkan(init_ref)
     })) {
         Ok(Ok(dev)) => Box::into_raw(Box::new(dev)),
@@ -3477,3 +3494,80 @@ pub unsafe extern "C" fn p2l_gpu_draw_canvas_scene(
 #[cfg(test)]
 #[path = "ffi_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod vulkan_init_tests {
+    use super::*;
+
+    #[test]
+    fn vulkan_create_rejects_undersized_struct_size_without_ub() {
+        // 4-byte allocation: only `struct_size` exists; dereferencing full `VulkanInit` would be UB.
+        let small_4: u32 = 4;
+        let mut err = [0 as c_char; 256];
+        let dev = unsafe {
+            p2l_gpu_create_vulkan(
+                (&small_4 as *const u32).cast::<VulkanInit>(),
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        assert!(dev.is_null());
+        let msg = unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy();
+        assert!(
+            msg.contains("struct_size") && msg.contains('4'),
+            "unexpected error for 4-byte struct_size: {msg}"
+        );
+
+        // 16-byte allocation: larger than u32, still smaller than VulkanInit.
+        #[repr(C)]
+        struct SmallInit16 {
+            struct_size: u32,
+            _rest: [u32; 3],
+        }
+        let small_16 = SmallInit16 {
+            struct_size: std::mem::size_of::<SmallInit16>() as u32,
+            _rest: [0; 3],
+        };
+        err.fill(0);
+        let dev = unsafe {
+            p2l_gpu_create_vulkan(
+                (&small_16 as *const SmallInit16).cast::<VulkanInit>(),
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        assert!(dev.is_null());
+        let msg = unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy();
+        assert!(
+            msg.contains("struct_size") && msg.contains("16"),
+            "unexpected error for 16-byte struct_size: {msg}"
+        );
+
+        // Boundary case: size_of::<VulkanInit>() - 1, plus null error buffer tolerance.
+        let almost = (std::mem::size_of::<VulkanInit>() - 1) as u32;
+        let dev = unsafe {
+            p2l_gpu_create_vulkan(
+                (&almost as *const u32).cast::<VulkanInit>(),
+                ptr::null_mut(),
+                0,
+            )
+        };
+        assert!(dev.is_null());
+    }
+
+    #[test]
+    fn vulkan_create_rejects_misaligned_init_pointer() {
+        #[repr(align(16))]
+        struct AlignedBuf([u8; std::mem::size_of::<VulkanInit>() + 16]);
+        let buf = AlignedBuf([0u8; std::mem::size_of::<VulkanInit>() + 16]);
+        let misaligned = unsafe { buf.0.as_ptr().add(1) }.cast::<VulkanInit>();
+        let mut err = [0 as c_char; 256];
+        let dev = unsafe { p2l_gpu_create_vulkan(misaligned, err.as_mut_ptr(), err.len()) };
+        assert!(dev.is_null());
+        let msg = unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy();
+        assert!(
+            msg.contains("misaligned"),
+            "unexpected error for misaligned init pointer: {msg}"
+        );
+    }
+}

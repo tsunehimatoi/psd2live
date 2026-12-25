@@ -35,10 +35,14 @@ fn main() {
             println!("cargo:rustc-link-lib=dylib=objc");
             #[cfg(target_os = "macos")]
             {
-                let sdk = match (target_os.as_str(), target_abi.as_str()) {
-                    ("ios", "sim") => "iphonesimulator",
-                    ("ios", _) => "iphoneos",
-                    _ => "macosx",
+                let sdk = if target_os == "ios" {
+                    if target_abi == "sim" || target_arch == "x86_64" {
+                        "iphonesimulator"
+                    } else {
+                        "iphoneos"
+                    }
+                } else {
+                    "macosx"
                 };
                 if precompile_metal_shaders(sdk) {
                     println!("cargo:rustc-cfg=p2l_precompiled_metal_shaders");
@@ -197,7 +201,7 @@ fn find_core_in_sdk(
                 "x86_64" => "x86_64",
                 other => other,
             };
-            let release_dirs = if target_abi == "sim" {
+            let release_dirs = if target_abi == "sim" || target_arch == "x86_64" {
                 ["Release-iphonesimulator", "Release-iphoneos"]
             } else {
                 ["Release-iphoneos", "Release-iphonesimulator"]
