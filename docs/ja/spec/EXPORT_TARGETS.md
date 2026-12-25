@@ -108,4 +108,4 @@ MIT モジュールは GPL モジュールに依存できず、Gradle の依存�
 
 - **損失レポート**：各書き出しの出力横に `<名称>.<ターゲット>.report.json` を生成します。ターゲット名、コンパイラバージョン、ファイル一覧、および `losses` 配列（`object`、`feature`、`handling`: `baked` / `approximated` / `dropped`、`note`、任意 `error`）を含みます。
 - **決定性**：同一の IR とコンパイラバージョンからはバイト単位で完全一致するファイルが出力され、タイムスタンプや乱数は混入しません（`cmo3` オブジェクト GUID のみ例外）。
-- **入口**：UI「ファイル → 書き出し」で全非実験ターゲットを 6 分類（ランタイム：`p2lrt` / `moc3`、Cubism プロジェクト：`cmo3`、パッケージ済みランタイム：`vtube-studio` / `web` / `unity`、画像：`png-sequence` / `sprite-sheet` / `gif` / `apng` / `webp`、動画：`mp4` / `webm` / `mov`、PSD：`psd-pose` / 元の PSD）に分けて表示します。エディタプレビューと書き出しは同一コンパイル結果を共用し、基礎 Rig を再生成せず現在のコミット済みモデルをそのまま書き出します。CLI は[開発と CLI](../guide/DEVELOPMENT.md)を参照してください。
+- **入口**：UI「ファイル → 書き出し」で全非実験ターゲットを 6 分類（ランタイム：`p2lrt` / `moc3`、Cubism プロジェクト：`cmo3`、アプリとエンジン：`vtube-studio` / `web` / `unity`、画像：`png-sequence` / `sprite-sheet` / `gif` / `apng` / `webp`、動画：`mp4` / `webm` / `mov`、PSD：`psd-pose` / 元の PSD）に分けて表示します。エディタプレビューと書き出しは同一コンパイル結果を共用し、基礎 Rig を再生成せず現在のコミット済みモデルをそのまま書き出します。CLI は[開発と CLI](../guide/DEVELOPMENT.md)を参照してください。

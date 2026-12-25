@@ -108,4 +108,4 @@ MIT 모듈은 어떤 GPL 모듈에도 의존할 수 없으며, Gradle 의존성 
 
 - **손실 보고서**: 매 내보내기마다 출력 옆에 `<이름>.<대상>.report.json`을 작성합니다. 대상 이름, 컴파일러 버전, 파일 목록, `losses` 배열(`object`, `feature`, `handling`: `baked` / `approximated` / `dropped`, `note`, 선택적 `error`)을 포함합니다.
 - **결정론**: 동일한 IR과 컴파일러 버전은 바이트 단위로 일치하는 파일을 출력하며 타임스탬프나 난수를 넣지 않습니다(`cmo3` 객체 GUID만 예외).
-- **진입점**: UI 「파일 → 내보내기」는 모든 비실험 대상을 6개 분류—런타임(`p2lrt`, `moc3`), Cubism 프로젝트(`cmo3`), 패키징된 런타임(`vtube-studio`, `web`, `unity`), 이미지(`png-sequence`, `sprite-sheet`, `gif`, `apng`, `webp`), 동영상(`mp4`, `webm`, `mov`), PSD(`psd-pose`, 원본 PSD)—로 정리해 제공합니다. 편집기 미리보기와 내보내기는 같은 컴파일 결과를 공유하며, 기초 Rig를 재생성하지 않고 현재 커밋된 모델을 바로 출력합니다. CLI는 [개발과 CLI](../guide/DEVELOPMENT.md)를 참고하세요.
+- **진입점**: UI 「파일 → 내보내기」는 모든 비실험 대상을 6개 분류—런타임(`p2lrt`, `moc3`), Cubism 프로젝트(`cmo3`), 앱 및 엔진(`vtube-studio`, `web`, `unity`), 이미지(`png-sequence`, `sprite-sheet`, `gif`, `apng`, `webp`), 동영상(`mp4`, `webm`, `mov`), PSD(`psd-pose`, 원본 PSD)—로 정리해 제공합니다. 편집기 미리보기와 내보내기는 같은 컴파일 결과를 공유하며, 기초 Rig를 재생성하지 않고 현재 커밋된 모델을 바로 출력합니다. CLI는 [개발과 CLI](../guide/DEVELOPMENT.md)를 참고하세요.
