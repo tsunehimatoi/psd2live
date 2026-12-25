@@ -25,13 +25,28 @@ except ImportError:  # pragma: no cover - Windows only
     winreg = None
 
 
+def _env(primary: str, legacy: str) -> str | None:
+    value = os.environ.get(primary)
+    if value and value.strip():
+        return value.strip()
+    fallback = os.environ.get(legacy)
+    if fallback and fallback.strip():
+        return fallback.strip()
+    return None
+
+
 DEFAULT_PORT = 23871
-REQUEST_TIMEOUT_SECONDS = float(os.environ.get("PSD2LIVE_MCP_TIMEOUT", "60"))
-ENDPOINT_ENV = "PSD2LIVE_MCP_ENDPOINT"
-TOKEN_ENV = "PSD2LIVE_MCP_TOKEN"
-RUNTIME_FILE_ENV = "PSD2LIVE_MCP_RUNTIME_FILE"
-PREFS_FILE_ENV = "PSD2LIVE_PREFS_FILE"
-PREFS_DIR_ENV = "PSD2LIVE_PREFS_DIR"
+REQUEST_TIMEOUT_SECONDS = float(_env("P2L_MCP_TIMEOUT", "PSD2LIVE_MCP_TIMEOUT") or "60")
+ENDPOINT_ENV = "P2L_MCP_ENDPOINT"
+LEGACY_ENDPOINT_ENV = "PSD2LIVE_MCP_ENDPOINT"
+TOKEN_ENV = "P2L_MCP_TOKEN"
+LEGACY_TOKEN_ENV = "PSD2LIVE_MCP_TOKEN"
+RUNTIME_FILE_ENV = "P2L_MCP_RUNTIME_FILE"
+LEGACY_RUNTIME_FILE_ENV = "PSD2LIVE_MCP_RUNTIME_FILE"
+PREFS_FILE_ENV = "P2L_PREFS_FILE"
+LEGACY_PREFS_FILE_ENV = "PSD2LIVE_PREFS_FILE"
+PREFS_DIR_ENV = "P2L_PREFS_DIR"
+LEGACY_PREFS_DIR_ENV = "PSD2LIVE_PREFS_DIR"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 TRANSIENT_HTTP_STATUSES = {408, 425, 429, 502, 503, 504}
 JAVA_PREFS_SUBKEY = r"Software\JavaSoft\Prefs\io\github\psd2live\agent"
@@ -62,18 +77,18 @@ def _decode_java_preferences_value(value: str) -> str:
 
 def _has_preferences_override() -> bool:
     return bool(
-        (os.environ.get(PREFS_FILE_ENV) or "").strip()
-        or (os.environ.get(PREFS_DIR_ENV) or "").strip()
+        _env(PREFS_FILE_ENV, LEGACY_PREFS_FILE_ENV)
+        or _env(PREFS_DIR_ENV, LEGACY_PREFS_DIR_ENV)
     )
 
 
 def _preferences_file_path() -> Path:
-    file_override = os.environ.get(PREFS_FILE_ENV)
-    if file_override and file_override.strip():
-        return Path(file_override.strip())
-    dir_override = os.environ.get(PREFS_DIR_ENV)
-    if dir_override and dir_override.strip():
-        return Path(dir_override.strip()) / "preferences.json"
+    file_override = _env(PREFS_FILE_ENV, LEGACY_PREFS_FILE_ENV)
+    if file_override:
+        return Path(file_override)
+    dir_override = _env(PREFS_DIR_ENV, LEGACY_PREFS_DIR_ENV)
+    if dir_override:
+        return Path(dir_override) / "preferences.json"
     return Path.home() / ".psd2live" / "preferences.json"
 
 
@@ -160,7 +175,7 @@ def require_local_endpoint(endpoint: str) -> str:
 
 def runtime_file_path() -> Path:
     """Return the path to PSD2Live's cross-platform MCP runtime metadata file."""
-    override = os.environ.get(RUNTIME_FILE_ENV)
+    override = _env(RUNTIME_FILE_ENV, LEGACY_RUNTIME_FILE_ENV)
     if override:
         return Path(override)
     return Path.home() / ".psd2live" / "mcp-runtime.json"
@@ -221,8 +236,8 @@ def discover_endpoint(
     if endpoint and endpoint.strip():
         return require_local_endpoint(endpoint)
 
-    env_endpoint = os.environ.get(ENDPOINT_ENV)
-    if env_endpoint and env_endpoint.strip():
+    env_endpoint = _env(ENDPOINT_ENV, LEGACY_ENDPOINT_ENV)
+    if env_endpoint:
         return require_local_endpoint(env_endpoint)
 
     if runtime_path is not None:
@@ -256,9 +271,9 @@ def discover_token(
     if token and token.strip():
         return token.strip()
 
-    env_token = os.environ.get(TOKEN_ENV)
-    if env_token and env_token.strip():
-        return env_token.strip()
+    env_token = _env(TOKEN_ENV, LEGACY_TOKEN_ENV)
+    if env_token:
+        return env_token
 
     if runtime_path is not None:
         info = read_runtime_info(runtime_path, check_pid=check_pid)

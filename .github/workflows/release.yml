@@ -117,6 +117,16 @@ jobs:
           $zip = "build/distributions/PSD2Live-$env:VERSION-windows-x64-headless.zip"
           if (-not (Test-Path $zip)) { throw "Missing headless bundle: $zip" }
           Copy-Item $zip "dist-artifacts/" -Force
+          & "build/compose/binaries/main/app/PSD2Live/bin/p2l.exe" --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Desktop p2l.exe smoke test (--help) failed" }
+          & "build/compose/binaries/main/app/PSD2Live/bin/p2l-cli.exe" targets | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Desktop p2l-cli.exe smoke test (targets) failed" }
+          & "build/compose/binaries/main/app/PSD2Live/bin/p2l-mcp.exe" --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Desktop p2l-mcp.exe smoke test (--help) failed" }
+          & "build/headless/stage/PSD2Live-headless/bin/p2l.exe" targets | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (p2l targets) failed" }
+          & "build/headless/stage/PSD2Live-headless/bin/p2l-mcp.exe" --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (p2l-mcp --help) failed" }
           & "build/headless/stage/PSD2Live-headless/bin/psd2live-headless.bat" targets | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (targets) failed" }
           & "build/headless/stage/PSD2Live-headless/bin/psd2live-headless.bat" mcp --help | Out-Null
@@ -243,6 +253,16 @@ jobs:
           $zip = "build/distributions/PSD2Live-$env:VERSION-windows-arm64-headless.zip"
           if (-not (Test-Path $zip)) { throw "Missing headless bundle: $zip" }
           Copy-Item $zip "dist-artifacts/" -Force
+          & "build/compose/binaries/main/app/PSD2Live/bin/p2l.exe" --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Desktop p2l.exe smoke test (--help) failed" }
+          & "build/compose/binaries/main/app/PSD2Live/bin/p2l-cli.exe" targets | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Desktop p2l-cli.exe smoke test (targets) failed" }
+          & "build/compose/binaries/main/app/PSD2Live/bin/p2l-mcp.exe" --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Desktop p2l-mcp.exe smoke test (--help) failed" }
+          & "build/headless/stage/PSD2Live-headless/bin/p2l.exe" targets | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (p2l targets) failed" }
+          & "build/headless/stage/PSD2Live-headless/bin/p2l-mcp.exe" --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (p2l-mcp --help) failed" }
           & "build/headless/stage/PSD2Live-headless/bin/psd2live-headless.bat" targets | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (targets) failed" }
           & "build/headless/stage/PSD2Live-headless/bin/psd2live-headless.bat" mcp --help | Out-Null
@@ -502,3 +522,20 @@ jobs:
               sleep $((attempt * 5))
             done
           done
+
+  publish-winget:
+    name: Publish WinGet (tsunehimatoi.p2l)
+    needs: [prepare, release]
+    if: >-
+      !cancelled() && needs.release.result == 'success' &&
+      inputs.prerelease != true && vars.WINGET_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Submit WinGet update PR
+        uses: vedantmgoyal9/winget-releaser@main
+        with:
+          identifier: tsunehimatoi.p2l
+          version: ${{ needs.prepare.outputs.version }}
+          installers-regex: '^PSD2Live-.*-windows-(x64|arm64)-setup\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}

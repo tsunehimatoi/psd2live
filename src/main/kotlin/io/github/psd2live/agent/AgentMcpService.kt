@@ -63,9 +63,12 @@ import java.security.SecureRandom
 import java.util.Base64
 
 private const val MCP_SESSION_ID_HEADER = "mcp-session-id"
-const val MCP_SHAPE_HEADER = "X-PSD2Live-Shape"
-const val MCP_SCOPE_HEADER = "X-PSD2Live-Scope"
-const val MCP_STRICT_SCOPE_HEADER = "X-PSD2Live-Strict-Scope"
+const val MCP_SHAPE_HEADER = "X-P2L-Shape"
+const val MCP_SCOPE_HEADER = "X-P2L-Scope"
+const val MCP_STRICT_SCOPE_HEADER = "X-P2L-Strict-Scope"
+const val LEGACY_MCP_SHAPE_HEADER = "X-PSD2Live-Shape"
+const val LEGACY_MCP_SCOPE_HEADER = "X-PSD2Live-Scope"
+const val LEGACY_MCP_STRICT_SCOPE_HEADER = "X-PSD2Live-Strict-Scope"
 // A 4096 x 4096 RGBA PNG can approach 64 MiB; Base64 adds another third, plus JSON overhead.
 internal const val DEFAULT_MCP_MAX_REQUEST_BODY_BYTES = 96L * 1024 * 1024
 private const val SHUTDOWN_GRACE_MILLIS = 100L
@@ -394,9 +397,15 @@ internal fun Application.configureAgentMcp(
 						val transport = if (sessionId == null) {
 							val sessionCatalog = try {
 								resolveSessionCatalog(
-									shapeRaw = call.request.header(MCP_SHAPE_HEADER) ?: call.request.queryParameters["shape"],
-									scopeRaw = call.request.header(MCP_SCOPE_HEADER) ?: call.request.queryParameters["scope"],
-									strictRaw = call.request.header(MCP_STRICT_SCOPE_HEADER) ?: call.request.queryParameters["strict_scope"],
+									shapeRaw = call.request.header(MCP_SHAPE_HEADER)
+										?: call.request.header(LEGACY_MCP_SHAPE_HEADER)
+										?: call.request.queryParameters["shape"],
+									scopeRaw = call.request.header(MCP_SCOPE_HEADER)
+										?: call.request.header(LEGACY_MCP_SCOPE_HEADER)
+										?: call.request.queryParameters["scope"],
+									strictRaw = call.request.header(MCP_STRICT_SCOPE_HEADER)
+										?: call.request.header(LEGACY_MCP_STRICT_SCOPE_HEADER)
+										?: call.request.queryParameters["strict_scope"],
 									defaultCatalog = catalog,
 									operations = operations,
 									workspace = workspace,

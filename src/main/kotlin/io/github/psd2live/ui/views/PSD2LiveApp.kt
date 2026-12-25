@@ -326,7 +326,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 					val path = Path.of(selected)
 					val name = path.fileName.toString()
 					when {
-						name.endsWith(".psd2live", ignoreCase = true) -> viewModel.openProject(path)
+						io.github.psd2live.util.P2lEnv.isProjectFileName(name) -> viewModel.openProject(path)
 						name.endsWith(".psd", ignoreCase = true) -> viewModel.openPsdGuide(path)
 						name.endsWith(".cmo3", ignoreCase = true) -> viewModel.withSavedChanges {
 							viewModel.importCmo3(path, io.github.psd2live.core.Cmo3ImportMode.NEW)

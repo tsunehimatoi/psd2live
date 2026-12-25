@@ -25,15 +25,34 @@ except ImportError:  # pragma: no cover - only available on Windows
     winreg = None
 
 
+def _env(primary: str, legacy: str) -> str | None:
+    value = os.environ.get(primary)
+    if value and value.strip():
+        return value.strip()
+    fallback = os.environ.get(legacy)
+    if fallback and fallback.strip():
+        return fallback.strip()
+    return None
+
+
 DEFAULT_PORT = 23871
-REQUEST_TIMEOUT_SECONDS = float(os.environ.get("PSD2LIVE_MCP_TIMEOUT", "60"))
-TOKEN_ENV = "PSD2LIVE_MCP_TOKEN"
-RUNTIME_FILE_ENV = "PSD2LIVE_MCP_RUNTIME_FILE"
-INSTANCES_DIR_ENV = "PSD2LIVE_MCP_INSTANCES_DIR"
-INSTANCE_SELECT_ENV = "PSD2LIVE_MCP_INSTANCE"
-PROJECT_SELECT_ENV = "PSD2LIVE_MCP_PROJECT"
-PREFS_FILE_ENV = "PSD2LIVE_PREFS_FILE"
-PREFS_DIR_ENV = "PSD2LIVE_PREFS_DIR"
+REQUEST_TIMEOUT_SECONDS = float(_env("P2L_MCP_TIMEOUT", "PSD2LIVE_MCP_TIMEOUT") or "60")
+ENDPOINT_ENV = "P2L_MCP_ENDPOINT"
+LEGACY_ENDPOINT_ENV = "PSD2LIVE_MCP_ENDPOINT"
+TOKEN_ENV = "P2L_MCP_TOKEN"
+LEGACY_TOKEN_ENV = "PSD2LIVE_MCP_TOKEN"
+RUNTIME_FILE_ENV = "P2L_MCP_RUNTIME_FILE"
+LEGACY_RUNTIME_FILE_ENV = "PSD2LIVE_MCP_RUNTIME_FILE"
+INSTANCES_DIR_ENV = "P2L_MCP_INSTANCES_DIR"
+LEGACY_INSTANCES_DIR_ENV = "PSD2LIVE_MCP_INSTANCES_DIR"
+INSTANCE_SELECT_ENV = "P2L_MCP_INSTANCE"
+LEGACY_INSTANCE_SELECT_ENV = "PSD2LIVE_MCP_INSTANCE"
+PROJECT_SELECT_ENV = "P2L_MCP_PROJECT"
+LEGACY_PROJECT_SELECT_ENV = "PSD2LIVE_MCP_PROJECT"
+PREFS_FILE_ENV = "P2L_PREFS_FILE"
+LEGACY_PREFS_FILE_ENV = "PSD2LIVE_PREFS_FILE"
+PREFS_DIR_ENV = "P2L_PREFS_DIR"
+LEGACY_PREFS_DIR_ENV = "PSD2LIVE_PREFS_DIR"
 AGENT_PREFS_NODE = "/io/github/psd2live/agent"
 MAX_MATERIAL_IMPORT_PATHS = 64
 MAX_BATCH_EDITS = 128
@@ -76,18 +95,18 @@ def _decode_java_preferences_value(value: str) -> str:
 
 def _has_preferences_override() -> bool:
     return bool(
-        (os.environ.get(PREFS_FILE_ENV) or "").strip()
-        or (os.environ.get(PREFS_DIR_ENV) or "").strip()
+        _env(PREFS_FILE_ENV, LEGACY_PREFS_FILE_ENV)
+        or _env(PREFS_DIR_ENV, LEGACY_PREFS_DIR_ENV)
     )
 
 
 def _preferences_file_path() -> Path:
-    file_override = os.environ.get(PREFS_FILE_ENV)
-    if file_override and file_override.strip():
-        return Path(file_override.strip())
-    dir_override = os.environ.get(PREFS_DIR_ENV)
-    if dir_override and dir_override.strip():
-        return Path(dir_override.strip()) / "preferences.json"
+    file_override = _env(PREFS_FILE_ENV, LEGACY_PREFS_FILE_ENV)
+    if file_override:
+        return Path(file_override)
+    dir_override = _env(PREFS_DIR_ENV, LEGACY_PREFS_DIR_ENV)
+    if dir_override:
+        return Path(dir_override) / "preferences.json"
     return Path.home() / ".psd2live" / "preferences.json"
 
 
@@ -127,14 +146,14 @@ def _read_saved(name: str) -> str | None:
 
 
 def _runtime_file_path() -> Path:
-    override = os.environ.get(RUNTIME_FILE_ENV)
+    override = _env(RUNTIME_FILE_ENV, LEGACY_RUNTIME_FILE_ENV)
     if override:
         return Path(override)
     return Path.home() / ".psd2live" / "mcp-runtime.json"
 
 
 def _instances_dir_path() -> Path:
-    override = os.environ.get(INSTANCES_DIR_ENV)
+    override = _env(INSTANCES_DIR_ENV, LEGACY_INSTANCES_DIR_ENV)
     if override:
         return Path(override)
     return Path.home() / ".psd2live" / "instances"
@@ -244,7 +263,7 @@ def _read_runtime_info(path: Path | None = None) -> dict | None:
 
 
 def get_token() -> str | None:
-    token = os.environ.get(TOKEN_ENV) or _read_saved("agent_mcp_bearer_token")
+    token = _env(TOKEN_ENV, LEGACY_TOKEN_ENV) or _read_saved("agent_mcp_bearer_token")
     if token:
         return token
     runtime = _read_runtime_info()
@@ -260,7 +279,7 @@ def require_local_endpoint(endpoint: str) -> str:
     parsed = urllib.parse.urlparse(endpoint)
     host = (parsed.hostname or "").lower()
     if parsed.scheme != "http" or host not in {"127.0.0.1", "localhost", "::1"}:
-        raise SystemExit("PSD2LIVE_MCP_ENDPOINT must be an http URL on 127.0.0.1, localhost, or ::1")
+        raise SystemExit("P2L_MCP_ENDPOINT / PSD2LIVE_MCP_ENDPOINT must be an http URL on 127.0.0.1, localhost, or ::1")
     return endpoint
 
 
@@ -268,11 +287,11 @@ def get_endpoint(
     instance_selector: str | None = None,
     project_selector: str | None = None,
 ) -> str:
-    endpoint = os.environ.get("PSD2LIVE_MCP_ENDPOINT")
+    endpoint = _env(ENDPOINT_ENV, LEGACY_ENDPOINT_ENV)
     if endpoint and not instance_selector and not project_selector:
         return require_local_endpoint(endpoint)
-    inst_sel = instance_selector or os.environ.get(INSTANCE_SELECT_ENV)
-    proj_sel = project_selector or os.environ.get(PROJECT_SELECT_ENV)
+    inst_sel = instance_selector or _env(INSTANCE_SELECT_ENV, LEGACY_INSTANCE_SELECT_ENV)
+    proj_sel = project_selector or _env(PROJECT_SELECT_ENV, LEGACY_PROJECT_SELECT_ENV)
     instances = _discover_instances()
     if instances:
         chosen = select_instance(instances, inst_sel, proj_sel)

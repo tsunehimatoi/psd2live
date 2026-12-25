@@ -7,14 +7,14 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
 /**
- * Inspects and (on macOS/Linux) manages a user-level `psd2live` CLI symlink under `~/.local/bin/psd2live`
+ * Inspects and (on macOS/Linux) manages a user-level `p2l` CLI symlink under `~/.local/bin/p2l`
  * without requiring root or administrator privileges.
  */
 internal object CliLauncherInstaller {
 	enum class StatusKind {
-		/** Installed via a user-managed symlink (`~/.local/bin/psd2live`) that this UI can remove. */
+		/** Installed via a user-managed symlink (`~/.local/bin/p2l`) that this UI can remove. */
 		INSTALLED_USER,
-		/** Installed via system package or Windows PATH (e.g. `/usr/bin/psd2live` or `bin\psd2live.cmd` on PATH). */
+		/** Installed via system package or Windows PATH (e.g. `/usr/bin/p2l` or `bin\p2l.exe` on PATH). */
 		INSTALLED_SYSTEM,
 		/** Packaged executable is available, not yet on PATH / symlinked. */
 		NOT_INSTALLED,
@@ -47,8 +47,10 @@ internal object CliLauncherInstaller {
 		if (os.contains("win")) {
 			val installDir = appPath.parent ?: return null
 			val binDir = installDir.resolve("bin").normalize()
-			val shim = binDir.resolve("psd2live.cmd").normalize()
-			if (!Files.isRegularFile(shim)) return null
+			val shim = listOf("p2l.exe", "p2l.cmd", "psd2live.cmd")
+				.map { binDir.resolve(it).normalize() }
+				.firstOrNull { Files.isRegularFile(it) }
+				?: return null
 			val onPath = pathDirs.any { samePath(it, binDir, caseInsensitive = true) }
 			return State(
 				kind = if (onPath) StatusKind.INSTALLED_SYSTEM else StatusKind.NOT_INSTALLED,
@@ -67,7 +69,7 @@ internal object CliLauncherInstaller {
 			?.let { canonicalizeExisting(Path.of(it).toAbsolutePath().normalize()) }
 			?: return null
 		val userBin = home.resolve(".local").resolve("bin").normalize()
-		val userLink = userBin.resolve("psd2live").normalize()
+		val userLink = userBin.resolve("p2l").normalize()
 		val userBinOnPath = pathDirs.any { samePath(canonicalizeExisting(it), userBin, caseInsensitive = caseInsensitive) }
 
 		// Check user-managed symlink first.
@@ -105,9 +107,9 @@ internal object CliLauncherInstaller {
 			)
 		}
 
-		// Check if already installed on PATH (for example /usr/bin/psd2live from the Linux .deb package).
+		// Check if already installed on PATH (for example /usr/bin/p2l or /usr/bin/psd2live from the Linux .deb package).
 		val existingOnPath = pathDirs.asSequence()
-			.map { it.resolve("psd2live").normalize() }
+			.flatMap { dir -> sequenceOf(dir.resolve("p2l").normalize(), dir.resolve("psd2live").normalize()) }
 			.firstOrNull { candidate ->
 				Files.exists(candidate) &&
 					(samePath(canonicalizeExisting(candidate), appPath, caseInsensitive = caseInsensitive) ||

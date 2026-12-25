@@ -145,13 +145,13 @@ object NativeFilePicker {
 	}
 
 	/**
-	 * Opens the native OS file picker for any supported project or model file (.psd2live, .psd, .cmo3).
+	 * Opens the native OS file picker for any supported project or model file (.psd2live, .p2l, .psd, .cmo3).
 	 */
 	fun chooseOpenableFile(window: Window? = null, initialPath: String? = null): String? =
 		chooseSourceFile(
 			window,
 			initialPath,
-			listOf("psd2live", "psd", "cmo3", "json", "zip"),
+			listOf("psd2live", "p2l", "psd", "cmo3", "json", "zip"),
 			tr("dialog.chooseAnyFile"),
 			tr("dialog.anyFileFilter"),
 		)
@@ -277,7 +277,7 @@ object NativeFilePicker {
 	 * Opens the native OS file picker for selecting an existing .psd2live project file.
 	 */
 	fun chooseProjectFile(window: Window? = null, initialPath: String? = null): String? {
-		if (isLinux) return chooseLinux(window, tr("project.open"), listOf("psd2live"), "PSD2Live (*.psd2live)", initialPath).singlePath()
+		if (isLinux) return chooseLinux(window, tr("project.open"), listOf("psd2live", "p2l"), "PSD2Live (*.psd2live, *.p2l)", initialPath).singlePath()
 		if (!isPicking.compareAndSet(false, true)) {
 			focusOpenPicker()
 			return null
@@ -286,8 +286,8 @@ object NativeFilePicker {
 			val title = tr("project.open")
 			try {
 				val dialog = createFileDialog(window, title, FileDialog.LOAD).apply {
-					setFilenameFilter { _, name -> name.endsWith(".psd2live", ignoreCase = true) }
-					file = "*.psd2live"
+					setFilenameFilter { _, name -> io.github.psd2live.util.P2lEnv.isProjectFileName(name) }
+					file = "*.psd2live;*.p2l"
 					if (!initialPath.isNullOrBlank()) {
 						val f = File(initialPath)
 						if (f.exists()) directory = if (f.isDirectory) f.absolutePath else f.parent
@@ -299,7 +299,7 @@ object NativeFilePicker {
 				val selectedFile = dialog.file
 				if (!dir.isNullOrBlank() && !selectedFile.isNullOrBlank()) {
 					val full = File(dir, selectedFile).toPath().toAbsolutePath().normalize().toString()
-					if (full.endsWith(".psd2live", ignoreCase = true)) {
+					if (io.github.psd2live.util.P2lEnv.isProjectFileName(full)) {
 						return full
 					}
 				}
@@ -311,7 +311,7 @@ object NativeFilePicker {
 				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
 				val chooser = chooser().apply {
 					dialogTitle = title
-					fileFilter = javax.swing.filechooser.FileNameExtensionFilter("PSD2Live (*.psd2live)", "psd2live")
+					fileFilter = javax.swing.filechooser.FileNameExtensionFilter("PSD2Live (*.psd2live, *.p2l)", "psd2live", "p2l")
 					if (!initialPath.isNullOrBlank()) {
 						val f = File(initialPath)
 						if (f.exists()) currentDirectory = if (f.isDirectory) f else f.parentFile

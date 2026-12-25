@@ -38,12 +38,15 @@ public class RasterTargets(private val renderer: FrameRenderer) {
 	}
 
 	/**
-	 * The ffmpeg to encode with: the `ffmpeg` setting, then PSD2LIVE_FFMPEG, then the one a packaged app ships
+	 * The ffmpeg to encode with: the `ffmpeg` setting, then P2L_FFMPEG / PSD2LIVE_FFMPEG, then the one a packaged app ships
 	 * among its resources (`ffmpeg/`), then ffmpeg on the PATH, then on macOS the Homebrew and MacPorts one: an app
 	 * opened from Finder does not see the shell's PATH.
 	 */
 	private fun ffmpeg(options: ExportOptions): String =
-		requireFfmpegExecutable(options.setting("ffmpeg") ?: System.getenv("PSD2LIVE_FFMPEG")?.takeIf { it.isNotBlank() } ?: bundledFfmpeg()?.path
+		requireFfmpegExecutable(options.setting("ffmpeg")
+			?: System.getenv("P2L_FFMPEG")?.takeIf { it.isNotBlank() }
+			?: System.getenv("PSD2LIVE_FFMPEG")?.takeIf { it.isNotBlank() }
+			?: bundledFfmpeg()?.path
 			?: macPackageFfmpeg() ?: "ffmpeg")
 
 	private fun macPackageFfmpeg(): String? {

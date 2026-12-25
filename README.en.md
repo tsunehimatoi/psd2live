@@ -129,7 +129,7 @@ Desktop, Companion, and Pure Headless modes share the exact same authoring comma
 | Mode | Best for | How to connect |
 | --- | --- | --- |
 | **Desktop Co-Editing** | Creators inspecting and editing live alongside AI | Local MCP listener enabled by default; copy config in **Settings → MCP** |
-| **Desktop Companion** | Agent-led workflows popping up preview or single panels on demand | Resident tray via `psd2live companion`, on-demand windows, one-click full editor |
+| **Desktop Companion** | Agent-led workflows popping up preview or single panels on demand | Resident tray via `p2l companion`, on-demand windows, one-click full editor |
 | **Pure Headless** | Servers, CI, containers, and cloud Agents | Standalone headless bundle or cross-platform Fat JAR with software rendering and native `mcp stdio` |
 
 - **Auditable Collaboration**: Human and AI edits share one branching history tree with dry-run validation, atomic batch commits, branch diffs, and instant rollback.
@@ -220,7 +220,7 @@ See [Runtime Specification](docs/en/spec/RUNTIME.md) and [`.p2lrt` 2.0 Format](d
 
 ## Export & Compatibility
 
-All exports compile through a neutral IR with a generated loss report. Press `Ctrl+G` for Cubism export (versions 3.0–5.3, default 5.0), or use **File → Export As** / `psd2live export` for all other targets.
+All exports compile through a neutral IR with a generated loss report. Press `Ctrl+G` for Cubism export (versions 3.0–5.3, default 5.0), or use **File → Export As** / `p2l export` for all other targets.
 
 | Target | Output |
 | --- | --- |
@@ -248,7 +248,7 @@ Get the latest builds from [Releases](https://github.com/tsunehimatoi/psd2live/r
 
 | Platform | Packages | Notes |
 | --- | --- | --- |
-| Windows x64 / ARM64 | Portable ZIP, EXE, Headless Portable ZIP | Bundled runtime; x64 also offers `-ffmpeg` builds; headless builds target CLI / MCP automation |
+| Windows x64 / ARM64 | Portable ZIP, EXE, Headless Portable ZIP | Bundled runtime; installer registers `p2l` CLI on PATH; x64 also offers `-ffmpeg` builds; headless builds target CLI / MCP automation |
 | Linux x86_64 / arm64 | Deb, tar.gz, Headless Portable tar.gz | Bundled runtime; supports X11 and native Wayland |
 | macOS 13+ | DMG, Headless Portable tar.gz | Bundled runtime; right-click → Open in Finder when unnotarized |
 | Cross-platform Headless | `PSD2Live-*-headless.jar` | Requires local Java 25+; designed for CI, servers, and Agent pipelines |

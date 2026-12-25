@@ -115,7 +115,7 @@ internal fun runHeadlessCli(rawCommand: List<String>) {
 		exitProcess(1)
 	}
 	if (command.first() == "companion") {
-		System.err.println("`psd2live companion` requires the desktop PSD2Live binary (not psd2live-headless).")
+		System.err.println("`p2l companion` requires the desktop PSD2Live binary (not p2l-cli / psd2live-headless).")
 		exitProcess(CLI_EXIT_USAGE_ERROR)
 	}
 	if (command.first() == "mcp") {
@@ -154,7 +154,7 @@ internal fun runHeadlessCli(rawCommand: List<String>) {
 		CliOptions.parse(command.toTypedArray())
 	} catch (failure: IllegalArgumentException) {
 		System.err.println(failure.message)
-		System.err.println("Run `psd2live --help` for usage.")
+		System.err.println("Run `p2l --help` for usage.")
 		exitProcess(2)
 	}
 	val config = try {
@@ -183,7 +183,7 @@ internal fun runHeadlessCli(rawCommand: List<String>) {
 	} catch (failure: RuntimeException) {
 		if (failure is IllegalArgumentException || failure is IllegalStateException) {
 			System.err.println(failure.message)
-			System.err.println("Run `psd2live --help` for usage.")
+			System.err.println("Run `p2l --help` for usage.")
 			exitProcess(2)
 		}
 		throw failure
@@ -192,7 +192,7 @@ internal fun runHeadlessCli(rawCommand: List<String>) {
 		Path.of(options.required("--input"))
 	} catch (failure: IllegalStateException) {
 		System.err.println(failure.message)
-		System.err.println("Run `psd2live --help` for usage.")
+		System.err.println("Run `p2l --help` for usage.")
 		exitProcess(2)
 	}
 	val output = Path.of(options.value("--output") ?: input.toAbsolutePath().parent.resolve("psd2live-output").toString())

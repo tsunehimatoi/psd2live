@@ -33,34 +33,34 @@ import java.util.Locale
  * Designed with a pluggable [HelpGuideSource] so `HelpCatalog` / `HelpSearchIndex` can be wired in directly.
  */
 internal object HelpCli {
-	internal const val OVERVIEW = """PSD2Live CLI Reference
+	internal const val OVERVIEW = """PSD2Live (p2l) CLI Reference
 
 Subcommands:
-  psd2live server start|list|status|stop   Manage headless & GUI MCP server instances
-  psd2live call <operation> [flags]        Call any MCP operation from the shell (mcp2cli)
-  psd2live help [topic]                    Offline searchable reference for domains, ops & guides
-  psd2live mcp [flags]                     Run foreground headless Streamable HTTP MCP server
-  psd2live mcp stdio [flags]               Native JVM stdio-to-Streamable-HTTP MCP bridge
-  psd2live export <file> --target <id>     Export .psd2live or .psd to a target format
-  psd2live targets                         List available export targets and settings
-  psd2live animation ...                   Batch animation utilities
-  psd2live cubism ...                      Cubism SDK inspection utilities
-  psd2live --input <file.psd> [flags]      Legacy one-shot PSD conversion pipeline
+  p2l server start|list|status|stop        Manage headless & GUI MCP server instances
+  p2l call <operation> [flags]             Call any MCP operation from the shell (mcp2cli)
+  p2l help [topic]                         Offline searchable reference for domains, ops & guides
+  p2l mcp [flags]                          Run foreground headless Streamable HTTP MCP server
+  p2l mcp stdio [flags]                    Native JVM stdio-to-Streamable-HTTP MCP bridge
+  p2l export <file> --target <id>          Export .psd2live/.p2l or .psd to a target format
+  p2l targets                              List available export targets and settings
+  p2l animation ...                        Batch animation utilities
+  p2l cubism ...                           Cubism SDK inspection utilities
+  p2l --input <file.psd> [flags]           Legacy one-shot PSD conversion pipeline
 
 Help Topics:
-  psd2live help domains                    List all operation domains
-  psd2live help <domain>                   List operations in a domain (e.g. `help view`, `help motion`)
-  psd2live help <operation_id>             Full parameter table, CLI & MCP examples (e.g. `help workspace_inspect`)
-  psd2live help search <keywords...>       Search operations and built-in manual pages
-  psd2live help guide <topic>              Read a built-in manual guide page (or `help guide list`)
-  psd2live help page <page_id>             Read a built-in manual or tutorial page by ID
+  p2l help domains                         List all operation domains
+  p2l help <domain>                        List operations in a domain (e.g. `help view`, `help motion`)
+  p2l help <operation_id>                  Full parameter table, CLI & MCP examples (e.g. `help workspace_inspect`)
+  p2l help search <keywords...>            Search operations and built-in manual pages
+  p2l help guide <topic>                   Read a built-in manual guide page (or `help guide list`)
+  p2l help page <page_id>                  Read a built-in manual or tutorial page by ID
 
 Quickstart Workflow:
-  1. psd2live server start --daemon --idle-timeout 600
-  2. psd2live call project_open --path /abs/path/character.psd2live
-  3. psd2live call workspace_overview
-  4. psd2live call view_render_model --scope canvas --out-dir ./captures
-  5. psd2live server stop
+  1. p2l server start --daemon --idle-timeout 600
+  2. p2l call project_open --path /abs/path/character.psd2live
+  3. p2l call workspace_overview
+  4. p2l call view_render_model --scope canvas --out-dir ./captures
+  5. p2l server stop
 
 Global Options:
   --lang <en|zh-CN|ja|ko>                  Override output language
@@ -138,7 +138,7 @@ Exit Codes:
 			"domains" -> Options(mode = Mode.DOMAINS, scope = scope, json = json)
 			"search" -> {
 				val kws = positional.drop(1)
-				if (kws.isEmpty()) throw CliUsageException("Usage: psd2live help search <keywords...> [--scope ...] [--output json]")
+				if (kws.isEmpty()) throw CliUsageException("Usage: p2l help search <keywords...> [--scope ...] [--output json]")
 				Options(mode = Mode.SEARCH, keywords = kws, scope = scope, json = json)
 			}
 			"guide", "page" -> Options(
@@ -246,7 +246,7 @@ Exit Codes:
 			stdout.println("  %-16s (%3d)  %s".format(domain, members.size, summary))
 		}
 		stdout.println()
-		stdout.println("Run `psd2live help <domain>` or `psd2live help <operation_id>` for details.")
+		stdout.println("Run `p2l help <domain>` or `p2l help <operation_id>` for details.")
 		return CLI_EXIT_OK
 	}
 
@@ -278,7 +278,7 @@ Exit Codes:
 			return CLI_EXIT_OK
 		}
 
-		stderr.println("Unknown help topic, domain, or operation: '$topic'. Try `psd2live help search $topic` or `psd2live help domains`.")
+		stderr.println("Unknown help topic, domain, or operation: '$topic'. Try `p2l help search $topic` or `p2l help domains`.")
 		return CLI_EXIT_USAGE_ERROR
 	}
 
@@ -325,7 +325,7 @@ Exit Codes:
 			stdout.println("    ${def.summary}")
 		}
 		stdout.println()
-		stdout.println("Run `psd2live help <operation_id>` for full parameter schema and examples.")
+		stdout.println("Run `p2l help <operation_id>` for full parameter schema and examples.")
 	}
 
 	private fun renderOperation(
@@ -501,7 +501,7 @@ Exit Codes:
 
 		val page = snapshot.guides.findPage(topic, lang)
 		if (page == null) {
-			stderr.println("Guide page not found: '$topic'. Run `psd2live help guide list` to see available pages.")
+			stderr.println("Guide page not found: '$topic'. Run `p2l help guide list` to see available pages.")
 			return CLI_EXIT_USAGE_ERROR
 		}
 		printGuidePage(page, options.json, stdout)
@@ -565,7 +565,7 @@ Exit Codes:
 
 	private fun buildCliExample(opId: String, fields: List<io.github.psd2live.agent.AgentOperationField>): String {
 		val required = fields.filter { it.required }.take(3)
-		if (required.isEmpty()) return "psd2live call $opId"
+		if (required.isEmpty()) return "p2l call $opId"
 		val flags = required.joinToString(" ") { f ->
 			val sample = when {
 				f.type.startsWith("integer") -> "0"
@@ -577,7 +577,7 @@ Exit Codes:
 			}
 			"--${f.name} $sample"
 		}
-		return "psd2live call $opId $flags"
+		return "p2l call $opId $flags"
 	}
 
 	private fun buildMcpGroupedExample(opId: String, doc: AgentOperationDoc?): String = when {

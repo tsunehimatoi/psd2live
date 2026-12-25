@@ -491,11 +491,11 @@ private fun ManualOperationsSection(operations: List<AgentOperationDoc>) {
 	}
 }
 
-/** Compact `psd2live call` invocation hint shown alongside MCP syntax in [ManualOperationsSection]. */
+/** Compact `p2l call` invocation hint shown alongside MCP syntax in [ManualOperationsSection]. */
 internal fun cliCallSyntax(operation: AgentOperationDoc): String {
 	val required = operation.fields.filter { it.required && it.name != "state" }
-	if (required.isEmpty()) return "psd2live call ${operation.id}"
+	if (required.isEmpty()) return "p2l call ${operation.id}"
 	val flags = required.take(3).joinToString(" ") { "--${it.name.replace('_', '-')} <${it.name}>" }
 	val suffix = if (required.size > 3) " ..." else ""
-	return "psd2live call ${operation.id} $flags$suffix"
+	return "p2l call ${operation.id} $flags$suffix"
 }

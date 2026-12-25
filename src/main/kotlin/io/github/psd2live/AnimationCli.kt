@@ -25,12 +25,12 @@ import kotlin.io.path.createTempDirectory
 /** Headless access to the same editable curves and history the desktop uses. */
 internal object AnimationCli {
     private const val USAGE = """Usage:
-  psd2live animation list <model.psd2live|model.psd>
-  psd2live animation record <model> <take.json> <new.psd2live>
-  psd2live animation save-template <model> <clip-id-or-name> <new-template.json>
-  psd2live animation apply-template <model> <template.json> <new.psd2live> [source=target]...
-  psd2live animation bake-physics <model> <clip-id-or-name> <new.psd2live> [fps] [tail-seconds]
-  psd2live animation bake-lip <model> <audio.wav> <new.psd2live> [fps] [gain] [mouth-parameter]
+  p2l animation list <model.psd2live|model.p2l|model.psd>
+  p2l animation record <model> <take.json> <new.psd2live>
+  p2l animation save-template <model> <clip-id-or-name> <new-template.json>
+  p2l animation apply-template <model> <template.json> <new.psd2live> [source=target]...
+  p2l animation bake-physics <model> <clip-id-or-name> <new.psd2live> [fps] [tail-seconds]
+  p2l animation bake-lip <model> <audio.wav> <new.psd2live> [fps] [gain] [mouth-parameter]
 
 Defaults:
   bake-physics: fps=30, tail-seconds=1.5
@@ -80,8 +80,8 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error."""
         val output = args.getOrNull(3)?.let { Path.of(it).toAbsolutePath().normalize() }
         if (output != null) {
             require(output != input && !Files.exists(output, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { "An existing file cannot be replaced: $output" }
-            require(args[0] == "save-template" || output.fileName.toString().endsWith(".psd2live", true)) {
-                "Output project must end in .psd2live"
+            require(args[0] == "save-template" || io.github.psd2live.util.P2lEnv.isProjectFile(output)) {
+                "Output project must end in .psd2live or .p2l"
             }
         }
         val store = createTempDirectory("psd2live-animation-")
@@ -90,9 +90,9 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error."""
                 WorkspaceHost(presentation, store).use { host ->
                     presentation.attach(host)
                     when (input.fileName.toString().substringAfterLast('.').lowercase()) {
-                        "psd2live" -> host.openProjectAt(input, false)
+                        "psd2live", "p2l" -> host.openProjectAt(input, false)
                         "psd" -> host.importPsd(input.toString(), modifiers = WorkspaceInitialModifiers.RECOMMENDED)
-                        else -> error("Input must be a .psd2live project or layered .psd")
+                        else -> error("Input must be a .psd2live/.p2l project or layered .psd")
                     }
                     val current = host.captureQueries()
                     val parameters = requireNotNull(current.currentPuppet()) { "Input has no rig" }.parameters

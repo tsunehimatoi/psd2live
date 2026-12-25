@@ -15,8 +15,8 @@ import java.nio.file.Path
  */
 internal object ExportCli {
 	private const val USAGE = """Usage:
-  psd2live export <input.psd2live|input.psd> --target <id> [--output <dir>] [--name <base>] [--set key=value]... [--allow-missing-plugins]
-  psd2live targets
+  p2l export <input.psd2live|input.p2l|input.psd> --target <id> [--output <dir>] [--name <base>] [--set key=value]... [--allow-missing-plugins]
+  p2l targets
 
 Defaults:
   --output <dir>   <input-dir>/<base>-<target>
@@ -26,11 +26,11 @@ Outputs:
   Writes the target's files plus <base>.<target>.report.json listing any loss/degradation entries.
 
 Examples:
-  psd2live targets
-  psd2live export character.psd2live --target p2lrt --output dist/
-  psd2live export character.psd2live --target p2lrt --set advanced=false --output dist/
-  psd2live export character.psd2live --target moc3 --set influence_compat=false --output dist/
-  psd2live export character.psd --target vtube-studio --set sdk_version=5.0
+  p2l targets
+  p2l export character.psd2live --target p2lrt --output dist/
+  p2l export character.psd2live --target p2lrt --set advanced=false --output dist/
+  p2l export character.psd2live --target moc3 --set influence_compat=false --output dist/
+  p2l export character.psd --target vtube-studio --set sdk_version=5.0
 
 Exit codes: 0 success, 1 export failure, 2 usage error."""
 
@@ -78,7 +78,7 @@ Exit codes: 0 success, 1 export failure, 2 usage error."""
 				index++
 			}
 			requireNotNull(input) { "An input file is required" }
-			requireNotNull(targetId) { "--target is required (see `psd2live targets`)" }
+			requireNotNull(targetId) { "--target is required (see `p2l targets`)" }
 		} catch (failure: IllegalArgumentException) {
 			System.err.println(failure.message); System.err.println(USAGE); return 2
 		}

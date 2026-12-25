@@ -130,10 +130,10 @@ en.TaskAssociateFiles=Associate .psd2live and .p2l project files with PSD2Live
 zh.TaskAssociateFiles=关联 .psd2live 与 .p2l 工程文件
 ja.TaskAssociateFiles=.psd2live および .p2l プロジェクトファイルを関連付ける
 ko.TaskAssociateFiles=.psd2live 및 .p2l 프로젝트 파일 연결
-en.TaskAddToPath=Add psd2live command-line tool to PATH
-zh.TaskAddToPath=将 psd2live 命令行工具添加到 PATH
-ja.TaskAddToPath=コマンドラインツール psd2live を PATH に追加する
-ko.TaskAddToPath=psd2live 명령줄 도구를 PATH에 추가
+en.TaskAddToPath=Add p2l command-line tools to PATH
+zh.TaskAddToPath=将 p2l 命令行工具添加到 PATH
+ja.TaskAddToPath=コマンドラインツール p2l を PATH に追加する
+ko.TaskAddToPath=p2l 명령줄 도구를 PATH에 추가
 en.ProjectFileDesc=PSD2Live Project
 zh.ProjectFileDesc=PSD2Live 工程
 ja.ProjectFileDesc=PSD2Live プロジェクト
@@ -348,8 +348,8 @@ begin
   Result := (Folder <> '') and (Pos(Uppercase(AddBackslash(Folder)), Uppercase(Path)) = 1);
 end;
 
-// A PSD2Live.exe running from one of Folders. A process whose path cannot be read (another user's, to a current-user
-// setup) counts, as it may be.
+// A PSD2Live GUI or p2l CLI process running from one of Folders. A process whose path cannot be read (another
+// user's, to a current-user setup) counts, as it may be.
 function AppRunningIn(const Folders: TArrayOfString): Boolean;
 var
   Locator, Service, Processes, Process: Variant;
@@ -360,7 +360,7 @@ begin
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Service := Locator.ConnectServer('.', 'root\CIMV2');
-    Processes := Service.ExecQuery('SELECT ExecutablePath FROM Win32_Process WHERE Name = ''PSD2Live.exe''');
+    Processes := Service.ExecQuery('SELECT ExecutablePath FROM Win32_Process WHERE Name = ''PSD2Live.exe'' OR Name = ''p2l.exe'' OR Name = ''p2l-cli.exe'' OR Name = ''p2l-mcp.exe''');
     for I := 0 to Processes.Count - 1 do begin
       Process := Processes.ItemIndex(I);
       if VarIsNull(Process.ExecutablePath) then begin
@@ -420,7 +420,13 @@ begin
   Log('Removing PSD2Live ' + P.Version + ': msiexec ' + Params);
   Code := ERROR_SUCCESS;
   // Removing a per-machine MSI needs administrator rights a current-user setup lacks; runas asks for them.
+  // In silent/unattended mode (e.g. WinGet), never trigger a UAC prompt that could hang or fail unexpectedly.
   if P.PerMachine and not IsAdmin then begin
+    if WizardSilent then begin
+      Log('Cannot remove per-machine legacy MSI silently without administrator privileges: ' + P.Code);
+      Result := FmtMessage(CustomMessage('LegacyRemoveFailed'), [P.Version, 'elevation required']);
+      Exit;
+    end;
     Started := ShellExec('runas', ExpandConstant('{sys}\msiexec.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
     if not Started then begin
       Log(Format('Elevated msiexec failed to start (error %d)', [Code]));
@@ -457,6 +463,11 @@ begin
   Log('Removing opposite-scope PSD2Live ' + OtherScopeInstall.Version + ': "' + OtherScopeInstall.UninstallExe + '" ' + Params);
   Code := ERROR_SUCCESS;
   UsedShellExec := OtherScopeInstall.PerMachine and not IsAdmin;
+  if UsedShellExec and WizardSilent then begin
+    Log('Cannot remove per-machine opposite-scope installation silently without administrator privileges.');
+    Result := FmtMessage(CustomMessage('OtherScopeRemoveFailed'), [OtherScopeInstall.Version, 'elevation required']);
+    Exit;
+  end;
   if UsedShellExec then
     Started := ShellExec('runas', OtherScopeInstall.UninstallExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code)
   else

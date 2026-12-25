@@ -13,9 +13,9 @@ import java.nio.file.Path
  */
 internal object CubismCli {
 	private val USAGE = """Usage:
-  psd2live cubism [status]
-  psd2live cubism install <CubismSdkForNative.zip | extracted-SDK-dir | Live2DCubismCore-lib>
-  psd2live cubism remove
+  p2l cubism [status]
+  p2l cubism install <CubismSdkForNative.zip | extracted-SDK-dir | Live2DCubismCore-lib>
+  p2l cubism remove
 
 Official download:
   ${CubismSdkInstaller.OFFICIAL_DOWNLOAD_URL}
@@ -41,7 +41,7 @@ Exit codes: 0 success, 1 operation failed, 2 usage error."""
 			"install" -> {
 				val source = rest.getOrNull(1)
 				if (source.isNullOrBlank() || rest.size > 2) {
-					System.err.println("`psd2live cubism install` expects one path to a downloaded CubismSdkForNative .zip, folder, or Core library.")
+					System.err.println("`p2l cubism install` expects one path to a downloaded CubismSdkForNative .zip, folder, or Core library.")
 					System.err.println(USAGE)
 					return 2
 				}
@@ -82,7 +82,7 @@ Exit codes: 0 success, 1 operation failed, 2 usage error."""
 		} else {
 			println("Cubism Core:       not installed")
 			println("Download Official: ${CubismSdkInstaller.OFFICIAL_DOWNLOAD_URL}")
-			println("Install Command:   psd2live cubism install <path-to-CubismSdkForNative.zip>")
+			println("Install Command:   p2l cubism install <path-to-CubismSdkForNative.zip>")
 		}
 	}
 }

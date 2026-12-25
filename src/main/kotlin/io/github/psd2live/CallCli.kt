@@ -52,12 +52,18 @@ internal data class ResolvedMcpTarget(
  * Shared instance/token discovery and local-only URL validation for `server`, `call`, and `mcp stdio`.
  */
 internal object McpTargetResolver {
-	internal const val ENV_ENDPOINT = "PSD2LIVE_MCP_ENDPOINT"
-	internal const val ENV_TOKEN = "PSD2LIVE_MCP_TOKEN"
-	internal const val ENV_INSTANCE = "PSD2LIVE_MCP_INSTANCE"
-	internal const val ENV_PROJECT = "PSD2LIVE_MCP_PROJECT"
-	internal const val ENV_INSTANCES_DIR = "PSD2LIVE_MCP_INSTANCES_DIR"
-	internal const val ENV_RUNTIME_FILE = "PSD2LIVE_MCP_RUNTIME_FILE"
+	internal const val ENV_ENDPOINT = "P2L_MCP_ENDPOINT"
+	internal const val LEGACY_ENV_ENDPOINT = "PSD2LIVE_MCP_ENDPOINT"
+	internal const val ENV_TOKEN = "P2L_MCP_TOKEN"
+	internal const val LEGACY_ENV_TOKEN = "PSD2LIVE_MCP_TOKEN"
+	internal const val ENV_INSTANCE = "P2L_MCP_INSTANCE"
+	internal const val LEGACY_ENV_INSTANCE = "PSD2LIVE_MCP_INSTANCE"
+	internal const val ENV_PROJECT = "P2L_MCP_PROJECT"
+	internal const val LEGACY_ENV_PROJECT = "PSD2LIVE_MCP_PROJECT"
+	internal const val ENV_INSTANCES_DIR = "P2L_MCP_INSTANCES_DIR"
+	internal const val LEGACY_ENV_INSTANCES_DIR = "PSD2LIVE_MCP_INSTANCES_DIR"
+	internal const val ENV_RUNTIME_FILE = "P2L_MCP_RUNTIME_FILE"
+	internal const val LEGACY_ENV_RUNTIME_FILE = "PSD2LIVE_MCP_RUNTIME_FILE"
 
 	private val LOCAL_HOSTS = setOf("127.0.0.1", "localhost", "::1", "[::1]")
 
@@ -75,11 +81,11 @@ internal object McpTargetResolver {
 	}
 
 	fun resolveInstancesDir(explicit: Path?, env: Map<String, String> = System.getenv()): Path =
-		explicit ?: env[ENV_INSTANCES_DIR]?.trim()?.takeIf { it.isNotEmpty() }?.let { Path.of(it).toAbsolutePath() }
+		explicit ?: io.github.psd2live.util.P2lEnv.env(ENV_INSTANCES_DIR, LEGACY_ENV_INSTANCES_DIR, env)?.let { Path.of(it).toAbsolutePath() }
 			?: AppInstanceRegistry.defaultDirectory()
 
 	fun resolveRuntimeFile(env: Map<String, String> = System.getenv()): Path =
-		env[ENV_RUNTIME_FILE]?.trim()?.takeIf { it.isNotEmpty() }?.let { Path.of(it).toAbsolutePath() }
+		io.github.psd2live.util.P2lEnv.env(ENV_RUNTIME_FILE, LEGACY_ENV_RUNTIME_FILE, env)?.let { Path.of(it).toAbsolutePath() }
 			?: defaultMcpRuntimeFile()
 
 	/**
@@ -108,11 +114,11 @@ internal object McpTargetResolver {
 		val dir = resolveInstancesDir(instancesDir, env)
 		val explicitEndpoint = endpoint?.trim()?.takeIf { it.isNotEmpty() }
 		val explicitToken = token?.trim()?.takeIf { it.isNotEmpty() }
-			?: env[ENV_TOKEN]?.trim()?.takeIf { it.isNotEmpty() }
+			?: io.github.psd2live.util.P2lEnv.env(ENV_TOKEN, LEGACY_ENV_TOKEN, env)
 		val effInstance = instanceSelector?.trim()?.takeIf { it.isNotEmpty() }
-			?: env[ENV_INSTANCE]?.trim()?.takeIf { it.isNotEmpty() }
+			?: io.github.psd2live.util.P2lEnv.env(ENV_INSTANCE, LEGACY_ENV_INSTANCE, env)
 		val effProject = projectSelector?.trim()?.takeIf { it.isNotEmpty() }
-			?: env[ENV_PROJECT]?.trim()?.takeIf { it.isNotEmpty() }
+			?: io.github.psd2live.util.P2lEnv.env(ENV_PROJECT, LEGACY_ENV_PROJECT, env)
 
 		val live = instancesProvider(dir)
 		val withMcp = live.filter { !it.mcpEndpoint.isNullOrBlank() }
@@ -125,7 +131,7 @@ internal object McpTargetResolver {
 			return ResolvedMcpTarget(safeEndpoint, resolvedToken, matched)
 		}
 
-		val envEndpoint = env[ENV_ENDPOINT]?.trim()?.takeIf { it.isNotEmpty() }
+		val envEndpoint = io.github.psd2live.util.P2lEnv.env(ENV_ENDPOINT, LEGACY_ENV_ENDPOINT, env)
 		if (envEndpoint != null && effInstance == null && effProject == null) {
 			val safeEndpoint = requireLocalEndpoint(envEndpoint)
 			val matched = withMcp.firstOrNull { it.mcpEndpoint == safeEndpoint }
@@ -159,7 +165,7 @@ internal object McpTargetResolver {
 		}
 
 		throw CliConnectionException(
-			"No running PSD2Live MCP instance found. Start one with `psd2live server start --daemon` or pass `--auto-start` / `--endpoint`.",
+			"No running PSD2Live MCP instance found. Start one with `p2l server start --daemon` or pass `--auto-start` / `--endpoint`.",
 		)
 	}
 
@@ -463,7 +469,7 @@ internal class StreamableHttpMcpClient(
  */
 internal object CallCli {
 	internal const val USAGE = """Usage:
-  psd2live call <operation> [options] [--key value ...]
+  p2l call <operation> [options] [--key value ...]
 
 Calls a PSD2Live operation over Streamable HTTP MCP and prints clean JSON to stdout.
 
@@ -476,7 +482,7 @@ Target Options:
   --auto-start           Start a temporary headless daemon if no instance is running
   --shape S              Session shape header override: minimal|grouped|flat
   --scope-override S     Session scope header override: cubism|p2lrt|all
-  --strict-scope         Send X-PSD2Live-Strict-Scope: true header
+  --strict-scope         Send X-P2L-Strict-Scope: true header
   --timeout SEC          HTTP request timeout in seconds (default: 60)
 
 Payload Options:
@@ -826,9 +832,9 @@ Exit codes: 0 success, 1 operation error, 2 CLI/JSON usage error, 3 server unrea
 		}
 
 		val extraHeaders = buildMap {
-			options.shapeHeader?.let { put("X-PSD2Live-Shape", it) }
-			options.scopeHeader?.let { put("X-PSD2Live-Scope", it) }
-			if (options.strictScopeHeader) put("X-PSD2Live-Strict-Scope", "true")
+			options.shapeHeader?.let { put(io.github.psd2live.agent.MCP_SHAPE_HEADER, it) }
+			options.scopeHeader?.let { put(io.github.psd2live.agent.MCP_SCOPE_HEADER, it) }
+			if (options.strictScopeHeader) put(io.github.psd2live.agent.MCP_STRICT_SCOPE_HEADER, "true")
 		}
 
 		return try {

@@ -75,7 +75,7 @@ fun main(arguments: Array<String>) {
 	// Opt-in JBR 25 native Wayland toolkit on Linux (must be set before AWT initializes).
 	if (System.getProperty("os.name").orEmpty().contains("linux", ignoreCase = true) &&
 		System.getProperty("awt.toolkit.name").isNullOrBlank() &&
-		System.getenv("PSD2LIVE_WAYLAND")?.equals("1", ignoreCase = true) == true
+		io.github.psd2live.util.P2lEnv.env("P2L_WAYLAND", "PSD2LIVE_WAYLAND")?.equals("1", ignoreCase = true) == true
 	) {
 		System.setProperty("awt.toolkit.name", "WLToolkit")
 	}
@@ -120,10 +120,10 @@ fun main(arguments: Array<String>) {
 }
 
 private const val COMPANION_USAGE = """Usage:
-  psd2live companion [--port N] [--token T] [--store DIR] [--profile core|full] [--shape minimal|grouped|flat]
-                     [--scope cubism|p2lrt|all] [--strict-scope] [--capture-dir DIR]
-                     [--runtime-file FILE] [--pid-file FILE] [--instances-dir DIR] [--no-register-instance]
-                     [--locale TAG] [--parent-pid PID] [--idle-timeout SEC]
+  p2l companion [--port N] [--token T] [--store DIR] [--profile core|full] [--shape minimal|grouped|flat]
+                [--scope cubism|p2lrt|all] [--strict-scope] [--capture-dir DIR]
+                [--runtime-file FILE] [--pid-file FILE] [--instances-dir DIR] [--no-register-instance]
+                [--locale TAG] [--parent-pid PID] [--idle-timeout SEC]
 
 Starts a desktop-capable PSD2Live MCP server without opening the full main editor window.
 Agents can selectively pop out interactive preview and Dock module windows via `stage_open` / `stage_close` / `stage_main_window`."""

@@ -146,14 +146,14 @@ internal data class WorkspaceFailure private constructor(
                         put("active_scope", failure.activeScope)
                         put(
                             "recovery_hint",
-                            "Enable capability '${failure.capability.key}' by switching scope (e.g. X-PSD2Live-Scope: ${if (failure.capability == OperationCapability.DEV) "all" else "p2lrt"}) or disabling strict_scope.",
+                            "Enable capability '${failure.capability.key}' by switching scope (e.g. X-P2L-Scope: ${if (failure.capability == OperationCapability.DEV) "all" else "p2lrt"}) or disabling strict_scope.",
                         )
                     }
                     is WorkspaceStageUnavailableException -> {
                         put("operation", failure.operation)
                         put(
                             "recovery_hint",
-                            "Start a desktop companion instance with `psd2live companion` or `psd2live server start --companion`, or fall back to off-screen `view_render_model` captures.",
+                            "Start a desktop companion instance with `p2l companion` or `p2l server start --companion`, or fall back to off-screen `view_render_model` captures.",
                         )
                     }
                     is WorkspaceOutputContractFailure -> {

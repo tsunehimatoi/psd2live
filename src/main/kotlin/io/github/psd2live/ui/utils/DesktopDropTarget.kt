@@ -304,8 +304,8 @@ object DesktopDropTarget {
 			return DroppedAction.Unsupported(emptyList(), tr("dialog.unsupportedDrop", ""))
 		}
 
-		// 1. Check for .psd2live project file
-		val projectFile = files.firstOrNull { it.isFile && it.extension.equals("psd2live", ignoreCase = true) }
+		// 1. Check for .psd2live / .p2l project file
+		val projectFile = files.firstOrNull { it.isFile && io.github.psd2live.util.P2lEnv.isProjectExtension(it.extension) }
 		if (projectFile != null) {
 			return DroppedAction.OpenProject(projectFile)
 		}
@@ -329,9 +329,9 @@ object DesktopDropTarget {
 		// 3. Check for dropped directory
 		val dir = files.firstOrNull { it.isDirectory }
 		if (dir != null) {
-			// Scan folder for .psd2live project
+			// Scan folder for .psd2live / .p2l project
 			val innerProject = runCatching {
-				dir.walkTopDown().maxDepth(2).firstOrNull { it.isFile && it.extension.equals("psd2live", ignoreCase = true) }
+				dir.walkTopDown().maxDepth(2).firstOrNull { it.isFile && io.github.psd2live.util.P2lEnv.isProjectExtension(it.extension) }
 			}.getOrNull()
 			if (innerProject != null) {
 				return DroppedAction.OpenProject(innerProject)

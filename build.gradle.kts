@@ -747,9 +747,11 @@ if (hostOs == "linux") afterEvaluate {
 				if (optBin != null) {
 					val targetPath = "/" + optBin.relativeTo(workDir).invariantSeparatorsPath
 					val usrBin = ensureDir("usr/bin")
-					val cliLink = usrBin.resolve("psd2live").toPath()
-					Files.deleteIfExists(cliLink)
-					Files.createSymbolicLink(cliLink, File(targetPath).toPath())
+					for (cmdName in listOf("p2l", "psd2live")) {
+						val cliLink = usrBin.resolve(cmdName).toPath()
+						Files.deleteIfExists(cliLink)
+						Files.createSymbolicLink(cliLink, File(targetPath).toPath())
+					}
 				}
 
 				val mimeDir = ensureDir("usr/share/mime/packages")
@@ -1053,6 +1055,22 @@ afterEvaluate {
 	}
 }
 
+val windowsLauncherExe = file("packaging/windows/launcher/target/release/p2l-launcher.exe")
+val buildWindowsLauncher = tasks.register<Exec>("buildWindowsLauncher") {
+	group = "build"
+	description = "Builds the zero-dependency native Windows console launcher for p2l / p2l-desktop / p2l-cli / p2l-mcp."
+	val launcherDir = file("packaging/windows/launcher")
+	onlyIf {
+		hostOs == "windows" &&
+			runCatching { ProcessBuilder("cargo", "--version").start().waitFor() == 0 }.getOrDefault(false)
+	}
+	workingDir = launcherDir
+	commandLine("cargo", "build", "--release")
+	inputs.file("packaging/windows/launcher/Cargo.toml")
+	inputs.dir("packaging/windows/launcher/src")
+	outputs.file(windowsLauncherExe)
+}
+
 // Windows installer (packageExe): Inno Setup packs the app image with packaging/windows/psd2live.iss, which installs
 // in place, goes back to the installed folder on an upgrade and replaces the MSI packages of 3.1.x and earlier.
 // ISCC.exe is found from -Ppsd2live.iscc, the ISCC environment variable or Inno Setup 6's default install folders.
@@ -1061,13 +1079,16 @@ if (hostOs == "windows") afterEvaluate {
 	val packageName = distributions.packageName!!
 	val utf8Manifest = file("packaging/windows/utf8.manifest")
 	val currentArch = if (hostArm) "arm64" else "x64"
+	val launcherBinary = windowsLauncherExe
 	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
 		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
+			dependsOn(buildWindowsLauncher)
 			val image = destinationDir.dir(packageName)
 			val name = packageName
 			val manifestFile = utf8Manifest
 			val arch = currentArch
 			inputs.file(manifestFile)
+			inputs.files(fileTree("packaging/windows/launcher/target/release") { include("p2l-launcher.exe") })
 			doLast {
 				// Both launchers locate DLLs via narrow Windows APIs before the JVM starts.
 				val sdkBin = File(System.getenv("ProgramFiles(x86)"), "Windows Kits/10/bin")
@@ -1152,28 +1173,45 @@ if (hostOs == "windows") afterEvaluate {
 				parsedJvmOpts.add("-Djpackage.app-path=%ROOT%\\$name.exe")
 				val commonJvm = parsedJvmOpts.joinToString(" ", transform = ::quoteCmdArg)
 				val binDir = rootDir.resolve("bin").apply { mkdirs() }
-				binDir.resolve("psd2live.cmd").writeText(
-					"@echo off\r\n" +
-						"setlocal DisableDelayedExpansion\r\n" +
-						"for %%I in (\"%~dp0..\") do set \"ROOT=%%~fI\"\r\n" +
-						"if \"%~d1\"==\"\" goto :check_empty\r\n" +
-						"goto :run_cli\r\n" +
-						":check_empty\r\n" +
-						"if [%1]==[] goto :launch_gui\r\n" +
-						"goto :run_cli\r\n" +
-						":launch_gui\r\n" +
-						"start \"\" \"%ROOT%\\$name.exe\"\r\n" +
-						"exit /b %ERRORLEVEL%\r\n" +
-						":run_cli\r\n" +
-						"set \"APPDIR=%ROOT%\\app\"\r\n" +
-						"if exist \"%APPDIR%\\psd2live.aot\" goto :run_aot\r\n" +
-						"\"%ROOT%\\runtime\\bin\\java.exe\" $commonJvm -cp \"$cpExpr\" $mainClass %*\r\n" +
-						"exit /b %ERRORLEVEL%\r\n" +
-						":run_aot\r\n" +
-						"\"%ROOT%\\runtime\\bin\\java.exe\" $commonJvm \"-XX:AOTMode=auto\" \"-XX:AOTCache=%APPDIR%\\psd2live.aot\" -cp \"$cpExpr\" $mainClass %*\r\n" +
-						"exit /b %ERRORLEVEL%\r\n",
-					Charsets.UTF_8,
-				)
+				val cmdBody = "@echo off\r\n" +
+					"setlocal DisableDelayedExpansion\r\n" +
+					"for %%I in (\"%~dp0..\") do set \"ROOT=%%~fI\"\r\n" +
+					"if \"%~d1\"==\"\" goto :check_empty\r\n" +
+					"goto :run_cli\r\n" +
+					":check_empty\r\n" +
+					"if [%1]==[] goto :launch_gui\r\n" +
+					"goto :run_cli\r\n" +
+					":launch_gui\r\n" +
+					"start \"\" \"%ROOT%\\$name.exe\"\r\n" +
+					"exit /b %ERRORLEVEL%\r\n" +
+					":run_cli\r\n" +
+					"set \"APPDIR=%ROOT%\\app\"\r\n" +
+					"if exist \"%APPDIR%\\psd2live.aot\" goto :run_aot\r\n" +
+					"\"%ROOT%\\runtime\\bin\\java.exe\" $commonJvm -cp \"$cpExpr\" $mainClass %*\r\n" +
+					"exit /b %ERRORLEVEL%\r\n" +
+					":run_aot\r\n" +
+					"\"%ROOT%\\runtime\\bin\\java.exe\" $commonJvm \"-XX:AOTMode=auto\" \"-XX:AOTCache=%APPDIR%\\psd2live.aot\" -cp \"$cpExpr\" $mainClass %*\r\n" +
+					"exit /b %ERRORLEVEL%\r\n"
+				binDir.resolve("psd2live.cmd").writeText(cmdBody, Charsets.UTF_8)
+				if (launcherBinary.isFile) {
+					for (exeName in listOf("p2l.exe", "p2l-desktop.exe", "p2l-cli.exe", "p2l-mcp.exe")) {
+						launcherBinary.copyTo(binDir.resolve(exeName), overwrite = true)
+					}
+				} else {
+					binDir.resolve("p2l.cmd").writeText(cmdBody, Charsets.UTF_8)
+					binDir.resolve("p2l-desktop.cmd").writeText(
+						"@echo off\r\nsetlocal\r\nfor %%I in (\"%~dp0..\") do set \"ROOT=%%~fI\"\r\nstart \"\" \"%ROOT%\\$name.exe\" %*\r\n",
+						Charsets.UTF_8,
+					)
+					binDir.resolve("p2l-cli.cmd").writeText(
+						"@echo off\r\nsetlocal DisableDelayedExpansion\r\nfor %%I in (\"%~dp0..\") do set \"ROOT=%%~fI\"\r\nset \"APPDIR=%ROOT%\\app\"\r\n\"%ROOT%\\runtime\\bin\\java.exe\" $commonJvm -Djava.awt.headless=true -cp \"$cpExpr\" io.github.psd2live.HeadlessMainKt %*\r\nexit /b %ERRORLEVEL%\r\n",
+						Charsets.UTF_8,
+					)
+					binDir.resolve("p2l-mcp.cmd").writeText(
+						"@echo off\r\ncall \"%~dp0p2l.cmd\" mcp %*\r\nexit /b %ERRORLEVEL%\r\n",
+						Charsets.UTF_8,
+					)
+				}
 			}
 		}
 	val createDistributable = tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>("createDistributable")
@@ -1516,14 +1554,19 @@ val headlessRuntime = tasks.register<Exec>("headlessRuntime") {
 val headlessStage = tasks.register("headlessStage") {
 	group = "distribution"
 	description = "Stages the headless portable directory (runtime, headless JAR, launcher scripts, mcp_proxy.py)."
-	dependsOn(headlessHostJar, headlessRuntime)
+	dependsOn(headlessHostJar, headlessRuntime, buildWindowsLauncher)
 	val stageDir = layout.buildDirectory.dir("headless/stage/PSD2Live-headless")
 	val jarFile = headlessHostJar.flatMap { it.outputJar }
 	val runtimeDir = layout.buildDirectory.dir("headless/runtime")
 	val proxyFile = layout.projectDirectory.file("tools/mcp_proxy.py")
+	val launcherBinary = windowsLauncherExe
+	val currentOs = hostOs
 	inputs.file(jarFile)
 	inputs.dir(runtimeDir)
 	inputs.file(proxyFile)
+	if (hostOs == "windows") {
+		inputs.files(fileTree("packaging/windows/launcher/target/release") { include("p2l-launcher.exe") })
+	}
 	outputs.dir(stageDir)
 	doLast {
 		val root = stageDir.get().asFile
@@ -1534,23 +1577,41 @@ val headlessStage = tasks.register("headlessStage") {
 		jarFile.get().asFile.copyTo(appDir.resolve("psd2live-headless.jar"), overwrite = true)
 		proxyFile.asFile.copyTo(root.resolve("mcp_proxy.py"), overwrite = true)
 		val binDir = root.resolve("bin").apply { mkdirs() }
-		val bat = binDir.resolve("psd2live-headless.bat")
-		bat.writeText(
-			"@echo off\r\n" +
-				"setlocal\r\n" +
-				"set \"DIR=%~dp0..\"\r\n" +
-				"\"%DIR%\\runtime\\bin\\java.exe\" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar \"%DIR%\\app\\psd2live-headless.jar\" %*\r\n",
-			Charsets.UTF_8,
-		)
-		val sh = binDir.resolve("psd2live-headless")
-		sh.writeText(
+		val batBody = "@echo off\r\n" +
+			"setlocal\r\n" +
+			"set \"DIR=%~dp0..\"\r\n" +
+			"\"%DIR%\\runtime\\bin\\java.exe\" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar \"%DIR%\\app\\psd2live-headless.jar\" %*\r\n"
+		binDir.resolve("psd2live-headless.bat").writeText(batBody, Charsets.UTF_8)
+		if (currentOs == "windows" && launcherBinary.isFile) {
+			for (exeName in listOf("p2l.exe", "p2l-cli.exe", "p2l-mcp.exe")) {
+				launcherBinary.copyTo(binDir.resolve(exeName), overwrite = true)
+			}
+		} else if (currentOs == "windows") {
+			binDir.resolve("p2l.cmd").writeText(batBody, Charsets.UTF_8)
+			binDir.resolve("p2l-cli.cmd").writeText(batBody, Charsets.UTF_8)
+			binDir.resolve("p2l-mcp.cmd").writeText(
+				"@echo off\r\nsetlocal\r\nset \"DIR=%~dp0..\"\r\n\"%DIR%\\runtime\\bin\\java.exe\" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar \"%DIR%\\app\\psd2live-headless.jar\" mcp %*\r\n",
+				Charsets.UTF_8,
+			)
+		}
+		val shBody = "#!/usr/bin/env sh\n" +
+			"set -eu\n" +
+			"DIR=\"\$(CDPATH= cd -- \"\$(dirname -- \"\$0\")/..\" && pwd)\"\n" +
+			"exec \"\$DIR/runtime/bin/java\" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar \"\$DIR/app/psd2live-headless.jar\" \"\$@\"\n"
+		for (shName in listOf("psd2live-headless", "p2l", "p2l-cli")) {
+			val sh = binDir.resolve(shName)
+			sh.writeText(shBody, Charsets.UTF_8)
+			sh.setExecutable(true, false)
+		}
+		val mcpSh = binDir.resolve("p2l-mcp")
+		mcpSh.writeText(
 			"#!/usr/bin/env sh\n" +
 				"set -eu\n" +
 				"DIR=\"\$(CDPATH= cd -- \"\$(dirname -- \"\$0\")/..\" && pwd)\"\n" +
-				"exec \"\$DIR/runtime/bin/java\" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar \"\$DIR/app/psd2live-headless.jar\" \"\$@\"\n",
+				"exec \"\$DIR/runtime/bin/java\" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar \"\$DIR/app/psd2live-headless.jar\" mcp \"\$@\"\n",
 			Charsets.UTF_8,
 		)
-		sh.setExecutable(true, false)
+		mcpSh.setExecutable(true, false)
 		// Ensure bundled java binaries remain executable on Unix.
 		root.resolve("runtime/bin").listFiles()?.forEach { it.setExecutable(true, false) }
 	}
@@ -1579,7 +1640,11 @@ val headlessPortable = if (hostOs == "windows") {
 		compression = Compression.GZIP
 		from(layout.buildDirectory.dir("headless/stage")) {
 			eachFile {
-				if (path.endsWith("/bin/psd2live-headless") || path.contains("/runtime/bin/")) {
+				if (path.endsWith("/bin/psd2live-headless") ||
+					path.endsWith("/bin/p2l") ||
+					path.endsWith("/bin/p2l-cli") ||
+					path.endsWith("/bin/p2l-mcp") ||
+					path.contains("/runtime/bin/")) {
 					permissions { unix("rwxr-xr-x") }
 				}
 			}

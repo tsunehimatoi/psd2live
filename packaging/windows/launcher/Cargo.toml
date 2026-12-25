@@ -1,0 +1,12 @@
+[package]
+name = "p2l-launcher"
+version = "1.0.0"
+edition = "2021"
+description = "Native Windows console CLI launcher for PSD2Live (p2l, p2l-desktop, p2l-cli, p2l-mcp)"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

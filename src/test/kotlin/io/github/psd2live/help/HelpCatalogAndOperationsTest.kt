@@ -160,7 +160,7 @@ class HelpCatalogAndOperationsTest {
 			coreOperation = null,
 			fields = listOf(AgentOperationField("state", "string", required = true, description = "")),
 		)
-		assertEquals("psd2live call workspace_overview", cliCallSyntax(noRequired))
+		assertEquals("p2l call workspace_overview", cliCallSyntax(noRequired))
 
 		val withFlags = AgentOperationDoc(
 			id = "help_get_page",
@@ -174,6 +174,6 @@ class HelpCatalogAndOperationsTest {
 				AgentOperationField("lang", "string", required = false, description = ""),
 			),
 		)
-		assertEquals("psd2live call help_get_page --page-id <page_id>", cliCallSyntax(withFlags))
+		assertEquals("p2l call help_get_page --page-id <page_id>", cliCallSyntax(withFlags))
 	}
 }

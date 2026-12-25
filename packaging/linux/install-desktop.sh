@@ -13,7 +13,8 @@ BIN_DIR="$HOME/.local/bin"
 DESKTOP_FILE="$DATA_HOME/applications/psd2live.desktop"
 ICON_DST="$DATA_HOME/icons/hicolor/256x256/apps/psd2live.png"
 MIME_DST="$DATA_HOME/mime/packages/psd2live.xml"
-CLI_LINK="$BIN_DIR/psd2live"
+CLI_LINK="$BIN_DIR/p2l"
+LEGACY_CLI_LINK="$BIN_DIR/psd2live"
 
 MODE="install"
 WITH_DESKTOP=1
@@ -27,10 +28,10 @@ Usage: ./install-desktop.sh [OPTIONS]
 Install or remove user-level Linux desktop integration for PSD2Live (no root required).
 
 Options:
-  --uninstall    Remove desktop entry, icon, MIME type, and ~/.local/bin/psd2live symlink
+  --uninstall    Remove desktop entry, icon, MIME type, and ~/.local/bin/{p2l,psd2live} symlinks
   --no-desktop   Skip creating ~/.local/share/applications/psd2live.desktop and icon
   --no-mime      Skip registering .psd2live and .p2l file associations
-  --no-path      Skip creating ~/.local/bin/psd2live CLI symlink
+  --no-path      Skip creating ~/.local/bin/{p2l,psd2live} CLI symlinks
   -h, --help     Show this help message
 EOF
 }
@@ -80,12 +81,14 @@ escape_desktop_exec() {
 
 if [[ "$MODE" == "uninstall" ]]; then
 	rm -f "$DESKTOP_FILE" "$ICON_DST" "$MIME_DST"
-	if [[ -L "$CLI_LINK" ]]; then
-		target="$(readlink "$CLI_LINK" || true)"
-		if is_psd2live_symlink_target "$target"; then
-			rm -f "$CLI_LINK"
+	for link in "$CLI_LINK" "$LEGACY_CLI_LINK"; do
+		if [[ -L "$link" ]]; then
+			target="$(readlink "$link" || true)"
+			if is_psd2live_symlink_target "$target"; then
+				rm -f "$link"
+			fi
 		fi
-	fi
+	done
 	refresh_caches
 	echo "Removed PSD2Live user desktop integration."
 	exit 0
@@ -130,24 +133,26 @@ fi
 
 if [[ "$WITH_PATH" -eq 1 ]]; then
 	mkdir -p "$BIN_DIR"
-	if [[ -L "$CLI_LINK" ]]; then
-		target="$(readlink "$CLI_LINK" || true)"
-		if is_psd2live_symlink_target "$target"; then
-			ln -sfn "$APP_BIN" "$CLI_LINK"
-			echo "Updated CLI symlink: $CLI_LINK -> $APP_BIN"
+	for link in "$CLI_LINK" "$LEGACY_CLI_LINK"; do
+		if [[ -L "$link" ]]; then
+			target="$(readlink "$link" || true)"
+			if is_psd2live_symlink_target "$target"; then
+				ln -sfn "$APP_BIN" "$link"
+				echo "Updated CLI symlink: $link -> $APP_BIN"
+			else
+				echo "Skipped $link (symlink points to another target: $target)." >&2
+			fi
+		elif [[ -e "$link" ]]; then
+			echo "Skipped $link (regular file already exists)." >&2
 		else
-			echo "Skipped $CLI_LINK (symlink points to another target: $target)." >&2
+			ln -sfn "$APP_BIN" "$link"
+			echo "Installed CLI symlink: $link -> $APP_BIN"
 		fi
-	elif [[ -e "$CLI_LINK" ]]; then
-		echo "Skipped $CLI_LINK (regular file already exists)." >&2
-	else
-		ln -sfn "$APP_BIN" "$CLI_LINK"
-		echo "Installed CLI symlink: $CLI_LINK -> $APP_BIN"
-	fi
+	done
 	if [[ -L "$CLI_LINK" && "$(readlink "$CLI_LINK" || true)" == "$APP_BIN" ]]; then
 		case ":$PATH:" in
 			*":$BIN_DIR:"*) ;;
-			*) echo "Note: add $BIN_DIR to your PATH (e.g. export PATH=\"\$HOME/.local/bin:\$PATH\") to run 'psd2live' directly." ;;
+			*) echo "Note: add $BIN_DIR to your PATH (e.g. export PATH=\"\$HOME/.local/bin:\$PATH\") to run 'p2l' directly." ;;
 		esac
 	fi
 fi

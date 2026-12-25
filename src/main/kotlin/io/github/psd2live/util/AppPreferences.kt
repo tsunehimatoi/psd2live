@@ -50,8 +50,12 @@ import java.util.prefs.Preferences
 object AppPreferences {
 	const val PROP_PREFS_FILE = "psd2live.prefs.file"
 	const val PROP_PREFS_DIR = "psd2live.prefs.dir"
+	const val PROP_P2L_PREFS_FILE = "p2l.prefs.file"
+	const val PROP_P2L_PREFS_DIR = "p2l.prefs.dir"
 	const val ENV_PREFS_FILE = "PSD2LIVE_PREFS_FILE"
 	const val ENV_PREFS_DIR = "PSD2LIVE_PREFS_DIR"
+	const val ENV_P2L_PREFS_FILE = "P2L_PREFS_FILE"
+	const val ENV_P2L_PREFS_DIR = "P2L_PREFS_DIR"
 	const val DEFAULT_FILE_NAME = "preferences.json"
 
 	private const val PREFS_FACTORY_PROP = "java.util.prefs.PreferencesFactory"
@@ -89,8 +93,8 @@ object AppPreferences {
 			)
 		} else {
 			resolveBackend(
-				prefsFileOverride = firstNonBlank(System.getProperty(PROP_PREFS_FILE), System.getenv(ENV_PREFS_FILE)),
-				prefsDirOverride = firstNonBlank(System.getProperty(PROP_PREFS_DIR), System.getenv(ENV_PREFS_DIR)),
+				prefsFileOverride = P2lEnv.setting(PROP_P2L_PREFS_FILE, PROP_PREFS_FILE, ENV_P2L_PREFS_FILE, ENV_PREFS_FILE),
+				prefsDirOverride = P2lEnv.setting(PROP_P2L_PREFS_DIR, PROP_PREFS_DIR, ENV_P2L_PREFS_DIR, ENV_PREFS_DIR),
 				jpackageAppPath = System.getProperty(JPACKAGE_APP_PATH_PROP)?.takeIf(String::isNotBlank),
 				customPreferencesFactory = System.getProperty(PREFS_FACTORY_PROP)?.takeIf(String::isNotBlank),
 				defaultFile = defaultUserPreferencesFile(),

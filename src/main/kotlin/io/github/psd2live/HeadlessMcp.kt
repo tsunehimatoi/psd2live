@@ -28,47 +28,61 @@ import java.util.concurrent.atomic.AtomicBoolean
  * instance lock. Prints the endpoint, the token and what it can do, then serves until stopped.
  */
 internal object HeadlessMcp {
-	internal const val ENV_PORT = "PSD2LIVE_MCP_PORT"
-	internal const val ENV_TOKEN = "PSD2LIVE_MCP_TOKEN"
-	internal const val ENV_STORE = "PSD2LIVE_MCP_STORE"
-	internal const val ENV_PROFILE = "PSD2LIVE_MCP_PROFILE"
-	internal const val ENV_SHAPE = "PSD2LIVE_MCP_SHAPE"
-	internal const val ENV_SCOPE = "PSD2LIVE_MCP_SCOPE"
-	internal const val ENV_STRICT_SCOPE = "PSD2LIVE_MCP_STRICT_SCOPE"
-	internal const val ENV_CAPTURE_DIR = "PSD2LIVE_MCP_CAPTURE_DIR"
-	internal const val ENV_RUNTIME_FILE = "PSD2LIVE_MCP_RUNTIME_FILE"
-	internal const val ENV_PID_FILE = "PSD2LIVE_MCP_PID_FILE"
-	internal const val ENV_LOCALE = "PSD2LIVE_LOCALE"
-	internal const val ENV_PARENT_PID = "PSD2LIVE_MCP_PARENT_PID"
-	internal const val ENV_IDLE_TIMEOUT = "PSD2LIVE_MCP_IDLE_TIMEOUT"
-	internal const val ENV_INSTANCES_DIR = "PSD2LIVE_MCP_INSTANCES_DIR"
+	internal const val ENV_PORT = "P2L_MCP_PORT"
+	internal const val LEGACY_ENV_PORT = "PSD2LIVE_MCP_PORT"
+	internal const val ENV_TOKEN = "P2L_MCP_TOKEN"
+	internal const val LEGACY_ENV_TOKEN = "PSD2LIVE_MCP_TOKEN"
+	internal const val ENV_STORE = "P2L_MCP_STORE"
+	internal const val LEGACY_ENV_STORE = "PSD2LIVE_MCP_STORE"
+	internal const val ENV_PROFILE = "P2L_MCP_PROFILE"
+	internal const val LEGACY_ENV_PROFILE = "PSD2LIVE_MCP_PROFILE"
+	internal const val ENV_SHAPE = "P2L_MCP_SHAPE"
+	internal const val LEGACY_ENV_SHAPE = "PSD2LIVE_MCP_SHAPE"
+	internal const val ENV_SCOPE = "P2L_MCP_SCOPE"
+	internal const val LEGACY_ENV_SCOPE = "PSD2LIVE_MCP_SCOPE"
+	internal const val ENV_STRICT_SCOPE = "P2L_MCP_STRICT_SCOPE"
+	internal const val LEGACY_ENV_STRICT_SCOPE = "PSD2LIVE_MCP_STRICT_SCOPE"
+	internal const val ENV_CAPTURE_DIR = "P2L_MCP_CAPTURE_DIR"
+	internal const val LEGACY_ENV_CAPTURE_DIR = "PSD2LIVE_MCP_CAPTURE_DIR"
+	internal const val ENV_RUNTIME_FILE = "P2L_MCP_RUNTIME_FILE"
+	internal const val LEGACY_ENV_RUNTIME_FILE = "PSD2LIVE_MCP_RUNTIME_FILE"
+	internal const val ENV_PID_FILE = "P2L_MCP_PID_FILE"
+	internal const val LEGACY_ENV_PID_FILE = "PSD2LIVE_MCP_PID_FILE"
+	internal const val ENV_LOCALE = "P2L_LOCALE"
+	internal const val LEGACY_ENV_LOCALE = "PSD2LIVE_LOCALE"
+	internal const val ENV_PARENT_PID = "P2L_MCP_PARENT_PID"
+	internal const val LEGACY_ENV_PARENT_PID = "PSD2LIVE_MCP_PARENT_PID"
+	internal const val ENV_IDLE_TIMEOUT = "P2L_MCP_IDLE_TIMEOUT"
+	internal const val LEGACY_ENV_IDLE_TIMEOUT = "PSD2LIVE_MCP_IDLE_TIMEOUT"
+	internal const val ENV_INSTANCES_DIR = "P2L_MCP_INSTANCES_DIR"
+	internal const val LEGACY_ENV_INSTANCES_DIR = "PSD2LIVE_MCP_INSTANCES_DIR"
 
 	internal const val USAGE = """Usage:
-  psd2live mcp [--port N] [--token T] [--store DIR] [--profile core|full] [--shape minimal|grouped|flat]
-               [--scope cubism|p2lrt|all] [--strict-scope] [--capture-dir DIR]
-               [--runtime-file FILE] [--pid-file FILE] [--instances-dir DIR] [--no-register-instance]
-               [--locale TAG] [--parent-pid PID] [--idle-timeout SEC]
-  psd2live mcp stdio [--instance ID | --project PATH | --endpoint URL] [--token T]
+  p2l mcp [--port N] [--token T] [--store DIR] [--profile core|full] [--shape minimal|grouped|flat]
+          [--scope cubism|p2lrt|all] [--strict-scope] [--capture-dir DIR]
+          [--runtime-file FILE] [--pid-file FILE] [--instances-dir DIR] [--no-register-instance]
+          [--locale TAG] [--parent-pid PID] [--idle-timeout SEC]
+  p2l mcp stdio [--instance ID | --project PATH | --endpoint URL] [--token T]
 
 Starts a headless Streamable HTTP MCP server bound to 127.0.0.1 without opening a GUI window.
-All options can also be provided via environment variables (CLI flags take precedence).
+All options can also be provided via environment variables (CLI flags take precedence; legacy PSD2LIVE_* names also work).
 
 Options & Defaults:
-  --port N               Port to bind (env: PSD2LIVE_MCP_PORT; default: 23871; 0 for ephemeral)
-  --token T              Bearer token, 32..256 URL-safe chars (env: PSD2LIVE_MCP_TOKEN; default: auto-generated)
-  --store DIR            Isolated workspace store directory (env: PSD2LIVE_MCP_STORE; default: ~/psd2live-mcp)
-  --profile core|full    Legacy alias for toolset shape: `core`->grouped, `full`->flat (env: PSD2LIVE_MCP_PROFILE; default: core)
-  --shape S              Toolset shape: minimal|grouped|flat (env: PSD2LIVE_MCP_SHAPE; default: grouped)
-  --scope S              Capability scope: cubism|p2lrt|all (env: PSD2LIVE_MCP_SCOPE; default: all)
-  --strict-scope         Reject out-of-scope operations even via workspace_call (env: PSD2LIVE_MCP_STRICT_SCOPE)
-  --capture-dir DIR      Sandbox directory for file-mode view captures (env: PSD2LIVE_MCP_CAPTURE_DIR)
-  --runtime-file FILE    Write connection metadata JSON to FILE (env: PSD2LIVE_MCP_RUNTIME_FILE; omitted by default)
-  --pid-file FILE        Write current PID to FILE and remove on exit (env: PSD2LIVE_MCP_PID_FILE)
-  --instances-dir DIR    Multi-instance registry directory (env: PSD2LIVE_MCP_INSTANCES_DIR; default: ~/.psd2live/instances)
+  --port N               Port to bind (env: P2L_MCP_PORT; default: 23871; 0 for ephemeral)
+  --token T              Bearer token, 32..256 URL-safe chars (env: P2L_MCP_TOKEN; default: auto-generated)
+  --store DIR            Isolated workspace store directory (env: P2L_MCP_STORE; default: ~/psd2live-mcp)
+  --profile core|full    Legacy alias for toolset shape: `core`->grouped, `full`->flat (env: P2L_MCP_PROFILE; default: core)
+  --shape S              Toolset shape: minimal|grouped|flat (env: P2L_MCP_SHAPE; default: grouped)
+  --scope S              Capability scope: cubism|p2lrt|all (env: P2L_MCP_SCOPE; default: all)
+  --strict-scope         Reject out-of-scope operations even via workspace_call (env: P2L_MCP_STRICT_SCOPE)
+  --capture-dir DIR      Sandbox directory for file-mode view captures (env: P2L_MCP_CAPTURE_DIR)
+  --runtime-file FILE    Write connection metadata JSON to FILE (env: P2L_MCP_RUNTIME_FILE; omitted by default)
+  --pid-file FILE        Write current PID to FILE and remove on exit (env: P2L_MCP_PID_FILE)
+  --instances-dir DIR    Multi-instance registry directory (env: P2L_MCP_INSTANCES_DIR; default: ~/.psd2live/instances)
   --no-register-instance Do not publish this headless process to the shared multi-instance registry
-  --locale TAG           Locale tag such as en, zh-CN, ja, ko (env: PSD2LIVE_LOCALE; default: JVM locale)
-  --parent-pid PID       Exit cleanly when parent process PID terminates (env: PSD2LIVE_MCP_PARENT_PID)
-  --idle-timeout SEC     Exit cleanly after SEC seconds with no MCP requests or running jobs (env: PSD2LIVE_MCP_IDLE_TIMEOUT)
+  --locale TAG           Locale tag such as en, zh-CN, ja, ko (env: P2L_LOCALE; default: JVM locale)
+  --parent-pid PID       Exit cleanly when parent process PID terminates (env: P2L_MCP_PARENT_PID)
+  --idle-timeout SEC     Exit cleanly after SEC seconds with no MCP requests or running jobs (env: P2L_MCP_IDLE_TIMEOUT)
 
 Stdout Handshake (for agents/scripts):
   endpoint http://127.0.0.1:<port>/mcp
@@ -144,48 +158,49 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 				throw IllegalArgumentException(USAGE)
 			}
 		}
-		val resolveOption: (String, String) -> String? = { flag, envKey ->
-			values[flag] ?: env[envKey]?.trim()?.takeIf { it.isNotEmpty() }
+		val resolveOption: (String, String, String) -> String? = { flag, primaryEnv, legacyEnv ->
+			values[flag] ?: io.github.psd2live.util.P2lEnv.env(primaryEnv, legacyEnv, env)
 		}
 
-		val port = resolveOption("--port", ENV_PORT)?.let { raw ->
+		val port = resolveOption("--port", ENV_PORT, LEGACY_ENV_PORT)?.let { raw ->
 			raw.toIntOrNull()?.takeIf { it in 0..65535 } ?: throw IllegalArgumentException("Invalid port: $raw")
 		} ?: DEFAULT_MCP_PORT
 		val rawShapeOrProfile = values["--shape"]
 			?: values["--profile"]
-			?: env[ENV_SHAPE]?.trim()?.takeIf { it.isNotEmpty() }
-			?: env[ENV_PROFILE]?.trim()?.takeIf { it.isNotEmpty() }
+			?: io.github.psd2live.util.P2lEnv.env(ENV_SHAPE, LEGACY_ENV_SHAPE, env)
+			?: io.github.psd2live.util.P2lEnv.env(ENV_PROFILE, LEGACY_ENV_PROFILE, env)
 		val (shape, profile) = if (rawShapeOrProfile != null) {
 			normalizeShape(rawShapeOrProfile)
 		} else {
 			"grouped" to AgentToolProfile.CORE
 		}
-		val scope = resolveOption("--scope", ENV_SCOPE)?.let(::normalizeScope) ?: "all"
-		val strictScope = "--strict-scope" in flags || parseEnvBoolean(env[ENV_STRICT_SCOPE])
-		val captureDir = resolveOption("--capture-dir", ENV_CAPTURE_DIR)?.let { Path.of(it).toAbsolutePath() }
-		val locale = resolveOption("--locale", ENV_LOCALE)?.let { raw ->
+		val scope = resolveOption("--scope", ENV_SCOPE, LEGACY_ENV_SCOPE)?.let(::normalizeScope) ?: "all"
+		val strictScope = "--strict-scope" in flags ||
+			parseEnvBoolean(io.github.psd2live.util.P2lEnv.env(ENV_STRICT_SCOPE, LEGACY_ENV_STRICT_SCOPE, env))
+		val captureDir = resolveOption("--capture-dir", ENV_CAPTURE_DIR, LEGACY_ENV_CAPTURE_DIR)?.let { Path.of(it).toAbsolutePath() }
+		val locale = resolveOption("--locale", ENV_LOCALE, LEGACY_ENV_LOCALE)?.let { raw ->
 			val parsed = Locale.forLanguageTag(raw.replace('_', '-'))
 			require(parsed.language.isNotEmpty()) { "Invalid locale: $raw" }
 			parsed
 		}
-		val parentPid = resolveOption("--parent-pid", ENV_PARENT_PID)?.let { raw ->
+		val parentPid = resolveOption("--parent-pid", ENV_PARENT_PID, LEGACY_ENV_PARENT_PID)?.let { raw ->
 			raw.toLongOrNull()?.takeIf { it > 0 } ?: throw IllegalArgumentException("Invalid parent PID: $raw")
 		}
-		val idleTimeoutSeconds = resolveOption("--idle-timeout", ENV_IDLE_TIMEOUT)?.let { raw ->
+		val idleTimeoutSeconds = resolveOption("--idle-timeout", ENV_IDLE_TIMEOUT, LEGACY_ENV_IDLE_TIMEOUT)?.let { raw ->
 			raw.toLongOrNull()?.takeIf { it > 0 } ?: throw IllegalArgumentException("Invalid idle timeout: $raw")
 		}
 		return Options(
 			port = port,
-			token = resolveOption("--token", ENV_TOKEN),
-			store = resolveOption("--store", ENV_STORE)?.let { Path.of(it).toAbsolutePath() },
+			token = resolveOption("--token", ENV_TOKEN, LEGACY_ENV_TOKEN),
+			store = resolveOption("--store", ENV_STORE, LEGACY_ENV_STORE)?.let { Path.of(it).toAbsolutePath() },
 			profile = profile,
 			shape = shape,
 			scope = scope,
 			strictScope = strictScope,
 			captureDir = captureDir,
-			runtimeFile = resolveOption("--runtime-file", ENV_RUNTIME_FILE)?.let { Path.of(it).toAbsolutePath() },
-			pidFile = resolveOption("--pid-file", ENV_PID_FILE)?.let { Path.of(it).toAbsolutePath() },
-			instancesDir = resolveOption("--instances-dir", ENV_INSTANCES_DIR)?.let { Path.of(it).toAbsolutePath() },
+			runtimeFile = resolveOption("--runtime-file", ENV_RUNTIME_FILE, LEGACY_ENV_RUNTIME_FILE)?.let { Path.of(it).toAbsolutePath() },
+			pidFile = resolveOption("--pid-file", ENV_PID_FILE, LEGACY_ENV_PID_FILE)?.let { Path.of(it).toAbsolutePath() },
+			instancesDir = resolveOption("--instances-dir", ENV_INSTANCES_DIR, LEGACY_ENV_INSTANCES_DIR)?.let { Path.of(it).toAbsolutePath() },
 			registerInstance = "--no-register-instance" !in flags,
 			locale = locale,
 			parentPid = parentPid,

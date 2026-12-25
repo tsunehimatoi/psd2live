@@ -31,9 +31,9 @@ import java.util.Locale
  */
 internal object StdioMcpCli {
 	internal const val USAGE = """Usage:
-  psd2live mcp stdio [--instance ID | --project PATH | --endpoint URL] [--token T]
-                     [--instances-dir DIR] [--shape minimal|grouped|flat]
-                     [--scope cubism|p2lrt|all] [--strict-scope] [--timeout SEC]
+  p2l mcp stdio [--instance ID | --project PATH | --endpoint URL] [--token T]
+                [--instances-dir DIR] [--shape minimal|grouped|flat]
+                [--scope cubism|p2lrt|all] [--strict-scope] [--timeout SEC]
 
 Bridges a stdio MCP client (stdin/stdout line-delimited JSON-RPC) to a running local PSD2Live
 Streamable HTTP MCP endpoint.
@@ -170,9 +170,9 @@ Exit codes: 0 clean EOF, 1 initialize/transport failure, 2 usage error, 3 server
 		}
 
 		val extraHeaders = buildMap {
-			options.shapeHeader?.let { put("X-PSD2Live-Shape", it) }
-			options.scopeHeader?.let { put("X-PSD2Live-Scope", it) }
-			if (options.strictScopeHeader) put("X-PSD2Live-Strict-Scope", "true")
+			options.shapeHeader?.let { put(io.github.psd2live.agent.MCP_SHAPE_HEADER, it) }
+			options.scopeHeader?.let { put(io.github.psd2live.agent.MCP_SCOPE_HEADER, it) }
+			if (options.strictScopeHeader) put(io.github.psd2live.agent.MCP_STRICT_SCOPE_HEADER, "true")
 		}
 
 		return bridge(

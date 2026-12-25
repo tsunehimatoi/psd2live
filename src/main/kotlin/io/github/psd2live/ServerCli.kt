@@ -31,12 +31,12 @@ import java.util.concurrent.TimeUnit
  */
 internal object ServerCli {
 	internal const val USAGE = """Usage:
-  psd2live server start [--daemon] [--companion] [--port N] [--store DIR] [--profile core|full] [--shape minimal|grouped|flat]
-                        [--scope cubism|p2lrt|all] [--strict-scope] [--idle-timeout SEC] [--capture-dir DIR]
-                        [--open FILE] [--instances-dir DIR] [--token T] [--locale TAG] [--output text|json]
-  psd2live server list [--instances-dir DIR] [--output text|json]
-  psd2live server status [--instance ID | --project PATH | --endpoint URL] [--token T] [--instances-dir DIR] [--output text|json]
-  psd2live server stop [--instance ID | --all] [--instances-dir DIR] [--force] [--output text|json]
+  p2l server start [--daemon] [--companion] [--port N] [--store DIR] [--profile core|full] [--shape minimal|grouped|flat]
+                   [--scope cubism|p2lrt|all] [--strict-scope] [--idle-timeout SEC] [--capture-dir DIR]
+                   [--open FILE] [--instances-dir DIR] [--token T] [--locale TAG] [--output text|json]
+  p2l server list [--instances-dir DIR] [--output text|json]
+  p2l server status [--instance ID | --project PATH | --endpoint URL] [--token T] [--instances-dir DIR] [--output text|json]
+  p2l server stop [--instance ID | --all] [--instances-dir DIR] [--force] [--output text|json]
 
 Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or auth failure."""
 
@@ -334,7 +334,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		}
 		if (!options.daemon) {
 			if (options.companion) {
-				throw CliUsageException("Foreground `--companion` requires the desktop PSD2Live binary (run `psd2live companion` or `psd2live server start --companion`).")
+				throw CliUsageException("Foreground `--companion` requires the desktop PSD2Live binary (run `p2l companion` or `p2l server start --companion`).")
 			}
 			return HeadlessMcp.run(buildMcpArgs(options))
 		}
@@ -502,7 +502,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 			if (launched != null) {
 				val handle = ProcessHandle.of(launched.pid).orElse(null)
 				val warning = if (launched.breakawayDenied) {
-					"Windows Job Object disallowed CREATE_BREAKAWAY_FROM_JOB; if your terminal reaps child processes on exit, run foreground `psd2live mcp` instead."
+					"Windows Job Object disallowed CREATE_BREAKAWAY_FROM_JOB; if your terminal reaps child processes on exit, run foreground `p2l mcp` instead."
 				} else {
 					null
 				}

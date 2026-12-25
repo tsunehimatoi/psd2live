@@ -23,7 +23,7 @@ class CliLauncherInstallerTest {
 		val installDir = Files.createDirectories(temp.resolve("PSD2Live"))
 		val exe = Files.writeString(installDir.resolve("PSD2Live.exe"), "exe")
 		val binDir = Files.createDirectories(installDir.resolve("bin"))
-		val shim = Files.writeString(binDir.resolve("psd2live.cmd"), "@echo off\r\n")
+		val shim = Files.writeString(binDir.resolve("p2l.exe"), "exe")
 
 		val notOnPath = CliLauncherInstaller.detect(
 			osName = "Windows 11",
@@ -46,6 +46,19 @@ class CliLauncherInstallerTest {
 		assertNotNull(onPath)
 		assertEquals(CliLauncherInstaller.StatusKind.INSTALLED_SYSTEM, onPath.kind)
 		assertTrue(onPath.userBinOnPath)
+
+		// Legacy bin\psd2live.cmd fallback continues to be detected when p2l.exe is absent.
+		Files.delete(shim)
+		val legacyShim = Files.writeString(binDir.resolve("psd2live.cmd"), "@echo off\r\n")
+		val legacyDetected = CliLauncherInstaller.detect(
+			osName = "Windows 11",
+			jpackageAppPath = exe.toString(),
+			userHome = temp.toString(),
+			envPath = binDir.toString(),
+		)
+		assertNotNull(legacyDetected)
+		assertEquals(CliLauncherInstaller.StatusKind.INSTALLED_SYSTEM, legacyDetected.kind)
+		assertEquals(legacyShim.toAbsolutePath().normalize(), legacyDetected.displayPath)
 	}
 
 	@Test fun detectsConflictWhenRegularFileOccupiesUserCliLink() {
@@ -53,7 +66,7 @@ class CliLauncherInstallerTest {
 		val app = Files.createDirectories(temp.resolve("PSD2Live.app/Contents/MacOS"))
 		val launcher = Files.writeString(app.resolve("PSD2Live"), "bin")
 		val userBin = Files.createDirectories(home.resolve(".local/bin"))
-		Files.writeString(userBin.resolve("psd2live"), "unrelated-tool")
+		Files.writeString(userBin.resolve("p2l"), "unrelated-tool")
 
 		val detected = CliLauncherInstaller.detect(
 			osName = "Mac OS X",
@@ -100,7 +113,7 @@ class CliLauncherInstallerTest {
 		assertTrue(installed.userBinOnPath)
 
 		assertTrue(CliLauncherInstaller.removeUserSymlink(installed).getOrThrow())
-		assertFalse(Files.exists(userBin.resolve("psd2live")))
+		assertFalse(Files.exists(userBin.resolve("p2l")))
 	}
 
 	@Test fun detectsConflictWhenUnrelatedSymlinkOccupiesUserCliLink() {
@@ -110,7 +123,7 @@ class CliLauncherInstallerTest {
 		val scripts = Files.createDirectories(home.resolve("scripts"))
 		val unrelatedTool = Files.writeString(scripts.resolve("psd2live"), "#!/bin/sh\necho custom\n")
 		val userBin = Files.createDirectories(home.resolve(".local/bin"))
-		val userLink = userBin.resolve("psd2live")
+		val userLink = userBin.resolve("p2l")
 		val created = runCatching { Files.createSymbolicLink(userLink, unrelatedTool) }
 		if (created.isFailure && System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)) {
 			return
@@ -137,7 +150,7 @@ class CliLauncherInstallerTest {
 		val app = Files.createDirectories(temp.resolve("SymlinkLaunch/PSD2Live.app/Contents/MacOS"))
 		val launcher = Files.writeString(app.resolve("PSD2Live"), "bin")
 		val userBin = Files.createDirectories(home.resolve(".local/bin"))
-		val userLink = userBin.resolve("psd2live")
+		val userLink = userBin.resolve("p2l")
 		val created = runCatching { Files.createSymbolicLink(userLink, launcher) }
 		if (created.isFailure && System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)) {
 			return

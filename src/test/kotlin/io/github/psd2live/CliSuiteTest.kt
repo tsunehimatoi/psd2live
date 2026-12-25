@@ -402,8 +402,8 @@ class CliSuiteTest {
 
 		val (overviewCode, overviewText) = runHelp()
 		assertEquals(CLI_EXIT_OK, overviewCode)
-		assertTrue("psd2live server" in overviewText)
-		assertTrue("psd2live call" in overviewText)
+		assertTrue("p2l server" in overviewText)
+		assertTrue("p2l call" in overviewText)
 
 		val (domainsCode, domainsJsonText) = runHelp("domains", "--scope", "cubism", "--json")
 		assertEquals(CLI_EXIT_OK, domainsCode)
@@ -417,7 +417,7 @@ class CliSuiteTest {
 		assertEquals(CLI_EXIT_OK, opCode)
 		val opJson = Json.parseToJsonElement(opJsonText).jsonObject
 		assertEquals("workspace_inspect", opJson["id"]!!.jsonPrimitive.content)
-		assertTrue(opJson["examples"]!!.jsonObject["cli"]!!.jsonPrimitive.content.startsWith("psd2live call workspace_inspect"))
+		assertTrue(opJson["examples"]!!.jsonObject["cli"]!!.jsonPrimitive.content.startsWith("p2l call workspace_inspect"))
 
 		val (searchCode, searchJsonText) = runHelp("search", "physics", "--json")
 		assertEquals(CLI_EXIT_OK, searchCode)
