@@ -47,7 +47,7 @@ chmod +x "$app/Contents/MacOS/PSD2Live"
 iconset="build/AppIcon.iconset"
 rm -rf "$iconset"
 mkdir -p "$iconset"
-src="src/main/resources/icons/psd2live.png"
+src="src/main/resources/icons/psd2live-macos.png"
 sips -z 16 16 "$src" --out "$iconset/icon_16x16.png" >/dev/null
 sips -z 32 32 "$src" --out "$iconset/icon_16x16@2x.png" >/dev/null
 sips -z 32 32 "$src" --out "$iconset/icon_32x32.png" >/dev/null

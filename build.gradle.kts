@@ -1242,7 +1242,7 @@ if (hostOs == "macos") afterEvaluate {
 		val arch = if (hostArm) "arm64" else "x86_64"
 		val dmg = layout.buildDirectory.file("PSD2Live-${project.version}-macos-$arch.dmg")
 		inputs.file(script)
-		inputs.files("packaging/macos/launch.c", "packaging/macos/main.swift", "src/main/resources/icons/psd2live.png")
+		inputs.files("packaging/macos/launch.c", "packaging/macos/main.swift", "src/main/resources/icons/psd2live-macos.png")
 		inputs.dir(image)
 		outputs.file(dmg)
 		commandLine("bash", script.absolutePath, "--image", image.get().asFile.absolutePath, "--version", project.version.toString())

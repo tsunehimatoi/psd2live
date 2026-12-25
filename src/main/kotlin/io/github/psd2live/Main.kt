@@ -199,8 +199,11 @@ private fun useAppIconInDock() {
 	val taskbar = java.awt.Taskbar.getTaskbar()
 	if (!taskbar.isSupported(java.awt.Taskbar.Feature.ICON_IMAGE)) return
 	runCatching {
-		Thread.currentThread().contextClassLoader.getResourceAsStream("icons/psd2live.png")
-			?.use { javax.imageio.ImageIO.read(it) }?.let { taskbar.iconImage = it }
+		val loader = Thread.currentThread().contextClassLoader
+		val mac = System.getProperty("os.name").orEmpty().contains("mac", ignoreCase = true)
+		val stream = (if (mac) loader.getResourceAsStream("icons/psd2live-macos.png") else null)
+			?: loader.getResourceAsStream("icons/psd2live.png")
+		stream?.use { javax.imageio.ImageIO.read(it) }?.let { taskbar.iconImage = it }
 	}
 }
 
