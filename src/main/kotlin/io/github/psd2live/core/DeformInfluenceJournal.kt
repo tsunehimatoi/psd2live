@@ -118,6 +118,46 @@ internal object DeformInfluenceJournal {
         }
     }
 
+    fun encodeSurfaceSlicePut(
+        id: String,
+        meshId: String,
+        name: String = id,
+        indices: IntArray? = null,
+        meshPositions: FloatArray? = null,
+        uvs: FloatArray? = null,
+        drawOrder: Float? = null,
+        opacity: Float? = null,
+        partId: String? = null,
+        layerId: String? = null,
+        textureSourceId: String? = null,
+    ): JsonObject = buildJsonObject {
+        put("op", SLICE_PUT)
+        put("id", id)
+        put("name", name)
+        put("mesh_id", meshId)
+        indices?.let { idx ->
+            putJsonArray("indices") { idx.forEach { add(it) } }
+            if (meshPositions != null && meshPositions.size >= 2 && idx.isNotEmpty() && idx.size % 3 == 0) {
+                val triAnchors = MeshSpatialResampler.captureSliceTriangleAnchors(idx, meshPositions)
+                if (triAnchors.isNotEmpty()) {
+                    putJsonArray(MeshSpatialResampler.TRIANGLE_ANCHORS_KEY) { triAnchors.forEach { add(it) } }
+                }
+            }
+        }
+        uvs?.let { sliceUvs ->
+            putJsonArray("uvs") { sliceUvs.forEach { add(it) } }
+            if (meshPositions != null && meshPositions.size == sliceUvs.size) {
+                val norm = io.github.psd2live.core.modifier.RigSimulationWeights.normalizedRestPositions(meshPositions)
+                putJsonArray(MeshSpatialResampler.REST_POSITIONS_KEY) { norm.forEach { add(MeshSpatialResampler.round4(it)) } }
+            }
+        }
+        drawOrder?.let { put("draw_order", it) }
+        opacity?.let { put("opacity", it) }
+        partId?.let { put("part_id", it) }
+        layerId?.let { put("layer_id", it) }
+        textureSourceId?.let { put("texture_source_id", it) }
+    }
+
     fun apply(model: PuppetModel, command: JsonObject): PuppetModel = when (command.getValue("op").jsonPrimitive.content) {
         OP_PUT -> applyInfluencePut(model, command)
         OP_DELETE -> applyInfluenceDelete(model, command)
@@ -366,12 +406,27 @@ internal object DeformInfluenceJournal {
         val host = model.drawables.firstOrNull { it.id == hostId } ?: return model
         val hostMesh = host.mesh ?: return model
         val name = command["name"]?.jsonPrimitive?.contentOrNull ?: host.name
-        val indices = command["indices"]?.jsonArray?.map { it.jsonPrimitive.int }?.toIntArray()
-            ?: hostMesh.indices.copyOf()
-        require(indices.size % 3 == 0) { "Surface slice indices length (${indices.size}) must be a multiple of 3" }
-        require(indices.all { it in 0 until hostMesh.vertexCount }) {
-            "Surface slice indices contain an out-of-range vertex index for host mesh vertex count (${hostMesh.vertexCount})"
+        val rawIndices = command["indices"]?.jsonArray?.map { it.jsonPrimitive.int }?.toIntArray()
+        val triAnchors = command[MeshSpatialResampler.TRIANGLE_ANCHORS_KEY]?.jsonArray
+            ?.map { it.jsonPrimitive.float }?.toFloatArray()
+        val indices = if (rawIndices == null) {
+            hostMesh.indices.copyOf()
+        } else {
+            require(rawIndices.size % 3 == 0) { "Surface slice indices length (${rawIndices.size}) must be a multiple of 3" }
+            if (triAnchors != null && triAnchors.size >= 6 && triAnchors.size % 6 == 0) {
+                if (MeshSpatialResampler.sliceIndicesMatchAnchors(rawIndices, triAnchors, hostMesh.positions)) {
+                    rawIndices
+                } else {
+                    MeshSpatialResampler.resampleSliceTriangles(triAnchors, hostMesh.positions, hostMesh.indices)
+                }
+            } else {
+                require(rawIndices.all { it in 0 until hostMesh.vertexCount }) {
+                    "Surface slice indices contain an out-of-range vertex index for host mesh vertex count (${hostMesh.vertexCount})"
+                }
+                rawIndices
+            }
         }
+        val prior = model.surfaceSlices.firstOrNull { it.id == sliceId }
         val drawOrder = command["draw_order"]?.jsonPrimitive?.float ?: host.drawOrder
         val hasExplicitOpacity = command["opacity"]?.takeUnless { it is JsonNull } != null
         val opacity = command["opacity"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.float ?: host.opacity
@@ -380,12 +435,19 @@ internal object DeformInfluenceJournal {
         val partId = if (requestedPartId != null && model.parts.any { it.id == requestedPartId }) requestedPartId else hostPartId
         val layerId = command["layer_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
         val textureSourceRaw = command["texture_source_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
-        var tileId = host.atlasTileId
-        var texturePage = host.texturePage
+        var tileId = prior?.atlasTileId ?: host.atlasTileId
+        var texturePage = if (prior?.atlasTileId != null) prior.texturePage else host.texturePage
         var uvs = command["uvs"]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray()
-        if (uvs != null) {
-            require(uvs.size == hostMesh.positions.size) {
-                "Surface slice uvs length (${uvs.size}) must match host mesh positions length (${hostMesh.positions.size})"
+        if (uvs != null && uvs.size != hostMesh.positions.size) {
+            val restAnchors = command[MeshSpatialResampler.REST_POSITIONS_KEY]?.jsonArray
+            if (restAnchors != null && restAnchors.size == uvs.size && uvs.isNotEmpty() && uvs.size % 2 == 0) {
+                val srcNorm = FloatArray(restAnchors.size) { restAnchors[it].jsonPrimitive.float }
+                val dstNorm = io.github.psd2live.core.modifier.RigSimulationWeights.normalizedRestPositions(hostMesh.positions)
+                uvs = MeshSpatialResampler.resampleVec2Field(uvs, srcNorm, dstNorm)
+            } else {
+                require(uvs.size == hostMesh.positions.size) {
+                    "Surface slice uvs length (${uvs.size}) must match host mesh positions length (${hostMesh.positions.size})"
+                }
             }
         }
         if (layerId != null) {
@@ -403,7 +465,6 @@ internal object DeformInfluenceJournal {
                 }
             }
         }
-        val prior = model.surfaceSlices.firstOrNull { it.id == sliceId }
         val strippedChannels = if (hasExplicitOpacity) {
             setOf(FormChannel.DRAW_ORDER, FormChannel.OPACITY)
         } else {

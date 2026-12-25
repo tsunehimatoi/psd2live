@@ -244,19 +244,11 @@ internal object SkeletonCanvasSkin {
 		val rawCounts = addressedCounts(overlay, extraCommands)
 		val topologyBound = collectTopologyBoundMeshes(overlay.authoringJournal) +
 			collectTopologyBoundMeshes(extraCommands)
+		val knownIds = model.drawables.mapTo(HashSet()) { it.id.raw }
 		fun matchesTopologyBound(id: String): Boolean =
-			id in topologyBound || id.removePrefix("artmesh_") in topologyBound || "artmesh_$id" in topologyBound
-		fun countsFor(id: String): Set<Int>? {
-			val direct = rawCounts[id]
-			val stripped = id.removePrefix("artmesh_").takeIf { it != id }?.let(rawCounts::get)
-			val prefixed = if (id.startsWith("artmesh_")) null else rawCounts["artmesh_$id"]
-			if (stripped == null && prefixed == null) return direct
-			return buildSet {
-				direct?.let(::addAll)
-				stripped?.let(::addAll)
-				prefixed?.let(::addAll)
-			}.takeIf { it.isNotEmpty() }
-		}
+			LegacyMeshIdLookup.matches(topologyBound, id, knownIds)
+		fun countsFor(id: String): Set<Int>? =
+			LegacyMeshIdLookup.lookup(rawCounts, id, knownIds)
 		fun count(id: String) = model.drawables.firstOrNull { it.id.raw == id }?.mesh?.vertexCount
 		val locked = placed.filterTo(LinkedHashSet()) { id ->
 			matchesTopologyBound(id) || count(id)?.let { countsFor(id)?.contains(it) } == true

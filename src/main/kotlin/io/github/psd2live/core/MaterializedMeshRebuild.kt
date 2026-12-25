@@ -84,11 +84,54 @@ internal object MaterializedMeshRebuild {
             val transitions = MeshSpatialResampler.transitionsBetween(model, nextModel, setOf(raw))
             overlay = migrateSimulations(overlay, raw, mesh.vertexCount, plan.sources, checkpoint)
             overlay = MeshSpatialResampler.resampleOverlay(overlay, transitions, resampleJournal = false, migrateSimBakes = true)
-            overlay = overlay.copy(authoringJournal = overlay.authoringJournal + command)
-            model = nextModel
+            val sliceFollowUps = resampleSubsetSurfaceSlices(model, nextModel, id, mesh, replacement)
+            var updatedModel = nextModel
+            for (sliceCmd in sliceFollowUps) {
+                updatedModel = DeformInfluenceJournal.apply(updatedModel, sliceCmd)
+            }
+            overlay = overlay.copy(authoringJournal = overlay.authoringJournal + command + sliceFollowUps)
+            model = updatedModel
         }
         progress.update("Replaying regenerated meshes", 1.0)
         return config.copy(rigEdits = overlay)
+    }
+
+    /**
+     * When a remesh replaces vertices via barycentric interpolation, `withMeshTopologyEdit` can drop subset
+     * triangles from [SurfaceSlice] records. Emit spatially resampled `surface_slice_put` follow-ups so subset
+     * slices survive remesh losslessly in both the live model and replayed journal.
+     */
+    private fun resampleSubsetSurfaceSlices(
+        previousModel: io.github.psd2live.rig.model.PuppetModel,
+        nextModel: io.github.psd2live.rig.model.PuppetModel,
+        meshId: DrawableId,
+        oldMesh: DrawableMesh,
+        newMesh: DrawableMesh,
+    ): List<kotlinx.serialization.json.JsonObject> {
+        val oldSlices = previousModel.surfaceSlices.filter { it.meshId == meshId }
+        if (oldSlices.isEmpty()) return emptyList()
+        val followUps = ArrayList<kotlinx.serialization.json.JsonObject>()
+        for (slice in oldSlices) {
+            if (slice.indices.isEmpty() || slice.indices.contentEquals(oldMesh.indices)) continue
+            val triAnchors = MeshSpatialResampler.captureSliceTriangleAnchors(slice.indices, oldMesh.positions)
+            if (triAnchors.isEmpty()) continue
+            val resampledIndices = MeshSpatialResampler.resampleSliceTriangles(triAnchors, newMesh.positions, newMesh.indices)
+            val currentSlice = nextModel.surfaceSlices.firstOrNull { it.id == slice.id }
+            if (resampledIndices.isNotEmpty() && (currentSlice == null || !currentSlice.indices.contentEquals(resampledIndices))) {
+                followUps += DeformInfluenceJournal.encodeSurfaceSlicePut(
+                    id = slice.id.raw,
+                    meshId = meshId.raw,
+                    name = slice.name,
+                    indices = resampledIndices,
+                    meshPositions = newMesh.positions,
+                    uvs = currentSlice?.uvs,
+                    drawOrder = slice.drawOrder,
+                    opacity = if (io.github.psd2live.rig.model.FormChannel.OPACITY in slice.channelGrids.gridsByChannel) null else slice.opacity,
+                    partId = slice.partId?.raw,
+                )
+            }
+        }
+        return followUps
     }
 
     private fun migrateSimulations(overlay: RigEditOverlay, id: String, count: Int,

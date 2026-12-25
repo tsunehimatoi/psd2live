@@ -166,6 +166,19 @@ internal object WorkspaceDeformPrimitiveEdits {
             }
             put("weights", weights)
             if (vertexIndices != null && vertexIndices.isNotEmpty()) put("vertex_indices", vertexIndices)
+            val meshPositions = drawable.mesh!!.positions
+            val fullNorm = io.github.psd2live.core.modifier.RigSimulationWeights.normalizedRestPositions(meshPositions)
+            if ((vertexIndices == null || vertexIndices.isEmpty()) && fullNorm.size == weights.size * 2) {
+                putJsonArray(MeshSpatialResampler.REST_POSITIONS_KEY) { fullNorm.forEach { add(MeshSpatialResampler.round4(it)) } }
+            } else if (vertexIndices != null && vertexIndices.isNotEmpty()) {
+                putJsonArray(MeshSpatialResampler.REST_POSITIONS_KEY) {
+                    for (el in vertexIndices) {
+                        val idx = el.jsonPrimitive.int
+                        add(MeshSpatialResampler.round4(fullNorm[idx * 2]))
+                        add(MeshSpatialResampler.round4(fullNorm[idx * 2 + 1]))
+                    }
+                }
+            }
             request["intensity"]?.let { put("intensity", it) }
             request["intensity_channels"]?.let { put("intensity_channels", it) }
             request["group_id"]?.let { put("group_id", it) }
@@ -199,19 +212,35 @@ internal object WorkspaceDeformPrimitiveEdits {
         val id = request["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: generateSequence(0) { it + 1 }.map { "Slice_${host.id.raw}_$it" }.first { it !in existingIds }
         val name = request["name"]?.jsonPrimitive?.contentOrNull ?: id
+        val hostMesh = host.mesh!!
         val indices = request["indices"]?.jsonArray
-        if (indices != null) {
+        val rawIndices = if (indices != null) {
             require(indices.size % 3 == 0) { "Surface slice indices length must be a multiple of 3" }
-            val vCount = host.mesh!!.vertexCount
-            require(indices.all { it.jsonPrimitive.int in 0 until vCount }) { "Surface slice indices contain an out-of-range vertex index" }
+            val vCount = hostMesh.vertexCount
+            val parsed = IntArray(indices.size) { indices[it].jsonPrimitive.int }
+            require(parsed.all { it in 0 until vCount }) { "Surface slice indices contain an out-of-range vertex index" }
+            parsed
+        } else null
+        val triAnchors = rawIndices?.takeIf { it.isNotEmpty() }?.let {
+            MeshSpatialResampler.captureSliceTriangleAnchors(it, hostMesh.positions)
         }
+        val requestUvs = request["uvs"]?.jsonArray
         return buildJsonObject {
             put("op", OP_SURFACE_SLICE_PUT)
             put("id", id)
             put("name", name)
             put("mesh_id", host.id.raw)
             indices?.let { put("indices", it) }
-            request["uvs"]?.let { put("uvs", it) }
+            if (triAnchors != null && triAnchors.isNotEmpty()) {
+                putJsonArray(MeshSpatialResampler.TRIANGLE_ANCHORS_KEY) { triAnchors.forEach { add(it) } }
+            }
+            requestUvs?.let {
+                put("uvs", it)
+                if (it.size == hostMesh.positions.size) {
+                    val norm = io.github.psd2live.core.modifier.RigSimulationWeights.normalizedRestPositions(hostMesh.positions)
+                    putJsonArray(MeshSpatialResampler.REST_POSITIONS_KEY) { norm.forEach { v -> add(MeshSpatialResampler.round4(v)) } }
+                }
+            }
             request["draw_order"]?.let { put("draw_order", it) }
             request["opacity"]?.let { put("opacity", it) }
             request["part_id"]?.let { put("part_id", it) }
@@ -429,6 +458,7 @@ internal object WorkspaceDeformPrimitiveEdits {
                 }
                 if (existing == null && updated.none { it > 0f }) continue
                 val inflId = deterministicInfluenceId(drawable, sourceKind, sourceId, requestedInfluenceId ?: existing?.id)
+                val normPositions = io.github.psd2live.core.modifier.RigSimulationWeights.normalizedRestPositions(meshObj.positions)
                 add(buildJsonObject {
                     put("op", OP_INFLUENCE_PUT)
                     put("mesh_id", id.raw)
@@ -437,6 +467,7 @@ internal object WorkspaceDeformPrimitiveEdits {
                     if (sourceId != null) put("source_id", sourceId) else put("source_id", JsonNull)
                     put("blend_mode", requestedBlendMode ?: existing?.blendMode?.name?.lowercase() ?: defaultBlendMode(sourceKind))
                     put("weights", JsonArray(updated.map(::JsonPrimitive)))
+                    putJsonArray(MeshSpatialResampler.REST_POSITIONS_KEY) { normPositions.forEach { add(MeshSpatialResampler.round4(it)) } }
                     put("intensity", requestedIntensity ?: existing?.intensity ?: 1f)
                     val effectiveGroupId = groupId ?: existing?.groupId
                         ?: if (crossLayerSync) "sync_${sourceKind}_${sourceId ?: "root"}" else null

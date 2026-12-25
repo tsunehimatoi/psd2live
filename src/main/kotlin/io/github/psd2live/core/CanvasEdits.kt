@@ -84,6 +84,20 @@ internal fun layerSelectionRange(orderedLayerIds: List<String>, anchor: String?,
 }
 
 internal object CanvasEdits {
+    /**
+     * Attaches normalized rest-space vertex anchors (`rest_positions`) onto an unbaselined ArtMesh
+     * `canvas_geometry` command so future remeshes can resample its deltas cleanly.
+     */
+    fun withRestAnchors(model: PuppetModel, edit: JsonObject): JsonObject {
+        if (edit["op"]?.jsonPrimitive?.contentOrNull != "canvas_geometry") return edit
+        if (edit["mesh_baseline"] != null || MeshSpatialResampler.REST_POSITIONS_KEY in edit) return edit
+        val kind = edit["kind"]?.jsonPrimitive?.contentOrNull ?: return edit
+        if (kind in setOf("warp", "rotation")) return edit
+        val id = edit["id"]?.jsonPrimitive?.contentOrNull ?: return edit
+        val mesh = model.findDrawable(id)?.mesh ?: return edit
+        return MeshSpatialResampler.attachRestPositions(edit, mesh.positions)
+    }
+
     fun applyGeometryDirect(
         model: PuppetModel,
         kind: String,
@@ -466,6 +480,9 @@ internal object CanvasEdits {
                 val kind = edit.getValue("kind").jsonPrimitive.content
                 val key = edit.getValue("key").jsonObject.mapValues { it.value.jsonPrimitive.float }
                 val explicitPose = edit["pose"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float }
+                val meshForAnchors = if (edit["mesh_baseline"] == null && kind !in setOf("warp", "rotation")) {
+                    model.findDrawable(id)?.mesh
+                } else null
                 applyGeometryInternal(
                     model = model,
                     kind = kind,
@@ -475,7 +492,9 @@ internal object CanvasEdits {
                     keepScale = edit["keep_scale"]?.jsonPrimitive?.booleanOrNull == true,
                     preserveImage = edit["preserve_image"]?.jsonPrimitive?.booleanOrNull,
                     preserveChildren = edit["preserve_children"]?.jsonPrimitive?.booleanOrNull == true,
-                    pointsResolver = { basePoints -> CanvasGeometryJournal.points(edit, basePoints) },
+                    pointsResolver = { basePoints ->
+                        MeshSpatialResampler.resolveCanvasGeometryPoints(edit, basePoints, meshForAnchors)
+                    },
                 )
             }
             "canvas_topology" -> {
@@ -559,8 +578,12 @@ internal object CanvasEdits {
         val drawableA = requireNotNull(model.drawables.firstOrNull { it.id == meshA && it.mesh != null }) { "First mesh was not found" }
         val drawableB = requireNotNull(model.drawables.firstOrNull { it.id == meshB && it.mesh != null }) { "Second mesh was not found" }
         val action = edit["action"]?.jsonPrimitive?.content ?: "brush"
-        val hitsA = edit["hits_a"]?.jsonArray?.map { it.jsonPrimitive.int }?.toSet().orEmpty()
-        val hitsB = edit["hits_b"]?.jsonArray?.map { it.jsonPrimitive.int }?.toSet().orEmpty()
+        val rawHitsA = edit["hits_a"]?.jsonArray?.map { it.jsonPrimitive.int }.orEmpty()
+        val rawHitsB = edit["hits_b"]?.jsonArray?.map { it.jsonPrimitive.int }.orEmpty()
+        val anchorsA = edit[MeshSpatialResampler.HITS_A_ANCHORS_KEY]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray()
+        val anchorsB = edit[MeshSpatialResampler.HITS_B_ANCHORS_KEY]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray()
+        val hitsA = MeshSpatialResampler.remapAnchoredVertices(rawHitsA, anchorsA, drawableA.mesh!!.positions)
+        val hitsB = MeshSpatialResampler.remapAnchoredVertices(rawHitsB, anchorsB, drawableB.mesh!!.positions)
         val distance = edit["distance"]?.jsonPrimitive?.float ?: 40f
         require(distance.isFinite() && distance > 0f) { "Glue distance must be positive" }
         val parameters = edit["pose"]?.jsonObject?.map { ParameterId(it.key) to it.value.jsonPrimitive.float }?.toMap().orEmpty()

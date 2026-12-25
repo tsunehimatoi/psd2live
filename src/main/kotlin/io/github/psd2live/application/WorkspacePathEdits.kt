@@ -493,6 +493,8 @@ internal object WorkspacePathEdits {
             put("level", level)
             putJsonArray("points") {
                 boundPoints.forEach { p ->
+                    val (px, py) = p.position(mesh.positions)
+                    val (rx, ry) = io.github.psd2live.core.MeshSpatialResampler.normalizePoint(px, py, mesh.positions)
                     add(buildJsonObject {
                         put("a", p.a)
                         put("b", p.b)
@@ -501,6 +503,8 @@ internal object WorkspacePathEdits {
                         put("wb", p.wb)
                         put("wc", p.wc)
                         put("corner", p.corner)
+                        put(io.github.psd2live.core.MeshSpatialResampler.POINT_ANCHOR_X, io.github.psd2live.core.MeshSpatialResampler.round4(rx))
+                        put(io.github.psd2live.core.MeshSpatialResampler.POINT_ANCHOR_Y, io.github.psd2live.core.MeshSpatialResampler.round4(ry))
                     })
                 }
             }

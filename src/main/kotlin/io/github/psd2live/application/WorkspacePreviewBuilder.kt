@@ -103,7 +103,8 @@ internal class WorkspacePreviewBuilder(
                         current.copy(rig = current.baseRig, config = io.github.psd2live.core.modifier.RigModifierPipeline.ordinaryConfig(current.config).copy(meshOnly = true)),
                         io.github.psd2live.core.modifier.RigModifierPipeline.ordinaryConfig(config).copy(meshOnly = true),
                     )
-                if (changed.isNotEmpty() && (input.rigEdits.checkpointIndex >= 0 || hasOrdinaryMeshVertexEdits(input.rigEdits, changed))) {
+                val knownIds = current.rig.puppet.drawables.mapTo(HashSet()) { it.id.raw }
+                if (changed.isNotEmpty() && (input.rigEdits.checkpointIndex >= 0 || hasOrdinaryMeshVertexEdits(input.rigEdits, changed, knownIds))) {
                     val progress = progress(0.3f, 0.6f)
                     return runInterruptible(Dispatchers.Default) {
                         migrateModifierOrdinaryMeshes(input, current, config, changed, progress)
@@ -255,14 +256,23 @@ internal class WorkspacePreviewBuilder(
         return before.replaysLegacy || config.rigEdits.authoringJournal.size > before.authoringJournal.size
     }
 
-    private fun hasOrdinaryMeshVertexEdits(overlay: io.github.psd2live.document.RigEditOverlay, changed: Set<String>): Boolean {
+    private fun hasOrdinaryMeshVertexEdits(
+        overlay: io.github.psd2live.document.RigEditOverlay,
+        changed: Set<String>,
+        knownIds: Set<String> = emptySet(),
+    ): Boolean {
         if (io.github.psd2live.core.MeshGenerationBaseline.present(overlay)) return true
         val addressed = io.github.psd2live.core.SkeletonCanvasSkin.addressedCounts(overlay).keys
         fun matchesChanged(id: String): Boolean =
-            id in changed || "artmesh_$id" in changed || id.removePrefix("artmesh_") in changed
+            io.github.psd2live.core.LegacyMeshIdLookup.matches(changed, id, knownIds)
         if (addressed.any(::matchesChanged)) return true
         return overlay.authoringJournal.any { command ->
             val op = command["op"]?.jsonPrimitive?.contentOrNull
+            if (op == "canvas_glue_edit") {
+                val meshA = command["mesh_a"]?.jsonPrimitive?.contentOrNull
+                val meshB = command["mesh_b"]?.jsonPrimitive?.contentOrNull
+                return@any (meshA != null && matchesChanged(meshA)) || (meshB != null && matchesChanged(meshB))
+            }
             val targetId = when (op) {
                 "canvas_topology", io.github.psd2live.core.RasterMeshJournal.OP -> command["id"]?.jsonPrimitive?.contentOrNull
                 io.github.psd2live.core.VertexGroupJournal.PUT,

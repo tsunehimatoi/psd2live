@@ -101,7 +101,8 @@ private val RigEditOverlay.deferredPanelIds: Set<String> get() = deferredPanelId
 }
 
 private val RigEditOverlay.stubTolerance: java.util.IdentityHashMap<JsonObject, Set<String>> get() =
-	stubToleranceCache.getOrPut(this) { StubTolerance.of(authoringJournal) }
+	if (!StubTolerance.isEnabledFor(this)) StubTolerance.EMPTY
+	else stubToleranceCache.getOrPut(this) { StubTolerance.of(authoringJournal, checkpointIndex) }
 
 fun RigEditOverlay.applyTo(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None): PuppetModel = replay(base, authoredOnly = false, skins).model
 internal fun RigEditOverlay.applyToReporting(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None): GeneratedOverrides.Outcome = replay(base, authoredOnly = false, skins)
@@ -112,21 +113,40 @@ private fun RigEditOverlay.replay(base: PuppetModel, authoredOnly: Boolean, skin
 	if (authoredOnly) return GeneratedOverrides.Outcome(authored.model, emptyList(), authored.notes)
 	return finish(authored.model, authored.notes)
 }
+private fun prepareAnchoredCommandForReplay(model: PuppetModel, command: JsonObject): JsonObject =
+	when (command["op"]?.jsonPrimitive?.contentOrNull) {
+		"path_put" -> {
+			val targetRaw = command["target"]?.jsonPrimitive?.contentOrNull
+			val meshId = targetRaw?.takeIf { it.startsWith("mesh:") }?.removePrefix("mesh:")
+				?: command["drawable_id"]?.jsonPrimitive?.contentOrNull
+			val mesh = meshId?.let { model.findDrawable(it)?.mesh }
+			if (mesh != null && !MeshSpatialResampler.isPathPutValidForMesh(command, mesh)) {
+				MeshSpatialResampler.rebindPathPutCommand(command, mesh) ?: command
+			} else command
+		}
+		"set" -> {
+			val targetRaw = command["target"]?.jsonPrimitive?.contentOrNull
+			val ref = targetRaw?.let { runCatching { RigAuthoringJournal.target(model, it) }.getOrNull() }
+			val mesh = if (ref?.kind == RigTargetKind.ART_MESH) model.findDrawable(ref.id)?.mesh else null
+			if (mesh != null) {
+				MeshSpatialResampler.resampleSetCommandForMesh(command, mesh) ?: command
+			} else command
+		}
+		else -> command
+	}
+
 private fun RigEditOverlay.replayEntry(state: ReplayState, command: JsonObject, skins: PrimitiveSkins): ReplayState {
 	val model = state.model
 	return try {
 		ReplayState(when (command["op"]?.jsonPrimitive?.contentOrNull) {
 			"structure" -> RigStructureEdits.replay(model, command.getValue("edits").jsonArray.map { it.jsonObject }.filterNot(::generatedPanelEdit))
 			GeneratedOverrides.OP -> model
-			else -> RigAuthoringJournal.replay(model, command, skins)
+			else -> RigAuthoringJournal.replay(model, prepareAnchoredCommandForReplay(model, command), skins)
 		}, state.notes)
 	} catch (failure: java.util.concurrent.CancellationException) { throw failure } catch (failure: RuntimeException) {
 		val index = authoringJournal.indexOfFirst { it === command }.coerceAtLeast(0)
-		val stubs = stubTolerance[command]
-		if (stubs != null && StubTolerance.onlyStubs(model, command, stubs)) {
-			return ReplayState(model, state.notes + SupersededEntryNote(index,
-				command["op"]?.jsonPrimitive?.contentOrNull.orEmpty(), StubTolerance.targets(model, command, stubs).sorted(),
-				failure.message ?: failure.javaClass.simpleName))
+		StubTolerance.tryRecoverSupersededEntry(this, model, command, index, failure) { stubTolerance }?.let { note ->
+			return ReplayState(model, state.notes + note)
 		}
 		if (checkpointIndex < 0 && meshSeeds.isEmpty()) {
 			LegacyUncheckpointedDriftIsolation.recoverJournalEntry(model, command, skins, failure, index, state.notes)?.let { (recovered, note) ->
@@ -224,7 +244,7 @@ internal fun RigEditOverlay.appendedTo(previous: RigEditOverlay, authored: Autho
 		for (command in added) model = when (command["op"]?.jsonPrimitive?.contentOrNull) {
 			"structure" -> RigStructureEdits.replay(model, command.getValue("edits").jsonArray.map { it.jsonObject }.filterNot(::generatedPanelEdit))
 			GeneratedOverrides.OP -> model
-			else -> RigAuthoringJournal.replay(model, command)
+			else -> RigAuthoringJournal.replay(model, prepareAnchoredCommandForReplay(model, command))
 		}
 		return AuthoredRig(authored.rig.copy(puppet = model), authored.visibilityTargets).withJournalMeshes(added)
 	}
@@ -776,9 +796,55 @@ internal fun <TForm> findCellAtCoordinate(
 	return grid.cellsByLinearIndex[linear]
 }
 
+/**
+ * Single shared resolver for legacy `artmesh_` mesh ID aliases.
+ *
+ * Always prefers an exact ID match first. Falls back to the single legacy `artmesh_` alias
+ * (adding or stripping one `artmesh_` prefix) only when unambiguous and non-colliding with
+ * other distinct IDs in the known mesh universe.
+ */
+internal object LegacyMeshIdLookup {
+	const val LEGACY_PREFIX = "artmesh_"
+
+	fun legacyAliasOf(id: String): String? {
+		if (id.isEmpty()) return null
+		return if (id.startsWith(LEGACY_PREFIX)) {
+			id.removePrefix(LEGACY_PREFIX).takeIf { it.isNotEmpty() }
+		} else {
+			"$LEGACY_PREFIX$id"
+		}
+	}
+
+	fun findDrawable(drawables: List<Drawable>, id: String): Drawable? {
+		drawables.firstOrNull { it.id.raw == id }?.let { return it }
+		val alias = legacyAliasOf(id) ?: return null
+		var match: Drawable? = null
+		for (drawable in drawables) {
+			if (drawable.id.raw == alias) {
+				if (match != null) return null
+				match = drawable
+			}
+		}
+		return match
+	}
+
+	fun <V> lookup(map: Map<String, V>, id: String, knownIds: Set<String> = emptySet()): V? {
+		if (id in map) return map[id]
+		val alias = legacyAliasOf(id) ?: return null
+		if (id in knownIds && alias in knownIds) return null
+		return map[alias]
+	}
+
+	fun matches(targets: Set<String>, id: String, knownIds: Set<String> = emptySet()): Boolean {
+		if (id in targets) return true
+		val alias = legacyAliasOf(id) ?: return false
+		if (id in knownIds && alias in knownIds) return false
+		return alias in targets
+	}
+}
+
 internal fun PuppetModel.findDrawable(id: String): Drawable? =
-	drawables.firstOrNull { it.id.raw == id }
-		?: drawables.firstOrNull { it.id.raw == "artmesh_$id" || it.id.raw.removePrefix("artmesh_") == id }
+	LegacyMeshIdLookup.findDrawable(drawables, id)
 
 internal fun PuppetModel.withReplacedChannelGrids(owner: KeyformOwner, channelGrids: ChannelGrids): PuppetModel =
 	when (owner) {

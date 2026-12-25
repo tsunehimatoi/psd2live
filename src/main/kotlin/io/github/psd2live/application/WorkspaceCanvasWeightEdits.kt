@@ -144,10 +144,18 @@ internal object WorkspaceCanvasWeightEdits {
         }
         val id = requested ?: generateSequence(0) { it + 1 }.map { "Glue_${a.raw}_${b.raw}_$it" }
             .first { candidate -> model.glues.none { it.id == candidate } }
+        val sortedA = hitsA.sorted()
+        val sortedB = hitsB.sorted()
+        val meshAPositions = model.drawables.single { it.id == a }.mesh!!.positions
+        val meshBPositions = model.drawables.single { it.id == b }.mesh!!.positions
+        val anchorsA = MeshSpatialResampler.captureVertexAnchors(sortedA, meshAPositions)
+        val anchorsB = MeshSpatialResampler.captureVertexAnchors(sortedB, meshBPositions)
         return buildJsonObject {
             put("op", "canvas_glue_edit"); put("id", id); put("action", action)
             put("mesh_a", a.raw); put("mesh_b", b.raw)
-            put("hits_a", JsonArray(hitsA.sorted().map(::JsonPrimitive))); put("hits_b", JsonArray(hitsB.sorted().map(::JsonPrimitive)))
+            put("hits_a", JsonArray(sortedA.map(::JsonPrimitive))); put("hits_b", JsonArray(sortedB.map(::JsonPrimitive)))
+            if (anchorsA.isNotEmpty()) put(MeshSpatialResampler.HITS_A_ANCHORS_KEY, JsonArray(anchorsA.map(::JsonPrimitive)))
+            if (anchorsB.isNotEmpty()) put(MeshSpatialResampler.HITS_B_ANCHORS_KEY, JsonArray(anchorsB.map(::JsonPrimitive)))
             put("distance", request["distance"] ?: JsonPrimitive(40f))
             put("weight_mode", request["weight_mode"] ?: JsonPrimitive("balance"))
             put("delta", request["delta"] ?: JsonPrimitive(0.35f))
