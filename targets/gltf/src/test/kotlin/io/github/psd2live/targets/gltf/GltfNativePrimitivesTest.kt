@@ -8,6 +8,7 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -360,6 +361,74 @@ class GltfNativePrimitivesTest {
 		// Apply IBM to world point (0, 1.3 - 0.2) = (0, 1.1) which is local +X = (0.1, 0) -> (0.1, 0)
 		assertEquals(0.1f, ia * 0f + ib * 1.1f + itx, 1e-4f)
 		assertEquals(0f, ic * 0f + id * 1.1f + ity, 1e-4f)
+	}
+
+	@Test fun recordsSkinningLossWhenVertexExceedsFourBoneWeightsAndGuardsJointIndexOverflow() {
+		val rest = floatArrayOf(10f, 10f, 90f, 10f, 90f, 90f, 10f, 90f)
+		val uvs = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
+		val bones = (0 until 5).map { i ->
+			Bone(id = "bone_$i", name = "B$i", restX = 50f, restY = 50f, length = 10f)
+		}
+		val ir = RigIR(
+			canvas = Canvas(100f, 100f),
+			parameters = emptyList(),
+			bones = bones,
+			meshes = listOf(
+				Mesh(
+					id = "five_bone_mesh", name = "FiveBone", parent = null,
+					geometry = MeshGeometry(Floats.values(*rest), Floats.values(*uvs), Ints.values(0, 1, 2, 0, 2, 3)),
+					offsets = null, page = 0,
+					influences = bones.mapIndexed { idx, b ->
+						val w = if (idx == 0) 0.4f else 0.15f
+						DeformInfluence(InfluenceSource.Bone(b.id), Floats.values(w, 0.2f, 0.2f, 0.2f), InfluenceBlendMode.SKIN_LBS)
+					},
+				),
+			),
+			textures = Textures(pages = listOf(TexturePage(2, 2, png()))),
+		)
+		val eval = object : GeometryEvaluator {
+			override fun open(ir: RigIR): GeometrySession = object : GeometrySession {
+				override fun evaluate(parameters: Map<String, Float>) = PoseGeometry(
+					positions = mapOf("five_bone_mesh" to rest),
+					opacity = mapOf("five_bone_mesh" to 1f),
+					drawOrder = mapOf("five_bone_mesh" to 500f),
+				)
+				override fun close() {}
+			}
+		}
+		val report = Compiler.export(GltfTarget(eval), ir, ExportOptions("five", settings = mapOf("sample_pairs" to "0"))) { _, _ -> }
+		val skinLoss = report.losses.firstOrNull { it.objectId == "five_bone_mesh" && it.feature == Feature.SKINNING && it.handling == Handling.APPROXIMATED }
+		assertNotNull(skinLoss, "Expected APPROXIMATED skinning loss when >4 bone weights exist: ${report.losses}")
+		assertTrue("five_bone_mesh" in skinLoss.note && "5" in skinLoss.note, "Loss note should name mesh and max bone count: ${skinLoss.note}")
+
+		// Guard joint index > 0xFFFF (65535) instead of silently truncating via toShort().
+		val overflowBones = (0..0xFFFF).map { i -> Bone(id = "b$i", name = "b$i", restX = 0f, restY = 0f, length = 1f) }
+		val overflowIr = ir.copy(
+			bones = overflowBones,
+			meshes = listOf(
+				Mesh(
+					id = "overflow_mesh", name = "Overflow", parent = null,
+					geometry = MeshGeometry(Floats.values(*rest), Floats.values(*uvs), Ints.values(0, 1, 2, 0, 2, 3)),
+					offsets = null, page = 0,
+					// Partial weight triggers staticJointIndex = 65536 (> 0xFFFF).
+					influences = listOf(DeformInfluence(InfluenceSource.Bone("b0"), Floats.values(0.5f, 0.5f, 0.5f, 0.5f), InfluenceBlendMode.SKIN_LBS)),
+				),
+			),
+		)
+		val overflowEval = object : GeometryEvaluator {
+			override fun open(ir: RigIR): GeometrySession = object : GeometrySession {
+				override fun evaluate(parameters: Map<String, Float>) = PoseGeometry(
+					positions = mapOf("overflow_mesh" to rest),
+					opacity = mapOf("overflow_mesh" to 1f),
+					drawOrder = mapOf("overflow_mesh" to 500f),
+				)
+				override fun close() {}
+			}
+		}
+		val ex = assertFailsWith<IllegalArgumentException> {
+			Compiler.export(GltfTarget(overflowEval), overflowIr, ExportOptions("overflow", settings = mapOf("sample_pairs" to "0"))) { _, _ -> }
+		}
+		assertTrue("65536" in ex.message.orEmpty() || "UNSIGNED_SHORT" in ex.message.orEmpty(), "Unexpected message: ${ex.message}")
 	}
 
 	private fun Any?.num() = (this as Number).toDouble()

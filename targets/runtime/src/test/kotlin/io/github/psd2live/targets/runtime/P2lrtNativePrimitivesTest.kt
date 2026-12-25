@@ -11,6 +11,7 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -296,6 +297,129 @@ class P2lrtNativePrimitivesTest {
 				}
 			}
 		}
+	}
+
+	@Test
+	fun chainedDynamicGlueLiftingFailsFastAtTermCapInsteadOfExponentialBlowup() {
+		val params = (0 until 12).map { i -> Parameter("Gate$i", "Gate$i", 0f, 1f, 0f) }
+		val geo = MeshGeometry(
+			positions = Floats.values(0f, 0f, 20f, 0f, 20f, 20f),
+			uvs = Floats.values(0f, 0f, 1f, 0f, 1f, 1f),
+			indices = Ints.values(0, 1, 2),
+		)
+		val meshA = Mesh("MA", "MeshA", null, geometry = geo, offsets = null)
+		val meshB = Mesh("MB", "MeshB", null, geometry = geo, offsets = null)
+		val glues = params.mapIndexed { i, p ->
+			Glue(
+				id = "DynGlue$i",
+				meshA = "MA",
+				meshB = "MB",
+				pairs = listOf(GluePair(0, 0, 0.5f, 0.5f)),
+				channels = mapOf(
+					Channel.GLUE_INTENSITY to KeyGrid(
+						listOf(KeyAxis(p.id, Floats.values(0f, 1f))),
+						listOf(
+							KeyCell(Ints.values(0), ChannelValue.Scalar(0f)),
+							KeyCell(Ints.values(1), ChannelValue.Scalar(1f)),
+						),
+					),
+				),
+				intensity = 1f,
+			)
+		}
+		val ir = RigIR(
+			canvas = Canvas(100f, 100f),
+			parameters = params,
+			meshes = listOf(meshA, meshB),
+			glues = glues,
+		).withDerivedRenderRoot()
+
+		val ex = assertFailsWith<IllegalStateException> {
+			P2lrt.liftLegacyGlues(ir)
+		}
+		assertTrue(
+			P2lrt.MAX_LEGACY_LIFT_TERMS_PER_VERTEX.toString() in ex.message.orEmpty() && "MA" in ex.message.orEmpty(),
+			"Expected clear term-cap diagnostic naming cap and mesh, got: ${ex.message}",
+		)
+	}
+
+	@Test
+	fun colliderFilteringKeepsStandaloneCollidersWithHashAndDropsOrphanedSimulationColliders() {
+		val geo = MeshGeometry(
+			positions = Floats.values(0f, 0f, 20f, 0f, 20f, 20f),
+			uvs = Floats.values(0f, 0f, 1f, 0f, 1f, 1f),
+			indices = Ints.values(0, 1, 2),
+		)
+		fun minimalSim(id: String, targetMesh: String, colliders: List<String>) = SimulationIR(
+			id = id,
+			fps = 60f,
+			substeps = 2,
+			gravityX = 0f,
+			gravityY = -1f,
+			windX = 0f,
+			windY = 0f,
+			pinCompliance = 0f,
+			targets = listOf(SimTarget(targetMesh, 3)),
+			particles = SimParticles(
+				invMass = Floats.values(0f, 1f, 1f),
+				damping = Floats.values(0.9f, 0.9f, 0.9f),
+				windFactor = Floats.values(1f, 1f, 1f),
+				pinWeight = Floats.values(1f, 0f, 0f),
+				goalCompliance = Floats.values(0f, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+				goalOffsetX = Floats.values(0f, 0f, 0f),
+				goalOffsetY = Floats.values(0f, 0f, 0f),
+				anchorMesh = listOf("", "", ""),
+				anchorVertex = Ints.values(0, 0, 0),
+			),
+			stretch = SimStretch(Ints.Empty, Ints.Empty, Floats.Empty, Floats.Empty, Floats.Empty),
+			triangles = SimTriangles(Ints.Empty, Ints.Empty, Ints.Empty, Floats.Empty),
+			bends = SimBends(Ints.Empty, Ints.Empty, Floats.Empty),
+			welds = SimWelds(Ints.Empty, Ints.Empty, Floats.Empty, Floats.Empty, Floats.Empty),
+			longRange = SimLongRange(Ints.Empty, Ints.Empty, Floats.Empty),
+			parameters = emptyList(),
+			physicsGroups = emptyList(),
+			statics = emptyList(),
+			colliders = colliders,
+		)
+
+		val ir = RigIR(
+			canvas = Canvas(100f, 100f),
+			parameters = emptyList(),
+			meshes = listOf(Mesh("M_live", "Live", null, geometry = geo, offsets = null)),
+			advanced = AdvancedIR(
+				simulations = listOf(
+					minimalSim("SimKeep", "M_live", listOf("SimKeep#0")),
+					minimalSim("SimDrop", "M_missing", listOf("SimDrop#0", "SimDropPlain")),
+				),
+				colliders = listOf(
+					ColliderIR("SimKeep#0", capsule = false, radiusA = 5f),
+					ColliderIR("SimDrop#0", capsule = false, radiusA = 5f),
+					ColliderIR("SimDropPlain", capsule = false, radiusA = 5f),
+					ColliderIR("collar#1", capsule = false, radiusA = 5f),
+				),
+			),
+		).withDerivedRenderRoot()
+
+		val bytes = P2lrt.write(ir, P2lrt.Options(version = 2, advanced = true))
+		val strs = readStringTable(bytes)
+		val coll = readChunkData(bytes, "COLL")
+		// Extension header: u16 feature, u16 hooks, 5 * u32 counts (all 0 for COLL) = 24 bytes, then u32 colliderCount.
+		val collBuf = ByteBuffer.wrap(coll).order(ByteOrder.LITTLE_ENDIAN)
+		val colliderCount = collBuf.getInt(24)
+		assertEquals(2, colliderCount, "Expected SimKeep#0 and standalone collar#1 only")
+		assertTrue("SimKeep#0" in strs, "Expected surviving simulation collider SimKeep#0")
+		assertTrue("collar#1" in strs, "Expected standalone collider containing '#' to be preserved")
+		assertFalse("SimDrop#0" in strs, "Orphaned simulation collider SimDrop#0 must be dropped")
+		assertFalse("SimDropPlain" in strs, "Orphaned simulation collider without '#' must also be dropped")
+	}
+
+	private fun readStringTable(bytes: ByteArray): List<String> {
+		val data = readChunkData(bytes, "STRS")
+		val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+		val count = buf.getInt(0)
+		val offsets = IntArray(count + 1) { i -> buf.getInt(4 + i * 4) }
+		val base = 4 + (count + 1) * 4
+		return List(count) { i -> String(data, base + offsets[i], offsets[i + 1] - offsets[i], Charsets.UTF_8) }
 	}
 
 	private fun readChunkData(bytes: ByteArray, wantedTag: String): ByteArray {

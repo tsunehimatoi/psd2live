@@ -76,7 +76,7 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 			val bake = ParameterBake(ir, session, linkedPairs = false)
 			losses += bake.crossTermLosses(options.int("sample_pairs", 48))
 			val clips = if (options.flag("clips", true)) ir.clips else emptyList()
-			Writer(ir, meshes, slicesByHost, keepHostWithSlices, bake, session, scale, fps, clips).glb()
+			Writer(ir, meshes, slicesByHost, keepHostWithSlices, bake, session, scale, fps, clips, losses).glb()
 		}
 		return object : LoweredExport {
 			override val losses: List<LossEntry> = losses
@@ -101,6 +101,7 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 		val ir: RigIR, val meshes: List<Mesh>, val slicesByHost: Map<String, List<SurfaceSlice>>,
 		val keepHostWithSlices: Set<String>,
 		val bake: ParameterBake, val session: GeometrySession, val scale: Float, val fps: Float, val clips: List<Clip>,
+		val losses: MutableList<LossEntry>,
 	) {
 		private val binary = ByteArrayOutputStream()
 		private val bufferViews = ArrayList<J>()
@@ -266,6 +267,7 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 			val joints = ShortArray(vCount * 4)
 			val weights = FloatArray(vCount * 4)
 			var usesStaticRoot = false
+			var maxBoneWeights = 0
 			for (v in 0 until vCount) {
 				val map = perVertex[v]
 				val sum = map.values.sum()
@@ -274,12 +276,25 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 					map[staticJointIndex] = residual
 					usesStaticRoot = true
 				}
+				if (map.size > maxBoneWeights) maxBoneWeights = map.size
 				val top4 = map.entries.sortedByDescending { it.value }.take(4)
 				val norm = top4.sumOf { it.value.toDouble() }.toFloat().coerceAtLeast(1e-6f)
 				for (j in top4.indices) {
-					joints[v * 4 + j] = top4[j].key.toShort()
+					val joint = top4[j].key
+					require(joint in 0..0xFFFF) {
+						"glTF skin joint index $joint on mesh ${mesh.id} exceeds UNSIGNED_SHORT range (0..65535)"
+					}
+					joints[v * 4 + j] = joint.toShort()
 					weights[v * 4 + j] = top4[j].value / norm
 				}
+			}
+			if (maxBoneWeights > 4) {
+				losses += LossEntry(
+					objectId = mesh.id,
+					feature = Feature.SKINNING,
+					handling = Handling.APPROXIMATED,
+					note = "Mesh ${mesh.id} has up to $maxBoneWeights bone weights per vertex; glTF JOINTS_0/WEIGHTS_0 keeps the top 4",
+				)
 			}
 			return SkinAttributesResult(uShorts4(joints), floats(weights, 4, "VEC4", bounds = false), usesStaticRoot)
 		}

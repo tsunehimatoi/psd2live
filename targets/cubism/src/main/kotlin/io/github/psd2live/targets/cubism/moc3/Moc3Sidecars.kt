@@ -152,6 +152,10 @@ public object Moc3Sidecars {
 							if (lowered.writtenIds.wrotePart(id)) lowered.writtenIds.partId(id)
 							else id.takeUnless { ir.parts.any { part -> part.id == id } }
 						})
+						"ArtMesh" -> group.copy(ids = group.ids.mapNotNull { id ->
+							if (lowered.writtenIds.wroteDrawable(id)) lowered.writtenIds.drawableId(id)
+							else id.takeUnless { ir.meshes.any { mesh -> mesh.id == id } }
+						})
 						else -> group
 					}
 				},
@@ -161,16 +165,17 @@ public object Moc3Sidecars {
 		return Bundle(files, mocFileName, reported)
 	}
 
-	/** Rewrites [sidecar] naming parameters and parts by the ids the moc was written with. */
+	/** Rewrites [sidecar] naming parameters, parts, and drawables by the ids the moc was written with. */
 	public fun withWrittenIds(sidecar: PassThroughSidecar, ir: RigIR, writtenIds: Moc3WrittenIds): PassThroughSidecar? {
 		val parameters = ir.parameters.associate { it.id to writtenIds.parameterId(it.id) }
 		val parts = ir.parts.associate { it.id to (if (writtenIds.wrotePart(it.id)) writtenIds.partId(it.id) else null) }
+		val drawables = ir.meshes.associate { it.id to (if (writtenIds.wroteDrawable(it.id)) writtenIds.drawableId(it.id) else null) }
 		fun parameter(id: String) = parameters[id] ?: id
 		fun part(id: String): String? = if (id in parts) parts[id] else id
+		fun drawable(id: String): String? = if (id in drawables) drawables[id] else id
 		val root = when (sidecar.kind) {
-			SidecarKind.Physics, SidecarKind.Expression, SidecarKind.Pose, SidecarKind.Motion ->
+			SidecarKind.Physics, SidecarKind.Expression, SidecarKind.Pose, SidecarKind.Motion, SidecarKind.UserData ->
 				runCatching { Json.parseToJsonElement(sidecar.text) as? JsonObject }.getOrNull()
-			else -> null
 		} ?: return sidecar
 		fun JsonObject.withId(id: String): JsonObject = JsonObject(this + ("Id" to JsonPrimitive(id)))
 		fun JsonElement.id(): String? = ((this as? JsonObject)?.get("Id") as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -203,7 +208,28 @@ public object Moc3Sidecars {
 				val dropped = curves.size != (root["Curves"] as? JsonArray).orEmpty().size
 				JsonObject(root + ("Curves" to JsonArray(curves)) + (if (!dropped) emptyMap() else mapOf("Meta" to motionMeta(root["Meta"], curves))))
 			}
-			else -> {
+			SidecarKind.UserData -> if ("UserData" !in root) root else {
+				val originalEntries = (root["UserData"] as? JsonArray).orEmpty()
+				val entries = originalEntries.mapNotNull { entry ->
+					val id = entry.id() ?: return@mapNotNull entry
+					when (((entry as JsonObject)["Target"] as? JsonPrimitive)?.content) {
+						"ArtMesh" -> drawable(id)?.let(entry::withId)
+						"Part" -> part(id)?.let(entry::withId)
+						"Parameter" -> entry.withId(parameter(id))
+						else -> entry
+					}
+				}
+				if (entries.isEmpty() && originalEntries.isNotEmpty()) {
+					null
+				} else {
+					val dropped = entries.size != originalEntries.size
+					JsonObject(
+						root + ("UserData" to JsonArray(entries)) +
+							(if (!dropped) emptyMap() else mapOf("Meta" to userDataMeta(root["Meta"], entries))),
+					)
+				}
+			}
+			SidecarKind.Pose -> {
 				val groups = (root["Groups"] as? JsonArray).orEmpty().mapNotNull { group ->
 					(group as? JsonArray)?.mapNotNull { entry ->
 						val id = entry.id() ?: return@mapNotNull entry
@@ -231,7 +257,20 @@ public object Moc3Sidecars {
 
 	private fun writesModelIds(ir: RigIR, writtenIds: Moc3WrittenIds): Boolean =
 		ir.parameters.all { writtenIds.parameterId(it.id) == it.id } &&
-			ir.parts.all { writtenIds.wrotePart(it.id) && writtenIds.partId(it.id) == it.id }
+			ir.parts.all { writtenIds.wrotePart(it.id) && writtenIds.partId(it.id) == it.id } &&
+			ir.meshes.all { writtenIds.wroteDrawable(it.id) && writtenIds.drawableId(it.id) == it.id }
+
+	private fun userDataMeta(meta: JsonElement?, entries: List<JsonElement>): JsonObject {
+		val totalSize = entries.sumOf { entry ->
+			((entry as? JsonObject)?.get("Value") as? JsonPrimitive)?.takeIf { it.isString }?.content?.encodeToByteArray()?.size ?: 0
+		}
+		return JsonObject(
+			(meta as? JsonObject).orEmpty() + mapOf(
+				"UserDataCount" to JsonPrimitive(entries.size),
+				"TotalUserDataSize" to JsonPrimitive(totalSize),
+			),
+		)
+	}
 
 	private fun motionMeta(meta: JsonElement?, curves: List<JsonElement>): JsonObject {
 		var segments = 0

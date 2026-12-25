@@ -1088,4 +1088,63 @@ class CubismLoweringRegressionTest {
 			"v4.2 export must report stripped ExtendedBlendShapes on seam records: notices=${report.notices}",
 		)
 	}
+
+	@Test
+	fun influenceBakeFallbackEmitsKeyformAxesTruncatedWhenExceedingThreeGridAxes() {
+		val params = (1..4).map { i -> Parameter("P$i", "P$i", -1f, 1f, 0f) }
+		val rotChain = params.mapIndexed { idx, p ->
+			Deformer.Rotation(
+				id = "Rot$idx",
+				name = "Rot$idx",
+				parent = if (idx == 0) null else "Rot${idx - 1}",
+				part = "PartMain",
+				baseAngle = 0f,
+				pivot = KeyGrid(
+					listOf(KeyAxis(p.id, Floats.values(-1f, 0f, 1f))),
+					listOf(
+						KeyCell(Ints.values(0), Pivot(0f, 0f, -10f, 1f)),
+						KeyCell(Ints.values(1), Pivot(0f, 0f, 0f, 1f)),
+						KeyCell(Ints.values(2), Pivot(0f, 0f, 10f, 1f)),
+					),
+				),
+			)
+		}
+		val mesh = Mesh(
+			id = "InfluencedMesh",
+			name = "InfluencedMesh",
+			parent = null,
+			geometry = MeshGeometry(
+				positions = Floats.values(0f, 0f, 40f, 0f, 40f, 40f, 0f, 40f),
+				uvs = Floats.values(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f),
+				indices = Ints.values(0, 1, 2, 0, 2, 3),
+			),
+			offsets = null,
+			page = 0,
+			influences = listOf(
+				DeformInfluence(
+					source = InfluenceSource.DeformerChain("Rot3"),
+					weights = Floats.values(1f, 1f, 1f, 1f),
+					blendMode = InfluenceBlendMode.WEIGHTED_SUM,
+				),
+			),
+		)
+		val ir = RigIR(
+			canvas = Canvas(256f, 256f),
+			parameters = params,
+			parts = listOf(Part("PartMain", "Main", listOf(ChildRef.MeshRef("InfluencedMesh")))),
+			rootChildren = listOf(ChildRef.PartRef("PartMain")),
+			deformers = rotChain,
+			meshes = listOf(mesh),
+		).withDerivedRenderRoot()
+
+		val notices = ArrayList<ExportNotice>()
+		CubismInfluenceBakeFallback.lower(ir, RuntimeTarget.Cubism50, notices)
+		val trunc = notices.filterIsInstance<ExportNotice.UnsupportedChange>()
+			.firstOrNull { it.subject == "InfluencedMesh" && it.reason is ExportNoticeReason.KeyformAxesTruncated }
+		assertTrue(trunc != null, "Expected KeyformAxesTruncated notice from CubismInfluenceBakeFallback, got $notices")
+		val reason = trunc.reason as ExportNoticeReason.KeyformAxesTruncated
+		assertEquals(3, reason.maxAxes)
+		assertEquals(1, reason.droppedParameterIds.size)
+		assertEquals(ExportEntityCategory.Drawable, trunc.category)
+	}
 }

@@ -86,7 +86,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 			if (opacityVaries(meshes, bake)) losses += LossEntry("*", Feature.TIMELINE, Handling.DROPPED,
 				note = "Opacity curves are not written; each mesh keeps its rest opacity")
 			val clips = if (options.flag("clips", true)) ir.clips else emptyList()
-			Document(options.baseName, ir, meshes, slicesByHost, keepHostWithSlices, pages, bake, session, scale, fps, clips)
+			Document(options.baseName, ir, meshes, slicesByHost, keepHostWithSlices, pages, bake, session, scale, fps, clips, losses)
 		}
 		val script = UnityTarget::class.java.getResourceAsStream("/unity/Psd2LiveUnityImporter.cs")?.readBytes()
 			?: error("Unity importer script is missing from resources")
@@ -145,6 +145,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 		val keepHostWithSlices: Set<String>,
 		val pages: List<Int>, val bake: ParameterBake, val session: GeometrySession,
 		val scale: Float, val fps: Float, val clips: List<Clip>,
+		val losses: MutableList<LossEntry>,
 	) {
 		private val pageIndex = pages.withIndex().associate { it.value to it.index }
 		private val rest = bake.rest
@@ -273,16 +274,26 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 			if (perVertex.all { it.isEmpty() }) return null
 			val indices = IntArray(vCount * 4)
 			val weights = FloatArray(vCount * 4)
+			var maxBoneWeights = 0
 			for (v in 0 until vCount) {
 				val map = perVertex[v]
 				val sum = map.values.sum()
 				if (sum <= 1e-5f) map[0] = 1f else if (sum < 1f - 1e-4f) map.merge(0, 1f - sum, Float::plus)
+				if (map.size > maxBoneWeights) maxBoneWeights = map.size
 				val top4 = map.entries.sortedByDescending { it.value }.take(4)
 				val norm = top4.sumOf { it.value.toDouble() }.toFloat().coerceAtLeast(1e-6f)
 				for (j in top4.indices) {
 					indices[v * 4 + j] = top4[j].key
 					weights[v * 4 + j] = top4[j].value / norm
 				}
+			}
+			if (maxBoneWeights > 4) {
+				losses += LossEntry(
+					objectId = mesh.id,
+					feature = Feature.SKINNING,
+					handling = Handling.APPROXIMATED,
+					note = "Mesh ${mesh.id} has up to $maxBoneWeights bone weights per vertex; Unity BoneWeight keeps the top 4",
+				)
 			}
 			return MeshSkin(indices, weights)
 		}

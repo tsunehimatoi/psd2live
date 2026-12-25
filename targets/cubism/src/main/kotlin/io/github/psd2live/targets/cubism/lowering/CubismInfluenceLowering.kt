@@ -16,7 +16,9 @@ import io.github.psd2live.format.model.MeshOffsets
 import io.github.psd2live.format.model.MeshShape
 import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.targets.cubism.ExportEntityCategory
 import io.github.psd2live.targets.cubism.ExportNotice
+import io.github.psd2live.targets.cubism.ExportNoticeReason
 import io.github.psd2live.targets.cubism.RuntimeFeature
 import io.github.psd2live.targets.cubism.RuntimeTarget
 import io.github.psd2live.format.eval.IrDeformationEvaluator
@@ -163,7 +165,7 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 
 		val bakedMeshes = ir.meshes.map { mesh ->
 			if (mesh.influences.isEmpty()) return@map mesh
-			bakeSingleMesh(ir, mesh, paramsById, defaults, supportsBlendShapes, ::collectDeformerChainParams, ::collectKeysForParam)
+			bakeSingleMesh(ir, mesh, paramsById, defaults, supportsBlendShapes, ::collectDeformerChainParams, ::collectKeysForParam, notices)
 		}
 
 		return LoweredInfluences(
@@ -206,6 +208,7 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 		collectKeysForParam: (String, Mesh) -> FloatArray = { pid, m ->
 			defaultCollectKeysForParam(ir, paramsById, pid, m)
 		},
+		notices: MutableList<ExportNotice> = ArrayList(),
 	): Mesh {
 		val geo = mesh.geometry ?: return mesh.copy(influences = emptyList())
 		val base = geo.positions.shared()
@@ -255,7 +258,20 @@ internal object CubismInfluenceBakeFallback : CubismInfluenceStrategy {
 		} else {
 			emptySet()
 		}
-		val gridParams = relevantParams.filter { it !in blendParams }.take(MAX_GRID_AXES)
+		val candidateGridParams = relevantParams.filter { it !in blendParams }
+		val gridParams = candidateGridParams.take(MAX_GRID_AXES)
+		if (candidateGridParams.size > MAX_GRID_AXES) {
+			notices.add(
+				ExportNotice.UnsupportedChange(
+					category = ExportEntityCategory.Drawable,
+					subject = mesh.id,
+					reason = ExportNoticeReason.KeyformAxesTruncated(
+						droppedParameterIds = candidateGridParams.drop(MAX_GRID_AXES),
+						maxAxes = MAX_GRID_AXES,
+					),
+				),
+			)
+		}
 		val restDeltas = deltasFor(evalIrNoShapes, emptyMap())
 
 		val newOffsets: KeyGrid<MeshOffsets>? = if (gridParams.isEmpty()) {

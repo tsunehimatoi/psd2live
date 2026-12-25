@@ -11,6 +11,7 @@ import io.github.psd2live.targets.cubism.moc3.export.Moc3Export
 import io.github.psd2live.targets.cubism.moc3.format.Moc3
 import io.github.psd2live.targets.cubism.moc3.format.json.FileReferences
 import io.github.psd2live.targets.cubism.moc3.format.json.Model3Group
+import io.github.psd2live.targets.cubism.moc3.format.json.Model3HitArea
 import io.github.psd2live.targets.cubism.moc3.format.json.Model3Json
 import io.github.psd2live.targets.cubism.moc3.format.moc.MocVersion
 import kotlinx.serialization.json.*
@@ -249,5 +250,92 @@ class Moc3SidecarIdsTest {
 			.filter { it.reason is ExportNoticeReason.IdTruncated || it.reason is ExportNoticeReason.IdTruncatedAndDisambiguated }
 		assertTrue(truncationNotices.isNotEmpty())
 		assertTrue(truncationNotices.all { Moc3Target.loss(it).handling == Handling.APPROXIMATED })
+	}
+
+	@Test fun truncatedAndOmittedDrawableIdsRewriteUserDataDisplayInfoAndModel3Sidecars() {
+		val longMeshId = "ArtMesh_" + "D".repeat(70)
+		val meshGeo = MeshGeometry(
+			Floats.wrap(floatArrayOf(0f, 0f, 8f, 0f, 0f, 4f)),
+			Floats.wrap(floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f)),
+			Ints.wrap(intArrayOf(0, 1, 2)),
+		)
+		val meshes = listOf(
+			Mesh(id = longMeshId, name = "LongDrawable", parent = null, blend = ColorBlend.NORMAL, geometry = meshGeo, offsets = null, page = 0),
+			Mesh(id = "mesh-guide", name = "GuideDrawable", parent = null, blend = ColorBlend.NORMAL, geometry = meshGeo, offsets = null, page = 0),
+		)
+		// Parameters and parts all fit within 63 bytes; ONLY the drawable ID is truncated (and one drawable is omitted).
+		val parts = listOf(
+			Part(id = "PartA", name = "A", children = listOf(ChildRef.MeshRef(longMeshId))),
+			Part(id = "PartGuide", name = "Guide", children = listOf(ChildRef.MeshRef("mesh-guide")), sketch = true),
+		)
+		val model = restMeshesToCanvasSpace(
+			RigIR(
+				canvas = Canvas(64f, 64f),
+				parameters = listOf(Parameter("ParamA", "A", -1f, 1f, 0f)),
+				parts = parts,
+				rootChildren = parts.map { ChildRef.PartRef(it.id) },
+				meshes = meshes,
+				renderRoot = RenderGroup(
+					null,
+					RigIR.DEFAULT_DRAW_ORDER,
+					listOf(
+						RenderGroup("PartA", RigIR.DEFAULT_DRAW_ORDER, listOf(RenderMesh(longMeshId))),
+						RenderGroup("PartGuide", RigIR.DEFAULT_DRAW_ORDER, listOf(RenderMesh("mesh-guide"))),
+					),
+				),
+			),
+		)
+		val userDataSidecar = sidecar(
+			Moc3Sidecars.SidecarKind.UserData,
+			"m.userdata3.json",
+			"""{"Version":3,"Meta":{"UserDataCount":2,"TotalUserDataSize":13},"UserData":[""" +
+				"""{"Target":"ArtMesh","Id":"$longMeshId","Value":"tap:head"},""" +
+				"""{"Target":"ArtMesh","Id":"mesh-guide","Value":"guide"}]}""",
+		)
+		val source = Model3Json(
+			version = 3,
+			fileReferences = FileReferences("m.moc3", emptyList()),
+			groups = listOf(Model3Group("ArtMesh", "Drawables", listOf(longMeshId, "mesh-guide"))),
+			hitAreas = listOf(Model3HitArea("Head", longMeshId), Model3HitArea("Guide", "mesh-guide")),
+		)
+		val bundle = Moc3Sidecars.bundle(
+			model,
+			"m",
+			pages = emptyList(),
+			canvasToParentSpace = canvasToParentSpaceFor(model),
+			sidecars = listOf(userDataSidecar),
+			source = source,
+		)
+		val files = bundle.files.associate { it.name to it.bytes }
+		val writtenDrawable = Moc3.read(files.getValue("m.moc3")).artMeshes.single().id
+		assertNotEquals(longMeshId, writtenDrawable)
+
+		// Pass-through UserData sidecar must rewrite truncated ArtMesh ID, drop unwritten ArtMesh entry, and update Meta.
+		val userData = Moc3.readUserData3(files.getValue("m.userdata3.json").decodeToString())
+		assertEquals(listOf(writtenDrawable to "tap:head"), userData.userData.map { it.id to it.value })
+		assertEquals(1, userData.meta.userDataCount)
+		assertEquals("tap:head".encodeToByteArray().size, userData.meta.totalUserDataSize)
+
+		// DisplayInfo and Model3 manifest must reference the truncated drawable ID and omit the unwritten guide drawable.
+		assertEquals(listOf(writtenDrawable), Moc3.readCdi3(files.getValue("m.cdi3.json").decodeToString()).drawables.orEmpty().map { it.id })
+		val manifest = Moc3.readModel3(files.getValue("m.model3.json").decodeToString())
+		assertEquals(listOf(Model3HitArea("Head", writtenDrawable)), manifest.hitAreas)
+		assertEquals(listOf(Model3Group("ArtMesh", "Drawables", listOf(writtenDrawable))), manifest.groups)
+
+		// Pass-through UserData targeting only unwritten drawables is omitted completely along with its manifest reference.
+		val onlyGuideUserData = sidecar(
+			Moc3Sidecars.SidecarKind.UserData,
+			"m.userdata3.json",
+			"""{"Version":3,"Meta":{"UserDataCount":1,"TotalUserDataSize":5},"UserData":[{"Target":"ArtMesh","Id":"mesh-guide","Value":"guide"}]}""",
+		)
+		val prunedBundle = Moc3Sidecars.bundle(
+			model,
+			"m",
+			pages = emptyList(),
+			canvasToParentSpace = canvasToParentSpaceFor(model),
+			sidecars = listOf(onlyGuideUserData),
+		)
+		assertNull(prunedBundle.files.firstOrNull { it.name == "m.userdata3.json" })
+		assertNull(Moc3.readModel3(prunedBundle.files.single { it.name == "m.model3.json" }.bytes.decodeToString()).fileReferences.userData)
 	}
 }

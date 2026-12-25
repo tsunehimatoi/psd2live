@@ -2,8 +2,10 @@ package io.github.psd2live.targets.unity
 
 import io.github.psd2live.format.compile.Compiler
 import io.github.psd2live.format.compile.ExportOptions
+import io.github.psd2live.format.compile.Feature
 import io.github.psd2live.format.compile.GeometryEvaluator
 import io.github.psd2live.format.compile.GeometrySession
+import io.github.psd2live.format.compile.Handling
 import io.github.psd2live.format.compile.PngEncoder
 import io.github.psd2live.format.compile.PoseGeometry
 import io.github.psd2live.format.model.Bytes
@@ -275,6 +277,54 @@ class UnityTargetTest {
 		assertClose(-15.0, bPiv["rotation"].num())
 		assertClose(1.5, bPiv["scaleX"].num())
 		assertClose(1.5, bPiv["scaleY"].num())
+	}
+
+	@Test fun recordsSkinningLossWhenVertexExceedsFourBoneWeights() {
+		val png = PngEncoder.encode(2, 2, intArrayOf(0xFFFF0000.toInt(), 0xFF00FF00.toInt(), 0xFF0000FF.toInt(), 0xFFFFFFFF.toInt()))
+		val bones = (0 until 5).map { i ->
+			io.github.psd2live.format.model.Bone(id = "bone_$i", name = "Bone$i", restX = 50f, restY = 50f, length = 10f)
+		}
+		val ir = RigIR(
+			canvas = Canvas(100f, 100f),
+			parameters = emptyList(),
+			bones = bones,
+			meshes = listOf(
+				Mesh(
+					id = "multi_bone_mesh", name = "MultiBone", parent = null,
+					geometry = MeshGeometry(
+						Floats.values(*rest),
+						Floats.values(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f),
+						Ints.values(0, 1, 2, 0, 2, 3),
+					),
+					offsets = null,
+					page = 0,
+					influences = bones.map { b ->
+						io.github.psd2live.format.model.DeformInfluence(
+							source = io.github.psd2live.format.model.InfluenceSource.Bone(b.id),
+							weights = Floats.values(0.2f, 0.2f, 0.2f, 0.2f),
+							blendMode = io.github.psd2live.format.model.InfluenceBlendMode.SKIN_LBS,
+						)
+					},
+				),
+			),
+			textures = Textures(pages = listOf(TexturePage(2, 2, Bytes.wrap(png)))),
+		)
+		val eval = object : GeometryEvaluator {
+			override fun open(ir: RigIR): GeometrySession = object : GeometrySession {
+				override fun evaluate(parameters: Map<String, Float>) = PoseGeometry(
+					positions = mapOf("multi_bone_mesh" to rest),
+					opacity = mapOf("multi_bone_mesh" to 1f),
+					drawOrder = mapOf("multi_bone_mesh" to 500f),
+				)
+				override fun close() {}
+			}
+		}
+		val report = Compiler.export(UnityTarget(eval), ir, ExportOptions("FiveBones", settings = mapOf("sample_pairs" to "0"))) { _, _ -> }
+		val skinLoss = report.losses.firstOrNull {
+			it.objectId == "multi_bone_mesh" && it.feature == Feature.SKINNING && it.handling == Handling.APPROXIMATED
+		}
+		assertTrue(skinLoss != null, "Expected APPROXIMATED skinning loss when >4 bone weights exist: ${report.losses}")
+		assertTrue("multi_bone_mesh" in skinLoss.note && "5" in skinLoss.note, "Loss note must name mesh and max bone count: ${skinLoss.note}")
 	}
 
 	private fun export(): Map<String, ByteArray> {

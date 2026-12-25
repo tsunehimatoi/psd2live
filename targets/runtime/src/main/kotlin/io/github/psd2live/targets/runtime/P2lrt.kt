@@ -96,6 +96,10 @@ public object P2lrt {
 		}
 
 	private const val LEGACY_LIFT_WEIGHT_EPS: Float = 1e-7f
+	/** Safe upper bound on symbolic terms per vertex when lifting chained dynamic glues. */
+	internal const val MAX_LEGACY_LIFT_TERMS_PER_VERTEX: Int = 256
+	/** Safe upper bound on total symbolic terms across all vertices when lifting legacy glues. */
+	internal const val MAX_LEGACY_LIFT_TOTAL_TERMS: Int = 262_144
 
 	private data class LegacyLiftTermKey(
 		val originMesh: String,
@@ -132,10 +136,12 @@ public object P2lrt {
 		val meshById = ir.meshes.associateBy { it.id }
 		val dynamicChannels = ArrayList<KeyGrid<ChannelValue>>()
 		val state = HashMap<String, HashMap<Int, MutableMap<LegacyLiftTermKey, LegacyLiftTermMeta>>>()
+		var totalTerms = 0
 
 		fun exprOf(meshId: String, vertex: Int): MutableMap<LegacyLiftTermKey, LegacyLiftTermMeta> {
 			val byVertex = state.getOrPut(meshId) { HashMap() }
 			return byVertex.getOrPut(vertex) {
+				totalTerms++
 				LinkedHashMap<LegacyLiftTermKey, LegacyLiftTermMeta>().apply {
 					put(LegacyLiftTermKey(meshId, vertex, emptyList()), LegacyLiftTermMeta(1f, null, -1))
 				}
@@ -148,10 +154,27 @@ public object P2lrt {
 			deltaWeight: Float,
 			groupId: String?,
 			order: Int,
+			targetMesh: String,
+			targetVertex: Int,
+			activeGlueId: String,
+			activeGlueIndex: Int,
+			prevVertexTerms: Int,
 		) {
 			if (abs(deltaWeight) < LEGACY_LIFT_WEIGHT_EPS) return
 			val prev = target[key]
 			if (prev == null) {
+				if (target.size >= MAX_LEGACY_LIFT_TERMS_PER_VERTEX) {
+					throw IllegalStateException(
+						"Legacy glue lifting exceeded maximum $MAX_LEGACY_LIFT_TERMS_PER_VERTEX symbolic terms on mesh '$targetMesh' vertex $targetVertex " +
+							"while lifting glue '$activeGlueId' (index $activeGlueIndex); chained dynamic glues cause exponential expansion",
+					)
+				}
+				if (totalTerms - prevVertexTerms + target.size >= MAX_LEGACY_LIFT_TOTAL_TERMS) {
+					throw IllegalStateException(
+						"Legacy glue lifting exceeded maximum $MAX_LEGACY_LIFT_TOTAL_TERMS total symbolic terms while lifting glue '$activeGlueId' " +
+							"(index $activeGlueIndex) on mesh '$targetMesh' vertex $targetVertex",
+					)
+				}
 				target[key] = LegacyLiftTermMeta(deltaWeight, groupId, order)
 			} else {
 				val nextWeight = prev.weight + deltaWeight
@@ -196,26 +219,29 @@ public object P2lrt {
 					weight: Float,
 				) {
 					if (abs(weight) < LEGACY_LIFT_WEIGHT_EPS) return
+					val byVertex = state.getOrPut(targetMesh) { HashMap() }
+					val prevVertexTerms = byVertex[targetVertex]?.size ?: 0
 					val next = LinkedHashMap<LegacyLiftTermKey, LegacyLiftTermMeta>()
 					if (dynamicChannelId < 0) {
 						val f = weight * staticIntensity
 						val invF = 1f - f
-						for ((k, meta) in selfSnap) mergeInto(next, k, meta.weight * invF, meta.groupId, meta.order)
+						for ((k, meta) in selfSnap) mergeInto(next, k, meta.weight * invF, meta.groupId, meta.order, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
 						for ((k, meta) in otherSnap) {
-							mergeInto(next, k, meta.weight * f, meta.groupId ?: groupId, if (meta.order >= 0) meta.order else glueIndex)
+							mergeInto(next, k, meta.weight * f, meta.groupId ?: groupId, if (meta.order >= 0) meta.order else glueIndex, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
 						}
 					} else {
-						for ((k, meta) in selfSnap) mergeInto(next, k, meta.weight, meta.groupId, meta.order)
+						for ((k, meta) in selfSnap) mergeInto(next, k, meta.weight, meta.groupId, meta.order, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
 						for ((k, meta) in otherSnap) {
 							val nextCh = (k.channelIds + dynamicChannelId).sorted()
-							mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), meta.weight * weight, meta.groupId ?: groupId, if (meta.order >= 0) meta.order else glueIndex)
+							mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), meta.weight * weight, meta.groupId ?: groupId, if (meta.order >= 0) meta.order else glueIndex, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
 						}
 						for ((k, meta) in selfSnap) {
 							val nextCh = (k.channelIds + dynamicChannelId).sorted()
-							mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), -meta.weight * weight, meta.groupId ?: groupId, if (meta.order >= 0) meta.order else glueIndex)
+							mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), -meta.weight * weight, meta.groupId ?: groupId, if (meta.order >= 0) meta.order else glueIndex, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
 						}
 					}
-					state.getOrPut(targetMesh) { HashMap() }[targetVertex] = next
+					byVertex[targetVertex] = next
+					totalTerms = totalTerms - prevVertexTerms + next.size
 				}
 
 				applyUpdate(glue.meshA, pair.a, snapA, snapB, pair.weightA)
@@ -814,8 +840,14 @@ public object P2lrt {
 				sim.targets.all { it.mesh in meshIndex } && sim.particles.anchorMesh.all { it.isEmpty() || it in meshIndex } &&
 					sim.statics.all { st -> st.parameter in parameterIndex && st.offsets.keys.all { it in meshIndex } }
 			}
+			// Keep colliders referenced by any surviving simulation, plus standalone colliders that are not
+			// exclusively owned by a dropped simulation (SimExport lists every simulation-owned collider in
+			// SimulationIR.colliders; standalone colliders are absent from dropped simulations' lists even
+			// if their user-authored ID contains '#').
+			val keptSimColliders = sims.flatMapTo(HashSet()) { it.colliders }
+			val allSimColliders = ir.advanced.simulations.flatMapTo(HashSet()) { it.colliders }
 			val colliders = ir.advanced.colliders.filter { c ->
-				(sims.any { c.id in it.colliders } || '#' !in c.id) &&
+				(c.id in keptSimColliders || c.id !in allSimColliders) &&
 					(c.mesh == null || c.mesh in meshIndex) &&
 					(c.deformer == null || c.deformer in transformIndex)
 			}

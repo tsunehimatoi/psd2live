@@ -21,12 +21,40 @@ public object CapabilityScan {
 		}
 		if (!profile.structure) {
 			losses += LossEntry("*", Feature.STRUCTURE, Handling.BAKED, note = "Rendered to pixels; deformers, parameters and meshes are not kept")
-			if (ir.physics.groups.isNotEmpty() && profile.physics == PhysicsSupport.NONE)
+			if ((ir.physics.groups.isNotEmpty() || ir.advanced.simulations.isNotEmpty()) && profile.physics == PhysicsSupport.NONE)
 				losses += LossEntry("*", Feature.PHYSICS, handling(Feature.PHYSICS, Handling.BAKED), note = "Physics is simulated into the frames")
 			return losses
 		}
 		if (ir.parameters.isNotEmpty() && profile.parameterGrid == 0)
 			losses += LossEntry("*", Feature.PARAMETERS, handling(Feature.PARAMETERS, Handling.BAKED), note = "Parameters become sampled poses or animation")
+		if (!profile.bones) {
+			for (bone in ir.bones) {
+				losses += LossEntry(
+					bone.id,
+					Feature.BONES,
+					handling(Feature.BONES, Handling.BAKED),
+					note = "Native bones are not supported by this target; lowered into deformers or baked",
+				)
+			}
+		}
+		for (mesh in ir.meshes) {
+			if (mesh.influences.isEmpty()) continue
+			if (!profile.skinning) {
+				losses += LossEntry(
+					mesh.id,
+					Feature.SKINNING,
+					handling(Feature.SKINNING, Handling.BAKED),
+					note = "Mesh deform influences are not natively supported by this target and are baked or lowered",
+				)
+			} else if (!profile.warpLattice && mesh.influences.any { it.source is InfluenceSource.DeformerChain }) {
+				losses += LossEntry(
+					mesh.id,
+					Feature.SKINNING,
+					handling(Feature.SKINNING, Handling.BAKED),
+					note = "Deformer-chain mesh influences are not natively supported by this target and are baked into poses",
+				)
+			}
+		}
 		if (!profile.warpLattice) for (warp in ir.deformers.filterIsInstance<Deformer.Warp>())
 			losses += LossEntry(warp.id, Feature.WARP_LATTICE, handling(Feature.WARP_LATTICE, Handling.BAKED), note = "Warp lattice is baked into per-vertex mesh keys")
 		if (profile.parameterGrid > 0) {
@@ -126,6 +154,90 @@ public object CapabilityScan {
 							note = "Motion clip ${clip.name} curve references missing parameter $missingParam")
 					}
 				}
+			}
+		}
+		val supportsRuntimeAdvanced =
+			profile.bones && profile.skinning && profile.warpLattice && profile.parameterGrid > 3 && profile.hitAreas
+		val supportsRuntimePhysics = supportsRuntimeAdvanced && profile.physics != PhysicsSupport.NONE
+		if (!supportsRuntimePhysics) {
+			for (sim in ir.advanced.simulations) {
+				losses += LossEntry(
+					sim.id,
+					Feature.PHYSICS,
+					handling(Feature.PHYSICS, Handling.DROPPED),
+					note = "Soft-body simulation is not supported by this target",
+				)
+			}
+			for (collider in ir.advanced.colliders) {
+				losses += LossEntry(
+					collider.id,
+					Feature.PHYSICS,
+					handling(Feature.PHYSICS, Handling.DROPPED),
+					note = "Simulation collider is not supported by this target",
+				)
+			}
+			for (meshCollider in ir.advanced.meshColliders) {
+				losses += LossEntry(
+					meshCollider.mesh,
+					Feature.PHYSICS,
+					handling(Feature.PHYSICS, Handling.DROPPED),
+					note = "Mesh collider is not supported by this target",
+				)
+			}
+			for (wall in ir.advanced.wallColliders) {
+				losses += LossEntry(
+					wall.id,
+					Feature.PHYSICS,
+					handling(Feature.PHYSICS, Handling.DROPPED),
+					note = "Wall collider is not supported by this target",
+				)
+			}
+		}
+		if (!supportsRuntimeAdvanced) {
+			for (surface in ir.advanced.dynamicSurfaces) {
+				losses += LossEntry(
+					surface.id,
+					Feature.STRUCTURE,
+					handling(Feature.STRUCTURE, Handling.DROPPED),
+					note = "Dynamic surface is not supported by this target",
+				)
+			}
+			for (meshId in ir.advanced.touchPolicies.keys) {
+				losses += LossEntry(
+					meshId,
+					Feature.STRUCTURE,
+					handling(Feature.STRUCTURE, Handling.DROPPED),
+					note = "Touch policy is not supported by this target",
+				)
+			}
+			if (ir.advanced.logicGraph?.isEmpty == false) {
+				losses += LossEntry(
+					"*",
+					Feature.STRUCTURE,
+					handling(Feature.STRUCTURE, Handling.DROPPED),
+					note = "Logic graph is not supported by this target",
+				)
+			}
+		}
+		// Cubism runtime (.moc3) and PSD2Live runtime (.p2lrt/web) carry expression and pose sidecars/chunks;
+		// Cmo3Target (also warpLattice + parameterGrid == 3) emits its own explicit sidecarLosses for them.
+		val supportsSidecarExpressionsAndPose = profile.warpLattice && profile.parameterGrid >= 3
+		if (!supportsSidecarExpressionsAndPose) {
+			for (expr in ir.advanced.expressions) {
+				losses += LossEntry(
+					expr.id,
+					Feature.STRUCTURE,
+					handling(Feature.STRUCTURE, Handling.DROPPED),
+					note = "Expression ${expr.name} is not supported by this target",
+				)
+			}
+			if (ir.advanced.pose != null) {
+				losses += LossEntry(
+					"*",
+					Feature.STRUCTURE,
+					handling(Feature.STRUCTURE, Handling.DROPPED),
+					note = "Pose groups are not supported by this target",
+				)
 			}
 		}
 		ir.textures.pages.forEachIndexed { index, page ->
