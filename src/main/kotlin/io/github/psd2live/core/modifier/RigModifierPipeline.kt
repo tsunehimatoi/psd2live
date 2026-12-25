@@ -41,14 +41,20 @@ internal object RigModifierPipeline {
         }
         val ordinary = ordinaryConfig(config)
         // Mesh-only is a construction input here, not an export gate on the ordinary authored content.
-        val baseKey = listOf(artwork, ordinary, config.meshOnly && stack.instances.none { it.enabled } && stack.appliedCapabilities.isEmpty(), io.github.psd2live.i18n.I18n.currentLanguage)
+        // Ordinary preview geometry/atlas does not depend on rigEdits.landmarks; landmarks are stamped onto the authored IR below.
+        val ordinaryForBase = ordinary.copy(rigEdits = ordinary.rigEdits.copy(landmarks = null))
+        val baseKey = listOf(artwork, ordinaryForBase, config.meshOnly && stack.instances.none { it.enabled } && stack.appliedCapabilities.isEmpty(), io.github.psd2live.i18n.I18n.currentLanguage)
         val retained = pipeline.modifierBase?.takeIf { it.key == baseKey }
         val base = retained?.model ?: RigBuildProfile.stage("modifier author input") {
             pipeline.buildOrdinaryPreview(artwork, ordinary.copy(meshOnly = true),
                 ProgressListener { message, fraction -> progress.update(message, fraction * .8) }, previousAtlas)
         }
         if (retained != null) RigBuildProfile.count("modifier author input cache hits")
-        val input = retained?.input ?: RigIrCompiler.compileAuthored(base.analysis, base.atlas, base.rig, config)
+        val input = retained?.input?.let { savedInput ->
+            val desiredLandmarks = config.rigEdits.landmarks
+            if (savedInput.authoring.landmarks == desiredLandmarks) savedInput
+            else savedInput.copy(authoring = savedInput.authoring.copy(landmarks = desiredLandmarks))
+        } ?: RigIrCompiler.compileAuthored(base.analysis, base.atlas, base.rig, config)
         // A failed binding does not invalidate its immutable ordinary artwork input.
         pipeline.modifierBase = ModifierBaseSnapshot(baseKey, base, input)
         val source = RigModifierSource(bindingAnalysis(base.analysis, base.config), base.atlas, config, base.rig.layerIdByDrawableId,

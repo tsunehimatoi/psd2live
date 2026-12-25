@@ -70,10 +70,18 @@ internal object MetaRigLandmarksExtractor {
 			)
 		}
 
+		val evaluatedWorld = lazy(LazyThreadSafetyMode.NONE) {
+			rig?.let { ir ->
+				runCatching {
+					io.github.psd2live.format.eval.IrDeformationEvaluator.evaluate(ir, effectivePose).worldPositions
+				}.getOrNull()
+			}
+		}
+
 		val meshLandmarks = ArrayList<MeshLandmark>(layersByMesh.size)
 		for ((meshId, layerId) in layersByMesh.entries.sortedBy { it.key }) {
 			val layer = layersById[layerId] ?: continue
-			val rect = rig?.let { ir -> rigMeshesById[meshId]?.let { computeWorldMeshRect(ir, it, effectivePose) } }
+			val rect = rig?.let { ir -> rigMeshesById[meshId]?.let { computeWorldMeshRect(ir, it, effectivePose, evaluatedWorld) } }
 				?: seedNeutralRect(config.rigEdits.meshSeeds[layerId])
 				?: layer.bounds.toLandmarkRect()
 			val cx = if (layer.centroidX.isFinite() && layer.opaquePixels > 0) layer.centroidX else rect.centerX
@@ -148,9 +156,15 @@ internal object MetaRigLandmarksExtractor {
 		var mouthMoved = false
 		var headMoved = false
 
+		val evaluatedWorld = lazy(LazyThreadSafetyMode.NONE) {
+			runCatching {
+				io.github.psd2live.format.eval.IrDeformationEvaluator.evaluate(rig, effectivePose).worldPositions
+			}.getOrNull()
+		}
+
 		val updatedMeshes = base.meshes.map { lm ->
 			val irMesh = rigMeshesById[lm.mesh] ?: return@map lm
-			val worldRect = computeWorldMeshRect(rig, irMesh, effectivePose) ?: return@map lm
+			val worldRect = computeWorldMeshRect(rig, irMesh, effectivePose, evaluatedWorld) ?: return@map lm
 			if (sameRect(worldRect, lm.restBounds)) {
 				lm
 			} else {
@@ -360,6 +374,7 @@ internal object MetaRigLandmarksExtractor {
 		rig: RigIR,
 		mesh: Mesh,
 		parameters: Map<String, Float>,
+		evaluatedWorld: Lazy<Map<String, FloatArray>?>? = null,
 	): LandmarkRect? {
 		val geo = mesh.geometry ?: return null
 		val n = geo.positions.size
@@ -367,18 +382,24 @@ internal object MetaRigLandmarksExtractor {
 		val coords: FloatArray
 		val yNegated: Boolean
 		if (mesh.parent == null && mesh.offsets == null && mesh.shapes.isEmpty() && mesh.influences.isEmpty()) {
-			coords = geo.positions.toArray()
+			coords = geo.positions.shared()
 			yNegated = false
-		} else if (mesh.shapes.isEmpty() && mesh.influences.isEmpty()) {
-			val local = io.github.psd2live.format.eval.meshLocalPosed(rig, parameters, mesh.id) ?: geo.positions.toArray()
-			val mapping = runCatching { meshSpaceMapping(rig, parameters, mesh.id) }.getOrNull() ?: return null
-			coords = mapping.localToWorld(local)
-			yNegated = true
 		} else {
-			coords = runCatching {
-				io.github.psd2live.format.eval.IrDeformationEvaluator.evaluate(rig, parameters).worldPositions[mesh.id]
-			}.getOrNull() ?: return null
-			yNegated = true
+			val fromBatch = evaluatedWorld?.value?.get(mesh.id)
+			if (fromBatch != null) {
+				coords = fromBatch
+				yNegated = true
+			} else if (mesh.shapes.isEmpty() && mesh.influences.isEmpty()) {
+				val local = io.github.psd2live.format.eval.meshLocalPosed(rig, parameters, mesh.id) ?: geo.positions.shared()
+				val mapping = runCatching { meshSpaceMapping(rig, parameters, mesh.id) }.getOrNull() ?: return null
+				coords = mapping.localToWorld(local)
+				yNegated = true
+			} else {
+				coords = runCatching {
+					io.github.psd2live.format.eval.IrDeformationEvaluator.evaluate(rig, parameters).worldPositions
+				}.getOrNull()?.get(mesh.id) ?: return null
+				yNegated = true
+			}
 		}
 		var minX = Float.POSITIVE_INFINITY
 		var minY = Float.POSITIVE_INFINITY

@@ -13,9 +13,24 @@ internal object RectPack {
 		BOTTOM_LEFT,
 	}
 
-	/** Free space of one page, as maximal free rectangles `x, y, width, height`. */
+	/** Free space of one page, as maximal free rectangles stored in flat primitive arrays. */
 	class Page(private val side: Int) {
-		private var free = arrayListOf(intArrayOf(0, 0, side, side))
+		private var fx = IntArray(32).also { it[0] = 0 }
+		private var fy = IntArray(32).also { it[0] = 0 }
+		private var fr = IntArray(32).also { it[0] = side }
+		private var fb = IntArray(32).also { it[0] = side }
+		private var count = 1
+
+		private var nx = IntArray(32)
+		private var ny = IntArray(32)
+		private var nr = IntArray(32)
+		private var nb = IntArray(32)
+
+		private var ax = IntArray(32)
+		private var ay = IntArray(32)
+		private var ar = IntArray(32)
+		private var ab = IntArray(32)
+		private var kept = BooleanArray(32)
 
 		/** The lowest bottom edge of anything placed; the page's used height. */
 		var bottom = 0
@@ -23,24 +38,53 @@ internal object RectPack {
 
 		/** The best top-left corner for a [width] x [height] rectangle, or null when none is free. */
 		fun find(width: Int, height: Int, heuristic: Heuristic): IntArray? {
-			var best: IntArray? = null
+			var bestX = -1
+			var bestY = -1
 			var first = Long.MAX_VALUE; var second = Long.MAX_VALUE
-			for (f in free) {
-				if (f[2] < width || f[3] < height) continue
-				val a: Long; val b: Long
-				when (heuristic) {
-					Heuristic.SHORT_SIDE -> {
-						val dx = f[2] - width; val dy = f[3] - height
-						a = minOf(dx, dy).toLong(); b = maxOf(dx, dy).toLong()
+			val n = count
+			val lx = fx; val ly = fy; val lr = fr; val lb = fb
+			if (heuristic == Heuristic.SHORT_SIDE) {
+				for (i in 0 until n) {
+					val w = lr[i] - lx[i]
+					val h = lb[i] - ly[i]
+					if (w < width || h < height) continue
+					val dx = w - width; val dy = h - height
+					val a = (if (dx < dy) dx else dy).toLong()
+					val b = (if (dx > dy) dx else dy).toLong()
+					val y = ly[i]; val x = lx[i]
+					if (a < first || (a == first && (b < second || (b == second && (y < bestY || (y == bestY && x < bestX)))))) {
+						bestX = x; bestY = y; first = a; second = b
 					}
-					Heuristic.BOTTOM_LEFT -> { a = (f[1] + height).toLong(); b = f[0].toLong() }
 				}
-				// Ties go to the upper, then the left spot, so the order of the free list does not matter.
-				if (a < first || a == first && (b < second || b == second && best != null && (f[1] < best[1] || f[1] == best[1] && f[0] < best[0]))) {
-					best = intArrayOf(f[0], f[1]); first = a; second = b
+			} else {
+				for (i in 0 until n) {
+					val w = lr[i] - lx[i]
+					val h = lb[i] - ly[i]
+					if (w < width || h < height) continue
+					val y = ly[i]; val x = lx[i]
+					val a = (y + height).toLong()
+					val b = x.toLong()
+					if (a < first || (a == first && (b < second || (b == second && (y < bestY || (y == bestY && x < bestX)))))) {
+						bestX = x; bestY = y; first = a; second = b
+					}
 				}
 			}
-			return best
+			return if (bestX < 0) null else intArrayOf(bestX, bestY)
+		}
+
+		private fun ensureNext(needed: Int) {
+			if (needed <= nx.size) return
+			var cap = nx.size
+			while (cap < needed) cap = cap shl 1
+			nx = nx.copyOf(cap); ny = ny.copyOf(cap); nr = nr.copyOf(cap); nb = nb.copyOf(cap)
+		}
+
+		private fun ensureAdded(needed: Int) {
+			if (needed <= ax.size) return
+			var cap = ax.size
+			while (cap < needed) cap = cap shl 1
+			ax = ax.copyOf(cap); ay = ay.copyOf(cap); ar = ar.copyOf(cap); ab = ab.copyOf(cap)
+			kept = BooleanArray(cap)
 		}
 
 		/** Marks the rectangle at ([x], [y]) used; the parts of it off the page are ignored. */
@@ -48,31 +92,84 @@ internal object RectPack {
 			val left = maxOf(x, 0); val top = maxOf(y, 0)
 			val right = minOf(x + width, side); val down = minOf(y + height, side)
 			if (right <= left || down <= top) return
-			bottom = maxOf(bottom, down)
-			val next = ArrayList<IntArray>(free.size + 8)
-			val added = ArrayList<IntArray>()
-			for (f in free) {
-				if (left >= f[0] + f[2] || right <= f[0] || top >= f[1] + f[3] || down <= f[1]) { next += f; continue }
-				if (left > f[0]) added += intArrayOf(f[0], f[1], left - f[0], f[3])
-				if (right < f[0] + f[2]) added += intArrayOf(right, f[1], f[0] + f[2] - right, f[3])
-				if (top > f[1]) added += intArrayOf(f[0], f[1], f[2], top - f[1])
-				if (down < f[1] + f[3]) added += intArrayOf(f[0], down, f[2], f[1] + f[3] - down)
+			if (down > bottom) bottom = down
+			val n = count
+			ensureNext(n + 8)
+			val lx = fx; val ly = fy; val lr = fr; val lb = fb
+			var nCount = 0
+			var aCount = 0
+			for (i in 0 until n) {
+				val f0 = lx[i]; val f1 = ly[i]; val f2 = lr[i]; val f3 = lb[i]
+				if (left >= f2 || right <= f0 || top >= f3 || down <= f1) {
+					nx[nCount] = f0; ny[nCount] = f1; nr[nCount] = f2; nb[nCount] = f3
+					nCount++
+					continue
+				}
+				if (aCount + 4 > ax.size) ensureAdded(aCount + 4)
+				if (left > f0) { ax[aCount] = f0; ay[aCount] = f1; ar[aCount] = left; ab[aCount] = f3; aCount++ }
+				if (right < f2) { ax[aCount] = right; ay[aCount] = f1; ar[aCount] = f2; ab[aCount] = f3; aCount++ }
+				if (top > f1) { ax[aCount] = f0; ay[aCount] = f1; ar[aCount] = f2; ab[aCount] = top; aCount++ }
+				if (down < f3) { ax[aCount] = f0; ay[aCount] = down; ar[aCount] = f2; ab[aCount] = f3; aCount++ }
 			}
 			// Only the new pieces can be inside another rectangle, or hold an old one; old ones never held each other.
-			val kept = BooleanArray(added.size) { true }
-			for (i in added.indices) {
-				val a = added[i]
-				if (next.any { contains(it, a) }) { kept[i] = false; continue }
-				for (j in added.indices) if (j != i && kept[j] && contains(added[j], a) && (!contains(a, added[j]) || j < i)) { kept[i] = false; break }
+			val kArr = kept
+			val lnx = nx; val lny = ny; val lnr = nr; val lnb = nb
+			val lax = ax; val lay = ay; val lar = ar; val lab = ab
+			var survivorCount = 0
+			for (i in 0 until aCount) {
+				val x0 = lax[i]; val y0 = lay[i]; val r0 = lar[i]; val b0 = lab[i]
+				var ok = true
+				for (k in 0 until nCount) {
+					if (x0 >= lnx[k] && y0 >= lny[k] && r0 <= lnr[k] && b0 <= lnb[k]) { ok = false; break }
+				}
+				if (ok) {
+					for (j in 0 until aCount) {
+						if (j == i) continue
+						if (j < i && !kArr[j]) continue
+						val x1 = lax[j]; val y1 = lay[j]; val r1 = lar[j]; val b1 = lab[j]
+						if (x0 >= x1 && y0 >= y1 && r0 <= r1 && b0 <= b1) {
+							val same = x1 >= x0 && y1 >= y0 && r1 <= r0 && b1 <= b0
+							if (!same || j < i) { ok = false; break }
+						}
+					}
+				}
+				kArr[i] = ok
+				if (ok) survivorCount++
 			}
-			val survivors = added.filterIndexed { i, _ -> kept[i] }
-			if (survivors.isNotEmpty()) next.removeAll { old -> survivors.any { contains(it, old) } }
-			next += survivors
-			free = next
+			if (survivorCount > 0) {
+				// Compact survivors into front of added arrays for fast pruning & copy.
+				var s = 0
+				for (i in 0 until aCount) {
+					if (kArr[i]) {
+						if (s != i) { lax[s] = lax[i]; lay[s] = lay[i]; lar[s] = lar[i]; lab[s] = lab[i] }
+						s++
+					}
+				}
+				var outN = 0
+				for (k in 0 until nCount) {
+					val x0 = lnx[k]; val y0 = lny[k]; val r0 = lnr[k]; val b0 = lnb[k]
+					var covered = false
+					for (j in 0 until s) {
+						if (x0 >= lax[j] && y0 >= lay[j] && r0 <= lar[j] && b0 <= lab[j]) { covered = true; break }
+					}
+					if (!covered) {
+						if (outN != k) { lnx[outN] = x0; lny[outN] = y0; lnr[outN] = r0; lnb[outN] = b0 }
+						outN++
+					}
+				}
+				ensureNext(outN + s)
+				System.arraycopy(ax, 0, nx, outN, s)
+				System.arraycopy(ay, 0, ny, outN, s)
+				System.arraycopy(ar, 0, nr, outN, s)
+				System.arraycopy(ab, 0, nb, outN, s)
+				nCount = outN + s
+			}
+			// Swap next into free buffers.
+			val tx = fx; val ty = fy; val tr = fr; val tb = fb
+			fx = nx; fy = ny; fr = nr; fb = nb
+			nx = tx; ny = ty; nr = tr; nb = tb
+			count = nCount
 		}
-
-		private fun contains(outer: IntArray, inner: IntArray) = inner[0] >= outer[0] && inner[1] >= outer[1] &&
-			inner[0] + inner[2] <= outer[0] + outer[2] && inner[1] + inner[3] <= outer[1] + outer[3]
 	}
 
 	/** Where [pack] put each rectangle (`page, x, y`, in input order), and the pages it used. */

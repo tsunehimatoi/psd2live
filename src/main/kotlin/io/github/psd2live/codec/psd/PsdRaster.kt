@@ -239,7 +239,7 @@ internal object PsdRaster {
 		val out = ByteArray(height * rowBytes)
 		var rowCursor = countCursor
 		for (rowIndex in 0 until height) {
-			psdCheckpoint()
+			if ((rowIndex and 63) == 0) psdCheckpoint()
 			// A row count past the block reads only what the block holds; the rest of the row stays empty.
 			unpackBits(bytes, rowCursor, rowCounts[rowIndex].coerceAtMost((blockEnd - rowCursor).coerceAtLeast(0)), out, rowIndex * rowBytes, rowBytes)
 			rowCursor = (rowCursor.toLong() + rowCounts[rowIndex]).coerceAtMost(blockEnd.toLong()).toInt()
@@ -268,22 +268,21 @@ internal object PsdRaster {
 		while (sourceIndex < sourceEnd && destinationIndex < destinationEnd) {
 			val control = source[sourceIndex++].toInt() // signed
 			if (control >= 0) {
-				val literalCount = control + 1
-				var copied = 0
-				while (copied < literalCount && sourceIndex < sourceEnd && destinationIndex < destinationEnd) {
-					destination[destinationIndex++] = source[sourceIndex++]
-					copied++
+				val copyLen = minOf(control + 1, minOf(sourceEnd - sourceIndex, destinationEnd - destinationIndex))
+				if (copyLen > 0) {
+					System.arraycopy(source, sourceIndex, destination, destinationIndex, copyLen)
+					sourceIndex += copyLen
+					destinationIndex += copyLen
 				}
 			} else if (control != -128) {
-				val runCount = 1 - control
 				if (sourceIndex >= sourceEnd) {
 					break
 				}
 				val runValue = source[sourceIndex++]
-				var written = 0
-				while (written < runCount && destinationIndex < destinationEnd) {
-					destination[destinationIndex++] = runValue
-					written++
+				val fillLen = minOf(1 - control, destinationEnd - destinationIndex)
+				if (fillLen > 0) {
+					java.util.Arrays.fill(destination, destinationIndex, destinationIndex + fillLen, runValue)
+					destinationIndex += fillLen
 				}
 			}
 		}
@@ -372,10 +371,14 @@ internal object PsdRaster {
 	 * @return ByteArray A width*height plane of 8-bit values.
 	 */
 	private fun samplesToPlane(samples: ByteArray, width: Int, height: Int, depth: Int, rowBytes: Int): ByteArray {
-		val plane = ByteArray(width * height)
+		val pixelCount = width * height
+		if (depth == 8 && samples.size == pixelCount) {
+			// rowBytes == width and samples is freshly allocated per channel: reuse directly without copying.
+			return samples
+		}
+		val plane = ByteArray(pixelCount)
 		when (depth) {
 			8 -> {
-				// rowBytes == width, so the samples are already a contiguous per-pixel plane.
 				val count = minOf(plane.size, samples.size)
 				samples.copyInto(plane, 0, 0, count)
 			}
@@ -420,6 +423,28 @@ internal object PsdRaster {
 		val green = planes[CHANNEL_GREEN]
 		val blue = planes[CHANNEL_BLUE]
 		val alpha = planes[CHANNEL_ALPHA]
+		if (red != null && green != null && blue != null && alpha != null) {
+			var dst = 0
+			for (i in 0 until pixelCount) {
+				rgba[dst] = red[i]
+				rgba[dst + 1] = green[i]
+				rgba[dst + 2] = blue[i]
+				rgba[dst + 3] = alpha[i]
+				dst += 4
+			}
+			return
+		}
+		if (red != null && green != null && blue != null) {
+			var dst = 0
+			for (i in 0 until pixelCount) {
+				rgba[dst] = red[i]
+				rgba[dst + 1] = green[i]
+				rgba[dst + 2] = blue[i]
+				rgba[dst + 3] = OPAQUE
+				dst += 4
+			}
+			return
+		}
 		for (pixelIndex in 0 until pixelCount) {
 			val destination = pixelIndex * 4
 			rgba[destination] = red?.get(pixelIndex) ?: 0

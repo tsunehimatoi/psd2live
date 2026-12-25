@@ -67,7 +67,8 @@ internal object RigLegacyBindings {
             })
     }
 
-    fun find(type: String) = specs.singleOrNull { it.type == type }
+    private val specsByType: Map<String, Spec> by lazy { specs.associateBy { it.type } }
+    fun find(type: String) = specsByType[type]
     fun spec(type: String) = requireNotNull(find(type)) { "Unknown source binding: $type" }
 
     fun strength(instance: RigModifierInstance): Float = (instance.config["strength"]?.jsonPrimitive?.float ?: 1f).also {

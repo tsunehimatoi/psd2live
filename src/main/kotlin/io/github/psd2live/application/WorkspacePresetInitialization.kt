@@ -217,7 +217,11 @@ internal object WorkspacePresetInitialization {
                     configOf(seededDocument),
                     layersByMesh,
                     pipeline.meshCache,
-                    model.rig.modifierOutput,
+                    if (captured.isNotEmpty() && baseDocument.rigEdits.authoringJournal.none { !RigCheckpoint.isRecord(it) }) {
+                        null
+                    } else {
+                        model.rig.modifierOutput
+                    },
                 )
             if (seededDocument !== baseDocument || nextLandmarks != baseDocument.rigEdits.landmarks) {
                 baseDocument = seededDocument.copy(rigEdits = seededDocument.rigEdits.copy(

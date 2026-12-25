@@ -32,7 +32,7 @@ internal class RigModifierSource(
             analysis, config, layersByMesh, meshCache,
         )
     }
-    private val stageProjections = java.util.WeakHashMap<RigIR, RigModifierSource>()
+    private val stageProjections = io.github.psd2live.util.IdentityWeakCache<RigIR, RigModifierSource>()
     private val rawDefinitionsByKey: Map<Pair<String, Int>, RigModifierDefinition> by lazy {
         RigSourceModifiers.rawDefinitions(this).associateBy { it.type to it.version }
     }
@@ -42,23 +42,16 @@ internal class RigModifierSource(
 
     // Returns a stage-scoped RigModifierSource reflecting live stageIr geometry and MetaRigLandmarks,
     // or `this` identically when no spatial or landmark delta exists upstream.
-    internal fun forStage(stageIr: RigIR): RigModifierSource {
-        synchronized(sourceMemoLock) {
-            stageProjections[stageIr]?.let { return it }
-        }
+    internal fun forStage(stageIr: RigIR): RigModifierSource = stageProjections.getOrPut(stageIr) {
         val baseline = config.rigEdits.landmarks ?: initialLandmarks
         val effectiveIr = if (stageIr.authoring.landmarks != null) stageIr
             else stageIr.copy(authoring = stageIr.authoring.copy(landmarks = baseline))
         val projectedAnalysis = io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.projectOntoAnalysis(
             analysis, effectiveIr, layersByMesh, baseline,
         )
-        val projected = if (projectedAnalysis === analysis) this else RigModifierSource(
+        if (projectedAnalysis === analysis) this else RigModifierSource(
             projectedAnalysis, atlas, config, layersByMesh, copiedMeshes, materialBase, meshCache, rawArtwork,
         )
-        synchronized(sourceMemoLock) {
-            stageProjections[stageIr] = projected
-        }
-        return projected
     }
 
     internal val skeletonContext by lazy {
@@ -991,8 +984,9 @@ internal class RigModifierSource(
             val child = ModifierPartConfig.child(part, childType, upstream = upstream)
             require(child.config["scaffold"] == part.config["scaffold"]) { "${part.id}: sub-feature $childType uses a different scaffold" }
             require(child.id != part.id && preceding.none { it.id == child.id }) { "${part.id}: duplicate child identity ${child.id}" }
-            require(child.targets.all { it in part.targets }) { "${part.id}: sub-feature $childType targets must be covered by the part" }
-            activePrefixes[child.id] = preceding.toList()
+            val partTargetSet = part.targets.toHashSet()
+            require(child.targets.all { it in partTargetSet }) { "${part.id}: sub-feature $childType targets must be covered by the part" }
+            synchronized(sourceMemoLock) { activePrefixes[child.id] = preceding.toList() }
             if (childType == type) return child
             preceding += child
         }
@@ -1695,27 +1689,78 @@ internal class RigModifierSource(
     }
 
     private val activePrefixes = HashMap<String, List<RigModifierInstance>>()
+    private var activePrefixCursor = 0
+    private var activeAvailable: ArrayList<ModifierCapability>? = null
+    private var activeAvailableTargetSets: ArrayList<HashSet<ModifierTarget>>? = null
+    private var activeSoFar: ArrayList<RigModifierInstance>? = null
 
-    /** Mirror ordered dependency eligibility, so a paused module cannot leak into a later source transition. */
-    internal fun activeBefore(instance: RigModifierInstance): List<RigModifierInstance> = synchronized(sourceMemoLock) { activePrefixes.getOrPut(instance.id) {
-        val available = stack.appliedCapabilities.toMutableList()
-        val active = stack.appliedCapabilities.filter { it.id != null }.mapTo(ArrayList()) {
+    private fun advanceActivePrefixesLocked(targetIndex: Int) {
+        val available = activeAvailable ?: stack.appliedCapabilities.toMutableList().let { ArrayList(it) }.also { activeAvailable = it }
+        val availableTargetSets = activeAvailableTargetSets ?: stack.appliedCapabilities.mapTo(ArrayList(available.size + stack.instances.size)) {
+            it.targets.toHashSet()
+        }.also { activeAvailableTargetSets = it }
+        val active = activeSoFar ?: stack.appliedCapabilities.filter { it.id != null }.mapTo(ArrayList(stack.appliedCapabilities.size + stack.instances.size)) {
             RigModifierInstance(requireNotNull(it.id), it.type, it.version, it.targets, config = it.config,
                 outputAliases = it.outputAliases, plugin = it.plugin)
-        }
-        for (previous in stack.instances.take(stack.index(instance.id))) {
+        }.also { activeSoFar = it }
+        val registry = RigModifierAlgorithms.registry
+        while (activePrefixCursor < targetIndex) {
+            val previous = stack.instances[activePrefixCursor]
+            activePrefixes.putIfAbsent(previous.id, ArrayList(active))
+            activePrefixCursor++
             if (!previous.enabled) continue
             val spec = RigLegacyBindings.find(previous.type)
-            val providers = if (spec == null) emptyMap() else RigLegacyBindings.providers(previous)
-            val missing = spec?.requires.orEmpty().any { type -> previous.targets.any { target ->
-                available.none { RigModifierAlgorithms.registry.provides(it, type) && target in it.targets && (providers[type] == null || it.id == providers[type]) }
-            } }
+            val requires = spec?.requires.orEmpty()
+            val providers = if (requires.isEmpty()) emptyMap() else RigLegacyBindings.providers(previous)
+            var missing = false
+            for (type in requires) {
+                val providerId = providers[type]
+                val matchingIdx = ArrayList<Int>()
+                for (ai in available.indices) {
+                    val cap = available[ai]
+                    if (registry.provides(cap, type) && (providerId == null || cap.id == providerId)) {
+                        matchingIdx += ai
+                    }
+                }
+                if (matchingIdx.isEmpty()) {
+                    if (previous.targets.isNotEmpty()) {
+                        missing = true
+                        break
+                    }
+                    continue
+                }
+                for (target in previous.targets) {
+                    var found = false
+                    for (mi in matchingIdx) {
+                        if (target in availableTargetSets[mi]) {
+                            found = true
+                            break
+                        }
+                    }
+                    if (!found) {
+                        missing = true
+                        break
+                    }
+                }
+                if (missing) break
+            }
             if (missing) continue
             active += previous
             available += previous.capability()
+            availableTargetSets += previous.targets.toHashSet()
         }
-        active
-    } }
+        if (targetIndex < stack.instances.size) {
+            activePrefixes.putIfAbsent(stack.instances[targetIndex].id, ArrayList(active))
+        }
+    }
+
+    /** Mirror ordered dependency eligibility, so a paused module cannot leak into a later source transition. */
+    internal fun activeBefore(instance: RigModifierInstance): List<RigModifierInstance> = synchronized(sourceMemoLock) {
+        activePrefixes[instance.id]?.let { return@synchronized it }
+        val idx = stack.index(instance.id)
+        advanceActivePrefixesLocked(idx)
+        activePrefixes[instance.id] ?: emptyList()
+    }
 
     private data class PartHierarchyIndex(val parents: Map<PartId, PartId>, val deformers: Map<DeformerId, Deformer>)
     // Source-owned scaffold and template topology is replaced by model copies, never edited in place.
@@ -1795,16 +1840,18 @@ internal class RigModifierSource(
     fun provider(instance: RigModifierInstance): RigModifierInstance {
         val id = instance.config.getValue("scaffold").jsonPrimitive.content
         val position = stack.instances.indexOfFirst { it.id == instance.id }
-        require(position >= 0 || activePrefixes.containsKey(instance.id) || stack.appliedCapabilities.any { it.id == instance.id && it.type == instance.type && it.version == instance.version }) {
+        val virtualPrefix = synchronized(sourceMemoLock) { activePrefixes[instance.id] }
+        require(position >= 0 || virtualPrefix != null || stack.appliedCapabilities.any { it.id == instance.id && it.type == instance.type && it.version == instance.version }) {
             "Unknown modifier: ${instance.id}"
         }
-        val preceding = (activePrefixes[instance.id] ?: stack.instances.take(position.coerceAtLeast(0))).singleOrNull { it.id == id && it.enabled && it.type == RigSourceModifiers.SCAFFOLD }
+        val preceding = (virtualPrefix ?: stack.instances.take(position.coerceAtLeast(0))).singleOrNull { it.id == id && it.enabled && it.type == RigSourceModifiers.SCAFFOLD }
         val applied = stack.appliedCapabilities.singleOrNull { it.id == id && it.type == RigSourceModifiers.SCAFFOLD }
         val targets = preceding?.targets ?: requireNotNull(applied) { "${instance.id}: binding scaffold $id must precede this modifier" }.targets
-        require(instance.targets.all { it in targets }) { "${instance.id}: scaffold $id does not cover all captured targets" }
+        val targetSet = targets.toHashSet()
+        require(instance.targets.all { it in targetSet }) { "${instance.id}: scaffold $id does not cover all captured targets" }
         val aliases = preceding?.outputAliases ?: requireNotNull(applied).outputAliases
-        require(position < 0 && activePrefixes.containsKey(instance.id) ||
-            (preceding?.version ?: applied?.version ?: 1) < 2 && aliases.keys.none { it.startsWith("shared/deformer:") } || instance.targets.toSet() == targets.toSet()) {
+        require(position < 0 && virtualPrefix != null ||
+            (preceding?.version ?: applied?.version ?: 1) < 2 && aliases.keys.none { it.startsWith("shared/deformer:") } || instance.targets.toHashSet() == targetSet) {
             "${instance.id}: shared scaffold $id requires its complete target scope"
         }
         return preceding ?: RigModifierInstance(id, RigSourceModifiers.SCAFFOLD, requireNotNull(applied).version, targets,

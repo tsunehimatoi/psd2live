@@ -21,7 +21,8 @@ internal object SemanticOutputAliases {
     fun forPresetStack(model: RigPreviewModel, config: PipelineConfig, stack: RigModifierStack): RigModifierStack {
         val hasChains = stack.instances.any { RigModifierChains.kinds(it.type).isNotEmpty() }
         val chains = if (!hasChains) emptyList() else {
-            val context = RigBuilder.rigContext(model.analysis, config)
+            val meshCache = model.modifierBuildOwner?.takeUnless { it.isClosed }?.meshCache()
+            val context = RigBuilder.rigContext(model.analysis, config, meshCache)
             RigBuilder.hairChains(context.analysis, context.faceRig, config).map(RigModifierChains::Binding)
         }
         val claimed = stack.instances.flatMapTo(HashSet()) { it.outputAliases.values }

@@ -94,8 +94,8 @@ internal class PslgExtraction private constructor(
 	val roiW: Int,
 	val roiH: Int,
 	val rgba: ByteArray,
-	/** Alpha values inside the active ROI (size roiW * roiH). */
-	val alpha: DoubleArray,
+	/** 8-bit alpha values inside the active ROI (size roiW * roiH); divide via [ALPHA_LUT] for [0, 1]. */
+	val alpha8: ByteArray,
 	/** Solid domain mask inside the active ROI (size roiW * roiH). */
 	val solidDomain: BooleanArray,
 	val fgAreaPixels: Double,
@@ -485,6 +485,270 @@ internal class PslgExtraction private constructor(
 
 	companion object {
 		private const val CROSS_EPS = 1e-10
+		internal val ALPHA_LUT = DoubleArray(256) { it / 255.0 }
+
+		private fun buildMaxTreeMask(
+			roiW: Int,
+			roiH: Int,
+			roiX: Int,
+			roiY: Int,
+			workAlpha8: ByteArray,
+			workAlpha: DoubleArray?,
+			foot: Double,
+			noiseFloor: Double,
+			noiseFloor8: Int,
+			totalMass: Double,
+			islandMassRatio: Double,
+			finalMask: BooleanArray,
+			reefs: ArrayList<Point>,
+		): Boolean {
+			val roiN = roiW * roiH
+			val counts = IntArray(256)
+			var activeNon255 = 0
+			var has255 = false
+			for (i in 0 until roiN) {
+				val a8 = workAlpha8[i].toInt() and 0xff
+				if (a8 == 255) {
+					has255 = true
+				} else if (a8 > noiseFloor8) {
+					counts[a8]++
+					activeNon255++
+				}
+			}
+			if (!has255 && activeNon255 == 0) return false
+
+			val parent = IntArray(roiN) { -1 }
+			val compArea = IntArray(roiN)
+			val compVol = DoubleArray(roiN)
+			val compLevel8 = ByteArray(roiN)
+
+			fun find(x0: Int): Int {
+				var x = x0
+				while (parent[x] != x) x = parent[x]
+				var cur = x0
+				while (cur != x) {
+					val next = parent[cur]
+					parent[cur] = x
+					cur = next
+				}
+				return x
+			}
+
+			fun flushVol(root: Int, level: Double, level8: Byte) {
+				val diff = ALPHA_LUT[compLevel8[root].toInt() and 0xff] - level
+				if (diff > 0.0) {
+					compVol[root] += compArea[root] * diff
+					compLevel8[root] = level8
+				}
+			}
+
+			val roiWMinus1 = roiW - 1
+			val roiHMinus1 = roiH - 1
+			val opaqueByte = (-1).toByte()
+
+			// Fast scanline pass for fully opaque pixels (a8 == 255):
+			// compLevel == 1.0, flushVol is a no-op, saddle-cut never triggers, and contiguous runs share one root.
+			if (has255) {
+				for (py in 0 until roiH) {
+					val row = py * roiW
+					var leftRoot = -1
+					for (px in 0 until roiW) {
+						val p = row + px
+						if (workAlpha8[p] != opaqueByte) {
+							leftRoot = -1
+							continue
+						}
+						if (leftRoot >= 0) {
+							parent[p] = leftRoot
+							compArea[leftRoot]++
+							if (py > 0 && px < roiWMinus1) {
+								val up = p - roiW
+								if (workAlpha8[up] != opaqueByte && workAlpha8[up + 1] == opaqueByte) {
+									val rq = find(up + 1)
+									if (leftRoot != rq) {
+										if (compArea[leftRoot] < compArea[rq]) {
+											parent[leftRoot] = rq
+											compArea[rq] += compArea[leftRoot]
+											leftRoot = rq
+										} else {
+											parent[rq] = leftRoot
+											compArea[leftRoot] += compArea[rq]
+										}
+									}
+								}
+							}
+						} else {
+							parent[p] = p
+							compArea[p] = 1
+							compLevel8[p] = opaqueByte
+							var rp = p
+							if (py > 0) {
+								val up = p - roiW
+								if (px > 0 && workAlpha8[up - 1] == opaqueByte) {
+									val rq = find(up - 1)
+									if (rp != rq) {
+										if (compArea[rp] < compArea[rq]) {
+											parent[rp] = rq; compArea[rq] += compArea[rp]; rp = rq
+										} else {
+											parent[rq] = rp; compArea[rp] += compArea[rq]
+										}
+									}
+								}
+								if (workAlpha8[up] == opaqueByte) {
+									val rq = find(up)
+									if (rp != rq) {
+										if (compArea[rp] < compArea[rq]) {
+											parent[rp] = rq; compArea[rq] += compArea[rp]; rp = rq
+										} else {
+											parent[rq] = rp; compArea[rp] += compArea[rq]
+										}
+									}
+								}
+								if (px < roiWMinus1 && workAlpha8[up + 1] == opaqueByte) {
+									val rq = find(up + 1)
+									if (rp != rq) {
+										if (compArea[rp] < compArea[rq]) {
+											parent[rp] = rq; compArea[rq] += compArea[rp]; rp = rq
+										} else {
+											parent[rq] = rp; compArea[rp] += compArea[rq]
+										}
+									}
+								}
+							}
+							leftRoot = rp
+						}
+					}
+				}
+			}
+
+			val islandThreshold = islandMassRatio * totalMass
+
+			if (activeNon255 > 0) {
+				val offsets = IntArray(256)
+				for (a8 in 254 downTo 0) offsets[a8] = offsets[a8 + 1] + counts[a8]
+				val writePos = IntArray(255) { offsets[it + 1] }
+				val sorted = IntArray(activeNon255)
+				for (i in 0 until roiN) {
+					val a8 = workAlpha8[i].toInt() and 0xff
+					if (a8 > noiseFloor8 && a8 < 255) sorted[writePos[a8]++] = i
+				}
+
+				val dx8 = intArrayOf(-1, 0, 1, -1, 1, -1, 0, 1)
+				val dy8 = intArrayOf(-1, -1, -1, 0, 0, 1, 1, 1)
+				val dOff8 = intArrayOf(-roiW - 1, -roiW, -roiW + 1, -1, 1, roiW - 1, roiW, roiW + 1)
+
+				for (a8 in 254 downTo noiseFloor8 + 1) {
+					val start = offsets[a8 + 1]
+					val end = offsets[a8]
+					if (start == end) continue
+					val currAlpha = ALPHA_LUT[a8]
+					val currByte = a8.toByte()
+					for (pos in start until end) {
+						val p = sorted[pos]
+						parent[p] = p
+						compArea[p] = 1
+						compVol[p] = 0.0
+						compLevel8[p] = currByte
+						val px = p % roiW; val py = p / roiW
+						var rp = p
+						val interior = px > 0 && px < roiWMinus1 && py > 0 && py < roiHMinus1
+						for (k in 0 until 8) {
+							val q: Int
+							if (interior) {
+								q = p + dOff8[k]
+							} else {
+								val nx = px + dx8[k]; val ny = py + dy8[k]
+								if (nx < 0 || nx >= roiW || ny < 0 || ny >= roiH) continue
+								q = ny * roiW + nx
+							}
+							if (parent[q] < 0) continue
+							val rq = find(q)
+							if (rp == rq) continue
+							flushVol(rp, currAlpha, currByte)
+							flushVol(rq, currAlpha, currByte)
+							// Saddle-cut rule (Spec 3.1.1): two valid islands meeting below featherFoot stay separate.
+							if (currAlpha < foot && compVol[rp] >= islandThreshold && compVol[rq] >= islandThreshold) {
+								continue
+							}
+							if (compArea[rp] < compArea[rq]) {
+								parent[rp] = rq
+								compArea[rq] += compArea[rp]
+								compVol[rq] += compVol[rp]
+								compLevel8[rq] = currByte
+								rp = rq
+							} else {
+								parent[rq] = rp
+								compArea[rp] += compArea[rq]
+								compVol[rp] += compVol[rq]
+								compLevel8[rp] = currByte
+							}
+						}
+					}
+				}
+			}
+
+			// Flush all surviving roots down to noiseFloor and select valid islands vs offshore reefs.
+			val survivingRoot = BooleanArray(roiN)
+			val reefTrackFloor = islandThreshold * 0.1
+			var anySurviving = false
+			var bestRoot = -1
+			var bestVol = -1.0
+			val candidateReefRoots = ArrayList<Int>(4)
+			val noiseFloorByte = noiseFloor8.toByte()
+			for (i in 0 until roiN) {
+				if (parent[i] == i) {
+					flushVol(i, noiseFloor, noiseFloorByte)
+					val vol = compVol[i]
+					if (vol > bestVol) { bestVol = vol; bestRoot = i }
+					if (vol >= islandThreshold) {
+						survivingRoot[i] = true
+						anySurviving = true
+					} else if (vol >= reefTrackFloor) {
+						candidateReefRoots += i
+					}
+				}
+			}
+			if (!anySurviving) {
+				if (bestRoot >= 0 && bestVol > 0.0) survivingRoot[bestRoot] = true else return false
+			}
+
+			val reefSlotByRoot = if (candidateReefRoots.isEmpty()) null else HashMap<Int, Int>(candidateReefRoots.size * 2).also { map ->
+				var slot = 0
+				for (r in candidateReefRoots) if (!survivingRoot[r]) map[r] = slot++
+			}.takeIf { it.isNotEmpty() }
+			val reefSumX = if (reefSlotByRoot != null) DoubleArray(reefSlotByRoot.size) else null
+			val reefSumY = if (reefSlotByRoot != null) DoubleArray(reefSlotByRoot.size) else null
+			val reefCount = if (reefSlotByRoot != null) IntArray(reefSlotByRoot.size) else null
+
+			var anyFoot = false
+			for (i in 0 until roiN) {
+				if (parent[i] < 0) continue
+				val a = if (workAlpha != null) workAlpha[i] else ALPHA_LUT[workAlpha8[i].toInt() and 0xff]
+				if (a <= foot) continue
+				val r = find(i)
+				if (survivingRoot[r]) {
+					finalMask[i] = true
+					anyFoot = true
+				} else if (reefSlotByRoot != null) {
+					val slot = reefSlotByRoot[r]
+					if (slot != null) {
+						reefSumX!![slot] += roiX + (i % roiW) + 0.5
+						reefSumY!![slot] += roiY + (i / roiW) + 0.5
+						reefCount!![slot]++
+					}
+				}
+			}
+			if (!anyFoot) return false
+			if (reefSlotByRoot != null) {
+				for (r in candidateReefRoots) {
+					if (survivingRoot[r]) continue
+					val slot = reefSlotByRoot[r] ?: continue
+					val cnt = reefCount!![slot]
+					if (cnt > 0) reefs += Point(reefSumX!![slot] / cnt, reefSumY!![slot] / cnt)
+				}
+			}
+			return true
+		}
 
 		/**
 		 * Stage 1: Persistent homology Max-Tree (islands & saddle cutting) + Min-Tree (lakes vs sponge pores)
@@ -502,20 +766,28 @@ internal class PslgExtraction private constructor(
 			if (width <= 0 || height <= 0 || rgba.size.toLong() < width.toLong() * height * 4) return null
 
 			var minX = width; var maxX = -1; var minY = height; var maxY = -1
-			var totalMass = 0.0
+			var totalMassInt = 0L
+			var aIdx = 3
 			for (y in 0 until height) {
-				val row = y * width
+				var rowMinX = width
+				var rowMaxX = -1
 				for (x in 0 until width) {
-					val a8 = rgba[(row + x) * 4 + 3].toInt() and 0xff
+					val a8 = rgba[aIdx].toInt() and 0xff
+					aIdx += 4
 					if (a8 > 0) {
-						totalMass += a8 / 255.0
-						if (x < minX) minX = x
-						if (x > maxX) maxX = x
-						if (y < minY) minY = y
-						if (y > maxY) maxY = y
+						totalMassInt += a8
+						if (rowMinX == width) rowMinX = x
+						rowMaxX = x
 					}
 				}
+				if (rowMaxX >= 0) {
+					if (rowMinX < minX) minX = rowMinX
+					if (rowMaxX > maxX) maxX = rowMaxX
+					if (y < minY) minY = y
+					maxY = y
+				}
 			}
+			val totalMass = totalMassInt / 255.0
 			if (maxX < minX || totalMass <= 1e-9) return null
 
 			val pad = max(2, ceil(wrapRadius).toInt() + 2)
@@ -527,15 +799,13 @@ internal class PslgExtraction private constructor(
 			val roiH = roiMaxY - roiY + 1
 			val roiN = roiW * roiH
 
-			val roiAlpha8 = IntArray(roiN)
-			val roiAlpha = DoubleArray(roiN)
+			val roiAlpha8 = ByteArray(roiN)
 			for (ly in 0 until roiH) {
-				val gRow = (roiY + ly) * width
+				var gIdx = ((roiY + ly) * width + roiX) * 4 + 3
 				val rRow = ly * roiW
 				for (lx in 0 until roiW) {
-					val a8 = rgba[(gRow + roiX + lx) * 4 + 3].toInt() and 0xff
-					roiAlpha8[rRow + lx] = a8
-					roiAlpha[rRow + lx] = a8 / 255.0
+					roiAlpha8[rRow + lx] = rgba[gIdx]
+					gIdx += 4
 				}
 			}
 
@@ -544,15 +814,18 @@ internal class PslgExtraction private constructor(
 			val noiseFloor = if (coverAllAlpha) 0.0 else min(params.noiseFloor, foot * 0.5)
 			val noiseFloor8 = if (coverAllAlpha) 0 else floor(noiseFloor * 255.0 + 1e-9).toInt()
 
-			val workAlpha = roiAlpha.copyOf()
-			val workAlpha8 = roiAlpha8.copyOf()
+			val workAlpha: DoubleArray?
+			val workAlpha8: ByteArray
 			if (wrapRadius > 0.0) {
+				workAlpha = DoubleArray(roiN) { ALPHA_LUT[roiAlpha8[it].toInt() and 0xff] }
+				workAlpha8 = roiAlpha8.copyOf()
 				val mask = BinaryAlphaMask(roiW, roiH)
 				var any = false
 				for (ly in 0 until roiH) {
 					val rRow = ly * roiW
 					for (lx in 0 until roiW) {
-						if (if (coverAllAlpha) roiAlpha8[rRow + lx] > 0 else roiAlpha[rRow + lx] > foot) {
+						val idx = rRow + lx
+						if (if (coverAllAlpha) (roiAlpha8[idx].toInt() and 0xff) > 0 else workAlpha[idx] > foot) {
 							mask.add(lx, ly); any = true
 						}
 					}
@@ -567,10 +840,13 @@ internal class PslgExtraction private constructor(
 						val idx = rRow + lx
 						if (mask.isOpaque(lx, ly) && workAlpha[idx] <= foot) {
 							workAlpha[idx] = closedLevel
-							workAlpha8[idx] = max(workAlpha8[idx], closedLevel8)
+							workAlpha8[idx] = max(workAlpha8[idx].toInt() and 0xff, closedLevel8).toByte()
 						}
 					}
 				}
+			} else {
+				workAlpha = null
+				workAlpha8 = roiAlpha8
 			}
 
 			val finalMask = BooleanArray(roiN)
@@ -578,140 +854,16 @@ internal class PslgExtraction private constructor(
 
 			if (coverAllAlpha) {
 				var any = false
-				for (i in 0 until roiN) if (workAlpha8[i] > 0) { finalMask[i] = true; any = true }
+				for (i in 0 until roiN) if (workAlpha8[i].toInt() != 0) { finalMask[i] = true; any = true }
 				if (!any) return null
 			} else {
-				// ---- 3.1.1: Najman-Couprie 8-connected Max-Tree (O(N) 256-bucket counting sort) ----
-				val counts = IntArray(256)
-				var activeTotal = 0
-				for (i in 0 until roiN) {
-					val a8 = workAlpha8[i]
-					if (a8 > noiseFloor8) { counts[a8]++; activeTotal++ }
-				}
-				if (activeTotal == 0) return null
-
-				val offsets = IntArray(257)
-				for (a8 in 255 downTo 0) offsets[a8] = offsets[a8 + 1] + counts[a8]
-				// Bucket a8 occupies [offsets[a8 + 1] .. offsets[a8]).
-				val writePos = IntArray(256) { offsets[it + 1] }
-				val sorted = IntArray(activeTotal)
-				for (i in 0 until roiN) {
-					val a8 = workAlpha8[i]
-					if (a8 > noiseFloor8) sorted[writePos[a8]++] = i
-				}
-
-				val parent = IntArray(roiN) { -1 }
-				val compArea = IntArray(roiN)
-				val compVol = DoubleArray(roiN)
-				val compLevel = DoubleArray(roiN)
-
-				fun find(x0: Int): Int {
-					var x = x0
-					while (parent[x] != x) x = parent[x]
-					var cur = x0
-					while (cur != x) {
-						val next = parent[cur]
-						parent[cur] = x
-						cur = next
-					}
-					return x
-				}
-
-				fun flushVol(root: Int, level: Double) {
-					val diff = compLevel[root] - level
-					if (diff > 0.0) {
-						compVol[root] += compArea[root] * diff
-						compLevel[root] = level
-					}
-				}
-
-				val dx8 = intArrayOf(-1, 0, 1, -1, 1, -1, 0, 1)
-				val dy8 = intArrayOf(-1, -1, -1, 0, 0, 1, 1, 1)
-				val islandThreshold = params.islandMassRatio * totalMass
-
-				for (a8 in 255 downTo noiseFloor8 + 1) {
-					val start = offsets[a8 + 1]
-					val end = offsets[a8]
-					if (start == end) continue
-					val currAlpha = a8 / 255.0
-					for (pos in start until end) {
-						val p = sorted[pos]
-						parent[p] = p
-						compArea[p] = 1
-						compVol[p] = 0.0
-						compLevel[p] = currAlpha
-						val px = p % roiW; val py = p / roiW
-						var rp = p
-						for (k in 0 until 8) {
-							val nx = px + dx8[k]; val ny = py + dy8[k]
-							if (nx !in 0 until roiW || ny !in 0 until roiH) continue
-							val q = ny * roiW + nx
-							if (parent[q] < 0) continue
-							val rq = find(q)
-							if (rp == rq) continue
-							flushVol(rp, currAlpha)
-							flushVol(rq, currAlpha)
-							// Saddle-cut rule (Spec 3.1.1): two valid islands meeting below featherFoot stay separate.
-							if (currAlpha < foot && compVol[rp] >= islandThreshold && compVol[rq] >= islandThreshold) {
-								continue
-							}
-							if (compArea[rp] < compArea[rq]) {
-								parent[rp] = rq
-								compArea[rq] += compArea[rp]
-								compVol[rq] += compVol[rp]
-								compLevel[rq] = currAlpha
-								rp = rq
-							} else {
-								parent[rq] = rp
-								compArea[rp] += compArea[rq]
-								compVol[rp] += compVol[rq]
-								compLevel[rp] = currAlpha
-							}
-						}
-					}
-				}
-
-				// Flush all surviving roots down to noiseFloor and select valid islands vs offshore reefs.
-				val survivingRoot = BooleanArray(roiN)
-				val reefSumX = DoubleArray(roiN)
-				val reefSumY = DoubleArray(roiN)
-				val reefCount = IntArray(roiN)
-				var anySurviving = false
-				var bestRoot = -1
-				var bestVol = -1.0
-				for (i in 0 until roiN) {
-					if (parent[i] == i) {
-						flushVol(i, noiseFloor)
-						if (compVol[i] > bestVol) { bestVol = compVol[i]; bestRoot = i }
-						if (compVol[i] >= islandThreshold) {
-							survivingRoot[i] = true
-							anySurviving = true
-						}
-					}
-				}
-				if (!anySurviving) {
-					if (bestRoot >= 0 && bestVol > 0.0) survivingRoot[bestRoot] = true else return null
-				}
-
-				var anyFoot = false
-				for (i in 0 until roiN) {
-					if (parent[i] < 0) continue
-					val r = find(i)
-					if (survivingRoot[r]) {
-						if (workAlpha[i] > foot) { finalMask[i] = true; anyFoot = true }
-					} else if (workAlpha[i] > foot) {
-						reefSumX[r] += roiX + (i % roiW) + 0.5
-						reefSumY[r] += roiY + (i / roiW) + 0.5
-						reefCount[r]++
-					}
-				}
-				if (!anyFoot) return null
-				val reefTrackFloor = islandThreshold * 0.1
-				for (i in 0 until roiN) {
-					if (parent[i] == i && !survivingRoot[i] && reefCount[i] > 0 && compVol[i] >= reefTrackFloor) {
-						reefs += Point(reefSumX[i] / reefCount[i], reefSumY[i] / reefCount[i])
-					}
-				}
+				// ---- 3.1.1: Najman-Couprie 8-connected Max-Tree ----
+				if (!buildMaxTreeMask(
+						roiW, roiH, roiX, roiY, workAlpha8, workAlpha,
+						foot, noiseFloor, noiseFloor8, totalMass, params.islandMassRatio,
+						finalMask, reefs,
+					)
+				) return null
 
 				// ---- 3.1.3: 4-connected dual Min-Tree for internal lakes vs sponge micropores ----
 				filterHolesMinTree(roiW, roiH, finalMask, workAlpha, workAlpha8, foot, foot8, totalMass, params.lakeVolumeRatio)
@@ -736,7 +888,7 @@ internal class PslgExtraction private constructor(
 					}
 				}
 			} else {
-				for ((ring, outer) in marchingRings(roiW, roiH, roiX, roiY, finalMask, workAlpha, foot)) {
+				for ((ring, outer) in marchingRings(roiW, roiH, roiX, roiY, finalMask, workAlpha, workAlpha8, foot)) {
 					val clipped = clipToBounds(ring, width.toDouble(), height.toDouble())
 					if (clipped.size >= 3) rawRings += clipped to outer
 				}
@@ -790,7 +942,7 @@ internal class PslgExtraction private constructor(
 			}
 			fgArea = fgArea.coerceAtLeast(1.0)
 			val solidAlpha = max(params.solidAlpha, foot)
-			val solid = BooleanArray(roiN) { finalMask[it] && roiAlpha[it] > solidAlpha }
+			val solid = BooleanArray(roiN) { finalMask[it] && ALPHA_LUT[roiAlpha8[it].toInt() and 0xff] > solidAlpha }
 			return PslgExtraction(
 				width = width,
 				height = height,
@@ -800,7 +952,7 @@ internal class PslgExtraction private constructor(
 				roiW = roiW,
 				roiH = roiH,
 				rgba = rgba,
-				alpha = roiAlpha,
+				alpha8 = roiAlpha8,
 				solidDomain = solid,
 				fgAreaPixels = fgArea,
 				rawLoops = ordered,
@@ -817,74 +969,208 @@ internal class PslgExtraction private constructor(
 			w: Int,
 			h: Int,
 			finalMask: BooleanArray,
-			alpha: DoubleArray,
-			alpha8: IntArray,
+			alpha: DoubleArray?,
+			alpha8: ByteArray,
 			foot: Double,
 			foot8: Int,
 			totalMass: Double,
 			lakeVolumeRatio: Double,
 		) {
 			val n = w * h
-			val compOf = IntArray(n) { -1 }
-			val stack = IntArray(n)
-			val compPixels = ArrayList<IntArray>()
-			val compTouchesBorder = ArrayList<Boolean>()
-			val compMinAlpha = ArrayList<Double>()
-			val hx = intArrayOf(1, -1, 0, 0)
-			val hy = intArrayOf(0, 0, 1, -1)
+			val wMinus1 = w - 1
+			val hMinus1 = h - 1
 
-			// 1) Identify 4-connected complement components of finalMask using one shared stack.
-			for (start in 0 until n) {
-				if (finalMask[start] || compOf[start] >= 0) continue
-				val id = compPixels.size
-				var top = 0
-				stack[top++] = start
-				compOf[start] = id
-				val list = ArrayList<Int>()
-				var touchesBorder = false
-				var minA = 1.0
-				while (top > 0) {
-					val p = stack[--top]
-					list += p
-					val px = p % w; val py = p / w
-					if (px == 0 || py == 0 || px == w - 1 || py == h - 1) touchesBorder = true
-					val a = alpha[p]
-					if (a < minA) minA = a
-					for (k in 0..3) {
-						val nx = px + hx[k]; val ny = py + hy[k]
-						if (nx !in 0 until w || ny !in 0 until h) continue
-						val q = ny * w + nx
-						if (!finalMask[q] && compOf[q] < 0) {
-							compOf[q] = id
-							stack[top++] = q
+			// 1a) Fast horizontal-span scanline flood-fill of the exterior sea (1 byte/px, zero div/mod).
+			val sea = BooleanArray(n)
+			var spanY = IntArray(min(max(256, h * 4), n))
+			var spanX = IntArray(spanY.size)
+			var spanTop = 0
+			fun pushSpan(y: Int, x: Int) {
+				if (spanTop >= spanY.size) {
+					val next = spanY.size shl 1
+					spanY = spanY.copyOf(next)
+					spanX = spanX.copyOf(next)
+				}
+				spanY[spanTop] = y
+				spanX[spanTop] = x
+				spanTop++
+			}
+			fun seedBorder(y: Int, x: Int) {
+				val p = y * w + x
+				if (!finalMask[p] && !sea[p]) {
+					sea[p] = true
+					pushSpan(y, x)
+				}
+			}
+			for (x in 0 until w) {
+				seedBorder(0, x)
+				if (hMinus1 > 0) seedBorder(hMinus1, x)
+			}
+			for (y in 1 until hMinus1) {
+				seedBorder(y, 0)
+				if (wMinus1 > 0) seedBorder(y, wMinus1)
+			}
+			while (spanTop > 0) {
+				val cy = spanY[--spanTop]
+				val sx = spanX[spanTop]
+				val row = cy * w
+				var xl = sx
+				while (xl > 0) {
+					val q = row + xl - 1
+					if (finalMask[q] || sea[q]) break
+					sea[q] = true
+					xl--
+				}
+				var xr = sx
+				while (xr < wMinus1) {
+					val q = row + xr + 1
+					if (finalMask[q] || sea[q]) break
+					sea[q] = true
+					xr++
+				}
+				if (cy > 0) {
+					val ny = cy - 1
+					val nRow = ny * w
+					var inRun = false
+					for (x in xl..xr) {
+						val q = nRow + x
+						if (!finalMask[q] && !sea[q]) {
+							if (!inRun) {
+								sea[q] = true
+								pushSpan(ny, x)
+								inRun = true
+							}
+						} else {
+							inRun = false
 						}
 					}
 				}
-				compPixels += list.toIntArray()
-				compTouchesBorder += touchesBorder
-				compMinAlpha += minA
+				if (cy < hMinus1) {
+					val ny = cy + 1
+					val nRow = ny * w
+					var inRun = false
+					for (x in xl..xr) {
+						val q = nRow + x
+						if (!finalMask[q] && !sea[q]) {
+							if (!inRun) {
+								sea[q] = true
+								pushSpan(ny, x)
+								inRun = true
+							}
+						} else {
+							inRun = false
+						}
+					}
+				}
 			}
-			val holeCount = compPixels.size
-			if (holeCount == 0 || compTouchesBorder.all { it }) return
+
+			// Fast exit: most layers have no interior holes at all (skip compOf, stack, and Min-Tree completely).
+			var firstInterior = -1
+			for (i in 0 until n) {
+				if (!finalMask[i] && !sea[i]) {
+					firstInterior = i
+					break
+				}
+			}
+			if (firstInterior < 0) return
+
+			// 1b) Collect 4-connected interior hole components only.
+			val compOf = IntArray(n) { -1 }
+			var dfsCap = 1024
+			var dfsStack = IntArray(dfsCap)
+			var compCap = 16
+			var compStart = IntArray(compCap)
+			var compEnd = IntArray(compCap)
+			var compMinAlpha = DoubleArray(compCap)
+			var holeCount = 0
+			var pool = IntArray(min(n, 4096))
+			var poolLen = 0
+
+			for (start in firstInterior until n) {
+				if (finalMask[start] || sea[start] || compOf[start] >= 0) continue
+				val id = holeCount++
+				if (id >= compCap) {
+					compCap = compCap shl 1
+					compStart = compStart.copyOf(compCap)
+					compEnd = compEnd.copyOf(compCap)
+					compMinAlpha = compMinAlpha.copyOf(compCap)
+				}
+				var top = 0
+				dfsStack[top++] = start
+				compOf[start] = id
+				val startPool = poolLen
+				var minA = 1.0
+				while (top > 0) {
+					val p = dfsStack[--top]
+					if (poolLen >= pool.size) pool = pool.copyOf(min(n, pool.size shl 1))
+					pool[poolLen++] = p
+					val a = if (alpha != null) alpha[p] else ALPHA_LUT[alpha8[p].toInt() and 0xff]
+					if (a < minA) minA = a
+					val px = p % w; val py = p / w
+					if (px < wMinus1) {
+						val q = p + 1
+						if (!finalMask[q] && !sea[q] && compOf[q] < 0) {
+							compOf[q] = id
+							if (top >= dfsCap) { dfsCap = dfsCap shl 1; dfsStack = dfsStack.copyOf(dfsCap) }
+							dfsStack[top++] = q
+						}
+					}
+					if (px > 0) {
+						val q = p - 1
+						if (!finalMask[q] && !sea[q] && compOf[q] < 0) {
+							compOf[q] = id
+							if (top >= dfsCap) { dfsCap = dfsCap shl 1; dfsStack = dfsStack.copyOf(dfsCap) }
+							dfsStack[top++] = q
+						}
+					}
+					if (py < hMinus1) {
+						val q = p + w
+						if (!finalMask[q] && !sea[q] && compOf[q] < 0) {
+							compOf[q] = id
+							if (top >= dfsCap) { dfsCap = dfsCap shl 1; dfsStack = dfsStack.copyOf(dfsCap) }
+							dfsStack[top++] = q
+						}
+					}
+					if (py > 0) {
+						val q = p - w
+						if (!finalMask[q] && !sea[q] && compOf[q] < 0) {
+							compOf[q] = id
+							if (top >= dfsCap) { dfsCap = dfsCap shl 1; dfsStack = dfsStack.copyOf(dfsCap) }
+							dfsStack[top++] = q
+						}
+					}
+				}
+				compStart[id] = startPool
+				compEnd[id] = poolLen
+				compMinAlpha[id] = minA
+			}
+			if (holeCount == 0) return
 
 			// 2) Ascending 256-bucket Min-Tree over all ROI pixels.
 			val counts = IntArray(256)
-			val level8 = IntArray(n) { i -> if (finalMask[i]) alpha8[i] else min(alpha8[i], foot8) }
-			for (i in 0 until n) counts[level8[i]]++
+			val level8 = ByteArray(n)
+			for (i in 0 until n) {
+				val a8 = alpha8[i].toInt() and 0xff
+				val lv = if (finalMask[i]) a8 else min(a8, foot8)
+				level8[i] = lv.toByte()
+				counts[lv]++
+			}
 			val offsets = IntArray(257)
 			for (a8 in 0..255) offsets[a8 + 1] = offsets[a8] + counts[a8]
 			val writePos = IntArray(256) { offsets[it] }
 			val sorted = IntArray(n)
-			for (i in 0 until n) sorted[writePos[level8[i]]++] = i
+			for (i in 0 until n) sorted[writePos[level8[i].toInt() and 0xff]++] = i
 
 			val parent = IntArray(n) { -1 }
 			val area = IntArray(n)
 			val volume = DoubleArray(n)
-			val lastLevel = DoubleArray(n)
+			val lastLevel8 = ByteArray(n)
 			val touchesSea = BooleanArray(n)
 			val repHole = IntArray(n) { -1 }
 			val holePersistentVol = DoubleArray(holeCount)
 			val holeSettled = BooleanArray(holeCount)
+			val hx = intArrayOf(1, -1, 0, 0)
+			val hy = intArrayOf(0, 0, 1, -1)
 
 			fun find(x0: Int): Int {
 				var x = x0
@@ -898,11 +1184,11 @@ internal class PslgExtraction private constructor(
 				return x
 			}
 
-			fun flush(root: Int, curr: Double) {
-				val diff = curr - lastLevel[root]
+			fun flush(root: Int, curr: Double, currByte: Byte) {
+				val diff = curr - ALPHA_LUT[lastLevel8[root].toInt() and 0xff]
 				if (diff > 0.0) {
 					volume[root] += area[root] * diff
-					lastLevel[root] = curr
+					lastLevel8[root] = currByte
 				}
 			}
 
@@ -910,18 +1196,19 @@ internal class PslgExtraction private constructor(
 				val start = offsets[a8]
 				val end = offsets[a8 + 1]
 				if (start == end) continue
-				val currAlpha = a8 / 255.0
+				val currAlpha = ALPHA_LUT[a8]
+				val currByte = a8.toByte()
 				for (pos in start until end) {
 					val p = sorted[pos]
 					parent[p] = p
 					area[p] = 1
 					volume[p] = 0.0
-					lastLevel[p] = currAlpha
+					lastLevel8[p] = currByte
 					val cid = compOf[p]
 					val px = p % w; val py = p / w
-					val border = px == 0 || py == 0 || px == w - 1 || py == h - 1
-					touchesSea[p] = border || (cid >= 0 && compTouchesBorder[cid])
-					repHole[p] = if (cid >= 0 && !compTouchesBorder[cid]) cid else -1
+					val border = px == 0 || py == 0 || px == wMinus1 || py == hMinus1
+					touchesSea[p] = border || sea[p]
+					repHole[p] = cid
 
 					var rp = p
 					for (k in 0..3) {
@@ -931,8 +1218,8 @@ internal class PslgExtraction private constructor(
 						if (parent[q] < 0) continue
 						val rq = find(q)
 						if (rp == rq) continue
-						flush(rp, currAlpha)
-						flush(rq, currAlpha)
+						flush(rp, currAlpha, currByte)
+						flush(rq, currAlpha, currByte)
 
 						val seaP = touchesSea[rp]; val seaQ = touchesSea[rq]
 						if (seaP != seaQ) {
@@ -970,7 +1257,7 @@ internal class PslgExtraction private constructor(
 							parent[small] = big
 							area[big] += area[small]
 							volume[big] += volume[small]
-							lastLevel[big] = currAlpha
+							lastLevel8[big] = currByte
 							rp = big
 						}
 					}
@@ -979,10 +1266,9 @@ internal class PslgExtraction private constructor(
 
 			val lakeThreshold = lakeVolumeRatio * totalMass
 			for (hid in 0 until holeCount) {
-				if (compTouchesBorder[hid]) continue
 				val keep = compMinAlpha[hid] < foot && holePersistentVol[hid] >= lakeThreshold
 				if (!keep) {
-					for (p in compPixels[hid]) finalMask[p] = true
+					for (i in compStart[hid] until compEnd[hid]) finalMask[pool[i]] = true
 				}
 			}
 		}
@@ -1022,6 +1308,202 @@ internal class PslgExtraction private constructor(
 			return out
 		}
 
+		/** Compact integer-indexed contour graph for Marching Squares (kept small so HotSpot C2 compiles every hot loop). */
+		private class MarchingGraph {
+			var vCap = 256
+			var vKey = LongArray(vCap)
+			var vX = DoubleArray(vCap)
+			var vY = DoubleArray(vCap)
+			var vHead = IntArray(vCap) { -1 }
+			var vCount = 0
+			val keyToId = HashMap<Long, Int>(256)
+
+			var eCap = 512
+			var eTo = IntArray(eCap)
+			var eNext = IntArray(eCap)
+			var eCount = 0
+
+			fun crossing(ax: Double, ay: Double, av: Double, bx: Double, by: Double, bv: Double, level: Double): Int {
+				val denom = bv - av
+				val t = if (abs(denom) < 1e-15) 0.5 else ((level - av) / denom).coerceIn(0.0, 1.0)
+				val x = ax + (bx - ax) * t; val y = ay + (by - ay) * t
+				val qx = (x * 1e5).roundToInt().toLong()
+				val qy = (y * 1e5).roundToInt().toLong()
+				val key = (qx shl 32) xor (qy and 0xffffffffL)
+				val existing = keyToId[key]
+				if (existing != null) return existing
+				val id = vCount++
+				if (id >= vCap) {
+					vCap = vCap shl 1
+					vKey = vKey.copyOf(vCap)
+					vX = vX.copyOf(vCap)
+					vY = vY.copyOf(vCap)
+					val oldLen = vHead.size
+					vHead = vHead.copyOf(vCap)
+					java.util.Arrays.fill(vHead, oldLen, vCap, -1)
+				}
+				vKey[id] = key; vX[id] = x; vY[id] = y
+				keyToId[key] = id
+				return id
+			}
+
+			fun link(a: Int, b: Int) {
+				if (a == b) return
+				if (eCount + 2 > eCap) {
+					eCap = eCap shl 1
+					eTo = eTo.copyOf(eCap)
+					eNext = eNext.copyOf(eCap)
+				}
+				val e0 = eCount++
+				eTo[e0] = b; eNext[e0] = vHead[a]; vHead[a] = e0
+				val e1 = eCount++
+				eTo[e1] = a; eNext[e1] = vHead[b]; vHead[b] = e1
+			}
+
+			fun emitCell(bits: Int, x0: Double, y0: Double, v00: Double, v10: Double, v11: Double, v01: Double, level: Double) {
+				val x1 = x0 + 1.0; val y1 = y0 + 1.0
+				var bottom = -1; var right = -1; var top = -1; var left = -1
+				fun edgeBottom(): Int { if (bottom == -1) bottom = crossing(x0, y0, v00, x1, y0, v10, level); return bottom }
+				fun edgeRight(): Int { if (right == -1) right = crossing(x1, y0, v10, x1, y1, v11, level); return right }
+				fun edgeTop(): Int { if (top == -1) top = crossing(x0, y1, v01, x1, y1, v11, level); return top }
+				fun edgeLeft(): Int { if (left == -1) left = crossing(x0, y0, v00, x0, y1, v01, level); return left }
+				when (bits) {
+					1 -> link(edgeLeft(), edgeBottom())
+					2 -> link(edgeBottom(), edgeRight())
+					3 -> link(edgeLeft(), edgeRight())
+					4 -> link(edgeRight(), edgeTop())
+					5 -> if ((v00 + v10 + v11 + v01) * 0.25 > level) {
+						link(edgeLeft(), edgeTop()); link(edgeBottom(), edgeRight())
+					} else {
+						link(edgeLeft(), edgeBottom()); link(edgeRight(), edgeTop())
+					}
+					6 -> link(edgeBottom(), edgeTop())
+					7 -> link(edgeTop(), edgeLeft())
+					8 -> link(edgeTop(), edgeLeft())
+					9 -> link(edgeBottom(), edgeTop())
+					10 -> if ((v00 + v10 + v11 + v01) * 0.25 > level) {
+						link(edgeLeft(), edgeBottom()); link(edgeRight(), edgeTop())
+					} else {
+						link(edgeLeft(), edgeTop()); link(edgeBottom(), edgeRight())
+					}
+					11 -> link(edgeRight(), edgeTop())
+					12 -> link(edgeLeft(), edgeRight())
+					13 -> link(edgeBottom(), edgeRight())
+					14 -> link(edgeLeft(), edgeBottom())
+				}
+			}
+
+			fun traceLoops(): ArrayList<List<Point>> {
+				if (vCount == 0 || eCount == 0) return ArrayList(0)
+				for (v in 0 until vCount) {
+					var prev = -1; var cur = vHead[v]
+					while (cur != -1) {
+						val nxt = eNext[cur]; eNext[cur] = prev; prev = cur; cur = nxt
+					}
+					vHead[v] = prev
+				}
+				val sortedIds = Array(vCount) { it }
+				sortedIds.sortWith { a, b -> vKey[a].compareTo(vKey[b]) }
+				val usedUndirected = BooleanArray(eCount ushr 1)
+				val loops = ArrayList<List<Point>>()
+				for (start in sortedIds) {
+					var edgeIdx = vHead[start]
+					while (edgeIdx != -1) {
+						val undir = edgeIdx ushr 1
+						if (!usedUndirected[undir]) {
+							usedUndirected[undir] = true
+							val ring = ArrayList<Point>(32)
+							ring += Point(vX[start], vY[start])
+							var previous = start; var current = eTo[edgeIdx]
+							while (current != start) {
+								ring += Point(vX[current], vY[current])
+								var step = -1; var ce = vHead[current]
+								while (ce != -1) {
+									val cand = eTo[ce]; val cu = ce ushr 1
+									if (cand != previous && !usedUndirected[cu]) {
+										usedUndirected[cu] = true; step = cand; break
+									}
+									ce = eNext[ce]
+								}
+								if (step == -1) break
+								previous = current; current = step
+							}
+							if (ring.size >= 3) loops += ring
+						}
+						edgeIdx = eNext[edgeIdx]
+					}
+				}
+				return loops
+			}
+		}
+
+		private fun buildMarchingField(roiW: Int, roiH: Int, mask: BooleanArray, alpha: DoubleArray?, alpha8: ByteArray, level: Double): DoubleArray {
+			val eps = max(1e-5, level * 1e-4)
+			val levelPlus = level + eps
+			val levelMinus = level - eps
+			val n = roiW * roiH
+			val base = DoubleArray(n)
+			if (alpha != null) {
+				for (i in 0 until n) {
+					val a = alpha[i]
+					base[i] = if (mask[i]) { if (a > levelPlus) a else levelPlus } else { if (a < levelMinus) a else levelMinus }
+				}
+			} else {
+				val lut = ALPHA_LUT
+				for (i in 0 until n) {
+					val a = lut[alpha8[i].toInt() and 0xff]
+					base[i] = if (mask[i]) { if (a > levelPlus) a else levelPlus } else { if (a < levelMinus) a else levelMinus }
+				}
+			}
+			// A tiny 1-pixel [0.085, 0.83, 0.085] separable kernel (~0.45px sigma) wraps hard 1->0 pixel-square
+			// corners without inflating feathered silhouettes or blurring across resolutions.
+			return smooth3x3InPlace(base, roiW, roiH)
+		}
+
+		private fun scanMarchingCells(field: DoubleArray, roiW: Int, roiH: Int, roiX: Int, roiY: Int, level: Double, graph: MarchingGraph) {
+			val roiHMinus1 = roiH - 1
+			for (cy in -1 until roiH) {
+				val y0 = roiY + cy + 0.5
+				val y0In = cy >= 0
+				val y1In = cy < roiHMinus1
+				val row0 = cy * roiW
+				val row1 = row0 + roiW
+				var v00 = 0.0; var v01 = 0.0
+				var b00 = 0; var b01 = 0
+				if (y0In && y1In) {
+					// Fast interior row scan (99.8% of rows): no row bounds checks.
+					for (cx in -1 until roiW) {
+						val cx1 = cx + 1
+						val v10 = if (cx1 < roiW) field[row0 + cx1] else 0.0
+						val v11 = if (cx1 < roiW) field[row1 + cx1] else 0.0
+						val b10 = if (v10 > level) 2 else 0
+						val b11 = if (v11 > level) 4 else 0
+						val bits = b00 or b10 or b11 or b01
+						if (bits != 0 && bits != 15) {
+							graph.emitCell(bits, roiX + cx + 0.5, y0, v00, v10, v11, v01, level)
+						}
+						v00 = v10; v01 = v11
+						b00 = b10 ushr 1; b01 = b11 shl 1
+					}
+				} else {
+					for (cx in -1 until roiW) {
+						val cx1 = cx + 1
+						val x1In = cx1 < roiW
+						val v10 = if (y0In && x1In) field[row0 + cx1] else 0.0
+						val v11 = if (y1In && x1In) field[row1 + cx1] else 0.0
+						val b10 = if (v10 > level) 2 else 0
+						val b11 = if (v11 > level) 4 else 0
+						val bits = b00 or b10 or b11 or b01
+						if (bits != 0 && bits != 15) {
+							graph.emitCell(bits, roiX + cx + 0.5, y0, v00, v10, v11, v01, level)
+						}
+						v00 = v10; v01 = v11
+						b00 = b10 ushr 1; b01 = b11 shl 1
+					}
+				}
+			}
+		}
+
 		/** Zero-clipping Marching Squares over the active ROI at α = level (Spec Section 3.2). */
 		private fun marchingRings(
 			roiW: Int,
@@ -1029,118 +1511,41 @@ internal class PslgExtraction private constructor(
 			roiX: Int,
 			roiY: Int,
 			mask: BooleanArray,
-			alpha: DoubleArray,
+			alpha: DoubleArray?,
+			alpha8: ByteArray,
 			level: Double,
 		): List<Pair<List<Point>, Boolean>> {
-			val eps = max(1e-5, level * 1e-4)
-			val base = DoubleArray(roiW * roiH) { i ->
-				if (mask[i]) max(alpha[i], level + eps) else min(alpha[i], level - eps)
-			}
-			// A tiny 1-pixel [0.085, 0.83, 0.085] separable kernel (~0.45px sigma) wraps hard 1->0 pixel-square
-			// corners without inflating feathered silhouettes or blurring across resolutions.
-			val field = smooth3x3(base, roiW, roiH)
-			fun value(ix: Int, iy: Int): Double =
-				if (ix < 0 || ix >= roiW || iy < 0 || iy >= roiH) 0.0 else field[iy * roiW + ix]
-
-			val quantum = 1e5
-			fun keyOf(x: Double, y: Double): Long {
-				val qx = (x * quantum).roundToInt().toLong()
-				val qy = (y * quantum).roundToInt().toLong()
-				return (qx shl 32) xor (qy and 0xffffffffL)
-			}
-			val points = HashMap<Long, Point>()
-			val adjacency = HashMap<Long, MutableList<Long>>()
-			fun crossing(ax: Double, ay: Double, av: Double, bx: Double, by: Double, bv: Double): Long {
-				val denom = bv - av
-				val t = if (abs(denom) < 1e-15) 0.5 else ((level - av) / denom).coerceIn(0.0, 1.0)
-				val x = ax + (bx - ax) * t; val y = ay + (by - ay) * t
-				val key = keyOf(x, y)
-				points.putIfAbsent(key, Point(x, y))
-				return key
-			}
-			fun link(a: Long, b: Long) {
-				if (a == b) return
-				adjacency.getOrPut(a) { ArrayList(2) } += b
-				adjacency.getOrPut(b) { ArrayList(2) } += a
-			}
-
-			for (cy in -1 until roiH) {
-				val y0 = roiY + cy + 0.5
-				val y1 = y0 + 1.0
-				for (cx in -1 until roiW) {
-					val v00 = value(cx, cy); val v10 = value(cx + 1, cy)
-					val v11 = value(cx + 1, cy + 1); val v01 = value(cx, cy + 1)
-					val bits = (if (v00 > level) 1 else 0) or (if (v10 > level) 2 else 0) or
-						(if (v11 > level) 4 else 0) or (if (v01 > level) 8 else 0)
-					if (bits == 0 || bits == 15) continue
-					val x0 = roiX + cx + 0.5
-					val x1 = x0 + 1.0
-					var bottom = -1L; var right = -1L; var top = -1L; var left = -1L
-					fun edgeBottom(): Long { if (bottom == -1L) bottom = crossing(x0, y0, v00, x1, y0, v10); return bottom }
-					fun edgeRight(): Long { if (right == -1L) right = crossing(x1, y0, v10, x1, y1, v11); return right }
-					fun edgeTop(): Long { if (top == -1L) top = crossing(x0, y1, v01, x1, y1, v11); return top }
-					fun edgeLeft(): Long { if (left == -1L) left = crossing(x0, y0, v00, x0, y1, v01); return left }
-					when (bits) {
-						1 -> link(edgeLeft(), edgeBottom())
-						2 -> link(edgeBottom(), edgeRight())
-						3 -> link(edgeLeft(), edgeRight())
-						4 -> link(edgeRight(), edgeTop())
-						5 -> if ((v00 + v10 + v11 + v01) * 0.25 > level) {
-							link(edgeLeft(), edgeTop()); link(edgeBottom(), edgeRight())
-						} else {
-							link(edgeLeft(), edgeBottom()); link(edgeRight(), edgeTop())
-						}
-						6 -> link(edgeBottom(), edgeTop())
-						7 -> link(edgeTop(), edgeLeft())
-						8 -> link(edgeTop(), edgeLeft())
-						9 -> link(edgeBottom(), edgeTop())
-						10 -> if ((v00 + v10 + v11 + v01) * 0.25 > level) {
-							link(edgeLeft(), edgeBottom()); link(edgeRight(), edgeTop())
-						} else {
-							link(edgeLeft(), edgeTop()); link(edgeBottom(), edgeRight())
-						}
-						11 -> link(edgeRight(), edgeTop())
-						12 -> link(edgeLeft(), edgeRight())
-						13 -> link(edgeBottom(), edgeRight())
-						14 -> link(edgeLeft(), edgeBottom())
-					}
-				}
-			}
-
-			val loops = ArrayList<List<Point>>()
-			val usedEdges = HashSet<Pair<Long, Long>>(adjacency.size * 2)
-			fun edgeKey(a: Long, b: Long): Pair<Long, Long> = if (a < b) a to b else b to a
-			for (start in adjacency.keys.sorted()) {
-				for (next in adjacency[start].orEmpty()) {
-					if (!usedEdges.add(edgeKey(start, next))) continue
-					val ring = ArrayList<Point>()
-					ring += points.getValue(start)
-					var previous = start; var current = next
-					while (current != start) {
-						ring += points.getValue(current)
-						val candidates = adjacency[current] ?: break
-						var step: Long? = null
-						for (candidate in candidates) {
-							if (candidate != previous && usedEdges.add(edgeKey(current, candidate))) {
-								step = candidate; break
-							}
-						}
-						if (step == null) break
-						previous = current; current = step
-					}
-					if (ring.size >= 3) loops += ring
-				}
-			}
+			val field = buildMarchingField(roiW, roiH, mask, alpha, alpha8, level)
+			val graph = MarchingGraph()
+			scanMarchingCells(field, roiW, roiH, roiX, roiY, level, graph)
+			val loops = graph.traceLoops()
 			if (loops.isEmpty()) return emptyList()
 
-			val result = ArrayList<Pair<List<Point>, Boolean>>(loops.size)
-			for (i in loops.indices) {
+			val loopCount = loops.size
+			val lMinX = DoubleArray(loopCount)
+			val lMaxX = DoubleArray(loopCount)
+			val lMinY = DoubleArray(loopCount)
+			val lMaxY = DoubleArray(loopCount)
+			for (i in 0 until loopCount) {
+				var x0 = Double.POSITIVE_INFINITY; var x1 = Double.NEGATIVE_INFINITY
+				var y0 = Double.POSITIVE_INFINITY; var y1 = Double.NEGATIVE_INFINITY
+				for (p in loops[i]) {
+					if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x
+					if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y
+				}
+				lMinX[i] = x0; lMaxX[i] = x1; lMinY[i] = y0; lMaxY[i] = y1
+			}
+
+			val result = ArrayList<Pair<List<Point>, Boolean>>(loopCount)
+			for (i in 0 until loopCount) {
 				val loop = loops[i]
 				if (loop.size < 3) continue
 				val probe = loop[0]
+				val px = probe.x; val py = probe.y
 				var depth = 0
-				for (j in loops.indices) {
+				for (j in 0 until loopCount) {
 					if (j == i) continue
+					if (px < lMinX[j] || px > lMaxX[j] || py < lMinY[j] || py > lMaxY[j]) continue
 					if (pointInPolygon(probe, loops[j])) depth++
 				}
 				val outer = depth % 2 == 0
@@ -1152,28 +1557,45 @@ internal class PslgExtraction private constructor(
 			return result
 		}
 
-		private fun smooth3x3(source: DoubleArray, w: Int, h: Int): DoubleArray {
+		private fun smooth3x3InPlace(source: DoubleArray, w: Int, h: Int): DoubleArray {
 			val kSide = 0.085
 			val kMid = 1.0 - 2.0 * kSide
 			val temp = DoubleArray(source.size)
+			val wMinus1 = w - 1
 			for (y in 0 until h) {
 				val row = y * w
-				for (x in 0 until w) {
-					val left = if (x > 0) source[row + x - 1] else 0.0
-					val right = if (x + 1 < w) source[row + x + 1] else 0.0
-					temp[row + x] = left * kSide + source[row + x] * kMid + right * kSide
+				if (w == 1) {
+					temp[row] = source[row] * kMid
+				} else {
+					temp[row] = source[row] * kMid + source[row + 1] * kSide
+					for (x in 1 until wMinus1) {
+						val i = row + x
+						temp[i] = source[i - 1] * kSide + source[i] * kMid + source[i + 1] * kSide
+					}
+					val last = row + wMinus1
+					temp[last] = source[last - 1] * kSide + source[last] * kMid
 				}
 			}
-			val out = DoubleArray(source.size)
+			val hMinus1 = h - 1
 			for (y in 0 until h) {
 				val row = y * w
-				for (x in 0 until w) {
-					val up = if (y > 0) temp[row - w + x] else 0.0
-					val down = if (y + 1 < h) temp[row + w + x] else 0.0
-					out[row + x] = up * kSide + temp[row + x] * kMid + down * kSide
+				val hasUp = y > 0
+				val hasDown = y < hMinus1
+				val upRow = row - w
+				val downRow = row + w
+				if (hasUp && hasDown) {
+					for (x in 0 until w) {
+						source[row + x] = temp[upRow + x] * kSide + temp[row + x] * kMid + temp[downRow + x] * kSide
+					}
+				} else {
+					for (x in 0 until w) {
+						val up = if (hasUp) temp[upRow + x] else 0.0
+						val down = if (hasDown) temp[downRow + x] else 0.0
+						source[row + x] = up * kSide + temp[row + x] * kMid + down * kSide
+					}
 				}
 			}
-			return out
+			return source
 		}
 
 		private fun clipToBounds(points: List<Point>, width: Double, height: Double): List<Point> {

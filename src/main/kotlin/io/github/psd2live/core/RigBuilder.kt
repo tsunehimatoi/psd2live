@@ -2613,7 +2613,7 @@ object RigBuilder {
 			MeshResolution.unitScale(config, context.analysis.source), meshConfigFor(rigLayer, meshConfig), config.meshOverrides[layer.source.id.raw],
 			RigMeshSeed.layers(config.rigEdits)[layer.source.id.raw],
 			io.github.psd2live.i18n.I18n.currentLanguage.tag)
-		return stages.get(RigStageCache.MESH, 1024, key, build)
+		return stages.get(RigStageCache.MESH, maxOf(1024, context.analysis.layers.size + 128), key, build)
 	}
 
     internal val eyeMeshTags = setOf(SemanticTag.EYEWHITE, SemanticTag.EYELASH, SemanticTag.EYE_CLOSE, SemanticTag.IRIDES)
@@ -3580,7 +3580,7 @@ object RigBuilder {
 		val key = listOf(layer, parent == null, frame, space, unitScale, meshSettings(layer, config), config.meshTrace,
 			config.alphaThresholdFor(layer.source.id.raw), contour, placement, page.width, page.height,
 			RigMeshSeed.layers(config.rigEdits)[layer.source.id.raw])
-		return stages.get("fitted mouth source mesh", 128, key, build)
+		return stages.get("fitted mouth source mesh", maxOf(256, context.analysis.layers.size + 128), key, build)
 	}
 
 	/**

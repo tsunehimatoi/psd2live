@@ -92,4 +92,37 @@ class PsdImportToleranceTest {
         assertNotEquals(art.layers.first().groupPath, art.layers.last().groupPath)
         assertTrue(art.layers.all { layer -> art.groups.any { it.path == layer.groupPath } })
     }
+
+    @Test fun readFromPathMatchesByteArrayForLayeredAndFlattenedPsds() {
+        val flattenedBytes = flattened(1)
+        val baseLayer = PsdReader.read(flattenedBytes).layers.single()
+        val manyLayers = (0 until 12).map { index -> object : SourceLayer by baseLayer {
+            override val id = LayerId("layer-$index")
+            override val name = "layer-$index"
+        } }
+        val layeredBytes = PsdWriter.write(2, 1, manyLayers)
+
+        val dir = java.nio.file.Files.createTempDirectory("psd-read-path-test-")
+        try {
+            val flattenedPath = dir.resolve("flat.psd")
+            val layeredPath = dir.resolve("layered.psd")
+            java.nio.file.Files.write(flattenedPath, flattenedBytes)
+            java.nio.file.Files.write(layeredPath, layeredBytes)
+
+            val flatFromBytes = PsdReader.read(flattenedBytes)
+            val flatFromPath = PsdReader.read(flattenedPath)
+            assertEquals(flatFromBytes.layers.size, flatFromPath.layers.size)
+            assertContentEquals(flatFromBytes.layers.single().raster.rgba, flatFromPath.layers.single().raster.rgba)
+
+            val layeredFromBytes = PsdReader.read(layeredBytes)
+            val layeredFromPath = PsdReader.read(layeredPath)
+            assertEquals(layeredFromBytes.layers.size, layeredFromPath.layers.size)
+            for (i in layeredFromBytes.layers.indices) {
+                assertEquals(layeredFromBytes.layers[i].name, layeredFromPath.layers[i].name)
+                assertContentEquals(layeredFromBytes.layers[i].raster.rgba, layeredFromPath.layers[i].raster.rgba)
+            }
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
 }

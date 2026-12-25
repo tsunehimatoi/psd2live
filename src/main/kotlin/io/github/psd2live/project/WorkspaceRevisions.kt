@@ -34,6 +34,12 @@ internal object WorkspaceRevisions {
 	private val rasterDigestStripes = Array(16) { IdentityWeakCache<ByteArray, String>() }
 	private fun rasterStripe(rgba: ByteArray) = rasterDigestStripes[System.identityHashCode(rgba) and 15]
 
+	private val seedCanonicalStripes = Array(16) { IdentityWeakCache<JsonObject, ByteArray>() }
+	private fun canonicalSeedBytes(seed: JsonObject): ByteArray {
+		val stripe = seedCanonicalStripes[System.identityHashCode(seed) and 15]
+		return stripe.getOrPut(seed) { canonicalBytes { writeJson(seed) } }
+	}
+
 	fun of(document: WorkspaceDocument): String = JournalCheckpoints.of(document)
 
 	/** Full uncached canonical digest; [of] must always agree with it byte-for-byte. */
@@ -62,29 +68,55 @@ internal object WorkspaceRevisions {
 		digest.update(bytes)
 	}
 
-	private class CanonicalWriter {
-		private val out = ByteArrayOutputStream(512)
+	private class CanonicalWriter(initialCapacity: Int = 512) {
+		private var buf = ByteArray(initialCapacity)
+		private var pos = 0
 
-		fun toByteArray(): ByteArray = out.toByteArray()
+		private fun ensure(extra: Int) {
+			val needed = pos + extra
+			if (needed > buf.size) {
+				var cap = buf.size shl 1
+				while (cap < needed) cap = cap shl 1
+				buf = buf.copyOf(cap)
+			}
+		}
+
+		fun toByteArray(): ByteArray = buf.copyOf(pos)
 
 		fun writeByte(v: Int) {
-			out.write(v and 0xff)
+			ensure(1)
+			buf[pos++] = v.toByte()
 		}
 
 		fun writeBoolean(v: Boolean) {
-			out.write(if (v) 1 else 0)
+			ensure(1)
+			buf[pos++] = if (v) 1 else 0
 		}
 
 		fun writeInt(v: Int) {
-			out.write((v ushr 24) and 0xff)
-			out.write((v ushr 16) and 0xff)
-			out.write((v ushr 8) and 0xff)
-			out.write(v and 0xff)
+			ensure(4)
+			val b = buf
+			var p = pos
+			b[p++] = (v ushr 24).toByte()
+			b[p++] = (v ushr 16).toByte()
+			b[p++] = (v ushr 8).toByte()
+			b[p++] = v.toByte()
+			pos = p
 		}
 
 		fun writeLong(v: Long) {
-			writeInt((v ushr 32).toInt())
-			writeInt(v.toInt())
+			ensure(8)
+			val b = buf
+			var p = pos
+			b[p++] = (v ushr 56).toByte()
+			b[p++] = (v ushr 48).toByte()
+			b[p++] = (v ushr 40).toByte()
+			b[p++] = (v ushr 32).toByte()
+			b[p++] = (v ushr 24).toByte()
+			b[p++] = (v ushr 16).toByte()
+			b[p++] = (v ushr 8).toByte()
+			b[p++] = v.toByte()
+			pos = p
 		}
 
 		fun writeFloat(v: Float) {
@@ -97,13 +129,34 @@ internal object WorkspaceRevisions {
 			writeLong(bits)
 		}
 
+		fun writeRaw(bytes: ByteArray) {
+			val n = bytes.size
+			ensure(n)
+			System.arraycopy(bytes, 0, buf, pos, n)
+			pos += n
+		}
+
 		fun writeBytes(bytes: ByteArray) {
 			writeInt(bytes.size)
-			out.write(bytes, 0, bytes.size)
+			writeRaw(bytes)
 		}
 
 		fun writeString(s: String) {
-			writeBytes(s.encodeToByteArray())
+			val n = s.length
+			var ascii = true
+			for (i in 0 until n) {
+				if (s[i].code >= 0x80) { ascii = false; break }
+			}
+			if (ascii) {
+				writeInt(n)
+				ensure(n)
+				val b = buf
+				var p = pos
+				for (i in 0 until n) b[p++] = s[i].code.toByte()
+				pos = p
+			} else {
+				writeBytes(s.encodeToByteArray())
+			}
 		}
 
 		fun writeNullableString(s: String?) {
@@ -141,24 +194,37 @@ internal object WorkspaceRevisions {
 						writeByte(1)
 						writeString(element.content)
 					} else {
-						val b = element.booleanOrNull
-						if (b != null) {
+						val c = element.content
+						if (c.equals("true", ignoreCase = true)) {
 							writeByte(2)
-							writeBoolean(b)
+							writeBoolean(true)
+						} else if (c.equals("false", ignoreCase = true)) {
+							writeByte(2)
+							writeBoolean(false)
 						} else {
-							val l = element.longOrNull
-							if (l != null && '.' !in element.content && 'e' !in element.content && 'E' !in element.content) {
-								writeByte(3)
-								writeLong(l)
-							} else {
-								val d = element.doubleOrNull
-								if (d != null && d.isFinite()) {
-									writeByte(4)
-									writeDouble(d)
-								} else {
-									writeByte(5)
-									writeString(element.content)
+							var isFloatSyntax = false
+							for (i in 0 until c.length) {
+								val ch = c[i]
+								if (ch == '.' || ch == 'e' || ch == 'E') {
+									isFloatSyntax = true
+									break
 								}
+							}
+							if (!isFloatSyntax) {
+								val l = c.toLongOrNull()
+								if (l != null) {
+									writeByte(3)
+									writeLong(l)
+									return
+								}
+							}
+							val d = c.toDoubleOrNull()
+							if (d != null && d.isFinite()) {
+								writeByte(4)
+								writeDouble(d)
+							} else {
+								writeByte(5)
+								writeString(c)
 							}
 						}
 					}
@@ -316,9 +382,20 @@ internal object WorkspaceRevisions {
 		if (lg == null) writeByte(0) else { writeByte(1); writeJson(RuntimeExtensionSpecs.logicGraphToJson(lg)) }
 		writeInt(rig.colliders.size)
 		for (col in rig.colliders) writeJson(RuntimeExtensionSpecs.colliderToJson(col))
-		val sortedSeeds = rig.meshSeeds.toSortedMap()
+		val sortedSeeds = rig.meshSeeds.entries.sortedBy { it.key }
 		writeInt(sortedSeeds.size)
-		for ((k, v) in sortedSeeds) { writeString(k); writeJson(v) }
+		if (sortedSeeds.size >= 8) {
+			val encoded = sortedSeeds.parallelStream().map { (_, v) -> canonicalSeedBytes(v) }.toList()
+			for (i in sortedSeeds.indices) {
+				writeString(sortedSeeds[i].key)
+				writeRaw(encoded[i])
+			}
+		} else {
+			for ((k, v) in sortedSeeds) {
+				writeString(k)
+				writeRaw(canonicalSeedBytes(v))
+			}
+		}
 		val lm = rig.landmarks
 		if (lm == null) writeByte(0) else {
 			writeByte(1)

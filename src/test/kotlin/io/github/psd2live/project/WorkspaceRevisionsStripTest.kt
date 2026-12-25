@@ -132,4 +132,27 @@ class WorkspaceRevisionsStripTest {
 			tempDir.toFile().deleteRecursively()
 		}
 	}
+
+	@Test
+	fun parallelMeshSeedsCanonicalEncodingMatchesReferenceAndIsOrderInvariant() {
+		val seedsA = linkedMapOf<String, JsonObject>()
+		val seedsB = linkedMapOf<String, JsonObject>()
+		val entries = (0 until 12).map { i ->
+			"layer_$i" to buildJsonObject {
+				put("id", JsonPrimitive("ArtMesh_$i"))
+				put("name", JsonPrimitive("图层_$i"))
+				put("fixed_topology", JsonPrimitive(i % 2 == 0))
+				put("count", JsonPrimitive(i * 100L))
+				put("coord", JsonPrimitive(i * 1.25))
+				put("negZero", JsonPrimitive(-0.0))
+			}
+		}
+		for ((k, v) in entries) seedsA[k] = v
+		for ((k, v) in entries.asReversed()) seedsB[k] = v
+
+		val docA = simpleDoc(rigEdits = RigEditOverlay(meshSeeds = seedsA))
+		val docB = simpleDoc(rigEdits = RigEditOverlay(meshSeeds = seedsB))
+		assertEquals(WorkspaceRevisions.reference(docA), WorkspaceRevisions.of(docA))
+		assertEquals(WorkspaceRevisions.of(docA), WorkspaceRevisions.of(docB))
+	}
 }

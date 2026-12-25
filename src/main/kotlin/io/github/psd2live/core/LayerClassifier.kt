@@ -153,13 +153,29 @@ object LayerClassifier {
 	/** The aliases longest first (a stable sort, so equal lengths keep their order), as [prefixMatch] tries them. */
 	private val aliasesByLength = aliases.entries.sortedByDescending { it.key.length }
 
-	private fun prefixMatch(name: String): SemanticTag? =
-		aliasesByLength
-			.firstOrNull { (alias, _) ->
-				name.startsWith("$alias ") || name.startsWith("$alias-") || name.startsWith("${alias}_") ||
-					(alias.length >= 2 && name.startsWith(alias) && (name.removePrefix(alias).all { it.isDigit() } || name.all { it.code > 127 }))
+	private fun prefixMatch(name: String): SemanticTag? {
+		for ((alias, tag) in aliasesByLength) {
+			if (!name.startsWith(alias)) continue
+			val len = alias.length
+			if (name.length > len) {
+				val sep = name[len]
+				if (sep == ' ' || sep == '-' || sep == '_') return tag
 			}
-			?.value
+			if (len >= 2) {
+				var allDigits = true
+				for (i in len until name.length) {
+					if (!name[i].isDigit()) { allDigits = false; break }
+				}
+				if (allDigits) return tag
+				var allNonAscii = true
+				for (i in 0 until name.length) {
+					if (name[i].code <= 127) { allNonAscii = false; break }
+				}
+				if (allNonAscii) return tag
+			}
+		}
+		return null
+	}
 
 	private fun sideOf(raw: String): Side =
 		when (raw.lowercase(Locale.ROOT)) {

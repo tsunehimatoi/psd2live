@@ -40,7 +40,7 @@ internal object RigSourceMeasurements {
                 config.meshTrace, config.meshAlphaCoverage, MeshResolution.unitScale(config, analysis.source),
                 config.alphaThreshold, RigMeshSeed.layers(config.rigEdits), resolution.partByLayer,
                 analysis.layers.map { meshSettings(it, config).first })
-            return stages.get("framed analysis", 16, key) {
+            return stages.get("framed analysis", 64, key) {
                 framedAnalysis(analysis, config, meshCache, resolution)
             }
         }
@@ -73,7 +73,7 @@ internal object RigSourceMeasurements {
 		}, config.alphaThreshold)
 		return layers.map { layer ->
 			val pinned = resolution.partByLayer[layer.source.id.raw] ?: seeds[layer.source.id.raw]
-			val footprint = (if (pinned != null) pinnedFootprint(pinned) else meshFootprint(layer, config, meshCache, unitScale)) ?: return@map layer
+			val footprint = (if (pinned != null) pinnedFootprint(pinned) else meshFootprint(layer, config, meshCache, unitScale, layers.size)) ?: return@map layer
 			layer.copy(
 				bounds = footprint.bounds,
 				centroidX = footprint.centerX,
@@ -112,6 +112,7 @@ internal object RigSourceMeasurements {
 
 	private fun meshFootprint(
 		layer: ClassifiedLayer, config: PipelineConfig, meshCache: PreviewMeshCache?, unitScale: Float,
+		layerCount: Int = 512,
 	): MeshFootprint? {
 		if (layer.opaquePixels <= 0) return null
 		val source = layer.source
@@ -134,7 +135,7 @@ internal object RigSourceMeasurements {
 		val stages = meshCache?.stages?.takeIf { RigStageCache.enabled } ?: return generate()
 		val key = FootprintKey(width, height, input.key, source.bounds.left, source.bounds.top,
 			threshold, settings, unitScale)
-		return stages.get(RigStageCache.FOOTPRINT, 512, key) { Footprint(generate()) }.value
+		return stages.get(RigStageCache.FOOTPRINT, maxOf(512, layerCount + 128), key) { Footprint(generate()) }.value
 	}
 
 	/** A layer's mesh footprint inputs: its pixels, where they sit, and the mesh settings and scale they mesh at. */

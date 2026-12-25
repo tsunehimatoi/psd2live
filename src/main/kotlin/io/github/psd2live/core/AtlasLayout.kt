@@ -465,30 +465,46 @@ internal object AtlasLayout {
         val image = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
         // The page's own pixels (ARGB, as setRGB stores them on this image type), written directly.
         val data = (image.raster.dataBuffer as java.awt.image.DataBufferInt).data
-        for (tile in tiles) {
-            if (caller.isInterrupted) throw InterruptedException()
-            val raster = tile.texture.raster; val at = tile.at
-            // Direct pixel copy retains RGB even when alpha is zero (Graphics may discard it).
-            val mask = tile.mask
-            if (at.rotation != 0f) {
-                val rgba = RasterResample.resize(raster.rgba, raster.width, raster.height, at.width, at.height)
-                val pixels = argb(rgba, at.width * at.height)
-                writeTurned(data, size, size, at, pixels, mask)
-            } else if (mask == null) {
-                // As setRGB would, refuse a rectangle off the page.
-                if (at.x < 0 || at.y < 0 || at.x + at.width > size || at.y + at.height > size) throw ArrayIndexOutOfBoundsException("Coordinate out of bounds!")
-                // Resize directly into the page ARGB IntArray (zero intermediate 500MB RGBA ByteArray + single pass).
+        if (tiles.size >= 4 && tiles.all { it.at.rotation == 0f && it.mask == null }) {
+            for (tile in tiles) {
+                val at = tile.at
+                if (at.x < 0 || at.y < 0 || at.x + at.width > size || at.y + at.height > size) {
+                    throw ArrayIndexOutOfBoundsException("Coordinate out of bounds!")
+                }
+            }
+            tiles.parallelStream().forEach { tile ->
+                if (caller.isInterrupted) return@forEach
+                val raster = tile.texture.raster
+                val at = tile.at
                 RasterResample.resizeIntoArgb(raster.rgba, raster.width, raster.height, at.width, at.height, data, size, at.x, at.y)
-            } else {
-                val rgba = RasterResample.resize(raster.rgba, raster.width, raster.height, at.width, at.height)
-                writeMasked(image, at, mask) { x, y, length, offset ->
-                    var src = offset * 4
-                    var dst = y * size + x
-                    val dstEnd = dst + length
-                    while (dst < dstEnd) {
-                        data[dst++] = ((rgba[src + 3].toInt() and 0xff) shl 24) or ((rgba[src].toInt() and 0xff) shl 16) or
-                            ((rgba[src + 1].toInt() and 0xff) shl 8) or (rgba[src + 2].toInt() and 0xff)
-                        src += 4
+            }
+            if (caller.isInterrupted) throw InterruptedException()
+        } else {
+            for (tile in tiles) {
+                if (caller.isInterrupted) throw InterruptedException()
+                val raster = tile.texture.raster; val at = tile.at
+                // Direct pixel copy retains RGB even when alpha is zero (Graphics may discard it).
+                val mask = tile.mask
+                if (at.rotation != 0f) {
+                    val rgba = RasterResample.resize(raster.rgba, raster.width, raster.height, at.width, at.height)
+                    val pixels = argb(rgba, at.width * at.height)
+                    writeTurned(data, size, size, at, pixels, mask)
+                } else if (mask == null) {
+                    // As setRGB would, refuse a rectangle off the page.
+                    if (at.x < 0 || at.y < 0 || at.x + at.width > size || at.y + at.height > size) throw ArrayIndexOutOfBoundsException("Coordinate out of bounds!")
+                    // Resize directly into the page ARGB IntArray (zero intermediate 500MB RGBA ByteArray + single pass).
+                    RasterResample.resizeIntoArgb(raster.rgba, raster.width, raster.height, at.width, at.height, data, size, at.x, at.y)
+                } else {
+                    val rgba = RasterResample.resize(raster.rgba, raster.width, raster.height, at.width, at.height)
+                    writeMasked(image, at, mask) { x, y, length, offset ->
+                        var src = offset * 4
+                        var dst = y * size + x
+                        val dstEnd = dst + length
+                        while (dst < dstEnd) {
+                            data[dst++] = ((rgba[src + 3].toInt() and 0xff) shl 24) or ((rgba[src].toInt() and 0xff) shl 16) or
+                                ((rgba[src + 1].toInt() and 0xff) shl 8) or (rgba[src + 2].toInt() and 0xff)
+                            src += 4
+                        }
                     }
                 }
             }

@@ -18,10 +18,8 @@ internal class WorkspaceSourceImporter(
     private val runtime: WorkspaceRuntime<RigPreviewModel>,
     private val build: suspend (WorkspaceDocument) -> RigPreviewModel = { WorkspacePreviewBuilder().build(it) },
     private val readPsd: suspend (Path) -> SourceArt = { path -> runInterruptible(Dispatchers.IO) {
-        val bytes = RigBuildProfile.threadStage("source import: read PSD bytes") { Files.readAllBytes(path) }
         RigBuildProfile.threadStage("source import: decode PSD") {
-            require(PsdReader.matches(bytes)) { "Invalid PSD file" }
-            PsdReader.read(bytes)
+            PsdReader.read(path)
         }
     } },
     private val readLayout: suspend (Path) -> LayoutManifest.Layout = { path -> runInterruptible(Dispatchers.IO) { LayoutManifest.read(path) } },
@@ -32,6 +30,7 @@ internal class WorkspaceSourceImporter(
     private val initialWorkspaceIds: () -> List<String> = { emptyList() },
     private val preparePreset: (WorkspaceDocument, WorkspaceRasterWork, WorkspaceInitialPreset) -> Pair<WorkspaceDocument, RigPreviewModel> =
         { document, work, choices -> WorkspacePresetInitialization.prepare(document, work, choices) },
+    private val rebuild: suspend (WorkspaceDocument, RigPreviewModel) -> RigPreviewModel = { document, _ -> build(document) },
 ) {
     suspend fun importPsd(path: Path, projectId: String?, state: String, discardUnsaved: Boolean = false,
                          initialConfig: PipelineConfig = PipelineConfig(),
@@ -190,7 +189,8 @@ internal class WorkspaceSourceImporter(
         val newlySeeded = built.config.rigEdits.meshSeeds.isEmpty() && built.config.rigEdits.importedCmo3 == null
         val solidifiedRigEdits = if (newlySeeded) {
             val stack = built.config.rigEdits.modifierStack?.let(io.github.psd2live.core.modifier.RigModifierStack::fromJson)
-            val seeds = RigMeshSeed.captureNeutral(built, RigMeshSeed.seedRecipeConfig(built.config, stack))
+            val meshCache = built.modifierBuildOwner?.takeUnless { it.isClosed }?.meshCache()
+            val seeds = RigMeshSeed.captureNeutral(built, RigMeshSeed.seedRecipeConfig(built.config, stack), meshCache)
             val pinnedIds = RigMeshSeed.pinnedDrawableIds(built, built.config.rigEdits.splitDrawableIds, seeds)
             val layersByMesh = LinkedHashMap<String, String>(built.rig.layerIdByDrawableId)
             for ((layerId, meshId) in pinnedIds) layersByMesh.putIfAbsent(meshId, layerId)
@@ -199,6 +199,7 @@ internal class WorkspaceSourceImporter(
                     built.modifierAuthorAnalysis ?: built.analysis,
                     built.config,
                     layersByMesh,
+                    meshCache,
                 )
             if (seeds.isEmpty() && pinnedIds == built.config.rigEdits.splitDrawableIds &&
                 solidifiedLandmarks == built.config.rigEdits.landmarks) built.config.rigEdits
@@ -215,7 +216,7 @@ internal class WorkspaceSourceImporter(
         val prepared = document.copy(rigEdits = solidifiedRigEdits,
             settings = AtlasArrangementCodec.with(WorkspaceSettingsCodec.encode(WorkspaceSettingsPolicy.restoreRaw(built.config, config)), arrangement))
         val preview = if (newlySeeded && solidifiedRigEdits.meshSeeds.isNotEmpty()) {
-            val rebuilt = build(prepared)
+            val rebuilt = rebuild(prepared, built)
             rebuilt.copy(config = rebuilt.config.copy(atlasArrangement = arrangement), atlas = rebuilt.atlas.copy(arranged = true))
                 .retainModifierCachesFrom(rebuilt)
         } else {

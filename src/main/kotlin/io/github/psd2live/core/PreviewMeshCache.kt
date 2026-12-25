@@ -12,7 +12,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * generating waits for that one instead of generating it again, while different keys generate in parallel
  * ([prefetch]). The generator is a pure function of the key, so the order meshes are made in never shows.
  */
-class PreviewMeshCache(private val capacity: Int = 1024) {
+class PreviewMeshCache(capacity: Int = 1024) {
+    @Volatile private var capacity: Int = capacity
     internal val skeletonSkins = io.github.psd2live.format.compile.document.GenerationCache<SkeletonRig.Skin>(128)
     init { require(capacity > 0) }
 
@@ -77,15 +78,25 @@ class PreviewMeshCache(private val capacity: Int = 1024) {
      */
     internal fun prefetch(inputs: List<Pair<MeshResolution.Input, MeshSettings>>, alphaThreshold: Int) {
         if (inputs.size < 2) return
+        val neededCapacity = (inputs.size + 256).coerceAtMost(16384)
+        if (neededCapacity > capacity) synchronized(lock) {
+            if (neededCapacity > capacity) capacity = neededCapacity
+        }
         val cancelled = AtomicBoolean()
-        val tasks = inputs.map { (input, settings) ->
+        val tasks = ArrayList<CompletableFuture<Void>>(inputs.size)
+        for ((input, settings) in inputs) {
+            val threshold = settings.alphaThreshold ?: alphaThreshold
+            val key = key(input.width, input.height, input.rgba, threshold, settings, input.unitScale, input.detail, input.coverAllAlpha)
+            val alreadyCached = synchronized(lock) { entries.containsKey(key) }
+            if (alreadyCached) continue
             val work = RigBuildProfile.propagate {
                 if (!cancelled.get()) runCatching {
-                    generate(input.width, input.height, input.rgba, settings.alphaThreshold ?: alphaThreshold, settings, input.unitScale, input.detail, input.coverAllAlpha)
+                    generate(input.width, input.height, input.rgba, threshold, settings, input.unitScale, input.detail, input.coverAllAlpha)
                 }
             }
-            CompletableFuture.runAsync({ work() }, workers)
+            tasks += CompletableFuture.runAsync({ work() }, workers)
         }
+        if (tasks.isEmpty()) return
         try {
             CompletableFuture.allOf(*tasks.toTypedArray()).get()
         } catch (interrupted: InterruptedException) {

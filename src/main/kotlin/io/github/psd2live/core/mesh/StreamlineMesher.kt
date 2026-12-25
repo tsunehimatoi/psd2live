@@ -995,10 +995,11 @@ internal object StreamlineMesher {
 				creaseLuma[i] = (1f - minW) * meanL + minW * minL
 			}
 		}
-		boxBlurInside(rBuf, opaque, gw, gh, 1)
-		boxBlurInside(gBuf, opaque, gw, gh, 1)
-		boxBlurInside(bBuf, opaque, gw, gh, 1)
-		boxBlurInside(creaseLuma, opaque, gw, gh, 1)
+		val blurTmp = FloatArray(gw * gh)
+		boxBlurInside(rBuf, opaque, gw, gh, 1, blurTmp)
+		boxBlurInside(gBuf, opaque, gw, gh, 1, blurTmp)
+		boxBlurInside(bBuf, opaque, gw, gh, 1, blurTmp)
+		boxBlurInside(creaseLuma, opaque, gw, gh, 1, blurTmp)
 
 		val erodeWorld = max(2.5 * unit, min(maxD * 0.32, lBase * 0.30))
 		val act = FloatArray(gw * gh)
@@ -1018,7 +1019,7 @@ internal object StreamlineMesher {
 				if (g > 0.048f) actCnt++
 			}
 		}
-		boxBlurInside(act, opaque, gw, gh, 2)
+		boxBlurInside(act, opaque, gw, gh, 2, blurTmp)
 		val luma = FloatArray(gw * gh)
 		val lumaHist = IntArray(256)
 		var lumaSamples = 0
@@ -1540,33 +1541,53 @@ internal object StreamlineMesher {
 		val gw = field.gw; val gh = field.gh
 		val dx = intArrayOf(-1, 0, 1, -1, 1, -1, 0, 1)
 		val dy = intArrayOf(-1, -1, -1, 0, 0, 1, 1, 1)
+		val dOff = intArrayOf(-gw - 1, -gw, -gw + 1, -1, 1, gw - 1, gw, gw + 1)
 		val deg = IntArray(ridge.size)
+		var ridgeCap = 256
+		var ridgePixels = IntArray(ridgeCap)
+		var ridgeCount = 0
 		for (y in 1 until gh - 1) {
 			val row = y * gw
 			for (x in 1 until gw - 1) {
 				val i = row + x
 				if (!ridge[i]) continue
 				var c = 0
-				for (d in 0 until 8) if (ridge[(y + dy[d]) * gw + x + dx[d]]) c++
+				for (d in 0 until 8) if (ridge[i + dOff[d]]) c++
 				deg[i] = c
+				if (c > 0) {
+					if (ridgeCount >= ridgeCap) {
+						ridgeCap = ridgeCap shl 1
+						ridgePixels = ridgePixels.copyOf(ridgeCap)
+					}
+					ridgePixels[ridgeCount++] = i
+				}
 			}
 		}
 
-		val visitedEdge = HashSet<Long>()
 		fun edgeKey(a: Int, b: Int): Long = if (a < b) (a.toLong() shl 32) or b.toLong() else (b.toLong() shl 32) or a.toLong()
-		fun neighbors(u: Int): List<Int> {
-			val ux = u % gw; val uy = u / gw
-			val out = ArrayList<Int>(4)
+		// 8-bit per-pixel directed-edge visited mask (direction d has opposite 7 - d). Zero Long/ArrayList boxing.
+		val visitedDir = ByteArray(ridge.size)
+		val ox = field.ox; val oy = field.oy; val invScale = 1.0 / field.scale
+		fun toPoint(id: Int) = Point(ox + (id % gw + 0.5) * invScale, oy + (id / gw + 0.5) * invScale)
+		fun tryMarkEdge(u: Int, d: Int, v: Int): Boolean {
+			val bit = 1 shl d
+			val vu = visitedDir[u].toInt()
+			if ((vu and bit) != 0) return false
+			visitedDir[u] = (vu or bit).toByte()
+			visitedDir[v] = (visitedDir[v].toInt() or (1 shl (7 - d))).toByte()
+			return true
+		}
+		fun findNextDeg2(cur: Int, prev: Int): Int {
+			val cx = cur % gw; val cy = cur / gw
 			for (d in 0 until 8) {
-				val nx = ux + dx[d]; val ny = uy + dy[d]
+				val nx = cx + dx[d]; val ny = cy + dy[d]
 				if (nx in 0 until gw && ny in 0 until gh) {
-					val v = ny * gw + nx
-					if (ridge[v]) out += v
+					val v = cur + dOff[d]
+					if (ridge[v] && v != prev) return d
 				}
 			}
-			return out
+			return -1
 		}
-		fun toPoint(id: Int) = Point(field.ox + (id % gw + 0.5) / field.scale, field.oy + (id / gw + 0.5) / field.scale)
 
 		class GraphEdge(
 			var u: Int,
@@ -1575,49 +1596,84 @@ internal object StreamlineMesher {
 			var closed: Boolean = false,
 			var alive: Boolean = true,
 		) {
-			fun length(): Double = polylineLength(path, closed)
+			private var cachedLen: Double = -1.0
+			fun invalidateLength() { cachedLen = -1.0 }
+			fun length(): Double {
+				val c = cachedLen
+				if (c >= 0.0) return c
+				val computed = polylineLength(path, closed)
+				cachedLen = computed
+				return computed
+			}
 		}
 
 		val gEdges = ArrayList<GraphEdge>()
+		var seqBuf = IntArray(64)
 		// 1) Extract all maximal chains starting from non-deg-2 pixels (endpoints & junctions).
-		for (start in ridge.indices) {
-			if (!ridge[start] || deg[start] == 2 || deg[start] == 0) continue
-			for (nb in neighbors(start)) {
-				val ek = edgeKey(start, nb)
-				if (!visitedEdge.add(ek)) continue
-				val seq = ArrayList<Int>()
-				seq += start
+		for (ri in 0 until ridgeCount) {
+			val start = ridgePixels[ri]
+			if (deg[start] == 2) continue
+			val sx = start % gw; val sy = start / gw
+			for (d in 0 until 8) {
+				val nx = sx + dx[d]; val ny = sy + dy[d]
+				if (nx !in 0 until gw || ny !in 0 until gh) continue
+				val nb = start + dOff[d]
+				if (!ridge[nb]) continue
+				if (!tryMarkEdge(start, d, nb)) continue
+				var seqLen = 0
+				seqBuf[seqLen++] = start
 				var prev = start; var cur = nb
-				seq += cur
+				seqBuf[seqLen++] = cur
 				while (deg[cur] == 2) {
-					val next = neighbors(cur).firstOrNull { it != prev } ?: break
-					if (!visitedEdge.add(edgeKey(cur, next))) break
+					val nd = findNextDeg2(cur, prev)
+					if (nd < 0) break
+					val next = cur + dOff[nd]
+					if (!tryMarkEdge(cur, nd, next)) break
 					prev = cur; cur = next
-					seq += cur
+					if (seqLen >= seqBuf.size) seqBuf = seqBuf.copyOf(seqBuf.size shl 1)
+					seqBuf[seqLen++] = cur
 				}
-				gEdges += GraphEdge(start, cur, seq.mapTo(ArrayList(seq.size), ::toPoint), closed = false)
+				val pts = ArrayList<Point>(seqLen)
+				for (i in 0 until seqLen) pts.add(toPoint(seqBuf[i]))
+				gEdges += GraphEdge(start, cur, pts, closed = false)
 			}
 		}
 		// 2) Extract pure closed cycles (every pixel has deg == 2).
 		//    ONLY mark `closed = true` when the walk actually returns to `start` (never connect open dead ends with a chord!).
-		for (start in ridge.indices) {
-			if (!ridge[start] || deg[start] != 2) continue
-			val nbs = neighbors(start)
-			if (nbs.isEmpty() || edgeKey(start, nbs[0]) in visitedEdge) continue
-			val seq = ArrayList<Int>()
-			seq += start
-			var prev = start; var cur = nbs[0]
-			visitedEdge.add(edgeKey(prev, cur))
+		for (ri in 0 until ridgeCount) {
+			val start = ridgePixels[ri]
+			if (deg[start] != 2) continue
+			val sx = start % gw; val sy = start / gw
+			var firstDir = -1
+			var firstNb = -1
+			for (d in 0 until 8) {
+				val nx = sx + dx[d]; val ny = sy + dy[d]
+				if (nx in 0 until gw && ny in 0 until gh) {
+					val v = start + dOff[d]
+					if (ridge[v]) { firstDir = d; firstNb = v; break }
+				}
+			}
+			if (firstDir < 0 || !tryMarkEdge(start, firstDir, firstNb)) continue
+			var seqLen = 0
+			seqBuf[seqLen++] = start
+			var prev = start; var cur = firstNb
 			while (cur != start) {
-				seq += cur
-				val next = neighbors(cur).firstOrNull { it != prev } ?: break
-				if (!visitedEdge.add(edgeKey(cur, next))) break
+				if (seqLen >= seqBuf.size) seqBuf = seqBuf.copyOf(seqBuf.size shl 1)
+				seqBuf[seqLen++] = cur
+				val nd = findNextDeg2(cur, prev)
+				if (nd < 0) break
+				val next = cur + dOff[nd]
+				if (!tryMarkEdge(cur, nd, next)) break
 				prev = cur; cur = next
 			}
-			if (cur == start && seq.size >= 4) {
-				gEdges += GraphEdge(-1, -1, seq.mapTo(ArrayList(seq.size), ::toPoint), closed = true)
-			} else if (seq.size >= 3) {
-				gEdges += GraphEdge(seq.first(), seq.last(), seq.mapTo(ArrayList(seq.size), ::toPoint), closed = false)
+			if (cur == start && seqLen >= 4) {
+				val pts = ArrayList<Point>(seqLen)
+				for (i in 0 until seqLen) pts.add(toPoint(seqBuf[i]))
+				gEdges += GraphEdge(-1, -1, pts, closed = true)
+			} else if (seqLen >= 3) {
+				val pts = ArrayList<Point>(seqLen)
+				for (i in 0 until seqLen) pts.add(toPoint(seqBuf[i]))
+				gEdges += GraphEdge(seqBuf[0], seqBuf[seqLen - 1], pts, closed = false)
 			}
 		}
 
@@ -1671,8 +1727,10 @@ internal object StreamlineMesher {
 				continue
 			}
 			e.u = ru; e.v = rv
-			clusterCenter[ru]?.let { if (e.path.isNotEmpty()) e.path[0] = it }
-			clusterCenter[rv]?.let { if (e.path.isNotEmpty()) e.path[e.path.lastIndex] = it }
+			var endpointsChanged = false
+			clusterCenter[ru]?.let { if (e.path.isNotEmpty()) { e.path[0] = it; endpointsChanged = true } }
+			clusterCenter[rv]?.let { if (e.path.isNotEmpty()) { e.path[e.path.lastIndex] = it; endpointsChanged = true } }
+			if (endpointsChanged) e.invalidateLength()
 		}
 
 		// 4) Clean fixed-point simplification on the clustered graph:
@@ -1721,6 +1779,7 @@ internal object StreamlineMesher {
 			if (changed) continue
 
 			// (b) Contract any node of topological degree 2 into one continuous chain or pure closed cycle.
+			var contractedAny = false
 			for ((node, list) in inc) {
 				if (list.size != 2) continue
 				val e1 = list[0]; val e2 = list[1]
@@ -1730,22 +1789,42 @@ internal object StreamlineMesher {
 						e1.path.removeAt(e1.path.lastIndex)
 					}
 					e1.u = -1; e1.v = -1; e1.closed = true
+					e1.invalidateLength()
 					changed = true
+					contractedAny = true
 					break
 				}
-				val p1 = if (e1.v == node) e1.path else e1.path.asReversed().toMutableList()
-				val o1 = if (e1.v == node) e1.u else e1.v
-				val p2 = if (e2.u == node) e2.path else e2.path.asReversed().toMutableList()
-				val o2 = if (e2.u == node) e2.v else e2.u
-				val merged = ArrayList<Point>(p1.size + p2.size)
-				merged.addAll(p1)
-				if (p2.size > 1) merged.addAll(p2.subList(1, p2.size))
-				e1.u = o1; e1.v = o2; e1.path = merged
+				val e1Forward = e1.v == node
+				val o1 = if (e1Forward) e1.u else e1.v
+				val e2Forward = e2.u == node
+				val o2 = if (e2Forward) e2.v else e2.u
+				val p1: MutableList<Point> = if (e1Forward) e1.path else {
+					e1.path.reverse()
+					e1.path
+				}
+				val p2Size = e2.path.size
+				if (p2Size > 1) {
+					if (e2Forward) {
+						for (k in 1 until p2Size) p1.add(e2.path[k])
+					} else {
+						for (k in p2Size - 2 downTo 0) p1.add(e2.path[k])
+					}
+				}
+				e1.u = o1; e1.v = o2; e1.path = p1
+				e1.invalidateLength()
 				e2.alive = false
 				changed = true
-				break
+				contractedAny = true
+				// Update incident list at o2 in-place so chained degree-2 nodes contract in one pass.
+				val listO2 = inc[o2]
+				if (listO2 != null) {
+					for (k in listO2.indices) {
+						if (listO2[k] === e2) { listO2[k] = e1; break }
+					}
+				}
+				if (o1 == o2) break
 			}
-			if (changed) continue
+			if (contractedAny) continue
 
 			// (c) Symmetric radial star-hub check BEFORE single-spur pruning:
 			//     If a single compact radial hub has 3..6 symmetric, straight, thin tapered spikes (e.g. a 4-point star),
@@ -2638,8 +2717,8 @@ internal object StreamlineMesher {
 		}
 	}
 
-	private fun boxBlurInside(buf: FloatArray, inside: BooleanArray, gw: Int, gh: Int, passes: Int) {
-		val tmp = FloatArray(buf.size)
+	private fun boxBlurInside(buf: FloatArray, inside: BooleanArray, gw: Int, gh: Int, passes: Int, scratch: FloatArray? = null) {
+		val tmp = if (scratch != null && scratch.size >= buf.size) scratch else FloatArray(buf.size)
 		repeat(passes) {
 			for (y in 0 until gh) {
 				val row = y * gw

@@ -526,10 +526,12 @@ internal class WorkspacePreviewBuilder(
                         previous.language == inputs.language && previous.rawSourceRotations == inputs.rawSourceRotations)
                     if (current != null && before != null && after != null && environmentUnchanged &&
                         current.analysis.source == document.source && before - "organization" == after - "organization" &&
-                        config.copy(rigEdits = config.rigEdits.copy(modifierStack = before)) == current.config)
+                        config.copy(rigEdits = config.rigEdits.copy(modifierStack = before)) == current.config) {
+                        if (!pipeline.deferRuntimeBundles) current.runtimeBundle.materialize()
                         return@runInterruptible rememberModifierHead(current.copy(config = config).retainModifierCachesFrom(current).also {
                             it.modifierEvaluation = it.modifierEvaluation?.copy(buildInputs = inputs)
                         })
+                    }
                     val existing = prepared?.apply { deferRuntimeBundles = pipeline.deferRuntimeBundles }
                         ?: pipeline.apply { reuseModifierInputs(current) }
                     return@runInterruptible rememberModifierHead(existing.buildPreview(document.source, config, progress, current?.atlas)

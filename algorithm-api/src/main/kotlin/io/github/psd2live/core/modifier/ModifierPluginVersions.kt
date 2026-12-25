@@ -14,13 +14,22 @@ data class ModifierPluginVersion private constructor(val core: List<java.math.Bi
         return pre.size.compareTo(other.pre.size)
     }
     companion object {
+        private val LEGACY_INT_REGEX = Regex("0|[1-9][0-9]*")
+        private val SEMVER_REGEX = Regex("(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(?:-([0-9A-Za-z.-]+))?(?:[+]([0-9A-Za-z.-]+))?")
+        private val cache = java.util.concurrent.ConcurrentHashMap<String, ModifierPluginVersion>()
+        private val legacyCache = java.util.concurrent.ConcurrentHashMap<String, ModifierPluginVersion>()
+
         fun parse(text: String, legacy: Boolean = false): ModifierPluginVersion {
-            val value = if (legacy && text.matches(Regex("0|[1-9][0-9]*"))) "$text.0.0" else text
-            val match = requireNotNull(Regex("(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(?:-([0-9A-Za-z.-]+))?(?:[+]([0-9A-Za-z.-]+))?").matchEntire(value)) { "Invalid plugin version: $text; expected major.minor.patch" }
+            val map = if (legacy) legacyCache else cache
+            map[text]?.let { return it }
+            val value = if (legacy && LEGACY_INT_REGEX.matches(text)) "$text.0.0" else text
+            val match = requireNotNull(SEMVER_REGEX.matchEntire(value)) { "Invalid plugin version: $text; expected major.minor.patch" }
             val pre = match.groupValues[4].takeIf { it.isNotEmpty() }?.split('.') ?: emptyList()
             val build = match.groupValues[5].takeIf { it.isNotEmpty() }?.split('.') ?: emptyList()
             require((pre + build).none { it.isEmpty() } && pre.none { it.length > 1 && it.all(Char::isDigit) && it.startsWith('0') }) { "Invalid plugin version identifiers: $text" }
-            return ModifierPluginVersion((1..3).map { match.groupValues[it].toBigInteger() }, pre)
+            val parsed = ModifierPluginVersion((1..3).map { match.groupValues[it].toBigInteger() }, pre)
+            if (map.size < 512) map.putIfAbsent(text, parsed)
+            return parsed
         }
     }
 }

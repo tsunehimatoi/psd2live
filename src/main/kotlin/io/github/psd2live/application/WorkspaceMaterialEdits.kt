@@ -160,6 +160,12 @@ internal object WorkspaceMaterialEdits {
             return parent
         }
         val placedItems = if (placedAssetIds.any { it != null }) indexPlacedAssets(document) else mutableMapOf()
+        if (entries.size >= 8) {
+            val caller = Thread.currentThread()
+            entries.parallelStream().forEach { entry ->
+                if (!caller.isInterrupted) WorkspaceRevisions.rasterDigest(entry.raster.rgba)
+            }
+        }
         val linked = entries.mapIndexed { index, entry ->
             checkCancelled()
             val folder = folderFor(entry)

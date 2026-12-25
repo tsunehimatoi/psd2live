@@ -339,7 +339,7 @@ internal class WorkspaceHost<V>(
                                          discardUnsaved: Boolean) = editMutex.withLock {
         val (state, current) = captureSourceImport(discardUnsaved)
         if (guide.storeRoot != workspaceStore.root) throw WorkspaceConflict(guide.storeRoot.toString(), workspaceStore.root.toString())
-        val preview = previewBuilder.build(candidate.document)
+        val preview = previewBuilder.build(candidate.document, candidate.model)
         try {
             val result = sourceImporter.installGuidedPsd(state.state, candidate.document, preview, guide.owned.auxiliary,
                 discardUnsaved) { document, model, id ->
@@ -347,7 +347,7 @@ internal class WorkspaceHost<V>(
             }
             finishSourceImport(result)
         } finally {
-            preview.modifierBuildOwner?.takeUnless { it.published }?.close()
+            preview.modifierBuildOwner?.takeUnless { it.published || it === candidate.model.modifierBuildOwner }?.close()
         }
     }
 
@@ -696,7 +696,8 @@ internal class WorkspaceHost<V>(
         CrossProjectClipboardPasteInfo(outcome.result, outcome.pastedCount, outcome.createdParameterCount)
     }
     private val sourceImporter = WorkspaceSourceImporter(runtime, { document -> previewBuilder.build(document) },
-        initialWorkspaceIds = { presentation.current().facts().workspaceIds })
+        initialWorkspaceIds = { presentation.current().facts().workspaceIds },
+        rebuild = { document, current -> previewBuilder.build(document, current) })
     private val cmo3Importer = WorkspaceCmo3Importer(runtime, { document, current -> previewBuilder.build(document, current) },
         initialWorkspaceIds = { presentation.current().facts().workspaceIds })
     private fun runtimeModel(): io.github.psd2live.core.RigPreviewModel? = runtime.state.value.capture?.model

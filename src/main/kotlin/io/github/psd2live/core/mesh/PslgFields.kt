@@ -102,7 +102,8 @@ internal object PslgFields {
 		val linB = FloatArray(fn)
 		val fullW = extraction.width
 		val rgba = extraction.rgba
-		val roiAlpha = extraction.alpha
+		val roiAlpha8 = extraction.alpha8
+		val alphaLut = PslgExtraction.ALPHA_LUT
 
 		if (step == 1) {
 			for (fy in 0 until fh) {
@@ -117,7 +118,7 @@ internal object PslgFields {
 					val fi = fRow + fx
 					val ri = rRow + rx
 					val gi = (gRow + gx) * 4
-					alphaF[fi] = roiAlpha[ri]
+					alphaF[fi] = alphaLut[roiAlpha8[ri].toInt() and 0xff]
 					solidF[fi] = roiSolid[ri]
 					linR[fi] = SRGB_TO_LINEAR[rgba[gi].toInt() and 0xff]
 					linG[fi] = SRGB_TO_LINEAR[rgba[gi + 1].toInt() and 0xff]
@@ -139,7 +140,7 @@ internal object PslgFields {
 						val gRow = (extraction.roiY + ry) * fullW
 						for (rx in x0 until x1) {
 							val ri = rRow + rx
-							val a = roiAlpha[ri]
+							val a = alphaLut[roiAlpha8[ri].toInt() and 0xff]
 							sumA += a
 							count++
 							if (roiSolid[ri]) solidCount++

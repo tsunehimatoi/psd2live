@@ -58,6 +58,7 @@ internal object BuiltinModifierPlugins {
         val resolvedVersion = resolveVersion(type, version, plugin)
         val canonical = reference(type, resolvedVersion) ?: return false
         if (plugin.id != canonical.id || plugin.dependencyDigests.isNotEmpty()) return false
+        if (plugin.version == canonical.version) return true
         val pinned = runCatching { ModifierPluginVersion.parse(plugin.version, legacy = true) }.getOrNull() ?: return false
         val current = runCatching { ModifierPluginVersion.parse(canonical.version, legacy = true) }.getOrNull() ?: return false
         return pinned == current

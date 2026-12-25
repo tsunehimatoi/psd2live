@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicLong
  * [PreviewMeshCache]; a pipeline without one builds every stage.
  */
 internal class RigStageCache {
-	private class Kind(val capacity: Int) {
+	private class Kind(@Volatile var capacity: Int) {
 		val entries = object : LinkedHashMap<Any, Any>(16, 0.75f, true) {
 			override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Any, Any>?) = size > capacity
 		}
@@ -32,10 +32,16 @@ internal class RigStageCache {
 	@Suppress("UNCHECKED_CAST")
 	fun <T : Any> get(kind: String, capacity: Int, key: Any, build: () -> T): T {
 		val entries = kinds.computeIfAbsent(kind) { Kind(capacity) }
-		synchronized(entries) { entries.entries[key] }?.let { entries.hits.incrementAndGet(); return it as T }
+		synchronized(entries) {
+			if (capacity > entries.capacity) entries.capacity = capacity
+			entries.entries[key]
+		}?.let { entries.hits.incrementAndGet(); return it as T }
 		entries.misses.incrementAndGet()
 		val value = build()
-		synchronized(entries) { entries.entries[key] = value }
+		synchronized(entries) {
+			if (capacity > entries.capacity) entries.capacity = capacity
+			entries.entries[key] = value
+		}
 		return value
 	}
 

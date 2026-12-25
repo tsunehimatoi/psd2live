@@ -30,15 +30,37 @@ internal object RigMeshSeed {
             rootChildren = model.rootChildren + added.map { OrgChild.Drawable(it.id) }).withDerivedRenderRoot()
     }
 
-    fun layers(overlay: RigEditOverlay): Map<String, ResolvedPart> = buildMap {
-        for ((layerId, primitive) in overlay.meshSeeds) {
-            ArtPrimitiveV2.decodePrimitive(primitive, 0).let { put(layerId, it) }
-        }
-        for (record in overlay.authoringJournal) {
-            if (record["op"]?.jsonPrimitive?.contentOrNull != OP) continue
-            val mesh = record.getValue("mesh")
-            if (mesh == JsonNull) remove(record.getValue("layer_id").jsonPrimitive.content)
-            else ArtPrimitiveV2.decodePrimitive(mesh.jsonObject, 0).let { put(it.layerId, it) }
+    private val decodedPrimitiveStripes = Array(16) { io.github.psd2live.util.IdentityWeakCache<JsonObject, ResolvedPart>() }
+    private val overlayLayerStripes = Array(16) { io.github.psd2live.util.IdentityWeakCache<RigEditOverlay, Map<String, ResolvedPart>>() }
+
+    private fun decodeSeed(primitive: JsonObject): ResolvedPart {
+        val stripe = decodedPrimitiveStripes[System.identityHashCode(primitive) and 15]
+        return stripe.getOrPut(primitive) { ArtPrimitiveV2.decodePrimitive(primitive, 0) }
+    }
+
+    private fun rememberSeed(primitive: JsonObject, part: ResolvedPart): JsonObject {
+        decodedPrimitiveStripes[System.identityHashCode(primitive) and 15].put(primitive, part)
+        return primitive
+    }
+
+    fun layers(overlay: RigEditOverlay): Map<String, ResolvedPart> {
+        if (overlay.meshSeeds.isEmpty() && overlay.authoringJournal.isEmpty()) return emptyMap()
+        val stripe = overlayLayerStripes[System.identityHashCode(overlay) and 15]
+        return stripe.getOrPut(overlay) {
+            if (overlay.meshSeeds.isEmpty() && overlay.authoringJournal.none { it["op"]?.jsonPrimitive?.contentOrNull == OP }) {
+                return@getOrPut emptyMap()
+            }
+            buildMap(overlay.meshSeeds.size) {
+                for ((layerId, primitive) in overlay.meshSeeds) {
+                    put(layerId, decodeSeed(primitive))
+                }
+                for (record in overlay.authoringJournal) {
+                    if (record["op"]?.jsonPrimitive?.contentOrNull != OP) continue
+                    val mesh = record.getValue("mesh")
+                    if (mesh == JsonNull) remove(record.getValue("layer_id").jsonPrimitive.content)
+                    else decodeSeed(mesh.jsonObject).let { put(it.layerId, it) }
+                }
+            }
         }
     }
 
@@ -52,33 +74,51 @@ internal object RigMeshSeed {
         val base = model.baseRig
         val drawableByLayer = LinkedHashMap<String, String>()
         val sourceIdByLayer = LinkedHashMap<String, String>()
+        val tileSourceById = HashMap<AtlasTileId, String>()
         for (rig in listOf(base, model.rig)) {
+            for (tile in rig.puppet.atlas.tiles) {
+                tile.source?.sourceId?.raw?.let { tileSourceById.putIfAbsent(tile.id, it) }
+            }
             for (drawable in rig.puppet.drawables) {
                 val layerId = rig.ownLayerIdByDrawableId[drawable.id.raw]
                     ?: rig.layerIdByDrawableId[drawable.id.raw]
                     ?: continue
                 if (layerId !in drawableByLayer) drawableByLayer[layerId] = drawable.id.raw
                 if (layerId !in sourceIdByLayer) {
-                    val tile = rig.puppet.atlas.tiles.firstOrNull { it.id == drawable.atlasTileId }
-                    tile?.source?.sourceId?.raw?.let { sourceIdByLayer[layerId] = it }
+                    drawable.atlasTileId?.let { tileSourceById[it] }?.let { sourceIdByLayer[layerId] = it }
                 }
             }
         }
         val analysis = model.modifierAuthorAnalysis ?: model.analysis
         val unitScale = MeshResolution.unitScale(config, analysis.source)
         val unitFrame = Bounds(0f, 0f, 1f, 1f)
-        fun floats(values: FloatArray) = JsonArray(values.map(::JsonPrimitive))
-        return buildMap {
-            for (layer in analysis.layers) {
+        val effectiveCache = cache
+            ?: model.modifierBuildOwner?.takeUnless { it.isClosed }?.meshCache()
+            ?: PreviewMeshCache(maxOf(1024, analysis.layers.size + 64))
+        val targetLayers = analysis.layers.filter { layer ->
+            val layerId = layer.source.id.raw
+            layer.source !is MouthLipLayer &&
+                !MouthLipLayer.isLipId(layerId) &&
+                (layers == null || layerId in layers) &&
+                layer.opaquePixels > 0 &&
+                layerId in drawableByLayer
+        }
+        if (targetLayers.size >= 2) {
+            effectiveCache.prefetch(targetLayers.mapNotNull { layer ->
+                if (layer.semantic.tag in setOf(SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)) null
+                else MeshResolution.input(layer.source, config.meshTrace, unitScale, config.alphaCoverageFor(layer.source.id.raw)) to
+                    RigSourceMeasurements.meshSettings(layer, config).first
+            }, config.alphaThreshold)
+        }
+        fun floats(values: FloatArray) = JsonArray(List(values.size) { JsonPrimitive(values[it]) })
+        return buildMap(targetLayers.size) {
+            for (layer in targetLayers) {
                 val layerId = layer.source.id.raw
-                if (layer.source is MouthLipLayer || MouthLipLayer.isLipId(layerId)) continue
-                if (layers != null && layerId !in layers) continue
-                if (layer.opaquePixels <= 0) continue
                 val drawableId = drawableByLayer[layerId] ?: continue
                 val sourceId = sourceIdByLayer[layerId] ?: layerId
                 val built = RigBuilder.buildGridMesh(
                     layer, unitFrame, headSpace = null, config = config,
-                    meshCache = cache, unitScale = unitScale, useSeed = false,
+                    meshCache = effectiveCache, unitScale = unitScale, useSeed = false,
                 )
                 val canvas = built.rigPositions
                 val bounds = layer.source.bounds
@@ -87,23 +127,48 @@ internal object RigMeshSeed {
                 }
                 val triangles = built.mesh.indices
                 if (canvas.isEmpty() || triangles.isEmpty()) continue
+                var minX = Float.POSITIVE_INFINITY; var minY = Float.POSITIVE_INFINITY
+                var maxX = Float.NEGATIVE_INFINITY; var maxY = Float.NEGATIVE_INFINITY
+                for (i in canvas.indices step 2) {
+                    val x = canvas[i]; val y = canvas[i + 1]
+                    if (x < minX) minX = x; if (x > maxX) maxX = x
+                    if (y < minY) minY = y; if (y > maxY) maxY = y
+                }
                 val semantic = layer.semantic
-                put(layerId, buildJsonObject {
+                val classification = LayerClassificationOverride(
+                    semantic.type, semantic.tag, semantic.side, semantic.parameter, semantic.switchId,
+                )
+                val json = buildJsonObject {
                     put("id", drawableId); put("layer_id", layerId); put("source_id", sourceId); put("name", layer.source.name)
                     put("parent", JsonNull)
                     put("source_bounds", floats(floatArrayOf(bounds.left.toFloat(), bounds.top.toFloat(),
                         (bounds.left + bounds.width).toFloat(), (bounds.top + bounds.height).toFloat())))
-                    put("neutral_bounds", floats(floatArrayOf(
-                        canvas.indices.step(2).minOf { canvas[it] }, canvas.indices.step(2).minOf { canvas[it + 1] },
-                        canvas.indices.step(2).maxOf { canvas[it] }, canvas.indices.step(2).maxOf { canvas[it + 1] })))
-                    put("classification", ArtPrimitiveV2.encodeClassification(LayerClassificationOverride(
-                        semantic.type, semantic.tag, semantic.side, semantic.parameter, semantic.switchId)))
+                    put("neutral_bounds", floats(floatArrayOf(minX, minY, maxX, maxY)))
+                    put("classification", ArtPrimitiveV2.encodeClassification(classification))
                     putJsonObject("mesh") {
                         put("canvas_positions", floats(canvas)); put("canvas_uvs", floats(canvasUvs))
-                        put("triangles", JsonArray(triangles.map(::JsonPrimitive)))
+                        put("triangles", JsonArray(List(triangles.size) { JsonPrimitive(triangles[it]) }))
                     }
                     put("fixed_topology", false); put("frozen_axes", JsonArray(emptyList())); put("authored", JsonObject(emptyMap()))
-                })
+                }
+                val resolved = ResolvedPart(
+                    recordIndex = 0,
+                    drawableId = DrawableId(drawableId),
+                    layerId = layerId,
+                    sourceId = sourceId,
+                    name = layer.source.name,
+                    parent = null,
+                    positions = canvas,
+                    triangles = triangles,
+                    canvasUvs = canvasUvs,
+                    classification = classification,
+                    frozenAxes = emptySet(),
+                    fixedTopology = false,
+                    sourceBounds = bounds,
+                    neutralBounds = Bounds(minX, minY, maxX, maxY),
+                    canvasPositions = true,
+                )
+                put(layerId, rememberSeed(json, resolved))
             }
         }.toSortedMap()
     }

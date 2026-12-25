@@ -43,6 +43,85 @@ object PsdReader : ArtReader {
 	override fun matches(candidateBytes: ByteArray): Boolean = isPsd(candidateBytes)
 
 	/**
+	 * Reads a `.psd` file from [path], avoiding reading the trailing merged composite image into heap
+	 * whenever editable layers are present.
+	 */
+	fun read(path: java.nio.file.Path): SourceArt {
+		val fileSize = java.nio.file.Files.size(path)
+		if (fileSize <= 64L * 1024L || fileSize > Int.MAX_VALUE) {
+			val bytes = java.nio.file.Files.readAllBytes(path)
+			require(matches(bytes)) { "Invalid PSD file" }
+			return read(bytes)
+		}
+		val prefixBytes = readLayerSectionPrefix(path, fileSize.toInt())
+		if (prefixBytes != null) {
+			require(matches(prefixBytes)) { "Invalid PSD file" }
+			val parse = PsdLayerRecords.parse(prefixBytes)
+			if (parse.records.isNotEmpty()) {
+				return decodeParsed(prefixBytes, parse)
+			}
+		}
+		val bytes = java.nio.file.Files.readAllBytes(path)
+		require(matches(bytes)) { "Invalid PSD file" }
+		return read(bytes)
+	}
+
+	/**
+	 * Reads only the PSD header, color mode, image resources, and Layer and Mask Information section
+	 * (skipping the trailing merged composite image, which can be 100–150+ MB on large PSDs).
+	 * Returns null when the file is flattened or non-standard so the caller falls back to a full read.
+	 */
+	private fun readLayerSectionPrefix(path: java.nio.file.Path, fileSize: Int): ByteArray? {
+		java.nio.channels.FileChannel.open(path, java.nio.file.StandardOpenOption.READ).use { ch ->
+			val headerBuf = java.nio.ByteBuffer.allocate(30)
+			var read = 0
+			while (read < 30) {
+				val n = ch.read(headerBuf)
+				if (n < 0) return null
+				read += n
+			}
+			headerBuf.flip()
+			if (headerBuf.get(0) != 0x38.toByte() || headerBuf.get(1) != 0x42.toByte() ||
+				headerBuf.get(2) != 0x50.toByte() || headerBuf.get(3) != 0x53.toByte()) return null
+			val version = headerBuf.getShort(4).toInt() and 0xFFFF
+			if (version != 1) return null
+			val colorModeLen = headerBuf.getInt(26).toLong() and 0xFFFFFFFFL
+			var pos = 30L + colorModeLen
+			if (pos + 4L > fileSize) return null
+			val lenBuf = java.nio.ByteBuffer.allocate(4)
+			fun readU32At(offset: Long): Long {
+				lenBuf.clear()
+				var off = offset
+				while (lenBuf.hasRemaining()) {
+					val n = ch.read(lenBuf, off)
+					if (n < 0) return -1L
+					off += n
+				}
+				lenBuf.flip()
+				return lenBuf.getInt(0).toLong() and 0xFFFFFFFFL
+			}
+			val imageResLen = readU32At(pos)
+			if (imageResLen < 0) return null
+			pos += 4L + imageResLen
+			if (pos + 4L > fileSize) return null
+			val layerAndMaskLen = readU32At(pos)
+			if (layerAndMaskLen <= 0L) return null
+			val sectionEnd = pos + 4L + layerAndMaskLen
+			if (sectionEnd > fileSize || sectionEnd >= fileSize - 1024L * 1024L) return null
+			val out = ByteArray(sectionEnd.toInt())
+			val dst = java.nio.ByteBuffer.wrap(out)
+			var off = 0L
+			while (dst.hasRemaining()) {
+				psdCheckpoint()
+				val n = ch.read(dst, off)
+				if (n < 0) return null
+				off += n
+			}
+			return out
+		}
+	}
+
+	/**
 	 * Decodes a `.psd` into the neutral [SourceArt] model: every layer with its placement, flags,
 	 * and decoded RGBA pixels, ordered bottom-to-top.
 	 *
@@ -51,6 +130,10 @@ object PsdReader : ArtReader {
 	 */
 	override fun read(bytes: ByteArray): SourceArt {
 		val parse = PsdLayerRecords.parse(bytes)
+		return decodeParsed(bytes, parse)
+	}
+
+	private fun decodeParsed(bytes: ByteArray, parse: PsdParse): SourceArt {
 		val header = parse.header
 		psdCheckpoint()
 
@@ -67,13 +150,20 @@ object PsdReader : ArtReader {
 		// header - which sits at the top of its run - opens the group before its children, and the
 		// hidden bounding divider at the bottom closes it. Real layers carry the current stack path;
 		// folder markers are structural and are not emitted as drawable layers.
+		class LayerSpec(
+			val id: LayerId,
+			val idIsStable: Boolean,
+			val groupPath: String,
+			val order: Int,
+			val record: PsdLayerRecord,
+		)
 		val groups = ArrayList<SourceGroup>()
 		val ids = PsdLayerIds(parse.records.mapNotNull { it.layerId })
 		val warnings = parse.warnings.toMutableList()
 		val folderStack = ArrayDeque<String>()
 		val groupPaths = HashSet<String>()
 		val groupSuffixes = HashMap<String, Int>()
-		val layersTopToBottom = ArrayList<SourceLayer>()
+		val specs = ArrayList<LayerSpec>(parse.records.size)
 		var emittedOrder = 0
 		for (recordIndex in parse.records.indices.reversed()) {
 			psdCheckpoint()
@@ -119,27 +209,49 @@ object PsdReader : ArtReader {
 						}
 						LayerId("lyid:$assigned")
 					} ?: LayerId("${record.name}#$recordIndex")
-					layersTopToBottom +=
-						PsdSourceLayer(
-							// Stable identity: Photoshop's lyid (stable across rename/reorder) when present, else name+order. See docs/format/PSD.md.
-							id = id,
-							idIsStable = hasLyid,
-							name = record.name,
-							visible = record.visible,
-							groupPath = folderStack.joinToString("/"),
-							order = emittedOrder++, // top-most emitted layer = 0
-							bounds = record.bounds,
-							opacity = record.opacity,
-							clipped = record.clipped,
-							blend = record.blend,
-							raster = try { PsdRaster.decodeLayer(bytes, header, parse.colorModeData, record) }
-							catch (failure: IllegalArgumentException) {
-								warnings += "PSD layer ${record.name} ($id) could not be decoded; kept as an empty layer: ${failure.message}"
-								LayerRaster(0, 0, ByteArray(0))
-							},
-						)
+					specs += LayerSpec(id, hasLyid, folderStack.joinToString("/"), emittedOrder++, record)
 				}
 			}
+		}
+
+		val decodedLayers = arrayOfNulls<SourceLayer>(specs.size)
+		val decodeWarnings = arrayOfNulls<String>(specs.size)
+		val caller = Thread.currentThread()
+		fun decodeOne(index: Int) {
+			if (caller.isInterrupted) throw java.util.concurrent.CancellationException("PSD import cancelled")
+			val spec = specs[index]
+			val record = spec.record
+			val raster = try {
+				PsdRaster.decodeLayer(bytes, header, parse.colorModeData, record)
+			} catch (failure: IllegalArgumentException) {
+				decodeWarnings[index] = "PSD layer ${record.name} (${spec.id}) could not be decoded; kept as an empty layer: ${failure.message}"
+				LayerRaster(0, 0, ByteArray(0))
+			}
+			decodedLayers[index] = PsdSourceLayer(
+				// Stable identity: Photoshop's lyid (stable across rename/reorder) when present, else name+order. See docs/format/PSD.md.
+				id = spec.id,
+				idIsStable = spec.idIsStable,
+				name = record.name,
+				visible = record.visible,
+				groupPath = spec.groupPath,
+				order = spec.order, // top-most emitted layer = 0
+				bounds = record.bounds,
+				opacity = record.opacity,
+				clipped = record.clipped,
+				blend = record.blend,
+				raster = raster,
+			)
+		}
+		if (specs.size >= 8) {
+			java.util.stream.IntStream.range(0, specs.size).parallel().forEach(::decodeOne)
+		} else {
+			for (i in specs.indices) decodeOne(i)
+		}
+		psdCheckpoint()
+		val layersTopToBottom = ArrayList<SourceLayer>(specs.size)
+		for (i in specs.indices) {
+			decodeWarnings[i]?.let(warnings::add)
+			layersTopToBottom += requireNotNull(decodedLayers[i])
 		}
 		if (parse.records.isEmpty() && parse.compositeOffset < bytes.size && parse.compositeOffset > 0) {
 			layersTopToBottom += PsdSourceLayer(LayerId("psd:composite"), false, "Background", true, "", 0,

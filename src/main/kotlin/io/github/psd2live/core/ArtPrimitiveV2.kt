@@ -273,13 +273,28 @@ class ResolvedPart(
 		classification == other.classification && frozenAxes == other.frozenAxes && fixedTopology == other.fixedTopology &&
 		sourceBounds == other.sourceBounds && neutralBounds == other.neutralBounds && canvasPositions == other.canvasPositions
 
+	private var cachedHash: Int = 0
+
 	override fun hashCode(): Int {
+		val h = cachedHash
+		if (h != 0) return h
 		var result = recordIndex
-		for (value in listOf(drawableId, layerId, sourceId, name, parent, classification, frozenAxes, fixedTopology, sourceBounds, neutralBounds, canvasPositions))
-			result = 31 * result + value.hashCode()
+		result = 31 * result + drawableId.hashCode()
+		result = 31 * result + layerId.hashCode()
+		result = 31 * result + sourceId.hashCode()
+		result = 31 * result + name.hashCode()
+		result = 31 * result + (parent?.hashCode() ?: 0)
+		result = 31 * result + classification.hashCode()
+		result = 31 * result + frozenAxes.hashCode()
+		result = 31 * result + fixedTopology.hashCode()
+		result = 31 * result + sourceBounds.hashCode()
+		result = 31 * result + neutralBounds.hashCode()
+		result = 31 * result + canvasPositions.hashCode()
 		result = 31 * result + positions.contentHashCode()
 		result = 31 * result + triangles.contentHashCode()
-		return 31 * result + canvasUvs.contentHashCode()
+		result = 31 * result + canvasUvs.contentHashCode()
+		cachedHash = result
+		return result
 	}
 
 	override fun toString(): String = "ResolvedPart(${drawableId.raw}, layer=$layerId, record=$recordIndex)"

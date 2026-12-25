@@ -34,61 +34,124 @@ object BindingMerge {
         val obsoleteCarriers = LinkedHashSet<String>()
         val addedParts = HashSet<String>()
         val preserveSourceOrder = instance.outputAliases.keys.any { it.startsWith("parameter-folder:") }
+
+        // O(1) index caches over current RigIR collections, refreshed only when identity changes.
+        val meshIndexById = HashMap<String, Int>(current.meshes.size * 2).also { map ->
+            current.meshes.forEachIndexed { idx, mesh -> map[mesh.id] = idx }
+        }
+        var cachedDeformersRef: List<Deformer>? = null
+        var cachedDeformerById = HashMap<String, Deformer>()
+        var cachedDeformerIndexById = HashMap<String, Int>()
+        fun currentDeformerById(): HashMap<String, Deformer> {
+            if (cachedDeformersRef !== current.deformers) {
+                cachedDeformersRef = current.deformers
+                cachedDeformerById = HashMap(current.deformers.size * 2)
+                cachedDeformerIndexById = HashMap(current.deformers.size * 2)
+                current.deformers.forEachIndexed { idx, d ->
+                    cachedDeformerById[d.id] = d
+                    cachedDeformerIndexById[d.id] = idx
+                }
+            }
+            return cachedDeformerById
+        }
+        var cachedParamsRef: List<Parameter>? = null
+        var cachedParamsById = HashMap<String, Parameter>()
+        var cachedDefaults = HashMap<String, Float>()
+        fun ensureParamCaches() {
+            if (cachedParamsRef !== current.parameters) {
+                cachedParamsRef = current.parameters
+                cachedParamsById = HashMap(current.parameters.size * 2)
+                cachedDefaults = HashMap(current.parameters.size * 2)
+                for (p in current.parameters) {
+                    cachedParamsById[p.id] = p
+                    cachedDefaults[p.id] = p.default
+                }
+            }
+        }
+        fun replaceMeshAt(rig: RigIR, idx: Int, mesh: Mesh): RigIR {
+            val next = ArrayList<Mesh>(rig.meshes)
+            next[idx] = mesh
+            return rig.copy(meshes = next)
+        }
+        fun replaceDeformerAt(rig: RigIR, id: String, deformer: Deformer): RigIR {
+            currentDeformerById()
+            val idx = cachedDeformerIndexById[id] ?: return rig
+            val next = ArrayList<Deformer>(rig.deformers)
+            next[idx] = deformer
+            return rig.copy(deformers = next)
+        }
+
         for (target in instance.targets) {
             checkpoint()
             val (previous, desired) = source.transition(instance, target, checkpoint)
-            val existingDefinitions = current.parameters.associateBy { it.id }
+            ensureParamCaches()
             for (definition in desired.parameters) {
-                val before = existingDefinitions[definition.id] ?: continue
+                val before = cachedParamsById[definition.id] ?: continue
                 val resolved = source.resolveParameter(instance, before, definition) ?: continue
                 current = current.withParameterRange(resolved.id, resolved.min, resolved.default, resolved.max)
             }
-            val additions = desired.parameters.filter { parameter -> current.parameters.none { it.id == parameter.id } }
-            val folders = LinkedHashSet<String>()
-            fun collect(nodes: List<ParameterNode>) { nodes.filterIsInstance<ParameterNode.Group>().forEach { folders += it.id; collect(it.children) } }
-            collect(desired.parameterTree)
-            val treeIds = ModelIdRemap(groups = folders.associateWith { ModifierParameterGroups.resolveId(instance, it) })
-            current = current.copy(parameters = current.parameters + additions,
-                parameterTree = appendTree(current, desired.parameterTree.map(treeIds::node), additions.mapTo(HashSet()) { it.id }, preserveSourceOrder))
+            ensureParamCaches()
+            val additions = desired.parameters.filter { parameter -> parameter.id !in cachedParamsById }
+            if (additions.isNotEmpty() || desired.parameterTree.isNotEmpty()) {
+                val folders = LinkedHashSet<String>()
+                fun collect(nodes: List<ParameterNode>) { nodes.filterIsInstance<ParameterNode.Group>().forEach { folders += it.id; collect(it.children) } }
+                collect(desired.parameterTree)
+                val treeIds = ModelIdRemap(groups = folders.associateWith { ModifierParameterGroups.resolveId(instance, it) })
+                val nextTree = appendTree(current, desired.parameterTree.map(treeIds::node), additions.mapTo(HashSet()) { it.id }, preserveSourceOrder)
+                if (additions.isNotEmpty() || nextTree != current.parameterTree) {
+                    current = current.copy(parameters = if (additions.isEmpty()) current.parameters else current.parameters + additions,
+                        parameterTree = nextTree)
+                }
+            }
             val links = desired.parameterLinks.filter { it !in previous.parameterLinks && it !in current.parameterLinks }
-            for (link in links) require(current.parameterLinks.none { existing ->
-                existing.horizontal == link.horizontal || existing.vertical == link.horizontal ||
-                    existing.horizontal == link.vertical || existing.vertical == link.vertical
-            }) { "${instance.id}: incompatible parameter link for ${link.horizontal} and ${link.vertical}" }
-            val combinedLinks = current.parameterLinks + links
-            current = current.copy(parameterLinks = if (preserveSourceOrder) sourceOrder(combinedLinks, desired.parameterLinks) { it } else combinedLinks)
-            val defaults = current.parameters.associate { it.id to it.default }
+            if (links.isNotEmpty() || preserveSourceOrder) {
+                for (link in links) require(current.parameterLinks.none { existing ->
+                    existing.horizontal == link.horizontal || existing.vertical == link.horizontal ||
+                        existing.horizontal == link.vertical || existing.vertical == link.vertical
+                }) { "${instance.id}: incompatible parameter link for ${link.horizontal} and ${link.vertical}" }
+                val combinedLinks = if (links.isEmpty()) current.parameterLinks else current.parameterLinks + links
+                val nextLinks = if (preserveSourceOrder) sourceOrder(combinedLinks, desired.parameterLinks) { it } else combinedLinks
+                if (nextLinks != current.parameterLinks) {
+                    current = current.copy(parameterLinks = nextLinks)
+                }
+            }
+            ensureParamCaches()
+            val defaults = cachedDefaults
             val oldProjection by lazy(LazyThreadSafetyMode.NONE) { previous.copy(parameters = desired.parameters, deformers = source.static(previous).deformers) }
             val nextProjection by lazy(LazyThreadSafetyMode.NONE) { desired.copy(deformers = source.static(desired).deformers) }
             val previousById = previous.deformers.associateBy { it.id }
             val desiredById = desired.deformers.associateBy { it.id }
             val id = target.id
-            val sample = requireNotNull(current.meshes.singleOrNull { it.id == id }) { "${instance.id}: missing current drawable $id" }
+            val meshIdx = requireNotNull(meshIndexById[id]) { "${instance.id}: missing current drawable $id" }
+            val sample = current.meshes[meshIdx]
+            val prevMesh = requireNotNull(previous.meshes.singleOrNull { it.id == id }) { "${instance.id}: missing previous drawable $id" }
+            val nextMesh = requireNotNull(desired.meshes.singleOrNull { it.id == id }) { "${instance.id}: missing desired drawable $id" }
             val branch = LinkedHashSet<String>()
-            var parent = requireNotNull(previous.meshes.singleOrNull { it.id == id }) { "${instance.id}: missing previous drawable $id" }.parent
+            var parent = prevMesh.parent
             while (parent != null) {
                 require(branch.add(parent)) { "Cyclic binding hierarchy" }
                 parent = previousById.getValue(parent).parent
             }
             val desiredBranch = ArrayList<String>()
-            var nextParent = requireNotNull(desired.meshes.singleOrNull { it.id == id }) { "${instance.id}: missing desired drawable $id" }.parent
+            var nextParent = nextMesh.parent
             while (nextParent != null) {
                 require(nextParent !in desiredBranch) { "Cyclic generated binding hierarchy" }
                 desiredBranch += nextParent
                 nextParent = desiredById.getValue(nextParent).parent
             }
             if (desiredBranch == branch.toList() && source.onlyMasksChange(previous, desired, target, branch)) {
-                val masks = masks(sample, previous.meshes.single { it.id == id }, desired.meshes.single { it.id == id }, instance)
+                val masks = masks(sample, prevMesh, nextMesh, instance)
                 if (sample.maskedBy != masks.first || sample.invertMask != masks.second)
-                    current = current.copy(meshes = current.meshes.map { if (it.id == id) it.copy(maskedBy = masks.first, invertMask = masks.second) else it })
+                    current = replaceMeshAt(current, meshIdx, sample.copy(maskedBy = masks.first, invertMask = masks.second))
                 continue
             }
             val mapped = source.deformerIds(instance, target, checkpoint)
-            val currentDeformerIds = current.deformers.mapTo(HashSet()) { it.id }
-            val nativeGeometry = sameMeshGeometry(sample, previous.meshes.single { it.id == id }) &&
-                sample.parent == previous.meshes.single { it.id == id }.parent?.let(mapped::getValue) &&
+            val currentDefMap = currentDeformerById()
+            val nativeGeometry = sameMeshGeometry(sample, prevMesh) &&
+                sample.parent == prevMesh.parent?.let(mapped::getValue) &&
                 branch.all { canonical ->
-                    val actual = updatedDeformers[mapped.getValue(canonical)] ?: current.deformers.singleOrNull { it.id == mapped.getValue(canonical) }
+                    val mappedId = mapped.getValue(canonical)
+                    val actual = updatedDeformers[mappedId] ?: currentDefMap[mappedId]
                     actual != null && actual == ModelIdRemap(deformers = mapped).deformer(previousById.getValue(canonical)).let {
                         // Part ownership does not change the coordinate frame.
                         when (it) {
@@ -98,9 +161,9 @@ object BindingMerge {
                     }
                 }
             val common = branch.toList().asReversed().zip(desiredBranch.asReversed()).takeWhile { (prevId, nextId) ->
-                prevId == nextId && mapped[prevId] in currentDeformerIds
+                prevId == nextId && mapped[prevId] in currentDefMap
             }.map { it.first }.asReversed()
-            val unmaterialized = branch.filterTo(HashSet()) { it in desiredBranch && mapped[it] !in currentDeformerIds }
+            val unmaterialized = branch.filterTo(HashSet()) { it in desiredBranch && mapped[it] !in currentDefMap }
             val added = desiredBranch.dropLast(common.size)
             val removed = branch - common.toSet() - unmaterialized
             require(added.none { it in branch && it !in unmaterialized }) { "${instance.id}: incompatible binding branch order" }
@@ -111,7 +174,7 @@ object BindingMerge {
             // new lattice at non-neutral poses. An authored residual, including a wrapper, stays in the path.
             val bypass = removed.isNotEmpty() && sample.parent == branch.firstOrNull()?.let(mapped::getValue) && removed.all { canonical ->
                 val expected = remap.deformer(previousById.getValue(canonical))
-                val actual = current.deformers.singleOrNull { it.id == expected.id }
+                val actual = currentDefMap[expected.id]
                 actual != null && actual == expected
             }
             if (bypass) obsoleteCarriers += removed.map(mapped::getValue)
@@ -141,10 +204,10 @@ object BindingMerge {
                     val original = desiredById.getValue(canonical)
                     var cloned = remap.deformer(original)
                     if (cloned.id in addedDeformers) {
-                        require(current.deformers.single { it.id == cloned.id } == cloned) { "${instance.id}: incompatible shared carrier ${cloned.id}" }
+                        require(currentDeformerById()[cloned.id] == cloned) { "${instance.id}: incompatible shared carrier ${cloned.id}" }
                         continue
                     }
-                    require(current.deformers.none { it.id == cloned.id }) { "${instance.id}: generated carrier ID collision ${cloned.id}" }
+                    require(cloned.id !in currentDeformerById()) { "${instance.id}: generated carrier ID collision ${cloned.id}" }
                     require(cloned.part == null || current.parts.any { it.id == cloned.part }) { "${instance.id}: missing generated carrier part" }
                     if (original.parent?.let(mapped::getValue) == anchor && actualParent != anchor) {
                         require(cloned is Deformer.Warp) { "A generated carrier under an authored frame must be a Warp" }
@@ -154,16 +217,16 @@ object BindingMerge {
                     addedDeformers += cloned.id
                 }
                 val destination = desiredBranch.firstOrNull()?.let(mapped::getValue)
-                current = current.copy(meshes = current.meshes.map { if (it.id == id) it.copy(parent = destination) else it })
+                current = replaceMeshAt(current, meshIdx, current.meshes[meshIdx].copy(parent = destination))
                 if (!nativeGeometry) current = carry(beforeInsertion, current, id, instance, checkpoint)
             }
-            val previousFrame = current.copy(deformers = current.deformers.map { updatedDeformers[it.id] ?: it })
+            val previousFrame = if (nativeGeometry) current else current.copy(deformers = current.deformers.map { updatedDeformers[it.id] ?: it })
             for (canonical in branch) {
                 checkpoint()
                 if (bypass && canonical in removed) continue
                 val liveId = mapped.getValue(canonical)
                 if (liveId in updatedDeformers) continue
-                val actual = requireNotNull(current.deformers.singleOrNull { it.id == liveId }) { "${instance.id}: scaffold object $liveId is missing" }
+                val actual = requireNotNull(currentDeformerById()[liveId]) { "${instance.id}: scaffold object $liveId is missing" }
                 updatedDeformers[liveId] = actual
                 var before = previousById.getValue(canonical)
                 var after = desiredById[canonical] ?: requireNotNull(source.static(previous).deformers.singleOrNull { it.id == canonical }) {
@@ -203,34 +266,33 @@ object BindingMerge {
                         columns = if (dimensionsChanged) after.columns else actual.columns,
                         bilinear = if (dimensionsChanged) after.bilinear else actual.bilinear)
                 }
-                current = current.copy(deformers = current.deformers.map { if (it.id == liveId) replacement else it })
+                current = replaceDeformerAt(current, liveId, replacement)
             }
             // Fitting may change a neutral parent frame even when its ID stays. Re-express the authored geometry
             // in that new frame before adding the local algorithm correction, as ordinary canvas-space rebinding does.
             if (!nativeGeometry) current = carry(previousFrame, current, id, instance, checkpoint)
             // Parent motion remains in deformers. Only local mesh corrections are transferred through the native
             // residual mapper, against static projections, so no ancestor's motion is counted a second time.
-            val oldMesh = previous.meshes.single { it.id == id }
-            val nextMesh = desired.meshes.single { it.id == id }
-            val actual = current.meshes.single { it.id == id }
+            val actual = current.meshes[meshIdx]
             if (nativeGeometry) {
-                val channels = channelDelta(current, actual, oldMesh, nextMesh, checkpoint)
-                val masks = masks(actual, oldMesh, nextMesh, instance)
-                current = current.copy(meshes = current.meshes.map {
-                    if (it.id == id) it.copy(geometry = nextMesh.geometry, offsets = nextMesh.offsets, shapes = nextMesh.shapes, channels = channels,
-                        maskedBy = masks.first, invertMask = masks.second) else it
-                })
+                val channels = channelDelta(current, actual, prevMesh, nextMesh, checkpoint)
+                val masks = masks(actual, prevMesh, nextMesh, instance)
+                val updatedMesh = actual.copy(geometry = nextMesh.geometry, offsets = nextMesh.offsets, shapes = nextMesh.shapes, channels = channels,
+                    maskedBy = masks.first, invertMask = masks.second)
+                if (updatedMesh != actual) {
+                    current = replaceMeshAt(current, meshIdx, updatedMesh)
+                }
                 continue
             }
-            val oldSources = source.vertexSources(oldProjection, oldMesh, current, actual, checkpoint)
+            val oldSources = source.vertexSources(oldProjection, prevMesh, current, actual, checkpoint)
             val nextSources = source.vertexSources(nextProjection, nextMesh, current, actual, checkpoint)
             val geometry = GeometryResidual.geometry(current, oldProjection, nextProjection, id, oldSources, nextSources, checkpoint)
-            val channels = channelDelta(current, actual, oldMesh, nextMesh, checkpoint)
-            val masks = masks(actual, oldMesh, nextMesh, instance)
-            val updated = current.copy(meshes = current.meshes.map { if (it.id == id) it.copy(offsets = geometry, channels = channels,
-                maskedBy = masks.first, invertMask = masks.second) else it })
+            val channels = channelDelta(current, actual, prevMesh, nextMesh, checkpoint)
+            val masks = masks(actual, prevMesh, nextMesh, instance)
+            val updated = replaceMeshAt(current, meshIdx, actual.copy(offsets = geometry, channels = channels,
+                maskedBy = masks.first, invertMask = masks.second))
             val blends = MeshBlendResidual.merge(current, updated, oldProjection, nextProjection, id, oldSources, nextSources, checkpoint)
-            current = updated.copy(meshes = updated.meshes.map { if (it.id == id) it.copy(shapes = blends) else it })
+            current = replaceMeshAt(updated, meshIdx, updated.meshes[meshIdx].copy(shapes = blends))
         }
         // A replaced, unchanged carrier has no contribution once its last child has moved.
         // Keep it when another drawable or deformer still uses it.

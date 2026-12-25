@@ -258,6 +258,32 @@ internal class RigModifierEvaluator(
         if (!isolateFailures) validateOrder(stack, definitions)
         var current = authored
         val available = stack.appliedCapabilities.toMutableList()
+        val availableTargetSets = stack.appliedCapabilities.mapTo(ArrayList(available.size + stack.instances.size)) { it.targets.toHashSet() }
+        val instanceTargetSets = Array(stack.instances.size) { stack.instances[it].targets.toHashSet() }
+        fun hasCapabilityForAllTargets(type: String, provider: String?, targets: List<ModifierTarget>): Boolean {
+            if (targets.isEmpty()) return true
+            val matching = ArrayList<Int>()
+            for (ai in available.indices) {
+                val cap = available[ai]
+                if (registry.provides(cap, type) && (provider == null || cap.id == provider)) matching += ai
+            }
+            if (matching.isEmpty()) return false
+            for (target in targets) {
+                var covered = false
+                for (mi in matching) {
+                    if (target in availableTargetSets[mi]) {
+                        covered = true
+                        break
+                    }
+                }
+                if (!covered) return false
+            }
+            return true
+        }
+        fun overlapsTargets(availableIndex: Int, targetSet: Set<ModifierTarget>): Boolean {
+            val capSet = availableTargetSets[availableIndex]
+            return if (capSet.size <= targetSet.size) capSet.any { it in targetSet } else targetSet.any { it in capSet }
+        }
         val entries = ArrayList<ModifierEvaluation>()
         val exclusive = HashMap<Pair<String, ModifierTarget>, Pair<String, String>>()
         val writers = HashMap<Pair<String, String>, Pair<String, RigModifierDefinition>>()
@@ -344,10 +370,7 @@ internal class RigModifierEvaluator(
                 // Pre-check dependencies & validation on caller thread so failing nodes stay isolated.
                 val selectedProviders = runCatching { candDef.providers(candInstance) }.getOrNull() ?: continue
                 val missingDep = candDef.requires.any { req ->
-                    val prov = selectedProviders[req]
-                    candInstance.targets.any { target ->
-                        available.none { registry.provides(it, req) && target in it.targets && (prov == null || it.id == prov) }
-                    }
+                    !hasCapabilityForAllTargets(req, selectedProviders[req], candInstance.targets)
                 } || selectedProviders.any { (type, prov) ->
                     type !in candDef.requires && available.none { it.id == prov && registry.provides(it, type) }
                 } || candInstance.parameterProviders.any { (param, prov) ->
@@ -362,13 +385,19 @@ internal class RigModifierEvaluator(
 
                 val candCaptured = runCatching { capture(waveBase, candInstance) }.getOrNull() ?: continue
                 val candAuthorContext = if (candDef.upstreamInputs || candDef.plugin is ReadingModifierAlgorithmPlugin) {
+                    val candTargetSet = instanceTargetSets[idx]
                     val capabilities = (candDef.requires + candDef.optionalUpstream).sorted().flatMap { required ->
-                        available.filter {
-                            registry.provides(it, required) &&
-                                it.targets.any { target -> target in candInstance.targets } &&
-                                (selectedProviders[required] == null || it.id == selectedProviders[required])
-                        }.map {
-                            ModifierUpstreamCapability(required, it.type, it.version, it.targets, it.id, it.config, it.outputAliases, it.plugin)
+                        val providerId = selectedProviders[required]
+                        buildList {
+                            for (ai in available.indices) {
+                                val cap = available[ai]
+                                if (registry.provides(cap, required) &&
+                                    (providerId == null || cap.id == providerId) &&
+                                    overlapsTargets(ai, candTargetSet)
+                                ) {
+                                    add(ModifierUpstreamCapability(required, cap.type, cap.version, cap.targets, cap.id, cap.config, cap.outputAliases, cap.plugin))
+                                }
+                            }
                         }
                     }
                     candCaptured.withUpstream(capabilities)
@@ -525,7 +554,9 @@ internal class RigModifierEvaluator(
                         .map { ModifierWrite(it.kind, it.id) }).forEach {
                         writers[it.kind to it.id] = instance.id to definition
                     }
-                    available += saved.capabilities.getValue(instance.id)
+                    val savedCap = saved.capabilities.getValue(instance.id)
+                    available += savedCap
+                    availableTargetSets += savedCap.targets.toHashSet()
                 }
                 continue
             }
@@ -543,8 +574,7 @@ internal class RigModifierEvaluator(
             try {
                 val selectedProviders = definition.providers(instance)
                 val missing = definition.requires.filterTo(linkedSetOf()) { type ->
-                    val provider = selectedProviders[type]
-                    instance.targets.any { target -> available.none { registry.provides(it, type) && target in it.targets && (provider == null || it.id == provider) } }
+                    !hasCapabilityForAllTargets(type, selectedProviders[type], instance.targets)
                 }
                 for ((type, provider) in selectedProviders) {
                     if (type !in definition.requires && available.none { it.id == provider && registry.provides(it, type) })
@@ -614,11 +644,19 @@ internal class RigModifierEvaluator(
                 val capturedContext = RigBuildProfile.modifierStage("input", instance.type) { capture(before, instance) }
                 val authorContext = if (definition.upstreamInputs || definition.plugin is ReadingModifierAlgorithmPlugin) {
                     val providers = definition.providers(instance)
+                    val targetSet = instanceTargetSets[index]
                     val capabilities = (definition.requires + definition.optionalUpstream).sorted().flatMap { required ->
-                        available.filter { registry.provides(it, required) &&
-                            it.targets.any { target -> target in instance.targets } &&
-                            (providers[required] == null || it.id == providers[required]) }.map {
-                            ModifierUpstreamCapability(required, it.type, it.version, it.targets, it.id, it.config, it.outputAliases, it.plugin)
+                        val providerId = providers[required]
+                        buildList {
+                            for (ai in available.indices) {
+                                val cap = available[ai]
+                                if (registry.provides(cap, required) &&
+                                    (providerId == null || cap.id == providerId) &&
+                                    overlapsTargets(ai, targetSet)
+                                ) {
+                                    add(ModifierUpstreamCapability(required, cap.type, cap.version, cap.targets, cap.id, cap.config, cap.outputAliases, cap.plugin))
+                                }
+                            }
                         }
                     }
                     capturedContext.withUpstream(capabilities)
@@ -802,6 +840,7 @@ internal class RigModifierEvaluator(
                 entries += ModifierEvaluation(instance, ModifierStatus.ACTIVE, contributions = contributions,
                     ownedKeyforms = keyforms, overrideIssues = overridden.issues, algorithmWrites = algorithmWrites)
                 available += capability
+                availableTargetSets += capability.targets.toHashSet()
                 generatedOutputs += generated
                 outputs += current
             } catch (failure: Exception) {
@@ -850,6 +889,8 @@ internal class RigModifierEvaluator(
         val lastEnabled = HashMap<String, Int>(instances.size)
         for ((index, instance) in instances.withIndex()) if (instance.enabled) lastEnabled[instance.id] = index
         val motionOutputs = HashMap<Int, Set<String>>()
+        val appliedTargetSets = stack.appliedCapabilities.map { it.targets.toHashSet() }
+        val instanceTargetSets = Array(instances.size) { instances[it].targets.toHashSet() }
         for ((index, instance) in instances.withIndex()) {
             val definition = definitions[index] ?: continue
             if (!instance.enabled) continue
@@ -876,17 +917,44 @@ internal class RigModifierEvaluator(
                 }
             }
             if (definition.requires.isNotEmpty()) {
-                val prefix = instances.subList(0, index)
-                val suffix = instances.subList(index + 1, instances.size)
                 val providers = definition.providers(instance)
-                for (type in definition.requires) for (target in instance.targets) {
+                for (type in definition.requires) {
                     val provider = providers[type]
                     fun provides(candidate: RigModifierInstance) = stack.appliedNodes[candidate.id]?.capability?.let { registry.provides(it, type) }
                         ?: registry.provides(candidate, type)
-                    val earlier = stack.appliedCapabilities.any { registry.provides(it, type) && target in it.targets && (provider == null || it.id == provider) } ||
-                        prefix.any { it.enabled && provides(it) && target in it.targets && (provider == null || it.id == provider) }
-                    val later = suffix.any { it.enabled && provides(it) && target in it.targets && (provider == null || it.id == provider) }
-                    require(earlier || !later) { "${instance.id} must follow ${provider ?: type} ($type) on ${target.id}" }
+                    val earlierApplied = ArrayList<Int>()
+                    for (ai in stack.appliedCapabilities.indices) {
+                        val cap = stack.appliedCapabilities[ai]
+                        if (registry.provides(cap, type) && (provider == null || cap.id == provider)) earlierApplied += ai
+                    }
+                    val earlierPrefix = ArrayList<Int>()
+                    for (pi in 0 until index) {
+                        val cand = instances[pi]
+                        if (cand.enabled && provides(cand) && (provider == null || cand.id == provider)) earlierPrefix += pi
+                    }
+                    val laterSuffix = ArrayList<Int>()
+                    for (si in index + 1 until instances.size) {
+                        val cand = instances[si]
+                        if (cand.enabled && provides(cand) && (provider == null || cand.id == provider)) laterSuffix += si
+                    }
+                    if (laterSuffix.isEmpty()) continue
+                    for (target in instance.targets) {
+                        var earlier = false
+                        for (ai in earlierApplied) {
+                            if (target in appliedTargetSets[ai]) { earlier = true; break }
+                        }
+                        if (!earlier) {
+                            for (pi in earlierPrefix) {
+                                if (target in instanceTargetSets[pi]) { earlier = true; break }
+                            }
+                        }
+                        if (earlier) continue
+                        var later = false
+                        for (si in laterSuffix) {
+                            if (target in instanceTargetSets[si]) { later = true; break }
+                        }
+                        require(!later) { "${instance.id} must follow ${provider ?: type} ($type) on ${target.id}" }
+                    }
                 }
             }
         }
