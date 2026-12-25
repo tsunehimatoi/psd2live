@@ -39,6 +39,7 @@ object BindingMerge {
         val meshIndexById = HashMap<String, Int>(current.meshes.size * 2).also { map ->
             current.meshes.forEachIndexed { idx, mesh -> map[mesh.id] = idx }
         }
+        require(meshIndexById.size == current.meshes.size) { "${instance.id}: duplicate current drawable IDs" }
         var cachedDeformersRef: List<Deformer>? = null
         var cachedDeformerById = HashMap<String, Deformer>()
         var cachedDeformerIndexById = HashMap<String, Int>()
@@ -51,6 +52,7 @@ object BindingMerge {
                     cachedDeformerById[d.id] = d
                     cachedDeformerIndexById[d.id] = idx
                 }
+                require(cachedDeformerById.size == current.deformers.size) { "${instance.id}: duplicate current deformer IDs" }
             }
             return cachedDeformerById
         }
@@ -78,7 +80,12 @@ object BindingMerge {
             val idx = cachedDeformerIndexById[id] ?: return rig
             val next = ArrayList<Deformer>(rig.deformers)
             next[idx] = deformer
-            return rig.copy(deformers = next)
+            val updated = rig.copy(deformers = next)
+            if (rig.deformers === cachedDeformersRef && deformer.id == id) {
+                cachedDeformersRef = updated.deformers
+                cachedDeformerById[id] = deformer
+            }
+            return updated
         }
 
         for (target in instance.targets) {
@@ -92,7 +99,7 @@ object BindingMerge {
             }
             ensureParamCaches()
             val additions = desired.parameters.filter { parameter -> parameter.id !in cachedParamsById }
-            if (additions.isNotEmpty() || desired.parameterTree.isNotEmpty()) {
+            if (additions.isNotEmpty() || desired.parameterTree.isNotEmpty() || (current.parameterTree.isEmpty() && current.parameters.isNotEmpty())) {
                 val folders = LinkedHashSet<String>()
                 fun collect(nodes: List<ParameterNode>) { nodes.filterIsInstance<ParameterNode.Group>().forEach { folders += it.id; collect(it.children) } }
                 collect(desired.parameterTree)
@@ -213,7 +220,14 @@ object BindingMerge {
                         require(cloned is Deformer.Warp) { "A generated carrier under an authored frame must be a Warp" }
                         cloned = reparent(current, sample, cloned, anchor, actualParent, instance.outputId("${target.id}/carrier-frame"), checkpoint)
                     }
-                    current = current.copy(deformers = current.deformers + cloned)
+                    val prevDeformers = current.deformers
+                    val nextDeformers = prevDeformers + cloned
+                    current = current.copy(deformers = nextDeformers)
+                    if (cachedDeformersRef === prevDeformers) {
+                        cachedDeformersRef = current.deformers
+                        cachedDeformerById[cloned.id] = cloned
+                        cachedDeformerIndexById[cloned.id] = nextDeformers.size - 1
+                    }
                     addedDeformers += cloned.id
                 }
                 val destination = desiredBranch.firstOrNull()?.let(mapped::getValue)

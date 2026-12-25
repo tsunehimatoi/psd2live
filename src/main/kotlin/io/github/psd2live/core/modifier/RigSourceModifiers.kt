@@ -1707,47 +1707,49 @@ internal class RigModifierSource(
         while (activePrefixCursor < targetIndex) {
             val previous = stack.instances[activePrefixCursor]
             activePrefixes.putIfAbsent(previous.id, ArrayList(active))
-            activePrefixCursor++
-            if (!previous.enabled) continue
-            val spec = RigLegacyBindings.find(previous.type)
-            val requires = spec?.requires.orEmpty()
-            val providers = if (requires.isEmpty()) emptyMap() else RigLegacyBindings.providers(previous)
-            var missing = false
-            for (type in requires) {
-                val providerId = providers[type]
-                val matchingIdx = ArrayList<Int>()
-                for (ai in available.indices) {
-                    val cap = available[ai]
-                    if (registry.provides(cap, type) && (providerId == null || cap.id == providerId)) {
-                        matchingIdx += ai
+            if (previous.enabled) {
+                val spec = RigLegacyBindings.find(previous.type)
+                val requires = spec?.requires.orEmpty()
+                val providers = if (requires.isEmpty()) emptyMap() else RigLegacyBindings.providers(previous)
+                var missing = false
+                for (type in requires) {
+                    val providerId = providers[type]
+                    val matchingIdx = ArrayList<Int>()
+                    for (ai in available.indices) {
+                        val cap = available[ai]
+                        if (registry.provides(cap, type) && (providerId == null || cap.id == providerId)) {
+                            matchingIdx += ai
+                        }
                     }
-                }
-                if (matchingIdx.isEmpty()) {
-                    if (previous.targets.isNotEmpty()) {
-                        missing = true
-                        break
+                    if (matchingIdx.isEmpty()) {
+                        if (previous.targets.isNotEmpty()) {
+                            missing = true
+                            break
+                        }
+                        continue
                     }
-                    continue
-                }
-                for (target in previous.targets) {
-                    var found = false
-                    for (mi in matchingIdx) {
-                        if (target in availableTargetSets[mi]) {
-                            found = true
+                    for (target in previous.targets) {
+                        var found = false
+                        for (mi in matchingIdx) {
+                            if (target in availableTargetSets[mi]) {
+                                found = true
+                                break
+                            }
+                        }
+                        if (!found) {
+                            missing = true
                             break
                         }
                     }
-                    if (!found) {
-                        missing = true
-                        break
-                    }
+                    if (missing) break
                 }
-                if (missing) break
+                if (!missing) {
+                    active += previous
+                    available += previous.capability()
+                    availableTargetSets += previous.targets.toHashSet()
+                }
             }
-            if (missing) continue
-            active += previous
-            available += previous.capability()
-            availableTargetSets += previous.targets.toHashSet()
+            activePrefixCursor++
         }
         if (targetIndex < stack.instances.size) {
             activePrefixes.putIfAbsent(stack.instances[targetIndex].id, ArrayList(active))

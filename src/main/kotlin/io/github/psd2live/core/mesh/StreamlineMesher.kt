@@ -2033,6 +2033,7 @@ internal object StreamlineMesher {
 						merged.addAll(p1)
 						if (p2.size > 1) merged.addAll(p2.subList(1, p2.size))
 						bestA.u = o1; bestA.v = o2; bestA.path = merged
+						bestA.invalidateLength()
 						bestB.alive = false
 						paired = true
 						break
@@ -2053,6 +2054,7 @@ internal object StreamlineMesher {
 						merged.addAll(p1)
 						if (p2.size > 1) merged.addAll(p2.subList(1, p2.size))
 						e1.u = o1; e1.v = o2; e1.path = merged
+						e1.invalidateLength()
 						e2.alive = false
 						break
 					}

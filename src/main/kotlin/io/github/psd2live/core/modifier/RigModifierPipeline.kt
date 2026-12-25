@@ -46,12 +46,12 @@ internal object RigModifierPipeline {
         val baseKey = listOf(artwork, ordinaryForBase, config.meshOnly && stack.instances.none { it.enabled } && stack.appliedCapabilities.isEmpty(), io.github.psd2live.i18n.I18n.currentLanguage)
         val retained = pipeline.modifierBase?.takeIf { it.key == baseKey }
         val base = retained?.model ?: RigBuildProfile.stage("modifier author input") {
-            pipeline.buildOrdinaryPreview(artwork, ordinary.copy(meshOnly = true),
+            pipeline.buildOrdinaryPreview(artwork, ordinaryForBase.copy(meshOnly = true),
                 ProgressListener { message, fraction -> progress.update(message, fraction * .8) }, previousAtlas)
         }
         if (retained != null) RigBuildProfile.count("modifier author input cache hits")
         val input = retained?.input?.let { savedInput ->
-            val desiredLandmarks = config.rigEdits.landmarks
+            val desiredLandmarks = base.rig.puppet.landmarks ?: config.rigEdits.landmarks
             if (savedInput.authoring.landmarks == desiredLandmarks) savedInput
             else savedInput.copy(authoring = savedInput.authoring.copy(landmarks = desiredLandmarks))
         } ?: RigIrCompiler.compileAuthored(base.analysis, base.atlas, base.rig, config)

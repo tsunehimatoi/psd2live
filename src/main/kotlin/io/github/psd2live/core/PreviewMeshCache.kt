@@ -86,9 +86,19 @@ class PreviewMeshCache(capacity: Int = 1024) {
         val tasks = ArrayList<CompletableFuture<Void>>(inputs.size)
         for ((input, settings) in inputs) {
             val threshold = settings.alphaThreshold ?: alphaThreshold
-            val key = key(input.width, input.height, input.rgba, threshold, settings, input.unitScale, input.detail, input.coverAllAlpha)
-            val alreadyCached = synchronized(lock) { entries.containsKey(key) }
-            if (alreadyCached) continue
+            val knownDigest = RasterDigest.peek(input.rgba)
+            if (knownDigest != null) {
+                val key = Key(input.width, input.height, knownDigest, threshold, settings, input.unitScale, input.detail, input.coverAllAlpha)
+                val alreadyHandled = synchronized(lock) {
+                    if (entries.containsKey(key)) {
+                        entries[key] // Promote LRU order while preserving cached null results.
+                        true
+                    } else {
+                        pending.containsKey(key)
+                    }
+                }
+                if (alreadyHandled) continue
+            }
             val work = RigBuildProfile.propagate {
                 if (!cancelled.get()) runCatching {
                     generate(input.width, input.height, input.rgba, threshold, settings, input.unitScale, input.detail, input.coverAllAlpha)

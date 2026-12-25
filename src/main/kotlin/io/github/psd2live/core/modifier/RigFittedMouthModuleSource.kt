@@ -66,32 +66,40 @@ internal object RigFittedMouthModuleSource {
         // mouth modules must capture the same source topology as the fitted base.
         val meshConfig = native.copy(mouthOutlineEnabled = false)
         val distinctLayers = layers.values.distinctBy { it.source.id }
-        val vertices = source.meshCache.stages.get(
-            "fitted mouth source meshes",
-            16,
-            listOf(
-                distinctLayers,
-                source.primaryByLayer,
-                context.headSpace,
-                source.atlas.placementByLayerId,
-                source.atlas.pages.map { it.image.width to it.image.height },
-                meshConfig.meshTrace,
-                meshConfig.meshAlphaCoverage,
-                meshConfig.alphaThreshold,
-                meshConfig.meshUnits,
-                meshConfig.meshOverrides,
-                meshConfig.defaultMeshSettings(null),
-                meshConfig.recipe.base("mouth"),
-                meshConfig.recipe.base("eye"),
-                meshConfig.recipe.base("brow"),
-                RigMeshSeed.layers(meshConfig.rigEdits),
-            ),
-        ) {
+        val captureVertices = {
             ScaffoldMeshContext.capture(distinctLayers.map { layer ->
                 val data = RigBuilder.fittedMouthSourceMesh(layer, context, meshConfig, source.atlas, source.meshCache)
                 ScaffoldMeshContext.Material(source.primaryByLayer.getValue(layer.source.id.raw), layer.source.id.raw,
                     ScaffoldMesh.RawMesh(data.rigPositions, data.mesh.uvs, data.mesh.indices), ScaffoldMesh.Geometry.Zero)
             }).resources.getValue("source_meshes")
+        }
+        val stages = RigBuilder.stagesOf(source.meshCache)
+        val vertices = if (stages == null) captureVertices() else {
+            val seeds = RigMeshSeed.layers(meshConfig.rigEdits)
+            val layerKeys = distinctLayers.map { layer ->
+                val id = layer.source.id.raw
+                listOf(
+                    layer,
+                    source.primaryByLayer[id],
+                    context.headSpaceFor(layer, meshConfig),
+                    RigBuilder.fittedMouthUnitScale(layer, context, meshConfig),
+                    RigBuilder.meshSettings(layer, meshConfig),
+                    meshConfig.alphaCoverageFor(id),
+                    meshConfig.alphaThresholdFor(id),
+                    source.atlas.placementByLayerId[id],
+                    seeds[id],
+                )
+            }
+            stages.get(
+                "fitted mouth source meshes",
+                16,
+                listOf(
+                    layerKeys,
+                    meshConfig.meshTrace,
+                    source.atlas.pages.map { it.image.width to it.image.height },
+                ),
+                captureVertices,
+            )
         }
         val targets = layers.mapValues { (id, layer) ->
             MouthFittedInputs.SourceVertexTarget(source.primaryByLayer.getValue(layer.source.id.raw), parents.getValue(id))

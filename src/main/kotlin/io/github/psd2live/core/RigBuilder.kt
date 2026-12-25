@@ -3578,7 +3578,7 @@ object RigBuilder {
 		// All consumers read these arrays as captured source geometry. Motion settings only affect the frame
 		// and whether the contour replaces the source boundary.
 		val key = listOf(layer, parent == null, frame, space, unitScale, meshSettings(layer, config), config.meshTrace,
-			config.alphaThresholdFor(layer.source.id.raw), contour, placement, page.width, page.height,
+			config.alphaCoverageFor(layer.source.id.raw), config.alphaThresholdFor(layer.source.id.raw), contour, placement, page.width, page.height,
 			RigMeshSeed.layers(config.rigEdits)[layer.source.id.raw])
 		return stages.get("fitted mouth source mesh", maxOf(256, context.analysis.layers.size + 128), key, build)
 	}

@@ -1349,6 +1349,11 @@ internal class PslgExtraction private constructor(
 
 			fun link(a: Int, b: Int) {
 				if (a == b) return
+				var e = vHead[a]
+				while (e != -1) {
+					if (eTo[e] == b) return
+					e = eNext[e]
+				}
 				if (eCount + 2 > eCap) {
 					eCap = eCap shl 1
 					eTo = eTo.copyOf(eCap)

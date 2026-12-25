@@ -25,6 +25,11 @@ internal class ModifierBuildCacheOwner(private val store: ModifierPluginStore = 
         return meshes ?: PreviewMeshCache().also { meshes = it }
     }
 
+    @Synchronized fun meshCacheOrNull(): PreviewMeshCache? {
+        if (isClosed) return null
+        return meshes ?: PreviewMeshCache().also { meshes = it }
+    }
+
     @Synchronized fun workerSession(): ModifierPluginWorkers.Session {
         check(!isClosed) { "Modifier build cache owner is closed" }
         return resources.workers ?: ModifierPluginWorkers.openSession(store, retirementQueue).also { resources.workers = it }

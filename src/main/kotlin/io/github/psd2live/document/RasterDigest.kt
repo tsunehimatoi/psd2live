@@ -13,6 +13,9 @@ internal object RasterDigest {
 
     fun of(rgba: ByteArray): String = digests[rgba] ?: compute(rgba).also { digests[rgba] = it }
 
+    /** Non-computing lookup: returns the memoized SHA-256 of [rgba], or null if not yet hashed. */
+    fun peek(rgba: ByteArray): String? = digests[rgba]
+
     /** Records [digest] as [rgba]'s SHA-256 when the caller has just verified it, so [of] does not hash it again. */
     fun seed(rgba: ByteArray, digest: String) {
         digests[rgba] = digest

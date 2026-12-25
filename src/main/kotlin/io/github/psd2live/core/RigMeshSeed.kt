@@ -1,6 +1,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
+import io.github.psd2live.document.art.LayerBounds
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.drawableSpaceMappingRig
 import io.github.psd2live.rig.model.*
@@ -43,6 +44,43 @@ internal object RigMeshSeed {
         return primitive
     }
 
+    internal fun canRememberSeed(
+        drawableId: String,
+        layerId: String,
+        sourceId: String,
+        bounds: LayerBounds,
+        minX: Float,
+        minY: Float,
+        maxX: Float,
+        maxY: Float,
+        positions: FloatArray,
+        canvasUvs: FloatArray,
+        triangles: IntArray,
+    ): Boolean {
+        if (drawableId.isBlank() || layerId.isBlank() || sourceId.isBlank()) return false
+        val sb0 = bounds.left.toFloat()
+        val sb1 = bounds.top.toFloat()
+        val sb2 = (bounds.left + bounds.width).toFloat()
+        val sb3 = (bounds.top + bounds.height).toFloat()
+        if (!sb0.isFinite() || !sb1.isFinite() || !sb2.isFinite() || !sb3.isFinite()) return false
+        if (sb2 <= sb0 || sb3 <= sb1) return false
+        val minInt = Int.MIN_VALUE.toDouble()
+        val maxInt = Int.MAX_VALUE.toDouble()
+        if (sb0.toDouble() !in minInt..maxInt || sb1.toDouble() !in minInt..maxInt ||
+            sb2.toDouble() !in minInt..maxInt || sb3.toDouble() !in minInt..maxInt) return false
+        val left = kotlin.math.floor(sb0).toInt()
+        val top = kotlin.math.floor(sb1).toInt()
+        val width = kotlin.math.ceil(sb2).toLong() - left
+        val height = kotlin.math.ceil(sb3).toLong() - top
+        if (width !in 1L..16_777_216L || height !in 1L..16_777_216L || width * height > 16_777_216L) return false
+        if (left != bounds.left || top != bounds.top || width.toInt() != bounds.width || height.toInt() != bounds.height) return false
+        if (!minX.isFinite() || !minY.isFinite() || !maxX.isFinite() || !maxY.isFinite() ||
+            maxX < minX || maxY < minY) return false
+        return runCatching {
+            RasterMeshJournal.validateMesh(DrawableMesh(positions, canvasUvs, triangles))
+        }.isSuccess
+    }
+
     fun layers(overlay: RigEditOverlay): Map<String, ResolvedPart> {
         if (overlay.meshSeeds.isEmpty() && overlay.authoringJournal.isEmpty()) return emptyMap()
         val stripe = overlayLayerStripes[System.identityHashCode(overlay) and 15]
@@ -74,8 +112,8 @@ internal object RigMeshSeed {
         val base = model.baseRig
         val drawableByLayer = LinkedHashMap<String, String>()
         val sourceIdByLayer = LinkedHashMap<String, String>()
-        val tileSourceById = HashMap<AtlasTileId, String>()
         for (rig in listOf(base, model.rig)) {
+            val tileSourceById = HashMap<AtlasTileId, String>(rig.puppet.atlas.tiles.size * 2)
             for (tile in rig.puppet.atlas.tiles) {
                 tile.source?.sourceId?.raw?.let { tileSourceById.putIfAbsent(tile.id, it) }
             }
@@ -93,7 +131,7 @@ internal object RigMeshSeed {
         val unitScale = MeshResolution.unitScale(config, analysis.source)
         val unitFrame = Bounds(0f, 0f, 1f, 1f)
         val effectiveCache = cache
-            ?: model.modifierBuildOwner?.takeUnless { it.isClosed }?.meshCache()
+            ?: model.modifierBuildOwner?.meshCacheOrNull()
             ?: PreviewMeshCache(maxOf(1024, analysis.layers.size + 64))
         val targetLayers = analysis.layers.filter { layer ->
             val layerId = layer.source.id.raw
@@ -151,24 +189,29 @@ internal object RigMeshSeed {
                     }
                     put("fixed_topology", false); put("frozen_axes", JsonArray(emptyList())); put("authored", JsonObject(emptyMap()))
                 }
-                val resolved = ResolvedPart(
-                    recordIndex = 0,
-                    drawableId = DrawableId(drawableId),
-                    layerId = layerId,
-                    sourceId = sourceId,
-                    name = layer.source.name,
-                    parent = null,
-                    positions = canvas,
-                    triangles = triangles,
-                    canvasUvs = canvasUvs,
-                    classification = classification,
-                    frozenAxes = emptySet(),
-                    fixedTopology = false,
-                    sourceBounds = bounds,
-                    neutralBounds = Bounds(minX, minY, maxX, maxY),
-                    canvasPositions = true,
-                )
-                put(layerId, rememberSeed(json, resolved))
+                val entry = if (canRememberSeed(drawableId, layerId, sourceId, bounds, minX, minY, maxX, maxY, canvas, canvasUvs, triangles)) {
+                    val resolved = ResolvedPart(
+                        recordIndex = 0,
+                        drawableId = DrawableId(drawableId),
+                        layerId = layerId,
+                        sourceId = sourceId,
+                        name = layer.source.name,
+                        parent = null,
+                        positions = canvas,
+                        triangles = triangles,
+                        canvasUvs = canvasUvs,
+                        classification = classification,
+                        frozenAxes = emptySet(),
+                        fixedTopology = false,
+                        sourceBounds = bounds,
+                        neutralBounds = Bounds(minX, minY, maxX, maxY),
+                        canvasPositions = true,
+                    )
+                    rememberSeed(json, resolved)
+                } else {
+                    json
+                }
+                put(layerId, entry)
             }
         }.toSortedMap()
     }
