@@ -129,15 +129,20 @@ class Phase1CleanApplyAndStorageGcTest {
 		)
 		assertEquals(expectedFullIr, appliedPrefix.result.rig)
 
-		// 2. Verify JSON-level runtimePluginReferenceObjects excludes applied capabilities with non-null provides
+		// 2. Verify Clean Apply exit prunes unneeded appliedCapabilities (m-keep does not require m-boost's capability)
+		// and requires zero runtime plugin packages.
 		val afterStackJson = afterStack.toJson()
 		assertTrue(
-			RigModifierJson.pluginReferenceObjects(afterStackJson).isNotEmpty(),
-			"Historical audit lock reference remains inspectable in appliedCapabilities",
+			afterStack.appliedCapabilities.isEmpty(),
+			"Unneeded applied capability must be pruned when remaining modifiers do not require it",
+		)
+		assertTrue(
+			RigModifierJson.pluginReferenceObjects(afterStackJson).isEmpty(),
+			"No ghost plugin reference should remain in appliedCapabilities after pruning",
 		)
 		assertTrue(
 			RigModifierJson.runtimePluginReferenceObjects(afterStackJson).isEmpty(),
-			"Applied modifier carrying its provides contract must require zero runtime plugin packages",
+			"Applied modifier must require zero runtime plugin packages",
 		)
 
 		// 3. Save initial archive with active unapplied plugin modifier -> embedded .p2lplugin is bundled
@@ -168,13 +173,17 @@ class Phase1CleanApplyAndStorageGcTest {
 		// 4. Open archive, Apply modifier at HEAD, and save using default lightweight milestone policy (persistFullHistory = false).
 		// In-memory Session Undo keeps all 3 steps, while on-disk archive keeps root + HEAD and physically GCs .p2lplugin!
 		repo.open(archive).use { opened ->
+			val fullyAppliedStack = evaluator.applyThrough(
+				baseIr,
+				frozenBoostStack,
+				"m-boost",
+			).stack
+			assertTrue(fullyAppliedStack.instances.isEmpty())
+			assertTrue(fullyAppliedStack.retiredIds.isEmpty(), "Full Apply must clear retiredIds")
+			assertTrue(fullyAppliedStack.appliedCapabilities.isEmpty(), "Full Apply must clear appliedCapabilities")
 			val docApplied = docWithLivePlugin.copy(
 				rigEdits = docWithLivePlugin.rigEdits.copy(
-					modifierStack = evaluator.applyThrough(
-						baseIr,
-						frozenBoostStack,
-						"m-boost",
-					).stack.toJson(),
+					modifierStack = fullyAppliedStack.toJson(),
 				),
 			)
 			val revApplied = WorkspaceRevisions.of(docApplied)

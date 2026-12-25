@@ -274,7 +274,7 @@ class RigIrBinaryNativePrimitivesTest {
 					MeshColliderIR(
 						mesh = "m1", friction = 0.4f, margin = 2f, mode = 1,
 						extendTop = 1f, extendBottom = 2f, extendLeft = 3f, extendRight = 4f,
-						stiffness = 0.8f, restitution = 0.1f, normalAngle = 60f, simMask = 3,
+						stiffness = 0.8f, restitution = 0.1f, normalAngle = 60f, simMask = 3L,
 						openEdges = listOf(0, 2), inside = true,
 					),
 				),
@@ -293,5 +293,43 @@ class RigIrBinaryNativePrimitivesTest {
 		val encoded = RigIrBinary.encode(ir)
 		assertEquals(ir, RigIrBinary.decode(encoded))
 		assertEquals(ir, RigIrObjects.join(RigIrObjects.split(ir)))
+	}
+
+	@Test
+	fun wide64BitSimMaskAndSimIdsRoundTripAndPreserveLegacyEncodingVersion() {
+		val highMask = (1L shl 0) or (1L shl 31) or (1L shl 35) or (1L shl 63)
+		val wideCollider = MeshColliderIR(
+			mesh = "m1",
+			simMask = highMask,
+			simIds = listOf("sim_0", "sim_31", "sim_35", "sim_63", "sim_70"),
+		)
+		val irWide = RigIR(
+			canvas = Canvas(128f, 128f),
+			parameters = emptyList(),
+			advanced = AdvancedIR(meshColliders = listOf(wideCollider)),
+		)
+		assertEquals(RigIrBinary.WIDE_SIM_MASK, RigIrBinary.encodingVersion(irWide))
+		val encodedWide = RigIrBinary.encode(irWide)
+		assertEquals(irWide, RigIrBinary.decode(encodedWide))
+		assertEquals(irWide, RigIrObjects.join(RigIrObjects.split(irWide)))
+
+		// 0xFFFFFFFFL (bits 0..31 only, distinct from -1L all-sims) MUST encode as WIDE_SIM_MASK so it does not collide with -1L.
+		val irLow32Full = RigIR(
+			canvas = Canvas(128f, 128f),
+			parameters = emptyList(),
+			advanced = AdvancedIR(meshColliders = listOf(MeshColliderIR(mesh = "m1", simMask = 0xFFFFFFFFL))),
+		)
+		assertEquals(RigIrBinary.WIDE_SIM_MASK, RigIrBinary.encodingVersion(irLow32Full))
+		assertEquals(irLow32Full, RigIrBinary.decode(RigIrBinary.encode(irLow32Full)))
+		assertEquals(irLow32Full, RigIrObjects.join(RigIrObjects.split(irLow32Full)))
+
+		// A collider using only <=32-bit mask (not colliding with -1) with empty simIds keeps ADVANCED_V2 encoding version.
+		val irNarrow = RigIR(
+			canvas = Canvas(128f, 128f),
+			parameters = emptyList(),
+			advanced = AdvancedIR(meshColliders = listOf(MeshColliderIR(mesh = "m1", simMask = 1L shl 31))),
+		)
+		assertEquals(RigIrBinary.ADVANCED_V2, RigIrBinary.encodingVersion(irNarrow))
+		assertEquals(irNarrow, RigIrBinary.decode(RigIrBinary.encode(irNarrow)))
 	}
 }

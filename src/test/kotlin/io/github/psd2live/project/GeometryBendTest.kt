@@ -147,7 +147,12 @@ class GeometryBendTest {
 
         edit("modifier_apply", buildJsonObject { put("id", modifierId); put("scope", "selected") })
         val applied = runtime.capture()
-        assertTrue(modifierId in RigModifierStack.fromJson(applied.document.rigEdits.modifierStack!!).appliedNodes)
+        val appliedStack = RigModifierStack.fromJson(applied.document.rigEdits.modifierStack!!)
+        // Clean Apply exit: applying an index-0 modifier with no unapplied upstream promotes to a clean prefix apply.
+        assertTrue(appliedStack.instances.isEmpty())
+        assertTrue(appliedStack.appliedNodes.isEmpty())
+        assertTrue(appliedStack.retiredIds.isEmpty())
+        assertTrue(appliedStack.appliedCapabilities.isEmpty())
         assertEquals(expected, RigIrCompiler.compile(applied.model))
 
         var parent = project.tree.head().node.id
@@ -169,7 +174,6 @@ class GeometryBendTest {
             assertEquals(bent.document.rigEdits.modifierStack, live.rigEdits.modifierStack)
             assertEquals(expected, RigIrCompiler.compile(WorkspacePreviewBuilder().build(live)))
         }
-        edit("modifier_apply", buildJsonObject { put("id", modifierId); put("scope", "prefix") })
         assertTrue(RigModifierStack.fromJson(runtime.capture().document.rigEdits.modifierStack!!).instances.isEmpty())
         assertEquals(expected, RigIrCompiler.compile(WorkspacePreviewBuilder().build(runtime.capture().document)))
     }

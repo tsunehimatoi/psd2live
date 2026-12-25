@@ -162,12 +162,14 @@ public data class MeshColliderIR(
 	val restitution: Float = 0f,
 	/** Barrier normal direction in world degrees (`90°` = +Y up) for directional one-way mode. */
 	val normalAngle: Float = 90f,
-	/** Bitmask of simulation indices this collider affects (`-1` / `0xFFFFFFFF` = all simulations). */
-	val simMask: Int = -1,
+	/** Bitmask of simulation indices this collider affects (`-1L` = all simulations; bits `0..63`). */
+	val simMask: Long = -1L,
 	/** Boundary edge indices marked as pass-through openings instead of solid walls. */
 	val openEdges: List<Int> = emptyList(),
 	/** When true, flips wall blocking normals inward (keeps particles inside while passing through [openEdges]). */
 	val inside: Boolean = false,
+	/** Resolved target simulation IDs for lossless >32/>64-group targeting (empty = all simulations or [simMask] only). */
+	val simIds: List<String> = emptyList(),
 ) {
 	@Deprecated("Binary compatibility for plugins compiled against 8-field MeshColliderIR", level = DeprecationLevel.HIDDEN)
 	public constructor(
@@ -188,6 +190,40 @@ public data class MeshColliderIR(
 		extendBottom = extendBottom,
 		extendLeft = extendLeft,
 		extendRight = extendRight,
+	)
+
+	@Deprecated("Binary compatibility for plugins compiled against 14-field Int-simMask MeshColliderIR", level = DeprecationLevel.HIDDEN)
+	public constructor(
+		mesh: String,
+		friction: Float = 0.2f,
+		margin: Float = 1.0f,
+		mode: Int = 0,
+		extendTop: Float = 0f,
+		extendBottom: Float = 0f,
+		extendLeft: Float = 0f,
+		extendRight: Float = 0f,
+		stiffness: Float = 1f,
+		restitution: Float = 0f,
+		normalAngle: Float = 90f,
+		simMask: Int = -1,
+		openEdges: List<Int> = emptyList(),
+		inside: Boolean = false,
+	) : this(
+		mesh = mesh,
+		friction = friction,
+		margin = margin,
+		mode = mode,
+		extendTop = extendTop,
+		extendBottom = extendBottom,
+		extendLeft = extendLeft,
+		extendRight = extendRight,
+		stiffness = stiffness,
+		restitution = restitution,
+		normalAngle = normalAngle,
+		simMask = widenLegacySimMask(simMask),
+		openEdges = openEdges,
+		inside = inside,
+		simIds = emptyList(),
 	)
 
 	@Deprecated("Binary compatibility for plugins compiled against 8-field MeshColliderIR", level = DeprecationLevel.HIDDEN)
@@ -215,7 +251,47 @@ public data class MeshColliderIR(
 		simMask = this.simMask,
 		openEdges = this.openEdges,
 		inside = this.inside,
+		simIds = this.simIds,
 	)
+
+	@Deprecated("Binary compatibility for plugins compiled against 14-field Int-simMask MeshColliderIR", level = DeprecationLevel.HIDDEN)
+	public fun copy(
+		mesh: String = this.mesh,
+		friction: Float = this.friction,
+		margin: Float = this.margin,
+		mode: Int = this.mode,
+		extendTop: Float = this.extendTop,
+		extendBottom: Float = this.extendBottom,
+		extendLeft: Float = this.extendLeft,
+		extendRight: Float = this.extendRight,
+		stiffness: Float = this.stiffness,
+		restitution: Float = this.restitution,
+		normalAngle: Float = this.normalAngle,
+		simMask: Int = if (this.simMask == -1L) -1 else this.simMask.toInt(),
+		openEdges: List<Int> = this.openEdges,
+		inside: Boolean = this.inside,
+	): MeshColliderIR = copy(
+		mesh = mesh,
+		friction = friction,
+		margin = margin,
+		mode = mode,
+		extendTop = extendTop,
+		extendBottom = extendBottom,
+		extendLeft = extendLeft,
+		extendRight = extendRight,
+		stiffness = stiffness,
+		restitution = restitution,
+		normalAngle = normalAngle,
+		simMask = widenLegacySimMask(simMask),
+		openEdges = openEdges,
+		inside = inside,
+		simIds = this.simIds,
+	)
+
+	public companion object {
+		/** Widens a legacy 32-bit simulation bitmask without sign-extending bit 31 (while preserving `-1` as all-sims). */
+		public fun widenLegacySimMask(mask: Int): Long = if (mask == -1) -1L else mask.toLong() and 0xFFFFFFFFL
+	}
 }
 
 /** An embedded ArtMesh dynamic surface (phone/monitor screen) with 4-corner UV calibration (`SURF` chunk). */

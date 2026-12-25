@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -910,21 +911,31 @@ internal class RigModifierEvaluator(
             "Cannot apply a prefix with overrides that no longer match their generated content"
         }
         val consumed = stack.instances.take(end).mapTo(HashSet()) { it.id }
+        val remainingInstances = stack.instances.drop(end)
         val capabilities = prefix.entries.filter { it.status == ModifierStatus.ACTIVE }.map {
             stack.appliedNodes[it.instance.id]?.capability ?: registry.definition(it.instance).let { definition ->
                 it.instance.capability(definition.appliedConfig(it.instance), definition.provides)
             }
         }
+        val remainingAppliedNodes = stack.appliedNodes - consumed
+        val remainingOverrides = if (remainingInstances.isEmpty()) emptyMap() else stack.overrides - consumed
+        val remainingRetiredIds = if (remainingInstances.isEmpty()) emptySet() else stack.retiredIds + consumed
+        val candidateCapabilities = (stack.appliedCapabilities + capabilities).distinct()
+        val remainingCapabilities = if (remainingInstances.isEmpty()) {
+            emptyList()
+        } else {
+            pruneAppliedCapabilities(candidateCapabilities, remainingInstances, remainingAppliedNodes, remainingOverrides)
+        }
         val remaining = stack.copy(
-            instances = stack.instances.drop(end),
-            overrides = stack.overrides - consumed,
-            appliedNodes = stack.appliedNodes - consumed,
+            instances = remainingInstances,
+            overrides = remainingOverrides,
+            appliedNodes = remainingAppliedNodes,
             pendingWeightEdits = stack.pendingWeightEdits - consumed,
             initializationFailures = stack.initializationFailures - consumed,
             retryRevisions = stack.retryRevisions - consumed,
-            organization = stack.organization?.filter { it.name != null || it.id !in consumed },
-            retiredIds = stack.retiredIds + consumed,
-            appliedCapabilities = (stack.appliedCapabilities + capabilities).distinct(),
+            organization = if (remainingInstances.isEmpty()) null else stack.organization?.filter { it.name != null || it.id !in consumed },
+            retiredIds = remainingRetiredIds,
+            appliedCapabilities = remainingCapabilities,
         )
         val result = evaluate(prefix.rig, remaining, checkpoint = checkpoint)
         require(result.entries.none { entry -> entry.instance.enabled &&
@@ -933,6 +944,54 @@ internal class RigModifierEvaluator(
             }) }) { "Applying this prefix would invalidate retained modifiers or their authored corrections" }
         require(complete.rig == result.rig) { "Applying this prefix would change the remaining modifiers' result" }
         return AppliedModifierPrefix(prefix.rig, remaining, result)
+    }
+
+    /** Retains only capabilities actually required or optionally consumed by [remainingInstances] or their overrides. */
+    private fun pruneAppliedCapabilities(
+        capabilities: List<ModifierCapability>,
+        remainingInstances: List<RigModifierInstance>,
+        remainingAppliedNodes: Map<String, AppliedModifierNode>,
+        remainingOverrides: Map<String, List<JsonObject>>,
+    ): List<ModifierCapability> {
+        if (capabilities.isEmpty() || remainingInstances.isEmpty()) return emptyList()
+        val needed = LinkedHashSet<ModifierCapability>()
+        for (instance in remainingInstances) {
+            val definition = remainingAppliedNodes[instance.id]?.definition(instance) ?: registry.definitionOrNull(instance)
+                ?: return capabilities
+            val explicitProviders = runCatching { definition.providers(instance) }.getOrElse { return capabilities }
+            for (req in definition.requires + definition.optionalUpstream) {
+                val provId = explicitProviders[req]
+                for (cap in capabilities) {
+                    if (registry.provides(cap, req) &&
+                        cap.targets.any { it in instance.targets } &&
+                        (provId == null || cap.id == provId)
+                    ) {
+                        needed += cap
+                    }
+                }
+            }
+            for ((type, provId) in explicitProviders) {
+                for (cap in capabilities) {
+                    if (cap.id == provId && registry.provides(cap, type)) {
+                        needed += cap
+                    }
+                }
+            }
+            for ((_, provId) in instance.parameterProviders) {
+                for (cap in capabilities) {
+                    if (cap.id == provId) needed += cap
+                }
+            }
+            for (command in remainingOverrides[instance.id].orEmpty()) {
+                for (prov in command["providers"]?.jsonArray.orEmpty()) {
+                    val provId = prov.jsonPrimitive.contentOrNull ?: continue
+                    for (cap in capabilities) {
+                        if (cap.id == provId) needed += cap
+                    }
+                }
+            }
+        }
+        return capabilities.filter { it in needed }
     }
 
     /** Freeze one stage without moving it in front of its ancestors. Full-result equality remains mandatory. */
@@ -1110,6 +1169,14 @@ internal class RigModifierEvaluator(
     }
 
     companion object {
+    /** True when [id] has no unapplied upstream instances (e.g. index 0) and can be cleanly prefix-applied into Base IR. */
+    internal fun canPromoteSelectedToPrefix(stack: RigModifierStack, id: String): Boolean {
+        val index = stack.index(id)
+        if (id in stack.appliedNodes) return false
+        if (!stack.instances[index].enabled) return false
+        return stack.instances.take(index).all { stack.isLockedApplied(it.id) }
+    }
+
     private val WAVE_WORKERS: Int get() = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 12)
     private val waveWorkers: ThreadPoolExecutor = ThreadPoolExecutor(
         WAVE_WORKERS,

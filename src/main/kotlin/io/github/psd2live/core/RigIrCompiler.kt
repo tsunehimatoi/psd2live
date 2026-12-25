@@ -155,7 +155,7 @@ internal object RigIrCompiler {
         )
     }
 
-    private fun applyRuntimeExtensions(
+    internal fun applyRuntimeExtensions(
         base: RigIR,
         config: PipelineConfig,
         meshOnly: Boolean,
@@ -213,19 +213,29 @@ internal object RigIrCompiler {
             colliders = advanced.colliders + standaloneIr,
             touchPolicies = config.rigEdits.touchPolicies.filterKeys { it in meshVertices },
             meshColliders = config.rigEdits.meshColliders.filter { it.meshId in meshVertices }.map {
-                val mask = if (it.simIds.isEmpty()) -1 else {
-                    var bits = 0
+                val mask: Long
+                val resolvedSimIds: List<String>
+                if (it.simIds.isEmpty()) {
+                    mask = -1L
+                    resolvedSimIds = emptyList()
+                } else {
+                    var bits = 0L
+                    val matched = LinkedHashSet<String>()
                     for (sid in it.simIds) {
                         val idx = simIndexById[sid]
-                        if (idx != null && idx in 0..31) bits = bits or (1 shl idx)
+                        if (idx != null) {
+                            if (idx in 0..63) bits = bits or (1L shl idx)
+                            advanced.simulations.getOrNull(idx)?.id?.let { canonical -> matched += canonical }
+                        }
                     }
-                    bits
+                    mask = bits
+                    resolvedSimIds = matched.toList()
                 }
                 io.github.psd2live.format.model.MeshColliderIR(
                     it.meshId, it.friction, it.margin, it.mode,
                     it.extendTop, it.extendBottom, it.extendLeft, it.extendRight,
                     it.stiffness, it.restitution, it.normalAngle, mask,
-                    it.openEdges, it.inside,
+                    it.openEdges, it.inside, resolvedSimIds,
                 )
             },
             dynamicSurfaces = config.rigEdits.dynamicSurfaces.filter { it.meshId in meshVertices }.map {

@@ -4,6 +4,7 @@ import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.document.*
 import io.github.psd2live.project.*
 import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
@@ -390,6 +391,14 @@ internal object WorkspaceModifierEdits {
 
     private fun applySelected(document: WorkspaceDocument, model: RigPreviewModel, stack: RigModifierStack,
                               id: String, work: WorkspaceRasterWork): WorkspaceDocument {
+        val index = stack.index(id)
+        require(id !in stack.appliedNodes) { "This content is already applied" }
+        require(stack.instances[index].enabled) { "Enable the selected modifier before applying its output" }
+        // Clean Apply exit: when no unapplied upstream instances precede [id] (effective prefix at index 0),
+        // promote directly to a clean prefix apply instead of leaving a ghost frozen node in appliedNodes.
+        if (RigModifierEvaluator.canPromoteSelectedToPrefix(stack, id)) {
+            return applyPrefix(document, model, stack, id, work)
+        }
         work.progress(.1f, "Materializing selected modifier")
         val next = ModifierPluginStore.shared.withArchivedBundles(stack.runtimePluginReferences()) {
             ModifierPluginWorkers.openSession().use { session ->
@@ -461,12 +470,14 @@ internal object WorkspaceModifierEdits {
         val binding = model.sources.bindingKey ?: if (model.config.rigEdits.importedCmo3 != null) "cmo3-import"
             else PSD2LivePipeline().bindingKey(document.source, RigModifierPipeline.ordinaryConfig(model.config).copy(meshOnly = true))
         val checkpoint = RigCheckpoint.encode(authored, binding)
+        val clearBakedSkeleton = applied.stack.instances.isEmpty() && consumed.any { it.type == SkeletonSkinModifier.TYPE }
         val overlay = document.rigEdits.copy(authoringJournal = document.rigEdits.authoringJournal + checkpoint,
             modifierStack = applied.stack.toJson(), physicsEdits = physics,
             disabledPhysicsIds = (document.rigEdits.disabledPhysicsIds - removedPhysics) + dormantPhysics.keys,
             // The applied groups can already be interleaved with groups from the remaining stack.
             physicsOrder = (document.rigEdits.physicsOrder + applied.result.rig.physics.groups.map { it.id }).distinct(),
-            motionClips = nextClips, motionSources = motionSources)
+            motionClips = nextClips, motionSources = motionSources,
+            skeleton = if (clearBakedSkeleton) null else document.rigEdits.skeleton)
         val candidate = document.copy(rigEdits = overlay)
         work.checkpoint()
         work.progress(.7f, "Verifying applied modifier content")
@@ -547,12 +558,14 @@ internal object WorkspaceModifierEdits {
         pathWire: String,
         work: WorkspaceRasterWork = WorkspaceRasterWork.Direct,
     ): WorkspaceDocument {
-        val converted = when (pathWire.lowercase()) {
-            "read_only_inspect" -> return document
-            "import_pure_ir" ->
-                WorkspaceModifierConversion.freezeEvaluatedModel(document, model, work, allowMissingPlugins = true)
-            "recompute_modern" ->
-                if (document.rigEdits.modifierStack == null) {
+        return when (pathWire.lowercase()) {
+            "read_only_inspect" -> document
+            "import_pure_ir" -> solidifyBaseFoundation(
+                WorkspaceModifierConversion.freezeEvaluatedModel(document, model, work, allowMissingPlugins = true),
+                model,
+            )
+            "recompute_modern" -> {
+                val converted = if (document.rigEdits.modifierStack == null) {
                     WorkspaceModifierConversion.convert(
                         document = document,
                         model = model,
@@ -563,8 +576,10 @@ internal object WorkspaceModifierEdits {
                         work = work,
                     )
                 } else document
-            "lossless_solidify" ->
-                if (document.rigEdits.modifierStack == null) {
+                recomputeModernFoundation(converted, model, work)
+            }
+            "lossless_solidify" -> {
+                val converted = if (document.rigEdits.modifierStack == null) {
                     val stackPreview = runCatching {
                         WorkspaceModifierConversion.preview(document, model, WorkspaceModifierConversion.Mode.STACK, work)
                     }.getOrNull()
@@ -574,12 +589,165 @@ internal object WorkspaceModifierEdits {
                         WorkspaceModifierConversion.freezeEvaluatedModel(document, model, work, allowMissingPlugins = true)
                     }
                 } else document
+                solidifyBaseFoundation(converted, model)
+            }
             else -> throw IllegalArgumentException("Unsupported migration path: $pathWire")
         }
-        return solidifyBaseFoundation(converted, model)
     }
 
-    /** Ensures `meshSeeds`, `splitDrawableIds`, and `landmarks` are solidified on [document.rigEdits]. */
+    /**
+     * Path B (`recompute_modern`) foundation rebuild: recomputes fresh neutral `meshSeeds` under current modern mesh
+     * generation settings (`RigBuilder.buildGridMesh`), resamples per-vertex/per-edge weights and simulation bindings
+     * across topology transitions via [MeshSpatialResampler], and refreshes [MetaRigLandmarks] from the recomputed geometry.
+     */
+    internal fun recomputeModernFoundation(
+        document: WorkspaceDocument,
+        previousModel: RigPreviewModel,
+        work: WorkspaceRasterWork = WorkspaceRasterWork.Direct,
+    ): WorkspaceDocument {
+        if (document.rigEdits.importedCmo3 != null || document.source.layers.isEmpty()) {
+            return solidifyBaseFoundation(document, previousModel)
+        }
+        work.checkpoint()
+        val overlay = document.rigEdits
+        val stack = overlay.modifierStack?.let(RigModifierStack::fromJson)
+        val currentConfig = document.config()
+        val seededConfig = RigMeshSeed.seedRecipeConfig(currentConfig, stack)
+        val modernConfig = if (seededConfig.recipe.modern) seededConfig
+            else seededConfig.copy(recipe = seededConfig.recipe.copy(modern = true))
+        val modernSettings = if (currentConfig.recipe.modern) document.settings
+            else WorkspaceSettingsCodec.encode(currentConfig.copy(recipe = modernConfig.recipe))
+
+        val freshSeeds = RigMeshSeed.captureNeutral(previousModel, modernConfig)
+        if (freshSeeds.isEmpty()) {
+            return solidifyBaseFoundation(document, previousModel)
+        }
+        val validLayers = document.source.layers.mapTo(HashSet()) { it.id.raw }
+        val nextPins = RigMeshSeed.pinnedDrawableIds(
+            model = previousModel,
+            existing = overlay.splitDrawableIds,
+            seeds = freshSeeds,
+            validLayerIds = validLayers,
+        )
+        // Remove stale journaled mesh seeds so RigMeshSeed.layers uses the freshly recomputed meshSeeds.
+        val cleanJournal = overlay.authoringJournal.filterNot {
+            it["op"]?.jsonPrimitive?.contentOrNull == RigMeshSeed.OP
+        }
+        val baseReseededEdits = overlay.copy(
+            meshSeeds = freshSeeds,
+            splitDrawableIds = nextPins,
+            authoringJournal = cleanJournal,
+            landmarks = null,
+        )
+        // Compute old->new mesh transitions directly from previousModel.baseRig and freshSeeds so weights,
+        // vertex groups, deform influences, colliders, and simulation bakes are resampled BEFORE replaying
+        // the authoring journal on the recomputed topology.
+        val prevCanvas = io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig(previousModel.baseRig.puppet)
+            .drawables.associateBy { it.id.raw }
+        val transitions = LinkedHashMap<String, MeshSpatialResampler.MeshTransition>()
+        for ((_, seedObj) in freshSeeds) {
+            val decoded = runCatching { ArtPrimitiveV2.decodePrimitive(seedObj, 0) }.getOrNull() ?: continue
+            val meshId = decoded.drawableId.raw
+            val oldMesh = prevCanvas[meshId]?.mesh ?: continue
+            if (oldMesh.positions.contentEquals(decoded.positions) && oldMesh.indices.contentEquals(decoded.triangles)) continue
+            transitions[meshId] = MeshSpatialResampler.MeshTransition(
+                meshId = meshId,
+                oldCanvasPositions = oldMesh.positions,
+                oldIndices = oldMesh.indices,
+                newCanvasPositions = decoded.positions,
+                newIndices = decoded.triangles,
+            )
+        }
+        val resampledEdits = if (transitions.isEmpty()) {
+            baseReseededEdits
+        } else {
+            MeshSpatialResampler.resampleOverlay(
+                overlay = baseReseededEdits,
+                transitions = transitions,
+                resampleJournal = true,
+                migrateSimBakes = true,
+            )
+        }
+        val resampledDoc = document.copy(
+            settings = modernSettings,
+            meshSource = null,
+            generationSource = null,
+            rigEdits = resampledEdits,
+        )
+        work.checkpoint()
+        val pipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
+        val finalPreview = pipeline.buildPreview(
+            resampledDoc.source,
+            resampledDoc.config(),
+            ProgressListener { _, _ -> work.checkpoint() },
+        )
+        val compiledIr = runCatching { RigIrCompiler.compile(finalPreview, allowMissingPlugins = true) }.getOrNull()
+        val refreshedLandmarks = runCatching {
+            io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.capture(
+                analysis = finalPreview.analysis,
+                config = resampledDoc.config(),
+                layersByMesh = finalPreview.rig.layerIdByDrawableId,
+                rig = compiledIr,
+            )
+        }.getOrNull() ?: compiledIr?.authoring?.landmarks
+        return resampledDoc.copy(
+            rigEdits = resampledDoc.rigEdits.copy(
+                landmarks = refreshedLandmarks,
+            ),
+        )
+    }
+
+    /** Captures exact existing neutral mesh vertices from [model.baseRig] without recomputing under newer settings. */
+    private fun captureExistingNeutral(model: RigPreviewModel, fallbackConfig: PipelineConfig): Map<String, JsonObject> {
+        val base = model.baseRig
+        val analysis = model.modifierAuthorAnalysis ?: model.analysis
+        val layersById = analysis.layers.associateBy { it.source.id.raw }
+        val captured = LinkedHashMap<String, JsonObject>()
+        fun floats(values: FloatArray) = JsonArray(values.map(::JsonPrimitive))
+        for (drawable in base.puppet.drawables) {
+            val layerId = base.ownLayerIdByDrawableId[drawable.id.raw]
+                ?: base.layerIdByDrawableId[drawable.id.raw]
+                ?: continue
+            if (MouthLipLayer.isLipId(layerId) || layerId in captured) continue
+            val layer = layersById[layerId] ?: continue
+            if (layer.source is MouthLipLayer || layer.opaquePixels <= 0) continue
+            val mesh = drawable.mesh ?: continue
+            if (mesh.positions.isEmpty() || mesh.indices.isEmpty()) continue
+            val mapping = io.github.psd2live.rig.model.drawableSpaceMappingRig(base.puppet, emptyMap(), drawable.id) ?: continue
+            val texture = runCatching { RasterMeshJournal.TextureCoordinates(base.puppet, drawable) }.getOrNull() ?: continue
+            val world = mapping.localToWorld(mesh.positions)
+            val canvas = FloatArray(world.size) { idx -> if (idx % 2 == 0) world[idx] else -world[idx] }
+            val canvasUvs = texture.toCanvas(mesh.uvs)
+            val bounds = layer.source.bounds
+            val semantic = layer.semantic
+            captured[layerId] = buildJsonObject {
+                put("id", drawable.id.raw); put("layer_id", layerId); put("source_id", texture.sourceId.raw); put("name", layer.source.name)
+                put("parent", JsonNull)
+                put("source_bounds", floats(floatArrayOf(bounds.left.toFloat(), bounds.top.toFloat(),
+                    (bounds.left + bounds.width).toFloat(), (bounds.top + bounds.height).toFloat())))
+                put("neutral_bounds", floats(floatArrayOf(
+                    canvas.indices.step(2).minOf { canvas[it] }, canvas.indices.step(2).minOf { canvas[it + 1] },
+                    canvas.indices.step(2).maxOf { canvas[it] }, canvas.indices.step(2).maxOf { canvas[it + 1] })))
+                put("classification", ArtPrimitiveV2.encodeClassification(LayerClassificationOverride(
+                    semantic.type, semantic.tag, semantic.side, semantic.parameter, semantic.switchId)))
+                putJsonObject("mesh") {
+                    put("canvas_positions", floats(canvas)); put("canvas_uvs", floats(canvasUvs))
+                    put("triangles", JsonArray(mesh.indices.map(::JsonPrimitive)))
+                }
+                put("fixed_topology", false); put("frozen_axes", JsonArray(emptyList())); put("authored", JsonObject(emptyMap()))
+            }
+        }
+        val missingLayers = analysis.layers.mapNotNull { layer ->
+            val lid = layer.source.id.raw
+            if (layer.source is MouthLipLayer || MouthLipLayer.isLipId(lid) || layer.opaquePixels <= 0 || lid in captured) null else lid
+        }.toSet()
+        if (missingLayers.isNotEmpty()) {
+            captured.putAll(RigMeshSeed.captureNeutral(model, fallbackConfig, layers = missingLayers))
+        }
+        return captured.toSortedMap()
+    }
+
+    /** Ensures `meshSeeds`, `splitDrawableIds`, and `landmarks` are solidified on [document.rigEdits] while preserving existing neutral geometry. */
     internal fun solidifyBaseFoundation(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
         if (document.rigEdits.importedCmo3 != null) return document
         val overlay = document.rigEdits
@@ -590,7 +758,7 @@ internal object WorkspaceModifierEdits {
             overlay.meshSeeds
         } else {
             val seedConfig = RigMeshSeed.seedRecipeConfig(config, stack)
-            RigMeshSeed.captureNeutral(model, seedConfig)
+            captureExistingNeutral(model, seedConfig)
         }
         val nextPins = RigMeshSeed.pinnedDrawableIds(
             model = model,

@@ -20,7 +20,7 @@ import java.io.IOException
  * and so on - which DEFLATE compresses far better than interleaved floats; values and order are unchanged.
  */
 public object RigIrBinary {
-	public const val VERSION: Int = 11
+	public const val VERSION: Int = 12
 	/** The first version writing float arrays as byte planes. */
 	internal const val PLANAR_FLOATS: Int = 5
 	/** The first version with the rig's own hit areas ([RigIR.hitAreas]). */
@@ -33,6 +33,8 @@ public object RigIrBinary {
 	internal const val ADVANCED_V2: Int = 10
 	/** The first version with solidified Meta-Rig Landmarks ([Authoring.landmarks]). */
 	internal const val META_RIG_LANDMARKS: Int = 11
+	/** The first version with 64-bit [MeshColliderIR.simMask] and explicit [MeshColliderIR.simIds]. */
+	internal const val WIDE_SIM_MASK: Int = 12
 	private const val MAGIC = 0x50524952 // "PRIR"
 
 	private fun hasAdvancedV2Fields(a: AdvancedIR): Boolean =
@@ -50,7 +52,13 @@ public object RigIrBinary {
 				p.collKind.size > 0 || p.collWeight.size > 0 || p.collDirX.size > 0 || p.collDirY.size > 0
 			}
 
+	private fun hasWideSimMask(a: AdvancedIR): Boolean =
+		a.meshColliders.any { m ->
+			m.simIds.isNotEmpty() || (m.simMask != -1L && ((m.simMask ushr 32) != 0L || m.simMask.toInt() == -1))
+		}
+
 	internal fun encodingVersion(ir: RigIR): Int = when {
+		hasWideSimMask(ir.advanced) -> WIDE_SIM_MASK
 		ir.authoring.landmarks != null -> META_RIG_LANDMARKS
 		hasAdvancedV2Fields(ir.advanced) -> ADVANCED_V2
 		ir.meshes.any { mesh -> mesh.influences.any { it.intensityModulators.isNotEmpty() } } -> INTENSITY_MODULATORS
@@ -88,6 +96,7 @@ public object RigIrBinary {
 
 	internal class Writer(private val out: DataOutputStream, private val version: Int = VERSION) {
 		fun int(value: Int) = out.writeInt(value)
+		fun long(value: Long) = out.writeLong(value)
 		fun float(value: Float) = out.writeInt(java.lang.Float.floatToRawIntBits(value))
 		fun bool(value: Boolean) = out.writeBoolean(value)
 		fun string(value: String) { val bytes = value.encodeToByteArray(); int(bytes.size); out.write(bytes) }
@@ -188,8 +197,11 @@ public object RigIrBinary {
 				list(a.meshColliders) { m ->
 					string(m.mesh); float(m.friction); float(m.margin); int(m.mode)
 					float(m.extendTop); float(m.extendBottom); float(m.extendLeft); float(m.extendRight)
-					float(m.stiffness); float(m.restitution); float(m.normalAngle); int(m.simMask)
+					float(m.stiffness); float(m.restitution); float(m.normalAngle)
+					if (version >= WIDE_SIM_MASK) long(m.simMask)
+					else int(if (m.simMask == -1L) -1 else m.simMask.toInt())
 					list(m.openEdges, ::int); bool(m.inside)
+					if (version >= WIDE_SIM_MASK) list(m.simIds, ::string)
 				}
 				list(a.dynamicSurfaces) { s ->
 					string(s.id); string(s.mesh)
@@ -521,6 +533,7 @@ public object RigIrBinary {
 	/** [version] is the version the bytes were written with: a field added later is read only from its version on. */
 	internal class Reader(private val input: DataInputStream, val version: Int = VERSION) {
 		fun int() = input.readInt()
+		fun long() = input.readLong()
 		fun float() = java.lang.Float.intBitsToFloat(input.readInt())
 		fun bool() = input.readBoolean()
 		fun count(): Int { val n = int(); if (n < 0 || n > input.available()) throw IOException("Invalid length $n"); return n }
@@ -622,8 +635,14 @@ public object RigIrBinary {
 			val touchPolicies = map(::int)
 			val logicGraph = nullable(::logicGraph)
 			val meshColliders = list {
-				MeshColliderIR(string(), float(), float(), int(), float(), float(), float(), float(),
-					float(), float(), float(), int(), list(::int), bool())
+				val mesh = string(); val friction = float(); val margin = float(); val mode = int()
+				val extendTop = float(); val extendBottom = float(); val extendLeft = float(); val extendRight = float()
+				val stiffness = float(); val restitution = float(); val normalAngle = float()
+				val simMask = if (version >= WIDE_SIM_MASK) long() else MeshColliderIR.widenLegacySimMask(int())
+				val openEdges = list(::int); val inside = bool()
+				val simIds = if (version >= WIDE_SIM_MASK) list(::string) else emptyList()
+				MeshColliderIR(mesh, friction, margin, mode, extendTop, extendBottom, extendLeft, extendRight,
+					stiffness, restitution, normalAngle, simMask, openEdges, inside, simIds)
 			}
 			val dynamicSurfaces = list {
 				DynamicSurfaceIR(string(), string(), float(), float(), float(), float(), float(), float(), float(), float())

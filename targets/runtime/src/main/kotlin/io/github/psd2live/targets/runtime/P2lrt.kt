@@ -676,10 +676,26 @@ public object P2lrt {
 							out.f32(mc.stiffness.coerceIn(0.05f, 1f))
 							out.f32(mc.restitution.coerceIn(0f, 1f))
 							out.f32(mc.normalAngle)
-							out.u32(mc.simMask)
+							val legacyMask32 = if (mc.simMask == -1L && mc.simIds.isEmpty()) -1 else mc.simMask.toInt()
+							out.u32(legacyMask32)
 							out.bool(mc.inside)
 							out.u32(mc.openEdges.size)
 							for (e in mc.openEdges) out.u32(e)
+						}
+					}
+					val wideTargets = meshColliders.withIndex().filter { (_, mc) ->
+						mc.simIds.isNotEmpty() || (mc.simMask != -1L && ((mc.simMask ushr 32) != 0L || mc.simMask.toInt() == -1))
+					}
+					if (wideTargets.isNotEmpty()) {
+						// Optional companion chunk preserving 64-bit simMask and explicit simIds without breaking MCOL v1 readers.
+						chunks += chunk("MCSM", required = false) {
+							out.u32(wideTargets.size)
+							for ((idx, mc) in wideTargets) {
+								out.u32(idx)
+								out.u64(mc.simMask)
+								out.u32(mc.simIds.size)
+								for (sid in mc.simIds) out.str(sid)
+							}
 						}
 					}
 				}

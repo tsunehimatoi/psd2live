@@ -41,7 +41,7 @@ class P2lrtExtensionsRoundTripTest {
 						stiffness = 0.7f,
 						restitution = 0.2f,
 						normalAngle = 120f,
-						simMask = 1,
+						simMask = 1L,
 						openEdges = listOf(0),
 						inside = true,
 					),
@@ -92,8 +92,35 @@ class P2lrtExtensionsRoundTripTest {
 		assertTrue("WALL" in tags, "Expected WALL chunk, got $tags")
 		assertTrue("SURF" in tags, "Expected SURF chunk, got $tags")
 
-		// Verify native p2lrt runtime loads MCOL, WALL, GRPH, TOCH, SURF and responds cleanly to ABI 1.6 FFM calls.
+		// Verify wide >32-bit simMask emits optional MCSM companion chunk and still loads cleanly in native Rust runtime.
+		val wideIr = ir.copy(
+			advanced = ir.advanced.copy(
+				meshColliders = listOf(
+					ir.advanced.meshColliders.single().copy(
+						simMask = (1L shl 0) or (1L shl 35),
+						simIds = listOf("sim_0", "sim_35"),
+					),
+				),
+			),
+		)
+		val wideBytes = P2lrt.write(wideIr)
+		val wideTags = readChunkTags(wideBytes)
+		assertTrue("MCOL" in wideTags && "MCSM" in wideTags, "Expected MCOL + MCSM chunks, got $wideTags")
+
+		// 0xFFFFFFFFL (low 32 bits only, distinct from -1L) must also emit MCSM so it is not indistinguishable from -1L in MCOL.
+		val low32FullIr = ir.copy(
+			advanced = ir.advanced.copy(
+				meshColliders = listOf(ir.advanced.meshColliders.single().copy(simMask = 0xFFFFFFFFL, simIds = emptyList())),
+			),
+		)
+		val low32FullTags = readChunkTags(P2lrt.write(low32FullIr))
+		assertTrue("MCOL" in low32FullTags && "MCSM" in low32FullTags, "Expected MCOL + MCSM chunks for 0xFFFFFFFFL, got $low32FullTags")
+
+		// Verify native p2lrt runtime loads MCOL, WALL, GRPH, TOCH, SURF (and ignores optional MCSM) cleanly.
 		val runtime = io.github.psd2live.format.eval.P2lRuntime.load() ?: return
+		runtime.load(wideBytes).use { rig ->
+			rig.evaluate()
+		}
 		runtime.load(bytes).use { rig ->
 			rig.evaluate()
 			assertTrue(rig.graphInputNames == listOf("stroke_speed"))

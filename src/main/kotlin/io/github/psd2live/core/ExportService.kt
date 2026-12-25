@@ -189,6 +189,8 @@ internal object ExportService {
 		return losses
 	}
 
+	internal const val RUNTIME_SIM_BITMASK_LIMIT: Int = 64
+
 	internal fun runtimeBoundaryLosses(
 		compiledIr: io.github.psd2live.format.model.RigIR,
 		advancedRuntimeTarget: Boolean,
@@ -196,13 +198,13 @@ internal object ExportService {
 		val losses = ArrayList<io.github.psd2live.format.compile.LossEntry>()
 		if (advancedRuntimeTarget) {
 			val sims = compiledIr.advanced.simulations
-			if (sims.size > 32) {
-				for (overflow in sims.drop(32)) {
+			if (sims.size > RUNTIME_SIM_BITMASK_LIMIT) {
+				for (overflow in sims.drop(RUNTIME_SIM_BITMASK_LIMIT)) {
 					losses += io.github.psd2live.format.compile.LossEntry(
 						objectId = overflow.id,
 						feature = io.github.psd2live.format.compile.Feature.PHYSICS,
 						handling = io.github.psd2live.format.compile.Handling.DROPPED,
-						note = "Simulation group ${overflow.id} exceeds the 32-group runtime simulation bitmask ceiling",
+						note = "Simulation group ${overflow.id} exceeds the $RUNTIME_SIM_BITMASK_LIMIT-group runtime simulation bitmask ceiling",
 					)
 				}
 			}

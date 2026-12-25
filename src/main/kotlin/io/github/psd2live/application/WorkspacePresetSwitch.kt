@@ -71,9 +71,18 @@ internal object WorkspacePresetSwitch {
         require(previous.overrides.values.all { it.isEmpty() }) {
             "Preset content has authored overrides. Apply the affected presets before switching the complete preset."
         }
-        val cleared = previous.instances.fold(previous) { stack, entry -> stack.remove(entry.id) }.copy(organization = null, meshOnlyExport = false)
-        if (preset.baseline == "empty") return document.copy(rigEdits = document.rigEdits.copy(modifierStack = cleared.toJson()))
-        require(previous.appliedCapabilities.isEmpty()) { "Applied preset content already exists; switch presets before applying them" }
+        val cleared = previous.instances.fold(previous) { stack, entry -> stack.remove(entry.id) }
+            .copy(organization = null, meshOnlyExport = false, appliedCapabilities = emptyList())
+        if (preset.baseline == "empty") {
+            return document.copy(
+                rigEdits = document.rigEdits.copy(
+                    modifierStack = cleared.copy(retiredIds = emptySet(), overrides = emptyMap()).toJson(),
+                ),
+            )
+        }
+        require(previous.instances.isEmpty() || previous.appliedCapabilities.isEmpty()) {
+            "Applied preset content already exists; switch presets before applying them"
+        }
         if (preset.stack != null) {
             val next = instantiate(preset, cleared, requireNotNull(model))
             val candidate = document.copy(rigEdits = document.rigEdits.copy(modifierStack = next.toJson()))

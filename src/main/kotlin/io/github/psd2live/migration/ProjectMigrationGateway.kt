@@ -229,11 +229,22 @@ internal object ProjectMigrationGateway {
 		val affectedLayers = document.source.layers.filter { it.visible }.map { it.id.raw }
 		if (document.rigEdits.modifierStack != null) {
 			val stack = RigModifierStack.fromJson(document.rigEdits.modifierStack)
+			val changedFields = ArrayList<String>()
+			if (document.rigEdits.importedCmo3 == null && document.source.layers.isNotEmpty()) {
+				val recomputed = WorkspaceModifierEdits.recomputeModernFoundation(document, model, work)
+				val existingSolidified = WorkspaceModifierEdits.solidifyBaseFoundation(document, model)
+				if (recomputed.rigEdits.meshSeeds != existingSolidified.rigEdits.meshSeeds) {
+					changedFields += "meshes"
+				}
+				if (recomputed.rigEdits.landmarks != existingSolidified.rigEdits.landmarks) {
+					changedFields += "landmarks"
+				}
+			}
 			return ProjectMigrationRecomputePreview(
-				exactMatch = driftCount == 0,
+				exactMatch = driftCount == 0 && changedFields.isEmpty(),
 				affectedLayerIds = affectedLayers,
 				modifierCount = stack.instances.size,
-				changedFields = emptyList(),
+				changedFields = changedFields,
 				droppedDriftCount = driftCount,
 			)
 		}
@@ -258,7 +269,8 @@ internal object ProjectMigrationGateway {
 	 *   when `exactMatch == true`, otherwise freezes evaluated rig into Base IR) and solidifies `meshSeeds`,
 	 *   `splitDrawableIds`, and `landmarks`.
 	 * - [ProjectMigrationPath.RECOMPUTE_MODERN] (Path B): Converts legacy presets onto modern `RigModifierStack`
-	 *   (`accept_differences = true`) and solidifies `meshSeeds`, `splitDrawableIds`, and `landmarks`.
+	 *   (`accept_differences = true`) when needed, recomputes fresh neutral `meshSeeds` under current modern mesh
+	 *   generation settings, resamples weights/bindings via `MeshSpatialResampler`, and refreshes `landmarks`.
 	 * - [ProjectMigrationPath.IMPORT_PURE_IR] (Path C): Freezes evaluated rig directly into pure static Base IR with an
 	 *   empty modifier stack (`allowMissingPlugins = true`) and solidifies `meshSeeds`, `splitDrawableIds`, and `landmarks`.
 	 * - [ProjectMigrationPath.READ_ONLY_INSPECT] (Path D): Returns [document] unmodified.
