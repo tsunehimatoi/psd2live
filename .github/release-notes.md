@@ -1,20 +1,20 @@
-## v4.1.1 · 2026-12-25
+## v4.1.2 · 2026-12-26
 
-- **高 DPI ArtMesh 实时缩略图图标预览**：新增统一的异步 Skia ArtMesh 缩略图渲染组件（支持 Mipmap 缓存与自适应裁切），用真实贴图预览取代层级树、骨骼面板、面包屑导航、拾取菜单与参数弹窗中的抽象 ArtMesh 线框图标。
-- **FFmpeg 9.1 与超分模型下载 SHA-256 完整性校验**：全平台 FFmpeg 下载源固定为经过 SHA-256 与精确字节大小验证的 9.1 归档（替换可变 `latest` 与停用旧源），阻止未固定校验的镜像扩展并为 `p2l ffmpeg` 新增 `--sha256` 选项；同时为素材桥接的 Real-ESRGAN 与 RealCUGAN 下载补齐 SHA-256 校验。
-- **四语 README 重组与 `v4.1.0` 更新日志补全**：围绕核心架构与 16 面板工作台重组四语 README、刷新主图截图与许可边界说明，并完整补全 `v4.1.0` 变更记录。
+- **安全修复：禁止从当前工作目录加载运行库与启动外部程序（[GHSA-64pc-34f4-5pvr](https://github.com/tsunehimatoi/psd2live/security/advisories/GHSA-64pc-34f4-5pvr)）**：修复通过双击打开工程文件时，应用或运行时可能从工程所在目录加载本地库（`p2l_runtime`、Cubism Core、预览渲染器或系统 DLL）及解析外部命令的安全问题（感谢 [@Des1re7](https://github.com/Des1re7) 负责任地报告并提供修复）。
+- **全面安全加固与 SignPath Foundation 代码签名政策**：修复 Windows 安装器跨作用域卸载时的权限边界问题；加固 Cubism 模型资源路径、压缩包与贴图校验以及本地 Cubism SDK 压缩包解压路径校验；限制浏览器/更新链接协议、拦截远程明文 `git://` 插件源、校验开发插件来源 ID 与同源队列鉴权，并在 `SECURITY.md` 补充 SignPath Foundation 代码签名政策与发版供应链校验。
+- **v3 工程迁移提示稳定性修复**：修复打开旧工程触发迁移弹窗时的任务状态竞争问题。
 
-完整说明见 [更新日志](https://github.com/tsunehimatoi/psd2live/blob/v4.1.1/docs/zh/CHANGELOG.md#v411--2026-12-25) 与 [提交对比](https://github.com/tsunehimatoi/psd2live/compare/v4.1.0...v4.1.1)。
+完整说明见 [更新日志](https://github.com/tsunehimatoi/psd2live/blob/v4.1.2/docs/zh/CHANGELOG.md#v412--2026-12-26) 与 [提交对比](https://github.com/tsunehimatoi/psd2live/compare/v4.1.1...v4.1.2)。
 
 <details>
 <summary>English</summary>
 
-## v4.1.1 · 2026-12-25
+## v4.1.2 · 2026-12-26
 
-- **DPI-Aware Real ArtMesh Thumbnail Previews.** Added a unified async Skia ArtMesh preview component with mipmap caching and adaptive trimming, replacing generic wireframe ArtMesh icons with live artwork thumbnails across the hierarchy tree, skeleton panel, breadcrumb bar, pick menu, and parameter popups.
-- **Pinned SHA-256 Verification for FFmpeg 9.1 & Upscaler Downloads.** Replaced mutable `latest` and retired download URLs with pinned FFmpeg 9.1 archives verified by SHA-256 digest and exact byte size across all platforms, blocked unpinned mirror expansion, added `--sha256` to `p2l ffmpeg`, and pinned SHA-256 checksums for Asset Bridge's Real-ESRGAN and RealCUGAN downloads.
-- **Reorganized Four-Language READMEs & Backfilled `v4.1.0` Changelog.** Reorganized all four-language READMEs around core architecture and the 16-panel workbench with refreshed screenshots and clearer license boundaries, and backfilled the full `v4.1.0` changelog.
+- **Security: Stop Loading Libraries and Programs from the Working Directory ([GHSA-64pc-34f4-5pvr](https://github.com/tsunehimatoi/psd2live/security/advisories/GHSA-64pc-34f4-5pvr)).** Fixed an issue where opening a project file could cause PSD2Live or its runtime to load native libraries (`p2l_runtime`, Cubism Core, preview renderer, or DLLs) or resolve external executables from the project's folder (thanks to [@Des1re7](https://github.com/Des1re7) for responsibly reporting and fixing this).
+- **Broader Security Hardening & SignPath Foundation Code Signing Policy.** Hardened Windows installer cross-scope uninstall privilege boundaries, Cubism model asset path/archive/texture validation, local Cubism SDK ZIP extraction, browser/update URL scheme checks, remote plugin Git transport, dev source IDs, same-origin queue auth, and release build verification, and added the SignPath Foundation code signing policy to `SECURITY.md`.
+- **Project Migration Prompt Stability Fix.** Fixed a task-state race condition when displaying the legacy migration prompt upon opening a project.
 
-See the [Changelog](https://github.com/tsunehimatoi/psd2live/blob/v4.1.1/docs/en/CHANGELOG.md#v411--2026-12-25) and [Full Diff](https://github.com/tsunehimatoi/psd2live/compare/v4.1.0...v4.1.1) for details.
+See the [Changelog](https://github.com/tsunehimatoi/psd2live/blob/v4.1.2/docs/en/CHANGELOG.md#v412--2026-12-26) and [Full Diff](https://github.com/tsunehimatoi/psd2live/compare/v4.1.1...v4.1.2) for details.
 
 </details>

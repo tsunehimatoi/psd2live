@@ -1,3 +1,11 @@
+## v4.1.2 · 2026-12-26
+
+### Security & Fixes
+
+- **Stop Loading Libraries and Programs from the Working Directory (GHSA-64pc-34f4-5pvr).** Fixed an issue where opening a project from Explorer could cause PSD2Live or its runtime to load native libraries (`p2l_runtime`, Cubism Core, preview renderer, or Windows DLLs) or resolve external executables from the project's folder (thanks to @Des1re7 for responsibly reporting and fixing this).
+- **Installer, Asset Loader & Plugin/URL Security Hardening.** Hardened Windows installer cross-scope uninstall privilege boundaries; blocked path traversal, symlink escapes, malformed archives, and non-PNG texture payloads in the Cubism asset loader; fixed local Cubism SDK ZIP license extraction path checks; restricted browser and release links to HTTP(S), blocked remote plaintext `git://` plugin installs, validated dev source IDs and same-origin queue auth, and added the SignPath Foundation code signing policy to `SECURITY.md`.
+- **Legacy Migration Prompt Race Fix.** Fixed a race condition where the opening-project task state could interfere with confirming a legacy project migration prompt.
+
 ## v4.1.1 · 2026-12-25
 
 ### New Features
