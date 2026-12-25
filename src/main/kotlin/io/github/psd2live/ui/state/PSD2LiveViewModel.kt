@@ -3324,13 +3324,25 @@ class PSD2LiveViewModel : AutoCloseable {
         refreshProjectHistorySizeAsync(cur.projectFile?.let(Path::of), cur.projectOpenGeneration)
     }
 
+    private val historyInspectLock = java.util.concurrent.locks.ReentrantLock()
+
     private fun refreshProjectHistorySizeAsync(projectFile: Path?, generation: Long) {
+        if (isClosed.get()) return
         historySizeRefreshJob?.cancel()
         historySizeRefreshJob = scope.launch {
             val (sizeBytes, ledger) = runCatching {
                 withContext(Dispatchers.IO) {
-                    historyCompactionBridge.inspectHistorySizeBytes(projectFile) to
-                        historyCompactionBridge.inspectStorageLedger(projectFile)
+                    historyInspectLock.lock()
+                    try {
+                        if (isClosed.get()) return@withContext 0L to null
+                        ensureActive()
+                        val size = historyCompactionBridge.inspectHistorySizeBytes(projectFile)
+                        if (isClosed.get()) return@withContext 0L to null
+                        ensureActive()
+                        size to historyCompactionBridge.inspectStorageLedger(projectFile)
+                    } finally {
+                        historyInspectLock.unlock()
+                    }
                 }
             }.getOrDefault(0L to null)
             updateState { current ->
@@ -10638,7 +10650,14 @@ class PSD2LiveViewModel : AutoCloseable {
 		motionBakeJob?.cancel()
 		previewRebuildJob?.cancel()
 		activeWorkJob?.cancel()
+		historySizeRefreshJob?.cancel()
+		historySizeRefreshJob = null
 		scope.cancel()
+		runCatching {
+			if (historyInspectLock.tryLock(5L, java.util.concurrent.TimeUnit.SECONDS)) {
+				historyInspectLock.unlock()
+			}
+		}
 		sdkSession.close()
         renderCoordinator.close()
         synchronized(canvasEditors) { canvasEditors.clear() }

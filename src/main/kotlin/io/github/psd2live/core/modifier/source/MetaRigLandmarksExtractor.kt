@@ -24,6 +24,10 @@ import io.github.psd2live.format.model.MeshLandmark
 import io.github.psd2live.format.model.MetaRigLandmarks
 import io.github.psd2live.format.model.MouthLandmark
 import io.github.psd2live.format.model.RigIR
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -70,6 +74,7 @@ internal object MetaRigLandmarksExtractor {
 		for ((meshId, layerId) in layersByMesh.entries.sortedBy { it.key }) {
 			val layer = layersById[layerId] ?: continue
 			val rect = rig?.let { ir -> rigMeshesById[meshId]?.let { computeWorldMeshRect(ir, it, effectivePose) } }
+				?: seedNeutralRect(config.rigEdits.meshSeeds[layerId])
 				?: layer.bounds.toLandmarkRect()
 			val cx = if (layer.centroidX.isFinite() && layer.opaquePixels > 0) layer.centroidX else rect.centerX
 			val cy = if (layer.centroidY.isFinite() && layer.opaquePixels > 0) layer.centroidY else rect.centerY
@@ -111,6 +116,17 @@ internal object MetaRigLandmarksExtractor {
 			mouth = mouth,
 			meshes = meshLandmarks,
 		)
+	}
+
+	private fun seedNeutralRect(seed: JsonObject?): LandmarkRect? {
+		val arr = seed?.get("neutral_bounds") as? JsonArray ?: return null
+		if (arr.size != 4) return null
+		val left = arr[0].jsonPrimitive.floatOrNull ?: return null
+		val top = arr[1].jsonPrimitive.floatOrNull ?: return null
+		val right = arr[2].jsonPrimitive.floatOrNull ?: return null
+		val bottom = arr[3].jsonPrimitive.floatOrNull ?: return null
+		if (!left.isFinite() || !top.isFinite() || !right.isFinite() || !bottom.isFinite()) return null
+		return LandmarkRect(left, top, right, bottom)
 	}
 
 	/**

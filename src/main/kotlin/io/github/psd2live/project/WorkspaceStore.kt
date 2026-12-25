@@ -1726,9 +1726,10 @@ internal class WorkspaceStore(
 			addAll(WorkspaceLayoutCodec.rasterRefs(snapshot[WorkspaceLayoutCodec.MATERIALS] as? JsonObject))
 		}
 
-		/** The PNG files under `blobs/` holding the rasters [snapshot] names. */
+		/** The blob files under `blobs/` holding the rasters [snapshot] names. */
 		internal fun rasterFiles(snapshot: JsonObject): Set<String> = rasterRefs(snapshot).mapTo(LinkedHashSet()) { (hash, width, height) ->
-			"${WorkspaceRevisions.sha256(hash.encodeToByteArray())}-${width}x${height}.png"
+			val key = WorkspaceRevisions.sha256(hash.encodeToByteArray())
+			if (width <= 0 || height <= 0) "$key.rgba.gz" else "$key-${width}x${height}.png"
 		}
 
 		/**

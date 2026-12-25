@@ -2452,6 +2452,7 @@ object RigBuilder {
 			headSpace,
 			config,
 			meshCache = null,
+			useSeed = false,
 		)
 		val unboundLips = mouthLips(
 			owner,
@@ -2733,6 +2734,7 @@ object RigBuilder {
 		headSpace: HeadCoordinateSpace?,
 		config: PipelineConfig,
 		meshCache: PreviewMeshCache?,
+		useSeed: Boolean = true,
 	): LayerMeshParts {
 		val originalMeshData = buildGridMesh(
 			layer,
@@ -2741,6 +2743,7 @@ object RigBuilder {
 			config,
 			meshCache,
 			MeshResolution.unitScale(config, context.analysis.source),
+			useSeed = useSeed,
 		)
 		// A mouth drawn in layers has its own lines and no generated outline: each of its layers keeps the mesh traced
 		// round its art, so the opening's mesh covers all of it and nothing behind shows past its edge.
@@ -3795,8 +3798,8 @@ object RigBuilder {
 		headSpace: HeadCoordinateSpace?,
 		effectiveSpacing: Float,
 	): MeshData {
-		val width = max(1, layer.source.raster.width)
-		val height = max(1, layer.source.raster.height)
+		val width = if (layer.source.bounds.width > 0) layer.source.bounds.width else max(1, layer.source.raster.width)
+		val height = if (layer.source.bounds.height > 0) layer.source.bounds.height else max(1, layer.source.raster.height)
 		val columns = ceil(width / effectiveSpacing).toInt().coerceIn(1, 18)
 		val rows = ceil(height / effectiveSpacing).toInt().coerceIn(1, 24)
 		val count = (columns + 1) * (rows + 1)

@@ -92,11 +92,26 @@ object MeshResolution {
 		// A dense layer handed in without its canvas view still meshes in canvas units.
 		val view = if (layer !is CanvasDensityLayer && CanvasDensity.dense(layer)) CanvasDensity.canvasLayer(layer) else layer
 		val canvas = view.raster
+		val bounds = view.bounds
+		if (view !is CanvasDensityLayer && bounds.width > 0 && bounds.height > 0 && canvas.width > 0 && canvas.height > 0 &&
+			(canvas.width != bounds.width || canvas.height != bounds.height || view.storedCanvasRect != null)
+		) {
+			// Sparse or oversized layers skip upsampling in CanvasDensity; mesh their raster directly
+			// and scale the resulting vertices back into canvas units from the layer's integer bounds.
+			val space = LayerSpace.of(view)
+			val scaleX = space.scaleX
+			val scaleY = space.scaleY
+			val offsetX = space.left - bounds.left
+			val offsetY = space.top - bounds.top
+			val density = min(scaleX, scaleY)
+			val rasterUnit = max(1f, unitScale * density).takeIf { it.isFinite() } ?: unitScale
+			val det = if (trace == MeshTrace.CANVAS) 1f else detail(canvas.width, canvas.height, rasterUnit)
+			return Input(canvas.width, canvas.height, canvas.rgba, rasterUnit, det, scaleX, scaleY, offsetX, offsetY, coverAllAlpha = coverAllAlpha)
+		}
 		if (trace == MeshTrace.CANVAS) return Input(canvas.width, canvas.height, canvas.rgba, unitScale, 1f, coverAllAlpha = coverAllAlpha)
 		val texture = view.textureLayer
 		fun viewInput() = Input(canvas.width, canvas.height, canvas.rgba, unitScale, detail(canvas.width, canvas.height, unitScale), coverAllAlpha = coverAllAlpha)
 		if (texture === view) return viewInput()
-		val bounds = view.bounds
 		if (bounds.width <= 0 || bounds.height <= 0) return viewInput()
 		val raster = CanvasDensity.alignedRaster(texture)
 		val scaleX = raster.width / bounds.width.toFloat()

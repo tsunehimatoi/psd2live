@@ -388,7 +388,7 @@ class RigModifierStackTest {
         assertEquals(authored, applied.authored)
         assertEquals(setOf("a"), applied.stack.retiredIds)
         assertTrue(applied.stack.appliedCapabilities.isEmpty())
-        assertEquals(edits, applied.stack.overrides["a"], "disabled overrides were not baked and must remain dormant")
+        assertNull(applied.stack.overrides["a"], "consumed disabled overrides must be purged as ghost state on apply")
         assertEquals(1000, applied.result.rig.parts.first().drawOrder)
     }
 

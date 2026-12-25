@@ -17,7 +17,6 @@ public enum class RuntimeTarget(
 	public fun supports(feature: RuntimeFeature): Boolean {
 		val level = cubismLevel ?: return true
 		return when (feature) {
-			RuntimeFeature.ParameterRepeat -> level >= 30
 			RuntimeFeature.WarpQuadTransform -> level >= 33
 			RuntimeFeature.ReversedMask -> level >= 40
 			RuntimeFeature.MeshWarpBlendShapes,
@@ -30,6 +29,7 @@ public enum class RuntimeTarget(
 			-> level >= 50
 			RuntimeFeature.ExtendedBlendModes,
 			RuntimeFeature.PartComposite,
+			RuntimeFeature.ParameterRepeat,
 			-> level >= 53
 			RuntimeFeature.ArtPath -> false
 		}

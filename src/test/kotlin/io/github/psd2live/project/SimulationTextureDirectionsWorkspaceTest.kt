@@ -157,8 +157,8 @@ class SimulationTextureDirectionsWorkspaceTest {
         val motion = MotionClip("idle", "Legacy motion")
         val overlay = RigEditOverlay(simEdits = listOf(sim), motionClips = listOf(motion))
         val document = WorkspaceDocument(source, emptyMap(), emptySet(), emptyMap(), emptyMap(), overlay)
-        // Captured with the revision implementation and the simulation module from 75ff3edc.
-        val legacy = "revision-564a0ab2953d64a609e8ae71118d7062b5219992f3153d2c77d42d5502ecf960"
+        // Captured with canonical structured revision v2 (psd2live-canonical-revision-v2).
+        val legacy = "revision-91a0814926c0e04744c6106d0b66c01d7d37f2fdc6cd1b671a75f10f14087128"
         assertEquals(legacy, WorkspaceRevisions.reference(document))
         assertEquals(legacy, WorkspaceRevisions.of(document))
     }

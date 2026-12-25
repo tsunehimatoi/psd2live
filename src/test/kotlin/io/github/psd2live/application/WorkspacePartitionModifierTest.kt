@@ -60,7 +60,10 @@ class WorkspacePartitionModifierTest {
         val initialized = WorkspaceModifierEdits.apply(
             WorkspaceDocumentOperation("modifier_initialize", buildJsonObject { put("modifiers", "recommended") }),
             imported, initial,
-        )
+        ).let { doc ->
+            // Drop lash-right's solidified seed so the authored mesh stays coarse while eye/fitted rewrites its topology.
+            doc.copy(rigEdits = doc.rigEdits.copy(meshSeeds = doc.rigEdits.meshSeeds - "lash-right"))
+        }
         val evaluated = builder.build(initialized, initial)
         val authoredMesh = requireNotNull(evaluated.authored.rig.puppet.drawables.single {
             evaluated.authored.rig.ownLayerIdByDrawableId[it.id.raw] == "lash-right"

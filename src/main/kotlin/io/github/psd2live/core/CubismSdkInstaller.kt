@@ -186,7 +186,7 @@ object CubismSdkInstaller {
 				walk.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.deleteIfExists(it) } }
 			}
 		}
-		return if (installRoot == userInstallRoot()) refresh() else probeStatus()
+		return if (installRoot == userInstallRoot()) refresh() else probeStatus(installRoot = installRoot)
 	}
 
 	/**
@@ -336,12 +336,15 @@ object CubismSdkInstaller {
 			?.first
 	}
 
-	private fun probeStatus(runtime: P2lRuntime? = runCatching { P2lRuntime.load() }.getOrNull()): Status {
+	private fun probeStatus(
+		runtime: P2lRuntime? = runCatching { P2lRuntime.load() }.getOrNull(),
+		installRoot: Path = userInstallRoot(),
+	): Status {
 		val tag = platformTag()
 		val libName = expectedLibraryFileName()
 		val hostCompiled = runtime?.cubismHostEnabled ?: true
 
-		val discovered = discoverInstalledLibrary(tag, libName)
+		val discovered = discoverInstalledLibrary(tag, libName, installRoot)
 		if (discovered != null) {
 			val (path, sourceKind) = discovered
 			val verified = runCatching { verifyCoreBinary(path) }.getOrNull()
@@ -372,9 +375,9 @@ object CubismSdkInstaller {
 		)
 	}
 
-	private fun discoverInstalledLibrary(tag: String, libName: String): Pair<Path, String>? {
+	private fun discoverInstalledLibrary(tag: String, libName: String, installRoot: Path = userInstallRoot()): Pair<Path, String>? {
 		// 1. User install directory (~/.psd2live/cubism/<platform>/Live2DCubismCore.*)
-		val userFile = userPlatformDir(tag = tag).resolve(libName)
+		val userFile = installRoot.resolve(tag).resolve(libName)
 		if (Files.isRegularFile(userFile)) return userFile to "user"
 
 		// 2. Explicit JVM properties & environment variables
