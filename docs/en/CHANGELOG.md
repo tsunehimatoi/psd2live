@@ -7,6 +7,22 @@
 
 Only changes a user can notice are recorded. Versions v1.4.2 and earlier are on [Releases](https://github.com/tsunehimatoi/psd2live/releases).
 
+## v4.1.0 · 2026-12-25
+
+### New Features
+
+- **Native Bone, DeformInfluence & SurfaceSlice Primitives.** Promoted Bone, DeformInfluence, and SurfaceSlice to core rigging primitives that run directly in `.p2lrt` standard mode and lower cleanly (or bake on demand) when exporting to Cubism (`.moc3` / `.cmo3`). Added cross-layer sync weight brushes, white-box parameter rebinding, Order host/add-on hierarchies, spatial anchors, explicit legacy migration modes, and a Clean Apply exit path for the modifier stack.
+- **Unified `p2l` CLI Family, Native Windows Launchers & WinGet Support.** Added zero-dependency native Windows console launchers (`p2l`, `p2l-desktop`, `p2l-cli`, `p2l-mcp`) with silent PATH registration in the installer, consistent `.p2l` / `P2L_*` / `X-P2L-*` aliases across CLI, MCP, and bridges, and `tsunehimatoi.p2l` WinGet manifest generation and validation tooling.
+- **User-Managed FFmpeg (PATH Detection & On-Demand Install).** Removed bundled `-ffmpeg` Windows release variants in favor of automatic PATH discovery and on-demand installation from Settings → Files & Data or `p2l ffmpeg` (`status` / `download` / `install` / `remove`).
+- **`p2l-runtime` Multi-Platform GPU Backends (C ABI 1.8) & Standalone `p2l-player`.** Added native **OpenGL 3.3 / ES 3.0**, **Direct3D 11**, **Vulkan 1.1+**, and **iOS Metal** hardware-accelerated backends alongside Android / iOS / HarmonyOS NEXT optional Cubism host support, accompanied by the standalone MIT lightweight cross-platform model viewer `p2l-player`.
+- **Redesigned App Icon Suite & Reorganized Export Menu.** Replaced the desktop icon with a unified family featuring platform-specific framing (Windows/Linux tight squircle, macOS HIG `.icns` / Dock icon, and borderless full-bleed asset), reorganized **File → Export** into six categories, and split MOC3 and CMO3 into separate export dialogs.
+
+### Fixes & Improvements
+
+- **Faster Large-PSD Import, Meshing & Runtime Startup.** Switched layered PSD import to streaming reads with parallel raster decoding, parallelized atlas resampling and texture mipmap generation, precompiled D3D12 DXBC and Metal `.metallib` shaders at build time, and added dead-pixel/deformer pruning and compact float codecs for `.p2lrt`.
+- **Hardened Cubism, Physics & `.moc3` Compatibility.** Added automatic sibling `.model3.json` and companion asset discovery when opening standalone `.moc3` files; aligned `physics3.json` defaults, multi-group physics output blending, vertical physics inputs, repeat-parameter wrapping, and cross-evaluator rendering parity.
+- **Ecosystem READMEs & Multi-Repo CI/Release Overhaul.** Documented the full `p2l-desktop`, `p2l-cli`, `p2l-mcp`, `p2l-runtime`, and `p2l-player` suite across four-language READMEs and added Android NDK and iOS XCFramework release artifacts to `p2l-runtime`.
+
 ## v4.0.0 · 2026-12-20
 
 ### New Features

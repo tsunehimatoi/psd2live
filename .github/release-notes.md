@@ -1,24 +1,24 @@
-## v4.0.0 · 2026-12-20
+## v4.1.0 · 2026-12-25
 
-- **自适应流线网格引擎与 PSD 导入网格预览**：全新统一流线拓扑引擎兼顾低面数与复杂轮廓贴合，解耦主干与填充预算；PSD 导入向导新增独立「网格」步骤，提供带实时缩略图的可搜索图层列表、双向悬停高亮与多圈轮廓边带预览。
-- **原生 Direct3D 12 / Metal GPU 画布与渲染提速**：编辑画布与预览视口全面接入跨平台原生 Direct3D 12、Metal 与软件后端，配合局部脏区重放、三槽合成器表面环与虚拟化列表，带来更低重绘开销与高帧率体验（[运行时规范](https://github.com/tsunehimatoi/psd2live/blob/v4.0.0/docs/zh/spec/RUNTIME.md)）。
-- **画布交互重构与互动预览沙盒**：统一绑定模式与变换工具，新增对象/元素聚焦、层级面包屑栏、径向饼菜单、可停靠双模式逻辑图、2.5D 空间碰撞绘制，以及支持直接抓取 XPBD 布料的实时互动预览（[画布编辑指南](https://github.com/tsunehimatoi/psd2live/blob/v4.0.0/docs/zh/guide/CANVAS_EDITOR.md)）。
-- **桌面伴侣模式、按需舞台窗口与 Agent CLI / MCP 套件**：新增 `companion` 模式与按需独立舞台窗口、全新 `server` / `call` / `help` / `mcp stdio` 命令行套件、正交解耦的 MCP 工具形态与范围，并新增面向 AI Agent 的 [README4AGENT](https://github.com/tsunehimatoi/psd2live/blob/v4.0.0/README4AGENT.md)（[MCP 指南](https://github.com/tsunehimatoi/psd2live/blob/v4.0.0/docs/zh/agent/MCP_AUTHORING.md)）。
-- **v3 工程增量追加保存与崩溃恢复**：v3 `.psd2live` 归档支持原地增量追加写入、自动空间压缩与崩溃恢复，加快大工程保存并提升数据可靠性（[工程格式](https://github.com/tsunehimatoi/psd2live/blob/v4.0.0/docs/zh/spec/PROJECT_FORMAT.md)）。
+- **原生骨骼、形变影响与前后分层原语**：统一底层绑定数据结构，新增原生骨骼（Bone）、形变影响（DeformInfluence）与前后分层切片（SurfaceSlice）原语；配套跨图层同步权重笔刷、白盒参数重绑定与 Order 宿主层级，在 `.p2lrt` 标准模式直接运行，导出 Cubism 时自动完成兼容降级与按需烘焙（[导出目标](https://github.com/tsunehimatoi/psd2live/blob/v4.1.0/docs/zh/spec/EXPORT_TARGETS.md)）。
+- **`p2l` 统一命令族、原生 Windows 启动器与 WinGet 支持**：推出 `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` 原生零依赖启动器（Windows 安装包自动注册至 PATH），支持短命令调用、`.p2l` 扩展名与 `P2L_*` 环境变量，并新增 WinGet（`tsunehimatoi.p2l`）清单自动化工具。
+- **`p2l-runtime` 全面升级（C ABI 1.8）与独立预览器 `p2l-player`**：纯 Rust 运行时补齐 OpenGL 3.3 / ES 3.0、Direct3D 11、Vulkan 1.1+ 与 iOS Metal 原生硬件加速后端，支持 Android / iOS / HarmonyOS NEXT 的可选 Cubism Host 动态加载；新增 D3D12 / Metal 着色器编译期预编译、多线程贴图上传与 `.moc3` 同目录配套资产自动识别，并同步推出基于 `p2l-runtime` 的独立轻量跨平台预览器 [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)（[运行时规范](https://github.com/tsunehimatoi/psd2live/blob/v4.1.0/docs/zh/spec/RUNTIME.md)）。
+- **大尺寸分层 PSD 流式导入与性能提升**：导入管线改为流式读取与多线程解码，优化网格种子、图集重采样、修改器缓存与 `.p2lrt` 体积压缩，降低大型工程峰值内存与冷加载耗时。
+- **用户托管 FFmpeg、全新应用图标与导出菜单重整**：移除笨重的内置 FFmpeg 安装包变体，改为自动检测 PATH 或在「设置」/ `p2l ffmpeg` 按需下载安装；全新设计跨平台应用图标（Windows/Linux 紧凑圆角与 macOS HIG `.icns`），并将 **文件 → 导出** 整理为六大清晰分类。
 
-完整说明见 [更新日志](https://github.com/tsunehimatoi/psd2live/blob/v4.0.0/docs/zh/CHANGELOG.md#v400--2026-12-20) 与 [提交对比](https://github.com/tsunehimatoi/psd2live/compare/v3.15.0...v4.0.0)。
+完整说明见 [更新日志](https://github.com/tsunehimatoi/psd2live/blob/v4.1.0/docs/zh/CHANGELOG.md#v410--2026-12-25) 与 [提交对比](https://github.com/tsunehimatoi/psd2live/compare/v4.0.0...v4.1.0)。
 
 <details>
 <summary>English</summary>
 
-## v4.0.0 · 2026-12-20
+## v4.1.0 · 2026-12-25
 
-- **Adaptive Streamline Mesh Engine & PSD Import Mesh Preview.** A new unified streamline topology engine balances low polygon counts with complex silhouette fidelity and decoupled backbone/fill budgets, paired with a dedicated Mesh step in the PSD import wizard featuring a searchable layer list with live cropped thumbnails, bidirectional hover highlights, and multi-ring edge-band previews.
-- **Native Direct3D 12 & Metal GPU Canvas and Performance Overhaul.** Both the editing canvas and preview viewport now run on cross-platform native Direct3D 12, Metal, and software backends, combined with partial dirty-region replay, a 3-slot compositor surface ring, and virtualized lists for smooth high-FPS editing ([Runtime Spec](https://github.com/tsunehimatoi/psd2live/blob/v4.0.0/docs/en/spec/RUNTIME.md)).
-- **Canvas UX Overhaul & Interactive Preview Sandbox.** Unified Rig mode and Transform tool with Object/Element focus, hierarchy breadcrumb bar, radial pie menus, dockable dual-mode logic graph, 2.5D spatial collision painting, and an interactive preview sandbox with direct XPBD cloth grabbing ([Canvas Editor Guide](https://github.com/tsunehimatoi/psd2live/blob/v4.0.0/docs/en/guide/CANVAS_EDITOR.md)).
-- **Desktop Companion Mode, On-Demand Stage Windows & Agent CLI/MCP Suite.** Added `companion` mode and on-demand standalone module stage windows, a new `server` / `call` / `help` / `mcp stdio` CLI suite, decoupled MCP tool shape and capability scope, and [README4AGENT](https://github.com/tsunehimatoi/psd2live/blob/v4.0.0/README4AGENT.md) ([MCP Guide](https://github.com/tsunehimatoi/psd2live/blob/v4.0.0/docs/en/agent/MCP_AUTHORING.md)).
-- **Append-Only Incremental Save & Crash Recovery for v3 Archives.** Switched v3 `.psd2live` archives to in-place append-only ZIP saves with automatic compaction and crash recovery for faster saves on large projects and stronger data safety ([Project Format](https://github.com/tsunehimatoi/psd2live/blob/v4.0.0/docs/en/spec/PROJECT_FORMAT.md)).
+- **Native Bone, DeformInfluence & SurfaceSlice Primitives.** Unified core rigging primitives with native Bone, DeformInfluence, and SurfaceSlice support, paired with cross-layer sync weight brushes, white-box parameter rebinding, and Order host/add-on hierarchies. Runs directly in `.p2lrt` standard mode with late compatibility lowering and optional baking on Cubism export ([Export Targets](https://github.com/tsunehimatoi/psd2live/blob/v4.1.0/docs/en/spec/EXPORT_TARGETS.md)).
+- **Unified `p2l` CLI Family, Native Windows Launchers & WinGet Packaging.** Added zero-dependency native Windows console launchers (`p2l`, `p2l-desktop`, `p2l-cli`, `p2l-mcp`) registered on PATH by the installer, alongside `.p2l` / `P2L_*` aliases and WinGet manifest tooling (`tsunehimatoi.p2l`).
+- **`p2l-runtime` C ABI 1.8 Multi-GPU Expansion & Standalone `p2l-player`.** Added native OpenGL 3.3 / ES 3.0, Direct3D 11, Vulkan 1.1+, and iOS Metal GPU backends plus Android / iOS / HarmonyOS NEXT optional Cubism host support, build-time precompiled D3D12/Metal shaders, parallel texture mipmap uploads, and `.moc3` sibling asset discovery—accompanied by the standalone MIT lightweight cross-platform viewer [`p2l-player`](https://github.com/tsunehimatoi/p2l-player) ([Runtime Spec](https://github.com/tsunehimatoi/psd2live/blob/v4.1.0/docs/en/spec/RUNTIME.md)).
+- **Streaming Large-PSD Import & Pipeline Acceleration.** Switched layered PSD import to streaming reads with parallel raster decoding, alongside cache reuse, parallel atlas resampling, and compact `.p2lrt` float codecs to cut peak memory and load time on complex projects.
+- **User-Managed FFmpeg, Redesigned App Icon & Reorganized Export Menu.** Replaced bundled `-ffmpeg` Windows packages with PATH auto-detection and on-demand installation via Settings or `p2l ffmpeg`; refreshed the desktop app icon suite with platform-specific framing (Windows/Linux and macOS HIG `.icns`) and reorganized **File → Export** into six clear categories.
 
-See the [Changelog](https://github.com/tsunehimatoi/psd2live/blob/v4.0.0/docs/en/CHANGELOG.md#v400--2026-12-20) and [Full Diff](https://github.com/tsunehimatoi/psd2live/compare/v3.15.0...v4.0.0) for details.
+See the [Changelog](https://github.com/tsunehimatoi/psd2live/blob/v4.1.0/docs/en/CHANGELOG.md#v410--2026-12-25) and [Full Diff](https://github.com/tsunehimatoi/psd2live/compare/v4.0.0...v4.1.0) for details.
 
 </details>

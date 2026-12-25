@@ -7,6 +7,22 @@
 
 只记录使用者能感知到的变化。v1.4.2 及更早的版本见 [Releases](https://github.com/tsunehimatoi/psd2live/releases)。
 
+## v4.1.0 · 2026-12-25
+
+### 新功能
+
+- **原生骨骼、形变影响与前后分层原语**：将骨骼（Bone）、形变影响（DeformInfluence）与前后分层切片（SurfaceSlice）提升为统一核心原语，在 `.p2lrt` 标准模式下直接运行，并在导出 Cubism（`.moc3` / `.cmo3`）时通过延迟降级与可选烘焙保持兼容；同步新增跨图层同步权重笔刷、白盒参数重绑定、Order 宿主/附属层级、空间锚点，以及显式旧版工程迁移与修改器「整洁应用」退出路径。
+- **`p2l` 统一命令族、原生 Windows 启动器与 WinGet 打包支持**：新增 `p2l`、`p2l-desktop`、`p2l-cli`、`p2l-mcp` 零依赖原生 Windows 控制台启动器（安装程序支持静默注册 PATH），全链路支持 `.p2l` 工程后缀、`P2L_*` 环境变量与 `X-P2L-*` 请求头，并配套 `tsunehimatoi.p2l` WinGet 清单生成与校验工具。
+- **用户托管 FFmpeg（PATH 自动检测与按需下载）**：移除原有的 `-ffmpeg` Windows 发行变体，改为在视频 / 动图导出时自动探测系统 PATH 中的 FFmpeg，或通过「设置 → 文件与数据」与 `p2l ffmpeg`（`status` / `download` / `install` / `remove`）按需下载安装。
+- **`p2l-runtime` 全面补齐多平台 GPU 加速（C ABI 1.8）与独立预览器 `p2l-player`**：纯 Rust 运行时新增原生 **OpenGL 3.3 / ES 3.0**、**Direct3D 11**、**Vulkan 1.1+** 与 **iOS Metal** 硬件加速后端，补齐 Android / iOS / HarmonyOS NEXT 的可选 Cubism Host 支持；同步发布基于 `p2l-runtime` 的独立轻量跨平台模型预览器 `p2l-player`。
+- **全新跨平台应用图标与导出菜单重组**：重绘 PSD2Live 桌面应用图标族（提供 Windows / Linux 紧凑圆角、macOS HIG `.icns` / Dock 图标与无边框全出血版本），并将 **文件 → 导出** 菜单重组为六大清晰分类、拆分 MOC3 与 CMO3 独立导出对话框。
+
+### 修复与改进
+
+- **大尺寸 PSD 导入、网格与运行时性能提速**：分层 PSD 导入切换为流式读取与多线程解码，并行化图集重采样与贴图多级 Mipmap 生成，编译期预编译 D3D12 DXBC 与 Metal `.metallib` 着色器，并新增 `.p2lrt` 死像素/冗余变形器裁剪与紧凑浮点编码。
+- **Cubism / 物理 / `.moc3` 兼容性全面加固**：修复直接打开 `.moc3` 单文件时同目录 `.model3.json` 与配套贴图/物理/动作文件自动发现问题；对齐 `physics3.json` 缺省字段解析、多组物理输出混合、Y 轴物理输入与重复参数包裹边界，提升编辑器与运行时的渲染一致性。
+- **四语 README 与多仓库 CI / Release 体系完善**：在各仓库 README 中统一补充 `p2l-desktop`、`p2l-cli`、`p2l-mcp`、`p2l-runtime` 与 `p2l-player` 体系总览，并在 `p2l-runtime` 发布流水线中新增 Android NDK 与 iOS XCFramework 产物。
+
 ## v4.0.0 · 2026-12-20
 
 ### 新功能
