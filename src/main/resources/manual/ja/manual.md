@@ -1923,7 +1923,7 @@ Live2D モデルを書き出すと、すべてのモーションが一度に書�
 | MP4 動画… | H.264 | 透過なし。背景色（デフォルトは白）に合成 |
 | WebM 動画（透過付き）… | VP9 | 透過には libvpx でのデコードが必要 |
 | QuickTime ProRes 4444… | MOV | 透過あり |
-!> 動画、APNG、WebP には ffmpeg が必要です。環境変数 `PSD2LIVE_FFMPEG`、インストールパッケージ同梱の ffmpeg、PATH 上の ffmpeg の順に使われ、ウィンドウの **ffmpeg** 欄にパスを入力することもできます。
+!> 動画、APNG、WebP には FFmpeg が必要です。書き出しウィンドウの **ffmpeg** 欄、環境変数 `P2L_FFMPEG` / `PSD2LIVE_FFMPEG`、ユーザー導入の `~/.psd2live/ffmpeg`（**設定 → ファイルとデータ**、書き出しウィンドウ、または `p2l ffmpeg download` からダウンロード・導入可能）、システム `PATH` 上の `ffmpeg` の順に使われます。
 *> 1 枚の静止したレイヤー付き画像が必要な場合は、**ポーズを指定した PSD…** を使ってください。[[other-formats]] を参照してください。
 @@ export-moc3-motion3-files | 組み込み用データ
 アプリ、配信ソフト、ゲームにモデルを組み込むときに書き出すのが組み込み用データです：`.moc3`、`model3.json`、物理演算、モーション、表示名、テクスチャ。PSD2Live は 1 つのウィンドウでこれらを一度に書き出し、必要に応じて Cubism Editor で編集を続けられる `.cmo3` も同時に書き出します。

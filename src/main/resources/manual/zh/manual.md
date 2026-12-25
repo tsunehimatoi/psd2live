@@ -1925,7 +1925,7 @@ PSD2Live 生成的身体就是这样叠起来的（以层级树中的实际结�
 | MP4 视频… | H.264 | 无透明，合成到背景色（默认白色） |
 | WebM 视频（带透明）… | VP9 | 透明需 libvpx 解码 |
 | QuickTime ProRes 4444… | MOV | 带透明 |
-!> 视频、APNG 与 WebP 需要 ffmpeg：依次使用环境变量 `PSD2LIVE_FFMPEG`、安装包自带的 ffmpeg 与 PATH 中的 ffmpeg，也可在窗口的 **ffmpeg** 一栏填写路径。
+!> 视频、APNG 与 WebP 需要 FFmpeg：依次使用窗口的 **ffmpeg** 路径、环境变量 `P2L_FFMPEG` / `PSD2LIVE_FFMPEG`、用户安装的 `~/.psd2live/ffmpeg`（可在 **设置 → 文件与数据**、导出弹窗或 `p2l ffmpeg download` 中直接下载或导入）以及系统 `PATH` 中的 `ffmpeg`。
 *> 要一张静止的分层图，用 **指定姿势的 PSD…**，见 [[other-formats]]。
 @@ export-moc3-motion3-files | 嵌入数据
 要把模型放进应用、直播软件或游戏，导出的是嵌入数据：`.moc3`、`model3.json`、物理、动作、显示名和纹理。PSD2Live 在一个窗口里一次写齐，需要时同时写出可在 Cubism Editor 中继续编辑的 `.cmo3`。

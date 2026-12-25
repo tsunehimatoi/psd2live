@@ -1925,7 +1925,7 @@ To post a model's motion to social platforms, turn it into stickers or put it in
 | MP4 video… | H.264 | No transparency, composited onto the background color (white by default) |
 | WebM video (with alpha)… | VP9 | Transparency needs libvpx decoding |
 | QuickTime ProRes 4444… | MOV | With transparency |
-!> Video, APNG and WebP need ffmpeg: the environment variable `PSD2LIVE_FFMPEG`, the ffmpeg bundled with the installer and the ffmpeg on PATH are used in that order, or you can enter a path in the **ffmpeg** field of the window.
+!> Video, APNG and WebP need FFmpeg: PSD2Live checks the **ffmpeg** field in the export window, `P2L_FFMPEG` / `PSD2LIVE_FFMPEG`, a user-installed copy under `~/.psd2live/ffmpeg` (downloadable or importable in **Settings → Files & Data**, the export window, or `p2l ffmpeg download`), and `ffmpeg` on your system `PATH`, in that order.
 *> For a still layered image, use **PSD at a pose…**; see [[other-formats]].
 @@ export-moc3-motion3-files | Data for Embedded Use
 To put a model into an application, streaming software or a game, you export embedded data: `.moc3`, `model3.json`, physics, motions, display names and textures. PSD2Live writes everything at once in one window and, when needed, also writes a `.cmo3` that you can keep editing in Cubism Editor.

@@ -29,7 +29,7 @@ The `.p2lrt` exporter (`:targets:runtime`) writes zstd-compressed chunks with [a
 
 ## FFmpeg
 
-The Windows packages whose names end in `-ffmpeg` include `ffmpeg.exe` from the [Gyan.dev](https://www.gyan.dev/ffmpeg/builds/) essentials build (via [GyanD/codexffmpeg](https://github.com/GyanD/codexffmpeg/releases)), licensed under GNU GPL version 3. It sits in the app's `resources/ffmpeg/` with that build's `LICENSE.txt` and `README.txt`, which names the FFmpeg source commit and the versions of the libraries built in. PSD2Live runs it as a separate program to encode video and animated images; the other packages do not include it.
+PSD2Live does not bundle or redistribute FFmpeg in release packages. Video and animated image export (`mp4`, `webm`, `mov`, `apng`, `webp`) runs an external `ffmpeg` executable discovered from the user's `PATH`, `P2L_FFMPEG` / `PSD2LIVE_FFMPEG`, or an optional user-installed copy under `~/.psd2live/ffmpeg` (downloaded or imported on demand via Settings → Files & Data or `p2l ffmpeg download` / `p2l ffmpeg install`). Upstream FFmpeg builds are licensed under their respective GPL/LGPL terms and preserve their license notices under `~/.psd2live/ffmpeg/licenses/`.
 
 ## MHR joint reference cages
 

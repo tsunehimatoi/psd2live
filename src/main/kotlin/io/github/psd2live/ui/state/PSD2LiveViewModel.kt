@@ -4584,6 +4584,64 @@ class PSD2LiveViewModel : AutoCloseable {
 		return next
 	}
 
+	/** Installs FFmpeg from a local archive, folder, or executable into `~/.psd2live/ffmpeg`. */
+	fun installFfmpeg(source: Path): Result<io.github.psd2live.core.FfmpegInstaller.Status> =
+		runCatching {
+			val status = io.github.psd2live.core.FfmpegInstaller.install(source)
+			addLog(
+				tr("log.ffmpeg.installed", status.versionText ?: "unknown", status.executablePath?.toString().orEmpty()),
+				level = LogLevel.INFO,
+				tag = "FFmpeg",
+			)
+			status
+		}.onFailure { err ->
+			addLog(
+				tr("log.ffmpeg.installFailed", err.message ?: err.javaClass.simpleName),
+				level = LogLevel.ERROR,
+				tag = "FFmpeg",
+			)
+		}
+
+	/** Downloads and installs FFmpeg in the background, honoring saved proxy and GitHub mirror settings. */
+	fun startFfmpegDownload() {
+		if (io.github.psd2live.core.FfmpegInstaller.downloadStateFlow.value.active) return
+		scope.launch(Dispatchers.IO) {
+			val network = runCatching { textureEnhance.configStore.load() }.getOrNull()
+			val result = runCatching {
+				io.github.psd2live.core.FfmpegInstaller.downloadAndInstall(
+					proxyUrl = network?.httpProxy,
+					customMirrorPrefix = network?.customMirrorPrefix,
+				)
+			}
+			withContext(Dispatchers.Main) {
+				result.onSuccess { status ->
+					addLog(
+						tr("log.ffmpeg.installed", status.versionText ?: "unknown", status.executablePath?.toString().orEmpty()),
+						level = LogLevel.INFO,
+						tag = "FFmpeg",
+					)
+				}.onFailure { err ->
+					if (err !is java.io.InterruptedIOException) {
+						addLog(
+							tr("log.ffmpeg.installFailed", err.message ?: err.javaClass.simpleName),
+							level = LogLevel.ERROR,
+							tag = "FFmpeg",
+						)
+					}
+				}
+			}
+		}
+	}
+
+	/** Cancels an active FFmpeg download, if any. */
+	fun cancelFfmpegDownload() {
+		io.github.psd2live.core.FfmpegInstaller.cancelDownload()
+	}
+
+	/** Removes user-installed FFmpeg files under `~/.psd2live/ffmpeg`, keeping any system `PATH` installation intact. */
+	fun removeFfmpeg(): io.github.psd2live.core.FfmpegInstaller.Status =
+		io.github.psd2live.core.FfmpegInstaller.remove()
+
 	fun setInputPath(path: String) {
 		val normalized = path.trim()
 		if (classifyRecentPath(normalized) == RecentFileKind.PSD) {

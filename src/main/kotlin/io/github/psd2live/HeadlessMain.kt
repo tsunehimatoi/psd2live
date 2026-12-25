@@ -39,7 +39,7 @@ internal data class GlobalCliOptions(
 	val jsonOutput: Boolean get() = outputFormat == "json"
 }
 
-private val CLI_SUBCOMMANDS = setOf("mcp", "companion", "server", "call", "help", "export", "targets", "animation", "cubism")
+private val CLI_SUBCOMMANDS = setOf("mcp", "companion", "server", "call", "help", "export", "targets", "animation", "cubism", "ffmpeg")
 
 internal fun parseOutputFormatValue(raw: String): String = when (raw.trim().lowercase(java.util.Locale.ROOT)) {
 	"json" -> "json"
@@ -145,6 +145,9 @@ internal fun runHeadlessCli(rawCommand: List<String>) {
 	}
 	if (command.first() == "cubism") {
 		exitProcess(CubismCli.run(command))
+	}
+	if (command.first() == "ffmpeg") {
+		exitProcess(FfmpegCli.run(command))
 	}
 	if (command.any { it == "--help" || it == "-h" }) {
 		printUsage()

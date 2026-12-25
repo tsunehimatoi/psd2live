@@ -1926,7 +1926,7 @@ Live2D 모델을 내보낼 때 모든 모션이 한 번에 기록되며, 그룹�
 | MP4 동영상… | H.264 | 투명 없음. 배경색(기본값 흰색)에 합성 |
 | WebM 동영상(알파 포함)… | VP9 | 투명을 쓰려면 libvpx 디코딩이 필요 |
 | QuickTime ProRes 4444… | MOV | 투명 지원 |
-!> 동영상, APNG, WebP에는 ffmpeg가 필요합니다. 환경 변수 `PSD2LIVE_FFMPEG`, 설치 패키지에 포함된 ffmpeg, PATH의 ffmpeg 순으로 사용하며, 창의 **ffmpeg** 칸에 경로를 직접 입력할 수도 있습니다.
+!> 동영상, APNG, WebP에는 FFmpeg가 필요합니다. 내보내기 창의 **ffmpeg** 경로, 환경 변수 `P2L_FFMPEG` / `PSD2LIVE_FFMPEG`, 사용자 설치본 `~/.psd2live/ffmpeg`(**설정 → 파일 및 데이터**, 내보내기 창 또는 `p2l ffmpeg download`로 다운로드·설치 가능), 시스템 `PATH`의 `ffmpeg` 순으로 탐색합니다.
 *> 정지된 레이어 이미지가 필요하면 **포즈 지정 PSD…**를 사용하세요. [[other-formats]]를 참조하세요.
 @@ export-moc3-motion3-files | 임베디드용 데이터
 모델을 애플리케이션, 방송 소프트웨어, 게임에 넣으려면 임베디드용 데이터를 내보냅니다. `.moc3`, `model3.json`, 물리, 모션, 표시 이름, 텍스처가 해당됩니다. PSD2Live는 한 창에서 이것들을 한 번에 기록하고, 필요하면 Cubism Editor에서 계속 편집할 수 있는 `.cmo3`도 함께 기록합니다.

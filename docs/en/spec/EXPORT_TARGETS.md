@@ -67,7 +67,7 @@ Raster targets and `psd-pose` render via host `FrameRenderer` (`IrFrameRenderer`
 | `spine` | `binary` (write `.skel`, default false), `clip_fps` (default 15), `clips` (default true), `key_tolerance` (pixels, default 0.25), `sample_pairs` |
 | `unity` | `clips` (default true), `clip_fps` (default 30), `pixels_per_unit` (default 100), `sample_pairs` |
 | `psd-pose` | `clip` and `time` (seconds), or `pose` (`ParamAngleX=20,ParamEyeLOpen=0`); `scale` (0.25–2, default 1) |
-| Raster / Video | `clip`, `fps`, `size` (default 1024), `background` (ARGB hex), `physics` (default true); `gif` adds `dither`; video adds `ffmpeg` (defaults to `PSD2LIVE_FFMPEG`, bundled `resources/ffmpeg/`, then `PATH`) |
+| Raster / Video | `clip`, `fps`, `size` (default 1024), `background` (ARGB hex), `physics` (default true); `gif` adds `dither`; video adds `ffmpeg` (defaults to `P2L_FFMPEG` / `PSD2LIVE_FFMPEG`, user-installed `~/.psd2live/ffmpeg`, `PATH`, then system paths) |
 
 ## Key Target Details
 

@@ -43,7 +43,7 @@ internal object ExportService {
 		io.github.psd2live.targets.web.WebTarget,
 		io.github.psd2live.targets.gltf.GltfTarget(geometry),
 		io.github.psd2live.targets.unity.UnityTarget(geometry),
-	) + RasterTargets(IrFrameRenderer).all)
+	) + RasterTargets(IrFrameRenderer) { FfmpegInstaller.resolveExecutablePath()?.toString() }.all)
 
 	/** Built-in options for [target] from the document's export settings; explicit [settings] win. */
 	fun options(target: ExportTarget, baseName: String, config: PipelineConfig, settings: Map<String, String> = emptyMap()): ExportOptions {

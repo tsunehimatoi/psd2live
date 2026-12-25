@@ -45,6 +45,7 @@ Subcommands:
   p2l targets                              List available export targets and settings
   p2l animation ...                        Batch animation utilities
   p2l cubism ...                           Cubism SDK inspection utilities
+  p2l ffmpeg ...                           FFmpeg download, install & PATH status utilities
   p2l --input <file.psd> [flags]           Legacy one-shot PSD conversion pipeline
 
 Help Topics:
@@ -203,7 +204,7 @@ Exit Codes:
 				if (options.json) {
 					stdout.println(PRETTY_JSON.encodeToString(JsonObject.serializer(), buildJsonObject {
 						put("subcommands", buildJsonArray {
-							listOf("server", "call", "help", "mcp", "mcp stdio", "export", "targets", "animation", "cubism")
+							listOf("server", "call", "help", "mcp", "mcp stdio", "export", "targets", "animation", "cubism", "ffmpeg")
 								.forEach { add(JsonPrimitive(it)) }
 						})
 						put("overview", OVERVIEW)

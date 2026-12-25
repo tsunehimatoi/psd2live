@@ -23,7 +23,6 @@ This page documents the repository's continuous integration tests and multi-plat
 2. Open Actions → **Release** → **Run workflow** with `version` set to `<version>` (without leading `v`), or push tag `v<version>`.
 3. Once completed, the workflow uploads the following release artifacts along with `SHA256SUMS.txt`:
    - `PSD2Live-<version>-windows-x64-setup.exe`, `PSD2Live-<version>-windows-x64-portable.zip`
-   - `PSD2Live-<version>-windows-x64-setup-ffmpeg.exe`, `PSD2Live-<version>-windows-x64-portable-ffmpeg.zip`
    - `PSD2Live-<version>-windows-arm64-setup.exe`, `PSD2Live-<version>-windows-arm64-portable.zip`
    - `PSD2Live-<version>-linux-x64.deb`, `PSD2Live-<version>-linux-arm64.deb`, `PSD2Live-<version>-linux-x64.tar.gz`, `PSD2Live-<version>-linux-arm64.tar.gz`
    - `PSD2Live-<version>-macos-x86_64.dmg`, `PSD2Live-<version>-macos-arm64.dmg`

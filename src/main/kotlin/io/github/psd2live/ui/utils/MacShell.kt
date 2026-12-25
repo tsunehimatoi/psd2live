@@ -51,7 +51,7 @@ internal object MacShell {
 		pane.putClientProperty("Window.documentModified", edited)
 	}
 
-	private val CLI_SUBCOMMANDS = setOf("mcp", "companion", "server", "call", "help", "export", "targets", "animation", "cubism")
+	private val CLI_SUBCOMMANDS = setOf("mcp", "companion", "server", "call", "help", "export", "targets", "animation", "cubism", "ffmpeg")
 
 	/** Existing paths to open in the GUI, an empty list for a normal launch, or null when [command] is a CLI invocation. */
 	fun guiFiles(command: List<String>): List<String>? {

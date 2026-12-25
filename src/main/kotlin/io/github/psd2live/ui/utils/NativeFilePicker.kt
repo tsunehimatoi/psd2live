@@ -616,6 +616,48 @@ object NativeFilePicker {
 	}
 
 	/**
+	 * Opens a picker for a user-supplied FFmpeg source:
+	 * an unextracted `.zip` / `.tar.xz` / `.tar.gz` archive, an extracted folder, or an `ffmpeg` / `ffmpeg.exe` binary.
+	 */
+	fun chooseFfmpegSource(window: Window? = null): String? {
+		val exts = listOf("zip", "xz", "gz", "tgz", "bz2", "tar", "exe")
+		val title = tr("dialog.chooseFfmpeg")
+		val filter = tr("dialog.ffmpegFilter")
+		if (isLinux) {
+			return chooseLinux(
+				window = window,
+				title = title,
+				extensions = exts,
+				filterLabel = filter,
+				selectionMode = JFileChooser.FILES_AND_DIRECTORIES,
+				multiple = false,
+			).singlePath()
+		}
+		if (!isPicking.compareAndSet(false, true)) {
+			focusOpenPicker()
+			return null
+		}
+		try {
+			try {
+				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
+				val chooser = chooser().apply {
+					dialogTitle = title
+					fileSelectionMode = JFileChooser.FILES_AND_DIRECTORIES
+					fileFilter = FileNameExtensionFilter(filter, *exts.toTypedArray())
+					isAcceptAllFileFilterUsed = true
+				}
+				if (chooser.showOpenDialog(owner(window)) == JFileChooser.APPROVE_OPTION) {
+					return chooser.selectedFile?.toPath()?.toAbsolutePath()?.normalize()?.toString()
+				}
+			} catch (_: Throwable) {}
+			return null
+		} finally {
+			openPicker = null
+			isPicking.set(false)
+		}
+	}
+
+	/**
 	 * Opens a multi-select picker for material files and folders: images, PSD, CMO3, SVG and layout manifests
 	 * ([io.github.psd2live.application.WorkspaceMaterialFiles.fileExtensions]).
 	 */

@@ -10,8 +10,6 @@ from pathlib import Path
 EXPECTED_PACKAGES = {
     "windows-x64-setup.exe",
     "windows-x64-portable.zip",
-    "windows-x64-setup-ffmpeg.exe",
-    "windows-x64-portable-ffmpeg.zip",
     "windows-x64-headless.zip",
     "windows-arm64-setup.exe",
     "windows-arm64-portable.zip",

@@ -2,8 +2,12 @@ package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -13,6 +17,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.application.assetbridge.AssetBridgeConstants
+import io.github.psd2live.core.FfmpegInstaller
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.ui.state.PSD2LiveState
@@ -21,6 +26,7 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.utils.CliLauncherInstaller
 import io.github.psd2live.ui.utils.DesktopUtils
+import io.github.psd2live.ui.utils.NativeFilePicker
 import io.github.psd2live.util.AppPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -108,6 +114,8 @@ internal fun SettingsFilesSection(state: PSD2LiveState, viewModel: PSD2LiveViewM
 		)
 	}
 
+	SettingsFfmpegGroup(viewModel)
+
 	SettingsGroup(tr("settings.files.data")) {
 		FolderRow(tr("settings.files.data.install"), AppDataFolders.install)
 		FolderRow(tr("settings.files.data.workspaces"), AppDataFolders.workspaces)
@@ -131,6 +139,148 @@ internal fun SettingsFilesSection(state: PSD2LiveState, viewModel: PSD2LiveViewM
 		)
 		CliLauncherRow()
 		SettingsHint(tr("settings.files.data.clearHint"))
+	}
+}
+
+internal fun ffmpegSourceLabel(sourceKind: String?): String = when (sourceKind) {
+	"user" -> tr("settings.ffmpeg.source.user")
+	"path" -> tr("settings.ffmpeg.source.path")
+	"env", "property" -> tr("settings.ffmpeg.source.env")
+	else -> tr("settings.ffmpeg.source.system")
+}
+
+internal fun formatFfmpegDownloadLabel(state: FfmpegInstaller.DownloadState): String = when (state.phase) {
+	FfmpegInstaller.DownloadPhase.CONNECTING ->
+		tr("settings.ffmpeg.progress.connecting", state.sourceHost ?: "upstream")
+	FfmpegInstaller.DownloadPhase.DOWNLOADING -> {
+		val progress = if (state.totalBytes > 0L) {
+			"${FfmpegInstaller.formatBytes(state.bytesDownloaded)} / ${FfmpegInstaller.formatBytes(state.totalBytes)}"
+		} else {
+			FfmpegInstaller.formatBytes(state.bytesDownloaded)
+		}
+		tr("settings.ffmpeg.progress.downloading", progress, FfmpegInstaller.formatSpeed(state.speedBytesPerSec))
+	}
+	FfmpegInstaller.DownloadPhase.VERIFYING -> tr("settings.ffmpeg.progress.verifying")
+	FfmpegInstaller.DownloadPhase.EXTRACTING,
+	FfmpegInstaller.DownloadPhase.INSTALLING,
+	-> tr("settings.ffmpeg.progress.extracting")
+	else -> ""
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsFfmpegGroup(viewModel: PSD2LiveViewModel) {
+	val colors = LocalToolColors.current
+	val status by FfmpegInstaller.statusFlow.collectAsState()
+	val downloadState by FfmpegInstaller.downloadStateFlow.collectAsState()
+	val scope = rememberCoroutineScope()
+	var installing by remember { mutableStateOf(false) }
+	var errorMessage by remember { mutableStateOf<String?>(null) }
+
+	LaunchedEffect(Unit) {
+		withContext(Dispatchers.IO) { FfmpegInstaller.refresh(probeBinary = true) }
+	}
+
+	val versionLabel = status.versionText ?: "ffmpeg"
+	val pathLabel = status.executablePath?.toString().orEmpty()
+	val statusSummary = when {
+		!status.installed -> tr("settings.ffmpeg.notInstalled")
+		status.sourceKind == "user" -> tr("settings.ffmpeg.installedUser", versionLabel, pathLabel)
+		status.sourceKind == "path" -> tr("settings.ffmpeg.detectedPath", versionLabel, pathLabel)
+		status.sourceKind == "env" || status.sourceKind == "property" -> tr("settings.ffmpeg.detectedEnv", versionLabel, pathLabel)
+		else -> tr("settings.ffmpeg.detectedSystem", versionLabel, pathLabel)
+	}
+
+	SettingsGroup(tr("settings.ffmpeg")) {
+		SettingsRow(
+			label = tr("settings.ffmpeg.binary"),
+			description = statusSummary + "\n" + tr("settings.ffmpeg.desc"),
+		) {
+			FlowRow(
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+				verticalArrangement = Arrangement.spacedBy(6.dp),
+			) {
+				if (FfmpegInstaller.supportsAutoDownload()) {
+					if (downloadState.active) {
+						CompactButton(
+							text = tr("action.cancel"),
+							onClick = { viewModel.cancelFfmpegDownload() },
+						)
+					} else {
+						CompactButton(
+							text = tr(if (status.userInstalled) "settings.ffmpeg.redownload" else "settings.ffmpeg.downloadInstall"),
+							isPrimary = !status.installed,
+							enabled = !installing,
+							onClick = {
+								errorMessage = null
+								viewModel.startFfmpegDownload()
+							},
+						)
+					}
+				}
+				CompactButton(
+					text = tr(if (status.userInstalled) "settings.ffmpeg.reinstall" else "settings.ffmpeg.installLocal"),
+					isPrimary = !status.installed && !FfmpegInstaller.supportsAutoDownload(),
+					enabled = !installing && !downloadState.active,
+					onClick = {
+						scope.launch(Dispatchers.IO) {
+							val picked = NativeFilePicker.chooseFfmpegSource() ?: return@launch
+							withContext(Dispatchers.Main) {
+								installing = true
+								errorMessage = null
+							}
+							val result = viewModel.installFfmpeg(Path.of(picked))
+							withContext(Dispatchers.Main) {
+								installing = false
+								errorMessage = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+							}
+						}
+					},
+				)
+				CompactButton(
+					text = tr("settings.ffmpeg.officialPage"),
+					onClick = { DesktopUtils.openBrowser(FfmpegInstaller.OFFICIAL_DOWNLOAD_URL) },
+				)
+				CompactButton(
+					text = tr("settings.ffmpeg.rescan"),
+					enabled = !installing && !downloadState.active,
+					onClick = {
+						scope.launch(Dispatchers.IO) { FfmpegInstaller.refresh(probeBinary = true) }
+					},
+				)
+				if (status.userInstalled) {
+					CompactButton(
+						text = tr("settings.ffmpeg.remove"),
+						danger = true,
+						enabled = !installing && !downloadState.active,
+						onClick = {
+							errorMessage = null
+							scope.launch(Dispatchers.IO) { viewModel.removeFfmpeg() }
+						},
+					)
+				}
+			}
+		}
+		if (downloadState.active) {
+			SettingsIndented {
+				if (downloadState.phase == FfmpegInstaller.DownloadPhase.DOWNLOADING && downloadState.totalBytes > 0L) {
+					LinearProgressIndicator(progress = downloadState.progress, modifier = Modifier.fillMaxWidth())
+				} else {
+					LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+				}
+				SettingsHint(formatFfmpegDownloadLabel(downloadState), indent = false)
+			}
+		}
+		if (status.installed && status.missingEncoders.isNotEmpty()) {
+			SettingsHint(
+				tr("settings.ffmpeg.missingEncoders", status.missingEncoders.joinToString(", ")),
+				color = colors.warning,
+			)
+		}
+		val activeError = errorMessage ?: downloadState.takeIf { it.phase == FfmpegInstaller.DownloadPhase.FAILED }?.errorMessage
+		activeError?.let { msg ->
+			SettingsHint(tr("log.ffmpeg.installFailed", msg), color = colors.error)
+		}
 	}
 }
 

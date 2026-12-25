@@ -67,7 +67,7 @@ MIT 模块不得依赖任何 GPL 模块，由 Gradle 依赖边界在编译期保
 | `spine` | `binary`（写 `.skel`，默认 false）、`clip_fps`（默认 15）、`clips`（默认 true）、`key_tolerance`（像素，默认 0.25）、`sample_pairs` |
 | `unity` | `clips`（默认 true）、`clip_fps`（默认 30）、`pixels_per_unit`（默认 100）、`sample_pairs` |
 | `psd-pose` | `clip` 与 `time`（秒），或 `pose`（`ParamAngleX=20,ParamEyeLOpen=0`）；`scale`（0.25–2，默认 1） |
-| 光栅 / 视频类 | `clip`、`fps`、`size`（默认 1024）、`background`（ARGB 十六进制）、`physics`（默认 true）；`gif` 另有 `dither`；视频类另有 `ffmpeg`（缺省依次取 `PSD2LIVE_FFMPEG`、内置 `resources/ffmpeg/`、PATH） |
+| 光栅 / 视频类 | `clip`、`fps`、`size`（默认 1024）、`background`（ARGB 十六进制）、`physics`（默认 true）；`gif` 另有 `dither`；视频类另有 `ffmpeg`（缺省依次取 `P2L_FFMPEG` / `PSD2LIVE_FFMPEG`、用户安装的 `~/.psd2live/ffmpeg`、`PATH` 与系统默认目录） |
 
 ## 关键目标细则
 

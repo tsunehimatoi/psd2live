@@ -248,7 +248,7 @@ Get the latest builds from [Releases](https://github.com/tsunehimatoi/psd2live/r
 
 | Platform | Packages | Notes |
 | --- | --- | --- |
-| Windows x64 / ARM64 | Portable ZIP, EXE, Headless Portable ZIP | Bundled runtime; installer registers `p2l` CLI on PATH; x64 also offers `-ffmpeg` builds; headless builds target CLI / MCP automation |
+| Windows x64 / ARM64 | Portable ZIP, EXE, Headless Portable ZIP | Bundled runtime; installer registers `p2l` CLI on PATH; video export auto-detects FFmpeg on PATH or downloads/installs it on demand via Settings / `p2l ffmpeg`; headless builds target CLI / MCP automation |
 | Linux x86_64 / arm64 | Deb, tar.gz, Headless Portable tar.gz | Bundled runtime; supports X11 and native Wayland |
 | macOS 13+ | DMG, Headless Portable tar.gz | Bundled runtime; right-click → Open in Finder when unnotarized |
 | Cross-platform Headless | `PSD2Live-*-headless.jar` | Requires local Java 25+; designed for CI, servers, and Agent pipelines |

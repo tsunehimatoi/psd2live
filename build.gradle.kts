@@ -34,13 +34,6 @@ val cubismHost: Boolean =
 		?: System.getenv("PSD2LIVE_CUBISM_HOST")?.let { !it.equals("false", ignoreCase = true) }
 		?: true
 
-// An ffmpeg shipped with the app for video and animated image export, opt-in: the directory
-// (ffmpeg executable plus its license) is copied to the app's resources/ffmpeg/. Enable with:
-//   -Ppsd2live.ffmpegDir=<dir>
-// or env PSD2LIVE_FFMPEG_DIR=<dir>
-val bundledFfmpeg: File? =
-	(findProperty("psd2live.ffmpegDir")?.toString() ?: System.getenv("PSD2LIVE_FFMPEG_DIR"))?.takeIf { it.isNotBlank() }?.let(::file)
-
 val hostOs = System.getProperty("os.name").lowercase().let { os ->
 	when {
 		os.contains("mac") || os.contains("darwin") -> "macos"
@@ -613,8 +606,7 @@ afterEvaluate {
 		javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })
 		systemProperty("psd2live.runtime.dir", runtimeLibrary.parentFile.absolutePath)
 	}
-	// createDistributable does not track what prepareAppResources put together, so a build adding ffmpeg
-	// (psd2live.ffmpegDir) after one without it kept the app image without it, and so did every package made from it.
+	// createDistributable does not track what prepareAppResources put together, so wire its inputs explicitly.
 	tasks.named("createDistributable") { inputs.files(tasks.named("prepareAppResources")).withPropertyName("appResources") }
 }
 
@@ -624,10 +616,6 @@ tasks.withType<Sync>().matching { it.name == "prepareAppResources" }.configureEa
 	from("LICENSE", "THIRD_PARTY_NOTICES.md", "tools/mcp_proxy.py")
 	from("licenses") { into("licenses") }
 	from(runtimeLibrary.parentFile) { include(runtimeLibrary.name) }
-	bundledFfmpeg?.let { dir ->
-		doFirst { check(dir.isDirectory) { "psd2live.ffmpegDir is not a directory: $dir" } }
-		from(dir) { into("ffmpeg") }
-	}
 }
 
 // Saved algorithm plugins run in separate JVMs through $JAVA = java.home/bin/java.
@@ -1116,7 +1104,7 @@ if (hostOs == "windows") afterEvaluate {
 				// Console CLI shim so `psd2live` on PATH attaches stdout/stderr/exit codes to terminals
 				// (PSD2Live.exe is a GUI-subsystem launcher) while bare `psd2live` opens the GUI cleanly.
 				// Derive JVM options and ordered classpath directly from app/PSD2Live.cfg so bundled
-				// resources (p2l_runtime.dll, ffmpeg.exe, mcp_proxy.py), Skiko natives, and JDK 25 AOT
+				// resources (p2l_runtime.dll, mcp_proxy.py), Skiko natives, and JDK 25 AOT
 				// cache validation match the packaged GUI launcher identically.
 				val rootDir = image.get().asFile
 				val appDir = rootDir.resolve("app")

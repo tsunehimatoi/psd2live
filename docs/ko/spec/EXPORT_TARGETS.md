@@ -67,7 +67,7 @@ MIT 모듈은 어떤 GPL 모듈에도 의존할 수 없으며, Gradle 의존성 
 | `spine` | `binary`(`.skel` 출력, 기본 false), `clip_fps`(기본 15), `clips`(기본 true), `key_tolerance`(픽셀, 기본 0.25), `sample_pairs` |
 | `unity` | `clips`(기본 true), `clip_fps`(기본 30), `pixels_per_unit`(기본 100), `sample_pairs` |
 | `psd-pose` | `clip`과 `time`(초), 또는 `pose`(`ParamAngleX=20,ParamEyeLOpen=0`); `scale`(0.25–2, 기본 1) |
-| 래스터 / 비디오 계열 | `clip`, `fps`, `size`(기본 1024), `background`(ARGB 16진수), `physics`(기본 true); `gif`는 `dither` 추가; 비디오 계열은 `ffmpeg` 추가(미지정 시 `PSD2LIVE_FFMPEG`, 내장 `resources/ffmpeg/`, PATH 순으로 탐색) |
+| 래스터 / 비디오 계열 | `clip`, `fps`, `size`(기본 1024), `background`(ARGB 16진수), `physics`(기본 true); `gif`는 `dither` 추가; 비디오 계열은 `ffmpeg` 추가(미지정 시 `P2L_FFMPEG` / `PSD2LIVE_FFMPEG`, 사용자 설치 `~/.psd2live/ffmpeg`, PATH, 시스템 기본 경로 순으로 탐색) |
 
 ## 주요 대상 세부 규칙
 

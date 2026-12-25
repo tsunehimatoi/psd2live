@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,16 +21,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.psd2live.core.FfmpegInstaller
 import io.github.psd2live.format.compile.ExportTarget
 import io.github.psd2live.format.compile.TargetSetting
 import io.github.psd2live.i18n.tr
@@ -36,6 +43,12 @@ import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
+import io.github.psd2live.ui.utils.DesktopUtils
+import io.github.psd2live.ui.utils.NativeFilePicker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.nio.file.Path
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -97,6 +110,7 @@ internal fun OtherFormatSection(state: PSD2LiveState, viewModel: PSD2LiveViewMod
 	val isBusy = state.isAnalyzing || state.isGenerating
 	val defaults = remember(target, state.previewModel) { viewModel.exportTargetDefaults(target) }
 	val clips = remember(state.previewModel) { viewModel.exportClipChoices() }
+	val needsFfmpeg = remember(target) { target.settings.any { it.key == "ffmpeg" } }
 	Column(
 		modifier = Modifier.fillMaxWidth()
 			.background(colors.panelElevated, RoundedCornerShape(3.dp))
@@ -109,6 +123,110 @@ internal fun OtherFormatSection(state: PSD2LiveState, viewModel: PSD2LiveViewMod
 			TargetSettingRow(setting, viewModel.otherExportSetting(target, setting.key) ?: defaults[setting.key], clips, enabled = !isBusy) { value ->
 				viewModel.setOtherExportSetting(target, setting.key, value)
 			}
+		}
+		if (needsFfmpeg) {
+			FfmpegExportStatusStrip(viewModel = viewModel, enabled = !isBusy)
+		}
+	}
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FfmpegExportStatusStrip(viewModel: PSD2LiveViewModel, enabled: Boolean) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val status by FfmpegInstaller.statusFlow.collectAsState()
+	val downloadState by FfmpegInstaller.downloadStateFlow.collectAsState()
+	val scope = rememberCoroutineScope()
+	var installing by remember { mutableStateOf(false) }
+	var localError by remember { mutableStateOf<String?>(null) }
+
+	LaunchedEffect(Unit) {
+		withContext(Dispatchers.IO) { FfmpegInstaller.refresh(probeBinary = true) }
+	}
+
+	Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+		when {
+			downloadState.active -> {
+				val label = formatFfmpegDownloadLabel(downloadState)
+				Text(label, style = typography.caption.copy(fontSize = 10.sp), color = colors.textMuted)
+				if (downloadState.phase == FfmpegInstaller.DownloadPhase.DOWNLOADING && downloadState.totalBytes > 0L) {
+					LinearProgressIndicator(progress = downloadState.progress, modifier = Modifier.fillMaxWidth())
+				} else {
+					LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+				}
+				CompactButton(text = tr("action.cancel"), onClick = { viewModel.cancelFfmpegDownload() }, height = 22.dp)
+			}
+			status.installed -> {
+				val sourceLabel = ffmpegSourceLabel(status.sourceKind)
+				val ver = status.versionText ?: "ffmpeg"
+				Text(
+					tr("settings.ffmpeg.exportReady", ver, sourceLabel),
+					style = typography.caption.copy(fontSize = 10.sp),
+					color = colors.textMuted,
+				)
+				if (status.missingEncoders.isNotEmpty()) {
+					Text(
+						tr("settings.ffmpeg.missingEncoders", status.missingEncoders.joinToString(", ")),
+						style = typography.caption.copy(fontSize = 10.sp),
+						color = colors.warning,
+					)
+				}
+			}
+			else -> {
+				Text(
+					tr("settings.ffmpeg.exportMissing"),
+					style = typography.caption.copy(fontSize = 10.sp),
+					color = colors.warning,
+				)
+				FlowRow(
+					horizontalArrangement = Arrangement.spacedBy(6.dp),
+					verticalArrangement = Arrangement.spacedBy(4.dp),
+				) {
+					if (FfmpegInstaller.supportsAutoDownload()) {
+						CompactButton(
+							text = tr("settings.ffmpeg.downloadInstall"),
+							isPrimary = true,
+							enabled = enabled && !installing,
+							height = 22.dp,
+							onClick = {
+								localError = null
+								viewModel.startFfmpegDownload()
+							},
+						)
+					}
+					CompactButton(
+						text = tr("settings.ffmpeg.installLocal"),
+						isPrimary = !FfmpegInstaller.supportsAutoDownload(),
+						enabled = enabled && !installing,
+						height = 22.dp,
+						onClick = {
+							scope.launch(Dispatchers.IO) {
+								val picked = NativeFilePicker.chooseFfmpegSource() ?: return@launch
+								withContext(Dispatchers.Main) {
+									installing = true
+									localError = null
+								}
+								val result = viewModel.installFfmpeg(Path.of(picked))
+								withContext(Dispatchers.Main) {
+									installing = false
+									localError = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+								}
+							}
+						},
+					)
+					CompactButton(
+						text = tr("settings.ffmpeg.officialPage"),
+						enabled = enabled,
+						height = 22.dp,
+						onClick = { DesktopUtils.openBrowser(FfmpegInstaller.OFFICIAL_DOWNLOAD_URL) },
+					)
+				}
+			}
+		}
+		val err = localError ?: downloadState.takeIf { it.phase == FfmpegInstaller.DownloadPhase.FAILED }?.errorMessage
+		if (err != null) {
+			Text(tr("log.ffmpeg.installFailed", err), style = typography.caption.copy(fontSize = 10.sp), color = colors.error)
 		}
 	}
 }

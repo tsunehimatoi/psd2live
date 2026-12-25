@@ -20,7 +20,10 @@ import javax.imageio.metadata.IIOMetadataNode
  * - `background`: an ARGB color in hex (for example `ffffffff`); transparent by default.
  * - `physics`: whether physics moves between frames, true by default.
  */
-public class RasterTargets(private val renderer: FrameRenderer) {
+public class RasterTargets(
+	private val renderer: FrameRenderer,
+	private val defaultFfmpeg: () -> String? = { null },
+) {
 	public val all: List<ExportTarget> get() = listOf(sequence, sheet, gif) + Video.entries.map(::video)
 
 	/**
@@ -38,31 +41,63 @@ public class RasterTargets(private val renderer: FrameRenderer) {
 	}
 
 	/**
-	 * The ffmpeg to encode with: the `ffmpeg` setting, then P2L_FFMPEG / PSD2LIVE_FFMPEG, then the one a packaged app ships
-	 * among its resources (`ffmpeg/`), then ffmpeg on the PATH, then on macOS the Homebrew and MacPorts one: an app
-	 * opened from Finder does not see the shell's PATH.
+	 * The ffmpeg to encode with: the `ffmpeg` setting, then `psd2live.ffmpeg` / `P2L_FFMPEG` / `PSD2LIVE_FFMPEG`,
+	 * then [defaultFfmpeg] (host user-installed `~/.psd2live/ffmpeg` & PATH resolver), then user-installed ffmpeg,
+	 * then ffmpeg on the `PATH`, then on macOS the Homebrew and MacPorts locations (Finder does not inherit shell PATH).
 	 */
 	private fun ffmpeg(options: ExportOptions): String =
-		requireFfmpegExecutable(options.setting("ffmpeg")
+		requireFfmpegExecutable(options.setting("ffmpeg")?.takeIf { it.isNotBlank() }
+			?: System.getProperty("psd2live.ffmpeg")?.takeIf { it.isNotBlank() }
 			?: System.getenv("P2L_FFMPEG")?.takeIf { it.isNotBlank() }
 			?: System.getenv("PSD2LIVE_FFMPEG")?.takeIf { it.isNotBlank() }
-			?: bundledFfmpeg()?.path
+			?: defaultFfmpeg()?.takeIf { it.isNotBlank() }
+			?: userInstalledFfmpeg()?.path
+			?: findOnPath()
 			?: macPackageFfmpeg() ?: "ffmpeg")
 
 	private fun macPackageFfmpeg(): String? {
 		if (!System.getProperty("os.name").startsWith("Mac", ignoreCase = true)) return null
-		if (onPath("ffmpeg")) return null
 		return listOf("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg")
 			.firstOrNull { java.io.File(it).canExecute() }
 	}
 
-	private fun onPath(command: String): Boolean = System.getenv("PATH").orEmpty().split(java.io.File.pathSeparator)
-		.any { it.isNotBlank() && java.io.File(it, command).canExecute() }
+	private fun findOnPath(): String? {
+		val isWindows = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
+		val name = if (isWindows) "ffmpeg.exe" else "ffmpeg"
+		val home = System.getProperty("user.home").orEmpty()
+		for (rawEntry in System.getenv("PATH").orEmpty().split(java.io.File.pathSeparator)) {
+			var entry = rawEntry.trim()
+			if (entry.length >= 2 && entry.startsWith('"') && entry.endsWith('"')) {
+				entry = entry.substring(1, entry.length - 1).trim()
+			}
+			if (entry.isEmpty()) continue
+			if (!isWindows && entry.startsWith("~/") && home.isNotEmpty()) {
+				entry = home + entry.substring(1)
+			}
+			val candidate = java.io.File(entry, name)
+			if (candidate.isFile && (isWindows || candidate.canExecute())) return candidate.absolutePath
+		}
+		return null
+	}
 
-	private fun bundledFfmpeg(): java.io.File? {
-		val resources = System.getProperty("compose.application.resources.dir") ?: return null
-		val name = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "ffmpeg.exe" else "ffmpeg"
-		return java.io.File(resources, "ffmpeg/$name").takeIf(java.io.File::isFile)
+	private fun userInstalledFfmpeg(): java.io.File? {
+		val home = System.getProperty("user.home")?.takeIf { it.isNotBlank() } ?: return null
+		val os = System.getProperty("os.name").orEmpty().lowercase()
+		val arch = System.getProperty("os.arch").orEmpty().lowercase()
+		val isArm = arch == "aarch64" || arch == "arm64"
+		val isX86 = arch == "x86" || arch == "i386" || arch == "i686"
+		val tag = when {
+			os.contains("win") -> when {
+				isArm -> "windows-arm64"
+				isX86 -> "windows-x86"
+				else -> "windows-x64"
+			}
+			os.contains("mac") || os.contains("darwin") -> if (isArm) "macos-arm64" else "macos-x64"
+			else -> if (isArm) "linux-arm64" else "linux-x64"
+		}
+		val name = if (os.contains("win")) "ffmpeg.exe" else "ffmpeg"
+		val candidate = java.io.File(home, ".psd2live/ffmpeg/$tag/$name")
+		return candidate.takeIf { it.isFile && (os.contains("win") || it.canExecute()) }
 	}
 
 	private fun video(format: Video): ExportTarget = target(format.id, format.label, extraLoss = if (format.alpha) null else
@@ -82,7 +117,7 @@ public class RasterTargets(private val renderer: FrameRenderer) {
 				"-s", "${width}x$height", "-r", fps.toString(), "-i", "-") + format.arguments +
 				listOf("-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1", output.toString())
 			val process = try { ProcessBuilder(command).redirectErrorStream(true).start() }
-				catch (failure: java.io.IOException) { throw IllegalStateException("ffmpeg is not available ($ffmpeg); set the ffmpeg setting or PSD2LIVE_FFMPEG", failure) }
+				catch (failure: java.io.IOException) { throw IllegalStateException("ffmpeg is not available ($ffmpeg); install ffmpeg in Settings -> Files & Data, run `p2l ffmpeg download`, add ffmpeg to PATH, or set P2L_FFMPEG / PSD2LIVE_FFMPEG", failure) }
 			try {
 				val log = StringBuilder()
 				val reader = Thread { process.inputStream.bufferedReader().forEachLine { log.appendLine(it) } }.apply { isDaemon = true; start() }

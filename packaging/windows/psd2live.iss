@@ -19,7 +19,7 @@
 #endif
 
 [Setup]
-; Never change: Inno Setup finds the installed version by it, and the ffmpeg build shares it so either replaces the other.
+; Never change: Inno Setup finds the installed version by it.
 AppId={{D4FE9F65-F78D-46BB-8927-24BE9617E4AC}
 AppName=PSD2Live
 AppVersion={#AppVersion}

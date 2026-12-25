@@ -248,7 +248,7 @@ flowchart LR
 
 | プラットフォーム | パッケージ | 備考 |
 | --- | --- | --- |
-| Windows x64 / ARM64 | ポータブル ZIP、EXE、ヘッドレス ZIP | ランタイム同梱。インストーラーで `p2l` CLI を PATH 登録可能。x64 は ffmpeg 同梱版あり。ヘッドレス版は CLI / MCP 自動化向け |
+| Windows x64 / ARM64 | ポータブル ZIP、EXE、ヘッドレス ZIP | ランタイム同梱。インストーラーで `p2l` CLI を PATH 登録可能。動画書き出しは PATH 上の FFmpeg を自動検出、または設定 / `p2l ffmpeg` から任意導入。ヘッドレス版は CLI / MCP 自動化向け |
 | Linux x86_64 / arm64 | Deb、tar.gz、ヘッドレス tar.gz | ランタイム同梱。X11 とネイティブ Wayland に対応 |
 | macOS 13 以降 | DMG、ヘッドレス tar.gz | ランタイム同梱。未公証時は Finder から右クリックで起動 |
 | クロスプラットフォームヘッドレス | `PSD2Live-*-headless.jar` | ローカル Java 25+ が必要。CI・サーバー・Agent パイプライン向け |

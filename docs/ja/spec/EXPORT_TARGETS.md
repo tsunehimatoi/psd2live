@@ -67,7 +67,7 @@ MIT モジュールは GPL モジュールに依存できず、Gradle の依存�
 | `spine` | `binary`（`.skel` 出力、既定 false）、`clip_fps`（既定 15）、`clips`（既定 true）、`key_tolerance`（ピクセル、既定 0.25）、`sample_pairs` |
 | `unity` | `clips`（既定 true）、`clip_fps`（既定 30）、`pixels_per_unit`（既定 100）、`sample_pairs` |
 | `psd-pose` | `clip` と `time`（秒）、または `pose`（`ParamAngleX=20,ParamEyeLOpen=0`）、`scale`（0.25–2、既定 1） |
-| ラスター / 動画系 | `clip`、`fps`、`size`（既定 1024）、`background`（ARGB 16 進）、`physics`（既定 true）。`gif` は `dither`、動画系は `ffmpeg`（未指定時は `PSD2LIVE_FFMPEG`、同梱 `resources/ffmpeg/`、PATH の順） |
+| ラスター / 動画系 | `clip`、`fps`、`size`（既定 1024）、`background`（ARGB 16 進）、`physics`（既定 true）。`gif` は `dither`、動画系は `ffmpeg`（未指定時は `P2L_FFMPEG` / `PSD2LIVE_FFMPEG`、ユーザー導入 `~/.psd2live/ffmpeg`、PATH、システム既定パスの順） |
 
 ## 主要ターゲット詳細
 

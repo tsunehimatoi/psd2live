@@ -248,7 +248,7 @@ flowchart LR
 
 | 플랫폼 | 패키지 | 설명 |
 | --- | --- | --- |
-| Windows x64 / ARM64 | 포터블 ZIP, EXE, 헤드리스 ZIP | 런타임 내장; 설치 프로그램에서 `p2l` CLI PATH 등록 지원; x64는 ffmpeg 포함 빌드 제공; 헤드리스 빌드는 CLI / MCP 자동화용 |
+| Windows x64 / ARM64 | 포터블 ZIP, EXE, 헤드리스 ZIP | 런타임 내장; 설치 프로그램에서 `p2l` CLI PATH 등록 지원; 동영상 내보내기는 PATH의 FFmpeg 자동 감지 또는 설정 / `p2l ffmpeg`를 통한 온디맨드 다운로드 설치 지원; 헤드리스 빌드는 CLI / MCP 자동화용 |
 | Linux x86_64 / arm64 | Deb, tar.gz, 헤드리스 tar.gz | 런타임 내장; X11 및 네이티브 Wayland 지원 |
 | macOS 13+ | DMG, 헤드리스 tar.gz | 런타임 내장; 미공증 시 Finder에서 우클릭 → 열기 |
 | 크로스 플랫폼 헤드리스 | `PSD2Live-*-headless.jar` | 로컬 Java 25+ 필요; CI, 서버, Agent 파이프라인용 |

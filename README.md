@@ -248,7 +248,7 @@ flowchart LR
 
 | 平台 | 发行包 | 说明 |
 | --- | --- | --- |
-| Windows x64 / ARM64 | 便携版 ZIP、EXE、无头便携版 ZIP | 自带运行时，安装器支持注册 `p2l` 命令行至 PATH；x64 另提供内置 ffmpeg 版；无头版用于 CLI / MCP 自动化 |
+| Windows x64 / ARM64 | 便携版 ZIP、EXE、无头便携版 ZIP | 自带运行时，安装器支持注册 `p2l` 命令行至 PATH；视频导出自动使用 PATH 中的 FFmpeg 或在设置 / `p2l ffmpeg` 中按需下载安装；无头版用于 CLI / MCP 自动化 |
 | Linux x86_64 / arm64 | Deb、tar.gz、无头便携版 tar.gz | 自带运行时，支持 X11 与原生 Wayland |
 | macOS 13+ | DMG、无头便携版 tar.gz | 自带运行时，未公证时在访达中右键打开 |
 | 跨平台无头包 | `PSD2Live-*-headless.jar` | 需本机 Java 25+，面向 CI、服务器与 Agent 管线 |

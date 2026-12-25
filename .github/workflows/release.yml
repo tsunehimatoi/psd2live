@@ -138,49 +138,7 @@ jobs:
           $jars = @(Get-ChildItem 'build/compose/binaries/main/app/PSD2Live/app' -File -Filter "psd2live-$env:VERSION*.jar")
           if ($jars.Count -ne 1) { throw "Expected one packaged PSD2Live JAR, found $($jars.Count)" }
           python -c "import sys,zipfile; names=zipfile.ZipFile(sys.argv[1]).namelist(); assert not any(n.startswith('cubism/') for n in names)" $jars[0].FullName
-
-      - name: Download ffmpeg
-        shell: pwsh
-        env:
-          FFMPEG_URL: https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip
-          FFMPEG_SHA256: 60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba
-        run: |
-          $ErrorActionPreference = "Stop"
-          $zip = Join-Path $env:RUNNER_TEMP "ffmpeg.zip"
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            try {
-              Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile $zip
-              break
-            } catch {
-              if ($attempt -eq 3) { throw }
-              Write-Warning "ffmpeg download attempt $attempt failed: $($_.Exception.Message); retrying..."
-              Start-Sleep -Seconds ($attempt * 5)
-            }
-          }
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne $env:FFMPEG_SHA256) { throw "ffmpeg archive SHA-256 $hash does not match $env:FFMPEG_SHA256" }
-          $extract = Join-Path $env:RUNNER_TEMP "ffmpeg-extract"
-          Expand-Archive -Path $zip -DestinationPath $extract -Force
-          $root = Get-ChildItem $extract -Directory | Select-Object -First 1
-          $bundle = Join-Path $env:RUNNER_TEMP "ffmpeg-bundle"
-          New-Item -ItemType Directory -Force -Path $bundle | Out-Null
-          Copy-Item (Join-Path $root.FullName "bin/ffmpeg.exe") $bundle
-          Copy-Item (Join-Path $root.FullName "LICENSE") (Join-Path $bundle "LICENSE.txt")
-          Copy-Item (Join-Path $root.FullName "README.txt") $bundle
-          $encoders = & (Join-Path $bundle "ffmpeg.exe") -hide_banner -encoders | Out-String
-          foreach ($encoder in "libx264", "libvpx-vp9", "prores_ks", "apng", "libwebp_anim") {
-            if ($encoders -notmatch "\s$([regex]::Escape($encoder))\s") { throw "bundled ffmpeg lacks the $encoder encoder" }
-          }
-          "FFMPEG_BUNDLE=$bundle" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
-      - name: Package with ffmpeg
-        shell: cmd
-        run: |
-          gradlew.bat packageDistributionForCurrentOS -Ppsd2live.releaseOptimize=true "-Ppsd2live.ffmpegDir=%FFMPEG_BUNDLE%" --no-daemon --no-configuration-cache --stacktrace
-
-      - name: Collect Windows artifacts with ffmpeg
-        shell: pwsh
-        run: ./.github/scripts/collect-windows-artifacts.ps1 -Version $env:VERSION -Suffix "-ffmpeg"
+          if (Test-Path 'build/compose/binaries/main/app/PSD2Live/app/resources/ffmpeg') { throw "Release app image must not bundle ffmpeg" }
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4

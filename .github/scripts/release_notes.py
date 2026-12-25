@@ -25,7 +25,6 @@ COLORS = {
 	"exe": "0078D4",
 	"msi": "0078D4",
 	"zip": "6F42C1",
-	"ffmpeg": "2E7D32",
 	"deb": "D70A53",
 	"tarball": "E95420",
 	"dmg": "555555",
@@ -93,7 +92,6 @@ def downloads(tag, repo, assets):
 	base = f"https://github.com/{repo}/releases/download/{tag}/"
 	order = {"exe": 0, "msi": 1, "zip": 2}
 	win = sorted((a for a in assets if kind(a[0]) in order and not is_macos(a[0]) and not is_linux(a[0])), key=lambda a: order[kind(a[0])])
-	ffmpeg = [a for a in win if "-ffmpeg" in a[0]]
 	linux = [a for a in assets if is_linux(a[0]) and kind(a[0]) in ("deb", "tarball")]
 	macos = [a for a in assets if is_macos(a[0]) and kind(a[0]) in ("dmg", "tarball")]
 	jars = [a for a in assets if kind(a[0]) == "jar"]
@@ -108,16 +106,12 @@ def downloads(tag, repo, assets):
 			text = f"{arch} {BADGE_LABEL[k]}"
 			logo = "apple" if is_macos(name) else ("linux" if is_linux(name) else WINDOWS_LOGO)
 			return text, "headless", logo
-		text = f"{arch} {BADGE_LABEL[k]}" + (" + ffmpeg" if "-ffmpeg" in name else "")
-		if "-ffmpeg" in name:
-			logo = "ffmpeg"
-		else:
-			logo = {"deb": "debian", "tarball": "linux", "dmg": "apple"}.get(k, WINDOWS_LOGO)
-		return text, ("ffmpeg" if "-ffmpeg" in name else k), logo
+		text = f"{arch} {BADGE_LABEL[k]}"
+		logo = {"deb": "debian", "tarball": "linux", "dmg": "apple"}.get(k, WINDOWS_LOGO)
+		return text, k, logo
 
 	groups = [
-		("Windows x64", [a for a in win if not is_arm64(a[0]) and "-ffmpeg" not in a[0]]),
-		("Windows x64 + ffmpeg", [a for a in win if not is_arm64(a[0]) and "-ffmpeg" in a[0]]),
+		("Windows x64", [a for a in win if not is_arm64(a[0])]),
 		("Windows arm64", [a for a in win if is_arm64(a[0])]),
 		("Linux x64", [a for a in linux if not is_arm64(a[0])]),
 		("Linux arm64", [a for a in linux if is_arm64(a[0])]),
@@ -153,9 +147,8 @@ def downloads(tag, repo, assets):
 			lines.append(f"| **{title}** | {' '.join(cells['setup'])} | {' '.join(cells['portable'])} |")
 	lines.append("")
 	notes = []
-	if ffmpeg:
-		notes.append(("带 ffmpeg 的包可直接导出视频和动图，其余包需自行安装 ffmpeg。",
-		              "Packages with ffmpeg export video and animations directly; the others need ffmpeg installed."))
+	notes.append(("视频与动图导出（MP4 / WebM / MOV / APNG / WebP）会自动使用 PATH 中的 FFmpeg，或在「设置 → 文件与数据」/ `p2l ffmpeg download` 中按需下载安装。",
+	              "Video and animation export (MP4 / WebM / MOV / APNG / WebP) automatically uses FFmpeg on PATH, or can be downloaded and installed on demand via Settings → Files & Data or `p2l ffmpeg download`."))
 	# Releases without an MSI have the Inno Setup installer, which also replaces the MSI installs of 3.1.x and earlier.
 	if any(kind(a[0]) == "exe" for a in win) and not any(kind(a[0]) == "msi" for a in win):
 		notes.append(("EXE 覆盖安装到原目录，并自动移除 3.1.x 及更早的安装。",
@@ -164,8 +157,8 @@ def downloads(tag, repo, assets):
 		notes.append(("EXE / MSI 覆盖安装到原目录。", "EXE / MSI install over the existing folder."))
 	if any(is_arm64(a[0]) for a in win + linux):
 		# Until the arm64 packages have been tried on real hardware.
-		notes.append(("ARM64 包未经实机测试，Windows ARM64 无内置 ffmpeg 版本；问题请提交 Issue。",
-		              "ARM64 packages are untested on real hardware; Windows ARM64 has no bundled-ffmpeg build. Please report problems as issues."))
+		notes.append(("ARM64 包未经实机测试；问题请提交 Issue。",
+		              "ARM64 packages are untested on real hardware; please report problems as issues."))
 	linux_desktop_tarballs = [a for a in linux if kind(a[0]) == "tarball" and not is_headless(a[0])]
 	linux_debs = [a for a in linux if kind(a[0]) == "deb"]
 	if linux_desktop_tarballs:
