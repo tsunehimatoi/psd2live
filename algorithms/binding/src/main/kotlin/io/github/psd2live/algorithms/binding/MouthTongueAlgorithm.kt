@@ -30,8 +30,12 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
         val declared = parameter(context)
         val captured = MouthFittedInputs.decode(ModifierAlgorithmContext(context.values.getValue("source").jsonObject,
             context.resources, context.upstream))
-        val mouth = (captured.source ?: return mouthParameterOnlyChanges(input, instance, listOf(declared),
-            context.values.getValue("folder").jsonPrimitive.content)).rig()
+        val landmarks = BindingLandmarks.of(input)
+        val capturedAperture = captured.layers.values.firstOrNull { it.tag in setOf("MOUTH", "MOUTH_OPEN") && it.role == null }
+            ?.let { it.aperture ?: it.bounds }
+        val mouth = (BindingLandmarks.resolveMouthSource(captured.source, capturedAperture, landmarks)
+            ?: return mouthParameterOnlyChanges(input, instance, listOf(declared),
+                context.values.getValue("folder").jsonPrimitive.content)).rig()
         require(mouth.options.capture && mouth.options.tongue) { "Mouth tongue v2 requires fitted capture and tongue motion" }
         val vertices = requireNotNull(captured.sourceVertices)
         val raw = ScaffoldMeshContext.decodeRawMeshes(vertices.resource, checkpoint)
@@ -77,7 +81,8 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
             val geometry = requireNotNull(mesh.geometry)
             val rawPositions = mouthLayerPositions(material.rigPositions, frame, target.parent, checkpoint)
             val parent = target.parent?.let { ScaffoldBinding.deformerId(scaffoldInstance, id, it) }
-            val matchesSource = mesh.parent == parent &&
+            val directParent = BindingWrap.isDirectParent(mesh.parent, parent)
+            val matchesSource = directParent &&
                 geometry == MeshGeometry(Floats.wrap(rawPositions), Floats.wrap(material.atlasUvs), Ints.wrap(material.triangles))
             require(mesh.shapes.none { it.parameter == MouthRig.TONGUE_OUT } &&
                 mesh.shapes.any { it.parameter == MouthRig.MOUTH_X }) {
@@ -85,8 +90,10 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
             }
             val points = when {
                 matchesSource -> material.rigPositions
-                mesh.parent == parent && geometry.uvs == Floats.wrap(material.atlasUvs) ->
+                directParent && geometry.uvs == Floats.wrap(material.atlasUvs) ->
                     mouthRigPointsFromLocal(geometry.positions, frame, target.parent != null, checkpoint)
+                BindingWrap.hasAncestor(input, mesh.parent, parent) && geometry.uvs == Floats.wrap(material.atlasUvs) ->
+                    IncomingRigMesh.rigPositionsThroughCarrier(input, mesh, frame, parent, checkpoint = checkpoint)
                 else -> mouthSourcePoints(material, geometry, checkpoint)
             }
             val positions = if (matchesSource) rawPositions else mouthLayerPositions(points, frame, target.parent, checkpoint)
@@ -108,14 +115,14 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
                                 if (shape.parameter == MouthRig.TONGUE_OUT) it.opacity else 0f, multiply, screen)
                         } })
                     }
-                val copyParent = if (mesh.parent == parent) mesh.parent
+                val copyParent = if (directParent) mesh.parent
                     else parent?.takeIf { input.deformer(it) != null }
                 val copy = mesh.copy(id = copyId, parent = copyParent,
                     textureSource = mesh.textureSource ?: mesh.id,
                     maskedBy = emptyList(), channels = emptyMap(), opacity = 0f, drawOrder = copyOrder,
                     offsets = mouth.grid(points, frame, "ParamMouthForm", "ParamMouthOpenY",
                         MouthRig.Follow.PROTRUDING_TONGUE, captured.chin), shapes = bindings)
-                copies += if (mesh.parent == parent) copy
+                copies += if (directParent) copy
                     else copy.copy(geometry = geometry.copy(positions = Floats.wrap(if (copyParent != null) positions else points)))
             }
             val closed = layer.tag == "MOUTH_CLOSE"
@@ -133,7 +140,7 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
                         if (mesh.opacity <= 0f) 0f else it.opacity * mesh.opacity, multiply, screen)
                 }
             })
-            val projected = if (mesh.parent == parent) binding else {
+            val projected = if (directParent) binding else {
                 val sourceGrid = if (closed) mouth.closedGrid(points, frame, "ParamMouthForm")
                     else mouth.grid(points, frame, "ParamMouthForm", "ParamMouthOpenY", role, captured.chin)
                 mouthProjectShapes(input, live, mesh, target.parent, parent,

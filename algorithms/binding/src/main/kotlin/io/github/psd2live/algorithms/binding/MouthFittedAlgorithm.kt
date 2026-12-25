@@ -14,10 +14,10 @@ class MouthFittedAlgorithm(
     private val preservedMeshes: Set<String> = emptySet(),
 ) : ChangingModifierAlgorithmPlugin {
     override fun changes(input: RigIR, instance: RigModifierInstance, context: ModifierAlgorithmContext, checkpoint: () -> Unit) =
-        candidateChanges(input, instance, context, checkpoint, lowerShapes = true)
+        candidateChanges(input, instance, context, checkpoint, lowerShapes = false)
 
     internal fun candidateChanges(input: RigIR, instance: RigModifierInstance, context: ModifierAlgorithmContext,
-                                  checkpoint: () -> Unit, lowerShapes: Boolean): ModifierModelChanges {
+                                  checkpoint: () -> Unit, lowerShapes: Boolean = false): ModifierModelChanges {
         require(instance.targets.all { it.kind == "mesh" }) { "Fitted mouth requires mesh targets" }
         val inputs = MouthFittedInputs.decode(context)
         val scaffoldProvider = context.upstream.singleOrNull { it.type == "rig.scaffold" && it.instanceId != null }?.let {
@@ -29,7 +29,9 @@ class MouthFittedAlgorithm(
         val posed = sourceCandidate(prepared, targets, inputs, checkpoint, scaffold = scaffoldProvider, tongueId = { id ->
             instance.outputId("tongue-out:$id").also { tongues[it] = id }
         })
-        val model = if (lowerShapes) lower(posed, inputs, checkpoint) else posed
+        // Defer blend-shape lowering to the Cubism compile boundary (RigIrCompiler -> CubismBlendShapes)
+        // so ordinary-parameter mouth/head shapes stay native additive RigIR shapes mid-stack.
+        val model = posed
         val parameters = objectChanges(input.parameters, model.parameters) { it.id }
         val meshes = objectChanges(input.meshes, model.meshes) { it.id }
         val deformers = objectChanges(input.deformers, model.deformers) { it.id }
@@ -86,12 +88,8 @@ class MouthFittedAlgorithm(
     ): RigIR {
         val posed = sourceCandidate(source, targets, inputs, checkpoint, sourcePositions, tongueId)
         onBindingInput?.invoke(posed)
-        return lower(posed, inputs, checkpoint)
+        return posed
     }
-
-    private fun lower(posed: RigIR, inputs: MouthFittedInputs, checkpoint: () -> Unit): RigIR =
-        BlendShapeLowering({ turn, name -> (if (turn) inputs.turnCarrierName else inputs.shapeCarrierName)
-            .replace("{meshName}", name) }, checkpoint).lawful(posed)
 
     private fun sourceCandidate(
         source: RigIR,
@@ -102,7 +100,10 @@ class MouthFittedAlgorithm(
         tongueId: (String) -> String,
         scaffold: RigModifierInstance? = null,
     ): RigIR {
-        val mouth = inputs.source?.rig()
+        val landmarks = BindingLandmarks.of(source)
+        val capturedAperture = inputs.layers.values.firstOrNull { it.tag in openTags && it.role == null }
+            ?.let { it.aperture ?: it.bounds }
+        val mouth = BindingLandmarks.resolveMouthSource(inputs.source, capturedAperture, landmarks)?.rig()
         val own = inputs.layers.values.filter { covers(it, inputs, mouth) && it.opaque }
         val layered = mouth?.fit?.layered != null && own.any { it.role in lips }
         val lipped = mouth?.fit?.layered != null && own.any { it.role in lipSkin }
@@ -115,13 +116,21 @@ class MouthFittedAlgorithm(
                 require(it.targets.values.all { target -> target.canonical in meshes }) { "Unknown fitted mouth canonical mesh" }
             }
         }.orEmpty()
-        val head = inputs.head?.rig(checkpoint)
+        val head = inputs.head?.let { BindingLandmarks.resolveHeadTurn(it, landmarks) }?.rig(checkpoint)
         val active = source.parameters.mapTo(hashSetOf()) { it.id }
         val drawables = source.meshes.map { original ->
             checkpoint()
-            val layer = inputs.layers[original.id]
+            val capturedLayer = inputs.layers[original.id]
             val geometry = original.geometry
-            if (original.id !in targets || layer == null || geometry == null) return@map original
+            if (original.id !in targets || capturedLayer == null || geometry == null) return@map original
+            val liveBounds = BindingLandmarks.resolveMeshBounds(capturedLayer.bounds, original.id, landmarks)
+            val (liveCx, liveCy) = BindingLandmarks.resolveMeshCentroid(capturedLayer.centroidX, capturedLayer.centroidY, original.id, landmarks)
+            val liveAperture = if (capturedLayer.tag in openTags) {
+                BindingLandmarks.resolveMouthAperture(capturedLayer.aperture ?: capturedLayer.bounds, landmarks)
+            } else capturedLayer.aperture
+            val layer = if (liveBounds == capturedLayer.bounds && liveCx == capturedLayer.centroidX &&
+                liveCy == capturedLayer.centroidY && liveAperture == capturedLayer.aperture
+            ) capturedLayer else capturedLayer.copy(bounds = liveBounds, centroidX = liveCx, centroidY = liveCy, aperture = liveAperture)
             val covered = covers(layer, inputs, mouth)
             val follow = if (mouth != null && covered) follow(mouth, layer, layered, lipped) else null
             val faceSkin = mouth != null && lipped && !mouth.fit.hasLines && layer.tag == "FACE" && layer.role == null
@@ -129,7 +138,7 @@ class MouthFittedAlgorithm(
                 (layer.tag in setOf("FACE", "NOSE") || layer.tag == "FACE_DETAIL" && mouth.fit.toMouth(layer.centroidX, layer.centroidY).second > 0f)
             val raw = vertexInputs?.targets?.get(original.id)?.takeIf { target ->
                 val expectedParent = target.parent?.let { p -> scaffold?.let { ScaffoldBinding.deformerId(it, original.id, p) } ?: p }
-                expectedParent == original.parent
+                BindingWrap.isDirectParent(original.parent, expectedParent)
             }?.let { rawMeshes.getValue(it.canonical) }
             val suppliedPositions = sourcePositions[original.id]
             val matches = raw != null && matchesSource(raw, geometry, layer.frame, checkpoint)

@@ -82,6 +82,63 @@ internal object RigStaticSourceCollector {
         val eyes: RigFittedEyeSource.Measurements?,
     )
 
+    /**
+     * Builds a source [ScaffoldMesh.RawMesh] by reusing solidified neutral geometry in
+     * [seeds] (`config.rigEdits.meshSeeds`) or [incomingNeutralByLayer] first, falling back
+     * to [RigBuilder.buildGridMesh] only when no seeded/incoming neutral geometry exists.
+     */
+    private fun rawMeshFromSeedOrGrid(
+        layer: ClassifiedLayer,
+        placement: io.github.psd2live.core.AtlasPlacement,
+        atlas: PackedAtlas,
+        frame: Bounds,
+        headSpace: io.github.psd2live.core.HeadCoordinateSpace?,
+        config: PipelineConfig,
+        cache: PreviewMeshCache,
+        unitScale: Float,
+        seeds: Map<String, io.github.psd2live.core.ResolvedPart>,
+        incomingNeutralByLayer: Map<String, io.github.psd2live.rig.model.DrawableMesh> = emptyMap(),
+    ): ScaffoldMesh.RawMesh {
+        val seed = seeds[layer.source.id.raw]
+        if (seed != null && seed.positions.isNotEmpty() && seed.triangles.isNotEmpty()) {
+            val canvas = seed.positions
+            val rig = FloatArray(canvas.size)
+            val localUvs = FloatArray(seed.canvasUvs.size)
+            val left = layer.source.bounds.left
+            val top = layer.source.bounds.top
+            for (index in canvas.indices step 2) {
+                val rigPoint = headSpace?.toAligned(canvas[index], canvas[index + 1]) ?: (canvas[index] to canvas[index + 1])
+                rig[index] = rigPoint.first
+                rig[index + 1] = rigPoint.second
+                localUvs[index] = seed.canvasUvs[index] - left
+                localUvs[index + 1] = seed.canvasUvs[index + 1] - top
+            }
+            return ScaffoldMesh.RawMesh(
+                rig,
+                LayerTexture.packed(layer, placement, atlas).bind(localUvs),
+                seed.triangles.copyOf(),
+            )
+        }
+        val incoming = incomingNeutralByLayer[layer.source.id.raw]
+        if (incoming != null && incoming.positions.isNotEmpty() && incoming.indices.isNotEmpty()) {
+            val canvas = incoming.positions
+            val rig = if (headSpace == null) canvas.copyOf() else FloatArray(canvas.size).also { out ->
+                for (index in canvas.indices step 2) {
+                    val p = headSpace.toAligned(canvas[index], canvas[index + 1])
+                    out[index] = p.first
+                    out[index + 1] = p.second
+                }
+            }
+            return ScaffoldMesh.RawMesh(rig, incoming.uvs.copyOf(), incoming.indices.copyOf())
+        }
+        val built = RigBuilder.buildGridMesh(layer, frame, headSpace, config, cache, unitScale)
+        return ScaffoldMesh.RawMesh(
+            built.rigPositions,
+            LayerTexture.packed(layer, placement, atlas).bind(built.mesh.uvs),
+            built.mesh.indices,
+        )
+    }
+
     fun scaffoldSourceInputs(
         analysis: PipelineAnalysis,
         config: PipelineConfig,
@@ -168,13 +225,8 @@ internal object RigStaticSourceCollector {
             val space = context.headSpace.takeIf {
                 RigBuilder.inferredGroup(layer, context.analysis.anchors) == LayerGroup.HEAD
             }
-            val source = RigBuilder.buildGridMesh(
-                layer, unit, space, config, cache, MeshResolution.unitScale(config, context.analysis.source),
-            )
-            val raw = ScaffoldMesh.RawMesh(
-                source.rigPositions,
-                LayerTexture.packed(layer, placement, atlas).bind(source.mesh.uvs),
-                source.mesh.indices,
+            val raw = rawMeshFromSeedOrGrid(
+                layer, placement, atlas, unit, space, config, cache, unitScale, seeds,
             )
             val geometry = when (layer.semantic.tag) {
                 SemanticTag.EYEWHITE, SemanticTag.EYELASH -> ScaffoldMesh.Geometry.Eye(
@@ -256,6 +308,8 @@ internal object RigStaticSourceCollector {
         val moves = mapOf(Side.LEFT to "eye.L", Side.RIGHT to "eye.R").mapKeys { it.key.name }.mapValues { (_, feature) ->
             context.rigMoves(config, feature) { x, y -> space?.toAligned(x, y) ?: (x to y) }
         }
+        val seeds = io.github.psd2live.core.RigMeshSeed.layers(config.rigEdits)
+        val unitScale = MeshResolution.unitScale(config, context.analysis.source)
         val topology = LinkedHashMap<String, ScaffoldMeshContext.Material>()
         val targets = targetLayers.mapNotNull { (id, layerId) ->
             val layer = byLayer[layerId] ?: return@mapNotNull null
@@ -263,14 +317,9 @@ internal object RigStaticSourceCollector {
             val aligned = context.rigLayer(layer)
             val (parent, frame) = context.parentAndFrame(layer, config)
             topology.getOrPut(layerId) {
-                val mesh = RigBuilder.buildGridMesh(
-                    layer, frame, context.headSpaceFor(layer, config), config, cache,
-                    MeshResolution.unitScale(config, context.analysis.source),
-                )
-                val raw = ScaffoldMesh.RawMesh(
-                    mesh.rigPositions,
-                    LayerTexture.packed(layer, placement, atlas).bind(mesh.mesh.uvs),
-                    mesh.mesh.indices,
+                val raw = rawMeshFromSeedOrGrid(
+                    layer, placement, atlas, frame, context.headSpaceFor(layer, config),
+                    config, cache, unitScale, seeds,
                 )
                 ScaffoldMeshContext.Material(layerId, layerId, raw, ScaffoldMesh.Geometry.Zero)
             }
@@ -318,20 +367,17 @@ internal object RigStaticSourceCollector {
         val moves = mapOf(Side.LEFT to "eye.L", Side.RIGHT to "eye.R").mapKeys { it.key.name }.mapValues { (_, feature) ->
             context.rigMoves(config, feature) { x, y -> space?.toAligned(x, y) ?: (x to y) }
         }
+        val seeds = io.github.psd2live.core.RigMeshSeed.layers(config.rigEdits)
+        val unitScale = MeshResolution.unitScale(config, context.analysis.source)
         val topology = LinkedHashMap<String, ScaffoldMeshContext.Material>()
         val targets = targetLayers.mapNotNull { (id, layerId) ->
             val layer = byLayer[layerId]?.takeIf { it.semantic.tag != SemanticTag.IRIDES } ?: return@mapNotNull null
             val placement = requireNotNull(atlas.placementByLayerId[layerId]) { "Missing fitted lid atlas placement: $layerId" }
             val (parent, frame) = context.parentAndFrame(layer, config)
             topology.getOrPut(layerId) {
-                val mesh = RigBuilder.buildGridMesh(
-                    layer, frame, context.headSpaceFor(layer, config), config, cache,
-                    MeshResolution.unitScale(config, context.analysis.source),
-                )
-                val raw = ScaffoldMesh.RawMesh(
-                    mesh.rigPositions,
-                    LayerTexture.packed(layer, placement, atlas).bind(mesh.mesh.uvs),
-                    mesh.mesh.indices,
+                val raw = rawMeshFromSeedOrGrid(
+                    layer, placement, atlas, frame, context.headSpaceFor(layer, config),
+                    config, cache, unitScale, seeds,
                 )
                 ScaffoldMeshContext.Material(layerId, layerId, raw, ScaffoldMesh.Geometry.Zero)
             }
@@ -362,6 +408,8 @@ internal object RigStaticSourceCollector {
         val eyes = context.fittedEyes(config)?.rigs.orEmpty()
         val layers = context.analysis.layers.associateBy { it.source.id.raw }
         val tuning = config.rigTuning
+        val seeds = io.github.psd2live.core.RigMeshSeed.layers(config.rigEdits)
+        val unitScale = MeshResolution.unitScale(config, context.analysis.source)
         val measurements = targetLayers.mapNotNull { (target, layerId) ->
             val layer = layers[layerId] ?: return@mapNotNull null
             if (layer.semantic.tag != SemanticTag.IRIDES || layer.opaquePixels == 0) return@mapNotNull null
@@ -369,14 +417,9 @@ internal object RigStaticSourceCollector {
             val aligned = context.rigLayer(layer)
             val eye = eyes[aligned.semantic.side] ?: return@mapNotNull null
             val (parent, frame) = context.parentAndFrame(layer, config)
-            val source = RigBuilder.buildGridMesh(
-                layer, frame, context.headSpaceFor(layer, config), config, cache,
-                MeshResolution.unitScale(config, context.analysis.source),
-            )
-            val raw = ScaffoldMesh.RawMesh(
-                source.rigPositions,
-                LayerTexture.packed(layer, placement, atlas).bind(source.mesh.uvs),
-                source.mesh.indices,
+            val raw = rawMeshFromSeedOrGrid(
+                layer, placement, atlas, frame, context.headSpaceFor(layer, config),
+                config, cache, unitScale, seeds,
             )
             target to EyeSquashInputs(
                 aligned.semantic.side,
@@ -407,6 +450,8 @@ internal object RigStaticSourceCollector {
         val names = RigModules.BROW_SHAPE.takeIf {
             it.applies(RecipeSubject.of(context.analysis))
         }?.defines.orEmpty().map { tr(it.nameKey) }
+        val seeds = io.github.psd2live.core.RigMeshSeed.layers(frameConfig.rigEdits)
+        val unitScale = MeshResolution.unitScale(frameConfig, frameContext.analysis.source)
         val targets = targetLayers.mapNotNull { (target, layerId) ->
             val layer = layers[layerId]?.takeIf {
                 it.semantic.tag == SemanticTag.EYEBROW && it.semantic.role == null && it.opaquePixels > 0
@@ -414,14 +459,9 @@ internal object RigStaticSourceCollector {
             val fit = fits[layer.semantic.side] ?: return@mapNotNull null
             val placement = atlas.placementByLayerId[layerId] ?: return@mapNotNull null
             val (parent, frame) = frameContext.parentAndFrame(layer, frameConfig)
-            val source = RigBuilder.buildGridMesh(
-                layer, frame, frameContext.headSpaceFor(layer, frameConfig), frameConfig, cache,
-                MeshResolution.unitScale(frameConfig, frameContext.analysis.source),
-            )
-            val raw = ScaffoldMesh.RawMesh(
-                source.rigPositions,
-                LayerTexture.packed(layer, placement, atlas).bind(source.mesh.uvs),
-                source.mesh.indices,
+            val raw = rawMeshFromSeedOrGrid(
+                layer, placement, atlas, frame, frameContext.headSpaceFor(layer, frameConfig),
+                frameConfig, cache, unitScale, seeds,
             )
             val eye = eyes?.rigs?.get(fit.side)?.let { BrowShapeInputs.Eye(it.opening, it.fit.width) }
             target to BrowShapeInputs.Target(fit, eye, parent?.let { parentId(target, it.raw) }, frame, raw)
@@ -474,6 +514,8 @@ internal object RigStaticSourceCollector {
         val meshContext = if (meshConfig == scaffoldConfig) context else RigBuilder.rigContext(analysis, meshConfig, cache)
         val sourceParents = RigBuilder.faceTurnAndLean(context, effective, RigBuilder.stagesOf(cache)).associateBy { it.id }
         val parameters = RigBuilder.standardParameters(context, effective) + RigBuilder.moduleParameters(context, effective, emptyList())
+        val seeds = io.github.psd2live.core.RigMeshSeed.layers(meshConfig.rigEdits)
+        val unitScale = MeshResolution.unitScale(meshConfig, meshContext.analysis.source)
         val targets = targetLayers.mapNotNull { (id, layerId) ->
             val layer = layers[layerId]?.takeIf {
                 it.semantic.tag == SemanticTag.EYEBROW && it.semantic.role == null && it.opaquePixels > 0
@@ -481,14 +523,9 @@ internal object RigStaticSourceCollector {
             val fit = fits[layer.semantic.side] ?: return@mapNotNull null
             val placement = atlas.placementByLayerId[layerId] ?: return@mapNotNull null
             val (parent, frame) = frameContext.parentAndFrame(layer, frameEffective)
-            val data = RigBuilder.buildGridMesh(
-                layer, frame, frameContext.headSpaceFor(layer, frameEffective), meshConfig, cache,
-                MeshResolution.unitScale(meshConfig, meshContext.analysis.source),
-            )
-            val raw = ScaffoldMesh.RawMesh(
-                data.rigPositions,
-                LayerTexture.packed(layer, placement, atlas).bind(data.mesh.uvs),
-                data.mesh.indices,
+            val raw = rawMeshFromSeedOrGrid(
+                layer, placement, atlas, frame, frameContext.headSpaceFor(layer, frameEffective),
+                meshConfig, cache, unitScale, seeds,
             )
             val nativeBranch = generateSequence(parent) { sourceParents.getValue(it).parent }.map(sourceParents::getValue).toList()
             val native = PuppetModel(parameters, emptyList(), nativeBranch, emptyList(), emptyList(), null)
@@ -538,26 +575,19 @@ internal object RigStaticSourceCollector {
         val materials = LinkedHashMap<String, ScaffoldMeshContext.Material>()
         val targets = LinkedHashMap<String, NeckInputs.Target>()
         val canApply = context.analysis.layers.any { it.semantic.tag == SemanticTag.FACE && it.opaquePixels > 0 }
+        val seeds = io.github.psd2live.core.RigMeshSeed.layers(config.rigEdits)
+        val unitScale = MeshResolution.unitScale(config, context.analysis.source)
         if (canApply) for ((target, layerId) in targetLayers) {
             val layer = byLayer[layerId] ?: continue
             val canonical = primaryByLayer.getValue(layerId)
             val placement = atlas.placementByLayerId[layer.source.id.raw] ?: continue
             val (parent, frame) = context.parentAndFrame(layer, config)
             materials.getOrPut(canonical) {
-                val raw = RigBuilder.buildGridMesh(
-                    layer, Bounds(0f, 0f, 1f, 1f), null, config, cache,
-                    MeshResolution.unitScale(config, context.analysis.source),
+                val raw = rawMeshFromSeedOrGrid(
+                    layer, placement, atlas, Bounds(0f, 0f, 1f, 1f), null,
+                    config, cache, unitScale, seeds,
                 )
-                ScaffoldMeshContext.Material(
-                    canonical,
-                    layerId,
-                    ScaffoldMesh.RawMesh(
-                        raw.rigPositions,
-                        LayerTexture.packed(layer, placement, atlas).bind(raw.mesh.uvs),
-                        raw.mesh.indices,
-                    ),
-                    ScaffoldMesh.Geometry.Zero,
-                )
+                ScaffoldMeshContext.Material(canonical, layerId, raw, ScaffoldMesh.Geometry.Zero)
             }
             targets[target] = NeckInputs.Target(
                 canonical,
@@ -794,8 +824,8 @@ internal object RigStaticSourceCollector {
         )
         val canonicalMeshes = scaffoldContext.values.getValue("mesh_inputs").jsonObject.getValue("materials").jsonArray
             .mapTo(HashSet()) { it.jsonObject.getValue("id").jsonPrimitive.content }
-        val meshInputs = scaffoldMeshInputs(analysis, atlas, config, cache, primaryByLayer)
-        val scaffoldResource = meshInputs.resources.getValue("source_meshes")
+        val scaffoldResource = scaffoldContext.resources["source_meshes"]
+            ?: scaffoldMeshInputs(analysis, atlas, config, cache, primaryByLayer).resources.getValue("source_meshes")
         val frames = ScaffoldFramesContext.build(scaffoldContext.values.getValue("frames").jsonObject)
         val branches = ScaffoldBranchesContext.build(scaffoldContext.values.getValue("branches").jsonObject, frames)
         val legacyLayers = LinkedHashMap<String, EyeLegacyInputs.Layer>()
@@ -898,20 +928,17 @@ internal object RigStaticSourceCollector {
             eyeParts = config.recipe.eyeParts,
         ))
         val meshContext = if (meshConfig == config) context else RigBuilder.rigContext(analysis, meshConfig, cache, neutralScaffold = true)
+        val seeds = io.github.psd2live.core.RigMeshSeed.layers(meshConfig.rigEdits)
+        val unitScale = MeshResolution.unitScale(meshConfig, meshContext.analysis.source)
         val topology = LinkedHashMap<String, ScaffoldMeshContext.Material>()
         for ((_, layerId) in targetLayers) {
             val layer = byLayer[layerId]?.takeIf { it.semantic.tag == SemanticTag.EYEBROW && it.opaquePixels > 0 } ?: continue
             val placement = atlas.placementByLayerId[layerId] ?: continue
             val (_, frame) = frameContext.parentAndFrame(layer, frameConfig)
             topology.getOrPut(layerId) {
-                val mesh = RigBuilder.buildGridMesh(
-                    layer, frame, frameContext.headSpaceFor(layer, frameConfig), meshConfig, cache,
-                    MeshResolution.unitScale(meshConfig, meshContext.analysis.source),
-                )
-                val raw = ScaffoldMesh.RawMesh(
-                    mesh.rigPositions,
-                    LayerTexture.packed(layer, placement, atlas).bind(mesh.mesh.uvs),
-                    mesh.mesh.indices,
+                val raw = rawMeshFromSeedOrGrid(
+                    layer, placement, atlas, frame, frameContext.headSpaceFor(layer, frameConfig),
+                    meshConfig, cache, unitScale, seeds,
                 )
                 ScaffoldMeshContext.Material(primaryByLayer.getValue(layerId), layerId, raw, ScaffoldMesh.Geometry.Zero)
             }
@@ -1459,7 +1486,7 @@ internal object RigStaticSourceCollector {
         val axisX = fit?.axisX ?: 1f
         val axisY = fit?.axisY ?: 0f
         val width = fit?.width ?: mouthBox.width.coerceAtLeast(1f)
-        val opening = fit?.opening ?: mouthBox.height.coerceAtLeast(1f)
+        val opening = fit?.opening ?: (mouthBox.height / width).coerceAtLeast(0.05f)
         val chin = fitted?.chin ?: 0.6f
         val reach = if (config.recipe.base("mouth") === io.github.psd2live.document.RigModules.MOUTH_FITTED) {
             config.recipe.baseValue("mouth", "reach") / 100f
@@ -1474,12 +1501,25 @@ internal object RigStaticSourceCollector {
                 }
             }
         }
+        val seeds = io.github.psd2live.core.RigMeshSeed.layers(config.rigEdits)
+        val unitScale = MeshResolution.unitScale(config, context.analysis.source)
         val raw = ScaffoldMeshContext.capture(targetLayers.values.distinctBy { it.source.id }.map { layer ->
-            val data = RigBuilder.fittedMouthSourceMesh(layer, context, config, atlas, cache)
+            val layerId = layer.source.id.raw
+            val placement = atlas.placementByLayerId[layerId]
+            val rawMesh = if (placement != null && layerId in seeds) {
+                val (_, frame) = context.parentAndFrame(layer, config)
+                rawMeshFromSeedOrGrid(
+                    layer, placement, atlas, frame, context.headSpaceFor(layer, config),
+                    config, cache, unitScale, seeds,
+                )
+            } else {
+                val data = RigBuilder.fittedMouthSourceMesh(layer, context, config, atlas, cache)
+                io.github.psd2live.algorithms.binding.ScaffoldMesh.RawMesh(data.rigPositions, data.mesh.uvs, data.mesh.indices)
+            }
             ScaffoldMeshContext.Material(
-                primaryByLayer.getValue(layer.source.id.raw),
-                layer.source.id.raw,
-                io.github.psd2live.algorithms.binding.ScaffoldMesh.RawMesh(data.rigPositions, data.mesh.uvs, data.mesh.indices),
+                primaryByLayer.getValue(layerId),
+                layerId,
+                rawMesh,
                 io.github.psd2live.algorithms.binding.ScaffoldMesh.Geometry.Zero,
             )
         })

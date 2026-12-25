@@ -29,8 +29,14 @@ class MouthJawAlgorithm : ReadingModifierAlgorithmPlugin {
             config = scaffold.config, outputAliases = scaffold.outputAliases, plugin = scaffold.plugin)
         val targets = context.values.getValue("targets").jsonObject
         val raw = ScaffoldMeshContext.decodeRawMeshes(context.resources.getValue("source_meshes"), checkpoint)
-        val (originX, originY, axisX, axisY, width) = context.values.getValue("fit").jsonArray.map { it.jsonPrimitive.float }
-        val opening = context.values.getValue("fit").jsonArray[5].jsonPrimitive.float
+        val (capturedOriginX, capturedOriginY, capturedAxisX, capturedAxisY, capturedWidth) =
+            context.values.getValue("fit").jsonArray.map { it.jsonPrimitive.float }
+        val capturedOpening = context.values.getValue("fit").jsonArray[5].jsonPrimitive.float
+        val landmarks = BindingLandmarks.of(input)
+        val (originX, originY, axisX, axisY, width, opening) = BindingLandmarks.resolveMouthJawFit(
+            capturedOriginX, capturedOriginY, capturedAxisX, capturedAxisY, capturedWidth, capturedOpening,
+            landmarks = landmarks,
+        )
         val chin = context.values.getValue("chin").jsonPrimitive.float
         val reach = context.values.getValue("reach").jsonPrimitive.float
         val share = instance.config["values"]?.jsonObject?.get("share")?.jsonPrimitive?.float ?: 15f
@@ -47,17 +53,27 @@ class MouthJawAlgorithm : ReadingModifierAlgorithmPlugin {
             val source = raw.getValue(id)
             val mesh = requireNotNull(input.mesh(id))
             val geometry = requireNotNull(mesh.geometry)
-            val points = mouthSourcePoints(source, geometry, checkpoint)
             val (left, top, right, bottom) = target.getValue("frame").jsonArray.map { it.jsonPrimitive.float }
             val frame = Bounds(left, top, right, bottom)
             val invW = 1f / (right - left).coerceAtLeast(1e-4f)
             val invH = 1f / (bottom - top).coerceAtLeast(1e-4f)
             val nose = target.getValue("nose").jsonPrimitive.boolean
             val canonicalParent = target.getValue("parent").jsonPrimitive.contentOrNull
-            val positions = mouthLayerPositions(points, frame, canonicalParent, checkpoint)
             val parent = canonicalParent?.let { ScaffoldBinding.deformerId(structure, id, it) }
-            val rawGeometry = MeshGeometry(Floats.wrap(positions), Floats.wrap(source.atlasUvs), Ints.wrap(source.triangles))
-            val preserved = mesh.parent != parent || geometry != rawGeometry
+            val directParent = BindingWrap.isDirectParent(mesh.parent, parent)
+            val rawPositions0 = mouthLayerPositions(source.rigPositions, frame, canonicalParent, checkpoint)
+            val rawGeometry0 = MeshGeometry(Floats.wrap(rawPositions0), Floats.wrap(source.atlasUvs), Ints.wrap(source.triangles))
+            val points = when {
+                directParent && geometry == rawGeometry0 -> source.rigPositions
+                BindingWrap.hasAncestor(input, mesh.parent, parent) && geometry.uvs == Floats.wrap(source.atlasUvs) ->
+                    IncomingRigMesh.rigPositionsThroughCarrier(input, mesh, frame, parent, checkpoint = checkpoint)
+                else -> mouthSourcePoints(source, geometry, checkpoint)
+            }
+            val positions = if (points === source.rigPositions) rawPositions0
+                else mouthLayerPositions(points, frame, canonicalParent, checkpoint)
+            val rawGeometry = if (points === source.rigPositions) rawGeometry0
+                else MeshGeometry(Floats.wrap(positions), Floats.wrap(source.atlasUvs), Ints.wrap(source.triangles))
+            val preserved = !directParent || geometry != rawGeometry
             require(mesh.shapes.none { it.parameter == open.id }) { "Mouth jaw v2 requires an unedited openness track: $id" }
             val rest: (String) -> Float = { defaults[it] ?: 0f }
             val order = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, rest)
@@ -125,6 +141,10 @@ class MouthJawAlgorithm : ReadingModifierAlgorithmPlugin {
                     is Deformer.Rotation -> it.copy(shapes = emptyList())
                 }
             })
+            // Contract note (MouthJawCompositionTest): ParamMouthOpenY jaw drop is folded directly
+            // into mesh.offsets (or a fitted carrier warp on dense grids > 256 cells) so coupled
+            // grids and capture-share deltas compose against meshGridDefaultDeltas without
+            // retyping ParamMouthOpenY as a blend-shape parameter.
             val lowered = BlendShapeLowering({ _, name -> name }, checkpoint).lawful(candidate)
             val added = lowered.deformers.drop(candidate.deformers.size)
             val remap = ModelIdRemap(deformers = added.associate {

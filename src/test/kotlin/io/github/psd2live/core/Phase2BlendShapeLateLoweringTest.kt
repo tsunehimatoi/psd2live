@@ -508,4 +508,89 @@ class Phase2BlendShapeLateLoweringTest {
 			)
 		}
 	}
+
+	@Test
+	fun faceDepthTurnAndMouthModulesDeferMidStackLoweringWithP2lrtAndCubismParity() {
+		val mouthed = Characters.mouthed()
+		val config = RigModifierPipeline.ordinaryConfig(mouthed.rawConfig())
+		val analysis = CharacterAnalyzer.analyze(mouthed.source, config)
+		val atlas = AtlasLayout.pack(analysis.layers, config)
+		val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
+		val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
+		val baseIr = RigIrMapper.toIr(ordinary.puppet)
+
+		val stack = RigModifierStack()
+			.add("rig.scaffold", 2, targets, id = "structure")
+			.add("face/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "face_base")
+			.add("body/legacy", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "body_base")
+			.add("mouth/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "mouth_base")
+			.add("mouth.outline", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "mouth_outline")
+			.add("mouth.capture", 2, targets, buildJsonObject { put("scaffold", "structure"); put("base", "mouth_base") }, id = "mouth_capture")
+			.add("mouth.interior-depth", 2, targets, buildJsonObject {
+				put("scaffold", "structure")
+				put("base", "mouth_base")
+				putJsonObject("dependencies") { put("face/legacy", "face_base") }
+			}, id = "mouth_depth")
+
+		val source = RigModifierSource(
+			analysis = analysis,
+			atlas = atlas,
+			config = config.copy(rigEdits = RigEditOverlay(modifierStack = stack.toJson())),
+			layersByMesh = ordinary.layerIdByDrawableId,
+			materialBase = ordinary.puppet,
+		)
+		val evaluated = RigModifierAlgorithms.evaluator(source, stack).evaluate(baseIr, stack, isolateFailures = true)
+		for (entry in evaluated.entries) {
+			assertEquals(
+				ModifierStatus.ACTIVE,
+				entry.status,
+				"Stage ${entry.instance.type} (${entry.instance.id}) failed: ${entry.error}\n${entry.errorDetails}",
+			)
+		}
+
+		// Mid-stack IR retains native additive head/mouth shapes with zero mid-stack carrier warps
+		val midIr = evaluated.rig
+		assertTrue(
+			midIr.deformers.none { it.id.contains("mouth_capture") || it.id.contains("mouth_depth") || it.id.contains("face_base") },
+			"Deferred face/mouth bindings must not inject mid-stack carrier warps: ${midIr.deformers.map { it.id }}",
+		)
+		val cubismIr = CubismBlendShapes.lawfulIr(midIr)
+		AlgorithmResultValidation.validate(cubismIr)
+		val moc3Bundle = Moc3Target.bundle(cubismIr, ExportOptions("p1-mouth-face-late-lowering"))
+		assertTrue(
+			moc3Bundle.report.notices.none { notice ->
+				notice is ExportNotice.UnsupportedChange &&
+					notice.reason is ExportNoticeReason.BlendShapeOnNormalParameter
+			},
+			"Cubism export must emit zero BlendShapeOnNormalParameter notices: ${moc3Bundle.report.notices}",
+		)
+
+		val pose = mapOf(
+			"ParamAngleX" to 22f,
+			"ParamAngleY" to -12f,
+			"ParamMouthOpenY" to 0.7f,
+			"ParamMouthForm" to 0.5f,
+			"ParamMouthPressLipOpen" to 0.8f,
+		)
+		val nativeEval = IrDeformationEvaluator.evaluate(midIr, pose)
+		val cubismEval = IrDeformationEvaluator.evaluate(cubismIr, pose)
+		for (mesh in midIr.meshes) {
+			if (mesh.geometry == null) continue
+			val nativePos = assertNotNull(nativeEval.worldPositions[mesh.id])
+			val loweredPos = assertNotNull(cubismEval.worldPositions[mesh.id])
+			assertEquals(nativePos.size, loweredPos.size)
+			for (i in nativePos.indices) {
+				assertTrue(
+					abs(nativePos[i] - loweredPos[i]) < 1.25f,
+					"Mesh ${mesh.id} coord $i diverged between native p2lrt (${nativePos[i]}) and lowered Cubism (${loweredPos[i]})",
+				)
+			}
+			assertEquals(
+				nativeEval.opacity.getValue(mesh.id),
+				cubismEval.opacity.getValue(mesh.id),
+				0.02f,
+				"Opacity diverged for ${mesh.id}",
+			)
+		}
+	}
 }

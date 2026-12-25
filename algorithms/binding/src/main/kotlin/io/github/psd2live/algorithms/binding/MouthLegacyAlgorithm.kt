@@ -31,10 +31,17 @@ class MouthLegacyAlgorithm : ChangingModifierAlgorithmPlugin {
         val live by lazy {
             input.copy(parameters = input.parameters + added, meshes = input.meshes.filter { it.id in targets && it.id in captured.layers })
         }
+        val landmarks = BindingLandmarks.of(input)
         val changes = instance.targets.mapNotNull { target ->
             checkpoint()
             val before = meshes.getValue(target.id)
-            val layer = captured.layers[target.id] ?: return@mapNotNull null
+            val capturedLayer = captured.layers[target.id] ?: return@mapNotNull null
+            val liveBounds = BindingLandmarks.resolveMeshBounds(capturedLayer.bounds, target.id, landmarks)
+            val liveAperture = if (capturedLayer.tag in MouthLegacyInputs.OPEN_TAGS) {
+                BindingLandmarks.resolveMouthAperture(capturedLayer.aperture, landmarks)
+            } else capturedLayer.aperture
+            val layer = if (liveBounds == capturedLayer.bounds && liveAperture == capturedLayer.aperture) capturedLayer
+                else capturedLayer.copy(bounds = liveBounds, aperture = liveAperture)
             val actual = live.meshes.single { it.id == target.id }
             val grid = if (layer.tag in MouthLegacyInputs.OPEN_TAGS && actual.geometry != null) {
                 val raw = sources.getValue(layer.canonical)
@@ -42,12 +49,12 @@ class MouthLegacyAlgorithm : ChangingModifierAlgorithmPlugin {
                 val authoredMesh = requireNotNull(actual.geometry)
                 val originalMesh = requireNotNull(original.geometry)
                 val parent = original.parent?.let { ScaffoldBinding.deformerId(scaffold, target.id, it) }
-                val desired = geometry(raw.rigPositions, layer, captured.motion, checkpoint)
-                val unchanged = actual.parent == parent &&
+                val unchanged = BindingWrap.isDirectParent(actual.parent, parent) &&
                     authoredMesh.positions == originalMesh.positions &&
                     authoredMesh.indices == originalMesh.indices &&
                     authoredMesh.uvs == originalMesh.uvs &&
                     before.offsets == original.offsets
+                val desired = geometry(raw.rigPositions, layer, captured.motion, checkpoint)
                 if (unchanged) desired else {
                     val vertices = correspondence(originalMesh, authoredMesh, checkpoint)
                     val baseline = neutral.copy(meshes = listOf(original), canvas = live.canvas)

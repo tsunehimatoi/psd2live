@@ -89,20 +89,10 @@ class EyeSquashAlgorithm : ReadingModifierAlgorithmPlugin {
             else (value - source.frame.top) / source.frame.height.coerceAtLeast(1e-4f)
         }
         val positions = Floats.wrap(original)
-        if (mesh.parent == source.parent && mesh.offsets == before && mesh.shapes.isEmpty())
+        if (BindingWrap.isDirectParent(mesh.parent, source.parent) && mesh.offsets == before && mesh.shapes.isEmpty())
             return after
         val liveBranch = input.parentsOfMesh(mesh.id)
-        val canonicalBranch = buildList {
-            val seen = hashSetOf<String>()
-            var parent = source.parent
-            while (parent != null) {
-                checkpoint()
-                require(seen.add(parent)) { "Cyclic canonical iris parent chain" }
-                val deformer = requireNotNull(input.deformer(parent)) { "Missing canonical iris parent: $parent" }
-                add(deformer)
-                parent = deformer.parent
-            }
-        }
+        val canonicalBranch = BindingWrap.branchFrom(input, source.parent, checkpoint)
         val parameters = input.parameters
         val current = RigIR(input.canvas, parameters, deformers = liveBranch, meshes = listOf(mesh))
         val canonical = mesh.copy(parent = source.parent, geometry = geometry.copy(positions = positions),

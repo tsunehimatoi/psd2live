@@ -14,7 +14,12 @@ object MouthOutlineOwner {
 
     /** This is a source parent ID, before scaffold aliases are applied. */
     fun headOnMesh(canonicalParent: String?, fittedFaceCarries: Boolean = false): Boolean =
-        canonicalParent?.startsWith("DeformMouthShape") != true && !fittedFaceCarries
+        !BindingWrap.hasAncestorWithPrefix(emptyMap<String, String?>(), canonicalParent, "DeformMouthShape") &&
+            !fittedFaceCarries
+
+    /** Ancestor-aware check for rigs where an intermediate wrapper sits under `DeformMouthShape*`. */
+    fun headOnMesh(parents: Map<String, String?>, parentId: String?, fittedFaceCarries: Boolean = false): Boolean =
+        !BindingWrap.hasAncestorWithPrefix(parents, parentId, "DeformMouthShape") && !fittedFaceCarries
 
     fun mesh(
         contour: MouthContour.Contour,

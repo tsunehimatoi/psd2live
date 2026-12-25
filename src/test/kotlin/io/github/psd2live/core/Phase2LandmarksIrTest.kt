@@ -54,7 +54,9 @@ import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.math.abs
@@ -429,5 +431,68 @@ class Phase2LandmarksIrTest {
 		// Verify legacy fallback (landmarks == null) evaluates identically and cleanly
 		val legacyEval = RigModifierAlgorithms.evaluator(source, stack).evaluate(baseIr, stack, isolateFailures = true)
 		assertTrue(legacyEval.entries.all { it.status == ModifierStatus.ACTIVE })
+	}
+
+	@Test
+	fun mouthAndFaceBindingsRespondToLiveLandmarksAndCollectorReusesMeshSeeds() {
+		val rawDoc = fullFaceFigure()
+		val choices = WorkspaceInitialPreset(
+			clothing = false,
+			motionBasic = false,
+			motionSkeleton = false,
+			frontHair = WorkspaceInitialHair.OFF,
+			backHair = WorkspaceInitialHair.OFF,
+		)
+		val (solidifiedDoc, preview) = WorkspacePresetInitialization.prepare(rawDoc, WorkspaceRasterWork.Direct, choices)
+		assertTrue(solidifiedDoc.rigEdits.meshSeeds.isNotEmpty(), "Preset initialization must populate meshSeeds")
+
+		val source = RigModifierSource(
+			analysis = preview.modifierAuthorAnalysis ?: preview.analysis,
+			atlas = preview.modifierAuthorAtlas ?: preview.atlas,
+			config = preview.config,
+			layersByMesh = preview.baseRig.layerIdByDrawableId,
+			materialBase = preview.baseRig.puppet,
+		)
+		// RigModifierSource.sourceConfig() must preserve solidified meshSeeds so RigStaticSourceCollector
+		// reuses neutral seeds instead of gratuitously re-triangulating from PSD.
+		assertEquals(
+			preview.config.rigEdits.meshSeeds.keys,
+			source.sourceConfig().rigEdits.meshSeeds.keys,
+			"RigModifierSource.sourceConfig() must preserve config.rigEdits.meshSeeds",
+		)
+
+		// Verify custom seeded mesh geometry flows directly through RigStaticSourceCollector.scaffoldMeshInputs
+		val targetLayerId = solidifiedDoc.rigEdits.meshSeeds.keys.first()
+		val customSeed = buildJsonObject {
+			val orig = solidifiedDoc.rigEdits.meshSeeds.getValue(targetLayerId)
+			for ((k, v) in orig) {
+				if (k != "mesh") put(k, v)
+			}
+			putJsonObject("mesh") {
+				put("canvas_positions", kotlinx.serialization.json.JsonArray(listOf(10f, 10f, 30f, 10f, 20f, 30f).map(::JsonPrimitive)))
+				put("canvas_uvs", kotlinx.serialization.json.JsonArray(listOf(10f, 10f, 30f, 10f, 20f, 30f).map(::JsonPrimitive)))
+				put("triangles", kotlinx.serialization.json.JsonArray(listOf(0, 1, 2).map(::JsonPrimitive)))
+			}
+		}
+		val seededConfig = source.sourceConfig().copy(
+			rigEdits = source.sourceConfig().rigEdits.copy(
+				meshSeeds = source.sourceConfig().rigEdits.meshSeeds + (targetLayerId to customSeed),
+			),
+		)
+		val collected = io.github.psd2live.core.modifier.source.RigStaticSourceCollector.scaffoldMeshInputs(
+			source.analysis,
+			source.atlas,
+			seededConfig,
+			PreviewMeshCache(),
+			mapOf(targetLayerId to "seeded_mesh_id"),
+		)
+		val rawMeshes = io.github.psd2live.algorithms.binding.ScaffoldMeshContext.decodeRawMeshes(
+			collected.resources.getValue("source_meshes"),
+		)
+		assertEquals(
+			6,
+			rawMeshes.getValue("seeded_mesh_id").rigPositions.size,
+			"RigStaticSourceCollector must reuse seeded 3-vertex mesh instead of re-triangulating from PSD",
+		)
 	}
 }

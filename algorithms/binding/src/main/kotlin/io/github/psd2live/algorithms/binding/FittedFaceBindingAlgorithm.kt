@@ -49,7 +49,8 @@ object FittedFaceBindingAlgorithm : ChangingModifierAlgorithmPlugin {
         }
         val before = ModelIdRemap(deformers = live.entries.associate { (canonical, actual) -> actual to canonical }).model(input)
         require(before.parameters.none { p -> angles.any { it.id == p.id } })
-        val bound = LegacyFaceBinding.bind(before, base.measurements, base.tuning, base.strength, angles,
+        val liveMeasurements = BindingLandmarks.resolveLegacyFaceMeasurements(base.measurements, BindingLandmarks.of(before))
+        val bound = LegacyFaceBinding.bind(before, liveMeasurements, base.tuning, base.strength, angles,
             base.folderLabel, checkpoint, folderId)
         val targets = instance.targets.mapTo(linkedSetOf()) { it.id }
         val turned = DepthTurnAlgorithm().project(bound, targets, turn, checkpoint)

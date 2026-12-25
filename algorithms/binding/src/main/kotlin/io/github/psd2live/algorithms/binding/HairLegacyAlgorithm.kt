@@ -64,12 +64,12 @@ class HairLegacyAlgorithm : ChangingModifierAlgorithmPlugin {
                 val anchor = carrier.parent
                 fun projected(grid: KeyGrid<LatticePoints>): Deformer.Warp {
                     val canonical = actual.copy(parent = anchor, lattice = grid, shapes = emptyList())
-                    return if (actual.parent == anchor) canonical else BindingFrames.reparent(model, sample, canonical,
-                        anchor, actual.parent, instance.outputId("$id/frame"), checkpoint)
+                    return BindingWrap.reparentSafely(model, sample, canonical, anchor, actual.parent,
+                        instance.outputId("$id/frame"), checkpoint)
                 }
                 val before = projected(carrier.before)
                 val after = projected(carrier.after)
-                if (actual.parent == anchor && actual.shapes.isEmpty() && actual == before) nativeCarriers += carrierId
+                if (BindingWrap.isDirectParent(actual.parent, anchor) && actual.shapes.isEmpty() && actual == before) nativeCarriers += carrierId
                 val merged = actual.copy(lattice = BindingMerge.warpDelta(actual.lattice, before.lattice,
                     after.lattice, defaults, checkpoint))
                 val result = merged.copy(shapes = WarpBlendResidual.warp(model, model, model, actual, before, after,
@@ -86,15 +86,9 @@ class HairLegacyAlgorithm : ChangingModifierAlgorithmPlugin {
         for ((id, target) in captured.targets) {
             checkpoint()
             val sample = drawables.getValue(id)
-            val visited = hashSetOf<String>()
-            var parent = sample.parent
-            while (parent != null && parent !in movedAtRest) {
-                require(visited.add(parent)) { "Cyclic legacy hair parent branch" }
-                parent = original.getValue(parent).parent
-            }
-            if (parent == null) continue
+            if (!BindingWrap.hasAnyAncestor(original, sample.parent, movedAtRest)) continue
             val geometry = sample.geometry ?: continue
-            val native = sample.parent == (target.sway ?: target.follow) &&
+            val native = BindingWrap.isDirectParent(sample.parent, target.sway ?: target.follow) &&
                 sample.offsets == null && sample.shapes.isEmpty() &&
                 target.follow in nativeCarriers &&
                 (target.sway == null || target.sway in nativeCarriers) &&

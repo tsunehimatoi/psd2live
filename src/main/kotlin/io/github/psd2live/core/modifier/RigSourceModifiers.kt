@@ -98,9 +98,17 @@ internal class RigModifierSource(
         mouthThickness = outline?.let { RigLegacyBindings.values(it)["thickness"] } ?: 1.5f,
         mouthColor = outline?.let(RigLegacyBindings::outlineColor))
 
+    private val seedJournalEntries by lazy {
+        config.rigEdits.authoringJournal.filter { it["op"]?.jsonPrimitive?.contentOrNull == RigMeshSeed.OP }
+    }
+
     internal fun sourceConfig() = RigModifierPipeline.ordinaryConfig(config).copy(meshOnly = false, generateDeformers = true,
         deferRig = false, rigPendingLayerIds = emptySet(), parentOverrides = emptyMap(),
-        rigEdits = RigEditOverlay(splitDrawableIds = primaryByLayer))
+        rigEdits = RigEditOverlay(
+            splitDrawableIds = primaryByLayer,
+            meshSeeds = config.rigEdits.meshSeeds,
+            authoringJournal = seedJournalEntries,
+        ))
 
     private data class Template(val model: PuppetModel, val chains: List<RigModifierChains.Binding>)
     private val templates = HashMap<Map<String, JsonObject>, Template>()
@@ -860,8 +868,18 @@ internal class RigModifierSource(
     }
 
     private fun outfitMeshContext(instance: RigModifierInstance): ModifierAlgorithmContext {
-        val targetLayers = instance.targets.mapNotNull { layersByMesh[it.id] }.distinct().associateWith { it }
-        val meshes = RigBuilder.scaffoldMeshInputs(analysis, atlas, sourceConfig(), meshCache, targetLayers)
+        val scaffold = provider(instance)
+        val allMeshes = io.github.psd2live.algorithms.binding.ScaffoldMeshContext.decodeRawMeshes(
+            sourceScaffoldContext(scaffold).resources.getValue("source_meshes"),
+        )
+        val materials = instance.targets.mapNotNull { layersByMesh[it.id] }.distinct().mapNotNull { layerId ->
+            val canonical = primaryByLayer[layerId] ?: return@mapNotNull null
+            val raw = allMeshes[canonical] ?: return@mapNotNull null
+            io.github.psd2live.algorithms.binding.ScaffoldMeshContext.Material(
+                layerId, layerId, raw, io.github.psd2live.algorithms.binding.ScaffoldMesh.Geometry.Zero,
+            )
+        }
+        val meshes = io.github.psd2live.algorithms.binding.ScaffoldMeshContext.capture(materials)
             .resources.getValue("source_meshes")
         return ModifierAlgorithmContext(resources = mapOf("source_meshes" to meshes))
     }
@@ -1246,7 +1264,16 @@ internal class RigModifierSource(
         val targetLayers = instance.targets.mapNotNull { t -> layersByMesh[t.id]?.let { layersById[it] }?.let { t.id to it } }.toMap()
         val thickness = instance.config["values"]?.jsonObject?.get("thickness")?.jsonPrimitive?.floatOrNull ?: 1.5f
         val color = instance.config["color"]?.jsonPrimitive?.intOrNull
-        val outlineConfig = activeRecipeConfig(instance).copy(mouthOutlineEnabled = true, mouthThickness = thickness, mouthColor = color)
+        val outlineConfig = activeRecipeConfig(instance).let {
+            it.copy(
+                mouthOutlineEnabled = true,
+                mouthThickness = thickness,
+                mouthColor = color,
+                // Outline lip ribbons derive perimeter columns from the unseeded source contour
+                // so they stay topology-locked with CliMouthOutlinePresentation.
+                rigEdits = it.rigEdits.copy(meshSeeds = emptyMap()),
+            )
+        }
         val outlineRigContext by lazy { RigBuilder.rigContext(analysis, outlineConfig, meshCache) }
         val owners = targetLayers.mapNotNull { (id, layer) ->
             if (layer.semantic.tag !in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN) || layer.semantic.role != null) null

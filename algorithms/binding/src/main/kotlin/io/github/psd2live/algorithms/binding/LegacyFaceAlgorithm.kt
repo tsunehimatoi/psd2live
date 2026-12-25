@@ -21,9 +21,10 @@ class LegacyFaceAlgorithm : ChangingModifierAlgorithmPlugin {
             val limit = when (i) { 0 -> 30f; 1 -> 20f; else -> 30f }
             Parameter(id, base.parameterLabels[i], -limit, limit, 0f)
         }
+        val liveMeasurements = BindingLandmarks.resolveLegacyFaceMeasurements(base.measurements, BindingLandmarks.of(input))
         val bound = LegacyFaceBinding.bind(
             before = input,
-            source = base.measurements,
+            source = liveMeasurements,
             tuning = base.tuning,
             strength = base.strength,
             angleParameters = angles,

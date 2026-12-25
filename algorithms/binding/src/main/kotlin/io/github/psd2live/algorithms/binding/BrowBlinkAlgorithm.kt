@@ -68,10 +68,11 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
             val mesh = requireNotNull(input.mesh(id)) { "Brow blink v2 requires the fitted source mesh: $id" }
             val geometry = requireNotNull(mesh.geometry) { "Brow blink v2 requires source mesh geometry: $id" }
             val frame = target.frame
-            require(mesh.parent == target.parent && geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
+            require(BindingWrap.hasAncestor(input, mesh.parent, target.parent) &&
+                geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
                 "Brow blink v2 requires the fitted source mesh and parent frame: $id"
             }
-            val rigPositions = IncomingRigMesh.rigPositions(mesh, frame, target.parent, checkpoint)
+            val rigPositions = IncomingRigMesh.rigPositionsThroughCarrier(input, mesh, frame, target.parent, checkpoint = checkpoint)
             val shape = providers.lastOrNull { it.capability == "brow.shape" }
             val strength = shape?.let { knob(it.config, "strength", 100f, 0f..200f) } ?: 1f
             val fit = BindingLandmarks.resolveBrowFit(target.fit, id, target.raw.rigPositions, landmarks)
@@ -82,41 +83,88 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
             val fittedAxes = rig.gridAxes(height, angle)
             val retainsFittedAxes = fittedAxes.all { axis -> mesh.offsets?.axes?.contains(axis) == true }
             require(retainsFittedAxes && mesh.offsets?.axes?.none { it.parameter == open || it.parameter == smile } == true &&
-                mesh.channels.isEmpty() && mesh.shapes.all { it.parameter in setOf("ParamBrow${suffix}X", "ParamBrow${suffix}Form", "ParamBrow${suffix}Spring") }) {
+                mesh.channels.isEmpty() && mesh.shapes.all {
+                    it.parameter in setOf(
+                        "ParamBrow${suffix}X", "ParamBrow${suffix}Form", "ParamBrow${suffix}Spring",
+                        "ParamAngleX", "ParamAngleY", "ParamAngleZ",
+                    )
+                }) {
                 "Brow blink v2 requires fitted height and angle axes without existing blink or drawing tracks: $id"
             }
-            val lid = smile?.takeIf { smileParam?.blend != true }?.let { parameter ->
+            smile?.takeIf { smileParam?.blend != true }?.let { parameter ->
                 requireNotNull(requireNotNull(smileProvider).targets.asSequence().mapNotNull { input.mesh(it.id) }
                     .firstOrNull { other -> other.offsets?.axes?.any { it.parameter == parameter } == true }) {
                     "Brow blink v2 requires an upstream lid grid keyed by $parameter"
                 }
             }
-            val parent = mesh.parent?.let(input::deformer)
-            val model = RigIR(input.canvas, input.parameters, meshes = listOfNotNull(mesh, lid?.copy(shapes = emptyList())),
-                deformers = listOfNotNull(parent))
-            val blink = rig.blinkShapes(rigPositions, frame, open, openParam.max, smile).map { binding ->
+            val rawBlink = rig.blinkShapes(rigPositions, frame, open, openParam.max, smile).map { binding ->
                 binding.copy(shapes = binding.shapes.map { form -> form?.let {
                     MeshShape(it.deltas, mesh.drawOrder, mesh.opacity, mesh.multiply, mesh.screen)
                 } })
             }
-            var carrierRequested = false
-            val lowering = BlendShapeLowering({ _, _ -> carrierRequested = true; names.getValue(id).jsonPrimitive.content }, checkpoint)
-            val candidate = model.copy(meshes = listOf(mesh.copy(shapes = mesh.shapes + blink)) + model.meshes.drop(1),
-                deformers = model.deformers.map { deformer ->
-                    when (deformer) {
-                        is Deformer.Warp -> deformer.copy(shapes = emptyList())
-                        is Deformer.Rotation -> deformer.copy(shapes = emptyList())
-                    }
-                })
-            val lowered = lowering.lawful(candidate)
-            val next = if (carrierRequested) {
-                mesh.copy(shapes = mesh.shapes + blink)
-            } else {
-                lowered.meshes.first()
+            val blink = if (BindingWrap.isDirectParent(mesh.parent, target.parent)) rawBlink else {
+                val positions = mouthLayerPositions(rigPositions, frame, target.parent, checkpoint)
+                mouthProjectShapes(input, input.parameters, mesh, target.parent, target.parent,
+                    rigPositions, positions, frame, null, rawBlink, checkpoint)
             }
+            // Fold ordinary blink/smile axes directly into mesh.offsets when within the 256-cell /
+            // 120k-value budget (honoring BrowBlinkAlgorithmTest & BrowIrDrivenBindingTest), and
+            // defer dense grids cleanly to native additive mesh.shapes without mid-stack carriers.
+            val next = foldBlinkIntoOffsetsOrDefer(input, mesh, blink, geometry.positions.size, checkpoint)
             ModifierObjectUpdate(mesh, next).takeIf { mesh != next }
         }
         return ModifierModelChanges(meshes = ModifierObjectChanges(updated = updates))
+    }
+
+    private fun foldBlinkIntoOffsetsOrDefer(
+        input: ModifierEvaluationInput,
+        mesh: Mesh,
+        blink: List<BlendBinding<MeshShape>>,
+        positionFloats: Int,
+        checkpoint: () -> Unit,
+    ): Mesh {
+        val (keepBlend, foldOrdinary) = blink.partition { input.parameter(it.parameter)?.blend == true }
+        if (foldOrdinary.isEmpty()) return mesh.copy(shapes = mesh.shapes + blink)
+        val baseGrid = mesh.offsets ?: KeyGrid(emptyList(), listOf(KeyCell(Ints.Empty, MeshOffsets(Floats.wrap(FloatArray(positionFloats))))))
+        val newAxes = baseGrid.axes + foldOrdinary.map { KeyAxis(it.parameter, it.keys) }
+        var totalCells = 1L
+        for (axis in newAxes) {
+            totalCells *= axis.keys.size.toLong()
+            if (totalCells > MAX_FOLD_CELLS) return mesh.copy(shapes = mesh.shapes + blink)
+        }
+        if (totalCells * positionFloats.toLong() > MAX_FOLD_VALUES) {
+            return mesh.copy(shapes = mesh.shapes + blink)
+        }
+        val addedAxisSizes = IntArray(foldOrdinary.size) { foldOrdinary[it].keys.size }
+        var addedCombos = 1
+        for (s in addedAxisSizes) addedCombos *= s
+        val foldedCells = ArrayList<KeyCell<MeshOffsets>>(totalCells.toInt())
+        val extraCoord = IntArray(foldOrdinary.size)
+        for (combo in 0 until addedCombos) {
+            var rem = combo
+            for (a in foldOrdinary.indices) {
+                extraCoord[a] = rem % addedAxisSizes[a]
+                rem /= addedAxisSizes[a]
+            }
+            for (cell in baseGrid.cells) {
+                checkpoint()
+                val baseDeltas = cell.form.deltas.shared()
+                val combined = baseDeltas.copyOf()
+                for (a in foldOrdinary.indices) {
+                    val shape = foldOrdinary[a].shapes[extraCoord[a]] ?: continue
+                    val src = shape.deltas.shared()
+                    for (i in combined.indices) combined[i] += src[i]
+                }
+                val coord = IntArray(baseGrid.axes.size + foldOrdinary.size)
+                cell.coordinate.shared().copyInto(coord, 0)
+                extraCoord.copyInto(coord, baseGrid.axes.size)
+                foldedCells += KeyCell(Ints.wrap(coord), MeshOffsets(Floats.wrap(combined)))
+            }
+        }
+        return mesh.copy(
+            offsets = KeyGrid(newAxes, foldedCells),
+            shapes = mesh.shapes + keepBlend,
+        )
     }
 
     companion object {
@@ -125,6 +173,8 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
         const val ENTRYPOINT = "builtin.62726f772e626c696e6b.v2/blink"
         val optionalUpstream = setOf("eye/fitted", "eye/legacy", "eye.wide", "eye.smile", "brow.shape", TYPE)
         val WRITES = setOf("mesh", "deformer")
+        private const val MAX_FOLD_CELLS = 256L
+        private const val MAX_FOLD_VALUES = 120_000L
 
         private fun knob(config: JsonObject, name: String, default: Float, range: ClosedFloatingPointRange<Float>) =
             (config["values"]?.jsonObject?.get(name)?.jsonPrimitive?.float ?: default).also {

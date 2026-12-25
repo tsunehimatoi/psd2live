@@ -63,10 +63,11 @@ class BrowShapeAlgorithm : ReadingModifierAlgorithmPlugin {
         val angle = "ParamBrow${side}Angle"
         require(input.parameter(height)?.let { it.min == -1f && it.max == 1f && it.default == 0f && !it.blend } == true)
         val geometry = requireNotNull(mesh.geometry)
-        require(mesh.parent == target.parent && geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
+        require(BindingWrap.hasAncestor(input, mesh.parent, target.parent) &&
+            geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
             "Brow shape v2 requires the fitted source mesh and parent frame"
         }
-        val rigPositions = IncomingRigMesh.rigPositions(mesh, target.frame, target.parent, checkpoint)
+        val rigPositions = IncomingRigMesh.rigPositionsThroughCarrier(input, mesh, target.frame, target.parent, checkpoint = checkpoint)
         val landmarks = BindingLandmarks.of(input)
         val fit = BindingLandmarks.resolveBrowFit(target.fit, mesh.id, target.raw.rigPositions, landmarks)
 
@@ -74,7 +75,8 @@ class BrowShapeAlgorithm : ReadingModifierAlgorithmPlugin {
         val expectedOffsets = BrowRig(fit, travel, BrowOptions(), checkpoint).grid(rigPositions, target.frame, height, angle)
         val extraAxes = mesh.offsets != expectedOffsets &&
             expectedOffsets.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true }
-        require((mesh.offsets == expectedOffsets || extraAxes) && mesh.shapes.isEmpty() && mesh.channels.isEmpty()) {
+        val headAxes = setOf("ParamAngleX", "ParamAngleY", "ParamAngleZ")
+        require((mesh.offsets == expectedOffsets || extraAxes) && mesh.shapes.all { it.parameter in headAxes } && mesh.channels.isEmpty()) {
             "Brow shape v2 requires the unedited fitted height grid, without earlier mesh motion or drawing tracks"
         }
         val rig = BrowRig(fit, travel, BrowOptions(shape = true, shapeStrength = strength), checkpoint)
@@ -99,7 +101,7 @@ class BrowShapeAlgorithm : ReadingModifierAlgorithmPlugin {
                 form?.let { MeshShape(it.deltas, mesh.drawOrder, mesh.opacity, mesh.multiply, mesh.screen) }
             })
         }
-        return mesh.copy(offsets = mergedOffsets, shapes = shapes)
+        return mesh.copy(offsets = mergedOffsets, shapes = mesh.shapes + shapes)
     }
 
     private fun value(config: JsonObject, key: String, default: Float, range: ClosedFloatingPointRange<Float>): Float =

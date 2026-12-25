@@ -46,9 +46,10 @@ class MoodBinding(
             applyChannels(mesh.copy(channels = tracks), influence, cheek, gloom)
         }
         val next = source.copy(parameters = parameters, parameterTree = tree, meshes = drawables)
-        val lowered = BlendShapeLowering(carrierName, checkpoint).lawful(next)
+        // MoodBinding writes channel tracks only (no blend shapes); any upstream blend shapes stay
+        // native additive RigIR shapes until stack-end Cubism lowering (RigIrCompiler -> CubismBlendShapes).
         checkpoint()
-        return Result(next, lowered)
+        return Result(next, next)
     }
 
     companion object {

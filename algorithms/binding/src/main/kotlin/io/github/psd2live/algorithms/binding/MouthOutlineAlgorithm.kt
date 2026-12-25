@@ -25,39 +25,52 @@ class MouthOutlineAlgorithm : ReadingModifierAlgorithmPlugin {
         // only needs the captured owners. Textures and authored sidecars are attached by the host.
         val model = RigIR(input.canvas, input.parameters, parts = input.parts,
             deformers = input.deformers, meshes = source.values.toList(), glues = input.glues)
-        val fitted = captured.fitted?.rig()
-        val head = captured.head?.rig(checkpoint)
+        val landmarks = BindingLandmarks.of(input)
+        val capturedAperture = captured.targets.values.firstOrNull()?.aperture?.let {
+            Bounds(it.left, it.top, it.right, it.bottom)
+        }
+        val fitted = BindingLandmarks.resolveMouthSource(captured.fitted, capturedAperture, landmarks)?.rig()
+        val head = captured.head?.let { BindingLandmarks.resolveHeadTurn(it, landmarks) }?.rig(checkpoint)
         val topologies = HashMap<String, MouthOutlineInputs.Topology>()
         val rasters = buildList {
             for ((id, target) in captured.targets) {
                 checkpoint()
-                val mouth = target.fittedProvider?.let { provider ->
+                val liveAperture = BindingLandmarks.resolveMouthAperture(
+                    Bounds(target.aperture.left, target.aperture.top, target.aperture.right, target.aperture.bottom),
+                    landmarks,
+                )
+                val resolvedTarget = if (liveAperture.left == target.aperture.left &&
+                    liveAperture.top == target.aperture.top &&
+                    liveAperture.right == target.aperture.right &&
+                    liveAperture.bottom == target.aperture.bottom
+                ) target else target.copy(aperture = ModifierSourceBounds(liveAperture.left, liveAperture.top, liveAperture.right, liveAperture.bottom))
+                val mouth = resolvedTarget.fittedProvider?.let { provider ->
                     requireProvider(context, provider, "mouth/fitted", id)
-                    requireNotNull(fitted).takeIf { fitsTarget(target, it) }
+                    requireNotNull(fitted).takeIf { fitsTarget(resolvedTarget, it) }
                 }
-                val turn = if (target.headOnMesh) {
+                val turn = if (resolvedTarget.headOnMesh) {
                     val provider = requireNotNull(captured.head).provider
                     require(context.upstream.any { it.instanceId == provider && it.type in setOf("face/fitted", "face.depth-turn", "face") &&
                         ModifierTarget("mesh", id) in it.targets }) { "Missing outline head provider for $id" }
                     requireNotNull(head)
                 } else null
-                if (target.rasterColumns.isEmpty() || target.sides.isEmpty()) continue
+                if (resolvedTarget.rasterColumns.isEmpty() || resolvedTarget.sides.isEmpty()) continue
                 val layer = captured.artwork.layerForTarget(id)
                 val raster = captured.artwork.raster(layer)
                 val rgb = color ?: MouthOutlineRaster.perimeterColor(raster.width, raster.height, raster.rgba(),
                     captured.alphaThreshold, checkpoint)
-                val topology = target.topology?.let { digest -> topologies.getOrPut(digest) { captured.topology(target, checkpoint) } }
-                    ?: captured.topology(target, checkpoint)
+                val topology = resolvedTarget.topology?.let { digest -> topologies.getOrPut(digest) { captured.topology(resolvedTarget, checkpoint) } }
+                    ?: captured.topology(resolvedTarget, checkpoint)
                 val positions = topology.positions
                 val triangles = topology.triangles
-                val neutral = if (target.contourOwner) MouthContour.ownerContour(positions, triangles) else null
+                val neutral = if (resolvedTarget.contourOwner) MouthContour.ownerContour(positions, triangles) else null
                 val columns = MouthContour.uniformColumns(neutral?.positions ?: positions, neutral?.triangles ?: triangles)
                 if (columns.size < 2) continue
                 val owner = source.getValue(id)
-                val legacy = MouthOutlineMotion(target.aperture, captured.curve.points.map { it.x to it.y }, captured.tuning)
-                for (side in target.sides.sorted()) {
-                    val art = MouthOutlineRaster.render(target.rasterColumns, side, rgb, thickness, target::rasterToCanvas, checkpoint)
-                    add(ribbon(instance, owner, target, columns, thickness, side,
+                val legacy = MouthOutlineMotion(resolvedTarget.aperture, captured.curve.points.map { it.x to it.y }, captured.tuning)
+                for (side in resolvedTarget.sides.sorted()) {
+                    val art = MouthOutlineRaster.render(resolvedTarget.rasterColumns, side, rgb, thickness, resolvedTarget::rasterToCanvas, checkpoint)
+                    add(ribbon(instance, owner, resolvedTarget, columns, thickness, side,
                         art, legacy, mouth, turn, model, checkpoint))
                 }
             }
@@ -125,12 +138,11 @@ class MouthOutlineAlgorithm : ReadingModifierAlgorithmPlugin {
         val axes = listOf(form, open).filterNot { it in active }.map {
             Parameter(it, it, if (it == form) -1f else 0f, 1f, 0f)
         }
+        // Raster outputs own a mesh, not additional carrier deformers. Keep mouth/head shapes as
+        // native additive RigIR shapes; Cubism compile boundary (RigIrCompiler -> CubismBlendShapes)
+        // lowers them cleanly at export time.
         val loweringInput = model.copy(meshes = listOf(posed), parameters = model.parameters + axes)
-        val lowered = BlendShapeLowering({ _, meshName -> meshName }, checkpoint).lawful(loweringInput)
-        // Raster outputs own a mesh, not additional carrier deformers. Keep source forms when
-        // lowering needs a carrier; the export lowering can retain that complete hierarchy.
-        val local = if (lowered.meshes.single().parent == owner.parent) lowered else loweringInput
-        val drawable = BindingProjection.retain(local, active, mapOf(open to 1f), checkpoint).meshes.single()
+        val drawable = BindingProjection.retain(loweringInput, active, mapOf(open to 1f), checkpoint).meshes.single()
             .copy(parent = owner.parent)
         val points = stroke.handles(frame).mapNotNull { handle ->
             try {

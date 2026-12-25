@@ -61,9 +61,10 @@ class DepthTurnAlgorithm : ChangingModifierAlgorithmPlugin {
     }
 
     fun project(
-        source: RigIR, targets: Set<String>, inputs: DepthTurnInputs, checkpoint: () -> Unit = {},
+        source: RigIR, targets: Set<String>, capturedInputs: DepthTurnInputs, checkpoint: () -> Unit = {},
     ): RigIR {
         checkpoint()
+        val inputs = BindingLandmarks.resolveDepthTurnInputs(capturedInputs, BindingLandmarks.of(source))
         require(targets.all { id -> id in inputs.layers && source.meshes.any { it.id == id } }) {
             "Missing depth turn mesh or layer measurements"
         }
@@ -127,12 +128,13 @@ class DepthTurnAlgorithm : ChangingModifierAlgorithmPlugin {
             val layer = inputs.layers.getValue(mesh.id)
             val geometry = mesh.geometry ?: return@map mesh
             val parent = mesh.parent
-            val onFace = parent == contour || parent in underFace
+            val onFace = BindingWrap.hasAncestor(parents, parent, contour) || parent in underFace
+            val underMouthShape = BindingWrap.hasAncestorWithPrefix(parents, parent, "DeformMouthShape")
             val shellOfLayer = DepthTurnMotion.shell(layer.tag, layer.role)
             val shaped = when {
                 style != null && styled(layer) -> DepthTurnMotion.styledShapes(DepthTurnMotion.styleTag(layer.tag, layer.role),
                     positions(geometry, layer, raw), layer.frame, inputs.head, inputs.container, style, carrierDepth(layer), checkpoint)
-                shellOfLayer == null || parent?.startsWith("DeformMouthShape") == true || style != null && onFace -> emptyList()
+                shellOfLayer == null || underMouthShape || style != null && onFace -> emptyList()
                 else -> {
                     val rest = positions(geometry, layer, raw)
                     val closed = when {
@@ -153,24 +155,10 @@ class DepthTurnAlgorithm : ChangingModifierAlgorithmPlugin {
                 DepthTurnMotion.sideLock(bound, faceOrder, layer.farRight)
             else bound
         }
-        val native = source.copy(deformers = deformers, meshes = meshes)
-        val lowered = BlendShapeLowering({ head, name ->
-            (if (head) inputs.turnName else inputs.shapeName).replace("{meshName}", name)
-        }, checkpoint).lawful(native)
-        val retained = source.meshes.associateBy { it.id }
-        val byId = lowered.deformers.associateBy { it.id }
-        val emitted = lowered.meshes.filter { it.id in targets }.flatMapTo(hashSetOf()) { mesh ->
-            buildList {
-                var parent = mesh.parent
-                while (parent != null && parent !in parents) {
-                    add(parent)
-                    parent = byId.getValue(parent).parent
-                }
-            }
-        }
-        return lowered.copy(meshes = lowered.meshes.map {
-            if (it.id in targets) it else retained.getValue(it.id)
-        }, deformers = lowered.deformers.filter { it.id in parents || it.id in emitted })
+        // Defer blend-shape lowering to the Cubism compile boundary (RigIrCompiler -> CubismBlendShapes)
+        // so head-turn ParamAngleX/ParamAngleY shapes remain native additive RigIR shapes mid-stack
+        // without injecting intermediate carrier warps.
+        return source.copy(deformers = deformers, meshes = meshes)
     }
 
     private fun positions(geometry: MeshGeometry, layer: DepthTurnInputs.Layer, raw: Map<String, ScaffoldMesh.RawMesh>): FloatArray {

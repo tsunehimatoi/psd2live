@@ -101,10 +101,7 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
                 }
             }
             val previousShapes = neutralized(shapes(lidOptions.copy(gaze = false)), mesh, live)
-            if (!loweredCarrier && !hasPrecedingCoupled) {
-                require(shapesMatch(previousShapes, mesh.shapes)) {
-                    "Lid gaze v2 cannot migrate edited or lowered lid shapes: ${target.id}"
-                }
+            if (!loweredCarrier && !hasPrecedingCoupled && shapesMatch(previousShapes, mesh.shapes)) {
                 mesh to mesh.copy(shapes = neutralized(gaze, mesh, live))
             } else {
                 val baseParamIds = previousShapes.mapTo(hashSetOf()) { it.parameter }

@@ -64,11 +64,11 @@ class SkirtAlgorithm : ReadingModifierAlgorithmPlugin {
                 val branch = input.parentsOfMesh(id)
                 val model = RigIR(input.canvas, beforeParameters, deformers = branch, meshes = listOf(before))
                 val anchor = ScaffoldBinding.deformerId(scaffold, id, ScaffoldHead.breathId)
-                require(branch.any { it.id == anchor }) { "Skirt $id requires the torso branch" }
+                require(BindingWrap.hasAncestor(branch, before.parent, anchor)) { "Skirt $id requires the torso branch" }
                 val part = ScaffoldBinding.partId(scaffold, id, ScaffoldParts.Slot.BODY.id)
                 val warpId = ScaffoldBinding.deformerId(instance, id, "SourceChain:${chain.key}", scaffold.version >= 2)
                 val native = warp(chain, warpId, layer.warpName, anchor, body, part, aliases)
-                val carrier = if (before.parent == anchor) native else BindingFrames.reparent(model, before, native, anchor,
+                val carrier = BindingWrap.reparentSafely(model, before, native, anchor,
                     before.parent, instance.outputId("$id/carrier-frame"), checkpoint)
                 val existing = warps.putIfAbsent(carrier.id, carrier)
                 require(existing == null || existing == carrier) { "Conflicting shared skirt carrier: $warpId" }
@@ -101,12 +101,11 @@ class SkirtAlgorithm : ReadingModifierAlgorithmPlugin {
             if (i % 2 == 0) (raw.rigPositions[i] - bounds.left) / bounds.width.coerceAtLeast(1e-4f)
             else (raw.rigPositions[i] - bounds.top) / bounds.height.coerceAtLeast(1e-4f)
         })
-        if (mesh.parent == anchor && geometry.positions == normalized(body) &&
+        if (BindingWrap.isDirectParent(mesh.parent, anchor) && geometry.positions == normalized(body) &&
             mesh.shapes.isEmpty() && mesh.offsets?.cells.orEmpty().all { it.form.deltas.shared().all { delta -> delta == 0f } }) {
             return next.copy(geometry = MeshGeometry(normalized(frame), geometry.uvs, geometry.indices))
         }
-        val staged = model.copy(deformers = model.deformers + carrier, meshes = listOf(next))
-        return BindingFrames.carriedToParent(model, staged, mesh.id, checkpoint).meshes.single()
+        return BindingWrap.carriedToWrapper(model, mesh, carrier, checkpoint)
     }
 
     private fun warp(chain: ChainMotion, id: String, name: String, parent: String, body: Bounds, part: String,

@@ -70,7 +70,7 @@ class RibbonsAlgorithm : ReadingModifierAlgorithmPlugin {
                 val attachment = requireNotNull(layer.attachment)
                 val frame = RibbonsInputs.bounds(attachment.frame)
                 val anchor = ScaffoldBinding.deformerId(scaffold, id, attachment.deformer)
-                require(branch.any { it.id == anchor }) { "Ribbon or pendant $id requires source attachment $anchor" }
+                require(BindingWrap.hasAncestor(branch, before.parent, anchor)) { "Ribbon or pendant $id requires source attachment $anchor" }
                 val part = if (attachment.accessoryName == null) {
                     ScaffoldBinding.partId(scaffold, id, attachment.part)
                 } else {
@@ -86,7 +86,7 @@ class RibbonsAlgorithm : ReadingModifierAlgorithmPlugin {
                 }
                 val warpId = ScaffoldBinding.deformerId(instance, id, "SourceChain:${chain.key}", scaffold.version >= 2)
                 val native = warp(chain, warpId, layer.warpName, anchor, frame, part, aliases)
-                val carrier = if (before.parent == anchor) native else BindingFrames.reparent(model, before, native, anchor,
+                val carrier = BindingWrap.reparentSafely(model, before, native, anchor,
                     before.parent, instance.outputId("$id/carrier-frame"), checkpoint)
                 val existing = warps.putIfAbsent(carrier.id, carrier)
                 require(existing == null || existing == carrier) { "Conflicting shared ribbons carrier: $warpId" }
@@ -122,12 +122,11 @@ class RibbonsAlgorithm : ReadingModifierAlgorithmPlugin {
             if (i % 2 == 0) (raw.rigPositions[i] - bounds.left) / bounds.width.coerceAtLeast(1e-4f)
             else (raw.rigPositions[i] - bounds.top) / bounds.height.coerceAtLeast(1e-4f)
         })
-        if (mesh.parent == anchor && geometry.positions == normalized(parentFrame) &&
+        if (BindingWrap.isDirectParent(mesh.parent, anchor) && geometry.positions == normalized(parentFrame) &&
             mesh.shapes.isEmpty() && mesh.offsets?.cells.orEmpty().all { it.form.deltas.shared().all { delta -> delta == 0f } }) {
             return next.copy(geometry = MeshGeometry(normalized(frame), geometry.uvs, geometry.indices))
         }
-        val staged = model.copy(deformers = model.deformers + carrier, meshes = listOf(next))
-        return BindingFrames.carriedToParent(model, staged, mesh.id, checkpoint).meshes.single()
+        return BindingWrap.carriedToWrapper(model, mesh, carrier, checkpoint)
     }
 
     private fun warp(chain: ChainMotion, id: String, name: String, parent: String, parentFrame: Bounds, part: String,

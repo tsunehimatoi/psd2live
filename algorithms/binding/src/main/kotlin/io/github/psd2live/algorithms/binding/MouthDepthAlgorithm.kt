@@ -29,15 +29,18 @@ class MouthDepthAlgorithm : ReadingModifierAlgorithmPlugin {
             context.values.getValue("source").jsonObject, context.resources, context.upstream))
         val vertices = requireNotNull(measurements.sourceVertices)
         val raw = ScaffoldMeshContext.decodeRawMeshes(vertices.resource, checkpoint)
+        val landmarks = BindingLandmarks.of(input)
+        val capturedAperture = measurements.layers.values.firstOrNull { it.tag in setOf("MOUTH", "MOUTH_OPEN") && it.role == null }
+            ?.let { it.aperture ?: it.bounds }
         val amount = instance.config["values"]?.jsonObject?.get("depth")?.jsonPrimitive?.float ?: 100f
         require(amount in 0f..200f)
-        val source = measurements.source ?: return ModifierModelChanges()
+        val source = BindingLandmarks.resolveMouthSource(measurements.source, capturedAperture, landmarks)
+            ?: return ModifierModelChanges()
         val mouth = source.copy(options = source.options.copy(depth = true, depthAmount = amount / 100f)).rig()
         val scaffoldInstance = RigModifierInstance(scaffold, structure.type, structure.version, structure.targets,
             config = structure.config, outputAliases = structure.outputAliases, plugin = structure.plugin)
         val targets = context.values.getValue("interior").jsonObject
         require(targets.keys == measurements.layers.keys && targets.keys == vertices.targets.keys)
-        val deformers = mutableListOf<Deformer>()
         val updates = targets.mapNotNull { (id, descriptor) ->
             checkpoint()
             require(ModifierTarget("mesh", id) in instance.targets)
@@ -47,24 +50,21 @@ class MouthDepthAlgorithm : ReadingModifierAlgorithmPlugin {
             val frame = layer.frame
             val parent = target.parent?.let { ScaffoldBinding.deformerId(scaffoldInstance, id, it) }
             val geometry = requireNotNull(mesh.geometry)
-            require(mesh.parent == parent && geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
+            require(BindingWrap.hasAncestor(input, mesh.parent, parent) &&
+                geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
                 "Mouth interior depth v2 requires an unedited source frame: $id"
             }
-            val points = IncomingRigMesh.rigPositions(mesh, frame, parent, checkpoint)
+            val points = IncomingRigMesh.rigPositionsThroughCarrier(input, mesh, frame, parent, checkpoint = checkpoint)
 
             val data = descriptor.jsonObject
             val depth = data.getValue("depth").jsonPrimitive.float
             val shaded = if (data.getValue("shade").jsonPrimitive.boolean) shade(mesh) else mesh
             val after = if (depth == 0f) shaded else {
-                val (shifted, carrier) = parallax(input, instance, shaded, mouth, points, frame, depth,
-                    measurements.turnCarrierName, checkpoint)
-                if (carrier != null) deformers += carrier
-                shifted
+                parallax(input, shaded, mouth, points, frame, target.parent, parent, depth, checkpoint)
             }
             after.takeIf { it != mesh }?.let { ModifierObjectUpdate(mesh, it) }
         }
-        return ModifierModelChanges(meshes = ModifierObjectChanges(updated = updates),
-            deformers = ModifierObjectChanges(added = deformers))
+        return ModifierModelChanges(meshes = ModifierObjectChanges(updated = updates))
     }
 
     private fun shade(mesh: Mesh): Mesh {
@@ -81,66 +81,53 @@ class MouthDepthAlgorithm : ReadingModifierAlgorithmPlugin {
             })
     }
 
-    private fun parallax(input: ModifierEvaluationInput, instance: RigModifierInstance, mesh: Mesh, mouth: MouthRig,
-                         points: FloatArray, frame: Bounds, depth: Float, carrierName: String,
-                         checkpoint: () -> Unit): Pair<Mesh, Deformer.Warp?> {
-        val parents = input.parentsOfMesh(mesh.id)
-        val model = RigIR(input.canvas, input.parameters, deformers = parents, meshes = listOf(mesh))
-        val defaults = model.parameters.associate { it.id to it.default }
+    private fun parallax(
+        input: ModifierEvaluationInput,
+        mesh: Mesh,
+        mouth: MouthRig,
+        points: FloatArray,
+        frame: Bounds,
+        canonicalParent: String?,
+        capturedParent: String?,
+        depth: Float,
+        checkpoint: () -> Unit,
+    ): Mesh {
+        val parameters = input.parameters
+        require(parameters.any { it.id == "ParamAngleX" && !it.blend } &&
+            parameters.any { it.id == "ParamAngleY" && !it.blend }) {
+            "Mouth interior depth v2 requires bound head angles"
+        }
+        val defaults = parameters.associate { it.id to it.default }
         val rest: (String) -> Float = { axis -> if (axis in setOf("ParamEyeLOpen", "ParamEyeROpen")) 1f else 0f }
         val order = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, { defaults[it] ?: 0f })
         val opacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, rest)
         val multiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, rest)
         val screen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, rest)
-        val neutral = meshGridDefaultDeltas(mesh, rest)
-        val shifts = mouth.depthShapes(points, frame, depth, "ParamAngleX", "ParamAngleY").map { binding ->
-            binding.copy(shapes = binding.shapes.map { form -> form?.let {
-                val src = it.deltas.shared()
-                val delta = if (neutral == null) it.deltas else Floats.wrap(FloatArray(points.size) { i -> src[i] + neutral[i] })
-                MeshShape(delta, order, opacity, multiply, screen)
-            } })
-        }
-        val lowered = BlendShapeLowering({ head, name ->
-            require(head) { "Mouth interior depth v2 cannot add a non-head carrier" }
-            carrierName.replace("{meshName}", name)
-        }, checkpoint).lawful(model.copy(meshes = listOf(mesh.copy(shapes = mesh.shapes + shifts))))
-        require(lowered.parameters == model.parameters) { "Mouth interior depth v2 requires bound head angles" }
-        val result = lowered.meshes.single()
-        val newCarriers = lowered.deformers.drop(model.deformers.size)
-        require(newCarriers.size <= 1 && lowered.deformers.take(model.deformers.size) == model.deformers) {
-            "Mouth interior depth v2 cannot rewrite ancestor deformers"
-        }
-        val carrier = newCarriers.singleOrNull()?.let {
-            val warp = it as Deformer.Warp
-            warp.copy(id = ScaffoldBinding.deformerId(instance, mesh.id, warp.id, shared = true))
-        }
-        val channels = expandPressOpacity(result.channels, input, checkpoint)
-        return mesh.copy(parent = carrier?.id ?: mesh.parent, geometry = result.geometry, offsets = result.offsets,
-            channels = channels, shapes = result.shapes) to carrier
-    }
-
-    private fun expandPressOpacity(channels: Channels, input: ModifierEvaluationInput, checkpoint: () -> Unit): Channels {
-        val opacity = channels[Channel.OPACITY] ?: return channels
-        if (opacity.axes.none { it.parameter == "ParamMouthPressLipOpen" } ||
-            opacity.axes.any { it.parameter == "ParamAngleX" || it.parameter == "ParamAngleY" }) return channels
-
-        // Capture already folded lip press into the live opacity track. Legacy lowering folds press
-        // and depth together, so its opacity grid also carries both head axes with constant slices.
-        val angles = listOf("ParamAngleX", "ParamAngleY").map { id ->
-            val range = requireNotNull(input.parameter(id))
-            val keys = (listOf(range.min, -30f, 0f, 30f, range.max)).distinct().sorted()
-            KeyAxis(id, Floats.wrap(keys.toFloatArray()))
-        }
-        require(opacity.cells.size.toLong() * angles[0].keys.size * angles[1].keys.size <= 262144) {
-            "Mouth interior depth v2 exceeds the opacity keyform limit"
-        }
-        val cells = angles[1].keys.shared().indices.flatMap { y ->
-            angles[0].keys.shared().indices.flatMap { x ->
-                checkpoint()
-                opacity.cells.map { cell -> cell.copy(coordinate = Ints.wrap(cell.coordinate.shared() + intArrayOf(x, y))) }
+        val rawShifts = mouth.depthShapes(points, frame, depth, "ParamAngleX", "ParamAngleY")
+        val shifts = if (BindingWrap.isDirectParent(mesh.parent, capturedParent)) {
+            val neutral = meshGridDefaultDeltas(mesh, rest)
+            rawShifts.map { binding ->
+                binding.copy(shapes = binding.shapes.map { form ->
+                    form?.let {
+                        val src = it.deltas.shared()
+                        val delta = if (neutral == null) it.deltas else Floats.wrap(FloatArray(points.size) { i -> src[i] + neutral[i] })
+                        MeshShape(delta, order, opacity, multiply, screen)
+                    }
+                })
             }
+        } else {
+            val neutralized = rawShifts.map { binding ->
+                binding.copy(shapes = binding.shapes.map { form ->
+                    form?.let { MeshShape(it.deltas, order, opacity, multiply, screen) }
+                })
+            }
+            val positions = mouthLayerPositions(points, frame, canonicalParent, checkpoint)
+            mouthProjectShapes(input, parameters, mesh, canonicalParent, capturedParent,
+                points, positions, frame, null, neutralized, checkpoint)
         }
-        return channels + (Channel.OPACITY to KeyGrid(opacity.axes + angles, cells))
+        // Defer blend-shape lowering to the Cubism compile boundary (RigIrCompiler -> CubismBlendShapes)
+        // so depth-parallax ParamAngleX/ParamAngleY shapes stay native additive RigIR shapes mid-stack.
+        return mesh.copy(shapes = mesh.shapes + shifts)
     }
 
     companion object {

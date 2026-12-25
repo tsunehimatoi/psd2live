@@ -23,6 +23,8 @@ class NeckAlgorithm : ReadingModifierAlgorithmPlugin {
         if (source.targets.isEmpty()) return ModifierModelChanges()
         val angleZ = requireNotNull(input.parameter(ANGLE_Z)) { "Missing head tilt parameter" }
         val raw = ScaffoldMeshContext.decodeRawMeshes(context.resources.getValue(NeckInputs.SOURCE_MESHES), checkpoint)
+        val landmarks = BindingLandmarks.of(input)
+        val (pivotX, pivotY) = BindingLandmarks.resolveNeckPivot(source.pivotX, source.pivotY, landmarks)
         val availableMeshes by lazy { input.meshIds.toHashSet() }
         val carriers = ArrayList<Deformer.Warp>()
         val updates = instance.targets.mapNotNull { reference ->
@@ -41,11 +43,16 @@ class NeckAlgorithm : ReadingModifierAlgorithmPlugin {
             val coordinates by lazy { BindingCoordinates.forMesh(input, mesh.id, checkpoint = checkpoint) }
             val local by lazy { FloatArray(base.size) { geometry.positions[it] + base[it] } }
             val canvas by lazy { coordinates.toCanvas(local) }
+            val directParent = BindingWrap.isDirectParent(mesh.parent, target.parent)
+            val neckBounds = BindingLandmarks.resolveNeckBounds(source.neck, target.bounds, reference.id, source.targets, landmarks)
+            val liveRigPositions = if (correspondence == null && directParent) {
+                resolveIncomingNeckPositions(original.rigPositions, geometry.positions, target.frame, target.parent != null)
+            } else original.rigPositions
             fun motion(degrees: Float): FloatArray {
-                val delta = deltas(original.rigPositions, target.frame, source.neck ?: target.bounds,
-                    source.pivotX, source.pivotY, target.shadow, degrees, checkpoint)
+                val delta = deltas(liveRigPositions, target.frame, neckBounds,
+                    pivotX, pivotY, target.shadow, degrees, checkpoint)
                 val moved = if (correspondence == null) delta else BindingVertices.transfer(delta, correspondence)
-                if (mesh.parent == target.parent) return moved
+                if (directParent) return moved
                 val shifted = FloatArray(moved.size) { i ->
                     val size = if (i % 2 == 0) target.frame.width else target.frame.height
                     canvas[i] + moved[i] * size.coerceAtLeast(1e-4f)
@@ -75,8 +82,9 @@ class NeckAlgorithm : ReadingModifierAlgorithmPlugin {
             } else mesh.maskedBy
             val shaped = mesh.copy(shapes = shapes, maskedBy = masks)
             val next = if (angleZ.blend) shaped else {
-                // Cubism does not evaluate blend shapes bound to an ordinary parameter: lower ParamAngleZ
-                // into ordinary keyforms (or a carrying warp when the mesh grid budget would be exceeded).
+                // Contract note (NeckAlgorithmTest, #103): ordinary ParamAngleZ must be folded into
+                // mesh.offsets (or a fitted carrier warp on dense grids > 256 cells) rather than
+                // left as an ordinary-parameter BlendBinding on the neck mesh.
                 // The neck lives under the torso rather than the head, so provide an axis sentinel so
                 // BlendShapeLowering folds ParamAngleZ instead of retyping it as a blend-shape parameter.
                 val parents = input.parentsOfMesh(mesh.id).map { deformer ->
@@ -111,6 +119,29 @@ class NeckAlgorithm : ReadingModifierAlgorithmPlugin {
             meshes = ModifierObjectChanges(updated = updates),
             deformers = ModifierObjectChanges(added = carriers),
         )
+    }
+
+    private fun resolveIncomingNeckPositions(
+        captured: FloatArray,
+        incoming: Floats,
+        frame: Bounds,
+        parented: Boolean,
+    ): FloatArray {
+        if (incoming.size != captured.size) return captured
+        val w = frame.width.coerceAtLeast(1e-4f)
+        val h = frame.height.coerceAtLeast(1e-4f)
+        val matchesNormalized = captured.indices.all { i ->
+            val expected = if (i % 2 == 0) (captured[i] - frame.left) / w else (captured[i] - frame.top) / h
+            abs(incoming[i] - expected) <= 1e-3f
+        }
+        if (matchesNormalized) return captured
+        val matchesRaw = !parented && captured.indices.all { i -> abs(incoming[i] - captured[i]) <= 1e-3f }
+        if (matchesRaw) return captured
+        return FloatArray(incoming.size) { i ->
+            if (parented) {
+                if (i % 2 == 0) frame.left + incoming[i] * w else frame.top + incoming[i] * h
+            } else incoming[i]
+        }
     }
 
     private fun correspondence(original: ScaffoldMesh.RawMesh, geometry: MeshGeometry,
