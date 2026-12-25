@@ -54,12 +54,28 @@ internal object WindowsProgramSearch {
 				}.onFailure { System.err.println("Programs in the working directory are not excluded from the search: ${it.message}") }
 
 				runCatching {
-					val setDllDirectory = linker.downcallHandle(
-						kernel32.find("SetDllDirectoryW").orElseThrow(),
-						FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+					// Calling SetDllDirectoryW with any non-null path removes the current working directory from the
+					// default DLL search order. Keep a directory already configured by jpackage (runtime\bin) so AWT
+					// and JDK native libraries can resolve sibling DLLs; otherwise point it at java.home\bin (or "").
+					val getDllDirectory = linker.downcallHandle(
+						kernel32.find("GetDllDirectoryW").orElseThrow(),
+						FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
 					)
-					val empty = arena.allocateFrom("", StandardCharsets.UTF_16LE)
-					check((setDllDirectory.invokeExact(empty) as Int) != 0) { "SetDllDirectoryW failed" }
+					val existingLen = getDllDirectory.invokeExact(0, MemorySegment.NULL) as Int
+					if (existingLen <= 1) {
+						val setDllDirectory = linker.downcallHandle(
+							kernel32.find("SetDllDirectoryW").orElseThrow(),
+							FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+						)
+						val javaBin = System.getProperty("java.home")
+							?.takeIf { it.isNotBlank() }
+							?.let { java.nio.file.Path.of(it, "bin").toAbsolutePath().normalize() }
+							?.takeIf { java.nio.file.Files.isDirectory(it) }
+							?.toString()
+							?: ""
+						val dirSegment = arena.allocateFrom(javaBin, StandardCharsets.UTF_16LE)
+						check((setDllDirectory.invokeExact(dirSegment) as Int) != 0) { "SetDllDirectoryW failed" }
+					}
 				}.onFailure { System.err.println("Libraries in the working directory are not excluded from the DLL search: ${it.message}") }
 			}
 		}.onFailure { System.err.println("Working directory search hardening failed: ${it.message}") }

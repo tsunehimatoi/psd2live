@@ -92,6 +92,13 @@ internal object WorkingDirectoryProbe {
 			if (System.getenv("NoDefaultCurrentDirectoryInExePath") == null) {
 				println(FOUND + "missing NoDefaultCurrentDirectoryInExePath in JVM env")
 			}
+			// Ensure AWT / JDK sibling DLL resolution still works after DLL search hardening.
+			if (arguments.single() == "io.github.psd2live.MainKt") {
+				val awtError = runCatching { java.awt.Toolkit.getDefaultToolkit() }.exceptionOrNull()
+				if (awtError != null) {
+					println(FOUND + "awt init failed: ${awtError.javaClass.simpleName}: ${awtError.message}")
+				}
+			}
 		}
 	}
 }
