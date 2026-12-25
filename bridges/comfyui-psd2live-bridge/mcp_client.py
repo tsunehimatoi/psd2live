@@ -60,6 +60,13 @@ def _decode_java_preferences_value(value: str) -> str:
     return "".join(result)
 
 
+def _has_preferences_override() -> bool:
+    return bool(
+        (os.environ.get(PREFS_FILE_ENV) or "").strip()
+        or (os.environ.get(PREFS_DIR_ENV) or "").strip()
+    )
+
+
 def _preferences_file_path() -> Path:
     file_override = os.environ.get(PREFS_FILE_ENV)
     if file_override and file_override.strip():
@@ -76,7 +83,7 @@ def _read_preferences_json(name: str) -> str | None:
     try:
         if not path.is_file():
             return None
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
         nodes = data.get("nodes") if isinstance(data, dict) else None
         agent = nodes.get(AGENT_PREFS_NODE) if isinstance(nodes, dict) else None
         value = agent.get(name) if isinstance(agent, dict) else None
@@ -98,10 +105,12 @@ def _read_windows_registry(name: str) -> str | None:
 
 
 def _read_saved_preference(name: str) -> str | None:
-    """Read a saved MCP preference from preferences.json, falling back to legacy Windows Registry."""
-    value = _read_preferences_json(name)
-    if value is not None:
-        return value
+    """Read a saved MCP preference from preferences.json, falling back to legacy Windows Registry only before migration."""
+    path = _preferences_file_path()
+    if path.is_file():
+        return _read_preferences_json(name)
+    if _has_preferences_override():
+        return None
     return _read_windows_registry(name)
 
 
@@ -221,13 +230,18 @@ def discover_endpoint(
         if info and info.get("endpoint"):
             return str(info["endpoint"])
 
-    saved_port = _read_saved_preference("agent_mcp_port")
+    saved_port = _read_preferences_json("agent_mcp_port")
     if saved_port and saved_port.isdigit():
         return require_local_endpoint(f"http://127.0.0.1:{saved_port}/mcp")
 
     info = read_runtime_info(runtime_path, check_pid=check_pid)
     if info and info.get("endpoint"):
         return str(info["endpoint"])
+
+    if not _has_preferences_override() and not _preferences_file_path().is_file():
+        legacy_port = _read_windows_registry("agent_mcp_port")
+        if legacy_port and legacy_port.isdigit():
+            return require_local_endpoint(f"http://127.0.0.1:{legacy_port}/mcp")
 
     return f"http://127.0.0.1:{DEFAULT_PORT}/mcp"
 
@@ -238,7 +252,7 @@ def discover_token(
     runtime_path: str | Path | None = None,
     check_pid: bool = True,
 ) -> str | None:
-    """Discover PSD2Live's MCP bearer token from argument, env, registry, or runtime file."""
+    """Discover PSD2Live's MCP bearer token from argument, env, preferences.json, runtime file, or legacy registry."""
     if token and token.strip():
         return token.strip()
 
@@ -251,13 +265,18 @@ def discover_token(
         if info and info.get("token"):
             return str(info["token"])
 
-    saved_token = _read_saved_preference("agent_mcp_bearer_token")
+    saved_token = _read_preferences_json("agent_mcp_bearer_token")
     if saved_token and saved_token.strip():
         return saved_token.strip()
 
     info = read_runtime_info(runtime_path, check_pid=check_pid)
     if info and info.get("token"):
         return str(info["token"])
+
+    if not _has_preferences_override() and not _preferences_file_path().is_file():
+        legacy_token = _read_windows_registry("agent_mcp_bearer_token")
+        if legacy_token and legacy_token.strip():
+            return legacy_token.strip()
 
     return None
 

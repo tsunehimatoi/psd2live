@@ -74,6 +74,13 @@ def _decode_java_preferences_value(value: str) -> str:
     return "".join(result)
 
 
+def _has_preferences_override() -> bool:
+    return bool(
+        (os.environ.get(PREFS_FILE_ENV) or "").strip()
+        or (os.environ.get(PREFS_DIR_ENV) or "").strip()
+    )
+
+
 def _preferences_file_path() -> Path:
     file_override = os.environ.get(PREFS_FILE_ENV)
     if file_override and file_override.strip():
@@ -90,7 +97,7 @@ def _read_preferences_json(name: str) -> str | None:
     try:
         if not path.is_file():
             return None
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
         nodes = data.get("nodes") if isinstance(data, dict) else None
         agent = nodes.get(AGENT_PREFS_NODE) if isinstance(nodes, dict) else None
         value = agent.get(name) if isinstance(agent, dict) else None
@@ -100,10 +107,12 @@ def _read_preferences_json(name: str) -> str | None:
 
 
 def _read_saved(name: str) -> str | None:
-    """Read a value PSD2Live saved in preferences.json, falling back to legacy Windows Registry."""
-    value = _read_preferences_json(name)
-    if value is not None:
-        return value
+    """Read a value PSD2Live saved in preferences.json, falling back to legacy Windows Registry only before migration."""
+    path = _preferences_file_path()
+    if path.is_file():
+        return _read_preferences_json(name)
+    if _has_preferences_override():
+        return None
     if winreg is None:
         return None
     try:
@@ -112,8 +121,8 @@ def _read_saved(name: str) -> str | None:
             r"Software\JavaSoft\Prefs\io\github\psd2live\agent",
         ) as key:
             raw, _ = winreg.QueryValueEx(key, name)
-        return _decode_java_preferences_value(raw)
-    except OSError:
+        return _decode_java_preferences_value(str(raw))
+    except (OSError, TypeError, ValueError):
         return None
 
 

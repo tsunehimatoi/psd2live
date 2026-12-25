@@ -1,5 +1,6 @@
 package io.github.psd2live
 
+import io.github.psd2live.util.AppPreferences
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -18,8 +19,6 @@ class UserDataTest {
 		val cached = Files.writeString(cache.resolve("cached.bin"), "cached")
 		var preferencesCleared = false
 		assertTrue(UserData(store, listOf(cache)) {
-			assertFalse(Files.exists(saved))
-			assertFalse(Files.exists(cached))
 			assertTrue(Files.exists(store.resolve(".instance.lock")))
 			val second = AppInstanceLock.acquire(store)
 			second?.close()
@@ -28,6 +27,8 @@ class UserDataTest {
 		}.clear())
 		assertTrue(preferencesCleared)
 		assertFalse(Files.exists(saved))
+		assertFalse(Files.exists(cached))
+		assertFalse(Files.exists(cache))
 	}
 
 	@Test fun runningEditorPreventsAllCleanup() {
@@ -49,5 +50,28 @@ class UserDataTest {
 		assertTrue(UserData(temp.resolve("store"), listOf(cache)) { preferencesCleared = true }.clear())
 		assertFalse(Files.exists(cache))
 		assertTrue(preferencesCleared)
+	}
+
+	@Test fun clearsDotPsd2LiveCompletelyWithoutRecreatingDirectory() {
+		val store = Files.createDirectories(temp.resolve("store"))
+		val dotPsd2Live = Files.createDirectories(temp.resolve(".psd2live"))
+		val prefsFile = dotPsd2Live.resolve("preferences.json")
+		Files.writeString(prefsFile, """{"version":1,"nodes":{"/":{}}}""")
+		Files.writeString(dotPsd2Live.resolve("preferences.json.lock"), "")
+		val legacyRoot = AppPreferences.createMemoryRoot()
+		legacyRoot.node("io.github.psd2live.settings").put("theme_id", "dark")
+
+		val cleared = UserData(store, listOf(dotPsd2Live)) {
+			AppPreferences.clearPsd2LiveNodes(
+				defaultFile = prefsFile,
+				activeBackend = null,
+				legacyRootProvider = { legacyRoot },
+			)
+		}.clear()
+
+		assertTrue(cleared)
+		assertFalse(Files.exists(prefsFile))
+		assertFalse(Files.exists(dotPsd2Live), "~/.psd2live must be removed completely, not recreated")
+		assertFalse(legacyRoot.nodeExists("io.github.psd2live.settings"))
 	}
 }

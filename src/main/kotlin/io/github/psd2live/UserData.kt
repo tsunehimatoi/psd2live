@@ -26,9 +26,10 @@ internal class UserData(
 		val held = if (Files.isDirectory(store)) AppInstanceLock.acquire(store) ?: return false else null
 		val lockFile = store.resolve(".instance.lock")
 		return try {
+			// Clear preferences before deleting user-data folders so file-backed stores cannot recreate ~/.psd2live.
+			clearPreferences()
 			folders.forEach(::deleteTree)
 			if (held == null) deleteTree(store) else deleteTree(store) { it == lockFile }
-			clearPreferences()
 			true
 		} finally {
 			held?.close()

@@ -269,6 +269,7 @@ internal data class CliOptions(val values: Map<String, String>, val flags: Set<S
  * and method profiling data without opening any window or writing user data.
  */
 internal fun runAotTraining() {
+	io.github.psd2live.util.AppPreferences.useInMemoryOnly()
 	tr("cli.usage")
 	val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
 	val element = json.parseToJsonElement("""{"aot":true,"version":25}""")

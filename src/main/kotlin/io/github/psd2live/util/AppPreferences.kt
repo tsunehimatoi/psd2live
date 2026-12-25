@@ -8,6 +8,8 @@ import kotlinx.serialization.json.jsonObject
 import java.io.IOException
 import java.lang.ref.WeakReference
 import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.channels.OverlappingFileLockException
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -72,17 +74,39 @@ object AppPreferences {
 		val root: Preferences,
 		val info: BackendInfo,
 		val fileStore: FilePreferencesStore? = null,
+		val isolated: Boolean = false,
+		val portableSidecar: Boolean = false,
 	)
 
-	private val resolved: ResolvedBackend by lazy {
-		resolveBackend(
-			prefsFileOverride = firstNonBlank(System.getProperty(PROP_PREFS_FILE), System.getenv(ENV_PREFS_FILE)),
-			prefsDirOverride = firstNonBlank(System.getProperty(PROP_PREFS_DIR), System.getenv(ENV_PREFS_DIR)),
-			jpackageAppPath = System.getProperty(JPACKAGE_APP_PATH_PROP)?.takeIf(String::isNotBlank),
-			customPreferencesFactory = System.getProperty(PREFS_FACTORY_PROP)?.takeIf(String::isNotBlank),
-			defaultFile = defaultUserPreferencesFile(),
-			legacyRootProvider = { Preferences.userRoot() },
-		)
+	private val forceMemory = AtomicBoolean(false)
+
+	private val resolvedLazy = lazy {
+		if (forceMemory.get()) {
+			ResolvedBackend(
+				root = createMemoryRoot(),
+				info = BackendInfo(BackendKind.MEMORY, fallbackReason = "in-memory mode"),
+				isolated = true,
+			)
+		} else {
+			resolveBackend(
+				prefsFileOverride = firstNonBlank(System.getProperty(PROP_PREFS_FILE), System.getenv(ENV_PREFS_FILE)),
+				prefsDirOverride = firstNonBlank(System.getProperty(PROP_PREFS_DIR), System.getenv(ENV_PREFS_DIR)),
+				jpackageAppPath = System.getProperty(JPACKAGE_APP_PATH_PROP)?.takeIf(String::isNotBlank),
+				customPreferencesFactory = System.getProperty(PREFS_FACTORY_PROP)?.takeIf(String::isNotBlank),
+				defaultFile = defaultUserPreferencesFile(),
+				legacyRootProvider = { Preferences.userRoot() },
+			)
+		}
+	}
+
+	private val resolved: ResolvedBackend get() = resolvedLazy.value
+
+	/**
+	 * Forces process-local in-memory preferences when called before first initialization
+	 * (e.g. `--aot-train`), ensuring zero disk writes or legacy preference reads.
+	 */
+	internal fun useInMemoryOnly() {
+		forceMemory.set(true)
 	}
 
 	fun userRoot(): Preferences = resolved.root
@@ -122,23 +146,83 @@ object AppPreferences {
 	}
 
 	fun flushAll() {
+		if (!resolvedLazy.isInitialized()) return
 		runCatching { resolved.fileStore?.flushIfDirty() }
 		runCatching { resolved.root.flush() }
 	}
 
 	/**
 	 * Clears all PSD2Live preference nodes (`io/github/psd2live` and `io.github.psd2live.*`) from the
-	 * active backend, deletes the active `preferences.json` file if file-backed, and best-effort clears
-	 * any legacy Java Preferences nodes without failing when platform preferences are inaccessible.
+	 * active backend, deletes the active `preferences.json` file if file-backed (preserving a portable
+	 * sidecar marker as an empty file), and best-effort clears any legacy Java Preferences nodes when
+	 * not running under an isolated override or portable sidecar.
 	 */
 	fun clearPsd2LiveNodes() {
-		runCatching { clearNodesOn(userRoot()) }
-		resolved.fileStore?.let { store ->
-			runCatching { store.deleteBackingFile() }
+		clearPsd2LiveNodes(
+			prefsFileOverride = firstNonBlank(System.getProperty(PROP_PREFS_FILE), System.getenv(ENV_PREFS_FILE)),
+			prefsDirOverride = firstNonBlank(System.getProperty(PROP_PREFS_DIR), System.getenv(ENV_PREFS_DIR)),
+			jpackageAppPath = System.getProperty(JPACKAGE_APP_PATH_PROP)?.takeIf(String::isNotBlank),
+			customPreferencesFactory = System.getProperty(PREFS_FACTORY_PROP)?.takeIf(String::isNotBlank),
+			defaultFile = defaultUserPreferencesFile(),
+			activeBackend = if (resolvedLazy.isInitialized()) resolved else null,
+			legacyRootProvider = { Preferences.userRoot() },
+		)
+	}
+
+	internal fun clearPsd2LiveNodes(
+		prefsFileOverride: String? = null,
+		prefsDirOverride: String? = null,
+		jpackageAppPath: String? = null,
+		customPreferencesFactory: String? = null,
+		defaultFile: Path? = defaultUserPreferencesFile(),
+		activeBackend: ResolvedBackend? = null,
+		legacyRootProvider: () -> Preferences = { Preferences.userRoot() },
+	) {
+		if (activeBackend != null) {
+			runCatching { clearNodesOn(activeBackend.root) }
+			if (!activeBackend.portableSidecar) {
+				activeBackend.fileStore?.let { store ->
+					runCatching { store.deleteBackingFile() }
+				}
+			}
+			if (!activeBackend.isolated && activeBackend.info.kind != BackendKind.PLATFORM) {
+				runCatching { clearNodesOn(legacyRootProvider()) }
+			}
+			return
 		}
-		if (resolved.info.kind != BackendKind.PLATFORM) {
-			runCatching { clearNodesOn(Preferences.userRoot()) }
+
+		if (forceMemory.get()) return
+
+		// Avoid lazily initializing FilePreferencesStore (which would create parent directories or run
+		// first-run legacy migration) when clearing user data on a cold process.
+		if (!prefsFileOverride.isNullOrBlank() || !prefsDirOverride.isNullOrBlank()) {
+			val explicitFile = runCatching { explicitPreferencesFile(prefsFileOverride, prefsDirOverride) }.getOrNull()
+			if (explicitFile != null) {
+				FilePreferencesStore.deleteFilesIfPresent(explicitFile)
+			}
+			return
 		}
+
+		val portableSidecar = portableSidecarFile(jpackageAppPath)
+		if (portableSidecar != null) {
+			// Preserve the portable sidecar file marker so the next launch remains portable, while clearing its nodes.
+			runCatching {
+				val store = FilePreferencesStore(portableSidecar)
+				store.verifyWritable()
+				clearNodesOn(store.root)
+			}
+			return
+		}
+
+		if (!customPreferencesFactory.isNullOrBlank()) {
+			runCatching { clearNodesOn(legacyRootProvider()) }
+			return
+		}
+
+		if (defaultFile != null) {
+			FilePreferencesStore.deleteFilesIfPresent(defaultFile)
+		}
+		runCatching { clearNodesOn(legacyRootProvider()) }
 	}
 
 	internal fun clearNodesOn(root: Preferences) {
@@ -159,15 +243,39 @@ object AppPreferences {
 		logger: (String) -> Unit = { System.err.println(it) },
 	): ResolvedBackend {
 		// 1. Explicit file/dir override: isolated, never touches legacy Java Preferences.
-		val explicitFile = explicitPreferencesFile(prefsFileOverride, prefsDirOverride)
-		if (explicitFile != null) {
-			return openFileOrMemory(explicitFile, migrateFromLegacy = false, legacyRootProvider = legacyRootProvider, logger = logger)
+		if (!prefsFileOverride.isNullOrBlank() || !prefsDirOverride.isNullOrBlank()) {
+			val explicitAttempt = runCatching { explicitPreferencesFile(prefsFileOverride, prefsDirOverride) }
+			val explicitFile = explicitAttempt.getOrNull()
+			if (explicitFile != null) {
+				return openFileOrMemory(
+					file = explicitFile,
+					migrateFromLegacy = false,
+					isolated = true,
+					portableSidecar = false,
+					legacyRootProvider = legacyRootProvider,
+					logger = logger,
+				)
+			}
+			val reason = formatReason(explicitAttempt.exceptionOrNull())
+			logger("Configured preferences override path is invalid ($reason); using temporary in-memory preferences.")
+			return ResolvedBackend(
+				root = createMemoryRoot(),
+				info = BackendInfo(BackendKind.MEMORY, fallbackReason = reason),
+				isolated = true,
+			)
 		}
 
 		// 2. Portable sidecar preferences.json next to packaged launcher: isolated, self-contained.
 		val portableSidecar = portableSidecarFile(jpackageAppPath)
 		if (portableSidecar != null) {
-			return openFileOrMemory(portableSidecar, migrateFromLegacy = false, legacyRootProvider = legacyRootProvider, logger = logger)
+			return openFileOrMemory(
+				file = portableSidecar,
+				migrateFromLegacy = false,
+				isolated = true,
+				portableSidecar = true,
+				legacyRootProvider = legacyRootProvider,
+				logger = logger,
+			)
 		}
 
 		// 3. Explicit PreferencesFactory (e.g. MemoryPreferencesFactory in Gradle test JVMs).
@@ -189,7 +297,14 @@ object AppPreferences {
 
 		// 4. Default ~/.psd2live/preferences.json with one-time best-effort migration from legacy Java Preferences.
 		if (defaultFile != null) {
-			return openFileOrMemory(defaultFile, migrateFromLegacy = true, legacyRootProvider = legacyRootProvider, logger = logger)
+			return openFileOrMemory(
+				file = defaultFile,
+				migrateFromLegacy = true,
+				isolated = false,
+				portableSidecar = false,
+				legacyRootProvider = legacyRootProvider,
+				logger = logger,
+			)
 		}
 
 		logger("User home directory unavailable; using temporary in-memory preferences.")
@@ -206,29 +321,46 @@ object AppPreferences {
 		return store.root
 	}
 
-	internal fun createMemoryRoot(): Preferences = MemoryPreferencesNode(null, "")
+	internal fun createMemoryRoot(seed: Map<String, Map<String, String>>? = null): Preferences {
+		val root = MemoryPreferencesNode(null, "")
+		if (!seed.isNullOrEmpty()) {
+			for ((rawPath, entries) in seed) {
+				val normalized = FilePreferencesStore.normalizePath(rawPath)
+				val target = if (normalized == "/") root else root.node(normalized.removePrefix("/"))
+				for ((key, value) in entries) {
+					target.put(key, value)
+				}
+			}
+		}
+		return root
+	}
 
 	private fun openFileOrMemory(
 		file: Path,
 		migrateFromLegacy: Boolean,
+		isolated: Boolean,
+		portableSidecar: Boolean,
 		legacyRootProvider: () -> Preferences,
 		logger: (String) -> Unit,
 	): ResolvedBackend {
 		val normalized = file.toAbsolutePath().normalize()
+		var readableSnapshot: Map<String, Map<String, String>>? = null
 		val attempt = runCatching {
-			val existedBefore = Files.isRegularFile(normalized)
 			val store = FilePreferencesStore(normalized)
+			readableSnapshot = store.snapshotNodes()
 			store.verifyWritable()
 			var migrated = false
-			if (migrateFromLegacy && !existedBefore) {
-				migrated = migrateLegacyPreferencesInto(store, legacyRootProvider, logger)
-				// Persist immediately (even if empty) so subsequent launches never touch legacy Java Preferences.
-				store.persistInitialFile()
+			if (migrateFromLegacy && !Files.isRegularFile(normalized)) {
+				migrated = store.initializeWithOptionalMigration {
+					readLegacyPreferences(legacyRootProvider, logger)
+				}
 			}
 			ResolvedBackend(
 				root = store.root,
 				info = BackendInfo(BackendKind.FILE, file = normalized, migratedFromLegacy = migrated),
 				fileStore = store,
+				isolated = isolated,
+				portableSidecar = portableSidecar,
 			)
 		}
 		if (attempt.isSuccess) return attempt.getOrThrow()
@@ -236,37 +368,55 @@ object AppPreferences {
 		val reason = formatReason(attempt.exceptionOrNull())
 		logger("Preferences file '$normalized' unavailable ($reason); using temporary in-memory preferences.")
 		return ResolvedBackend(
-			root = createMemoryRoot(),
+			root = createMemoryRoot(readableSnapshot),
 			info = BackendInfo(BackendKind.MEMORY, fallbackReason = reason),
+			isolated = isolated,
+			portableSidecar = portableSidecar,
 		)
 	}
 
 	/**
-	 * Copies PSD2Live's legacy Java Preferences subtrees (`io/github/psd2live` and `io.github.psd2live*`)
-	 * into [store]. Never modifies or deletes legacy entries, and safely ignores `SecurityException` or
-	 * any other failure when the platform preference store is inaccessible.
+	 * Reads PSD2Live's legacy Java Preferences subtrees (`io/github/psd2live` and `io.github.psd2live*`)
+	 * without modifying or deleting legacy entries, safely ignoring `SecurityException` or any other
+	 * access failure.
 	 */
-	internal fun migrateLegacyPreferencesInto(
-		store: FilePreferencesStore,
+	internal fun readLegacyPreferences(
 		legacyRootProvider: () -> Preferences = { Preferences.userRoot() },
 		logger: (String) -> Unit = { System.err.println(it) },
-	): Boolean {
+	): Map<String, Map<String, String>>? {
 		val legacyRoot = runCatching { legacyRootProvider() }.onFailure { failure ->
 			logger("Skipping legacy Java Preferences migration (${formatReason(failure)}).")
-		}.getOrNull() ?: return false
+		}.getOrNull() ?: return null
 
 		val imported = LinkedHashMap<String, MutableMap<String, String>>()
 		var hadAccessFailure = false
 
 		fun copySubtree(node: Preferences) {
 			val path = FilePreferencesStore.normalizePath(node.absolutePath())
-			val map = imported.getOrPut(path) { LinkedHashMap() }
-			for (key in node.keys()) {
-				val value = node.get(key, null)
-				if (value != null) map[key] = value
+			val keysAttempt = runCatching {
+				val entries = LinkedHashMap<String, String>()
+				for (key in node.keys()) {
+					val value = runCatching { node.get(key, null) }.onFailure { hadAccessFailure = true }.getOrNull()
+					if (value != null) entries[key] = value
+				}
+				entries
 			}
-			for (childName in node.childrenNames()) {
-				runCatching { copySubtree(node.node(childName)) }.onFailure { hadAccessFailure = true }
+			if (keysAttempt.isSuccess) {
+				val entries = keysAttempt.getOrThrow()
+				if (entries.isNotEmpty()) {
+					imported.getOrPut(path) { LinkedHashMap() }.putAll(entries)
+				}
+			} else {
+				hadAccessFailure = true
+			}
+
+			val childrenAttempt = runCatching { node.childrenNames() }
+			if (childrenAttempt.isSuccess) {
+				for (childName in childrenAttempt.getOrThrow()) {
+					runCatching { copySubtree(node.node(childName)) }.onFailure { hadAccessFailure = true }
+				}
+			} else {
+				hadAccessFailure = true
 			}
 		}
 
@@ -294,8 +444,22 @@ object AppPreferences {
 			if (hadAccessFailure) {
 				logger("Legacy Java Preferences could not be read; starting with default preferences.")
 			}
-			return false
+			return null
 		}
+		return imported
+	}
+
+	/**
+	 * Copies PSD2Live's legacy Java Preferences subtrees (`io/github/psd2live` and `io.github.psd2live*`)
+	 * into [store]. Never modifies or deletes legacy entries, and safely ignores `SecurityException` or
+	 * any other failure when the platform preference store is inaccessible.
+	 */
+	internal fun migrateLegacyPreferencesInto(
+		store: FilePreferencesStore,
+		legacyRootProvider: () -> Preferences = { Preferences.userRoot() },
+		logger: (String) -> Unit = { System.err.println(it) },
+	): Boolean {
+		val imported = readLegacyPreferences(legacyRootProvider, logger) ?: return false
 		store.importNodes(imported)
 		return true
 	}
@@ -319,7 +483,7 @@ object AppPreferences {
 
 	private fun defaultUserPreferencesFile(): Path? =
 		System.getProperty("user.home")?.trim()?.takeIf { it.isNotEmpty() }?.let { home ->
-			Path.of(home, ".psd2live", DEFAULT_FILE_NAME).toAbsolutePath().normalize()
+			runCatching { Path.of(home, ".psd2live", DEFAULT_FILE_NAME).toAbsolutePath().normalize() }.getOrNull()
 		}
 
 	private fun firstNonBlank(vararg values: String?): String? =
@@ -344,7 +508,9 @@ object AppPreferences {
  *   deltas on top, and atomically replaces `<file>`, so concurrent PSD2Live instances modifying different
  *   keys never clobber one another.
  */
-internal class FilePreferencesStore(val file: Path) {
+internal class FilePreferencesStore(rawFile: Path) {
+	val file: Path = rawFile.toAbsolutePath().normalize()
+
 	private sealed interface Mutation {
 		data class Put(val path: String, val key: String, val value: String) : Mutation
 		data class RemoveKey(val path: String, val key: String) : Mutation
@@ -359,12 +525,19 @@ internal class FilePreferencesStore(val file: Path) {
 	private val pendingMutations = ArrayList<Mutation>()
 	private var dirty = false
 	private val flushScheduled = AtomicBoolean(false)
+	private val syncPerformedOnThread = ThreadLocal<Boolean>()
+	internal val syncInvocations = AtomicLong(0L)
+	@Volatile internal var beforeWriteHook: (() -> Unit)? = null
 
 	val root: Preferences = Node(null, "")
 
 	init {
 		loadFromDisk()
 		registerForShutdown(this)
+	}
+
+	internal fun snapshotNodes(): Map<String, Map<String, String>> = synchronized(lock) {
+		deepCopy(nodes)
 	}
 
 	fun verifyWritable() {
@@ -401,21 +574,70 @@ internal class FilePreferencesStore(val file: Path) {
 		}
 	}
 
+	/**
+	 * Atomically checks under the cross-process file lock whether [file] already exists.
+	 * If it does not exist yet, invokes [migrate], writes the initial file, and returns whether
+	 * any legacy entries were imported. If another process created [file] first, reloads from disk
+	 * without running or replaying legacy migration and returns `false`.
+	 */
+	fun initializeWithOptionalMigration(migrate: () -> Map<String, Map<String, String>>?): Boolean {
+		synchronized(lock) {
+			flushScheduled.set(false)
+			return withFileLock {
+				if (Files.isRegularFile(file)) {
+					val diskNodes = readNodesFromDisk()
+					if (diskNodes != null) {
+						nodes.clear()
+						nodes.putAll(diskNodes)
+					}
+					pendingMutations.clear()
+					dirty = false
+					return@withFileLock false
+				}
+				val imported = migrate()
+				val initialNodes = HashMap<String, MutableMap<String, String>>().apply {
+					put("/", HashMap())
+				}
+				if (!imported.isNullOrEmpty()) {
+					for ((rawPath, entries) in imported) {
+						val path = normalizePath(rawPath)
+						ensureNodePath(initialNodes, path)
+						initialNodes.getValue(path).putAll(entries)
+					}
+				}
+				writeSnapshotLocked(initialNodes)
+				nodes.clear()
+				nodes.putAll(initialNodes)
+				pendingMutations.clear()
+				dirty = false
+				!imported.isNullOrEmpty()
+			}
+		}
+	}
+
 	/** Writes the initial file immediately so first-run migration is recorded on disk. */
 	fun persistInitialFile() {
 		synchronized(lock) {
 			flushScheduled.set(false)
 			withFileLock {
-				val merged = readNodesFromDisk() ?: deepCopy(nodes)
-				if (pendingMutations.isNotEmpty()) {
-					for (mutation in pendingMutations) {
-						applyMutationLocked(merged, mutation)
+				if (Files.isRegularFile(file)) {
+					val diskNodes = readNodesFromDisk()
+					if (diskNodes != null) {
+						nodes.clear()
+						nodes.putAll(diskNodes)
 					}
 					pendingMutations.clear()
+					dirty = false
+					return@withFileLock
 				}
+				val merged = deepCopy(nodes)
+				for (mutation in pendingMutations) {
+					applyMutationLocked(merged, mutation)
+				}
+				writeSnapshotLocked(merged)
+				pendingMutations.clear()
 				nodes.clear()
 				nodes.putAll(merged)
-				writeSnapshotLocked(nodes)
 				dirty = false
 			}
 		}
@@ -432,7 +654,7 @@ internal class FilePreferencesStore(val file: Path) {
 	fun flushIfDirty() {
 		synchronized(lock) {
 			flushScheduled.set(false)
-			if (!dirty && pendingMutations.isEmpty()) return
+			if (!dirty) return
 			flushLocked()
 		}
 	}
@@ -440,6 +662,7 @@ internal class FilePreferencesStore(val file: Path) {
 	fun sync() {
 		synchronized(lock) {
 			flushScheduled.set(false)
+			syncInvocations.incrementAndGet()
 			withFileLock {
 				val diskNodes = readNodesFromDisk()
 				if (pendingMutations.isNotEmpty() || dirty) {
@@ -447,10 +670,10 @@ internal class FilePreferencesStore(val file: Path) {
 					for (mutation in pendingMutations) {
 						applyMutationLocked(merged, mutation)
 					}
+					writeSnapshotLocked(merged)
 					pendingMutations.clear()
 					nodes.clear()
 					nodes.putAll(merged)
-					writeSnapshotLocked(nodes)
 					dirty = false
 				} else if (diskNodes != null) {
 					nodes.clear()
@@ -467,8 +690,7 @@ internal class FilePreferencesStore(val file: Path) {
 			nodes["/"] = HashMap()
 			pendingMutations.clear()
 			dirty = false
-			runCatching { Files.deleteIfExists(file) }
-			runCatching { Files.deleteIfExists(lockFilePath()) }
+			deleteFilesIfPresent(file)
 		}
 	}
 
@@ -478,17 +700,20 @@ internal class FilePreferencesStore(val file: Path) {
 			for (mutation in pendingMutations) {
 				applyMutationLocked(base, mutation)
 			}
+			writeSnapshotLocked(base)
 			pendingMutations.clear()
 			nodes.clear()
 			nodes.putAll(base)
-			writeSnapshotLocked(nodes)
 			dirty = false
 		}
 	}
 
 	private fun loadFromDisk() {
 		synchronized(lock) {
-			val loaded = readNodesFromDisk() ?: return
+			if (!Files.isRegularFile(file)) return
+			val loaded = runCatching { withFileLock { readNodesFromDisk() } }
+				.getOrElse { readNodesFromDisk() }
+				?: return
 			nodes.clear()
 			nodes.putAll(loaded)
 		}
@@ -497,7 +722,7 @@ internal class FilePreferencesStore(val file: Path) {
 	private fun readNodesFromDisk(): HashMap<String, MutableMap<String, String>>? {
 		if (!Files.isRegularFile(file)) return null
 		val parsed = runCatching {
-			val raw = Files.readString(file, StandardCharsets.UTF_8)
+			val raw = Files.readString(file, StandardCharsets.UTF_8).removePrefix("\uFEFF")
 			if (raw.isBlank()) return HashMap<String, MutableMap<String, String>>().apply { put("/", HashMap()) }
 			Json.parseToJsonElement(raw).jsonObject
 		}.onFailure { failure ->
@@ -523,27 +748,49 @@ internal class FilePreferencesStore(val file: Path) {
 	}
 
 	private fun writeSnapshotLocked(targetNodes: Map<String, Map<String, String>>) {
+		beforeWriteHook?.invoke()
 		val parent = file.parent ?: throw IOException("Preferences path has no parent directory: $file")
 		Files.createDirectories(parent)
 		val payload = serialize(targetNodes)
 		val tmp = parent.resolve("${file.fileName}.${ProcessHandle.current().pid()}.${tempCounter.incrementAndGet()}.tmp")
 		try {
 			Files.writeString(tmp, payload, StandardCharsets.UTF_8)
-			try {
-				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-			} catch (_: AtomicMoveNotSupportedException) {
-				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING)
-			} catch (_: IOException) {
-				// Windows may briefly block ATOMIC_MOVE when another handle scans the file; retry standard replace.
-				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING)
-			}
+			moveWithRetry(tmp, file)
 		} catch (failure: Exception) {
 			runCatching { Files.deleteIfExists(tmp) }
 			throw failure
 		}
 	}
 
-	private fun lockFilePath(): Path = file.resolveSibling("${file.fileName}.lock")
+	private fun moveWithRetry(tmp: Path, target: Path) {
+		var lastError: IOException? = null
+		for (attempt in 0 until MOVE_RETRY_ATTEMPTS) {
+			try {
+				try {
+					Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+				} catch (_: AtomicMoveNotSupportedException) {
+					Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+				} catch (_: IOException) {
+					// Windows may briefly block ATOMIC_MOVE when another handle scans the file; retry standard replace.
+					Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+				}
+				return
+			} catch (failure: IOException) {
+				lastError = failure
+				if (attempt + 1 < MOVE_RETRY_ATTEMPTS) {
+					try {
+						Thread.sleep(MOVE_RETRY_BASE_MS * (attempt + 1))
+					} catch (_: InterruptedException) {
+						Thread.currentThread().interrupt()
+						break
+					}
+				}
+			}
+		}
+		throw lastError ?: IOException("Failed to move '$tmp' to '$target'")
+	}
+
+	private fun lockFilePath(): Path = lockFilePathFor(file)
 
 	private fun <T> withFileLock(block: () -> T): T {
 		val lockPath = lockFilePath()
@@ -551,26 +798,49 @@ internal class FilePreferencesStore(val file: Path) {
 		jvmLock.lock()
 		try {
 			val parent = file.parent
-			if (parent != null) runCatching { Files.createDirectories(parent) }
-			val channel = runCatching {
-				FileChannel.open(
-					lockPath,
-					StandardOpenOption.CREATE,
-					StandardOpenOption.WRITE,
-				)
-			}.getOrNull()
-			if (channel == null) return block()
-			return channel.use { ch ->
-				val fileLock = runCatching { ch.lock() }.getOrNull()
+			if (parent != null) Files.createDirectories(parent)
+			val (channel, fileLock) = acquireFileLock(lockPath)
+			return channel.use {
 				try {
 					block()
 				} finally {
-					runCatching { fileLock?.release() }
+					runCatching { fileLock.release() }
 				}
 			}
 		} finally {
 			jvmLock.unlock()
 		}
+	}
+
+	private fun acquireFileLock(lockPath: Path): Pair<FileChannel, FileLock> {
+		var lastError: Exception? = null
+		for (attempt in 0 until LOCK_RETRY_ATTEMPTS) {
+			var channel: FileChannel? = null
+			try {
+				channel = FileChannel.open(
+					lockPath,
+					StandardOpenOption.CREATE,
+					StandardOpenOption.WRITE,
+				)
+				val fileLock = channel.lock()
+				return channel to fileLock
+			} catch (failure: OverlappingFileLockException) {
+				runCatching { channel?.close() }
+				lastError = failure
+			} catch (failure: IOException) {
+				runCatching { channel?.close() }
+				lastError = failure
+			}
+			if (attempt + 1 < LOCK_RETRY_ATTEMPTS) {
+				try {
+					Thread.sleep(LOCK_RETRY_BASE_MS * (attempt + 1))
+				} catch (_: InterruptedException) {
+					Thread.currentThread().interrupt()
+					break
+				}
+			}
+		}
+		throw IOException("Failed to acquire preferences lock '$lockPath'", lastError)
 	}
 
 	private fun serialize(targetNodes: Map<String, Map<String, String>>): String {
@@ -630,16 +900,11 @@ internal class FilePreferencesStore(val file: Path) {
 	}
 
 	private fun putValue(path: String, key: String, value: String) = synchronized(lock) {
-		val existing = nodes[path]?.get(key)
-		if (existing != value || !nodes.containsKey(path)) {
-			recordMutationLocked(Mutation.Put(path, key, value))
-		}
+		recordMutationLocked(Mutation.Put(path, key, value))
 	}
 
 	private fun removeValue(path: String, key: String) = synchronized(lock) {
-		if (nodes[path]?.containsKey(key) == true) {
-			recordMutationLocked(Mutation.RemoveKey(path, key))
-		}
+		recordMutationLocked(Mutation.RemoveKey(path, key))
 	}
 
 	private fun keysOf(path: String): Array<String> = synchronized(lock) {
@@ -661,16 +926,18 @@ internal class FilePreferencesStore(val file: Path) {
 
 	private fun ensureChild(path: String) = synchronized(lock) {
 		if (!nodes.containsKey(path)) {
-			recordMutationLocked(Mutation.EnsureNode(path))
+			// Record node creation in memory and pending mutations without marking dirty or scheduling
+			// auto-flush, so read-only node lookups (e.g. CLI --help/call) do not rewrite disk; explicit
+			// flush() or any subsequent key/node write persists it.
+			val mutation = Mutation.EnsureNode(path)
+			applyMutationLocked(nodes, mutation)
+			pendingMutations.add(mutation)
 		}
 	}
 
 	private fun removeSubtree(path: String) = synchronized(lock) {
 		if (path == "/") return@synchronized
-		val prefix = "$path/"
-		if (nodes.keys.any { it == path || it.startsWith(prefix) }) {
-			recordMutationLocked(Mutation.RemoveNode(path))
-		}
+		recordMutationLocked(Mutation.RemoveNode(path))
 	}
 
 	private inner class Node(parent: Node?, name: String) : AbstractPreferences(parent, name) {
@@ -700,9 +967,27 @@ internal class FilePreferencesStore(val file: Path) {
 			return Node(this, name)
 		}
 
+		override fun sync() {
+			val outermost = syncPerformedOnThread.get() == null
+			if (outermost) {
+				syncPerformedOnThread.set(false)
+			}
+			try {
+				super.sync()
+			} finally {
+				if (outermost) {
+					syncPerformedOnThread.remove()
+				}
+			}
+		}
+
 		override fun syncSpi() {
+			if (syncPerformedOnThread.get() == true) return
 			try {
 				this@FilePreferencesStore.sync()
+				if (syncPerformedOnThread.get() != null) {
+					syncPerformedOnThread.set(true)
+				}
 			} catch (failure: Exception) {
 				throw BackingStoreException(failure)
 			}
@@ -720,11 +1005,51 @@ internal class FilePreferencesStore(val file: Path) {
 	companion object {
 		private const val SCHEMA_VERSION = 1
 		private const val AUTO_FLUSH_DELAY_MS = 200L
+		private const val MOVE_RETRY_ATTEMPTS = 5
+		private const val MOVE_RETRY_BASE_MS = 15L
+		private const val LOCK_RETRY_ATTEMPTS = 4
+		private const val LOCK_RETRY_BASE_MS = 15L
 		private val tempCounter = AtomicLong(0L)
 		private val prettyJson = Json { prettyPrint = true }
 		private val inProcessLocks = ConcurrentHashMap<Path, ReentrantLock>()
 		private val liveStores = CopyOnWriteArrayList<WeakReference<FilePreferencesStore>>()
 		private val shutdownHookRegistered = AtomicBoolean(false)
+
+		private fun lockFilePathFor(target: Path): Path {
+			val normalized = target.toAbsolutePath().normalize()
+			return normalized.resolveSibling("${normalized.fileName}.lock")
+		}
+
+		internal fun deleteFilesIfPresent(rawTarget: Path) {
+			val target = rawTarget.toAbsolutePath().normalize()
+			val lockPath = lockFilePathFor(target)
+			val jvmLock = inProcessLocks.computeIfAbsent(lockPath) { ReentrantLock() }
+			jvmLock.lock()
+			try {
+				if (Files.exists(lockPath)) {
+					val channel = runCatching {
+						FileChannel.open(lockPath, StandardOpenOption.WRITE)
+					}.getOrNull()
+					if (channel != null) {
+						channel.use { ch ->
+							val fileLock = runCatching { ch.lock() }.getOrNull()
+							try {
+								runCatching { Files.deleteIfExists(target) }
+							} finally {
+								runCatching { fileLock?.release() }
+							}
+						}
+					} else {
+						runCatching { Files.deleteIfExists(target) }
+					}
+					runCatching { Files.deleteIfExists(lockPath) }
+				} else {
+					runCatching { Files.deleteIfExists(target) }
+				}
+			} finally {
+				jvmLock.unlock()
+			}
+		}
 
 		private val scheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
 			Thread(runnable, "psd2live-prefs-flush").apply { isDaemon = true }

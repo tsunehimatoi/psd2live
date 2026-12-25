@@ -249,7 +249,13 @@ internal object McpTargetResolver {
 	}.getOrNull()
 
 	internal fun readSavedPreferencesToken(): String? = runCatching {
-		AppPreferences.userNodeForPackage(AgentMcpCredentials::class.java)
+		val root = AppPreferences.userRoot()
+		val nodePath = AgentMcpCredentials::class.java.name
+			.substringBeforeLast('.', "")
+			.replace('.', '/')
+			.ifEmpty { "<unnamed>" }
+		if (!root.nodeExists(nodePath)) return null
+		root.node(nodePath)
 			.get("agent_mcp_bearer_token", null)
 			?.trim()
 			?.takeIf { it.isNotEmpty() }

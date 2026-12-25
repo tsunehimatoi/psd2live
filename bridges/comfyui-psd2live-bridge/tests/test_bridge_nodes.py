@@ -585,6 +585,74 @@ class TestMcpClient(unittest.TestCase):
             info = mcp_client.read_runtime_info(runtime_file, check_pid=True)
             self.assertIsNone(info)
 
+    def test_preferences_json_overrides_bom_and_no_stale_registry_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefs_file = root / "preferences.json"
+            # Write with UTF-8 BOM and only token (missing agent_mcp_port, matching first launch).
+            prefs_file.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "nodes": {
+                            "/io/github/psd2live/agent": {
+                                "agent_mcp_bearer_token": "tok_bom_12345",
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8-sig",
+            )
+            runtime_file = root / "mcp-runtime.json"
+            runtime_file.write_text(
+                json.dumps(
+                    {
+                        "pid": os.getpid(),
+                        "endpoint": "http://127.0.0.1:24123/mcp",
+                        "token": "runtime_tok_999",
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with (
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        mcp_client.PREFS_FILE_ENV: str(prefs_file),
+                        mcp_client.RUNTIME_FILE_ENV: str(runtime_file),
+                    },
+                    clear=False,
+                ),
+                mock.patch.object(
+                    mcp_client,
+                    "_read_windows_registry",
+                    side_effect=AssertionError("Legacy registry must not be queried when preferences.json exists or override is set"),
+                ),
+            ):
+                os.environ.pop(mcp_client.ENDPOINT_ENV, None)
+                os.environ.pop(mcp_client.TOKEN_ENV, None)
+                os.environ.pop(mcp_client.PREFS_DIR_ENV, None)
+                self.assertEqual(mcp_client._read_saved_preference("agent_mcp_bearer_token"), "tok_bom_12345")
+                self.assertIsNone(mcp_client._read_saved_preference("agent_mcp_port"))
+                # Missing port in preferences.json falls through to live mcp-runtime.json instead of legacy registry.
+                self.assertEqual(mcp_client.discover_endpoint(), "http://127.0.0.1:24123/mcp")
+                self.assertEqual(mcp_client.discover_token(), "tok_bom_12345")
+
+            # Live runtime info takes priority over legacy Windows Registry even when preferences.json is absent.
+            missing_prefs = root / "absent.json"
+            with (
+                mock.patch.dict(os.environ, {mcp_client.RUNTIME_FILE_ENV: str(runtime_file)}, clear=False),
+                mock.patch.object(mcp_client, "_preferences_file_path", return_value=missing_prefs),
+                mock.patch.object(mcp_client, "_read_windows_registry", return_value="29999"),
+            ):
+                os.environ.pop(mcp_client.ENDPOINT_ENV, None)
+                os.environ.pop(mcp_client.TOKEN_ENV, None)
+                os.environ.pop(mcp_client.PREFS_FILE_ENV, None)
+                os.environ.pop(mcp_client.PREFS_DIR_ENV, None)
+                self.assertEqual(mcp_client.discover_endpoint(), "http://127.0.0.1:24123/mcp")
+                self.assertEqual(mcp_client.discover_token(), "runtime_tok_999")
+
     def test_client_json_and_sse_and_job_polling(self) -> None:
         for use_sse in (False, True):
             with MockMcpServer(use_sse=use_sse, async_jobs=True) as srv:

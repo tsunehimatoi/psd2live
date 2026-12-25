@@ -1,7 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[0]))
 import json
@@ -83,6 +83,110 @@ class MultiInstanceDiscoveryTest(unittest.TestCase):
             self.assertEqual(select_instance(live)["instanceId"], "gui-b")
             self.assertEqual(select_instance(live, project_selector="hero")["instanceId"], "gui-a")
             self.assertEqual(select_instance(live, instance_selector="gui-a")["mcpEndpoint"], "http://127.0.0.1:23871/mcp")
+
+
+class PreferencesStoreDiscoveryTest(unittest.TestCase):
+    def test_reads_preferences_json_with_overrides_and_utf8_bom(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefs_dir = Path(tmp) / "custom-dir"
+            prefs_dir.mkdir()
+            prefs_file = prefs_dir / "preferences.json"
+            payload = {
+                "version": 1,
+                "nodes": {
+                    "/io/github/psd2live/agent": {
+                        "agent_mcp_bearer_token": "tok_from_json_12345",
+                        "agent_mcp_port": "24444",
+                    }
+                },
+            }
+            # Write with UTF-8 BOM to verify BOM tolerance.
+            prefs_file.write_text(json.dumps(payload), encoding="utf-8-sig")
+
+            with patch.dict(os.environ, {"PSD2LIVE_PREFS_DIR": str(prefs_dir)}, clear=False):
+                os.environ.pop("PSD2LIVE_PREFS_FILE", None)
+                self.assertEqual(mcp_proxy._read_saved("agent_mcp_bearer_token"), "tok_from_json_12345")
+                self.assertEqual(mcp_proxy._read_saved("agent_mcp_port"), "24444")
+
+            custom_file = Path(tmp) / "explicit.json"
+            custom_file.write_text(
+                json.dumps({"version": 1, "nodes": {"/io/github/psd2live/agent": {"agent_mcp_port": "24555"}}}),
+                encoding="utf-8",
+            )
+            with patch.dict(
+                os.environ,
+                {"PSD2LIVE_PREFS_DIR": str(prefs_dir), "PSD2LIVE_PREFS_FILE": str(custom_file)},
+                clear=False,
+            ):
+                self.assertEqual(mcp_proxy._read_saved("agent_mcp_port"), "24555")
+
+    def test_does_not_fall_back_to_windows_registry_when_json_exists_or_override_set(self):
+        class FakeWinReg:
+            HKEY_CURRENT_USER = object()
+
+            def __init__(self):
+                self.calls = 0
+
+            def OpenKey(self, *_args, **_kwargs):
+                self.calls += 1
+                raise AssertionError("Legacy Windows Registry must not be queried")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            prefs_file = Path(tmp) / "preferences.json"
+            # File exists with token only (no agent_mcp_port saved yet, matching default first launch).
+            prefs_file.write_text(
+                json.dumps({"version": 1, "nodes": {"/io/github/psd2live/agent": {"agent_mcp_bearer_token": "tok_only"}}}),
+                encoding="utf-8",
+            )
+            fake_reg = FakeWinReg()
+            with (
+                patch.object(mcp_proxy, "winreg", fake_reg),
+                patch.object(mcp_proxy, "_preferences_file_path", return_value=prefs_file),
+                patch.dict(os.environ, {}, clear=False),
+            ):
+                os.environ.pop("PSD2LIVE_PREFS_FILE", None)
+                os.environ.pop("PSD2LIVE_PREFS_DIR", None)
+                self.assertEqual(mcp_proxy._read_saved("agent_mcp_bearer_token"), "tok_only")
+                self.assertIsNone(mcp_proxy._read_saved("agent_mcp_port"))
+                self.assertEqual(fake_reg.calls, 0)
+
+            # Non-existent file with PSD2LIVE_PREFS_DIR override set must also not query legacy registry.
+            missing_dir = Path(tmp) / "missing-override"
+            with (
+                patch.object(mcp_proxy, "winreg", fake_reg),
+                patch.dict(os.environ, {"PSD2LIVE_PREFS_DIR": str(missing_dir)}, clear=False),
+            ):
+                os.environ.pop("PSD2LIVE_PREFS_FILE", None)
+                self.assertIsNone(mcp_proxy._read_saved("agent_mcp_port"))
+                self.assertEqual(fake_reg.calls, 0)
+
+    def test_legacy_registry_handles_non_string_value_safely(self):
+        class FakeKey:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+        class FakeWinReg:
+            HKEY_CURRENT_USER = object()
+
+            def OpenKey(self, *_args, **_kwargs):
+                return FakeKey()
+
+            def QueryValueEx(self, *_args, **_kwargs):
+                return (23999, 4)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "nonexistent.json"
+            with (
+                patch.object(mcp_proxy, "winreg", FakeWinReg()),
+                patch.object(mcp_proxy, "_preferences_file_path", return_value=missing),
+                patch.dict(os.environ, {}, clear=False),
+            ):
+                os.environ.pop("PSD2LIVE_PREFS_FILE", None)
+                os.environ.pop("PSD2LIVE_PREFS_DIR", None)
+                self.assertEqual(mcp_proxy._read_saved("agent_mcp_port"), "23999")
 
 
 if __name__ == "__main__":
