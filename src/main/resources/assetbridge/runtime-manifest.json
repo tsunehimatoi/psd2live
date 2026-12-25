@@ -15,7 +15,7 @@
           "urls": [
             "/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip"
           ],
-          "sha256": "",
+          "sha256": "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d",
           "bytes": 45474481,
           "estimatedBytes": 45474481,
           "executable": "realesrgan-ncnn-vulkan.exe",
@@ -25,7 +25,7 @@
           "urls": [
             "/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-macos.zip"
           ],
-          "sha256": "",
+          "sha256": "e0ad05580abfeb25f8d8fb55aaf7bedf552c375b5b4d9bd3c8d59764d2cc333a",
           "bytes": 51817124,
           "estimatedBytes": 51817124,
           "executable": "realesrgan-ncnn-vulkan",
@@ -35,7 +35,7 @@
           "urls": [
             "/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-macos.zip"
           ],
-          "sha256": "",
+          "sha256": "e0ad05580abfeb25f8d8fb55aaf7bedf552c375b5b4d9bd3c8d59764d2cc333a",
           "bytes": 51817124,
           "estimatedBytes": 51817124,
           "executable": "realesrgan-ncnn-vulkan",
@@ -45,7 +45,7 @@
           "urls": [
             "/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip"
           ],
-          "sha256": "",
+          "sha256": "e5aa6eb131234b87c0c51f82b89390f5e3e642b7b70f2b9bbe95b6a285a40c96",
           "bytes": 46931474,
           "estimatedBytes": 46931474,
           "executable": "realesrgan-ncnn-vulkan",
@@ -62,7 +62,7 @@
           "urls": [
             "/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-windows.zip"
           ],
-          "sha256": "",
+          "sha256": "c6e08d46c11704b1e3a1ada9ddd591cb5005f52f132136c8633ba25def400e01",
           "bytes": 45977449,
           "estimatedBytes": 45977449,
           "executable": "realcugan-ncnn-vulkan.exe",
@@ -72,7 +72,7 @@
           "urls": [
             "/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-macos.zip"
           ],
-          "sha256": "",
+          "sha256": "0df908cbb98b480f85897221b96d37b0bdb70f82d81b2c7037fe950dd5c0fa33",
           "bytes": 51934717,
           "estimatedBytes": 51934717,
           "executable": "realcugan-ncnn-vulkan",
@@ -82,7 +82,7 @@
           "urls": [
             "/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-macos.zip"
           ],
-          "sha256": "",
+          "sha256": "0df908cbb98b480f85897221b96d37b0bdb70f82d81b2c7037fe950dd5c0fa33",
           "bytes": 51934717,
           "estimatedBytes": 51934717,
           "executable": "realcugan-ncnn-vulkan",
@@ -92,7 +92,7 @@
           "urls": [
             "/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-ubuntu.zip"
           ],
-          "sha256": "",
+          "sha256": "d745174bd04c0232c89d935b74799311008fda06bea4195f61be5f0f3cc087cb",
           "bytes": 46704187,
           "estimatedBytes": 46704187,
           "executable": "realcugan-ncnn-vulkan",
