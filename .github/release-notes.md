@@ -1,24 +1,20 @@
-## v4.1.0 · 2026-12-25
+## v4.1.1 · 2026-12-25
 
-- **原生骨骼、形变影响与前后分层原语**：统一底层绑定数据结构，新增原生骨骼（Bone）、形变影响（DeformInfluence）与前后分层切片（SurfaceSlice）原语；配套跨图层同步权重笔刷、白盒参数重绑定与 Order 宿主层级，在 `.p2lrt` 标准模式直接运行，导出 Cubism 时自动完成兼容降级与按需烘焙（[导出目标](https://github.com/tsunehimatoi/psd2live/blob/v4.1.0/docs/zh/spec/EXPORT_TARGETS.md)）。
-- **`p2l` 统一命令族、原生 Windows 启动器与 WinGet 支持**：推出 `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` 原生零依赖启动器（Windows 安装包自动注册至 PATH），支持短命令调用、`.p2l` 扩展名与 `P2L_*` 环境变量，并新增 WinGet（`tsunehimatoi.p2l`）清单自动化工具。
-- **`p2l-runtime` 全面升级（C ABI 1.8）与独立预览器 `p2l-player`**：纯 Rust 运行时补齐 OpenGL 3.3 / ES 3.0、Direct3D 11、Vulkan 1.1+ 与 iOS Metal 原生硬件加速后端，支持 Android / iOS / HarmonyOS NEXT 的可选 Cubism Host 动态加载；新增 D3D12 / Metal 着色器编译期预编译、多线程贴图上传与 `.moc3` 同目录配套资产自动识别，并同步推出基于 `p2l-runtime` 的独立轻量跨平台预览器 [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)（[运行时规范](https://github.com/tsunehimatoi/psd2live/blob/v4.1.0/docs/zh/spec/RUNTIME.md)）。
-- **大尺寸分层 PSD 流式导入与性能提升**：导入管线改为流式读取与多线程解码，优化网格种子、图集重采样、修改器缓存与 `.p2lrt` 体积压缩，降低大型工程峰值内存与冷加载耗时。
-- **用户托管 FFmpeg、全新应用图标与导出菜单重整**：移除笨重的内置 FFmpeg 安装包变体，改为自动检测 PATH 或在「设置」/ `p2l ffmpeg` 按需下载安装；全新设计跨平台应用图标（Windows/Linux 紧凑圆角与 macOS HIG `.icns`），并将 **文件 → 导出** 整理为六大清晰分类。
+- **高 DPI ArtMesh 实时缩略图图标预览**：新增统一的异步 Skia ArtMesh 缩略图渲染组件（支持 Mipmap 缓存与自适应裁切），用真实贴图预览取代层级树、骨骼面板、面包屑导航、拾取菜单与参数弹窗中的抽象 ArtMesh 线框图标。
+- **FFmpeg 9.1 与超分模型下载 SHA-256 完整性校验**：全平台 FFmpeg 下载源固定为经过 SHA-256 与精确字节大小验证的 9.1 归档（替换可变 `latest` 与停用旧源），阻止未固定校验的镜像扩展并为 `p2l ffmpeg` 新增 `--sha256` 选项；同时为素材桥接的 Real-ESRGAN 与 RealCUGAN 下载补齐 SHA-256 校验。
+- **四语 README 重组与 `v4.1.0` 更新日志补全**：围绕核心架构与 16 面板工作台重组四语 README、刷新主图截图与许可边界说明，并完整补全 `v4.1.0` 变更记录。
 
-完整说明见 [更新日志](https://github.com/tsunehimatoi/psd2live/blob/v4.1.0/docs/zh/CHANGELOG.md#v410--2026-12-25) 与 [提交对比](https://github.com/tsunehimatoi/psd2live/compare/v4.0.0...v4.1.0)。
+完整说明见 [更新日志](https://github.com/tsunehimatoi/psd2live/blob/v4.1.1/docs/zh/CHANGELOG.md#v411--2026-12-25) 与 [提交对比](https://github.com/tsunehimatoi/psd2live/compare/v4.1.0...v4.1.1)。
 
 <details>
 <summary>English</summary>
 
-## v4.1.0 · 2026-12-25
+## v4.1.1 · 2026-12-25
 
-- **Native Bone, DeformInfluence & SurfaceSlice Primitives.** Unified core rigging primitives with native Bone, DeformInfluence, and SurfaceSlice support, paired with cross-layer sync weight brushes, white-box parameter rebinding, and Order host/add-on hierarchies. Runs directly in `.p2lrt` standard mode with late compatibility lowering and optional baking on Cubism export ([Export Targets](https://github.com/tsunehimatoi/psd2live/blob/v4.1.0/docs/en/spec/EXPORT_TARGETS.md)).
-- **Unified `p2l` CLI Family, Native Windows Launchers & WinGet Packaging.** Added zero-dependency native Windows console launchers (`p2l`, `p2l-desktop`, `p2l-cli`, `p2l-mcp`) registered on PATH by the installer, alongside `.p2l` / `P2L_*` aliases and WinGet manifest tooling (`tsunehimatoi.p2l`).
-- **`p2l-runtime` C ABI 1.8 Multi-GPU Expansion & Standalone `p2l-player`.** Added native OpenGL 3.3 / ES 3.0, Direct3D 11, Vulkan 1.1+, and iOS Metal GPU backends plus Android / iOS / HarmonyOS NEXT optional Cubism host support, build-time precompiled D3D12/Metal shaders, parallel texture mipmap uploads, and `.moc3` sibling asset discovery—accompanied by the standalone MIT lightweight cross-platform viewer [`p2l-player`](https://github.com/tsunehimatoi/p2l-player) ([Runtime Spec](https://github.com/tsunehimatoi/psd2live/blob/v4.1.0/docs/en/spec/RUNTIME.md)).
-- **Streaming Large-PSD Import & Pipeline Acceleration.** Switched layered PSD import to streaming reads with parallel raster decoding, alongside cache reuse, parallel atlas resampling, and compact `.p2lrt` float codecs to cut peak memory and load time on complex projects.
-- **User-Managed FFmpeg, Redesigned App Icon & Reorganized Export Menu.** Replaced bundled `-ffmpeg` Windows packages with PATH auto-detection and on-demand installation via Settings or `p2l ffmpeg`; refreshed the desktop app icon suite with platform-specific framing (Windows/Linux and macOS HIG `.icns`) and reorganized **File → Export** into six clear categories.
+- **DPI-Aware Real ArtMesh Thumbnail Previews.** Added a unified async Skia ArtMesh preview component with mipmap caching and adaptive trimming, replacing generic wireframe ArtMesh icons with live artwork thumbnails across the hierarchy tree, skeleton panel, breadcrumb bar, pick menu, and parameter popups.
+- **Pinned SHA-256 Verification for FFmpeg 9.1 & Upscaler Downloads.** Replaced mutable `latest` and retired download URLs with pinned FFmpeg 9.1 archives verified by SHA-256 digest and exact byte size across all platforms, blocked unpinned mirror expansion, added `--sha256` to `p2l ffmpeg`, and pinned SHA-256 checksums for Asset Bridge's Real-ESRGAN and RealCUGAN downloads.
+- **Reorganized Four-Language READMEs & Backfilled `v4.1.0` Changelog.** Reorganized all four-language READMEs around core architecture and the 16-panel workbench with refreshed screenshots and clearer license boundaries, and backfilled the full `v4.1.0` changelog.
 
-See the [Changelog](https://github.com/tsunehimatoi/psd2live/blob/v4.1.0/docs/en/CHANGELOG.md#v410--2026-12-25) and [Full Diff](https://github.com/tsunehimatoi/psd2live/compare/v4.0.0...v4.1.0) for details.
+See the [Changelog](https://github.com/tsunehimatoi/psd2live/blob/v4.1.1/docs/en/CHANGELOG.md#v411--2026-12-25) and [Full Diff](https://github.com/tsunehimatoi/psd2live/compare/v4.1.0...v4.1.1) for details.
 
 </details>

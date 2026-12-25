@@ -1,18 +1,31 @@
+## v4.1.1 · 2026-12-25
+
+### 新功能
+
+- **高 DPI ArtMesh 实时缩略图图标预览**：新增统一的异步高 DPI ArtMesh 缩略图渲染组件（支持 Mipmap 缓存与自适应裁切），用真实贴图预览取代层级树、骨骼面板、面包屑导航、拾取菜单与参数弹窗中的抽象 ArtMesh 线框图标，定位部件更直观。
+
+### 修复与改进
+
+- **FFmpeg 9.1 与超分模型下载 SHA-256 完整性校验**：全平台 FFmpeg 下载源固定为经过 SHA-256 与精确字节大小验证的 9.1 归档（替换可变 `latest` 与已停用旧源），拦截未固定校验的镜像扩展并为 `p2l ffmpeg` 新增 `--sha256` 选项；同时为素材桥接内置的 Real-ESRGAN 与 RealCUGAN 超分模型下载补齐 SHA-256 哈希校验。
+- **四语 README 重组与 `v4.1.0` 更新日志补全**：围绕编辑器核心、中立 IR、修改器栈与 16 面板工作台重组四语 README，刷新主图截图与折叠演示并进一步厘清许可边界，同时补全 `v4.1.0` 完整变更说明。
+
 ## v4.1.0 · 2026-12-25
 
 ### 新功能
 
-- **原生骨骼、形变影响与前后分层原语**：将骨骼（Bone）、形变影响（DeformInfluence）与前后分层切片（SurfaceSlice）提升为统一核心原语，在 `.p2lrt` 标准模式下直接运行，并在导出 Cubism（`.moc3` / `.cmo3`）时通过延迟降级与可选烘焙保持兼容；同步新增跨图层同步权重笔刷、白盒参数重绑定、Order 宿主/附属层级、空间锚点，以及显式旧版工程迁移与修改器「整洁应用」退出路径。
-- **`p2l` 统一命令族、原生 Windows 启动器与 WinGet 打包支持**：新增 `p2l`、`p2l-desktop`、`p2l-cli`、`p2l-mcp` 零依赖原生 Windows 控制台启动器（安装程序支持静默注册 PATH），全链路支持 `.p2l` 工程后缀、`P2L_*` 环境变量与 `X-P2L-*` 请求头，并配套 `tsunehimatoi.p2l` WinGet 清单生成与校验工具。
-- **用户托管 FFmpeg（PATH 自动检测与按需下载）**：移除原有的 `-ffmpeg` Windows 发行变体，改为在视频 / 动图导出时自动探测系统 PATH 中的 FFmpeg，或通过「设置 → 文件与数据」与 `p2l ffmpeg`（`status` / `download` / `install` / `remove`）按需下载安装。
-- **`p2l-runtime` 全面补齐多平台 GPU 加速（C ABI 1.8）与独立预览器 `p2l-player`**：纯 Rust 运行时新增原生 **OpenGL 3.3 / ES 3.0**、**Direct3D 11**、**Vulkan 1.1+** 与 **iOS Metal** 硬件加速后端，补齐 Android / iOS / HarmonyOS NEXT 的可选 Cubism Host 支持；同步发布基于 `p2l-runtime` 的独立轻量跨平台模型预览器 `p2l-player`。
-- **全新跨平台应用图标与导出菜单重组**：重绘 PSD2Live 桌面应用图标族（提供 Windows / Linux 紧凑圆角、macOS HIG `.icns` / Dock 图标与无边框全出血版本），并将 **文件 → 导出** 菜单重组为六大清晰分类、拆分 MOC3 与 CMO3 独立导出对话框。
+- **原生骨骼、形变影响与前后分层原语**：将骨骼（Bone）、形变影响（DeformInfluence）与前后分层切片（SurfaceSlice）提升为统一核心原语，在 `.p2lrt` 标准模式下直接运行；导出 Cubism（`.moc3` / `.cmo3`）时通过延迟降级与可选烘焙保持兼容，导出 glTF、Unity（升级至导入器 v9，含骨骼层级、bindposes、Bone4 权重与切片子网格）与 DragonBones 时同步输出真实骨骼蒙皮与切片。同步新增跨图层同步权重笔刷、层级树嵌套骨骼显示，以及 Cubism v5+ 胶水混合形状与动态影响强度调制器支持。
+- **修改器栈白盒化、阶段游标与旧工程显式迁移网关**：全面升级修改器栈为白盒契约界面，替换晦涩术语为清晰四语输入/输出标签，采用固定四列零抖动尾部操作栏、可排序显式手工阶段与管线阶段游标（Stage Cursor），并提供「整洁应用（Clean Apply）」退出路径；新增白盒参数重绑定、Order 宿主/附属层级与预设重映射，解除耦合眼睑修改器顺序限制；引入显式旧版工程四路径迁移网关（保留栈 / 烘焙转换及差异对比预览），取代隐式自动转换。
+- **工程存储治理、可停靠「工程存储」面板与静止空间锚定重采样**：分离会话内撤销（Session Undo）与持久化里程碑（Milestone），默认采用轻量里程碑保存；新增可停靠「工程存储」工作区面板，支持缓存清理与孤立嵌入插件、已删图层贴图、多余对象及内容寻址块回收。为布料碰撞、墙体开口、顶点组、骨骼权重、变形路径、胶水与切片统一建立静止空间归一化锚点，重划网格或调密时自动空间重采样并锁定稳定图层对象 ID，避免删层/重排/调密导致权重与关键形错位。
+- **JSON 偏好存储、Windows 作用域安装器与跨平台 CLI / 文件关联**：用户偏好全面迁移至 `~/.psd2live/preferences.json`（自动迁移旧设置、支持多进程安全合并与便携侧车覆盖）；Windows 安装器默认采用当前用户模式并支持自选「仅当前用户 / 所有用户」作用域。新增 `p2l`、`p2l-desktop`、`p2l-cli`、`p2l-mcp` 零依赖原生 Windows 控制台启动器，支持静默注册 PATH、可选 `.psd2live` / `.p2l` 文件关联与桌面快捷方式（Windows、Linux `.deb` / MIME、macOS UTI）、「设置 → 文件与数据」CLI 工具管理行、全链路 `P2L_*` 环境变量与 WinGet（`tsunehimatoi.p2l`）清单工具。
+- **用户托管 FFmpeg（PATH 自动检测与按需安装）**：移除原有的 `-ffmpeg` Windows 发行变体，改为视频 / 动图导出时自动探测系统 PATH 中的 FFmpeg，或通过「设置 → 文件与数据」与 `p2l ffmpeg`（`status` / `download` / `install` / `remove`，支持镜像与代理）按需下载安装。
+- **`p2l-runtime` 多平台 GPU 加速（C ABI 1.8）与独立预览器 `p2l-player`**：纯 Rust 运行时新增原生 **OpenGL 3.3 / ES 3.0**、**Direct3D 11**、**Vulkan 1.1+** 与 **iOS Metal** 硬件加速后端，补齐 Android / iOS / HarmonyOS NEXT 的可选 Cubism Host 支持；同步推出基于 `p2l-runtime` 的 MIT 独立轻量跨平台模型预览器 `p2l-player`。
+- **全新跨平台应用图标与导出菜单重组**：重绘 PSD2Live 桌面应用图标族（提供 Windows / Linux 紧凑圆角、macOS HIG `.icns` / Dock 图标与无边框全出血版本），将 **文件 → 导出** 菜单重组为六大清晰分类，并拆分 MOC3 与 CMO3 独立导出对话框。
 
 ### 修复与改进
 
-- **大尺寸 PSD 导入、网格与运行时性能提速**：分层 PSD 导入切换为流式读取与多线程解码，并行化图集重采样与贴图多级 Mipmap 生成，编译期预编译 D3D12 DXBC 与 Metal `.metallib` 着色器，并新增 `.p2lrt` 死像素/冗余变形器裁剪与紧凑浮点编码。
-- **Cubism / 物理 / `.moc3` 兼容性全面加固**：修复直接打开 `.moc3` 单文件时同目录 `.model3.json` 与配套贴图/物理/动作文件自动发现问题；对齐 `physics3.json` 缺省字段解析、多组物理输出混合、Y 轴物理输入与重复参数包裹边界，提升编辑器与运行时的渲染一致性。
-- **四语 README 与多仓库 CI / Release 体系完善**：在各仓库 README 中统一补充 `p2l-desktop`、`p2l-cli`、`p2l-mcp`、`p2l-runtime` 与 `p2l-player` 体系总览，并在 `p2l-runtime` 发布流水线中新增 Android NDK 与 iOS XCFramework 产物。
+- **大尺寸 PSD 流式导入、网格与运行时全面提速**：分层 PSD 导入切换为流式读取与多线程解码，降低大工程峰值内存；并行化图集重采样、预览贴图上传（消除界面线程冻结）与多级 Mipmap 生成，编译期预编译 D3D12 DXBC 与 Metal `.metallib` 着色器；`.p2lrt` 新增死像素/冗余变形器裁剪、紧凑浮点编码与流式 PNG 解压优化。
+- **跨求值器一致性、Cubism / 物理与 `.moc3` 兼容性深度加固**：统一 JVM 变形数学内核并与原生 Rust / WASM 运行时对齐（覆盖变形器透明度级联、孤立组剔除、重复参数边界、关键点吸附、胶水混合形状与自定义物理重力/风力）；修复直接打开 `.moc3` 单文件时自动发现同目录 `.model3.json` 与配套贴图/物理/动作文件；补齐 `physics3.json` 缺省字段、多组输出混合、CMO3 Y 轴物理输入与 16 位索引边界保护。
+- **启动稳定性、资源桥接与生态维护**：修复图形启动恢复哨兵误降级软件渲染的问题（增加进程存活检查与正常退出解除）；更新素材桥接默认 OpenAI 图像模型至 `gpt-image-2.6`；完善归档插件二进制兼容保护与签名隔离；补充赞助说明并升级四语文档与多平台 CI / Release（含 `p2l-runtime` Android NDK 与 iOS XCFramework 产物）。
 
 ## v4.0.0 · 2026-12-20
 
