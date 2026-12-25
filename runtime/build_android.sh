@@ -11,11 +11,12 @@ host="$(ls "$ndk/toolchains/llvm/prebuilt" | head -1)"
 bin="$ndk/toolchains/llvm/prebuilt/$host/bin"
 api="${ANDROID_API:-21}"
 suffix=""; case "$host" in windows*) suffix=".cmd" ;; esac
+extra_args=("$@")
 for spec in "aarch64-linux-android arm64-v8a aarch64-linux-android" "armv7-linux-androideabi armeabi-v7a armv7a-linux-androideabi" "x86_64-linux-android x86_64 x86_64-linux-android"; do
-	set -- $spec
-	target="$1" abi="$2" clang="$bin/$3$api-clang$suffix"
+	read -r target abi triple <<< "$spec"
+	clang="$bin/$triple$api-clang$suffix"
 	var="CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_LINKER"
-	env "$var=$clang" cargo build --release --lib --target "$target" "$@"
+	env "$var=$clang" cargo build --release --lib --target "$target" ${extra_args[@]+"${extra_args[@]}"}
 	mkdir -p "target/android/$abi"
 	cp "target/$target/release/libp2l_runtime.so" "target/android/$abi/"
 	echo "target/android/$abi/libp2l_runtime.so"
