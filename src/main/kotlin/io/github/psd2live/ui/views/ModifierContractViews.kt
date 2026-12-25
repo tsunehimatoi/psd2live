@@ -1,13 +1,21 @@
 package io.github.psd2live.ui.views
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -17,10 +25,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.ui.components.*
+import io.github.psd2live.ui.state.ModifierController
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.*
+import io.github.psd2live.ui.views.texture.FloatingMenu
+import io.github.psd2live.ui.views.texture.FloatingMenuDivider
+import io.github.psd2live.ui.views.texture.FloatingMenuRadio
+import io.github.psd2live.ui.views.texture.FloatingMenuRow
+import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -345,6 +360,8 @@ internal fun ModifierWhiteBoxContractTab(
             ModifierDependencies(selected, stack, enabled, vm)
         }
         if (contract.inputs.inputParameters.isNotEmpty()) {
+            val availableParameters = state.previewModel?.rig?.puppet?.parameters.orEmpty()
+            val isLockedApplied = stack.isLockedApplied(selected.id)
             Divider(color = colors.divider, thickness = 1.dp)
             Text(
                 text = tr("modifier.contract.inputParameters"),
@@ -354,25 +371,49 @@ internal fun ModifierWhiteBoxContractTab(
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 for (param in contract.inputs.inputParameters) {
                     val paramLabel = contentNames.nameOf("parameter", param.parameterId)
+                    val canRebind = !isLockedApplied &&
+                        availableParameters.isNotEmpty() &&
+                        ModifierController.canRebindParameterInConfig(selected.config, param.parameterId)
+                    val conflictingIds = remember(selected.config, param.parameterId, canRebind) {
+                        if (canRebind) ModifierController.conflictingRebindParameters(selected.config, param.parameterId)
+                        else emptySet()
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
                     ) {
-                        Text(
-                            text = paramLabel,
-                            style = typography.caption,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .handCursor()
-                                .clickable(
-                                    interactionSource = remember(param.parameterId) { MutableInteractionSource() },
-                                    indication = null,
-                                ) { vm.locateModifierContent("parameter", param.parameterId) },
-                        )
+                        if (canRebind) {
+                            InlineParameterRebindChip(
+                                currentParameterId = param.parameterId,
+                                currentLabel = paramLabel,
+                                availableParameters = availableParameters,
+                                conflictingIds = conflictingIds,
+                                enabled = enabled,
+                                onSelectParameter = { nextParamId ->
+                                    ModifierController.buildParameterRebindRequest(selected, param.parameterId, nextParamId)?.let { req ->
+                                        vm.editModifier("modifier_update", req)
+                                    }
+                                },
+                                onLocateParameter = { vm.locateModifierContent("parameter", param.parameterId) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            Text(
+                                text = paramLabel,
+                                style = typography.caption,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .handCursor()
+                                    .clickable(
+                                        interactionSource = remember(param.parameterId) { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { vm.locateModifierContent("parameter", param.parameterId) },
+                            )
+                        }
                         val pid = param.providerId
                         if (pid != null && stack.instances.any { it.id == pid }) {
                             Text(
@@ -500,6 +541,123 @@ internal fun ModifierWhiteBoxContractTab(
                 onRestorePlugin = { vm.upgradeModifier(selected.id) },
                 onFreezeIr = { vm.freezeEvaluatedIr() },
                 onSelectInstance = onSelectInstance,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun InlineParameterRebindChip(
+    currentParameterId: String,
+    currentLabel: String,
+    availableParameters: List<Parameter>,
+    conflictingIds: Set<String>,
+    enabled: Boolean,
+    onSelectParameter: (String) -> Unit,
+    onLocateParameter: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalToolColors.current
+    val typography = LocalToolTypography.current
+    var expanded by remember(currentParameterId) { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+
+    val bgColor = when {
+        !enabled -> colors.controlBackground.copy(alpha = 0.55f)
+        expanded -> colors.controlActive
+        hovered -> colors.controlHover
+        else -> colors.controlBackground
+    }
+    val borderColor = when {
+        expanded -> colors.accent.copy(alpha = 0.65f)
+        hovered && enabled -> colors.borderHover
+        else -> colors.border
+    }
+
+    Box(modifier = modifier) {
+        TooltipArea(
+            tooltip = {
+                Surface(
+                    color = colors.panelElevated,
+                    shape = RoundedCornerShape(Corners.Control),
+                    border = BorderStroke(1.dp, colors.border),
+                    elevation = 4.dp,
+                ) {
+                    Text(
+                        text = tr("modifier.contract.rebindParam.tooltip"),
+                        style = typography.captionSmall,
+                        color = colors.textPrimary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                    )
+                }
+            },
+            delayMillis = Motion.TooltipDelay,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(Corners.Control))
+                    .background(bgColor)
+                    .border(1.dp, borderColor, RoundedCornerShape(Corners.Control))
+                    .hoverable(interaction)
+                    .handCursor(enabled)
+                    .clickable(
+                        enabled = enabled,
+                        interactionSource = interaction,
+                        indication = null,
+                    ) { expanded = !expanded }
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
+            ) {
+                Text(
+                    text = currentLabel,
+                    style = typography.caption,
+                    color = if (enabled) colors.textPrimary else colors.textDisabled,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                IconChevron(
+                    expanded = expanded,
+                    modifier = Modifier.size(9.dp),
+                    tint = if (enabled) colors.textMuted else colors.textDisabled,
+                )
+            }
+        }
+        FloatingMenu(
+            expanded = expanded,
+            onDismiss = { expanded = false },
+            alignment = Alignment.TopStart,
+        ) {
+            FloatingMenuSection(tr("modifier.contract.rebindParam.menuTitle"))
+            for (parameter in availableParameters) {
+                val id = parameter.id.raw
+                val isSelected = id == currentParameterId
+                val canPick = isSelected || id !in conflictingIds
+                FloatingMenuRadio(
+                    label = parameter.name,
+                    selected = isSelected,
+                    onSelect = {
+                        expanded = false
+                        if (!isSelected) onSelectParameter(id)
+                    },
+                    enabled = enabled && canPick,
+                )
+            }
+            FloatingMenuDivider()
+            FloatingMenuRow(
+                label = tr("modifier.contract.locateParam"),
+                onClick = {
+                    expanded = false
+                    onLocateParameter()
+                },
+                bar = false,
+                enabled = true,
+                icon = { tint -> IconSearch(modifier = Modifier.size(11.dp), tint = tint) },
             )
         }
     }

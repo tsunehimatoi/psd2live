@@ -46,6 +46,7 @@ import io.github.psd2live.ui.components.*
 import io.github.psd2live.ui.state.ModifierConflict
 import io.github.psd2live.ui.state.ModifierConflictAnalysis
 import io.github.psd2live.ui.state.ModifierConflictSeverity
+import io.github.psd2live.ui.state.ModifierOrderHierarchy
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.availability
@@ -165,6 +166,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
     val selectedContract = remember(stack, selected?.id, reports) {
         selected?.let { ModifierContractAnalysis.inspect(stack, it.id, reports) }
     }
+    val orderHierarchy = remember(stack) { ModifierOrderHierarchy.compute(stack) }
     val enabled = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
     val canSwitchStage = enabled && state.previewModel?.modifierEvaluation != null
     val canApplyAll = enabled && stack.instances.isNotEmpty()
@@ -287,6 +289,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                         enabled = enabled,
                         selectedId = selected?.id,
                         relations = selectedContract?.relations ?: ModifierStackRelations.Empty,
+                        orderHierarchy = orderHierarchy,
                         upgradesById = upgradesById,
                         activeEditStage = activeEditStage,
                         canSwitchStage = canSwitchStage,

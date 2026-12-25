@@ -33,6 +33,8 @@ import io.github.psd2live.ui.components.*
 import io.github.psd2live.ui.state.ModifierConflict
 import io.github.psd2live.ui.state.ModifierConflictAnalysis
 import io.github.psd2live.ui.state.ModifierConflictSeverity
+import io.github.psd2live.ui.state.ModifierOrderHierarchy
+import io.github.psd2live.ui.state.ModifierOrderRowMeta
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.*
 import kotlinx.serialization.json.*
@@ -58,6 +60,7 @@ private data class ModifierStackRowEntry(
 internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, JsonObject>, vm: PSD2LiveViewModel,
     ordering: Boolean, enabled: Boolean, selectedId: String?,
     relations: ModifierStackRelations = ModifierStackRelations.Empty,
+    orderHierarchy: Map<String, ModifierOrderRowMeta> = emptyMap(),
     upgradesById: Map<String, ModifierUpgradeCandidate> = emptyMap(),
     activeEditStage: String = "final",
     canSwitchStage: Boolean = enabled,
@@ -77,6 +80,9 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
     val activeRelations = remember(stack, reports, selectedId, relations) {
         if (relations != ModifierStackRelations.Empty || selectedId == null) relations
         else ModifierContractAnalysis.relations(stack, reports, selectedId)
+    }
+    val resolvedOrderHierarchy = remember(stack, orderHierarchy) {
+        orderHierarchy.ifEmpty { ModifierOrderHierarchy.compute(stack) }
     }
     val collapsed = remember { mutableStateMapOf<String, Boolean>() }
     var renaming by remember { mutableStateOf<String?>(null) }
@@ -221,21 +227,23 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                 )
             }
         } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 24.dp)
-                    .background(colors.panelElevated)
-                    .padding(horizontal = Spacing.Margin, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = tr("modifier.reorder"),
-                    style = typography.caption.copy(fontSize = 10.sp),
-                    color = colors.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            ModifierRowTooltip(tr("modifier.reorder")) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 24.dp)
+                        .background(colors.panelElevated)
+                        .padding(horizontal = Spacing.Margin, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = tr("modifier.order.headerHint"),
+                        style = typography.caption.copy(fontSize = 10.sp),
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Divider(color = colors.divider, thickness = 1.dp)
         }
@@ -379,6 +387,14 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                             val hasConflictOverride = overrideIssues.any { it.jsonObject["kind"]?.jsonPrimitive?.contentOrNull == "conflict" }
                             val hasPendingWeights = stack.pendingWeightEdits[instance.id].orEmpty().isNotEmpty()
                             val upgrade = upgradesById[instance.id]
+                            val orderMeta = if (ordering) resolvedOrderHierarchy[instance.id] else null
+                            val isOrderHost = orderMeta?.role == ModifierRole.SCAFFOLD_AND_HOST
+                            val isOrderIndentedAddon = orderMeta?.indentedUnderHost == true
+                            val activeHostLabel = orderMeta?.activeUpstreamHostId?.let { hostId ->
+                                instanceById[hostId]?.let { host ->
+                                    host.config["name"]?.jsonPrimitive?.contentOrNull ?: modifierName(host.type)
+                                }
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -389,12 +405,15 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                         isEditingStage -> colors.accent.copy(alpha = 0.09f)
                                         isUpstreamProvider -> colors.accent.copy(alpha = 0.05f)
                                         hovered && !drag.isDragging -> colors.controlHover
+                                        isOrderHost -> colors.panelElevated.copy(alpha = 0.45f)
                                         else -> Color.Transparent
                                     })
                                     .drawBehind {
-                                        for (level in 1..depth) {
-                                            val x = (4 + (level - 1) * 8 + 4).dp.toPx()
-                                            drawLine(guideColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
+                                        if (!ordering) {
+                                            for (level in 1..depth) {
+                                                val x = (4 + (level - 1) * 8 + 4).dp.toPx()
+                                                drawLine(guideColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
+                                            }
                                         }
                                     }
                                     .hoverable(interaction)
@@ -421,6 +440,9 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                         color = colors.textMuted,
                                         modifier = Modifier.widthIn(min = 16.dp),
                                     )
+                                    if (isOrderIndentedAddon) {
+                                        Spacer(Modifier.width(12.dp))
+                                    }
                                 }
                                 CompactCheckbox(instance.enabled && status !in setOf("failed", "missing_dependency", "missing_plugin"), { value -> vm.editModifier("modifier_enable", buildJsonObject {
                                     put("id", instance.id); put("enabled", value)
@@ -439,7 +461,10 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                 }
                                 Text(
                                     text = name,
-                                    style = typography.body.copy(fontSize = 11.sp),
+                                    style = typography.body.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isOrderHost && instance.enabled) FontWeight.Medium else FontWeight.Normal,
+                                    ),
                                     color = rowColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -610,6 +635,9 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                             )
                                         }
                                     }
+                                }
+                                if (ordering && orderMeta != null) {
+                                    ModifierOrderRoleCue(role = orderMeta.role, activeHostLabel = activeHostLabel)
                                 }
                                 // Fixed 4-column zero-jitter trailing rail: [Relation 16dp] [StageCursor 18dp] [Remove 18dp] [Drag 14dp]
                                 Row(
@@ -810,6 +838,59 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
             }
             VerticalScrollbar(rememberScrollbarAdapter(listState), Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp))
             ParameterDragPreview(drag, preview)
+        }
+    }
+}
+
+private data class OrderRoleCueVisual(
+    val label: String,
+    val tooltip: String,
+    val textColor: Color,
+    val bgColor: Color,
+)
+
+@Composable
+private fun ModifierOrderRoleCue(
+    role: ModifierRole,
+    activeHostLabel: String?,
+) {
+    val colors = LocalToolColors.current
+    val typography = LocalToolTypography.current
+    val visual = when (role) {
+        ModifierRole.SCAFFOLD_AND_HOST -> OrderRoleCueVisual(
+            label = tr("modifier.order.role.host"),
+            tooltip = tr("modifier.order.role.host.tooltip"),
+            textColor = colors.accent,
+            bgColor = colors.accent.copy(alpha = 0.12f),
+        )
+        ModifierRole.HOST_ADDON -> OrderRoleCueVisual(
+            label = tr("modifier.order.role.addon"),
+            tooltip = if (activeHostLabel != null) tr("modifier.order.role.addon.tooltipHost", activeHostLabel)
+            else tr("modifier.order.role.addon.tooltip"),
+            textColor = colors.textPrimary.copy(alpha = 0.85f),
+            bgColor = colors.controlBackground,
+        )
+        ModifierRole.EFFECT_MODIFIER -> OrderRoleCueVisual(
+            label = tr("modifier.order.role.effect"),
+            tooltip = tr("modifier.order.role.effect.tooltip"),
+            textColor = colors.textMuted,
+            bgColor = colors.panelElevated,
+        )
+    }
+    ModifierRowTooltip(visual.tooltip) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(Corners.Control))
+                .background(visual.bgColor)
+                .padding(horizontal = 4.dp, vertical = 1.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = visual.label,
+                style = typography.caption.copy(fontSize = 9.sp),
+                color = visual.textColor,
+                maxLines = 1,
+            )
         }
     }
 }

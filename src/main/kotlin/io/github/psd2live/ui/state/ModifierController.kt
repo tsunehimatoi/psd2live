@@ -3,9 +3,108 @@ package io.github.psd2live.ui.state
 import androidx.compose.runtime.*
 import io.github.psd2live.application.WorkspaceReadPort
 import io.github.psd2live.application.WorkspaceDocumentOperation
+import io.github.psd2live.core.modifier.*
 import io.github.psd2live.i18n.tr
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
+
+/** Visual hierarchy metadata for one modifier row in Order mode. */
+internal data class ModifierOrderRowMeta(
+    val instanceId: String,
+    val role: ModifierRole,
+    val activeUpstreamHostId: String?,
+    val indentedUnderHost: Boolean,
+)
+
+/** Computes Host / Add-on / Effect hierarchy for Order-tab rendering without mutating stack order. */
+internal object ModifierOrderHierarchy {
+    fun compute(
+        stack: RigModifierStack,
+        registry: RigModifierRegistry = RigModifierAlgorithms.registry,
+    ): Map<String, ModifierOrderRowMeta> {
+        if (stack.instances.isEmpty()) return emptyMap()
+        val rolesById = HashMap<String, ModifierRole>(stack.instances.size)
+        for (inst in stack.instances) {
+            rolesById[inst.id] = ModifierRole.forInstance(inst, stack, registry)
+        }
+        val result = LinkedHashMap<String, ModifierOrderRowMeta>(stack.instances.size)
+        for ((index, instance) in stack.instances.withIndex()) {
+            val role = rolesById.getValue(instance.id)
+            val hostId = if (role == ModifierRole.HOST_ADDON) {
+                resolveActiveUpstreamHost(stack, index, instance, rolesById, registry)
+            } else {
+                null
+            }
+            result[instance.id] = ModifierOrderRowMeta(
+                instanceId = instance.id,
+                role = role,
+                activeUpstreamHostId = hostId,
+                indentedUnderHost = role == ModifierRole.HOST_ADDON && hostId != null,
+            )
+        }
+        return result
+    }
+
+    private fun resolveActiveUpstreamHost(
+        stack: RigModifierStack,
+        index: Int,
+        instance: RigModifierInstance,
+        rolesById: Map<String, ModifierRole>,
+        registry: RigModifierRegistry,
+    ): String? {
+        val prefix = stack.instances.subList(0, index)
+        val definition = stack.appliedNodes[instance.id]?.definition(instance)
+            ?: registry.definitionOrNull(instance)
+            ?: registry.defaultDefinition(instance.type)
+        val explicitProviders = definition?.let { runCatching { it.providers(instance) }.getOrDefault(emptyMap()) }.orEmpty()
+        val nonScaffoldRequired = definition?.requires.orEmpty().filterNot { it == RigSourceModifiers.SCAFFOLD }
+        val explicitBaseId = instance.config["base"]?.jsonPrimitive?.contentOrNull
+        val explicitScaffoldId = instance.config["scaffold"]?.jsonPrimitive?.contentOrNull
+        val targetSet = instance.targets.toSet()
+
+        fun isActiveHost(prev: RigModifierInstance): Boolean =
+            prev.enabled && rolesById[prev.id] == ModifierRole.SCAFFOLD_AND_HOST
+
+        fun providesCapability(prev: RigModifierInstance, cap: String): Boolean =
+            stack.appliedNodes[prev.id]?.capability?.let { registry.provides(it, cap) }
+                ?: registry.provides(prev, cap)
+
+        // 1. Prefer an explicit non-scaffold base host if configured and active upstream.
+        if (explicitBaseId != null) {
+            val baseHost = prefix.lastOrNull { it.id == explicitBaseId && isActiveHost(it) }
+            return baseHost?.id
+        }
+
+        // 2. If the add-on requires non-scaffold host capabilities (e.g. eye.base / eye/fitted), bind to that active upstream host.
+        if (nonScaffoldRequired.isNotEmpty()) {
+            for (cap in nonScaffoldRequired) {
+                val explicitId = explicitProviders[cap]
+                val match = prefix.lastOrNull { prev ->
+                    isActiveHost(prev) &&
+                        providesCapability(prev, cap) &&
+                        (explicitId == null || prev.id == explicitId) &&
+                        (targetSet.isEmpty() || prev.targets.any(targetSet::contains))
+                }
+                if (match != null) return match.id
+            }
+            return null
+        }
+
+        // 3. Otherwise, bind to an explicit or active upstream scaffold host.
+        if (explicitScaffoldId != null) {
+            return prefix.lastOrNull { it.id == explicitScaffoldId && isActiveHost(it) }?.id
+        }
+        val scaffoldReq = RigSourceModifiers.SCAFFOLD in definition?.requires.orEmpty()
+        if (scaffoldReq) {
+            return prefix.lastOrNull { prev ->
+                isActiveHost(prev) &&
+                    providesCapability(prev, RigSourceModifiers.SCAFFOLD) &&
+                    (targetSet.isEmpty() || prev.targets.any(targetSet::contains))
+            }?.id
+        }
+        return null
+    }
+}
 
 /** A long-lived draft may follow pose-only commits, but never another document or project session. */
 internal data class ModifierEditOrigin(val projectId: String?, val generation: Long, val historyHead: String)
@@ -195,7 +294,327 @@ internal class ModifierController(
         editModifiers(operations, onComplete = onComplete)
     }
 
+    fun rebindParameterInput(
+        instance: RigModifierInstance,
+        oldParamId: String,
+        newParamId: String,
+        onComplete: (String?) -> Unit = {},
+    ) {
+        val request = buildParameterRebindRequest(instance, oldParamId, newParamId)
+        if (request == null) {
+            onComplete(null)
+            return
+        }
+        editModifier("modifier_update", request, onComplete = onComplete)
+    }
+
     companion object {
+        private val DIRECT_PARAMETER_CONFIG_KEYS = setOf(
+            "parameter",
+            "parameterId",
+            "parameter_id",
+            "param",
+            "paramId",
+            "param_id",
+            "inputParam",
+            "input_param",
+            "inputParameter",
+            "input_parameter",
+            "driver",
+            "driverParam",
+            "driver_param",
+            "driverParameter",
+            "driver_parameter",
+        )
+
+        private val PARAMETER_LIST_CONFIG_KEYS = setOf(
+            "parameters",
+            "parameterIds",
+            "parameter_ids",
+            "inputParameters",
+            "input_parameters",
+        )
+
+        private val PARAMETER_MAP_CONFIG_KEYS = setOf(
+            "parameters",
+            "inputParameters",
+            "input_parameters",
+            "paramBindings",
+            "parameterBindings",
+            "parameter_bindings",
+        )
+
+        private fun JsonElement?.stringOrNull(): String? =
+            (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+        /** True when [paramId] matches at least one rebindable input parameter reference in [config]. */
+        internal fun canRebindParameterInConfig(config: JsonObject, paramId: String): Boolean {
+            if (paramId.isBlank()) return false
+            if ((config["inputs"] as? JsonArray).orEmpty().any { (it as? JsonObject)?.get("parameter").stringOrNull() == paramId }) {
+                return true
+            }
+            if ((config["static_inputs"] as? JsonArray).orEmpty().any { it.stringOrNull() == paramId }) {
+                return true
+            }
+            if ((config["curves"] as? JsonArray).orEmpty().any { (it as? JsonObject)?.get("parameter").stringOrNull() == paramId }) {
+                return true
+            }
+            if ((config["motions"] as? JsonArray).orEmpty().any { motion ->
+                    ((motion as? JsonObject)?.get("parameters") as? JsonArray).orEmpty().any { it.stringOrNull() == paramId }
+                }
+            ) {
+                return true
+            }
+            for (key in DIRECT_PARAMETER_CONFIG_KEYS) {
+                if (config[key].stringOrNull() == paramId) return true
+            }
+            for (key in PARAMETER_LIST_CONFIG_KEYS) {
+                if ((config[key] as? JsonArray).orEmpty().any { it.stringOrNull() == paramId }) return true
+            }
+            for (key in PARAMETER_MAP_CONFIG_KEYS) {
+                val obj = config[key] as? JsonObject ?: continue
+                if (obj.values.any { it.stringOrNull() == paramId }) return true
+            }
+            return false
+        }
+
+        /** Returns other parameter IDs already bound in unique parameter slots alongside [oldParamId]. */
+        internal fun conflictingRebindParameters(config: JsonObject, oldParamId: String): Set<String> {
+            if (oldParamId.isBlank()) return emptySet()
+            val conflicts = LinkedHashSet<String>()
+            val inputs = (config["inputs"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.get("parameter").stringOrNull() }
+            if (oldParamId in inputs) conflicts += inputs.filter { it != oldParamId }
+
+            val staticInputs = (config["static_inputs"] as? JsonArray).orEmpty().mapNotNull { it.stringOrNull() }
+            if (oldParamId in staticInputs) conflicts += staticInputs.filter { it != oldParamId }
+
+            val curves = (config["curves"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.get("parameter").stringOrNull() }
+            if (oldParamId in curves) conflicts += curves.filter { it != oldParamId }
+
+            val swingParams = (config["motions"] as? JsonArray).orEmpty().flatMap { motion ->
+                ((motion as? JsonObject)?.get("parameters") as? JsonArray).orEmpty().mapNotNull { it.stringOrNull() }
+            }
+            if (oldParamId in swingParams) conflicts += swingParams.filter { it != oldParamId }
+
+            for (key in PARAMETER_LIST_CONFIG_KEYS) {
+                val items = (config[key] as? JsonArray).orEmpty().mapNotNull { it.stringOrNull() }
+                if (oldParamId in items) conflicts += items.filter { it != oldParamId }
+            }
+            return conflicts
+        }
+
+        /**
+         * Safely rebinds matching input parameter references from [oldParamId] to [newParamId] in [config],
+         * preserving all unrelated keys untouched. Returns null when no rebindable field matches,
+         * when [oldParamId] == [newParamId], or when rebinding would violate a unique-parameter constraint.
+         */
+        internal fun rebindParameterInConfig(
+            config: JsonObject,
+            oldParamId: String,
+            newParamId: String,
+        ): JsonObject? {
+            if (oldParamId.isBlank() || newParamId.isBlank() || oldParamId == newParamId) return null
+            if (newParamId in conflictingRebindParameters(config, oldParamId)) return null
+
+            val updated = LinkedHashMap<String, JsonElement>(config)
+            var changed = false
+            var reboundStructuredInput = false
+            var reboundMotionCurve = false
+
+            // 1. Structured physics / simulation inputs array: [{ "parameter": "..." }]
+            (config["inputs"] as? JsonArray)?.let { arr ->
+                var localChanged = false
+                val nextArr = arr.map { el ->
+                    val obj = el as? JsonObject ?: return@map el
+                    if (obj["parameter"].stringOrNull() == oldParamId) {
+                        localChanged = true
+                        JsonObject(obj + ("parameter" to JsonPrimitive(newParamId)))
+                    } else {
+                        el
+                    }
+                }
+                if (localChanged) {
+                    updated["inputs"] = JsonArray(nextArr)
+                    changed = true
+                    reboundStructuredInput = true
+                }
+            }
+
+            // 2. Simulation static_inputs array: ["Param..."]
+            (config["static_inputs"] as? JsonArray)?.let { arr ->
+                var localChanged = false
+                val nextArr = arr.map { el ->
+                    if (el.stringOrNull() == oldParamId) {
+                        localChanged = true
+                        JsonPrimitive(newParamId)
+                    } else {
+                        el
+                    }
+                }
+                if (localChanged) {
+                    updated["static_inputs"] = JsonArray(nextArr)
+                    changed = true
+                    reboundStructuredInput = true
+                }
+            }
+
+            // Companion simulation fields when an input was rebound: force_inputs & input_ranges.
+            if (reboundStructuredInput) {
+                (config["force_inputs"] as? JsonArray)?.let { arr ->
+                    if (arr.any { it.stringOrNull() == oldParamId }) {
+                        val seen = LinkedHashSet<String>()
+                        val nextArr = ArrayList<JsonElement>(arr.size)
+                        for (el in arr) {
+                            val raw = el.stringOrNull()
+                            if (raw != null) {
+                                val mapped = if (raw == oldParamId) newParamId else raw
+                                if (seen.add(mapped)) nextArr += JsonPrimitive(mapped)
+                            } else {
+                                nextArr += el
+                            }
+                        }
+                        updated["force_inputs"] = JsonArray(nextArr)
+                    }
+                }
+                (config["input_ranges"] as? JsonObject)?.let { ranges ->
+                    if (oldParamId in ranges && newParamId !in ranges) {
+                        val nextRanges = LinkedHashMap<String, JsonElement>(ranges.size)
+                        for ((k, v) in ranges) {
+                            nextRanges[if (k == oldParamId) newParamId else k] = v
+                        }
+                        updated["input_ranges"] = JsonObject(nextRanges)
+                    }
+                }
+            }
+
+            // 3. Structured motion curves array: [{ "parameter": "..." }]
+            (config["curves"] as? JsonArray)?.let { arr ->
+                var localChanged = false
+                val nextArr = arr.map { el ->
+                    val obj = el as? JsonObject ?: return@map el
+                    if (obj["parameter"].stringOrNull() == oldParamId) {
+                        localChanged = true
+                        JsonObject(obj + ("parameter" to JsonPrimitive(newParamId)))
+                    } else {
+                        el
+                    }
+                }
+                if (localChanged) {
+                    updated["curves"] = JsonArray(nextArr)
+                    changed = true
+                    reboundMotionCurve = true
+                }
+            }
+
+            // Companion motion fields when a curve parameter was rebound: captured_ranges & parameter_roles.
+            if (reboundMotionCurve) {
+                (config["captured_ranges"] as? JsonObject)?.let { ranges ->
+                    if (oldParamId in ranges && newParamId !in ranges) {
+                        val nextRanges = LinkedHashMap<String, JsonElement>(ranges.size)
+                        for ((k, v) in ranges) {
+                            nextRanges[if (k == oldParamId) newParamId else k] = v
+                        }
+                        updated["captured_ranges"] = JsonObject(nextRanges)
+                    }
+                }
+                (config["parameter_roles"] as? JsonObject)?.let { roles ->
+                    var rolesChanged = false
+                    val nextRoles = LinkedHashMap<String, JsonElement>(roles.size)
+                    for ((roleName, rawIds) in roles) {
+                        val idArr = rawIds as? JsonArray
+                        if (idArr != null && idArr.any { it.stringOrNull() == oldParamId }) {
+                            rolesChanged = true
+                            val seen = LinkedHashSet<String>()
+                            val remapped = ArrayList<JsonElement>(idArr.size)
+                            for (el in idArr) {
+                                val raw = el.stringOrNull()
+                                if (raw != null) {
+                                    val mapped = if (raw == oldParamId) newParamId else raw
+                                    if (seen.add(mapped)) remapped += JsonPrimitive(mapped)
+                                } else {
+                                    remapped += el
+                                }
+                            }
+                            nextRoles[roleName] = JsonArray(remapped)
+                        } else {
+                            nextRoles[roleName] = rawIds
+                        }
+                    }
+                    if (rolesChanged) {
+                        updated["parameter_roles"] = JsonObject(nextRoles)
+                    }
+                }
+            }
+
+            // 4. Structured swing motions array: [{ "parameters": ["..."] }]
+            (config["motions"] as? JsonArray)?.let { arr ->
+                var localChanged = false
+                val nextArr = arr.map { el ->
+                    val obj = el as? JsonObject ?: return@map el
+                    val params = obj["parameters"] as? JsonArray ?: return@map el
+                    if (params.any { it.stringOrNull() == oldParamId }) {
+                        localChanged = true
+                        val nextParams = params.map { p ->
+                            if (p.stringOrNull() == oldParamId) JsonPrimitive(newParamId) else p
+                        }
+                        JsonObject(obj + ("parameters" to JsonArray(nextParams)))
+                    } else {
+                        el
+                    }
+                }
+                if (localChanged) {
+                    updated["motions"] = JsonArray(nextArr)
+                    changed = true
+                }
+            }
+
+            // 5. Generic plugin / flat parameter reference keys (allowlisted only).
+            for (key in DIRECT_PARAMETER_CONFIG_KEYS) {
+                if (config[key].stringOrNull() == oldParamId) {
+                    updated[key] = JsonPrimitive(newParamId)
+                    changed = true
+                }
+            }
+            for (key in PARAMETER_LIST_CONFIG_KEYS) {
+                val arr = config[key] as? JsonArray ?: continue
+                if (arr.any { it.stringOrNull() == oldParamId }) {
+                    updated[key] = JsonArray(arr.map { el ->
+                        if (el.stringOrNull() == oldParamId) JsonPrimitive(newParamId) else el
+                    })
+                    changed = true
+                }
+            }
+            for (key in PARAMETER_MAP_CONFIG_KEYS) {
+                val obj = config[key] as? JsonObject ?: continue
+                if (obj.values.any { it.stringOrNull() == oldParamId }) {
+                    val nextMap = LinkedHashMap<String, JsonElement>(obj.size)
+                    for ((k, v) in obj) {
+                        nextMap[k] = if (v.stringOrNull() == oldParamId) JsonPrimitive(newParamId) else v
+                    }
+                    updated[key] = JsonObject(nextMap)
+                    changed = true
+                }
+            }
+
+            return if (changed) JsonObject(updated) else null
+        }
+
+        internal fun buildParameterRebindRequest(
+            instance: RigModifierInstance,
+            oldParamId: String,
+            newParamId: String,
+        ): JsonObject? {
+            val updatedConfig = rebindParameterInConfig(instance.config, oldParamId, newParamId) ?: return null
+            return buildJsonObject {
+                put("id", instance.id)
+                put("type", instance.type)
+                put("config", updatedConfig)
+                instance.plugin?.let { plugin ->
+                    put("plugin", Json.encodeToJsonElement(ModifierPluginReference.serializer(), plugin))
+                }
+            }
+        }
+
         internal fun buildModifierFixOperations(
             fix: io.github.psd2live.core.modifier.ModifierFixAction,
             activeStack: io.github.psd2live.core.modifier.RigModifierStack? = null,
