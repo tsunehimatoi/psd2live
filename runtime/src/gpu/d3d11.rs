@@ -372,9 +372,11 @@ const _: () = {
 #[cfg(not(p2l_precompiled_d3d12_shaders))]
 const HLSL_SOURCE: &str = include_str!("p2l_d3d12.hlsl");
 
+const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+
 #[link(name = "kernel32", kind = "dylib")]
 extern "system" {
-    fn LoadLibraryA(lpLibFileName: *const c_char) -> *mut c_void;
+    fn LoadLibraryExA(lpLibFileName: *const c_char, hFile: *mut c_void, dwFlags: u32) -> *mut c_void;
     fn GetProcAddress(hModule: *mut c_void, lpProcName: *const c_char) -> *mut c_void;
 }
 
@@ -395,7 +397,7 @@ static D3D11_CREATE_DEVICE: OnceLock<Result<D3D11CreateDeviceFn, &'static str>> 
 
 fn get_d3d11_create_device() -> Result<D3D11CreateDeviceFn, String> {
     (*D3D11_CREATE_DEVICE.get_or_init(|| unsafe {
-        let dll = LoadLibraryA(c"d3d11.dll".as_ptr());
+        let dll = LoadLibraryExA(c"d3d11.dll".as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
         if dll.is_null() {
             return Err("d3d11.dll unavailable on this Windows system");
         }
@@ -429,7 +431,7 @@ static D3D_COMPILE: OnceLock<Result<D3DCompileFn, &'static str>> = OnceLock::new
 #[cfg(any(not(p2l_precompiled_d3d12_shaders), test))]
 fn get_d3d_compile() -> Result<D3DCompileFn, String> {
     (*D3D_COMPILE.get_or_init(|| unsafe {
-        let d3dc = LoadLibraryA(c"d3dcompiler_47.dll".as_ptr());
+        let d3dc = LoadLibraryExA(c"d3dcompiler_47.dll".as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
         if d3dc.is_null() {
             return Err("d3dcompiler_47.dll unavailable on this Windows system");
         }

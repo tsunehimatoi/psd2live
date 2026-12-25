@@ -48,9 +48,12 @@ static SPV_DOWNSAMPLE_FS: &[u8] = include_bytes!("spirv/p2l_downsample_fs.spv");
 // --- Dynamic library loader (zero external crates) ---
 
 #[cfg(target_os = "windows")]
+const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
+
+#[cfg(target_os = "windows")]
 #[link(name = "kernel32", kind = "dylib")]
 extern "system" {
-    fn LoadLibraryA(lpLibFileName: *const c_char) -> *mut c_void;
+    fn LoadLibraryExA(lpLibFileName: *const c_char, hFile: *mut c_void, dwFlags: u32) -> *mut c_void;
     fn GetProcAddress(hModule: *mut c_void, lpProcName: *const c_char) -> *mut c_void;
     fn FreeLibrary(hLibModule: *mut c_void) -> i32;
 }
@@ -89,7 +92,7 @@ impl DynamicLib {
 
         for name in candidates {
             #[cfg(target_os = "windows")]
-            let h = LoadLibraryA(name.as_ptr());
+            let h = LoadLibraryExA(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
 
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             let h = dlopen(name.as_ptr(), 2 | 4); // RTLD_NOW | RTLD_LOCAL

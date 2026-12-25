@@ -6,6 +6,8 @@ import io.github.psd2live.core.modifier.PluginDevContracts
 import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.util.SourceCheckout
 import org.junit.jupiter.api.io.TempDir
+import java.lang.foreign.Arena
+import java.lang.foreign.SymbolLookup
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -59,7 +61,9 @@ class WorkingDirectoryTrustTest {
 			Files.write(file, byteArrayOf(0))
 		}
 		if (System.getProperty("os.name").startsWith("Windows")) {
-			Files.copy(Path.of(System.getenv("SystemRoot"), "System32", "whoami.exe"), folder.resolve("${WorkingDirectoryProbe.PROGRAM}.exe"))
+			val system32 = Path.of(System.getenv("SystemRoot"), "System32")
+			Files.copy(system32.resolve("whoami.exe"), folder.resolve("${WorkingDirectoryProbe.PROGRAM}.exe"))
+			Files.copy(system32.resolve("version.dll"), folder.resolve("${WorkingDirectoryProbe.LIBRARY}.dll"))
 		}
 		return folder
 	}
@@ -72,6 +76,7 @@ internal object WorkingDirectoryProbe {
 	const val RENDERER_FILE = "live2d_renderer.dll"
 	const val RENDERER = "$RENDERER_PLATFORM/$RENDERER_FILE"
 	const val PROGRAM = "psd2live-planted-program"
+	const val LIBRARY = "psd2live-planted-library"
 
 	@JvmStatic fun main(arguments: Array<String>) {
 		Class.forName(arguments.single()).getMethod("main", Array<String>::class.java).invoke(null, arrayOf("--help"))
@@ -81,5 +86,12 @@ internal object WorkingDirectoryProbe {
 		report("Cubism renderer", CubismSdkPreviewSession.deployedRendererFile(RENDERER_PLATFORM, RENDERER_FILE))
 		report("Gradle wrapper", PluginDevContracts.resolveGradleCommand().first.firstOrNull())
 		report("program", runCatching { ProcessBuilder(PROGRAM).start() }.getOrNull())
+		if (System.getProperty("os.name").startsWith("Windows")) {
+			val plantedDll = runCatching { Arena.ofConfined().use { arena -> SymbolLookup.libraryLookup(LIBRARY, arena) } }.getOrNull()
+			report("DLL", plantedDll)
+			if (System.getenv("NoDefaultCurrentDirectoryInExePath") == null) {
+				println(FOUND + "missing NoDefaultCurrentDirectoryInExePath in JVM env")
+			}
+		}
 	}
 }

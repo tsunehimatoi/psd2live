@@ -173,6 +173,9 @@ struct DXGI_ADAPTER_DESC1 {
     Flags: u32,
 }
 
+#[cfg(not(p2l_precompiled_d3d12_shaders))]
+const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+
 #[link(name = "kernel32", kind = "dylib")]
 extern "system" {
     fn VirtualQuery(
@@ -181,7 +184,7 @@ extern "system" {
         dwLength: usize,
     ) -> usize;
     #[cfg(not(p2l_precompiled_d3d12_shaders))]
-    fn LoadLibraryA(lpLibFileName: *const c_char) -> *mut c_void;
+    fn LoadLibraryExA(lpLibFileName: *const c_char, hFile: *mut c_void, dwFlags: u32) -> *mut c_void;
     #[cfg(not(p2l_precompiled_d3d12_shaders))]
     fn GetProcAddress(hModule: *mut c_void, lpProcName: *const c_char) -> *mut c_void;
     #[cfg(not(p2l_precompiled_d3d12_shaders))]
@@ -1877,7 +1880,7 @@ impl D3d12Backend {
                 }
 
                 // Compile HLSL shaders via inbox `d3dcompiler_47.dll`.
-                let d3dc = LoadLibraryA(c"d3dcompiler_47.dll".as_ptr());
+                let d3dc = LoadLibraryExA(c"d3dcompiler_47.dll".as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
                 if d3dc.is_null() {
                     com_release(queue);
                     com_release(device);
