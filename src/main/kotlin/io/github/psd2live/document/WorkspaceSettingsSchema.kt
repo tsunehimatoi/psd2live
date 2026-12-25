@@ -22,7 +22,8 @@ internal object WorkspaceSettingsSchema {
 		val set: ((PipelineConfig, Boolean) -> PipelineConfig)? = null,
 	) : ScalarField(key, omitWhenDefaultOnEncode) {
 		override fun validate(value: JsonElement) {
-			val ok = (value as? JsonPrimitive)?.booleanOrNull != null
+			val prim = value as? JsonPrimitive
+			val ok = prim != null && !prim.isString && prim.booleanOrNull != null
 			require(ok) { "$key must be boolean" }
 		}
 	}
@@ -38,7 +39,8 @@ internal object WorkspaceSettingsSchema {
 		val doubleRange: ClosedFloatingPointRange<Double> = range.first.toDouble()..range.last.toDouble()
 
 		override fun validate(value: JsonElement) {
-			val numeric = (value as? JsonPrimitive)?.doubleOrNull
+			val prim = value as? JsonPrimitive
+			val numeric = prim?.takeUnless { it.isString }?.doubleOrNull
 			require(numeric != null && numeric.isFinite() && numeric in doubleRange) { "$key is outside its UI range" }
 			require(numeric % 1.0 == 0.0) { "$key must be an integer" }
 		}
@@ -55,7 +57,8 @@ internal object WorkspaceSettingsSchema {
 		val set: ((PipelineConfig, Float) -> PipelineConfig)? = null,
 	) : ScalarField(key, omitWhenDefaultOnEncode) {
 		override fun validate(value: JsonElement) {
-			val numeric = (value as? JsonPrimitive)?.doubleOrNull
+			val prim = value as? JsonPrimitive
+			val numeric = prim?.takeUnless { it.isString }?.doubleOrNull
 			require(numeric != null && numeric.isFinite() && numeric in range) { "$key is outside its UI range" }
 		}
 	}
@@ -68,7 +71,8 @@ internal object WorkspaceSettingsSchema {
 		val set: (PipelineConfig, Int?) -> PipelineConfig,
 	) : ScalarField(key) {
 		override fun validate(value: JsonElement) {
-			val ok = value == JsonNull || (value as? JsonPrimitive)?.intOrNull?.let { it in range } == true
+			val prim = value as? JsonPrimitive
+			val ok = value == JsonNull || (prim != null && !prim.isString && prim.intOrNull?.let { it in range } == true)
 			require(ok) { invalidMessage }
 		}
 	}
@@ -81,7 +85,8 @@ internal object WorkspaceSettingsSchema {
 	) : ScalarField(key) {
 		override fun validate(value: JsonElement) {
 			if (value == JsonNull) return
-			val numeric = (value as? JsonPrimitive)?.doubleOrNull
+			val prim = value as? JsonPrimitive
+			val numeric = prim?.takeUnless { it.isString }?.doubleOrNull
 			require(numeric != null && numeric.isFinite() && numeric in range) { "$key is outside its UI range" }
 		}
 	}
@@ -348,7 +353,7 @@ internal object WorkspaceSettingsSchema {
 				}
 				is NullableFloatField -> {
 					val v = if (field.key in raw) {
-						(raw[field.key] as? JsonPrimitive)?.floatOrNull?.takeIf { it > 0f }
+						(raw[field.key] as? JsonPrimitive)?.floatOrNull?.takeIf { it.isFinite() && it > 0f }
 					} else {
 						field.get(base)
 					}

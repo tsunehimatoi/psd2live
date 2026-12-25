@@ -66,6 +66,7 @@ internal enum class ModifierRole(val wire: String) {
             if (instance.type == ModifierAuthorEdits.TYPE) return EFFECT_MODIFIER
             val def = stack?.appliedNodes?.get(instance.id)?.definition(instance)
                 ?: registry.definitionOrNull(instance)
+                ?: registry.defaultDefinition(instance.type)
             return def?.role ?: infer(instance.type)
         }
     }
@@ -424,7 +425,6 @@ internal object ModifierContractAnalysis {
     ): Map<String, Set<String>> {
         val instanceIds = stack.instances.mapTo(HashSet()) { it.id }
         val creatorByEntity = entityCreators(stack, reports)
-        val paramProducerById = parameterCreators(stack, reports)
         val result = LinkedHashMap<String, Set<String>>(stack.instances.size)
 
         for ((index, instance) in stack.instances.withIndex()) {
@@ -471,8 +471,8 @@ internal object ModifierContractAnalysis {
                 if (explicitPid != null && explicitPid in instanceIds && explicitPid != instance.id) {
                     providers += explicitPid
                 } else {
-                    val prod = paramProducerById[paramId]
-                    if (prod != null && prod != instance.id && prefix.any { it.id == prod }) {
+                    val prod = parameterProducerBefore(prefix, reports, paramId)
+                    if (prod != null && prod != instance.id) {
                         providers += prod
                     }
                 }
@@ -578,11 +578,10 @@ internal object ModifierContractAnalysis {
             }
         }
 
-        val paramCreators = parameterCreators(stack, reports)
         val paramIds = (instance.parameterProviders.keys + extractConfigInputParameters(instance)).distinct()
         val inputParameters = paramIds.map { paramId ->
             val pid = instance.parameterProviders[paramId]
-                ?: paramCreators[paramId]?.takeIf { creator -> prefix.any { it.id == creator } }
+                ?: parameterProducerBefore(prefix, reports, paramId)
             ModifierParameterInput(paramId, pid)
         }
 
@@ -984,23 +983,24 @@ internal object ModifierContractAnalysis {
         return creators
     }
 
-    private fun parameterCreators(
-        stack: RigModifierStack,
+    private fun parameterProducerBefore(
+        prefix: List<RigModifierInstance>,
         reports: Map<String, JsonObject>,
-    ): Map<String, String> {
-        val creators = HashMap<String, String>()
-        for (inst in stack.instances) {
+        parameterId: String,
+    ): String? {
+        for (i in prefix.lastIndex downTo 0) {
+            val inst = prefix[i]
             if (!inst.enabled) continue
             val report = reports[inst.id] ?: continue
-            for (raw in report["contributions"]?.jsonArray.orEmpty()) {
+            val touchesParam = report["contributions"]?.jsonArray.orEmpty().any { raw ->
                 val obj = raw.jsonObject
-                if (obj["kind"]?.jsonPrimitive?.contentOrNull != "parameter") continue
-                if (obj["change"]?.jsonPrimitive?.contentOrNull !in setOf("added", "modified")) continue
-                val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: continue
-                creators[id] = inst.id
+                obj["kind"]?.jsonPrimitive?.contentOrNull == "parameter" &&
+                    obj["change"]?.jsonPrimitive?.contentOrNull in setOf("added", "modified") &&
+                    obj["id"]?.jsonPrimitive?.contentOrNull == parameterId
             }
+            if (touchesParam) return inst.id
         }
-        return creators
+        return null
     }
 
     private fun authorReferencedEntities(

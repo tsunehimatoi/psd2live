@@ -3179,6 +3179,7 @@ class PSD2LiveViewModel : AutoCloseable {
                     ),
                 )
             }
+            var containerMigrated = false
             try {
                 val migrated = withContext(Dispatchers.IO) {
                     legacyMigrationBridge.executeMigration(prompt.file, path, keepBackup) { fraction ->
@@ -3188,15 +3189,27 @@ class PSD2LiveViewModel : AutoCloseable {
                         }
                     }
                 }
+                containerMigrated = true
                 val generation = _state.value.projectOpenGeneration
                 var migrationCommitted = false
                 if (migrated.readOnly) {
-                    updateState { it.copy(legacyMigrationPrompt = null) }
+                    updateState { it.copy(legacyMigrationPrompt = null, errorMessage = null) }
+                    val stagedDir = migrated.targetFile.parent?.takeIf {
+                        it.fileName?.toString()?.startsWith("psd2live-readonly-") == true
+                    }
                     val desktop = workspaceBackend as? DesktopWorkspace
-                    if (desktop != null) {
-                        executeUserProject({ desktop.openProjectAsCopy(migrated.targetFile, discardUnsaved = true) }, discardRejectedDraft = true)
-                    } else {
-                        openProjectNow(migrated.targetFile, discardUnsaved = true)
+                    try {
+                        if (desktop != null) {
+                            executeUserProject({ desktop.openProjectAsCopy(migrated.targetFile, discardUnsaved = true) }, discardRejectedDraft = true)
+                        } else {
+                            openProjectNow(migrated.targetFile, discardUnsaved = true)
+                        }
+                    } finally {
+                        if (stagedDir != null && desktop != null) {
+                            withContext(Dispatchers.IO) {
+                                runCatching { io.github.psd2live.project.ProjectArchive.deleteTemporaryDirectory(stagedDir) }
+                            }
+                        }
                     }
                     migrationCommitted = _state.value.projectOpenGeneration != generation
                 } else {
@@ -3204,16 +3217,35 @@ class PSD2LiveViewModel : AutoCloseable {
                     val alreadyOpen = prompt.requiresSolidification && !prompt.isLegacyContainer &&
                         _state.value.projectFile?.let { Path.of(it).toAbsolutePath().normalize() } == normalizedTarget
                     if (!alreadyOpen) {
-                        updateState { it.copy(legacyMigrationPrompt = null) }
+                        updateState { it.copy(legacyMigrationPrompt = null, errorMessage = null) }
                         openProjectNow(migrated.targetFile, discardUnsaved = true)
                     }
                     if (alreadyOpen || _state.value.projectOpenGeneration != generation) {
                         val postOp = io.github.psd2live.migration.ProjectMigrationGateway.documentOperationFor(path)
                         val port = workspaceBackend
-                        val stateToken = port?.stateToken()
-                        if (postOp != null && port != null && stateToken != null) {
-                            withContext(Dispatchers.Default) {
-                                port.applyDocumentEdits(stateToken, "Migrate project (${path.wire})", listOf(postOp), MutationAuthor.USER)
+                        val snap = port?.snapshot()
+                        if (postOp != null && port != null && snap != null) {
+                            updateState { it.copy(canvasEditBusy = true, errorMessage = null) }
+                            val edited = try {
+                                withContext(
+                                    Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(
+                                        snap.projectId,
+                                        snap.state,
+                                        MutationAuthor.USER,
+                                    ),
+                                ) {
+                                    port.applyDocumentEdits(snap.state, "Migrate project (${path.wire})", listOf(postOp), MutationAuthor.USER)
+                                }
+                            } finally {
+                                updateState { it.copy(canvasEditBusy = false) }
+                            }
+                            withContext(
+                                Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(
+                                    edited.projectId,
+                                    edited.state,
+                                    MutationAuthor.USER,
+                                ),
+                            ) {
                                 port.saveProject()
                             }
                         }
@@ -3238,14 +3270,25 @@ class PSD2LiveViewModel : AutoCloseable {
                 }
                 throw cancelled
             } catch (failure: Exception) {
-                updateState { current ->
-                    val active = current.legacyMigrationPrompt ?: prompt
-                    current.copy(
-                        legacyMigrationPrompt = active.copy(
-                            inProgress = false,
-                            errorMessage = failure.message ?: failure::class.simpleName.orEmpty(),
-                        ),
-                    )
+                val message = failure.message ?: failure::class.simpleName.orEmpty()
+                if (containerMigrated) {
+                    // Container is already upgraded to v3 (or staged read-only); dismiss modal and report error
+                    // cleanly without re-opening the pre-open legacy migration dialog over an already-v3 project.
+                    updateState { current ->
+                        if (current.legacyMigrationPrompt?.file == prompt.file) current.copy(legacyMigrationPrompt = null)
+                        else current
+                    }
+                    setErrorMessage(message)
+                } else {
+                    updateState { current ->
+                        val active = current.legacyMigrationPrompt ?: prompt
+                        current.copy(
+                            legacyMigrationPrompt = active.copy(
+                                inProgress = false,
+                                errorMessage = message,
+                            ),
+                        )
+                    }
                 }
             } finally {
                 if (openingProjectJob === coroutineContext[Job]) openingProjectJob = null

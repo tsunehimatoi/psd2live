@@ -1,13 +1,18 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.application.HeadlessPresentation
 import io.github.psd2live.application.WorkspaceDocumentEdits
+import io.github.psd2live.application.WorkspaceHost
 import io.github.psd2live.application.WorkspaceModelPresetEntry
+import io.github.psd2live.application.WorkspaceOperations
 import io.github.psd2live.application.WorkspacePresetSwitch
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceSettingsResultTypes
 import io.github.psd2live.application.mergeProjectSettings
 import io.github.psd2live.application.validateOperationSchema
+import io.github.psd2live.core.legacy.LegacyUncheckpointedDriftIsolation
 import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.quality.GeneratedOverrideQuality
 import io.github.psd2live.core.quality.GeneratedOverrideRule
@@ -21,11 +26,13 @@ import io.github.psd2live.format.compile.ExportOptions
 import io.github.psd2live.format.compile.Feature
 import io.github.psd2live.format.compile.Handling
 import io.github.psd2live.format.compile.PhysicsSupport
+import io.github.psd2live.format.model.AdvancedIR
 import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.Channel
 import io.github.psd2live.format.model.ChannelValue
 import io.github.psd2live.format.model.Clip
 import io.github.psd2live.format.model.Curve
+import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.Ints
 import io.github.psd2live.format.model.KeyAxis
@@ -40,9 +47,13 @@ import io.github.psd2live.format.model.PhysicsNormalization
 import io.github.psd2live.format.model.PhysicsOutput
 import io.github.psd2live.format.model.PhysicsSegment
 import io.github.psd2live.format.model.PhysicsSource
+import io.github.psd2live.format.model.Pivot
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.migration.ProjectMigrationGateway
 import io.github.psd2live.migration.ProjectMigrationPath
+import io.github.psd2live.project.MutationAuthor
+import io.github.psd2live.project.ProjectRepository
+import io.github.psd2live.project.ProjectSaveCapture
 import io.github.psd2live.project.SyntheticProject
 import io.github.psd2live.rig.model.ArtSource
 import io.github.psd2live.rig.model.ArtSourceId
@@ -437,6 +448,243 @@ class Phase3ArchitectureGovernanceTest {
 		assertTrue(
 			losses.any { it.objectId == "Idle" && it.feature == Feature.PARAMETERS && it.handling == Handling.DROPPED },
 			"Expected missing motion clip parameter loss, got: $losses",
+		)
+	}
+
+	@Test
+	fun presetSwitchPreservesNestedEyePartsGlueRolesOutputNamesAndGroups() = runBlocking {
+		val project = SyntheticProject(temp.resolve("preset-nested"), 1, 64, 1)
+		val doc = project.tree.head().snapshot
+		val model = WorkspacePreviewBuilder().build(doc)
+		val realMeshId = model.rig.puppet.drawables.single().id.raw
+		val realMeshName = model.rig.puppet.drawables.single().name
+		val collidingOldTarget = ModifierTarget("mesh", "style")
+
+		val scaffoldCfg = buildJsonObject {
+			put("corrections", buildJsonObject {
+				put("eyeParts", buildJsonObject {
+					put("style", buildJsonObject {
+						put("c0", buildJsonObject {
+							put("sourceStamp", "style")
+							put("side", "left")
+							put("region", "style")
+							put("primitive", "ellipse")
+							put("contacts", JsonArray(listOf(buildJsonObject {
+								put("region", "style")
+								put("from", 0.1)
+								put("to", 0.9)
+								put("centre", JsonArray(listOf(JsonPrimitive(1.0), JsonPrimitive(2.0))))
+							})))
+						})
+					})
+				})
+			})
+		}
+		val simCfg = buildJsonObject {
+			put("id", "sim_hair")
+			put("name", "style")
+			put("kind", "hair")
+			put("targets", JsonArray(listOf(JsonPrimitive("style"))))
+			put("groups", buildJsonObject { put("pin", "style") })
+			put("glue_roles", buildJsonObject { put("style|other_mesh", "pin") })
+			put("output_names", buildJsonObject { put("modifier:m1:physics:0", "style") })
+		}
+		val template = RigModifierStack()
+			.add("rig.scaffold", 1, listOf(collidingOldTarget), scaffoldCfg, id = "m1")
+			.add("simulation", 1, listOf(collidingOldTarget), simCfg, id = "m2")
+		val preset = WorkspaceModelPresetEntry(
+			id = "p-nested",
+			name = "Nested Maps Test",
+			stack = template.toJson(),
+			targetNames = mapOf("style" to realMeshName),
+		)
+
+		val instantiated = WorkspacePresetSwitch.instantiate(preset, RigModifierStack(), model)
+		val eyePartsOut = instantiated.instances[0].config.getValue("corrections").jsonObject.getValue("eyeParts").jsonObject
+		assertEquals(setOf(realMeshId), eyePartsOut.keys)
+		val leaf = eyePartsOut.getValue(realMeshId).jsonObject.getValue("c0").jsonObject
+		assertEquals("style", leaf.getValue("sourceStamp").jsonPrimitive.content)
+		assertEquals("left", leaf.getValue("side").jsonPrimitive.content)
+		assertEquals("style", leaf.getValue("region").jsonPrimitive.content)
+		val contact = leaf.getValue("contacts").jsonArray.single().jsonObject
+		assertEquals("style", contact.getValue("region").jsonPrimitive.content)
+		assertTrue("from" in contact && "to" in contact && "centre" in contact)
+
+		val simOut = instantiated.instances[1].config
+		val groupsOut = simOut.getValue("groups").jsonObject
+		assertEquals(setOf("pin"), groupsOut.keys)
+		assertEquals("style", groupsOut.getValue("pin").jsonPrimitive.content)
+
+		val glueRolesOut = simOut.getValue("glue_roles").jsonObject
+		assertEquals(setOf("$realMeshId|other_mesh"), glueRolesOut.keys)
+		assertEquals("pin", glueRolesOut.getValue("$realMeshId|other_mesh").jsonPrimitive.content)
+
+		val outputNamesOut = simOut.getValue("output_names").jsonObject
+		val newM1 = instantiated.instances[0].id
+		assertEquals(setOf("modifier:$newM1:physics:0"), outputNamesOut.keys)
+		assertEquals("style", outputNamesOut.getValue("modifier:$newM1:physics:0").jsonPrimitive.content)
+	}
+
+	@Test
+	fun exportServiceLossLoopHandlesJsonNullBakeDisabledSimFailedSimAndVirtualBones() = runBlocking {
+		val project = SyntheticProject(temp.resolve("export-losses"), 1, 64, 1)
+		val doc = project.tree.head().snapshot
+		val baseModel = WorkspacePreviewBuilder().build(doc)
+		val meshId = baseModel.rig.puppet.drawables.single().id.raw
+		val target = ModifierTarget("mesh", meshId)
+
+		val stack = RigModifierStack(
+			listOf(
+				RigModifierInstance("sim-null-bake", "simulation", 1, listOf(target), config = buildJsonObject {
+					put("enabled", true)
+					put("bake", kotlinx.serialization.json.JsonNull)
+				}),
+				RigModifierInstance("sim-disabled", "simulation", 1, listOf(target), config = buildJsonObject {
+					put("enabled", false)
+					put("bake", kotlinx.serialization.json.JsonNull)
+				}),
+				RigModifierInstance("sim-failed", "simulation", 1, listOf(target), config = buildJsonObject {
+					put("enabled", true)
+				}),
+			),
+		)
+		val report = buildJsonObject {
+			put("entries", JsonArray(listOf(
+				buildJsonObject { put("id", "sim-null-bake"); put("status", "active") },
+				buildJsonObject { put("id", "sim-disabled"); put("status", "active") },
+				buildJsonObject { put("id", "sim-failed"); put("status", "failed") },
+			)))
+		}
+		val preview = baseModel.copy(
+			config = baseModel.config.copy(rigEdits = baseModel.config.rigEdits.copy(modifierStack = stack.toJson())),
+			rig = baseModel.rig.copy(modifierReport = report),
+		)
+
+		val modLosses = ExportService.modifierDiagnosticAndBakeLosses(preview, advancedRuntimeTarget = false)
+		assertTrue(modLosses.any { it.objectId == "sim-null-bake" && it.feature == Feature.PHYSICS })
+		assertFalse(modLosses.any { it.objectId == "sim-disabled" })
+		assertEquals(1, modLosses.count { it.objectId == "sim-failed" })
+		assertEquals(Feature.STRUCTURE, modLosses.single { it.objectId == "sim-failed" }.feature)
+
+		val irWithVirtualBone = RigIR(
+			canvas = Canvas(256f, 256f),
+			parameters = emptyList(),
+			advanced = AdvancedIR(
+				virtualBones = listOf(Deformer.Rotation(id = "vbone_1", name = "VBone", parent = null, part = null, baseAngle = 0f, pivot = null)),
+			),
+		)
+		val boundaryLosses = ExportService.runtimeBoundaryLosses(irWithVirtualBone, advancedRuntimeTarget = false)
+		assertEquals(1, boundaryLosses.size)
+		assertEquals("vbone_1", boundaryLosses.single().objectId)
+		assertEquals(Feature.BONES, boundaryLosses.single().feature)
+	}
+
+	@Test
+	fun settingsSchemaRejectsStringifiedScalarsAndNonFiniteDecodeAndSyncsMcpInputSchema() {
+		assertFailsWith<IllegalArgumentException> {
+			WorkspaceSettingsSchema.validateChanges(buildJsonObject { put("meshOnly", "true") })
+		}
+		assertFailsWith<IllegalArgumentException> {
+			WorkspaceSettingsSchema.validateChanges(buildJsonObject { put("drawOrderStep", "25") })
+		}
+		assertFailsWith<IllegalArgumentException> {
+			WorkspaceSettingsSchema.validateChanges(buildJsonObject { put("headStrength", "1.5") })
+		}
+		assertFailsWith<IllegalArgumentException> {
+			WorkspaceSettingsSchema.validateChanges(buildJsonObject { put("exportPixelsPerUnit", "100") })
+		}
+
+		val decodedInf = WorkspaceSettingsSchema.decodeScalars(
+			buildJsonObject { put("exportPixelsPerUnit", "Infinity") },
+			PipelineConfig(exportPixelsPerUnit = 100f),
+		)
+		assertNull(decodedInf.exportPixelsPerUnit)
+
+		// Verify WorkspaceAuthoringOperations MCP settings_update schema covers every editable key in WorkspaceSettingsSchema.
+		val backend = WorkspaceHost(HeadlessPresentation(), temp.resolve("mcp-schema"))
+		val operations = WorkspaceOperations(backend)
+		try {
+			val settingsDef = assertNotNull(operations.registry.definitions().firstOrNull { it.id == "settings_update" })
+			val changeProps = settingsDef.requestSchema
+				.getValue("properties").jsonObject
+				.getValue("changes").jsonObject
+				.getValue("properties").jsonObject
+			val missing = WorkspaceSettingsSchema.editableProjectSettingKeys - changeProps.keys
+			assertEquals(emptySet(), missing, "MCP settings_update schema must stay in sync with WorkspaceSettingsSchema")
+		} finally {
+			operations.close()
+			backend.close()
+		}
+	}
+
+	@Test
+	fun migrationGatewayHandlesP2lStaleBackupsUserActorCommitAndMalformedDriftRecovery() = runBlocking {
+		assertEquals(temp.resolve("hero.bak.psd2live"), ProjectMigrationGateway.backupPathFor(temp.resolve("hero.p2l")))
+
+		// Stale backup must never be silently reused when source content differs.
+		val archiveFile = temp.resolve("stale-test.psd2live")
+		ZipOutputStream(Files.newOutputStream(archiveFile)).use { zip ->
+			zip.putNextEntry(ZipEntry("manifest.json"))
+			zip.write("""{"format":"PSD2Live","containerVersion":3,"minReaderVersion":3,"projectId":"p-stale"}""".toByteArray(Charsets.UTF_8))
+			zip.closeEntry()
+		}
+		val staleBak = temp.resolve("stale-test.bak.psd2live")
+		Files.writeString(staleBak, "stale backup content")
+
+		val res = ProjectMigrationGateway.prepareArchive(archiveFile, ProjectMigrationPath.LOSSLESS_SOLIDIFY, keepBackup = true)
+		val createdBak = assertNotNull(res.backupFile)
+		assertEquals("stale-test.bak2.psd2live", createdBak.fileName.toString())
+		assertTrue(Files.readAllBytes(archiveFile).contentEquals(Files.readAllBytes(createdBak)))
+
+		// Calling prepareArchive again with unchanged source reuses identical .bak2 cleanly instead of creating .bak3.
+		val res2 = ProjectMigrationGateway.prepareArchive(archiveFile, ProjectMigrationPath.LOSSLESS_SOLIDIFY, keepBackup = true)
+		assertEquals(createdBak, res2.backupFile)
+
+		// applyArchiveDocumentPath solidifies unsolidified archive and records commit under MutationAuthor.USER.
+		val project = SyntheticProject(temp.resolve("solidify-v3"), 1, 64, 1)
+		val savedArchive = temp.resolve("solidify-v3.psd2live")
+		val repo = ProjectRepository()
+		repo.save(
+			ProjectSaveCapture(
+				projectId = "p-solid",
+				history = project.tree.state(),
+				presentation = buildJsonObject {},
+				originalSource = null,
+				store = project.store,
+			),
+			savedArchive,
+		)
+		val applied = ProjectMigrationGateway.applyArchiveDocumentPath(
+			archivePath = savedArchive,
+			path = ProjectMigrationPath.LOSSLESS_SOLIDIFY,
+			repository = repo,
+			author = MutationAuthor.USER,
+		)
+		assertTrue(applied)
+		repo.open(savedArchive).use { opened ->
+			val head = opened.history.head()
+			assertEquals(MutationAuthor.USER.historyActor, head.node.actor)
+			assertTrue(head.snapshot.rigEdits.meshSeeds.isNotEmpty())
+			assertNotNull(head.snapshot.rigEdits.modifierStack)
+		}
+
+		// LegacyUncheckpointedDriftIsolation returns null cleanly on malformed "copy" commands.
+		val puppet = singleMeshPuppet("ArtMeshHair", vertexCount = 4)
+		val malformedCopy = buildJsonObject {
+			put("op", "copy")
+			put("target", "mesh:ArtMeshHair")
+			put("from", buildJsonObject { put("ParamX", "not-a-float") })
+			put("channels", JsonArray(listOf(JsonPrimitive(123))))
+		}
+		assertNull(
+			LegacyUncheckpointedDriftIsolation.recoverJournalEntry(
+				model = puppet,
+				command = malformedCopy,
+				skins = PrimitiveSkins(emptyMap(), emptyList()),
+				failure = IllegalArgumentException("position deltas size mismatch"),
+				index = 0,
+				priorNotes = emptyList(),
+			),
 		)
 	}
 }

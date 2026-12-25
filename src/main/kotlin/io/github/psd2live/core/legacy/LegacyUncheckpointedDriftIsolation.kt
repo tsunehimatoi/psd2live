@@ -49,11 +49,29 @@ internal object LegacyUncheckpointedDriftIsolation {
 				if (srcRef.kind != RigTargetKind.ART_MESH || dstRef.kind != RigTargetKind.ART_MESH) return null
 				val srcDrawable = model.findDrawable(srcRef.id) ?: return null
 				val dstDrawable = model.findDrawable(dstRef.id) ?: return null
-				val fromCoord = (command["from"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.float } ?: return null
+				val fromObj = command["from"] as? JsonObject ?: return null
+				val fromCoord = LinkedHashMap<String, Float>(fromObj.size)
+				for ((k, v) in fromObj) {
+					val f = (v as? JsonPrimitive)?.floatOrNull ?: return null
+					if (!f.isFinite()) return null
+					fromCoord[k] = f
+				}
 				val srcSize = srcDrawable.geometryGrid?.let { findCellAtCoordinate(it, fromCoord) }?.form?.positionDeltas?.size ?: return null
 				val dstExpected = dstDrawable.mesh?.positions?.size ?: return null
 				if (srcSize == dstExpected) return null
-				val requestedChannels = (command["channels"] as? JsonArray)?.map { it.jsonPrimitive.content }
+				val rawChannels = command["channels"]
+				val requestedChannels = when (rawChannels) {
+					null, JsonNull -> null
+					is JsonArray -> {
+						val parsed = ArrayList<String>(rawChannels.size)
+						for (el in rawChannels) {
+							val text = (el as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return null
+							parsed += text
+						}
+						parsed
+					}
+					else -> return null
+				}
 				val retainedChannels = retainedNonGeometryChannels(requestedChannels)
 				val recovered = if (retainedChannels.isEmpty()) model else {
 					val channelsOnly = JsonObject(command + ("channels" to JsonArray(retainedChannels.map(::JsonPrimitive))))

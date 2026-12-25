@@ -191,18 +191,27 @@ internal class ModifierController(
         onComplete: (String?) -> Unit = {},
     ) {
         val activeStack = stack ?: state().rigEdits.modifierStack?.let(io.github.psd2live.core.modifier.RigModifierStack::fromJson)
-        val operations = when (fix) {
+        val operations = buildModifierFixOperations(fix, activeStack)
+        editModifiers(operations, onComplete = onComplete)
+    }
+
+    companion object {
+        internal fun buildModifierFixOperations(
+            fix: io.github.psd2live.core.modifier.ModifierFixAction,
+            activeStack: io.github.psd2live.core.modifier.RigModifierStack? = null,
+        ): List<WorkspaceDocumentOperation> = when (fix) {
             is io.github.psd2live.core.modifier.ModifierFixAction.EnableUpstream -> buildList {
-                for (providerId in fix.providerIds) {
-                    add(WorkspaceDocumentOperation("modifier_enable", buildJsonObject {
-                        put("id", providerId)
-                        put("enabled", true)
-                    }))
-                }
+                // Move consumer after downstream provider(s) BEFORE enabling them so per-op validateOrder passes.
                 if (fix.moveInstanceId != null && fix.moveDestinationIndex != null) {
                     add(WorkspaceDocumentOperation("modifier_move", buildJsonObject {
                         put("id", fix.moveInstanceId)
                         put("index", fix.moveDestinationIndex)
+                    }))
+                }
+                for (providerId in fix.providerIds) {
+                    add(WorkspaceDocumentOperation("modifier_enable", buildJsonObject {
+                        put("id", providerId)
+                        put("enabled", true)
                     }))
                 }
             }
@@ -242,7 +251,6 @@ internal class ModifierController(
                 }),
             )
         }
-        editModifiers(operations, onComplete = onComplete)
     }
 
     fun upgradeModifier(instanceId: String, targetVersion: String? = null, onComplete: (String?) -> Unit = {}) {

@@ -3,15 +3,20 @@ package io.github.psd2live.migration
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceModifierConversion
 import io.github.psd2live.application.WorkspaceModifierEdits
+import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceRasterWork
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.LegacyMigrationOptions
 import io.github.psd2live.project.LegacyProjectMigrator
+import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.ProjectArchive
 import io.github.psd2live.project.ProjectFormatDetector
 import io.github.psd2live.project.ProjectFormatV3
+import io.github.psd2live.project.ProjectRepository
+import io.github.psd2live.project.ProjectSaveCapture
 import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.project.WorkspaceRevisions
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.nio.file.Files
@@ -59,16 +64,46 @@ data class ProjectMigrationArchiveResult(
  */
 internal object ProjectMigrationGateway {
 	private const val EXT = ".psd2live"
+	private const val SHORT_EXT = ".p2l"
 	private const val BAK_EXT = ".bak.psd2live"
 
-	/** Canonical `.bak.psd2live` sibling backup path for [file]. */
+	private fun stemFor(fileName: String): String = when {
+		fileName.endsWith(EXT, ignoreCase = true) -> fileName.dropLast(EXT.length)
+		fileName.endsWith(SHORT_EXT, ignoreCase = true) -> fileName.dropLast(SHORT_EXT.length)
+		else -> fileName
+	}
+
+	/** Canonical `.bak.psd2live` sibling backup path for [file] (strips `.psd2live` and `.p2l`). */
 	fun backupPathFor(file: Path): Path {
 		val normalized = file.toAbsolutePath().normalize()
-		val name = normalized.fileName?.toString().orEmpty()
-		val stem = if (name.endsWith(EXT, ignoreCase = true)) name.dropLast(EXT.length) else name
+		val stem = stemFor(normalized.fileName?.toString().orEmpty())
 		val bakName = "$stem$BAK_EXT"
 		return normalized.parent?.resolve(bakName) ?: Path.of(bakName)
 	}
+
+	/**
+	 * Allocates a backup path for [source]: reuses an existing `.bak.psd2live` only if its bytes are identical
+	 * to [source]; otherwise picks a fresh `.bak2.psd2live`, `.bak3.psd2live`, ... so stale backups are never
+	 * silently misrepresented as backing up the current file.
+	 */
+	internal fun resolveBackupPath(source: Path): Path {
+		val normalized = source.toAbsolutePath().normalize()
+		val preferred = backupPathFor(normalized)
+		if (!Files.exists(preferred) || filesIdentical(normalized, preferred)) return preferred
+		val parent = preferred.parent
+		val stem = stemFor(normalized.fileName?.toString().orEmpty())
+		var index = 2
+		while (true) {
+			val candidateName = "$stem.bak$index$EXT"
+			val candidate = parent?.resolve(candidateName) ?: Path.of(candidateName)
+			if (!Files.exists(candidate) || filesIdentical(normalized, candidate)) return candidate
+			index++
+		}
+	}
+
+	private fun filesIdentical(a: Path, b: Path): Boolean =
+		Files.isRegularFile(a) && Files.isRegularFile(b) &&
+			Files.size(a) == Files.size(b) && Files.mismatch(a, b) == -1L
 
 	/** Detects legacy v1/v2 container versions requiring open-time migration; returns null for v3+ or missing files. */
 	fun detectLegacyContainerVersion(file: Path): Int? {
@@ -116,31 +151,36 @@ internal object ProjectMigrationGateway {
 		if (path == ProjectMigrationPath.READ_ONLY_INSPECT) {
 			checkCancelled()
 			val tempDir = Files.createTempDirectory("psd2live-readonly-")
-			val stagedFile = tempDir.resolve(normalized.fileName.toString())
-			ProjectArchive.copyKeepingTime(normalized, stagedFile, StandardCopyOption.REPLACE_EXISTING)
-			val migrated = if (detected.containerVersion < ProjectFormatV3.VERSION) {
-				LegacyProjectMigrator.migrate(
-					source = stagedFile,
-					options = LegacyMigrationOptions(keepBackup = false),
-					progress = { progress(it.toFloat().coerceIn(0f, 1f)) },
-					checkCancelled = checkCancelled,
+			try {
+				val stagedFile = tempDir.resolve(normalized.fileName.toString())
+				ProjectArchive.copyKeepingTime(normalized, stagedFile, StandardCopyOption.REPLACE_EXISTING)
+				val migrated = if (detected.containerVersion < ProjectFormatV3.VERSION) {
+					LegacyProjectMigrator.migrate(
+						source = stagedFile,
+						options = LegacyMigrationOptions(keepBackup = false),
+						progress = { progress(it.toFloat().coerceIn(0f, 1f)) },
+						checkCancelled = checkCancelled,
+					)
+				} else null
+				progress(1f)
+				return ProjectMigrationArchiveResult(
+					sourceFile = normalized,
+					targetFile = migrated?.targetFile ?: stagedFile,
+					backupFile = null,
+					path = path,
+					readOnly = true,
+					sourceContainerVersion = detected.containerVersion,
+					migratedRevisionCount = migrated?.migratedRevisionCount ?: 0,
 				)
-			} else null
-			progress(1f)
-			return ProjectMigrationArchiveResult(
-				sourceFile = normalized,
-				targetFile = migrated?.targetFile ?: stagedFile,
-				backupFile = null,
-				path = path,
-				readOnly = true,
-				sourceContainerVersion = detected.containerVersion,
-				migratedRevisionCount = migrated?.migratedRevisionCount ?: 0,
-			)
+			} catch (failure: Throwable) {
+				runCatching { ProjectArchive.deleteTemporaryDirectory(tempDir) }
+				throw failure
+			}
 		}
 
 		var explicitBak: Path? = null
 		if (keepBackup) {
-			val bak = backupPathFor(normalized)
+			val bak = resolveBackupPath(normalized)
 			if (!Files.exists(bak)) {
 				ProjectArchive.copyKeepingTime(normalized, bak)
 			}
@@ -233,4 +273,57 @@ internal object ProjectMigrationGateway {
 	/** Ensures `meshSeeds`, `splitDrawableIds`, and `landmarks` are solidified on [document.rigEdits]. */
 	fun solidifyBaseFoundation(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument =
 		WorkspaceModifierEdits.solidifyBaseFoundation(document, model)
+
+	/**
+	 * Applies [applyDocumentPath] directly to the HEAD snapshot of an upgraded v3 archive on disk, committing the
+	 * resulting document as [MutationAuthor.USER] and saving atomically back to [archivePath].
+	 * Returns `true` when the document changed and was saved, `false` when already satisfied or [path] is read-only.
+	 */
+	suspend fun applyArchiveDocumentPath(
+		archivePath: Path,
+		path: ProjectMigrationPath,
+		repository: ProjectRepository = ProjectRepository(),
+		work: WorkspaceRasterWork = WorkspaceRasterWork.Direct,
+		author: MutationAuthor = MutationAuthor.USER,
+	): Boolean {
+		if (path == ProjectMigrationPath.READ_ONLY_INSPECT) return false
+		val normalized = archivePath.toAbsolutePath().normalize()
+		if (!Files.isRegularFile(normalized)) return false
+		repository.open(normalized).use { opened ->
+			val head = opened.history.head()
+			val headDoc = head.snapshot
+			val model = WorkspacePreviewBuilder().build(headDoc)
+			val transformed = applyDocumentPath(headDoc, model, path, work)
+			if (transformed == headDoc) return false
+			val revision = WorkspaceRevisions.of(transformed)
+			if (revision == head.node.revisionId) return false
+			val committed = opened.history.commit(
+				expectedHeadNodeId = head.node.id,
+				snapshot = transformed,
+				revisionId = revision,
+				snapshotHash = revision,
+				summary = "Migrate legacy project (${path.wire})",
+				actor = author.historyActor,
+			)
+			val updatedBranches = opened.refs.currentBranch?.let { branch ->
+				opened.refs.branches + (branch to committed.node.id)
+			} ?: opened.refs.branches
+			val updatedRefs = opened.refs.copy(
+				headNodeId = committed.node.id,
+				branches = updatedBranches,
+			)
+			repository.save(
+				capture = ProjectSaveCapture(
+					projectId = opened.projectId,
+					history = opened.history.state(),
+					presentation = opened.presentation,
+					originalSource = opened.source,
+					store = opened.store,
+				),
+				path = normalized,
+				refs = updatedRefs,
+			)
+			return true
+		}
+	}
 }

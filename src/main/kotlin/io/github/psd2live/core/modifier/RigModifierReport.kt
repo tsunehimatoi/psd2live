@@ -3,7 +3,10 @@ package io.github.psd2live.core.modifier
 import kotlinx.serialization.json.*
 
 /** Derived observation data. Instance configuration and ownership remain in the document's stack. */
-internal fun RigModifierResult.report(): JsonObject = buildJsonObject {
+internal fun RigModifierResult.report(
+    stack: RigModifierStack? = null,
+    registry: RigModifierRegistry = RigModifierAlgorithms.registry,
+): JsonObject = buildJsonObject {
     val names = mapOf("mesh" to rig.meshes.associate { it.id to it.name }, "deformer" to rig.deformers.associate { it.id to it.name },
         "part" to rig.parts.associate { it.id to it.name }, "parameter" to rig.parameters.associate { it.id to it.name },
         "physics" to rig.physics.groups.associate { it.id to it.name }, "motion" to rig.clips.associate { it.id to it.name })
@@ -13,7 +16,7 @@ internal fun RigModifierResult.report(): JsonObject = buildJsonObject {
             put("id", entry.instance.id)
             put("type", entry.instance.type)
             put("version", entry.instance.version)
-            put("role", ModifierRole.forInstance(entry.instance).wire)
+            put("role", ModifierRole.forInstance(entry.instance, stack, registry).wire)
             put("enabled", entry.instance.enabled)
             put("status", entry.status.name.lowercase())
             put("effective_enabled", entry.status == ModifierStatus.ACTIVE)

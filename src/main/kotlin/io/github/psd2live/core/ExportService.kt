@@ -111,7 +111,7 @@ internal object ExportService {
 		}
 		val pluginLosses = if (allowMissingPlugins) missingPluginLosses(preview) else emptyList()
 		val modifierLosses = modifierDiagnosticAndBakeLosses(preview, advanced)
-		val runtimeLosses = runtimeBoundaryLosses(preview, ir, advanced, allowMissingPlugins)
+		val runtimeLosses = runtimeBoundaryLosses(ir, advanced)
 		val driftLosses = uncheckpointedDriftLosses(preview)
 		return report.copy(
 			losses = report.losses +
@@ -123,7 +123,7 @@ internal object ExportService {
 		)
 	}
 
-	private fun modifierDiagnosticAndBakeLosses(
+	internal fun modifierDiagnosticAndBakeLosses(
 		preview: RigPreviewModel,
 		advancedRuntimeTarget: Boolean,
 	): List<io.github.psd2live.format.compile.LossEntry> {
@@ -144,36 +144,54 @@ internal object ExportService {
 			val reportObj = entriesById[instance.id]
 			val status = (reportObj?.get("status") as? kotlinx.serialization.json.JsonPrimitive)?.content
 			when (status) {
-				"failed" -> losses += io.github.psd2live.format.compile.LossEntry(
-					objectId = instance.id,
-					feature = io.github.psd2live.format.compile.Feature.STRUCTURE,
-					handling = io.github.psd2live.format.compile.Handling.DROPPED,
-					note = "Modifier ${instance.type}@${instance.version} failed evaluation and its output was omitted",
-				)
-				"missing_dependency" -> losses += io.github.psd2live.format.compile.LossEntry(
-					objectId = instance.id,
-					feature = io.github.psd2live.format.compile.Feature.PARAMETERS,
-					handling = io.github.psd2live.format.compile.Handling.DROPPED,
-					note = "Modifier ${instance.type}@${instance.version} has unsatisfied upstream dependencies and did not evaluate",
-				)
+				"failed" -> {
+					losses += io.github.psd2live.format.compile.LossEntry(
+						objectId = instance.id,
+						feature = io.github.psd2live.format.compile.Feature.STRUCTURE,
+						handling = io.github.psd2live.format.compile.Handling.DROPPED,
+						note = "Modifier ${instance.type}@${instance.version} failed evaluation and its output was omitted",
+					)
+					continue
+				}
+				"missing_dependency" -> {
+					losses += io.github.psd2live.format.compile.LossEntry(
+						objectId = instance.id,
+						feature = io.github.psd2live.format.compile.Feature.PARAMETERS,
+						handling = io.github.psd2live.format.compile.Handling.DROPPED,
+						note = "Modifier ${instance.type}@${instance.version} has unsatisfied upstream dependencies and did not evaluate",
+					)
+					continue
+				}
 			}
-			if (!advancedRuntimeTarget && instance.type == "simulation" && instance.config["bake"] == null) {
-				losses += io.github.psd2live.format.compile.LossEntry(
-					objectId = instance.id,
-					feature = io.github.psd2live.format.compile.Feature.PHYSICS,
-					handling = io.github.psd2live.format.compile.Handling.DROPPED,
-					note = "Simulation modifier ${instance.id} has no baked modal response; target cannot run live FEM simulation",
-				)
+			if (!advancedRuntimeTarget && instance.type == "simulation") {
+				val simEdit = runCatching {
+					io.github.psd2live.algorithms.simulation.RigSimEdit.fromJson(instance.config)
+				}.getOrNull()
+				val simEnabled = simEdit?.enabled
+					?: (instance.config["enabled"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toBooleanStrictOrNull()
+					?: true
+				val rawBake = instance.config["bake"]
+				val hasBake = if (simEdit != null) {
+					simEdit.bake != null
+				} else {
+					rawBake != null && rawBake !is kotlinx.serialization.json.JsonNull
+				}
+				if (simEnabled && !hasBake) {
+					losses += io.github.psd2live.format.compile.LossEntry(
+						objectId = instance.id,
+						feature = io.github.psd2live.format.compile.Feature.PHYSICS,
+						handling = io.github.psd2live.format.compile.Handling.DROPPED,
+						note = "Simulation modifier ${instance.id} has no baked modal response; target cannot run live FEM simulation",
+					)
+				}
 			}
 		}
 		return losses
 	}
 
-	private fun runtimeBoundaryLosses(
-		preview: RigPreviewModel,
+	internal fun runtimeBoundaryLosses(
 		compiledIr: io.github.psd2live.format.model.RigIR,
 		advancedRuntimeTarget: Boolean,
-		allowMissingPlugins: Boolean,
 	): List<io.github.psd2live.format.compile.LossEntry> {
 		val losses = ArrayList<io.github.psd2live.format.compile.LossEntry>()
 		if (advancedRuntimeTarget) {
@@ -189,18 +207,13 @@ internal object ExportService {
 				}
 			}
 		} else {
-			val fullAdvanced = runCatching {
-				RigIrCompiler.compile(preview, tileArt = false, simulations = true, allowMissingPlugins = allowMissingPlugins).advanced
-			}.getOrNull()
-			if (fullAdvanced != null) {
-				for (vbone in fullAdvanced.virtualBones) {
-					losses += io.github.psd2live.format.compile.LossEntry(
-						objectId = vbone.id,
-						feature = io.github.psd2live.format.compile.Feature.BONES,
-						handling = io.github.psd2live.format.compile.Handling.DROPPED,
-						note = "Runtime virtual bone ${vbone.id} is not carried by non-runtime export target",
-					)
-				}
+			for (vbone in compiledIr.advanced.virtualBones) {
+				losses += io.github.psd2live.format.compile.LossEntry(
+					objectId = vbone.id,
+					feature = io.github.psd2live.format.compile.Feature.BONES,
+					handling = io.github.psd2live.format.compile.Handling.DROPPED,
+					note = "Runtime virtual bone ${vbone.id} is not carried by non-runtime export target",
+				)
 			}
 		}
 		return losses

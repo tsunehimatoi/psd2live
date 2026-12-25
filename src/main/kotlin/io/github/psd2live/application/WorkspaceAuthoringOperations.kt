@@ -278,51 +278,56 @@ internal fun registerAuthoringOperations(
                 put("description", "${f.group.name.lowercase()} group${if (f.advanced) " (advanced)" else ""}, in ${f.unit.name.lowercase().replace('_', ' ')}, default ${f.default}") })
         }
     })
+    fun scalarSettingSchema(field: io.github.psd2live.document.WorkspaceSettingsSchema.ScalarField): JsonObject = when (field) {
+        is io.github.psd2live.document.WorkspaceSettingsSchema.BooleanField -> boolean()
+        is io.github.psd2live.document.WorkspaceSettingsSchema.IntField -> integer(field.range.first, field.range.last)
+        is io.github.psd2live.document.WorkspaceSettingsSchema.FloatField -> buildJsonObject {
+            put("type", "number")
+            put("minimum", field.range.start)
+            put("maximum", field.range.endInclusive)
+        }
+        is io.github.psd2live.document.WorkspaceSettingsSchema.NullableIntField ->
+            oneOf(listOf(integer(field.range.first, field.range.last), buildJsonObject { put("type", "null") }))
+        is io.github.psd2live.document.WorkspaceSettingsSchema.NullableFloatField ->
+            oneOf(listOf(buildJsonObject {
+                put("type", "number")
+                put("minimum", field.range.start)
+                put("maximum", field.range.endInclusive)
+            }, buildJsonObject { put("type", "null") }))
+        is io.github.psd2live.document.WorkspaceSettingsSchema.EnumField ->
+            choices(*field.choices.toTypedArray())
+    }
+    val scalarDescriptions = mapOf(
+        "meshUnits" to "Unit of every mesh length: DOCUMENT is pixels of the document scaled to a " +
+            "${io.github.psd2live.core.MeshResolution.REFERENCE_SIDE} px long side (same mesh at any resolution); PIXELS is source pixels",
+        "meshTrace" to "What mesh outlines are traced from: TEXTURE traces each layer's own pixels (alpha reduced by " +
+            "maximum, up to ${io.github.psd2live.core.MeshResolution.MAX_DETAIL.toInt()}x finer than a mesh unit), so strokes thinner " +
+            "than a canvas pixel stay inside the mesh; CANVAS traces the layer averaged to canvas resolution, as projects saved before it",
+        "meshWrap" to "Wrap topology, in mesh units: gaps and notches of a layer's outline narrower than this are closed " +
+            "before tracing, so fine protrusions such as lashes or strand tips share one envelope; 0 (default) traces the drawn edge. " +
+            "Every painted pixel stays inside the mesh. Layers with a layer_mesh override keep their own wrap",
+        "meshAlphaCoverage" to "Generated meshes cover every pixel with any alpha, not only those above alphaThreshold, so soft " +
+            "antialiased edges are never clipped; false (default) meshes what alphaThreshold keeps",
+    )
     val projectSettingFields = objectSchema(buildJsonObject {
-        listOf("atlasSize", "meshSpacing", "texturePadding", "alphaThreshold").forEach { put(it, integer(0)) }
-        listOf("meshOuterMargin", "meshEdgeWidth", "meshMaxEdgeDistance", "meshInteriorDensity",
-            "headStrength", "bodyStrength", "mouthThickness").forEach { put(it, number()) }
-        put("seeThroughOpacity", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 1) })
-        put("exportPixelsPerUnit", oneOf(listOf(number(), buildJsonObject { put("type", "null") })))
-        listOf("meshSuppressBoundaryDiagonals", "meshOnly", "generateDeformers", "featureDisplacementEnabled", "mouthOutlineEnabled",
-            "seeThroughBrows", "seeThroughEyes", "generatePhysics", "physicsFrontHair", "physicsBackHair", "physicsEyeJelly",
-            "exportMotions", "motionBasic", "motionIdle", "motionBlink", "motionNod", "motionShake", "motionSkeleton",
-            "exportCmo3", "exportMoc3", "exportJson", "exportCan3", "exportHiddenParts", "exportHiddenDrawables",
-            "exportGuideImageParts", "exportIncludePhysics", "exportIncludeUserData", "exportIncludeDisplayInfo").forEach { put(it, boolean()) }
-        put("mouthShape", choices("flat", "smile", "w", "custom"))
-        put("mouthColor", oneOf(listOf(integer(0, 0xFFFFFF), buildJsonObject { put("type", "null") })))
+        for (field in io.github.psd2live.document.WorkspaceSettingsSchema.pipelineScalars +
+            io.github.psd2live.document.WorkspaceSettingsSchema.historyCompactionScalars) {
+            val baseSchema = scalarSettingSchema(field)
+            val desc = scalarDescriptions[field.key]
+            put(field.key, if (desc != null) JsonObject(baseSchema + ("description" to JsonPrimitive(desc))) else baseSchema)
+        }
         put("mouthCurve", arraySchema(objectSchema(buildJsonObject {
             put("x", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 1) })
             put("y", buildJsonObject { put("type", "number"); put("minimum", -0.5); put("maximum", 0.5) })
         }, listOf("x", "y")), 7, 7))
-        put("meshEdgeMode", choices("SINGLE", "DOUBLE", "TRIPLE"))
-        put("meshFillAlgorithm", choices(*io.github.psd2live.document.MeshFillAlgorithm.entries.map { it.name }.toTypedArray()))
-        put("meshUnits", buildJsonObject {
-            put("type", "string"); put("enum", JsonArray(listOf(JsonPrimitive("DOCUMENT"), JsonPrimitive("PIXELS"))))
-            put("description", "Unit of every mesh length: DOCUMENT is pixels of the document scaled to a " +
-                "${io.github.psd2live.core.MeshResolution.REFERENCE_SIDE} px long side (same mesh at any resolution); PIXELS is source pixels")
-        })
-        put("meshTrace", buildJsonObject {
-            put("type", "string"); put("enum", JsonArray(io.github.psd2live.document.MeshTrace.entries.map { JsonPrimitive(it.name) }))
-            put("description", "What mesh outlines are traced from: TEXTURE traces each layer's own pixels (alpha reduced by " +
-                "maximum, up to ${io.github.psd2live.core.MeshResolution.MAX_DETAIL.toInt()}x finer than a mesh unit), so strokes thinner " +
-                "than a canvas pixel stay inside the mesh; CANVAS traces the layer averaged to canvas resolution, as projects saved before it")
-        })
-        put("meshWrap", buildJsonObject {
-            put("type", "number"); put("minimum", 0); put("maximum", io.github.psd2live.core.MeshWrap.range.endInclusive)
-            put("description", "Wrap topology, in mesh units: gaps and notches of a layer's outline narrower than this are closed " +
-                "before tracing, so fine protrusions such as lashes or strand tips share one envelope; 0 (default) traces the drawn edge. " +
-                "Every painted pixel stays inside the mesh. Layers with a layer_mesh override keep their own wrap")
-        })
-        put("meshAlphaCoverage", buildJsonObject {
-            put("type", "boolean")
-            put("description", "Generated meshes cover every pixel with any alpha, not only those above alphaThreshold, so soft " +
-                "antialiased edges are never clipped; false (default) meshes what alphaThreshold keeps")
-        })
-        put("runtimeTarget", string())
         put("meshFillParameters", fillParameterFields)
         put("rigTuning", rigTuningFields)
-        put("rig", RigModuleSchemas.change)
+        put(io.github.psd2live.document.WorkspaceSettingsCodec.RIG, RigModuleSchemas.change)
+        put(io.github.psd2live.document.WorkspaceSettingsCodec.HISTORY_COMPACTION, objectSchema(buildJsonObject {
+            for (field in io.github.psd2live.document.WorkspaceSettingsSchema.historyCompactionScalars) {
+                put(field.key, scalarSettingSchema(field))
+            }
+        }))
     })
     registerJsonOperation("settings", "Update the project generation/export configuration used by the UI. Inspect scope=settings first. Rebuilds the model and commits history; meshFillParameters, rigTuning and rig fields are merged with the existing configuration; rigTuning sets how far the rig moves each part at the parameters' full values (head turn and face, eyes, brows, mouth, nose and ears, hair, body turn, open, lean, proportion, breath, depth); rig sets how the rig is built area by area (module_catalog lists areas, bases and modules): bases {area: {base, values}} and modules {id: {on, values}}, null entries returning to the default, and moves {feature: {handle: [dx, dy]}} shifts a fitted feature's handle by canvas pixels (eye.L/eye.R inner, outer, upper, lower; brow.L/brow.R inner, outer, arch; mouth left, right, upper, lower), null returning it to the fit; rig {} upgrades a project saved before modules, rig null returns it to the legacy rig.",
         buildJsonObject { put("state", string()); put("changes", projectSettingFields) }, listOf("state", "changes"), true) { a ->

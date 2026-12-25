@@ -1,13 +1,21 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.application.WorkspaceModifierEdits
 import io.github.psd2live.application.WorkspaceModifierSchemas
+import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.validateOperationSchema
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.model.*
+import io.github.psd2live.project.SyntheticProject
+import io.github.psd2live.ui.state.ModifierController
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import kotlin.test.*
 
 class Phase2ModifierContractTest {
+    @TempDir lateinit var temp: Path
     private val eyeTarget = ModifierTarget("mesh", "eye_l")
     private val hairTarget = ModifierTarget("mesh", "hair_front")
 
@@ -314,5 +322,152 @@ class Phase2ModifierContractTest {
             commands = listOf(validRename, orphanedStructureUpdate, orphanedDeleteKey),
         )
         assertEquals(listOf(validRename), filtered)
+    }
+
+    @Test
+    fun enableAndReorderFixBatchAppliesCleanlyThroughWorkspaceModifierEdits() = runBlocking {
+        val project = SyntheticProject(temp.resolve("fix-batch"), 1, 64, 1)
+        val baseDoc = project.tree.head().snapshot
+        val baseModel = WorkspacePreviewBuilder().build(baseDoc)
+        val meshId = baseModel.rig.puppet.drawables.single().id.raw
+        val target = ModifierTarget("mesh", meshId)
+
+        val invertedStack = RigModifierStack(
+            listOf(
+                RigModifierInstance("m-scaffold", "rig.scaffold", 1, listOf(target)),
+                RigModifierInstance(
+                    "m-smile",
+                    "eye.smile",
+                    1,
+                    listOf(target),
+                    config = buildJsonObject {
+                        put("scaffold", "m-scaffold")
+                        put("base", "m-eye")
+                    },
+                ),
+                RigModifierInstance(
+                    "m-eye",
+                    "eye/fitted",
+                    1,
+                    listOf(target),
+                    enabled = false,
+                    config = buildJsonObject {
+                        put("scaffold", "m-scaffold")
+                    },
+                ),
+            ),
+        )
+        val invertedReports = mapOf(
+            "m-scaffold" to buildJsonObject { put("id", "m-scaffold"); put("status", "active") },
+            "m-smile" to buildJsonObject {
+                put("id", "m-smile")
+                put("status", "missing_dependency")
+                putJsonArray("missing_dependencies") { add("eye/fitted") }
+            },
+            "m-eye" to buildJsonObject { put("id", "m-eye"); put("status", "disabled") },
+        )
+        val snap = assertNotNull(ModifierContractAnalysis.inspect(invertedStack, "m-smile", invertedReports))
+        val fix = snap.diagnostics
+            .first { it.kind == ModifierDiagnosticKind.INVERTED_ORDER }
+            .fixes.filterIsInstance<ModifierFixAction.EnableUpstream>()
+            .single()
+
+        val ops = ModifierController.buildModifierFixOperations(fix, invertedStack)
+        assertEquals(listOf("modifier_move", "modifier_enable"), ops.map { it.operation })
+
+        var doc = baseDoc.copy(rigEdits = baseDoc.rigEdits.copy(modifierStack = invertedStack.toJson()))
+        for (op in ops) {
+            doc = WorkspaceModifierEdits.apply(op, doc, baseModel)
+        }
+        val fixedStack = RigModifierStack.fromJson(requireNotNull(doc.rigEdits.modifierStack))
+        assertEquals(listOf("m-scaffold", "m-eye", "m-smile"), fixedStack.instances.map { it.id })
+        assertTrue(fixedStack.instances.all { it.enabled })
+    }
+
+    @Test
+    fun parameterUpstreamLinkSurvivesDownstreamParameterModification() {
+        val m1Def = RigModifierDefinition("custom/source", 1, plugin = noopPlugin())
+        val swingDef = RigModifierDefinition("swing", 1, plugin = noopPlugin())
+        val m3Def = RigModifierDefinition("custom/post", 1, plugin = noopPlugin())
+        val registry = RigModifierRegistry(listOf(m1Def, swingDef, m3Def))
+
+        val swingConfig = buildJsonObject {
+            put("id", "sw1")
+            put("name", "Hair Swing")
+            putJsonArray("targets") { add("hair_front") }
+            putJsonArray("motions") {
+                addJsonObject {
+                    put("kind", "lateral")
+                    putJsonArray("parameters") { add("ParamCustomX") }
+                }
+            }
+        }
+        val stack = RigModifierStack(
+            listOf(
+                RigModifierInstance("m1", "custom/source", 1, listOf(hairTarget)),
+                RigModifierInstance("m2", "swing", 1, listOf(hairTarget), config = swingConfig),
+                RigModifierInstance("m3", "custom/post", 1, listOf(hairTarget)),
+            ),
+        )
+        val reports = mapOf(
+            "m1" to buildJsonObject {
+                put("id", "m1")
+                put("status", "active")
+                putJsonArray("contributions") {
+                    addJsonObject {
+                        put("kind", "parameter")
+                        put("id", "ParamCustomX")
+                        put("change", "added")
+                    }
+                }
+            },
+            "m2" to buildJsonObject {
+                put("id", "m2")
+                put("status", "active")
+                putJsonArray("contributions") {}
+            },
+            "m3" to buildJsonObject {
+                put("id", "m3")
+                put("status", "active")
+                putJsonArray("contributions") {
+                    addJsonObject {
+                        put("kind", "parameter")
+                        put("id", "ParamCustomX")
+                        put("change", "modified")
+                    }
+                }
+            },
+        )
+
+        val m2Contract = assertNotNull(ModifierContractAnalysis.inspect(stack, "m2", reports, registry))
+        assertEquals(setOf("m1"), m2Contract.relations.upstreamProviders)
+        val paramInput = m2Contract.inputs.inputParameters.single { it.parameterId == "ParamCustomX" }
+        assertEquals("m1", paramInput.providerId)
+
+        val m1Contract = assertNotNull(ModifierContractAnalysis.inspect(stack, "m1", reports, registry))
+        assertEquals(setOf("m2"), m1Contract.relations.downstreamConsumers)
+    }
+
+    @Test
+    fun modifierReportResolvesRoleUsingPassedStackAndRegistry() {
+        val customAddonPlugin = ModifierPluginReference("com.example.addon", "1.0.0", "sha256:1111")
+        val addonDef = RigModifierDefinition(
+            type = "com.example/addon",
+            version = 1,
+            requires = setOf("rig.scaffold"),
+            plugin = noopPlugin(),
+            pluginReference = customAddonPlugin,
+        )
+        val registry = RigModifierRegistry(listOf(addonDef))
+        val instance = RigModifierInstance("m-addon", "com.example/addon", 1, listOf(eyeTarget), plugin = customAddonPlugin)
+        val stack = RigModifierStack(listOf(instance))
+        val result = RigModifierResult(
+            rig = RigIR(Canvas(100f, 100f), emptyList()),
+            entries = listOf(ModifierEvaluation(instance, ModifierStatus.ACTIVE)),
+        )
+
+        val report = result.report(stack = stack, registry = registry)
+        val roleWire = report.getValue("entries").jsonArray.single().jsonObject.getValue("role").jsonPrimitive.content
+        assertEquals(ModifierRole.HOST_ADDON.wire, roleWire)
     }
 }
