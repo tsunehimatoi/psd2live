@@ -305,10 +305,10 @@ internal object SourcePartitionJournal {
                 offsetAY = col.offsetAY + dyA,
                 offsetBX = col.offsetBX + dxB,
                 offsetBY = col.offsetBY + dyB,
-                anchorAX = if (hasAnchorA) norm!![newA * 2] else col.anchorAX,
-                anchorAY = if (hasAnchorA) norm!![newA * 2 + 1] else col.anchorAY,
-                anchorBX = if (hasAnchorB) norm!![newB * 2] else col.anchorBX,
-                anchorBY = if (hasAnchorB) norm!![newB * 2 + 1] else col.anchorBY,
+                anchorAX = if (hasAnchorA) norm[newA * 2] else col.anchorAX,
+                anchorAY = if (hasAnchorA) norm[newA * 2 + 1] else col.anchorAY,
+                anchorBX = if (hasAnchorB) norm[newB * 2] else col.anchorBX,
+                anchorBY = if (hasAnchorB) norm[newB * 2 + 1] else col.anchorBY,
             )
         }
         fun migrateColliders(colliders: List<SimCollider>): List<SimCollider> {
@@ -349,8 +349,8 @@ internal object SourcePartitionJournal {
                         wall.copy(
                             mesh = ids[owner],
                             vertex = mapped,
-                            anchorX = if (hasAnchor) norm!![mapped * 2] else wall.anchorX,
-                            anchorY = if (hasAnchor) norm!![mapped * 2 + 1] else wall.anchorY,
+                            anchorX = if (hasAnchor) norm[mapped * 2] else wall.anchorX,
+                            anchorY = if (hasAnchor) norm[mapped * 2 + 1] else wall.anchorY,
                         )
                     } else {
                         val (nv, dx, dy) = nearestVertexOnPiece(owner, wall.vertex)
@@ -362,8 +362,8 @@ internal object SourcePartitionJournal {
                             mesh = ids[owner],
                             vertex = nv,
                             points = shifted,
-                            anchorX = if (hasAnchor) norm!![nv * 2] else wall.anchorX,
-                            anchorY = if (hasAnchor) norm!![nv * 2 + 1] else wall.anchorY,
+                            anchorX = if (hasAnchor) norm[nv * 2] else wall.anchorX,
+                            anchorY = if (hasAnchor) norm[nv * 2 + 1] else wall.anchorY,
                         )
                     }
                 } else {
