@@ -217,7 +217,8 @@ internal object WorkspacePresetInitialization {
                     configOf(seededDocument),
                     layersByMesh,
                     pipeline.meshCache,
-                    if (captured.isNotEmpty() && baseDocument.rigEdits.authoringJournal.none { !RigCheckpoint.isRecord(it) }) {
+                    if (captured.isNotEmpty() && existingSeeds.isEmpty() &&
+                        baseDocument.rigEdits.authoringJournal.isEmpty() && freshSource(configOf(baseDocument))) {
                         null
                     } else {
                         model.rig.modifierOutput

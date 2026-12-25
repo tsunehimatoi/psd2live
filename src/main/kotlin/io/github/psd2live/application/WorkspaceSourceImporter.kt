@@ -225,11 +225,15 @@ internal class WorkspaceSourceImporter(
                 .retainModifierCachesFrom(built)
         }
         val id = newProjectId()
-        return installPrepared(state, id, prepared, preview,
-            auxiliary = JsonObject(sourceAuxiliary + WorkspaceAuxiliaryCodec.encode(WorkspaceAuxiliaryData()) +
-                PreviewSessions.initial(preview.rig.puppet.parameters, initialWorkspaceIds()) +
-                ("assetCatalog" to WorkspaceAssetCatalog().encode())), discardUnsaved = discardUnsaved, dirty = true) {
-            project(prepared, preview, id)
+        return try {
+            installPrepared(state, id, prepared, preview,
+                auxiliary = JsonObject(sourceAuxiliary + WorkspaceAuxiliaryCodec.encode(WorkspaceAuxiliaryData()) +
+                    PreviewSessions.initial(preview.rig.puppet.parameters, initialWorkspaceIds()) +
+                    ("assetCatalog" to WorkspaceAssetCatalog().encode())), discardUnsaved = discardUnsaved, dirty = true) {
+                project(prepared, preview, id)
+            }
+        } finally {
+            preview.modifierBuildOwner?.takeUnless { it.published || it === built.modifierBuildOwner }?.close()
         }
     }
 

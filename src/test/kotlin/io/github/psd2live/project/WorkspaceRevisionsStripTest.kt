@@ -17,6 +17,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 
 class WorkspaceRevisionsStripTest {
@@ -154,5 +155,27 @@ class WorkspaceRevisionsStripTest {
 		val docB = simpleDoc(rigEdits = RigEditOverlay(meshSeeds = seedsB))
 		assertEquals(WorkspaceRevisions.reference(docA), WorkspaceRevisions.of(docA))
 		assertEquals(WorkspaceRevisions.of(docA), WorkspaceRevisions.of(docB))
+
+		val smallSeeds = linkedMapOf("layer_0" to entries[0].second, "layer_1" to entries[1].second)
+		val smallDoc = simpleDoc(rigEdits = RigEditOverlay(meshSeeds = smallSeeds))
+		assertEquals(WorkspaceRevisions.reference(smallDoc), WorkspaceRevisions.of(smallDoc))
+	}
+
+	@Test
+	fun canonicalBufferCapacityGrowthCapsCleanlyAndRejectsOverflow() {
+		assertEquals(1024, WorkspaceRevisions.nextCanonicalCapacity(512, 510, 4))
+		assertEquals(
+			WorkspaceRevisions.MAX_CANONICAL_BUFFER_SIZE,
+			WorkspaceRevisions.nextCanonicalCapacity(1 shl 30, 1 shl 30, 16),
+		)
+		assertFailsWith<OutOfMemoryError> {
+			WorkspaceRevisions.nextCanonicalCapacity(1 shl 30, Int.MAX_VALUE - 4, 16)
+		}
+		assertFailsWith<OutOfMemoryError> {
+			WorkspaceRevisions.nextCanonicalCapacity(512, 0, WorkspaceRevisions.MAX_CANONICAL_BUFFER_SIZE + 1)
+		}
+		assertFailsWith<IllegalArgumentException> {
+			WorkspaceRevisions.nextCanonicalCapacity(512, 10, -1)
+		}
 	}
 }

@@ -36,8 +36,13 @@ class PSD2LivePipeline {
 	internal var rawSourceRotations = false
 	internal val modifierCache = io.github.psd2live.core.modifier.RigModifierEvaluationCache()
     internal var modifierBase: io.github.psd2live.core.modifier.ModifierBaseSnapshot? = null
+    private var modifierBuildOwnerBorrowed = false
     internal var modifierBuildOwner = ModifierBuildCacheOwner()
-        set(value) { field = value; value.attach(this) }
+        set(value) {
+            field = value
+            modifierBuildOwnerBorrowed = false
+            value.attach(this)
+        }
     init { modifierBuildOwner.attach(this) }
     internal val meshCache: PreviewMeshCache get() = modifierBuildOwner.meshCache()
     internal fun releaseModifierInputs(owner: ModifierBuildCacheOwner) {
@@ -48,8 +53,14 @@ class PSD2LivePipeline {
     /** Carry content-keyed intermediates between isolated candidates, never a mutable document or worker. */
     internal fun reuseModifierInputs(current: RigPreviewModel?, shareOwner: Boolean = true) {
         if (modifierBuildOwner.isClosed) modifierBuildOwner = ModifierBuildCacheOwner()
+        val shared = if (shareOwner) current?.modifierBuildOwner?.takeUnless { it.isClosed } else null
+        if (shared != null) {
+            modifierBuildOwner = shared
+            modifierBuildOwnerBorrowed = true
+        } else if (modifierBuildOwnerBorrowed && !modifierBuildOwner.published) {
+            modifierBuildOwner = ModifierBuildCacheOwner()
+        }
         current ?: return
-        if (shareOwner) current.modifierBuildOwner?.takeUnless { it.isClosed }?.let { modifierBuildOwner = it }
         if (modifierBuildOwner.isClosed) modifierBuildOwner = ModifierBuildCacheOwner()
         current.modifierEvaluation?.let { modifierCache.snapshot = it }
         current.modifierBaseSnapshot?.let { modifierBase = it }
@@ -90,7 +101,9 @@ class PSD2LivePipeline {
                 }
             }
             catch (failure: Throwable) {
-                if (!modifierBuildOwner.published) runCatching { modifierBuildOwner.close() }.exceptionOrNull()?.let(failure::addSuppressed)
+                if (!modifierBuildOwner.published && !modifierBuildOwnerBorrowed) {
+                    runCatching { modifierBuildOwner.close() }.exceptionOrNull()?.let(failure::addSuppressed)
+                }
                 throw failure
             }
 		}

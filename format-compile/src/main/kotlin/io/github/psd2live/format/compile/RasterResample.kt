@@ -17,10 +17,15 @@ import kotlin.math.roundToInt
  */
 public object RasterResample {
 	/** [rgba] ([width] x [height]) stretched onto [newWidth] x [newHeight]. Returns [rgba] itself when the size is unchanged. */
-	public fun resize(rgba: ByteArray, width: Int, height: Int, newWidth: Int, newHeight: Int): ByteArray {
+	public fun resize(
+		rgba: ByteArray, width: Int, height: Int, newWidth: Int, newHeight: Int,
+		caller: Thread = Thread.currentThread(),
+		allowParallel: Boolean = true,
+	): ByteArray {
 		if (newWidth == width && newHeight == height) return rgba
 		return resample(rgba, width, height, newWidth, newHeight,
-			0.0, width.toDouble() / newWidth, 0.0, height.toDouble() / newHeight)
+			0.0, width.toDouble() / newWidth, 0.0, height.toDouble() / newHeight,
+			caller = caller, allowParallel = allowParallel)
 	}
 
 	/**
@@ -32,12 +37,15 @@ public object RasterResample {
 		rgba: ByteArray, width: Int, height: Int,
 		newWidth: Int, newHeight: Int,
 		dst: IntArray, dstStride: Int, dstX: Int, dstY: Int,
+		caller: Thread = Thread.currentThread(),
+		allowParallel: Boolean = true,
 	) {
 		require(width >= 0 && height >= 0 && newWidth >= 0 && newHeight >= 0) { "Raster sizes must not be negative" }
 		require(rgba.size.toLong() == width.toLong() * height * 4) { "RGBA buffer does not match its size" }
 		if (width == 0 || height == 0 || newWidth == 0 || newHeight == 0) return
 		if (newWidth == width && newHeight == height) {
 			for (row in 0 until height) {
+				if ((row and 63) == 0 && (caller.isInterrupted || Thread.currentThread().isInterrupted)) throw InterruptedException()
 				var src = row * width * 4
 				var d = (dstY + row) * dstStride + dstX
 				val dEnd = d + width
@@ -59,6 +67,7 @@ public object RasterResample {
 			rgba, width, height, newWidth, newHeight,
 			0.0, width.toDouble() / newWidth, 0.0, height.toDouble() / newHeight,
 			outBytes = null, outArgb = dst, argbStride = dstStride, argbX = dstX, argbY = dstY,
+			caller = caller, allowParallel = allowParallel,
 		)
 	}
 
@@ -69,13 +78,16 @@ public object RasterResample {
 	public fun resample(
 		rgba: ByteArray, width: Int, height: Int, newWidth: Int, newHeight: Int,
 		originX: Double, stepX: Double, originY: Double, stepY: Double,
+		caller: Thread = Thread.currentThread(),
+		allowParallel: Boolean = true,
 	): ByteArray {
 		require(width >= 0 && height >= 0 && newWidth >= 0 && newHeight >= 0) { "Raster sizes must not be negative" }
 		require(rgba.size.toLong() == width.toLong() * height * 4) { "RGBA buffer does not match its size" }
 		require(stepX.isFinite() && stepY.isFinite() && stepX > 0.0 && stepY > 0.0) { "Resample step must be positive" }
 		val out = ByteArray(Math.multiplyExact(Math.multiplyExact(newWidth, newHeight), 4))
 		if (width == 0 || height == 0 || newWidth == 0 || newHeight == 0) return out
-		resampleInto(rgba, width, height, newWidth, newHeight, originX, stepX, originY, stepY, outBytes = out)
+		resampleInto(rgba, width, height, newWidth, newHeight, originX, stepX, originY, stepY, outBytes = out,
+			caller = caller, allowParallel = allowParallel)
 		return out
 	}
 
@@ -87,14 +99,16 @@ public object RasterResample {
 		argbStride: Int = 0,
 		argbX: Int = 0,
 		argbY: Int = 0,
+		caller: Thread = Thread.currentThread(),
+		allowParallel: Boolean = true,
 	) {
 		val columns = buildWeights(width, newWidth, originX, stepX)
 		val rows = buildWeights(height, newHeight, originY, stepY)
 		var maxRowCount = 1
 		for (c in rows.counts) if (c > maxRowCount) maxRowCount = c
 		val rowStride = Math.multiplyExact(newWidth, 4)
-		val caller = Thread.currentThread()
-		val parallel = (width.toLong() * height >= 262_144L || newWidth.toLong() * newHeight >= 262_144L) && newHeight >= 64
+		val parallel = allowParallel &&
+			(width.toLong() * height >= 262_144L || newWidth.toLong() * newHeight >= 262_144L) && newHeight >= 64
 
 		fun writePixel(j: Int, i: Int, rByte: Int, gByte: Int, bByte: Int, aByte: Int) {
 			if (outBytes != null) {
@@ -128,7 +142,7 @@ public object RasterResample {
 			fun ensureHorizontalRow(y: Int): Int {
 				val slot = y % ringSlots
 				if (ringRowId[slot] == y) return slot
-				if (caller.isInterrupted) throw InterruptedException()
+				if (caller.isInterrupted || Thread.currentThread().isInterrupted) throw InterruptedException()
 				ringRowId[slot] = y
 				val base = y * width * 4
 				var minX = width

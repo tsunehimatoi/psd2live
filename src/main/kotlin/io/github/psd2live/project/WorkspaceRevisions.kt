@@ -21,6 +21,7 @@ import java.security.MessageDigest
 internal object WorkspaceRevisions {
 	private const val FORMAT_TAG = "psd2live-canonical-revision-v2"
 	private const val EXPECTED_OVERLAY_FIELDS = 36
+	internal const val MAX_CANONICAL_BUFFER_SIZE = Int.MAX_VALUE - 8
 
 	init {
 		val actualOverlayFields = RigEditOverlay::class.java.declaredFields.count {
@@ -34,10 +35,11 @@ internal object WorkspaceRevisions {
 	private val rasterDigestStripes = Array(16) { IdentityWeakCache<ByteArray, String>() }
 	private fun rasterStripe(rgba: ByteArray) = rasterDigestStripes[System.identityHashCode(rgba) and 15]
 
-	private val seedCanonicalStripes = Array(16) { IdentityWeakCache<JsonObject, ByteArray>() }
+	private val seedCanonicalStripes = Array(16) { IdentityWeakCache<JsonObject, SoftReference<ByteArray>>() }
 	private fun canonicalSeedBytes(seed: JsonObject): ByteArray {
 		val stripe = seedCanonicalStripes[System.identityHashCode(seed) and 15]
-		return stripe.getOrPut(seed) { canonicalBytes { writeJson(seed) } }
+		stripe.getOrPut(seed) { SoftReference(canonicalBytes { writeJson(seed) }) }.get()?.let { return it }
+		return canonicalBytes { writeJson(seed) }.also { stripe.put(seed, SoftReference(it)) }
 	}
 
 	fun of(document: WorkspaceDocument): String = JournalCheckpoints.of(document)
@@ -46,7 +48,7 @@ internal object WorkspaceRevisions {
 	internal fun reference(document: WorkspaceDocument): String {
 		val digest = MessageDigest.getInstance("SHA-256")
 		val settingsBytes = canonicalBytes { writeJson(document.settings) }
-		val overlayPrefix = encodeOverlayNonJournal(document.rigEdits)
+		val overlayPrefix = encodeOverlayNonJournal(document.rigEdits, useSeedCache = false)
 		updateHeader(digest, settingsBytes, overlayPrefix)
 		val journal = document.rigEdits.authoringJournal
 		for (entry in journal) {
@@ -54,6 +56,21 @@ internal object WorkspaceRevisions {
 		}
 		updateLengthPrefixed(digest, encodeJournalCountAndTail(journal.size, document))
 		return "revision-${hex(digest.digest())}"
+	}
+
+	internal fun nextCanonicalCapacity(currentCapacity: Int, pos: Int, extra: Int): Int {
+		require(extra >= 0) { "Negative buffer growth: $extra" }
+		val needed = pos + extra
+		if (needed < 0 || needed > MAX_CANONICAL_BUFFER_SIZE) {
+			throw OutOfMemoryError("Canonical buffer exceeds maximum array size")
+		}
+		if (needed <= currentCapacity) return currentCapacity
+		var cap = maxOf(currentCapacity, 1)
+		while (cap < needed) {
+			if (cap > MAX_CANONICAL_BUFFER_SIZE ushr 1) return MAX_CANONICAL_BUFFER_SIZE
+			cap = cap shl 1
+		}
+		return cap
 	}
 
 	private fun updateHeader(digest: MessageDigest, settingsBytes: ByteArray, overlayPrefix: ByteArray) {
@@ -74,10 +91,8 @@ internal object WorkspaceRevisions {
 
 		private fun ensure(extra: Int) {
 			val needed = pos + extra
-			if (needed > buf.size) {
-				var cap = buf.size shl 1
-				while (cap < needed) cap = cap shl 1
-				buf = buf.copyOf(cap)
+			if (extra < 0 || needed < 0 || needed > buf.size) {
+				buf = buf.copyOf(nextCanonicalCapacity(buf.size, pos, extra))
 			}
 		}
 
@@ -283,7 +298,7 @@ internal object WorkspaceRevisions {
 	}
 
 	/** Canonical structured encoding of all 34 non-journal fields of [RigEditOverlay]. */
-	private fun encodeOverlayNonJournal(rig: RigEditOverlay): ByteArray = canonicalBytes {
+	private fun encodeOverlayNonJournal(rig: RigEditOverlay, useSeedCache: Boolean = true): ByteArray = canonicalBytes {
 		writeNullableString(rig.importedCmo3)
 		writeSortedStringMap(rig.importedLayerIds)
 		if (rig.skeleton == null) writeByte(0) else { writeByte(1); writeJson(rig.skeleton.toJson()) }
@@ -384,7 +399,12 @@ internal object WorkspaceRevisions {
 		for (col in rig.colliders) writeJson(RuntimeExtensionSpecs.colliderToJson(col))
 		val sortedSeeds = rig.meshSeeds.entries.sortedBy { it.key }
 		writeInt(sortedSeeds.size)
-		if (sortedSeeds.size >= 8) {
+		if (!useSeedCache) {
+			for ((k, v) in sortedSeeds) {
+				writeString(k)
+				writeJson(v)
+			}
+		} else if (sortedSeeds.size >= 8) {
 			val encoded = sortedSeeds.parallelStream().map { (_, v) -> canonicalSeedBytes(v) }.toList()
 			for (i in sortedSeeds.indices) {
 				writeString(sortedSeeds[i].key)

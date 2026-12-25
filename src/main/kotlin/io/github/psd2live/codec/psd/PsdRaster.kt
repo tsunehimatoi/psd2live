@@ -77,7 +77,13 @@ internal object PsdRaster {
 	 * @param PsdLayerRecord record      The layer to decode, carrying its channel-data offset.
 	 * @return LayerRaster The cropped, straight-alpha RGBA pixels.
 	 */
-	fun decodeLayer(bytes: ByteArray, header: PsdHeaderInfo, colorModeData: ByteArray, record: PsdLayerRecord): LayerRaster {
+	fun decodeLayer(
+		bytes: ByteArray,
+		header: PsdHeaderInfo,
+		colorModeData: ByteArray,
+		record: PsdLayerRecord,
+		caller: Thread = Thread.currentThread(),
+	): LayerRaster {
 		val width = record.bounds.width
 		val height = record.bounds.height
 		if (width <= 0 || height <= 0) {
@@ -88,7 +94,7 @@ internal object PsdRaster {
 		// The bounds come from the file: a corrupt rectangle must not overflow the raster's size or allocate past it.
 		require(width.toLong() * height * 4 <= Int.MAX_VALUE - 8) { "PSD layer ${width}x$height is too large" }
 		val rowBytes = bytesPerRow(width, header.depth)
-		val planes = decodePlanes(bytes, record, width, height, header.depth, rowBytes)
+		val planes = decodePlanes(bytes, record, width, height, header.depth, rowBytes, caller)
 
 		val rgba = ByteArray(width * height * 4)
 		when (header.colorMode) {
@@ -98,24 +104,24 @@ internal object PsdRaster {
 			MODE_BITMAP -> assembleBitmap(planes, rgba, width * height)
 			else -> error("PSD color mode ${header.colorMode} is not supported")
 		}
-		decodeUserMask(bytes, record, header.depth)?.let { mask -> applyUserMask(rgba, width, height, record, mask) }
+		decodeUserMask(bytes, record, header.depth, caller)?.let { mask -> applyUserMask(rgba, width, height, record, mask) }
 		return LayerRaster(width = width, height = height, rgba = rgba)
 	}
 
 	/** The user-mask plane, or null when the layer has no enabled raster mask. */
-	private fun decodeUserMask(bytes: ByteArray, record: PsdLayerRecord, depth: Int): ByteArray? {
+	private fun decodeUserMask(bytes: ByteArray, record: PsdLayerRecord, depth: Int, caller: Thread): ByteArray? {
 		val mask = record.userMask ?: return null
 		if (mask.disabled || mask.width <= 0 || mask.height <= 0) return null
 		var cursor = record.channelDataOffset
 		for (channel in record.channels) {
-			psdCheckpoint()
+			psdCheckpoint(caller)
 			val blockStart = cursor
 			require(channel.length >= 2 && blockStart >= 0 && blockStart.toLong() + channel.length <= bytes.size) { "PSD channel data is truncated" }
 			cursor = blockStart + channel.length.toInt()
 			if (channel.id != -2) continue
 			val rowBytes = bytesPerRow(mask.width, depth)
 			val compression = readU16BE(bytes, blockStart)
-			val samples = decodeChannel(bytes, blockStart + 2, cursor, compression, mask.width, mask.height, depth, rowBytes)
+			val samples = decodeChannel(bytes, blockStart + 2, cursor, compression, mask.width, mask.height, depth, rowBytes, caller)
 			return samplesToPlane(samples, mask.width, mask.height, depth, rowBytes)
 		}
 		return null
@@ -150,11 +156,19 @@ internal object PsdRaster {
 	 * @param Int rowBytes         Bytes per decoded channel row for this width and depth.
 	 * @return Map Each channel id mapped to its width*height 8-bit plane.
 	 */
-	private fun decodePlanes(bytes: ByteArray, record: PsdLayerRecord, width: Int, height: Int, depth: Int, rowBytes: Int): Map<Int, ByteArray> {
+	private fun decodePlanes(
+		bytes: ByteArray,
+		record: PsdLayerRecord,
+		width: Int,
+		height: Int,
+		depth: Int,
+		rowBytes: Int,
+		caller: Thread,
+	): Map<Int, ByteArray> {
 		val planes = HashMap<Int, ByteArray>(record.channels.size)
 		var cursor = record.channelDataOffset
 		for (channel in record.channels) {
-			psdCheckpoint()
+			psdCheckpoint(caller)
 			val blockStart = cursor
 			require(channel.length >= 0 && blockStart >= 0 && blockStart.toLong() + channel.length <= bytes.size) { "PSD channel data is truncated" }
 			val blockEnd = blockStart + channel.length.toInt()
@@ -167,7 +181,7 @@ internal object PsdRaster {
 			// PSD: each channel block begins with a 2-byte compression code, then the (possibly
 			// compressed) sample bytes for that one channel.
 			val compression = readU16BE(bytes, blockStart)
-			val samples = decodeChannel(bytes, blockStart + 2, blockEnd, compression, width, height, depth, rowBytes)
+			val samples = decodeChannel(bytes, blockStart + 2, blockEnd, compression, width, height, depth, rowBytes, caller)
 			planes[channel.id] = samplesToPlane(samples, width, height, depth, rowBytes)
 		}
 		return planes
@@ -186,8 +200,18 @@ internal object PsdRaster {
 	 * @param Int rowBytes         Bytes per decoded row.
 	 * @return ByteArray The raw, row-major sample bytes for this channel.
 	 */
-	private fun decodeChannel(bytes: ByteArray, dataStart: Int, blockEnd: Int, compression: Int, width: Int, height: Int, depth: Int, rowBytes: Int): ByteArray {
-		psdCheckpoint()
+	private fun decodeChannel(
+		bytes: ByteArray,
+		dataStart: Int,
+		blockEnd: Int,
+		compression: Int,
+		width: Int,
+		height: Int,
+		depth: Int,
+		rowBytes: Int,
+		caller: Thread = Thread.currentThread(),
+	): ByteArray {
+		psdCheckpoint(caller)
 		require(height.toLong() * rowBytes in 0..(Int.MAX_VALUE - 8).toLong()) { "PSD channel is too large" }
 		require(dataStart in 0..blockEnd && blockEnd <= bytes.size) { "PSD channel data is truncated" }
 		val total = height * rowBytes
@@ -202,10 +226,11 @@ internal object PsdRaster {
 				out
 			}
 
-			COMPRESSION_RLE -> decodeRle(bytes, dataStart, blockEnd, height, rowBytes)
+			COMPRESSION_RLE -> decodeRle(bytes, dataStart, blockEnd, height, rowBytes, caller)
 			COMPRESSION_ZIP -> inflate(bytes, dataStart, blockEnd - dataStart, total)
 			COMPRESSION_ZIP_PREDICTION -> {
 				val inflated = inflate(bytes, dataStart, blockEnd - dataStart, total)
+				psdCheckpoint(caller)
 				// PSD: ZIP-with-prediction stores horizontal differences; un-apply per row, per sample.
 				horizontalUnpredict(inflated, width, height, depth, rowBytes)
 				inflated
@@ -227,7 +252,7 @@ internal object PsdRaster {
 	 * @param Int rowBytes      Decoded bytes per row.
 	 * @return ByteArray The decoded, row-major sample bytes (height*rowBytes).
 	 */
-	private fun decodeRle(bytes: ByteArray, dataStart: Int, blockEnd: Int, height: Int, rowBytes: Int): ByteArray {
+	private fun decodeRle(bytes: ByteArray, dataStart: Int, blockEnd: Int, height: Int, rowBytes: Int, caller: Thread): ByteArray {
 		require(dataStart.toLong() + 2L * height <= blockEnd) { "PSD RLE row table is truncated" }
 		var countCursor = dataStart
 		val rowCounts = IntArray(height)
@@ -239,7 +264,7 @@ internal object PsdRaster {
 		val out = ByteArray(height * rowBytes)
 		var rowCursor = countCursor
 		for (rowIndex in 0 until height) {
-			if ((rowIndex and 63) == 0) psdCheckpoint()
+			if ((rowIndex and 63) == 0) psdCheckpoint(caller)
 			// A row count past the block reads only what the block holds; the rest of the row stays empty.
 			unpackBits(bytes, rowCursor, rowCounts[rowIndex].coerceAtMost((blockEnd - rowCursor).coerceAtLeast(0)), out, rowIndex * rowBytes, rowBytes)
 			rowCursor = (rowCursor.toLong() + rowCounts[rowIndex]).coerceAtMost(blockEnd.toLong()).toInt()

@@ -125,4 +125,97 @@ class PsdImportToleranceTest {
             dir.toFile().deleteRecursively()
         }
     }
+
+    @Test fun streamingPrefixSkipsLargeTrailingCompositeAndHandlesCancellation() {
+        val baseLayer = PsdReader.read(flattened(1)).layers.single()
+        val layers = (0 until 4).map { index ->
+            val rgba = byteArrayOf(
+                (10 + index * 30).toByte(), (20 + index * 20).toByte(), (30 + index * 10).toByte(), -1,
+                (40 + index * 15).toByte(), (50 + index * 15).toByte(), (60 + index * 15).toByte(), 127,
+            )
+            object : SourceLayer by baseLayer {
+                override val id = LayerId("stream-layer-$index")
+                override val name = "stream-layer-$index"
+                override val raster = io.github.psd2live.document.art.LayerRaster(2, 1, rgba)
+            }
+        }
+        val basePsd = PsdWriter.write(2, 1, layers)
+        val extraComposite = ByteArray(1024 * 1024 + 4096) { (it and 0xFF).toByte() }
+        val largeCompositePsd = ByteArray(basePsd.size + extraComposite.size)
+        basePsd.copyInto(largeCompositePsd, 0)
+        extraComposite.copyInto(largeCompositePsd, basePsd.size)
+
+        val dir = java.nio.file.Files.createTempDirectory("psd-stream-prefix-test-")
+        try {
+            val psdPath = dir.resolve("large-composite.psd")
+            java.nio.file.Files.write(psdPath, largeCompositePsd)
+
+            val prefix = PsdReader.readLayerSectionPrefix(psdPath)
+            assertNotNull(prefix, "Expected streaming prefix path to be taken when trailing composite exceeds 1 MiB")
+            assertTrue(prefix.size <= largeCompositePsd.size - 1024 * 1024)
+
+            val fromBytes = PsdReader.read(largeCompositePsd)
+            val fromPath = PsdReader.read(psdPath)
+            assertEquals(fromBytes.widthPx, fromPath.widthPx)
+            assertEquals(fromBytes.heightPx, fromPath.heightPx)
+            assertEquals(fromBytes.layers.size, fromPath.layers.size)
+            for (i in fromBytes.layers.indices) {
+                assertEquals(fromBytes.layers[i].name, fromPath.layers[i].name)
+                assertContentEquals(fromBytes.layers[i].raster.rgba, fromPath.layers[i].raster.rgba)
+            }
+
+            try {
+                Thread.currentThread().interrupt()
+                assertFailsWith<CancellationException> { PsdReader.readLayerSectionPrefix(psdPath) }
+                assertTrue(Thread.currentThread().isInterrupted, "Interrupt status must be preserved")
+            } finally {
+                Thread.interrupted()
+            }
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun parallelDecodeHandlesTwelveDistinctLayersCorruptionAndCancellation() {
+        val baseLayer = PsdReader.read(flattened(1)).layers.single()
+        val layers = (0 until 12).map { index ->
+            val rgba = ByteArray(4 * 4 * 4) { p -> ((index * 17 + p * 7) and 0xFF).toByte() }
+            object : SourceLayer by baseLayer {
+                override val id = LayerId("par-$index")
+                override val name = "par-$index"
+                override val bounds = io.github.psd2live.document.art.LayerBounds(index, 0, 4, 4)
+                override val raster = io.github.psd2live.document.art.LayerRaster(4, 4, rgba)
+            }
+        }
+        val psdBytes = PsdWriter.write(16, 4, layers)
+
+        val decoded = PsdReader.read(psdBytes)
+        assertEquals(12, decoded.layers.size)
+        for (i in layers.indices) {
+            assertEquals(layers[i].name, decoded.layers[i].name)
+            assertEquals(layers[i].bounds, decoded.layers[i].bounds)
+            assertContentEquals(layers[i].raster.rgba, decoded.layers[i].raster.rgba)
+        }
+
+        // Corrupt one layer in a >=8-layer PSD and verify parallel decode isolates the failure.
+        val corrupted = psdBytes.copyOf()
+        val badRecord = PsdLayerRecords.parse(corrupted).records.first { it.name == "par-7" }
+        corrupted[badRecord.channelDataOffset] = 0
+        corrupted[badRecord.channelDataOffset + 1] = 99
+        val partial = PsdReader.read(corrupted)
+        assertEquals(12, partial.layers.size)
+        assertEquals(0, partial.layers.first { it.name == "par-7" }.raster.rgba.size)
+        assertTrue(partial.warnings.any { "par-7" in it && "could not be decoded" in it })
+        for (i in layers.indices) {
+            if (i == 7) continue
+            assertContentEquals(layers[i].raster.rgba, partial.layers.first { it.name == "par-$i" }.raster.rgba)
+        }
+
+        try {
+            Thread.currentThread().interrupt()
+            assertFailsWith<CancellationException> { PsdReader.read(psdBytes) }
+        } finally {
+            Thread.interrupted()
+        }
+    }
 }

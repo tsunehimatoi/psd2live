@@ -476,7 +476,12 @@ internal object AtlasLayout {
                 if (caller.isInterrupted) return@forEach
                 val raster = tile.texture.raster
                 val at = tile.at
-                RasterResample.resizeIntoArgb(raster.rgba, raster.width, raster.height, at.width, at.height, data, size, at.x, at.y)
+                RasterResample.resizeIntoArgb(
+                    raster.rgba, raster.width, raster.height, at.width, at.height,
+                    data, size, at.x, at.y,
+                    caller = caller,
+                    allowParallel = false,
+                )
             }
             if (caller.isInterrupted) throw InterruptedException()
         } else {
@@ -486,16 +491,20 @@ internal object AtlasLayout {
                 // Direct pixel copy retains RGB even when alpha is zero (Graphics may discard it).
                 val mask = tile.mask
                 if (at.rotation != 0f) {
-                    val rgba = RasterResample.resize(raster.rgba, raster.width, raster.height, at.width, at.height)
+                    val rgba = RasterResample.resize(raster.rgba, raster.width, raster.height, at.width, at.height, caller = caller)
                     val pixels = argb(rgba, at.width * at.height)
                     writeTurned(data, size, size, at, pixels, mask)
                 } else if (mask == null) {
                     // As setRGB would, refuse a rectangle off the page.
                     if (at.x < 0 || at.y < 0 || at.x + at.width > size || at.y + at.height > size) throw ArrayIndexOutOfBoundsException("Coordinate out of bounds!")
                     // Resize directly into the page ARGB IntArray (zero intermediate 500MB RGBA ByteArray + single pass).
-                    RasterResample.resizeIntoArgb(raster.rgba, raster.width, raster.height, at.width, at.height, data, size, at.x, at.y)
+                    RasterResample.resizeIntoArgb(
+                        raster.rgba, raster.width, raster.height, at.width, at.height,
+                        data, size, at.x, at.y,
+                        caller = caller,
+                    )
                 } else {
-                    val rgba = RasterResample.resize(raster.rgba, raster.width, raster.height, at.width, at.height)
+                    val rgba = RasterResample.resize(raster.rgba, raster.width, raster.height, at.width, at.height, caller = caller)
                     writeMasked(image, at, mask) { x, y, length, offset ->
                         var src = offset * 4
                         var dst = y * size + x
