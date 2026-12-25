@@ -24,7 +24,7 @@ data class RecentFile(
 fun classifyRecentPath(path: String): RecentFileKind? {
 	val extension = path.substringAfterLast('.', missingDelimiterValue = "").lowercase()
 	return when (extension) {
-		"psd2live" -> RecentFileKind.PROJECT
+		"psd2live", "p2l" -> RecentFileKind.PROJECT
 		"psd", "psb" -> RecentFileKind.PSD
 		else -> null
 	}

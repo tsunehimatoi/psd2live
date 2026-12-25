@@ -347,10 +347,12 @@ int psd2live_launch(const char *resources, int argc, char **argv) {
 	char executable[4096];
 	uint32_t executable_size = sizeof(executable);
 	if (_NSGetExecutablePath(executable, &executable_size) == 0 && !option_starts(options, count, "-Djpackage.app-path=")) {
-		size_t bytes = strlen(executable) + strlen("-Djpackage.app-path=") + 1;
+		char resolved_executable[4096];
+		const char *app_path = realpath(executable, resolved_executable) != NULL ? resolved_executable : executable;
+		size_t bytes = strlen(app_path) + strlen("-Djpackage.app-path=") + 1;
 		char *option = malloc(bytes);
 		if (option == NULL) return 1;
-		snprintf(option, bytes, "-Djpackage.app-path=%s", executable);
+		snprintf(option, bytes, "-Djpackage.app-path=%s", app_path);
 		add_option(&options, &count, &capacity, option);
 	}
 	free(app_dir);

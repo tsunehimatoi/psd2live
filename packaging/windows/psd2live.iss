@@ -162,12 +162,12 @@ Name: "{autodesktop}\PSD2Live"; Filename: "{app}\PSD2Live.exe"; Tasks: desktopic
 [Registry]
 ; HKA targets HKCU in current-user mode (no UAC needed) and HKLM in all-users mode.
 Root: HKA; Subkey: "Software\Classes\PSD2Live.Project"; ValueType: string; ValueName: ""; ValueData: "{cm:ProjectFileDesc}"; Flags: uninsdeletekey; Tasks: associatefiles
-Root: HKA; Subkey: "Software\Classes\PSD2Live.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\PSD2Live.exe,0"; Tasks: associatefiles
+Root: HKA; Subkey: "Software\Classes\PSD2Live.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\PSD2Live.exe"",0"; Tasks: associatefiles
 Root: HKA; Subkey: "Software\Classes\PSD2Live.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\PSD2Live.exe"" ""%1"""; Tasks: associatefiles
-Root: HKA; Subkey: "Software\Classes\.psd2live"; ValueType: string; ValueName: ""; ValueData: "PSD2Live.Project"; Flags: uninsdeletevalue; Tasks: associatefiles
-Root: HKA; Subkey: "Software\Classes\.psd2live\OpenWithProgids"; ValueType: string; ValueName: "PSD2Live.Project"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associatefiles
-Root: HKA; Subkey: "Software\Classes\.p2l"; ValueType: string; ValueName: ""; ValueData: "PSD2Live.Project"; Flags: uninsdeletevalue; Tasks: associatefiles
-Root: HKA; Subkey: "Software\Classes\.p2l\OpenWithProgids"; ValueType: string; ValueName: "PSD2Live.Project"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associatefiles
+Root: HKA; Subkey: "Software\Classes\.psd2live"; ValueType: string; ValueName: ""; ValueData: "PSD2Live.Project"; Flags: uninsdeletevalue uninsdeletekeyifempty; Tasks: associatefiles
+Root: HKA; Subkey: "Software\Classes\.psd2live\OpenWithProgids"; ValueType: string; ValueName: "PSD2Live.Project"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty; Tasks: associatefiles
+Root: HKA; Subkey: "Software\Classes\.p2l"; ValueType: string; ValueName: ""; ValueData: "PSD2Live.Project"; Flags: uninsdeletevalue uninsdeletekeyifempty; Tasks: associatefiles
+Root: HKA; Subkey: "Software\Classes\.p2l\OpenWithProgids"; ValueType: string; ValueName: "PSD2Live.Project"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty; Tasks: associatefiles
 
 [Run]
 Filename: "{app}\PSD2Live.exe"; Description: "{cm:LaunchProgram,PSD2Live}"; Flags: nowait postinstall skipifsilent runasoriginaluser
@@ -186,6 +186,9 @@ const
   ERROR_UNKNOWN_PRODUCT = 1605;
   ERROR_SUCCESS_REBOOT_INITIATED = 1641;
   ERROR_SUCCESS_REBOOT_REQUIRED = 3010;
+  ENV_HWND_BROADCAST = $FFFF;
+  ENV_WM_SETTINGCHANGE = $001A;
+  ENV_SMTO_ABORTIFHUNG = $0002;
 
 type
   TLegacyProduct = record
@@ -213,6 +216,18 @@ function MsiEnumRelatedProducts(UpgradeCode: String; Reserved, Index: DWORD; Pro
   external 'MsiEnumRelatedProductsW@msi.dll stdcall';
 function MsiGetProductInfo(Product, Name: String; ValueBuf: String; var ValueLength: DWORD): Cardinal;
   external 'MsiGetProductInfoW@msi.dll stdcall';
+function SendMessageTimeoutW(hWnd: HWND; Msg: UINT; wParam: LongInt; lParam: String; fuFlags: UINT; uTimeout: UINT; var lpdwResult: DWORD): LongInt;
+  external 'SendMessageTimeoutW@user32.dll stdcall';
+
+function IsLegacyProductInstalled(const Code: String): Boolean;
+var
+  Buf: String;
+  Len: DWORD;
+begin
+  Len := 1024;
+  Buf := StringOfChar(#0, Len);
+  Result := MsiGetProductInfo(Code, 'VersionString', Buf, Len) = ERROR_SUCCESS;
+end;
 
 function CutAtNull(const S: String): String;
 var
@@ -403,11 +418,23 @@ begin
   if ExpandConstant('{log}') <> '' then
     Params := Params + ' /l*v "' + ExtractFilePath(ExpandConstant('{log}')) + 'PSD2Live MSI removal.log"';
   Log('Removing PSD2Live ' + P.Version + ': msiexec ' + Params);
+  Code := ERROR_SUCCESS;
   // Removing a per-machine MSI needs administrator rights a current-user setup lacks; runas asks for them.
-  if P.PerMachine and not IsAdmin then
-    Started := ShellExec('runas', ExpandConstant('{sys}\msiexec.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code)
-  else
-    Started := Exec(ExpandConstant('{sys}\msiexec.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if P.PerMachine and not IsAdmin then begin
+    Started := ShellExec('runas', ExpandConstant('{sys}\msiexec.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
+    if not Started then begin
+      Log(Format('Elevated msiexec failed to start (error %d)', [Code]));
+      Result := FmtMessage(CustomMessage('LegacyRemoveFailed'), [P.Version, IntToStr(Code)]);
+      Exit;
+    end;
+    // ShellExec does not return the child process exit code; verify removal directly via Windows Installer.
+    if IsLegacyProductInstalled(P.Code) then begin
+      Log('Elevated msiexec finished but legacy product is still registered: ' + P.Code);
+      Result := FmtMessage(CustomMessage('LegacyRemoveFailed'), [P.Version, 'still installed']);
+    end;
+    Exit;
+  end;
+  Started := Exec(ExpandConstant('{sys}\msiexec.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
   if not Started then Code := -1;
   Log(Format('msiexec exited with %d', [Code]));
   if (Code <> ERROR_SUCCESS) and (Code <> ERROR_UNKNOWN_PRODUCT) and (Code <> ERROR_SUCCESS_REBOOT_REQUIRED)
@@ -419,7 +446,7 @@ function RemoveOtherScopeInstall: String;
 var
   Params: String;
   Code, Attempts: Integer;
-  Started: Boolean;
+  Started, UsedShellExec: Boolean;
 begin
   Result := '';
   if not OtherScopeInstall.Found then Exit;
@@ -428,7 +455,9 @@ begin
   // Never pass /CLEARUSERDATA=1 when switching install modes: preserve user preferences, workspaces, and models.
   Params := '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART';
   Log('Removing opposite-scope PSD2Live ' + OtherScopeInstall.Version + ': "' + OtherScopeInstall.UninstallExe + '" ' + Params);
-  if OtherScopeInstall.PerMachine and not IsAdmin then
+  Code := ERROR_SUCCESS;
+  UsedShellExec := OtherScopeInstall.PerMachine and not IsAdmin;
+  if UsedShellExec then
     Started := ShellExec('runas', OtherScopeInstall.UninstallExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code)
   else
     Started := Exec(OtherScopeInstall.UninstallExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
@@ -437,14 +466,16 @@ begin
     Result := FmtMessage(CustomMessage('OtherScopeRemoveFailed'), [OtherScopeInstall.Version, IntToStr(Code)]);
     Exit;
   end;
-  if Code <> ERROR_SUCCESS then begin
+  // ShellExec does not return the child process exit code; only inspect Code when Exec was used.
+  if (not UsedShellExec) and (Code <> ERROR_SUCCESS) then begin
     Log(Format('Opposite-scope uninstaller exited with %d', [Code]));
     Result := FmtMessage(CustomMessage('OtherScopeRemoveFailed'), [OtherScopeInstall.Version, IntToStr(Code)]);
     Exit;
   end;
-  // Inno Setup's unins000.exe spawns a temp copy so it can delete itself; wait until its uninstall key disappears.
+  // Inno Setup's unins000.exe spawns a temp copy so it can delete itself; wait until both its uninstall key
+  // and executable disappear so post-uninstall cleanup completes before installing.
   Attempts := 0;
-  while RegKeyExists(OtherScopeInstall.RootKey, InnoUninstallKey) and (Attempts < 300) do begin
+  while (RegKeyExists(OtherScopeInstall.RootKey, InnoUninstallKey) or FileExists(OtherScopeInstall.UninstallExe)) and (Attempts < 300) do begin
     Sleep(200);
     Attempts := Attempts + 1;
   end;
@@ -503,7 +534,15 @@ end;
 
 function NormalizePathEntry(const S: String): String;
 begin
-  Result := RemoveBackslashUnlessRoot(Trim(S));
+  Result := RemoveBackslashUnlessRoot(Trim(RemoveQuotes(Trim(S))));
+end;
+
+procedure BroadcastEnvironmentChange;
+var
+  MsgResult: DWORD;
+begin
+  MsgResult := 0;
+  SendMessageTimeoutW(ENV_HWND_BROADCAST, ENV_WM_SETTINGCHANGE, 0, 'Environment', ENV_SMTO_ABORTIFHUNG, 5000, MsgResult);
 end;
 
 // Adds or removes Entry in the active scope's PATH (HKCU\Environment for current-user, HKLM for all-users),
@@ -513,7 +552,7 @@ var
   RootKey: Integer;
   SubKey, CurrentPath, NormalizedTarget, Segment, NormalizedSegment, NewPath: String;
   P: Integer;
-  Found: Boolean;
+  Found, Changed: Boolean;
 begin
   NormalizedTarget := Uppercase(NormalizePathEntry(Entry));
   if NormalizedTarget = '' then Exit;
@@ -525,9 +564,15 @@ begin
     SubKey := 'Environment';
   end;
   CurrentPath := '';
-  RegQueryStringValue(RootKey, SubKey, 'Path', CurrentPath);
+  if RegValueExists(RootKey, SubKey, 'Path') then begin
+    if not RegQueryStringValue(RootKey, SubKey, 'Path', CurrentPath) then begin
+      Log('Failed to read existing PATH from registry; skipping update to avoid overwriting PATH.');
+      Exit;
+    end;
+  end;
   NewPath := '';
   Found := False;
+  Changed := False;
   while CurrentPath <> '' do begin
     P := Pos(';', CurrentPath);
     if P > 0 then begin
@@ -540,10 +585,17 @@ begin
     NormalizedSegment := Uppercase(NormalizePathEntry(Segment));
     if NormalizedSegment = '' then Continue;
     if NormalizedSegment = NormalizedTarget then begin
+      if not ShouldExist then begin
+        Found := True;
+        Changed := True;
+        Continue;
+      end;
+      if Found then begin
+        // Drop duplicate occurrences so only the first survives.
+        Changed := True;
+        Continue;
+      end;
       Found := True;
-      if not ShouldExist then Continue;
-      // Keep only the first occurrence if duplicates existed.
-      if Pos(';' + NormalizedTarget + ';', ';' + Uppercase(NewPath) + ';') > 0 then Continue;
     end;
     if NewPath <> '' then NewPath := NewPath + ';';
     NewPath := NewPath + Trim(Segment);
@@ -551,12 +603,15 @@ begin
   if ShouldExist and not Found then begin
     if NewPath <> '' then NewPath := NewPath + ';';
     NewPath := NewPath + NormalizePathEntry(Entry);
+    Changed := True;
   end;
-  if (ShouldExist and not Found) or ((not ShouldExist) and Found) then begin
+  if Changed then begin
     if not RegWriteExpandStringValue(RootKey, SubKey, 'Path', NewPath) then
       Log('Failed to update PATH in registry.')
-    else
+    else begin
       Log('Updated PATH entry (' + Entry + ', present=' + IntToStr(Ord(ShouldExist)) + ').');
+      BroadcastEnvironmentChange;
+    end;
   end;
 end;
 

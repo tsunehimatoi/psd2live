@@ -42,8 +42,37 @@
 				<string>psd2live</string>
 				<string>p2l</string>
 			</array>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>io.github.psd2live.project</string>
+			</array>
 			<key>LSHandlerRank</key>
 			<string>Owner</string>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>io.github.psd2live.project</string>
+			<key>UTTypeDescription</key>
+			<string>PSD2Live Project</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>psd2live</string>
+					<string>p2l</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/x-psd2live</string>
+				</array>
+			</dict>
 		</dict>
 	</array>
 </dict>

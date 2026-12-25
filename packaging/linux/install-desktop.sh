@@ -55,11 +55,34 @@ refresh_caches() {
 	fi
 }
 
+is_psd2live_symlink_target() {
+	local target="$1"
+	[[ "$target" == "$APP_BIN" || "$target" == *"/bin/PSD2Live" || "$target" == *"/Contents/MacOS/PSD2Live" ]]
+}
+
+# Escapes a path for use inside double quotes in a FreeDesktop .desktop Exec= value:
+# desktop string unescaping runs first (\\ -> \), then Exec quoted argument unescaping, plus % -> %%.
+escape_desktop_exec() {
+	local input="$1"
+	local out=""
+	local i ch
+	for ((i = 0; i < ${#input}; i++)); do
+		ch="${input:i:1}"
+		case "$ch" in
+			\\) out+='\\\\' ;;
+			\"|\`|\$) out+='\\'"$ch" ;;
+			%) out+='%%' ;;
+			*) out+="$ch" ;;
+		esac
+	done
+	printf '%s' "$out"
+}
+
 if [[ "$MODE" == "uninstall" ]]; then
 	rm -f "$DESKTOP_FILE" "$ICON_DST" "$MIME_DST"
 	if [[ -L "$CLI_LINK" ]]; then
 		target="$(readlink "$CLI_LINK" || true)"
-		if [[ "$target" == *"PSD2Live"* ]]; then
+		if is_psd2live_symlink_target "$target"; then
 			rm -f "$CLI_LINK"
 		fi
 	fi
@@ -79,22 +102,23 @@ if [[ "$WITH_DESKTOP" -eq 1 ]]; then
 		mkdir -p "$(dirname "$ICON_DST")"
 		cp -f "$APP_ICON" "$ICON_DST"
 	fi
-	mime_line=""
-	if [[ "$WITH_MIME" -eq 1 ]]; then
-		mime_line="MimeType=application/x-psd2live;"
-	fi
-	cat > "$DESKTOP_FILE" <<EOF
+	escaped_bin="$(escape_desktop_exec "$APP_BIN")"
+	{
+		cat <<EOF
 [Desktop Entry]
 Type=Application
 Name=PSD2Live
 Comment=Automated Live2D Rigging Pipeline
-Exec="$APP_BIN" %F
+Exec="$escaped_bin" %F
 Icon=psd2live
 Terminal=false
 Categories=Graphics;2DGraphics;
 StartupWMClass=io-github-psd2live-MainKt
-$mime_line
 EOF
+		if [[ "$WITH_MIME" -eq 1 ]]; then
+			printf 'MimeType=application/x-psd2live;\n'
+		fi
+	} > "$DESKTOP_FILE"
 	echo "Installed desktop entry: $DESKTOP_FILE"
 fi
 
@@ -106,11 +130,21 @@ fi
 
 if [[ "$WITH_PATH" -eq 1 ]]; then
 	mkdir -p "$BIN_DIR"
-	if [[ -e "$CLI_LINK" && ! -L "$CLI_LINK" ]]; then
+	if [[ -L "$CLI_LINK" ]]; then
+		target="$(readlink "$CLI_LINK" || true)"
+		if is_psd2live_symlink_target "$target"; then
+			ln -sfn "$APP_BIN" "$CLI_LINK"
+			echo "Updated CLI symlink: $CLI_LINK -> $APP_BIN"
+		else
+			echo "Skipped $CLI_LINK (symlink points to another target: $target)." >&2
+		fi
+	elif [[ -e "$CLI_LINK" ]]; then
 		echo "Skipped $CLI_LINK (regular file already exists)." >&2
 	else
 		ln -sfn "$APP_BIN" "$CLI_LINK"
 		echo "Installed CLI symlink: $CLI_LINK -> $APP_BIN"
+	fi
+	if [[ -L "$CLI_LINK" && "$(readlink "$CLI_LINK" || true)" == "$APP_BIN" ]]; then
 		case ":$PATH:" in
 			*":$BIN_DIR:"*) ;;
 			*) echo "Note: add $BIN_DIR to your PATH (e.g. export PATH=\"\$HOME/.local/bin:\$PATH\") to run 'psd2live' directly." ;;

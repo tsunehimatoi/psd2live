@@ -51,10 +51,12 @@ internal object MacShell {
 		pane.putClientProperty("Window.documentModified", edited)
 	}
 
+	private val CLI_SUBCOMMANDS = setOf("mcp", "companion", "server", "call", "help", "export", "targets", "animation", "cubism")
+
 	/** Existing paths to open in the GUI, an empty list for a normal launch, or null when [command] is a CLI invocation. */
 	fun guiFiles(command: List<String>): List<String>? {
 		if (command.isEmpty()) return emptyList()
-		if (command.first() in setOf("targets", "export", "mcp", "companion")) return null
+		if (command.first() in CLI_SUBCOMMANDS) return null
 		if (command.any { it.startsWith("-") }) return null
 		val paths = command.map { runCatching { Path.of(it) }.getOrNull() ?: return null }
 		if (paths.any { !Files.isRegularFile(it) ||

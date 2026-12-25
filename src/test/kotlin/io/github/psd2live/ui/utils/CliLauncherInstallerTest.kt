@@ -103,7 +103,75 @@ class CliLauncherInstallerTest {
 		assertFalse(Files.exists(userBin.resolve("psd2live")))
 	}
 
-	@Test fun macShellGuiFilesAcceptsPsd2LiveAndP2lProjectFiles() {
+	@Test fun detectsConflictWhenUnrelatedSymlinkOccupiesUserCliLink() {
+		val home = Files.createDirectories(temp.resolve("symlink-conflict-home"))
+		val app = Files.createDirectories(temp.resolve("ConflictTest/PSD2Live.app/Contents/MacOS"))
+		val launcher = Files.writeString(app.resolve("PSD2Live"), "bin")
+		val scripts = Files.createDirectories(home.resolve("scripts"))
+		val unrelatedTool = Files.writeString(scripts.resolve("psd2live"), "#!/bin/sh\necho custom\n")
+		val userBin = Files.createDirectories(home.resolve(".local/bin"))
+		val userLink = userBin.resolve("psd2live")
+		val created = runCatching { Files.createSymbolicLink(userLink, unrelatedTool) }
+		if (created.isFailure && System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)) {
+			return
+		}
+		assertTrue(created.isSuccess, "Failed to create fixture symlink: ${created.exceptionOrNull()}")
+
+		val detected = CliLauncherInstaller.detect(
+			osName = "Mac OS X",
+			jpackageAppPath = launcher.toString(),
+			userHome = home.toString(),
+			envPath = userBin.toString(),
+		)
+		assertNotNull(detected)
+		assertEquals(CliLauncherInstaller.StatusKind.CONFLICT, detected.kind)
+		assertFalse(detected.canManageSymlink)
+		// Even with a forged manageable state, install/remove must refuse to touch the unrelated symlink.
+		assertTrue(CliLauncherInstaller.installUserSymlink(detected.copy(canManageSymlink = true)).isFailure)
+		assertTrue(CliLauncherInstaller.removeUserSymlink(detected).isFailure)
+		assertTrue(Files.isSymbolicLink(userLink))
+	}
+
+	@Test fun detectsUserInstallAndPreventsSelfLoopWhenLaunchedViaSymlink() {
+		val home = Files.createDirectories(temp.resolve("symlink-launch-home"))
+		val app = Files.createDirectories(temp.resolve("SymlinkLaunch/PSD2Live.app/Contents/MacOS"))
+		val launcher = Files.writeString(app.resolve("PSD2Live"), "bin")
+		val userBin = Files.createDirectories(home.resolve(".local/bin"))
+		val userLink = userBin.resolve("psd2live")
+		val created = runCatching { Files.createSymbolicLink(userLink, launcher) }
+		if (created.isFailure && System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)) {
+			return
+		}
+		assertTrue(created.isSuccess, "Failed to create fixture symlink: ${created.exceptionOrNull()}")
+
+		// Simulate macOS launching via ~/.local/bin/psd2live without realpath resolution.
+		val detected = CliLauncherInstaller.detect(
+			osName = "Mac OS X",
+			jpackageAppPath = userLink.toString(),
+			userHome = home.toString(),
+			envPath = "/usr/bin",
+		)
+		assertNotNull(detected)
+		assertEquals(CliLauncherInstaller.StatusKind.INSTALLED_USER, detected.kind)
+		assertEquals(launcher.toRealPath(), detected.executableTarget)
+		assertTrue(detected.canManageSymlink)
+
+		// Direct self-referential symlink install must always be rejected.
+		val selfLoopState = CliLauncherInstaller.State(
+			kind = CliLauncherInstaller.StatusKind.NOT_INSTALLED,
+			displayPath = userLink,
+			openDirectory = userBin,
+			executableTarget = userLink,
+			canManageSymlink = true,
+			userBinOnPath = false,
+		)
+		// If executableTarget resolves to launcher, it points to launcher (not self); test a nonexistent self-path too.
+		val brokenSelf = userBin.resolve("self-only")
+		val directSelfState = selfLoopState.copy(displayPath = brokenSelf, executableTarget = brokenSelf)
+		assertTrue(CliLauncherInstaller.installUserSymlink(directSelfState).isFailure)
+	}
+
+	@Test fun macShellGuiFilesAcceptsPsd2LiveAndP2lProjectFilesAndRejectsCliSubcommands() {
 		val p2l = Files.writeString(temp.resolve("character.p2l"), "future")
 		val psd2live = Files.writeString(temp.resolve("model.psd2live"), "current")
 		val txt = Files.writeString(temp.resolve("readme.txt"), "text")
@@ -114,5 +182,8 @@ class CliLauncherInstallerTest {
 			accepted,
 		)
 		assertNull(MacShell.guiFiles(listOf(txt.toString())))
+		for (sub in listOf("mcp", "companion", "server", "call", "help", "export", "targets", "animation", "cubism")) {
+			assertNull(MacShell.guiFiles(listOf(sub)), "CLI subcommand '$sub' must not launch GUI")
+		}
 	}
 }

@@ -4,6 +4,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.HexFormat
@@ -688,7 +689,7 @@ compose.desktop {
 				iconFile.set(project.file("src/main/resources/icons/psd2live.png"))
 				menuGroup = "Graphics"
 				appCategory = "Graphics"
-				debMaintainer = "PSD2Live <https://github.com/tsunehimatoi/psd2live/issues>"
+				debMaintainer = "PSD2Live Maintainers <psd2live@users.noreply.github.com>"
 			}
 		}
 	}
@@ -720,24 +721,57 @@ if (hostOs == "linux") afterEvaluate {
 					if (exit != 0) throw GradleException("dpkg-deb ${args.joinToString(" ")} failed (exit $exit): $out")
 				}
 				runDpkg("-R", debFile.absolutePath, workDir.absolutePath)
+				fun setPosixMode(file: File, mode: String) {
+					val path = file.toPath()
+					if (Files.exists(path) && !Files.isSymbolicLink(path) && Files.getFileStore(path).supportsFileAttributeView("posix")) {
+						Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(mode))
+					}
+				}
+				fun ensureDir(relPath: String): File {
+					var cur = workDir
+					for (segment in relPath.split('/').filter { it.isNotEmpty() }) {
+						cur = cur.resolve(segment)
+						if (!cur.exists()) {
+							cur.mkdir()
+							setPosixMode(cur, "rwxr-xr-x")
+						}
+					}
+					return cur
+				}
+				// Portable archive helpers should not be duplicated into /opt inside the system .deb package.
+				workDir.resolve("opt").walkTopDown()
+					.filter { it.isFile && it.name in setOf("install-desktop.sh", "psd2live-mime.xml") }
+					.forEach { it.delete() }
 				val optBin = workDir.resolve("opt").walkTopDown()
 					.firstOrNull { it.isFile && it.name == packageName && it.parentFile?.name == "bin" }
 				if (optBin != null) {
 					val targetPath = "/" + optBin.relativeTo(workDir).invariantSeparatorsPath
-					val usrBin = workDir.resolve("usr/bin").apply { mkdirs() }
+					val usrBin = ensureDir("usr/bin")
 					val cliLink = usrBin.resolve("psd2live").toPath()
 					Files.deleteIfExists(cliLink)
 					Files.createSymbolicLink(cliLink, File(targetPath).toPath())
 				}
 
-				val mimeDir = workDir.resolve("usr/share/mime/packages").apply { mkdirs() }
-				linuxMimeXml.copyTo(mimeDir.resolve("psd2live.xml"), overwrite = true)
+				val mimeDir = ensureDir("usr/share/mime/packages")
+				val mimeFile = mimeDir.resolve("psd2live.xml")
+				linuxMimeXml.copyTo(mimeFile, overwrite = true)
+				setPosixMode(mimeFile, "rw-r--r--")
 
 				workDir.walkTopDown().filter { it.isFile && it.extension == "desktop" }.forEach { desktop ->
 					val lines = desktop.readLines().toMutableList()
 					fun upsert(key: String, value: String) {
 						val idx = lines.indexOfFirst { it.startsWith("$key=") }
 						if (idx >= 0) lines[idx] = "$key=$value" else lines.add("$key=$value")
+					}
+					val execIdx = lines.indexOfFirst { it.startsWith("Exec=") }
+					if (execIdx >= 0) {
+						val execVal = lines[execIdx].removePrefix("Exec=").trimEnd()
+						val hasFieldCode = listOf("%f", "%F", "%u", "%U").any { code ->
+							execVal.endsWith(" $code") || " $code " in execVal
+						}
+						if (!hasFieldCode) {
+							lines[execIdx] = "Exec=$execVal %F"
+						}
 					}
 					upsert("Categories", "Graphics;2DGraphics;")
 					upsert("MimeType", "application/x-psd2live;")
@@ -770,6 +804,7 @@ if (hostOs == "linux") afterEvaluate {
 						script.writeText("#!/bin/sh\nset -e\n$refreshSnippet")
 					}
 					script.setExecutable(true, false)
+					setPosixMode(script, "rwxr-xr-x")
 				}
 
 				val rebuilt = temporaryDir.resolve("${debFile.name}.rebuilt")
@@ -855,6 +890,60 @@ if (hostOs == "macos") afterEvaluate {
 						Files.copy(orig.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
 					}
 				}
+			}
+		}
+}
+
+// Compact Windows packaged classpath into a single ordered manifest JAR before AOT training so
+// PSD2Live.exe, JDK 25 AOT training, and bin/psd2live.cmd share the exact same ordered classpath
+// without hitting cmd.exe's 8191-character command-line limit.
+if (hostOs == "windows") afterEvaluate {
+	val packageName = compose.desktop.application.nativeDistributions.packageName!!
+	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
+		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
+			val name = packageName
+			val image = destinationDir.dir(name)
+			doLast {
+				val app = image.get().asFile.resolve("app")
+				val config = app.resolve("$name.cfg")
+				if (!config.isFile) return@doLast
+				val lines = config.readLines()
+				val entries = lines.filter { it.startsWith("app.classpath=") }
+				if (entries.size <= 1) return@doLast
+				val firstRaw = entries.first().removePrefix("app.classpath=").trim().removeSurrounding("\"")
+				val prefix = when {
+					firstRaw.startsWith("\$APPDIR\\") -> "\$APPDIR\\"
+					firstRaw.startsWith("\$APPDIR/") -> "\$APPDIR/"
+					else -> error("Unexpected Windows launcher classpath: ${entries.first()}")
+				}
+				val paths = entries.map { entry ->
+					val raw = entry.removePrefix("app.classpath=").trim().removeSurrounding("\"")
+					val relative = when {
+						raw.startsWith("\$APPDIR\\") -> raw.removePrefix("\$APPDIR\\").replace('\\', '/')
+						raw.startsWith("\$APPDIR/") -> raw.removePrefix("\$APPDIR/")
+						else -> error("Unexpected Windows launcher classpath: $entry")
+					}
+					check(app.resolve(relative).isFile) { "Packaged classpath entry is missing: $relative" }
+					URI(null, null, "./$relative", null).toASCIIString()
+				}
+				val manifest = Manifest().apply {
+					mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+					mainAttributes[Attributes.Name.CLASS_PATH] = paths.joinToString(" ")
+				}
+				val classpathJar = "psd2live-classpath.jar"
+				JarOutputStream(app.resolve(classpathJar).outputStream()).use { jar ->
+					jar.putNextEntry(JarEntry("META-INF/MANIFEST.MF").apply { time = 0L })
+					manifest.write(jar)
+					jar.closeEntry()
+				}
+				val first = lines.indexOf(entries.first())
+				config.writeText(lines.mapIndexedNotNull { index, line ->
+					when {
+						index == first -> "app.classpath=${prefix}$classpathJar"
+						line.startsWith("app.classpath=") -> null
+						else -> line
+					}
+				}.joinToString("\n", postfix = "\n"))
 			}
 		}
 }
@@ -1005,29 +1094,83 @@ if (hostOs == "windows") afterEvaluate {
 				}
 				// Console CLI shim so `psd2live` on PATH attaches stdout/stderr/exit codes to terminals
 				// (PSD2Live.exe is a GUI-subsystem launcher) while bare `psd2live` opens the GUI cleanly.
+				// Derive JVM options and ordered classpath directly from app/PSD2Live.cfg so bundled
+				// resources (p2l_runtime.dll, ffmpeg.exe, mcp_proxy.py), Skiko natives, and JDK 25 AOT
+				// cache validation match the packaged GUI launcher identically.
 				val rootDir = image.get().asFile
 				val appDir = rootDir.resolve("app")
-				val mainJar = appDir.listFiles { f -> f.isFile && f.name.startsWith("psd2live-") && f.extension == "jar" }
-					?.map { it.name }?.sorted()?.firstOrNull()
-				val cpExpr = if (mainJar != null) "%APPDIR%\\$mainJar;%APPDIR%\\*" else "%APPDIR%\\*"
-				val commonJvm = "-XX:+UseG1GC -XX:MaxGCPauseMillis=15 -XX:+UseCompactObjectHeaders -XX:MaxRAMPercentage=50 " +
-					"--enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow " +
-					"-Dfile.encoding=UTF-8 -Dsun.java2d.uiScale.enabled=true \"-Djpackage.app-path=%ROOT%\\$name.exe\""
+				val cfgFile = appDir.resolve("$name.cfg")
+				fun unquoteCfg(raw: String): String =
+					if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) raw.substring(1, raw.length - 1) else raw
+				fun cfgToCmdOpt(raw: String): String =
+					unquoteCfg(raw.trim())
+						.replace("\$APPDIR/", "%APPDIR%\\")
+						.replace("\$ROOTDIR/", "%ROOT%\\")
+						.replace("\$APPDIR", "%APPDIR%")
+						.replace("\$ROOTDIR", "%ROOT%")
+				fun cfgToCmdPath(raw: String): String = cfgToCmdOpt(raw).replace('/', '\\')
+				fun quoteCmdArg(arg: String): String =
+					if (arg.any { it.isWhitespace() || it in "=;()&|<>^%" }) "\"$arg\"" else arg
+				val cfgLines = if (cfgFile.isFile) cfgFile.readLines() else emptyList()
+				val mainClass = cfgLines.firstOrNull { it.startsWith("app.mainclass=") }
+					?.removePrefix("app.mainclass=")?.let(::unquoteCfg)?.takeIf { it.isNotBlank() }
+					?: "io.github.psd2live.MainKt"
+				val cfgClasspath = cfgLines.filter { it.startsWith("app.classpath=") }
+					.map { cfgToCmdPath(it.removePrefix("app.classpath=")) }
+					.filter { it.isNotBlank() }
+				val cpExpr = when {
+					cfgClasspath.isNotEmpty() -> cfgClasspath.joinToString(";")
+					appDir.resolve("psd2live-classpath.jar").isFile -> "%APPDIR%\\psd2live-classpath.jar"
+					else -> {
+						val mainJar = appDir.listFiles { f -> f.isFile && f.name.startsWith("psd2live-") && f.extension == "jar" }
+							?.map { it.name }?.sorted()?.firstOrNull()
+						if (mainJar != null) "%APPDIR%\\$mainJar;%APPDIR%\\*" else "%APPDIR%\\*"
+					}
+				}
+				val parsedJvmOpts = cfgLines.filter { it.startsWith("java-options=") }
+					.map { cfgToCmdOpt(it.removePrefix("java-options=")) }
+					.filter { it.isNotBlank() && !it.startsWith("-XX:AOT") && !it.startsWith("-Djpackage.app-path=") }
+					.toMutableList()
+				val requiredDefaults = listOf(
+					"-XX:+UseG1GC",
+					"-XX:MaxGCPauseMillis=15",
+					"-XX:+UseCompactObjectHeaders",
+					"-XX:MaxRAMPercentage=50",
+					"--enable-native-access=ALL-UNNAMED",
+					"--sun-misc-unsafe-memory-access=allow",
+					"-Dfile.encoding=UTF-8",
+					"-Dsun.java2d.uiScale.enabled=true",
+					"-Dcompose.application.resources.dir=%APPDIR%\\resources",
+					"-Dskiko.library.path=%APPDIR%",
+					"-Dcompose.application.configure.swing.globals=true",
+				)
+				for (opt in requiredDefaults) {
+					val prefix = opt.substringBefore('=')
+					val exists = if ('=' in opt) parsedJvmOpts.any { it.startsWith("$prefix=") } else opt in parsedJvmOpts
+					if (!exists) parsedJvmOpts.add(opt)
+				}
+				parsedJvmOpts.add("-Djpackage.app-path=%ROOT%\\$name.exe")
+				val commonJvm = parsedJvmOpts.joinToString(" ", transform = ::quoteCmdArg)
 				val binDir = rootDir.resolve("bin").apply { mkdirs() }
 				binDir.resolve("psd2live.cmd").writeText(
 					"@echo off\r\n" +
-						"setlocal\r\n" +
-						"set \"ROOT=%~dp0..\"\r\n" +
-						"if \"%~1\"==\"\" (\r\n" +
-						"    start \"\" \"%ROOT%\\$name.exe\"\r\n" +
-						"    exit /b 0\r\n" +
-						")\r\n" +
+						"setlocal DisableDelayedExpansion\r\n" +
+						"for %%I in (\"%~dp0..\") do set \"ROOT=%%~fI\"\r\n" +
+						"if \"%~d1\"==\"\" goto :check_empty\r\n" +
+						"goto :run_cli\r\n" +
+						":check_empty\r\n" +
+						"if [%1]==[] goto :launch_gui\r\n" +
+						"goto :run_cli\r\n" +
+						":launch_gui\r\n" +
+						"start \"\" \"%ROOT%\\$name.exe\"\r\n" +
+						"exit /b %ERRORLEVEL%\r\n" +
+						":run_cli\r\n" +
 						"set \"APPDIR=%ROOT%\\app\"\r\n" +
-						"if exist \"%APPDIR%\\psd2live.aot\" (\r\n" +
-						"    \"%ROOT%\\runtime\\bin\\java.exe\" $commonJvm \"-XX:AOTMode=auto\" \"-XX:AOTCache=%APPDIR%\\psd2live.aot\" -cp \"$cpExpr\" io.github.psd2live.MainKt %*\r\n" +
-						") else (\r\n" +
-						"    \"%ROOT%\\runtime\\bin\\java.exe\" $commonJvm -cp \"$cpExpr\" io.github.psd2live.MainKt %*\r\n" +
-						")\r\n" +
+						"if exist \"%APPDIR%\\psd2live.aot\" goto :run_aot\r\n" +
+						"\"%ROOT%\\runtime\\bin\\java.exe\" $commonJvm -cp \"$cpExpr\" $mainClass %*\r\n" +
+						"exit /b %ERRORLEVEL%\r\n" +
+						":run_aot\r\n" +
+						"\"%ROOT%\\runtime\\bin\\java.exe\" $commonJvm \"-XX:AOTMode=auto\" \"-XX:AOTCache=%APPDIR%\\psd2live.aot\" -cp \"$cpExpr\" $mainClass %*\r\n" +
 						"exit /b %ERRORLEVEL%\r\n",
 					Charsets.UTF_8,
 				)

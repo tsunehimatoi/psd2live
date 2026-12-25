@@ -1,8 +1,10 @@
 package io.github.psd2live.ui.utils
 
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 
 /**
  * Inspects and (on macOS/Linux) manages a user-level `psd2live` CLI symlink under `~/.local/bin/psd2live`
@@ -35,9 +37,10 @@ internal object CliLauncherInstaller {
 		userHome: String? = System.getProperty("user.home"),
 		envPath: String? = System.getenv("PATH"),
 	): State? {
-		val appPath = jpackageAppPath?.trim()?.takeIf { it.isNotEmpty() }
+		val rawAppPath = jpackageAppPath?.trim()?.takeIf { it.isNotEmpty() }
 			?.let { runCatching { Path.of(it).toAbsolutePath().normalize() }.getOrNull() }
 			?: return null
+		val appPath = canonicalizeExisting(rawAppPath)
 		val os = osName.lowercase()
 		val pathDirs = parsePathDirs(envPath)
 
@@ -59,16 +62,18 @@ internal object CliLauncherInstaller {
 
 		// macOS & Linux: packaged launcher itself supports CLI subcommands directly.
 		if (!Files.isRegularFile(appPath)) return null
-		val home = userHome?.trim()?.takeIf { it.isNotEmpty() }?.let { Path.of(it).toAbsolutePath().normalize() }
+		val caseInsensitive = os.contains("mac")
+		val home = userHome?.trim()?.takeIf { it.isNotEmpty() }
+			?.let { canonicalizeExisting(Path.of(it).toAbsolutePath().normalize()) }
 			?: return null
 		val userBin = home.resolve(".local").resolve("bin").normalize()
 		val userLink = userBin.resolve("psd2live").normalize()
-		val userBinOnPath = pathDirs.any { samePath(it, userBin, caseInsensitive = false) }
+		val userBinOnPath = pathDirs.any { samePath(canonicalizeExisting(it), userBin, caseInsensitive = caseInsensitive) }
 
 		// Check user-managed symlink first.
 		if (Files.isSymbolicLink(userLink)) {
 			val resolved = resolveLinkTarget(userLink)
-			if (resolved != null && samePath(resolved, appPath, caseInsensitive = false)) {
+			if (resolved != null && samePath(resolved, appPath, caseInsensitive = caseInsensitive)) {
 				return State(
 					kind = StatusKind.INSTALLED_USER,
 					displayPath = userLink,
@@ -79,7 +84,7 @@ internal object CliLauncherInstaller {
 				)
 			}
 			// Symlink pointing to another PSD2Live version can be safely updated; anything else is a conflict.
-			if (!isPsd2LiveTarget(resolved)) {
+			if (!isPsd2LiveTarget(resolved, expectedTarget = appPath, caseInsensitive = caseInsensitive)) {
 				return State(
 					kind = StatusKind.CONFLICT,
 					displayPath = userLink,
@@ -105,8 +110,8 @@ internal object CliLauncherInstaller {
 			.map { it.resolve("psd2live").normalize() }
 			.firstOrNull { candidate ->
 				Files.exists(candidate) &&
-					(samePath(candidate, appPath, caseInsensitive = false) ||
-						(Files.isSymbolicLink(candidate) && resolveLinkTarget(candidate)?.let { samePath(it, appPath, caseInsensitive = false) } == true))
+					(samePath(canonicalizeExisting(candidate), appPath, caseInsensitive = caseInsensitive) ||
+						(Files.isSymbolicLink(candidate) && resolveLinkTarget(candidate)?.let { samePath(it, appPath, caseInsensitive = caseInsensitive) } == true))
 			}
 		if (existingOnPath != null) {
 			return State(
@@ -129,29 +134,49 @@ internal object CliLauncherInstaller {
 		)
 	}
 
-	/** Installs or updates `~/.local/bin/psd2live` pointing to [state.executableTarget]. */
+	/** Installs or updates `~/.local/bin/psd2live` pointing to [state.executableTarget] atomically. */
 	fun installUserSymlink(state: State): Result<Path> = runCatching {
 		require(state.canManageSymlink) { "CLI symlink installation is not supported in this state." }
-		val link = state.displayPath
+		val link = state.displayPath.toAbsolutePath().normalize()
 		val parent = link.parent ?: error("Invalid CLI link path: $link")
+		val target = canonicalizeExisting(state.executableTarget.toAbsolutePath().normalize())
+		val caseInsensitive = System.getProperty("os.name").orEmpty().lowercase().let { it.contains("win") || it.contains("mac") }
+		check(!samePath(link, target, caseInsensitive = caseInsensitive)) {
+			"Refusing to create self-referential CLI symlink: $link"
+		}
 		Files.createDirectories(parent)
 		if (Files.isSymbolicLink(link)) {
 			val existing = resolveLinkTarget(link)
-			check(isPsd2LiveTarget(existing)) { "Refusing to overwrite unrelated symlink: $link" }
-			Files.delete(link)
+			check(isPsd2LiveTarget(existing, expectedTarget = target, caseInsensitive = caseInsensitive)) {
+				"Refusing to overwrite unrelated symlink: $link"
+			}
 		} else if (Files.exists(link)) {
 			error("Refusing to overwrite existing file: $link")
 		}
-		Files.createSymbolicLink(link, state.executableTarget)
+		val tempLink = parent.resolve(".psd2live.link.${ProcessHandle.current().pid()}.${System.nanoTime()}.tmp")
+		try {
+			Files.createSymbolicLink(tempLink, target)
+			try {
+				Files.move(tempLink, link, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+			} catch (_: AtomicMoveNotSupportedException) {
+				Files.move(tempLink, link, StandardCopyOption.REPLACE_EXISTING)
+			}
+		} finally {
+			runCatching { Files.deleteIfExists(tempLink) }
+		}
 		link
 	}
 
 	/** Removes `~/.local/bin/psd2live` only when it is a symlink pointing to PSD2Live. */
 	fun removeUserSymlink(state: State): Result<Boolean> = runCatching {
-		val link = state.displayPath
+		val link = state.displayPath.toAbsolutePath().normalize()
 		if (!Files.isSymbolicLink(link)) return@runCatching false
 		val existing = resolveLinkTarget(link)
-		check(isPsd2LiveTarget(existing)) { "Refusing to delete unrelated symlink: $link" }
+		val target = canonicalizeExisting(state.executableTarget.toAbsolutePath().normalize())
+		val caseInsensitive = System.getProperty("os.name").orEmpty().lowercase().let { it.contains("win") || it.contains("mac") }
+		check(isPsd2LiveTarget(existing, expectedTarget = target, caseInsensitive = caseInsensitive)) {
+			"Refusing to delete unrelated symlink: $link"
+		}
 		Files.deleteIfExists(link)
 	}
 
@@ -163,16 +188,22 @@ internal object CliLauncherInstaller {
 				if (trimmed.isEmpty()) null else runCatching { Path.of(trimmed).toAbsolutePath().normalize() }.getOrNull()
 			}
 
+	private fun canonicalizeExisting(path: Path): Path =
+		runCatching { path.toRealPath() }.getOrDefault(path.toAbsolutePath().normalize())
+
 	private fun resolveLinkTarget(link: Path): Path? = runCatching {
 		val raw = Files.readSymbolicLink(link)
 		val resolved = if (raw.isAbsolute) raw else (link.parent?.resolve(raw) ?: raw)
-		resolved.toAbsolutePath().normalize()
+		canonicalizeExisting(resolved.toAbsolutePath().normalize())
 	}.getOrNull()
 
-	private fun isPsd2LiveTarget(target: Path?): Boolean {
+	private fun isPsd2LiveTarget(target: Path?, expectedTarget: Path? = null, caseInsensitive: Boolean = false): Boolean {
 		if (target == null) return false
-		val text = target.toString().replace('\\', '/').lowercase()
-		return text.endsWith("/psd2live") || text.contains("psd2live.app/") || text.contains("/psd2live/")
+		if (expectedTarget != null && samePath(target, expectedTarget, caseInsensitive = caseInsensitive)) return true
+		val text = target.toString().replace('\\', '/')
+		return text.endsWith("/Contents/MacOS/PSD2Live") ||
+			text.endsWith("/bin/PSD2Live") ||
+			text.contains("PSD2Live.app/Contents/MacOS/")
 	}
 
 	private fun samePath(a: Path, b: Path, caseInsensitive: Boolean): Boolean {
