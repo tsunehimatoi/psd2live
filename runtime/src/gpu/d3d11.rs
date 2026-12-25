@@ -12,6 +12,7 @@ use super::{
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr;
+use std::sync::OnceLock;
 
 type HRESULT = i32;
 type BOOL = i32;
@@ -71,10 +72,17 @@ const DXGI_FORMAT_B8G8R8A8_UNORM: u32 = 87;
 const D3D_DRIVER_TYPE_HARDWARE: u32 = 1;
 const D3D_DRIVER_TYPE_WARP: u32 = 5;
 const D3D_FEATURE_LEVEL_11_0: u32 = 0xb000;
-const D3D_FEATURE_LEVEL_10_1: u32 = 0xa100;
-const D3D_FEATURE_LEVEL_10_0: u32 = 0xa000;
 const D3D11_SDK_VERSION: u32 = 7;
 const D3D11_CREATE_DEVICE_BGRA_SUPPORT: u32 = 0x20;
+const D3D11_DEVICE_CONTEXT_IMMEDIATE: u32 = 0;
+
+// D3D11 pipeline & resource limits (from Windows SDK `d3d11.h`)
+const D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION: u32 = 16384;
+const D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT: usize = 8;
+const D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE: usize = 16;
+const D3D11_SO_BUFFER_SLOT_COUNT: usize = 4;
+const D3D11_SHADER_MAX_INTERFACES: usize = 253;
+const MAX_BUFFER_BYTES: u32 = 1 << 30;
 
 // D3D11 usage, bind, CPU access, map, clear, and topology constants
 const D3D11_USAGE_DEFAULT: u32 = 0;
@@ -383,6 +391,83 @@ type D3D11CreateDeviceFn = unsafe extern "system" fn(
     ppImmediateContext: *mut *mut c_void,
 ) -> HRESULT;
 
+static D3D11_CREATE_DEVICE: OnceLock<Result<D3D11CreateDeviceFn, &'static str>> = OnceLock::new();
+
+fn get_d3d11_create_device() -> Result<D3D11CreateDeviceFn, String> {
+    (*D3D11_CREATE_DEVICE.get_or_init(|| unsafe {
+        let dll = LoadLibraryA(c"d3d11.dll".as_ptr());
+        if dll.is_null() {
+            return Err("d3d11.dll unavailable on this Windows system");
+        }
+        let proc = GetProcAddress(dll, c"D3D11CreateDevice".as_ptr());
+        if proc.is_null() {
+            return Err("D3D11CreateDevice entry point missing in d3d11.dll");
+        }
+        Ok(std::mem::transmute::<*mut c_void, D3D11CreateDeviceFn>(proc))
+    }))
+    .map_err(str::to_string)
+}
+
+#[cfg(any(not(p2l_precompiled_d3d12_shaders), test))]
+type D3DCompileFn = unsafe extern "system" fn(
+    *const c_void,
+    usize,
+    *const c_char,
+    *const c_void,
+    *const c_void,
+    *const c_char,
+    *const c_char,
+    u32,
+    u32,
+    *mut *mut c_void,
+    *mut *mut c_void,
+) -> HRESULT;
+
+#[cfg(any(not(p2l_precompiled_d3d12_shaders), test))]
+static D3D_COMPILE: OnceLock<Result<D3DCompileFn, &'static str>> = OnceLock::new();
+
+#[cfg(any(not(p2l_precompiled_d3d12_shaders), test))]
+fn get_d3d_compile() -> Result<D3DCompileFn, String> {
+    (*D3D_COMPILE.get_or_init(|| unsafe {
+        let d3dc = LoadLibraryA(c"d3dcompiler_47.dll".as_ptr());
+        if d3dc.is_null() {
+            return Err("d3dcompiler_47.dll unavailable on this Windows system");
+        }
+        let compile_ptr = GetProcAddress(d3dc, c"D3DCompile".as_ptr());
+        if compile_ptr.is_null() {
+            return Err("D3DCompile entry point missing in d3dcompiler_47.dll");
+        }
+        Ok(std::mem::transmute::<*mut c_void, D3DCompileFn>(compile_ptr))
+    }))
+    .map_err(str::to_string)
+}
+
+#[inline]
+fn f32_slice_as_bytes(slice: &[f32]) -> Option<&[u8]> {
+    let byte_len = slice.len().checked_mul(std::mem::size_of::<f32>())?;
+    Some(unsafe { std::slice::from_raw_parts(slice.as_ptr() as *const u8, byte_len) })
+}
+
+#[inline]
+fn u32_slice_as_bytes(slice: &[u32]) -> Option<&[u8]> {
+    let byte_len = slice.len().checked_mul(std::mem::size_of::<u32>())?;
+    Some(unsafe { std::slice::from_raw_parts(slice.as_ptr() as *const u8, byte_len) })
+}
+
+#[inline]
+fn rect_to_d3d11(rect: [u32; 4]) -> D3D11_RECT {
+    let left = rect[0].min(i32::MAX as u32) as i32;
+    let top = rect[1].min(i32::MAX as u32) as i32;
+    let right = rect[0].saturating_add(rect[2]).min(i32::MAX as u32) as i32;
+    let bottom = rect[1].saturating_add(rect[3]).min(i32::MAX as u32) as i32;
+    D3D11_RECT {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
 #[inline]
 unsafe fn vtable_slot(com_ptr: *mut c_void, index: usize) -> *const c_void {
     let vtbl = *(com_ptr as *const *const *const c_void);
@@ -407,7 +492,7 @@ unsafe fn com_release(com_ptr: *mut c_void) {
     }
 }
 
-#[cfg(not(p2l_precompiled_d3d12_shaders))]
+#[cfg(any(not(p2l_precompiled_d3d12_shaders), test))]
 unsafe fn blob_bytes(blob: *mut c_void) -> (*const c_void, usize) {
     let ptr_f: unsafe extern "system" fn(*mut c_void) -> *mut c_void =
         std::mem::transmute(vtable_slot(blob, 3));
@@ -417,20 +502,8 @@ unsafe fn blob_bytes(blob: *mut c_void) -> (*const c_void, usize) {
 }
 
 unsafe fn create_standalone_d3d11_device() -> Result<(*mut c_void, *mut c_void), String> {
-    let dll = LoadLibraryA(c"d3d11.dll".as_ptr());
-    if dll.is_null() {
-        return Err("d3d11.dll unavailable on this Windows system".to_string());
-    }
-    let proc = GetProcAddress(dll, c"D3D11CreateDevice".as_ptr());
-    if proc.is_null() {
-        return Err("D3D11CreateDevice entry point missing in d3d11.dll".to_string());
-    }
-    let create_fn: D3D11CreateDeviceFn = std::mem::transmute(proc);
-    let levels = [
-        D3D_FEATURE_LEVEL_11_0,
-        D3D_FEATURE_LEVEL_10_1,
-        D3D_FEATURE_LEVEL_10_0,
-    ];
+    let create_fn = get_d3d11_create_device()?;
+    let levels = [D3D_FEATURE_LEVEL_11_0];
     let mut last_hr = 0i32;
     for driver_type in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
         let mut device: *mut c_void = ptr::null_mut();
@@ -456,9 +529,574 @@ unsafe fn create_standalone_d3d11_device() -> Result<(*mut c_void, *mut c_void),
         last_hr = hr;
     }
     Err(format!(
-        "D3D11CreateDevice failed for both hardware and WARP: HRESULT 0x{:08x}",
+        "D3D11CreateDevice failed for both hardware and WARP (FL 11.0): HRESULT 0x{:08x}",
         last_hr as u32
     ))
+}
+
+struct SavedShaderStage {
+    shader: *mut c_void,
+    instances: [*mut c_void; D3D11_SHADER_MAX_INTERFACES],
+    num_instances: u32,
+}
+
+impl SavedShaderStage {
+    fn new_query_buf() -> Self {
+        Self {
+            shader: ptr::null_mut(),
+            instances: [ptr::null_mut(); D3D11_SHADER_MAX_INTERFACES],
+            num_instances: D3D11_SHADER_MAX_INTERFACES as u32,
+        }
+    }
+
+    #[inline]
+    fn instance_count(&self) -> u32 {
+        (self.num_instances as usize).min(D3D11_SHADER_MAX_INTERFACES) as u32
+    }
+
+    #[inline]
+    fn instances_ptr(&self) -> *const *mut c_void {
+        if self.instance_count() > 0 {
+            self.instances.as_ptr()
+        } else {
+            ptr::null()
+        }
+    }
+
+    unsafe fn release(&mut self) {
+        let count = self.instance_count() as usize;
+        for inst in &mut self.instances[..count] {
+            com_release(*inst);
+            *inst = ptr::null_mut();
+        }
+        com_release(self.shader);
+        self.shader = ptr::null_mut();
+        self.num_instances = 0;
+    }
+}
+
+/// RAII guard that captures all host `ID3D11DeviceContext` pipeline state touched or cleared by
+/// `execute_frame`, disables active optional stages (GS/HS/DS/SO/predication) prior to drawing,
+/// and unconditionally restores host state + releases all queried COM references on `Drop`.
+struct D3d11StateGuard {
+    ctx: *mut c_void,
+    // RS
+    rs_state: *mut c_void,
+    num_viewports: u32,
+    viewports: [D3D11_VIEWPORT; D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE],
+    num_scissors: u32,
+    scissors: [D3D11_RECT; D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE],
+    // OM
+    blend_state: *mut c_void,
+    blend_factor: [f32; 4],
+    sample_mask: u32,
+    ds_state: *mut c_void,
+    stencil_ref: u32,
+    rtvs: [*mut c_void; D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT],
+    dsv: *mut c_void,
+    // IA
+    input_layout: *mut c_void,
+    topology: u32,
+    vbs: [*mut c_void; 2],
+    vb_strides: [u32; 2],
+    vb_offsets: [u32; 2],
+    ib: *mut c_void,
+    ib_format: u32,
+    ib_offset: u32,
+    // VS / PS
+    vs: SavedShaderStage,
+    vs_cb0: *mut c_void,
+    ps: SavedShaderStage,
+    ps_cb0: *mut c_void,
+    ps_srvs: [*mut c_void; 3],
+    ps_samplers: [*mut c_void; 2],
+    // GS / HS / DS / SO / Predication
+    gs: SavedShaderStage,
+    hs: SavedShaderStage,
+    ds: SavedShaderStage,
+    so_targets: [*mut c_void; D3D11_SO_BUFFER_SLOT_COUNT],
+    predicate: *mut c_void,
+    predicate_value: BOOL,
+}
+
+impl D3d11StateGuard {
+    unsafe fn capture_and_clear_stages(ctx: *mut c_void) -> Self {
+        let mut guard = Self {
+            ctx,
+            rs_state: ptr::null_mut(),
+            num_viewports: D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE as u32,
+            viewports: std::mem::zeroed(),
+            num_scissors: D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE as u32,
+            scissors: std::mem::zeroed(),
+            blend_state: ptr::null_mut(),
+            blend_factor: [1.0; 4],
+            sample_mask: 0xffff_ffff,
+            ds_state: ptr::null_mut(),
+            stencil_ref: 0,
+            rtvs: [ptr::null_mut(); D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT],
+            dsv: ptr::null_mut(),
+            input_layout: ptr::null_mut(),
+            topology: 0,
+            vbs: [ptr::null_mut(); 2],
+            vb_strides: [0; 2],
+            vb_offsets: [0; 2],
+            ib: ptr::null_mut(),
+            ib_format: 0,
+            ib_offset: 0,
+            vs: SavedShaderStage::new_query_buf(),
+            vs_cb0: ptr::null_mut(),
+            ps: SavedShaderStage::new_query_buf(),
+            ps_cb0: ptr::null_mut(),
+            ps_srvs: [ptr::null_mut(); 3],
+            ps_samplers: [ptr::null_mut(); 2],
+            gs: SavedShaderStage::new_query_buf(),
+            hs: SavedShaderStage::new_query_buf(),
+            ds: SavedShaderStage::new_query_buf(),
+            so_targets: [ptr::null_mut(); D3D11_SO_BUFFER_SLOT_COUNT],
+            predicate: ptr::null_mut(),
+            predicate_value: 0,
+        };
+
+        // Query RS (slots 94, 95, 96)
+        let rs_get_state: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) =
+            std::mem::transmute(vtable_slot(ctx, 94));
+        rs_get_state(ctx, &mut guard.rs_state);
+
+        let rs_get_vp: unsafe extern "system" fn(*mut c_void, *mut u32, *mut D3D11_VIEWPORT) =
+            std::mem::transmute(vtable_slot(ctx, 95));
+        rs_get_vp(ctx, &mut guard.num_viewports, guard.viewports.as_mut_ptr());
+
+        let rs_get_sc: unsafe extern "system" fn(*mut c_void, *mut u32, *mut D3D11_RECT) =
+            std::mem::transmute(vtable_slot(ctx, 96));
+        rs_get_sc(ctx, &mut guard.num_scissors, guard.scissors.as_mut_ptr());
+
+        // Query OM (slots 89, 91, 92)
+        let om_get_rt: unsafe extern "system" fn(
+            *mut c_void,
+            u32,
+            *mut *mut c_void,
+            *mut *mut c_void,
+        ) = std::mem::transmute(vtable_slot(ctx, 89));
+        om_get_rt(
+            ctx,
+            D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT as u32,
+            guard.rtvs.as_mut_ptr(),
+            &mut guard.dsv,
+        );
+
+        let om_get_blend: unsafe extern "system" fn(
+            *mut c_void,
+            *mut *mut c_void,
+            *mut [f32; 4],
+            *mut u32,
+        ) = std::mem::transmute(vtable_slot(ctx, 91));
+        om_get_blend(
+            ctx,
+            &mut guard.blend_state,
+            &mut guard.blend_factor,
+            &mut guard.sample_mask,
+        );
+
+        let om_get_ds: unsafe extern "system" fn(*mut c_void, *mut *mut c_void, *mut u32) =
+            std::mem::transmute(vtable_slot(ctx, 92));
+        om_get_ds(ctx, &mut guard.ds_state, &mut guard.stencil_ref);
+
+        // Query IA (slots 78, 79, 80, 83)
+        let ia_get_il: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) =
+            std::mem::transmute(vtable_slot(ctx, 78));
+        ia_get_il(ctx, &mut guard.input_layout);
+
+        let ia_get_vb: unsafe extern "system" fn(
+            *mut c_void,
+            u32,
+            u32,
+            *mut *mut c_void,
+            *mut u32,
+            *mut u32,
+        ) = std::mem::transmute(vtable_slot(ctx, 79));
+        ia_get_vb(
+            ctx,
+            0,
+            2,
+            guard.vbs.as_mut_ptr(),
+            guard.vb_strides.as_mut_ptr(),
+            guard.vb_offsets.as_mut_ptr(),
+        );
+
+        let ia_get_ib: unsafe extern "system" fn(*mut c_void, *mut *mut c_void, *mut u32, *mut u32) =
+            std::mem::transmute(vtable_slot(ctx, 80));
+        ia_get_ib(ctx, &mut guard.ib, &mut guard.ib_format, &mut guard.ib_offset);
+
+        let ia_get_topo: unsafe extern "system" fn(*mut c_void, *mut u32) =
+            std::mem::transmute(vtable_slot(ctx, 83));
+        ia_get_topo(ctx, &mut guard.topology);
+
+        // Query VS & PS (slots 72, 73, 74, 75, 76, 77)
+        let vs_get_cb: unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) =
+            std::mem::transmute(vtable_slot(ctx, 72));
+        vs_get_cb(ctx, 0, 1, &mut guard.vs_cb0);
+
+        let ps_get_srvs: unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) =
+            std::mem::transmute(vtable_slot(ctx, 73));
+        ps_get_srvs(ctx, 0, 3, guard.ps_srvs.as_mut_ptr());
+
+        let ps_get_shader: unsafe extern "system" fn(
+            *mut c_void,
+            *mut *mut c_void,
+            *mut *mut c_void,
+            *mut u32,
+        ) = std::mem::transmute(vtable_slot(ctx, 74));
+        ps_get_shader(
+            ctx,
+            &mut guard.ps.shader,
+            guard.ps.instances.as_mut_ptr(),
+            &mut guard.ps.num_instances,
+        );
+
+        let ps_get_samplers: unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) =
+            std::mem::transmute(vtable_slot(ctx, 75));
+        ps_get_samplers(ctx, 0, 2, guard.ps_samplers.as_mut_ptr());
+
+        let vs_get_shader: unsafe extern "system" fn(
+            *mut c_void,
+            *mut *mut c_void,
+            *mut *mut c_void,
+            *mut u32,
+        ) = std::mem::transmute(vtable_slot(ctx, 76));
+        vs_get_shader(
+            ctx,
+            &mut guard.vs.shader,
+            guard.vs.instances.as_mut_ptr(),
+            &mut guard.vs.num_instances,
+        );
+
+        let ps_get_cb: unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) =
+            std::mem::transmute(vtable_slot(ctx, 77));
+        ps_get_cb(ctx, 0, 1, &mut guard.ps_cb0);
+
+        // Query GS / HS / DS / SO / Predication (slots 82, 98, 102, 93, 86)
+        let gs_get_shader: unsafe extern "system" fn(
+            *mut c_void,
+            *mut *mut c_void,
+            *mut *mut c_void,
+            *mut u32,
+        ) = std::mem::transmute(vtable_slot(ctx, 82));
+        gs_get_shader(
+            ctx,
+            &mut guard.gs.shader,
+            guard.gs.instances.as_mut_ptr(),
+            &mut guard.gs.num_instances,
+        );
+
+        let hs_get_shader: unsafe extern "system" fn(
+            *mut c_void,
+            *mut *mut c_void,
+            *mut *mut c_void,
+            *mut u32,
+        ) = std::mem::transmute(vtable_slot(ctx, 98));
+        hs_get_shader(
+            ctx,
+            &mut guard.hs.shader,
+            guard.hs.instances.as_mut_ptr(),
+            &mut guard.hs.num_instances,
+        );
+
+        let ds_get_shader: unsafe extern "system" fn(
+            *mut c_void,
+            *mut *mut c_void,
+            *mut *mut c_void,
+            *mut u32,
+        ) = std::mem::transmute(vtable_slot(ctx, 102));
+        ds_get_shader(
+            ctx,
+            &mut guard.ds.shader,
+            guard.ds.instances.as_mut_ptr(),
+            &mut guard.ds.num_instances,
+        );
+
+        let so_get_targets: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) =
+            std::mem::transmute(vtable_slot(ctx, 93));
+        so_get_targets(
+            ctx,
+            D3D11_SO_BUFFER_SLOT_COUNT as u32,
+            guard.so_targets.as_mut_ptr(),
+        );
+
+        let get_pred: unsafe extern "system" fn(*mut c_void, *mut *mut c_void, *mut BOOL) =
+            std::mem::transmute(vtable_slot(ctx, 86));
+        get_pred(ctx, &mut guard.predicate, &mut guard.predicate_value);
+
+        // Disable active optional host stages & predication before issuing our draws.
+        let gs_set_shader: unsafe extern "system" fn(
+            *mut c_void,
+            *mut c_void,
+            *const *mut c_void,
+            u32,
+        ) = std::mem::transmute(vtable_slot(ctx, 23));
+        gs_set_shader(ctx, ptr::null_mut(), ptr::null(), 0);
+
+        let hs_set_shader: unsafe extern "system" fn(
+            *mut c_void,
+            *mut c_void,
+            *const *mut c_void,
+            u32,
+        ) = std::mem::transmute(vtable_slot(ctx, 60));
+        hs_set_shader(ctx, ptr::null_mut(), ptr::null(), 0);
+
+        let ds_set_shader: unsafe extern "system" fn(
+            *mut c_void,
+            *mut c_void,
+            *const *mut c_void,
+            u32,
+        ) = std::mem::transmute(vtable_slot(ctx, 64));
+        ds_set_shader(ctx, ptr::null_mut(), ptr::null(), 0);
+
+        let so_set_targets: unsafe extern "system" fn(
+            *mut c_void,
+            u32,
+            *const *mut c_void,
+            *const u32,
+        ) = std::mem::transmute(vtable_slot(ctx, 37));
+        so_set_targets(ctx, 0, ptr::null(), ptr::null());
+
+        let set_pred: unsafe extern "system" fn(*mut c_void, *mut c_void, BOOL) =
+            std::mem::transmute(vtable_slot(ctx, 30));
+        set_pred(ctx, ptr::null_mut(), 0);
+
+        guard
+    }
+}
+
+impl Drop for D3d11StateGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let ctx = self.ctx;
+
+            // Unbind our PS SRVs before restoring host RTVs to prevent SRV/RTV hazards.
+            let null_srvs = [ptr::null_mut(); 3];
+            let ps_set_srvs: unsafe extern "system" fn(*mut c_void, u32, u32, *const *mut c_void) =
+                std::mem::transmute(vtable_slot(ctx, 8));
+            ps_set_srvs(ctx, 0, 3, null_srvs.as_ptr());
+
+            // Restore OM RTVs/DSV first, then host PS SRVs.
+            let om_set_rt: unsafe extern "system" fn(
+                *mut c_void,
+                u32,
+                *const *mut c_void,
+                *mut c_void,
+            ) = std::mem::transmute(vtable_slot(ctx, 33));
+            om_set_rt(
+                ctx,
+                D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT as u32,
+                self.rtvs.as_ptr(),
+                self.dsv,
+            );
+
+            ps_set_srvs(ctx, 0, 3, self.ps_srvs.as_ptr());
+
+            let ps_set_samplers: unsafe extern "system" fn(
+                *mut c_void,
+                u32,
+                u32,
+                *const *mut c_void,
+            ) = std::mem::transmute(vtable_slot(ctx, 10));
+            ps_set_samplers(ctx, 0, 2, self.ps_samplers.as_ptr());
+
+            let vs_set_cb: unsafe extern "system" fn(*mut c_void, u32, u32, *const *mut c_void) =
+                std::mem::transmute(vtable_slot(ctx, 7));
+            vs_set_cb(ctx, 0, 1, &self.vs_cb0);
+
+            let ps_set_cb: unsafe extern "system" fn(*mut c_void, u32, u32, *const *mut c_void) =
+                std::mem::transmute(vtable_slot(ctx, 16));
+            ps_set_cb(ctx, 0, 1, &self.ps_cb0);
+
+            let vs_set_shader: unsafe extern "system" fn(
+                *mut c_void,
+                *mut c_void,
+                *const *mut c_void,
+                u32,
+            ) = std::mem::transmute(vtable_slot(ctx, 11));
+            vs_set_shader(
+                ctx,
+                self.vs.shader,
+                self.vs.instances_ptr(),
+                self.vs.instance_count(),
+            );
+
+            let ps_set_shader: unsafe extern "system" fn(
+                *mut c_void,
+                *mut c_void,
+                *const *mut c_void,
+                u32,
+            ) = std::mem::transmute(vtable_slot(ctx, 9));
+            ps_set_shader(
+                ctx,
+                self.ps.shader,
+                self.ps.instances_ptr(),
+                self.ps.instance_count(),
+            );
+
+            let gs_set_shader: unsafe extern "system" fn(
+                *mut c_void,
+                *mut c_void,
+                *const *mut c_void,
+                u32,
+            ) = std::mem::transmute(vtable_slot(ctx, 23));
+            gs_set_shader(
+                ctx,
+                self.gs.shader,
+                self.gs.instances_ptr(),
+                self.gs.instance_count(),
+            );
+
+            let hs_set_shader: unsafe extern "system" fn(
+                *mut c_void,
+                *mut c_void,
+                *const *mut c_void,
+                u32,
+            ) = std::mem::transmute(vtable_slot(ctx, 60));
+            hs_set_shader(
+                ctx,
+                self.hs.shader,
+                self.hs.instances_ptr(),
+                self.hs.instance_count(),
+            );
+
+            let ds_set_shader: unsafe extern "system" fn(
+                *mut c_void,
+                *mut c_void,
+                *const *mut c_void,
+                u32,
+            ) = std::mem::transmute(vtable_slot(ctx, 64));
+            ds_set_shader(
+                ctx,
+                self.ds.shader,
+                self.ds.instances_ptr(),
+                self.ds.instance_count(),
+            );
+
+            let so_set_targets: unsafe extern "system" fn(
+                *mut c_void,
+                u32,
+                *const *mut c_void,
+                *const u32,
+            ) = std::mem::transmute(vtable_slot(ctx, 37));
+            if self.so_targets.iter().any(|p| !p.is_null()) {
+                let mut offsets = [0u32; D3D11_SO_BUFFER_SLOT_COUNT];
+                for (dst_off, &buf) in offsets.iter_mut().zip(self.so_targets.iter()) {
+                    *dst_off = if buf.is_null() { 0 } else { u32::MAX };
+                }
+                so_set_targets(
+                    ctx,
+                    D3D11_SO_BUFFER_SLOT_COUNT as u32,
+                    self.so_targets.as_ptr(),
+                    offsets.as_ptr(),
+                );
+            } else {
+                so_set_targets(ctx, 0, ptr::null(), ptr::null());
+            }
+
+            let set_pred: unsafe extern "system" fn(*mut c_void, *mut c_void, BOOL) =
+                std::mem::transmute(vtable_slot(ctx, 30));
+            set_pred(ctx, self.predicate, self.predicate_value);
+
+            let ia_set_il: unsafe extern "system" fn(*mut c_void, *mut c_void) =
+                std::mem::transmute(vtable_slot(ctx, 17));
+            ia_set_il(ctx, self.input_layout);
+
+            let ia_set_topo: unsafe extern "system" fn(*mut c_void, u32) =
+                std::mem::transmute(vtable_slot(ctx, 24));
+            ia_set_topo(ctx, self.topology);
+
+            let ia_set_vb: unsafe extern "system" fn(
+                *mut c_void,
+                u32,
+                u32,
+                *const *mut c_void,
+                *const u32,
+                *const u32,
+            ) = std::mem::transmute(vtable_slot(ctx, 18));
+            ia_set_vb(
+                ctx,
+                0,
+                2,
+                self.vbs.as_ptr(),
+                self.vb_strides.as_ptr(),
+                self.vb_offsets.as_ptr(),
+            );
+
+            let ia_set_ib: unsafe extern "system" fn(*mut c_void, *mut c_void, u32, u32) =
+                std::mem::transmute(vtable_slot(ctx, 19));
+            ia_set_ib(ctx, self.ib, self.ib_format, self.ib_offset);
+
+            let om_set_blend: unsafe extern "system" fn(
+                *mut c_void,
+                *mut c_void,
+                *const [f32; 4],
+                u32,
+            ) = std::mem::transmute(vtable_slot(ctx, 35));
+            om_set_blend(ctx, self.blend_state, &self.blend_factor, self.sample_mask);
+
+            let om_set_ds: unsafe extern "system" fn(*mut c_void, *mut c_void, u32) =
+                std::mem::transmute(vtable_slot(ctx, 36));
+            om_set_ds(ctx, self.ds_state, self.stencil_ref);
+
+            let rs_set_state: unsafe extern "system" fn(*mut c_void, *mut c_void) =
+                std::mem::transmute(vtable_slot(ctx, 43));
+            rs_set_state(ctx, self.rs_state);
+
+            let rs_set_vp: unsafe extern "system" fn(*mut c_void, u32, *const D3D11_VIEWPORT) =
+                std::mem::transmute(vtable_slot(ctx, 44));
+            let vp_count =
+                (self.num_viewports as usize).min(D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE) as u32;
+            rs_set_vp(
+                ctx,
+                vp_count,
+                if vp_count > 0 { self.viewports.as_ptr() } else { ptr::null() },
+            );
+
+            let rs_set_sc: unsafe extern "system" fn(*mut c_void, u32, *const D3D11_RECT) =
+                std::mem::transmute(vtable_slot(ctx, 45));
+            let sc_count =
+                (self.num_scissors as usize).min(D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE) as u32;
+            rs_set_sc(
+                ctx,
+                sc_count,
+                if sc_count > 0 { self.scissors.as_ptr() } else { ptr::null() },
+            );
+
+            // Release every COM pointer returned by `ID3D11DeviceContext::*Get*`.
+            com_release(self.rs_state);
+            com_release(self.blend_state);
+            com_release(self.ds_state);
+            for &r in &self.rtvs {
+                com_release(r);
+            }
+            com_release(self.dsv);
+            com_release(self.input_layout);
+            for &vb in &self.vbs {
+                com_release(vb);
+            }
+            com_release(self.ib);
+            self.vs.release();
+            com_release(self.vs_cb0);
+            self.ps.release();
+            com_release(self.ps_cb0);
+            for &srv in &self.ps_srvs {
+                com_release(srv);
+            }
+            for &samp in &self.ps_samplers {
+                com_release(samp);
+            }
+            self.gs.release();
+            self.hs.release();
+            self.ds.release();
+            for &so in &self.so_targets {
+                com_release(so);
+            }
+            com_release(self.predicate);
+        }
+    }
 }
 
 struct D3d11TextureEntry {
@@ -513,8 +1151,10 @@ impl Drop for DynamicBuf {
 struct D3d11Mesh {
     pos_buf: *mut c_void,
     pos_cap: u32,
+    pos_bytes: u32,
     uv_buf: *mut c_void,
     uv_cap: u32,
+    uv_bytes: u32,
     idx_buf: *mut c_void,
     idx_cap: u32,
     idx_count: u32,
@@ -525,8 +1165,10 @@ impl Default for D3d11Mesh {
         Self {
             pos_buf: ptr::null_mut(),
             pos_cap: 0,
+            pos_bytes: 0,
             uv_buf: ptr::null_mut(),
             uv_cap: 0,
+            uv_bytes: 0,
             idx_buf: ptr::null_mut(),
             idx_cap: 0,
             idx_count: 0,
@@ -599,6 +1241,27 @@ pub struct D3d11Target {
 }
 
 impl D3d11Target {
+    fn empty() -> Self {
+        Self {
+            capacity_width: 0,
+            capacity_height: 0,
+            effective_samples: 1,
+            effective_scale: 1,
+            resolve_tex: ptr::null_mut(),
+            resolve_rtv: ptr::null_mut(),
+            msaa_tex: ptr::null_mut(),
+            msaa_rtv: ptr::null_mut(),
+            ssaa_tex: ptr::null_mut(),
+            ssaa_rtv: ptr::null_mut(),
+            ssaa_srv: ptr::null_mut(),
+            ds_tex: ptr::null_mut(),
+            dsv: ptr::null_mut(),
+            staging_tex: ptr::null_mut(),
+            staging_w: 0,
+            staging_h: 0,
+        }
+    }
+
     fn release_all(&mut self) {
         unsafe {
             com_release(self.staging_tex);
@@ -690,15 +1353,8 @@ pub struct D3d11Backend {
 impl Drop for D3d11Backend {
     fn drop(&mut self) {
         unsafe {
-            if !self.context.is_null() {
-                let nulls_srv = [ptr::null_mut(); 3];
-                let ps_srvs: unsafe extern "system" fn(*mut c_void, u32, u32, *const *mut c_void) =
-                    std::mem::transmute(vtable_slot(self.context, 8));
-                ps_srvs(self.context, 0, 3, nulls_srv.as_ptr());
-                let om_rt: unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void, *mut c_void) =
-                    std::mem::transmute(vtable_slot(self.context, 33));
-                om_rt(self.context, 0, ptr::null(), ptr::null_mut());
-            }
+            // Do not clobber shared host RTVs/SRVs on Drop (including partial-init Drop);
+            // `D3d11StateGuard` guarantees none of our views remain bound outside `execute_frame`.
             self.textures.clear();
             self.meshes.clear();
             self.layers.clear();
@@ -780,6 +1436,30 @@ impl D3d11Backend {
                         .to_string(),
                 );
             };
+
+            // Validate feature level >= 11.0 (`ID3D11Device::GetFeatureLevel`, vtable slot 37)
+            // and immediate context type (`ID3D11DeviceContext::GetType`, vtable slot 112).
+            let get_feature_level: unsafe extern "system" fn(*mut c_void) -> u32 =
+                std::mem::transmute(vtable_slot(device, 37));
+            let feature_level = get_feature_level(device);
+            if feature_level < D3D_FEATURE_LEVEL_11_0 {
+                com_release(context);
+                com_release(device);
+                return Err(format!(
+                    "Direct3D 11 device feature level 0x{:04x} is below required 11.0 (0x{:04x})",
+                    feature_level, D3D_FEATURE_LEVEL_11_0
+                ));
+            }
+            let get_ctx_type: unsafe extern "system" fn(*mut c_void) -> u32 =
+                std::mem::transmute(vtable_slot(context, 112));
+            let ctx_type = get_ctx_type(context);
+            if ctx_type != D3D11_DEVICE_CONTEXT_IMMEDIATE {
+                com_release(context);
+                com_release(device);
+                return Err(format!(
+                    "Direct3D 11 device context must be an immediate context (got type {ctx_type})"
+                ));
+            }
 
             let adapter_name = Self::query_adapter_name(device);
 
@@ -871,28 +1551,7 @@ impl D3d11Backend {
             ps_point_v,
             ps_down_v,
         ) = {
-            let d3dc = LoadLibraryA(c"d3dcompiler_47.dll".as_ptr());
-            if d3dc.is_null() {
-                return Err("d3dcompiler_47.dll unavailable on this Windows system".to_string());
-            }
-            let compile_ptr = GetProcAddress(d3dc, c"D3DCompile".as_ptr());
-            if compile_ptr.is_null() {
-                return Err("D3DCompile entry point missing in d3dcompiler_47.dll".to_string());
-            }
-            type D3DCompileFn = unsafe extern "system" fn(
-                *const c_void,
-                usize,
-                *const c_char,
-                *const c_void,
-                *const c_void,
-                *const c_char,
-                *const c_char,
-                u32,
-                u32,
-                *mut *mut c_void,
-                *mut *mut c_void,
-            ) -> HRESULT;
-            let d3d_compile: D3DCompileFn = std::mem::transmute(compile_ptr);
+            let d3d_compile = get_d3d_compile()?;
             let compile_hlsl = |entry: &CStr, target_profile: &CStr| -> Result<Vec<u8>, String> {
                 let mut code_blob: *mut c_void = ptr::null_mut();
                 let mut err_blob: *mut c_void = ptr::null_mut();
@@ -910,13 +1569,18 @@ impl D3d11Backend {
                     &mut err_blob,
                 );
                 if hr < 0 || code_blob.is_null() {
+                    com_release(code_blob);
                     let msg = if !err_blob.is_null() {
                         let (p, n) = blob_bytes(err_blob);
-                        let s = String::from_utf8_lossy(std::slice::from_raw_parts(
-                            p as *const u8,
-                            n,
-                        ))
-                        .into_owned();
+                        let s = if !p.is_null() && n > 0 {
+                            String::from_utf8_lossy(std::slice::from_raw_parts(
+                                p as *const u8,
+                                n,
+                            ))
+                            .into_owned()
+                        } else {
+                            format!("HRESULT 0x{:08x}", hr as u32)
+                        };
                         com_release(err_blob);
                         s
                     } else {
@@ -928,6 +1592,10 @@ impl D3d11Backend {
                     com_release(err_blob);
                 }
                 let (p, n) = blob_bytes(code_blob);
+                if p.is_null() || n == 0 {
+                    com_release(code_blob);
+                    return Err(format!("HLSL compile returned empty bytecode ({entry:?})"));
+                }
                 let vec = std::slice::from_raw_parts(p as *const u8, n).to_vec();
                 com_release(code_blob);
                 Ok(vec)
@@ -1346,13 +2014,15 @@ impl D3d11Backend {
 
         // Static fullscreen triangle VB for scissored sub-rect RTV clears
         let clear_verts: [f32; 6] = [0.0, 0.0, 2.0, 0.0, 0.0, 2.0];
+        let clear_verts_bytes = f32_slice_as_bytes(&clear_verts)
+            .ok_or_else(|| "clear_verts byte size overflow".to_string())?;
         self.clear_tri_vb = self
             .create_buffer(
-                std::mem::size_of_val(&clear_verts) as u32,
+                clear_verts_bytes.len() as u32,
                 D3D11_USAGE_IMMUTABLE,
                 D3D11_BIND_VERTEX_BUFFER,
                 0,
-                Some(clear_verts.as_ptr() as *const c_void),
+                Some(clear_verts_bytes),
             )
             .ok_or_else(|| "CreateBuffer(clear_tri_vb) failed".to_string())?;
 
@@ -1442,18 +2112,34 @@ impl D3d11Backend {
         usage: u32,
         bind_flags: u32,
         cpu_access: u32,
-        init_ptr: Option<*const c_void>,
+        init_bytes: Option<&[u8]>,
     ) -> Option<*mut c_void> {
+        let actual_width = match init_bytes {
+            Some(bytes) => {
+                let len = u32::try_from(bytes.len()).ok()?;
+                if len == 0 || len > MAX_BUFFER_BYTES {
+                    return None;
+                }
+                len
+            }
+            None => {
+                let w = byte_width.max(16);
+                if w > MAX_BUFFER_BYTES {
+                    return None;
+                }
+                w
+            }
+        };
         let desc = D3D11_BUFFER_DESC {
-            ByteWidth: byte_width.max(16),
+            ByteWidth: actual_width,
             Usage: usage,
             BindFlags: bind_flags,
             CPUAccessFlags: cpu_access,
             MiscFlags: 0,
             StructureByteStride: 0,
         };
-        let init_data = init_ptr.map(|p| D3D11_SUBRESOURCE_DATA {
-            pSysMem: p,
+        let init_data = init_bytes.map(|bytes| D3D11_SUBRESOURCE_DATA {
+            pSysMem: bytes.as_ptr() as *const c_void,
             SysMemPitch: 0,
             SysMemSlicePitch: 0,
         });
@@ -1606,15 +2292,17 @@ impl D3d11Backend {
         db: &mut DynamicBuf,
         bytes: &[u8],
     ) -> Option<(*mut c_void, u32)> {
-        let len = bytes.len() as u32;
-        if len == 0 {
+        let len = u32::try_from(bytes.len()).ok()?;
+        if len == 0 || len > MAX_BUFFER_BYTES {
             return None;
         }
-        let aligned_used = (db.used + 15) & !15;
+        let aligned_used = db.used.checked_add(15).map(|v| v & !15);
         let needs_grow = db.buf.is_null() || len > db.cap;
         if needs_grow {
-            db.release();
-            let new_cap = len.next_power_of_two().max(256 * 1024);
+            let new_cap = len.checked_next_power_of_two()?.max(256 * 1024);
+            if new_cap > MAX_BUFFER_BYTES {
+                return None;
+            }
             let desc = D3D11_BUFFER_DESC {
                 ByteWidth: new_cap,
                 Usage: D3D11_USAGE_DYNAMIC,
@@ -1633,16 +2321,25 @@ impl D3d11Backend {
             if create_buf(device, &desc, ptr::null(), &mut buf) < 0 || buf.is_null() {
                 return None;
             }
+            db.release();
             db.buf = buf;
             db.cap = new_cap;
             db.used = 0;
         }
 
-        let (offset, map_type) = if !needs_grow && aligned_used + len <= db.cap && db.used > 0 {
-            (aligned_used, D3D11_MAP_WRITE_NO_OVERWRITE)
+        let (offset, map_type) = if !needs_grow && db.used > 0 {
+            match aligned_used.and_then(|au| au.checked_add(len).map(|end| (au, end))) {
+                Some((au, end)) if end <= db.cap => (au, D3D11_MAP_WRITE_NO_OVERWRITE),
+                _ => (0, D3D11_MAP_WRITE_DISCARD),
+            }
         } else {
             (0, D3D11_MAP_WRITE_DISCARD)
         };
+
+        let new_used = offset.checked_add(len)?;
+        if new_used > db.cap {
+            return None;
+        }
 
         let map_fn: unsafe extern "system" fn(
             *mut c_void,
@@ -1664,7 +2361,7 @@ impl D3d11Backend {
             bytes.len(),
         );
         unmap_fn(context, db.buf, 0);
-        db.used = offset + len;
+        db.used = new_used;
         Some((db.buf, offset))
     }
 
@@ -1676,9 +2373,12 @@ impl D3d11Backend {
         bind_flags: u32,
         bytes: &[u8],
     ) -> bool {
-        let len = bytes.len() as u32;
+        let Ok(len) = u32::try_from(bytes.len()) else { return false };
         if len == 0 {
             return true;
+        }
+        if len > MAX_BUFFER_BYTES {
+            return false;
         }
         if !(*buf).is_null() && *cap >= len {
             let map_fn: unsafe extern "system" fn(
@@ -1709,7 +2409,12 @@ impl D3d11Backend {
             return false;
         }
 
-        let new_cap = len.next_power_of_two().max(256);
+        let Some(new_cap) = len.checked_next_power_of_two().map(|c| c.max(256)) else {
+            return false;
+        };
+        if new_cap > MAX_BUFFER_BYTES {
+            return false;
+        }
         let desc = D3D11_BUFFER_DESC {
             ByteWidth: new_cap,
             Usage: D3D11_USAGE_DYNAMIC,
@@ -1781,6 +2486,9 @@ impl D3d11Backend {
     unsafe fn make_offscreen(&self, w: u32, h: u32, with_stencil: bool) -> Option<D3d11Offscreen> {
         let nw = w.max(64);
         let nh = h.max(64);
+        if nw > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || nh > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION {
+            return None;
+        }
         let color_desc = D3D11_TEXTURE2D_DESC {
             Width: nw,
             Height: nh,
@@ -1876,6 +2584,9 @@ impl D3d11Backend {
         }
         let nw = w.max(self.snapshot_w).max(64);
         let nh = h.max(self.snapshot_h).max(64);
+        if nw > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || nh > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION {
+            return false;
+        }
         let desc = D3D11_TEXTURE2D_DESC {
             Width: nw,
             Height: nh,
@@ -1901,19 +2612,6 @@ impl D3d11Backend {
         self.snapshot_h = nh;
         true
     }
-
-    unsafe fn unbind_ps_srvs(&self) {
-        let nulls = [ptr::null_mut(); 3];
-        let ps_srvs: unsafe extern "system" fn(*mut c_void, u32, u32, *const *mut c_void) =
-            std::mem::transmute(vtable_slot(self.context, 8));
-        ps_srvs(self.context, 0, 3, nulls.as_ptr());
-    }
-
-    unsafe fn unbind_render_targets(&self) {
-        let om_rt: unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void, *mut c_void) =
-            std::mem::transmute(vtable_slot(self.context, 33));
-        om_rt(self.context, 0, ptr::null(), ptr::null_mut());
-    }
 }
 
 impl GpuBackend for D3d11Backend {
@@ -1929,9 +2627,16 @@ impl GpuBackend for D3d11Backend {
 
     fn upload_texture(&mut self, mips: &[MipLevel<'_>], filtering: i32) -> Option<u32> {
         let first = mips.first()?;
-        if first.width == 0 || first.height == 0 {
+        if first.width == 0
+            || first.height == 0
+            || first.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
+            || first.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
+        {
             return None;
         }
+        let mip_count = u32::try_from(mips.len()).ok()?;
+        let id = self.next_tex_id;
+        let next_id = id.checked_add(1)?;
         unsafe {
             if self.is_device_removed() {
                 return None;
@@ -1940,6 +2645,7 @@ impl GpuBackend for D3d11Backend {
             let mut init_data: Vec<D3D11_SUBRESOURCE_DATA> = Vec::with_capacity(mips.len());
             for mip in mips {
                 let row_bytes = (mip.width as usize).checked_mul(4)?;
+                let row_pitch = u32::try_from(row_bytes).ok()?;
                 let total = row_bytes.checked_mul(mip.height as usize)?;
                 let ptr_data = if mip.bgra_premul.len() >= total {
                     mip.bgra_premul.as_ptr()
@@ -1952,14 +2658,14 @@ impl GpuBackend for D3d11Backend {
                 };
                 init_data.push(D3D11_SUBRESOURCE_DATA {
                     pSysMem: ptr_data as *const c_void,
-                    SysMemPitch: row_bytes as u32,
+                    SysMemPitch: row_pitch,
                     SysMemSlicePitch: 0,
                 });
             }
             let desc = D3D11_TEXTURE2D_DESC {
                 Width: first.width,
                 Height: first.height,
-                MipLevels: mips.len() as u32,
+                MipLevels: mip_count,
                 ArraySize: 1,
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
@@ -1969,13 +2675,11 @@ impl GpuBackend for D3d11Backend {
                 MiscFlags: 0,
             };
             let tex = self.create_tex2d(&desc, Some(init_data.as_ptr()))?;
-            let Some(srv) = self.create_srv_2d(tex, DXGI_FORMAT_B8G8R8A8_UNORM, mips.len() as u32)
-            else {
+            let Some(srv) = self.create_srv_2d(tex, DXGI_FORMAT_B8G8R8A8_UNORM, mip_count) else {
                 com_release(tex);
                 return None;
             };
-            let id = self.next_tex_id;
-            self.next_tex_id = self.next_tex_id.checked_add(1)?;
+            self.next_tex_id = next_id;
             self.textures.insert(
                 id,
                 D3d11TextureEntry {
@@ -2001,10 +2705,13 @@ impl GpuBackend for D3d11Backend {
         bgra_premul: &[u8],
     ) -> bool {
         let Some(entry) = self.textures.get(&tex_id) else { return false };
-        if w == 0 || h == 0 || x + w > entry.width || y + h > entry.height {
+        let Some(right) = x.checked_add(w) else { return false };
+        let Some(bottom) = y.checked_add(h) else { return false };
+        if w == 0 || h == 0 || right > entry.width || bottom > entry.height {
             return false;
         }
         let Some(row_bytes) = (w as usize).checked_mul(4) else { return false };
+        let Ok(row_pitch) = u32::try_from(row_bytes) else { return false };
         let Some(total) = row_bytes.checked_mul(h as usize) else { return false };
         if bgra_premul.len() < total {
             return false;
@@ -2017,8 +2724,8 @@ impl GpuBackend for D3d11Backend {
                 left: x,
                 top: y,
                 front: 0,
-                right: x + w,
-                bottom: y + h,
+                right,
+                bottom,
                 back: 1,
             };
             let update_sub: unsafe extern "system" fn(
@@ -2036,7 +2743,7 @@ impl GpuBackend for D3d11Backend {
                 0,
                 &bx,
                 bgra_premul.as_ptr() as *const c_void,
-                row_bytes as u32,
+                row_pitch,
                 0,
             );
         }
@@ -2063,16 +2770,55 @@ impl GpuBackend for D3d11Backend {
         if mesh_id == 0 {
             return false;
         }
+        // Validate all slice byte lengths and bounds upfront so invalid calls never partially
+        // mutate an existing mesh entry.
+        let pos_bytes = match positions {
+            Some(p) => {
+                let Some(b) = f32_slice_as_bytes(p) else { return false };
+                let Ok(len) = u32::try_from(b.len()) else { return false };
+                if len > MAX_BUFFER_BYTES {
+                    return false;
+                }
+                Some((b, len))
+            }
+            None => None,
+        };
+        let uv_bytes = match uvs {
+            Some(u) => {
+                let Some(b) = f32_slice_as_bytes(u) else { return false };
+                let Ok(len) = u32::try_from(b.len()) else { return false };
+                if len > MAX_BUFFER_BYTES {
+                    return false;
+                }
+                Some((b, len))
+            }
+            None => None,
+        };
+        let idx_bytes = match indices {
+            Some(idx) => {
+                let Some(b) = u32_slice_as_bytes(idx) else { return false };
+                let Ok(len) = u32::try_from(b.len()) else { return false };
+                let Ok(count) = u32::try_from(idx.len()) else { return false };
+                if len > MAX_BUFFER_BYTES {
+                    return false;
+                }
+                Some((b, count))
+            }
+            None => None,
+        };
+
         unsafe {
             if self.is_device_removed() {
                 return false;
             }
             let dev = self.device;
             let ctx = self.context;
+            let existed = self.meshes.contains_key(&mesh_id);
             let entry = self.meshes.entry(mesh_id).or_default();
-            if let Some(p) = positions {
-                let bytes = std::slice::from_raw_parts(p.as_ptr() as *const u8, p.len() * 4);
-                if !Self::sync_mesh_buffer(
+            if let Some((bytes, len)) = pos_bytes {
+                if len == 0 {
+                    entry.pos_bytes = 0;
+                } else if Self::sync_mesh_buffer(
                     dev,
                     ctx,
                     &mut entry.pos_buf,
@@ -2080,12 +2826,18 @@ impl GpuBackend for D3d11Backend {
                     D3D11_BIND_VERTEX_BUFFER,
                     bytes,
                 ) {
+                    entry.pos_bytes = len;
+                } else {
+                    if !existed {
+                        self.meshes.remove(&mesh_id);
+                    }
                     return false;
                 }
             }
-            if let Some(u) = uvs {
-                let bytes = std::slice::from_raw_parts(u.as_ptr() as *const u8, u.len() * 4);
-                if !Self::sync_mesh_buffer(
+            if let Some((bytes, len)) = uv_bytes {
+                if len == 0 {
+                    entry.uv_bytes = 0;
+                } else if Self::sync_mesh_buffer(
                     dev,
                     ctx,
                     &mut entry.uv_buf,
@@ -2093,12 +2845,18 @@ impl GpuBackend for D3d11Backend {
                     D3D11_BIND_VERTEX_BUFFER,
                     bytes,
                 ) {
+                    entry.uv_bytes = len;
+                } else {
+                    if !existed {
+                        self.meshes.remove(&mesh_id);
+                    }
                     return false;
                 }
             }
-            if let Some(idx) = indices {
-                let bytes = std::slice::from_raw_parts(idx.as_ptr() as *const u8, idx.len() * 4);
-                if !Self::sync_mesh_buffer(
+            if let Some((bytes, count)) = idx_bytes {
+                if count == 0 {
+                    entry.idx_count = 0;
+                } else if Self::sync_mesh_buffer(
                     dev,
                     ctx,
                     &mut entry.idx_buf,
@@ -2106,9 +2864,13 @@ impl GpuBackend for D3d11Backend {
                     D3D11_BIND_INDEX_BUFFER,
                     bytes,
                 ) {
+                    entry.idx_count = count;
+                } else {
+                    if !existed {
+                        self.meshes.remove(&mesh_id);
+                    }
                     return false;
                 }
-                entry.idx_count = idx.len() as u32;
             }
         }
         true
@@ -2119,24 +2881,7 @@ impl GpuBackend for D3d11Backend {
     }
 
     fn create_target(&mut self) -> Option<Self::Target> {
-        Some(D3d11Target {
-            capacity_width: 0,
-            capacity_height: 0,
-            effective_samples: 1,
-            effective_scale: 1,
-            resolve_tex: ptr::null_mut(),
-            resolve_rtv: ptr::null_mut(),
-            msaa_tex: ptr::null_mut(),
-            msaa_rtv: ptr::null_mut(),
-            ssaa_tex: ptr::null_mut(),
-            ssaa_rtv: ptr::null_mut(),
-            ssaa_srv: ptr::null_mut(),
-            ds_tex: ptr::null_mut(),
-            dsv: ptr::null_mut(),
-            staging_tex: ptr::null_mut(),
-            staging_w: 0,
-            staging_h: 0,
-        })
+        Some(D3d11Target::empty())
     }
 
     fn ensure_target(
@@ -2152,8 +2897,16 @@ impl GpuBackend for D3d11Backend {
         }
         let w = width.max(1);
         let h = height.max(1);
-        let cap_w = ((w.max(target.capacity_width) + 63) / 64) * 64;
-        let cap_h = ((h.max(target.capacity_height) + 63) / 64) * 64;
+        if w > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || h > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION {
+            return None;
+        }
+        let cap_w = (w.max(target.capacity_width).checked_add(63)? / 64) * 64;
+        let cap_h = (h.max(target.capacity_height).checked_add(63)? / 64) * 64;
+        if cap_w > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
+            || cap_h > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
+        {
+            return None;
+        }
 
         let eff_scale = if scale >= 2 && cap_w <= 8192 && cap_h <= 8192 {
             2
@@ -2185,11 +2938,10 @@ impl GpuBackend for D3d11Backend {
             || eff_scale != target.effective_scale;
 
         if needs_rebuild {
+            // Build into a fresh temporary `D3d11Target` so a failed allocation never destroys a
+            // previously valid target, and avoid unbinding host RTVs/SRVs on the shared context.
             unsafe {
-                self.unbind_ps_srvs();
-                self.unbind_render_targets();
-                target.release_all();
-
+                let mut fresh = D3d11Target::empty();
                 let resolve_desc = D3D11_TEXTURE2D_DESC {
                     Width: cap_w,
                     Height: cap_h,
@@ -2202,18 +2954,12 @@ impl GpuBackend for D3d11Backend {
                     CPUAccessFlags: 0,
                     MiscFlags: 0,
                 };
-                let Some(resolve_tex) = self.create_tex2d(&resolve_desc, None) else {
-                    return None;
-                };
-                let Some(resolve_rtv) = self.create_rtv(resolve_tex) else {
-                    com_release(resolve_tex);
-                    return None;
-                };
-                target.resolve_tex = resolve_tex;
-                target.resolve_rtv = resolve_rtv;
+                let resolve_tex = self.create_tex2d(&resolve_desc, None)?;
+                fresh.resolve_tex = resolve_tex;
+                fresh.resolve_rtv = self.create_rtv(resolve_tex)?;
 
-                let draw_w = cap_w * eff_scale;
-                let draw_h = cap_h * eff_scale;
+                let draw_w = cap_w.checked_mul(eff_scale)?;
+                let draw_h = cap_h.checked_mul(eff_scale)?;
 
                 if eff_samples > 1 {
                     let msaa_desc = D3D11_TEXTURE2D_DESC {
@@ -2231,17 +2977,9 @@ impl GpuBackend for D3d11Backend {
                         CPUAccessFlags: 0,
                         MiscFlags: 0,
                     };
-                    let Some(msaa_tex) = self.create_tex2d(&msaa_desc, None) else {
-                        target.release_all();
-                        return None;
-                    };
-                    let Some(msaa_rtv) = self.create_rtv(msaa_tex) else {
-                        com_release(msaa_tex);
-                        target.release_all();
-                        return None;
-                    };
-                    target.msaa_tex = msaa_tex;
-                    target.msaa_rtv = msaa_rtv;
+                    let msaa_tex = self.create_tex2d(&msaa_desc, None)?;
+                    fresh.msaa_tex = msaa_tex;
+                    fresh.msaa_rtv = self.create_rtv(msaa_tex)?;
                 } else if eff_scale > 1 {
                     let ssaa_desc = D3D11_TEXTURE2D_DESC {
                         Width: draw_w,
@@ -2255,26 +2993,11 @@ impl GpuBackend for D3d11Backend {
                         CPUAccessFlags: 0,
                         MiscFlags: 0,
                     };
-                    let Some(ssaa_tex) = self.create_tex2d(&ssaa_desc, None) else {
-                        target.release_all();
-                        return None;
-                    };
-                    let Some(ssaa_rtv) = self.create_rtv(ssaa_tex) else {
-                        com_release(ssaa_tex);
-                        target.release_all();
-                        return None;
-                    };
-                    let Some(ssaa_srv) =
-                        self.create_srv_2d(ssaa_tex, DXGI_FORMAT_B8G8R8A8_UNORM, 1)
-                    else {
-                        com_release(ssaa_rtv);
-                        com_release(ssaa_tex);
-                        target.release_all();
-                        return None;
-                    };
-                    target.ssaa_tex = ssaa_tex;
-                    target.ssaa_rtv = ssaa_rtv;
-                    target.ssaa_srv = ssaa_srv;
+                    let ssaa_tex = self.create_tex2d(&ssaa_desc, None)?;
+                    fresh.ssaa_tex = ssaa_tex;
+                    fresh.ssaa_rtv = self.create_rtv(ssaa_tex)?;
+                    fresh.ssaa_srv =
+                        self.create_srv_2d(ssaa_tex, DXGI_FORMAT_B8G8R8A8_UNORM, 1)?;
                 }
 
                 let ds_desc = D3D11_TEXTURE2D_DESC {
@@ -2292,21 +3015,14 @@ impl GpuBackend for D3d11Backend {
                     CPUAccessFlags: 0,
                     MiscFlags: 0,
                 };
-                let Some(ds_tex) = self.create_tex2d(&ds_desc, None) else {
-                    target.release_all();
-                    return None;
-                };
-                let Some(dsv) = self.create_dsv(ds_tex) else {
-                    com_release(ds_tex);
-                    target.release_all();
-                    return None;
-                };
-                target.ds_tex = ds_tex;
-                target.dsv = dsv;
-                target.capacity_width = cap_w;
-                target.capacity_height = cap_h;
-                target.effective_samples = eff_samples;
-                target.effective_scale = eff_scale;
+                let ds_tex = self.create_tex2d(&ds_desc, None)?;
+                fresh.ds_tex = ds_tex;
+                fresh.dsv = self.create_dsv(ds_tex)?;
+                fresh.capacity_width = cap_w;
+                fresh.capacity_height = cap_h;
+                fresh.effective_samples = eff_samples;
+                fresh.effective_scale = eff_scale;
+                *target = fresh;
             }
         }
 
@@ -2329,12 +3045,14 @@ impl GpuBackend for D3d11Backend {
     ) -> bool {
         let w = width as usize;
         let h = height as usize;
+        let Some(row_bytes) = w.checked_mul(4) else { return false };
+        let Some(total_bytes) = row_bytes.checked_mul(h) else { return false };
         if target.resolve_tex.is_null()
             || w == 0
             || h == 0
             || width > target.capacity_width
             || height > target.capacity_height
-            || out_rgba_premul.len() < w * h * 4
+            || out_rgba_premul.len() < total_bytes
         {
             return false;
         }
@@ -2344,8 +3062,6 @@ impl GpuBackend for D3d11Backend {
             }
             if target.staging_tex.is_null() || target.staging_w < width || target.staging_h < height
             {
-                com_release(target.staging_tex);
-                target.staging_tex = ptr::null_mut();
                 let sw = width.max(target.staging_w);
                 let sh = height.max(target.staging_h);
                 let desc = D3D11_TEXTURE2D_DESC {
@@ -2361,9 +3077,23 @@ impl GpuBackend for D3d11Backend {
                     MiscFlags: 0,
                 };
                 let Some(st) = self.create_tex2d(&desc, None) else { return false };
+                com_release(target.staging_tex);
                 target.staging_tex = st;
                 target.staging_w = sw;
                 target.staging_h = sh;
+            }
+
+            // `CopySubresourceRegion` is a predicated D3D11 command; temporarily clear any host
+            // predication so readback is never silently skipped on a shared context.
+            let get_pred: unsafe extern "system" fn(*mut c_void, *mut *mut c_void, *mut BOOL) =
+                std::mem::transmute(vtable_slot(self.context, 86));
+            let set_pred: unsafe extern "system" fn(*mut c_void, *mut c_void, BOOL) =
+                std::mem::transmute(vtable_slot(self.context, 30));
+            let mut saved_pred: *mut c_void = ptr::null_mut();
+            let mut saved_pred_val: BOOL = 0;
+            get_pred(self.context, &mut saved_pred, &mut saved_pred_val);
+            if !saved_pred.is_null() {
+                set_pred(self.context, ptr::null_mut(), 0);
             }
 
             let copy_sub: unsafe extern "system" fn(
@@ -2396,6 +3126,10 @@ impl GpuBackend for D3d11Backend {
                 0,
                 &bx,
             );
+            if !saved_pred.is_null() {
+                set_pred(self.context, saved_pred, saved_pred_val);
+                com_release(saved_pred);
+            }
 
             let map_fn: unsafe extern "system" fn(
                 *mut c_void,
@@ -2421,12 +3155,17 @@ impl GpuBackend for D3d11Backend {
                 return false;
             }
 
-            // Swizzle BGRA8 premul -> RGBA8 premul.
             let row_pitch = mapped.RowPitch as usize;
+            if row_pitch < row_bytes {
+                unmap_fn(self.context, target.staging_tex, 0);
+                return false;
+            }
+
+            // Swizzle BGRA8 premul -> RGBA8 premul.
             let src_base = mapped.pData as *const u8;
             for r in 0..h {
-                let src_row = std::slice::from_raw_parts(src_base.add(r * row_pitch), w * 4);
-                let dst_row = &mut out_rgba_premul[r * w * 4..(r + 1) * w * 4];
+                let src_row = std::slice::from_raw_parts(src_base.add(r * row_pitch), row_bytes);
+                let dst_row = &mut out_rgba_premul[r * row_bytes..(r + 1) * row_bytes];
                 for (s, d) in src_row.chunks_exact(4).zip(dst_row.chunks_exact_mut(4)) {
                     d[0] = s[2];
                     d[1] = s[1];
@@ -2440,10 +3179,8 @@ impl GpuBackend for D3d11Backend {
     }
 
     fn destroy_target(&mut self, mut target: Self::Target) {
-        unsafe {
-            self.unbind_ps_srvs();
-            self.unbind_render_targets();
-        }
+        // Do not clobber shared host RTVs/SRVs; `D3d11StateGuard` guarantees none of our views
+        // remain bound on `self.context` outside `execute_frame`.
         target.release_all();
     }
 
@@ -2455,17 +3192,27 @@ impl GpuBackend for D3d11Backend {
         scratch: &FrameScratch,
         ops: &[LowOp],
     ) -> bool {
-        if target.resolve_tex.is_null() {
+        if target.resolve_tex.is_null()
+            || width == 0
+            || height == 0
+            || width > target.capacity_width
+            || height > target.capacity_height
+        {
             return false;
         }
         let scale = target.effective_scale.max(1);
-        let draw_w = width.max(1) * scale;
-        let draw_h = height.max(1) * scale;
+        let Some(draw_w) = width.checked_mul(scale) else { return false };
+        let Some(draw_h) = height.checked_mul(scale) else { return false };
 
         unsafe {
             if self.is_device_removed() {
                 return false;
             }
+
+            let ctx = self.context;
+            // Capture host pipeline state and clear active optional stages (GS/HS/DS/SO/predication)
+            // before issuing any draws; host state is unconditionally restored on scope exit.
+            let _state_guard = D3d11StateGuard::capture_and_clear_stages(ctx);
 
             // Reset per-frame inline cursors so the first upload per frame uses DISCARD.
             self.inline_pos_vb.used = 0;
@@ -2473,7 +3220,6 @@ impl GpuBackend for D3d11Backend {
             self.inline_idx_ib.used = 0;
             self.inline_inst_vb.used = 0;
 
-            let ctx = self.context;
             let vs_set_cb: unsafe extern "system" fn(*mut c_void, u32, u32, *const *mut c_void) =
                 std::mem::transmute(vtable_slot(ctx, 7));
             let ps_set_srvs: unsafe extern "system" fn(*mut c_void, u32, u32, *const *mut c_void) =
@@ -2652,8 +3398,6 @@ impl GpuBackend for D3d11Backend {
                     } => {
                         active_pass = pass;
                         let Some((rtv, dsv, msaa)) = bind_pass(self, pass) else {
-                            self.unbind_ps_srvs();
-                            self.unbind_render_targets();
                             return false;
                         };
                         active_msaa = msaa;
@@ -2684,32 +3428,28 @@ impl GpuBackend for D3d11Backend {
                                     homog_row1: [0.0; 4],
                                     homog_row2: [0.0; 4],
                                 };
-                                if self.update_cb(&uni) {
-                                    let sc = D3D11_RECT {
-                                        left: rect[0] as i32,
-                                        top: rect[1] as i32,
-                                        right: (rect[0] + rect[2]) as i32,
-                                        bottom: (rect[1] + rect[3]) as i32,
-                                    };
-                                    rs_set_sc(ctx, 1, &sc);
-                                    rs_set_state(ctx, self.rs_states[0][usize::from(active_msaa)]);
-                                    om_set_blend(
-                                        ctx,
-                                        self.blend_states[0][1],
-                                        &blend_factor,
-                                        0xffffffff,
-                                    );
-                                    om_set_ds(ctx, self.ds_states[0], 0);
-                                    ia_set_il(ctx, self.il_mesh);
-                                    ia_set_topo(ctx, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                                    vs_set_shader(ctx, self.vs_mesh, ptr::null(), 0);
-                                    ps_set_shader(ctx, self.ps_mesh, ptr::null(), 0);
-                                    let vbs = [self.clear_tri_vb, self.clear_tri_vb];
-                                    let strides = [8u32, 8u32];
-                                    let offsets = [0u32, 0u32];
-                                    ia_set_vb(ctx, 0, 2, vbs.as_ptr(), strides.as_ptr(), offsets.as_ptr());
-                                    draw(ctx, 3, 0);
+                                if !self.update_cb(&uni) {
+                                    return false;
                                 }
+                                let sc = rect_to_d3d11(rect);
+                                rs_set_sc(ctx, 1, &sc);
+                                rs_set_state(ctx, self.rs_states[0][usize::from(active_msaa)]);
+                                om_set_blend(
+                                    ctx,
+                                    self.blend_states[0][1],
+                                    &blend_factor,
+                                    0xffffffff,
+                                );
+                                om_set_ds(ctx, self.ds_states[0], 0);
+                                ia_set_il(ctx, self.il_mesh);
+                                ia_set_topo(ctx, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                                vs_set_shader(ctx, self.vs_mesh, ptr::null(), 0);
+                                ps_set_shader(ctx, self.ps_mesh, ptr::null(), 0);
+                                let vbs = [self.clear_tri_vb, self.clear_tri_vb];
+                                let strides = [8u32, 8u32];
+                                let offsets = [0u32, 0u32];
+                                ia_set_vb(ctx, 0, 2, vbs.as_ptr(), strides.as_ptr(), offsets.as_ptr());
+                                draw(ctx, 3, 0);
                             }
                         }
 
@@ -2738,18 +3478,27 @@ impl GpuBackend for D3d11Backend {
                         color_write,
                         scissor,
                     } => {
+                        let needs_uv = !matches!(shader, MeshShaderMode::SolidColor(_));
                         let (pos_buf, pos_off, uv_buf, uv_off, idx_buf, idx_off, idx_count) =
                             match source {
                                 TriSource::CachedMesh(id) => {
                                     let Some(m) = self.meshes.get(&id) else { continue };
                                     if m.idx_count == 0
+                                        || m.pos_bytes == 0
                                         || m.pos_buf.is_null()
-                                        || m.uv_buf.is_null()
                                         || m.idx_buf.is_null()
                                     {
                                         continue;
                                     }
-                                    (m.pos_buf, 0, m.uv_buf, 0, m.idx_buf, 0, m.idx_count)
+                                    if needs_uv && (m.uv_bytes == 0 || m.uv_buf.is_null()) {
+                                        continue;
+                                    }
+                                    let uv_b = if m.uv_bytes > 0 && !m.uv_buf.is_null() {
+                                        m.uv_buf
+                                    } else {
+                                        m.pos_buf
+                                    };
+                                    (m.pos_buf, 0, uv_b, 0, m.idx_buf, 0, m.idx_count)
                                 }
                                 TriSource::Inline {
                                     pos_offset,
@@ -2762,34 +3511,58 @@ impl GpuBackend for D3d11Backend {
                                     if idx_len == 0 || pos_len == 0 {
                                         continue;
                                     }
-                                    let pos_bytes = std::slice::from_raw_parts(
-                                        scratch.floats[pos_offset..].as_ptr() as *const u8,
-                                        pos_len * 4,
-                                    );
-                                    let idx_bytes = std::slice::from_raw_parts(
-                                        scratch.indices[idx_offset..].as_ptr() as *const u8,
-                                        idx_len * 4,
-                                    );
+                                    if needs_uv && uv_len == 0 {
+                                        continue;
+                                    }
+                                    let Some(pos_end) = pos_offset.checked_add(pos_len) else {
+                                        return false;
+                                    };
+                                    let Some(pos_slice) = scratch.floats.get(pos_offset..pos_end)
+                                    else {
+                                        return false;
+                                    };
+                                    let Some(pos_bytes) = f32_slice_as_bytes(pos_slice) else {
+                                        return false;
+                                    };
+                                    let Some(idx_end) = idx_offset.checked_add(idx_len) else {
+                                        return false;
+                                    };
+                                    let Some(idx_slice) = scratch.indices.get(idx_offset..idx_end)
+                                    else {
+                                        return false;
+                                    };
+                                    let Some(idx_bytes) = u32_slice_as_bytes(idx_slice) else {
+                                        return false;
+                                    };
+                                    let Ok(idx_count_u32) = u32::try_from(idx_len) else {
+                                        return false;
+                                    };
                                     let Some((pb, po)) = Self::upload_dynamic_buf(
                                         self.device,
                                         ctx,
                                         &mut self.inline_pos_vb,
                                         pos_bytes,
                                     ) else {
-                                        continue;
+                                        return false;
                                     };
                                     let (ub, uo) = if uv_len > 0 {
-                                        let uv_bytes = std::slice::from_raw_parts(
-                                            scratch.floats[uv_offset..].as_ptr() as *const u8,
-                                            uv_len * 4,
-                                        );
+                                        let Some(uv_end) = uv_offset.checked_add(uv_len) else {
+                                            return false;
+                                        };
+                                        let Some(uv_slice) = scratch.floats.get(uv_offset..uv_end)
+                                        else {
+                                            return false;
+                                        };
+                                        let Some(uv_bytes) = f32_slice_as_bytes(uv_slice) else {
+                                            return false;
+                                        };
                                         let Some(u) = Self::upload_dynamic_buf(
                                             self.device,
                                             ctx,
                                             &mut self.inline_uv_vb,
                                             uv_bytes,
                                         ) else {
-                                            continue;
+                                            return false;
                                         };
                                         u
                                     } else {
@@ -2801,9 +3574,9 @@ impl GpuBackend for D3d11Backend {
                                         &mut self.inline_idx_ib,
                                         idx_bytes,
                                     ) else {
-                                        continue;
+                                        return false;
                                     };
-                                    (pb, po, ub, uo, ib, io, idx_len as u32)
+                                    (pb, po, ub, uo, ib, io, idx_count_u32)
                                 }
                             };
 
@@ -2857,7 +3630,10 @@ impl GpuBackend for D3d11Backend {
                                 homography_inv,
                                 flip_y,
                             } => {
-                                let Some(se) = self.textures.get(&(surface_tex as u32)) else {
+                                let Some(surf_id) = u32::try_from(surface_tex).ok() else {
+                                    continue;
+                                };
+                                let Some(se) = self.textures.get(&surf_id) else {
                                     continue;
                                 };
                                 (
@@ -2919,15 +3695,10 @@ impl GpuBackend for D3d11Backend {
                             homog_row2: h2,
                         };
                         if !self.update_cb(&uni) {
-                            continue;
+                            return false;
                         }
 
-                        let sc = D3D11_RECT {
-                            left: scissor[0] as i32,
-                            top: scissor[1] as i32,
-                            right: (scissor[0] + scissor[2]) as i32,
-                            bottom: (scissor[1] + scissor[3]) as i32,
-                        };
+                        let sc = rect_to_d3d11(scissor);
                         rs_set_sc(ctx, 1, &sc);
                         rs_set_state(ctx, self.rs_states[cull_idx][usize::from(active_msaa)]);
                         om_set_blend(
@@ -2969,8 +3740,19 @@ impl GpuBackend for D3d11Backend {
                         {
                             continue;
                         }
+                        // Validate destination (including self-composite guard) BEFORE ensuring
+                        // snapshot or unbinding RTVs/SRVs.
+                        match dst {
+                            PassTarget::Root => {}
+                            PassTarget::Layer(d) => {
+                                if d == src_depth || d as usize >= self.layers.len() {
+                                    continue;
+                                }
+                            }
+                            PassTarget::Mask => continue,
+                        }
                         if !self.ensure_snapshot(draw_w, draw_h) {
-                            continue;
+                            return false;
                         }
 
                         // Unbind RTVs and SRVs before copying/resolving into `snapshot_tex`.
@@ -3050,9 +3832,6 @@ impl GpuBackend for D3d11Backend {
                                 }
                             }
                             PassTarget::Layer(d) => {
-                                if d as usize >= self.layers.len() {
-                                    continue;
-                                }
                                 let max_w = self.layers[d as usize].width.min(self.snapshot_w);
                                 let max_h = self.layers[d as usize].height.min(self.snapshot_h);
                                 let left = scissor[0].min(max_w);
@@ -3081,13 +3860,11 @@ impl GpuBackend for D3d11Backend {
                                     );
                                 }
                             }
-                            PassTarget::Mask => continue,
+                            PassTarget::Mask => unreachable!(),
                         }
 
                         active_pass = dst;
                         let Some((_, dsv, msaa)) = bind_pass(self, dst) else {
-                            self.unbind_ps_srvs();
-                            self.unbind_render_targets();
                             return false;
                         };
                         active_msaa = msaa;
@@ -3115,15 +3892,10 @@ impl GpuBackend for D3d11Backend {
                             screen_pad: [screen[0], screen[1], screen[2], 0.0],
                         };
                         if !self.update_cb(&uni) {
-                            continue;
+                            return false;
                         }
 
-                        let sc = D3D11_RECT {
-                            left: scissor[0] as i32,
-                            top: scissor[1] as i32,
-                            right: (scissor[0] + scissor[2]) as i32,
-                            bottom: (scissor[1] + scissor[3]) as i32,
-                        };
+                        let sc = rect_to_d3d11(scissor);
                         rs_set_sc(ctx, 1, &sc);
                         rs_set_state(ctx, self.rs_states[0][usize::from(active_msaa)]);
                         om_set_blend(ctx, self.blend_states[0][1], &blend_factor, 0xffffffff);
@@ -3150,17 +3922,28 @@ impl GpuBackend for D3d11Backend {
                         if seg_count == 0 {
                             continue;
                         }
-                        let seg_bytes = std::slice::from_raw_parts(
-                            scratch.floats[seg_offset..].as_ptr() as *const u8,
-                            seg_count * 16,
-                        );
+                        let Some(seg_floats) = seg_count.checked_mul(4) else {
+                            return false;
+                        };
+                        let Some(seg_end) = seg_offset.checked_add(seg_floats) else {
+                            return false;
+                        };
+                        let Some(seg_slice) = scratch.floats.get(seg_offset..seg_end) else {
+                            return false;
+                        };
+                        let Some(seg_bytes) = f32_slice_as_bytes(seg_slice) else {
+                            return false;
+                        };
+                        let Ok(seg_count_u32) = u32::try_from(seg_count) else {
+                            return false;
+                        };
                         let Some((vb, vo)) = Self::upload_dynamic_buf(
                             self.device,
                             ctx,
                             &mut self.inline_inst_vb,
                             seg_bytes,
                         ) else {
-                            continue;
+                            return false;
                         };
                         let uni = LineUniforms {
                             transform,
@@ -3170,19 +3953,14 @@ impl GpuBackend for D3d11Backend {
                             color_premul,
                         };
                         if !self.update_cb(&uni) {
-                            continue;
+                            return false;
                         }
                         let st_idx = if once_stencil && !active_dsv.is_null() {
                             5usize
                         } else {
                             0
                         };
-                        let sc = D3D11_RECT {
-                            left: scissor[0] as i32,
-                            top: scissor[1] as i32,
-                            right: (scissor[0] + scissor[2]) as i32,
-                            bottom: (scissor[1] + scissor[3]) as i32,
-                        };
+                        let sc = rect_to_d3d11(scissor);
                         rs_set_sc(ctx, 1, &sc);
                         rs_set_state(ctx, self.rs_states[0][usize::from(active_msaa)]);
                         om_set_blend(ctx, self.blend_states[1][1], &blend_factor, 0xffffffff);
@@ -3193,7 +3971,7 @@ impl GpuBackend for D3d11Backend {
                         ps_set_shader(ctx, self.ps_line, ptr::null(), 0);
                         let stride = 16u32;
                         ia_set_vb(ctx, 0, 1, &vb, &stride, &vo);
-                        draw_instanced(ctx, 4, seg_count as u32, 0, 0);
+                        draw_instanced(ctx, 4, seg_count_u32, 0, 0);
                     }
                     LowOp::DrawPoints {
                         pt_offset,
@@ -3209,17 +3987,28 @@ impl GpuBackend for D3d11Backend {
                         if pt_count == 0 {
                             continue;
                         }
-                        let pt_bytes = std::slice::from_raw_parts(
-                            scratch.floats[pt_offset..].as_ptr() as *const u8,
-                            pt_count * 8,
-                        );
+                        let Some(pt_floats) = pt_count.checked_mul(2) else {
+                            return false;
+                        };
+                        let Some(pt_end) = pt_offset.checked_add(pt_floats) else {
+                            return false;
+                        };
+                        let Some(pt_slice) = scratch.floats.get(pt_offset..pt_end) else {
+                            return false;
+                        };
+                        let Some(pt_bytes) = f32_slice_as_bytes(pt_slice) else {
+                            return false;
+                        };
+                        let Ok(pt_count_u32) = u32::try_from(pt_count) else {
+                            return false;
+                        };
                         let Some((vb, vo)) = Self::upload_dynamic_buf(
                             self.device,
                             ctx,
                             &mut self.inline_inst_vb,
                             pt_bytes,
                         ) else {
-                            continue;
+                            return false;
                         };
                         let uni = PointUniforms {
                             transform,
@@ -3232,19 +4021,14 @@ impl GpuBackend for D3d11Backend {
                             _pad: [0.0; 3],
                         };
                         if !self.update_cb(&uni) {
-                            continue;
+                            return false;
                         }
                         let st_idx = if once_stencil && !active_dsv.is_null() {
                             5usize
                         } else {
                             0
                         };
-                        let sc = D3D11_RECT {
-                            left: scissor[0] as i32,
-                            top: scissor[1] as i32,
-                            right: (scissor[0] + scissor[2]) as i32,
-                            bottom: (scissor[1] + scissor[3]) as i32,
-                        };
+                        let sc = rect_to_d3d11(scissor);
                         rs_set_sc(ctx, 1, &sc);
                         rs_set_state(ctx, self.rs_states[0][usize::from(active_msaa)]);
                         om_set_blend(ctx, self.blend_states[1][1], &blend_factor, 0xffffffff);
@@ -3255,14 +4039,14 @@ impl GpuBackend for D3d11Backend {
                         ps_set_shader(ctx, self.ps_point, ptr::null(), 0);
                         let stride = 8u32;
                         ia_set_vb(ctx, 0, 1, &vb, &stride, &vo);
-                        draw_instanced(ctx, 4, pt_count as u32, 0, 0);
+                        draw_instanced(ctx, 4, pt_count_u32, 0, 0);
                     }
                 }
             }
 
             let _ = active_pass;
 
-            // Unbind RTVs & SRVs before final resolve/downsample and before returning to host.
+            // Unbind RTVs & SRVs before final resolve/downsample (state guard restores host state).
             ps_set_srvs(ctx, 0, 3, null_srvs.as_ptr());
             om_set_rt(ctx, 0, ptr::null(), ptr::null_mut());
 
@@ -3283,8 +4067,8 @@ impl GpuBackend for D3d11Backend {
                 let rtv = target.resolve_rtv;
                 om_set_rt(ctx, 1, &rtv, ptr::null_mut());
                 clear_rtv(ctx, rtv, &zero_rgba);
-                let out_w = width.max(1);
-                let out_h = height.max(1);
+                let out_w = width;
+                let out_h = height;
                 let ds_vp = D3D11_VIEWPORT {
                     TopLeftX: 0.0,
                     TopLeftY: 0.0,
@@ -3293,12 +4077,7 @@ impl GpuBackend for D3d11Backend {
                     MinDepth: 0.0,
                     MaxDepth: 1.0,
                 };
-                let ds_sc = D3D11_RECT {
-                    left: 0,
-                    top: 0,
-                    right: out_w as i32,
-                    bottom: out_h as i32,
-                };
+                let ds_sc = rect_to_d3d11([0, 0, out_w, out_h]);
                 rs_set_vp(ctx, 1, &ds_vp);
                 rs_set_sc(ctx, 1, &ds_sc);
                 rs_set_state(ctx, self.rs_states[0][0]);
@@ -3315,15 +4094,14 @@ impl GpuBackend for D3d11Backend {
                     ],
                     _pad: [0.0; 2],
                 };
-                if self.update_cb(&uni) {
-                    let srvs = [target.ssaa_srv, self.dummy_srv, self.dummy_srv];
-                    ps_set_srvs(ctx, 0, 3, srvs.as_ptr());
-                    let samps = [linear_samp, linear_samp];
-                    ps_set_samplers(ctx, 0, 2, samps.as_ptr());
-                    draw(ctx, 3, 0);
+                if !self.update_cb(&uni) {
+                    return false;
                 }
-                ps_set_srvs(ctx, 0, 3, null_srvs.as_ptr());
-                om_set_rt(ctx, 0, ptr::null(), ptr::null_mut());
+                let srvs = [target.ssaa_srv, self.dummy_srv, self.dummy_srv];
+                ps_set_srvs(ctx, 0, 3, srvs.as_ptr());
+                let samps = [linear_samp, linear_samp];
+                ps_set_samplers(ctx, 0, 2, samps.as_ptr());
+                draw(ctx, 3, 0);
             }
 
             !self.is_device_removed()
@@ -3336,8 +4114,9 @@ mod tests {
     use super::*;
     use crate::gpu::{
         software::SoftwareBackend, GpuEngine, CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP,
-        CMD_FILL_BATCH, CMD_LINE_BATCH, CMD_POINT_BATCH, CMD_TEXTURE_QUAD, LEAF_FLAG_INVERT_MASK,
-        PIXEL_RGBA8_PREMUL, PIXEL_RGBA8_STRAIGHT, QUAD_FLAG_NEAREST_MAG,
+        CMD_FILL_BATCH, CMD_LINE_BATCH, CMD_POINT_BATCH, CMD_POLYLINE_BATCH, CMD_TEXTURE_QUAD,
+        LEAF_FLAG_CULL_BACKFACES, LEAF_FLAG_INVERT_MASK, PIXEL_RGBA8_PREMUL, PIXEL_RGBA8_STRAIGHT,
+        QUAD_FLAG_NEAREST_MAG,
     };
 
     fn push_leaf(
@@ -3952,6 +4731,774 @@ mod tests {
                 );
             }
         }
+
+        d3d.backend.destroy_target(d3d_tgt);
+        sw.backend.destroy_target(sw_tgt);
+    }
+
+    #[test]
+    fn d3d11_host_context_state_preserved_and_active_stages_cleared() {
+        #[repr(C)]
+        struct D3D11_QUERY_DESC {
+            Query: u32,
+            MiscFlags: u32,
+        }
+
+        unsafe {
+            let (device, context) =
+                create_standalone_d3d11_device().expect("create host D3D11 device");
+
+            // Verify deferred context is rejected by `D3d11Backend::new`.
+            let create_deferred: unsafe extern "system" fn(
+                *mut c_void,
+                u32,
+                *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 27));
+            let mut deferred_ctx: *mut c_void = ptr::null_mut();
+            let hr = create_deferred(device, 0, &mut deferred_ctx);
+            assert!(hr >= 0 && !deferred_ctx.is_null(), "CreateDeferredContext failed");
+            assert!(
+                D3d11Backend::new(device as u64, deferred_ctx as u64).is_err(),
+                "D3d11Backend::new must reject deferred contexts"
+            );
+            com_release(deferred_ctx);
+
+            // Compile a sentinel GS that drops all primitives, plus minimal VS/PS for host state.
+            let d3d_compile = get_d3d_compile().expect("d3dcompiler_47.dll must be available");
+            let sentinel_hlsl = b"
+                struct V { float4 p : SV_Position; };
+                V vs_sentinel(float2 pos : POSITION) { V o; o.p = float4(pos, 0.0, 1.0); return o; }
+                float4 ps_sentinel(V i) : SV_Target0 { return float4(1.0, 0.0, 1.0, 1.0); }
+                [maxvertexcount(1)]
+                void gs_drop(triangle V input[3], inout TriangleStream<V> stream) {}
+            ";
+            let compile_stage = |entry: &CStr, profile: &CStr| -> Vec<u8> {
+                let mut code: *mut c_void = ptr::null_mut();
+                let mut err: *mut c_void = ptr::null_mut();
+                let hr = d3d_compile(
+                    sentinel_hlsl.as_ptr() as *const c_void,
+                    sentinel_hlsl.len(),
+                    c"sentinel.hlsl".as_ptr(),
+                    ptr::null(),
+                    ptr::null(),
+                    entry.as_ptr(),
+                    profile.as_ptr(),
+                    0,
+                    0,
+                    &mut code,
+                    &mut err,
+                );
+                com_release(err);
+                assert!(hr >= 0 && !code.is_null(), "compile sentinel {entry:?} failed: 0x{:08x}", hr as u32);
+                let (p, n) = blob_bytes(code);
+                assert!(!p.is_null() && n > 0);
+                let out = std::slice::from_raw_parts(p as *const u8, n).to_vec();
+                com_release(code);
+                out
+            };
+            let vs_bc = compile_stage(c"vs_sentinel", c"vs_5_0");
+            let ps_bc = compile_stage(c"ps_sentinel", c"ps_5_0");
+            let gs_bc = compile_stage(c"gs_drop", c"gs_5_0");
+
+            let create_vs: unsafe extern "system" fn(
+                *mut c_void, *const c_void, usize, *mut c_void, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 12));
+            let create_gs: unsafe extern "system" fn(
+                *mut c_void, *const c_void, usize, *mut c_void, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 13));
+            let create_ps: unsafe extern "system" fn(
+                *mut c_void, *const c_void, usize, *mut c_void, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 15));
+            let create_il: unsafe extern "system" fn(
+                *mut c_void, *const D3D11_INPUT_ELEMENT_DESC, u32, *const c_void, usize, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 11));
+            let create_buf: unsafe extern "system" fn(
+                *mut c_void, *const D3D11_BUFFER_DESC, *const D3D11_SUBRESOURCE_DATA, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 3));
+            let create_tex: unsafe extern "system" fn(
+                *mut c_void, *const D3D11_TEXTURE2D_DESC, *const D3D11_SUBRESOURCE_DATA, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 5));
+            let create_srv: unsafe extern "system" fn(
+                *mut c_void, *mut c_void, *const c_void, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 7));
+            let create_rtv: unsafe extern "system" fn(
+                *mut c_void, *mut c_void, *const c_void, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 9));
+            let create_dsv: unsafe extern "system" fn(
+                *mut c_void, *mut c_void, *const c_void, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 10));
+            let create_bs: unsafe extern "system" fn(
+                *mut c_void, *const D3D11_BLEND_DESC, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 20));
+            let create_ds: unsafe extern "system" fn(
+                *mut c_void, *const D3D11_DEPTH_STENCIL_DESC, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 21));
+            let create_rs: unsafe extern "system" fn(
+                *mut c_void, *const D3D11_RASTERIZER_DESC, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 22));
+            let create_samp: unsafe extern "system" fn(
+                *mut c_void, *const D3D11_SAMPLER_DESC, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 23));
+            let create_pred: unsafe extern "system" fn(
+                *mut c_void, *const D3D11_QUERY_DESC, *mut *mut c_void,
+            ) -> HRESULT = std::mem::transmute(vtable_slot(device, 25));
+
+            let mut sentinel_vs = ptr::null_mut();
+            let mut sentinel_ps = ptr::null_mut();
+            let mut sentinel_gs = ptr::null_mut();
+            assert!(create_vs(device, vs_bc.as_ptr() as _, vs_bc.len(), ptr::null_mut(), &mut sentinel_vs) >= 0);
+            assert!(create_ps(device, ps_bc.as_ptr() as _, ps_bc.len(), ptr::null_mut(), &mut sentinel_ps) >= 0);
+            assert!(create_gs(device, gs_bc.as_ptr() as _, gs_bc.len(), ptr::null_mut(), &mut sentinel_gs) >= 0);
+
+            let il_elem = D3D11_INPUT_ELEMENT_DESC {
+                SemanticName: c"POSITION".as_ptr(),
+                SemanticIndex: 0,
+                Format: DXGI_FORMAT_R32G32_FLOAT,
+                InputSlot: 0,
+                AlignedByteOffset: 0,
+                InputSlotClass: 0,
+                InstanceDataStepRate: 0,
+            };
+            let mut sentinel_il = ptr::null_mut();
+            assert!(create_il(device, &il_elem, 1, vs_bc.as_ptr() as _, vs_bc.len(), &mut sentinel_il) >= 0);
+
+            let mut sentinel_rt_tex = ptr::null_mut();
+            let mut sentinel_rtv = ptr::null_mut();
+            let rt_desc = D3D11_TEXTURE2D_DESC {
+                Width: 16, Height: 16, MipLevels: 1, ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_RENDER_TARGET,
+                CPUAccessFlags: 0, MiscFlags: 0,
+            };
+            assert!(create_tex(device, &rt_desc, ptr::null(), &mut sentinel_rt_tex) >= 0);
+            assert!(create_rtv(device, sentinel_rt_tex, ptr::null(), &mut sentinel_rtv) >= 0);
+
+            let mut sentinel_ds_tex = ptr::null_mut();
+            let mut sentinel_dsv = ptr::null_mut();
+            let ds_tex_desc = D3D11_TEXTURE2D_DESC {
+                Width: 16, Height: 16, MipLevels: 1, ArraySize: 1,
+                Format: DXGI_FORMAT_D24_UNORM_S8_UINT,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_DEPTH_STENCIL,
+                CPUAccessFlags: 0, MiscFlags: 0,
+            };
+            assert!(create_tex(device, &ds_tex_desc, ptr::null(), &mut sentinel_ds_tex) >= 0);
+            assert!(create_dsv(device, sentinel_ds_tex, ptr::null(), &mut sentinel_dsv) >= 0);
+
+            let mut sentinel_srv_tex = ptr::null_mut();
+            let mut sentinel_srv = ptr::null_mut();
+            let srv_tex_desc = D3D11_TEXTURE2D_DESC {
+                Width: 8, Height: 8, MipLevels: 1, ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_SHADER_RESOURCE,
+                CPUAccessFlags: 0, MiscFlags: 0,
+            };
+            assert!(create_tex(device, &srv_tex_desc, ptr::null(), &mut sentinel_srv_tex) >= 0);
+            assert!(create_srv(device, sentinel_srv_tex, ptr::null(), &mut sentinel_srv) >= 0);
+
+            let mut sentinel_vb0 = ptr::null_mut();
+            let mut sentinel_vb1 = ptr::null_mut();
+            let mut sentinel_ib = ptr::null_mut();
+            let mut sentinel_cb = ptr::null_mut();
+            let vb_desc = D3D11_BUFFER_DESC {
+                ByteWidth: 64, Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_VERTEX_BUFFER, CPUAccessFlags: 0, MiscFlags: 0, StructureByteStride: 0,
+            };
+            let ib_desc = D3D11_BUFFER_DESC {
+                ByteWidth: 64, Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_INDEX_BUFFER, CPUAccessFlags: 0, MiscFlags: 0, StructureByteStride: 0,
+            };
+            let cb_desc = D3D11_BUFFER_DESC {
+                ByteWidth: 64, Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_CONSTANT_BUFFER, CPUAccessFlags: 0, MiscFlags: 0, StructureByteStride: 0,
+            };
+            assert!(create_buf(device, &vb_desc, ptr::null(), &mut sentinel_vb0) >= 0);
+            assert!(create_buf(device, &vb_desc, ptr::null(), &mut sentinel_vb1) >= 0);
+            assert!(create_buf(device, &ib_desc, ptr::null(), &mut sentinel_ib) >= 0);
+            assert!(create_buf(device, &cb_desc, ptr::null(), &mut sentinel_cb) >= 0);
+
+            let rt_blend = D3D11_RENDER_TARGET_BLEND_DESC {
+                BlendEnable: 1, SrcBlend: 2, DestBlend: 6, BlendOp: 1,
+                SrcBlendAlpha: 2, DestBlendAlpha: 6, BlendOpAlpha: 1, RenderTargetWriteMask: 0x0f,
+            };
+            let bd = D3D11_BLEND_DESC {
+                AlphaToCoverageEnable: 0, IndependentBlendEnable: 0, RenderTarget: [rt_blend; 8],
+            };
+            let mut sentinel_bs = ptr::null_mut();
+            assert!(create_bs(device, &bd, &mut sentinel_bs) >= 0);
+
+            let op = D3D11_DEPTH_STENCILOP_DESC {
+                StencilFailOp: 1, StencilDepthFailOp: 1, StencilPassOp: 1, StencilFunc: 8,
+            };
+            let dsd = D3D11_DEPTH_STENCIL_DESC {
+                DepthEnable: 0, DepthWriteMask: 0, DepthFunc: 8,
+                StencilEnable: 1, StencilReadMask: 0xff, StencilWriteMask: 0xff,
+                FrontFace: op, BackFace: op,
+            };
+            let mut sentinel_ds = ptr::null_mut();
+            assert!(create_ds(device, &dsd, &mut sentinel_ds) >= 0);
+
+            let rd = D3D11_RASTERIZER_DESC {
+                FillMode: 3, CullMode: 1, FrontCounterClockwise: 0,
+                DepthBias: 0, DepthBiasClamp: 0.0, SlopeScaledDepthBias: 0.0,
+                DepthClipEnable: 1, ScissorEnable: 0, MultisampleEnable: 0, AntialiasedLineEnable: 0,
+            };
+            let mut sentinel_rs = ptr::null_mut();
+            assert!(create_rs(device, &rd, &mut sentinel_rs) >= 0);
+
+            let sd = D3D11_SAMPLER_DESC {
+                Filter: 0x15, AddressU: 1, AddressV: 1, AddressW: 1,
+                MipLODBias: 0.0, MaxAnisotropy: 1, ComparisonFunc: 1,
+                BorderColor: [0.0; 4], MinLOD: 0.0, MaxLOD: 3.402823e38,
+            };
+            let mut sentinel_samp = ptr::null_mut();
+            assert!(create_samp(device, &sd, &mut sentinel_samp) >= 0);
+
+            let qd = D3D11_QUERY_DESC { Query: 5 /* D3D11_QUERY_OCCLUSION_PREDICATE */, MiscFlags: 0 };
+            let mut sentinel_pred = ptr::null_mut();
+            assert!(create_pred(device, &qd, &mut sentinel_pred) >= 0);
+
+            // Bind all sentinel state on the host context.
+            let sentinel_vp = D3D11_VIEWPORT {
+                TopLeftX: 1.0, TopLeftY: 2.0, Width: 13.0, Height: 14.0, MinDepth: 0.25, MaxDepth: 0.75,
+            };
+            let sentinel_sc = D3D11_RECT { left: 3, top: 4, right: 11, bottom: 12 };
+            let sentinel_bf = [0.25f32, 0.5, 0.75, 1.0];
+            let sentinel_mask = 0x5555_5555u32;
+            let sentinel_sref = 42u32;
+            let sentinel_topo = 2u32; // D3D_PRIMITIVE_TOPOLOGY_LINELIST
+            let sentinel_strides = [12u32, 16u32];
+            let sentinel_offsets = [4u32, 8u32];
+            let sentinel_vbs = [sentinel_vb0, sentinel_vb1];
+            let sentinel_srvs = [sentinel_srv, sentinel_srv, sentinel_srv];
+            let sentinel_samps = [sentinel_samp, sentinel_samp];
+
+            let vs_set_cb: unsafe extern "system" fn(*mut c_void, u32, u32, *const *mut c_void) =
+                std::mem::transmute(vtable_slot(context, 7));
+            let ps_set_srvs: unsafe extern "system" fn(*mut c_void, u32, u32, *const *mut c_void) =
+                std::mem::transmute(vtable_slot(context, 8));
+            let ps_set_shader: unsafe extern "system" fn(*mut c_void, *mut c_void, *const *mut c_void, u32) =
+                std::mem::transmute(vtable_slot(context, 9));
+            let ps_set_samps: unsafe extern "system" fn(*mut c_void, u32, u32, *const *mut c_void) =
+                std::mem::transmute(vtable_slot(context, 10));
+            let vs_set_shader: unsafe extern "system" fn(*mut c_void, *mut c_void, *const *mut c_void, u32) =
+                std::mem::transmute(vtable_slot(context, 11));
+            let ps_set_cb: unsafe extern "system" fn(*mut c_void, u32, u32, *const *mut c_void) =
+                std::mem::transmute(vtable_slot(context, 16));
+            let ia_set_il: unsafe extern "system" fn(*mut c_void, *mut c_void) =
+                std::mem::transmute(vtable_slot(context, 17));
+            let ia_set_vb: unsafe extern "system" fn(*mut c_void, u32, u32, *const *mut c_void, *const u32, *const u32) =
+                std::mem::transmute(vtable_slot(context, 18));
+            let ia_set_ib: unsafe extern "system" fn(*mut c_void, *mut c_void, u32, u32) =
+                std::mem::transmute(vtable_slot(context, 19));
+            let gs_set_shader: unsafe extern "system" fn(*mut c_void, *mut c_void, *const *mut c_void, u32) =
+                std::mem::transmute(vtable_slot(context, 23));
+            let ia_set_topo: unsafe extern "system" fn(*mut c_void, u32) =
+                std::mem::transmute(vtable_slot(context, 24));
+            let set_pred: unsafe extern "system" fn(*mut c_void, *mut c_void, BOOL) =
+                std::mem::transmute(vtable_slot(context, 30));
+            let om_set_rt: unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void, *mut c_void) =
+                std::mem::transmute(vtable_slot(context, 33));
+            let om_set_bs: unsafe extern "system" fn(*mut c_void, *mut c_void, *const [f32; 4], u32) =
+                std::mem::transmute(vtable_slot(context, 35));
+            let om_set_ds: unsafe extern "system" fn(*mut c_void, *mut c_void, u32) =
+                std::mem::transmute(vtable_slot(context, 36));
+            let rs_set_state: unsafe extern "system" fn(*mut c_void, *mut c_void) =
+                std::mem::transmute(vtable_slot(context, 43));
+            let rs_set_vp: unsafe extern "system" fn(*mut c_void, u32, *const D3D11_VIEWPORT) =
+                std::mem::transmute(vtable_slot(context, 44));
+            let rs_set_sc: unsafe extern "system" fn(*mut c_void, u32, *const D3D11_RECT) =
+                std::mem::transmute(vtable_slot(context, 45));
+
+            om_set_rt(context, 1, &sentinel_rtv, sentinel_dsv);
+            om_set_bs(context, sentinel_bs, &sentinel_bf, sentinel_mask);
+            om_set_ds(context, sentinel_ds, sentinel_sref);
+            rs_set_state(context, sentinel_rs);
+            rs_set_vp(context, 1, &sentinel_vp);
+            rs_set_sc(context, 1, &sentinel_sc);
+            ia_set_il(context, sentinel_il);
+            ia_set_topo(context, sentinel_topo);
+            ia_set_vb(context, 0, 2, sentinel_vbs.as_ptr(), sentinel_strides.as_ptr(), sentinel_offsets.as_ptr());
+            ia_set_ib(context, sentinel_ib, DXGI_FORMAT_R32_UINT, 4);
+            vs_set_shader(context, sentinel_vs, ptr::null(), 0);
+            ps_set_shader(context, sentinel_ps, ptr::null(), 0);
+            gs_set_shader(context, sentinel_gs, ptr::null(), 0);
+            vs_set_cb(context, 0, 1, &sentinel_cb);
+            ps_set_cb(context, 0, 1, &sentinel_cb);
+            ps_set_srvs(context, 0, 3, sentinel_srvs.as_ptr());
+            ps_set_samps(context, 0, 2, sentinel_samps.as_ptr());
+            set_pred(context, sentinel_pred, 1);
+
+            // Create backend & render a full frame while host GS (`gs_drop`) and predication are active.
+            let backend = D3d11Backend::new(device as u64, context as u64)
+                .expect("shared D3d11Backend::new");
+            let mut d3d = GpuEngine::new(backend);
+            let red = [230u8, 30, 50, 255].repeat(16);
+            let tex = d3d
+                .upload_texture(Some(&red), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
+                .unwrap();
+            let pos = [0.0f32, 0.0, 32.0, 0.0, 0.0, 32.0, 32.0, 32.0];
+            let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let idx = [0u32, 2, 1, 1, 2, 3];
+            assert!(d3d.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx)));
+            let mut tgt = d3d.backend.create_target().unwrap();
+            let _ = d3d.backend.ensure_target(&mut tgt, 32, 32, 0, 1).unwrap();
+
+            let mut cmds = Vec::new();
+            push_leaf(&mut cmds, 1, tex, 0, 0, 1.0, &[]);
+            assert!(d3d.draw_canvas_scene(&mut tgt, 1, 32, 32, [1.0, 0.0, 1.0, 0.0], &cmds));
+
+            // If active host `gs_drop` was NOT cleared, triangles would have been dropped!
+            let mut out = vec![0u8; 32 * 32 * 4];
+            assert!(d3d.backend.read_target_pixels(&mut tgt, 32, 32, &mut out));
+            let center = (16 * 32 + 16) * 4;
+            assert_eq!(&out[center..center + 4], &[230, 30, 50, 255]);
+
+            // Verify every single host context state was restored identically.
+            let verify_host_state = |label: &str| {
+                let mut got_rtvs = [ptr::null_mut(); 8];
+                let mut got_dsv = ptr::null_mut();
+                let om_get_rt: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void, *mut *mut c_void) =
+                    std::mem::transmute(vtable_slot(context, 89));
+                om_get_rt(context, 8, got_rtvs.as_mut_ptr(), &mut got_dsv);
+                assert_eq!(got_rtvs[0], sentinel_rtv, "{label}: RTV0 mismatch");
+                assert_eq!(got_dsv, sentinel_dsv, "{label}: DSV mismatch");
+                for &r in &got_rtvs { com_release(r); }
+                com_release(got_dsv);
+
+                let mut got_bs = ptr::null_mut();
+                let mut got_bf = [0.0f32; 4];
+                let mut got_mask = 0u32;
+                let om_get_bs: unsafe extern "system" fn(*mut c_void, *mut *mut c_void, *mut [f32; 4], *mut u32) =
+                    std::mem::transmute(vtable_slot(context, 91));
+                om_get_bs(context, &mut got_bs, &mut got_bf, &mut got_mask);
+                assert_eq!(got_bs, sentinel_bs, "{label}: blend state mismatch");
+                assert_eq!(got_bf, sentinel_bf, "{label}: blend factor mismatch");
+                assert_eq!(got_mask, sentinel_mask, "{label}: sample mask mismatch");
+                com_release(got_bs);
+
+                let mut got_ds = ptr::null_mut();
+                let mut got_sref = 0u32;
+                let om_get_ds: unsafe extern "system" fn(*mut c_void, *mut *mut c_void, *mut u32) =
+                    std::mem::transmute(vtable_slot(context, 92));
+                om_get_ds(context, &mut got_ds, &mut got_sref);
+                assert_eq!(got_ds, sentinel_ds, "{label}: depth-stencil state mismatch");
+                assert_eq!(got_sref, sentinel_sref, "{label}: stencil ref mismatch");
+                com_release(got_ds);
+
+                let mut got_rs = ptr::null_mut();
+                let rs_get_state: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) =
+                    std::mem::transmute(vtable_slot(context, 94));
+                rs_get_state(context, &mut got_rs);
+                assert_eq!(got_rs, sentinel_rs, "{label}: rasterizer state mismatch");
+                com_release(got_rs);
+
+                let mut num_vp = 16u32;
+                let mut vps: [D3D11_VIEWPORT; 16] = std::mem::zeroed();
+                let rs_get_vp: unsafe extern "system" fn(*mut c_void, *mut u32, *mut D3D11_VIEWPORT) =
+                    std::mem::transmute(vtable_slot(context, 95));
+                rs_get_vp(context, &mut num_vp, vps.as_mut_ptr());
+                assert_eq!(num_vp, 1, "{label}: viewport count mismatch");
+                assert_eq!(vps[0].TopLeftX, sentinel_vp.TopLeftX);
+                assert_eq!(vps[0].TopLeftY, sentinel_vp.TopLeftY);
+                assert_eq!(vps[0].Width, sentinel_vp.Width);
+                assert_eq!(vps[0].Height, sentinel_vp.Height);
+                assert_eq!(vps[0].MinDepth, sentinel_vp.MinDepth);
+                assert_eq!(vps[0].MaxDepth, sentinel_vp.MaxDepth);
+
+                let mut num_sc = 16u32;
+                let mut scs: [D3D11_RECT; 16] = std::mem::zeroed();
+                let rs_get_sc: unsafe extern "system" fn(*mut c_void, *mut u32, *mut D3D11_RECT) =
+                    std::mem::transmute(vtable_slot(context, 96));
+                rs_get_sc(context, &mut num_sc, scs.as_mut_ptr());
+                assert_eq!(num_sc, 1, "{label}: scissor count mismatch");
+                assert_eq!(scs[0].left, sentinel_sc.left);
+                assert_eq!(scs[0].top, sentinel_sc.top);
+                assert_eq!(scs[0].right, sentinel_sc.right);
+                assert_eq!(scs[0].bottom, sentinel_sc.bottom);
+
+                let mut got_il = ptr::null_mut();
+                let ia_get_il: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) =
+                    std::mem::transmute(vtable_slot(context, 78));
+                ia_get_il(context, &mut got_il);
+                assert_eq!(got_il, sentinel_il, "{label}: input layout mismatch");
+                com_release(got_il);
+
+                let mut got_topo = 0u32;
+                let ia_get_topo: unsafe extern "system" fn(*mut c_void, *mut u32) =
+                    std::mem::transmute(vtable_slot(context, 83));
+                ia_get_topo(context, &mut got_topo);
+                assert_eq!(got_topo, sentinel_topo, "{label}: topology mismatch");
+
+                let mut got_vbs = [ptr::null_mut(); 2];
+                let mut got_strides = [0u32; 2];
+                let mut got_offsets = [0u32; 2];
+                let ia_get_vb: unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void, *mut u32, *mut u32) =
+                    std::mem::transmute(vtable_slot(context, 79));
+                ia_get_vb(context, 0, 2, got_vbs.as_mut_ptr(), got_strides.as_mut_ptr(), got_offsets.as_mut_ptr());
+                assert_eq!(got_vbs, sentinel_vbs, "{label}: VBs mismatch");
+                assert_eq!(got_strides, sentinel_strides, "{label}: VB strides mismatch");
+                assert_eq!(got_offsets, sentinel_offsets, "{label}: VB offsets mismatch");
+                for &b in &got_vbs { com_release(b); }
+
+                let mut got_ib = ptr::null_mut();
+                let mut got_ib_fmt = 0u32;
+                let mut got_ib_off = 0u32;
+                let ia_get_ib: unsafe extern "system" fn(*mut c_void, *mut *mut c_void, *mut u32, *mut u32) =
+                    std::mem::transmute(vtable_slot(context, 80));
+                ia_get_ib(context, &mut got_ib, &mut got_ib_fmt, &mut got_ib_off);
+                assert_eq!(got_ib, sentinel_ib, "{label}: IB mismatch");
+                assert_eq!(got_ib_fmt, DXGI_FORMAT_R32_UINT, "{label}: IB format mismatch");
+                assert_eq!(got_ib_off, 4, "{label}: IB offset mismatch");
+                com_release(got_ib);
+
+                let mut got_vs = ptr::null_mut();
+                let vs_get: unsafe extern "system" fn(*mut c_void, *mut *mut c_void, *mut *mut c_void, *mut u32) =
+                    std::mem::transmute(vtable_slot(context, 76));
+                vs_get(context, &mut got_vs, ptr::null_mut(), ptr::null_mut());
+                assert_eq!(got_vs, sentinel_vs, "{label}: VS mismatch");
+                com_release(got_vs);
+
+                let mut got_ps = ptr::null_mut();
+                let ps_get: unsafe extern "system" fn(*mut c_void, *mut *mut c_void, *mut *mut c_void, *mut u32) =
+                    std::mem::transmute(vtable_slot(context, 74));
+                ps_get(context, &mut got_ps, ptr::null_mut(), ptr::null_mut());
+                assert_eq!(got_ps, sentinel_ps, "{label}: PS mismatch");
+                com_release(got_ps);
+
+                let mut got_gs = ptr::null_mut();
+                let gs_get: unsafe extern "system" fn(*mut c_void, *mut *mut c_void, *mut *mut c_void, *mut u32) =
+                    std::mem::transmute(vtable_slot(context, 82));
+                gs_get(context, &mut got_gs, ptr::null_mut(), ptr::null_mut());
+                assert_eq!(got_gs, sentinel_gs, "{label}: GS mismatch");
+                com_release(got_gs);
+
+                let mut got_vcb = ptr::null_mut();
+                let vs_get_cb: unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) =
+                    std::mem::transmute(vtable_slot(context, 72));
+                vs_get_cb(context, 0, 1, &mut got_vcb);
+                assert_eq!(got_vcb, sentinel_cb, "{label}: VS CB0 mismatch");
+                com_release(got_vcb);
+
+                let mut got_pcb = ptr::null_mut();
+                let ps_get_cb: unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) =
+                    std::mem::transmute(vtable_slot(context, 77));
+                ps_get_cb(context, 0, 1, &mut got_pcb);
+                assert_eq!(got_pcb, sentinel_cb, "{label}: PS CB0 mismatch");
+                com_release(got_pcb);
+
+                let mut got_srvs = [ptr::null_mut(); 3];
+                let ps_get_srvs: unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) =
+                    std::mem::transmute(vtable_slot(context, 73));
+                ps_get_srvs(context, 0, 3, got_srvs.as_mut_ptr());
+                assert_eq!(got_srvs, sentinel_srvs, "{label}: PS SRVs mismatch");
+                for &s in &got_srvs { com_release(s); }
+
+                let mut got_samps = [ptr::null_mut(); 2];
+                let ps_get_samps: unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) =
+                    std::mem::transmute(vtable_slot(context, 75));
+                ps_get_samps(context, 0, 2, got_samps.as_mut_ptr());
+                assert_eq!(got_samps, sentinel_samps, "{label}: PS samplers mismatch");
+                for &s in &got_samps { com_release(s); }
+
+                let mut got_pred = ptr::null_mut();
+                let mut got_pval: BOOL = 0;
+                let get_pred: unsafe extern "system" fn(*mut c_void, *mut *mut c_void, *mut BOOL) =
+                    std::mem::transmute(vtable_slot(context, 86));
+                get_pred(context, &mut got_pred, &mut got_pval);
+                assert_eq!(got_pred, sentinel_pred, "{label}: predication mismatch");
+                assert_eq!(got_pval, 1, "{label}: predicate value mismatch");
+                com_release(got_pred);
+            };
+
+            verify_host_state("after execute_frame");
+
+            // Resize target, destroy target, and drop backend: host state must still remain untouched.
+            let _ = d3d.backend.ensure_target(&mut tgt, 96, 96, 0, 1).unwrap();
+            verify_host_state("after ensure_target resize");
+
+            d3d.backend.destroy_target(tgt);
+            verify_host_state("after destroy_target");
+
+            drop(d3d);
+            verify_host_state("after backend Drop");
+
+            // Clear host context state and release all sentinel COM objects.
+            let clear_state: unsafe extern "system" fn(*mut c_void) =
+                std::mem::transmute(vtable_slot(context, 110));
+            clear_state(context);
+            com_release(sentinel_pred);
+            com_release(sentinel_samp);
+            com_release(sentinel_rs);
+            com_release(sentinel_ds);
+            com_release(sentinel_bs);
+            com_release(sentinel_cb);
+            com_release(sentinel_ib);
+            com_release(sentinel_vb1);
+            com_release(sentinel_vb0);
+            com_release(sentinel_srv);
+            com_release(sentinel_srv_tex);
+            com_release(sentinel_dsv);
+            com_release(sentinel_ds_tex);
+            com_release(sentinel_rtv);
+            com_release(sentinel_rt_tex);
+            com_release(sentinel_il);
+            com_release(sentinel_gs);
+            com_release(sentinel_ps);
+            com_release(sentinel_vs);
+            com_release(context);
+            com_release(device);
+        }
+    }
+
+    #[test]
+    fn d3d11_polyline_batch_once_stencil_and_nested_isolated_groups_match_software() {
+        let backend = D3d11Backend::new(0, 0).expect("D3d11Backend::new(0, 0)");
+        let mut d3d = GpuEngine::new(backend);
+        let mut sw = GpuEngine::new(SoftwareBackend::new());
+
+        let base_px = [40u8, 60, 90, 255].repeat(16);
+        let outer_px = [210u8, 80, 60, 200].repeat(16);
+        let inner_px = [60u8, 180, 220, 190].repeat(16);
+
+        let d3d_base = d3d.upload_texture(Some(&base_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+        let d3d_outer = d3d.upload_texture(Some(&outer_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+        let d3d_inner = d3d.upload_texture(Some(&inner_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+
+        let sw_base = sw.upload_texture(Some(&base_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+        let sw_outer = sw.upload_texture(Some(&outer_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+        let sw_inner = sw.upload_texture(Some(&inner_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+
+        let pos = [0.0f32, 0.0, 64.0, 0.0, 0.0, 64.0, 64.0, 64.0];
+        let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let idx = [0u32, 2, 1, 1, 2, 3];
+        assert!(d3d.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx)));
+        assert!(sw.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx)));
+
+        let mut d3d_tgt = d3d.backend.create_target().unwrap();
+        let mut sw_tgt = sw.backend.create_target().unwrap();
+        let _ = d3d.backend.ensure_target(&mut d3d_tgt, 64, 64, 0, 1).unwrap();
+        let _ = sw.backend.ensure_target(&mut sw_tgt, 64, 64, 0, 1).unwrap();
+
+        // Nested isolated groups (`Layer(1)` -> `Layer(0)` -> `Root`) + `CMD_POLYLINE_BATCH` (`once_stencil = true`)
+        let build = |tb: u32, to: u32, ti: u32| {
+            let mut cmds = Vec::new();
+            push_leaf(&mut cmds, 1, tb, 0, 0, 1.0, &[]);
+            // Outer isolated group (Layer 0, Screen blend)
+            cmds.push(CMD_BEGIN_GROUP);
+            cmds.push(10); // Screen
+            cmds.push(0);
+            cmds.push(0);
+            cmds.push(0.9f32.to_bits());
+            cmds.extend_from_slice(&[1.0f32.to_bits(); 3]);
+            cmds.extend_from_slice(&[0.0f32.to_bits(); 3]);
+            cmds.push(0);
+            push_leaf(&mut cmds, 1, to, 0, 0, 1.0, &[]);
+            // Inner isolated group (Layer 1, Overlay blend -> composites into Layer 0!)
+            cmds.push(CMD_BEGIN_GROUP);
+            cmds.push(12); // Overlay
+            cmds.push(0);
+            cmds.push(0);
+            cmds.push(0.8f32.to_bits());
+            cmds.extend_from_slice(&[1.0f32.to_bits(); 3]);
+            cmds.extend_from_slice(&[0.0f32.to_bits(); 3]);
+            cmds.push(0);
+            push_leaf(&mut cmds, 1, ti, 0, 0, 1.0, &[]);
+            cmds.push(CMD_END_GROUP);
+            cmds.push(CMD_END_GROUP);
+
+            // Semi-transparent closed self-crossing polyline (`once_stencil = true` prevents double-blending at joins/crossings)
+            cmds.push(CMD_POLYLINE_BATCH);
+            cmds.push(0x80_FF_FF_00); // 50% alpha yellow (ARGB)
+            cmds.push(4.0f32.to_bits());
+            cmds.push(1); // closed
+            cmds.push(4); // 4 points forming an X-bowtie crossing at (32, 32)
+            for f in [12.0f32, 12.0, 52.0, 52.0, 52.0, 12.0, 12.0, 52.0] {
+                cmds.push(f.to_bits());
+            }
+            cmds
+        };
+
+        let d_cmds = build(d3d_base, d3d_outer, d3d_inner);
+        let s_cmds = build(sw_base, sw_outer, sw_inner);
+        assert!(d3d.draw_canvas_scene(&mut d3d_tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &d_cmds));
+        assert!(sw.draw_canvas_scene(&mut sw_tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &s_cmds));
+
+        let mut d3d_px = vec![0u8; 64 * 64 * 4];
+        let mut sw_px = vec![0u8; 64 * 64 * 4];
+        assert!(d3d.backend.read_target_pixels(&mut d3d_tgt, 64, 64, &mut d3d_px));
+        assert!(sw.backend.read_target_pixels(&mut sw_tgt, 64, 64, &mut sw_px));
+
+        // Check nested group background (4, 4), polyline crossing (32, 32), polyline corner (12, 12),
+        // and polyline straight segment (22, 22).
+        for &(px, py) in &[(4usize, 4usize), (32, 32), (12, 12), (22, 22)] {
+            let off = (py * 64 + px) * 4;
+            for c in 0..4 {
+                let diff = (d3d_px[off + c] as i32 - sw_px[off + c] as i32).abs();
+                assert!(
+                    diff <= 4,
+                    "nested/polyline ({px},{py}) ch {c} mismatch: d3d11={} sw={}",
+                    d3d_px[off + c],
+                    sw_px[off + c]
+                );
+            }
+        }
+
+        // Verify `CompositeLayer` self-composite and Mask-destination guards do not fail or corrupt state.
+        let scratch = FrameScratch::default();
+        let guard_ops = vec![
+            LowOp::BeginPass {
+                pass: PassTarget::Root,
+                clear_color: Some([0, 0, 64, 64]),
+                clear_stencil: true,
+            },
+            LowOp::CompositeLayer {
+                src_depth: 0,
+                dst: PassTarget::Layer(0), // self-composite -> skipped safely
+                scissor: [0, 0, 64, 64],
+                color_mode: 0,
+                alpha_mode: 0,
+                opacity: 1.0,
+                multiply: [1.0; 3],
+                screen: [0.0; 3],
+                mask: MaskSampling::None,
+            },
+            LowOp::CompositeLayer {
+                src_depth: 0,
+                dst: PassTarget::Mask, // invalid dst -> skipped safely
+                scissor: [0, 0, 64, 64],
+                color_mode: 0,
+                alpha_mode: 0,
+                opacity: 1.0,
+                multiply: [1.0; 3],
+                screen: [0.0; 3],
+                mask: MaskSampling::None,
+            },
+        ];
+        assert!(d3d.backend.execute_frame(&mut d3d_tgt, 64, 64, &scratch, &guard_ops));
+
+        d3d.backend.destroy_target(d3d_tgt);
+        sw.backend.destroy_target(sw_tgt);
+    }
+
+    #[test]
+    fn d3d11_cull_front_cw_front_and_edge_cases() {
+        // Invalid new(0, non_null)
+        assert!(D3d11Backend::new(0, 1).is_err());
+
+        let backend = D3d11Backend::new(0, 0).expect("D3d11Backend::new(0, 0)");
+        let mut d3d = GpuEngine::new(backend);
+        let mut sw = GpuEngine::new(SoftwareBackend::new());
+
+        let green = [30u8, 220, 60, 255].repeat(16);
+        let red = [230u8, 40, 40, 255].repeat(16);
+        let d3d_green = d3d.upload_texture(Some(&green), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+        let d3d_red = d3d.upload_texture(Some(&red), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+        let sw_green = sw.upload_texture(Some(&green), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+        let sw_red = sw.upload_texture(Some(&red), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+
+        // `update_texture` integer overflow must return false cleanly without panicking.
+        let dummy_px = [0u8; 4];
+        assert!(!d3d.backend.update_texture(d3d_green, u32::MAX, 0, 1, 1, &dummy_px));
+        assert!(!d3d.backend.update_texture(d3d_green, 0, u32::MAX, 1, 1, &dummy_px));
+
+        let pos = [0.0f32, 0.0, 32.0, 0.0, 0.0, 32.0, 32.0, 32.0];
+        let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let idx_ccw = [0u32, 2, 1, 1, 2, 3];
+        let idx_cw = [0u32, 1, 2, 1, 3, 2];
+        assert!(d3d.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx_ccw)));
+        assert!(d3d.sync_mesh(2, Some(&pos), Some(&uvs), Some(&idx_cw)));
+        assert!(sw.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx_ccw)));
+        assert!(sw.sync_mesh(2, Some(&pos), Some(&uvs), Some(&idx_cw)));
+
+        let mut d3d_tgt = d3d.backend.create_target().unwrap();
+        let mut sw_tgt = sw.backend.create_target().unwrap();
+        let info = d3d.backend.ensure_target(&mut d3d_tgt, 32, 32, 0, 1).unwrap();
+        let _ = sw.backend.ensure_target(&mut sw_tgt, 32, 32, 0, 1).unwrap();
+
+        // Oversized `ensure_target` (> 16384) must fail without destroying the existing valid target!
+        assert!(d3d.backend.ensure_target(&mut d3d_tgt, 20000, 32, 0, 1).is_none());
+        assert_eq!(d3d_tgt.capacity_width, info.capacity_width);
+        assert!(!d3d_tgt.resolve_tex.is_null());
+
+        // `execute_frame` dimension validation and out-of-bounds scratch validation
+        let empty_scratch = FrameScratch::default();
+        assert!(!d3d.backend.execute_frame(&mut d3d_tgt, 0, 32, &empty_scratch, &[]));
+        assert!(!d3d.backend.execute_frame(&mut d3d_tgt, 32, 0, &empty_scratch, &[]));
+        assert!(!d3d.backend.execute_frame(
+            &mut d3d_tgt,
+            info.capacity_width + 1,
+            32,
+            &empty_scratch,
+            &[],
+        ));
+        let bad_inline_ops = vec![
+            LowOp::BeginPass {
+                pass: PassTarget::Root,
+                clear_color: Some([0, 0, 32, 32]),
+                clear_stencil: false,
+            },
+            LowOp::DrawLines {
+                seg_offset: 100,
+                seg_count: 1,
+                transform: [1.0, 0.0, 1.0, 0.0],
+                width_px: 2.0,
+                color_premul: [1.0; 4],
+                once_stencil: false,
+                scissor: [0, 0, 32, 32],
+            },
+        ];
+        assert!(!d3d.backend.execute_frame(&mut d3d_tgt, 32, 32, &empty_scratch, &bad_inline_ops));
+
+        // Negative-scale transform triggers `CullMode::FrontCwFront` when `LEAF_FLAG_CULL_BACKFACES` is set!
+        let neg_transform = [-1.0f32, 32.0, 1.0, 0.0];
+        let build_cull = |tg: u32, tr: u32| {
+            let mut cmds = Vec::new();
+            // Mesh 1 (CCW in local space) flips winding under negative X scale -> visible!
+            push_leaf(&mut cmds, 1, tg, 0, LEAF_FLAG_CULL_BACKFACES, 1.0, &[]);
+            // Mesh 2 (CW in local space) flips to backfacing under negative X scale -> culled!
+            push_leaf(&mut cmds, 2, tr, 0, LEAF_FLAG_CULL_BACKFACES, 1.0, &[]);
+            cmds
+        };
+        let d_cmds = build_cull(d3d_green, d3d_red);
+        let s_cmds = build_cull(sw_green, sw_red);
+        assert!(d3d.draw_canvas_scene(&mut d3d_tgt, 1, 32, 32, neg_transform, &d_cmds));
+        assert!(sw.draw_canvas_scene(&mut sw_tgt, 1, 32, 32, neg_transform, &s_cmds));
+
+        let mut d3d_px = vec![0u8; 32 * 32 * 4];
+        let mut sw_px = vec![0u8; 32 * 32 * 4];
+        assert!(d3d.backend.read_target_pixels(&mut d3d_tgt, 32, 32, &mut d3d_px));
+        assert!(sw.backend.read_target_pixels(&mut sw_tgt, 32, 32, &mut sw_px));
+        let off = (16 * 32 + 16) * 4;
+        assert_eq!(&d3d_px[off..off + 4], &sw_px[off..off + 4]);
+        assert_eq!(&d3d_px[off..off + 4], &[30, 220, 60, 255]);
+
+        // `sync_mesh` empty slice (`Some(&[])`) must clear byte counts so stale geometry is not drawn!
+        assert!(d3d.sync_mesh(1, Some(&[]), None, None));
+        let mut draw_m1 = Vec::new();
+        push_leaf(&mut draw_m1, 1, d3d_green, 0, 0, 1.0, &[]);
+        assert!(d3d.draw_canvas_scene(&mut d3d_tgt, 1, 32, 32, [1.0, 0.0, 1.0, 0.0], &draw_m1));
+        assert!(d3d.backend.read_target_pixels(&mut d3d_tgt, 32, 32, &mut d3d_px));
+        assert_eq!(
+            &d3d_px[off..off + 4],
+            &[0, 0, 0, 0],
+            "mesh with empty positions must not draw stale geometry"
+        );
+
+        // Restore positions, then clear UVs to empty -> textured draw must be skipped!
+        assert!(d3d.sync_mesh(1, Some(&pos), Some(&[]), None));
+        assert!(d3d.draw_canvas_scene(&mut d3d_tgt, 1, 32, 32, [1.0, 0.0, 1.0, 0.0], &draw_m1));
+        assert!(d3d.backend.read_target_pixels(&mut d3d_tgt, 32, 32, &mut d3d_px));
+        assert_eq!(
+            &d3d_px[off..off + 4],
+            &[0, 0, 0, 0],
+            "textured mesh with empty UVs must not draw stale geometry"
+        );
 
         d3d.backend.destroy_target(d3d_tgt);
         sw.backend.destroy_target(sw_tgt);
