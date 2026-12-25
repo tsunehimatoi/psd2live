@@ -5,13 +5,24 @@
 If you discover a security vulnerability in PSD2Live (including project parsing, MCP local server authentication, or algorithm plugin isolation/trust boundaries), **please do not open a public GitHub issue with exploit details**.
 
 Instead:
-1. Use GitHub **Private Vulnerability Reporting** (Security Advisories) on this repository if enabled; or
+1. Use GitHub **Private Vulnerability Reporting** (Security Advisories) on this repository (enabled under the **Security** tab); or
 2. Contact the maintainers privately with:
    - Affected PSD2Live version and OS/architecture
    - Clear reproduction steps or minimal proof-of-concept
    - Impact assessment (e.g., arbitrary code execution, file traversal, token bypass)
 
 We aim to acknowledge reports within 7 days and coordinate a fix before public disclosure.
+
+---
+
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Scope & Provenance**: Official Windows installers and executables published on GitHub Releases are built exclusively by automated GitHub Actions workflows (`.github/workflows/release.yml`) from tagged commits of `tsunehimatoi/psd2live`, accompanied by GitHub build provenance attestations. Local developer builds are never signed, and optional user-installed third-party components (such as Live2D Cubism SDK, FFmpeg, or AI upscaler models) are never bundled or signed.
+- **Team Roles**:
+  - **Committer / Reviewer / Approver**: [@tsunehimatoi](https://github.com/tsunehimatoi) (project maintainer, with multi-factor authentication enabled on both GitHub and SignPath). External contributions are reviewed prior to merge, and release signing requests require explicit maintainer approval.
+- **Privacy Policy**: PSD2Live does not collect telemetry, analytics, or crash reports, and does not send user data to any server in the background. Network requests occur only upon explicit user action (for example, manually checking GitHub Releases for updates, downloading user-selected FFmpeg/upscaler/plugin packages, or calling user-configured external services).
 
 ---
 
