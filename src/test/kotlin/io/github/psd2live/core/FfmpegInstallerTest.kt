@@ -21,43 +21,67 @@ import kotlin.test.assertTrue
 class FfmpegInstallerTest {
 
 	@Test
-	fun defaultDownloadSourcesCoverAllReleasePlatforms() {
+	fun defaultDownloadSourcesCoverAllReleasePlatformsAndPinSha256AndBytes() {
+		val shaRegex = Regex("^[0-9a-f]{64}$")
 		for (tag in listOf("windows-x64", "windows-arm64", "linux-x64", "linux-arm64", "macos-arm64", "macos-x64")) {
 			val sources = FfmpegInstaller.defaultDownloadSources(tag)
 			assertTrue(sources.isNotEmpty(), "Expected download sources for $tag")
 			assertTrue(FfmpegInstaller.supportsAutoDownload(tag), "Expected auto download support for $tag")
+			for (source in sources) {
+				assertTrue(source.url.startsWith("https://"), "HTTPS required for built-in FFmpeg source on $tag: ${source.url}")
+				assertFalse("evermeet.cx" in source.url, "Retired evermeet.cx endpoint must not be used on $tag")
+				assertFalse("/latest/" in source.url, "Mutable /latest/ URL must not be used for pinned FFmpeg source on $tag: ${source.url}")
+				val sha = assertNotNull(source.sha256, "SHA-256 must be pinned for $tag (${source.url})")
+				assertTrue(shaRegex.matches(sha), "Expected lowercase 64-char hex SHA-256 for $tag (${source.url}), got: $sha")
+				assertTrue(source.bytes > 0L, "Exact byte size must be pinned for $tag (${source.url})")
+				assertTrue(source.archiveExtension.isNotBlank(), "Archive extension must be set for $tag (${source.url})")
+			}
 		}
-		val winPrimary = FfmpegInstaller.defaultDownloadSources("windows-x64").first()
-		assertEquals(64, assertNotNull(winPrimary.sha256).length)
 	}
 
 	@Test
-	fun expandCandidateSourcesAppliesGithubMirrorsAndPreservesSha256() {
-		val gh = FfmpegInstaller.DownloadSource(
-			url = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip",
-			sha256 = "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba",
+	fun expandCandidateSourcesAppliesGithubMirrorsOnlyWhenSha256IsPinned() {
+		val pinnedGh = FfmpegInstaller.DownloadSource(
+			url = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+			sha256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+			bytes = 119_467_219L,
 			archiveExtension = ".zip",
 		)
-		val nonGh = FfmpegInstaller.DownloadSource(
-			url = "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip",
+		val unpinnedGh = FfmpegInstaller.DownloadSource(
+			url = "https://github.com/example/ffmpeg/releases/download/v1/ffmpeg.zip",
 			sha256 = null,
 			archiveExtension = ".zip",
 		)
-		val expanded = FfmpegInstaller.expandCandidateSources(listOf(gh, nonGh), customMirrorPrefix = "https://mirror.example/https://github.com")
+		val nonGh = FfmpegInstaller.DownloadSource(
+			url = "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
+			sha256 = "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",
+			bytes = 28_623_086L,
+			archiveExtension = ".zip",
+		)
+		val expanded = FfmpegInstaller.expandCandidateSources(
+			listOf(pinnedGh, unpinnedGh, nonGh),
+			customMirrorPrefix = "https://mirror.example/https://github.com",
+		)
 		assertEquals(
-			"https://mirror.example/https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip",
+			"https://mirror.example/https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
 			expanded.first().second,
 		)
-		assertTrue(expanded.any { it.second == gh.url && it.first.sha256 == gh.sha256 })
-		assertTrue(expanded.any { it.second.startsWith("https://ghfast.top/https://github.com/") && it.first.sha256 == gh.sha256 })
+		assertTrue(expanded.any { it.second == pinnedGh.url && it.first.sha256 == pinnedGh.sha256 })
+		assertTrue(expanded.any { it.second.startsWith("https://ghfast.top/https://github.com/") && it.first.sha256 == pinnedGh.sha256 })
+		// Unpinned GitHub URL must NEVER expand to third-party mirrors
+		assertEquals(listOf(unpinnedGh.url), expanded.filter { it.first == unpinnedGh }.map { it.second })
 		assertEquals(1, expanded.count { it.second == nonGh.url })
 	}
 
 	@Test
 	fun parsesVersionLinesAndMissingEncoders() {
 		assertEquals(
-			"9.0.2",
-			FfmpegInstaller.parseVersionLine("ffmpeg version 9.0.2-essentials_build-www.gyan.dev Copyright (c) 2000-2026"),
+			"9.1",
+			FfmpegInstaller.parseVersionLine("ffmpeg version 9.1-essentials_build-www.gyan.dev Copyright (c) 2000-2026"),
+		)
+		assertEquals(
+			"9.1",
+			FfmpegInstaller.parseVersionLine("ffmpeg version n9.1-7-gb19b76de55-20261130 Copyright (c) 2000-2026 the FFmpeg developers"),
 		)
 		assertEquals(
 			"7.1.1",
@@ -167,8 +191,21 @@ class FfmpegInstallerTest {
 		try {
 			val home = temp.resolve("home")
 			val installRoot = FfmpegInstaller.userInstallRoot(home)
-			val zipFile = temp.resolve("ffmpeg-9.0.2-essentials_build.zip")
-			Files.write(zipFile, buildMockFfmpegZip("ffmpeg.exe"))
+			val zipFile = temp.resolve("ffmpeg-9.1-essentials_build.zip")
+			val zipBytes = buildMockFfmpegZip("ffmpeg.exe")
+			val zipSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(zipBytes))
+			Files.write(zipFile, zipBytes)
+
+			assertFailsWith<IllegalStateException> {
+				FfmpegInstaller.install(
+					source = zipFile,
+					installRoot = installRoot,
+					tag = "windows-x64",
+					exeName = "ffmpeg.exe",
+					verifyBinary = false,
+					expectedSha256 = "f".repeat(64),
+				)
+			}
 
 			val installed = FfmpegInstaller.install(
 				source = zipFile,
@@ -176,6 +213,7 @@ class FfmpegInstallerTest {
 				tag = "windows-x64",
 				exeName = "ffmpeg.exe",
 				verifyBinary = false,
+				expectedSha256 = zipSha,
 			)
 			assertTrue(installed.installed)
 			assertTrue(installed.userInstalled)
@@ -222,6 +260,32 @@ class FfmpegInstallerTest {
 			val url = "http://127.0.0.1:${server.address.port}/ffmpeg-test.zip"
 			val installRoot = FfmpegInstaller.userInstallRoot(temp.resolve("home"))
 
+			// Malformed SHA-256 must fail fast with IllegalArgumentException
+			assertFailsWith<IllegalArgumentException> {
+				FfmpegInstaller.downloadAndInstall(
+					installRoot = installRoot,
+					tag = "windows-x64",
+					exeName = "ffmpeg.exe",
+					customUrl = url,
+					expectedSha256 = "not-a-sha256",
+					verifyBinary = false,
+					publishState = false,
+				)
+			}
+
+			// expectedSha256 without customUrl must be rejected
+			assertFailsWith<IllegalArgumentException> {
+				FfmpegInstaller.downloadAndInstall(
+					installRoot = installRoot,
+					tag = "windows-x64",
+					exeName = "ffmpeg.exe",
+					customUrl = null,
+					expectedSha256 = sha256,
+					verifyBinary = false,
+					publishState = false,
+				)
+			}
+
 			// Wrong SHA-256 must fail and leave nothing installed
 			assertFailsWith<IllegalStateException> {
 				FfmpegInstaller.downloadAndInstall(
@@ -236,7 +300,22 @@ class FfmpegInstallerTest {
 			}
 			assertFalse(Files.exists(installRoot.resolve("windows-x64").resolve("ffmpeg.exe")))
 
-			// Matching SHA-256 succeeds and reports phases
+			// Wrong expected byte size must fail fast and leave nothing installed
+			assertFailsWith<IllegalStateException> {
+				FfmpegInstaller.downloadAndInstall(
+					installRoot = installRoot,
+					tag = "windows-x64",
+					exeName = "ffmpeg.exe",
+					customUrl = url,
+					expectedSha256 = sha256,
+					expectedBytes = zipBytes.size.toLong() + 1L,
+					verifyBinary = false,
+					publishState = false,
+				)
+			}
+			assertFalse(Files.exists(installRoot.resolve("windows-x64").resolve("ffmpeg.exe")))
+
+			// Matching SHA-256 and exact byte size succeeds and reports phases
 			val phases = mutableListOf<FfmpegInstaller.DownloadPhase>()
 			val status = FfmpegInstaller.downloadAndInstall(
 				installRoot = installRoot,
@@ -244,6 +323,7 @@ class FfmpegInstallerTest {
 				exeName = "ffmpeg.exe",
 				customUrl = url,
 				expectedSha256 = sha256,
+				expectedBytes = zipBytes.size.toLong(),
 				verifyBinary = false,
 				publishState = false,
 				onProgress = { phases += it.phase },
@@ -266,7 +346,11 @@ class FfmpegInstallerTest {
 		assertEquals(0, FfmpegCli.run(listOf("ffmpeg", "--help")))
 		assertEquals(2, FfmpegCli.run(listOf("ffmpeg", "unknown")))
 		assertEquals(2, FfmpegCli.run(listOf("ffmpeg", "install")))
+		assertEquals(2, FfmpegCli.run(listOf("ffmpeg", "install", "--sha256")))
+		assertEquals(2, FfmpegCli.run(listOf("ffmpeg", "install", "--sha256", "a".repeat(64))))
 		assertEquals(2, FfmpegCli.run(listOf("ffmpeg", "download", "--bogus")))
+		assertEquals(2, FfmpegCli.run(listOf("ffmpeg", "download", "--sha256")))
+		assertEquals(2, FfmpegCli.run(listOf("ffmpeg", "download", "--sha256", "a".repeat(64))))
 	}
 
 	private fun buildMockFfmpegZip(exeName: String): ByteArray {

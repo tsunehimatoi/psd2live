@@ -6,8 +6,8 @@ import java.nio.file.Path
 
 /**
  * `p2l ffmpeg [status]`
- * `p2l ffmpeg download [--url <url>] [--proxy <url>] [--mirror <prefix>]`
- * `p2l ffmpeg install <ffmpeg.zip | ffmpeg.tar.xz | extracted-dir | ffmpeg-binary>`
+ * `p2l ffmpeg download [--url <url>] [--sha256 <hex>] [--proxy <url>] [--mirror <prefix>]`
+ * `p2l ffmpeg install [--sha256 <hex>] <ffmpeg.zip | ffmpeg.tar.xz | extracted-dir | ffmpeg-binary>`
  * `p2l ffmpeg remove`
  *
  * Manages an optional user-installed FFmpeg binary in `~/.psd2live/ffmpeg` (or detects FFmpeg on `PATH` /
@@ -16,8 +16,8 @@ import java.nio.file.Path
 internal object FfmpegCli {
 	private val USAGE = """Usage:
   p2l ffmpeg [status]
-  p2l ffmpeg download [--url <url>] [--proxy <url>] [--mirror <prefix>]
-  p2l ffmpeg install <ffmpeg.zip | ffmpeg.tar.xz | extracted-dir | ffmpeg-binary>
+  p2l ffmpeg download [--url <url>] [--sha256 <hex>] [--proxy <url>] [--mirror <prefix>]
+  p2l ffmpeg install [--sha256 <hex>] <ffmpeg.zip | ffmpeg.tar.xz | extracted-dir | ffmpeg-binary>
   p2l ffmpeg remove
 
 Official download page:
@@ -42,26 +42,7 @@ Exit codes: 0 success, 1 operation failed, 2 usage error."""
 				0
 			}
 			"download" -> runDownload(rest.drop(1))
-			"install" -> {
-				val source = rest.getOrNull(1)
-				if (source.isNullOrBlank() || rest.size > 2) {
-					System.err.println("`p2l ffmpeg install` expects one path to an FFmpeg archive (.zip/.tar.xz), folder, or executable.")
-					System.err.println(USAGE)
-					return 2
-				}
-				try {
-					val status = FfmpegInstaller.install(Path.of(source))
-					println("Installed FFmpeg ${status.versionText ?: ""} for ${status.platformTag}:")
-					println("  ${status.executablePath}")
-					if (status.missingEncoders.isNotEmpty()) {
-						System.err.println("Warning: missing encoders for some export targets: ${status.missingEncoders.joinToString(", ")}")
-					}
-					0
-				} catch (failure: Exception) {
-					System.err.println("FFmpeg install failed: ${failure.message ?: failure.javaClass.simpleName}")
-					1
-				}
-			}
+			"install" -> runInstall(rest.drop(1))
 			"remove", "uninstall" -> {
 				if (rest.size > 1) {
 					System.err.println(USAGE)
@@ -82,8 +63,54 @@ Exit codes: 0 success, 1 operation failed, 2 usage error."""
 		}
 	}
 
+	private fun runInstall(args: List<String>): Int {
+		var expectedSha256: String? = null
+		var source: String? = null
+		var index = 0
+		while (index < args.size) {
+			when (val arg = args[index]) {
+				"--sha256" -> {
+					val value = args.getOrNull(++index)
+					if (value.isNullOrBlank()) {
+						System.err.println("--sha256 requires a 64-character hex digest")
+						System.err.println(USAGE)
+						return 2
+					}
+					expectedSha256 = value
+				}
+				else -> {
+					if (arg.startsWith("--") || source != null) {
+						System.err.println("`p2l ffmpeg install` expects `[--sha256 <hex>] <path>`.")
+						System.err.println(USAGE)
+						return 2
+					}
+					source = arg
+				}
+			}
+			index++
+		}
+		if (source.isNullOrBlank()) {
+			System.err.println("`p2l ffmpeg install` expects one path to an FFmpeg archive (.zip/.tar.xz), folder, or executable.")
+			System.err.println(USAGE)
+			return 2
+		}
+		return try {
+			val status = FfmpegInstaller.install(Path.of(source), expectedSha256 = expectedSha256)
+			println("Installed FFmpeg ${status.versionText ?: ""} for ${status.platformTag}:")
+			println("  ${status.executablePath}")
+			if (status.missingEncoders.isNotEmpty()) {
+				System.err.println("Warning: missing encoders for some export targets: ${status.missingEncoders.joinToString(", ")}")
+			}
+			0
+		} catch (failure: Exception) {
+			System.err.println("FFmpeg install failed: ${failure.message ?: failure.javaClass.simpleName}")
+			1
+		}
+	}
+
 	private fun runDownload(args: List<String>): Int {
 		var customUrl: String? = null
+		var expectedSha256: String? = null
 		var proxyUrl: String? = null
 		var mirrorPrefix: String? = null
 		var index = 0
@@ -92,6 +119,13 @@ Exit codes: 0 success, 1 operation failed, 2 usage error."""
 				"--url" -> {
 					customUrl = args.getOrNull(++index) ?: run {
 						System.err.println("--url requires a value")
+						System.err.println(USAGE)
+						return 2
+					}
+				}
+				"--sha256" -> {
+					expectedSha256 = args.getOrNull(++index) ?: run {
+						System.err.println("--sha256 requires a 64-character hex digest")
 						System.err.println(USAGE)
 						return 2
 					}
@@ -118,6 +152,11 @@ Exit codes: 0 success, 1 operation failed, 2 usage error."""
 			}
 			index++
 		}
+		if (!expectedSha256.isNullOrBlank() && customUrl.isNullOrBlank()) {
+			System.err.println("--sha256 requires --url (built-in download sources already pin SHA-256 digests)")
+			System.err.println(USAGE)
+			return 2
+		}
 
 		val savedNetwork = runCatching { AssetBridgeConfigStore().load() }.getOrNull()
 		val effectiveProxy = proxyUrl ?: savedNetwork?.httpProxy
@@ -128,6 +167,7 @@ Exit codes: 0 success, 1 operation failed, 2 usage error."""
 		return try {
 			val status = FfmpegInstaller.downloadAndInstall(
 				customUrl = customUrl,
+				expectedSha256 = expectedSha256,
 				proxyUrl = effectiveProxy,
 				customMirrorPrefix = effectiveMirror,
 				onProgress = { state ->

@@ -50,6 +50,7 @@ object FfmpegInstaller {
 		"https://mirror.ghproxy.com/https://github.com",
 	)
 
+	private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
 	private const val PROBE_TIMEOUT_SECONDS = 10L
 	private const val TAR_TIMEOUT_SECONDS = 120L
 	private const val CONNECT_TIMEOUT_MS = 10_000L
@@ -100,6 +101,7 @@ object FfmpegInstaller {
 	data class DownloadSource(
 		val url: String,
 		val sha256: String? = null,
+		val bytes: Long = 0L,
 		val archiveExtension: String = ".zip",
 	)
 
@@ -141,58 +143,67 @@ object FfmpegInstaller {
 	fun defaultDownloadSources(tag: String = platformTag()): List<DownloadSource> = when (tag) {
 		"windows-x64" -> listOf(
 			DownloadSource(
-				url = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip",
-				sha256 = "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba",
+				url = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+				sha256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+				bytes = 119_467_219L,
 				archiveExtension = ".zip",
 			),
 			DownloadSource(
-				url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
-				sha256 = null,
+				url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-gpl-9.1.zip",
+				sha256 = "9eed0a1d7afe36f2ecb44c03104a545c62ef87cc017f7d862ea18bffe0204a14",
+				bytes = 204_967_991L,
 				archiveExtension = ".zip",
 			),
 		)
 		"windows-arm64" -> listOf(
 			DownloadSource(
-				url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-winarm64-gpl.zip",
-				sha256 = null,
+				url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-winarm64-gpl-9.1.zip",
+				sha256 = "aacf1a4bb73a3da118361d0a7e02dc9a3ebbd805b9218994b1a1cfad2579b73f",
+				bytes = 145_251_611L,
 				archiveExtension = ".zip",
 			),
 		)
 		"linux-x64" -> listOf(
 			DownloadSource(
-				url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz",
-				sha256 = null,
+				url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz",
+				sha256 = "1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173",
+				bytes = 64_532_092L,
 				archiveExtension = ".tar.xz",
+			),
+			DownloadSource(
+				url = "https://ffmpeg.martin-riedl.de/download/linux/amd64/1795205506_9.1/ffmpeg.zip",
+				sha256 = "707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e",
+				bytes = 33_573_944L,
+				archiveExtension = ".zip",
 			),
 		)
 		"linux-arm64" -> listOf(
 			DownloadSource(
-				url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linuxarm64-gpl.tar.xz",
-				sha256 = null,
+				url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linuxarm64-gpl-9.1.tar.xz",
+				sha256 = "4d1269102e02fc809d6564c8c914b955e8210c7cda4a0ae6abaa8601a6388c0f",
+				bytes = 54_513_760L,
 				archiveExtension = ".tar.xz",
+			),
+			DownloadSource(
+				url = "https://ffmpeg.martin-riedl.de/download/linux/arm64/1795204341_9.1/ffmpeg.zip",
+				sha256 = "e42242dd20b01cf9fe6cff1902b6e5e72be07c2b551d95abc8f332cdb0ff7d86",
+				bytes = 29_002_466L,
+				archiveExtension = ".zip",
 			),
 		)
 		"macos-arm64" -> listOf(
 			DownloadSource(
-				url = "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip",
-				sha256 = null,
-				archiveExtension = ".zip",
-			),
-			DownloadSource(
-				url = "https://evermeet.cx/ffmpeg/getrelease/zip",
-				sha256 = null,
+				url = "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
+				sha256 = "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",
+				bytes = 28_623_086L,
 				archiveExtension = ".zip",
 			),
 		)
 		"macos-x64" -> listOf(
 			DownloadSource(
-				url = "https://evermeet.cx/ffmpeg/getrelease/zip",
-				sha256 = null,
-				archiveExtension = ".zip",
-			),
-			DownloadSource(
-				url = "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip",
-				sha256 = null,
+				url = "https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffmpeg.zip",
+				sha256 = "35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e",
+				bytes = 34_064_287L,
 				archiveExtension = ".zip",
 			),
 		)
@@ -228,9 +239,15 @@ object FfmpegInstaller {
 		tag: String = platformTag(),
 		exeName: String = expectedExecutableName(),
 		verifyBinary: Boolean = true,
+		expectedSha256: String? = null,
 	): Status {
 		val normalized = source.toAbsolutePath().normalize()
 		require(Files.exists(normalized)) { "Path does not exist: $normalized" }
+		val normalizedSha = normalizeSha256OrNull(expectedSha256)
+		if (normalizedSha != null) {
+			require(Files.isRegularFile(normalized)) { "SHA-256 verification requires a file path, got directory: $normalized" }
+			verifySha256(normalized, normalizedSha) {}
+		}
 
 		val destDir = installRoot.resolve(tag)
 		Files.createDirectories(destDir)
@@ -312,16 +329,28 @@ object FfmpegInstaller {
 		exeName: String = expectedExecutableName(),
 		customUrl: String? = null,
 		expectedSha256: String? = null,
+		expectedBytes: Long = 0L,
 		proxyUrl: String? = null,
 		customMirrorPrefix: String? = null,
 		verifyBinary: Boolean = true,
 		publishState: Boolean = installRoot == userInstallRoot() && tag == platformTag(),
 		onProgress: (DownloadState) -> Unit = {},
 	): Status {
+		val normalizedCustomSha = normalizeSha256OrNull(expectedSha256)
+		require(expectedBytes >= 0L) { "expectedBytes must be non-negative: $expectedBytes" }
 		val sources = if (!customUrl.isNullOrBlank()) {
 			val trimmed = customUrl.trim()
-			listOf(DownloadSource(trimmed, sha256 = expectedSha256?.trim()?.takeIf { it.isNotEmpty() }, archiveExtension = inferArchiveExtension(trimmed)))
+			listOf(
+				DownloadSource(
+					url = trimmed,
+					sha256 = normalizedCustomSha,
+					bytes = expectedBytes,
+					archiveExtension = inferArchiveExtension(trimmed),
+				),
+			)
 		} else {
+			require(normalizedCustomSha == null) { "Custom expectedSha256 requires a customUrl" }
+			require(expectedBytes == 0L) { "Custom expectedBytes requires a customUrl" }
 			defaultDownloadSources(tag)
 		}
 		require(sources.isNotEmpty()) {
@@ -370,10 +399,11 @@ object FfmpegInstaller {
 						url = candidateUrl,
 						host = host,
 						dest = archiveFile,
+						expectedBytes = source.bytes,
 						checkCancelled = ::checkCancelled,
 						emit = ::emit,
 					)
-					val sha = source.sha256?.trim()?.takeIf { it.isNotEmpty() }
+					val sha = normalizeSha256OrNull(source.sha256)
 					if (sha != null) {
 						emit(
 							DownloadState(
@@ -460,7 +490,8 @@ object FfmpegInstaller {
 		val custom = customMirrorPrefix?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
 		for (source in sources) {
 			val url = source.url.trim()
-			if (url.startsWith("https://github.com/")) {
+			val hasPinnedSha256 = source.sha256?.trim()?.let(SHA256_HEX_REGEX::matches) == true
+			if (url.startsWith("https://github.com/") && hasPinnedSha256) {
 				val path = url.removePrefix("https://github.com")
 				if (custom != null) {
 					add(source, applyMirrorPrefix(custom, url, path))
@@ -508,8 +539,10 @@ object FfmpegInstaller {
 		val firstLine = output.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: return null
 		val match = Regex("""^ffmpeg\s+version\s+(\S+)""", RegexOption.IGNORE_CASE).find(firstLine) ?: return null
 		val raw = match.groupValues[1]
-		// Trim trailing vendor suffix (e.g. "9.0.2-essentials_build-www.gyan.dev" -> "9.0.2") when a clean semver prefix exists.
-		val semver = Regex("""^(\d+\.\d+(?:\.\d+)?)""").find(raw)?.groupValues?.get(1)
+		// Trim leading release-tag prefix ('n'/'v') and trailing vendor suffix
+		// (e.g. "9.1-essentials_build-www.gyan.dev" -> "9.1", "n9.1-7-gb19b76de55-20261130" -> "9.1")
+		// while preserving git snapshot identifiers like "N-119000-g123456".
+		val semver = Regex("""^[nvNV]?(\d+\.\d+(?:\.\d+)?)""").find(raw)?.groupValues?.get(1)
 		return semver ?: raw
 	}
 
@@ -852,6 +885,7 @@ object FfmpegInstaller {
 		url: String,
 		host: String,
 		dest: Path,
+		expectedBytes: Long = 0L,
 		checkCancelled: () -> Unit,
 		emit: (DownloadState) -> Unit,
 	): Long {
@@ -866,7 +900,18 @@ object FfmpegInstaller {
 			response.body().use { /* drain */ }
 			throw IllegalStateException("HTTP $status from $url")
 		}
-		val totalBytes = response.headers().firstValueAsLong("content-length").orElse(0L).coerceAtLeast(0L)
+		val headerBytes = response.headers().firstValueAsLong("content-length").orElse(-1L)
+		if (expectedBytes > 0L && headerBytes > 0L && headerBytes != expectedBytes) {
+			response.body().use { /* drain */ }
+			throw IllegalStateException(
+				"FFmpeg archive size mismatch from $host: expected $expectedBytes bytes, Content-Length reported $headerBytes bytes",
+			)
+		}
+		val totalBytes = when {
+			headerBytes > 0L -> headerBytes
+			expectedBytes > 0L -> expectedBytes
+			else -> 0L
+		}
 		val samples = ArrayDeque<Pair<Long, Long>>()
 		val startNs = System.nanoTime()
 		samples.addLast(startNs to 0L)
@@ -884,6 +929,11 @@ object FfmpegInstaller {
 					downloaded += n
 					if (downloaded > MAX_ARCHIVE_BINARY_BYTES) {
 						throw IllegalStateException("Downloaded archive exceeds maximum permitted size")
+					}
+					if (expectedBytes > 0L && downloaded > expectedBytes) {
+						throw IllegalStateException(
+							"Downloaded FFmpeg archive from $host exceeds expected size ($expectedBytes bytes)",
+						)
 					}
 					val nowNs = System.nanoTime()
 					if (lastEmitNs == 0L || nowNs - lastEmitNs >= SPEED_SAMPLE_INTERVAL_NS) {
@@ -918,6 +968,11 @@ object FfmpegInstaller {
 		if (downloaded <= 0L) {
 			throw IllegalStateException("Empty response from $url")
 		}
+		if (expectedBytes > 0L && downloaded != expectedBytes) {
+			throw IllegalStateException(
+				"Downloaded FFmpeg archive size mismatch from $host: expected $expectedBytes bytes, got $downloaded bytes",
+			)
+		}
 		val elapsedNs = (System.nanoTime() - startNs).coerceAtLeast(1L)
 		val avgSpeed = (downloaded.toDouble() * 1_000_000_000.0 / elapsedNs.toDouble()).toLong().coerceAtLeast(0L)
 		emit(
@@ -933,7 +988,17 @@ object FfmpegInstaller {
 		return downloaded
 	}
 
+	private fun normalizeSha256OrNull(raw: String?): String? {
+		val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+		require(SHA256_HEX_REGEX.matches(trimmed)) {
+			"Invalid SHA-256 digest (expected 64 hex characters): $trimmed"
+		}
+		return trimmed.lowercase()
+	}
+
 	private fun verifySha256(file: Path, expectedHex: String, checkCancelled: () -> Unit) {
+		val expected = normalizeSha256OrNull(expectedHex)
+			?: throw IllegalArgumentException("Expected SHA-256 digest must not be blank")
 		val digest = MessageDigest.getInstance("SHA-256")
 		Files.newInputStream(file).use { input ->
 			val buf = ByteArray(64 * 1024)
@@ -945,8 +1010,8 @@ object FfmpegInstaller {
 			}
 		}
 		val actual = HexFormat.of().formatHex(digest.digest())
-		if (!actual.equals(expectedHex.trim(), ignoreCase = true)) {
-			throw IllegalStateException("FFmpeg archive SHA-256 mismatch: expected ${expectedHex.lowercase()}, got $actual")
+		if (actual != expected) {
+			throw IllegalStateException("FFmpeg archive SHA-256 mismatch: expected $expected, got $actual")
 		}
 	}
 
