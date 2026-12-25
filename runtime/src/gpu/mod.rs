@@ -472,39 +472,65 @@ fn build_mip_pyramid_into(
         let dst_len = nw * nh * 4;
         mip_arena.resize(dst_start + dst_len, 0);
 
-        for y in 0..nh {
-            let sy0 = (y * 2).min(prev_h - 1);
-            let sy1 = (y * 2 + 1).min(prev_h - 1);
-            for x in 0..nw {
-                let sx0 = (x * 2).min(prev_w - 1);
-                let sx1 = (x * 2 + 1).min(prev_w - 1);
-                let mut sum = [0u32; 4];
-                if let Some((p_start, _)) = prev_in_arena {
-                    let o00 = p_start + (sy0 * prev_w + sx0) * 4;
-                    let o10 = p_start + (sy0 * prev_w + sx1) * 4;
-                    let o01 = p_start + (sy1 * prev_w + sx0) * 4;
-                    let o11 = p_start + (sy1 * prev_w + sx1) * 4;
-                    for c in 0..4 {
-                        sum[c] = mip_arena[o00 + c] as u32
-                            + mip_arena[o10 + c] as u32
-                            + mip_arena[o01 + c] as u32
-                            + mip_arena[o11 + c] as u32;
-                    }
-                } else {
-                    let o00 = (sy0 * prev_w + sx0) * 4;
-                    let o10 = (sy0 * prev_w + sx1) * 4;
-                    let o01 = (sy1 * prev_w + sx0) * 4;
-                    let o11 = (sy1 * prev_w + sx1) * 4;
-                    for c in 0..4 {
-                        sum[c] = level0_bgra[o00 + c] as u32
-                            + level0_bgra[o10 + c] as u32
-                            + level0_bgra[o01 + c] as u32
-                            + level0_bgra[o11 + c] as u32;
+        let (prev_slice_storage, dst_slice) = mip_arena.split_at_mut(dst_start);
+        let src_buf: &[u8] = match prev_in_arena {
+            Some((p_start, p_len)) => &prev_slice_storage[p_start..p_start + p_len],
+            None => level0_bgra,
+        };
+        let dst_buf = &mut dst_slice[..dst_len];
+
+        if prev_w == nw * 2 && prev_h == nh * 2 {
+            // Fast auto-vectorized 2x2 box-filter path for even/power-of-two dimensions (zero bounds checks).
+            let src_stride = prev_w * 4;
+            let dst_stride = nw * 4;
+            let downsample_band = |dst_band: &mut [u8], y_start: usize| {
+                for (dy, dst_row) in dst_band.chunks_exact_mut(dst_stride).enumerate() {
+                    let y = y_start + dy;
+                    let r0 = &src_buf[(y * 2) * src_stride..(y * 2 + 1) * src_stride];
+                    let r1 = &src_buf[(y * 2 + 1) * src_stride..(y * 2 + 2) * src_stride];
+                    for ((out, p0), p1) in dst_row
+                        .chunks_exact_mut(4)
+                        .zip(r0.chunks_exact(8))
+                        .zip(r1.chunks_exact(8))
+                    {
+                        out[0] = ((p0[0] as u16 + p0[4] as u16 + p1[0] as u16 + p1[4] as u16 + 2) >> 2) as u8;
+                        out[1] = ((p0[1] as u16 + p0[5] as u16 + p1[1] as u16 + p1[5] as u16 + 2) >> 2) as u8;
+                        out[2] = ((p0[2] as u16 + p0[6] as u16 + p1[2] as u16 + p1[6] as u16 + 2) >> 2) as u8;
+                        out[3] = ((p0[3] as u16 + p0[7] as u16 + p1[3] as u16 + p1[7] as u16 + 2) >> 2) as u8;
                     }
                 }
-                let out_off = dst_start + (y * nw + x) * 4;
-                for c in 0..4 {
-                    mip_arena[out_off + c] = ((sum[c] + 2) >> 2) as u8;
+            };
+            if nw * nh >= 512 * 512 && nh >= 8 {
+                let bands = 4usize;
+                let rows_per_band = (nh + bands - 1) / bands;
+                let bytes_per_band = rows_per_band * dst_stride;
+                std::thread::scope(|s| {
+                    for (bi, dst_band) in dst_buf.chunks_mut(bytes_per_band).enumerate() {
+                        let y_start = bi * rows_per_band;
+                        s.spawn(move || downsample_band(dst_band, y_start));
+                    }
+                });
+            } else {
+                downsample_band(dst_buf, 0);
+            }
+        } else {
+            for y in 0..nh {
+                let sy0 = (y * 2).min(prev_h - 1);
+                let sy1 = (y * 2 + 1).min(prev_h - 1);
+                let row0 = &src_buf[sy0 * prev_w * 4..(sy0 + 1) * prev_w * 4];
+                let row1 = &src_buf[sy1 * prev_w * 4..(sy1 + 1) * prev_w * 4];
+                let dst_row = &mut dst_buf[y * nw * 4..(y + 1) * nw * 4];
+                for x in 0..nw {
+                    let sx0 = (x * 2).min(prev_w - 1) * 4;
+                    let sx1 = (x * 2 + 1).min(prev_w - 1) * 4;
+                    let out = &mut dst_row[x * 4..x * 4 + 4];
+                    for c in 0..4 {
+                        let s = row0[sx0 + c] as u16
+                            + row0[sx1 + c] as u16
+                            + row1[sx0 + c] as u16
+                            + row1[sx1 + c] as u16;
+                        out[c] = ((s + 2) >> 2) as u8;
+                    }
                 }
             }
         }

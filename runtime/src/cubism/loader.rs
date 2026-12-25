@@ -439,15 +439,25 @@ pub fn load_bytes(bytes: &[u8], verify_crc: bool) -> std::result::Result<(Rig, O
 /// / `.exp3.json` companion assets.
 pub fn load_file(path: &Path, verify_crc: bool) -> std::result::Result<(Rig, Option<CubismModelData>), String> {
     if path.is_file() {
-        let bytes = std::fs::read(path).map_err(|e| format!("Failed to read `{}`: {e}", path.display()))?;
-        if bytes.len() >= 8 && &bytes[..8] == b"P2LRT\0\0\0" {
+        // Peek only the first 9 bytes to avoid reading large .moc3 files twice when resolving a sibling manifest.
+        let mut magic = [0u8; 9];
+        let magic_len = {
+            use std::io::Read;
+            let mut f = std::fs::File::open(path)
+                .map_err(|e| format!("Failed to read `{}`: {e}", path.display()))?;
+            f.read(&mut magic).unwrap_or(0)
+        };
+        let head = &magic[..magic_len];
+        if head.len() >= 8 && &head[..8] == b"P2LRT\0\0\0" {
+            let bytes = std::fs::read(path).map_err(|e| format!("Failed to read `{}`: {e}", path.display()))?;
             let rig = finish_disk_p2lrt(Rig::read_with(&bytes, verify_crc).map_err(|e| e.0)?, path);
             return Ok((rig, None));
         }
-        if bytes.starts_with(QDPREVIEW_MAGIC) || bytes.starts_with(ZIP_MAGIC) {
+        if head.starts_with(QDPREVIEW_MAGIC) || head.starts_with(ZIP_MAGIC) {
+            let bytes = std::fs::read(path).map_err(|e| format!("Failed to read `{}`: {e}", path.display()))?;
             return load_bytes(&bytes, verify_crc);
         }
-        if bytes.starts_with(MOC3_MAGIC) {
+        if head.starts_with(MOC3_MAGIC) {
             if let Some(manifest_path) = Bundle::find_manifest_for_moc(path) {
                 let bundle = Bundle::from_disk(&manifest_path)?;
                 return load_bundle(&bundle, verify_crc);

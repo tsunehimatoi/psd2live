@@ -129,12 +129,26 @@ impl SoftwareBackend {
 }
 
 fn bgra8_to_rgba_f32(bgra: &[u8], out: &mut [f32]) {
-    let inv = 1.0f32 / 255.0f32;
-    for (src, dst) in bgra.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
-        dst[0] = src[2] as f32 * inv;
-        dst[1] = src[1] as f32 * inv;
-        dst[2] = src[0] as f32 * inv;
-        dst[3] = src[3] as f32 * inv;
+    let convert = |src_chunk: &[u8], dst_chunk: &mut [f32]| {
+        let inv = 1.0f32 / 255.0f32;
+        for (src, dst) in src_chunk.chunks_exact(4).zip(dst_chunk.chunks_exact_mut(4)) {
+            dst[0] = src[2] as f32 * inv;
+            dst[1] = src[1] as f32 * inv;
+            dst[2] = src[0] as f32 * inv;
+            dst[3] = src[3] as f32 * inv;
+        }
+    };
+    let n = bgra.len().min(out.len()) & !3;
+    if n >= 512 * 512 * 4 {
+        let bands = 4usize;
+        let band_len = ((n / bands) + 3) & !3;
+        std::thread::scope(|s| {
+            for (src_band, dst_band) in bgra[..n].chunks(band_len).zip(out[..n].chunks_mut(band_len)) {
+                s.spawn(move || convert(src_band, dst_band));
+            }
+        });
+    } else {
+        convert(&bgra[..n], &mut out[..n]);
     }
 }
 
