@@ -421,7 +421,7 @@ internal fun ModifierWhiteBoxContractTab(
                             ) { onSelectInstance(consumerId) }
                             .padding(horizontal = 6.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
                     ) {
                         Text(
                             text = instanceDisplayLabel(stack, consumerId),

@@ -139,12 +139,17 @@ internal fun SettingsFilesSection(state: PSD2LiveState, viewModel: PSD2LiveViewM
 private fun CliLauncherRow() {
 	val scope = rememberCoroutineScope()
 	var generation by remember { mutableStateOf(0) }
-	var cliState by remember { mutableStateOf<CliLauncherInstaller.State?>(null) }
+	var cliSnapshot by remember { mutableStateOf<Pair<CliLauncherInstaller.State, Boolean>?>(null) }
+	var busy by remember { mutableStateOf(false) }
 	var errorMessage by remember { mutableStateOf<String?>(null) }
 	LaunchedEffect(generation) {
-		cliState = withContext(Dispatchers.IO) { CliLauncherInstaller.detect() }
+		cliSnapshot = withContext(Dispatchers.IO) {
+			val detected = CliLauncherInstaller.detect() ?: return@withContext null
+			val openDirExists = detected.openDirectory?.let { Files.isDirectory(it) } == true
+			detected to openDirExists
+		}
 	}
-	val state = cliState ?: return
+	val (state, openDirExists) = cliSnapshot ?: return
 	val infoText = when (state.kind) {
 		CliLauncherInstaller.StatusKind.INSTALLED_USER,
 		CliLauncherInstaller.StatusKind.INSTALLED_SYSTEM,
@@ -154,26 +159,40 @@ private fun CliLauncherRow() {
 	}
 	val primaryAction = when {
 		state.canManageSymlink && state.kind == CliLauncherInstaller.StatusKind.NOT_INSTALLED ->
-			RowAction(tr("settings.files.data.cli.install")) {
+			RowAction(tr("settings.files.data.cli.install"), enabled = !busy) {
+				if (busy) return@RowAction
+				busy = true
+				errorMessage = null
 				scope.launch {
-					val outcome = withContext(Dispatchers.IO) { CliLauncherInstaller.installUserSymlink(state) }
-					errorMessage = outcome.exceptionOrNull()?.message
-					generation++
+					try {
+						val outcome = withContext(Dispatchers.IO) { CliLauncherInstaller.installUserSymlink(state) }
+						errorMessage = outcome.exceptionOrNull()?.let { formatCliError("settings.files.data.cli.installFailed", it) }
+						generation++
+					} finally {
+						busy = false
+					}
 				}
 			}
 		state.openDirectory != null ->
-			RowAction(tr("settings.files.open"), Files.isDirectory(state.openDirectory)) {
+			RowAction(tr("settings.files.open"), openDirExists) {
 				DesktopUtils.openDirectory(state.openDirectory)
 			}
 		else -> null
 	}
 	val secondaryAction = when {
 		state.canManageSymlink && state.kind == CliLauncherInstaller.StatusKind.INSTALLED_USER ->
-			RowAction(tr("settings.files.data.cli.remove")) {
+			RowAction(tr("settings.files.data.cli.remove"), enabled = !busy) {
+				if (busy) return@RowAction
+				busy = true
+				errorMessage = null
 				scope.launch {
-					val outcome = withContext(Dispatchers.IO) { CliLauncherInstaller.removeUserSymlink(state) }
-					errorMessage = outcome.exceptionOrNull()?.message
-					generation++
+					try {
+						val outcome = withContext(Dispatchers.IO) { CliLauncherInstaller.removeUserSymlink(state) }
+						errorMessage = outcome.exceptionOrNull()?.let { formatCliError("settings.files.data.cli.removeFailed", it) }
+						generation++
+					} finally {
+						busy = false
+					}
 				}
 			}
 		!state.canManageSymlink ->
@@ -190,10 +209,19 @@ private fun CliLauncherRow() {
 		clear = secondaryAction,
 	)
 	if (errorMessage != null) {
-		SettingsHint(errorMessage!!)
+		SettingsHint(errorMessage!!, color = LocalToolColors.current.error)
 	} else if (state.kind == CliLauncherInstaller.StatusKind.INSTALLED_USER && !state.userBinOnPath) {
 		SettingsHint(tr("settings.files.data.cli.pathHint", state.displayPath.parent?.toString() ?: "~/.local/bin"))
+	} else if (!state.canManageSymlink && state.kind == CliLauncherInstaller.StatusKind.NOT_INSTALLED) {
+		val pathDir = (state.openDirectory ?: state.displayPath.parent ?: state.displayPath).toString()
+		SettingsHint(tr("settings.files.data.cli.windowsPathHint", pathDir))
 	}
+}
+
+private fun formatCliError(baseKey: String, failure: Throwable): String {
+	val base = tr(baseKey)
+	val detail = failure.message?.trim()?.takeIf { it.isNotEmpty() }
+	return if (detail != null) "$base ($detail)" else base
 }
 
 /** Formats a byte count for display in the Files & Data settings page. */
@@ -263,7 +291,7 @@ private class RowAction(val text: String, val enabled: Boolean = true, val onCli
 
 /** Width of a row's size column and of each action column, shared so every row's buttons line up. */
 private val InfoColumn = 104.dp
-private val ActionColumn = 56.dp
+private val ActionColumn = 72.dp
 
 /**
  * One row of the topic: the value, a size column and two action columns, open then clear. A row without an action

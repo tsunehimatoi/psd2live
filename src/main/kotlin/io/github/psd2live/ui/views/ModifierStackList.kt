@@ -60,7 +60,10 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
     relations: ModifierStackRelations = ModifierStackRelations.Empty,
     upgradesById: Map<String, ModifierUpgradeCandidate> = emptyMap(),
     activeEditStage: String = "final",
+    canSwitchStage: Boolean = enabled,
     scrollToId: String? = null,
+    scrollNonce: Int = 0,
+    onScrollHandled: () -> Unit = {},
     onRequestApply: (String) -> Unit = {},
     onInsertManualAfter: (Int) -> Unit = {},
     onExtractOverrides: (String) -> Unit = {},
@@ -185,11 +188,24 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
         result
     }
 
-    LaunchedEffect(scrollToId, visible.size, ordering) {
+    LaunchedEffect(scrollToId, scrollNonce, visible.size, ordering) {
         val target = scrollToId ?: return@LaunchedEffect
         val idx = visible.indexOfFirst { it.node.id == target }
         if (idx >= 0) {
             listState.animateScrollToItem(if (ordering) idx + 1 else idx)
+            onScrollHandled()
+        } else if (!ordering && target in instanceById) {
+            var parentId = nodes.firstOrNull { it.id == target }?.parent
+            var expandedAny = false
+            val seen = HashSet<String>()
+            while (parentId != null && seen.add(parentId)) {
+                if (collapsed[parentId] == true) {
+                    collapsed[parentId] = false
+                    expandedAny = true
+                }
+                parentId = nodes.firstOrNull { it.id == parentId }?.parent
+            }
+            if (!expandedAny) onScrollHandled()
         }
     }
 
@@ -208,9 +224,9 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(24.dp)
+                    .heightIn(min = 24.dp)
                     .background(colors.panelElevated)
-                    .padding(horizontal = Spacing.Margin),
+                    .padding(horizontal = Spacing.Margin, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -286,7 +302,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                             tooltip = tr("editor.deformation.stage.base.desc"),
                             isEnd = false,
                             active = activeEditStage == "base",
-                            enabled = enabled,
+                            enabled = canSwitchStage || activeEditStage == "base",
                             onClick = { vm.changeGeometryEditStage(if (activeEditStage == "base") "final" else "base") },
                         )
                     }
@@ -366,7 +382,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(25.dp)
+                                    .heightIn(min = 25.dp)
                                     .alpha(if (isDownstream) 0.5f else 1f)
                                     .background(when {
                                         isSelected -> colors.selection
@@ -394,7 +410,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                     .clickable(interactionSource = interaction, indication = null) {
                                         if (drag.suppressClick) drag.suppressClick = false else onSelect(instance.id)
                                     }
-                                    .padding(start = (6 + depth * 8).dp, end = 2.dp),
+                                    .padding(start = (6 + depth * 8).dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
@@ -434,18 +450,42 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                     val targetCount = remember(overridesList) {
                                         overridesList.mapNotNull { it["target"]?.jsonPrimitive?.contentOrNull ?: it["id"]?.jsonPrimitive?.contentOrNull }.distinct().size
                                     }
-                                    ModifierRowTooltip(tr("modifier.authorEdits.summary", overrideCount, targetCount)) {
+                                    val hasOverrideIssue = hasOrphanedOverride || hasConflictOverride
+                                    val pillTone = when {
+                                        hasOrphanedOverride -> colors.error
+                                        hasConflictOverride -> colors.warning
+                                        else -> colors.textMuted
+                                    }
+                                    val pillBg = when {
+                                        hasOrphanedOverride -> colors.error.copy(alpha = 0.16f)
+                                        hasConflictOverride -> colors.warning.copy(alpha = 0.16f)
+                                        else -> colors.controlBackground.copy(alpha = 0.75f)
+                                    }
+                                    val pillTooltip = when {
+                                        hasOrphanedOverride -> tr("modifier.overrides.orphanedTooltip", overrideCount)
+                                        hasConflictOverride -> tr("modifier.overrides.conflictTooltip", overrideCount)
+                                        else -> tr("modifier.authorEdits.summary", overrideCount, targetCount)
+                                    }
+                                    ModifierRowTooltip(pillTooltip, textColor = if (hasOverrideIssue) pillTone else colors.textPrimary) {
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(Corners.Control))
-                                                .background(colors.controlBackground.copy(alpha = 0.75f))
+                                                .background(pillBg)
+                                                .then(
+                                                    if (hasOverrideIssue) {
+                                                        Modifier.handCursor().clickable(
+                                                            interactionSource = remember(instance.id) { MutableInteractionSource() },
+                                                            indication = null,
+                                                        ) { onInspectContract(instance.id) }
+                                                    } else Modifier,
+                                                )
                                                 .padding(horizontal = 4.dp, vertical = 1.dp),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
                                                 text = "$overrideCount",
                                                 style = typography.caption.copy(fontSize = 9.sp),
-                                                color = colors.textMuted,
+                                                color = pillTone,
                                                 maxLines = 1,
                                             )
                                         }
@@ -480,7 +520,8 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                             IconManualEdits(modifier = Modifier.size(10.dp), tint = editTone)
                                         }
                                     }
-                                } else if (hasPendingWeights) {
+                                }
+                                if (hasPendingWeights) {
                                     ModifierRowTooltip(tr("modifier.pendingWeight.tooltip"), textColor = colors.warning) {
                                         Box(
                                             modifier = Modifier
@@ -603,7 +644,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                             onClick = {
                                                 vm.changeGeometryEditStage(if (isEditingStage) "final" else stageTarget)
                                             },
-                                            enabled = enabled,
+                                            enabled = canSwitchStage || isEditingStage,
                                             active = isEditingStage,
                                             tooltip = tr(if (isEditingStage) "modifier.stage.returnFinal" else "modifier.stage.editHere"),
                                         ) { tint ->
@@ -664,7 +705,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                                 },
                                                 selected = isEditingStage,
                                                 bar = false,
-                                                enabled = enabled && status == "active",
+                                                enabled = (canSwitchStage || isEditingStage) && status == "active",
                                                 icon = { tint -> IconStageCursor(active = isEditingStage, modifier = Modifier.size(12.dp), tint = if (isEditingStage) colors.accent else tint) },
                                             )
                                             FloatingMenuRow(
@@ -869,7 +910,7 @@ private fun StageBoundaryAnchorRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(24.dp)
+                    .heightIn(min = 24.dp)
                     .background(
                         when {
                             active -> colors.accent.copy(alpha = 0.09f)
@@ -880,7 +921,7 @@ private fun StageBoundaryAnchorRow(
                     .hoverable(interaction)
                     .handCursor(enabled)
                     .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick)
-                    .padding(start = 6.dp, end = 2.dp),
+                    .padding(start = 6.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {

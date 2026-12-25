@@ -33,6 +33,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.application.WorkspaceDocumentOperation
@@ -149,6 +150,11 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
     val colors = LocalToolColors.current
     var selectedId by remember { mutableStateOf<String?>(null) }
     var scrollToId by remember { mutableStateOf<String?>(null) }
+    var scrollNonce by remember { mutableIntStateOf(0) }
+    fun requestScrollTo(id: String) {
+        scrollToId = id
+        scrollNonce++
+    }
     var page by remember { mutableIntStateOf(0) }
     var editOrder by rememberSaveable { mutableStateOf(false) }
     var updatingCodeFor by remember { mutableStateOf<RigModifierInstance?>(null) }
@@ -160,6 +166,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
         selected?.let { ModifierContractAnalysis.inspect(stack, it.id, reports) }
     }
     val enabled = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
+    val canSwitchStage = enabled && state.previewModel?.modifierEvaluation != null
     val canApplyAll = enabled && stack.instances.isNotEmpty()
     var listRatio by rememberSaveable { mutableFloatStateOf(0.38f) }
     val density = LocalDensity.current
@@ -191,7 +198,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                 PanelToolButton(labels[0], labelsShown > 0, { vm.openModifierAddition() }, enabled, labels[0]) { IconAdd() }
                 if (vm.modifierAddition?.group == null && vm.modifierAddition != null) ModifierAdditionMenu(state, vm) { newId ->
                     selectedId = newId
-                    scrollToId = newId
+                    requestScrollTo(newId)
                     page = 0
                 }
             }
@@ -199,7 +206,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                 PanelToolButton(labels[1], labelsShown > 1, { vm.openModifierAddition(group = true) }, enabled, labels[1]) { IconFolder() }
                 if (vm.modifierAddition?.group != null) ModifierAdditionMenu(state, vm) { newId ->
                     selectedId = newId
-                    scrollToId = newId
+                    requestScrollTo(newId)
                     page = 0
                 }
             }
@@ -265,7 +272,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
         var splitWidthPx by remember { mutableIntStateOf(0) }
         Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { if (splitWidthPx != it.width) splitWidthPx = it.width }) {
             val extent = if (splitWidthPx > 0) splitWidthPx.toFloat() else with(density) { 640.dp.toPx() }
-            val minimum = (with(density) { 120.dp.toPx() } / extent).coerceAtMost(0.4f)
+            val minimum = (with(density) { 180.dp.toPx() } / extent).coerceAtMost(0.45f)
             val maximum = 1f - (with(density) { 180.dp.toPx() } / extent).coerceAtMost(0.4f)
             Row(Modifier.fillMaxSize()) {
             Column(Modifier.weight(listRatio.coerceIn(minimum, maximum)).fillMaxHeight()) {
@@ -282,12 +289,15 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                         relations = selectedContract?.relations ?: ModifierStackRelations.Empty,
                         upgradesById = upgradesById,
                         activeEditStage = activeEditStage,
+                        canSwitchStage = canSwitchStage,
                         scrollToId = scrollToId,
+                        scrollNonce = scrollNonce,
+                        onScrollHandled = { scrollToId = null },
                         onRequestApply = { requestApply(it) },
                         onInsertManualAfter = { index ->
                             vm.addManualAdjustmentStage(index = index, onCreated = { newId ->
                                 selectedId = newId
-                                scrollToId = newId
+                                requestScrollTo(newId)
                                 page = 0
                             })
                         },
@@ -295,7 +305,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                         onLocateInOrder = { id ->
                             selectedId = id
                             editOrder = true
-                            scrollToId = id
+                            requestScrollTo(id)
                         },
                         onInspectContract = { id ->
                             selectedId = id
@@ -326,9 +336,9 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(26.dp)
+                            .heightIn(min = 26.dp)
                             .background(if (isFinalStage) colors.panelElevated else colors.accent.copy(alpha = 0.10f))
-                            .padding(horizontal = Spacing.Gap),
+                            .padding(horizontal = Spacing.Gap, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
                     ) {
@@ -369,12 +379,12 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                             FloatingMenu(
                                 expanded = stageMenuOpen,
                                 onDismiss = { stageMenuOpen = false },
-                                width = 200.dp,
+                                width = Dp.Unspecified,
                                 alignment = Alignment.BottomStart,
                                 rise = true,
                             ) {
-                                MenuGlide(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.fillMaxWidth()) {
+                                MenuGlide(Modifier.width(IntrinsicSize.Max).widthIn(min = 200.dp)) {
+                                    Column(Modifier.width(IntrinsicSize.Max).widthIn(min = 200.dp)) {
                                         FloatingMenuRadio(
                                             label = tr("editor.deformation.stage.final.anchor"),
                                             selected = isFinalStage,
@@ -392,7 +402,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                                 stageMenuOpen = false
                                                 vm.changeGeometryEditStage("base")
                                             },
-                                            enabled = enabled,
+                                            enabled = canSwitchStage,
                                             icon = { tint -> IconPipelineTerminal(isEnd = false, modifier = Modifier.size(11.dp), tint = tint) },
                                         )
                                         if (!editOrder) {
@@ -417,7 +427,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                 text = tr("modifier.stage.returnFinalShort"),
                                 onClick = { vm.changeGeometryEditStage("final") },
                                 enabled = enabled,
-                                height = 19.dp,
+                                height = 22.dp,
                             )
                         }
                     }
@@ -525,7 +535,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                     onFreezeIr = { vm.freezeEvaluatedIr() },
                                     onSelectInstance = { targetId ->
                                         selectedId = targetId
-                                        scrollToId = targetId
+                                        requestScrollTo(targetId)
                                     },
                                 )
                             }
@@ -589,7 +599,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                             CompactButton(
                                                 text = tr(if (isEditingHere) "modifier.stage.returnFinal" else "modifier.stage.editHere"),
                                                 onClick = { vm.changeGeometryEditStage(if (isEditingHere) "final" else stageKey) },
-                                                enabled = enabled && status == "active",
+                                                enabled = (canSwitchStage || isEditingHere) && status == "active",
                                                 isPrimary = isEditingHere,
                                                 height = 24.dp,
                                                 modifier = Modifier.fillMaxWidth(),
@@ -681,7 +691,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
                                         vm = vm,
                                         onSelectInstance = { targetId ->
                                             selectedId = targetId
-                                            scrollToId = targetId
+                                            requestScrollTo(targetId)
                                         },
                                         onOpenTargetsTab = { page = 1 },
                                     )
