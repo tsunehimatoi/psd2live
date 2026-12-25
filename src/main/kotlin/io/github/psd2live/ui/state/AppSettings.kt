@@ -483,6 +483,7 @@ object AppSettings {
 	private const val KEY_HISTORY_SIZE_THRESHOLD_MB = "history_size_threshold_mb"
 	private const val KEY_HISTORY_HOT_KEEP_STEPS = "history_hot_keep_steps"
 	private const val KEY_HISTORY_REFLOG_RETENTION_DAYS = "history_reflog_retention_days"
+	private const val KEY_HISTORY_PERSIST_FULL_ON_SAVE = "history.persistFullHistoryOnSave"
 
 	private val historyCompactionState = kotlinx.coroutines.flow.MutableStateFlow(readHistoryCompaction())
 
@@ -493,7 +494,7 @@ object AppSettings {
 			historySizeThresholdMb = preferences.getInt(KEY_HISTORY_SIZE_THRESHOLD_MB, HistoryCompactionPreferences.DEFAULT_SIZE_THRESHOLD_MB),
 			historyHotKeepSteps = preferences.getInt(KEY_HISTORY_HOT_KEEP_STEPS, HistoryCompactionPreferences.DEFAULT_HOT_KEEP_STEPS),
 			historyReflogRetentionDays = preferences.getInt(KEY_HISTORY_REFLOG_RETENTION_DAYS, HistoryCompactionPreferences.DEFAULT_REFLOG_RETENTION_DAYS),
-			persistFullHistoryOnSave = preferences.getBoolean("history.persistFullHistoryOnSave", true),
+			persistFullHistoryOnSave = preferences.getBoolean(KEY_HISTORY_PERSIST_FULL_ON_SAVE, false),
 		).normalized()
 	}.getOrDefault(HistoryCompactionPreferences())
 
@@ -511,7 +512,7 @@ object AppSettings {
 				preferences.putInt(KEY_HISTORY_SIZE_THRESHOLD_MB, normalized.historySizeThresholdMb)
 				preferences.putInt(KEY_HISTORY_HOT_KEEP_STEPS, normalized.historyHotKeepSteps)
 				preferences.putInt(KEY_HISTORY_REFLOG_RETENTION_DAYS, normalized.historyReflogRetentionDays)
-				preferences.putBoolean("history.persistFullHistoryOnSave", normalized.persistFullHistoryOnSave)
+				preferences.putBoolean(KEY_HISTORY_PERSIST_FULL_ON_SAVE, normalized.persistFullHistoryOnSave)
 				preferences.flush()
 			}
 		}
@@ -788,6 +789,7 @@ object AppSettings {
 			preferences.remove(KEY_HISTORY_SIZE_THRESHOLD_MB)
 			preferences.remove(KEY_HISTORY_HOT_KEEP_STEPS)
 			preferences.remove(KEY_HISTORY_REFLOG_RETENTION_DAYS)
+			preferences.remove(KEY_HISTORY_PERSIST_FULL_ON_SAVE)
 			historyCompactionState.value = HistoryCompactionPreferences()
 			// Enumerated by prefix so there is no action-name list to keep up to date.
 			preferences.keys().filter { it.startsWith(KEYMAP_PREFIX) }.forEach { preferences.remove(it) }

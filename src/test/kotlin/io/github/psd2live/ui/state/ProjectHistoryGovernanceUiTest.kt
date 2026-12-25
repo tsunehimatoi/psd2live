@@ -1,6 +1,9 @@
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.document.HistoryCompactionSettings
+import io.github.psd2live.migration.ProjectMigrationPath
+import io.github.psd2live.project.ProjectRepository
+import io.github.psd2live.project.SyntheticProject
 import io.github.psd2live.testing.MESSAGE_BUNDLES
 import io.github.psd2live.testing.messageBundle
 import io.github.psd2live.testing.missingMessages
@@ -33,6 +36,8 @@ class ProjectHistoryGovernanceUiTest {
 		assertEquals(200, defaults.historySizeThresholdMb)
 		assertEquals(200, defaults.historyHotKeepSteps)
 		assertEquals(30, defaults.historyReflogRetentionDays)
+		assertFalse(defaults.persistFullHistoryOnSave, "Default save policy must be lightweight milestone mode (ADR Pillar 5.2)")
+		assertFalse(HistoryCompactionSettings.Default.persistFullHistoryOnSave)
 
 		assertNull(defaults.evaluate(nodeCount = 499, estimatedSizeBytes = 199L * HistoryCompactionPreferences.BYTES_PER_MB))
 
@@ -137,6 +142,16 @@ class ProjectHistoryGovernanceUiTest {
 			"project.migration.failed",
 			"project.migration.doneWithBackup",
 			"project.migration.doneCleaned",
+			"project.migration.doneReadOnly",
+			"project.migration.solidify.title",
+			"project.migration.solidify.description",
+			"project.migration.solidify.confirm",
+			"project.migration.pathB.previewLoading",
+			"project.migration.pathB.previewSummary",
+			"project.migration.pathB.previewExact",
+			"project.migration.pathB.previewChanges",
+			"project.migration.pathB.previewDrift",
+			"project.migration.pathB.previewDeferred",
 			"settings.history.title",
 			"settings.history.desc",
 			"settings.history.group.thresholds",
@@ -200,6 +215,8 @@ class ProjectHistoryGovernanceUiTest {
 		val dialogText = files[0].readText()
 		assertTrue(dialogText.contains("ModalDialogFrame("), "LegacyProjectMigrationDialog must use ModalDialogFrame")
 		assertTrue(dialogText.contains("onConfirm ="), "LegacyProjectMigrationDialog must support Enter via onConfirm")
+		assertFalse(dialogText.contains("onConvertToV3"), "LegacyProjectMigrationDialog must drop obsolete onConvertToV3 callback")
+		assertFalse(dialogText.contains("onOpenCompatibility"), "LegacyProjectMigrationDialog must drop obsolete onOpenCompatibility callback")
 		val openCompatIdx = dialogText.indexOf("project.migration.openCompat")
 		val convertNowIdx = dialogText.indexOf("project.migration.convertNow")
 		assertTrue(openCompatIdx in 1 until convertNowIdx, "Primary action (Convert to v3 Now) must be last in footer")
@@ -292,6 +309,69 @@ class ProjectHistoryGovernanceUiTest {
 			assertTrue(vm.state.value.statusText.contains("disk full"))
 		} finally {
 			vm.close()
+		}
+	}
+
+	@Test
+	fun viewModelPromptsSolidificationAndRecomputePreviewForOpenedV3UnsolidifiedArchive() = runBlocking {
+		val dir = Files.createTempDirectory("psd2live-v3-solidify-vm-")
+		try {
+			val project = SyntheticProject(dir.resolve("src"), layers = 2, size = 16, revisions = 1)
+			val archive = dir.resolve("unsolidified-v3.psd2live")
+			ProjectRepository(writeHeadCache = false).save(project.capture(), archive)
+
+			PSD2LiveViewModel().use { vm ->
+				DesktopWorkspace(vm, dir.resolve("store-1")).use { workspace ->
+					vm.attachWorkspace(workspace)
+					vm.openProject(archive)
+					withTimeout(15_000L) {
+						while (vm.state.value.legacyMigrationPrompt == null || vm.state.value.legacyMigrationPrompt?.recomputePreviewLoading == true) {
+							delay(25L)
+						}
+					}
+					val prompt = assertNotNull(vm.state.value.legacyMigrationPrompt)
+					assertEquals(3, prompt.detectedVersion)
+					assertTrue(prompt.requiresSolidification)
+					assertFalse(prompt.isLegacyContainer)
+					val preview = assertNotNull(prompt.recomputePreview, "Path B recompute preview must be populated for opened v3 project")
+					assertEquals(2, preview.affectedLayerIds.size)
+
+					// Execute Path A (Lossless Solidify) with .bak.psd2live backup.
+					vm.executeLegacyMigration(ProjectMigrationPath.LOSSLESS_SOLIDIFY, keepBackup = true)
+					withTimeout(15_000L) {
+						while (
+							vm.state.value.legacyMigrationPrompt != null ||
+							vm.state.value.projectSaving ||
+							vm.state.value.projectDirty ||
+							vm.state.value.rigEdits.meshSeeds.isEmpty() ||
+							!vm.state.value.statusText.contains("unsolidified-v3.bak.psd2live")
+						) {
+							delay(25L)
+						}
+					}
+					assertTrue(vm.state.value.rigEdits.meshSeeds.isNotEmpty(), "Solidified v3 project must populate meshSeeds")
+					assertNotNull(vm.state.value.rigEdits.landmarks, "Solidified v3 project must populate landmarks")
+					assertTrue(Files.isRegularFile(dir.resolve("unsolidified-v3.bak.psd2live")))
+				}
+			}
+
+			// Re-opening the solidified v3 archive must NOT trigger the solidification prompt again.
+			PSD2LiveViewModel().use { vm2 ->
+				DesktopWorkspace(vm2, dir.resolve("store-2")).use { workspace2 ->
+					vm2.attachWorkspace(workspace2)
+					val beforeGen = vm2.state.value.projectOpenGeneration
+					vm2.openProject(archive)
+					withTimeout(15_000L) {
+						while (vm2.state.value.projectOpenGeneration == beforeGen) delay(25L)
+					}
+					delay(150L)
+					assertNull(vm2.state.value.legacyMigrationPrompt, "Already-solidified v3 project must not re-prompt")
+				}
+			}
+		} finally {
+			Files.walk(dir).use { paths ->
+				paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+			}
 		}
 	}
 }

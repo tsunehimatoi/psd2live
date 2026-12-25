@@ -1,12 +1,14 @@
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.Immutable
+import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.document.HistoryCompactionSettings
 import io.github.psd2live.migration.ProjectMigrationGateway
 import io.github.psd2live.migration.ProjectMigrationPath
+import io.github.psd2live.migration.ProjectMigrationRecomputePreview
 import io.github.psd2live.project.LegacyMigrationOptions
 import io.github.psd2live.project.LegacyProjectMigrator
-import io.github.psd2live.project.ProjectFormatDetector
+import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.nio.file.Files
@@ -23,7 +25,7 @@ data class HistoryCompactionPreferences(
 	val historySizeThresholdMb: Int = DEFAULT_SIZE_THRESHOLD_MB,
 	val historyHotKeepSteps: Int = DEFAULT_HOT_KEEP_STEPS,
 	val historyReflogRetentionDays: Int = DEFAULT_REFLOG_RETENTION_DAYS,
-	val persistFullHistoryOnSave: Boolean = true,
+	val persistFullHistoryOnSave: Boolean = false,
 ) {
 	fun normalized(): HistoryCompactionPreferences = copy(
 		historyStepThreshold = historyStepThreshold.coerceIn(0, MAX_STEP_THRESHOLD),
@@ -204,12 +206,17 @@ internal fun io.github.psd2live.project.ProjectStorageStats.toLedgerSnapshot(): 
 data class LegacyMigrationPromptState(
 	val file: Path,
 	val detectedVersion: Int,
+	val requiresSolidification: Boolean = false,
 	val selectedPath: ProjectMigrationPath = ProjectMigrationPath.LOSSLESS_SOLIDIFY,
+	val recomputePreview: ProjectMigrationRecomputePreview? = null,
+	val recomputePreviewLoading: Boolean = false,
 	val inProgress: Boolean = false,
 	val progress: Float = 0f,
 	val errorMessage: String? = null,
 ) {
 	val fileName: String get() = file.fileName?.toString() ?: file.toString()
+
+	val isLegacyContainer: Boolean get() = detectedVersion in 1..2
 
 	val backupFileName: String
 		get() {
@@ -242,6 +249,16 @@ data class LegacyMigrationActionResult(
 interface LegacyProjectMigrationBridge {
 	/** Returns 1 or 2 when [file] is a legacy v1/v2 `.psd2live` archive; null for v3+ or non-project files. */
 	fun detectLegacyVersion(file: Path): Int?
+
+	/** True when an opened v3 [document] still requires Base IR solidification or legacy-binding migration. */
+	fun requiresDocumentSolidification(document: WorkspaceDocument): Boolean =
+		ProjectMigrationGateway.requiresDocumentSolidification(document)
+
+	/** Computes dry-run Path B recompute impact summary for an opened [document] + [model]. */
+	fun previewRecompute(
+		document: WorkspaceDocument,
+		model: RigPreviewModel,
+	): ProjectMigrationRecomputePreview = ProjectMigrationGateway.previewRecompute(document, model)
 
 	/** Converts [file] to v3 in place (with backup or verified cleanup according to [keepBackup]). */
 	suspend fun migrateToV3(

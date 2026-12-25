@@ -864,8 +864,6 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		state.legacyMigrationPrompt?.let { prompt ->
 			io.github.psd2live.ui.components.LegacyProjectMigrationDialog(
 				prompt = prompt,
-				onConvertToV3 = viewModel::convertAndOpenLegacyProject,
-				onOpenCompatibility = viewModel::openLegacyProjectInCompatibilityMode,
 				onCancel = viewModel::dismissLegacyMigrationPrompt,
 				onExecuteMigration = viewModel::executeLegacyMigration,
 			)

@@ -165,7 +165,7 @@ class Phase1CleanApplyAndStorageGcTest {
 			assertNotNull(zip.getEntry(pluginEntryPath), "Active plugin modifier must embed its .p2lplugin blob")
 		}
 
-		// 4. Open archive, Apply modifier at HEAD, and save with persistFullHistory = false (Milestone mode).
+		// 4. Open archive, Apply modifier at HEAD, and save using default lightweight milestone policy (persistFullHistory = false).
 		// In-memory Session Undo keeps all 3 steps, while on-disk archive keeps root + HEAD and physically GCs .p2lplugin!
 		repo.open(archive).use { opened ->
 			val docApplied = docWithLivePlugin.copy(
@@ -183,17 +183,15 @@ class Phase1CleanApplyAndStorageGcTest {
 			// Session Undo in memory still holds all 3 nodes (root -> live -> applied)
 			assertEquals(3, opened.history.selections().size)
 
-			repo.save(
-				ProjectSaveCapture(
-					projectId = opened.projectId,
-					history = opened.history.state(),
-					presentation = opened.presentation,
-					originalSource = opened.source,
-					store = opened.store,
-					persistFullHistory = false,
-				),
-				archive,
+			val defaultCapture = ProjectSaveCapture(
+				projectId = opened.projectId,
+				history = opened.history.state(),
+				presentation = opened.presentation,
+				originalSource = opened.source,
+				store = opened.store,
 			)
+			assertFalse(defaultCapture.persistFullHistory, "ProjectSaveCapture must default to lightweight milestone mode (ADR Pillar 5.2)")
+			repo.save(defaultCapture, archive)
 			// In-memory Session Undo remains untouched after milestone save
 			assertEquals(3, opened.history.selections().size)
 		}

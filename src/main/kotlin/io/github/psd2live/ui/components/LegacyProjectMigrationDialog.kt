@@ -36,25 +36,34 @@ import io.github.psd2live.ui.theme.LocalToolTypography
 @Composable
 internal fun LegacyProjectMigrationDialog(
 	prompt: LegacyMigrationPromptState,
-	onConvertToV3: (keepBackup: Boolean) -> Unit,
-	onOpenCompatibility: () -> Unit,
 	onCancel: () -> Unit,
-	onExecuteMigration: (path: ProjectMigrationPath, keepBackup: Boolean) -> Unit = { path, keepBackup ->
-		if (path == ProjectMigrationPath.READ_ONLY_INSPECT) onOpenCompatibility() else onConvertToV3(keepBackup)
-	},
+	onExecuteMigration: (path: ProjectMigrationPath, keepBackup: Boolean) -> Unit,
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
-	var selectedPath by remember(prompt.file, prompt.detectedVersion) { mutableStateOf(prompt.selectedPath) }
-	var keepBackup by remember(prompt.file, prompt.detectedVersion) { mutableStateOf(true) }
+	var selectedPath by remember(prompt.file, prompt.detectedVersion, prompt.requiresSolidification) {
+		mutableStateOf(prompt.selectedPath)
+	}
+	var keepBackup by remember(prompt.file, prompt.detectedVersion, prompt.requiresSolidification) {
+		mutableStateOf(true)
+	}
+
+	val dialogTitle = tr(
+		if (prompt.isLegacyContainer) "project.migration.title" else "project.migration.solidify.title",
+	)
+	val dialogDescription = if (prompt.isLegacyContainer) {
+		tr("project.migration.description", "v${prompt.detectedVersion}")
+	} else {
+		tr("project.migration.solidify.description")
+	}
 
 	ModalDialogFrame(
-		title = tr("project.migration.title"),
+		title = dialogTitle,
 		subtitle = tr("project.migration.subtitle", prompt.fileName, "v${prompt.detectedVersion}"),
 		onDismiss = onCancel,
 		dismissible = !prompt.inProgress,
 		tone = ModalTone.NONE,
-		width = 540.dp,
+		width = 560.dp,
 		bodySpacing = 10.dp,
 		onConfirm = {
 			if (!prompt.inProgress) onExecuteMigration(selectedPath, keepBackup)
@@ -74,10 +83,10 @@ internal fun LegacyProjectMigrationDialog(
 			)
 			CompactButton(
 				text = tr(
-					if (selectedPath == ProjectMigrationPath.READ_ONLY_INSPECT) {
-						"project.migration.pathD.confirm"
-					} else {
-						"project.migration.convertNow"
+					when {
+						selectedPath == ProjectMigrationPath.READ_ONLY_INSPECT -> "project.migration.pathD.confirm"
+						prompt.isLegacyContainer -> "project.migration.convertNow"
+						else -> "project.migration.solidify.confirm"
 					},
 				),
 				onClick = { onExecuteMigration(selectedPath, keepBackup) },
@@ -86,7 +95,7 @@ internal fun LegacyProjectMigrationDialog(
 			)
 		},
 	) {
-		ModalMessage(tr("project.migration.description", "v${prompt.detectedVersion}"))
+		ModalMessage(dialogDescription)
 
 		Column(
 			modifier = Modifier
@@ -122,6 +131,68 @@ internal fun LegacyProjectMigrationDialog(
 						color = colors.textMuted,
 						modifier = Modifier.padding(start = 24.dp),
 					)
+					if (path == ProjectMigrationPath.RECOMPUTE_MODERN && selectedPath == ProjectMigrationPath.RECOMPUTE_MODERN) {
+						Column(
+							modifier = Modifier
+								.fillMaxWidth()
+								.padding(start = 24.dp, top = 4.dp)
+								.background(colors.panelBackground, RoundedCornerShape(Corners.Control))
+								.border(BorderStroke(1.dp, colors.divider), RoundedCornerShape(Corners.Control))
+								.padding(8.dp),
+							verticalArrangement = Arrangement.spacedBy(3.dp),
+						) {
+							val preview = prompt.recomputePreview
+							when {
+								prompt.recomputePreviewLoading -> {
+									Text(
+										text = tr("project.migration.pathB.previewLoading"),
+										style = typography.captionSmall.copy(lineHeight = 14.sp),
+										color = colors.textMuted,
+									)
+								}
+								preview != null -> {
+									Text(
+										text = tr(
+											"project.migration.pathB.previewSummary",
+											preview.affectedLayerIds.size,
+											preview.modifierCount,
+										),
+										style = typography.captionSmall.copy(fontWeight = FontWeight.Medium, lineHeight = 14.sp),
+										color = colors.textPrimary,
+									)
+									if (preview.exactMatch && preview.changedFields.isEmpty() && preview.droppedDriftCount == 0) {
+										Text(
+											text = tr("project.migration.pathB.previewExact"),
+											style = typography.captionSmall.copy(lineHeight = 14.sp),
+											color = colors.textMuted,
+										)
+									} else {
+										if (preview.changedFields.isNotEmpty()) {
+											Text(
+												text = tr("project.migration.pathB.previewChanges", preview.changedFields.joinToString(", ")),
+												style = typography.captionSmall.copy(lineHeight = 14.sp),
+												color = colors.warning,
+											)
+										}
+										if (preview.droppedDriftCount > 0) {
+											Text(
+												text = tr("project.migration.pathB.previewDrift", preview.droppedDriftCount),
+												style = typography.captionSmall.copy(lineHeight = 14.sp),
+												color = colors.warning,
+											)
+										}
+									}
+								}
+								else -> {
+									Text(
+										text = tr("project.migration.pathB.previewDeferred"),
+										style = typography.captionSmall.copy(lineHeight = 14.sp),
+										color = colors.textMuted,
+									)
+								}
+							}
+						}
+					}
 				}
 			}
 		}

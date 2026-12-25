@@ -38,7 +38,7 @@ class ProjectFormatV3Test {
 	fun outerZipUsesStoredModeAndLazyOpenLoadsOnlyHead() = runBlocking<Unit> {
 		val project = SyntheticProject(temp.resolve("lazy"), layers = 4, size = 16, revisions = 10)
 		val archive = temp.resolve("lazy.psd2live")
-		ProjectRepository(writeHeadCache = false).save(project.capture(), archive)
+		ProjectRepository(writeHeadCache = false).save(project.capture().copy(persistFullHistory = true), archive)
 
 		// Verify outer ZIP uses STORED mode for every entry (zero double compression)
 		ZipFile(archive.toFile()).use { zip ->
@@ -209,7 +209,7 @@ class ProjectFormatV3Test {
 		val project = SyntheticProject(temp.resolve("inc"), layers = 2, size = 8, revisions = 2)
 		val archive = temp.resolve("inc.psd2live")
 		val repo = ProjectRepository(writeHeadCache = false)
-		repo.save(project.capture(), archive)
+		repo.save(project.capture().copy(persistFullHistory = true), archive)
 		assertEquals(1, repo.inspectStats(archive)!!.packCount)
 
 		// Open v3, commit & save incrementally — packs should grow 1 -> 2 -> ... -> 8 -> auto-repack to 1 on step 8!
@@ -223,7 +223,14 @@ class ProjectFormatV3Test {
 				val rev = WorkspaceRevisions.of(nextDoc)
 				opened.history.commit(head.node.id, nextDoc, rev, rev, "Step $step", "user")
 				repo.save(
-					ProjectSaveCapture(opened.projectId, opened.history.state(), opened.presentation, opened.source, opened.store),
+					ProjectSaveCapture(
+						opened.projectId,
+						opened.history.state(),
+						opened.presentation,
+						opened.source,
+						opened.store,
+						persistFullHistory = true,
+					),
 					archive,
 					refs = ProjectRefsState(
 						headNodeId = opened.history.head().node.id,
@@ -359,7 +366,7 @@ class ProjectFormatV3Test {
 	fun v3LazyOpenDoesNotExtractPackfilesOrRastersToDisk() = runBlocking<Unit> {
 		val project = SyntheticProject(temp.resolve("no-extract"), layers = 3, size = 16, revisions = 5)
 		val archive = temp.resolve("no-extract.psd2live")
-		ProjectRepository(writeHeadCache = false).save(project.capture(), archive)
+		ProjectRepository(writeHeadCache = false).save(project.capture().copy(persistFullHistory = true), archive)
 
 		ProjectRepository().open(archive).use { opened ->
 			val extractedRoot = opened.store.root.parent
@@ -429,7 +436,7 @@ class ProjectFormatV3Test {
 		val project = SyntheticProject(temp.resolve("append-only"), layers = 3, size = 16, revisions = 2)
 		val archive = temp.resolve("append-only.psd2live")
 		val repo = ProjectRepository(writeHeadCache = false)
-		repo.save(project.capture(), archive)
+		repo.save(project.capture().copy(persistFullHistory = true), archive)
 
 		val prefixBefore = Files.readAllBytes(archive)
 		val offsetsBefore = java.nio.channels.FileChannel.open(archive, StandardOpenOption.READ).use { ch ->
@@ -447,7 +454,14 @@ class ProjectFormatV3Test {
 			val rev = WorkspaceRevisions.of(nextDoc)
 			opened.history.commit(head.node.id, nextDoc, rev, rev, "Append step 1", "user")
 			repo.save(
-				ProjectSaveCapture(opened.projectId, opened.history.state(), opened.presentation, opened.source, opened.store),
+				ProjectSaveCapture(
+					opened.projectId,
+					opened.history.state(),
+					opened.presentation,
+					opened.source,
+					opened.store,
+					persistFullHistory = true,
+				),
 				archive,
 			)
 		}

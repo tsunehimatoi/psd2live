@@ -115,6 +115,8 @@ internal object WorkspaceModifierEdits {
         }
     }
 
+    const val MIGRATION_PATH_KEY = "migration_path"
+
     val supported = setOf("modifier_add", "modifier_add_group", "modifier_update", "modifier_enable",
         "modifier_remove", "modifier_move", "modifier_organize", "modifier_apply", "modifier_convert", "modifier_switch", "modifier_initialize",
         "modifier_freeze_ir", "modifier_extract_overrides", "modifier_prune_orphaned_overrides",
@@ -123,7 +125,11 @@ internal object WorkspaceModifierEdits {
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
               work: WorkspaceRasterWork = WorkspaceRasterWork.Direct, draftInputs: WorkspaceModifierDraftInputs? = null): WorkspaceDocument {
         if (operation.operation == "modifier_initialize") return WorkspacePresetInitialize.apply(document, operation.request, work, draftInputs)
-        if (operation.operation == "modifier_convert") return WorkspaceModifierConversion.convert(document, model, operation.request, work)
+        if (operation.operation == "modifier_convert") {
+            val migrationPath = operation.request[MIGRATION_PATH_KEY]?.jsonPrimitive?.contentOrNull
+            if (migrationPath != null) return applyMigrationPath(document, model, migrationPath, work)
+            return WorkspaceModifierConversion.convert(document, model, operation.request, work)
+        }
         if (operation.operation == "modifier_freeze_ir") return WorkspaceModifierConversion.freezeEvaluatedModel(document, model, work, allowMissingPlugins = true)
         if (operation.operation == "modifier_switch") return WorkspacePresetSwitch.apply(
             document,
@@ -529,5 +535,89 @@ internal object WorkspaceModifierEdits {
         }
         val retained = RigModifierAlgorithms.filterValidOverrides(stageIr, instance, existing, source, stack)
         return if (retained.size == existing.size) stack else stack.withOverrides(id, retained)
+    }
+
+    /**
+     * Executes an explicit open-time migration path (`lossless_solidify`, `recompute_modern`, `import_pure_ir`,
+     * or `read_only_inspect`) and guarantees `meshSeeds`, `splitDrawableIds`, and `landmarks` are solidified.
+     */
+    internal fun applyMigrationPath(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        pathWire: String,
+        work: WorkspaceRasterWork = WorkspaceRasterWork.Direct,
+    ): WorkspaceDocument {
+        val converted = when (pathWire.lowercase()) {
+            "read_only_inspect" -> return document
+            "import_pure_ir" ->
+                WorkspaceModifierConversion.freezeEvaluatedModel(document, model, work, allowMissingPlugins = true)
+            "recompute_modern" ->
+                if (document.rigEdits.modifierStack == null) {
+                    WorkspaceModifierConversion.convert(
+                        document = document,
+                        model = model,
+                        request = buildJsonObject {
+                            put("mode", "stack")
+                            put("accept_differences", true)
+                        },
+                        work = work,
+                    )
+                } else document
+            "lossless_solidify" ->
+                if (document.rigEdits.modifierStack == null) {
+                    val stackPreview = runCatching {
+                        WorkspaceModifierConversion.preview(document, model, WorkspaceModifierConversion.Mode.STACK, work)
+                    }.getOrNull()
+                    if (stackPreview != null && stackPreview.exactMatch) {
+                        stackPreview.candidate
+                    } else {
+                        WorkspaceModifierConversion.freezeEvaluatedModel(document, model, work, allowMissingPlugins = true)
+                    }
+                } else document
+            else -> throw IllegalArgumentException("Unsupported migration path: $pathWire")
+        }
+        return solidifyBaseFoundation(converted, model)
+    }
+
+    /** Ensures `meshSeeds`, `splitDrawableIds`, and `landmarks` are solidified on [document.rigEdits]. */
+    internal fun solidifyBaseFoundation(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
+        if (document.rigEdits.importedCmo3 != null) return document
+        val overlay = document.rigEdits
+        val stack = overlay.modifierStack?.let(RigModifierStack::fromJson)
+        val config = document.config()
+        val validLayers = document.source.layers.mapTo(HashSet()) { it.id.raw }
+        val nextSeeds = if (overlay.meshSeeds.isNotEmpty() || document.source.layers.isEmpty()) {
+            overlay.meshSeeds
+        } else {
+            val seedConfig = RigMeshSeed.seedRecipeConfig(config, stack)
+            RigMeshSeed.captureNeutral(model, seedConfig)
+        }
+        val nextPins = RigMeshSeed.pinnedDrawableIds(
+            model = model,
+            existing = overlay.splitDrawableIds,
+            seeds = nextSeeds,
+            validLayerIds = validLayers,
+        )
+        val nextLandmarks = overlay.landmarks ?: run {
+            val compiledIr = runCatching { RigIrCompiler.compile(model, allowMissingPlugins = true) }.getOrNull()
+            compiledIr?.authoring?.landmarks ?: runCatching {
+                io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.capture(
+                    analysis = model.analysis,
+                    config = config,
+                    layersByMesh = model.rig.layerIdByDrawableId,
+                    rig = compiledIr,
+                )
+            }.getOrNull()
+        }
+        if (nextSeeds == overlay.meshSeeds && nextPins == overlay.splitDrawableIds && nextLandmarks == overlay.landmarks) {
+            return document
+        }
+        return document.copy(
+            rigEdits = overlay.copy(
+                meshSeeds = nextSeeds,
+                splitDrawableIds = nextPins,
+                landmarks = nextLandmarks,
+            ),
+        )
     }
 }

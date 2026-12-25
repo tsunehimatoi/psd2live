@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.application.WorkspaceDocumentEdits
 import io.github.psd2live.application.WorkspaceModelPresetEntry
 import io.github.psd2live.application.WorkspacePresetSwitch
 import io.github.psd2live.application.WorkspacePreviewBuilder
@@ -220,6 +221,59 @@ class Phase3ArchitectureGovernanceTest {
 		val bak = assertNotNull(solidifyOut.backupFile)
 		assertTrue(Files.isRegularFile(bak))
 		assertEquals("character.bak.psd2live", bak.fileName.toString())
+	}
+
+	@Test
+	fun wave3aMigrationGatewayDetectsSolidificationPreviewsRecomputeAndSolidifiesAllPathsViaDocumentEdits() = runBlocking {
+		val project = SyntheticProject(temp.resolve("migrate-doc"), layers = 2, size = 32, revisions = 1)
+		val legacyDoc = project.tree.head().snapshot
+		val legacyModel = WorkspacePreviewBuilder().build(legacyDoc)
+
+		// Legacy document (modifierStack == null) and unsolidified v3 document (modifierStack != null, empty meshSeeds) both require solidification.
+		assertTrue(ProjectMigrationGateway.requiresDocumentSolidification(legacyDoc))
+		val unsolidifiedV3Doc = legacyDoc.copy(
+			rigEdits = legacyDoc.rigEdits.copy(modifierStack = RigModifierStack().toJson()),
+		)
+		assertTrue(ProjectMigrationGateway.requiresDocumentSolidification(unsolidifiedV3Doc))
+		assertFalse(
+			ProjectMigrationGateway.requiresDocumentSolidification(
+				legacyDoc.copy(layout = legacyDoc.layout.copy(generation = io.github.psd2live.project.WorkspaceGeneration.NotGenerated)),
+			),
+			"Ungenerated layout drafts must not prompt for solidification",
+		)
+
+		// Path B recompute preview returns real affected-layer count and modifier count.
+		val preview = ProjectMigrationGateway.previewRecompute(legacyDoc, legacyModel)
+		assertEquals(2, preview.affectedLayerIds.size)
+		assertTrue(preview.droppedDriftCount >= 0)
+
+		// Path D produces no document mutation operation and leaves the document untouched.
+		assertNull(ProjectMigrationGateway.documentOperationFor(ProjectMigrationPath.READ_ONLY_INSPECT))
+		assertEquals(legacyDoc, ProjectMigrationGateway.applyDocumentPath(legacyDoc, legacyModel, ProjectMigrationPath.READ_ONLY_INSPECT))
+
+		// Paths A, B, and C route through WorkspaceDocumentEdits and guarantee solidified meshSeeds + splitDrawableIds + landmarks.
+		for (path in listOf(
+			ProjectMigrationPath.LOSSLESS_SOLIDIFY,
+			ProjectMigrationPath.RECOMPUTE_MODERN,
+			ProjectMigrationPath.IMPORT_PURE_IR,
+		)) {
+			val op = assertNotNull(ProjectMigrationGateway.documentOperationFor(path))
+			val migratedLegacy = WorkspaceDocumentEdits.apply(op, legacyDoc, legacyModel)
+			assertNotNull(migratedLegacy.rigEdits.modifierStack, "$path must leave a non-null modifierStack")
+			assertTrue(migratedLegacy.rigEdits.meshSeeds.isNotEmpty(), "$path must solidify meshSeeds")
+			assertNotNull(migratedLegacy.rigEdits.landmarks, "$path must solidify landmarks")
+			assertFalse(
+				ProjectMigrationGateway.requiresDocumentSolidification(migratedLegacy),
+				"$path output must satisfy requiresDocumentSolidification == false",
+			)
+
+			// Even an already-v3 document with modifierStack != null but empty meshSeeds gets solidified cleanly!
+			val v3Model = WorkspacePreviewBuilder().build(unsolidifiedV3Doc)
+			val migratedV3 = WorkspaceDocumentEdits.apply(op, unsolidifiedV3Doc, v3Model)
+			assertTrue(migratedV3.rigEdits.meshSeeds.isNotEmpty(), "$path must solidify unsolidified v3 meshSeeds")
+			assertNotNull(migratedV3.rigEdits.landmarks, "$path must solidify unsolidified v3 landmarks")
+			assertFalse(ProjectMigrationGateway.requiresDocumentSolidification(migratedV3))
+		}
 	}
 
 	@Test

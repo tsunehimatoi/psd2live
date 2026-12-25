@@ -1,9 +1,9 @@
 package io.github.psd2live.migration
 
+import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceModifierConversion
+import io.github.psd2live.application.WorkspaceModifierEdits
 import io.github.psd2live.application.WorkspaceRasterWork
-import io.github.psd2live.core.RigIrCompiler
-import io.github.psd2live.core.RigMeshSeed
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.LegacyMigrationOptions
@@ -12,7 +12,6 @@ import io.github.psd2live.project.ProjectArchive
 import io.github.psd2live.project.ProjectFormatDetector
 import io.github.psd2live.project.ProjectFormatV3
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.project.config
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.nio.file.Files
@@ -34,12 +33,6 @@ enum class ProjectMigrationPath(val wire: String) {
 
 	/** Path D: Read-only inspection on an isolated temporary copy; original file on disk is untouched. */
 	READ_ONLY_INSPECT("read_only_inspect"),
-	;
-
-	companion object {
-		fun fromWire(raw: String?): ProjectMigrationPath =
-			entries.firstOrNull { it.wire.equals(raw, ignoreCase = true) } ?: LOSSLESS_SOLIDIFY
-	}
 }
 
 data class ProjectMigrationRecomputePreview(
@@ -86,12 +79,20 @@ internal object ProjectMigrationGateway {
 	/** True when an opened [document] still uses pre-solidification legacy bindings or lacks solidified mesh seeds. */
 	fun requiresDocumentSolidification(document: WorkspaceDocument): Boolean {
 		if (document.rigEdits.importedCmo3 != null) return false
+		if (!document.layout.generation.generated || document.source.layers.isEmpty()) return false
 		if (document.rigEdits.modifierStack == null) return true
-		return document.layout.generation.generated &&
-			document.source.layers.isNotEmpty() &&
-			document.rigEdits.meshSeeds.isEmpty() &&
-			document.rigEdits.checkpointIndex < 0
+		return document.rigEdits.meshSeeds.isEmpty() && document.rigEdits.checkpointIndex < 0
 	}
+
+	/** Builds the clean application document operation that routes [path] through [applyDocumentPath]. */
+	fun documentOperationFor(path: ProjectMigrationPath): WorkspaceDocumentOperation? =
+		if (path == ProjectMigrationPath.READ_ONLY_INSPECT) null
+		else WorkspaceDocumentOperation(
+			operation = "modifier_convert",
+			request = buildJsonObject {
+				put(WorkspaceModifierEdits.MIGRATION_PATH_KEY, path.wire)
+			},
+		)
 
 	/**
 	 * Upgrades or stages the `.psd2live` container archive on disk according to [path] and [keepBackup]:
@@ -227,72 +228,9 @@ internal object ProjectMigrationGateway {
 		model: RigPreviewModel,
 		path: ProjectMigrationPath,
 		work: WorkspaceRasterWork = WorkspaceRasterWork.Direct,
-	): WorkspaceDocument {
-		if (path == ProjectMigrationPath.READ_ONLY_INSPECT) return document
-		val converted = when (path) {
-			ProjectMigrationPath.IMPORT_PURE_IR -> {
-				WorkspaceModifierConversion.freezeEvaluatedModel(document, model, work, allowMissingPlugins = true)
-			}
-			ProjectMigrationPath.RECOMPUTE_MODERN -> {
-				if (document.rigEdits.modifierStack == null) {
-					WorkspaceModifierConversion.convert(
-						document = document,
-						model = model,
-						request = buildJsonObject {
-							put("mode", "stack")
-							put("accept_differences", true)
-						},
-						work = work,
-					)
-				} else document
-			}
-			ProjectMigrationPath.LOSSLESS_SOLIDIFY -> {
-				if (document.rigEdits.modifierStack == null) {
-					val stackPreview = runCatching {
-						WorkspaceModifierConversion.preview(document, model, WorkspaceModifierConversion.Mode.STACK, work)
-					}.getOrNull()
-					if (stackPreview != null && stackPreview.exactMatch) {
-						stackPreview.candidate
-					} else {
-						WorkspaceModifierConversion.freezeEvaluatedModel(document, model, work, allowMissingPlugins = true)
-					}
-				} else document
-			}
-			ProjectMigrationPath.READ_ONLY_INSPECT -> document
-		}
-		return solidifyBaseFoundation(converted, model)
-	}
+	): WorkspaceDocument = WorkspaceModifierEdits.applyMigrationPath(document, model, path.wire, work)
 
 	/** Ensures `meshSeeds`, `splitDrawableIds`, and `landmarks` are solidified on [document.rigEdits]. */
-	fun solidifyBaseFoundation(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
-		if (document.rigEdits.importedCmo3 != null) return document
-		val overlay = document.rigEdits
-		val stack = overlay.modifierStack?.let(RigModifierStack::fromJson)
-		val config = document.config()
-		val validLayers = document.source.layers.mapTo(HashSet()) { it.id.raw }
-		val nextSeeds = if (overlay.meshSeeds.isNotEmpty() || document.source.layers.isEmpty()) {
-			overlay.meshSeeds
-		} else {
-			val seedConfig = RigMeshSeed.seedRecipeConfig(config, stack)
-			RigMeshSeed.captureNeutral(model, seedConfig)
-		}
-		val nextPins = RigMeshSeed.pinnedDrawableIds(
-			model = model,
-			existing = overlay.splitDrawableIds,
-			seeds = nextSeeds,
-			validLayerIds = validLayers,
-		)
-		val nextLandmarks = overlay.landmarks
-			?: runCatching { RigIrCompiler.compile(model, allowMissingPlugins = true).authoring.landmarks }.getOrNull()
-		if (nextSeeds == overlay.meshSeeds && nextPins == overlay.splitDrawableIds && nextLandmarks == overlay.landmarks) {
-			return document
-		}
-		return document.copy(
-			rigEdits = overlay.copy(
-				meshSeeds = nextSeeds,
-				splitDrawableIds = nextPins,
-				landmarks = nextLandmarks,
-			),
-		)
-	}
+	fun solidifyBaseFoundation(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument =
+		WorkspaceModifierEdits.solidifyBaseFoundation(document, model)
 }

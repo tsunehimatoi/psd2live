@@ -1020,8 +1020,8 @@ internal data class ProjectSaveCapture(
 	val auxiliary: JsonObject = JsonObject(emptyMap()),
 	/** The PNG written as [ProjectThumbnail.ENTRY]; null leaves the archive without one. */
 	val thumbnail: ByteArray? = null,
-	/** When false, persists only milestones (HEAD + root + tags + branches) while keeping full Session Undo in memory. */
-	val persistFullHistory: Boolean = true,
+	/** When false (default), persists only milestones (HEAD + root + tags + branches) while keeping full Session Undo in memory. */
+	val persistFullHistory: Boolean = false,
 ) {
 	val assetCatalog = WorkspaceAssetCatalog.read(auxiliary) ?: store.existingAssetCatalog(projectId)
 }

@@ -339,7 +339,7 @@ class ProjectEmbeddedPluginsTest {
 
 		val archive = temp.resolve("gc-plug.psd2live")
 		val repo = ProjectRepository(writeHeadCache = false, pluginPackageResolver = resolver)
-		repo.save(project.capture(), archive)
+		repo.save(project.capture().copy(persistFullHistory = true), archive)
 
 		// Both plugins present initially
 		repo.open(archive).use { opened ->
