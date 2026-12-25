@@ -87,7 +87,8 @@ class PhysicsModifierWorkspaceTest {
         val applied = WorkspaceModifierEdits.apply(applyOperation(instance.id), document, preview)
         val remaining = RigModifierStack.fromJson(requireNotNull(applied.rigEdits.modifierStack))
         assertTrue(remaining.instances.isEmpty())
-        assertEquals(instance.plugin, remaining.appliedCapabilities.single().plugin)
+        assertTrue(remaining.appliedCapabilities.isEmpty())
+        assertTrue(remaining.retiredIds.isEmpty())
         assertEquals(listOf(setting), applied.rigEdits.physicsEdits)
         assertEquals(listOf(setting.id), applied.rigEdits.physicsOrder)
 

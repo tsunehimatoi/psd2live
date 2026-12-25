@@ -59,9 +59,17 @@ class AppliedModifierNodeTest {
         val withoutPackage = RigModifierEvaluator(RigModifierRegistry(emptyList()))
         assertEquals(engine.evaluate(input, applied).rig, withoutPackage.evaluate(input, applied).rig)
         val prefix = withoutPackage.applyThrough(input, applied, "a").stack
-        assertEquals(listOf(reference), prefix.pluginReferences())
+        assertTrue(prefix.instances.isEmpty())
+        assertTrue(prefix.appliedCapabilities.isEmpty())
+        assertTrue(prefix.retiredIds.isEmpty())
+        assertTrue(prefix.pluginReferences().isEmpty())
         assertTrue(prefix.runtimePluginReferences().isEmpty())
-        val legacy = prefix.copy(appliedCapabilities = prefix.appliedCapabilities.map { it.copy(provides = null) })
+        // Retained capability carrying its provides contract needs no runtime package; legacy provides = null still resolves it.
+        val retainedCapability = applied.appliedNodes.getValue("a").capability
+        val retained = RigModifierStack(appliedCapabilities = listOf(retainedCapability))
+        assertEquals(listOf(reference), retained.pluginReferences())
+        assertTrue(retained.runtimePluginReferences().isEmpty())
+        val legacy = RigModifierStack(appliedCapabilities = listOf(retainedCapability.copy(provides = null)))
         assertEquals(listOf(reference), legacy.runtimePluginReferences())
     }
 
