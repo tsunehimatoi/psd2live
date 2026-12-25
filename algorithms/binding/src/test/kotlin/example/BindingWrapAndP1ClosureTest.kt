@@ -340,4 +340,112 @@ class BindingWrapAndP1ClosureTest {
         assertTrue(neckBasePos.indices.maxOf { abs(neckBasePos[it] - neckModPos[it]) } > 0.1f,
             "NeckAlgorithm must respond live to modified MetaRigLandmarks pivot and neck bounds")
     }
+
+    @Test
+    fun mouthVowelRespondsLiveToLandmarksAndSurvivesWrappedParent() {
+        val frame = Bounds(0f, 0f, 100f, 100f)
+        val root = identityWarp("HeadFrame", null, 0f, 0f, 100f, 100f)
+        val wrapper = identityWarp("UpstreamVowelWrapper", root.id, 0.1f, 0.1f, 0.8f, 0.8f)
+        val raw = ScaffoldMesh.RawMesh(
+            floatArrayOf(30f, 45f, 70f, 45f, 50f, 65f),
+            floatArrayOf(0f, 0f, 1f, 0f, 0.5f, 1f),
+            intArrayOf(0, 1, 2),
+        )
+        val upper = List(MouthFit.SAMPLES) { -0.25f * sin(Math.PI.toFloat() * MouthFit.u(it)) }
+        val lower = upper.map { -it }
+        val fit = MouthFit(30f, 55f, 1f, 0f, 40f, upper, lower)
+        val resource = ScaffoldMeshContext.capture(listOf(
+            ScaffoldMeshContext.Material("mouth", "mouth", raw, ScaffoldMesh.Geometry.Zero),
+        )).resources.getValue("source_meshes")
+
+        val mouthOptions = MouthOptions(vowels = true)
+        val fittedGrid = MouthRig(fit, mouthOptions).grid(raw.rigPositions, frame, "ParamMouthForm", "ParamMouthOpenY", MouthRig.Follow.INSIDE, 0.7f)
+        val directPositions = Floats.wrap(FloatArray(raw.rigPositions.size) { raw.rigPositions[it] / 100f })
+        val directMesh = Mesh(
+            "mouth", "Mouth", root.id,
+            geometry = MeshGeometry(directPositions, Floats.wrap(raw.atlasUvs), Ints.wrap(raw.triangles)),
+            offsets = fittedGrid,
+        )
+        val baseModel = RigIR(
+            Canvas(100f, 100f),
+            listOf(
+                Parameter("ParamMouthForm", "Form", -1f, 1f, 0f),
+                Parameter("ParamMouthOpenY", "Open", 0f, 1f, 0f),
+            ),
+            deformers = listOf(root),
+            meshes = listOf(directMesh),
+        )
+        val wrappedMesh = BindingWrap.carriedToWrapper(baseModel, directMesh, wrapper)
+        val wrappedModel = baseModel.copy(deformers = listOf(root, wrapper), meshes = listOf(wrappedMesh))
+
+        val targets = listOf(ModifierTarget("mesh", "mouth"))
+        val mouthSource = MouthFittedInputs(
+            source = MouthSourceContext(fit, mouthOptions, null),
+            chin = 0.7f,
+            variant = null,
+            closedMouth = false,
+            separateInside = false,
+            teethFade = 20f,
+            layers = mapOf("mouth" to MouthFittedInputs.Layer(
+                "MOUTH", null, "NONE", null, frame, Bounds(30f, 45f, 70f, 65f), 50f, 55f,
+                opaque = true, clipped = false, preset = true, aperture = Bounds(30f, 45f, 70f, 65f),
+            )),
+            maskSources = listOf("mouth"),
+            sourceVertices = MouthFittedInputs.SourceVertices(
+                resource,
+                mapOf("mouth" to MouthFittedInputs.SourceVertexTarget("mouth", root.id)),
+            ),
+        ).encode()
+
+        val scaffoldAliases = mapOf("shared/deformer:${root.id}" to root.id)
+        val providers = listOf(
+            ModifierUpstreamCapability("rig.scaffold", "rig.scaffold", 2, targets, "structure", outputAliases = scaffoldAliases),
+            ModifierUpstreamCapability("mouth/fitted", "mouth/fitted", 2, targets, "mouth",
+                config = buildJsonObject { put("scaffold", "structure") }),
+        )
+        val vowelNames = MouthRig.VOWELS.associate { (label, id) -> id to label.toString() }
+        val vowelCtx = MouthVowelAlgorithm.context(
+            mouthSource,
+            mapOf("mouth" to MouthRig.Follow.INSIDE),
+            vowelNames,
+            "Mouth",
+        ).withUpstream(providers)
+        val instance = RigModifierInstance(
+            "vowels", MouthVowelAlgorithm.TYPE, MouthVowelAlgorithm.VERSION, targets,
+            config = buildJsonObject { put("scaffold", "structure"); put("base", "mouth") },
+        )
+
+        val matchingLm = MetaRigLandmarks(
+            faceCenterX = 50f,
+            faceCenterY = 50f,
+            mouth = MouthLandmark(LandmarkRect(30f, 45f, 70f, 65f), 45f, 65f),
+        )
+        val shiftedLm = matchingLm.copy(
+            mouth = MouthLandmark(LandmarkRect(15f, 30f, 85f, 80f), 30f, 80f),
+        )
+
+        val legacyOut = MouthVowelAlgorithm().changes(ModifierEvaluationInput(baseModel, vowelCtx), instance) {}.apply(baseModel)
+        val matchedIr = baseModel.copy(authoring = Authoring(landmarks = matchingLm))
+        val matchedOut = MouthVowelAlgorithm().changes(ModifierEvaluationInput(matchedIr, vowelCtx), instance) {}.apply(matchedIr)
+        assertEquals(legacyOut.meshes, matchedOut.meshes, "Matching landmarks must preserve bit-for-bit MouthVowel parity")
+
+        val shiftedIr = baseModel.copy(authoring = Authoring(landmarks = shiftedLm))
+        val shiftedInput = ModifierEvaluationInput(shiftedIr, vowelCtx)
+        val shiftedOut = MouthVowelAlgorithm().changes(shiftedInput, instance) {}.apply(shiftedIr)
+        assertTrue(ModifierReadKey("authoring", null) in shiftedInput.reads().keys)
+
+        val vowelPose = mapOf("ParamA" to 1f, "ParamO" to 0.5f)
+        val baseWorld = IrDeformationEvaluator.evaluate(matchedOut, vowelPose).worldPositions.getValue("mouth")
+        val shiftedWorld = IrDeformationEvaluator.evaluate(shiftedOut, vowelPose).worldPositions.getValue("mouth")
+        assertTrue(
+            baseWorld.indices.maxOf { abs(baseWorld[it] - shiftedWorld[it]) } > 0.5f,
+            "MouthVowelAlgorithm must respond live to modified MouthLandmark",
+        )
+
+        val wrappedOut = MouthVowelAlgorithm().changes(ModifierEvaluationInput(wrappedModel, vowelCtx), instance) {}.apply(wrappedModel)
+        val wrappedWorld = IrDeformationEvaluator.evaluate(wrappedOut, vowelPose).worldPositions.getValue("mouth")
+        for (i in baseWorld.indices) {
+            assertEquals(baseWorld[i], wrappedWorld[i], 0.1f, "Wrapped MouthVowelAlgorithm diverged at coord $i")
+        }
+    }
 }

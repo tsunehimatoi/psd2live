@@ -495,4 +495,60 @@ class Phase2LandmarksIrTest {
 			"RigStaticSourceCollector must reuse seeded 3-vertex mesh instead of re-triangulating from PSD",
 		)
 	}
+
+	@Test
+	fun eyeFittedHostRespondsLiveToAuthoringLandmarksWithExactLegacyParity() {
+		val rawDoc = fullFaceFigure()
+		val config = RigModifierPipeline.ordinaryConfig(rawDoc.rawConfig())
+		val analysis = CharacterAnalyzer.analyze(rawDoc.source, config)
+		val atlas = AtlasLayout.pack(analysis.layers, config)
+		val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
+		val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
+		val baseIr = RigIrMapper.toIr(ordinary.puppet)
+		val baseLandmarks = MetaRigLandmarksExtractor.capture(analysis, config, ordinary.layerIdByDrawableId, rig = baseIr)
+
+		val stack = RigModifierStack()
+			.add("rig.scaffold", 2, targets, id = "structure")
+			.add("eye/fitted", 3, targets, buildJsonObject { put("scaffold", "structure") }, id = "eye_host")
+
+		val source = RigModifierSource(
+			analysis = analysis,
+			atlas = atlas,
+			config = config.copy(rigEdits = RigEditOverlay(modifierStack = stack.toJson())),
+			layersByMesh = ordinary.layerIdByDrawableId,
+			materialBase = ordinary.puppet,
+		)
+		val scaffoldStack = stack.copy(instances = stack.instances.take(1))
+		val scaffoldIr = RigModifierAlgorithms.evaluator(source, scaffoldStack).evaluate(baseIr, scaffoldStack).rig
+		val eyeInst = stack.instances.single { it.id == "eye_host" }
+		val eyeCtx = source.eyeFittedContext(eyeInst).withUpstream(
+			listOf(ModifierUpstreamCapability("rig.scaffold", "rig.scaffold", 2, targets, "structure")),
+		)
+
+		val eyePlugin = io.github.psd2live.algorithms.binding.EyeFittedSourceAlgorithm()
+		val legacyOut = eyePlugin.changes(scaffoldIr, eyeInst, eyeCtx) {}.apply(scaffoldIr)
+		val matchedIr = scaffoldIr.copy(authoring = scaffoldIr.authoring.copy(landmarks = baseLandmarks))
+		val matchedOut = eyePlugin.changes(matchedIr, eyeInst, eyeCtx) {}.apply(matchedIr)
+		assertEquals(legacyOut.meshes, matchedOut.meshes, "Unmodified landmarks must keep bit-for-bit EyeFitted parity")
+
+		val modifiedLandmarks = baseLandmarks.copy(
+			eyes = baseLandmarks.eyes.map { eye ->
+				val wb = eye.whiteBounds ?: return@map eye
+				val extraH = wb.height * 0.75f
+				eye.copy(whiteBounds = wb.copy(top = wb.top - extraH, bottom = wb.bottom + extraH))
+			},
+		)
+		val modifiedIr = scaffoldIr.copy(authoring = scaffoldIr.authoring.copy(landmarks = modifiedLandmarks))
+		val modifiedOut = eyePlugin.changes(modifiedIr, eyeInst, eyeCtx) {}.apply(modifiedIr)
+
+		val lashMeshId = baseLandmarks.meshes.first { it.semanticTag == "EYELASH" }.mesh
+		val closedPose = mapOf("ParamEyeLOpen" to 0f, "ParamEyeROpen" to 0f)
+		val baseWorld = assertNotNull(IrDeformationEvaluator.evaluate(matchedOut, closedPose).worldPositions[lashMeshId])
+		val modWorld = assertNotNull(IrDeformationEvaluator.evaluate(modifiedOut, closedPose).worldPositions[lashMeshId])
+		val maxDelta = baseWorld.indices.maxOf { abs(baseWorld[it] - modWorld[it]) }
+		assertTrue(
+			maxDelta > 1.0f,
+			"EyeFittedAlgorithm host must respond visibly to modified EyeLandmark.whiteBounds (max delta=$maxDelta)",
+		)
+	}
 }

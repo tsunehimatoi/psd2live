@@ -27,8 +27,12 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
             context.resources, context.upstream))
         val vertices = requireNotNull(captured.sourceVertices)
         val raw = ScaffoldMeshContext.decodeRawMeshes(vertices.resource, checkpoint)
-        val mouth = (captured.source ?: return mouthParameterOnlyChanges(input, instance, parameters(context),
-            context.values.getValue("folder").jsonPrimitive.content)).rig()
+        val landmarks = BindingLandmarks.of(input)
+        val capturedAperture = captured.layers.values.firstOrNull { it.tag in openTags && it.role == null }
+            ?.let { it.aperture ?: it.bounds }
+        val mouth = (BindingLandmarks.resolveMouthSource(captured.source, capturedAperture, landmarks)
+            ?: return mouthParameterOnlyChanges(input, instance, parameters(context),
+                context.values.getValue("folder").jsonPrimitive.content)).rig()
         require(mouth.options.vowels)
         val follows = context.values.getValue("follows").jsonObject
         require(captured.layers.keys == vertices.targets.keys && captured.layers.keys == follows.keys &&
@@ -60,9 +64,17 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
             }
             val frame = layer.frame
             val rawPositions = mouthLayerPositions(material.rigPositions, frame, target.parent, checkpoint)
-            val matchesSource = mesh.parent == parent &&
+            val directParent = BindingWrap.isDirectParent(mesh.parent, parent)
+            val matchesSource = directParent &&
                 geometry == MeshGeometry(Floats.wrap(rawPositions), Floats.wrap(material.atlasUvs), Ints.wrap(material.triangles))
-            val points = if (matchesSource) material.rigPositions else mouthSourcePoints(material, geometry, checkpoint)
+            val points = when {
+                matchesSource -> material.rigPositions
+                directParent && geometry.uvs == Floats.wrap(material.atlasUvs) ->
+                    mouthRigPointsFromLocal(geometry.positions, frame, target.parent != null, checkpoint)
+                BindingWrap.hasAncestor(input, mesh.parent, parent) && geometry.uvs == Floats.wrap(material.atlasUvs) ->
+                    IncomingRigMesh.rigPositionsThroughCarrier(input, mesh, frame, parent, checkpoint = checkpoint)
+                else -> mouthSourcePoints(material, geometry, checkpoint)
+            }
             val positions = if (matchesSource) rawPositions else mouthLayerPositions(points, frame, target.parent, checkpoint)
             val follow = follows.getValue(id).jsonPrimitive.contentOrNull
             val role = follow?.let(MouthRig.Follow::valueOf)
@@ -90,12 +102,12 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
                     closed -> mouth.closedGrid(points, frame, mouthForm)
                     else -> mouth.grid(points, frame, mouthForm, mouthOpen, role, captured.chin)
                 }
-                mouthProjectShapes(input, live, mesh, target.parent, parent,
+                mouthProjectShapes(input, live + additions, mesh, target.parent, parent,
                     points, positions, frame, sourceGrid, neutralized, checkpoint)
             }
             ModifierObjectUpdate(mesh, mesh.copy(shapes = mesh.shapes + projected))
         }
-        val ribbonUpdates = mouthOutlineRibbonUpdates(input, live, context, mouth, vowelIds, rest, checkpoint)
+        val ribbonUpdates = mouthOutlineRibbonUpdates(input, live + additions, context, mouth, vowelIds, rest, checkpoint)
         val tree = input.parameterTree
         val parameterView = RigIR(input.canvas, live, parameterTree = tree)
         val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.MOUTH),
@@ -113,6 +125,7 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
         const val ENTRYPOINT = "builtin.6d6f7574682e766f77656c.v2/vowel"
         val WRITES = setOf("mesh", "parameter", "hierarchy")
         val optionalUpstream = setOf("face/fitted", "face.depth-turn", "mouth.outline")
+        private val openTags = setOf("MOUTH", "MOUTH_OPEN")
         private val eyeOpen = setOf("ParamEyeLOpen", "ParamEyeROpen")
         private val vowelIds = MouthRig.VOWELS.mapTo(hashSetOf()) { it.second }
 

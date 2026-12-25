@@ -22,7 +22,11 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
         val meshIds = input.meshes.mapTo(hashSetOf()) { it.id }
         require(targets.all { it in meshIds })
         val eyeTargets = captured.materials.keys.intersect(targets)
-        val eye = fit(captured, sources, instance, checkpoint)
+        val landmarks = BindingLandmarks.of(input)
+        val faceCenterX = BindingLandmarks.resolveFaceCenterX(captured.faceCenterX, landmarks)
+        val alignment = BindingLandmarks.resolveAlignment(captured.alignment, landmarks)
+        val meshAlignment = captured.meshAlignment?.let { BindingLandmarks.resolveAlignment(it, landmarks) }
+        val eye = fit(captured, sources, instance, landmarks, faceCenterX, alignment, checkpoint)
         val gaze = input.deformers.filterIsInstance<Deformer.Warp>()
             .filter { it.id in captured.gazeCarriers }
         val openings = input.meshes.mapNotNull { mesh -> captured.openings[mesh.id]?.let { mesh.id to it } }.toMap()
@@ -34,10 +38,10 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
             checkpoint()
             val id = original.id
             val material = captured.materials.getValue(id)
-            val coordinates = if (original.parent != material.parent && original.geometry != null)
+            val coordinates = if (!BindingWrap.isDirectParent(original.parent, material.parent) && original.geometry != null)
                 BindingCoordinates.forMesh(coordinateInput, id, checkpoint = checkpoint) else null
             val updated = project(original, sources.layerForTarget(id), material,
-                captured.tuning, captured.faceCenterX, captured.meshAlignment, coordinates,
+                captured.tuning, faceCenterX, meshAlignment, coordinates,
                 sources, raw.getValue(material.canonical), eye, openings, pose, checkpoint)
             val after = original.copy(offsets = updated.offsets,
                 channels = updated.channels, maskedBy = updated.maskedBy)
@@ -62,8 +66,16 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
             parameterLinks = links, parameterTree = tree)
     }
 
-    private fun fit(input: EyeFittedInputs, sources: ModifierSourceInputs, instance: RigModifierInstance, checkpoint: () -> Unit): FittedEyeMotion {
-        val align: (Float, Float) -> Pair<Float, Float> = { x, y -> input.alignment?.point(x, y) ?: (x to y) }
+    private fun fit(
+        input: EyeFittedInputs,
+        sources: ModifierSourceInputs,
+        instance: RigModifierInstance,
+        landmarks: MetaRigLandmarks?,
+        faceCenterX: Float,
+        alignment: EyeFittedInputs.Alignment?,
+        checkpoint: () -> Unit,
+    ): FittedEyeMotion {
+        val align: (Float, Float) -> Pair<Float, Float> = { x, y -> alignment?.point(x, y) ?: (x to y) }
         val values = instance.config["values"]?.jsonObject.orEmpty()
         fun knob(id: String, default: Float, range: ClosedFloatingPointRange<Float>): Float =
             (values[id]?.jsonPrimitive?.float ?: default).also { require(it in range) { "Invalid fitted eye value: $id" } } / 100f
@@ -71,9 +83,9 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
         val lower = knob("lowerShare", 5f, 0f..50f)
         val roundness = knob("roundness", 100f, 40f..160f)
         val squash = knob("lashSquash", 60f, 20f..100f)
-        val fits = EyeFitting.fit(sources, input.faceCenterX, align).fits.mapValues { (side, fit) ->
+        val fits = EyeFitting.fit(sources, faceCenterX, align).fits.mapValues { (side, fit) ->
             checkpoint()
-            fit.moved(input.moves[side.name].orEmpty())
+            BindingLandmarks.resolveEyeFit(fit.moved(input.moves[side.name].orEmpty()), side, sources, alignment, landmarks)
         }
         val artwork = EyeArtworkFitting.fit(sources, input.artworkStamps, fits, input.corrections, align)
         return FittedEyeMotion(fits.mapValues { (side, fit) ->
@@ -94,7 +106,7 @@ class EyeFittedAlgorithm : ChangingModifierAlgorithmPlugin {
         val width = frame.width.coerceAtLeast(1e-4f)
         val height = frame.height.coerceAtLeast(1e-4f)
         val offsets = original.offsets
-        val originalFrame = original.parent == material.parent
+        val originalFrame = BindingWrap.isDirectParent(original.parent, material.parent)
         // Exact source vertices avoid reconstructing and rounding unchanged parent-local positions.
         val sourceGeometry = originalFrame && raw.rigPositions.size == mesh.positions.size &&
             raw.triangles.contentEquals(mesh.indices.shared()) && raw.atlasUvs.contentEquals(mesh.uvs.shared()) &&
