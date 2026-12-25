@@ -280,7 +280,7 @@ class MeshSplitReferencesTest {
             modifierStack = applied.stack.toJson())))
         project.store.persistHistory(SyntheticProject.PROJECT, project.tree.state())
         val archive = temp.resolve("split.psd2live")
-        ProjectRepository(writeHeadCache = false).save(project.capture(), archive)
+        ProjectRepository(writeHeadCache = false).save(project.capture().copy(persistFullHistory = true), archive)
         ProjectRepository().open(archive).use { opened ->
             val snapshots = opened.history.selections().map { it.snapshot }.filter { it.rigEdits.authoringJournal.isNotEmpty() }
             assertEquals(3, snapshots.size)

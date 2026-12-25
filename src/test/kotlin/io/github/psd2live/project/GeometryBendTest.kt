@@ -160,7 +160,7 @@ class GeometryBendTest {
         }
         project.store.persistHistory(SyntheticProject.PROJECT, project.tree.state())
         val saved = temp.resolve("bend.psd2live")
-        ProjectRepository(writeHeadCache = false).save(project.capture(), saved)
+        ProjectRepository(writeHeadCache = false).save(project.capture().copy(persistFullHistory = true), saved)
         ProjectRepository().open(saved).use { reopened ->
             val reloaded = reopened.history.head().snapshot
             assertEquals(applied.document.rigEdits.modifierStack, reloaded.rigEdits.modifierStack)

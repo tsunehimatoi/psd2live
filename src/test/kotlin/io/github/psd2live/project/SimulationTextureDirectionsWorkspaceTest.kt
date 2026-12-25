@@ -126,7 +126,7 @@ class SimulationTextureDirectionsWorkspaceTest {
             append(written)
             project.store.persistHistory(SyntheticProject.PROJECT, project.tree.state())
             val path = project.directory.resolve("cloth.psd2live")
-            ProjectRepository(writeHeadCache = false).save(project.capture(), path)
+            ProjectRepository(writeHeadCache = false).save(project.capture().copy(persistFullHistory = true), path)
             ProjectRepository().open(path).use { opened ->
                 val reopened = opened.history.head().snapshot
                 assertEquals(changed.toJson(), stored(reopened).toJson())

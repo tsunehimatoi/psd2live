@@ -49,12 +49,13 @@ class ReferenceOpacityTest {
 				workspace.save(file)
 				workspace.open(file)
 				assertEquals(0.63f, vm.state.value.layout.references.single().opacity)
+				val reopened = assertNotNull(vm.state.value.historySnapshot)
 				// Failure clears transient feedback too, without publishing a history prefix.
 				vm.previewReferenceOpacity("missing", 0.4f)
 				vm.commitReferenceOpacity("missing", 0.4f)
 				withTimeout(10_000) { while (vm.referenceOpacityDraft.value != null || vm.state.value.workspaceEditBusy) delay(10) }
 				assertNotNull(vm.state.value.errorMessage)
-				assertEquals(after.nodes.size, vm.state.value.historySnapshot?.nodes?.size)
+				assertEquals(reopened.nodes.size, vm.state.value.historySnapshot?.nodes?.size)
 			}
 		}
 	}
