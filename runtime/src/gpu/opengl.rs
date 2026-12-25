@@ -10,10 +10,11 @@
 use super::{
     CullMode, FrameScratch, GpuBackend, HwBlend, LowOp, MaskSampling, MeshShaderMode, MipLevel,
     PassTarget, StencilMode, TargetInfo, TriSource, BACKEND_OPENGL, FILTER_ANISO_16X,
-    FILTER_ANISO_4X, FILTER_ANISO_8X, FILTER_NEAREST, FILTER_TRILINEAR, PIXEL_RGBA8_PREMUL,
+    FILTER_ANISO_4X, FILTER_ANISO_8X, FILTER_NEAREST, FILTER_TRILINEAR,
 };
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr, CString};
+use std::marker::PhantomData;
 use std::mem::transmute;
 use std::ptr;
 
@@ -47,8 +48,10 @@ const GL_DST_COLOR: GLenum = 0x0306;
 
 const GL_FRONT: GLenum = 0x0404;
 const GL_BACK: GLenum = 0x0405;
+const GL_FRONT_AND_BACK: GLenum = 0x0408;
 const GL_CW: GLenum = 0x0900;
 
+const GL_POLYGON_MODE: GLenum = 0x0B40;
 const GL_CULL_FACE: GLenum = 0x0B44;
 const GL_CULL_FACE_MODE: GLenum = 0x0B45;
 const GL_FRONT_FACE: GLenum = 0x0B46;
@@ -65,6 +68,7 @@ const GL_STENCIL_REF: GLenum = 0x0B97;
 const GL_STENCIL_WRITEMASK: GLenum = 0x0B98;
 const GL_VIEWPORT: GLenum = 0x0BA2;
 const GL_BLEND: GLenum = 0x0BE2;
+const GL_COLOR_LOGIC_OP: GLenum = 0x0BF2;
 const GL_SCISSOR_BOX: GLenum = 0x0C10;
 const GL_SCISSOR_TEST: GLenum = 0x0C11;
 const GL_COLOR_CLEAR_VALUE: GLenum = 0x0C22;
@@ -87,11 +91,13 @@ const GL_FLOAT: GLenum = 0x1406;
 
 const GL_INVERT: GLenum = 0x150A;
 const GL_RGBA: GLenum = 0x1908;
+const GL_FILL: GLenum = 0x1B02;
 const GL_KEEP: GLenum = 0x1E00;
 const GL_REPLACE: GLenum = 0x1E01;
 const GL_INCR: GLenum = 0x1E02;
 
 const GL_RENDERER: GLenum = 0x1F01;
+const GL_VERSION: GLenum = 0x1F02;
 
 const GL_NEAREST: GLenum = 0x2600;
 const GL_LINEAR: GLenum = 0x2601;
@@ -108,6 +114,8 @@ const GL_FUNC_ADD: GLenum = 0x8006;
 const GL_BLEND_EQUATION_RGB: GLenum = 0x8009;
 const GL_RGBA8: GLenum = 0x8058;
 const GL_TEXTURE_BINDING_2D: GLenum = 0x8069;
+const GL_SAMPLE_ALPHA_TO_COVERAGE: GLenum = 0x809E;
+const GL_SAMPLE_COVERAGE: GLenum = 0x80A0;
 const GL_BLEND_DST_RGB: GLenum = 0x80C8;
 const GL_BLEND_SRC_RGB: GLenum = 0x80C9;
 const GL_BLEND_DST_ALPHA: GLenum = 0x80CA;
@@ -131,6 +139,10 @@ const GL_ELEMENT_ARRAY_BUFFER: GLenum = 0x8893;
 const GL_ARRAY_BUFFER_BINDING: GLenum = 0x8894;
 const GL_STREAM_DRAW: GLenum = 0x88E0;
 const GL_DYNAMIC_DRAW: GLenum = 0x88E8;
+const GL_PIXEL_PACK_BUFFER: GLenum = 0x88EB;
+const GL_PIXEL_UNPACK_BUFFER: GLenum = 0x88EC;
+const GL_PIXEL_PACK_BUFFER_BINDING: GLenum = 0x88ED;
+const GL_PIXEL_UNPACK_BUFFER_BINDING: GLenum = 0x88EF;
 const GL_DEPTH24_STENCIL8: GLenum = 0x88F0;
 const GL_SAMPLER_BINDING: GLenum = 0x8919;
 const GL_FRAGMENT_SHADER: GLenum = 0x8B30;
@@ -143,9 +155,11 @@ const GL_STENCIL_BACK_REF: GLenum = 0x8CA3;
 const GL_STENCIL_BACK_VALUE_MASK: GLenum = 0x8CA4;
 const GL_STENCIL_BACK_WRITEMASK: GLenum = 0x8CA5;
 const GL_DRAW_FRAMEBUFFER_BINDING: GLenum = 0x8CA6;
+const GL_RENDERBUFFER_BINDING: GLenum = 0x8CA7;
 const GL_READ_FRAMEBUFFER: GLenum = 0x8CA8;
 const GL_DRAW_FRAMEBUFFER: GLenum = 0x8CA9;
 const GL_READ_FRAMEBUFFER_BINDING: GLenum = 0x8CAA;
+const GL_RASTERIZER_DISCARD: GLenum = 0x8C89;
 const GL_FRAMEBUFFER_COMPLETE: GLenum = 0x8CD5;
 const GL_COLOR_ATTACHMENT0: GLenum = 0x8CE0;
 const GL_FRAMEBUFFER: GLenum = 0x8D40;
@@ -154,6 +168,7 @@ const GL_MAX_SAMPLES: GLenum = 0x8D57;
 const GL_FRAMEBUFFER_SRGB: GLenum = 0x8DB9;
 
 // Dynamically resolved GL 3.3 Core / GLES 3.0 function table.
+#[derive(Clone, Copy)]
 #[allow(non_snake_case)]
 struct GlFns {
     glGetError: unsafe extern "system" fn() -> GLenum,
@@ -178,6 +193,7 @@ struct GlFns {
     glDepthMask: unsafe extern "system" fn(flag: GLboolean),
     glCullFace: unsafe extern "system" fn(mode: GLenum),
     glFrontFace: unsafe extern "system" fn(mode: GLenum),
+    glPolygonMode: Option<unsafe extern "system" fn(face: GLenum, mode: GLenum)>,
     glStencilFunc: unsafe extern "system" fn(func: GLenum, r: GLint, mask: GLuint),
     glStencilFuncSeparate:
         unsafe extern "system" fn(face: GLenum, func: GLenum, r: GLint, mask: GLuint),
@@ -244,6 +260,7 @@ struct GlFns {
         usage: GLenum,
     ),
     glEnableVertexAttribArray: unsafe extern "system" fn(index: GLuint),
+    glDisableVertexAttribArray: unsafe extern "system" fn(index: GLuint),
     glVertexAttribPointer: unsafe extern "system" fn(
         index: GLuint,
         size: GLint,
@@ -361,7 +378,11 @@ struct GlFns {
 }
 
 impl GlFns {
-    unsafe fn load(loader: GlGetProcAddress, user: *mut c_void) -> Result<Self, String> {
+    unsafe fn load(
+        loader: GlGetProcAddress,
+        user: *mut c_void,
+        is_gles: bool,
+    ) -> Result<Self, String> {
         unsafe fn load_sym(
             loader: GlGetProcAddress,
             user: *mut c_void,
@@ -404,6 +425,13 @@ impl GlFns {
             glDepthMask: sym!(c"glDepthMask"),
             glCullFace: sym!(c"glCullFace"),
             glFrontFace: sym!(c"glFrontFace"),
+            glPolygonMode: if !is_gles {
+                load_sym(loader, user, c"glPolygonMode")
+                    .ok()
+                    .map(|p| transmute(p))
+            } else {
+                None
+            },
             glStencilFunc: sym!(c"glStencilFunc"),
             glStencilFuncSeparate: sym!(c"glStencilFuncSeparate"),
             glStencilOp: sym!(c"glStencilOp"),
@@ -446,6 +474,7 @@ impl GlFns {
             glBindBuffer: sym!(c"glBindBuffer"),
             glBufferData: sym!(c"glBufferData"),
             glEnableVertexAttribArray: sym!(c"glEnableVertexAttribArray"),
+            glDisableVertexAttribArray: sym!(c"glDisableVertexAttribArray"),
             glVertexAttribPointer: sym!(c"glVertexAttribPointer"),
             glVertexAttribDivisor: sym!(c"glVertexAttribDivisor"),
 
@@ -522,7 +551,8 @@ impl GlFns {
 // ---------------------------------------------------------------------------
 
 const GLSL_HEADER_CORE: &str = "#version 330 core\n";
-const GLSL_HEADER_ES: &str = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
+const GLSL_HEADER_ES: &str =
+    "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n";
 
 const MESH_VS_BODY: &str = r#"
 layout(location = 0) in vec2 a_pos;
@@ -590,7 +620,8 @@ void main() {
             dot(u_homog_row1, rp),
             dot(u_homog_row2, rp)
         );
-        vec2 suv = (p.xy / max(abs(p.z), 1e-6)) * sign(p.z);
+        if (abs(p.z) < 1e-6) discard;
+        vec2 suv = p.xy / p.z;
         if (flip_y != 0) suv.y = 1.0 - suv.y;
         vec4 ext = texture(u_surf_tex, clamp(suv, 0.0, 1.0));
         if (ext.a <= 0.0) discard;
@@ -839,12 +870,14 @@ void main() {
 // ---------------------------------------------------------------------------
 
 struct FullStateGuard {
-    gl: *const GlFns,
+    gl: GlFns,
     is_gles: bool,
     draw_fbo: GLint,
     read_fbo: GLint,
+    renderbuffer: GLint,
     vao: GLint,
     array_buf: GLint,
+    pixel_unpack_buf: GLint,
     program: GLint,
     active_tex: GLint,
     tex2d_units: [GLint; 3],
@@ -882,15 +915,23 @@ struct FullStateGuard {
     color_mask: [GLboolean; 4],
     clear_color: [GLfloat; 4],
     clear_stencil: GLint,
+    rasterizer_discard: bool,
+    sample_alpha_to_coverage: bool,
+    sample_coverage: bool,
     framebuffer_srgb: bool,
+    color_logic_op: bool,
+    polygon_mode: [GLint; 2],
 }
 
 impl FullStateGuard {
-    unsafe fn save(gl: &GlFns, is_gles: bool) -> Self {
+    unsafe fn save(gl: GlFns, is_gles: bool) -> Self {
         let draw_fbo = gl.get_int(GL_DRAW_FRAMEBUFFER_BINDING);
         let read_fbo = gl.get_int(GL_READ_FRAMEBUFFER_BINDING);
+        let renderbuffer = gl.get_int(GL_RENDERBUFFER_BINDING);
         let vao = gl.get_int(GL_VERTEX_ARRAY_BINDING);
         let array_buf = gl.get_int(GL_ARRAY_BUFFER_BINDING);
+        let pixel_unpack_buf = gl.get_int(GL_PIXEL_UNPACK_BUFFER_BINDING);
+        (gl.glBindBuffer)(GL_PIXEL_UNPACK_BUFFER, 0);
         let program = gl.get_int(GL_CURRENT_PROGRAM);
         let active_tex = gl.get_int(GL_ACTIVE_TEXTURE);
 
@@ -946,6 +987,19 @@ impl FullStateGuard {
         (gl.glGetFloatv)(GL_COLOR_CLEAR_VALUE, clear_color.as_mut_ptr());
         let clear_stencil = gl.get_int(GL_STENCIL_CLEAR_VALUE);
 
+        let rasterizer_discard = (gl.glIsEnabled)(GL_RASTERIZER_DISCARD) != 0;
+        if rasterizer_discard {
+            (gl.glDisable)(GL_RASTERIZER_DISCARD);
+        }
+        let sample_alpha_to_coverage = (gl.glIsEnabled)(GL_SAMPLE_ALPHA_TO_COVERAGE) != 0;
+        if sample_alpha_to_coverage {
+            (gl.glDisable)(GL_SAMPLE_ALPHA_TO_COVERAGE);
+        }
+        let sample_coverage = (gl.glIsEnabled)(GL_SAMPLE_COVERAGE) != 0;
+        if sample_coverage {
+            (gl.glDisable)(GL_SAMPLE_COVERAGE);
+        }
+
         let framebuffer_srgb = if !is_gles {
             let enabled = (gl.glIsEnabled)(GL_FRAMEBUFFER_SRGB) != 0;
             if enabled {
@@ -956,13 +1010,35 @@ impl FullStateGuard {
             false
         };
 
+        let color_logic_op = if !is_gles {
+            let enabled = (gl.glIsEnabled)(GL_COLOR_LOGIC_OP) != 0;
+            if enabled {
+                (gl.glDisable)(GL_COLOR_LOGIC_OP);
+            }
+            enabled
+        } else {
+            false
+        };
+
+        let mut polygon_mode = [GL_FILL as GLint; 2];
+        if !is_gles {
+            if let Some(gl_polygon_mode) = gl.glPolygonMode {
+                (gl.glGetIntegerv)(GL_POLYGON_MODE, polygon_mode.as_mut_ptr());
+                if polygon_mode[0] != GL_FILL as GLint {
+                    gl_polygon_mode(GL_FRONT_AND_BACK, GL_FILL);
+                }
+            }
+        }
+
         Self {
-            gl: gl as *const GlFns,
+            gl,
             is_gles,
             draw_fbo,
             read_fbo,
+            renderbuffer,
             vao,
             array_buf,
+            pixel_unpack_buf,
             program,
             active_tex,
             tex2d_units,
@@ -1000,7 +1076,12 @@ impl FullStateGuard {
             color_mask,
             clear_color,
             clear_stencil,
+            rasterizer_discard,
+            sample_alpha_to_coverage,
+            sample_coverage,
             framebuffer_srgb,
+            color_logic_op,
+            polygon_mode,
         }
     }
 }
@@ -1008,14 +1089,35 @@ impl FullStateGuard {
 impl Drop for FullStateGuard {
     fn drop(&mut self) {
         unsafe {
-            let gl = &*self.gl;
-            if !self.is_gles && self.framebuffer_srgb {
-                (gl.glEnable)(GL_FRAMEBUFFER_SRGB);
+            let gl = &self.gl;
+            if !self.is_gles {
+                if self.framebuffer_srgb {
+                    (gl.glEnable)(GL_FRAMEBUFFER_SRGB);
+                }
+                if self.color_logic_op {
+                    (gl.glEnable)(GL_COLOR_LOGIC_OP);
+                }
+                if let Some(gl_polygon_mode) = gl.glPolygonMode {
+                    if self.polygon_mode[0] != GL_FILL as GLint {
+                        gl_polygon_mode(GL_FRONT_AND_BACK, self.polygon_mode[0] as GLenum);
+                    }
+                }
+            }
+            if self.rasterizer_discard {
+                (gl.glEnable)(GL_RASTERIZER_DISCARD);
+            }
+            if self.sample_alpha_to_coverage {
+                (gl.glEnable)(GL_SAMPLE_ALPHA_TO_COVERAGE);
+            }
+            if self.sample_coverage {
+                (gl.glEnable)(GL_SAMPLE_COVERAGE);
             }
             (gl.glBindFramebuffer)(GL_DRAW_FRAMEBUFFER, self.draw_fbo as GLuint);
             (gl.glBindFramebuffer)(GL_READ_FRAMEBUFFER, self.read_fbo as GLuint);
+            (gl.glBindRenderbuffer)(GL_RENDERBUFFER, self.renderbuffer as GLuint);
             (gl.glBindVertexArray)(self.vao as GLuint);
             (gl.glBindBuffer)(GL_ARRAY_BUFFER, self.array_buf as GLuint);
+            (gl.glBindBuffer)(GL_PIXEL_UNPACK_BUFFER, self.pixel_unpack_buf as GLuint);
             (gl.glUseProgram)(self.program as GLuint);
 
             for i in 0..3 {
@@ -1123,21 +1225,24 @@ impl Drop for FullStateGuard {
     }
 }
 
-struct TexUploadGuard<'a> {
-    gl: &'a GlFns,
+struct TexUploadGuard {
+    gl: GlFns,
     active_tex: GLint,
     tex2d: GLint,
+    pixel_unpack_buf: GLint,
     unpack_align: GLint,
     unpack_row_len: GLint,
     unpack_skip_rows: GLint,
     unpack_skip_pixels: GLint,
 }
 
-impl<'a> TexUploadGuard<'a> {
-    unsafe fn save(gl: &'a GlFns) -> Self {
+impl TexUploadGuard {
+    unsafe fn save(gl: GlFns) -> Self {
         let active_tex = gl.get_int(GL_ACTIVE_TEXTURE);
         (gl.glActiveTexture)(GL_TEXTURE0);
         let tex2d = gl.get_int(GL_TEXTURE_BINDING_2D);
+        let pixel_unpack_buf = gl.get_int(GL_PIXEL_UNPACK_BUFFER_BINDING);
+        (gl.glBindBuffer)(GL_PIXEL_UNPACK_BUFFER, 0);
         let unpack_align = gl.get_int(GL_UNPACK_ALIGNMENT);
         let unpack_row_len = gl.get_int(GL_UNPACK_ROW_LENGTH);
         let unpack_skip_rows = gl.get_int(GL_UNPACK_SKIP_ROWS);
@@ -1150,6 +1255,7 @@ impl<'a> TexUploadGuard<'a> {
             gl,
             active_tex,
             tex2d,
+            pixel_unpack_buf,
             unpack_align,
             unpack_row_len,
             unpack_skip_rows,
@@ -1158,14 +1264,15 @@ impl<'a> TexUploadGuard<'a> {
     }
 }
 
-impl Drop for TexUploadGuard<'_> {
+impl Drop for TexUploadGuard {
     fn drop(&mut self) {
         unsafe {
-            let gl = self.gl;
+            let gl = &self.gl;
             (gl.glPixelStorei)(GL_UNPACK_ALIGNMENT, self.unpack_align);
             (gl.glPixelStorei)(GL_UNPACK_ROW_LENGTH, self.unpack_row_len);
             (gl.glPixelStorei)(GL_UNPACK_SKIP_ROWS, self.unpack_skip_rows);
             (gl.glPixelStorei)(GL_UNPACK_SKIP_PIXELS, self.unpack_skip_pixels);
+            (gl.glBindBuffer)(GL_PIXEL_UNPACK_BUFFER, self.pixel_unpack_buf as GLuint);
             (gl.glActiveTexture)(GL_TEXTURE0);
             (gl.glBindTexture)(GL_TEXTURE_2D, self.tex2d as GLuint);
             (gl.glActiveTexture)(self.active_tex as GLenum);
@@ -1173,18 +1280,21 @@ impl Drop for TexUploadGuard<'_> {
     }
 }
 
-struct ReadbackGuard<'a> {
-    gl: &'a GlFns,
+struct ReadbackGuard {
+    gl: GlFns,
     read_fbo: GLint,
+    pixel_pack_buf: GLint,
     pack_align: GLint,
     pack_row_len: GLint,
     pack_skip_rows: GLint,
     pack_skip_pixels: GLint,
 }
 
-impl<'a> ReadbackGuard<'a> {
-    unsafe fn save(gl: &'a GlFns) -> Self {
+impl ReadbackGuard {
+    unsafe fn save(gl: GlFns) -> Self {
         let read_fbo = gl.get_int(GL_READ_FRAMEBUFFER_BINDING);
+        let pixel_pack_buf = gl.get_int(GL_PIXEL_PACK_BUFFER_BINDING);
+        (gl.glBindBuffer)(GL_PIXEL_PACK_BUFFER, 0);
         let pack_align = gl.get_int(GL_PACK_ALIGNMENT);
         let pack_row_len = gl.get_int(GL_PACK_ROW_LENGTH);
         let pack_skip_rows = gl.get_int(GL_PACK_SKIP_ROWS);
@@ -1196,6 +1306,7 @@ impl<'a> ReadbackGuard<'a> {
         Self {
             gl,
             read_fbo,
+            pixel_pack_buf,
             pack_align,
             pack_row_len,
             pack_skip_rows,
@@ -1204,27 +1315,28 @@ impl<'a> ReadbackGuard<'a> {
     }
 }
 
-impl Drop for ReadbackGuard<'_> {
+impl Drop for ReadbackGuard {
     fn drop(&mut self) {
         unsafe {
-            let gl = self.gl;
+            let gl = &self.gl;
             (gl.glPixelStorei)(GL_PACK_ALIGNMENT, self.pack_align);
             (gl.glPixelStorei)(GL_PACK_ROW_LENGTH, self.pack_row_len);
             (gl.glPixelStorei)(GL_PACK_SKIP_ROWS, self.pack_skip_rows);
             (gl.glPixelStorei)(GL_PACK_SKIP_PIXELS, self.pack_skip_pixels);
+            (gl.glBindBuffer)(GL_PIXEL_PACK_BUFFER, self.pixel_pack_buf as GLuint);
             (gl.glBindFramebuffer)(GL_READ_FRAMEBUFFER, self.read_fbo as GLuint);
         }
     }
 }
 
-struct BufferStateGuard<'a> {
-    gl: &'a GlFns,
+struct BufferStateGuard {
+    gl: GlFns,
     vao: GLint,
     array_buf: GLint,
 }
 
-impl<'a> BufferStateGuard<'a> {
-    unsafe fn save(gl: &'a GlFns) -> Self {
+impl BufferStateGuard {
+    unsafe fn save(gl: GlFns) -> Self {
         Self {
             gl,
             vao: gl.get_int(GL_VERTEX_ARRAY_BINDING),
@@ -1233,7 +1345,7 @@ impl<'a> BufferStateGuard<'a> {
     }
 }
 
-impl Drop for BufferStateGuard<'_> {
+impl Drop for BufferStateGuard {
     fn drop(&mut self) {
         unsafe {
             (self.gl.glBindVertexArray)(self.vao as GLuint);
@@ -1242,18 +1354,23 @@ impl Drop for BufferStateGuard<'_> {
     }
 }
 
-struct FboGuard<'a> {
-    gl: &'a GlFns,
+struct FboGuard {
+    gl: GlFns,
     draw_fbo: GLint,
     read_fbo: GLint,
+    renderbuffer: GLint,
+    pixel_unpack_buf: GLint,
     active_tex: GLint,
     tex2d: GLint,
 }
 
-impl<'a> FboGuard<'a> {
-    unsafe fn save(gl: &'a GlFns) -> Self {
+impl FboGuard {
+    unsafe fn save(gl: GlFns) -> Self {
         let draw_fbo = gl.get_int(GL_DRAW_FRAMEBUFFER_BINDING);
         let read_fbo = gl.get_int(GL_READ_FRAMEBUFFER_BINDING);
+        let renderbuffer = gl.get_int(GL_RENDERBUFFER_BINDING);
+        let pixel_unpack_buf = gl.get_int(GL_PIXEL_UNPACK_BUFFER_BINDING);
+        (gl.glBindBuffer)(GL_PIXEL_UNPACK_BUFFER, 0);
         let active_tex = gl.get_int(GL_ACTIVE_TEXTURE);
         (gl.glActiveTexture)(GL_TEXTURE0);
         let tex2d = gl.get_int(GL_TEXTURE_BINDING_2D);
@@ -1261,18 +1378,22 @@ impl<'a> FboGuard<'a> {
             gl,
             draw_fbo,
             read_fbo,
+            renderbuffer,
+            pixel_unpack_buf,
             active_tex,
             tex2d,
         }
     }
 }
 
-impl Drop for FboGuard<'_> {
+impl Drop for FboGuard {
     fn drop(&mut self) {
         unsafe {
-            let gl = self.gl;
+            let gl = &self.gl;
             (gl.glBindFramebuffer)(GL_DRAW_FRAMEBUFFER, self.draw_fbo as GLuint);
             (gl.glBindFramebuffer)(GL_READ_FRAMEBUFFER, self.read_fbo as GLuint);
+            (gl.glBindRenderbuffer)(GL_RENDERBUFFER, self.renderbuffer as GLuint);
+            (gl.glBindBuffer)(GL_PIXEL_UNPACK_BUFFER, self.pixel_unpack_buf as GLuint);
             (gl.glActiveTexture)(GL_TEXTURE0);
             (gl.glBindTexture)(GL_TEXTURE_2D, self.tex2d as GLuint);
             (gl.glActiveTexture)(self.active_tex as GLenum);
@@ -1346,6 +1467,8 @@ struct GlMesh {
     pos_vbo: GLuint,
     uv_vbo: GLuint,
     idx_ibo: GLuint,
+    pos_count: u32,
+    uv_count: u32,
     idx_count: u32,
 }
 
@@ -1375,6 +1498,7 @@ pub struct OpenGlTarget {
     ssaa_fbo: GLuint,
     /// Depth24/Stencil8 renderbuffer attached to whichever FBO is the active Root draw target.
     ds_rbo: GLuint,
+    _not_send_sync: PhantomData<*mut ()>,
 }
 
 impl OpenGlTarget {
@@ -1391,6 +1515,7 @@ impl OpenGlTarget {
             ssaa_color_tex: 0,
             ssaa_fbo: 0,
             ds_rbo: 0,
+            _not_send_sync: PhantomData,
         }
     }
 }
@@ -1435,6 +1560,7 @@ pub struct OpenGlBackend {
     snapshot_offscreen: Option<GlOffscreen>,
 
     upload_scratch: Vec<u8>,
+    _not_send_sync: PhantomData<*mut ()>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1558,6 +1684,9 @@ unsafe fn create_sampler(
 unsafe fn create_rgba8_texture(gl: &GlFns, width: u32, height: u32) -> GLuint {
     let mut tex: GLuint = 0;
     (gl.glGenTextures)(1, &mut tex);
+    if tex == 0 {
+        return 0;
+    }
     (gl.glBindTexture)(GL_TEXTURE_2D, tex);
     (gl.glTexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR as GLint);
     (gl.glTexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR as GLint);
@@ -1589,7 +1718,13 @@ impl OpenGlBackend {
     ) -> Result<Self, String> {
         let loader = loader.ok_or_else(|| "OpenGL proc address loader is null".to_string())?;
         unsafe {
-            let gl = GlFns::load(loader, user)?;
+            let gl = GlFns::load(loader, user, is_gles)?;
+            if (gl.glGetString)(GL_VERSION).is_null() {
+                return Err(
+                    "OpenGL context is not current (glGetString(GL_VERSION) returned null)"
+                        .to_string(),
+                );
+            }
             gl.drain_errors();
 
             let renderer_ptr = (gl.glGetString)(GL_RENDERER);
@@ -1616,7 +1751,7 @@ impl OpenGlBackend {
             }
             gl.drain_errors();
 
-            let _guard = FullStateGuard::save(&gl, is_gles);
+            let _guard = FullStateGuard::save(gl, is_gles);
             let header = if is_gles {
                 GLSL_HEADER_ES
             } else {
@@ -1786,7 +1921,7 @@ impl OpenGlBackend {
             (gl.glTexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE as GLint);
             let zero_px = [0u8; 4];
             {
-                let _tg = TexUploadGuard::save(&gl);
+                let _tg = TexUploadGuard::save(gl);
                 (gl.glBindTexture)(GL_TEXTURE_2D, dummy_tex);
                 (gl.glTexImage2D)(
                     GL_TEXTURE_2D,
@@ -1836,6 +1971,7 @@ impl OpenGlBackend {
                 mask_offscreen: None,
                 snapshot_offscreen: None,
                 upload_scratch: Vec::new(),
+                _not_send_sync: PhantomData,
             })
         }
     }
@@ -1872,9 +2008,21 @@ impl OpenGlBackend {
     unsafe fn create_offscreen(&self, width: u32, height: u32, with_stencil: bool) -> Option<GlOffscreen> {
         let w = width.max(64);
         let h = height.max(64);
+        if w > self.max_texture_size || h > self.max_texture_size {
+            return None;
+        }
         let mut fbo: GLuint = 0;
         (self.gl.glGenFramebuffers)(1, &mut fbo);
         let color_tex = create_rgba8_texture(&self.gl, w, h);
+        if fbo == 0 || color_tex == 0 {
+            if fbo != 0 {
+                (self.gl.glDeleteFramebuffers)(1, &fbo);
+            }
+            if color_tex != 0 {
+                (self.gl.glDeleteTextures)(1, &color_tex);
+            }
+            return None;
+        }
 
         (self.gl.glBindFramebuffer)(GL_FRAMEBUFFER, fbo);
         (self.gl.glFramebufferTexture2D)(
@@ -1888,6 +2036,17 @@ impl OpenGlBackend {
         let mut ds_rbo: GLuint = 0;
         if with_stencil {
             (self.gl.glGenRenderbuffers)(1, &mut ds_rbo);
+            if ds_rbo == 0 {
+                self.destroy_offscreen(GlOffscreen {
+                    fbo,
+                    color_tex,
+                    ds_rbo: 0,
+                    width: w,
+                    height: h,
+                    has_stencil: false,
+                });
+                return None;
+            }
             (self.gl.glBindRenderbuffer)(GL_RENDERBUFFER, ds_rbo);
             (self.gl.glRenderbufferStorage)(
                 GL_RENDERBUFFER,
@@ -2170,11 +2329,31 @@ impl GpuBackend for OpenGlBackend {
 
     fn upload_texture(&mut self, mips: &[MipLevel<'_>], filtering: i32) -> Option<u32> {
         let first = mips.first()?;
-        if first.width == 0 || first.height == 0 {
+        if first.width == 0
+            || first.height == 0
+            || first.width > self.max_texture_size
+            || first.height > self.max_texture_size
+        {
             return None;
         }
+        let next_id = self.next_tex_id.checked_add(1)?;
+        for m in mips {
+            if m.width == 0
+                || m.height == 0
+                || m.width > self.max_texture_size
+                || m.height > self.max_texture_size
+            {
+                return None;
+            }
+            let needed = (m.width as usize)
+                .checked_mul(m.height as usize)?
+                .checked_mul(4)?;
+            if m.bgra_premul.len() < needed {
+                return None;
+            }
+        }
         unsafe {
-            let _guard = TexUploadGuard::save(&self.gl);
+            let _guard = TexUploadGuard::save(self.gl);
             let mut tex: GLuint = 0;
             (self.gl.glGenTextures)(1, &mut tex);
             if tex == 0 {
@@ -2206,13 +2385,7 @@ impl GpuBackend for OpenGlBackend {
             (self.gl.glTexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag_f as GLint);
 
             for (level, m) in mips.iter().enumerate() {
-                let needed = (m.width as usize)
-                    .checked_mul(m.height as usize)?
-                    .checked_mul(4)?;
-                if m.bgra_premul.len() < needed {
-                    (self.gl.glDeleteTextures)(1, &tex);
-                    return None;
-                }
+                let needed = (m.width as usize) * (m.height as usize) * 4;
                 let rgba = bgra_to_rgba_into(&m.bgra_premul[..needed], &mut self.upload_scratch);
                 (self.gl.glTexImage2D)(
                     GL_TEXTURE_2D,
@@ -2228,7 +2401,7 @@ impl GpuBackend for OpenGlBackend {
             }
 
             let id = self.next_tex_id;
-            self.next_tex_id = self.next_tex_id.checked_add(1)?;
+            self.next_tex_id = next_id;
             self.textures.insert(
                 id,
                 GlTextureEntry {
@@ -2266,7 +2439,7 @@ impl GpuBackend for OpenGlBackend {
         }
         let gl_tex = entry.tex;
         unsafe {
-            let _guard = TexUploadGuard::save(&self.gl);
+            let _guard = TexUploadGuard::save(self.gl);
             let rgba = bgra_to_rgba_into(&bgra_premul[..needed], &mut self.upload_scratch);
             (self.gl.glBindTexture)(GL_TEXTURE_2D, gl_tex);
             (self.gl.glTexSubImage2D)(
@@ -2311,7 +2484,7 @@ impl GpuBackend for OpenGlBackend {
             return false;
         }
         unsafe {
-            let _guard = BufferStateGuard::save(&self.gl);
+            let _guard = BufferStateGuard::save(self.gl);
             let gl = &self.gl;
             let entry = self.meshes.entry(mesh_id).or_insert_with(|| {
                 let mut vao: GLuint = 0;
@@ -2324,14 +2497,16 @@ impl GpuBackend for OpenGlBackend {
                 (gl.glEnableVertexAttribArray)(0);
                 (gl.glVertexAttribPointer)(0, 2, GL_FLOAT, 0, 8, ptr::null());
                 (gl.glBindBuffer)(GL_ARRAY_BUFFER, uv_vbo);
-                (gl.glEnableVertexAttribArray)(1);
                 (gl.glVertexAttribPointer)(1, 2, GL_FLOAT, 0, 8, ptr::null());
+                (gl.glDisableVertexAttribArray)(1);
                 (gl.glBindBuffer)(GL_ELEMENT_ARRAY_BUFFER, idx_ibo);
                 GlMesh {
                     vao,
                     pos_vbo,
                     uv_vbo,
                     idx_ibo,
+                    pos_count: 0,
+                    uv_count: 0,
                     idx_count: 0,
                 }
             });
@@ -2349,6 +2524,7 @@ impl GpuBackend for OpenGlBackend {
                     },
                     GL_DYNAMIC_DRAW,
                 );
+                entry.pos_count = (p.len() / 2) as u32;
             }
             if let Some(u) = uvs {
                 (gl.glBindBuffer)(GL_ARRAY_BUFFER, entry.uv_vbo);
@@ -2363,6 +2539,13 @@ impl GpuBackend for OpenGlBackend {
                     },
                     GL_DYNAMIC_DRAW,
                 );
+                entry.uv_count = (u.len() / 2) as u32;
+                (gl.glBindVertexArray)(entry.vao);
+                if entry.uv_count > 0 {
+                    (gl.glEnableVertexAttribArray)(1);
+                } else {
+                    (gl.glDisableVertexAttribArray)(1);
+                }
             }
             if let Some(idx) = indices {
                 // Bind the mesh's own VAO so `GL_ELEMENT_ARRAY_BUFFER` binding is valid in Core profile
@@ -2412,8 +2595,8 @@ impl GpuBackend for OpenGlBackend {
     ) -> Option<TargetInfo> {
         let w = width.max(1);
         let h = height.max(1);
-        let cap_w = ((w.max(target.capacity_width) + 63) / 64) * 64;
-        let cap_h = ((h.max(target.capacity_height) + 63) / 64) * 64;
+        let cap_w = (w.max(target.capacity_width).checked_add(63)? / 64) * 64;
+        let cap_h = (h.max(target.capacity_height).checked_add(63)? / 64) * 64;
         if cap_w > self.max_texture_size || cap_h > self.max_texture_size {
             return None;
         }
@@ -2446,12 +2629,21 @@ impl GpuBackend for OpenGlBackend {
 
         if needs_rebuild {
             unsafe {
-                let _guard = FboGuard::save(&self.gl);
+                let _guard = FboGuard::save(self.gl);
                 self.release_target_resources(target);
 
                 let resolve_tex = create_rgba8_texture(&self.gl, cap_w, cap_h);
                 let mut resolve_fbo: GLuint = 0;
                 (self.gl.glGenFramebuffers)(1, &mut resolve_fbo);
+                if resolve_fbo == 0 || resolve_tex == 0 {
+                    if resolve_fbo != 0 {
+                        (self.gl.glDeleteFramebuffers)(1, &resolve_fbo);
+                    }
+                    if resolve_tex != 0 {
+                        (self.gl.glDeleteTextures)(1, &resolve_tex);
+                    }
+                    return None;
+                }
                 (self.gl.glBindFramebuffer)(GL_FRAMEBUFFER, resolve_fbo);
                 (self.gl.glFramebufferTexture2D)(
                     GL_FRAMEBUFFER,
@@ -2471,8 +2663,10 @@ impl GpuBackend for OpenGlBackend {
                 let draw_w = cap_w * eff_scale;
                 let draw_h = cap_h * eff_scale;
 
-                // Try building MSAA FBO if requested; fall back gracefully to single-sampled if unsupported.
-                if eff_samples > 1 {
+                // Try building MSAA FBO if requested; step down (8 -> 4 -> 1) and clamp
+                // `self.max_samples` on failure so subsequent frames do not loop rebuilding.
+                let mut candidate = eff_samples;
+                while candidate > 1 {
                     let mut msaa_fbo: GLuint = 0;
                     let mut msaa_col: GLuint = 0;
                     let mut ds_rbo: GLuint = 0;
@@ -2480,47 +2674,72 @@ impl GpuBackend for OpenGlBackend {
                     (self.gl.glGenRenderbuffers)(1, &mut msaa_col);
                     (self.gl.glGenRenderbuffers)(1, &mut ds_rbo);
 
-                    (self.gl.glBindRenderbuffer)(GL_RENDERBUFFER, msaa_col);
-                    (self.gl.glRenderbufferStorageMultisample)(
-                        GL_RENDERBUFFER,
-                        eff_samples as GLsizei,
-                        GL_RGBA8,
-                        draw_w as GLsizei,
-                        draw_h as GLsizei,
-                    );
-                    (self.gl.glBindRenderbuffer)(GL_RENDERBUFFER, ds_rbo);
-                    (self.gl.glRenderbufferStorageMultisample)(
-                        GL_RENDERBUFFER,
-                        eff_samples as GLsizei,
-                        GL_DEPTH24_STENCIL8,
-                        draw_w as GLsizei,
-                        draw_h as GLsizei,
-                    );
-                    (self.gl.glBindRenderbuffer)(GL_RENDERBUFFER, 0);
+                    let mut ok = msaa_fbo != 0 && msaa_col != 0 && ds_rbo != 0;
+                    if ok {
+                        self.gl.drain_errors();
+                        (self.gl.glBindRenderbuffer)(GL_RENDERBUFFER, msaa_col);
+                        (self.gl.glRenderbufferStorageMultisample)(
+                            GL_RENDERBUFFER,
+                            candidate as GLsizei,
+                            GL_RGBA8,
+                            draw_w as GLsizei,
+                            draw_h as GLsizei,
+                        );
+                        let col_err = (self.gl.glGetError)();
+                        (self.gl.glBindRenderbuffer)(GL_RENDERBUFFER, ds_rbo);
+                        (self.gl.glRenderbufferStorageMultisample)(
+                            GL_RENDERBUFFER,
+                            candidate as GLsizei,
+                            GL_DEPTH24_STENCIL8,
+                            draw_w as GLsizei,
+                            draw_h as GLsizei,
+                        );
+                        let ds_err = (self.gl.glGetError)();
+                        (self.gl.glBindRenderbuffer)(GL_RENDERBUFFER, 0);
 
-                    (self.gl.glBindFramebuffer)(GL_FRAMEBUFFER, msaa_fbo);
-                    (self.gl.glFramebufferRenderbuffer)(
-                        GL_FRAMEBUFFER,
-                        GL_COLOR_ATTACHMENT0,
-                        GL_RENDERBUFFER,
-                        msaa_col,
-                    );
-                    (self.gl.glFramebufferRenderbuffer)(
-                        GL_FRAMEBUFFER,
-                        GL_DEPTH_STENCIL_ATTACHMENT,
-                        GL_RENDERBUFFER,
-                        ds_rbo,
-                    );
-                    if (self.gl.glCheckFramebufferStatus)(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE
-                    {
+                        if col_err == GL_NO_ERROR && ds_err == GL_NO_ERROR {
+                            (self.gl.glBindFramebuffer)(GL_FRAMEBUFFER, msaa_fbo);
+                            (self.gl.glFramebufferRenderbuffer)(
+                                GL_FRAMEBUFFER,
+                                GL_COLOR_ATTACHMENT0,
+                                GL_RENDERBUFFER,
+                                msaa_col,
+                            );
+                            (self.gl.glFramebufferRenderbuffer)(
+                                GL_FRAMEBUFFER,
+                                GL_DEPTH_STENCIL_ATTACHMENT,
+                                GL_RENDERBUFFER,
+                                ds_rbo,
+                            );
+                            let status = (self.gl.glCheckFramebufferStatus)(GL_FRAMEBUFFER);
+                            let fbo_err = (self.gl.glGetError)();
+                            ok = status == GL_FRAMEBUFFER_COMPLETE && fbo_err == GL_NO_ERROR;
+                        } else {
+                            ok = false;
+                        }
+                    }
+
+                    if ok {
                         target.msaa_fbo = msaa_fbo;
                         target.msaa_color_rbo = msaa_col;
                         target.ds_rbo = ds_rbo;
+                        eff_samples = candidate;
+                        break;
                     } else {
-                        (self.gl.glDeleteFramebuffers)(1, &msaa_fbo);
-                        (self.gl.glDeleteRenderbuffers)(1, &msaa_col);
-                        (self.gl.glDeleteRenderbuffers)(1, &ds_rbo);
-                        eff_samples = 1;
+                        if msaa_fbo != 0 {
+                            (self.gl.glDeleteFramebuffers)(1, &msaa_fbo);
+                        }
+                        if msaa_col != 0 {
+                            (self.gl.glDeleteRenderbuffers)(1, &msaa_col);
+                        }
+                        if ds_rbo != 0 {
+                            (self.gl.glDeleteRenderbuffers)(1, &ds_rbo);
+                        }
+                        self.gl.drain_errors();
+                        let next_candidate = if candidate > 4 { 4 } else { 1 };
+                        self.max_samples = self.max_samples.min(next_candidate);
+                        candidate = next_candidate;
+                        eff_samples = next_candidate;
                     }
                 }
 
@@ -2530,6 +2749,19 @@ impl GpuBackend for OpenGlBackend {
                     let mut ds_rbo: GLuint = 0;
                     (self.gl.glGenFramebuffers)(1, &mut ssaa_fbo);
                     (self.gl.glGenRenderbuffers)(1, &mut ds_rbo);
+                    if ssaa_fbo == 0 || ssaa_tex == 0 || ds_rbo == 0 {
+                        if ssaa_fbo != 0 {
+                            (self.gl.glDeleteFramebuffers)(1, &ssaa_fbo);
+                        }
+                        if ssaa_tex != 0 {
+                            (self.gl.glDeleteTextures)(1, &ssaa_tex);
+                        }
+                        if ds_rbo != 0 {
+                            (self.gl.glDeleteRenderbuffers)(1, &ds_rbo);
+                        }
+                        self.release_target_resources(target);
+                        return None;
+                    }
                     (self.gl.glBindRenderbuffer)(GL_RENDERBUFFER, ds_rbo);
                     (self.gl.glRenderbufferStorage)(
                         GL_RENDERBUFFER,
@@ -2568,6 +2800,10 @@ impl GpuBackend for OpenGlBackend {
                     // Single-sampled 1x: attach depth/stencil directly to `resolve_fbo`.
                     let mut ds_rbo: GLuint = 0;
                     (self.gl.glGenRenderbuffers)(1, &mut ds_rbo);
+                    if ds_rbo == 0 {
+                        self.release_target_resources(target);
+                        return None;
+                    }
                     (self.gl.glBindRenderbuffer)(GL_RENDERBUFFER, ds_rbo);
                     (self.gl.glRenderbufferStorage)(
                         GL_RENDERBUFFER,
@@ -2604,7 +2840,7 @@ impl GpuBackend for OpenGlBackend {
             native_texture: target.resolve_tex as u64,
             capacity_width: target.capacity_width,
             capacity_height: target.capacity_height,
-            native_format: PIXEL_RGBA8_PREMUL,
+            native_format: GL_RGBA8 as i32,
             effective_samples: target.effective_samples,
             effective_scale: target.effective_scale,
         })
@@ -2619,17 +2855,21 @@ impl GpuBackend for OpenGlBackend {
     ) -> bool {
         let w = width as usize;
         let h = height as usize;
+        let Some(needed) = w.checked_mul(h).and_then(|p| p.checked_mul(4)) else {
+            return false;
+        };
         if target.resolve_fbo == 0
             || w == 0
             || h == 0
             || width > target.capacity_width
             || height > target.capacity_height
-            || out_rgba_premul.len() < w * h * 4
+            || out_rgba_premul.len() < needed
         {
             return false;
         }
         unsafe {
-            let _guard = ReadbackGuard::save(&self.gl);
+            let _guard = ReadbackGuard::save(self.gl);
+            self.gl.drain_errors();
             (self.gl.glBindFramebuffer)(GL_READ_FRAMEBUFFER, target.resolve_fbo);
             (self.gl.glReadBuffer)(GL_COLOR_ATTACHMENT0);
             (self.gl.glReadPixels)(
@@ -2641,8 +2881,8 @@ impl GpuBackend for OpenGlBackend {
                 GL_UNSIGNED_BYTE,
                 out_rgba_premul.as_mut_ptr() as *mut c_void,
             );
+            (self.gl.glGetError)() == GL_NO_ERROR
         }
-        true
     }
 
     fn destroy_target(&mut self, mut target: Self::Target) {
@@ -2657,12 +2897,17 @@ impl GpuBackend for OpenGlBackend {
         scratch: &FrameScratch,
         ops: &[LowOp],
     ) -> bool {
-        if target.resolve_fbo == 0 {
+        if target.resolve_fbo == 0
+            || width == 0
+            || height == 0
+            || width > target.capacity_width
+            || height > target.capacity_height
+        {
             return false;
         }
         let scale = target.effective_scale.max(1);
-        let draw_w = width.max(1) * scale;
-        let draw_h = height.max(1) * scale;
+        let draw_w = width * scale;
+        let draw_h = height * scale;
         let root_fbo = if target.effective_samples > 1 && target.msaa_fbo != 0 {
             target.msaa_fbo
         } else if scale > 1 && target.ssaa_fbo != 0 {
@@ -2672,7 +2917,7 @@ impl GpuBackend for OpenGlBackend {
         };
 
         unsafe {
-            let _guard = FullStateGuard::save(&self.gl, self.is_gles);
+            let _guard = FullStateGuard::save(self.gl, self.is_gles);
             (self.gl.glDisable)(GL_DEPTH_TEST);
             (self.gl.glDepthMask)(0);
             (self.gl.glViewport)(0, 0, draw_w as GLsizei, draw_h as GLsizei);
@@ -2785,12 +3030,34 @@ impl GpuBackend for OpenGlBackend {
                             (self.dummy_tex, self.sampler_nearest)
                         };
 
-                        let mask_tex_gl = if !matches!(mask, MaskSampling::None)
-                            && !matches!(active_pass, PassTarget::Mask)
-                        {
-                            self.mask_offscreen
-                                .as_ref()
-                                .map_or(self.dummy_tex, |m| m.color_tex)
+                        let mask_tex_opt = self
+                            .mask_offscreen
+                            .as_ref()
+                            .filter(|m| m.width >= draw_w && m.height >= draw_h)
+                            .map(|m| m.color_tex);
+                        let effective_mask = if matches!(active_pass, PassTarget::Mask) {
+                            MaskSampling::None
+                        } else {
+                            match mask {
+                                MaskSampling::None => MaskSampling::None,
+                                MaskSampling::Normal => {
+                                    if mask_tex_opt.is_some() {
+                                        MaskSampling::Normal
+                                    } else {
+                                        continue;
+                                    }
+                                }
+                                MaskSampling::Inverted => {
+                                    if mask_tex_opt.is_some() {
+                                        MaskSampling::Inverted
+                                    } else {
+                                        MaskSampling::None
+                                    }
+                                }
+                            }
+                        };
+                        let mask_tex_gl = if !matches!(effective_mask, MaskSampling::None) {
+                            mask_tex_opt.unwrap()
                         } else {
                             self.dummy_tex
                         };
@@ -2832,7 +3099,12 @@ impl GpuBackend for OpenGlBackend {
                                 let Some(m) = self.meshes.get(&id) else {
                                     continue;
                                 };
-                                if m.idx_count == 0 {
+                                if m.pos_count == 0 || m.idx_count == 0 {
+                                    continue;
+                                }
+                                if m.uv_count == 0
+                                    && !matches!(shader, MeshShaderMode::SolidColor(_))
+                                {
                                     continue;
                                 }
                                 (self.gl.glBindVertexArray)(m.vao);
@@ -2932,7 +3204,7 @@ impl GpuBackend for OpenGlBackend {
                             multiply[2],
                             opacity,
                         );
-                        let mask_flag = match mask {
+                        let mask_flag = match effective_mask {
                             MaskSampling::None => 0.0,
                             MaskSampling::Normal => 1.0,
                             MaskSampling::Inverted => 2.0,
@@ -2973,22 +3245,13 @@ impl GpuBackend for OpenGlBackend {
                             || scissor[2] == 0
                             || scissor[3] == 0
                             || matches!(dst, PassTarget::Mask)
+                            || dst == PassTarget::Layer(src_depth)
                         {
                             continue;
                         }
-                        let mut snap_slot = self.snapshot_offscreen.take();
-                        let snap_ok =
-                            self.ensure_offscreen_slot(&mut snap_slot, draw_w, draw_h, false);
-                        self.snapshot_offscreen = snap_slot;
-                        if !snap_ok {
-                            continue;
-                        }
-                        let (snap_fbo, snap_tex, snap_w, snap_h) = {
-                            let s = self.snapshot_offscreen.as_ref().unwrap();
-                            (s.fbo, s.color_tex, s.width, s.height)
-                        };
 
-                        // Blit (or MSAA-resolve) `dst` sub-rectangle into `snapshot_offscreen`.
+                        // Validate `dst` and resolve its source FBO BEFORE creating or touching
+                        // `snapshot_offscreen` so an invalid `dst` never mutates FBO bindings.
                         let (src_fbo, src_w, src_h) = match dst {
                             PassTarget::Root => (
                                 root_fbo,
@@ -3005,6 +3268,50 @@ impl GpuBackend for OpenGlBackend {
                             PassTarget::Mask => continue,
                         };
 
+                        let mask_tex_opt = self
+                            .mask_offscreen
+                            .as_ref()
+                            .filter(|m| m.width >= draw_w && m.height >= draw_h)
+                            .map(|m| m.color_tex);
+                        let effective_mask = match mask {
+                            MaskSampling::None => MaskSampling::None,
+                            MaskSampling::Normal => {
+                                if mask_tex_opt.is_some() {
+                                    MaskSampling::Normal
+                                } else {
+                                    // Mask is empty everywhere; switch to `dst` pass and skip draw.
+                                    active_pass = dst;
+                                    let Some(has_st) = bind_pass(self, dst) else {
+                                        return false;
+                                    };
+                                    active_has_stencil = has_st;
+                                    continue;
+                                }
+                            }
+                            MaskSampling::Inverted => {
+                                if mask_tex_opt.is_some() {
+                                    MaskSampling::Inverted
+                                } else {
+                                    MaskSampling::None
+                                }
+                            }
+                        };
+
+                        let mut snap_slot = self.snapshot_offscreen.take();
+                        let snap_ok =
+                            self.ensure_offscreen_slot(&mut snap_slot, draw_w, draw_h, false);
+                        self.snapshot_offscreen = snap_slot;
+                        if !snap_ok {
+                            // `create_offscreen` may have left `GL_DRAW_FRAMEBUFFER` on 0; abort
+                            // cleanly so `FullStateGuard` restores host FBOs immediately.
+                            return false;
+                        }
+                        let (snap_fbo, snap_tex, snap_w, snap_h) = {
+                            let s = self.snapshot_offscreen.as_ref().unwrap();
+                            (s.fbo, s.color_tex, s.width, s.height)
+                        };
+
+                        // Blit (or MSAA-resolve) `dst` sub-rectangle into `snapshot_offscreen`.
                         let max_w = src_w.min(snap_w);
                         let max_h = src_h.min(snap_h);
                         let left = scissor[0].min(max_w);
@@ -3038,10 +3345,8 @@ impl GpuBackend for OpenGlBackend {
                         active_has_stencil = has_st;
 
                         let layer_tex = self.layers[src_depth as usize].color_tex;
-                        let mask_tex = if !matches!(mask, MaskSampling::None) {
-                            self.mask_offscreen
-                                .as_ref()
-                                .map_or(self.dummy_tex, |m| m.color_tex)
+                        let mask_tex = if !matches!(effective_mask, MaskSampling::None) {
+                            mask_tex_opt.unwrap()
                         } else {
                             self.dummy_tex
                         };
@@ -3074,8 +3379,12 @@ impl GpuBackend for OpenGlBackend {
                             pc.u_modes,
                             color_mode as GLint,
                             alpha_mode as GLint,
-                            if matches!(mask, MaskSampling::None) { 0 } else { 1 },
-                            if matches!(mask, MaskSampling::Inverted) {
+                            if matches!(effective_mask, MaskSampling::None) {
+                                0
+                            } else {
+                                1
+                            },
+                            if matches!(effective_mask, MaskSampling::Inverted) {
                                 1
                             } else {
                                 0
@@ -3229,8 +3538,8 @@ impl GpuBackend for OpenGlBackend {
             }
 
             // Final MSAA resolve or 2x SSAA downsample into `target.resolve_fbo` (`target.resolve_tex`).
-            let out_w = width.max(1);
-            let out_h = height.max(1);
+            let out_w = width;
+            let out_h = height;
             if target.effective_samples > 1 && target.msaa_fbo != 0 {
                 (self.gl.glDisable)(GL_SCISSOR_TEST);
                 (self.gl.glColorMask)(1, 1, 1, 1);
@@ -3281,6 +3590,31 @@ impl GpuBackend for OpenGlBackend {
 }
 
 // ---------------------------------------------------------------------------
+// Platform-Independent Unit Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod common_tests {
+    use super::*;
+
+    #[test]
+    fn opengl_rejects_null_loader_and_missing_symbols() {
+        let err = OpenGlBackend::new(None, ptr::null_mut(), false)
+            .err()
+            .expect("None loader must return Err");
+        assert!(err.contains("null"), "unexpected err: {err}");
+
+        unsafe extern "C" fn null_proc(_sym: *const c_char, _user: *mut c_void) -> *const c_void {
+            ptr::null()
+        }
+        let err2 = OpenGlBackend::new(Some(null_proc), ptr::null_mut(), true)
+            .err()
+            .expect("missing symbols must return Err");
+        assert!(err2.contains("gl"), "unexpected err: {err2}");
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Hardware OpenGL 3.3 Core Tests (Windows WGL)
 // ---------------------------------------------------------------------------
 
@@ -3295,6 +3629,7 @@ mod tests {
     };
 
     const GL_CCW: GLenum = 0x0901;
+    const GL_LINE: GLenum = 0x1B01;
 
     type HWND = *mut c_void;
     type HDC = *mut c_void;
@@ -3551,22 +3886,6 @@ mod tests {
     }
 
     #[test]
-    fn opengl_rejects_null_loader_and_missing_symbols() {
-        let err = OpenGlBackend::new(None, ptr::null_mut(), false)
-            .err()
-            .expect("None loader must return Err");
-        assert!(err.contains("null"), "unexpected err: {err}");
-
-        unsafe extern "C" fn null_proc(_sym: *const c_char, _user: *mut c_void) -> *const c_void {
-            ptr::null()
-        }
-        let err2 = OpenGlBackend::new(Some(null_proc), ptr::null_mut(), true)
-            .err()
-            .expect("missing symbols must return Err");
-        assert!(err2.contains("gl"), "unexpected err: {err2}");
-    }
-
-    #[test]
     fn opengl_hardware_multi_frame_msaa_ssaa_and_software_parity() {
         unsafe {
             let Some(ctx) = WglCore33Context::create() else {
@@ -3667,7 +3986,7 @@ mod tests {
                     .ensure_target(&mut gl_tgt, w, h, samples, scale)
                     .expect("ensure_target failed");
                 assert_ne!(info.native_texture, 0);
-                assert_eq!(info.native_format, PIXEL_RGBA8_PREMUL);
+                assert_eq!(info.native_format, GL_RGBA8 as i32);
                 let _ = sw.backend.ensure_target(&mut sw_tgt, w, h, 0, info.effective_scale);
 
                 let mut cmds = Vec::new();
@@ -3882,8 +4201,32 @@ mod tests {
             let mut ogl = GpuEngine::new(backend);
             let mut sw = GpuEngine::new(SoftwareBackend::new());
 
-            // Sentinel host GL state to verify save/restore preserves everything.
-            let gl = &ogl.backend.gl;
+            // Sentinel host GL state to verify save/restore preserves everything,
+            // including PBOs, renderbuffer binding, rasterizer discard, sRGB, logic op,
+            // sample coverage, and wireframe polygon mode.
+            let gl = ogl.backend.gl;
+            let mut host_pbos = [0u32; 2];
+            (gl.glGenBuffers)(2, host_pbos.as_mut_ptr());
+            let [host_unpack_pbo, host_pack_pbo] = host_pbos;
+            let pbo_stub = [0u8; 4];
+            (gl.glBindBuffer)(GL_PIXEL_UNPACK_BUFFER, host_unpack_pbo);
+            (gl.glBufferData)(
+                GL_PIXEL_UNPACK_BUFFER,
+                4,
+                pbo_stub.as_ptr() as *const c_void,
+                GL_DYNAMIC_DRAW,
+            );
+            (gl.glBindBuffer)(GL_PIXEL_PACK_BUFFER, host_pack_pbo);
+            (gl.glBufferData)(
+                GL_PIXEL_PACK_BUFFER,
+                4,
+                pbo_stub.as_ptr() as *const c_void,
+                GL_DYNAMIC_DRAW,
+            );
+            let mut host_rbo: GLuint = 0;
+            (gl.glGenRenderbuffers)(1, &mut host_rbo);
+            (gl.glBindRenderbuffer)(GL_RENDERBUFFER, host_rbo);
+
             (gl.glViewport)(7, 11, 123, 89);
             (gl.glScissor)(3, 5, 41, 37);
             (gl.glEnable)(GL_SCISSOR_TEST);
@@ -3892,6 +4235,14 @@ mod tests {
             (gl.glFrontFace)(GL_CCW);
             (gl.glClearColor)(0.25, 0.5, 0.75, 1.0);
             (gl.glClearStencil)(42);
+            (gl.glEnable)(GL_RASTERIZER_DISCARD);
+            (gl.glEnable)(GL_FRAMEBUFFER_SRGB);
+            (gl.glEnable)(GL_SAMPLE_ALPHA_TO_COVERAGE);
+            (gl.glEnable)(GL_SAMPLE_COVERAGE);
+            (gl.glEnable)(GL_COLOR_LOGIC_OP);
+            if let Some(gl_polygon_mode) = gl.glPolygonMode {
+                gl_polygon_mode(GL_FRONT_AND_BACK, GL_LINE);
+            }
 
             let red_px = [255u8, 0, 0, 255].repeat(16);
             let green_px = [0u8, 255, 0, 255].repeat(16);
@@ -3992,8 +4343,8 @@ mod tests {
             assert!(ogl.draw_canvas_scene(&mut gl_tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &gl_cmds));
             assert!(sw.draw_canvas_scene(&mut sw_tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &sw_cmds));
 
-            // Verify host GL state is 100% preserved after `execute_frame`!
-            let gl = &ogl.backend.gl;
+            // Verify host GL state is 100% preserved after `upload_texture`, `ensure_target`,
+            // and `execute_frame`!
             let mut vp = [0i32; 4];
             (gl.glGetIntegerv)(GL_VIEWPORT, vp.as_mut_ptr());
             assert_eq!(vp, [7, 11, 123, 89], "viewport corrupted");
@@ -4005,12 +4356,70 @@ mod tests {
             assert_eq!(gl.get_int(GL_CULL_FACE_MODE), GL_FRONT as i32);
             assert_eq!(gl.get_int(GL_FRONT_FACE), GL_CCW as i32);
             assert_eq!(gl.get_int(GL_STENCIL_CLEAR_VALUE), 42);
+            assert_eq!(
+                gl.get_int(GL_PIXEL_UNPACK_BUFFER_BINDING),
+                host_unpack_pbo as i32,
+                "GL_PIXEL_UNPACK_BUFFER binding corrupted"
+            );
+            assert_eq!(
+                gl.get_int(GL_PIXEL_PACK_BUFFER_BINDING),
+                host_pack_pbo as i32,
+                "GL_PIXEL_PACK_BUFFER binding corrupted"
+            );
+            assert_eq!(
+                gl.get_int(GL_RENDERBUFFER_BINDING),
+                host_rbo as i32,
+                "GL_RENDERBUFFER_BINDING corrupted"
+            );
+            assert_ne!(
+                (gl.glIsEnabled)(GL_RASTERIZER_DISCARD),
+                0,
+                "GL_RASTERIZER_DISCARD not restored"
+            );
+            assert_ne!(
+                (gl.glIsEnabled)(GL_FRAMEBUFFER_SRGB),
+                0,
+                "GL_FRAMEBUFFER_SRGB not restored"
+            );
+            assert_ne!(
+                (gl.glIsEnabled)(GL_SAMPLE_ALPHA_TO_COVERAGE),
+                0,
+                "GL_SAMPLE_ALPHA_TO_COVERAGE not restored"
+            );
+            assert_ne!(
+                (gl.glIsEnabled)(GL_SAMPLE_COVERAGE),
+                0,
+                "GL_SAMPLE_COVERAGE not restored"
+            );
+            assert_ne!(
+                (gl.glIsEnabled)(GL_COLOR_LOGIC_OP),
+                0,
+                "GL_COLOR_LOGIC_OP not restored"
+            );
+            if gl.glPolygonMode.is_some() {
+                let mut pm = [0i32; 2];
+                (gl.glGetIntegerv)(GL_POLYGON_MODE, pm.as_mut_ptr());
+                assert_eq!(pm[0], GL_LINE as i32, "GL_POLYGON_MODE not restored");
+            }
             assert_eq!((gl.glGetError)(), GL_NO_ERROR);
 
             let mut gl_px = vec![0u8; 64 * 64 * 4];
             let mut sw_px = vec![0u8; 64 * 64 * 4];
             assert!(ogl.backend.read_target_pixels(&mut gl_tgt, 64, 64, &mut gl_px));
             assert!(sw.backend.read_target_pixels(&mut sw_tgt, 64, 64, &mut sw_px));
+
+            // Verify PBO bindings remain intact after `read_target_pixels` as well!
+            assert_eq!(
+                gl.get_int(GL_PIXEL_PACK_BUFFER_BINDING),
+                host_pack_pbo as i32,
+                "GL_PIXEL_PACK_BUFFER corrupted by read_target_pixels"
+            );
+            assert_eq!(
+                gl.get_int(GL_PIXEL_UNPACK_BUFFER_BINDING),
+                host_unpack_pbo as i32,
+                "GL_PIXEL_UNPACK_BUFFER corrupted by read_target_pixels"
+            );
+            assert_eq!((gl.glGetError)(), GL_NO_ERROR);
 
             // Sample key points across all features:
             // (8,8): kept CCW red triangle (inverted mask kept it red)
@@ -4042,8 +4451,229 @@ mod tests {
                 }
             }
 
+            (gl.glBindBuffer)(GL_PIXEL_UNPACK_BUFFER, 0);
+            (gl.glBindBuffer)(GL_PIXEL_PACK_BUFFER, 0);
+            (gl.glBindRenderbuffer)(GL_RENDERBUFFER, 0);
+            (gl.glDeleteBuffers)(2, host_pbos.as_ptr());
+            (gl.glDeleteRenderbuffers)(1, &host_rbo);
+
             ogl.backend.destroy_target(gl_tgt);
             sw.backend.destroy_target(sw_tgt);
+        }
+    }
+
+    #[test]
+    fn opengl_edge_cases_mesh_uv_mask_composite_and_validation() {
+        unsafe {
+            let Some(ctx) = WglCore33Context::create() else {
+                return;
+            };
+            let mut backend = OpenGlBackend::new(
+                Some(WglCore33Context::proc_loader),
+                ctx.opengl32,
+                false,
+            )
+            .expect("OpenGlBackend::new must succeed");
+
+            // Oversized and truncated texture uploads must be rejected cleanly with zero GL errors.
+            let dummy_buf = [255u8; 16];
+            let oversized = [MipLevel {
+                width: backend.max_texture_size + 1,
+                height: 1,
+                bgra_premul: &dummy_buf,
+            }];
+            assert!(backend.upload_texture(&oversized, FILTER_NEAREST).is_none());
+            let truncated = [MipLevel {
+                width: 4,
+                height: 4,
+                bgra_premul: &dummy_buf,
+            }];
+            assert!(backend.upload_texture(&truncated, FILTER_NEAREST).is_none());
+
+            let green_bgra = [0u8, 255, 0, 255].repeat(16);
+            let tex_id = backend
+                .upload_texture(
+                    &[MipLevel {
+                        width: 4,
+                        height: 4,
+                        bgra_premul: &green_bgra,
+                    }],
+                    FILTER_NEAREST,
+                )
+                .expect("valid 4x4 texture must upload");
+
+            let mut tgt = backend.create_target().unwrap();
+            let info = backend.ensure_target(&mut tgt, 32, 32, 0, 1).unwrap();
+            assert_eq!(info.native_format, GL_RGBA8 as i32);
+
+            let scratch = FrameScratch::default();
+            // Invalid execute_frame dimensions must return false.
+            assert!(!backend.execute_frame(&mut tgt, 0, 32, &scratch, &[]));
+            assert!(!backend.execute_frame(&mut tgt, 32, 0, &scratch, &[]));
+            assert!(!backend.execute_frame(
+                &mut tgt,
+                info.capacity_width + 1,
+                32,
+                &scratch,
+                &[]
+            ));
+            assert!(!backend.execute_frame(
+                &mut tgt,
+                32,
+                info.capacity_height + 1,
+                &scratch,
+                &[]
+            ));
+
+            // Position-only mesh (uv_count == 0): SolidColor draws, Textured skips cleanly,
+            // and mask_offscreen == None skips Normal and downgrades Inverted to unmasked.
+            let pos = [0.0f32, 0.0, 32.0, 0.0, 0.0, 32.0, 32.0, 32.0];
+            let idx = [0u32, 2, 1, 1, 2, 3];
+            assert!(backend.sync_mesh(10, Some(&pos), None, Some(&idx)));
+            // Empty positions mesh (pos_count == 0): must skip cleanly.
+            assert!(backend.sync_mesh(11, Some(&[]), None, Some(&idx)));
+
+            let ops = [
+                LowOp::BeginPass {
+                    pass: PassTarget::Root,
+                    clear_color: Some([0, 0, 32, 32]),
+                    clear_stencil: true,
+                },
+                // Should be skipped (pos_count == 0)
+                LowOp::DrawTriangles {
+                    source: TriSource::CachedMesh(11),
+                    transform: [1.0, 0.0, 1.0, 0.0],
+                    texture_id: 0,
+                    shader: MeshShaderMode::SolidColor([1.0, 1.0, 1.0, 1.0]),
+                    blend: HwBlend::SourceOver,
+                    multiply: [1.0, 1.0, 1.0],
+                    screen: [0.0, 0.0, 0.0],
+                    opacity: 1.0,
+                    mask: MaskSampling::None,
+                    cull: CullMode::None,
+                    nearest_mag: false,
+                    stencil: StencilMode::Disabled,
+                    color_write: true,
+                    scissor: [0, 0, 32, 32],
+                },
+                // Should be skipped (uv_count == 0 for Textured)
+                LowOp::DrawTriangles {
+                    source: TriSource::CachedMesh(10),
+                    transform: [1.0, 0.0, 1.0, 0.0],
+                    texture_id: tex_id,
+                    shader: MeshShaderMode::Textured,
+                    blend: HwBlend::SourceOver,
+                    multiply: [1.0, 1.0, 1.0],
+                    screen: [0.0, 0.0, 0.0],
+                    opacity: 1.0,
+                    mask: MaskSampling::None,
+                    cull: CullMode::None,
+                    nearest_mag: false,
+                    stencil: StencilMode::Disabled,
+                    color_write: true,
+                    scissor: [0, 0, 32, 32],
+                },
+                // SolidColor on position-only mesh with Inverted mask & no mask_offscreen -> draws blue!
+                LowOp::DrawTriangles {
+                    source: TriSource::CachedMesh(10),
+                    transform: [1.0, 0.0, 1.0, 0.0],
+                    texture_id: 0,
+                    shader: MeshShaderMode::SolidColor([0.0, 0.0, 1.0, 1.0]),
+                    blend: HwBlend::SourceOver,
+                    multiply: [1.0, 1.0, 1.0],
+                    screen: [0.0, 0.0, 0.0],
+                    opacity: 1.0,
+                    mask: MaskSampling::Inverted,
+                    cull: CullMode::None,
+                    nearest_mag: false,
+                    stencil: StencilMode::Disabled,
+                    color_write: true,
+                    scissor: [0, 0, 32, 32],
+                },
+                // Normal mask with no mask_offscreen -> skipped (must not overwrite blue with red)!
+                LowOp::DrawTriangles {
+                    source: TriSource::CachedMesh(10),
+                    transform: [1.0, 0.0, 1.0, 0.0],
+                    texture_id: 0,
+                    shader: MeshShaderMode::SolidColor([1.0, 0.0, 0.0, 1.0]),
+                    blend: HwBlend::SourceOver,
+                    multiply: [1.0, 1.0, 1.0],
+                    screen: [0.0, 0.0, 0.0],
+                    opacity: 1.0,
+                    mask: MaskSampling::Normal,
+                    cull: CullMode::None,
+                    nearest_mag: false,
+                    stencil: StencilMode::Disabled,
+                    color_write: true,
+                    scissor: [0, 0, 32, 32],
+                },
+                // Self-feedback and out-of-bounds CompositeLayer must be skipped safely.
+                LowOp::BeginPass {
+                    pass: PassTarget::Layer(0),
+                    clear_color: Some([0, 0, 32, 32]),
+                    clear_stencil: false,
+                },
+                LowOp::CompositeLayer {
+                    src_depth: 0,
+                    dst: PassTarget::Layer(0),
+                    scissor: [0, 0, 32, 32],
+                    color_mode: 0,
+                    alpha_mode: 0,
+                    opacity: 1.0,
+                    multiply: [1.0, 1.0, 1.0],
+                    screen: [0.0, 0.0, 0.0],
+                    mask: MaskSampling::None,
+                },
+                LowOp::CompositeLayer {
+                    src_depth: 0,
+                    dst: PassTarget::Layer(99),
+                    scissor: [0, 0, 32, 32],
+                    color_mode: 0,
+                    alpha_mode: 0,
+                    opacity: 1.0,
+                    multiply: [1.0, 1.0, 1.0],
+                    screen: [0.0, 0.0, 0.0],
+                    mask: MaskSampling::None,
+                },
+            ];
+            assert!(backend.execute_frame(&mut tgt, 32, 32, &scratch, &ops));
+            let mut px = vec![0u8; 32 * 32 * 4];
+            assert!(backend.read_target_pixels(&mut tgt, 32, 32, &mut px));
+            let off = (16 * 32 + 16) * 4;
+            assert_eq!(&px[off..off + 4], &[0, 0, 255, 255]);
+
+            // Now upload UVs to mesh 10 and verify Textured draw succeeds (re-enables attrib 1).
+            let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            assert!(backend.sync_mesh(10, None, Some(&uvs), None));
+            let tex_ops = [
+                LowOp::BeginPass {
+                    pass: PassTarget::Root,
+                    clear_color: Some([0, 0, 32, 32]),
+                    clear_stencil: false,
+                },
+                LowOp::DrawTriangles {
+                    source: TriSource::CachedMesh(10),
+                    transform: [1.0, 0.0, 1.0, 0.0],
+                    texture_id: tex_id,
+                    shader: MeshShaderMode::Textured,
+                    blend: HwBlend::SourceOver,
+                    multiply: [1.0, 1.0, 1.0],
+                    screen: [0.0, 0.0, 0.0],
+                    opacity: 1.0,
+                    mask: MaskSampling::Inverted, // no mask_offscreen -> downgraded to None
+                    cull: CullMode::None,
+                    nearest_mag: true,
+                    stencil: StencilMode::Disabled,
+                    color_write: true,
+                    scissor: [0, 0, 32, 32],
+                },
+            ];
+            assert!(backend.execute_frame(&mut tgt, 32, 32, &scratch, &tex_ops));
+            assert!(backend.read_target_pixels(&mut tgt, 32, 32, &mut px));
+            assert_eq!(&px[off..off + 4], &[0, 255, 0, 255]);
+
+            assert_eq!((backend.gl.glGetError)(), GL_NO_ERROR);
+            backend.destroy_target(tgt);
         }
     }
 
