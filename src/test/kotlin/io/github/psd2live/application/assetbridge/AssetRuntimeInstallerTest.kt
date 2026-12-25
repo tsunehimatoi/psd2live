@@ -41,20 +41,45 @@ class AssetRuntimeInstallerTest {
             assertFalse("GPL" in entry.license.uppercase(), "GPL runtime must never be bundled")
             for ((plat, art) in entry.platforms) {
                 assertTrue(art.bytes > 0L, "Exact byte size must be pinned for $id/$plat")
+                assertTrue(art.sha256.matches(Regex("[0-9a-f]{64}")), "SHA-256 must be pinned for $id/$plat: mirrors are third parties")
                 assertTrue(art.executable.isNotBlank(), "Executable must be declared for $id/$plat")
             }
         }
 
-        // Verify exact official GitHub asset sizes and waifu2x verified SHA-256 digests
+        // Verify exact official GitHub asset sizes and SHA-256 digests
         val esrgan = manifest.runtimes.getValue("realesrgan-ncnn")
         assertEquals(45474481L, esrgan.platforms.getValue("windows-x86_64").bytes)
+        assertEquals(
+            "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d",
+            esrgan.platforms.getValue("windows-x86_64").sha256,
+        )
         assertEquals(51817124L, esrgan.platforms.getValue("macos-arm64").bytes)
+        assertEquals(
+            "e0ad05580abfeb25f8d8fb55aaf7bedf552c375b5b4d9bd3c8d59764d2cc333a",
+            esrgan.platforms.getValue("macos-arm64").sha256,
+        )
         assertEquals(46931474L, esrgan.platforms.getValue("linux-x86_64").bytes)
+        assertEquals(
+            "e5aa6eb131234b87c0c51f82b89390f5e3e642b7b70f2b9bbe95b6a285a40c96",
+            esrgan.platforms.getValue("linux-x86_64").sha256,
+        )
 
         val cugan = manifest.runtimes.getValue("realcugan-ncnn")
         assertEquals(45977449L, cugan.platforms.getValue("windows-x86_64").bytes)
+        assertEquals(
+            "c6e08d46c11704b1e3a1ada9ddd591cb5005f52f132136c8633ba25def400e01",
+            cugan.platforms.getValue("windows-x86_64").sha256,
+        )
         assertEquals(51934717L, cugan.platforms.getValue("macos-arm64").bytes)
+        assertEquals(
+            "0df908cbb98b480f85897221b96d37b0bdb70f82d81b2c7037fe950dd5c0fa33",
+            cugan.platforms.getValue("macos-arm64").sha256,
+        )
         assertEquals(46704187L, cugan.platforms.getValue("linux-x86_64").bytes)
+        assertEquals(
+            "d745174bd04c0232c89d935b74799311008fda06bea4195f61be5f0f3cc087cb",
+            cugan.platforms.getValue("linux-x86_64").sha256,
+        )
 
         val waifu2x = manifest.runtimes.getValue("waifu2x-ncnn")
         assertEquals(35497352L, waifu2x.platforms.getValue("windows-x86_64").bytes)
