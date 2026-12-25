@@ -10,6 +10,9 @@ on:
       - 'THIRD_PARTY_NOTICES.md'
       - 'licenses/**'
       - '.github/release-notes.md'
+      - 'packaging/winget/**'
+      - 'packaging/runtime-dist/**'
+      - 'src/main/resources/whatsnew/**'
   pull_request:
     branches: [master, main]
     paths-ignore:
@@ -19,7 +22,19 @@ on:
       - 'THIRD_PARTY_NOTICES.md'
       - 'licenses/**'
       - '.github/release-notes.md'
+      - 'packaging/winget/**'
+      - 'packaging/runtime-dist/**'
+      - 'src/main/resources/whatsnew/**'
+  schedule:
+    # Weekly full 6-platform matrix & packaging verification (Sundays 04:00 UTC)
+    - cron: '0 4 * * 0'
   workflow_dispatch:
+    inputs:
+      full_matrix:
+        description: "Run full 6-platform matrix (incl. ARM64, macOS, and installer packaging)"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -31,12 +46,14 @@ concurrency:
 jobs:
   test:
     name: Test (${{ matrix.os }})
+    # Avoid competing with release.yml when pushing a chore(release) commit + tag together.
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release):')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm]
+        os: ${{ fromJson((github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix)) && '["ubuntu-latest","windows-latest","ubuntu-24.04-arm","windows-11-arm"]' || '["ubuntu-latest","windows-latest"]') }}
 
     steps:
       - name: Checkout
@@ -93,15 +110,18 @@ jobs:
             --version "${MAJOR}.${MINOR}.0" \
             --out "$RUNNER_TEMP/p2l-runtime-audit"
 
-      - name: Test and package application
+      - name: Test (and package on full matrix)
         shell: bash
         env:
           PSD2LIVE_NATIVE_REQUIRED: '1'
           PSD2LIVE_PLUGIN_GIT_TEST: ${{ matrix.os == 'ubuntu-latest' && '1' || '0' }}
+          RUN_PACKAGING: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix)) && '1' || '0' }}
         run: |
           tasks=(test)
           if [[ "$RUNNER_ARCH" == X64 ]]; then tasks+=(pluginBuildTest); fi
-          if [[ "$RUNNER_OS" == Linux ]]; then tasks+=(packageDeb); else tasks+=(createDistributable); fi
+          if [[ "$RUN_PACKAGING" == '1' ]]; then
+            if [[ "$RUNNER_OS" == Linux ]]; then tasks+=(packageDeb); else tasks+=(createDistributable); fi
+          fi
           extra_args=(--no-daemon)
           if [[ "$RUNNER_OS" == Windows ]]; then
             extra_args+=(-Ppsd2live.testHeap=1536m)
@@ -120,11 +140,11 @@ jobs:
             ./gradlew :test --rerun --tests 'io.github.psd2live.render.GlCanvasRenderGroupTest' --no-daemon
 
       - name: Verify packaged Windows worker
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix))
         run: python packaging/smoke-test-workers.py build/compose/binaries/main/app/PSD2Live
 
       - name: Verify packaged Linux launcher and worker
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix))
         run: |
           dpkg-deb -x build/compose/binaries/main/deb/*.deb "$RUNNER_TEMP/deb-root"
           deb_apps=("$RUNNER_TEMP"/deb-root/opt/*)
@@ -146,6 +166,8 @@ jobs:
 
   macos:
     name: Test and package (${{ matrix.arch }})
+    # macOS runners are 10x cost and capacity-limited; run on weekly schedule or manual full_matrix dispatch (release.yml builds macOS on every tag).
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
@@ -157,10 +179,6 @@ jobs:
             timeout_minutes: 60
           - runner: macos-15-intel
             arch: x86_64
-            # Cold Intel builds assemble the isolated workers before the full JVM suite.
-            # Leave time for that suite, DMG packaging, and the mounted-package smoke test.
-            # A cold run spent 27 minutes compiling, then hit 90 minutes during tests.
-            # Keep the complete suite and packaging checks; allow their measured cold-build cost.
             timeout_minutes: 120
     steps:
       - uses: actions/checkout@v7

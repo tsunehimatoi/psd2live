@@ -3,8 +3,25 @@ name: CI
 on:
   push:
     branches: [main, master]
+    paths-ignore:
+      - 'README*.md'
+      - 'LICENSE'
+      - 'THIRD_PARTY_NOTICES.md'
   pull_request:
+    paths-ignore:
+      - 'README*.md'
+      - 'LICENSE'
+      - 'THIRD_PARTY_NOTICES.md'
+  schedule:
+    # Weekly full matrix (incl. macOS + iOS cross-check)
+    - cron: '30 4 * * 0'
   workflow_dispatch:
+    inputs:
+      full_matrix:
+        description: "Include macOS arm64 & iOS Metal cross-compile check"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -16,21 +33,14 @@ concurrency:
 jobs:
   audit-and-test:
     name: Test (${{ matrix.name }})
+    # Avoid duplicating release.yml when runtime-sync.yml pushes a chore(sync) commit + release tag together.
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(sync):')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Linux x86_64
-            runner: ubuntu-22.04
-            extra_targets: wasm32-unknown-unknown,aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
-          - name: Windows x64
-            runner: windows-latest
-            extra_targets: wasm32-unknown-unknown
-          - name: macOS arm64
-            runner: macos-15
-            extra_targets: wasm32-unknown-unknown,aarch64-apple-ios,aarch64-apple-ios-sim
+        include: ${{ fromJson((github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix)) && '[{"name":"Linux x86_64","runner":"ubuntu-22.04","extra_targets":"wasm32-unknown-unknown,aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android"},{"name":"Windows x64","runner":"windows-latest","extra_targets":"wasm32-unknown-unknown"},{"name":"macOS arm64","runner":"macos-15","extra_targets":"wasm32-unknown-unknown,aarch64-apple-ios,aarch64-apple-ios-sim"}]' || '[{"name":"Linux x86_64","runner":"ubuntu-22.04","extra_targets":"wasm32-unknown-unknown,aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android"},{"name":"Windows x64","runner":"windows-latest","extra_targets":"wasm32-unknown-unknown"}]') }}
     steps:
       - uses: actions/checkout@v7
 

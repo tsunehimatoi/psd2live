@@ -64,8 +64,10 @@ jobs:
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
 
-  build-native:
-    name: Build ${{ matrix.platform }} (${{ matrix.variant_name }})
+  # 4 desktop runners (Win x64/arm64, Linux x86_64/aarch64), each building both p2lrt and cubism-host
+  # sequentially to reuse warm Cargo caches and halve GitHub Actions job overhead.
+  build-desktop:
+    name: Build ${{ matrix.platform }} (p2lrt + cubism-host)
     needs: prepare
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -73,177 +75,201 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Windows x64
           - platform: windows-x64
             runner: windows-latest
             os: windows
             arch: x86_64
             target: x86_64-pc-windows-msvc
-            variant_name: p2lrt
-            variant_suffix: ""
-            features: ""
-          - platform: windows-x64
-            runner: windows-latest
-            os: windows
-            arch: x86_64
-            target: x86_64-pc-windows-msvc
-            variant_name: cubism-host
-            variant_suffix: "-cubism-host"
-            features: "--features cubism-host"
-          # Windows arm64
           - platform: windows-arm64
             runner: windows-latest
             os: windows
             arch: arm64
             target: aarch64-pc-windows-msvc
-            variant_name: p2lrt
-            variant_suffix: ""
-            features: ""
-          - platform: windows-arm64
-            runner: windows-latest
-            os: windows
-            arch: arm64
-            target: aarch64-pc-windows-msvc
-            variant_name: cubism-host
-            variant_suffix: "-cubism-host"
-            features: "--features cubism-host"
-          # Linux x86_64 (Ubuntu 22.04 for broad glibc compatibility)
           - platform: linux-x86_64
             runner: ubuntu-22.04
             os: linux
             arch: x86_64
             target: x86_64-unknown-linux-gnu
-            variant_name: p2lrt
-            variant_suffix: ""
-            features: ""
-          - platform: linux-x86_64
-            runner: ubuntu-22.04
-            os: linux
-            arch: x86_64
-            target: x86_64-unknown-linux-gnu
-            variant_name: cubism-host
-            variant_suffix: "-cubism-host"
-            features: "--features cubism-host"
-          # Linux aarch64
           - platform: linux-aarch64
             runner: ubuntu-22.04-arm
             os: linux
             arch: arm64
             target: aarch64-unknown-linux-gnu
-            variant_name: p2lrt
-            variant_suffix: ""
-            features: ""
-          - platform: linux-aarch64
-            runner: ubuntu-22.04-arm
-            os: linux
-            arch: arm64
-            target: aarch64-unknown-linux-gnu
-            variant_name: cubism-host
-            variant_suffix: "-cubism-host"
-            features: "--features cubism-host"
-          # macOS universal2 (arm64 + x86_64)
-          - platform: macos-universal
-            runner: macos-15
-            os: macos
-            arch: universal
-            target: universal
-            variant_name: p2lrt
-            variant_suffix: ""
-            features: ""
-          - platform: macos-universal
-            runner: macos-15
-            os: macos
-            arch: universal
-            target: universal
-            variant_name: cubism-host
-            variant_suffix: "-cubism-host"
-            features: "--features cubism-host"
     steps:
       - uses: actions/checkout@v7
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target == 'universal' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.platform }}-${{ matrix.variant_name }}
+          key: ${{ matrix.platform }}
 
-      - name: Build runtime & Godot GDExtension
+      - name: Build runtime & Godot GDExtension (both variants)
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           OS_NAME: ${{ matrix.os }}
           ARCH_NAME: ${{ matrix.arch }}
           TARGET: ${{ matrix.target }}
-          FEATURES: ${{ matrix.features }}
-          SUFFIX: ${{ matrix.variant_suffix }}
           PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
-          STAGE="dist/p2lrt-sdk-v${VERSION}-${PLATFORM}${SUFFIX}"
-          mkdir -p "$STAGE/include" "$STAGE/lib/cmake/P2lRuntime" "$STAGE/lib/pkgconfig" "dist/godot" "dist/unity"
-          cp include/p2l_runtime.h "$STAGE/include/"
-          cp LICENSE THIRD_PARTY_NOTICES.md "$STAGE/"
-          sed "s/@VERSION@/${VERSION}/g" cmake/P2lRuntimeConfig.cmake.in > "$STAGE/lib/cmake/P2lRuntime/P2lRuntimeConfig.cmake"
-          sed "s/@VERSION@/${VERSION}/g" pkg-config/p2l_runtime.pc.in > "$STAGE/lib/pkgconfig/p2l_runtime.pc"
+          mkdir -p dist/archives
 
-          if [[ "$TARGET" == "universal" ]]; then
-            cargo test --locked --release $FEATURES
-            cargo build --locked --release --lib --target aarch64-apple-darwin $FEATURES
-            cargo build --locked --release --lib --target x86_64-apple-darwin $FEATURES
-            lipo -create target/aarch64-apple-darwin/release/libp2l_runtime.dylib target/x86_64-apple-darwin/release/libp2l_runtime.dylib -output "$STAGE/lib/libp2l_runtime.dylib"
-            lipo -create target/aarch64-apple-darwin/release/libp2l_runtime.a target/x86_64-apple-darwin/release/libp2l_runtime.a -output "$STAGE/lib/libp2l_runtime.a"
-            install_name_tool -id "@rpath/libp2l_runtime.dylib" "$STAGE/lib/libp2l_runtime.dylib"
-            cp "$STAGE/lib/libp2l_runtime.dylib" "dist/unity/libp2l_runtime.dylib"
+          for variant in p2lrt cubism-host; do
+            suffix=""; extra=()
+            if [[ "$variant" == "cubism-host" ]]; then
+              suffix="-cubism-host"
+              extra=(--features cubism-host)
+            fi
 
-            (cd godot && cargo build --release --target aarch64-apple-darwin $FEATURES && cargo build --release --target x86_64-apple-darwin $FEATURES)
-            lipo -create godot/target/aarch64-apple-darwin/release/libp2l_godot.dylib godot/target/x86_64-apple-darwin/release/libp2l_godot.dylib -output "dist/godot/libp2l_godot.dylib"
-            install_name_tool -id "@rpath/libp2l_godot.dylib" "dist/godot/libp2l_godot.dylib"
-          else
+            STAGE="dist/p2lrt-sdk-v${VERSION}-${PLATFORM}${suffix}"
+            rm -rf "$STAGE"
+            mkdir -p "$STAGE/include" "$STAGE/lib/cmake/P2lRuntime" "$STAGE/lib/pkgconfig" \
+                     "dist/godot/${variant}" "dist/unity/${variant}"
+            cp include/p2l_runtime.h "$STAGE/include/"
+            cp LICENSE THIRD_PARTY_NOTICES.md "$STAGE/"
+            sed "s/@VERSION@/${VERSION}/g" cmake/P2lRuntimeConfig.cmake.in > "$STAGE/lib/cmake/P2lRuntime/P2lRuntimeConfig.cmake"
+            sed "s/@VERSION@/${VERSION}/g" pkg-config/p2l_runtime.pc.in > "$STAGE/lib/pkgconfig/p2l_runtime.pc"
+
             if [[ "$ARCH_NAME" != "arm64" || "$OS_NAME" != "windows" ]]; then
               if [[ "$OS_NAME" == "windows" ]]; then
-                cargo test --locked --release --target "$TARGET" $FEATURES -- --test-threads=1
+                cargo test --locked --release --target "$TARGET" ${extra[@]+"${extra[@]}"} -- --test-threads=1
               else
-                cargo test --locked --release --target "$TARGET" $FEATURES
+                cargo test --locked --release --target "$TARGET" ${extra[@]+"${extra[@]}"}
               fi
             fi
-            cargo build --locked --release --lib --target "$TARGET" $FEATURES
-            (cd godot && cargo build --release --target "$TARGET" $FEATURES)
+            cargo build --locked --release --lib --target "$TARGET" ${extra[@]+"${extra[@]}"}
+            (cd godot && cargo build --release --target "$TARGET" ${extra[@]+"${extra[@]}"})
 
             if [[ "$OS_NAME" == "windows" ]]; then
               cp "target/$TARGET/release/p2l_runtime.dll" "$STAGE/lib/"
               cp "target/$TARGET/release/p2l_runtime.dll.lib" "$STAGE/lib/"
               cp "target/$TARGET/release/p2l_runtime.lib" "$STAGE/lib/"
-              cp "target/$TARGET/release/p2l_runtime.dll" "dist/unity/p2l_runtime.dll"
-              cp "godot/target/$TARGET/release/p2l_godot.dll" "dist/godot/p2l_godot.dll"
+              cp "target/$TARGET/release/p2l_runtime.dll" "dist/unity/${variant}/p2l_runtime.dll"
+              cp "godot/target/$TARGET/release/p2l_godot.dll" "dist/godot/${variant}/p2l_godot.dll"
+              pwsh -NoProfile -Command "Compress-Archive -Path '$STAGE' -DestinationPath 'dist/archives/p2lrt-sdk-v${VERSION}-${PLATFORM}${suffix}.zip' -Force"
             else
               cp "target/$TARGET/release/libp2l_runtime.so" "$STAGE/lib/"
               cp "target/$TARGET/release/libp2l_runtime.a" "$STAGE/lib/"
-              cp "target/$TARGET/release/libp2l_runtime.so" "dist/unity/libp2l_runtime.so"
-              cp "godot/target/$TARGET/release/libp2l_godot.so" "dist/godot/libp2l_godot.so"
+              cp "target/$TARGET/release/libp2l_runtime.so" "dist/unity/${variant}/libp2l_runtime.so"
+              cp "godot/target/$TARGET/release/libp2l_godot.so" "dist/godot/${variant}/libp2l_godot.so"
+              tar -czf "dist/archives/p2lrt-sdk-v${VERSION}-${PLATFORM}${suffix}.tar.gz" -C dist "p2lrt-sdk-v${VERSION}-${PLATFORM}${suffix}"
             fi
-          fi
-
-          mkdir -p dist/archives
-          if [[ "$OS_NAME" == "windows" ]]; then
-            pwsh -NoProfile -Command "Compress-Archive -Path '$STAGE' -DestinationPath 'dist/archives/p2lrt-sdk-v${VERSION}-${PLATFORM}${SUFFIX}.zip' -Force"
-          else
-            tar -czf "dist/archives/p2lrt-sdk-v${VERSION}-${PLATFORM}${SUFFIX}.tar.gz" -C dist "p2lrt-sdk-v${VERSION}-${PLATFORM}${SUFFIX}"
-          fi
+          done
 
       - uses: actions/upload-artifact@v7
         with:
-          name: native-${{ matrix.platform }}-${{ matrix.variant_name }}
+          name: native-${{ matrix.platform }}
           path: |
             dist/archives/*
-            dist/godot/*
-            dist/unity/*
+            dist/godot/**
+            dist/unity/**
           if-no-files-found: error
 
-  build-android:
-    name: Build Android (arm64-v8a / armeabi-v7a / x86_64)
+  # Single macOS runner for BOTH macOS universal2 (p2lrt + cubism-host) and iOS XCFramework (p2lrt + cubism-host)
+  # to eliminate macos-15 runner contention and reuse warm Cargo caches across all Apple targets.
+  build-apple:
+    name: Build Apple (macOS universal2 + iOS XCFramework)
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: apple-all
+
+      - name: Build macOS universal2 & iOS XCFramework (both variants)
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/archives
+
+          for variant in p2lrt cubism-host; do
+            suffix=""; extra=()
+            if [[ "$variant" == "cubism-host" ]]; then
+              suffix="-cubism-host"
+              extra=(--features cubism-host)
+            fi
+
+            # 1. macOS universal2 (arm64 + x86_64) + Godot GDExtension
+            MAC_STAGE="dist/p2lrt-sdk-v${VERSION}-macos-universal${suffix}"
+            rm -rf "$MAC_STAGE"
+            mkdir -p "$MAC_STAGE/include" "$MAC_STAGE/lib/cmake/P2lRuntime" "$MAC_STAGE/lib/pkgconfig" \
+                     "dist/godot/${variant}" "dist/unity-macos/${variant}" "dist/unity-ios/${variant}"
+            cp include/p2l_runtime.h "$MAC_STAGE/include/"
+            cp LICENSE THIRD_PARTY_NOTICES.md "$MAC_STAGE/"
+            sed "s/@VERSION@/${VERSION}/g" cmake/P2lRuntimeConfig.cmake.in > "$MAC_STAGE/lib/cmake/P2lRuntime/P2lRuntimeConfig.cmake"
+            sed "s/@VERSION@/${VERSION}/g" pkg-config/p2l_runtime.pc.in > "$MAC_STAGE/lib/pkgconfig/p2l_runtime.pc"
+
+            cargo test --locked --release ${extra[@]+"${extra[@]}"}
+            cargo build --locked --release --lib --target aarch64-apple-darwin ${extra[@]+"${extra[@]}"}
+            cargo build --locked --release --lib --target x86_64-apple-darwin ${extra[@]+"${extra[@]}"}
+            lipo -create \
+              target/aarch64-apple-darwin/release/libp2l_runtime.dylib \
+              target/x86_64-apple-darwin/release/libp2l_runtime.dylib \
+              -output "$MAC_STAGE/lib/libp2l_runtime.dylib"
+            lipo -create \
+              target/aarch64-apple-darwin/release/libp2l_runtime.a \
+              target/x86_64-apple-darwin/release/libp2l_runtime.a \
+              -output "$MAC_STAGE/lib/libp2l_runtime.a"
+            install_name_tool -id "@rpath/libp2l_runtime.dylib" "$MAC_STAGE/lib/libp2l_runtime.dylib"
+            cp "$MAC_STAGE/lib/libp2l_runtime.dylib" "dist/unity-macos/${variant}/libp2l_runtime.dylib"
+
+            (cd godot && \
+              cargo build --release --target aarch64-apple-darwin ${extra[@]+"${extra[@]}"} && \
+              cargo build --release --target x86_64-apple-darwin ${extra[@]+"${extra[@]}"})
+            lipo -create \
+              godot/target/aarch64-apple-darwin/release/libp2l_godot.dylib \
+              godot/target/x86_64-apple-darwin/release/libp2l_godot.dylib \
+              -output "dist/godot/${variant}/libp2l_godot.dylib"
+            install_name_tool -id "@rpath/libp2l_godot.dylib" "dist/godot/${variant}/libp2l_godot.dylib"
+            tar -czf "dist/archives/p2lrt-sdk-v${VERSION}-macos-universal${suffix}.tar.gz" -C dist "p2lrt-sdk-v${VERSION}-macos-universal${suffix}"
+
+            # 2. iOS XCFramework (device + simulator)
+            cargo build --locked --release --lib --target aarch64-apple-ios ${extra[@]+"${extra[@]}"}
+            cargo build --locked --release --lib --target aarch64-apple-ios-sim ${extra[@]+"${extra[@]}"}
+
+            IOS_STAGE="dist/p2lrt-ios-v${VERSION}${suffix}"
+            HEADERS="dist/ios-headers-${variant}"
+            rm -rf "$IOS_STAGE" "$HEADERS"
+            mkdir -p "$IOS_STAGE" "$HEADERS"
+            cp include/p2l_runtime.h "$HEADERS/"
+            cp LICENSE THIRD_PARTY_NOTICES.md "$IOS_STAGE/"
+            cp target/aarch64-apple-ios/release/libp2l_runtime.a "dist/unity-ios/${variant}/libp2l_runtime.a"
+
+            xcodebuild -create-xcframework \
+              -library target/aarch64-apple-ios/release/libp2l_runtime.a -headers "$HEADERS" \
+              -library target/aarch64-apple-ios-sim/release/libp2l_runtime.a -headers "$HEADERS" \
+              -output "$IOS_STAGE/P2lRuntime.xcframework"
+            tar -czf "dist/archives/p2lrt-ios-v${VERSION}${suffix}.tar.gz" -C dist "p2lrt-ios-v${VERSION}${suffix}"
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apple-all
+          path: |
+            dist/archives/*
+            dist/godot/**
+            dist/unity-macos/**
+            dist/unity-ios/**
+          if-no-files-found: error
+
+  # Single Linux runner for Android NDK (3 ABIs x 2 variants) + Web/WASM (2 variants)
+  build-mobile-web:
+    name: Build Android & Web / WASM
     needs: prepare
     runs-on: ubuntu-22.04
     timeout-minutes: 35
@@ -253,21 +279,22 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: android
+          key: mobile-web
 
-      - name: Build Android libraries (both variants)
+      - name: Build Android libraries & WebAssembly (both variants)
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
-          mkdir -p dist/archives
+          mkdir -p dist/archives dist/web
 
+          # 1. Android (arm64-v8a / armeabi-v7a / x86_64)
           for variant in p2lrt cubism-host; do
             suffix=""; extra=()
             if [[ "$variant" == "cubism-host" ]]; then
@@ -278,106 +305,16 @@ jobs:
             bash ./build_android.sh --locked ${extra[@]+"${extra[@]}"}
 
             STAGE="dist/p2lrt-android-v${VERSION}${suffix}"
-            mkdir -p "$STAGE/include" "$STAGE/libs" "dist/unity-android-${variant}"
+            rm -rf "$STAGE"
+            mkdir -p "$STAGE/include" "$STAGE/libs" "dist/unity-android/${variant}"
             cp include/p2l_runtime.h "$STAGE/include/"
             cp LICENSE THIRD_PARTY_NOTICES.md "$STAGE/"
             cp -r target/android/* "$STAGE/libs/"
-            cp -r target/android/* "dist/unity-android-${variant}/"
+            cp -r target/android/* "dist/unity-android/${variant}/"
             tar -czf "dist/archives/p2lrt-android-v${VERSION}${suffix}.tar.gz" -C dist "p2lrt-android-v${VERSION}${suffix}"
           done
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: mobile-android
-          path: |
-            dist/archives/*
-            dist/unity-android-p2lrt/**
-            dist/unity-android-cubism-host/**
-          if-no-files-found: error
-
-  build-ios:
-    name: Build iOS XCFramework (device + simulator)
-    needs: prepare
-    runs-on: macos-15
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ios
-
-      - name: Build iOS static libraries & XCFramework (both variants)
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist/archives
-
-          for variant in p2lrt cubism-host; do
-            suffix=""; extra=()
-            if [[ "$variant" == "cubism-host" ]]; then
-              suffix="-cubism-host"
-              extra=(--features cubism-host)
-            fi
-            cargo build --locked --release --lib --target aarch64-apple-ios ${extra[@]+"${extra[@]}"}
-            cargo build --locked --release --lib --target aarch64-apple-ios-sim ${extra[@]+"${extra[@]}"}
-
-            STAGE="dist/p2lrt-ios-v${VERSION}${suffix}"
-            HEADERS="dist/ios-headers-${variant}"
-            rm -rf "$STAGE" "$HEADERS"
-            mkdir -p "$STAGE" "$HEADERS" "dist/unity-ios-${variant}"
-            cp include/p2l_runtime.h "$HEADERS/"
-            cp LICENSE THIRD_PARTY_NOTICES.md "$STAGE/"
-            cp target/aarch64-apple-ios/release/libp2l_runtime.a "dist/unity-ios-${variant}/libp2l_runtime.a"
-
-            xcodebuild -create-xcframework \
-              -library target/aarch64-apple-ios/release/libp2l_runtime.a -headers "$HEADERS" \
-              -library target/aarch64-apple-ios-sim/release/libp2l_runtime.a -headers "$HEADERS" \
-              -output "$STAGE/P2lRuntime.xcframework"
-
-            tar -czf "dist/archives/p2lrt-ios-v${VERSION}${suffix}.tar.gz" -C dist "p2lrt-ios-v${VERSION}${suffix}"
-          done
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: mobile-ios
-          path: |
-            dist/archives/*
-            dist/unity-ios-p2lrt/*
-            dist/unity-ios-cubism-host/*
-          if-no-files-found: error
-
-  build-wasm:
-    name: Build Web / WASM
-    needs: prepare
-    runs-on: ubuntu-22.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: wasm
-
-      - name: Build both WASM variants and stage npm package
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist/web
+          # 2. Web / WASM
           cargo build --locked --release --lib --target wasm32-unknown-unknown
           cp target/wasm32-unknown-unknown/release/p2l_runtime.wasm dist/web/p2l_runtime.wasm
 
@@ -386,20 +323,20 @@ jobs:
 
           cp web/p2l.js web/index.d.ts LICENSE THIRD_PARTY_NOTICES.md README.md dist/web/
           sed "s/@VERSION@/${VERSION}/g" web/package.json > dist/web/package.json
-
-          tar -czf "dist/p2lrt-web-v${VERSION}.tar.gz" -C dist/web .
+          tar -czf "dist/archives/p2lrt-web-v${VERSION}.tar.gz" -C dist/web .
 
       - uses: actions/upload-artifact@v7
         with:
-          name: web-dist
+          name: mobile-web
           path: |
+            dist/archives/*
             dist/web/**
-            dist/p2lrt-web-*.tar.gz
+            dist/unity-android/**
           if-no-files-found: error
 
   publish:
     name: Assemble & Publish
-    needs: [prepare, build-native, build-android, build-ios, build-wasm]
+    needs: [prepare, build-desktop, build-apple, build-mobile-web]
     runs-on: ubuntu-22.04
     timeout-minutes: 25
     steps:
@@ -422,9 +359,8 @@ jobs:
           rm -rf "$STAGE_DIR" "$RELEASE_DIR"
           mkdir -p "$STAGE_DIR" "$RELEASE_DIR"
 
-          # 1. Copy C/Mobile SDK archives & Web archive
+          # 1. Copy C/Mobile/Web SDK archives
           find "$ARTIFACTS_DIR" -path '*/archives/*' -type f -exec cp {} "$RELEASE_DIR/" \;
-          cp "$ARTIFACTS_DIR/web-dist/p2lrt-web-v${VERSION}.tar.gz" "$RELEASE_DIR/"
 
           # 2. Package Godot 4 Addon zips (standard + cubism-host)
           for variant in p2lrt cubism-host; do
@@ -433,11 +369,11 @@ jobs:
             mkdir -p "$gdir/bin/windows/x86_64" "$gdir/bin/windows/arm64" "$gdir/bin/linux/x86_64" "$gdir/bin/linux/arm64" "$gdir/bin/macos"
             cp godot/p2l.gdextension "$gdir/"
             cp LICENSE THIRD_PARTY_NOTICES.md "$gdir/"
-            cp "$ARTIFACTS_DIR/native-windows-x64-${variant}/godot/p2l_godot.dll" "$gdir/bin/windows/x86_64/"
-            cp "$ARTIFACTS_DIR/native-windows-arm64-${variant}/godot/p2l_godot.dll" "$gdir/bin/windows/arm64/"
-            cp "$ARTIFACTS_DIR/native-linux-x86_64-${variant}/godot/libp2l_godot.so" "$gdir/bin/linux/x86_64/"
-            cp "$ARTIFACTS_DIR/native-linux-aarch64-${variant}/godot/libp2l_godot.so" "$gdir/bin/linux/arm64/"
-            cp "$ARTIFACTS_DIR/native-macos-universal-${variant}/godot/libp2l_godot.dylib" "$gdir/bin/macos/"
+            cp "$ARTIFACTS_DIR/native-windows-x64/godot/${variant}/p2l_godot.dll" "$gdir/bin/windows/x86_64/"
+            cp "$ARTIFACTS_DIR/native-windows-arm64/godot/${variant}/p2l_godot.dll" "$gdir/bin/windows/arm64/"
+            cp "$ARTIFACTS_DIR/native-linux-x86_64/godot/${variant}/libp2l_godot.so" "$gdir/bin/linux/x86_64/"
+            cp "$ARTIFACTS_DIR/native-linux-aarch64/godot/${variant}/libp2l_godot.so" "$gdir/bin/linux/arm64/"
+            cp "$ARTIFACTS_DIR/apple-all/godot/${variant}/libp2l_godot.dylib" "$gdir/bin/macos/"
             (cd "$STAGE_DIR/godot-${variant}" && zip -rq "$RELEASE_DIR/p2lrt-godot-v${VERSION}${suffix}.zip" addons)
           done
 
@@ -457,13 +393,13 @@ jobs:
             cp bindings/csharp/P2lNative.cs bindings/csharp/P2l.cs bindings/unity/P2LCharacter.cs "$udir/Runtime/Scripts/"
             cp bindings/unity/Runtime/PSD2Live.Runtime.asmdef "$udir/Runtime/"
             cp bindings/unity/Editor/PSD2Live.Runtime.Editor.asmdef bindings/unity/Editor/P2lrtImporter.cs "$udir/Editor/"
-            cp "$ARTIFACTS_DIR/native-windows-x64-${variant}/unity/p2l_runtime.dll" "$udir/Runtime/Plugins/Windows/x86_64/"
-            cp "$ARTIFACTS_DIR/native-windows-arm64-${variant}/unity/p2l_runtime.dll" "$udir/Runtime/Plugins/Windows/arm64/"
-            cp "$ARTIFACTS_DIR/native-linux-x86_64-${variant}/unity/libp2l_runtime.so" "$udir/Runtime/Plugins/Linux/x86_64/"
-            cp "$ARTIFACTS_DIR/native-linux-aarch64-${variant}/unity/libp2l_runtime.so" "$udir/Runtime/Plugins/Linux/arm64/"
-            cp "$ARTIFACTS_DIR/native-macos-universal-${variant}/unity/libp2l_runtime.dylib" "$udir/Runtime/Plugins/macOS/"
-            cp -r "$ARTIFACTS_DIR/mobile-android/unity-android-${variant}/"* "$udir/Runtime/Plugins/Android/libs/"
-            cp "$ARTIFACTS_DIR/mobile-ios/unity-ios-${variant}/libp2l_runtime.a" "$udir/Runtime/Plugins/iOS/"
+            cp "$ARTIFACTS_DIR/native-windows-x64/unity/${variant}/p2l_runtime.dll" "$udir/Runtime/Plugins/Windows/x86_64/"
+            cp "$ARTIFACTS_DIR/native-windows-arm64/unity/${variant}/p2l_runtime.dll" "$udir/Runtime/Plugins/Windows/arm64/"
+            cp "$ARTIFACTS_DIR/native-linux-x86_64/unity/${variant}/libp2l_runtime.so" "$udir/Runtime/Plugins/Linux/x86_64/"
+            cp "$ARTIFACTS_DIR/native-linux-aarch64/unity/${variant}/libp2l_runtime.so" "$udir/Runtime/Plugins/Linux/arm64/"
+            cp "$ARTIFACTS_DIR/apple-all/unity-macos/${variant}/libp2l_runtime.dylib" "$udir/Runtime/Plugins/macOS/"
+            cp -r "$ARTIFACTS_DIR/mobile-web/unity-android/${variant}/"* "$udir/Runtime/Plugins/Android/libs/"
+            cp "$ARTIFACTS_DIR/apple-all/unity-ios/${variant}/libp2l_runtime.a" "$udir/Runtime/Plugins/iOS/"
             tar -czf "$RELEASE_DIR/com.psd2live.runtime-${VERSION}${suffix}.tgz" -C "$STAGE_DIR/unity-${variant}" package
           done
 
@@ -538,7 +474,7 @@ jobs:
 
       - name: Run npm publish
         if: vars.ENABLE_NPM_PUBLISH == 'true'
-        working-directory: ${{ runner.temp }}/p2l-artifacts/web-dist/web
+        working-directory: ${{ runner.temp }}/p2l-artifacts/mobile-web/web
         run: |
           npm publish --access public --provenance
 
