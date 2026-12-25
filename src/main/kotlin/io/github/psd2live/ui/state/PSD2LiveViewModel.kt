@@ -3005,6 +3005,7 @@ class PSD2LiveViewModel : AutoCloseable {
                         if (openedDoc != null && legacyMigrationBridge.requiresDocumentSolidification(openedDoc)) {
                             val normalized = path.toAbsolutePath().normalize()
                             val model = _state.value.previewModel
+                            if (openingProjectJob === coroutineContext[Job]) openingProjectJob = null
                             updateState {
                                 it.copy(
                                     legacyMigrationPrompt = LegacyMigrationPromptState(

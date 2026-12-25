@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.document.HistoryCompactionSettings
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
@@ -227,7 +228,11 @@ class WorkspaceMaterialPlacementTest {
 
     private suspend fun withGeneratedParent(block: suspend (WorkspaceHost<*>, String, String) -> Unit) {
         HeadlessPresentation().use { presentation ->
-            WorkspaceHost(presentation, temp.resolve("store")).use { host ->
+            WorkspaceHost(
+                presentation,
+                temp.resolve("store"),
+                defaultCompactionSettings = { HistoryCompactionSettings(persistFullHistoryOnSave = true) },
+            ).use { host ->
                 presentation.attach(host)
                 host.createLayoutProject(128, 128, discardUnsaved = true)
                 val material = addMaterial(host, "piece")
@@ -329,7 +334,11 @@ class WorkspaceMaterialPlacementTest {
 
     private suspend fun withFixture(block: suspend (WorkspaceHost<HeadlessPresentation.View>, String) -> Unit) {
         HeadlessPresentation().use { presentation ->
-            WorkspaceHost(presentation, temp.resolve("store")).use { host ->
+            WorkspaceHost(
+                presentation,
+                temp.resolve("store"),
+                defaultCompactionSettings = { HistoryCompactionSettings(persistFullHistoryOnSave = true) },
+            ).use { host ->
                 presentation.attach(host)
                 host.createLayoutProject(128, 128, discardUnsaved = true)
                 val material = addMaterial(host, "piece")

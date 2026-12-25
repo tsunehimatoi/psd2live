@@ -165,12 +165,13 @@ class WorkspaceModifierCommandsTest {
 
     @Test fun appliedMotionRemainsEditableWithoutChangingItsFrozenConfiguration(): Unit = runBlocking {
         val f = fixture()
+        f.edit("modifier_add", add(f, ModifierAuthorEdits.TYPE, JsonObject(emptyMap()), "upstream"))
         f.edit("modifier_add", add(f, "motion", MotionClips.toJson(motion()), "motion-owner"))
         f.edit("modifier_apply", buildJsonObject { put("id", "motion-owner"); put("scope", "selected") })
-        val configuration = stack(f).instances.single().config
+        val configuration = stack(f).instances.single { it.id == "motion-owner" }.config
         val clip = MotionCatalog.entries(f.now.document.rigEdits).single()
         f.edit("motion_rename", buildJsonObject { put("id", clip.id); put("name", "Edited applied motion") })
-        assertEquals(configuration, stack(f).instances.single().config)
+        assertEquals(configuration, stack(f).instances.single { it.id == "motion-owner" }.config)
         assertEquals("Edited applied motion", RigIrCompiler.compile(f.now.model).clips.single().name)
         assertEquals(RigIrCompiler.compile(f.now.model), RigIrCompiler.compile(f.builder.build(f.now.document)))
         f.edit("modifier_apply", id("motion-owner"))
@@ -228,6 +229,7 @@ class WorkspaceModifierCommandsTest {
 
     @Test fun appliedMotionRejectsParametersOnlyAvailableDownstream(): Unit = runBlocking {
         val f = fixture(withWarp = true)
+        f.edit("modifier_add", add(f, ModifierAuthorEdits.TYPE, JsonObject(emptyMap()), "upstream"))
         f.edit("modifier_add", add(f, "motion", MotionClips.toJson(motion()), "motion-owner"))
         f.edit("modifier_apply", buildJsonObject { put("id", "motion-owner"); put("scope", "selected") })
         val swing = RigSwingEdit.single("template", "Swing", SwingKind.LATERAL, listOf("warp"), listOf("P"))
@@ -297,6 +299,7 @@ class WorkspaceModifierCommandsTest {
 
     @Test fun physicsImportEditsAppliedOutputAndDisablesConflictingAppliedGroups(): Unit = runBlocking {
         val f = fixture()
+        f.edit("modifier_add", add(f, ModifierAuthorEdits.TYPE, JsonObject(emptyMap()), "upstream"))
         f.edit("modifier_add", add(f, "physics", physics().toJson(), "physics-owner"))
         f.edit("modifier_apply", buildJsonObject { put("id", "physics-owner"); put("scope", "selected") })
         val group = WorkspaceDocumentEdits.physicsCatalog(f.now.document, f.now.model).single()
@@ -943,6 +946,7 @@ class WorkspaceModifierCommandsTest {
 
     @Test fun applyingPrefixPreservesDisabledMaterializedMotionAndPhysicsForReenable(): Unit = runBlocking {
         val f = fixture()
+        f.edit("modifier_add", add(f, ModifierAuthorEdits.TYPE, JsonObject(emptyMap()), "upstream"))
         f.edit("modifier_add", add(f, "physics", physics().toJson(), "physics-owner"))
         f.edit("modifier_add", add(f, "motion", MotionClips.toJson(motion()), "motion-owner"))
         for (owner in listOf("physics-owner", "motion-owner")) {
@@ -967,6 +971,7 @@ class WorkspaceModifierCommandsTest {
 
     @Test fun selectedAppliedPhysicsSupportsOrdinaryEditsAndRejectsLaterParameterInputs(): Unit = runBlocking {
         val f = fixture(withWarp = true)
+        f.edit("modifier_add", add(f, ModifierAuthorEdits.TYPE, JsonObject(emptyMap()), "upstream"))
         f.edit("modifier_add", add(f, "physics", physics().toJson(), "pendulum"))
         f.edit("modifier_apply", buildJsonObject { put("id", "pendulum"); put("scope", "selected") })
         val row = WorkspaceDocumentEdits.physicsCatalog(f.now.document, f.now.model).single()
@@ -2092,6 +2097,7 @@ class WorkspaceModifierCommandsTest {
 
     @Test fun deletingAnAppliedMotionInputParameterRejectsTheEntireDocumentEdit(): Unit = runBlocking {
         val f = fixture()
+        f.edit("modifier_add", add(f, ModifierAuthorEdits.TYPE, JsonObject(emptyMap()), "upstream"))
         f.edit("modifier_add", add(f, "motion", MotionClips.toJson(motion()), "motion-owner"))
         f.edit("modifier_apply", buildJsonObject { put("id", "motion-owner"); put("scope", "selected") })
         val before = f.now
