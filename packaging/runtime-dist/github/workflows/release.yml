@@ -275,7 +275,7 @@ jobs:
               extra=(--features cubism-host)
             fi
             rm -rf target/android
-            bash ./build_android.sh --locked "${extra[@]}"
+            bash ./build_android.sh --locked ${extra[@]+"${extra[@]}"}
 
             STAGE="dist/p2lrt-android-v${VERSION}${suffix}"
             mkdir -p "$STAGE/include" "$STAGE/libs" "dist/unity-android-${variant}"
@@ -326,8 +326,8 @@ jobs:
               suffix="-cubism-host"
               extra=(--features cubism-host)
             fi
-            cargo build --locked --release --lib --target aarch64-apple-ios "${extra[@]}"
-            cargo build --locked --release --lib --target aarch64-apple-ios-sim "${extra[@]}"
+            cargo build --locked --release --lib --target aarch64-apple-ios ${extra[@]+"${extra[@]}"}
+            cargo build --locked --release --lib --target aarch64-apple-ios-sim ${extra[@]+"${extra[@]}"}
 
             STAGE="dist/p2lrt-ios-v${VERSION}${suffix}"
             HEADERS="dist/ios-headers-${variant}"
