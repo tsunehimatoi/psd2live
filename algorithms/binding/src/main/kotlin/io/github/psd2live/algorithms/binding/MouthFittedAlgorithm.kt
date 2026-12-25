@@ -149,7 +149,7 @@ class MouthFittedAlgorithm(
                 raw != null && suppliedPositions == null && !matches
             val nextMesh = if (!upgradeMesh) geometry else {
                 val frame = layer.frame
-                val normalized = FloatArray(raw!!.rigPositions.size) { index ->
+                val normalized = FloatArray(raw.rigPositions.size) { index ->
                     val coordinate = raw.rigPositions[index]
                     if (original.parent == null) coordinate
                     else if (index % 2 == 0) (coordinate - frame.left) / frame.width.coerceAtLeast(1e-4f)
@@ -158,7 +158,7 @@ class MouthFittedAlgorithm(
                 MeshGeometry(Floats.wrap(normalized), Floats.wrap(raw.atlasUvs), Ints.wrap(raw.triangles))
             }
             val positions by lazy {
-                suppliedPositions ?: if (matches || upgradeMesh) raw!!.rigPositions else positions(geometry.positions.shared(), layer.frame)
+                suppliedPositions ?: if (matches || upgradeMesh) raw.rigPositions else positions(geometry.positions.shared(), layer.frame)
             }
             val grid = when {
                 mouth != null && follow != null -> if (layer.tag == "MOUTH_CLOSE") mouth.closedGrid(positions, layer.frame, mouthForm)
@@ -214,8 +214,8 @@ class MouthFittedAlgorithm(
             val headShapes = if (head != null && layer.turnsWithHeadMesh && angleX in active && angleY in active &&
                 (rebuiltMouthMesh || faceSkin || follow != null)) {
                 val rest = when {
-                    faceSkin && mouth != null -> mouth.atRestFace(positions, inputs.chin)
-                    follow != null && mouth != null && layer.tag != "MOUTH_CLOSE" -> mouth.atRest(positions, follow, inputs.chin)
+                    mouth != null && faceSkin -> mouth.atRestFace(positions, inputs.chin)
+                    mouth != null && follow != null && layer.tag != "MOUTH_CLOSE" -> mouth.atRest(positions, follow, inputs.chin)
                     else -> positions
                 }
                 head.shapes(rest, layer.frame, HeadShell.SKIN, angleX, angleY)
