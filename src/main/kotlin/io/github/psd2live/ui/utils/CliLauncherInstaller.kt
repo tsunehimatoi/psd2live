@@ -51,7 +51,7 @@ internal object CliLauncherInstaller {
 				.map { binDir.resolve(it).normalize() }
 				.firstOrNull { Files.isRegularFile(it) }
 				?: return null
-			val onPath = pathDirs.any { samePath(it, binDir, caseInsensitive = true) }
+			val onPath = pathDirs.any { samePath(canonicalizeExisting(it), binDir, caseInsensitive = true) }
 			return State(
 				kind = if (onPath) StatusKind.INSTALLED_SYSTEM else StatusKind.NOT_INSTALLED,
 				displayPath = shim,

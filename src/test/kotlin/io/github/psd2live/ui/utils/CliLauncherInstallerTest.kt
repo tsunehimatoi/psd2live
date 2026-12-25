@@ -33,7 +33,7 @@ class CliLauncherInstallerTest {
 		)
 		assertNotNull(notOnPath)
 		assertEquals(CliLauncherInstaller.StatusKind.NOT_INSTALLED, notOnPath.kind)
-		assertEquals(shim.toAbsolutePath().normalize(), notOnPath.displayPath)
+		assertEquals(shim.toRealPath(), notOnPath.displayPath)
 		assertFalse(notOnPath.canManageSymlink)
 		assertFalse(notOnPath.userBinOnPath)
 
@@ -58,7 +58,7 @@ class CliLauncherInstallerTest {
 		)
 		assertNotNull(legacyDetected)
 		assertEquals(CliLauncherInstaller.StatusKind.INSTALLED_SYSTEM, legacyDetected.kind)
-		assertEquals(legacyShim.toAbsolutePath().normalize(), legacyDetected.displayPath)
+		assertEquals(legacyShim.toRealPath(), legacyDetected.displayPath)
 	}
 
 	@Test fun detectsConflictWhenRegularFileOccupiesUserCliLink() {

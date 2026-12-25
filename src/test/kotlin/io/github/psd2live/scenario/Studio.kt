@@ -208,7 +208,7 @@ internal class Studio(private val temp: Path, private val checks: Set<Check> = C
 		val store = WorkspaceStore(temp.resolve("store-$index"))
 		val file = temp.resolve("project-$index.psd2live")
 		ProjectRepository(writeHeadCache = false).save(ProjectSaveCapture(capture.projectId, runtime.history(), JsonObject(emptyMap()), null, store,
-			auxiliary = capture.auxiliary), file)
+			auxiliary = capture.auxiliary, persistFullHistory = true), file)
 		file
 	}
 
