@@ -295,6 +295,121 @@ impl Bundle {
             }
         }
     }
+
+    /// Lists all normalized relative file paths contained in this bundle (sorted deterministically).
+    pub fn list_files(&self) -> Vec<String> {
+        match self {
+            Bundle::Memory { files, .. } => {
+                let mut keys: Vec<String> = files.keys().cloned().collect();
+                keys.sort();
+                keys
+            }
+            Bundle::Disk { root_dir, .. } => scan_dir_rel_files(root_dir),
+        }
+    }
+
+    /// Given a `.moc3` file on disk, looks for a sibling (or parent-directory) `.model3.json`
+    /// manifest whose `FileReferences.Moc` points to this `.moc3`.
+    pub fn find_manifest_for_moc(moc_path: &Path) -> Option<PathBuf> {
+        let abs_moc = absolutize_path(moc_path);
+        let moc_dir = abs_moc.parent()?;
+        let moc_file_name = abs_moc.file_name()?.to_string_lossy().to_ascii_lowercase();
+        let moc_stem = moc_file_name.strip_suffix(".moc3").unwrap_or(&moc_file_name);
+
+        // Search the .moc3 directory first, then one parent level up (e.g. `moc/model.moc3` + `model.model3.json`).
+        let mut search_dirs = vec![moc_dir.to_path_buf()];
+        if let Some(parent) = moc_dir.parent() {
+            if !parent.as_os_str().is_empty() && parent != moc_dir {
+                search_dirs.push(parent.to_path_buf());
+            }
+        }
+
+        let mut fallback: Option<PathBuf> = None;
+        for (dir_rank, dir) in search_dirs.iter().enumerate() {
+            let Ok(rd) = fs::read_dir(dir) else { continue };
+            let mut manifests: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_file()
+                        && p.file_name()
+                            .is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().ends_with(".model3.json"))
+                })
+                .collect();
+            manifests.sort();
+
+            for cand in manifests {
+                let Ok(bytes) = fs::read(&cand) else { continue };
+                let Ok(json) = JsonValue::parse(&bytes) else { continue };
+                let Some(moc_rel) = json.get("FileReferences").and_then(|f| f.str_field("Moc")) else {
+                    continue;
+                };
+                let cand_dir = cand.parent().unwrap_or(dir);
+                let resolved = absolutize_path(&cand_dir.join(moc_rel.replace('\\', "/")));
+                if resolved == abs_moc {
+                    let cand_stem_match = dir_rank == 0
+                        && cand
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                            .and_then(|s| s.strip_suffix(".model3.json").map(|st| st == moc_stem))
+                            .unwrap_or(false);
+                    if cand_stem_match {
+                        return Some(cand);
+                    }
+                    if fallback.is_none() {
+                        fallback = Some(cand);
+                    }
+                }
+            }
+            if fallback.is_some() {
+                return fallback;
+            }
+        }
+        fallback
+    }
+}
+
+fn scan_dir_rel_files(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut queue: VecDeque<(PathBuf, usize)> = VecDeque::new();
+    queue.push_back((root.to_path_buf(), 0));
+    let mut scanned = 0usize;
+
+    while let Some((current, depth)) = queue.pop_front() {
+        let Ok(rd) = fs::read_dir(&current) else { continue };
+        let mut subdirs = Vec::new();
+        for entry in rd.flatten() {
+            if scanned >= MAX_DIR_SCAN_ENTRIES {
+                break;
+            }
+            scanned += 1;
+            let path = entry.path();
+            let Some(name_os) = path.file_name() else { continue };
+            let name = name_os.to_string_lossy();
+            if name.starts_with('.') || name == "__MACOSX" || name == "node_modules" {
+                continue;
+            }
+            if path.is_file() {
+                if let Ok(rel) = path.strip_prefix(root) {
+                    let rel_str = rel.to_string_lossy().replace('\\', "/");
+                    if !rel_str.is_empty() {
+                        out.push(rel_str);
+                    }
+                }
+            } else if depth < MAX_DIR_SCAN_DEPTH && path.is_dir() {
+                subdirs.push(path);
+            }
+        }
+        subdirs.sort();
+        for sub in subdirs {
+            queue.push_back((sub, depth + 1));
+        }
+        if scanned >= MAX_DIR_SCAN_ENTRIES {
+            break;
+        }
+    }
+    out.sort();
+    out
 }
 
 fn absolutize_path(path: &Path) -> PathBuf {

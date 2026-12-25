@@ -961,3 +961,74 @@ fn prepare_inputs_passes_finite_repeating_parameters_directly_and_defaults_non_f
         assert_eq!(registry_counts(), (0, 0, None));
     }
 }
+
+#[test]
+fn load_moc3_file_discovers_sibling_manifest_and_bare_companions() {
+    let _guard = core_test_lock();
+    let core_lib = mock_core_library();
+    let lib_c = CString::new(core_lib.to_string_lossy().as_ref()).unwrap();
+    let mut err = [0i8; 256];
+    assert!(unsafe { p2l_set_cubism_core(lib_c.as_ptr(), err.as_mut_ptr() as *mut _, err.len()) });
+
+    let base = std::env::temp_dir().join(format!("p2l_moc3_companion_test_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+
+    // Case 1: Opening `hero.moc3` directly when sibling `hero.model3.json` exists must load its manifest & textures.
+    let dir1 = base.join("with_manifest");
+    fs::create_dir_all(dir1.join("hero.2048")).unwrap();
+    fs::write(dir1.join("hero.moc3"), synthetic_moc3()).unwrap();
+    fs::write(dir1.join("hero.2048/texture_00.png"), tiny_png_2x2()).unwrap();
+    fs::write(
+        dir1.join("hero.cdi3.json"),
+        r#"{"Version":3,"Parameters":[{"Id":"ParamAngleX","GroupId":"","Name":"Head Turn"}],"ParameterGroups":[],"Parts":[]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir1.join("hero.model3.json"),
+        r#"{"Version":3,"FileReferences":{"Moc":"hero.moc3","Textures":["hero.2048/texture_00.png"],"DisplayInfo":"hero.cdi3.json"}}"#,
+    )
+    .unwrap();
+
+    let moc1 = CString::new(dir1.join("hero.moc3").to_string_lossy().as_ref()).unwrap();
+    let rig1 = unsafe { p2l_rig_load_file(moc1.as_ptr(), 0, err.as_mut_ptr() as *mut _, err.len()) };
+    assert!(!rig1.is_null(), "opening hero.moc3 with sibling manifest failed");
+    unsafe {
+        assert_eq!(p2l_texture_count(rig1), 1);
+        let mut len = 0usize;
+        let mut w = 0u32;
+        let mut h = 0u32;
+        let png_ptr = p2l_texture_png(rig1, 0, &mut len, &mut w, &mut h);
+        assert!(!png_ptr.is_null() && len > 0 && w == 1 && h == 1);
+        let pname = CStr::from_ptr(p2l_parameter_name(rig1, 0)).to_str().unwrap();
+        assert_eq!(pname, "Head Turn");
+        p2l_rig_free(rig1);
+    }
+
+    // Case 2: Opening bare `solo.moc3` with NO `.model3.json` must auto-discover `solo.2048/texture_00.png` + `.cdi3.json`.
+    let dir2 = base.join("bare_moc3");
+    fs::create_dir_all(dir2.join("solo.2048")).unwrap();
+    fs::write(dir2.join("solo.moc3"), synthetic_moc3()).unwrap();
+    fs::write(dir2.join("solo.2048/texture_00.png"), tiny_png_2x2()).unwrap();
+    fs::write(
+        dir2.join("solo.cdi3.json"),
+        r#"{"Version":3,"Parameters":[{"Id":"ParamAngleX","GroupId":"","Name":"Bare Turn"}],"ParameterGroups":[],"Parts":[]}"#,
+    )
+    .unwrap();
+
+    let moc2 = CString::new(dir2.join("solo.moc3").to_string_lossy().as_ref()).unwrap();
+    let rig2 = unsafe { p2l_rig_load_file(moc2.as_ptr(), 0, err.as_mut_ptr() as *mut _, err.len()) };
+    assert!(!rig2.is_null(), "opening bare solo.moc3 failed");
+    unsafe {
+        assert_eq!(p2l_texture_count(rig2), 1);
+        let mut len = 0usize;
+        let mut w = 0u32;
+        let mut h = 0u32;
+        let png_ptr = p2l_texture_png(rig2, 0, &mut len, &mut w, &mut h);
+        assert!(!png_ptr.is_null() && len > 0 && w == 1 && h == 1);
+        let pname = CStr::from_ptr(p2l_parameter_name(rig2, 0)).to_str().unwrap();
+        assert_eq!(pname, "Bare Turn");
+        p2l_rig_free(rig2);
+    }
+
+    let _ = fs::remove_dir_all(&base);
+}

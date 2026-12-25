@@ -410,7 +410,7 @@ fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 /// Loads a Cubism model (or zipped `.p2lrt`) from in-memory bytes (`MOC3`, `QDPREVIEW`, or `.zip`).
 pub fn load_bytes(bytes: &[u8], verify_crc: bool) -> std::result::Result<(Rig, Option<CubismModelData>), String> {
     if bytes.starts_with(MOC3_MAGIC) {
-        let (rig, data) = build_from_moc_and_manifest(bytes, None, None)?;
+        let (rig, data) = build_from_moc_and_manifest(bytes, None, None, None)?;
         return Ok((rig, Some(data)));
     }
     if bytes.starts_with(QDPREVIEW_MAGIC) {
@@ -432,6 +432,11 @@ pub fn load_bytes(bytes: &[u8], verify_crc: bool) -> std::result::Result<(Rig, O
 }
 
 /// Loads a `.p2lrt`, `.model3.json`, `.moc3`, `.zip`, `QDPREVIEW` file or model directory from disk.
+///
+/// When given a `.moc3` file directly, resolves its companion `.model3.json` manifest (if one in the
+/// same or parent directory references it) or auto-discovers sibling texture folders (`<stem>.2048/`,
+/// `textures/`, `texture_XX.png`) and `.cdi3.json` / `.physics3.json` / `.pose3.json` / `.motion3.json`
+/// / `.exp3.json` companion assets.
 pub fn load_file(path: &Path, verify_crc: bool) -> std::result::Result<(Rig, Option<CubismModelData>), String> {
     if path.is_file() {
         let bytes = std::fs::read(path).map_err(|e| format!("Failed to read `{}`: {e}", path.display()))?;
@@ -443,8 +448,12 @@ pub fn load_file(path: &Path, verify_crc: bool) -> std::result::Result<(Rig, Opt
             return load_bytes(&bytes, verify_crc);
         }
         if bytes.starts_with(MOC3_MAGIC) {
-            let (rig, data) = build_from_moc_and_manifest(&bytes, None, None)?;
-            return Ok((rig, Some(data)));
+            if let Some(manifest_path) = Bundle::find_manifest_for_moc(path) {
+                let bundle = Bundle::from_disk(&manifest_path)?;
+                return load_bundle(&bundle, verify_crc);
+            }
+            let bundle = Bundle::from_disk(path)?;
+            return load_bundle(&bundle, verify_crc);
         }
     }
     let bundle = Bundle::from_disk(path)?;
@@ -478,7 +487,7 @@ fn load_bundle(bundle: &Bundle, verify_crc: bool) -> std::result::Result<(Rig, O
         return Ok((rig, None));
     }
     if entry_bytes.starts_with(MOC3_MAGIC) {
-        let (rig, data) = build_from_moc_and_manifest(&entry_bytes, None, None)?;
+        let (rig, data) = build_from_moc_and_manifest(&entry_bytes, None, Some(bundle), Some(&entry_path))?;
         return Ok((rig, Some(data)));
     }
     let manifest = JsonValue::parse(&entry_bytes)
@@ -492,7 +501,7 @@ fn load_bundle(bundle: &Bundle, verify_crc: bool) -> std::result::Result<(Rig, O
     let moc_bytes = bundle
         .read(&moc_path)
         .ok_or_else(|| format!("Referenced Moc file `{moc_path}` was not found"))?;
-    let (rig, data) = build_from_moc_and_manifest(&moc_bytes, Some((&manifest, base_dir)), Some(bundle))?;
+    let (rig, data) = build_from_moc_and_manifest(&moc_bytes, Some((&manifest, base_dir)), Some(bundle), Some(&moc_path))?;
     Ok((rig, Some(data)))
 }
 
@@ -514,6 +523,7 @@ fn build_from_moc_and_manifest(
     moc_bytes: &[u8],
     manifest_ctx: Option<(&JsonValue, &str)>,
     bundle: Option<&Bundle>,
+    moc_entry_rel: Option<&str>,
 ) -> std::result::Result<(Rig, CubismModelData), String> {
     if moc_bytes.len() < 64 || !moc_bytes.starts_with(MOC3_MAGIC) {
         return Err("Invalid .moc3 file header".to_string());
@@ -1171,6 +1181,135 @@ fn build_from_moc_and_manifest(
                 }
             }
         }
+    } else if let Some(bundle) = bundle {
+        // Bare .moc3 opened without a .model3.json: auto-discover companion textures and Cubism JSON
+        // sidecars (`.cdi3.json`, `.physics3.json`, `.pose3.json`, `.userdata3.json`, `.exp3.json`, `.motion3.json`)
+        // inside the bundle / directory so bare .moc3 models render and animate seamlessly.
+        let moc_rel = moc_entry_rel.unwrap_or("");
+        let base_dir = parent_rel(moc_rel);
+        let moc_file = moc_rel.rsplit('/').next().unwrap_or(moc_rel);
+        let moc_stem = strip_case_insensitive_suffix(moc_file, ".moc3").unwrap_or(moc_file);
+        let all_files = bundle.list_files();
+        let scoped: Vec<String> = all_files
+            .into_iter()
+            .filter(|f| {
+                if base_dir.is_empty() {
+                    true
+                } else {
+                    f.starts_with(base_dir)
+                        && f.as_bytes().get(base_dir.len()) == Some(&b'/')
+                }
+            })
+            .collect();
+
+        // 1. Companion texture pages
+        let discovered_tex_paths = discover_moc_textures(&scoped, base_dir, moc_stem);
+        for rel in discovered_tex_paths {
+            if let Some(bytes) = bundle.read(&rel) {
+                let (w, h) = png_dimensions(&bytes).unwrap_or((0, 0));
+                textures.push(Texture {
+                    width: w,
+                    height: h,
+                    kind: TextureKind::Png,
+                    data: bytes,
+                    uri: rel,
+                });
+            }
+        }
+
+        // 2. DisplayInfo (.cdi3.json)
+        if let Some(path) = pick_companion_json(&scoped, base_dir, moc_stem, ".cdi3.json") {
+            if let Some(bytes) = bundle.read(&path) {
+                if let Ok(cdi) = JsonValue::parse(&bytes) {
+                    gui = Some(parse_cdi3(&cdi, &mut parameters, &mut parts, &param_by_id, &part_by_id, snaps));
+                }
+            }
+        }
+
+        // 3. Physics (.physics3.json)
+        if let Some(path) = pick_companion_json(&scoped, base_dir, moc_stem, ".physics3.json") {
+            if let Some(bytes) = bundle.read(&path) {
+                if let Ok(phys_json) = JsonValue::parse(&bytes) {
+                    let (fps, gravity, wind, groups) = parse_physics3(&phys_json, &param_by_id);
+                    physics_fps = fps;
+                    initial_gravity = gravity;
+                    initial_wind = wind;
+                    physics = groups;
+                }
+            }
+        }
+
+        // 4. Pose (.pose3.json)
+        if let Some(path) = pick_companion_json(&scoped, base_dir, moc_stem, ".pose3.json") {
+            if let Some(bytes) = bundle.read(&path) {
+                if let Ok(pose_json) = JsonValue::parse(&bytes) {
+                    let (fade, parsed_poses) = parse_pose3(&pose_json, &part_by_id);
+                    pose_fade_in = fade;
+                    poses = parsed_poses;
+                }
+            }
+        }
+
+        // 5. UserData (.userdata3.json)
+        if let Some(path) = pick_companion_json(&scoped, base_dir, moc_stem, ".userdata3.json") {
+            if let Some(bytes) = bundle.read(&path) {
+                if let Ok(ud_json) = JsonValue::parse(&bytes) {
+                    user_data = parse_userdata3(&ud_json, &mesh_by_id);
+                }
+            }
+        }
+
+        // 6. Expressions (*.exp3.json)
+        let mut used_exp_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (idx, path) in scoped
+            .iter()
+            .filter(|f| f.to_ascii_lowercase().ends_with(".exp3.json"))
+            .enumerate()
+        {
+            if let Some(bytes) = bundle.read(path) {
+                if let Ok(exp_json) = JsonValue::parse(&bytes) {
+                    let base_id = clean_expression_id("", path, moc_stem, idx);
+                    let id = deduplicate_id(base_id, idx, &mut used_exp_ids);
+                    expressions.push(parse_exp3(&exp_json, &id, &id, &param_by_id));
+                }
+            }
+        }
+
+        // 7. Motions (*.motion3.json)
+        let mut used_clip_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (idx, path) in scoped
+            .iter()
+            .filter(|f| f.to_ascii_lowercase().ends_with(".motion3.json"))
+            .enumerate()
+        {
+            if let Some(bytes) = bundle.read(path) {
+                if let Ok(motion_json) = JsonValue::parse(&bytes) {
+                    let file_base = path.rsplit('/').next().unwrap_or(path);
+                    let stem = strip_case_insensitive_suffix(file_base, ".motion3.json")
+                        .unwrap_or(file_base);
+                    let group = if stem.to_ascii_lowercase().contains("idle")
+                        || path.to_ascii_lowercase().contains("/idle/")
+                    {
+                        "Idle".to_string()
+                    } else {
+                        String::new()
+                    };
+                    let id = deduplicate_id(stem.to_string(), idx, &mut used_clip_ids);
+                    let clip = parse_motion3(
+                        &motion_json,
+                        id,
+                        stem.to_string(),
+                        group,
+                        None,
+                        None,
+                        &param_by_id,
+                        &part_by_id,
+                    );
+                    clips.push(clip);
+                    clip_sounds.push(c_string_clean(""));
+                }
+            }
+        }
     }
 
     // Ensure textures cover every page referenced by drawables even for standalone .moc3 files.
@@ -1786,4 +1925,112 @@ fn deduplicate_id(candidate: String, idx: usize, used: &mut std::collections::Ha
         }
         n += 1;
     }
+}
+
+fn rel_from_base<'a>(path: &'a str, base_dir: &str) -> &'a str {
+    if base_dir.is_empty() {
+        path
+    } else {
+        path.strip_prefix(base_dir)
+            .and_then(|s| s.strip_prefix('/'))
+            .unwrap_or(path)
+    }
+}
+
+fn pick_companion_json(scoped: &[String], base_dir: &str, moc_stem: &str, suffix: &str) -> Option<String> {
+    let exact_name = format!("{moc_stem}{suffix}").to_ascii_lowercase();
+    let mut best: Option<(u8, usize, String)> = None;
+    for path in scoped {
+        let lower = path.to_ascii_lowercase();
+        if !lower.ends_with(suffix) {
+            continue;
+        }
+        let rel = rel_from_base(path, base_dir);
+        let depth = rel.matches('/').count();
+        let fname = rel.rsplit('/').next().unwrap_or(rel).to_ascii_lowercase();
+        let rank = if depth == 0 && fname == exact_name {
+            0
+        } else if depth == 0 {
+            1
+        } else if fname == exact_name {
+            2
+        } else {
+            3
+        };
+        let replace = match &best {
+            None => true,
+            Some((br, bd, bp)) => (rank, depth, path.as_str()) < (*br, *bd, bp.as_str()),
+        };
+        if replace {
+            best = Some((rank, depth, path.clone()));
+        }
+    }
+    best.map(|(_, _, p)| p)
+}
+
+fn texture_sort_key(rel_path: &str) -> (u32, String) {
+    let fname = rel_path.rsplit('/').next().unwrap_or(rel_path);
+    let stem = strip_case_insensitive_suffix(fname, ".png").unwrap_or(fname);
+    // Extract trailing digits (e.g. `texture_00` -> 0, `texture_01` -> 1) so pages align with drawable texture indices.
+    let digit_start = stem
+        .rfind(|c: char| !c.is_ascii_digit())
+        .map_or(0, |idx| idx + 1);
+    let num = stem
+        .get(digit_start..)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(u32::MAX);
+    (num, rel_path.to_ascii_lowercase())
+}
+
+fn discover_moc_textures(scoped: &[String], base_dir: &str, moc_stem: &str) -> Vec<String> {
+    let stem_prefix = format!("{}.", moc_stem.to_ascii_lowercase());
+    let mut tier0: Vec<String> = Vec::new(); // `<stem>.2048/texture_00.png` etc.
+    let mut tier1: Vec<String> = Vec::new(); // `textures/*.png`, `texture/*.png`, or `<any>/texture_*.png`
+    let mut tier2: Vec<String> = Vec::new(); // direct sibling `*.png`
+
+    for path in scoped {
+        let lower = path.to_ascii_lowercase();
+        if !lower.ends_with(".png") {
+            continue;
+        }
+        let rel = rel_from_base(path, base_dir);
+        let rel_lower = rel.to_ascii_lowercase();
+        if let Some((first_dir, rest)) = rel_lower.split_once('/') {
+            if !rest.contains('/') {
+                if !moc_stem.is_empty()
+                    && first_dir.starts_with(&stem_prefix)
+                    && first_dir[stem_prefix.len()..]
+                        .chars()
+                        .all(|c| c.is_ascii_digit())
+                    && !first_dir[stem_prefix.len()..].is_empty()
+                {
+                    tier0.push(path.clone());
+                    continue;
+                }
+                if first_dir == "textures"
+                    || first_dir == "texture"
+                    || rest.starts_with("texture")
+                {
+                    tier1.push(path.clone());
+                    continue;
+                }
+            } else if rest.rsplit('/').next().is_some_and(|f| f.starts_with("texture")) {
+                tier1.push(path.clone());
+                continue;
+            }
+        } else {
+            tier2.push(path.clone());
+        }
+    }
+
+    let mut chosen = if !tier0.is_empty() {
+        tier0
+    } else if !tier1.is_empty() {
+        tier1
+    } else {
+        tier2
+    };
+    chosen.sort_by_key(|p| texture_sort_key(p));
+    chosen
 }
