@@ -87,11 +87,22 @@ object DesktopUtils {
 	}
 
 	/**
-	 * Opens a URL in the user's default system web browser.
-	 * Falls back gracefully to operating system-specific commands if Desktop API is not supported.
+	 * Opens an HTTP(S) URL in the user's default system web browser.
+	 * Rejects non-HTTP(S) schemes and control characters so callers cannot invoke local protocol handlers.
 	 */
 	fun openBrowser(url: String): Boolean {
-		return browserOpener(url)
+		val sanitized = sanitizeBrowserUrl(url) ?: return false
+		return browserOpener(sanitized)
+	}
+
+	internal fun sanitizeBrowserUrl(url: String): String? {
+		val trimmed = url.trim()
+		if (trimmed.isEmpty() || trimmed.any { it.isISOControl() }) return null
+		val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+		val scheme = uri.scheme?.lowercase() ?: return null
+		if (scheme != "http" && scheme != "https") return null
+		if (uri.host.isNullOrBlank()) return null
+		return uri.toASCIIString()
 	}
 
 	/**

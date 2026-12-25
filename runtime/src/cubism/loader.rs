@@ -480,15 +480,23 @@ pub fn load_file(path: &Path, verify_crc: bool) -> std::result::Result<(Rig, Opt
 
 fn finish_disk_p2lrt(mut rig: Rig, file_path: &Path) -> Rig {
     if let Some(parent) = file_path.parent() {
-        for tex in &mut rig.textures {
-            if tex.kind == TextureKind::External && !tex.uri.is_empty() {
-                if let Ok(rel) = crate::cubism::archive::normalize_rel_path(&tex.uri) {
-                    if let Ok(bytes) = std::fs::read(parent.join(rel)) {
-                        if let Some((w, h)) = png_dimensions(&bytes) {
-                            tex.width = w;
-                            tex.height = h;
-                            tex.kind = TextureKind::Png;
-                            tex.data = bytes;
+        if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+            for tex in &mut rig.textures {
+                if tex.kind == TextureKind::External && !tex.uri.is_empty() {
+                    if let Ok(rel) = crate::cubism::archive::normalize_rel_path(&tex.uri) {
+                        if !rel.is_empty() {
+                            if let Ok(canon_tex) = std::fs::canonicalize(canon_parent.join(rel)) {
+                                if canon_tex.starts_with(&canon_parent) {
+                                    if let Ok(bytes) = std::fs::read(&canon_tex) {
+                                        if let Some((w, h)) = png_dimensions(&bytes) {
+                                            tex.width = w;
+                                            tex.height = h;
+                                            tex.kind = TextureKind::Png;
+                                            tex.data = bytes;
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -993,9 +1001,11 @@ fn build_from_moc_and_manifest(
             if let Some(tex_arr) = refs.get("Textures").and_then(JsonValue::as_array) {
                 for item in tex_arr {
                     if let Some(rel) = item.as_str() {
-                        let resolved = join_rel(base_dir, rel).unwrap_or_else(|_| rel.to_string());
-                        if let Some(bytes) = bundle.read(&resolved) {
-                            let (w, h) = png_dimensions(&bytes).unwrap_or((0, 0));
+                        let loaded = join_rel(base_dir, rel)
+                            .ok()
+                            .and_then(|resolved| bundle.read(&resolved))
+                            .and_then(|bytes| png_dimensions(&bytes).map(|(w, h)| (w, h, bytes)));
+                        if let Some((w, h, bytes)) = loaded {
                             textures.push(Texture {
                                 width: w,
                                 height: h,

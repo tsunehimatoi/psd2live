@@ -76,19 +76,22 @@ jobs:
 
       - name: Check whether it is published
         id: exists
+        env:
+          ASSET_NAME: ${{ steps.asset.outputs.name }}
         run: |
-          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qxF "${{ steps.asset.outputs.name }}.sha256"; then
+          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qxF "${ASSET_NAME}.sha256"; then
             echo "published=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build and upload
         if: steps.exists.outputs.published != 'true'
         working-directory: runtime
+        env:
+          NAME: ${{ steps.asset.outputs.name }}
         run: |
           cargo test --release
           cargo test --release --features cubism-host
           cargo build --release --lib --features cubism-host
-          NAME="${{ steps.asset.outputs.name }}"
           cp target/release/libp2l_runtime.so "$NAME"
           sha256sum "$NAME" > "$NAME.sha256"
           # The library first: the checksum marks the pair as complete.

@@ -125,6 +125,7 @@ pub fn read(bytes: &[u8], verify_crc: bool) -> Result<Container<'_>> {
         return err("Trailing bytes after the last chunk");
     }
 
+    let mut total_raw = 0u64;
     let mut chunks = Vec::with_capacity(entries.len());
     for e in entries {
         let name = String::from_utf8_lossy(&e.tag).into_owned();
@@ -134,6 +135,10 @@ pub fn read(bytes: &[u8], verify_crc: bool) -> Result<Container<'_>> {
         }
         if e.raw_length > MAX_CHUNK {
             return err(format!("Chunk {} is too large", name));
+        }
+        total_raw = total_raw.saturating_add(e.raw_length as u64);
+        if total_raw > MAX_CHUNK as u64 {
+            return err("Container decompressed size exceeds limit");
         }
         let raw_length = e.raw_length as usize;
         let data: Cow<[u8]> = match (e.flags >> COMPRESSION_SHIFT) & 3 {
@@ -162,7 +167,8 @@ pub fn read(bytes: &[u8], verify_crc: bool) -> Result<Container<'_>> {
 fn unzstd(stored: &[u8], raw_length: usize) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut source = stored;
-    let mut out = Vec::with_capacity(raw_length);
+    let initial_cap = raw_length.min(stored.len().saturating_mul(16)).min(1024 * 1024);
+    let mut out = Vec::with_capacity(initial_cap);
     {
         let decoder = ruzstd::decoding::StreamingDecoder::new(&mut source).ok()?;
         decoder.take(raw_length as u64 + 1).read_to_end(&mut out).ok()?;

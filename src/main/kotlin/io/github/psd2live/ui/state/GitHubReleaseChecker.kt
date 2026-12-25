@@ -79,8 +79,8 @@ internal object GitHubReleaseChecker {
 		val latestNormalized = normalizeVersion(tagName)
 		val currentNormalized = normalizeVersion(currentVersion)
 		val releaseName = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().takeUnless { it.isNullOrEmpty() } ?: tagName
-		val releaseUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull?.trim().takeUnless { it.isNullOrEmpty() }
-			?: DesktopUtils.GITHUB_RELEASES_URL
+		val rawReleaseUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+		val releaseUrl = sanitizeReleaseUrl(rawReleaseUrl) ?: DesktopUtils.GITHUB_RELEASES_URL
 		val publishedAt = obj["published_at"]?.jsonPrimitive?.contentOrNull?.trim()?.take(10)?.takeIf { it.isNotEmpty() }
 		val notes = obj["body"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
 		return if (compareVersions(latestNormalized, currentNormalized) > 0) {
@@ -100,6 +100,16 @@ internal object GitHubReleaseChecker {
 				publishedAt = publishedAt,
 			)
 		}
+	}
+
+	internal fun sanitizeReleaseUrl(raw: String): String? {
+		val trimmed = raw.trim()
+		if (trimmed.isEmpty() || trimmed.any { it.isISOControl() }) return null
+		val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+		if (!uri.scheme.equals("https", ignoreCase = true)) return null
+		val host = uri.host?.lowercase() ?: return null
+		if (host != "github.com") return null
+		return uri.toASCIIString()
 	}
 
 	internal fun normalizeVersion(raw: String): String =

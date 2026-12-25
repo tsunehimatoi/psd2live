@@ -158,10 +158,14 @@ class ServerlessQueueProvider : ImageBridgeProvider {
         val requestId = ProviderHttpSupport.extractJsonPath(submitJson, requestIdPath)?.jsonPrimitive?.contentOrNull
             ?: submitJson["id"]?.jsonPrimitive?.contentOrNull
 
+        val submitUri = URI.create(submitUrl)
         if (directOutput == null) {
             val pollUrl = submitJson["status_url"]?.jsonPrimitive?.contentOrNull
                 ?: statusUrlTemplate?.replace("{request_id}", URLEncoder.encode(requestId ?: "", StandardCharsets.UTF_8))
                 ?: throw AssetBridgeException("Serverless queue response has no direct output and no status_url / statusUrlTemplate")
+            ProviderHttpSupport.validateUrl(pollUrl)?.let { throw AssetBridgeException("Invalid status_url: $it") }
+            val pollUri = URI.create(pollUrl)
+            val sendPollAuth = isSameOrigin(submitUri, pollUri)
 
             var completed = false
             for (attempt in 0 until maxPollAttempts) {
@@ -170,9 +174,9 @@ class ServerlessQueueProvider : ImageBridgeProvider {
                 val statusResp = ProviderHttpSupport.sendWithRetry(
                     client = client,
                     requestBuilder = {
-                        HttpRequest.newBuilder(URI.create(pollUrl))
+                        HttpRequest.newBuilder(pollUri)
                             .timeout(Duration.ofSeconds(30))
-                            .apply { applyAuthHeaders(this, config) }
+                            .apply { if (sendPollAuth) applyAuthHeaders(this, config) }
                             .GET()
                             .build()
                     },
@@ -210,12 +214,15 @@ class ServerlessQueueProvider : ImageBridgeProvider {
                 ?: submitJson["response_url"]?.jsonPrimitive?.contentOrNull
                 ?: resultUrlTemplate?.replace("{request_id}", URLEncoder.encode(requestId ?: "", StandardCharsets.UTF_8))
             if (fetchResultUrl != null && ProviderHttpSupport.extractJsonPath(finalJson, outputUrlPath) == null) {
+                ProviderHttpSupport.validateUrl(fetchResultUrl)?.let { throw AssetBridgeException("Invalid response_url: $it") }
+                val fetchResultUri = URI.create(fetchResultUrl)
+                val sendResultAuth = isSameOrigin(submitUri, fetchResultUri)
                 val resResp = ProviderHttpSupport.sendWithRetry(
                     client = client,
                     requestBuilder = {
-                        HttpRequest.newBuilder(URI.create(fetchResultUrl))
+                        HttpRequest.newBuilder(fetchResultUri)
                             .timeout(Duration.ofSeconds(30))
-                            .apply { applyAuthHeaders(this, config) }
+                            .apply { if (sendResultAuth) applyAuthHeaders(this, config) }
                             .GET()
                             .build()
                     },
@@ -267,6 +274,19 @@ class ServerlessQueueProvider : ImageBridgeProvider {
         }
         config.headersMap().forEach { (k, v) -> builder.header(k, v) }
     }
+
+    private fun isSameOrigin(base: URI, target: URI): Boolean {
+        val baseScheme = base.scheme?.lowercase() ?: return false
+        val targetScheme = target.scheme?.lowercase() ?: return false
+        if (baseScheme != targetScheme) return false
+        val baseHost = base.host?.lowercase() ?: return false
+        val targetHost = target.host?.lowercase() ?: return false
+        if (baseHost != targetHost) return false
+        return effectivePort(base, baseScheme) == effectivePort(target, targetScheme)
+    }
+
+    private fun effectivePort(uri: URI, scheme: String): Int =
+        if (uri.port != -1) uri.port else if (scheme == "https") 443 else 80
 
     private fun buildSubmitPayload(
         config: JsonObject,

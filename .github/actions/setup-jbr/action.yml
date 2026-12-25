@@ -13,15 +13,28 @@ runs:
         JBR_BUILD: b635.117
       run: |
         case "${RUNNER_OS}-${RUNNER_ARCH}" in
-          Linux-X64) platform=linux-x64 ;;
-          Linux-ARM64) platform=linux-aarch64 ;;
-          Windows-X64) platform=windows-x64 ;;
-          Windows-ARM64) platform=windows-aarch64 ;;
+          Linux-X64)
+            platform=linux-x64
+            sha512=fa55f740a8d15d25bcb6953cc4bab75803f9ddc22436981232b074ef54277f1e9619635328a62595e467cbf1ee00b95d23f93cf49f6ffb1b00c68f99a16ac14a
+            ;;
+          Linux-ARM64)
+            platform=linux-aarch64
+            sha512=161f7572d89e8a010d155b08360ef6765779ffb858fabe40fffe6ddc0099776185ce0718fede9974abc68cbc593c4a936a914c58367d1a305deec1523ec7e9f9
+            ;;
+          Windows-X64)
+            platform=windows-x64
+            sha512=023de312f570107372fa0b829cc2e211f962a5f88aa098e73372a37608ba3eccd41305ba3360b540831f8a6c9ce973a5e57ead829f3c5da3c5489b62de545657
+            ;;
+          Windows-ARM64)
+            platform=windows-aarch64
+            sha512=4377bb0f2b45f2826f176b57371730c0792c809b5f9a0cc61d2f4e15fe160f50a9ae5dfda4c495aec13723194ccd0207d75b216cd941b9128b8b9d646c0eb089
+            ;;
           *) echo "No JBR SDK for ${RUNNER_OS}-${RUNNER_ARCH}" >&2; exit 1 ;;
         esac
         file="jbrsdk-${JBR_VERSION}-${platform}-${JBR_BUILD}.tar.gz"
         echo "file=${RUNNER_TEMP}/${file}" >> "$GITHUB_OUTPUT"
         echo "url=https://cache-redirector.jetbrains.com/intellij-jbr/${file}" >> "$GITHUB_OUTPUT"
+        echo "sha512=${sha512}" >> "$GITHUB_OUTPUT"
         echo "cache_key=jbrsdk-${JBR_VERSION}-${platform}-${JBR_BUILD}" >> "$GITHUB_OUTPUT"
         echo "arch=$([ "${RUNNER_ARCH}" = ARM64 ] && echo aarch64 || echo x64)" >> "$GITHUB_OUTPUT"
     - name: Cache JBR SDK archive
@@ -37,6 +50,12 @@ runs:
         JBR_FILE: ${{ steps.jbr.outputs.file }}
         JBR_URL: ${{ steps.jbr.outputs.url }}
       run: curl -fsSL --retry 5 --retry-all-errors -o "${JBR_FILE}" "${JBR_URL}"
+    - name: Verify JBR SDK SHA-512
+      shell: bash
+      env:
+        JBR_FILE: ${{ steps.jbr.outputs.file }}
+        JBR_SHA512: ${{ steps.jbr.outputs.sha512 }}
+      run: echo "${JBR_SHA512}  ${JBR_FILE}" | sha512sum -c -
     - name: Install JBR SDK
       uses: actions/setup-java@v6
       with:

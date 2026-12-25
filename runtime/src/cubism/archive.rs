@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 const MAX_BUNDLE_BYTES: usize = 512 * 1024 * 1024;
 const MAX_DIR_SCAN_DEPTH: usize = 4;
 const MAX_DIR_SCAN_ENTRIES: usize = 4096;
-const MAX_PARENT_ASCENT: usize = 4;
+const MAX_PARENT_ASCENT: usize = 1;
 
 pub const QDPREVIEW_MAGIC: &[u8; 9] = b"QDPREVIEW";
 pub const ZIP_MAGIC: &[u8; 4] = b"PK\x03\x04";
@@ -21,6 +21,9 @@ pub const MOC3_MAGIC: &[u8; 4] = b"MOC3";
 
 /// Normalizes a relative asset path (`\` -> `/`, collapses `.` and `..`) without escaping the bundle root.
 pub fn normalize_rel_path(raw: &str) -> Result<String, String> {
+    if raw.starts_with('/') || raw.starts_with('\\') || raw.contains('\0') || raw.contains(':') {
+        return Err(format!("Asset path `{raw}` must be relative to the model root"));
+    }
     let mut parts: Vec<&str> = Vec::new();
     let normalized = raw.replace('\\', "/");
     for seg in normalized.split('/') {
@@ -34,7 +37,15 @@ pub fn normalize_rel_path(raw: &str) -> Result<String, String> {
             other => parts.push(other),
         }
     }
-    Ok(parts.join("/"))
+    let joined = parts.join("/");
+    if !joined.is_empty()
+        && !Path::new(&joined)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(format!("Asset path `{raw}` contains invalid path components"));
+    }
+    Ok(joined)
 }
 
 pub fn join_rel(base_dir: &str, child: &str) -> Result<String, String> {
@@ -102,10 +113,11 @@ impl Bundle {
         at += 4;
         let asset_count = u32_at(at)? as usize;
         at += 4;
+        let manifest_end = at.checked_add(manifest_len).ok_or_else(|| "Truncated QDPREVIEW manifest path".to_string())?;
         let manifest_bytes = bytes
-            .get(at..at + manifest_len)
+            .get(at..manifest_end)
             .ok_or_else(|| "Truncated QDPREVIEW manifest path".to_string())?;
-        at += manifest_len;
+        at = manifest_end;
         let manifest_path = std::str::from_utf8(manifest_bytes)
             .map_err(|e| format!("Invalid UTF-8 in QDPREVIEW manifest path: {e}"))?
             .to_string();
@@ -117,23 +129,25 @@ impl Bundle {
         let mut files = Vec::with_capacity(asset_count);
         for _ in 0..asset_count {
             let path_len = u32_at(at)? as usize;
-            at += 4;
+            at = at.checked_add(4).ok_or_else(|| "Truncated QDPREVIEW entry".to_string())?;
             let payload_len_u64 = u64_at(at)?;
-            at += 8;
+            at = at.checked_add(8).ok_or_else(|| "Truncated QDPREVIEW entry".to_string())?;
             let payload_len = usize::try_from(payload_len_u64)
                 .map_err(|_| "QDPREVIEW payload too large".to_string())?;
             total = total.saturating_add(payload_len);
             if total > MAX_BUNDLE_BYTES {
                 return Err("QDPREVIEW bundle exceeds memory limit".to_string());
             }
+            let path_end = at.checked_add(path_len).ok_or_else(|| "Truncated QDPREVIEW asset path".to_string())?;
             let path_bytes = bytes
-                .get(at..at + path_len)
+                .get(at..path_end)
                 .ok_or_else(|| "Truncated QDPREVIEW asset path".to_string())?;
-            at += path_len;
+            at = path_end;
+            let payload_end = at.checked_add(payload_len).ok_or_else(|| "Truncated QDPREVIEW asset payload".to_string())?;
             let payload = bytes
-                .get(at..at + payload_len)
+                .get(at..payload_end)
                 .ok_or_else(|| "Truncated QDPREVIEW asset payload".to_string())?;
-            at += payload_len;
+            at = payload_end;
             let path = std::str::from_utf8(path_bytes)
                 .map_err(|e| format!("Invalid UTF-8 in QDPREVIEW asset path: {e}"))?
                 .to_string();
@@ -170,20 +184,26 @@ impl Bundle {
         let mut total_uncompressed = 0usize;
         let mut files = Vec::with_capacity(count);
         for _ in 0..count {
-            if bytes.get(at..at + 4) != Some(b"PK\x01\x02") {
+            let sig_end = at.checked_add(4).ok_or_else(|| "Corrupt ZIP Central Directory entry".to_string())?;
+            if bytes.get(at..sig_end) != Some(b"PK\x01\x02") {
                 return Err("Corrupt ZIP Central Directory entry".to_string());
             }
-            let method = u16_at(at + 10)?;
-            let comp_size = u32_at(at + 20)? as usize;
-            let uncomp_size = u32_at(at + 24)? as usize;
-            let name_len = u16_at(at + 28)? as usize;
-            let extra_len = u16_at(at + 30)? as usize;
-            let comment_len = u16_at(at + 32)? as usize;
-            let local_offset = u32_at(at + 42)? as usize;
+            let method = u16_at(at.checked_add(10).ok_or_else(|| "Truncated ZIP structure".to_string())?)?;
+            let comp_size = u32_at(at.checked_add(20).ok_or_else(|| "Truncated ZIP structure".to_string())?)? as usize;
+            let uncomp_size = u32_at(at.checked_add(24).ok_or_else(|| "Truncated ZIP structure".to_string())?)? as usize;
+            let name_len = u16_at(at.checked_add(28).ok_or_else(|| "Truncated ZIP structure".to_string())?)? as usize;
+            let extra_len = u16_at(at.checked_add(30).ok_or_else(|| "Truncated ZIP structure".to_string())?)? as usize;
+            let comment_len = u16_at(at.checked_add(32).ok_or_else(|| "Truncated ZIP structure".to_string())?)? as usize;
+            let local_offset = u32_at(at.checked_add(42).ok_or_else(|| "Truncated ZIP structure".to_string())?)? as usize;
+            let name_start = at.checked_add(46).ok_or_else(|| "Truncated ZIP entry filename".to_string())?;
+            let name_end = name_start.checked_add(name_len).ok_or_else(|| "Truncated ZIP entry filename".to_string())?;
             let name_bytes = bytes
-                .get(at + 46..at + 46 + name_len)
+                .get(name_start..name_end)
                 .ok_or_else(|| "Truncated ZIP entry filename".to_string())?;
-            at += 46 + name_len + extra_len + comment_len;
+            at = name_end
+                .checked_add(extra_len)
+                .and_then(|v| v.checked_add(comment_len))
+                .ok_or_else(|| "Truncated ZIP structure".to_string())?;
 
             let raw_name = String::from_utf8_lossy(name_bytes).into_owned();
             if raw_name.ends_with('/') || raw_name.ends_with('\\') {
@@ -195,27 +215,42 @@ impl Bundle {
             if clean_name.is_empty() {
                 continue;
             }
-            if bytes.get(local_offset..local_offset + 4) != Some(ZIP_MAGIC) {
+            let local_sig_end = local_offset.checked_add(4).ok_or_else(|| format!("Corrupt ZIP local header for `{clean_name}`"))?;
+            if bytes.get(local_offset..local_sig_end) != Some(ZIP_MAGIC) {
                 return Err(format!("Corrupt ZIP local header for `{clean_name}`"));
             }
-            let local_name_len = u16_at(local_offset + 26)? as usize;
-            let local_extra_len = u16_at(local_offset + 28)? as usize;
-            let data_start = local_offset + 30 + local_name_len + local_extra_len;
+            let local_name_len = u16_at(local_offset.checked_add(26).ok_or_else(|| "Truncated ZIP structure".to_string())?)? as usize;
+            let local_extra_len = u16_at(local_offset.checked_add(28).ok_or_else(|| "Truncated ZIP structure".to_string())?)? as usize;
+            let data_start = local_offset
+                .checked_add(30)
+                .and_then(|v| v.checked_add(local_name_len))
+                .and_then(|v| v.checked_add(local_extra_len))
+                .ok_or_else(|| format!("Truncated ZIP payload for `{clean_name}`"))?;
+            let data_end = data_start
+                .checked_add(comp_size)
+                .ok_or_else(|| format!("Truncated ZIP payload for `{clean_name}`"))?;
             let comp_data = bytes
-                .get(data_start..data_start + comp_size)
+                .get(data_start..data_end)
                 .ok_or_else(|| format!("Truncated ZIP payload for `{clean_name}`"))?;
 
-            total_uncompressed = total_uncompressed.saturating_add(uncomp_size);
-            if total_uncompressed > MAX_BUNDLE_BYTES {
+            if method == 0 && comp_size != uncomp_size {
+                return Err(format!("Stored ZIP entry `{clean_name}` has mismatched sizes"));
+            }
+            let remaining = MAX_BUNDLE_BYTES.saturating_sub(total_uncompressed);
+            if uncomp_size > remaining || (method == 0 && comp_size > remaining) {
                 return Err("ZIP archive uncompressed size exceeds memory limit".to_string());
             }
-            let limit = uncomp_size.saturating_add(64).min(MAX_BUNDLE_BYTES);
+            let limit = uncomp_size.saturating_add(64).min(remaining);
             let data = match method {
                 0 => comp_data.to_vec(),
                 8 => miniz_oxide::inflate::decompress_to_vec_with_limit(comp_data, limit)
                     .map_err(|_| format!("Failed to inflate ZIP entry `{clean_name}`"))?,
                 other => return Err(format!("Unsupported ZIP compression method {other} on `{clean_name}`")),
             };
+            total_uncompressed = total_uncompressed.saturating_add(data.len());
+            if total_uncompressed > MAX_BUNDLE_BYTES {
+                return Err("ZIP archive uncompressed size exceeds memory limit".to_string());
+            }
             files.push((clean_name, data));
         }
         Self::from_memory_map(None, files)
@@ -290,8 +325,15 @@ impl Bundle {
                 .or_else(|| lower_index.get(&norm.to_ascii_lowercase()).and_then(|k| files.get(k)))
                 .cloned(),
             Bundle::Disk { root_dir, .. } => {
-                let full = root_dir.join(&norm);
-                fs::read(&full).ok()
+                if norm.is_empty() {
+                    return None;
+                }
+                let canon_root = fs::canonicalize(root_dir).ok()?;
+                let canon_full = fs::canonicalize(canon_root.join(&norm)).ok()?;
+                if !canon_full.starts_with(&canon_root) {
+                    return None;
+                }
+                fs::read(&canon_full).ok()
             }
         }
     }
@@ -344,6 +386,9 @@ impl Bundle {
                 let Some(moc_rel) = json.get("FileReferences").and_then(|f| f.str_field("Moc")) else {
                     continue;
                 };
+                if moc_rel.starts_with('/') || moc_rel.starts_with('\\') || moc_rel.contains(':') || moc_rel.contains('\0') {
+                    continue;
+                }
                 let cand_dir = cand.parent().unwrap_or(dir);
                 let resolved = absolutize_path(&cand_dir.join(moc_rel.replace('\\', "/")));
                 if resolved == abs_moc {
@@ -465,6 +510,9 @@ fn infer_manifest_package_root(entry_file: &Path, initial_root: &Path) -> PathBu
 
     let mut max_ascent_from_entry = 0usize;
     let mut observe = |rel: &str| {
+        if rel.starts_with('/') || rel.starts_with('\\') || rel.contains(':') || rel.contains('\0') {
+            return;
+        }
         max_ascent_from_entry = max_ascent_from_entry.max(required_parent_ascent(rel));
     };
 
@@ -508,12 +556,35 @@ fn infer_manifest_package_root(entry_file: &Path, initial_root: &Path) -> PathBu
     let mut root = initial_root.to_path_buf();
     for _ in 0..extra_up {
         if let Some(parent) = root.parent() {
-            if !parent.as_os_str().is_empty() {
+            if !parent.as_os_str().is_empty() && !is_disallowed_package_root(parent) {
                 root = parent.to_path_buf();
             }
         }
     }
     root
+}
+
+/// Refuses to widen a model root into filesystem roots, user home directories, or shared inbox folders.
+fn is_disallowed_package_root(dir: &Path) -> bool {
+    if dir.parent().is_none() {
+        return true;
+    }
+    if let Some(name) = dir.file_name().and_then(|n| n.to_str()) {
+        let lower = name.to_ascii_lowercase();
+        if matches!(lower.as_str(), "downloads" | "desktop" | "documents" | "users" | "home" | "tmp" | "temp") {
+            return true;
+        }
+    }
+    let canon_dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    for var in ["HOME", "USERPROFILE"] {
+        if let Some(home) = std::env::var_os(var) {
+            let canon_home = fs::canonicalize(Path::new(&home)).unwrap_or_else(|_| PathBuf::from(&home));
+            if canon_dir == canon_home {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn find_entry_in_dir(dir: &Path) -> Result<PathBuf, String> {

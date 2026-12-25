@@ -225,6 +225,25 @@ object CubismSdkInstaller {
 		}
 	}
 
+	private const val MAX_LIBRARY_BYTES = 64L * 1024L * 1024L
+	private const val MAX_LICENSE_BYTES = 512L * 1024L
+
+	private fun copyWithLimit(input: java.io.InputStream, target: Path, maxBytes: Long) {
+		Files.newOutputStream(target).use { out ->
+			val buf = ByteArray(16 * 1024)
+			var total = 0L
+			while (true) {
+				val n = input.read(buf)
+				if (n < 0) break
+				total += n
+				if (total > maxBytes) {
+					throw IllegalArgumentException("ZIP entry exceeds maximum allowed size ($maxBytes bytes)")
+				}
+				out.write(buf, 0, n)
+			}
+		}
+	}
+
 	private fun extractFromZip(zipPath: Path, tag: String, libName: String, staged: Path, installRoot: Path) {
 		ZipFile(zipPath.toFile()).use { zip ->
 			val entries = zip.entries().asSequence().filter { !it.isDirectory }.toList()
@@ -235,21 +254,28 @@ object CubismSdkInstaller {
 				)
 			val entry = zip.getEntry(chosen) ?: error("Missing zip entry: $chosen")
 			zip.getInputStream(entry).use { input ->
-				Files.copy(input, staged, StandardCopyOption.REPLACE_EXISTING)
+				copyWithLimit(input, staged, MAX_LIBRARY_BYTES)
 			}
 			// Preserve the SDK's own license files locally for the user's reference (never redistributed).
-			val licenseDir = installRoot.resolve("licenses")
+			val licenseDir = installRoot.resolve("licenses").toAbsolutePath().normalize()
 			for (lic in entries) {
-				val base = lic.name.substringAfterLast('/')
-				if (lic.name.count { it == '/' } <= 2 &&
+				val normalized = lic.name.replace('\\', '/')
+				if (normalized.startsWith("/") || normalized.contains(':') || normalized.split('/').any { it == ".." }) {
+					continue
+				}
+				val base = normalized.substringAfterLast('/')
+				if (base.isBlank() || base == "." || base == "..") continue
+				if (normalized.count { it == '/' } <= 2 &&
 					(base.startsWith("LICENSE", ignoreCase = true) || base.contains("License", ignoreCase = true)) &&
 					(base.endsWith(".txt", ignoreCase = true) || base.endsWith(".md", ignoreCase = true)) &&
-					lic.size in 1..512_000
+					lic.size in 1..MAX_LICENSE_BYTES
 				) {
 					runCatching {
+						val target = licenseDir.resolve(base).normalize()
+						require(target.startsWith(licenseDir) && target != licenseDir) { "Unsafe license path: $base" }
 						Files.createDirectories(licenseDir)
 						zip.getInputStream(lic).use { input ->
-							Files.copy(input, licenseDir.resolve(base), StandardCopyOption.REPLACE_EXISTING)
+							copyWithLimit(input, target, MAX_LICENSE_BYTES)
 						}
 					}
 				}

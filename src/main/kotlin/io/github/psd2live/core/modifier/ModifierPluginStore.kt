@@ -987,10 +987,19 @@ internal class ModifierPluginStore(val root: Path, private val preferences: Pref
             var commit: String? = null
             var packageLock: ModifierPluginZip.Lock? = null
             if (source.startsWith("https://") || source.startsWith("ssh://") || source.startsWith("git://")) {
+                require(source.none { it.isISOControl() || it.isWhitespace() }) { "Invalid Git source URL" }
+                val uri = runCatching { java.net.URI(source) }.getOrNull()
+                    ?: throw IllegalArgumentException("Invalid Git source URL")
+                val host = uri.host?.trim().orEmpty()
+                require(host.isNotEmpty() && !host.startsWith("-")) { "Invalid Git source host" }
+                if (source.startsWith("git://")) {
+                    val isLoopback = host.equals("localhost", ignoreCase = true) || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+                    require(isLoopback) { "Plaintext git:// sources are not allowed for remote repositories; use https:// or ssh://" }
+                }
                 require(ref == null || ref.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9/._-]{0,200}"))) { "Invalid Git ref" }
                 val repository = Files.createDirectory(temporary.resolve("repository"))
                 git(listOf("init"), repository)
-                git(listOf("remote", "add", "origin", source), repository)
+                git(listOf("remote", "add", "origin", "--", source), repository)
                 git(listOf("fetch", "--depth", "1", "origin", ref ?: "HEAD"), repository)
                 git(listOf("checkout", "--detach", "FETCH_HEAD"), repository)
                 commit = git(listOf("rev-parse", "HEAD"), repository).trim()

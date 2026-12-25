@@ -140,8 +140,12 @@ internal object PluginDevBuilder {
         val baseVersion = readBaseVersion(source.source)
         val devVersion = "$baseVersion+dev.$buildId"
 
-        Files.createDirectories(logDir)
-        val logFile = logDir.resolve("${source.sourceId}-${System.currentTimeMillis()}.log")
+        val normalizedLogDir = logDir.toAbsolutePath().normalize()
+        Files.createDirectories(normalizedLogDir)
+        val logFile = normalizedLogDir.resolve("${source.sourceId}-${System.currentTimeMillis()}.log").normalize()
+        require(logFile.startsWith(normalizedLogDir) && logFile != normalizedLogDir) {
+            "Invalid dev source ID for log path: ${source.sourceId}"
+        }
 
         val command = env.gradleCommand + listOf(
             "pluginPackage",
@@ -219,6 +223,7 @@ internal object PluginDevBuilder {
         val effectiveCommand = buildList {
             addAll(command)
             for ((key, value) in tlsProps) {
+                if (key == "javax.net.ssl.trustStorePassword") continue
                 if (command.none { it.startsWith("-D$key=") }) {
                     add("-D$key=$value")
                 }

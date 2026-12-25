@@ -17,9 +17,7 @@ on:
         default: false
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 concurrency:
   group: p2l-runtime-release-${{ github.event.inputs.version || github.ref_name }}
@@ -336,6 +334,10 @@ jobs:
 
   publish:
     name: Assemble & Publish
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     needs: [prepare, build-desktop, build-apple, build-mobile-web]
     runs-on: ubuntu-22.04
     timeout-minutes: 25
@@ -422,6 +424,8 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           STAGE_DIR: ${{ runner.temp }}/p2l-stage
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           UPM_WORK=$(mktemp -d)
@@ -433,9 +437,10 @@ jobs:
           git add -A
           git commit -m "chore(upm): release com.psd2live.runtime v${VERSION}"
           git tag -f "upm-v${VERSION}"
-          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
-          git push -f origin upm
-          git push -f origin "upm-v${VERSION}"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${REPO}.git"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" push -f origin upm
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" push -f origin "upm-v${VERSION}"
 
       - name: Publish GitHub Release
         shell: bash

@@ -101,7 +101,7 @@ class PluginDevScaffoldAndBuildTest {
 
         assertTrue("-Djavax.net.ssl.trustStore=/etc/ssl/corp certs/cacerts" in effectiveCmd)
         assertTrue("-Djavax.net.ssl.trustStoreType=PKCS12" in effectiveCmd)
-        assertTrue("-Djavax.net.ssl.trustStorePassword=changeit" in effectiveCmd)
+        assertFalse(effectiveCmd.any { it.startsWith("-Djavax.net.ssl.trustStorePassword=") }, "Truststore password must not appear on argv")
         assertTrue("-Djavax.net.ssl.trustStoreProvider=SUN" in effectiveCmd)
     }
 

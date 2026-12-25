@@ -71,15 +71,21 @@ jobs:
             PUSH_TAG="true"
             DRY_RUN="false"
           fi
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid version: '$VERSION'"
+            exit 1
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
           echo "push_tag=$PUSH_TAG" >> "$GITHUB_OUTPUT"
           echo "dry_run=$DRY_RUN" >> "$GITHUB_OUTPUT"
 
       - name: Stage and audit MIT distribution tree
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           python3 .github/scripts/sync_runtime_dist.py \
-            --version "${{ steps.ver.outputs.version }}" \
+            --version "$VERSION" \
             --out "$RUNNER_TEMP/p2l-runtime-stage" \
             --dist-repo "$DIST_REPO" \
             --main-repo "$MAIN_REPO"
@@ -101,7 +107,8 @@ jobs:
           fi
 
           WORK="$RUNNER_TEMP/p2l-runtime-git"
-          git clone "https://x-access-token:${TOKEN}@github.com/${DIST_REPO}.git" "$WORK"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" clone "https://github.com/${DIST_REPO}.git" "$WORK"
           cd "$WORK"
 
           # Handle brand-new empty repository cleanly
@@ -122,9 +129,9 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m "chore(sync): p2l-runtime v${VERSION} (from ${MAIN_REPO}@${SOURCE_SHA:0:12})"
           fi
-          git push origin main
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" push origin main
 
           if [[ "$PUSH_TAG" == "true" ]]; then
             git tag -f "$TAG" -m "p2l-runtime ${TAG} (from ${MAIN_REPO}@${SOURCE_SHA:0:12})"
-            git push origin "refs/tags/${TAG}" --force
+            git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" push origin "refs/tags/${TAG}" --force
           fi

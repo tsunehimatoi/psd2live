@@ -1204,3 +1204,48 @@ fn bare_moc3_in_multi_model_folder_isolates_companion_assets() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cubism_archive_rejects_drive_prefix_unc_and_non_png_texture_reads() {
+    use crate::cubism::archive::normalize_rel_path;
+
+    assert!(normalize_rel_path("C:/Windows/win.ini").is_err());
+    assert!(normalize_rel_path("C:\\Windows\\win.ini").is_err());
+    assert!(normalize_rel_path("//attacker/share/a.moc3").is_err());
+    assert!(normalize_rel_path("\\\\attacker\\share\\a.moc3").is_err());
+    assert!(normalize_rel_path("/etc/passwd").is_err());
+    assert!(normalize_rel_path("../secret.png").is_err());
+    assert!(normalize_rel_path("textures/a.png:ads").is_err());
+    assert_eq!(normalize_rel_path("textures\\page0.png").unwrap(), "textures/page0.png");
+
+    // Non-PNG files referenced in FileReferences.Textures must never be embedded as raw PNG data.
+    let _guard = core_test_lock();
+    let lib = mock_core_library();
+    let c_lib = CString::new(lib.to_str().unwrap()).unwrap();
+    let mut err = [0i8; 512];
+
+    let dir = std::env::temp_dir().join(format!("p2l_cubism_sec_test_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("hero.moc3"), synthetic_moc3()).unwrap();
+    fs::write(dir.join("secret.txt"), b"SUPER_SECRET_TOKEN_12345").unwrap();
+    fs::write(
+        dir.join("hero.model3.json"),
+        br#"{"Version":3,"FileReferences":{"Moc":"hero.moc3","Textures":["secret.txt"]}}"#,
+    )
+    .unwrap();
+
+    unsafe {
+        assert!(p2l_set_cubism_core(c_lib.as_ptr(), err.as_mut_ptr() as *mut _, err.len()));
+        let c_file = CString::new(dir.join("hero.model3.json").to_string_lossy().as_ref()).unwrap();
+        let rig = p2l_rig_load_file(c_file.as_ptr(), 0, err.as_mut_ptr() as *mut _, err.len());
+        assert!(!rig.is_null(), "loading model failed");
+        let mut png_len = 0usize;
+        assert!(
+            p2l_texture_png(rig, 0, &mut png_len, ptr::null_mut(), ptr::null_mut()).is_null(),
+            "non-PNG file must not be returned as texture data"
+        );
+        p2l_rig_free(rig);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

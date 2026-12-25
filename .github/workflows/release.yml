@@ -23,7 +23,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.event.inputs.version || github.ref_name }}
@@ -489,6 +489,7 @@ jobs:
 
   publish-winget:
     name: Publish WinGet (tsunehimatoi.p2l)
+    permissions: {}
     needs: [prepare, release]
     if: >-
       !cancelled() && needs.release.result == 'success' &&
@@ -497,7 +498,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Submit WinGet update PR
-        uses: vedantmgoyal9/winget-releaser@main
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # main
         with:
           identifier: tsunehimatoi.p2l
           version: ${{ needs.prepare.outputs.version }}

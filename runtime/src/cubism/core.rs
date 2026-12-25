@@ -210,9 +210,12 @@ mod sys_dl {
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
 
+    const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x0000_0100;
+    const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
+
     #[link(name = "kernel32")]
     extern "system" {
-        fn LoadLibraryW(lpLibFileName: *const u16) -> *mut c_void;
+        fn LoadLibraryExW(lpLibFileName: *const u16, hFile: *mut c_void, dwFlags: u32) -> *mut c_void;
         fn GetProcAddress(hModule: *mut c_void, lpProcName: *const c_char) -> *mut c_void;
         fn GetLastError() -> u32;
     }
@@ -220,8 +223,13 @@ mod sys_dl {
     pub fn open(path: &Path) -> Result<*mut c_void, String> {
         let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
         wide.push(0);
+        let flags = if path.is_absolute() {
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
+        } else {
+            LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
+        };
         unsafe {
-            let h = LoadLibraryW(wide.as_ptr());
+            let h = LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), flags);
             if h.is_null() {
                 Err(format!("Failed to load `{}` (Win32 error {})", path.display(), GetLastError()))
             } else {

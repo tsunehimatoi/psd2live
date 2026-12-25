@@ -407,9 +407,10 @@ begin
   end else
     RegDeleteKeyIncludingSubkeys(HKCU, LegacyRecordKey);
   // Windows Installer moves every file it removes into the volume's Config.Msi first, and where it cannot, the
-  // uninstall fails ("Error writing to file ...\app\*.rbf", #14). The files go here, so it only unregisters. A
-  // current-user setup cannot delete a per-machine install's files; msiexec removes them then.
-  if (P.Folder <> '') and (IsAdmin or not P.PerMachine) then begin
+  // uninstall fails ("Error writing to file ...\app\*.rbf", #14). The files go here, so it only unregisters. Only
+  // pre-delete when the privilege scope matches: never delete HKCU-recorded paths while elevated as Administrator,
+  // and a current-user setup cannot delete a per-machine install's files; msiexec removes them then.
+  if (P.Folder <> '') and ((P.PerMachine and IsAdmin) or (not P.PerMachine and not IsAdmin)) then begin
     DelTree(P.Folder + '\app', True, True, True);
     DelTree(P.Folder + '\runtime', True, True, True);
     DeleteFile(P.Folder + '\PSD2Live.exe');
@@ -470,6 +471,9 @@ begin
   end;
   if UsedShellExec then
     Started := ShellExec('runas', OtherScopeInstall.UninstallExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code)
+  else if IsAdmin and (not OtherScopeInstall.PerMachine) then
+    // Never execute an HKCU-registered (user-writable) uninstaller with Administrator privileges.
+    Started := ExecAsOriginalUser(OtherScopeInstall.UninstallExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code)
   else
     Started := Exec(OtherScopeInstall.UninstallExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
   if not Started then begin

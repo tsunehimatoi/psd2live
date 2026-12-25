@@ -85,6 +85,9 @@ internal class PluginDevSourceStore(val file: Path) {
             }
             val resolvedId = sourceId?.takeIf { it.isNotBlank() }
                 ?: if (existingByPath >= 0) entries[existingByPath].sourceId else deriveSourceId(normalized, mode)
+            require(resolvedId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")) && ".." !in resolvedId) {
+                "Invalid dev source ID: $resolvedId"
+            }
 
             if (existingByPath < 0 && entries.any { it.sourceId == resolvedId }) {
                 throw IllegalArgumentException("Dev source ID already exists: $resolvedId")
