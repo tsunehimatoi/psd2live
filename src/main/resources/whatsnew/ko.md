@@ -1,3 +1,19 @@
+## v4.1.0 · 2026-12-25
+
+### 새 기능
+
+- **네이티브 본·변형 영향·전후 분할 프리미티브**: Bone, DeformInfluence, SurfaceSlice를 공통 코어 프리미티브로 승격해 `.p2lrt` 표준 모드에서 직접 실행하고 Cubism(`.moc3` / `.cmo3`) 내보내기 시 지연 변환 또는 선택 베이크로 호환성을 유지합니다. 크로스 레이어 동기화 웨이트 브러시, 화이트박스 파라미터 재바인딩, Order 호스트/애드온 계층, 공간 앵커, 명시적 구버전 마이그레이션 및 모디파이어 깔끔한 적용 종료 경로도 추가했습니다.
+- **통합 `p2l` CLI 계열, 네이티브 Windows 런처 및 WinGet 지원**: 의존성 없는 네이티브 Windows 콘솔 런처(`p2l`, `p2l-desktop`, `p2l-cli`, `p2l-mcp`)와 설치 프로그램의 무음 PATH 등록을 추가하고, `.p2l` / `P2L_*` / `X-P2L-*` 별칭 및 `tsunehimatoi.p2l` WinGet 매니페스트 생성·검증 도구를 마련했습니다.
+- **사용자 관리 FFmpeg(PATH 자동 감지 및 온디맨드 설치)**: 기존 `-ffmpeg` 번들 Windows 패키지를 제거하고 시스템 PATH의 FFmpeg 자동 감지 및 「설정 → 파일 및 데이터」 또는 `p2l ffmpeg`(`status` / `download` / `install` / `remove`) 온디맨드 설치로 전환했습니다.
+- **`p2l-runtime` 멀티 플랫폼 GPU 가속(C ABI 1.8) 및 독립 뷰어 `p2l-player`**: 순수 Rust 런타임에 네이티브 **OpenGL 3.3 / ES 3.0**, **Direct3D 11**, **Vulkan 1.1+**, **iOS Metal** 백엔드와 Android / iOS / HarmonyOS NEXT 선택형 Cubism Host 지원을 추가했으며, 함께 사용할 수 있는 MIT 독립 경량 뷰어 `p2l-player`를 공개했습니다.
+- **새 크로스 플랫폼 앱 아이콘 및 내보내기 메뉴 재구성**: 플랫폼별 프레이밍(Windows/Linux, macOS HIG `.icns` / Dock, 풀블리드)을 갖춘 새 아이콘으로 교체하고 **파일 → 내보내기** 메뉴를 6개 카테고리로 재정비하며 MOC3/CMO3 내보내기 대화상자를 분리했습니다.
+
+### 수정 및 개선
+
+- **대형 PSD 가져오기·메시·런타임 성능 가속**: 레이어 PSD 스트리밍 읽기 및 병렬 디코딩, 아틀라스 리샘플링·밉맵 생성 병렬화, 빌드 시 D3D12 DXBC / Metal `.metallib` 사전 컴파일, `.p2lrt` 불필요 픽셀·디포머 정리 및 압축 부동소수점 코덱을 적용했습니다.
+- **Cubism·물리·`.moc3` 호환성 강화**: 단독 `.moc3` 파일을 열 때 동일 디렉터리의 `.model3.json` 및 부속 에셋을 자동 탐색하도록 개선하고, `physics3.json` 기본값 처리·다중 물리 그룹 출력 블렌딩·Y축 물리 입력·반복 파라미터 래핑 일치성을 보강했습니다.
+- **생태계 README 및 멀티 저장소 CI / Release 정비**: 4개 언어 README에 `p2l-desktop`, `p2l-cli`, `p2l-mcp`, `p2l-runtime`, `p2l-player` 전체 구성을 정리하고 `p2l-runtime` 릴리스에 Android NDK 및 iOS XCFramework 산출물을 추가했습니다.
+
 ## v4.0.0 · 2026-12-20
 
 ### 새 기능
