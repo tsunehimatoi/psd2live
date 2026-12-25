@@ -3,7 +3,6 @@ package io.github.psd2live.ui.views
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,12 +18,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.ui.components.ArtMeshPreview
+import io.github.psd2live.ui.components.ArtMeshPreviewBackdrop
 import io.github.psd2live.ui.components.IconMeshWireframe
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.theme.LocalToolColors
@@ -89,12 +89,18 @@ internal fun MaterialUsagePreview(state: PSD2LiveState, layerIds: List<String>) 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { entry ->
                         Column(Modifier.width(side), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            val image = if (model != null && entry.drawable != null) rememberMeshThumbnail(model, entry.drawable) else null
-                            Box(Modifier.size(side).clip(RoundedCornerShape(3.dp)).background(colors.checkerDark)
-                                .border(0.5.dp, colors.border, RoundedCornerShape(3.dp)), contentAlignment = Alignment.Center) {
-                                if (image != null) Image(image, entry.name, Modifier.fillMaxSize().padding(5.dp), contentScale = ContentScale.Fit)
-                                else IconMeshWireframe(colors.textMuted, Modifier.size(24.dp))
-                            }
+                            ArtMeshPreview(
+                                model = model,
+                                drawable = entry.drawable,
+                                size = side,
+                                backdrop = ArtMeshPreviewBackdrop.Checkerboard,
+                                contentPadding = 5.dp,
+                                shape = RoundedCornerShape(3.dp),
+                                border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.border),
+                                fallbackTint = colors.textMuted,
+                                fallbackIconFraction = (24f / side.value).coerceIn(0.2f, 0.5f),
+                                contentDescription = entry.name,
+                            )
                             Text(entry.name, style = typography.caption, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(entry.drawable?.id?.raw ?: tr("materials.meshPreview.pending"), style = typography.monoSmall,
                                 color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)

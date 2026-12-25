@@ -53,7 +53,6 @@ import io.github.psd2live.ui.tutorial.tutorialTarget
 import io.github.psd2live.ui.views.LiveCompositedHole
 import io.github.psd2live.ui.views.SkiaStaticLayerCache
 import io.github.psd2live.ui.views.compositeOverArgb
-import io.github.psd2live.ui.views.rememberMeshThumbnail
 import io.github.psd2live.ui.views.rememberWindowGpu
 import io.github.psd2live.ui.views.toSkiaArgb
 import io.github.psd2live.rig.model.Drawable
@@ -907,30 +906,18 @@ private fun DrawOrderHoverCard(model: RigPreviewModel, group: List<DrawableOrder
 private fun DrawOrderHoverCell(model: RigPreviewModel, entry: DrawableOrderEntry, side: Dp, showOrder: Boolean) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
-	val thumbnail = rememberMeshThumbnail(model, entry.drawable)
 	val awtColor = ComponentPalette.strong(entry.layerId)
 	val swatch = Color(awtColor.red, awtColor.green, awtColor.blue)
 	Column(modifier = Modifier.width(side), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-		Canvas(
-			modifier = Modifier
-				.size(side)
-				.background(colors.checkerDark, RoundedCornerShape(2.dp))
-				.border(
-					BorderStroke(if (entry.isSelected) 1.5.dp else 1.dp, if (entry.isSelected) colors.accent else colors.border),
-					RoundedCornerShape(2.dp),
-				),
-		) {
-			val image = thumbnail ?: return@Canvas
-			val inset = 4.dp.toPx()
-			val scale = (size.minDimension - inset * 2).coerceAtLeast(1f) / maxOf(image.width, image.height)
-			val width = (image.width * scale).roundToInt().coerceAtLeast(1)
-			val height = (image.height * scale).roundToInt().coerceAtLeast(1)
-			drawImage(
-				image,
-				dstOffset = IntOffset(((size.width - width) / 2).roundToInt(), ((size.height - height) / 2).roundToInt()),
-				dstSize = IntSize(width, height),
-			)
-		}
+		ArtMeshPreview(
+			model = model,
+			drawable = entry.drawable,
+			size = side,
+			backdrop = ArtMeshPreviewBackdrop.Checkerboard,
+			contentPadding = 4.dp,
+			shape = RoundedCornerShape(2.dp),
+			border = BorderStroke(if (entry.isSelected) 1.5.dp else 1.dp, if (entry.isSelected) colors.accent else colors.border),
+		)
 		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
 			Box(Modifier.size(6.dp).background(swatch, RoundedCornerShape(1.dp)))
 			Text(

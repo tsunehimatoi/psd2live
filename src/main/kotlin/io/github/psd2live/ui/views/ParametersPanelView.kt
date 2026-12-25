@@ -136,9 +136,10 @@ import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.IconAdd
 import io.github.psd2live.ui.components.IconChevron
 import io.github.psd2live.ui.components.IconDragHandle
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.ui.components.ArtMeshIcon
 import io.github.psd2live.ui.components.IconFolder
 import io.github.psd2live.ui.components.IconLock
-import io.github.psd2live.ui.components.IconMeshWireframe
 import io.github.psd2live.ui.components.IconParameterLink
 import io.github.psd2live.ui.components.IconPhysics
 import io.github.psd2live.ui.components.IconReset
@@ -1037,6 +1038,7 @@ internal fun ParametersListView(
 				val hover = shownKeyOwnersHover
 				if (hover != null) {
 					ParameterKeyOwnersFloat(
+						model = state.previewModel,
 						hover = hover,
 						selectedOwner = owner,
 						onHoverChange = { keyOwnersPopupHovered = it },
@@ -2965,6 +2967,7 @@ private fun ParameterNode.Group.containsParameter(ids: Set<ParameterId>): Boolea
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun ParameterKeyOwnersFloat(
+	model: RigPreviewModel?,
 	hover: ParameterKeyOwnersHover,
 	selectedOwner: ParameterKeyOwner?,
 	onHoverChange: (Boolean) -> Unit,
@@ -3069,7 +3072,12 @@ private fun ParameterKeyOwnersFloat(
 								verticalAlignment = Alignment.CenterVertically,
 								horizontalArrangement = Arrangement.spacedBy(5.dp),
 							) {
-								ParameterKeyOwnerIcon(component, if (selected) colors.accent else colors.textMuted)
+								ParameterKeyOwnerIcon(
+									model = model,
+									component = component,
+									selected = selected,
+									tint = if (selected) colors.accent else colors.textMuted,
+								)
 								Text(
 									text = component.name,
 									style = typography.body.copy(fontSize = 11.sp),
@@ -3088,10 +3096,21 @@ private fun ParameterKeyOwnersFloat(
 }
 
 @Composable
-private fun ParameterKeyOwnerIcon(component: ParameterKeyBoundComponent, tint: Color) {
+private fun ParameterKeyOwnerIcon(
+	model: RigPreviewModel?,
+	component: ParameterKeyBoundComponent,
+	selected: Boolean,
+	tint: Color,
+) {
 	val modifier = Modifier.size(12.dp)
 	when (component.kind) {
-		"mesh" -> IconMeshWireframe(tint = tint, modifier = modifier)
+		"mesh" -> ArtMeshIcon(
+			model = model,
+			drawableId = component.id,
+			size = 14.dp,
+			selected = selected,
+			fallbackTint = tint,
+		)
 		"deformer" -> when (component.subtype) {
 			"rotation" -> IconRotationDeformer(tint = tint, modifier = modifier)
 			else -> IconWarpDeformer(tint = tint, modifier = modifier)

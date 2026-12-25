@@ -115,9 +115,9 @@ import io.github.psd2live.ui.components.IconWarpDeformer
 import io.github.psd2live.ui.components.DrawOrderRuler
 import io.github.psd2live.ui.components.DrawOrderInputDialog
 import io.github.psd2live.ui.components.PanelHoverCallout
+import io.github.psd2live.ui.components.ArtMeshIcon
 import io.github.psd2live.ui.components.IconContextualWarp
 import io.github.psd2live.ui.components.IconPin
-import io.github.psd2live.ui.components.IconMeshWireframe
 import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.CanvasMode
 import io.github.psd2live.ui.state.PSD2LiveState
@@ -241,7 +241,7 @@ private const val TREE_DOT_OFFSET_DP = 7
 private const val TREE_ICON_SIZE_DP = 12
 private const val TREE_CHEVRON_WIDTH_DP = 10
 
-private enum class HierarchyIconKind { WARP, ROTATION, MESH, BONE, SURFACE_SLICE }
+private enum class HierarchyIconKind { WARP, ROTATION, BONE, SURFACE_SLICE }
 
 @Composable
 private fun HierarchyTypeIcon(
@@ -252,7 +252,6 @@ private fun HierarchyTypeIcon(
 	when (kind) {
 		HierarchyIconKind.WARP -> IconWarpDeformer(tint = tint, modifier = modifier)
 		HierarchyIconKind.ROTATION -> IconRotationDeformer(modifier = modifier, tint = tint)
-		HierarchyIconKind.MESH -> IconMeshWireframe(tint = tint, modifier = modifier)
 		HierarchyIconKind.BONE -> IconBone(tint = tint, modifier = modifier)
 		HierarchyIconKind.SURFACE_SLICE -> IconDepthSplit(tint = tint, modifier = modifier)
 	}
@@ -1869,21 +1868,24 @@ private fun HierarchyTreeList(
 						verticalAlignment = Alignment.CenterVertically,
 						horizontalArrangement = Arrangement.spacedBy(6.dp),
 					) {
-						val dragKind = if (dragItem.isDeformer) {
-							val def = deformers.find { it.id.raw == dragItem.targetId }
-								?: deformers.find { it.id.raw == dragItem.id }
-							def?.let { deformerIconKind(it) } ?: HierarchyIconKind.WARP
-						} else {
-							HierarchyIconKind.MESH
-						}
 						if (isClipDrop && isValid) {
 							if (treeDragState.hoverInvertMask) IconInvertMask(Modifier.size(11.dp), colors.warning)
 							else IconClipMask(Modifier.size(11.dp), colors.accent)
-						} else {
+						} else if (dragItem.isDeformer) {
+							val def = deformers.find { it.id.raw == dragItem.targetId }
+								?: deformers.find { it.id.raw == dragItem.id }
+							val dragKind = def?.let { deformerIconKind(it) } ?: HierarchyIconKind.WARP
 							HierarchyTypeIcon(
 								kind = dragKind,
-								tint = if (dragItem.isDeformer) colors.accent else colors.textPrimary,
+								tint = colors.accent,
 								modifier = Modifier.size(11.dp),
+							)
+						} else {
+							ArtMeshIcon(
+								model = model,
+								drawableId = dragItem.objectId,
+								size = 14.dp,
+								fallbackTint = colors.textPrimary,
 							)
 						}
 						Text(
@@ -2742,13 +2744,24 @@ internal fun DrawableTreeItem(
 				.padding(start = startX, end = 6.dp),
 			verticalAlignment = Alignment.CenterVertically,
 		) {
-			// 1. Drawable / ArtMesh type icon (aligned with deformer icons)
-			Spacer(Modifier.width(1.dp))
-			if (reference != null) IconReferenceImage(if (isLayerSelected) colors.selectionText else colors.accent, 12.dp)
-			else HierarchyTypeIcon(kind = HierarchyIconKind.MESH, tint = Color(layerDotAwt.red, layerDotAwt.green, layerDotAwt.blue))
-
-			// 2. 14dp slot aligned with deformer chevron (clean alignment; mask editing lives on the right tag & clickable arrow)
-			Spacer(Modifier.width(14.dp))
+			// 1. Drawable / ArtMesh preview icon (14dp centered at 7dp, aligned with 12dp deformer icons + 1dp spacer)
+			if (reference != null) {
+				Spacer(Modifier.width(1.dp))
+				IconReferenceImage(if (isLayerSelected) colors.selectionText else colors.accent, 12.dp)
+				// 2. 14dp slot aligned with deformer chevron
+				Spacer(Modifier.width(14.dp))
+			} else {
+				ArtMeshIcon(
+					model = model,
+					drawable = drawable,
+					size = 14.dp,
+					selected = isLayerSelected,
+					alpha = if (isEffectiveVisible) 1f else 0.45f,
+					fallbackTint = Color(layerDotAwt.red, layerDotAwt.green, layerDotAwt.blue),
+				)
+				// 2. 13dp slot keeps text aligned at the exact same 27dp X as deformers & reference rows
+				Spacer(Modifier.width(13.dp))
+			}
 
 			val nameColor = when {
 				!isEffectiveVisible -> colors.textDisabled

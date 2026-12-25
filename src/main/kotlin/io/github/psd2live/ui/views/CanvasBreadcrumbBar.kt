@@ -48,13 +48,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.ui.CanvasEditor
 import io.github.psd2live.ui.EditHierarchyMode
+import io.github.psd2live.ui.components.ArtMeshIcon
 import io.github.psd2live.ui.components.GridIcon
-import io.github.psd2live.ui.components.IconMeshWireframe
 import io.github.psd2live.ui.components.IconRotationDeformer
 import io.github.psd2live.ui.components.IconWarpDeformer
 import io.github.psd2live.ui.components.Text
@@ -363,7 +364,8 @@ internal fun BoxScope.CanvasBreadcrumbBarOverlay(
 		enter = slideInVertically(tween(Motion.Expand, easing = FastOutSlowInEasing)) { -it } + fadeIn(tween(Motion.Fold)),
 		exit = slideOutVertically(tween(Motion.Instant, easing = FastOutLinearInEasing)) { -it } + fadeOut(tween(Motion.Instant)),
 	) {
-		val activeRig = rig ?: return@AnimatedVisibility
+		val activeModel = state.previewModel ?: return@AnimatedVisibility
+		val activeRig = activeModel.rig
 		val activeChain = shownChain ?: return@AnimatedVisibility
 		SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
 			val loose = Constraints(maxHeight = constraints.maxHeight)
@@ -373,6 +375,7 @@ internal fun BoxScope.CanvasBreadcrumbBarOverlay(
 
 			val full = subcompose(false) {
 				BreadcrumbBarContent(
+					model = activeModel,
 					editor = editor,
 					chain = activeChain,
 					puppet = activeRig.puppet,
@@ -387,6 +390,7 @@ internal fun BoxScope.CanvasBreadcrumbBarOverlay(
 			val chosen = if (full.maxOf { it.width } <= room) full else {
 				subcompose(true) {
 					BreadcrumbBarContent(
+						model = activeModel,
 						editor = editor,
 						chain = activeChain,
 						puppet = activeRig.puppet,
@@ -413,6 +417,7 @@ internal fun BoxScope.CanvasBreadcrumbBarOverlay(
 
 @Composable
 private fun BreadcrumbBarContent(
+	model: RigPreviewModel,
 	editor: CanvasEditor,
 	chain: BreadcrumbChain,
 	puppet: PuppetModel,
@@ -434,6 +439,7 @@ private fun BreadcrumbBarContent(
 			if (index > 0) BreadcrumbSeparator()
 			val isLeaf = node.id == leafId
 			BreadcrumbNodeChip(
+				model = model,
 				node = node,
 				isLeaf = isLeaf,
 				extraCount = if (isLeaf) chain.extraSelectionCount else 0,
@@ -468,6 +474,7 @@ private fun BreadcrumbBarContent(
 		if (collapsed.collapsed.isNotEmpty()) {
 			BreadcrumbSeparator()
 			BreadcrumbOverflowChip(
+				model = model,
 				nodes = collapsed.collapsed,
 				enabled = !editor.busy,
 				onSelect = { node ->
@@ -482,6 +489,7 @@ private fun BreadcrumbBarContent(
 			BreadcrumbSeparator()
 			val isLeaf = node.id == leafId
 			BreadcrumbNodeChip(
+				model = model,
 				node = node,
 				isLeaf = isLeaf,
 				extraCount = if (isLeaf) chain.extraSelectionCount else 0,
@@ -517,6 +525,7 @@ private fun BreadcrumbBarContent(
 
 @Composable
 private fun BreadcrumbNodeChip(
+	model: RigPreviewModel,
 	node: BreadcrumbNode,
 	isLeaf: Boolean,
 	extraCount: Int,
@@ -605,7 +614,13 @@ private fun BreadcrumbNodeChip(
 						.padding(start = Spacing.Margin, end = if (childrenProvider != null) Spacing.Gap else Spacing.Margin),
 					verticalAlignment = Alignment.CenterVertically,
 				) {
-					BreadcrumbKindIcon(node.kind, tint)
+					BreadcrumbKindIcon(
+						kind = node.kind,
+						tint = tint,
+						model = model,
+						drawableId = if (node.kind == BreadcrumbNodeKind.MESH) node.id else null,
+						selected = isLeaf,
+					)
 					Spacer(Modifier.width(Spacing.Gap))
 					Text(
 						text = displayText,
@@ -674,6 +689,9 @@ private fun BreadcrumbNodeChip(
 								BreadcrumbKindIcon(
 									kind = child.kind,
 									tint = if (child.isCurrentPath) colors.accent else iconTint,
+									model = model,
+									drawableId = if (child.kind == BreadcrumbNodeKind.MESH) child.id else null,
+									selected = child.isCurrentPath,
 								)
 							},
 						)
@@ -686,6 +704,7 @@ private fun BreadcrumbNodeChip(
 
 @Composable
 private fun BreadcrumbOverflowChip(
+	model: RigPreviewModel,
 	nodes: List<BreadcrumbNode>,
 	enabled: Boolean,
 	onSelect: (BreadcrumbNode) -> Unit,
@@ -755,7 +774,14 @@ private fun BreadcrumbOverflowChip(
 						onSelect(ancestor)
 					},
 					bar = false,
-					icon = { iconTint -> BreadcrumbKindIcon(ancestor.kind, iconTint) },
+					icon = { iconTint ->
+						BreadcrumbKindIcon(
+							kind = ancestor.kind,
+							tint = iconTint,
+							model = model,
+							drawableId = if (ancestor.kind == BreadcrumbNodeKind.MESH) ancestor.id else null,
+						)
+					},
 				)
 			}
 		}
@@ -771,10 +797,22 @@ private fun BreadcrumbSeparator() {
 }
 
 @Composable
-private fun BreadcrumbKindIcon(kind: BreadcrumbNodeKind, tint: Color) {
+private fun BreadcrumbKindIcon(
+	kind: BreadcrumbNodeKind,
+	tint: Color,
+	model: RigPreviewModel? = null,
+	drawableId: String? = null,
+	selected: Boolean = false,
+) {
 	when (kind) {
 		BreadcrumbNodeKind.WARP -> IconWarpDeformer(tint = tint, modifier = Modifier.size(12.dp))
 		BreadcrumbNodeKind.ROTATION -> IconRotationDeformer(modifier = Modifier.size(12.dp), tint = tint)
-		BreadcrumbNodeKind.MESH -> IconMeshWireframe(tint = tint, modifier = Modifier.size(12.dp))
+		BreadcrumbNodeKind.MESH -> ArtMeshIcon(
+			model = model,
+			drawableId = drawableId,
+			size = 14.dp,
+			selected = selected,
+			fallbackTint = tint,
+		)
 	}
 }

@@ -3885,7 +3885,6 @@ private fun CanvasPickMenuOverlay(
     val typography = LocalToolTypography.current
     val model = editor.state.previewModel
     val itemShape = RoundedCornerShape(4.dp)
-    val thumbShape = RoundedCornerShape(4.dp)
 
     PressMenu(
         expanded = true,
@@ -3946,66 +3945,22 @@ private fun CanvasPickMenuOverlay(
             ) {
                 when (candidate.kind) {
                     PickCandidateKind.MESH -> {
-                        val drawable = remember(model, candidate.pick.layerId, candidate.id) {
+                        val drawableId = remember(model, candidate.pick.layerId, candidate.id) {
                             model?.let { m ->
                                 val layerId = candidate.pick.layerId
-                                val drawableId = layerId?.let { lid ->
+                                layerId?.let { lid ->
                                     m.rig.ownLayerIdByDrawableId.entries.firstOrNull { it.value == lid }?.key
                                         ?: m.rig.layerIdByDrawableId.entries.firstOrNull { it.value == lid }?.key
-                                } ?: candidate.id
-                                m.rig.puppet.drawables.firstOrNull { it.id.raw == drawableId }
-                            }
-                        }
-                        val thumbnail = if (model != null && drawable != null) rememberMeshThumbnail(model, drawable) else null
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(thumbShape)
-                                .border(
-                                    0.5.dp,
-                                    if (isSelected) colors.accent.copy(alpha = 0.65f) else colors.border.copy(alpha = 0.55f),
-                                    thumbShape,
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (thumbnail != null) {
-                                Canvas(Modifier.fillMaxSize()) {
-                                    // Subtle checkerboard backing for transparent ArtMesh rasters.
-                                    val cell = (size.minDimension / 4f).coerceAtLeast(3f)
-                                    val cols = ceil(size.width / cell).toInt()
-                                    val rows = ceil(size.height / cell).toInt()
-                                    for (r in 0 until rows) {
-                                        for (c in 0 until cols) {
-                                            drawRect(
-                                                color = if ((r + c) % 2 == 0) colors.checkerLight else colors.checkerDark,
-                                                topLeft = Offset(c * cell, r * cell),
-                                                size = Size(cell, cell),
-                                            )
-                                        }
-                                    }
-                                    val pad = 1.dp.toPx()
-                                    val avail = (size.minDimension - pad * 2f).coerceAtLeast(1f)
-                                    val scale = avail / maxOf(thumbnail.width, thumbnail.height).coerceAtLeast(1)
-                                    val dstW = (thumbnail.width * scale).roundToInt().coerceAtLeast(1)
-                                    val dstH = (thumbnail.height * scale).roundToInt().coerceAtLeast(1)
-                                    drawImage(
-                                        image = thumbnail,
-                                        dstOffset = IntOffset(
-                                            ((size.width - dstW) / 2f).roundToInt(),
-                                            ((size.height - dstH) / 2f).roundToInt(),
-                                        ),
-                                        dstSize = IntSize(dstW, dstH),
-                                    )
                                 }
-                            } else {
-                                Box(
-                                    modifier = Modifier.fillMaxSize().background(colors.panelElevated),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    IconMeshWireframe(modifier = Modifier.size(13.dp), tint = iconTint)
-                                }
-                            }
+                            } ?: candidate.id
                         }
+                        ArtMeshIcon(
+                            model = model,
+                            drawableId = drawableId,
+                            size = 22.dp,
+                            selected = isSelected,
+                            fallbackTint = iconTint,
+                        )
                     }
                     PickCandidateKind.WARP -> {
                         Box(

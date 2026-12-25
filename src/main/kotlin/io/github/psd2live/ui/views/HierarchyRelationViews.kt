@@ -56,6 +56,8 @@ import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.ui.components.AppMenuHeader
 import io.github.psd2live.ui.components.AppMenuItem
 import io.github.psd2live.ui.components.AppMenuPanel
+import io.github.psd2live.ui.components.ArtMeshPreview
+import io.github.psd2live.ui.components.ArtMeshPreviewBackdrop
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.GridIcon
@@ -1005,10 +1007,6 @@ internal fun HierarchyRelationHoverPreview(
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
-	val fromDrawable = model.rig.puppet.drawables.firstOrNull { it.id.raw == hover.fromId }
-	val toDrawable = model.rig.puppet.drawables.firstOrNull { it.id.raw == hover.toId }
-	val fromThumb = fromDrawable?.let { rememberMeshThumbnail(model, it) }
-	val toThumb = toDrawable?.let { rememberMeshThumbnail(model, it) }
 
 	val accent = when (hover.kind) {
 		GutterEdgeKind.MASK -> if (hover.inverted) colors.warning else colors.accent
@@ -1055,8 +1053,9 @@ internal fun HierarchyRelationHoverPreview(
 			horizontalArrangement = Arrangement.spacedBy(6.dp),
 		) {
 			RelationThumbTile(
+				model = model,
+				drawableId = hover.fromId,
 				name = relations.nameOf(hover.fromId),
-				thumb = fromThumb,
 				borderColor = colors.border,
 				modifier = Modifier.weight(1f),
 			)
@@ -1066,8 +1065,9 @@ internal fun HierarchyRelationHoverPreview(
 				color = accent,
 			)
 			RelationThumbTile(
+				model = model,
+				drawableId = hover.toId,
 				name = relations.nameOf(hover.toId),
-				thumb = toThumb,
 				borderColor = accent.copy(alpha = 0.75f),
 				modifier = Modifier.weight(1f),
 			)
@@ -1085,8 +1085,9 @@ internal fun HierarchyRelationHoverPreview(
 
 @Composable
 private fun RelationThumbTile(
+	model: RigPreviewModel,
+	drawableId: String,
 	name: String,
-	thumb: androidx.compose.ui.graphics.ImageBitmap?,
 	borderColor: Color,
 	modifier: Modifier = Modifier,
 ) {
@@ -1097,26 +1098,16 @@ private fun RelationThumbTile(
 		horizontalAlignment = Alignment.CenterHorizontally,
 		verticalArrangement = Arrangement.spacedBy(3.dp),
 	) {
-		Box(
-			modifier = Modifier
-				.size(84.dp)
-				.background(colors.checkerDark, RoundedCornerShape(3.dp))
-				.border(BorderStroke(1.dp, borderColor), RoundedCornerShape(3.dp)),
-			contentAlignment = Alignment.Center,
-		) {
-			if (thumb != null) {
-				Canvas(Modifier.size(76.dp)) {
-					val scale = minOf(size.width / thumb.width.coerceAtLeast(1), size.height / thumb.height.coerceAtLeast(1))
-					val w = (thumb.width * scale).roundToInt().coerceAtLeast(1)
-					val h = (thumb.height * scale).roundToInt().coerceAtLeast(1)
-					drawImage(
-						thumb,
-						dstOffset = IntOffset(((size.width - w) / 2f).roundToInt(), ((size.height - h) / 2f).roundToInt()),
-						dstSize = IntSize(w, h),
-					)
-				}
-			}
-		}
+		ArtMeshPreview(
+			model = model,
+			drawableId = drawableId,
+			size = 84.dp,
+			backdrop = ArtMeshPreviewBackdrop.Checkerboard,
+			contentPadding = 4.dp,
+			shape = RoundedCornerShape(3.dp),
+			border = BorderStroke(1.dp, borderColor),
+			contentDescription = name,
+		)
 		Text(
 			text = name,
 			style = typography.caption.copy(fontSize = 10.sp),

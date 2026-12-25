@@ -61,10 +61,11 @@ import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.CompactDropdown
 import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.CompactToggleChip
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.ui.components.ArtMeshIcon
 import io.github.psd2live.ui.components.IconBone
 import io.github.psd2live.ui.components.IconChevron
 import io.github.psd2live.ui.components.IconClose
-import io.github.psd2live.ui.components.IconMeshWireframe
 import io.github.psd2live.ui.components.IconTrash
 import io.github.psd2live.ui.state.CanvasMode
 import io.github.psd2live.ui.state.PSD2LiveState
@@ -284,8 +285,10 @@ internal fun SkeletonTreeView(state: PSD2LiveState, viewModel: PSD2LiveViewModel
 				bone.drawableIds.forEachIndexed { index, id ->
 					val layerId = rig?.layerIdByDrawableId?.get(id) ?: id
 					MeshRow(
+						model = state.previewModel,
 						spec = shown,
 						bone = bone,
+						drawableId = id,
 						name = drawableNames[id] ?: id,
 						isLast = index == bone.drawableIds.lastIndex && !hasChildBones,
 						selected = layerId in selectedLayers,
@@ -443,8 +446,10 @@ private fun BoneRow(
 /** A mesh bound to [bone], one level under it, in the bone's color; picks its layer, or unbinds while editing. */
 @Composable
 private fun MeshRow(
+	model: RigPreviewModel?,
 	spec: SkeletonSpec,
 	bone: SkeletonBone,
+	drawableId: String,
 	name: String,
 	isLast: Boolean,
 	selected: Boolean,
@@ -476,9 +481,15 @@ private fun MeshRow(
 			.padding(start = (BASE_PADDING_DP + depth * INDENT_STEP_DP).dp, end = 6.dp),
 		verticalAlignment = Alignment.CenterVertically,
 	) {
-		Spacer(Modifier.width(1.dp))
-		IconMeshWireframe(tint = color, modifier = Modifier.size(ICON_SIZE_DP.dp))
-		Spacer(Modifier.width((CHEVRON_WIDTH_DP + 4).dp))
+		ArtMeshIcon(
+			model = model,
+			drawableId = drawableId,
+			size = 14.dp,
+			borderColor = color.copy(alpha = 0.75f),
+			selected = selected,
+			fallbackTint = color,
+		)
+		Spacer(Modifier.width((CHEVRON_WIDTH_DP + 3).dp))
 		Text(
 			name,
 			modifier = Modifier.weight(1f),
