@@ -8,6 +8,8 @@ on:
       - 'README*.md'
       - 'CONTRIBUTING.md'
       - 'SECURITY.md'
+      - 'packaging/runtime-dist/README.md.in'
+      - 'runtime/bindings/README.md'
       - '.github/scripts/check_docs.py'
   pull_request:
     branches: [master, main]
@@ -16,6 +18,8 @@ on:
       - 'README*.md'
       - 'CONTRIBUTING.md'
       - 'SECURITY.md'
+      - 'packaging/runtime-dist/README.md.in'
+      - 'runtime/bindings/README.md'
       - '.github/scripts/check_docs.py'
   workflow_dispatch:
 
@@ -28,8 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Check 4-language doc parity and relative links

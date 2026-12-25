@@ -2,9 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p2l-runtime-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   audit-and-test:
@@ -17,17 +24,20 @@ jobs:
         include:
           - name: Linux x86_64
             runner: ubuntu-22.04
+            extra_targets: wasm32-unknown-unknown,aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
           - name: Windows x64
             runner: windows-latest
+            extra_targets: wasm32-unknown-unknown
           - name: macOS arm64
             runner: macos-15
+            extra_targets: wasm32-unknown-unknown,aarch64-apple-ios,aarch64-apple-ios-sim
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: ${{ matrix.extra_targets }}
 
       - uses: Swatinem/rust-cache@v2
 
@@ -43,28 +53,44 @@ jobs:
           test -f LICENSE
           grep -q "MIT License" LICENSE
 
+      - name: Check --no-default-features
+        run: cargo check --locked --lib --no-default-features
+
       - name: Test default (pure .p2lrt)
         shell: bash
         run: |
           if [[ "${{ runner.os }}" == "Windows" ]]; then
-            cargo test --release -- --test-threads=1
+            cargo test --locked --release -- --test-threads=1
           else
-            cargo test --release
+            cargo test --locked --release
           fi
 
       - name: Test optional cubism-host feature
         shell: bash
         run: |
           if [[ "${{ runner.os }}" == "Windows" ]]; then
-            cargo test --release --features cubism-host -- --test-threads=1
+            cargo test --locked --release --features cubism-host -- --test-threads=1
           else
-            cargo test --release --features cubism-host
+            cargo test --locked --release --features cubism-host
           fi
 
       - name: Check WASM builds (both variants)
         run: |
-          cargo build --release --lib --target wasm32-unknown-unknown
-          cargo build --release --lib --target wasm32-unknown-unknown --features cubism-host
+          cargo build --locked --release --lib --target wasm32-unknown-unknown
+          cargo build --locked --release --lib --target wasm32-unknown-unknown --features cubism-host
+
+      - name: Check Android cross-compile targets (ABI 1.8)
+        if: runner.os == 'Linux'
+        run: |
+          cargo check --locked --lib --target aarch64-linux-android --features cubism-host
+          cargo check --locked --lib --target armv7-linux-androideabi --features cubism-host
+          cargo check --locked --lib --target x86_64-linux-android --features cubism-host
+
+      - name: Check iOS Metal cross-compile targets (ABI 1.8)
+        if: runner.os == 'macOS'
+        run: |
+          cargo check --locked --lib --target aarch64-apple-ios --features cubism-host
+          cargo check --locked --lib --target aarch64-apple-ios-sim --features cubism-host
 
       - name: Check Godot 4 GDExtension build (both variants)
         working-directory: godot

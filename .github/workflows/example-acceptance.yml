@@ -13,16 +13,16 @@ jobs:
       PSD2LIVE_TOOLS: '1'
       PSD2LIVE_GOLDEN_LABEL: acceptance
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Set up JDK 25 (JetBrains Runtime)
         uses: ./.github/actions/setup-jbr
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
       - name: Cache pinned assets
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/example-assets
           key: example-assets-${{ hashFiles('tools/examples/fixtures.lock.json') }}
@@ -36,7 +36,7 @@ jobs:
         run: python tools/examples/check_report.py
       - name: Upload reports and exports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: example-acceptance
           retention-days: 14

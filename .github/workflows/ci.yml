@@ -40,10 +40,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -57,7 +57,7 @@ jobs:
         uses: ./.github/actions/setup-jbr
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       # The x64 images come with Rust; the arm64 ones may not.
       - name: Set up Rust (arm64)
@@ -83,6 +83,15 @@ jobs:
         run: |
           rustc --edition=2021 --test runtime/godot/src/shaders.rs -o "$RUNNER_TEMP/shader-tests"
           "$RUNNER_TEMP/shader-tests"
+
+      - name: Audit MIT p2l-runtime distribution staging
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          MAJOR=$(grep -E '^#define P2L_ABI_VERSION_MAJOR ' runtime/include/p2l_runtime.h | awk '{print $3}')
+          MINOR=$(grep -E '^#define P2L_ABI_VERSION_MINOR ' runtime/include/p2l_runtime.h | awk '{print $3}')
+          python3 .github/scripts/sync_runtime_dist.py \
+            --version "${MAJOR}.${MINOR}.0" \
+            --out "$RUNNER_TEMP/p2l-runtime-audit"
 
       - name: Test and package application
         shell: bash
@@ -125,7 +134,7 @@ jobs:
 
       - name: Upload test results on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results-${{ matrix.os }}
           retention-days: 7
@@ -154,18 +163,18 @@ jobs:
             # Keep the complete suite and packaging checks; allow their measured cold-build cost.
             timeout_minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/package-macos
         id: package
         with:
           architecture: ${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-${{ matrix.arch }}
           path: ${{ steps.package.outputs.dmg }}
           retention-days: 7
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: macos-test-results-${{ matrix.arch }}

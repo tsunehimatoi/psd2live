@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version without leading v (e.g. 1.7.0)"
+        description: "Version without leading v (e.g. 1.8.0)"
         required: true
         type: string
       prerelease:
@@ -19,6 +19,7 @@ on:
 permissions:
   contents: write
   id-token: write
+  attestations: write
 
 concurrency:
   group: p2l-runtime-release-${{ github.event.inputs.version || github.ref_name }}
@@ -33,7 +34,7 @@ jobs:
       tag: ${{ steps.ver.outputs.tag }}
       prerelease: ${{ steps.ver.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Resolve and validate version
         id: ver
         shell: bash
@@ -158,7 +159,7 @@ jobs:
             variant_suffix: "-cubism-host"
             features: "--features cubism-host"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -189,9 +190,9 @@ jobs:
           sed "s/@VERSION@/${VERSION}/g" pkg-config/p2l_runtime.pc.in > "$STAGE/lib/pkgconfig/p2l_runtime.pc"
 
           if [[ "$TARGET" == "universal" ]]; then
-            cargo test --release $FEATURES
-            cargo build --release --lib --target aarch64-apple-darwin $FEATURES
-            cargo build --release --lib --target x86_64-apple-darwin $FEATURES
+            cargo test --locked --release $FEATURES
+            cargo build --locked --release --lib --target aarch64-apple-darwin $FEATURES
+            cargo build --locked --release --lib --target x86_64-apple-darwin $FEATURES
             lipo -create target/aarch64-apple-darwin/release/libp2l_runtime.dylib target/x86_64-apple-darwin/release/libp2l_runtime.dylib -output "$STAGE/lib/libp2l_runtime.dylib"
             lipo -create target/aarch64-apple-darwin/release/libp2l_runtime.a target/x86_64-apple-darwin/release/libp2l_runtime.a -output "$STAGE/lib/libp2l_runtime.a"
             install_name_tool -id "@rpath/libp2l_runtime.dylib" "$STAGE/lib/libp2l_runtime.dylib"
@@ -203,12 +204,12 @@ jobs:
           else
             if [[ "$ARCH_NAME" != "arm64" || "$OS_NAME" != "windows" ]]; then
               if [[ "$OS_NAME" == "windows" ]]; then
-                cargo test --release --target "$TARGET" $FEATURES -- --test-threads=1
+                cargo test --locked --release --target "$TARGET" $FEATURES -- --test-threads=1
               else
-                cargo test --release --target "$TARGET" $FEATURES
+                cargo test --locked --release --target "$TARGET" $FEATURES
               fi
             fi
-            cargo build --release --lib --target "$TARGET" $FEATURES
+            cargo build --locked --release --lib --target "$TARGET" $FEATURES
             (cd godot && cargo build --release --target "$TARGET" $FEATURES)
 
             if [[ "$OS_NAME" == "windows" ]]; then
@@ -232,7 +233,7 @@ jobs:
             tar -czf "dist/archives/p2lrt-sdk-v${VERSION}-${PLATFORM}${SUFFIX}.tar.gz" -C dist "p2lrt-sdk-v${VERSION}-${PLATFORM}${SUFFIX}"
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: native-${{ matrix.platform }}-${{ matrix.variant_name }}
           path: |
@@ -241,13 +242,125 @@ jobs:
             dist/unity/*
           if-no-files-found: error
 
+  build-android:
+    name: Build Android (arm64-v8a / armeabi-v7a / x86_64)
+    needs: prepare
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - name: Build Android libraries (both variants)
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          mkdir -p dist/archives
+
+          for variant in p2lrt cubism-host; do
+            suffix=""; extra=()
+            if [[ "$variant" == "cubism-host" ]]; then
+              suffix="-cubism-host"
+              extra=(--features cubism-host)
+            fi
+            rm -rf target/android
+            bash ./build_android.sh --locked "${extra[@]}"
+
+            STAGE="dist/p2lrt-android-v${VERSION}${suffix}"
+            mkdir -p "$STAGE/include" "$STAGE/libs" "dist/unity-android-${variant}"
+            cp include/p2l_runtime.h "$STAGE/include/"
+            cp LICENSE THIRD_PARTY_NOTICES.md "$STAGE/"
+            cp -r target/android/* "$STAGE/libs/"
+            cp -r target/android/* "dist/unity-android-${variant}/"
+            tar -czf "dist/archives/p2lrt-android-v${VERSION}${suffix}.tar.gz" -C dist "p2lrt-android-v${VERSION}${suffix}"
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mobile-android
+          path: |
+            dist/archives/*
+            dist/unity-android-p2lrt/**
+            dist/unity-android-cubism-host/**
+          if-no-files-found: error
+
+  build-ios:
+    name: Build iOS XCFramework (device + simulator)
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ios
+
+      - name: Build iOS static libraries & XCFramework (both variants)
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/archives
+
+          for variant in p2lrt cubism-host; do
+            suffix=""; extra=()
+            if [[ "$variant" == "cubism-host" ]]; then
+              suffix="-cubism-host"
+              extra=(--features cubism-host)
+            fi
+            cargo build --locked --release --lib --target aarch64-apple-ios "${extra[@]}"
+            cargo build --locked --release --lib --target aarch64-apple-ios-sim "${extra[@]}"
+
+            STAGE="dist/p2lrt-ios-v${VERSION}${suffix}"
+            HEADERS="dist/ios-headers-${variant}"
+            rm -rf "$STAGE" "$HEADERS"
+            mkdir -p "$STAGE" "$HEADERS" "dist/unity-ios-${variant}"
+            cp include/p2l_runtime.h "$HEADERS/"
+            cp LICENSE THIRD_PARTY_NOTICES.md "$STAGE/"
+            cp target/aarch64-apple-ios/release/libp2l_runtime.a "dist/unity-ios-${variant}/libp2l_runtime.a"
+
+            xcodebuild -create-xcframework \
+              -library target/aarch64-apple-ios/release/libp2l_runtime.a -headers "$HEADERS" \
+              -library target/aarch64-apple-ios-sim/release/libp2l_runtime.a -headers "$HEADERS" \
+              -output "$STAGE/P2lRuntime.xcframework"
+
+            tar -czf "dist/archives/p2lrt-ios-v${VERSION}${suffix}.tar.gz" -C dist "p2lrt-ios-v${VERSION}${suffix}"
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mobile-ios
+          path: |
+            dist/archives/*
+            dist/unity-ios-p2lrt/*
+            dist/unity-ios-cubism-host/*
+          if-no-files-found: error
+
   build-wasm:
     name: Build Web / WASM
     needs: prepare
     runs-on: ubuntu-22.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -265,10 +378,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/web
-          cargo build --release --lib --target wasm32-unknown-unknown
+          cargo build --locked --release --lib --target wasm32-unknown-unknown
           cp target/wasm32-unknown-unknown/release/p2l_runtime.wasm dist/web/p2l_runtime.wasm
 
-          cargo build --release --lib --target wasm32-unknown-unknown --features cubism-host
+          cargo build --locked --release --lib --target wasm32-unknown-unknown --features cubism-host
           cp target/wasm32-unknown-unknown/release/p2l_runtime.wasm dist/web/p2l_runtime_cubism_host.wasm
 
           cp web/p2l.js web/index.d.ts LICENSE THIRD_PARTY_NOTICES.md README.md dist/web/
@@ -276,7 +389,7 @@ jobs:
 
           tar -czf "dist/p2lrt-web-v${VERSION}.tar.gz" -C dist/web .
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web-dist
           path: |
@@ -286,14 +399,14 @@ jobs:
 
   publish:
     name: Assemble & Publish
-    needs: [prepare, build-native, build-wasm]
+    needs: [prepare, build-native, build-android, build-ios, build-wasm]
     runs-on: ubuntu-22.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: ${{ runner.temp }}/p2l-artifacts
 
@@ -309,7 +422,7 @@ jobs:
           rm -rf "$STAGE_DIR" "$RELEASE_DIR"
           mkdir -p "$STAGE_DIR" "$RELEASE_DIR"
 
-          # 1. Copy C SDK archives & Web archive
+          # 1. Copy C/Mobile SDK archives & Web archive
           find "$ARTIFACTS_DIR" -path '*/archives/*' -type f -exec cp {} "$RELEASE_DIR/" \;
           cp "$ARTIFACTS_DIR/web-dist/p2lrt-web-v${VERSION}.tar.gz" "$RELEASE_DIR/"
 
@@ -328,12 +441,17 @@ jobs:
             (cd "$STAGE_DIR/godot-${variant}" && zip -rq "$RELEASE_DIR/p2lrt-godot-v${VERSION}${suffix}.zip" addons)
           done
 
-          # 3. Package Unity UPM tarballs (standard + cubism-host)
+          # 3. Package Unity UPM tarballs (standard + cubism-host, incl. Android & iOS)
           for variant in p2lrt cubism-host; do
             suffix=""; [[ "$variant" == "cubism-host" ]] && suffix="-cubism-host"
             udir="$STAGE_DIR/unity-${variant}/package"
-            mkdir -p "$udir/Runtime/Scripts" "$udir/Runtime/Plugins/Windows/x86_64" "$udir/Runtime/Plugins/Windows/arm64" \
-                     "$udir/Runtime/Plugins/Linux/x86_64" "$udir/Runtime/Plugins/Linux/arm64" "$udir/Runtime/Plugins/macOS" "$udir/Editor"
+            mkdir -p "$udir/Runtime/Scripts" \
+                     "$udir/Runtime/Plugins/Windows/x86_64" "$udir/Runtime/Plugins/Windows/arm64" \
+                     "$udir/Runtime/Plugins/Linux/x86_64" "$udir/Runtime/Plugins/Linux/arm64" \
+                     "$udir/Runtime/Plugins/macOS" \
+                     "$udir/Runtime/Plugins/Android/libs" \
+                     "$udir/Runtime/Plugins/iOS" \
+                     "$udir/Editor"
             sed "s/@VERSION@/${VERSION}/g" bindings/unity/package.json > "$udir/package.json"
             cp LICENSE THIRD_PARTY_NOTICES.md "$udir/"
             cp bindings/csharp/P2lNative.cs bindings/csharp/P2l.cs bindings/unity/P2LCharacter.cs "$udir/Runtime/Scripts/"
@@ -344,6 +462,8 @@ jobs:
             cp "$ARTIFACTS_DIR/native-linux-x86_64-${variant}/unity/libp2l_runtime.so" "$udir/Runtime/Plugins/Linux/x86_64/"
             cp "$ARTIFACTS_DIR/native-linux-aarch64-${variant}/unity/libp2l_runtime.so" "$udir/Runtime/Plugins/Linux/arm64/"
             cp "$ARTIFACTS_DIR/native-macos-universal-${variant}/unity/libp2l_runtime.dylib" "$udir/Runtime/Plugins/macOS/"
+            cp -r "$ARTIFACTS_DIR/mobile-android/unity-android-${variant}/"* "$udir/Runtime/Plugins/Android/libs/"
+            cp "$ARTIFACTS_DIR/mobile-ios/unity-ios-${variant}/libp2l_runtime.a" "$udir/Runtime/Plugins/iOS/"
             tar -czf "$RELEASE_DIR/com.psd2live.runtime-${VERSION}${suffix}.tgz" -C "$STAGE_DIR/unity-${variant}" package
           done
 
@@ -355,6 +475,11 @@ jobs:
 
           # 5. Checksums
           (cd "$RELEASE_DIR" && sha256sum * > SHA256SUMS.txt)
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ runner.temp }}/p2l-release-assets/*
 
       - name: Update Unity UPM branch (upm + upm-v<version>)
         shell: bash
@@ -386,12 +511,14 @@ jobs:
           RELEASE_DIR: ${{ runner.temp }}/p2l-release-assets
         run: |
           set -euo pipefail
-          NOTES="PSD2Live runtime \`${TAG}\` (MIT License).
+          NOTES="PSD2Live runtime \`${TAG}\` (MIT License, C ABI 1.8 — native Direct3D 12 / Direct3D 11 / Metal / OpenGL 3.3 & ES 3.0 / Vulkan 1.1+ / Software renderers).
 
           Includes both **standard pure \`.p2lrt\`** and optional **\`-cubism-host\`** (dynamic-loading hooks only; no Cubism SDK binaries bundled) packages for:
           - C/C++ SDKs (Windows x64/arm64, macOS universal2, Linux x86_64/aarch64)
+          - Android NDK libraries (\`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`)
+          - iOS \`P2lRuntime.xcframework\` (device + simulator, native Metal support)
           - Godot 4.3+ GDExtension Addon
-          - Unity UPM (\`com.psd2live.runtime\`, also available via \`#upm\` / \`#upm-v${VERSION}\`)
+          - Unity UPM (\`com.psd2live.runtime\`, incl. Desktop + Android + iOS, also available via \`#upm\` / \`#upm-v${VERSION}\`)
           - WebAssembly + WebGL player (\`p2lrt-web-v${VERSION}.tar.gz\`)"
 
           PRE_FLAG=""
@@ -404,7 +531,7 @@ jobs:
 
       - name: Publish to npm via OIDC Trusted Publishing (when vars.ENABLE_NPM_PUBLISH == 'true')
         if: vars.ENABLE_NPM_PUBLISH == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"

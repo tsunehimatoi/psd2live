@@ -73,7 +73,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
 
@@ -81,7 +81,7 @@ jobs:
         uses: ./.github/actions/setup-jbr
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Cache Rust runtime build
         uses: Swatinem/rust-cache@v2
@@ -141,7 +141,7 @@ jobs:
           if (Test-Path 'build/compose/binaries/main/app/PSD2Live/app/resources/ffmpeg') { throw "Release app image must not bundle ffmpeg" }
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-x64
           path: dist-artifacts/*
@@ -157,7 +157,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
 
@@ -165,7 +165,7 @@ jobs:
         uses: ./.github/actions/setup-jbr
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -227,7 +227,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (mcp --help) failed" }
 
       - name: Upload Windows ARM64 artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-arm64
           path: dist-artifacts/*
@@ -253,7 +253,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
 
@@ -265,7 +265,7 @@ jobs:
         uses: ./.github/actions/setup-jbr
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Cache Rust runtime build
         uses: Swatinem/rust-cache@v2
@@ -312,6 +312,9 @@ jobs:
           HEADLESS="build/distributions/PSD2Live-${VERSION}-linux-${{ matrix.asset_arch }}-headless.tar.gz"
           test -s "$HEADLESS"
           cp "$HEADLESS" "$OUT/"
+          build/headless/stage/PSD2Live-headless/bin/p2l targets >/dev/null
+          build/headless/stage/PSD2Live-headless/bin/p2l-cli targets >/dev/null
+          build/headless/stage/PSD2Live-headless/bin/p2l-mcp --help >/dev/null
           build/headless/stage/PSD2Live-headless/bin/psd2live-headless targets >/dev/null
           build/headless/stage/PSD2Live-headless/bin/psd2live-headless mcp --help >/dev/null
           if [[ "${{ matrix.arch }}" == "amd64" ]]; then
@@ -323,7 +326,7 @@ jobs:
           ls -la "$OUT"
 
       - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: linux-${{ matrix.arch }}
           path: dist-artifacts/*
@@ -344,7 +347,7 @@ jobs:
           - runner: macos-15-intel
             arch: x86_64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
       - uses: ./.github/actions/package-macos
@@ -368,10 +371,13 @@ jobs:
           cp "$DMG" "dist-artifacts/PSD2Live-${VERSION}-macos-${ARCH}.dmg"
           HEADLESS="build/distributions/PSD2Live-${VERSION}-macos-${ARCH}-headless.tar.gz"
           test -s "$HEADLESS"
+          build/headless/stage/PSD2Live-headless/bin/p2l targets >/dev/null
+          build/headless/stage/PSD2Live-headless/bin/p2l-cli targets >/dev/null
+          build/headless/stage/PSD2Live-headless/bin/p2l-mcp --help >/dev/null
           build/headless/stage/PSD2Live-headless/bin/psd2live-headless targets >/dev/null
           build/headless/stage/PSD2Live-headless/bin/psd2live-headless mcp --help >/dev/null
           cp "$HEADLESS" "dist-artifacts/"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-${{ matrix.arch }}
           path: dist-artifacts/*
@@ -396,38 +402,38 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
 
       - name: Download Windows x64 artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: windows-x64
           path: release-assets
 
       - name: Download Windows ARM64 artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: windows-arm64
           path: release-assets
 
       - name: Download Linux artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: linux-*
           merge-multiple: true
           path: release-assets
 
       - name: Download macOS artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: macos-*
           merge-multiple: true
           path: release-assets
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: release-assets/PSD2Live-*
 

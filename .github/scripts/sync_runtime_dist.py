@@ -88,7 +88,6 @@ def patch_cargo_toml(cargo_toml: Path, version: str, dist_repo: str) -> None:
     if "repository =" not in text:
         repo_block = (
             f'repository = "https://github.com/{dist_repo}"\n'
-            f'homepage = "https://github.com/{dist_repo}"\n'
             f'readme = "README.md"\n'
             f'keywords = ["live2d", "2d", "rig", "animation", "p2lrt"]\n'
             f'categories = ["game-development", "graphics", "multimedia"]\n'

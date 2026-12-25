@@ -72,8 +72,9 @@ class P2lRuntimeValidationTest {
 			assertFalse(System.getenv("PSD2LIVE_NATIVE_REQUIRED") == "1", "Native p2l_runtime required but missing")
 			return
 		}
-		assertTrue(runtime.gpuSupported, "Expected ABI 1.7 GPU support in compiled p2l_runtime")
-		assertEquals(7, runtime.abiVersion and 0xffff)
+		assertTrue(runtime.gpuSupported, "Expected ABI 1.7+ GPU support in compiled p2l_runtime")
+		val abiMinor = runtime.abiVersion and 0xffff
+		assertTrue(abiMinor >= 7, "Expected ABI minor >= 7, got $abiMinor")
 		assertNull(runtime.probeSkikoMetal(0L))
 		assertNull(runtime.probeSkikoD3d12(0L, 0L))
 

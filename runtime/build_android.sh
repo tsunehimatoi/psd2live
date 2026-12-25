@@ -15,7 +15,7 @@ for spec in "aarch64-linux-android arm64-v8a aarch64-linux-android" "armv7-linux
 	set -- $spec
 	target="$1" abi="$2" clang="$bin/$3$api-clang$suffix"
 	var="CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_LINKER"
-	env "$var=$clang" cargo build --release --lib --target "$target"
+	env "$var=$clang" cargo build --release --lib --target "$target" "$@"
 	mkdir -p "target/android/$abi"
 	cp "target/$target/release/libp2l_runtime.so" "target/android/$abi/"
 	echo "target/android/$abi/libp2l_runtime.so"

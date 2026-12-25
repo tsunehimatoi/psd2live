@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Runtime version without leading v (e.g. 1.7.0)"
+        description: "Runtime version without leading v (e.g. 1.8.0)"
         required: true
         type: string
       push_tag:
@@ -46,10 +46,10 @@ jobs:
       MAIN_REPO: ${{ github.repository }}
     steps:
       - name: Checkout main repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
