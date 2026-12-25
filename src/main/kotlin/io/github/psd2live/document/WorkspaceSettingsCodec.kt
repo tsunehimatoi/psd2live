@@ -379,6 +379,18 @@ internal object WorkspaceSettingsCodec {
     fun decodeWrap(value: JsonElement?): Float = (value as? JsonPrimitive)?.floatOrNull
         ?.takeIf { it.isFinite() }?.coerceIn(MeshWrapRange) ?: 0f
 
+    /**
+     * Core v1 snapshot keys always emitted together by [encode]. A complete pre-recipe v1 snapshot contains all of
+     * these without [RIG]; a partial settings patch (such as `{"atlasSize": 4096}`) keeps `base.recipe` instead of
+     * resetting it to [RigRecipe.Legacy].
+     */
+    private val LEGACY_SNAPSHOT_KEYS = setOf(
+        "atlasSize", "meshSpacing", "texturePadding", "alphaThreshold", "meshOnly", "generateDeformers",
+    )
+
+    private fun isCompleteLegacySnapshot(value: JsonObject): Boolean =
+        LEGACY_SNAPSHOT_KEYS.all { it in value }
+
     /** Decode workspace setting fields via [WorkspaceSettingsSchema] without constructing UI state. */
     fun decode(value: JsonObject, base: PipelineConfig = PipelineConfig()): PipelineConfig =
         WorkspaceSettingsSchema.decodeScalars(value, base).copy(
@@ -386,7 +398,7 @@ internal object WorkspaceSettingsCodec {
             meshFillParameters = decodeFillParameters(value["meshFillParameters"], base.meshFillParameters),
             rigTuning = decodeRigTuning(value["rigTuning"] ?: value["bodyTuning"], base.rigTuning),
             recipe = if (RIG in value) decodeRecipe(value[RIG])
-                else if ("atlasSize" in value) RigRecipe.Legacy else base.recipe,
+                else if (isCompleteLegacySnapshot(value)) RigRecipe.Legacy else base.recipe,
             mouthCurve = decodeMouthCurve(value["mouthCurve"]) ?: base.mouthCurve,
         )
 }

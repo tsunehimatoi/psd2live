@@ -1,14 +1,10 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.algorithms.motion.*
-import io.github.psd2live.algorithms.physics.*
-import io.github.psd2live.algorithms.swing.*
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.float
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import io.github.psd2live.rig.edit.Pose
 import io.github.psd2live.rig.edit.channelValueAt
@@ -44,7 +40,6 @@ import io.github.psd2live.rig.model.MeshDeltaForm
 import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.document.ParameterKind
-import io.github.psd2live.rig.model.Part
 import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.edit.blendParametersIn
 import io.github.psd2live.rig.edit.gridCoordinateOf
@@ -56,9 +51,6 @@ import io.github.psd2live.rig.model.RotationPivotForm
 import io.github.psd2live.rig.model.WarpLatticeForm
 import io.github.psd2live.rig.model.channelGridsOf
 import io.github.psd2live.rig.model.withDerivedRenderRoot
-import io.github.psd2live.core.legacy.RigGenerationJournal
-import io.github.psd2live.core.legacy.RigGenerationFrames
-import io.github.psd2live.core.legacy.RigGenerationScaffold
 import io.github.psd2live.core.legacy.LegacyUncheckpointedDriftIsolation
 import io.github.psd2live.core.legacy.RigMeshActivation
 import io.github.psd2live.core.legacy.SupersededEntryNote
@@ -66,9 +58,7 @@ import io.github.psd2live.core.legacy.StubTolerance
 import io.github.psd2live.core.legacy.ReplayCheckpoints
 
 import io.github.psd2live.document.*
-import io.github.psd2live.core.interior.*
-import java.util.Collections
-import java.util.WeakHashMap
+import io.github.psd2live.util.IdentityWeakCache
 
 fun RigParameterEdit.asParameter(): Parameter = Parameter(ParameterId(id), name.trim(), min, max, default, kind, repeat)
 
@@ -84,32 +74,34 @@ internal class ReplayState(val model: PuppetModel, val notes: List<SupersededEnt
 internal class AuthoredReplay(val model: PuppetModel, val notes: List<SupersededEntryNote>)
 
 
-private val idRenamesCache = Collections.synchronizedMap(WeakHashMap<RigEditOverlay, RigIdConversion.Renames>())
-private val deferredPanelIdsCache = Collections.synchronizedMap(WeakHashMap<RigEditOverlay, Set<String>>())
-private val stubToleranceCache = Collections.synchronizedMap(WeakHashMap<RigEditOverlay, java.util.IdentityHashMap<JsonObject, Set<String>>>())
+private val idRenamesCache = IdentityWeakCache<RigEditOverlay, RigIdConversion.Renames>()
+private val deferredPanelIdsCache = IdentityWeakCache<RigEditOverlay, Set<String>>()
+private val stubToleranceCache = IdentityWeakCache<RigEditOverlay, java.util.IdentityHashMap<JsonObject, Set<String>>>()
 
-internal val RigEditOverlay.idRenames: RigIdConversion.Renames get() = idRenamesCache[this] ?: RigIdConversion.renames(authoringJournal).also { idRenamesCache[this] = it }
+internal val RigEditOverlay.idRenames: RigIdConversion.Renames get() = idRenamesCache.getOrPut(this) { RigIdConversion.renames(authoringJournal) }
 private val RigEditOverlay.generatedIds: Set<String> get() = swingEdits.flatMap { it.parameterIds }.toSet() + simEdits.flatMap { it.outputParameters } + interiorEffects.flatMap { it.parameterIds }
-private val RigEditOverlay.deferredPanelIds: Set<String> get() = deferredPanelIdsCache[this] ?: buildSet {
-	val retained = LinkedHashSet<String>()
-	for (command in authoringJournal) {
-		(command[RigEditOverlay.PANEL_AFTER_GENERATION] as? kotlinx.serialization.json.JsonArray)?.forEach { retained += it.jsonPrimitive.content }
-		if (RigIdConversion.isConversion(command)) for (rename in RigIdConversion.renames(command))
-			if (rename.kind == "parameter" && retained.remove(rename.from)) retained += rename.to
-		if (command["op"]?.jsonPrimitive?.contentOrNull == "structure") {
-			for (entry in (command["edits"] as? kotlinx.serialization.json.JsonArray).orEmpty()) {
-				val edit = entry.jsonObject
-				if (edit["kind"]?.jsonPrimitive?.contentOrNull == "parameter" && edit["action"]?.jsonPrimitive?.contentOrNull == "delete") {
-					retained -= edit.getValue("id").jsonPrimitive.content
+private val RigEditOverlay.deferredPanelIds: Set<String> get() = deferredPanelIdsCache.getOrPut(this) {
+	buildSet {
+		val retained = LinkedHashSet<String>()
+		for (command in authoringJournal) {
+			(command[RigEditOverlay.PANEL_AFTER_GENERATION] as? kotlinx.serialization.json.JsonArray)?.forEach { retained += it.jsonPrimitive.content }
+			if (RigIdConversion.isConversion(command)) for (rename in RigIdConversion.renames(command))
+				if (rename.kind == "parameter" && retained.remove(rename.from)) retained += rename.to
+			if (command["op"]?.jsonPrimitive?.contentOrNull == "structure") {
+				for (entry in (command["edits"] as? kotlinx.serialization.json.JsonArray).orEmpty()) {
+					val edit = entry.jsonObject
+					if (edit["kind"]?.jsonPrimitive?.contentOrNull == "parameter" && edit["action"]?.jsonPrimitive?.contentOrNull == "delete") {
+						retained -= edit.getValue("id").jsonPrimitive.content
+					}
 				}
 			}
 		}
+		addAll(generatedIds + retained)
 	}
-	addAll(generatedIds + retained)
-}.also { deferredPanelIdsCache[this] = it }
+}
 
 private val RigEditOverlay.stubTolerance: java.util.IdentityHashMap<JsonObject, Set<String>> get() =
-	stubToleranceCache[this] ?: StubTolerance.of(authoringJournal).also { stubToleranceCache[this] = it }
+	stubToleranceCache.getOrPut(this) { StubTolerance.of(authoringJournal) }
 
 fun RigEditOverlay.applyTo(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None): PuppetModel = replay(base, authoredOnly = false, skins).model
 internal fun RigEditOverlay.applyToReporting(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None): GeneratedOverrides.Outcome = replay(base, authoredOnly = false, skins)
@@ -130,22 +122,15 @@ private fun RigEditOverlay.replayEntry(state: ReplayState, command: JsonObject, 
 		}, state.notes)
 	} catch (failure: java.util.concurrent.CancellationException) { throw failure } catch (failure: RuntimeException) {
 		val index = authoringJournal.indexOfFirst { it === command }.coerceAtLeast(0)
+		val stubs = stubTolerance[command]
+		if (stubs != null && StubTolerance.onlyStubs(model, command, stubs)) {
+			return ReplayState(model, state.notes + SupersededEntryNote(index,
+				command["op"]?.jsonPrimitive?.contentOrNull.orEmpty(), StubTolerance.targets(model, command, stubs).sorted(),
+				failure.message ?: failure.javaClass.simpleName))
+		}
 		if (checkpointIndex < 0 && meshSeeds.isEmpty()) {
-			val stubs = stubTolerance[command]
-			if (stubs != null && StubTolerance.onlyStubs(model, command, stubs)) {
-				return ReplayState(model, state.notes + SupersededEntryNote(index,
-					command["op"]?.jsonPrimitive?.contentOrNull.orEmpty(), StubTolerance.targets(model, command, stubs).sorted(),
-					failure.message ?: failure.javaClass.simpleName))
-			}
 			LegacyUncheckpointedDriftIsolation.recoverJournalEntry(model, command, skins, failure, index, state.notes)?.let { (recovered, note) ->
 				return ReplayState(recovered, state.notes + note)
-			}
-		} else {
-			val stubs = stubTolerance[command]
-			if (stubs != null && StubTolerance.onlyStubs(model, command, stubs)) {
-				return ReplayState(model, state.notes + SupersededEntryNote(index,
-					command["op"]?.jsonPrimitive?.contentOrNull.orEmpty(), StubTolerance.targets(model, command, stubs).sorted(),
-					failure.message ?: failure.javaClass.simpleName))
 			}
 		}
 		throw failure
@@ -792,7 +777,8 @@ internal fun <TForm> findCellAtCoordinate(
 }
 
 internal fun PuppetModel.findDrawable(id: String): Drawable? =
-	drawables.firstOrNull { it.id.raw == id || it.id.raw == "artmesh_$id" || it.id.raw.removePrefix("artmesh_") == id }
+	drawables.firstOrNull { it.id.raw == id }
+		?: drawables.firstOrNull { it.id.raw == "artmesh_$id" || it.id.raw.removePrefix("artmesh_") == id }
 
 internal fun PuppetModel.withReplacedChannelGrids(owner: KeyformOwner, channelGrids: ChannelGrids): PuppetModel =
 	when (owner) {

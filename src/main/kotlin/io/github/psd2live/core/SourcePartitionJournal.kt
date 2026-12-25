@@ -2,13 +2,19 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.simulation.*
+import io.github.psd2live.core.modifier.RigSimulationWeights
 import io.github.psd2live.core.sim.*
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.MeshGeometry
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.edit.MeshTopologyEdit
 import io.github.psd2live.rig.edit.VertexSource
 import io.github.psd2live.rig.edit.withDrawablesDeleted
 import io.github.psd2live.rig.edit.withMeshTopologyEdit
 import io.github.psd2live.rig.model.*
+import kotlin.math.abs
+import kotlin.math.hypot
 
 /** A partition copies bindings at its ordered journal position, never from a mutable preview. */
 internal object SourcePartitionJournal {
@@ -219,9 +225,11 @@ internal object SourcePartitionJournal {
         return result
     }
 
-    /** Reassign the body and its materialized offsets, so late simulation generation targets the pieces. */
+    /** Reassign the body and its materialized offsets, colliders, walls, collision paint and texture directions onto the pieces. */
     fun migrateSimulations(overlay: RigEditOverlay, model: PuppetModel, source: String, ids: List<String>,
                           plan: SourcePartitionGeometry.Plan): RigEditOverlay {
+        if (overlay.simEdits.isEmpty()) return overlay
+        require(ids.size == plan.pieces.size && ids.isNotEmpty()) { "Invalid partition simulation migration targets" }
         val roleTargets = model.glues.filter { it.meshA.raw == source || it.meshB.raw == source }.associate { glue ->
             glueKey(RigIrMapper.glueToIr(glue)) to glueGroups(glue, DrawableId(source), plan.ownerByVertex.toList()).map { (group, _) ->
                 val a = if (group.first < 0) glue.meshA.raw else ids[group.first]
@@ -229,9 +237,308 @@ internal object SourcePartitionJournal {
                 "$a|$b"
             }.distinct()
         }
+        val sourceMesh = model.drawables.firstOrNull { it.id.raw == source }?.mesh
+        val sourceWorld by lazy {
+            RigDeformationEvaluator().evaluate(model, emptyMap()).worldPositions[DrawableId(source)]
+        }
+        val sourceCanvas by lazy {
+            restMeshesToCanvasSpaceRig(model).drawables.firstOrNull { it.id.raw == source }?.mesh?.positions
+        }
+        val pieceWorlds = arrayOfNulls<FloatArray>(plan.pieces.size)
+        fun pieceWorld(pieceIndex: Int): FloatArray? {
+            pieceWorlds[pieceIndex]?.let { return it }
+            val world = sourceWorld ?: return null
+            if (world.size != plan.ownerByVertex.size * 2) return null
+            return interpolate(world, plan.pieces[pieceIndex].sources).also { pieceWorlds[pieceIndex] = it }
+        }
+        val pieceNorms = arrayOfNulls<FloatArray>(plan.pieces.size)
+        fun pieceNorm(pieceIndex: Int): FloatArray? {
+            pieceNorms[pieceIndex]?.let { return it }
+            val positions = sourceCanvas?.takeIf { it.size == plan.ownerByVertex.size * 2 }
+                ?.let { interpolate(it, plan.pieces[pieceIndex].sources) }
+                ?: plan.pieces[pieceIndex].mesh.positions
+            if (positions.isEmpty()) return null
+            return RigSimulationWeights.normalizedRestPositions(positions).also { pieceNorms[pieceIndex] = it }
+        }
+        fun mappedVertex(pieceIndex: Int, oldVertex: Int): Int {
+            val table = plan.pieces[pieceIndex].oldToNew
+            return if (oldVertex in table.indices) table[oldVertex] else -1
+        }
+        fun nearestVertexOnPiece(pieceIndex: Int, oldVertex: Int): Triple<Int, Float, Float> {
+            val world = sourceWorld
+            val targetWorld = pieceWorld(pieceIndex)
+            val piecePos = plan.pieces[pieceIndex].mesh.positions
+            val count = plan.pieces[pieceIndex].mesh.vertexCount
+            if (count <= 0) return Triple(0, 0f, 0f)
+            if (world != null && targetWorld != null && oldVertex * 2 + 1 < world.size) {
+                val ox = world[oldVertex * 2]; val oy = world[oldVertex * 2 + 1]
+                var best = 0; var bestD2 = Float.POSITIVE_INFINITY
+                for (nv in 0 until count) {
+                    val dx = targetWorld[nv * 2] - ox; val dy = targetWorld[nv * 2 + 1] - oy
+                    val d2 = dx * dx + dy * dy
+                    if (d2 < bestD2) { bestD2 = d2; best = nv }
+                }
+                return Triple(best, ox - targetWorld[best * 2], oy - targetWorld[best * 2 + 1])
+            }
+            if (sourceMesh != null && oldVertex * 2 + 1 < sourceMesh.positions.size) {
+                val ox = sourceMesh.positions[oldVertex * 2]; val oy = sourceMesh.positions[oldVertex * 2 + 1]
+                var best = 0; var bestD2 = Float.POSITIVE_INFINITY
+                for (nv in 0 until count) {
+                    val dx = piecePos[nv * 2] - ox; val dy = piecePos[nv * 2 + 1] - oy
+                    val d2 = dx * dx + dy * dy
+                    if (d2 < bestD2) { bestD2 = d2; best = nv }
+                }
+                return Triple(best, 0f, 0f)
+            }
+            return Triple(0, 0f, 0f)
+        }
+        fun retargetCollider(col: SimCollider, pieceIndex: Int, newA: Int, newB: Int,
+                             dxA: Float, dyA: Float, dxB: Float, dyB: Float): SimCollider {
+            val norm = pieceNorm(pieceIndex)
+            val hasAnchorA = col.anchorAX != null && col.anchorAY != null && norm != null && newA * 2 + 1 < norm.size
+            val hasAnchorB = col.anchorBX != null && col.anchorBY != null && norm != null && newB * 2 + 1 < norm.size
+            return col.copy(
+                mesh = ids[pieceIndex],
+                a = newA,
+                b = newB,
+                offsetAX = col.offsetAX + dxA,
+                offsetAY = col.offsetAY + dyA,
+                offsetBX = col.offsetBX + dxB,
+                offsetBY = col.offsetBY + dyB,
+                anchorAX = if (hasAnchorA) norm!![newA * 2] else col.anchorAX,
+                anchorAY = if (hasAnchorA) norm!![newA * 2 + 1] else col.anchorAY,
+                anchorBX = if (hasAnchorB) norm!![newB * 2] else col.anchorBX,
+                anchorBY = if (hasAnchorB) norm!![newB * 2 + 1] else col.anchorBY,
+            )
+        }
+        fun migrateColliders(colliders: List<SimCollider>): List<SimCollider> {
+            if (colliders.none { it.mesh == source }) return colliders
+            val oldCount = plan.ownerByVertex.size
+            return colliders.map { col ->
+                if (col.mesh != source) return@map col
+                if (col.a in 0 until oldCount) {
+                    val ownerA = plan.ownerByVertex[col.a]
+                    val bValid = col.b in 0 until oldCount
+                    val ownerB = if (bValid) plan.ownerByVertex[col.b] else ownerA
+                    val aOnA = mappedVertex(ownerA, col.a)
+                    val bOnA = if (bValid) mappedVertex(ownerA, col.b) else aOnA
+                    if (aOnA >= 0 && bOnA >= 0) return@map retargetCollider(col, ownerA, aOnA, bOnA, 0f, 0f, 0f, 0f)
+                    val aOnB = mappedVertex(ownerB, col.a)
+                    val bOnB = if (bValid) mappedVertex(ownerB, col.b) else -1
+                    if (aOnB >= 0 && bOnB >= 0) return@map retargetCollider(col, ownerB, aOnB, bOnB, 0f, 0f, 0f, 0f)
+                    val (newA, dxA, dyA) = if (aOnA >= 0) Triple(aOnA, 0f, 0f) else nearestVertexOnPiece(ownerA, col.a)
+                    val (newB, dxB, dyB) = if (bValid) nearestVertexOnPiece(ownerA, col.b) else Triple(newA, dxA, dyA)
+                    retargetCollider(col, ownerA, newA, newB, dxA, dyA, dxB, dyB)
+                } else {
+                    val maxV = (plan.pieces[0].mesh.vertexCount - 1).coerceAtLeast(0)
+                    retargetCollider(col, 0, col.a.coerceIn(0, maxV), col.b.coerceIn(0, maxV), 0f, 0f, 0f, 0f)
+                }
+            }
+        }
+        fun migrateWalls(walls: List<SimWallCollider>): List<SimWallCollider> {
+            if (walls.none { it.mesh == source }) return walls
+            val oldCount = plan.ownerByVertex.size
+            return walls.map { wall ->
+                if (wall.mesh != source) return@map wall
+                if (wall.vertex in 0 until oldCount) {
+                    val owner = plan.ownerByVertex[wall.vertex]
+                    val mapped = mappedVertex(owner, wall.vertex)
+                    val norm = pieceNorm(owner)
+                    if (mapped >= 0) {
+                        val hasAnchor = wall.anchorX != null && wall.anchorY != null && norm != null && mapped * 2 + 1 < norm.size
+                        wall.copy(
+                            mesh = ids[owner],
+                            vertex = mapped,
+                            anchorX = if (hasAnchor) norm!![mapped * 2] else wall.anchorX,
+                            anchorY = if (hasAnchor) norm!![mapped * 2 + 1] else wall.anchorY,
+                        )
+                    } else {
+                        val (nv, dx, dy) = nearestVertexOnPiece(owner, wall.vertex)
+                        val shifted = if (dx == 0f && dy == 0f) wall.points else List(wall.points.size) { idx ->
+                            if (idx % 2 == 0) wall.points[idx] + dx else wall.points[idx] + dy
+                        }
+                        val hasAnchor = wall.anchorX != null && wall.anchorY != null && norm != null && nv * 2 + 1 < norm.size
+                        wall.copy(
+                            mesh = ids[owner],
+                            vertex = nv,
+                            points = shifted,
+                            anchorX = if (hasAnchor) norm!![nv * 2] else wall.anchorX,
+                            anchorY = if (hasAnchor) norm!![nv * 2 + 1] else wall.anchorY,
+                        )
+                    }
+                } else {
+                    val maxV = (plan.pieces[0].mesh.vertexCount - 1).coerceAtLeast(0)
+                    wall.copy(mesh = ids[0], vertex = wall.vertex.coerceIn(0, maxV))
+                }
+            }
+        }
+        fun migrateCollisionPaint(entries: List<SimMeshCollisionPaint>): List<SimMeshCollisionPaint> {
+            if (entries.none { it.mesh == source }) return entries
+            return entries.flatMap { paint ->
+                if (paint.mesh != source) return@flatMap listOf(paint)
+                val byOld = paint.vertices.associateBy { it.vertex }
+                plan.pieces.mapIndexed { pieceIdx, piece ->
+                    val norm = pieceNorm(pieceIdx)
+                    val migrated = ArrayList<CollisionVertexPaint>()
+                    for (nv in 0 until piece.mesh.vertexCount) {
+                        val rx = norm?.takeIf { nv * 2 + 1 < it.size }?.get(nv * 2)
+                        val ry = norm?.takeIf { nv * 2 + 1 < it.size }?.get(nv * 2 + 1)
+                        when (val s = piece.sources[nv]) {
+                            is VertexSource.FromOld -> byOld[s.oldIndex]?.let { p ->
+                                migrated += p.copy(vertex = nv, rx = rx ?: p.rx, ry = ry ?: p.ry).normalized()
+                            }
+                            is VertexSource.BarycentricOf -> {
+                                val pa = byOld[s.oldA]; val pb = byOld[s.oldB]; val pc = byOld[s.oldC]
+                                val blendedWeight = (pa?.weight ?: 0f) * s.wa + (pb?.weight ?: 0f) * s.wb + (pc?.weight ?: 0f) * s.wc
+                                if (blendedWeight >= 0.2f) {
+                                    val dirX = (pa?.dirX ?: 0f) * s.wa + (pb?.dirX ?: 0f) * s.wb + (pc?.dirX ?: 0f) * s.wc
+                                    val dirY = (pa?.dirY ?: 0f) * s.wa + (pb?.dirY ?: 0f) * s.wb + (pc?.dirY ?: 0f) * s.wc
+                                    val anyDirected = listOfNotNull(pa, pb, pc).any { it.kind == CollisionVertexKind.DIRECTED }
+                                    val kind = if (anyDirected && hypot(dirX, dirY) > 1e-4f) CollisionVertexKind.DIRECTED else CollisionVertexKind.SOLID
+                                    migrated += CollisionVertexPaint(
+                                        vertex = nv, kind = kind, weight = blendedWeight.coerceIn(0.05f, 1f),
+                                        dirX = dirX, dirY = dirY, rx = rx, ry = ry,
+                                    ).normalized()
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                    SimMeshCollisionPaint(ids[pieceIdx], migrated.filter { it.kind != CollisionVertexKind.NONE && it.weight > 1e-4f })
+                }
+            }.sortedBy { it.mesh }
+        }
+        fun meshGeometryOf(mesh: DrawableMesh) =
+            MeshGeometry(Floats.of(mesh.positions), Floats.of(mesh.uvs), Ints.of(mesh.indices))
+        fun canonicalDirection(triangle: Int, u: Float, v: Float): SimTriangleDirection {
+            val scale = maxOf(abs(u), abs(v))
+            val x = u / scale; val y = v / scale
+            val sign = if (x < 0f || (x == 0f && y < 0f)) -1f else 1f
+            return SimTriangleDirection(triangle, if (x == 0f) 0f else sign * x, if (y == 0f) 0f else sign * y)
+        }
+        fun isIdentitySplit(): Boolean = ids.size == 1 && sourceMesh != null &&
+            plan.pieces[0].mesh.vertexCount == sourceMesh.vertexCount &&
+            plan.pieces[0].mesh.indices.contentEquals(sourceMesh.indices) &&
+            plan.pieces[0].sources.withIndex().all { (i, s) -> s is VertexSource.FromOld && s.oldIndex == i }
+        fun migrateTextureDirections(fields: List<SimMeshTextureDirections>): List<SimMeshTextureDirections> {
+            if (fields.none { it.mesh == source }) return fields
+            val kept = fields.filter { it.mesh != source }
+            val migrated = ArrayList<SimMeshTextureDirections>()
+            for (field in fields) {
+                if (field.mesh != source) continue
+                if (isIdentitySplit()) {
+                    migrated += field.copy(mesh = ids[0])
+                    continue
+                }
+                if (sourceMesh == null || field.triangles.isEmpty()) continue
+                val sourceTriCount = sourceMesh.indices.size / 3
+                val sourceTopology = SimTextureDirections.topology(meshGeometryOf(sourceMesh))
+                if (field.topology != sourceTopology || field.triangles.any { it.triangle !in 0 until sourceTriCount }) continue
+                val dirByOldTri = field.triangles.associateBy { it.triangle }
+                val exactByVerts = HashMap<Triple<Int, Int, Int>, Int>(sourceTriCount)
+                val trisByVertex = Array(sourceMesh.vertexCount) { ArrayList<Int>() }
+                for (t in 0 until sourceTriCount) {
+                    val a = sourceMesh.indices[t * 3]; val b = sourceMesh.indices[t * 3 + 1]; val c = sourceMesh.indices[t * 3 + 2]
+                    val sorted = listOf(a, b, c).sorted()
+                    exactByVerts.putIfAbsent(Triple(sorted[0], sorted[1], sorted[2]), t)
+                    if (a in trisByVertex.indices) trisByVertex[a] += t
+                    if (b in trisByVertex.indices) trisByVertex[b] += t
+                    if (c in trisByVertex.indices) trisByVertex[c] += t
+                }
+                fun findParentOldTriangle(piece: SourcePartitionGeometry.Piece, na: Int, nb: Int, nc: Int): Int? {
+                    val support = LinkedHashSet<Int>(3)
+                    for (nv in intArrayOf(na, nb, nc)) {
+                        when (val s = piece.sources[nv]) {
+                            is VertexSource.FromOld -> support += s.oldIndex
+                            is VertexSource.BarycentricOf -> {
+                                if (s.wa > 1e-6f) support += s.oldA
+                                if (s.wb > 1e-6f) support += s.oldB
+                                if (s.wc > 1e-6f) support += s.oldC
+                            }
+                            else -> Unit
+                        }
+                    }
+                    if (support.isEmpty()) return null
+                    if (support.size == 3) {
+                        val s = support.sorted()
+                        exactByVerts[Triple(s[0], s[1], s[2])]?.let { return it }
+                    }
+                    var candidates: Set<Int>? = null
+                    for (v in support) {
+                        if (v !in trisByVertex.indices) return null
+                        val incident = trisByVertex[v].toSet()
+                        candidates = if (candidates == null) incident else candidates intersect incident
+                        if (candidates.isEmpty()) return null
+                    }
+                    val list = candidates ?: return null
+                    if (list.size == 1) return list.first()
+                    val q = piece.mesh.positions
+                    val cx = (q[na * 2] + q[nb * 2] + q[nc * 2]) / 3.0
+                    val cy = (q[na * 2 + 1] + q[nb * 2 + 1] + q[nc * 2 + 1]) / 3.0
+                    val p = sourceMesh.positions
+                    return list.maxByOrNull { t ->
+                        val oa = sourceMesh.indices[t * 3]; val ob = sourceMesh.indices[t * 3 + 1]; val oc = sourceMesh.indices[t * 3 + 2]
+                        val e1x = p[ob * 2].toDouble() - p[oa * 2]; val e1y = p[ob * 2 + 1].toDouble() - p[oa * 2 + 1]
+                        val e2x = p[oc * 2].toDouble() - p[oa * 2]; val e2y = p[oc * 2 + 1].toDouble() - p[oa * 2 + 1]
+                        val det = e1x * e2y - e1y * e2x
+                        if (abs(det) <= 1e-10) Double.NEGATIVE_INFINITY else {
+                            val rx = cx - p[oa * 2]; val ry = cy - p[oa * 2 + 1]
+                            val u = (rx * e2y - ry * e2x) / det
+                            val v = (e1x * ry - e1y * rx) / det
+                            minOf(u, v, 1.0 - u - v)
+                        }
+                    }
+                }
+                for ((pieceIdx, piece) in plan.pieces.withIndex()) {
+                    val pieceTriCount = piece.mesh.indices.size / 3
+                    val pieceDirs = ArrayList<SimTriangleDirection>()
+                    val p = sourceMesh.positions
+                    val q = piece.mesh.positions
+                    for (newTri in 0 until pieceTriCount) {
+                        val na = piece.mesh.indices[newTri * 3]
+                        val nb = piece.mesh.indices[newTri * 3 + 1]
+                        val nc = piece.mesh.indices[newTri * 3 + 2]
+                        val oldTri = findParentOldTriangle(piece, na, nb, nc) ?: continue
+                        val oldDir = dirByOldTri[oldTri] ?: continue
+                        val oa = sourceMesh.indices[oldTri * 3]
+                        val ob = sourceMesh.indices[oldTri * 3 + 1]
+                        val oc = sourceMesh.indices[oldTri * 3 + 2]
+                        val e1x = p[ob * 2].toDouble() - p[oa * 2]; val e1y = p[ob * 2 + 1].toDouble() - p[oa * 2 + 1]
+                        val e2x = p[oc * 2].toDouble() - p[oa * 2]; val e2y = p[oc * 2 + 1].toDouble() - p[oa * 2 + 1]
+                        val dx = oldDir.u * e1x + oldDir.v * e2x
+                        val dy = oldDir.u * e1y + oldDir.v * e2y
+                        val ne1x = q[nb * 2].toDouble() - q[na * 2]; val ne1y = q[nb * 2 + 1].toDouble() - q[na * 2 + 1]
+                        val ne2x = q[nc * 2].toDouble() - q[na * 2]; val ne2y = q[nc * 2 + 1].toDouble() - q[na * 2 + 1]
+                        val det = ne1x * ne2y - ne1y * ne2x
+                        if (abs(det) <= 1e-10) continue
+                        val nu = ((dx * ne2y - dy * ne2x) / det).toFloat()
+                        val nv = ((ne1x * dy - ne1y * dx) / det).toFloat()
+                        if (nu.isFinite() && nv.isFinite() && (nu != 0f || nv != 0f)) {
+                            pieceDirs += canonicalDirection(newTri, nu, nv)
+                        }
+                    }
+                    if (pieceDirs.isNotEmpty()) {
+                        migrated += SimMeshTextureDirections(ids[pieceIdx], SimTextureDirections.topology(meshGeometryOf(piece.mesh)), pieceDirs)
+                    }
+                }
+            }
+            var remainingTriangles = (SimTextureDirections.MAX_TRIANGLES - kept.sumOf { it.triangles.size }).coerceAtLeast(0)
+            val remainingMeshes = (SimTextureDirections.MAX_MESHES - kept.size).coerceAtLeast(0)
+            val bounded = ArrayList<SimMeshTextureDirections>(kept.size + migrated.size)
+            bounded.addAll(kept)
+            for (entry in migrated.take(remainingMeshes)) {
+                if (remainingTriangles <= 0) break
+                val trimmed = if (entry.triangles.size <= remainingTriangles) entry.triangles else entry.triangles.take(remainingTriangles)
+                remainingTriangles -= trimmed.size
+                bounded += entry.copy(triangles = trimmed)
+            }
+            return bounded.sortedBy { it.mesh }
+        }
         return overlay.copy(simEdits = overlay.simEdits.map { sim ->
             val roles = sim.glueRoles.flatMap { (key, role) -> (roleTargets[key] ?: listOf(key)).map { it to role } }.toMap()
-            if (source !in sim.targets) sim.copy(glueRoles = roles) else {
+            val colliders = migrateColliders(sim.colliders)
+            val walls = migrateWalls(sim.walls)
+            if (source !in sim.targets) sim.copy(glueRoles = roles, colliders = colliders, walls = walls) else {
                 fun migrate(axis: SimBakedAxis): SimBakedAxis {
                     val previous = axis.offsets[source] ?: return axis
                     require(previous.all { it.size == plan.ownerByVertex.size * 2 }) { "Simulation bake has a stale partition topology" }
@@ -244,7 +551,15 @@ internal object SourcePartitionJournal {
                         previous.vertexCounts - source + ids.mapIndexed { index, id -> id to plan.pieces[index].mesh.vertexCount },
                         previous.statics.map(::migrate), previous.modes.map { it.withAxis(migrate(it.axis)) }).toJson())
                 }
-                sim.copy(targets = sim.targets.flatMap { if (it == source) ids else listOf(it) }, bake = bake, glueRoles = roles)
+                sim.copy(
+                    targets = sim.targets.flatMap { if (it == source) ids else listOf(it) },
+                    bake = bake,
+                    glueRoles = roles,
+                    colliders = colliders,
+                    walls = walls,
+                    collisionPaint = migrateCollisionPaint(sim.collisionPaint),
+                    textureDirections = migrateTextureDirections(sim.textureDirections),
+                )
             }
         })
     }

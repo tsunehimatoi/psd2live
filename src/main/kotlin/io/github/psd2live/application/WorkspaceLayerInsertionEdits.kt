@@ -19,7 +19,15 @@ internal object WorkspaceLayerInsertionEdits {
                     checkCancelled: () -> Unit): WorkspaceDocument {
         val owner = parent?.takeIf { id -> model.authored.rig.puppet.deformers.none { it.id.raw == id } }?.let { id ->
             val graph = DocumentGenerators.graph(document.rigEdits, modifierReport = model.rig.modifierReport)
-            DocumentGenerators.owner(graph, "object:warp:$id")?.id?.removePrefix("modifier:")
+            val kind = when (model.rig.puppet.deformers.firstOrNull { it.id.raw == id }) {
+                is Deformer.Rotation -> "rotation"
+                is Deformer.Warp -> "warp"
+                null -> null
+            }
+            val node = kind?.let { DocumentGenerators.owner(graph, "object:$it:$id") }
+                ?: DocumentGenerators.owner(graph, "object:warp:$id")
+                ?: DocumentGenerators.owner(graph, "object:rotation:$id")
+            node?.id?.takeIf { it.startsWith("modifier:") }?.removePrefix("modifier:")
         }
         val materialized = recordCreations(document, model, ids, parent.takeIf { owner == null }, checkCancelled)
         if (owner == null) return materialized

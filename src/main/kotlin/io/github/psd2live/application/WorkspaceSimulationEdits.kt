@@ -65,12 +65,15 @@ internal object WorkspaceSimulationEdits {
                 val bake = work.run(id) { progress, cancelled -> SimAuthoring.bake(document.rigEdits, SimAuthoring.AuthoredRigs(preview::authoredPuppet), id, progress, cancelled) }
                 WorkspaceSimulationCandidate(withBakes(document, mapOf(id to bake)), bake.summary())
             }
-            "model_apply_preset" -> when (val name = request.text("preset")) {
-                "classic_front_hair", "classic_back_hair" -> WorkspaceSimulationCandidate(classicHair(document,
-                    name == "classic_front_hair", request["sway"]?.jsonPrimitive?.boolean ?: true))
-                "remove_clothing" -> WorkspaceSimulationCandidate(removeClothing(document))
-                else -> preset(document, preview, ModelPresets.Preset.parse(name),
-                    request["layers"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty(), work, autoBake)
+            "model_apply_preset" -> {
+                requireLegacySimulationPreset(document)
+                when (val name = request.text("preset")) {
+                    "classic_front_hair", "classic_back_hair" -> WorkspaceSimulationCandidate(classicHair(document,
+                        name == "classic_front_hair", request["sway"]?.jsonPrimitive?.boolean ?: true))
+                    "remove_clothing" -> WorkspaceSimulationCandidate(removeClothing(document))
+                    else -> preset(document, preview, ModelPresets.Preset.parse(name),
+                        request["layers"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty(), work, autoBake)
+                }
             }
             else -> throw IllegalArgumentException("Not a simulation edit: ${operation.operation}")
         }
@@ -177,6 +180,7 @@ internal object WorkspaceSimulationEdits {
     fun preset(document: WorkspaceDocument, preview: RigPreviewModel, preset: ModelPresets.Preset, layers: Set<String>,
                work: WorkspaceSimulationWork = WorkspaceSimulationWork.Direct, autoBake: Boolean? = null,
                allowNoLooseClothing: Boolean = false): WorkspaceSimulationCandidate {
+        requireLegacySimulationPreset(document)
         require(layers.all { id -> preview.analysis.layers.any { it.source.id.raw == id } }) { "Unknown layer in preset selection" }
         val flag = when (preset) { ModelPresets.Preset.FRONT_HAIR -> "hairSimulationFront"; ModelPresets.Preset.BACK_HAIR -> "hairSimulationBack"; else -> null }
         var next = document
@@ -236,6 +240,7 @@ internal object WorkspaceSimulationEdits {
     }
 
     fun classicHair(document: WorkspaceDocument, front: Boolean, sway: Boolean = true): WorkspaceDocument {
+        requireLegacySimulationPreset(document)
         val id = if (front) ModelPresets.FRONT_HAIR_SIM else ModelPresets.BACK_HAIR_SIM
         val overlay = if (document.rigEdits.simEdits.any { it.id == id }) SimAuthoring.remove(document.rigEdits, id) else document.rigEdits
         return document.copy(rigEdits = overlay, settings = JsonObject(document.settings +
@@ -244,9 +249,16 @@ internal object WorkspaceSimulationEdits {
     }
 
     fun removeClothing(document: WorkspaceDocument): WorkspaceDocument {
+        requireLegacySimulationPreset(document)
         val ids = ModelPresets.CLOTHING_SIMS.values.toSet()
         return document.copy(rigEdits = document.rigEdits.simEdits.map { it.id }.filter { it in ids }
             .fold(document.rigEdits) { edits, id -> SimAuthoring.remove(edits, id) })
+    }
+
+    private fun requireLegacySimulationPreset(document: WorkspaceDocument) {
+        require(document.rigEdits.modifierStack == null) {
+            "This project uses a modifier stack; edit simulation presets through modifier operations"
+        }
     }
 
     fun withBakes(document: WorkspaceDocument, bakes: Map<String, SimBakeResult?>): WorkspaceDocument {
