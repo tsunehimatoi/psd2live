@@ -389,14 +389,15 @@ fn scan_dir_rel_files(root: &Path) -> Vec<String> {
             if name.starts_with('.') || name == "__MACOSX" || name == "node_modules" {
                 continue;
             }
-            if path.is_file() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_file() || (ft.is_symlink() && path.is_file()) {
                 if let Ok(rel) = path.strip_prefix(root) {
                     let rel_str = rel.to_string_lossy().replace('\\', "/");
                     if !rel_str.is_empty() {
                         out.push(rel_str);
                     }
                 }
-            } else if depth < MAX_DIR_SCAN_DEPTH && path.is_dir() {
+            } else if depth < MAX_DIR_SCAN_DEPTH && ft.is_dir() {
                 subdirs.push(path);
             }
         }

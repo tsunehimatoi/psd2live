@@ -538,17 +538,52 @@ fn build_mip_pyramid_into(
                     }
                 }
             };
-            if nw * nh >= 512 * 512 && nh >= 8 {
-                let bands = 4usize;
-                let rows_per_band = (nh + bands - 1) / bands;
-                let bytes_per_band = rows_per_band * dst_stride;
-                std::thread::scope(|s| {
-                    for (bi, dst_band) in dst_buf.chunks_mut(bytes_per_band).enumerate() {
-                        let y_start = bi * rows_per_band;
-                        s.spawn(move || downsample_band(dst_band, y_start));
-                    }
-                });
-            } else {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let bands = std::thread::available_parallelism()
+                    .map_or(1, |n| n.get())
+                    .min(4);
+                if bands > 1 && nw * nh >= 512 * 512 && nh >= 8 {
+                    let rows_per_band = (nh + bands - 1) / bands;
+                    let bytes_per_band = rows_per_band * dst_stride;
+                    let mut iter = dst_buf.chunks_mut(bytes_per_band);
+                    let first_band = iter.next();
+                    let rest_slots: Vec<(usize, std::sync::Mutex<Option<&mut [u8]>>)> = iter
+                        .enumerate()
+                        .map(|(i, band)| {
+                            ((i + 1) * rows_per_band, std::sync::Mutex::new(Some(band)))
+                        })
+                        .collect();
+                    std::thread::scope(|s| {
+                        for (y_start, slot) in &rest_slots {
+                            let y_start = *y_start;
+                            if std::thread::Builder::new()
+                                .spawn_scoped(s, move || {
+                                    if let Some(band) =
+                                        slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+                                    {
+                                        downsample_band(band, y_start);
+                                    }
+                                })
+                                .is_err()
+                            {
+                                if let Some(band) =
+                                    slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+                                {
+                                    downsample_band(band, y_start);
+                                }
+                            }
+                        }
+                        if let Some(band0) = first_band {
+                            downsample_band(band0, 0);
+                        }
+                    });
+                } else {
+                    downsample_band(dst_buf, 0);
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
                 downsample_band(dst_buf, 0);
             }
         } else {

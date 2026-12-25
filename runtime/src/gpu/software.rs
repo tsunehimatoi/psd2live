@@ -139,17 +139,49 @@ fn bgra8_to_rgba_f32(bgra: &[u8], out: &mut [f32]) {
         }
     };
     let n = bgra.len().min(out.len()) & !3;
-    if n >= 512 * 512 * 4 {
-        let bands = 4usize;
-        let band_len = ((n / bands) + 3) & !3;
-        std::thread::scope(|s| {
-            for (src_band, dst_band) in bgra[..n].chunks(band_len).zip(out[..n].chunks_mut(band_len)) {
-                s.spawn(move || convert(src_band, dst_band));
-            }
-        });
-    } else {
-        convert(&bgra[..n], &mut out[..n]);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let bands = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(4);
+        if bands > 1 && n >= 512 * 512 * 4 {
+            let pixels_per_band = ((n / 4) + bands - 1) / bands;
+            let band_len = pixels_per_band * 4;
+            let mut iter = bgra[..n]
+                .chunks(band_len)
+                .zip(out[..n].chunks_mut(band_len));
+            let first_band = iter.next();
+            let rest_slots: Vec<(&[u8], std::sync::Mutex<Option<&mut [f32]>>)> = iter
+                .map(|(src_band, dst_band)| (src_band, std::sync::Mutex::new(Some(dst_band))))
+                .collect();
+            std::thread::scope(|s| {
+                for (src_band, slot) in &rest_slots {
+                    let src_band = *src_band;
+                    if std::thread::Builder::new()
+                        .spawn_scoped(s, move || {
+                            if let Some(dst_band) =
+                                slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+                            {
+                                convert(src_band, dst_band);
+                            }
+                        })
+                        .is_err()
+                    {
+                        if let Some(dst_band) =
+                            slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+                        {
+                            convert(src_band, dst_band);
+                        }
+                    }
+                }
+                if let Some((src0, dst0)) = first_band {
+                    convert(src0, dst0);
+                }
+            });
+            return;
+        }
     }
+    convert(&bgra[..n], &mut out[..n]);
 }
 
 #[inline]

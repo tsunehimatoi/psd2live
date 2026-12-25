@@ -184,6 +184,8 @@ extern "system" {
     fn LoadLibraryA(lpLibFileName: *const c_char) -> *mut c_void;
     #[cfg(not(p2l_precompiled_d3d12_shaders))]
     fn GetProcAddress(hModule: *mut c_void, lpProcName: *const c_char) -> *mut c_void;
+    #[cfg(not(p2l_precompiled_d3d12_shaders))]
+    fn FreeLibrary(hLibModule: *mut c_void) -> BOOL;
     fn CreateEventA(
         lpEventAttributes: *mut c_void,
         bManualReset: BOOL,
@@ -1863,6 +1865,17 @@ impl D3d12Backend {
 
             #[cfg(not(p2l_precompiled_d3d12_shaders))]
             let (vs_mesh, ps_mesh, vs_full, ps_comp, vs_line, ps_line, vs_point, ps_point, ps_down) = {
+                struct LibGuard(*mut c_void);
+                impl Drop for LibGuard {
+                    fn drop(&mut self) {
+                        if !self.0.is_null() {
+                            unsafe {
+                                FreeLibrary(self.0);
+                            }
+                        }
+                    }
+                }
+
                 // Compile HLSL shaders via inbox `d3dcompiler_47.dll`.
                 let d3dc = LoadLibraryA(c"d3dcompiler_47.dll".as_ptr());
                 if d3dc.is_null() {
@@ -1870,6 +1883,7 @@ impl D3d12Backend {
                     com_release(device);
                     return Err("d3dcompiler_47.dll unavailable on this Windows system".to_string());
                 }
+                let _d3dc_guard = LibGuard(d3dc);
                 let compile_ptr = GetProcAddress(d3dc, c"D3DCompile".as_ptr());
                 if compile_ptr.is_null() {
                     com_release(queue);
@@ -1908,10 +1922,17 @@ impl D3d12Backend {
                         &mut err_blob,
                     );
                     if hr < 0 || code_blob.is_null() {
+                        if !code_blob.is_null() {
+                            com_release(code_blob);
+                        }
                         let msg = if !err_blob.is_null() {
                             let (p, n) = blob_bytes(err_blob);
-                            let s = String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, n))
-                                .into_owned();
+                            let s = if !p.is_null() && n > 0 {
+                                String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, n))
+                                    .into_owned()
+                            } else {
+                                format!("HRESULT 0x{:08x}", hr as u32)
+                            };
                             com_release(err_blob);
                             s
                         } else {
@@ -1923,22 +1944,37 @@ impl D3d12Backend {
                         com_release(err_blob);
                     }
                     let (p, n) = blob_bytes(code_blob);
+                    if p.is_null() || n == 0 {
+                        com_release(code_blob);
+                        return Err(format!("HLSL compile returned empty bytecode ({:?})", entry));
+                    }
                     let vec = std::slice::from_raw_parts(p as *const u8, n).to_vec();
                     com_release(code_blob);
                     Ok(vec)
                 };
 
-                (
-                    compile_hlsl(c"p2l_mesh_vs", c"vs_5_0")?,
-                    compile_hlsl(c"p2l_mesh_fs", c"ps_5_0")?,
-                    compile_hlsl(c"p2l_fullscreen_vs", c"vs_5_0")?,
-                    compile_hlsl(c"p2l_composite_fs", c"ps_5_0")?,
-                    compile_hlsl(c"p2l_line_vs", c"vs_5_0")?,
-                    compile_hlsl(c"p2l_line_fs", c"ps_5_0")?,
-                    compile_hlsl(c"p2l_point_vs", c"vs_5_0")?,
-                    compile_hlsl(c"p2l_point_fs", c"ps_5_0")?,
-                    compile_hlsl(c"p2l_downsample_fs", c"ps_5_0")?,
-                )
+                let compiled: Result<_, String> = (|| {
+                    Ok((
+                        compile_hlsl(c"p2l_mesh_vs", c"vs_5_0")?,
+                        compile_hlsl(c"p2l_mesh_fs", c"ps_5_0")?,
+                        compile_hlsl(c"p2l_fullscreen_vs", c"vs_5_0")?,
+                        compile_hlsl(c"p2l_composite_fs", c"ps_5_0")?,
+                        compile_hlsl(c"p2l_line_vs", c"vs_5_0")?,
+                        compile_hlsl(c"p2l_line_fs", c"ps_5_0")?,
+                        compile_hlsl(c"p2l_point_vs", c"vs_5_0")?,
+                        compile_hlsl(c"p2l_point_fs", c"ps_5_0")?,
+                        compile_hlsl(c"p2l_downsample_fs", c"ps_5_0")?,
+                    ))
+                })();
+                drop(_d3dc_guard);
+                match compiled {
+                    Ok(shaders) => shaders,
+                    Err(e) => {
+                        com_release(queue);
+                        com_release(device);
+                        return Err(e);
+                    }
+                }
             };
 
             // Create Root Signature: [0] CBV(b0), [1] Table(SRV t0..t2), [2] Table(Sampler s0), StaticSampler(s1 linear).
@@ -3585,15 +3621,27 @@ impl GpuBackend for D3d12Backend {
 
     fn upload_texture(&mut self, mips: &[MipLevel<'_>], filtering: i32) -> Option<u32> {
         let first = mips.first()?;
-        if first.width == 0 || first.height == 0 {
-            return None;
+        let mip_levels = u16::try_from(mips.len()).ok()?;
+        let mut total_staging = 0usize;
+        let mut mip_layouts = Vec::with_capacity(mips.len());
+        for mip in mips {
+            if mip.width == 0 || mip.height == 0 {
+                return None;
+            }
+            let row_bytes = (mip.width as usize).checked_mul(4)?;
+            let row_pitch = row_bytes.checked_add(255)? & !255;
+            let _ = u32::try_from(row_pitch).ok()?;
+            let mip_upload = row_pitch.checked_mul(mip.height as usize)?;
+            let rel_off = total_staging.checked_add(511)? & !511;
+            total_staging = rel_off.checked_add(mip_upload)?;
+            mip_layouts.push((row_bytes, row_pitch, mip_upload, rel_off));
         }
         unsafe {
             self.reclaim_completed();
             let tex = self.create_committed_tex2d(
                 first.width,
                 first.height,
-                mips.len() as u16,
+                mip_levels,
                 1,
                 DXGI_FORMAT_B8G8R8A8_UNORM,
                 D3D12_RESOURCE_FLAG_NONE,
@@ -3615,29 +3663,23 @@ impl GpuBackend for D3d12Backend {
                 *const D3D12_BOX,
             ) = std::mem::transmute(vtable_slot(self.cmd_list, 16));
 
-            let mut total_staging = 0usize;
-            for mip in mips {
-                let row_bytes = (mip.width as usize) * 4;
-                let row_pitch = (row_bytes + 255) & !255;
-                total_staging = (total_staging + 511) & !511;
-                total_staging += row_pitch * (mip.height as usize);
-            }
             let Some((up_res, base_ptr, _, base_off)) = self.alloc_upload_raw(total_staging, 512)
             else {
                 let _ = self.submit_cmd_list(alloc_idx);
                 com_release(tex);
                 return None;
             };
+            if base_off.checked_add(total_staging).is_none() {
+                let _ = self.submit_cmd_list(alloc_idx);
+                com_release(tex);
+                return None;
+            }
 
-            let mut cur_off = 0usize;
-            for (level, mip) in mips.iter().enumerate() {
-                let row_bytes = (mip.width as usize) * 4;
-                let row_pitch = (row_bytes + 255) & !255;
-                let mip_upload = row_pitch * (mip.height as usize);
-                cur_off = (cur_off + 511) & !511;
-                let up_ptr = base_ptr.add(cur_off);
-                let up_off = base_off + cur_off;
-                cur_off += mip_upload;
+            for (level, (mip, &(row_bytes, row_pitch, mip_upload, rel_off))) in
+                mips.iter().zip(&mip_layouts).enumerate()
+            {
+                let up_ptr = base_ptr.add(rel_off);
+                let up_off = base_off.checked_add(rel_off).expect("validated staging offset");
 
                 if row_pitch == row_bytes && mip.bgra_premul.len() >= mip_upload {
                     ptr::copy_nonoverlapping(mip.bgra_premul.as_ptr(), up_ptr, mip_upload);

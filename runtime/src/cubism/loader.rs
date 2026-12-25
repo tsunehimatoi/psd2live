@@ -441,12 +441,20 @@ pub fn load_file(path: &Path, verify_crc: bool) -> std::result::Result<(Rig, Opt
     if path.is_file() {
         // Peek only the first 9 bytes to avoid reading large .moc3 files twice when resolving a sibling manifest.
         let mut magic = [0u8; 9];
-        let magic_len = {
+        let mut magic_len = 0usize;
+        {
             use std::io::Read;
             let mut f = std::fs::File::open(path)
                 .map_err(|e| format!("Failed to read `{}`: {e}", path.display()))?;
-            f.read(&mut magic).unwrap_or(0)
-        };
+            while magic_len < magic.len() {
+                match f.read(&mut magic[magic_len..]) {
+                    Ok(0) => break,
+                    Ok(n) => magic_len += n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(format!("Failed to read `{}`: {e}", path.display())),
+                }
+            }
+        }
         let head = &magic[..magic_len];
         if head.len() >= 8 && &head[..8] == b"P2LRT\0\0\0" {
             let bytes = std::fs::read(path).map_err(|e| format!("Failed to read `{}`: {e}", path.display()))?;
@@ -1212,8 +1220,15 @@ fn build_from_moc_and_manifest(
             })
             .collect();
 
+        let moc_rel_lower = moc_rel.to_ascii_lowercase();
+        let multi_model_dir = scoped.iter().any(|f| {
+            let lower = f.to_ascii_lowercase();
+            lower.ends_with(".model3.json")
+                || (lower.ends_with(".moc3") && lower != moc_rel_lower)
+        });
+
         // 1. Companion texture pages
-        let discovered_tex_paths = discover_moc_textures(&scoped, base_dir, moc_stem);
+        let discovered_tex_paths = discover_moc_textures(&scoped, base_dir, moc_stem, multi_model_dir);
         for rel in discovered_tex_paths {
             if let Some(bytes) = bundle.read(&rel) {
                 let (w, h) = png_dimensions(&bytes).unwrap_or((0, 0));
@@ -1228,7 +1243,7 @@ fn build_from_moc_and_manifest(
         }
 
         // 2. DisplayInfo (.cdi3.json)
-        if let Some(path) = pick_companion_json(&scoped, base_dir, moc_stem, ".cdi3.json") {
+        if let Some(path) = pick_companion_json(&scoped, base_dir, moc_stem, ".cdi3.json", multi_model_dir) {
             if let Some(bytes) = bundle.read(&path) {
                 if let Ok(cdi) = JsonValue::parse(&bytes) {
                     gui = Some(parse_cdi3(&cdi, &mut parameters, &mut parts, &param_by_id, &part_by_id, snaps));
@@ -1237,7 +1252,7 @@ fn build_from_moc_and_manifest(
         }
 
         // 3. Physics (.physics3.json)
-        if let Some(path) = pick_companion_json(&scoped, base_dir, moc_stem, ".physics3.json") {
+        if let Some(path) = pick_companion_json(&scoped, base_dir, moc_stem, ".physics3.json", multi_model_dir) {
             if let Some(bytes) = bundle.read(&path) {
                 if let Ok(phys_json) = JsonValue::parse(&bytes) {
                     let (fps, gravity, wind, groups) = parse_physics3(&phys_json, &param_by_id);
@@ -1250,7 +1265,7 @@ fn build_from_moc_and_manifest(
         }
 
         // 4. Pose (.pose3.json)
-        if let Some(path) = pick_companion_json(&scoped, base_dir, moc_stem, ".pose3.json") {
+        if let Some(path) = pick_companion_json(&scoped, base_dir, moc_stem, ".pose3.json", multi_model_dir) {
             if let Some(bytes) = bundle.read(&path) {
                 if let Ok(pose_json) = JsonValue::parse(&bytes) {
                     let (fade, parsed_poses) = parse_pose3(&pose_json, &part_by_id);
@@ -1261,7 +1276,7 @@ fn build_from_moc_and_manifest(
         }
 
         // 5. UserData (.userdata3.json)
-        if let Some(path) = pick_companion_json(&scoped, base_dir, moc_stem, ".userdata3.json") {
+        if let Some(path) = pick_companion_json(&scoped, base_dir, moc_stem, ".userdata3.json", multi_model_dir) {
             if let Some(bytes) = bundle.read(&path) {
                 if let Ok(ud_json) = JsonValue::parse(&bytes) {
                     user_data = parse_userdata3(&ud_json, &mesh_by_id);
@@ -1273,7 +1288,17 @@ fn build_from_moc_and_manifest(
         let mut used_exp_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         for (idx, path) in scoped
             .iter()
-            .filter(|f| f.to_ascii_lowercase().ends_with(".exp3.json"))
+            .filter(|f| {
+                if !f.to_ascii_lowercase().ends_with(".exp3.json") {
+                    return false;
+                }
+                if !multi_model_dir {
+                    return true;
+                }
+                let file_base = f.rsplit('/').next().unwrap_or(f);
+                let stem = strip_case_insensitive_suffix(file_base, ".exp3.json").unwrap_or(file_base);
+                stem_matches_moc(stem, moc_stem)
+            })
             .enumerate()
         {
             if let Some(bytes) = bundle.read(path) {
@@ -1289,7 +1314,17 @@ fn build_from_moc_and_manifest(
         let mut used_clip_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         for (idx, path) in scoped
             .iter()
-            .filter(|f| f.to_ascii_lowercase().ends_with(".motion3.json"))
+            .filter(|f| {
+                if !f.to_ascii_lowercase().ends_with(".motion3.json") {
+                    return false;
+                }
+                if !multi_model_dir {
+                    return true;
+                }
+                let file_base = f.rsplit('/').next().unwrap_or(f);
+                let stem = strip_case_insensitive_suffix(file_base, ".motion3.json").unwrap_or(file_base);
+                stem_matches_moc(stem, moc_stem)
+            })
             .enumerate()
         {
             if let Some(bytes) = bundle.read(path) {
@@ -1947,7 +1982,28 @@ fn rel_from_base<'a>(path: &'a str, base_dir: &str) -> &'a str {
     }
 }
 
-fn pick_companion_json(scoped: &[String], base_dir: &str, moc_stem: &str, suffix: &str) -> Option<String> {
+fn stem_matches_moc(stem: &str, moc_stem: &str) -> bool {
+    if moc_stem.is_empty() {
+        return false;
+    }
+    let stem_lower = stem.to_ascii_lowercase();
+    let moc_lower = moc_stem.to_ascii_lowercase();
+    if stem_lower == moc_lower {
+        return true;
+    }
+    stem_lower
+        .strip_prefix(&moc_lower)
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|c| matches!(c, '.' | '_' | '-' | ' '))
+}
+
+fn pick_companion_json(
+    scoped: &[String],
+    base_dir: &str,
+    moc_stem: &str,
+    suffix: &str,
+    restrict_to_stem: bool,
+) -> Option<String> {
     let exact_name = format!("{moc_stem}{suffix}").to_ascii_lowercase();
     let mut best: Option<(u8, usize, String)> = None;
     for path in scoped {
@@ -1958,6 +2014,9 @@ fn pick_companion_json(scoped: &[String], base_dir: &str, moc_stem: &str, suffix
         let rel = rel_from_base(path, base_dir);
         let depth = rel.matches('/').count();
         let fname = rel.rsplit('/').next().unwrap_or(rel).to_ascii_lowercase();
+        if restrict_to_stem && (moc_stem.is_empty() || depth != 0 || fname != exact_name) {
+            continue;
+        }
         let rank = if depth == 0 && fname == exact_name {
             0
         } else if depth == 0 {
@@ -1978,13 +2037,11 @@ fn pick_companion_json(scoped: &[String], base_dir: &str, moc_stem: &str, suffix
     best.map(|(_, _, p)| p)
 }
 
-fn texture_sort_key(rel_path: &str) -> (u32, String) {
+pub(crate) fn texture_sort_key(rel_path: &str) -> (u32, String) {
     let fname = rel_path.rsplit('/').next().unwrap_or(rel_path);
     let stem = strip_case_insensitive_suffix(fname, ".png").unwrap_or(fname);
-    // Extract trailing digits (e.g. `texture_00` -> 0, `texture_01` -> 1) so pages align with drawable texture indices.
-    let digit_start = stem
-        .rfind(|c: char| !c.is_ascii_digit())
-        .map_or(0, |idx| idx + 1);
+    // Extract trailing digits (e.g. `texture_00` -> 0, `texture_01` -> 1, `贴图01` -> 1) so pages align with drawable texture indices.
+    let digit_start = stem.trim_end_matches(|c: char| c.is_ascii_digit()).len();
     let num = stem
         .get(digit_start..)
         .filter(|s| !s.is_empty())
@@ -1993,10 +2050,18 @@ fn texture_sort_key(rel_path: &str) -> (u32, String) {
     (num, rel_path.to_ascii_lowercase())
 }
 
-fn discover_moc_textures(scoped: &[String], base_dir: &str, moc_stem: &str) -> Vec<String> {
+pub(crate) fn discover_moc_textures(
+    scoped: &[String],
+    base_dir: &str,
+    moc_stem: &str,
+    restrict_to_stem: bool,
+) -> Vec<String> {
+    use std::cmp::Reverse;
+    use std::collections::BTreeMap;
+
     let stem_prefix = format!("{}.", moc_stem.to_ascii_lowercase());
-    let mut tier0: Vec<String> = Vec::new(); // `<stem>.2048/texture_00.png` etc.
-    let mut tier1: Vec<String> = Vec::new(); // `textures/*.png`, `texture/*.png`, or `<any>/texture_*.png`
+    let mut tier0: BTreeMap<String, (u64, Vec<String>)> = BTreeMap::new(); // `<stem>.<digits>/*.png` grouped by dir
+    let mut tier1: BTreeMap<String, Vec<String>> = BTreeMap::new(); // `textures/*.png`, `texture/*.png`, or `<any>/texture_*.png` grouped by dir
     let mut tier2: Vec<String> = Vec::new(); // direct sibling `*.png`
 
     for path in scoped {
@@ -2008,36 +2073,87 @@ fn discover_moc_textures(scoped: &[String], base_dir: &str, moc_stem: &str) -> V
         let rel_lower = rel.to_ascii_lowercase();
         if let Some((first_dir, rest)) = rel_lower.split_once('/') {
             if !rest.contains('/') {
-                if !moc_stem.is_empty()
-                    && first_dir.starts_with(&stem_prefix)
-                    && first_dir[stem_prefix.len()..]
-                        .chars()
-                        .all(|c| c.is_ascii_digit())
-                    && !first_dir[stem_prefix.len()..].is_empty()
-                {
-                    tier0.push(path.clone());
+                if !moc_stem.is_empty() && first_dir.starts_with(&stem_prefix) {
+                    let res_str = &first_dir[stem_prefix.len()..];
+                    if !res_str.is_empty() && res_str.chars().all(|c| c.is_ascii_digit()) {
+                        let res = res_str.parse::<u64>().unwrap_or(0);
+                        tier0
+                            .entry(first_dir.to_string())
+                            .or_insert_with(|| (res, Vec::new()))
+                            .1
+                            .push(path.clone());
+                        continue;
+                    }
+                }
+                if restrict_to_stem {
+                    let fname = rel.rsplit('/').next().unwrap_or(rel);
+                    let fstem = strip_case_insensitive_suffix(fname, ".png").unwrap_or(fname);
+                    if (first_dir == "textures" || first_dir == "texture")
+                        && stem_matches_moc(fstem, moc_stem)
+                    {
+                        tier1
+                            .entry(first_dir.to_string())
+                            .or_default()
+                            .push(path.clone());
+                    }
                     continue;
                 }
                 if first_dir == "textures"
                     || first_dir == "texture"
                     || rest.starts_with("texture")
                 {
-                    tier1.push(path.clone());
+                    tier1
+                        .entry(first_dir.to_string())
+                        .or_default()
+                        .push(path.clone());
                     continue;
                 }
-            } else if rest.rsplit('/').next().is_some_and(|f| f.starts_with("texture")) {
-                tier1.push(path.clone());
+            } else if !restrict_to_stem
+                && rest.rsplit('/').next().is_some_and(|f| f.starts_with("texture"))
+            {
+                let rel_dir = parent_rel(&rel_lower).to_string();
+                tier1.entry(rel_dir).or_default().push(path.clone());
                 continue;
             }
         } else {
+            if restrict_to_stem {
+                let fstem = strip_case_insensitive_suffix(rel, ".png").unwrap_or(rel);
+                if !stem_matches_moc(fstem, moc_stem) {
+                    continue;
+                }
+            }
             tier2.push(path.clone());
         }
     }
 
     let mut chosen = if !tier0.is_empty() {
         tier0
+            .into_iter()
+            .min_by_key(|(dir, (res, _))| (Reverse(*res), dir.clone()))
+            .map(|(_, (_, paths))| paths)
+            .unwrap_or_default()
     } else if !tier1.is_empty() {
         tier1
+            .into_iter()
+            .min_by_key(|(dir, _)| {
+                let name_rank: u8 = if dir == "textures" {
+                    0
+                } else if dir == "texture" {
+                    1
+                } else {
+                    2
+                };
+                let depth = dir.matches('/').count();
+                let res = dir
+                    .rsplit('.')
+                    .next()
+                    .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                (name_rank, depth, Reverse(res), dir.clone())
+            })
+            .map(|(_, paths)| paths)
+            .unwrap_or_default()
     } else {
         tier2
     };
