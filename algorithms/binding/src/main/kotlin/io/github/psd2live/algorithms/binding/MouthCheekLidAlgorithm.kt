@@ -21,7 +21,7 @@ class MouthCheekLidAlgorithm : ReadingModifierAlgorithmPlugin {
         val mouth = provider("mouth/fitted", instance.config.getValue("base"))
         require(mouth.version in 1..2) { "Cheek and lid v2 requires fitted mouths v1 or v2" }
         val eye = provider("eye/fitted", instance.config.getValue("dependencies").jsonObject.getValue("eye/fitted"))
-        require(eye.version in 1..2) { "Cheek and lid v2 requires fitted eyes v1 or v2" }
+        require(eye.version in 1..4) { "Cheek and lid v2 requires fitted eyes v1..v4" }
         val preceding = input.upstream.filter { it.config["scaffold"] == scaffold && it.targets.any(targets::contains) }
         require(preceding.none { it.capability in unsupported }) {
             "Cheek and lid v2 requires lids without preceding depth turn or ordinary lid coupling. Use v1 for those stacks."
@@ -34,10 +34,13 @@ class MouthCheekLidAlgorithm : ReadingModifierAlgorithmPlugin {
         val materials = captured.measurements
         val carrierNames = context.values.getValue("carriers").jsonObject
         require(carrierNames.keys == targets.mapTo(hashSetOf()) { it.id } && materials.targets.keys.all { it in carrierNames })
-        val align = { x: Float, y: Float -> materials.alignment?.point(x, y) ?: (x to y) }
-        val fits = EyeFitting.fit(captured.art, materials.faceCenterX, align).fits.mapValues { (side, fit) ->
+        val landmarks = BindingLandmarks.of(input)
+        val faceCenterX = BindingLandmarks.resolveFaceCenterX(materials.faceCenterX, landmarks)
+        val alignment = BindingLandmarks.resolveAlignment(materials.alignment, landmarks)
+        val align = { x: Float, y: Float -> alignment?.point(x, y) ?: (x to y) }
+        val fits = EyeFitting.fit(captured.art, faceCenterX, align).fits.mapValues { (side, fit) ->
             checkpoint()
-            fit.moved(materials.moves[side.name].orEmpty())
+            BindingLandmarks.resolveEyeFit(fit.moved(materials.moves[side.name].orEmpty()), side, captured.art, alignment, landmarks)
         }
         // Eye whites already follow the fitted lid boundary; a separate eyelash layer is optional.
         // Require an actual supported target on a fitted eye, not an unrelated named layer.
@@ -64,7 +67,6 @@ class MouthCheekLidAlgorithm : ReadingModifierAlgorithmPlugin {
         requireNotNull(mouthMesh) { "Cheek and lid v2 requires a live fitted mouth form grid" }
         val defaults = parameters.associate { it.id to it.default }
         val atDefault: (String) -> Float = { id -> defaults[id] ?: 0f }
-        val carriers = LinkedHashMap<String, Deformer>()
         val updates = instance.targets.mapNotNull { target ->
             checkpoint()
             if (target.id !in fittedTargets) return@mapNotNull null
@@ -112,25 +114,16 @@ class MouthCheekLidAlgorithm : ReadingModifierAlgorithmPlugin {
             }
             val carrier = carrierNames.getValue(target.id).jsonObject
             val nativeId = carrier.getValue("id").jsonPrimitive.content
-            val name = carrier.getValue("name").jsonPrimitive.content
-            val branch = input.parentsOfMesh(target.id).mapTo(hashSetOf()) { it.id }
-            // Shared gaze is keyed on the iris carriers, which need not be ancestors
-            // of this lid. Retain those ordinary axes as read-only lowering context.
-            val contextDeformers = input.deformers.map { deformer ->
-                if (deformer.id in branch) deformer else when (deformer) {
-                    is Deformer.Warp -> deformer.copy(shapes = emptyList())
-                    is Deformer.Rotation -> deformer.copy(shapes = emptyList())
-                }
-            }
+            val branch = input.parentsOfMesh(target.id)
             val model = RigIR(input.canvas, parameters,
-                meshes = listOf(mesh.copy(id = nativeId), mouthMesh.copy(shapes = emptyList())),
-                deformers = contextDeformers)
+                meshes = listOf(mesh.copy(id = nativeId)),
+                deformers = branch)
             val drawable = model.meshes.first()
             val mapping = requireNotNull(meshSpaceMapping(model, emptyMap(), drawable.id))
             val world = mapping.localToWorld(requireNotNull(mesh.geometry).positions.shared())
             // Compare both frames through the same live ancestors. A scaffold's neutral
             // deformation is not an edit to the captured lid geometry.
-            val reference = RigIR(input.canvas, parameters, deformers = contextDeformers,
+            val reference = RigIR(input.canvas, parameters, deformers = branch,
                 meshes = listOf(mesh.copy(parent = material.parent,
                     geometry = mesh.geometry!!.copy(positions = points))))
             val referenceMapping = requireNotNull(meshSpaceMapping(reference, emptyMap(), reference.meshes.single().id))
@@ -164,43 +157,10 @@ class MouthCheekLidAlgorithm : ReadingModifierAlgorithmPlugin {
             val newShapes = scaledShapes.map { shape -> shape.copy(shapes = shape.shapes.map { form ->
                 form?.let { MeshShape(it.deltas, order, opacity, multiply, screen) }
             }) }
-            // This is a local lowering pass. Ordinary axes may be keyed on meshes outside
-            // the lid's branch (for example shared gaze on the iris), so retain their kinds.
-            val used = ((drawable.shapes + newShapes).map { it.parameter } +
-                model.deformers.flatMap { deformer -> when (deformer) {
-                    is Deformer.Warp -> deformer.shapes.map { it.parameter }
-                    is Deformer.Rotation -> deformer.shapes.map { it.parameter }
-                } }).toSet()
-            val witnesses = parameters.filter { !it.blend && it.id in used }.map { parameter ->
-                val keys = listOf(parameter.min, parameter.default, parameter.max).distinct().sorted().toFloatArray()
-                drawable.copy(id = "$nativeId:axis:${parameter.id}",
-                    parent = null, shapes = emptyList(), channels = emptyMap(),
-                    offsets = KeyGrid(
-                        listOf(KeyAxis(parameter.id, Floats.wrap(keys))),
-                        keys.indices.map { KeyCell(Ints.values(it), meshOffsets(FloatArray(geometry.positions.size))) }))
-            }
-            val lowered = BlendShapeLowering({ _, _ -> name }, checkpoint).lawful(model.copy(
-                meshes = listOf(drawable.copy(shapes = drawable.shapes + newShapes)) + model.meshes.drop(1) + witnesses))
-            require(lowered.parameters == model.parameters && lowered.deformers.take(model.deformers.size) == model.deformers) {
-                "Cheek and lid v2 cannot change existing parameter kinds or parent deformers: " +
-                    "parameters=${lowered.parameters.filter { it !in model.parameters }.map { it.id }}, " +
-                    "deformers=${lowered.deformers.take(model.deformers.size).filter { it !in model.deformers }.map { it.id }}"
-            }
-            val added = lowered.deformers.drop(model.deformers.size)
-            val remap = ModelIdRemap(deformers = added.associate {
-                it.id to ScaffoldBinding.deformerId(instance, target.id, it.id, shared = true)
-            })
-            for (item in added) {
-                val converted = remap.deformer(item)
-                val existing = carriers.putIfAbsent(converted.id, converted)
-                require(existing == null || existing == converted) { "Incompatible shared lid carrier: ${converted.id}" }
-            }
-            val result = remap.drawable(lowered.meshes.first())
-            val next = mesh.copy(parent = result.parent, geometry = result.geometry,
-                offsets = result.offsets, channels = result.channels, shapes = result.shapes)
+            val next = mesh.copy(shapes = mesh.shapes + newShapes)
             ModifierObjectUpdate(mesh, next).takeIf { mesh != next }
         }
-        return ModifierModelChanges(meshes = ModifierObjectChanges(updated = updates), deformers = ModifierObjectChanges(added = carriers.values.toList()))
+        return ModifierModelChanges(meshes = ModifierObjectChanges(updated = updates))
     }
 
     companion object {

@@ -42,10 +42,13 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
             JsonObject(context.values - setOf("carrier_names", "native_ids", "brow_cover", "brow_meshes")), context.resources), checkpoint)
         require(source.measurements.targets.keys.all { ModifierTarget("mesh", it) in targets } && names.keys == nativeIds.keys)
         val measured = source.measurements
-        val align = { x: Float, y: Float -> measured.alignment?.point(x, y) ?: (x to y) }
-        val fits = EyeFitting.fit(source.art, measured.faceCenterX, align).fits.mapValues { (side, fit) ->
+        val landmarks = BindingLandmarks.of(input)
+        val faceCenterX = BindingLandmarks.resolveFaceCenterX(measured.faceCenterX, landmarks)
+        val alignment = BindingLandmarks.resolveAlignment(measured.alignment, landmarks)
+        val align = { x: Float, y: Float -> alignment?.point(x, y) ?: (x to y) }
+        val fits = EyeFitting.fit(source.art, faceCenterX, align).fits.mapValues { (side, fit) ->
             checkpoint()
-            fit.moved(measured.moves[side.name].orEmpty())
+            BindingLandmarks.resolveEyeFit(fit.moved(measured.moves[side.name].orEmpty()), side, source.art, alignment, landmarks)
         }
         val artwork = EyeArtworkFitting.fit(source.art, measured.artworkStamps, fits, measured.corrections, align)
         val lower = knob(eye.config, "lowerShare", 5f, 0f..50f)
@@ -53,7 +56,6 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
         val squash = knob(eye.config, "lashSquash", 60f, 20f..100f)
         val options = EyeOptions(browCoupling = true, browStrength = knob(instance.config, "strength", 100f, 0f..200f) * (1f + .6f * cover))
         val motion = FittedEyeMotion(fits.mapValues { (side, fit) -> EyeRig(fit.copy(artwork = artwork[side]), lower, roundness, squash) }, options)
-        val carriers = LinkedHashMap<String, Deformer>()
         val updates = instance.targets.mapNotNull { target ->
             checkpoint()
             val material = measured.targets[target.id] ?: return@mapNotNull null
@@ -104,11 +106,9 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
             val liveShapes = shapes.filter { input.parameter(it.parameter) != null }
             if (liveShapes.isEmpty()) return@mapNotNull null
             val nativeId = nativeIds.getValue(target.id).jsonPrimitive.content
-            val model = RigIR(input.canvas, parameters, meshes = listOf(mesh.copy(id = nativeId)) + browMeshes,
-                deformers = branch)
-            val drawable = model.meshes.first()
             val scaledShapes = if (!loweredCarrier) liveShapes else {
-                val mapping = requireNotNull(meshSpaceMapping(model, emptyMap(), drawable.id))
+                val model = RigIR(input.canvas, parameters, meshes = listOf(mesh.copy(id = nativeId)), deformers = branch)
+                val mapping = requireNotNull(meshSpaceMapping(model, emptyMap(), nativeId))
                 val corners = mapping.localToWorld(floatArrayOf(0f, 0f, 1f, 1f))
                 val carrierW = kotlin.math.abs(corners[2] - corners[0]).coerceAtLeast(1e-4f)
                 val carrierH = kotlin.math.abs(corners[3] - corners[1]).coerceAtLeast(1e-4f)
@@ -126,45 +126,17 @@ class BrowLidAlgorithm : ReadingModifierAlgorithmPlugin {
                     })
                 }
             }
-            val lowering = BlendShapeLowering({ _, _ -> names.getValue(target.id).jsonPrimitive.content }, checkpoint)
-            val restOpacity = drawable.channels.scalarAt(Channel.OPACITY, drawable.opacity, atDefault)
-            val restOrder = drawable.channels.scalarAt(Channel.DRAW_ORDER, drawable.drawOrder, atDefault)
-            val restMultiply = drawable.channels.colorAt(Channel.MULTIPLY_COLOR, drawable.multiply, atDefault)
-            val restScreen = drawable.channels.colorAt(Channel.SCREEN_COLOR, drawable.screen, atDefault)
+            val restOpacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, atDefault)
+            val restOrder = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, atDefault)
+            val restMultiply = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, atDefault)
+            val restScreen = mesh.channels.colorAt(Channel.SCREEN_COLOR, mesh.screen, atDefault)
             val newShapes = scaledShapes.map { shape -> shape.copy(shapes = shape.shapes.map { form ->
                 form?.let { MeshShape(it.deltas, restOrder, restOpacity, restMultiply, restScreen) }
             }) }
-            val used = ((drawable.shapes + newShapes).map { it.parameter } +
-                model.deformers.flatMap { deformer -> when (deformer) {
-                    is Deformer.Warp -> deformer.shapes.map { it.parameter }
-                    is Deformer.Rotation -> deformer.shapes.map { it.parameter }
-                } }).toSet()
-            val witnesses = parameters.filter { !it.blend && it.id in used }.map { parameter ->
-                val keys = listOf(parameter.min, parameter.default, parameter.max).distinct().sorted().toFloatArray()
-                drawable.copy(id = "$nativeId:axis:${parameter.id}",
-                    parent = null, shapes = emptyList(), channels = emptyMap(),
-                    offsets = KeyGrid(
-                        listOf(KeyAxis(parameter.id, Floats.wrap(keys))),
-                        keys.indices.map { KeyCell(Ints.values(it), MeshOffsets(Floats.wrap(FloatArray(geometry.positions.size)))) }))
-            }
-            val lowered = lowering.lawful(model.copy(meshes = listOf(drawable.copy(
-                shapes = drawable.shapes + newShapes)) + model.meshes.drop(1) + witnesses))
-            val added = lowered.deformers.drop(model.deformers.size)
-            val remap = ModelIdRemap(deformers = added.associate {
-                it.id to ScaffoldBinding.deformerId(instance, target.id, it.id, shared = true)
-            })
-            for (carrier in added) {
-                val converted = remap.deformer(carrier)
-                val existing = carriers.putIfAbsent(converted.id, converted)
-                require(existing == null || existing == converted) { "Incompatible shared eye carrier: ${converted.id}" }
-            }
-            val after = lowered.meshes.first()
-            val result = after.copy(id = mesh.id, parent = after.parent?.let(remap::deformer))
-            val next = mesh.copy(parent = result.parent, geometry = result.geometry,
-                offsets = result.offsets, channels = result.channels, shapes = result.shapes)
+            val next = mesh.copy(shapes = mesh.shapes + newShapes)
             ModifierObjectUpdate(mesh, next).takeIf { mesh != next }
         }
-        return ModifierModelChanges(meshes = ModifierObjectChanges(updated = updates), deformers = ModifierObjectChanges(added = carriers.values.toList()))
+        return ModifierModelChanges(meshes = ModifierObjectChanges(updated = updates))
     }
 
     companion object {

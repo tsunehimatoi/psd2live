@@ -67,15 +67,17 @@ class BrowShapeAlgorithm : ReadingModifierAlgorithmPlugin {
             "Brow shape v2 requires the fitted source mesh and parent frame"
         }
         val rigPositions = IncomingRigMesh.rigPositions(mesh, target.frame, target.parent, checkpoint)
+        val landmarks = BindingLandmarks.of(input)
+        val fit = BindingLandmarks.resolveBrowFit(target.fit, mesh.id, target.raw.rigPositions, landmarks)
 
-        val travel = target.eye?.let { it.opening * it.width * lift } ?: (target.fit.length * .25f * lift / .45f)
-        val expectedOffsets = BrowRig(target.fit, travel, BrowOptions(), checkpoint).grid(rigPositions, target.frame, height, angle)
+        val travel = BindingLandmarks.resolveBrowTravel(fit, target.eye, lift, landmarks)
+        val expectedOffsets = BrowRig(fit, travel, BrowOptions(), checkpoint).grid(rigPositions, target.frame, height, angle)
         val extraAxes = mesh.offsets != expectedOffsets &&
             expectedOffsets.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true }
         require((mesh.offsets == expectedOffsets || extraAxes) && mesh.shapes.isEmpty() && mesh.channels.isEmpty()) {
             "Brow shape v2 requires the unedited fitted height grid, without earlier mesh motion or drawing tracks"
         }
-        val rig = BrowRig(target.fit, travel, BrowOptions(shape = true, shapeStrength = strength), checkpoint)
+        val rig = BrowRig(fit, travel, BrowOptions(shape = true, shapeStrength = strength), checkpoint)
         val afterOffsets = rig.grid(rigPositions, target.frame, height, angle)
         val mergedOffsets = if (!extraAxes) afterOffsets else {
             // Residual composition samples only declared live parameters. The angle is new

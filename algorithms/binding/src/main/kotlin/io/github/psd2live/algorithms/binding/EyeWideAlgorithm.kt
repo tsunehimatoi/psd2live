@@ -24,16 +24,18 @@ class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
         val preceding = input.upstream.filter { provider -> provider.config["scaffold"] == scaffold && provider.targets.any { it in targets } }
             .groupBy { it.capability }
         require(preceding[TYPE].isNullOrEmpty()) { "Eye widening v2 cannot replace an earlier widening on the same mesh" }
-        require(coupled.none { it in preceding }) { "Eye widening v2 cannot lower coupled lid, highlight or brow bindings" }
         val options = fitted.config["values"]?.jsonObject.orEmpty()
         val lift = knob(instance.config["values"]?.jsonObject.orEmpty(), "lift", 10f, 0f..80f)
         val lower = knob(options, "lowerShare", 5f, 0f..50f)
         val roundness = knob(options, "roundness", 100f, 40f..160f)
         val squash = knob(options, "lashSquash", 60f, 20f..100f)
-        val align = { x: Float, y: Float -> source.alignment?.point(x, y) ?: (x to y) }
-        val fits = EyeFitting.fit(captured.art, source.faceCenterX, align).fits.mapValues { (side, fit) ->
+        val landmarks = BindingLandmarks.of(input)
+        val faceCenterX = BindingLandmarks.resolveFaceCenterX(source.faceCenterX, landmarks)
+        val alignment = BindingLandmarks.resolveAlignment(source.alignment, landmarks)
+        val align = { x: Float, y: Float -> alignment?.point(x, y) ?: (x to y) }
+        val fits = EyeFitting.fit(captured.art, faceCenterX, align).fits.mapValues { (side, fit) ->
             checkpoint()
-            fit.moved(source.moves[side.name].orEmpty())
+            BindingLandmarks.resolveEyeFit(fit.moved(source.moves[side.name].orEmpty()), side, captured.art, alignment, landmarks)
         }
         if (fits.isEmpty() || captured.art.layers.none { it.tag == "EYELASH" && it.opaquePixels > 0 }) return ModifierModelChanges()
         val artwork = EyeArtworkFitting.fit(captured.art, source.artworkStamps, fits, source.corrections, align)
@@ -63,22 +65,20 @@ class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
             val layer = captured.art.layerForTarget(target.id)
             val mesh = requireNotNull(input.mesh(target.id))
             val frame = material.frame.bounds()
-            val rigPositions = if (mesh.parent == material.parent && mesh.geometry != null) {
-                IncomingRigMesh.rigPositions(mesh, frame, material.parent, checkpoint)
+            val branch = input.parentsOfMesh(mesh.id)
+            val loweredCarrier = mesh.parent != material.parent
+            val rigPositions = if (mesh.geometry != null &&
+                (!loweredCarrier || (mesh.parent != null && (material.parent == null || branch.any { it.id == material.parent })))
+            ) {
+                IncomingRigMesh.rigPositionsThroughCarrier(input, mesh, frame, material.parent, branch, checkpoint)
             } else captured.topology.getValue(material.layer).rigPositions
             val before = geometry(layer, material, rigPositions, eyes, prior, source)
             val after = geometry(layer, material, rigPositions, eyes, widened, source)
             val opacityBefore = opacity(layer, material, eyes, prior)
             val opacityAfter = opacity(layer, material, eyes, widened)
             if (before == after && opacityBefore == opacityAfter) return@mapNotNull null
-            if (headTurn.any { providers(it).isNotEmpty() }) {
-                require(mesh.parent == material.parent && mesh.offsets?.axes.orEmpty().none { it.parameter in headAxes } &&
-                    mesh.shapes.none { it.parameter in headAxes }) {
-                    "Eye widening v2 cannot lower fitted head-turn carriers"
-                }
-            }
             val offsets = if (before == after) mesh.offsets else
-                widenGeometry(input, mesh, material, requireNotNull(before), requireNotNull(after), checkpoint)
+                widenGeometry(input, mesh, material, branch, rigPositions, requireNotNull(before), requireNotNull(after), checkpoint)
             val channels = if (opacityBefore == opacityAfter) mesh.channels else
                 mesh.channels + (Channel.OPACITY to widenOpacity(input, mesh, material, opacityBefore, requireNotNull(opacityAfter), checkpoint))
             val updated = mesh.copy(offsets = offsets, channels = channels)
@@ -124,22 +124,41 @@ class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
     }
 
     private fun widenGeometry(input: ModifierEvaluationInput, mesh: Mesh, material: EyeWideInputs.Target,
+                              branch: List<Deformer>, rigPositions: FloatArray,
                               before: KeyGrid<MeshOffsets>, after: KeyGrid<MeshOffsets>,
                               checkpoint: () -> Unit): KeyGrid<MeshOffsets>? {
         val geometry = requireNotNull(mesh.geometry)
-        require(mesh.parent == material.parent) { "Eye widening v2 requires the fitted eye's parent frame" }
+        val loweredCarrier = mesh.parent != material.parent
+        require(!loweredCarrier || (mesh.parent != null && (material.parent == null || branch.any { it.id == material.parent }))) {
+            "Eye widening v2 requires the fitted eye's parent frame"
+        }
         require(geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
             "Eye widening v2 requires valid eye geometry"
         }
-        if (mesh.offsets == before) return after
+        if (!loweredCarrier && mesh.offsets == before) return after
         val parameters = (mesh.offsets?.axes.orEmpty() + after.axes).map { it.parameter }.distinct().mapNotNull(input::parameter)
-        val branch = input.parentsOfMesh(mesh.id)
         val current = RigIR(input.canvas, parameters, deformers = branch, meshes = listOf(mesh))
-        val canonical = mesh.copy(offsets = null, shapes = emptyList(), channels = emptyMap())
+        val frame = material.frame.bounds()
+        val sourceCanonical = if (!loweredCarrier) {
+            mesh.copy(offsets = null, shapes = emptyList(), channels = emptyMap())
+        } else {
+            val normalizedPositions = FloatArray(rigPositions.size) { i ->
+                if (material.parent == null) rigPositions[i]
+                else if (i % 2 == 0) (rigPositions[i] - frame.left) / frame.width.coerceAtLeast(1e-4f)
+                else (rigPositions[i] - frame.top) / frame.height.coerceAtLeast(1e-4f)
+            }
+            mesh.copy(
+                parent = material.parent,
+                geometry = geometry.copy(positions = Floats.wrap(normalizedPositions)),
+                offsets = null,
+                shapes = emptyList(),
+                channels = emptyMap(),
+            )
+        }
         val stationary = BindingProjection.retain(RigIR(input.canvas, input.parameters,
-            deformers = branch, meshes = listOf(canonical)), emptySet(), checkpoint = checkpoint)
+            deformers = branch, meshes = listOf(sourceCanonical)), emptySet(), checkpoint = checkpoint)
         fun projection(offsets: KeyGrid<MeshOffsets>) = stationary.copy(parameters = current.parameters,
-            meshes = listOf(canonical.copy(offsets = offsets)))
+            meshes = listOf(sourceCanonical.copy(offsets = offsets)))
         val vertices = List(geometry.positions.size / 2) { VertexSource.FromOld(it) }
         return GeometryResidual.geometry(current, projection(before), projection(after), mesh.id, vertices, vertices, checkpoint)
     }
@@ -167,7 +186,6 @@ class EyeWideAlgorithm : ReadingModifierAlgorithmPlugin {
         private val headTurn = setOf("face/fitted", "face.depth-turn")
         private val coupled = setOf("eye.gaze-lid", "eye.highlight", "brow.blink", "brow.lid-coupling", "mouth.cheek-lid")
         val optionalUpstream = headTurn + coupled + setOf(TYPE, "eye.smile", "eye.squash", "eye.lid-fade")
-        private val headAxes = setOf("ParamAngleX", "ParamAngleY", "ParamAngleZ")
 
         private fun ModifierSourceBounds.bounds() = Bounds(left, top, right, bottom)
         private fun knob(values: Map<String, JsonElement>, id: String, default: Float, range: ClosedFloatingPointRange<Float>) =

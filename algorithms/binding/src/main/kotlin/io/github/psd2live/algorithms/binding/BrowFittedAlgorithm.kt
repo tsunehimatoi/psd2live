@@ -24,7 +24,7 @@ class BrowFittedAlgorithm : ChangingModifierAlgorithmPlugin {
         require(source.meshes.filter { it.id in inputs.layers }.all { mesh ->
             mesh.offsets?.axes.isNullOrEmpty() && mesh.shapes.isEmpty()
         }) { "Fitted brow requires a neutral scaffold before authored motion is merged" }
-        val desired = project(source, instance, inputs, context.resources.getValue(BrowFittedInputs.VERTICES), checkpoint)
+        val desired = project(source, instance, inputs, context.resources.getValue(BrowFittedInputs.VERTICES), checkpoint, input.authoring.landmarks)
         val declared = desired.parameters
         val existing = input.parameters.associateBy { it.id }
         val added = declared.filter { it.id !in existing }
@@ -55,6 +55,7 @@ class BrowFittedAlgorithm : ChangingModifierAlgorithmPlugin {
         inputs: BrowFittedInputs,
         vertices: ModifierAlgorithmResource,
         checkpoint: () -> Unit = {},
+        landmarks: MetaRigLandmarks? = source.authoring.landmarks,
     ): RigIR {
         require(instance.version >= 1 && instance.targets.all { it.kind == "mesh" }) { "Unsupported fitted brow instance" }
         require(instance.config["scaffold"]?.jsonPrimitive?.content == inputs.scaffold) { "Mismatched fitted brow scaffold" }
@@ -63,10 +64,6 @@ class BrowFittedAlgorithm : ChangingModifierAlgorithmPlugin {
         val raw = ScaffoldMeshContext.decodeRawMeshes(vertices, checkpoint)
         val targets = instance.targets.mapTo(hashSetOf()) { it.id }
         require(source.meshes.mapTo(hashSetOf()) { it.id }.containsAll(targets))
-        val rigs = inputs.fits.mapValues { (side, fit) ->
-            val travel = inputs.eyes[side]?.let { it.opening * it.width * lift } ?: (fit.length * 0.25f * lift / 0.45f)
-            BrowRig(fit, travel, BrowOptions(), checkpoint)
-        }
         val left = "ParamBrowLY"
         val right = "ParamBrowRY"
         val parameters = listOf(Parameter(left, inputs.leftName, -1f, 1f, 0f), Parameter(right, inputs.rightName, -1f, 1f, 0f))
@@ -86,7 +83,12 @@ class BrowFittedAlgorithm : ChangingModifierAlgorithmPlugin {
             }
             val nextMesh = MeshGeometry(Floats.wrap(normalized), Floats.wrap(captured.atlasUvs), Ints.wrap(captured.triangles))
             val y = if (layer.side == Side.LEFT) left else right
-            val brow = rigs[layer.side]?.takeIf { layer.primary }
+            val brow = inputs.fits[layer.side]?.takeIf { layer.primary }?.let { capturedFit ->
+                val resolvedFit = BindingLandmarks.resolveBrowFit(capturedFit, mesh.id, positions, landmarks)
+                val capturedEye = inputs.eyes[layer.side]?.let { BrowShapeInputs.Eye(it.opening, it.width) }
+                val travel = BindingLandmarks.resolveBrowTravel(resolvedFit, capturedEye, lift, landmarks)
+                BrowRig(resolvedFit, travel, BrowOptions(), checkpoint)
+            }
             val grid = brow?.grid(positions, frame, y, if (layer.side == Side.LEFT) "ParamBrowLAngle" else "ParamBrowRAngle")
                 ?: fallback(positions.size, layer, y, inputs.fallbackLift)
             mesh.copy(geometry = nextMesh, offsets = grid)

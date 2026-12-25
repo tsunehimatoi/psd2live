@@ -16,10 +16,13 @@ class BrowLegacyAlgorithm : ReadingModifierAlgorithmPlugin {
         require(lift.isFinite() && lift in 0f..40f)
         val definitions = parameters(source)
         val added = definitions.filter { input.parameter(it.id) == null }
+        val landmarks = BindingLandmarks.of(input)
         val updates = instance.targets.mapNotNull { target ->
             checkpoint()
             val mesh = requireNotNull(input.mesh(target.id)) { "Missing brow target: ${target.id}" }
-            val brow = source.targets[target.id] ?: return@mapNotNull null
+            val rawBrow = source.targets[target.id] ?: return@mapNotNull null
+            val resolvedHeight = BindingLandmarks.resolveBrowLegacyHeight(rawBrow.height, target.id, landmarks)
+            val brow = if (resolvedHeight == rawBrow.height) rawBrow else rawBrow.copy(height = resolvedHeight)
             val geometry = mesh.geometry ?: return@mapNotNull null
             val existing = mesh.offsets
             val offsets = if (mesh.parent == brow.parent &&

@@ -29,13 +29,15 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
         }
         val hasPrecedingCoupled = preceding.any { it.capability in coupled }
 
-        val fits = fits(captured, checkpoint)
+        val landmarks = BindingLandmarks.of(input)
+        val alignment = BindingLandmarks.resolveAlignment(source.alignment, landmarks)
+        val fits = fits(captured, landmarks, alignment, checkpoint)
         if (fits.isEmpty() || captured.art.layers.none { it.tag == "EYELASH" }) return ModifierModelChanges()
         val values = fitted.config["values"]?.jsonObject.orEmpty()
         val follow = knob(instance.config["values"]?.jsonObject.orEmpty(), "follow", 100f, 0f..200f)
         val options = EyeOptions(gaze = true, gazeFollow = follow)
         val artwork = EyeArtworkFitting.fit(captured.art, source.artworkStamps, fits, source.corrections) { x, y ->
-            source.alignment?.point(x, y) ?: (x to y)
+            alignment?.point(x, y) ?: (x to y)
         }
         val motions = HashMap<EyeOptions, FittedEyeMotion>()
         fun motion(options: EyeOptions) = motions.getOrPut(options) {
@@ -152,46 +154,23 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
                 require(carrier is Deformer.Warp)
                 independentGaze(carrier, side, fitted.config["tuning"]?.jsonObject.orEmpty())
             }
-        val carrierRefs = carriers.keys.mapNotNull(input::deformer)
-        val byId = carrierUpdates.associateBy { it.before.id }
-        val branches = lids.flatMap { (mesh, _) -> input.parentsOfMesh(mesh.id) }
-        val contextDeformers = (carrierRefs + branches).distinctBy { it.id }
-        val allParams = live.filterNot { it.id in declaredIds } + declared
-        val model = RigIR(input.canvas, allParams,
-            deformers = contextDeformers.map { byId[it.id]?.after ?: it })
-        val used = (lids.flatMap { (_, m) -> m.shapes.map { it.parameter } } +
-            model.deformers.flatMap { deformer -> when (deformer) {
-                is Deformer.Warp -> deformer.shapes.map { it.parameter }
-                is Deformer.Rotation -> deformer.shapes.map { it.parameter }
-            } }).toSet()
-        val witnesses = allParams.filter { !it.blend && it.id !in declaredIds && it.id in used }.map { parameter ->
-            val keys = listOf(parameter.min, parameter.default, parameter.max).distinct().sorted().toFloatArray()
-            Mesh(
-                id = "__gaze_axis_witness__:${parameter.id}",
-                name = parameter.id,
-                parent = null,
-                geometry = MeshGeometry(Floats.values(0f, 0f), Floats.values(0f, 0f), Ints.values()),
-                offsets = KeyGrid(
-                    listOf(KeyAxis(parameter.id, Floats.wrap(keys))),
-                    keys.indices.map { KeyCell(Ints.values(it), MeshOffsets(Floats.values(0f, 0f))) },
-                ),
-            )
+        val usedDeclared = buildSet {
+            for ((_, mesh) in lids) {
+                for (shape in mesh.shapes) if (shape.parameter in declaredIds) add(shape.parameter)
+            }
+            for (update in carrierUpdates) {
+                val warp = update.after as Deformer.Warp
+                for (shape in warp.shapes) if (shape.parameter in declaredIds) add(shape.parameter)
+            }
         }
-        val localizedName = input.context.values.getValue("shapeName").jsonPrimitive.content
-        val lowered = BlendShapeLowering({ _, name -> localizedName.replace("{meshName}", name) }, checkpoint)
-            .lawful(model.copy(meshes = lids.map { it.second } + witnesses))
-        val newCarriers = lowered.deformers.drop(contextDeformers.size)
-        val remap = ModelIdRemap(deformers = newCarriers.associate { carrier ->
-            carrier.id to ScaffoldBinding.deformerId(instance, "", carrier.id, shared = true)
-        })
-        val updates = lids.zip(lowered.meshes.take(lids.size)).map { (lid, mesh) ->
-            val before = lid.first
-            val after = remap.drawable(mesh)
-            ModifierObjectUpdate(before, before.copy(parent = after.parent, geometry = after.geometry,
-                offsets = after.offsets, channels = after.channels, shapes = after.shapes))
+        val finalizedDeclared = declared.map { parameter ->
+            if (parameter.id !in usedDeclared) parameter
+            else parameter.copy(blend = true, keys = Floats.values(-1f, 0f, 1f))
         }
-        val additions = lowered.parameters.filter { parameter ->
-            if (parameter.id !in declaredIds) return@filter false
+        val updates = lids.mapNotNull { (before, after) ->
+            ModifierObjectUpdate(before, after).takeIf { before != after }
+        }
+        val additions = finalizedDeclared.filter { parameter ->
             val existing = input.parameter(parameter.id)
             require(existing == null || existing.copy(name = parameter.name) == parameter) {
                 "Incompatible lid gaze parameter: ${parameter.id}"
@@ -206,7 +185,7 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
             instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions),
             meshes = ModifierObjectChanges(updated = updates), deformers = ModifierObjectChanges(
-                added = newCarriers.map { remap.deformer(it) }, updated = carrierUpdates),
+                updated = carrierUpdates),
             parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) },
             parameterLinks = desiredLinks.takeIf { it != links }?.let { ModifierFieldChange(links, it) })
     }
@@ -296,13 +275,19 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
             return ModifierAlgorithmContext(context.values.getValue("source").jsonObject, context.resources)
         }
 
-        private fun fits(captured: EyeSmileInputs.Companion.Decoded, checkpoint: () -> Unit): Map<Side, EyeFit> {
+        private fun fits(
+            captured: EyeSmileInputs.Companion.Decoded,
+            landmarks: MetaRigLandmarks?,
+            alignment: EyeFittedInputs.Alignment?,
+            checkpoint: () -> Unit,
+        ): Map<Side, EyeFit> {
             val source = captured.measurements
-            return EyeFitting.fit(captured.art, source.faceCenterX) { x, y ->
-                source.alignment?.point(x, y) ?: (x to y)
+            val faceCenterX = BindingLandmarks.resolveFaceCenterX(source.faceCenterX, landmarks)
+            return EyeFitting.fit(captured.art, faceCenterX) { x, y ->
+                alignment?.point(x, y) ?: (x to y)
             }.fits.mapValues { (side, fit) ->
                 checkpoint()
-                fit.moved(source.moves[side.name].orEmpty())
+                BindingLandmarks.resolveEyeFit(fit.moved(source.moves[side.name].orEmpty()), side, captured.art, alignment, landmarks)
             }
         }
 

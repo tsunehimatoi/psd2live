@@ -54,9 +54,14 @@ class EyeHighlightAlgorithm : ReadingModifierAlgorithmPlugin {
             }
         }
         val parallax = parallax(instance.config)
+        val landmarks = BindingLandmarks.of(input)
         val updates = instance.targets.mapNotNull { target ->
             checkpoint()
-            val source = captured[target.id] ?: return@mapNotNull null
+            val capturedSource = captured[target.id] ?: return@mapNotNull null
+            val side = if (capturedSource.opening == "ParamEyeLOpen") Side.LEFT.name else Side.RIGHT.name
+            val resolvedIrisWidth = BindingLandmarks.resolveIrisWidth(capturedSource.irisWidth, side, landmarks)
+            val source = if (resolvedIrisWidth == capturedSource.irisWidth) capturedSource
+            else capturedSource.copy(irisWidth = resolvedIrisWidth)
             val prior = input.upstream.filter { it.config["scaffold"] == scaffold && target in it.targets }
             val existing = prior.lastOrNull { it.capability == TYPE || it.capability == ENTRYPOINT }
             val driftChange = parallax - (existing?.let { parallax(it.config) } ?: 0f)
@@ -108,7 +113,22 @@ class EyeHighlightAlgorithm : ReadingModifierAlgorithmPlugin {
             channels.values.flatMap { it.axes }.map { it.parameter }).distinct().mapNotNull(input::parameter)
         require(axes.all { axis -> parameters.any { it.id == axis } }) { "Missing head angle parameters" }
         val drawable = mesh.copy(channels = channels)
-        val model = RigIR(input.canvas, parameters, deformers = parentChain, meshes = listOf(drawable))
+        fun gridHasAxis(axis: String): Boolean {
+            if (drawable.offsets?.axes?.any { it.parameter == axis } == true) return true
+            if (drawable.channels.values.any { g -> g.axes.any { it.parameter == axis } }) return true
+            return parentChain.any { d ->
+                when (d) {
+                    is Deformer.Warp -> d.lattice?.axes?.any { it.parameter == axis } == true ||
+                        d.channels.values.any { g -> g.axes.any { it.parameter == axis } }
+                    is Deformer.Rotation -> d.pivot?.axes?.any { it.parameter == axis } == true ||
+                        d.channels.values.any { g -> g.axes.any { it.parameter == axis } }
+                }
+            }
+        }
+        require(axes.all { axis ->
+            val param = parameters.firstOrNull { it.id == axis }
+            param != null && !param.blend && gridHasAxis(axis)
+        }) { "Eye highlight v2 requires bound head angles" }
         val size = requireNotNull(mesh.geometry).positions.size
         val rest = { id: String -> if (id == "ParamEyeLOpen" || id == "ParamEyeROpen") 1f else 0f }
         val defaults = parameters.associate { it.id to it.default }
@@ -124,22 +144,44 @@ class EyeHighlightAlgorithm : ReadingModifierAlgorithmPlugin {
                 val deltas = if (neutral == null) it.deltas else Floats.wrap(FloatArray(size) { i -> it.deltas[i] + neutral[i] })
                 MeshShape(deltas, order, opacity, multiply, screen)
             } }) }
-        val withHighlight = drawable.copy(shapes = shapes)
         val priorOpacity = if (mesh.channels == channels || mesh.shapes.isEmpty()) opacity else {
             mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, rest)
         }
         val existing = if (priorOpacity == opacity) mesh.shapes else mesh.shapes.map { binding ->
             binding.copy(shapes = binding.shapes.map { it?.copy(opacity = opacity + (it.opacity - priorOpacity)) })
         }
-        var carrierRequested = false
-        val lowered = BlendShapeLowering({ _, _ -> carrierRequested = true; "__deferred_highlight_carrier__" }, checkpoint)
-            .lawful(model.copy(meshes = listOf(withHighlight)))
-        require(lowered.parameters == model.parameters) { "Eye highlight v2 requires bound head angles" }
-        if (carrierRequested) {
-            return mesh.copy(channels = channels, shapes = shapes + existing)
+        val consumedIndices = HashSet<Int>()
+        val merged = shapes.map { nextBinding ->
+            val matchIndex = existing.indices.firstOrNull { idx ->
+                if (idx in consumedIndices) return@firstOrNull false
+                val prev = existing[idx]
+                prev.parameter == nextBinding.parameter &&
+                    prev.keys == nextBinding.keys &&
+                    prev.neutralIndex == nextBinding.neutralIndex &&
+                    prev.limits == nextBinding.limits
+            }
+            if (matchIndex == null) nextBinding
+            else {
+                consumedIndices += matchIndex
+                val prev = existing[matchIndex]
+                nextBinding.copy(shapes = nextBinding.shapes.mapIndexed { idx, nextForm ->
+                    val prevForm = prev.shapes.getOrNull(idx)
+                    when {
+                        nextForm == null -> prevForm
+                        prevForm == null -> nextForm
+                        else -> {
+                            val combined = FloatArray(size) { i ->
+                                val base = neutral?.get(i) ?: 0f
+                                base + (prevForm.deltas[i] - base) + (nextForm.deltas[i] - base)
+                            }
+                            nextForm.copy(deltas = Floats.wrap(combined))
+                        }
+                    }
+                })
+            }
         }
-        val result = lowered.meshes.single()
-        return mesh.copy(offsets = result.offsets, channels = result.channels, shapes = result.shapes + existing)
+        val remaining = existing.filterIndexed { idx, _ -> idx !in consumedIndices }
+        return mesh.copy(channels = channels, shapes = merged + remaining)
     }
 
     companion object {

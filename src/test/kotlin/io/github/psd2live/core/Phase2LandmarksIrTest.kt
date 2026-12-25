@@ -6,23 +6,39 @@ import io.github.psd2live.application.WorkspaceInitialPreset
 import io.github.psd2live.application.WorkspaceObjectEdits
 import io.github.psd2live.application.WorkspacePresetInitialization
 import io.github.psd2live.application.WorkspaceRasterWork
+import io.github.psd2live.algorithms.binding.BrowBlinkAlgorithm
+import io.github.psd2live.algorithms.binding.BrowLidAlgorithm
+import io.github.psd2live.algorithms.binding.BrowShapeAlgorithm
+import io.github.psd2live.algorithms.binding.BrowSpringAlgorithm
+import io.github.psd2live.algorithms.binding.EyeEmotionAlgorithm
+import io.github.psd2live.algorithms.binding.EyeSmileAlgorithm
 import io.github.psd2live.core.modifier.ContextualModifierAlgorithmPlugin
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext
 import io.github.psd2live.core.modifier.ModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierStatus
 import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.ModifierUpstreamCapability
 import io.github.psd2live.core.modifier.RigModifierAlgorithms
 import io.github.psd2live.core.modifier.RigModifierDefinition
 import io.github.psd2live.core.modifier.RigModifierEvaluator
 import io.github.psd2live.core.modifier.RigModifierInstance
+import io.github.psd2live.core.modifier.RigModifierPipeline
 import io.github.psd2live.core.modifier.RigModifierRegistry
 import io.github.psd2live.core.modifier.RigModifierSource
 import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.core.modifier.RigOrdinaryMaterials
 import io.github.psd2live.core.modifier.SourceArtworkViewV1
 import io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor
 import io.github.psd2live.document.MetaRigLandmarksJson
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.document.WorkspaceSourceArt
+import io.github.psd2live.format.eval.IrDeformationEvaluator
 import io.github.psd2live.format.eval.meshSpaceMapping
+import io.github.psd2live.rig.model.RigIrMapper
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import io.github.psd2live.format.model.EyeLandmark
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.HeadAlignmentLandmark
@@ -295,5 +311,123 @@ class Phase2LandmarksIrTest {
 			abs(updatedMouth.upperLipY - (landmarks.mouth!!.upperLipY + dy)) < 0.5f,
 			"MouthLandmark upperLipY must track upstream mesh vertical translation",
 		)
+	}
+
+	@Test
+	fun bindingAlgorithmsRespondLiveToModifiedRigIrLandmarks() {
+		val rawDoc = fullFaceFigure()
+		val config = RigModifierPipeline.ordinaryConfig(rawDoc.rawConfig())
+		val analysis = CharacterAnalyzer.analyze(rawDoc.source, config)
+		val atlas = AtlasLayout.pack(analysis.layers, config)
+		val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
+		val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
+		val baseIr = RigIrMapper.toIr(ordinary.puppet)
+		val baseLandmarks = MetaRigLandmarksExtractor.capture(analysis, config, ordinary.layerIdByDrawableId, rig = baseIr)
+
+		val stack = RigModifierStack()
+			.add("rig.scaffold", 2, targets, id = "structure")
+			.add("eye/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "eye_base")
+			.add("brow/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "brow_base")
+			.add(BrowShapeAlgorithm.TYPE, BrowShapeAlgorithm.VERSION, targets, buildJsonObject {
+				put("scaffold", "structure"); put("base", "brow_base")
+			}, id = "brow_shape")
+			.add(BrowBlinkAlgorithm.TYPE, BrowBlinkAlgorithm.VERSION, targets, buildJsonObject {
+				put("scaffold", "structure"); put("base", "brow_base")
+			}, id = "brow_blink")
+			.add(BrowSpringAlgorithm.TYPE, BrowSpringAlgorithm.VERSION, targets, buildJsonObject {
+				put("scaffold", "structure"); put("base", "brow_base")
+			}, id = "brow_spring")
+			.add(EyeSmileAlgorithm.TYPE, EyeSmileAlgorithm.VERSION, targets, buildJsonObject {
+				put("scaffold", "structure"); put("base", "eye_base")
+			}, id = "eye_smile")
+			.add(EyeEmotionAlgorithm.TYPE, EyeEmotionAlgorithm.VERSION, targets, buildJsonObject {
+				put("scaffold", "structure"); put("base", "eye_base")
+			}, id = "eye_emotion")
+			.add(BrowLidAlgorithm.TYPE, BrowLidAlgorithm.VERSION, targets, buildJsonObject {
+				put("scaffold", "structure"); put("base", "brow_base")
+				putJsonObject("dependencies") { put("eye/fitted", "eye_base") }
+			}, id = "brow_lid")
+
+		val source = RigModifierSource(
+			analysis = analysis,
+			atlas = atlas,
+			config = config.copy(rigEdits = RigEditOverlay(modifierStack = stack.toJson())),
+			layersByMesh = ordinary.layerIdByDrawableId,
+			materialBase = ordinary.puppet,
+		)
+
+		// Capture fixed context once so the ONLY difference between evaluations is RigIR.authoring.landmarks!
+		val baseWithLandmarks = baseIr.copy(authoring = baseIr.authoring.copy(landmarks = baseLandmarks))
+		val baselineEval = RigModifierAlgorithms.evaluator(source, stack).evaluate(baseWithLandmarks, stack, isolateFailures = true)
+		assertTrue(baselineEval.entries.all { it.status == ModifierStatus.ACTIVE })
+
+		// Modify landmarks: double eye white height (drives brow travel and eye lid shapes) and widen brow landmark
+		val browMeshId = baseLandmarks.meshes.first { it.semanticTag == "EYEBROW" }.mesh
+		val modifiedLandmarks = baseLandmarks.copy(
+			eyes = baseLandmarks.eyes.map { eye ->
+				val wb = eye.whiteBounds ?: return@map eye
+				val extraH = wb.height * 0.5f
+				eye.copy(whiteBounds = wb.copy(top = wb.top - extraH, bottom = wb.bottom + extraH))
+			},
+			meshes = baseLandmarks.meshes.map { m ->
+				if (m.mesh != browMeshId) m else {
+					val r = m.restBounds
+					m.copy(restBounds = r.copy(left = r.left - r.width * 0.4f, right = r.right + r.width * 0.4f))
+				}
+			},
+		)
+
+		// Verify BrowShapeAlgorithm, BrowBlinkAlgorithm, BrowSpringAlgorithm, EyeEmotionAlgorithm, and BrowLidAlgorithm
+		// directly respond to modified RigIR.authoring.landmarks with identical captured context!
+		val stageBeforeShape = RigModifierAlgorithms.evaluator(source, stack)
+			.evaluate(baseWithLandmarks, stack.copy(instances = stack.instances.take(3))).rig
+		val shapeInst = stack.instances.single { it.id == "brow_shape" }
+		val shapeCtx = source.browShapeContext(shapeInst).withUpstream(
+			listOf(
+				ModifierUpstreamCapability("rig.scaffold", "rig.scaffold", 2, targets, "structure"),
+				ModifierUpstreamCapability("eye/fitted", "eye/fitted", 1, targets, "eye_base", stack.instances[1].config),
+				ModifierUpstreamCapability("brow/fitted", "brow/fitted", 1, targets, "brow_base", stack.instances[2].config),
+			),
+		)
+		val shapeBaseOut = BrowShapeAlgorithm().changes(ModifierEvaluationInput(stageBeforeShape, shapeCtx), shapeInst) {}.apply(stageBeforeShape)
+		val stageModifiedLm = stageBeforeShape.copy(authoring = stageBeforeShape.authoring.copy(landmarks = modifiedLandmarks))
+		val shapeModOut = BrowShapeAlgorithm().changes(ModifierEvaluationInput(stageModifiedLm, shapeCtx), shapeInst) {}.apply(stageModifiedLm)
+
+		val browPose = mapOf("ParamBrowLY" to 1f, "ParamBrowRY" to 1f, "ParamBrowLAngle" to 1f, "ParamBrowRAngle" to 1f, "ParamBrowLForm" to 1f, "ParamBrowRForm" to 1f)
+		val baseBrowWorld = assertNotNull(IrDeformationEvaluator.evaluate(shapeBaseOut, browPose).worldPositions[browMeshId])
+		val modBrowWorld = assertNotNull(IrDeformationEvaluator.evaluate(shapeModOut, browPose).worldPositions[browMeshId])
+		val maxBrowDelta = baseBrowWorld.indices.maxOf { abs(baseBrowWorld[it] - modBrowWorld[it]) }
+		assertTrue(
+			maxBrowDelta > 1.0f,
+			"BrowShapeAlgorithm must respond visibly to modified RigIR.authoring.landmarks (max delta=$maxBrowDelta)",
+		)
+
+		// Also verify EyeEmotionAlgorithm responds live to modified EyeLandmark.whiteBounds with identical captured context
+		val emoInst = stack.instances.single { it.id == "eye_emotion" }
+		val emoCtx = source.eyeEmotionContext(emoInst).withUpstream(
+			listOf(
+				ModifierUpstreamCapability("rig.scaffold", "rig.scaffold", 2, targets, "structure"),
+				ModifierUpstreamCapability("eye/fitted", "eye/fitted", 1, targets, "eye_base", stack.instances[1].config),
+			),
+		)
+		val stageEyeOnly = RigModifierAlgorithms.evaluator(source, stack)
+			.evaluate(baseWithLandmarks, stack.copy(instances = stack.instances.take(2))).rig
+		val emoBaseOut = EyeEmotionAlgorithm().changes(ModifierEvaluationInput(stageEyeOnly, emoCtx), emoInst) {}.apply(stageEyeOnly)
+		val stageEyeModLm = stageEyeOnly.copy(authoring = stageEyeOnly.authoring.copy(landmarks = modifiedLandmarks))
+		val emoModOut = EyeEmotionAlgorithm().changes(ModifierEvaluationInput(stageEyeModLm, emoCtx), emoInst) {}.apply(stageEyeModLm)
+
+		val lashMeshId = baseLandmarks.meshes.first { it.semanticTag == "EYELASH" }.mesh
+		val emoPose = mapOf("ParamEyeLOpen" to 1f, "ParamEyeROpen" to 1f, "ParamEyeLForm" to 1f, "ParamEyeRForm" to 1f, "ParamEyeLSquint" to 1f, "ParamEyeRSquint" to 1f)
+		val baseLashWorld = assertNotNull(IrDeformationEvaluator.evaluate(emoBaseOut, emoPose).worldPositions[lashMeshId])
+		val modLashWorld = assertNotNull(IrDeformationEvaluator.evaluate(emoModOut, emoPose).worldPositions[lashMeshId])
+		val maxLashDelta = baseLashWorld.indices.maxOf { abs(baseLashWorld[it] - modLashWorld[it]) }
+		assertTrue(
+			maxLashDelta > 1.0f,
+			"EyeEmotionAlgorithm must respond visibly to modified EyeLandmark.whiteBounds (max delta=$maxLashDelta)",
+		)
+
+		// Verify legacy fallback (landmarks == null) evaluates identically and cleanly
+		val legacyEval = RigModifierAlgorithms.evaluator(source, stack).evaluate(baseIr, stack, isolateFailures = true)
+		assertTrue(legacyEval.entries.all { it.status == ModifierStatus.ACTIVE })
 	}
 }

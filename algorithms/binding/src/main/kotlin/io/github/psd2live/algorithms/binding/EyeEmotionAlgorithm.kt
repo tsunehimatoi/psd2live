@@ -2,6 +2,7 @@ package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.format.eval.colorAt
+import io.github.psd2live.format.eval.meshSpaceMapping
 import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
@@ -26,17 +27,17 @@ class EyeEmotionAlgorithm : ReadingModifierAlgorithmPlugin {
         require(preceding.none { it.capability == TYPE }) {
             "Eye emotion v2 cannot replace an earlier emotion on the same mesh"
         }
-        require(preceding.none { it.capability in coupled }) {
-            "Eye emotion v2 cannot compose with preceding coupled lid bindings"
-        }
+        val hasPrecedingCoupled = preceding.any { it.capability in coupled }
 
-        val fits = fits(captured, checkpoint)
+        val landmarks = BindingLandmarks.of(input)
+        val alignment = BindingLandmarks.resolveAlignment(source.alignment, landmarks)
+        val fits = fits(captured, landmarks, alignment, checkpoint)
         if (fits.isEmpty() || captured.art.layers.none { it.tag == "EYELASH" }) return ModifierModelChanges()
         val values = fitted.config["values"]?.jsonObject.orEmpty()
         val strength = knob(instance.config["values"]?.jsonObject.orEmpty(), "strength", 100f, 0f..200f)
         val options = EyeOptions(emotion = true, emotionStrength = strength)
         val artwork = EyeArtworkFitting.fit(captured.art, source.artworkStamps, fits, source.corrections) { x, y ->
-            source.alignment?.point(x, y) ?: (x to y)
+            alignment?.point(x, y) ?: (x to y)
         }
         val motions = HashMap<EyeOptions, FittedEyeMotion>()
         fun motion(options: EyeOptions) = motions.getOrPut(options) {
@@ -57,8 +58,12 @@ class EyeEmotionAlgorithm : ReadingModifierAlgorithmPlugin {
             val frame = material.frame.let { Bounds(it.left, it.top, it.right, it.bottom) }
             val side = Side.valueOf(layer.side)
             val mesh = requireNotNull(input.mesh(target.id)) { "Missing fitted lid: ${target.id}" }
-            require(mesh.parent == material.parent) { "Eye emotion v2 cannot migrate a fitted lid carrier: ${target.id}" }
-            val rigPositions = IncomingRigMesh.rigPositions(mesh, frame, material.parent, checkpoint)
+            val branch = input.parentsOfMesh(target.id)
+            val loweredCarrier = mesh.parent != material.parent
+            require(!loweredCarrier || (mesh.parent != null && (material.parent == null || branch.any { it.id == material.parent }))) {
+                "Eye emotion v2 cannot migrate a fitted lid carrier: ${target.id}"
+            }
+            val rigPositions = IncomingRigMesh.rigPositionsThroughCarrier(input, mesh, frame, material.parent, branch, checkpoint)
             val wide = preceding.lastOrNull { it.capability == "eye.wide" && target in it.targets }
             val smile = preceding.lastOrNull { it.capability == "eye.smile" && target in it.targets }
             val wideValues = wide?.config?.get("values")?.jsonObject.orEmpty()
@@ -86,20 +91,46 @@ class EyeEmotionAlgorithm : ReadingModifierAlgorithmPlugin {
             } else motion.rigs[side]?.let { EyeModules.lidShapes(lid, side, rigPositions, frame, it, options, layer.id) }.orEmpty()
             val bindings = shapes(lidOptions)
             if (bindings.isEmpty()) return@mapNotNull null
-            val expected = if (side == Side.NONE) EyeModules.pairedLidGrid(lid, layer.id, rigPositions, frame, motion)
-            else EyeModules.lidGrid(lid, side, rigPositions, frame, motion.rigs.getValue(side), motion.options, layer.id)
-            require(mesh.offsets == expected || (expected != null &&
-                expected.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true })) {
-                "Eye emotion v2 cannot migrate edited or lowered lid geometry: ${target.id}"
+            if (!loweredCarrier) {
+                val expected = if (side == Side.NONE) EyeModules.pairedLidGrid(lid, layer.id, rigPositions, frame, motion)
+                else EyeModules.lidGrid(lid, side, rigPositions, frame, motion.rigs.getValue(side), motion.options, layer.id)
+                require(mesh.offsets == expected || (expected != null &&
+                    expected.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true })) {
+                    "Eye emotion v2 cannot migrate edited or lowered lid geometry: ${target.id}"
+                }
             }
-            // Shapes and captured topology share this unchanged parent-local frame. Ancestor
-            // motion (including the scaffold's neutral warps) composes after these local deltas;
-            // it need not map the undeformed vertices back onto the original PSD pixels.
             val previous = neutralized(shapes(lidOptions.copy(emotion = false)), mesh, live)
-            require(previous == mesh.shapes) {
-                "Eye emotion v2 cannot migrate edited or lowered lid shapes: ${target.id}"
+            if (!loweredCarrier && !hasPrecedingCoupled && previous == mesh.shapes) {
+                mesh to neutralized(bindings, mesh, live)
+            } else {
+                val baseParamIds = previous.mapTo(hashSetOf()) { it.parameter }
+                val emotionAdded = bindings.filter { it.parameter !in baseParamIds }
+                if (emotionAdded.isEmpty()) return@mapNotNull null
+                require(mesh.shapes.none { existing -> emotionAdded.any { it.parameter == existing.parameter } }) {
+                    "Eye emotion v2 cannot duplicate existing emotion shapes: ${target.id}"
+                }
+                val scaledAdded = if (!loweredCarrier) emotionAdded else {
+                    val carrierModel = RigIR(input.canvas, live, deformers = branch, meshes = listOf(mesh))
+                    val mapping = requireNotNull(meshSpaceMapping(carrierModel, emptyMap(), mesh.id))
+                    val corners = mapping.localToWorld(floatArrayOf(0f, 0f, 1f, 1f))
+                    val carrierW = kotlin.math.abs(corners[2] - corners[0]).coerceAtLeast(1e-4f)
+                    val carrierH = kotlin.math.abs(corners[3] - corners[1]).coerceAtLeast(1e-4f)
+                    val refW = if (material.parent == null) 1f else frame.width
+                    val refH = if (material.parent == null) 1f else frame.height
+                    val sx = refW / carrierW
+                    val sy = refH / carrierH
+                    emotionAdded.map { binding ->
+                        binding.copy(shapes = binding.shapes.map { form ->
+                            form?.let {
+                                MeshShape(Floats.wrap(FloatArray(it.deltas.size) { k ->
+                                    it.deltas[k] * (if (k % 2 == 0) sx else sy)
+                                }), it.drawOrder, it.opacity, it.multiply, it.screen)
+                            }
+                        })
+                    }
+                }
+                mesh to (mesh.shapes + neutralized(scaledAdded, mesh, live))
             }
-            mesh to neutralized(bindings, mesh, live)
         }
 
         val additions = declared.filter { parameter ->
@@ -151,7 +182,7 @@ class EyeEmotionAlgorithm : ReadingModifierAlgorithmPlugin {
         fun parameters(context: ModifierAlgorithmContext): List<Parameter> {
             val captured = EyeSmileInputs.decode(context) {}
             if (captured.art.layers.none { it.tag == "EYELASH" }) return emptyList()
-            val fits = fits(captured) {}
+            val fits = fits(captured, null, captured.measurements.alignment) {}
             return if (fits.isEmpty()) emptyList() else parameters(captured.measurements.parameterNames, fits.keys)
         }
 
@@ -167,13 +198,19 @@ class EyeEmotionAlgorithm : ReadingModifierAlgorithmPlugin {
                 }
             }
 
-        private fun fits(captured: EyeSmileInputs.Companion.Decoded, checkpoint: () -> Unit): Map<Side, EyeFit> {
+        private fun fits(
+            captured: EyeSmileInputs.Companion.Decoded,
+            landmarks: MetaRigLandmarks?,
+            alignment: EyeFittedInputs.Alignment?,
+            checkpoint: () -> Unit,
+        ): Map<Side, EyeFit> {
             val source = captured.measurements
-            return EyeFitting.fit(captured.art, source.faceCenterX) { x, y ->
-                source.alignment?.point(x, y) ?: (x to y)
+            val faceCenterX = BindingLandmarks.resolveFaceCenterX(source.faceCenterX, landmarks)
+            return EyeFitting.fit(captured.art, faceCenterX) { x, y ->
+                alignment?.point(x, y) ?: (x to y)
             }.fits.mapValues { (side, fit) ->
                 checkpoint()
-                fit.moved(source.moves[side.name].orEmpty())
+                BindingLandmarks.resolveEyeFit(fit.moved(source.moves[side.name].orEmpty()), side, captured.art, alignment, landmarks)
             }
         }
 

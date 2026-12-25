@@ -68,47 +68,9 @@ internal class RigModifierSource(
     }
     val physicsOrder: List<String> get() = config.rigEdits.physicsOrder
     internal val stack by lazy { RigModifierStack.fromJson(requireNotNull(config.rigEdits.modifierStack)) }
-    /** Raw persisted providers, including anonymous legacy records; source candidates decide their own eligibility. */
-    internal val appliedSourceCapabilities: List<ModifierCapability> get() = stack.appliedCapabilities.toList()
     private val appliedCapabilityIds: Set<String> by lazy { stack.appliedCapabilities.mapNotNullTo(HashSet()) { it.id } }
-    /**
-     * Legacy Cheek and Gloom still reconstruct before/after templates. Applied outline assets are render inputs,
-     * not authored mouth landmarks, even though restoration no longer retains MouthLipLayer's type.
-     * Scope this compatibility correction to those v1 consumers; independent source workers keep
-     * their own capture contracts, and neither authored geometry nor stored raster assets is changed.
-     */
-    private val legacyMoodSource: RigModifierSource by lazy {
-        val authoredIds = analysis.source.layers.mapTo(hashSetOf()) { it.id.raw }
-        val authoredLayers = analysis.layers.filter { it.source.id.raw in authoredIds }.associateBy { it.source.id.raw }
-        val currentOutline = BundledAlgorithmArtifacts.find("mouth.outline", 1)?.reference
-        // An unpinned legacy alias resolves to the current built-in. A pinned provider must match
-        // its complete package identity; the namespace alone does not establish an output contract.
-        val outlines = stack.appliedCapabilities.filter { it.type == "mouth.outline" && it.version >= 1 &&
-            (it.plugin == null || it.plugin == currentOutline) && it.id != null }
-        val generated = outlines.flatMapTo(hashSetOf()) { owner ->
-            val instance = RigModifierInstance(requireNotNull(owner.id), owner.type, owner.version, owner.targets,
-                config = owner.config, outputAliases = owner.outputAliases, plugin = owner.plugin)
-            owner.targets.filter { target -> authoredLayers[layersByMesh[target.id]]?.let { layer ->
-                layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN) && layer.semantic.role == null
-            } == true }.flatMap { target -> (0..1).map { side -> instance.outputId("mouth-art:${target.id}:$side") } }
-        }
-        fun sourceOnly(input: PipelineAnalysis): PipelineAnalysis {
-            val original = input.source.layers.mapTo(hashSetOf()) { it.id.raw }
-            val layers = input.layers.filter { it.source.id.raw in original || it.source.id.raw !in generated }
-            val calibration = input.calibration?.let(::sourceOnly)
-            return if (layers.size == input.layers.size && calibration === input.calibration) input
-                else input.copy(layers = layers, calibration = calibration)
-        }
-        val source = sourceOnly(analysis)
-        if (source === analysis) this else RigModifierSource(source, atlas, config, layersByMesh, copiedMeshes,
-            materialBase, meshCache, rawArtwork)
-    }
-
-    internal fun legacyBindingSource(instance: RigModifierInstance): RigModifierSource =
-        if (instance.version >= 1 && instance.type in setOf("expression.cheek", "expression.gloom")) legacyMoodSource else this
 
     private val sourceMemoLock = Any()
-    private val parameterDefinitions = java.util.IdentityHashMap<PuppetModel, List<io.github.psd2live.format.model.Parameter>>()
     internal val primaryByLayer = layersByMesh.entries.sortedBy { it.key in copiedMeshes }.groupBy { it.value }.mapValues { it.value.first().key }
     // Captured source inputs are immutable; keep these indexes local to this capture.
     private val layersById by lazy { analysis.layers.associateBy { it.source.id.raw } }
@@ -127,13 +89,6 @@ internal class RigModifierSource(
             listOf(atlas, lips, native.effectiveAtlasBudget()), pack) else pack()
         return RigBuilder.build(prepared, packed, native, meshCache)
     }
-    val skeletonEnabled: Boolean get() = config.rigEdits.skeleton?.enabled == true
-    private val hasCopiedSourceMeshes = copiedMeshes.isNotEmpty()
-    /** Source-only opt-ins must check the author configuration before sourceConfig removes edited structure. */
-    internal val hasCustomSourceStructure: Boolean get() = config.parentOverrides.isNotEmpty() ||
-        config.rigEdits.warpEdits.isNotEmpty() || config.rigEdits.importedCmo3 != null ||
-        config.rigEdits.splitBaselineLayerIds.isNotEmpty() || config.rigEdits.calibrationLayerIds.isNotEmpty() ||
-        hasCopiedSourceMeshes || PrimitiveResolution.of(config.rigEdits).active
     private fun generationConfig(strength: Float, tuning: RigTuning, headStrength: Float, recipe: RigRecipe,
                                  outline: RigModifierInstance?, featureDisplacement: Boolean,
                                  frontHairSway: Boolean, backHairSway: Boolean) = sourceConfig().copy(
@@ -350,14 +305,6 @@ internal class RigModifierSource(
         }, resources = mapOf("parameters" to ModifierAlgorithmResource(io.github.psd2live.format.compile.RigIrBinary.encode(
             RigIR(io.github.psd2live.format.model.Canvas(1f, 1f),
                 if (requireUpstreamStandards) expressionSourceParameters(instance) else expressionParameters(instance))))))
-
-    fun addUpstreamExpressionInputs(rig: RigIR, instance: RigModifierInstance): RigIR {
-        val preceding = activeBefore(instance).filter {
-            RigLegacyBindings.find(it.type)?.expressionToggles == true ||
-                isPackagedAuthorContext(it, setOf("expression.toggles"))
-        }
-        return RigModifierPhysics.addExpressionInputs(rig, listOf(instance), preceding.flatMap { expressionIds(it).map(ParameterId::raw) })
-    }
 
     private fun priorMoodStrength(instance: RigModifierInstance, contract: String): Float? =
         activeBefore(instance).lastOrNull {
@@ -996,32 +943,6 @@ internal class RigModifierSource(
                 includeFaceLean, chains, includeMouthShading, includeLayeredTongueKeys, lowerShapes)
                 .let { projection -> if (parameterAliases.isEmpty()) projection else RigModelIdRemap(parameters = parameterAliases).model(projection) }
                 .let { projection -> projection.copy(drawables = projection.drawables.filter { it.id.raw in projectedMeshes }) })))
-    fun tongueTipSource(context: RigBuilder.RigContext, config: PipelineConfig, layers: Map<String, ClassifiedLayer>): ModifierAlgorithmContext {
-        val fitted = requireNotNull(context.fittedMouth(config))
-        val measurements = requireNotNull(fitted.source).encode()
-        val materials = materialBase.drawables.associateBy { it.id.raw }
-        val lower = layers.filterValues { it.semantic.role in setOf(PartRole.LOWER_LIP, PartRole.LOWER_LINE) }
-        val lowerOrder = requireNotNull(lower.keys.maxOfOrNull { materials.getValue(it).drawOrder })
-        val frames = linkedMapOf<String, JsonArray>()
-        val meshes = layers.filterValues { it.semantic.tag == SemanticTag.TONGUE && fitted.covers(it) }.map { (id, layer) ->
-            val (drawable, frame) = RigBuilder.tongueTipTopology(layer, context, config, atlas, meshCache, materials.getValue(id))
-            frames[id] = JsonArray(listOf(frame.left, frame.top, frame.right, frame.bottom, layer.source.opacity).map(::JsonPrimitive))
-            RigIrMapper.meshToIr(drawable)
-        }
-        require(meshes.isNotEmpty()) { "Layered tongue requires source artwork for an unmasked tip" }
-        val topology = io.github.psd2live.format.model.RigIR(
-            io.github.psd2live.format.model.Canvas(materialBase.canvasWidth, materialBase.canvasHeight), emptyList(), meshes = meshes)
-        return ModifierAlgorithmContext(buildJsonObject {
-            put("tip_measurements", measurements.values)
-            put("tip_frames", JsonObject(frames))
-            put("tip_lower_order", lowerOrder)
-            put("tip_chin", fitted.chin)
-        }, measurements.resources + ("tongue_tips" to ModifierAlgorithmResource(
-            io.github.psd2live.format.compile.RigIrBinary.encode(topology))))
-    }
-
-    private val staticModels = java.util.IdentityHashMap<PuppetModel, PuppetModel>()
-    fun static(model: PuppetModel) = staticModels.getOrPut(model) { restricted(model, emptySet()) }
 
     private val scaffoldTorsos = HashMap<RigModifierInstance, io.github.psd2live.algorithms.binding.TorsoFrame>()
     private val scaffoldContexts = HashMap<RigModifierInstance, ModifierAlgorithmContext>()
@@ -1672,49 +1593,6 @@ internal class RigModifierSource(
             scaffold["frontHairSway"]?.jsonPrimitive?.boolean ?: true, scaffold["backHairSway"]?.jsonPrimitive?.boolean ?: true)
     }
 
-    fun captureAttachmentResidual(instance: RigModifierInstance, affected: Set<String>, namespace: String,
-                                  base: ModifierAlgorithmContext): ModifierAlgorithmContext {
-        val targets = instance.targets.filter { it.id in affected }
-        val grouped = targets.groupBy { relevantBefore(instance, it) }
-        val resources = base.resources.toMutableMap()
-        for ((suffix, active) in listOf("before" to false, "after" to true)) {
-            for ((native, static) in attachmentProjection(instance, grouped, active)) {
-                val id = native.drawables.single().id.raw
-                resources["$namespace/$id/$suffix"] = ModifierAlgorithmResource(RigIrBinary.encode(RigIrMapper.toIr(native)))
-                resources["$namespace/$id/$suffix-static"] = ModifierAlgorithmResource(RigIrBinary.encode(RigIrMapper.toIr(static)))
-            }
-        }
-        return ModifierAlgorithmContext(base.values, resources)
-    }
-
-    private fun attachmentProjection(instance: RigModifierInstance,
-                                     grouped: Map<List<RigModifierInstance>, List<ModifierTarget>>,
-                                     active: Boolean): List<Pair<PuppetModel, PuppetModel>> {
-        val scaffold = provider(instance)
-        return grouped.flatMap { (preceding, selected) ->
-            val items = if (active) preceding + instance else preceding
-            val config = nativeBindingConfig(items, scaffold.config)
-            val sources = selected.associate { target -> layersByMesh.getValue(target.id) to DrawableId(target.id) }
-            require(sources.size == selected.size) { "${instance.type} source requires one mesh per drawing" }
-            val (native, generatedChains) = RigBuilder.attachmentBindingSource(analysis, atlas, config, meshCache, sources)
-            val chains = generatedChains.filter { chain -> items.any { chain.kind in RigModifierChains.kinds(it.type) } }
-                .map(RigModifierChains::Binding)
-            val kept = items.flatMapTo(hashSetOf()) { RigLegacyBindings.spec(it.type).parameters } + chains.flatMap { it.native.parameters }
-            val normalized = RigModifierChains.normalize(restricted(native, kept), chains)
-            val cache = HashMap<List<RigModifierChains.Owned>, RigModifierChains.Projection>()
-            selected.map { target ->
-                val projected = RigModifierChains.projection(normalized, target, items, chains, cache, ::restricted).model
-                val mesh = projected.drawables.single { it.id.raw == target.id }
-                fun scoped(model: PuppetModel): PuppetModel {
-                    val frames = model.deformers.associateBy { it.id }
-                    val branch = generateSequence(model.drawables.single { it.id == mesh.id }.parentDeformerId) { frames.getValue(it).parent }.toSet()
-                    return model.copy(drawables = model.drawables.filter { it.id == mesh.id }, deformers = model.deformers.filter { it.id in branch })
-                }
-                scoped(projected) to scoped(static(projected))
-            }
-        }
-    }
-
     private val neutralModels = HashMap<JsonObject, PuppetModel>()
 
     /** The predecessor of a first legacy binding is the independent scaffold at its material rest pose. */
@@ -1762,12 +1640,6 @@ internal class RigModifierSource(
         checkpoint()
         return before.model to after.model
     }
-
-    fun chains(instance: RigModifierInstance, checkpoint: () -> Unit = {}): List<RigModifierChains.Owned> =
-        instance.targets.flatMap { target ->
-            transition(instance, target, checkpoint)
-            synchronized(sourceMemoLock) { transitions.getValue(instance.id to target) }.second.chains.filter { it.owner == instance.id }
-        }.distinctBy { it.binding.key }
 
     private fun relevantBefore(instance: RigModifierInstance, target: ModifierTarget): List<RigModifierInstance> {
         val provider = provider(instance)
@@ -1818,38 +1690,6 @@ internal class RigModifierSource(
         active
     } }
 
-    private val bindingComparison = io.github.psd2live.algorithms.binding.BindingComparison()
-
-    /** Preserve authored geometry byte-for-byte when a native transition only changes clipping (or nothing). */
-    fun onlyMasksChange(before: PuppetModel, after: PuppetModel, target: ModifierTarget, branch: Set<DeformerId>): Boolean =
-        bindingComparison.onlyMasksChange(RigIrMapper.toIr(before), RigIrMapper.toIr(after), target.id, branch.mapTo(HashSet()) { it.raw })
-
-    private val deformerOrigins = HashMap<Pair<String, String>, Map<DeformerId, DeformerId>>()
-
-    /** A native carrier is named by the first persisted instance that creates it, including applied providers. */
-    fun deformerIds(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit): Map<DeformerId, DeformerId> = synchronized(sourceMemoLock) {
-        deformerOrigins.getOrPut(instance.id to target.id) {
-            val provider = provider(instance)
-            val relevant = (activeBefore(instance) + instance).filter { previous ->
-                RigLegacyBindings.find(previous.type)?.let { !it.expressionToggles && !it.seeThrough } == true &&
-                target in previous.targets && previous.config["scaffold"]?.jsonPrimitive?.content == provider.id }
-            val preceding = relevant.dropLast(1).lastOrNull()?.takeIf { entry -> stack.instances.any { it.id == entry.id } }
-            val ids = preceding?.let { LinkedHashMap(deformerIds(it, target, checkpoint)) }
-                ?: scaffoldFor(provider, target, checkpoint).deformers.associateTo(LinkedHashMap()) {
-                    it.id to DeformerId(RigSourceModifiers.deformerId(provider, target.id, it.id.raw))
-                }
-            checkpoint()
-            for (end in (if (preceding == null) 1 else relevant.size)..relevant.size) {
-                val item = relevant[end - 1]
-                for (deformer in template(relevant.take(end), provider.config).model.deformers) ids.putIfAbsent(deformer.id,
-                    DeformerId(RigSourceModifiers.deformerId(item, target.id, deformer.id.raw, shared = provider.version >= 2)))
-            }
-            ids
-        }
-    }
-
-    private val partOrigins = HashMap<Pair<String, String>, Map<PartId, PartId>>()
-
     private data class PartHierarchyIndex(val parents: Map<PartId, PartId>, val deformers: Map<DeformerId, Deformer>)
     // Source-owned scaffold and template topology is replaced by model copies, never edited in place.
     private val partHierarchyIndexes = java.util.IdentityHashMap<PuppetModel, PartHierarchyIndex>()
@@ -1877,27 +1717,6 @@ internal class RigModifierSource(
                 val seen = HashSet<PartId>()
                 while (part != null) { require(seen.add(part)) { "Cyclic binding parts" }; add(part); part = parents[part] }
             }
-        }
-    }
-
-    fun partIds(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit): Map<PartId, PartId> = synchronized(sourceMemoLock) {
-        partOrigins.getOrPut(instance.id to target.id) {
-            val provider = provider(instance)
-            val relevant = (activeBefore(instance) + instance).filter { previous ->
-                RigLegacyBindings.find(previous.type)?.let { !it.expressionToggles && !it.seeThrough } == true &&
-                target in previous.targets && previous.config["scaffold"]?.jsonPrimitive?.content == provider.id }
-            val preceding = relevant.dropLast(1).lastOrNull()?.takeIf { entry -> stack.instances.any { it.id == entry.id } }
-            val ids = preceding?.let { LinkedHashMap(partIds(it, target, checkpoint)) }
-                ?: requiredParts(scaffoldFor(provider, target, checkpoint), target).associateTo(LinkedHashMap()) {
-                    it to PartId(RigSourceModifiers.partId(provider, target.id, it.raw))
-                }
-            checkpoint()
-            for (end in (if (preceding == null) 1 else relevant.size)..relevant.size) {
-                val item = relevant[end - 1]
-                for (part in requiredParts(forTarget(template(relevant.take(end), provider.config).model, target), target)) ids.putIfAbsent(part,
-                    PartId(RigSourceModifiers.partId(item, target.id, part.raw, shared = provider.version >= 2)))
-            }
-            ids
         }
     }
 
@@ -1932,8 +1751,6 @@ internal class RigModifierSource(
         checkpoint()
         return result
     }
-
-    fun scaffoldFor(instance: RigModifierInstance, target: ModifierTarget, checkpoint: () -> Unit) = forTarget(scaffold(instance, checkpoint), target)
 
     private fun forTarget(model: PuppetModel, target: ModifierTarget): PuppetModel {
         val canonical = primaryByLayer.getValue(layersByMesh.getValue(target.id))
@@ -2195,8 +2012,5 @@ internal object RigSourceModifiers {
         io.github.psd2live.algorithms.binding.ScaffoldBinding.deformerId(instance, mesh, canonical, shared)
     fun partId(instance: RigModifierInstance, mesh: String, canonical: String, shared: Boolean = instance.type == SCAFFOLD && instance.version >= 2) =
         io.github.psd2live.algorithms.binding.ScaffoldBinding.partId(instance, mesh, canonical, shared)
-
-    internal fun pointsInParent(model: PuppetModel, sample: Drawable, points: FloatArray, parent: DeformerId, scratch: String): FloatArray =
-        io.github.psd2live.algorithms.binding.BindingFrames.pointsInParent(RigIrMapper.toIr(model), RigIrMapper.meshToIr(sample), points, parent.raw, scratch)
 
 }

@@ -31,7 +31,7 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
         val lift = knob(fitted.config, "lift", 45f, 20f..100f)
         val dip = knob(instance.config, "dip", 100f, 0f..200f)
 
-        val carriers = ArrayList<Deformer>()
+        val landmarks = BindingLandmarks.of(input)
         val updates = source.targets.mapNotNull { (id, target) ->
             checkpoint()
             val providers = input.upstream.filter { it.config["scaffold"] == scaffold && ModifierTarget("mesh", id) in it.targets }
@@ -74,8 +74,9 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
             val rigPositions = IncomingRigMesh.rigPositions(mesh, frame, target.parent, checkpoint)
             val shape = providers.lastOrNull { it.capability == "brow.shape" }
             val strength = shape?.let { knob(it.config, "strength", 100f, 0f..200f) } ?: 1f
-            val travel = target.eye?.let { it.opening * it.width * lift } ?: (target.fit.length * .25f * lift / .45f)
-            val rig = BrowRig(target.fit, travel, BrowOptions(shape = shape != null, shapeStrength = strength, blink = true, blinkDip = dip), checkpoint)
+            val fit = BindingLandmarks.resolveBrowFit(target.fit, id, target.raw.rigPositions, landmarks)
+            val travel = BindingLandmarks.resolveBrowTravel(fit, target.eye, lift, landmarks)
+            val rig = BrowRig(fit, travel, BrowOptions(shape = shape != null, shapeStrength = strength, blink = true, blinkDip = dip), checkpoint)
             val height = "ParamBrow${suffix}Y"
             val angle = "ParamBrow${suffix}Angle"
             val fittedAxes = rig.gridAxes(height, angle)
@@ -98,7 +99,8 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
                     MeshShape(it.deltas, mesh.drawOrder, mesh.opacity, mesh.multiply, mesh.screen)
                 } })
             }
-            val lowering = BlendShapeLowering({ _, _ -> names.getValue(id).jsonPrimitive.content }, checkpoint)
+            var carrierRequested = false
+            val lowering = BlendShapeLowering({ _, _ -> carrierRequested = true; names.getValue(id).jsonPrimitive.content }, checkpoint)
             val candidate = model.copy(meshes = listOf(mesh.copy(shapes = mesh.shapes + blink)) + model.meshes.drop(1),
                 deformers = model.deformers.map { deformer ->
                     when (deformer) {
@@ -107,15 +109,14 @@ class BrowBlinkAlgorithm : ReadingModifierAlgorithmPlugin {
                     }
                 })
             val lowered = lowering.lawful(candidate)
-            val added = lowered.deformers.drop(candidate.deformers.size)
-            val remap = ModelIdRemap(deformers = added.associate {
-                it.id to ScaffoldBinding.deformerId(instance, id, it.id, shared = true)
-            })
-            carriers += added.map { remap.deformer(it) }
-            val next = lowered.meshes.first().let { it.copy(parent = it.parent?.let(remap::deformer)) }
+            val next = if (carrierRequested) {
+                mesh.copy(shapes = mesh.shapes + blink)
+            } else {
+                lowered.meshes.first()
+            }
             ModifierObjectUpdate(mesh, next).takeIf { mesh != next }
         }
-        return ModifierModelChanges(meshes = ModifierObjectChanges(updated = updates), deformers = ModifierObjectChanges(added = carriers))
+        return ModifierModelChanges(meshes = ModifierObjectChanges(updated = updates))
     }
 
     companion object {

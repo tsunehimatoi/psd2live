@@ -35,13 +35,15 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
             "Blink aftershock v2 cannot replace an earlier aftershock on the same mesh"
         }
 
-        val fits = fits(captured, checkpoint)
+        val landmarks = BindingLandmarks.of(input)
+        val alignment = BindingLandmarks.resolveAlignment(source.alignment, landmarks)
+        val fits = fits(captured, landmarks, alignment, checkpoint)
         if (fits.isEmpty() || captured.art.layers.none { it.tag == "EYELASH" }) return ModifierModelChanges()
         val values = fitted.config["values"]?.jsonObject.orEmpty()
         val softness = knob(instance.config["values"]?.jsonObject.orEmpty(), "softness", 100f, 0f..200f)
         val options = EyeOptions(aftershock = true, softness = softness)
         val artwork = EyeArtworkFitting.fit(captured.art, source.artworkStamps, fits, source.corrections) { x, y ->
-            source.alignment?.point(x, y) ?: (x to y)
+            alignment?.point(x, y) ?: (x to y)
         }
         val motions = HashMap<EyeOptions, FittedEyeMotion>()
         fun motion(options: EyeOptions) = motions.getOrPut(options) {
@@ -207,7 +209,7 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
         fun parameters(context: ModifierAlgorithmContext): List<Parameter> {
             val captured = EyeSmileInputs.decode(sourceContext(context)) {}
             if (captured.art.layers.none { it.tag == "EYELASH" }) return emptyList()
-            val fits = fits(captured) {}
+            val fits = fits(captured, null, captured.measurements.alignment) {}
             return if (fits.isEmpty()) emptyList() else parameters(captured.measurements, fits.keys)
         }
 
@@ -217,13 +219,19 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
             return ModifierAlgorithmContext(context.values.getValue("source").jsonObject, context.resources)
         }
 
-        private fun fits(captured: EyeSmileInputs.Companion.Decoded, checkpoint: () -> Unit): Map<Side, EyeFit> {
+        private fun fits(
+            captured: EyeSmileInputs.Companion.Decoded,
+            landmarks: MetaRigLandmarks?,
+            alignment: EyeFittedInputs.Alignment?,
+            checkpoint: () -> Unit,
+        ): Map<Side, EyeFit> {
             val source = captured.measurements
-            return EyeFitting.fit(captured.art, source.faceCenterX) { x, y ->
-                source.alignment?.point(x, y) ?: (x to y)
+            val faceCenterX = BindingLandmarks.resolveFaceCenterX(source.faceCenterX, landmarks)
+            return EyeFitting.fit(captured.art, faceCenterX) { x, y ->
+                alignment?.point(x, y) ?: (x to y)
             }.fits.mapValues { (side, fit) ->
                 checkpoint()
-                fit.moved(source.moves[side.name].orEmpty())
+                BindingLandmarks.resolveEyeFit(fit.moved(source.moves[side.name].orEmpty()), side, captured.art, alignment, landmarks)
             }
         }
 

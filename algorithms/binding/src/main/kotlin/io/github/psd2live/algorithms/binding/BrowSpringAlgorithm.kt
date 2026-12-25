@@ -72,8 +72,11 @@ class BrowSpringAlgorithm : ReadingModifierAlgorithmPlugin {
         require(geometry.positions.size >= 2 && geometry.positions.size % 2 == 0) {
             "Brow spring requires valid vertex positions: ${mesh.id}"
         }
-        val travel = target.eye?.let { it.opening * it.width * lift } ?: (target.fit.length * .25f * lift / .45f)
-        val rig = BrowRig(target.fit, travel, options, checkpoint)
+        val landmarks = BindingLandmarks.of(input)
+        val fit = BindingLandmarks.resolveBrowFit(target.fit, mesh.id, target.raw.rigPositions, landmarks)
+        val capturedEye = target.eye?.let { BrowShapeInputs.Eye(it.opening, it.width) }
+        val travel = BindingLandmarks.resolveBrowTravel(fit, capturedEye, lift, landmarks)
+        val rig = BrowRig(fit, travel, options, checkpoint)
         val spring = "ParamBrow${side}Spring"
         require(mesh.shapes.none { it.parameter == spring } && mesh.offsets?.axes.orEmpty().none { it.parameter == spring }) {
             "Brow spring already has a track: ${mesh.id}"

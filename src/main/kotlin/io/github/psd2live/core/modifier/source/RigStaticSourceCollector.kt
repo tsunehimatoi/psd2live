@@ -52,7 +52,6 @@ import io.github.psd2live.core.RigBuilder
 import io.github.psd2live.core.fit.HairKind
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.ParameterId
-import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
