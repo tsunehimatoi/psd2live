@@ -770,9 +770,8 @@ class PSD2LivePipeline {
 		val files = mutableListOf<ExportedFile>()
 		val warnings = (analysis.warnings + rig.warnings + idWarnings + neutralRig.warnings + generatedAngleWarnings + generatedWarpWarnings +
 			io.github.psd2live.core.interior.InteriorLifecycle.warnings(rig.puppet, config.rigEdits)).toMutableList()
-		val (runtimeBundle, runtimeReport) = buildRuntimeBundle(baseName, analysis, atlas, rig, config, validate = true, preview = false)
-
 		if (config.exportMoc3) {
+			val (runtimeBundle, runtimeReport) = buildRuntimeBundle(baseName, analysis, atlas, rig, config, validate = true, preview = false)
 			for (file in runtimeBundle.assets) files += writeContained(outputRoot, file.path, file.bytes)
 			warnings += runtimeReport.notices.map { noticeText("MOC3", it) }
 			val mocBytes = runtimeBundle.assets.first { it.path.endsWith(".moc3") }.bytes

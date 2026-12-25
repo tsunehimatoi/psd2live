@@ -417,10 +417,24 @@ interface WorkspaceAssetPort {
     suspend fun addLayer(request: WorkspaceAddLayerRequest): WorkspaceMutationResult
 }
 
+enum class ModelExportMode {
+    /** Export whichever of MOC3/CMO3 the project's saved settings enable. */
+    CONFIGURED,
+    /** Export Cubism runtime (.moc3 + sidecars) only, leaving saved project flags untouched. */
+    MOC3_ONLY,
+    /** Export Cubism project (.cmo3 + optional .can3) only, leaving saved project flags untouched. */
+    CMO3_ONLY,
+}
+
 interface WorkspaceOutputPort {
     suspend fun saveProject(): WorkspaceMutationResult
     suspend fun exportPsd(state: String, path: String, scale: Int, includeGeneratedLayers: Boolean): JsonObject
-    suspend fun exportModel(state: String, outputDirectory: String, allowMissingPlugins: Boolean = false): JsonObject
+    suspend fun exportModel(
+        state: String,
+        outputDirectory: String,
+        allowMissingPlugins: Boolean = false,
+        mode: ModelExportMode = ModelExportMode.CONFIGURED,
+    ): JsonObject
     /** Exports the committed state through one neutral export target, with its loss report. */
     suspend fun exportTarget(
         state: String,

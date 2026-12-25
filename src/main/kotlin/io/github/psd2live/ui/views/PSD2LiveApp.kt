@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.WindowState
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.ui.state.ExportDialogKind
 import io.github.psd2live.ui.state.LogLevel
 import io.github.psd2live.ui.EditHierarchyMode
 import io.github.psd2live.ui.CanvasStatusTone
@@ -278,7 +279,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		val isBusy = state.isBusy
 		val hasInput = state.inputPath.isNotBlank()
 		val hasOutput = state.outputPath.isNotBlank()
-		val canGenerate = hasInput && (state.exportCmo3 || state.exportMoc3) && !isBusy
+		val canGenerate = hasInput && !isBusy
 		// Folders the File menu opens: the open project's, then the app's own. Checked on each change of path, not on
 		// every recomposition, since a missing network share can stall the check.
 		val menuFolders = remember(state.projectFile, state.inputPath, state.outputPath, state.currentLanguage) {
@@ -365,7 +366,12 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 
 		val onGenerateAction = {
 			if (canGenerate) {
-				viewModel.generateRig()
+				val mode = when (state.exportDialogKind) {
+					ExportDialogKind.MOC3 -> io.github.psd2live.application.ModelExportMode.MOC3_ONLY
+					ExportDialogKind.CMO3 -> io.github.psd2live.application.ModelExportMode.CMO3_ONLY
+					null -> io.github.psd2live.application.ModelExportMode.MOC3_ONLY
+				}
+				viewModel.generateRig(mode = mode)
 			}
 		}
 
@@ -654,8 +660,10 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 							onClearRecent = viewModel::clearRecentFiles,
 							onSave = { viewModel.requestProjectSave() },
 							onSaveAs = { viewModel.requestProjectSave(true) },
-							onExport = { if (hasInput && !isBusy) viewModel.openExportDialog() },
-							onExportUnity = { if (hasInput && !isBusy) viewModel.openOtherExport("unity") },
+							onExportMoc3 = { if (hasInput && !isBusy) viewModel.openExportDialog(ExportDialogKind.MOC3) },
+							onExportCmo3 = { if (hasInput && !isBusy) viewModel.openExportDialog(ExportDialogKind.CMO3) },
+							onExportAs = { if (hasInput && !isBusy) viewModel.openOtherExport(it) },
+							onReexportPsd = { if (hasInput && !isBusy) viewModel.openExportPsdDialog() },
 							onNewLayout = { viewModel.createLayoutProject(2048, 2048) },
 							onAddReferenceImage = { if (hasInput && !isBusy) viewModel.addReferenceImage() },
 								onUndo = { runAppAction(ShortcutAction.UNDO) },
@@ -701,7 +709,8 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 						onReloadPsd = onReloadPsdAction,
 						onReexportPsd = { if (hasInput && !isBusy) viewModel.openExportPsdDialog() },
 						onOpenFolder = ::openFolder,
-						onShowExport = { if (hasInput && !isBusy) viewModel.openExportDialog() },
+						onExportMoc3 = { if (hasInput && !isBusy) viewModel.openExportDialog(ExportDialogKind.MOC3) },
+						onExportCmo3 = { if (hasInput && !isBusy) viewModel.openExportDialog(ExportDialogKind.CMO3) },
 						onExportAs = { if (hasInput && !isBusy) viewModel.openOtherExport(it) },
 						onClose = onCloseRequest,
 						onSetLanguage = { viewModel.setLanguage(it) },

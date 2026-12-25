@@ -20,17 +20,26 @@ internal class WorkspaceExportSession(
         return captured.model
     }
 
-    suspend fun model(outputDirectory: Path, allowMissingPlugins: Boolean = false): JsonObject {
+    suspend fun model(
+        outputDirectory: Path,
+        allowMissingPlugins: Boolean = false,
+        mode: ModelExportMode = ModelExportMode.CONFIGURED,
+    ): JsonObject {
         require(outputDirectory.isAbsolute && !Files.isRegularFile(outputDirectory)) { "Provide an absolute output directory" }
-        val config = generated.config
-        require(config.exportCmo3 || config.exportMoc3) { "Enable at least one model export format in settings" }
+        val effectiveConfig = when (mode) {
+            ModelExportMode.CONFIGURED -> generated.config
+            ModelExportMode.MOC3_ONLY -> generated.config.copy(exportMoc3 = true, exportCmo3 = false)
+            ModelExportMode.CMO3_ONLY -> generated.config.copy(exportMoc3 = false, exportCmo3 = true)
+        }
+        require(effectiveConfig.exportCmo3 || effectiveConfig.exportMoc3) { "Enable at least one model export format in settings" }
+        val exportModel = if (effectiveConfig === generated.config) generated else generated.copy(config = effectiveConfig)
         val context = currentCoroutineContext()
         context.ensureActive()
         val target = outputDirectory.normalize()
         val stage = staging(target.parent ?: target)
         try {
             val result = runInterruptible(Dispatchers.Default) {
-                pipeline.export(generated, sourceName, stage, progress(context, 0f, 0.9f), allowMissingPlugins = allowMissingPlugins)
+                pipeline.export(exportModel, sourceName, stage, progress(context, 0f, 0.9f), allowMissingPlugins = allowMissingPlugins)
             }
             val files = result.exportedFiles.map { file ->
                 val relative = stage.relativize(file.path.toAbsolutePath().normalize())

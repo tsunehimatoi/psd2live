@@ -37,7 +37,7 @@ MIT 模块不得依赖任何 GPL 模块，由 Gradle 依赖边界在编译期保
 
 ## 导出目标总览
 
-`spine`、`dragonbones`、`gltf` 为实验性目标（`ExportService.experimental`），从“文件 → 导出为”菜单隐藏，仅通过 CLI 导出（`psd2live targets` 标为 experimental）。`unity` 在导出菜单中可见。
+`spine`、`dragonbones`、`gltf` 为实验性目标（`ExportService.experimental`），从「文件 → 导出」菜单隐藏，仅通过 CLI 导出（`psd2live targets` 标为 experimental）。`unity` 在导出菜单中可见。
 
 | ID | 类别 | 输出内容 | 主要损失说明 |
 | --- | --- | --- | --- |
@@ -108,4 +108,4 @@ MIT 模块不得依赖任何 GPL 模块，由 Gradle 依赖边界在编译期保
 
 - **损失报告**：每次导出在输出旁写出 `<名称>.<目标>.report.json`，含目标名、编译器版本、文件列表及 `losses` 数组（`object`、`feature`、`handling`: `baked` / `approximated` / `dropped`、`note`、可选 `error`）。
 - **确定性**：同一份 IR 与编译器版本产出逐字节一致的文件，不引入时间戳或随机数（仅 `cmo3` 对象 GUID 例外）。
-- **入口**：UI「文件 → 导出 Live2D 模型…」导出 `moc3`/`cmo3`，「文件 → 导出为」按分组展示其余非实验目标；编辑器预览与导出共用同一次编译，直接写出当前已提交模型而不重新生成基础 Rig。CLI 见[开发与命令行](../guide/DEVELOPMENT.md)。
+- **入口**：UI「文件 → 导出」按 6 类组织全部非实验目标：运行时（`p2lrt`、`moc3`）、Cubism 工程（`cmo3`）、包装的运行时（`vtube-studio`、`web`、`unity`）、图片（`png-sequence`、`sprite-sheet`、`gif`、`apng`、`webp`）、视频（`mp4`、`webm`、`mov`）与 PSD（`psd-pose`、源 PSD）；编辑器预览与导出共用同一次编译，直接写出当前已提交模型而不重新生成基础 Rig。CLI 见[开发与命令行](../guide/DEVELOPMENT.md)。

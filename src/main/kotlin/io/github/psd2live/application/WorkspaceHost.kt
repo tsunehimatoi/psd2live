@@ -477,6 +477,7 @@ internal class WorkspaceHost<V>(
         state: String,
         outputDirectory: String,
         allowMissingPlugins: Boolean,
+        mode: ModelExportMode,
     ): kotlinx.serialization.json.JsonObject {
         val session = editMutex.withLock {
             val captured = captureForMutation()
@@ -485,7 +486,7 @@ internal class WorkspaceHost<V>(
             if (current.facts().analyzing || current.facts().generating && mutationAuthor(MutationAuthor.AGENT) != MutationAuthor.USER) throw WorkspaceBusy()
             WorkspaceExportSession(captured, WorkspaceExportSession.resolveSourceName(current.facts()))
         }
-        return session.model(Path.of(outputDirectory), allowMissingPlugins = allowMissingPlugins)
+        return session.model(Path.of(outputDirectory), allowMissingPlugins = allowMissingPlugins, mode = mode)
     }
     override suspend fun exportTarget(
         state: String,

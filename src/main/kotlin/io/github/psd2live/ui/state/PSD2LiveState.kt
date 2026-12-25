@@ -578,7 +578,7 @@ data class PSD2LiveState(
     val historyCompactionBannerDismissedGeneration: Long = -1L,
     /** Whether a background history compaction action (repack/prune/squash/shallow save) is running. */
     val historyCompactionBusy: Boolean = false,
-    val showExportDialog: Boolean = false,
+    val exportDialogKind: ExportDialogKind? = null,
     val showExportPsdDialog: Boolean = false,
     val svgResolutionMaterialId: String? = null,
     val hdComparisonLayerId: String? = null,
@@ -1057,6 +1057,9 @@ data class PSD2LiveState(
 	val isBusy: Boolean
 		get() = isAnalyzing || isGenerating
 
+	val showExportDialog: Boolean
+		get() = exportDialogKind != null
+
 	/** A workspace edit or a queued authored pose is still being committed; a new edit would start from a stale state. */
 	val workspaceEditBusy: Boolean
 		get() = canvasEditBusy || poseCommitBusy
@@ -1064,6 +1067,9 @@ data class PSD2LiveState(
 	fun minRequiredAtlasSize(): Int =
         minimumAtlasSize(previewModel?.analysis ?: analysis, texturePadding)
 }
+
+/** Which dedicated Cubism export dialog is currently open. */
+enum class ExportDialogKind { MOC3, CMO3 }
 
 /** Prompt shown when opening a `.psd2live` archive that is already open in another live PSD2Live window. */
 data class ProjectConflictPromptState(

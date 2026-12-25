@@ -21,6 +21,7 @@ import io.github.psd2live.ui.components.ExportPsdDialog
 import io.github.psd2live.ui.components.ExportSuccessDialog
 import io.github.psd2live.ui.state.ExportSuccess
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.ui.state.ExportDialogKind
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.CompactToolTheme
 import io.github.psd2live.ui.theme.ToolColors
@@ -38,12 +39,15 @@ class ExportDialogTool {
 			renderPng(File(directory, "$name.png"), width, height, colors = colors, frames = 0, content = content)
 		keepingLanguage {
 			PSD2LiveViewModel().use { vm ->
-				vm.setStateForTest(vm.state.value.copy(previewModel = preview, outputPath = "D:/output"))
+				vm.setStateForTest(vm.state.value.copy(inputPath = "examples/tml/psd-input/tml.psd", previewModel = preview, outputPath = "D:/output"))
 				for (language in listOf(AppLanguage.CHINESE, AppLanguage.ENGLISH)) {
 					I18n.setLanguage(language, persist = false)
 					val tag = language.name.lowercase()
-					// Submenus open on hover.
-					for ((name, hover) in listOf("menu-import" to Offset(60f, 135f), "menu-export-as" to Offset(60f, 196f))) {
+					// Submenus open on hover; advance past entrance animation so popups render at full opacity.
+					for ((name, hovers) in listOf(
+						"menu-import" to listOf(Offset(60f, 220f)),
+						"menu-export" to listOf(Offset(60f, 285f), Offset(280f, 285f)),
+					)) {
 						val scene = ImageComposeScene(760, 640, density = Density(1f)) {
 							CompactToolTheme(colors = ToolColors.Dark) {
 								Box(Modifier.fillMaxSize().background(ToolColors.Dark.panelBackground)) {
@@ -51,25 +55,37 @@ class ExportDialogTool {
 										windowState = WindowState(), isBusy = false, hasInput = true,
 										currentLanguage = language, onOpenPsd = {}, onOpenProject = {}, onSaveProject = {},
 										onSaveProjectAs = {}, projectTitle = "tml", onReanalyze = {}, onReexportPsd = {},
-										onShowExport = {}, onClose = {}, onSetLanguage = {},
+										onExportMoc3 = {}, onExportCmo3 = {}, onClose = {}, onSetLanguage = {},
 										onShowHistory = {},
 										tutorialMenuForce = "file",
 									)
 								}
 							}
 						}
-						scene.render().close()
-						scene.sendPointerEvent(PointerEventType.Move, hover)
-						scene.render(16_000_000).close()
-						writePng(scene, File(directory, "$tag-$name.png"), frames = 0, startNanos = 32_000_000)
+						var t = 0L
+						scene.render(t).close()
+						for (pt in hovers) {
+							Thread.sleep(60)
+							t += 64_000_000L
+							scene.render(t).close()
+							scene.sendPointerEvent(PointerEventType.Move, pt)
+							repeat(6) {
+								Thread.sleep(15)
+								t += 16_000_000L
+								scene.render(t).close()
+							}
+						}
+						writePng(scene, File(directory, "$tag-$name.png"), frames = 6, settleMillis = 15, startNanos = t + 16_000_000L)
 					}
 					for (target in vm.otherExportTargets().filter { it.id !in io.github.psd2live.core.ExportService.experimental }) {
 						vm.setStateForTest(vm.state.value.copy(otherExportTarget = target.id))
 						write("$tag-${target.id}", 560, 520) { OtherFormatExportDialog(vm.state.value, vm, onChooseOutput = {}) }
 					}
-					vm.setStateForTest(vm.state.value.copy(otherExportTarget = null, showExportDialog = true))
-					write("$tag-cubism", 640, 760) { ExportDialog(vm.state.value, vm, onChooseOutput = {}, onDismiss = {}) }
-					vm.setStateForTest(vm.state.value.copy(showExportDialog = false, analysis = preview.analysis, showExportPsdDialog = true))
+					vm.setStateForTest(vm.state.value.copy(otherExportTarget = null, exportDialogKind = ExportDialogKind.MOC3))
+					write("$tag-moc3", 640, 760) { ExportDialog(vm.state.value, vm, onChooseOutput = {}, onDismiss = {}) }
+					vm.setStateForTest(vm.state.value.copy(exportDialogKind = ExportDialogKind.CMO3))
+					write("$tag-cmo3", 640, 520) { ExportDialog(vm.state.value, vm, onChooseOutput = {}, onDismiss = {}) }
+					vm.setStateForTest(vm.state.value.copy(exportDialogKind = null, analysis = preview.analysis, showExportPsdDialog = true))
 					write("$tag-psd", 600, 480) { ExportPsdDialog(vm.state.value, vm) }
 					vm.setStateForTest(vm.state.value.copy(showExportPsdDialog = false))
 					val success = ExportSuccess(tr("export.other.success", tr("export.target.gif"), 3), "D:/output/tml-gif",

@@ -183,8 +183,9 @@ fun AppTitleBar(
 	onReloadPsd: () -> Unit = {},
 	onReexportPsd: () -> Unit,
 	onOpenFolder: (String) -> Unit = {},
-	onShowExport: () -> Unit,
-	/** Opens the export dialog of one neutral target, by id (File > Export as). */
+	onExportMoc3: () -> Unit,
+	onExportCmo3: () -> Unit = onExportMoc3,
+	/** Opens the export dialog of one neutral target, by id (File > Export). */
 	onExportAs: (String) -> Unit = {},
 	onClose: () -> Unit,
 	onSetLanguage: (AppLanguage) -> Unit,
@@ -239,6 +240,7 @@ fun AppTitleBar(
 	// Track which menu is open (null if none)
 	var activeMenu by remember { mutableStateOf<String?>(null) }
 	var activeSubmenu by remember { mutableStateOf<String?>(null) }
+	var activeExportGroup by remember { mutableStateOf<String?>(null) }
 
 	// A forced menu must release focus when the tutorial moves on or exits.
 	// Otherwise its popup keeps intercepting clicks on the next step's controls.
@@ -247,11 +249,15 @@ fun AppTitleBar(
 		if (tutorialStep != null || previousTutorialStep != null) {
 			activeMenu = tutorialMenuForce
 			activeSubmenu = null
+			activeExportGroup = null
 		}
 		previousTutorialStep = tutorialStep
 	}
 	LaunchedEffect(activeMenu) {
 		onTutorialMenuChanged(activeMenu)
+	}
+	LaunchedEffect(activeSubmenu) {
+		if (activeSubmenu != "export") activeExportGroup = null
 	}
 
 	// Dragging state using absolute screen cursor coordinates
@@ -346,6 +352,7 @@ fun AppTitleBar(
 						if (tutorialMenuForce != "file") {
 							activeMenu = null
 							activeSubmenu = null
+							activeExportGroup = null
 						}
 					},
 					modifier = Modifier
@@ -443,37 +450,69 @@ fun AppTitleBar(
 
 					AppMenuSeparator()
 
-					// Export: the Live2D model, then every other format by kind.
-					AppMenuItem(
-						text = tr("menu.file.export"),
-						shortcut = keymap.labelFor(ShortcutAction.GENERATE),
-						enabled = hasInput && !isBusy,
-						highlighted = tutorialHighlightTarget == TutorialTargetId.FILE_EXPORT,
-						modifier = Modifier.tutorialTarget(TutorialTargetId.FILE_EXPORT),
-						onHover = { activeSubmenu = null },
-						onClick = { activeMenu = null; onShowExport() },
-					)
-					AppSubmenuItem(
-						text = tr("menu.file.exportAs"),
-						isOpen = activeSubmenu == "exportAs",
-						onOpen = { activeSubmenu = "exportAs" },
-						onDismiss = { if (activeSubmenu == "exportAs") activeSubmenu = null },
-					) {
-						exportMenuGroups.forEachIndexed { index, (group, targets) ->
-							if (index > 0) AppMenuSeparator()
-							AppMenuHeader(tr(group))
-							for (target in targets) AppMenuItem(
-								text = tr("export.menu.$target"),
-								enabled = hasInput && !isBusy,
-								onClick = { activeMenu = null; activeSubmenu = null; onExportAs(target) },
-							)
+					// Export: unified cascading menu organized into 6 categories.
+					val isTutorialExport = tutorialMenuForce == "file" && tutorialHighlightTarget == TutorialTargetId.FILE_EXPORT
+					fun runExportLeaf(leaf: ExportMenuLeaf) {
+						activeMenu = null
+						activeSubmenu = null
+						activeExportGroup = null
+						when (val action = leaf.action) {
+							ExportMenuAction.Moc3 -> onExportMoc3()
+							ExportMenuAction.Cmo3 -> onExportCmo3()
+							ExportMenuAction.SourcePsd -> onReexportPsd()
+							is ExportMenuAction.Target -> onExportAs(action.targetId)
 						}
-						AppMenuItem(
-							text = tr("export.menu.sourcePsd"),
-							shortcut = keymap.labelFor(ShortcutAction.REEXPORT_PSD),
-							enabled = hasInput && !isBusy,
-							onClick = { activeMenu = null; activeSubmenu = null; onReexportPsd() },
-						)
+					}
+					AppSubmenuItem(
+						text = tr("menu.file.export"),
+						isOpen = activeSubmenu == "export" || isTutorialExport,
+						onOpen = { activeSubmenu = "export" },
+						onDismiss = {
+							if (activeSubmenu == "export") {
+								activeSubmenu = null
+								activeExportGroup = null
+							}
+						},
+					) {
+						exportMenuNodes.forEach { node ->
+							when (node) {
+								ExportMenuNode.Separator -> AppMenuSeparator()
+								is ExportMenuNode.Item -> {
+									val leaf = node.leaf
+									val highlight = leaf.isTutorialExportTarget && tutorialHighlightTarget == TutorialTargetId.FILE_EXPORT
+									AppMenuItem(
+										text = tr(leaf.labelKey),
+										shortcut = leaf.shortcutAction?.let(keymap::labelFor),
+										enabled = hasInput && !isBusy,
+										highlighted = highlight,
+										modifier = if (leaf.isTutorialExportTarget) Modifier.tutorialTarget(TutorialTargetId.FILE_EXPORT) else Modifier,
+										onHover = { activeExportGroup = null },
+										onClick = { runExportLeaf(leaf) },
+									)
+								}
+								is ExportMenuNode.Group -> {
+									val hasTutorialLeaf = node.items.any { it.isTutorialExportTarget }
+									AppSubmenuItem(
+										text = tr(node.labelKey),
+										isOpen = activeExportGroup == node.id || (isTutorialExport && hasTutorialLeaf),
+										onOpen = { activeExportGroup = node.id },
+										onDismiss = { if (activeExportGroup == node.id) activeExportGroup = null },
+									) {
+										node.items.forEach { leaf ->
+											val highlight = leaf.isTutorialExportTarget && tutorialHighlightTarget == TutorialTargetId.FILE_EXPORT
+											AppMenuItem(
+												text = tr(leaf.labelKey),
+												shortcut = leaf.shortcutAction?.let(keymap::labelFor),
+												enabled = hasInput && !isBusy,
+												highlighted = highlight,
+												modifier = if (leaf.isTutorialExportTarget) Modifier.tutorialTarget(TutorialTargetId.FILE_EXPORT) else Modifier,
+												onClick = { runExportLeaf(leaf) },
+											)
+										}
+									}
+								}
+							}
+						}
 					}
 					AppSubmenuItem(
 						text = tr("menu.file.openFolder"),
@@ -1222,7 +1261,7 @@ fun AppMenuItem(
 	val typography = LocalToolTypography.current
 	val interaction = remember { MutableInteractionSource() }
 	val isHovered by interaction.collectIsHoveredAsState()
-	LaunchedEffect(isHovered) { if (isHovered && enabled) onHover?.invoke() }
+	LaunchedEffect(isHovered) { if (isHovered) onHover?.invoke() }
 	val glide = LocalMenuGlide.current
 	val fill by animateColorAsState(when {
 		!enabled -> Color.Transparent
@@ -1334,7 +1373,7 @@ fun AppSubmenuItem(
 	val interaction = remember { MutableInteractionSource() }
 	val isHovered by interaction.collectIsHoveredAsState()
 	LaunchedEffect(isHovered) { if (isHovered) onOpen() }
-	var itemWidthPx by remember { mutableStateOf(0) }
+	var opensLeft by remember { mutableStateOf(false) }
 	val glide = LocalMenuGlide.current
 	// Open, the row keeps its fill while the pointer works the second level.
 	val fill by animateColorAsState(when {
@@ -1350,7 +1389,6 @@ fun AppSubmenuItem(
 			.then(if (glide) Modifier else Modifier.padding(horizontal = 4.dp))
 			.glideRow(true)
 			.fillMaxWidth()
-			.onGloballyPositioned { itemWidthPx = it.size.width }
 	) {
 		Row(
 			modifier = Modifier
@@ -1380,11 +1418,33 @@ fun AppSubmenuItem(
 		}
 
 		if (visibility.currentState || visibility.targetState) {
-			// The second level's first row lines up with this one: past the panel's padding on both sides.
+			// The next level's first row lines up with this one, flipping left when near the right window edge
+			// and clamping vertically so cascading menus never overflow off-screen.
 			val inset = with(density) { 4.dp.roundToPx() }
+			val margin = with(density) { 8.dp.roundToPx() }
+			val positionProvider = remember(inset, margin) {
+				object : androidx.compose.ui.window.PopupPositionProvider {
+					override fun calculatePosition(
+						anchorBounds: androidx.compose.ui.unit.IntRect,
+						windowSize: androidx.compose.ui.unit.IntSize,
+						layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+						popupContentSize: androidx.compose.ui.unit.IntSize,
+					): IntOffset {
+						val rightX = anchorBounds.right + inset
+						val leftX = anchorBounds.left - inset - popupContentSize.width
+						val flipLeft = rightX + popupContentSize.width > windowSize.width - margin &&
+							(leftX >= margin || anchorBounds.left > windowSize.width - anchorBounds.right)
+						if (opensLeft != flipLeft) opensLeft = flipLeft
+						val x = (if (flipLeft) leftX else rightX)
+							.coerceIn(margin, maxOf(margin, windowSize.width - popupContentSize.width - margin))
+						val y = (anchorBounds.top - inset)
+							.coerceIn(margin, maxOf(margin, windowSize.height - popupContentSize.height - margin))
+						return IntOffset(x, y)
+					}
+				}
+			}
 			Popup(
-				alignment = Alignment.TopStart,
-				offset = IntOffset(itemWidthPx + inset, -inset),
+				popupPositionProvider = positionProvider,
 				onDismissRequest = onDismiss,
 				properties = PopupProperties(focusable = false),
 			) {
@@ -1395,7 +1455,7 @@ fun AppSubmenuItem(
 				) {
 					Box(
 						Modifier
-							.menuAppearance(visibility, TransformOrigin(0f, 0.1f), rise = false)
+							.menuAppearance(visibility, TransformOrigin(if (opensLeft) 1f else 0f, 0.1f), rise = false)
 							.menuPanel()
 							.padding(4.dp),
 					) {

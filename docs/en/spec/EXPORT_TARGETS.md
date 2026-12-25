@@ -37,7 +37,7 @@ MIT modules must never depend on any GPL module; Gradle dependency boundaries en
 
 ## Export Targets Overview
 
-`spine`, `dragonbones`, and `gltf` are experimental targets (`ExportService.experimental`): hidden from the "File → Export As" menu and available via CLI (`psd2live targets` marks them experimental). `unity` is visible in the export menu.
+`spine`, `dragonbones`, and `gltf` are experimental targets (`ExportService.experimental`): hidden from the "File → Export" menu and available via CLI (`psd2live targets` marks them experimental). `unity` is visible in the export menu.
 
 | ID | Category | Output | Primary Losses |
 | --- | --- | --- | --- |
@@ -108,4 +108,4 @@ Defined in `core/ModelSidecars.kt` and compiled into IR by `RigIrCompiler`:
 
 - **Loss report**: Every export writes `<name>.<target>.report.json` alongside outputs, listing target name, compiler version, emitted files, and `losses` (`object`, `feature`, `handling`: `baked` / `approximated` / `dropped`, `note`, optional `error`).
 - **Determinism**: Identical IR and compiler version produce byte-for-byte identical files without timestamps or randomness (except `cmo3` object GUIDs).
-- **Entry points**: UI "File → Export Live2D Model…" exports `moc3`/`cmo3`; "File → Export As" groups remaining non-experimental targets. Editor preview and export share the same compilation and emit the committed model directly without regenerating the base rig. See [Development & CLI](../guide/DEVELOPMENT.md) for CLI usage.
+- **Entry points**: UI "File → Export" organizes every non-experimental target into six categories: Runtime (`p2lrt`, `moc3`), Cubism project (`cmo3`), Packaged runtimes (`vtube-studio`, `web`, `unity`), Image (`png-sequence`, `sprite-sheet`, `gif`, `apng`, `webp`), Video (`mp4`, `webm`, `mov`), and PSD (`psd-pose`, source PSD). Editor preview and export share the same compilation and emit the committed model directly without regenerating the base rig. See [Development & CLI](../guide/DEVELOPMENT.md) for CLI usage.

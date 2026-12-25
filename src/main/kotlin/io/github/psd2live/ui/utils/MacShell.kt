@@ -5,6 +5,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.awt.ComposeWindow
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.ui.components.ExportMenuAction
+import io.github.psd2live.ui.components.ExportMenuLeaf
+import io.github.psd2live.ui.components.ExportMenuNode
+import io.github.psd2live.ui.components.exportMenuNodes
 import io.github.psd2live.ui.state.AppSettings
 import java.awt.Window
 import java.nio.file.Files
@@ -74,8 +78,10 @@ internal object MacShell {
 		var onClearRecent: () -> Unit = {}
 		var onSave: () -> Unit = {}
 		var onSaveAs: () -> Unit = {}
-		var onExport: () -> Unit = {}
-		var onExportUnity: () -> Unit = {}
+		var onExportMoc3: () -> Unit = {}
+		var onExportCmo3: () -> Unit = {}
+		var onExportAs: (String) -> Unit = {}
+		var onReexportPsd: () -> Unit = {}
 		var onNewLayout: () -> Unit = {}
 		var onAddReferenceImage: () -> Unit = {}
 		var onUndo: () -> Unit = {}
@@ -105,8 +111,10 @@ internal object MacShell {
 		onClearRecent: () -> Unit,
 		onSave: () -> Unit,
 		onSaveAs: () -> Unit,
-		onExport: () -> Unit,
-		onExportUnity: () -> Unit,
+		onExportMoc3: () -> Unit,
+		onExportCmo3: () -> Unit,
+		onExportAs: (String) -> Unit,
+		onReexportPsd: () -> Unit,
 		onNewLayout: () -> Unit,
 		onAddReferenceImage: () -> Unit = {},
 		onUndo: () -> Unit,
@@ -137,8 +145,10 @@ internal object MacShell {
 			actions.onClearRecent = onClearRecent
 			actions.onSave = onSave
 			actions.onSaveAs = onSaveAs
-			actions.onExport = onExport
-			actions.onExportUnity = onExportUnity
+			actions.onExportMoc3 = onExportMoc3
+			actions.onExportCmo3 = onExportCmo3
+			actions.onExportAs = onExportAs
+			actions.onReexportPsd = onReexportPsd
 			actions.onNewLayout = onNewLayout
 			actions.onAddReferenceImage = onAddReferenceImage
 			actions.onUndo = onUndo
@@ -159,6 +169,30 @@ internal object MacShell {
 	private class ScreenMenu(private val window: ComposeWindow) {
 		private var recent: JMenu? = null
 		private val enabled = HashMap<String, JMenuItem>()
+		private val exportItems = ArrayList<JMenuItem>()
+
+		private fun exportLeafItem(leaf: ExportMenuLeaf): JMenuItem =
+			JMenuItem(tr(leaf.labelKey)).apply {
+				addActionListener {
+					when (val action = leaf.action) {
+						ExportMenuAction.Moc3 -> actions.onExportMoc3()
+						ExportMenuAction.Cmo3 -> actions.onExportCmo3()
+						ExportMenuAction.SourcePsd -> actions.onReexportPsd()
+						is ExportMenuAction.Target -> actions.onExportAs(action.targetId)
+					}
+				}
+				exportItems += this
+			}
+
+		private fun buildExportMenu(): JMenu = JMenu(tr("menu.file.export")).apply {
+			for (node in exportMenuNodes) when (node) {
+				ExportMenuNode.Separator -> addSeparator()
+				is ExportMenuNode.Item -> add(exportLeafItem(node.leaf))
+				is ExportMenuNode.Group -> add(JMenu(tr(node.labelKey)).apply {
+					node.items.forEach { add(exportLeafItem(it)) }
+				})
+			}
+		}
 
 		fun install() {
 			val bar = JMenuBar()
@@ -171,8 +205,7 @@ internal object MacShell {
 				item("save", tr("project.save")) { actions.onSave() },
 				item("saveAs", tr("project.saveAs")) { actions.onSaveAs() },
 				null,
-				item("export", tr("menu.file.export")) { actions.onExport() },
-				item("unity", tr("export.menu.unity")) { actions.onExportUnity() },
+				buildExportMenu(),
 				null,
 				item("layout", tr("menu.file.newLayout")) { actions.onNewLayout() },
 				item("addReferenceImage", tr("references.add")) { actions.onAddReferenceImage() },
@@ -207,8 +240,7 @@ internal object MacShell {
 			allow("openPsd", !isBusy)
 			allow("save", hasInput)
 			allow("saveAs", hasInput)
-			allow("export", hasInput && !isBusy)
-			allow("unity", hasInput && !isBusy)
+			exportItems.forEach { it.isEnabled = hasInput && !isBusy }
 			allow("layout", !isBusy)
 			allow("addReferenceImage", hasInput && !isBusy)
 			allow("undo", !isBusy)

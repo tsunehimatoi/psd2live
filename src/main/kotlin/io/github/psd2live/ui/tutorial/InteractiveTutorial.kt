@@ -242,7 +242,7 @@ fun TutorialStep.isComplete(
 	TutorialCompletion.PREVIEW_TAB -> appState.activeCanvas.mode == CanvasMode.PREVIEW
 	TutorialCompletion.EDIT_TAB -> appState.activeCanvas.mode == CanvasMode.EDIT
 	TutorialCompletion.HISTORY_TAB -> appState.historyPanelShown
-	TutorialCompletion.EXPORT_DIALOG -> appState.showExportDialog
+	TutorialCompletion.EXPORT_DIALOG -> appState.showExportDialog || appState.otherExportTarget != null
 	TutorialCompletion.HAS_SIMULATION -> appState.rigEdits.simEdits.isNotEmpty() ||
         appState.previewModel?.rig?.modifierReport?.get("entries")?.jsonArray.orEmpty().any {
             val entry = it.jsonObject

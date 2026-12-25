@@ -31,7 +31,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.psd2live.application.ModelExportMode
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.ui.state.ExportDialogKind
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.ShortcutAction
@@ -65,36 +67,45 @@ fun ExportDialog(
 	onChooseOutput: () -> Unit,
 	onDismiss: () -> Unit,
 ) {
-	if (!state.showExportDialog) return
+	val kind = state.exportDialogKind ?: return
 	val isBusy = state.isAnalyzing || state.isGenerating
-	val canGenerate = state.inputPath.isNotBlank() && (state.exportCmo3 || state.exportMoc3 || state.exportJson) && !isBusy
+	val canGenerate = state.inputPath.isNotBlank() && !isBusy
+	val mode = when (kind) {
+		ExportDialogKind.MOC3 -> ModelExportMode.MOC3_ONLY
+		ExportDialogKind.CMO3 -> ModelExportMode.CMO3_ONLY
+	}
+	val title = when (kind) {
+		ExportDialogKind.MOC3 -> tr("export.moc3.title")
+		ExportDialogKind.CMO3 -> tr("export.cmo3.title")
+	}
 
 	ModalDialogFrame(
-		title = tr("export.live2d.title"),
+		title = title,
 		onDismiss = onDismiss,
 		width = 560.dp,
 		dismissible = !isBusy,
 		onKeyDown = { event ->
 			val generate = state.keymap.match(event, ShortcutScope.APP) == ShortcutAction.GENERATE
-			if (generate && canGenerate) viewModel.generateRig()
+			if (generate && canGenerate) viewModel.generateRig(mode = mode)
 			generate
 		},
 		footer = {
 			CompactButton(text = tr("action.cancel"), onClick = onDismiss, enabled = !isBusy)
 			CompactButton(
-				text = if (state.isGenerating) tr("export.other.running") else tr("action.generate"),
-				onClick = { viewModel.generateRig() },
+				text = if (state.isGenerating) tr("export.other.running") else tr("export.other.export"),
+				onClick = { viewModel.generateRig(mode = mode) },
 				enabled = canGenerate,
 				isPrimary = true,
 			)
 		},
 	) {
-		ExportActionSection(state = state, viewModel = viewModel, onChooseOutput = onChooseOutput)
+		ExportActionSection(kind = kind, state = state, viewModel = viewModel, onChooseOutput = onChooseOutput)
 	}
 }
 
 @Composable
 internal fun ExportActionSection(
+	kind: ExportDialogKind,
 	state: PSD2LiveState,
 	viewModel: PSD2LiveViewModel,
 	onChooseOutput: () -> Unit,
@@ -128,31 +139,16 @@ internal fun ExportActionSection(
 
 			Row(
 				verticalAlignment = Alignment.CenterVertically,
-				horizontalArrangement = Arrangement.spacedBy(8.dp),
+				horizontalArrangement = Arrangement.spacedBy(10.dp),
 			) {
-				Text(
-					text = tr("export.formats"),
-					style = typography.caption.copy(fontSize = 10.sp),
-					color = colors.textMuted,
-				)
-				CompactCheckbox(
-					checked = state.exportMoc3,
-					onCheckedChange = { viewModel.setExportMoc3(it) },
-					label = tr("export.moc3.short"),
-					enabled = !isBusy,
-				)
-				CompactCheckbox(
-					checked = state.exportCmo3,
-					onCheckedChange = { viewModel.setExportCmo3(it) },
-					label = tr("export.cmo3.short"),
-					enabled = !isBusy,
-				)
-				CompactCheckbox(
-					checked = state.exportCan3,
-					onCheckedChange = { viewModel.setExportCan3(it) },
-					label = tr("export.can3.short"),
-					enabled = !isBusy && state.exportCmo3,
-				)
+				if (kind == ExportDialogKind.CMO3) {
+					CompactCheckbox(
+						checked = state.exportCan3,
+						onCheckedChange = { viewModel.setExportCan3(it) },
+						label = tr("export.can3"),
+						enabled = !isBusy,
+					)
+				}
 				CompactCheckbox(
 					checked = state.exportJson,
 					onCheckedChange = { viewModel.setExportJson(it) },
@@ -176,14 +172,10 @@ internal fun ExportActionSection(
 			)
 		}
 		val previewPuppet = state.previewModel?.rig?.puppet
-		val downgradeItems = remember(previewPuppet, state.runtimeTarget, state.exportMoc3, state.exportCmo3) {
-			if (previewPuppet == null) emptyList() else buildList {
-				if (state.exportMoc3) {
-					addAll(stripForMoc3NoticesRig(previewPuppet, state.runtimeTarget).map { "MOC3" to it })
-				}
-				if (state.exportCmo3) {
-					addAll(stripForCmo3NoticesRig(previewPuppet, state.runtimeTarget).map { "CMO3" to it })
-				}
+		val downgradeItems = remember(previewPuppet, state.runtimeTarget, kind) {
+			if (previewPuppet == null) emptyList() else when (kind) {
+				ExportDialogKind.MOC3 -> stripForMoc3NoticesRig(previewPuppet, state.runtimeTarget).map { "MOC3" to it }
+				ExportDialogKind.CMO3 -> stripForCmo3NoticesRig(previewPuppet, state.runtimeTarget).map { "CMO3" to it }
 			}
 		}
 		if (downgradeItems.isNotEmpty()) {
@@ -205,103 +197,105 @@ internal fun ExportActionSection(
 			}
 		}
 
-		Column(
-			modifier = Modifier
-				.fillMaxWidth()
-				.background(colors.panelElevated, RoundedCornerShape(3.dp))
-				.border(BorderStroke(1.dp, colors.divider), RoundedCornerShape(3.dp))
-				.padding(horizontal = 8.dp, vertical = 6.dp),
-			verticalArrangement = Arrangement.spacedBy(4.dp),
-		) {
-			Text(
-				text = tr("export.bakeOptions"),
-				style = typography.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
-				color = colors.textMuted,
-			)
-			Row(
-				modifier = Modifier.fillMaxWidth(),
-				horizontalArrangement = Arrangement.spacedBy(12.dp),
+		if (kind == ExportDialogKind.MOC3) {
+			Column(
+				modifier = Modifier
+					.fillMaxWidth()
+					.background(colors.panelElevated, RoundedCornerShape(3.dp))
+					.border(BorderStroke(1.dp, colors.divider), RoundedCornerShape(3.dp))
+					.padding(horizontal = 8.dp, vertical = 6.dp),
+				verticalArrangement = Arrangement.spacedBy(4.dp),
 			) {
-				CompactCheckbox(
-					checked = state.exportHiddenParts,
-					onCheckedChange = viewModel::setExportHiddenParts,
-					label = tr("export.hiddenParts"),
-					enabled = !isBusy && state.exportMoc3,
-					modifier = Modifier.weight(1f),
-				)
-				CompactCheckbox(
-					checked = state.exportHiddenDrawables,
-					onCheckedChange = viewModel::setExportHiddenDrawables,
-					label = tr("export.hiddenDrawables"),
-					enabled = !isBusy && state.exportMoc3,
-					modifier = Modifier.weight(1f),
-				)
-			}
-			CompactCheckbox(
-				checked = state.exportGuideImageParts,
-				onCheckedChange = viewModel::setExportGuideImageParts,
-				label = tr("export.guideParts"),
-				enabled = !isBusy && state.exportMoc3,
-			)
-			Row(
-				modifier = Modifier.fillMaxWidth(),
-				horizontalArrangement = Arrangement.spacedBy(12.dp),
-			) {
-				CompactCheckbox(
-					checked = state.exportIncludePhysics,
-					onCheckedChange = viewModel::setExportIncludePhysics,
-					label = tr("export.includePhysics"),
-					enabled = !isBusy && state.exportMoc3,
-					modifier = Modifier.weight(1f),
-				)
-				CompactCheckbox(
-					checked = state.exportIncludeDisplayInfo,
-					onCheckedChange = viewModel::setExportIncludeDisplayInfo,
-					label = tr("export.includeDisplayInfo"),
-					enabled = !isBusy && state.exportMoc3,
-					modifier = Modifier.weight(1f),
-				)
-			}
-			CompactCheckbox(
-				checked = state.exportIncludeUserData,
-				onCheckedChange = viewModel::setExportIncludeUserData,
-				label = tr("export.includeUserData"),
-				enabled = !isBusy && state.exportMoc3,
-			)
-		}
-
-		ExportLabeledRow(label = tr("export.pixelsPerUnit")) {
-			val custom = state.exportPixelsPerUnit != null
-			CompactCheckbox(
-				checked = custom,
-				onCheckedChange = { enabled ->
-					viewModel.setExportPixelsPerUnit(if (enabled) (state.exportPixelsPerUnit ?: autoPpu) else null)
-				},
-				label = tr("export.pixelsPerUnit.custom"),
-				enabled = !isBusy && state.exportMoc3,
-			)
-			Spacer(Modifier.width(8.dp))
-			if (custom) {
-				CompactNumberSpinner(
-					value = state.exportPixelsPerUnit.toDouble(),
-					onValueChange = { viewModel.setExportPixelsPerUnit(it.toFloat()) },
-					min = 1.0,
-					max = 100000.0,
-					step = 1.0,
-					decimals = 0,
-					enabled = !isBusy && state.exportMoc3,
-					modifier = Modifier.width(88.dp),
-					height = 22.dp,
-				)
-			} else {
 				Text(
-					text = tr("export.pixelsPerUnit.auto", autoPpu.toInt()),
-					style = typography.caption.copy(fontSize = 10.sp),
+					text = tr("export.bakeOptions"),
+					style = typography.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
 					color = colors.textMuted,
-					modifier = Modifier.weight(1f),
-					maxLines = 1,
-					overflow = TextOverflow.Ellipsis,
 				)
+				Row(
+					modifier = Modifier.fillMaxWidth(),
+					horizontalArrangement = Arrangement.spacedBy(12.dp),
+				) {
+					CompactCheckbox(
+						checked = state.exportHiddenParts,
+						onCheckedChange = viewModel::setExportHiddenParts,
+						label = tr("export.hiddenParts"),
+						enabled = !isBusy,
+						modifier = Modifier.weight(1f),
+					)
+					CompactCheckbox(
+						checked = state.exportHiddenDrawables,
+						onCheckedChange = viewModel::setExportHiddenDrawables,
+						label = tr("export.hiddenDrawables"),
+						enabled = !isBusy,
+						modifier = Modifier.weight(1f),
+					)
+				}
+				CompactCheckbox(
+					checked = state.exportGuideImageParts,
+					onCheckedChange = viewModel::setExportGuideImageParts,
+					label = tr("export.guideParts"),
+					enabled = !isBusy,
+				)
+				Row(
+					modifier = Modifier.fillMaxWidth(),
+					horizontalArrangement = Arrangement.spacedBy(12.dp),
+				) {
+					CompactCheckbox(
+						checked = state.exportIncludePhysics,
+						onCheckedChange = viewModel::setExportIncludePhysics,
+						label = tr("export.includePhysics"),
+						enabled = !isBusy,
+						modifier = Modifier.weight(1f),
+					)
+					CompactCheckbox(
+						checked = state.exportIncludeDisplayInfo,
+						onCheckedChange = viewModel::setExportIncludeDisplayInfo,
+						label = tr("export.includeDisplayInfo"),
+						enabled = !isBusy,
+						modifier = Modifier.weight(1f),
+					)
+				}
+				CompactCheckbox(
+					checked = state.exportIncludeUserData,
+					onCheckedChange = viewModel::setExportIncludeUserData,
+					label = tr("export.includeUserData"),
+					enabled = !isBusy,
+				)
+			}
+
+			ExportLabeledRow(label = tr("export.pixelsPerUnit")) {
+				val custom = state.exportPixelsPerUnit != null
+				CompactCheckbox(
+					checked = custom,
+					onCheckedChange = { enabled ->
+						viewModel.setExportPixelsPerUnit(if (enabled) (state.exportPixelsPerUnit ?: autoPpu) else null)
+					},
+					label = tr("export.pixelsPerUnit.custom"),
+					enabled = !isBusy,
+				)
+				Spacer(Modifier.width(8.dp))
+				if (custom) {
+					CompactNumberSpinner(
+						value = state.exportPixelsPerUnit.toDouble(),
+						onValueChange = { viewModel.setExportPixelsPerUnit(it.toFloat()) },
+						min = 1.0,
+						max = 100000.0,
+						step = 1.0,
+						decimals = 0,
+						enabled = !isBusy,
+						modifier = Modifier.width(88.dp),
+						height = 22.dp,
+					)
+				} else {
+					Text(
+						text = tr("export.pixelsPerUnit.auto", autoPpu.toInt()),
+						style = typography.caption.copy(fontSize = 10.sp),
+						color = colors.textMuted,
+						modifier = Modifier.weight(1f),
+						maxLines = 1,
+						overflow = TextOverflow.Ellipsis,
+					)
+				}
 			}
 		}
 

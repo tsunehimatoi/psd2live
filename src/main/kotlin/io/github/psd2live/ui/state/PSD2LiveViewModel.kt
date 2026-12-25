@@ -9705,7 +9705,10 @@ class PSD2LiveViewModel : AutoCloseable {
         }
     }
 
-	fun generateRig(targetOutputPath: String? = null) {
+	fun generateRig(
+		targetOutputPath: String? = null,
+		mode: io.github.psd2live.application.ModelExportMode = io.github.psd2live.application.ModelExportMode.CONFIGURED,
+	) {
 		if (!targetOutputPath.isNullOrBlank()) setOutputPath(targetOutputPath)
 		val current = _state.value
 		if (current.analysis == null) {
@@ -9720,12 +9723,12 @@ class PSD2LiveViewModel : AutoCloseable {
 			output = input.parent.resolve(input.fileName.toString().substringBeforeLast('.') + "-psd2live").toString()
 			setOutputPath(output)
 		}
-		if (!current.exportCmo3 && !current.exportMoc3) {
+		if (mode == io.github.psd2live.application.ModelExportMode.CONFIGURED && !current.exportCmo3 && !current.exportMoc3) {
 			updateState { it.copy(errorMessage = tr("dialog.exportFormatRequired")) }; return
 		}
 		val directory = exportDirectoryOf(output) ?: return
 		lastExportDirectory = directory.toString()
-		launchWorkspaceExport(false, { port, state -> port.exportModel(state, directory.toString()) }) { result ->
+		launchWorkspaceExport(false, { port, state -> port.exportModel(state, directory.toString(), mode = mode) }) { result ->
 			val files = result.getValue("files").jsonArray
 			val warnings = result.getValue("warnings").jsonArray.map { it.jsonPrimitive.content }
 			updateState { state ->
@@ -9742,14 +9745,14 @@ class PSD2LiveViewModel : AutoCloseable {
 		}
 	}
 
-	fun openExportDialog() {
-		updateState { it.copy(showExportDialog = true) }
+	fun openExportDialog(kind: ExportDialogKind = ExportDialogKind.MOC3) {
+		updateState { it.copy(exportDialogKind = kind) }
 	}
 
 	fun closeExportDialog() {
 		updateState {
 			it.copy(
-				showExportDialog = false,
+				exportDialogKind = null,
 				focusCanvasRequest = it.focusCanvasRequest + 1,
 			)
 		}
@@ -9844,7 +9847,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	 */
 	private fun reportExportSuccess(success: ExportSuccess) {
 		updateState {
-			it.copy(showExportDialog = false, showExportPsdDialog = false, otherExportTarget = null,
+			it.copy(exportDialogKind = null, showExportPsdDialog = false, otherExportTarget = null,
 				exportSuccess = success.takeIf { _ -> AppPrompt.EXPORT_SUCCESS !in it.mutedPrompts },
 				focusCanvasRequest = it.focusCanvasRequest + 1)
 		}

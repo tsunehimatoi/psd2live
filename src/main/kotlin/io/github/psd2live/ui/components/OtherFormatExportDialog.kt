@@ -53,22 +53,11 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/**
- * File > Export as, by kind of output. Every neutral target appears in exactly one group or among the
- * [experimentalExportTargets] (ExportTargetSettingsTest); the source PSD re-export sits with the layered PSDs but
- * has its own dialog.
- */
-internal val exportMenuGroups: List<Pair<String, List<String>>> = listOf(
-	"export.group.runtime" to listOf("vtube-studio", "p2lrt", "web", "unity"),
-	"export.group.media" to listOf("png-sequence", "sprite-sheet", "gif", "apng", "webp", "mp4", "webm", "mov"),
-	"export.group.psd" to listOf("psd-pose"),
-)
-
 /** Experimental targets stay out of the menu; see [io.github.psd2live.core.ExportService.experimental]. */
 internal val experimentalExportTargets: Set<String> get() = io.github.psd2live.core.ExportService.experimental
 
 
-/** The dialog of the neutral target chosen under File > Export as. */
+/** The dialog of a neutral target chosen under File > Export. */
 @Composable
 fun OtherFormatExportDialog(state: PSD2LiveState, viewModel: PSD2LiveViewModel, onChooseOutput: () -> Unit) {
 	val targetId = state.otherExportTarget ?: return
