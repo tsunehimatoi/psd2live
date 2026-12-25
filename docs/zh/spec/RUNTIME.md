@@ -18,7 +18,7 @@
 | 网页播放器 | `:targets:web`（导出目标 `web`：页面、`p2l.js`、WASM 构建） | MIT |
 | Godot 4 节点 `P2LCharacter` | `runtime/godot/`（GDExtension，Godot 4.3+），演示工程 `runtime/godot/demo/` | MIT |
 
-- **构建与加载**：在 `runtime/` 运行 `cargo build --release` 生成动态库（Windows 为 `p2l_runtime.dll`）；Gradle 的 `buildRuntime` 在存在 cargo 时自动构建并打包，缺失时回退编辑器求值器。`P2lRuntime.locate()` 依次查找系统属性 `psd2live.runtime.library`、环境变量 `PSD2LIVE_RUNTIME`、系统属性 `psd2live.runtime.dir`、应用资源目录与 `java.library.path`。
+- **构建与加载**：在 `runtime/` 运行 `cargo build --release` 生成动态库（Windows 为 `p2l_runtime.dll`）；Gradle 的 `buildRuntime` 在存在 cargo 时自动构建并打包，缺失时回退编辑器求值器。`P2lRuntime.locate()` 依次查找系统属性 `psd2live.runtime.library`、环境变量 `PSD2LIVE_RUNTIME`、系统属性 `psd2live.runtime.dir`、应用资源目录与 `java.library.path` 中的绝对路径目录（不搜索当前工作目录）。
 - **编辑器集成**：
   - 导出烘焙（Spine、DragonBones、glTF、Unity）优先经 `NativeGeometryEvaluator` 求值；软件预览经 `NativePreview` 在后台编译后切换至运行时（`-Dpsd2live.preview.runtime=false` 可关闭）。
   - 预览画布支持选用「PSD2Live 运行时（p2lrt）」作为渲染后端（Cubism SDK 不可用时自动切换）：后台编译 `.p2lrt`（含已烘焙模拟并预缓存蒙皮权重），`P2lrtGlRenderer` 在 Skia OpenGL 上下文中按头文件合成规则绘制；高级模式开启蒙皮与精确链接，预览物理开关控制 `p2l_update_stages(dt, P2L_STAGE_SIM)` 推进实时模拟，工作区已合成的物理直接保留且不重复计算。

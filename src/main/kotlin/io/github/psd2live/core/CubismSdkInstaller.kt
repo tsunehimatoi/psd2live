@@ -1,6 +1,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.format.eval.P2lRuntime
+import io.github.psd2live.util.SourceCheckout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -375,7 +376,7 @@ object CubismSdkInstaller {
 		)
 	}
 
-	private fun discoverInstalledLibrary(tag: String, libName: String, installRoot: Path = userInstallRoot()): Pair<Path, String>? {
+	internal fun discoverInstalledLibrary(tag: String, libName: String, installRoot: Path = userInstallRoot()): Pair<Path, String>? {
 		// 1. User install directory (~/.psd2live/cubism/<platform>/Live2DCubismCore.*)
 		val userFile = installRoot.resolve(tag).resolve(libName)
 		if (Files.isRegularFile(userFile)) return userFile to "user"
@@ -407,8 +408,9 @@ object CubismSdkInstaller {
 			}
 		}
 
-		// 3. Developer local .cubism-sdk directory
-		for (local in listOf(Path.of("runtime", ".cubism-sdk"), Path.of(".cubism-sdk"))) {
+		// 3. The .cubism-sdk directory of the source checkout a development build runs from
+		val checkout = SourceCheckout.root
+		for (local in listOfNotNull(checkout?.resolve("runtime/.cubism-sdk"), checkout?.resolve(".cubism-sdk"))) {
 			if (Files.isDirectory(local)) {
 				val found = runCatching {
 					val files = Files.walk(local, 5).use { walk -> walk.filter { Files.isRegularFile(it) }.toList() }

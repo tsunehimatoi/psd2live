@@ -18,7 +18,7 @@
 | 웹 플레이어 | `:targets:web`(내보내기 대상 `web`: 페이지, `p2l.js`, WASM 빌드) | MIT |
 | Godot 4 노드 `P2LCharacter` | `runtime/godot/`(GDExtension, Godot 4.3+), 데모 프로젝트 `runtime/godot/demo/` | MIT |
 
-- **빌드 및 로드**: `runtime/`에서 `cargo build --release`를 실행하면 동적 라이브러리(Windows의 경우 `p2l_runtime.dll`)가 생성됩니다. Gradle의 `buildRuntime`은 cargo가 있으면 자동으로 빌드·패키징하고, 없으면 편집기 평가기로 폴백합니다. `P2lRuntime.locate()`는 시스템 속성 `psd2live.runtime.library`, 환경 변수 `PSD2LIVE_RUNTIME`, 시스템 속성 `psd2live.runtime.dir`, 앱 리소스 디렉터리, `java.library.path` 순으로 탐색합니다.
+- **빌드 및 로드**: `runtime/`에서 `cargo build --release`를 실행하면 동적 라이브러리(Windows의 경우 `p2l_runtime.dll`)가 생성됩니다. Gradle의 `buildRuntime`은 cargo가 있으면 자동으로 빌드·패키징하고, 없으면 편집기 평가기로 폴백합니다. `P2lRuntime.locate()`는 시스템 속성 `psd2live.runtime.library`, 환경 변수 `PSD2LIVE_RUNTIME`, 시스템 속성 `psd2live.runtime.dir`, 앱 리소스 디렉터리, `java.library.path`의 절대 경로 디렉터리 순으로 탐색합니다(현재 작업 디렉터리는 탐색하지 않음).
 - **편집기 통합**:
   - 내보내기 베이크(Spine, DragonBones, glTF, Unity)는 우선 `NativeGeometryEvaluator`로 평가합니다. 소프트웨어 미리보기는 `NativePreview`가 백그라운드에서 컴파일한 뒤 런타임으로 전환합니다(`-Dpsd2live.preview.runtime=false`로 비활성화 가능).
   - 미리보기 캔버스는 「PSD2Live 런타임(p2lrt)」을 렌더링 백엔드로 선택할 수 있습니다(Cubism SDK를 사용할 수 없을 때 자동 전환). 백그라운드에서 `.p2lrt`(베이크된 시뮬레이션 포함, 스키닝 가중치 사전 캐시)를 컴파일하고, `P2lrtGlRenderer`가 Skia OpenGL 컨텍스트에서 헤더 합성 규칙에 따라 그립니다. 고급 모드는 스키닝과 정밀 링크를 켜고, 미리보기 물리 스위치는 `p2l_update_stages(dt, P2L_STAGE_SIM)`으로 실시간 시뮬레이션을 진행하며 작업 공간에서 이미 합성된 물리는 중복 계산하지 않고 그대로 유지합니다.

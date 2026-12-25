@@ -18,7 +18,7 @@
 | Web プレーヤー | `:targets:web`（書き出し先 `web`：ページ、`p2l.js`、WASM ビルド） | MIT |
 | Godot 4 ノード `P2LCharacter` | `runtime/godot/`（GDExtension、Godot 4.3+）、デモ `runtime/godot/demo/` | MIT |
 
-- **ビルドと読み込み**：`runtime/` で `cargo build --release` を実行すると動的ライブラリが生成されます（Windows は `p2l_runtime.dll`）。Gradle の `buildRuntime` は cargo がある場合に自動ビルド・同梱し、ない場合はエディタ評価器へフォールバックします。`P2lRuntime.locate()` はシステムプロパティ `psd2live.runtime.library`、環境変数 `PSD2LIVE_RUNTIME`、システムプロパティ `psd2live.runtime.dir`、アプリリソースディレクトリ、`java.library.path` の順に探索します。
+- **ビルドと読み込み**：`runtime/` で `cargo build --release` を実行すると動的ライブラリが生成されます（Windows は `p2l_runtime.dll`）。Gradle の `buildRuntime` は cargo がある場合に自動ビルド・同梱し、ない場合はエディタ評価器へフォールバックします。`P2lRuntime.locate()` はシステムプロパティ `psd2live.runtime.library`、環境変数 `PSD2LIVE_RUNTIME`、システムプロパティ `psd2live.runtime.dir`、アプリリソースディレクトリ、`java.library.path` 内の絶対パスのディレクトリの順に探索します（カレントディレクトリは探索しません）。
 - **エディタ統合**：
   - 書き出しベイク（Spine、DragonBones、glTF、Unity）は `NativeGeometryEvaluator` を優先使用します。ソフトウェアプレビューは `NativePreview` がバックグラウンドコンパイル後にランタイムへ切り替えます（`-Dpsd2live.preview.runtime=false` で無効化可）。
   - プレビューキャンバスでは描画バックエンドとして「PSD2Live ランタイム（p2lrt）」を選択できます（Cubism SDK 非利用時は自動切替）。バックグラウンドで `.p2lrt`（ベイク済みシミュレーションと事前キャッシュ済みスキニングウェイトを含む）をコンパイルし、`P2lrtGlRenderer` が Skia OpenGL コンテキスト上でヘッダの合成規則通りに描画します。高度モードでスキニングと精密リンクを有効化し、プレビュー物理トグルが `p2l_update_stages(dt, P2L_STAGE_SIM)` でリアルタイムシミュレーションを進めます（ワークスペース側で合成済みの物理は重複計算せずそのまま保持）。

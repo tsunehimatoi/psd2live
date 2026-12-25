@@ -2,6 +2,7 @@ package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithm.worker.AlgorithmWorker
 import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.util.SourceCheckout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -313,13 +314,9 @@ internal object PluginDevContracts {
             }
         }
 
-        // Fallback: check current working directory or ancestors for gradlew (useful in dev/test runs)
-        var cursor: Path? = Path.of("").toAbsolutePath().normalize()
-        while (cursor != null) {
-            val wrapper = cursor.resolve(wrapperName)
-            if (Files.isRegularFile(wrapper)) return listOf(wrapper.toAbsolutePath().toString()) to "host-wrapper"
-            cursor = cursor.parent
-        }
+        // Fallback: the wrapper of the source checkout a development build runs from
+        val hostWrapper = SourceCheckout.root?.resolve(wrapperName)
+        if (hostWrapper != null && Files.isRegularFile(hostWrapper)) return listOf(hostWrapper.toString()) to "host-wrapper"
 
         return emptyList<String>() to "missing"
     }

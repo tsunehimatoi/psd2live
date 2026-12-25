@@ -709,6 +709,8 @@ fn platform_dir_tag() -> &'static str {
     }
 }
 
+/// Searches the explicit settings, the user's installation and the host application's own directory. The working
+/// directory is left out: it is often the folder of the model being opened, and loading a library runs its code.
 fn discover_library_path() -> Option<PathBuf> {
     for var in ["CUBISM_CORE_LIBRARY", "PSD2LIVE_CUBISM_CORE", "CUBISM_SDK_ROOT", "CUBISM_SDK_PATH"] {
         if let Some(val) = env::var_os(var) {
@@ -736,14 +738,6 @@ fn discover_library_path() -> Option<PathBuf> {
                 if let Some(found) = resolve_library_candidate(&sub) {
                     return Some(found);
                 }
-            }
-        }
-    }
-
-    if let Ok(cwd) = env::current_dir() {
-        for sub in [cwd.join(".cubism-sdk"), cwd.join("runtime").join(".cubism-sdk"), cwd.join("cubism")] {
-            if let Some(found) = resolve_library_candidate(&sub) {
-                return Some(found);
             }
         }
     }

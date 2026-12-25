@@ -16,6 +16,7 @@ import kotlin.system.exitProcess
  * Imports no Compose, Skiko, LWJGL, or desktop UI classes.
  */
 fun main(arguments: Array<String>) {
+	WindowsProgramSearch.excludeWorkingDirectory()
 	System.setProperty("java.awt.headless", "true")
 	installUtf8StdStreams()
 	configureLanguage(arguments)

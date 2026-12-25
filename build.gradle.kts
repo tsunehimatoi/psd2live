@@ -280,6 +280,8 @@ tasks.withType<Test>().configureEach {
 	systemProperty("psd2live.worker.aotCacheDir", layout.buildDirectory.dir("tmp/test-worker-aot-cache").get().asFile.absolutePath)
 	// The Rust runtime, when built with `cargo build --release` in runtime/; tests that need it skip without it.
 	systemProperty("psd2live.runtime.dir", file("runtime/target/release").absolutePath)
+	// Where the app looks for what only a checkout has (SourceCheckout); it never searches the working directory.
+	systemProperty("psd2live.sourceRoot", projectDir.absolutePath)
 }
 
 val toolsEnabledGlobal = providers.environmentVariable("PSD2LIVE_TOOLS").orNull == "1"
@@ -605,6 +607,7 @@ afterEvaluate {
 		dependsOn(buildRuntime, fetchPrebuiltRuntime)
 		javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })
 		systemProperty("psd2live.runtime.dir", runtimeLibrary.parentFile.absolutePath)
+		systemProperty("psd2live.sourceRoot", projectDir.absolutePath)
 	}
 	// createDistributable does not track what prepareAppResources put together, so wire its inputs explicitly.
 	tasks.named("createDistributable") { inputs.files(tasks.named("prepareAppResources")).withPropertyName("appResources") }

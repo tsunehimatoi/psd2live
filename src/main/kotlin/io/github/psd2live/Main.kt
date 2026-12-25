@@ -72,6 +72,7 @@ import androidx.compose.ui.Alignment
 import io.github.psd2live.ui.state.AppSettings
 
 fun main(arguments: Array<String>) {
+	WindowsProgramSearch.excludeWorkingDirectory()
 	// Opt-in JBR 25 native Wayland toolkit on Linux (must be set before AWT initializes).
 	if (System.getProperty("os.name").orEmpty().contains("linux", ignoreCase = true) &&
 		System.getProperty("awt.toolkit.name").isNullOrBlank() &&

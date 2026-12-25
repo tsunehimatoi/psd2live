@@ -2139,7 +2139,9 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			System.getProperty("psd2live.runtime.dir")?.let { File(it, name) }?.takeIf(File::isFile)?.let { return it }
 			// A packaged app keeps it among its resources.
 			System.getProperty("compose.application.resources.dir")?.let { File(it, name) }?.takeIf(File::isFile)?.let { return it }
-			return System.getProperty("java.library.path").orEmpty().split(File.pathSeparator).filter { it.isNotBlank() }
+			// Windows ends the default library path with ".", the working directory. That is often the folder of the project
+			// being opened, and a library lying there must not be loaded.
+			return System.getProperty("java.library.path").orEmpty().split(File.pathSeparator).map(::File).filter(File::isAbsolute)
 				.map { File(it, name) }.firstOrNull(File::isFile)
 		}
 

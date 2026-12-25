@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.util.SourceCheckout
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -235,6 +236,9 @@ class CubismSdkPreviewSession internal constructor(
 
 		/** Whether this build carries a Cubism Core for this platform; loading it is how to know. */
 		internal fun coreAvailable(): Boolean = runCatching { CubismNativeRuntime.load() }.isSuccess
+
+		internal fun deployedRendererFile(platformDir: String, relative: String): Path? =
+			SourceCheckout.root?.resolve("src/main/resources/cubism/$platformDir/$relative")?.takeIf { Files.isRegularFile(it) }
 	}
 
 	private data class QueuedRender(
@@ -1487,17 +1491,12 @@ class CubismSdkPreviewSession internal constructor(
 				}
 			}
 
-			// 2. Local filesystem paths relative to working directory
-			val localCandidates = listOf(
-				Path.of("cubism", platformDir, relative),
-				Path.of("src", "main", "resources", "cubism", platformDir, relative),
-			)
-			for (localCandidate in localCandidates) {
-				if (Files.isRegularFile(localCandidate)) {
-					Files.copy(localCandidate, target, StandardCopyOption.REPLACE_EXISTING)
-					target.toFile().deleteOnExit()
-					return
-				}
+			// 2. What native/build_live2d_renderer deployed into the source checkout a development build runs from
+			val deployed = deployedRendererFile(platformDir, relative)
+			if (deployed != null) {
+				Files.copy(deployed, target, StandardCopyOption.REPLACE_EXISTING)
+				target.toFile().deleteOnExit()
+				return
 			}
 
 			// 3. Classpath resource
