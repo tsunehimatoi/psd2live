@@ -1,5 +1,5 @@
-<!-- lang: zh en ko ja -->
-<p align="right"><sub><a href="README.md">中文</a> · <a href="README.en.md">English</a> · <a href="README.ko.md">한국어</a> · <strong>日本語</strong></sub></p>
+<!-- lang: en zh ja ko -->
+<p align="right"><sub><a href="README.md">English</a> · <a href="README.zh.md">中文</a> · <strong>日本語</strong> · <a href="README.ko.md">한국어</a></sub></p>
 
 # <img src="docs/branding/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; PSD2Live
 
@@ -19,7 +19,7 @@
 | 対象 | 推奨エントリー | ジャンプ |
 | --- | --- | --- |
 | **クリエイター** | `p2l-desktop` で 2D リギング、クロス模擬、ロジック図、アニメーションを作り込み、必要時に軽量な自動セットアップを併用 | [ダウンロード](#ダウンロード) · [クイックスタート](#クイックスタート) · [デスクトップエディター](#デスクトップエディター) · [機能デモ](#機能デモと一致性検証) |
-| **アプリ・エンジン開発者** | MIT ライセンスの `p2l-runtime` を組み込む、`p2l-player` でモデルを確認する、または中立 `RigIR` から各ターゲットへ出力 | [全体構成](#全体構成とアーキテクチャ) · [ランタイムとビューアー](#ランタイムとビューアー) · [読み込みと書き出し](#読み込みと書き出し) · [バインディング](runtime/bindings/README.md) |
+| **アプリ・エンジン開発者** | MIT ライセンスの `p2l-runtime` を組み込む、`p2l-player` でモデルを確認する、または中立 `RigIR` から各ターゲットへ出力 | [全体構成](#全体構成とアーキテクチャ) · [ランタイムとビューアー](#ランタイムとビューアー) · [読み込みと書き出し](#読み込みと書き出し) · [バインディング](runtime/bindings/README.ja.md) |
 | **AI・バッチ自動化** | `p2l-cli`、`p2l-mcp`、または `p2l companion` からヘッドレスコアと巻き戻し可能な編集履歴を操作 | [ヘッドレスエンジンと Agent](#ヘッドレスエンジンと-agent) · [**README4AGENT.md**](README4AGENT.md) |
 | **プラグイン開発・コントリビュート** | `plugin-sdk` でアルゴリズム／モディファイアを開発、外部画像パイプラインを接続、またはソースからビルド | [モディファイアとプラグイン](#モディファイアとプラグイン) · [`plugin-sdk/`](plugin-sdk/) · [ソースからビルド](#ソースからビルド) |
 
@@ -149,7 +149,7 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 | **`p2l-runtime` コアライブラリ** | [`runtime/`](runtime/) の純 Rust ライブラリと統一 C API（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）：評価、物理、リアルタイムクロス、ヒットテスト、ロジック図に加え、Direct3D、Metal、OpenGL / ES、Vulkan、CPU ソフトラスタライザを内蔵（18 種ブレンド、正反マスク、入れ子分離グループ対応）。評価ジオメトリのみを自前レンダラーへ渡すことも可能 | MIT。既定ビルドは外部専有 SDK 依存ゼロ（[`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) へ同期公開） |
 | **任意 `.moc3` Host 層** | 任意のビルド機能（既定無効）：ユーザー自身が取得した公式 `Live2DCubismCore` と組み合わせることで、デスクトップ・モバイル・Web で同一 API から `.p2lrt` と `.moc3` を読込可能 | MIT クリーンルーム層。公式 SDK は非配布。`.moc3` 読込時は[サードパーティ注記](#サードパーティ形式とコンポーネントに関する注記notice)を要遵守 |
 | **`p2l-player` 独立ビューアー** | 独立リポジトリ [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player)：`p2l-runtime` ベースの純 Rust 軽量ビューアー（JVM 不要）。`.p2lrt` と Cubism モデル、透過デスクトップ、最前面固定、パラメータ調整、モーション再生に対応し、UI スタイルは `p2l-desktop` と統一 | MIT。日常のプレビュー・パラメータ確認・再生に特化 |
-| **言語バインディングとエンジン統合** | C / C++、Web（WebAssembly + WebGL）、Godot `P2LCharacter` ノード（[`runtime/godot/`](runtime/godot/)）、C# / .NET、モバイル向けネイティブ統合 | MIT。詳細は[多言語バインディング](runtime/bindings/README.md)を参照 |
+| **言語バインディングとエンジン統合** | C / C++、Web（WebAssembly + WebGL）、Godot `P2LCharacter` ノード（[`runtime/godot/`](runtime/godot/)）、C# / .NET、モバイル向けネイティブ統合 | MIT。詳細は[多言語バインディング](runtime/bindings/README.ja.md)を参照 |
 
 ---
 

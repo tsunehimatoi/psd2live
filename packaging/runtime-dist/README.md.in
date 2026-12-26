@@ -1,10 +1,25 @@
-# p2l-runtime
+<!-- lang: en zh ja ko -->
+<p align="right"><sub><strong>English</strong> · <a href="README.zh.md">中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></sub></p>
 
-Standalone MIT-licensed runtime for playing `.p2lrt` rigs compiled by [PSD2Live](https://github.com/tsunehimatoi/psd2live) — deformation, pendulum physics, cloth/hair XPBD simulation, procedural behaviors, logic graph VM, depth-ordered pixel-accurate hit testing, dynamic external surfaces, and multi-backend native GPU / software rendering through one backward-compatible **C ABI 1.8**.
+# <img src="assets/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; p2l-runtime
+
+**Standalone MIT-licensed pure-Rust runtime for `.p2lrt` rigs** — plays 2D models compiled by [PSD2Live](https://github.com/@MAIN_REPO@) with deformation, pendulum physics, XPBD cloth/hair simulation, procedural behaviors, logic graph VM, depth-ordered pixel-accurate hit testing, dynamic external surfaces, and multi-backend native GPU / software rendering through one backward-compatible **C ABI 1.8**.
+
+[![Release](https://img.shields.io/github/v/release/@DIST_REPO@?style=flat-square&label=Release&labelColor=1f2937&color=2563eb)](https://github.com/@DIST_REPO@/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/@DIST_REPO@/total?style=flat-square&label=Downloads&labelColor=1f2937&color=059669)](https://github.com/@DIST_REPO@/releases)
+[![Stars](https://img.shields.io/github/stars/@DIST_REPO@?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/@DIST_REPO@/stargazers)
+[![C ABI](https://img.shields.io/badge/C%20ABI-1.8-0891b2?style=flat-square&labelColor=1f2937)](include/p2l_runtime.h)
+[![License](https://img.shields.io/badge/MIT-475569?style=flat-square&label=License&labelColor=1f2937)](LICENSE)<br>
+[![PSD2Live](https://img.shields.io/github/v/release/@MAIN_REPO@?style=flat-square&logo=github&logoColor=white&label=PSD2Live%20%C2%B7%20Editor&labelColor=1f2937&color=2563eb)](https://github.com/@MAIN_REPO@)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20Viewer%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
+
+[**Releases**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [Ecosystem](#psd2live-ecosystem) &nbsp;·&nbsp; [GPU Backends](#platform--gpu-backend-matrix-abi-18) &nbsp;·&nbsp; [Build Variants](#build-variants) &nbsp;·&nbsp; [Quick Start](#quick-start) &nbsp;·&nbsp; [Bindings](bindings/README.md) &nbsp;·&nbsp; [Godot](godot/README.md) &nbsp;·&nbsp; [Build](#building-from-source)
 
 > [!NOTE]
-> This repository is an **automated MIT distribution mirror** synced from [`psd2live/runtime`](https://github.com/tsunehimatoi/psd2live/tree/master/runtime).
+> This repository is an **automated MIT distribution mirror** synced from [`psd2live/runtime`](https://github.com/@MAIN_REPO@/tree/master/runtime).
 > Please submit code pull requests to the main `psd2live` repository.
+
+---
 
 ## PSD2Live Ecosystem
 
@@ -12,9 +27,9 @@ Standalone MIT-licensed runtime for playing `.p2lrt` rigs compiled by [PSD2Live]
 
 | Component | Role | Repository |
 | --- | --- | --- |
-| **`p2l-desktop`** | Full desktop 2D rigging & animation editor (+ `p2l companion` tray mode) | [`tsunehimatoi/psd2live`](https://github.com/tsunehimatoi/psd2live) |
-| **`p2l-cli` / `p2l-mcp`** | Headless CLI engine (`server`, `call`, `export`, `help`) & local MCP bridge for AI Agents | [`tsunehimatoi/psd2live`](https://github.com/tsunehimatoi/psd2live) |
-| **`p2l-runtime`** *(this repo)* | MIT pure-Rust core runtime, C ABI 1.8, multi-backend GPU renderers & language bindings | [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) |
+| **`p2l-desktop`** | Full desktop 2D rigging & animation editor (+ `p2l companion` tray mode) | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
+| **`p2l-cli` / `p2l-mcp`** | Headless CLI engine (`server`, `call`, `export`, `help`) & local MCP bridge for AI Agents | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
+| **`p2l-runtime`** *(this repo)* | MIT pure-Rust core runtime, C ABI 1.8, multi-backend GPU renderers & language bindings | [`@DIST_REPO@`](https://github.com/@DIST_REPO@) |
 | **`p2l-player`** | MIT standalone lightweight cross-platform Live2D viewer powered by `p2l-runtime` | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) |
 
 ## Platform & GPU Backend Matrix (ABI 1.8)
@@ -42,7 +57,7 @@ Every release provides two prebuilt variants:
 ## Quick Start
 
 ### C / C++ / Unreal
-Download `p2lrt-sdk-v<version>-<os>-<arch>.{zip,tar.gz}` from [Releases](https://github.com/tsunehimatoi/p2l-runtime/releases).
+Download `p2lrt-sdk-v<version>-<os>-<arch>.{zip,tar.gz}` from [Releases](https://github.com/@DIST_REPO@/releases).
 
 Each archive contains:
 - `include/p2l_runtime.h`
@@ -58,7 +73,7 @@ if (!P2L_ABI_COMPATIBLE(p2l_abi_version())) {
 }
 ```
 
-See `examples/c/render_example.c` for a complete end-to-end sample.
+See `examples/c/render_example.c` and [Language Bindings](bindings/README.md) for complete integration examples.
 
 ### Web / TypeScript (npm)
 ```bash
@@ -77,13 +92,13 @@ player.lookAt(0.4, 0.1);
 For optional `.moc3` host loading in the browser (alongside user-loaded `live2dcubismcore.min.js`), load `p2l-runtime/p2l_runtime_cubism_host.wasm`.
 
 ### Godot 4 (GDExtension)
-Download `p2lrt-godot-v<version>.zip` (or `-cubism-host.zip`) from Releases and extract `addons/p2l_character/` into your Godot 4.3+ project. Add a `P2LCharacter` node and assign your `.p2lrt` file to **Rig Path**.
+Download `p2lrt-godot-v<version>.zip` (or `-cubism-host.zip`) from Releases and extract `addons/p2l_character/` into your Godot 4.3+ project. Add a `P2LCharacter` node and assign your `.p2lrt` file to **Rig Path** (see [Godot 4 Guide](godot/README.md)).
 
 ### Unity (UPM)
 Install via Unity Package Manager using the `upm` branch (or a specific release tag `upm-v<version>`):
 
 ```text
-https://github.com/tsunehimatoi/p2l-runtime.git#upm
+https://github.com/@DIST_REPO@.git#upm
 ```
 
 Or download `com.psd2live.runtime-<version>.tgz` from Releases and install from tarball in Package Manager.

@@ -91,7 +91,7 @@ def patch_cargo_toml(cargo_toml: Path, version: str, dist_repo: str) -> None:
             f'readme = "README.md"\n'
             f'keywords = ["live2d", "2d", "rig", "animation", "p2lrt"]\n'
             f'categories = ["game-development", "graphics", "multimedia"]\n'
-            f'exclude = ["godot/", "bindings/", "web/", "cmake/", "pkg-config/", ".github/", "examples/"]\n'
+            f'exclude = ["godot/", "bindings/", "web/", "cmake/", "pkg-config/", ".github/", "examples/", "assets/", "README.zh.md", "README.ja.md", "README.ko.md"]\n'
         )
         text = re.sub(r'(?m)^(license\s*=\s*"MIT"\s*\n)', rf"\1{repo_block}", text, count=1)
     cargo_toml.write_text(text, encoding="utf-8", newline="\n")
@@ -182,7 +182,10 @@ def stage_distribution(
         "@DIST_REPO@": dist_repo,
         "@MAIN_REPO@": main_repo,
     }
-    render_template(templates_dir / "README.md.in", out_dir / "README.md", replacements)
+    for readme_name in ("README.md", "README.zh.md", "README.ja.md", "README.ko.md"):
+        render_template(templates_dir / f"{readme_name}.in", out_dir / readme_name, replacements)
+    (out_dir / "assets").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(repo_root / "docs" / "branding" / "psd2live.svg", out_dir / "assets" / "psd2live.svg")
     shutil.copy2(templates_dir / ".gitattributes", out_dir / ".gitattributes")
     shutil.copy2(templates_dir / "THIRD_PARTY_NOTICES.md", out_dir / "THIRD_PARTY_NOTICES.md")
     shutil.copy2(templates_dir / "cmake" / "P2lRuntimeConfig.cmake.in", (out_dir / "cmake").mkdir(exist_ok=True) or out_dir / "cmake" / "P2lRuntimeConfig.cmake.in")

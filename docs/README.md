@@ -3,7 +3,7 @@
 
 # 文档目录
 
-[项目首页](../README.md) · [更新日志](zh/CHANGELOG.md) · [路线图](zh/ROADMAP.md) · [赞助与捐赠](zh/SPONSOR.md)
+[项目首页](../README.zh.md) · [更新日志](zh/CHANGELOG.md) · [路线图](zh/ROADMAP.md) · [赞助与捐赠](zh/SPONSOR.md)
 
 学习操作请先用程序内帮助页的 **教程**（`F1`）：零基础路线 18 课，Cubism 经验者路线 13 课。下列文档用于回看操作与查阅核心格式及接口。
 

@@ -1,0 +1,124 @@
+<!-- lang: en zh ja ko -->
+<p align="right"><sub><a href="README.md">English</a> · <a href="README.zh.md">中文</a> · <strong>日本語</strong> · <a href="README.ko.md">한국어</a></sub></p>
+
+# <img src="assets/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; p2l-runtime
+
+**独立した MIT ライセンスの純 Rust `.p2lrt` ランタイム** —— [PSD2Live](https://github.com/@MAIN_REPO@) がコンパイルした 2D リグを再生します。メッシュ／デフォーマ評価、振り子物理、XPBD クロス／髪シミュレーション、手続き的挙動、ロジックグラフ VM、深度順ピクセル精度ヒットテスト、動的外部サーフェス、そして複数バックエンドのネイティブ GPU／ソフトウェア描画を、後方互換の単一 **C ABI 1.8** で提供します。
+
+[![Release](https://img.shields.io/github/v/release/@DIST_REPO@?style=flat-square&label=%E3%83%AA%E3%83%AA%E3%83%BC%E3%82%B9&labelColor=1f2937&color=2563eb)](https://github.com/@DIST_REPO@/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/@DIST_REPO@/total?style=flat-square&label=%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89&labelColor=1f2937&color=059669)](https://github.com/@DIST_REPO@/releases)
+[![Stars](https://img.shields.io/github/stars/@DIST_REPO@?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/@DIST_REPO@/stargazers)
+[![C ABI](https://img.shields.io/badge/C%20ABI-1.8-0891b2?style=flat-square&labelColor=1f2937)](include/p2l_runtime.h)
+[![License](https://img.shields.io/badge/MIT-475569?style=flat-square&label=%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9&labelColor=1f2937)](LICENSE)<br>
+[![PSD2Live](https://img.shields.io/github/v/release/@MAIN_REPO@?style=flat-square&logo=github&logoColor=white&label=PSD2Live%20%C2%B7%20%E3%82%A8%E3%83%87%E3%82%A3%E3%82%BF%E3%83%BC&labelColor=1f2937&color=2563eb)](https://github.com/@MAIN_REPO@)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%E3%83%93%E3%83%A5%E3%83%BC%E3%82%A2%E3%83%BC%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
+
+[**リリース**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [エコシステム](#psd2live-エコシステム) &nbsp;·&nbsp; [GPU バックエンド](#プラットフォームと-gpu-バックエンド一覧abi-18) &nbsp;·&nbsp; [ビルドバリアント](#ビルドバリアント) &nbsp;·&nbsp; [クイックスタート](#クイックスタート) &nbsp;·&nbsp; [バインディング](bindings/README.ja.md) &nbsp;·&nbsp; [Godot](godot/README.ja.md) &nbsp;·&nbsp; [ビルド](#ソースからビルド)
+
+> [!NOTE]
+> 本リポジトリは [`psd2live/runtime`](https://github.com/@MAIN_REPO@/tree/master/runtime) から自動同期される **MIT 配布ミラー** です。
+> コードの Pull Request はメインの `psd2live` リポジトリへ提出してください。
+
+---
+
+## PSD2Live エコシステム
+
+`p2l-runtime` は **PSD2Live（`P2L`）** 2D リギング＆アニメーションスイートのオープンな組み込み再生レイヤーです：
+
+| コンポーネント | 役割 | リポジトリ |
+| --- | --- | --- |
+| **`p2l-desktop`** | フル機能のデスクトップ 2D リギング＆アニメーションエディター（`p2l companion` トレイモード含む） | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
+| **`p2l-cli` / `p2l-mcp`** | ヘッドレス CLI エンジン（`server`、`call`、`export`、`help`）および AI Agent 向けローカル MCP ブリッジ | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
+| **`p2l-runtime`** *（本リポジトリ）* | MIT 純 Rust コアランタイム、C ABI 1.8、マルチバックエンド GPU レンダラー＆各言語バインディング | [`@DIST_REPO@`](https://github.com/@DIST_REPO@) |
+| **`p2l-player`** | `p2l-runtime` で動作する MIT 独立軽量クロスプラットフォーム Live2D ビューアー | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) |
+
+## プラットフォームと GPU バックエンド一覧（ABI 1.8）
+
+外部ランタイム依存ゼロの内蔵レンダラー（`p2l_gpu_*` + `p2l_render`）に加え、ホスト側へ評価済みメッシュデータを直接渡す構成にも対応します：
+
+| バックエンド | Windows | macOS | Linux | Android | iOS | HarmonyOS NEXT | Web |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Direct3D 12** | ✓ | — | — | — | — | — | — |
+| **Direct3D 11** | ✓ | — | — | — | — | — | — |
+| **Metal** | — | ✓ | — | — | ✓ | — | — |
+| **OpenGL 3.3 / ES 3.0** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | WebGL (WASM) |
+| **Vulkan 1.1+** | ✓ | ✓ *（MoltenVK）* | ✓ | ✓ | ✓ *（MoltenVK）* | ✓ | — |
+| **ソフトウェア（`p2l_render`）** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+すぐ使えるデスクトップビューアーをお探しですか？ **[`p2l-player`](https://github.com/tsunehimatoi/p2l-player)** は `p2l-runtime` 上に直接構築された軽量クロスプラットフォームビューアーで、ハードウェア描画、透過デスクトップ、最前面固定、パラメータ調整、モーション再生に対応しています。
+
+## ビルドバリアント
+
+各リリースでは 2 種類のビルド済みバリアントを提供します：
+
+1. **標準版（既定、純 `.p2lrt`）**：サードパーティ SDK 依存ゼロで `.p2lrt` リグを再生します。
+2. **任意 `-cubism-host` バリアント**：`--features cubism-host` でビルドされ、動的読み込みフックを追加します。**ユーザー自身が用意した**公式 `Live2DCubismCore` ライブラリ（`p2l_set_cubism_core`、`CUBISM_CORE_LIBRARY`、または `CUBISM_SDK_ROOT` で指定）と組み合わせることで、既存の `p2l_rig_load*` / `p2l_model_load*` 呼び出しから `.moc3` / `.model3.json` / `.zip` モデルも読み込めます。Cubism SDK バイナリは同梱されません。
+
+## クイックスタート
+
+### C / C++ / Unreal
+[Releases](https://github.com/@DIST_REPO@/releases) から `p2lrt-sdk-v<version>-<os>-<arch>.{zip,tar.gz}` をダウンロードします。
+
+各アーカイブの内容：
+- `include/p2l_runtime.h`
+- `lib/`（共有ライブラリ、静的ライブラリ、Windows 用インポート `.lib`）
+- `lib/cmake/P2lRuntime/P2lRuntimeConfig.cmake`（`find_package(P2lRuntime REQUIRED)` 対応）
+- `lib/pkgconfig/p2l_runtime.pc`
+
+```c
+#include "p2l_runtime.h"
+
+if (!P2L_ABI_COMPATIBLE(p2l_abi_version())) {
+    /* ランタイムライブラリがヘッダーより古い */
+}
+```
+
+完全なサンプルは `examples/c/render_example.c` および[多言語バインディングガイド](bindings/README.ja.md)を参照してください。
+
+### Web / TypeScript（npm）
+```bash
+npm install p2l-runtime
+```
+
+```ts
+import { P2LPlayer } from "p2l-runtime";
+import wasmUrl from "p2l-runtime/p2l_runtime.wasm?url";
+
+const player = await P2LPlayer.create(canvas, wasmUrl, "/models/character.p2lrt");
+player.play("Idle");
+player.lookAt(0.4, 0.1);
+```
+
+ブラウザで任意の `.moc3` Host 読み込みを使う場合（ユーザー側で読み込んだ `live2dcubismcore.min.js` と併用）、`p2l-runtime/p2l_runtime_cubism_host.wasm` を読み込んでください。
+
+### Godot 4（GDExtension）
+Releases から `p2lrt-godot-v<version>.zip`（または `-cubism-host.zip`）をダウンロードし、`addons/p2l_character/` を Godot 4.3+ プロジェクトへ展開します。`P2LCharacter` ノードを追加して **Rig Path** に `.p2lrt` ファイルを指定してください（詳細は [Godot 4 ガイド](godot/README.ja.md)）。
+
+### Unity（UPM）
+Unity Package Manager から `upm` ブランチ（またはリリースタグ `upm-v<version>`）を指定して導入します：
+
+```text
+https://github.com/@DIST_REPO@.git#upm
+```
+
+または Releases から `com.psd2live.runtime-<version>.tgz` をダウンロードし、Package Manager の tarball からインストールできます。
+
+### Rust（crates.io）
+```toml
+[dependencies]
+p2l-runtime = "@VERSION@"
+```
+
+## ソースからビルド
+
+```bash
+# 純 .p2lrt ランタイム（既定）
+cargo build --release --lib
+
+# 任意の Cubism Host 動的読み込み層を有効化
+cargo build --release --lib --features cubism-host
+```
+
+## ライセンス
+
+MIT License で公開されています。詳細は [LICENSE](LICENSE) および [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。

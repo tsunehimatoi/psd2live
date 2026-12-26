@@ -3,7 +3,7 @@
 
 # Sponsorship & Donations
 
-[Project Home](../../README.en.md) · [Documentation](README.md) · [Roadmap](ROADMAP.md)
+[Project Home](../../README.md) · [Documentation](README.md) · [Roadmap](ROADMAP.md)
 
 Thank you so much for using PSD2Live, sharing feedback, and following the project, and a special thank-you to everyone who has contributed code, docs, and bug reports ([contributors](https://github.com/tsunehimatoi/psd2live/graphs/contributors)). PSD2Live is currently maintained primarily by me in my spare time; if this tool has been helpful to you, voluntary support is welcome:
 

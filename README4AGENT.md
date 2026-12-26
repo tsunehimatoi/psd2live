@@ -1,7 +1,7 @@
 # PSD2Live Guide for AI Agents (`README4AGENT.md`)
 
 > **Target audience**: AI coding agents, autonomous cloud agents, and automation harnesses operating PSD2Live via CLI and/or MCP.  
-> For human users and runtime/app developers, see [README.md](README.md) / [README.en.md](README.en.md).
+> For human users and runtime/app developers, see [README.md](README.md) / [README.zh.md](README.zh.md).
 
 ---
 

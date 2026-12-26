@@ -1,0 +1,124 @@
+<!-- lang: en zh ja ko -->
+<p align="right"><sub><a href="README.md">English</a> · <a href="README.zh.md">中文</a> · <a href="README.ja.md">日本語</a> · <strong>한국어</strong></sub></p>
+
+# <img src="assets/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; p2l-runtime
+
+**독립형 MIT 라이선스 순수 Rust `.p2lrt` 런타임** — [PSD2Live](https://github.com/@MAIN_REPO@)가 컴파일한 2D 리그를 재생합니다. 메시·디포머 평가, 진자 물리, XPBD 천/머리카락 시뮬레이션, 절차적 동작, 로직 그래프 VM, 깊이 정렬 픽셀 단위 히트 테스트, 동적 외부 서피스 및 멀티 백엔드 네이티브 GPU / 소프트웨어 렌더링을 하위 호환 단일 **C ABI 1.8**로 제공합니다.
+
+[![Release](https://img.shields.io/github/v/release/@DIST_REPO@?style=flat-square&label=%EB%A6%B4%EB%A6%AC%EC%8A%A4&labelColor=1f2937&color=2563eb)](https://github.com/@DIST_REPO@/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/@DIST_REPO@/total?style=flat-square&label=%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C&labelColor=1f2937&color=059669)](https://github.com/@DIST_REPO@/releases)
+[![Stars](https://img.shields.io/github/stars/@DIST_REPO@?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/@DIST_REPO@/stargazers)
+[![C ABI](https://img.shields.io/badge/C%20ABI-1.8-0891b2?style=flat-square&labelColor=1f2937)](include/p2l_runtime.h)
+[![License](https://img.shields.io/badge/MIT-475569?style=flat-square&label=%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4&labelColor=1f2937)](LICENSE)<br>
+[![PSD2Live](https://img.shields.io/github/v/release/@MAIN_REPO@?style=flat-square&logo=github&logoColor=white&label=PSD2Live%20%C2%B7%20%ED%8E%B8%EC%A7%91%EA%B8%B0&labelColor=1f2937&color=2563eb)](https://github.com/@MAIN_REPO@)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%EB%B7%B0%EC%96%B4%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
+
+[**릴리스**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [생태계](#psd2live-생태계) &nbsp;·&nbsp; [GPU 백엔드](#플랫폼-및-gpu-백엔드-매트릭스abi-18) &nbsp;·&nbsp; [빌드 변형](#빌드-변형) &nbsp;·&nbsp; [빠른 시작](#빠른-시작) &nbsp;·&nbsp; [바인딩](bindings/README.ko.md) &nbsp;·&nbsp; [Godot](godot/README.ko.md) &nbsp;·&nbsp; [빌드](#소스에서-빌드)
+
+> [!NOTE]
+> 이 저장소는 [`psd2live/runtime`](https://github.com/@MAIN_REPO@/tree/master/runtime)에서 자동 동기화되는 **MIT 배포 미러**입니다.
+> 코드 Pull Request는 메인 `psd2live` 저장소로 제출해 주세요.
+
+---
+
+## PSD2Live 생태계
+
+`p2l-runtime`은 **PSD2Live(`P2L`)** 2D 리깅 및 애니메이션 스위트의 개방형 임베디드 재생 계층입니다:
+
+| 구성 요소 | 역할 | 저장소 |
+| --- | --- | --- |
+| **`p2l-desktop`** | 전체 기능 데스크톱 2D 리깅 및 애니메이션 편집기(`p2l companion` 트레이 모드 포함) | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
+| **`p2l-cli` / `p2l-mcp`** | 헤드리스 CLI 엔진(`server`, `call`, `export`, `help`) 및 AI Agent용 로컬 MCP 브리지 | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
+| **`p2l-runtime`** *(이 저장소)* | MIT 순수 Rust 코어 런타임, C ABI 1.8, 멀티 백엔드 GPU 렌더러 및 언어 바인딩 | [`@DIST_REPO@`](https://github.com/@DIST_REPO@) |
+| **`p2l-player`** | `p2l-runtime`으로 구동되는 MIT 독립 경량 크로스 플랫폼 Live2D 뷰어 | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) |
+
+## 플랫폼 및 GPU 백엔드 매트릭스(ABI 1.8)
+
+외부 런타임 의존성이 없는 내장 렌더러(`p2l_gpu_*` + `p2l_render`)와 함께 호스트 측 메시 데이터 직접 추출도 지원합니다:
+
+| 백엔드 | Windows | macOS | Linux | Android | iOS | HarmonyOS NEXT | Web |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Direct3D 12** | ✓ | — | — | — | — | — | — |
+| **Direct3D 11** | ✓ | — | — | — | — | — | — |
+| **Metal** | — | ✓ | — | — | ✓ | — | — |
+| **OpenGL 3.3 / ES 3.0** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | WebGL (WASM) |
+| **Vulkan 1.1+** | ✓ | ✓ *(MoltenVK)* | ✓ | ✓ | ✓ *(MoltenVK)* | ✓ | — |
+| **소프트웨어(`p2l_render`)** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+바로 실행할 수 있는 데스크톱 뷰어가 필요하신가요? **[`p2l-player`](https://github.com/tsunehimatoi/p2l-player)**는 `p2l-runtime` 위에 직접 구축된 경량 크로스 플랫폼 모델 뷰어로, 하드웨어 가속 렌더링, 투명 데스크톱 모드, 항상 위 고정, 파라미터 조절 및 애니메이션 재생을 지원합니다.
+
+## 빌드 변형
+
+모든 릴리스는 두 가지 사전 빌드 변형을 제공합니다:
+
+1. **표준(기본값, 순수 `.p2lrt`)**: 서드파티 SDK 의존성 없이 `.p2lrt` 리그를 재생합니다.
+2. **선택형 `-cubism-host` 변형**: `--features cubism-host`로 빌드되어 동적 로드 훅을 추가합니다. **사용자가 직접 확보한** 공식 `Live2DCubismCore` 라이브러리(`p2l_set_cubism_core`, `CUBISM_CORE_LIBRARY` 또는 `CUBISM_SDK_ROOT`로 지정)와 함께 사용하면 기존 `p2l_rig_load*` / `p2l_model_load*` 호출로 `.moc3` / `.model3.json` / `.zip` 모델도 로드할 수 있습니다. Cubism SDK 바이너리는 번들되지 않습니다.
+
+## 빠른 시작
+
+### C / C++ / Unreal
+[Releases](https://github.com/@DIST_REPO@/releases)에서 `p2lrt-sdk-v<version>-<os>-<arch>.{zip,tar.gz}`를 다운로드합니다.
+
+각 아카이브 구성:
+- `include/p2l_runtime.h`
+- `lib/`(공유 라이브러리, 정적 라이브러리 및 Windows용 임포트 `.lib`)
+- `lib/cmake/P2lRuntime/P2lRuntimeConfig.cmake`(`find_package(P2lRuntime REQUIRED)`)
+- `lib/pkgconfig/p2l_runtime.pc`
+
+```c
+#include "p2l_runtime.h"
+
+if (!P2L_ABI_COMPATIBLE(p2l_abi_version())) {
+    /* 런타임 라이브러리가 헤더보다 구버전입니다 */
+}
+```
+
+전체 연동 예제는 `examples/c/render_example.c`와 [언어 바인딩 가이드](bindings/README.ko.md)를 참고하세요.
+
+### Web / TypeScript(npm)
+```bash
+npm install p2l-runtime
+```
+
+```ts
+import { P2LPlayer } from "p2l-runtime";
+import wasmUrl from "p2l-runtime/p2l_runtime.wasm?url";
+
+const player = await P2LPlayer.create(canvas, wasmUrl, "/models/character.p2lrt");
+player.play("Idle");
+player.lookAt(0.4, 0.1);
+```
+
+브라우저에서 선택형 `.moc3` Host 로드를 사용하려면(사용자가 로드한 `live2dcubismcore.min.js`와 병행) `p2l-runtime/p2l_runtime_cubism_host.wasm`을 로드하세요.
+
+### Godot 4(GDExtension)
+Releases에서 `p2lrt-godot-v<version>.zip`(또는 `-cubism-host.zip`)을 다운로드하고 `addons/p2l_character/`를 Godot 4.3+ 프로젝트에 압축 해제합니다. `P2LCharacter` 노드를 추가하고 **Rig Path**에 `.p2lrt` 파일을 지정하세요(자세한 내용은 [Godot 4 가이드](godot/README.ko.md) 참고).
+
+### Unity(UPM)
+Unity Package Manager에서 `upm` 브랜치(또는 특정 릴리스 태그 `upm-v<version>`)로 설치합니다:
+
+```text
+https://github.com/@DIST_REPO@.git#upm
+```
+
+또는 Releases에서 `com.psd2live.runtime-<version>.tgz`를 다운로드하여 Package Manager에서 tarball로 설치할 수 있습니다.
+
+### Rust(crates.io)
+```toml
+[dependencies]
+p2l-runtime = "@VERSION@"
+```
+
+## 소스에서 빌드
+
+```bash
+# 순수 .p2lrt 런타임(기본값)
+cargo build --release --lib
+
+# 선택형 Cubism Host 동적 로드 계층 활성화
+cargo build --release --lib --features cubism-host
+```
+
+## 라이선스
+
+MIT License로 배포됩니다. 자세한 내용은 [LICENSE](LICENSE) 및 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)를 참고하세요.

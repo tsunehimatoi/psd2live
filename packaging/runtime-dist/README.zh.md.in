@@ -1,0 +1,124 @@
+<!-- lang: en zh ja ko -->
+<p align="right"><sub><a href="README.md">English</a> · <strong>中文</strong> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></sub></p>
+
+# <img src="assets/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; p2l-runtime
+
+**独立 MIT 许可的纯 Rust `.p2lrt` 嵌入运行时** —— 驱动 [PSD2Live](https://github.com/@MAIN_REPO@) 编译输出的 2D 绑定模型，完整涵盖网格与变形器求值、摆锤物理、XPBD 布料/头发实时模拟、程序化行为、逻辑图虚拟机、遮挡深度像素级点击测试、动态外部纹理表面，以及多后端原生 GPU / 软件光栅渲染，通过单一向后兼容的 **C ABI 1.8** 对外暴露。
+
+[![Release](https://img.shields.io/github/v/release/@DIST_REPO@?style=flat-square&label=%E7%89%88%E6%9C%AC&labelColor=1f2937&color=2563eb)](https://github.com/@DIST_REPO@/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/@DIST_REPO@/total?style=flat-square&label=%E4%B8%8B%E8%BD%BD&labelColor=1f2937&color=059669)](https://github.com/@DIST_REPO@/releases)
+[![Stars](https://img.shields.io/github/stars/@DIST_REPO@?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/@DIST_REPO@/stargazers)
+[![C ABI](https://img.shields.io/badge/C%20ABI-1.8-0891b2?style=flat-square&labelColor=1f2937)](include/p2l_runtime.h)
+[![License](https://img.shields.io/badge/MIT-475569?style=flat-square&label=%E8%AE%B8%E5%8F%AF&labelColor=1f2937)](LICENSE)<br>
+[![PSD2Live](https://img.shields.io/github/v/release/@MAIN_REPO@?style=flat-square&logo=github&logoColor=white&label=PSD2Live%20%C2%B7%20%E7%BC%96%E8%BE%91%E5%99%A8&labelColor=1f2937&color=2563eb)](https://github.com/@MAIN_REPO@)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%E7%8B%AC%E7%AB%8B%E9%A2%84%E8%A7%88%E5%99%A8%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
+
+[**下载发布包**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [生态总览](#psd2live-生态) &nbsp;·&nbsp; [平台与 GPU 后端](#平台与-gpu-后端矩阵abi-18) &nbsp;·&nbsp; [构建变体](#构建变体) &nbsp;·&nbsp; [快速开始](#快速开始) &nbsp;·&nbsp; [多语言绑定](bindings/README.zh.md) &nbsp;·&nbsp; [Godot](godot/README.zh.md) &nbsp;·&nbsp; [从源码构建](#从源码构建)
+
+> [!NOTE]
+> 本仓库是由 [`psd2live/runtime`](https://github.com/@MAIN_REPO@/tree/master/runtime) 自动同步的 **MIT 独立分发镜像**。
+> 请向主仓库 `psd2live` 提交代码 Pull Request。
+
+---
+
+## PSD2Live 生态
+
+`p2l-runtime` 是 **PSD2Live（`P2L`）** 2D 绑定与动画套件的开放可嵌入播放层：
+
+| 组件 | 定位与职责 | 仓库 |
+| --- | --- | --- |
+| **`p2l-desktop`** | 完整桌面 2D 绑定与动画编辑器（含 `p2l companion` 托盘单面板模式） | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
+| **`p2l-cli` / `p2l-mcp`** | 无界面命令行引擎（`server`、`call`、`export`、`help`）与面向 AI Agent 的本地 MCP 桥接 | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
+| **`p2l-runtime`** *（本仓库）* | MIT 纯 Rust 核心运行时、C ABI 1.8、多后端 GPU 渲染器与多语言绑定 | [`@DIST_REPO@`](https://github.com/@DIST_REPO@) |
+| **`p2l-player`** | 基于 `p2l-runtime` 的 MIT 独立轻量跨平台 Live2D 预览器 | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) |
+
+## 平台与 GPU 后端矩阵（ABI 1.8）
+
+内置零外部运行时依赖的渲染后端（`p2l_gpu_*` + `p2l_render`），同时支持宿主直接提取求值后的网格数据接入自有渲染器：
+
+| 后端 | Windows | macOS | Linux | Android | iOS | HarmonyOS NEXT | Web |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Direct3D 12** | ✓ | — | — | — | — | — | — |
+| **Direct3D 11** | ✓ | — | — | — | — | — | — |
+| **Metal** | — | ✓ | — | — | ✓ | — | — |
+| **OpenGL 3.3 / ES 3.0** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | WebGL (WASM) |
+| **Vulkan 1.1+** | ✓ | ✓ *（MoltenVK）* | ✓ | ✓ | ✓ *（MoltenVK）* | ✓ | — |
+| **软件光栅（`p2l_render`）** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+需要开箱即用的桌面模型预览器？请查看 **[`p2l-player`](https://github.com/tsunehimatoi/p2l-player)** —— 直接基于 `p2l-runtime` 构建的轻量跨平台预览器，提供硬件加速渲染、透明桌面、窗口置顶、参数滑块与动画播放。
+
+## 构建变体
+
+每次发布提供两种预编译变体：
+
+1. **标准版（默认，纯 `.p2lrt`）**：播放 `.p2lrt` 模型，零第三方专有 SDK 依赖。
+2. **可选 `-cubism-host` 变体**：以 `--features cubism-host` 构建，添加动态加载适配层，使既有 `p2l_rig_load*` / `p2l_model_load*` 调用方在搭配**用户自行获取**的官方 `Live2DCubismCore` 运行库（通过 `p2l_set_cubism_core`、`CUBISM_CORE_LIBRARY` 或 `CUBISM_SDK_ROOT` 指定）时，也能通过同一套接口加载 `.moc3` / `.model3.json` / `.zip` 模型。发行包不捆绑任何 Cubism SDK 二进制文件。
+
+## 快速开始
+
+### C / C++ / Unreal
+前往 [Releases](https://github.com/@DIST_REPO@/releases) 下载 `p2lrt-sdk-v<version>-<os>-<arch>.{zip,tar.gz}`。
+
+每个归档包包含：
+- `include/p2l_runtime.h`
+- `lib/`（动态库、静态库及 Windows 导入 `.lib`）
+- `lib/cmake/P2lRuntime/P2lRuntimeConfig.cmake`（支持 `find_package(P2lRuntime REQUIRED)`）
+- `lib/pkgconfig/p2l_runtime.pc`
+
+```c
+#include "p2l_runtime.h"
+
+if (!P2L_ABI_COMPATIBLE(p2l_abi_version())) {
+    /* 运行时动态库版本低于头文件版本 */
+}
+```
+
+完整示例见 `examples/c/render_example.c` 与[多语言绑定说明](bindings/README.zh.md)。
+
+### Web / TypeScript（npm）
+```bash
+npm install p2l-runtime
+```
+
+```ts
+import { P2LPlayer } from "p2l-runtime";
+import wasmUrl from "p2l-runtime/p2l_runtime.wasm?url";
+
+const player = await P2LPlayer.create(canvas, wasmUrl, "/models/character.p2lrt");
+player.play("Idle");
+player.lookAt(0.4, 0.1);
+```
+
+如需在浏览器中启用可选 `.moc3` Host 加载（搭配用户自行加载的 `live2dcubismcore.min.js`），请加载 `p2l-runtime/p2l_runtime_cubism_host.wasm`。
+
+### Godot 4（GDExtension）
+从 Releases 下载 `p2lrt-godot-v<version>.zip`（或 `-cubism-host.zip`），将 `addons/p2l_character/` 解压至 Godot 4.3+ 工程。添加 `P2LCharacter` 节点并将 `.p2lrt` 文件指定给 **Rig Path**（详见 [Godot 4 集成指南](godot/README.zh.md)）。
+
+### Unity（UPM）
+通过 Unity Package Manager 使用 `upm` 分支（或指定版本标签 `upm-v<version>`）安装：
+
+```text
+https://github.com/@DIST_REPO@.git#upm
+```
+
+或从 Releases 下载 `com.psd2live.runtime-<version>.tgz` 并在 Package Manager 中选择本地 tarball 安装。
+
+### Rust（crates.io）
+```toml
+[dependencies]
+p2l-runtime = "@VERSION@"
+```
+
+## 从源码构建
+
+```bash
+# 纯 .p2lrt 运行时（默认）
+cargo build --release --lib
+
+# 启用可选 Cubism Host 动态加载层
+cargo build --release --lib --features cubism-host
+```
+
+## 许可
+
+采用 MIT License 发布，详见 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

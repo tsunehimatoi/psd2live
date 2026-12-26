@@ -1,67 +1,67 @@
-<!-- lang: zh en ko ja -->
-<p align="right"><sub><strong>中文</strong> · <a href="README.en.md">English</a> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a></sub></p>
+<!-- lang: en zh ja ko -->
+<p align="right"><sub><strong>English</strong> · <a href="README.zh.md">中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></sub></p>
 
 # <img src="docs/branding/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; PSD2Live
 
-**自由开源的 2D 绑定与动画套件** —— 为创作者、AI 与开发者提供开放完整的底层能力。既可在桌面编辑器中独立创作、按需辅以轻量自动起手，也可通过无头引擎接入 Agent 管线、以开源运行时嵌入应用与渲染宿主，并兼容 Cubism 生态。
+**The Free and Open-Source 2D Rigging & Animation Suite** — open, full-stack core capabilities for creators, AI, and developers. Author standalone in the desktop editor with optional lightweight auto-rigging, or plug into Agent pipelines headlessly and embed the open runtime into apps & rendering hosts — compatible with the Cubism ecosystem.
 
-[![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?style=flat-square&label=%E7%89%88%E6%9C%AC&labelColor=1f2937&color=2563eb)](https://github.com/tsunehimatoi/psd2live/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/tsunehimatoi/psd2live/total?style=flat-square&label=%E4%B8%8B%E8%BD%BD&labelColor=1f2937&color=059669)](https://github.com/tsunehimatoi/psd2live/releases)
+[![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?style=flat-square&label=Release&labelColor=1f2937&color=2563eb)](https://github.com/tsunehimatoi/psd2live/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/tsunehimatoi/psd2live/total?style=flat-square&label=Downloads&labelColor=1f2937&color=059669)](https://github.com/tsunehimatoi/psd2live/releases)
 [![Stars](https://img.shields.io/github/stars/tsunehimatoi/psd2live?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/tsunehimatoi/psd2live/stargazers)
-[![License](https://img.shields.io/badge/GPL--3.0%20%2F%20MIT-475569?style=flat-square&label=%E8%AE%B8%E5%8F%AF&labelColor=1f2937)](#许可)<br>
-[![p2l-runtime](https://img.shields.io/github/v/release/tsunehimatoi/p2l-runtime?style=flat-square&logo=rust&logoColor=white&label=p2l-runtime%20%C2%B7%20%E8%BF%90%E8%A1%8C%E6%97%B6%20%28MIT%29&labelColor=1f2937&color=ea580c)](https://github.com/tsunehimatoi/p2l-runtime)
-[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%E7%8B%AC%E7%AB%8B%E9%A2%84%E8%A7%88%E5%99%A8%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
+[![License](https://img.shields.io/badge/GPL--3.0%20%2F%20MIT-475569?style=flat-square&label=License&labelColor=1f2937)](#license)<br>
+[![p2l-runtime](https://img.shields.io/github/v/release/tsunehimatoi/p2l-runtime?style=flat-square&logo=rust&logoColor=white&label=p2l-runtime%20%C2%B7%20Runtime%20%28MIT%29&labelColor=1f2937&color=ea580c)](https://github.com/tsunehimatoi/p2l-runtime)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20Viewer%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
-[**下载**](https://github.com/tsunehimatoi/psd2live/releases/latest) &nbsp;·&nbsp; [快速开始](#快速开始) &nbsp;·&nbsp; [体系总览](#体系总览) &nbsp;·&nbsp; [运行时与预览器](#运行时与预览器) &nbsp;·&nbsp; [文档](#文档) &nbsp;·&nbsp; [更新日志](docs/zh/CHANGELOG.md) &nbsp;·&nbsp; [讨论区](https://github.com/tsunehimatoi/psd2live/discussions) &nbsp;·&nbsp; [**README4AGENT**](README4AGENT.md)
+[**Download**](https://github.com/tsunehimatoi/psd2live/releases/latest) &nbsp;·&nbsp; [Quick Start](#quick-start) &nbsp;·&nbsp; [Overview](#overview-and-architecture) &nbsp;·&nbsp; [Runtime & Viewer](#runtime-and-viewer) &nbsp;·&nbsp; [Docs](#documentation) &nbsp;·&nbsp; [Changelog](docs/en/CHANGELOG.md) &nbsp;·&nbsp; [Discussions](https://github.com/tsunehimatoi/psd2live/discussions) &nbsp;·&nbsp; [**README4AGENT**](README4AGENT.md)
 
-<img src="docs/imgs/readme/workspace-edit.webp" alt="PSD2Live 桌面编辑器：实时画布与遮罩关系预览、带部件缩略图的层级树、非破坏性修改器栈与二维参数面板" width="100%">
+<img src="docs/imgs/readme/workspace-edit.webp" alt="PSD2Live desktop editor: live canvas with clipping mask preview, hierarchy tree with part thumbnails, non-destructive modifier stack, and 2D parameter pad" width="100%">
 
-| 面向 | 推荐入口 | 跳转 |
+| Audience | Recommended Entrypoint | Jump |
 | --- | --- | --- |
-| **创作者** | 使用 `p2l-desktop` 完成 2D 建模绑定、布料模拟、逻辑图与动画精修，按需辅以轻量自动起手 | [下载](#下载) · [快速开始](#快速开始) · [桌面编辑器](#桌面编辑器) · [能力演示](#能力演示与一致性验证) |
-| **应用与引擎开发者** | 嵌入 MIT 许可的 `p2l-runtime`、使用 `p2l-player` 预览模型，或基于中立 `RigIR` 编译多端产物 | [体系总览](#体系总览) · [运行时与预览器](#运行时与预览器) · [导入与导出](#导入与导出) · [多语言绑定](runtime/bindings/README.md) |
-| **AI 与批处理自动化** | 通过 `p2l-cli`、`p2l-mcp` 或 `p2l companion` 调用无界面核心引擎与可回退编辑历史 | [无头引擎与 Agent](#无头引擎与-agent) · [**README4AGENT.md**](README4AGENT.md) |
-| **插件开发与源码贡献** | 基于 `plugin-sdk` 编写算法/修改器插件、接入外部图像管线，或从源码构建与参与开发 | [修改器与插件](#修改器与插件) · [`plugin-sdk/`](plugin-sdk/) · [从源码构建](#从源码构建) |
+| **Creators** | Author 2D rigs, cloth simulation, logic graphs, and animations in `p2l-desktop`, optionally assisted by lightweight auto-rigging | [Download](#download) · [Quick Start](#quick-start) · [Desktop Editor](#desktop-editor) · [Demos](#demos-and-conformance) |
+| **App & Engine Developers** | Embed MIT-licensed `p2l-runtime`, inspect models in `p2l-player`, or compile multi-target bundles from neutral `RigIR` | [Overview](#overview-and-architecture) · [Runtime and Viewer](#runtime-and-viewer) · [Import and Export](#import-and-export) · [Bindings](runtime/bindings/README.md) |
+| **AI & Batch Automation** | Drive the headless core engine and rollback-capable history via `p2l-cli`, `p2l-mcp`, or `p2l companion` | [Headless Engine and Agents](#headless-engine-and-agents) · [**README4AGENT.md**](README4AGENT.md) |
+| **Plugin Authors & Contributors** | Build algorithm/modifier plugins on `plugin-sdk`, bridge external image pipelines, or build from source | [Modifiers and Plugins](#modifiers-and-plugins) · [`plugin-sdk/`](plugin-sdk/) · [Build from Source](#build-from-source) |
 
 ---
 
-## 体系总览
+## Overview and Architecture
 
-PSD2Live 以无界面编辑内核与中立绑定 IR（`RigIR`）为底座，拆分为面向桌面创作、命令行与 Agent 自动化、运行时嵌入及日常预览的独立组件——按需组合，互不强耦合：
+Built on a headless editing core and a neutral rig IR (`RigIR`), PSD2Live is split into decoupled components for desktop authoring, CLI & Agent automation, runtime embedding, and model viewing—combined as needed without tight coupling:
 
-- **无界面内核与三端同源**：图层素材、变形原语、修改器重放与撤销历史均在 `Editor Core` 内实现；`p2l-desktop`（含托盘 `p2l companion`）、`p2l-cli` 与 `p2l-mcp` 共用同一套操作接口。
-- **中立中间表示（`RigIR`）**：手工编辑与修改器计算结果先统一编译为 `RigIR`（`format-model` / `format-compile`，MIT），统一父子局部坐标空间（画布、弯曲格点、旋转局部坐标系）、多维稀疏关键形网格、合成树与扩展原语，再由各目标模块导出为 `.p2lrt`、Cubism 格式或图像/视频并生成损失报告。
-- **共享求值与运行时（`p2l-runtime`）**：独立的纯 Rust 库（MIT），负责参数求值、物理、交互与多后端渲染，通过 C 接口嵌入外部宿主与 `p2l-player`；编辑器自身也经 `:format-eval` 调用同一个库完成画布求值、实时预览与离线烘焙。
+- **Headless Core & Shared Frontends**: Artwork layers, deformation primitives, modifier replay, and undo history reside inside `Editor Core`; `p2l-desktop` (including tray mode `p2l companion`), `p2l-cli`, and `p2l-mcp` share the same operation layer.
+- **Neutral Intermediate Representation (`RigIR`)**: Manual edits and evaluated modifiers compile into `RigIR` (`format-model` / `format-compile`, MIT), unifying parent-relative coordinate spaces (canvas, Warp lattice, Rotation local space), multi-axis sparse keyform grids, compositing trees, and extended primitives before target exporters output `.p2lrt`, Cubism formats, or image/video files with a loss report.
+- **Shared Evaluation & Runtime (`p2l-runtime`)**: A standalone pure-Rust library (MIT) handling parameter evaluation, physics, interaction, and multi-backend rendering via a C interface for external hosts and `p2l-player`; the editor itself calls the same library via `:format-eval` for canvas evaluation, live preview, and offline baking.
 
 ```mermaid
 flowchart LR
-    subgraph ENTRY["前端与接口"]
-        GUI["p2l-desktop（桌面编辑器 · companion）"]
-        CLI["p2l-cli（批处理 · server · call）"]
-        MCP["p2l-mcp（HTTP / Stdio）"]
+    subgraph ENTRY["Frontends & Interfaces"]
+        GUI["p2l-desktop (Desktop Editor · companion)"]
+        CLI["p2l-cli (Batch · server · call)"]
+        MCP["p2l-mcp (HTTP / Stdio)"]
     end
 
-    subgraph CORE["无界面核心引擎"]
-        PIPE["编辑器 Core（图层 · 变形原语 · 编辑重放）"]
-        MOD["修改器栈（内置算法 · plugin-sdk · 外部桥接）"]
+    subgraph CORE["Headless Core Engine"]
+        PIPE["Editor Core (Layers · Primitives · Edit Replay)"]
+        MOD["Modifier Stack (Built-ins · plugin-sdk · Bridges)"]
         PIPE <--> MOD
     end
 
-    subgraph IR["中立 IR 与编译（MIT）"]
-        RIGIR["RigIR → 目标编译 / 烘焙 + 损失报告"]
+    subgraph IR["Neutral IR & Compiler (MIT)"]
+        RIGIR["RigIR → Target Compile / Bake + Loss Report"]
     end
 
-    subgraph RT["p2l-runtime（MIT · Rust）"]
-        EVAL["求值 · 物理 · 交互"]
-        RENDER["渲染后端 · C 接口 · 可选 Host"]
+    subgraph RT["p2l-runtime (MIT · Rust)"]
+        EVAL["Evaluation · Physics · Interaction"]
+        RENDER["Render Backends · C API · Optional Host"]
         EVAL --> RENDER
     end
 
-    subgraph OUT["运行、预览与多目标输出"]
-        PLR["p2l-player（独立轻量预览器）"]
-        APP["自有应用 · 游戏引擎 · Web"]
+    subgraph OUT["Runtime, Viewer & Outputs"]
+        PLR["p2l-player (Standalone Lightweight Viewer)"]
+        APP["Custom Apps · Game Engines · Web"]
         CUB[".cmo3 / .can3 / .moc3 / VTS"]
-        MEDIA["序列帧 · 视频 · 分层 PSD"]
+        MEDIA["Frame Sequences · Video · Layered PSD"]
     end
 
     GUI <--> PIPE
@@ -73,141 +73,141 @@ flowchart LR
     RIGIR --> MEDIA
     RENDER --> PLR
     RENDER --> APP
-    EVAL -.->|":format-eval 画布与预览"| GUI
-    CUB -.->|"导入 / 可选 Host"| PIPE
+    EVAL -.->|":format-eval Canvas & Preview"| GUI
+    CUB -.->|"Import / Optional Host"| PIPE
 ```
 
-| 组件 | 定位与职责 | 位置 / 入口 | 许可 |
+| Component | Role & Responsibility | Location / Entrypoint | License |
 | --- | --- | --- | --- |
-| **编辑器 Core** | 无界面核心：管理图层素材、变形原语、可重放编辑与撤销历史 | `src/.../{document,rig,core,project,history,application}` | GPL-3.0 |
-| **中立 IR 与编译层** | `RigIR` 模型、求值桥接与多目标导出编译框架（含结构化损失报告） | `format-model` · `format-compile` · `format-eval` · `targets/*` | MIT（`targets/{cubism,psd}` 代码为 GPL-3.0；涉 Cubism 格式须另遵守[第三方声明](#第三方格式与组件说明notice)） |
-| **修改器与插件** | 非破坏性修改器栈、内置算法模块与多语言插件 SDK / 外部桥接 | `core/modifier` · `algorithms/*` · [`plugin-sdk/`](plugin-sdk/) · [`bridges/`](bridges/comfyui-psd2live-bridge/README.md) | MIT（SDK/API）/ GPL-3.0 |
-| **`p2l-desktop`** | 模块化桌面 2D 绑定与动画编辑器；支持 `p2l companion` 托盘单面板弹窗模式 | `p2l` / `p2l-desktop` / `p2l companion` | GPL-3.0 |
-| **`p2l-cli`** | 无界面命令行引擎：守护进程（`server`）、参数化调用（`call`）、离线检索（`help`）与批量导出 | `p2l` / `p2l-cli` | GPL-3.0 |
-| **`p2l-mcp`** | 面向 AI Agent 的本地 MCP 接入层，与桌面端共享操作接口与原子事务提交 | `p2l mcp` / `p2l-mcp`（[README4AGENT](README4AGENT.md)） | GPL-3.0 |
-| **`p2l-runtime`** | 独立纯 Rust 嵌入运行时：`.p2lrt` 读取、求值、物理、交互、渲染后端与 C 接口 | [`runtime/`](runtime/) · [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) | MIT |
-| **`p2l-player`** | 基于 `p2l-runtime` 的独立轻量跨平台模型预览器（无需 JVM） | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) | MIT |
+| **Editor Core** | Headless core managing artwork layers, deformation primitives, replayable edits, and undo history | `src/.../{document,rig,core,project,history,application}` | GPL-3.0 |
+| **Neutral IR & Compiler** | `RigIR` model, evaluation bridge, and multi-target export framework with structured loss reports | `format-model` · `format-compile` · `format-eval` · `targets/*` | MIT (`targets/{cubism,psd}` code is GPL-3.0; workflows touching Cubism formats must also comply with the [Third-Party Notice](#third-party-formats-and-components-notice)) |
+| **Modifiers & Plugins** | Non-destructive modifier stack, built-in algorithm modules, and multi-language plugin SDK / bridges | `core/modifier` · `algorithms/*` · [`plugin-sdk/`](plugin-sdk/) · [`bridges/`](bridges/comfyui-psd2live-bridge/README.md) | MIT (SDK/API) / GPL-3.0 |
+| **`p2l-desktop`** | Modular desktop 2D rigging & animation editor; includes `p2l companion` single-panel tray mode | `p2l` / `p2l-desktop` / `p2l companion` | GPL-3.0 |
+| **`p2l-cli`** | Headless CLI engine: daemon (`server`), parameterized calls (`call`), offline manual (`help`), and batch export | `p2l` / `p2l-cli` | GPL-3.0 |
+| **`p2l-mcp`** | Local MCP interface for AI Agents sharing the desktop operation contract and atomic commits | `p2l mcp` / `p2l-mcp` ([README4AGENT](README4AGENT.md)) | GPL-3.0 |
+| **`p2l-runtime`** | Standalone pure-Rust runtime: `.p2lrt` loading, evaluation, physics, interaction, render backends, and C API | [`runtime/`](runtime/) · [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) | MIT |
+| **`p2l-player`** | Standalone lightweight cross-platform model viewer built on `p2l-runtime` (no JVM required) | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) | MIT |
 
 ---
 
-## 桌面编辑器
+## Desktop Editor
 
-独立完整的 2D 绑定与动画工作台（入口 `p2l` / `p2l-desktop`），将画布、层级树、流线网格、纹理预算、修改器栈、图层表、参数面板、素材库、动画与表情、摆锤物理、纹理集、布料模拟、日志、逻辑图与时间轴拆分为 22 个可自由停靠或独立拆窗的模块：
+A standalone 2D rigging and animation workbench (`p2l` / `p2l-desktop`) organizing canvas, hierarchy tree, streamline meshing, texture budget, modifier stack, layer table, parameter pads, material library, motions & expressions, pendulum physics, texture atlas, cloth simulation, logs, logic graph, and timeline into 22 freely dockable or detachable modules:
 
 <div align="center">
-<img src="docs/imgs/readme/editor-modules-exploded.webp" alt="PSD2Live 桌面编辑器 16 个核心实机面板：工作区侧栏、层级树、流线网格、纹理预算、默认绑定画布、修改器栈、图层表、参数滑块、素材库、动画与表情、摆锤物理、纹理集、布料模拟、日志、逻辑节点图与多轨时间轴" width="960">
+<img src="docs/imgs/readme/editor-modules-exploded.webp" alt="PSD2Live desktop editor 16 core panels: workspace rail, hierarchy tree, streamline mesh, texture budget, default rigging canvas, modifier stack, layers table, parameter sliders, materials, motions and expressions, physics, texture atlas, cloth simulation, log, logic node graph, and timeline" width="960">
 </div>
 
-- **素材导入与内建绘画**：支持从空画布、单图/多图、SVG、分层 PSD 或 `.cmo3` 起步；随时拖入新部件与姿态参考图，内置画笔、选区、描边与纹理增强。
-- **完整的变形与动画工具**：覆盖网格拓扑编辑与贝塞尔分割、软选择与变形笔刷、弯曲/旋转变形器、多维参数与混合形、正反相遮罩与前后景深分层、摆锤物理、原生骨骼与形变影响、布料模拟及多轨曲线/口型烘焙动画。
-- **高效画布与交互**：提供对象/元素聚焦、径向饼菜单、自定义快捷键、图片批量替换与 `F1` 内置交互教程。
-- **同库原生 GPU 预览**：编辑画布与预览视口统一由 `p2l-runtime` 原生 GPU 后端驱动，同时支持挂载本地自备的官方运行库进行同屏比对。
+- **Asset Import & Built-in Painting**: Start from a blank canvas, single/multiple images, SVG, layered PSD, or `.cmo3`; drag in new parts and pose references at any time, with built-in brushes, selections, strokes, and texture enhancement.
+- **Complete Deformation & Animation Tools**: Mesh topology editing and Bezier splitting, soft selection and deform brushes, Warp and Rotation deformers, multi-axis parameters and blend shapes, normal/inverted masks and depth splitting, pendulum physics, native bones and deform influences, cloth simulation, and multi-track curve / lip-sync baking.
+- **Focused Canvas Workflow**: Object/element isolation focus, radial pie menus, customizable shortcuts, batch image replacement, and `F1` built-in interactive tutorials.
+- **Shared Native GPU Preview**: Edit and preview viewports render through `p2l-runtime` native GPU backends, with optional side-by-side comparison against a locally supplied official runtime library.
 
 ---
 
-## 修改器与插件
+## Modifiers and Plugins
 
-- **非破坏性修改器与手工共存**：内置流线网格、自动起手、摇摆与布料模拟均作为修改器节点运行；支持在生成结果上直接手工修点（调参重算后手工修正仍保留），定稿时可通过「整洁应用」固化为普通变形器与关键形。
-- **多语言插件扩展**：内置算法与外部插件共用同一套公开契约，支持通过 [`plugin-sdk/`](plugin-sdk/)（Rust / Python / JVM / WebAssembly）或独立进程编写绑定、几何、物理与管线插件（含 [ComfyUI 桥接](bridges/comfyui-psd2live-bridge/README.md)）。
-- **未授信代码隔离**：打开携带内嵌插件的外部工程时，默认仅展示已保存的静态物化结果，不自动执行未获信任的插件代码。
+- **Non-Destructive Modifiers Coexisting with Manual Edits**: Streamline meshing, auto-rigging, swing generation, and cloth simulation run as modifier nodes; manual vertex edits made on top of modifier outputs persist across parameter updates, and **Clean Apply** flattens modifiers into ordinary deformers and keyforms on finalization.
+- **Multi-Language Plugin Extensions**: Built-in algorithms and external plugins share the same public contract via [`plugin-sdk/`](plugin-sdk/) (Rust / Python / JVM / WebAssembly) or external processes for custom rigging, geometry, physics, and pipeline tools (including the [ComfyUI bridge](bridges/comfyui-psd2live-bridge/README.md)).
+- **Untrusted Code Isolation**: Opening external projects carrying embedded plugins displays saved materialized outputs by default without automatically executing untrusted plugin code.
 
 ---
 
-## 无头引擎与 Agent
+## Headless Engine and Agents
 
-桌面、伴侣与无头三种运行形态共用同一套工程命令、参数校验与可回退历史：
+Desktop, Companion, and Headless modes share the exact same project commands, parameter validation, and rollback-capable history:
 
-| 运行形态 | 适用场景 | 接入方式 |
+| Mode | Use Case | Integration |
 | --- | --- | --- |
-| **桌面协同（`p2l-desktop`）** | 创作者边看边改，与外部脚本或 AI 共享实时画布 | 默认监听本地 MCP，可在 **设置 → MCP** 复制配置 |
-| **桌面伴侣（`p2l companion`）** | 自动化主导流程，仅按需弹出预览或单个编辑面板 | 托盘常驻，支持按需呼出单面板与一键展开主窗口 |
-| **纯无头引擎（`p2l-cli` / `p2l-mcp`）** | 服务器、CI、容器与自动化构建管线 | 独立无头便携包或跨平台 JAR，支持软件渲染与原生 Stdio |
+| **Desktop Co-Editing (`p2l-desktop`)** | Author visually while sharing a live canvas with scripts or AI | Listens on local MCP by default; copy config in **Settings → MCP** |
+| **Desktop Companion (`p2l companion`)** | Automation-driven flow popping out only single preview or edit panels on demand | Tray-resident; pops out individual panels or expands the main editor in one click |
+| **Pure Headless (`p2l-cli` / `p2l-mcp`)** | Servers, CI, containers, and automated build pipelines | Standalone headless bundle or cross-platform JAR with software rendering & native Stdio |
 
 ```bash
-p2l server start --daemon                      # 启动后台无头实例
-p2l call project_open --path ./model.psd2live  # 打开工程
-p2l call workspace_overview                    # 查看层级与参数结构
-p2l help search modifier                       # 离线检索操作契约与内置手册
-p2l export model.psd2live --target p2lrt       # 导出目标格式并写出损失报告
-p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
+p2l server start --daemon                      # launch background headless daemon
+p2l call project_open --path ./model.psd2live  # open project
+p2l call workspace_overview                    # inspect hierarchy and parameters
+p2l help search modifier                       # search operation schemas & manual offline
+p2l export model.psd2live --target p2lrt       # export target format + loss report
+p2l-mcp stdio                                  # start native Stdio MCP service
 ```
 
-> PSD2Live 只提供确定、可预检（Dry-run）、可回退的底层编辑与编译能力，本身**不内置建模 Skill、审美策略或图像生成模型**。发行包选型、多进程管理与伴侣弹窗协议详见 [**README4AGENT.md**](README4AGENT.md)。
+> PSD2Live provides deterministic, dry-runnable, rollback-capable editing and compilation primitives only—it **does not bundle modeling skills, aesthetic heuristics, or image-generation models**. See [**README4AGENT.md**](README4AGENT.md) for package selection, multi-process management, and companion window protocols.
 
 ---
 
-## 运行时与预览器
+## Runtime and Viewer
 
-[![p2l-runtime](https://img.shields.io/github/v/release/tsunehimatoi/p2l-runtime?style=flat-square&logo=rust&logoColor=white&label=p2l-runtime%20%C2%B7%20%E8%BF%90%E8%A1%8C%E6%97%B6%20%28MIT%29&labelColor=1f2937&color=ea580c)](https://github.com/tsunehimatoi/p2l-runtime)
-[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%E7%8B%AC%E7%AB%8B%E9%A2%84%E8%A7%88%E5%99%A8%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
+[![p2l-runtime](https://img.shields.io/github/v/release/tsunehimatoi/p2l-runtime?style=flat-square&logo=rust&logoColor=white&label=p2l-runtime%20%C2%B7%20Runtime%20%28MIT%29&labelColor=1f2937&color=ea580c)](https://github.com/tsunehimatoi/p2l-runtime)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20Viewer%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
-运行时体系按格式、核心求值渲染库、可选第三方兼容层、终端预览器与引擎绑定分为独立层次（均以 MIT 许可开放，运行模型不依赖编辑器）：
+The runtime stack separates container format, core evaluation/rendering library, optional third-party host adapter, standalone viewer, and engine bindings into independent MIT-licensed layers (running models requires no editor dependency):
 
-| 层次 | 职责与定位 | 许可与边界 |
+| Layer | Role & Scope | License & Boundary |
 | --- | --- | --- |
-| **`.p2lrt` 模型容器** | 编译后的二进制交付格式：核心变形层之外，原生骨骼蒙皮、实时布料碰撞、逻辑图与动态表面作为可选扩展共存于同一文件 | 开放格式规范，不含编辑期工程状态（编辑仍保存 `.psd2live`） |
-| **`p2l-runtime` 核心库** | [`runtime/`](runtime/) 下的纯 Rust 库与统一 C 接口（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）：实现求值、物理、实时布料、点击测试与逻辑图，内置 Direct3D、Metal、OpenGL / ES、Vulkan 及 CPU 软件光栅（覆盖 18 种混合模式、正反相遮罩与嵌套隔离组）；宿主也可仅取求值几何接入自有渲染器 | MIT，默认构建零外部专有 SDK 依赖（同步发布于 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime)） |
-| **可选 `.moc3` Host 层** | 可选编译特性（默认关闭）：搭配用户自行获取的官方 `Live2DCubismCore` 时，可在桌面、移动与网页端通过同一套接口加载 `.p2lrt` 与 `.moc3` | MIT 净室适配层；不分发官方 SDK，加载 `.moc3` 须遵守[第三方声明](#第三方格式与组件说明notice) |
-| **`p2l-player` 独立预览器** | 独立仓库 [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player)：基于 `p2l-runtime` 的纯 Rust 轻量跨平台预览器（无需 JVM），支持 `.p2lrt` 与 Cubism 模型、透明桌面、置顶、参数滑块与动画播放，视觉风格与 `p2l-desktop` 一致 | MIT，专注日常预览 / 调参 / 动画播放 |
-| **语言绑定与引擎集成** | C / C++、Web（WebAssembly + WebGL）、Godot `P2LCharacter` 节点（[`runtime/godot/`](runtime/godot/)）、C# / .NET 与移动端原生工程绑定 | MIT，详见[多语言绑定](runtime/bindings/README.md) |
+| **`.p2lrt` Model Container** | Compiled binary delivery format: alongside core deformation, native bone skinning, live cloth collision, logic graphs, and dynamic surfaces coexist as optional extension chunks in one file | Open format spec without authoring project state (authoring saves `.psd2live`) |
+| **`p2l-runtime` Core Library** | Pure-Rust library in [`runtime/`](runtime/) with unified C interface ([`p2l_runtime.h`](runtime/include/p2l_runtime.h)): evaluation, physics, live cloth, hit testing, and logic graphs, plus built-in Direct3D, Metal, OpenGL / ES, Vulkan, and CPU software rasterizer (all 18 blend modes, normal/inverted masks, nested isolated groups); hosts can also read evaluated geometry into their own renderer | MIT, zero proprietary SDK dependencies in default builds (mirrored at [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime)) |
+| **Optional `.moc3` Host Layer** | Opt-in build feature (off by default): paired with a user-obtained official `Live2DCubismCore`, loads both `.p2lrt` and `.moc3` across desktop, mobile, and Web through one unified API | MIT clean-room adapter; distributes no official SDK; loading `.moc3` is subject to the [Third-Party Notice](#third-party-formats-and-components-notice) |
+| **`p2l-player` Standalone Viewer** | Standalone repository [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player): pure-Rust lightweight cross-platform viewer built on `p2l-runtime` (no JVM), supporting `.p2lrt` and Cubism models, transparent desktop, always-on-top, parameter sliders, and motion playback with visual styling matching `p2l-desktop` | MIT, focused on everyday preview / parameter tuning / playback |
+| **Bindings & Engine Integration** | C / C++, Web (WebAssembly + WebGL), Godot `P2LCharacter` node ([`runtime/godot/`](runtime/godot/)), C# / .NET, and native mobile bindings | MIT; see [Language Bindings](runtime/bindings/README.md) |
 
 ---
 
-## 导入与导出
+## Import and Export
 
-日常迭代请保存 `.psd2live`（或 `.p2l`）工程。所有导出统一经 `RigIR` 编译并在输出旁生成 `<名称>.<目标>.report.json` 损失报告；按 `Ctrl+G` 导出 Cubism 格式，其余目标在 **文件 → 导出** 或 `p2l export` 中调用：
+Save `.psd2live` (or `.p2l`) projects for ongoing authoring. Every export compiles through `RigIR` and writes a `<name>.<target>.report.json` loss report alongside the output; press `Ctrl+G` for Cubism formats, or use **File → Export** / `p2l export` for other targets:
 
-| 目标 | 输出内容 |
+| Target | Output |
 | --- | --- |
-| **自有应用 / 引擎 / 网页** | `.p2lrt` 运行时模型包，或可直接打开部署的独立 WebGL 播放页面 |
-| **Cubism Editor** | `.cmo3` 工程（含动作时附带配套 `.can3`）；同时支持直接打开既有 `.cmo3` |
-| **Cubism 运行时 / VTube Studio** | `.moc3` + `.model3.json` 文件族；VTube Studio 目标自动生成 `.vtube.json` 映射与热键 |
-| **图片、视频与分层 PSD** | PNG 序列帧、精灵表、GIF；经 FFmpeg 输出 WebM / MOV / MP4 / APNG / WebP；按指定姿势或源图层导出 PSD |
+| **Custom Apps / Engines / Web** | `.p2lrt` runtime bundle, or a ready-to-deploy standalone WebGL player page |
+| **Cubism Editor** | `.cmo3` project (with paired `.can3` when motions exist); also opens existing `.cmo3` files directly |
+| **Cubism Runtime / VTube Studio** | `.moc3` + `.model3.json` bundle; VTube Studio target generates `.vtube.json` mappings and hotkeys |
+| **Images, Video & Layered PSD** | PNG sequences, sprite sheets, GIF; WebM / MOV / MP4 / APNG / WebP via FFmpeg; posed or source-layer PSD |
 
-导出至 `.moc3` / `.cmo3` 时按保真方式分为三档（降级与丢弃项均写入损失报告，完整支持矩阵见[导出目标](docs/zh/spec/EXPORT_TARGETS.md)与文末[第三方声明](#第三方格式与组件说明notice)）：
+Exports to `.moc3` / `.cmo3` fall into three fidelity tiers (lowered or dropped items are recorded in the loss report; see [Export Targets](docs/en/spec/EXPORT_TARGETS.md) and the [Third-Party Notice](#third-party-formats-and-components-notice) below):
 
-| 档位 | 含义 | 涵盖能力 |
+| Tier | Meaning | Covered Capabilities |
 | :---: | --- | --- |
-| **无损** | 目标格式原生支持，或仅作用于编辑期 | 网格、弯曲/旋转变形器、参数、混合形、遮罩、摆锤物理、动作；绘画、拆分与已固化修改器 |
-| **烘焙** | 导出时自动采样烘焙为标准关键形、参数或摆锤 | 原生骨骼与形变影响、布料/头发模拟、摇摆生成、变形路径、几何修改器、自动阴影 |
-| **仅运行时** | 无法静态烘焙，在 `.p2lrt` / `p2l-runtime`、`p2l-player`、Web 与 Godot 中生效 | 遮挡深度点击测试、模型内逻辑图与状态机、实时布料软抓取与碰撞、动态外部纹理表面 |
+| **Lossless** | Supported natively by the target format, or authoring-only | Meshes, Warp/Rotation deformers, parameters, blend shapes, masks, pendulum physics, motions; painting, splitting, and flattened modifiers |
+| **Baked** | Sampled and baked into standard keyforms, parameters, or pendulums on export | Native bones & deform influences, cloth/hair simulation, swing generators, deform paths, geometry modifiers, auto-shadows |
+| **Runtime-Only** | Cannot be statically baked; active in `.p2lrt` / `p2l-runtime`, `p2l-player`, Web, and Godot | Occluded depth hit testing, in-model logic graphs & state machines, live cloth soft-grabbing & collision, dynamic external texture surfaces |
 
 ---
 
-## 能力演示与一致性验证
+## Demos and Conformance
 
 > [!NOTE]
-> 以下角色示例与交互演示均由自动流程直接生成、未经人工精修，仅用于展示管线与运行时能力；在实际制作中，人工介入与精修仍是决定成片质量上限的关键。点击下方条目展开查看：
+> Sample characters and interactive captures below were produced directly by automated pipelines without manual touch-ups solely to illustrate pipeline and runtime behavior; in real production, manual artistry and refinement remain essential to final quality and these demos do not represent the quality ceiling. Click any item below to expand:
 
 <details>
-<summary><b>桌面编辑器专职工作区</b>（动画时间轴 · 逻辑节点图 · 纹理集与显存预算）</summary>
+<summary><b>Dedicated Desktop Workspaces</b> (Animation Timeline · Logic Node Graph · Texture Atlas & VRAM Budget)</summary>
 
 <br>
 
 <table>
 <tr>
-<td width="33.3%" valign="top"><img src="docs/imgs/readme/workspace-animation.webp" alt="动画工作区：多轨关键帧摄影表、曲线与实时预览"><br><sub><b>动画与时间轴</b>：多轨摄影表、曲线录制与音频口型烘焙</sub></td>
-<td width="33.3%" valign="top"><img src="docs/imgs/readme/workspace-logic.webp" alt="逻辑节点图编辑器、状态机与骨骼覆盖"><br><sub><b>逻辑图与状态机</b>：双模式节点图 / 脚本，编译至运行时执行</sub></td>
-<td width="33.3%" valign="top"><img src="docs/imgs/readme/workspace-texture.webp" alt="纹理工作区：纹理集排布与预算面板"><br><sub><b>纹理集与预算</b>：多页图集排布、逐层像素密度与显存估算</sub></td>
+<td width="33.3%" valign="top"><img src="docs/imgs/readme/workspace-animation.webp" alt="Animation workspace: multi-track keyframe dope sheet, curves, and live preview"><br><sub><b>Animation & Timeline</b>: multi-track dope sheet, curve recording, and audio lip-sync baking</sub></td>
+<td width="33.3%" valign="top"><img src="docs/imgs/readme/workspace-logic.webp" alt="Logic node graph editor, state machines, and skeleton overlay"><br><sub><b>Logic Graph & State Machines</b>: dual node/script modes compiled for runtime execution</sub></td>
+<td width="33.3%" valign="top"><img src="docs/imgs/readme/workspace-texture.webp" alt="Texture workspace: atlas layout and memory budget panel"><br><sub><b>Texture Atlas & Budgets</b>: multi-page packing, per-layer pixel density, and VRAM estimates</sub></td>
 </tr>
 </table>
 
 </details>
 
 <details>
-<summary><b>p2l-runtime 实时交互、多端嵌入与 18 种混合合成</b>（动态表面 · 布料抓取 · Web / Godot）</summary>
+<summary><b>p2l-runtime Live Interaction, Cross-Platform Hosts & 18 Blend Modes</b> (Dynamic Surfaces · Cloth Grab · Web / Godot)</summary>
 
 <br>
 
 <table>
 <tr>
-<td width="42%" align="center" valign="middle"><img src="docs/imgs/readme/runtime-interactive.webp" alt="p2l-runtime 运行时综合演示：动态纹理表面映射、实时布料拉扯与碰撞、像素级点击测试与内置逻辑图" width="310"></td>
+<td width="42%" align="center" valign="middle"><img src="docs/imgs/readme/runtime-interactive.webp" alt="p2l-runtime live demo: dynamic external texture surface, live cloth grab and collision, pixel hit testing, and embedded logic" width="310"></td>
 <td width="58%" valign="top">
 
-- **动态外部纹理表面**：外部帧流映射到模型部件，原生参与形变、混合模式、遮罩裁切与 UV 点击回传（如模型内可交互屏幕或瞳孔折射）。
-- **实时布料与碰撞交互**：运行端实时布料求解，支持直接抓取回弹与碰撞体防穿模。
-- **精准拾取与内置逻辑**：像素级 Alpha 遮挡点击测试直连模型内逻辑图与状态机，直接驱动表情、口型与状态流转。
-- **纯 Rust / WASM 单一管线**：单管线完成求值、交互与合成渲染，无外部 DOM 叠加层与额外回读开销。
+- **Dynamic External Texture Surfaces**: Map live external frames onto model parts with native deformation, blend modes, mask clipping, and UV click-back (e.g., interactive in-model screens or eye reflections).
+- **Interactive Cloth & Collision**: Real-time cloth solver supporting direct soft-grab spring-back and collider anti-clipping.
+- **Precise Picking & Embedded Logic**: Pixel-accurate Alpha hit testing wired into in-model logic graphs and state machines to drive expressions, lip-sync, and state transitions.
+- **Single Rust / WASM Pipeline**: Evaluation, interaction, and compositing execute in one pipeline without external DOM overlays or extra readbacks.
 
 </td>
 </tr>
@@ -215,153 +215,153 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="docs/imgs/readme/runtime-web.webp" alt="网页播放器在浏览器中播放示例角色"><br><sub>Web（WebAssembly + WebGL）</sub></td>
-<td width="50%" align="center"><img src="docs/imgs/readme/runtime-godot.webp" alt="Godot 中的 P2LCharacter 节点"><br><sub>Godot 节点（GDExtension）</sub></td>
+<td width="50%" align="center"><img src="docs/imgs/readme/runtime-web.webp" alt="Web player rendering a sample character in the browser"><br><sub>Web (WebAssembly + WebGL)</sub></td>
+<td width="50%" align="center"><img src="docs/imgs/readme/runtime-godot.webp" alt="P2LCharacter node in Godot"><br><sub>Godot Node (GDExtension)</sub></td>
 </tr>
 </table>
 
-![18 种颜色混合模式、正反相遮罩、离屏隔离组与透明度合成跨宿主一致性对比](docs/imgs/readme/runtime-blend.webp)
+![Cross-host consistency across 18 color blend modes, normal/inverted masks, isolated offscreen groups, and alpha compositing](docs/imgs/readme/runtime-blend.webp)
 
 </details>
 
 <details>
-<summary><b>求值与跨格式一致性核验指标</b>（顶点 · 透明度 · 绘制序列 · 颜色 · 物理 · RGBA 合成）</summary>
+<summary><b>Evaluation & Cross-Format Conformance Metrics</b> (Vertices · Opacity · Render Order · Color · Physics · RGBA)</summary>
 
 <br>
 
-编辑器 CPU 求值器、`RigIR` 求值器与 Rust `p2l-runtime`（含 `.p2lrt` 多编码变体、工程 / `.moc3` 往返及可选 Host 链路）在静止姿态、参数极值、随机非关键点（Off-keyform）组合姿态与连续物理步进下按以下指标核对：
+The editor CPU evaluator, `RigIR` evaluator, and Rust `p2l-runtime` (across `.p2lrt` codec variants, project / `.moc3` round-trips, and optional Host paths) are verified across rest poses, parameter extremes, randomized off-keyform poses, and multi-step physics trajectories on the following metrics:
 
-| 指标 | 核验范围 | 精度与一致性 |
+| Metric | Scope Checked | Precision & Consistency |
 | --- | --- | --- |
-| **顶点坐标（`VtxNorm` / `VtxPx`）** | 多层 Warp / Rotation 交叉嵌套、稀疏关键形网格、混合形与限制曲线、格点外推及原生骨骼关键点在随机非关键点姿态下的顶点位置 | 常规画布内姿态 `< 0.01 px`（归一化误差 `≤ 10⁻⁵` 量级；一致性阈值 `≤ 0.02 px` 或单精度 `f32` 参数微扰界） |
-| **不透明度（`Opacity`）** | 普通变形器非钳制累乘、混合形局部 `[0, 1]` 先行钳制、部件关键形范围门控及最终网格输出 | `< 1 × 10⁻⁴`（同精度求值器间 `≤ 10⁻⁶`） |
-| **绘制值与渲染序列（`DrawOrder` / `RenderOrder`）** | 动态绘制顺序插值、混合形独立取整（`floor(v + 0.001)`）、同值树序保持及零透明度离屏隔离组剔除 | 绘制值误差 `< 1 × 10⁻³`；实际渲染序列一致（仅 `1 ULP` 浮点临界平局点除外） |
-| **乘算色与屏幕色（`Color`）** | 变形器、部件与网格的乘算色 / 屏幕色通道插值与级联 | `< 1 × 10⁻⁴` |
-| **物理与动态步进（`Physics` / `Sim`）** | 多段摆锤链在固定与抖动步长下的连续多帧积分；实时布料求解器连续动态轨迹 | 摆锤输出逐帧偏差 `≤ 2 × 10⁻⁵`；独立布料求解器逐帧坐标逐位一致（`0`） |
-| **预乘 RGBA 合成与编码（`RGBA`）** | 18 种颜色混合 × Alpha 混合、正反相遮罩、背面剔除与嵌套离屏隔离组光栅化；未压缩 / deflate / zstd 容器解码 | 运行时光栅与参考光栅逐像素对齐；不同容器编码加载后结构与求值逐位一致 |
+| **Vertex Coordinates (`VtxNorm` / `VtxPx`)** | Multi-level Warp / Rotation cross-nesting, sparse keyform grids, blend shapes & limit curves, lattice extrapolation, and native bone keys at random off-keyform poses | Typical in-canvas poses `< 0.01 px` (normalized error `≤ 10⁻⁵` range; conformance limit `≤ 0.02 px` or `f32` parameter perturbation bound) |
+| **Opacity (`Opacity`)** | Unclamped plain deformer cascades, pre-clamped `[0, 1]` local blend-shape opacity, part keyform-range gating, and final mesh output | `< 1 × 10⁻⁴` (`≤ 10⁻⁶` across same-precision evaluators) |
+| **Draw Value & Render Order (`DrawOrder` / `RenderOrder`)** | Dynamic draw-order interpolation, separate blend-shape flooring (`floor(v + 0.001)`), tree-order tie preservation, and zero-opacity isolated group culling | Draw value delta `< 1 × 10⁻³`; identical sorted render sequence (except `1 ULP` floating-point boundary ties) |
+| **Multiply & Screen Color (`Color`)** | Deformer, part, and mesh multiply / screen color interpolation and cascading | `< 1 × 10⁻⁴` |
+| **Physics & Dynamic Steps (`Physics` / `Sim`)** | Multi-segment pendulum chains over continuous fixed and jittered timesteps; live cloth solver trajectories | Per-frame pendulum output delta `≤ 2 × 10⁻⁵`; standalone cloth solver positions bit-identical (`0`) |
+| **Premultiplied RGBA & Codecs (`RGBA`)** | 18 color blends × alpha blends, normal/inverted masks, backface culling, and nested isolated groups; raw / deflate / zstd container decoding | Pixel-aligned between runtime and reference rasterizers; bit-identical decoded rig structures and poses across container codecs |
 
-核验工具：`RuntimeConformanceTool`、`p2lrt-conformance`、`EvaluatorParityMatrixTest`、`SoftwareRenderParityTest` 与 `CubismParityTool`（规范见[运行时](docs/zh/spec/RUNTIME.md)与[导出目标](docs/zh/spec/EXPORT_TARGETS.md)）。
-
-</details>
-
-<details>
-<summary><b>物理与 2D 布料模拟</b>（烘焙导出 vs. .p2lrt 实时求解）</summary>
-
-<br>
-
-在网格上直接绘制固定点权重与空间碰撞区，驱动头发、裙摆、袖子与丝带自然滞后并回摆：导出 Cubism 时烘焙为标准关键形与摆锤链，在 `.p2lrt` 中由 `p2l-runtime` 实时求解。
-
-![2D 布料与头发模拟对比（自上而下：tml / ds；自左向右：关闭模拟 / 烘焙导出至 Cubism / .p2lrt 实时物理 / 顶点固定权重图）](docs/imgs/readme/sim-strip.webp)
+Verification tools: `RuntimeConformanceTool`, `p2lrt-conformance`, `EvaluatorParityMatrixTest`, `SoftwareRenderParityTest`, and `CubismParityTool` (see [Runtime Spec](docs/en/spec/RUNTIME.md) and [Export Targets](docs/en/spec/EXPORT_TARGETS.md)).
 
 </details>
 
 <details>
-<summary><b>可选辅助：自适应流线网格</b>（低面数轮廓贴合与主干/边带密度预调）</summary>
+<summary><b>Physics & 2D Cloth Simulation</b> (Baked Export vs. .p2lrt Live Solver)</summary>
 
 <br>
 
-流线拓扑引擎结合暗褶中心线、同伦骨架与零裁切外包络，兼顾低面数与复杂轮廓贴合，支持在导入阶段与画布中逐层调节主干预算与多圈轮廓保护边带。
+Paint pin weights and spatial collision zones directly on meshes for natural follow-through on hair, skirts, sleeves, and ribbons: baked into standard keyforms and pendulums on Cubism export, or solved live by `p2l-runtime` in `.p2lrt`.
 
-![自适应流线网格在典型角色部件上的拓扑展示](docs/imgs/readme/mesh-showcase.webp)
-
-![解耦主干预算（50% / 100% / 200%）与多层轮廓保护边带（1 / 2 / 3 圈）对比](docs/imgs/readme/mesh-budgets.webp)
+![2D cloth and hair simulation comparison (top to bottom: tml / ds; left to right: off / baked to Cubism / .p2lrt live physics / vertex pin-weight map)](docs/imgs/readme/sim-strip.webp)
 
 </details>
 
 <details>
-<summary><b>可选辅助：轻量自动起手</b>（快速生成初始框架，手工精修跨重生成保留）</summary>
+<summary><b>Optional Helper: Adaptive Streamline Meshing</b> (Low-Poly Contour Fit & Backbone/Band Density)</summary>
 
 <br>
 
-需要快速搭建基础框架时，导入分层 PSD（自动识别中/英/日/韩图层名）即可生成自适应网格、标准头部九轴转向、五官参数、自动阴影、基础动作与物理；后续手工精修在重新调整参数后依然保留。
+The streamline topology engine combines dark-crease centerlines, homotopic skeletons, and zero-clipping outer envelopes to balance low polygon counts with contour fidelity, supporting per-layer backbone budgets and multi-ring contour guard bands during import and on the canvas.
 
-![头部参数空间九宫格初始姿态演示](docs/imgs/readme/rig-head.webp)
+![Adaptive streamline meshing across representative character parts](docs/imgs/readme/mesh-showcase.webp)
 
-![五官基础表情参数初始变形演示](docs/imgs/readme/rig-face.webp)
+![Decoupled backbone budget (50% / 100% / 200%) and multi-ring contour guard bands (1 / 2 / 3 rings)](docs/imgs/readme/mesh-budgets.webp)
+
+</details>
+
+<details>
+<summary><b>Optional Helper: Lightweight Auto-Rigging</b> (Fast Starting Framework with Replayable Manual Edits)</summary>
+
+<br>
+
+When scaffolding an initial rig quickly, importing a layered PSD (recognizing ZH/EN/JA/KO layer names) generates adaptive meshes, 9-axis head turns, facial parameters, auto-shadows, baseline motions, and physics; subsequent manual edits persist across parameter adjustments.
+
+![9-point head parameter grid baseline poses](docs/imgs/readme/rig-head.webp)
+
+![Baseline facial expression parameter deformations](docs/imgs/readme/rig-face.webp)
 
 </details>
 
 ---
 
-## 下载
+## Download
 
-前往 [Releases](https://github.com/tsunehimatoi/psd2live/releases/latest) 获取最新版本，变更记录见[更新日志](docs/zh/CHANGELOG.md)。
+Get the latest packages from [Releases](https://github.com/tsunehimatoi/psd2live/releases/latest); see [Changelog](docs/en/CHANGELOG.md) for release notes.
 
-| 平台 | 发行包 | 说明 |
+| Platform | Packages | Notes |
 | --- | --- | --- |
-| Windows（x64 / ARM64） | 安装版 EXE、便携版 ZIP、无头便携版 ZIP | 自带运行时；安装器可选注册 `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` 至 `PATH`；视频导出自动识别系统 FFmpeg 或在设置 / `p2l ffmpeg` 中按需安装 |
-| Linux（x86_64 / arm64） | Deb、tar.gz、无头便携版 tar.gz | 自带运行时，支持 X11 与原生 Wayland |
-| macOS | DMG、无头便携版 tar.gz | 自带运行时；未公证构建首次启动请在访达中右键打开 |
-| 跨平台无头包 | `PSD2Live-*-headless.jar` | 需本机 Java 环境，面向服务器、CI 与 Agent 管线 |
+| Windows (x64 / ARM64) | Installer EXE, Portable ZIP, Headless Portable ZIP | Bundled runtime; installer optionally adds `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` to `PATH`; video export detects `PATH` FFmpeg or installs on demand via Settings / `p2l ffmpeg` |
+| Linux (x86_64 / arm64) | Deb, tar.gz, Headless Portable tar.gz | Bundled runtime; supports X11 and native Wayland |
+| macOS | DMG, Headless Portable tar.gz | Bundled runtime; on first launch of unnotarized builds, right-click → Open in Finder |
+| Cross-Platform Headless | `PSD2Live-*-headless.jar` | Requires local Java runtime; for servers, CI, and Agent pipelines |
 
 <details>
-<summary>升级与卸载说明</summary>
+<summary>Upgrade & uninstall notes</summary>
 
-- **升级**：安装到原有目录即可，旧版配置与数据自动迁移。
-- **卸载**：默认保留用户设置与工程文件，可按需选择清除应用数据。
+- **Upgrade**: Install over your existing directory; prior settings and data migrate automatically.
+- **Uninstall**: Preserves user settings and project files by default, with an option to clear app data.
 
 </details>
 
-## 快速开始
+## Quick Start
 
-1. **选择起点**：在开始页选择 **从空画布开始** 自由拼装素材，或 **打开** `.psd2live` / `.p2l` / `.cmo3` / 分层 `.psd`（体验示例可下载 [TML 示例包](https://github.com/tsunehimatoi/psd2live-examples/releases/download/assets-v1/tml-1.0.0.zip)，打开 `tml/psd-input/tml.psd`）。
-2. **引导建项**：导入 PSD 时可选择手动建模或轻量自动起手，并在向导中预调拆分、部位归属与网格密度。
-3. **预览与精修**：在预览视图检查动作、物理与交互效果，回到编辑画布逐项精修网格、权重、修改器与变形器。
-4. **保存与导出**：`Ctrl+S` 保存工程，`Ctrl+G` 导出 `.cmo3` / `.moc3`，或在 **文件 → 导出** 输出 `.p2lrt`、网页与视频。
+1. **Choose a starting point**: Pick **Blank Canvas** on the start screen to assemble assets freely, or **Open** a `.psd2live` / `.p2l` / `.cmo3` / layered `.psd` (for a sample asset, download the [TML sample ZIP](https://github.com/tsunehimatoi/psd2live-examples/releases/download/assets-v1/tml-1.0.0.zip) and open `tml/psd-input/tml.psd`).
+2. **Guided setup**: On PSD import, choose manual modeling or lightweight auto-rigging, and pre-adjust splits, part tags, and mesh density in the wizard.
+3. **Preview & refine**: Check motions, physics, and interaction in Preview, then refine meshes, weights, modifiers, and deformers on the Edit canvas.
+4. **Save & export**: `Ctrl+S` saves the project, `Ctrl+G` exports `.cmo3` / `.moc3`, or use **File → Export** to output `.p2lrt`, Web, and video.
 
-按 `F1` 打开内置交互教程；详细操作见[操作速查](docs/zh/guide/USER_GUIDE.md)与 [PSD 素材规范](docs/zh/spec/PSD_LAYER_SPEC.md)。
+Press `F1` for built-in interactive tutorials; see [User Guide](docs/en/guide/USER_GUIDE.md) and [PSD Layer Spec](docs/en/spec/PSD_LAYER_SPEC.md).
 
-## 从源码构建
+## Build from Source
 
-需要 JDK 25 与仓库自带 Gradle Wrapper；本机安装 Rust 工具链时会自动编译 `p2l-runtime` 原生库（缺失时自动回退至内置 JVM 求值器）。
+Requires JDK 25 and the repository's Gradle Wrapper; when a Rust toolchain is installed locally, `p2l-runtime` compiles automatically (falling back to the built-in JVM evaluator otherwise).
 
 ```bash
-# 启动桌面编辑器（Windows：.\gradlew.bat run 或 run-gui.bat）
+# Launch desktop editor (Windows: .\gradlew.bat run or run-gui.bat)
 ./gradlew run
 
-# 拉取公开示例并从命令行生成 / 导出
+# Fetch public sample and generate / export via CLI
 python tools/examples/fetch.py --case tml
 ./gradlew run --args="--input examples/tml/psd-input/tml.psd --output build/example-output"
 ./gradlew run --args="export model.psd2live --target gif --set clip=Nod"
 
-# 运行测试 / 打包当前平台安装产物
+# Run tests / package installer for current OS
 ./gradlew test
 ./gradlew packageDistributionForCurrentOS
 ```
 
-更多构建参数与模块边界见[开发与命令行](docs/zh/guide/DEVELOPMENT.md)。
+See [Development & CLI](docs/en/guide/DEVELOPMENT.md) for build flags and module boundaries.
 
-## 文档
+## Documentation
 
-- **上手与编辑**：[操作速查](docs/zh/guide/USER_GUIDE.md) · [画布编辑](docs/zh/guide/CANVAS_EDITOR.md) · [素材与 Layout](docs/zh/guide/LAYOUT.md) · [前后分层](docs/zh/guide/DEPTH_SPLIT.md) · [动画与烘焙](docs/zh/guide/ANIMATION.md) · [预设与修改器](docs/zh/guide/MODIFIERS.md)
-- **绑定、模拟与扩展**：[骨骼与姿态](docs/zh/guide/SKELETON.md) · [摇摆生成](docs/zh/guide/SWING.md) · [物理](docs/zh/guide/PHYSICS.md) · [模拟与烘焙](docs/zh/guide/SIMULATION.md) · [MCP 接口](docs/zh/agent/MCP_AUTHORING.md) · [算法插件](docs/zh/guide/ALGORITHM_PLUGINS.md) · [插件开发](docs/zh/guide/PLUGIN_DEVELOPMENT.md)
-- **格式与技术规范**：[PSD 素材规范](docs/zh/spec/PSD_LAYER_SPEC.md) · [变形器与参数](docs/zh/spec/DEFORMER_AND_PARAMETER_SPEC.md) · [导出目标](docs/zh/spec/EXPORT_TARGETS.md) · [运行时](docs/zh/spec/RUNTIME.md) · [`.p2lrt` 格式](docs/zh/spec/P2LRT_V2.md) · [工程格式](docs/zh/spec/PROJECT_FORMAT.md) · [插件协议](docs/zh/spec/ALGORITHM_PLUGIN_PROTOCOL.md)
+- **Getting Started & Editing**: [User Guide](docs/en/guide/USER_GUIDE.md) · [Canvas Editor](docs/en/guide/CANVAS_EDITOR.md) · [Assets & Layout](docs/en/guide/LAYOUT.md) · [Depth Split](docs/en/guide/DEPTH_SPLIT.md) · [Animation & Baking](docs/en/guide/ANIMATION.md) · [Presets & Modifiers](docs/en/guide/MODIFIERS.md)
+- **Rigging, Simulation & Extensions**: [Skeleton & Pose](docs/en/guide/SKELETON.md) · [Swing](docs/en/guide/SWING.md) · [Physics](docs/en/guide/PHYSICS.md) · [Simulation & Baking](docs/en/guide/SIMULATION.md) · [MCP Authoring](docs/en/agent/MCP_AUTHORING.md) · [Algorithm Plugins](docs/en/guide/ALGORITHM_PLUGINS.md) · [Plugin Development](docs/en/guide/PLUGIN_DEVELOPMENT.md)
+- **Formats & Technical Specs**: [PSD Layer Spec](docs/en/spec/PSD_LAYER_SPEC.md) · [Deformers & Parameters](docs/en/spec/DEFORMER_AND_PARAMETER_SPEC.md) · [Export Targets](docs/en/spec/EXPORT_TARGETS.md) · [Runtime](docs/en/spec/RUNTIME.md) · [`.p2lrt` Format](docs/en/spec/P2LRT_V2.md) · [Project Format](docs/en/spec/PROJECT_FORMAT.md) · [Plugin Protocol](docs/en/spec/ALGORITHM_PLUGIN_PROTOCOL.md)
 
-完整索引见[文档目录](docs/README.md)，公开示例见[示例仓库](https://github.com/tsunehimatoi/psd2live-examples)，后续规划见[路线图](docs/zh/ROADMAP.md)。
+Browse the full [Documentation Index](docs/en/README.md), public [Examples Repository](https://github.com/tsunehimatoi/psd2live-examples), and [Roadmap](docs/en/ROADMAP.md).
 
-## 参与贡献
+## Contributing
 
-- **[GitHub Issues](https://github.com/tsunehimatoi/psd2live/issues)**：反馈可复现的软件缺陷、导出或绑定回归（请附系统、复现步骤与日志）。
-- **[GitHub Discussions](https://github.com/tsunehimatoi/psd2live/discussions)**：使用答疑（`Q&A`）、作品展示（`Showcase`）、插件交流（`Plugins & Modifiers`）与方案讨论（`RFCs`）。
-- **推荐贡献方向**：基于 `plugin-sdk` 开发独立算法 / 修改器插件；基于 `p2l-runtime` 编写轻量宿主集成示例；向[示例仓库](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose)投稿开放授权立绘、拓扑基准或改进四语文档。
-- **提交代码**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 并确认 `./gradlew test` 通过；新编辑能力须支持随工程保存与重放。
-- **赞助与捐赠**：如果这个工具帮到了你，欢迎查看[赞助与捐赠](docs/zh/SPONSOR.md)。
+- **[GitHub Issues](https://github.com/tsunehimatoi/psd2live/issues)**: Report reproducible defects or export/rigging regressions (include OS, reproduction steps, and logs).
+- **[GitHub Discussions](https://github.com/tsunehimatoi/psd2live/discussions)**: Usage help (`Q&A`), works (`Showcase`), plugin exchange (`Plugins & Modifiers`), and proposals (`RFCs`).
+- **Ways to Contribute**: Build standalone algorithm/modifier plugins on `plugin-sdk`; write lightweight host integrations on `p2l-runtime`; submit open-licensed artwork or topology benchmarks to the [examples repository](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose), or improve four-language docs.
+- **Submitting Code**: Read [CONTRIBUTING.md](CONTRIBUTING.md) and confirm `./gradlew test` passes; new editing capabilities must support project persistence and replay.
+- **Sponsorship & Donations**: If this tool helps your work, see [Sponsorship & Donations](docs/en/SPONSOR.md).
 
-## 许可
+## License
 
-| 本仓库代码范围 | 开源许可 |
+| Repository Code Scope | Open-Source License |
 | --- | --- |
-| 桌面与无头主程序、外部工作进程与内置算法模块（`algorithm-worker`、`algorithms/*`）、Cubism 与 PSD 目标实现模块（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
-| 中立绑定 IR（`format-model`）、求值桥接（`format-eval`）、编译框架（`format-compile`）、算法契约（`algorithm-api`）、插件 SDK（`plugin-sdk/`）、开放导出目标（`targets/runtime`、`targets/web`、`targets/raster` 等 MIT 目标模块）、Rust 运行时 `runtime/`（含 `runtime/godot/`） | MIT，可独立复用 |
+| Desktop & headless main application, external worker & built-in algorithm modules (`algorithm-worker`, `algorithms/*`), Cubism and PSD target modules (`targets/cubism`, `targets/psd`) | [GPL-3.0](LICENSE) |
+| Neutral rig IR (`format-model`), evaluation bridge (`format-eval`), compilation framework (`format-compile`), algorithm API (`algorithm-api`), plugin SDK (`plugin-sdk/`), open export targets (`targets/runtime`, `targets/web`, `targets/raster`, and other MIT target modules), Rust runtime `runtime/` (incl. `runtime/godot/`) | MIT, reusable standalone |
 
-应用整体源码以 GPL-3.0 发布，各模块边界详见对应 `LICENSE`、[导出目标规范](docs/zh/spec/EXPORT_TARGETS.md)与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。请注意：上表仅代表本仓库自身代码的开源许可；凡工作流中涉及第三方专有格式、官方编辑器或官方 SDK 的，须另行遵守下述第三方条款。
+The combined application source is released under GPL-3.0; see each module's `LICENSE`, [Export Targets](docs/en/spec/EXPORT_TARGETS.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Note: the table above covers only the open-source licenses of code in this repository; any workflow involving third-party proprietary formats, the official editor, or official SDKs is additionally subject to the third-party terms below.
 
-### 第三方格式与组件说明（Notice）
+### Third-Party Formats and Components (Notice)
 
-本项目为独立开源软件，与 Live2D Inc. 无任何隶属、赞助、背书或授权关系。本仓库及全部发行包不包含、亦不分发任何 Live2D Cubism SDK 二进制文件、头文件或专有代码。`Live2D`、`Cubism`、`.cmo3`、`.moc3` 及相关名称与标识为 Live2D Inc. 的商标或注册商标，仅用于客观说明格式互通性。
+This project is independent open-source software with no affiliation, sponsorship, endorsement, or authorization from Live2D Inc. Neither this repository nor any release package contains or distributes Live2D Cubism SDK binaries, headers, or proprietary code. `Live2D`, `Cubism`, `.cmo3`, `.moc3`, and related names and marks are trademarks or registered trademarks of Live2D Inc., referenced solely to describe format interoperability.
 
-本项目不授予、不豁免亦不替代任何第三方软件或商业发行许可。凡制作、集成或分发的任一环节涉及 Live2D 软件、SDK 或专有格式的，用户须自行通过官方渠道获取组件并遵守 Live2D Inc. 的适用协议与 EULA（本地配置见[外部 SDK 配置说明](docs/zh/guide/EXTERNAL_SDK_SETUP.md)）：
+This project does not grant, waive, or supersede any third-party software or commercial publication license. Whenever any stage of authoring, integration, or distribution involves Live2D software, SDKs, or proprietary formats, users must obtain components through official channels and comply with Live2D Inc.'s applicable licenses and EULAs (see [External SDK Setup](docs/en/guide/EXTERNAL_SDK_SETUP.md) for local configuration):
 
-- `PSD → PSD2Live → .p2lrt`（`p2l-runtime` 与导出模块为 MIT 许可，不涉及 Live2D 协议）
-- `PSD → PSD2Live → .moc3`（搭配用户自备 Cubism Core 运行时，须遵守官方 **Cubism SDK 许可、商业发行协议（Publication License）及 EULA**）
-- `… → .cmo3 → Live2D Cubism Editor → …`（凡任一环节经由官方编辑器处理，无论最终输出何种格式，均须遵守 **Live2D Cubism Editor EULA**）
+- `PSD → PSD2Live → .p2lrt` (`p2l-runtime` and exporter modules are MIT-licensed; no Live2D agreements implicated)
+- `PSD → PSD2Live → .moc3` (paired with a user-supplied Cubism Core runtime; subject to the official **Cubism SDK License, Publication License, and EULA**)
+- `… → .cmo3 → Live2D Cubism Editor → …` (whenever processed through the official editor at any stage, subject to the **Live2D Cubism Editor EULA** regardless of final output format)

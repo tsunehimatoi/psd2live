@@ -4,7 +4,7 @@
 
 # 赞助与捐赠
 
-[项目首页](../../README.md) · [文档目录](../README.md) · [路线图](ROADMAP.md)
+[项目首页](../../README.zh.md) · [文档目录](../README.md) · [路线图](ROADMAP.md)
 
 非常感谢大家一直以来的使用、反馈与关注，也特别感谢参与过代码、文档和问题排查的各位[贡献者](https://github.com/tsunehimatoi/psd2live/graphs/contributors)。PSD2Live 目前主要由我在业余时间维护，如果这个工具帮到了你，欢迎通过以下方式自愿支持：
 

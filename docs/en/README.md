@@ -3,7 +3,7 @@
 
 # Documentation
 
-[Project Home](../../README.en.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Sponsorship](SPONSOR.md)
+[Project Home](../../README.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Sponsorship](SPONSOR.md)
 
 To learn the UI hands-on, start with the in-app **Tutorial** under Help (`F1`): 18 lessons on the beginner track and 13 lessons on the Cubism-experienced track. Use the documents below as a reference for workflows, formats, and interfaces.
 

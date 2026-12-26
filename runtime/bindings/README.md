@@ -1,8 +1,11 @@
+<!-- lang: en zh ja ko -->
+<p align="right"><sub><strong>English</strong> · <a href="README.zh.md">中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></sub></p>
+
 # Using `p2l-runtime` from Other Languages and Platforms
 
-`p2l-runtime` is the MIT-licensed playback core of the [PSD2Live](../../README.md) ecosystem (`p2l-desktop`, `p2l-cli` / `p2l-mcp`, `p2l-runtime`, and the standalone lightweight viewer [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)). It exposes one backward-compatible **C ABI 1.8** in `include/p2l_runtime.h`. All paths and commands below are relative to the `runtime/` directory.
+`p2l-runtime` is the MIT-licensed playback core of the [PSD2Live](https://github.com/tsunehimatoi/psd2live) ecosystem (`p2l-desktop`, `p2l-cli` / `p2l-mcp`, `p2l-runtime`, and the standalone lightweight viewer [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)). It exposes one backward-compatible **C ABI 1.8** in `include/p2l_runtime.h`. All paths and commands below are relative to the `runtime/` directory (or the `p2l-runtime` repository root).
 
-Build the library with `cargo build --release` in `runtime/` (`p2l_runtime.dll` / `libp2l_runtime.so` / `libp2l_runtime.dylib`, plus a static library). Check `P2L_ABI_COMPATIBLE(p2l_abi_version())` at startup, then either:
+Build the library with `cargo build --release` (`p2l_runtime.dll` / `libp2l_runtime.so` / `libp2l_runtime.dylib`, plus a static library). Check `P2L_ABI_COMPATIBLE(p2l_abi_version())` at startup, then either:
 - Render directly with the built-in hardware-accelerated GPU backends (`p2l_gpu_*`: **Direct3D 12**, **Direct3D 11**, **Metal** on macOS & iOS, **OpenGL 3.3 Core / OpenGL ES 3.0**, **Vulkan 1.1+**) or the built-in software renderer (`p2l_render`), or
 - Draw meshes yourself in any engine following the compositing rules at the top of `include/p2l_runtime.h`.
 
@@ -32,14 +35,13 @@ $env:CUBISM_SDK_ROOT = "$PWD\.cubism-sdk"
 cargo build --release --features cubism-sdk
 ```
 
-See [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) for third-party format and licensing notices.
+See [THIRD_PARTY_NOTICES.md](https://github.com/tsunehimatoi/psd2live/blob/master/THIRD_PARTY_NOTICES.md) for third-party format and licensing notices.
 
 ## C and C++ (and Unreal)
 
 `examples/c/render_example.c` registers a custom allocator and logger, loads a rig through a shared model (`.p2lrt`, `.moc3`, or `.model3.json`), plays a clip for one second, and writes the software renderer's frame to a BMP. `examples/c/build_example.bat` builds it as both C and C++ with MSVC (`/W4 /WX`) against `target/release/p2l_runtime.dll.lib`:
 
 ```powershell
-# Run from runtime/
 examples\c\build_example.bat
 examples\c\render_example_c.exe model.p2lrt frame.bmp 512
 ```
@@ -50,7 +52,7 @@ An Unreal Engine module integrates the same header and library as a third-party 
 
 `bindings/csharp/P2lNative.cs` declares every P/Invoke entry point; it is generated from `include/p2l_runtime.h` by `bindings/csharp/generate.py`, and `cargo test` fails if it falls out of sync. `bindings/csharp/P2l.cs` adds string helpers and `P2lRig`, a self-freeing handle supporting both in-memory bytes and file paths (`.p2lrt`, `.model3.json`, `.moc3`, `.zip`). `bindings/csharp/Smoke.cs` resolves every entry point (`Marshal.Prelink`) and loads, plays, and renders a rig.
 
-With the Visual Studio Build Tools Roslyn compiler (from `runtime/`):
+With the Visual Studio Build Tools Roslyn compiler:
 
 ```powershell
 csc /langversion:6 /platform:x64 /out:Smoke.exe bindings\csharp\P2lNative.cs bindings\csharp\P2l.cs bindings\csharp\Smoke.cs
@@ -69,7 +71,6 @@ For Unity:
 `build_android.sh` builds `libp2l_runtime.so` for `arm64-v8a`, `armeabi-v7a`, and `x86_64` with the NDK's clang into `target/android/<abi>/` (Unity: `Assets/Plugins/Android/libs/<abi>/`; Android apps: `jniLibs/<abi>/`):
 
 ```bash
-# Run from runtime/
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ANDROID_NDK_HOME=/path/to/ndk ./build_android.sh
 ```
@@ -79,4 +80,4 @@ ANDROID_NDK_HOME=/path/to/ndk ./build_android.sh
 
 ## WebAssembly and Godot
 
-The web player (`targets/web`) and the Godot 4 node (`runtime/godot`) ship with PSD2Live. See the runtime specification: [中文](../../docs/zh/spec/RUNTIME.md) · [English](../../docs/en/spec/RUNTIME.md) · [한국어](../../docs/ko/spec/RUNTIME.md) · [日本語](../../docs/ja/spec/RUNTIME.md).
+The web player (`web/` / `targets/web`) and the Godot 4 node ([`godot/README.md`](../godot/README.md)) ship with `p2l-runtime`. See the runtime specification: [中文](https://github.com/tsunehimatoi/psd2live/blob/master/docs/zh/spec/RUNTIME.md) · [English](https://github.com/tsunehimatoi/psd2live/blob/master/docs/en/spec/RUNTIME.md) · [한국어](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ko/spec/RUNTIME.md) · [日本語](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ja/spec/RUNTIME.md).

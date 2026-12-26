@@ -1,5 +1,5 @@
-<!-- lang: zh en ko ja -->
-<p align="right"><sub><a href="README.md">中文</a> · <a href="README.en.md">English</a> · <strong>한국어</strong> · <a href="README.ja.md">日本語</a></sub></p>
+<!-- lang: en zh ja ko -->
+<p align="right"><sub><a href="README.md">English</a> · <a href="README.zh.md">中文</a> · <a href="README.ja.md">日本語</a> · <strong>한국어</strong></sub></p>
 
 # <img src="docs/branding/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; PSD2Live
 
@@ -19,7 +19,7 @@
 | 대상 | 권장 진입점 | 바로가기 |
 | --- | --- | --- |
 | **창작자** | `p2l-desktop`으로 2D 리깅, 천 시뮬레이션, 로직 그래프, 애니메이션을 다듬고 필요 시 가벼운 자동 초기 세팅 보조 활용 | [다운로드](#다운로드) · [빠른 시작](#빠른-시작) · [데스크톱 편집기](#데스크톱-편집기) · [기능 데모](#기능-데모-및-일치성-검증) |
-| **앱 · 엔진 개발자** | MIT 라이선스 `p2l-runtime` 임베드, `p2l-player`로 모델 확인, 또는 중립 `RigIR`에서 다중 대상 컴파일 | [전체 구성](#전체-구성-및-아키텍처) · [런타임 및 뷰어](#런타임-및-뷰어) · [가져오기 및 내보내기](#가져오기-및-내보내기) · [바인딩](runtime/bindings/README.md) |
+| **앱 · 엔진 개발자** | MIT 라이선스 `p2l-runtime` 임베드, `p2l-player`로 모델 확인, 또는 중립 `RigIR`에서 다중 대상 컴파일 | [전체 구성](#전체-구성-및-아키텍처) · [런타임 및 뷰어](#런타임-및-뷰어) · [가져오기 및 내보내기](#가져오기-및-내보내기) · [바인딩](runtime/bindings/README.ko.md) |
 | **AI · 배치 자동화** | `p2l-cli`, `p2l-mcp` 또는 `p2l companion`으로 헤드리스 코어 엔진과 롤백 가능한 편집 히스토리 구동 | [헤드리스 엔진 및 Agent](#헤드리스-엔진-및-agent) · [**README4AGENT.md**](README4AGENT.md) |
 | **플러그인 개발 · 기여** | `plugin-sdk` 기반 알고리즘/모디파이어 플러그인 작성, 외부 이미지 파이프라인 연결 또는 소스 빌드 | [모디파이어 및 플러그인](#모디파이어-및-플러그인) · [`plugin-sdk/`](plugin-sdk/) · [소스에서 빌드](#소스에서-빌드) |
 
@@ -149,7 +149,7 @@ p2l-mcp stdio                                  # 네이티브 Stdio MCP 서비�
 | **`p2l-runtime` 코어 라이브러리** | [`runtime/`](runtime/)의 순수 Rust 라이브러리 및 통합 C 인터페이스([`p2l_runtime.h`](runtime/include/p2l_runtime.h)): 평가, 물리, 실시간 천, 히트 테스트, 로직 그래프 구현과 함께 Direct3D, Metal, OpenGL / ES, Vulkan 및 CPU 소프트웨어 래스터라이저 내장(18종 블렌드, 정/역마스크, 중첩 격리 그룹 지원); 평가 지오메트리만 자체 렌더러로 전달 가능 | MIT, 기본 빌드 시 외부 독점 SDK 의존성 제로([`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime)에 동기화 배포) |
 | **선택형 `.moc3` Host 계층** | 선택형 컴파일 기능(기본 비활성): 사용자가 직접 확보한 공식 `Live2DCubismCore`와 결합 시 데스크톱, 모바일, 웹에서 동일한 인터페이스로 `.p2lrt`와 `.moc3` 로드 가능 | MIT 클린룸 어댑터; 공식 SDK 미배포, `.moc3` 로드 시 [제3자 안내](#제3자-포맷-및-구성-요소-안내-notice) 준수 필요 |
 | **`p2l-player` 독립 뷰어** | 독립 저장소 [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player): `p2l-runtime` 기반 순수 Rust 경량 크로스 플랫폼 뷰어(JVM 불필요)로 `.p2lrt`와 Cubism 모델, 투명 데스크톱, 항상 위 고정, 파라미터 슬라이더, 모션 재생을 지원하며 `p2l-desktop`과 일관된 시각 스타일 제공 | MIT, 일상 프리뷰 / 파라미터 조절 / 애니메이션 재생에 집중 |
-| **언어 바인딩 및 엔진 연동** | C / C++, Web(WebAssembly + WebGL), Godot `P2LCharacter` 노드([`runtime/godot/`](runtime/godot/)), C# / .NET 및 모바일 네이티브 바인딩 | MIT, 자세한 내용은 [다국어 바인딩](runtime/bindings/README.md) 참고 |
+| **언어 바인딩 및 엔진 연동** | C / C++, Web(WebAssembly + WebGL), Godot `P2LCharacter` 노드([`runtime/godot/`](runtime/godot/)), C# / .NET 및 모바일 네이티브 바인딩 | MIT, 자세한 내용은 [다국어 바인딩](runtime/bindings/README.ko.md) 참고 |
 
 ---
 

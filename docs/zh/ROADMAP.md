@@ -3,7 +3,7 @@
 
 # 路线图
 
-[项目首页](../../README.md) · [文档目录](../README.md) · [更新日志](CHANGELOG.md)
+[项目首页](../../README.zh.md) · [文档目录](../README.md) · [更新日志](CHANGELOG.md)
 
 本页只记录后续规划方向，不承诺排期。已完成的能力会移出本页并记入[更新日志](CHANGELOG.md)。
 
