@@ -425,6 +425,12 @@ class MouthLayersTest {
 		assertTrue(!MouthLipLayers.needsOutline(listOf(singleCavity, secondSwap)))
 	}
 
+	@Test fun aTongueWithAClosedPosePrefixDoesNotSuppressTheCavityOutline() {
+		val cavity = drawn("cavity", 12, 18, 52, 42)
+		val tongue = LayerClassifier.classify(drawn("mouth closed tongue", 18, 31, 46, 40).source, 1)
+		assertEquals(listOf(cavity), MouthLipLayers.outlineOwners(listOf(cavity, tongue)))
+	}
+
 	@Test fun authoredLipMaterialsPreventOutlinesEvenWithoutAnIndependentLine() {
 		val cavity = drawn("cavity", 12, 18, 52, 42)
 		for (role in FittedMouth.LIPS + PartRole.CLOSED_LINE) {

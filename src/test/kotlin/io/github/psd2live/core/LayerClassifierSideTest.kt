@@ -20,6 +20,18 @@ class LayerClassifierSideTest {
 		assertEquals(SemanticTag.TOOTH_T, LayerClassifier.classify("mouth open upper teeth").tag)
 		assertEquals(SemanticTag.MOUTH_OPEN, LayerClassifier.classify("mouth open").tag)
 	}
+	@Test fun closedMouthPosesKeepNamedTeethAndTongue() {
+		val tongue = LayerClassifier.classify("mouth closed tongue_L_2")
+		assertEquals(SemanticTag.TONGUE, tongue.tag)
+		assertEquals(Side.LEFT, tongue.side)
+		assertEquals(2, tongue.variant)
+		assertEquals(SemanticTag.TOOTH_T, LayerClassifier.classify("mouth closed upper teeth").tag)
+		assertEquals(SemanticTag.TOOTH_B, LayerClassifier.classify("closed mouth lower teeth").tag)
+		assertEquals(SemanticTag.TONGUE, LayerClassifier.classify("mouth_closed_tongue").tag)
+		assertEquals(SemanticTag.TONGUE, LayerClassifier.classify("mouth-closed-tongue").tag)
+		assertEquals(SemanticTag.MOUTH, LayerClassifier.classify("closed mouth upper lip").tag)
+		assertEquals(SemanticTag.UNKNOWN, LayerClassifier.classifyArtwork("Layer 9", "closed mouth").tag)
+	}
 	@Test fun closedDescriptorsIdentifyAlternateMouthDrawingsWithoutChangingOtherParts() {
 		for (name in listOf("mouth closed line", "closed mouth", "闭合嘴线", "嘴唇閉合", "嘴巴 合拢")) {
 			assertEquals(SemanticTag.MOUTH_CLOSE, LayerClassifier.classify(name).tag, name)
