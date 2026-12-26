@@ -1,27 +1,20 @@
-<div align="center">
-
 <!-- lang: zh en ko ja -->
-<sub>**中文** · [English](README.en.md) · [한국어](README.ko.md) · [日本語](README.ja.md)</sub>
+<p align="right"><sub><strong>中文</strong> · <a href="README.en.md">English</a> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a></sub></p>
 
-# PSD2Live
+# <img src="docs/branding/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; PSD2Live
 
-**自由开源的 2D 绑定与动画套件**<br>
-为创作者、AI 与开发者提供开放完整的底层能力<br>
-既可在桌面编辑器中独立创作、辅以轻量的自动起手<br>
-也可通过无头引擎接入 Agent 管线、以开源运行时嵌入应用与渲染宿主，并兼容 Cubism 生态
+**自由开源的 2D 绑定与动画套件** —— 为创作者、AI 与开发者提供开放完整的底层能力。既可在桌面编辑器中独立创作、按需辅以轻量自动起手，也可通过无头引擎接入 Agent 管线、以开源运行时嵌入应用与渲染宿主，并兼容 Cubism 生态。
 
 [![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?style=flat-square&label=%E7%89%88%E6%9C%AC&labelColor=1f2937&color=2563eb)](https://github.com/tsunehimatoi/psd2live/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/tsunehimatoi/psd2live/total?style=flat-square&label=%E4%B8%8B%E8%BD%BD&labelColor=1f2937&color=059669)](https://github.com/tsunehimatoi/psd2live/releases)
 [![Stars](https://img.shields.io/github/stars/tsunehimatoi/psd2live?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/tsunehimatoi/psd2live/stargazers)
-[![License](https://img.shields.io/badge/GPL--3.0%20%2F%20MIT-475569?style=flat-square&label=%E8%AE%B8%E5%8F%AF&labelColor=1f2937)](#许可)
+[![License](https://img.shields.io/badge/GPL--3.0%20%2F%20MIT-475569?style=flat-square&label=%E8%AE%B8%E5%8F%AF&labelColor=1f2937)](#许可)<br>
+[![p2l-runtime](https://img.shields.io/github/v/release/tsunehimatoi/p2l-runtime?style=flat-square&logo=rust&logoColor=white&label=p2l-runtime%20%C2%B7%20%E8%BF%90%E8%A1%8C%E6%97%B6%20%28MIT%29&labelColor=1f2937&color=ea580c)](https://github.com/tsunehimatoi/p2l-runtime)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%E7%8B%AC%E7%AB%8B%E9%A2%84%E8%A7%88%E5%99%A8%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
-[**下载**](https://github.com/tsunehimatoi/psd2live/releases/latest) &nbsp;·&nbsp; [快速开始](#快速开始) &nbsp;·&nbsp; [体系总览](#体系总览) &nbsp;·&nbsp; [文档](#文档) &nbsp;·&nbsp; [更新日志](docs/zh/CHANGELOG.md) &nbsp;·&nbsp; [讨论区](https://github.com/tsunehimatoi/psd2live/discussions) &nbsp;·&nbsp; [**README4AGENT**](README4AGENT.md)
+[**下载**](https://github.com/tsunehimatoi/psd2live/releases/latest) &nbsp;·&nbsp; [快速开始](#快速开始) &nbsp;·&nbsp; [体系总览](#体系总览) &nbsp;·&nbsp; [运行时与预览器](#运行时与预览器) &nbsp;·&nbsp; [文档](#文档) &nbsp;·&nbsp; [更新日志](docs/zh/CHANGELOG.md) &nbsp;·&nbsp; [讨论区](https://github.com/tsunehimatoi/psd2live/discussions) &nbsp;·&nbsp; [**README4AGENT**](README4AGENT.md)
 
-<br>
-
-<img src="docs/imgs/readme/workspace-edit.webp" alt="PSD2Live 桌面编辑器：实时画布与遮罩关系预览、带部件缩略图的层级树、非破坏性修改器栈与二维参数面板" width="900">
-
-</div>
+<img src="docs/imgs/readme/workspace-edit.webp" alt="PSD2Live 桌面编辑器：实时画布与遮罩关系预览、带部件缩略图的层级树、非破坏性修改器栈与二维参数面板" width="100%">
 
 | 面向 | 推荐入口 | 跳转 |
 | --- | --- | --- |
@@ -144,6 +137,9 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 ---
 
 ## 运行时与预览器
+
+[![p2l-runtime](https://img.shields.io/github/v/release/tsunehimatoi/p2l-runtime?style=flat-square&logo=rust&logoColor=white&label=p2l-runtime%20%C2%B7%20%E8%BF%90%E8%A1%8C%E6%97%B6%20%28MIT%29&labelColor=1f2937&color=ea580c)](https://github.com/tsunehimatoi/p2l-runtime)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%E7%8B%AC%E7%AB%8B%E9%A2%84%E8%A7%88%E5%99%A8%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
 运行时体系按格式、核心求值渲染库、可选第三方兼容层、终端预览器与引擎绑定分为独立层次（均以 MIT 许可开放，运行模型不依赖编辑器）：
 

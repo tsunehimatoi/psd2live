@@ -1,27 +1,20 @@
-<div align="center">
-
 <!-- lang: zh en ko ja -->
-<sub>[中文](README.md) · [English](README.en.md) · **한국어** · [日本語](README.ja.md)</sub>
+<p align="right"><sub><a href="README.md">中文</a> · <a href="README.en.md">English</a> · <strong>한국어</strong> · <a href="README.ja.md">日本語</a></sub></p>
 
-# PSD2Live
+# <img src="docs/branding/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; PSD2Live
 
-**자유 오픈소스 2D 리깅 & 애니메이션 스위트**<br>
-창작자, AI, 개발자를 위한 개방적이고 완전한 기반 역량 제공<br>
-가벼운 자동 초기 세팅을 곁들여 데스크톱 에디터에서 단독 제작하거나,<br>
-헤드리스 엔진으로 Agent 파이프라인에 연결하고 오픈 런타임을 앱 및 렌더링 호스트에 임베드 가능 — Cubism 생태계 호환
+**자유 오픈소스 2D 리깅 & 애니메이션 스위트** — 창작자, AI, 개발자를 위한 개방적이고 완전한 기반 역량을 제공합니다. 가벼운 자동 초기 세팅을 곁들여 데스크톱 에디터에서 단독 제작하거나, 헤드리스 엔진으로 Agent 파이프라인에 연결하고 오픈 런타임을 앱 및 렌더링 호스트에 임베드할 수 있으며 Cubism 생태계와 호환됩니다.
 
 [![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?style=flat-square&label=%EB%A6%B4%EB%A6%AC%EC%8A%A4&labelColor=1f2937&color=2563eb)](https://github.com/tsunehimatoi/psd2live/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/tsunehimatoi/psd2live/total?style=flat-square&label=%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C&labelColor=1f2937&color=059669)](https://github.com/tsunehimatoi/psd2live/releases)
 [![Stars](https://img.shields.io/github/stars/tsunehimatoi/psd2live?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/tsunehimatoi/psd2live/stargazers)
-[![License](https://img.shields.io/badge/GPL--3.0%20%2F%20MIT-475569?style=flat-square&label=%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4&labelColor=1f2937)](#라이선스)
+[![License](https://img.shields.io/badge/GPL--3.0%20%2F%20MIT-475569?style=flat-square&label=%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4&labelColor=1f2937)](#라이선스)<br>
+[![p2l-runtime](https://img.shields.io/github/v/release/tsunehimatoi/p2l-runtime?style=flat-square&logo=rust&logoColor=white&label=p2l-runtime%20%C2%B7%20%EB%9F%B0%ED%83%80%EC%9E%84%20%28MIT%29&labelColor=1f2937&color=ea580c)](https://github.com/tsunehimatoi/p2l-runtime)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%EB%B7%B0%EC%96%B4%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
-[**다운로드**](https://github.com/tsunehimatoi/psd2live/releases/latest) &nbsp;·&nbsp; [빠른 시작](#빠른-시작) &nbsp;·&nbsp; [전체 구성](#전체-구성-및-아키텍처) &nbsp;·&nbsp; [문서](#문서) &nbsp;·&nbsp; [변경 이력](docs/ko/CHANGELOG.md) &nbsp;·&nbsp; [Discussions](https://github.com/tsunehimatoi/psd2live/discussions) &nbsp;·&nbsp; [**README4AGENT**](README4AGENT.md)
+[**다운로드**](https://github.com/tsunehimatoi/psd2live/releases/latest) &nbsp;·&nbsp; [빠른 시작](#빠른-시작) &nbsp;·&nbsp; [전체 구성](#전체-구성-및-아키텍처) &nbsp;·&nbsp; [런타임 및 뷰어](#런타임-및-뷰어) &nbsp;·&nbsp; [문서](#문서) &nbsp;·&nbsp; [변경 이력](docs/ko/CHANGELOG.md) &nbsp;·&nbsp; [Discussions](https://github.com/tsunehimatoi/psd2live/discussions) &nbsp;·&nbsp; [**README4AGENT**](README4AGENT.md)
 
-<br>
-
-<img src="docs/imgs/readme/workspace-edit.webp" alt="PSD2Live 데스크톱 편집기: 실시간 캔버스 및 마스크 관계 미리보기, 썸네일이 포함된 계층 트리, 비파괴 모디파이어 스택, 2D 파라미터 패널" width="900">
-
-</div>
+<img src="docs/imgs/readme/workspace-edit.webp" alt="PSD2Live 데스크톱 편집기: 실시간 캔버스 및 마스크 관계 미리보기, 썸네일이 포함된 계층 트리, 비파괴 모디파이어 스택, 2D 파라미터 패널" width="100%">
 
 | 대상 | 권장 진입점 | 바로가기 |
 | --- | --- | --- |
@@ -144,6 +137,9 @@ p2l-mcp stdio                                  # 네이티브 Stdio MCP 서비�
 ---
 
 ## 런타임 및 뷰어
+
+[![p2l-runtime](https://img.shields.io/github/v/release/tsunehimatoi/p2l-runtime?style=flat-square&logo=rust&logoColor=white&label=p2l-runtime%20%C2%B7%20%EB%9F%B0%ED%83%80%EC%9E%84%20%28MIT%29&labelColor=1f2937&color=ea580c)](https://github.com/tsunehimatoi/p2l-runtime)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%EB%B7%B0%EC%96%B4%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
 런타임 체계는 컨테이너 포맷, 코어 평가/렌더링 라이브러리, 선택형 제3자 호환 계층, 독립 뷰어, 엔진 바인딩의 독립된 계층으로 나뉩니다(모두 MIT 라이선스이며 모델 구동에 편집기가 필요하지 않음):
 

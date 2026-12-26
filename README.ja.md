@@ -1,27 +1,20 @@
-<div align="center">
-
 <!-- lang: zh en ko ja -->
-<sub>[中文](README.md) · [English](README.en.md) · [한국어](README.ko.md) · **日本語**</sub>
+<p align="right"><sub><a href="README.md">中文</a> · <a href="README.en.md">English</a> · <a href="README.ko.md">한국어</a> · <strong>日本語</strong></sub></p>
 
-# PSD2Live
+# <img src="docs/branding/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; PSD2Live
 
-**自由でオープンソースの 2D リギング＆アニメーションスイート**<br>
-クリエイター・AI・開発者に、開かれた完全な基盤機能を提供<br>
-軽量な自動セットアップを添えてデスクトップエディタで単独制作できるほか、<br>
-ヘッドレスエンジンとして Agent パイプラインへ接続し、オープンランタイムをアプリや描画ホストへ組み込み可能 —— Cubism エコシステム互換
+**自由でオープンソースの 2D リギング＆アニメーションスイート** —— クリエイター・AI・開発者に、開かれた完全な基盤機能を提供。軽量な自動セットアップを添えてデスクトップエディタで単独制作できるほか、ヘッドレスエンジンとして Agent パイプラインへ接続し、オープンランタイムをアプリや描画ホストへ組み込み可能 —— Cubism エコシステム互換。
 
 [![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?style=flat-square&label=%E3%83%AA%E3%83%AA%E3%83%BC%E3%82%B9&labelColor=1f2937&color=2563eb)](https://github.com/tsunehimatoi/psd2live/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/tsunehimatoi/psd2live/total?style=flat-square&label=%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89&labelColor=1f2937&color=059669)](https://github.com/tsunehimatoi/psd2live/releases)
 [![Stars](https://img.shields.io/github/stars/tsunehimatoi/psd2live?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/tsunehimatoi/psd2live/stargazers)
-[![License](https://img.shields.io/badge/GPL--3.0%20%2F%20MIT-475569?style=flat-square&label=%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9&labelColor=1f2937)](#ライセンス)
+[![License](https://img.shields.io/badge/GPL--3.0%20%2F%20MIT-475569?style=flat-square&label=%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9&labelColor=1f2937)](#ライセンス)<br>
+[![p2l-runtime](https://img.shields.io/github/v/release/tsunehimatoi/p2l-runtime?style=flat-square&logo=rust&logoColor=white&label=p2l-runtime%20%C2%B7%20%E3%83%A9%E3%83%B3%E3%82%BF%E3%82%A4%E3%83%A0%20%28MIT%29&labelColor=1f2937&color=ea580c)](https://github.com/tsunehimatoi/p2l-runtime)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%E3%83%93%E3%83%A5%E3%83%BC%E3%82%A2%E3%83%BC%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
-[**ダウンロード**](https://github.com/tsunehimatoi/psd2live/releases/latest) &nbsp;·&nbsp; [クイックスタート](#クイックスタート) &nbsp;·&nbsp; [全体構成](#全体構成とアーキテクチャ) &nbsp;·&nbsp; [ドキュメント](#ドキュメント) &nbsp;·&nbsp; [更新履歴](docs/ja/CHANGELOG.md) &nbsp;·&nbsp; [Discussions](https://github.com/tsunehimatoi/psd2live/discussions) &nbsp;·&nbsp; [**README4AGENT**](README4AGENT.md)
+[**ダウンロード**](https://github.com/tsunehimatoi/psd2live/releases/latest) &nbsp;·&nbsp; [クイックスタート](#クイックスタート) &nbsp;·&nbsp; [全体構成](#全体構成とアーキテクチャ) &nbsp;·&nbsp; [ランタイムとビューアー](#ランタイムとビューアー) &nbsp;·&nbsp; [ドキュメント](#ドキュメント) &nbsp;·&nbsp; [更新履歴](docs/ja/CHANGELOG.md) &nbsp;·&nbsp; [Discussions](https://github.com/tsunehimatoi/psd2live/discussions) &nbsp;·&nbsp; [**README4AGENT**](README4AGENT.md)
 
-<br>
-
-<img src="docs/imgs/readme/workspace-edit.webp" alt="PSD2Live デスクトップエディター：キャンバスとマスク関係プレビュー、サムネイル付き階層ツリー、非破壊モディファイアスタック、2D パラメータパネル" width="900">
-
-</div>
+<img src="docs/imgs/readme/workspace-edit.webp" alt="PSD2Live デスクトップエディター：キャンバスとマスク関係プレビュー、サムネイル付き階層ツリー、非破壊モディファイアスタック、2D パラメータパネル" width="100%">
 
 | 対象 | 推奨エントリー | ジャンプ |
 | --- | --- | --- |
@@ -144,6 +137,9 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 ---
 
 ## ランタイムとビューアー
+
+[![p2l-runtime](https://img.shields.io/github/v/release/tsunehimatoi/p2l-runtime?style=flat-square&logo=rust&logoColor=white&label=p2l-runtime%20%C2%B7%20%E3%83%A9%E3%83%B3%E3%82%BF%E3%82%A4%E3%83%A0%20%28MIT%29&labelColor=1f2937&color=ea580c)](https://github.com/tsunehimatoi/p2l-runtime)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%E3%83%93%E3%83%A5%E3%83%BC%E3%82%A2%E3%83%BC%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
 ランタイム体系はフォーマット、コア評価／描画ライブラリ、任意のサードパーティ互換層、単体ビューアー、エンジンバインディングの独立した層に分かれています（すべて MIT ライセンス、モデル実行にエディターは不要）：
 

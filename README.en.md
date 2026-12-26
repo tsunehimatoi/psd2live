@@ -1,27 +1,20 @@
-<div align="center">
-
 <!-- lang: zh en ko ja -->
-<sub>[中文](README.md) · **English** · [한국어](README.ko.md) · [日本語](README.ja.md)</sub>
+<p align="right"><sub><a href="README.md">中文</a> · <strong>English</strong> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a></sub></p>
 
-# PSD2Live
+# <img src="docs/branding/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; PSD2Live
 
-**The Free and Open-Source 2D Rigging & Animation Suite**<br>
-Open, full-stack core capabilities for creators, AI, and developers<br>
-Author standalone in the desktop editor with lightweight auto-rigging to get started,<br>
-or plug into Agent pipelines headlessly and embed the open runtime into apps & rendering hosts — compatible with the Cubism ecosystem
+**The Free and Open-Source 2D Rigging & Animation Suite** — open, full-stack core capabilities for creators, AI, and developers. Author standalone in the desktop editor with optional lightweight auto-rigging, or plug into Agent pipelines headlessly and embed the open runtime into apps & rendering hosts — compatible with the Cubism ecosystem.
 
 [![Release](https://img.shields.io/github/v/release/tsunehimatoi/psd2live?style=flat-square&label=Release&labelColor=1f2937&color=2563eb)](https://github.com/tsunehimatoi/psd2live/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/tsunehimatoi/psd2live/total?style=flat-square&label=Downloads&labelColor=1f2937&color=059669)](https://github.com/tsunehimatoi/psd2live/releases)
 [![Stars](https://img.shields.io/github/stars/tsunehimatoi/psd2live?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/tsunehimatoi/psd2live/stargazers)
-[![License](https://img.shields.io/badge/GPL--3.0%20%2F%20MIT-475569?style=flat-square&label=License&labelColor=1f2937)](#license)
+[![License](https://img.shields.io/badge/GPL--3.0%20%2F%20MIT-475569?style=flat-square&label=License&labelColor=1f2937)](#license)<br>
+[![p2l-runtime](https://img.shields.io/github/v/release/tsunehimatoi/p2l-runtime?style=flat-square&logo=rust&logoColor=white&label=p2l-runtime%20%C2%B7%20Runtime%20%28MIT%29&labelColor=1f2937&color=ea580c)](https://github.com/tsunehimatoi/p2l-runtime)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20Viewer%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
-[**Download**](https://github.com/tsunehimatoi/psd2live/releases/latest) &nbsp;·&nbsp; [Quick Start](#quick-start) &nbsp;·&nbsp; [Overview](#overview-and-architecture) &nbsp;·&nbsp; [Docs](#documentation) &nbsp;·&nbsp; [Changelog](docs/en/CHANGELOG.md) &nbsp;·&nbsp; [Discussions](https://github.com/tsunehimatoi/psd2live/discussions) &nbsp;·&nbsp; [**README4AGENT**](README4AGENT.md)
+[**Download**](https://github.com/tsunehimatoi/psd2live/releases/latest) &nbsp;·&nbsp; [Quick Start](#quick-start) &nbsp;·&nbsp; [Overview](#overview-and-architecture) &nbsp;·&nbsp; [Runtime & Viewer](#runtime-and-viewer) &nbsp;·&nbsp; [Docs](#documentation) &nbsp;·&nbsp; [Changelog](docs/en/CHANGELOG.md) &nbsp;·&nbsp; [Discussions](https://github.com/tsunehimatoi/psd2live/discussions) &nbsp;·&nbsp; [**README4AGENT**](README4AGENT.md)
 
-<br>
-
-<img src="docs/imgs/readme/workspace-edit.webp" alt="PSD2Live desktop editor: live canvas with clipping mask preview, hierarchy tree with part thumbnails, non-destructive modifier stack, and 2D parameter pad" width="900">
-
-</div>
+<img src="docs/imgs/readme/workspace-edit.webp" alt="PSD2Live desktop editor: live canvas with clipping mask preview, hierarchy tree with part thumbnails, non-destructive modifier stack, and 2D parameter pad" width="100%">
 
 | Audience | Recommended Entrypoint | Jump |
 | --- | --- | --- |
@@ -144,6 +137,9 @@ p2l-mcp stdio                                  # start native Stdio MCP service
 ---
 
 ## Runtime and Viewer
+
+[![p2l-runtime](https://img.shields.io/github/v/release/tsunehimatoi/p2l-runtime?style=flat-square&logo=rust&logoColor=white&label=p2l-runtime%20%C2%B7%20Runtime%20%28MIT%29&labelColor=1f2937&color=ea580c)](https://github.com/tsunehimatoi/p2l-runtime)
+[![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20Viewer%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
 The runtime stack separates container format, core evaluation/rendering library, optional third-party host adapter, standalone viewer, and engine bindings into independent MIT-licensed layers (running models requires no editor dependency):
 
