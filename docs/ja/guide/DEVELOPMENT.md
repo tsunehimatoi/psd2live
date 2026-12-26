@@ -54,23 +54,39 @@ python tools/examples/fetch.py --case tml         # 固定サンプル素材を�
 | `--no-cmo3` / `--no-moc3` / `--no-json` | オフ | 対応する出力を無効化（3 つのうち最低 1 つは残すこと） |
 | `--clear-user-data` | — | 単独使用：現在のユーザー設定・ワークスペース保存先・`~/.psd2live` を消去して終了（エディター起動中は終了コード 1） |
 
-### サブコマンド
+### サブコマンドとインストール版ランチャー
 
+インストール版やヘッドレスポータブル版では統一コマンドライン入口 **`p2l`** を提供しています（専用のショートカット `p2l-desktop`・`p2l-cli`・`p2l-mcp` も同時登録され、旧名 `psd2live` も互換維持されます。ソースコードから実行する場合は `./gradlew run --args="<サブコマンド>"` を使用してください）。
+
+- **バックグラウンドサービスと CLI 呼び出し（`server` / `call` / `help` / `companion`）**：
+  ```bash
+  p2l server start --daemon --idle-timeout 600   # バックグラウンドでヘッドレスインスタンスを起動（--companion でトレイ常駐コンパニオンモード対応）
+  p2l server list                                # 起動中の GUI / コンパニオン / ヘッドレスインスタンスを一覧表示
+  p2l call workspace_overview                    # コンテキストを自動補完して任意の公開操作を呼び出し
+  p2l help search modifier                       # 操作契約と内蔵マニュアルをオフライン検索
+  p2l companion --open ./model.psd2live          # デスクトップコンパニオンモードを起動（トレイ常駐 + オンデマンド表示）
+  ```
 - **マルチターゲット書き出し（`targets` / `export`）**：中立 IR を経由して `.psd2live` または PSD を書き出し、`<名前>.<ターゲット>.report.json` 損失レポートを出力します（終了コード：`0` 成功、`1` 失敗、`2` 引数エラー）。
   ```bash
-  ./gradlew run --args="targets"
-  ./gradlew run --args="export model.psd2live --target gif --set clip=Nod --set size=512 --output out/gif"
+  p2l targets
+  p2l export model.psd2live --target gif --set clip=Nod --set size=512 --output out/gif
   ```
 - **ヘッドレスアニメーション（`animation`）**：参照・録画・テンプレート適用・物理/リップシンクベイクを実行します（出力パスはすべて新規ファイル指定。使用例は [アニメーション制作とベイク](ANIMATION.md) を参照）。
   ```bash
-  ./gradlew run --args="animation --help"
-  ./gradlew run --args="animation list model.psd2live"
-  ./gradlew run --args="animation bake-physics model.psd2live Nod out.psd2live"
-  ./gradlew run --args="animation bake-lip model.psd2live voice.wav out.psd2live"
+  p2l animation --help
+  p2l animation list model.psd2live
+  p2l animation bake-physics model.psd2live Nod out.psd2live
+  p2l animation bake-lip model.psd2live voice.wav out.psd2live
   ```
-- **ヘッドレス MCP サービス（`mcp`）**：ウィンドウや Compose 状態を作成せず、スクリプトやエージェント向けに MCP エンドポイントを直接公開します（既定ストアは `~/.psd2live` 横の `~/psd2live-mcp` でデスクトップ版と分離）。
+- **ヘッドレス MCP サービスとネイティブ Stdio ブリッジ（`mcp`）**：ウィンドウや Compose 状態を作成せず、Streamable HTTP またはネイティブ Stdio MCP エンドポイントを直接公開します（既定ストアは `~/psd2live-mcp` でデスクトップ版と分離。環境変数 `P2L_MCP_*` および旧 `PSD2LIVE_MCP_*` に対応）。
   ```bash
-  ./gradlew run --args="mcp [--port N] [--token T] [--store DIR] [--profile core|full]"
+  p2l mcp [--port N] [--token T] [--store DIR] [--shape minimal|grouped|flat] [--scope cubism|p2lrt|all] [--strict-scope]
+  p2l-mcp stdio [--instance ID | --project PATH] [--shape minimal|grouped|flat] [--scope cubism|p2lrt|all]
+  ```
+- **外部コンポーネント管理（`cubism` / `ffmpeg`）**：ユーザー管理のローカル Cubism Core および FFmpeg をオンデマンドでインストール・確認・削除します（SHA-256 検証とミラーに対応）。
+  ```bash
+  p2l cubism status | install <ZIPまたはディレクトリ> | remove
+  p2l ffmpeg status | download | install <パス> | remove
   ```
 
 ---
@@ -98,10 +114,10 @@ python tools/examples/fetch.py --case tml         # 固定サンプル素材を�
   ```bash
   python3 packaging/linux/smoke-test.py build/compose/binaries/main/app/PSD2Live
   ```
-- **独立ユーザーディレクトリで GUI 起動**（インストール済み環境のワークスペースに影響を与えない）：
+- **独立ユーザーディレクトリで GUI 起動**（インストール済み環境のワークスペースや `~/.psd2live/preferences.json` に影響を与えない）：
   ```bash
   ./gradlew writeRunArgs
-  "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Djava.util.prefs.userRoot=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
+  "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Dpsd2live.prefs.dir=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
   ```
 - **Git プラグイン配布テスト**：ローカルに Git と `git daemon` が必要です。`PSD2LIVE_PLUGIN_GIT_TEST=1` を設定して `./gradlew test --tests '*ModifierPluginTest.gitTagsAndCommitsInstallPrebuiltPinnedPackages'` を実行します。
 - **Host 層ビルドフラグ**：アプリ本体の Gradle ビルドとビルド済み WASM は既定で `cubism-host` を有効化します（`-Ppsd2live.cubismHost=false` で除外可）。`runtime/` 単体の手動 `cargo build` は既定で Host 層を含まず、`--features cubism-host` で任意有効化します（詳細は [外部ランタイムと Host 設定](EXTERNAL_SDK_SETUP.md)）。

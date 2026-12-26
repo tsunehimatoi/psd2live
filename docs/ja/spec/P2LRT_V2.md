@@ -5,7 +5,7 @@
 
 [ランタイム](RUNTIME.md)
 
-状態：コンテナ、コアチャンク、`PGUI`、`META`、拡張チャンク `BONE`、`SKIN`、`COLL`、`SIMS`、および付帯チャンク `EXPR`、`HITA`、`UDAT`、`POSE` が実装済みで、書き出しは既定でバージョン 2 です。リーダーはすべての圧縮方式、配列エンコーディング、テクスチャページ種別に対応します。ライターは deflate および zstd 圧縮に対応し、配列は f32、テクスチャページは埋め込み PNG で書き出します。
+状態：コンテナ、コアチャンク（ネイティブプリミティブ `BONE` v2・`INFL` v1–2・`SLCE` および `PHYS` v1–3 を含む）、`PGUI`、`META`、拡張チャンク `BONE` v1・`SKIN`・`COLL`・`SIMS`・`MCOL` / `MCSM`・`WALL`・`SURF`・`TOCH`・`GRPH`、および付帯チャンク `EXPR`・`HITA`・`UDAT`・`POSE`・`CEXT` がすべて実装済みで、書き出しは既定でバージョン 2 です。リーダーはすべての圧縮方式、配列エンコーディング、テクスチャページ種別に対応します。ライターは deflate / zstd 圧縮および任意のコンパクト浮動小数点符号化（`compact_floats`：`f16` / `unorm16`）に対応し、テクスチャページは埋め込み PNG で書き出します。
 
 ## 目標
 
@@ -123,8 +123,11 @@ Chunks  各チャンクデータ。チャンク間は 0 埋めで 16 バイト�
 | `CANV` | キャンバス：f32 width, height, originX, originY, pixelsPerUnit（-1 でなし） | はい |
 | `PARM` | パラメータ | はい（0 件可） |
 | `DEFM` | デフォーマ（親が先） | はい（0 件可） |
+| `BONE`（v2） | ネイティブボーン階層・ローカルポーズ・バインド変換（コアプリミティブ） | いいえ |
 | `PART` | パーツ | はい |
 | `MESH` | メッシュ | はい |
+| `INFL`（v1–2） | メッシュ変形影響（ボーンスキニングウェイトおよび影響プリミティブ。v2 は強度モジュレータパラメータを含む） | いいえ |
+| `SLCE` | 前後分割スライス（SurfaceSlice） | いいえ |
 | `GLUE` | Glue | いいえ（省略時 0 件） |
 | `DRAW` | 描画ツリー | はい |
 | `TEXR` | テクスチャページ | いいえ（省略時なし） |
@@ -211,7 +214,7 @@ kind 2  外部ファイル  payload = sref uri           モデルファイル�
 
 `f32 fps (0 はランタイム既定), u32 n × { sref id, sref name, inputs, outputs, segments, normalization }`（各フィールドは v1 と同様）。
 
-入出力の `u8 source` は 0 横（X）、1 角度、2 縦（Y、Cubism physics3 の `Y`）です。チャンクバージョン 2 で縦（Y）を許可します。ライターは縦を使う場合のみバージョン 2 で書き出し、旧ランタイムは誤読せず「PHYS バージョン 2 が必要」と報告できます（バージョン 1 とレイアウト自体は同一）。縦入力は正規化値をルートの y 変位へ加算し、縦出力はその頂点の前頂点に対する y オフセットを読みます（横と同様、並進出力のスケールは 0、Cubism 準拠）。バージョン 1 ファイル（書き出しオプション `v1`）は縦入出力を書かず損失レポートに記載します。
+入出力の `u8 source` は 0 横（X）、1 角度、2 縦（Y、Cubism physics3 の `Y`）です。チャンクバージョン 2 で縦（Y）を許可し、チャンクバージョン 3 でチャンク内にカスタム重力・風力ベクトル（`gravityX/Y`、`windX/Y`）を追加出力します。ライターは必要に応じてバージョン 1・2・3 を選択し、未対応の旧ランタイムは誤読せず必要なバージョンを報告できます。縦入力は正規化値をルートの y 変位へ加算し、縦出力はその頂点の前頂点に対する y オフセットを読みます（横と同様、並進出力のスケールは 0、Cubism 準拠）。バージョン 1 ファイル（書き出しオプション `v1`）は縦入出力とカスタム力場を書かず損失レポートに記載します。
 
 ### `CLIP`
 
@@ -474,7 +477,7 @@ u32 n × { ref mesh, f32 friction, f32 margin, u8 mode,
           u8 inside, u32 openCount × u32 edgeIdx }
 ```
 
-ArtMesh を 2D CCD コリジョン輪郭として登録します（読込時に決定的ソート済み外周エッジを抽出）。モード・4 方向延長量・剛性/反発/角度・`simMask`・内側拘束（`inside`）・開口エッジ一覧（`openEdges`）を備えます。
+ArtMesh を 2D CCD コリジョン輪郭として登録します（読込時に決定的ソート済み外周エッジを抽出）。モード・4 方向延長量・剛性/反発/角度・`simMask`・内側拘束（`inside`）・開口エッジ一覧（`openEdges`）を備えます。コリジョンが 64 bit `simMask` または明示的な `simIds` を使用する場合は、旧版 `MCOL` v1 リーダーを壊さないよう非必須の伴生チャンク **`MCSM`（バージョン 1）**（`u32 n × { u32 mcolIndex, u64 simMask, u32 idCount × sref simId }`）を追加で書き出します。
 
 ### `WALL`（非必須、バージョン 1）
 
@@ -503,7 +506,7 @@ u32 n × { sref id, ref mesh, f32 tlU, tlV, trU, trV, brU, brV, blU, blV }
 ## ランタイムとライター
 
 - **読み込み**：v1 と v2 の双方に対応し、同一のメモリ構造 `Rig` へ解析するため評価コードは 1 系統です。
-- **書き出し**：`P2lrtTarget` は既定で v2 を書き出します。書き出しオプション `v1` はコア内容のみの v1 レイアウトを書き出し、拡張データがある場合は `CapabilityScan` がベイク保持を報告します。`compress` は deflate で縮小可能なチャンクを圧縮し、`strip_names` は表示名を除去します。
+- **書き出し**：`P2lrtTarget` は既定で v2 を書き出します。書き出しオプション `v1` はコア内容のみの v1 レイアウトを書き出し、拡張データがある場合は `CapabilityScan` がベイク保持を報告します。`compress` は deflate（`zstd` 併用時は zstd）で縮小可能なチャンクを圧縮し、`compact_floats` は `f16`/`unorm16` で座標と UV を圧縮、`strip_names` は表示名を除去、`advanced` は高度拡張チャンクの出力有無を制御し、`hidden_parts` / `hidden_meshes` / `guide_parts` は共有 `RigIrVisibility` で非表示オブジェクトをカリングします。
 - **機能照会**：`p2l_format_support()` が対応メジャーバージョンとチャンクタグ・バージョン一覧を返します。`p2l_rig_load_ex(bytes, len, flags)` の flags bit0 で CRC 検証を要求できます。
 - **圧縮依存**：Rust 読み込み側は純 Rust の `miniz_oxide`（deflate）と `ruzstd`（zstd デコード）を使用し WASM ビルドに対応します。Kotlin 書き出し側は deflate に JDK `Deflater`、zstd に純 Java の `aircompressor` を使用します。
 - **バイト安定性**：同一 IR から 2 回書き出してもバイト列は完全一致し、名称除去や配列エンコーディングは書き出しオプションのみで決まります。

@@ -37,19 +37,19 @@ MIT モジュールは GPL モジュールに依存できず、Gradle の依存�
 
 ## 書き出し先一覧
 
-`spine`、`dragonbones`、`gltf` は実験的ターゲット（`ExportService.experimental`）であり、「ファイル → 書き出し」メニューには表示されず CLI のみ対応します（`psd2live targets` で experimental 表示）。`unity` は書き出しメニューに表示されます。
+`spine`、`dragonbones`、`gltf` は実験的ターゲット（`ExportService.experimental`）であり、「ファイル → 書き出し」メニューには表示されず CLI のみ対応します（`p2l targets` で experimental 表示。旧名 `psd2live` も互換維持）。`unity` は書き出しメニューに表示されます。
 
 | ID | 種別 | 出力内容 | 主な損失の説明 |
 | --- | --- | --- | --- |
-| `moc3` | 構造化リグ | `.moc3`、model3、physics3、motion3、exp3、pose3、cdi3、userdata3、テクスチャ | 対象 Cubism バージョンに応じて非対応機能を除去。5.3 未満では拡張ブレンドモードを旧モード近似し個別に `blend_mode` 損失を記録。複数メッシュのヒットエリアは同名複数エントリへ分割 |
-| `cmo3` | 構造化リグ | `.cmo3` プロジェクト。モーションがある場合は対応 `.can3` を同時出力 | ジェネレータ意図、表情とポーズ、頂点ウェイトグループは非保持。Animator は瞬き/口パク効果カーブ非対応。5.3 未満ではパラメータ `isRepeat` を除去 |
+| `moc3` | 構造化リグ | `.moc3`、model3、physics3、motion3、exp3、pose3、cdi3、userdata3、テクスチャ | 対象 Cubism バージョンに応じて非対応機能を除去（Cubism v5+ のグルーブレンドシェイプに対応）。ネイティブボーン・変形影響・前後分割スライスは遅延ダウングレードまたはベイク出力。5.3 未満では拡張ブレンドモードを旧モード近似し個別に `blend_mode` 損失を記録。複数メッシュのヒットエリアは同名複数エントリへ分割 |
+| `cmo3` | 構造化リグ | `.cmo3` プロジェクト。モーションがある場合は対応 `.can3` を同時出力 | ジェネレータ意図、表情とポーズ、頂点ウェイトグループは非保持。ネイティブボーン・変形影響・スライスはダウングレードまたはベイク出力。Animator は瞬き/口パク効果カーブ非対応。5.3 未満ではパラメータ `isRepeat` を除去 |
 | `vtube-studio` | 構造化リグ | `moc3` 全ファイル、`.vtube.json`、512×512 モデルアイコン PNG | `moc3` と同様。トラッキングマッピングとモーション/表情ホットキーを自動生成 |
-| `p2lrt` | 構造化リグ | `.p2lrt`（既定バージョン 2） | エディタメタデータは非出力。コア Cubism 等価評価と任意の高度拡張チャンクに対応 |
-| `web` | 構造化リグ | `index.html`、`p2l.js`、`p2l_runtime.wasm`、`.p2lrt` | WebGL が全ブレンドモードと隔離グループを実装（FBO 生成不可時は隔離グループを素通し）。HTTP 経由でのアクセスが必要 |
-| `unity` | 構造化リグ | `.p2lunity`、テクスチャページ、初回導入スクリプト（Unity 6.0+ 必要） | パラメータキーを Blend Shape にベイク（複合ポーズは加算近似）。マスク、通常以外のブレンド、スクリーン色、不透明度カーブ、物理は非対応 |
+| `p2lrt` | 構造化リグ | `.p2lrt`（既定バージョン 2） | エディタメタデータは非出力。コア Cubism 等価評価、ネイティブボーン / 変形影響 / スライス、任意の高度拡張チャンクに対応。共有ランタイム可視性カリングおよび死ピクセル / 冗長デフォーマ整理を実施 |
+| `web` | 構造化リグ | `index.html`、`p2l.js`、`p2l_runtime.wasm`、`.p2lrt` | WebGL が全ブレンドモードと隔離グループを実装（FBO 生成不可時は隔離グループを素通し）。共有ランタイム可視性カリングを実施。HTTP 経由でのアクセスが必要 |
+| `unity` | 構造化リグ | `.p2lunity`、テクスチャページ、初回導入スクリプト（インポーター v9、Unity 6.0+ 必要） | ネイティブボーン階層・bindposes・Bone4 スキニングウェイト・スライスサブメッシュを出力。パラメータキーを Blend Shape にベイク（複合ポーズは加算近似）。マスク、通常以外のブレンド、スクリーン色、不透明度カーブ、物理は非対応 |
 | `spine` | 実験的 | Spine 4.2 JSON / `.skel`、`.atlas`、テクスチャページ | 回転デフォーマをボーンチェーン化、その他変形はパラメータベイク。マスクはポリゴンクリッピング化（反転は破棄）。ボーン回転のみ駆動する振り子は物理コンストレイント近似 |
-| `dragonbones` | 実験的 | `_ske.json`、`_tex_<i>.json`、テクスチャ | 単一ルートボーン＋パラメータ変形アニメ。16 bit オフセット超過時は許容誤差を自動拡大して削減。マスク、スクリーン色、物理なし |
-| `gltf` | 実験的 | `.glb`（`KHR_materials_unlit`＋モーフターゲット） | パラメータキーをモーフターゲット化（加算近似）。静止描画順で深度配置。マスク、ブレンドモード、不透明度カーブ、物理なし |
+| `dragonbones` | 実験的 | `_ske.json`、`_tex_<i>.json`、テクスチャ | ネイティブボーンスキニングとスライス出力に対応し、その他パラメータは変形アニメ化。16 bit オフセット超過時は許容誤差を自動拡大して削減。マスク、スクリーン色、物理なし |
+| `gltf` | 実験的 | `.glb`（`KHR_materials_unlit`＋ネイティブボーンスキニングとモーフターゲット） | ネイティブボーンスキニングとスライスに対応し、残余ウェイトは静的ルートジョイントへ帰属。パラメータキーをモーフターゲット化（加算近似）。静止描画順で深度配置。マスク、ブレンドモード、不透明度カーブ、物理なし |
 | `psd-pose` | 合成 | 可視メッシュごとに 1 レイヤー、静止描画順 | デフォーマとパラメータは非保持。Cubism 旧加算/乗算を覆い焼き（リニア）/乗算で近似。over 以外のアルファ合成は over へ降格 |
 | `png-sequence` / `sprite-sheet` / `gif` | ラスター | 連番 PNG / スプライトシート＋TexturePacker JSON / 256 色 GIF | 構造をすべてピクセルへベイク。`sprite-sheet` は 16384 px 超を拒否 |
 | `mp4` / `webm` / `mov` / `apng` / `webp` | ラスター動画 | ffmpeg エンコード（`mp4` は透過なし、`webm`/`mov` は透過あり） | 構造をすべてピクセルへベイク。`webp` は非可逆圧縮 |
@@ -63,7 +63,7 @@ MIT モジュールは GPL モジュールに依存できず、Gradle の依存�
 | `moc3` | `physics`、`user_data`、`display_info`、`hidden_parts`、`hidden_meshes`、`guide_parts`（真偽値）、`pixels_per_unit`（正数） |
 | `vtube-studio` | `moc3` 全設定を継承し、さらに `vts_mouth`（`standard` / `voice` / `voice_hybrid` / `vbridger`）、`vts_gaze`（`independent` / `shared` / `mouse`）、`vts_brows`（`independent` / `shared`）、`vts_position`（既定オフ、`ParamFacePositionX/Y/Z` マッピング）、`vts_angry`（既定オフ、実験的 FaceAngry マッピング） |
 | `cmo3` | `timestamp`（ミリ秒、既定 0）、`clips`（`.can3` 出力有無、既定 true）、内部項目 `layer_art`（既定 `canvas`、未検証の `native` 選択可） |
-| `p2lrt` | `v1`（バージョン 1 出力、既定 false）、`compress`（deflate 圧縮、既定 false）、`zstd`（`compress` と併用し zstd 使用、既定 false）、`strip_names`（表示名除去、既定 false）、`pose_groups`（パーツ排他グループ式） |
+| `p2lrt` | `v1`（バージョン 1 出力、既定 false）、`compress`（deflate 圧縮、既定 false）、`zstd`（`compress` と併用し zstd 使用、既定 false）、`compact_floats`（`f16`/`unorm16` コンパクト浮動小数点符号化、既定 false）、`strip_names`（表示名除去、既定 false）、`advanced`（高度拡張チャンク出力、既定 true）、`hidden_parts`、`hidden_meshes`、`guide_parts`（共有可視性カリング）、`pose_groups`（パーツ排他グループ式） |
 | `spine` | `binary`（`.skel` 出力、既定 false）、`clip_fps`（既定 15）、`clips`（既定 true）、`key_tolerance`（ピクセル、既定 0.25）、`sample_pairs` |
 | `unity` | `clips`（既定 true）、`clip_fps`（既定 30）、`pixels_per_unit`（既定 100）、`sample_pairs` |
 | `psd-pose` | `clip` と `time`（秒）、または `pose`（`ParamAngleX=20,ParamEyeLOpen=0`）、`scale`（0.25–2、既定 1） |

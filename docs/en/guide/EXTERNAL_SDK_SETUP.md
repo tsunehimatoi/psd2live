@@ -23,9 +23,9 @@ PSD2Live desktop distributions and exported Web runtimes (`p2l_runtime.wasm`) **
    - **Preview Canvas Quick-Install**: In **Preview** mode, click **`C`** on the left toolbar (or **Cubism SDK** in the bottom-left status pill menu) and select the `.zip` or folder to hot-activate immediately.
    - **CLI**:
      ```bash
-     psd2live cubism install ~/Downloads/CubismSdkForNative-5-r.5.zip
-     psd2live cubism status
-     psd2live cubism remove
+     p2l cubism install ~/Downloads/CubismSdkForNative-5-r.5.zip
+     p2l cubism status
+     p2l cubism remove
      ```
    - **Environment Discovery**: Set `P2L_CUBISM_CORE` / `CUBISM_CORE_LIBRARY` (shared library path) or `CUBISM_SDK_ROOT` / `CUBISM_SDK_PATH` (extracted SDK root directory).
 

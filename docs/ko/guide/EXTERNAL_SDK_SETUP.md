@@ -23,9 +23,9 @@ PSD2Live 데스크톱 배포 패키지와 내보내기된 Web 런타임(`p2l_run
    - **미리보기 캔버스 즉시 설치**: **미리보기** 모드에서 왼쪽 툴바의 **`C`**(또는 왼쪽 아래 상태 캡슐 메뉴의 **Cubism SDK**)를 눌러 `.zip` 또는 폴더를 선택하면 즉시 활성화됩니다.
    - **명령줄 설치**:
      ```bash
-     psd2live cubism install ~/Downloads/CubismSdkForNative-5-r.5.zip
-     psd2live cubism status
-     psd2live cubism remove
+     p2l cubism install ~/Downloads/CubismSdkForNative-5-r.5.zip
+     p2l cubism status
+     p2l cubism remove
      ```
    - **환경 변수 자동 탐색**: `P2L_CUBISM_CORE` / `CUBISM_CORE_LIBRARY`(공유 라이브러리 경로) 또는 `CUBISM_SDK_ROOT` / `CUBISM_SDK_PATH`(압축 해제된 SDK 루트)를 지정합니다.
 

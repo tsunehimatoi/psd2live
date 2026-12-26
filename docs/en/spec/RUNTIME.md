@@ -21,14 +21,15 @@
 - **Build and loading**: Run `cargo build --release` in `runtime/` to produce the shared library (`p2l_runtime.dll` on Windows). Gradle's `buildRuntime` builds and bundles it automatically when `cargo` is available, falling back to the editor evaluator otherwise. `P2lRuntime.locate()` searches system property `psd2live.runtime.library`, env var `PSD2LIVE_RUNTIME`, system property `psd2live.runtime.dir`, app resources, and the absolute directories in `java.library.path` (never the working directory).
 - **Editor integration**:
   - Export baking (Spine, DragonBones, glTF, Unity) prefers `NativeGeometryEvaluator`; software preview compiles in the background via `NativePreview` and switches to the runtime (disable with `-Dpsd2live.preview.runtime=false`).
-  - The preview canvas supports "PSD2Live Runtime (p2lrt)" as its render backend (selected automatically when Cubism SDK is unavailable): compiles `.p2lrt` in the background (with baked simulations and precached skin weights) and draws in Skia's OpenGL context via `P2lrtGlRenderer` following header compositing rules. Advanced mode enables skinning and exact links; the preview physics toggle steps real-time simulation via `p2l_update_stages(dt, P2L_STAGE_SIM)` while preserving workspace-composited physics without double-stepping.
+  - Desktop edit canvases and preview viewports are unified on `p2l-runtime` native GPU backends (Windows Direct3D 12 / Direct3D 11, macOS Metal, OpenGL 3.3 / ES 3.0, Vulkan 1.1+, plus software fallback) following the header compositing rules. Advanced mode enables skinning and exact links; the preview physics toggle steps real-time simulation via `p2l_update_stages(dt, P2L_STAGE_SIM)` while preserving workspace-composited physics without double-stepping.
+  - A standalone lightweight cross-platform previewer [`p2l-player`](https://github.com/tsunehimatoi/p2l-player) (MIT, no JVM required) is also built on `p2l-runtime`.
 
 ## `.p2lrt` Format Overview
 
 Little-endian binary compactly storing compiled IR (canvas, parameters, parents-first deformers, parts, meshes, glue, draw tree, texture pages, physics groups, motion clips, and parameter roles) with index-based references:
 
-- Writes version 2 by default (chunk TOC, 16-byte alignment, CRC, string table, typed arrays, `PGUI` / `META`, and optional extension chunks; see [P2LRT_V2.md](P2LRT_V2.md));
-- Export option `v1` writes the sequential v1 stream; `compress` (plus `zstd` for zstd) compresses shrinking chunks; `strip_names` removes display names;
+- Writes version 2 by default (chunk TOC, 16-byte alignment, CRC, string table, typed arrays, `PGUI` / `META`, core native primitives `BONE` v2 / `INFL` / `SLCE`, and optional extension chunks; see [P2LRT_V2.md](P2LRT_V2.md));
+- Export option `v1` writes the sequential v1 stream; `compress` (plus `zstd` for zstd) compresses shrinking chunks; `compact_floats` encodes positions and UVs with `f16` / `unorm16`; `strip_names` removes display names; `hidden_parts` / `hidden_meshes` / `guide_parts` filter hidden objects via shared visibility pruning;
 - The reader (`runtime/src/rig.rs`, `container.rs`) parses both v1 and v2 into one `Rig` struct, strictly validating bounds, alignment, and lengths, skipping unknown optional chunks and rejecting unknown required chunks.
 
 ## Evaluation Rules
@@ -40,7 +41,7 @@ Outputs each mesh's canvas-pixel vertices (Y-down), opacity, multiply/screen col
 - **Warps**: Bilinear or `(1,0)–(0,1)` diagonal triangle interpolation inside the unit square; extends via virtual outer cells within `[-2, 3]²` and falls back to the 4-corner average affine frame beyond.
 - **Rotation deformers**: Angle equals keyform angle plus base angle. Under a rotation parent, composes transform, angle, and scale (adding 180° on parent vertical flip or negative scale); under a warp parent, keeps a rigid frame with mapped origin, angle following the `v` direction 0.1 above origin, and scale inherited from the nearest ancestor rotation.
 - **Blend shapes**: Linearly blended between adjacent parameter keys (neutral and empty keys contribute nothing), scaled by piecewise-linear limit-parameter weights, adding deltas relative to rest pose.
-- **Opacity, Glue, and Draw Order**: Opacities clamp to `[0, 1]` before multiplying (part opacity does not multiply into mesh opacity). Glue pulls vertex pairs after all deformations by weight × intensity. The draw tree sorts each group's children by evaluated draw order (`floor(value + 0.001)`, ties keep tree order); hidden meshes are skipped.
+- **Opacity, Glue, and Draw Order**: Normal deformer cascades preserve non-negative multiplied opacity (without early upper clamping), clamping to `[0, 1]` at blend-shape deformers and final mesh/slice output (part opacity does not multiply into mesh opacity, and zero-opacity offscreen isolated groups are culled directly). Glue pulls vertex pairs after all deformations by weight × intensity (supporting Cubism v5+ Glue Blend Shapes). The draw tree sorts each group's children by evaluated draw order (`floor(value + 0.001)`, ties keep tree order); hidden meshes are skipped.
 
 ## Advanced Mode, Physics, Clips, and Procedural Behaviors
 
@@ -48,13 +49,13 @@ Outputs each mesh's canvas-pixel vertices (Y-down), opacity, multiply/screen col
   - Runtime skinning (`P2L_SKIN`): Two-bone linear blend plus between-key arc correction, exact at baked keys; supports virtual bones and `p2l_bone_*` queries;
   - Exact links (`P2L_EXACT_LINKS`): Circular-arc interpolation for co-circular pivots;
   - Live simulation & collisions (`P2L_SIM` / `P2L_COLLISION`): Runs baked simulations live using the same XPBD solver as the editor with circles, tapered capsules, and ArtMesh CCD colliders across three modes (`Exclude` swept 2D CCD, `SideEnvelope` 2.5D layered cloth-over-body, and `OneWayFloor` support shelf). Mesh-bound collider endpoints support local offsets rotated with the mesh so colliders can extend outside incomplete meshes. Also supports interactive soft cloth grabbing (`p2l_sim_grab_*`) and auto-decaying external inertia (`p2l_inject_external_force`).
-- **Physics**: Compatible with Cubism `physics3.json` semantics (midpoint normalization, fixed-step interpolation, angle-only output scaling, reset after > 5 s), supporting vertical (Y) inputs/outputs (`PHYS` v2), wind (`p2l_physics_wind`), and stabilization (`p2l_physics_stabilize`).
+- **Physics**: Compatible with Cubism `physics3.json` semantics (midpoint normalization, fixed-step interpolation, angle-only output scaling, reset after > 5 s), supporting vertical (Y) inputs/outputs (`PHYS` v2), custom gravity/wind (`PHYS` v3), runtime wind override (`p2l_physics_wind`), and stabilization (`p2l_physics_stabilize`).
 - **Motion clips**: Supports linear, restricted Bezier, stepped, and inverse-stepped curves; single-layer playback with cosine crossfades, and multi-layer playback up to `P2L_MAX_LAYERS` (16) with priority management.
 - **Procedural behaviors & logic graph**: Eye blink (`EyeBlink`, `p2l_blink_settings`, automatically inhibited when expressions close eyes), breathing (`Breath`), gaze follow (`look_at`, attenuated at large head turns), and lip sync (`lip_sync` / `p2l_lip_sync_samples`); optional AOT expression graph and anti-snap state machine VM (`GRPH`) running with zero heap allocations. Update order: clips → expressions → logic graph → procedural behaviors → physics → deformation & live sim.
 
-## C ABI (Current Version 1.6)
+## C ABI (Current Version 1.8)
 
-The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 6`; hosts check compatibility via `P2L_ABI_COMPATIBLE(p2l_abi_version())` (176 exported C functions total):
+The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 8`; hosts check compatibility via `P2L_ABI_COMPATIBLE(p2l_abi_version())` (201 exported C functions total):
 
 - **Core flow (1.0)**: `p2l_rig_load` / `p2l_rig_load_ex` → set pose (`p2l_parameter_values` / `p2l_set_parameter`) → `p2l_update(dt)` or `p2l_evaluate` → read vertices/colors/opacity/draw order and textures (`p2l_texture_png` / `p2l_texture_info`). Supports expressions (`p2l_expression`), hit testing (`p2l_hit_test`), user data (`p2l_mesh_user_data`), and mutually exclusive poses (`p2l_pose_show`).
 - **ABI 1.1**: Model/instance split (`p2l_model_load` read-only shared across threads + `p2l_rig_create` per-instance handle; individual handles are not thread-safe), staged updates (`p2l_update_stages`), host parameter overrides (`p2l_set_parameter_override`), part and isolated-group render commands (`p2l_render_commands` / `p2l_part_*`), and `PGUI` / `META` queries.
@@ -67,6 +68,9 @@ The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 6`; 
   - **Interactive cloth physics & collisions**: Transient external inertia (`p2l_inject_external_force`), interactive soft grabbing (`p2l_sim_grab_begin` / `move` / `end` / `tension`), and ArtMesh CCD collider registration (`p2l_sim_add_mesh_collider` / `clear`).
   - **Embedded dynamic surfaces & shaders**: Zero-copy external texture binding (`p2l_surface_bind_texture`), 3×3 planar homography (`p2l_surface_homography`), occlusion-aware screen/UV bridging (`p2l_surface_screen_to_uv` / `uv_to_screen`), and built-in OpenGL 3.3 Core / OpenGL ES 3.0 shaders (`p2l_gl_shader_source`).
   - **Low-power residency telemetry**: `p2l_frame_telemetry` reports global settlement, milliseconds until next internal wakeup, and frame dirty bounds.
+- **ABI 1.7–1.8 (Native Cross-Platform GPU Rendering & Mobile Host)**:
+  - **ABI 1.7**: Native same-device / same-queue **Metal** and **Direct3D 12** GPU rendering backends (plus a reference software GPU backend for headless/driverless environments), supporting zero-copy model preview and binary canvas/atlas scene streams (precompiled DXBC and `.metallib` shaders).
+  - **ABI 1.8**: Adds native **OpenGL 3.3 Core / OpenGL ES 3.0**, **Direct3D 11**, and **Vulkan 1.1+** GPU rendering backends, plus **iOS Metal** and optional Cubism Host support on Android, iOS, and HarmonyOS NEXT.
 - **Safety boundary**: All functions tolerate null handles; internal panics never unwind across FFI — instead the handle enters a failed state reported by `p2l_rig_failure` (except on WASM targets).
 
 ## Rendering Architecture, Software Rendering, and Platform Bindings
@@ -75,7 +79,7 @@ The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 6`; 
 - **CPU software renderer (`p2l_render`)**: Rasterizes the latest evaluation into an RGBA8 buffer with built-in non-interlaced PNG decoding (KTX2 and external pages supplied via `p2l_render_texture`), ideal for hosts without a GPU renderer, thumbnails, or verification.
 - **Language and platform bindings** (see [`runtime/bindings/README.md`](../../../runtime/bindings/README.md)):
   - **C/C++**: Header and `runtime/examples/c/render_example.c`;
-  - **.NET / Unity**: `bindings/csharp/P2lNative.cs` (auto-generated with all 176 P/Invoke declarations), `P2l.cs`, and software-rendered `bindings/unity/P2LCharacter.cs`;
-  - **Android**: `runtime/build_android.sh` builds `libp2l_runtime.so` for `arm64-v8a` / `armeabi-v7a` / `x86_64` via NDK (iOS requires macOS);
+  - **.NET / Unity**: `bindings/csharp/P2lNative.cs` (auto-generated with all 201 P/Invoke declarations), `P2l.cs`, and software-rendered `bindings/unity/P2LCharacter.cs`;
+  - **Android / iOS**: `runtime/build_android.sh` builds `libp2l_runtime.so` for `arm64-v8a` / `armeabi-v7a` / `x86_64` via NDK, and CI builds the iOS XCFramework in parallel;
   - **Web**: Export target `web` emits `index.html`, `p2l.js` (ES module `P2LPlayer`), and `p2l_runtime.wasm` (rebuild via `./gradlew :targets:web:updateWasm` after runtime changes); WebGL implements all blend modes, masks, isolated groups, and advanced mode switching;
   - **Godot 4**: `runtime/godot/` provides `P2LCharacter`, implementing all blend modes, normal/inverted masks, and nested isolated groups via shaders and offscreen viewports.

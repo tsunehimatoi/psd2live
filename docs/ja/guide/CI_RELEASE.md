@@ -5,26 +5,28 @@
 
 [ドキュメント目次](../../README.md) · [外部ランタイムと Host 設定](EXTERNAL_SDK_SETUP.md)
 
-本ページでは、継続的インテグレーション（CI）テストとマルチプラットフォーム配布パッケージの作成手順を説明します。配布パッケージおよびビルド済みランタイムはクリーンルーム MIT Host 層を既定で有効化しており、サードパーティ製の専有バイナリは一切同梱しません。
+本ページでは、リポジトリの継続的インテグレーション（CI）テスト、ドキュメント検証、およびマルチプラットフォーム配布パッケージのビルド手順を説明します。デスクトップ配布パッケージおよびビルド済みランタイムはオープンソースのクリーンルーム Host 層を既定で有効化しており、サードパーティ製の専有バイナリは一切同梱しません。
 
 ## ワークフロー概要
 
 | ワークフロー | ファイル | 役割 |
 | --- | --- | --- |
-| **CI** | `.github/workflows/ci.yml` | `master`（および `main`）への `push` / `pull_request` 時に、Linux・Windows・macOS の x64 / arm64 で `./gradlew test`（x64 は `pluginBuildTest` も実行）を実行し、`runtime/` の単体既定ビルド（純粋 `.p2lrt`）と Host 層ビルドの双方およびパッケージのスモークテストを検証します。 |
-| **Release** | `.github/workflows/release.yml` | 手動 `workflow_dispatch` または `v*` タグのプッシュ時に、Windows・Linux・macOS の x64 / ARM64 パッケージをビルドして GitHub Release を作成します。 |
-| **Runtime Prebuilt** | `.github/workflows/runtime-prebuilt.yml` | Rust ツールチェーン未導入のソースビルド向けに、Linux x86_64 / aarch64 の `p2l_runtime` 共有ライブラリをソースハッシュ付きで公開します。 |
+| **CI** | `.github/workflows/ci.yml` | 通常の `push` / `pull_request` で高速な x64 マトリックステストと `pluginBuildTest` を実行（ドキュメントのみおよび `chore(release)` / `chore(sync)` コミットは自動スキップ）。週次スケジュールまたは手動 `workflow_dispatch`（`full_matrix: true`）で完全な 6 プラットフォームマトリックステスト、`runtime/` の単体既定 / Host ビルド、およびパッケージのスモークチェックを実行します。 |
+| **Docs Check** | `.github/workflows/docs-check.yml` | ドキュメントや README の変更時に、中・英・日・韓 4 言語のドキュメント篇目整合性とローカル相対リンクの有効性を検証します（`.github/scripts/check_docs.py`）。 |
+| **Release** | `.github/workflows/release.yml` | 手動 `workflow_dispatch` または `v*` タグのプッシュ時に、Windows・Linux・macOS のデスクトップ配布パッケージ、ヘッドレスポータブル版、およびクロスプラットフォーム用ヘッドレス Fat JAR をビルドし、GitHub Release と `SHA256SUMS.txt` を公開します。 |
+| **Runtime Prebuilt** | `.github/workflows/runtime-prebuilt.yml` | Rust ツールチェーン未導入のソースビルド向けに、Linux x86_64 / aarch64 の `p2l_runtime` 共有ライブラリをソースファイルハッシュ検証付きで公開します。 |
+| **Sync runtime distribution** | `.github/workflows/runtime-sync.yml` | `runtime-v*` タグのプッシュまたは手動トリガー時に、`runtime/`・`p2l.js`・多言語バインディングを監査・パッケージ化し、独立した MIT リポジトリ `p2l-runtime` へ同期リリースします（デスクトップ、Android NDK、iOS XCFramework 成果物を含む）。 |
 
 ## リリース手順
 
-以下では `<version>` を対象バージョン番号（例：`3.15.0`）とします。
+以下では `<version>` を対象バージョン番号（例：`4.1.3`）とします。
 
-1. **バージョンの更新**：`build.gradle.kts` の `version` を更新し、4 言語の `Messages*.properties` 内の `cli.usage` および `src/main/resources/whatsnew/<言語>.md` の最新項目を同期します（`VersionConsistencyTest` で自動検証）。`docs/ja/CHANGELOG.md` と `.github/release-notes.md` を更新してコミット・プッシュします。
+1. **バージョンの更新**：`build.gradle.kts` の `version` を更新し、4 言語の `Messages*.properties` 内の `cli.usage` バージョン番号および `src/main/resources/whatsnew/<言語>.md` の最新項目を同期します（`VersionConsistencyTest` で自動検証）。4 言語の `CHANGELOG.md` と `.github/release-notes.md` を更新してコミット・プッシュします。
 2. Actions → **Release** → **Run workflow** を開いて `version` に `<version>`（`v` なし）を入力するか、タグ `v<version>` をプッシュします。
 3. 完了後、以下の配布物と `SHA256SUMS.txt` がアップロードされます：
-   - `PSD2Live-<version>-windows-x64-setup.exe`、`PSD2Live-<version>-windows-x64-portable.zip`
-   - `PSD2Live-<version>-windows-arm64-setup.exe`、`PSD2Live-<version>-windows-arm64-portable.zip`
-   - `PSD2Live-<version>-linux-x64.deb`、`PSD2Live-<version>-linux-arm64.deb`、`PSD2Live-<version>-linux-x64.tar.gz`、`PSD2Live-<version>-linux-arm64.tar.gz`
-   - `PSD2Live-<version>-macos-x86_64.dmg`、`PSD2Live-<version>-macos-arm64.dmg`
+   - **Windows**：`PSD2Live-<version>-windows-{x64,arm64}-setup.exe`、`PSD2Live-<version>-windows-{x64,arm64}-portable.zip`、`PSD2Live-<version>-windows-{x64,arm64}-headless.zip`
+   - **Linux**：`PSD2Live-<version>-linux-{x64,arm64}.deb`、`PSD2Live-<version>-linux-{x64,arm64}.tar.gz`、`PSD2Live-<version>-linux-{x64,arm64}-headless.tar.gz`
+   - **macOS**：`PSD2Live-<version>-macos-{x86_64,arm64}.dmg`、`PSD2Live-<version>-macos-{x86_64,arm64}-headless.tar.gz`
+   - **クロスプラットフォーム用ヘッドレス版**：`PSD2Live-<version>-headless.jar`
 
-サードパーティ製コンポーネントおよびライセンスに関する注意事項は [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md) を参照してください。
+サードパーティ製コンポーネント、セキュリティ、署名に関する注意事項は [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md) および [SECURITY.md](../../../SECURITY.md) を参照してください。

@@ -5,7 +5,7 @@
 
 [런타임](RUNTIME.md)
 
-상태: 컨테이너, 핵심 청크, `PGUI`, `META`, 확장 청크 `BONE`, `SKIN`, `COLL`, `SIMS`, 부가 청크 `EXPR`, `HITA`, `UDAT`, `POSE`가 구현되었으며 내보내기는 기본적으로 버전 2를 씁니다. 리더는 모든 압축 방식, 배열 인코딩, 텍스처 페이지 유형을 지원합니다. 라이터는 deflate와 zstd 압축을 쓸 수 있으며 배열은 f32, 텍스처 페이지는 내장 PNG입니다.
+상태: 컨테이너, 핵심 청크(네이티브 프리미티브 `BONE` v2, `INFL` v1–2, `SLCE` 및 `PHYS` v1–3 포함), `PGUI`, `META`, 확장 청크 `BONE` v1, `SKIN`, `COLL`, `SIMS`, `MCOL` / `MCSM`, `WALL`, `SURF`, `TOCH`, `GRPH` 및 부가 청크 `EXPR`, `HITA`, `UDAT`, `POSE`, `CEXT`가 모두 구현되었으며 내보내기는 기본적으로 버전 2를 씁니다. 리더는 모든 압축 방식, 배열 인코딩, 텍스처 페이지 유형을 지원합니다. 라이터는 deflate / zstd 압축과 선택적 콤팩트 부동소수점 인코딩(`compact_floats`: `f16` / `unorm16`)을 지원하며 텍스처 페이지는 내장 PNG입니다.
 
 ## 목표
 
@@ -123,8 +123,11 @@ Chunks  각 청크 데이터, 청크 사이는 0으로 패딩해 16바이트 정
 | `CANV` | 캔버스: f32 width, height, originX, originY, pixelsPerUnit(-1 없음) | 예 |
 | `PARM` | 파라미터 | 예(0개 가능) |
 | `DEFM` | 디포머, 부모가 앞 | 예(0개 가능) |
+| `BONE`(v2) | 네이티브 본 계층, 로컬 포즈 및 바인드 변환(핵심 프리미티브) | 아니요 |
 | `PART` | 파츠 | 예 |
 | `MESH` | 메시 | 예 |
+| `INFL`(v1–2) | 메시 변형 영향(본 스키닝 가중치 및 영향 프리미티브; v2는 강도 변조기 파라미터 포함) | 아니요 |
+| `SLCE` | 전후 분리 슬라이스(SurfaceSlice) | 아니요 |
 | `GLUE` | Glue | 아니요(기본 0개) |
 | `DRAW` | 그리기 트리 | 예 |
 | `TEXR` | 텍스처 페이지 | 아니요(기본 텍스처 없음) |
@@ -211,7 +214,7 @@ kind 2  외부 파일  payload = sref uri           모델 파일 기준 상대 
 
 `f32 fps (0 런타임 기본값), u32 n × { sref id, sref name, inputs, outputs, segments, normalization }`, 각 필드는 v1과 동일합니다.
 
-입력과 출력의 `u8 source`는 0 가로(X), 1 각도, 2 세로(Y, Cubism physics3의 `Y`)입니다. 청크 버전 2는 세로를 허용합니다. 라이터는 세로를 사용할 때만 버전 2를 기록해 이전 런타임이 잘못 읽지 않고 "PHYS 버전 2 필요"를 보고하도록 합니다. 버전 1과 파일 레이아웃은 완전히 같습니다. 세로 입력은 정규화 값을 루트의 y 변위에 더하고, 세로 출력은 해당 정점의 이전 정점 대비 y 오프셋을 읽습니다. 가로와 마찬가지로 평행 이동 출력의 스케일은 0입니다(Cubism 동작). 버전 1 파일(내보내기 옵션 `v1`)은 세로 입출력을 쓰지 않고 손실 보고서에 명시합니다.
+입력과 출력의 `u8 source`는 0 가로(X), 1 각도, 2 세로(Y, Cubism physics3의 `Y`)입니다. 청크 버전 2는 세로를 허용하며, 청크 버전 3은 청크 내부에 사용자 지정 중력·바람 벡터(`gravityX/Y`, `windX/Y`)를 추가로 기록합니다. 라이터는 필요에 따라 버전 1, 2, 3을 선택하므로 해당 버전보다 오래된 런타임은 잘못 읽지 않고 필요한 버전을 보고합니다. 세로 입력은 정규화 값을 루트의 y 변위에 더하고, 세로 출력은 해당 정점의 이전 정점 대비 y 오프셋을 읽습니다. 가로와 마찬가지로 평행 이동 출력의 스케일은 0입니다(Cubism 동작). 버전 1 파일(내보내기 옵션 `v1`)은 세로 입출력과 사용자 지정 역장을 쓰지 않고 손실 보고서에 명시합니다.
 
 ### `CLIP`
 
@@ -474,7 +477,7 @@ u32 n × { ref mesh, f32 friction, f32 margin, u8 mode,
           u8 inside, u32 openCount × u32 edgeIdx }
 ```
 
-지정 ArtMesh를 2D CCD 충돌 윤곽으로 등록합니다(로드 시 결정론적으로 정렬된 외곽 에지 추출). 모드·4방향 연장·강성/반발/각도·`simMask`·내부 유지(`inside`) 및 개구부 에지 인덱스(`openEdges`)를 지원합니다.
+지정 ArtMesh를 2D CCD 충돌 윤곽으로 등록합니다(로드 시 결정론적으로 정렬된 외곽 에지 추출). 모드·4방향 연장·강성/반발/각도·`simMask`·내부 유지(`inside`) 및 개구부 에지 인덱스(`openEdges`)를 지원합니다. 충돌체가 64비트 `simMask` 또는 명시적 `simIds`를 사용하는 경우, 구버전 `MCOL` v1 리더를 깨뜨리지 않고 비필수 동반 청크 **`MCSM`(버전 1)**(`u32 n × { u32 mcolIndex, u64 simMask, u32 idCount × sref simId }`)을 추가로 기록합니다.
 
 ### `WALL`(비필수, 버전 1)
 
@@ -503,7 +506,7 @@ u32 n × { sref id, ref mesh, f32 tlU, tlV, trU, trV, brU, brV, blU, blV }
 ## 런타임과 라이터
 
 - **읽기**: v1과 v2를 모두 지원하며 둘 다 같은 메모리 구조 `Rig`로 해석하므로 평가 코드는 하나뿐입니다.
-- **쓰기**: `P2lrtTarget`은 기본적으로 v2를 씁니다. 내보내기 옵션 `v1`은 핵심 내용만 v1 레이아웃으로 쓰며, 이때 확장 데이터가 있으면 `CapabilityScan`이 베이크 형태로 보존됨을 보고합니다. `compress`는 크기가 줄어드는 청크를 deflate로 압축하고 `strip_names`는 이름을 제거합니다.
+- **쓰기**: `P2lrtTarget`은 기본적으로 v2를 씁니다. 내보내기 옵션 `v1`은 핵심 내용만 v1 레이아웃으로 쓰며, 이때 확장 데이터가 있으면 `CapabilityScan`이 베이크 형태로 보존됨을 보고합니다. `compress`는 크기가 줄어드는 청크를 deflate(`zstd`와 함께 쓰면 zstd)로 압축하고, `compact_floats`는 좌표와 UV를 `f16`/`unorm16`으로 압축하며, `strip_names`는 이름을 제거합니다. `advanced`는 고급 확장 청크 출력 여부를 제어하고, `hidden_parts` / `hidden_meshes` / `guide_parts`는 공유 `RigIrVisibility`를 통해 숨겨진 객체를 클리핑합니다.
 - **기능 조회**: 신규 `p2l_format_support()`가 지원하는 주 버전과 청크 태그·버전 목록을 반환합니다. `p2l_rig_load_ex(bytes, len, flags)`의 flags bit0은 CRC 검증을 요구합니다.
 - **압축 의존성**: Rust 읽기 측은 순수 Rust `miniz_oxide`(deflate)와 `ruzstd`(zstd 디코딩)를 사용해 WASM 컴파일을 지원합니다. Kotlin 쓰기 측 deflate는 JDK `Deflater`, zstd는 순수 Java `aircompressor`를 사용합니다.
 - **바이트 안정성**: 같은 IR을 두 번 쓰면 바이트가 동일하며 이름 제거와 배열 인코딩은 환경에 영향받지 않고 내보내기 옵션으로만 결정됩니다.

@@ -54,23 +54,39 @@ Defaults match [`Main.kt`](../../../src/main/kotlin/io/github/psd2live/Main.kt) 
 | `--no-cmo3` / `--no-moc3` / `--no-json` | Off | Disable individual outputs (at least one must remain enabled) |
 | `--clear-user-data` | — | Standalone: clear current user settings, workspace store, and `~/.psd2live`, then exit (returns 1 if editor is running) |
 
-### Subcommands
+### Subcommands & Installed Launchers
 
+Installed packages and headless bundles provide the unified **`p2l`** CLI entry point (along with dedicated shortcuts `p2l-desktop`, `p2l-cli`, and `p2l-mcp`; legacy `psd2live` remains supported; from source, use `./gradlew run --args="<subcommand>"`):
+
+- **Background Service & CLI Calls (`server` / `call` / `help` / `companion`)**:
+  ```bash
+  p2l server start --daemon --idle-timeout 600   # Start background headless instance (supports --companion tray mode)
+  p2l server list                                # List all running GUI / companion / headless instances
+  p2l call workspace_overview                    # Invoke any public operation with auto-filled context
+  p2l help search modifier                       # Search operation contracts and built-in docs offline
+  p2l companion --open ./model.psd2live          # Start desktop companion mode (tray-resident + on-demand popouts)
+  ```
 - **Multi-Target Export (`targets` / `export`)**: Exports `.psd2live` or PSD via the neutral IR and writes `<name>.<target>.report.json` loss reports (exit codes: `0` success, `1` failure, `2` invalid arguments):
   ```bash
-  ./gradlew run --args="targets"
-  ./gradlew run --args="export model.psd2live --target gif --set clip=Nod --set size=512 --output out/gif"
+  p2l targets
+  p2l export model.psd2live --target gif --set clip=Nod --set size=512 --output out/gif
   ```
 - **Headless Animation (`animation`)**: Inspect clips, record takes, apply templates, and bake physics or lip-sync (all output paths must be new files; see [Animation Guide](ANIMATION.md)):
   ```bash
-  ./gradlew run --args="animation --help"
-  ./gradlew run --args="animation list model.psd2live"
-  ./gradlew run --args="animation bake-physics model.psd2live Nod out.psd2live"
-  ./gradlew run --args="animation bake-lip model.psd2live voice.wav out.psd2live"
+  p2l animation --help
+  p2l animation list model.psd2live
+  p2l animation bake-physics model.psd2live Nod out.psd2live
+  p2l animation bake-lip model.psd2live voice.wav out.psd2live
   ```
-- **Headless MCP Server (`mcp`)**: Exposes the MCP endpoint without creating a window or Compose state (defaults to `~/psd2live-mcp` next to `~/.psd2live`, isolated from the desktop app):
+- **Headless MCP Server & Native Stdio Bridge (`mcp`)**: Exposes Streamable HTTP or native Stdio MCP endpoints without creating a window or Compose state (defaults to `~/psd2live-mcp`, isolated from the desktop app; supports `P2L_MCP_*` and legacy `PSD2LIVE_MCP_*` environment variables):
   ```bash
-  ./gradlew run --args="mcp [--port N] [--token T] [--store DIR] [--profile core|full]"
+  p2l mcp [--port N] [--token T] [--store DIR] [--shape minimal|grouped|flat] [--scope cubism|p2lrt|all] [--strict-scope]
+  p2l-mcp stdio [--instance ID | --project PATH] [--shape minimal|grouped|flat] [--scope cubism|p2lrt|all]
+  ```
+- **External Component Management (`cubism` / `ffmpeg`)**: Install, inspect, or remove user-managed local Cubism Core and FFmpeg components on demand (with SHA-256 verification and mirror support):
+  ```bash
+  p2l cubism status | install <ZIP-or-dir> | remove
+  p2l ffmpeg status | download | install <path> | remove
   ```
 
 ---
@@ -98,10 +114,10 @@ Defaults match [`Main.kt`](../../../src/main/kotlin/io/github/psd2live/Main.kt) 
   ```bash
   python3 packaging/linux/smoke-test.py build/compose/binaries/main/app/PSD2Live
   ```
-- **Isolated GUI Launch** (avoids touching your installed app's workspace):
+- **Isolated GUI Launch** (avoids touching your installed app's workspace and `~/.psd2live/preferences.json`):
   ```bash
   ./gradlew writeRunArgs
-  "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Djava.util.prefs.userRoot=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
+  "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Dpsd2live.prefs.dir=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
   ```
 - **Git Plugin Distribution Test**: Requires local Git and `git daemon`. Set `PSD2LIVE_PLUGIN_GIT_TEST=1` and run `./gradlew test --tests '*ModifierPluginTest.gitTagsAndCommitsInstallPrebuiltPinnedPackages'`.
 - **Host Layer Build Flags**: Desktop Gradle builds and precompiled WASM enable `cubism-host` by default (pass `-Ppsd2live.cubismHost=false` to omit); standalone manual `cargo build` of `runtime/` omits the Host layer by default and opts in via `--features cubism-host`—see [External Runtime & Host Setup](EXTERNAL_SDK_SETUP.md).

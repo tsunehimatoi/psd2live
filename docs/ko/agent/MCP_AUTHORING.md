@@ -12,47 +12,47 @@
 ## 1. 연동과 설정
 
 1. 데스크톱 앱을 실행하고 작업 공간을 불러오거나 새로 만듭니다.
-2. **설정 → MCP**(제목 표시줄 오른쪽 톱니바퀴)를 열어 호스트에 맞는 설정을 복사합니다: Claude Code 명령, Codex TOML, 범용 `mcpServers` JSON 또는 Stdio 프록시. 「설치 프롬프트 복사」를 누르면 Agent가 자동 설정할 수 있는 짧은 프롬프트를 생성합니다.
+2. **설정 → MCP**(제목 표시줄 오른쪽 톱니바퀴)를 열어 호스트에 맞는 설정을 복사합니다: Claude Code 명령, Codex TOML, 범용 `mcpServers` JSON 또는 네이티브 Stdio 명령. 「설치 프롬프트 복사」를 누르면 Agent가 자동 설정할 수 있는 짧은 프롬프트를 생성합니다.
 3. **Streamable HTTP**(`/mcp`)와 Bearer 토큰 사용을 권장하며, 폐기된 `/sse` 엔드포인트는 사용하지 않습니다.
-4. Stdio만 지원하는 호스트는 Python 3으로 `tools/mcp_proxy.py`를 실행합니다. 프록시는 환경 변수 `PSD2LIVE_MCP_ENDPOINT`와 `PSD2LIVE_MCP_TOKEN`을 읽습니다(Windows에서 미설정 시 앱에 저장된 포트와 토큰을 자동 읽기). CLI와 스크립트에서도 이 프록시를 바로 재사용할 수 있습니다.
-   - 단발 호출: `python tools/mcp_proxy.py call <작업> [JSON | @파일] [--edit] [--out 디렉터리]`(`--edit`는 현재 `state`를 자동 채우며, 반환 이미지는 PNG로 저장)
-   - 작업 목록: `python tools/mcp_proxy.py operations`
-   - Python 호출: `from mcp_proxy import Client` 후 `call` / `edit` 호출(두 도구 세트 모두 지원, 백그라운드 작업은 종료 상태까지 자동 대기)
+4. **Stdio 전용 호스트 및 명령줄 호출**:
+   - **네이티브 Stdio 브리지(Python 불필요, 권장)**: `p2l-mcp stdio` 또는 `p2l mcp stdio [--instance ID | --project PATH] [--shape minimal|grouped|flat] [--scope cubism|p2lrt|all]`로 실행 중인 데스크톱/컴패니언/헤드리스 인스턴스를 자동 탐색합니다.
+   - **셸 우선 명령줄 도구 모음**: `p2l server start --daemon`으로 백그라운드 데몬 인스턴스를 시작하고, `p2l call <작업> [--body-json @파일 | --stdin] [--out-dir 디렉터리]`로 `state`/`project_id`/`request_id`를 자동 채워 호출 및 PNG 저장을 수행하며, `p2l help <작업 또는 키워드>`로 계약과 매뉴얼을 오프라인 조회합니다(구 명령 `psd2live` 호환 유지).
+   - **Python 프록시 스크립트**: `tools/mcp_proxy.py`도 Python SDK(`from mcp_proxy import Client`)나 스크립트 호출로 계속 사용할 수 있으며, `P2L_MCP_ENDPOINT` / `P2L_MCP_TOKEN`(및 구버전 `PSD2LIVE_MCP_*`, 미설정 시 `~/.psd2live/preferences.json` 자동 읽기)을 읽습니다.
 5. 연결 후 먼저 `workspace_overview` 또는 `workspace_inspect`를 호출해 실제 객체 ID, 파라미터, 현재 `project_id`, 불투명 토큰 `state`를 읽습니다.
 6. **데스크톱 컴패니언 모드(메인 창 없이 온디맨드 모듈 팝아웃)**: Agent가 프로젝트를 주도하면서 필요할 때만 실시간 미리보기나 단일 Dock 모듈 창을 데스크톱에 띄우고 싶다면 데스크톱 바이너리를 컴패니언 모드로 실행합니다.
-   - 포그라운드: `psd2live companion` 또는 `psd2live server start --companion [--open <파일>]`
-   - 백그라운드 데몬: `psd2live server start --companion --daemon [--open <파일>]`
-   - 컴패니언 모드는 전체 메인 편집기 창을 열지 않고 사용자용 시작 화면/가이드를 건너뛴 채 시스템 트레이에 상주합니다. Agent는 `stage_*`로 임의의 Dock 모듈(`preview`, `parameters`, `physics`, `history`, `atlas` 등)을 독립 창으로 띄우고 관리할 수 있으며, 사용자는 언제든 「전체 편집기 열기」로 메인 창을 펼칠 수 있습니다. 순수 헤드리스 `psd2live mcp`는 데스크톱 창을 제공하지 않습니다(`workspace_capabilities`가 `stage_windows: false` 반환).
+   - 포그라운드: `p2l companion` 또는 `p2l server start --companion [--open <파일>]`
+   - 백그라운드 데몬: `p2l server start --companion --daemon [--open <파일>]`
+   - 컴패니언 모드는 전체 메인 편집기 창을 열지 않고 사용자용 시작 화면/가이드를 건너뛴 채 시스템 트레이에 상주합니다. Agent는 `stage_*`로 임의의 Dock 모듈(`preview`, `parameters`, `physics`, `history`, `atlas` 등)을 독립 창으로 띄우고 관리할 수 있으며, 사용자는 언제든 「전체 편집기 열기」로 메인 창을 펼칠 수 있습니다. 순수 헤드리스 `p2l mcp`는 데스크톱 창을 제공하지 않습니다(`workspace_capabilities`가 `stage_windows: false` 반환).
 
-같은 설정 패널에서 활성화 스위치, 포트(`1024–65535`, 기본 `23871`), 액세스 토큰(`32–256`자 ASCII 영숫자/`-`/`_`), 도구 세트 모드를 설정할 수 있습니다. 변경 적용 시 엔드포인트가 재시작되며 프로세스 내 작업과 요청 중복 제거 기록은 유지됩니다. 연결된 호스트는 재연결이 필요하며, 포트나 토큰을 바꿨다면 호스트 설정도 함께 갱신해야 합니다.
+같은 설정 패널에서 활성화 스위치, 포트(`1024–65535`, 기본 `23871`), 액세스 토큰(`32–256`자 ASCII 영숫자/`-`/`_`), 도구 형태(`minimal` / `grouped` / `flat`), 기능 범위(`cubism` / `p2lrt` / `all`), 엄격 범위 제한(`strict_scope`)을 설정할 수 있습니다. 변경 적용 시 엔드포인트가 재시작되며 프로세스 내 작업과 요청 중복 제거 기록은 유지됩니다. 연결된 호스트는 재연결이 필요하며, 포트나 토큰을 바꿨다면 호스트 설정도 함께 갱신해야 합니다.
 
 > [!NOTE]
 > 액세스 토큰은 현재 작업 공간을 편집할 권한을 가지므로 로컬 호스트 설정에만 보관하세요. PSD2Live는 이미지 생성 모델을 내장하지 않으며, 새 아트 소재는 로컬 파일, 내장 페인팅 또는 호스트 이미지 생성기에서 가져옵니다.
 
 ---
 
-## 2. 도구 세트 모드
+## 2. 도구 형태와 기능 범위(직교 구성)
 
-도구 세트는 `tools/list`가 어떤 도구를 게시할지만 결정합니다. 모든 공개 작업은 두 모드에서 모두 호출 가능하며 파라미터 검증과 실행 의미는 완전히 동일합니다.
+MCP 엔드포인트는 「**도구 노출 형태(Shape)**」와 「**기능 범위(Scope)**」를 두 개의 독립 차원으로 분리합니다. **설정 → MCP**, CLI 인수(`--shape` / `--scope` / `--strict-scope`), 환경 변수(`P2L_MCP_*` / `PSD2LIVE_MCP_*`) 또는 단일 세션 HTTP 요청 헤더(`X-P2L-Shape`, `X-P2L-Scope`, `X-P2L-Strict-Scope`, 구 헤더 `X-PSD2Live-*` 호환 유지)로 필요에 따라 덮어쓸 수 있습니다.
 
-### 경량 모드 (`core`, 기본)
+### 도구 형태(`shape`)
 
-도구 목록 크기를 줄여 대부분의 MCP 호스트에 적합합니다.
+형태는 `tools/list`의 구성 단위를 결정하며, 파라미터 검증과 실행 의미는 세 가지 형태에서 완전히 동일합니다.
 
-- **단일 도구**: `workspace_overview`, `workspace_inspect`, `workspace_list_operations`, `workspace_get_operation`, `workspace_apply_edits`, `workspace_preview_edits`, `rig_deform`, `keyform_apply`, 그리고 의도 도구 `author_axis`, `author_physics`, `author_compile`.
-- **패밀리 도구**: `view`, `parameter`, `motion`, `expression`, `hit_area`, `pose`, `skeleton`, `path`, `physics`, `simulation`, `swing`, `modifier`, `plugin_dev`, `source_paint`, `snapshot`, `history`, `project`, `job`, `stage`.
-  - 호출 형식은 `{"op": "<하위작업>", "request": {...}, "wait_ms": 20000}`이며 `<패밀리>_<하위작업>`으로 매핑됩니다(예: `motion` + `set_key` → `motion_set_key`).
-  - 레지스트리에서 해당 접두사를 가진 전체 작업을 포함하되, 대화형 초안·시연·실시간 미리보기 세션(`skeleton_draft_*`, `physics_audition*`, `*_preview*`), 히스토리 주석, 전역 물리 프리셋 라이브러리는 제외합니다.
-  - 입력 스키마는 멤버 필드의 평탄한 합집합(`oneOf`/`const`/`$ref` 없음)으로 게시되며 각 `op`의 필수 필드는 도구 설명에 나열됩니다. 실행 시에는 대상 작업의 정확한 스키마로 엄격히 검증합니다.
-- **범용 진입점**: 나머지 작업은 `workspace_call`로 호출합니다: `{"operation": "<작업ID>", "request": {...}, "wait_ms": 20000}`.
-- **경량 특성**:
-  - `tools/list`에 `outputSchema`를 게시하지 않습니다(결과는 여전히 `structuredContent`로 반환되며 계약에 따라 검증됨, 상세는 `workspace_get_operation` 조회). `workspace_apply_edits`의 `edits` 멤버는 작업명 열거형과 `request` 객체만 게시합니다.
-  - `request_id`와 `project_id`를 생략할 수 있습니다. `project_id`는 현재 로드된 프로젝트로 자동 채워지고, `request_id`는 작업 ID와 정규화된 파라미터(`state` 포함)에서 파생됩니다. 이전 동일 파라미터 호출이 실패(작업 `failed` / `cancelled` 포함)했다면 재호출 시 자동으로 새 시도로 실행됩니다. `state`는 여전히 필수입니다.
-  - 백그라운드 작업은 외곽 `wait_ms`(`0–30000`, 기본 `20000`)를 받습니다. 제한 시간 내에 완료되면 종료 상태 스냅샷과 결과를 바로 반환하고, 시간 초과 시 `job_wait`로 이어서 대기할 수 있는 실행 중 작업 핸들을 반환합니다. `wait_ms: 0`은 핸들을 즉시 반환합니다.
+- **초경량 형태(`minimal`)**: ~10개의 핵심/메타 도구(`workspace_overview`, `workspace_inspect`, `workspace_apply_edits`, `workspace_preview_edits`, `view`, `history` 및 온디맨드 검색 3종 `workspace_list_operations` / `workspace_get_operation` / `workspace_call`)만 게시합니다. 초기 컨텍스트 점유가 가장 낮아 컨텍스트가 부족하거나 여러 MCP가 공존하는 환경에 적합합니다.
+- **그룹 형태(`grouped`, 구 명칭 `core` 호환, 기본)**: 핵심 단독 도구 + 기능 범위에 맞게 필터링된 패밀리 집계 도구 + `workspace_call` 조합으로, 낮은 콜드 스타트 비용과 컨텍스트 크기의 균형을 맞춥니다.
+  - **단일 도구**: `workspace_overview`, `workspace_inspect`, `workspace_list_operations`, `workspace_get_operation`, `workspace_apply_edits`, `workspace_preview_edits`, `rig_deform`, `keyform_apply`, 그리고 의도 도구 `author_axis`, `author_physics`, `author_compile`.
+  - **패밀리 도구**: `view`, `parameter`, `motion`, `expression`, `hit_area`, `pose`, `skeleton`, `path`, `physics`, `simulation`, `swing`, `modifier`, `plugin_dev`, `source_paint`, `snapshot`, `history`, `project`, `job`, `stage` 등. 호출 형식은 `{"op": "<하위작업>", "request": {...}, "wait_ms": 20000}`이며 `<패밀리>_<하위작업>`으로 매핑되고, 실행 시 대상 작업의 정확한 스키마로 엄격히 검증합니다.
+  - **범용 진입점**: 나머지 작업은 `workspace_call`로 호출합니다: `{"operation": "<작업ID>", "request": {...}, "wait_ms": 20000}`.
+  - **자동 컨텍스트 및 대기**: `minimal`과 `grouped` 형태에서는 `request_id`와 `project_id`를 생략할 수 있습니다(현재 로드된 프로젝트로 자동 채워지고 작업 ID와 정규화 파라미터에서 `request_id` 파생, 이전 동일 파라미터 호출이 실패했다면 자동으로 새 시도로 실행; `state`는 여전히 필수). 백그라운드 작업은 외곽 `wait_ms`(`0–30000`, 기본 `20000`)를 지원해 제한 시간 내 완료 시 종료 결과를 바로 반환하고 초과 시 작업 핸들을 반환합니다.
+- **평탄 형태(`flat`, 구 명칭 `full` 호환)**: 허용 범위 내의 모든 공개 작업을 동일한 이름의 독립 도구로 게시하며, 완전하고 정확한 입력 및 출력 `outputSchema`를 제공합니다. `request_id`/`project_id`를 자동 파생하지 않고 백그라운드 작업은 즉시 작업 핸들을 반환합니다. 강타입 스크립트나 항목별 정적 계약이 필요한 클라이언트에 적합합니다.
 
-### 전체 모드 (`full`)
+### 기능 범위(`scope`)와 엄격 가드레일(`strict_scope`)
 
-모든 공개 작업을 독립 도구로 게시하며, 완전하고 정확한 입력 및 출력 `outputSchema`를 제공합니다. `request_id`/`project_id`를 자동 파생하지 않고 백그라운드 작업은 즉시 작업 핸들을 반환합니다. 필요 시 도구를 로드하거나 항목별 정적 계약이 필요한 클라이언트에 적합합니다.
+- **`cubism`**: 프로젝트 기본 기능과 Cubism 호환 기능(`.cmo3` / `.moc3` / `model3` 등에 매핑 가능)만 포함하며, `p2lrt` 전용 확장과 플러그인 개발 도구를 숨깁니다.
+- **`p2lrt`**: `cubism` 기반으로 `p2lrt` 네이티브 확장(동적 서피스 `surface_*`, 깊이 터치 정책 `touch_policy_*`, 로직 그래프 `logic_graph_*`, 충돌체 `collider_*`, 실시간 시뮬레이션 및 그림자 등)을 개방합니다.
+- **`all`(기본)**: 알고리즘 플러그인 핫 리로드 개발 도구(`plugin_*` / `plugin_dev_*`)를 포함한 모든 기능을 개방합니다.
+- **엄격 범위(`strict_scope`)**: 활성화하면 `tools/list`에서 범위 밖 도구를 숨길 뿐 아니라 `workspace_call`과 `workspace_apply_edits`에서도 범위 밖 호출을 거부하고 `capability_disabled`를 반환하여, 순수 Cubism 납품 프로젝트에 런타임 전용 기능이 실수로 기록되는 것을 방지합니다.
 
 ---
 

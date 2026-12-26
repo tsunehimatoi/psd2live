@@ -1,6 +1,11 @@
+<!-- lang: zh en ko ja -->
+> [中文](../../zh/guide/WORKFLOWS.md) · [English](../../en/guide/WORKFLOWS.md) · **한국어** · [日本語](../../ja/guide/WORKFLOWS.md)
+
 # 엔드투엔드 워크플로 가이드
 
-PSD2Live의 6가지 핵심 워크플로를 **GUI**·**CLI**·**MCP** 진입점과 함께 정리합니다.
+[문서 목록](../README.md) · [사용 빠른 안내](USER_GUIDE.md) · [MCP 인터페이스](../agent/MCP_AUTHORING.md) · [개발과 CLI](DEVELOPMENT.md)
+
+이 페이지는 실제 사용 시나리오에 따라 PSD2Live의 6가지 핵심 워크플로를 정리하고, 각 단계의 **GUI 진입점**, **CLI 명령**, **MCP 작업**을 함께 표시해 사람과 AI Agent 모두 바로 따라 할 수 있도록 안내합니다.
 
 ---
 
@@ -9,43 +14,47 @@ PSD2Live의 6가지 핵심 워크플로를 **GUI**·**CLI**·**MCP** 진입점�
 ```mermaid
 flowchart LR
     A["PSD 가져오기"] --> B["자동 리깅 및 미리보기"]
-    B --> C["캔버스·키폼 보정"]
+    B --> C["캔버스·파라미터 보정"]
     C --> D["물리·천 시뮬레이션 베이크"]
     D --> E["내보내기 및 보고서 확인"]
 ```
 
-1. **가져오기 및 기본 리그 생성**
-   - **GUI**: 시작 화면에서 **PSD 열기**를 선택하고 리깅 프리셋(표준 / 전체)을 고릅니다.
-   - **CLI**: `psd2live --input character.psd --output out/`(Cubism 직접 출력) 또는 `.psd2live` 저장 후 `psd2live export`로 다중 대상 내보내기.
-   - **MCP**: `project_import_psd` → `job_get` 폴링 → `project_status`로 최신 `state` 확보.
+1. **가져오기 및 기본 모델 생성**
+   - **GUI**: 시작 페이지에서 **열기**(또는 `Ctrl+Shift+O`)를 선택해 PSD를 가져오고, 안내에 따라 분리, 유선 메시 미리보기, 바인딩 및 프리셋 선택을 완료합니다.
+   - **CLI**: `p2l --input character.psd --output out/`(Cubism 파일 직접 생성) 또는 `.psd2live` 저장 후 `p2l export`로 다중 대상 내보내기.
+   - **MCP**: `asset_import_psd` → 백그라운드 작업 완료 대기 → `workspace_overview`로 최신 `state` 확보.
 2. **계층·메시·표준 파라미터 점검**
-   - **GUI**: **미리보기 / 편집 / 텍스처** 작업 공간을 전환하며 슬라이더를 테스트하고, 옷깃·어깨 겹침은 깊이 분할로 정리합니다.
-   - **MCP**: `view_inspect` / `view_render` 확인 → `author_axis` 또는 `keyform_apply` 보정.
+   - **GUI**: **미리보기 / 편집 / 텍스처** 작업 공간을 전환하며 파라미터 패널에서 각도와 이목구비를 드래그해 겹침·뚫림을 점검하고, 전후 분리로 옷깃/어깨 가림을 정리합니다.
+   - **MCP**: `workspace_inspect` / `view_render_model` 스크린샷 확인 → `author_axis`, `rig_deform` 또는 `keyform_apply`로 미세 조정.
 3. **물리·흔들림·2D 천 시뮬레이션 추가**
-   - **GUI**: 모디파이어 스택에 추가 후 Pin Weight 브러시로 칠하고 **베이크**를 클릭합니다.
-   - **MCP**: `modifier` / `simulation` 패밀리로 설정 → `simulation(op=bake)`.
+   - **GUI**: 프리셋(모디파이어 스택) 패널에서 물리/스윙/시뮬레이션 노드를 추가하고 가중치 브러시로 Pin Weight를 칠한 뒤 **베이크**를 클릭합니다.
+   - **MCP**: `modifier` / `simulation` 패밀리 도구로 설정 → `simulation(op=bake)` 베이크.
 4. **내보내기 및 검증**
-   - **GUI**: **파일 → 내보내기**에서 대상(`moc3`, `cmo3`, `vtube-studio`, `p2lrt`, `web`, `unity`, `spine`, 영상 등)을 선택하고 품질 저하 경고를 확인합니다.
-   - **CLI**: `psd2live targets` → `psd2live export model.psd2live --target p2lrt --output dist/`.
+   - **GUI**: **파일 → 내보내기**에서 대상(`p2lrt`, `moc3`, `cmo3`, `vtube-studio`, `web`, `unity`, 이미지/동영상, PSD 등)을 선택하고 다운그레이드 경고를 확인합니다.
+   - **CLI**: `p2l targets`로 전체 대상 확인 → `p2l export model.psd2live --target p2lrt --output dist/`.
    - **MCP**: `project_export_target` → `<name>.<target>.report.json` 확인.
 
 ---
 
 ## 2. 빈 프로젝트 / Layout에서 리깅까지
 
-1. **빈 Layout 프로젝트 생성**: GUI **새 빈 프로젝트** 또는 MCP `project_create`.
-2. **레이어 그리기·배치**: 페인트 모드, 에셋 브리지, 또는 MCP `asset_import_png` + `layer_place`로 레이어를 배치합니다.
-3. **전체 리그로 변환**: GUI **리그 생성** 또는 MCP `rig_generate`. 기존 기본 메시는 유지되며 생성된 바인딩과 3-way 병합됩니다.
+그리면서 레이어를 나누거나 AI 소재로 캐릭터를 한 층씩 쌓아 올릴 때 적합합니다.
+
+1. **빈 Layout 프로젝트 생성**: GUI **빈 캔버스에서 시작** 또는 MCP `project_create`.
+2. **레이어 가져오기 또는 그리기**: 페인트 모드, 텍스처 향상과 소재 브리지, 또는 MCP `asset_import_png` + `layer_place`로 레이어를 하나씩 배치하고 순서와 불투명도를 조정합니다.
+3. **전체 리깅 모델로 변환**: GUI **리그 생성** 또는 MCP `rig_generate`. 기존 기본 메시는 유지되며 새로 생성된 바인딩 파라미터와 3-way 병합됩니다.
 4. **워크플로 1에 따라 보정 및 내보내기**.
 
 ---
 
 ## 3. 기존 `.cmo3` 가져오기 및 재편집
 
-1. **`.cmo3` 가져오기**: GUI **파일 → .cmo3 가져오기** 또는 MCP `project_import_cmo3`.
-2. **`.psd2live`로 저장**: 분기 히스토리와 모디파이어 스택 활성화.
-3. **보강**: 2D 천 시뮬레이션, 타임라인 애니메이션, 텍스처 고화질화 적용.
-4. **내보내기**: `.cmo3`로 다시 출력하거나 `moc3`, `p2lrt`, Web, Unity, 영상으로 내보내기.
+Cubism Editor 프로젝트를 PSD2Live로 옮겨 천 시뮬레이션, 애니메이션 제작, 텍스처 향상, AI 정교화 또는 멀티플랫폼 내보내기를 수행할 때 적합합니다.
+
+1. **`.cmo3` 가져오기**: GUI **파일 → 새로 만들기 → CMO3에서 새 프로젝트 만들기…**(또는 시작 페이지 통합 열기) 또는 MCP `asset_import_cmo3`.
+2. **`.psd2live`로 저장**: 분기 히스토리와 모디파이어 스택 기능 유지.
+3. **시뮬레이션 / 애니메이션 / 텍스처 향상 보강**: 필요에 따라 천 시뮬레이션, 타임라인 애니메이션 또는 텍스처 향상 비교(`Ctrl+U`)를 적용합니다.
+4. **`.cmo3` 재출력 또는 다중 대상 내보내기**: 새 `.cmo3`, `moc3`, `p2lrt`, Web, Unity 등으로 내보내기를 지원합니다.
 
 ---
 
@@ -53,24 +62,24 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    A["로컬 MCP 연결"] --> B["state 및 매니페스트 읽기"]
-    B --> C["view_render 시각 확인"]
-    C --> D["dry_run / 원자 편집·배치 커밋"]
+    A["로컬 MCP / CLI 연결"] --> B["state 및 개요 읽기"]
+    B --> C["view_render_model 시각 확인"]
+    C --> D["미리보기 / workspace_apply_edits 원자 커밋"]
     D --> E["재렌더링 검증"]
-    E -->|재시도 필요| F["history_checkout 롤백"]
+    E -->|불만족| F["history_checkout 브랜치 롤백"]
     E -->|통과| G["저장 또는 내보내기"]
 ```
 
 1. **시작 및 연결**
-   - 데스크톱: **설정 → AI / MCP**에서 활성화하고 클라이언트 설정(Claude Code / Codex / JSON / Stdio 프록시) 복사.
-   - 헤드리스: `psd2live mcp --port 0 --profile core` 실행 후 stdout의 `endpoint`와 `token` 확인.
+   - 데스크톱 협업: **설정 → MCP**에서 서비스를 켜고 클라이언트 설정을 복사합니다. 필요할 때만 미리보기나 단일 패널을 띄우려면 `p2l companion` 컴패니언 모드를 사용할 수 있습니다.
+   - 헤드리스 자동화: `p2l server start --daemon` + `p2l call ...`, 또는 `p2l-mcp stdio` / `p2l mcp --shape grouped --scope all`을 직접 실행합니다.
 2. **읽기 우선**
-   - `psd2live://project/current/manifest`와 도움말 리소스(`psd2live://docs/workflows`, `psd2live://docs/errors`) 확인;
-   - `project_status`로 최신 `state`를 얻고 모르는 작업은 `workspace_list_operations` / `workspace_get_operation`으로 스키마 조회.
+   - `p2l help search <키워드>` 또는 `workspace_list_operations` / `workspace_get_operation`으로 정확한 계약을 조회합니다.
+   - `workspace_overview`와 `workspace_inspect`를 호출해 실제 객체 ID와 최신 `state`를 확보합니다.
 3. **시각 루프 및 원자 커밋**
-   - 관련 편집은 `workspace_batch`로 단일 히스토리 노드에 묶고, 큰 변경 전 `dry_run: true`로 검증;
-   - `state_conflict` 발생 시 `project_status`로 최신 `state`를 다시 받아 재시도;
-   - 시각 변경 후 `view_render`로 확인하고 필요 시 `history_checkout`으로 복원.
+   - 여러 단계 편집은 `workspace_apply_edits`(1–128단계, 배치 변수 참조 지원)로 단일 히스토리 노드에 묶고, 큰 변경 전에는 `workspace_preview_edits` 또는 `workspace_preview_regeneration`으로 사전 점검합니다.
+   - `state_conflict`가 발생하면 `workspace_overview` / `workspace_inspect`를 다시 호출해 `actual_state`를 받은 뒤 재시도합니다.
+   - 시각 변경마다 `view_render_model` 또는 `view_render_motion`으로 실제 렌더링 프레임을 확인하고, 불만족 시 `history_checkout`으로 체크포인트로 복귀합니다.
 
 ---
 

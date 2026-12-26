@@ -23,9 +23,9 @@ PSD2Live 桌面端发行包与导出的 Web 运行时（`p2l_runtime.wasm`）**�
    - **预览画布即点即装**：在 **预览** 模式下点击左侧工具栏的 **`C`**（或左下角状态胶囊菜单中的 **Cubism SDK**），选择该 `.zip` 或目录即可热激活。
    - **命令行安装**：
      ```bash
-     psd2live cubism install ~/Downloads/CubismSdkForNative-5-r.5.zip
-     psd2live cubism status
-     psd2live cubism remove
+     p2l cubism install ~/Downloads/CubismSdkForNative-5-r.5.zip
+     p2l cubism status
+     p2l cubism remove
      ```
    - **环境变量免拷贝探测**：设置 `P2L_CUBISM_CORE` / `CUBISM_CORE_LIBRARY`（指向动态库文件）或 `CUBISM_SDK_ROOT` / `CUBISM_SDK_PATH`（指向解压后的 SDK 根目录）。
 

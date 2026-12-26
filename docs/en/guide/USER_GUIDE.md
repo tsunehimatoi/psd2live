@@ -14,8 +14,10 @@
 
 Use your own layered PSD, or [download the TML example ZIP](https://github.com/tsunehimatoi/psd2live-examples/releases/download/assets-v1/tml-1.0.0.zip) and extract it. Start with `tml/psd-input/tml.psd`; `moc3-cmo3-output` in the ZIP is the reference output.
 
-1. Under **Start → Generate from PSD**, click **Import PSD…** and select the file (or drag the PSD into the window, or press `Ctrl+Shift+O`). Walk through the wizard steps. The app may jump straight to **Choose Preset**; if a pending count appears beside **Bindings**, you can still click **Bindings** at the top to review.
+1. On **Start**, click **Open** to select a layered PSD (or drag the PSD into the window, or press `Ctrl+Shift+O`). Walk through the wizard steps (the app may jump straight to **Choose Preset**; the top step bar lets you review any step at any time):
+   - **Mode**: Choose **Auto-Generate with Algorithms** or **Manual Rigging (No Presets)**.
    - **Split**: If left and right parts share one layer, check the split preview first. Layers already separated by part can stay single-layer.
+   - **Mesh**: Search and focus individual layers via live cropped thumbnails on the left, and tune adaptive streamline mesh spine/fill budgets and contour guard bands on the right.
    - **Bindings**: Prioritize left/right conflicts and unclassified layers that should move. Selecting an item highlights it on the canvas; adjust **Part** or **Side** using the character's own left/right. Keep decorative layers as needed.
    - **Choose Preset**: For a first run, keep **Stylized (Recommended)** and **Simulate Clothing**, and set **Preset Richness** to **Standard**. Wait for "Preparing preview…" to finish, then move the mouse over the preview to test motion.
    - **Face Style**: Keep the preset style, or test head-turn options and click **Use This Style**. Click **Finish** at the bottom to create the project.
@@ -53,7 +55,7 @@ Finish any active typing or dragging, then press `Ctrl+S` to save. The bottom st
 ### Upgrading Legacy Projects (v3 Format) and History Maintenance
 
 - **Upgrade legacy projects**: Opening a legacy `.psd2live` project displays the **Upgrade Legacy Project to v3** dialog. You can choose **Convert to v3 Now** (either **Keep backup of old project** by default, or **Clean up old file after conversion and verification succeed**) or click **Open in Compatibility Mode** to browse and edit without modifying the legacy file on disk.
-- **History maintenance**: Open **Settings → Project & History** to configure non-blocking compaction reminder thresholds (steps and size), hot-zone retention steps, and reflog retention days, or run **Repack**, **Prune Branches**, **Squash Cold**, and **Save Shallow Copy** manually. Reminders appear as a non-blocking strip above the status bar and never discard history without confirmation.
+- **Project storage and history maintenance**: Lightweight milestone saving is enabled by default to keep project archives compact; open the dockable **Project Storage** panel from the **Window** menu to inspect space used by embedded plugins, textures, rig objects, and content chunks and clear caches or reclaim unused data in one click. Open **Settings → Project & History** to configure full-history vs. milestone saving, compaction reminder thresholds, hot-zone retention steps, and reflog retention days, or run **Repack**, **Prune Branches**, **Squash Cold**, and **Save Shallow Copy** manually. Reminders appear as a non-blocking strip above the status bar and never discard history without confirmation.
 
 ---
 
@@ -84,10 +86,11 @@ Press `F1` again to return to your workspace. Includes **Manual**, **Tutorial**,
 - Layer rules are under **Manual → Asset Splitting / PSD Authoring → PSD Creation Notes**; shortcuts are under **Manual → Editing → Shortcut List**.
 
 ### Settings Page (`Ctrl+,`)
-Covers Scale & Display, Theme, Language, Display, Graphics, Hints, Shortcuts, Files & Data, Project & History, Algorithm Plugins, and MCP. Most changes apply immediately (MCP requires **Apply & Restart**):
+Covers Scale & Display, Theme, Language, Display, Graphics, Hints, Shortcuts, Files & Data, Asset Bridge, Project & History, Algorithm Plugins, and MCP. Most changes apply immediately (MCP requires **Apply & Restart**); preferences are stored as UTF-8 JSON in `~/.psd2live/preferences.json` (portable builds also support placing `preferences.json` beside the executable):
 - **Display**: Windowed / Maximized / Fullscreen (`F11`).
-- **Graphics & Performance**: Quality presets (Low / Medium / High / Ultra), render path (GPU / GPU Window + Software Canvas / Full Software), GPU selection, VSync, anti-aliasing, texture filtering, and performance overlay. If the canvas renders abnormally, try **GPU Window, Software Canvas** first.
-- **Files & Data**: Inspect and clear error logs, crash-recovery leftovers, and recent files.
+- **Graphics & Performance**: Quality presets (Low / Medium / High / Ultra), render path (Native GPU Backend / GPU Window + Software Canvas / Full Software), GPU selection, VSync, anti-aliasing, texture filtering, performance overlay, and one-click local Cubism SDK installation. If the canvas renders abnormally, try **GPU Window, Software Canvas** first.
+- **Files & Data**: Manage CLI launchers (`p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` registration on `PATH`), user-managed FFmpeg (detect / one-click download & install / remove), and inspect/clear error logs, caches, crash-recovery leftovers, and recent files.
+- **Asset Bridge**: Configure the local NCNN upscaling engine and external image services (such as ComfyUI or cloud APIs), working alongside **Texture Enhance** (`Ctrl+U`) for alpha-preserving upscaling with side-by-side comparison and undo.
 
 ---
 

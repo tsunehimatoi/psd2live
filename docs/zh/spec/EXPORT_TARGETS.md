@@ -37,19 +37,19 @@ MIT 模块不得依赖任何 GPL 模块，由 Gradle 依赖边界在编译期保
 
 ## 导出目标总览
 
-`spine`、`dragonbones`、`gltf` 为实验性目标（`ExportService.experimental`），从「文件 → 导出」菜单隐藏，仅通过 CLI 导出（`psd2live targets` 标为 experimental）。`unity` 在导出菜单中可见。
+`spine`、`dragonbones`、`gltf` 为实验性目标（`ExportService.experimental`），从「文件 → 导出」菜单隐藏，仅通过 CLI 导出（`p2l targets` 标为 experimental；旧名 `psd2live` 保留兼容）。`unity` 在导出菜单中可见。
 
 | ID | 类别 | 输出内容 | 主要损失说明 |
 | --- | --- | --- | --- |
-| `moc3` | 结构化绑定 | `.moc3`、model3、physics3、motion3、exp3、pose3、cdi3、userdata3、贴图 | 按目标 Cubism 版本剥离不支持特性；早于 5.3 时扩展混合模式近似为旧模式并逐项记 `blend_mode` 损失；多网格点击区域拆为同名多项 |
-| `cmo3` | 结构化绑定 | `.cmo3` 工程；有动作时另写配套 `.can3` | 生成器意图、表情与姿势、顶点权重组不保留；Animator 不支持眨眼/口型效果曲线；早于 5.3 时去掉参数 `isRepeat` |
+| `moc3` | 结构化绑定 | `.moc3`、model3、physics3、motion3、exp3、pose3、cdi3、userdata3、贴图 | 按目标 Cubism 版本剥离不支持特性（支持 Cubism v5+ 胶水混合形状）；原生骨骼、形变影响与前后分层切片经延迟降级或烘焙输出；早于 5.3 时扩展混合模式近似为旧模式并逐项记 `blend_mode` 损失；多网格点击区域拆为同名多项 |
+| `cmo3` | 结构化绑定 | `.cmo3` 工程；有动作时另写配套 `.can3` | 生成器意图、表情与姿势、顶点权重组不保留；原生骨骼、形变影响与切片经降级或烘焙输出；Animator 不支持眨眼/口型效果曲线；早于 5.3 时去掉参数 `isRepeat` |
 | `vtube-studio` | 结构化绑定 | 全部 `moc3` 文件、`.vtube.json`、512×512 模型图标 PNG | 同 `moc3`；自动生成面捕映射与动作/表情热键 |
-| `p2lrt` | 结构化绑定 | `.p2lrt`（默认版本 2） | 编辑器元数据不写入；支持核心 Cubism 等价求值与可选高级扩展块 |
-| `web` | 结构化绑定 | `index.html`、`p2l.js`、`p2l_runtime.wasm`、`.p2lrt` | WebGL 实现全部混合模式与隔离组（无法建帧缓冲时隔离组直通）；需经 HTTP 访问 |
-| `unity` | 结构化绑定 | `.p2lunity`、贴图页、一次性安装脚本（需 Unity 6.0+） | 参数关键点烘焙为 Blend Shape（组合姿势为叠加近似）；不支持遮罩、非普通混合、屏幕色、不透明度曲线与物理 |
+| `p2lrt` | 结构化绑定 | `.p2lrt`（默认版本 2） | 编辑器元数据不写入；支持核心 Cubism 等价求值、原生骨骼/形变影响/切片与可选高级扩展块；共享运行时可见性裁剪与死像素/冗余变形器裁剪 |
+| `web` | 结构化绑定 | `index.html`、`p2l.js`、`p2l_runtime.wasm`、`.p2lrt` | WebGL 实现全部混合模式与隔离组（无法建帧缓冲时隔离组直通）；共享运行时可见性裁剪；需经 HTTP 访问 |
+| `unity` | 结构化绑定 | `.p2lunity`、贴图页、一次性安装脚本（导入器 v9，需 Unity 6.0+） | 输出原生骨骼层级、bindposes、Bone4 蒙皮权重与切片子网格；参数关键点烘焙为 Blend Shape（组合姿势为叠加近似）；不支持遮罩、非普通混合、屏幕色、不透明度曲线与物理 |
 | `spine` | 实验性 | Spine 4.2 JSON / `.skel`、`.atlas`、贴图页 | 旋转变形器转骨骼链，其余变形按参数烘焙；遮罩转多边形裁剪（丢弃反相）；仅驱动骨骼旋转的摆锤近似为物理约束 |
-| `dragonbones` | 实验性 | `_ske.json`、`_tex_<i>.json`、贴图 | 单根骨骼 + 参数变形动画；16 位偏移超限时自动放大容差精简；无遮罩、屏幕色与物理 |
-| `gltf` | 实验性 | `.glb`（`KHR_materials_unlit` + 变形目标） | 参数关键点转变形目标（叠加近似）；按静止绘制顺序深度分层；无遮罩、混合模式、不透明度曲线与物理 |
+| `dragonbones` | 实验性 | `_ske.json`、`_tex_<i>.json`、贴图 | 支持原生骨骼蒙皮与切片输出，其余参数转为变形动画；16 位偏移超限时自动放大容差精简；无遮罩、屏幕色与物理 |
+| `gltf` | 实验性 | `.glb`（`KHR_materials_unlit` + 原生骨骼蒙皮与变形目标） | 支持原生骨骼蒙皮与切片，残余权重归入静态根关节；参数关键点转变形目标（叠加近似）；按静止绘制顺序深度分层；无遮罩、混合模式、不透明度曲线与物理 |
 | `psd-pose` | 合成 | 每个可见网格一层，按静止绘制顺序 | 不保留变形器与参数；Cubism 旧加算/乘算近似为线性减淡/正片叠底；非 over Alpha 混合降为 over |
 | `png-sequence` / `sprite-sheet` / `gif` | 光栅 | 编号 PNG / 精灵表 + TexturePacker JSON / 256 色 GIF | 结构全部烘焙为像素；`sprite-sheet` 尺寸超 16384 px 拒绝 |
 | `mp4` / `webm` / `mov` / `apng` / `webp` | 光栅视频 | 经 ffmpeg 编码（`mp4` 无透明；`webm`/`mov` 带透明） | 结构全部烘焙为像素；`webp` 有损压缩 |
@@ -63,7 +63,7 @@ MIT 模块不得依赖任何 GPL 模块，由 Gradle 依赖边界在编译期保
 | `moc3` | `physics`、`user_data`、`display_info`、`hidden_parts`、`hidden_meshes`、`guide_parts`（布尔）、`pixels_per_unit`（正数） |
 | `vtube-studio` | 继承 `moc3` 全部设置，另含：`vts_mouth`（`standard` / `voice` / `voice_hybrid` / `vbridger`）、`vts_gaze`（`independent` / `shared` / `mouse`）、`vts_brows`（`independent` / `shared`）、`vts_position`（默认关，映射 `ParamFacePositionX/Y/Z`）、`vts_angry`（默认关，映射实验性 FaceAngry） |
 | `cmo3` | `timestamp`（毫秒，默认 0）、`clips`（是否写 `.can3`，默认 true）；内部项 `layer_art`（默认 `canvas`，可选未实测的 `native`） |
-| `p2lrt` | `v1`（写出版本 1，默认 false）、`compress`（deflate 压缩，默认 false）、`zstd`（配合 `compress` 用 zstd，默认 false）、`strip_names`（剥离显示名，默认 false）、`pose_groups`（部件互斥组表达式） |
+| `p2lrt` | `v1`（写出版本 1，默认 false）、`compress`（deflate 压缩，默认 false）、`zstd`（配合 `compress` 用 zstd，默认 false）、`compact_floats`（`f16`/`unorm16` 紧凑浮点编码，默认 false）、`strip_names`（剥离显示名，默认 false）、`advanced`（写出高级扩展块，默认 true）、`hidden_parts`、`hidden_meshes`、`guide_parts`（共享可见性裁剪）、`pose_groups`（部件互斥组表达式） |
 | `spine` | `binary`（写 `.skel`，默认 false）、`clip_fps`（默认 15）、`clips`（默认 true）、`key_tolerance`（像素，默认 0.25）、`sample_pairs` |
 | `unity` | `clips`（默认 true）、`clip_fps`（默认 30）、`pixels_per_unit`（默认 100）、`sample_pairs` |
 | `psd-pose` | `clip` 与 `time`（秒），或 `pose`（`ParamAngleX=20,ParamEyeLOpen=0`）；`scale`（0.25–2，默认 1） |

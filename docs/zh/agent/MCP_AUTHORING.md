@@ -12,47 +12,47 @@
 ## 1. 接入与配置
 
 1. 启动桌面应用，载入或创建工作区。
-2. 打开 **设置 → MCP**（标题栏右侧齿轮），按宿主复制配置：Claude Code 命令、Codex TOML、通用 `mcpServers` JSON 或 Stdio 代理；「复制安装提示词」可生成供 Agent 自动配置的短提示。
+2. 打开 **设置 → MCP**（标题栏右侧齿轮），按宿主复制配置：Claude Code 命令、Codex TOML、通用 `mcpServers` JSON 或原生 Stdio 命令；「复制安装提示词」可生成供 Agent 自动配置的短提示。
 3. 优先使用 **Streamable HTTP**（`/mcp`）与 Bearer 令牌，不再使用已废弃的 `/sse` 端点。
-4. 仅支持 Stdio 的宿主使用 Python 3 运行 `tools/mcp_proxy.py`。代理读取环境变量 `PSD2LIVE_MCP_ENDPOINT` 与 `PSD2LIVE_MCP_TOKEN`（Windows 未设置时自动读取应用保存的端口与令牌）。命令行与脚本也可直接复用该代理：
-   - 单次调用：`python tools/mcp_proxy.py call <操作> [JSON | @文件] [--edit] [--out 目录]`（`--edit` 自动填入当前 `state`，返回图片存为 PNG）
-   - 列出操作：`python tools/mcp_proxy.py operations`
-   - Python 调用：`from mcp_proxy import Client` 后调用 `call` / `edit`（两种工具集均适用，后台任务自动等待至终态）
+4. **仅支持 Stdio 的宿主与命令行调用**：
+   - **原生 Stdio 桥接（零 Python 依赖，推荐）**：`p2l-mcp stdio` 或 `p2l mcp stdio [--instance ID | --project PATH] [--shape minimal|grouped|flat] [--scope cubism|p2lrt|all]`，自动探测运行中的桌面/伴侣/无头实例。
+   - **Shell 优先命令行套件**：`p2l server start --daemon` 启动后台守护实例，`p2l call <操作> [--body-json @文件 | --stdin] [--out-dir 目录]` 自动补齐 `state`/`project_id`/`request_id` 并落盘 PNG，`p2l help <操作或关键词>` 离线查契约与手册（旧命令 `psd2live` 保留兼容）。
+   - **Python 代理脚本**：`tools/mcp_proxy.py` 仍可用作 Python SDK（`from mcp_proxy import Client`）或脚本调用，读取 `P2L_MCP_ENDPOINT` / `P2L_MCP_TOKEN`（及旧版 `PSD2LIVE_MCP_*`，缺省自动读取 `~/.psd2live/preferences.json`）。
 5. 连接后先调用 `workspace_overview` 或 `workspace_inspect`，读取实际对象 ID、参数、当前 `project_id` 与不透明令牌 `state`。
 6. **桌面伴侣模式（无主窗按需弹窗）**：若希望由 Agent 主导工程、仅在需要时向桌面弹出交互预览或单个 Dock 模块窗口，可用桌面版启动伴侣模式：
-   - 前台启动：`psd2live companion` 或 `psd2live server start --companion [--open <文件>]`
-   - 后台守护：`psd2live server start --companion --daemon [--open <文件>]`
-   - 伴侣模式默认不显示完整主编辑器窗口并跳过人类引导页，以系统托盘常驻；Agent 可通过 `stage_*` 按模块 ID 弹出任意独立窗口（如 `preview`、`parameters`、`physics`、`history`、`atlas`），用户也可随时点击「打开完整编辑器」无缝展开主窗口。纯无头 `psd2live mcp` 不提供桌面窗口（`workspace_capabilities` 返回 `stage_windows: false`）。
+   - 前台启动：`p2l companion` 或 `p2l server start --companion [--open <文件>]`
+   - 后台守护：`p2l server start --companion --daemon [--open <文件>]`
+   - 伴侣模式默认不显示完整主编辑器窗口并跳过人类引导页，以系统托盘常驻；Agent 可通过 `stage_*` 按模块 ID 弹出任意独立窗口（如 `preview`、`parameters`、`physics`、`history`、`atlas`），用户也可随时点击「打开完整编辑器」无缝展开主窗口。纯无头 `p2l mcp` 不提供桌面窗口（`workspace_capabilities` 返回 `stage_windows: false`）。
 
-同一设置面板可配置：启用开关、端口（`1024–65535`，默认 `23871`）、访问令牌（`32–256` 位 ASCII 字母/数字/`-`/`_`）与工具集模式。修改并应用后会重启端点，进程内任务与请求去重记录保持不变；已连接宿主需重连，修改端口或令牌后需同步更新宿主配置。
+同一设置面板可配置：启用开关、端口（`1024–65535`，默认 `23871`）、访问令牌（`32–256` 位 ASCII 字母/数字/`-`/`_`）、工具形态（`minimal` / `grouped` / `flat`）、能力范围（`cubism` / `p2lrt` / `all`）与严格范围限制（`strict_scope`）。修改并应用后会重启端点，进程内任务与请求去重记录保持不变；已连接宿主需重连，修改端口或令牌后需同步更新宿主配置。
 
 > [!NOTE]
 > 访问令牌具有编辑当前工作区的权限，仅保存在本机宿主配置中。PSD2Live 不内置图像生成模型；新增美术素材来自本地文件、内置绘画或宿主图像生成器。
 
 ---
 
-## 2. 工具集模式
+## 2. 工具形态与能力范围（正交配置）
 
-工具集只决定 `tools/list` 发布哪些工具；所有公开操作在两种模式下均可调用，参数校验与执行语义完全一致。
+MCP 端点将「**工具暴露形态（Shape）**」与「**能力范围（Scope）**」拆分为两个独立维度，可通过 **设置 → MCP**、CLI 参数（`--shape` / `--scope` / `--strict-scope`）、环境变量（`P2L_MCP_*` / `PSD2LIVE_MCP_*`）或单会话 HTTP 请求头（`X-P2L-Shape`、`X-P2L-Scope`、`X-P2L-Strict-Scope`，旧头 `X-PSD2Live-*` 保留兼容）按需覆盖：
 
-### 精简模式（`core`，默认）
+### 工具形态（`shape`）
 
-减少工具列表体积，适合绝大多数 MCP 宿主：
+形态决定 `tools/list` 的组织粒度；参数校验与执行语义在三种形态下完全一致：
 
-- **单项工具**：`workspace_overview`、`workspace_inspect`、`workspace_list_operations`、`workspace_get_operation`、`workspace_apply_edits`、`workspace_preview_edits`、`rig_deform`、`keyform_apply`，以及意图工具 `author_axis`、`author_physics`、`author_compile`。
-- **族工具**：`view`、`parameter`、`motion`、`expression`、`hit_area`、`pose`、`skeleton`、`path`、`physics`、`simulation`、`swing`、`modifier`、`plugin_dev`、`source_paint`、`snapshot`、`history`、`project`、`job`、`stage`。
-  - 调用格式为 `{"op": "<子操作>", "request": {...}, "wait_ms": 20000}`，映射到 `<族>_<子操作>`（如 `motion` + `set_key` 执行 `motion_set_key`）。
-  - 成员为注册表中对应前缀的全部操作，排除交互式草稿、试听、实时预览会话（`skeleton_draft_*`、`physics_audition*`、`*_preview*`）、历史注释与全局物理预设库。
-  - 输入 Schema 发布成员字段的扁平并集（不含 `oneOf`/`const`/`$ref`），各 `op` 的必填字段列在工具说明中；执行时仍按目标操作的精确 Schema 严格校验。
-- **通用入口**：其余操作通过 `workspace_call` 调用：`{"operation": "<操作ID>", "request": {...}, "wait_ms": 20000}`。
-- **精简特性**：
-  - 不在 `tools/list` 中发布 `outputSchema`（结果仍以 `structuredContent` 返回并按契约校验，详情查 `workspace_get_operation`）；`workspace_apply_edits` 的 `edits` 成员只发布操作名枚举与 `request` 对象。
-  - `request_id` 与 `project_id` 可省略：`project_id` 自动取当前加载工程，`request_id` 由操作 ID 与规范化参数（含 `state`）派生；若上次同参调用已失败（含任务 `failed` / `cancelled`），再次调用自动作为新尝试执行。`state` 仍为必填。
-  - 后台操作接受外层 `wait_ms`（`0–30000`，默认 `20000`）：时限内完成直接返回终态快照与结果，超时则返回运行中任务句柄供 `job_wait` 继续等待；`wait_ms: 0` 立即返回句柄。
+- **极简形态（`minimal`）**：仅发布 ~10 个核心/元工具（`workspace_overview`、`workspace_inspect`、`workspace_apply_edits`、`workspace_preview_edits`、`view`、`history` 及按需检索三件套 `workspace_list_operations` / `workspace_get_operation` / `workspace_call`），初始上下文占用最低，适合上下文紧张或多 MCP 共存场景。
+- **分组形态（`grouped`，兼容旧名 `core`，默认）**：核心直出 + 按能力范围裁剪的族聚合工具 + `workspace_call`，兼顾低冷启动成本与上下文体积：
+  - **单项工具**：`workspace_overview`、`workspace_inspect`、`workspace_list_operations`、`workspace_get_operation`、`workspace_apply_edits`、`workspace_preview_edits`、`rig_deform`、`keyform_apply`，以及意图工具 `author_axis`、`author_physics`、`author_compile`。
+  - **族工具**：`view`、`parameter`、`motion`、`expression`、`hit_area`、`pose`、`skeleton`、`path`、`physics`、`simulation`、`swing`、`modifier`、`plugin_dev`、`source_paint`、`snapshot`、`history`、`project`、`job`、`stage` 等。调用格式为 `{"op": "<子操作>", "request": {...}, "wait_ms": 20000}`，映射到 `<族>_<子操作>`；执行时仍按目标操作的精确 Schema 严格校验。
+  - **通用入口**：其余操作通过 `workspace_call` 调用：`{"operation": "<操作ID>", "request": {...}, "wait_ms": 20000}`。
+  - **自动上下文与等待**：`minimal` 与 `grouped` 形态下，`request_id` 与 `project_id` 可省略（自动取当前工程并由操作与规范化参数派生 `request_id`，上次同参失败时自动作为新尝试执行；`state` 仍为必填）；后台操作支持外层 `wait_ms`（`0–30000`，默认 `20000`），时限内完成直接返回终态结果，超时返回任务句柄。
+- **扁平形态（`flat`，兼容旧名 `full`）**：每项允许范围内的公开操作发布为独立同名工具，附带完整精确的输入与输出 `outputSchema`，不自动派生 `request_id`/`project_id`，后台操作立即返回任务句柄。适合强类型脚本或需要逐项静态契约的客户端。
 
-### 完整模式（`full`）
+### 能力范围（`scope`）与严格护栏（`strict_scope`）
 
-每项公开操作发布为独立工具，附带完整精确的输入与输出 `outputSchema`，不自动派生 `request_id`/`project_id`，后台操作立即返回任务句柄。适合按需加载工具或需要逐项静态契约的客户端。
+- **`cubism`**：仅包含工程基础能力与 Cubism 兼容能力（可映射至 `.cmo3` / `.moc3` / `model3` 等），隐藏 `p2lrt` 专属扩展与插件开发工具。
+- **`p2lrt`**：在 `cubism` 基础上开放 `p2lrt` 原生扩展（动态表面 `surface_*`、深度触控策略 `touch_policy_*`、逻辑图 `logic_graph_*`、碰撞体 `collider_*`、实时模拟与阴影等）。
+- **`all`（默认）**：开放全部能力，包括算法插件热重载开发工具（`plugin_*` / `plugin_dev_*`）。
+- **严格范围（`strict_scope`）**：开启后不仅 `tools/list` 隐藏范围外工具，`workspace_call` 与 `workspace_apply_edits` 也会拒绝范围外调用并返回 `capability_disabled`，防止纯 Cubism 交付项目误写入仅运行时特性。
 
 ---
 

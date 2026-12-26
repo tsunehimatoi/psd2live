@@ -37,19 +37,19 @@ MIT 모듈은 어떤 GPL 모듈에도 의존할 수 없으며, Gradle 의존성 
 
 ## 내보내기 대상 개요
 
-`spine`, `dragonbones`, `gltf`는 실험적 대상(`ExportService.experimental`)으로 「파일 → 내보내기」 메뉴에서 숨겨지며 CLI로만 내보낼 수 있습니다(`psd2live targets`에서 experimental로 표시). `unity`는 내보내기 메뉴에 표시됩니다.
+`spine`, `dragonbones`, `gltf`는 실험적 대상(`ExportService.experimental`)으로 「파일 → 내보내기」 메뉴에서 숨겨지며 CLI로만 내보낼 수 있습니다(`p2l targets`에서 experimental로 표시; 구 명칭 `psd2live` 호환 유지). `unity`는 내보내기 메뉴에 표시됩니다.
 
 | ID | 분류 | 출력 내용 | 주요 손실 설명 |
 | --- | --- | --- | --- |
-| `moc3` | 구조화 리깅 | `.moc3`, model3, physics3, motion3, exp3, pose3, cdi3, userdata3, 텍스처 | 대상 Cubism 버전에 따라 미지원 기능 제거; 5.3 미만에서는 확장 혼합 모드를 구 모드로 근사하고 항목별 `blend_mode` 손실 기록; 다중 메시 클릭 영역은 동일 이름 다중 항목으로 분할 |
-| `cmo3` | 구조화 리깅 | `.cmo3` 프로젝트; 모션이 있으면 짝을 이루는 `.can3` 추가 출력 | 생성기 의도, 표정과 자세, 정점 가중치 그룹 미보존; Animator는 눈 깜빡임/립싱크 효과 커브 미지원; 5.3 미만에서는 파라미터 `isRepeat` 제거 |
+| `moc3` | 구조화 리깅 | `.moc3`, model3, physics3, motion3, exp3, pose3, cdi3, userdata3, 텍스처 | 대상 Cubism 버전에 따라 미지원 기능 제거(Cubism v5+ Glue 블렌드 셰이프 지원); 네이티브 스켈레톤, 변형 영향 및 전후 분리 슬라이스는 지연 다운그레이드 또는 베이크로 출력; 5.3 미만에서는 확장 혼합 모드를 구 모드로 근사하고 항목별 `blend_mode` 손실 기록; 다중 메시 클릭 영역은 동일 이름 다중 항목으로 분할 |
+| `cmo3` | 구조화 리깅 | `.cmo3` 프로젝트; 모션이 있으면 짝을 이루는 `.can3` 추가 출력 | 생성기 의도, 표정과 자세, 정점 가중치 그룹 미보존; 네이티브 스켈레톤, 변형 영향 및 슬라이스는 다운그레이드 또는 베이크로 출력; Animator는 눈 깜빡임/립싱크 효과 커브 미지원; 5.3 미만에서는 파라미터 `isRepeat` 제거 |
 | `vtube-studio` | 구조화 리깅 | 전체 `moc3` 파일, `.vtube.json`, 512×512 모델 아이콘 PNG | `moc3`와 동일; 페이셜 캡처 매핑 및 모션/표정 단축키 자동 생성 |
-| `p2lrt` | 구조화 리깅 | `.p2lrt`(기본 버전 2) | 편집기 메타데이터 미기록; 핵심 Cubism 동등 평가 및 선택적 고급 확장 청크 지원 |
-| `web` | 구조화 리깅 | `index.html`, `p2l.js`, `p2l_runtime.wasm`, `.p2lrt` | WebGL이 모든 혼합 모드와 격리 그룹 구현(프레임버퍼 생성 불가 시 격리 그룹 패스스루); HTTP 접근 필요 |
-| `unity` | 구조화 리깅 | `.p2lunity`, 텍스처 페이지, 일회성 설치 스크립트(Unity 6.0+ 필요) | 파라미터 키포인트를 Blend Shape로 베이크(조합 포즈는 가산 근사); 마스크, 비일반 혼합, 스크린 색, 불투명도 커브, 물리 미지원 |
+| `p2lrt` | 구조화 리깅 | `.p2lrt`(기본 버전 2) | 편집기 메타데이터 미기록; 핵심 Cubism 동등 평가, 네이티브 스켈레톤/변형 영향/슬라이스 및 선택적 고급 확장 청크 지원; 공유 런타임 가시성 클리핑 및 죽은 픽셀/중복 디포머 제거 |
+| `web` | 구조화 리깅 | `index.html`, `p2l.js`, `p2l_runtime.wasm`, `.p2lrt` | WebGL이 모든 혼합 모드와 격리 그룹 구현(프레임버퍼 생성 불가 시 격리 그룹 패스스루); 공유 런타임 가시성 클리핑; HTTP 접근 필요 |
+| `unity` | 구조화 리깅 | `.p2lunity`, 텍스처 페이지, 일회성 설치 스크립트(임포터 v9, Unity 6.0+ 필요) | 네이티브 본 계층, bindposes, Bone4 스키닝 가중치 및 슬라이스 서브메시 출력; 파라미터 키포인트를 Blend Shape로 베이크(조합 포즈는 가산 근사); 마스크, 비일반 혼합, 스크린 색, 불투명도 커브, 물리 미지원 |
 | `spine` | 실험적 | Spine 4.2 JSON / `.skel`, `.atlas`, 텍스처 페이지 | 회전 디포머를 본 체인으로 변환, 나머지 변형은 파라미터별 베이크; 마스크는 다각형 클리핑으로 변환(반전 폐기); 본 회전만 구동하는 진자를 물리 제약으로 근사 |
-| `dragonbones` | 실험적 | `_ske.json`, `_tex_<i>.json`, 텍스처 | 단일 루트 본 + 파라미터 변형 애니메이션; 16비트 오프셋 초과 시 허용 오차를 자동 확대해 간소화; 마스크, 스크린 색, 물리 없음 |
-| `gltf` | 실험적 | `.glb`(`KHR_materials_unlit` + 모프 타깃) | 파라미터 키포인트를 모프 타깃으로 변환(가산 근사); 정지 그리기 순서로 깊이 계층화; 마스크, 혼합 모드, 불투명도 커브, 물리 없음 |
+| `dragonbones` | 실험적 | `_ske.json`, `_tex_<i>.json`, 텍스처 | 네이티브 본 스키닝과 슬라이스 출력 지원, 나머지 파라미터는 변형 애니메이션으로 변환; 16비트 오프셋 초과 시 허용 오차를 자동 확대해 간소화; 마스크, 스크린 색, 물리 없음 |
+| `gltf` | 실험적 | `.glb`(`KHR_materials_unlit` + 네이티브 본 스키닝 및 모프 타깃) | 네이티브 본 스키닝과 슬라이스 지원, 잔여 가중치는 정적 루트 조인트로 귀속; 파라미터 키포인트를 모프 타깃으로 변환(가산 근사); 정지 그리기 순서로 깊이 계층화; 마스크, 혼합 모드, 불투명도 커브, 물리 없음 |
 | `psd-pose` | 합성 | 보이는 각 메시당 레이어 1개, 정지 그리기 순서 | 디포머와 파라미터 미보존; Cubism 구 가산/곱셈은 선형 닷지/곱하기로 근사; non-over 알파 혼합은 over로 다운그레이드 |
 | `png-sequence` / `sprite-sheet` / `gif` | 래스터 | 번호 PNG / 스프라이트 시트 + TexturePacker JSON / 256색 GIF | 구조를 모두 픽셀로 베이크; `sprite-sheet` 크기가 16384 px를 초과하면 거부 |
 | `mp4` / `webm` / `mov` / `apng` / `webp` | 래스터 비디오 | ffmpeg 인코딩(`mp4` 투명 미지원; `webm`/`mov` 투명 지원) | 구조를 모두 픽셀로 베이크; `webp` 손실 압축 |
@@ -63,7 +63,7 @@ MIT 모듈은 어떤 GPL 모듈에도 의존할 수 없으며, Gradle 의존성 
 | `moc3` | `physics`, `user_data`, `display_info`, `hidden_parts`, `hidden_meshes`, `guide_parts`(불리언), `pixels_per_unit`(양수) |
 | `vtube-studio` | `moc3`의 모든 설정 상속, 추가 항목: `vts_mouth`(`standard` / `voice` / `voice_hybrid` / `vbridger`), `vts_gaze`(`independent` / `shared` / `mouse`), `vts_brows`(`independent` / `shared`), `vts_position`(기본 끔, `ParamFacePositionX/Y/Z` 매핑), `vts_angry`(기본 끔, 실험적 FaceAngry 매핑) |
 | `cmo3` | `timestamp`(밀리초, 기본 0), `clips`(`.can3` 출력 여부, 기본 true); 내부 항목 `layer_art`(기본 `canvas`, 미검증 옵션 `native`) |
-| `p2lrt` | `v1`(버전 1 출력, 기본 false), `compress`(deflate 압축, 기본 false), `zstd`(`compress`와 함께 zstd 사용, 기본 false), `strip_names`(표시 이름 제거, 기본 false), `pose_groups`(파츠 상호 배타 그룹 식) |
+| `p2lrt` | `v1`(버전 1 출력, 기본 false), `compress`(deflate 압축, 기본 false), `zstd`(`compress`와 함께 zstd 사용, 기본 false), `compact_floats`(`f16`/`unorm16` 콤팩트 부동소수점 인코딩, 기본 false), `strip_names`(표시 이름 제거, 기본 false), `advanced`(고급 확장 청크 출력, 기본 true), `hidden_parts`, `hidden_meshes`, `guide_parts`(공유 가시성 클리핑), `pose_groups`(파츠 상호 배타 그룹 식) |
 | `spine` | `binary`(`.skel` 출력, 기본 false), `clip_fps`(기본 15), `clips`(기본 true), `key_tolerance`(픽셀, 기본 0.25), `sample_pairs` |
 | `unity` | `clips`(기본 true), `clip_fps`(기본 30), `pixels_per_unit`(기본 100), `sample_pairs` |
 | `psd-pose` | `clip`과 `time`(초), 또는 `pose`(`ParamAngleX=20,ParamEyeLOpen=0`); `scale`(0.25–2, 기본 1) |

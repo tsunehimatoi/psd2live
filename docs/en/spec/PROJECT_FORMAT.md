@@ -42,8 +42,10 @@
 Each revision snapshot is split into a hierarchy of content-addressed trees and blobs so unchanged subtrees are shared verbatim across commits:
 
 - **Root tree**: `document`, `source` (plus extra sources), `layers`, `settings`, `layout`, `materials`, and `rig`.
-- **`rig` subtree**: Split by domain into `core`, `importedCmo3`, `modifierStack` (split per instance), `physics`, `warps`, `swings`, `interiorEffects`, `keyformSetEdits`, `hitAreas`, `clips`, `simulations` (with externalized `bakes`), `journal`, and `overrides`.
+- **`rig` subtree**: Split by domain into `core`, `importedCmo3`, `modifierStack` (split per instance), `meshSeeds` (content-addressed per-layer persisted base meshes), `landmarks` (first-class `MetaRigLandmarks` facial landmarks), `physics`, `warps`, `swings`, `interiorEffects`, `keyformSetEdits`, `hitAreas`, `clips`, `simulations` (with externalized `bakes`), `journal`, and `overrides`.
 - **Chunked journal**: Authoring journal entries are stored in 64-entry `JOURNAL_CHUNK` objects so appending edits never rewrites older journal chunks.
+- **Session Undo vs. Lightweight Milestone Save**: Separates in-memory session undo from persisted milestones. Default saves write lightweight milestones and skip transient draft nodes to keep archives compact; full session history can be enabled explicitly in save settings or the Project Storage panel.
+- **Four-Ledger Storage Governance & Reclamation**: Archive objects track reachability across four ledgers—embedded plugins, deleted-layer rasters, persisted rig objects, and Merkle content chunks. Compaction and GC automatically reclaim unreachable objects, and the dockable **Project Storage** workspace panel displays space breakdown with one-click cache cleanup and reclamation.
 
 ## Three-Layer Version Governance
 
@@ -90,7 +92,7 @@ See [Algorithm Plugin Protocol & Contract](ALGORITHM_PLUGIN_PROTOCOL.md#5-trust-
 ## Validation Boundaries and Entry Points
 
 - **Validation boundaries**: Opening validates container version (1, 2, or 3), 3-layer governance declarations, all entry and object hashes, reference integrity, and HEAD; duplicate entries and path traversal are rejected; extraction limits are 1,000,000 entries and 64 GiB uncompressed bytes.
-- **UI entry points**: Import PSD (`Ctrl+Shift+O`), Open (`Ctrl+O`), Save / Save As (`Ctrl+S` / `Ctrl+Shift+S`), and **Settings → Project & History** for repack, branch pruning, and cold-history squashing.
+- **UI entry points**: Import PSD (`Ctrl+Shift+O`), Open (`Ctrl+O`), Save / Save As (`Ctrl+S` / `Ctrl+Shift+S`), the dockable **Project Storage** panel (inspect breakdown, clear caches, and reclaim unused data), and **Settings → Project & History** for milestone/full-history policy, repack, branch pruning, and cold-history squashing.
 - **MCP entry points**: `project_save`, `project_save_as`, `project_open`, `history_checkpoint`, `history_list`, `history_checkout`, and Git history operations `history_log`, `history_status`, `history_branch`, `history_tag`, `history_diff`, `history_cherry_pick`, `history_reset`, `history_squash`, `history_gc`.
 
 Implementation: [ProjectFormatV3](../../../src/main/kotlin/io/github/psd2live/project/ProjectFormatV3.kt) · [PackFileV3](../../../src/main/kotlin/io/github/psd2live/project/PackFileV3.kt) · [MerkleTreeV3](../../../src/main/kotlin/io/github/psd2live/project/MerkleTreeV3.kt) · [ProjectVersionGovernance](../../../src/main/kotlin/io/github/psd2live/project/ProjectVersionGovernance.kt) · [ProjectEmbeddedPlugins](../../../src/main/kotlin/io/github/psd2live/project/ProjectEmbeddedPlugins.kt) · [LegacyProjectMigrator](../../../src/main/kotlin/io/github/psd2live/project/LegacyProjectMigrator.kt) · [ProjectRepository](../../../src/main/kotlin/io/github/psd2live/project/ProjectRepository.kt)

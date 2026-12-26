@@ -5,7 +5,7 @@
 
 [Documentation](../README.md) · [Runtime](RUNTIME.md)
 
-Status: The container, core chunks, `PGUI`, `META`, extension chunks (`BONE`, `SKIN`, `COLL`, `SIMS`), and companion chunks (`EXPR`, `HITA`, `UDAT`, `POSE`, `CEXT`) are implemented; export writes version 2 by default. The reader supports all compression modes, array codecs, and texture page types; the writer emits deflate and zstd compression, f32 arrays, and embedded PNG texture pages.
+Status: The container, core chunks (including native primitives `BONE` v2, `INFL` v1–2, `SLCE`, and `PHYS` v1–3), `PGUI`, `META`, extension chunks (`BONE` v1, `SKIN`, `COLL`, `SIMS`, `MCOL` / `MCSM`, `WALL`, `SURF`, `TOCH`, `GRPH`), and companion chunks (`EXPR`, `HITA`, `UDAT`, `POSE`, `CEXT`) are implemented; export writes version 2 by default. The reader supports all compression modes, array codecs, and texture page types; the writer supports deflate / zstd compression and optional compact float encoding (`compact_floats`: `f16` / `unorm16`), with embedded PNG texture pages.
 
 ## Goals
 
@@ -123,8 +123,11 @@ All core chunks are marked required (bit0). Every core chunk version is 1 except
 | `CANV` | Canvas: `f32 width, height, originX, originY, pixelsPerUnit` (`-1` if unset) | Yes |
 | `PARM` | Parameters | Yes (may be 0) |
 | `DEFM` | Deformers, parents before children | Yes (may be 0) |
+| `BONE` (v2) | Native bone hierarchy, local poses, and bind transforms (core primitive) | No |
 | `PART` | Parts | Yes |
 | `MESH` | Meshes | Yes |
+| `INFL` (v1–2) | Mesh deform influences (bone skinning weights and influence primitives; v2 adds strength modulator parameters) | No |
+| `SLCE` | Front/back depth-split slices (`SurfaceSlice`) | No |
 | `GLUE` | Glue | No (default 0) |
 | `DRAW` | Draw tree | Yes |
 | `TEXR` | Texture pages | No (default none) |
@@ -211,7 +214,7 @@ kind 2  External file  payload = sref uri         Path relative to model file, l
 
 `f32 fps (0 = runtime default), u32 n × { sref id, sref name, inputs, outputs, segments, normalization }`, fields identical to v1.
 
-Input/output `u8 source` is 0 horizontal (X), 1 angle, 2 vertical (Y, Cubism physics3 `Y`). Chunk version 2 permits vertical Y: the writer emits version 2 only when Y is used so older runtimes report "requires PHYS version 2" instead of misreading; version 1 has the exact same layout. Vertical input adds its normalized value to the root's Y offset; vertical output reads the vertex's Y offset relative to the previous vertex; like X, translation output scale is zero (matching Cubism). Version 1 files (`v1` export option) omit vertical inputs/outputs and note this in the loss report.
+Input/output `u8 source` is 0 horizontal (X), 1 angle, 2 vertical (Y, Cubism physics3 `Y`). Chunk version 2 permits vertical Y, and chunk version 3 further writes custom gravity and wind vectors (`gravityX/Y`, `windX/Y`) in the chunk: the writer selects version 1, 2, or 3 on demand so older runtimes report the required version instead of misreading. Vertical input adds its normalized value to the root's Y offset; vertical output reads the vertex's Y offset relative to the previous vertex; like X, translation output scale is zero (matching Cubism). Version 1 files (`v1` export option) omit vertical inputs/outputs and custom force fields and note this in the loss report.
 
 ### `CLIP`
 
@@ -474,7 +477,7 @@ u32 n × { ref mesh, f32 friction, f32 margin, u8 mode,
           u8 inside, u32 openCount × u32 edgeIdx }
 ```
 
-Registers an ArtMesh as a 2D CCD collider (deterministically sorted boundary edges extracted at load time) with collision mode, directional extensions, stiffness/restitution/normalAngle, `simMask`, inward blocking (`inside`), and pass-through opening edge indices (`openEdges`).
+Registers an ArtMesh as a 2D CCD collider (deterministically sorted boundary edges extracted at load time) with collision mode, directional extensions, stiffness/restitution/normalAngle, `simMask`, inward blocking (`inside`), and pass-through opening edge indices (`openEdges`). When a collider uses a 64-bit `simMask` or explicit `simIds`, an optional companion chunk **`MCSM` (Version 1)** (`u32 n × { u32 mcolIndex, u64 simMask, u32 idCount × sref simId }`) is emitted without breaking legacy `MCOL` v1 readers.
 
 ### `WALL` (Optional, Version 1)
 
@@ -503,7 +506,7 @@ Common extension constraints:
 ## Runtime and Writer
 
 - **Reader**: Supports both v1 and v2 into a single in-memory `Rig` struct with one evaluation implementation.
-- **Writer**: `P2lrtTarget` writes v2 by default; `v1` emits the sequential v1 layout (reporting baked extension preservation via `CapabilityScan`); `compress` deflates shrinking chunks (with `zstd` for zstd); `strip_names` removes display names.
+- **Writer**: `P2lrtTarget` writes v2 by default; `v1` emits the sequential v1 layout (reporting baked extension preservation via `CapabilityScan`); `compress` deflates shrinking chunks (with `zstd` for zstd); `compact_floats` encodes positions and UVs with `f16`/`unorm16`; `strip_names` removes display names; `advanced` controls whether advanced extension chunks are written; `hidden_parts` / `hidden_meshes` / `guide_parts` prune hidden objects via shared `RigIrVisibility`.
 - **Capability query**: `p2l_format_support()` reports supported major versions and chunk tags/versions; `p2l_rig_load_ex(bytes, len, flags)` bit0 enforces CRC verification.
 - **Compression dependencies**: Rust uses pure-Rust `miniz_oxide` (deflate) and `ruzstd` (zstd decode), WASM-compatible; Kotlin uses JDK `Deflater` and pure-Java `aircompressor` (zstd).
 - **Byte stability**: Writing the same IR twice yields identical bytes; name stripping and array codecs are controlled strictly by export options.

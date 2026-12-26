@@ -54,23 +54,39 @@ python tools/examples/fetch.py --case tml         # 고정 예제 소재 다운�
 | `--no-cmo3` / `--no-moc3` / `--no-json` | 꺼짐 | 해당 출력 끄기(셋 중 하나 이상 유지 필요) |
 | `--clear-user-data` | — | 단독 실행: 현재 사용자 설정, 작업 공간 저장소 및 `~/.psd2live` 삭제 후 종료(에디터 실행 중이면 1 반환) |
 
-### 하위 명령
+### 하위 명령과 설치판 런처
 
+설치판 또는 헤드리스 포터블 패키지는 통합 명령줄 진입점 **`p2l`**을 제공합니다(전용 바로가기 `p2l-desktop`, `p2l-cli`, `p2l-mcp`도 함께 등록되며 구 명칭 `psd2live`는 호환 유지. 소스에서 실행할 때는 `./gradlew run --args="<하위 명령>"` 사용).
+
+- **백그라운드 서비스 및 명령줄 호출(`server` / `call` / `help` / `companion`)**:
+  ```bash
+  p2l server start --daemon --idle-timeout 600   # 백그라운드 헤드리스 인스턴스 시작(--companion 트레이 컴패니언 모드 지원)
+  p2l server list                                # 실행 중인 모든 GUI / 컴패니언 / 헤드리스 인스턴스 목록 조회
+  p2l call workspace_overview                    # 컨텍스트를 자동 보완해 임의의 공개 작업 호출
+  p2l help search modifier                       # 작업 계약과 내장 매뉴얼 오프라인 검색
+  p2l companion --open ./model.psd2live          # 데스크톱 컴패니언 모드 시작(트레이 상주 + 온디맨드 팝아웃)
+  ```
 - **다중 대상 내보내기(`targets` / `export`)**: 중립 IR을 통해 `.psd2live` 또는 PSD를 내보내고 `<이름>.<대상>.report.json` 손실 리포트를 출력합니다(종료 코드: `0` 성공, `1` 실패, `2` 인수 오류).
   ```bash
-  ./gradlew run --args="targets"
-  ./gradlew run --args="export model.psd2live --target gif --set clip=Nod --set size=512 --output out/gif"
+  p2l targets
+  p2l export model.psd2live --target gif --set clip=Nod --set size=512 --output out/gif
   ```
 - **헤드리스 애니메이션(`animation`)**: 조회, 녹화, 애니메이션 템플릿 적용, 물리/립싱크 베이크(모든 출력 경로는 새 파일이어야 함; 사용 예시는 [애니메이션 가이드](ANIMATION.md) 참고).
   ```bash
-  ./gradlew run --args="animation --help"
-  ./gradlew run --args="animation list model.psd2live"
-  ./gradlew run --args="animation bake-physics model.psd2live Nod out.psd2live"
-  ./gradlew run --args="animation bake-lip model.psd2live voice.wav out.psd2live"
+  p2l animation --help
+  p2l animation list model.psd2live
+  p2l animation bake-physics model.psd2live Nod out.psd2live
+  p2l animation bake-lip model.psd2live voice.wav out.psd2live
   ```
-- **헤드리스 MCP 서버(`mcp`)**: 창과 Compose 상태를 만들지 않고 스크립트나 에이전트용 MCP 엔드포인트를 바로 노출합니다(기본 저장소는 `~/.psd2live` 옆의 `~/psd2live-mcp`로 데스크톱과 분리됨).
+- **헤드리스 MCP 서버 및 네이티브 Stdio 브리지(`mcp`)**: 창과 Compose 상태를 만들지 않고 Streamable HTTP 또는 네이티브 Stdio MCP 엔드포인트를 바로 노출합니다(기본 저장소는 `~/psd2live-mcp`로 데스크톱과 분리됨; `P2L_MCP_*` 및 구버전 `PSD2LIVE_MCP_*` 환경 변수 지원).
   ```bash
-  ./gradlew run --args="mcp [--port N] [--token T] [--store DIR] [--profile core|full]"
+  p2l mcp [--port N] [--token T] [--store DIR] [--shape minimal|grouped|flat] [--scope cubism|p2lrt|all] [--strict-scope]
+  p2l-mcp stdio [--instance ID | --project PATH] [--shape minimal|grouped|flat] [--scope cubism|p2lrt|all]
+  ```
+- **외부 구성 요소 관리(`cubism` / `ffmpeg`)**: 사용자 관리 로컬 Cubism Core와 FFmpeg를 필요에 따라 설치, 조회 또는 제거합니다(SHA-256 검증 및 미러 지원).
+  ```bash
+  p2l cubism status | install <ZIP 또는 디렉터리> | remove
+  p2l ffmpeg status | download | install <경로> | remove
   ```
 
 ---
@@ -98,10 +114,10 @@ python tools/examples/fetch.py --case tml         # 고정 예제 소재 다운�
   ```bash
   python3 packaging/linux/smoke-test.py build/compose/binaries/main/app/PSD2Live
   ```
-- **독립 사용자 디렉터리로 GUI 실행**(설치된 버전의 작업 공간에 영향을 주지 않음):
+- **독립 사용자 디렉터리로 GUI 실행**(설치된 버전의 작업 공간과 `~/.psd2live/preferences.json`에 영향을 주지 않음):
   ```bash
   ./gradlew writeRunArgs
-  "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Djava.util.prefs.userRoot=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
+  "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Dpsd2live.prefs.dir=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
   ```
 - **Git 플러그인 배포 테스트**: 로컬에 Git과 `git daemon`이 필요하며 `PSD2LIVE_PLUGIN_GIT_TEST=1`을 설정한 뒤 `./gradlew test --tests '*ModifierPluginTest.gitTagsAndCommitsInstallPrebuiltPinnedPackages'`를 실행합니다.
 - **Host 계층 빌드 플래그**: 데스크톱 Gradle 빌드와 사전 컴파일 WASM은 기본적으로 `cubism-host`를 활성화하며(`-Ppsd2live.cubismHost=false`로 제외 가능), `runtime/` 단독 수동 `cargo build`는 기본적으로 Host 계층을 포함하지 않고 `--features cubism-host`로 선택 활성화합니다([외부 런타임 및 Host 설정](EXTERNAL_SDK_SETUP.md) 참고).

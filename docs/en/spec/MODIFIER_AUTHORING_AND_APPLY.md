@@ -25,16 +25,18 @@ Vertex drag, transform box, deform brushes, temporary deform grid, paths and han
 - **Off-key values and common keyforms**: By default, required keyforms are prepared at the current parameter values from interpolated results; users may explicitly choose the nearest common keyform (intersecting key values per parameter across selected objects; if the intersection is empty, snapping is blocked with a reason). Pose and merge mode stay fixed for the duration of a gesture.
 - **Preserve child appearance**: When parent corrections enable child compensation, keyforms are prepared for children not bound to the current parameter, and intermediate values of independent parameters are adaptively subdivided and verified (up to 8 rounds, up to 16,384 sampled poses per round). If convergence fails within limits, the entire edit is rejected rather than silently approximated.
 
-### Execution Stage (`edit_stage`)
+### Execution Stage, Explicit Manual Stages, and Stage Cursor
 
-| Value | Source Model and Execution Point |
+Editing tools target where edits land using the **Stage Cursor** and explicit reorderable manual stages (`author.edits`):
+
+| Stage | Source Model and Execution Point |
 | --- | --- |
-| `auto` | Current final model, attributed automatically to each channel's actual writer |
 | `base` | Authored model before any modifiers |
-| `modifier:<id>` | Immediately after the specified active modifier |
-| `final` | Immediately after the last active modifier when the edit began (equivalent to `base` if none are active) |
+| `modifier:<id>` | Immediately after the specified active modifier (writes to the following explicit manual stage) |
+| `final` | Explicit manual stage at the end of the stack (equivalent to `base` if none are active) |
 
-Explicit stages accept only geometry and keyform-value edits, not topology operations. A single transaction must not mix stages or reference parameters that do not yet exist at that stage; disabled or failed nodes cannot serve as edit sources. `final` resolves to a fixed position when the edit starts, so modifiers added later do not relocate older corrections.
+- Implicit overrides attached to procedural modifiers in legacy projects can be extracted into explicit reorderable manual stages via `modifier_extract_overrides`, or cleaned up with `modifier_prune_orphaned_overrides` if orphaned; opaque automatic attribution is no longer required (`auto` is kept only for legacy callers).
+- Explicit stages accept only geometry and keyform-value edits, not topology operations. A single transaction must not mix stages or reference parameters that do not yet exist at that stage; disabled or failed nodes cannot serve as edit sources. `final` is pinned to the stage position when the edit starts, so modifiers added later do not relocate older corrections.
 
 ## Correction Attribution, Merging, and Fingerprints
 
@@ -57,6 +59,10 @@ Explicit stages accept only geometry and keyform-value edits, not topology opera
 Core constraints:
 
 - **No reordering non-commutative chains**: For example, in `A → B → C`, `B(A(base))` cannot be folded into base while continuing to run `A`.
+- **Clean Apply exit**: After baking and clearing a prefix or the full stack, runtime-only plugin references are filtered out and ghost state / orphaned records from consumed modifiers are purged, returning the detached model to a clean static project; if `selected` is first in the stack (index 0), it automatically promotes to a clean prefix apply.
+- **Explicit legacy migration and direct freeze (`modifier_convert` / `modifier_freeze_ir`)**:
+  - `modifier_convert_preview` (read-only dry run) and `modifier_convert` support `mode: "stack"` (rebuilds an editable modifier stack) and `mode: "bake"` (freezes the evaluated legacy model directly into ordinary static content with an empty stack, without triggering legacy generator refits). On mismatch, structured object and `objects.rest_pose` diff details are returned; pass `accept_differences: true` after review to commit.
+  - For modifier stacks with missing or incompatible plugins, `modifier_freeze_ir` freezes the currently evaluated/recovered IR directly into ordinary static content and clears the stack (single undoable step).
 - **Full validation**: Mismatched corrections on enabled nodes or failed dependencies block apply; fixed-override conflicts keep authored values and warn; authored records on disabled nodes remain dormant and can still be restored when re-enabled or applying a prefix.
 - **Offline replay and contract guards**: Applied nodes store before/after outputs, capability contracts, actual input reads, and historical plugin identity, removing runtime dependence on the original plugin package. Upstream edits that break an applied node's input contract are rejected with guidance to handle upstream dependencies.
 

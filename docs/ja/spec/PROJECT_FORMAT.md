@@ -42,8 +42,10 @@
 各リビジョンスナップショットはコンテンツアドレス指定の Merkle ツリーへ分割され、未変更サブツリーはコミット間でそのまま共有されます。
 
 - **ルートツリー**：`document`、`source`（および追加ソース）、`layers`、`settings`、`layout`、`materials`、`rig`。
-- **`rig` サブツリー**：`core`、`importedCmo3`、`modifierStack`（インスタンス単位で分割）、`physics`、`warps`、`swings`、`interiorEffects`、`keyformSetEdits`、`hitAreas`、`clips`、`simulations`（外部化 `bakes` を含む）、`journal`、`overrides` に分割。
+- **`rig` サブツリー**：`core`、`importedCmo3`、`modifierStack`（インスタンス単位で分割）、`meshSeeds`（レイヤー単位で確定されたコンテンツアドレス指定の基礎メッシュ）、`landmarks`（ファーストクラス `MetaRigLandmarks` 特徴ランドマーク）、`physics`、`warps`、`swings`、`interiorEffects`、`keyformSetEdits`、`hitAreas`、`clips`、`simulations`（外部化 `bakes` を含む）、`journal`、`overrides` に分割。
 - **ジャーナル分割**：オーサリングジャーナルは 64 エントリ単位の `JOURNAL_CHUNK` として保存され、編集追記時に過去チャンクを書き換えません。
+- **セッションアンドゥと軽量マイルストーン保存**：メモリ上のセッションアンドゥ（Session Undo）と永続マイルストーン（Milestone）を分離しています。既定の保存では軽量マイルストーンのみを書き出して一時ドラフトノードを省き、アーカイブサイズを大幅に削減します。全セッション履歴を残したい場合は保存設定またはプロジェクトストレージパネルで明示的に有効化できます。
+- **4 台帳ストレージ統治と回収**：アーカイブ内のオブジェクトは埋め込みプラグイン・削除済みレイヤーのラスタ・確定リグオブジェクト・Merkle コンテンツチャンクの 4 台帳で到達可能性を追跡します。保存整理や回収を実行すると到達不能オブジェクトが自動削除され、ドッキング可能な **プロジェクトストレージ** パネルから容量内訳の確認とワンクリックでのキャッシュ削除／冗長回収を行えます。
 
 ## 3 層バージョン統治
 
@@ -90,7 +92,7 @@ v3 プロジェクトは `plugins/index.json` で 2 種類のプラグインを�
 ## 検証境界と入口
 
 - **検証境界**：オープン時にコンテナバージョン（1 / 2 / 3）、3 層統治宣言、全ファイル・オブジェクトハッシュ、参照整合性、HEAD を検証します。重複エントリとパストラバーサルを拒否し、展開上限は 1,000,000 エントリ・実展開サイズ 64 GiB です。
-- **UI 入口**：PSD インポート（`Ctrl+Shift+O`）、開く（`Ctrl+O`）、保存 / 名前を付けて保存（`Ctrl+S` / `Ctrl+Shift+S`）、および **設定 → プロジェクトと履歴** の再パック・未使用ブランチ削除・コールド履歴統合。
+- **UI 入口**：PSD インポート（`Ctrl+Shift+O`）、開く（`Ctrl+O`）、保存 / 名前を付けて保存（`Ctrl+S` / `Ctrl+Shift+S`）、ドッキング可能な **プロジェクトストレージ** パネル（容量内訳の確認・キャッシュ削除・冗長回収）、および **設定 → プロジェクトと履歴** のマイルストーン／完全履歴方針・再パック・未使用ブランチ削除・コールド履歴統合。
 - **MCP 入口**：`project_save`、`project_save_as`、`project_open`、`history_checkpoint`、`history_list`、`history_checkout`、および Git 履歴操作 `history_log`、`history_status`、`history_branch`、`history_tag`、`history_diff`、`history_cherry_pick`、`history_reset`、`history_squash`、`history_gc`。
 
 実装：[ProjectFormatV3](../../../src/main/kotlin/io/github/psd2live/project/ProjectFormatV3.kt) · [PackFileV3](../../../src/main/kotlin/io/github/psd2live/project/PackFileV3.kt) · [MerkleTreeV3](../../../src/main/kotlin/io/github/psd2live/project/MerkleTreeV3.kt) · [ProjectVersionGovernance](../../../src/main/kotlin/io/github/psd2live/project/ProjectVersionGovernance.kt) · [ProjectEmbeddedPlugins](../../../src/main/kotlin/io/github/psd2live/project/ProjectEmbeddedPlugins.kt) · [LegacyProjectMigrator](../../../src/main/kotlin/io/github/psd2live/project/LegacyProjectMigrator.kt) · [ProjectRepository](../../../src/main/kotlin/io/github/psd2live/project/ProjectRepository.kt)

@@ -42,8 +42,10 @@
 每个修订快照在对象库中拆分为内容寻址的 Merkle 树，未改动子树跨提交直接复用：
 
 - **根树**：`document`、`source`（及附加源图）、`layers`、`settings`、`layout`、`materials` 与 `rig`。
-- **`rig` 子树**：按领域拆分为 `core`、`importedCmo3`、`modifierStack`（逐实例拆分）、`physics`、`warps`、`swings`、`interiorEffects`、`keyformSetEdits`、`hitAreas`、`clips`、`simulations`（含外置烘焙 `bakes`）、`journal` 与 `overrides`。
+- **`rig` 子树**：按领域拆分为 `core`、`importedCmo3`、`modifierStack`（逐实例拆分）、`meshSeeds`（逐层固化的内容寻址基础网格）、`landmarks`（一等 `MetaRigLandmarks` 特征地标）、`physics`、`warps`、`swings`、`interiorEffects`、`keyformSetEdits`、`hitAreas`、`clips`、`simulations`（含外置烘焙 `bakes`）、`journal` 与 `overrides`。
 - **日志分块**：作者编辑日志按 64 条目分块存储为 `JOURNAL_CHUNK` 对象，追加编辑不重写历史日志块。
+- **会话撤销与轻量里程碑保存**：分离内存中的会话撤销（Session Undo）与持久化里程碑（Milestone）。默认保存仅落盘轻量里程碑并跳过瞬态草稿节点，大幅减小归档体积；需要保留全部会话历史时可在保存设置或工程存储面板中显式开启。
+- **四账本存储治理与回收**：归档对象按嵌入插件、已删图层栅格、固化 Rig 对象与 Merkle 内容块四类账本追踪可达性；执行保存整理或回收时自动清理不可达对象，并可通过可停靠的 **工程存储** 工作区面板查看占用明细与一键清理缓存/回收冗余。
 
 ## 三层版本治理
 
@@ -90,7 +92,7 @@ v3 工程通过 `plugins/index.json` 区分两类插件载荷：
 ## 校验边界与入口
 
 - **校验边界**：打开时校验容器版本（1、2 或 3）、3 层治理声明、全部文件与对象哈希、引用完整性及 HEAD；拒绝重复条目与路径越界；解包上限为 1,000,000 条目与 64 GiB 实际解压数据。
-- **UI 入口**：导入 PSD（`Ctrl+Shift+O`）、打开（`Ctrl+O`）、保存 / 另存为（`Ctrl+S` / `Ctrl+Shift+S`），以及 **设置 → 工程与历史** 中的重打包、分支清理与冷区折叠。
+- **UI 入口**：导入 PSD（`Ctrl+Shift+O`）、打开（`Ctrl+O`）、保存 / 另存为（`Ctrl+S` / `Ctrl+Shift+S`），可停靠的 **工程存储** 面板（查看占用分类、清理缓存与回收冗余），以及 **设置 → 工程与历史** 中的里程碑/完整历史策略、重打包、分支清理与冷区折叠。
 - **MCP 入口**：`project_save`、`project_save_as`、`project_open`、`history_checkpoint`、`history_list`、`history_checkout`，以及 Git 历史操作 `history_log`、`history_status`、`history_branch`、`history_tag`、`history_diff`、`history_cherry_pick`、`history_reset`、`history_squash`、`history_gc`。
 
 实现：[ProjectFormatV3](../../../src/main/kotlin/io/github/psd2live/project/ProjectFormatV3.kt) · [PackFileV3](../../../src/main/kotlin/io/github/psd2live/project/PackFileV3.kt) · [MerkleTreeV3](../../../src/main/kotlin/io/github/psd2live/project/MerkleTreeV3.kt) · [ProjectVersionGovernance](../../../src/main/kotlin/io/github/psd2live/project/ProjectVersionGovernance.kt) · [ProjectEmbeddedPlugins](../../../src/main/kotlin/io/github/psd2live/project/ProjectEmbeddedPlugins.kt) · [LegacyProjectMigrator](../../../src/main/kotlin/io/github/psd2live/project/LegacyProjectMigrator.kt) · [ProjectRepository](../../../src/main/kotlin/io/github/psd2live/project/ProjectRepository.kt)

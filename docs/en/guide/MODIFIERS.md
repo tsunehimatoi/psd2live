@@ -8,9 +8,7 @@
 PSD2Live manages automatic rigging, physics groups, cloth/hair simulation, swing, and generated motions with an explicit **modifier stack**. In the UI, this panel is named **Presets**.
 
 - New PSD projects create a modifier stack from the recommended preset by default and show the **Presets** panel.
-- Opening an older project without a modifier stack continues to show the legacy **Model Presets** panel, with a **Convert to Editable Presets** button at the top for explicit migration (consistency checks run before migration).
-
-Conversion checks the model for exact equivalence. If a legacy binding produces different geometry with the current plugins, you can choose **Upgrade to modern preset**. The upgrade regenerates the bindings and keeps your edited skeleton, painted bone weights and custom motion clips.
+- Opening an older project without a modifier stack presents an explicit migration gateway: choose between **Keep as Editable Modifier Stack** (`stack` mode), **Bake Directly into Ordinary Static Content** (`bake` mode, so unused layers can be deleted later without triggering legacy generator refits), **Upgrade to Modern Preset** (recomputes bindings while keeping your edited skeleton, painted bone weights, and custom motion clips), or **Do Not Migrate Yet**, with a structured diff preview before migrating.
 
 ---
 
@@ -57,7 +55,7 @@ Applying a switch replaces the entire current modifier stack, preserves regular 
 The list on the left supports two views, toggled at the top:
 
 - **Settings**: Groups items in folders (by part/purpose by default). You can create, rename, and delete folders and drag items to organize them; organizing folders **does not change** actual evaluation order or recompute the model. Folder structure is saved with the project and supports undo.
-- **Order**: Lists all modifiers flat; drag rows to change the actual evaluation order. Moves that violate dependencies are rejected and leave the stack unchanged.
+- **Order**: Lists all modifiers and explicit manual edit stages flat (with host/attached hierarchy, white-box input/output parameter tags, and parameter rebinding); drag rows to change the actual evaluation order. Moves that violate dependencies are rejected and leave the stack unchanged.
 
 ---
 
@@ -105,7 +103,7 @@ Swing, physics groups, cloth/hair simulation, and generated motions can all be a
 - **Disable / Remove**: Disabled items stop evaluating, and downstream dependents show "Missing dependency". Both removing and disabling preserve manual edits made on generated content as dormant overrides; undoing or re-enabling the original instance restores them, while newly added instances do not inherit edits from old ones.
 - **Editing Generated Objects**: Generated meshes, parts, deformers, and parameters can be renamed, restyled, or reparented in normal editors (edits that conflict with downstream definitions are rejected), and are saved with the owning modifier.
 - **Deform Correction Mode**: In deform tools, choose **Relative Correction** (default, stores local deltas that stack as you keep adjusting modifiers) or **Fixed Override** (keeps the manual result and warns on conflicts with generated output).
-- **Edit Stage**: Deform mode lets you choose an **Edit Stage** (auto-assign, base before modifiers, after a specific active modifier, or end of stack); canvas display, picking, and keyform snapping all follow the chosen stage.
+- **Explicit Manual Stages and Stage Cursor**: Deform mode uses the **Stage Cursor** to place edits in the base layer, an explicit manual stage after a chosen modifier, or the end of the stack; canvas display, picking, and keyform snapping all follow the chosen stage. Implicit manual overrides attached to modifiers in legacy projects can be extracted into explicit reorderable manual stages.
 
 Press `Ctrl+S` when finished to save the project (see [Quick Reference](USER_GUIDE.md#2-save-status-and-recovery) for save states).
 
@@ -115,8 +113,9 @@ Press `Ctrl+S` when finished to save the project (see [Quick Reference](USER_GUI
 
 You can commit modifier stack results into ordinary editable model content:
 
-- **Apply Selected Modifier**: Bakes only the currently selected item in place, keeping its evaluation position while upstream and downstream items continue running in order.
-- **Apply Up to Here**: Bakes the current item and all active items before it into base model content, removing the entire prefix (disabled items in the prefix are removed as well; saved disabled motions and physics groups are kept as regular content that can be re-enabled).
+- **Apply Selected Modifier**: Bakes only the currently selected item in place, keeping its evaluation position while upstream and downstream items continue running in order (if the selected item is first in the stack, it automatically runs as a clean prefix apply).
+- **Apply Up to Here / Apply All (Clean Apply)**: Bakes the current item and all active items before it into base model content, removes the entire prefix, and clears unused runtime-only plugin references and residual state so the project returns to a clean static state (saved disabled motions and physics groups are kept as regular content that can be re-enabled).
+- **Freeze Evaluated Model Directly**: When a legacy project or a stack missing external plugins needs to detach from generators for continued manual editing, use **Bake Freeze** (`modifier_convert` `mode: "bake"` or `modifier_freeze_ir`) to commit the current evaluated output into ordinary static content in one step.
 
 Before applying, the UI lists the apply scope, removed disabled items, retained downstream items, cross-boundary dependencies, and counts of merged/dormant manual edits. Applied results:
 
@@ -132,7 +131,7 @@ Before applying, the UI lists the apply scope, removed disabled items, retained 
 See [MCP Authoring](../agent/MCP_AUTHORING.md) for full modifier stack operation schemas. Common operations include:
 
 - **Query & Plan**: `modifier_catalog` (algorithm catalog), `modifier_stack` (current stack state and contributions), `modifier_plan` (plan additions and prerequisites; pair with `workspace_preview_regeneration` to preview, then commit with `modifier_add_group`).
-- **Apply & Upgrade**: Call `modifier_apply_plan` (with `id` and `scope`: `selected` or `prefix`, default `prefix`) to inspect impact and obtain `state`, then confirm with `modifier_apply` using the same `scope` and `state`; call `modifier_upgrade` to explicitly upgrade one or all eligible modifiers.
+- **Apply, Migration & Upgrade**: Call `modifier_apply_plan` (with `id` and `scope`: `selected` or `prefix`, default `prefix`) to inspect impact and obtain `state`, then confirm with `modifier_apply` using the same `scope` and `state`; for legacy project migration, preview differences with `modifier_convert_preview` (`mode: "stack" | "bake"`) before committing with `modifier_convert` (passing `accept_differences: true` if needed); call `modifier_freeze_ir` to freeze the currently evaluated stack directly; call `modifier_extract_overrides` / `modifier_prune_orphaned_overrides` to extract or prune legacy overrides; call `modifier_upgrade` to explicitly upgrade one or all eligible modifiers.
 - **Whole-Stack Initialization**: `rig_generate` accepts `preset_group` to pick a preset group or `none` (keep plain meshes only).
 
 For installing, uninstalling, and developing external algorithm plugins, see [Algorithm Plugins](ALGORITHM_PLUGINS.md).

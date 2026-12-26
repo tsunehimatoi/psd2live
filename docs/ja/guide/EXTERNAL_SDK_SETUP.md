@@ -23,9 +23,9 @@ PSD2Live デスクトップ配布パッケージおよび書き出される Web 
    - **プレビューキャンバスから直接導入**：**プレビュー** モードで左ツールバーの **`C`**（または左下のステータスピルメニューの **Cubism SDK**）をクリックし、`.zip` またはフォルダを選択すると即座に有効化されます。
    - **CLI から導入**：
      ```bash
-     psd2live cubism install ~/Downloads/CubismSdkForNative-5-r.5.zip
-     psd2live cubism status
-     psd2live cubism remove
+     p2l cubism install ~/Downloads/CubismSdkForNative-5-r.5.zip
+     p2l cubism status
+     p2l cubism remove
      ```
    - **環境変数での参照**：`P2L_CUBISM_CORE` / `CUBISM_CORE_LIBRARY`（共有ライブラリへのパス）または `CUBISM_SDK_ROOT` / `CUBISM_SDK_PATH`（展開済み SDK ルート）を指定。
 

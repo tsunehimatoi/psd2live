@@ -54,23 +54,39 @@ python tools/examples/fetch.py --case tml         # 下载固定示例素材
 | `--no-cmo3` / `--no-moc3` / `--no-json` | 关闭 | 关闭对应输出（三者至少保留一项） |
 | `--clear-user-data` | — | 单独使用：清理当前用户设置、工作区存储与 `~/.psd2live` 后退出（编辑器运行中返回 1） |
 
-### 子命令
+### 子命令与安装版启动器
 
+安装版或无头便携包提供统一命令行入口 **`p2l`**（同时注册专用快捷入口 `p2l-desktop`、`p2l-cli`、`p2l-mcp`，旧名 `psd2live` 保留兼容；从源码运行时用 `./gradlew run --args="<子命令>"`）：
+
+- **后台服务与命令行调用（`server` / `call` / `help` / `companion`）**：
+  ```bash
+  p2l server start --daemon --idle-timeout 600   # 启动后台无头实例（支持 --companion 托盘伴侣模式）
+  p2l server list                                # 列出所有运行中的 GUI / 伴侣 / 无头实例
+  p2l call workspace_overview                    # 自动补齐上下文调用任意公开操作
+  p2l help search modifier                       # 离线检索操作契约与内置手册
+  p2l companion --open ./model.psd2live          # 启动桌面伴侣模式（托盘常驻 + 按需弹窗）
+  ```
 - **多目标导出（`targets` / `export`）**：经中立 IR 导出 `.psd2live` 或 PSD，并写出 `<名称>.<目标>.report.json` 损失报告（退出码：`0` 成功、`1` 失败、`2` 参数错误）：
   ```bash
-  ./gradlew run --args="targets"
-  ./gradlew run --args="export model.psd2live --target gif --set clip=Nod --set size=512 --output out/gif"
+  p2l targets
+  p2l export model.psd2live --target gif --set clip=Nod --set size=512 --output out/gif
   ```
 - **无界面动画（`animation`）**：查询、录制、套用动作模板及烘焙物理/口型（所有输出路径须为新文件，用法示例见 [动画指南](ANIMATION.md)）：
   ```bash
-  ./gradlew run --args="animation --help"
-  ./gradlew run --args="animation list model.psd2live"
-  ./gradlew run --args="animation bake-physics model.psd2live Nod out.psd2live"
-  ./gradlew run --args="animation bake-lip model.psd2live voice.wav out.psd2live"
+  p2l animation --help
+  p2l animation list model.psd2live
+  p2l animation bake-physics model.psd2live Nod out.psd2live
+  p2l animation bake-lip model.psd2live voice.wav out.psd2live
   ```
-- **无界面 MCP 服务（`mcp`）**：不创建窗口与 Compose 状态，直接暴露 MCP 端点供脚本或智能体调用（默认存储 `~/.psd2live` 旁的 `~/psd2live-mcp`，与桌面端隔离）：
+- **无界面 MCP 服务与原生 Stdio 桥接（`mcp`）**：不创建窗口与 Compose 状态，直接暴露 Streamable HTTP 或原生 Stdio MCP 端点（默认存储 `~/psd2live-mcp`，与桌面端隔离；支持 `P2L_MCP_*` 与旧版 `PSD2LIVE_MCP_*` 环境变量）：
   ```bash
-  ./gradlew run --args="mcp [--port N] [--token T] [--store DIR] [--profile core|full]"
+  p2l mcp [--port N] [--token T] [--store DIR] [--shape minimal|grouped|flat] [--scope cubism|p2lrt|all] [--strict-scope]
+  p2l-mcp stdio [--instance ID | --project PATH] [--shape minimal|grouped|flat] [--scope cubism|p2lrt|all]
+  ```
+- **外部组件管理（`cubism` / `ffmpeg`）**：按需安装、查看或移除用户托管的本地 Cubism Core 与 FFmpeg（支持 SHA-256 校验与镜像）：
+  ```bash
+  p2l cubism status | install <ZIP或目录> | remove
+  p2l ffmpeg status | download | install <路径> | remove
   ```
 
 ---
@@ -98,10 +114,10 @@ python tools/examples/fetch.py --case tml         # 下载固定示例素材
   ```bash
   python3 packaging/linux/smoke-test.py build/compose/binaries/main/app/PSD2Live
   ```
-- **独立用户目录启动 GUI**（避免影响本机已安装版本的工作区）：
+- **独立用户目录启动 GUI**（避免影响本机已安装版本的工作区与 `~/.psd2live/preferences.json`）：
   ```bash
   ./gradlew writeRunArgs
-  "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Djava.util.prefs.userRoot=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
+  "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Dpsd2live.prefs.dir=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
   ```
 - **Git 插件分发测试**：需本机安装 Git 与 `git daemon`，设置 `PSD2LIVE_PLUGIN_GIT_TEST=1` 后运行 `./gradlew test --tests '*ModifierPluginTest.gitTagsAndCommitsInstallPrebuiltPinnedPackages'`。
 - **Host 层编译开关**：主程序 Gradle 构建与预编译 WASM 默认开启 `cubism-host`（可通过 `-Ppsd2live.cubismHost=false` 关闭）；独立手动 `cargo build` 编译 `runtime/` 时默认不含 Host 层，添加 `--features cubism-host` 可选开启，详见 [外部运行库与 Host 配置](EXTERNAL_SDK_SETUP.md)。

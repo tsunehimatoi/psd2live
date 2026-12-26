@@ -5,7 +5,7 @@
 
 [运行时](RUNTIME.md)
 
-状态：容器、核心块、`PGUI`、`META`、扩展块 `BONE`、`SKIN`、`COLL`、`SIMS` 和附带块 `EXPR`、`HITA`、`UDAT`、`POSE` 已实现，导出默认写版本 2。读取器支持全部压缩方式、数组编码与贴图页类型；写出器可写 deflate 与 zstd 压缩，数组为 f32，贴图页为内嵌 PNG。
+状态：容器、核心块（含原生原语 `BONE` v2、`INFL` v1–2、`SLCE` 与 `PHYS` v1–3）、`PGUI`、`META`、扩展块 `BONE` v1、`SKIN`、`COLL`、`SIMS`、`MCOL` / `MCSM`、`WALL`、`SURF`、`TOCH`、`GRPH` 和附带块 `EXPR`、`HITA`、`UDAT`、`POSE`、`CEXT` 均已实现，导出默认写版本 2。读取器支持全部压缩方式、数组编码与贴图页类型；写出器支持 deflate / zstd 压缩与可选紧凑浮点编码（`compact_floats`：`f16` / `unorm16`），贴图页为内嵌 PNG。
 
 ## 目标
 
@@ -123,8 +123,11 @@ Chunks  各块数据，块间用 0 填充到 16 字节对齐
 | `CANV` | 画布：f32 width, height, originX, originY, pixelsPerUnit（-1 无） | 是 |
 | `PARM` | 参数 | 是（可为 0 个） |
 | `DEFM` | 变形器，父级在前 | 是（可为 0 个） |
+| `BONE`（v2） | 原生骨骼层级、局部姿态与绑定变换（核心原语） | 否 |
 | `PART` | 部件 | 是 |
 | `MESH` | 网格 | 是 |
+| `INFL`（v1–2） | 网格形变影响（骨骼蒙皮权重与影响原语；v2 含强度调制器参数） | 否 |
+| `SLCE` | 前后分层切片（SurfaceSlice） | 否 |
 | `GLUE` | Glue | 否（缺省为 0 个） |
 | `DRAW` | 绘制树 | 是 |
 | `TEXR` | 贴图页 | 否（缺省为无贴图） |
@@ -211,7 +214,7 @@ kind 2  外部文件  payload = sref uri           相对模型文件的路径�
 
 `f32 fps (0 运行时默认), u32 n × { sref id, sref name, inputs, outputs, segments, normalization }`，各字段同 v1。
 
-输入与输出的 `u8 source` 为 0 横向（X）、1 角度、2 纵向（Y，Cubism physics3 的 `Y`）。块版本 2 允许纵向：写出器只在用到纵向时写版本 2，早于它的运行时据此报出“需要 PHYS 版本 2”，而不是读错；版本 1 的文件布局完全相同。纵向输入把归一化值加到根的 y 位移上，纵向输出读该顶点相对上一顶点的 y 偏移；与横向一样，平移输出的缩放为零（Cubism 的行为）。版本 1 文件（导出选项 `v1`）不写纵向输入输出，并在损失报告中注明。
+输入与输出的 `u8 source` 为 0 横向（X）、1 角度、2 纵向（Y，Cubism physics3 的 `Y`）。块版本 2 允许纵向，块版本 3 进一步在块内写出自定义重力与风力向量（`gravityX/Y`、`windX/Y`）：写出器按需选择版本 1、2 或 3，早于对应版本的运行时据此报出版本需求，而不是读错。纵向输入把归一化值加到根的 y 位移上，纵向输出读该顶点相对上一顶点的 y 偏移；与横向一样，平移输出的缩放为零（Cubism 的行为）。版本 1 文件（导出选项 `v1`）不写纵向输入输出与自定义力场，并在损失报告中注明。
 
 ### `CLIP`
 
@@ -476,7 +479,7 @@ u32 n × { ref mesh, f32 friction, f32 margin, u8 mode,
           u8 inside, u32 openCount × u32 edgeIdx }
 ```
 
-将指定 ArtMesh 注册为 2D CCD 碰撞轮廓（加载时提取按顶点对确定性排序的外边界边），支持模式、四方向外扩、刚度/回弹/方向、`simMask`、阻挡面内外翻转（`inside`）以及标记为开口穿透的边界边索引（`openEdges`）。
+将指定 ArtMesh 注册为 2D CCD 碰撞轮廓（加载时提取按顶点对确定性排序的外边界边），支持模式、四方向外扩、刚度/回弹/方向、`simMask`、阻挡面内外翻转（`inside`）以及标记为开口穿透的边界边索引（`openEdges`）。当碰撞体使用 64 位 `simMask` 或显式 `simIds` 时，额外写出非必需伴生块 **`MCSM`（版本 1）**（`u32 n × { u32 mcolIndex, u64 simMask, u32 idCount × sref simId }`），不破坏旧版 `MCOL` v1 读取器。
 
 ### `WALL`（非必需，版本 1）
 
@@ -505,7 +508,7 @@ u32 n × { sref id, ref mesh, f32 tlU, tlV, trU, trV, brU, brV, blU, blV }
 ## 运行时与写出器
 
 - **读取**：同时支持 v1 与 v2，两者解析为同一个内存结构 `Rig`，求值代码只有一份。
-- **写出**：`P2lrtTarget` 默认写 v2；导出选项 `v1` 只写核心内容的 v1 布局，此时若有扩展数据，`CapabilityScan` 报告其以烘焙形式保留。`compress` 用 deflate 压缩能变小的块，`strip_names` 剥离名称。
+- **写出**：`P2lrtTarget` 默认写 v2；导出选项 `v1` 只写核心内容的 v1 布局，此时若有扩展数据，`CapabilityScan` 报告其以烘焙形式保留。`compress` 用 deflate（配 `zstd` 用 zstd）压缩能变小的块，`compact_floats` 以 `f16`/`unorm16` 压缩坐标与 UV，`strip_names` 剥离名称，`advanced` 控制是否写出高级扩展块，`hidden_parts` / `hidden_meshes` / `guide_parts` 经共享 `RigIrVisibility` 裁剪隐藏对象。
 - **能力查询**：新增 `p2l_format_support()`，返回支持的主版本和块标签及版本列表；`p2l_rig_load_ex(bytes, len, flags)` 的 flags bit0 要求校验 CRC。
 - **压缩依赖**：Rust 读取端使用纯 Rust 的 `miniz_oxide`（deflate）与 `ruzstd`（zstd 解码），支持编译到 WASM；Kotlin 写出端 deflate 使用 JDK `Deflater`，zstd 使用纯 Java 的 `aircompressor`。
 - **字节稳定**：同一 IR 两次写出字节相同；名称剥离和数组编码由导出选项决定，不受环境影响。

@@ -12,47 +12,47 @@
 ## 1. 接続と設定
 
 1. デスクトップアプリを起動し、ワークスペースを読み込むか新規作成します。
-2. **設定 → MCP**（タイトルバー右側の歯車）を開き、ホストに合わせて設定をコピーします（Claude Code コマンド、Codex TOML、汎用 `mcpServers` JSON、Stdio プロキシ）。「セットアッププロンプトをコピー」を使うと、Agent へ自動設定を指示する短いプロンプトを生成できます。
+2. **設定 → MCP**（タイトルバー右側の歯車）を開き、ホストに合わせて設定をコピーします（Claude Code コマンド、Codex TOML、汎用 `mcpServers` JSON、ネイティブ Stdio コマンド）。「セットアッププロンプトをコピー」を使うと、Agent へ自動設定を指示する短いプロンプトを生成できます。
 3. **Streamable HTTP**（`/mcp`）と Bearer トークンを優先して使用してください。非推奨の `/sse` エンドポイントは使用しません。
-4. Stdio のみ対応のホストでは、Python 3 で `tools/mcp_proxy.py` を実行します。プロキシは環境変数 `PSD2LIVE_MCP_ENDPOINT` と `PSD2LIVE_MCP_TOKEN` を読み取ります（Windows で未設定の場合はアプリが保存したポートとトークンを自動取得します）。CLI やスクリプトからも同じプロキシを利用できます。
-   - 単発呼び出し：`python tools/mcp_proxy.py call <操作> [JSON | @ファイル] [--edit] [--out ディレクトリ]`（`--edit` は現在の `state` を自動補完し、返却画像を PNG 保存します）
-   - 操作一覧：`python tools/mcp_proxy.py operations`
-   - Python 呼び出し：`from mcp_proxy import Client` ののち `call` / `edit` を実行（両ツールセット対応、バックグラウンドジョブは終端まで自動待機）
+4. **Stdio のみ対応のホストおよびコマンドライン呼び出し**：
+   - **ネイティブ Stdio ブリッジ（Python 依存なし、推奨）**：`p2l-mcp stdio` または `p2l mcp stdio [--instance ID | --project PATH] [--shape minimal|grouped|flat] [--scope cubism|p2lrt|all]` で、起動中のデスクトップ / コンパニオン / ヘッドレスインスタンスを自動検出します。
+   - **シェル優先 CLI スイート**：`p2l server start --daemon` でバックグラウンド常駐インスタンスを起動し、`p2l call <操作> [--body-json @ファイル | --stdin] [--out-dir ディレクトリ]` で `state` / `project_id` / `request_id` を自動補完しつつ PNG を保存できます。`p2l help <操作またはキーワード>` で契約とマニュアルをオフライン参照できます（旧コマンド `psd2live` も互換維持）。
+   - **Python プロキシスクリプト**：`tools/mcp_proxy.py` も Python SDK（`from mcp_proxy import Client`）またはスクリプト呼び出しとして引き続き利用できます。環境変数 `P2L_MCP_ENDPOINT` / `P2L_MCP_TOKEN`（および旧 `PSD2LIVE_MCP_*`、未設定時は `~/.psd2live/preferences.json` を自動読み込み）を参照します。
 5. 接続後、まず `workspace_overview` または `workspace_inspect` を呼び出して、実際のオブジェクト ID、パラメータ、現在の `project_id`、および不透明トークン `state` を取得します。
 6. **デスクトップコンパニオンモード（メインウィンドウなし・オンデマンド表示）**：Agent 主導で作業しつつ、必要なときだけリアルタイムプレビューや単一の Dock モジュールをデスクトップにポップアウトしたい場合は、デスクトップ版をコンパニオンモードで起動します。
-   - フォアグラウンド：`psd2live companion` または `psd2live server start --companion [--open <ファイル>]`
-   - バックグラウンド常駐：`psd2live server start --companion --daemon [--open <ファイル>]`
-   - コンパニオンモードはフルエディタウィンドウを開かず、人間向けのスタート画面や導入ガイドをスキップしてシステムトレイに常駐します。Agent は `stage_*` で任意の Dock モジュール（`preview`、`parameters`、`physics`、`history`、`atlas` など）を独立ウィンドウとして開閉でき、ユーザーはいつでも「エディタを開く」からメインウィンドウへシームレスに展開できます。完全ヘッドレスの `psd2live mcp` ではデスクトップウィンドウは利用できません（`workspace_capabilities` は `stage_windows: false` を返します）。
+   - フォアグラウンド：`p2l companion` または `p2l server start --companion [--open <ファイル>]`
+   - バックグラウンド常駐：`p2l server start --companion --daemon [--open <ファイル>]`
+   - コンパニオンモードはフルエディタウィンドウを開かず、人間向けのスタート画面や導入ガイドをスキップしてシステムトレイに常駐します。Agent は `stage_*` で任意の Dock モジュール（`preview`、`parameters`、`physics`、`history`、`atlas` など）を独立ウィンドウとして開閉でき、ユーザーはいつでも「エディタを開く」からメインウィンドウへシームレスに展開できます。完全ヘッドレスの `p2l mcp` ではデスクトップウィンドウは利用できません（`workspace_capabilities` は `stage_windows: false` を返します）。
 
-同じ設定パネルで有効 / 無効、ポート（`1024–65535`、既定 `23871`）、アクセストークン（`32–256` 文字の ASCII 英数字 / `-` / `_`）、ツールセットモードを変更できます。適用するとエンドポイントが再起動しますが、プロセス内のジョブとリクエスト重複排除記録は維持されます。接続済みホストは再接続が必要で、ポートやトークンを変更した場合はホスト側の設定も合わせて更新してください。
+同じ設定パネルで有効 / 無効、ポート（`1024–65535`、既定 `23871`）、アクセストークン（`32–256` 文字の ASCII 英数字 / `-` / `_`）、ツール形態（`minimal` / `grouped` / `flat`）、機能範囲（`cubism` / `p2lrt` / `all`）、厳格スコープ制限（`strict_scope`）を変更できます。適用するとエンドポイントが再起動しますが、プロセス内のジョブとリクエスト重複排除記録は維持されます。接続済みホストは再接続が必要で、ポートやトークンを変更した場合はホスト側の設定も合わせて更新してください。
 
 > [!NOTE]
 > アクセストークンは現在のワークスペースを編集する権限を持つため、ローカルのホスト設定内にのみ保管してください。PSD2Live 自体は画像生成モデルを内蔵していません。新規アート素材はローカルファイル、内蔵ペイント、またはホスト側の画像生成器から用意します。
 
 ---
 
-## 2. ツールセットモード
+## 2. ツール形態と機能範囲（直交設定）
 
-ツールセットは `tools/list` にどのツールを公開するかだけを決めます。すべての公開操作はどちらのモードでも呼び出せ、引数検証と実行セマンティクスは完全に同一です。
+MCP エンドポイントでは「**ツール公開形態（Shape）**」と「**機能範囲（Scope）**」を 2 つの独立した軸に分離しています。**設定 → MCP**、CLI オプション（`--shape` / `--scope` / `--strict-scope`）、環境変数（`P2L_MCP_*` / `PSD2LIVE_MCP_*`）、またはセッション単位の HTTP ヘッダー（`X-P2L-Shape`、`X-P2L-Scope`、`X-P2L-Strict-Scope`。旧ヘッダー `X-PSD2Live-*` も互換維持）から必要に応じて上書きできます。
 
-### コンパクトモード（`core`、既定）
+### ツール形態（`shape`）
 
-ツール一覧のサイズを抑え、ほとんどの MCP ホストに適したモードです。
+形態は `tools/list` の組織粒度のみを決めます。引数検証と実行セマンティクスは 3 形態すべてで完全に同一です。
 
-- **単体ツール**：`workspace_overview`、`workspace_inspect`、`workspace_list_operations`、`workspace_get_operation`、`workspace_apply_edits`、`workspace_preview_edits`、`rig_deform`、`keyform_apply`、およびインテントツール `author_axis`、`author_physics`、`author_compile`。
-- **ファミリーツール**：`view`、`parameter`、`motion`、`expression`、`hit_area`、`pose`、`skeleton`、`path`、`physics`、`simulation`、`swing`、`modifier`、`plugin_dev`、`source_paint`、`snapshot`、`history`、`project`、`job`、`stage`。
-  - 呼び出し形式は `{"op": "<サブ操作>", "request": {...}, "wait_ms": 20000}` で、`<ファミリー>_<サブ操作>` に対応します（例：`motion` + `set_key` は `motion_set_key` を実行）。
-  - 対象メンバーはレジストリ上で該当プレフィックスを持つ全操作ですが、対話ドラフト・試聴・リアルタイムプレビューセッション（`skeleton_draft_*`、`physics_audition*`、`*_preview*`）、履歴注釈、グローバル物理プリセットライブラリは除きます。
-  - 入力スキーマはメンバー項目のフラットな和集合（`oneOf` / `const` / `$ref` なし）として公開し、各 `op` の必須項目はツール説明に列挙します。実行時は対象操作の厳密なスキーマで検証されます。
-- **汎用入口**：その他の操作は `workspace_call` 経由で `{"operation": "<操作ID>", "request": {...}, "wait_ms": 20000}` として呼び出します。
-- **コンパクトモードの特性**：
-  - `tools/list` には `outputSchema` を公開しません（結果は引き続き `structuredContent` で返り契約どおり検証されます。詳細は `workspace_get_operation` を参照）。`workspace_apply_edits` の `edits` 要素は操作名列挙と `request` オブジェクトのみ公開します。
-  - `request_id` と `project_id` は省略可能です。`project_id` は現在読み込み中のプロジェクトが自動補完され、`request_id` は操作 ID と正規化済み引数（`state` を含む）から自動導出されます。前回の同一引数呼び出しが失敗していた場合（ジョブの `failed` / `cancelled` を含む）、再呼び出しは新しい試行として自動実行されます。`state` は引き続き必須です。
-  - バックグラウンド操作は外側の `wait_ms`（`0–30000`、既定 `20000`）を受け付けます。時間内に完了すれば終端スナップショットと結果を直接返し、タイムアウト時は `job_wait` で待機を続けるための実行中ジョブハンドルを返します。`wait_ms: 0` は即座にハンドルを返します。
+- **ミニマル形態（`minimal`）**：約 10 個のコア / メタツール（`workspace_overview`、`workspace_inspect`、`workspace_apply_edits`、`workspace_preview_edits`、`view`、`history`、およびオンデマンド探索用の `workspace_list_operations` / `workspace_get_operation` / `workspace_call`）のみを公開します。初期コンテキスト消費が最も小さく、コンテキストが厳しい環境や複数 MCP 共存時に適します。
+- **グループ形態（`grouped`、旧名 `core` 互換、既定）**：コア直出し＋機能範囲で絞り込んだファミリー集約ツール＋`workspace_call` を組み合わせ、低いコールドスタートコストとコンテキスト容量を両立します。
+  - **単体ツール**：`workspace_overview`、`workspace_inspect`、`workspace_list_operations`、`workspace_get_operation`、`workspace_apply_edits`、`workspace_preview_edits`、`rig_deform`、`keyform_apply`、およびインテントツール `author_axis`、`author_physics`、`author_compile`。
+  - **ファミリーツール**：`view`、`parameter`、`motion`、`expression`、`hit_area`、`pose`、`skeleton`、`path`、`physics`、`simulation`、`swing`、`modifier`、`plugin_dev`、`source_paint`、`snapshot`、`history`、`project`、`job`、`stage` など。呼び出し形式は `{"op": "<サブ操作>", "request": {...}, "wait_ms": 20000}` で `<ファミリー>_<サブ操作>` に対応し、実行時は対象操作の厳密なスキーマで検証されます。
+  - **汎用入口**：その他の操作は `workspace_call` 経由で `{"operation": "<操作ID>", "request": {...}, "wait_ms": 20000}` として呼び出します。
+  - **自動コンテキスト補完と待機**：`minimal` と `grouped` 形態では `request_id` と `project_id` を省略可能です（現在読み込み中のプロジェクトを自動取得し、操作と正規化済み引数から `request_id` を導出。前回の同一引数呼び出しが失敗していた場合は新しい試行として自動実行。`state` は引き続き必須）。バックグラウンド操作は外側の `wait_ms`（`0–30000`、既定 `20000`）に対応し、時間内に完了すれば終端結果を直接返し、タイムアウト時はジョブハンドルを返します。
+- **フラット形態（`flat`、旧名 `full` 互換）**：許可範囲内の公開操作をそれぞれ独立した同名ツールとして公開し、完全かつ厳密な入出力 `outputSchema` を付与します。`request_id` / `project_id` の自動導出は行わず、バックグラウンド操作は即座にジョブハンドルを返します。型厳格なスクリプトや操作ごとの静的契約が必要なクライアント向けです。
 
-### フルモード（`full`）
+### 機能範囲（`scope`）と厳格ガード（`strict_scope`）
 
-すべての公開操作を独立したツールとして公開し、完全かつ厳密な入出力 `outputSchema` を付与します。`request_id` / `project_id` の自動導出は行わず、バックグラウンド操作は即座にジョブハンドルを返します。ツールをオンデマンド読み込みするクライアントや、操作ごとの静的契約が必要なクライアント向けです。
+- **`cubism`**：プロジェクト基礎機能と Cubism 互換機能（`.cmo3` / `.moc3` / `model3` 等へ写像可能な機能）のみを含み、`p2lrt` 専用拡張やプラグイン開発ツールを非表示にします。
+- **`p2lrt`**：`cubism` に加えて `p2lrt` ネイティブ拡張（動的サーフェス `surface_*`、深度タッチポリシー `touch_policy_*`、ロジックグラフ `logic_graph_*`、コリジョン `collider_*`、リアルタイムシミュレーション、影など）を開放します。
+- **`all`（既定）**：アルゴリズムプラグインのホットリロード開発ツール（`plugin_*` / `plugin_dev_*`）を含む全機能を開放します。
+- **厳格スコープ（`strict_scope`）**：有効にすると `tools/list` から範囲外ツールを隠すだけでなく、`workspace_call` や `workspace_apply_edits` でも範囲外呼び出しを `capability_disabled` で拒否し、純粋な Cubism 納品プロジェクトへのランタイム専用機能の誤書き込みを防ぎます。
 
 ---
 

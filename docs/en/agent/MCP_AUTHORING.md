@@ -12,47 +12,47 @@ This page covers connecting to PSD2Live's local MCP server, toolset modes, share
 ## 1. Connection & Configuration
 
 1. Launch the desktop app and open or create a workspace.
-2. Open **Settings → MCP** (gear icon on the right of the title bar) and copy the config for your host: Claude Code command, Codex TOML, generic `mcpServers` JSON, or Stdio proxy. **Copy Install Prompt** generates a short prompt for an agent to configure itself.
+2. Open **Settings → MCP** (gear icon on the right of the title bar) and copy the config for your host: Claude Code command, Codex TOML, generic `mcpServers` JSON, or native Stdio command. **Copy Install Prompt** generates a short prompt for an agent to configure itself.
 3. Prefer **Streamable HTTP** (`/mcp`) with a Bearer token; the deprecated `/sse` endpoint is no longer used.
-4. Hosts that only support Stdio can run `tools/mcp_proxy.py` with Python 3. The proxy reads `PSD2LIVE_MCP_ENDPOINT` and `PSD2LIVE_MCP_TOKEN` (on Windows, if unset, it automatically reads the app's saved port and token). The proxy also works directly from scripts and the CLI:
-   - Single call: `python tools/mcp_proxy.py call <operation> [JSON | @file] [--edit] [--out dir]` (`--edit` fills in current `state`; returned images are saved as PNGs)
-   - List operations: `python tools/mcp_proxy.py operations`
-   - Python client: `from mcp_proxy import Client`, then `call` / `edit` (works in both toolset modes and automatically waits for background jobs to finish)
+4. **Stdio-only hosts & CLI invocations**:
+   - **Native Stdio bridge (zero Python dependencies, recommended)**: `p2l-mcp stdio` or `p2l mcp stdio [--instance ID | --project PATH] [--shape minimal|grouped|flat] [--scope cubism|p2lrt|all]`, automatically discovering running desktop, companion, or headless instances.
+   - **Shell-first CLI suite**: `p2l server start --daemon` starts a background daemon instance, `p2l call <operation> [--body-json @file | --stdin] [--out-dir dir]` auto-fills `state`/`project_id`/`request_id` and saves returned PNGs to disk, and `p2l help <operation-or-keyword>` searches contracts and built-in manuals offline (legacy `psd2live` remains supported).
+   - **Python proxy script**: `tools/mcp_proxy.py` remains available as a Python SDK (`from mcp_proxy import Client`) or CLI helper, reading `P2L_MCP_ENDPOINT` / `P2L_MCP_TOKEN` (as well as legacy `PSD2LIVE_MCP_*`, defaulting to `~/.psd2live/preferences.json`).
 5. After connecting, call `workspace_overview` or `workspace_inspect` first to read actual object IDs, parameters, the current `project_id`, and the opaque `state` token.
 6. **Desktop Companion Mode (windowless start with on-demand module popouts)**: When an agent drives the project and the user only wants live interactive previews or specific panels without opening the full editor, start the desktop binary in companion mode:
-   - Foreground: `psd2live companion` or `psd2live server start --companion [--open <file>]`
-   - Background daemon: `psd2live server start --companion --daemon [--open <file>]`
-   - Companion mode starts without the main editor window, bypasses human onboarding/Start screens, and stays resident in the system tray. The agent can pop out any Dock module as an independent window via `stage_*` (`preview`, `parameters`, `physics`, `history`, `atlas`, etc.), and the user can click **Open Editor** at any time to expand the full workspace. Pure headless `psd2live mcp` does not provide desktop windows (`workspace_capabilities` reports `stage_windows: false`).
+   - Foreground: `p2l companion` or `p2l server start --companion [--open <file>]`
+   - Background daemon: `p2l server start --companion --daemon [--open <file>]`
+   - Companion mode starts without the main editor window, bypasses human onboarding/Start screens, and stays resident in the system tray. The agent can pop out any Dock module as an independent window via `stage_*` (`preview`, `parameters`, `physics`, `history`, `atlas`, etc.), and the user can click **Open Editor** at any time to expand the full workspace. Pure headless `p2l mcp` does not provide desktop windows (`workspace_capabilities` reports `stage_windows: false`).
 
-The same settings panel controls the enable toggle, port (`1024–65535`, default `23871`), access token (`32–256` ASCII letters/digits/`-`/`_`), and toolset mode. Applying changes restarts the endpoint while keeping in-process jobs and request deduplication records; connected hosts must reconnect, and port/token changes must be mirrored in host config.
+The same settings panel controls the enable toggle, port (`1024–65535`, default `23871`), access token (`32–256` ASCII letters/digits/`-`/`_`), tool shape (`minimal` / `grouped` / `flat`), capability scope (`cubism` / `p2lrt` / `all`), and strict scope enforcement (`strict_scope`). Applying changes restarts the endpoint while keeping in-process jobs and request deduplication records; connected hosts must reconnect, and port/token changes must be mirrored in host config.
 
 > [!NOTE]
 > The access token grants write access to the active workspace and is stored only in local host configuration. PSD2Live does not bundle an image generation model; new artwork comes from local files, built-in painting, or your host's image generator.
 
 ---
 
-## 2. Toolset Modes
+## 2. Tool Shape & Capability Scope (Orthogonal Configuration)
 
-The toolset mode only controls which tools appear in `tools/list`. All public operations are callable in both modes with identical validation and execution semantics.
+The MCP endpoint separates **tool exposure shape (`shape`)** and **capability scope (`scope`)** into two independent dimensions. Configure them in **Settings → MCP**, via CLI flags (`--shape` / `--scope` / `--strict-scope`), environment variables (`P2L_MCP_*` / `PSD2LIVE_MCP_*`), or per-session HTTP headers (`X-P2L-Shape`, `X-P2L-Scope`, `X-P2L-Strict-Scope`; legacy `X-PSD2Live-*` headers remain supported):
 
-### Slim Mode (`core`, Default)
+### Tool Shape (`shape`)
 
-Keeps the tool list compact for most MCP hosts:
+Shape controls how `tools/list` organizes tools; argument validation and execution semantics are identical across all three shapes:
 
-- **Individual tools**: `workspace_overview`, `workspace_inspect`, `workspace_list_operations`, `workspace_get_operation`, `workspace_apply_edits`, `workspace_preview_edits`, `rig_deform`, `keyform_apply`, plus intent tools `author_axis`, `author_physics`, and `author_compile`.
-- **Family tools**: `view`, `parameter`, `motion`, `expression`, `hit_area`, `pose`, `skeleton`, `path`, `physics`, `simulation`, `swing`, `modifier`, `plugin_dev`, `source_paint`, `snapshot`, `history`, `project`, `job`, and `stage`.
-  - Called as `{"op": "<sub_op>", "request": {...}, "wait_ms": 20000}`, mapping to `<family>_<sub_op>` (for example, `motion` + `set_key` executes `motion_set_key`).
-  - Includes all registered operations with that prefix except interactive drafts, auditioning, live preview sessions (`skeleton_draft_*`, `physics_audition*`, `*_preview*`), history annotations, and the global physics preset library.
-  - Input schemas expose a flat union of member fields (without `oneOf`/`const`/`$ref`), with per-`op` required fields listed in the tool description; execution still validates strictly against the target operation's exact schema.
-- **Generic dispatcher**: All remaining operations are called through `workspace_call`: `{"operation": "<op_id>", "request": {...}, "wait_ms": 20000}`.
-- **Slim conveniences**:
-  - Omits `outputSchema` from `tools/list` (results are still returned in `structuredContent` and validated against the contract; inspect via `workspace_get_operation`). `workspace_apply_edits` only publishes the operation enum and `request` object for each entry in `edits`.
-  - `request_id` and `project_id` may be omitted: `project_id` defaults to the currently loaded project, and `request_id` is derived from the operation ID and canonicalized parameters (including `state`). If the previous identical call failed (including `failed` / `cancelled` jobs), repeating it executes as a fresh attempt. `state` is still required.
-  - Background operations accept a top-level `wait_ms` (`0–30000`, default `20000`): if the job finishes in time, the terminal snapshot and result are returned directly; on timeout, the running job handle is returned for `job_wait`. `wait_ms: 0` returns the handle immediately.
+- **Minimal (`minimal`)**: Publishes only ~10 core/meta tools (`workspace_overview`, `workspace_inspect`, `workspace_apply_edits`, `workspace_preview_edits`, `view`, `history`, plus the on-demand discovery trio `workspace_list_operations` / `workspace_get_operation` / `workspace_call`). Minimizes initial context usage for tight context budgets or multi-MCP setups.
+- **Grouped (`grouped`, legacy alias `core`, default)**: Core individual tools + scope-filtered family tools + `workspace_call`, balancing low cold-start overhead with compact context:
+  - **Individual tools**: `workspace_overview`, `workspace_inspect`, `workspace_list_operations`, `workspace_get_operation`, `workspace_apply_edits`, `workspace_preview_edits`, `rig_deform`, `keyform_apply`, plus intent tools `author_axis`, `author_physics`, and `author_compile`.
+  - **Family tools**: `view`, `parameter`, `motion`, `expression`, `hit_area`, `pose`, `skeleton`, `path`, `physics`, `simulation`, `swing`, `modifier`, `plugin_dev`, `source_paint`, `snapshot`, `history`, `project`, `job`, `stage`, and more. Called as `{"op": "<sub_op>", "request": {...}, "wait_ms": 20000}`, mapping to `<family>_<sub_op>`; execution still validates strictly against the target operation's exact schema.
+  - **Generic dispatcher**: Remaining operations are called through `workspace_call`: `{"operation": "<op_id>", "request": {...}, "wait_ms": 20000}`.
+  - **Auto-context & waiting**: In `minimal` and `grouped` shapes, `request_id` and `project_id` may be omitted (`project_id` defaults to the currently loaded project and `request_id` is derived from the operation ID and canonicalized parameters; if the previous identical call failed, repeating it executes as a fresh attempt; `state` is still required). Background operations accept a top-level `wait_ms` (`0–30000`, default `20000`), returning the terminal result directly if finished in time or a job handle on timeout.
+- **Flat (`flat`, legacy alias `full`)**: Publishes every public operation in the allowed scope as its own named tool with full exact input schemas and `outputSchema`. Does not auto-derive `request_id`/`project_id`, and background operations return job handles immediately. Best for strongly typed scripts or clients requiring per-tool static contracts.
 
-### Full Mode (`full`)
+### Capability Scope (`scope`) & Strict Guardrail (`strict_scope`)
 
-Publishes every public operation as a dedicated tool with full exact input schemas and `outputSchema`. Does not auto-derive `request_id`/`project_id`, and background operations return job handles immediately. Best for clients that lazy-load tools or require per-tool static contracts.
+- **`cubism`**: Includes core project operations and Cubism-compatible capabilities (mappable to `.cmo3` / `.moc3` / `model3`, etc.), hiding `p2lrt`-only extensions and plugin dev tools.
+- **`p2lrt`**: Extends `cubism` with native `p2lrt` capabilities (dynamic surfaces `surface_*`, depth touch policies `touch_policy_*`, logic graphs `logic_graph_*`, colliders `collider_*`, live simulation, shadows, etc.).
+- **`all` (default)**: Exposes all capabilities, including algorithm plugin hot-reload development tools (`plugin_*` / `plugin_dev_*`).
+- **Strict scope (`strict_scope`)**: When enabled, out-of-scope tools are not only hidden from `tools/list`, but `workspace_call` and `workspace_apply_edits` also reject out-of-scope calls with `capability_disabled`, preventing Cubism-only deliverables from accidentally writing runtime-only features.
 
 ---
 

@@ -42,8 +42,10 @@
 각 리비전 스냅샷은 객체 저장소에서 콘텐츠 주소 지정 Merkle 트리로 분할되어 변경되지 않은 서브트리는 커밋 간 그대로 공유됩니다.
 
 - **루트 트리**: `document`, `source`(및 추가 소스), `layers`, `settings`, `layout`, `materials`, `rig`.
-- **`rig` 서브트리**: `core`, `importedCmo3`, `modifierStack`(인스턴스별 분할), `physics`, `warps`, `swings`, `interiorEffects`, `keyformSetEdits`, `hitAreas`, `clips`, `simulations`(외부화 `bakes` 포함), `journal`, `overrides`로 분할.
+- **`rig` 서브트리**: `core`, `importedCmo3`, `modifierStack`(인스턴스별 분할), `meshSeeds`(레이어별 고정된 콘텐츠 주소 지정 기본 메시), `landmarks`(일급 `MetaRigLandmarks` 특징점 랜드마크), `physics`, `warps`, `swings`, `interiorEffects`, `keyformSetEdits`, `hitAreas`, `clips`, `simulations`(외부화 `bakes` 포함), `journal`, `overrides`로 분할.
 - **저널 청킹**: 저작 편집 저널은 64개 항목 단위의 `JOURNAL_CHUNK` 객체로 저장되어 편집을 추가할 때 이전 저널 청크를 다시 쓰지 않습니다.
+- **세션 실행 취소와 경량 마일스톤 저장**: 메모리 내 세션 실행 취소(Session Undo)와 영구 마일스톤(Milestone)을 분리합니다. 기본 저장은 경량 마일스톤만 기록하고 일시적 초안 노드를 건너뛰어 아카이브 용량을 크게 줄입니다. 전체 세션 히스토리를 모두 보관해야 한다면 저장 설정이나 프로젝트 저장소 패널에서 명시적으로 켤 수 있습니다.
+- **4대 원장 저장소 거버넌스 및 회수**: 아카이브 객체는 내장 플러그인, 삭제된 레이어 래스터, 고정 Rig 객체, Merkle 콘텐츠 청크의 4가지 원장별로 도달성을 추적합니다. 저장 정리나 회수 실행 시 도달 불가 객체를 자동 정리하며, 도킹 가능한 **프로젝트 저장소** 작업 공간 패널에서 용량 내역 확인과 원클릭 캐시 정리/중복 회수를 수행할 수 있습니다.
 
 ## 3계층 버전 거버넌스
 
@@ -90,7 +92,7 @@ v3 프로젝트는 `plugins/index.json`에서 두 가지 플러그인 정책을 
 ## 검증 경계 및 진입점
 
 - **검증 경계**: 열기 시 컨테이너 버전(1, 2 또는 3), 3계층 거버넌스 선언, 모든 파일·객체 해시, 참조 무결성 및 HEAD를 검증합니다. 중복 항목과 경로 이탈을 거부하며 압축 해제 상한은 1,000,000개 항목 및 실제 해제 크기 64 GiB입니다.
-- **UI 진입점**: PSD 가져오기(`Ctrl+Shift+O`), 열기(`Ctrl+O`), 저장 / 다른 이름으로 저장(`Ctrl+S` / `Ctrl+Shift+S`), 그리고 **설정 → 프로젝트 및 히스토리**의 재패킹, 미사용 브랜치 정리 및 콜드 히스토리 병합.
+- **UI 진입점**: PSD 가져오기(`Ctrl+Shift+O`), 열기(`Ctrl+O`), 저장 / 다른 이름으로 저장(`Ctrl+S` / `Ctrl+Shift+S`), 도킹 가능한 **프로젝트 저장소** 패널(용량 분류 조회, 캐시 정리 및 중복 회수), 그리고 **설정 → 프로젝트 및 히스토리**의 마일스톤/전체 히스토리 정책, 재패킹, 미사용 브랜치 정리 및 콜드 히스토리 병합.
 - **MCP 진입점**: `project_save`, `project_save_as`, `project_open`, `history_checkpoint`, `history_list`, `history_checkout`, 그리고 Git 히스토리 작업 `history_log`, `history_status`, `history_branch`, `history_tag`, `history_diff`, `history_cherry_pick`, `history_reset`, `history_squash`, `history_gc`.
 
 구현: [ProjectFormatV3](../../../src/main/kotlin/io/github/psd2live/project/ProjectFormatV3.kt) · [PackFileV3](../../../src/main/kotlin/io/github/psd2live/project/PackFileV3.kt) · [MerkleTreeV3](../../../src/main/kotlin/io/github/psd2live/project/MerkleTreeV3.kt) · [ProjectVersionGovernance](../../../src/main/kotlin/io/github/psd2live/project/ProjectVersionGovernance.kt) · [ProjectEmbeddedPlugins](../../../src/main/kotlin/io/github/psd2live/project/ProjectEmbeddedPlugins.kt) · [LegacyProjectMigrator](../../../src/main/kotlin/io/github/psd2live/project/LegacyProjectMigrator.kt) · [ProjectRepository](../../../src/main/kotlin/io/github/psd2live/project/ProjectRepository.kt)

@@ -21,14 +21,15 @@
 - **构建与加载**：在 `runtime/` 运行 `cargo build --release` 生成动态库（Windows 为 `p2l_runtime.dll`）；Gradle 的 `buildRuntime` 在存在 cargo 时自动构建并打包，缺失时回退编辑器求值器。`P2lRuntime.locate()` 依次查找系统属性 `psd2live.runtime.library`、环境变量 `PSD2LIVE_RUNTIME`、系统属性 `psd2live.runtime.dir`、应用资源目录与 `java.library.path` 中的绝对路径目录（不搜索当前工作目录）。
 - **编辑器集成**：
   - 导出烘焙（Spine、DragonBones、glTF、Unity）优先经 `NativeGeometryEvaluator` 求值；软件预览经 `NativePreview` 在后台编译后切换至运行时（`-Dpsd2live.preview.runtime=false` 可关闭）。
-  - 预览画布支持选用「PSD2Live 运行时（p2lrt）」作为渲染后端（Cubism SDK 不可用时自动切换）：后台编译 `.p2lrt`（含已烘焙模拟并预缓存蒙皮权重），`P2lrtGlRenderer` 在 Skia OpenGL 上下文中按头文件合成规则绘制；高级模式开启蒙皮与精确链接，预览物理开关控制 `p2l_update_stages(dt, P2L_STAGE_SIM)` 推进实时模拟，工作区已合成的物理直接保留且不重复计算。
+  - 桌面编辑画布与预览视口统一由 `p2l-runtime` 原生 GPU 后端（Windows Direct3D 12 / Direct3D 11、macOS Metal、OpenGL 3.3 / ES 3.0、Vulkan 1.1+ 及软件回退）按头文件合成规则驱动；高级模式开启蒙皮与精确链接，预览物理开关控制 `p2l_update_stages(dt, P2L_STAGE_SIM)` 推进实时模拟，工作区已合成的物理直接保留且不重复计算。
+  - 另提供基于 `p2l-runtime` 的独立轻量跨平台预览器 [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)（MIT，无需 JVM）。
 
 ## `.p2lrt` 格式概览
 
 小端二进制，紧凑存储编译后的 IR（画布、参数、父级在前的变形器、部件、网格、Glue、绘制树、贴图页、物理组、动作片段与参数角色），对象引用均为索引：
 
-- 默认写出版本 2（块目录、16 字节对齐、CRC、字符串表、编码数组、`PGUI` / `META` 与可选扩展块，完整规范见 [P2LRT_V2.md](P2LRT_V2.md)）；
-- 导出选项 `v1` 写出版本 1 单一顺序流；`compress`（加 `zstd` 选 zstd）压缩可缩小块；`strip_names` 剥离显示名；
+- 默认写出版本 2（块目录、16 字节对齐、CRC、字符串表、编码数组、`PGUI` / `META`、核心原生原语 `BONE` v2 / `INFL` / `SLCE` 与可选扩展块，完整规范见 [P2LRT_V2.md](P2LRT_V2.md)）；
+- 导出选项 `v1` 写出版本 1 单一顺序流；`compress`（加 `zstd` 选 zstd）压缩可缩小块；`compact_floats` 以 `f16` / `unorm16` 压缩位置与 UV；`strip_names` 剥离显示名；`hidden_parts` / `hidden_meshes` / `guide_parts` 经共享可见性裁剪过滤隐藏对象；
 - 读取器（`runtime/src/rig.rs`、`container.rs`）同时支持 v1 与 v2 并解析为同一内存结构 `Rig`，严格校验越界、对齐与长度，跳过未知可选块，拒绝未知必需块。
 
 ## 求值规则
@@ -40,7 +41,7 @@
 - **Warp**：单位正方形内按双线性或 `(1,0)–(0,1)` 对角三角插值；外部在 `[-2, 3]²` 内以虚拟外层格子延伸，更远处退回四角平均仿射框架。
 - **旋转变形器**：角度为关键形角度加基准角。父级为旋转时叠加变换、角度与缩放（父级垂直翻转或负缩放额外转 180°）；父级为 Warp 时保持刚性框架，原点经格子映射，角度跟随原点上方 0.1 处的 v 方向，缩放继承上方最近旋转。
 - **混合形**：按参数在相邻关键点间线性混合（中性与空关键点不贡献），权重乘以限制参数的分段线性系数，叠加相对默认姿势的差值。
-- **透明度、Glue 与绘制顺序**：各级透明度先钳制 `[0, 1]` 再相乘（部件透明度不计入网格透明度）；Glue 在全部变形后按权重乘强度互拉顶点；绘制树按各组子项求值后的绘制顺序排序（加 0.001 后取整，同值保持树序），隐藏网格不绘制。
+- **透明度、Glue 与绘制顺序**：普通变形器级联保留非负累乘透明度（不提前钳制上限），在混合形变形器及最终网格/切片输出处钳制到 `[0, 1]`（部件透明度不计入网格透明度，零透明度离屏隔离组直接剔除）；Glue 在全部变形后按权重乘强度互拉顶点（支持 Cubism v5+ 胶水混合形状）；绘制树按各组子项求值后的绘制顺序排序（加 0.001 后取整，同值保持树序），隐藏网格不绘制。
 
 ## 高级模式、物理、动作与程序化行为
 
@@ -48,13 +49,13 @@
   - 运行时蒙皮（`P2L_SKIN`）：两骨线性混合加键间弧线修正，键上与烘焙完全一致；支持虚拟骨骼与 `p2l_bone_*` 查询；
   - 精确链接（`P2L_EXACT_LINKS`）：共圆枢轴按圆弧插值；
   - 实时模拟与碰撞（`P2L_SIM` / `P2L_COLLISION`）：以与编辑器一致的 XPBD 求解器实时运行已烘焙模拟；支持圆、渐变胶囊与 ArtMesh CCD 碰撞体，提供三种碰撞模式（`Exclude` 扫掠 2D 排斥、`SideEnvelope` 2.5D 侧边包络、`OneWayFloor` 单向托举面），绑定网格的碰撞体端点支持随网格旋转的局部偏移以延申至不完整网格外侧；并支持交互式软抓取（`p2l_sim_grab_*`）与自动衰减的外力惯性（`p2l_inject_external_force`）。
-- **物理**：兼容 Cubism `physics3.json` 语义（中点归一化、固定步长插值、仅角度输出带缩放、超 5 秒清零），支持纵向（Y）输入输出（`PHYS` v2）、风力（`p2l_physics_wind`）与稳定化（`p2l_physics_stabilize`）。
+- **物理**：兼容 Cubism `physics3.json` 语义（中点归一化、固定步长插值、仅角度输出带缩放、超 5 秒清零），支持纵向（Y）输入输出（`PHYS` v2）、自定义重力/风力（`PHYS` v3）、运行时风力覆盖（`p2l_physics_wind`）与稳定化（`p2l_physics_stabilize`）。
 - **动作片段**：支持线性、受限 Bezier、阶梯与反阶梯曲线；单层播放支持余弦缓动交叉过渡，多层播放最多支持 `P2L_MAX_LAYERS`（16）层与优先级管理。
 - **程序化行为与逻辑图**：支持眨眼（`EyeBlink`、`p2l_blink_settings`，表情闭眼时自动抑制眨眼）、呼吸（`Breath`）、视线跟随（`look_at`，大角度转头时自动衰减防穿帮）与口型同步（`lip_sync` / `p2l_lip_sync_samples`）；可选逻辑图虚拟机（`GRPH`）以零堆分配执行 AOT 字节码与防跳变状态机。更新顺序为：动作片段 → 表情 → 逻辑图 → 程序化行为 → 物理 → 变形与实时模拟。
 
-## C ABI（当前版本 1.6）
+## C ABI（当前版本 1.8）
 
-头文件中 `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 6`，宿主通过 `P2L_ABI_COMPATIBLE(p2l_abi_version())` 检查兼容性（共导出 176 个 C 函数）：
+头文件中 `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 8`，宿主通过 `P2L_ABI_COMPATIBLE(p2l_abi_version())` 检查兼容性（共导出 201 个 C 函数）：
 
 - **基础流程（1.0）**：`p2l_rig_load` / `p2l_rig_load_ex` → 设置姿势（`p2l_parameter_values` / `p2l_set_parameter`）→ `p2l_update(dt)` 或 `p2l_evaluate` → 读取顶点/颜色/透明度/绘制顺序与贴图（`p2l_texture_png` / `p2l_texture_info`）。支持表情（`p2l_expression`）、点击测试（`p2l_hit_test`）、用户数据（`p2l_mesh_user_data`）与部件互斥姿势（`p2l_pose_show`）。
 - **ABI 1.1**：模型与实例分离（`p2l_model_load` 跨线程只读共享 + `p2l_rig_create` 独立句柄，单句柄非线程安全）、分层更新（`p2l_update_stages`）、宿主参数覆盖层（`p2l_set_parameter_override`）、部件与隔离组命令流（`p2l_render_commands` / `p2l_part_*`）及 `PGUI` / `META` 查询。
@@ -67,6 +68,9 @@
   - **交互式布料物理与碰撞**：外力瞬态惯性注入（`p2l_inject_external_force`）、软抓取拉扯（`p2l_sim_grab_begin` / `move` / `end` / `tension`）与 ArtMesh CCD 碰撞注册（`p2l_sim_add_mesh_collider` / `clear`）；
   - **内生动态表面与着色器**：零拷贝外部纹理绑定（`p2l_surface_bind_texture`）、3×3 平面单应性矩阵（`p2l_surface_homography`）、遮挡感知屏幕/UV 双向坐标桥接（`p2l_surface_screen_to_uv` / `uv_to_screen`）及 OpenGL 3.3 Core / OpenGL ES 3.0 内置着色器源码（`p2l_gl_shader_source`）；
   - **常驻低功耗遥测**：`p2l_frame_telemetry` 输出全局收敛状态、距下次内部事件的休眠唤醒毫秒数及本帧脏区。
+- **ABI 1.7–1.8（原生跨平台 GPU 渲染与移动端 Host）**：
+  - **ABI 1.7**：原生同设备/同队列 **Metal** 与 **Direct3D 12** GPU 渲染后端（及用于无头/无驱动环境的参考软件 GPU 后端），支持零拷贝模型预览与二进制画布/图集场景流（预编译 DXBC 与 `.metallib` 着色器）；
+  - **ABI 1.8**：新增原生 **OpenGL 3.3 Core / OpenGL ES 3.0**、**Direct3D 11** 与 **Vulkan 1.1+** GPU 渲染后端，补齐 **iOS Metal** 及 Android / iOS / HarmonyOS NEXT 的可选 Cubism Host 支持。
 - **安全边界**：所有函数接受空句柄；内部 panic 不跨 FFI 展开，句柄转为失效状态并由 `p2l_rig_failure` 报告原因（WASM 目标除外）。
 
 ## 渲染架构、软件渲染与多平台集成
@@ -75,7 +79,7 @@
 - **CPU 软件渲染（`p2l_render`）**：将最近一次求值光栅化到 RGBA8 缓冲，内置非隔行 PNG 解码，KTX2 与外部贴图页经 `p2l_render_texture` 提供，适合无自带 GPU 渲染器的宿主或缩略图/校验场景。
 - **语言与平台绑定**（详见 [`runtime/bindings/README.md`](../../../runtime/bindings/README.md)）：
   - **C/C++**：头文件与 `runtime/examples/c/render_example.c`；
-  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（自动生成全部 176 个 P/Invoke 声明）、`P2l.cs` 与软件渲染组件 `bindings/unity/P2LCharacter.cs`；
-  - **Android**：`runtime/build_android.sh` 使用 NDK 构建 `arm64-v8a` / `armeabi-v7a` / `x86_64` 的 `libp2l_runtime.so`（iOS 需在 macOS 构建）；
+  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（自动生成全部 201 个 P/Invoke 声明）、`P2l.cs` 与软件渲染组件 `bindings/unity/P2LCharacter.cs`；
+  - **Android / iOS**：`runtime/build_android.sh` 使用 NDK 构建 `arm64-v8a` / `armeabi-v7a` / `x86_64` 的 `libp2l_runtime.so`，CI 同步构建 iOS XCFramework；
   - **Web**：导出目标 `web` 输出 `index.html`、`p2l.js`（ES 模块 `P2LPlayer`）与 `p2l_runtime.wasm`（修改运行时后经 `./gradlew :targets:web:updateWasm` 更新），WebGL 完整实现全部混合模式、遮罩、隔离组与高级模式切换；
   - **Godot 4**：`runtime/godot/` 提供 `P2LCharacter` 节点，按头文件规则经着色器与离屏视口实现全部混合模式、正反相遮罩与嵌套隔离组。
