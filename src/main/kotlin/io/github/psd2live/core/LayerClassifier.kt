@@ -124,10 +124,10 @@ object LayerClassifier {
 		val unqualified = aliases[withoutClosed] ?: prefixMatch(withoutClosed)
 		val closedTag = if (withoutClosed != normalized && unqualified in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN))
 			SemanticTag.MOUTH_CLOSE else named
-		// An opening-state prefix describes the pose, not the identity of a named tooth or tongue.
-		val component = if (closedTag in setOf(SemanticTag.MOUTH_OPEN, SemanticTag.MOUTH_CLOSE)) aliasesByLength
-			.asSequence().filter { it.value in setOf(SemanticTag.MOUTH_OPEN, SemanticTag.MOUTH_CLOSE) && normalized.startsWith(it.key) }
-			.mapNotNull { (alias, _) -> normalized.removePrefix(alias).trim(' ', '_', '-').let {
+		// A pose prefix can precede a named tooth or tongue.
+		val component = if (closedTag in setOf(SemanticTag.MOUTH_OPEN, SemanticTag.MOUTH_CLOSE)) mouthPosePrefixes
+			.asSequence().filter { normalized.startsWith(it) }
+			.mapNotNull { alias -> normalized.removePrefix(alias).trim(' ', '_', '-').let {
 				aliases[it] ?: prefixMatch(it)
 			} }.firstOrNull { it in setOf(SemanticTag.TONGUE, SemanticTag.TOOTH_T, SemanticTag.TOOTH_B) }
 		else null
@@ -152,6 +152,10 @@ object LayerClassifier {
 
 	/** The aliases longest first (a stable sort, so equal lengths keep their order), as [prefixMatch] tries them. */
 	private val aliasesByLength = aliases.entries.sortedByDescending { it.key.length }
+
+	// Match closed-pose descriptors here without making them exact aliases for folder inheritance.
+	private val mouthPosePrefixes = listOf("mouth closed", "mouth_closed", "mouth-closed", "closed mouth") +
+		aliasesByLength.filter { it.value == SemanticTag.MOUTH_OPEN || it.value == SemanticTag.MOUTH_CLOSE }.map { it.key }
 
 	private fun prefixMatch(name: String): SemanticTag? {
 		for ((alias, tag) in aliasesByLength) {
