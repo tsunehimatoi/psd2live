@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.prefs.Preferences
 import javax.swing.SwingUtilities
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -178,7 +179,7 @@ class DeviceCompatibilityTest {
 
 	@Test
 	fun p2lrtPreviewSessionLatchesRendererInitFailureInsteadOfRetryingEveryFrame() {
-		if (!P2lrtPreviewSession.runtimeAvailable) return
+		assumeTrue(P2lrtPreviewSession.runtimeAvailable, "Native p2lrt runtime unavailable")
 		val previousFactory = PreviewRenderHost.p2lrtRendererFactory
 		val factoryCalls = AtomicInteger(0)
 		val statuses = CopyOnWriteArrayList<String?>()

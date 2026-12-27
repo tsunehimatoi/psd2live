@@ -125,7 +125,7 @@ class WindowCompositorHoleSyncTest {
 	}
 
 	@Test
-	fun canvasEditorSeparatesOverlayOnlyDrawsFromArtworkVersion() {
+	fun canvasEditorSeparatesOverlayDrawsAndMutatesZeroSnapshotsOnHover() = io.github.psd2live.testing.onEdt {
 		val vm = io.github.psd2live.ui.state.PSD2LiveViewModel()
 		try {
 			val editor = io.github.psd2live.ui.CanvasEditor(vm)
@@ -143,16 +143,7 @@ class WindowCompositorHoleSyncTest {
 			editor.notifyArtDraw()
 			assertEquals(art0 + 1, editor.artDrawVersion)
 			assertEquals(overlay0 + 3, editor.overlayDrawVersion)
-		} finally {
-			vm.close()
-		}
-	}
 
-	@Test
-	fun hoverUpdatesMutateZeroComposeSnapshotsAndFlushOnDemand() = io.github.psd2live.testing.onEdt {
-		val vm = io.github.psd2live.ui.state.PSD2LiveViewModel()
-		try {
-			val editor = io.github.psd2live.ui.CanvasEditor(vm)
 			val vp = io.github.psd2live.document.CanvasViewport(1.0, 0.0, 0.0, 512f, 512f)
 			val dirtyObjects = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
 			val observer = androidx.compose.runtime.snapshots.Snapshot.registerApplyObserver { changed, _ ->
@@ -160,7 +151,7 @@ class WindowCompositorHoleSyncTest {
 			}
 			try {
 				editor.canvasComposited = true
-				for (step in 1..20) {
+				for (step in 1..6) {
 					editor.updateHover(androidx.compose.ui.geometry.Offset(step * 5f, step * 3f), vp)
 				}
 				editor.onFrameBegin()
@@ -289,7 +280,7 @@ class WindowCompositorHoleSyncTest {
 		val enabled = androidx.compose.runtime.mutableStateOf(true)
 		val fallback = androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit>({})
 		val skiaDraw = androidx.compose.runtime.mutableStateOf<(org.jetbrains.skia.Canvas, Float, Float, Float, Float) -> Unit>({ _, _, _, _, _ -> })
-		val holders = List(32) { idx ->
+		val holders = List(8) { idx ->
 			io.github.psd2live.ui.views.LiveHoleHolder(
 				gpu = gpu,
 				viewId = "params:track:$idx",
@@ -326,8 +317,8 @@ class WindowCompositorHoleSyncTest {
 				synchronized(dirtyObjects) { dirtyObjects.addAll(changed) }
 			}
 			try {
-				// Simulate 60 high-FPS scroll frames across all 32 visible parameter holes.
-				for (frame in 1..60) {
+				// Simulate 10 high-FPS scroll frames across all 8 visible parameter holes.
+				for (frame in 1..10) {
 					val scrollDy = frame * 3f
 					holders.forEachIndexed { idx, holder ->
 						val unclippedY = idx * 32f - scrollDy
@@ -353,8 +344,8 @@ class WindowCompositorHoleSyncTest {
 					dirtyObjects.size,
 					"Scrolling active LiveCompositedHoles must mutate zero Compose SnapshotState objects: got ${dirtyObjects.size}",
 				)
-				val updated = assertNotNull(compositor.viewForTest("params:track:10"))
-				assertEquals(10 * 32f - 60 * 3f, updated.top, 0.01f)
+				val updated = assertNotNull(compositor.viewForTest("params:track:5"))
+				assertEquals(5 * 32f - 10 * 3f, updated.top, 0.01f)
 			} finally {
 				observer.dispose()
 			}
@@ -529,8 +520,8 @@ class WindowCompositorHoleSyncTest {
 
 	@Test
 	fun partialPictureReplayWithRTreeMatchesFullWindowReferenceBitForBit() {
-		val w = 800
-		val h = 600
+		val w = 240
+		val h = 180
 		val windowRect = org.jetbrains.skia.Rect.makeWH(w.toFloat(), h.toFloat())
 		val refSurface = org.jetbrains.skia.Surface.makeRasterN32Premul(w, h)
 		val ringSurfaces = Array(WindowCompositor.RING_SLOTS) { org.jetbrains.skia.Surface.makeRasterN32Premul(w, h) }
@@ -554,42 +545,41 @@ class WindowCompositorHoleSyncTest {
 		val ringBitmap = org.jetbrains.skia.Bitmap().apply { allocN32Pixels(w, h) }
 		var activeSlot = -1
 		try {
-			for (frame in 0 until 16) {
+			// 6 frames exercises two full wraps of the 3-slot ring + partial dirty-rect replay.
+			for (frame in 0 until 6) {
 				val scrollOffset = frame * 7f
 				val c = recorder.beginRecording(windowRect, rtree)
 				c.drawRect(windowRect, bgPaint)
 				// Static left hierarchy panel + translucent diagonal strokes crossing panel boundaries.
-				c.drawRRect(org.jetbrains.skia.RRect.makeXYWH(8f, 36f, 210f, 540f, 6f), leftPaint)
-				c.drawLine(180f, 40f, 620f, 560f, centerPaint)
-				c.drawCircle(390f, 300f, 110f, centerPaint)
+				c.drawRRect(org.jetbrains.skia.RRect.makeXYWH(4f, 12f, 64f, 156f, 4f), leftPaint)
+				c.drawLine(50f, 14f, 190f, 166f, centerPaint)
+				c.drawCircle(116f, 90f, 36f, centerPaint)
 
-				// Mutating right parameter panel (x in 560..792, y in 36..576) clipped to panel bounds.
-				val panelBounds = org.jetbrains.skia.Rect.makeXYWH(560f, 36f, 232f, 540f)
+				// Mutating right parameter panel (x in 164..236, y in 12..168) clipped to panel bounds.
+				val panelBounds = org.jetbrains.skia.Rect.makeXYWH(164f, 12f, 72f, 156f)
 				val saved = c.save()
 				c.clipRect(panelBounds, org.jetbrains.skia.ClipMode.INTERSECT, false)
 				c.drawRect(panelBounds, rightPanelPaint)
-				for (row in 0 until 18) {
-					val ry = 44f + row * 31f - (scrollOffset % 31f)
+				for (row in 0 until 8) {
+					val ry = 16f + row * 22f - (scrollOffset % 22f)
 					rowPaint.color = if ((row + frame) % 2 == 0) 0xCC3B82F6.toInt() else 0x884B5563.toInt()
-					c.drawRRect(org.jetbrains.skia.RRect.makeXYWH(568f, ry, 140f, 22f, 4f), rowPaint)
+					c.drawRRect(org.jetbrains.skia.RRect.makeXYWH(168f, ry, 40f, 16f, 3f), rowPaint)
 					// Simulated LiveCompositedHole BlendMode.CLEAR cutout scrolling with each row.
-					if (ry >= 36f && ry + 18f <= 576f) {
-						c.drawRect(org.jetbrains.skia.Rect.makeXYWH(714f, ry + 2f, 68f, 18f), clearPaint)
+					if (ry >= 12f && ry + 14f <= 168f) {
+						c.drawRect(org.jetbrains.skia.Rect.makeXYWH(212f, ry + 1f, 20f, 12f), clearPaint)
 					}
 				}
 				c.restoreToCount(saved)
 
 				val picture = recorder.finishRecordingAsPicture()
 				try {
-					// Full-window reference rasterization.
 					WindowCompositor.replayPictureIntoTarget(refSurface, picture, null, null, copySrcPaint)
 
-					// 3-slot ring partial scissor replay (Frame 0 full baseline, Frames 1..15 partial dirty rect).
 					val prevImage = if (activeSlot in 0 until WindowCompositor.RING_SLOTS) ringImages[activeSlot] else null
 					val nextSlot = if (activeSlot < 0) 0 else (activeSlot + 1) % WindowCompositor.RING_SLOTS
 					ringImages[nextSlot]?.close()
 					ringImages[nextSlot] = null
-					val partialRect = if (frame == 0) null else org.jetbrains.skia.Rect.makeLTRB(558f, 34f, 794f, 578f)
+					val partialRect = if (frame == 0) null else org.jetbrains.skia.Rect.makeLTRB(162f, 10f, 238f, 170f)
 					WindowCompositor.replayPictureIntoTarget(
 						target = ringSurfaces[nextSlot],
 						picture = picture,
@@ -605,8 +595,8 @@ class WindowCompositorHoleSyncTest {
 					val refBytes = assertNotNull(refBitmap.readPixels(refBitmap.imageInfo, w * 4, 0, 0))
 					val ringBytes = assertNotNull(ringBitmap.readPixels(ringBitmap.imageInfo, w * 4, 0, 0))
 					assertTrue(
-						(0 until refBytes.size).all { idx -> val px = (idx / 4) % w; val tol = if (partialRect != null && px in 557..559) 2 else 0; kotlin.math.abs((refBytes.get(idx).toInt() and 0xFF) - (ringBytes.get(idx).toInt() and 0xFF)) <= tol },
-						"Frame $frame diverged: " + ((0 until refBytes.size).firstOrNull { idx -> val px = (idx / 4) % w; val tol = if (partialRect != null && px in 557..559) 2 else 0; kotlin.math.abs((refBytes.get(idx).toInt() and 0xFF) - (ringBytes.get(idx).toInt() and 0xFF)) > tol }?.let { idx -> "x=${(idx/4)%w},y=${(idx/4)/w},c=${idx%4},ref=${refBytes.get(idx).toInt() and 0xFF},ring=${ringBytes.get(idx).toInt() and 0xFF}" } ?: "ok"),
+						(0 until refBytes.size).all { idx -> val px = (idx / 4) % w; val tol = if (partialRect != null && px in 161..163) 2 else 0; kotlin.math.abs((refBytes.get(idx).toInt() and 0xFF) - (ringBytes.get(idx).toInt() and 0xFF)) <= tol },
+						"Frame $frame diverged: " + ((0 until refBytes.size).firstOrNull { idx -> val px = (idx / 4) % w; val tol = if (partialRect != null && px in 161..163) 2 else 0; kotlin.math.abs((refBytes.get(idx).toInt() and 0xFF) - (ringBytes.get(idx).toInt() and 0xFF)) > tol }?.let { idx -> "x=${(idx/4)%w},y=${(idx/4)/w},c=${idx%4},ref=${refBytes.get(idx).toInt() and 0xFF},ring=${ringBytes.get(idx).toInt() and 0xFF}" } ?: "ok"),
 					)
 				} finally {
 					picture.close()
@@ -635,11 +625,11 @@ class WindowCompositorHoleSyncTest {
 		val leftTick = androidx.compose.runtime.mutableStateOf(0)
 		val rightTick = androidx.compose.runtime.mutableStateOf(0)
 		val showPopup = androidx.compose.runtime.mutableStateOf(false)
-		val imgScene = androidx.compose.ui.ImageComposeScene(width = 1200, height = 800) {
+		val imgScene = androidx.compose.ui.ImageComposeScene(width = 400, height = 200) {
 			androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.fillMaxSize()) {
 				androidx.compose.foundation.layout.Box(
 					androidx.compose.ui.Modifier
-						.width(androidx.compose.ui.unit.Dp(300f))
+						.width(androidx.compose.ui.unit.Dp(100f))
 						.fillMaxHeight()
 						.graphicsLayer { clip = true }
 						.drawBehind {
@@ -650,7 +640,7 @@ class WindowCompositorHoleSyncTest {
 				androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.weight(1f).fillMaxHeight())
 				androidx.compose.foundation.layout.Box(
 					androidx.compose.ui.Modifier
-						.width(androidx.compose.ui.unit.Dp(320f))
+						.width(androidx.compose.ui.unit.Dp(100f))
 						.fillMaxHeight()
 						.graphicsLayer { clip = true }
 						.drawBehind {
@@ -662,7 +652,7 @@ class WindowCompositorHoleSyncTest {
 						androidx.compose.ui.window.Popup {
 							androidx.compose.foundation.layout.Box(
 								androidx.compose.ui.Modifier
-									.size(androidx.compose.ui.unit.Dp(120f))
+									.size(androidx.compose.ui.unit.Dp(40f))
 									.background(androidx.compose.ui.graphics.Color.White),
 							)
 						}
@@ -678,38 +668,38 @@ class WindowCompositorHoleSyncTest {
 
 			// Frame 1: initial baseline must rasterize full window.
 			imgScene.render(1_000_000L).close()
-			assertEquals(DirtyRegionOutcome.FullWindow, tracker.consumeDirtyRegion(1200, 800, 0f, 0f, forceFull = false))
+			assertEquals(DirtyRegionOutcome.FullWindow, tracker.consumeDirtyRegion(400, 200, 0f, 0f, forceFull = false))
 
 			// Frame 2: zero mutations -> Clean.
 			imgScene.render(2_000_000L).close()
-			assertEquals(DirtyRegionOutcome.Clean, tracker.consumeDirtyRegion(1200, 800, 0f, 0f, forceFull = false))
+			assertEquals(DirtyRegionOutcome.Clean, tracker.consumeDirtyRegion(400, 200, 0f, 0f, forceFull = false))
 
 			// Frame 3: mutating only right clipped panel -> Partial rect strictly bounded to right panel.
 			rightTick.value = 1
 			androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
 			imgScene.render(3_000_000L).close()
-			val partial = tracker.consumeDirtyRegion(1200, 800, 0f, 0f, forceFull = false)
+			val partial = tracker.consumeDirtyRegion(400, 200, 0f, 0f, forceFull = false)
 			assertTrue(partial is DirtyRegionOutcome.Partial, "Single clipped panel update must yield Partial dirty rect, got $partial")
-			assertTrue(partial.rect.left >= 875f, "Dirty rect must not bleed into center/left panels: ${partial.rect}")
-			assertTrue(partial.rect.right <= 1200f, "Dirty rect right bound must clamp to window width: ${partial.rect}")
-			val areaRatio = (partial.rect.width * partial.rect.height) / (1200f * 800f)
-			assertTrue(areaRatio < 0.30f, "Single 320px panel dirty area ratio must be < 30%, got $areaRatio")
+			assertTrue(partial.rect.left >= 295f, "Dirty rect must not bleed into center/left panels: ${partial.rect}")
+			assertTrue(partial.rect.right <= 400f, "Dirty rect right bound must clamp to window width: ${partial.rect}")
+			val areaRatio = (partial.rect.width * partial.rect.height) / (400f * 200f)
+			assertTrue(areaRatio < 0.30f, "Single 100px panel dirty area ratio must be < 30%, got $areaRatio")
 
 			// Frame 4: opening Popup adds an AttachedComposeSceneLayer -> conservative FullWindow fallback.
 			showPopup.value = true
 			androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
 			imgScene.render(4_000_000L).close()
-			assertEquals(DirtyRegionOutcome.FullWindow, tracker.consumeDirtyRegion(1200, 800, 0f, 0f, forceFull = false))
+			assertEquals(DirtyRegionOutcome.FullWindow, tracker.consumeDirtyRegion(400, 200, 0f, 0f, forceFull = false))
 
 			// Frame 5: closing Popup must also do one FullWindow clear to erase floating popup pixels.
 			showPopup.value = false
 			androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
 			imgScene.render(5_000_000L).close()
-			assertEquals(DirtyRegionOutcome.FullWindow, tracker.consumeDirtyRegion(1200, 800, 0f, 0f, forceFull = false))
+			assertEquals(DirtyRegionOutcome.FullWindow, tracker.consumeDirtyRegion(400, 200, 0f, 0f, forceFull = false))
 
 			// Frame 6: back to steady state -> Clean.
 			imgScene.render(6_000_000L).close()
-			assertEquals(DirtyRegionOutcome.Clean, tracker.consumeDirtyRegion(1200, 800, 0f, 0f, forceFull = false))
+			assertEquals(DirtyRegionOutcome.Clean, tracker.consumeDirtyRegion(400, 200, 0f, 0f, forceFull = false))
 		} finally {
 			tracker.close()
 			imgScene.close()
@@ -734,7 +724,7 @@ class WindowCompositorHoleSyncTest {
 			val padLabels = arrayOf("-30", "0", "30")
 			val padBlends = booleanArrayOf(false, false, true)
 
-			for (step in 0 until 12) {
+			for (step in 0 until 4) {
 				val width = 160f + step * 28f
 				val fillBg = step % 2 == 0
 				trackResources.drawTrack(

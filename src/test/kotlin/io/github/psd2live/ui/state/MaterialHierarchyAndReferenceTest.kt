@@ -1,88 +1,71 @@
 package io.github.psd2live.ui.state
 
-import io.github.psd2live.application.HeadlessPresentation
-import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.ImageLayerInsertion
-import io.github.psd2live.application.WorkspaceBatchEditException
-import io.github.psd2live.application.WorkspaceHost
+import io.github.psd2live.application.WorkspaceDocumentOperation
+import io.github.psd2live.application.WorkspaceDocumentPort
 import io.github.psd2live.application.WorkspaceMaterialEdits
-import io.github.psd2live.application.WorkspaceMaterialFiles
-import io.github.psd2live.application.WorkspaceMaterialStaging
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.WorkspaceMutationResult
-import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
-import java.nio.file.Path
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class MaterialHierarchyAndReferenceTest {
-    @TempDir lateinit var temp: Path
+	private class RecordingDocumentPort : WorkspaceDocumentPort {
+		val batches = mutableListOf<List<WorkspaceDocumentOperation>>()
 
-    @Test
-    fun hierarchyDropUsesOneCommandForParentAndOrder() = runBlocking {
-        HeadlessPresentation().use { presentation ->
-            WorkspaceHost(presentation, temp.resolve("store")).use { host ->
-                presentation.attach(host)
-                host.createLayoutProject(128, 128, discardUnsaved = true)
-                val file = Characters.disc(Files.createDirectories(temp.resolve("material")), size = 20)
-                val staged = WorkspaceMaterialStaging.stage(WorkspaceMaterialFiles.read(listOf(file)))
-                host.applyDocumentEdits(
-                    requireNotNull(host.stateToken()), "Import drop fixture",
-                    listOf(WorkspaceDocumentOperation(WorkspaceMaterialEdits.ADD, buildJsonObject { put("staging", staged) })),
-                    MutationAuthor.USER,
-                )
-                val materialId = host.captureQueries().layoutState()!!.layout.materials.items.single().id
-                host.applyDocumentEdits(
-                    requireNotNull(host.stateToken()), "Add anchor",
-                    listOf(WorkspaceDocumentOperation(WorkspaceMaterialEdits.PLACE, buildJsonObject {
-                        put("material_id", materialId)
-                        put("layer_id", "anchor")
-                    })),
-                    MutationAuthor.USER,
-                )
-                val anchorMesh = host.captureQueries().currentPuppet()!!.drawables.single().id
-                host.applyDocumentEdits(
-                    requireNotNull(host.stateToken()), "Add anchor's parent",
-                    listOf(WorkspaceDocumentOperation("canvas_warp", buildJsonObject {
-                        put("id", "DropParent")
-                        put("name", "Drop parent")
-                        putJsonArray("meshes") { add(JsonPrimitive(anchorMesh.raw)) }
-                    })),
-                    MutationAuthor.USER,
-                )
-                val actions = mutableListOf<suspend (String) -> WorkspaceMutationResult>()
-                MaterialController(
-                    { PSD2LiveState(recentFiles = emptyList()) }, { host }, { false },
-                    { _, action -> actions.add(action) }, {}, {}, {}, {},
-                    FileDropRouter({ null }, { null }), { _, _ -> },
-                ).use { controller ->
-                    val before = host.history()
-                    controller.placeMaterialInHierarchy(materialId, ImageLayerInsertion("DropParent", "anchor", inFront = false))
-                    assertTrue(actions.removeAt(0)(requireNotNull(host.stateToken())).applied)
-                    assertTrue(actions.isEmpty())
-                    val after = host.history()
-                    assertEquals(before.nodes.size + 1, after.nodes.size)
-                    assertEquals(before.headNodeId, after.nodes.single { it.isHead }.parentId)
-                    val puppet = host.captureQueries().currentPuppet()!!
-                    val dropped = puppet.drawables.single { it.id != anchorMesh }
-                    assertEquals("DropParent", dropped.parentDeformerId?.raw)
-                    assertTrue(dropped.drawOrder < puppet.drawables.single { it.id == anchorMesh }.drawOrder)
+		override suspend fun applyDocumentEdits(
+			state: String,
+			summary: String,
+			edits: List<WorkspaceDocumentOperation>,
+			author: MutationAuthor,
+		): WorkspaceMutationResult {
+			batches += edits
+			return WorkspaceMutationResult(historyNodeId = "n-${batches.size}", revisionId = "r-${batches.size}", summary = summary)
+		}
 
-                    controller.placeMaterialInHierarchy(materialId, ImageLayerInsertion("missing", "anchor"))
-                    assertFailsWith<WorkspaceBatchEditException> { actions.removeAt(0)(requireNotNull(host.stateToken())) }
-                    assertTrue(actions.isEmpty())
-                    assertEquals(after, host.history())
-                }
-            }
-        }
-    }
+		override suspend fun previewDocumentEdits(state: String, edits: List<WorkspaceDocumentOperation>): JsonObject =
+			JsonObject(emptyMap())
+
+		override suspend fun previewRegeneration(state: String, edits: List<WorkspaceDocumentOperation>): JsonObject =
+			JsonObject(emptyMap())
+	}
+
+	@Test
+	fun hierarchyDropUsesOneCommandForParentAndOrderAndRespectsOpenFields() = runBlocking {
+		val port = RecordingDocumentPort()
+		var fieldsOpen = false
+		val actions = mutableListOf<suspend (String) -> WorkspaceMutationResult>()
+		MaterialController(
+			{ PSD2LiveState(recentFiles = emptyList()) },
+			{ port },
+			{ fieldsOpen },
+			{ _, action -> actions.add(action) },
+			{},
+			{},
+			{},
+			{},
+			FileDropRouter({ null }, { null }),
+			{ _, _ -> },
+		).use { controller ->
+			controller.placeMaterialInHierarchy("mat_1", ImageLayerInsertion("DropParent", "anchor", inFront = false))
+			assertEquals(1, actions.size)
+			assertTrue(actions.removeAt(0)("state-1").applied)
+			val op = port.batches.single().single()
+			assertEquals(WorkspaceMaterialEdits.PLACE, op.operation)
+			assertEquals("mat_1", op.request.getValue("material_id").jsonPrimitive.content)
+			assertEquals("DropParent", op.request.getValue("parent_deformer_id").jsonPrimitive.content)
+			assertEquals("anchor", op.request.getValue("anchor_layer_id").jsonPrimitive.content)
+			assertEquals(false, op.request.getValue("in_front").jsonPrimitive.boolean)
+
+			// When editor fields are open, drop placement is suppressed without submitting a command.
+			fieldsOpen = true
+			controller.placeMaterialInHierarchy("mat_1", ImageLayerInsertion("DropParent", "anchor", inFront = true))
+			assertTrue(actions.isEmpty())
+		}
+	}
 }

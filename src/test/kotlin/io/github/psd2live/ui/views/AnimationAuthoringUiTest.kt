@@ -18,11 +18,11 @@ import io.github.psd2live.core.ParameterController
 import io.github.psd2live.core.ParameterMotionRecording
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.scenario.Characters
+import io.github.psd2live.testing.awaitState
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -226,11 +226,11 @@ class AnimationAuthoringUiTest {
 					),
 					MutationAuthor.USER,
 				)
-				withTimeout(10_000) {
-					while (vm.state.value.previewModel?.rig?.puppet?.parameters?.none { it.id.raw == mouth } != false) {
-						delay(10)
-					}
-				}
+				awaitState(
+					description = "custom mouth parameter to appear in preview model",
+					timeoutMs = 10_000L,
+					failureMessage = { vm.state.value.errorMessage },
+				) { vm.state.value.previewModel?.rig?.puppet?.parameters?.any { it.id.raw == mouth } == true }
 
 				assertTrue(vm.canBakePhysics(source))
 				val beforeHead = workspace.history().headNodeId
@@ -298,7 +298,11 @@ class AnimationAuthoringUiTest {
 					assertEquals(bakedLip, workspace.motionClips().single { it.id == lipClipId })
 					vm.flushEditorFields()
 				}
-				withTimeout(5_000) { while (vm.state.value.workspaceEditBusy) delay(10) }
+				awaitState(
+					description = "workspace edit settle",
+					timeoutMs = 5_000L,
+					failureMessage = { vm.state.value.errorMessage },
+				) { !vm.state.value.workspaceEditBusy }
 				val changed = workspace.motionClips().single { it.id == lipClipId }
 				assertEquals(lipKeys.map { if (it == selected) it.copy(value = 0.42f) else it }, changed.curve(mouth)?.keys)
 				val afterField = workspace.history()
@@ -314,7 +318,11 @@ class AnimationAuthoringUiTest {
 					assertTrue(vm.state.value.canvasEditBusy)
 					vm.cancelMotionBake()
 				}
-				withTimeout(5_000) { while (vm.state.value.workspaceEditBusy) delay(10) }
+				awaitState(
+					description = "workspace edit settle",
+					timeoutMs = 5_000L,
+					failureMessage = { vm.state.value.errorMessage },
+				) { !vm.state.value.workspaceEditBusy }
 				assertFalse(vm.state.value.canvasEditBusy)
 				assertFalse(cancelledResult.isCompleted)
 				assertEquals(clipsBeforeCancel, workspace.motionClips())

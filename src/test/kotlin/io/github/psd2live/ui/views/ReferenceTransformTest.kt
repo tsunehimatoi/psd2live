@@ -6,11 +6,15 @@ import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.project.LayoutReference
 import io.github.psd2live.ui.BoundingHandle
 import io.github.psd2live.ui.TransformDrag
+import io.github.psd2live.ui.TransformHandles
 import io.github.psd2live.ui.outOfTransformFrame
 import io.github.psd2live.ui.rotateVector
 import io.github.psd2live.ui.transformHandleAt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ReferenceTransformTest {
 	private val reference = LayoutReference("material", LayerCanvasRect(20f, 30f, 100f, 80f), rotation = 30f)
@@ -66,5 +70,22 @@ class ReferenceTransformTest {
 		assertEquals(source.rect.width, turned.rect.width)
 		assertEquals(source.rect.height, turned.rect.height)
 		point(frame.anchor, turned.transformFrame(view).withAnchor(Offset.Zero).anchor)
+	}
+
+	@Test fun scalingInteractionPublishesLiveDraftsCommitsOnceAndCancelsCleanly() {
+		val source = LayoutReference("material", LayerCanvasRect(100f, 100f, 180f, 120f), opacity = 1f)
+		val interaction = ReferenceCanvasInteraction()
+		val view = CanvasViewport(1.0, 0.0, 0.0, 500f, 400f)
+
+		assertTrue(interaction.press(source, view, Offset(280f, 160f), TransformHandles.ALL))
+		assertTrue(interaction.active)
+		for (delta in listOf(20f, 40f, 60f)) {
+			interaction.move(Offset(280f + delta, 160f), shift = false, alt = false, handles = TransformHandles.ALL)
+			assertEquals(180f + delta, assertNotNull(interaction.draft).rect.width, 1e-3f)
+		}
+		assertEquals(240f, assertNotNull(interaction.release()).rect.width, 1e-3f)
+		assertNull(interaction.release(), "Release may commit only once")
+		interaction.cancel()
+		assertNull(interaction.draft)
 	}
 }

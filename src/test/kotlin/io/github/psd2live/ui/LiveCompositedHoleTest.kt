@@ -133,14 +133,14 @@ class LiveCompositedHoleTest {
 		var lastRenderedViewId: String? = null
 		val closeCount = AtomicInteger(0)
 
-		val scene = ImageComposeScene(width = 120, height = 80, density = Density(1f))
+		val scene = ImageComposeScene(width = 32, height = 32, density = Density(1f))
 		try {
 			scene.setContent {
 				if (mounted) {
 					lastRenderedViewId = viewId
 					val resource = remember { AutoCloseable { closeCount.incrementAndGet() } }
 					LiveCompositedHole(
-						modifier = Modifier.size(64.dp, 32.dp),
+						modifier = Modifier.size(16.dp, 16.dp),
 						gpu = null,
 						viewId = viewId,
 						order = order,

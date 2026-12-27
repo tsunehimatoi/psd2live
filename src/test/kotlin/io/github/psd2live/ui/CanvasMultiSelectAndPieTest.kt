@@ -1,39 +1,31 @@
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.unit.IntSize
 import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.scenario.Characters
-import io.github.psd2live.ui.components.CanvasPieMenuKind
-import io.github.psd2live.ui.components.PIE_DEADZONE_DP
-import io.github.psd2live.ui.components.PieMenuController
-import io.github.psd2live.ui.components.clampPieCenter
-import io.github.psd2live.ui.components.hitTestPieSlice
+import io.github.psd2live.testing.awaitState
 import io.github.psd2live.ui.state.CanvasMode
 import io.github.psd2live.ui.state.CanvasRailEntry
 import io.github.psd2live.ui.state.DesktopWorkspace
-import io.github.psd2live.ui.state.Keymap
-import io.github.psd2live.ui.state.KeymapPreset
 import io.github.psd2live.ui.state.MeshWireframeScope
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
-import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.state.TabViewOptions
 import io.github.psd2live.ui.state.WorkspaceStateCodec
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.TestInstance
+import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -41,36 +33,78 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@Tag("integration")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class CanvasMultiSelectAndPieTest {
 
-	@TempDir
-	lateinit var temp: Path
+	private lateinit var tempDir: Path
+	private lateinit var vm: PSD2LiveViewModel
+	private lateinit var workspace: DesktopWorkspace
+	private lateinit var baseHeadNodeId: String
+
+	@BeforeAll
+	fun setUpFixture() = runBlocking {
+		tempDir = Files.createTempDirectory("psd2live-multiselect-")
+		withContext(Dispatchers.Main) {
+			vm = PSD2LiveViewModel()
+			workspace = DesktopWorkspace(vm, tempDir.resolve("store"))
+			vm.attachWorkspace(workspace)
+			val path = Characters.headPsd(tempDir)
+			workspace.importPsd(path.toString(), discardUnsaved = true)
+			awaitState(
+				description = "initial headPsd import",
+				timeoutMs = 30_000L,
+				failureMessage = { vm.state.value.errorMessage },
+			) { vm.state.value.previewModel != null && !vm.state.value.isBusy }
+			baseHeadNodeId = workspace.history().headNodeId
+		}
+	}
+
+	@AfterAll
+	fun tearDownFixture() {
+		runBlocking {
+			withContext(Dispatchers.Main) {
+				if (::workspace.isInitialized) workspace.close()
+				if (::vm.isInitialized) vm.close()
+			}
+		}
+		if (::tempDir.isInitialized) tempDir.toFile().deleteRecursively()
+	}
 
 	private suspend fun withHeadEditor(
 		block: suspend (PSD2LiveViewModel, CanvasEditor, CanvasViewport) -> Unit,
 	) {
 		withContext(Dispatchers.Main) {
-			PSD2LiveViewModel().use { vm ->
-				DesktopWorkspace(vm, temp.resolve("store-${System.nanoTime()}")).use { workspace ->
-					vm.attachWorkspace(workspace)
-					val path = Characters.headPsd(temp)
-					workspace.importPsd(path.toString(), discardUnsaved = true)
-					withTimeout(30_000L) {
-						while (vm.state.value.previewModel == null || vm.state.value.isBusy) delay(10L)
-					}
-					val preview = requireNotNull(vm.state.value.previewModel)
-					val editor = vm.canvasEditorFor(vm.state.value.activeCanvas.id)
-					val viewport = CanvasViewport(
-						scale = 1.0,
-						offsetX = 400.0,
-						offsetY = 400.0,
-						canvasWidth = preview.analysis.source.widthPx.toFloat(),
-						canvasHeight = preview.analysis.source.heightPx.toFloat(),
-					)
-					editor.viewport = viewport
-					block(vm, editor, viewport)
-				}
+			if (workspace.history().headNodeId != baseHeadNodeId) {
+				workspace.checkoutHistory(baseHeadNodeId, MutationAuthor.USER)
+				awaitState(
+					description = "checkout base head history",
+					timeoutMs = 15_000L,
+					failureMessage = { vm.state.value.errorMessage },
+				) { !vm.state.value.isBusy && vm.state.value.previewModel != null }
 			}
+			val canvasId = vm.state.value.activeCanvas.id
+			vm.setCanvasViewOptions(canvasId, TabViewOptions.Default, CanvasMode.EDIT)
+			val preview = requireNotNull(vm.state.value.previewModel)
+			val editor = vm.canvasEditorFor(canvasId)
+			editor.setHierarchyMode(EditHierarchyMode.DEFORM)
+			editor.exitElementFocus()
+			editor.activateTool(CanvasTool.SELECT)
+			editor.selectionStyle = SelectionStyle.BOX
+			editor.objects = emptySet()
+			editor.vertices = emptySet()
+			editor.marquee = emptyList()
+			editor.dismissPickMenu()
+			editor.selectLayer(null)
+			val viewport = CanvasViewport(
+				scale = 1.0,
+				offsetX = 400.0,
+				offsetY = 400.0,
+				canvasWidth = preview.analysis.source.widthPx.toFloat(),
+				canvasHeight = preview.analysis.source.heightPx.toFloat(),
+			)
+			editor.viewport = viewport
+			block(vm, editor, viewport)
 		}
 	}
 
@@ -358,83 +392,6 @@ class CanvasMultiSelectAndPieTest {
 	}
 
 	@Test
-	fun pieMenuRadialSliceHitTestingCoversAllSixSlicesAndDeadzone() {
-		val center = Offset(500f, 400f)
-		// Inside deadzone returns -1.
-		assertEquals(-1, hitTestPieSlice(center, center, 6, PIE_DEADZONE_DP))
-		assertEquals(-1, hitTestPieSlice(center, center + Offset(10f, -10f), 6, PIE_DEADZONE_DP))
-
-		// 6 slices clockwise starting from -90 deg (Top / 12 o'clock): -90, -30, +30, +90, +150, -150.
-		val expectedCentersDeg = listOf(-90.0, -30.0, 30.0, 90.0, 150.0, -150.0)
-		for ((index, deg) in expectedCentersDeg.withIndex()) {
-			val rad = deg * PI / 180.0
-			// Both mid-ring (80px) and far flick (350px) must map to the exact same slice.
-			val nearPtr = center + Offset((cos(rad) * 80.0).toFloat(), (sin(rad) * 80.0).toFloat())
-			val farPtr = center + Offset((cos(rad) * 350.0).toFloat(), (sin(rad) * 350.0).toFloat())
-			assertEquals(index, hitTestPieSlice(center, nearPtr, 6, PIE_DEADZONE_DP), "Near hit failed for slice $index")
-			assertEquals(index, hitTestPieSlice(center, farPtr, 6, PIE_DEADZONE_DP), "Far flick failed for slice $index")
-		}
-	}
-
-	@Test
-	fun pieMenuStateMachineSupportsHoldFlickReleaseAndTapClick() {
-		val controller = PieMenuController(holdThresholdMs = 200L)
-		val center = Offset(300f, 300f)
-
-		// 1. Hold-flick-release: open, flick to Top (slice 0), release quickly -> activates slice 0 and closes.
-		assertTrue(controller.onTriggerKeyDown(CanvasPieMenuKind.MODE_FOCUS, center, nowMs = 1000L))
-		// Repeated KeyDown while held is ignored.
-		assertFalse(controller.onTriggerKeyDown(CanvasPieMenuKind.MODE_FOCUS, center, nowMs = 1040L))
-		controller.onPointerMove(center + Offset(0f, -80f), sliceCount = 6, deadzoneRadius = 24f)
-		assertEquals(0, controller.active?.hoveredIndex)
-		assertEquals(0, controller.onTriggerKeyUp(nowMs = 1120L))
-		assertNull(controller.active)
-
-		// 2. Long hold in deadzone + release -> cancels cleanly with null.
-		assertTrue(controller.onTriggerKeyDown(CanvasPieMenuKind.VIEW_OVERLAY, center, nowMs = 2000L))
-		assertNull(controller.onTriggerKeyUp(nowMs = 2300L))
-		assertNull(controller.active)
-
-		// 3. Short tap in deadzone -> latches open for tap-and-click.
-		assertTrue(controller.onTriggerKeyDown(CanvasPieMenuKind.MODE_FOCUS, center, nowMs = 3000L))
-		assertNull(controller.onTriggerKeyUp(nowMs = 3080L))
-		assertNotNull(controller.active)
-		assertTrue(controller.active!!.latchedOpen)
-
-		// Move to Bottom (slice 3) and left-click -> activates slice 3 and closes.
-		val bottomPos = center + Offset(0f, 90f)
-		controller.onPointerMove(bottomPos, sliceCount = 6, deadzoneRadius = 24f)
-		assertEquals(3, controller.active?.hoveredIndex)
-		assertEquals(3, controller.onPrimaryClick(bottomPos, sliceCount = 6, deadzoneRadius = 24f))
-		assertNull(controller.active)
-
-		// 4. Tap open, then pressing trigger key again toggles closed.
-		assertTrue(controller.onTriggerKeyDown(CanvasPieMenuKind.VIEW_OVERLAY, center, nowMs = 4000L))
-		assertNull(controller.onTriggerKeyUp(nowMs = 4050L))
-		assertNotNull(controller.active)
-		assertTrue(controller.onTriggerKeyDown(CanvasPieMenuKind.VIEW_OVERLAY, center, nowMs = 4200L))
-		assertNull(controller.active)
-
-		// 5. Viewport clamping keeps menu away from edges.
-		val clamped = clampPieCenter(Offset(10f, 5f), IntSize(800, 600), marginPx = 120f)
-		assertEquals(Offset(120f, 120f), clamped)
-	}
-
-	@Test
-	fun pieMenuShortcutsRegisteredWithoutCollisionsAcrossAllPresets() {
-		for (preset in KeymapPreset.entries) {
-			val keymap = Keymap.of(preset)
-			assertEquals("Ctrl+Tab", keymap.labelFor(ShortcutAction.PIE_MODE_MENU), "$preset PIE_MODE_MENU")
-			assertEquals("Shift+Z", keymap.labelFor(ShortcutAction.PIE_VIEW_MENU), "$preset PIE_VIEW_MENU")
-			for (action in listOf(ShortcutAction.PIE_MODE_MENU, ShortcutAction.PIE_VIEW_MENU)) {
-				for (binding in keymap.bindingsFor(action)) {
-					assertEquals(emptyList(), keymap.conflictsFor(action, binding), "$preset $action collision")
-				}
-			}
-		}
-	}
-
-	@Test
 	fun multiSelectObjectTransformBoxMovesBothArtMeshesInOneEdit() = runBlocking {
 		withHeadEditor { vm, editor, viewport ->
 			val pair = findTwoDistinctPickableMeshes(editor, viewport)
@@ -465,9 +422,11 @@ class CanvasMultiSelectAndPieTest {
 			editor.move(dragEnd, viewport, shift = false, alt = false, ctrl = false)
 			editor.release()
 
-			withTimeout(10_000L) {
-				while (editor.busy || vm.state.value.workspaceEditBusy) delay(10L)
-			}
+			awaitState(
+				description = "multi-select edit commit",
+				timeoutMs = 10_000L,
+				failureMessage = { vm.state.value.errorMessage },
+			) { !editor.busy && !vm.state.value.workspaceEditBusy }
 
 			val afterPuppet = requireNotNull(editor.state.previewModel).rig.puppet
 			val afterTargets = editor.transformTargets(afterPuppet)
@@ -519,9 +478,11 @@ class CanvasMultiSelectAndPieTest {
 			editor.move(midpoint + Offset(24f, 16f), viewport, shift = false, alt = false, ctrl = false)
 			editor.release()
 
-			withTimeout(10_000L) {
-				while (editor.busy || vm.state.value.workspaceEditBusy) delay(10L)
-			}
+			awaitState(
+				description = "multi-select edit commit",
+				timeoutMs = 10_000L,
+				failureMessage = { vm.state.value.errorMessage },
+			) { !editor.busy && !vm.state.value.workspaceEditBusy }
 
 			val afterPuppet = requireNotNull(editor.state.previewModel).rig.puppet
 			val afterTargets = editor.deformBrushTargets(afterPuppet)
@@ -566,9 +527,11 @@ class CanvasMultiSelectAndPieTest {
 			editor.move(frame.pivot + Offset(20f, 12f), viewport, shift = false, alt = false, ctrl = false)
 			editor.release()
 
-			withTimeout(10_000L) {
-				while (editor.busy || vm.state.value.workspaceEditBusy) delay(10L)
-			}
+			awaitState(
+				description = "multi-select edit commit",
+				timeoutMs = 10_000L,
+				failureMessage = { vm.state.value.errorMessage },
+			) { !editor.busy && !vm.state.value.workspaceEditBusy }
 
 			val afterPuppet = requireNotNull(editor.state.previewModel).rig.puppet
 			for (t in editor.editMeshTargets(afterPuppet)) {

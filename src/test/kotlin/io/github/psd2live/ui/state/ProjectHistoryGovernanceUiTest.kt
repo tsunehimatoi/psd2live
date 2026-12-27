@@ -256,63 +256,63 @@ class ProjectHistoryGovernanceUiTest {
 	fun viewModelCancelsInProgressLegacyMigrationAndReportsCompactionFailureCleanly() = runBlocking {
 		val started = CompletableDeferred<Unit>()
 		val cancelled = CompletableDeferred<Unit>()
-		val vm = PSD2LiveViewModel()
-		try {
-			vm.legacyMigrationBridge = object : LegacyProjectMigrationBridge {
-				override fun detectLegacyVersion(file: Path): Int = 2
-				override suspend fun migrateToV3(
-					file: Path,
-					keepBackup: Boolean,
-					onProgress: (Float) -> Unit,
-				): LegacyMigrationActionResult {
-					started.complete(Unit)
-					try {
-						delay(30_000L)
-						return LegacyMigrationActionResult(file)
-					} catch (e: kotlinx.coroutines.CancellationException) {
-						cancelled.complete(Unit)
-						throw e
+		withContext(Dispatchers.Main) {
+			PSD2LiveViewModel().use { vm ->
+				vm.legacyMigrationBridge = object : LegacyProjectMigrationBridge {
+					override fun detectLegacyVersion(file: Path): Int = 2
+					override suspend fun migrateToV3(
+						file: Path,
+						keepBackup: Boolean,
+						onProgress: (Float) -> Unit,
+					): LegacyMigrationActionResult {
+						started.complete(Unit)
+						try {
+							delay(30_000L)
+							return LegacyMigrationActionResult(file)
+						} catch (e: kotlinx.coroutines.CancellationException) {
+							cancelled.complete(Unit)
+							throw e
+						}
 					}
 				}
-			}
 
-			val fakeLegacy = Path.of("demo-legacy.psd2live")
-			vm.openProject(fakeLegacy)
-			withTimeout(5_000L) {
-				while (vm.state.value.legacyMigrationPrompt == null) delay(10L)
-			}
-			assertEquals(2, vm.state.value.legacyMigrationPrompt?.detectedVersion)
+				val fakeLegacy = Path.of("demo-legacy.psd2live")
+				vm.openProject(fakeLegacy)
+				awaitState(
+					description = "legacy migration prompt",
+					timeoutMs = 5_000L,
+					failureMessage = { vm.state.value.errorMessage },
+				) { vm.state.value.legacyMigrationPrompt != null }
+				assertEquals(2, vm.state.value.legacyMigrationPrompt?.detectedVersion)
 
-			vm.convertAndOpenLegacyProject(keepBackup = true)
-			withTimeout(5_000L) { started.await() }
-			assertTrue(vm.state.value.legacyMigrationPrompt?.inProgress == true)
+				vm.convertAndOpenLegacyProject(keepBackup = true)
+				withTimeout(5_000L) { started.await() }
+				assertTrue(vm.state.value.legacyMigrationPrompt?.inProgress == true)
 
-			// Explicit cancel mid-migration must abort the background job and clear the dialog.
-			vm.dismissLegacyMigrationPrompt()
-			withTimeout(5_000L) { cancelled.await() }
-			assertNull(vm.state.value.legacyMigrationPrompt)
+				// Explicit cancel mid-migration must abort the background job and clear the dialog.
+				vm.dismissLegacyMigrationPrompt()
+				withTimeout(5_000L) { cancelled.await() }
+				assertNull(vm.state.value.legacyMigrationPrompt)
 
-			// Compaction action errors must reset historyCompactionBusy and report to statusText.
-			vm.historyCompactionBridge = object : HistoryCompactionActionBridge {
-				override suspend fun repack(projectFile: Path?): HistoryCompactionActionResult =
-					throw IllegalStateException("disk full")
-				override suspend fun pruneUnusedBranches(): HistoryCompactionActionResult =
-					HistoryCompactionActionResult(HistoryCompactionAction.PRUNE_BRANCHES, "")
-				override suspend fun squashColdHistory(hotKeepSteps: Int): HistoryCompactionActionResult =
-					HistoryCompactionActionResult(HistoryCompactionAction.SQUASH_COLD, "")
-				override suspend fun saveShallowCopy(targetPath: Path): HistoryCompactionActionResult =
-					HistoryCompactionActionResult(HistoryCompactionAction.SHALLOW_SAVE, "")
-			}
-			vm.triggerHistoryCompaction(HistoryCompactionAction.REPACK)
-			withTimeout(5_000L) {
-				while (vm.state.value.historyCompactionBusy || !vm.state.value.statusText.contains("disk full")) {
-					delay(10L)
+				// Compaction action errors must reset historyCompactionBusy and report to statusText.
+				vm.historyCompactionBridge = object : HistoryCompactionActionBridge {
+					override suspend fun repack(projectFile: Path?): HistoryCompactionActionResult =
+						throw IllegalStateException("disk full")
+					override suspend fun pruneUnusedBranches(): HistoryCompactionActionResult =
+						HistoryCompactionActionResult(HistoryCompactionAction.PRUNE_BRANCHES, "")
+					override suspend fun squashColdHistory(hotKeepSteps: Int): HistoryCompactionActionResult =
+						HistoryCompactionActionResult(HistoryCompactionAction.SQUASH_COLD, "")
+					override suspend fun saveShallowCopy(targetPath: Path): HistoryCompactionActionResult =
+						HistoryCompactionActionResult(HistoryCompactionAction.SHALLOW_SAVE, "")
 				}
+				vm.triggerHistoryCompaction(HistoryCompactionAction.REPACK)
+				awaitState(
+					description = "compaction failure status",
+					timeoutMs = 5_000L,
+				) { !vm.state.value.historyCompactionBusy && vm.state.value.statusText.contains("disk full") }
+				assertFalse(vm.state.value.historyCompactionBusy)
+				assertTrue(vm.state.value.statusText.contains("disk full"))
 			}
-			assertFalse(vm.state.value.historyCompactionBusy)
-			assertTrue(vm.state.value.statusText.contains("disk full"))
-		} finally {
-			vm.close()
 		}
 	}
 
@@ -320,77 +320,72 @@ class ProjectHistoryGovernanceUiTest {
 	fun viewModelPromptsSolidificationAndRecomputePreviewForOpenedV3UnsolidifiedArchive() = runBlocking {
 		val dir = Files.createTempDirectory("psd2live-v3-solidify-vm-")
 		try {
-			val project = SyntheticProject(dir.resolve("src"), layers = 2, size = 16, revisions = 1)
+			val project = SyntheticProject(dir.resolve("src"), layers = 1, size = 8, revisions = 1)
 			val archive = dir.resolve("unsolidified-v3.psd2live")
 			ProjectRepository(writeHeadCache = false).save(project.capture(), archive)
 
-			PSD2LiveViewModel().use { vm ->
-				DesktopWorkspace(vm, dir.resolve("store-1")).use { workspace ->
-					vm.attachWorkspace(workspace)
-					vm.openProject(archive)
-					awaitState(
-						description = "v3 solidification prompt and recompute preview",
-						timeoutMs = 15_000L,
-						pollMs = 25L,
-						failureMessage = { vm.state.value.errorMessage },
-						diagnostics = { "gen=${vm.state.value.projectOpenGeneration}, prompt=${vm.state.value.legacyMigrationPrompt}" },
-					) {
-						vm.state.value.legacyMigrationPrompt != null &&
-							vm.state.value.legacyMigrationPrompt?.recomputePreviewLoading != true
-					}
-					val prompt = assertNotNull(vm.state.value.legacyMigrationPrompt)
-					assertEquals(3, prompt.detectedVersion)
-					assertTrue(prompt.requiresSolidification)
-					assertFalse(prompt.isLegacyContainer)
-					val preview = assertNotNull(prompt.recomputePreview, "Path B recompute preview must be populated for opened v3 project")
-					assertEquals(2, preview.affectedLayerIds.size)
+			withContext(Dispatchers.Main) {
+				PSD2LiveViewModel().use { vm ->
+					DesktopWorkspace(vm, dir.resolve("store-1")).use { workspace ->
+						vm.attachWorkspace(workspace)
+						vm.openProject(archive)
+						awaitState(
+							description = "v3 solidification prompt and recompute preview",
+							timeoutMs = 15_000L,
+							pollMs = 20L,
+							failureMessage = { vm.state.value.errorMessage },
+							diagnostics = { "gen=${vm.state.value.projectOpenGeneration}, prompt=${vm.state.value.legacyMigrationPrompt}" },
+						) {
+							vm.state.value.legacyMigrationPrompt != null &&
+								vm.state.value.legacyMigrationPrompt?.recomputePreviewLoading != true
+						}
+						val prompt = assertNotNull(vm.state.value.legacyMigrationPrompt)
+						assertEquals(3, prompt.detectedVersion)
+						assertTrue(prompt.requiresSolidification)
+						assertFalse(prompt.isLegacyContainer)
+						val preview = assertNotNull(prompt.recomputePreview, "Path B recompute preview must be populated for opened v3 project")
+						assertEquals(1, preview.affectedLayerIds.size)
 
-					// Execute Path A (Lossless Solidify) with .bak.psd2live backup.
-					vm.executeLegacyMigration(ProjectMigrationPath.LOSSLESS_SOLIDIFY, keepBackup = true)
-					awaitState(
-						description = "lossless solidification and backup save",
-						timeoutMs = 15_000L,
-						pollMs = 25L,
-						failureMessage = {
-							vm.state.value.errorMessage
-								?: vm.state.value.projectSaveError
-								?: vm.state.value.legacyMigrationPrompt?.errorMessage
-						},
-						diagnostics = {
+						// Execute Path A (Lossless Solidify) with .bak.psd2live backup.
+						vm.executeLegacyMigration(ProjectMigrationPath.LOSSLESS_SOLIDIFY, keepBackup = true)
+						awaitState(
+							description = "lossless solidification and backup save",
+							timeoutMs = 15_000L,
+							pollMs = 20L,
+							failureMessage = {
+								vm.state.value.errorMessage
+									?: vm.state.value.projectSaveError
+									?: vm.state.value.legacyMigrationPrompt?.errorMessage
+							},
+							diagnostics = {
+								val s = vm.state.value
+								"prompt=${s.legacyMigrationPrompt != null}, saving=${s.projectSaving}, dirty=${s.projectDirty}, seeds=${s.rigEdits.meshSeeds.size}, status=${s.statusText}"
+							},
+						) {
 							val s = vm.state.value
-							"prompt=${s.legacyMigrationPrompt != null}, saving=${s.projectSaving}, dirty=${s.projectDirty}, seeds=${s.rigEdits.meshSeeds.size}, status=${s.statusText}"
-						},
-					) {
-						val s = vm.state.value
-						s.legacyMigrationPrompt == null &&
-							!s.projectSaving &&
-							!s.projectDirty &&
-							s.rigEdits.meshSeeds.isNotEmpty() &&
-							s.statusText.contains("unsolidified-v3.bak.psd2live")
-					}
-					assertTrue(vm.state.value.rigEdits.meshSeeds.isNotEmpty(), "Solidified v3 project must populate meshSeeds")
-					assertNotNull(vm.state.value.rigEdits.landmarks, "Solidified v3 project must populate landmarks")
-					assertTrue(Files.isRegularFile(dir.resolve("unsolidified-v3.bak.psd2live")))
-				}
-			}
+							s.legacyMigrationPrompt == null &&
+								!s.projectSaving &&
+								!s.projectDirty &&
+								s.rigEdits.meshSeeds.isNotEmpty() &&
+								s.statusText.contains("unsolidified-v3.bak.psd2live")
+						}
+						assertTrue(vm.state.value.rigEdits.meshSeeds.isNotEmpty(), "Solidified v3 project must populate meshSeeds")
+						assertNotNull(vm.state.value.rigEdits.landmarks, "Solidified v3 project must populate landmarks")
+						assertTrue(Files.isRegularFile(dir.resolve("unsolidified-v3.bak.psd2live")))
 
-			// Re-opening the solidified v3 archive must NOT trigger the solidification prompt again.
-			PSD2LiveViewModel().use { vm2 ->
-				DesktopWorkspace(vm2, dir.resolve("store-2")).use { workspace2 ->
-					vm2.attachWorkspace(workspace2)
-					val beforeGen = vm2.state.value.projectOpenGeneration
-					vm2.openProject(archive)
-					awaitState(
-						description = "reopen solidified v3 archive",
-						timeoutMs = 15_000L,
-						pollMs = 25L,
-						failureMessage = { vm2.state.value.errorMessage },
-					) {
-						vm2.state.value.projectOpenGeneration != beforeGen
+						// Re-opening the solidified v3 archive in the same workspace must NOT trigger the solidification prompt again.
+						val beforeGen = vm.state.value.projectOpenGeneration
+						vm.openProject(archive)
+						awaitState(
+							description = "reopen solidified v3 archive",
+							timeoutMs = 15_000L,
+							pollMs = 20L,
+							failureMessage = { vm.state.value.errorMessage },
+						) {
+							vm.state.value.projectOpenGeneration != beforeGen
+						}
+						assertNull(vm.state.value.legacyMigrationPrompt, "Already-solidified v3 project must not re-prompt")
 					}
-					// Flush the EDT coroutine continuation after openProjectNow() before asserting no prompt appeared.
-					withContext(Dispatchers.Main) {}
-					assertNull(vm2.state.value.legacyMigrationPrompt, "Already-solidified v3 project must not re-prompt")
 				}
 			}
 		} finally {

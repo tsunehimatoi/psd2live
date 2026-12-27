@@ -13,6 +13,7 @@ import org.jetbrains.skia.SurfaceProps
 import org.jetbrains.skiko.SkiaLayer
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -223,7 +224,7 @@ class SkikoInternalsContractTest {
 		try {
 			System.clearProperty("skiko.vsync.enabled")
 			GraphicsSettings.applyAtStartup(GraphicsOptions(vsync = VsyncMode.ADAPTIVE))
-			if (!GraphicsSettings.isWindows) return
+			assumeTrue(GraphicsSettings.isWindows, "AdaptiveVsync is Windows-only")
 
 			val pacer = AdaptiveVsync { 60 }
 			val period = 1_000_000_000L / 60L // ~16.67ms

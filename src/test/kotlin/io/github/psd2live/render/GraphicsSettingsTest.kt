@@ -2,6 +2,7 @@ package io.github.psd2live.render
 
 import io.github.psd2live.core.applyTo
 import java.nio.file.Files
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -201,8 +202,7 @@ class GraphicsSettingsTest {
 				Files.createDirectories(drm.resolve("card1"))
 				Files.createSymbolicLink(drm.resolve("card1/device"), pci("0000:01:00.0", GpuDevice.NVIDIA, "nvidia", "0"))
 			} catch (unsupported: Exception) {
-				// Symbolic links need a privilege on Windows; the walk itself only runs on Linux.
-				return
+				assumeTrue(false, "Symbolic links require privileges on this host: ${unsupported.message}")
 			}
 			Files.createDirectories(drm.resolve("card0"))
 			Files.createSymbolicLink(drm.resolve("card0/device"), pci("0000:00:02.0", GpuDevice.INTEL, "i915", "1"))

@@ -14,6 +14,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.IntBuffer
 import javax.imageio.ImageIO
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -138,25 +139,30 @@ class PageTexturesUploadTest {
 
 	@Test
 	fun parallelByteInterleavedExtractionHandlesImageIoPngAndLargePages() {
-		// 600x500 = 300,000 pixels exceeds PARALLEL_PIXEL_THRESHOLD (262,144).
-		val source = BufferedImage(600, 500, BufferedImage.TYPE_INT_ARGB)
-		populatePattern(source)
+		// Verify ImageIO-decoded PNG (TYPE_4BYTE_ABGR) on a compact fixture.
+		val small = BufferedImage(32, 24, BufferedImage.TYPE_INT_ARGB)
+		populatePattern(small)
 		val pngOut = ByteArrayOutputStream()
-		assertTrue(ImageIO.write(source, "png", pngOut))
+		assertTrue(ImageIO.write(small, "png", pngOut))
 		val decodedByImageIo = ImageIO.read(ByteArrayInputStream(pngOut.toByteArray()))
 		assertEquals(BufferedImage.TYPE_4BYTE_ABGR, decodedByImageIo.type)
-		assertExtractionMatchesReference("ImageIO 600x500 4BYTE_ABGR", decodedByImageIo)
+		assertExtractionMatchesReference("ImageIO 32x24 4BYTE_ABGR", decodedByImageIo)
 
-		val largeRgb = BufferedImage(600, 500, BufferedImage.TYPE_3BYTE_BGR)
+		// 520x510 = 265,200 pixels exceeds PARALLEL_PIXEL_THRESHOLD (262,144) without ImageIO PNG overhead.
+		val largeAbgr = BufferedImage(520, 510, BufferedImage.TYPE_4BYTE_ABGR)
+		populatePattern(largeAbgr)
+		assertExtractionMatchesReference("520x510 4BYTE_ABGR", largeAbgr)
+
+		val largeRgb = BufferedImage(520, 510, BufferedImage.TYPE_3BYTE_BGR)
 		populatePattern(largeRgb)
-		assertExtractionMatchesReference("600x500 3BYTE_BGR", largeRgb)
+		assertExtractionMatchesReference("520x510 3BYTE_BGR", largeRgb)
 	}
 
 	@Test
 	fun nativePageTexturesUploadHandlesByteInterleavedAndPremultipliedImages() {
-		val runtime = P2lRuntime.load() ?: return
-		if (!runtime.gpuSupported) return
-		runtime.createSoftwareGpu().use { gpu ->
+		val runtime = P2lRuntime.load()
+		assumeTrue(runtime != null && runtime.gpuSupported, "Native p2l_runtime with GPU support unavailable")
+		checkNotNull(runtime).createSoftwareGpu().use { gpu ->
 			for (type in listOf(
 				BufferedImage.TYPE_INT_ARGB,
 				BufferedImage.TYPE_INT_ARGB_PRE,

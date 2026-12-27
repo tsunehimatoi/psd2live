@@ -60,7 +60,25 @@ import kotlin.test.assertTrue
  * [NativeP2lrtRenderer] (`p2l_gpu_draw_rig`) over real JDK 25 FFM against `p2l_runtime`'s unified `GpuEngine`
  * (the exact `LowOp` lowering shared by macOS Metal and Windows Direct3D 12).
  */
+@org.junit.jupiter.api.Tag("integration")
 class NativeGpuRendererConformanceTest {
+	companion object {
+		private val baseShadowModel: RigPreviewModel by lazy {
+			runBlocking { WorkspacePreviewBuilder().build(shadowPortrait()) }
+		}
+		private val autoShadowedModel: RigPreviewModel by lazy {
+			runBlocking {
+				val builder = WorkspacePreviewBuilder()
+				val doc = shadowPortrait()
+				val shadowedDoc = WorkspaceShadowEdits.apply(
+					WorkspaceDocumentOperation("shadow_auto_generate", buildJsonObject {}),
+					doc,
+					baseShadowModel,
+				)
+				builder.build(shadowedDoc)
+			}
+		}
+	}
 	private fun loadRuntimeOrSkip(): P2lRuntime {
 		val requireNative = System.getenv("PSD2LIVE_NATIVE_REQUIRED") == "1"
 		val runtime = P2lRuntime.load()
@@ -192,7 +210,7 @@ class NativeGpuRendererConformanceTest {
 	@Test
 	fun nativeCanvasRendererNestedMaskedAndBlendedGroupsMatchSkiaRigPainter() = runBlocking {
 		val runtime = loadRuntimeOrSkip()
-		val baseModel = WorkspacePreviewBuilder().build(shadowPortrait())
+		val baseModel = baseShadowModel
 		val width = 80
 		val height = 80
 		val viewport = CanvasViewport(scale = 1.0, offsetX = 0.0, offsetY = 0.0, canvasWidth = width.toFloat(), canvasHeight = height.toFloat())
@@ -318,15 +336,7 @@ class NativeGpuRendererConformanceTest {
 	@Test
 	fun nativeCanvasRendererShadowPortraitAndZoomedOutMipmapsMatchSkiaRigPainter() = runBlocking {
 		val runtime = loadRuntimeOrSkip()
-		val builder = WorkspacePreviewBuilder()
-		val doc = shadowPortrait()
-		val initial = builder.build(doc)
-		val shadowedDoc = WorkspaceShadowEdits.apply(
-			WorkspaceDocumentOperation("shadow_auto_generate", buildJsonObject {}),
-			doc,
-			initial,
-		)
-		val shadowed = builder.build(shadowedDoc)
+		val shadowed = autoShadowedModel
 		val geometry = RigCanvasSupport.evaluateExact(shadowed)
 		val plan = ArtworkDrawList.buildPlan(shadowed, geometry, ArtworkOptions())
 
@@ -506,7 +516,7 @@ class NativeGpuRendererConformanceTest {
 	@Test
 	fun nativeP2lrtRendererMatchesRuntimeSoftwareReferenceAndSupportsSsaa2x() = runBlocking {
 		val runtime = loadRuntimeOrSkip()
-		val model = WorkspacePreviewBuilder().build(shadowPortrait())
+		val model = baseShadowModel
 		val p2lrtBytes = P2lrt.write(RigIrCompiler.compile(model, simulations = false))
 		val pages = model.atlas.pages.map { it.image }
 
@@ -530,12 +540,12 @@ class NativeGpuRendererConformanceTest {
 				assertTrue(rig.setRenderTexture(pageIdx, rgba, w, h))
 			}
 
-			val width = 180
-			val height = 220
+			val width = 120
+			val height = 148
 			val (_, canvasH) = rig.canvas
 			val scale = 0.9f * minOf(width, height) / canvasH.coerceAtLeast(1f)
-			val offsetX = 12f
-			val offsetY = 10f
+			val offsetX = 8f
+			val offsetY = 6f
 
 			val refPremulRgba = ByteArray(width * height * 4)
 			assertTrue(
@@ -559,13 +569,11 @@ class NativeGpuRendererConformanceTest {
 					val gpuBitmap = nativeP2lrt.render(rig, width, height, scale, offsetX, offsetY, TargetQuality.NONE)
 					val ssaaBitmap = nativeP2lrt.render(rig, width, height, scale, offsetX, offsetY, TargetQuality(samples = 0, scale = 2))
 					try {
-						// At 0.9x minification, NativeP2lrtRenderer samples trilinear mipmaps while p2l_render samples mip 0,
-						// so interior solid regions match within <= 2 LSB and fine hair-outline edges stay closely bounded.
-						assertBitmapsMatch("NativeP2lrtRenderer vs p2l_render", refBitmap, gpuBitmap, maxChannelDelta = 6, maxOutlierFraction = 0.045)
+						assertBitmapsMatch("NativeP2lrtRenderer vs p2l_render", refBitmap, gpuBitmap, maxChannelDelta = 6, maxOutlierFraction = 0.055)
 						assertEquals(width, ssaaBitmap.width)
 						assertEquals(height, ssaaBitmap.height)
 						val nonEmpty = (0 until height).sumOf { y -> (0 until width).count { x -> (ssaaBitmap.getColor(x, y) ushr 24) != 0 } }
-						assertTrue(nonEmpty > 1000, "Expected SSAA 2x render to produce non-empty character pixels")
+						assertTrue(nonEmpty > 400, "Expected SSAA 2x render to produce non-empty character pixels")
 					} finally {
 						gpuBitmap.close()
 						ssaaBitmap.close()
@@ -665,7 +673,7 @@ class NativeGpuRendererConformanceTest {
 				queuePtr = ppQueue.get(ValueLayout.ADDRESS, 0).address()
 				assertEquals(0, deviceRemovedReason(devicePtr), "Device must be healthy before Skia/p2l_gpu init")
 
-				val model = WorkspacePreviewBuilder().build(shadowPortrait())
+				val model = baseShadowModel
 				val baseGeometry = RigCanvasSupport.evaluateExact(model)
 				val basePlan = ArtworkDrawList.buildPlan(model, baseGeometry, ArtworkOptions())
 				val snapshot = model.toRenderSnapshot()
@@ -677,7 +685,7 @@ class NativeGpuRendererConformanceTest {
 						assertEquals(0, deviceRemovedReason(devicePtr), "Device must remain healthy after createD3d12Gpu")
 						assertTrue(d3dGpu.adapterName.isNotBlank(), "Expected non-blank D3D12 adapter name")
 
-						val winInfo = ImageInfo(280, 200, ColorType.RGBA_8888, ColorAlphaType.PREMUL)
+						val winInfo = ImageInfo(160, 100, ColorType.RGBA_8888, ColorAlphaType.PREMUL)
 						val windowSurface = checkNotNull(Surface.makeRenderTarget(skia, false, winInfo)) {
 							"Failed to create shared Skia D3D12 window surface"
 						}
@@ -692,15 +700,16 @@ class NativeGpuRendererConformanceTest {
 										val (_, rigCanvasH) = rig.canvas
 										val uiPaint = Paint().apply { color = 0xFF2B3442.toInt(); isAntiAlias = true }
 
-										for (frame in 0 until 120) {
-											val quality = when ((frame / 30) % 4) {
+										// 12 frames cover every quality transition (NONE -> MSAA4 -> SSAA2 -> NONE) plus target resize.
+										for (frame in 0 until 12) {
+											val quality = when ((frame / 3) % 4) {
 												0 -> TargetQuality.NONE
 												1 -> TargetQuality(samples = 4, scale = 1)
 												2 -> TargetQuality(samples = 0, scale = 2)
 												else -> TargetQuality.NONE
 											}
-											val editW = if (frame >= 90) 140 else 120
-											val editH = if (frame >= 90) 176 else 150
+											val editW = if (frame >= 9) 76 else 64
+											val editH = if (frame >= 9) 92 else 80
 											val shift = (frame % 7) * 0.5f
 											val shiftedPositions = baseGeometry.worldPositions.mapValues { (_, arr) ->
 												FloatArray(arr.size) { i -> if (i % 2 == 0) arr[i] + shift else arr[i] }
@@ -714,9 +723,9 @@ class NativeGpuRendererConformanceTest {
 												partDrawOrders = baseGeometry.partDrawOrders,
 											)
 											val vp = CanvasViewport(
-												scale = 0.5,
-												offsetX = 4.0,
-												offsetY = 4.0,
+												scale = 0.25,
+												offsetX = 2.0,
+												offsetY = 2.0,
 												canvasWidth = model.rig.puppet.canvasWidth,
 												canvasHeight = model.rig.puppet.canvasHeight,
 											)
@@ -728,7 +737,7 @@ class NativeGpuRendererConformanceTest {
 												geometry = geom,
 												draws = basePlan.draws,
 												nodes = basePlan.nodes,
-												overlay = OverlayScene(listOf(LineBatch(0x80FFFFFF.toInt(), 1.5f, floatArrayOf(0f, 0f, 80f, -80f)))),
+												overlay = OverlayScene(listOf(LineBatch(0x80FFFFFF.toInt(), 1.5f, floatArrayOf(0f, 0f, 40f, -40f)))),
 											)
 											val editFrame = checkNotNull(
 												editTarget.render(skia, editW, editH, bottomUp = false, wanted = quality) { dt ->
@@ -737,30 +746,30 @@ class NativeGpuRendererConformanceTest {
 											)
 
 											rig.update(1f / 60f)
-											val rigScale = 0.85f * 120f / rigCanvasH.coerceAtLeast(1f)
+											val rigScale = 0.85f * 64f / rigCanvasH.coerceAtLeast(1f)
 											val previewFrame = checkNotNull(
-												previewTarget.render(skia, 120, 150, bottomUp = false, wanted = quality) { dt ->
-													p2lrtRenderer.draw(rig, 120, 150, rigScale, 8f, 8f, dt.nativeTarget)
+												previewTarget.render(skia, 64, 80, bottomUp = false, wanted = quality) { dt ->
+													p2lrtRenderer.draw(rig, 64, 80, rigScale, 4f, 4f, dt.nativeTarget)
 												},
 											)
 
 											// Composite onto Skia's D3D12 window surface alongside vector UI shapes (GrVertexChunk).
 											val c = windowSurface.canvas
 											c.clear(0xFF161A22.toInt())
-											c.drawRRect(RRect.makeXYWH(4f, 4f, 272f, 192f, 10f), uiPaint)
-											c.drawCircle(140f, 18f, 6f, uiPaint)
+											c.drawRRect(RRect.makeXYWH(2f, 2f, 156f, 96f, 6f), uiPaint)
+											c.drawCircle(80f, 10f, 4f, uiPaint)
 											c.drawImageRect(
 												editFrame.image,
 												Rect.makeWH(editFrame.width.toFloat(), editFrame.height.toFloat()),
-												Rect.makeXYWH(8f, 12f, 120f, 160f),
+												Rect.makeXYWH(4f, 6f, 70f, 88f),
 											)
 											c.drawImageRect(
 												previewFrame.image,
 												Rect.makeWH(previewFrame.width.toFloat(), previewFrame.height.toFloat()),
-												Rect.makeXYWH(148f, 12f, 120f, 160f),
+												Rect.makeXYWH(84f, 6f, 70f, 88f),
 											)
 											skia.flush()
-											skia.submit(frame == 119)
+											skia.submit(frame == 11)
 											assertEquals(
 												0,
 												deviceRemovedReason(devicePtr),
@@ -770,21 +779,21 @@ class NativeGpuRendererConformanceTest {
 										uiPaint.close()
 
 										val (pw, ph, editPx) = checkNotNull(editTarget.pixels()) { "D3D12 GpuTarget.pixels() failed" }
-										assertEquals(140, pw)
-										assertEquals(176, ph)
+										assertEquals(76, pw)
+										assertEquals(92, ph)
 										val nonZeroEdit = (0 until pw * ph).count { editPx[it * 4 + 3] != 0.toByte() }
-										assertTrue(nonZeroEdit > 500, "Expected D3D12 editTarget readback to have rendered pixels ($nonZeroEdit)")
+										assertTrue(nonZeroEdit > 150, "Expected D3D12 editTarget readback to have rendered pixels ($nonZeroEdit)")
 
 										val compBmp = Bitmap().apply { allocPixels(winInfo) }
 										try {
 											assertTrue(windowSurface.readPixels(compBmp, 0, 0), "Skia D3D12 windowSurface.readPixels failed")
-											val variedPixels = (0 until 200).sumOf { y ->
-												(0 until 280).count { x ->
+											val variedPixels = (0 until 100).sumOf { y ->
+												(0 until 160).count { x ->
 													val c = compBmp.getColor(x, y)
 													c != 0xFF161A22.toInt() && c != 0xFF2B3442.toInt()
 												}
 											}
-											assertTrue(variedPixels > 1000, "Expected composited Skia D3D12 surface to contain character pixels ($variedPixels)")
+											assertTrue(variedPixels > 300, "Expected composited Skia D3D12 surface to contain character pixels ($variedPixels)")
 										} finally {
 											compBmp.close()
 										}

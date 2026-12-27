@@ -203,7 +203,11 @@ class TextureEnhanceUiTest {
 
 	private fun solidRaster(w: Int, h: Int): LayerRaster = LayerRaster(w, h, solidRgba(w, h))
 
-	private fun sampleLayoutState(): WorkspaceLayoutState {
+	private val cachedSampleLayoutState: WorkspaceLayoutState by lazy { buildSampleLayoutState() }
+
+	private fun sampleLayoutState(): WorkspaceLayoutState = cachedSampleLayoutState
+
+	private fun buildSampleLayoutState(): WorkspaceLayoutState {
 		val eyeRaster = solidRaster(120, 80)
 		val faceRaster = solidRaster(400, 400)
 		val svgRaster = solidRaster(200, 200)

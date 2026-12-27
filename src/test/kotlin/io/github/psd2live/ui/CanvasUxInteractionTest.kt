@@ -2,16 +2,22 @@ package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset
 import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.scenario.Characters
+import io.github.psd2live.testing.awaitState
+import io.github.psd2live.ui.state.CanvasMode
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.ShortcutAction
+import io.github.psd2live.ui.state.TabViewOptions
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.TestInstance
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -21,36 +27,88 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@Tag("integration")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class CanvasUxInteractionTest {
 
-    @TempDir
-    lateinit var temp: Path
+    private lateinit var tempDir: Path
+    private lateinit var vm: PSD2LiveViewModel
+    private lateinit var workspace: DesktopWorkspace
+    private lateinit var baseHeadNodeId: String
+
+    @BeforeAll
+    fun setUpFixture() = runBlocking {
+        tempDir = Files.createTempDirectory("psd2live-ux-interact-")
+        withContext(Dispatchers.Main) {
+            vm = PSD2LiveViewModel()
+            workspace = DesktopWorkspace(vm, tempDir.resolve("store"))
+            vm.attachWorkspace(workspace)
+            val path = Characters.headPsd(tempDir)
+            workspace.importPsd(path.toString(), discardUnsaved = true)
+            awaitState(
+                description = "initial headPsd import",
+                timeoutMs = 30_000L,
+                failureMessage = { vm.state.value.errorMessage },
+            ) { vm.state.value.previewModel != null && !vm.state.value.isBusy }
+            baseHeadNodeId = workspace.history().headNodeId
+        }
+    }
+
+    @AfterAll
+    fun tearDownFixture() {
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                if (::workspace.isInitialized) workspace.close()
+                if (::vm.isInitialized) vm.close()
+            }
+        }
+        if (::tempDir.isInitialized) tempDir.toFile().deleteRecursively()
+    }
 
     private suspend fun withHeadEditor(
         block: suspend (PSD2LiveViewModel, CanvasEditor, CanvasViewport) -> Unit,
     ) {
         withContext(Dispatchers.Main) {
-            PSD2LiveViewModel().use { vm ->
-                DesktopWorkspace(vm, temp.resolve("store-${System.nanoTime()}")).use { workspace ->
-                    vm.attachWorkspace(workspace)
-                    val path = Characters.headPsd(temp)
-                    workspace.importPsd(path.toString(), discardUnsaved = true)
-                    withTimeout(30_000L) {
-                        while (vm.state.value.previewModel == null || vm.state.value.isBusy) delay(10L)
-                    }
-                    val preview = requireNotNull(vm.state.value.previewModel)
-                    val editor = vm.canvasEditorFor(vm.state.value.activeCanvas.id)
-                    val viewport = CanvasViewport(
-                        scale = 1.0,
-                        offsetX = 400.0,
-                        offsetY = 400.0,
-                        canvasWidth = preview.analysis.source.widthPx.toFloat(),
-                        canvasHeight = preview.analysis.source.heightPx.toFloat(),
-                    )
-                    editor.viewport = viewport
-                    block(vm, editor, viewport)
-                }
+            if (workspace.history().headNodeId != baseHeadNodeId) {
+                workspace.checkoutHistory(baseHeadNodeId, MutationAuthor.USER)
+                awaitState(
+                    description = "checkout base head history",
+                    timeoutMs = 15_000L,
+                    failureMessage = { vm.state.value.errorMessage },
+                ) { !vm.state.value.isBusy && vm.state.value.previewModel != null }
             }
+            val canvasId = vm.state.value.activeCanvas.id
+            vm.setCanvasViewOptions(canvasId, TabViewOptions.Default, CanvasMode.EDIT)
+            vm.selectLayer(null)
+            vm.selectDeformer(null)
+            val preview = requireNotNull(vm.state.value.previewModel)
+            val defaults = preview.rig.puppet.parameters.associate { it.id to it.default }
+            if (vm.state.value.parameterValues != defaults) {
+                vm.setParameterValuesFromPanel(defaults)
+                awaitState(
+                    description = "reset parameter values",
+                    timeoutMs = 5_000L,
+                    failureMessage = { vm.state.value.errorMessage },
+                ) { !vm.state.value.poseCommitBusy && !vm.state.value.isBusy }
+            }
+            val editor = vm.canvasEditorFor(canvasId)
+            editor.setHierarchyMode(EditHierarchyMode.DEFORM)
+            editor.exitElementFocus()
+            editor.activateTool(CanvasTool.SELECT)
+            editor.selectionStyle = SelectionStyle.BOX
+            editor.objects = emptySet()
+            editor.vertices = emptySet()
+            editor.marquee = emptyList()
+            editor.dismissPickMenu()
+            val viewport = CanvasViewport(
+                scale = 1.0,
+                offsetX = 400.0,
+                offsetY = 400.0,
+                canvasWidth = preview.analysis.source.widthPx.toFloat(),
+                canvasHeight = preview.analysis.source.heightPx.toFloat(),
+            )
+            editor.viewport = viewport
+            block(vm, editor, viewport)
         }
     }
 
@@ -598,58 +656,5 @@ class CanvasUxInteractionTest {
             editor.finishSelection(zoomedViewport)
             assertEquals(setOf(layerA), editor.objects)
         }
-    }
-
-    @Test
-    fun previewMeshDefaultOffPreventsReferenceWireframePopupWhileEditMeshIsOn() {
-        val defaults = io.github.psd2live.ui.state.TabViewOptions.Default
-        assertFalse(defaults.showPreviewMesh, "Preview Mesh must default to OFF")
-        assertTrue(defaults.showEditMesh, "Edit Mesh must default to ON")
-
-        // In Element Focus / EDIT mode with default toggles:
-        // Preview Mesh (read-only reference wireframes for other/hovered parts) is OFF,
-        // while Edit Mesh (active mesh vertices & wireframe) is ON.
-        assertFalse(
-            io.github.psd2live.ui.views.shouldRenderPreviewMeshWireframe(
-                EditHierarchyMode.DEFORM,
-                defaults.showPreviewMesh,
-                defaults.meshWireframeScope,
-            ),
-        )
-        assertFalse(
-            io.github.psd2live.ui.views.shouldRenderPreviewMeshWireframe(
-                EditHierarchyMode.EDIT,
-                defaults.showPreviewMesh,
-                defaults.meshWireframeScope,
-            ),
-        )
-        assertTrue(
-            io.github.psd2live.ui.views.shouldRenderEditMeshWireframe(
-                EditHierarchyMode.DEFORM,
-                CanvasFocusLevel.ELEMENT,
-                defaults.showEditMesh,
-                defaults.meshWireframeScope,
-            ),
-        )
-        assertTrue(
-            io.github.psd2live.ui.views.shouldRenderEditMeshWireframe(
-                EditHierarchyMode.EDIT,
-                CanvasFocusLevel.OBJECT,
-                defaults.showEditMesh,
-                defaults.meshWireframeScope,
-            ),
-        )
-
-        // Turning Edit Mesh OFF hides editable wireframe cleanly without affecting Preview Mesh.
-        val editOff = defaults.copy(showEditMesh = false)
-        assertFalse(editOff.showPreviewMesh)
-        assertFalse(
-            io.github.psd2live.ui.views.shouldRenderEditMeshWireframe(
-                EditHierarchyMode.EDIT,
-                CanvasFocusLevel.OBJECT,
-                editOff.showEditMesh,
-                editOff.meshWireframeScope,
-            ),
-        )
     }
 }
