@@ -1,3 +1,5 @@
+import com.sun.management.OperatingSystemMXBean
+import java.lang.management.ManagementFactory
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -225,13 +227,20 @@ allprojects {
 				}
 			}
 		})
-		jvmArgs("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow")
+		jvmArgs("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow", "-XX:+UseCompactObjectHeaders")
 	}
 }
 
-// Preserve the module-level quickTest entry points and keep algorithm module JARs reproducible
-// so bundled plugin manifests can reference the runtimeClasspath JARs directly without duplicating them.
+// Preserve the module-level quickTest entry points, keep subproject test JVMs lean and fast-starting,
+// and keep algorithm module JARs reproducible so bundled plugin manifests can reference runtimeClasspath JARs.
 subprojects {
+	tasks.withType<Test>().configureEach {
+		// Subproject suites are small (10-500ms); skip C2 JIT and cap threads/heap so parallel module
+		// test runs do not spawn hundreds of GC/compiler threads on modest developer machines or CI runners.
+		maxHeapSize = "512m"
+		maxParallelForks = 1
+		jvmArgs("-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=2")
+	}
 	if (path.startsWith(":format-") || path.startsWith(":targets:")) {
 		plugins.withId("org.jetbrains.kotlin.jvm") {
 			tasks.register("quickTest") {
@@ -249,11 +258,19 @@ subprojects {
 	}
 }
 
-// Give each fork roughly two CPUs, up to twelve JVMs (at least two on 4+ CPU hosts such as CI runners).
+// Size root test forks from both CPU count and host RAM (budgeting ~3 GB per fork for JVM heap plus
+// native/Skiko memory, leaving headroom for the OS, Gradle daemon, and Kotlin compiler). Capped at 6
+// by default to avoid JVM boot overhead and OOM thrashing on laptops and 2-4 core CI runners; override
+// with -Ppsd2live.testForks=N.
 val testForks = providers.gradleProperty("psd2live.testForks").map(String::toInt)
 	.orElse(providers.provider {
 		val cpus = Runtime.getRuntime().availableProcessors()
-		(cpus / 2).coerceIn(if (cpus >= 4) 2 else 1, 12)
+		val byCpu = (cpus / 2).coerceIn(if (cpus >= 4) 2 else 1, 6)
+		val totalBytes = (ManagementFactory.getOperatingSystemMXBean() as? OperatingSystemMXBean)
+			?.totalMemorySize ?: 0L
+		val totalGb = (totalBytes / (1024L * 1024L * 1024L)).toInt()
+		val byRam = if (totalGb > 0) ((totalGb - 2) / 3).coerceAtLeast(1) else 2
+		minOf(byCpu, byRam).coerceIn(1, 6)
 	})
 
 tasks.withType<Test>().configureEach {
@@ -269,7 +286,7 @@ tasks.withType<Test>().configureEach {
 		val processors = (Runtime.getRuntime().availableProcessors() / testForks.get()).coerceAtLeast(1)
 		jvmArgs("-XX:ActiveProcessorCount=$processors")
 	}
-	maxHeapSize = providers.gradleProperty("psd2live.testHeap").getOrElse("2g")
+	maxHeapSize = providers.gradleProperty("psd2live.testHeap").getOrElse("1536m")
 	maxParallelForks = testForks.get()
 	// App settings use Java Preferences, which the platform shares between processes (and with the
 	// user's real settings); every test JVM gets its own in-memory store instead.
@@ -331,6 +348,11 @@ val integrationTest = tasks.register<Test>("integrationTest") {
 		includeTags("integration")
 		excludeTags("plugin-build")
 	}
+	inputs.property("nativeRequired", providers.environmentVariable("PSD2LIVE_NATIVE_REQUIRED").orElse("0"))
+	inputs.property("gitPluginTest", providers.environmentVariable("PSD2LIVE_PLUGIN_GIT_TEST").orElse("0"))
+	inputs.file("plugins/native-core/plugin.manifest.json")
+	inputs.files(fileTree("plugins/native-core/target/release") { include("psd2live-native-core", "psd2live-native-core.exe") })
+	inputs.files(fileTree("runtime/target/release") { include(System.mapLibraryName("p2l_runtime")) })
 }
 
 // A managed plugin build starts its own Gradle processes. Keep this acceptance suite in check and CI,
@@ -339,6 +361,8 @@ val pluginBuildTest = tasks.register<Test>("pluginBuildTest") {
 	group = "verification"
 	testClassesDirs = sourceSets.test.get().output.classesDirs
 	classpath = sourceSets.test.get().runtimeClasspath
+	jvmArgs("-XX:TieredStopAtLevel=1")
+	maxHeapSize = "768m"
 	useJUnitPlatform { includeTags("plugin-build") }
 	maxParallelForks = 1
 	mustRunAfter(tasks.test, unitTest, integrationTest)

@@ -13,6 +13,13 @@ on:
       - 'packaging/winget/**'
       - 'packaging/runtime-dist/**'
       - 'src/main/resources/whatsnew/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
+      - '.github/FUNDING.yml'
+      - '.github/SUPPORT.md'
+      - '.github/workflows/docs-check.yml'
+      - '.github/workflows/example-acceptance.yml'
+      - '.github/workflows/runtime-sync.yml'
   pull_request:
     branches: [master, main]
     paths-ignore:
@@ -25,6 +32,13 @@ on:
       - 'packaging/winget/**'
       - 'packaging/runtime-dist/**'
       - 'src/main/resources/whatsnew/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
+      - '.github/FUNDING.yml'
+      - '.github/SUPPORT.md'
+      - '.github/workflows/docs-check.yml'
+      - '.github/workflows/example-acceptance.yml'
+      - '.github/workflows/runtime-sync.yml'
   schedule:
     # Weekly full 6-platform matrix & packaging verification (Sundays 04:00 UTC)
     - cron: '0 4 * * 0'
@@ -49,7 +63,7 @@ jobs:
     # Avoid competing with release.yml when pushing a chore(release) commit + tag together.
     if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release):')
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix)) && 60 || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -116,14 +130,17 @@ jobs:
           PSD2LIVE_NATIVE_REQUIRED: '1'
           PSD2LIVE_PLUGIN_GIT_TEST: ${{ matrix.os == 'ubuntu-latest' && '1' || '0' }}
           RUN_PACKAGING: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix)) && '1' || '0' }}
+          RUN_PLUGIN_BUILD: ${{ matrix.os == 'ubuntu-latest' || (matrix.os == 'windows-latest' && github.event_name != 'pull_request') }}
         run: |
           tasks=(test)
-          if [[ "$RUNNER_ARCH" == X64 ]]; then tasks+=(pluginBuildTest); fi
+          if [[ "$RUN_PLUGIN_BUILD" == 'true' ]]; then tasks+=(pluginBuildTest); fi
           if [[ "$RUN_PACKAGING" == '1' ]]; then
             if [[ "$RUNNER_OS" == Linux ]]; then tasks+=(packageDeb); else tasks+=(createDistributable); fi
           fi
-          extra_args=(--no-daemon)
+          extra_args=(--no-daemon -Ppsd2live.testForks=2)
           if [[ "$RUNNER_OS" == Windows ]]; then
+            extra_args+=(-Ppsd2live.testHeap=1280m)
+          else
             extra_args+=(-Ppsd2live.testHeap=1536m)
           fi
           ./gradlew "${tasks[@]}" "${extra_args[@]}"
@@ -137,7 +154,8 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24 +iglx" \
-            ./gradlew :test --rerun --tests 'io.github.psd2live.render.GlCanvasRenderGroupTest' --no-daemon
+            ./gradlew :test --rerun --tests 'io.github.psd2live.render.GlCanvasRenderGroupTest' \
+              -Ppsd2live.testForks=1 -Ppsd2live.testHeap=768m --no-daemon
 
       - name: Verify packaged Windows worker
         if: runner.os == 'Windows' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix))

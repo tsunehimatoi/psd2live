@@ -5,6 +5,7 @@ import io.github.psd2live.core.CubismSdkPreviewSession
 import io.github.psd2live.core.modifier.PluginDevContracts
 import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.util.SourceCheckout
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.lang.foreign.Arena
 import java.lang.foreign.SymbolLookup
@@ -18,6 +19,7 @@ import kotlin.test.assertEquals
  * Opening a project by double-click makes its folder the working directory, so a library, program or script that came
  * with someone else's project must not be picked up from there.
  */
+@Tag("integration")
 class WorkingDirectoryTrustTest {
 	@TempDir lateinit var temp: Path
 
@@ -35,9 +37,21 @@ class WorkingDirectoryTrustTest {
 	/** What [WorkingDirectoryProbe] finds when [entryPoint] has started in the planted folder. */
 	private fun probe(entryPoint: String, vararg jvmArguments: String): List<String> {
 		val home = Files.createDirectories(temp.resolve("home"))
-		val arguments = listOf("--enable-native-access=ALL-UNNAMED", "-Duser.home=$home", "-Djava.library.path=.",
-			"-Djava.util.prefs.PreferencesFactory=io.github.psd2live.testing.MemoryPreferencesFactory", *jvmArguments,
-			"-cp", System.getProperty("java.class.path"), WorkingDirectoryProbe::class.java.name, entryPoint)
+		val arguments = listOf(
+			"-XX:TieredStopAtLevel=1",
+			"-XX:+UseCompactObjectHeaders",
+			"-Xms32m",
+			"-Xmx256m",
+			"--enable-native-access=ALL-UNNAMED",
+			"-Duser.home=$home",
+			"-Djava.library.path=.",
+			"-Djava.util.prefs.PreferencesFactory=io.github.psd2live.testing.MemoryPreferencesFactory",
+			*jvmArguments,
+			"-cp",
+			System.getProperty("java.class.path"),
+			WorkingDirectoryProbe::class.java.name,
+			entryPoint,
+		)
 		val argumentFile = Files.write(temp.resolve("probe.args"), arguments.map { "\"" + it.replace("\\", "\\\\") + "\"" })
 		val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
 		val process = ProcessBuilder(java, "@$argumentFile").directory(plantedFolder().toFile()).redirectErrorStream(true).apply {
