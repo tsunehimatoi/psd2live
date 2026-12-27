@@ -7,6 +7,15 @@
 
 Only changes a user can notice are recorded. Versions v1.4.2 and earlier are on [Releases](https://github.com/tsunehimatoi/psd2live/releases).
 
+## v4.1.4 · 2026-12-27
+
+### Fixes & Improvements
+
+- **Closed-Mouth Layer Classification Fixes (#115).** Preserved teeth and tongue tags in closed-mouth poses and generalized closed-mouth component matching across naming variations (thanks to @softsock).
+- **MCP Simulation & Physics Editing Improvements (#116).** Unified simulation and physics modifier field definitions across inspection and editing operations; added optional rest positions for automatic weights, full obstacle/wall/collision-paint fields, and unconstrained physics bounds.
+- **Project Archive Concurrency & CLI Path Detection Fixes.** Prevented background project history size checks from interfering with incremental `.psd2live` archive saves, and fixed `p2l` CLI launcher detection when `PATH` entries contain trailing slashes or macOS symlinked directories.
+- **Documentation & Multilingual Polish.** Defaulted the root README to English with unified four-language navigation, and refreshed guides, specifications, and `p2l-runtime` documentation across all four languages.
+
 ## v4.1.3 · 2026-12-26
 
 ### Fixes

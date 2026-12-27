@@ -1,3 +1,11 @@
+## v4.1.4 · 2026-12-27
+
+### Fixes & Improvements
+
+- **Closed-Mouth Layer Classification Fixes.** Preserved teeth and tongue tags in closed-mouth poses and generalized closed-mouth component matching across naming variations.
+- **MCP Simulation & Physics Editing Improvements.** Unified simulation and physics modifier field definitions across inspection and editing operations; added optional rest positions for automatic weights, full obstacle/wall/collision-paint fields, and unconstrained physics bounds.
+- **Project Archive Concurrency & CLI Path Detection Fixes.** Prevented background project history size checks from interfering with incremental `.psd2live` archive saves, and fixed `p2l` CLI launcher detection when `PATH` entries contain trailing slashes or macOS symlinked directories.
+
 ## v4.1.3 · 2026-12-26
 
 ### Fixes
