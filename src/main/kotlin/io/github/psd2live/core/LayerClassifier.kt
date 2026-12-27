@@ -120,17 +120,19 @@ object LayerClassifier {
 		}
 		if (redundantEyePrefix.containsMatchIn(normalized)) normalized = normalized.removePrefix("眼")
 		val named = aliases[normalized] ?: prefixMatch(normalized) ?: SemanticTag.UNKNOWN
-		val withoutClosed = normalized.replace(closedDescriptor, " ").trim()
-		val unqualified = aliases[withoutClosed] ?: prefixMatch(withoutClosed)
-		val closedTag = if (withoutClosed != normalized && unqualified in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN))
-			SemanticTag.MOUTH_CLOSE else named
-		// A pose prefix can precede a named tooth or tongue.
-		val component = if (closedTag in setOf(SemanticTag.MOUTH_OPEN, SemanticTag.MOUTH_CLOSE)) mouthPosePrefixes
-			.asSequence().filter { normalized.startsWith(it) }
-			.mapNotNull { alias -> normalized.removePrefix(alias).trim(' ', '_', '-').let {
-				aliases[it] ?: prefixMatch(it)
-			} }.firstOrNull { it in setOf(SemanticTag.TONGUE, SemanticTag.TOOTH_T, SemanticTag.TOOTH_B) }
-		else null
+		val hasClosedDescriptor = closedDescriptor.containsMatchIn(normalized)
+		val withoutClosed = if (hasClosedDescriptor) normalized.replace(closedDescriptor, " ").trim(' ', '_', '-') else normalized
+		val unqualified = if (hasClosedDescriptor) aliases[withoutClosed] ?: prefixMatch(withoutClosed) else null
+		val fromClosedDescriptor = hasClosedDescriptor && unqualified in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN)
+		val closedTag = if (fromClosedDescriptor) SemanticTag.MOUTH_CLOSE else named
+		// An opening-state prefix or closed descriptor describes the pose, not the identity of a named tooth or tongue.
+		val component = when {
+			fromClosedDescriptor -> componentAfterPrefix(withoutClosed, mouthBaseAliases)
+			closedTag in setOf(SemanticTag.MOUTH_OPEN, SemanticTag.MOUTH_CLOSE) ->
+				componentAfterPrefix(normalized, mouthPoseAliases)
+					?: if (hasClosedDescriptor) componentAfterPrefix(withoutClosed, mouthPoseAliases) else null
+			else -> null
+		}
 		val poseFallback = if (component == null && closedTag == SemanticTag.UNKNOWN) {
 			when {
 				blushKeyword.containsMatchIn(normalized) -> SemanticTag.FACE_DETAIL
@@ -153,32 +155,51 @@ object LayerClassifier {
 	/** The aliases longest first (a stable sort, so equal lengths keep their order), as [prefixMatch] tries them. */
 	private val aliasesByLength = aliases.entries.sortedByDescending { it.key.length }
 
-	// Match closed-pose descriptors here without making them exact aliases for folder inheritance.
-	private val mouthPosePrefixes = listOf("mouth closed", "mouth_closed", "mouth-closed", "closed mouth") +
-		aliasesByLength.filter { it.value == SemanticTag.MOUTH_OPEN || it.value == SemanticTag.MOUTH_CLOSE }.map { it.key }
+	private val mouthPoseAliases = aliasesByLength
+		.filter { it.value == SemanticTag.MOUTH_OPEN || it.value == SemanticTag.MOUTH_CLOSE }
+		.map { it.key }
+	private val mouthBaseAliases = aliasesByLength
+		.filter { it.value == SemanticTag.MOUTH || it.value == SemanticTag.MOUTH_OPEN }
+		.map { it.key }
+	private val mouthComponentTags = setOf(SemanticTag.TONGUE, SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)
+
+	private fun componentAfterPrefix(name: String, prefixes: List<String>): SemanticTag? =
+		prefixes.asSequence()
+			.filter { matchesPrefix(name, it) }
+			.mapNotNull { alias ->
+				name.removePrefix(alias).trim(' ', '_', '-').takeIf { it.isNotEmpty() }?.let {
+					aliases[it] ?: prefixMatch(it)
+				}
+			}
+			.firstOrNull { it in mouthComponentTags }
 
 	private fun prefixMatch(name: String): SemanticTag? {
 		for ((alias, tag) in aliasesByLength) {
-			if (!name.startsWith(alias)) continue
-			val len = alias.length
-			if (name.length > len) {
-				val sep = name[len]
-				if (sep == ' ' || sep == '-' || sep == '_') return tag
-			}
-			if (len >= 2) {
-				var allDigits = true
-				for (i in len until name.length) {
-					if (!name[i].isDigit()) { allDigits = false; break }
-				}
-				if (allDigits) return tag
-				var allNonAscii = true
-				for (i in 0 until name.length) {
-					if (name[i].code <= 127) { allNonAscii = false; break }
-				}
-				if (allNonAscii) return tag
-			}
+			if (matchesPrefix(name, alias)) return tag
 		}
 		return null
+	}
+
+	private fun matchesPrefix(name: String, alias: String): Boolean {
+		if (!name.startsWith(alias)) return false
+		val len = alias.length
+		if (name.length > len) {
+			val sep = name[len]
+			if (sep == ' ' || sep == '-' || sep == '_') return true
+		}
+		if (len >= 2) {
+			var allDigits = true
+			for (i in len until name.length) {
+				if (!name[i].isDigit()) { allDigits = false; break }
+			}
+			if (allDigits) return true
+			var allNonAscii = true
+			for (i in 0 until name.length) {
+				if (name[i].code <= 127) { allNonAscii = false; break }
+			}
+			if (allNonAscii) return true
+		}
+		return false
 	}
 
 	private fun sideOf(raw: String): Side =
