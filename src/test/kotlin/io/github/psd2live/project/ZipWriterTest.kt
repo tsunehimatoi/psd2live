@@ -48,18 +48,22 @@ class ZipWriterTest {
 
 	@Test fun moreEntriesThanTheClassicLimitReadBack() {
 		val file = temp.resolve("many.zip")
-		val count = 70_000
+		val count = 65_540
+		val filler = byteArrayOf('x'.code.toByte())
+		val fillerCrc = crc(filler)
+		val lastBytes = "${count - 1}".encodeToByteArray()
+		val lastCrc = crc(lastBytes)
 		FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { channel ->
 			val zip = ZipWriter(channel)
-			repeat(count) { i ->
-				val bytes = "$i".encodeToByteArray()
-				zip.add("e/$i", ZipWriter.STORED, crc(bytes), bytes.size.toLong(), ByteBuffer.wrap(bytes))
+			for (i in 0 until count - 1) {
+				zip.add("e/$i", ZipWriter.STORED, fillerCrc, 1L, ByteBuffer.wrap(filler))
 			}
+			zip.add("e/${count - 1}", ZipWriter.STORED, lastCrc, lastBytes.size.toLong(), ByteBuffer.wrap(lastBytes))
 			zip.finish()
 		}
 		ZipFile(file.toFile()).use { zip ->
 			assertEquals(count, zip.size())
-			assertEquals("69999", zip.getInputStream(zip.getEntry("e/69999")).readBytes().decodeToString())
+			assertEquals("${count - 1}", zip.getInputStream(zip.getEntry("e/${count - 1}")).readBytes().decodeToString())
 		}
 	}
 }

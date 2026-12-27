@@ -4,7 +4,6 @@ import io.github.psd2live.core.finish
 import kotlinx.coroutines.*
 import kotlin.test.*
 
-@org.junit.jupiter.api.Tag("integration")
 class WorkspacePersistenceCoordinatorTest {
     @Test fun cancellationSettlesEveryCoalescedReceiptAndFlushIgnoresOtherDestinations() = runBlocking<Unit> {
         val dispatcher = object : CoroutineDispatcher() {

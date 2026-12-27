@@ -36,7 +36,7 @@ class BakeStorageTest {
 		assertEquals(reference, PackedJson.decode(PackedJson.encode(reference)))
 	}
 
-	@Test fun theWorkingStoreKeepsEachBakeOnceAndLoadsOneObjectPerBake() {
+	@Test fun workingStoreAndSavedArchiveKeepEachBakeOnceAndReopenToTheSameRevisions() = runBlocking<Unit> {
 		val project = project(temp.resolve("a"))
 		val root = project.store.projectRoot(SyntheticProject.PROJECT)
 		val snapshots = Files.list(root.resolve("history/snapshots")).use { it.toList() }
@@ -49,10 +49,7 @@ class BakeStorageTest {
 		assertEquals(3, bakes.size)
 		assertSame(bakes[0], bakes[1], "revisions with one bake share it")
 		assertEquals(project.tree.selections().mapNotNull { it.snapshot.rigEdits.simEdits.singleOrNull()?.bake?.toJson() }, bakes.map { it.toJson() })
-	}
 
-	@Test fun aSavedProjectKeepsItsBakesAsFilesAndOpensToTheSameRevisions() = runBlocking<Unit> {
-		val project = project(temp.resolve("b"))
 		val saved = temp.resolve("baked.psd2live")
 		ProjectRepository(writeHeadCache = false, targetFormatVersion = ProjectFormatV2.VERSION).save(project.capture(), saved)
 		ZipFile(saved.toFile()).use { zip ->

@@ -17,10 +17,11 @@ import java.net.ServerSocket
 import java.nio.file.Path
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class AgentMcpAdaptivePortTest {
     @TempDir lateinit var temp: Path
 
-    @Test fun fallsBackToNextAvailablePortWithoutChangingPreferredSetting() {
+    @Test fun fallsBackToNextAvailablePortWithoutChangingPreferredSettingAndListsLiveInstances() = runBlocking {
         val blocker = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
         val occupiedPort = blocker.localPort
         val token = AgentMcpCredentials.generateToken()
@@ -32,9 +33,16 @@ class AgentMcpAdaptivePortTest {
         val presentation = HeadlessPresentation()
         val host = WorkspaceHost(presentation, temp.resolve("store"))
         presentation.attach(host)
-        val registry = AppInstanceRegistry(directory = temp.resolve("instances"), currentInstanceId = "gui-test-1")
-        registry.publish { it.copy(projectName = "Demo.psd2live") }
+        val registry = AppInstanceRegistry(directory = temp.resolve("instances"), currentInstanceId = "gui-self")
+        registry.publish {
+            it.copy(
+                projectId = "p1",
+                projectName = "ModelA.psd2live",
+                mcpProfile = "core",
+            )
+        }
         val controller = AgentMcpController(host, store = settingsStore, instanceRegistry = registry)
+        val operations = WorkspaceOperations(host, instanceRegistry = registry)
         try {
             val status = controller.start()
             val running = assertIs<AgentMcpStatus.Running>(status)
@@ -44,30 +52,9 @@ class AgentMcpAdaptivePortTest {
             // Preferred port in settings store must remain untouched.
             assertEquals(occupiedPort, saved.port)
             assertEquals(occupiedPort, controller.settings.value.port)
-        } finally {
-            controller.close()
-            registry.close()
-            host.close()
-            presentation.close()
-            blocker.close()
-        }
-    }
 
-    @Test fun workspaceListInstancesReturnsLiveRegistryEntries() = runBlocking {
-        val presentation = HeadlessPresentation()
-        val host = WorkspaceHost(presentation, temp.resolve("store2"))
-        presentation.attach(host)
-        val registry = AppInstanceRegistry(directory = temp.resolve("instances2"), currentInstanceId = "gui-self")
-        registry.publish {
-            it.copy(
-                projectId = "p1",
-                projectName = "ModelA.psd2live",
-                mcpEndpoint = "http://127.0.0.1:23871/mcp",
-                mcpProfile = "core",
-            )
-        }
-        val operations = WorkspaceOperations(host, instanceRegistry = registry)
-        try {
+            // Publish the resolved MCP endpoint to the instance registry and verify workspace_list_instances returns it.
+            registry.publish { it.copy(mcpEndpoint = running.connection.endpoint) }
             val output = operations.registry.invoke(
                 "workspace_list_instances",
                 JsonObject(emptyMap()),
@@ -80,12 +67,14 @@ class AgentMcpAdaptivePortTest {
             val first = list[0].jsonObject
             assertEquals("gui-self", first.getValue("instance_id").jsonPrimitive.content)
             assertEquals("ModelA.psd2live", first.getValue("project_name").jsonPrimitive.content)
-            assertEquals("http://127.0.0.1:23871/mcp", first.getValue("mcp_endpoint").jsonPrimitive.content)
+            assertEquals(running.connection.endpoint, first.getValue("mcp_endpoint").jsonPrimitive.content)
         } finally {
             operations.close()
+            controller.close()
             registry.close()
             host.close()
             presentation.close()
+            blocker.close()
         }
     }
 }

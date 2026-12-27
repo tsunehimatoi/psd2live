@@ -20,64 +20,70 @@ import kotlin.test.assertTrue
 
 @org.junit.jupiter.api.Tag("integration")
 class WorkspacePartitionModifierTest {
-    private suspend fun characterWithModifierRewrittenEyelash(): Pair<WorkspaceDocument, RigPreviewModel> {
-        data class Shape(val id: String, val tag: SemanticTag, val side: Side, val x: Int, val y: Int, val w: Int, val h: Int)
-        val shapes = listOf(
-            Shape("iris-left", SemanticTag.IRIDES, Side.LEFT, 42, 23, 6, 8),
-            Shape("iris-right", SemanticTag.IRIDES, Side.RIGHT, 16, 23, 6, 8),
-            Shape("white-left", SemanticTag.EYEWHITE, Side.LEFT, 38, 22, 14, 10),
-            Shape("white-right", SemanticTag.EYEWHITE, Side.RIGHT, 12, 22, 14, 10),
-            Shape("lash-left", SemanticTag.EYELASH, Side.LEFT, 38, 19, 14, 3),
-            // Two disconnected lash islands (upper + lower) on the right eye.
-            Shape("lash-right", SemanticTag.EYELASH, Side.RIGHT, 10, 18, 18, 18),
-            Shape("brow-left", SemanticTag.EYEBROW, Side.LEFT, 38, 13, 14, 2),
-            Shape("brow-right", SemanticTag.EYEBROW, Side.RIGHT, 12, 13, 14, 2),
-            Shape("face", SemanticTag.FACE, Side.NONE, 8, 8, 48, 52),
-        )
-        val art = WorkspaceSourceArt(64, 80, shapes.mapIndexed { index, shape ->
-            val rgba = ByteArray(shape.w * shape.h * 4)
-            for (y in 0 until shape.h) for (x in 0 until shape.w) {
-                val filled = if (shape.id != "lash-right") true
-                else (y in 0..2 && x in 1..16) || (y in 15..17 && x in 3..14)
-                if (filled) for (c in 0..3) rgba[(y * shape.w + x) * 4 + c] = -1
+    companion object {
+        private val sharedRewritten: Pair<WorkspaceDocument, RigPreviewModel> by lazy {
+            runBlocking {
+                data class Shape(val id: String, val tag: SemanticTag, val side: Side, val x: Int, val y: Int, val w: Int, val h: Int)
+                val shapes = listOf(
+                    Shape("iris-left", SemanticTag.IRIDES, Side.LEFT, 42, 23, 6, 8),
+                    Shape("iris-right", SemanticTag.IRIDES, Side.RIGHT, 16, 23, 6, 8),
+                    Shape("white-left", SemanticTag.EYEWHITE, Side.LEFT, 38, 22, 14, 10),
+                    Shape("white-right", SemanticTag.EYEWHITE, Side.RIGHT, 12, 22, 14, 10),
+                    Shape("lash-left", SemanticTag.EYELASH, Side.LEFT, 38, 19, 14, 3),
+                    // Two disconnected lash islands (upper + lower) on the right eye.
+                    Shape("lash-right", SemanticTag.EYELASH, Side.RIGHT, 10, 18, 18, 18),
+                    Shape("brow-left", SemanticTag.EYEBROW, Side.LEFT, 38, 13, 14, 2),
+                    Shape("brow-right", SemanticTag.EYEBROW, Side.RIGHT, 12, 13, 14, 2),
+                    Shape("face", SemanticTag.FACE, Side.NONE, 8, 8, 48, 52),
+                )
+                val art = WorkspaceSourceArt(64, 80, shapes.mapIndexed { index, shape ->
+                    val rgba = ByteArray(shape.w * shape.h * 4)
+                    for (y in 0 until shape.h) for (x in 0 until shape.w) {
+                        val filled = if (shape.id != "lash-right") true
+                        else (y in 0..2 && x in 1..16) || (y in 15..17 && x in 3..14)
+                        if (filled) for (c in 0..3) rgba[(y * shape.w + x) * 4 + c] = -1
+                    }
+                    WorkspaceSourceLayer(
+                        LayerId(shape.id), shape.id, "", SourceLayerKind.Raster, true, index,
+                        LayerBounds(shape.x, shape.y, shape.w, shape.h), 1f, false, LayerBlend.Normal, ChannelMask.ALL,
+                        LayerRaster(shape.w, shape.h, rgba), null, null, false,
+                    )
+                }, emptyList())
+                val config = PipelineConfig(
+                    atlasSize = 128, meshSpacing = 3, generatePhysics = false,
+                    rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()),
+                )
+                val imported = WorkspaceDocument(
+                    art, emptyMap(), emptySet(),
+                    shapes.associate { shape -> shape.id to LayerClassificationOverride(LayerType.PRESET, shape.tag, shape.side) },
+                    emptyMap(), config.rigEdits, WorkspaceSettingsCodec.encode(config),
+                )
+                val builder = WorkspacePreviewBuilder()
+                val initial = builder.build(imported)
+                val initialized = WorkspaceModifierEdits.apply(
+                    WorkspaceDocumentOperation("modifier_initialize", buildJsonObject { put("modifiers", "recommended") }),
+                    imported, initial,
+                ).let { doc ->
+                    // Drop lash-right's solidified seed so the authored mesh stays coarse while eye/fitted rewrites its topology.
+                    doc.copy(rigEdits = doc.rigEdits.copy(meshSeeds = doc.rigEdits.meshSeeds - "lash-right"))
+                }
+                val evaluated = builder.build(initialized, initial)
+                val authoredMesh = requireNotNull(evaluated.authored.rig.puppet.drawables.single {
+                    evaluated.authored.rig.ownLayerIdByDrawableId[it.id.raw] == "lash-right"
+                }.mesh)
+                val evaluatedMesh = requireNotNull(evaluated.rig.puppet.drawables.single {
+                    evaluated.rig.ownLayerIdByDrawableId[it.id.raw] == "lash-right"
+                }.mesh)
+                assertNotEquals(
+                    authoredMesh.vertexCount, evaluatedMesh.vertexCount,
+                    "Test setup requires an active modifier that rewrites lash-right topology",
+                )
+                initialized to evaluated
             }
-            WorkspaceSourceLayer(
-                LayerId(shape.id), shape.id, "", SourceLayerKind.Raster, true, index,
-                LayerBounds(shape.x, shape.y, shape.w, shape.h), 1f, false, LayerBlend.Normal, ChannelMask.ALL,
-                LayerRaster(shape.w, shape.h, rgba), null, null, false,
-            )
-        }, emptyList())
-        val config = PipelineConfig(
-            atlasSize = 128, meshSpacing = 3, generatePhysics = false,
-            rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()),
-        )
-        val imported = WorkspaceDocument(
-            art, emptyMap(), emptySet(),
-            shapes.associate { shape -> shape.id to LayerClassificationOverride(LayerType.PRESET, shape.tag, shape.side) },
-            emptyMap(), config.rigEdits, WorkspaceSettingsCodec.encode(config),
-        )
-        val builder = WorkspacePreviewBuilder()
-        val initial = builder.build(imported)
-        val initialized = WorkspaceModifierEdits.apply(
-            WorkspaceDocumentOperation("modifier_initialize", buildJsonObject { put("modifiers", "recommended") }),
-            imported, initial,
-        ).let { doc ->
-            // Drop lash-right's solidified seed so the authored mesh stays coarse while eye/fitted rewrites its topology.
-            doc.copy(rigEdits = doc.rigEdits.copy(meshSeeds = doc.rigEdits.meshSeeds - "lash-right"))
         }
-        val evaluated = builder.build(initialized, initial)
-        val authoredMesh = requireNotNull(evaluated.authored.rig.puppet.drawables.single {
-            evaluated.authored.rig.ownLayerIdByDrawableId[it.id.raw] == "lash-right"
-        }.mesh)
-        val evaluatedMesh = requireNotNull(evaluated.rig.puppet.drawables.single {
-            evaluated.rig.ownLayerIdByDrawableId[it.id.raw] == "lash-right"
-        }.mesh)
-        assertNotEquals(
-            authoredMesh.vertexCount, evaluatedMesh.vertexCount,
-            "Test setup requires an active modifier that rewrites lash-right topology",
-        )
-        return initialized to evaluated
     }
+
+    private fun characterWithModifierRewrittenEyelash(): Pair<WorkspaceDocument, RigPreviewModel> = sharedRewritten
 
     @Test fun sourceSplitComponentsUsesAuthoredTopologyWhenModifierRewritesMesh(): Unit = runBlocking {
         val (document, model) = characterWithModifierRewrittenEyelash()

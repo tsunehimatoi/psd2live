@@ -49,6 +49,99 @@ class ProjectMigrationContractTest {
 	@TempDir
 	lateinit var temp: Path
 
+	companion object {
+		private val sharedV2: Pair<SyntheticProject, Path> by lazy {
+			val root = Files.createTempDirectory("v2-migration-shared-")
+			root.toFile().deleteOnExit()
+			val target = root.resolve("v2-all-schemas.psd2live")
+			val project = runBlocking { buildLegacyV2AllSchemasArchive(root, target) }
+			project to target
+		}
+
+		private suspend fun buildLegacyV2AllSchemasArchive(root: Path, target: Path): SyntheticProject {
+			val project = SyntheticProject(root.resolve("v2-src"), layers = 2, size = 8, revisions = 1)
+			val baseDoc = project.tree.head().snapshot
+
+			// Rev 2 (REVISION_SCHEMA = 1, basic edits + hitAreas -> NODE_SCHEMA_HIT_AREAS = 5)
+			val docRev1 = baseDoc.copy(
+				rigEdits = baseDoc.rigEdits.copy(
+					hitAreas = listOf(RigHitArea("HitAreaHead", "Head", listOf("layer-0"))),
+				)
+			)
+			val rev1Id = WorkspaceRevisions.of(docRev1)
+			project.tree.commit(project.tree.head().node.id, docRev1, rev1Id, rev1Id, "v2 schema 1+hitAreas", "user")
+
+			// Rev 3 (REVISION_SCHEMA = 2: large journal payload >= 512 chars + newer plain schema via textureOverrides)
+			val largeEntry = buildJsonObject {
+				put("op", "vertex_edit")
+				put("payload", "x".repeat(700))
+			}
+			val docRev2 = docRev1.copy(
+				settings = buildJsonObject { putJsonObject("atlas") { put("size", 1024) } },
+				rigEdits = docRev1.rigEdits.copy(
+					authoringJournal = listOf(
+						largeEntry,
+						buildJsonObject { put("op", "generated_override"); put("id", "ov-1") },
+					),
+				),
+			)
+			val rev2Id = WorkspaceRevisions.of(docRev2)
+			project.tree.commit(project.tree.head().node.id, docRev2, rev2Id, rev2Id, "v2 schema 2 payloads", "user")
+
+			// Rev 4 (REVISION_SCHEMA = 3: modifierStack (NODE_SCHEMA 6) + motion clips with events/ranges/sources (NODE_SCHEMA 5..8))
+			val stack = RigModifierStack().add("physics", 1, listOf(ModifierTarget("mesh", "body")), id = "mod-1")
+			val clip = MotionClip(
+				id = "wave",
+				name = "Wave",
+				events = listOf(MotionEvent(0.5f, "peak")),
+				fileStem = "wave_file",
+				capturedRanges = mapOf("ParamAngleX" to MotionParameterRange(-10f, 10f)),
+			)
+			val docRev3 = docRev2.copy(
+				rigEdits = docRev2.rigEdits.copy(
+					modifierStack = stack.toJson(),
+					motionClips = listOf(clip),
+					motionSources = mapOf("custom" to buildJsonObject { put("source", "encoded") }),
+				),
+			)
+			val rev3Id = WorkspaceRevisions.of(docRev3)
+			project.tree.commit(project.tree.head().node.id, docRev3, rev3Id, rev3Id, "v2 schema 6..8", "user")
+
+			// Rev 5 (REVISION_SCHEMA = 4: external simulation bake in document/bakes/*.bin)
+			val docRev4 = docRev3.copy(
+				rigEdits = docRev3.rigEdits.copy(
+					simEdits = listOf(RigSimEdit("sim-v2", "Ribbon", SimKind.CLOTH, listOf("mesh"), bake = makeSharedBake(9))),
+				),
+			)
+			val rev4Id = WorkspaceRevisions.of(docRev4)
+			project.tree.commit(project.tree.head().node.id, docRev4, rev4Id, rev4Id, "v2 schema 4 bakes", "user")
+
+			project.store.persistHistory(SyntheticProject.PROJECT, project.tree.state())
+			ProjectRepository(writeHeadCache = false, targetFormatVersion = ProjectFormatV2.VERSION).save(project.capture(), target)
+			return project
+		}
+
+		private fun makeSharedBake(seed: Int): SimBakeResult {
+			val random = Random(seed)
+			val keys = floatArrayOf(-30f, 0f, 30f)
+			val offsets = mapOf("mesh" to List(keys.size) { FloatArray(64) { if (it % 4 == 0) 0f else random.nextFloat() * seed } })
+			return SimBakeResult.fromJson(
+				SimBakeResult(
+					"fp$seed",
+					mapOf("mesh" to 32),
+					emptyList(),
+					listOf(SimBakedMode(SimBakedAxis("ParamSim", keys, offsets), 12f, 0.5f)),
+				).toJson()
+			)
+		}
+	}
+
+	private fun copyLegacyV2Archive(target: Path): SyntheticProject {
+		val (project, source) = sharedV2
+		Files.copy(source, target)
+		return project
+	}
+
 	private fun createLegacyV1Archive(target: Path): SyntheticProject {
 		val project = SyntheticProject(temp.resolve("v1-src"), layers = 2, size = 8, revisions = 1)
 		val rootDoc = project.tree.head().snapshot
@@ -58,7 +151,7 @@ class ProjectMigrationContractTest {
 			if (i == 5) buildJsonObject { put("op", "generated_override"); put("step", i) }
 			else buildJsonObject { put("op", "mesh_edit"); put("step", i) }
 		}
-		val bake = makeBake(7)
+		val bake = makeSharedBake(7)
 		val sim = RigSimEdit("sim1", "Hair", SimKind.CLOTH, listOf("mesh"), bake = bake)
 		val edited = rootDoc.copy(
 			rigEdits = rootDoc.rigEdits.copy(
@@ -89,69 +182,6 @@ class ProjectMigrationContractTest {
 		Files.write(staging.resolve("source/original.psd"), io.github.psd2live.codec.psd.PsdWriter.write(rootDoc.source))
 		ProjectArchive.writeJson(staging.resolve("workspace.json"), JsonObject(emptyMap()))
 		ProjectArchive.write(staging, target, SyntheticProject.PROJECT, version = 1)
-		return project
-	}
-
-	private suspend fun createLegacyV2AllSchemasArchive(target: Path): SyntheticProject {
-		val project = SyntheticProject(temp.resolve("v2-src"), layers = 2, size = 8, revisions = 1)
-		val baseDoc = project.tree.head().snapshot
-
-		// Rev 2 (REVISION_SCHEMA = 1, basic edits + hitAreas -> NODE_SCHEMA_HIT_AREAS = 5)
-		val docRev1 = baseDoc.copy(
-			rigEdits = baseDoc.rigEdits.copy(
-				hitAreas = listOf(RigHitArea("HitAreaHead", "Head", listOf("layer-0"))),
-			)
-		)
-		val rev1Id = WorkspaceRevisions.of(docRev1)
-		project.tree.commit(project.tree.head().node.id, docRev1, rev1Id, rev1Id, "v2 schema 1+hitAreas", "user")
-
-		// Rev 3 (REVISION_SCHEMA = 2: large journal payload >= 512 chars + newer plain schema via textureOverrides)
-		val largeEntry = buildJsonObject {
-			put("op", "vertex_edit")
-			put("payload", "x".repeat(700))
-		}
-		val docRev2 = docRev1.copy(
-			settings = buildJsonObject { putJsonObject("atlas") { put("size", 1024) } },
-			rigEdits = docRev1.rigEdits.copy(
-				authoringJournal = listOf(
-					largeEntry,
-					buildJsonObject { put("op", "generated_override"); put("id", "ov-1") },
-				),
-			),
-		)
-		val rev2Id = WorkspaceRevisions.of(docRev2)
-		project.tree.commit(project.tree.head().node.id, docRev2, rev2Id, rev2Id, "v2 schema 2 payloads", "user")
-
-		// Rev 4 (REVISION_SCHEMA = 3: modifierStack (NODE_SCHEMA 6) + motion clips with events/ranges/sources (NODE_SCHEMA 5..8))
-		val stack = RigModifierStack().add("physics", 1, listOf(ModifierTarget("mesh", "body")), id = "mod-1")
-		val clip = MotionClip(
-			id = "wave",
-			name = "Wave",
-			events = listOf(MotionEvent(0.5f, "peak")),
-			fileStem = "wave_file",
-			capturedRanges = mapOf("ParamAngleX" to MotionParameterRange(-10f, 10f)),
-		)
-		val docRev3 = docRev2.copy(
-			rigEdits = docRev2.rigEdits.copy(
-				modifierStack = stack.toJson(),
-				motionClips = listOf(clip),
-				motionSources = mapOf("custom" to buildJsonObject { put("source", "encoded") }),
-			),
-		)
-		val rev3Id = WorkspaceRevisions.of(docRev3)
-		project.tree.commit(project.tree.head().node.id, docRev3, rev3Id, rev3Id, "v2 schema 6..8", "user")
-
-		// Rev 5 (REVISION_SCHEMA = 4: external simulation bake in document/bakes/*.bin)
-		val docRev4 = docRev3.copy(
-			rigEdits = docRev3.rigEdits.copy(
-				simEdits = listOf(RigSimEdit("sim-v2", "Ribbon", SimKind.CLOTH, listOf("mesh"), bake = makeBake(9))),
-			),
-		)
-		val rev4Id = WorkspaceRevisions.of(docRev4)
-		project.tree.commit(project.tree.head().node.id, docRev4, rev4Id, rev4Id, "v2 schema 4 bakes", "user")
-
-		project.store.persistHistory(SyntheticProject.PROJECT, project.tree.state())
-		ProjectRepository(writeHeadCache = false, targetFormatVersion = ProjectFormatV2.VERSION).save(project.capture(), target)
 		return project
 	}
 
@@ -189,7 +219,7 @@ class ProjectMigrationContractTest {
 	@Test
 	fun migratesLegacyV2CoveringAllSchemasWithBothBackupAndCleanupModes() = runBlocking<Unit> {
 		val v2BackupFile = temp.resolve("legacy-two-keep.psd2live")
-		val originalProject = createLegacyV2AllSchemasArchive(v2BackupFile)
+		val originalProject = copyLegacyV2Archive(v2BackupFile)
 		val v2CleanupFile = temp.resolve("legacy-two-clean.psd2live")
 		Files.copy(v2BackupFile, v2CleanupFile)
 
@@ -236,7 +266,7 @@ class ProjectMigrationContractTest {
 	@Test
 	fun cancelledOrFailedMigrationLeavesOriginalUntouched() = runBlocking<Unit> {
 		val v2File = temp.resolve("untouched.psd2live")
-		createLegacyV2AllSchemasArchive(v2File)
+		copyLegacyV2Archive(v2File)
 		val beforeBytes = Files.readAllBytes(v2File)
 
 		assertFailsWith<CancellationException> {
@@ -258,7 +288,7 @@ class ProjectMigrationContractTest {
 	@Test
 	fun repositoryOpenWithMigratePolicyUpgradesOnOpen() = runBlocking<Unit> {
 		val v2File = temp.resolve("open-migrate.psd2live")
-		val original = createLegacyV2AllSchemasArchive(v2File)
+		val original = copyLegacyV2Archive(v2File)
 
 		ProjectRepository().open(
 			path = v2File,
@@ -271,17 +301,4 @@ class ProjectMigrationContractTest {
 		assertTrue(Files.isRegularFile(temp.resolve("open-migrate.v2.psd2live")))
 	}
 
-	private fun makeBake(seed: Int): SimBakeResult {
-		val random = Random(seed)
-		val keys = floatArrayOf(-30f, 0f, 30f)
-		val offsets = mapOf("mesh" to List(keys.size) { FloatArray(64) { if (it % 4 == 0) 0f else random.nextFloat() * seed } })
-		return SimBakeResult.fromJson(
-			SimBakeResult(
-				"fp$seed",
-				mapOf("mesh" to 32),
-				emptyList(),
-				listOf(SimBakedMode(SimBakedAxis("ParamSim", keys, offsets), 12f, 0.5f)),
-			).toJson()
-		)
-	}
 }

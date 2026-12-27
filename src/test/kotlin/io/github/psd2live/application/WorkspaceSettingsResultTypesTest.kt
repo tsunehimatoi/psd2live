@@ -13,7 +13,6 @@ import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-@org.junit.jupiter.api.Tag("integration")
 class WorkspaceSettingsResultTypesTest {
     @Test
     fun settingsInspectionAcceptsBothSavedMeshGenerationVersions() {

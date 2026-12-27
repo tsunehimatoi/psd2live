@@ -13,12 +13,12 @@ import kotlin.test.*
 @org.junit.jupiter.api.Tag("integration")
 class WorkspaceDocumentBatchTest {
 
-    private fun writePng(dir: java.nio.file.Path, name: String, width: Int = 64, height: Int = 64, color: Color = Color(0x55, 0x88, 0xCC, 0xFF)): String {
+    private fun writePng(dir: java.nio.file.Path, name: String, width: Int = 24, height: Int = 24, color: Color = Color(0x55, 0x88, 0xCC, 0xFF)): String {
         val file = dir.resolve(name)
         val img = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
         val g = img.createGraphics()
         g.color = color
-        g.fillOval(8, 8, width - 16, height - 16)
+        g.fillOval(3, 3, width - 6, height - 6)
         g.dispose()
         ImageIO.write(img, "png", file.toFile())
         return file.toAbsolutePath().toString()
@@ -31,14 +31,14 @@ class WorkspaceDocumentBatchTest {
                 put("op", "create_artwork")
                 putJsonObject("request") {
                     put("state", host.snapshot().state)
-                    put("width", 128)
-                    put("height", 128)
+                    put("width", 48)
+                    put("height", 48)
                     putJsonArray("layers") {
                         addJsonObject {
                             put("name", "Face")
                             put("path", png)
-                            put("x", 32)
-                            put("y", 32)
+                            put("x", 12)
+                            put("y", 12)
                         }
                     }
                 }
@@ -62,7 +62,7 @@ class WorkspaceDocumentBatchTest {
     }
 
     @Test
-    fun batchVariableAliasAndStepsRefResolveToLiteralJournalEntries() = runBlocking {
+    fun batchDryRunRollbackAndVariableAliasesWorkEndToEndAndReplayAcrossReopen() = runBlocking {
         val temp = Files.createTempDirectory("batch-vars-")
         try {
             HeadlessPresentation().use { presentation ->
@@ -71,7 +71,135 @@ class WorkspaceDocumentBatchTest {
                     WorkspaceOperations(host, captureDirectory = temp.resolve("captures")).use { operations ->
                         val catalog = AgentToolCatalog(operations.registry, host, AgentToolProfile.CORE)
                         val (initialState, layerId) = createArtworkProject(host, catalog, temp)
+                        val headBefore = host.snapshot().historyHeadNodeId
 
+                        // 1. Dry-run validates and reports step results without mutating workspace or history.
+                        val dryCall = catalog.tools.getValue("workspace_apply_edits").handler(
+                            buildJsonObject {
+                                putJsonObject("request") {
+                                    put("state", initialState)
+                                    put("dry_run", true)
+                                    putJsonArray("edits") {
+                                        addJsonObject {
+                                            put("as", "p")
+                                            put("operation", "parameter_create")
+                                            putJsonObject("request") {
+                                                put("parameter_id", "ParamDryRunOnly")
+                                                put("name", "Dry Run")
+                                                put("min", 0.0)
+                                                put("max", 1.0)
+                                                put("default", 0.0)
+                                            }
+                                        }
+                                        addJsonObject {
+                                            put("operation", "parameter_update")
+                                            putJsonObject("request") {
+                                                put("parameter_id", "\$p.id")
+                                                put("name", "Dry Run Updated")
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                        assertNotEquals(true, dryCall.isError, "Dry run failed: ${dryCall.structuredContent}")
+                        val dryJob = dryCall.structuredContent!!.getValue("data").jsonObject
+                        assertEquals("completed", dryJob.getValue("status").jsonPrimitive.content, "Job failed: $dryJob")
+                        val dryResult = dryJob.getValue("result").jsonObject
+                        assertEquals(true, dryResult.getValue("dry_run").jsonPrimitive.boolean)
+                        assertEquals(false, dryResult.getValue("applied").jsonPrimitive.boolean)
+                        assertEquals(true, dryResult.getValue("would_change").jsonPrimitive.boolean)
+                        assertEquals(initialState, dryResult.getValue("state").jsonPrimitive.content)
+                        assertEquals(initialState, dryResult.getValue("previous_state").jsonPrimitive.content)
+                        assertTrue("parameter:ParamDryRunOnly" in dryResult.getValue("created").jsonArray.map { it.jsonPrimitive.content })
+                        assertEquals(2, dryResult.getValue("step_results").jsonArray.size)
+                        assertEquals(initialState, host.snapshot().state)
+                        assertEquals(headBefore, host.snapshot().historyHeadNodeId)
+                        assertTrue(host.snapshot().parameters.none { it.id == "ParamDryRunOnly" })
+
+                        // 2a. Unknown alias reference in step 1 rolls back step 0 atomically.
+                        val refFailure = catalog.tools.getValue("workspace_apply_edits").handler(
+                            buildJsonObject {
+                                putJsonObject("request") {
+                                    put("state", initialState)
+                                    putJsonArray("edits") {
+                                        addJsonObject {
+                                            put("as", "p1")
+                                            put("operation", "parameter_create")
+                                            putJsonObject("request") {
+                                                put("parameter_id", "ParamShouldRollback1")
+                                                put("name", "Rollback 1")
+                                                put("min", -1.0)
+                                                put("max", 1.0)
+                                                put("default", 0.0)
+                                            }
+                                        }
+                                        addJsonObject {
+                                            put("as", "bad_ref")
+                                            put("operation", "parameter_update")
+                                            putJsonObject("request") {
+                                                put("parameter_id", "\$missing.id")
+                                                put("name", "Never")
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                        val refJob = refFailure.structuredContent!!.getValue("data").jsonObject
+                        assertEquals("failed", refJob.getValue("status").jsonPrimitive.content)
+                        val refError = refJob.getValue("error").jsonObject
+                        assertEquals(true, refError.getValue("rolled_back").jsonPrimitive.boolean)
+                        val failedStep1 = refError.getValue("failed_step").jsonObject
+                        assertEquals(1, failedStep1.getValue("index").jsonPrimitive.int)
+                        assertEquals("bad_ref", failedStep1.getValue("as").jsonPrimitive.content)
+                        assertEquals("parameter_update", failedStep1.getValue("operation").jsonPrimitive.content)
+                        assertEquals("parameter_id", failedStep1.getValue("field").jsonPrimitive.content)
+                        assertEquals(initialState, host.snapshot().state)
+                        assertEquals(headBefore, host.snapshot().historyHeadNodeId)
+                        assertTrue(host.snapshot().parameters.none { it.id == "ParamShouldRollback1" })
+
+                        // 2b. Domain failure (missing parameter delete) in step 1 rolls back step 0 atomically.
+                        val domainFailure = catalog.tools.getValue("workspace_apply_edits").handler(
+                            buildJsonObject {
+                                putJsonObject("request") {
+                                    put("state", initialState)
+                                    putJsonArray("edits") {
+                                        addJsonObject {
+                                            put("as", "p2")
+                                            put("operation", "parameter_create")
+                                            putJsonObject("request") {
+                                                put("parameter_id", "ParamShouldRollback2")
+                                                put("name", "Rollback 2")
+                                                put("min", -1.0)
+                                                put("max", 1.0)
+                                                put("default", 0.0)
+                                            }
+                                        }
+                                        addJsonObject {
+                                            put("as", "del_missing")
+                                            put("operation", "parameter_delete")
+                                            putJsonObject("request") {
+                                                put("parameter_id", "ParamDoesNotExist")
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                        val domainJob = domainFailure.structuredContent!!.getValue("data").jsonObject
+                        assertEquals("failed", domainJob.getValue("status").jsonPrimitive.content)
+                        val domainError = domainJob.getValue("error").jsonObject
+                        assertEquals(true, domainError.getValue("rolled_back").jsonPrimitive.boolean)
+                        val failedStep2 = domainError.getValue("failed_step").jsonObject
+                        assertEquals(1, failedStep2.getValue("index").jsonPrimitive.int)
+                        assertEquals("del_missing", failedStep2.getValue("as").jsonPrimitive.content)
+                        assertEquals("parameter_delete", failedStep2.getValue("operation").jsonPrimitive.content)
+                        assertEquals(initialState, host.snapshot().state)
+                        assertEquals(headBefore, host.snapshot().historyHeadNodeId)
+                        assertTrue(host.snapshot().parameters.none { it.id == "ParamShouldRollback2" })
+
+                        // 3. Variable alias & $steps[0] refs resolve to literal journal entries and replay across save/reopen.
                         val batchCall = catalog.tools.getValue("workspace_apply_edits").handler(
                             buildJsonObject {
                                 putJsonObject("request") {
@@ -185,176 +313,6 @@ class WorkspaceDocumentBatchTest {
                         assertNotNull(updatedParam)
                         assertEquals("Batch Var Updated", updatedParam.name)
                         assertEquals(2.0f, updatedParam.max)
-                    }
-                }
-            }
-        } finally {
-            temp.toFile().deleteRecursively()
-        }
-    }
-
-    @Test
-    fun batchDryRunValidatesAndReportsStepResultsWithoutCommitting() = runBlocking {
-        val temp = Files.createTempDirectory("batch-dryrun-")
-        try {
-            HeadlessPresentation().use { presentation ->
-                WorkspaceHost(presentation, temp.resolve("store")).use { host ->
-                    presentation.attach(host)
-                    WorkspaceOperations(host, captureDirectory = temp.resolve("captures")).use { operations ->
-                        val catalog = AgentToolCatalog(operations.registry, host, AgentToolProfile.CORE)
-                        val (initialState, _) = createArtworkProject(host, catalog, temp)
-                        val headBefore = host.snapshot().historyHeadNodeId
-
-                        val dryCall = catalog.tools.getValue("workspace_apply_edits").handler(
-                            buildJsonObject {
-                                putJsonObject("request") {
-                                    put("state", initialState)
-                                    put("dry_run", true)
-                                    putJsonArray("edits") {
-                                        addJsonObject {
-                                            put("as", "p")
-                                            put("operation", "parameter_create")
-                                            putJsonObject("request") {
-                                                put("parameter_id", "ParamDryRunOnly")
-                                                put("name", "Dry Run")
-                                                put("min", 0.0)
-                                                put("max", 1.0)
-                                                put("default", 0.0)
-                                            }
-                                        }
-                                        addJsonObject {
-                                            put("operation", "parameter_update")
-                                            putJsonObject("request") {
-                                                put("parameter_id", "\$p.id")
-                                                put("name", "Dry Run Updated")
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                        )
-
-                        assertNotEquals(true, dryCall.isError, "Dry run failed: ${dryCall.structuredContent}")
-                        val job = dryCall.structuredContent!!.getValue("data").jsonObject
-                        assertEquals("completed", job.getValue("status").jsonPrimitive.content, "Job failed: $job")
-                        val result = job.getValue("result").jsonObject
-
-                        assertEquals(true, result.getValue("dry_run").jsonPrimitive.boolean)
-                        assertEquals(false, result.getValue("applied").jsonPrimitive.boolean)
-                        assertEquals(true, result.getValue("would_change").jsonPrimitive.boolean)
-                        assertEquals(initialState, result.getValue("state").jsonPrimitive.content)
-                        assertEquals(initialState, result.getValue("previous_state").jsonPrimitive.content)
-                        assertTrue("parameter:ParamDryRunOnly" in result.getValue("created").jsonArray.map { it.jsonPrimitive.content })
-                        assertEquals(2, result.getValue("step_results").jsonArray.size)
-
-                        // Workspace state and history head must remain completely unchanged.
-                        assertEquals(initialState, host.snapshot().state)
-                        assertEquals(headBefore, host.snapshot().historyHeadNodeId)
-                        assertTrue(host.snapshot().parameters.none { it.id == "ParamDryRunOnly" })
-                    }
-                }
-            }
-        } finally {
-            temp.toFile().deleteRecursively()
-        }
-    }
-
-    @Test
-    fun batchFailureReportsFailedStepAndRollsBackAtomically() = runBlocking {
-        val temp = Files.createTempDirectory("batch-rollback-")
-        try {
-            HeadlessPresentation().use { presentation ->
-                WorkspaceHost(presentation, temp.resolve("store")).use { host ->
-                    presentation.attach(host)
-                    WorkspaceOperations(host, captureDirectory = temp.resolve("captures")).use { operations ->
-                        val catalog = AgentToolCatalog(operations.registry, host, AgentToolProfile.CORE)
-                        val (initialState, _) = createArtworkProject(host, catalog, temp)
-                        val headBefore = host.snapshot().historyHeadNodeId
-
-                        // Case 1: Forward / unknown alias reference in step 1 rolls back step 0.
-                        val refFailure = catalog.tools.getValue("workspace_apply_edits").handler(
-                            buildJsonObject {
-                                putJsonObject("request") {
-                                    put("state", initialState)
-                                    putJsonArray("edits") {
-                                        addJsonObject {
-                                            put("as", "p1")
-                                            put("operation", "parameter_create")
-                                            putJsonObject("request") {
-                                                put("parameter_id", "ParamShouldRollback1")
-                                                put("name", "Rollback 1")
-                                                put("min", -1.0)
-                                                put("max", 1.0)
-                                                put("default", 0.0)
-                                            }
-                                        }
-                                        addJsonObject {
-                                            put("as", "bad_ref")
-                                            put("operation", "parameter_update")
-                                            putJsonObject("request") {
-                                                put("parameter_id", "\$missing.id")
-                                                put("name", "Never")
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                        )
-                        val refJob = refFailure.structuredContent!!.getValue("data").jsonObject
-                        assertEquals("failed", refJob.getValue("status").jsonPrimitive.content)
-                        val refError = refJob.getValue("error").jsonObject
-                        assertEquals(true, refError.getValue("rolled_back").jsonPrimitive.boolean)
-                        val failedStep1 = refError.getValue("failed_step").jsonObject
-                        assertEquals(1, failedStep1.getValue("index").jsonPrimitive.int)
-                        assertEquals("bad_ref", failedStep1.getValue("as").jsonPrimitive.content)
-                        assertEquals("parameter_update", failedStep1.getValue("operation").jsonPrimitive.content)
-                        assertEquals("parameter_id", failedStep1.getValue("field").jsonPrimitive.content)
-
-                        // State and history must be untouched.
-                        assertEquals(initialState, host.snapshot().state)
-                        assertEquals(headBefore, host.snapshot().historyHeadNodeId)
-                        assertTrue(host.snapshot().parameters.none { it.id == "ParamShouldRollback1" })
-
-                        // Case 2: Domain refusal (missing parameter delete) in step 1 rolls back step 0.
-                        val domainFailure = catalog.tools.getValue("workspace_apply_edits").handler(
-                            buildJsonObject {
-                                putJsonObject("request") {
-                                    put("state", initialState)
-                                    putJsonArray("edits") {
-                                        addJsonObject {
-                                            put("as", "p2")
-                                            put("operation", "parameter_create")
-                                            putJsonObject("request") {
-                                                put("parameter_id", "ParamShouldRollback2")
-                                                put("name", "Rollback 2")
-                                                put("min", -1.0)
-                                                put("max", 1.0)
-                                                put("default", 0.0)
-                                            }
-                                        }
-                                        addJsonObject {
-                                            put("as", "del_missing")
-                                            put("operation", "parameter_delete")
-                                            putJsonObject("request") {
-                                                put("parameter_id", "ParamDoesNotExist")
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                        )
-                        val domainJob = domainFailure.structuredContent!!.getValue("data").jsonObject
-                        assertEquals("failed", domainJob.getValue("status").jsonPrimitive.content)
-                        val domainError = domainJob.getValue("error").jsonObject
-                        assertEquals(true, domainError.getValue("rolled_back").jsonPrimitive.boolean)
-                        val failedStep2 = domainError.getValue("failed_step").jsonObject
-                        assertEquals(1, failedStep2.getValue("index").jsonPrimitive.int)
-                        assertEquals("del_missing", failedStep2.getValue("as").jsonPrimitive.content)
-                        assertEquals("parameter_delete", failedStep2.getValue("operation").jsonPrimitive.content)
-
-                        assertEquals(initialState, host.snapshot().state)
-                        assertEquals(headBefore, host.snapshot().historyHeadNodeId)
-                        assertTrue(host.snapshot().parameters.none { it.id == "ParamShouldRollback2" })
                     }
                 }
             }

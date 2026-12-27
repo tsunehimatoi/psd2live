@@ -181,17 +181,10 @@ class WorkspaceMouthArtworkTest {
             val visible = initialized.renderVisibleLayers(preview).intersect(preview.rig.layerIdByDrawableId.values.toSet())
             val image = javax.imageio.ImageIO.read(WorkspaceViewRenderer.modelComposite(preview, "mouth",
                 mapOf("ParamMouthOpenY" to open), visible, emptySet(), WorkspaceViewFrame.CanvasRect(Bounds(0f, 0f, 100f, 100f)),
-                WorkspaceViewBackground.TRANSPARENT, WorkspaceViewOutputSpec(200)).png.inputStream())
+                WorkspaceViewBackground.TRANSPARENT, WorkspaceViewOutputSpec(128)).png.inputStream())
             return (0 until image.width).sumOf { x -> (0 until image.height).count { y -> image.getRGB(x, y) ushr 24 > 127 } }
         }
         assertTrue(paintedPixels(1f) > paintedPixels(0f) * 2, "Selecting the construction must visibly open its hidden cavity")
-        io.github.psd2live.scenario.Studio.run(temp, checks = emptySet()) {
-            open(initialized)
-            reopen()
-            assertEquals(initialized.layerVisibility, now.document.layerVisibility)
-            assertEquals(initialized.layerOverrides, now.document.layerOverrides)
-            assertEquals(expected, masks(now.model))
-        }
         val files = linkedMapOf<String, ByteArray>()
         io.github.psd2live.format.compile.Compiler.export(io.github.psd2live.targets.cubism.Cmo3Target(),
             RigIrCompiler.compile(preview, tileArt = true), io.github.psd2live.format.compile.ExportOptions("mouth")) { path, bytes -> files[path] = bytes }

@@ -4,7 +4,6 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.JsonObject
 import kotlin.test.*
 
-@org.junit.jupiter.api.Tag("integration")
 class WorkspaceResourceFailureTest {
     @Test fun memoryFailuresAreClassifiedByTypeEvenWhenWrappedOrWithoutAMessage() {
         for (failure in listOf(OutOfMemoryError(), java.util.concurrent.ExecutionException(OutOfMemoryError("Java heap space")))) {

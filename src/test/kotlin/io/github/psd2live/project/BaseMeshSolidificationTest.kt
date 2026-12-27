@@ -12,18 +12,24 @@ import kotlin.test.*
 
 /** End-to-end tests for base mesh solidification (`RigEditOverlay.meshSeeds`), archive round-trips, and explicit mesh refresh. */
 class BaseMeshSolidificationTest {
+    companion object {
+        private val preparedHead: Pair<WorkspaceDocument, RigPreviewModel> by lazy {
+            val artwork = Characters.head(physics = false)
+            val source = artwork.copy(rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()))
+            val choices = WorkspaceInitialPreset(
+                clothing = false,
+                motionBasic = false,
+                motionSkeleton = false,
+                frontHair = WorkspaceInitialHair.OFF,
+                backHair = WorkspaceInitialHair.OFF,
+            )
+            WorkspacePresetInitialization.prepare(source, WorkspaceRasterWork.Direct, choices)
+        }
+    }
+
     @Test
     fun presetInitializationSolidifiesMeshesWithoutPollutingAuthoringJournal() {
-        val artwork = Characters.head(physics = false)
-        val source = artwork.copy(rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()))
-        val choices = WorkspaceInitialPreset(
-            clothing = false,
-            motionBasic = false,
-            motionSkeleton = false,
-            frontHair = WorkspaceInitialHair.OFF,
-            backHair = WorkspaceInitialHair.OFF,
-        )
-        val (doc, preview) = WorkspacePresetInitialization.prepare(source, WorkspaceRasterWork.Direct, choices)
+        val (doc, preview) = preparedHead
 
         assertTrue(doc.rigEdits.authoringJournal.isEmpty(), "Solidifying base meshes must not pollute authoringJournal")
         val opaqueLayerIds = doc.source.layers.filter { layer ->
@@ -46,16 +52,7 @@ class BaseMeshSolidificationTest {
 
     @Test
     fun meshSeedsRoundTripLosslesslyThroughV2AndV3Archives() = runBlocking {
-        val artwork = Characters.head(physics = false)
-        val source = artwork.copy(rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()))
-        val choices = WorkspaceInitialPreset(
-            clothing = false,
-            motionBasic = false,
-            motionSkeleton = false,
-            frontHair = WorkspaceInitialHair.OFF,
-            backHair = WorkspaceInitialHair.OFF,
-        )
-        val (doc, _) = WorkspacePresetInitialization.prepare(source, WorkspaceRasterWork.Direct, choices)
+        val (doc, _) = preparedHead
         assertTrue(doc.rigEdits.meshSeeds.isNotEmpty())
 
         val tempDir = Files.createTempDirectory("psd2live-mesh-seeds-test")
@@ -122,16 +119,7 @@ class BaseMeshSolidificationTest {
 
     @Test
     fun explicitLayerMeshUpdateRefreshesOnlyAffectedLayerSeedAndPreservesOthers() = runBlocking {
-        val artwork = Characters.head(physics = false)
-        val source = artwork.copy(rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()))
-        val choices = WorkspaceInitialPreset(
-            clothing = false,
-            motionBasic = false,
-            motionSkeleton = false,
-            frontHair = WorkspaceInitialHair.OFF,
-            backHair = WorkspaceInitialHair.OFF,
-        )
-        val (doc, preview) = WorkspacePresetInitialization.prepare(source, WorkspaceRasterWork.Direct, choices)
+        val (doc, preview) = preparedHead
         val targetLayerId = "face"
         val originalFaceSeed = assertNotNull(doc.rigEdits.meshSeeds[targetLayerId])
         val otherSeedsBefore = doc.rigEdits.meshSeeds - targetLayerId

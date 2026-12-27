@@ -23,8 +23,11 @@ class WorkspaceMaterialPlacementTest {
     @TempDir lateinit var temp: Path
 
     @Test
-    fun publicJobPreviewsAndCommitsOneCrossDeformerPlacementThatReopens() = runBlocking {
+    fun targetedPlacementPreviewCommitOrderBoundariesValidationOptionalArgsAndFolderReopen() = runBlocking {
         withFixture { host, materialId ->
+            val baseHead = host.history().headNodeId
+
+            // 1. Public job preview + commit + save/reopen + undo/redo
             val before = host.history()
             val request = placement(materialId, "placed", parent = "Destination", anchor = "anchor")
             WorkspaceOperations(host).use { operations ->
@@ -88,13 +91,12 @@ class WorkspaceMaterialPlacementTest {
                     assertEquals(materialId, reopened.captureQueries().layoutState()!!.layout.layerMaterials["placed"])
                 }
             }
-        }
-    }
 
-    @Test
-    fun targetedPlacementResolvesZeroThousandAndConsecutiveOrders() = runBlocking {
-        withFixture { host, materialId ->
-            suspend fun check(anchor: Float, neighbor: Float, inFront: Boolean, expected: List<Float>) {
+            // Reset to clean base fixture
+            host.checkoutHistory(baseHead, MutationAuthor.USER)
+
+            // 2. Zero, thousand, and consecutive draw-order boundary resolution
+            suspend fun checkOrder(anchor: Float, neighbor: Float, inFront: Boolean, expected: List<Float>) {
                 val initial = host.edit(
                     WorkspaceDocumentOperation(WorkspaceDrawOrderEdits.OP, WorkspaceDrawOrderEdits.request("anchor", anchor)),
                     WorkspaceDocumentOperation(WorkspaceDrawOrderEdits.OP, WorkspaceDrawOrderEdits.request("other", neighbor)),
@@ -107,16 +109,86 @@ class WorkspaceMaterialPlacementTest {
                 host.checkoutHistory(initial.historyNodeId, MutationAuthor.USER)
                 assertEquals(listOf(anchor, neighbor), listOf("anchor", "other").map { host.puppet().meshOf(it).drawOrder })
             }
-            check(0f, 10f, false, listOf(1f, 10f, 0f))
-            check(1000f, 990f, true, listOf(999f, 990f, 1000f))
-            check(380f, 381f, true, listOf(380f, 382f, 381f))
-            check(999f, 1000f, true, listOf(998f, 1000f, 999f))
+            checkOrder(0f, 10f, false, listOf(1f, 10f, 0f))
+            checkOrder(1000f, 990f, true, listOf(999f, 990f, 1000f))
+            checkOrder(380f, 381f, true, listOf(380f, 382f, 381f))
+            checkOrder(999f, 1000f, true, listOf(998f, 1000f, 999f))
+
+            // 3. Invalid targets & failed batches leave state untouched
+            host.checkoutHistory(baseHead, MutationAuthor.USER)
+            host.edit(
+                WorkspaceDocumentOperation(WorkspaceDrawOrderEdits.OP, WorkspaceDrawOrderEdits.request("anchor", 300f)),
+                WorkspaceDocumentOperation(WorkspaceDrawOrderEdits.OP, WorkspaceDrawOrderEdits.request("other", 301f)),
+            )
+            val errHistory = host.history()
+            val errState = host.stateToken()
+            val errLayout = host.captureQueries().layoutState()!!
+            suspend fun rejected(parent: String?, anchor: String?, expected: String, vararg next: WorkspaceDocumentOperation) {
+                val error = assertFailsWith<WorkspaceBatchEditException> {
+                    host.edit(WorkspaceDocumentOperation("layer_place", placement(materialId, "unused", parent, anchor)), *next)
+                }
+                assertContains(error.message.orEmpty(), expected)
+                assertEquals(errHistory, host.history())
+                assertEquals(errState, host.stateToken())
+                assertEquals(errLayout.layers, host.captureQueries().layoutState()!!.layers)
+                assertEquals(errLayout.layout.layerMaterials, host.captureQueries().layoutState()!!.layout.layerMaterials)
+                assertEquals(2, host.puppet().drawables.size)
+                assertEquals(300f, host.puppet().meshOf("anchor").drawOrder)
+                assertEquals(301f, host.puppet().meshOf("other").drawOrder)
+            }
+            rejected("missing", "anchor", "Parent deformer not found")
+            rejected("Destination", "missing", "Anchor layer not found")
+            rejected("Destination", "anchor", "Draw-order target not found",
+                WorkspaceDocumentOperation(WorkspaceDrawOrderEdits.OP, WorkspaceDrawOrderEdits.request("missing", 80f)))
+
+            // 4. Parent and anchor are independently optional
+            host.checkoutHistory(baseHead, MutationAuthor.USER)
+            val front = host.puppet().drawables.maxOf { it.drawOrder }
+            host.edit(WorkspaceDocumentOperation("layer_place", placement(materialId, "front", parent = "Destination")))
+            assertEquals("Destination", host.puppet().meshOf("front").parentDeformerId?.raw)
+            assertTrue(host.puppet().meshOf("front").drawOrder > front)
+
+            host.edit(WorkspaceDocumentOperation("layer_place", placement(materialId, "root", anchor = "anchor", inFront = false)))
+            assertNull(host.puppet().meshOf("root").parentDeformerId)
+            assertTrue(host.puppet().meshOf("root").drawOrder < host.puppet().meshOf("anchor").drawOrder)
+
+            // 5. Folder placement including reference layers keeps parent, order, and material links
+            host.checkoutHistory(baseHead, MutationAuthor.USER)
+            host.edit(WorkspaceDocumentOperation("material_folder_create", buildJsonObject {
+                put("name", "Pieces")
+                put("id", "pieces")
+            }))
+            val secondId = addMaterial(host, "other-material")
+            host.edit(
+                WorkspaceDocumentOperation("material_move", buildJsonObject {
+                    put("folder_id", "pieces")
+                    put("ids", JsonArray(listOf(JsonPrimitive(materialId), JsonPrimitive(secondId))))
+                }),
+                WorkspaceDocumentOperation("material_mark_reference", buildJsonObject {
+                    put("ids", JsonArray(listOf(JsonPrimitive(secondId))))
+                    put("reference", true)
+                }),
+            )
+            val beforeFolder = host.history()
+            host.edit(WorkspaceDocumentOperation("layer_place", placement("pieces", parent = "Destination", anchor = "anchor", inFront = false)))
+            val placedFolder = host.captureQueries().layoutState()!!
+            val newLinks = placedFolder.layout.layerMaterials - setOf("anchor", "other")
+            assertEquals(setOf(materialId, secondId), newLinks.values.toSet())
+            assertEquals(2, newLinks.size)
+            val referenceId = newLinks.entries.single { it.value == secondId }.key
+            assertEquals(setOf(referenceId), placedFolder.layout.referenceLayerIds)
+            val meshes = newLinks.keys.map { host.puppet().meshOf(it) }
+            assertTrue(meshes.all { it.parentDeformerId?.raw == "Destination" })
+            assertEquals(2, meshes.map { it.drawOrder }.distinct().size)
+            assertTrue(meshes.all { it.drawOrder < host.puppet().meshOf("anchor").drawOrder })
+            assertTrue(placedFolder.layers.filter { it.id.raw in newLinks }.all { it.groupPath == "Pieces" })
+            assertEquals(beforeFolder.nodes.size + 1, host.history().nodes.size)
         }
     }
 
     @Test
     fun orderPlanningRefusesASaturatedRangeOrAnUnmovableGeneratedCopy() = runBlocking<Unit> {
-        val document = Characters.head(physics = false)
+        val document = io.github.psd2live.project.SyntheticProject(temp.resolve("sat"), layers = 1, size = 8, revisions = 1).tree.head().snapshot
         val model = WorkspacePreviewBuilder().build(document)
         val original = model.rig.puppet.drawables.first()
         fun withOrders(orders: IntRange, generated: Map<String, String> = emptyMap()) = model.copy(rig = model.rig.copy(
@@ -138,52 +210,72 @@ class WorkspaceMaterialPlacementTest {
     }
 
     @Test
-    fun placesUnderACurrentGeneratedWarpAndRetainsTheBindingOnReopen() = runBlocking {
+    fun placementImageImportAndOverflowPaintUnderLiveGeneratedWarpSurviveReopenAndExport() = runBlocking {
         withGeneratedParent { host, material, parent ->
-            val before = host.history()
+            val baseHead = host.history().headNodeId
+
+            // 1. Place under live generated warp
+            val beforePlace = host.history()
             host.edit(WorkspaceDocumentOperation("layer_place", placement(material, "placed", parent, "anchor")))
-            val after = host.history()
-            assertEquals(before.nodes.size + 1, after.nodes.size)
-            assertEquals(before.headNodeId, after.nodes.single { it.isHead }.parentId)
+            val afterPlace = host.history()
+            assertEquals(beforePlace.nodes.size + 1, afterPlace.nodes.size)
+            assertEquals(beforePlace.headNodeId, afterPlace.nodes.single { it.isHead }.parentId)
             assertEquals(parent, host.puppet().meshOf("placed").parentDeformerId?.raw)
             assertTrue(host.puppet().meshOf("placed").drawOrder > host.puppet().meshOf("anchor").drawOrder)
             assertNeutralPlacement(host.puppet(), "placed")
 
-            reopen(host)
-            assertEquals(parent, host.puppet().meshOf("placed").parentDeformerId?.raw)
-            assertEquals(material, host.captureQueries().layoutState()!!.layout.layerMaterials["placed"])
-            assertNeutralPlacement(host.puppet(), "placed")
-        }
-    }
+            // 2. Overflow paint inherits live generated warp & part
+            val beforePaint = host.history()
+            val original = host.puppet()
+            val part = original.parts.single { OrgChild.Drawable(original.meshOf("anchor").id) in it.children }.id
+            assertTrue(part.raw.startsWith("modifier:"))
+            host.edit(WorkspaceDocumentOperation("source_paint_brush", buildJsonObject {
+                put("layer_id", "anchor")
+                put("points", JsonArray(listOf(listOf(64, 64), listOf(90, 64)).map { point -> JsonArray(point.map(::JsonPrimitive)) }))
+                put("radius", 4)
+                put("color", JsonArray(listOf(255, 0, 0, 255).map(::JsonPrimitive)))
+            }))
+            val overflow = host.captureQueries().layoutState()!!.layers.single { it.id.raw.startsWith("painted_") }.id.raw
+            val overflowId = host.puppet().meshOf(overflow).id
+            assertEquals(beforePaint.nodes.size + 1, host.history().nodes.size)
 
-    @Test
-    fun importsImagesUnderALiveGeneratedWarpAndRetainsTheirBindings() = runBlocking {
-        withGeneratedParent { host, _, parent ->
-            val before = host.history()
+            // 3. Import images under live generated warp
+            val beforeImport = host.history()
             val files = listOf(Characters.disc(temp, "first.png", size = 16), Characters.disc(temp, "second.png", size = 18))
             val layers = host.importImages(requireNotNull(host.stateToken()), files, ImageLayerInsertion(parentDeformerId = parent)).affectedLayerIds
             assertEquals(files.size, layers.size)
             val meshIds = layers.associateWith { host.puppet().meshOf(it).id }
-            fun assertBound() {
+            val afterImport = host.history()
+            assertEquals(beforeImport.nodes.size + 1, afterImport.nodes.size)
+            assertEquals(beforeImport.headNodeId, afterImport.nodes.single { it.isHead }.parentId)
+
+            fun assertAllBound() {
+                val puppet = host.puppet()
+                assertEquals(parent, puppet.meshOf("placed").parentDeformerId?.raw)
+                assertEquals(material, host.captureQueries().layoutState()!!.layout.layerMaterials["placed"])
+                assertNeutralPlacement(puppet, "placed")
+
+                val overflowMesh = puppet.meshOf(overflow)
+                assertEquals(overflowId, overflowMesh.id)
+                assertEquals(parent, overflowMesh.parentDeformerId?.raw)
+                assertTrue(OrgChild.Drawable(overflowMesh.id) in puppet.parts.single { it.id == part }.children)
+
                 for (layer in layers) {
-                    val puppet = host.puppet()
                     val mesh = puppet.meshOf(layer)
                     assertEquals(meshIds.getValue(layer), mesh.id)
                     assertEquals(parent, mesh.parentDeformerId?.raw)
                     assertNeutralPlacement(puppet, layer)
                 }
             }
-            val after = host.history()
-            assertEquals(before.nodes.size + 1, after.nodes.size)
-            assertEquals(before.headNodeId, after.nodes.single { it.isHead }.parentId)
-            assertBound()
+            assertAllBound()
 
+            // Reopen verifies all 3 bindings survive persistence, plus undo/redo & CMO3 export
             reopen(host)
-            assertBound()
-            host.checkoutHistory(before.headNodeId, MutationAuthor.USER)
+            assertAllBound()
+            host.checkoutHistory(beforeImport.headNodeId, MutationAuthor.USER)
             assertTrue(host.captureQueries().layoutState()!!.layers.none { it.id.raw in layers })
-            host.checkoutHistory(after.headNodeId, MutationAuthor.USER)
-            assertBound()
+            host.checkoutHistory(afterImport.headNodeId, MutationAuthor.USER)
+            assertAllBound()
 
             val exportDir = temp.resolve("cmo3")
             val reportedFiles = host.exportTarget(requireNotNull(host.stateToken()), "cmo3", exportDir.toString(), emptyMap())
@@ -195,35 +287,7 @@ class WorkspaceMaterialPlacementTest {
                 val exportedMesh = exported.drawables.single { it.name == name }
                 assertEquals(parentName, exported.deformers.single { it.id == exportedMesh.parentDeformerId }.name)
             }
-        }
-    }
-
-    @Test
-    fun overflowPaintInheritsALiveGeneratedWarpAfterReopening() = runBlocking {
-        withGeneratedParent { host, _, parent ->
-            val before = host.history()
-            val original = host.puppet()
-            val part = original.parts.single { OrgChild.Drawable(original.meshOf("anchor").id) in it.children }.id
-            assertTrue(part.raw.startsWith("modifier:"))
-            host.edit(WorkspaceDocumentOperation("source_paint_brush", buildJsonObject {
-                put("layer_id", "anchor")
-                put("points", JsonArray(listOf(listOf(64, 64), listOf(90, 64)).map { point -> JsonArray(point.map(::JsonPrimitive)) }))
-                put("radius", 4)
-                put("color", JsonArray(listOf(255, 0, 0, 255).map(::JsonPrimitive)))
-            }))
-            val overflow = host.captureQueries().layoutState()!!.layers.single { it.id.raw.startsWith("painted_") }.id.raw
-            val id = host.puppet().meshOf(overflow).id
-            fun assertBound() {
-                val puppet = host.puppet()
-                val mesh = puppet.meshOf(overflow)
-                assertEquals(id, mesh.id)
-                assertEquals(parent, mesh.parentDeformerId?.raw)
-                assertTrue(OrgChild.Drawable(mesh.id) in puppet.parts.single { it.id == part }.children)
-            }
-            assertEquals(before.nodes.size + 1, host.history().nodes.size)
-            assertBound()
-            reopen(host)
-            assertBound()
+            assertNotEquals(baseHead, afterImport.headNodeId)
         }
     }
 
@@ -252,85 +316,6 @@ class WorkspaceMaterialPlacementTest {
         host.saveProjectAt(archive)
         host.createLayoutProject(32, 32, discardUnsaved = true)
         host.openProjectAt(archive, discardUnsaved = true)
-    }
-
-    @Test
-    fun refusesInvalidTargetsAndDiscardsCandidatesFromFailedBatches() = runBlocking {
-        withFixture { host, materialId ->
-            host.edit(
-                WorkspaceDocumentOperation(WorkspaceDrawOrderEdits.OP, WorkspaceDrawOrderEdits.request("anchor", 300f)),
-                WorkspaceDocumentOperation(WorkspaceDrawOrderEdits.OP, WorkspaceDrawOrderEdits.request("other", 301f)),
-            )
-            val history = host.history()
-            val state = host.stateToken()
-            val original = host.captureQueries().layoutState()!!
-            suspend fun rejected(parent: String?, anchor: String?, expected: String, vararg next: WorkspaceDocumentOperation) {
-                val error = assertFailsWith<WorkspaceBatchEditException> {
-                    host.edit(WorkspaceDocumentOperation("layer_place", placement(materialId, "unused", parent, anchor)), *next)
-                }
-                assertContains(error.message.orEmpty(), expected)
-                assertEquals(history, host.history())
-                assertEquals(state, host.stateToken())
-                assertEquals(original.layers, host.captureQueries().layoutState()!!.layers)
-                assertEquals(original.layout.layerMaterials, host.captureQueries().layoutState()!!.layout.layerMaterials)
-                assertEquals(2, host.puppet().drawables.size)
-                assertEquals(300f, host.puppet().meshOf("anchor").drawOrder)
-                assertEquals(301f, host.puppet().meshOf("other").drawOrder)
-            }
-            rejected("missing", "anchor", "Parent deformer not found")
-            rejected("Destination", "missing", "Anchor layer not found")
-            rejected("Destination", "anchor", "Draw-order target not found",
-                WorkspaceDocumentOperation(WorkspaceDrawOrderEdits.OP, WorkspaceDrawOrderEdits.request("missing", 80f)))
-        }
-    }
-
-    @Test
-    fun parentAndAnchorAreIndependentlyOptional() = runBlocking {
-        withFixture { host, materialId ->
-            val front = host.puppet().drawables.maxOf { it.drawOrder }
-            host.edit(WorkspaceDocumentOperation("layer_place", placement(materialId, "front", parent = "Destination")))
-            assertEquals("Destination", host.puppet().meshOf("front").parentDeformerId?.raw)
-            assertTrue(host.puppet().meshOf("front").drawOrder > front)
-
-            host.edit(WorkspaceDocumentOperation("layer_place", placement(materialId, "root", anchor = "anchor", inFront = false)))
-            assertNull(host.puppet().meshOf("root").parentDeformerId)
-            assertTrue(host.puppet().meshOf("root").drawOrder < host.puppet().meshOf("anchor").drawOrder)
-        }
-    }
-
-    @Test
-    fun putsAFolderIncludingReferenceLayersUnderTheParentAndKeepsMaterialLinks() = runBlocking {
-        withFixture { host, materialId ->
-            host.edit(WorkspaceDocumentOperation("material_folder_create", buildJsonObject {
-                put("name", "Pieces")
-                put("id", "pieces")
-            }))
-            val secondId = addMaterial(host, "other-material")
-            host.edit(
-                WorkspaceDocumentOperation("material_move", buildJsonObject {
-                    put("folder_id", "pieces")
-                    put("ids", JsonArray(listOf(JsonPrimitive(materialId), JsonPrimitive(secondId))))
-                }),
-                WorkspaceDocumentOperation("material_mark_reference", buildJsonObject {
-                    put("ids", JsonArray(listOf(JsonPrimitive(secondId))))
-                    put("reference", true)
-                }),
-            )
-            val before = host.history()
-            host.edit(WorkspaceDocumentOperation("layer_place", placement("pieces", parent = "Destination", anchor = "anchor", inFront = false)))
-            val placed = host.captureQueries().layoutState()!!
-            val newLinks = placed.layout.layerMaterials - setOf("anchor", "other")
-            assertEquals(setOf(materialId, secondId), newLinks.values.toSet())
-            assertEquals(2, newLinks.size)
-            val referenceId = newLinks.entries.single { it.value == secondId }.key
-            assertEquals(setOf(referenceId), placed.layout.referenceLayerIds)
-            val meshes = newLinks.keys.map { host.puppet().meshOf(it) }
-            assertTrue(meshes.all { it.parentDeformerId?.raw == "Destination" })
-            assertEquals(2, meshes.map { it.drawOrder }.distinct().size)
-            assertTrue(meshes.all { it.drawOrder < host.puppet().meshOf("anchor").drawOrder })
-            assertTrue(placed.layers.filter { it.id.raw in newLinks }.all { it.groupPath == "Pieces" })
-            assertEquals(before.nodes.size + 1, host.history().nodes.size)
-        }
     }
 
     private suspend fun withFixture(block: suspend (WorkspaceHost<HeadlessPresentation.View>, String) -> Unit) {

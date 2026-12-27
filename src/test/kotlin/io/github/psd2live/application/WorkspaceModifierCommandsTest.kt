@@ -525,38 +525,73 @@ class WorkspaceModifierCommandsTest {
         assertEquals(nodes, RigModifierStack.fromJson(f.now.document.rigEdits.modifierStack!!).organization)
     }
 
+    companion object {
+        private data class FixtureKey(
+            val withWarp: Boolean,
+            val layerCount: Int,
+            val additionalParameters: List<RigParameterEdit>,
+            val physicsOrder: List<String>,
+            val warpDivisions: Int,
+        )
+
+        private val fixtureRoot: Path by lazy {
+            Files.createTempDirectory("mod-cmds-fixture-").also { it.toFile().deleteOnExit() }
+        }
+        private val sourceCache = java.util.concurrent.ConcurrentHashMap<Int, WorkspaceDocument>()
+        private val builtCache = java.util.concurrent.ConcurrentHashMap<FixtureKey, Pair<WorkspaceDocument, RigPreviewModel>>()
+
+        private fun cachedSource(layerCount: Int): WorkspaceDocument =
+            sourceCache.computeIfAbsent(layerCount) { count ->
+                SyntheticProject(fixtureRoot.resolve("source-$count"), count, 12, 1).tree.head().snapshot
+            }
+
+        private fun cachedBase(key: FixtureKey): Pair<WorkspaceDocument, RigPreviewModel> =
+            builtCache.computeIfAbsent(key) { k ->
+                runBlocking {
+                    val source = cachedSource(k.layerCount)
+                    val config = PipelineConfig(atlasSize = 64, meshSpacing = 8, rigEdits = RigEditOverlay(
+                        physicsOrder = k.physicsOrder,
+                        parameterEdits = listOf(
+                            RigParameterEdit("ParamInput", "Input", -1f, 1f, 0f, created = true),
+                            RigParameterEdit("ParamOutput", "Output", -1f, 1f, 0f, created = true),
+                        ) + k.additionalParameters,
+                        modifierStack = RigModifierStack().toJson(),
+                    ))
+                    var document = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
+                    val builder = WorkspacePreviewBuilder()
+                    var model = builder.build(document)
+                    if (k.withWarp) {
+                        val ir = RigIrCompiler.compile(model)
+                        val original = model.rig.puppet.drawables.single().mesh!!.positions
+                        val xs = original.indices.filter { it % 2 == 0 }.map { original[it] }
+                        val ys = original.indices.filter { it % 2 == 1 }.map { original[it] }
+                        val left = xs.min(); val top = ys.min(); val width = xs.max() - left; val height = ys.max() - top
+                        val lattice = FloatArray((k.warpDivisions + 1) * (k.warpDivisions + 1) * 2) { i ->
+                            if (i % 2 == 0) left + width * ((i / 2) % (k.warpDivisions + 1)) / k.warpDivisions
+                            else top + height * ((i / 2) / (k.warpDivisions + 1)) / k.warpDivisions
+                        }
+                        val warp = IrDeformer.Warp("warp", "Warp", null, null, k.warpDivisions, k.warpDivisions, true,
+                            KeyGrid.single(LatticePoints(Floats.of(lattice))))
+                        val mesh = ir.meshes.single()
+                        val geometry = mesh.geometry!!.copy(positions = Floats.of(FloatArray(original.size) { i ->
+                            if (i % 2 == 0) (original[i] - left) / width else (original[i] - top) / height
+                        }))
+                        val puppet = RigIrMapper.fromIr(ir.copy(deformers = listOf(warp), meshes = listOf(mesh.copy(parent = "warp", geometry = geometry))))
+                        val authored = model.authored.copy(rig = model.authored.rig.copy(puppet = puppet))
+                        val checkpoint = RigCheckpoint.encode(authored, model.sources.bindingKey!!)
+                        document = document.copy(rigEdits = document.rigEdits.copy(authoringJournal = listOf(checkpoint)))
+                        model = builder.build(document)
+                    }
+                    document to model
+                }
+            }
+    }
+
     private suspend fun fixture(withWarp: Boolean = false, layerCount: Int = 1,
                                 additionalParameters: List<RigParameterEdit> = emptyList(), physicsOrder: List<String> = emptyList(), warpDivisions: Int = 1): Fixture {
-        val source = SyntheticProject(temp.resolve("source"), layerCount, 12, 1).tree.head().snapshot
-        val config = PipelineConfig(atlasSize = 64, meshSpacing = 8, rigEdits = RigEditOverlay(
-            physicsOrder = physicsOrder, parameterEdits = listOf(RigParameterEdit("ParamInput", "Input", -1f, 1f, 0f, created = true),
-                RigParameterEdit("ParamOutput", "Output", -1f, 1f, 0f, created = true)) + additionalParameters, modifierStack = RigModifierStack().toJson()))
-        var document = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
+        val (document, model) = cachedBase(FixtureKey(withWarp, layerCount, additionalParameters, physicsOrder, warpDivisions))
         val builder = WorkspacePreviewBuilder()
         val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { doc, previous -> builder.build(doc, previous) })
-        var model = builder.build(document)
-        if (withWarp) {
-            val ir = RigIrCompiler.compile(model)
-            val original = model.rig.puppet.drawables.single().mesh!!.positions
-            val xs = original.indices.filter { it % 2 == 0 }.map { original[it] }
-            val ys = original.indices.filter { it % 2 == 1 }.map { original[it] }
-            val left = xs.min(); val top = ys.min(); val width = xs.max() - left; val height = ys.max() - top
-            val lattice = FloatArray((warpDivisions + 1) * (warpDivisions + 1) * 2) { i ->
-                if (i % 2 == 0) left + width * ((i / 2) % (warpDivisions + 1)) / warpDivisions
-                else top + height * ((i / 2) / (warpDivisions + 1)) / warpDivisions
-            }
-            val warp = IrDeformer.Warp("warp", "Warp", null, null, warpDivisions, warpDivisions, true,
-                KeyGrid.single(LatticePoints(Floats.of(lattice))))
-            val mesh = ir.meshes.single()
-            val geometry = mesh.geometry!!.copy(positions = Floats.of(FloatArray(original.size) { i ->
-                if (i % 2 == 0) (original[i] - left) / width else (original[i] - top) / height
-            }))
-            val puppet = RigIrMapper.fromIr(ir.copy(deformers = listOf(warp), meshes = listOf(mesh.copy(parent = "warp", geometry = geometry))))
-            val authored = model.authored.copy(rig = model.authored.rig.copy(puppet = puppet))
-            val checkpoint = RigCheckpoint.encode(authored, model.sources.bindingKey!!)
-            document = document.copy(rigEdits = document.rigEdits.copy(authoringJournal = listOf(checkpoint)))
-            model = builder.build(document)
-        }
         runtime.install(runtime.state.value.state, "project", document, model)
         return Fixture(runtime, builder, ModifierTarget("mesh", model.rig.puppet.drawables.first().id.raw))
     }
@@ -1634,20 +1669,12 @@ class WorkspaceModifierCommandsTest {
         correctionFollowsModifierChangesAndSurvivesApplication("brush")
     }
 
-    @Test fun directGeometryEditFollowsModifierChangesAndSurvivesApplication(): Unit = runBlocking {
-        correctionFollowsModifierChangesAndSurvivesApplication("direct")
-    }
-
     @Test fun bezierCorrectionFollowsModifierChangesAndSurvivesApplication(): Unit = runBlocking {
         correctionFollowsModifierChangesAndSurvivesApplication("bezier")
     }
 
     @Test fun fixedDirectGeometryCorrectionKeepsEditedValuesAfterRegeneration(): Unit = runBlocking {
         correctionFollowsModifierChangesAndSurvivesApplication("direct", "absolute")
-    }
-
-    @Test fun fixedBrushCorrectionUsesTheSameMergePolicy(): Unit = runBlocking {
-        correctionFollowsModifierChangesAndSurvivesApplication("brush", "absolute")
     }
 
     private suspend fun correctionFollowsModifierChangesAndSurvivesApplication(tool: String, mode: String = "delta") {

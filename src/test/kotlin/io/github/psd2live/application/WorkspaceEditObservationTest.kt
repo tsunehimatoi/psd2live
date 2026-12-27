@@ -11,10 +11,16 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.*
 
-@org.junit.jupiter.api.Tag("integration")
 class WorkspaceEditObservationTest {
     @TempDir lateinit var temp: Path
-    private fun document() = SyntheticProject(temp.resolve("source"), 1, 8, 1).tree.head().snapshot
+    companion object {
+        private val sharedSourceDoc: WorkspaceDocument by lazy {
+            val root = java.nio.file.Files.createTempDirectory("edit-obs-shared-")
+            root.toFile().deleteOnExit()
+            SyntheticProject(root.resolve("source"), 1, 8, 1).tree.head().snapshot
+        }
+    }
+    private fun document() = sharedSourceDoc
     private fun edit(value: Boolean) = WorkspaceDocumentEdit<String> { doc, _ -> doc.copy(layerVisibility = mapOf("layer-0" to value)) }
     private fun runtime(build: suspend (WorkspaceDocument) -> String = { "built" }) = WorkspaceRuntime(build).also {
         it.install(it.state.value.state, "project", document(), "initial")

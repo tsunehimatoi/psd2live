@@ -479,10 +479,10 @@ class AssetBridgeProvidersTest {
 
         val tmpDir = Files.createTempDirectory("p2l-ncnn-mock-")
         try {
-            // Use JVM @argfile so long Gradle classpaths never exceed Windows cmd.exe line length limits
+            // Use JVM @argfile with fast startup flags so child JVM mocks stay lightweight and under cmd line limits
             val argFile = tmpDir.resolve("cp.argfile")
             val escapedCp = classpath.replace("\\", "\\\\").replace("\"", "\\\"")
-            Files.writeString(argFile, "-cp\n\"$escapedCp\"\n")
+            Files.writeString(argFile, "-XX:TieredStopAtLevel=1\n-Xms32m\n-Xmx192m\n-cp\n\"$escapedCp\"\n")
 
             val cliConfig = buildJsonObject {
                 put("executable", javaBin)

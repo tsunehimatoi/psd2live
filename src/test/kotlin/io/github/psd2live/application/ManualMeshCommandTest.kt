@@ -17,22 +17,23 @@ import kotlin.test.*
 /** Hand placement through the document command the canvas and MCP share: replay, history, project restore and interior meshes. */
 @org.junit.jupiter.api.Tag("integration")
 class ManualMeshCommandTest {
-	private val size = 160
-
-	/** One opaque rounded panel with a soft vertical gradient, so the interior effect has texture to register. */
-	private fun document(): WorkspaceDocument {
-		val rgba = ByteArray(size * size * 4)
-		for (y in 0 until size) for (x in 0 until size) {
-			if (hypot(max(0.0, abs(x - 80.0) - 45), max(0.0, abs(y - 80.0) - 45)) >= 14) continue
-			val shade = (200 - y / 2 - 30 * sin(x / 9.0)).roundToInt().coerceIn(0, 255)
-			val o = (y * size + x) * 4
-			rgba[o] = shade.toByte(); rgba[o + 1] = (shade - 20).toByte(); rgba[o + 2] = (shade - 40).toByte(); rgba[o + 3] = -1
+	companion object {
+		private const val SIZE = 96
+		private val sharedBase: Pair<WorkspaceDocument, RigPreviewModel> by lazy {
+			val rgba = ByteArray(SIZE * SIZE * 4)
+			for (y in 0 until SIZE) for (x in 0 until SIZE) {
+				if (hypot(max(0.0, abs(x - 48.0) - 26), max(0.0, abs(y - 48.0) - 26)) >= 10) continue
+				val shade = (200 - y - 30 * sin(x / 6.0)).roundToInt().coerceIn(0, 255)
+				val o = (y * SIZE + x) * 4
+				rgba[o] = shade.toByte(); rgba[o + 1] = (shade - 20).toByte(); rgba[o + 2] = (shade - 40).toByte(); rgba[o + 3] = -1
+			}
+			val layer = WorkspaceSourceLayer(LayerId("panel"), "panel", "", SourceLayerKind.Raster, true, 0, LayerBounds(0, 0, SIZE, SIZE), 1f,
+				false, LayerBlend.Normal, ChannelMask.ALL, LayerRaster(SIZE, SIZE, rgba), null, null, false)
+			val doc = WorkspaceDocument(WorkspaceSourceArt(SIZE, SIZE, listOf(layer), emptyList()), emptyMap(), emptySet(),
+				mapOf("panel" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.OBJECTS, side = Side.NONE)), emptyMap(),
+				RigEditOverlay.Empty, WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false)))
+			doc to runBlocking { WorkspacePreviewBuilder().build(doc) }
 		}
-		val layer = WorkspaceSourceLayer(LayerId("panel"), "panel", "", SourceLayerKind.Raster, true, 0, LayerBounds(0, 0, size, size), 1f,
-			false, LayerBlend.Normal, ChannelMask.ALL, LayerRaster(size, size, rgba), null, null, false)
-		return WorkspaceDocument(WorkspaceSourceArt(size, size, listOf(layer), emptyList()), emptyMap(), emptySet(),
-			mapOf("panel" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.OBJECTS, side = Side.NONE)), emptyMap(),
-			RigEditOverlay.Empty, WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 512, generatePhysics = false, exportMoc3 = false)))
 	}
 
 	private fun op(name: String, request: JsonObject) = WorkspaceDocumentOperation(name, request)
@@ -52,9 +53,8 @@ class ManualMeshCommandTest {
 
 	@Test
 	fun pointsEdgesAndRetriangulationReplayFromTheJournal(): Unit = runBlocking {
-		val document = document()
+		val (document, model) = sharedBase
 		val builder = WorkspacePreviewBuilder()
-		val model = builder.build(document)
 		val id = target(model).id.raw
 		val before = mesh(model)
 		val added = WorkspaceDocumentEdits.apply(addPoints(id, inside(before, 0), inside(before, before.triangleCount / 2)), document, model)
@@ -87,9 +87,8 @@ class ManualMeshCommandTest {
 
 	@Test
 	fun aPointAddedToAnInteriorMeshBakesTheEffectAgain(): Unit = runBlocking {
-		val document = document()
+		val (document, base) = sharedBase
 		val builder = WorkspacePreviewBuilder()
-		val base = builder.build(document)
 		val id = target(base).id.raw
 		val withEffect = WorkspaceDocumentEdits.apply(op("interior_put", buildJsonObject {
 			put("target", id); put("motion", InteriorMotionSettings(enabled = false).toJson())

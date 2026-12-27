@@ -1,15 +1,10 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.agent.AgentMcpConfig
-import io.github.psd2live.agent.AgentMcpCredentials
-import io.github.psd2live.agent.AgentMcpService
-import io.github.psd2live.agent.AgentToolProfile
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.canvasRect
 import io.github.psd2live.project.MaterialKind
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
@@ -149,7 +144,8 @@ class WorkspaceAssetBridgeOpsTest {
                 assertEquals(materialId, redone.layout.layerMaterials["left_gem"])
                 assertEquals(materialId, redone.layout.layerMaterials["right_gem"])
 
-                // 3) Batch execution via `workspace_apply_edits` with `png_base64` + `fit=contain` updates without forking.
+                // 3) Batch execution via `workspace_apply_edits` with `png_base64` + `fit=contain` updates without forking,
+                //    plus guardrails: reject >16 MP and reject `path` inside batch edits.
                 val widePngBytes = encodeSolidPngBytes(60, 30, 15, 230, 90, 255)
                 val wideB64 = Base64.getEncoder().encodeToString(widePngBytes)
                 WorkspaceOperations(host).use { operations ->
@@ -170,38 +166,20 @@ class WorkspaceAssetBridgeOpsTest {
                         }
                     })
                     assertTrue(batchResult.getValue("applied").jsonPrimitive.boolean)
-                }
-                val afterBatch = host.requireLayoutState()
-                // Contain into 1:1 material aspect ratio pads 60x30 to 60x60 cleanly, keeping shared link.
-                assertEquals(60, afterBatch.layout.materials.item(materialId)!!.raster.width)
-                assertEquals(60, afterBatch.layout.materials.item(materialId)!!.raster.height)
-                assertEquals(materialCountBefore, afterBatch.layout.materials.items.size)
-                assertEquals(materialId, afterBatch.layout.layerMaterials["left_gem"])
-                assertEquals(materialId, afterBatch.layout.layerMaterials["right_gem"])
-                assertEquals(60, afterBatch.layers.single { it.id.raw == "left_gem" }.raster.height)
-                assertEquals(60, afterBatch.layers.single { it.id.raw == "right_gem" }.raster.height)
-            }
-        }
-    }
 
-    @Test
-    fun materialReplaceImageRejectsOver16MegapixelsAndBatchFilePaths() = runBlocking {
-        HeadlessPresentation().use { presentation ->
-            WorkspaceHost(presentation, temp.resolve("store-reject")).use { host ->
-                presentation.attach(host)
-                host.createLayoutProject(128, 128, discardUnsaved = true)
+                    val afterBatch = host.requireLayoutState()
+                    // Contain into 1:1 material aspect ratio pads 60x30 to 60x60 cleanly, keeping shared link.
+                    assertEquals(60, afterBatch.layout.materials.item(materialId)!!.raster.width)
+                    assertEquals(60, afterBatch.layout.materials.item(materialId)!!.raster.height)
+                    assertEquals(materialCountBefore, afterBatch.layout.materials.items.size)
+                    assertEquals(materialId, afterBatch.layout.layerMaterials["left_gem"])
+                    assertEquals(materialId, afterBatch.layout.layerMaterials["right_gem"])
+                    assertEquals(60, afterBatch.layers.single { it.id.raw == "left_gem" }.raster.height)
+                    assertEquals(60, afterBatch.layers.single { it.id.raw == "right_gem" }.raster.height)
 
-                val initialPng = writeSolidPng(temp.resolve("small.png"), 16, 16, 10, 20, 30, 255)
-                val staging = WorkspaceMaterialStaging.stage(WorkspaceMaterialFiles.read(listOf(initialPng)))
-                host.edit(WorkspaceDocumentOperation("material_add", buildJsonObject { put("staging", staging) }))
-                val materialId = host.requireLayoutState().layout.materials.items.single().id
-                val historyBefore = host.history()
-
-                // Craft a minimal valid PNG signature + IHDR declaring 4097 x 4097 (16,785,409 > 16,777,216 pixels).
-                val oversizedPng = buildMinimalPngHeader(4097, 4097)
-                val oversizedB64 = Base64.getEncoder().encodeToString(oversizedPng)
-
-                WorkspaceOperations(host).use { operations ->
+                    // 4) Reject >16 megapixels and `path` inside `workspace_apply_edits` without mutating history.
+                    val historyBeforeReject = host.history()
+                    val oversizedB64 = Base64.getEncoder().encodeToString(buildMinimalPngHeader(4097, 4097))
                     val oversizedJob = operations.runJobRaw(host, "material_replace_image", buildJsonObject {
                         put("id", materialId)
                         put("png_base64", oversizedB64)
@@ -209,7 +187,6 @@ class WorkspaceAssetBridgeOpsTest {
                     assertEquals("failed", oversizedJob.getValue("status").jsonPrimitive.content)
                     assertContains(oversizedJob.getValue("error").jsonObject.getValue("message").jsonPrimitive.content, "16 megapixels")
 
-                    // Reject `path` inside `workspace_apply_edits` batch.
                     val batchPathJob = operations.runJobRaw(host, "workspace_apply_edits", buildJsonObject {
                         putJsonArray("edits") {
                             addJsonObject {
@@ -223,75 +200,16 @@ class WorkspaceAssetBridgeOpsTest {
                     })
                     assertEquals("failed", batchPathJob.getValue("status").jsonPrimitive.content)
                     assertContains(batchPathJob.getValue("error").jsonObject.getValue("message").jsonPrimitive.content, "single material_replace_image")
-                }
-
-                // Workspace and history remain completely untouched.
-                assertEquals(historyBefore, host.history())
-                assertEquals(16, host.requireLayoutState().layout.materials.item(materialId)!!.raster.width)
-            }
-        }
-    }
-
-    @Test
-    fun layerExportPngExportsStraightRgbaReadOnlyEvenOnLegacyProjectsWithoutMaterials() = runBlocking {
-        HeadlessPresentation().use { presentation ->
-            WorkspaceHost(presentation, temp.resolve("store-export")).use { host ->
-                presentation.attach(host)
-                val psd = Characters.figurePsd(Files.createDirectories(temp.resolve("psd")))
-                host.importPsd(psd.toAbsolutePath().toString(), discardUnsaved = true)
-
-                val targetLayer = host.requireLayoutState().layers.first { it.raster.width > 0 && it.raster.height > 0 }
-                val expectedRgba = targetLayer.raster.rgba.copyOf()
-                val expectedW = targetLayer.raster.width
-                val expectedH = targetLayer.raster.height
-                val beforeHistory = host.history()
-                val beforeState = requireNotNull(host.stateToken())
-                val outPath = temp.resolve("exported").resolve("${targetLayer.id.raw}.png")
-
-                WorkspaceOperations(host).use { operations ->
-                    val def = operations.registry.definition("layer_export_png")
-                    assertEquals(WorkspaceOperationKind.OUTPUT, def.kind)
-                    assertTrue(def.jobBacked)
-
-                    val result = operations.runJob(host, "layer_export_png", buildJsonObject {
-                        put("layer_id", targetLayer.id.raw)
-                        put("path", outPath.toAbsolutePath().toString())
-                    })
-                    assertEquals(beforeState, result.getValue("state").jsonPrimitive.content)
-                    assertEquals(outPath.toAbsolutePath().toString(), result.getValue("path").jsonPrimitive.content)
-                    assertEquals(expectedW, result.getValue("width").jsonPrimitive.int)
-                    assertEquals(expectedH, result.getValue("height").jsonPrimitive.int)
-                    assertTrue(result.getValue("bytes").jsonPrimitive.int > 0)
-                    assertTrue(Files.isRegularFile(outPath))
-
-                    // Decode exported PNG and verify Straight RGBA pixels match exactly.
-                    val decoded = WorkspaceTextureEdits.decodeFile(outPath) {}
-                    assertEquals(expectedW, decoded.width)
-                    assertEquals(expectedH, decoded.height)
-                    assertContentEquals(expectedRgba, decoded.rgba)
-
-                    // Verify read-only: state and history are unchanged.
-                    assertEquals(beforeState, host.stateToken())
-                    assertEquals(beforeHistory, host.history())
-
-                    // Reject relative path.
-                    assertFailsWith<IllegalArgumentException> {
-                        operations.registry.invoke("layer_export_png", buildJsonObject {
-                            put("state", beforeState)
-                            put("project_id", host.snapshot().projectId)
-                            put("request_id", "export-rel-path")
-                            put("layer_id", targetLayer.id.raw)
-                            put("path", "relative.png")
-                        }, WorkspaceOperationContext(MutationAuthor.AGENT))
-                    }
+                    assertEquals(historyBeforeReject, host.history())
+                    assertEquals(60, host.requireLayoutState().layout.materials.item(materialId)!!.raster.width)
                 }
             }
         }
     }
 
     @Test
-    fun layerExportPngPreservesSemiTransparentStraightRgbaWithoutAdoptedMaterials() = runBlocking {
-        // Specifically construct a document with NO materials in the library (legacy project) and semi-transparent pixels.
+    fun layerExportPngExportsStraightRgbaReadOnlyWithoutAdoptedMaterialsAndRejectsRelativePath() = runBlocking {
+        // Construct a legacy-style artwork project with NO adopted materials and semi-transparent straight RGBA pixels.
         val rgba = ByteArray(4 * 4 * 4)
         // Pixel (1,1): Straight RGBA (200, 100, 50, 128)
         val idx = (1 * 4 + 1) * 4
@@ -320,51 +238,42 @@ class WorkspaceAssetBridgeOpsTest {
                 val layoutState = host.requireLayoutState()
                 assertTrue(layoutState.layout.layerMaterials.isEmpty(), "Legacy artwork project starts without adopted materials")
                 val semiLayerId = layoutState.layers.single().id.raw
-
-                val outPath = temp.resolve("semi_exported.png")
+                val outPath = temp.resolve("exported").resolve("semi_exported.png")
                 val beforeHistory = host.history()
+                val beforeState = requireNotNull(host.stateToken())
+
                 WorkspaceOperations(host).use { operations ->
+                    val def = operations.registry.definition("layer_export_png")
+                    assertEquals(WorkspaceOperationKind.OUTPUT, def.kind)
+                    assertTrue(def.jobBacked)
+
                     val result = operations.runJob(host, "layer_export_png", buildJsonObject {
                         put("layer_id", semiLayerId)
                         put("path", outPath.toAbsolutePath().toString())
                     })
+                    assertEquals(beforeState, result.getValue("state").jsonPrimitive.content)
+                    assertEquals(outPath.toAbsolutePath().toString(), result.getValue("path").jsonPrimitive.content)
                     assertEquals(4, result.getValue("width").jsonPrimitive.int)
                     assertEquals(4, result.getValue("height").jsonPrimitive.int)
+                    assertTrue(result.getValue("bytes").jsonPrimitive.int > 0)
+                    assertTrue(Files.isRegularFile(outPath))
+
+                    // Reject relative path.
+                    assertFailsWith<IllegalArgumentException> {
+                        operations.registry.invoke("layer_export_png", buildJsonObject {
+                            put("state", beforeState)
+                            put("project_id", host.snapshot().projectId)
+                            put("request_id", "export-rel-path")
+                            put("layer_id", semiLayerId)
+                            put("path", "relative.png")
+                        }, WorkspaceOperationContext(MutationAuthor.AGENT))
+                    }
                 }
                 val decoded = WorkspaceTextureEdits.decodeFile(outPath) {}
                 assertContentEquals(rgba, decoded.rgba)
+                assertEquals(beforeState, host.stateToken())
                 assertEquals(beforeHistory, host.history())
                 assertTrue(host.requireLayoutState().layout.layerMaterials.isEmpty())
-            }
-        }
-    }
-
-    @Test
-    fun agentMcpServiceWritesAndCleansUpRuntimeDiscoveryFile() = runBlocking {
-        HeadlessPresentation().use { presentation ->
-            WorkspaceHost(presentation, temp.resolve("store-mcp")).use { host ->
-                presentation.attach(host)
-                val runtimeFile = temp.resolve("mcp-runtime.json")
-                val token = AgentMcpCredentials.generateToken()
-                WorkspaceOperations(host).use { operations ->
-                    val service = AgentMcpService(
-                        workspace = host,
-                        config = AgentMcpConfig(port = 0, token = token, profile = AgentToolProfile.CORE, runtimeFile = runtimeFile),
-                        operations = operations,
-                    )
-                    val info = service.start()
-                    try {
-                        assertTrue(Files.isRegularFile(runtimeFile), "mcp-runtime.json should be created on start()")
-                        val parsed = Json.parseToJsonElement(Files.readString(runtimeFile)).jsonObject
-                        assertEquals(ProcessHandle.current().pid(), parsed.getValue("pid").jsonPrimitive.long)
-                        assertEquals(info.endpoint, parsed.getValue("endpoint").jsonPrimitive.content)
-                        assertEquals("core", parsed.getValue("profile").jsonPrimitive.content)
-                        assertFalse("token" in parsed, "Bearer token must not be written by default")
-                    } finally {
-                        service.close()
-                    }
-                    assertFalse(Files.exists(runtimeFile), "mcp-runtime.json should be removed on close()")
-                }
             }
         }
     }

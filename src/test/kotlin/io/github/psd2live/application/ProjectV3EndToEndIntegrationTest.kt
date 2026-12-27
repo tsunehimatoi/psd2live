@@ -40,11 +40,11 @@ class ProjectV3EndToEndIntegrationTest {
 	@Test
 	fun v2ArchiveMigratesToV3AndSupportsMcpGitHistoryRefsRoundTripGcAndThresholdEvaluation() = runBlocking {
 		val archivePath = tempDir.resolve("e2e-character.psd2live")
-		val v2Repo = ProjectRepository(targetFormatVersion = ProjectFormatV2.VERSION)
+		val v2Repo = ProjectRepository(writeHeadCache = false, targetFormatVersion = ProjectFormatV2.VERSION)
 
 		// 1. Author a real project and save it in legacy v2 format.
 		WorkspaceHost(HeadlessPresentation(), tempDir.resolve("store-v2")).use { host ->
-			val created = host.createLayoutProject(256, 256, discardUnsaved = true)
+			val created = host.createLayoutProject(32, 32, discardUnsaved = true)
 			val s1 = host.updateProjectSettings(requireNotNull(created.state), buildJsonObject { put("atlasSize", 2048) })
 			host.updateProjectSettings(requireNotNull(s1.state), buildJsonObject { put("meshSpacing", 48) })
 			host.saveCapture(archivePath, repository = v2Repo)

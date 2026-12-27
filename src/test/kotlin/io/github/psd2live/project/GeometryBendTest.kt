@@ -69,6 +69,7 @@ class GeometryBendTest {
         assertNotEquals(expected, evaluator.evaluate(input, stack.move("second", 0)).rig)
     }
 
+    @org.junit.jupiter.api.Tag("integration")
     @Test fun archivedWorkerMatchesTheInProcessBend() {
         val input = keyedRig()
         val artifact = assertNotNull(BundledAlgorithmArtifacts.find(type, 1))
@@ -205,6 +206,7 @@ class GeometryBendTest {
         assertFalse(bytes.contentEquals(original.getValue("bend.p2lrt")))
     }
 
+    @org.junit.jupiter.api.Tag("integration")
     @Test fun wasmRuntimeReadsTheBakedP2lrtAtKeysAndIntermediateValues() {
         val ir = bakedRig()
         val output = mutableMapOf<String, ByteArray>()
@@ -256,25 +258,31 @@ class GeometryBendTest {
         }
     }
 
-    private fun keyedRig(): RigIR {
-        val positions = Floats.values(0f, 0f, 2f, 0f, 1f, 4f)
-        val keys = listOf(-1f, 0f, 1f)
-        val offsets = KeyGrid(listOf(KeyAxis(parameter, Floats.values(*keys.toFloatArray()))), keys.mapIndexed { i, value ->
-            KeyCell(Ints.values(i), MeshOffsets(Floats.values(0f, 0f, 0f, 0f, value, value * .4f)))
-        })
-        val mesh = Mesh(testTarget.id, "Mesh", null,
-            geometry = MeshGeometry(positions, Floats.values(0f, 0f, 1f, 0f, .5f, 1f), Ints.values(0, 1, 2)),
-            offsets = offsets, page = 0)
-        val texture = Bytes.wrap(AtlasPagePng.canonical(BufferedImage(8, 8, BufferedImage.TYPE_INT_ARGB)))
-        return RigIR(Canvas(8f, 8f), listOf(Parameter(parameter, "Input", -1f, 1f, 0f)),
-            rootChildren = listOf(ChildRef.MeshRef(mesh.id)), meshes = listOf(mesh),
-            renderRoot = RenderGroup(null, RigIR.DEFAULT_DRAW_ORDER, listOf(RenderMesh(mesh.id))),
-            textures = Textures(listOf(TexturePage(8, 8, texture)), mapOf(mesh.id to 0)))
-    }
+    private fun keyedRig(): RigIR = sharedKeyedRig
 
-    private fun bakedRig(): RigIR {
-        val stack = RigModifierStack().add(type, 1, listOf(testTarget), config(35))
-        return RigModifierAlgorithms.evaluator(stack = stack).evaluate(keyedRig(), stack).rig
+    private fun bakedRig(): RigIR = sharedBakedRig
+
+    companion object {
+        private val sharedKeyedRig: RigIR by lazy {
+            val positions = Floats.values(0f, 0f, 2f, 0f, 1f, 4f)
+            val keys = listOf(-1f, 0f, 1f)
+            val offsets = KeyGrid(listOf(KeyAxis("ParamInput", Floats.values(*keys.toFloatArray()))), keys.mapIndexed { i, value ->
+                KeyCell(Ints.values(i), MeshOffsets(Floats.values(0f, 0f, 0f, 0f, value, value * .4f)))
+            })
+            val mesh = Mesh("mesh", "Mesh", null,
+                geometry = MeshGeometry(positions, Floats.values(0f, 0f, 1f, 0f, .5f, 1f), Ints.values(0, 1, 2)),
+                offsets = offsets, page = 0)
+            val texture = Bytes.wrap(AtlasPagePng.canonical(BufferedImage(8, 8, BufferedImage.TYPE_INT_ARGB)))
+            RigIR(Canvas(8f, 8f), listOf(Parameter("ParamInput", "Input", -1f, 1f, 0f)),
+                rootChildren = listOf(ChildRef.MeshRef(mesh.id)), meshes = listOf(mesh),
+                renderRoot = RenderGroup(null, RigIR.DEFAULT_DRAW_ORDER, listOf(RenderMesh(mesh.id))),
+                textures = Textures(listOf(TexturePage(8, 8, texture)), mapOf(mesh.id to 0)))
+        }
+
+        private val sharedBakedRig: RigIR by lazy {
+            val stack = RigModifierStack().add(BendAlgorithmPlugin.TYPE, 1, listOf(ModifierTarget("mesh", "mesh")), buildJsonObject { put("angleDegrees", 35) })
+            RigModifierAlgorithms.evaluator(stack = stack).evaluate(sharedKeyedRig, stack).rig
+        }
     }
 
     private fun world(model: PuppetModel, pose: Float): FloatArray =

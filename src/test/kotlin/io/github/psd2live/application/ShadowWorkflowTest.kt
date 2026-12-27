@@ -155,10 +155,16 @@ class ShadowWorkflowTest {
         assertTrue(WorkspaceModifierSchemas.addition.isNotEmpty())
     }
 
+    companion object {
+        private val sharedPortrait: Pair<WorkspaceDocument, RigPreviewModel> by lazy {
+            val doc = shadowPortrait()
+            doc to runBlocking { WorkspacePreviewBuilder().build(doc) }
+        }
+    }
+
     @Test
     fun `auto shadow refreshes visible source meshes without resetting the item`(): Unit = runBlocking {
-        val document = shadowPortrait()
-        val model = WorkspacePreviewBuilder().build(document)
+        val (document, model) = sharedPortrait
         fun auto(doc: WorkspaceDocument, preview: RigPreviewModel) = WorkspaceShadowEdits.apply(
             WorkspaceDocumentOperation("shadow_auto_generate", JsonObject(emptyMap())), doc, preview)
         fun bangs(doc: WorkspaceDocument) = WorkspaceShadowEdits.readStack(doc).instances.single { it.presetGroup == "shadow:auto_bangs" }
@@ -191,8 +197,7 @@ class ShadowWorkflowTest {
 
     @Test
     fun `auto shadow migrates legacy distance without resetting an authored value`(): Unit = runBlocking {
-        val document = shadowPortrait()
-        val model = WorkspacePreviewBuilder().build(document)
+        val (document, model) = sharedPortrait
         fun auto(doc: WorkspaceDocument) = WorkspaceShadowEdits.apply(
             WorkspaceDocumentOperation("shadow_auto_generate", JsonObject(emptyMap())), doc, model)
         fun bangs(doc: WorkspaceDocument) = WorkspaceShadowEdits.readStack(doc).instances.single { it.presetGroup == "shadow:auto_bangs" }
@@ -228,8 +233,7 @@ class ShadowWorkflowTest {
 
     @Test
     fun `auto cast excludes only the actual painted caster and receiver pair`(): Unit = runBlocking {
-        val document = shadowPortrait()
-        val original = WorkspacePreviewBuilder().build(document)
+        val (document, original) = sharedPortrait
         val rig = original.rig
         val puppet = rig.puppet
         val leftHair = puppet.drawables.first { it.name == "Bangs left" }

@@ -51,25 +51,34 @@ class WorkspaceModifierUpgradeTest {
         }
     }
 
-    private suspend fun fixture(): Fixture {
-        val source = SyntheticProject(temp.resolve("source"), 1, 12, 1).tree.head().snapshot
-        val config = PipelineConfig(
-            atlasSize = 64,
-            meshSpacing = 8,
-            rigEdits = RigEditOverlay(
-                parameterEdits = listOf(
-                    RigParameterEdit("ParamInput", "Input", -1f, 1f, 0f, created = true),
-                    RigParameterEdit("ParamOutput", "Output", -1f, 1f, 0f, created = true),
+    companion object {
+        private val sharedBase: Triple<io.github.psd2live.project.WorkspaceDocument, RigPreviewModel, ModifierTarget> by lazy {
+            val root = java.nio.file.Files.createTempDirectory("mod-upgrade-shared-")
+            root.toFile().deleteOnExit()
+            val source = SyntheticProject(root.resolve("source"), 1, 12, 1).tree.head().snapshot
+            val config = PipelineConfig(
+                atlasSize = 64,
+                meshSpacing = 8,
+                rigEdits = RigEditOverlay(
+                    parameterEdits = listOf(
+                        RigParameterEdit("ParamInput", "Input", -1f, 1f, 0f, created = true),
+                        RigParameterEdit("ParamOutput", "Output", -1f, 1f, 0f, created = true),
+                    ),
+                    modifierStack = RigModifierStack().toJson(),
                 ),
-                modifierStack = RigModifierStack().toJson(),
-            ),
-        )
-        val document = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
+            )
+            val document = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
+            val model = runBlocking { WorkspacePreviewBuilder().build(document) }
+            Triple(document, model, ModifierTarget("mesh", model.rig.puppet.drawables.single().id.raw))
+        }
+    }
+
+    private suspend fun fixture(): Fixture {
+        val (document, model, target) = sharedBase
         val builder = WorkspacePreviewBuilder()
         val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { doc, previous -> builder.build(doc, previous) })
-        val model = builder.build(document)
         runtime.install(runtime.state.value.state, "project", document, model)
-        return Fixture(runtime, builder, ModifierTarget("mesh", model.rig.puppet.drawables.single().id.raw))
+        return Fixture(runtime, builder, target)
     }
 
     private fun outdatedStack(target: ModifierTarget): Triple<RigModifierStack, ModifierPluginReference, ModifierPluginReference> {

@@ -33,12 +33,12 @@ class WorkspaceAbi16ExtensionsMcpTest {
         try {
             val facePng = temp.resolve("face.png")
             val phonePng = temp.resolve("phone.png")
-            BufferedImage(96, 96, BufferedImage.TYPE_INT_ARGB).apply {
-                createGraphics().apply { color = Color(240, 200, 185, 255); fillRect(10, 10, 76, 76); dispose() }
+            BufferedImage(48, 48, BufferedImage.TYPE_INT_ARGB).apply {
+                createGraphics().apply { color = Color(240, 200, 185, 255); fillRect(4, 4, 40, 40); dispose() }
                 ImageIO.write(this, "png", facePng.toFile())
             }
-            BufferedImage(64, 80, BufferedImage.TYPE_INT_ARGB).apply {
-                createGraphics().apply { color = Color(30, 40, 60, 255); fillRect(4, 4, 56, 72); dispose() }
+            BufferedImage(24, 32, BufferedImage.TYPE_INT_ARGB).apply {
+                createGraphics().apply { color = Color(30, 40, 60, 255); fillRect(2, 2, 20, 28); dispose() }
                 ImageIO.write(this, "png", phonePng.toFile())
             }
 
@@ -108,29 +108,29 @@ class WorkspaceAbi16ExtensionsMcpTest {
                             return content.getValue("data").jsonObject
                         }
 
-                        suspend fun currentState(): String =
-                            callCore("workspace_inspect", buildJsonObject { put("scope", "project") })
-                                .getValue("state").jsonPrimitive.content
+                        fun currentState(): String = host.snapshot().state
 
                         // Create project with two ArtMeshes ("face" and "phone_screen") and parameter "ParamAngleZ".
                         callCore("project_create", buildJsonObject {
                             put("state", currentState())
-                            put("width", 200); put("height", 200); put("discard_unsaved", true)
+                            put("width", 80); put("height", 80); put("discard_unsaved", true)
                         })
                         callCore("material_import", buildJsonObject {
                             put("state", currentState())
                             putJsonArray("paths") { add(facePng.toString()); add(phonePng.toString()) }
                         })
                         val matItems = callCore("material_list", buildJsonObject {}).getValue("items").jsonArray
-                        val faceMat = matItems[0].jsonObject.getValue("id").jsonPrimitive.content
-                        val phoneMat = matItems[1].jsonObject.getValue("id").jsonPrimitive.content
+                        val faceMatId = matItems[0].jsonObject.getValue("id").jsonPrimitive.content
+                        val phoneMatId = matItems[1].jsonObject.getValue("id").jsonPrimitive.content
                         callCore("layer_place", buildJsonObject {
-                            put("state", currentState()); put("material_id", faceMat); put("layer_id", "face")
-                            putJsonObject("rect") { put("left", 10); put("top", 10); put("width", 120); put("height", 120) }
+                            put("state", currentState())
+                            put("material_id", faceMatId); put("layer_id", "face")
+                            putJsonObject("rect") { put("left", 10); put("top", 10); put("width", 48); put("height", 48) }
                         })
                         callCore("layer_place", buildJsonObject {
-                            put("state", currentState()); put("material_id", phoneMat); put("layer_id", "phone_screen")
-                            putJsonObject("rect") { put("left", 15); put("top", 15); put("width", 60); put("height", 80) }
+                            put("state", currentState())
+                            put("material_id", phoneMatId); put("layer_id", "phone_screen")
+                            putJsonObject("rect") { put("left", 12); put("top", 12); put("width", 24); put("height", 32) }
                         })
                         callCore("parameter_create", buildJsonObject {
                             put("state", currentState())
@@ -304,10 +304,10 @@ class WorkspaceAbi16ExtensionsMcpTest {
                         assertTrue(rig.graphSetInput(0, 0.8f))
                         rig.updateStages(1f / 60f, P2lRuntime.STAGE_GRAPH or P2lRuntime.STAGE_ALL)
                         assertEquals("happy", rig.stateMachineStates()["main"])
-                        val occluded = rig.hitTestEx(35f, 35f, P2lRuntime.HIT_OCCLUDERS)
-                        assertTrue(occluded.occluded, "Expected phone_screen OCCLUDER at (35,35), got $occluded")
-                        val hitFace = rig.hitTestEx(100f, 100f, P2lRuntime.HIT_OCCLUDERS)
-                        assertTrue(hitFace.hit && !hitFace.occluded && hitFace.hitAreaId == "HitAreaFace", "Expected HitAreaFace at (100,100), got $hitFace")
+                        val occluded = rig.hitTestEx(24f, 24f, P2lRuntime.HIT_OCCLUDERS)
+                        assertTrue(occluded.occluded, "Expected phone_screen OCCLUDER at (24,24), got $occluded")
+                        val hitFace = rig.hitTestEx(46f, 46f, P2lRuntime.HIT_OCCLUDERS)
+                        assertTrue(hitFace.hit && !hitFace.occluded && hitFace.hitAreaId == "HitAreaFace", "Expected HitAreaFace at (46,46), got $hitFace")
                     }
                 }
             }

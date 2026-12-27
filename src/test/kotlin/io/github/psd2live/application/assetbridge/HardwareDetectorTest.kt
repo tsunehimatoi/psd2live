@@ -6,7 +6,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-@org.junit.jupiter.api.Tag("integration")
 class HardwareDetectorTest {
     @Test
     fun parsesWindowsCimJsonAndPrefersDiscreteGpuOverSoftwareAndIntegrated() {
@@ -96,6 +95,7 @@ class HardwareDetectorTest {
         assertFalse(HardwareDetector.isDiscreteGpu("Microsoft Basic Render Driver", "Software", 0))
     }
 
+    @org.junit.jupiter.api.Tag("integration")
     @Test
     fun liveDetectReturnsValidProfileAndEmitsSanitizedLogs() = runBlocking {
         val logs = mutableListOf<BridgeLogEntry>()

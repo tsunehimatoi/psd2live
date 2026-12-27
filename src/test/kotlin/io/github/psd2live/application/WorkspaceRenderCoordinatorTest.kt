@@ -3,7 +3,6 @@ package io.github.psd2live.application
 import io.github.psd2live.core.PreviewFrame
 import kotlin.test.*
 
-@org.junit.jupiter.api.Tag("integration")
 class WorkspaceRenderCoordinatorTest {
     @Test fun gpuFirstObserverSeesPublishedStreamOutsideCoordinatorLock() {
         val render = WorkspaceRenderCoordinator()

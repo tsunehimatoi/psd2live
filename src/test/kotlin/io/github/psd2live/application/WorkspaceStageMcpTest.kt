@@ -86,12 +86,14 @@ class WorkspaceStageMcpTest {
     }
 
     @Test
-    fun headlessInstanceReportsStageUnavailableCleanly() = runBlocking {
-        val temp = Files.createTempDirectory("stage-headless-")
+    fun stageUnavailableInHeadlessAndCompanionWindowLifecycleWork() = runBlocking {
+        val temp = Files.createTempDirectory("stage-mcp-")
         try {
             HeadlessPresentation().use { presentation ->
                 WorkspaceHost(presentation, temp.resolve("store")).use { host ->
                     presentation.attach(host)
+
+                    // 1. Headless instance (no stageController) reports stage unavailable cleanly
                     WorkspaceOperations(host, captureDirectory = temp.resolve("captures")).use { operations ->
                         val catalog = AgentToolCatalog(operations.registry, host, shape = AgentToolShape.GROUPED)
                         assertNotNull(AGENT_TOOL_FAMILIES.firstOrNull { it.name == "stage" })
@@ -130,21 +132,9 @@ class WorkspaceStageMcpTest {
                         assertEquals("stage_unavailable", err.getValue("code").jsonPrimitive.content)
                         assertTrue(err.getValue("recovery_hint").jsonPrimitive.content.contains("companion"))
                     }
-                }
-            }
-        } finally {
-            temp.toFile().deleteRecursively()
-        }
-    }
 
-    @Test
-    fun companionStageOpenMultipleWindowsUserDismissAndMainWindowWork() = runBlocking {
-        val temp = Files.createTempDirectory("stage-companion-")
-        try {
-            val fake = FakeStageController(initialMainVisible = false)
-            HeadlessPresentation().use { presentation ->
-                WorkspaceHost(presentation, temp.resolve("store")).use { host ->
-                    presentation.attach(host)
+                    // 2. Companion stage controller opens multiple windows, respects user dismiss, and toggles main window
+                    val fake = FakeStageController(initialMainVisible = false)
                     WorkspaceOperations(
                         host,
                         captureDirectory = temp.resolve("captures"),
@@ -161,7 +151,6 @@ class WorkspaceStageMcpTest {
                             capRes.structuredContent!!.getValue("data").jsonObject.getValue("stage_windows").jsonPrimitive.boolean,
                         )
 
-                        // Open independent preview window with camera framing
                         val openPreview = stageTool.handler(
                             buildJsonObject {
                                 put("op", "open")
@@ -181,7 +170,6 @@ class WorkspaceStageMcpTest {
                         assertEquals("preview", openData.getValue("window").jsonObject.getValue("window_id").jsonPrimitive.content)
                         assertEquals(1.8f, fake.lastCamera?.zoom)
 
-                        // Open a second independent window for parameters
                         val openParams = stageTool.handler(
                             buildJsonObject {
                                 put("op", "open")
@@ -192,7 +180,6 @@ class WorkspaceStageMcpTest {
                         )
                         assertNotEquals(true, openParams.isError)
 
-                        // In-place update with same window_id switches module cleanly
                         val updateRes = stageTool.handler(
                             buildJsonObject {
                                 put("op", "open")
@@ -205,7 +192,6 @@ class WorkspaceStageMcpTest {
                         assertNotEquals(true, updateRes.isError)
                         assertEquals(false, updateRes.structuredContent!!.getValue("data").jsonObject.getValue("created").jsonPrimitive.boolean)
 
-                        // User manually dismisses window -> subsequent open without force_reopen respects user choice
                         fake.simulateUserClose("parameters")
                         val politeRes = stageTool.handler(
                             buildJsonObject {
@@ -219,7 +205,6 @@ class WorkspaceStageMcpTest {
                         assertNotEquals(true, politeRes.isError)
                         assertEquals(true, politeRes.structuredContent!!.getValue("data").jsonObject.getValue("skipped_user_closed").jsonPrimitive.boolean)
 
-                        // Explicit force_reopen reopens it
                         val reopenRes = stageTool.handler(
                             buildJsonObject {
                                 put("op", "open")
@@ -233,7 +218,6 @@ class WorkspaceStageMcpTest {
                         assertNotEquals(true, reopenRes.isError)
                         assertEquals(true, reopenRes.structuredContent!!.getValue("data").jsonObject.getValue("reopened").jsonPrimitive.boolean)
 
-                        // Toggle main editor window on and off
                         val showMain = stageTool.handler(
                             buildJsonObject {
                                 put("op", "main_window")

@@ -19,31 +19,33 @@ import io.github.psd2live.rig.model.ParameterId
 /** A cloth panel with one drawn crease, remeshed through the document command as the GUI and MCP do. */
 @org.junit.jupiter.api.Tag("integration")
 class StructureMeshCommandTest {
-	private val size = 200
-
-	private fun document(): WorkspaceDocument {
-		val rgba = ByteArray(size * size * 4)
-		val path = (0..40).map { i -> val t = i / 40.0; (55 + 90 * t) to (60 + 70 * t - 25 * sin(PI * t)) }
-		for (y in 0 until size) for (x in 0 until size) {
-			if (hypot(max(0.0, abs(x - 100.0) - 60), max(0.0, abs(y - 100.0) - 55)) >= 18) continue
-			var best = Double.POSITIVE_INFINITY; var at = 0.0
-			for (k in 0 until path.size - 1) {
-				val (ax, ay) = path[k]; val (bx, by) = path[k + 1]
-				val dx = bx - ax; val dy = by - ay
-				val t = (((x + .5 - ax) * dx + (y + .5 - ay) * dy) / (dx * dx + dy * dy)).coerceIn(0.0, 1.0)
-				val d = hypot(x + .5 - (ax + dx * t), y + .5 - (ay + dy * t))
-				if (d < best) { best = d; at = (k + t) / (path.size - 1) }
+	companion object {
+		private const val SIZE = 200
+		private val sharedBase: Pair<WorkspaceDocument, RigPreviewModel> by lazy {
+			val rgba = ByteArray(SIZE * SIZE * 4)
+			val path = (0..40).map { i -> val t = i / 40.0; (55 + 90 * t) to (60 + 70 * t - 25 * sin(PI * t)) }
+			for (y in 0 until SIZE) for (x in 0 until SIZE) {
+				if (hypot(max(0.0, abs(x - 100.0) - 60), max(0.0, abs(y - 100.0) - 55)) >= 18) continue
+				var best = Double.POSITIVE_INFINITY; var at = 0.0
+				for (k in 0 until path.size - 1) {
+					val (ax, ay) = path[k]; val (bx, by) = path[k + 1]
+					val dx = bx - ax; val dy = by - ay
+					val t = (((x + .5 - ax) * dx + (y + .5 - ay) * dy) / (dx * dx + dy * dy)).coerceIn(0.0, 1.0)
+					val d = hypot(x + .5 - (ax + dx * t), y + .5 - (ay + dy * t))
+					if (d < best) { best = d; at = (k + t) / (path.size - 1) }
+				}
+				val ink = ((.4 + 1.6 * sin(PI * at)) + .5 - best).coerceIn(0.0, 1.0) * sin(PI * at).pow(.5)
+				val shade = (216 - 142 * ink).roundToInt()
+				val o = (y * SIZE + x) * 4
+				rgba[o] = shade.toByte(); rgba[o + 1] = (shade - 16).toByte(); rgba[o + 2] = (shade - 32).toByte(); rgba[o + 3] = -1
 			}
-			val ink = ((.4 + 1.6 * sin(PI * at)) + .5 - best).coerceIn(0.0, 1.0) * sin(PI * at).pow(.5)
-			val shade = (216 - 142 * ink).roundToInt()
-			val o = (y * size + x) * 4
-			rgba[o] = shade.toByte(); rgba[o + 1] = (shade - 16).toByte(); rgba[o + 2] = (shade - 32).toByte(); rgba[o + 3] = -1
+			val layer = WorkspaceSourceLayer(LayerId("cloth"), "cloth", "", SourceLayerKind.Raster, true, 0, LayerBounds(0, 0, SIZE, SIZE), 1f,
+				false, LayerBlend.Normal, ChannelMask.ALL, LayerRaster(SIZE, SIZE, rgba), null, null, false)
+			val doc = WorkspaceDocument(WorkspaceSourceArt(SIZE, SIZE, listOf(layer), emptyList()), emptyMap(), emptySet(),
+				mapOf("cloth" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.OBJECTS, side = Side.NONE)), emptyMap(),
+				RigEditOverlay.Empty, WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 512, generatePhysics = false, exportMoc3 = false)))
+			doc to runBlocking { WorkspacePreviewBuilder().build(doc) }
 		}
-		val layer = WorkspaceSourceLayer(LayerId("cloth"), "cloth", "", SourceLayerKind.Raster, true, 0, LayerBounds(0, 0, size, size), 1f,
-			false, LayerBlend.Normal, ChannelMask.ALL, LayerRaster(size, size, rgba), null, null, false)
-		return WorkspaceDocument(WorkspaceSourceArt(size, size, listOf(layer), emptyList()), emptyMap(), emptySet(),
-			mapOf("cloth" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.OBJECTS, side = Side.NONE)), emptyMap(),
-			RigEditOverlay.Empty, WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 512, generatePhysics = false, exportMoc3 = false)))
 	}
 
 	private fun op(name: String, request: JsonObject) = WorkspaceDocumentOperation(name, request)
@@ -51,9 +53,8 @@ class StructureMeshCommandTest {
 
 	@Test
 	fun theRemeshIsOneRebuildRecordThatReplaysToTheSameMesh() = runBlocking {
-		val document = document()
+		val (document, model) = sharedBase
 		val builder = WorkspacePreviewBuilder()
-		val model = builder.build(document)
 		val drawable = target(model)
 		val request = buildJsonObject { put("target", "mesh:${drawable.id.raw}") }
 		val plan = WorkspaceStructureMeshEdits.plan(model, document.rigEdits, drawable.id.raw, WorkspaceStructureMeshEdits.settings(request))
@@ -73,8 +74,7 @@ class StructureMeshCommandTest {
 
 	@Test
 	fun anInteriorEffectKeepsItsFoldsTakesDetectedLinesAndBakesOnTheNewMesh() = runBlocking {
-		val document = document()
-		val model = WorkspacePreviewBuilder().build(document)
+		val (document, model) = sharedBase
 		val drawable = target(model)
 		val fold = buildJsonObject {
 			put("id", "fold0"); put("purpose", "FOLD")
@@ -109,9 +109,8 @@ class StructureMeshCommandTest {
 
 	@Test
 	fun batchRemeshRebakesAtomicallyAndSurvivesHistoryAndProjectRestore(@TempDir directory: Path): Unit = runBlocking {
-		val document = document()
+		val (document, base) = sharedBase
 		val builder = WorkspacePreviewBuilder()
-		val base = builder.build(document)
 		val id = target(base).id
 		val withEffect = WorkspaceDocumentEdits.apply(op("interior_put", buildJsonObject {
 			put("target", id.raw); put("motion", InteriorMotionSettings(enabled = false).toJson())
@@ -165,8 +164,7 @@ class StructureMeshCommandTest {
 
 	@Test
 	fun aRemeshThatCannotFitTheLimitChangesNothing(): Unit = runBlocking {
-		val document = document()
-		val model = WorkspacePreviewBuilder().build(document)
+		val (document, model) = sharedBase
 		val drawable = target(model)
 		assertFails {
 			WorkspaceDocumentEdits.apply(op(WorkspaceStructureMeshEdits.OP, buildJsonObject {

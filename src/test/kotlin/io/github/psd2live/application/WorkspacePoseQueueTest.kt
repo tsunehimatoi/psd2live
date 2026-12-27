@@ -4,7 +4,6 @@ import io.github.psd2live.core.finished
 import io.github.psd2live.rig.model.ParameterId
 import kotlin.test.*
 
-@org.junit.jupiter.api.Tag("integration")
 class WorkspacePoseQueueTest {
     @Test fun projectionKeepsLaterGesturesAndDoesNotMixWorkspaceOrLoadGeneration() {
         val queue = WorkspacePoseQueue()

@@ -9,7 +9,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-@org.junit.jupiter.api.Tag("integration")
 class EnhancePlannerTest {
     private fun solidRaster(w: Int, h: Int): LayerRaster {
         val rgba = ByteArray(w * h * 4)

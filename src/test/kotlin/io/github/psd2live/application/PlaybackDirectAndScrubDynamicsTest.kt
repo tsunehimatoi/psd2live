@@ -34,35 +34,14 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class PlaybackDirectAndScrubDynamicsTest {
 	@TempDir lateinit var temp: Path
 
-	private suspend fun createPhysicsRuntime(dirName: String): WorkspaceRuntime<RigPreviewModel> {
-		val source = SyntheticProject(temp.resolve(dirName), 1, 12, 1).tree.head().snapshot
-		val physics = RigPhysicsEdit(
-			id = "hair_dyn",
-			name = "Hair",
-			inputs = listOf(PhysicsInput("ParamAngleX", 100f, PhysicsSourceType.X)),
-			outputs = listOf(PhysicsOutput("ParamHairOut", 1, 1.5f)),
-			segments = listOf(PhysicsSegment(length = 10f, mobility = 0.85f, delay = 0.8f, acceleration = 1.5f)),
-		)
-		val config = PipelineConfig(
-			atlasSize = 64,
-			meshSpacing = 8,
-			generatePhysics = true,
-			rigEdits = RigEditOverlay(
-				parameterEdits = listOf(
-					RigParameterEdit("ParamAngleX", "Angle X", -30f, 30f, 0f, created = true),
-					RigParameterEdit("ParamHairOut", "Hair Out", -10f, 10f, 0f, created = true),
-				),
-				physicsEdits = listOf(physics),
-				modifierStack = RigModifierStack().toJson(),
-			),
-		)
-		val doc = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
+	private fun createPhysicsRuntime(): WorkspaceRuntime<RigPreviewModel> {
+		val (doc, model) = sharedFixture
 		val builder = WorkspacePreviewBuilder()
 		val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { d, prev -> builder.build(d, prev) })
-		val model = builder.build(doc)
 		runtime.install(
 			expectedState = runtime.state.value.state,
 			projectId = "test-proj",
@@ -75,9 +54,39 @@ class PlaybackDirectAndScrubDynamicsTest {
 		return runtime
 	}
 
+	companion object {
+		private val sharedFixture: Pair<io.github.psd2live.project.WorkspaceDocument, RigPreviewModel> by lazy {
+			val root = java.nio.file.Files.createTempDirectory("playback-dyn-shared-")
+			root.toFile().deleteOnExit()
+			val source = SyntheticProject(root.resolve("src"), 1, 12, 1).tree.head().snapshot
+			val physics = RigPhysicsEdit(
+				id = "hair_dyn",
+				name = "Hair",
+				inputs = listOf(PhysicsInput("ParamAngleX", 100f, PhysicsSourceType.X)),
+				outputs = listOf(PhysicsOutput("ParamHairOut", 1, 1.5f)),
+				segments = listOf(PhysicsSegment(length = 10f, mobility = 0.85f, delay = 0.8f, acceleration = 1.5f)),
+			)
+			val config = PipelineConfig(
+				atlasSize = 64,
+				meshSpacing = 8,
+				generatePhysics = true,
+				rigEdits = RigEditOverlay(
+					parameterEdits = listOf(
+						RigParameterEdit("ParamAngleX", "Angle X", -30f, 30f, 0f, created = true),
+						RigParameterEdit("ParamHairOut", "Hair Out", -10f, 10f, 0f, created = true),
+					),
+					physicsEdits = listOf(physics),
+					modifierStack = RigModifierStack().toJson(),
+				),
+			)
+			val doc = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
+			doc to runBlocking { WorkspacePreviewBuilder().build(doc) }
+		}
+	}
+
 	@Test
 	fun restartPreservesPhysicsMomentumOnlyWhenPreserveDynamicsIsTrue(): Unit = runBlocking {
-		val runtime = createPhysicsRuntime("restart-dynamics")
+		val runtime = createPhysicsRuntime()
 		val capture = runtime.capture()
 		val playback = WorkspacePlaybackSessions(runtime)
 		val angleX = ParameterId("ParamAngleX")
@@ -122,7 +131,7 @@ class PlaybackDirectAndScrubDynamicsTest {
 
 	@Test
 	fun directFrameAndPhysicsMatchJsonContractsAndAuthorPoseCommitPreservesDynamics(): Unit = runBlocking {
-		val runtime = createPhysicsRuntime("host-direct")
+		val runtime = createPhysicsRuntime()
 		val playbackDirect = WorkspacePlaybackSessions(runtime)
 		val playbackJson = WorkspacePlaybackSessions(runtime)
 		val cap0 = runtime.capture()

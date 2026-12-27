@@ -69,76 +69,84 @@ class WorkspaceEmbeddedPluginTrustTest {
         )
     }
 
-    private fun compileInProcessJar(
-        workDir: Path,
-        className: String,
-        markerFile: Path? = null,
-    ): Path {
-        val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) {
-            "JDK compiler is required for WorkspaceEmbeddedPluginTrustTest"
-        }
-        val buildDir = Files.createTempDirectory(workDir, "jar-build-")
-        val srcRoot = Files.createDirectories(buildDir.resolve("src"))
-        val classesDir = Files.createDirectories(buildDir.resolve("classes"))
-
-        val pkg = className.substringBeforeLast('.')
-        val simpleName = className.substringAfterLast('.')
-        val staticInit = if (markerFile != null) {
-            val escaped = markerFile.toAbsolutePath().toString().replace("\\", "\\\\")
-            """
-            static {
-                try {
-                    java.nio.file.Files.writeString(java.nio.file.Path.of("$escaped"), "executed");
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
-            }
-            """.trimIndent()
-        } else {
-            ""
+    companion object {
+        private val sharedNoopJarBytes: ByteArray by lazy {
+            val tmp = Files.createTempDirectory("embedded-trust-jar-")
+            tmp.toFile().deleteOnExit()
+            Files.readAllBytes(compileInProcessJarStatic(tmp, "com.example.shared.NoopModule", null))
         }
 
-        val sourceFile = srcRoot.resolve(className.replace('.', '/') + ".java")
-        Files.createDirectories(sourceFile.parent)
-        Files.writeString(
-            sourceFile,
-            """
-            package $pkg;
+        private fun compileInProcessJarStatic(
+            workDir: Path,
+            className: String,
+            markerFile: Path? = null,
+        ): Path {
+            val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) {
+                "JDK compiler is required for WorkspaceEmbeddedPluginTrustTest"
+            }
+            val buildDir = Files.createTempDirectory(workDir, "jar-build-")
+            val srcRoot = Files.createDirectories(buildDir.resolve("src"))
+            val classesDir = Files.createDirectories(buildDir.resolve("classes"))
 
-            import io.github.psd2live.core.modifier.*;
+            val pkg = className.substringBeforeLast('.')
+            val simpleName = className.substringAfterLast('.')
+            val staticInit = if (markerFile != null) {
+                val escaped = markerFile.toAbsolutePath().toString().replace("\\", "\\\\")
+                """
+                static {
+                    try {
+                        java.nio.file.Files.writeString(java.nio.file.Path.of("$escaped"), "executed");
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                }
+                """.trimIndent()
+            } else {
+                ""
+            }
 
-            public final class $simpleName implements InProcessModifierModule {
-                $staticInit
+            val sourceFile = srcRoot.resolve(className.replace('.', '/') + ".java")
+            Files.createDirectories(sourceFile.parent)
+            Files.writeString(
+                sourceFile,
+                """
+                package $pkg;
 
-                @Override
-                public ModifierAlgorithmPlugin resolve(String algorithmType, int version) {
-                    return null;
+                import io.github.psd2live.core.modifier.*;
+
+                public final class $simpleName implements InProcessModifierModule {
+                    $staticInit
+
+                    @Override
+                    public ModifierAlgorithmPlugin resolve(String algorithmType, int version) {
+                        return null;
+                    }
+                }
+                """.trimIndent(),
+            )
+
+            val errOut = java.io.ByteArrayOutputStream()
+            val args = listOf(
+                "-cp", System.getProperty("java.class.path"),
+                "-d", classesDir.toString(),
+                sourceFile.toString(),
+            )
+            val exitCode = compiler.run(null, null, errOut, *args.toTypedArray())
+            assertEquals(0, exitCode, "javac failed: ${errOut.toString(Charsets.UTF_8)}")
+
+            val jarPath = buildDir.resolve("plugin.jar")
+            JarOutputStream(Files.newOutputStream(jarPath)).use { jar ->
+                Files.walk(classesDir).use { stream ->
+                    stream.filter { Files.isRegularFile(it) }.sorted().forEach { file ->
+                        val entryName = classesDir.relativize(file).toString().replace(File.separatorChar, '/')
+                        jar.putNextEntry(JarEntry(entryName))
+                        jar.write(Files.readAllBytes(file))
+                        jar.closeEntry()
+                    }
                 }
             }
-            """.trimIndent(),
-        )
-
-        val errOut = java.io.ByteArrayOutputStream()
-        val args = listOf(
-            "-cp", System.getProperty("java.class.path"),
-            "-d", classesDir.toString(),
-            sourceFile.toString(),
-        )
-        val exitCode = compiler.run(null, null, errOut, *args.toTypedArray())
-        assertEquals(0, exitCode, "javac failed: ${errOut.toString(Charsets.UTF_8)}")
-
-        val jarPath = buildDir.resolve("plugin.jar")
-        JarOutputStream(Files.newOutputStream(jarPath)).use { jar ->
-            Files.walk(classesDir).use { stream ->
-                stream.filter { Files.isRegularFile(it) }.sorted().forEach { file ->
-                    val entryName = classesDir.relativize(file).toString().replace(File.separatorChar, '/')
-                    jar.putNextEntry(JarEntry(entryName))
-                    jar.write(Files.readAllBytes(file))
-                    jar.closeEntry()
-                }
-            }
+            return jarPath
         }
-        return jarPath
     }
 
     private fun buildPluginZip(
@@ -151,8 +159,11 @@ class WorkspaceEmbeddedPluginTrustTest {
         markerFile: Path? = null,
     ): Path {
         val workDir = Files.createTempDirectory(tempDir, "pkg-src-")
-        val jarPath = compileInProcessJar(workDir, entrypointClass, markerFile)
-        val jarBytes = Files.readAllBytes(jarPath)
+        val (resolvedEntrypoint, jarBytes) = if (markerFile == null) {
+            "com.example.shared.NoopModule" to sharedNoopJarBytes
+        } else {
+            entrypointClass to Files.readAllBytes(compileInProcessJarStatic(workDir, entrypointClass, markerFile))
+        }
         val manifest = ModifierPluginManifest(
             protocol = 2,
             id = pluginId,
@@ -174,7 +185,7 @@ class WorkspaceEmbeddedPluginTrustTest {
                 )
             ),
             runtimeMode = InProcessPluginRuntime.RUNTIME_MODE,
-            entrypointClass = entrypointClass,
+            entrypointClass = resolvedEntrypoint,
             embedPolicy = embedPolicy,
             externalArtifacts = externalArtifacts,
         )
@@ -197,53 +208,42 @@ class WorkspaceEmbeddedPluginTrustTest {
         installed: InstalledModifierPlugin,
         algorithmType: String,
     ) {
-        val authorWorkspaceRoot = tempDir.resolve("author-ws-${UUID.randomUUID()}")
+        val synthetic = io.github.psd2live.project.SyntheticProject(tempDir.resolve("syn-${UUID.randomUUID()}"), layers = 1, size = 8, revisions = 1)
+        val baseDoc = synthetic.tree.head().snapshot
+        val stack = RigModifierStack().add(
+            type = algorithmType,
+            version = 1,
+            targets = listOf(ModifierTarget("mesh", "mesh-0")),
+            id = "mod-plugin-1",
+            plugin = installed.reference,
+        )
+        val docWithPlugin = baseDoc.copy(
+            rigEdits = baseDoc.rigEdits.copy(modifierStack = stack.toJson()),
+        )
+        val tree = WorkspaceHistoryTree(
+            initialSnapshot = docWithPlugin,
+            initialRevisionId = io.github.psd2live.project.WorkspaceRevisions.of(docWithPlugin),
+            initialSnapshotHash = io.github.psd2live.project.WorkspaceRevisions.of(docWithPlugin),
+        )
+        val store = WorkspaceStore(tempDir.resolve("install-store-${UUID.randomUUID()}"))
+        store.persistHistory("proj-embed", tree.state())
         WorkspaceHost(
             presentation = HeadlessPresentation(),
-            storeRoot = authorWorkspaceRoot,
+            storeRoot = tempDir.resolve("author-ws-${UUID.randomUUID()}"),
             pluginStore = authorStore,
         ).use { host ->
-            host.createLayoutProject(128, 128, discardUnsaved = true)
-            val baseDoc = host.captureDocument()
-            val stack = RigModifierStack().add(
-                type = algorithmType,
-                version = 1,
-                targets = listOf(ModifierTarget("mesh", "mesh-0")),
-                id = "mod-plugin-1",
-                plugin = installed.reference,
-            )
-            val docWithPlugin = baseDoc.copy(
-                rigEdits = baseDoc.rigEdits.copy(modifierStack = stack.toJson()),
-            )
-            val tree = WorkspaceHistoryTree(
-                initialSnapshot = docWithPlugin,
-                initialRevisionId = "rev-${UUID.randomUUID()}",
-                initialSnapshotHash = "snap-${UUID.randomUUID()}",
-            )
-            val sourcePath = tempDir.resolve("source-${UUID.randomUUID()}.psd")
-            Files.write(sourcePath, io.github.psd2live.codec.psd.PsdWriter.write(docWithPlugin.source))
             val expectation = host.captureProjectOpen(discardUnsaved = true)
             host.installProject(
-                id = "proj-${UUID.randomUUID()}",
+                id = "proj-embed",
                 file = null,
-                source = sourcePath,
+                source = synthetic.source,
                 state = HeadlessPresentation.View(),
                 tree = tree,
-                store = WorkspaceStore(tempDir.resolve("install-store-${UUID.randomUUID()}")),
+                store = store,
                 expectation = expectation,
                 discardUnsaved = true,
             )
             host.saveCapture(archivePath)
-        }
-    }
-
-    private fun WorkspaceHost<HeadlessPresentation.View>.captureDocument(): WorkspaceDocument {
-        val savedPath = tempDir.resolve("seed-${UUID.randomUUID()}.psd2live")
-        runBlocking { saveCapture(savedPath) }
-        return runBlocking {
-            repository.open(savedPath).use { opened ->
-                opened.history.head().snapshot
-            }
         }
     }
 

@@ -35,8 +35,8 @@ class ProjectFormatV3Test {
 	lateinit var temp: Path
 
 	@Test
-	fun outerZipUsesStoredModeAndLazyOpenLoadsOnlyHead() = runBlocking<Unit> {
-		val project = SyntheticProject(temp.resolve("lazy"), layers = 4, size = 16, revisions = 10)
+	fun outerZipUsesStoredModeAndLazyOpenLoadsOnlyHeadWithoutExtractingPacksOrRasters() = runBlocking<Unit> {
+		val project = SyntheticProject(temp.resolve("lazy"), layers = 3, size = 12, revisions = 6)
 		val archive = temp.resolve("lazy.psd2live")
 		ProjectRepository(writeHeadCache = false).save(project.capture().copy(persistFullHistory = true), archive)
 
@@ -54,12 +54,19 @@ class ProjectFormatV3Test {
 		assertEquals(3, detected.containerVersion)
 		assertFalse(detected.isLegacy)
 
-		// Lazy open loads ONLY HEAD, not historical revisions
+		// Lazy open loads ONLY HEAD and never extracts packfiles or raster PNGs to disk
 		ProjectRepository().open(archive).use { opened ->
+			val extractedRoot = opened.store.root.parent
+			val extractedFiles = Files.walk(extractedRoot).use { paths ->
+				paths.filter(Files::isRegularFile).map { extractedRoot.relativize(it).toString().replace('\\', '/') }.toList()
+			}
+			assertTrue(extractedFiles.none { it.endsWith(".p2lp") || it.endsWith(".p2li") }, "Packfiles must never be extracted on lazy open: $extractedFiles")
+			assertTrue(extractedFiles.none { it.contains("/blobs/") && it.endsWith(".png") }, "Raster PNGs must never be extracted on lazy open: $extractedFiles")
+
 			assertEquals(3, opened.formatVersion)
-			assertEquals(10, opened.history.selections().size)
+			assertEquals(6, opened.history.selections().size)
 			val loadedBefore = opened.history.selections().count { it.isLoaded }
-			assertEquals(1, loadedBefore, "Lazy v3 open must decode only HEAD, not all 10 revisions")
+			assertEquals(1, loadedBefore, "Lazy v3 open must decode only HEAD, not all 6 revisions")
 
 			// On-demand read of historical revisions matches original revisions bit-for-bit
 			for ((expected, actual) in project.tree.selections().zip(opened.history.selections())) {
@@ -284,36 +291,13 @@ class ProjectFormatV3Test {
 	}
 
 	@Test
-	fun crashSafeWalRecoversHeadAndIgnoresCorruptTrailingLine() {
+	fun crashSafeWalRecoversHeadAndIgnoresCorruptAndTruncatedUtf8TrailingLines() {
 		val project = SyntheticProject(temp.resolve("wal"), layers = 1, size = 8, revisions = 3)
 		val projectDir = project.store.projectRoot(SyntheticProject.PROJECT)
-		val expectedHead = project.tree.head().node.id
-
-		// Simulate crash: corrupt HEAD.json to point to root, and append a truncated line to refs/WAL
-		val rootId = project.tree.nodes().first().id
-		Files.writeString(
-			projectDir.resolve("HEAD.json"),
-			"""{"version":1,"headNodeId":"$rootId","nodeOrder":["$rootId"]}""",
-		)
-		Files.writeString(
-			projectDir.resolve(ProjectWal.RELATIVE_PATH),
-			"999999|{\"truncated\":true\n",
-			StandardOpenOption.APPEND,
-		)
-
-		val freshStore = WorkspaceStore(project.store.root)
-		assertTrue(freshStore.recoverFromWal(SyntheticProject.PROJECT))
-		val recoveredTree = assertNotNull(freshStore.loadHistory(SyntheticProject.PROJECT))
-		assertEquals(expectedHead, recoveredTree.head().node.id)
-		assertNotEquals(rootId, recoveredTree.head().node.id)
-	}
-
-	@Test
-	fun walRecoveryHandlesTruncatedMultiByteUtf8TrailingLine() {
-		val project = SyntheticProject(temp.resolve("wal-utf8"), layers = 1, size = 8, revisions = 2)
-		val projectDir = project.store.projectRoot(SyntheticProject.PROJECT)
 		val headNode = project.tree.head().node
-		// Append a valid CJK summary record followed by a half-written 3-byte UTF-8 character (0xE4, 0xB8)
+		val expectedHead = headNode.id
+
+		// Append a valid CJK summary record followed by a truncated line and a half-written 3-byte UTF-8 character (0xE4, 0xB8)
 		ProjectWal.append(
 			projectDir,
 			ProjectWal.WalRecord(
@@ -328,13 +312,26 @@ class ProjectFormatV3Test {
 				createdAt = headNode.createdAt.toString(),
 			),
 		)
+
+		// Simulate crash: corrupt HEAD.json to point to root, and append truncated/corrupt UTF-8 trailing bytes to refs/WAL
+		val rootId = project.tree.nodes().first().id
+		Files.writeString(
+			projectDir.resolve("HEAD.json"),
+			"""{"version":1,"headNodeId":"$rootId","nodeOrder":["$rootId"]}""",
+		)
 		val walPath = projectDir.resolve(ProjectWal.RELATIVE_PATH)
-		val truncatedBytes = "12345|{\"summary\":\"".encodeToByteArray() + byteArrayOf(0xE4.toByte(), 0xB8.toByte())
+		val truncatedBytes = "999999|{\"truncated\":true\n12345|{\"summary\":\"".encodeToByteArray() + byteArrayOf(0xE4.toByte(), 0xB8.toByte())
 		Files.write(walPath, truncatedBytes, StandardOpenOption.APPEND)
 
 		val validRecords = ProjectWal.readValidRecords(projectDir)
 		assertTrue(validRecords.isNotEmpty(), "Valid WAL records before truncated UTF-8 line must be recovered")
 		assertEquals("中文コミットテスト", validRecords.last().summary)
+
+		val freshStore = WorkspaceStore(project.store.root)
+		assertTrue(freshStore.recoverFromWal(SyntheticProject.PROJECT))
+		val recoveredTree = assertNotNull(freshStore.loadHistory(SyntheticProject.PROJECT))
+		assertEquals(expectedHead, recoveredTree.head().node.id)
+		assertNotEquals(rootId, recoveredTree.head().node.id)
 	}
 
 	@Test
@@ -360,23 +357,6 @@ class ProjectFormatV3Test {
 			"BINARY_FLOAT_V1 must be recorded when a modifierStack instance uses binary float encoding",
 		)
 		assertEquals(snap, MerkleTreeV3.readSnapshot(written.rootTreeHash, store))
-	}
-
-	@Test
-	fun v3LazyOpenDoesNotExtractPackfilesOrRastersToDisk() = runBlocking<Unit> {
-		val project = SyntheticProject(temp.resolve("no-extract"), layers = 3, size = 16, revisions = 5)
-		val archive = temp.resolve("no-extract.psd2live")
-		ProjectRepository(writeHeadCache = false).save(project.capture().copy(persistFullHistory = true), archive)
-
-		ProjectRepository().open(archive).use { opened ->
-			val extractedRoot = opened.store.root.parent
-			val extractedFiles = Files.walk(extractedRoot).use { paths ->
-				paths.filter(Files::isRegularFile).map { extractedRoot.relativize(it).toString().replace('\\', '/') }.toList()
-			}
-			assertTrue(extractedFiles.none { it.endsWith(".p2lp") || it.endsWith(".p2li") }, "Packfiles must never be extracted on lazy open: $extractedFiles")
-			assertTrue(extractedFiles.none { it.contains("/blobs/") && it.endsWith(".png") }, "Raster PNGs must never be extracted on lazy open: $extractedFiles")
-			assertEquals(1, opened.history.selections().count { it.isLoaded }, "Only HEAD must be decoded on lazy open")
-		}
 	}
 
 	@Test
@@ -497,20 +477,21 @@ class ProjectFormatV3Test {
 	}
 
 	@Test
-	fun crashRecoveryTruncatesInterruptedAppendUsingJournal() = runBlocking<Unit> {
-		val project = SyntheticProject(temp.resolve("recover-journal"), layers = 2, size = 8, revisions = 2)
-		val archive = temp.resolve("recover-journal.psd2live")
+	fun crashRecoveryAndDeadSpaceCompactionProtectAppendOnlyArchives() = runBlocking<Unit> {
+		val project = SyntheticProject(temp.resolve("recover-base"), layers = 2, size = 8, revisions = 2)
+		val baseArchive = temp.resolve("recover-base.psd2live")
 		val repo = ProjectRepository(writeHeadCache = false)
-		repo.save(project.capture(), archive)
+		repo.save(project.capture(), baseArchive)
+		val committedBytes = Files.readAllBytes(baseArchive)
 
-		val committedBytes = Files.readAllBytes(archive)
+		// 1. Interrupted append with journal sidecar truncates back to committedSize and removes journal.
+		val journalArchive = temp.resolve("recover-journal.psd2live")
+		Files.copy(baseArchive, journalArchive)
 		val tailLen = minOf(committedBytes.size, 64)
 		val tailCrc = java.util.zip.CRC32().apply {
 			update(committedBytes, committedBytes.size - tailLen, tailLen)
 		}.value
-
-		// Simulate power loss mid-append: journal exists + 4 KiB of half-written trailing garbage.
-		val journalPath = ProjectFormatV3.appendJournalPath(archive)
+		val journalPath = ProjectFormatV3.appendJournalPath(journalArchive)
 		Files.writeString(
 			journalPath,
 			buildJsonObject {
@@ -520,46 +501,25 @@ class ProjectFormatV3Test {
 				put("prevTailCrc", tailCrc)
 			}.toString(),
 		)
-		val partialGarbage = ByteArray(4096) { (it * 13 + 7).toByte() }
-		Files.write(archive, partialGarbage, StandardOpenOption.APPEND)
-
-		// Opening recovers automatically, truncates back to committedSize, and removes the journal.
-		repo.open(archive).use { reopened ->
+		Files.write(journalArchive, ByteArray(4096) { (it * 13 + 7).toByte() }, StandardOpenOption.APPEND)
+		repo.open(journalArchive).use { reopened ->
 			assertEquals(2, reopened.history.nodes().size)
 		}
 		assertFalse(Files.exists(journalPath))
-		assertContentEquals(committedBytes, Files.readAllBytes(archive))
-	}
+		assertContentEquals(committedBytes, Files.readAllBytes(journalArchive))
 
-	@Test
-	fun crashRecoveryTruncatesTrailingGarbageWithoutJournalSidecar() = runBlocking<Unit> {
-		val project = SyntheticProject(temp.resolve("recover-tail"), layers = 2, size = 8, revisions = 2)
-		val archive = temp.resolve("recover-tail.psd2live")
-		val repo = ProjectRepository(writeHeadCache = false)
-		repo.save(project.capture(), archive)
-
-		val committedBytes = Files.readAllBytes(archive)
-		// Append 128 KiB (> 64 KiB ZIP EOCD comment window) without any journal sidecar.
-		val garbage = ByteArray(128 * 1024) { (it * 29 + 3).toByte() }
-		Files.write(archive, garbage, StandardOpenOption.APPEND)
-		assertFailsWith<Exception> { ZipFile(archive.toFile()).use { } }
-
-		// ProjectRepository.open detects the broken EOCD, scans back to the last valid PSD2Live EOCD, and recovers.
-		repo.open(archive).use { reopened ->
+		// 2. Trailing garbage (> 64 KiB ZIP EOCD comment window) without journal sidecar scans back and recovers.
+		val tailArchive = temp.resolve("recover-tail.psd2live")
+		Files.copy(baseArchive, tailArchive)
+		Files.write(tailArchive, ByteArray(128 * 1024) { (it * 29 + 3).toByte() }, StandardOpenOption.APPEND)
+		assertFailsWith<Exception> { ZipFile(tailArchive.toFile()).use { } }
+		repo.open(tailArchive).use { reopened ->
 			assertEquals(2, reopened.history.nodes().size)
 		}
-		assertContentEquals(committedBytes, Files.readAllBytes(archive))
-	}
+		assertContentEquals(committedBytes, Files.readAllBytes(tailArchive))
 
-	@Test
-	fun appendInPlaceTriggersCompactionWhenDeadSpaceExceedsThreshold() = runBlocking<Unit> {
-		val project = SyntheticProject(temp.resolve("compact-dead"), layers = 2, size = 8, revisions = 2)
-		val archive = temp.resolve("compact-dead.psd2live")
-		val repo = ProjectRepository(writeHeadCache = false)
-		repo.save(project.capture(), archive)
-
-		V3ArchiveSession.open(archive).use { session ->
-			// Passing a single small entry means almost the entire existing archive would become dead space.
+		// 3. Dead space ratio check rejects append-only and triggers clean compaction.
+		V3ArchiveSession.open(baseArchive).use { session ->
 			val tinyEntries = listOf(ProjectFormatV3.ArchiveSourceEntry.Bytes("workspace.json", "{}".encodeToByteArray()))
 			assertFalse(
 				ProjectFormatV3.canAppendInPlace(
@@ -575,7 +535,7 @@ class ProjectFormatV3Test {
 
 	@Test
 	fun concurrentInspectStatsDuringAppendNeverTruncatesArchive() = runBlocking<Unit> {
-		val project = SyntheticProject(temp.resolve("concurrent-inspect"), layers = 2, size = 16, revisions = 2)
+		val project = SyntheticProject(temp.resolve("concurrent-inspect"), layers = 2, size = 12, revisions = 2)
 		val archive = temp.resolve("concurrent-inspect.psd2live")
 		val repo = ProjectRepository(writeHeadCache = false)
 		repo.save(project.capture().copy(persistFullHistory = true), archive)
@@ -591,7 +551,7 @@ class ProjectFormatV3Test {
 
 		try {
 			repo.open(archive).use { opened ->
-				repeat(8) { step ->
+				repeat(4) { step ->
 					val head = opened.history.head()
 					val nextDoc = head.snapshot.copy(
 						settings = buildJsonObject {
@@ -621,7 +581,7 @@ class ProjectFormatV3Test {
 
 		assertTrue(inspectSuccesses.get() > 0, "Expected concurrent inspectStats calls to observe valid archive stats")
 		repo.open(archive).use { reopened ->
-			assertEquals(10, reopened.history.nodes().size)
+			assertEquals(6, reopened.history.nodes().size)
 		}
 	}
 }

@@ -13,19 +13,20 @@ import kotlin.test.*
 /** The object edits through the document commands the GUI and MCP share: paste, mesh duplication, find and replace, ID conversion. */
 @org.junit.jupiter.api.Tag("integration")
 class ObjectEditsCommandTest {
-	private val size = 96
-
-	private fun layer(id: String, left: Int, top: Int, width: Int, height: Int, order: Int): WorkspaceSourceLayer {
-		val rgba = ByteArray(width * height * 4) { if (it % 4 == 3) -1 else 90 }
-		return WorkspaceSourceLayer(LayerId(id), id, "", SourceLayerKind.Raster, true, order, LayerBounds(left, top, width, height), 1f,
-			false, LayerBlend.Normal, ChannelMask.ALL, LayerRaster(width, height, rgba), null, null, false)
-	}
-
-	private fun document(): WorkspaceDocument {
-		val layers = listOf(layer("EyeL", 10, 20, 30, 24, 0), layer("EyeClosedL", 10, 20, 30, 24, 1), layer("Body", 30, 50, 40, 40, 2))
-		return WorkspaceDocument(WorkspaceSourceArt(size, size, layers, emptyList()), emptyMap(), emptySet(),
-			layers.associate { it.id.raw to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.OBJECTS, side = Side.NONE) }, emptyMap(),
-			RigEditOverlay.Empty, WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 512, generatePhysics = false, exportMoc3 = false)))
+	companion object {
+		private const val SIZE = 96
+		private val sharedBase: Pair<WorkspaceDocument, RigPreviewModel> by lazy {
+			fun layer(id: String, left: Int, top: Int, width: Int, height: Int, order: Int): WorkspaceSourceLayer {
+				val rgba = ByteArray(width * height * 4) { if (it % 4 == 3) -1 else 90 }
+				return WorkspaceSourceLayer(LayerId(id), id, "", SourceLayerKind.Raster, true, order, LayerBounds(left, top, width, height), 1f,
+					false, LayerBlend.Normal, ChannelMask.ALL, LayerRaster(width, height, rgba), null, null, false)
+			}
+			val layers = listOf(layer("EyeL", 10, 20, 30, 24, 0), layer("EyeClosedL", 10, 20, 30, 24, 1), layer("Body", 30, 50, 40, 40, 2))
+			val doc = WorkspaceDocument(WorkspaceSourceArt(SIZE, SIZE, layers, emptyList()), emptyMap(), emptySet(),
+				layers.associate { it.id.raw to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.OBJECTS, side = Side.NONE) }, emptyMap(),
+				RigEditOverlay.Empty, WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false)))
+			doc to runBlocking { WorkspacePreviewBuilder().build(doc) }
+		}
 	}
 
 	private fun op(name: String, request: JsonObject) = WorkspaceDocumentOperation(name, request)
@@ -34,8 +35,7 @@ class ObjectEditsCommandTest {
 	@Test
 	fun pasteDuplicateRenameAndConvertReplayFromTheDocument() = runBlocking {
 		val builder = WorkspacePreviewBuilder()
-		var document = document()
-		var model = builder.build(document)
+		var (document, model) = sharedBase
 		val eye = mesh(model, "EyeL"); val closed = mesh(model, "EyeClosedL")
 		suspend fun apply(name: String, request: JsonObject) {
 			document = WorkspaceDocumentEdits.apply(op(name, request), document, model)
@@ -101,8 +101,7 @@ class ObjectEditsCommandTest {
 	@Test
 	fun plannedResultsNameWhatTheCommitRecords() = runBlocking {
 		val builder = WorkspacePreviewBuilder()
-		val document = document()
-		val model = builder.build(document)
+		val (document, model) = sharedBase
 		val eye = mesh(model, "EyeL"); val closed = mesh(model, "EyeClosedL")
 		val paste = buildJsonObject { putJsonArray("sources") { add("mesh:${eye.id.raw}"); add("mesh:${closed.id.raw}") } }
 		val (pinned, result) = WorkspaceObjectEdits.planned(WorkspaceObjectEdits.PASTE, model, paste)

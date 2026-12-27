@@ -17,37 +17,41 @@ import kotlin.test.*
 @org.junit.jupiter.api.Tag("integration")
 class MeshFillStrokeCommandTest {
     @TempDir lateinit var temp: Path
-    private val size = 128
 
-    private fun document(): WorkspaceDocument {
-        val rgba = ByteArray(size * size * 4)
-        for (y in 0 until size) {
-            for (x in 0 until size) {
-                if (hypot(x + 0.5 - 64.0, y + 0.5 - 64.0) > 40.0) continue
-                val o = (y * size + x) * 4
-                rgba[o] = 245.toByte(); rgba[o + 1] = 210.toByte(); rgba[o + 2] = 190.toByte(); rgba[o + 3] = -1
+    companion object {
+        private const val SIZE = 64
+        private val sharedBase: Pair<WorkspaceDocument, RigPreviewModel> by lazy {
+            val rgba = ByteArray(SIZE * SIZE * 4)
+            for (y in 0 until SIZE) {
+                for (x in 0 until SIZE) {
+                    if (hypot(x + 0.5 - 32.0, y + 0.5 - 32.0) > 20.0) continue
+                    val o = (y * SIZE + x) * 4
+                    rgba[o] = 245.toByte(); rgba[o + 1] = 210.toByte(); rgba[o + 2] = 190.toByte(); rgba[o + 3] = -1
+                }
             }
+            val layer = WorkspaceSourceLayer(
+                id = LayerId("face"), name = "face", groupPath = "", kind = SourceLayerKind.Raster,
+                visible = true, order = 0, bounds = LayerBounds(0, 0, SIZE, SIZE), opacity = 1f,
+                clipped = false, blend = LayerBlend.Normal, channelMask = ChannelMask.ALL,
+                raster = LayerRaster(SIZE, SIZE, rgba), sourceAssetId = null, sourceSpatialReferenceId = null, derived = false,
+            )
+            val doc = WorkspaceDocument(
+                source = WorkspaceSourceArt(SIZE, SIZE, listOf(layer), emptyList()),
+                layerVisibility = emptyMap(),
+                deletedLayerIds = emptySet(),
+                layerOverrides = mapOf("face" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.FACE, side = Side.NONE)),
+                parentOverrides = emptyMap(),
+                rigEdits = RigEditOverlay.Empty,
+                settings = WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 128, generatePhysics = false, exportMoc3 = false)),
+            )
+            doc to runBlocking { WorkspacePreviewBuilder().build(doc) }
         }
-        val layer = WorkspaceSourceLayer(
-            id = LayerId("face"), name = "face", groupPath = "", kind = SourceLayerKind.Raster,
-            visible = true, order = 0, bounds = LayerBounds(0, 0, size, size), opacity = 1f,
-            clipped = false, blend = LayerBlend.Normal, channelMask = ChannelMask.ALL,
-            raster = LayerRaster(size, size, rgba), sourceAssetId = null, sourceSpatialReferenceId = null, derived = false,
-        )
-        return WorkspaceDocument(
-            source = WorkspaceSourceArt(size, size, listOf(layer), emptyList()),
-            layerVisibility = emptyMap(),
-            deletedLayerIds = emptySet(),
-            layerOverrides = mapOf("face" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.FACE, side = Side.NONE)),
-            parentOverrides = emptyMap(),
-            rigEdits = RigEditOverlay.Empty,
-            settings = WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 512, generatePhysics = false, exportMoc3 = false)),
-        )
     }
 
     @Test
     fun publicJobReportsTheLayerOwningTheTargetMesh() = runBlocking {
-        val archive = Studio(temp).use { it.open(document()).save() }
+        val (doc, _) = sharedBase
+        val archive = Studio(temp).use { it.open(doc).save() }
         HeadlessPresentation().use { presentation ->
             WorkspaceHost(presentation, temp.resolve("store")).use { host ->
                 presentation.attach(host)
@@ -84,13 +88,13 @@ class MeshFillStrokeCommandTest {
                 host.openProjectAt(saved, discardUnsaved = true)
                 assertEquals(committedHead, host.history().headNodeId)
                 val expected = listOf(255, 224, 208, 255)
-                assertEquals(expected, host.sampleSourceColor("face", 64, 64))
+                assertEquals(expected, host.sampleSourceColor("face", 32, 32))
 
                 val psd = temp.resolve("filled.psd")
                 host.exportPsd(requireNotNull(host.stateToken()), psd.toString(), scale = 1, includeGeneratedLayers = false)
                 val exported = PsdReader.read(Files.readAllBytes(psd)).layers.single { it.name == "face" }
-                val x = 64 - exported.bounds.left
-                val y = 64 - exported.bounds.top
+                val x = 32 - exported.bounds.left
+                val y = 32 - exported.bounds.top
                 val offset = (y * exported.raster.width + x) * 4
                 assertEquals(expected, exported.raster.rgba.slice(offset until offset + 4).map { it.toInt() and 0xFF })
             }
@@ -99,9 +103,8 @@ class MeshFillStrokeCommandTest {
 
     @Test
     fun applyUpdatesTextureAndPreservesMeshTopology() = runBlocking {
-        val doc = document()
+        val (doc, model) = sharedBase
         val builder = WorkspacePreviewBuilder()
-        val model = builder.build(doc)
         val drawable = model.rig.puppet.drawables.first { model.rig.ownLayerIdByDrawableId[it.id.raw] == "face" && it.mesh != null }
         val beforeMesh = requireNotNull(drawable.mesh)
 
@@ -132,10 +135,9 @@ class MeshFillStrokeCommandTest {
 
     @Test
     fun paintSessionContourGestureAndUndoWork() = runBlocking {
-        val doc = document()
-        val model = WorkspacePreviewBuilder().build(doc)
+        val (doc, _) = sharedBase
         val layer = doc.source.layers.single()
-        val space = PaintSpace.of(layer, size, size)
+        val space = PaintSpace.of(layer, SIZE, SIZE)
         val session = WorkspacePaintSession(
             id = "s1",
             projectId = "p1",
@@ -144,11 +146,11 @@ class MeshFillStrokeCommandTest {
             layerName = layer.name,
             image = space.image(layer),
             space = space,
-            canvasWidth = size,
-            canvasHeight = size,
+            canvasWidth = SIZE,
+            canvasHeight = SIZE,
             validateWorkspace = {},
         )
-        val beforePixel = session.sample(64, 64)
+        val beforePixel = session.sample(32, 32)
         session.gesture(
             buildJsonObject {
                 put("mode", "contour_fill_stroke")
@@ -164,19 +166,18 @@ class MeshFillStrokeCommandTest {
             },
             name = "Contour fill & stroke",
         )
-        val filledPixel = session.sample(64, 64)
+        val filledPixel = session.sample(32, 32)
         assertEquals(100, (filledPixel ushr 16) and 0xFF)
         assertEquals(150, (filledPixel ushr 8) and 0xFF)
         assertEquals(200, filledPixel and 0xFF)
         assertTrue(session.canUndo())
         session.undo()
-        assertEquals(beforePixel, session.sample(64, 64))
+        assertEquals(beforePixel, session.sample(32, 32))
     }
 
     @Test
     fun invalidOptionsAreRejected(): Unit = runBlocking {
-        val doc = document()
-        val model = WorkspacePreviewBuilder().build(doc)
+        val (doc, model) = sharedBase
         val drawable = model.rig.puppet.drawables.first { model.rig.ownLayerIdByDrawableId[it.id.raw] == "face" && it.mesh != null }
 
         assertFailsWith<IllegalArgumentException> {

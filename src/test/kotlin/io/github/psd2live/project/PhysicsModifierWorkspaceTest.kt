@@ -18,40 +18,38 @@ import kotlin.test.*
 class PhysicsModifierWorkspaceTest {
     @TempDir lateinit var temp: Path
 
-    @Test fun missingPhysicsPinSurvivesReopenAndBlocksApplyAndExport(): Unit = runBlocking {
+    @Test fun unavailablePhysicsVariantsSurviveReopenAndBlockApplyAndExport(): Unit = runBlocking {
         val project = SyntheticProject(temp, 1, 12, 1)
         val (document, stack) = fixture(project)
         val instance = stack.instances.single()
-        val unavailable = instance.copy(plugin = requireNotNull(instance.plugin).copy(version = "99.99.99", digest = "0".repeat(64)))
-        verifyUnavailablePhysics(project, document, stack.copy(instances = listOf(unavailable)))
-    }
 
-    @Test fun missingUnpinnedVersionSurvivesReopenAndBlocksApplyAndExport(): Unit = runBlocking {
-        val project = SyntheticProject(temp, 1, 12, 1)
-        val (document, stack) = fixture(project)
-        val legacy = stack.instances.single().copy(plugin = null)
+        // 1. Missing pinned digest survives full archive reopen and blocks apply & export.
+        val missingPin = instance.copy(plugin = requireNotNull(instance.plugin).copy(version = "99.99.99", digest = "0".repeat(64)))
+        verifyUnavailablePhysics(project, document, stack.copy(instances = listOf(missingPin)), roundTripArchive = true)
+
+        // 2. Unpinned legacy version resolves cleanly when available, and blocks when version is missing.
+        val legacy = instance.copy(plugin = null)
         assertTrue(ModifierPluginCatalog.available(legacy))
         val unpinned = document.copy(rigEdits = document.rigEdits.copy(
             modifierStack = stack.copy(instances = listOf(legacy)).toJson()))
         val restored = WorkspacePreviewBuilder().build(unpinned)
         assertEquals(ModifierStatus.ACTIVE, assertNotNull(restored.modifierEvaluation).entries.single().status)
+        verifyUnavailablePhysics(project, document, stack.copy(instances = listOf(legacy.copy(version = 99))), roundTripArchive = false)
 
-        val unavailable = legacy.copy(version = 99)
-        verifyUnavailablePhysics(project, document, stack.copy(instances = listOf(unavailable)))
+        // 3. Pinned package without requested algorithm version blocks apply & export.
+        verifyUnavailablePhysics(project, document, stack.copy(instances = listOf(instance.copy(version = 99))), roundTripArchive = false)
     }
 
-    @Test fun pinnedPackageWithoutAlgorithmVersionBlocksApplyAndExport(): Unit = runBlocking {
-        val project = SyntheticProject(temp, 1, 12, 1)
-        val (document, stack) = fixture(project)
-        val unavailable = stack.instances.single().copy(version = 99)
-        verifyUnavailablePhysics(project, document, stack.copy(instances = listOf(unavailable)))
-    }
-
-    private suspend fun verifyUnavailablePhysics(project: SyntheticProject, document: WorkspaceDocument, missing: RigModifierStack) {
+    private suspend fun verifyUnavailablePhysics(
+        project: SyntheticProject,
+        document: WorkspaceDocument,
+        missing: RigModifierStack,
+        roundTripArchive: Boolean,
+    ) {
         val unavailable = missing.instances.single()
         assertFalse(ModifierPluginCatalog.available(unavailable))
         val saved = document.copy(rigEdits = document.rigEdits.copy(modifierStack = missing.toJson()))
-        val reopened = reopen(project, saved)
+        val reopened = if (roundTripArchive) reopen(project, saved) else saved
         val preview = WorkspacePreviewBuilder().build(reopened)
 
         assertEquals(missing, RigModifierStack.fromJson(requireNotNull(reopened.rigEdits.modifierStack)))
@@ -62,7 +60,7 @@ class PhysicsModifierWorkspaceTest {
         assertFailsWith<IllegalArgumentException> {
             WorkspaceModifierEdits.apply(applyOperation(unavailable.id), reopened, preview)
         }
-        val output = temp.resolve("missing-export")
+        val output = temp.resolve("missing-export-${unavailable.version}")
         val failure = assertFailsWith<IllegalArgumentException> { PSD2LivePipeline().export(preview, "test.psd", output) }
         assertContains(failure.message.orEmpty(), "${unavailable.type}@${unavailable.version}")
         assertFalse(Files.exists(output))

@@ -17,7 +17,6 @@ import io.github.psd2live.format.model.BlendLimitPoint
 import java.nio.file.Path
 import kotlin.test.*
 
-@org.junit.jupiter.api.Tag("integration")
 class WorkspaceModifierSchemasTest {
     @TempDir lateinit var temp: Path
 
@@ -290,6 +289,7 @@ class WorkspaceModifierSchemasTest {
         validateOperationSchema(inspectedGroup, WorkspacePhysicsResultTypes.group, "result")
     }
 
+    @org.junit.jupiter.api.Tag("integration")
     @Test fun mcpModifierStackPlanAndInspectSucceedEndToEndWithClothSimulationRestPositions() = kotlinx.coroutines.runBlocking {
         val baseFigure = io.github.psd2live.scenario.Characters.figure()
         // Flare the skirt as a trapezoid widening below the waist so ClothFit classifies it as loose cloth (reproducing issue #116).
@@ -381,6 +381,7 @@ class WorkspaceModifierSchemasTest {
         } }
     }
 
+    @org.junit.jupiter.api.Tag("integration")
     @Test fun modifierJobsAndDiscriminatedSchemasParticipateInTheOrdinaryAtomicBatchContract() {
         HeadlessPresentation().use { presentation -> WorkspaceHost(presentation, temp.resolve("store")).use { host ->
             presentation.attach(host)

@@ -33,7 +33,7 @@ class SimulationTextureDirectionsWorkspaceTest {
 
     @Test fun legacyAndModifierStackBakeAndReopenTheSamePaintedGeometry(): Unit = runBlocking {
         for (explicitStack in listOf(false, true)) {
-            val project = SyntheticProject(temp.resolve(if (explicitStack) "stack" else "legacy"), 1, 64, 1)
+            val project = SyntheticProject(temp.resolve(if (explicitStack) "stack" else "legacy"), 1, 32, 1)
             val builder = WorkspacePreviewBuilder()
             var document = authored(project, builder, explicitStack)
             var preview = builder.build(document)
@@ -165,7 +165,7 @@ class SimulationTextureDirectionsWorkspaceTest {
 
     private suspend fun authored(project: SyntheticProject, builder: WorkspacePreviewBuilder, stack: Boolean): WorkspaceDocument {
         val base = project.tree.head().snapshot
-        val settings = PipelineConfig(atlasSize = 128, meshSpacing = 16, generateDeformers = false, rigEdits = RigEditOverlay(
+        val settings = PipelineConfig(atlasSize = 64, meshSpacing = 12, generateDeformers = false, rigEdits = RigEditOverlay(
             modifierStack = if (stack) RigModifierStack().toJson() else null,
             parameterEdits = listOf(RigParameterEdit(parameter, "Cloth input", -1f, 1f, 0f, created = true))))
         val document = base.copy(settings = WorkspaceSettingsCodec.encode(settings), rigEdits = settings.rigEdits)

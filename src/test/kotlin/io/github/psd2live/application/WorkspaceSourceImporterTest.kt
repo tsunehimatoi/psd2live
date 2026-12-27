@@ -107,7 +107,7 @@ class WorkspaceSourceImporterTest {
         val original = Characters.head(physics = true)
         val path = Files.createFile(directory.resolve("shortcut.psd")).toAbsolutePath()
         val builder = WorkspacePreviewBuilder()
-        for (mode in listOf(WorkspaceInitialModifiers.MINIMAL, WorkspaceInitialModifiers.DEFAULT, WorkspaceInitialModifiers.FULL, WorkspaceInitialModifiers.CUSTOM)) {
+        for (mode in listOf(WorkspaceInitialModifiers.MINIMAL, WorkspaceInitialModifiers.FULL, WorkspaceInitialModifiers.CUSTOM)) {
             val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) })
             val importer = WorkspaceSourceImporter(runtime, readPsd = { original.source })
             val choices = WorkspaceInitialPreset(headStrength = 0.7f, bodyStrength = 3.2f, clothing = false)

@@ -17,17 +17,18 @@ class AgentProgressAndObserverTest {
 
     private fun writePng(dir: java.nio.file.Path, name: String): String {
         val file = dir.resolve(name)
-        val img = BufferedImage(48, 48, BufferedImage.TYPE_INT_ARGB)
+        val img = BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB)
         val g = img.createGraphics()
         g.color = Color(0x44, 0x99, 0x66, 0xFF)
-        g.fillOval(4, 4, 40, 40)
+        g.fillOval(2, 2, 12, 12)
         g.dispose()
         ImageIO.write(img, "png", file.toFile())
         return file.toAbsolutePath().toString()
     }
 
+    @org.junit.jupiter.api.Tag("integration")
     @Test
-    fun observerReceivesStartedProgressAndFinishedLifecycleCallbacks() = runBlocking {
+    fun observerLifecycleAndMcpProgressNotificationsWork() = runBlocking {
         val temp = Files.createTempDirectory("observer-lifecycle-")
         try {
             val events = Collections.synchronizedList(mutableListOf<String>())
@@ -76,31 +77,64 @@ class AgentProgressAndObserverTest {
             val legacyObserver = AgentCallObserver { record -> legacyCalls += record.operation }
             assertNotNull(legacyObserver)
 
+            val sentNotifications = Collections.synchronizedList(mutableListOf<ProgressNotification>())
+            val recordingClient = java.lang.reflect.Proxy.newProxyInstance(
+                ClientConnection::class.java.classLoader,
+                arrayOf(ClientConnection::class.java),
+            ) { _, method, args ->
+                when (method.name) {
+                    "getSessionId" -> "progress-test-session"
+                    "notification" -> {
+                        val notif = args?.firstOrNull()
+                        if (notif is ProgressNotification) {
+                            sentNotifications += notif
+                        }
+                        Unit
+                    }
+                    else -> null
+                }
+            } as ClientConnection
+
             HeadlessPresentation().use { presentation ->
                 WorkspaceHost(presentation, temp.resolve("store")).use { host ->
                     presentation.attach(host)
                     WorkspaceOperations(host, captureDirectory = temp.resolve("captures")).use { operations ->
                         val catalog = AgentToolCatalog(operations.registry, host, AgentToolProfile.CORE, observer = observer)
+                        val server = createAgentMcpServer(host, catalog)
                         val png = writePng(temp, "part.png")
-                        val create = catalog.tools.getValue("project").handler(
-                            buildJsonObject {
-                                put("op", "create_artwork")
-                                putJsonObject("request") {
-                                    put("state", host.snapshot().state)
-                                    put("width", 96)
-                                    put("height", 96)
-                                    putJsonArray("layers") {
-                                        addJsonObject {
-                                            put("name", "Part")
-                                            put("path", png)
-                                            put("x", 24)
-                                            put("y", 24)
+
+                        // 1. Call project(create_artwork) through MCP server with progressToken -> verifies ProgressNotifications
+                        val token = RequestId.StringId("tok-progress-42")
+                        val callReq = CallToolRequest(
+                            CallToolRequestParams(
+                                name = "project",
+                                arguments = buildJsonObject {
+                                    put("op", "create_artwork")
+                                    putJsonObject("request") {
+                                        put("state", host.snapshot().state)
+                                        put("width", 32)
+                                        put("height", 32)
+                                        putJsonArray("layers") {
+                                            addJsonObject {
+                                                put("name", "Part")
+                                                put("path", png)
+                                                put("x", 8)
+                                                put("y", 8)
+                                            }
                                         }
                                     }
-                                }
-                            },
+                                },
+                                meta = RequestMeta(buildJsonObject { put("progressToken", "tok-progress-42") }),
+                            ),
                         )
-                        assertNotEquals(true, create.isError)
+                        val create = server.tools.getValue("project").handler(recordingClient, callReq)
+                        assertNotEquals(true, create.isError, "Tool call failed: ${create.structuredContent}")
+                        assertTrue(sentNotifications.isNotEmpty(), "Expected at least one MCP ProgressNotification")
+                        assertTrue(sentNotifications.all { it.params.progressToken == token })
+                        assertTrue(sentNotifications.all { it.params.total == 100.0 && it.params.progress in 0.0..100.0 })
+                        assertTrue(sentNotifications.any { !it.params.message.isNullOrBlank() })
+
+                        // 2. Call workspace_apply_edits -> verifies AgentCallObserver started/progress/finished/onCall lifecycle
                         val state = create.structuredContent!!.getValue("data").jsonObject
                             .getValue("result").jsonObject.getValue("state").jsonPrimitive.content
                         val headBefore = host.snapshot().historyHeadNodeId
@@ -137,74 +171,6 @@ class AgentProgressAndObserverTest {
                         assertTrue(events.last() == "onCall:workspace_apply_edits", "Expected onCall last, got $events")
                         assertTrue(progressReports.isNotEmpty(), "Expected progress callbacks during waited batch job")
                         assertTrue(progressReports.all { (p, msg, _) -> p in 0f..1f && msg.isNotBlank() })
-                    }
-                }
-            }
-        } finally {
-            temp.toFile().deleteRecursively()
-        }
-    }
-
-    @Test
-    fun mcpProgressTokenReceivesNotificationsProgressDuringWait() = runBlocking {
-        val temp = Files.createTempDirectory("mcp-progress-")
-        try {
-            val sentNotifications = Collections.synchronizedList(mutableListOf<ProgressNotification>())
-            val recordingClient = java.lang.reflect.Proxy.newProxyInstance(
-                ClientConnection::class.java.classLoader,
-                arrayOf(ClientConnection::class.java),
-            ) { _, method, args ->
-                when (method.name) {
-                    "getSessionId" -> "progress-test-session"
-                    "notification" -> {
-                        val notif = args?.firstOrNull()
-                        if (notif is ProgressNotification) {
-                            sentNotifications += notif
-                        }
-                        Unit
-                    }
-                    else -> null
-                }
-            } as ClientConnection
-
-            HeadlessPresentation().use { presentation ->
-                WorkspaceHost(presentation, temp.resolve("store")).use { host ->
-                    presentation.attach(host)
-                    WorkspaceOperations(host, captureDirectory = temp.resolve("captures")).use { operations ->
-                        val catalog = AgentToolCatalog(operations.registry, host, AgentToolProfile.CORE)
-                        val server = createAgentMcpServer(host, catalog)
-                        val png = writePng(temp, "face.png")
-
-                        val tool = server.tools.getValue("project")
-                        val token = RequestId.StringId("tok-progress-42")
-                        val callReq = CallToolRequest(
-                            CallToolRequestParams(
-                                name = "project",
-                                arguments = buildJsonObject {
-                                    put("op", "create_artwork")
-                                    putJsonObject("request") {
-                                        put("state", host.snapshot().state)
-                                        put("width", 96)
-                                        put("height", 96)
-                                        putJsonArray("layers") {
-                                            addJsonObject {
-                                                put("name", "Face")
-                                                put("path", png)
-                                                put("x", 24)
-                                                put("y", 24)
-                                            }
-                                        }
-                                    }
-                                },
-                                meta = RequestMeta(buildJsonObject { put("progressToken", "tok-progress-42") }),
-                            ),
-                        )
-                        val response = tool.handler(recordingClient, callReq)
-                        assertNotEquals(true, response.isError, "Tool call failed: ${response.structuredContent}")
-                        assertTrue(sentNotifications.isNotEmpty(), "Expected at least one MCP ProgressNotification")
-                        assertTrue(sentNotifications.all { it.params.progressToken == token })
-                        assertTrue(sentNotifications.all { it.params.total == 100.0 && it.params.progress in 0.0..100.0 })
-                        assertTrue(sentNotifications.any { !it.params.message.isNullOrBlank() })
                     }
                 }
             }

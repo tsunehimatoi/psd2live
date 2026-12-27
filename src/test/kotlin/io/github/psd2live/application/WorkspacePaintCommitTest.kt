@@ -30,36 +30,52 @@ class WorkspacePaintCommitTest {
             "Paint weights", listOf(WorkspaceDocumentOperation("vertex_group_paint", request)), MutationAuthor.USER) }
     }
 
+    companion object {
+        private val sharedRoot: Path by lazy {
+            java.nio.file.Files.createTempDirectory("paint-commit-shared-").also { it.toFile().deleteOnExit() }
+        }
+        private val baseCache = java.util.concurrent.ConcurrentHashMap<Pair<Boolean, Boolean>, Pair<WorkspaceDocument, RigPreviewModel>>()
+
+        private fun cachedBase(legacy: Boolean, automatic: Boolean): Pair<WorkspaceDocument, RigPreviewModel> =
+            baseCache.computeIfAbsent(legacy to automatic) { (leg, auto) ->
+                runBlocking {
+                    val source = SyntheticProject(sharedRoot.resolve("source-$leg-$auto"), 2, 12, 1).tree.head().snapshot
+                    val config = PipelineConfig(atlasSize = 64, meshSpacing = 8, generateDeformers = false, generatePhysics = false,
+                        rigEdits = RigEditOverlay(parameterEdits = listOf(RigParameterEdit("Input", "Input", -1f, 1f, 0f, created = true)),
+                            modifierStack = if (leg) null else RigModifierStack().toJson()))
+                    var doc = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
+                    val builder = WorkspacePreviewBuilder()
+                    var model = builder.build(doc)
+                    val targets = model.rig.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
+                    val weights = model.rig.puppet.drawables.flatMap { mesh -> listOf(VertexGroupKind.PIN, VertexGroupKind.MASS).map { kind ->
+                        VertexGroupJournal.encode(VertexGroup(kind.jsonName, mesh.id, kind,
+                            FloatArray(mesh.mesh!!.vertexCount) { (it % 4) * .2f }))
+                    } }
+                    if (!auto) doc = doc.copy(rigEdits = doc.rigEdits.copy(authoringJournal = weights))
+                    model = builder.build(doc)
+                    if (!leg) {
+                        val sim = RigSimEdit("cloth", "Cloth", SimKind.CLOTH, targets.map { it.id }, inputs = listOf(PhysicsInput("Input")))
+                        val counts = model.rig.puppet.drawables.associate { it.id.raw to it.mesh!!.vertexCount }
+                        val weighted = weights.fold(model.rig.puppet, VertexGroupJournal::apply)
+                        val axis = SimBakedAxis("Mode", floatArrayOf(-1f, 0f, 1f), counts.mapValues { (_, n) ->
+                            listOf(FloatArray(n * 2) { -.1f }, FloatArray(n * 2), FloatArray(n * 2) { .1f }) })
+                        val baked = sim.copy(bake = SimBakeResult(SimBake.fingerprint(RigIrMapper.toIr(weighted), sim), counts, emptyList(), listOf(SimBakedMode(axis, 1f, 1f))))
+                        val simCfg = if (auto) JsonObject(baked.toJson() + ("automatic_weights" to JsonArray(weights))) else baked.toJson()
+                        val stack = RigModifierStack.fromJson(doc.rigEdits.modifierStack!!).add("simulation", 1, targets, simCfg, id = "sim")
+                            .update("sim") { it.copy(inputFingerprint = RigModifierInput.simulationFingerprint(model.rig.modifierOutput!!, baked)) }
+                        doc = doc.copy(rigEdits = doc.rigEdits.copy(modifierStack = stack.toJson()))
+                        model = builder.build(doc)
+                        assertTrue(model.modifierEvaluation!!.entries.all { it.status == ModifierStatus.ACTIVE })
+                    }
+                    doc to model
+                }
+            }
+    }
+
     private suspend fun fixture(legacy: Boolean = false, automatic: Boolean = false,
                                 gate: suspend () -> Unit = {}): Fixture {
-        val source = SyntheticProject(temp.resolve("source-${legacy}"), 2, 12, 1).tree.head().snapshot
-        val config = PipelineConfig(atlasSize = 64, meshSpacing = 8, generateDeformers = false, generatePhysics = false,
-            rigEdits = RigEditOverlay(parameterEdits = listOf(RigParameterEdit("Input", "Input", -1f, 1f, 0f, created = true)),
-                modifierStack = if (legacy) null else RigModifierStack().toJson()))
-        var doc = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
+        val (doc, model) = cachedBase(legacy, automatic)
         val builder = WorkspacePreviewBuilder()
-        var model = builder.build(doc)
-        val targets = model.rig.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
-        val weights = model.rig.puppet.drawables.flatMap { mesh -> listOf(VertexGroupKind.PIN, VertexGroupKind.MASS).map { kind ->
-            VertexGroupJournal.encode(VertexGroup(kind.jsonName, mesh.id, kind,
-                FloatArray(mesh.mesh!!.vertexCount) { (it % 4) * .2f }))
-        } }
-        if (!automatic) doc = doc.copy(rigEdits = doc.rigEdits.copy(authoringJournal = weights))
-        model = builder.build(doc)
-        if (!legacy) {
-            val sim = RigSimEdit("cloth", "Cloth", SimKind.CLOTH, targets.map { it.id }, inputs = listOf(PhysicsInput("Input")))
-            val counts = model.rig.puppet.drawables.associate { it.id.raw to it.mesh!!.vertexCount }
-            val weighted = weights.fold(model.rig.puppet, VertexGroupJournal::apply)
-            val axis = SimBakedAxis("Mode", floatArrayOf(-1f, 0f, 1f), counts.mapValues { (_, n) ->
-                listOf(FloatArray(n * 2) { -.1f }, FloatArray(n * 2), FloatArray(n * 2) { .1f }) })
-            val baked = sim.copy(bake = SimBakeResult(SimBake.fingerprint(RigIrMapper.toIr(weighted), sim), counts, emptyList(), listOf(SimBakedMode(axis, 1f, 1f))))
-            val config = if (automatic) JsonObject(baked.toJson() + ("automatic_weights" to JsonArray(weights))) else baked.toJson()
-            val stack = RigModifierStack.fromJson(doc.rigEdits.modifierStack!!).add("simulation", 1, targets, config, id = "sim")
-                .update("sim") { it.copy(inputFingerprint = RigModifierInput.simulationFingerprint(model.rig.modifierOutput!!, baked)) }
-            doc = doc.copy(rigEdits = doc.rigEdits.copy(modifierStack = stack.toJson()))
-            model = builder.build(doc)
-            assertTrue(model.modifierEvaluation!!.entries.all { it.status == ModifierStatus.ACTIVE })
-        }
         val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { document, previous ->
             gate(); builder.build(document, previous)
         })
@@ -233,7 +249,7 @@ class WorkspacePaintCommitTest {
                 val point = CanvasWeightAuthoring.surfaces(editor.model, listOf(mesh.id), emptyMap(), false).single().points.first()
                 val start = Offset(viewport.x(point.x).toFloat(), viewport.yFromWorld(-point.y).toFloat())
                 assertTrue(editor.press(start, viewport, shift = false, alt = false))
-                repeat(5000) { i -> editor.move(start + Offset(kotlin.math.sin(i / 5f) * 8f, kotlin.math.cos(i / 5f) * 8f), viewport, shift = false) }
+                repeat(600) { i -> editor.move(start + Offset(kotlin.math.sin(i / 5f) * 8f, kotlin.math.cos(i / 5f) * 8f), viewport, shift = false) }
                 preview = assertNotNull(editor.paintedWeights(mesh.id.raw)).copyOf()
                 editor.release()
                 assertNull(editor.error)

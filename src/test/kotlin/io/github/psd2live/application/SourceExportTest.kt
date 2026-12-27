@@ -6,9 +6,14 @@ import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class SourceExportTest {
+    companion object {
+        private val sharedHead by lazy { Characters.head(physics = false) }
+    }
+
     @Test fun standaloneExportKeepsCliAliasesAndParameterOrder() {
-        val document = Characters.head(physics = false)
+        val document = sharedHead
         val config = document.rawConfig().copy(allowEmptyArt = false)
         val expected = CliPresetBindings.build(PSD2LivePipeline(), document.source, config, ProgressListener { _, _ -> })
         val actual = PSD2LivePipeline().buildSourceExport(document.source, config)
@@ -18,7 +23,7 @@ class SourceExportTest {
     }
 
     @Test fun explicitStackAndStaticMeshKeepTheirOwnExportPaths() {
-        val document = Characters.head(physics = false)
+        val document = sharedHead
         val config = document.rawConfig()
         val explicit = config.copy(rigEdits = config.rigEdits.copy(modifierStack = RigModifierStack().toJson()))
         val actual = PSD2LivePipeline().buildSourceExport(document.source, explicit)

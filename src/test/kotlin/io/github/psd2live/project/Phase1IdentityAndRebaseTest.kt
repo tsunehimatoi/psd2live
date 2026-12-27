@@ -121,15 +121,19 @@ class Phase1IdentityAndRebaseTest {
 
 	@Test
 	fun fineGrainedDraftRebaseMergesOverlaySubfieldsAndRejectsRewrittenTargetJournal() {
-		val (preparedDoc, _) = threeHairFixture()
-		val base = preparedDoc.copy(
-			rigEdits = preparedDoc.rigEdits.copy(
-				authoringJournal = listOf(buildJsonObject { put("command", "base") })
-			)
+		val firstMesh = "ArtMeshFirst"
+		val firstLayer = "layer_a"
+		val secondLayer = "layer_b"
+		val base = WorkspaceDocument(
+			source = WorkspaceSourceArt(16, 16, emptyList(), emptyList()),
+			layerVisibility = emptyMap(),
+			deletedLayerIds = emptySet(),
+			layerOverrides = emptyMap(),
+			parentOverrides = emptyMap(),
+			rigEdits = RigEditOverlay(
+				authoringJournal = listOf(buildJsonObject { put("command", "base") }),
+			),
 		)
-		val firstMesh = base.rigEdits.splitDrawableIds.values.first()
-		val firstLayer = base.source.layers.first().id.raw
-		val secondLayer = base.source.layers.last().id.raw
 
 		// Draft edits touchPolicies, colliders, deletedLayerIds, and appends "draft" to journal.
 		val draft = base.copy(

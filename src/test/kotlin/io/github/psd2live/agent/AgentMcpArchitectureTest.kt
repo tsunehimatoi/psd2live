@@ -18,6 +18,7 @@ import java.util.prefs.Preferences
 import javax.imageio.ImageIO
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class AgentMcpArchitectureTest {
 
     private val client = java.lang.reflect.Proxy.newProxyInstance(
@@ -28,7 +29,8 @@ class AgentMcpArchitectureTest {
     } as ClientConnection
 
     @Test
-    fun shapeAndProfileAliasesAreBackwardCompatible() {
+    fun catalogShapesScopesCapabilitiesAndDocsWork() = runBlocking {
+        // Shape, profile, and capability scope backward-compatible aliases
         assertEquals(AgentToolShape.GROUPED, AgentToolShape.fromKey("core"))
         assertEquals(AgentToolShape.GROUPED, AgentToolShape.fromKey("grouped"))
         assertEquals(AgentToolShape.FLAT, AgentToolShape.fromKey("full"))
@@ -45,16 +47,14 @@ class AgentMcpArchitectureTest {
         assertEquals(AgentCapabilityScope.P2LRT, AgentCapabilityScope.fromKey("p2lrt"))
         assertEquals(AgentCapabilityScope.ALL, AgentCapabilityScope.fromKey("all"))
         assertNull(AgentCapabilityScope.fromKey("other"))
-    }
 
-    @Test
-    fun operationCapabilityTagsAndListFilterWork() = runBlocking {
-        val temp = Files.createTempDirectory("mcp-cap-tags-")
+        val temp = Files.createTempDirectory("mcp-arch-")
         try {
             HeadlessPresentation().use { presentation ->
                 WorkspaceHost(presentation, temp.resolve("store")).use { host ->
                     presentation.attach(host)
                     WorkspaceOperations(host, captureDirectory = temp.resolve("captures")).use { operations ->
+                        // 1. Operation capability tags & list filter
                         val defs = operations.registry.definitions().associateBy { it.id }
 
                         assertEquals(OperationCapability.CORE, defs.getValue("workspace_capabilities").capability)
@@ -94,22 +94,30 @@ class AgentMcpArchitectureTest {
                         val items = listResult.structuredContent!!.getValue("data").jsonObject.getValue("items").jsonArray
                         assertTrue(items.isNotEmpty())
                         assertTrue(items.all { it.jsonObject.getValue("capability").jsonPrimitive.content == "p2lrt" })
-                    }
-                }
-            }
-        } finally {
-            temp.toFile().deleteRecursively()
-        }
-    }
 
-    @Test
-    fun shapesScopesAndStrictScopeEnforcement() = runBlocking {
-        val temp = Files.createTempDirectory("mcp-shapes-")
-        try {
-            HeadlessPresentation().use { presentation ->
-                WorkspaceHost(presentation, temp.resolve("store")).use { host ->
-                    presentation.attach(host)
-                    WorkspaceOperations(host, captureDirectory = temp.resolve("captures")).use { operations ->
+                        // 2. Docs & history family summary contracts
+                        val server = createAgentMcpServer(host, catalog)
+                        val instructions = agentInstructions(AgentToolShape.GROUPED)
+                        val historyFamily = AGENT_TOOL_FAMILIES.first { it.name == "history" }
+                        assertTrue("log" in historyFamily.summary)
+                        assertTrue("undo" in historyFamily.summary)
+                        assertTrue("redo" in historyFamily.summary)
+                        assertTrue("branch" in historyFamily.summary)
+                        assertTrue("squash" in historyFamily.summary)
+
+                        val workflowsHandler = server.resources.getValue("psd2live://docs/workflows").readHandler
+                        val workflows = workflowsHandler.invoke(
+                            client,
+                            io.modelcontextprotocol.kotlin.sdk.types.ReadResourceRequest(
+                                io.modelcontextprotocol.kotlin.sdk.types.ReadResourceRequestParams("psd2live://docs/workflows"),
+                            ),
+                        ).contents.first() as io.modelcontextprotocol.kotlin.sdk.types.TextResourceContents
+                        assertTrue("view(op=render_model)" in workflows.text)
+                        assertFalse("view(op=render)" in workflows.text)
+                        assertTrue("view(op=render_model)" in instructions)
+                        assertFalse("view(op=render)" in instructions)
+
+                        // 3. Shapes, scopes, and strict scope enforcement
                         val minimal = AgentToolCatalog(
                             operations.registry, host,
                             shape = AgentToolShape.MINIMAL,
@@ -137,7 +145,6 @@ class AgentMcpArchitectureTest {
                         assertFalse("plugin_dev" in groupedCubism.tools, "DEV family must be hidden in cubism scope")
                         assertFalse("modifier" in groupedCubism.tools, "DEV family must be hidden in cubism scope")
 
-                        // Strict scope blocks out-of-scope workspace_call
                         val blockedCall = groupedCubism.tools.getValue("workspace_call").handler(
                             buildJsonObject {
                                 put("operation", "surface_list")
@@ -151,7 +158,6 @@ class AgentMcpArchitectureTest {
                         assertEquals("cubism", err.getValue("active_scope").jsonPrimitive.content)
                         assertTrue(err.getValue("recovery_hint").jsonPrimitive.content.isNotBlank())
 
-                        // Non-strict cubism hides surface from tools/list but still allows workspace_call
                         val nonStrictCubism = AgentToolCatalog(
                             operations.registry, host,
                             shape = AgentToolShape.GROUPED,
@@ -167,7 +173,6 @@ class AgentMcpArchitectureTest {
                         )
                         assertNotEquals(true, allowedCall.isError)
 
-                        // Flat mode exposes wait_ms on job-backed operations
                         val flatAll = AgentToolCatalog(
                             operations.registry, host,
                             shape = AgentToolShape.FLAT,
@@ -177,15 +182,14 @@ class AgentMcpArchitectureTest {
                         assertTrue("wait_ms" in projectCreateTool.inputSchema.getValue("properties").jsonObject)
                         assertFalse("wait_ms" in flatAll.tools.getValue("workspace_capabilities").inputSchema.getValue("properties").jsonObject)
 
-                        // Execute project_create in flat mode with wait_ms > 0 and verify it waits to completion
                         val created = projectCreateTool.handler(
                             buildJsonObject {
                                 putJsonObject("request") {
                                     put("request_id", "flat-wait-1")
                                     put("project_id", JsonNull)
                                     put("state", host.snapshot().state)
-                                    put("width", 128)
-                                    put("height", 128)
+                                    put("width", 32)
+                                    put("height", 32)
                                     put("discard_unsaved", true)
                                 }
                                 put("wait_ms", 15_000)
@@ -204,50 +208,13 @@ class AgentMcpArchitectureTest {
     }
 
     @Test
-    fun docBugsAreFixedAndHistorySummaryMentionsGitOps() = runBlocking {
-        val temp = Files.createTempDirectory("mcp-docs-fix-")
-        try {
-            HeadlessPresentation().use { presentation ->
-                WorkspaceHost(presentation, temp.resolve("store")).use { host ->
-                    presentation.attach(host)
-                    WorkspaceOperations(host).use { operations ->
-                        val catalog = AgentToolCatalog(operations.registry, host, AgentToolProfile.CORE)
-                        val server = createAgentMcpServer(host, catalog)
-                        val instructions = agentInstructions(AgentToolShape.GROUPED)
-                        val historyFamily = AGENT_TOOL_FAMILIES.first { it.name == "history" }
-                        assertTrue("log" in historyFamily.summary)
-                        assertTrue("undo" in historyFamily.summary)
-                        assertTrue("redo" in historyFamily.summary)
-                        assertTrue("branch" in historyFamily.summary)
-                        assertTrue("squash" in historyFamily.summary)
-
-                        val workflowsHandler = server.resources.getValue("psd2live://docs/workflows").readHandler
-                        val workflows = workflowsHandler.invoke(
-                            client,
-                            io.modelcontextprotocol.kotlin.sdk.types.ReadResourceRequest(
-                                io.modelcontextprotocol.kotlin.sdk.types.ReadResourceRequestParams("psd2live://docs/workflows"),
-                            ),
-                        ).contents.first() as io.modelcontextprotocol.kotlin.sdk.types.TextResourceContents
-                        assertTrue("view(op=render_model)" in workflows.text)
-                        assertFalse("view(op=render)" in workflows.text)
-                        assertTrue("view(op=render_model)" in instructions)
-                        assertFalse("view(op=render)" in instructions)
-                    }
-                }
-            }
-        } finally {
-            temp.toFile().deleteRecursively()
-        }
-    }
-
-    @Test
     fun capabilitiesUndoRedoFailureHintsAndViewFileSandbox() = runBlocking {
         val temp = Files.createTempDirectory("mcp-p0-e2e-")
         try {
             val captureDir = temp.resolve("captures")
             val pngPath = temp.resolve("layer.png")
-            BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB).apply {
-                createGraphics().apply { color = Color(200, 120, 90, 255); fillRect(8, 8, 48, 48); dispose() }
+            BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB).apply {
+                createGraphics().apply { color = Color(200, 120, 90, 255); fillRect(2, 2, 12, 12); dispose() }
                 ImageIO.write(this, "png", pngPath.toFile())
             }
             HeadlessPresentation().use { presentation ->
@@ -297,8 +264,8 @@ class AgentMcpArchitectureTest {
                                 put("op", "create")
                                 putJsonObject("request") {
                                     put("state", host.snapshot().state)
-                                    put("width", 128)
-                                    put("height", 128)
+                                    put("width", 32)
+                                    put("height", 32)
                                     put("discard_unsaved", true)
                                 }
                             },
@@ -333,7 +300,7 @@ class AgentMcpArchitectureTest {
                                     put("state", host.snapshot().state)
                                     put("material_id", matId)
                                     put("layer_id", "face")
-                                    putJsonObject("rect") { put("left", 16); put("top", 16); put("width", 80); put("height", 80) }
+                                    putJsonObject("rect") { put("left", 4); put("top", 4); put("width", 24); put("height", 24) }
                                 }
                             },
                         )
@@ -414,8 +381,8 @@ class AgentMcpArchitectureTest {
                             put("mode", "canvas_rect")
                             put("left", 0)
                             put("top", 0)
-                            put("width", 128)
-                            put("height", 128)
+                            put("width", 32)
+                            put("height", 32)
                         }
                         val renderFile = catalog.tools.getValue("view").handler(
                             buildJsonObject {
@@ -504,64 +471,69 @@ class AgentMcpArchitectureTest {
                         )
                         AgentMcpService(host, config, operations).use { service ->
                             val info = service.start()
-                            val http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
+                            HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build().use { http ->
+                                fun postJson(url: String, body: String, headers: Map<String, String> = emptyMap()): HttpResponse<String> {
+                                    val builder = HttpRequest.newBuilder(URI.create(url))
+                                        .header("Authorization", "Bearer $token")
+                                        .header("Content-Type", "application/json")
+                                        .header("Accept", "application/json, text/event-stream")
+                                    headers.forEach { (k, v) -> builder.header(k, v) }
+                                    return http.send(builder.POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString())
+                                }
 
-                            fun postJson(url: String, body: String, headers: Map<String, String> = emptyMap()): HttpResponse<String> {
-                                val builder = HttpRequest.newBuilder(URI.create(url))
-                                    .header("Authorization", "Bearer $token")
-                                    .header("Content-Type", "application/json")
-                                    .header("Accept", "application/json, text/event-stream")
-                                headers.forEach { (k, v) -> builder.header(k, v) }
-                                return http.send(builder.POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString())
+                                val initBody = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"""
+
+                                // Invalid override returns 400
+                                val badResp = postJson(info.endpoint, initBody, mapOf(MCP_SHAPE_HEADER to "nonexistent"))
+                                assertEquals(400, badResp.statusCode())
+
+                                // Session A: minimal + cubism + strict_scope=true via headers
+                                val initA = postJson(
+                                    info.endpoint,
+                                    initBody,
+                                    mapOf(
+                                        MCP_SHAPE_HEADER to "minimal",
+                                        MCP_SCOPE_HEADER to "cubism",
+                                        MCP_STRICT_SCOPE_HEADER to "true",
+                                    ),
+                                )
+                                assertEquals(200, initA.statusCode(), "initA failed: ${initA.body()}")
+                                val sessionA = assertNotNull(initA.headers().firstValue("mcp-session-id").orElse(null))
+
+                                // Session B: flat + p2lrt via query params
+                                val initB = postJson("${info.endpoint}?shape=flat&scope=p2lrt", initBody)
+                                assertEquals(200, initB.statusCode(), "initB failed: ${initB.body()}")
+                                val sessionB = assertNotNull(initB.headers().firstValue("mcp-session-id").orElse(null))
+
+                                val listBody = """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"""
+                                val toolsA = Json.parseToJsonElement(
+                                    postJson(info.endpoint, listBody, mapOf("mcp-session-id" to sessionA)).body(),
+                                ).jsonObject.getValue("result").jsonObject.getValue("tools").jsonArray
+                                    .map { it.jsonObject.getValue("name").jsonPrimitive.content }.toSet()
+
+                                val toolsB = Json.parseToJsonElement(
+                                    postJson(info.endpoint, listBody, mapOf("mcp-session-id" to sessionB)).body(),
+                                ).jsonObject.getValue("result").jsonObject.getValue("tools").jsonArray
+                                    .map { it.jsonObject.getValue("name").jsonPrimitive.content }.toSet()
+
+                                assertEquals(10, toolsA.size)
+                                assertTrue("workspace_call" in toolsA)
+                                assertTrue("surface_put" in toolsB)
+                                assertFalse("plugin_dev_contract" in toolsB, "p2lrt scope must hide DEV ops")
+
+                                // Runtime file has new metadata fields alongside legacy profile, omits bearer token, and cleans up on close
+                                val runtimeFile = temp.resolve("mcp-runtime.json")
+                                val runtimeJson = Json.parseToJsonElement(Files.readString(runtimeFile)).jsonObject
+                                assertEquals(ProcessHandle.current().pid(), runtimeJson.getValue("pid").jsonPrimitive.long)
+                                assertEquals(info.endpoint, runtimeJson.getValue("endpoint").jsonPrimitive.content)
+                                assertEquals("core", runtimeJson.getValue("profile").jsonPrimitive.content)
+                                assertEquals("grouped", runtimeJson.getValue("shape").jsonPrimitive.content)
+                                assertEquals("all", runtimeJson.getValue("scope").jsonPrimitive.content)
+                                assertEquals("2.0", runtimeJson.getValue("mcp_api_version").jsonPrimitive.content)
+                                assertFalse("token" in runtimeJson, "Bearer token must not be written by default")
                             }
-
-                            val initBody = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"""
-
-                            // Invalid override returns 400
-                            val badResp = postJson(info.endpoint, initBody, mapOf(MCP_SHAPE_HEADER to "nonexistent"))
-                            assertEquals(400, badResp.statusCode())
-
-                            // Session A: minimal + cubism + strict_scope=true via headers
-                            val initA = postJson(
-                                info.endpoint,
-                                initBody,
-                                mapOf(
-                                    MCP_SHAPE_HEADER to "minimal",
-                                    MCP_SCOPE_HEADER to "cubism",
-                                    MCP_STRICT_SCOPE_HEADER to "true",
-                                ),
-                            )
-                            assertEquals(200, initA.statusCode(), "initA failed: ${initA.body()}")
-                            val sessionA = assertNotNull(initA.headers().firstValue("mcp-session-id").orElse(null))
-
-                            // Session B: flat + p2lrt via query params
-                            val initB = postJson("${info.endpoint}?shape=flat&scope=p2lrt", initBody)
-                            assertEquals(200, initB.statusCode(), "initB failed: ${initB.body()}")
-                            val sessionB = assertNotNull(initB.headers().firstValue("mcp-session-id").orElse(null))
-
-                            val listBody = """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"""
-                            val toolsA = Json.parseToJsonElement(
-                                postJson(info.endpoint, listBody, mapOf("mcp-session-id" to sessionA)).body(),
-                            ).jsonObject.getValue("result").jsonObject.getValue("tools").jsonArray
-                                .map { it.jsonObject.getValue("name").jsonPrimitive.content }.toSet()
-
-                            val toolsB = Json.parseToJsonElement(
-                                postJson(info.endpoint, listBody, mapOf("mcp-session-id" to sessionB)).body(),
-                            ).jsonObject.getValue("result").jsonObject.getValue("tools").jsonArray
-                                .map { it.jsonObject.getValue("name").jsonPrimitive.content }.toSet()
-
-                            assertEquals(10, toolsA.size)
-                            assertTrue("workspace_call" in toolsA)
-                            assertTrue("surface_put" in toolsB)
-                            assertFalse("plugin_dev_contract" in toolsB, "p2lrt scope must hide DEV ops")
-
-                            // Runtime file has new metadata fields alongside legacy profile
-                            val runtimeJson = Json.parseToJsonElement(Files.readString(temp.resolve("mcp-runtime.json"))).jsonObject
-                            assertEquals("core", runtimeJson.getValue("profile").jsonPrimitive.content)
-                            assertEquals("grouped", runtimeJson.getValue("shape").jsonPrimitive.content)
-                            assertEquals("all", runtimeJson.getValue("scope").jsonPrimitive.content)
-                            assertEquals("2.0", runtimeJson.getValue("mcp_api_version").jsonPrimitive.content)
                         }
+                        assertFalse(Files.exists(temp.resolve("mcp-runtime.json")), "mcp-runtime.json should be removed on close()")
                     }
                 }
             }

@@ -14,8 +14,22 @@ import kotlinx.serialization.json.*
 import kotlin.math.abs
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class LegacyMigrationAndManualStageTest {
-    private fun legacyProject(withExtraChest: Boolean = true, withSeeThrough: Boolean = true, withUserMotion: Boolean = true): WorkspaceDocument {
+    companion object {
+        private data class LegacyKey(val extraChest: Boolean, val seeThrough: Boolean, val userMotion: Boolean)
+        private val builtCache = java.util.concurrent.ConcurrentHashMap<LegacyKey, Pair<WorkspaceDocument, RigPreviewModel>>()
+
+        private fun cachedLegacy(
+            withExtraChest: Boolean = true,
+            withSeeThrough: Boolean = true,
+            withUserMotion: Boolean = true,
+        ): Pair<WorkspaceDocument, RigPreviewModel> = builtCache.computeIfAbsent(LegacyKey(withExtraChest, withSeeThrough, withUserMotion)) { k ->
+            val doc = buildLegacyProject(k.extraChest, k.seeThrough, k.userMotion)
+            doc to runBlocking { WorkspacePreviewBuilder().build(doc) }
+        }
+
+        private fun buildLegacyProject(withExtraChest: Boolean = true, withSeeThrough: Boolean = true, withUserMotion: Boolean = true): WorkspaceDocument {
         data class Shape(val id: String, val tag: SemanticTag, val side: Side, val x: Int, val y: Int, val w: Int, val h: Int, val visible: Boolean = true)
         val shapes = buildList {
             add(Shape("front", SemanticTag.FRONT_HAIR, Side.NONE, 14, 4, 36, 24))
@@ -80,15 +94,19 @@ class LegacyMigrationAndManualStageTest {
             rigEdits = config.rigEdits,
             settings = WorkspaceSettingsCodec.encode(config),
         )
+        }
     }
 
+    private fun legacyProject(withExtraChest: Boolean = true, withSeeThrough: Boolean = true, withUserMotion: Boolean = true): WorkspaceDocument =
+        cachedLegacy(withExtraChest, withSeeThrough, withUserMotion).first
+
     @Test fun bakeModeFreezesLegacyRigSoDeletingUnusedLayersDoesNotMoveSurvivingDeformers(): Unit = runBlocking {
-        val doc = legacyProject(withExtraChest = true, withSeeThrough = true, withUserMotion = true)
+        val (doc, initialModel) = cachedLegacy(withExtraChest = true, withSeeThrough = true, withUserMotion = true)
         val builder = WorkspacePreviewBuilder()
         val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { d, prev -> builder.build(d, prev) })
         val commands = WorkspaceDocumentCommands(runtime)
         val layerCommands = WorkspaceLayerCommands(runtime)
-        runtime.install(runtime.state.value.state, "legacy", doc, builder.build(doc))
+        runtime.install(runtime.state.value.state, "legacy", doc, initialModel)
 
         val before = runtime.capture()
         val preview = WorkspaceModifierConversion.preview(before.document, before.model, WorkspaceModifierConversion.Mode.BAKE)
@@ -129,9 +147,7 @@ class LegacyMigrationAndManualStageTest {
     }
 
     @Test fun stackConversionWithFittedMouthPreservesRestPoseAndReportsStructuredDifferences(): Unit = runBlocking {
-        val doc = legacyProject(withExtraChest = false, withSeeThrough = false, withUserMotion = false)
-        val builder = WorkspacePreviewBuilder()
-        val model = builder.build(doc)
+        val (doc, model) = cachedLegacy(withExtraChest = false, withSeeThrough = false, withUserMotion = false)
         val preview = WorkspaceModifierConversion.preview(doc, model, WorkspaceModifierConversion.Mode.STACK)
         val builtCandidate = PSD2LivePipeline().buildPreview(preview.candidate.source, preview.candidate.config())
         assertTrue(preview.modifierCount > 0)
@@ -145,8 +161,7 @@ class LegacyMigrationAndManualStageTest {
 
         // When differences exist (e.g. user motions + built-in stack order or v2 algorithm deltas),
         // conversion refuses by default with structured diff details and commits when accept_differences=true.
-        val withUserClip = legacyProject(withExtraChest = false, withSeeThrough = false, withUserMotion = true)
-        val modelWithClip = builder.build(withUserClip)
+        val (withUserClip, modelWithClip) = cachedLegacy(withExtraChest = false, withSeeThrough = false, withUserMotion = true)
         val clipPreview = WorkspaceModifierConversion.preview(withUserClip, modelWithClip, WorkspaceModifierConversion.Mode.STACK)
         assertFalse("restPose" in clipPreview.fields)
         assertFalse(clipPreview.exactMatch)
@@ -163,11 +178,11 @@ class LegacyMigrationAndManualStageTest {
     }
 
     @Test fun explicitAuthorAdjustmentsNodeCanBeAddedReorderedToggledAndRemoved(): Unit = runBlocking {
-        val doc = legacyProject(withExtraChest = false, withSeeThrough = false, withUserMotion = false)
+        val (doc, initialModel) = cachedLegacy(withExtraChest = false, withSeeThrough = false, withUserMotion = false)
         val builder = WorkspacePreviewBuilder()
         val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { d, prev -> builder.build(d, prev) })
         val commands = WorkspaceDocumentCommands(runtime)
-        runtime.install(runtime.state.value.state, "manual", doc, builder.build(doc))
+        runtime.install(runtime.state.value.state, "manual", doc, initialModel)
         commands.execute(
             runtime.capture().projectId, runtime.capture().state, "Freeze",
             listOf(WorkspaceDocumentOperation("modifier_convert", buildJsonObject { put("mode", "bake") })),
@@ -230,9 +245,8 @@ class LegacyMigrationAndManualStageTest {
     }
 
     @Test fun bakeModeReportsDifferenceWhenLegacyProjectHasLiveSimulations(): Unit = runBlocking {
-        val baseDoc = legacyProject(withExtraChest = false, withSeeThrough = false, withUserMotion = false)
+        val (baseDoc, baseModel) = cachedLegacy(withExtraChest = false, withSeeThrough = false, withUserMotion = false)
         val builder = WorkspacePreviewBuilder()
-        val baseModel = builder.build(baseDoc)
         val meshId = baseModel.rig.puppet.drawables.first { it.mesh != null }.id.raw
         val simEdit = RigSimEdit(id = "sim_hair", name = "Hair Sim", kind = SimKind.HAIR, targets = listOf(meshId))
         val docWithSim = baseDoc.copy(rigEdits = baseDoc.rigEdits.copy(simEdits = listOf(simEdit)))
@@ -247,9 +261,8 @@ class LegacyMigrationAndManualStageTest {
     }
 
     @Test fun bakeModeClearsStaleLegacySkeletonAndMatchesCompiledIr(): Unit = runBlocking {
-        val baseDoc = legacyProject(withExtraChest = false, withSeeThrough = false, withUserMotion = false)
+        val (baseDoc, baseModel) = cachedLegacy(withExtraChest = false, withSeeThrough = false, withUserMotion = false)
         val builder = WorkspacePreviewBuilder()
-        val baseModel = builder.build(baseDoc)
         val topMeshId = baseModel.rig.puppet.drawables.first { it.mesh != null }.id.raw
         val spec = SkeletonSpec(
             enabled = true,
@@ -290,11 +303,11 @@ class LegacyMigrationAndManualStageTest {
     }
 
     @Test fun bakeModePreservesUserMotionsAndFinalStageHandlesChannelOnlyAndPartEdits(): Unit = runBlocking {
-        val doc = legacyProject(withExtraChest = false, withSeeThrough = false, withUserMotion = true)
+        val (doc, initialModel) = cachedLegacy(withExtraChest = false, withSeeThrough = false, withUserMotion = true)
         val builder = WorkspacePreviewBuilder()
         val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { d, prev -> builder.build(d, prev) })
         val commands = WorkspaceDocumentCommands(runtime)
-        runtime.install(runtime.state.value.state, "legacy-user-motion", doc, builder.build(doc))
+        runtime.install(runtime.state.value.state, "legacy-user-motion", doc, initialModel)
 
         val before = runtime.capture()
         val preview = WorkspaceModifierConversion.preview(before.document, before.model, WorkspaceModifierConversion.Mode.BAKE)
@@ -358,11 +371,11 @@ class LegacyMigrationAndManualStageTest {
     }
 
     @Test fun afterStageCreatesExplicitManualStageAndExtractOverridesPreservesIr(): Unit = runBlocking {
-        val doc = legacyProject(withExtraChest = false, withSeeThrough = false, withUserMotion = false)
+        val (doc, initialModel) = cachedLegacy(withExtraChest = false, withSeeThrough = false, withUserMotion = false)
         val builder = WorkspacePreviewBuilder()
         val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { d, prev -> builder.build(d, prev) })
         val commands = WorkspaceDocumentCommands(runtime)
-        runtime.install(runtime.state.value.state, "after-stage", doc, builder.build(doc))
+        runtime.install(runtime.state.value.state, "after-stage", doc, initialModel)
         commands.execute(
             runtime.capture().projectId, runtime.capture().state, "Bake legacy",
             listOf(WorkspaceDocumentOperation("modifier_convert", buildJsonObject { put("mode", "bake") })),
@@ -477,11 +490,11 @@ class LegacyMigrationAndManualStageTest {
     }
 
     @Test fun manualStageReorderingAroundSeeThroughIsDeterministicAcrossRebuildsAndUndo(): Unit = runBlocking {
-        val doc = legacyProject(withExtraChest = false, withSeeThrough = true, withUserMotion = false)
+        val (doc, initialModel) = cachedLegacy(withExtraChest = false, withSeeThrough = true, withUserMotion = false)
         val builder = WorkspacePreviewBuilder()
         val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { d, prev -> builder.build(d, prev) })
         val commands = WorkspaceDocumentCommands(runtime)
-        runtime.install(runtime.state.value.state, "see-through-order", doc, builder.build(doc))
+        runtime.install(runtime.state.value.state, "see-through-order", doc, initialModel)
 
         // Convert to explicit stack so see-through modifiers are explicit, reorderable nodes.
         commands.execute(

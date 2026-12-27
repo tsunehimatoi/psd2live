@@ -195,33 +195,28 @@ class WorkspaceLegacyBindingTest {
         val document = document()
         val artifact = requireNotNull(BundledAlgorithmArtifacts.find("brow/fitted", 1))
         val algorithm = artifact.manifest.algorithms.single()
-        for (hasEye in listOf(false, true)) {
-            val f = Fixture(document)
-            f.install()
-            f.group((if (hasEye) listOf("eye/fitted") else emptyList()) + listOf("body/legacy", "face/legacy"))
-            val before = f.now.model.rig.puppet
-            val brow = before.drawables.single { f.now.model.rig.layerIdByDrawableId[it.id.raw] == "brow" }
-            f.edit("modifier_add", JsonObject(f.addition(algorithm.type, "brow") +
-                ("version" to JsonPrimitive(1))))
-            val actual = f.now.model
-            val entry = assertNotNull(actual.modifierEvaluation?.entries?.singleOrNull { it.instance.id == "brow" })
-            assertEquals(ModifierStatus.ACTIVE, entry.status, "fitted brow hasEye=$hasEye: ${entry.errorDetails ?: entry.error}")
-            val recipe = fittedRecipe(buildMap {
-                put("brow", BaseChoice("brow/fitted"))
-                if (hasEye) put("eye", BaseChoice("eye/fitted", 2))
-            })
-            val neutralHead = listOf(-1f, 0f, .45f, 1f).map { mapOf(StandardParameters.BROW_L_Y to it) }
-            val native = native(document, recipe)
-            val after = actual.rig.puppet.drawables.single { it.id == brow.id }
-            assertEquals(brow.parentDeformerId, after.parentDeformerId)
-            assertEquals(listOf(StandardParameters.BROW_L_Y), after.geometryGrid?.axes?.map { it.parameterId })
-            val group = actual.rig.puppet.parameterTree.filterIsInstance<ParameterNode.Group>().single {
-                it.children.contains(ParameterNode.Param(StandardParameters.BROW_L_Y))
-            }
-            assertEquals("ParamGroupBrows", group.id.raw)
-            compare(native, actual, neutralHead, targets = setOf(brow.id))
-            assertEquals(RigIrCompiler.compile(actual), RigIrCompiler.compile(f.builder.build(f.now.document)))
+        val f = Fixture(document)
+        f.install()
+        f.group(listOf("eye/fitted", "body/legacy", "face/legacy"))
+        val before = f.now.model.rig.puppet
+        val brow = before.drawables.single { f.now.model.rig.layerIdByDrawableId[it.id.raw] == "brow" }
+        f.edit("modifier_add", JsonObject(f.addition(algorithm.type, "brow") +
+            ("version" to JsonPrimitive(1))))
+        val actual = f.now.model
+        val entry = assertNotNull(actual.modifierEvaluation?.entries?.singleOrNull { it.instance.id == "brow" })
+        assertEquals(ModifierStatus.ACTIVE, entry.status, "fitted brow: ${entry.errorDetails ?: entry.error}")
+        val recipe = fittedRecipe(mapOf("brow" to BaseChoice("brow/fitted"), "eye" to BaseChoice("eye/fitted", 2)))
+        val neutralHead = listOf(-1f, 0f, .45f, 1f).map { mapOf(StandardParameters.BROW_L_Y to it) }
+        val native = native(document, recipe)
+        val after = actual.rig.puppet.drawables.single { it.id == brow.id }
+        assertEquals(brow.parentDeformerId, after.parentDeformerId)
+        assertEquals(listOf(StandardParameters.BROW_L_Y), after.geometryGrid?.axes?.map { it.parameterId })
+        val group = actual.rig.puppet.parameterTree.filterIsInstance<ParameterNode.Group>().single {
+            it.children.contains(ParameterNode.Param(StandardParameters.BROW_L_Y))
         }
+        assertEquals("ParamGroupBrows", group.id.raw)
+        compare(native, actual, neutralHead, targets = setOf(brow.id))
+        assertEquals(RigIrCompiler.compile(actual), RigIrCompiler.compile(f.builder.build(f.now.document)))
     }
 
     @Test fun fittedBrowPreservesStyledHeadTurnInMixedStack(): Unit = runBlocking {

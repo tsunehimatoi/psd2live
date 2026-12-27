@@ -65,7 +65,7 @@ object MockMattingCliMain {
 
 @org.junit.jupiter.api.Tag("integration")
 class ModelCatalogAndMattingTest {
-    private fun makeTestRaster(w: Int = 16, h: Int = 16): LayerRaster {
+    private fun makeTestRaster(w: Int = 12, h: Int = 12): LayerRaster {
         val rgba = ByteArray(w * h * 4)
         for (y in 0 until h) {
             for (x in 0 until w) {
@@ -170,19 +170,19 @@ class ModelCatalogAndMattingTest {
 
     @Test
     fun runnerValidatesExternalMattingConfigUpfrontAndExecutesHttpComfyAndCliMatting() = runBlocking {
-        val src = makeTestRaster(16, 16)
+        val src = makeTestRaster(12, 12)
         val tmpDir = Files.createTempDirectory("p2l-matting-test-")
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         try {
-            // Prepare a 32x32 grayscale matte (opaque alpha=255, white center, black corners)
-            val matteW = 32
-            val matteH = 32
+            // Prepare a 24x24 grayscale matte (opaque alpha=255, white center, black corners)
+            val matteW = 24
+            val matteH = 24
             val grayRgba = ByteArray(matteW * matteH * 4)
             val rgbaMatte = ByteArray(matteW * matteH * 4)
             for (y in 0 until matteH) {
                 for (x in 0 until matteW) {
                     val o = (y * matteW + x) * 4
-                    val inside = x in 8 until 24 && y in 8 until 24
+                    val inside = x in 6 until 18 && y in 6 until 18
                     val v: Byte = if (inside) 255.toByte() else 0
                     grayRgba[o] = v; grayRgba[o + 1] = v; grayRgba[o + 2] = v; grayRgba[o + 3] = 255.toByte()
                     rgbaMatte[o] = v; rgbaMatte[o + 1] = v; rgbaMatte[o + 2] = v; rgbaMatte[o + 3] = v
@@ -231,7 +231,7 @@ class ModelCatalogAndMattingTest {
             val registry = AssetBridgeRegistry(providers = listOf(fakeProvider))
             val runner = AssetBridgeRunner(registry = registry, cache = AssetBridgeCache(tmpDir.resolve("cache")))
             val plan = EnhancePlanner.plan(
-                listOf(EnhanceCandidate("item1", layerIds = listOf("l1"), displayName = "Hair", width = 16, height = 16, raster = src)),
+                listOf(EnhanceCandidate("item1", layerIds = listOf("l1"), displayName = "Hair", width = 12, height = 12, raster = src)),
                 EnhanceRuleConfig(preset = EnhanceRulePreset.UNIFORM_2X),
             )
             val profile = AssetBridgeProfile("p1", "Fake RGB", fakeProvider.id)
@@ -259,14 +259,14 @@ class ModelCatalogAndMattingTest {
             )
             assertEquals(1, httpResults.size)
             val httpOut = httpResults[0].output!!
-            assertEquals(32, httpOut.raster.width)
+            assertEquals(24, httpOut.raster.width)
             // Corner pixel (0,0) must have alpha == 0 AND RGB == (0, 0, 0)
             assertEquals(0, httpOut.raster.rgba[0].toInt() and 0xFF)
             assertEquals(0, httpOut.raster.rgba[1].toInt() and 0xFF)
             assertEquals(0, httpOut.raster.rgba[2].toInt() and 0xFF)
             assertEquals(0, httpOut.raster.rgba[3].toInt() and 0xFF)
-            // Center pixel (16,16) must retain primary provider's RGB (180, 90, 45) with alpha == 255
-            val center = (16 * 32 + 16) * 4
+            // Center pixel (12,12) must retain primary provider's RGB (180, 90, 45) with alpha == 255
+            val center = (12 * 24 + 12) * 4
             assertEquals(180, httpOut.raster.rgba[center].toInt() and 0xFF)
             assertEquals(90, httpOut.raster.rgba[center + 1].toInt() and 0xFF)
             assertEquals(45, httpOut.raster.rgba[center + 2].toInt() and 0xFF)
@@ -288,11 +288,11 @@ class ModelCatalogAndMattingTest {
             assertEquals(255, comfyOut.raster.rgba[center + 3].toInt() and 0xFF)
             assertEquals(MattingMethod.EXTERNAL_COMFY_BIREFNET.id, comfyOut.providerMeta?.get("mattingMethod")?.jsonPrimitive?.content)
 
-            // C. EXTERNAL_CLI_MATTING via mock JVM CLI
+            // C. EXTERNAL_CLI_MATTING via lightweight mock JVM CLI
             val javaBin = ProcessHandle.current().info().command().orElse("java")
             val argFile = tmpDir.resolve("cp.argfile")
             val escapedCp = System.getProperty("java.class.path").replace("\\", "\\\\").replace("\"", "\\\"")
-            Files.writeString(argFile, "-cp\n\"$escapedCp\"\n")
+            Files.writeString(argFile, "-XX:TieredStopAtLevel=1\n-Xms32m\n-Xmx192m\n-cp\n\"$escapedCp\"\n")
 
             val cliResults = runner.executePlan(
                 plan = plan,

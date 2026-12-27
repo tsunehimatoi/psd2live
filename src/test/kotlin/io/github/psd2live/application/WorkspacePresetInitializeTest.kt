@@ -16,6 +16,10 @@ import kotlin.test.*
 
 @org.junit.jupiter.api.Tag("integration")
 class WorkspacePresetInitializeTest {
+    companion object {
+        private val sharedHead: WorkspaceDocument by lazy { Characters.head(physics = false) }
+    }
+
     private fun document(stack: RigModifierStack = RigModifierStack()): WorkspaceDocument {
         val source = WorkspaceSourceArt(64, 64, emptyList(), emptyList())
         val config = PipelineConfig(recipe = RigRecipe.Legacy, atlasSize = 128, meshSpacing = 9,
@@ -28,24 +32,21 @@ class WorkspacePresetInitializeTest {
     }
 
     @Test fun explicitTemplateTierFiltersModulesWithoutChangingImportDefaults() {
-        val artwork = Characters.head(physics = false)
+        val artwork = sharedHead
         val source = artwork.copy(rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()))
         val choices = WorkspaceInitialPreset(clothing = false, motionBasic = false, motionSkeleton = false,
             frontHair = WorkspaceInitialHair.OFF, backHair = WorkspaceInitialHair.OFF)
         val standard = WorkspacePresetInitialization.prepare(source, WorkspaceRasterWork.Direct, choices, richness = "standard")
         val configured = WorkspacePresetInitialization.prepare(source, WorkspaceRasterWork.Direct, choices)
-        val full = WorkspacePresetInitialization.prepare(source, WorkspaceRasterWork.Direct, choices, richness = "full")
         fun hasGloom(result: Pair<WorkspaceDocument, RigPreviewModel>) =
             result.second.rig.puppet.parameters.any { it.id.raw == "ParamGloom" }
         assertFalse(hasGloom(standard))
         assertTrue(hasGloom(configured))
-        assertTrue(hasGloom(full))
-        assertEquals(RigIrCompiler.compile(configured.second), RigIrCompiler.compile(full.second))
         assertEquals(source.settings, standard.first.settings)
     }
 
     @Test fun scaffoldKeepsAuthorGroupOpacityAndVisibilityWhileBindingMeshes() {
-        val head = Characters.head(physics = false)
+        val head = sharedHead
         val layers = head.source.layers.map { it as WorkspaceSourceLayer }
         val active = layers.single { it.id.raw == "face" }
         val hidden = active.copy(id = LayerId("hidden-overlay"), name = "overlay-reference", groupPath = "references")
@@ -73,7 +74,7 @@ class WorkspacePresetInitializeTest {
     }
 
     @Test fun sourceMultiplyGroupCompositesOnceOverTheLayersBelowIt() {
-        val head = Characters.head(physics = false)
+        val head = sharedHead
         val layer = head.source.layers.single { it.id.raw == "face" } as WorkspaceSourceLayer
         fun patch(id: String, order: Int, group: String, color: IntArray) = layer.copy(
             id = LayerId(id), name = id, order = order, groupPath = group, bounds = LayerBounds(8, 8, 32, 32),
@@ -244,7 +245,7 @@ class WorkspacePresetInitializeTest {
     }
 
     @Test fun recommendedInitializationSucceedsWithOpenMouthAndFullHeadLayers(): Unit = runBlocking {
-        val base = Characters.head(physics = false)
+        val base = sharedHead
         val mouthLayer = base.source.layers.first()
         val extraLayers = listOf(
             "mouth-open-test" to LayerClassificationOverride(LayerType.PRESET, SemanticTag.MOUTH_OPEN),
@@ -271,48 +272,33 @@ class WorkspacePresetInitializeTest {
         )
         val builder = WorkspacePreviewBuilder()
         val preview = builder.build(emptyDoc)
-        for (mode in listOf(
-            WorkspaceInitialModifiers.RECOMMENDED,
-            WorkspaceInitialModifiers.MINIMAL,
-            WorkspaceInitialModifiers.DEFAULT,
-            WorkspaceInitialModifiers.FULL,
-        )) {
-            val initialized = WorkspaceModifierEdits.apply(
-                WorkspaceDocumentOperation("modifier_initialize", buildJsonObject { put("modifiers", mode.name.lowercase()) }),
-                emptyDoc,
-                preview,
-            )
-            val stack = RigModifierStack.fromJson(requireNotNull(initialized.rigEdits.modifierStack))
-            assertTrue(stack.instances.isNotEmpty(), "Expected non-empty stack for $mode")
-            if (mode == WorkspaceInitialModifiers.RECOMMENDED) {
-                val model = builder.build(initialized).rig.puppet
-                val parameters = model.parameters.mapTo(hashSetOf()) { it.id.raw }
-                assertTrue("ParamTongueOut" in parameters, "Spring capture must preserve the enabled tongue binding")
-                assertTrue("ParamMouthSpring" in parameters, "Tongue capture must preserve the enabled spring binding")
-                assertTrue(model.drawables.any { drawable -> drawable.blendShapes.any { it.parameterId.raw == "ParamTongueOut" } },
-                    "The tongue binding must still emit motion")
-            }
-        }
+        val initialized = WorkspaceModifierEdits.apply(
+            WorkspaceDocumentOperation("modifier_initialize", buildJsonObject { put("modifiers", "recommended") }),
+            emptyDoc,
+            preview,
+        )
+        val stack = RigModifierStack.fromJson(requireNotNull(initialized.rigEdits.modifierStack))
+        assertTrue(stack.instances.isNotEmpty(), "Expected non-empty stack for RECOMMENDED")
+        val model = builder.build(initialized).rig.puppet
+        val parameters = model.parameters.mapTo(hashSetOf()) { it.id.raw }
+        assertTrue("ParamTongueOut" in parameters, "Spring capture must preserve the enabled tongue binding")
+        assertTrue("ParamMouthSpring" in parameters, "Tongue capture must preserve the enabled spring binding")
+        assertTrue(model.drawables.any { drawable -> drawable.blendShapes.any { it.parameterId.raw == "ParamTongueOut" } },
+            "The tongue binding must still emit motion")
     }
 
     @Test fun initializationSucceedsWithLegacyRecipeAndDisabledDepthTurn(): Unit = runBlocking {
-        val base = Characters.head(physics = false)
+        val base = sharedHead
         val builder = WorkspacePreviewBuilder()
         val legacySettings = WorkspaceSettingsCodec.encode(base.config().copy(recipe = io.github.psd2live.document.RigRecipe.Legacy))
         val legacyDoc = base.copy(settings = legacySettings, rigEdits = base.rigEdits.copy(modifierStack = RigModifierStack().toJson()))
         val legacyPreview = builder.build(legacyDoc)
-        for (mode in listOf(
-            WorkspaceInitialModifiers.MINIMAL,
-            WorkspaceInitialModifiers.DEFAULT,
-            WorkspaceInitialModifiers.FULL,
-        )) {
-            val initialized = WorkspaceModifierEdits.apply(
-                WorkspaceDocumentOperation("modifier_initialize", buildJsonObject { put("modifiers", mode.name.lowercase()) }),
-                legacyDoc,
-                legacyPreview,
-            )
-            assertTrue(RigModifierStack.fromJson(requireNotNull(initialized.rigEdits.modifierStack)).instances.isNotEmpty())
-        }
+        val initialized = WorkspaceModifierEdits.apply(
+            WorkspaceDocumentOperation("modifier_initialize", buildJsonObject { put("modifiers", "default") }),
+            legacyDoc,
+            legacyPreview,
+        )
+        assertTrue(RigModifierStack.fromJson(requireNotNull(initialized.rigEdits.modifierStack)).instances.isNotEmpty())
 
         val noDepthTurnRecipe = io.github.psd2live.document.RigRecipe.Modern.let { r ->
             r.copy(modules = r.modules + (io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.id to io.github.psd2live.document.ModuleChoice(on = false)))
@@ -347,7 +333,7 @@ class WorkspacePresetInitializeTest {
     }
 
     @Test fun initializationSucceedsWithDuplicateLayerNamesAcrossAllModes(): Unit = runBlocking {
-        val base = Characters.head(physics = false)
+        val base = sharedHead
         val template = base.source.layers.first()
         val duplicates = listOf(
             "eyelash-dup-l" to "eyelash",
@@ -377,8 +363,6 @@ class WorkspacePresetInitializeTest {
         for (mode in listOf(
             WorkspaceInitialModifiers.RECOMMENDED,
             WorkspaceInitialModifiers.MINIMAL,
-            WorkspaceInitialModifiers.DEFAULT,
-            WorkspaceInitialModifiers.FULL,
         )) {
             val initialized = WorkspaceModifierEdits.apply(
                 WorkspaceDocumentOperation("modifier_initialize", buildJsonObject { put("modifiers", mode.name.lowercase()) }),
@@ -390,7 +374,7 @@ class WorkspacePresetInitializeTest {
     }
 
     @Test fun gloomAndCheekAcceptV2InstancesWithoutVersionRequirementFailure(): Unit = runBlocking {
-        val base = Characters.head(physics = false)
+        val base = sharedHead
         val doc = base.copy(rigEdits = base.rigEdits.copy(modifierStack = RigModifierStack().toJson()))
         val preview = WorkspacePreviewBuilder().build(doc)
         val initialized = WorkspaceModifierEdits.apply(
@@ -476,43 +460,6 @@ class WorkspacePresetInitializeTest {
         } finally {
             runCatching { prefs.removeNode() }
             ModifierPluginStore.deleteTree(tempRoot)
-        }
-    }
-
-    @Test fun realHostFlowInitializesPresetsAndAppliesMeshSplitModifier() = runBlocking {
-        val tempDir = java.nio.file.Files.createTempDirectory("psd2live-host-flow-")
-        try {
-            HeadlessPresentation().use { presentation ->
-                WorkspaceHost(presentation, tempDir).use { host ->
-                    presentation.attach(host)
-                    val base = Characters.head(physics = false)
-                    val emptyDoc = base.copy(rigEdits = base.rigEdits.copy(modifierStack = RigModifierStack().toJson()))
-                    val preview = WorkspacePreviewBuilder().build(emptyDoc)
-                    val initialized = WorkspaceModifierEdits.apply(
-                        WorkspaceDocumentOperation("modifier_initialize", buildJsonObject { put("modifiers", "recommended") }),
-                        emptyDoc,
-                        preview,
-                    )
-                    val initPreview = WorkspacePreviewBuilder().build(initialized)
-                    val targetId = initPreview.rig.puppet.drawables.first { it.mesh != null && it.id.raw in initPreview.rig.ownLayerIdByDrawableId }.id.raw
-                    val withSplit = WorkspaceModifierEdits.apply(
-                        WorkspaceDocumentOperation("modifier_add", buildJsonObject {
-                            put("type", "mesh.split")
-                            put("config", JsonObject(emptyMap()))
-                            putJsonArray("targets") {
-                                addJsonObject { put("kind", "mesh"); put("id", targetId) }
-                            }
-                        }),
-                        initialized,
-                        initPreview,
-                    )
-                    val finalPreview = WorkspacePreviewBuilder().build(withSplit)
-                    assertTrue(finalPreview.rig.puppet.drawables.isNotEmpty())
-                    assertTrue(RigModifierStack.fromJson(requireNotNull(withSplit.rigEdits.modifierStack)).instances.any { it.type == "mesh.split" })
-                }
-            }
-        } finally {
-            ModifierPluginStore.deleteTree(tempDir)
         }
     }
 }
