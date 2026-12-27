@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.utils
 
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.file.Files
@@ -61,6 +62,33 @@ class CliLauncherInstallerTest {
 		assertEquals(legacyShim.toRealPath(), legacyDetected.displayPath)
 	}
 
+	@Test fun detectsWindowsCliShimThroughSymlinkedDirectoryWithTrailingBackslash() {
+		val realRoot = Files.createDirectories(temp.resolve("real-root"))
+		val installDir = Files.createDirectories(realRoot.resolve("PSD2Live"))
+		val exe = Files.writeString(installDir.resolve("PSD2Live.exe"), "exe")
+		val binDir = Files.createDirectories(installDir.resolve("bin"))
+		Files.writeString(binDir.resolve("p2l.exe"), "exe")
+
+		val linkRoot = temp.resolve("symlink-root")
+		val created = runCatching { Files.createSymbolicLink(linkRoot, realRoot) }
+		if (created.isFailure && System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)) {
+			assumeTrue(false, "Symlink creation requires elevated privileges or Developer Mode on Windows: ${created.exceptionOrNull()?.message}")
+		}
+		assertTrue(created.isSuccess, "Failed to create fixture symlink: ${created.exceptionOrNull()}")
+
+		// Mirrors macOS /var -> /private/var: jpackageAppPath canonicalizes to realRoot while PATH carries the symlinked dir + trailing backslash.
+		val symlinkedBin = linkRoot.resolve("PSD2Live").resolve("bin")
+		val detected = CliLauncherInstaller.detect(
+			osName = "Windows 11",
+			jpackageAppPath = exe.toString(),
+			userHome = temp.toString(),
+			envPath = "\"${symlinkedBin}\\\"",
+		)
+		assertNotNull(detected)
+		assertEquals(CliLauncherInstaller.StatusKind.INSTALLED_SYSTEM, detected.kind)
+		assertTrue(detected.userBinOnPath)
+	}
+
 	@Test fun detectsConflictWhenRegularFileOccupiesUserCliLink() {
 		val home = Files.createDirectories(temp.resolve("home"))
 		val app = Files.createDirectories(temp.resolve("PSD2Live.app/Contents/MacOS"))
@@ -97,9 +125,9 @@ class CliLauncherInstallerTest {
 		assertFalse(initial.userBinOnPath)
 
 		val installedResult = CliLauncherInstaller.installUserSymlink(initial)
-		// Unprivileged Windows without Developer Mode may forbid creating symlinks; skip symlink assertion then.
+		// Unprivileged Windows without Developer Mode may forbid creating symlinks; report as JUnit skip instead of silent pass.
 		if (installedResult.isFailure && System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)) {
-			return
+			assumeTrue(false, "Symlink creation requires elevated privileges or Developer Mode on Windows: ${installedResult.exceptionOrNull()?.message}")
 		}
 		assertTrue(installedResult.isSuccess, "Symlink install failed: ${installedResult.exceptionOrNull()}")
 		val installed = CliLauncherInstaller.detect(
@@ -126,7 +154,7 @@ class CliLauncherInstallerTest {
 		val userLink = userBin.resolve("p2l")
 		val created = runCatching { Files.createSymbolicLink(userLink, unrelatedTool) }
 		if (created.isFailure && System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)) {
-			return
+			assumeTrue(false, "Symlink creation requires elevated privileges or Developer Mode on Windows: ${created.exceptionOrNull()?.message}")
 		}
 		assertTrue(created.isSuccess, "Failed to create fixture symlink: ${created.exceptionOrNull()}")
 
@@ -153,7 +181,7 @@ class CliLauncherInstallerTest {
 		val userLink = userBin.resolve("p2l")
 		val created = runCatching { Files.createSymbolicLink(userLink, launcher) }
 		if (created.isFailure && System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)) {
-			return
+			assumeTrue(false, "Symlink creation requires elevated privileges or Developer Mode on Windows: ${created.exceptionOrNull()?.message}")
 		}
 		assertTrue(created.isSuccess, "Failed to create fixture symlink: ${created.exceptionOrNull()}")
 

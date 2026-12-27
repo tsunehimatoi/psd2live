@@ -309,60 +309,28 @@ tasks.test {
 	inputs.files(fileTree("runtime/target/release") { include(System.mapLibraryName("p2l_runtime")) })
 }
 
-val integrationTestPatterns = listOf(
-	"io/github/psd2live/scenario/**",
-	"io/github/psd2live/application/Workspace*Test.class",
-	"io/github/psd2live/application/Workspace*Test\$*.class",
-	"io/github/psd2live/application/*CommandTest.class",
-	"io/github/psd2live/application/*CommandTest\$*.class",
-	"io/github/psd2live/application/ShadowWorkflowTest.class",
-	"io/github/psd2live/application/ShadowWorkflowTest\$*.class",
-	"io/github/psd2live/application/assetbridge/**",
-	"io/github/psd2live/core/modifier/ParameterFolderOrganizationTest.class",
-	"io/github/psd2live/core/modifier/ParameterFolderOrganizationTest\$*.class",
-	"io/github/psd2live/ui/PsdGuide*Test.class",
-	"io/github/psd2live/ui/PsdGuide*Test\$*.class",
-	"io/github/psd2live/ui/state/ProjectHistoryGovernanceUiTest.class",
-	"io/github/psd2live/ui/state/ProjectHistoryGovernanceUiTest\$*.class",
-	"io/github/psd2live/ui/views/AnimationAuthoringUiTest.class",
-	"io/github/psd2live/ui/views/AnimationAuthoringUiTest\$*.class",
-	"io/github/psd2live/ui/views/SvgCraftDialogsTest.class",
-	"io/github/psd2live/ui/views/SvgCraftDialogsTest\$*.class",
-	"io/github/psd2live/**/*Worker*Test.class",
-	"io/github/psd2live/**/*Worker*Test\$*.class",
-	"io/github/psd2live/**/*Plugin*Test.class",
-	"io/github/psd2live/**/*Plugin*Test\$*.class",
-	"io/github/psd2live/**/*E2E*Test.class",
-	"io/github/psd2live/**/*E2E*Test\$*.class",
-	"io/github/psd2live/**/*EndToEnd*Test.class",
-	"io/github/psd2live/**/*EndToEnd*Test\$*.class",
-	"io/github/psd2live/**/*IntegrationTest.class",
-	"io/github/psd2live/**/*IntegrationTest\$*.class",
-	"io/github/psd2live/**/*ExternalRuntime*Test.class",
-	"io/github/psd2live/**/*ExternalRuntime*Test\$*.class",
-)
-
-// Fast local unit/contract suite: excludes scenario/ and external worker/plugin E2E tests.
+// Fast local unit/contract suite: excludes scenario/integration (@Tag("integration")) and plugin-build tests.
 val unitTest = tasks.register<Test>("unitTest") {
 	group = "verification"
-	description = "Runs fast unit and contract tests (excludes scenario/ and worker/plugin E2E tests)."
+	description = "Runs fast unit and contract tests (excludes @Tag(\"integration\") and @Tag(\"plugin-build\"))."
 	testClassesDirs = sourceSets.test.get().output.classesDirs
 	classpath = sourceSets.test.get().runtimeClasspath
 	jvmArgs("-XX:TieredStopAtLevel=1")
-	useJUnitPlatform { excludeTags("plugin-build") }
-	exclude(integrationTestPatterns)
+	useJUnitPlatform { excludeTags("plugin-build", "integration") }
 }
 
-// Scenario and external worker/plugin integration suite (complement of unitTest within :test).
+// Scenario and external worker/plugin integration suite (exact complement of unitTest within :test).
 val integrationTest = tasks.register<Test>("integrationTest") {
 	group = "verification"
-	description = "Runs scenario and external worker/plugin integration tests."
+	description = "Runs @Tag(\"integration\") scenario and external worker/plugin integration tests."
 	testClassesDirs = sourceSets.test.get().output.classesDirs
 	classpath = sourceSets.test.get().runtimeClasspath
 	jvmArgs("-XX:TieredStopAtLevel=1")
 	mustRunAfter("buildRuntime")
-	useJUnitPlatform { excludeTags("plugin-build") }
-	include(integrationTestPatterns)
+	useJUnitPlatform {
+		includeTags("integration")
+		excludeTags("plugin-build")
+	}
 }
 
 // A managed plugin build starts its own Gradle processes. Keep this acceptance suite in check and CI,
@@ -1051,8 +1019,9 @@ val buildWindowsLauncher = tasks.register<Exec>("buildWindowsLauncher") {
 	group = "build"
 	description = "Builds the zero-dependency native Windows console launcher for p2l / p2l-desktop / p2l-cli / p2l-mcp."
 	val launcherDir = file("packaging/windows/launcher")
+	val isWindowsHost = hostOs == "windows"
 	onlyIf {
-		hostOs == "windows" &&
+		isWindowsHost &&
 			runCatching { ProcessBuilder("cargo", "--version").start().waitFor() == 0 }.getOrDefault(false)
 	}
 	workingDir = launcherDir

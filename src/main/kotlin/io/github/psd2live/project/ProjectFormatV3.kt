@@ -258,10 +258,44 @@ internal object ProjectFormatV3 {
 				}
 			}
 			progress(1.0)
-			beforeReplace()
-			atomicMoveWithRetry(temporary, destination)
+			withArchiveWriteLock(destination) {
+				beforeReplace()
+				atomicMoveWithRetry(temporary, destination)
+			}
 		} finally {
 			Files.deleteIfExists(temporary)
+		}
+	}
+
+	/**
+	 * Fixed-size striped read/write locks keyed by normalized archive path so concurrent read-only
+	 * inspections (`inspectStats`) never race with or truncate an active in-place append or atomic replace.
+	 */
+	private val archivePathLocks = Array(64) { java.util.concurrent.locks.ReentrantReadWriteLock() }
+
+	private fun archiveLockFor(path: Path): java.util.concurrent.locks.ReentrantReadWriteLock {
+		val normalized = path.toAbsolutePath().normalize()
+		val slot = (normalized.hashCode() and Int.MAX_VALUE) % archivePathLocks.size
+		return archivePathLocks[slot]
+	}
+
+	internal inline fun <T> withArchiveWriteLock(path: Path, block: () -> T): T {
+		val lock = archiveLockFor(path).writeLock()
+		lock.lock()
+		try {
+			return block()
+		} finally {
+			lock.unlock()
+		}
+	}
+
+	internal inline fun <T> withArchiveReadLock(path: Path, block: () -> T): T {
+		val lock = archiveLockFor(path).readLock()
+		lock.lock()
+		try {
+			return block()
+		} finally {
+			lock.unlock()
 		}
 	}
 
@@ -370,125 +404,127 @@ internal object ProjectFormatV3 {
 			}
 		}
 
-		beforeAppend()
+		withArchiveWriteLock(destination) {
+			beforeAppend()
 
-		val prevSize = Files.size(destination)
-		require(prevSize >= 22L) { "Cannot append to truncated archive: $destination" }
-		val tailLen = minOf(prevSize, 64L).toInt()
-		val prevTail = ByteArray(tailLen)
-		FileChannel.open(destination, StandardOpenOption.READ).use { ch ->
-			ZipStoredEntryLocator.readFully(ch, prevSize - tailLen, prevTail)
-		}
-		val prevTailCrc = CRC32().apply { update(prevTail) }.value
-		val journalPath = appendJournalPath(destination)
-		val journalBytes = buildJsonObject {
-			put("version", 1)
-			put("prevSize", prevSize)
-			put("tailLen", tailLen)
-			put("prevTailCrc", prevTailCrc)
-		}.toString().encodeToByteArray()
-		FileChannel.open(
-			journalPath,
-			StandardOpenOption.CREATE,
-			StandardOpenOption.TRUNCATE_EXISTING,
-			StandardOpenOption.WRITE,
-		).use { jch ->
-			val buf = ByteBuffer.wrap(journalBytes)
-			while (buf.hasRemaining()) jch.write(buf)
-			jch.force(true)
-		}
+			val prevSize = Files.size(destination)
+			require(prevSize >= 22L) { "Cannot append to truncated archive: $destination" }
+			val tailLen = minOf(prevSize, 64L).toInt()
+			val prevTail = ByteArray(tailLen)
+			FileChannel.open(destination, StandardOpenOption.READ).use { ch ->
+				ZipStoredEntryLocator.readFully(ch, prevSize - tailLen, prevTail)
+			}
+			val prevTailCrc = CRC32().apply { update(prevTail) }.value
+			val journalPath = appendJournalPath(destination)
+			val journalBytes = buildJsonObject {
+				put("version", 1)
+				put("prevSize", prevSize)
+				put("tailLen", tailLen)
+				put("prevTailCrc", prevTailCrc)
+			}.toString().encodeToByteArray()
+			FileChannel.open(
+				journalPath,
+				StandardOpenOption.CREATE,
+				StandardOpenOption.TRUNCATE_EXISTING,
+				StandardOpenOption.WRITE,
+			).use { jch ->
+				val buf = ByteBuffer.wrap(journalBytes)
+				while (buf.hasRemaining()) jch.write(buf)
+				jch.force(true)
+			}
 
-		val totalEntries = sorted.size.coerceAtLeast(1).toDouble()
-		val streamScratch = ByteArray(1 shl 18)
-		try {
-			val digests = LinkedHashMap<String, ProjectArchive.Digest>(sorted.size)
-			val appendedDigests = LinkedHashMap<String, ProjectArchive.Digest>()
-			val reusedMeta = HashMap<String, StoredZipEntryMeta>()
-			lateinit var manifestBytes: ByteArray
-			lateinit var manifestDigest: ProjectArchive.Digest
+			val totalEntries = sorted.size.coerceAtLeast(1).toDouble()
+			val streamScratch = ByteArray(1 shl 18)
+			try {
+				val digests = LinkedHashMap<String, ProjectArchive.Digest>(sorted.size)
+				val appendedDigests = LinkedHashMap<String, ProjectArchive.Digest>()
+				val reusedMeta = HashMap<String, StoredZipEntryMeta>()
+				lateinit var manifestBytes: ByteArray
+				lateinit var manifestDigest: ProjectArchive.Digest
 
-			FileChannel.open(destination, StandardOpenOption.READ, StandardOpenOption.WRITE).use { channel ->
-				channel.position(prevSize)
-				val zip = ZipWriter(channel)
-				for ((idx, entry) in sorted.withIndex()) {
-					val digest = when (entry) {
-						is ArchiveSourceEntry.ZipCopy -> {
-							val meta = requireNotNull(existingMeta[entry.entryName]) {
-								"Missing stored metadata for reused entry: ${entry.entryName}"
-							}
-							val knownSha = requireNotNull(existingShas[entry.entryName]) {
-								"Missing manifest digest for reused entry: ${entry.entryName}"
-							}
-							zip.addExisting(entry.name, ZipWriter.STORED, meta.crc, meta.size, meta.size, meta.localOffset)
-							reusedMeta[entry.name] = meta
-							ProjectArchive.Digest(knownSha, meta.crc, meta.size)
-						}
-						is ArchiveSourceEntry.Bytes -> {
-							val d = premeasuredBytes.getValue(entry.name)
-							val meta = existingMeta[entry.name]
-							val knownSha = existingShas[entry.name]
-							if (meta != null && knownSha == d.sha256 && meta.size == d.size && meta.crc == d.crc) {
+				FileChannel.open(destination, StandardOpenOption.READ, StandardOpenOption.WRITE).use { channel ->
+					channel.position(prevSize)
+					val zip = ZipWriter(channel)
+					for ((idx, entry) in sorted.withIndex()) {
+						val digest = when (entry) {
+							is ArchiveSourceEntry.ZipCopy -> {
+								val meta = requireNotNull(existingMeta[entry.entryName]) {
+									"Missing stored metadata for reused entry: ${entry.entryName}"
+								}
+								val knownSha = requireNotNull(existingShas[entry.entryName]) {
+									"Missing manifest digest for reused entry: ${entry.entryName}"
+								}
 								zip.addExisting(entry.name, ZipWriter.STORED, meta.crc, meta.size, meta.size, meta.localOffset)
 								reusedMeta[entry.name] = meta
-							} else {
-								zip.add(entry.name, ZipWriter.STORED, d.crc, d.size, ByteBuffer.wrap(entry.data))
-								appendedDigests[entry.name] = d
+								ProjectArchive.Digest(knownSha, meta.crc, meta.size)
 							}
-							d
-						}
-						is ArchiveSourceEntry.FilePath -> {
-							val size = Files.size(entry.path)
-							lateinit var d: ProjectArchive.Digest
-							zip.stream(entry.name, ZipWriter.STORED, size) { out ->
-								d = Files.newInputStream(entry.path).use { input ->
-									measureStream(input, Channels.newOutputStream(out), streamScratch)
+							is ArchiveSourceEntry.Bytes -> {
+								val d = premeasuredBytes.getValue(entry.name)
+								val meta = existingMeta[entry.name]
+								val knownSha = existingShas[entry.name]
+								if (meta != null && knownSha == d.sha256 && meta.size == d.size && meta.crc == d.crc) {
+									zip.addExisting(entry.name, ZipWriter.STORED, meta.crc, meta.size, meta.size, meta.localOffset)
+									reusedMeta[entry.name] = meta
+								} else {
+									zip.add(entry.name, ZipWriter.STORED, d.crc, d.size, ByteBuffer.wrap(entry.data))
+									appendedDigests[entry.name] = d
 								}
-								d.crc
+								d
 							}
-							appendedDigests[entry.name] = d
-							d
+							is ArchiveSourceEntry.FilePath -> {
+								val size = Files.size(entry.path)
+								lateinit var d: ProjectArchive.Digest
+								zip.stream(entry.name, ZipWriter.STORED, size) { out ->
+									d = Files.newInputStream(entry.path).use { input ->
+										measureStream(input, Channels.newOutputStream(out), streamScratch)
+									}
+									d.crc
+								}
+								appendedDigests[entry.name] = d
+								d
+							}
+						}
+						digests[entry.name] = digest
+						progress(0.8 * (idx + 1) / totalEntries)
+					}
+
+					val manifest = ProjectManifestV3(
+						projectId = projectId,
+						writerAppVersion = AppVersion.value,
+						requiredCapabilities = requiredCapabilities,
+						optionalCapabilities = optionalCapabilities,
+						schemaRegistry = schemaRegistry,
+						pluginReferences = pluginReferences.toList(),
+						files = digests.mapValues { it.value.sha256 },
+					)
+					manifestBytes = prettyJson.encodeToString(JsonElement.serializer(), manifest.toJson()).encodeToByteArray()
+					manifestDigest = measureBytes(manifestBytes)
+					zip.add(ProjectArchive.MANIFEST, ZipWriter.STORED, manifestDigest.crc, manifestDigest.size, ByteBuffer.wrap(manifestBytes))
+					appendedDigests[ProjectArchive.MANIFEST] = manifestDigest
+					zip.finish()
+					channel.force(true)
+
+					if (verify) {
+						verifyAppendedArchive(channel, prevSize, digests, reusedMeta, appendedDigests, manifestBytes)
+						progress(0.95)
+					}
+				}
+				Files.deleteIfExists(journalPath)
+				progress(1.0)
+			} catch (failure: Throwable) {
+				val rolledBack = runCatching {
+					FileChannel.open(destination, StandardOpenOption.READ, StandardOpenOption.WRITE).use { ch ->
+						if (ch.size() > prevSize) {
+							ch.truncate(prevSize)
+							ch.force(true)
 						}
 					}
-					digests[entry.name] = digest
-					progress(0.8 * (idx + 1) / totalEntries)
+				}.isSuccess
+				if (rolledBack) {
+					runCatching { Files.deleteIfExists(journalPath) }
 				}
-
-				val manifest = ProjectManifestV3(
-					projectId = projectId,
-					writerAppVersion = AppVersion.value,
-					requiredCapabilities = requiredCapabilities,
-					optionalCapabilities = optionalCapabilities,
-					schemaRegistry = schemaRegistry,
-					pluginReferences = pluginReferences.toList(),
-					files = digests.mapValues { it.value.sha256 },
-				)
-				manifestBytes = prettyJson.encodeToString(JsonElement.serializer(), manifest.toJson()).encodeToByteArray()
-				manifestDigest = measureBytes(manifestBytes)
-				zip.add(ProjectArchive.MANIFEST, ZipWriter.STORED, manifestDigest.crc, manifestDigest.size, ByteBuffer.wrap(manifestBytes))
-				appendedDigests[ProjectArchive.MANIFEST] = manifestDigest
-				zip.finish()
-				channel.force(true)
-
-				if (verify) {
-					verifyAppendedArchive(channel, prevSize, digests, reusedMeta, appendedDigests, manifestBytes)
-					progress(0.95)
-				}
+				throw failure
 			}
-			Files.deleteIfExists(journalPath)
-			progress(1.0)
-		} catch (failure: Throwable) {
-			val rolledBack = runCatching {
-				FileChannel.open(destination, StandardOpenOption.READ, StandardOpenOption.WRITE).use { ch ->
-					if (ch.size() > prevSize) {
-						ch.truncate(prevSize)
-						ch.force(true)
-					}
-				}
-			}.isSuccess
-			if (rolledBack) {
-				runCatching { Files.deleteIfExists(journalPath) }
-			}
-			throw failure
 		}
 	}
 
@@ -558,9 +594,9 @@ internal object ProjectFormatV3 {
 	 * backwards for the last valid PSD2Live EOCD/Central Directory when no journal exists.
 	 * Returns `true` if the archive was truncated back to its previous committed state.
 	 */
-	fun recoverInterruptedAppendIfNeeded(path: Path): Boolean {
+	fun recoverInterruptedAppendIfNeeded(path: Path): Boolean = withArchiveWriteLock(path) {
 		val normalized = path.toAbsolutePath().normalize()
-		if (!Files.isRegularFile(normalized)) return false
+		if (!Files.isRegularFile(normalized)) return@withArchiveWriteLock false
 		val journalPath = appendJournalPath(normalized)
 		if (Files.isRegularFile(journalPath)) {
 			val parsed = runCatching {
@@ -585,34 +621,34 @@ internal object ProjectFormatV3 {
 							ch.force(true)
 						}
 						Files.deleteIfExists(journalPath)
-						return true
+						return@withArchiveWriteLock true
 					}
 				} else if (currentSize == prevSize) {
 					Files.deleteIfExists(journalPath)
-					return false
+					return@withArchiveWriteLock false
 				}
 			}
 			// Clean up stale/unparseable journal only if archive already opens cleanly as a ZIP.
 			if (runCatching { ZipFile(normalized.toFile()).use { it.getEntry(ProjectArchive.MANIFEST) != null } }.getOrDefault(false)) {
 				Files.deleteIfExists(journalPath)
-				return false
+				return@withArchiveWriteLock false
 			}
 		}
 
 		// Fast path: archive already opens cleanly as a ZIP.
 		if (runCatching { ZipFile(normalized.toFile()).use { true } }.getOrDefault(false)) {
-			return false
+			return@withArchiveWriteLock false
 		}
 
 		// Self-contained fallback: scan backwards from EOF (up to 64 MiB) for the last valid PSD2Live EOCD.
-		val validEnd = findLastValidArchiveEnd(normalized) ?: return false
-		if (validEnd >= Files.size(normalized)) return false
+		val validEnd = findLastValidArchiveEnd(normalized) ?: return@withArchiveWriteLock false
+		if (validEnd >= Files.size(normalized)) return@withArchiveWriteLock false
 		FileChannel.open(normalized, StandardOpenOption.READ, StandardOpenOption.WRITE).use { ch ->
 			ch.truncate(validEnd)
 			ch.force(true)
 		}
 		Files.deleteIfExists(journalPath)
-		return true
+		true
 	}
 
 	private fun findLastValidArchiveEnd(path: Path, maxScanBytes: Long = 64L * 1024 * 1024): Long? {
@@ -826,43 +862,43 @@ internal object ProjectFormatV3 {
 		return ProjectRefsState(headNodeId, currentBranch, branches, tags, reflog) to nodeOrder
 	}
 
-	/** Inspects storage statistics of a v3 (or legacy) `.psd2live` archive without extracting it. */
+	/** Inspects storage statistics of a v3 (or legacy) `.psd2live` archive without mutating or extracting it. */
 	fun inspectStats(path: Path): ProjectStorageStats? = runCatching {
-		if (!Files.isRegularFile(path)) return null
-		recoverInterruptedAppendIfNeeded(path)
-		val archiveSize = Files.size(path)
-		ZipFile(path.toFile()).use { zip ->
-			val manifestEntry = zip.getEntry(ProjectArchive.MANIFEST) ?: return null
-			val manifest = zip.getInputStream(manifestEntry).use {
-				json.parseToJsonElement(it.readBytes().decodeToString()).jsonObject
-			}
-			if (manifest["format"]?.jsonPrimitive?.contentOrNull != ProjectManifestV3.FORMAT_NAME) return null
-			val containerVersion = manifest["containerVersion"]?.jsonPrimitive?.intOrNull
-				?: manifest["version"]?.jsonPrimitive?.intOrNull
-				?: return null
-			if (containerVersion < VERSION) {
-				var nodeCount = 0
-				var historyBytes = 0L
-				for (e in zip.entries()) {
-					if (e.isDirectory) continue
-					if (e.name.startsWith("history/nodes/") && e.name.endsWith(".json")) nodeCount++
-					if (e.name.startsWith("history/") || e.name.startsWith("document/")) historyBytes += e.size.coerceAtLeast(0L)
+		withArchiveReadLock(path) {
+			if (!Files.isRegularFile(path)) return@withArchiveReadLock null
+			val archiveSize = Files.size(path)
+			ZipFile(path.toFile()).use { zip ->
+				val manifestEntry = zip.getEntry(ProjectArchive.MANIFEST) ?: return@withArchiveReadLock null
+				val manifest = zip.getInputStream(manifestEntry).use {
+					json.parseToJsonElement(it.readBytes().decodeToString()).jsonObject
 				}
-				return ProjectStorageStats(
-					formatVersion = containerVersion,
-					archiveSizeBytes = archiveSize,
-					historyNodeCount = nodeCount,
-					packCount = 0,
-					looseObjectCount = 0,
-					looseRatio = 0.0,
-					totalObjectBytes = historyBytes,
-					estimatedHistoryBytes = historyBytes,
-					branchCount = 0,
-					tagCount = 0,
-				)
+				if (manifest["format"]?.jsonPrimitive?.contentOrNull != ProjectManifestV3.FORMAT_NAME) return@withArchiveReadLock null
+				val containerVersion = manifest["containerVersion"]?.jsonPrimitive?.intOrNull
+					?: manifest["version"]?.jsonPrimitive?.intOrNull
+					?: return@withArchiveReadLock null
+				if (containerVersion < VERSION) {
+					var nodeCount = 0
+					var historyBytes = 0L
+					for (e in zip.entries()) {
+						if (e.isDirectory) continue
+						if (e.name.startsWith("history/nodes/") && e.name.endsWith(".json")) nodeCount++
+						if (e.name.startsWith("history/") || e.name.startsWith("document/")) historyBytes += e.size.coerceAtLeast(0L)
+					}
+					return@withArchiveReadLock ProjectStorageStats(
+						formatVersion = containerVersion,
+						archiveSizeBytes = archiveSize,
+						historyNodeCount = nodeCount,
+						packCount = 0,
+						looseObjectCount = 0,
+						looseRatio = 0.0,
+						totalObjectBytes = historyBytes,
+						estimatedHistoryBytes = historyBytes,
+						branchCount = 0,
+						tagCount = 0,
+					)
+				}
 			}
-		}
-		V3ArchiveSession.open(path).use { session ->
+			V3ArchiveSession.open(path, preopenedZip = null, preopenedManifestJson = null, recover = false).use { session ->
 			val commits = session.commits
 			val headCommit = commits.firstOrNull { it.id == session.refs.headNodeId } ?: commits.lastOrNull()
 			val (headRasters, headCheckpointRigObjects) = if (headCommit != null) {
@@ -992,6 +1028,7 @@ internal object ProjectFormatV3 {
 				cacheBytes = cacheBytes,
 				cacheEntryCount = cacheEntryCount,
 			)
+			}
 		}
 	}.getOrNull()
 
@@ -1469,15 +1506,16 @@ internal class V3ArchiveSession private constructor(
 	companion object {
 		private val json = Json { ignoreUnknownKeys = true }
 
-		fun open(path: Path): V3ArchiveSession = open(path, null, null)
+		fun open(path: Path): V3ArchiveSession = open(path, null, null, recover = true)
 
 		fun open(
 			path: Path,
 			preopenedZip: ZipFile?,
 			preopenedManifestJson: JsonObject?,
+			recover: Boolean = true,
 		): V3ArchiveSession {
 			val normalized = path.toAbsolutePath().normalize()
-			if (preopenedZip == null) {
+			if (recover && preopenedZip == null) {
 				ProjectFormatV3.recoverInterruptedAppendIfNeeded(normalized)
 			}
 			val zip = preopenedZip ?: ZipFile(normalized.toFile())

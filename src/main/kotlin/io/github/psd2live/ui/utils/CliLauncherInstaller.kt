@@ -186,7 +186,14 @@ internal object CliLauncherInstaller {
 		envPath.orEmpty()
 			.split(File.pathSeparatorChar)
 			.mapNotNull { entry ->
-				val trimmed = entry.trim().trim('"')
+				val unquoted = entry.trim().trim('"')
+				// Trim trailing directory separators (including Windows `\` when tested on POSIX) before Path.of so
+				// `toRealPath()` resolves symlinks like macOS `/var` -> `/private/var` instead of treating `\` as a filename char.
+				val trimmed = if (unquoted.length > 1 && !(unquoted.length == 3 && unquoted[1] == ':' && (unquoted[2] == '\\' || unquoted[2] == '/'))) {
+					unquoted.trimEnd('/', '\\').ifEmpty { unquoted }
+				} else {
+					unquoted
+				}
 				if (trimmed.isEmpty()) null else runCatching { Path.of(trimmed).toAbsolutePath().normalize() }.getOrNull()
 			}
 

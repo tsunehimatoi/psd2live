@@ -161,6 +161,7 @@ jobs:
           path: |
             **/build/reports/tests/
             **/build/test-results/
+            **/build/reports/configuration-cache/
             !runtime/**
             !plugins/*/target/**
 
@@ -200,5 +201,6 @@ jobs:
           path: |
             **/build/reports/tests/
             **/build/test-results/
+            **/build/reports/configuration-cache/
             !runtime/**
             !plugins/*/target/**

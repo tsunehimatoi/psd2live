@@ -572,4 +572,56 @@ class ProjectFormatV3Test {
 			)
 		}
 	}
+
+	@Test
+	fun concurrentInspectStatsDuringAppendNeverTruncatesArchive() = runBlocking<Unit> {
+		val project = SyntheticProject(temp.resolve("concurrent-inspect"), layers = 2, size = 16, revisions = 2)
+		val archive = temp.resolve("concurrent-inspect.psd2live")
+		val repo = ProjectRepository(writeHeadCache = false)
+		repo.save(project.capture().copy(persistFullHistory = true), archive)
+
+		val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+		val inspectSuccesses = java.util.concurrent.atomic.AtomicInteger(0)
+		val reader = Thread {
+			while (!stop.get()) {
+				val stats = ProjectFormatV3.inspectStats(archive)
+				if (stats != null) inspectSuccesses.incrementAndGet()
+			}
+		}.apply { isDaemon = true; start() }
+
+		try {
+			repo.open(archive).use { opened ->
+				repeat(8) { step ->
+					val head = opened.history.head()
+					val nextDoc = head.snapshot.copy(
+						settings = buildJsonObject {
+							head.snapshot.settings.forEach { (k, v) -> put(k, v) }
+							put("concurrent_step", step)
+						},
+					)
+					val rev = WorkspaceRevisions.of(nextDoc)
+					opened.history.commit(head.node.id, nextDoc, rev, rev, "step-$step", "test")
+					repo.save(
+						ProjectSaveCapture(
+							opened.projectId,
+							opened.history.state(),
+							opened.presentation,
+							opened.source,
+							opened.store,
+							persistFullHistory = true,
+						),
+						archive,
+					)
+				}
+			}
+		} finally {
+			stop.set(true)
+			reader.join(5_000L)
+		}
+
+		assertTrue(inspectSuccesses.get() > 0, "Expected concurrent inspectStats calls to observe valid archive stats")
+		repo.open(archive).use { reopened ->
+			assertEquals(10, reopened.history.nodes().size)
+		}
+	}
 }
