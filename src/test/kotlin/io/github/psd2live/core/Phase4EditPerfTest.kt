@@ -1,7 +1,14 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.application.WorkspacePreviewBuilder
-import io.github.psd2live.application.shadowPortrait
+import io.github.psd2live.document.PipelineConfig
+import io.github.psd2live.document.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceLayer
+import io.github.psd2live.document.art.ChannelMask
+import io.github.psd2live.document.art.LayerBlend
+import io.github.psd2live.document.art.LayerBounds
+import io.github.psd2live.document.art.LayerId
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.art.SourceLayerKind
 import io.github.psd2live.rig.model.BlendMode
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
@@ -12,7 +19,6 @@ import io.github.psd2live.rig.model.withDerivedRenderRoot
 import io.github.psd2live.ui.EditHierarchyMode
 import io.github.psd2live.ui.applyCanvasGeometryCommandDirect
 import io.github.psd2live.ui.canvasGeometryCommand
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -26,8 +32,21 @@ import org.junit.jupiter.api.Test
 
 class Phase4EditPerfTest {
 
-    private val templateModel: RigPreviewModel by lazy {
-        runBlocking { WorkspacePreviewBuilder().build(shadowPortrait()) }
+    companion object {
+        private val templateModel: RigPreviewModel by lazy {
+            val w = 16
+            val h = 16
+            val rgba = ByteArray(w * h * 4) { -1 }
+            val layer = WorkspaceSourceLayer(
+                LayerId("base"), "base", "", SourceLayerKind.Raster, true, 0,
+                LayerBounds(0, 0, w, h), 1f, false, LayerBlend.Normal, ChannelMask.ALL,
+                LayerRaster(w, h, rgba), null, null, false,
+            )
+            PSD2LivePipeline().buildPreview(
+                WorkspaceSourceArt(w, h, listOf(layer), emptyList()),
+                PipelineConfig(atlasSize = 64, meshSpacing = 16, generatePhysics = false, exportMoc3 = false),
+            )
+        }
     }
 
     private fun sampleMesh(xOffset: Float = 0f): DrawableMesh = DrawableMesh(

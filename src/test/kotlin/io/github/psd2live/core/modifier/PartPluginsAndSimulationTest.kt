@@ -15,8 +15,48 @@ import kotlin.test.assertTrue
 
 private val manifestTestJson = Json { ignoreUnknownKeys = true }
 
-@org.junit.jupiter.api.Tag("integration")
 class PartPluginsAndSimulationTest {
+    @Test
+    fun `eye and brow part plugins ship bundled manifests and fold non-destructively`() {
+        val eye = assertNotNull(BundledAlgorithmArtifacts.find("eye", 1))
+        val eyeAlg = eye.manifest.algorithms.single()
+        assertEquals("base:eye", eyeAlg.exclusiveFamily)
+        assertTrue(setOf("eye/fitted", "eye/legacy").all { it in eyeAlg.provides })
+        assertTrue("*" !in eyeAlg.creates && "*" !in eyeAlg.modifies)
+        assertTrue(eyeAlg.creates.containsAll(listOf("parameters", "warpDeformers", "physicsGroups")))
+        assertTrue(eyeAlg.modifies.containsAll(listOf("mesh.offsets", "mesh.opacity")))
+
+        val brow = assertNotNull(BundledAlgorithmArtifacts.find("brow", 1))
+        val browAlg = brow.manifest.algorithms.single()
+        assertEquals("base:brow", browAlg.exclusiveFamily)
+        assertTrue(setOf("brow/fitted", "brow/legacy").all { it in browAlg.provides })
+        assertTrue("*" !in browAlg.creates && "*" !in browAlg.modifies)
+        assertTrue(browAlg.creates.containsAll(listOf("parameters", "warpDeformers", "physicsGroups")))
+        assertTrue(browAlg.modifies.containsAll(listOf("mesh.offsets", "deformer.keyforms")))
+
+        val targets = listOf(ModifierTarget("mesh", "mesh.eye.l"))
+        val browTargets = listOf(ModifierTarget("mesh", "mesh.brow.l"))
+        val instances = listOf(
+            RigModifierInstance("scaffold-1", "rig.scaffold", 2, targets + browTargets),
+            RigModifierInstance("eye-1", "eye/fitted", 1, targets, config = buildJsonObject { put("scaffold", "scaffold-1") }),
+            RigModifierInstance("eye-wide-1", "eye.wide", 1, targets, config = buildJsonObject { put("scaffold", "scaffold-1"); put("base", "eye-1") }),
+            RigModifierInstance("eye-smile-1", "eye.smile", 1, targets, config = buildJsonObject { put("scaffold", "scaffold-1"); put("base", "eye-1") }),
+            RigModifierInstance("brow-1", "brow/fitted", 1, browTargets, config = buildJsonObject { put("scaffold", "scaffold-1") }),
+            RigModifierInstance("brow-shape-1", "brow.shape", 1, browTargets, config = buildJsonObject { put("scaffold", "scaffold-1"); put("base", "brow-1") }),
+        )
+        val eyeFold = RigPartFolding.foldEye(instances).single()
+        assertEquals("eye", eyeFold.folded.type)
+        assertEquals("fitted", eyeFold.folded.config.getValue("mode").jsonPrimitive.content)
+        assertEquals(setOf("eye-1", "eye-wide-1", "eye-smile-1"), eyeFold.sourceIds)
+
+        val browFold = RigPartFolding.foldBrow(instances).single()
+        assertEquals("brow", browFold.folded.type)
+        assertEquals("fitted", browFold.folded.config.getValue("mode").jsonPrimitive.content)
+        assertEquals(setOf("brow-1", "brow-shape-1"), browFold.sourceIds)
+
+        assertEquals(listOf("rig.scaffold", "eye", "brow"), RigPartFolding.foldAll(instances).map { it.type })
+    }
+
     @Test
     fun `face body and hair part plugins ship bundled manifests with explicit creates and modifies`() {
         val face = assertNotNull(BundledAlgorithmArtifacts.find("face", 1))

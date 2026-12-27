@@ -16,7 +16,7 @@ class StructureMesherTest {
 
 	private fun crease(): List<Point> = (0..40).map { i -> val t = i / 40.0; Point(60 + 100 * t, 60 + 70 * t - 30 * sin(PI * t)) }
 
-	private fun raster(): ByteArray {
+	private val baseRaster: ByteArray by lazy {
 		val rgba = ByteArray(w * h * 4)
 		val path = crease()
 		for (y in 0 until h) for (x in 0 until w) {
@@ -34,10 +34,20 @@ class StructureMesherTest {
 			val shade = (216 - (216 - 74) * ink).roundToInt()
 			rgba[i] = shade.toByte(); rgba[i + 1] = (shade - 16).toByte(); rgba[i + 2] = (shade - 32).toByte(); rgba[i + 3] = -1
 		}
-		return rgba
+		rgba
 	}
 
+	private fun raster(): ByteArray = baseRaster.copyOf()
+
 	private class Case(val old: AdaptiveMeshGenerator.Result, val rim: PreservedRim, val mesh: StructureMesh)
+
+	private val doubleRimAndAnalysis: Triple<AdaptiveMeshGenerator.Result, PreservedRim, StructureAnalysis> by lazy {
+		val old = assertNotNull(AdaptiveMeshGenerator.generate(w, h, baseRaster, 8, MeshSettings(edgeMode = MeshEdgeMode.DOUBLE, edgeWidth = 10f,
+			maxEdgeDistance = 10f, interiorDensity = 24f)))
+		val rim = PreservedRim.of(old.positions, old.indices, 1)
+		val analysis = TextureStructure.analyze(w, h, baseRaster, StructureSettings(), rim.domain)
+		Triple(old, rim, analysis)
+	}
 
 	@Test
 	fun contourPrecisionsMatchSeparateTracesForIslandsAndHoles() {
@@ -58,11 +68,14 @@ class StructureMesherTest {
 	}
 
 	private fun build(mode: MeshEdgeMode, rows: Int, settings: StructureMeshSettings = StructureMeshSettings()): Case {
-		val rgba = raster()
-		val old = assertNotNull(AdaptiveMeshGenerator.generate(w, h, rgba, 8, MeshSettings(edgeMode = mode, edgeWidth = 10f,
+		if (mode == MeshEdgeMode.DOUBLE && rows == 1 && settings.structure == StructureSettings()) {
+			val (old, rim, analysis) = doubleRimAndAnalysis
+			return Case(old, rim, StructureMesher.mesh(rim, analysis, settings))
+		}
+		val old = assertNotNull(AdaptiveMeshGenerator.generate(w, h, baseRaster, 8, MeshSettings(edgeMode = mode, edgeWidth = 10f,
 			maxEdgeDistance = 10f, interiorDensity = 24f)))
 		val rim = PreservedRim.of(old.positions, old.indices, rows)
-		val analysis = TextureStructure.analyze(w, h, rgba, settings.structure, rim.domain)
+		val analysis = TextureStructure.analyze(w, h, baseRaster, settings.structure, rim.domain)
 		return Case(old, rim, StructureMesher.mesh(rim, analysis, settings))
 	}
 

@@ -16,16 +16,24 @@ import kotlin.test.*
 
 class PartStackParityTest {
     @TempDir lateinit var temp: Path
-    @Test fun fittedEyeWideKeepsAuthoredValuesAndChildIdentity() = compare(Characters.eyed(), "eye/fitted", "eye.wide")
-    @Test fun mouthOutlineKeepsColorRasterPathsAndOwners() = compare(Characters.mouthed(), "mouth/fitted", "mouth.outline")
-    @Test fun browShapeKeepsAuthoredValuesAndChildIdentity() = compare(Characters.browed(), "brow/fitted", "brow.shape")
+    @Test fun fittedEyeWideKeepsAuthoredValuesAndChildIdentity() = compare(Characters.eyed(), "eye", "eye/fitted", "eye.wide", checkInstalledWorker = false, checkStageProfile = false)
+    @Test fun mouthOutlineKeepsColorRasterPathsStageProfileAndWorkerParity() = compare(Characters.mouthed(), "mouth", "mouth/fitted", "mouth.outline", checkInstalledWorker = true, checkStageProfile = true)
+    @Test fun browShapeKeepsAuthoredValuesAndChildIdentity() = compare(Characters.browed(), "brow", "brow/fitted", "brow.shape", checkInstalledWorker = false, checkStageProfile = false)
 
-    private fun compare(document: WorkspaceDocument, baseType: String, childType: String) {
-        val config = RigModifierPipeline.ordinaryConfig(document.rawConfig())
+    private fun compare(
+        document: WorkspaceDocument,
+        partName: String,
+        baseType: String,
+        childType: String,
+        checkInstalledWorker: Boolean,
+        checkStageProfile: Boolean,
+    ) {
+        val config = RigModifierPipeline.ordinaryConfig(document.rawConfig()).copy(meshSpacing = 40)
         val analysis = CharacterAnalyzer.analyze(document.source, config)
         val atlas = AtlasLayout.pack(analysis.layers, config)
         val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
         val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
+        val input = RigIrMapper.toIr(ordinary.puppet)
         val subConfig = buildJsonObject {
             put("scaffold", "structure")
             if (RigLegacyBindings.spec(childType).module?.base != null) put("base", "base")
@@ -42,38 +50,70 @@ class PartStackParityTest {
         val folded = expanded.copy(instances = RigPartFolding.foldAll(expanded.instances,
             freshInstanceIds = expanded.instances.mapTo(hashSetOf()) { it.id }))
         assertEquals(2, folded.instances.size, "The fixture must actually fold")
-        fun evaluate(stack: RigModifierStack): io.github.psd2live.format.model.RigIR {
-            val source = RigModifierSource(analysis, atlas, config.copy(rigEdits = RigEditOverlay(modifierStack = stack.toJson())),
-                ordinary.layerIdByDrawableId, materialBase = ordinary.puppet)
-            return RigModifierAlgorithms.evaluator(source, stack).evaluate(RigIrMapper.toIr(ordinary.puppet), stack).rig
-        }
+        assertEquals(folded, RigModifierStack.fromJson(Json.parseToJsonElement(folded.toJson().toString()).jsonObject))
+
+        fun sourceFor(stack: RigModifierStack) = RigModifierSource(
+            analysis, atlas, config.copy(rigEdits = RigEditOverlay(modifierStack = stack.toJson())),
+            ordinary.layerIdByDrawableId, materialBase = ordinary.puppet,
+        )
+        fun evaluate(stack: RigModifierStack): io.github.psd2live.format.model.RigIR =
+            RigModifierAlgorithms.evaluator(sourceFor(stack), stack).evaluate(input, stack).rig
+
         val expected = evaluate(expanded)
         val actual = evaluate(folded)
         assertEquals(expected, actual)
-        assertEquals(actual, evaluate(RigModifierStack.fromJson(Json.parseToJsonElement(folded.toJson().toString()).jsonObject)))
-        val source = RigModifierSource(analysis, atlas, config.copy(rigEdits = RigEditOverlay(modifierStack = folded.toJson())),
-            ordinary.layerIdByDrawableId, materialBase = ordinary.puppet)
+
+        val source = sourceFor(folded)
         val part = folded.instances.last()
         for (declared in source.partParameters(part)) assertEquals(declared, actual.parameters.single { it.id == declared.id })
-        val artifact = assertNotNull(BundledAlgorithmArtifacts.find(part.type, 1))
-        val staging = Files.createDirectory(temp.resolve("package"))
-        val manifest = Json.parseToJsonElement(artifact.bytes.decodeToString()).jsonObject
-        Files.writeString(staging.resolve("plugin.json"), JsonObject(manifest + ("version" to JsonPrimitive("0.9.0"))).toString())
-        artifact.manifest.files.keys.forEach { name -> assertNotNull(artifact.open(name)).use { Files.copy(it, staging.resolve(name)) } }
-        val preferences = Preferences.userRoot().node("part-worker/${UUID.randomUUID()}")
-        val store = ModifierPluginStore(temp.resolve("installed"), preferences)
-        try {
-            val installed = store.install(staging.toString())
-            val definitions = BuiltinModifierPlugins.definitions(source)
-            val worker = ModifierPluginCatalog.definitions(store, captured = definitions, resolveRasters = source::resolveRasters)
-                .single { it.pluginReference == installed.reference && it.type != part.type }
-            val registry = RigModifierRegistry(definitions.map { if (it.type == part.type) worker.copy(type = part.type, pluginReference = null) else it })
-            val result = RigModifierEvaluator(registry, resolveRasters = source::resolveRasters)
-                .evaluate(RigIrMapper.toIr(ordinary.puppet), folded.copy(instances = folded.instances.map { it.copy(plugin = null) })).rig
-            assertEquals(actual, result, "Real part worker must retain child ownership and resources")
-        } finally {
-            store.snapshot().forEach { ModifierPluginWorkers.stop(it.reference) }
-            preferences.removeNode()
+
+        if (checkStageProfile) {
+            val recording = RigBuildProfile.recording
+            val observer = ModifierAlgorithmStages.observer
+            try {
+                RigBuildProfile.recording = true
+                val measured = RigBuildProfile.measure(
+                    RigBuildProfile.Operation("part-stage", "before", "after", partName,
+                        input.meshes.size, input.meshes.sumOf { (it.geometry?.positions?.size?.toLong() ?: 0) / 2 }),
+                ) { evaluate(folded) }
+                assertEquals(actual, measured.value, "Stage observation must preserve every RigIR field and raster")
+                val stages = measured.stages.filterKeys { it.startsWith("algorithm stage:") }
+                assertEquals(
+                    setOf("algorithm stage: part $partName base: $baseType", "algorithm stage: part $partName sub: $childType"),
+                    stages.keys,
+                )
+                assertTrue(stages.values.all { it.second == 1L })
+                RigBuildProfile.recording = false
+                ModifierAlgorithmStages.observer = { _, _ -> error("broken observer") }
+                assertEquals(actual, evaluate(folded), "Observer failure must not change part output")
+            } finally {
+                RigBuildProfile.recording = recording
+                ModifierAlgorithmStages.observer = observer
+                RigBuildProfile.reset()
+            }
+        }
+
+        if (checkInstalledWorker) {
+            val artifact = assertNotNull(BundledAlgorithmArtifacts.find(part.type, 1))
+            val staging = Files.createDirectory(temp.resolve("package"))
+            val manifest = Json.parseToJsonElement(artifact.bytes.decodeToString()).jsonObject
+            Files.writeString(staging.resolve("plugin.json"), JsonObject(manifest + ("version" to JsonPrimitive("0.9.0"))).toString())
+            artifact.manifest.files.keys.forEach { name -> assertNotNull(artifact.open(name)).use { Files.copy(it, staging.resolve(name)) } }
+            val preferences = Preferences.userRoot().node("part-worker/${UUID.randomUUID()}")
+            val store = ModifierPluginStore(temp.resolve("installed"), preferences)
+            try {
+                val installed = store.install(staging.toString())
+                val definitions = BuiltinModifierPlugins.definitions(source)
+                val worker = ModifierPluginCatalog.definitions(store, captured = definitions, resolveRasters = source::resolveRasters)
+                    .single { it.pluginReference == installed.reference && it.type != part.type }
+                val registry = RigModifierRegistry(definitions.map { if (it.type == part.type) worker.copy(type = part.type, pluginReference = null) else it })
+                val result = RigModifierEvaluator(registry, resolveRasters = source::resolveRasters)
+                    .evaluate(input, folded.copy(instances = folded.instances.map { it.copy(plugin = null) })).rig
+                assertEquals(actual, result, "Real part worker must retain child ownership and resources")
+            } finally {
+                store.snapshot().forEach { ModifierPluginWorkers.stop(it.reference) }
+                preferences.removeNode()
+            }
         }
     }
 }

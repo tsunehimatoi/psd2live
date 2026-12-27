@@ -240,6 +240,7 @@ class MouthLayersTest {
 		assertEquals(Follow.OPENING, mouth.follow(opening))
 	}
 
+	@org.junit.jupiter.api.Tag("integration")
 	@Test fun layeredTongueGetsATransparentUnclippedCompanionAndKeepsItsMask() {
 		val layers = listOf(
 			(drawn("upper", 10, 19, 54, 21).source as WorkspaceSourceLayer).copy(name = "上唇线", order = 0),
@@ -295,10 +296,18 @@ class MouthLayersTest {
 			layers.map { if (it.id.raw == "opening") it.copy(order = 4) else it } + rearTongue, emptyList())
 		val document = io.github.psd2live.project.WorkspaceDocument(source, emptyMap(), emptySet(), emptyMap(), emptyMap(),
 			RigEditOverlay(modifierStack = io.github.psd2live.core.modifier.RigModifierStack().toJson()),
-			settings = io.github.psd2live.document.WorkspaceSettingsCodec.encode(PipelineConfig(exportMoc3 = false,
+			settings = io.github.psd2live.document.WorkspaceSettingsCodec.encode(PipelineConfig(
+				atlasSize = 256, generatePhysics = false, exportMoc3 = false,
 				recipe = io.github.psd2live.document.RigRecipe.Modern)))
-		val (_, preview) = io.github.psd2live.application.WorkspacePresetInitialization.prepare(document,
-			io.github.psd2live.application.WorkspaceRasterWork.Direct)
+		val (_, preview) = io.github.psd2live.application.WorkspacePresetInitialization.prepare(
+			document,
+			io.github.psd2live.application.WorkspaceRasterWork.Direct,
+			io.github.psd2live.application.WorkspaceInitialPreset(
+				clothing = false, motionBasic = false, motionSkeleton = false,
+				frontHair = io.github.psd2live.application.WorkspaceInitialHair.OFF,
+				backHair = io.github.psd2live.application.WorkspaceInitialHair.OFF,
+			),
+		)
 		val entry = assertNotNull(preview.modifierEvaluation?.entries?.singleOrNull { it.instance.type in setOf("mouth.tongue", "mouth") })
 		assertEquals(io.github.psd2live.core.modifier.ModifierStatus.ACTIVE, entry.status, "error=${entry.error}")
 		val companion = preview.rig.puppet.drawables.single { it.textureSourceId != null && preview.rig.layerIdByDrawableId[it.id.raw] == "tongue" }

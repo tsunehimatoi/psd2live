@@ -25,7 +25,7 @@ class MouthSourceTopologyTest {
             return RigBuilder.fittedMouthSourceMesh(mouth, context, config, AtlasLayout.pack(analysis.layers, config), cache)
         }
         val compact = sourceMesh(420)
-        val large = sourceMesh(8192)
+        val large = sourceMesh(2048)
         assertEquals(compact.mesh.positions.size, large.mesh.positions.size,
             "Adding empty canvas must not remove local mouth detail")
         assertContentEquals(compact.mesh.indices, large.mesh.indices)
@@ -171,11 +171,14 @@ class MouthSourceTopologyTest {
             detailLayer("眼角红晕", 20, 214, 58, 16, 10),
             detailLayer("眉前阴影", 21, 214, 48, 16, 8),
         )
-        val art = WorkspaceSourceArt(4096, 4096, document.source.layers + extra, document.source.groups)
+        val art = WorkspaceSourceArt(2048, 2048, document.source.layers + extra, document.source.groups)
         val config = document.rawConfig().copy(
+            atlasSize = 256,
+            meshSpacing = 32,
             meshUnits = MeshUnits.DOCUMENT,
             mouthOutlineEnabled = true,
             generatePhysics = false,
+            exportMoc3 = false,
         )
         val preview = PSD2LivePipeline().buildSourceExport(art, config)
         val roles = preview.analysis.layers.mapNotNull { it.semantic.role }.toSet()

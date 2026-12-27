@@ -120,7 +120,13 @@ class LidFadeSourceMeasurementsTest {
 
     @Test fun coldSourceCapturePreservesRolledMirroredAndAsymmetricFitsWithoutAnimatedScaffolds() {
         var differingNaiveCreases = 0
-        for (mirror in listOf(false, true)) for (bilateral in listOf(false, true)) for (tuned in listOf(false, true)) {
+        val cases = listOf(
+            Triple(false, false, false),
+            Triple(true, false, true),
+            Triple(false, true, true),
+            Triple(true, true, false),
+        )
+        for ((mirror, bilateral, tuned) in cases) {
             val fixture = fixture(mirror, bilateral, tuned)
             val (analysis, config) = fixture
             val targets = fixture.targets

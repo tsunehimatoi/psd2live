@@ -306,6 +306,53 @@ class Cmo3ModelImportTest {
 		assertEquals(0xCC, layers[1].raster.rgba[p0 + 3].toInt() and 0xFF)
 	}
 
+	@Test
+	fun generationRestoredReenablesDefaultsWhileKeepingMeshSpacing() {
+		val imported = PipelineConfig(
+			rigEdits = RigEditOverlay(importedCmo3 = "model.cmo3"),
+			generateDeformers = false,
+			mouthOutlineEnabled = false,
+			physicsFrontHair = false,
+			motionIdle = false,
+			meshSpacing = 52,
+		)
+		val restored = Cmo3ModelImport.generationRestored(imported)
+		val defaults = PipelineConfig()
+		assertEquals(defaults.generateDeformers, restored.generateDeformers)
+		assertEquals(defaults.mouthOutlineEnabled, restored.mouthOutlineEnabled)
+		assertEquals(defaults.physicsFrontHair, restored.physicsFrontHair)
+		assertEquals(defaults.motionIdle, restored.motionIdle)
+		assertEquals(52, restored.meshSpacing)
+	}
+
+	@Test
+	fun sharedPhysicsIdsDisambiguateDeterministicallyThroughImportAndExport() {
+		assertEquals(listOf("A", "A_2", "B", "A_3"), Cmo3ModelImport.uniqueIds(listOf("A", "A_2", "B", "A")))
+		assertEquals(listOf("A", "A_3", "A_2"), Cmo3ModelImport.uniqueIds(listOf("A", "A", "A_2")))
+
+		val parameters = listOf("ParamAngleX", "ParamHairFront", "ParamHairBack").map { Parameter(ParameterId(it), it, -30f, 30f, 0f) }
+		val mesh = DrawableMesh(floatArrayOf(0f, 0f, 16f, 0f, 16f, 16f, 0f, 16f), floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f), intArrayOf(0, 1, 2, 0, 2, 3))
+		val drawable = Drawable(DrawableId("ArtMesh0"), "Square", null, BlendMode.Normal, emptyList(), mesh, null)
+		val puppet = PuppetModel(parameters, emptyList(), emptyList(), listOf(drawable), listOf(OrgChild.Drawable(drawable.id)), null, canvasWidth = 16f, canvasHeight = 16f)
+		val png = PngCodec.write(RasterImage(16, 16, ByteArray(16 * 16 * 4) { 255.toByte() }))
+		val model = Cmo3Conversion.freshCmo3(RigIrMapper.toIr(puppet), listOf(Cmo3Conversion.AtlasPage(png, 16, 16)), mapOf("ArtMesh0" to 0), "Shared IDs", 0L, 0).model
+		Cmo3PhysicsInjector.inject(
+			model.root as CModelSource,
+			listOf(
+				RigPhysicsEdit("PhysicsSetting1", "Hair front", listOf(PhysicsInput("ParamAngleX")), listOf(PhysicsOutput("ParamHairFront"))),
+				RigPhysicsEdit("PhysicsSetting1", "Hair back", listOf(PhysicsInput("ParamAngleX")), listOf(PhysicsOutput("ParamHairBack"))),
+			),
+		)
+		val bytes = Cmo3.write(model)
+		val (source, config) = Cmo3ModelImport.prepare(bytes, Cmo3ImportMode.NEW, null, PipelineConfig(atlasSize = 64))
+		val physics = config.rigEdits.physicsEdits
+		assertEquals(listOf("PhysicsSetting1" to "Hair front", "PhysicsSetting1_2" to "Hair back"), physics.map { it.id to it.name })
+		assertEquals(listOf(listOf("ParamHairFront"), listOf("ParamHairBack")), physics.map { it.outputParameters })
+		assertEquals(physics, Cmo3ModelImport.decode(config.rigEdits.importedCmo3!!).physics, "reopened project reads the same IDs")
+		val ir = RigIrCompiler.compile(PSD2LivePipeline().buildPreview(source, config))
+		assertEquals(listOf("PhysicsSetting1", "PhysicsSetting1_2"), ir.physics.groups.map { it.id }, "exports keep the IDs apart")
+	}
+
 	private fun encodeWithImageIO(width: Int, height: Int, rgba: ByteArray): ByteArray {
 		val img = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
 		for (y in 0 until height) {

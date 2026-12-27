@@ -98,6 +98,19 @@ import kotlin.test.assertTrue
 class Phase3ArchitectureGovernanceTest {
 	@TempDir lateinit var temp: Path
 
+	companion object {
+		private val sharedSingleLayerModel: RigPreviewModel by lazy {
+			val dir = Files.createTempDirectory("phase3-arch-shared-")
+			try {
+				val project = SyntheticProject(dir, 1, 16, 1)
+				val doc = project.tree.head().snapshot
+				runBlocking { WorkspacePreviewBuilder().build(doc) }
+			} finally {
+				dir.toFile().deleteRecursively()
+			}
+		}
+	}
+
 	private fun singleMeshPuppet(meshId: String, vertexCount: Int): PuppetModel {
 		val positions = FloatArray(vertexCount * 2) { idx -> (idx * 4).toFloat() }
 		val uvs = FloatArray(vertexCount * 2) { 0.5f }
@@ -321,10 +334,8 @@ class Phase3ArchitectureGovernanceTest {
 	}
 
 	@Test
-	fun wave3bTypedPresetSwitchNeverCorruptsSchemaKeysOrDisplayNamesOnIdCollision() = runBlocking {
-		val project = SyntheticProject(temp.resolve("preset-collision"), 1, 64, 1)
-		val doc = project.tree.head().snapshot
-		val model = WorkspacePreviewBuilder().build(doc)
+	fun wave3bTypedPresetSwitchNeverCorruptsSchemaKeysOrDisplayNamesOnIdCollision() {
+		val model = sharedSingleLayerModel
 		val realMeshId = model.rig.puppet.drawables.single().id.raw
 		val realMeshName = model.rig.puppet.drawables.single().name
 
@@ -452,10 +463,8 @@ class Phase3ArchitectureGovernanceTest {
 	}
 
 	@Test
-	fun presetSwitchPreservesNestedEyePartsGlueRolesOutputNamesAndGroups() = runBlocking {
-		val project = SyntheticProject(temp.resolve("preset-nested"), 1, 64, 1)
-		val doc = project.tree.head().snapshot
-		val model = WorkspacePreviewBuilder().build(doc)
+	fun presetSwitchPreservesNestedEyePartsGlueRolesOutputNamesAndGroups() {
+		val model = sharedSingleLayerModel
 		val realMeshId = model.rig.puppet.drawables.single().id.raw
 		val realMeshName = model.rig.puppet.drawables.single().name
 		val collidingOldTarget = ModifierTarget("mesh", "style")
@@ -526,10 +535,8 @@ class Phase3ArchitectureGovernanceTest {
 	}
 
 	@Test
-	fun exportServiceLossLoopHandlesJsonNullBakeDisabledSimFailedSimAndVirtualBones() = runBlocking {
-		val project = SyntheticProject(temp.resolve("export-losses"), 1, 64, 1)
-		val doc = project.tree.head().snapshot
-		val baseModel = WorkspacePreviewBuilder().build(doc)
+	fun exportServiceLossLoopHandlesJsonNullBakeDisabledSimFailedSimAndVirtualBones() {
+		val baseModel = sharedSingleLayerModel
 		val meshId = baseModel.rig.puppet.drawables.single().id.raw
 		val target = ModifierTarget("mesh", meshId)
 
@@ -601,8 +608,13 @@ class Phase3ArchitectureGovernanceTest {
 		assertNull(decodedInf.exportPixelsPerUnit)
 
 		// Verify WorkspaceAuthoringOperations MCP settings_update schema covers every editable key in WorkspaceSettingsSchema.
-		val backend = WorkspaceHost(HeadlessPresentation(), temp.resolve("mcp-schema"))
-		val operations = WorkspaceOperations(backend)
+		val stubWorkspace = java.lang.reflect.Proxy.newProxyInstance(
+			io.github.psd2live.application.WorkspaceBackend::class.java.classLoader,
+			arrayOf(io.github.psd2live.application.WorkspaceBackend::class.java),
+		) { _, method, _ ->
+			throw UnsupportedOperationException("Schema check must not invoke ${method.name}")
+		} as io.github.psd2live.application.WorkspaceBackend
+		val operations = WorkspaceOperations(stubWorkspace)
 		try {
 			val settingsDef = assertNotNull(operations.registry.definitions().firstOrNull { it.id == "settings_update" })
 			val changeProps = settingsDef.requestSchema
@@ -613,7 +625,6 @@ class Phase3ArchitectureGovernanceTest {
 			assertEquals(emptySet(), missing, "MCP settings_update schema must stay in sync with WorkspaceSettingsSchema")
 		} finally {
 			operations.close()
-			backend.close()
 		}
 	}
 
@@ -641,7 +652,7 @@ class Phase3ArchitectureGovernanceTest {
 		assertEquals(createdBak, res2.backupFile)
 
 		// applyArchiveDocumentPath solidifies unsolidified archive and records commit under MutationAuthor.USER.
-		val project = SyntheticProject(temp.resolve("solidify-v3"), 1, 64, 1)
+		val project = SyntheticProject(temp.resolve("solidify-v3"), 1, 16, 1)
 		val savedArchive = temp.resolve("solidify-v3.psd2live")
 		val repo = ProjectRepository()
 		repo.save(

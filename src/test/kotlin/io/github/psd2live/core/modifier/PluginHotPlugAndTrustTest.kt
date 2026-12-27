@@ -31,47 +31,248 @@ import kotlin.test.assertTrue
 class PluginHotPlugAndTrustTest {
     private val json = Json { encodeDefaults = true }
 
-    private fun compileJar(
-        workDir: Path,
-        jarName: String,
-        sources: Map<String, String>,
-        extraClasspath: List<Path> = emptyList(),
-    ): Path {
-        val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) {
-            "JDK compiler is required for PluginHotPlugAndTrustTest"
-        }
-        val buildDir = Files.createTempDirectory(workDir, "jar-build-")
-        val srcRoot = Files.createDirectories(buildDir.resolve("src"))
-        val classesDir = Files.createDirectories(buildDir.resolve("classes"))
-
-        val sourcePaths = sources.map { (relative, content) ->
-            val path = srcRoot.resolve(relative)
-            Files.createDirectories(path.parent)
-            Files.writeString(path, content)
-            path.toString()
+    companion object {
+        private val minimalPluginClasspath: String by lazy {
+            val all = System.getProperty("java.class.path").split(File.pathSeparator).filter { it.isNotBlank() }
+            val filtered = all.filter { entry ->
+                val lower = entry.lowercase()
+                "algorithm-api" in lower || "format-model" in lower || "kotlin-stdlib" in lower ||
+                    "kotlinx-serialization" in lower || lower.endsWith("classes\\kotlin\\main") ||
+                    lower.endsWith("classes/kotlin/main")
+            }
+            (filtered.ifEmpty { all }).joinToString(File.pathSeparator)
         }
 
-        val cp = (listOf(System.getProperty("java.class.path")) + extraClasspath.map { it.toString() })
-            .filter { it.isNotBlank() }
-            .joinToString(File.pathSeparator)
-
-        val errOut = java.io.ByteArrayOutputStream()
-        val args = listOf("-cp", cp, "-d", classesDir.toString()) + sourcePaths
-        val exitCode = compiler.run(null, null, errOut, *args.toTypedArray())
-        assertEquals(0, exitCode, "javac failed for $jarName: ${errOut.toString(Charsets.UTF_8)}")
-
-        val jarPath = buildDir.resolve(jarName)
-        JarOutputStream(Files.newOutputStream(jarPath)).use { jar ->
-            Files.walk(classesDir).use { stream ->
-                stream.filter { Files.isRegularFile(it) }.sorted().forEach { file ->
-                    val entryName = classesDir.relativize(file).toString().replace(File.separatorChar, '/')
-                    jar.putNextEntry(JarEntry(entryName))
-                    jar.write(Files.readAllBytes(file))
-                    jar.closeEntry()
+        private fun compileJarBytes(
+            jarName: String,
+            sources: Map<String, String>,
+            extraClasspath: List<Path> = emptyList(),
+            useHostClasspath: Boolean = true,
+        ): ByteArray {
+            val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) {
+                "JDK compiler is required for PluginHotPlugAndTrustTest"
+            }
+            val buildDir = Files.createTempDirectory("hotplug-jar-cache-")
+            try {
+                val srcRoot = Files.createDirectories(buildDir.resolve("src"))
+                val classesDir = Files.createDirectories(buildDir.resolve("classes"))
+                val sourcePaths = sources.map { (relative, content) ->
+                    val path = srcRoot.resolve(relative)
+                    Files.createDirectories(path.parent)
+                    Files.writeString(path, content)
+                    path.toString()
                 }
+                val cpEntries = buildList {
+                    if (useHostClasspath) add(minimalPluginClasspath)
+                    extraClasspath.forEach { add(it.toString()) }
+                }.filter { it.isNotBlank() }
+                val errOut = java.io.ByteArrayOutputStream()
+                val args = buildList {
+                    if (cpEntries.isNotEmpty()) {
+                        add("-cp")
+                        add(cpEntries.joinToString(File.pathSeparator))
+                    }
+                    add("-d")
+                    add(classesDir.toString())
+                    addAll(sourcePaths)
+                }
+                val exitCode = compiler.run(null, null, errOut, *args.toTypedArray())
+                assertEquals(0, exitCode, "javac failed for $jarName: ${errOut.toString(Charsets.UTF_8)}")
+                val out = java.io.ByteArrayOutputStream()
+                JarOutputStream(out).use { jar ->
+                    Files.walk(classesDir).use { stream ->
+                        stream.filter { Files.isRegularFile(it) }.sorted().forEach { file ->
+                            val entryName = classesDir.relativize(file).toString().replace(File.separatorChar, '/')
+                            jar.putNextEntry(JarEntry(entryName))
+                            jar.write(Files.readAllBytes(file))
+                            jar.closeEntry()
+                        }
+                    }
+                }
+                return out.toByteArray()
+            } finally {
+                ModifierPluginStore.deleteTree(buildDir)
             }
         }
-        return jarPath
+
+        private val libJarCache = java.util.concurrent.ConcurrentHashMap<Pair<String, Float>, ByteArray>()
+
+        private val depVersionClassTemplate: ByteArray by lazy {
+            // Compile once with fixed-length 16-char UTF-8 placeholder "DEP_TAG_00000000" and float marker,
+            // then instantiate distinct variants in microseconds by patching constant-pool UTF-8 / float bytes!
+            val compiled = compileJarBytes(
+                jarName = "template-dep.jar",
+                useHostClasspath = false,
+                sources = mapOf(
+                    "com/thirdparty/dep/DepVersion.java" to """
+                        package com.thirdparty.dep;
+
+                        public final class DepVersion {
+                            public static final String VERSION = "DEP_TAG_00000000".trim();
+                            public static float opacity() {
+                                return 0.1234567f;
+                            }
+                        }
+                    """.trimIndent(),
+                ),
+            )
+            java.util.jar.JarInputStream(compiled.inputStream()).use { jis ->
+                var entry = jis.nextJarEntry
+                while (entry != null) {
+                    if (entry.name == "com/thirdparty/dep/DepVersion.class") return@use jis.readAllBytes()
+                    entry = jis.nextJarEntry
+                }
+                error("Missing DepVersion.class")
+            }
+        }
+
+        private fun replaceBytes(data: ByteArray, needle: ByteArray, replacement: ByteArray) {
+            require(needle.size == replacement.size)
+            outer@ for (i in 0..data.size - needle.size) {
+                for (j in needle.indices) if (data[i + j] != needle[j]) continue@outer
+                replacement.copyInto(data, i)
+                return
+            }
+            error("Pattern not found in class template")
+        }
+
+        private fun cachedLibJar(tag: String, opacity: Float): ByteArray =
+            libJarCache.computeIfAbsent(tag to opacity) {
+                require(tag.length <= 16)
+                val patched = depVersionClassTemplate.copyOf()
+                val paddedTag = tag.padEnd(16, ' ')
+                replaceBytes(patched, "DEP_TAG_00000000".toByteArray(Charsets.UTF_8), paddedTag.toByteArray(Charsets.UTF_8))
+                val oldBits = java.nio.ByteBuffer.allocate(4).putFloat(0.1234567f).array()
+                val newBits = java.nio.ByteBuffer.allocate(4).putFloat(opacity).array()
+                replaceBytes(patched, oldBits, newBits)
+                val out = java.io.ByteArrayOutputStream()
+                JarOutputStream(out).use { jar ->
+                    jar.putNextEntry(JarEntry("com/thirdparty/dep/DepVersion.class").apply { time = 0L })
+                    jar.write(patched)
+                    jar.closeEntry()
+                }
+                out.toByteArray()
+            }
+
+        // Single universal plugin.jar compiled once and reused across all plugin IDs/algorithm types!
+        private val sharedPluginJarBytes: ByteArray by lazy {
+            val stubLibDir = Files.createTempDirectory("hotplug-stub-lib-")
+            try {
+                val stubLib = stubLibDir.resolve("shared-dep.jar")
+                Files.write(stubLib, cachedLibJar("stub", 0.5f))
+                compileJarBytes(
+                    jarName = "plugin.jar",
+                    extraClasspath = listOf(stubLib),
+                    sources = mapOf(
+                        "com/example/hotplug/LibUsingModule.java" to """
+                            package com.example.hotplug;
+
+                            import com.thirdparty.dep.DepVersion;
+                            import io.github.psd2live.core.modifier.*;
+                            import io.github.psd2live.format.model.Mesh;
+                            import io.github.psd2live.format.model.RigIR;
+                            import kotlin.Unit;
+                            import kotlin.jvm.functions.Function0;
+                            import java.util.Collections;
+
+                            public final class LibUsingModule implements InProcessModifierModule {
+                                @Override
+                                public ModifierAlgorithmPlugin resolve(String algorithmType, int version) {
+                                    if (version != 1) return null;
+                                    return new ReadingModifierAlgorithmPlugin() {
+                                        @Override
+                                        public ModifierModelChanges changes(
+                                            ModifierEvaluationInput input,
+                                            RigModifierInstance instance,
+                                            Function0<Unit> checkpoint
+                                        ) {
+                                            checkpoint.invoke();
+                                            String targetId = instance.getTargets().get(0).getId();
+                                            Mesh before = input.mesh(targetId);
+                                            if (before == null) throw new IllegalStateException("Missing mesh: " + targetId);
+                                            Mesh after = before.copy(
+                                                before.getId(),
+                                                before.getName() + ":" + DepVersion.VERSION,
+                                                before.getParent(),
+                                                before.getBlend(),
+                                                before.getAlphaBlend(),
+                                                before.getMaskedBy(),
+                                                before.getInvertMask(),
+                                                before.getGeometry(),
+                                                before.getOffsets(),
+                                                before.getChannels(),
+                                                before.getDrawOrder(),
+                                                DepVersion.opacity(),
+                                                before.getMultiply(),
+                                                before.getScreen(),
+                                                before.getCulling(),
+                                                before.getVisible(),
+                                                before.getSelectable(),
+                                                before.getTextureSource(),
+                                                before.getPage(),
+                                                before.getTile(),
+                                                before.getShapes(),
+                                                before.getUserData(),
+                                                before.getInfluences()
+                                            );
+                                            ModifierObjectChanges<Mesh> meshChanges = new ModifierObjectChanges<>(
+                                                Collections.emptyList(),
+                                                Collections.singletonList(new ModifierObjectUpdate<>(before, after)),
+                                                Collections.emptyList(),
+                                                Collections.emptyList()
+                                            );
+                                            return new ModifierModelChanges(
+                                                new ModifierObjectChanges<>(),
+                                                new ModifierObjectChanges<>(),
+                                                new ModifierObjectChanges<>(),
+                                                meshChanges,
+                                                new ModifierObjectChanges<>(),
+                                                new ModifierObjectChanges<>(),
+                                                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                                                Collections.emptyList(),
+                                                new ModifierObjectChanges<>(),
+                                                new ModifierObjectChanges<>()
+                                            );
+                                        }
+
+                                        @Override
+                                        public ModifierModelChanges changes(
+                                            RigIR input,
+                                            RigModifierInstance instance,
+                                            ModifierAlgorithmContext context,
+                                            Function0<Unit> checkpoint
+                                        ) {
+                                            return changes(new ModifierEvaluationInput(input, context), instance, checkpoint);
+                                        }
+
+                                        @Override
+                                        public RigIR evaluate(
+                                            RigIR input,
+                                            RigModifierInstance instance,
+                                            ModifierAlgorithmContext context,
+                                            Function0<Unit> checkpoint
+                                        ) {
+                                            return changes(input, instance, context, checkpoint).apply(input, checkpoint);
+                                        }
+
+                                        @Override
+                                        public RigIR evaluate(
+                                            RigIR input,
+                                            RigModifierInstance instance,
+                                            Function0<Unit> checkpoint
+                                        ) {
+                                            return evaluate(input, instance, ModifierAlgorithmContext.Companion.getEmpty(), checkpoint);
+                                        }
+                                    };
+                                }
+                            }
+                        """.trimIndent(),
+                    ),
+                )
+            } finally {
+                ModifierPluginStore.deleteTree(stubLibDir)
+            }
+        }
     }
 
     private fun buildPluginWithLibZip(
@@ -85,136 +286,8 @@ class PluginHotPlugAndTrustTest {
         embedPolicy: String = PluginEmbedPolicy.AUTO,
         externalArtifacts: List<ExternalArtifactRef> = emptyList(),
     ): Path {
-        val libJar = compileJar(
-            workDir = workDir,
-            jarName = "shared-dep.jar",
-            sources = mapOf(
-                "com/thirdparty/dep/DepVersion.java" to """
-                    package com.thirdparty.dep;
-
-                    public final class DepVersion {
-                        public static final String VERSION = "$libVersionTag";
-                        public static float opacity() {
-                            return ${opacityValue}f;
-                        }
-                    }
-                """.trimIndent(),
-            ),
-        )
-
-        val pluginJar = compileJar(
-            workDir = workDir,
-            jarName = "plugin.jar",
-            extraClasspath = listOf(libJar),
-            sources = mapOf(
-                "com/example/hotplug/LibUsingModule.java" to """
-                    package com.example.hotplug;
-
-                    import com.thirdparty.dep.DepVersion;
-                    import io.github.psd2live.core.modifier.*;
-                    import io.github.psd2live.format.model.Mesh;
-                    import io.github.psd2live.format.model.RigIR;
-                    import kotlin.Unit;
-                    import kotlin.jvm.functions.Function0;
-                    import java.util.Collections;
-
-                    public final class LibUsingModule implements InProcessModifierModule {
-                        @Override
-                        public ModifierAlgorithmPlugin resolve(String algorithmType, int version) {
-                            if (!"$algorithmType".equals(algorithmType) || version != 1) return null;
-                            return new ReadingModifierAlgorithmPlugin() {
-                                @Override
-                                public ModifierModelChanges changes(
-                                    ModifierEvaluationInput input,
-                                    RigModifierInstance instance,
-                                    Function0<Unit> checkpoint
-                                ) {
-                                    checkpoint.invoke();
-                                    String targetId = instance.getTargets().get(0).getId();
-                                    Mesh before = input.mesh(targetId);
-                                    if (before == null) throw new IllegalStateException("Missing mesh: " + targetId);
-                                    Mesh after = before.copy(
-                                        before.getId(),
-                                        before.getName() + ":" + DepVersion.VERSION,
-                                        before.getParent(),
-                                        before.getBlend(),
-                                        before.getAlphaBlend(),
-                                        before.getMaskedBy(),
-                                        before.getInvertMask(),
-                                        before.getGeometry(),
-                                        before.getOffsets(),
-                                        before.getChannels(),
-                                        before.getDrawOrder(),
-                                        DepVersion.opacity(),
-                                        before.getMultiply(),
-                                        before.getScreen(),
-                                        before.getCulling(),
-                                        before.getVisible(),
-                                        before.getSelectable(),
-                                        before.getTextureSource(),
-                                        before.getPage(),
-                                        before.getTile(),
-                                        before.getShapes(),
-                                        before.getUserData(),
-                                        before.getInfluences()
-                                    );
-                                    ModifierObjectChanges<Mesh> meshChanges = new ModifierObjectChanges<>(
-                                        Collections.emptyList(),
-                                        Collections.singletonList(new ModifierObjectUpdate<>(before, after)),
-                                        Collections.emptyList(),
-                                        Collections.emptyList()
-                                    );
-                                    return new ModifierModelChanges(
-                                        new ModifierObjectChanges<>(),
-                                        new ModifierObjectChanges<>(),
-                                        new ModifierObjectChanges<>(),
-                                        meshChanges,
-                                        new ModifierObjectChanges<>(),
-                                        new ModifierObjectChanges<>(),
-                                        null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                                        Collections.emptyList(),
-                                        new ModifierObjectChanges<>(),
-                                        new ModifierObjectChanges<>()
-                                    );
-                                }
-
-                                @Override
-                                public ModifierModelChanges changes(
-                                    RigIR input,
-                                    RigModifierInstance instance,
-                                    ModifierAlgorithmContext context,
-                                    Function0<Unit> checkpoint
-                                ) {
-                                    return changes(new ModifierEvaluationInput(input, context), instance, checkpoint);
-                                }
-
-                                @Override
-                                public RigIR evaluate(
-                                    RigIR input,
-                                    RigModifierInstance instance,
-                                    ModifierAlgorithmContext context,
-                                    Function0<Unit> checkpoint
-                                ) {
-                                    return changes(input, instance, context, checkpoint).apply(input, checkpoint);
-                                }
-
-                                @Override
-                                public RigIR evaluate(
-                                    RigIR input,
-                                    RigModifierInstance instance,
-                                    Function0<Unit> checkpoint
-                                ) {
-                                    return evaluate(input, instance, ModifierAlgorithmContext.Companion.getEmpty(), checkpoint);
-                                }
-                            };
-                        }
-                    }
-                """.trimIndent(),
-            ),
-        )
-
-        val pluginJarBytes = Files.readAllBytes(pluginJar)
-        val libJarBytes = Files.readAllBytes(libJar)
+        val pluginJarBytes = sharedPluginJarBytes
+        val libJarBytes = cachedLibJar(libVersionTag, opacityValue)
         val manifest = ModifierPluginManifest(
             protocol = 1,
             id = pluginId,

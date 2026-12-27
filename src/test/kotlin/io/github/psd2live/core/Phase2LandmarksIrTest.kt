@@ -71,32 +71,61 @@ class Phase2LandmarksIrTest {
 	@TempDir
 	lateinit var temp: Path
 
-	private fun fullFaceFigure(): WorkspaceDocument {
-		val eyed = Characters.eyed()
-		val browed = Characters.browed()
-		val mouthed = Characters.mouthed()
-		val extraLayers = browed.source.layers.filter { it.id.raw.startsWith("brow_") } +
-			mouthed.source.layers.filter { it.id.raw == "mouth" }
-		val extraOverrides = browed.layerOverrides.filterKeys { it.startsWith("brow_") } +
-			mouthed.layerOverrides.filterKeys { it == "mouth" }
-		return eyed.copy(
-			source = WorkspaceSourceArt(eyed.source.widthPx, eyed.source.heightPx, eyed.source.layers + extraLayers, eyed.source.groups),
-			layerOverrides = eyed.layerOverrides + extraOverrides,
-			rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()),
-		)
+	private data class FullFaceOrdinary(
+		val config: io.github.psd2live.document.PipelineConfig,
+		val analysis: PipelineAnalysis,
+		val atlas: PackedAtlas,
+		val ordinary: BuiltRig,
+		val targets: List<ModifierTarget>,
+		val baseIr: RigIR,
+		val baseLandmarks: MetaRigLandmarks,
+	)
+
+	companion object {
+		private val fullFaceDoc: WorkspaceDocument by lazy {
+			val eyed = Characters.eyed()
+			val browed = Characters.browed()
+			val mouthed = Characters.mouthed()
+			val extraLayers = browed.source.layers.filter { it.id.raw.startsWith("brow_") } +
+				mouthed.source.layers.filter { it.id.raw == "mouth" }
+			val extraOverrides = browed.layerOverrides.filterKeys { it.startsWith("brow_") } +
+				mouthed.layerOverrides.filterKeys { it == "mouth" }
+			eyed.copy(
+				source = WorkspaceSourceArt(eyed.source.widthPx, eyed.source.heightPx, eyed.source.layers + extraLayers, eyed.source.groups),
+				layerOverrides = eyed.layerOverrides + extraOverrides,
+				rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()),
+				settings = io.github.psd2live.document.WorkspaceSettingsCodec.encode(
+					eyed.rawConfig().copy(atlasSize = 256, meshSpacing = 32, generatePhysics = false, exportMoc3 = false),
+				),
+			)
+		}
+
+		private val preparedFullFace: Pair<WorkspaceDocument, RigPreviewModel> by lazy {
+			val choices = WorkspaceInitialPreset(
+				clothing = false,
+				motionBasic = false,
+				motionSkeleton = false,
+				frontHair = WorkspaceInitialHair.OFF,
+				backHair = WorkspaceInitialHair.OFF,
+			)
+			WorkspacePresetInitialization.prepare(fullFaceDoc, WorkspaceRasterWork.Direct, choices)
+		}
+
+		private val ordinaryFullFace: FullFaceOrdinary by lazy {
+			val config = RigModifierPipeline.ordinaryConfig(fullFaceDoc.rawConfig())
+			val analysis = CharacterAnalyzer.analyze(fullFaceDoc.source, config)
+			val atlas = AtlasLayout.pack(analysis.layers, config)
+			val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
+			val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
+			val baseIr = RigIrMapper.toIr(ordinary.puppet)
+			val baseLandmarks = MetaRigLandmarksExtractor.capture(analysis, config, ordinary.layerIdByDrawableId, rig = baseIr)
+			FullFaceOrdinary(config, analysis, atlas, ordinary, targets, baseIr, baseLandmarks)
+		}
 	}
 
 	@Test
 	fun presetInitializationSolidifiesLandmarksIntoRigEditsAndRigIr() {
-		val rawDoc = fullFaceFigure()
-		val choices = WorkspaceInitialPreset(
-			clothing = false,
-			motionBasic = false,
-			motionSkeleton = false,
-			frontHair = WorkspaceInitialHair.OFF,
-			backHair = WorkspaceInitialHair.OFF,
-		)
-		val (solidifiedDoc, preview) = WorkspacePresetInitialization.prepare(rawDoc, WorkspaceRasterWork.Direct, choices)
+		val (solidifiedDoc, preview) = preparedFullFace
 		val landmarks = solidifiedDoc.rigEdits.landmarks
 		assertNotNull(landmarks, "Preset solidification must populate rigEdits.landmarks")
 		assertTrue(landmarks.meshes.isNotEmpty(), "Solidified landmarks must record per-mesh entries")
@@ -175,8 +204,7 @@ class Phase2LandmarksIrTest {
 		assertEquals(312f, mergedLm.meshById("mesh_b")?.centroidY)
 
 		// 3. RigIdConversion forwards mesh renames into landmarks
-		val figDoc = Characters.figure(physics = false)
-		val figModel = PSD2LivePipeline().buildPreview(figDoc.source, figDoc.rawConfig())
+		val (figDoc, figModel) = preparedFullFace
 		val oldMeshId = figModel.authored.rig.puppet.drawables.first().id.raw
 		val newMeshId = "ArtMeshRenamedLandmarkTarget"
 		val docForRename = figDoc.copy(
@@ -198,15 +226,7 @@ class Phase2LandmarksIrTest {
 
 	@Test
 	fun downstreamStageContextsReactLiveToUpstreamRigIrGeometryEdits() {
-		val rawDoc = fullFaceFigure()
-		val choices = WorkspaceInitialPreset(
-			clothing = false,
-			motionBasic = false,
-			motionSkeleton = false,
-			frontHair = WorkspaceInitialHair.OFF,
-			backHair = WorkspaceInitialHair.OFF,
-		)
-		val (doc, preview) = WorkspacePresetInitialization.prepare(rawDoc, WorkspaceRasterWork.Direct, choices)
+		val (_, preview) = preparedFullFace
 		val baseIr = assertNotNull(preview.rig.modifierOutput)
 		val landmarks = assertNotNull(baseIr.authoring.landmarks)
 		val mouthMeshLandmark = landmarks.meshes.first { it.semanticTag.startsWith("MOUTH") }
@@ -317,14 +337,7 @@ class Phase2LandmarksIrTest {
 
 	@Test
 	fun bindingAlgorithmsRespondLiveToModifiedRigIrLandmarks() {
-		val rawDoc = fullFaceFigure()
-		val config = RigModifierPipeline.ordinaryConfig(rawDoc.rawConfig())
-		val analysis = CharacterAnalyzer.analyze(rawDoc.source, config)
-		val atlas = AtlasLayout.pack(analysis.layers, config)
-		val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
-		val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
-		val baseIr = RigIrMapper.toIr(ordinary.puppet)
-		val baseLandmarks = MetaRigLandmarksExtractor.capture(analysis, config, ordinary.layerIdByDrawableId, rig = baseIr)
+		val (config, analysis, atlas, ordinary, targets, baseIr, baseLandmarks) = ordinaryFullFace
 
 		val stack = RigModifierStack()
 			.add("rig.scaffold", 2, targets, id = "structure")
@@ -435,15 +448,7 @@ class Phase2LandmarksIrTest {
 
 	@Test
 	fun mouthAndFaceBindingsRespondToLiveLandmarksAndCollectorReusesMeshSeeds() {
-		val rawDoc = fullFaceFigure()
-		val choices = WorkspaceInitialPreset(
-			clothing = false,
-			motionBasic = false,
-			motionSkeleton = false,
-			frontHair = WorkspaceInitialHair.OFF,
-			backHair = WorkspaceInitialHair.OFF,
-		)
-		val (solidifiedDoc, preview) = WorkspacePresetInitialization.prepare(rawDoc, WorkspaceRasterWork.Direct, choices)
+		val (solidifiedDoc, preview) = preparedFullFace
 		assertTrue(solidifiedDoc.rigEdits.meshSeeds.isNotEmpty(), "Preset initialization must populate meshSeeds")
 
 		val source = RigModifierSource(
@@ -498,14 +503,7 @@ class Phase2LandmarksIrTest {
 
 	@Test
 	fun eyeFittedHostRespondsLiveToAuthoringLandmarksWithExactLegacyParity() {
-		val rawDoc = fullFaceFigure()
-		val config = RigModifierPipeline.ordinaryConfig(rawDoc.rawConfig())
-		val analysis = CharacterAnalyzer.analyze(rawDoc.source, config)
-		val atlas = AtlasLayout.pack(analysis.layers, config)
-		val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
-		val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
-		val baseIr = RigIrMapper.toIr(ordinary.puppet)
-		val baseLandmarks = MetaRigLandmarksExtractor.capture(analysis, config, ordinary.layerIdByDrawableId, rig = baseIr)
+		val (config, analysis, atlas, ordinary, targets, baseIr, baseLandmarks) = ordinaryFullFace
 
 		val stack = RigModifierStack()
 			.add("rig.scaffold", 2, targets, id = "structure")

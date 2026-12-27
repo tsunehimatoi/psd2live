@@ -5,7 +5,6 @@ import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
 import kotlin.test.*
 
-@org.junit.jupiter.api.Tag("integration")
 class ModifierPluginDependenciesTest {
     private fun entry(id: String, version: String = "1.0.0", dependencies: List<ModifierPluginDependency> = emptyList(), conflicts: List<ModifierPluginDependency> = emptyList()) = InstalledModifierPlugin(
         ModifierPluginManifest(id = id, version = version, name = id, commands = emptyMap(), files = emptyMap(), algorithms = emptyList(), dependencies = dependencies, conflicts = conflicts),

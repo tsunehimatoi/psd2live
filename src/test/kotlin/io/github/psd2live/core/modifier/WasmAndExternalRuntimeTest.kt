@@ -9,17 +9,16 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import java.util.jar.Attributes
-import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.jar.Manifest
 import java.util.prefs.Preferences
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import javax.tools.ToolProvider
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -27,6 +26,38 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+object SyntheticExternalOkWorker {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val artifacts = System.getenv("PSD2LIVE_EXTERNAL_ARTIFACTS")
+        val modelsDir = System.getenv("PSD2LIVE_MODELS_DIR")
+        val runtimesDir = System.getenv("PSD2LIVE_RUNTIMES_DIR")
+        if (artifacts == null || !artifacts.contains("face_seg.onnx") || modelsDir == null || runtimesDir == null) {
+            System.err.println("Missing external artifact environment variables")
+            kotlin.system.exitProcess(42)
+        }
+        val reader = System.`in`.bufferedReader(Charsets.UTF_8)
+        val writer = System.out.bufferedWriter(Charsets.UTF_8)
+        while (true) {
+            val line = reader.readLine() ?: break
+            val idIdx = line.indexOf("\"id\":")
+            val comma = line.indexOf(',', idIdx)
+            val idVal = line.substring(idIdx + 5, comma).trim()
+            writer.write("""{"protocol":1,"id":$idVal,"commands":[{"op":"mesh_opacity","id":"m1","value":0.77}]}""")
+            writer.newLine()
+            writer.flush()
+        }
+    }
+}
+
+object SyntheticExternalCrashWorker {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        System.err.println("CUDA out of memory: simulated GPU OOM")
+        kotlin.system.exitProcess(137)
+    }
+}
 
 @org.junit.jupiter.api.Tag("integration")
 class WasmAndExternalRuntimeTest {
@@ -299,64 +330,18 @@ class WasmAndExternalRuntimeTest {
         }
     }
 
-    private fun compileExternalWorkerJar(workDir: Path, mainClass: String, crashWithExitCode: Int?): Path {
-        val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler())
+    private fun buildExternalWorkerJar(workDir: Path, mainClass: Class<*>): Path {
         val buildDir = Files.createTempDirectory(workDir, "ext-worker-")
-        val srcFile = buildDir.resolve("$mainClass.java")
-        val body = if (crashWithExitCode != null) {
-            """
-            System.err.println("CUDA out of memory: simulated GPU OOM");
-            System.exit($crashWithExitCode);
-            """.trimIndent()
-        } else {
-            """
-            java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8));
-            java.io.BufferedWriter writer = new java.io.BufferedWriter(new java.io.OutputStreamWriter(System.out, java.nio.charset.StandardCharsets.UTF_8));
-            String artifacts = System.getenv("PSD2LIVE_EXTERNAL_ARTIFACTS");
-            String modelsDir = System.getenv("PSD2LIVE_MODELS_DIR");
-            String runtimesDir = System.getenv("PSD2LIVE_RUNTIMES_DIR");
-            if (artifacts == null || !artifacts.contains("face_seg.onnx") || modelsDir == null || runtimesDir == null) {
-                System.err.println("Missing external artifact environment variables");
-                System.exit(42);
-            }
-            String line;
-            while ((line = reader.readLine()) != null) {
-                // Extract numeric request id from protocol 1 JSON line
-                int idIdx = line.indexOf("\"id\":");
-                int comma = line.indexOf(',', idIdx);
-                String idVal = line.substring(idIdx + 5, comma).trim();
-                String resp = "{\"protocol\":1,\"id\":" + idVal + ",\"commands\":[{\"op\":\"mesh_opacity\",\"id\":\"m1\",\"value\":0.77}]}";
-                writer.write(resp);
-                writer.newLine();
-                writer.flush();
-            }
-            """.trimIndent()
-        }
-        Files.writeString(
-            srcFile,
-            """
-            public final class $mainClass {
-                public static void main(String[] args) throws Exception {
-                    $body
-                }
-            }
-            """.trimIndent(),
-        )
-        val classesDir = Files.createDirectories(buildDir.resolve("classes"))
-        val code = compiler.run(null, null, null, "-d", classesDir.toString(), srcFile.toString())
-        assertEquals(0, code, "Failed to compile synthetic external worker")
-
         val jarPath = buildDir.resolve("worker.jar")
         val jarManifest = Manifest().apply {
             mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
-            mainAttributes[Attributes.Name.MAIN_CLASS] = mainClass
+            mainAttributes[Attributes.Name.MAIN_CLASS] = mainClass.name
+            mainAttributes[Attributes.Name.CLASS_PATH] = System.getProperty("java.class.path")
+                .split(File.pathSeparator)
+                .filter { it.isNotBlank() }
+                .joinToString(" ") { Path.of(it).toUri().toASCIIString() }
         }
-        JarOutputStream(Files.newOutputStream(jarPath), jarManifest).use { jar ->
-            val clsFile = classesDir.resolve("$mainClass.class")
-            jar.putNextEntry(JarEntry("$mainClass.class"))
-            jar.write(Files.readAllBytes(clsFile))
-            jar.closeEntry()
-        }
+        JarOutputStream(Files.newOutputStream(jarPath), jarManifest).close()
         return jarPath
     }
 
@@ -444,7 +429,7 @@ class WasmAndExternalRuntimeTest {
             val runtime = ExternalServicePluginRuntime(pool)
 
             // 3. Successful isolated execution with injected PSD2LIVE_EXTERNAL_ARTIFACTS env.
-            val okJar = compileExternalWorkerJar(workDir, "OkExternalWorker", crashWithExitCode = null)
+            val okJar = buildExternalWorkerJar(workDir, SyntheticExternalOkWorker::class.java)
             val okZip = packageExternalServiceZip(workDir, "ext.ok", "1.0.0", "ext.ok/infer", okJar, listOf(modelRef, runtimeRef))
             val okEntry = store.install(okZip.toString())
             val okAlg = okEntry.manifest.algorithms.single()
@@ -457,7 +442,7 @@ class WasmAndExternalRuntimeTest {
             }
 
             // 4. Crashing / GPU OOM worker process is contained without crashing the host JVM.
-            val crashJar = compileExternalWorkerJar(workDir, "CrashExternalWorker", crashWithExitCode = 137)
+            val crashJar = buildExternalWorkerJar(workDir, SyntheticExternalCrashWorker::class.java)
             val crashZip = packageExternalServiceZip(workDir, "ext.crash", "1.0.0", "ext.crash/oom", crashJar, listOf(modelRef))
             val crashEntry = store.install(crashZip.toString())
             val crashAlg = crashEntry.manifest.algorithms.single()

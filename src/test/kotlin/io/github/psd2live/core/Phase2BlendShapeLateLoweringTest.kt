@@ -21,6 +21,7 @@ import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.ModifierUpstreamCapability
 import io.github.psd2live.core.modifier.RigLegacyBindings
 import io.github.psd2live.core.modifier.RigModifierAlgorithms
+import io.github.psd2live.core.modifier.RigModifierEvaluationCache
 import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.core.modifier.RigModifierPipeline
 import io.github.psd2live.core.modifier.RigModifierSource
@@ -64,6 +65,92 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class Phase2BlendShapeLateLoweringTest {
+
+	private data class FullFaceFixture(
+		val config: io.github.psd2live.document.PipelineConfig,
+		val analysis: PipelineAnalysis,
+		val atlas: PackedAtlas,
+		val ordinary: BuiltRig,
+		val targets: List<ModifierTarget>,
+		val baseIr: RigIR,
+		val baseStack: RigModifierStack,
+		val baseSource: RigModifierSource,
+		val baseCache: RigModifierEvaluationCache,
+	)
+
+	companion object {
+		private val fullFace: FullFaceFixture by lazy {
+			val eyed = Characters.eyed()
+			val browed = Characters.browed()
+			val mouthed = Characters.mouthed()
+			val extraLayers = browed.source.layers.filter { it.id.raw.startsWith("brow_") } +
+				mouthed.source.layers.filter { it.id.raw == "mouth" }
+			val extraOverrides = browed.layerOverrides.filterKeys { it.startsWith("brow_") } +
+				mouthed.layerOverrides.filterKeys { it == "mouth" }
+			val document = eyed.copy(
+				source = WorkspaceSourceArt(eyed.source.widthPx, eyed.source.heightPx, eyed.source.layers + extraLayers, eyed.source.groups),
+				layerOverrides = eyed.layerOverrides + extraOverrides,
+			)
+			val config = RigModifierPipeline.ordinaryConfig(document.rawConfig()).copy(
+				atlasSize = 256,
+				meshSpacing = 32,
+				generatePhysics = false,
+				exportMoc3 = false,
+			)
+			val analysis = CharacterAnalyzer.analyze(document.source, config)
+			val atlas = AtlasLayout.pack(analysis.layers, config)
+			val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
+			val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
+			val baseIr = RigIrMapper.toIr(ordinary.puppet)
+			val baseStack = RigModifierStack()
+				.add("rig.scaffold", 2, targets, id = "structure")
+				.add("eye/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "eye_base")
+				.add("brow/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "brow_base")
+				.add("face/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "face_base")
+				.add("body/legacy", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "body_base")
+				.add("mouth/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "mouth_base")
+			val baseSource = RigModifierSource(
+				analysis = analysis,
+				atlas = atlas,
+				config = config.copy(rigEdits = RigEditOverlay(modifierStack = baseStack.toJson())),
+				layersByMesh = ordinary.layerIdByDrawableId,
+				materialBase = ordinary.puppet,
+			)
+			val baseCache = RigModifierEvaluationCache()
+			RigModifierAlgorithms.evaluator(baseSource, baseStack).evaluate(baseIr, baseStack, baseCache)
+			FullFaceFixture(config, analysis, atlas, ordinary, targets, baseIr, baseStack, baseSource, baseCache)
+		}
+
+		private fun addCoupled(stack: RigModifierStack, targets: List<ModifierTarget>, type: String, id: String): RigModifierStack {
+			val spec = RigLegacyBindings.spec(type)
+			val baseId = when (spec.module?.base) {
+				"face/fitted", "face/legacy" -> "face_base"
+				"eye/fitted", "eye/legacy" -> "eye_base"
+				"brow/fitted", "brow/legacy" -> "brow_base"
+				"mouth/fitted", "mouth/legacy" -> "mouth_base"
+				else -> null
+			}
+			val cfg = buildJsonObject {
+				put("scaffold", "structure")
+				if (baseId != null) put("base", baseId)
+				if (spec.related.isNotEmpty()) {
+					putJsonObject("dependencies") {
+						for (rel in spec.related) {
+							val relId = when {
+								rel.startsWith("face") -> "face_base"
+								rel.startsWith("eye") -> "eye_base"
+								rel.startsWith("brow") -> "brow_base"
+								rel.startsWith("mouth") -> "mouth_base"
+								else -> "structure"
+							}
+							put(rel, relId)
+						}
+					}
+				}
+			}
+			return stack.add(type, spec.version, targets, cfg, id = id)
+		}
+	}
 
 	@Test
 	fun ordinaryParameterBlendShapesStayAdditiveInP2lrtAndLowerCleanlyAtCubismCompile() {
@@ -158,62 +245,7 @@ class Phase2BlendShapeLateLoweringTest {
 
 	@Test
 	fun coupledLidAndFaceBindingsComposeInArbitraryOrderWithoutCarrierBlacklists() {
-		val eyed = Characters.eyed()
-		val browed = Characters.browed()
-		val mouthed = Characters.mouthed()
-		val extraLayers = browed.source.layers.filter { it.id.raw.startsWith("brow_") } +
-			mouthed.source.layers.filter { it.id.raw == "mouth" }
-		val extraOverrides = browed.layerOverrides.filterKeys { it.startsWith("brow_") } +
-			mouthed.layerOverrides.filterKeys { it == "mouth" }
-		val document = eyed.copy(
-			source = WorkspaceSourceArt(eyed.source.widthPx, eyed.source.heightPx, eyed.source.layers + extraLayers, eyed.source.groups),
-			layerOverrides = eyed.layerOverrides + extraOverrides,
-		)
-		val config = RigModifierPipeline.ordinaryConfig(document.rawConfig())
-		val analysis = CharacterAnalyzer.analyze(document.source, config)
-		val atlas = AtlasLayout.pack(analysis.layers, config)
-		val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
-		val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
-		val baseIr = RigIrMapper.toIr(ordinary.puppet)
-
-		val baseStack = RigModifierStack()
-			.add("rig.scaffold", 2, targets, id = "structure")
-			.add("eye/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "eye_base")
-			.add("brow/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "brow_base")
-			.add("face/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "face_base")
-			.add("body/legacy", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "body_base")
-			.add("mouth/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "mouth_base")
-
-		fun addCoupled(stack: RigModifierStack, type: String, id: String): RigModifierStack {
-			val spec = RigLegacyBindings.spec(type)
-			val baseId = when (spec.module?.base) {
-				"face/fitted", "face/legacy" -> "face_base"
-				"eye/fitted", "eye/legacy" -> "eye_base"
-				"brow/fitted", "brow/legacy" -> "brow_base"
-				"mouth/fitted", "mouth/legacy" -> "mouth_base"
-				else -> null
-			}
-			val cfg = buildJsonObject {
-				put("scaffold", "structure")
-				if (baseId != null) put("base", baseId)
-				if (spec.related.isNotEmpty()) {
-					putJsonObject("dependencies") {
-						for (rel in spec.related) {
-							val relId = when {
-								rel.startsWith("face") -> "face_base"
-								rel.startsWith("eye") -> "eye_base"
-								rel.startsWith("brow") -> "brow_base"
-								rel.startsWith("mouth") -> "mouth_base"
-								else -> "structure"
-							}
-							put(rel, relId)
-						}
-					}
-				}
-			}
-			return stack.add(type, spec.version, targets, cfg, id = id)
-		}
-
+		val f = fullFace
 		// Order A: depth-turn -> eye.gaze-lid -> mouth.cheek-lid -> brow.lid-coupling -> eye.aftershock
 		val orderA = listOf(
 			"face.depth-turn" to "depth",
@@ -221,7 +253,7 @@ class Phase2BlendShapeLateLoweringTest {
 			MouthCheekLidAlgorithm.TYPE to "cheek_lid",
 			BrowLidAlgorithm.TYPE to "brow_lid",
 			EyeAftershockAlgorithm.TYPE to "aftershock",
-		).fold(baseStack) { st, (type, id) -> addCoupled(st, type, id) }
+		).fold(f.baseStack) { st, (type, id) -> addCoupled(st, f.targets, type, id) }
 
 		// Order B (reversed coupled lid/brow/mouth/gaze order that previously hit unsupported & coupled blacklists):
 		// brow.lid-coupling -> mouth.cheek-lid -> eye.aftershock -> eye.gaze-lid
@@ -230,17 +262,18 @@ class Phase2BlendShapeLateLoweringTest {
 			MouthCheekLidAlgorithm.TYPE to "cheek_lid",
 			EyeAftershockAlgorithm.TYPE to "aftershock",
 			EyeGazeLidAlgorithm.TYPE to "gaze",
-		).fold(baseStack) { st, (type, id) -> addCoupled(st, type, id) }
+		).fold(f.baseStack) { st, (type, id) -> addCoupled(st, f.targets, type, id) }
 
 		for ((label, stack) in listOf("OrderA" to orderA, "OrderB" to orderB)) {
 			val source = RigModifierSource(
-				analysis = analysis,
-				atlas = atlas,
-				config = config.copy(rigEdits = RigEditOverlay(modifierStack = stack.toJson())),
-				layersByMesh = ordinary.layerIdByDrawableId,
-				materialBase = ordinary.puppet,
+				analysis = f.analysis,
+				atlas = f.atlas,
+				config = f.config.copy(rigEdits = RigEditOverlay(modifierStack = stack.toJson())),
+				layersByMesh = f.ordinary.layerIdByDrawableId,
+				materialBase = f.ordinary.puppet,
 			)
-			val evaluated = RigModifierAlgorithms.evaluator(source, stack).evaluate(baseIr, stack, isolateFailures = true)
+			val cache = RigModifierEvaluationCache().also { it.snapshot = f.baseCache.snapshot }
+			val evaluated = RigModifierAlgorithms.evaluator(source, stack).evaluate(f.baseIr, stack, cache, isolateFailures = true)
 			for (entry in evaluated.entries) {
 				assertEquals(
 					ModifierStatus.ACTIVE,
@@ -374,62 +407,7 @@ class Phase2BlendShapeLateLoweringTest {
 
 	@Test
 	fun reorderedEyeSmileEmotionWideAndCoupledLidBrowComposeWithNativeAndCubismParity() {
-		val eyed = Characters.eyed()
-		val browed = Characters.browed()
-		val mouthed = Characters.mouthed()
-		val extraLayers = browed.source.layers.filter { it.id.raw.startsWith("brow_") } +
-			mouthed.source.layers.filter { it.id.raw == "mouth" }
-		val extraOverrides = browed.layerOverrides.filterKeys { it.startsWith("brow_") } +
-			mouthed.layerOverrides.filterKeys { it == "mouth" }
-		val document = eyed.copy(
-			source = WorkspaceSourceArt(eyed.source.widthPx, eyed.source.heightPx, eyed.source.layers + extraLayers, eyed.source.groups),
-			layerOverrides = eyed.layerOverrides + extraOverrides,
-		)
-		val config = RigModifierPipeline.ordinaryConfig(document.rawConfig())
-		val analysis = CharacterAnalyzer.analyze(document.source, config)
-		val atlas = AtlasLayout.pack(analysis.layers, config)
-		val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
-		val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
-		val baseIr = RigIrMapper.toIr(ordinary.puppet)
-
-		val baseStack = RigModifierStack()
-			.add("rig.scaffold", 2, targets, id = "structure")
-			.add("eye/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "eye_base")
-			.add("brow/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "brow_base")
-			.add("face/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "face_base")
-			.add("body/legacy", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "body_base")
-			.add("mouth/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "mouth_base")
-
-		fun addAddon(stack: RigModifierStack, type: String, id: String): RigModifierStack {
-			val spec = RigLegacyBindings.spec(type)
-			val baseId = when (spec.module?.base) {
-				"face/fitted", "face/legacy" -> "face_base"
-				"eye/fitted", "eye/legacy" -> "eye_base"
-				"brow/fitted", "brow/legacy" -> "brow_base"
-				"mouth/fitted", "mouth/legacy" -> "mouth_base"
-				else -> null
-			}
-			val cfg = buildJsonObject {
-				put("scaffold", "structure")
-				if (baseId != null) put("base", baseId)
-				if (spec.related.isNotEmpty()) {
-					putJsonObject("dependencies") {
-						for (rel in spec.related) {
-							val relId = when {
-								rel.startsWith("face") -> "face_base"
-								rel.startsWith("eye") -> "eye_base"
-								rel.startsWith("brow") -> "brow_base"
-								rel.startsWith("mouth") -> "mouth_base"
-								else -> "structure"
-							}
-							put(rel, relId)
-						}
-					}
-				}
-			}
-			return stack.add(type, spec.version, targets, cfg, id = id)
-		}
-
+		val f = fullFace
 		// Inverted order: coupled lid/brow/gaze/cheek bindings precede eye.emotion, eye.smile, and eye.wide!
 		val reordered = listOf(
 			BrowShapeAlgorithm.TYPE to "brow_shape",
@@ -441,16 +419,17 @@ class Phase2BlendShapeLateLoweringTest {
 			EyeSmileAlgorithm.TYPE to "eye_smile",
 			EyeWideAlgorithm.TYPE to "eye_wide",
 			EyeAftershockAlgorithm.TYPE to "eye_aftershock",
-		).fold(baseStack) { st, (type, id) -> addAddon(st, type, id) }
+		).fold(f.baseStack) { st, (type, id) -> addCoupled(st, f.targets, type, id) }
 
 		val source = RigModifierSource(
-			analysis = analysis,
-			atlas = atlas,
-			config = config.copy(rigEdits = RigEditOverlay(modifierStack = reordered.toJson())),
-			layersByMesh = ordinary.layerIdByDrawableId,
-			materialBase = ordinary.puppet,
+			analysis = f.analysis,
+			atlas = f.atlas,
+			config = f.config.copy(rigEdits = RigEditOverlay(modifierStack = reordered.toJson())),
+			layersByMesh = f.ordinary.layerIdByDrawableId,
+			materialBase = f.ordinary.puppet,
 		)
-		val evaluated = RigModifierAlgorithms.evaluator(source, reordered).evaluate(baseIr, reordered, isolateFailures = true)
+		val cache = RigModifierEvaluationCache().also { it.snapshot = f.baseCache.snapshot }
+		val evaluated = RigModifierAlgorithms.evaluator(source, reordered).evaluate(f.baseIr, reordered, cache, isolateFailures = true)
 		for (entry in evaluated.entries) {
 			assertEquals(
 				ModifierStatus.ACTIVE,

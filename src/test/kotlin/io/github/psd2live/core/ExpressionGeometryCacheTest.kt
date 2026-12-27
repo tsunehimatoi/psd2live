@@ -16,6 +16,11 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.*
 
 class ExpressionGeometryCacheTest {
+    companion object {
+        private val sharedHead by lazy { Characters.head(physics = false) }
+        private val sharedFigure by lazy { Characters.figure(physics = false) }
+    }
+
     @Test fun browSourceFitIsSharedAcrossMotionAndHandleChangesButInvalidatesWithPixels() {
         val document = Characters.browed()
         val recipe = RigRecipe(true, bases = RigModules.areas.associate {
@@ -56,7 +61,7 @@ class ExpressionGeometryCacheTest {
     }
 
     @Test fun mixedExpressionTargetsResolveWithoutGeneratingUnrelatedStandardAxes() {
-        val document = Characters.figure()
+        val document = sharedFigure
         val (eye, variant, unrelated) = document.layerOverrides.keys.take(3)
         val overrides = document.layerOverrides + mapOf(
             eye to document.layerOverrides.getValue(eye).copy(type = LayerType.TOGGLE, parameter = StandardParameters.EYE_L_OPEN.raw),
@@ -90,7 +95,7 @@ class ExpressionGeometryCacheTest {
     }
 
     @Test fun facialModulesKeepBodyMeshesWhileChestMotionInvalidatesThem() {
-        val document = Characters.figure()
+        val document = sharedFigure
         val recipe = RigRecipe(true, bases = RigModules.areas.associate { it.id to BaseChoice(it.legacy.id) },
             modules = RigModules.modules.associate { it.id to ModuleChoice(false) })
         val config = document.rawConfig().copy(recipe = recipe)
@@ -112,7 +117,7 @@ class ExpressionGeometryCacheTest {
     }
 
     @Test fun meshLocalModulesReuseScaffoldButGazeRebuildsIt() {
-        val document = Characters.head(physics = false)
+        val document = sharedHead
         val recipe = RigRecipe(true,
             bases = RigModules.areas.associate { it.id to BaseChoice(if (it.id == "eye") RigModules.EYE_FITTED.id else it.legacy.id) },
             modules = RigModules.modules.associate { it.id to ModuleChoice(false) })
@@ -134,7 +139,7 @@ class ExpressionGeometryCacheTest {
     }
 
     @Test fun sourceEyeMeasurementIsSharedAcrossOptionsAndInvalidatedBySourceChanges() {
-        val document = Characters.head(physics = false)
+        val document = sharedHead
         val recipe = RigRecipe(true,
             bases = RigModules.areas.associate { it.id to BaseChoice(if (it.id == "eye") RigModules.EYE_FITTED.id else it.legacy.id) },
             modules = RigModules.modules.associate { it.id to ModuleChoice(false) })
@@ -157,7 +162,7 @@ class ExpressionGeometryCacheTest {
     }
 
     @Test fun expressionChannelsChangeWithoutRebuildingGeometry() {
-        val document = Characters.head(physics = false)
+        val document = sharedHead
         val recipe = RigRecipe(true,
             bases = RigModules.areas.associate { it.id to BaseChoice(it.legacy.id) },
             modules = RigModules.modules.associate { it.id to ModuleChoice(false) })

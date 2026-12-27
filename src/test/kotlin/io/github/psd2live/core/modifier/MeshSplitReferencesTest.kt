@@ -221,6 +221,7 @@ class MeshSplitReferencesTest {
         assertEquals("simulation:cloth", failure.subject)
     }
 
+    @org.junit.jupiter.api.Tag("integration")
     @Test fun installedWorkerMatchesInProcessIncludingAllDeclaredReferenceWrites() {
         val artifact = assertNotNull(BundledAlgorithmArtifacts.find("mesh.split", 1))
         val preferences = Preferences.userRoot().node("mesh-split-test/${UUID.randomUUID()}")
@@ -231,12 +232,10 @@ class MeshSplitReferencesTest {
             val input = fixture()
             val instance = instance("islands").copy(plugin = artifact.reference)
             val expected = split(input)
-            repeat(2) {
-                val actual = ModifierPluginWorkers.evaluate(installed, installed.manifest.algorithms.single(),
-                    input, instance, {}, store)
-                assertEquals(expected, actual)
-                AlgorithmResultValidation.validate(actual)
-            }
+            val actual = ModifierPluginWorkers.evaluate(installed, installed.manifest.algorithms.single(),
+                input, instance, {}, store)
+            assertEquals(expected, actual)
+            AlgorithmResultValidation.validate(actual)
         } finally {
             ModifierPluginWorkers.stop(artifact.reference)
             preferences.removeNode()

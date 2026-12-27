@@ -195,6 +195,7 @@ class ModifierEvaluationConsistencyTest {
         }
     }
 
+    @org.junit.jupiter.api.Tag("integration")
     @Test fun protocolTwoWorkerAndInProcessResultsHaveIdenticalOrderAndValidation() {
         val directory = Files.createTempDirectory("tree-worker-")
         val prefs = Preferences.userRoot().node("tree-worker/" + UUID.randomUUID())

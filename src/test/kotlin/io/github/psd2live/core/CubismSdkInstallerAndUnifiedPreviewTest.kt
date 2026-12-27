@@ -11,6 +11,7 @@ import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.RenderDrawable
 import io.github.psd2live.rig.model.RenderGroup
 import io.github.psd2live.scenario.Characters
+import org.junit.jupiter.api.Assumptions
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry
@@ -51,12 +52,13 @@ class CubismSdkInstallerAndUnifiedPreviewTest {
 		}
 	}
 
+	@org.junit.jupiter.api.Tag("integration")
 	@Test
 	fun installerExtractsMatchingPlatformCoreFromZipValidatesAndSamplesCubismMotionViaP2lrtHost() {
 		val isLinux = System.getProperty("os.name").orEmpty().lowercase().contains("linux")
-		if (!isLinux) return
+		Assumptions.assumeTrue(isLinux, "Mock Cubism Core shared library test runs on Linux")
 		val ccCheck = runCatching { ProcessBuilder("cc", "--version").start().waitFor() == 0 }.getOrDefault(false)
-		if (!ccCheck) return
+		Assumptions.assumeTrue(ccCheck, "C compiler (cc) is required to build mock Cubism Core")
 
 		val temp = Files.createTempDirectory("psd2live-cubism-installer-test-")
 		val home = temp.resolve("home")
@@ -126,12 +128,14 @@ class CubismSdkInstallerAndUnifiedPreviewTest {
 		}
 	}
 
+	@org.junit.jupiter.api.Tag("integration")
 	@Test
 	fun precompiledWebAssemblyRuntimeIncludesZeroImportCubismHostAndLoadsZippedMoc3ViaJsCoreBridge() {
-		val wasmStream = io.github.psd2live.targets.web.WebTarget::class.java.getResourceAsStream("p2l_runtime.wasm") ?: return
-		val wasmBytes = wasmStream.use { it.readBytes() }
+		val wasmStream = io.github.psd2live.targets.web.WebTarget::class.java.getResourceAsStream("p2l_runtime.wasm")
+		Assumptions.assumeTrue(wasmStream != null, "Precompiled p2l_runtime.wasm resource not present")
+		val wasmBytes = wasmStream!!.use { it.readBytes() }
 		val nodeOk = runCatching { ProcessBuilder("node", "--version").start().waitFor() == 0 }.getOrDefault(false)
-		if (!nodeOk) return
+		Assumptions.assumeTrue(nodeOk, "Node.js is required to run WebAssembly Cubism host verification")
 
 		val temp = Files.createTempDirectory("psd2live-wasm-host-test-")
 		try {
@@ -251,13 +255,14 @@ class CubismSdkInstallerAndUnifiedPreviewTest {
 		}
 	}
 
+	@org.junit.jupiter.api.Tag("integration")
 	@Test
 	fun nativePreviewEvaluatesGroupedAndIsolatedPartsMatchingCpuEvaluator() {
-		if (P2lRuntime.load() == null) return
+		Assumptions.assumeTrue(P2lRuntime.load() != null, "Native p2l_runtime library not built")
 		val document = Characters.head(physics = false)
-		val basePreview = PSD2LivePipeline().buildPreview(document.source, PipelineConfig(meshOnly = false, generatePhysics = false))
+		val basePreview = PSD2LivePipeline().buildPreview(document.source, PipelineConfig(meshOnly = false, generatePhysics = false, exportMoc3 = false, atlasSize = 256))
 		val basePuppet = basePreview.rig.puppet
-		if (basePuppet.drawables.size < 2 || basePuppet.parts.isEmpty()) return
+		Assumptions.assumeTrue(basePuppet.drawables.size >= 2 && basePuppet.parts.isNotEmpty(), "Expected grouped puppet drawables")
 
 		val partId: PartId = basePuppet.parts.first().id
 		val firstDrawable = basePuppet.drawables[0].id

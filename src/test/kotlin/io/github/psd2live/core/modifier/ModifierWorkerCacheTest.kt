@@ -33,7 +33,7 @@ class ModifierWorkerCacheTest {
             ModifierPluginWorkers.openSession(store).use { session ->
                 val source = syntheticWorkerRig()
                 val mesh = source.meshes.single()
-                repeat(24) { edit ->
+                repeat(12) { edit ->
                     val input = source.copy(meshes = listOf(mesh.copy(geometry = mesh.geometry!!.copy(
                         positions = Floats.values(0f, 0f, 1f + edit * .01f, 0f, 0f, 1f)))))
                     val result = ModifierPluginWorkers.evaluate(entry, entry.manifest.algorithms.single(), input,

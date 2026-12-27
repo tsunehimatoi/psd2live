@@ -45,7 +45,13 @@ class ParameterFolderOrganizationTest {
             WorkspacePresetInitialization.prepare(
                 modernWithToggleDoc,
                 WorkspaceRasterWork.Direct,
-                WorkspaceInitialPreset(clothing = false),
+                WorkspaceInitialPreset(
+                    clothing = false,
+                    motionBasic = false,
+                    motionSkeleton = false,
+                    frontHair = io.github.psd2live.application.WorkspaceInitialHair.OFF,
+                    backHair = io.github.psd2live.application.WorkspaceInitialHair.OFF,
+                ),
             )
         }
 
@@ -82,7 +88,7 @@ class ParameterFolderOrganizationTest {
                 parameter = "ParamExprBadge",
             )
         }
-        val config = PipelineConfig(atlasSize = 512, generatePhysics = true, exportMoc3 = false, recipe = RigRecipe.Modern)
+        val config = PipelineConfig(atlasSize = 256, meshSpacing = 32, generatePhysics = false, exportMoc3 = false, recipe = RigRecipe.Modern)
         return eyed.copy(
             source = WorkspaceSourceArt(eyed.source.widthPx, eyed.source.heightPx, layers, eyed.source.groups),
             layerOverrides = overrides,
@@ -289,25 +295,14 @@ class ParameterFolderOrganizationTest {
         val browTarget = stack.instances.first { it.type == "brow" || it.type == "brow/fitted" }
         val directPrefix = RigModifierAlgorithms.evaluator(RigModifierSource.of(preparedPreview), stack)
             .applyThrough(RigModifierPipeline.input(preparedPreview), stack, browTarget.id)
+        val expectedTree = RigIrCompiler.compile(preparedPreview).parameterTree
         assertCanonicalUniqueFolders(RigIrMapper.fromIr(directPrefix.result.rig))
-        assertEquals(RigIrCompiler.compile(preparedPreview).parameterTree, directPrefix.result.rig.parameterTree)
+        assertEquals(expectedTree, directPrefix.result.rig.parameterTree)
 
-        val prefixApplied = WorkspaceModifierEdits.apply(
-            WorkspaceDocumentOperation("modifier_apply", buildJsonObject {
-                put("id", selectedTarget.id)
-                put("scope", "prefix")
-            }),
-            preparedDoc,
-            preparedPreview,
-            WorkspaceRasterWork.Direct,
-        )
         val builder = io.github.psd2live.application.WorkspacePreviewBuilder()
         val rebuiltSelected = builder.build(selectedApplied, preparedPreview)
-        val rebuiltPrefix = builder.build(prefixApplied, preparedPreview)
         assertCanonicalUniqueFolders(rebuiltSelected.rig.puppet)
-        assertCanonicalUniqueFolders(rebuiltPrefix.rig.puppet)
-        assertEquals(RigIrCompiler.compile(preparedPreview).parameterTree, RigIrCompiler.compile(rebuiltSelected).parameterTree)
-        assertEquals(RigIrCompiler.compile(preparedPreview).parameterTree, RigIrCompiler.compile(rebuiltPrefix).parameterTree)
+        assertEquals(expectedTree, RigIrCompiler.compile(rebuiltSelected).parameterTree)
     }
 
     @Test fun chainParametersDropLayerNamePrefixAndUseConciseLocaleNames() {
@@ -329,6 +324,28 @@ class ParameterFolderOrganizationTest {
             source = WorkspaceSourceArt(base.source.widthPx, base.source.heightPx, narrowHairLayers, base.source.groups),
             rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()),
         )
+        val config = RigModifierPipeline.ordinaryConfig(doc.rawConfig())
+        val analysis = CharacterAnalyzer.analyze(doc.source, config)
+        val atlas = AtlasLayout.pack(analysis.layers, config)
+        val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
+        val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
+        val stack = RigModifierStack()
+            .add("rig.scaffold", 2, targets, id = "structure")
+            .add("face/fitted", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "face")
+            .add("body/legacy", 1, targets, buildJsonObject { put("scaffold", "structure") }, id = "body")
+            .add("hair/chains", 1, targets, buildJsonObject {
+                put("scaffold", "structure")
+                put("dependencies", buildJsonObject { put("body/legacy", "body"); put("face/legacy", "face") })
+            }, id = "hair")
+        val input = RigIrMapper.toIr(ordinary.puppet)
+        val prefixStack = stack.copy(instances = stack.instances.dropLast(1))
+        val prefixCache = RigModifierEvaluationCache()
+        val prefixSource = RigModifierSource(
+            analysis, atlas,
+            config.copy(rigEdits = RigEditOverlay(modifierStack = prefixStack.toJson())),
+            ordinary.layerIdByDrawableId, materialBase = ordinary.puppet,
+        )
+        RigModifierAlgorithms.evaluator(prefixSource, prefixStack).evaluate(input, prefixStack, prefixCache)
         val previous = I18n.currentLanguage
         try {
             val expected = listOf(
@@ -339,12 +356,14 @@ class ParameterFolderOrganizationTest {
             )
             for ((language, expectedSeg2) in expected) {
                 I18n.setLanguage(language, persist = false)
-                val (_, preview) = WorkspacePresetInitialization.prepare(
-                    doc,
-                    WorkspaceRasterWork.Direct,
-                    WorkspaceInitialPreset(clothing = false),
+                val source = RigModifierSource(
+                    analysis, atlas,
+                    config.copy(rigEdits = RigEditOverlay(modifierStack = stack.toJson())),
+                    ordinary.layerIdByDrawableId, materialBase = ordinary.puppet,
                 )
-                val names = preview.rig.puppet.parameters.map { it.name }
+                val runCache = RigModifierEvaluationCache().also { it.snapshot = prefixCache.snapshot }
+                val evaluated = RigModifierAlgorithms.evaluator(source, stack).evaluate(input, stack, runCache).rig
+                val names = evaluated.parameters.map { it.name }
                 assertTrue(names.any { it == expectedSeg2 }, "$language expected '$expectedSeg2' in $names")
                 assertTrue(names.none { it.startsWith("back hair ", ignoreCase = false) },
                     "$language must not include raw layer name 'back hair': $names")

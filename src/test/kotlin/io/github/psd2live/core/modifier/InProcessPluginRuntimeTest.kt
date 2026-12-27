@@ -26,6 +26,176 @@ import kotlin.test.assertTrue
 
 @org.junit.jupiter.api.Tag("integration")
 class InProcessPluginRuntimeTest {
+    companion object {
+        private val minimalCp: String by lazy {
+            val allCp = System.getProperty("java.class.path").split(File.pathSeparator).filter { it.isNotBlank() }
+            val filteredCp = allCp.filter { entry ->
+                val lower = entry.lowercase()
+                "algorithm-api" in lower || "format-model" in lower || "kotlin-stdlib" in lower ||
+                    "kotlinx-serialization" in lower || lower.endsWith("classes\\kotlin\\main") ||
+                    lower.endsWith("classes/kotlin/main")
+            }
+            (filteredCp.ifEmpty { allCp }).joinToString(File.pathSeparator)
+        }
+
+        private val compiledTemplates: Pair<ByteArray, Map<String, ByteArray>> by lazy {
+            val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) {
+                "JDK compiler is required for InProcessPluginRuntimeTest"
+            }
+            val buildDir = Files.createTempDirectory("thin-template-")
+            try {
+                val srcDir = Files.createDirectories(buildDir.resolve("src/com/example/isolated"))
+                val classesDir = Files.createDirectories(buildDir.resolve("classes"))
+                val helperSrc = srcDir.resolve("IsolatedHelper.java")
+                Files.writeString(
+                    helperSrc,
+                    """
+                    package com.example.isolated;
+
+                    public final class IsolatedHelper {
+                        public static final String TAG = "TAG_MARKER_00000".trim();
+                        public static float opacity() {
+                            return 0.1234567f;
+                        }
+                    }
+                    """.trimIndent(),
+                )
+                val moduleSrc = srcDir.resolve("TestThinModule.java")
+                Files.writeString(
+                    moduleSrc,
+                    """
+                    package com.example.isolated;
+
+                    import io.github.psd2live.core.modifier.*;
+                    import io.github.psd2live.format.model.Mesh;
+                    import io.github.psd2live.format.model.RigIR;
+                    import kotlin.Unit;
+                    import kotlin.jvm.functions.Function0;
+                    import java.util.Collections;
+
+                    public final class TestThinModule implements InProcessModifierModule {
+                        @Override
+                        public ModifierAlgorithmPlugin resolve(String algorithmType, int version) {
+                            if (version != 1) return null;
+                            return new ReadingModifierAlgorithmPlugin() {
+                                @Override
+                                public ModifierModelChanges changes(
+                                    ModifierEvaluationInput input,
+                                    RigModifierInstance instance,
+                                    Function0<Unit> checkpoint
+                                ) {
+                                    checkpoint.invoke();
+                                    String targetId = instance.getTargets().get(0).getId();
+                                    Mesh before = input.mesh(targetId);
+                                    if (before == null) throw new IllegalStateException("Missing mesh: " + targetId);
+                                    Mesh after = before.copy(
+                                        before.getId(),
+                                        before.getName() + ":" + IsolatedHelper.TAG,
+                                        before.getParent(),
+                                        before.getBlend(),
+                                        before.getAlphaBlend(),
+                                        before.getMaskedBy(),
+                                        before.getInvertMask(),
+                                        before.getGeometry(),
+                                        before.getOffsets(),
+                                        before.getChannels(),
+                                        before.getDrawOrder(),
+                                        IsolatedHelper.opacity(),
+                                        before.getMultiply(),
+                                        before.getScreen(),
+                                        before.getCulling(),
+                                        before.getVisible(),
+                                        before.getSelectable(),
+                                        before.getTextureSource(),
+                                        before.getPage(),
+                                        before.getTile(),
+                                        before.getShapes(),
+                                        before.getUserData(),
+                                        before.getInfluences()
+                                    );
+                                    ModifierObjectChanges<Mesh> meshChanges = new ModifierObjectChanges<>(
+                                        Collections.emptyList(),
+                                        Collections.singletonList(new ModifierObjectUpdate<>(before, after)),
+                                        Collections.emptyList(),
+                                        Collections.emptyList()
+                                    );
+                                    return new ModifierModelChanges(
+                                        new ModifierObjectChanges<>(),
+                                        new ModifierObjectChanges<>(),
+                                        new ModifierObjectChanges<>(),
+                                        meshChanges,
+                                        new ModifierObjectChanges<>(),
+                                        new ModifierObjectChanges<>(),
+                                        null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                                        Collections.emptyList(),
+                                        new ModifierObjectChanges<>(),
+                                        new ModifierObjectChanges<>()
+                                    );
+                                }
+
+                                @Override
+                                public ModifierModelChanges changes(
+                                    RigIR input,
+                                    RigModifierInstance instance,
+                                    ModifierAlgorithmContext context,
+                                    Function0<Unit> checkpoint
+                                ) {
+                                    return changes(new ModifierEvaluationInput(input, context), instance, checkpoint);
+                                }
+
+                                @Override
+                                public RigIR evaluate(
+                                    RigIR input,
+                                    RigModifierInstance instance,
+                                    ModifierAlgorithmContext context,
+                                    Function0<Unit> checkpoint
+                                ) {
+                                    return changes(input, instance, context, checkpoint).apply(input, checkpoint);
+                                }
+
+                                @Override
+                                public RigIR evaluate(
+                                    RigIR input,
+                                    RigModifierInstance instance,
+                                    Function0<Unit> checkpoint
+                                ) {
+                                    return evaluate(input, instance, ModifierAlgorithmContext.Companion.getEmpty(), checkpoint);
+                                }
+                            };
+                        }
+                    }
+                    """.trimIndent(),
+                )
+                val errOut = java.io.ByteArrayOutputStream()
+                val result = compiler.run(null, null, errOut, "-cp", minimalCp, "-d", classesDir.toString(), helperSrc.toString(), moduleSrc.toString())
+                assertEquals(0, result, "javac must succeed compiling thin plugin fixture: ${errOut.toString(Charsets.UTF_8)}")
+                var helperBytes: ByteArray? = null
+                val others = LinkedHashMap<String, ByteArray>()
+                Files.walk(classesDir).use { stream ->
+                    stream.filter { Files.isRegularFile(it) }.sorted().forEach { file ->
+                        val entryName = classesDir.relativize(file).toString().replace(File.separatorChar, '/')
+                        val bytes = Files.readAllBytes(file)
+                        if (entryName == "com/example/isolated/IsolatedHelper.class") helperBytes = bytes
+                        else others[entryName] = bytes
+                    }
+                }
+                requireNotNull(helperBytes) to others
+            } finally {
+                ModifierPluginStore.deleteTree(buildDir)
+            }
+        }
+
+        private fun patchBytes(data: ByteArray, needle: ByteArray, replacement: ByteArray) {
+            require(needle.size == replacement.size)
+            outer@ for (i in 0..data.size - needle.size) {
+                for (j in needle.indices) if (data[i + j] != needle[j]) continue@outer
+                replacement.copyInto(data, i)
+                return
+            }
+            error("Marker not found in bytecode template")
+        }
+    }
+
     private fun compileThinPluginZip(
         workDir: Path,
         pluginId: String,
@@ -34,162 +204,27 @@ class InProcessPluginRuntimeTest {
         opacityValue: Float,
         helperTag: String,
     ): Path {
-        val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) {
-            "JDK compiler is required for InProcessPluginRuntimeTest"
-        }
-        val buildDir = Files.createTempDirectory(workDir, "thin-build-")
-        val srcDir = Files.createDirectories(buildDir.resolve("src/com/example/isolated"))
-        val classesDir = Files.createDirectories(buildDir.resolve("classes"))
-
-        val helperSrc = srcDir.resolve("IsolatedHelper.java")
-        Files.writeString(
-            helperSrc,
-            """
-            package com.example.isolated;
-
-            public final class IsolatedHelper {
-                public static final String TAG = "$helperTag";
-                public static float opacity() {
-                    return ${opacityValue}f;
-                }
-            }
-            """.trimIndent(),
+        require(helperTag.length <= 16)
+        val (helperTemplate, moduleClasses) = compiledTemplates
+        val helperBytes = helperTemplate.copyOf()
+        patchBytes(helperBytes, "TAG_MARKER_00000".toByteArray(Charsets.UTF_8), helperTag.padEnd(16, ' ').toByteArray(Charsets.UTF_8))
+        patchBytes(
+            helperBytes,
+            java.nio.ByteBuffer.allocate(4).putFloat(0.1234567f).array(),
+            java.nio.ByteBuffer.allocate(4).putFloat(opacityValue).array(),
         )
-
-        val moduleSrc = srcDir.resolve("TestThinModule.java")
-        Files.writeString(
-            moduleSrc,
-            """
-            package com.example.isolated;
-
-            import io.github.psd2live.core.modifier.*;
-            import io.github.psd2live.format.model.Mesh;
-            import io.github.psd2live.format.model.RigIR;
-            import kotlin.Unit;
-            import kotlin.jvm.functions.Function0;
-            import java.util.Collections;
-
-            public final class TestThinModule implements InProcessModifierModule {
-                @Override
-                public ModifierAlgorithmPlugin resolve(String algorithmType, int version) {
-                    if (!"$algorithmType".equals(algorithmType) || version != 1) return null;
-                    return new ReadingModifierAlgorithmPlugin() {
-                        @Override
-                        public ModifierModelChanges changes(
-                            ModifierEvaluationInput input,
-                            RigModifierInstance instance,
-                            Function0<Unit> checkpoint
-                        ) {
-                            checkpoint.invoke();
-                            String targetId = instance.getTargets().get(0).getId();
-                            Mesh before = input.mesh(targetId);
-                            if (before == null) throw new IllegalStateException("Missing mesh: " + targetId);
-                            Mesh after = before.copy(
-                                before.getId(),
-                                before.getName() + ":" + IsolatedHelper.TAG,
-                                before.getParent(),
-                                before.getBlend(),
-                                before.getAlphaBlend(),
-                                before.getMaskedBy(),
-                                before.getInvertMask(),
-                                before.getGeometry(),
-                                before.getOffsets(),
-                                before.getChannels(),
-                                before.getDrawOrder(),
-                                IsolatedHelper.opacity(),
-                                before.getMultiply(),
-                                before.getScreen(),
-                                before.getCulling(),
-                                before.getVisible(),
-                                before.getSelectable(),
-                                before.getTextureSource(),
-                                before.getPage(),
-                                before.getTile(),
-                                before.getShapes(),
-                                before.getUserData(),
-                                before.getInfluences()
-                            );
-                            ModifierObjectChanges<Mesh> meshChanges = new ModifierObjectChanges<>(
-                                Collections.emptyList(),
-                                Collections.singletonList(new ModifierObjectUpdate<>(before, after)),
-                                Collections.emptyList(),
-                                Collections.emptyList()
-                            );
-                            return new ModifierModelChanges(
-                                new ModifierObjectChanges<>(),
-                                new ModifierObjectChanges<>(),
-                                new ModifierObjectChanges<>(),
-                                meshChanges,
-                                new ModifierObjectChanges<>(),
-                                new ModifierObjectChanges<>(),
-                                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                                Collections.emptyList(),
-                                new ModifierObjectChanges<>(),
-                                new ModifierObjectChanges<>()
-                            );
-                        }
-
-                        @Override
-                        public ModifierModelChanges changes(
-                            RigIR input,
-                            RigModifierInstance instance,
-                            ModifierAlgorithmContext context,
-                            Function0<Unit> checkpoint
-                        ) {
-                            return changes(new ModifierEvaluationInput(input, context), instance, checkpoint);
-                        }
-
-                        @Override
-                        public RigIR evaluate(
-                            RigIR input,
-                            RigModifierInstance instance,
-                            ModifierAlgorithmContext context,
-                            Function0<Unit> checkpoint
-                        ) {
-                            return changes(input, instance, context, checkpoint).apply(input, checkpoint);
-                        }
-
-                        @Override
-                        public RigIR evaluate(
-                            RigIR input,
-                            RigModifierInstance instance,
-                            Function0<Unit> checkpoint
-                        ) {
-                            return evaluate(input, instance, ModifierAlgorithmContext.Companion.getEmpty(), checkpoint);
-                        }
-                    };
-                }
-            }
-            """.trimIndent(),
-        )
-
-        val classpath = System.getProperty("java.class.path")
-        val errOut = java.io.ByteArrayOutputStream()
-        val result = compiler.run(
-            null,
-            null,
-            errOut,
-            "-cp",
-            classpath,
-            "-d",
-            classesDir.toString(),
-            helperSrc.toString(),
-            moduleSrc.toString(),
-        )
-        assertEquals(0, result, "javac must succeed compiling thin plugin fixture: ${errOut.toString(Charsets.UTF_8)}")
-
-        val jarPath = buildDir.resolve("plugin.jar")
-        JarOutputStream(Files.newOutputStream(jarPath)).use { jar ->
-            Files.walk(classesDir).use { stream ->
-                stream.filter { Files.isRegularFile(it) }.sorted().forEach { file ->
-                    val entryName = classesDir.relativize(file).toString().replace(File.separatorChar, '/')
-                    jar.putNextEntry(JarEntry(entryName))
-                    jar.write(Files.readAllBytes(file))
+        val jarBytes = java.io.ByteArrayOutputStream().apply {
+            JarOutputStream(this).use { jar ->
+                jar.putNextEntry(JarEntry("com/example/isolated/IsolatedHelper.class").apply { time = 0L })
+                jar.write(helperBytes)
+                jar.closeEntry()
+                for ((entryName, bytes) in moduleClasses) {
+                    jar.putNextEntry(JarEntry(entryName).apply { time = 0L })
+                    jar.write(bytes)
                     jar.closeEntry()
                 }
             }
-        }
-        val jarBytes = Files.readAllBytes(jarPath)
+        }.toByteArray()
         val jarHash = ModifierPluginStore.hash(jarBytes)
 
         val manifestJson = """
@@ -352,23 +387,6 @@ class InProcessPluginRuntimeTest {
     }
 
     @Test
-    fun bundledBuiltinPluginsRunInProcessViaUnifiedRuntime() {
-        val physics = assertNotNull(BundledAlgorithmArtifacts.find("physics", 1))
-        val motion = assertNotNull(BundledAlgorithmArtifacts.find("motion", 1))
-        val face = assertNotNull(BundledAlgorithmArtifacts.find("face", 1))
-        val swing = assertNotNull(BundledAlgorithmArtifacts.find("swing", 1))
-        val simulation = assertNotNull(BundledAlgorithmArtifacts.find("simulation", 1))
-        val bend = assertNotNull(BundledAlgorithmArtifacts.find("geometry.bend", 1))
-        val shadow = assertNotNull(BundledAlgorithmArtifacts.find("shadow.cast", 1))
-
-        for (artifact in listOf(physics, motion, face, swing, simulation, bend, shadow)) {
-            assertEquals(InProcessPluginRuntime.RUNTIME_MODE, artifact.manifest.runtimeMode, "Expected thin-JAR in-process runtimeMode for ${artifact.manifest.id}")
-            assertNotNull(artifact.manifest.entrypointClass, "Expected entrypointClass for ${artifact.manifest.id}")
-            assertNotEquals("", artifact.manifest.entrypointClass)
-        }
-    }
-
-    @Test
     fun hostAbiMatchesExactAlgorithmApiAndIsolatesEveryBundledPlugin() {
         // Exact :algorithm-api contracts (including shared physics ABI types) delegate parent-first.
         assertTrue(InProcessPluginRuntime.isHostAbiClass(InProcessModifierModule::class.java.name))
@@ -381,6 +399,7 @@ class InProcessPluginRuntimeTest {
         assertFalse(InProcessPluginRuntime.isHostAbiClass(InProcessPluginRuntime::class.java.name))
         assertFalse(InProcessPluginRuntime.isHostAbiClass(ModifierPluginStore::class.java.name))
         assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.core.modifier.SimulationInput"))
+        assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.core.modifier.SimulationInput\$Companion"))
         assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.core.modifier.RigSimulationWeights"))
         assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.algorithms.physics.PhysicsPluginModule"))
         assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.algorithms.physics.PendulumAlgorithm"))
@@ -396,6 +415,7 @@ class InProcessPluginRuntimeTest {
             BundledAlgorithmArtifacts.retain(store, artifacts)
             val installedByRef = store.snapshot().associateBy { it.reference }
             for (artifact in artifacts) {
+                assertEquals(InProcessPluginRuntime.RUNTIME_MODE, artifact.manifest.runtimeMode, "Expected thin-JAR in-process runtimeMode for ${artifact.manifest.id}")
                 val installed = assertNotNull(installedByRef[artifact.reference])
                 // No bundled plugin JAR may package any class that collides with the frozen host ABI.
                 for (jarRel in installed.manifest.files.keys.filter { it.endsWith(".jar", ignoreCase = true) }) {
@@ -413,10 +433,11 @@ class InProcessPluginRuntimeTest {
                     }
                 }
 
-                // Every bundled plugin (including physics!) loads its entrypoint child-first in its own PluginClassLoader.
+                // Every bundled plugin loads its entrypoint child-first in its own PluginClassLoader.
                 assertTrue(runtime.hotReload(installed, store))
                 val loader = assertNotNull(runtime.classLoaderFor(installed.reference))
                 val entrypoint = assertNotNull(installed.manifest.entrypointClass)
+                assertNotEquals("", entrypoint)
                 val loadedEntrypoint = loader.loadClass(entrypoint)
                 assertSame(
                     loader,
@@ -466,66 +487,43 @@ class InProcessPluginRuntimeTest {
             )
             assertEquals(1, physicsOut.physics.groups.size)
             assertEquals("ParamHairFront", physicsOut.physics.groups.single().outputs.single().parameter)
-        } finally {
-            runtime.close()
-            prefs.removeNode()
-            ModifierPluginStore.deleteTree(dir)
-        }
-    }
 
-    @Test
-    fun simulationPluginLoadsOwnedModifierHelpersChildFirstWithoutLinkageError() {
-        assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.core.modifier.SimulationInput"))
-        assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.core.modifier.SimulationInput\$Companion"))
-        assertFalse(InProcessPluginRuntime.isHostAbiClass("io.github.psd2live.core.modifier.RigSimulationWeights"))
-        assertTrue(InProcessPluginRuntime.isHostAbiClass(RigModifierInstance::class.java.name))
-        assertTrue(InProcessPluginRuntime.isHostAbiClass(InProcessModifierModule::class.java.name))
-
-        val simulation = assertNotNull(BundledAlgorithmArtifacts.find("simulation", 1))
-        val dir = Files.createTempDirectory("sim-inprocess-loader-")
-        val prefs = Preferences.userRoot().node("sim-inprocess-loader/" + UUID.randomUUID())
-        val store = ModifierPluginStore(dir.resolve("installed"), prefs)
-        val runtime = InProcessPluginRuntime(shadowBaseDir = dir.resolve("shadow"))
-        try {
-            BundledAlgorithmArtifacts.retain(store, listOf(simulation))
-            val installed = assertNotNull(store.snapshot().singleOrNull { it.reference == simulation.reference })
-            assertTrue(runtime.hotReload(installed, store))
-            val loader = assertNotNull(runtime.classLoaderFor(installed.reference))
-
-            val simInputClass = loader.loadClass("io.github.psd2live.core.modifier.SimulationInput")
-            val simWeightsClass = loader.loadClass("io.github.psd2live.core.modifier.RigSimulationWeights")
-            val simEditClass = loader.loadClass("io.github.psd2live.algorithms.simulation.RigSimEdit")
-            assertSame(loader, simInputClass.classLoader)
-            assertSame(loader, simWeightsClass.classLoader)
-            assertSame(loader, simEditClass.classLoader)
+            // Verify simulation plugin loads owned modifier helpers child-first without linkage errors.
+            val simArtifact = artifacts.first { it.manifest.algorithms.any { a -> "simulation" in a.aliases } }
+            val simLoader = assertNotNull(runtime.classLoaderFor(simArtifact.reference))
+            val simInputClass = simLoader.loadClass("io.github.psd2live.core.modifier.SimulationInput")
+            val simWeightsClass = simLoader.loadClass("io.github.psd2live.core.modifier.RigSimulationWeights")
+            val simEditClass = simLoader.loadClass("io.github.psd2live.algorithms.simulation.RigSimEdit")
+            assertSame(simLoader, simInputClass.classLoader)
+            assertSame(simLoader, simWeightsClass.classLoader)
+            assertSame(simLoader, simEditClass.classLoader)
 
             val rig = syntheticWorkerRig()
-            val config = buildJsonObject {
+            val simConfig = buildJsonObject {
                 put("id", "sim-loader-check")
                 put("targets", kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive("m1"))))
             }
             val simEditCompanion = simEditClass.getField("Companion").get(null)
             val simEdit = simEditCompanion.javaClass
                 .getMethod("fromJson", kotlinx.serialization.json.JsonObject::class.java)
-                .invoke(simEditCompanion, config)
-
+                .invoke(simEditCompanion, simConfig)
             val simInputInstance = simInputClass.getField("INSTANCE").get(null)
             val simFingerprint = simInputClass
                 .getMethod("simulationFingerprint", RigIR::class.java, simEditClass)
                 .invoke(simInputInstance, rig, simEdit) as String
-            val simMatches = simInputClass.getMethod(
-                "simulationMatches",
-                RigIR::class.java,
-                simEditClass,
-                String::class.java,
+            assertEquals(
+                true,
+                simInputClass
+                    .getMethod("simulationMatches", RigIR::class.java, simEditClass, String::class.java)
+                    .invoke(simInputInstance, rig, simEdit, simFingerprint),
             )
-            assertEquals(true, simMatches.invoke(simInputInstance, rig, simEdit, simFingerprint))
-
             val simWeightsInstance = simWeightsClass.getField("INSTANCE").get(null)
-            val weighted = simWeightsClass
-                .getMethod("apply", RigIR::class.java, kotlinx.serialization.json.JsonObject::class.java)
-                .invoke(simWeightsInstance, rig, config)
-            assertEquals(rig, weighted)
+            assertEquals(
+                rig,
+                simWeightsClass
+                    .getMethod("apply", RigIR::class.java, kotlinx.serialization.json.JsonObject::class.java)
+                    .invoke(simWeightsInstance, rig, simConfig),
+            )
         } finally {
             runtime.close()
             prefs.removeNode()

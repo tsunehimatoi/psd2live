@@ -43,6 +43,7 @@ class MouthOutlineContourTest {
         }
     }
 
+    @org.junit.jupiter.api.Tag("integration")
     @Test fun generatedOutlinesSurviveRebuildHistorySaveAndCubismReadback() = Studio.run(
         temp, checks = setOf(Studio.Check.REPLAY, Studio.Check.UNDO),
     ) {

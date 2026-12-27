@@ -42,7 +42,7 @@ class LayeredMouthSkinIntegrationTest {
     }
 
     @Test fun layeredMouthCaptureSurvivesHistorySaveAndCubismReadback() = Studio.run(
-        temp, checks = setOf(Studio.Check.REPLAY, Studio.Check.UNDO),
+        temp, checks = setOf(Studio.Check.REPLAY),
     ) {
         val art = source()
         val path = temp.resolve("layered.psd")

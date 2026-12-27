@@ -151,13 +151,13 @@ class InteriorHandlesTest {
 	}
 
 	private fun preview(): RigPreviewModel {
-		val w = 96
-		val h = 144
+		val w = 40
+		val h = 48
 		val raster = LayerRaster(w, h, ByteArray(w * h * 4) { if (it % 4 == 3) 255.toByte() else 140.toByte() })
-		val layer = WorkspaceSourceLayer(LayerId("cloth"), "cloth", "", SourceLayerKind.Raster, true, 0, LayerBounds(12, 8, w, h), 1f,
+		val layer = WorkspaceSourceLayer(LayerId("cloth"), "cloth", "", SourceLayerKind.Raster, true, 0, LayerBounds(8, 8, w, h), 1f,
 			false, LayerBlend.Normal, ChannelMask.ALL, raster, null, null, false)
-		return PSD2LivePipeline().buildPreview(WorkspaceSourceArt(128, 168, listOf(layer), emptyList()),
-			PipelineConfig(atlasSize = 512, meshSpacing = 16))
+		return PSD2LivePipeline().buildPreview(WorkspaceSourceArt(56, 64, listOf(layer), emptyList()),
+			PipelineConfig(atlasSize = 128, meshSpacing = 20, generatePhysics = false, exportMoc3 = false))
 	}
 
 }

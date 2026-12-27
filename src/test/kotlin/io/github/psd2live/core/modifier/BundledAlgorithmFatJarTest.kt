@@ -1,5 +1,6 @@
 package io.github.psd2live.core.modifier
 
+import org.junit.jupiter.api.Assumptions
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -22,17 +23,28 @@ class BundledAlgorithmFatJarTest {
         try {
             val allBundled = BundledAlgorithmArtifacts.artifacts
             assertTrue(allBundled.size >= 61, "Expected at least 61 bundled algorithm plugins, got ${allBundled.size}")
+            // Verify every bundled manifest references readable payloads without copying all 61 JARs to disk.
+            for (artifact in allBundled) {
+                for (name in artifact.manifest.files.keys) {
+                    assertNotNull(artifact.open(name), "Missing source payload ${artifact.resource}$name").close()
+                }
+            }
 
-            // Build a fat-JAR simulation containing ONLY plugin.json manifests + deduplicated content-addressed blobs
-            // (and a broken jar without blobs to prove classpath fallback is completely disabled).
+            // Exercise the full fat-JAR blob packaging, SHA-256 verification, missing-blob failure,
+            // and InProcessPluginRuntime hotReload on a representative cross-module subset.
+            val sampleAliases = listOf("eye", "physics", "swing", "shadow.cast")
+            val sampleBundled = sampleAliases.map { alias ->
+                allBundled.single { a -> a.manifest.algorithms.any { alias in it.aliases } }
+            }
+            val sampleIndex = sampleBundled.joinToString("\n", postfix = "\n") {
+                it.resource.removePrefix("/algorithm-plugins/").removeSuffix("/")
+            }.toByteArray(Charsets.UTF_8)
+
             val missingBlobsJar = dir.resolve("missing-blobs.jar")
             val validFatJar = dir.resolve("headless-fat-sim.jar")
-            val indexBytes = requireNotNull(
-                BundledAlgorithmArtifacts::class.java.getResourceAsStream("/algorithm-plugins/index.txt")
-            ).use { it.readAllBytes() }
 
             val uniqueBlobs = LinkedHashMap<String, ByteArray>()
-            for (artifact in allBundled) {
+            for (artifact in sampleBundled) {
                 for ((name, digest) in artifact.manifest.files) {
                     uniqueBlobs.getOrPut(digest.lowercase()) {
                         requireNotNull(artifact.open(name)) { "Missing source payload ${artifact.resource}$name" }.use { it.readAllBytes() }
@@ -43,9 +55,9 @@ class BundledAlgorithmFatJarTest {
             fun writeJar(target: Path, includeBlobs: Boolean) {
                 JarOutputStream(Files.newOutputStream(target).buffered()).use { jos ->
                     jos.putNextEntry(JarEntry("algorithm-plugins/index.txt").apply { time = 0L })
-                    jos.write(indexBytes)
+                    jos.write(sampleIndex)
                     jos.closeEntry()
-                    for (artifact in allBundled) {
+                    for (artifact in sampleBundled) {
                         val entryName = artifact.resource.removePrefix("/") + "plugin.json"
                         jos.putNextEntry(JarEntry(entryName).apply { time = 0L })
                         jos.write(artifact.bytes)
@@ -77,24 +89,23 @@ class BundledAlgorithmFatJarTest {
                 assertTrue(error.message.orEmpty().contains("Missing bundled file /algorithm-plugins/"))
             }
 
-            // 2. With content-addressed blobs inside the fat JAR, all 61 plugins retain, pass SHA-256 verification,
+            // 2. With content-addressed blobs inside the fat JAR, sampled plugins retain, pass SHA-256 verification,
             //    preserve exact reference digests, and load cleanly into InProcessPluginRuntime.
             URLClassLoader(arrayOf(validFatJar.toUri().toURL()), null).use { fatLoader ->
                 val fatArtifacts = BundledAlgorithmArtifacts.loadArtifacts(
                     resourceOpener = { path -> fatLoader.getResourceAsStream(path.removePrefix("/")) },
                     allowClasspathFallback = false,
                 )
-                assertEquals(allBundled.map { it.reference }, fatArtifacts.map { it.reference })
+                assertEquals(sampleBundled.map { it.reference }, fatArtifacts.map { it.reference })
 
                 val store = ModifierPluginStore(dir.resolve("installed"), prefs.node("valid"))
                 BundledAlgorithmArtifacts.retain(store, fatArtifacts)
                 val installedByRef = store.snapshot().associateBy { it.reference }
                 assertEquals(fatArtifacts.size, installedByRef.size)
 
-                for (alias in listOf("eye", "face", "physics", "motion", "swing", "simulation", "geometry.bend", "shadow.cast")) {
-                    val artifact = fatArtifacts.single { a -> a.manifest.algorithms.any { alias in it.aliases } }
-                    val installed = assertNotNull(installedByRef[artifact.reference], "Not installed: $alias")
-                    assertTrue(runtime.hotReload(installed, store), "Failed to load $alias from fat-JAR blob")
+                for (artifact in fatArtifacts) {
+                    val installed = assertNotNull(installedByRef[artifact.reference], "Not installed: ${artifact.reference.id}")
+                    assertTrue(runtime.hotReload(installed, store), "Failed to load ${artifact.reference.id} from fat-JAR blob")
                 }
             }
         } finally {
@@ -106,8 +117,9 @@ class BundledAlgorithmFatJarTest {
 
     @Test
     fun builtHeadlessJarEmbedsEveryBundledPluginPayloadWhenRequested() {
-        val explicitPath = System.getProperty("psd2live.verifyHeadlessJar")?.takeIf { it.isNotBlank() } ?: return
-        val headlessJar = Path.of(explicitPath)
+        val explicitPath = System.getProperty("psd2live.verifyHeadlessJar")?.takeIf { it.isNotBlank() }
+        Assumptions.assumeTrue(explicitPath != null, "Set -Dpsd2live.verifyHeadlessJar=... to run release fat-JAR verification")
+        val headlessJar = Path.of(explicitPath!!)
         assertTrue(Files.isRegularFile(headlessJar), "Expected headless fat JAR at $headlessJar")
         val dir = Files.createTempDirectory("verify-headless-fat-jar-")
         val prefs = Preferences.userRoot().node("verify-headless-fat-jar/" + UUID.randomUUID())

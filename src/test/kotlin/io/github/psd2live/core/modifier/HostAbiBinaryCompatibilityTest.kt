@@ -3,24 +3,32 @@ package io.github.psd2live.core.modifier
 import io.github.psd2live.format.model.*
 import kotlin.jvm.internal.DefaultConstructorMarker
 import kotlinx.serialization.json.JsonObject
-import java.io.File
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
 import java.nio.file.Files
-import java.nio.file.Path
 import java.util.UUID
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.prefs.Preferences
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import javax.tools.ToolProvider
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+
+class SyntheticBrokenAbiPlugin : ModifierAlgorithmPlugin {
+    override fun evaluate(input: RigIR, instance: RigModifierInstance, checkpoint: () -> Unit): RigIR {
+        throw NoSuchMethodError("simulated host ABI mismatch")
+    }
+}
+
+class SyntheticBrokenAbiModule : InProcessModifierModule {
+    override fun resolve(algorithmType: String, version: Int): ModifierAlgorithmPlugin? =
+        if (algorithmType == "com.example.broken/fail" && version == 1) SyntheticBrokenAbiPlugin() else null
+}
 
 class HostAbiBinaryCompatibilityTest {
     private val lookup = MethodHandles.publicLookup()
@@ -268,58 +276,22 @@ class HostAbiBinaryCompatibilityTest {
 
     @Test
     fun inProcessRuntimeWrapsLinkageErrorSoEvaluatorIsolatesFailure() {
-        val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler())
         val workDir = Files.createTempDirectory("abi-linkage-test-")
         val prefs = Preferences.userRoot().node("abi-linkage-test/" + UUID.randomUUID())
         val store = ModifierPluginStore(workDir.resolve("installed"), prefs)
         val runtime = InProcessPluginRuntime(shadowBaseDir = workDir.resolve("shadow"))
         try {
-            val srcDir = Files.createDirectories(workDir.resolve("src/com/example/broken"))
-            val classesDir = Files.createDirectories(workDir.resolve("classes"))
-            val srcFile = srcDir.resolve("BrokenAbiModule.java")
-            Files.writeString(
-                srcFile,
-                """
-                package com.example.broken;
-
-                import io.github.psd2live.core.modifier.*;
-                import io.github.psd2live.format.model.RigIR;
-                import kotlin.Unit;
-                import kotlin.jvm.functions.Function0;
-
-                public final class BrokenAbiModule implements InProcessModifierModule {
-                    @Override
-                    public ModifierAlgorithmPlugin resolve(String algorithmType, int version) {
-                        if (!"com.example.broken/fail".equals(algorithmType) || version != 1) return null;
-                        return new ModifierAlgorithmPlugin() {
-                            @Override
-                            public RigIR evaluate(RigIR input, RigModifierInstance instance, Function0<Unit> checkpoint) {
-                                throw new NoSuchMethodError("simulated host ABI mismatch");
-                            }
-                        };
-                    }
-                }
-                """.trimIndent(),
-            )
-            val errOut = java.io.ByteArrayOutputStream()
-            val rc = compiler.run(
-                null, null, errOut,
-                "-cp", System.getProperty("java.class.path"),
-                "-d", classesDir.toString(),
-                srcFile.toString(),
-            )
-            assertEquals(0, rc, errOut.toString(Charsets.UTF_8))
-
             val jarPath = workDir.resolve("plugin.jar")
             JarOutputStream(Files.newOutputStream(jarPath)).use { jar ->
-                val cls = classesDir.resolve("com/example/broken/BrokenAbiModule.class")
-                jar.putNextEntry(JarEntry("com/example/broken/BrokenAbiModule.class"))
-                jar.write(Files.readAllBytes(cls))
-                jar.closeEntry()
-                val anon = classesDir.resolve("com/example/broken/BrokenAbiModule\$1.class")
-                jar.putNextEntry(JarEntry("com/example/broken/BrokenAbiModule\$1.class"))
-                jar.write(Files.readAllBytes(anon))
-                jar.closeEntry()
+                for (cls in listOf(SyntheticBrokenAbiModule::class.java, SyntheticBrokenAbiPlugin::class.java)) {
+                    val entryName = cls.name.replace('.', '/') + ".class"
+                    val bytes = requireNotNull(cls.classLoader.getResourceAsStream(entryName)) {
+                        "Missing class bytes for $entryName"
+                    }.use { it.readAllBytes() }
+                    jar.putNextEntry(JarEntry(entryName))
+                    jar.write(bytes)
+                    jar.closeEntry()
+                }
             }
             val jarBytes = Files.readAllBytes(jarPath)
             val jarHash = ModifierPluginStore.hash(jarBytes)
@@ -330,7 +302,7 @@ class HostAbiBinaryCompatibilityTest {
                   "version": "1.0.0",
                   "name": "Broken ABI Test",
                   "runtimeMode": "jvm-inprocess-v1",
-                  "entrypointClass": "com.example.broken.BrokenAbiModule",
+                  "entrypointClass": "${SyntheticBrokenAbiModule::class.java.name}",
                   "commands": {},
                   "files": { "plugin.jar": "$jarHash" },
                   "algorithms": [

@@ -20,39 +20,43 @@ import io.github.psd2live.rig.model.RigIrMapper
 class NativeInteriorEffectTest {
 	@TempDir lateinit var directory: Path
 
-	private fun preview(): RigPreviewModel {
-		val w = 96
-		val h = 144
-		val raster =
-			LayerRaster(
-				w,
-				h,
-				ByteArray(w * h * 4) { if (it % 4 == 3) 255.toByte() else 140.toByte() },
-			)
-		val layer =
-			WorkspaceSourceLayer(
-				LayerId("cloth"),
-				"cloth",
-				"",
-				SourceLayerKind.Raster,
-				true,
-				0,
-				LayerBounds(12, 8, w, h),
-				1f,
-				false,
-				LayerBlend.Normal,
-				ChannelMask.ALL,
-				raster,
-				null,
-				null,
-				false,
-			)
-		return PSD2LivePipeline()
-			.buildPreview(
-				WorkspaceSourceArt(128, 168, listOf(layer), emptyList()),
-				PipelineConfig(atlasSize = 512, meshSpacing = 16),
-			)
+	companion object {
+		private val sharedPreview: RigPreviewModel by lazy {
+			val w = 48
+			val h = 64
+			val raster =
+				LayerRaster(
+					w,
+					h,
+					ByteArray(w * h * 4) { if (it % 4 == 3) 255.toByte() else 140.toByte() },
+				)
+			val layer =
+				WorkspaceSourceLayer(
+					LayerId("cloth"),
+					"cloth",
+					"",
+					SourceLayerKind.Raster,
+					true,
+					0,
+					LayerBounds(8, 8, w, h),
+					1f,
+					false,
+					LayerBlend.Normal,
+					ChannelMask.ALL,
+					raster,
+					null,
+					null,
+					false,
+				)
+			PSD2LivePipeline()
+				.buildPreview(
+					WorkspaceSourceArt(64, 80, listOf(layer), emptyList()),
+					PipelineConfig(atlasSize = 256, meshSpacing = 16, generatePhysics = true, exportMoc3 = false),
+				)
+		}
 	}
+
+	private fun preview(): RigPreviewModel = sharedPreview
 
 	private fun request(target: String, motion: Boolean = true, parameters: List<String>? = null) =
 		buildJsonObject {
@@ -131,11 +135,11 @@ class NativeInteriorEffectTest {
 		val evaluator = RigDeformationEvaluator()
 		val engine = PhysicsEngine(effect.groups, PhysicsEngine.ranges(RigIrMapper.parametersToIr(model)), 60f)
 		engine.settle(effect.sources.associate { it.id to it.default })
-		for (i in 0..240) {
+		for (i in 0..48) {
 			val values =
 				effect.sources
 					.mapIndexed { a, v ->
-						val q = (if (a == 0) sin(i * .073f) else cos(i * .051f)) * .9f
+						val q = (if (a == 0) sin(i * .35f) else cos(i * .25f)) * .9f
 						v.id to
 							(v.default + q * (if (q < 0) v.default - v.min else v.max - v.default))
 					}

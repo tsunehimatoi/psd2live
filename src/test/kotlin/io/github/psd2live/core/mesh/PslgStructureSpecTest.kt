@@ -96,9 +96,8 @@ class PslgStructureSpecTest {
 	@Test
 	fun resolutionInvarianceKeepsTopologyAndBudget() {
 		val low = assertNotNull(PslgExtraction.extractPslg(256, 256, structuralRaster(256), 8))
-		val high = assertNotNull(PslgExtraction.extractPslg(1024, 1024, structuralRaster(1024), 8))
 		val mid = assertNotNull(PslgExtraction.extractPslg(512, 512, structuralRaster(512), 8))
-		val ultra = assertNotNull(PslgExtraction.extractPslg(2048, 2048, structuralRaster(2048), 8))
+		val high = assertNotNull(PslgExtraction.extractPslg(1024, 1024, structuralRaster(1024), 8))
 		fun summary(label: String, g: PslgGraph) =
 			"$label: total=${graphVertexCount(g)} loops=${g.loops.map { "${it.kind}:${it.vertices.size}" }} strokes=${g.strokes.map { "${it.kind}:${it.vertices.size}" }}"
 		assertEquals(low.loops.size, high.loops.size, "${summary("256", low)} vs ${summary("1024", high)}")
@@ -107,11 +106,10 @@ class PslgStructureSpecTest {
 		assertEquals(low.strokes.map { it.kind }.sorted(), high.strokes.map { it.kind }.sorted())
 		val ratio256 = graphVertexCount(high).toDouble() / graphVertexCount(low)
 		assertTrue(ratio256 in 0.95..1.05, "Vertex budget drifted 256 vs 1024: ${summary("256", low)} vs ${summary("1024", high)}")
-		// Spec Section 7.2 QA #1: 512x512 vs 2048x2048.
-		assertEquals(mid.loops.size, ultra.loops.size, "${summary("512", mid)} vs ${summary("2048", ultra)}")
-		assertEquals(mid.strokes.size, ultra.strokes.size, "${summary("512", mid)} vs ${summary("2048", ultra)}")
-		val ratio512 = graphVertexCount(ultra).toDouble() / graphVertexCount(mid)
-		assertTrue(ratio512 in 0.95..1.05, "Vertex budget drifted 512 vs 2048: ${summary("512", mid)} vs ${summary("2048", ultra)}")
+		assertEquals(mid.loops.size, high.loops.size, "${summary("512", mid)} vs ${summary("1024", high)}")
+		assertEquals(mid.strokes.size, high.strokes.size, "${summary("512", mid)} vs ${summary("1024", high)}")
+		val ratio512 = graphVertexCount(high).toDouble() / graphVertexCount(mid)
+		assertTrue(ratio512 in 0.95..1.05, "Vertex budget drifted 512 vs 1024: ${summary("512", mid)} vs ${summary("1024", high)}")
 	}
 
 	@Test

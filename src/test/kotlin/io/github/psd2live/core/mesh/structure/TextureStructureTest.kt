@@ -27,8 +27,7 @@ class TextureStructureTest {
 
 	private fun arc(): List<Point> = (0..40).map { i -> val t = i / 40.0; Point(40 + 90 * t, 50 + 60 * t - 40 * sin(PI * t)) }
 
-	/** A drawn crease: dark, thickest in the middle, fading to nothing at both ends. */
-	private fun creased(): Canvas {
+	private val creasedCanvas: Canvas by lazy {
 		val canvas = Canvas(176, 160)
 		val path = arc()
 		for (y in 0 until canvas.h) for (x in 0 until canvas.w) {
@@ -41,20 +40,21 @@ class TextureStructureTest {
 			val half = .4 + 1.6 * sin(PI * at)
 			canvas.paint(x, y, 0x4A3A30, (half + .5 - best) * sin(PI * at).pow(.5))
 		}
-		return canvas
+		canvas
 	}
 
 	@Test
-	fun aTaperedStrokeIsOneCreaseOnTheStroke() {
-		val result = creased().analyze()
-		val folds = result.lines.filter { it.kind == StructureKind.FOLD }
-		assertEquals(1, folds.size, "lines: ${result.lines.map { it.kind to it.length.roundToInt() }}")
+	fun aTaperedStrokeIsOneCreaseOnTheStrokeAndDeterministic() {
+		val first = creasedCanvas.analyze()
+		val folds = first.lines.filter { it.kind == StructureKind.FOLD }
+		assertEquals(1, folds.size, "lines: ${first.lines.map { it.kind to it.length.roundToInt() }}")
 		val fold = folds.single()
 		assertTrue(fold.length > 80, "length ${fold.length}")
 		assertTrue(fold.freeEnds >= 1)
 		assertTrue(fold.banded)
 		val path = arc()
 		fold.points.forEach { assertTrue(distanceTo(it, path) < 1.5, "off the stroke at $it") }
+		assertEquals(first.lines, creasedCanvas.analyze().lines)
 	}
 
 	@Test
@@ -125,11 +125,6 @@ class TextureStructureTest {
 			assertEquals(if (scale == 1) 0 else 1, lines.size, "scale=$scale, source length=${10 * scale}")
 			assertTrue(TextureStructure.Classifier.classify(image, responses, listOf(chain), StructureSettings(minLength = 64.0)) {}.isEmpty())
 		}
-	}
-
-	@Test
-	fun theSameDrawingGivesTheSameLines() {
-		assertEquals(creased().analyze().lines, creased().analyze().lines)
 	}
 
 	@Test

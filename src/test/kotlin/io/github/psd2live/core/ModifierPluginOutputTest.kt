@@ -6,7 +6,6 @@ import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
-@org.junit.jupiter.api.Tag("integration")
 class ModifierPluginOutputTest {
     @Test fun meshPositionsKeepTopologyAndOnlyWriteSelectedMeshes() {
         val geometry = MeshGeometry(Floats.values(0f, 0f, 10f, 0f, 0f, 10f),

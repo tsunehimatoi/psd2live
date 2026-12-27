@@ -24,56 +24,68 @@ import kotlin.test.assertTrue
 class MeshSolidFillStrokeTest {
     private val size = 128
 
+    companion object {
+        private const val SHARED_SIZE = 128
+
+        private fun createFaceDocument(
+            denseScale: Int = 1,
+            rectOverride: LayerCanvasRect? = null,
+        ): WorkspaceDocument {
+            val w = SHARED_SIZE * denseScale
+            val h = SHARED_SIZE * denseScale
+            val rgba = ByteArray(w * h * 4)
+            val cx = w / 2.0
+            val cy = h / 2.0
+            val r = 40.0 * denseScale
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    val dist = hypot(x + 0.5 - cx, y + 0.5 - cy)
+                    if (dist > r) continue
+                    val o = (y * w + x) * 4
+                    if (dist < 8.0 * denseScale) {
+                        rgba[o] = 60.toByte(); rgba[o + 1] = 40.toByte(); rgba[o + 2] = 30.toByte(); rgba[o + 3] = -1
+                    } else {
+                        rgba[o] = 250.toByte(); rgba[o + 1] = 215.toByte(); rgba[o + 2] = 195.toByte(); rgba[o + 3] = -1
+                    }
+                }
+            }
+            val layer = WorkspaceSourceLayer(
+                id = LayerId("face"),
+                name = "face",
+                groupPath = "",
+                kind = SourceLayerKind.Raster,
+                visible = true,
+                order = 0,
+                bounds = LayerBounds(0, 0, SHARED_SIZE, SHARED_SIZE),
+                opacity = 1f,
+                clipped = false,
+                blend = LayerBlend.Normal,
+                channelMask = ChannelMask.ALL,
+                raster = LayerRaster(w, h, rgba),
+                sourceAssetId = null,
+                sourceSpatialReferenceId = null,
+                derived = false,
+                rect = rectOverride,
+            )
+            return WorkspaceDocument(
+                source = WorkspaceSourceArt(SHARED_SIZE, SHARED_SIZE, listOf(layer), emptyList()),
+                layerVisibility = emptyMap(),
+                deletedLayerIds = emptySet(),
+                layerOverrides = mapOf("face" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.FACE, side = Side.NONE)),
+                parentOverrides = emptyMap(),
+                rigEdits = RigEditOverlay.Empty,
+                settings = WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false)),
+            )
+        }
+
+        private val sharedFaceDoc: WorkspaceDocument by lazy { createFaceDocument() }
+        private val sharedFaceModel: RigPreviewModel by lazy { runBlocking { WorkspacePreviewBuilder().build(sharedFaceDoc) } }
+    }
+
     private fun buildFaceDocument(
         denseScale: Int = 1,
         rectOverride: LayerCanvasRect? = null,
-    ): WorkspaceDocument {
-        val w = size * denseScale
-        val h = size * denseScale
-        val rgba = ByteArray(w * h * 4)
-        val cx = w / 2.0
-        val cy = h / 2.0
-        val r = 40.0 * denseScale
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                val dist = hypot(x + 0.5 - cx, y + 0.5 - cy)
-                if (dist > r) continue
-                val o = (y * w + x) * 4
-                if (dist < 8.0 * denseScale) {
-                    rgba[o] = 60.toByte(); rgba[o + 1] = 40.toByte(); rgba[o + 2] = 30.toByte(); rgba[o + 3] = -1
-                } else {
-                    rgba[o] = 250.toByte(); rgba[o + 1] = 215.toByte(); rgba[o + 2] = 195.toByte(); rgba[o + 3] = -1
-                }
-            }
-        }
-        val layer = WorkspaceSourceLayer(
-            id = LayerId("face"),
-            name = "face",
-            groupPath = "",
-            kind = SourceLayerKind.Raster,
-            visible = true,
-            order = 0,
-            bounds = LayerBounds(0, 0, size, size),
-            opacity = 1f,
-            clipped = false,
-            blend = LayerBlend.Normal,
-            channelMask = ChannelMask.ALL,
-            raster = LayerRaster(w, h, rgba),
-            sourceAssetId = null,
-            sourceSpatialReferenceId = null,
-            derived = false,
-            rect = rectOverride,
-        )
-        return WorkspaceDocument(
-            source = WorkspaceSourceArt(size, size, listOf(layer), emptyList()),
-            layerVisibility = emptyMap(),
-            deletedLayerIds = emptySet(),
-            layerOverrides = mapOf("face" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.FACE, side = Side.NONE)),
-            parentOverrides = emptyMap(),
-            rigEdits = RigEditOverlay.Empty,
-            settings = WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 512, generatePhysics = false, exportMoc3 = false)),
-        )
-    }
+    ): WorkspaceDocument = createFaceDocument(denseScale, rectOverride)
 
     private fun pixelAt(painted: PaintedLayer, canvasX: Int, canvasY: Int): Int {
         val space = LayerSpace.of(
@@ -96,9 +108,9 @@ class MeshSolidFillStrokeTest {
     }
 
     @Test
-    fun solidFillDoesNotExpandBeyondArtworkAndHasSmoothEdges() = runBlocking {
-        val doc = buildFaceDocument()
-        val model = WorkspacePreviewBuilder().build(doc)
+    fun solidFillDoesNotExpandBeyondArtworkAndHasSmoothEdges() {
+        val doc = sharedFaceDoc
+        val model = sharedFaceModel
         val drawable = model.rig.puppet.drawables.first { model.rig.ownLayerIdByDrawableId[it.id.raw] == "face" && it.mesh != null }
         val layer = doc.source.layers.single()
         val fill = 0xFFCCDDEE.toInt()
@@ -130,9 +142,9 @@ class MeshSolidFillStrokeTest {
     }
 
     @Test
-    fun edgeStrokeOnlyPreservesFarInterior() = runBlocking {
-        val doc = buildFaceDocument()
-        val model = WorkspacePreviewBuilder().build(doc)
+    fun edgeStrokeOnlyPreservesFarInterior() {
+        val doc = sharedFaceDoc
+        val model = sharedFaceModel
         val drawable = model.rig.puppet.drawables.first { model.rig.ownLayerIdByDrawableId[it.id.raw] == "face" && it.mesh != null }
         val layer = doc.source.layers.single()
         val stroke = 0xFF112233.toInt()
@@ -158,9 +170,9 @@ class MeshSolidFillStrokeTest {
     }
 
     @Test
-    fun combinedFillAndInsideVsCenterPlacement() = runBlocking {
-        val doc = buildFaceDocument()
-        val model = WorkspacePreviewBuilder().build(doc)
+    fun combinedFillAndInsideVsCenterPlacement() {
+        val doc = sharedFaceDoc
+        val model = sharedFaceModel
         val drawable = model.rig.puppet.drawables.first { model.rig.ownLayerIdByDrawableId[it.id.raw] == "face" && it.mesh != null }
         val layer = doc.source.layers.single()
         val fill = 0xFFFFE0D0.toInt()
@@ -183,9 +195,9 @@ class MeshSolidFillStrokeTest {
     }
 
     @Test
-    fun sampleDominantColorFindsSkinTone() = runBlocking {
-        val doc = buildFaceDocument()
-        val model = WorkspacePreviewBuilder().build(doc)
+    fun sampleDominantColorFindsSkinTone() {
+        val doc = sharedFaceDoc
+        val model = sharedFaceModel
         val drawable = model.rig.puppet.drawables.first { model.rig.ownLayerIdByDrawableId[it.id.raw] == "face" && it.mesh != null }
         val layer = doc.source.layers.single()
         val sampled = MeshSolidFillStroke.sampleDominantColor(model, layer, drawable)
