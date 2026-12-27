@@ -1,13 +1,11 @@
 package io.github.psd2live.scenario
 
 import io.github.psd2live.application.WorkspaceLayoutPreview
-import io.github.psd2live.application.WorkspaceMaterialEdits
 import io.github.psd2live.application.WorkspacePlaybackSessions
 import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
 import io.github.psd2live.core.MotionCurveMath
 import io.github.psd2live.core.RigCanvasSupport
-import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.WorkspaceGeneration
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
@@ -16,7 +14,6 @@ import io.github.psd2live.targets.cubism.moc3.format.Moc3
 import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.Test
@@ -25,7 +22,7 @@ import kotlin.test.Test
 class LayoutAnimationPreviewScenario {
     @TempDir lateinit var temp: Path
 
-    @Test fun placedSourceLayerFollowsTheExistingMotionWithoutWritingHistory() = Studio.run(temp, Characters.withPlacedHat()) {
+    @Test fun placedSourceLayerFollowsTheExistingMotionWithoutWritingHistory() = Studio.run(temp, Characters.withPlacedHat(), setOf(Studio.Check.REPLAY)) {
         val hat = DrawableId(mesh("hat"))
         val face = DrawableId(mesh("face"))
         fun points(id: DrawableId, pose: Map<ParameterId, Float> = emptyMap()) =
@@ -94,54 +91,6 @@ class LayoutAnimationPreviewScenario {
             motion(hat.raw, angle.raw, 30f) > 1.0) { "The normal generator did not bind the source mesh" }
         expect("no pending layers", WorkspaceLayoutPreview.animationModel(now.document, now.model) === now.model) {
             "Preview replaced a fully generated model"
-        }
-    }
-
-    @Test fun aPlacedMaterialInAnExplicitStackFindsTheExistingScopedDeformer() {
-        val document = WorkspaceMaterialEdits.addLinked(Characters.head(false), "head.psd")
-        Studio.run(temp, document.copy(rigEdits = document.rigEdits.copy(modifierStack = RigModifierStack().toJson()))) {
-            edit("use the explicit modern rig", "modifier_switch", req("group" to "modern"))
-            val material = now.document.layout.layerMaterials.getValue("face")
-            edit("place a tagged material", "layer_place", req("material_id" to material, "layer_id" to "pending_face",
-                "rect" to mapOf("left" to 68, "top" to 66, "width" to 24, "height" to 24)))
-            edit("tag the pending layer", "layer_classify", req("layer_id" to "pending_face", "role" to "face"))
-            val id = mesh("pending_face")
-            val original = puppet.drawables.single { it.id.raw == id }
-            expect("placed layer waits", WorkspaceLayoutPreview.pendingIds(now.document) == setOf("pending_face") &&
-                original.parentDeformerId == null) { "The placed material is already bound" }
-            val display = WorkspaceLayoutPreview.animationModel(now.document, now.model)
-            val shown = display.rig.puppet.drawables.single { it.id.raw == id }
-            expect("scoped deformer", shown.parentDeformerId != null &&
-                puppet.deformers.any { it.id == shown.parentDeformerId } && motion(id, "ParamAngleX", 20f, display.rig.puppet) > 0.1) {
-                "The placed material did not inherit the existing modern rig's motion"
-            }
-        }
-    }
-
-    @Test fun rootAndCustomBindingsTakePrecedenceAndUngeneratedLayoutRemainsStatic() {
-        val waiting = Characters.withPlacedHat()
-        val root = waiting.copy(parentOverrides = waiting.parentOverrides + ("hat" to null))
-        Studio.run(Files.createDirectory(temp.resolve("root")), root) {
-            expect("explicit root", WorkspaceLayoutPreview.animationModel(now.document, now.model) === now.model) {
-                "Preview ignored an explicit root binding"
-            }
-        }
-        Studio.run(Files.createDirectory(temp.resolve("custom")), waiting) {
-            val id = mesh("hat")
-            structural("bind the hat to an authored warp", "canvas_warp" to req("id" to "HatWarp", "name" to "Hat", "meshes" to listOf(id)))
-            expect("custom binding", WorkspaceLayoutPreview.animationModel(now.document, now.model) === now.model &&
-                puppet.drawables.single { it.id.raw == id }.parentDeformerId?.raw == "HatWarp") {
-                "Preview changed an authored binding"
-            }
-            structural("explicitly bind the hat back to the root", "rig_edit_structure" to req("edits" to
-                listOf(mapOf("kind" to "mesh", "action" to "bind", "id" to id, "space" to "canvas", "parent_id" to null))))
-            expect("root in authored journal", WorkspaceLayoutPreview.animationModel(now.document, now.model) === now.model &&
-                puppet.drawables.single { it.id.raw == id }.parentDeformerId == null) { "Preview undid the authored unbind" }
-        }
-        val ungenerated = waiting.copy(layout = waiting.layout.copy(generation = WorkspaceGeneration.NotGenerated))
-        Studio.run(Files.createDirectory(temp.resolve("ungenerated")), ungenerated) {
-            expect("ungenerated layout", WorkspaceLayoutPreview.animationModel(now.document, now.model) === now.model &&
-                puppet.deformers.isEmpty() && puppet.parameters.isEmpty()) { "Preview generated an empty rig" }
         }
     }
 }

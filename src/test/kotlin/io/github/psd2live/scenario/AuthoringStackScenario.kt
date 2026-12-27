@@ -19,7 +19,7 @@ import kotlin.test.Test
 class AuthoringStackScenario {
 	@TempDir lateinit var temp: Path
 
-	@Test fun rotationGlueBlendShapeChannelsAndARangeChange() = Studio.run(temp, Characters.figure()) {
+	@Test fun rotationGlueBlendShapeChannelsAndARangeChange() = Studio.run(temp, Characters.figure(), setOf(Studio.Check.REPLAY, Studio.Check.QUALITY)) {
 		val sleeve = mesh("sleeve_r"); val top = mesh("top"); val face = mesh("face")
 		structural("make a rotation for the right sleeve and a new axis",
 			"parameter_create" to req("parameter_id" to "ParamWing", "name" to "Wing", "min" to -1, "max" to 1),

@@ -20,11 +20,11 @@ class MeshPointEditingScenario {
     @TempDir lateinit var temp: Path
 
     @Test fun dragAndMergeTheGeneratedSurfaceWithPaintedWeightsThenReopen() = Studio.run(temp, checks = emptySet()) {
-        val psd = Characters.figurePsd(temp)
+        val psd = Characters.headPsd(temp)
         step("fresh PSD with a live scaffold") {
             WorkspaceSourceImporter(runtime).importPsd(psd, null, runtime.state.value.state, modifiers = WorkspaceInitialModifiers.RECOMMENDED)
         }
-        val source = now.document.source.layers.single { it.name == "front_hair" }
+        val source = now.document.source.layers.single { it.name == "hair" }
         val id = DrawableId(mesh(source.id.raw))
         fun target() = puppet.drawables.single { it.id == id }
         fun mesh() = requireNotNull(target().mesh)

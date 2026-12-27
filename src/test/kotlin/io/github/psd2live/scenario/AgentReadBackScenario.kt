@@ -19,9 +19,8 @@ import java.nio.file.Path
 import kotlin.test.*
 
 /**
- * What an agent writes it can read back through MCP: a parameter's repeat flag, the editor data that names a converted
- * parameter (saved poses, the authored pose, timeline bookmarks - forwards on the conversion and back on its undo) and
- * the mesh topology canvas_topology names by index, with the vertices add_points creates.
+ * What an agent writes it can read back through MCP: parameter flags, converted-parameter editor data (forward & undo),
+ * mesh topology indices with `add_points`, structured error codes, hit areas, guides, reference drops, and expression preview.
  */
 @org.junit.jupiter.api.Tag("integration")
 class AgentReadBackScenario {
@@ -70,38 +69,34 @@ class AgentReadBackScenario {
 		}
 	}
 
-	@Test fun aRepeatingParameterReadsBackAsRepeating() = agent {
-		edit("parameter_create", "parameter_id" to "ParamWheel", "name" to "Wheel", "min" to 0, "max" to 360, "default" to 0, "repeat" to true)
+	@Test fun parametersConversionsTopologyAndRefusalsReadBackOverMcp() = agent {
+		// Repeating parameter flag reads back in inspect and overview.
+		val created = edit("parameter_create", "parameter_id" to "ParamWheel", "name" to "Wheel", "min" to 0, "max" to 360, "default" to 0, "repeat" to true)
+		val node = created.getValue("history_node_id").jsonPrimitive.content
 		val listed = call("workspace_inspect", req("scope" to "parameters", "query" to "ParamWheel")).getValue("items").jsonArray
 		assertEquals(true, listed.single { it.jsonObject["id"]?.jsonPrimitive?.content == "ParamWheel" }.jsonObject["repeat"]?.jsonPrimitive?.boolean)
 		val overview = call("workspace_overview", req()).getValue("parameters").jsonObject.getValue("items").jsonArray
 		assertEquals(true, overview.single { it.jsonObject["id"]?.jsonPrimitive?.content == "ParamWheel" }.jsonObject["repeat"]?.jsonPrimitive?.boolean)
 		edit("parameter_update", "parameter_id" to "ParamWheel", "repeat" to false)
 		assertFalse(host.captureQueries().snapshot().parameters.single { it.id == "ParamWheel" }.repeat)
-	}
 
-	@Test fun editorDataFollowsAConvertedParameterAndItsUndo() = agent {
-		val created = edit("parameter_create", "parameter_id" to "ParamWheel", "name" to "Wheel", "min" to 0, "max" to 360, "default" to 0)
-		val node = created.getValue("history_node_id").jsonPrimitive.content
+		// Editor data follows a converted parameter and its undo.
 		edit("snapshot_create", "name" to "Turned", "values" to mapOf("ParamWheel" to 90))
 		edit("preview_set", "values" to mapOf("ParamWheel" to 45))
 		edit("timeline_bookmark_set", "parameter" to "ParamWheel", "bookmarked" to true)
-
 		edit("object_convert_id", "renames" to listOf(mapOf("target" to "parameter:ParamWheel", "id" to "ParamSpin")))
 		fun saved() = host.savedProjectData().data
-		assertEquals(mapOf(ParameterId("ParamSpin") to 90f), saved().parameterSnapshots.single().values, "the saved pose kept the old ID")
-		assertEquals(listOf("ParamSpin"), saved().timelineAids.bookmarks, "the bookmark kept the old ID")
+		assertEquals(mapOf(ParameterId("ParamSpin") to 90f), saved().parameterSnapshots.single().values)
+		assertEquals(listOf("ParamSpin"), saved().timelineAids.bookmarks)
 		suspend fun authored(id: String): Float? = call("workspace_inspect", req("scope" to "preview")).getValue("preview").jsonObject
 			.getValue("values").jsonObject[id]?.jsonPrimitive?.float
-		assertEquals(45f, authored("ParamSpin"), "the authored pose lost the converted parameter's value")
-
+		assertEquals(45f, authored("ParamSpin"))
 		edit("history_checkout", "node_id" to node)
-		assertEquals(mapOf(ParameterId("ParamWheel") to 90f), saved().parameterSnapshots.single().values, "undoing the conversion left the saved pose on the new ID")
+		assertEquals(mapOf(ParameterId("ParamWheel") to 90f), saved().parameterSnapshots.single().values)
 		assertEquals(listOf("ParamWheel"), saved().timelineAids.bookmarks)
-		assertEquals(45f, authored("ParamWheel"), "undoing the conversion lost the authored value")
-	}
+		assertEquals(45f, authored("ParamWheel"))
 
-	@Test fun anAgentReadsTheIndicesItAddsPointsBy() = agent {
+		// Mesh topology indices match add_points.
 		val puppet = assertNotNull(host.captureQueries().currentPuppet())
 		val drawable = puppet.drawables.first { it.mesh != null }
 		val target = "mesh:${drawable.id.raw}"
@@ -116,7 +111,6 @@ class AgentReadBackScenario {
 		val y = corners.map { vertices.getValue(it).second }.average().toFloat()
 		val outline = call("mesh_get_topology", req("target" to target, "section" to "outline"))
 		assertTrue(outline.getValue("outline_edge_count").jsonPrimitive.int > 0)
-
 		val added = edit("canvas_topology", "id" to drawable.id.raw, "action" to "add_points", "vertices" to emptyList<Int>(),
 			"anchors" to listOf(mapOf("x" to x, "y" to y)))
 		val made = added.getValue("new_vertices").jsonArray.map { it.jsonPrimitive.int }
@@ -125,9 +119,8 @@ class AgentReadBackScenario {
 		assertEquals(count + 1, after.getValue("vertex_count").jsonPrimitive.int)
 		val point = after.getValue("items").jsonArray.single().jsonArray
 		assertEquals(x, point[1].jsonPrimitive.float, 1e-3f); assertEquals(y, point[2].jsonPrimitive.float, 1e-3f)
-	}
 
-	@Test fun refusalsSayWhatKindTheyAre() = agent {
+		// Structured refusal categories (single call and batch job).
 		edit("parameter_create", "parameter_id" to "ParamA", "name" to "A")
 		edit("parameter_create", "parameter_id" to "ParamB", "name" to "B")
 		val taken = refused("object_convert_id", "renames" to listOf(mapOf("target" to "parameter:ParamA", "id" to "ParamB")))
@@ -135,14 +128,13 @@ class AgentReadBackScenario {
 		assertEquals("parameter:ParamA", taken["target"]?.jsonPrimitive?.content)
 		val missing = refused("parameter_update", "parameter_id" to "ParamGone", "name" to "Gone")
 		assertEquals("not_found", missing.getValue("code").jsonPrimitive.content, "$missing")
-		// A batch is a job: its terminal error carries the member's category.
 		val job = call("workspace_apply_edits", req("state" to state(), "edits" to listOf(mapOf("operation" to "hit_area_delete", "request" to mapOf("id" to "HitAreaNone")))))
 		val batch = job["error"]?.jsonObject ?: call("job_wait", req("id" to job.getValue("id").jsonPrimitive.content, "timeout_ms" to 20000)).getValue("error").jsonObject
 		assertEquals("not_found", batch.getValue("code").jsonPrimitive.content, "$batch")
 		assertEquals(0, batch["edit_index"]?.jsonPrimitive?.int)
 	}
 
-	@Test fun noChangeAndTouchedAreasReadBack() = agent {
+	@Test fun noOpTopologyHitAreasGuidesReferencesAndExpressionPreviewReadBack() = agent {
 		val drawable = assertNotNull(host.captureQueries().currentPuppet()).drawables.first { it.mesh != null }
 		val first = edit("canvas_topology", "id" to drawable.id.raw, "action" to "retriangulate")
 		val again = edit("canvas_topology", "id" to drawable.id.raw, "action" to "retriangulate")
@@ -156,9 +148,7 @@ class AgentReadBackScenario {
 		assertNotNull(call("hit_area_list", req())["project_id"])
 		val unknown = refused("hit_area_test", "x" to 32, "y" to 32, "pose" to mapOf("ParamNone" to 1), query = true)
 		assertEquals("invalid_argument", unknown.getValue("code").jsonPrimitive.content, "$unknown")
-	}
 
-	@Test fun guidesReferenceDropsAndExpressionPreviewTakeOneCall() = agent {
 		val set = edit("canvas_guides_set", "guides" to listOf(mapOf("axis" to "x", "position" to 32), mapOf("id" to "guide_4", "axis" to "y", "position" to 10)))
 		assertEquals(listOf("guide_5", "guide_4"), set.getValue("guides").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content })
 		val read = call("canvas_guides_get", req()).getValue("guides").jsonArray

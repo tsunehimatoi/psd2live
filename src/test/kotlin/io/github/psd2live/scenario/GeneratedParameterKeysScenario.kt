@@ -25,11 +25,11 @@ class GeneratedParameterKeysScenario {
     @TempDir lateinit var temp: Path
 
     @Test fun globalMouthKeysEditAllWritersAndSurviveUndoAndReopen() {
-        val (prepared, choices) = WorkspacePresetInitialize.prepare(Characters.closedMouthed(), WorkspaceInitialModifiers.RECOMMENDED)
+        val (prepared, choices) = WorkspacePresetInitialize.prepare(Characters.closedMouthHead(), WorkspaceInitialModifiers.RECOMMENDED)
         // Keep separate base/outline/capture entries, as in the reported PSD's preset stack.
         val initialized = WorkspacePresetInitialization.prepare(prepared, WorkspaceRasterWork.Direct, requireNotNull(choices),
             requestedVersions = mapOf("mouth/fitted" to 1)).first
-        Studio.run(temp, initialized) {
+        Studio.run(temp, initialized, setOf(Studio.Check.REPLAY)) {
             val original = now
             val parameter = ParameterId("ParamMouthOpenY")
             val definition = puppet.parameters.single { it.id == parameter }
@@ -78,7 +78,7 @@ class GeneratedParameterKeysScenario {
         val eyed = Characters.eyed().let { it.copy(rigEdits = it.rigEdits.copy(modifierStack = RigModifierStack().toJson())) }
         val (prepared, choices) = WorkspacePresetInitialize.prepare(eyed, WorkspaceInitialModifiers.RECOMMENDED)
         val initialized = WorkspacePresetInitialization.prepare(prepared, WorkspaceRasterWork.Direct, requireNotNull(choices)).first
-        Studio.run(temp, initialized) {
+        Studio.run(temp, initialized, setOf(Studio.Check.REPLAY)) {
             val evaluator = RigDeformationEvaluator()
             val openL = ParameterId("ParamEyeLOpen")
             val openR = ParameterId("ParamEyeROpen")

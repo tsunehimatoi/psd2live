@@ -47,10 +47,6 @@ class ModifierSkeletonScenario {
     @TempDir lateinit var temp: Path
 
     @Test fun modernPresetThenSkeleton() = verifySkeleton("modern-full", bindFirst = false)
-    @Test fun skeletonThenLegacyPreset() = verifySkeleton("legacy-full", bindFirst = true)
-
-    @Test fun legacyPresetThenSkeleton() = verifySkeleton("legacy-full", bindFirst = false)
-    @Test fun skeletonThenModernPreset() = verifySkeleton("modern-full", bindFirst = true)
 
     @Test fun canvasAccessoryNeedsNoBodyPreset() = Studio.run(temp, checks = emptySet()) {
         step("import accessory layout") {

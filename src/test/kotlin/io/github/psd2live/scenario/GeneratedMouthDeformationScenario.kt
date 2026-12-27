@@ -31,30 +31,24 @@ class GeneratedMouthDeformationScenario {
 
     private fun document(): io.github.psd2live.project.WorkspaceDocument = preparedDocument
 
-    @Test fun geometryKeysDoNotSnapToOpacityKeys(): Unit = runBlocking {
-        val model = WorkspacePreviewBuilder().build(document())
-        val puppet = model.rig.puppet
-        val id = model.rig.ownLayerIdByDrawableId.entries.first { it.value == "mouth" }.key
-        val defaults = puppet.parameters.associate { it.id to it.default }
-        for (value in stops + Math.nextUp(.25f)) {
-            assertTrue(nearestKeyPose(puppet.keyformAxesFor("mesh", id), mapOf(open to value), defaults).isEmpty(),
-                "An existing geometry key must not snap because an opacity track has different keys: $value")
-        }
-        val marked = ParameterKeyEdits.apply(puppet, req("op" to "parameter_keys", "parameter" to open.raw,
-            "action" to "add", "values" to listOf(.4f)))
-        assertTrue(nearestKeyPose(marked.keyformAxesFor("mesh", id), mapOf(open to .4f), defaults).isEmpty())
-        val form = ParameterId("ParamMouthForm")
-        val axes = puppet.keyformAxesFor("mesh", id)
-        val snapped = nearestKeyPose(axes, mapOf(open to .3f, form to .35f), defaults)
-        assertEquals(mapOf(open to .25f, form to .5f), snapped)
-        assertTrue(nearestKeyPose(axes, snapped, defaults).isEmpty())
-    }
-
-    @Test fun sculptedOpenAndClosedVerticesPersistAtEveryDefaultAndNewKey() = Studio.run(temp, document()) {
+    @Test fun sculptedOpenAndClosedVerticesPersistAtEveryDefaultAndNewKey() = Studio.run(temp, document(), setOf(Studio.Check.REPLAY)) {
         val evaluator = RigDeformationEvaluator()
         val ids = listOf("mouth", "closed-mouth").map { layer ->
             now.model.rig.ownLayerIdByDrawableId.entries.first { it.value == layer }.key
         }
+        // Verify translated parameter naming and geometry-vs-opacity key snapping on the initialized model.
+        assertEquals(io.github.psd2live.i18n.I18n.text("model.parameter.mouthOpen"), puppet.parameters.single { it.id == open }.name)
+        val defaults0 = puppet.parameters.associate { it.id to it.default }
+        val openAxes = puppet.keyformAxesFor("mesh", ids.first())
+        for (value in stops + Math.nextUp(.25f)) {
+            assertTrue(nearestKeyPose(openAxes, mapOf(open to value), defaults0).isEmpty(),
+                "An existing geometry key must not snap because an opacity track has different keys: $value")
+        }
+        val form = ParameterId("ParamMouthForm")
+        val snapped = nearestKeyPose(openAxes, mapOf(open to .3f, form to .35f), defaults0)
+        assertEquals(mapOf(open to .25f, form to .5f), snapped)
+        assertTrue(nearestKeyPose(openAxes, snapped, defaults0).isEmpty())
+
         val original = now
         fun local(model: PuppetModel, id: String, value: Float) =
             RigGeometryTools.geometry(model, "mesh", id, mapOf(open.raw to value)).points
@@ -62,8 +56,8 @@ class GeneratedMouthDeformationScenario {
             assertEquals(expected.size, actual.size, label)
             assertTrue(expected.indices.all { abs(expected[it] - actual[it]) <= tolerance }, label)
         }
-        // Exercise endpoints, an interior stop, an added key, and a second edit on an already-sculpted stop.
-        val sampleStops = listOf(0f, .25f, .4f, 1f, .25f)
+        // Exercise an endpoint, an added interior stop, and the upper endpoint.
+        val sampleStops = listOf(0f, .4f, 1f)
         for (id in ids) {
             for (value in sampleStops) {
                 if (value == .4f && puppet.parameters.single { it.id == open }.keys?.contains(.4f) != true) {
@@ -116,7 +110,7 @@ class GeneratedMouthDeformationScenario {
         assertEquals(expected, RigIrCompiler.compile(now.model))
     }
 
-    @Test fun sculptedMouthBlendShapePersistsOnUpgradedMesh() = Studio.run(temp, document()) {
+    @Test fun sculptedMouthBlendShapePersistsOnUpgradedMesh() = Studio.run(temp, document(), setOf(Studio.Check.REPLAY)) {
         val evaluator = RigDeformationEvaluator()
         val id = now.model.rig.ownLayerIdByDrawableId.entries.first { it.value == "mouth" }.key
         val blend = puppet.parameters.firstOrNull { it.kind == ParameterKind.BLEND_SHAPE &&

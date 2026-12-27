@@ -160,15 +160,20 @@ internal object Characters {
 	/** Compact 128² face + open/closed mouth drawings, without unrelated body/hair layers. */
 	fun closedMouthHead(): WorkspaceDocument = closedMouthHeadCached
 
+	private val headCache = java.util.concurrent.ConcurrentHashMap<Pair<Boolean, Boolean>, WorkspaceDocument>()
+
 	/**
 	 * A 64² head: back hair and a face. The smallest document the hair generators and simulation presets act on; its
 	 * hair keeps the one sway warp of the front and back hair ([hairChains] gives it chains instead).
 	 */
-	fun head(physics: Boolean = true, hairChains: Boolean = false): WorkspaceDocument = document(64, 64, listOf(
-		Part("hair", 0, SemanticTag.BACK_HAIR, Side.NONE, box(16, 8, 48, 56)),
-		Part("face", 1, SemanticTag.FACE, Side.NONE, box(20, 12, 44, 36)),
-	), PipelineConfig(atlasSize = 256, generatePhysics = physics, exportMoc3 = false,
-		recipe = if (hairChains) RigRecipe.Modern else RigRecipe(true, bases = mapOf("hair" to BaseChoice("hair/legacy")))))
+	fun head(physics: Boolean = true, hairChains: Boolean = false): WorkspaceDocument =
+		headCache.computeIfAbsent(physics to hairChains) {
+			document(64, 64, listOf(
+				Part("hair", 0, SemanticTag.BACK_HAIR, Side.NONE, box(16, 8, 48, 56)),
+				Part("face", 1, SemanticTag.FACE, Side.NONE, box(20, 12, 44, 36)),
+			), PipelineConfig(atlasSize = 256, generatePhysics = physics, exportMoc3 = false,
+				recipe = if (hairChains) RigRecipe.Modern else RigRecipe(true, bases = mapOf("hair" to BaseChoice("hair/legacy")))))
+		}
 
 	/** A 1200² canvas holding one 1100×1000 top: a part larger than a million square pixels (issue #56). */
 	fun largePart(): WorkspaceDocument = document(1200, 1200, listOf(
@@ -193,14 +198,19 @@ internal object Characters {
 	fun headPsd(directory: Path): Path =
 		directory.resolve("head.psd").also { Files.write(it, headPsdBytes) }
 
+	private val eyesPsdCache = java.util.concurrent.ConcurrentHashMap<Float, ByteArray>()
+
 	/** [figure] at [scale] with both eyes on one layer, two islands a mesh split offers to separate. */
 	fun eyesPsd(directory: Path, scale: Float = 1f): Path {
-		fun ellipse(cx: Int, cy: Int, rx: Int, ry: Int) = Characters.ellipse((cx * scale).toInt(), (cy * scale).toInt(), (rx * scale).toInt(), (ry * scale).toInt())
-		val left = ellipse(195, 68, 9, 6); val right = ellipse(225, 68, 9, 6)
-		val size = (420 * scale).toInt()
-		val source = document(size, size, figureParts(scale) + Part("eyes", 9, SemanticTag.EYEWHITE, Side.NONE) { x, y -> left(x, y) || right(x, y) },
-			PipelineConfig(atlasSize = 512, generatePhysics = false, exportMoc3 = false)).source
-		return directory.resolve("eyes.psd").also { Files.write(it, PsdWriter.write(source.widthPx, source.heightPx, source.layers, source.groups)) }
+		val bytes = eyesPsdCache.computeIfAbsent(scale) {
+			fun ellipse(cx: Int, cy: Int, rx: Int, ry: Int) = Characters.ellipse((cx * scale).toInt(), (cy * scale).toInt(), (rx * scale).toInt(), (ry * scale).toInt())
+			val left = ellipse(195, 68, 9, 6); val right = ellipse(225, 68, 9, 6)
+			val size = (420 * scale).toInt()
+			val source = document(size, size, figureParts(scale) + Part("eyes", 9, SemanticTag.EYEWHITE, Side.NONE) { x, y -> left(x, y) || right(x, y) },
+				PipelineConfig(atlasSize = 512, generatePhysics = false, exportMoc3 = false)).source
+			PsdWriter.write(source.widthPx, source.heightPx, source.layers, source.groups)
+		}
+		return directory.resolve("eyes.psd").also { Files.write(it, bytes) }
 	}
 
 	private val mouthPsdBytes by lazy {
@@ -228,17 +238,19 @@ internal object Characters {
 		return directory.resolve(name).also { Files.write(it, PngCodec.write(RasterImage(size, size, rgba))) }
 	}
 
+	private val withPlacedHatCached by lazy {
+		val figure = figure()
+		val hat = Part("hat", 9, SemanticTag.HEADWEAR, Side.NONE, box(170, 2, 250, 30))
+		val source = WorkspaceSourceArt(420, 420, figure.source.layers + layer(hat, 420, 420), figure.source.groups)
+		figure.copy(source = source, layerOverrides = figure.layerOverrides + ("hat" to LayerClassificationOverride(tag = hat.tag, side = hat.side)),
+			layout = WorkspaceLayout(generation = WorkspaceGeneration(pendingLayerIds = setOf("hat"))))
+	}
+
 	/**
 	 * [figure] with a hat placed over the hair since the rig was generated ([WorkspaceGeneration.pendingLayerIds]): the
 	 * generators have not read it yet.
 	 */
-	fun withPlacedHat(): WorkspaceDocument {
-		val figure = figure()
-		val hat = Part("hat", 9, SemanticTag.HEADWEAR, Side.NONE, box(170, 2, 250, 30))
-		val source = WorkspaceSourceArt(420, 420, figure.source.layers + layer(hat, 420, 420), figure.source.groups)
-		return figure.copy(source = source, layerOverrides = figure.layerOverrides + ("hat" to LayerClassificationOverride(tag = hat.tag, side = hat.side)),
-			layout = WorkspaceLayout(generation = WorkspaceGeneration(pendingLayerIds = setOf("hat"))))
-	}
+	fun withPlacedHat(): WorkspaceDocument = withPlacedHatCached
 
 	private class Part(val id: String, val order: Int, val tag: SemanticTag, val side: Side, val inside: (Int, Int) -> Boolean)
 

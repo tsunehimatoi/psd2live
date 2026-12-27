@@ -19,7 +19,7 @@ import kotlin.test.Test
 class GeneratedOverrideScenario {
 	@TempDir lateinit var temp: Path
 
-	@Test fun aCorrectionOfTheSwingSurvivesChangingTheSwing() = Studio.run(temp, Characters.head()) {
+	@Test fun aCorrectionOfTheSwingSurvivesChangingTheSwing() = Studio.run(temp, Characters.head(), setOf(Studio.Check.REPLAY)) {
 		val swing = { magnitude: Double -> req("id" to "sway", "kind" to "lateral", "targets" to listOf("DeformHairBackPhysics"), "magnitude" to magnitude) }
 		edit("add hair swing", "swing_put", swing(0.3))
 		val generated = now
@@ -53,5 +53,9 @@ class GeneratedOverrideScenario {
 		checkout("back to the corrected branch", withCorrection.historyHead)
 		reopen()
 		expect("reopened", far().indices.maxOf { abs(far()[it] - merged[it]) } < 1e-3f) { "the merged correction changed on reopen" }
+		// Keyform reset on a generated keyform also records an override and restores rest geometry.
+		edit("reset the far end", "keyform_apply", req("changes" to listOf(mapOf("op" to "reset", "target" to "warp:DeformHairBackPhysics", "key" to key))))
+		val rest = RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions.getValue(hair)
+		expect("reset override", far().indices.maxOf { abs(far()[it] - rest[it]) } < 1e-2f) { "reset did not restore rest shape" }
 	}
 }

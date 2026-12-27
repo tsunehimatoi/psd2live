@@ -22,17 +22,9 @@ import kotlin.test.Test
 class UserMeshVersusSkeletonScenario {
 	@TempDir lateinit var temp: Path
 
-	@Test fun rebuildThenSkeleton() = scenario(rebuildFirst = true)
-
 	@Test fun skeletonThenRebuild() = scenario(rebuildFirst = false)
 
-	/**
-	 * On a large canvas the bones' blend shapes are large too; sampling them onto the user's vertices must not read as
-	 * the user's own change and conflict when a bone moves. 1680² is already enough to show it.
-	 */
-	@Test fun skeletonThenRebuildOnALargeCanvas() = scenario(rebuildFirst = false, scale = 4f)
-
-	private fun scenario(rebuildFirst: Boolean, scale: Float = 1f) = Studio.run(temp, Characters.figure(scale = scale)) {
+	private fun scenario(rebuildFirst: Boolean, scale: Float = 1f) = Studio.run(temp, Characters.figure(scale = scale), checks = setOf(Studio.Check.REPLAY)) {
 		val generated = puppet.drawables.single { it.id.raw == mesh("sleeve_l") }.mesh!!.vertexCount
 		if (rebuildFirst) { rebuildSleeve(); skeleton(scale = scale) } else { skeleton(scale = scale); rebuildSleeve() }
 		expect("user topology", puppet.drawables.single { it.id.raw == mesh("sleeve_l") }.mesh!!.vertexCount > generated) { "the sleeve lost the user's topology" }

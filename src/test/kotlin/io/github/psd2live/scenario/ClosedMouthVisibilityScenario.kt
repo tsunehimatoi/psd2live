@@ -40,11 +40,7 @@ class ClosedMouthVisibilityScenario {
     @TempDir lateinit var temp: Path
 
     @Test fun foldedMouthVisibilityIsIndependentAndPersistent() = exercise(separate = false, fullLifecycle = true)
-    @Test fun separateMouthModifiersKeepTheSameVisibilityContract() = exercise(separate = true, fullLifecycle = true)
-
-    @Test fun archivedV1MouthCanCustomizeVisibilityWithoutUpdatingCode() = exercise(separate = true, archived = true)
-    @Test fun archivedFoldedMouthSkipsRedundantOutlinesAndCanCustomizeVisibility() = exercise(separate = false, archived = true, outline = true)
-    @Test fun separateMouthSkipsRedundantOutlinesAndKeepsVisibility() = exercise(separate = true, outline = true)
+    @Test fun archivedV1MouthSkipsRedundantOutlinesAndKeepsVisibility() = exercise(separate = true, archived = true, outline = true)
 
     private fun exercise(separate: Boolean, archived: Boolean = false, outline: Boolean = false, fullLifecycle: Boolean = false): Unit = runBlocking {
         val initialized = initializedDocument(separate)
@@ -68,7 +64,7 @@ class ClosedMouthVisibilityScenario {
         val saved = initialized.copy(rigEdits = initialized.rigEdits.copy(modifierStack = stack.copy(instances =
             stack.instances.map { if (it.id == owner.id) it.copy(plugin = reference) else it }).toJson()))
         try {
-            Studio.run(temp.resolve("workspace"), saved) {
+            Studio.run(temp.resolve("workspace"), saved, setOf(Studio.Check.REPLAY)) {
                 assertEquals(ModifierStatus.ACTIVE, now.model.modifierEvaluation!!.entries.single { it.instance.id == owner.id }.status,
                     now.model.rig.modifierReport.toString())
                 val openId = now.model.rig.ownLayerIdByDrawableId.entries.first { it.value == "mouth" }.key

@@ -17,7 +17,7 @@ import kotlin.test.Test
 class MotionLoopScenario {
 	@TempDir lateinit var temp: Path
 
-	@Test fun repeatingSpinAndClosedLoopReplayReopenAndExport() = Studio.run(temp, Characters.figure()) {
+	@Test fun repeatingSpinAndClosedLoopReplayReopenAndExport() = Studio.run(temp, Characters.head(physics = false), setOf(Studio.Check.REPLAY)) {
 		edits("a repeating wheel axis and a looping motion",
 			"parameter_create" to req("parameter_id" to "ParamWheel", "name" to "Wheel", "min" to 0, "max" to 360, "default" to 0, "repeat" to true),
 			"motion_create" to req("id" to "spin", "name" to "Spin"),

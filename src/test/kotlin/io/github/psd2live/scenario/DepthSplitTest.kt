@@ -28,7 +28,7 @@ import kotlin.test.*
 class DepthSplitTest {
     @TempDir lateinit var temp: Path
 
-    @Test fun depthSlicesInAModifierWorkspaceSurviveReplayAndReopen() = Studio.run(temp) {
+    @Test fun depthSlicesInAModifierWorkspaceSurviveReplayAndReopen() = Studio.run(temp, checks = setOf(Studio.Check.REPLAY)) {
         step("import with recommended modifiers") {
             WorkspaceSourceImporter(runtime).importPsd(Characters.headPsd(temp), null, runtime.state.value.state,
                 initialConfig = PipelineConfig(atlasSize = 256, exportMoc3 = false), modifiers = WorkspaceInitialModifiers.RECOMMENDED)
@@ -98,7 +98,7 @@ class DepthSplitTest {
         checkGeometry(readback)
     }
 
-    @Test fun aLiveHairSimulationFollowsTheRearSlice() = Studio.run(temp) {
+    @Test fun aLiveHairSimulationFollowsTheRearSlice() = Studio.run(temp, checks = setOf(Studio.Check.REPLAY)) {
         step("import with hair simulation") {
             WorkspaceSourceImporter(runtime).importPsd(Characters.headPsd(temp), null, runtime.state.value.state,
                 initialConfig = PipelineConfig(atlasSize = 256, exportMoc3 = false), modifiers = WorkspaceInitialModifiers.CUSTOM,

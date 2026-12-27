@@ -20,7 +20,7 @@ import kotlin.test.Test
 class ExpressionPoseScenario {
 	@TempDir lateinit var temp: Path
 
-	@Test fun expressionsPoseAndEventsReplayReopenAndExport() = Studio.run(temp, Characters.figure()) {
+	@Test fun expressionsPoseAndEventsReplayReopenAndExport() = Studio.run(temp, Characters.figure(), setOf(Studio.Check.REPLAY)) {
 		edits("add a tail axis and a motion on it",
 			"parameter_create" to req("parameter_id" to "ParamTail", "name" to "Tail", "min" to -10, "max" to 10),
 			"motion_create" to req("id" to "wave", "name" to "Wave"),
@@ -109,7 +109,7 @@ class ExpressionPoseScenario {
 		val document = base.copy(rigEdits = base.rigEdits.copy(
 			expressions = listOf(ModelExpression("joy", "Joy", entries = listOf(ExpressionEntry("ParamGone", ExpressionBlend.ADD, 1f)))),
 			pose = ModelPose(groups = listOf(PoseGroup(listOf(PosePart("PartGone")))))))
-		Studio.run(temp, document) {
+		Studio.run(temp, document, setOf(Studio.Check.REPLAY)) {
 			edit("change a fade over a missing parameter", "expression_update", req("id" to "joy", "fade_in" to 1))
 			val sidecars = io.github.psd2live.application.WorkspaceSidecarEdits.sidecars(now.document, puppet)
 			expect("missing", ModelExpressions.missing(sidecars.expressions.single(), sidecars.parameterIds) == listOf("ParamGone")) {

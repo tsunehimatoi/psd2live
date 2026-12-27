@@ -25,7 +25,7 @@ class ModifierGeometryGestureTest {
             vm.setStateForTest(vm.state.value.copy(atlasSize = 256, exportMoc3 = false, generatePhysics = false))
             DesktopWorkspace(vm, temp.resolve("skeleton-store")).use { workspace ->
                 vm.attachWorkspace(workspace)
-                workspace.importPsd(Characters.figurePsd(temp).toString(), true, WorkspaceInitialModifiers.EMPTY)
+                workspace.importPsd(Characters.headPsd(temp).toString(), true, WorkspaceInitialModifiers.EMPTY)
                 workspace.applyDocumentEdits(requireNotNull(workspace.stateToken()), "Skeleton", listOf(
                     io.github.psd2live.application.WorkspaceDocumentOperation("skeleton_put", buildJsonObject {
                         put("spec", SkeletonSpec(bones = listOf(SkeletonBone("arm", "Arm", null, BoneRole.FOREARM, Side.LEFT,
