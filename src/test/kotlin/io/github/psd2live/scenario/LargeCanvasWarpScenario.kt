@@ -11,6 +11,7 @@ import kotlin.test.Test
  * pixels (issue #56). The mesh moves into the warp's 0..1 square, so every triangle shrinks by the part's area; the
  * safety gate read that change of space as degenerate triangles and refused the warp.
  */
+@org.junit.jupiter.api.Tag("integration")
 class LargeCanvasWarpScenario {
 	@TempDir lateinit var temp: Path
 
@@ -30,6 +31,7 @@ class LargeCanvasWarpScenario {
  * still collapses the triangles between the halves. The gate's affine check must allow for the rounding of points
  * in the thousands.
  */
+@org.junit.jupiter.api.Tag("integration")
 class LargeCanvasSqueezeScenario {
 	@TempDir lateinit var temp: Path
 

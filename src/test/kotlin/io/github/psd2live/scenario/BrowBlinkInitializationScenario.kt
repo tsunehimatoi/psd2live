@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class BrowBlinkInitializationScenario {
     @TempDir lateinit var temp: Path
 

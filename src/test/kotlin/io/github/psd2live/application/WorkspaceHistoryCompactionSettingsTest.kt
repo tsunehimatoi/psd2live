@@ -9,6 +9,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceHistoryCompactionSettingsTest {
 	@Test
 	fun defaultsAndThresholdEvaluationBehaveCorrectly() {

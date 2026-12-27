@@ -22,6 +22,7 @@ import java.util.Base64
 import javax.imageio.ImageIO
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceAssetBridgeOpsTest {
     @TempDir lateinit var temp: Path
 

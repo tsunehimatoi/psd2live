@@ -17,6 +17,7 @@ import java.util.jar.Attributes
 import java.util.jar.JarOutputStream
 import java.util.jar.Manifest
 
+@org.junit.jupiter.api.Tag("integration")
 class PluginDevScaffoldAndBuildTest {
     @TempDir
     lateinit var tempDir: Path

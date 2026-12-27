@@ -18,6 +18,7 @@ import kotlin.test.Test
  * component by component when the generator changes; channels the generator does not key stay ordinary journal edits.
  * No generator keys channels yet, so the swing's tint is put on the rig the way such a generator would leave it.
  */
+@org.junit.jupiter.api.Tag("integration")
 class GeneratedChannelOverrideScenario {
 	@TempDir lateinit var temp: Path
 

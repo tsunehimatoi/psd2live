@@ -10,6 +10,7 @@ import java.nio.file.Files
 import javax.imageio.ImageIO
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceDocumentBatchTest {
 
     private fun writePng(dir: java.nio.file.Path, name: String, width: Int = 64, height: Int = 64, color: Color = Color(0x55, 0x88, 0xCC, 0xFF)): String {

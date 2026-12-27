@@ -12,6 +12,7 @@ import kotlin.test.Test
  * the swing deflected, as the canvas shows it; the swing is later baked away and hair simulation applied. The stroke
  * replays on every rebuild (the pose it was made in names parameters that come and go), and its effect stays.
  */
+@org.junit.jupiter.api.Tag("integration")
 class PosedStrokeScenario {
 	@TempDir lateinit var temp: Path
 

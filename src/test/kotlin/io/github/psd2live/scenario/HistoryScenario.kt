@@ -14,6 +14,7 @@ import kotlin.test.Test
  * the old branch checked out again, a topology edit undone, and the whole tree saved and reopened. Every node shows
  * the same rig whichever way it is reached, and a cold build after reopening agrees with the live one.
  */
+@org.junit.jupiter.api.Tag("integration")
 class HistoryScenario {
 	@TempDir lateinit var temp: Path
 

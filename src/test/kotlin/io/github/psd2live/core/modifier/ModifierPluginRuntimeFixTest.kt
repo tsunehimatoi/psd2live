@@ -11,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class ModifierPluginRuntimeFixTest {
     @Test
     fun exactHistoricalBuiltinDefinitionPrecedesLegacyVersionMapping() {

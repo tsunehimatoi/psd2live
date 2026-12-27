@@ -15,6 +15,7 @@ import kotlin.test.assertTrue
 
 private val manifestTestJson = Json { ignoreUnknownKeys = true }
 
+@org.junit.jupiter.api.Tag("integration")
 class PartPluginsAndSimulationTest {
     @Test
     fun `face body and hair part plugins ship bundled manifests with explicit creates and modifies`() {

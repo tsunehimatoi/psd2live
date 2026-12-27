@@ -23,6 +23,7 @@ import kotlin.test.*
  * parameter (saved poses, the authored pose, timeline bookmarks - forwards on the conversion and back on its undo) and
  * the mesh topology canvas_topology names by index, with the vertices add_points creates.
  */
+@org.junit.jupiter.api.Tag("integration")
 class AgentReadBackScenario {
 	@TempDir lateinit var temp: Path
 

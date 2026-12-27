@@ -8,6 +8,7 @@ import io.github.psd2live.project.rawConfig
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspacePartInitializationTest {
     @Test fun initializationAcceptsLocalizedCreatureAndOutfitContexts(): Unit = kotlinx.coroutines.runBlocking {
         val artwork = Characters.withPlaceholders()

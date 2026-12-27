@@ -32,6 +32,7 @@ import kotlin.test.assertTrue
  * End-to-end integration test across the v3 storage engine, lossless legacy migrator,
  * MCP Git history layer, real [ProjectRepositoryHistoryStorageHook], and compaction threshold evaluation.
  */
+@org.junit.jupiter.api.Tag("integration")
 class ProjectV3EndToEndIntegrationTest {
 	@TempDir
 	lateinit var tempDir: Path

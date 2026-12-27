@@ -21,6 +21,7 @@ import io.github.psd2live.rig.model.VertexGroupKind
 import java.nio.file.Path
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspacePaintCommitTest {
     @TempDir lateinit var temp: Path
     private class Fixture(val builder: WorkspacePreviewBuilder, val runtime: WorkspaceRuntime<RigPreviewModel>) {

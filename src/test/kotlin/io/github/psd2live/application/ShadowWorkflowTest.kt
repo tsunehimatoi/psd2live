@@ -27,6 +27,7 @@ import java.nio.file.Path
 import java.util.prefs.Preferences
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class ShadowWorkflowTest {
     @TempDir lateinit var temp: Path
 

@@ -3,6 +3,7 @@ package io.github.psd2live.application
 import io.github.psd2live.document.PipelineConfig
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceLifecycleCoordinatorTest {
     private val original = WorkspaceDurableIdentity(null, PipelineConfig(), "output", emptyList(), emptyMap(), 0, emptyList())
 

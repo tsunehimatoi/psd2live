@@ -11,6 +11,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceDeformPrimitiveEditsTest {
     private fun quadMesh(x0: Float, y0: Float, x1: Float, y1: Float) = DrawableMesh(
         positions = floatArrayOf(x0, y0, x1, y0, x1, y1, x0, y1),

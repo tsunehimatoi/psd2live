@@ -18,6 +18,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspacePartitionModifierTest {
     private suspend fun characterWithModifierRewrittenEyelash(): Pair<WorkspaceDocument, RigPreviewModel> {
         data class Shape(val id: String, val tag: SemanticTag, val side: Side, val x: Int, val y: Int, val w: Int, val h: Int)

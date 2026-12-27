@@ -13,6 +13,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceRuntimeConcurrencyTest {
     @TempDir lateinit var directory: Path
 

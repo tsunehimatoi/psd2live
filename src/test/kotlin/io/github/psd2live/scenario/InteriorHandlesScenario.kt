@@ -21,6 +21,7 @@ import kotlin.test.*
  * mode switches to object mode, a handle drag commits one history step that undoes and redoes, and a press on another
  * object picks it as object mode does.
  */
+@org.junit.jupiter.api.Tag("integration")
 class InteriorHandlesScenario {
 	@TempDir lateinit var temp: Path
 

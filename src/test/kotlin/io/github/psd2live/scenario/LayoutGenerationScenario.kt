@@ -26,6 +26,7 @@ import java.nio.file.Files
  * one does; layers placed after it show as plain meshes until the next generation, which merges them in and keeps the
  * user's edits; a classification change waits for the next generation too.
  */
+@org.junit.jupiter.api.Tag("integration")
 class LayoutGenerationScenario {
 	@TempDir lateinit var temp: Path
 

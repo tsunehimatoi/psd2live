@@ -24,6 +24,7 @@ import java.nio.file.Path
 import javax.imageio.ImageIO
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class IdReferenceMigrationTest {
     @TempDir lateinit var temp: Path
 

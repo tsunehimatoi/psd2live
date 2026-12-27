@@ -11,6 +11,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceEditObservationTest {
     @TempDir lateinit var temp: Path
     private fun document() = SyntheticProject(temp.resolve("source"), 1, 8, 1).tree.head().snapshot

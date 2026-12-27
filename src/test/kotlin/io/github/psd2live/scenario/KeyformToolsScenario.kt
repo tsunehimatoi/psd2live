@@ -14,6 +14,7 @@ import kotlin.test.Test
  * other end: both are keyform tools on a shape a generator owns, so each lands as an override, undoes as one step and
  * survives saving and reopening.
  */
+@org.junit.jupiter.api.Tag("integration")
 class KeyformToolsScenario {
 	@TempDir lateinit var temp: Path
 

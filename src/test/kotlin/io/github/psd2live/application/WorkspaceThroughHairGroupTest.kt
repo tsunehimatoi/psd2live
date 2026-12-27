@@ -21,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceThroughHairGroupTest {
     private val head = Characters.head(physics = false)
     private val paint = head.source.layers.single { it.id.raw == "face" } as io.github.psd2live.document.WorkspaceSourceLayer

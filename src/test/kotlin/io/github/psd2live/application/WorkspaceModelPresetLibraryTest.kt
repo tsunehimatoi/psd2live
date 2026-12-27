@@ -14,6 +14,7 @@ import java.util.UUID
 import java.util.prefs.Preferences
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceModelPresetLibraryTest {
     @TempDir lateinit var temp: Path
 

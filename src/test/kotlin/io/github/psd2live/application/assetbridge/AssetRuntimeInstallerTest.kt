@@ -18,6 +18,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class AssetRuntimeInstallerTest {
     private fun createZip(dest: Path, entries: Map<String, ByteArray>): String {
         ZipOutputStream(Files.newOutputStream(dest)).use { zos ->

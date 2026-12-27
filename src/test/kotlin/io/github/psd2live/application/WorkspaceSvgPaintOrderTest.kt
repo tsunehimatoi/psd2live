@@ -2,6 +2,7 @@ package io.github.psd2live.application
 
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceSvgPaintOrderTest {
     @Test fun nestedPrefixKeepsSharedOpacityGradientsAndForwardReferences() {
         val svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 8">

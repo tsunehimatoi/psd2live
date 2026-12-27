@@ -15,6 +15,7 @@ import kotlin.math.*
 import kotlin.test.*
 
 /** Hand placement through the document command the canvas and MCP share: replay, history, project restore and interior meshes. */
+@org.junit.jupiter.api.Tag("integration")
 class ManualMeshCommandTest {
 	private val size = 160
 

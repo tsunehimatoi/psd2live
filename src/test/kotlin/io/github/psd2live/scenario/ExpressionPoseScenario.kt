@@ -16,6 +16,7 @@ import kotlin.test.Test
  * that model3.json names, the VTube Studio package toggles the expressions, and deleting a parameter takes its entries
  * along.
  */
+@org.junit.jupiter.api.Tag("integration")
 class ExpressionPoseScenario {
 	@TempDir lateinit var temp: Path
 

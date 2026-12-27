@@ -5,6 +5,7 @@ import io.github.psd2live.agent.inputSchema
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class PluginDevMcpContractTest {
     private val allOps = listOf(
         "plugin_dev_contract",

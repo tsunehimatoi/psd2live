@@ -7,6 +7,7 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class EditorDraftCompletionTest {
     @Test fun refreshFailuresAndLateCancellationCannotRejectAPublishedEdit() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

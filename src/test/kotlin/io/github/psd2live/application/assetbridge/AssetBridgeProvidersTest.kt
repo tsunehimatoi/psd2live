@@ -66,6 +66,7 @@ object MockAssetBridgeCliMain {
     }
 }
 
+@org.junit.jupiter.api.Tag("integration")
 class AssetBridgeProvidersTest {
     private fun makeSampleRaster(w: Int = 16, h: Int = 16): LayerRaster {
         val rgba = ByteArray(w * h * 4)

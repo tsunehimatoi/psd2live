@@ -12,6 +12,7 @@ import kotlinx.serialization.json.*
 import kotlin.test.*
 
 /** An editor's field draft carried over commits it did not make, in the rebase and in the draft queue. */
+@org.junit.jupiter.api.Tag("integration")
 class EditorDraftRebaseTest {
     private val base = Characters.head().copy(settings = buildJsonObject { put("texturePadding", 2); put("alphaThreshold", 8) })
     private val layers = base.source.layers.map { it.id.raw }

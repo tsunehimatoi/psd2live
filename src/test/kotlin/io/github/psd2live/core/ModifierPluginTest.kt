@@ -16,6 +16,7 @@ import io.github.psd2live.testing.writeWorkerJar
 import io.github.psd2live.testing.OpacityWorker
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class ModifierPluginTest {
     @Test fun streamedPayloadHashMatchesWholeContentAndHonorsCancellation() {
         val file = Files.createTempFile("plugin-hash-", ".bin")

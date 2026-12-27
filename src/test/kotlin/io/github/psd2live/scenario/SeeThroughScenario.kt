@@ -41,6 +41,7 @@ import kotlin.test.assertTrue
  * opacity. The copy follows its original through hand edits, opacity and draw-order changes, a setting change and a
  * reopen, reaches the moc3, cmo3 and p2lrt exports, and refuses edits of its own.
  */
+@org.junit.jupiter.api.Tag("integration")
 class SeeThroughScenario {
 	@TempDir lateinit var temp: Path
 

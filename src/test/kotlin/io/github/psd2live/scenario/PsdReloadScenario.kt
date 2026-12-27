@@ -19,6 +19,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class PsdReloadScenario {
     @TempDir lateinit var temp: Path
 

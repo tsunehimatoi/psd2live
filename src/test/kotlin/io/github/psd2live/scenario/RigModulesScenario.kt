@@ -23,6 +23,7 @@ import kotlin.test.Test
  * stores what a project from before it did, and a role set with tags or `layer_classify` is the layer's through undo
  * and a saved project, while one taken away keeps the analysis from guessing it again.
  */
+@org.junit.jupiter.api.Tag("integration")
 class RigModulesScenario {
 	@TempDir lateinit var temp: Path
 

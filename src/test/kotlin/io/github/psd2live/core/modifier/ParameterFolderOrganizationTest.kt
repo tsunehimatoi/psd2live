@@ -36,6 +36,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class ParameterFolderOrganizationTest {
     companion object {
         private val modernWithToggleDoc by lazy { buildModernDocument(withExpressionToggle = true) }

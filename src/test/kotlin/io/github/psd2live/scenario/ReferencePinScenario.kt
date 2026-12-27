@@ -22,6 +22,7 @@ import kotlin.test.Test
  * keyform, a view at a keyform shows only its own cell, a pad sheet lays every keyform out in the sheet's order (and
  * any sub-rectangle of it), unpinning shows a reference at every pose, and the pins survive saving.
  */
+@org.junit.jupiter.api.Tag("integration")
 class ReferencePinScenario {
 	@TempDir lateinit var temp: Path
 

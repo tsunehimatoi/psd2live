@@ -30,6 +30,7 @@ import kotlin.test.*
  * lays out a project, generates it, renders views, saves, reopens and exports it. The same calls on the desktop
  * editor's host give the same document.
  */
+@org.junit.jupiter.api.Tag("integration")
 class HeadlessHostScenario {
 	@TempDir lateinit var temp: Path
 

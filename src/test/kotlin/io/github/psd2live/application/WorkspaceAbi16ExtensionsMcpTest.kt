@@ -18,6 +18,7 @@ import java.nio.file.Files
 import javax.imageio.ImageIO
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceAbi16ExtensionsMcpTest {
     private val client = java.lang.reflect.Proxy.newProxyInstance(
         ClientConnection::class.java.classLoader,

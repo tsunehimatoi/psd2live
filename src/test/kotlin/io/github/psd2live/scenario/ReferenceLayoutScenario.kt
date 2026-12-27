@@ -16,6 +16,7 @@ import kotlin.test.Test
  * close-up cropped from it by canvas rectangle lands back on it when placed, and views draw the reference over, under
  * or against the model and tint layers by their texture density.
  */
+@org.junit.jupiter.api.Tag("integration")
 class ReferenceLayoutScenario {
 	@TempDir lateinit var temp: Path
 

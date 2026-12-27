@@ -25,6 +25,7 @@ import kotlin.test.*
  * edits, batches, retries and conflicts behave as the contract says and show in the editor; the user's own gestures
  * (sliders, settings switches, undo, save, reopen) leave the editor showing exactly the committed document.
  */
+@org.junit.jupiter.api.Tag("integration")
 class EditorAndAgentScenario {
 	@TempDir lateinit var temp: Path
 

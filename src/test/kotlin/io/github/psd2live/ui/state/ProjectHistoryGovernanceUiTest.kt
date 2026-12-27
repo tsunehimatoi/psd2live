@@ -5,14 +5,17 @@ import io.github.psd2live.migration.ProjectMigrationPath
 import io.github.psd2live.project.ProjectRepository
 import io.github.psd2live.project.SyntheticProject
 import io.github.psd2live.testing.MESSAGE_BUNDLES
+import io.github.psd2live.testing.awaitState
 import io.github.psd2live.testing.messageBundle
 import io.github.psd2live.testing.missingMessages
 import io.github.psd2live.ui.components.compactionBannerMessage
 import io.github.psd2live.ui.components.formatCompactionSize
 import io.github.psd2live.ui.components.sanitizeCompactionSpinnerInt
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
 import java.nio.file.Path
@@ -26,6 +29,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class ProjectHistoryGovernanceUiTest {
 
 	@Test
@@ -324,10 +328,15 @@ class ProjectHistoryGovernanceUiTest {
 				DesktopWorkspace(vm, dir.resolve("store-1")).use { workspace ->
 					vm.attachWorkspace(workspace)
 					vm.openProject(archive)
-					withTimeout(15_000L) {
-						while (vm.state.value.legacyMigrationPrompt == null || vm.state.value.legacyMigrationPrompt?.recomputePreviewLoading == true) {
-							delay(25L)
-						}
+					awaitState(
+						description = "v3 solidification prompt and recompute preview",
+						timeoutMs = 15_000L,
+						pollMs = 25L,
+						failureMessage = { vm.state.value.errorMessage },
+						diagnostics = { "gen=${vm.state.value.projectOpenGeneration}, prompt=${vm.state.value.legacyMigrationPrompt}" },
+					) {
+						vm.state.value.legacyMigrationPrompt != null &&
+							vm.state.value.legacyMigrationPrompt?.recomputePreviewLoading != true
 					}
 					val prompt = assertNotNull(vm.state.value.legacyMigrationPrompt)
 					assertEquals(3, prompt.detectedVersion)
@@ -338,16 +347,26 @@ class ProjectHistoryGovernanceUiTest {
 
 					// Execute Path A (Lossless Solidify) with .bak.psd2live backup.
 					vm.executeLegacyMigration(ProjectMigrationPath.LOSSLESS_SOLIDIFY, keepBackup = true)
-					withTimeout(15_000L) {
-						while (
-							vm.state.value.legacyMigrationPrompt != null ||
-							vm.state.value.projectSaving ||
-							vm.state.value.projectDirty ||
-							vm.state.value.rigEdits.meshSeeds.isEmpty() ||
-							!vm.state.value.statusText.contains("unsolidified-v3.bak.psd2live")
-						) {
-							delay(25L)
-						}
+					awaitState(
+						description = "lossless solidification and backup save",
+						timeoutMs = 15_000L,
+						pollMs = 25L,
+						failureMessage = {
+							vm.state.value.errorMessage
+								?: vm.state.value.projectSaveError
+								?: vm.state.value.legacyMigrationPrompt?.errorMessage
+						},
+						diagnostics = {
+							val s = vm.state.value
+							"prompt=${s.legacyMigrationPrompt != null}, saving=${s.projectSaving}, dirty=${s.projectDirty}, seeds=${s.rigEdits.meshSeeds.size}, status=${s.statusText}"
+						},
+					) {
+						val s = vm.state.value
+						s.legacyMigrationPrompt == null &&
+							!s.projectSaving &&
+							!s.projectDirty &&
+							s.rigEdits.meshSeeds.isNotEmpty() &&
+							s.statusText.contains("unsolidified-v3.bak.psd2live")
 					}
 					assertTrue(vm.state.value.rigEdits.meshSeeds.isNotEmpty(), "Solidified v3 project must populate meshSeeds")
 					assertNotNull(vm.state.value.rigEdits.landmarks, "Solidified v3 project must populate landmarks")
@@ -361,10 +380,16 @@ class ProjectHistoryGovernanceUiTest {
 					vm2.attachWorkspace(workspace2)
 					val beforeGen = vm2.state.value.projectOpenGeneration
 					vm2.openProject(archive)
-					withTimeout(15_000L) {
-						while (vm2.state.value.projectOpenGeneration == beforeGen) delay(25L)
+					awaitState(
+						description = "reopen solidified v3 archive",
+						timeoutMs = 15_000L,
+						pollMs = 25L,
+						failureMessage = { vm2.state.value.errorMessage },
+					) {
+						vm2.state.value.projectOpenGeneration != beforeGen
 					}
-					delay(150L)
+					// Flush the EDT coroutine continuation after openProjectNow() before asserting no prompt appeared.
+					withContext(Dispatchers.Main) {}
 					assertNull(vm2.state.value.legacyMigrationPrompt, "Already-solidified v3 project must not re-prompt")
 				}
 			}

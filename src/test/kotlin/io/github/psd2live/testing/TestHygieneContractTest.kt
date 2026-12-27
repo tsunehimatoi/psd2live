@@ -1,0 +1,153 @@
+package io.github.psd2live.testing
+
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.extension
+import kotlin.io.path.readText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * Architectural & hygiene guardrails for tests and Gradle build scripts.
+ *
+ * Prevents regressions of systemic CI failure patterns:
+ * - Gradle Configuration Cache script-object captures inside task action closures
+ * - Off-EDT Compose `Snapshot.sendApplyNotifications()` races against `GlobalSnapshotManager`
+ * - Unrestored global `AppSettings` mutations leaking across tests in the same fork
+ * - Silent `if (...os.name...) return` skips masking real coverage gaps
+ * - Unbounded growth of `Thread.sleep(...)` polling loops in tests
+ * - Shared mutable worker directories across parallel Gradle test forks
+ */
+class TestHygieneContractTest {
+	companion object {
+		private val testRoot = Path.of("src/test/kotlin/io/github/psd2live")
+		private val blockComment = Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL)
+		private val lineComment = Regex("//[^\\r\\n]*")
+
+		private val testFiles: List<Path> by lazy {
+			Files.walk(testRoot).use { stream ->
+				stream.filter { Files.isRegularFile(it) && it.extension == "kt" }
+					.filter { !rel(it).startsWith("tools/") && rel(it) != "testing/TestHygieneContractTest.kt" }
+					.sorted()
+					.toList()
+			}
+		}
+
+		private val strippedByFile: Map<Path, String> by lazy {
+			testFiles.associateWith { path ->
+				path.readText().replace(blockComment, "").replace(lineComment, "")
+			}
+		}
+
+		private fun rel(path: Path): String =
+			testRoot.relativize(path).toString().replace('\\', '/')
+	}
+
+	@Test fun buildGradleTaskClosuresDoNotCaptureScriptProperties() {
+		val gradleFile = Path.of("build.gradle.kts")
+		val lines = gradleFile.readText().lines()
+		val offenders = ArrayList<String>()
+		val forbiddenCapture = Regex("""\b(hostOs|hostArm|windowsLauncherExe)\b""")
+		val closureStart = Regex("""\b(onlyIf|doFirst|doLast)\s*\{""")
+		var inClosure = false
+		var depth = 0
+		for ((index, raw) in lines.withIndex()) {
+			val line = raw.substringBefore("//")
+			if (!inClosure && closureStart.containsMatchIn(line)) {
+				inClosure = true
+				depth = 0
+			}
+			if (inClosure) {
+				if (forbiddenCapture.containsMatchIn(line)) {
+					offenders += "build.gradle.kts:${index + 1}: ${raw.trim()}"
+				}
+				for (ch in line) {
+					if (ch == '{') depth++
+					else if (ch == '}') depth--
+				}
+				if (depth <= 0) inClosure = false
+			}
+		}
+		assertEquals(
+			emptyList(),
+			offenders,
+			"Copy script-level properties (hostOs, hostArm, windowsLauncherExe) into local task vals before onlyIf/doFirst/doLast to preserve Gradle Configuration Cache",
+		)
+	}
+
+	@Test fun composeSnapshotNotificationTestsSynchronizeWithEdt() {
+		val edtMarkers = Regex("""\b(onEdt|Dispatchers\.Main|SwingUtilities\.invokeAndWait)\b""")
+		val offenders = testFiles.filter { file ->
+			val text = strippedByFile.getValue(file)
+			text.contains("sendApplyNotifications") && !edtMarkers.containsMatchIn(text)
+		}.map(::rel)
+		assertEquals(
+			emptyList(),
+			offenders,
+			"Tests calling Snapshot.sendApplyNotifications() must synchronize on AWT EDT (onEdt / Dispatchers.Main) to avoid racing with Compose GlobalSnapshotManager",
+		)
+	}
+
+	@Test fun appSettingsMutationsAlwaysRestoreInFinally() {
+		val mutation = Regex("""\bAppSettings\.(?:set[A-Z]\w*\s*\(|\w+\s*=(?!=))""")
+		val offenders = testFiles.filter { file ->
+			val text = strippedByFile.getValue(file)
+			mutation.containsMatchIn(text) && !Regex("""\bfinally\s*\{""").containsMatchIn(text)
+		}.map(::rel)
+		assertEquals(
+			emptyList(),
+			offenders,
+			"Tests mutating global AppSettings must restore previous values in a finally block",
+		)
+	}
+
+	@Test fun testsUseAssumptionsInsteadOfSilentOsReturns() {
+		val silentOsSkip = Regex("""if\s*\([^\n]*os\.name[^\n]*\)\s*\{\s*return\b""")
+		val offenders = testFiles.filter { file ->
+			silentOsSkip.containsMatchIn(strippedByFile.getValue(file))
+		}.map(::rel)
+		assertEquals(
+			emptyList(),
+			offenders,
+			"Use org.junit.jupiter.api.Assumptions.assumeTrue/assumeFalse instead of silent early return on OS checks",
+		)
+	}
+
+	@Test fun testsDoNotUseThreadSleep() {
+		val sleepCall = Regex("""\bThread\.sleep\s*\(""")
+		val offenders = testFiles.filter { file ->
+			sleepCall.containsMatchIn(strippedByFile.getValue(file))
+		}.map(::rel)
+		assertEquals(
+			emptyList(),
+			offenders,
+			"Do not use Thread.sleep() in tests; use deterministic synchronization (Semaphore, ReferenceQueue, CountDownLatch) or awaitState()",
+		)
+	}
+
+	@Test fun scenarioTestsCarryIntegrationTag() {
+		val integrationTag = Regex("""@(?:org\.junit\.jupiter\.api\.)?Tag\s*\(\s*"integration"\s*\)""")
+		val offenders = testFiles.filter { file ->
+			val r = rel(file)
+			val text = strippedByFile.getValue(file)
+			r.startsWith("scenario/") && text.contains("@Test") && !integrationTag.containsMatchIn(text)
+		}.map(::rel)
+		assertEquals(
+			emptyList(),
+			offenders,
+			"Every scenario test class must carry @org.junit.jupiter.api.Tag(\"integration\") so unitTest stays fast and cleanly partitioned",
+		)
+	}
+
+	@Test fun workerIsolationListenerIsolatesSharedMutableDirectories() {
+		for (prop in listOf("psd2live.devArtifacts.dir", "psd2live.worker.aotCacheDir")) {
+			val value = System.getProperty(prop) ?: continue
+			val leaf = Path.of(value).fileName?.toString().orEmpty()
+			assertTrue(
+				leaf.startsWith("worker-"),
+				"Expected $prop to be isolated per test worker JVM (worker-*), got: $value",
+			)
+		}
+	}
+}

@@ -15,6 +15,7 @@ import kotlin.test.Test
  * correction is kept as an override and merged three ways onto whatever the generator makes now: where both changed
  * the same points the user's value wins and the conflict is reported; the uncorrected branch follows the generator.
  */
+@org.junit.jupiter.api.Tag("integration")
 class GeneratedOverrideScenario {
 	@TempDir lateinit var temp: Path
 

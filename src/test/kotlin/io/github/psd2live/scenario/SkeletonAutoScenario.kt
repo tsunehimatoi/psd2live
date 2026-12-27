@@ -9,6 +9,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 
 /** Where the proposed skeleton puts its joints on figures whose art says where they belong. */
+@org.junit.jupiter.api.Tag("integration")
 class SkeletonAutoScenario {
 	@TempDir lateinit var temp: Path
 

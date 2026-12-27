@@ -20,6 +20,7 @@ import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class GeneratedParameterKeysScenario {
     @TempDir lateinit var temp: Path
 

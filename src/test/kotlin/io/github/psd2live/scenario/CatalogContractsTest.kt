@@ -15,6 +15,7 @@ import kotlin.test.assertTrue
  * What a user meets before any document: every language has every message, every tool and shortcut has a name,
  * no keymap preset binds one input twice, and the command line accepts every option its help lists.
  */
+@org.junit.jupiter.api.Tag("integration")
 class CatalogContractsTest {
 	/** Every value the graphics settings page names. */
 	private val graphicsChoices: List<io.github.psd2live.render.GraphicsChoice> =

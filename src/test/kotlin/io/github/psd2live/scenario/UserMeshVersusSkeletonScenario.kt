@@ -18,6 +18,7 @@ import kotlin.test.Test
  * put on, in either order; a bone then moves (the skeleton regenerates and merges again), Update Generated Rig has
  * nothing left to do, and the project reopens as it was. An older build's bad merge is found and repaired.
  */
+@org.junit.jupiter.api.Tag("integration")
 class UserMeshVersusSkeletonScenario {
 	@TempDir lateinit var temp: Path
 

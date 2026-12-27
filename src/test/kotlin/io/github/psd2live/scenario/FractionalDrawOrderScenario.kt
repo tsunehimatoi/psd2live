@@ -16,6 +16,7 @@ import kotlin.test.Test
  * on a generated lip outline that carries deform paths as well as on a plain mesh (issue #39), for a document that
  * holds them from before the tools refused fractions.
  */
+@org.junit.jupiter.api.Tag("integration")
 class FractionalDrawOrderScenario {
 	@TempDir lateinit var temp: Path
 
@@ -41,6 +42,7 @@ class FractionalDrawOrderScenario {
 }
 
 /** Generated orders leave room between neighbours; a document saved before keeps its consecutive numbering. */
+@org.junit.jupiter.api.Tag("integration")
 class DrawOrderSpacingScenario {
 	@TempDir lateinit var temp: Path
 

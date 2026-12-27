@@ -13,6 +13,7 @@ import java.awt.image.BufferedImage
 import java.nio.file.Path
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class ImageVisibilityScenario {
     @TempDir lateinit var temp: Path
 

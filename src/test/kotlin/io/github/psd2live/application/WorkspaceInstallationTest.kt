@@ -12,6 +12,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceInstallationTest {
     @Test fun preparingAnInstallationDoesNotHoldTheRuntimeLockAndRejectsAConcurrentEdit() = runBlocking {
         val document = Characters.head(physics = false)

@@ -11,6 +11,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceEditSessionsTest {
     private fun simpleDocAndModel(): Pair<WorkspaceDocument, RigPreviewModel> {
         val w = 64; val h = 64

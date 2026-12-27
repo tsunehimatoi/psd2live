@@ -149,7 +149,7 @@ class WindowCompositorHoleSyncTest {
 	}
 
 	@Test
-	fun hoverUpdatesMutateZeroComposeSnapshotsAndFlushOnDemand() {
+	fun hoverUpdatesMutateZeroComposeSnapshotsAndFlushOnDemand() = io.github.psd2live.testing.onEdt {
 		val vm = io.github.psd2live.ui.state.PSD2LiveViewModel()
 		try {
 			val editor = io.github.psd2live.ui.CanvasEditor(vm)
@@ -280,7 +280,7 @@ class WindowCompositorHoleSyncTest {
 	}
 
 	@Test
-	fun liveHoleScrollUpdatesMutateZeroComposeSnapshotsAfterActivation() {
+	fun liveHoleScrollUpdatesMutateZeroComposeSnapshotsAfterActivation() = io.github.psd2live.testing.onEdt {
 		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
 		val redrawer = dummyRedrawer()
@@ -631,7 +631,7 @@ class WindowCompositorHoleSyncTest {
 	}
 
 	@Test
-	fun sceneDirtyRegionTrackerIsolatesClippedPanelsAndFallsBackOnPopups() {
+	fun sceneDirtyRegionTrackerIsolatesClippedPanelsAndFallsBackOnPopups() = io.github.psd2live.testing.onEdt {
 		val leftTick = androidx.compose.runtime.mutableStateOf(0)
 		val rightTick = androidx.compose.runtime.mutableStateOf(0)
 		val showPopup = androidx.compose.runtime.mutableStateOf(false)

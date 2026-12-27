@@ -55,6 +55,7 @@ import io.github.psd2live.rig.model.RigIrMapper
  * - uniform horizontal vs vertical painted directions change SimScene edgeAlong and bake fingerprint
  * - save + reopen preserves painted directions and fresh bake; clearAll resets cleanly
  */
+@org.junit.jupiter.api.Tag("integration")
 class SimulationTextureDirectionCanvasScenario {
 	@TempDir lateinit var temp: Path
 

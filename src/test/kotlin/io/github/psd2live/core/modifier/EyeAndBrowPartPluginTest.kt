@@ -9,6 +9,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class EyeAndBrowPartPluginTest {
     @Test
     fun `eye and brow part plugins ship bundled manifests with explicit creates and modifies`() {

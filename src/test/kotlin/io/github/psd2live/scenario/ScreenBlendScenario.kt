@@ -18,6 +18,7 @@ import kotlin.test.Test
  * nearest mode that runtime has) and the loss report says so by mesh ID. The posed PSD gives both layers back with their
  * blends - the Add hair too, which rendered on its own used to keep the empty backdrop's alpha and vanish.
  */
+@org.junit.jupiter.api.Tag("integration")
 class ScreenBlendScenario {
 	@TempDir lateinit var temp: Path
 

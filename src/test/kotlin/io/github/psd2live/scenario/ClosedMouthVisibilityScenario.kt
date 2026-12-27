@@ -16,6 +16,7 @@ import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class ClosedMouthVisibilityScenario {
     companion object {
         private val baseSource by lazy {

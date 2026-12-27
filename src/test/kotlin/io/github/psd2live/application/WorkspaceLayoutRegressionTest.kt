@@ -10,6 +10,7 @@ import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.LayerRaster
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceLayoutRegressionTest {
     private fun operation(name: String, vararg fields: Pair<String, String>) =
         WorkspaceDocumentOperation(name, buildJsonObject { fields.forEach { (key, value) -> put(key, value) } })

@@ -13,6 +13,7 @@ import kotlin.test.Test
  * no seam, undone, replayed and reopened, then exported. The motion3 keeps the unwrapped spin and the loop flag, the
  * moc3 the repeat flag, and the head's path through the turn is the path the editor draws.
  */
+@org.junit.jupiter.api.Tag("integration")
 class MotionLoopScenario {
 	@TempDir lateinit var temp: Path
 

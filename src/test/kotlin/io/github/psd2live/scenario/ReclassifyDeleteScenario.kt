@@ -10,6 +10,7 @@ import kotlin.test.Test
  * every layer keeps exactly one mesh (no retired copy beside a new one), and the user's work stays on the objects it
  * was made on.
  */
+@org.junit.jupiter.api.Tag("integration")
 class ReclassifyDeleteScenario {
 	@TempDir lateinit var temp: Path
 

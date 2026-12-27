@@ -61,6 +61,7 @@ import java.nio.file.Path
 import kotlin.io.path.extension
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class PsdGuideTest {
     @TempDir lateinit var temp: Path
 

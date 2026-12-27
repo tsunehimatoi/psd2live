@@ -316,15 +316,14 @@ class CubismResourceOwnershipTest {
                 CubismRuntimeAsset("tex1.png", fakeLargePng),
             ))
             session.load(texturedBundle, emptyList(), atlasPages = listOf(img0, img1))
-            // Wait for background prepareExecutor to queue the first GL turn.
+            // Wait deterministically for background prepareExecutor to queue the first GL turn.
             val deadline = System.nanoTime() + 5_000_000_000L
-            while (gpu.pendingCount() == 0 && System.nanoTime() < deadline) Thread.sleep(5)
-            assertTrue(gpu.pendingCount() > 0, "Expected background preparation to schedule a GL turn")
+            assertTrue(gpu.awaitPending(5_000L), "Expected background preparation to schedule a GL turn")
 
             // The initial GL turn may first defer for background RGBA decoding; wait for the turn that creates
             // the model with 1x1 stub PNGs (much smaller than the 32KB real PNGs). It yields before page 0.
             while (createBundleSize == 0 && System.nanoTime() < deadline) {
-                if (gpu.pendingCount() > 0) gpu.drainTurnOnEdt() else Thread.sleep(5)
+                if (gpu.pendingCount() > 0) gpu.drainTurnOnEdt() else gpu.awaitPending(50L)
             }
             assertTrue(createBundleSize in 1 until 4_096, "Expected stubbed bundle (<4KB), got $createBundleSize bytes")
             assertEquals(0, uploadedPages.size, "Expected EDT yield between model creation and first texture page")
@@ -386,7 +385,7 @@ class CubismResourceOwnershipTest {
         fun pump(condition: () -> Boolean) {
             val deadline = System.nanoTime() + 5_000_000_000L
             while (!condition() && System.nanoTime() < deadline) {
-                if (gpu.pendingCount() > 0) gpu.drainTurnOnEdt() else Thread.sleep(2)
+                if (gpu.pendingCount() > 0) gpu.drainTurnOnEdt() else gpu.awaitPending(20L)
                 SwingUtilities.invokeAndWait {}
             }
             assertTrue(condition(), "Timed out waiting for the async Cubism preview")
@@ -414,11 +413,15 @@ class CubismResourceOwnershipTest {
     private class QueuedGpu(var owner: GpuResources = owner()) : PreviewGpuExecutor {
         override val providesContext = true
         private val tasks = java.util.concurrent.ConcurrentLinkedDeque<(PreviewGpuResources?) -> Unit>()
+        private val arrived = java.util.concurrent.Semaphore(0)
         private var closed = false
         fun pendingCount(): Int = tasks.size
+        fun awaitPending(timeoutMs: Long): Boolean =
+            tasks.isNotEmpty() || arrived.tryAcquire(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         override fun execute(task: (PreviewGpuResources?) -> Unit): Boolean {
             if (closed) return false
             tasks.addLast(task)
+            arrived.release()
             return true
         }
         fun drain() {

@@ -16,6 +16,7 @@ import io.github.psd2live.rig.model.ParameterId
 import java.nio.file.Path
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class ModifierGeometryGestureTest {
     @TempDir lateinit var temp: Path
 

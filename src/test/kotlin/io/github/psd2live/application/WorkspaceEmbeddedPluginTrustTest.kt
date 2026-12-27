@@ -40,6 +40,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceEmbeddedPluginTrustTest {
     @TempDir
     lateinit var tempDir: Path

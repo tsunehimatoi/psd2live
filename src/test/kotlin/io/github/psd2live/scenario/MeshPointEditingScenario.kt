@@ -15,6 +15,7 @@ import io.github.psd2live.rig.model.VertexGroupKind
 import java.nio.file.Path
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class MeshPointEditingScenario {
     @TempDir lateinit var temp: Path
 

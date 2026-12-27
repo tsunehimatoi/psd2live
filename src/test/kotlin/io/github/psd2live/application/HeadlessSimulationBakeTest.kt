@@ -13,8 +13,12 @@ class HeadlessSimulationBakeTest {
     @Test fun cancellingTheJobStopsAHeadlessBake() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val job = launch(Dispatchers.Default + WorkspaceJobContext { _, _ -> }) {
-            work.cancellable(coroutineContext).run("Hair") { progress, _ ->
-                while (true) { progress(0.25f); started.complete(Unit); Thread.sleep(1) }
+            work.cancellable(coroutineContext).run("Hair") { progress, cancelled ->
+                while (!cancelled()) {
+                    progress(0.25f)
+                    started.complete(Unit)
+                    java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L)
+                }
             }
         }
         started.await()

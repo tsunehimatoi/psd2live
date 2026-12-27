@@ -15,6 +15,7 @@ import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class GeneratedMouthDeformationScenario {
     companion object {
         private val preparedDocument by lazy {

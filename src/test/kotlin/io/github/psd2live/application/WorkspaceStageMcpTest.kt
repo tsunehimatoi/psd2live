@@ -10,6 +10,7 @@ import kotlinx.serialization.json.*
 import java.nio.file.Files
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceStageMcpTest {
 
     private class FakeStageController(initialMainVisible: Boolean = false) : WorkspaceStageController {

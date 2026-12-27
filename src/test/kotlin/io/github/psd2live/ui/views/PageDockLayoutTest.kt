@@ -49,10 +49,15 @@ class PageDockLayoutTest {
 	}
 
 	@Test fun theArrangementSurvivesThePreferences() {
-		val arrangement = PageArrangement(dockJson.encodeToString(DockNode.serializer(), pageDockLayout(AppPage.START)), setOf(START_MAIN, "unknown"))
-		AppSettings.setPageArrangement(AppPage.START, arrangement)
-		assertEquals(arrangement.copy(hiddenModules = setOf(START_MAIN)), AppSettings.pageArrangement(AppPage.START))
-		AppSettings.setPageArrangement(AppPage.START, PageArrangement())
-		assertEquals(PageArrangement(), AppSettings.pageArrangement(AppPage.START))
+		val previous = AppSettings.pageArrangement(AppPage.START)
+		try {
+			val arrangement = PageArrangement(dockJson.encodeToString(DockNode.serializer(), pageDockLayout(AppPage.START)), setOf(START_MAIN, "unknown"))
+			AppSettings.setPageArrangement(AppPage.START, arrangement)
+			assertEquals(arrangement.copy(hiddenModules = setOf(START_MAIN)), AppSettings.pageArrangement(AppPage.START))
+			AppSettings.setPageArrangement(AppPage.START, PageArrangement())
+			assertEquals(PageArrangement(), AppSettings.pageArrangement(AppPage.START))
+		} finally {
+			AppSettings.setPageArrangement(AppPage.START, previous)
+		}
 	}
 }

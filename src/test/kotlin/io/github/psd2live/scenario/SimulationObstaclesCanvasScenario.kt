@@ -55,6 +55,7 @@ import io.github.psd2live.rig.model.RigIrMapper
  * - one drag commits exactly one history node (undo/redo)
  * - save + reopen preserves obstacles, live preview collision deflection, and bake consistency
  */
+@org.junit.jupiter.api.Tag("integration")
 class SimulationObstaclesCanvasScenario {
 	@TempDir lateinit var temp: Path
 

@@ -14,6 +14,7 @@ import kotlin.math.*
 import kotlin.test.*
 import io.github.psd2live.rig.model.RigIrMapper
 
+@org.junit.jupiter.api.Tag("integration")
 class LayeredMouthSkinIntegrationTest {
     @TempDir lateinit var temp: Path
 

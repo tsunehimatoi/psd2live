@@ -34,6 +34,7 @@ import kotlin.test.*
 import io.github.psd2live.core.RigModelIdRemap
 import io.github.psd2live.rig.model.RigIrMapper
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceLegacyBindingTest {
     private class Fixture(val document: WorkspaceDocument, val scaffoldVersion: Int = 2) {
         val builder = WorkspacePreviewBuilder()

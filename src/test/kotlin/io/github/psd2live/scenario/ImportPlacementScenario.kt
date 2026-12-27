@@ -10,6 +10,7 @@ import kotlin.test.Test
  * with it, dragged back to the root, and the project reopened. At rest it stays exactly where the user put it through
  * every re-parenting, and it moves with whatever it hangs from.
  */
+@org.junit.jupiter.api.Tag("integration")
 class ImportPlacementScenario {
 	@TempDir lateinit var temp: Path
 

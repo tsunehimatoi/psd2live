@@ -33,6 +33,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class NativeCoreBatchAndPresetE2ETest {
     private val json = Json { encodeDefaults = true }
 

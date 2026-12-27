@@ -7,6 +7,7 @@ import java.util.prefs.Preferences
 import java.util.concurrent.*
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class ModifierWorkerCacheTest {
     private fun fixture(protocol: Int = 2, block: (ModifierPluginStore, InstalledModifierPlugin) -> Unit) {
         val root = Files.createTempDirectory("worker-cache-test-")

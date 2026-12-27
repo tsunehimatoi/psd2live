@@ -13,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceReferenceEditsTest {
 	private val document = WorkspaceMaterialEdits.addLinked(Characters.head(false), "head.psd")
 	private val face = document.layout.layerMaterials.getValue("face")

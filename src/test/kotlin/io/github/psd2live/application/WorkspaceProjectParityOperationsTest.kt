@@ -18,6 +18,7 @@ import java.util.UUID
 import java.util.prefs.Preferences
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceProjectParityOperationsTest {
 
     private val agentContext = WorkspaceOperationContext(MutationAuthor.AGENT)

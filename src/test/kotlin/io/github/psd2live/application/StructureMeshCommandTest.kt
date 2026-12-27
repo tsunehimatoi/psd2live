@@ -17,6 +17,7 @@ import kotlin.test.*
 import io.github.psd2live.rig.model.ParameterId
 
 /** A cloth panel with one drawn crease, remeshed through the document command as the GUI and MCP do. */
+@org.junit.jupiter.api.Tag("integration")
 class StructureMeshCommandTest {
 	private val size = 200
 

@@ -28,6 +28,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class WasmAndExternalRuntimeTest {
 
     // ---- Minimal WebAssembly 1.0 binary encoder for real end-to-end Chicory tests ----

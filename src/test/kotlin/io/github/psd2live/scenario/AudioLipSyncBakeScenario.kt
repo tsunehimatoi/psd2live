@@ -18,6 +18,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class AudioLipSyncBakeScenario {
     @TempDir lateinit var temp: Path
 

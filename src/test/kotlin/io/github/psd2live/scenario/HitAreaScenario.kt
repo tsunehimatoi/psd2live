@@ -26,6 +26,7 @@ import kotlin.test.assertEquals
  * edit replayed cold and undone - kept through a save, hit-tested as the runtime does, and written to model3.json and
  * the .p2lrt file.
  */
+@org.junit.jupiter.api.Tag("integration")
 class HitAreaScenario {
 	@TempDir lateinit var temp: Path
 

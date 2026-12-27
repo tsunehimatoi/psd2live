@@ -15,6 +15,7 @@ import kotlin.test.Test
  * narrowed afterwards. Every layer of it replays, undoes, reopens, and reaches the export with the same motion and
  * the same channels.
  */
+@org.junit.jupiter.api.Tag("integration")
 class AuthoringStackScenario {
 	@TempDir lateinit var temp: Path
 

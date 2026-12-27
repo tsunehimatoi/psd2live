@@ -14,6 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class MissingPluginExportDegradationTest {
 	@Test
 	fun `export rejects missing external plugin by default and succeeds with losses when allowMissingPlugins is true`() {

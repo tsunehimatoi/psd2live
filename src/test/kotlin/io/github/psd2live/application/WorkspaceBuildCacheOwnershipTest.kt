@@ -10,6 +10,7 @@ import java.util.UUID
 import java.util.prefs.Preferences
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceBuildCacheOwnershipTest {
     @Test fun runtimeCloseReleasesOnlyItsOwnerAndPreservesCapturedModels() = runBlocking {
         val directory = Files.createTempDirectory("workspace-cache-owner-")

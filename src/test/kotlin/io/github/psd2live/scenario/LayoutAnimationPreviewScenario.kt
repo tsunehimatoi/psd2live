@@ -21,6 +21,7 @@ import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.Test
 
+@org.junit.jupiter.api.Tag("integration")
 class LayoutAnimationPreviewScenario {
     @TempDir lateinit var temp: Path
 

@@ -17,6 +17,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.prefs.Preferences
 
+@org.junit.jupiter.api.Tag("integration")
 class PluginDevSwapAndIsolationTest {
     private val json = Json { encodeDefaults = true }
 

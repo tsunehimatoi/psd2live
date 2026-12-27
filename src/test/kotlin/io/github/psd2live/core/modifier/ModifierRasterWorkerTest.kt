@@ -12,6 +12,7 @@ import io.github.psd2live.testing.writeWorkerJar
 import io.github.psd2live.testing.RasterWorker
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class ModifierRasterWorkerTest {
     @Test fun installedWorkerReturnsPixelsAndGeometryThroughTheHostResourceBoundary() {
         val root = Files.createTempDirectory("raster-worker-")

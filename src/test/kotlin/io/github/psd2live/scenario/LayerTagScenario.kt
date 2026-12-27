@@ -14,6 +14,7 @@ import kotlin.test.Test
  * IDs that `layer_classify` gives, and the user's own words ride along without reaching the generators, through undo
  * and a saved project.
  */
+@org.junit.jupiter.api.Tag("integration")
 class LayerTagScenario {
 	@TempDir lateinit var temp: Path
 

@@ -6,6 +6,7 @@ import java.nio.file.Path
 import java.util.concurrent.*
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class ModifierWorkerResourceFilesTest {
     private fun fixture(block: (Path) -> Unit) {
         val directory = Files.createTempDirectory("worker-resource-files-test-")

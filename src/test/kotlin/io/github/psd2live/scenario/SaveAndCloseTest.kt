@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class SaveAndCloseTest {
     @TempDir lateinit var temp: Path
 

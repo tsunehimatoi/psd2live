@@ -11,6 +11,7 @@ import io.github.psd2live.document.art.*
 import kotlin.test.*
 
 /** The object edits through the document commands the GUI and MCP share: paste, mesh duplication, find and replace, ID conversion. */
+@org.junit.jupiter.api.Tag("integration")
 class ObjectEditsCommandTest {
 	private val size = 96
 

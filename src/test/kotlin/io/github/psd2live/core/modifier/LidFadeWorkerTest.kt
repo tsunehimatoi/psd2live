@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
+@org.junit.jupiter.api.Tag("integration")
 class LidFadeWorkerTest {
     @Test fun installedLidFadeRetainsAuthoredBlendOpacityRelativeToTheFade() {
         val artifact = assertNotNull(BundledAlgorithmArtifacts.find("eye.lid-fade", 1))

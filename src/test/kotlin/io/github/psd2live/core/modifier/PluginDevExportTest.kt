@@ -9,6 +9,7 @@ import java.util.prefs.Preferences
 import java.util.zip.ZipFile
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class PluginDevExportTest {
     @TempDir
     lateinit var root: Path

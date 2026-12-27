@@ -14,6 +14,7 @@ import kotlin.test.assertTrue
  * exported physics3.json, where a runtime's physics swings the hair; hair simulation is applied, baked and cleared; a
  * swing whose warp is deleted leaves no dangling target. The physics kernel itself matches the Cubism framework.
  */
+@org.junit.jupiter.api.Tag("integration")
 class PhysicsSimulationScenario {
 	@TempDir lateinit var temp: Path
 

@@ -10,6 +10,7 @@ import java.nio.file.Path
 import javax.imageio.ImageIO
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceAgentExtrasTest {
 
     private fun createTestPng(path: Path, color: Color = Color(220, 90, 120, 255)) {

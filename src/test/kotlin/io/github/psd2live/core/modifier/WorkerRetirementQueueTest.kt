@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkerRetirementQueueTest {
     @Test fun shutdownDisposesPendingAndFailedEntriesWithoutTheirExecutor() {
         val stalled = Executor { /* deliberately does not run normal disposal */ }

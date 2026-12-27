@@ -76,6 +76,7 @@ import kotlin.test.assertTrue
  * - untrusted embedded plugin zero-execution materialized open, keep-materialized read-only path, and explicit user trust;
  * - multi-version plugin coexistence, explicit `modifier_upgrade`, and undo/redo rollback.
  */
+@org.junit.jupiter.api.Tag("integration")
 class PluginAndV3EndToEndTest {
     @TempDir
     lateinit var tempDir: Path

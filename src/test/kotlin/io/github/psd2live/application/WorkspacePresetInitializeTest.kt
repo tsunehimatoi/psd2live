@@ -14,6 +14,7 @@ import io.github.psd2live.rig.model.BlendMode
 import io.github.psd2live.rig.model.OrgChild
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspacePresetInitializeTest {
     private fun document(stack: RigModifierStack = RigModifierStack()): WorkspaceDocument {
         val source = WorkspaceSourceArt(64, 64, emptyList(), emptyList())

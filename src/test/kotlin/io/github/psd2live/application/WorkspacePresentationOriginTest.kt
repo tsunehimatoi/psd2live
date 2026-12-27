@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspacePresentationOriginTest {
     @TempDir lateinit var temp: Path
     private fun capture(): WorkspaceCapture<RigPreviewModel> = kotlinx.coroutines.runBlocking {

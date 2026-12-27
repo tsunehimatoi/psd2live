@@ -18,6 +18,7 @@ import kotlin.test.Test
  * The material library: files read into folders and items, organised and tagged, placed on the canvas and replaced,
  * kept through undo and a saved project, and a folder written back out as a PSD.
  */
+@org.junit.jupiter.api.Tag("integration")
 class MaterialLibraryScenario {
 	@TempDir lateinit var temp: Path
 

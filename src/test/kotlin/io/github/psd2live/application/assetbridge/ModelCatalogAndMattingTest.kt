@@ -63,6 +63,7 @@ object MockMattingCliMain {
     }
 }
 
+@org.junit.jupiter.api.Tag("integration")
 class ModelCatalogAndMattingTest {
     private fun makeTestRaster(w: Int = 16, h: Int = 16): LayerRaster {
         val rgba = ByteArray(w * h * 4)

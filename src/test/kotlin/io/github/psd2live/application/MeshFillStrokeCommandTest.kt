@@ -14,6 +14,7 @@ import java.nio.file.Path
 import kotlin.math.hypot
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class MeshFillStrokeCommandTest {
     @TempDir lateinit var temp: Path
     private val size = 128

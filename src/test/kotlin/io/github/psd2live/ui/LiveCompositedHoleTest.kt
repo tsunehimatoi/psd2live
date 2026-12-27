@@ -126,7 +126,7 @@ class LiveCompositedHoleTest {
 	}
 
 	@Test
-	fun rekeyingViewIdOrOrderDoesNotCloseRememberedCloseablesUntilRemoval() {
+	fun rekeyingViewIdOrOrderDoesNotCloseRememberedCloseablesUntilRemoval() = io.github.psd2live.testing.onEdt {
 		var viewId by mutableStateOf("hole-a")
 		var order by mutableStateOf(0)
 		var mounted by mutableStateOf(true)

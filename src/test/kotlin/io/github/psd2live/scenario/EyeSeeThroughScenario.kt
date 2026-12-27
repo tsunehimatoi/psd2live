@@ -32,6 +32,7 @@ import kotlin.test.assertTrue
  */
 // The eyes keep the legacy lids here: a fitted eye's lashes swap with its closed line, and a part that fades shows
 // through as a copy rather than a window, which is what this scenario does not test.
+@org.junit.jupiter.api.Tag("integration")
 class EyeSeeThroughScenario {
 	@TempDir lateinit var temp: Path
 

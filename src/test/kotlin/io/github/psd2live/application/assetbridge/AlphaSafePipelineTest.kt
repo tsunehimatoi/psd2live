@@ -13,6 +13,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class AlphaSafePipelineTest {
     private fun makeRaster(w: Int, h: Int, pixelFn: (x: Int, y: Int) -> IntArray): LayerRaster {
         val rgba = ByteArray(w * h * 4)

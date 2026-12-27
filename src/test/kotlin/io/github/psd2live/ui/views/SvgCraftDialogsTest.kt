@@ -15,6 +15,7 @@ import kotlinx.coroutines.*
 import kotlin.test.*
 
 @OptIn(ExperimentalComposeUiApi::class)
+@org.junit.jupiter.api.Tag("integration")
 class SvgCraftDialogsTest {
     private val svg = """<svg viewBox="0 0 20 20"><g id="Base"><rect width="16" height="14"/></g>
         <g id="Ink"><circle cx="12" cy="9" r="4" fill="red"/></g></svg>"""
@@ -112,7 +113,6 @@ class SvgCraftDialogsTest {
             assertNotNull(label(scene,tr("layers.hd.original")))
             click(scene,"−")
             assertNotNull(label(scene,tr("svg.order.step",1,2)))
-            delay(80)
             frame(scene)
             evidence(scene,"order-dialog-test")
             click(scene,"−")

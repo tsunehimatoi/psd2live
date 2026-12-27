@@ -8,6 +8,7 @@ import java.util.UUID
 import java.util.prefs.Preferences
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspacePluginOperationsTest {
     @Test fun pluginQueriesAndDynamicModifierRequestsHaveStrictContracts() {
         val root = Files.createTempDirectory("plugin-operations-")

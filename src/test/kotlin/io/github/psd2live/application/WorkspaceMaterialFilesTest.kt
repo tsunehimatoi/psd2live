@@ -25,6 +25,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** A folder imports with its nesting: subfolders become material folders, hidden ones are left out, names read in number order. */
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceMaterialFilesTest {
 	@TempDir lateinit var temp: Path
 

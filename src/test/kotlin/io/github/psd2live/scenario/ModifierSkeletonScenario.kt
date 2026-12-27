@@ -42,6 +42,7 @@ import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class ModifierSkeletonScenario {
     @TempDir lateinit var temp: Path
 

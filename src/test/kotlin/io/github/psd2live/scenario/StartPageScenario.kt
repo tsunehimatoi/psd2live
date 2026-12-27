@@ -13,6 +13,7 @@ import javax.imageio.ImageIO
 import kotlin.test.*
 
 /** The start page: it opens the app, a project opened or started from it takes its place, and it comes back on request. */
+@org.junit.jupiter.api.Tag("integration")
 class StartPageScenario {
 	@TempDir lateinit var temp: Path
 

@@ -30,6 +30,7 @@ import kotlin.test.assertTrue
  * hold, the layers are materials, and a zip holding the manifest at its root reads the same. Layers the generator has
  * not read move in the stack; generated ones keep their order.
  */
+@org.junit.jupiter.api.Tag("integration")
 class LayoutManifestScenario {
 	@TempDir lateinit var temp: Path
 

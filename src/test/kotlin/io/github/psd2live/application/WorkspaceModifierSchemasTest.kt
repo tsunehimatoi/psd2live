@@ -17,6 +17,7 @@ import io.github.psd2live.format.model.BlendLimitPoint
 import java.nio.file.Path
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceModifierSchemasTest {
     @TempDir lateinit var temp: Path
 

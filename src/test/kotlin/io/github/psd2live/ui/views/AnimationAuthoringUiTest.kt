@@ -49,6 +49,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class AnimationAuthoringUiTest {
 	@TempDir lateinit var temp: Path
 	private fun param(id: String, min: Float = -30f, default: Float = 0f, max: Float = 30f, repeat: Boolean = false) =

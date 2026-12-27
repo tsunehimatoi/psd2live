@@ -11,6 +11,7 @@ import io.github.psd2live.rig.model.FormChannel
 import io.github.psd2live.rig.model.ParameterId
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class GeneratedEyeOpacityScenario {
     @TempDir lateinit var temp: Path
 

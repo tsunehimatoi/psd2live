@@ -8,6 +8,7 @@ import io.github.psd2live.document.WorkspaceSourceArt
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
+@org.junit.jupiter.api.Tag("integration")
 class WorkspaceBuildPlanTest {
     private val source = WorkspaceSourceArt(16, 16, emptyList(), emptyList())
     private val target = listOf(ModifierTarget("mesh", "mesh"))

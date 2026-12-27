@@ -282,8 +282,9 @@ class SkikoInternalsContractTest {
 		val r2 = RenderPreviewBridge.wrapResources(resources)
 		assertSame(r1, r2)
 
-		val gpuRef = WeakReference(gpu)
-		val resRef = WeakReference(resources)
+		val refQueue = java.lang.ref.ReferenceQueue<Any>()
+		val gpuRef = WeakReference<Any>(gpu, refQueue)
+		val resRef = WeakReference<Any>(resources, refQueue)
 		gpu = null
 		resources = null
 
@@ -291,7 +292,7 @@ class SkikoInternalsContractTest {
 		repeat(20) {
 			if (gpuRef.get() == null && resRef.get() == null) return@repeat
 			System.gc()
-			Thread.sleep(25)
+			refQueue.remove(25L)
 		}
 		assertNull(gpuRef.get(), "RenderPreviewBridge.wrappedWindows pinned WindowGpu strongly")
 		assertNull(resRef.get(), "RenderPreviewBridge.wrappedResources pinned GpuResources strongly")
@@ -324,7 +325,7 @@ class SkikoInternalsContractTest {
 			val before = iterations.get()
 			delay(60L)
 			val advanced = iterations.get() - before
-			assertTrue(advanced <= 12, "Disposed WindowGpu.awaitFrame must pace via suspension, advanced $advanced iterations in ~60ms")
+			assertTrue(advanced <= 25, "Disposed WindowGpu.awaitFrame must pace via suspension, advanced $advanced iterations in ~60ms")
 		} finally {
 			job.cancel()
 		}

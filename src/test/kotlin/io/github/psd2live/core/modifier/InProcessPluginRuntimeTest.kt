@@ -24,6 +24,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
+@org.junit.jupiter.api.Tag("integration")
 class InProcessPluginRuntimeTest {
     private fun compileThinPluginZip(
         workDir: Path,

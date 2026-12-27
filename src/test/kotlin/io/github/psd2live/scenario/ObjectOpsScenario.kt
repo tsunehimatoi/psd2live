@@ -17,6 +17,7 @@ import kotlin.test.Test
  * change and a reopen. A copy never stands in for its original's layer, a converted mesh keeps its new ID, and the
  * objects only a generator or the skeleton holds are neither copied nor renamed.
  */
+@org.junit.jupiter.api.Tag("integration")
 class ObjectOpsScenario {
 	@TempDir lateinit var temp: Path
 

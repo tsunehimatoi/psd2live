@@ -26,6 +26,7 @@ import kotlin.math.abs
 import kotlin.test.*
 import io.github.psd2live.rig.model.RigIrMapper
 
+@org.junit.jupiter.api.Tag("integration")
 class PhysicsMotionBakeScenario {
     @TempDir lateinit var temp: Path
 
