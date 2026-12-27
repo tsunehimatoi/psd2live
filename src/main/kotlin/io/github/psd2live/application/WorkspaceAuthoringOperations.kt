@@ -666,12 +666,9 @@ internal fun registerAuthoringOperations(
         put("training_clips", buildJsonObject { put("type", "object"); put("additionalProperties", buildJsonObject {
             put("type", "number"); put("minimum", io.github.psd2live.algorithms.simulation.RigSimEdit.TRAINING_WEIGHTS.start.toDouble()); put("maximum", io.github.psd2live.algorithms.simulation.RigSimEdit.TRAINING_WEIGHTS.endInclusive.toDouble()) }) })
         put("texture_directions", WorkspaceSimulationResultSchemas.textureDirections)
-        put("obstacles", arraySchema(objectSchema(buildJsonObject {
-            put("mesh", string()); put("a", integer(0, 65535)); put("b", integer(0, 65535))
-            put("radius", buildJsonObject { put("type", "number"); put("exclusiveMinimum", 0) })
-            put("radius_b", buildJsonObject { put("type", "number"); put("exclusiveMinimum", 0) })
-            put("friction", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 1) })
-        }, listOf("mesh", "a", "radius")), 0, 32))
+        put("obstacles", WorkspaceSimulationResultSchemas.obstacles)
+        put(io.github.psd2live.core.sim.SimCollisionPaint.FIELD, WorkspaceResultSchema.nullable(WorkspaceSimulationResultSchemas.collisionPaint))
+        put("walls", WorkspaceSimulationResultSchemas.walls)
         put("hold", number()); put("release", number()); put("wind", vector(2))
     }
     registerJsonOperation("simulation", "2D cloth and hair simulation on ArtMeshes. It runs in the editor only; bake is what exports. put creates or patches a body by id: targets are mesh ids simulated together, material values are 0..1 (stretch near 1 keeps length; bend = how sharply it may curve; area = how firmly each triangle keeps its area, low lets it bunch up; anisotropy = how much softer it is across the grain, which runs away from the pins; goal = spring back to the drawn shape; slack = long-range give) except mass and damping (1/s); material_preset (cloth: cotton, silk, chiffon, wool, denim, leather, elastic; hair: hair, fine_hair, thick_hair, bangs) starts from a named material and material fields given with it override its values. Mass follows each vertex's share of the mesh area, so a finer mesh is the same material. " +

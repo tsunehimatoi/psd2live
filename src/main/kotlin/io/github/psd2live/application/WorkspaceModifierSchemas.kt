@@ -5,10 +5,6 @@ import io.github.psd2live.core.modifier.ModifierAuthorEdits
 import io.github.psd2live.core.modifier.ModifierRole
 import io.github.psd2live.core.modifier.RigModifierAlgorithms
 import io.github.psd2live.core.modifier.RigLegacyBindings
-import io.github.psd2live.algorithms.physics.RigPhysicsEdit
-import io.github.psd2live.algorithms.simulation.GlueRole
-import io.github.psd2live.algorithms.simulation.RigSimEdit
-import io.github.psd2live.core.sim.SimTextureDirections
 import kotlinx.serialization.json.*
 
 /** Native generator configurations, shared by insertion, update and captured-stack observations. */
@@ -25,15 +21,7 @@ internal object WorkspaceModifierSchemas {
         "fixed_conflicts" to s.integer(0), "can_apply" to s.boolean(), "requires_result_validation" to s.constant(true))
     val applyPlan = s.obj(applyPlanFields, applyPlanFields.keys - setOf("consumed_entries", "retired_plugins"))
     val target = s.obj(mapOf("kind" to s.choices("mesh", "deformer", "part", "layer"), "id" to s.handle()))
-    private val range = s.obj(listOf("min", "default", "max").associateWith { s.number() })
-    private val input = s.obj(mapOf("parameter" to s.handle(), "weight" to s.number(0, 100),
-        "type" to s.choices("x", "y", "angle"), "reflect" to s.boolean()), setOf("parameter", "weight", "type"))
-    private val output = s.obj(mapOf("parameter" to s.handle(), "vertex" to s.integer(1), "scale" to s.number(),
-        "weight" to s.number(0, 100), "type" to s.choices("x", "y", "angle"), "reflect" to s.boolean()), setOf("parameter", "vertex", "scale"))
-    private val segment = s.obj(mapOf("length" to s.number(0), "mobility" to s.number(0, 1), "delay" to s.number(0), "acceleration" to s.number(0)))
-    val physics = s.obj(mapOf("id" to s.handle(), "name" to s.handle(), "inputs" to s.array(input), "outputs" to s.array(output),
-        "segments" to s.array(segment, 1, RigPhysicsEdit.MAX_SEGMENTS), "normalization" to s.obj(mapOf("position" to range, "angle" to range))),
-        setOf("id", "name", "inputs", "outputs", "segments"))
+    val physics = WorkspacePhysicsResultTypes.edit
     private val axis = s.obj(mapOf("parameter" to s.handle(), "keys" to s.array(s.number(), 2, 256),
         "offsets" to s.dictionary(s.array(s.array(s.number()))),
         "limits" to s.dictionary(s.array(s.vector(2))), "normal_weight" to s.number(0, 1)),
@@ -48,22 +36,10 @@ internal object WorkspaceModifierSchemas {
         "visual" to s.array(WorkspaceSimulationChecks.motion), "method" to s.handle()) +
         listOf("fit", "max_error_px", "peak", "clipped", "jerk").associateWith { s.number() }
     private val bake = s.obj(bakeFields, setOf("fingerprint", "vertex_counts", "modes", "fit", "max_error_px", "peak", "clipped", "jerk"))
-    private val simFields = mapOf("automatic_weights" to s.array(s.obj(mapOf(
-        "op" to s.constant("vertex_group_put"), "target" to s.handle(), "name" to s.handle(),
-        "kind" to s.choices("pin", "mass", "wind"), "weights" to s.array(s.number(0, 1))))),
-        "id" to s.handle(), "name" to s.handle(), "kind" to s.choices("cloth", "hair"),
-        "targets" to s.array(s.handle(), 1, 4096),
-        "material" to s.obj(listOf("mass", "stretch", "bend", "damping", "goal", "slack", "area", "anisotropy").associateWith { s.number() }),
-        "groups" to s.dictionary(s.handle()), "glue_roles" to s.dictionary(s.choices(*GlueRole.entries.map { it.jsonName }.toTypedArray())),
-        "inputs" to s.array(input), "input_ranges" to s.dictionary(s.vector(2)), "enabled" to s.boolean(),
-        "modes" to s.integer(1, RigSimEdit.MAX_MODES), "vertical" to s.boolean(), "static_inputs" to s.array(s.handle()),
-        "keys" to s.integer(3, 9), "blend_shapes" to s.boolean(), "auto_bake" to s.boolean(), "exaggeration" to s.number(),
-        "output_names" to s.dictionary(s.handle()), "outputs" to s.dictionary(s.obj(mapOf("id" to s.handle(), "range" to s.number(), "gain" to s.number()), emptySet())),
-        "obstacles" to s.array(s.obj(mapOf("mesh" to s.handle(), "a" to s.integer(0), "b" to s.integer(0), "radius" to s.number(0),
-            "radius_b" to s.number(0), "friction" to s.number(0, 1)), setOf("mesh", "a", "radius"))),
-        "force_inputs" to s.array(s.handle()), "training_clips" to s.dictionary(s.number(0, 1)),
-        SimTextureDirections.FIELD to WorkspaceSimulationResultSchemas.textureDirections)
-    private val simRequired = setOf("id", "name", "kind", "targets", "material", "inputs")
+    private val simFields = WorkspaceSimulationResultSchemas.editFields + mapOf(
+        "automatic_weights" to s.array(WorkspaceSimulationResultSchemas.automaticWeight),
+    )
+    private val simRequired = WorkspaceSimulationResultSchemas.editRequired
     private val simulation = s.obj(simFields + ("bake" to bake), simRequired)
     internal fun configuration(type: String, summary: Boolean = false): JsonObject = when (type) {
         ModifierAuthorEdits.TYPE -> s.obj(mapOf("name" to s.string()), emptySet())

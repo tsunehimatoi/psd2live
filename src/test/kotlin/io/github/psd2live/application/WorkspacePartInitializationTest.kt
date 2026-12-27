@@ -22,6 +22,9 @@ class WorkspacePartInitializationTest {
         val creature = stack.instances.single { it.type == "outfit.creature" }
         assertTrue(model.rig.puppet.parameters.any { creature.localOutputName(it.id.raw)?.startsWith("chain-parameter:") == true })
         assertEquals(RigIrCompiler.compile(model), RigIrCompiler.compile(builder.build(document)))
+        val runtime = WorkspaceRuntime<RigPreviewModel>({ error("The initialized preset is already built") })
+        runtime.install(runtime.state.value.state, "outfit-preset", document, model)
+        validateOperationSchema(WorkspaceModifierQueries.describe(runtime.capture()), WorkspaceModifierSchemas.stack, "result")
     }
 
     @Test fun actualMouthPresetSupportsStrictQueriesAndConfigurationRoundTrips() {
