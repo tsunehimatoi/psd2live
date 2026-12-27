@@ -198,7 +198,7 @@ flowchart LR
 - **リプレイ可能な編集を追加**：`core/RigAuthoringJournal.kt` に決定的 JSON コマンドを追加 → `application/WorkspaceAuthoringOperations.kt` に操作と厳格なスキーマを登録 → UI は `beginEditorGesture` / `beginEditorField` 経由で同一コマンドを実行 → アンドゥ・保存再オープンをテスト。
 - **UI とショートカット追加**：`LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*` を再利用し、ショートカットは `ui/state/ShortcutRegistry.kt` に一元登録、4 言語の `Messages*.properties` を更新。
 - **ジェネレーター / 書き出しターゲット追加**：ジェネレーターは `core/DocumentGenerators.kt` と `GeneratedOverrides` に登録；書き出しターゲットは `:format-compile` の `ExportTarget` を実装（タイムスタンプやランダム ID 禁止）。
-- **主な契約テスト**：`LayerDependencyTest`、`CatalogContractsTest`、`ManualTest`、`ProjectFormatV2Test`、`pluginBuildTest`。
+- **主な契約テスト**：`LayerDependencyTest`、`CatalogContractsTest`、`ManualTest`、`ProjectFormatV3Test`、`pluginBuildTest`。
 
 ---
 

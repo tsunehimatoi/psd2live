@@ -198,7 +198,7 @@ flowchart LR
 - **Add a replayable edit**: Define a deterministic JSON command in `core/RigAuthoringJournal.kt` → register operation + strict `requestSchema`/`resultSchema` in `application/WorkspaceAuthoringOperations.kt` → dispatch from UI via `beginEditorGesture` / `beginEditorField` → test undo/redo and save/reopen replay.
 - **Add UI & shortcuts**: Reuse `LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*`, register shortcuts only in `ui/state/ShortcutRegistry.kt`, and sync all 4 `Messages*.properties`.
 - **Add a generator or export target**: Register generators in `core/DocumentGenerators.kt` with `GeneratedOverrides`; implement `:format-compile` `ExportTarget` with deterministic outputs (no timestamps or random IDs).
-- **Key contract tests**: `LayerDependencyTest` (module/package boundaries), `CatalogContractsTest` (4-language keys & operation contracts), `ManualTest` (in-app manual parity & `mcp.txt`), `ProjectFormatV2Test` (lossless archive round-trip), and `pluginBuildTest` (end-to-end plugin build).
+- **Key contract tests**: `LayerDependencyTest` (module/package boundaries), `CatalogContractsTest` (4-language keys & operation contracts), `ManualTest` (in-app manual parity & `mcp.txt`), `ProjectFormatV3Test` (lossless archive round-trip), and `pluginBuildTest` (end-to-end plugin build).
 
 ---
 

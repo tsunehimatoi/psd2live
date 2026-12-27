@@ -24,7 +24,7 @@ Use `./gradlew` on Linux/macOS and `.\gradlew.bat` on Windows (JDK 25 required).
 ./gradlew integrationTest                                         # Scenario & external worker/plugin tests
 ./gradlew test                                                    # Full JVM regression suite
 ./gradlew test pluginBuildTest                                    # Full suite + managed plugin build tests
-./gradlew :test --tests "io.github.psd2live.core.SwingDeformerTest"  # Targeted root-project test (leading :)
+./gradlew :test --tests "io.github.psd2live.core.AnimationAuthoringTest"  # Targeted root-project test (leading :)
 ```
 
 ### Module & License Boundaries
@@ -46,7 +46,7 @@ Use `./gradlew` on Linux/macOS and `.\gradlew.bat` on Windows (JDK 25 required).
 | --- | --- |
 | CLI arguments & subcommands | `src/main/kotlin/io/github/psd2live/Main.kt`, `ExportCli.kt`, `AnimationCli.kt`, `HeadlessMcp.kt` |
 | Replayable edits & authoring journal | `core/RigEditOverlay.kt`, `core/RigAuthoringJournal.kt`, `core/DocumentGenerators.kt` |
-| Project persistence (`.psd2live` v3) | `project/WorkspaceDocument.kt`, `project/WorkspaceStore.kt`, `project/ProjectFormatV2.kt` |
+| Project persistence (`.psd2live` v3) | `project/WorkspaceDocument.kt`, `project/WorkspaceStore.kt`, `project/ProjectFormatV3.kt` |
 | Public operations & schemas | `application/WorkspaceOperations.kt`, `WorkspaceAuthoringOperations.kt`, `WorkspaceModifierOperations.kt`, `WorkspacePluginOperations.kt`, `WorkspacePluginDevOperations.kt` |
 | MCP server, families & help | `agent/AgentMcpService.kt`, `agent/AgentToolFamilies.kt`, `agent/AgentToolCatalog.kt`, `agent/AgentOperationDocs.kt` |
 | Plugin runtime & hot reload | `core/modifier/ModifierPluginStore.kt`, `InProcessPluginRuntime.kt`, `WasmPluginRuntime.kt`, `ExternalServicePluginRuntime.kt`, `PluginDevBuilder.kt`, `WorkspaceModifierCodeSwap.kt` |
@@ -63,7 +63,7 @@ Use `./gradlew` on Linux/macOS and `.\gradlew.bat` on Windows (JDK 25 required).
 4. **4-Language Parity**:
    - New UI strings must be added to all four `Messages{,_zh_CN,_ja,_ko}.properties` files (`CatalogContractsTest`).
    - New in-app manual pages must be added to `manual/index.txt` and all four `manual/{zh,en,ja,ko}/manual.md` files (`ManualTest`).
-   - Formal docs under `docs/{zh,en,ja,ko}/` and `README{,.en,.ja,.ko}.md` stay synchronized (Chinese `docs/zh/` is the primary draft).
+   - Formal docs under `docs/{zh,en,ja,ko}/` and `README{,.zh,.ja,.ko}.md` stay synchronized (Chinese `docs/zh/` is the primary draft; root `README.md` is English).
 5. **No Proprietary Binaries**: Never commit third-party proprietary SDK binaries or redistribute them in PRs.
 6. **Parallel-Safe Tests**: Tests run in parallel JVMs (`-Ppsd2live.testForks`). Never rely on fixed temp paths, fixed ports, or real user settings in `~/.psd2live/`.
 

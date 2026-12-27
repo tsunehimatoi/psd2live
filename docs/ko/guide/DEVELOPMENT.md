@@ -198,7 +198,7 @@ flowchart LR
 - **리플레이 가능한 편집 추가**: `core/RigAuthoringJournal.kt`에 결정적 JSON 명령 추가 → `application/WorkspaceAuthoringOperations.kt`에 작업과 엄격한 스키마 등록 → UI는 `beginEditorGesture` / `beginEditorField`로 동일 명령 실행 → 실행취소 및 저장/재오픈 테스트 작성.
 - **UI 및 단축키 추가**: `LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*` 재사용, 단축키는 `ui/state/ShortcutRegistry.kt`에만 등록, 4개 언어 `Messages*.properties` 동기화.
 - **생성기 / 내보내기 대상 추가**: 생성기는 `core/DocumentGenerators.kt` 및 `GeneratedOverrides`에 등록; 내보내기 대상은 `:format-compile`의 `ExportTarget` 구현(타임스탬프·랜덤 ID 금지).
-- **핵심 계약 테스트**: `LayerDependencyTest`, `CatalogContractsTest`, `ManualTest`, `ProjectFormatV2Test`, `pluginBuildTest`.
+- **핵심 계약 테스트**: `LayerDependencyTest`, `CatalogContractsTest`, `ManualTest`, `ProjectFormatV3Test`, `pluginBuildTest`.
 
 ---
 

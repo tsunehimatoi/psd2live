@@ -198,7 +198,7 @@ flowchart LR
 - **新增一个可重放编辑**：在 `core/RigAuthoringJournal.kt` 定义确定性 JSON 命令 → 在 `application/WorkspaceAuthoringOperations.kt` 注册操作与严格 `requestSchema`/`resultSchema` → UI 连续拖拽用 `beginEditorGesture` / `beginEditorField` 走同一命令 → 补齐撤销/重做与保存重开测试。
 - **新增 UI 与快捷键**：复用 `LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*`，快捷键只登记在 `ui/state/ShortcutRegistry.kt`，四语文案同步写入 `Messages*.properties`。
 - **新增生成器或导出目标**：生成器在 `core/DocumentGenerators.kt` 登记并接入 `GeneratedOverrides`；导出目标实现 `:format-compile` 的 `ExportTarget` 契约，不引入时间戳或随机 ID。
-- **常用契约测试**：`LayerDependencyTest`（模块与包边界）、`CatalogContractsTest`（四语键集与操作契约）、`ManualTest`（内置帮助四语与 `mcp.txt` 映射）、`ProjectFormatV2Test`（归档拆分无损）、`pluginBuildTest`（插件端到端构建）。
+- **常用契约测试**：`LayerDependencyTest`（模块与包边界）、`CatalogContractsTest`（四语键集与操作契约）、`ManualTest`（内置帮助四语与 `mcp.txt` 映射）、`ProjectFormatV3Test`（归档拆分无损）、`pluginBuildTest`（插件端到端构建）。
 
 ---
 
