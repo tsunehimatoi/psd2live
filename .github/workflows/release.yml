@@ -18,6 +18,16 @@ on:
         required: false
         type: boolean
         default: false
+      signpath_policy:
+        description: "SignPath Windows signing policy (auto uses vars.SIGNPATH_SIGNING_POLICY)"
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - test-signing
+          - release-signing
+          - none
   push:
     tags:
       - "v*"
@@ -38,6 +48,7 @@ jobs:
       tag: ${{ steps.ver.outputs.tag }}
       create_release: ${{ steps.ver.outputs.create_release }}
       source_ref: ${{ steps.ver.outputs.source_ref }}
+      signpath_policy: ${{ steps.ver.outputs.signpath_policy }}
     steps:
       - name: Resolve version
         id: ver
@@ -45,6 +56,8 @@ jobs:
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
           CREATE_RELEASE: ${{ inputs.create_github_release }}
+          REQUESTED_SIGNPATH_POLICY: ${{ inputs.signpath_policy }}
+          DEFAULT_SIGNPATH_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
@@ -58,11 +71,24 @@ jobs:
             echo "::error::Invalid version: '$VERSION' (expected semver like 3.15.0)"
             exit 1
           fi
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$REQUESTED_SIGNPATH_POLICY" != "auto" ]]; then
+            SIGNPATH_POLICY="$REQUESTED_SIGNPATH_POLICY"
+          else
+            SIGNPATH_POLICY="${DEFAULT_SIGNPATH_POLICY:-none}"
+          fi
+          case "$SIGNPATH_POLICY" in
+            none|test-signing|release-signing) ;;
+            *)
+              echo "::error::Unsupported SignPath signing policy: '$SIGNPATH_POLICY'"
+              exit 1
+              ;;
+          esac
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
           echo "create_release=$CREATE" >> "$GITHUB_OUTPUT"
           echo "source_ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          echo "Resolved VERSION=$VERSION TAG=v$VERSION create_release=$CREATE"
+          echo "signpath_policy=$SIGNPATH_POLICY" >> "$GITHUB_OUTPUT"
+          echo "Resolved VERSION=$VERSION TAG=v$VERSION create_release=$CREATE signpath_policy=$SIGNPATH_POLICY"
 
   build-windows:
     name: Build Windows x64
@@ -140,11 +166,50 @@ jobs:
           python -c "import sys,zipfile; names=zipfile.ZipFile(sys.argv[1]).namelist(); assert not any(n.startswith('cubism/') for n in names)" $jars[0].FullName
           if (Test-Path 'build/compose/binaries/main/app/PSD2Live/app/resources/ffmpeg') { throw "Release app image must not bundle ffmpeg" }
 
+      - name: Upload unsigned Windows x64 artifacts for SignPath
+        id: upload-unsigned-windows-x64
+        if: needs.prepare.outputs.signpath_policy != 'none'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64-unsigned
+          path: dist-artifacts/*
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Sign Windows x64 artifacts with SignPath
+        if: needs.prepare.outputs.signpath_policy != 'none'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: dcb2a8d7-8c61-4d14-b627-fda13c094703
+          project-slug: psd2live
+          signing-policy-slug: ${{ needs.prepare.outputs.signpath_policy }}
+          artifact-configuration-slug: Windows_Release
+          github-artifact-id: ${{ steps.upload-unsigned-windows-x64.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist-artifacts-signed
+
+      - name: Verify signed Windows x64 artifacts
+        if: needs.prepare.outputs.signpath_policy != 'none'
+        shell: pwsh
+        env:
+          SIGNPATH_POLICY: ${{ needs.prepare.outputs.signpath_policy }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = "dist-artifacts-signed/PSD2Live-$env:VERSION-windows-x64-setup.exe"
+          if (-not (Test-Path $setup)) { throw "Missing signed setup installer: $setup" }
+          $sig = Get-AuthenticodeSignature $setup
+          Write-Host "Signature status: $($sig.Status), Subject: $($sig.SignerCertificate.Subject)"
+          if (-not $sig.SignerCertificate) { throw "Signed setup installer has no Authenticode certificate: $setup" }
+          if ($env:SIGNPATH_POLICY -eq "release-signing" -and $sig.Status -ne "Valid") {
+            throw "Expected Valid signature for release-signing, got $($sig.Status): $($sig.StatusMessage)"
+          }
+
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
         with:
           name: windows-x64
-          path: dist-artifacts/*
+          path: ${{ needs.prepare.outputs.signpath_policy != 'none' && 'dist-artifacts-signed/*' || 'dist-artifacts/*' }}
           retention-days: 14
           if-no-files-found: error
 
@@ -226,11 +291,50 @@ jobs:
           & "build/headless/stage/PSD2Live-headless/bin/psd2live-headless.bat" mcp --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (mcp --help) failed" }
 
+      - name: Upload unsigned Windows ARM64 artifacts for SignPath
+        id: upload-unsigned-windows-arm64
+        if: needs.prepare.outputs.signpath_policy != 'none'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-arm64-unsigned
+          path: dist-artifacts/*
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Sign Windows ARM64 artifacts with SignPath
+        if: needs.prepare.outputs.signpath_policy != 'none'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: dcb2a8d7-8c61-4d14-b627-fda13c094703
+          project-slug: psd2live
+          signing-policy-slug: ${{ needs.prepare.outputs.signpath_policy }}
+          artifact-configuration-slug: Windows_Release
+          github-artifact-id: ${{ steps.upload-unsigned-windows-arm64.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist-artifacts-signed
+
+      - name: Verify signed Windows ARM64 artifacts
+        if: needs.prepare.outputs.signpath_policy != 'none'
+        shell: pwsh
+        env:
+          SIGNPATH_POLICY: ${{ needs.prepare.outputs.signpath_policy }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = "dist-artifacts-signed/PSD2Live-$env:VERSION-windows-arm64-setup.exe"
+          if (-not (Test-Path $setup)) { throw "Missing signed setup installer: $setup" }
+          $sig = Get-AuthenticodeSignature $setup
+          Write-Host "Signature status: $($sig.Status), Subject: $($sig.SignerCertificate.Subject)"
+          if (-not $sig.SignerCertificate) { throw "Signed setup installer has no Authenticode certificate: $setup" }
+          if ($env:SIGNPATH_POLICY -eq "release-signing" -and $sig.Status -ne "Valid") {
+            throw "Expected Valid signature for release-signing, got $($sig.Status): $($sig.StatusMessage)"
+          }
+
       - name: Upload Windows ARM64 artifacts
         uses: actions/upload-artifact@v7
         with:
           name: windows-arm64
-          path: dist-artifacts/*
+          path: ${{ needs.prepare.outputs.signpath_policy != 'none' && 'dist-artifacts-signed/*' || 'dist-artifacts/*' }}
           retention-days: 14
           if-no-files-found: error
 

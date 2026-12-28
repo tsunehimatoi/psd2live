@@ -356,6 +356,14 @@ python tools/examples/fetch.py --case tml
 
 应用整体源码以 GPL-3.0 发布，各模块边界详见对应 `LICENSE`、[导出目标规范](docs/zh/spec/EXPORT_TARGETS.md)与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。请注意：上表仅代表本仓库自身代码的开源许可；凡工作流中涉及第三方专有格式、官方编辑器或官方 SDK 的，须另行遵守下述第三方条款。
 
+### 代码签名政策（Code Signing Policy）
+
+Windows 发行包的免费代码签名服务由 [SignPath.io](https://signpath.io/) 提供，代码签名证书由 [SignPath Foundation](https://signpath.org/) 签发。
+
+- **提交者与审查者（Committers & Reviewers）**：仓库维护者（`tsunehimatoi`）。
+- **签发审批者（Approvers）**：仓库所有者（`tsunehimatoi`）。
+- **隐私声明**：PSD2Live 为本地优先软件，除非由用户明确触发（例如检查更新、按需下载可选组件或主动连接 MCP 客户端），否则不会向任何网络系统传输用户数据。
+
 ### 第三方格式与组件说明（Notice）
 
 本项目为独立开源软件，与 Live2D Inc. 无任何隶属、赞助、背书或授权关系。本仓库及全部发行包不包含、亦不分发任何 Live2D Cubism SDK 二进制文件、头文件或专有代码。`Live2D`、`Cubism`、`.cmo3`、`.moc3` 及相关名称与标识为 Live2D Inc. 的商标或注册商标，仅用于客观说明格式互通性。

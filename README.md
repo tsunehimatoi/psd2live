@@ -356,6 +356,14 @@ Browse the full [Documentation Index](docs/en/README.md), public [Examples Repos
 
 The combined application source is released under GPL-3.0; see each module's `LICENSE`, [Export Targets](docs/en/spec/EXPORT_TARGETS.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Note: the table above covers only the open-source licenses of code in this repository; any workflow involving third-party proprietary formats, the official editor, or official SDKs is additionally subject to the third-party terms below.
 
+### Code Signing Policy
+
+Free code signing on Windows is provided by [SignPath.io](https://signpath.io/), with certificates issued by the [SignPath Foundation](https://signpath.org/).
+
+- **Committers and Reviewers**: Repository maintainers (`tsunehimatoi`).
+- **Approvers**: Repository owner (`tsunehimatoi`).
+- **Privacy**: PSD2Live runs locally and does not transfer user data to networked systems unless explicitly requested by the user (such as checking for updates, downloading optional components, or connecting an MCP client).
+
 ### Third-Party Formats and Components (Notice)
 
 This project is independent open-source software with no affiliation, sponsorship, endorsement, or authorization from Live2D Inc. Neither this repository nor any release package contains or distributes Live2D Cubism SDK binaries, headers, or proprietary code. `Live2D`, `Cubism`, `.cmo3`, `.moc3`, and related names and marks are trademarks or registered trademarks of Live2D Inc., referenced solely to describe format interoperability.

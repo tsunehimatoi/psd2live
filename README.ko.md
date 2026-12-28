@@ -356,6 +356,14 @@ python tools/examples/fetch.py --case tml
 
 애플리케이션 전체 소스는 GPL-3.0으로 배포되며 각 모듈 경계는 해당 `LICENSE`, [내보내기 대상 명세](docs/ko/spec/EXPORT_TARGETS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)를 참고하세요. 참고: 위 표는 본 저장소 자체 코드의 오픈소스 라이선스만을 나타내며 워크플로에서 제3자 독점 포맷, 공식 편집기 또는 공식 SDK가 사용되는 경우 아래 제3자 약관을 별도로 준수해야 합니다.
 
+### 코드 서명 정책 (Code Signing Policy)
+
+Windows 배포 패키지의 무료 코드 서명은 [SignPath.io](https://signpath.io/)에서 제공하며, 인증서는 [SignPath Foundation](https://signpath.org/)에서 발급합니다.
+
+- **커미터 및 리뷰어 (Committers & Reviewers)**: 저장소 메인테이너 (`tsunehimatoi`).
+- **승인자 (Approvers)**: 저장소 소유자 (`tsunehimatoi`).
+- **개인정보 보호**: PSD2Live는 로컬 우선 소프트웨어로, 사용자가 명시적으로 요청한 경우(업데이트 확인, 선택 구성 요소 다운로드, MCP 클라이언트 연결 등)를 제외하고 어떠한 네트워크 시스템에도 사용자 데이터를 전송하지 않습니다.
+
 ### 제3자 포맷 및 구성 요소 안내 (Notice)
 
 본 프로젝트는 독립 오픈소스 소프트웨어이며 Live2D Inc.와 어떠한 제휴, 후원, 보증 또는 승인 관계도 없습니다. 본 저장소와 모든 배포 패키지에는 Live2D Cubism SDK 바이너리, 헤더 또는 독점 코드가 포함되어 있지 않으며 배포하지도 않습니다. `Live2D`, `Cubism`, `.cmo3`, `.moc3` 및 관련 명칭과 표식은 Live2D Inc.의 상표 또는 등록 상표이며 포맷 상호 운용성을 객관적으로 설명하기 위해서만 언급됩니다.

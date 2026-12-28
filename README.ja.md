@@ -356,6 +356,14 @@ python tools/examples/fetch.py --case tml
 
 アプリケーション全体のソースコードは GPL-3.0 で公開されています。各モジュールの境界は対応する `LICENSE`、[書き出しターゲット仕様](docs/ja/spec/EXPORT_TARGETS.md)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。なお上表は本リポジトリ自身のコードに対するオープンソースライセンスのみを示しており、ワークフロー内でサードパーティの専有形式・公式エディター・公式 SDK を扱う場合は、以下の第三者規約も別途遵守する必要があります。
 
+### コード署名ポリシー（Code Signing Policy）
+
+Windows 配布パッケージの無償コード署名は [SignPath.io](https://signpath.io/) により提供され、証明書は [SignPath Foundation](https://signpath.org/) により発行されます。
+
+- **コミッターおよびレビュアー（Committers & Reviewers）**：リポジトリメンテナー（`tsunehimatoi`）。
+- **署名承認者（Approvers）**：リポジトリオーナー（`tsunehimatoi`）。
+- **プライバシー**：PSD2Live はローカル実行を基本としており、ユーザーが明示的に操作した場合（更新確認、任意コンポーネントの取得、MCP クライアントの接続など）を除き、外部ネットワークへデータを送信しません。
+
 ### サードパーティ形式とコンポーネントに関する注記（Notice）
 
 本プロジェクトは独立したオープンソースソフトウェアであり、株式会社 Live2D とはいかなる提携・支援・推奨・認可関係もありません。本リポジトリおよび全配布パッケージには Live2D Cubism SDK のバイナリ、ヘッダー、専有コードは含まれておらず配布もしていません。`Live2D`、`Cubism`、`.cmo3`、`.moc3` および関連する名称・標識は株式会社 Live2D の商標または登録商標であり、フォーマット相互運用性の説明のためにのみ記載しています。
