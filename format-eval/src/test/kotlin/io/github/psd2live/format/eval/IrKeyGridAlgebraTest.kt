@@ -7,6 +7,7 @@ import io.github.psd2live.format.model.Ints
 import io.github.psd2live.format.model.KeyAxis
 import io.github.psd2live.format.model.KeyCell
 import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.LatticePoints
 import io.github.psd2live.format.model.MeshOffsets
 import io.github.psd2live.format.model.Parameter
 import kotlin.math.abs
@@ -142,5 +143,67 @@ class IrKeyGridAlgebraTest {
 		val collapsed = mapOf(Channel.OPACITY to grid).withAxisCollapsedLifting("P", 0f)
 		assertTrue(collapsed.channels.isEmpty())
 		assertEquals(ChannelValue.Scalar(0.75f), collapsed.lifted[Channel.OPACITY])
+	}
+
+	@Test
+	fun retainingConstantCollapsePreservesLastAxisInterpolatesMidpointsAndClampsOutOfSpan() {
+		val p1 = KeyAxis("P1", Floats.values(-1f, 0f, 1f))
+		val left = LatticePoints(Floats.values(0f, 0f, 10f, 0f))
+		val mid = LatticePoints(Floats.values(2f, 4f, 12f, 4f))
+		val right = LatticePoints(Floats.values(6f, 8f, 16f, 8f))
+		val oneAxis = KeyGrid(
+			listOf(p1),
+			listOf(
+				KeyCell(Ints.values(0), left),
+				KeyCell(Ints.values(1), mid),
+				KeyCell(Ints.values(2), right),
+			),
+		)
+		// Exact key hit slices bit-identically into a 0-axis constant grid.
+		val exact = oneAxis.withAxisCollapsedRetainingConstant("P1", 0f, LatticePointsInterpolator)
+		assertTrue(exact.axes.isEmpty())
+		assertEquals(1, exact.cells.size)
+		assertEquals(0, exact.cells.single().coordinate.size)
+		assertEquals(mid.points, exact.cells.single().form.points)
+
+		// Default strictly between two keys blends with the interpolator.
+		val twoKey = KeyGrid(
+			listOf(KeyAxis("P1", Floats.values(-1f, 1f))),
+			listOf(KeyCell(Ints.values(0), left), KeyCell(Ints.values(1), right)),
+		)
+		val interpolated = twoKey.withAxisCollapsedRetainingConstant("P1", 0f, LatticePointsInterpolator)
+		assertTrue(interpolated.axes.isEmpty())
+		assertEquals(Floats.values(3f, 4f, 13f, 4f), interpolated.cells.single().form.points)
+
+		// Out-of-span keep value clamps to the nearest endpoint key.
+		val clampedGrid = KeyGrid(
+			listOf(KeyAxis("P1", Floats.values(0.25f, 1f))),
+			listOf(KeyCell(Ints.values(0), mid), KeyCell(Ints.values(1), right)),
+		)
+		val clamped = clampedGrid.withAxisCollapsedRetainingConstant("P1", 0f, LatticePointsInterpolator)
+		assertTrue(clamped.axes.isEmpty())
+		assertEquals(mid.points, clamped.cells.single().form.points)
+
+		// Multi-axis collapse interpolates every remaining slice along the removed axis.
+		val p2 = KeyAxis("P2", Floats.values(0f, 1f))
+		val twoAxes = KeyGrid(
+			listOf(KeyAxis("P1", Floats.values(-1f, 1f)), p2),
+			listOf(
+				KeyCell(Ints.values(0, 0), left),
+				KeyCell(Ints.values(1, 0), right),
+				KeyCell(Ints.values(0, 1), mid),
+				KeyCell(Ints.values(1, 1), right),
+			),
+		)
+		val remaining = twoAxes.withAxisCollapsedRetainingConstant("P1", 0f, LatticePointsInterpolator)
+		assertEquals(listOf("P2"), remaining.axes.map { it.parameter })
+		assertEquals(Floats.values(3f, 4f, 13f, 4f), cellsByLinearIndex(remaining).getValue(0).form.points)
+		assertEquals(Floats.values(4f, 6f, 14f, 6f), cellsByLinearIndex(remaining).getValue(1).form.points)
+
+		// Removing 1 of 2 keys with retainConstant=true yields a 0-axis constant grid holding the surviving key.
+		val survived = assertNotNull(twoKey.withKeyRemoved("P1", 1, retainConstant = true))
+		assertTrue(survived.axes.isEmpty())
+		assertEquals(left.points, survived.cells.single().form.points)
+		assertNull(twoKey.withKeyRemoved("P1", 1))
 	}
 }

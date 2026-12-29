@@ -9,8 +9,10 @@ import kotlinx.serialization.json.jsonObject
 import io.github.psd2live.rig.edit.Pose
 import io.github.psd2live.rig.edit.channelValueAt
 import io.github.psd2live.rig.edit.geometryGridOf
+import io.github.psd2live.rig.edit.withChannelAxesUnbound
 import io.github.psd2live.rig.edit.withChannelKeyCaptured
 import io.github.psd2live.rig.edit.withChannelKeyRemovedAt
+import io.github.psd2live.rig.edit.withGeometryAxisUnbound
 import io.github.psd2live.rig.edit.withGeometryKeyRemoved
 import io.github.psd2live.rig.edit.withParameterCreated
 import io.github.psd2live.rig.edit.withParameterDeleted
@@ -21,8 +23,6 @@ import io.github.psd2live.rig.model.RotationPivotInterpolator
 import io.github.psd2live.rig.model.WarpLatticeInterpolator
 import io.github.psd2live.rig.model.axisIndexOf
 import io.github.psd2live.rig.model.keyIndexAt
-import io.github.psd2live.rig.model.warpControlPointsAt
-import io.github.psd2live.rig.model.withAxisCollapsed
 import io.github.psd2live.rig.model.withAxisSeeded
 import io.github.psd2live.rig.model.withFormCaptured
 import io.github.psd2live.rig.model.ChannelGrids
@@ -449,14 +449,6 @@ internal fun keyformChannelOf(name: String): FormChannel? {
         ?: throw IllegalArgumentException("Unknown keyform channel: $name")
 }
 
-// A Warp needs a lattice even with no axes. Its child meshes live in that lattice's local space.
-private fun PuppetModel.unboundWarpGrid(owner: KeyformOwner, defaultValue: Float): KeyformGrid<WarpLatticeForm>? {
-	if (owner !is KeyformOwner.Deformer) return null
-	val warp = deformers.firstOrNull { it.id == owner.id } as? Deformer.Warp ?: return null
-	val points = warpControlPointsAt(warp.geometryGrid) { defaultValue } ?: return null
-	return KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), WarpLatticeForm(points))))
-}
-
 internal fun applyKeyformDelete(model: PuppetModel, delete: RigKeyformDeleteEdit): PuppetModel {
     val requestedChannel = delete.channel?.let(::keyformChannelOf)
 	val paramId = ParameterId(delete.parameterId)
@@ -478,9 +470,7 @@ internal fun applyKeyformDelete(model: PuppetModel, delete: RigKeyformDeleteEdit
 					current = current.withGeometryKeyRemoved(owner, param, keyIndex)
 				}
 			} else {
-				val collapsed = grid.withAxisCollapsed(paramId, param.default)
-					?: current.unboundWarpGrid(owner, param.default)
-				current = current.withReplacedGeometryGrid(owner, collapsed)
+				current = current.withGeometryAxisUnbound(owner, param)
 			}
 		}
 	}
@@ -491,27 +481,20 @@ internal fun applyKeyformDelete(model: PuppetModel, delete: RigKeyformDeleteEdit
 		val channelFilter: (FormChannel) -> Boolean = { ch ->
 			targetCh == null || ch == targetCh
 		}
-		val grids = current.channelGridsOf(owner)
-		if (grids != null) {
-			for ((channel, track) in grids.gridsByChannel) {
-				if (channelFilter(channel) && track.axisIndexOf(paramId) >= 0) {
-					if (delete.keyValue != null) {
+		if (delete.keyValue != null) {
+			val grids = current.channelGridsOf(owner)
+			if (grids != null) {
+				for ((channel, track) in grids.gridsByChannel) {
+					if (channelFilter(channel) && track.axisIndexOf(paramId) >= 0) {
 						val keyIndex = track.keyIndexAt(paramId, delete.keyValue)
 						if (keyIndex >= 0) {
 							current = current.withChannelKeyRemovedAt(KeyableTarget(owner, channel), param, keyIndex)
 						}
-					} else {
-						val survivingKey = track.axes[track.axisIndexOf(paramId)].keys.firstOrNull() ?: param.default
-						val collapsed = track.withAxisCollapsed(paramId, survivingKey)
-						val nextGrids = if (collapsed == null) {
-							grids.gridsByChannel - channel
-						} else {
-							grids.gridsByChannel + (channel to collapsed)
-						}
-						current = current.withReplacedChannelGrids(owner, ChannelGrids(nextGrids))
 					}
 				}
 			}
+		} else {
+			current = current.withChannelAxesUnbound(owner, param, channelFilter)
 		}
 	}
 	return current

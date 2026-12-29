@@ -26,20 +26,78 @@ val KeyformGrid<*>.isDense: Boolean
 
 fun KeyformGrid<*>.axisIndexOf(parameterId: ParameterId): Int = axes.indexOfFirst { axis -> axis.parameterId == parameterId }
 
-fun <TForm> KeyformGrid<TForm>.withAxisCollapsed(parameterId: ParameterId, keepKeyValue: Float): KeyformGrid<TForm>? {
+fun <TForm> KeyformGrid<TForm>.withAxisCollapsed(parameterId: ParameterId, keepKeyValue: Float): KeyformGrid<TForm>? =
+	collapseAxis(parameterId, keepKeyValue, interpolator = null, retainConstant = false)
+
+fun <TForm> KeyformGrid<TForm>.withAxisCollapsedRetainingConstant(
+	parameterId: ParameterId,
+	keepKeyValue: Float,
+	interpolator: FormInterpolator<TForm>? = null,
+): KeyformGrid<TForm> = collapseAxis(parameterId, keepKeyValue, interpolator, retainConstant = true) ?: this
+
+fun KeyformGrid<MeshDeltaForm>.nullIfZeroConstant(): KeyformGrid<MeshDeltaForm>? {
+	if (axes.isNotEmpty()) {
+		return this
+	}
+	val deltas = cells.singleOrNull()?.form?.positionDeltas ?: return null
+	return if (deltas.all { abs(it) <= 1e-6f }) null else this
+}
+
+private fun <TForm> KeyformGrid<TForm>.collapseAxis(
+	parameterId: ParameterId,
+	keepKeyValue: Float,
+	interpolator: FormInterpolator<TForm>?,
+	retainConstant: Boolean,
+): KeyformGrid<TForm>? {
 	val axisIndex = axisIndexOf(parameterId)
 	if (axisIndex < 0) {
 		return this
 	}
+	val keys = axes[axisIndex].keys
+	if (keys.isEmpty()) {
+		return if (retainConstant) this else null
+	}
 	val newAxes = axes.filterIndexed { index, _ -> index != axisIndex }
-	if (newAxes.isEmpty()) {
+	if (newAxes.isEmpty() && !retainConstant) {
 		return null
 	}
-	val keepIndex = nearestKeyIndex(axes[axisIndex].keys, keepKeyValue)
-	val newCells =
-		cells
-			.filter { cell -> cell.coordinate[axisIndex] == keepIndex }
-			.map { cell -> KeyformCell(cell.coordinate.withElementRemoved(axisIndex), cell.form) }
+	fun sliceAt(keepIndex: Int): KeyformGrid<TForm> {
+		val newCells =
+			cells
+				.filter { cell -> cell.coordinate[axisIndex] == keepIndex }
+				.map { cell -> KeyformCell(cell.coordinate.withElementRemoved(axisIndex), cell.form) }
+		if (retainConstant && newCells.isEmpty()) {
+			val fallback = cells.firstOrNull() ?: return this
+			return KeyformGrid(newAxes, listOf(KeyformCell(IntArray(newAxes.size), fallback.form)))
+		}
+		return KeyformGrid(newAxes, newCells)
+	}
+	val exactOrClamped =
+		interpolator == null ||
+			!isDense ||
+			keys.size < 2 ||
+			!keepKeyValue.isFinite() ||
+			keyIndexAt(parameterId, keepKeyValue) >= 0 ||
+			keepKeyValue <= keys.first() + EPS_KEY ||
+			keepKeyValue >= keys.last() - EPS_KEY
+	if (exactOrClamped) {
+		return sliceAt(nearestKeyIndex(keys, keepKeyValue))
+	}
+	val bracket = bindBracket(keys, keepKeyValue)
+	if (bracket == null || bracket.fraction <= 0f) {
+		return sliceAt(bracket?.index ?: nearestKeyIndex(keys, keepKeyValue))
+	}
+	val byIndex = cellsByLinearIndex
+	val newCells = ArrayList<KeyformCell<TForm>>(cells.size / keys.size)
+	for (cell in cells) {
+		if (cell.coordinate[axisIndex] != bracket.index) {
+			continue
+		}
+		val upperCoord = cell.coordinate.copyOf().also { it[axisIndex] = bracket.index + 1 }
+		val upperForm = byIndex[linearIndexOf(upperCoord)]?.form
+		val blended = if (upperForm != null) interpolator.interpolate(cell.form, upperForm, bracket.fraction) else cell.form
+		newCells.add(KeyformCell(cell.coordinate.withElementRemoved(axisIndex), blended))
+	}
 	return KeyformGrid(newAxes, newCells)
 }
 
@@ -56,26 +114,29 @@ class CollapsedChannels(
 	val lifted: Map<FormChannel, ChannelValue>,
 )
 
-fun ChannelGrids.withAxisCollapsedLifting(parameterId: ParameterId, keepKeyValue: Float): CollapsedChannels {
+fun ChannelGrids.withAxisCollapsedLifting(
+	parameterId: ParameterId,
+	keepKeyValue: Float,
+	channelFilter: (FormChannel) -> Boolean = { true },
+): CollapsedChannels {
 	var changed = false
 	val scrubbed = LinkedHashMap<FormChannel, KeyformGrid<ChannelValue>>(gridsByChannel.size)
 	val lifted = LinkedHashMap<FormChannel, ChannelValue>()
 	for ((channel, grid) in gridsByChannel) {
-		val collapsed = grid.withAxisCollapsed(parameterId, keepKeyValue)
+		if (!channelFilter(channel) || grid.axisIndexOf(parameterId) < 0) {
+			scrubbed[channel] = grid
+			continue
+		}
+		val collapsed = grid.withAxisCollapsedRetainingConstant(parameterId, keepKeyValue, ChannelValueInterpolator)
 		if (collapsed === grid) {
 			scrubbed[channel] = grid
 			continue
 		}
 		changed = true
-		if (collapsed != null) {
+		if (collapsed.axes.isNotEmpty()) {
 			scrubbed[channel] = collapsed
-			continue
-		}
-		val axisIndex = grid.axisIndexOf(parameterId)
-		val keepIndex = nearestKeyIndex(grid.axes[axisIndex].keys, keepKeyValue)
-		val keptCell = grid.cells.firstOrNull { cell -> cell.coordinate.getOrNull(axisIndex) == keepIndex }
-		if (keptCell != null) {
-			lifted[channel] = keptCell.form
+		} else {
+			collapsed.cells.firstOrNull()?.form?.let { lifted[channel] = it }
 		}
 	}
 	return if (changed) CollapsedChannels(ChannelGrids(scrubbed), lifted) else CollapsedChannels(this, emptyMap())

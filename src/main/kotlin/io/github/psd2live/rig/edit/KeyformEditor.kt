@@ -163,17 +163,131 @@ fun PuppetModel.withChannelKeyMoved(
 fun PuppetModel.withChannelKeyRemovedAt(target: KeyableTarget, parameter: Parameter, keyIndex: Int): PuppetModel {
 	val grids = channelGridsOf(target.owner) ?: return this
 	val track = grids[target.channel] ?: return this
-	val reduced = track.withKeyRemoved(parameter.id, keyIndex)
+	val reduced = track.withKeyRemoved(parameter.id, keyIndex, retainConstant = true) ?: return this
 	if (reduced === track) {
 		return this
 	}
-	val remaining =
-		if (reduced == null) {
-			grids.gridsByChannel - target.channel
-		} else {
-			grids.gridsByChannel + (target.channel to reduced)
+	if (reduced.axes.isEmpty()) {
+		val lifted = reduced.cells.firstOrNull()?.form?.let { mapOf(target.channel to it) }.orEmpty()
+		return withCollapsedChannels(
+			target.owner,
+			CollapsedChannels(ChannelGrids(grids.gridsByChannel - target.channel), lifted),
+		)
+	}
+	return withChannelGrids(target.owner, ChannelGrids(grids.gridsByChannel + (target.channel to reduced)))
+}
+
+fun PuppetModel.withChannelAxesUnbound(
+	owner: KeyformOwner,
+	parameter: Parameter,
+	channelFilter: (FormChannel) -> Boolean = { true },
+): PuppetModel {
+	val grids = channelGridsOf(owner) ?: return this
+	val scrubbed = grids.withAxisCollapsedLifting(parameter.id, parameter.default, channelFilter)
+	if (scrubbed.channelGrids === grids) {
+		return this
+	}
+	return withCollapsedChannels(owner, scrubbed)
+}
+
+fun PuppetModel.withCollapsedChannels(owner: KeyformOwner, collapsed: CollapsedChannels): PuppetModel =
+	when (owner) {
+		is KeyformOwner.Drawable ->
+			copy(
+				drawables =
+					drawables.map { drawable ->
+						if (drawable.id != owner.id) {
+							drawable
+						} else {
+							drawable.copy(
+								channelGrids = collapsed.channelGrids,
+								drawOrder = collapsed.lifted.scalarOr(FormChannel.DRAW_ORDER, drawable.drawOrder),
+								opacity = collapsed.lifted.scalarOr(FormChannel.OPACITY, drawable.opacity),
+								multiplyColor = collapsed.lifted.colorOr(FormChannel.MULTIPLY_COLOR, drawable.multiplyColor),
+								screenColor = collapsed.lifted.colorOr(FormChannel.SCREEN_COLOR, drawable.screenColor),
+							)
+						}
+					},
+			)
+
+		is KeyformOwner.Part -> {
+			val kept = collapsed.withFractionalDrawOrderKept()
+			copy(
+				parts =
+					parts.map { part ->
+						if (part.id != owner.id) {
+							part
+						} else {
+							part.copy(
+								channelGrids = kept.channelGrids,
+								drawOrder = kept.lifted.integralDrawOrderOrNull() ?: part.drawOrder,
+								composite =
+									part.composite.copy(
+										opacity = kept.lifted.scalarOr(FormChannel.OPACITY, part.composite.opacity),
+										multiplyColor = kept.lifted.colorOr(FormChannel.MULTIPLY_COLOR, part.composite.multiplyColor),
+										screenColor = kept.lifted.colorOr(FormChannel.SCREEN_COLOR, part.composite.screenColor),
+									),
+							)
+						}
+					},
+			).withDerivedRenderRoot()
 		}
-	return withChannelGrids(target.owner, ChannelGrids(remaining))
+
+		is KeyformOwner.Deformer ->
+			copy(
+				deformers =
+					deformers.map { deformer ->
+						if (deformer.id != owner.id) {
+							deformer
+						} else {
+							when (deformer) {
+								is Deformer.Warp ->
+									deformer.copy(
+										channelGrids = collapsed.channelGrids,
+										opacity = collapsed.lifted.scalarOr(FormChannel.OPACITY, deformer.opacity),
+										multiplyColor = collapsed.lifted.colorOr(FormChannel.MULTIPLY_COLOR, deformer.multiplyColor),
+										screenColor = collapsed.lifted.colorOr(FormChannel.SCREEN_COLOR, deformer.screenColor),
+									)
+
+								is Deformer.Rotation ->
+									deformer.copy(
+										channelGrids = collapsed.channelGrids,
+										opacity = collapsed.lifted.scalarOr(FormChannel.OPACITY, deformer.opacity),
+										multiplyColor = collapsed.lifted.colorOr(FormChannel.MULTIPLY_COLOR, deformer.multiplyColor),
+										screenColor = collapsed.lifted.colorOr(FormChannel.SCREEN_COLOR, deformer.screenColor),
+										flipX = collapsed.lifted.flagOr(FormChannel.FLIP_X, deformer.flipX),
+										flipY = collapsed.lifted.flagOr(FormChannel.FLIP_Y, deformer.flipY),
+									)
+							}
+						}
+					},
+			)
+
+		is KeyformOwner.Glue ->
+			copy(
+				glues =
+					glues.map { glue ->
+						if (!owner.matches(glue)) {
+							glue
+						} else {
+							glue.copy(
+								channelGrids = collapsed.channelGrids,
+								intensity = collapsed.lifted.scalarOr(FormChannel.GLUE_INTENSITY, glue.intensity),
+							)
+						}
+					},
+			)
+	}
+
+internal fun CollapsedChannels.withFractionalDrawOrderKept(): CollapsedChannels {
+	if (!lifted.hasFractionalDrawOrder()) {
+		return this
+	}
+	val constantTrack = KeyformGrid(emptyList(), listOf(KeyformCell(IntArray(0), lifted[FormChannel.DRAW_ORDER]!!)))
+	return CollapsedChannels(
+		ChannelGrids(channelGrids.gridsByChannel + (FormChannel.DRAW_ORDER to constantTrack)),
+		lifted,
+	)
 }
 
 fun PuppetModel.isChannelKeyedOn(target: KeyableTarget, parameterId: ParameterId): Boolean {
@@ -207,9 +321,39 @@ fun PuppetModel.withGeometryKeyInserted(owner: KeyformOwner, parameter: Paramete
 	rewriteGeometry(owner) { grid, interpolator -> grid.withKeyInserted(parameter.id, position, interpolator) }
 
 fun PuppetModel.withGeometryKeyRemoved(owner: KeyformOwner, parameter: Parameter, keyIndex: Int): PuppetModel =
-	rewriteGeometryNullable(owner) { grid ->
-		val reduced = grid.withKeyRemoved(parameter.id, keyIndex)
-		if (reduced == null && owner is KeyformOwner.Deformer) grid else reduced
+	when (owner) {
+		is KeyformOwner.Drawable ->
+			replaceDrawableGeometry(owner) { grid: KeyformGrid<MeshDeltaForm> ->
+				val next = grid.withKeyRemoved(parameter.id, keyIndex, retainConstant = true)
+				if (next === grid) grid else next?.nullIfZeroConstant()
+			}
+
+		is KeyformOwner.Deformer ->
+			replaceTypedDeformerGeometry(
+				owner = owner,
+				onWarp = { grid -> grid.withKeyRemoved(parameter.id, keyIndex, retainConstant = true) },
+				onRotation = { grid -> grid.withKeyRemoved(parameter.id, keyIndex, retainConstant = true) },
+			)
+
+		is KeyformOwner.Part, is KeyformOwner.Glue -> this
+	}
+
+fun PuppetModel.withGeometryAxisUnbound(owner: KeyformOwner, parameter: Parameter): PuppetModel =
+	when (owner) {
+		is KeyformOwner.Drawable ->
+			replaceDrawableGeometry(owner) { grid: KeyformGrid<MeshDeltaForm> ->
+				val next = grid.withAxisCollapsedRetainingConstant(parameter.id, parameter.default, MeshDeltaInterpolator)
+				if (next === grid) grid else next.nullIfZeroConstant()
+			}
+
+		is KeyformOwner.Deformer ->
+			replaceTypedDeformerGeometry(
+				owner = owner,
+				onWarp = { grid -> grid.withAxisCollapsedRetainingConstant(parameter.id, parameter.default, WarpLatticeInterpolator) },
+				onRotation = { grid -> grid.withAxisCollapsedRetainingConstant(parameter.id, parameter.default, RotationPivotInterpolator) },
+			)
+
+		is KeyformOwner.Part, is KeyformOwner.Glue -> this
 	}
 
 private fun PuppetModel.rewriteGeometry(
@@ -314,6 +458,31 @@ private fun <TForm> PuppetModel.replaceDeformerGeometry(
 				}
 			},
 	)
+}
+
+private fun PuppetModel.replaceTypedDeformerGeometry(
+	owner: KeyformOwner.Deformer,
+	onWarp: (KeyformGrid<WarpLatticeForm>) -> KeyformGrid<WarpLatticeForm>?,
+	onRotation: (KeyformGrid<RotationPivotForm>) -> KeyformGrid<RotationPivotForm>?,
+): PuppetModel {
+	val deformer = deformers.firstOrNull { candidate -> candidate.id == owner.id } ?: return this
+	val updated: Deformer =
+		when (deformer) {
+			is Deformer.Warp -> {
+				val grid = deformer.geometryGrid ?: return this
+				val rewritten = onWarp(grid)
+				if (rewritten === grid) return this
+				deformer.copy(geometryGrid = rewritten)
+			}
+
+			is Deformer.Rotation -> {
+				val grid = deformer.geometryGrid ?: return this
+				val rewritten = onRotation(grid)
+				if (rewritten === grid) return this
+				deformer.copy(geometryGrid = rewritten)
+			}
+		}
+	return copy(deformers = deformers.map { candidate -> if (candidate.id == owner.id) updated else candidate })
 }
 
 @Suppress("UNCHECKED_CAST")

@@ -290,4 +290,191 @@ class EditorAndAgentScenario {
 		assertContentEquals(originalMesh.positions, keptMesh.positions)
 		assertContentEquals(originalMesh.indices, keptMesh.indices)
 	}
+
+	@Test fun unbindingLastParameterFromNestedWarpKeepsChildMeshAndBezierControlsThroughUiMcpUndoAndSave() = editor {
+		workspace.importPsd(Characters.headPsd(temp).toString(), true)
+		consistent("imported head")
+
+		suspend fun waitJob(response: JsonObject): JsonObject {
+			val body = response.data()
+			val jobId = body["id"]?.jsonPrimitive?.contentOrNull
+			val terminal = body["terminal"]?.jsonPrimitive?.booleanOrNull
+			if (jobId != null && terminal == false) {
+				val done = call("job_wait", req("id" to jobId, "timeout_ms" to 20_000)).data()
+				assertEquals("succeeded", done["status"]?.jsonPrimitive?.contentOrNull, "job failed: $done")
+				return done["result"]?.jsonObject ?: done
+			}
+			return body
+		}
+
+		val initialPuppet = assertNotNull(vm.state.value.previewModel).rig.puppet
+		val meshIds = initialPuppet.drawables.filter { it.isVisible && it.mesh != null }.map { it.id.raw }
+		assertTrue(meshIds.size >= 2, "expected at least two visible meshes")
+		val childMeshId = meshIds[0]
+		val siblingMeshId = meshIds[1]
+
+		// Create inner offset 8x12 Warp over childMesh, wrap it inside OuterWarp, create SiblingWarp and ParamInner.
+		val childMesh = initialPuppet.drawables.single { it.id.raw == childMeshId }
+		val childBounds = io.github.psd2live.core.RigGeometryTools.bounds(childMesh.mesh!!.positions)
+		waitJob(call("workspace_apply_edits", buildJsonObject {
+			put("request_id", "issue117-setup")
+			put("state", state())
+			putJsonArray("edits") {
+				add(buildJsonObject {
+					put("operation", "canvas_warp")
+					put("request", req("id" to "InnerWarp", "name" to "Inner", "meshes" to listOf(childMeshId), "rows" to 8, "columns" to 12))
+				})
+				add(buildJsonObject {
+					put("operation", "canvas_warp")
+					put("request", buildJsonObject {
+						put("id", "OuterWarp"); put("name", "Outer"); put("add_to", "parent_of_deformer")
+						put("deformer_id", "InnerWarp"); putJsonArray("meshes") {}
+						put("rows", 2); put("columns", 2)
+						putJsonObject("bounds") {
+							put("x", childBounds[0] - childBounds[2] * 0.4f)
+							put("y", childBounds[1] - childBounds[3] * 0.2f)
+							put("w", childBounds[2] * 1.8f)
+							put("h", childBounds[3] * 1.5f)
+						}
+					})
+				})
+				add(buildJsonObject {
+					put("operation", "canvas_warp")
+					put("request", req("id" to "SiblingWarp", "name" to "Sibling", "meshes" to listOf(siblingMeshId), "rows" to 2, "columns" to 2))
+				})
+				add(buildJsonObject {
+					put("operation", "parameter_create")
+					put("request", req("parameter_id" to "ParamInner", "name" to "Inner", "min" to -1f, "default" to 0f, "max" to 1f))
+				})
+				add(buildJsonObject {
+					put("operation", "keyform_apply")
+					put("request", req("changes" to listOf(
+						mapOf("op" to "seed", "target" to "warp:InnerWarp", "key" to mapOf("ParamInner" to 0f)),
+						mapOf("op" to "seed", "target" to "warp:SiblingWarp", "key" to mapOf("ParamInner" to 0f)),
+					)))
+				})
+				add(buildJsonObject {
+					put("operation", "rig_deform")
+					put("request", req("changes" to listOf(
+						mapOf("target" to "warp:InnerWarp", "key" to mapOf("ParamInner" to 1f),
+							"operations" to listOf(mapOf("type" to "translate", "delta" to listOf(0.06f, -0.04f)))),
+						mapOf("target" to "warp:SiblingWarp", "key" to mapOf("ParamInner" to 1f),
+							"operations" to listOf(mapOf("type" to "translate", "delta" to listOf(8f, -4f)))),
+					)))
+				})
+			}
+		}))
+		consistent("nested warp bound")
+
+		// Persist 8x8 Bezier divisions and a curved Bezier handle at default key {"ParamInner": 0}.
+		waitJob(call("warp_bezier_divisions", buildJsonObject {
+			put("state", state()); put("target", "warp:InnerWarp")
+			putJsonObject("coordinate") { put("ParamInner", 0f) }
+			put("rows", 8); put("columns", 8)
+		}))
+		consistent("bezier divisions persisted")
+		val beforeControlsPreHandle = call("warp_get_controls", buildJsonObject {
+			put("target", "warp:InnerWarp")
+			putJsonObject("coordinate") { put("ParamInner", 0f) }
+			put("detail", "points"); put("limit", 128)
+		}).data()
+		val anchor44 = beforeControlsPreHandle.getValue("controls").jsonArray
+			.map { it.jsonObject }
+			.first { it["kind"]?.jsonPrimitive?.content == "anchor" && it["row"]?.jsonPrimitive?.int == 4 && it["column"]?.jsonPrimitive?.int == 4 }
+		waitJob(call("warp_bezier_handle", buildJsonObject {
+			put("state", state()); put("target", "warp:InnerWarp")
+			putJsonObject("coordinate") { put("ParamInner", 0f) }
+			put("row", 4); put("column", 4); put("direction", "right")
+			put("x", anchor44.getValue("x").jsonPrimitive.float + 0.03f)
+			put("y", anchor44.getValue("y").jsonPrimitive.float - 0.02f)
+			put("smooth", true)
+		}))
+		consistent("bezier handle persisted")
+
+		val paramId = ParameterId("ParamInner")
+		val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
+		val beforePuppet = vm.state.value.previewModel!!.rig.puppet
+		val beforeChildWorld = assertNotNull(evaluator.evaluate(beforePuppet, mapOf(paramId to 0f)).worldPositions[io.github.psd2live.rig.model.DrawableId(childMeshId)])
+		val beforeChildMoved = assertNotNull(evaluator.evaluate(beforePuppet, mapOf(paramId to 1f)).worldPositions[io.github.psd2live.rig.model.DrawableId(childMeshId)])
+		val beforeSiblingMoved = assertNotNull(evaluator.evaluate(beforePuppet, mapOf(paramId to 1f)).worldPositions[io.github.psd2live.rig.model.DrawableId(siblingMeshId)])
+		assertFalse(beforeChildWorld.contentEquals(beforeChildMoved), "inner warp should deform child mesh at +1 before unbinding")
+		val beforeControls = call("warp_get_controls", buildJsonObject {
+			put("target", "warp:InnerWarp")
+			putJsonObject("coordinate") { put("ParamInner", 0f) }
+			put("detail", "points"); put("limit", 256)
+		}).data()
+		assertTrue(beforeControls.getValue("persisted").jsonPrimitive.boolean)
+		assertEquals(8, beforeControls.getValue("rows").jsonPrimitive.int)
+		assertEquals(8, beforeControls.getValue("columns").jsonPrimitive.int)
+
+		// Unbind via UI right-click menu action (introduced in #55).
+		withContext(Dispatchers.Main) {
+			vm.selectDeformer("InnerWarp")
+			vm.unbindParameterFromSelection(paramId)
+		}
+		consistent("ui unbind nested warp")
+
+		suspend fun assertUnboundState(label: String) {
+			val puppet = vm.state.value.previewModel!!.rig.puppet
+			val afterChildWorld = assertNotNull(
+				evaluator.evaluate(puppet, mapOf(paramId to 0f)).worldPositions[io.github.psd2live.rig.model.DrawableId(childMeshId)],
+				"[$label] child ArtMesh disappeared after unbinding last parameter",
+			)
+			assertContentEquals(beforeChildWorld, afterChildWorld, "[$label] child ArtMesh moved at default pose")
+			assertContentEquals(
+				beforeChildWorld,
+				assertNotNull(evaluator.evaluate(puppet, mapOf(paramId to 1f)).worldPositions[io.github.psd2live.rig.model.DrawableId(childMeshId)]),
+				"[$label] child ArtMesh still follows unbound parameter",
+			)
+			assertContentEquals(
+				beforeSiblingMoved,
+				assertNotNull(evaluator.evaluate(puppet, mapOf(paramId to 1f)).worldPositions[io.github.psd2live.rig.model.DrawableId(siblingMeshId)]),
+				"[$label] sibling Warp stopped following parameter",
+			)
+
+			val innerObj = call("workspace_inspect", req("target" to "warp:InnerWarp")).data()
+			assertEquals("object", innerObj["scope"]?.jsonPrimitive?.contentOrNull)
+			assertEquals(1, innerObj["forms"]?.jsonPrimitive?.intOrNull, "[$label] unbound Warp should report 1 constant form")
+			assertTrue(innerObj["axes"]?.jsonObject.orEmpty().isEmpty(), "[$label] unbound Warp should report no bound axes")
+
+			val controls = call("warp_get_controls", buildJsonObject {
+				put("target", "warp:InnerWarp"); put("detail", "points"); put("limit", 256)
+			}).data()
+			assertTrue(controls.getValue("persisted").jsonPrimitive.boolean, "[$label] Bezier controls lost persisted=true")
+			assertEquals(8, controls.getValue("rows").jsonPrimitive.int)
+			assertEquals(8, controls.getValue("columns").jsonPrimitive.int)
+			assertEquals(beforeControls.getValue("controls"), controls.getValue("controls"), "[$label] Bezier anchors/handles changed")
+		}
+
+		assertUnboundState("after UI unbind")
+
+		// Undo restores the binding and +1 deformation; redo unbinds cleanly again; undo + MCP delete matches identically.
+		withContext(Dispatchers.Main) { vm.undoHistory() }
+		consistent("undo ui unbind")
+		assertContentEquals(
+			beforeChildMoved,
+			assertNotNull(evaluator.evaluate(vm.state.value.previewModel!!.rig.puppet, mapOf(paramId to 1f))
+				.worldPositions[io.github.psd2live.rig.model.DrawableId(childMeshId)]),
+		)
+		withContext(Dispatchers.Main) { vm.redoHistory() }
+		consistent("redo ui unbind")
+		assertUnboundState("after redo UI unbind")
+
+		withContext(Dispatchers.Main) { vm.undoHistory() }
+		consistent("undo before MCP delete")
+		call("keyform_apply", req("state" to state(), "changes" to listOf(
+			mapOf("op" to "delete", "target" to "warp:InnerWarp", "parameter" to "ParamInner"),
+		))).data()
+		consistent("mcp keyform_apply delete")
+		assertUnboundState("after MCP delete")
+
+		// Save .psd2live v3 archive and reopen: child mesh, model hash, and persisted Bezier controls survive intact.
+		val savedHash = Oracles.hash(vm.state.value.previewModel!!.rig.puppet)
+		val archive = temp.resolve("issue117-unbound-nested-warp.psd2live")
+		vm.saveProjectNow(archive)
+		workspace.open(archive)
+		consistent("reopened archive")
+		assertEquals(savedHash, Oracles.hash(vm.state.value.previewModel!!.rig.puppet))
+		assertUnboundState("after reopen")
+	}
 }

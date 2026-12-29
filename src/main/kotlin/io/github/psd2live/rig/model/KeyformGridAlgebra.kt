@@ -228,6 +228,7 @@ fun <TForm> KeyformGrid<TForm>.withKeyRemoved(
 	parameterId: ParameterId,
 	keyIndex: Int,
 	collapseBelowKeyCount: Int = 2,
+	retainConstant: Boolean = false,
 ): KeyformGrid<TForm>? {
 	val axisIndex = axisIndexOf(parameterId)
 	if (axisIndex < 0 || !isDense) {
@@ -239,7 +240,11 @@ fun <TForm> KeyformGrid<TForm>.withKeyRemoved(
 	}
 	if (oldKeys.size - 1 < collapseBelowKeyCount) {
 		val survivingKeyIndex = if (keyIndex == 0) minOf(1, oldKeys.size - 1) else keyIndex - 1
-		return withAxisCollapsed(parameterId, oldKeys[survivingKeyIndex])
+		return if (retainConstant) {
+			withAxisCollapsedRetainingConstant(parameterId, oldKeys[survivingKeyIndex])
+		} else {
+			withAxisCollapsed(parameterId, oldKeys[survivingKeyIndex])
+		}
 	}
 	val newKeys = FloatArray(oldKeys.size - 1)
 	oldKeys.copyInto(newKeys, destinationOffset = 0, startIndex = 0, endIndex = keyIndex)

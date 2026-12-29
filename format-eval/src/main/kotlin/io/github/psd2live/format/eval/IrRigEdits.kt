@@ -1,6 +1,7 @@
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Bone
 import io.github.psd2live.format.model.Channel
 import io.github.psd2live.format.model.ChannelValue
 import io.github.psd2live.format.model.Channels
@@ -346,7 +347,10 @@ private fun RigIR.withoutParameter(id: String): RigIR {
 		}
 
 	val newMeshes = meshes.map { mesh ->
-		val collapsed = mesh.offsets?.withAxisCollapsed(id, keepValue)
+		val collapsed = mesh.offsets?.let { grid ->
+			val next = grid.withAxisCollapsedRetainingConstant(id, keepValue, MeshOffsetsInterpolator)
+			if (next === grid) grid else next.nullIfZeroConstant()
+		}
 		val scrubbed = mesh.channels.withAxisCollapsedLifting(id, keepValue)
 		val nextShapes = mesh.shapes.dropParam()
 		var infChanged = false
@@ -355,11 +359,9 @@ private fun RigIR.withoutParameter(id: String): RigIR {
 			var tracksChanged = false
 			val nextTracks = ArrayList<KeyGrid<ChannelValue>>(inf.intensityChannels.size)
 			for (track in inf.intensityChannels) {
-				val collapsedTrack = track.withAxisCollapsed(id, keepValue)
+				val collapsedTrack = track.withAxisCollapsedRetainingConstant(id, keepValue, ChannelValueInterpolator)
 				if (collapsedTrack !== track) tracksChanged = true
-				if (collapsedTrack == null) {
-					tracksChanged = true
-				} else if (collapsedTrack.axes.isEmpty()) {
+				if (collapsedTrack.axes.isEmpty()) {
 					val scalar = collapsedTrack.cells.firstOrNull()?.form as? ChannelValue.Scalar
 					if (scalar != null) mult *= scalar.value
 					tracksChanged = true
@@ -370,7 +372,7 @@ private fun RigIR.withoutParameter(id: String): RigIR {
 			var modsChanged = false
 			val nextMods = ArrayList<io.github.psd2live.format.model.IntensityModulator>(inf.intensityModulators.size)
 			for (mod in inf.intensityModulators) {
-				val collapsedTrack = mod.track?.withAxisCollapsed(id, keepValue)
+				val collapsedTrack = mod.track?.withAxisCollapsedRetainingConstant(id, keepValue, ChannelValueInterpolator)
 				val nextModShapes = mod.shapes.dropParam()
 				if (collapsedTrack !== mod.track || nextModShapes.size != mod.shapes.size) modsChanged = true
 				val resolvedBase: Float
@@ -394,7 +396,10 @@ private fun RigIR.withoutParameter(id: String): RigIR {
 					nextMods.add(mod.copy(base = resolvedBase, track = resolvedTrack, shapes = nextModShapes))
 				}
 			}
-			val nextLocalOffsets = inf.localOffsets?.withAxisCollapsed(id, keepValue)
+			val nextLocalOffsets = inf.localOffsets?.let { grid ->
+				val next = grid.withAxisCollapsedRetainingConstant(id, keepValue, MeshOffsetsInterpolator)
+				if (next === grid) grid else next.nullIfZeroConstant()
+			}
 			val nextLocalShapes = inf.localShapes.dropParam()
 			if (!tracksChanged && !modsChanged && nextLocalOffsets === inf.localOffsets && nextLocalShapes.size == inf.localShapes.size) {
 				inf
@@ -426,7 +431,10 @@ private fun RigIR.withoutParameter(id: String): RigIR {
 	}
 
 	val newBones = bones.map { bone ->
-		val collapsed = bone.pivot?.withAxisCollapsed(id, keepValue)
+		val collapsed = bone.pivot?.let { grid ->
+			val next = grid.withAxisCollapsedRetainingConstant(id, keepValue, PivotInterpolator)
+			if (next === grid) grid else next.nullIfRestPivot(bone)
+		}
 		val nextShapes = bone.shapes.dropParam()
 		if (collapsed === bone.pivot && nextShapes.size == bone.shapes.size) bone else bone.copy(pivot = collapsed, shapes = nextShapes)
 	}
@@ -452,7 +460,7 @@ private fun RigIR.withoutParameter(id: String): RigIR {
 		val scrubbed = deformer.channels.withAxisCollapsedLifting(id, keepValue)
 		when (deformer) {
 			is Deformer.Warp -> {
-				val collapsed = deformer.lattice?.withAxisCollapsed(id, keepValue)
+				val collapsed = deformer.lattice?.withAxisCollapsedRetainingConstant(id, keepValue, LatticePointsInterpolator)
 				val nextShapes = deformer.shapes.dropParam()
 				if (collapsed === deformer.lattice && scrubbed.channels === deformer.channels && nextShapes.size == deformer.shapes.size) {
 					deformer
@@ -468,7 +476,7 @@ private fun RigIR.withoutParameter(id: String): RigIR {
 				}
 			}
 			is Deformer.Rotation -> {
-				val collapsed = deformer.pivot?.withAxisCollapsed(id, keepValue)
+				val collapsed = deformer.pivot?.withAxisCollapsedRetainingConstant(id, keepValue, PivotInterpolator)
 				val nextShapes = deformer.shapes.dropParam()
 				if (collapsed === deformer.pivot && scrubbed.channels === deformer.channels && nextShapes.size == deformer.shapes.size) {
 					deformer
@@ -537,6 +545,23 @@ private fun CollapsedChannels.withFractionalDrawOrderKept(): CollapsedChannels {
 	if (!lifted.hasFractionalDrawOrder()) return this
 	val constantTrack = KeyGrid.single(lifted[Channel.DRAW_ORDER]!!)
 	return CollapsedChannels(channels + (Channel.DRAW_ORDER to constantTrack), lifted)
+}
+
+private fun KeyGrid<MeshOffsets>.nullIfZeroConstant(): KeyGrid<MeshOffsets>? {
+	if (axes.isNotEmpty()) return this
+	val deltas = cells.singleOrNull()?.form?.deltas?.shared() ?: return null
+	return if (deltas.all { abs(it) <= 1e-6f }) null else this
+}
+
+private fun KeyGrid<Pivot>.nullIfRestPivot(bone: Bone): KeyGrid<Pivot>? {
+	if (axes.isNotEmpty()) return this
+	val pivot = cells.singleOrNull()?.form ?: return null
+	val isRest =
+		abs(pivot.x - bone.restX) <= 1e-6f &&
+			abs(pivot.y - bone.restY) <= 1e-6f &&
+			abs(pivot.angle) <= 1e-6f &&
+			abs(pivot.scale - 1f) <= 1e-6f
+	return if (isRest) null else this
 }
 
 private fun removeParameterLeaf(nodes: List<ParameterNode>, id: String): List<ParameterNode> =
