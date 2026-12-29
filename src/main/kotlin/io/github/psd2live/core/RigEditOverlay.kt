@@ -166,7 +166,7 @@ internal fun RigEditOverlay.replayAuthored(base: PuppetModel, skins: PrimitiveSk
 		// From the last checkpoint: its stored rig, bound to the base's atlas, then the entries after it.
 		if (checkpointIndex >= 0) {
 			val record = authoringJournal[checkpointIndex]
-			val start = RigCheckpoint.authoredOn(record, base)
+			val start = RigCheckpoint.authoredOn(record, base, importedCmo3, importedLayerIds)
 			val notes = RigCheckpoint.decode(record).authored.rig.supersededEntryNotes
 			// At most [CHECKPOINT_INTERVAL] entries and the edit's own follow a checkpoint: they replay in full.
 			var state = ReplayState(start, notes)
@@ -294,7 +294,8 @@ internal fun BuiltRig.authoredRig(overlay: RigEditOverlay): AuthoredRig {
 	val replayed = overlay.replayAuthored(puppet, primitiveSkins)
 	// After a checkpoint its rig's maps hold every mesh up to it; the base's would miss what it stores.
 	val start = if (overlay.checkpointIndex < 0) AuthoredRig(this, emptyList()) else
-		RigCheckpoint.decode(overlay.authoringJournal[overlay.checkpointIndex]).authored.reboundTo(puppet.atlas, puppet.sources)
+		RigCheckpoint.decode(overlay.authoringJournal[overlay.checkpointIndex]).authored
+			.reboundTo(puppet.atlas, puppet.sources, overlay.importedCmo3, overlay.importedLayerIds)
 			// What the bangs cover is the base's: a checkpoint stored before it was recorded has none.
 			.let { it.copy(rig = it.rig.copy(primitiveSkins = primitiveSkins, seeThrough = seeThrough ?: it.rig.seeThrough)) }
 	return AuthoredRig(start.rig.copy(puppet = replayed.model, supersededEntryNotes = replayed.notes), start.visibilityTargets)

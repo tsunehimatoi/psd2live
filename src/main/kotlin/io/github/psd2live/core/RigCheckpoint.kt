@@ -65,36 +65,85 @@ internal object RigCheckpoint {
 		return MaterializedRigCodec.fromIndex(record.getValue("authored").jsonObject).also { decoded[record] = it }
 	}
 
-	/** A replay checkpoint's identity cache: the last re-binding, by record and target atlas. */
-	@Volatile private var rebound: Triple<JsonObject, PuppetAtlas, PuppetModel>? = null
+	/** A replay checkpoint's identity cache: the last re-binding, by record, target atlas and import context. */
+	private data class ReboundKey(val record: JsonObject, val atlas: PuppetAtlas, val importedCmo3: String?, val layerIds: Map<String, String>) {
+		override fun equals(other: Any?) = other is ReboundKey && record === other.record && atlas === other.atlas &&
+			importedCmo3 == other.importedCmo3 && layerIds == other.layerIds
+		override fun hashCode() = java.util.Objects.hash(System.identityHashCode(record), System.identityHashCode(atlas), importedCmo3, layerIds)
+	}
+
+	@Volatile private var rebound: Pair<ReboundKey, PuppetModel>? = null
 
 	/** [record]'s authored puppet bound to [base]'s atlas; the same instance for the same record and atlas. */
-	fun authoredOn(record: JsonObject, base: PuppetModel): PuppetModel {
-		val stored = decode(record).authored.rig.puppet
-		rebound?.let { (key, atlas, model) -> if (key === record && atlas === base.atlas) return model }
-		return stored.reboundTo(base.atlas, base.sources).also { rebound = Triple(record, base.atlas, it) }
+	fun authoredOn(
+		record: JsonObject,
+		base: PuppetModel,
+		importedCmo3: String? = null,
+		layerIdByDrawableId: Map<String, String> = emptyMap(),
+	): PuppetModel {
+		val decoded = decode(record).authored
+		val layers = if (layerIdByDrawableId.isEmpty()) decoded.rig.layerIdByDrawableId
+			else layerIdByDrawableId + decoded.rig.layerIdByDrawableId
+		val key = ReboundKey(record, base.atlas, importedCmo3, layers)
+		rebound?.let { (cachedKey, model) -> if (cachedKey == key) return model }
+		return decoded.rig.puppet.reboundTo(base.atlas, base.sources, layers, importedCmo3).also { rebound = key to it }
 	}
 }
 
 /**
  * This model, bound to its own atlas, bound to [atlas] and [sources] instead: every textured mesh's texture
  * coordinates go through canvas texture coordinates onto its tile there. The same instance when the atlas is the same;
- * a mesh whose tile [atlas] lacks keeps its coordinates.
+ * a mesh whose tile [atlas] lacks keeps its coordinates (or migrates from a pre-pack imported CMO3 tile to its
+ * [Cmo3ModelImport.PAINT_SOURCE_ID] tile when [layerIdByDrawableId] and [importedCmo3] are supplied).
  */
-internal fun PuppetModel.reboundTo(atlas: PuppetAtlas, sources: List<ArtSource>): PuppetModel {
+internal fun PuppetModel.reboundTo(
+	atlas: PuppetAtlas,
+	sources: List<ArtSource>,
+	layerIdByDrawableId: Map<String, String> = emptyMap(),
+	importedCmo3: String? = null,
+): PuppetModel {
 	if (this.atlas == atlas && this.sources == sources) return this
 	val target = copy(atlas = atlas, sources = sources)
+	val originalDoc by lazy { importedCmo3?.let(Cmo3ModelImport::decode) }
+	val originalById by lazy { originalDoc?.puppet?.drawables?.associateBy { it.id }.orEmpty() }
+	val originalByLayerId by lazy {
+		val byId = originalById
+		val result = HashMap<String, io.github.psd2live.rig.model.Drawable>()
+		for ((drawableId, layerId) in layerIdByDrawableId) {
+			byId[io.github.psd2live.rig.model.DrawableId(drawableId)]?.let { result.putIfAbsent(layerId, it) }
+		}
+		result
+	}
 	val reboundDrawables = drawables.map { drawable ->
-		val mesh = drawable.mesh ?: return@map drawable
-		val tile = drawable.atlasTileId?.let { atlas.tileById[it] } ?: return@map drawable
-		val placed = drawable.copy(texturePage = tile.placement?.pageIndex ?: -1)
-		val from = runCatching { LayerTexture.of(this, drawable).texture }.getOrNull()
-		val to = runCatching { LayerTexture.of(target, placed).texture }.getOrNull()
-		// A combined workspace can change the inventory order without changing this tile's binding. Keep exact UVs.
-		if (from != null && to != null && from.space == to.space && from.placement == to.placement &&
-			from.pageWidth == to.pageWidth && from.pageHeight == to.pageHeight &&
-			from.offsetOriginX == to.offsetOriginX && from.offsetOriginY == to.offsetOriginY) return@map placed
-		val canvas = runCatching { RasterMeshJournal.TextureCoordinates(this, drawable).toCanvas(mesh.uvs) }.getOrNull() ?: return@map drawable
+		val mesh = drawable.mesh ?: return@map if (importedCmo3 != null && drawable.texturePage !in atlas.pages.indices) {
+			drawable.copy(texturePage = if (atlas.pages.isNotEmpty()) 0 else -1, atlasTileId = null)
+		} else drawable
+		val directTile = drawable.atlasTileId?.let { atlas.tileById[it] }
+		val layerId = layerIdByDrawableId[drawable.id.raw]
+		val mappedTile = directTile ?: layerId?.let { atlas.tileById[PuppetSourceAtlas.tileIdFor(it, Cmo3ModelImport.PAINT_SOURCE_ID)] }
+		if (mappedTile == null) {
+			if (importedCmo3 != null && drawable.texturePage !in atlas.pages.indices) {
+				return@map drawable.copy(texturePage = if (atlas.pages.isNotEmpty()) 0 else -1, atlasTileId = null)
+			}
+			return@map drawable
+		}
+		val placed = drawable.copy(atlasTileId = mappedTile.id, texturePage = mappedTile.placement?.pageIndex ?: -1)
+		if (directTile != null) {
+			val from = runCatching { LayerTexture.of(this, drawable).texture }.getOrNull()
+			val to = runCatching { LayerTexture.of(target, placed).texture }.getOrNull()
+			// A combined workspace can change the inventory order without changing this tile's binding. Keep exact UVs.
+			if (from != null && to != null && from.space == to.space && from.placement == to.placement &&
+				from.pageWidth == to.pageWidth && from.pageHeight == to.pageHeight &&
+				from.offsetOriginX == to.offsetOriginX && from.offsetOriginY == to.offsetOriginY) return@map placed
+		}
+		val sourceIsPaint = drawable.atlasTileId?.let { this.atlas.tileById[it]?.source?.sourceId?.raw == Cmo3ModelImport.PAINT_SOURCE_ID } == true
+		val canvas = if (directTile == null && importedCmo3 != null && !sourceIsPaint) {
+			val original = originalById[drawable.id]?.mesh ?: layerId?.let { originalByLayerId[it]?.mesh }
+			original?.let { Cmo3ModelImport.canvasFromImportedMesh(mesh, it) }
+				?: runCatching { RasterMeshJournal.TextureCoordinates(this, drawable).toCanvas(mesh.uvs) }.getOrNull()
+		} else {
+			runCatching { RasterMeshJournal.TextureCoordinates(this, drawable).toCanvas(mesh.uvs) }.getOrNull()
+		} ?: return@map drawable
 		placed.copy(mesh = DrawableMesh(mesh.positions, RasterMeshJournal.TextureCoordinates(target, placed).toUvs(canvas), mesh.indices))
 	}
 	val reboundDrawableById = reboundDrawables.associateBy { it.id }
@@ -126,8 +175,15 @@ internal fun PuppetModel.reboundTo(atlas: PuppetAtlas, sources: List<ArtSource>)
 }
 
 /** [authored] bound to [atlas] and [sources], its page map following. */
-internal fun AuthoredRig.reboundTo(atlas: PuppetAtlas, sources: List<ArtSource>): AuthoredRig {
-	val puppet = rig.puppet.reboundTo(atlas, sources)
+internal fun AuthoredRig.reboundTo(
+	atlas: PuppetAtlas,
+	sources: List<ArtSource>,
+	importedCmo3: String? = null,
+	extraLayerIdByDrawableId: Map<String, String> = emptyMap(),
+): AuthoredRig {
+	val layers = if (extraLayerIdByDrawableId.isEmpty()) rig.layerIdByDrawableId
+		else extraLayerIdByDrawableId + rig.layerIdByDrawableId
+	val puppet = rig.puppet.reboundTo(atlas, sources, layers, importedCmo3)
 	if (puppet === rig.puppet) return this
 	val pages = rig.pageByDrawableId.toMutableMap()
 	for (drawable in puppet.drawables) if (drawable.id.raw in pages) pages[drawable.id.raw] = drawable.texturePage

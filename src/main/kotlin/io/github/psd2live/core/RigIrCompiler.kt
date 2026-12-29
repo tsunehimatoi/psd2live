@@ -145,8 +145,19 @@ internal object RigIrCompiler {
             textures = base.textures.copy(
                 pages = atlas.pages.parallelStream().map { TexturePage(it.width, it.height, Bytes.wrap(it.png)) }.toList(),
                 bindings = rig.pageByDrawableId,
-                tileArt = if (tileArt) PuppetSourceAtlas.rastersByTile(analysis).map { (tile, raster) ->
-                    TileArt(tile.raw, raster.width, raster.height, Bytes.wrap(raster.rgba))
+                tileArt = if (tileArt) {
+                    val layersById = analysis.layers.associate { it.source.id.raw to it.source.textureLayer.raster }
+                    val fromTiles = puppet.atlas.tiles.mapNotNull { tile ->
+                        val ref = tile.source ?: return@mapNotNull null
+                        val raster = layersById[ref.layerKey] ?: return@mapNotNull null
+                        TileArt(tile.id.raw, raster.width, raster.height, Bytes.wrap(raster.rgba))
+                    }
+                    val covered = fromTiles.mapTo(HashSet()) { it.tile }
+                    val resolved = fromTiles + rig.modifierRasterAssets.filterNot { it.tile in covered }
+                    if (resolved.isNotEmpty()) resolved
+                    else PuppetSourceAtlas.rastersByTile(analysis).map { (tile, raster) ->
+                        TileArt(tile.raw, raster.width, raster.height, Bytes.wrap(raster.rgba))
+                    }
                 } else if (config.rigEdits.modifierStack != null) rig.modifierRasterAssets else emptyList(),
             ),
             authoring = if (syncedLandmarks == base.authoring.landmarks) base.authoring else base.authoring.copy(landmarks = syncedLandmarks),
