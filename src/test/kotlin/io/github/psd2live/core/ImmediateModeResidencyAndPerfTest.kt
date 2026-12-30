@@ -736,6 +736,98 @@ class ImmediateModeResidencyAndPerfTest {
 	}
 
 	@Test
+	fun modifierApplyPrefixBeforeAndThroughRecommendedPresetStacks() = runBlocking {
+		val temp = Files.createTempDirectory("psd2live-apply-prefix-preset")
+		try {
+			val base = Characters.head(physics = true).source
+			val mw = 120; val mh = 80
+			val mRgba = ByteArray(mw * mh * 4)
+			var mp = 0
+			for (y in 0 until mh) {
+				for (x in 0 until mw) {
+					val dx = (x - mw / 2f) / (mw * 0.42f)
+					val dy = (y - mh / 2f) / (mh * 0.38f)
+					val inside = dx * dx + dy * dy <= 1f
+					mRgba[mp++] = (160 + (x * 40 / mw)).toByte()
+					mRgba[mp++] = (50 + (y * 30 / mh)).toByte()
+					mRgba[mp++] = 70.toByte()
+					mRgba[mp++] = if (inside) 255.toByte() else 0
+				}
+			}
+			val mouthLayer = io.github.psd2live.document.WorkspaceSourceLayer(
+				id = io.github.psd2live.document.art.LayerId("mouth_open_layer"),
+				name = "mouth open",
+				groupPath = "Face",
+				kind = io.github.psd2live.document.art.SourceLayerKind.Raster,
+				visible = true,
+				order = 99,
+				bounds = io.github.psd2live.document.art.LayerBounds(base.widthPx / 2 - mw / 2, base.heightPx / 2 + 40, mw, mh),
+				opacity = 1f,
+				clipped = false,
+				blend = io.github.psd2live.document.art.LayerBlend.Normal,
+				channelMask = io.github.psd2live.document.art.ChannelMask.ALL,
+				raster = LayerRaster(mw, mh, mRgba),
+				sourceAssetId = null,
+				sourceSpatialReferenceId = null,
+				derived = false,
+			)
+			val combined = io.github.psd2live.document.WorkspaceSourceArt(base.widthPx, base.heightPx, base.layers + mouthLayer, base.groups)
+			val psd = temp.resolve("recommended_prefix_apply.psd").toAbsolutePath()
+			Files.write(psd, PsdWriter.write(combined))
+
+			val builder = WorkspacePreviewBuilder()
+			val runtime = WorkspaceRuntime<RigPreviewModel>(
+				rebuild = { doc -> builder.build(doc) },
+				rebuildFrom = { doc, prev -> builder.build(doc, prev) },
+			)
+			val importer = WorkspaceSourceImporter(runtime, build = { doc -> builder.build(doc) })
+			val commit = importer.importPsd(
+				path = psd,
+				projectId = null,
+				state = runtime.state.value.state,
+				discardUnsaved = true,
+				modifiers = WorkspaceInitialModifiers.RECOMMENDED,
+			)
+			val baseDoc = commit.capture.document
+			val stack = io.github.psd2live.core.modifier.RigModifierStack.fromJson(requireNotNull(baseDoc.rigEdits.modifierStack))
+			// Enable mouth outline so repackUnified runs alongside the full recommended stack.
+			val updatedStack = stack.copy(
+				instances = stack.instances.map { inst ->
+					if (inst.type == "mouth") inst.copy(config = JsonObject(inst.config + ("outline" to kotlinx.serialization.json.JsonPrimitive(true))))
+					else inst
+				},
+			)
+			val doc = baseDoc.copy(rigEdits = baseDoc.rigEdits.copy(modifierStack = updatedStack.toJson()))
+			val model = builder.build(doc, commit.capture.model)
+			val enabled = updatedStack.instances.filter { it.enabled }
+			assertTrue(enabled.size >= 3, "Expected multi-stage recommended modifier stack")
+			val targets = listOfNotNull(
+				enabled.first(),
+				enabled.firstOrNull { it.type == "eye" },
+				enabled.firstOrNull { it.type == "mouth" },
+				enabled.last(),
+			).distinctBy { it.id }
+			for (target in targets) {
+				val applied = io.github.psd2live.application.WorkspaceModifierEdits.apply(
+					io.github.psd2live.application.WorkspaceDocumentOperation(
+						"modifier_apply",
+						kotlinx.serialization.json.buildJsonObject {
+							put("id", kotlinx.serialization.json.JsonPrimitive(target.id))
+							put("scope", kotlinx.serialization.json.JsonPrimitive("prefix"))
+						},
+					),
+					doc,
+					model,
+				)
+				val remaining = io.github.psd2live.core.modifier.RigModifierStack.fromJson(requireNotNull(applied.rigEdits.modifierStack))
+				assertTrue(remaining.instances.none { it.id == target.id }, "Applied modifier ${target.id} must be removed from stack")
+			}
+		} finally {
+			temp.toFile().deleteRecursively()
+		}
+	}
+
+	@Test
 	fun directSourceRenderBindingProjectsAssetUvsAndReusesResidentImages() = runBlocking {
 		val builder = WorkspacePreviewBuilder()
 		val doc1 = twoMeshSceneDoc()

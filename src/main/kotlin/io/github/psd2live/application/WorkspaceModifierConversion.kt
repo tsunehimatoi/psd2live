@@ -289,15 +289,53 @@ internal object WorkspaceModifierConversion {
         val packed = model.atlas
         if (packed.pages.isEmpty() || scene.meshes.isEmpty()) return baseAtlas
         val bakedPlan = packed.plan
-        if (bakedPlan != null && scene.meshes.all { bakedPlan.placementForMesh(it.id) != null || it.layerId !in packed.placementByLayerId }) {
-            val existingPlan = baseAtlas.plan
-            if (existingPlan == bakedPlan) return baseAtlas
-            val manualPlan = bakedPlan.copy(mode = io.github.psd2live.document.atlas.AtlasMode.MANUAL)
-            return baseAtlas.copy(
-                mode = io.github.psd2live.document.atlas.AtlasMode.MANUAL,
-                config = manualPlan.config,
-                plan = manualPlan,
-            )
+        if (bakedPlan != null) {
+            val textureSourceByDrawable = model.rig.puppet.drawables
+                .mapNotNull { d -> d.textureSourceId?.raw?.let { d.id.raw to it } }
+                .toMap()
+            val updatedPlacements = LinkedHashMap(bakedPlan.placements)
+            val meshToIsland = HashMap<String, String>(scene.meshes.size * 2)
+            for ((islandId, pl) in updatedPlacements) {
+                for (mid in pl.meshIds) meshToIsland[mid] = islandId
+            }
+            val layerToIsland = HashMap<String, String>(scene.meshes.size * 2)
+            for (m in scene.meshes) {
+                val iid = meshToIsland[m.id] ?: continue
+                m.layerId?.let { layerToIsland.putIfAbsent(it, iid) }
+            }
+            var allCovered = true
+            for (m in scene.meshes) {
+                if (m.id in meshToIsland) continue
+                val sharedIslandId = textureSourceByDrawable[m.id]?.let(meshToIsland::get)
+                    ?: m.layerId?.let(layerToIsland::get)?.takeIf { iid ->
+                        updatedPlacements[iid]?.assetId == m.assetId
+                    }
+                    ?: updatedPlacements.values.firstOrNull { pl ->
+                        pl.assetId == m.assetId && (m.layerId == null || packed.placementByLayerId[m.layerId]?.let { ap ->
+                            ap.page == pl.page && ap.x == pl.x && ap.y == pl.y && ap.width == pl.width && ap.height == pl.height
+                        } == true)
+                    }?.islandId
+                if (sharedIslandId != null) {
+                    val existing = updatedPlacements.getValue(sharedIslandId)
+                    updatedPlacements[sharedIslandId] = existing.copy(meshIds = (existing.meshIds + m.id).sorted())
+                    meshToIsland[m.id] = sharedIslandId
+                } else if (m.layerId in packed.placementByLayerId) {
+                    allCovered = false
+                    break
+                }
+            }
+            if (allCovered) {
+                val extendedPlan = if (updatedPlacements == bakedPlan.placements) bakedPlan
+                else bakedPlan.copy(placements = updatedPlacements)
+                val existingPlan = baseAtlas.plan
+                if (existingPlan == extendedPlan) return baseAtlas
+                val manualPlan = extendedPlan.copy(mode = io.github.psd2live.document.atlas.AtlasMode.MANUAL)
+                return baseAtlas.copy(
+                    mode = io.github.psd2live.document.atlas.AtlasMode.MANUAL,
+                    config = manualPlan.config,
+                    plan = manualPlan,
+                )
+            }
         }
         val existingPlan = baseAtlas.plan
         if (existingPlan != null) {

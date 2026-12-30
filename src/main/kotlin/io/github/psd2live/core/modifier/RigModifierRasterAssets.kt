@@ -278,11 +278,32 @@ internal object RigModifierRasterAssets {
         val evaluatedById = evaluated.puppet.drawables.associateBy { it.id.raw }
         val unifiedMeshes = ArrayList<io.github.psd2live.document.scene.ArtMeshNode>(baseScene.meshes.size + extra.size)
         val modifiedBaseAssetUvsById = HashMap<String, FloatArray>()
+        val basePlan = baseAtlas.plan
         for (bm in baseScene.meshes) {
             val evalDrawable = evaluatedById[bm.id]
             val evalMesh = evalDrawable?.mesh
-            if (evalMesh != null && (evalMesh.uvs.size != bm.assetUvs.size || !evalMesh.indices.contentEquals(bm.indices))) {
-                // Modifier changed this base mesh's topology (e.g. MouthModifier subdividing the mouth interior).
+            val uvsChanged = if (evalMesh == null) {
+                false
+            } else if (evalMesh.uvs.size != bm.assetUvs.size || !evalMesh.indices.contentEquals(bm.indices)) {
+                true
+            } else {
+                val basePlacement = basePlan?.placementForMesh(bm.id)
+                val basePage = basePlacement?.let { basePlan.pages.getOrNull(it.page) }
+                if (basePlacement != null && basePage != null) {
+                    val assetMeta = unifiedAssets.asset(bm.assetId)
+                    val projected = io.github.psd2live.core.scene.SceneStateMapper.projectAssetUvsToAtlas(
+                        assetUvs = bm.assetUvs,
+                        placement = basePlacement,
+                        pageWidth = basePage.width,
+                        pageHeight = basePage.height,
+                        assetWidth = assetMeta?.width ?: basePlacement.sourceWidth,
+                        assetHeight = assetMeta?.height ?: basePlacement.sourceHeight,
+                    )
+                    !projected.contentEquals(evalMesh.uvs)
+                } else false
+            }
+            if (evalMesh != null && uvsChanged) {
+                // Modifier changed this base mesh's topology or UVs (e.g. rig.scaffold or MouthModifier).
                 // Unproject evaluated UVs via the single canonical SceneStateMapper.computeAssetUvs (handling NORMAL
                 // and SOLID_COLLAPSED placements identically to modifier_apply).
                 val layerKey = evaluated.layerIdByDrawableId[bm.id] ?: bm.layerId

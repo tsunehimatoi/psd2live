@@ -220,7 +220,7 @@ internal object SceneStateMapper {
 			val assetUvs = computeAssetUvs(
 				drawable = drawable,
 				canvasPositions = canvasMesh.positions,
-				layerId = layerId,
+				layerId = layerId ?: textureSourceLayerId,
 				layersById = layersById,
 				atlas = atlas,
 				plan = plan,
@@ -1403,7 +1403,8 @@ internal object SceneStateMapper {
 	): FloatArray {
 		val mesh = requireNotNull(drawable.mesh)
 		val islandPlacement = plan?.placementForMesh(drawable.id.raw)
-		val islandPage = islandPlacement?.let { plan.pages.getOrNull(it.page) }
+			?: drawable.textureSourceId?.raw?.let { plan?.placementForMesh(it) }
+		val islandPage = islandPlacement?.let { plan?.pages?.getOrNull(it.page) }
 		if (islandPlacement != null &&
 			islandPage != null &&
 			islandPage.width > 0 &&
@@ -1411,13 +1412,38 @@ internal object SceneStateMapper {
 			islandPlacement.kind == io.github.psd2live.document.atlas.AtlasIslandKind.NORMAL &&
 			mesh.uvs.size == canvasPositions.size
 		) {
+			val pw = islandPage.width.toFloat()
+			val ph = islandPage.height.toFloat()
 			val out = FloatArray(mesh.uvs.size)
 			val pt = FloatArray(2)
+			val check = FloatArray(2)
+			val invScale = 1f / maxOf(kotlin.math.abs(islandPlacement.scaleX), kotlin.math.abs(islandPlacement.scaleY), 1e-4f)
 			var i = 0
 			while (i + 1 < mesh.uvs.size) {
-				islandPlacement.pagePixelToAssetPixel(mesh.uvs[i] * islandPage.width, mesh.uvs[i + 1] * islandPage.height, pt)
-				out[i] = pt[0]
-				out[i + 1] = pt[1]
+				val targetU = mesh.uvs[i]
+				val targetV = mesh.uvs[i + 1]
+				val px = targetU * pw
+				val py = targetV * ph
+				islandPlacement.pagePixelToAssetPixel(px, py, pt)
+				var ax = pt[0]
+				var ay = pt[1]
+				islandPlacement.assetPixelToPagePixel(ax, ay, check)
+				if (check[0] / pw != targetU || check[1] / ph != targetV) {
+					val stepX = maxOf(Math.ulp(ax), Math.ulp(px) * invScale * 0.5f)
+					val stepY = maxOf(Math.ulp(ay), Math.ulp(py) * invScale * 0.5f)
+					val candsX = floatArrayOf(ax, Math.nextUp(ax), Math.nextDown(ax), ax + stepX, ax - stepX, ax + 2f * stepX, ax - 2f * stepX)
+					val candsY = floatArrayOf(ay, Math.nextUp(ay), Math.nextDown(ay), ay + stepY, ay - stepY, ay + 2f * stepY, ay - 2f * stepY)
+					outer@ for (cx in candsX) {
+						for (cy in candsY) {
+							islandPlacement.assetPixelToPagePixel(cx, cy, check)
+							if (check[0] / pw == targetU && check[1] / ph == targetV) {
+								ax = cx; ay = cy; break@outer
+							}
+						}
+					}
+				}
+				out[i] = ax
+				out[i + 1] = ay
 				i += 2
 			}
 			return out

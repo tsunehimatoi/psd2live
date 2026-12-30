@@ -561,7 +561,7 @@ internal object WorkspaceModifierEdits {
                             assetHeight = assetMeta?.height ?: authorPlanPlacement.sourceHeight,
                         )
                         reprojected.size == authoredMesh.uvs.size && reprojected.indices.all { i ->
-                            kotlin.math.abs(reprojected[i] - authoredMesh.uvs[i]) <= 1e-6f
+                            reprojected[i] == authoredMesh.uvs[i]
                         }
                     } else prev.restPositions.contentEquals(m.restPositions)
                     if (matchesAuthorUvs) m.copy(assetUvs = prev.assetUvs) else m
@@ -571,7 +571,13 @@ internal object WorkspaceModifierEdits {
             motions = nextClips,
             hitAreas = document.rigEdits.hitAreas,
         )
-        val effectiveAtlas = WorkspaceModifierConversion.preserveAtlasState(ingested, model, bakedScene, enrichedAssets)
+        val hasRemainingModifiers = applied.stack.instances.any { it.enabled }
+        val effectiveAtlas = if (hasRemainingModifiers && nonSourceTileArt.isEmpty() && model.modifierAuthorAtlas != null) {
+            if (ingested.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.AUTO) ingested.atlas
+            else WorkspaceModifierConversion.preserveAtlasState(ingested, model.copy(atlas = model.modifierAuthorAtlas), bakedScene, enrichedAssets)
+        } else {
+            WorkspaceModifierConversion.preserveAtlasState(ingested, model, bakedScene, enrichedAssets)
+        }
         val candidate = ingested.copy(source = updatedSource, assets = enrichedAssets, rigEdits = overlay, scene = bakedScene, atlas = effectiveAtlas)
         work.checkpoint()
         work.progress(.7f, "Verifying applied modifier content")
