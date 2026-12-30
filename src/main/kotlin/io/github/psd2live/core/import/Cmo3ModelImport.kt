@@ -314,8 +314,9 @@ internal object Cmo3ModelImport {
             layers = layerRecords,
         )
         val meshesByPage = LinkedHashMap<Int, ArrayList<String>>()
+        val pageIndexByAssetId = pageAssetIds.withIndex().associate { (i, id) -> id to i }
         for (mesh in scene.meshes) {
-            val pageIdx = incoming.pages[mesh.id]?.takeIf { it in pageAssetIds.indices } ?: 0
+            val pageIdx = pageIndexByAssetId[mesh.assetId] ?: incoming.pages[mesh.id]?.takeIf { it in pageAssetIds.indices } ?: 0
             meshesByPage.getOrPut(pageIdx) { ArrayList() }.add(mesh.id)
         }
         val pageSpecs = pageDimensions.mapIndexed { idx, (w, h) ->

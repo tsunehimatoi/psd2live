@@ -260,4 +260,88 @@ class BlendShapeLoweringTest {
         val opacityTrack = kotlin.test.assertNotNull(hero.channels[io.github.psd2live.format.model.Channel.OPACITY])
         kotlin.test.assertEquals(listOf("Param16"), opacityTrack.axes.map { it.parameter })
     }
+
+    @Test fun preservesAuthoredDrawOrderOnBlendShapeParametersWhileNormalizingOrdinaryBindings() {
+        val authoredBlendParam = io.github.psd2live.format.model.Parameter(
+            id = "ParamBlendDo",
+            name = "Blend DrawOrder",
+            min = 0f,
+            max = 30f,
+            default = 0f,
+            blend = true,
+            keys = io.github.psd2live.format.model.Floats.values(0f, 30f),
+        )
+        val ordinaryParam = io.github.psd2live.format.model.Parameter(
+            id = "ParamGenerated",
+            name = "Generated",
+            min = 0f,
+            max = 1f,
+            default = 0f,
+            blend = false,
+        )
+        val geom = io.github.psd2live.format.model.MeshGeometry(
+            positions = io.github.psd2live.format.model.Floats.values(0f, 0f, 10f, 0f, 0f, 10f),
+            uvs = io.github.psd2live.format.model.Floats.values(0f, 0f, 1f, 0f, 0f, 1f),
+            indices = io.github.psd2live.format.model.Ints.values(0, 1, 2),
+        )
+        val authoredBinding = io.github.psd2live.format.model.BlendBinding(
+            parameter = "ParamBlendDo",
+            keys = io.github.psd2live.format.model.Floats.values(0f, 30f),
+            neutralIndex = 0,
+            shapes = listOf(
+                null,
+                io.github.psd2live.format.model.MeshShape(
+                    deltas = io.github.psd2live.format.model.Floats.values(0f, 0f, 0f, 0f, 0f, 0f),
+                    drawOrder = 400f,
+                    opacity = 1f,
+                    multiply = io.github.psd2live.format.model.Rgb.White,
+                    screen = io.github.psd2live.format.model.Rgb.Black,
+                ),
+            ),
+        )
+        val generatedBinding = io.github.psd2live.format.model.BlendBinding(
+            parameter = "ParamGenerated",
+            keys = io.github.psd2live.format.model.Floats.values(0f, 1f),
+            neutralIndex = 0,
+            shapes = listOf(
+                null,
+                io.github.psd2live.format.model.MeshShape(
+                    deltas = io.github.psd2live.format.model.Floats.values(1f, 0f, 1f, 0f, 1f, 0f),
+                    drawOrder = 350f,
+                    opacity = 1f,
+                    multiply = io.github.psd2live.format.model.Rgb.White,
+                    screen = io.github.psd2live.format.model.Rgb.Black,
+                ),
+            ),
+        )
+        // Purely authored blend-shape model must be returned untouched (identity-preserving).
+        val authoredOnly = RigIR(
+            canvas = Canvas(100f, 100f),
+            parameters = listOf(authoredBlendParam),
+            meshes = listOf(
+                io.github.psd2live.format.model.Mesh(
+                    id = "MeshAuthored",
+                    name = "Authored",
+                    parent = null,
+                    geometry = geom,
+                    offsets = null,
+                    drawOrder = 500f,
+                    shapes = listOf(authoredBinding),
+                )
+            ),
+        )
+        val loweredAuthored = BlendShapeLowering({ _, name -> "${name}_Warp" }).lawful(authoredOnly)
+        assertSame(authoredOnly, loweredAuthored)
+        kotlin.test.assertEquals(400f, loweredAuthored.meshes.single().shapes.single().shapes[1]?.drawOrder)
+
+        // Mixed model: authored blend=true drawOrder is kept at 400f, ordinary blend=false is normalized to base 500f.
+        val mixed = authoredOnly.copy(
+            parameters = listOf(authoredBlendParam, ordinaryParam),
+            meshes = listOf(authoredOnly.meshes.single().copy(shapes = listOf(authoredBinding, generatedBinding))),
+        )
+        val loweredMixed = BlendShapeLowering({ _, name -> "${name}_Warp" }).lawful(mixed)
+        val shapesByParam = loweredMixed.meshes.single().shapes.associateBy { it.parameter }
+        kotlin.test.assertEquals(400f, shapesByParam.getValue("ParamBlendDo").shapes[1]?.drawOrder)
+        kotlin.test.assertEquals(500f, shapesByParam.getValue("ParamGenerated").shapes[1]?.drawOrder)
+    }
 }

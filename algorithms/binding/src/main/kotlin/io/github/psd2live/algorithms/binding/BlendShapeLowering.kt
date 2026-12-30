@@ -70,18 +70,21 @@ class BlendShapeLowering(
 
 	fun lawful(generated: RigIR): RigIR {
 		checkpoint()
+		val isBlend = generated.parameters.associate { it.id to it.blend }
+		val defaults = generated.parameters.associate { it.id to it.default }
 		val model = generated.copy(meshes = generated.meshes.map { d ->
-			if (d.shapes.isEmpty()) d
+			if (d.shapes.isEmpty() || d.shapes.all { isBlend[it.parameter] == true }) d
 			else {
-				val order = d.channels.scalarAt(Channel.DRAW_ORDER, d.drawOrder, { id -> generated.parameters.firstOrNull { it.id == id }?.default ?: 0f })
-				if (d.shapes.all { b -> b.shapes.all { it == null || it.drawOrder == order } }) d
-				else d.copy(shapes = d.shapes.map { b -> b.copy(shapes = b.shapes.map { f -> f?.let {
-					MeshShape(it.deltas, order, it.opacity, it.multiply, it.screen) } }) })
+				val order = d.channels.scalarAt(Channel.DRAW_ORDER, d.drawOrder, { id -> defaults[id] ?: 0f })
+				if (d.shapes.all { b -> isBlend[b.parameter] == true || b.shapes.all { it == null || it.drawOrder == order } }) d
+				else d.copy(shapes = d.shapes.map { b ->
+					if (isBlend[b.parameter] == true) b
+					else b.copy(shapes = b.shapes.map { f -> f?.let {
+						MeshShape(it.deltas, order, it.opacity, it.multiply, it.screen) } })
+				})
 			}
 		})
 		val axes = gridParameters(model)
-		val isBlend = model.parameters.associate { it.id to it.blend }
-		val defaults = model.parameters.associate { it.id to it.default }
 		val bindings = model.meshes.flatMap { it.shapes } +
 			model.meshes.flatMap { m -> m.influences.flatMap { it.localShapes } } +
 			model.meshes.flatMap { m -> m.influences.flatMap { inf -> inf.intensityModulators.flatMap { it.shapes } } } +

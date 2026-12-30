@@ -359,6 +359,169 @@ class Cmo3ModelImportTest {
 		assertEquals(listOf("PhysicsSetting1", "PhysicsSetting1_2"), ir.physics.groups.map { it.id }, "exports keep the IDs apart")
 	}
 
+	@Test
+	fun lazySceneRoundTripPreservesCanvasMetricsExtensionsAndPartDrawOrderChannels() {
+		val pNormal = Parameter(ParameterId("ParamMove"), "Move", -1f, 1f, 0f, ParameterKind.NORMAL, keys = listOf(-1f, 0f, 1f))
+		val pBlend = Parameter(ParameterId("ParamShape"), "Shape", 0f, 1f, 0f, ParameterKind.BLEND_SHAPE, keys = listOf(0f, 1f))
+		val warp = Deformer.Warp(
+			id = DeformerId("WarpA"),
+			name = "WarpA",
+			parent = null,
+			partId = PartId("PartIso"),
+			rows = 1,
+			columns = 1,
+			isQuadTransform = true,
+			geometryGrid = KeyformGrid(emptyList(), listOf(KeyformCell(IntArray(0), WarpLatticeForm(floatArrayOf(0f, 0f, 64f, 0f, 0f, 64f, 64f, 64f))))),
+			multiplyColor = ColorRgb(0.8f, 0.7f, 0.6f),
+			screenColor = ColorRgb(0.1f, 0.2f, 0.3f),
+			isEnabled = false,
+			blendShapes = listOf(
+				BlendShapeBinding(
+					parameterId = pBlend.id,
+					keys = floatArrayOf(0f, 1f),
+					neutralIndex = 0,
+					forms = listOf(
+						null,
+						WarpForm(
+							controlPoints = floatArrayOf(2f, 0f, 66f, 0f, 2f, 64f, 66f, 64f),
+							opacity = 0.9f,
+							multiplyColor = ColorRgb(0.8f, 0.7f, 0.6f),
+							screenColor = ColorRgb(0.1f, 0.2f, 0.3f),
+						),
+					),
+				),
+			),
+		)
+		val meshA = DrawableMesh(
+			floatArrayOf(8f, 8f, 40f, 8f, 40f, 40f, 8f, 40f),
+			floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f),
+			intArrayOf(0, 1, 2, 0, 2, 3),
+		)
+		val drawable = Drawable(
+			id = DrawableId("ArtMeshExt"),
+			name = "ArtMeshExt",
+			parentDeformerId = warp.id,
+			blendMode = BlendMode.Additive,
+			maskedBy = emptyList(),
+			mesh = meshA,
+			geometryGrid = KeyformGrid(
+				axes = listOf(KeyformAxis(pNormal.id, floatArrayOf(-1f, 0f, 1f))),
+				cells = listOf(
+					KeyformCell(intArrayOf(0), MeshDeltaForm(floatArrayOf(-4f, 0f, -4f, 0f, -4f, 0f, -4f, 0f))),
+					KeyformCell(intArrayOf(1), MeshDeltaForm(FloatArray(8))),
+					KeyformCell(intArrayOf(2), MeshDeltaForm(floatArrayOf(4f, 0f, 4f, 0f, 4f, 0f, 4f, 0f))),
+				),
+			),
+			drawOrder = 520f,
+			opacity = 0.85f,
+			multiplyColor = ColorRgb(0.9f, 0.5f, 0.4f),
+			screenColor = ColorRgb(0.05f, 0.15f, 0.25f),
+			alphaBlendMode = AlphaBlendMode.Atop,
+			culling = true,
+			blendShapes = listOf(
+				BlendShapeBinding(
+					parameterId = pBlend.id,
+					keys = floatArrayOf(0f, 1f),
+					neutralIndex = 0,
+					forms = listOf(
+						null,
+						MeshForm(
+							positionDeltas = floatArrayOf(0f, 3f, 0f, 3f, 0f, 3f, 0f, 3f),
+							drawOrder = 410f,
+							opacity = 0.7f,
+							multiplyColor = ColorRgb(0.9f, 0.5f, 0.4f),
+							screenColor = ColorRgb(0.05f, 0.15f, 0.25f),
+						),
+					),
+				),
+			),
+			influences = listOf(
+				DeformInfluence(
+					source = InfluenceSource.DeformerChain(warp.id),
+					weights = floatArrayOf(0.5f, 0.5f, 0.5f, 0.5f),
+					blendMode = InfluenceBlendMode.WEIGHTED_SUM,
+					id = "Seam0",
+				),
+			),
+		)
+		val partDrawOrderGrid = KeyformGrid<ChannelValue>(
+			axes = listOf(KeyformAxis(pNormal.id, floatArrayOf(-1f, 0f, 1f))),
+			cells = listOf(
+				KeyformCell(intArrayOf(0), ChannelValue.Scalar(450f)),
+				KeyformCell(intArrayOf(1), ChannelValue.Scalar(510f)),
+				KeyformCell(intArrayOf(2), ChannelValue.Scalar(580f)),
+			),
+		)
+		val part = Part(
+			id = PartId("PartIso"),
+			name = "IsolatedPart",
+			children = listOf(OrgChild.Drawable(drawable.id)),
+			groupMode = PartGroupMode.Isolated,
+			drawOrder = 510,
+			channelGrids = ChannelGrids(mapOf(FormChannel.DRAW_ORDER to partDrawOrderGrid)),
+			composite = PartComposite(
+				blendMode = BlendMode.Multiply,
+				opacity = 0.75f,
+				multiplyColor = ColorRgb(0.95f, 0.85f, 0.75f),
+			),
+		)
+		val puppet = PuppetModel(
+			parameters = listOf(pNormal, pBlend),
+			parts = listOf(part),
+			deformers = listOf(warp),
+			drawables = listOf(drawable),
+			rootChildren = listOf(OrgChild.Part(part.id)),
+			rootPartId = null,
+			canvasWidth = 256f,
+			canvasHeight = 320f,
+			worldOriginX = 96f,
+			worldOriginY = -140f,
+			pixelsPerUnit = 100f,
+			runtimeTarget = RuntimeTarget.Cubism50,
+		).withDerivedRenderRoot()
+
+		val pageAssetId = io.github.psd2live.document.asset.AssetId("page_0")
+		val scene = io.github.psd2live.core.scene.SceneStateMapper.fromExternalPuppet(
+			puppet = puppet,
+			pageAssetIds = listOf(pageAssetId),
+			pageIndexByDrawableId = mapOf(drawable.id.raw to 0),
+			pageDimensions = listOf(64 to 64),
+		)
+		val roundTrippedScene = io.github.psd2live.document.scene.SceneStateCodec.decode(
+			io.github.psd2live.document.scene.SceneStateCodec.encode(scene),
+		)
+		val restored = io.github.psd2live.core.scene.SceneStateMapper.toPuppetModel(roundTrippedScene)
+
+		assertEquals(96f, restored.worldOriginX)
+		assertEquals(-140f, restored.worldOriginY)
+		assertEquals(100f, restored.pixelsPerUnit)
+		assertEquals(listOf(-1f, 0f, 1f), restored.parameters.first { it.id == pNormal.id }.keys)
+		assertEquals(listOf(0f, 1f), restored.parameters.first { it.id == pBlend.id }.keys)
+
+		val restoredPart = restored.parts.single()
+		assertEquals(PartGroupMode.Isolated, restoredPart.groupMode)
+		assertEquals(510, restoredPart.drawOrder)
+		assertEquals(part.composite, restoredPart.composite)
+		val restoredDoGrid = restoredPart.channelGrids[FormChannel.DRAW_ORDER]
+		assertTrue(restoredDoGrid != null && restoredDoGrid.cells.size == 3, "Part DRAW_ORDER channel must survive SceneState round-trip")
+
+		val restoredWarp = restored.deformers.single() as Deformer.Warp
+		assertEquals(warp.multiplyColor, restoredWarp.multiplyColor)
+		assertEquals(warp.screenColor, restoredWarp.screenColor)
+		assertFalse(restoredWarp.isEnabled)
+		assertEquals(1, restoredWarp.blendShapes.size)
+
+		val restoredMesh = restored.drawables.single()
+		assertEquals(drawable.multiplyColor, restoredMesh.multiplyColor)
+		assertEquals(drawable.screenColor, restoredMesh.screenColor)
+		assertEquals(AlphaBlendMode.Atop, restoredMesh.alphaBlendMode)
+		assertTrue(restoredMesh.culling)
+		assertEquals(1, restoredMesh.blendShapes.size)
+		assertEquals(410f, restoredMesh.blendShapes.single().forms[1]?.drawOrder)
+		assertEquals(1, restoredMesh.influences.size)
+		assertEquals("Seam0", restoredMesh.influences.single().id)
+	}
+
 	private fun encodeWithImageIO(width: Int, height: Int, rgba: ByteArray): ByteArray {
 		val img = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
 		for (y in 0 until height) {

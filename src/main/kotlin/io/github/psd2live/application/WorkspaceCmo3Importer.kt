@@ -90,7 +90,9 @@ internal class WorkspaceCmo3Importer(
         }
         val baseEdits = RigEditOverlay(
             physicsEdits = preservedPhysics,
-            physicsFps = lazyImport.fps ?: current?.document?.rigEdits?.physicsFps ?: RigEditOverlay.DEFAULT_PHYSICS_FPS,
+            physicsOrder = preservedPhysics.map { it.id },
+            physicsFps = lazyImport.fps ?: current?.document?.rigEdits?.physicsFps
+                ?: if (preservedPhysics.isNotEmpty()) RigEditOverlay.UNLIMITED_FPS else RigEditOverlay.DEFAULT_PHYSICS_FPS,
             expressions = current?.document?.rigEdits?.expressions,
             hitAreas = current?.document?.rigEdits?.hitAreas.orEmpty(),
             pose = current?.document?.rigEdits?.pose,

@@ -431,6 +431,9 @@ data class SceneParameterRole(
 data class SceneState(
 	val canvasWidth: Int = 0,
 	val canvasHeight: Int = 0,
+	val worldOriginX: Float? = null,
+	val worldOriginY: Float? = null,
+	val pixelsPerUnit: Float? = null,
 	val parts: List<PartNode> = emptyList(),
 	val deformers: List<DeformerNode> = emptyList(),
 	val meshes: List<ArtMeshNode> = emptyList(),

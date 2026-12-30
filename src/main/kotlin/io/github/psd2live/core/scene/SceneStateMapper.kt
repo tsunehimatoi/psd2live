@@ -315,6 +315,9 @@ internal object SceneStateMapper {
 		return SceneState(
 			canvasWidth = source.widthPx,
 			canvasHeight = source.heightPx,
+			worldOriginX = puppet.worldOriginX,
+			worldOriginY = puppet.worldOriginY,
+			pixelsPerUnit = puppet.pixelsPerUnit,
 			parts = parts,
 			deformers = deformers,
 			meshes = meshes,
@@ -341,35 +344,59 @@ internal object SceneStateMapper {
 		puppet: PuppetModel,
 		virtualBones: List<io.github.psd2live.format.model.Deformer.Rotation>,
 	): List<String> {
-		val extParts = puppet.parts.filter {
-			it.blendShapes.isNotEmpty() || it.isSketch ||
-				it.groupMode != io.github.psd2live.rig.model.PartGroupMode.PassThrough ||
-				it.drawOrder != io.github.psd2live.rig.model.DEFAULT_DRAW_ORDER ||
-				it.composite != io.github.psd2live.rig.model.PartComposite()
+		val extParts = puppet.parts.mapNotNull { part ->
+			val needsExt = part.blendShapes.isNotEmpty() || part.isSketch ||
+				part.groupMode != io.github.psd2live.rig.model.PartGroupMode.PassThrough ||
+				part.drawOrder != io.github.psd2live.rig.model.DEFAULT_DRAW_ORDER ||
+				part.composite != io.github.psd2live.rig.model.PartComposite()
+			if (!needsExt) null else part.copy(
+				children = emptyList(),
+				channelGrids = ChannelGrids.Empty,
+			)
 		}
-		val extDeformers = puppet.deformers.filter { def ->
+		val extDeformers = puppet.deformers.mapNotNull { def ->
 			when (def) {
-				is Deformer.Warp -> def.blendShapes.isNotEmpty() ||
-					def.multiplyColor != ColorRgb.MultiplyIdentity ||
-					def.screenColor != ColorRgb.ScreenIdentity ||
-					!def.isEnabled
-				is Deformer.Rotation -> def.blendShapes.isNotEmpty() ||
-					def.handleLength != null ||
-					def.multiplyColor != ColorRgb.MultiplyIdentity ||
-					def.screenColor != ColorRgb.ScreenIdentity ||
-					!def.isEnabled
+				is Deformer.Warp -> {
+					val needsExt = def.blendShapes.isNotEmpty() ||
+						def.multiplyColor != ColorRgb.MultiplyIdentity ||
+						def.screenColor != ColorRgb.ScreenIdentity ||
+						!def.isEnabled
+					if (!needsExt) null else def.copy(
+						geometryGrid = null,
+						channelGrids = ChannelGrids.Empty,
+						bezierControlsByKey = emptyMap(),
+					)
+				}
+				is Deformer.Rotation -> {
+					val needsExt = def.blendShapes.isNotEmpty() ||
+						def.handleLength != null ||
+						def.multiplyColor != ColorRgb.MultiplyIdentity ||
+						def.screenColor != ColorRgb.ScreenIdentity ||
+						!def.isEnabled
+					if (!needsExt) null else def.copy(
+						geometryGrid = null,
+						channelGrids = ChannelGrids.Empty,
+					)
+				}
 			}
 		}
-		val extDrawables = puppet.drawables.filter {
-			it.blendShapes.isNotEmpty() || it.influences.isNotEmpty() ||
-				it.textureSourceId != null ||
-				it.multiplyColor != ColorRgb.MultiplyIdentity ||
-				it.screenColor != ColorRgb.ScreenIdentity ||
-				it.alphaBlendMode != io.github.psd2live.rig.model.AlphaBlendMode.Over ||
-				it.culling
+		val extDrawables = puppet.drawables.mapNotNull { drawable ->
+			val needsExt = drawable.blendShapes.isNotEmpty() || drawable.influences.isNotEmpty() ||
+				drawable.textureSourceId != null ||
+				drawable.multiplyColor != ColorRgb.MultiplyIdentity ||
+				drawable.screenColor != ColorRgb.ScreenIdentity ||
+				drawable.alphaBlendMode != io.github.psd2live.rig.model.AlphaBlendMode.Over ||
+				drawable.culling
+			if (!needsExt) null else drawable.copy(
+				mesh = null,
+				geometryGrid = null,
+				channelGrids = ChannelGrids.Empty,
+				maskedBy = emptyList(),
+				userData = "",
+			)
 		}
 		val hasParamKeys = puppet.parameters.any { it.keys != null }
-		if (virtualBones.isEmpty() && puppet.bones.isEmpty() &&
+		if (virtualBones.isEmpty() && puppet.bones.isEmpty() && puppet.surfaceSlices.isEmpty() &&
 			!hasParamKeys && puppet.landmarks == null && !puppet.rendersFromSourceLayers &&
 			extParts.isEmpty() && extDeformers.isEmpty() && extDrawables.isEmpty()
 		) return emptyList()
@@ -381,10 +408,12 @@ internal object SceneStateMapper {
 			rootChildren = emptyList(),
 			rootPartId = null,
 			bones = puppet.bones,
+			surfaceSlices = puppet.surfaceSlices,
 			canvasWidth = puppet.canvasWidth,
 			canvasHeight = puppet.canvasHeight,
 			worldOriginX = puppet.worldOriginX,
 			worldOriginY = puppet.worldOriginY,
+			pixelsPerUnit = puppet.pixelsPerUnit,
 			rendersFromSourceLayers = puppet.rendersFromSourceLayers,
 			landmarks = puppet.landmarks,
 		)
@@ -638,6 +667,9 @@ internal object SceneStateMapper {
 		return SceneState(
 			canvasWidth = puppet.canvasWidth.toInt().coerceAtLeast(1),
 			canvasHeight = puppet.canvasHeight.toInt().coerceAtLeast(1),
+			worldOriginX = puppet.worldOriginX,
+			worldOriginY = puppet.worldOriginY,
+			pixelsPerUnit = puppet.pixelsPerUnit,
 			parts = parts,
 			deformers = deformers,
 			meshes = meshes,
@@ -652,6 +684,7 @@ internal object SceneStateMapper {
 			parameterTree = puppet.parameterTree.map(::toSceneParamTreeNode),
 			parameterLinks = puppet.parameterLinks.map { SceneParameterLink(it.horizontal.raw, it.vertical.raw) },
 			rootPartId = puppet.rootPartId?.raw,
+			authoredVirtualBones = encodeRigExtensions(puppet, emptyList()),
 		)
 	}
 
@@ -692,9 +725,13 @@ internal object SceneStateMapper {
 		val keyformsByTarget = scene.keyforms.groupBy { it.targetKind to it.targetId }
 		val parts = scene.parts.map { part ->
 			val partEntries = keyformsByTarget[SceneKeyformTargetKind.PART to part.id].orEmpty()
-			val partChannels = buildChannelGrids(partEntries, defaultOpacity = 1f, defaultDrawOrder = null)
 			val id = PartId(part.id)
 			val ep = extParts[id]
+			val partChannels = buildChannelGrids(
+				partEntries,
+				defaultOpacity = ep?.composite?.opacity ?: 1f,
+				defaultDrawOrder = (ep?.drawOrder ?: io.github.psd2live.rig.model.DEFAULT_DRAW_ORDER).toFloat(),
+			)
 			val base = Part(
 				id = id,
 				name = part.name,
@@ -862,7 +899,11 @@ internal object SceneStateMapper {
 				userData = mesh.userData,
 			)
 			val built = if (ed != null) {
-				val sameVerts = baseBuilt.mesh?.vertexCount == ed.mesh?.vertexCount
+				val expectedVerts = ed.mesh?.vertexCount
+					?: ed.blendShapes.firstNotNullOfOrNull { b ->
+						b.forms.firstNotNullOfOrNull { f -> f?.positionDeltas?.size?.div(2) }
+					}
+				val sameVerts = expectedVerts == null || baseBuilt.mesh?.vertexCount == expectedVerts
 				baseBuilt.copy(
 					blendShapes = if (sameVerts && ed.blendShapes.isNotEmpty()) ed.blendShapes else baseBuilt.blendShapes,
 					influences = ed.influences.ifEmpty { baseBuilt.influences },
@@ -936,13 +977,15 @@ internal object SceneStateMapper {
 			parameterTree = scene.parameterTree.map(::fromSceneParamTreeNode),
 			canvasWidth = scene.canvasWidth.toFloat(),
 			canvasHeight = scene.canvasHeight.toFloat(),
-			worldOriginX = scene.canvasWidth * 0.5f,
-			worldOriginY = -scene.canvasHeight * 0.5f,
+			worldOriginX = scene.worldOriginX ?: (scene.canvasWidth * 0.5f),
+			worldOriginY = scene.worldOriginY ?: (-scene.canvasHeight * 0.5f),
+			pixelsPerUnit = scene.pixelsPerUnit ?: extPuppet?.pixelsPerUnit,
 			runtimeTarget = runtimeTarget,
 			rendersFromSourceLayers = extPuppet?.rendersFromSourceLayers ?: false,
 			deformPaths = deformPaths,
 			vertexGroups = vertexGroups,
 			bones = extPuppet?.bones.orEmpty(),
+			surfaceSlices = extPuppet?.surfaceSlices.orEmpty(),
 			landmarks = extPuppet?.landmarks,
 		).withDerivedRenderRoot()
 	}
@@ -1331,7 +1374,7 @@ internal object SceneStateMapper {
 			return KeyformGrid(emptyList(), listOf(KeyformCell(IntArray(0), extract(entries.first()))))
 		}
 		val keysByAxis = axisIds.map { pid ->
-			entries.mapNotNull { it.coordinate[pid] }.distinct().sorted().toFloatArray()
+			entries.mapNotNull { it.coordinate[pid]?.let { v -> if (v == 0f) 0f else v } }.distinct().sorted().toFloatArray()
 		}
 		val axes = axisIds.mapIndexed { idx, pid -> KeyformAxis(ParameterId(pid), keysByAxis[idx]) }
 		val cellsByIndex = LinkedHashMap<Int, KeyformCell<TForm>>()

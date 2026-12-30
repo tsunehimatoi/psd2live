@@ -49,6 +49,9 @@ object SceneStateCodec {
 		put("version", FORMAT_VERSION)
 		put("canvasWidth", scene.canvasWidth)
 		put("canvasHeight", scene.canvasHeight)
+		scene.worldOriginX?.let { put("worldOriginX", it) }
+		scene.worldOriginY?.let { put("worldOriginY", it) }
+		scene.pixelsPerUnit?.let { put("pixelsPerUnit", it) }
 		scene.rootPartId?.let { put("rootPartId", it) }
 		if (scene.authoredParameterRoles.isNotEmpty()) putJsonArray("authoredParameterRoles") {
 			for (role in scene.authoredParameterRoles) addJsonObject {
@@ -517,6 +520,9 @@ object SceneStateCodec {
 		return SceneState(
 			canvasWidth = value["canvasWidth"]?.jsonPrimitive?.int ?: 0,
 			canvasHeight = value["canvasHeight"]?.jsonPrimitive?.int ?: 0,
+			worldOriginX = value["worldOriginX"]?.jsonPrimitive?.float,
+			worldOriginY = value["worldOriginY"]?.jsonPrimitive?.float,
+			pixelsPerUnit = value["pixelsPerUnit"]?.jsonPrimitive?.float,
 			parts = parts,
 			deformers = deformers,
 			meshes = meshes,
