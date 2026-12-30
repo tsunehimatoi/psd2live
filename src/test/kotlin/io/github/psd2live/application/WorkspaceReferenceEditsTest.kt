@@ -16,8 +16,8 @@ import kotlin.test.assertTrue
 @org.junit.jupiter.api.Tag("integration")
 class WorkspaceReferenceEditsTest {
 	private val document = WorkspaceMaterialEdits.addLinked(Characters.head(false), "head.psd")
-	private val face = document.layout.layerMaterials.getValue("face")
-	private val hair = document.layout.layerMaterials.getValue("hair")
+	private val face = document.assetIdOfLayer("face")!!.raw
+	private val hair = document.assetIdOfLayer("hair")!!.raw
 
 	@Test
 	fun referencesAreAddedTurnedLockedLaidUnderAndReordered() {
@@ -48,9 +48,9 @@ class WorkspaceReferenceEditsTest {
 		assertNull(written["references"])
 		val several = single.copy(references = single.references + LayoutReference(hair, LayerCanvasRect(0f, 0f, 10f, 10f), id = "ref_x",
 			rotation = 15f, locked = true, under = true))
-		val read = WorkspaceLayoutCodec.decode(WorkspaceLayoutCodec.encodeLayout(several), null) { _, _, _ -> ByteArray(0) }
+		val read = WorkspaceLayoutCodec.decode(WorkspaceLayoutCodec.encodeLayout(several))
 		assertEquals(several.references, read.references)
-		assertEquals(single.references, WorkspaceLayoutCodec.decode(written, null) { _, _, _ -> ByteArray(0) }.references)
+		assertEquals(single.references, WorkspaceLayoutCodec.decode(written).references)
 	}
 
 	@Test
@@ -73,7 +73,7 @@ class WorkspaceReferenceEditsTest {
 		val layered = mode(behind) { put("reference_id", reference.id); put("mode", "layer") }
 		assertTrue(layered.layout.references.isEmpty())
 		val layer = layered.layout.referenceLayerIds.single()
-		assertEquals(face, layered.layout.layerMaterials[layer])
+		assertEquals(face, layered.assetIdOfLayer(layer)?.raw)
 		assertEquals(listOf(mapOf(parameter.id.raw to parameter.max), mapOf(parameter.id.raw to parameter.min)), layered.layout.referencePins[layer])
 		// And out again in front: an image once more, the layer gone.
 		val front = mode(layered) { put("layer_id", layer); put("mode", "foreground") }
@@ -141,7 +141,7 @@ class WorkspaceReferenceEditsTest {
                 assertEquals(opacity, current.source.layers.single { it.id.raw == "guide" }.opacity)
                 val exported = io.github.psd2live.rig.model.RigIrMapper.fromIr(io.github.psd2live.rig.model.RigIrMapper.toIr(replayed.rig.puppet))
                 assertEquals(opacity, exported.drawables.single { it.id == replayed.rig.puppet.drawables.single { d -> replayed.rig.layerIdByDrawableId[d.id.raw] == "guide" }.id }.opacity)
-                assertTrue(current.rigEdits.authoringJournal.none { WorkspaceLayoutPreview.MESH_PREFIX in it.toString() })
+                assertTrue(current.scene.meshes.none { WorkspaceLayoutPreview.MESH_PREFIX in it.id })
                 assertEquals(current, WorkspaceReferenceOpacity.apply(current, replayed, request), "The same value is a no-op")
             }
             kotlin.test.assertFailsWith<IllegalArgumentException> {

@@ -76,20 +76,27 @@ object SkeletonAutoBuilder {
 
 	/** The armature proposed for [model], binding only what the bake can ([unbaked]). */
 	fun build(model: RigPreviewModel): SkeletonSpec {
-		val unbaked = unbaked(model.config.rigEdits, model.rig)
+		val unbaked = unbaked(model.config.rigEdits, model.rig, model.analysis)
 		val rig = model.rig
 		return build(model.analysis, rig.puppet, rig.ownLayerIdByDrawableId - unbaked, canvasVertices(rig.puppet))
 	}
 
 	/**
 	 * The meshes the skeleton cannot bind: it bakes into the generated rig before the journal replays, where a mesh whose
-	 * ID the journal converted still has its generated ID, and a mesh the journal made - a pasted copy, a mesh created
-	 * on the canvas - does not exist yet.
+	 * ID was converted no longer has its generated ID, and a pasted copy or canvas-created mesh does not exist yet.
 	 */
-	fun unbaked(overlay: RigEditOverlay, rig: BuiltRig): Set<String> =
-		overlay.idRenames.of("mesh").values.toSet() + rig.copiedDrawableIds +
-			overlay.authoringJournal.filter { it["op"]?.jsonPrimitive?.contentOrNull == RasterMeshCreation.OP }
-				.mapNotNull { it["id"]?.jsonPrimitive?.contentOrNull }
+	fun unbaked(overlay: RigEditOverlay, rig: BuiltRig, analysis: PipelineAnalysis? = null): Set<String> {
+		val pasted = rig.layerIdByDrawableId.keys - rig.ownLayerIdByDrawableId.keys
+		val nonPrimary = rig.puppet.drawables.mapNotNullTo(HashSet()) { d ->
+			d.id.raw.takeIf { it !in rig.ownLayerIdByDrawableId }
+		}
+		if (overlay.modifierStack != null || analysis == null) return pasted + nonPrimary
+		val expected = RigBuilder.assignSplitDrawableIds(analysis, emptyMap())
+		val converted = rig.ownLayerIdByDrawableId.entries.mapNotNullTo(HashSet()) { (drawableId, layerId) ->
+			drawableId.takeIf { expected[layerId]?.raw != null && expected[layerId]?.raw != drawableId }
+		}
+		return pasted + nonPrimary + converted
+	}
 
 	internal fun canvasVertices(puppet: PuppetModel): Map<String, FloatArray> =
 		RigDeformationEvaluator().evaluate(puppet.copy(glues = emptyList()), emptyMap()).worldPositions

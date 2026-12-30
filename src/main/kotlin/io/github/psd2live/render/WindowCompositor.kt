@@ -380,7 +380,14 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 				val prevImage = currentImage
 				val forceFull = forcedRebuild || fullInvalidated.getAndSet(false) || prevImage == null
 				val shouldReplay = invalidated.getAndSet(false) || forceFull
-				val dirtyOutcome = dirtyTracker.consumeDirtyRegion(width, height, offsetX, offsetY, forceFull = forceFull)
+				val dirtyOutcome = dirtyTracker.consumeDirtyRegion(
+					width,
+					height,
+					offsetX,
+					offsetY,
+					forceFull = forceFull,
+					mayHaveTreeChanges = shouldReplay,
+				)
 				if (shouldReplay || dirtyOutcome !is DirtyRegionOutcome.Clean) {
 					if (!forceFull && dirtyOutcome is DirtyRegionOutcome.Clean && prevImage != null) {
 						skippedCleanFrames.incrementAndGet()

@@ -1,18 +1,19 @@
 package io.github.psd2live.project
 
-import io.github.psd2live.document.*
-import io.github.psd2live.core.*
 import io.github.psd2live.application.WorkspacePreviewBuilder
+import io.github.psd2live.core.*
+import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.scene.SceneStateMapper
+import io.github.psd2live.document.*
+import io.github.psd2live.document.asset.AssetOrigin
+import io.github.psd2live.document.scene.ArtMeshNode
+import io.github.psd2live.document.scene.SceneChildRef
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.format.model.Bytes
 import io.github.psd2live.format.model.TileArt
-import io.github.psd2live.document.art.*
-import io.github.psd2live.rig.model.DrawableId
-import io.github.psd2live.rig.model.OrgChild
-import io.github.psd2live.core.modifier.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
 
@@ -60,8 +61,8 @@ class RigModifierPersistenceTest {
         assertEquals(document.rigEdits, loaded.head().snapshot.rigEdits)
         assertEquals(revision, WorkspaceRevisions.of(loaded.head().snapshot))
         val file = temp.resolve("modifiers.psd2live")
-        ProjectRepository(writeHeadCache = false).save(project.capture(), file)
-        ProjectRepository().open(file).use { opened ->
+        ProjectRepository(writeHeadCache = false).save(project.capture().copy(persistFullHistory = true), file)
+        ProjectRepository().open(file, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
             assertEquals(document.rigEdits, opened.history.head().snapshot.rigEdits)
             assertEquals(revision, WorkspaceRevisions.of(opened.history.head().snapshot))
             assertEquals(stack(), RigModifierStack.fromJson(opened.history.head().snapshot.rigEdits.modifierStack!!))
@@ -69,7 +70,7 @@ class RigModifierPersistenceTest {
         }
     }
 
-    @Test fun independentRasterInAnAppliedCheckpointSurvivesColdProjectReopen() = runBlocking<Unit> {
+    @Test fun modifierDerivedRasterAssetInSceneSurvivesColdProjectReopen() = runBlocking<Unit> {
         val project = SyntheticProject(temp.resolve("raster-project"), 1, 8, 1)
         val config = PipelineConfig(atlasSize = 64, rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()))
         val document = project.tree.head().snapshot.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
@@ -77,48 +78,65 @@ class RigModifierPersistenceTest {
         val initial = builder.build(document)
         val layer = document.source.layers.single()
         val raster = layer.raster
-        val assetId = "modifier-raster:lip"
-        val asset = WorkspaceSourceLayer(LayerId(assetId), "Lip", "", SourceLayerKind.Raster, true, 1,
-            layer.bounds, 1f, false, LayerBlend.Normal, ChannelMask.ALL, raster, null, null, true)
-        val classified = CharacterAnalyzer.classify(asset, config)
-        val combined = RigModifierRasterAssets.append(initial.atlas, listOf(classified), config)
-        val (atlas, sources) = PuppetSourceAtlas.build(initial.analysis.copy(layers = initial.analysis.layers + classified), combined)
-        val page = combined.placementByLayerId.getValue(assetId).page
-        val tile = PuppetSourceAtlas.tileIdFor(assetId)
-        val author = initial.authored
-        val original = author.rig.puppet.drawables.single()
-        val mesh = original.copy(id = DrawableId("generated-lip"), texturePage = page, atlasTileId = tile)
-        val puppet = author.rig.puppet.copy(atlas = atlas, sources = sources,
-            drawables = author.rig.puppet.drawables + mesh, rootChildren = author.rig.puppet.rootChildren + OrgChild.Drawable(mesh.id))
-        val art = TileArt(tile.raw, raster.width, raster.height, Bytes.wrap(raster.rgba))
-        val checkpoint = RigCheckpoint.encode(author.copy(rig = author.rig.copy(puppet = puppet,
-            layerIdByDrawableId = author.rig.layerIdByDrawableId + (mesh.id.raw to assetId),
-            pageByDrawableId = author.rig.pageByDrawableId + (mesh.id.raw to page),
-            modifierRasterAssets = listOf(art))), initial.sources.bindingKey!!)
-        val edited = document.copy(rigEdits = document.rigEdits.copy(authoringJournal = listOf(checkpoint)))
+        val lipRgba = ByteArray(raster.rgba.size) { idx -> if (idx % 4 == 3) 255.toByte() else ((idx * 17 + 31) and 0xFF).toByte() }
+        val tileId = "tile:modifier-lip"
+        val art = TileArt(tileId, raster.width, raster.height, Bytes.wrap(lipRgba))
+
+        val (poolWithDerived, tileToAssetId) = RigModifierPipeline.ingestModifierTileArt(
+            assets = document.assets,
+            tileArt = listOf(art),
+            nameByTileId = mapOf(tileId to "Lip"),
+        )
+        val derivedAssetId = assertNotNull(tileToAssetId[tileId])
+        val derivedAsset = assertNotNull(poolWithDerived.asset(derivedAssetId))
+        assertEquals(AssetOrigin.MODIFIER_DERIVED, derivedAsset.origin)
+
+        val baseScene = SceneStateMapper.fromRig(initial.rig, document.source, poolWithDerived, initial.atlas)
+        val existingMesh = baseScene.meshes.single()
+        val lipMesh = ArtMeshNode(
+            id = "generated-lip",
+            name = "Generated Lip",
+            assetId = derivedAssetId,
+            layerId = null,
+            restPositions = existingMesh.restPositions.copyOf(),
+            assetUvs = floatArrayOf(0f, 0f, raster.width.toFloat(), 0f, raster.width.toFloat(), raster.height.toFloat(), 0f, raster.height.toFloat())
+                .let { if (it.size == existingMesh.restPositions.size) it else existingMesh.assetUvs.copyOf() },
+            indices = existingMesh.indices.copyOf(),
+            parentDeformerId = existingMesh.parentDeformerId,
+            partId = existingMesh.partId,
+            drawOrder = existingMesh.drawOrder + 10f,
+        )
+        val sceneWithLip = baseScene.copy(
+            meshes = baseScene.meshes + lipMesh,
+            rootChildren = baseScene.rootChildren + SceneChildRef.MeshRef(lipMesh.id),
+        )
+        val edited = document.withAssets(poolWithDerived).withScene(sceneWithLip)
         val revision = WorkspaceRevisions.of(edited)
-        project.tree.commit(project.tree.head().node.id, edited, revision, revision, "Apply raster", "user")
+        project.tree.commit(project.tree.head().node.id, edited, revision, revision, "Ingest modifier raster", "user")
         project.store.persistHistory(SyntheticProject.PROJECT, project.tree.state())
         val file = temp.resolve("modifier-raster.psd2live")
         ProjectRepository(writeHeadCache = false).save(project.capture(), file)
-        ProjectRepository().open(file).use { opened ->
-            val loaded = WorkspacePreviewBuilder().build(opened.history.head().snapshot)
-            assertEquals(listOf(art), loaded.authored.rig.modifierRasterAssets)
-            assertEquals(combined.placementByLayerId, loaded.atlas.placementByLayerId)
-            assertContentEquals(combined.pages[page].png, loaded.atlas.pages[page].png)
-            assertEquals(page, loaded.rig.pageByDrawableId[mesh.id.raw])
-            assertEquals(art, RigIrCompiler.compile(loaded, tileArt = true).textures.tileArt.single { it.tile == tile.raw })
+        ProjectRepository().open(file, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { opened ->
+            val reopenedDoc = opened.history.head().snapshot
+            assertEquals(revision, WorkspaceRevisions.of(reopenedDoc))
+            val reopenedAsset = assertNotNull(reopenedDoc.assets.asset(derivedAssetId))
+            assertEquals(AssetOrigin.MODIFIER_DERIVED, reopenedAsset.origin)
+            assertContentEquals(lipRgba, reopenedAsset.pixels.decodeRaster().rgba)
+            assertNotNull(reopenedDoc.scene.mesh("generated-lip"))
+            val loaded = WorkspacePreviewBuilder().build(reopenedDoc)
+            assertTrue(loaded.rig.puppet.drawables.any { it.id.raw == "generated-lip" })
+            val ir = RigIrCompiler.compile(loaded, tileArt = true)
+            assertTrue(ir.meshes.any { it.id == "generated-lip" })
         }
     }
 
-    @Test fun modifierRigNodeRequiresANewSchemaAndSplitsWithoutDroppingAnyState() {
+    @Test fun modifierRigSubtreeSplitsPerInstanceInMerkleTreeV3WithoutDroppingAnyState() {
         val snapshot = buildJsonObject { putJsonObject("rigEdits") { put("modifierStack", stack().toJson()) } }
-        val index = ProjectFormatV2.split(temp, snapshot)
-        val hash = index.getValue("nodes").jsonObject.getValue("rig").jsonPrimitive.content
-        val node = Json.parseToJsonElement(Files.readString(temp.resolve("document/nodes/rig/$hash.json"))).jsonObject
-        assertEquals(ProjectFormatV2.NODE_SCHEMA_MODIFIERS, node.getValue("schema").jsonPrimitive.int)
-        val restored = ProjectFormatV2.join(temp, index).getValue("rigEdits").jsonObject.getValue("modifierStack")
+        val store = InMemoryV3ObjectStore()
+        val written = MerkleTreeV3.writeSnapshot(snapshot, store)
+        assertEquals(1, written.usedSchemas[ProjectSchemaRegistry.RIG_MODIFIERS])
+        assertTrue(ProjectCapabilities.TREE_RIG_SPLIT_V1 in written.usedCapabilities)
+        val restored = MerkleTreeV3.readSnapshot(written.rootTreeHash, store).getValue("rigEdits").jsonObject.getValue("modifierStack")
         assertEquals(stack().toJson(), restored)
-        assertEquals(ProjectFormatV2.NODE_SCHEMA, ProjectFormatV2.schemaOf("rig", buildJsonObject { putJsonObject("rigEdits") {} }))
     }
 }

@@ -1,0 +1,701 @@
+package io.github.psd2live.ui.state
+
+import io.github.psd2live.application.atlas.WorkspaceAtlasTile
+import io.github.psd2live.application.WorkspaceDocumentOperation
+import io.github.psd2live.application.WorkspaceDocumentPort
+import io.github.psd2live.application.WorkspaceExecution
+import io.github.psd2live.application.atlas.WorkspaceImageFit
+import io.github.psd2live.application.atlas.WorkspaceTextureEdit
+import io.github.psd2live.application.atlas.WorkspaceTextureImage
+import io.github.psd2live.application.WorkspaceTexturePort
+import io.github.psd2live.application.atlas.WorkspaceTextureResult
+import io.github.psd2live.application.atlas.WorkspaceTileCollision
+import io.github.psd2live.core.TileTurn
+import io.github.psd2live.document.LayerCanvasRect
+import io.github.psd2live.document.atlas.AtlasPackConfig
+import io.github.psd2live.document.atlas.AtlasRotationMode
+import io.github.psd2live.document.normalizedRotation
+import io.github.psd2live.i18n.tr
+import io.github.psd2live.project.MutationAuthor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.ceil
+
+/**
+ * Immediate-Mode atlas & texture workspace controller extracted from [PSD2LiveViewModel].
+ * Every tile drag, scale, turn, page move, and budget change commits directly to the single
+ * authoritative workspace history without an intermediate blocking edit session.
+ */
+internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
+
+	private var textureSnapshotCache: TextureSnapshot? = null
+
+	private sealed interface TextureJob {
+		class Edits(val edits: List<WorkspaceTextureEdit>) : TextureJob
+		class Batch(val summary: String, val operations: List<WorkspaceDocumentOperation>) : TextureJob
+	}
+
+	private class QueuedTextureJob(val token: Long, val job: TextureJob, val tiles: Set<String>)
+
+	private val textureJobs = Channel<QueuedTextureJob>(Channel.UNLIMITED)
+	private val textureTokens = AtomicLong()
+	private val texturesQueued = AtomicInteger()
+	private var textureWorker: Job? = null
+	@Volatile private var activeTextureJob: Job? = null
+
+	fun clearCache() {
+		textureSnapshotCache = null
+	}
+
+	fun close() {
+		activeTextureJob?.cancel()
+		activeTextureJob = null
+		textureWorker?.cancel()
+		textureWorker = null
+		textureJobs.close()
+		textureSnapshotCache = null
+	}
+
+	fun textureSnapshot(): TextureSnapshot? {
+		val backend = vm.workspaceBackend ?: return null
+		val view = try { backend.captureTextures() } catch (_: Exception) { return null }
+		textureSnapshotCache?.takeIf { it.projectId == view.projectId && it.state == view.state }?.let { return it }
+		return try { TextureSnapshot(view).also { textureSnapshotCache = it } } catch (_: Exception) { null }
+	}
+
+	internal inline fun updateTextureWorkspace(crossinline transform: (TextureWorkspaceState) -> TextureWorkspaceState) {
+		vm.mutateState { it.copy(textureWorkspace = transform(it.textureWorkspace)) }
+	}
+
+	fun setTexturePage(page: Int) = updateTextureWorkspace { it.copy(selectedPage = page.coerceAtLeast(0)) }
+	fun setTextureHeatmap(on: Boolean) = updateTextureWorkspace { it.copy(heatmap = on) }
+	fun setTextureOutlines(on: Boolean) = updateTextureWorkspace { it.copy(showOutlines = on) }
+	fun setTextureShowPage(on: Boolean) = updateTextureWorkspace { it.copy(showPage = on) }
+	fun setTextureShowMeshes(on: Boolean) = updateTextureWorkspace { it.copy(showMeshes = on) }
+	fun setTextureShowPageStrip(on: Boolean) = updateTextureWorkspace { it.copy(showPageStrip = on) }
+	fun setTextureLocalAvoidance(on: Boolean) = updateTextureWorkspace { it.copy(localAvoidance = on) }
+	fun setTextureArrangeOptions(byMesh: Boolean, selectionOnly: Boolean) =
+		updateTextureWorkspace { it.copy(arrangeByMesh = byMesh, arrangeSelectionOnly = selectionOnly) }
+	fun setTextureReplaceOptions(fit: WorkspaceImageFit, rebuildMesh: Boolean) =
+		updateTextureWorkspace { it.copy(replaceFit = fit, replaceRebuildMesh = rebuildMesh) }
+	fun clearTextureError() = updateTextureWorkspace { it.copy(error = null) }
+
+	/**
+	 * Cancels any running or queued atlas packing / layout operation immediately and restores clean idle state.
+	 */
+	fun cancelTextureOperation() {
+		activeTextureJob?.cancel(CancellationException("Texture operation cancelled by user"))
+		activeTextureJob = null
+		while (textureJobs.tryReceive().isSuccess) {
+			texturesQueued.decrementAndGet().coerceAtLeast(0)
+		}
+		texturesQueued.set(0)
+		vm.mutateState { s ->
+			s.copy(
+				canvasEditBusy = false,
+				statusText = tr("texture.atlas.cancelled"),
+				textureWorkspace = s.textureWorkspace.copy(
+					busy = false,
+					progress = null,
+					operationLabel = null,
+					pending = emptyMap(),
+				),
+			)
+		}
+	}
+
+	/**
+	 * Transitions an imported read-only external atlas into a managed layout (manual mode, preserving current tiles)
+	 * ready for immediate-mode editing or repacking.
+	 */
+	fun takeOverExternalAtlas(snapshot: TextureSnapshot) {
+		updateTextureWorkspace { it.copy(externalAtlasTakenOver = true, error = null) }
+		queueTextureEdits(
+			edits = listOf(WorkspaceTextureEdit.TakeOver(auto = false)),
+			label = tr("texture.atlas.takingOver"),
+		)
+	}
+
+	fun draggedTextureTile(snapshot: TextureSnapshot, layerId: String, x: Float, y: Float): TileDragDraft? {
+		val shown = vm._state.value.textureWorkspace.shown
+		val tile = snapshot.tilesByLayer[layerId]?.shownAs(shown) ?: return null
+		val page = snapshot.atlas.pages.getOrNull(tile.page) ?: return null
+		val others = snapshot.shownTiles(tile.page, shown).filter { it.layerId != layerId }
+		return placeDraggedTile(tile, x, y, page.width, page.height) { ix, iy ->
+			snapshot.collides(tile.copy(x = ix, y = iy), ix, iy, others)
+		}
+	}
+
+	/** Computes a multi-select tile drag draft shifting all [layerIds] on [primaryLayerId]'s page together by ([dx], [dy]). */
+	fun draggedTextureTiles(
+		snapshot: TextureSnapshot,
+		primaryLayerId: String,
+		layerIds: Collection<String>,
+		dx: Float,
+		dy: Float,
+	): TileDragDraft? {
+		val shown = vm._state.value.textureWorkspace.shown
+		val primary = snapshot.tilesByLayer[primaryLayerId]?.shownAs(shown) ?: return null
+		val page = snapshot.atlas.pages.getOrNull(primary.page) ?: return null
+		val movingIds = (layerIds + primaryLayerId).distinct()
+		val moving = movingIds.mapNotNull { snapshot.tilesByLayer[it]?.shownAs(shown) }.filter { it.page == primary.page }
+		val movingSet = moving.mapTo(HashSet()) { it.layerId }
+		val standing = snapshot.shownTiles(primary.page, shown).filter { it.layerId !in movingSet }
+		return placeDraggedTiles(primary, moving, dx, dy, page.width, page.height) { placements ->
+			moving.any { tile ->
+				val (ix, iy) = placements[tile.layerId] ?: (tile.x to tile.y)
+				snapshot.collides(tile.copy(x = ix, y = iy), ix, iy, standing)
+			}
+		}
+	}
+
+	fun texturePlacementCollides(snapshot: TextureSnapshot, placed: Map<String, WorkspaceAtlasTile>): Boolean {
+		val overlay = vm._state.value.textureWorkspace.shown
+		val pages = placed.values.mapTo(HashSet()) { it.page }
+		val shown = pages.flatMap { page -> snapshot.shownTiles(page, overlay) }.map { placed[it.layerId] ?: it }
+		return placed.values.any { tile ->
+			val page = snapshot.atlas.pages.getOrNull(tile.page)
+			val box = TileTurn.bounds(tile.x.toFloat(), tile.y.toFloat(), tile.width.toFloat(), tile.height.toFloat(), tile.rotation)
+			page == null || box[0] < -1e-3f || box[1] < -1e-3f || box[2] > page.width + 1e-3f || box[3] > page.height + 1e-3f ||
+				snapshot.collides(tile, tile.x, tile.y, shown)
+		}
+	}
+
+	/**
+	 * Immediately commits [placed] (positions, turns, pages, densities) as one atomic undoable batch
+	 * while displaying optimistic [PendingTile] state until the rebuild lands. Refused without modifying
+	 * state if any grown/moved/rotated tile collides with another mesh or leaves the page.
+	 */
+	fun placeTextureTiles(
+		snapshot: TextureSnapshot,
+		placed: Map<String, WorkspaceAtlasTile>,
+		refusal: String = "texture.scale.collides",
+	): Boolean {
+		if (placed.isEmpty()) return false
+		val overlay = vm._state.value.textureWorkspace.shown
+		val changed = placed.filter { (id, tile) ->
+			val shown = snapshot.tilesByLayer[id]?.shownAs(overlay)
+			shown == null || tile.x != shown.x || tile.y != shown.y || tile.page != shown.page ||
+				tile.rotation != shown.rotation || tile.width > shown.width || tile.height > shown.height
+		}
+		if (changed.isNotEmpty() && texturePlacementCollides(snapshot, changed)) {
+			updateTextureWorkspace { it.copy(error = tr(refusal)) }
+			return false
+		}
+		val normalized = placed.mapValues { (_, tile) ->
+			tile.copy(rotation = normalizedRotation(tile.rotation))
+		}
+		val densities = normalized.filter { (id, tile) ->
+			val committedDensity = snapshot.layer(id)?.override?.density ?: 1f
+			val pendingTile = overlay[id]
+			tile.density != committedDensity || (pendingTile != null && pendingTile.density != committedDensity)
+		}.entries.groupBy({ it.value.density.takeUnless { d -> d == 1f } }, { it.key })
+
+		val pins = normalized.filter { (id, tile) ->
+			val committed = snapshot.tilesByLayer[id] ?: return@filter false
+			val pendingTile = overlay[id]
+			val differsFromCommitted = tile.page != committed.page || tile.x != committed.x || tile.y != committed.y || tile.rotation != committed.rotation
+			val overridesPending = pendingTile != null &&
+				(pendingTile.page != committed.page || pendingTile.x != committed.x || pendingTile.y != committed.y || pendingTile.rotation != committed.rotation)
+			differsFromCommitted || overridesPending
+		}
+
+		val operations = densities.map { (density, ids) ->
+			WorkspaceDocumentOperation(
+				"layer_set_pixel_density",
+				buildJsonObject {
+					put("layer_ids", JsonArray(ids.sorted().map { JsonPrimitive(it) }))
+					put("density", density?.let { JsonPrimitive(it) } ?: JsonNull)
+				},
+			)
+		} + pins.map { (id, tile) ->
+			WorkspaceDocumentOperation(
+				"atlas_set_tile",
+				buildJsonObject {
+					put("layer_id", JsonPrimitive(id))
+					put(
+						"pin",
+						buildJsonObject {
+							put("page", JsonPrimitive(tile.page))
+							put("x", JsonPrimitive(tile.x))
+							put("y", JsonPrimitive(tile.y))
+							if (tile.rotation != 0f) put("rotation", JsonPrimitive(tile.rotation))
+						},
+					)
+				},
+			)
+		}
+		updateTextureWorkspace { it.copy(error = null) }
+		if (operations.isEmpty()) return true
+		queueTextureJob(TextureJob.Batch(tr("texture.session.summary", normalized.size), operations)) { token ->
+			normalized.mapValues { (_, tile) ->
+				PendingTile(tile.page, tile.x, tile.y, tile.width, tile.height, tile.density, token, tile.rotation)
+			}
+		}
+		return true
+	}
+
+	fun moveTextureTile(snapshot: TextureSnapshot, draft: TileDragDraft): Boolean {
+		val targetPage = draft.targetPage
+		if (targetPage != null && targetPage != draft.page) {
+			val moved = moveTextureTilesToPage(snapshot, draft.placements.keys.toList(), targetPage)
+			if (moved) setTexturePage(targetPage)
+			return moved
+		}
+		val shown = vm._state.value.textureWorkspace.shown
+		val movedTiles = LinkedHashMap<String, WorkspaceAtlasTile>()
+		var anyMoved = false
+		for ((id, pos) in draft.placements) {
+			val tile = snapshot.tilesByLayer[id]?.shownAs(shown) ?: continue
+			if (tile.x != pos.first || tile.y != pos.second || tile.page != draft.page) anyMoved = true
+			movedTiles[id] = tile.copy(page = draft.page, x = pos.first, y = pos.second)
+		}
+		if (!anyMoved || movedTiles.isEmpty()) return false
+		if (draft.collides) {
+			if (vm._state.value.textureWorkspace.localAvoidance) {
+				val resolved = resolveLocalCollisionAvoidance(snapshot, draft.page, movedTiles)
+				if (resolved != null) {
+					return placeTextureTiles(snapshot, resolved, "texture.drag.collides")
+				}
+			}
+			updateTextureWorkspace { it.copy(error = tr("texture.drag.collides")) }
+			return false
+		}
+		return placeTextureTiles(snapshot, movedTiles, "texture.drag.collides")
+	}
+
+	/**
+	 * Attempts to nudge colliding unlocked standing tiles on [page] to the nearest collision-free positions
+	 * so [movedTiles] can drop cleanly without disturbing the rest of the layout. Returns null if any colliding
+	 * neighbor is locked or no free slot fits on the page.
+	 */
+	private fun resolveLocalCollisionAvoidance(
+		snapshot: TextureSnapshot,
+		page: Int,
+		movedTiles: Map<String, WorkspaceAtlasTile>,
+	): Map<String, WorkspaceAtlasTile>? {
+		val pageInfo = snapshot.atlas.pages.getOrNull(page) ?: return null
+		val overlay = vm._state.value.textureWorkspace.shown
+		val padding = snapshot.atlas.config.safetyMarginPx
+		val fixed = ArrayList<WorkspaceAtlasTile>(movedTiles.values)
+		val standing = snapshot.shownTiles(page, overlay).filter { it.layerId !in movedTiles }
+		val colliding = ArrayList<WorkspaceAtlasTile>()
+		val untouched = ArrayList<WorkspaceAtlasTile>()
+		for (tile in standing) {
+			val hitsMoved = fixed.any { moved -> snapshot.collides(tile, tile.x, tile.y, listOf(moved)) }
+			if (hitsMoved) {
+				if (tile.locked) return null
+				colliding += tile
+			} else {
+				untouched += tile
+			}
+		}
+		if (colliding.isEmpty()) return movedTiles
+		val occupied = ArrayList<WorkspaceAtlasTile>(fixed.size + untouched.size + colliding.size).apply {
+			addAll(fixed)
+			addAll(untouched)
+		}
+		val result = LinkedHashMap<String, WorkspaceAtlasTile>(movedTiles)
+		fun box(t: WorkspaceAtlasTile) =
+			TileTurn.bounds(t.x.toFloat(), t.y.toFloat(), t.width.toFloat(), t.height.toFloat(), t.rotation)
+		for (neighbor in colliding) {
+			val own = box(neighbor.copy(x = 0, y = 0))
+			val minX = ceil(-own[0]).toInt()
+			val maxX = (pageInfo.width - ceil(own[2]).toInt()).coerceAtLeast(minX)
+			val minY = ceil(-own[1]).toInt()
+			val maxY = (pageInfo.height - ceil(own[3]).toInt()).coerceAtLeast(minY)
+			val edges = occupied.map(::box)
+			val candidateXs = LinkedHashSet<Int>().apply {
+				add(neighbor.x.coerceIn(minX, maxX))
+				add(minX)
+				for (e in edges) {
+					add(ceil(e[2] + padding - own[0]).toInt().coerceIn(minX, maxX))
+					add((kotlin.math.floor(e[0] - padding - own[2]).toInt()).coerceIn(minX, maxX))
+				}
+			}
+			val candidateYs = LinkedHashSet<Int>().apply {
+				add(neighbor.y.coerceIn(minY, maxY))
+				add(minY)
+				for (e in edges) {
+					add(ceil(e[3] + padding - own[1]).toInt().coerceIn(minY, maxY))
+					add((kotlin.math.floor(e[1] - padding - own[3]).toInt()).coerceIn(minY, maxY))
+				}
+			}
+			var bestSpot: Pair<Int, Int>? = null
+			var bestDist = Long.MAX_VALUE
+			for (cy in candidateYs) {
+				for (cx in candidateXs) {
+					val dx = (cx - neighbor.x).toLong()
+					val dy = (cy - neighbor.y).toLong()
+					val dist = dx * dx + dy * dy
+					if (dist >= bestDist) continue
+					if (!snapshot.collides(neighbor.copy(x = cx, y = cy), cx, cy, occupied)) {
+						bestDist = dist
+						bestSpot = cx to cy
+					}
+				}
+			}
+			val spot = bestSpot ?: return null
+			val nudged = neighbor.copy(x = spot.first, y = spot.second)
+			result[neighbor.layerId] = nudged
+			occupied += nudged
+		}
+		return result
+	}
+
+	/** Adds capacity for one more atlas page (raising `maxPages` by 1 up to 64). */
+	fun addAtlasPage(snapshot: TextureSnapshot) {
+		val current = snapshot.atlas.config.maxPages
+		if (current >= 64) return
+		setAtlasConfig(snapshot, maxPages = current + 1)
+	}
+
+	/** Removes the last page by shrinking `maxPages` down to `(pages.size - 1).coerceAtLeast(1)`. */
+	fun removeAtlasPage(snapshot: TextureSnapshot) {
+		val currentMax = snapshot.atlas.config.maxPages
+		val target = (minOf(currentMax, snapshot.atlas.pages.size) - 1).coerceAtLeast(1)
+		if (target >= currentMax) return
+		setAtlasConfig(snapshot, maxPages = target)
+	}
+
+	/** Repacks only the tiles currently placed on [pageIndex]. */
+	fun repackAtlasPage(snapshot: TextureSnapshot, pageIndex: Int) {
+		val pageTileIds = snapshot.tiles(pageIndex).map { it.layerId }
+		if (pageTileIds.isEmpty()) return
+		queueTextureEdits(
+			edits = listOf(WorkspaceTextureEdit.Pack(vm._state.value.textureWorkspace.arrangeByMesh, pageTileIds)),
+			label = tr("texture.atlas.repackingPage", pageIndex + 1),
+		)
+	}
+
+	fun rotateTextureTile(snapshot: TextureSnapshot, layerId: String, degrees: Float): Boolean =
+		turnTextureTiles(snapshot, listOf(layerId)) { degrees }
+
+	fun turnTextureTiles(snapshot: TextureSnapshot, layerIds: List<String>, turn: (Float) -> Float): Boolean {
+		val overlay = vm._state.value.textureWorkspace.shown
+		val placed = layerIds.mapNotNull { id ->
+			val tile = snapshot.tilesByLayer[id]?.shownAs(overlay) ?: return@mapNotNull null
+			val turned = normalizedRotation(turn(tile.rotation))
+			if (turned == tile.rotation) null else id to tile.copy(rotation = turned)
+		}.toMap()
+		return placeTextureTiles(snapshot, placed, "texture.rotate.collides")
+	}
+
+	fun moveTextureTilesToPage(snapshot: TextureSnapshot, layerIds: List<String>, page: Int): Boolean {
+		if (page !in snapshot.atlas.pages.indices) return false
+		val overlay = vm._state.value.textureWorkspace.shown
+		val moving = layerIds.mapNotNull { snapshot.tilesByLayer[it]?.shownAs(overlay) }.filter { it.page != page }
+		if (moving.isEmpty()) return false
+		val size = snapshot.atlas.pages[page]
+		val padding = snapshot.atlas.config.safetyMarginPx
+		val standing = snapshot.shownTiles(page, overlay).filter { tile -> moving.none { it.layerId == tile.layerId } }.toMutableList()
+		fun box(tile: WorkspaceAtlasTile) =
+			TileTurn.bounds(tile.x.toFloat(), tile.y.toFloat(), tile.width.toFloat(), tile.height.toFloat(), tile.rotation)
+		val placed = LinkedHashMap<String, WorkspaceAtlasTile>()
+		for (tile in moving.sortedByDescending { it.width.toLong() * it.height }) {
+			val own = box(tile.copy(x = 0, y = 0))
+			val edges = standing.map(::box)
+			val xs = (listOf(0f) + edges.map { it[2] + padding }).map { ceil(it - own[0]).toInt() }.distinct().sorted()
+			val ys = (listOf(0f) + edges.map { it[3] + padding }).map { ceil(it - own[1]).toInt() }.distinct().sorted()
+			val spot = ys.asSequence().flatMap { y -> xs.asSequence().map { x -> x to y } }
+				.filter { (x, y) -> x + own[2] <= size.width && y + own[3] <= size.height }
+				.firstOrNull { (x, y) -> !snapshot.collides(tile.copy(page = page, x = x, y = y), x, y, standing) }
+			if (spot == null) {
+				updateTextureWorkspace { it.copy(error = tr("texture.page.full", page + 1)) }
+				return false
+			}
+			val moved = tile.copy(page = page, x = spot.first, y = spot.second)
+			placed[tile.layerId] = moved
+			standing += moved
+		}
+		return placeTextureTiles(snapshot, placed, "texture.drag.collides")
+	}
+
+	fun previewTextureDensity(factors: Map<String, Float>) {
+		if (vm._state.value.textureWorkspace.densityPreview != factors) {
+			updateTextureWorkspace { it.copy(densityPreview = factors) }
+		}
+	}
+
+	fun shownTextureDensity(snapshot: TextureSnapshot, layerId: String): Float =
+		vm._state.value.textureWorkspace.shown[layerId]?.density ?: snapshot.layer(layerId)?.override?.density ?: 1f
+
+	private fun placeDensities(
+		snapshot: TextureSnapshot,
+		densities: Map<String, Float?>,
+		origins: Map<String, Pair<Int, Int>> = emptyMap(),
+	): Boolean {
+		val overlay = vm._state.value.textureWorkspace.shown
+		val placed = densities.mapNotNull { (id, density) ->
+			val committed = snapshot.tilesByLayer[id] ?: return@mapNotNull null
+			val shown = committed.shownAs(overlay)
+			val ratio = (density ?: 1f) / (snapshot.layer(id)?.override?.density ?: 1f)
+			val (x, y) = origins[id] ?: (shown.x to shown.y)
+			id to shown.copy(
+				x = x,
+				y = y,
+				width = Math.round(committed.width * ratio).coerceAtLeast(1),
+				height = Math.round(committed.height * ratio).coerceAtLeast(1),
+				density = density ?: 1f,
+			)
+		}.toMap()
+		return placeTextureTiles(snapshot, placed)
+	}
+
+	fun setTextureDensity(snapshot: TextureSnapshot, layerIds: List<String>, density: Float?) {
+		if (layerIds.isEmpty()) return
+		placeDensities(snapshot, layerIds.associateWith { density })
+		previewTextureDensity(emptyMap())
+	}
+
+	fun scaleTextureDensity(
+		snapshot: TextureSnapshot,
+		layerIds: List<String>,
+		factor: Float,
+		origins: Map<String, Pair<Int, Int>> = emptyMap(),
+	) {
+		if (layerIds.isEmpty() || !(factor > 0f) || factor == 1f) return
+		val densities = layerIds.associateWith { id ->
+			val shown = shownTextureDensity(snapshot, id)
+			TextureDensity.clamp(shown * factor).takeIf { it != shown }
+		}.filterValues { it != null }.mapValues { (_, density) -> density!!.takeUnless { it == 1f } }
+		placeDensities(snapshot, densities, origins)
+	}
+
+	fun discardUncommittedTextureEdits() = updateTextureWorkspace {
+		it.copy(pending = emptyMap(), densityPreview = emptyMap(), error = null)
+	}
+
+	fun setTextureLock(snapshot: TextureSnapshot, layerIds: List<String>, lock: Boolean) {
+		if (layerIds.isEmpty()) return
+		val groups = layerIds.groupBy { snapshot.layer(it)?.override?.density }
+		queueTextureEdits(groups.map { (density, ids) -> WorkspaceTextureEdit.SetPixelDensity(ids, density, lock) })
+	}
+
+	fun setLayerCanvasRect(snapshot: TextureSnapshot, layerId: String, rect: LayerCanvasRect) =
+		queueTextureEdits(listOf(WorkspaceTextureEdit.SetCanvasRect(layerId, rect)))
+
+	fun replaceLayerImage(snapshot: TextureSnapshot, layerId: String, file: File) {
+		val options = vm._state.value.textureWorkspace
+		queueTextureEdits(
+			listOf(
+				WorkspaceTextureEdit.ReplaceImage(
+					layerId,
+					WorkspaceTextureImage.File(file.toPath().toAbsolutePath()),
+					options.replaceFit,
+					options.replaceRebuildMesh,
+				),
+			),
+		)
+	}
+
+	fun setAtlasConfig(
+		snapshot: TextureSnapshot,
+		pageSize: Int? = null,
+		maxPages: Int? = null,
+		padding: Int? = null,
+		bleedEdgeColors: Boolean? = null,
+		rotationMode: AtlasRotationMode? = null,
+		compressUniformRegions: Boolean? = null,
+		allowHollowNesting: Boolean? = null,
+		shrinkTailPage: Boolean? = null,
+	) {
+		val current = snapshot.atlas.config
+		if (
+			(pageSize ?: current.pageSize) == current.pageSize &&
+			(maxPages ?: current.maxPages) == current.maxPages &&
+			(padding ?: current.safetyMarginPx) == current.safetyMarginPx &&
+			(bleedEdgeColors ?: current.bleedEdgeColors) == current.bleedEdgeColors &&
+			(rotationMode ?: current.rotationMode) == current.rotationMode &&
+			(compressUniformRegions ?: current.compressUniformRegions) == current.compressUniformRegions &&
+			(allowHollowNesting ?: current.allowHollowNesting) == current.allowHollowNesting &&
+			(shrinkTailPage ?: current.shrinkTailPage) == current.shrinkTailPage
+		) return
+		queueTextureEdits(
+			listOf(
+				WorkspaceTextureEdit.SetBudget(
+					pageSize = pageSize,
+					maxPages = maxPages,
+					padding = padding,
+					bleedEdgeColors = bleedEdgeColors,
+					rotationMode = rotationMode,
+					compressUniformRegions = compressUniformRegions,
+					allowHollowNesting = allowHollowNesting,
+					shrinkTailPage = shrinkTailPage,
+				),
+			),
+		)
+	}
+
+	fun arrangeAtlas(
+		snapshot: TextureSnapshot,
+		selection: List<String> = emptyList(),
+		onlySelection: Boolean = vm._state.value.textureWorkspace.arrangeSelectionOnly,
+	) {
+		val options = vm._state.value.textureWorkspace
+		val only = selection.filter { it in snapshot.tilesByLayer }.takeIf { onlySelection && it.isNotEmpty() }
+		queueTextureEdits(listOf(WorkspaceTextureEdit.Pack(options.arrangeByMesh, only)))
+	}
+
+	fun setAtlasAuto(snapshot: TextureSnapshot, auto: Boolean) {
+		if (snapshot.atlas.auto == auto) return
+		queueTextureEdits(listOf(WorkspaceTextureEdit.SetBudget(auto = auto)))
+	}
+
+	fun resetAtlasConfig(snapshot: TextureSnapshot) {
+		val defaults = AtlasPackConfig()
+		setAtlasConfig(
+			snapshot = snapshot,
+			pageSize = defaults.pageSize,
+			maxPages = defaults.maxPages,
+			padding = defaults.safetyMarginPx,
+			bleedEdgeColors = defaults.bleedEdgeColors,
+			rotationMode = defaults.rotationMode,
+			compressUniformRegions = defaults.compressUniformRegions,
+			allowHollowNesting = defaults.allowHollowNesting,
+			shrinkTailPage = defaults.shrinkTailPage,
+		)
+	}
+
+	internal fun queueTextureEdits(edits: List<WorkspaceTextureEdit>, label: String? = null) {
+		if (edits.isNotEmpty()) queueTextureJob(TextureJob.Edits(edits), label) { emptyMap() }
+	}
+
+	private fun queueTextureJob(job: TextureJob, label: String? = null, shows: (Long) -> Map<String, PendingTile>) {
+		val token = textureTokens.incrementAndGet()
+		val tiles = shows(token)
+		texturesQueued.incrementAndGet()
+		val caption = label ?: if (job is TextureJob.Edits && job.edits.any { it is WorkspaceTextureEdit.Pack }) {
+			tr("texture.atlas.arranging")
+		} else {
+			tr("texture.atlas.updating")
+		}
+		updateTextureWorkspace {
+			it.copy(
+				busy = true,
+				progress = it.progress ?: 0.12f,
+				operationLabel = caption,
+				error = null,
+				pending = if (tiles.isEmpty()) it.pending else it.pending + tiles,
+			)
+		}
+		textureJobs.trySend(QueuedTextureJob(token, job, tiles.keys))
+		synchronized(textureJobs) {
+			if (textureWorker?.isActive != true) {
+				textureWorker = vm.scope.launch { for (queued in textureJobs) runTextureJob(queued) }
+			}
+		}
+	}
+
+	private suspend fun runTextureJob(queued: QueuedTextureJob) {
+		val packing = queued.job is TextureJob.Edits && queued.job.edits.any { it is WorkspaceTextureEdit.Pack }
+		val job = vm.scope.launch {
+			try {
+				vm._state.first { !it.workspaceEditBusy && !it.editorDraftBusy && !it.canvasEditBusy }
+				vm.mutateState {
+					it.copy(
+						canvasEditBusy = true,
+						statusText = if (packing) tr("texture.atlas.arranging") else it.statusText,
+						textureWorkspace = it.textureWorkspace.copy(progress = 0.25f),
+					)
+				}
+				val backend = requireNotNull(vm.workspaceBackend) { "Project workspace unavailable" }
+				when (val payload = queued.job) {
+					is TextureJob.Edits -> {
+						val total = payload.edits.size.coerceAtLeast(1)
+						payload.edits.forEachIndexed { idx, edit ->
+							updateTextureWorkspace { it.copy(progress = 0.25f + 0.55f * (idx.toFloat() / total)) }
+							commitTextureEditNow(backend.captureTextures().state, edit)
+						}
+					}
+					is TextureJob.Batch -> {
+						val view = backend.captureTextures()
+						val port: WorkspaceDocumentPort = backend
+						updateTextureWorkspace { it.copy(progress = 0.5f) }
+						withContext(Dispatchers.Default + WorkspaceExecution(view.projectId, view.state, MutationAuthor.USER)) {
+							port.applyDocumentEdits(view.state, payload.summary, payload.operations, MutationAuthor.USER)
+						}
+						updateTextureWorkspace { it.copy(revision = it.revision + 1) }
+					}
+				}
+				updateTextureWorkspace { it.copy(progress = 0.9f) }
+				val afterAtlas = backend.captureTextures().atlas()
+				val maxPage = (afterAtlas.pages.size - 1).coerceAtLeast(0)
+				vm.mutateState { s ->
+					s.copy(
+						statusText = if (packing) tr("texture.atlas.arranged", afterAtlas.pages.size, afterAtlas.tiles.size) else s.statusText,
+						textureWorkspace = s.textureWorkspace.copy(selectedPage = s.textureWorkspace.selectedPage.coerceIn(0, maxPage)),
+					)
+				}
+			} catch (failure: Exception) {
+				if (failure is CancellationException) throw failure
+				val message = if (failure is WorkspaceTileCollision) tr("texture.apply.collides", failure.layerIds.size)
+				else failure.message ?: tr("texture.failed")
+				vm.mutateState { state ->
+					state.copy(
+						statusText = if (packing) message else state.statusText,
+						textureWorkspace = state.textureWorkspace.copy(error = message),
+					)
+				}
+			} finally {
+				val left = texturesQueued.decrementAndGet().coerceAtLeast(0)
+				vm.mutateState { s ->
+					s.copy(
+						canvasEditBusy = false,
+						textureWorkspace = s.textureWorkspace.copy(
+							busy = left > 0,
+							progress = if (left > 0) 0.15f else null,
+							operationLabel = if (left > 0) s.textureWorkspace.operationLabel else null,
+							pending = s.textureWorkspace.pending.filterNot { (id, tile) -> id in queued.tiles && tile.token == queued.token },
+						),
+					)
+				}
+			}
+		}
+		activeTextureJob = job
+		try {
+			job.join()
+		} finally {
+			if (activeTextureJob === job) activeTextureJob = null
+		}
+	}
+
+	suspend fun awaitTextureEdits() {
+		vm._state.first { !it.textureWorkspace.busy }
+	}
+
+	suspend fun commitTextureEditNow(state: String, edit: WorkspaceTextureEdit): WorkspaceTextureResult {
+		val backend = requireNotNull(vm.workspaceBackend) { "Project workspace unavailable" }
+		val port: WorkspaceTexturePort = backend
+		val projectId = backend.captureTextures().projectId
+		val result = withContext(Dispatchers.Default + WorkspaceExecution(projectId, state, MutationAuthor.USER)) {
+			port.editTexture(state, edit, MutationAuthor.USER)
+		}
+		updateTextureWorkspace { it.copy(revision = it.revision + 1) }
+		return result
+	}
+
+	fun saveAtlasPage(snapshot: TextureSnapshot, page: Int, file: File) {
+		vm.scope.launch {
+			try {
+				withContext(Dispatchers.IO) { file.writeBytes(snapshot.pagePng(page)) }
+				vm.mutateState { it.copy(statusText = tr("texture.menu.savePage.done", file.name)) }
+			} catch (failure: Exception) {
+				if (failure is CancellationException) throw failure
+				updateTextureWorkspace { it.copy(error = tr("texture.menu.savePage.failed", failure.message ?: file.name)) }
+			}
+		}
+	}
+}

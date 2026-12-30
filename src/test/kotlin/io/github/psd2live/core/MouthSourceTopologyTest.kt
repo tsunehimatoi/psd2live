@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.document.*
 import io.github.psd2live.document.art.*
 import io.github.psd2live.algorithms.binding.*
@@ -22,7 +23,7 @@ class MouthSourceTopologyTest {
             val cache = PreviewMeshCache()
             val context = RigBuilder.rigContext(analysis, config, cache)
             val mouth = analysis.layers.single { it.semantic.tag == SemanticTag.MOUTH }
-            return RigBuilder.fittedMouthSourceMesh(mouth, context, config, AtlasLayout.pack(analysis.layers, config), cache)
+            return RigBuilder.fittedMouthSourceMesh(mouth, context, config, AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config), cache)
         }
         val compact = sourceMesh(420)
         val large = sourceMesh(2048)
@@ -35,7 +36,7 @@ class MouthSourceTopologyTest {
         val document = Characters.mouthed()
         val config = RigModifierPipeline.ordinaryConfig(document.rawConfig())
         val analysis = CharacterAnalyzer.analyze(document.source, config)
-        val atlas = AtlasLayout.pack(analysis.layers, config)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
         val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
         val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
         val expanded = RigModifierStack().add("rig.scaffold", 2, targets, id = "structure")

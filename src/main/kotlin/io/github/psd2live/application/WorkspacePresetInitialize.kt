@@ -3,7 +3,7 @@ package io.github.psd2live.application
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.config
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import kotlinx.serialization.json.*
 
 /** Finish source import after artwork splitting/naming, without replacing any existing bindings. */
@@ -24,7 +24,7 @@ internal object WorkspacePresetInitialize {
         })
         require(stack.instances.isEmpty() && stack.appliedCapabilities.isEmpty() && stack.retiredIds.isEmpty() &&
             stack.overrides.isEmpty() && stack.nextId == 1L && stack.organization.isNullOrEmpty() &&
-            document.rigEdits.importedCmo3 == null) {
+            document.atlas.mode != io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) {
             "Initialize presets only before any modifiers have been added or applied; use preset switching for existing projects"
         }
         val choices = WorkspaceInitialPreset.resolveChoices(mode, preset)

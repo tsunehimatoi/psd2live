@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 @org.junit.jupiter.api.Tag("integration")
 class WorkspaceEditSessionsTest {
@@ -29,7 +30,6 @@ class WorkspaceEditSessionsTest {
         val doc = WorkspaceDocument(
             source = art,
             layerVisibility = emptyMap(),
-            deletedLayerIds = emptySet(),
             layerOverrides = mapOf("part_a" to LayerClassificationOverride(LayerType.PRESET, SemanticTag.FACE, Side.NONE)),
             parentOverrides = emptyMap(),
             meshOverrides = emptyMap(),

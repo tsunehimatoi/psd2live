@@ -1,7 +1,6 @@
 package io.github.psd2live.ui.views
 
 import kotlinx.coroutines.launch
-import io.github.psd2live.core.finish
 import io.github.psd2live.ui.SELECTION_TOOLS
 import io.github.psd2live.ui.build
 import io.github.psd2live.ui.buildPlan
@@ -598,15 +597,19 @@ fun CanvasViewportComposable(
 	LaunchedEffect(editor, documentLongSide) { editor.fitBrushesToDocument() }
 	val guideLabelMeasurer = rememberTextMeasurer(cacheSize = 128)
 	val guideLabels = remember { GuideLabelMemo() }
-	val simulatedFrame by viewModel.simulationFrames.collectAsState()
-	// The Layout reference images and their pixels, laid over or under Edit canvases; follows only those parts of the state.
+	val simulatedFrame = if (mode == CanvasMode.PREVIEW && canvasState.simulationPreviewId != null) {
+		viewModel.simulationFrames.collectAsState().value
+	} else null
+	// The Layout reference images and their pixel handles, laid over or under Edit canvases; keeps encoded PNGs
+	// undecoded across unrelated state emissions and compares by stable AssetPixelData instead of LayerRaster.
 	val layoutReferences by remember(viewModel) {
-		viewModel.state.map { s -> s.layout.references.mapNotNull { r -> s.layout.materials.item(r.materialId)?.raster?.let { r to it } } }
+		viewModel.state.map { s -> s.layout.references.mapNotNull { r -> s.assets.asset(r.materialId)?.pixels?.let { r to it } } }
 			.distinctUntilChanged()
 	}.collectAsState(emptyList())
-	// Each material's pixels converted once while they stay the same pixels.
-	val referenceImages = remember { java.util.WeakHashMap<io.github.psd2live.document.art.LayerRaster, androidx.compose.ui.graphics.ImageBitmap>() }
-	fun referenceImage(raster: io.github.psd2live.document.art.LayerRaster) = referenceImages.getOrPut(raster) {
+	// Each material's pixels converted once while its pixel handle stays resident.
+	val referenceImages = remember { java.util.WeakHashMap<io.github.psd2live.document.asset.AssetPixelData, androidx.compose.ui.graphics.ImageBitmap>() }
+	fun referenceImage(pixels: io.github.psd2live.document.asset.AssetPixelData) = referenceImages.getOrPut(pixels) {
+		val raster = pixels.decodeRaster()
 		io.github.psd2live.ui.utils.rgbaImageBitmap(raster.width, raster.height, raster.rgba)
 	}
 	val selectedReferenceId = canvasState.selectedReferenceId
@@ -620,7 +623,7 @@ fun CanvasViewportComposable(
 	LaunchedEffect(selectedReferenceId, mode) {
 		if (mode != CanvasMode.EDIT || referenceInteraction.referenceId != selectedReferenceId) referenceInteraction.cancel()
 	}
-	val referencesShown = viewOptions.showReference && mode == CanvasMode.EDIT
+	val referencesShown = viewOptions.showReference && mode == CanvasMode.EDIT && layoutReferences.isNotEmpty()
 	fun shownReferences() = if (!referencesShown) emptyList() else layoutReferences
 		.map { (r, raster) -> (referenceInteraction.draft?.takeIf { it.id == r.id } ?: r) to raster }
 		.map { (r, raster) -> (referenceOpacityDraft?.takeIf { it.target == io.github.psd2live.ui.state.ReferenceTarget.Image(r.id) }?.let { r.copy(opacity = it.opacity) } ?: r) to raster }
@@ -654,8 +657,6 @@ fun CanvasViewportComposable(
 			frame,
 			informationLive,
 		)
-	val previewWarpFrame = if (mode == CanvasMode.PREVIEW && previewWarpIds.isNotEmpty()) frameFlow.collectAsState().value else null
-	val previewWarpPose = if (mode == CanvasMode.PREVIEW) informationPose(previewWarpFrame) else canvasState.parameterValues
 
 	val latestPreviewGpu by rememberUpdatedState(previewGpu)
 	LaunchedEffect(frameFlow) {
@@ -1184,19 +1185,21 @@ fun CanvasViewportComposable(
 					else -> false
 				}
 			}
-			// Rig mode copies and pastes objects; the other modes leave the chords to what they hold.
+			// Rig mode copies, cuts and pastes objects; the other modes leave the chords to what they hold.
 			ShortcutAction.COPY -> editor.isRigMode && viewModel.copyObjects()
+			ShortcutAction.CUT -> editor.isRigMode && editor.editable && viewModel.cutObjects()
 			ShortcutAction.PASTE -> editor.isRigMode && editor.editable && viewModel.pasteObjects()
 			ShortcutAction.DELETE_SELECTION -> {
-				if (selectedReference() != null) { referenceInteraction.cancel(); viewModel.removeReference(requireNotNull(selectedReference()).id) }
-				else if (editor.tool == CanvasTool.ARTMESH_SPLIT && editor.splitSession != null) editor.splitSession?.deleteSelectedCurve()
-				else if (editor.knifing || editor.drawingPath) editor.undoDraftPoint()
-				else if (editor.tool == CanvasTool.INTERIOR) editor.interiorTool.deleteSelection()
-				else if (editor.tool == CanvasTool.SIM_OBSTACLE) editor.simObstacleTool.deleteSelection()
-                        else if (editor.tool == CanvasTool.CREATE_DEFORM_PATH || editor.activePath != null) editor.deletePathPoint()
-				else if (editor.hierarchyMode == EditHierarchyMode.EDIT) editor.deleteMeshSelection()
-				else if (editor.hierarchyMode == EditHierarchyMode.PAINT) editor.deleteInPaint()
-				true
+				if (selectedReference() != null) { referenceInteraction.cancel(); viewModel.removeReference(requireNotNull(selectedReference()).id); true }
+				else if (editor.tool == CanvasTool.ARTMESH_SPLIT && editor.splitSession != null) { editor.splitSession?.deleteSelectedCurve(); true }
+				else if (editor.knifing || editor.drawingPath) { editor.undoDraftPoint(); true }
+				else if (editor.tool == CanvasTool.INTERIOR) { editor.interiorTool.deleteSelection(); true }
+				else if (editor.tool == CanvasTool.SIM_OBSTACLE) { editor.simObstacleTool.deleteSelection(); true }
+				else if (editor.tool == CanvasTool.CREATE_DEFORM_PATH || editor.activePath != null) { editor.deletePathPoint(); true }
+				else if (editor.hierarchyMode == EditHierarchyMode.EDIT) { editor.deleteMeshSelection(); true }
+				else if (editor.hierarchyMode == EditHierarchyMode.PAINT) { editor.deleteInPaint(); true }
+				else if (editor.isRigMode && editor.editable) { viewModel.deleteSelectedObjects() }
+				else false
 			}
 			ShortcutAction.TOOL_PAINT_BRUSH -> {
 				if (editor.hierarchyMode != EditHierarchyMode.PAINT) editor.setHierarchyMode(EditHierarchyMode.PAINT)
@@ -2060,7 +2063,7 @@ fun CanvasViewportComposable(
 		// a dragged point then records this canvas and its overlay again, not the whole window.
 		if (mode == CanvasMode.EDIT && previewModel != null) {
 			CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/reference-background", editComposited, canvasOriginState,
-				order = -2, layer = null, liveVersion = cameraLiveVersion) {
+				order = -2, layer = null, liveVersion = if (referencesShown) cameraLiveVersion else null) {
 				if (!editComposited) observeLiveFallback()
 				when (background.kind) {
 					// One cached texture fill replaces thousands of per-frame checkerboard draw calls.
@@ -2071,8 +2074,10 @@ fun CanvasViewportComposable(
 					// through to whatever is behind the window, which would take pan and zoom with them.
 					CanvasBackgroundKind.TRANSPARENT -> drawRect(color = TransparentCanvasFill, blendMode = BlendMode.Src)
 				}
-				val viewport = currentViewportFor(viewSize)
-				for ((reference, raster) in shownReferences()) if (reference.under) drawReference(reference, referenceImage(raster), viewport)
+				if (referencesShown) {
+					val viewport = currentViewportFor(viewSize)
+					for ((reference, raster) in shownReferences()) if (reference.under) drawReference(reference, referenceImage(raster), viewport)
+				}
 			}
 		}
 		CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/art", editComposited, canvasOriginState,
@@ -2223,7 +2228,7 @@ fun CanvasViewportComposable(
 			val activeEditGeometry: io.github.psd2live.rig.model.RigDeformedGeometry? = null
 			val isTransientEditModel = model !== baseModel
 			val activeGuidePose = if (mode == CanvasMode.PREVIEW) informationPose else activeEditPose
-			val warpEvalPose = if (mode == CanvasMode.PREVIEW) previewWarpPose else activeEditPose
+			val warpEvalPose = activeGuidePose
 			val activeWarpPoints = warpPointsMemo.points(model.rig.puppet, warpEvalPose, warpIds)
 
 			if (canUseNativeSdk && snapshotGeometry == null && previewDrawn != null) {
@@ -2246,9 +2251,13 @@ fun CanvasViewportComposable(
 				val geometry = drawnGeometry.geometry(model, activeEditGeometry,
 					if (mode == CanvasMode.EDIT) activeEditPose else informationPose, simulated, transient = isTransientEditModel)
 
+					val modelRef = IdentityKey(model)
+					val puppetRef = IdentityKey(model.rig.puppet)
+					val atlasRef = IdentityKey(model.atlas)
+					val geometryRef = IdentityKey(geometry)
 					val guideContentKey = listOf(
-						model, activeEditPose, activeEditGeometry, informationPose,
-						viewOptions, warpIds, rotationIds, activeWarpPoints, targetVisibleLayerIds,
+						modelRef, activeEditPose, IdentityKey(activeEditGeometry), informationPose,
+						viewOptions, warpIds, rotationIds, IdentityKey(activeWarpPoints), targetVisibleLayerIds,
 						selectedLayerId, effectiveSelectedLayerIds, selectedDeformerId,
 						hoveredLayerId, hoveredDeformerId, accentArgb,
 						canvasState.hierarchyParentOverrides, editor.hierarchyMode, editor.focusLevel, editor.objects,
@@ -2316,7 +2325,7 @@ fun CanvasViewportComposable(
 						if (!gpuReady) return emptyList()
 						// RigGuides outputs world-space coordinates; using a zero-offset viewport makes the
 						// result 100% invariant under pan (only depends on viewport.scale and guide content).
-						val rigGuidesKey = listOf(guideContentKey, geometry, pathIds, viewport.scale)
+						val rigGuidesKey = listOf(guideContentKey, geometryRef, pathIds, viewport.scale)
 						return rigGuidesMemo.items(rigGuidesKey) {
 							val scaleViewport = viewport.copy(offsetX = 0.0, offsetY = 0.0)
 							val guides = RigGuides(scaleViewport)
@@ -2430,10 +2439,12 @@ fun CanvasViewportComposable(
 							tintColor = hoverTintColor,
 						)
 						val wireKey = wireItems.map { listOf(it.drawable.id, it.selected, it.dimmed, it.hovered) }
-						val hoverSilhouetteItems = MeshWireframe.hoverSilhouette(geometry, hoveredDrawables, hoverTintColor)
+						val hoverSilhouetteKey = if (hoveredDrawables.isEmpty() || hoverTintColor == 0) null
+							else hoveredDrawables.map { it.id } to hoverTintColor
 						val gpuPaint = paintSession?.takeIf { showTexture && it.gpuPreview }
-						CanvasGpu.draw(awtWindow, gpuKey, listOf(model.rig.puppet, model.atlas, geometry, viewport, w, h, options, showTexture, wireKey,
-							guideKey, pathIds, canvasState.pathShowWidth, canvasState.pathShowHardness, gpuPaint, gpuPaint?.gpuVersion)) {
+						CanvasGpu.draw(awtWindow, gpuKey, listOf(puppetRef, atlasRef, geometryRef, viewport, w, h, options, showTexture, wireKey,
+							hoverSilhouetteKey, guideKey, pathIds, canvasState.pathShowWidth, canvasState.pathShowHardness,
+							IdentityKey(gpuPaint), gpuPaint?.gpuVersion)) {
 							val paint = gpuPaint?.let { session ->
 								val full = paintUploaded[0] !== session
 								paintUploaded[0] = session
@@ -2441,6 +2452,8 @@ fun CanvasViewportComposable(
 									listOfNotNull(session.takeGpuUpload(full)), session.shownCorners)
 							}
 							val artworkPlan = if (showTexture) artworkDrawListMemo.build(model, geometry, options) else ArtworkPlan.EMPTY
+							val hoverSilhouetteItems = if (hoverSilhouetteKey == null) emptyList()
+								else MeshWireframe.hoverSilhouette(geometry, hoveredDrawables, hoverTintColor)
 							CanvasScene(
 								w, h, viewport,
 								renderSnapshotMemo.snapshot(model),
@@ -2453,9 +2466,9 @@ fun CanvasViewportComposable(
 						}?.let { drawGpuFrame(it) }
 					} else if (showTexture && editingPainter != null) drawIntoCanvas { target ->
 						val key = listOf(
-							editingPainter, model.rig.puppet, geometry, viewport, w, h,
+							IdentityKey(editingPainter), puppetRef, geometryRef, viewport, w, h,
 							effectiveVisible, canvasState.drawOrderOverrides, dimUnselected, dimUnselectedOpacity,
-							highlightedLayerIds, hoverTintLayerIds, hoverTintColor, sourceImages,
+							highlightedLayerIds, hoverTintLayerIds, hoverTintColor, IdentityKey(sourceImages),
 						)
 						artworkCache.draw(target.skiaCanvas, key, w, h, panShift(key)) { recording ->
 							editingPainter.paint(
@@ -2772,7 +2785,7 @@ fun CanvasViewportComposable(
 					val alpha = io.github.psd2live.ui.OnionSkin.alpha(ghost.offset, if (before) aids.onionBefore else aids.onionAfter, aids.onionOpacity)
 					val tint = (if (before) aids.onionBeforeColor else aids.onionAfterColor).color(colors)
 					if (gpuReady) {
-						CanvasGpu.draw(awtWindow, "$onionKey$index", listOf(model.rig.puppet, model.atlas, ghostGeometry, viewport, w, h, options)) {
+						CanvasGpu.draw(awtWindow, "$onionKey$index", listOf(IdentityKey(model.rig.puppet), IdentityKey(model.atlas), IdentityKey(ghostGeometry), viewport, w, h, options)) {
 							ArtworkDrawList.buildPlan(model, ghostGeometry, options).let { plan -> CanvasScene(w, h, viewport, model.toRenderSnapshot(), ghostGeometry, plan.draws, nodes = plan.nodes) }
 						}?.let { drawGpuFrame(it, alpha = alpha, tint = tint) }
 					} else if (editingPainter != null) drawIntoCanvas { target ->
@@ -2799,7 +2812,7 @@ fun CanvasViewportComposable(
 				val options = ArtworkOptions(visibleLayerIds = targetVisibleLayerIds.filterTo(HashSet()) { it in simulatedLayers },
 					drawOrderOverrides = canvasState.drawOrderOverrides)
 				if (gpuReady) {
-					CanvasGpu.draw(awtWindow, simulationKey, listOf(model.rig.puppet, model.atlas, ghost, viewport, w, h, options)) {
+					CanvasGpu.draw(awtWindow, simulationKey, listOf(IdentityKey(model.rig.puppet), IdentityKey(model.atlas), IdentityKey(ghost), viewport, w, h, options)) {
 						ArtworkDrawList.buildPlan(model, ghost, options).let { plan -> CanvasScene(w, h, viewport, model.toRenderSnapshot(), ghost, plan.draws, nodes = plan.nodes) }
 					}?.let { drawGpuFrame(it, alpha = SIMULATION_GHOST_ALPHA) }
 				} else if (editingPainter != null) drawIntoCanvas { target ->
@@ -2819,11 +2832,11 @@ fun CanvasViewportComposable(
 			if (snapshotGeometry != null && gpuReady) {
 				// The GPU frame is already one flattened layer, so fading the whole of it is the ghost.
 				val options = ArtworkOptions(visibleLayerIds = targetVisibleLayerIds, drawOrderOverrides = canvasState.drawOrderOverrides)
-				CanvasGpu.draw(awtWindow, ghostKey, listOf(model.rig.puppet, model.atlas, snapshotGeometry, viewport, w, h, options)) {
+				CanvasGpu.draw(awtWindow, ghostKey, listOf(IdentityKey(model.rig.puppet), IdentityKey(model.atlas), IdentityKey(snapshotGeometry), viewport, w, h, options)) {
 					ArtworkDrawList.buildPlan(model, snapshotGeometry, options).let { plan -> CanvasScene(w, h, viewport, model.toRenderSnapshot(), snapshotGeometry, plan.draws, nodes = plan.nodes) }
 				}?.let { drawGpuFrame(it, alpha = 0.6f) }
 			} else if (snapshotGeometry != null && editingPainter != null) drawIntoCanvas { target ->
-				val key = listOf(editingPainter, model, snapshotGeometry, viewport, w, h,
+				val key = listOf(IdentityKey(editingPainter), IdentityKey(model), IdentityKey(snapshotGeometry), viewport, w, h,
 					targetVisibleLayerIds, canvasState.drawOrderOverrides)
 				snapshotArtworkCache.draw(target.skiaCanvas, key, w, h) { recording ->
 					org.jetbrains.skia.Paint().use { fade ->
@@ -3076,7 +3089,7 @@ fun CanvasViewportComposable(
 			val bounds = viewModel.interior.neutralBounds!!
 			val local = canvasState.isolatedLayerId == canvasState.selectedLayerId
 			CompositedCanvas(Modifier.fillMaxSize(), previewGpu, "$gpuKey/interior-crosshair", editComposited, canvasOriginState,
-				order = 3, clear = false, layer = gpuKey, liveVersion = cameraLiveVersion) {
+				order = 4, clear = false, layer = gpuKey, liveVersion = cameraLiveVersion) {
 				if (!editComposited) observeLiveFallback()
 				val vp = currentViewportFor(viewSize)
 				val center =
@@ -3624,6 +3637,12 @@ private class WarpPointsMemo {
 		this.points = next
 		return next
 	}
+}
+
+/** O(1) reference-identity wrapper so draw cache keys never invoke deep `PuppetModel`/`RigPreviewModel` equality on EDT. */
+private class IdentityKey(val value: Any?) {
+	override fun equals(other: Any?): Boolean = other is IdentityKey && value === other.value
+	override fun hashCode(): Int = System.identityHashCode(value)
 }
 
 /** Caches [RigPreviewModel.toRenderSnapshot] across pan/zoom/pose frames. */

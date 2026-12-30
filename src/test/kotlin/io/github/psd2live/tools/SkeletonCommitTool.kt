@@ -19,7 +19,6 @@ import io.github.psd2live.rig.model.VertexGroupKind
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import io.github.psd2live.core.legacy.ReplayCheckpoints
 
 /**
  * Skeleton commits on a large document: wall time and the rig builder's stages of creating, binding and moving
@@ -82,10 +81,9 @@ class SkeletonCommitTool {
 		val top = ys.max(); val bottom = ys.min()
 		val pin = VertexGroup("pin", back.id, VertexGroupKind.PIN,
 			FloatArray(world.size / 2) { if (world[it * 2 + 1] > top - (top - bottom) * 0.1f) 1f else 0f })
-		journal(VertexGroupJournal.encode(pin), "Pin")
 		val doc = runtime.capture().document
 		report.appendLine("drawables=${skinned.rig.puppet.drawables.size} canvas=${doc.source.widthPx}x${doc.source.heightPx} " +
-			"journal=${doc.rigEdits.authoringJournal.size} bones=${doc.rigEdits.skeleton!!.bones.size}")
+			"meshes=${doc.scene.meshes.size} bones=${doc.rigEdits.skeleton!!.bones.size}")
 		return target
 	}
 
@@ -154,12 +152,12 @@ class SkeletonCommitTool {
 			// What matching replay checkpoints by the base's content would cost against what it could save.
 			val model = s.runtime.capture().model
 			report.appendLine("base content hash (IR): %.1f ms".format(mean(3) { ContentHash.of(RigIrMapper.toIr(model.baseRig.puppet)) }))
-			val was = ReplayCheckpoints.enabled; val reuse = GeneratorReuse.enabled
-			ReplayCheckpoints.enabled = false; GeneratorReuse.enabled = false
+			val reuse = GeneratorReuse.enabled
+			GeneratorReuse.enabled = false
 			try {
-				report.appendLine("full replay of ${model.config.rigEdits.authoringJournal.size} entries: %.1f ms".format(mean(3) {
+				report.appendLine("full rig overlay apply: %.1f ms".format(mean(3) {
 					model.baseRig.withRigEdits(model.config.rigEdits, model.config.layerVisibility, model.config.drawOrderOverrides) }))
-			} finally { ReplayCheckpoints.enabled = was; GeneratorReuse.enabled = reuse }
+			} finally { GeneratorReuse.enabled = reuse }
 		}
 		File(out, "report.txt").writeText(report.toString())
 		println(report)
@@ -178,11 +176,11 @@ class SkeletonCommitTool {
 	 * from: [document] generated and replayed.
 	 */
 	private fun cold(document: WorkspaceDocument): RigPreviewModel {
-		val stages = RigStageCache.enabled; val checkpoints = ReplayCheckpoints.enabled; val reuse = GeneratorReuse.enabled
-		RigStageCache.enabled = false; ReplayCheckpoints.enabled = false; GeneratorReuse.enabled = false
+		val stages = RigStageCache.enabled; val reuse = GeneratorReuse.enabled
+		RigStageCache.enabled = false; GeneratorReuse.enabled = false
 		SkeletonRig.clearCache()
 		try { return withoutMaterializedRigs { runBlocking { WorkspacePreviewBuilder().build(document) } } }
-		finally { RigStageCache.enabled = stages; ReplayCheckpoints.enabled = checkpoints; GeneratorReuse.enabled = reuse }
+		finally { RigStageCache.enabled = stages; GeneratorReuse.enabled = reuse }
 	}
 
 	/**

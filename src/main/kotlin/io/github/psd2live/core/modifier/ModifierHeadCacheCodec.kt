@@ -137,7 +137,7 @@ internal object ModifierHeadCacheCodec {
 		val finalOutput = model.rig.modifierOutput ?: return null
 		val bindingKey = model.sources.bindingKey ?: return null
 		val ordinary = RigModifierPipeline.ordinaryConfig(model.config)
-		if (ordinary.rigEdits.importedCmo3 != null || RigLayerDeletion.deferred(ordinary)) return null
+		if (ordinary.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) return null
 		val baseAuthored = model.sources.authored(ordinary.rigEdits)
 		val encodedBase = MaterializedRigCodec.encode(baseAuthored, bindingKey)
 
@@ -259,14 +259,13 @@ internal object ModifierHeadCacheCodec {
 		val stackJson = config.rigEdits.modifierStack ?: return null
 		val stack = RigModifierStack.fromJson(stackJson)
 		val ordinary = RigModifierPipeline.ordinaryConfig(config)
-		if (!pipeline.materializable(ordinary) || RigLayerDeletion.deferred(ordinary)) return null
+		if (ordinary.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) return null
 		val missingIds = if (requireActiveForMissingPlugins) {
 			ModifierPluginCatalog.missingInstances(stack).mapTo(HashSet()) { it.id }
 		} else {
 			emptySet()
 		}
 
-		// Overlap CPU-heavy modifier cache payload + base rig decoding with analyze + atlas packing.
 		val decodeFuture = java.util.concurrent.CompletableFuture.supplyAsync {
 			val payload = try {
 				decodePayload(bytes, expectedFingerprint, stack)
@@ -290,15 +289,16 @@ internal object ModifierHeadCacheCodec {
 			Triple(payload, base, puppet)
 		}
 
-		// Lightweight analyze + atlas pack ONLY (no mesh triangulation, no PNG encoding, no modifiers).
 		val ordinaryMeshConfig = ordinary.copy(meshOnly = true)
-		val inputs = try {
-			pipeline.ordinaryGenerationInputs(
-				artwork,
-				ordinaryMeshConfig,
-				ProgressListener { message, fraction -> progress.update(message, fraction * 0.65) },
-				previousAtlas,
-			)
+		val analysis: PipelineAnalysis
+		val baseAtlas: PackedAtlas
+		val computedBindingKey: String
+		try {
+			progress.update("Analyzing artwork", 0.2)
+			analysis = pipeline.analyzeSource(artwork, ordinaryMeshConfig)
+			progress.update("Packing atlas", 0.5)
+			baseAtlas = pipeline.packAnalysisAtlas(analysis, ordinaryMeshConfig)
+			computedBindingKey = pipeline.atlasBindingKey(analysis, baseAtlas)
 		} catch (failure: Throwable) {
 			decodeFuture.cancel(true)
 			throw failure
@@ -308,35 +308,37 @@ internal object ModifierHeadCacheCodec {
 		} catch (_: Exception) {
 			null
 		} ?: return null
-		if (inputs.bindingKey != decoded.bindingKey) return null
+		if (computedBindingKey != decoded.bindingKey) return null
 
 		progress.update("Restoring cached modifier rig", 0.75)
 
-		// Reconstruct ordinary base AuthoredRig and rebind to the freshly packed atlas.
-		val reboundBase = PuppetSourceAtlas.build(inputs.analyses.textures, inputs.atlas)
-			.let { (atlas, sources) -> baseDecoded.authored.reboundTo(atlas, sources) }
-		val (baseAtlas, baseRigFinished) = RigLayerDeletion.compact(
-			inputs.atlas,
-			inputs.visible,
-			inputs.visible,
-			reboundBase.finished(ordinary.rigEdits, ordinary.layerVisibility, ordinary.drawOrderOverrides, SeeThroughLayers.Settings.of(ordinary)),
-			ordinaryMeshConfig,
-			previousAtlas,
+		val reboundBase = PuppetSourceAtlas.build(analysis, baseAtlas)
+			.let { (sourceAtlas, sourceFile) ->
+				val basePuppet = baseDecoded.authored.rig.puppet.copy(
+					atlas = sourceAtlas,
+					sources = sourceFile,
+				)
+				baseDecoded.authored.copy(rig = baseDecoded.authored.rig.copy(puppet = basePuppet))
+			}
+		val baseRigFinished = reboundBase.finished(
+			ordinary.rigEdits,
+			ordinary.layerVisibility,
+			ordinary.drawOrderOverrides,
+			SeeThroughLayers.Settings.of(ordinary),
 		)
 
 		val finalOutput = decoded.finalOutput
-
 		val skin = stack.instances.singleOrNull { it.enabled && it.type == SkeletonSkinModifier.TYPE }
 		val binding = config.rigEdits.skeleton?.takeIf {
 			it.enabled && skin != null &&
 				decoded.entries.any { entry -> entry.instance.id == skin.id && entry.status == ModifierStatus.ACTIVE }
 		}?.let { skeleton ->
 			val source = RigModifierSource(
-				RigModifierPipeline.bindingAnalysis(inputs.visible, ordinaryMeshConfig),
+				analysis,
 				baseAtlas,
 				config,
 				baseRigFinished.layerIdByDrawableId,
-				baseRigFinished.copiedDrawableIds,
+				emptySet(),
 				baseRigFinished.puppet,
 				pipeline.meshCache,
 				artwork,
@@ -352,20 +354,11 @@ internal object ModifierHeadCacheCodec {
 			)
 		val extra = RigModifierRasterAssets.layers(evaluated, config)
 			.filterNot { it.source.id.raw in baseAtlas.placementByLayerId }
-		val appended = RigModifierRasterAssets.append(baseAtlas, extra, config)
-		val arranged = RigModifierRasterAssets.arranged(extra, config)
-		val composed = when {
-			extra.isEmpty() -> inputs.visible
-			arranged -> inputs.visible.copy(layers = RigModifierRasterAssets.sourceOrder(inputs.visible.layers, extra))
-			else -> inputs.visible.copy(layers = inputs.visible.layers + extra)
-		}
-		val atlas = if (arranged) AtlasLayout.pack(composed.layers, config, previous = previousAtlas) else appended
-		val rig = if (arranged) {
-			RigLayerDeletion.rebind(evaluated, composed, appended, composed, atlas) ?: return null
-		} else evaluated
+		val atlas = RigModifierRasterAssets.append(baseAtlas, extra, config)
+		val composed = if (extra.isEmpty()) analysis else analysis.copy(layers = analysis.layers + extra)
 
 		progress.update("Restoring runtime preview bundle", 0.92)
-		val bundle = restoreRuntimeBundle(pipeline, composed, atlas, rig, config, decoded)
+		val bundle = restoreRuntimeBundle(pipeline, composed, atlas, evaluated, config, decoded)
 
 		val skeleton = config.rigEdits.skeleton
 		val layout = skeleton?.copy(manualWeights = emptyMap(), bones = skeleton.bones.map { it.copy(blendWidth = null) })
@@ -373,14 +366,13 @@ internal object ModifierHeadCacheCodec {
 			stack.appliedCapabilities.any { it.type == SkeletonSkinModifier.TYPE }
 		val evalContext = listOf(
 			artwork,
-			config.copy(atlasArrangement = null, rigEdits = config.rigEdits.copy(modifierStack = null, skeleton = layout)),
+			config.copy(rigEdits = config.rigEdits.copy(modifierStack = null, skeleton = layout)),
 			skinActive,
 			baseAtlas.placementByLayerId,
 			baseAtlas.fit,
-			baseAtlas.footprints,
 			io.github.psd2live.i18n.I18n.currentLanguage,
 			pipeline.rawSourceRotations,
-		) to true
+		)
 
 		val snapshot = RigModifierEvaluationCache.Snapshot(
 			context = evalContext,
@@ -401,24 +393,21 @@ internal object ModifierHeadCacheCodec {
 			},
 		)
 
-		val sources = PreviewRigSources.materialized(ordinary.rigEdits, reboundBase, inputs.bindingKey) {
-			pipeline.generatedBaseOf(artwork, ordinaryMeshConfig, ordinaryMaterials = true).first
+		val sources = PreviewRigSources.materialized(ordinary.rigEdits, reboundBase, computedBindingKey) {
+			pipeline.buildOrdinaryPreview(artwork, ordinaryMeshConfig, ProgressListener { _, _ -> }, baseAtlas).rig
 		}
 		progress.update("Restored cached modifier preview", 1.0)
 		return RigPreviewModel(
 			analysis = composed,
 			atlas = atlas,
-			rig = rig,
+			rig = evaluated,
 			config = config,
 			runtimeBundle = bundle,
 			sources = sources,
-			generationAtlas = inputs.atlas.takeIf { it !== baseAtlas },
 			modifierAuthorAtlas = baseAtlas,
-			modifierAuthorAnalysis = inputs.visible,
+			modifierAuthorAnalysis = analysis,
 		).also {
 			it.modifierEvaluation = snapshot
-			// Leave modifierBaseSnapshot null so any follow-up edit that runs RigModifierPipeline.build
-			// computes full canonical texture pages for modifier algorithms cleanly.
 			it.modifierBaseSnapshot = null
 			it.modifierBuildOwner = pipeline.modifierBuildOwner
 			RigBuildProfile.count("modifier head cache hits")

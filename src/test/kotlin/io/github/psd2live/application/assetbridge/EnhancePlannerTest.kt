@@ -1,7 +1,7 @@
 package io.github.psd2live.application.assetbridge
 
-import io.github.psd2live.application.WorkspaceImageFit
-import io.github.psd2live.application.WorkspaceTextureEdit
+import io.github.psd2live.application.atlas.WorkspaceImageFit
+import io.github.psd2live.application.atlas.WorkspaceTextureEdit
 import io.github.psd2live.document.art.LayerRaster
 import kotlin.test.Test
 import kotlin.test.assertEquals

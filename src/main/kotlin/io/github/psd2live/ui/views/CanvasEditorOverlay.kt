@@ -161,7 +161,36 @@ internal fun BoxScope.CanvasEditorOverlay(
     focus: () -> Unit
 ) {
     val colors = LocalToolColors.current
-    val textMeasurer = rememberTextMeasurer()
+    val textMeasurer = rememberTextMeasurer(cacheSize = 64)
+    val plainWireScratch = remember { ArrayList<Offset>(256) }
+    val chosenWireScratch = remember { ArrayList<Offset>(64) }
+    val unselectedPointScratch = remember { ArrayList<Offset>(256) }
+    val selectedPointScratch = remember { ArrayList<Offset>(256) }
+    val hoverPillCache = remember {
+        object {
+            var label: String? = null
+            var colorArgb: Int = 0
+            var layout: androidx.compose.ui.text.TextLayoutResult? = null
+        }
+    }
+    val contourCache = remember {
+        object {
+            var lastViewport: CanvasViewport? = null
+            val paths = HashMap<String, Pair<FloatArray, Path>>()
+            fun meshPath(id: String, points: FloatArray, indices: IntArray, screenPts: List<Offset>, vp: CanvasViewport): Path {
+                if (lastViewport != vp) {
+                    lastViewport = vp
+                    paths.clear()
+                }
+                val existing = paths[id]
+                if (existing != null && existing.first === points) return existing.second
+                val built = buildMeshBoundaryPath(indices, screenPts)
+                if (paths.size >= 32) paths.clear()
+                paths[id] = points to built
+                return built
+            }
+        }
+    }
 
     // The drag guide, press point to pointer, is drawn while points are carried. On the release it stays
     // where the drag ended and fades, rather than blinking out the moment the pointer stops.
@@ -357,23 +386,24 @@ internal fun BoxScope.CanvasEditorOverlay(
                 // One draw per kind of stroke rather than two per edge: a dense mesh has thousands of edges,
                 // and this runs on every frame the overlay draws (each cursor move).
                 val edges = cachedUniqueEdges(t.indices)
-                val plain = ArrayList<Offset>(edges.size * 2)
-                val chosen = ArrayList<Offset>()
+                plainWireScratch.clear()
+                chosenWireScratch.clear()
                 val selectedEdges = if (primary && editor.elementMode == 1) editor.selectedEdges else emptySet()
                 for (edge in edges) {
                     val a = pts.getOrNull(edge.endpointLow) ?: continue
                     val b = pts.getOrNull(edge.endpointHigh) ?: continue
-                    val into = if (selectedEdges.isNotEmpty() && edge in selectedEdges) chosen else plain
+                    val into = if (selectedEdges.isNotEmpty() && edge in selectedEdges) chosenWireScratch else plainWireScratch
                     into.add(a); into.add(b)
                 }
-                drawMeshWires(plain, meshColor)
-                drawSelectedWires(chosen, colors.accent)
+                drawMeshWires(plainWireScratch, meshColor)
+                drawSelectedWires(chosenWireScratch, colors.accent)
             }
 
             // 1d. Vertices, in the shared look (MeshLook). A glued point is skipped here and drawn once in 1e.
             //     A brush shows what it would move - on hover, and while its stroke is in hand - as a ring on each
             //     point it reaches, as the weight brush does.
             val welds = if (editing) editor.weldGroups() else io.github.psd2live.core.WeldGroups.EMPTY
+            val hasWelds = editing && welds.groups.isNotEmpty()
             val hovered = editor.hoveredMeshVertex
             val hoveredGroup = hovered?.let { welds.members(it) }.orEmpty()
             val hoverReach = editor.brushHoverReach(viewport)
@@ -382,6 +412,7 @@ internal fun BoxScope.CanvasEditorOverlay(
             // The selection brush rings, in the selection's colour, the points a press would take.
             val selectReach = if (editor.tool == CanvasTool.BRUSH_SELECT && !editor.inGesture)
                 editor.cursor?.let { it to (editor.radius * viewport.scale).toFloat() } else null
+            val useElementStyle = editor.inElementFocus || editing
             for (t in meshTargets) {
                 val pts = screens.getValue(t.id)
                 val selected = selection[t.id].orEmpty()
@@ -396,28 +427,71 @@ internal fun BoxScope.CanvasEditorOverlay(
                 if (simulating) {
                     val weights = groupWeights[t.id]
                     val weightReachHere = weightReach[t.id]
+                    if (allowMeshWireframe && pts.isNotEmpty()) {
+                        drawPoints(pts, PointMode.Points, MeshLook.Halo, (MeshLook.POINT + MeshLook.HALO_RIM) * 2f, StrokeCap.Round)
+                    }
                     pts.forEachIndexed { i, p ->
                         if (allowMeshWireframe) {
-                            drawCircle(MeshLook.Halo, MeshLook.POINT + MeshLook.HALO_RIM, p)
                             drawCircle(weightHeatColor(weights?.getOrNull(i) ?: 0f), MeshLook.POINT, p)
                         }
                         if (!editor.adjustingBrush) drawReachRing(p, weightReachHere?.getOrNull(i) ?: 0f, weightTint)
                     }
                     continue
                 }
-                pts.forEachIndexed { i, p ->
-                    val vertex = io.github.psd2live.core.MeshVertex(t.id, i)
-                    if (editing && welds.isWelded(vertex) && welds.members(vertex).any { it.mesh in screens }) return@forEachIndexed
-                    val isHovered = vertex == hovered || (primary && hovered == null && i == editor.hoveredVertex)
-                    val isSelected = i in selected || i in stroked
-                    if (editor.inElementFocus || editing) {
-                        drawElementVertexHandle(p, meshColor, colors.accent, selected = isSelected, hovered = isHovered)
-                    } else {
-                        drawMeshHandle(p, meshColor, colors.accent, selected = isSelected, hovered = isHovered)
+                unselectedPointScratch.clear()
+                selectedPointScratch.clear()
+                var hoveredPoint: Offset? = null
+                var hoveredPointSelected = false
+                val hoveredIdxForMesh = when {
+                    hovered != null -> if (hovered.mesh == t.id) hovered.index else -1
+                    primary -> editor.hoveredVertex ?: -1
+                    else -> -1
+                }
+                val softHere = softReach[t.id]
+                val selectCenter = selectReach?.first
+                val selectRadiusSq = selectReach?.second?.let { it * it } ?: -1f
+                for (i in pts.indices) {
+                    val p = pts[i]
+                    if (hasWelds) {
+                        val vertex = io.github.psd2live.core.MeshVertex(t.id, i)
+                        if (welds.isWelded(vertex) && welds.members(vertex).any { it.mesh in screens }) continue
                     }
-                    reach?.getOrNull(i)?.let { w -> drawReachRing(p, editor.reachShown(w), MeshLook.Reach) }
-                    if (i !in selected) softReach[t.id]?.getOrNull(i)?.let { w -> drawReachRing(p, w, MeshLook.Reach) }
-                    selectReach?.let { (center, r) -> if ((p - center).getDistance() <= r) drawReachRing(p, 1f, colors.accent) }
+                    val isSelected = i in selected || i in stroked
+                    if (i == hoveredIdxForMesh) {
+                        hoveredPoint = p
+                        hoveredPointSelected = isSelected
+                    } else if (isSelected) {
+                        selectedPointScratch.add(p)
+                    } else {
+                        unselectedPointScratch.add(p)
+                    }
+                    if (reach != null && i < reach.size) {
+                        val w = reach[i]
+                        if (w > 0.001f) drawReachRing(p, editor.reachShown(w), MeshLook.Reach)
+                    }
+                    if (!isSelected && softHere != null && i < softHere.size) {
+                        val w = softHere[i]
+                        if (w > 0.001f) drawReachRing(p, w, MeshLook.Reach)
+                    }
+                    if (selectCenter != null) {
+                        val dx = p.x - selectCenter.x
+                        val dy = p.y - selectCenter.y
+                        if (dx * dx + dy * dy <= selectRadiusSq) drawReachRing(p, 1f, colors.accent)
+                    }
+                }
+                drawMeshHandlesRoundBatch(
+                    unselected = unselectedPointScratch,
+                    selected = selectedPointScratch,
+                    tone = meshColor,
+                    accent = colors.accent,
+                    elementStyle = useElementStyle,
+                )
+                hoveredPoint?.let { hp ->
+                    if (useElementStyle) {
+                        drawElementVertexHandle(hp, meshColor, colors.accent, selected = hoveredPointSelected, hovered = true)
+                    } else {
+                        drawMeshHandle(hp, meshColor, colors.accent, selected = hoveredPointSelected, hovered = true)
+                    }
                 }
             }
 
@@ -504,6 +578,7 @@ internal fun BoxScope.CanvasEditorOverlay(
                     drawSmoothContourPath(outerPath, colors.accent.copy(alpha = 0.90f), strokeWidth = 1.2f, haloAlpha = 0.26f)
                 }
                 val reach = editor.activeBrushWeights ?: editor.brushHoverReach(viewport)[target.id]
+                val softReach = editor.softSelectionReach(viewport)[target.id]
                 pts.forEachIndexed { i, p ->
                     if (editor.inElementFocus || editing) {
                         drawElementVertexHandle(p, MeshLook.Structure, colors.accent, selected = i in editor.vertices,
@@ -513,7 +588,7 @@ internal fun BoxScope.CanvasEditorOverlay(
                             hovered = i == editor.hoveredVertex, shape = HandleShape.SQUARE)
                     }
                     reach?.getOrNull(i)?.let { w -> drawReachRing(p, editor.reachShown(w), MeshLook.Reach) }
-                    if (i !in editor.vertices) editor.softSelectionReach(viewport)[target.id]?.getOrNull(i)?.let { w -> drawReachRing(p, w, MeshLook.Reach) }
+                    if (i !in editor.vertices) softReach?.getOrNull(i)?.let { w -> drawReachRing(p, w, MeshLook.Reach) }
                 }
             }
             if (target.kind == "rotation") {
@@ -722,7 +797,7 @@ internal fun BoxScope.CanvasEditorOverlay(
                 val glowA = if (isPrimary) 0.18f else 0.10f
                 when (item.kind) {
                     "mesh" -> {
-                        val contour = buildMeshBoundaryPath(item.indices, points)
+                        val contour = contourCache.meshPath(item.id, item.geometry.points, item.indices, points, viewport)
                         contour.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
                         drawPath(contour, fillTone)
                         drawSmoothContourPath(contour, strokeTone, strokeWidth = strokeW, haloAlpha = haloA, glowAlpha = glowA)
@@ -763,7 +838,7 @@ internal fun BoxScope.CanvasEditorOverlay(
                     val strokeW = if (fromMenu) 1.5f else 1.25f
                     when (previewTarget.kind) {
                         "mesh" -> {
-                            val contour = buildMeshBoundaryPath(previewTarget.indices, pts)
+                            val contour = contourCache.meshPath(previewTarget.id, previewTarget.geometry.points, previewTarget.indices, pts, viewport)
                             if (fromMenu) {
                                 contour.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
                                 drawPath(contour, hoverFill)
@@ -798,10 +873,19 @@ internal fun BoxScope.CanvasEditorOverlay(
                         PickCandidateKind.ROTATION -> tr("editor.pickKind.rotation")
                     }
                     val label = "$objName · $kindLabel"
-                    val layout = textMeasurer.measure(
-                        label,
-                        TextStyle(color = colors.textPrimary, fontSize = 10.5.sp),
-                    )
+                    val textArgb = colors.textPrimary.toArgb()
+                    val layout = if (hoverPillCache.label == label && hoverPillCache.colorArgb == textArgb && hoverPillCache.layout != null) {
+                        hoverPillCache.layout!!
+                    } else {
+                        textMeasurer.measure(
+                            label,
+                            TextStyle(color = colors.textPrimary, fontSize = 10.5.sp),
+                        ).also {
+                            hoverPillCache.label = label
+                            hoverPillCache.colorArgb = textArgb
+                            hoverPillCache.layout = it
+                        }
+                    }
                     val padX = 7f
                     val padY = 3f
                     val extent = Size(layout.size.width + padX * 2f, layout.size.height + padY * 2f)
@@ -1849,57 +1933,104 @@ internal fun BoxScope.CanvasEditorOverlay(
 }
 
 /**
- * The open paint session as a bar dropping in at the top of the canvas once it holds strokes: what is being painted,
- * undo, redo, discard and apply - the atlas session's bar, so both sessions read and work alike.
+ * Immediate-Mode floating paint status bar (replaces the old blocking SessionTopBar):
+ * - Always shows active target + persistent "Shared · N" badge with one-click "Make Unique" button when shared;
+ * - Provides compact inline undo/redo/apply controls (`rebuildMesh = false` by default — never silently rebuilds);
+ * - Shows an inline overflow notice + one-click "Expand / Rebuild Mesh" button whenever off-EDT overflow
+ *   detection reports pixels painted outside the current ArtMesh silhouette.
  */
 @Composable
 internal fun BoxScope.PaintSessionBar(editor: CanvasEditor, modeBarWidth: Int, endBarWidth: Int, focus: () -> Unit) {
     val session = editor.paintSession
-    // Read for their state: the stroke list and the step in it are what undo and redo change.
-    val strokes = session?.strokeRecords?.size ?: 0
-    val step = session?.currentStrokeIndex ?: 0
-    val canUndo = session != null && step > 0 && session.canUndo()
-    val canRedo = session != null && step < strokes - 1 && session.canRedo()
-    val dirty = session?.isDirty == true
+    if (editor.hierarchyMode != EditHierarchyMode.PAINT || session == null) return
+    val colors = LocalToolColors.current
+    val typography = LocalToolTypography.current
+    val strokes = session.strokeRecords.size
+    val step = session.currentStrokeIndex
+    val canUndo = step > 0 && session.canUndo()
+    val canRedo = step < strokes - 1 && session.canRedo()
+    val dirty = session.isDirty
     val canApply = dirty && !editor.busy && !editor.paintWorking
-    val rebuild = editor.canRebuildPaintMesh
     val keymap = editor.state.keymap
     val density = LocalDensity.current
-    SessionTopBar(
-        visible = editor.hierarchyMode == EditHierarchyMode.PAINT && session != null && (dirty || canRedo),
-        // A layer showing a material paints the material where its meshes show it: the bar names the material and
-        // how many layers share it.
-        summary = session?.let { s ->
-            val material = s.handle.materialId
-            if (material == null) tr("editor.paint.sessionSummary", s.layerName, s.strokeCount)
-            else tr("editor.paint.materialSessionSummary", editor.state.layout.materials.item(material)?.name ?: s.layerName, s.strokeCount,
-                editor.state.layout.layerMaterials.count { it.value == material })
-        } ?: "",
-        badge = "${session?.strokeCount ?: 0}",
-        undo = SessionAction(tr("editor.undo"), { editor.undoPaint(); focus() }, canUndo,
-            tr("editor.paint.undoHint", keymap.labelFor(ShortcutAction.UNDO))),
-        redo = SessionAction(tr("editor.redo"), { editor.redoPaint(); focus() }, canRedo,
-            tr("editor.paint.redoHint", keymap.labelFor(ShortcutAction.REDO))),
-        discard = SessionAction(tr("texture.session.discard"), { editor.discardPaintSession(); focus() }, dirty,
-            tr("editor.paint.discardHint")),
-        apply = SessionAction(
-            tr(if (rebuild) "editor.paint.applyRebuild" else "texture.session.apply"),
-            { editor.commitPaintSession(rebuild); focus() },
-            canApply,
-            tr(when {
-                !rebuild -> "editor.paint.applyHint"
-                session?.handle?.materialId != null -> "editor.paint.applyRebuildSharedHint"
-                else -> "editor.paint.applyRebuildHint"
-            }),
-        ),
-        applyOptions = if (rebuild) SessionApplyOptions(
-            tr("editor.paint.applyOptions"),
-            SessionAction(tr("editor.paint.applyKeepMesh"), { editor.commitPaintSession(rebuildMesh = false); focus() }, canApply,
-                tr("editor.paint.applyKeepMeshHint")),
-        ) else null,
-        startInset = with(density) { (modeBarWidth + 8.dp.roundToPx()).toDp() },
-        endInset = with(density) { if (endBarWidth > 0) (endBarWidth + 8.dp.roundToPx()).toDp() else 0.dp },
-    )
+    val materialId = session.materialId ?: editor.state.layerAssetIds[session.layerId]?.raw
+    val sharedCount = if (materialId == null) 1 else editor.state.layerAssetIds.count { it.value.raw == materialId }.coerceAtLeast(1)
+    val overflow = editor.state.paintOverflow?.takeIf { !session.paintsMaterial && it.layerId == session.layerId }
+    val showBar = sharedCount > 1 || dirty || canRedo || overflow != null
+    if (!showBar) return
+
+    val startInset = with(density) { (modeBarWidth + 8.dp.roundToPx()).toDp() }
+    val endInset = with(density) { if (endBarWidth > 0) (endBarWidth + 8.dp.roundToPx()).toDp() else 8.dp }
+    FloatingBar(
+        Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 8.dp, start = startInset, end = endInset),
+    ) {
+        if (sharedCount > 1) {
+            Text(
+                text = tr("editor.paint.sharedBadge", sharedCount),
+                style = typography.captionSmall,
+                color = colors.warning,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            if (!session.paintsMaterial) {
+                BarChip(
+                    label = tr("editor.paint.makeUnique"),
+                    selected = false,
+                    onClick = { editor.viewModel.makeAssetUnique(listOf(session.layerId)); focus() },
+                    enabled = !editor.busy && !editor.paintWorking,
+                    tooltip = tr("editor.paint.makeUniqueHint"),
+                )
+            }
+            if (dirty || canRedo || overflow != null) BarDivider()
+        }
+        if (dirty || canRedo) {
+            BarChip(
+                label = tr("editor.undo"),
+                selected = false,
+                onClick = { editor.undoPaint(); focus() },
+                enabled = canUndo,
+                tooltip = tr("editor.paint.undoHint", keymap.labelFor(ShortcutAction.UNDO)),
+            )
+            BarChip(
+                label = tr("editor.redo"),
+                selected = false,
+                onClick = { editor.redoPaint(); focus() },
+                enabled = canRedo,
+                tooltip = tr("editor.paint.redoHint", keymap.labelFor(ShortcutAction.REDO)),
+            )
+            BarChip(
+                label = tr("texture.session.discard"),
+                selected = false,
+                onClick = { editor.discardPaintSession(); focus() },
+                enabled = dirty,
+                tooltip = tr("editor.paint.discardHint"),
+            )
+            AccentButton(
+                label = tr("texture.session.apply"),
+                onClick = { editor.commitPaintSession(rebuildMesh = false); focus() },
+                enabled = canApply,
+                tooltip = tr("editor.paint.applyKeepMeshHint"),
+            )
+        }
+        if (overflow != null) {
+            if (dirty || canRedo) BarDivider()
+            Text(
+                text = tr("editor.paint.overflowShort", overflow.bounds.overflowPixelCount),
+                style = typography.captionSmall,
+                color = colors.warning,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            AccentButton(
+                label = tr("editor.paint.expandRebuildMesh"),
+                onClick = { editor.viewModel.expandRebuildOverflowMesh(session.layerId); focus() },
+                enabled = !editor.busy && !editor.paintWorking,
+                tooltip = tr("editor.paint.expandRebuildMeshHint"),
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -3611,7 +3742,28 @@ private fun cachedMeshBoundary(indices: IntArray): MeshBoundaryCache = synchroni
  */
 internal fun DrawScope.drawPaintOverlays(editor: CanvasEditor, viewport: CanvasViewport, colors: ToolColors,
                                          textMeasurer: androidx.compose.ui.text.TextMeasurer) {
-    if (editor.hierarchyMode == EditHierarchyMode.PAINT) drawPaintSelectionOverlays(editor, viewport, colors)
+    if (editor.hierarchyMode == EditHierarchyMode.PAINT) {
+        drawPaintSelectionOverlays(editor, viewport, colors)
+        // Dashed overflow bounds rectangle when painted pixels extend outside the active ArtMesh silhouette.
+        val overflow = editor.state.paintOverflow
+        val activeLayer = editor.paintSession?.takeUnless { it.paintsMaterial }?.layerId
+        if (overflow != null && activeLayer != null && overflow.layerId == activeLayer) {
+            val b = overflow.bounds
+            val left = viewport.x(b.canvasLeft).toFloat()
+            val top = (viewport.offsetY + b.canvasTop * viewport.scale).toFloat()
+            val right = viewport.x(b.canvasRight).toFloat()
+            val bottom = (viewport.offsetY + b.canvasBottom * viewport.scale).toFloat()
+            val w = (right - left).coerceAtLeast(2f)
+            val h = (bottom - top).coerceAtLeast(2f)
+            drawRect(colors.warning.copy(alpha = 0.08f), Offset(left, top), Size(w, h))
+            drawRect(
+                color = colors.warning,
+                topLeft = Offset(left, top),
+                size = Size(w, h),
+                style = Stroke(width = 1.5f, pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6f, 4f))),
+            )
+        }
+    }
     // 3c. Paint mode: live stroke & shape preview while dragging
     if (editor.hierarchyMode == EditHierarchyMode.PAINT && editor.isPainting) {
         val col = editor.paintColor.copy(alpha = editor.paintOpacity)

@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.scene.SceneCommandApplier
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.*
 import kotlin.test.Test
@@ -51,7 +52,7 @@ class ManualMeshTopologyJournalTest {
         val command = topology("add_points") {
             put("anchors", buildJsonArray { add(buildJsonObject { put("x", 6f); put("y", 3f) }); add(buildJsonObject { put("x", 26f); put("y", 5f) }) })
         }
-        val (edited, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(command)))
+        val (edited, journal) = SceneCommandApplier.compile(model, JsonArray(listOf(command)))
         val after = mesh(edited)
         assertEquals(11, after.vertexCount)
         val pulled = edited.drawables.single { it.id == sheet }.geometryGrid!!.cells.single { it.coordinate[0] == 1 }.form.positionDeltas
@@ -66,7 +67,7 @@ class ManualMeshTopologyJournalTest {
         // Inside the old outline the weight interpolates as the keys do.
         assertEquals(0.3f, weights[9], 1e-4f)
         assertEquals(listOf(0 to 0, 8 to 1), edited.glues.single().pairs.map { it.indexA to it.indexB })
-        val replayed = journal.fold(model) { current, entry -> RigAuthoringJournal.apply(current, entry) }
+        val replayed = journal.fold(model) { current, entry -> SceneCommandApplier.apply(current, entry) }
         assertContentEquals(after.positions, mesh(replayed).positions)
         assertContentEquals(after.indices, mesh(replayed).indices)
     }
@@ -84,7 +85,7 @@ class ManualMeshTopologyJournalTest {
                 add(buildJsonObject { put("x", 26f); put("y", 12f) })
             })
         }
-        val (edited, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(command)))
+        val (edited, journal) = SceneCommandApplier.compile(model, JsonArray(listOf(command)))
         assertEquals("knife", journal.single().getValue("action").jsonPrimitive.content)
         val after = mesh(edited)
         val edges = io.github.psd2live.rig.edit.MeshTopology.uniqueEdges(after.indices)
@@ -109,7 +110,7 @@ class ManualMeshTopologyJournalTest {
         val pulled = edited.drawables.single { it.id == sheet }.geometryGrid!!.cells.single { it.coordinate[0] == 1 }.form.positionDeltas
         assertEquals(9f * 0.1f, pulled[chain[1] * 2], 1e-4f)
         assertEquals(13f * 0.2f, pulled[chain[1] * 2 + 1], 1e-4f)
-        val replayed = RigAuthoringJournal.apply(model, command)
+        val replayed = SceneCommandApplier.apply(model, command)
         assertContentEquals(after.positions, mesh(replayed).positions)
         assertContentEquals(after.indices, mesh(replayed).indices)
     }
@@ -119,20 +120,20 @@ class ManualMeshTopologyJournalTest {
         val command = topology("delete_edges") {
             put("edges", buildJsonArray { add(buildJsonArray { add(0); add(1) }); add(buildJsonArray { add(0); add(3) }) })
         }
-        val edited = RigAuthoringJournal.apply(model, command)
+        val edited = SceneCommandApplier.apply(model, command)
         assertEquals(8, mesh(edited).vertexCount)
         assertEquals(6, mesh(edited).triangleCount)
         // Corner 0 is gone with its glue pair; corner 8 is now vertex 7.
         assertEquals(listOf(7 to 1), edited.glues.single().pairs.map { it.indexA to it.indexB })
         assertContentEquals((1 until 9).map { (it % 3) / 2f }.toFloatArray(), edited.vertexGroups.single().weights)
-        val flipped = RigAuthoringJournal.apply(model, topology("delete_edges") {
+        val flipped = SceneCommandApplier.apply(model, topology("delete_edges") {
             put("edges", buildJsonArray { add(buildJsonArray { add(0); add(4) }) })
         })
         assertTrue(io.github.psd2live.rig.edit.MeshElement.Edge.of(1, 3) in io.github.psd2live.rig.edit.MeshTopology.uniqueEdges(mesh(flipped).indices))
         assertContentEquals(mesh(model).positions, mesh(flipped).positions)
         // A deletion that would pinch the centre between two fans changes nothing and says so.
         assertFailsWith<IllegalArgumentException> {
-            RigAuthoringJournal.apply(model, topology("delete_edges") {
+            SceneCommandApplier.apply(model, topology("delete_edges") {
                 put("edges", buildJsonArray { add(buildJsonArray { add(0); add(1) }); add(buildJsonArray { add(7); add(8) }) })
             })
         }
@@ -147,12 +148,12 @@ class ManualMeshTopologyJournalTest {
                 DrawableMesh(positions, FloatArray(positions.size) { if (it % 2 == 0) positions[it] / 80f else positions[it] / 20f }, mesh.indices)
             })
         })
-        val edited = RigAuthoringJournal.apply(squashed, topology("retriangulate") {})
+        val edited = SceneCommandApplier.apply(squashed, topology("retriangulate") {})
         assertContentEquals(mesh(squashed).positions, mesh(edited).positions)
         assertTrue(!mesh(squashed).indices.contentEquals(mesh(edited).indices))
         assertContentEquals(squashed.drawables.single { it.id == sheet }.geometryGrid!!.cells[1].form.positionDeltas,
             edited.drawables.single { it.id == sheet }.geometryGrid!!.cells[1].form.positionDeltas)
-        assertFailsWith<IllegalArgumentException> { RigAuthoringJournal.apply(edited, topology("retriangulate") {}) }
+        assertFailsWith<IllegalArgumentException> { SceneCommandApplier.apply(edited, topology("retriangulate") {}) }
     }
 
     @Test fun theJudgeShapeEvaluatesOnlyTheParentChainYetMatchesTheWholeModel() {

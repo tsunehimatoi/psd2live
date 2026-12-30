@@ -40,9 +40,12 @@ import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerId
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceLayer
-import io.github.psd2live.project.MaterialItem
-import io.github.psd2live.project.MaterialKind
-import io.github.psd2live.project.MaterialLibrary
+import io.github.psd2live.document.asset.AssetId
+import io.github.psd2live.document.asset.AssetKind
+import io.github.psd2live.document.asset.AssetOrigin
+import io.github.psd2live.document.asset.AssetPool
+import io.github.psd2live.document.asset.DirectRasterPixelData
+import io.github.psd2live.document.asset.ImageAsset
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.WorkspaceLayout
 import io.github.psd2live.project.WorkspaceMutationResult
@@ -213,17 +216,15 @@ class TextureEnhanceUiTest {
 		val svgRaster = solidRaster(200, 200)
 		val largeRaster = solidRaster(1200, 900)
 
-		val matEye = MaterialItem(id = "mat_eye", name = "Eye Shared", folderId = null, kind = MaterialKind.BITMAP, raster = eyeRaster)
-		val matSvg = MaterialItem(id = "mat_svg", name = "Ribbon SVG", folderId = null, kind = MaterialKind.VECTOR, raster = svgRaster, svg = "<svg/>")
-		val library = MaterialLibrary(items = listOf(matEye, matSvg))
-		val layout = WorkspaceLayout(
-			materials = library,
-			layerMaterials = mapOf(
-				"layer_eye_l" to "mat_eye",
-				"layer_eye_r" to "mat_eye",
-				"layer_ribbon" to "mat_svg",
-			),
+		val matEye = ImageAsset(id = AssetId("mat_eye"), name = "Eye Shared", folderId = null, kind = AssetKind.BITMAP, origin = AssetOrigin.USER_IMPORT, pixels = DirectRasterPixelData(eyeRaster))
+		val matSvg = ImageAsset(id = AssetId("mat_svg"), name = "Ribbon SVG", folderId = null, kind = AssetKind.VECTOR, origin = AssetOrigin.USER_IMPORT, pixels = DirectRasterPixelData(svgRaster), svg = "<svg/>")
+		val assets = AssetPool(assets = listOf(matEye, matSvg))
+		val layerAssetIds = mapOf(
+			"layer_eye_l" to AssetId("mat_eye"),
+			"layer_eye_r" to AssetId("mat_eye"),
+			"layer_ribbon" to AssetId("mat_svg"),
 		)
+		val layout = WorkspaceLayout()
 		val layers = listOf(
 			StubSourceLayer(LayerId("layer_eye_l"), "Eye L", eyeRaster, 0),
 			StubSourceLayer(LayerId("layer_eye_r"), "Eye R", eyeRaster, 1),
@@ -235,9 +236,10 @@ class TextureEnhanceUiTest {
 			layout = layout,
 			layers = layers,
 			pendingLayerIds = emptySet(),
-			deletedLayerIds = emptySet(),
 			canvasWidth = 2048,
 			canvasHeight = 2048,
+			assets = assets,
+			layerAssetIds = layerAssetIds,
 		)
 	}
 

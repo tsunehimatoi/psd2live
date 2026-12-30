@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.core.recipe.turnStyle
-import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.DepthTurnMotion
 import io.github.psd2live.algorithms.binding.ScaffoldHead
@@ -531,8 +531,8 @@ class FaceTurnTest {
 			assertTrue(m["slide_x"] > 0f, "$preset turns toward the turn")
 			assertTrue(style.hairAt(ends, 1f, 0f)["front_x_0"] != 0f, "$preset has hair fields")
 		}
-		val gaze = RigModules.turnStyle(PipelineConfig(recipe = io.github.psd2live.document.RigRecipe(true,
-			modules = mapOf("face.depth-turn" to io.github.psd2live.document.ModuleChoice(values = mapOf("style" to 4f))))))
+		val gaze = RigModules.turnStyle(PipelineConfig(recipe = io.github.psd2live.document.settings.RigRecipe(true,
+			modules = mapOf("face.depth-turn" to io.github.psd2live.document.settings.ModuleChoice(values = mapOf("style" to 4f))))))
 		assertEquals("nod", gaze.preset)
 		assertEquals(null, RigModules.turnStyle(PipelineConfig()).preset)
 	}

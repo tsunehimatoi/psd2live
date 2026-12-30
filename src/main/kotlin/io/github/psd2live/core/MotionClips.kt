@@ -5,6 +5,7 @@ import io.github.psd2live.algorithms.motion.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.ParameterId
 import kotlin.math.abs
+import io.github.psd2live.document.settings.MotionPresetSettings
 
 object MotionClips {
 	/**
@@ -107,12 +108,18 @@ object MotionClips {
 	/** The value [curve] holds at [time]; before its first key and after its last it holds them. */
 	fun sample(curve: MotionCurve, time: Float): Float {
 		val keys = curve.keys
-		if (time <= keys.first().time) return keys.first().value
-		if (time >= keys.last().time) return keys.last().value
-		val next = keys.indexOfFirst { it.time > time }
-		val a = keys[next - 1]
-		val b = keys[next]
-		return sampleSegment(a, b, time)
+		val n = keys.size
+		if (n == 0) return 0f
+		if (time <= keys[0].time) return keys[0].value
+		val last = n - 1
+		if (time >= keys[last].time) return keys[last].value
+		var lo = 1
+		var hi = last
+		while (lo < hi) {
+			val mid = (lo + hi) ushr 1
+			if (keys[mid].time <= time) lo = mid + 1 else hi = mid
+		}
+		return sampleSegment(keys[lo - 1], keys[lo], time)
 	}
 
 	fun sampleSegment(a: MotionKey, b: MotionKey, time: Float): Float {
@@ -123,15 +130,22 @@ object MotionClips {
 			MotionInterpolation.STEPPED -> a.value
 			MotionInterpolation.INVERSE_STEPPED -> b.value
 			MotionInterpolation.BEZIER -> {
-				val (c1, c2) = controlPoints(a, b)
+				val outX = a.outHandle.x.coerceIn(0f, 1f)
+				val outY = a.outHandle.y
+				val inX = b.inHandle.x.coerceIn(0f, 1f)
+				val inY = b.inHandle.y
+				val c1x = a.time + outX * span
+				val c1y = a.value + outY
+				val c2x = b.time - inX * span
+				val c2y = b.value + inY
 				// Time is monotonic along a restricted Bezier, so bisect for the parameter that reaches it.
 				var lo = 0f
 				var hi = 1f
 				repeat(28) {
-					val mid = (lo + hi) / 2f
-					if (cubic(a.time, c1.first, c2.first, b.time, mid) < time) lo = mid else hi = mid
+					val mid = (lo + hi) * 0.5f
+					if (cubic(a.time, c1x, c2x, b.time, mid) < time) lo = mid else hi = mid
 				}
-				cubic(a.value, c1.second, c2.second, b.value, (lo + hi) / 2f)
+				cubic(a.value, c1y, c2y, b.value, (lo + hi) * 0.5f)
 			}
 		}
 	}
@@ -146,9 +160,20 @@ object MotionClips {
 
 	/** Every curve of [clip] at [time]; a loop wraps, a one-shot holds its ends. */
 	fun sampleAll(clip: MotionClip, time: Double, loop: Boolean = clip.loop): Map<ParameterId, Float> {
+		val out = LinkedHashMap<ParameterId, Float>(clip.curves.size * 2)
+		sampleInto(clip, time, loop, out)
+		return out
+	}
+
+	/** Samples every curve of [clip] at [time] directly into [out] without intermediate map allocations. */
+	fun sampleInto(clip: MotionClip, time: Double, loop: Boolean = clip.loop, out: MutableMap<ParameterId, Float>) {
 		val t = if (loop) (time % clip.duration).toFloat().let { if (it < 0f) it + clip.duration else it }
 		else time.toFloat().coerceIn(0f, clip.duration)
-		return clip.curves.associate { ParameterId(it.parameterId) to sample(it, t) }
+		val curves = clip.curves
+		for (i in curves.indices) {
+			val curve = curves[i]
+			out[ParameterId(curve.parameterId)] = sample(curve, t)
+		}
 	}
 
 	/** A clip id unused by [clips]. */

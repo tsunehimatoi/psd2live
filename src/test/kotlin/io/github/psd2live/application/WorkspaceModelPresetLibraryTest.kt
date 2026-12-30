@@ -13,6 +13,7 @@ import java.nio.file.Path
 import java.util.UUID
 import java.util.prefs.Preferences
 import kotlin.test.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 @org.junit.jupiter.api.Tag("integration")
 class WorkspaceModelPresetLibraryTest {

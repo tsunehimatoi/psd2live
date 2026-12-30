@@ -87,7 +87,7 @@ internal object WorkspaceLayoutEdits {
         require(ids.distinct().size == ids.size) { "layer_ids repeats a layer" }
         var next = document
         for (id in ids) {
-            require(next.source.layers.any { it.id.raw == id } && id !in next.deletedLayerIds) { "Layer not found: $id" }
+            require(next.source.layers.any { it.id.raw == id }) { "Layer not found: $id" }
             val semantic = classification(next, model, id)
             val tags = replacing ?: (tags(next, semantic, id) - removing + adding)
             require(!(LayerTags.LEFT in tags && LayerTags.RIGHT in tags)) { "A layer is left or right, not both: $id" }
@@ -100,7 +100,7 @@ internal object WorkspaceLayoutEdits {
     }
 
     fun variant(document: WorkspaceDocument, model: RigPreviewModel, id: String, variant: LayerVariant): WorkspaceDocument {
-        require(document.source.layers.any { it.id.raw == id } && id !in document.deletedLayerIds) { "Layer not found: $id" }
+        require(document.source.layers.any { it.id.raw == id }) { "Layer not found: $id" }
         require(variant.type == LayerType.PRESET || variant.parameter.isNotEmpty()) { "A toggle or switch names its parameter" }
         require(variant.type != LayerType.PRESET || (variant.parameter.isEmpty() && variant.switchId == 0)) { "variant none takes no parameter or switch_id" }
         val semantic = classification(document, model, id)
@@ -134,7 +134,7 @@ internal object WorkspaceLayoutEdits {
         val layout = document.layout
         val generation = layout.generation
         for (id in ids) {
-            require(document.source.layers.any { it.id.raw == id } && id !in document.deletedLayerIds) { "Layer not found: $id" }
+            require(document.source.layers.any { it.id.raw == id }) { "Layer not found: $id" }
             require(markable(document, id)) { "$id was generated: the rig reads it, so it stays a model layer" }
         }
         val marked = if (reference) layout.referenceLayerIds + ids else layout.referenceLayerIds - ids.toSet()
@@ -159,7 +159,7 @@ internal object WorkspaceLayoutEdits {
         require(ids.distinct().size == ids.size) { "layer_ids repeats a layer" }
         val layout = document.layout
         for (id in ids) {
-            require(document.source.layers.any { it.id.raw == id } && id !in document.deletedLayerIds) { "Layer not found: $id" }
+            require(document.source.layers.any { it.id.raw == id }) { "Layer not found: $id" }
             require(id in layout.referenceLayerIds) { "$id is not a reference layer; layer_mark_reference makes it one" }
         }
         val checked = pinPoints(model, points)
@@ -214,7 +214,7 @@ internal object WorkspaceLayoutEdits {
         require(ids.distinct().size == ids.size) { "layer_ids repeats a layer" }
         val stack = stack(document.source).map { it.id.raw }
         for (id in ids) {
-            require(id in stack && id !in document.deletedLayerIds) { "Layer not found: $id" }
+            require(id in stack) { "Layer not found: $id" }
             require(reorderable(document, id)) { "$id was generated: it keeps the order the rig was generated with; layer_draw_order sets its drawing order" }
         }
         val moving = ids.toSet()
@@ -237,8 +237,15 @@ internal object WorkspaceLayoutEdits {
         }
         if (next == stack) return document
         val order = next.withIndex().associate { it.value to it.index }
-        val layers = document.source.layers.map { WorkspaceSourceLayer.copyOf(it, order.getValue(it.id.raw)) }
-        return document.copy(source = WorkspaceSourceArt(document.source.widthPx, document.source.heightPx, layers, document.source.groups))
+        val nextSource = when (val src = document.source) {
+            is io.github.psd2live.document.asset.AssetBackedSourceArt ->
+                src.withRecords(src.records.map { it.copy(order = order.getValue(it.id.raw)) })
+            else -> {
+                val layers = document.source.layers.map { WorkspaceSourceLayer.copyOf(it, order.getValue(it.id.raw)) }
+                WorkspaceSourceArt(document.source.widthPx, document.source.heightPx, layers, document.source.groups)
+            }
+        }
+        return document.copy(source = nextSource)
     }
 
     private fun withUserTags(document: WorkspaceDocument, id: String, tags: Set<String>): WorkspaceDocument {

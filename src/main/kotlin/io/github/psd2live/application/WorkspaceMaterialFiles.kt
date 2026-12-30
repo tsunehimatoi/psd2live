@@ -6,15 +6,17 @@ import com.github.weisj.jsvg.view.ViewBox
 import io.github.psd2live.codec.FormatRegistry
 import io.github.psd2live.codec.image.RasterCodec
 import io.github.psd2live.codec.psd.PsdReader
-import io.github.psd2live.core.Cmo3ImportMode
-import io.github.psd2live.core.Cmo3ModelImport
-import io.github.psd2live.core.LayerSizeBudget
+import io.github.psd2live.core.import.Cmo3ImportMode
+import io.github.psd2live.core.import.Cmo3ModelImport
+import io.github.psd2live.core.import.LayerSizeBudget
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.asset.AssetKind
+import io.github.psd2live.document.asset.AssetOrigin
+import io.github.psd2live.document.asset.AssetPixelData
 import io.github.psd2live.document.storedCanvasRect
-import io.github.psd2live.project.MaterialKind
 import org.lwjgl.stb.STBImage
 import org.lwjgl.system.MemoryUtil
 import java.awt.Component
@@ -45,11 +47,11 @@ internal object WorkspaceMaterialFiles {
     /** What can be imported by name: [extensions], and a layout manifest or a zip holding one, which a folder's scan leaves out. */
     val fileExtensions = extensions + setOf("json", "zip")
 
-    /** One material read from a file: [folder] is the folder path under the import's destination, top first. */
+    /** One asset read from a file: [folder] is the folder path under the import's destination, top first. */
     data class Entry(
         val name: String,
         val folder: List<String>,
-        val kind: MaterialKind,
+        val kind: AssetKind,
         val raster: LayerRaster,
         val placement: LayerCanvasRect? = null,
         val svg: String? = null,
@@ -63,8 +65,12 @@ internal object WorkspaceMaterialFiles {
         val placementHeight: Int = 0,
         /** Semantic and user tags the item carries ([io.github.psd2live.core.LayerTags]). */
         val tags: Set<String> = emptySet(),
-        /** Placed as a reference layer by default ([io.github.psd2live.project.MaterialItem.reference]). */
+        /** Placed as a reference layer by default ([io.github.psd2live.document.asset.ImageAsset.defaultReference]). */
         val reference: Boolean = false,
+        /** Explicit asset origin for [io.github.psd2live.document.asset.AssetPool]. */
+        val assetOrigin: AssetOrigin = if (kind == AssetKind.VECTOR) AssetOrigin.HD_VECTOR else AssetOrigin.USER_IMPORT,
+        /** Optional lazy pixel payload (e.g. [io.github.psd2live.document.asset.EncodedPngPixelData]). */
+        val pixels: AssetPixelData? = null,
     )
 
     /**
@@ -90,10 +96,10 @@ internal object WorkspaceMaterialFiles {
             val data = Files.readAllBytes(path)
             val origin = path.name
             return when (path.extension.lowercase()) {
-                "psd" -> layered(PsdReader.read(data), folder + name(path.nameWithoutExtension, "psd"), origin, checkCancelled).map { it.copy(fileFolder = folder.size) }
+                "psd" -> layered(PsdReader.read(data), folder + name(path.nameWithoutExtension, "psd"), origin, checkCancelled, AssetOrigin.PSD_LAYER).map { it.copy(fileFolder = folder.size) }
                 "cmo3" -> cmo3(data, folder + name(path.nameWithoutExtension, "cmo3"), origin, checkCancelled).map { it.copy(fileFolder = folder.size) }
                 "svg" -> listOf(vector(data.decodeToString(), name(path.nameWithoutExtension, "svg"), folder, origin))
-                else -> listOf(Entry(name(path.nameWithoutExtension, "image"), folder, MaterialKind.BITMAP, bitmap(data, path.name), origin = origin))
+                else -> listOf(Entry(name(path.nameWithoutExtension, "image"), folder, AssetKind.BITMAP, bitmap(data, path.name), origin = origin, assetOrigin = AssetOrigin.USER_IMPORT))
             }
         }
         // A folder linked into itself is read once; hidden files and folders (.git, .DS_Store) are left out.
@@ -232,14 +238,21 @@ internal object WorkspaceMaterialFiles {
     }
 
     /** A layered file's layers as materials under [folder]: its groups as folders, each layer where the file placed it. */
-    fun layered(art: SourceArt, folder: List<String>, origin: String, checkCancelled: () -> Unit = {}): List<Entry> =
+    fun layered(
+        art: SourceArt,
+        folder: List<String>,
+        origin: String,
+        checkCancelled: () -> Unit = {},
+        assetOrigin: AssetOrigin = AssetOrigin.PSD_LAYER,
+    ): List<Entry> =
         art.layers.filter { it.raster.width > 0 && it.raster.height > 0 }.map { layer ->
             checkCancelled()
             val groups = layer.groupPath.split('/').filter { it.isNotEmpty() }.map { name(it, "group") }
             val hidden = groups.indices.any { depth -> art.groups.firstOrNull { it.path == groups.take(depth + 1).joinToString("/") }?.visible == false }
-            Entry(name(layer.name, layer.id.raw), folder + groups, MaterialKind.BITMAP, layer.raster,
+            Entry(name(layer.name, layer.id.raw), folder + groups, AssetKind.BITMAP, layer.raster,
                 layer.storedCanvasRect ?: LayerCanvasRect.of(layer.bounds), origin = "$origin#${layer.id.raw}",
-                opacity = layer.opacity, visible = layer.visible && !hidden, placementWidth = art.widthPx, placementHeight = art.heightPx)
+                opacity = layer.opacity, visible = layer.visible && !hidden, placementWidth = art.widthPx, placementHeight = art.heightPx,
+                assetOrigin = assetOrigin)
         }
 
     /** [raw] as a material name: printable, at most 128 characters, [fallback] when nothing is left. */
@@ -251,18 +264,23 @@ internal object WorkspaceMaterialFiles {
      * ([Cmo3ModelImport]), so the library and the imported model hold the same images.
      */
     fun cmo3(bytes: ByteArray, folder: List<String>, origin: String, checkCancelled: () -> Unit = {}): List<Entry> {
-        val (art, _) = Cmo3ModelImport.prepare(bytes, Cmo3ImportMode.NEW, null, PipelineConfig())
+        val prepared = Cmo3ModelImport.prepareLazyScene(
+            bytes = bytes,
+            folderName = origin,
+            sourceUri = origin,
+            config = PipelineConfig(),
+        )
         checkCancelled()
-        return layered(art, folder, origin, checkCancelled)
+        return layered(prepared.source, folder, origin, checkCancelled, AssetOrigin.CMO3_LAYER)
     }
 
     /** An SVG drawing as a vector material, normalised and rendered at its natural size. */
     fun vector(svg: String, name: String, folder: List<String> = emptyList(), origin: String = ""): Entry {
         val prepared = WorkspaceVectorDrawing.prepareExternal(svg)
         val placement = prepared.viewBox.takeIf { it.left != 0f || it.top != 0f }
-        return Entry(name, folder, MaterialKind.VECTOR,
+        return Entry(name, folder, AssetKind.VECTOR,
             WorkspaceVectorDrawing.render(prepared.svg, null, prepared.naturalWidth, prepared.naturalHeight),
-            placement = placement, svg = prepared.svg, origin = origin)
+            placement = placement, svg = prepared.svg, origin = origin, assetOrigin = AssetOrigin.HD_VECTOR)
     }
 
     /** The size an SVG drawing asks for, in pixels, clamped to [MAX_VECTOR_SIDE]. */

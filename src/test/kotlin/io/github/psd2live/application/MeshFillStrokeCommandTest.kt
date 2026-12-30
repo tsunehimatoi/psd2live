@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.hypot
 import kotlin.test.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 @org.junit.jupiter.api.Tag("integration")
 class MeshFillStrokeCommandTest {
@@ -35,16 +36,19 @@ class MeshFillStrokeCommandTest {
                 clipped = false, blend = LayerBlend.Normal, channelMask = ChannelMask.ALL,
                 raster = LayerRaster(SIZE, SIZE, rgba), sourceAssetId = null, sourceSpatialReferenceId = null, derived = false,
             )
-            val doc = WorkspaceDocument(
+            val rawDoc = WorkspaceDocument(
                 source = WorkspaceSourceArt(SIZE, SIZE, listOf(layer), emptyList()),
                 layerVisibility = emptyMap(),
-                deletedLayerIds = emptySet(),
                 layerOverrides = mapOf("face" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.FACE, side = Side.NONE)),
                 parentOverrides = emptyMap(),
                 rigEdits = RigEditOverlay.Empty,
                 settings = WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 128, generatePhysics = false, exportMoc3 = false)),
             )
-            doc to runBlocking { WorkspacePreviewBuilder().build(doc) }
+            val backedDoc = rawDoc.withIngestedAssets(io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT)
+            val model = runBlocking { WorkspacePreviewBuilder().build(backedDoc) }
+            val scene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(model.rig, backedDoc.source, backedDoc.assets, model.atlas)
+            val doc = backedDoc.copy(scene = scene)
+            doc to model
         }
     }
 
@@ -138,8 +142,7 @@ class MeshFillStrokeCommandTest {
         val (doc, _) = sharedBase
         val layer = doc.source.layers.single()
         val space = PaintSpace.of(layer, SIZE, SIZE)
-        val session = WorkspacePaintSession(
-            id = "s1",
+        val session = io.github.psd2live.ui.PaintSession(
             projectId = "p1",
             workspaceState = "w1",
             layerId = layer.id.raw,
@@ -148,23 +151,22 @@ class MeshFillStrokeCommandTest {
             space = space,
             canvasWidth = SIZE,
             canvasHeight = SIZE,
-            validateWorkspace = {},
         )
         val beforePixel = session.sample(32, 32)
-        session.gesture(
-            buildJsonObject {
-                put("mode", "contour_fill_stroke")
-                put("fill_enabled", true)
-                put("fill_color", buildJsonArray { add(100); add(150); add(200); add(255) })
-                put("fill_opacity", 1f)
-                put("stroke_enabled", true)
-                put("stroke_color", buildJsonArray { add(20); add(30); add(40); add(255) })
-                put("stroke_width", 2f)
-                put("stroke_opacity", 1f)
-                put("stroke_placement", "inside")
-                put("smoothness", 0.5f)
-            },
+        session.contourFillStroke(
+            io.github.psd2live.core.MeshFillStrokeOptions(
+                fillEnabled = true,
+                fillColor = (255 shl 24) or (100 shl 16) or (150 shl 8) or 200,
+                fillOpacity = 1f,
+                strokeEnabled = true,
+                strokeColor = (255 shl 24) or (20 shl 16) or (30 shl 8) or 40,
+                strokeWidth = 2f,
+                strokeOpacity = 1f,
+                strokePlacement = io.github.psd2live.core.MeshStrokePlacement.INSIDE,
+                smoothness = 0.5f,
+            ),
             name = "Contour fill & stroke",
+            lockAlpha = false,
         )
         val filledPixel = session.sample(32, 32)
         assertEquals(100, (filledPixel ushr 16) and 0xFF)

@@ -78,7 +78,7 @@ object SeeThroughLayers {
 
 			/** [config]'s settings; an imported or mesh-only model has no copies. */
 			fun of(config: PipelineConfig): Settings =
-				if (config.rigEdits.importedCmo3 != null || config.meshOnly) OFF
+				if (config.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL || config.meshOnly) OFF
 				else Settings(config.seeThroughBrows, config.seeThroughEyes, config.seeThroughOpacity.coerceIn(OPACITY_RANGE), config.drawOrderStep,
 					config.runtimeTarget.supports(RuntimeFeature.ReversedMask), compositeMasks = true)
 		}
@@ -143,8 +143,31 @@ object SeeThroughLayers {
 
     fun apply(model: PuppetModel, candidates: List<Candidate>, settings: Settings,
               idFor: (DrawableId) -> DrawableId = ::copyId, earlierCopies: Set<String> = emptySet()): Result {
-        val result = kernel().apply(RigIrMapper.toIr(model), candidates.map { it.captured() }, settings.captured(), { idFor(DrawableId(it)).raw }, earlierCopies)
-        return Result(RigIrMapper.fromIr(result.model), result.copies, result.notes.map { Note(it.original, DropReason.valueOf(it.reason.name)) }, result.windows)
+        val baseIr = RigIrMapper.toIr(model)
+        val result = kernel().apply(baseIr, candidates.map { it.captured() }, settings.captured(), { idFor(DrawableId(it)).raw }, earlierCopies)
+        if (result.model === baseIr) {
+            return Result(model, result.copies, result.notes.map { Note(it.original, DropReason.valueOf(it.reason.name)) }, result.windows)
+        }
+        val baseMeshes = baseIr.meshes.associateBy { it.id }
+        val resultMeshes = result.model.meshes.associateBy { it.id }
+        val origDrawables = model.drawables.associateBy { it.id.raw }
+        val converted = RigIrMapper.fromIr(result.model)
+        val preservedDrawables = converted.drawables.map { d ->
+            val id = d.id.raw
+            if (resultMeshes[id] === baseMeshes[id]) origDrawables[id] ?: d else d
+        }
+        val sameAdv = result.model.advanced === baseIr.advanced
+        val preservedModel = converted.copy(
+            parameters = if (result.model.parameters === baseIr.parameters) model.parameters else converted.parameters,
+            deformers = if (result.model.deformers === baseIr.deformers) model.deformers else converted.deformers,
+            drawables = preservedDrawables,
+            glues = if (result.model.glues === baseIr.glues) model.glues else converted.glues,
+            bones = if (sameAdv) model.bones else converted.bones,
+            deformPaths = if (sameAdv) model.deformPaths else converted.deformPaths,
+            vertexGroups = if (sameAdv) model.vertexGroups else converted.vertexGroups,
+            surfaceSlices = if (sameAdv) model.surfaceSlices else converted.surfaceSlices,
+        )
+        return Result(preservedModel, result.copies, result.notes.map { Note(it.original, DropReason.valueOf(it.reason.name)) }, result.windows)
     }
 
     fun refresh(model: PuppetModel, shown: RigPreviewModel?): PuppetModel {

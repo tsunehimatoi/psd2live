@@ -944,9 +944,14 @@ class WindowGpu internal constructor(
 		}
 		// Defer closing the replaced compositor until after the frame unwinds (ensureInstalled can run mid-turn).
 		val previous = compositor
+		val previousWrapper = installed
 		val composer = WindowCompositor(this, inner)
 		if (previous != null) {
-			if (inner !== current || inner is WindowRenderWrapper) hasReplacedWrapper = true
+			if (inner !== current || inner is WindowRenderWrapper ||
+				(previousWrapper != null && wrapsRenderDelegate(inner, previousWrapper))
+			) {
+				hasReplacedWrapper = true
+			}
 			composer.copyViewsFrom(previous)
 			retiredCompositors += previous
 		} else if (inheritedFromDisposed != null) {
@@ -1015,6 +1020,25 @@ class WindowGpu internal constructor(
 		}
 		installed = wrapper
 		layer.renderDelegate = wrapper
+	}
+
+	private fun wrapsRenderDelegate(outer: SkikoRenderDelegate, target: SkikoRenderDelegate, depth: Int = 0): Boolean {
+		if (outer === target) return true
+		if (depth >= 8) return false
+		if (outer is WindowRenderWrapper) return wrapsRenderDelegate(outer.delegate, target, depth + 1)
+		var cls: Class<*>? = outer.javaClass
+		while (cls != null && cls != Any::class.java) {
+			for (field in cls.declaredFields) {
+				if (!SkikoRenderDelegate::class.java.isAssignableFrom(field.type)) continue
+				val child = runCatching {
+					field.isAccessible = true
+					field.get(outer) as? SkikoRenderDelegate
+				}.getOrNull() ?: continue
+				if (child !== outer && wrapsRenderDelegate(child, target, depth + 1)) return true
+			}
+			cls = cls.superclass
+		}
+		return false
 	}
 
 	internal fun requestRedraw() {

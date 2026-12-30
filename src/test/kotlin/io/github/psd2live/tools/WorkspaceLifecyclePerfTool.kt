@@ -48,8 +48,8 @@ class WorkspaceLifecyclePerfTool {
         val fork = history.selections()[499]
         history.checkout(fork.node.id)
         repeat(100) { index ->
-            val edit = RigParameterEdit("HistoryBranch", "Branch parameter $index", 0f, 1f, 0f, created = true)
-            val document = fork.snapshot.copy(rigEdits = fork.snapshot.rigEdits.copy(parameterEdits = listOf(edit)))
+            val param = io.github.psd2live.document.scene.SceneParameterNode("HistoryBranch", "Branch parameter $index", 0f, 1f, 0f)
+            val document = fork.snapshot.withScene(fork.snapshot.scene.copy(parameters = listOf(param)))
             val revision = WorkspaceRevisions.of(document)
             history.commit(history.head().node.id, document, revision, revision, "Branch edit $index", "user")
         }

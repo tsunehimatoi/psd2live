@@ -1,6 +1,5 @@
 package io.github.psd2live.core.sim
 
-import io.github.psd2live.core.finish
 import io.github.psd2live.core.PhysicsEngine
 import io.github.psd2live.core.PrimitiveSkins
 import io.github.psd2live.document.RigEditOverlay
@@ -49,7 +48,7 @@ object SimCompare {
         // The baked rig at gain 1, and its pendulums as the export writes them.
         val plain = edit.copy(exaggeration = 1f, outputs = edit.outputs.mapValues { it.value.copy(gain = null) }.filterValues { !it.isDefault })
         val bakedEdit = plain.copy(bake = bake)
-        val baked = overlay.copy(simEdits = overlay.simEdits.map { if (it.id == id) bakedEdit else it }).let { it.finish(authored.of(it)).model }
+        val baked = overlay.copy(simEdits = overlay.simEdits.map { if (it.id == id) bakedEdit else it }).let { authored.of(it) }
         val rules = SimGenerator.physicsRules(listOf(bakedEdit), baked.parameters.mapTo(HashSet()) { it.id.raw })
         val modes = bake.parameters.map { bakedEdit.outputId(it) to bakedEdit.outputRange(it) }
         val ranges = PhysicsEngine.ranges(RigIrMapper.parametersToIr(baked))

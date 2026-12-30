@@ -12,7 +12,7 @@ import io.github.psd2live.rig.model.ParameterNode
 import io.github.psd2live.rig.model.PuppetModel
 
 /**
- * Object-level edits Cubism keeps in its Edit menu: paste copies of objects ([RigObjectPaste]), duplicate one mesh's
+ * Object-level edits Cubism keeps in its Edit menu: unified clipboard paste ([io.github.psd2live.core.clipboard.UnifiedClipboardEngine]), duplicate one mesh's
  * topology onto others ([RigMeshDuplication]), find and replace object names or IDs, and convert IDs
  * ([RigIdConversion]). Each is a pure candidate on the document: journal entries, plus for an ID conversion the
  * document's own references outside the rig (motions, user physics, swing targets).
@@ -31,9 +31,10 @@ internal object WorkspaceObjectEdits {
 	fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
 		val request = JsonObject(operation.request - setOf("state", "dry_run"))
 		return when (operation.operation) {
-			// Planned on the authored rig: what only the shown rig holds - a swing's, simulation's or interior effect's
-			// objects, the copies over the bangs - is not there where the paste replays.
-			PASTE -> WorkspaceDocumentEdits.journal(document, model, JsonArray(RigObjectPaste.compile(model.authored.rig.puppet, request, model.rig.puppet)))
+			PASTE -> {
+				WorkspaceDocumentEdits.refuseCopies(model, request)
+				pasteUnified(document, model, request)
+			}
 			MESH_DUPLICATE -> WorkspaceDocumentEdits.journal(document, model, JsonArray(listOf(JsonObject(request + ("op" to JsonPrimitive(RigMeshDuplication.OP))))))
 			RENAME -> rename(document, model, request)
 			CONVERT_ID -> convert(document, model, request.getValue("renames").jsonArray.map { element ->
@@ -58,12 +59,10 @@ internal object WorkspaceObjectEdits {
 
 	private fun plan(operation: String, model: RigPreviewModel, request: JsonObject): Pair<JsonObject, JsonObject> = when (operation) {
 		PASTE -> {
-			val plan = RigObjectPaste.plan(model.authored.rig.puppet, request, model.rig.puppet)
-			val ids = plan.ids
+			val ids = planUnifiedPasteIds(model, request)
 			JsonObject(request + ("ids" to JsonObject(ids.mapValues { JsonPrimitive(it.value) }))) to buildJsonObject {
 				put("ids", JsonObject(ids.mapValues { JsonPrimitive(it.value) }))
-				// Deform paths copied with their meshes, by path:<id>; the same plan the commit compiles on this state.
-				putJsonObject("paths") { for (copy in plan.copies) for ((from, to) in copy.paths) put("path:$from", to) }
+				putJsonObject("paths") {}
 			}
 		}
 		RENAME -> {
@@ -84,6 +83,125 @@ internal object WorkspaceObjectEdits {
 			}) }
 		}
 		else -> request to JsonObject(emptyMap())
+	}
+
+	private fun parsePasteSelections(
+		sources: List<String>,
+		scene: io.github.psd2live.document.scene.SceneState,
+		document: WorkspaceDocument,
+	): List<io.github.psd2live.application.clipboard.ClipboardSelection> = sources.mapNotNull { raw ->
+		val kind = raw.substringBefore(':', "")
+		val id = raw.substringAfter(':', raw)
+		when (kind) {
+			"mesh" -> scene.mesh(id)?.let { io.github.psd2live.application.clipboard.ClipboardSelection.Mesh(id) }
+			"warp", "rotation", "deformer" -> scene.deformer(id)?.let { io.github.psd2live.application.clipboard.ClipboardSelection.Deformer(id) }
+			"part" -> scene.part(id)?.let { io.github.psd2live.application.clipboard.ClipboardSelection.Part(id) }
+			"layer" -> if (document.source.layers.any { it.id.raw == id }) io.github.psd2live.application.clipboard.ClipboardSelection.CanvasLayer(id) else null
+			"reference" -> if (document.layout.references.any { it.id == id }) io.github.psd2live.application.clipboard.ClipboardSelection.Reference(id) else null
+			"asset", "material" -> document.assets.asset(id)?.let { io.github.psd2live.application.clipboard.ClipboardSelection.Asset(it.id) }
+			"folder" -> document.assets.folder(id)?.let { io.github.psd2live.application.clipboard.ClipboardSelection.AssetFolder(id) }
+			"parameter" -> scene.parameter(id)?.let { io.github.psd2live.application.clipboard.ClipboardSelection.Parameter(id) }
+			else -> null
+		}
+	}
+
+	private fun pasteUnified(document: WorkspaceDocument, model: RigPreviewModel, request: JsonObject): WorkspaceDocument {
+		val sources = request.getValue("sources").jsonArray.map { it.jsonPrimitive.content }
+		require(sources.isNotEmpty()) { "object_paste requires at least one source" }
+		val baseDoc = if (document.source is io.github.psd2live.document.asset.AssetBackedSourceArt || document.source.layers.isEmpty()) {
+			document
+		} else {
+			document.withIngestedAssets()
+		}
+		val scene = if (baseDoc.scene.meshes.isNotEmpty()) baseDoc.scene
+		else io.github.psd2live.core.scene.SceneStateMapper.fromRig(model.authored.rig, baseDoc.source, baseDoc.assets, model.atlas)
+		val selections = parsePasteSelections(sources, scene, baseDoc)
+		require(selections.isNotEmpty()) { "None of the requested paste sources exist in the model" }
+		val explicitLayers = sources.filter { it.startsWith("layer:") }.mapTo(HashSet()) { it.removePrefix("layer:") }
+		val targetDeformer = request["parent"]?.jsonPrimitive?.contentOrNull?.takeUnless { it == "root" }?.substringAfter(':')
+		val targetPart = request["part"]?.jsonPrimitive?.contentOrNull?.takeUnless { it == "root" }?.substringAfter(':')
+		val pinnedIds = request["ids"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty()
+		val engine = io.github.psd2live.application.clipboard.UnifiedClipboardEngine()
+		val snap = engine.copy("same-doc", baseDoc, scene, selections)
+		val pasted = engine.paste(
+			targetProjectId = "same-doc",
+			targetDocument = baseDoc,
+			targetScene = scene,
+			snapshot = snap,
+			targetParentDeformerId = targetDeformer,
+			targetPartId = targetPart,
+			pinnedIds = pinnedIds,
+		)
+		// For same-document ArtMesh pastes via object_paste, share the original source layerId directly
+		// instead of synthesizing a separate `<layer>_copy` canvas layer.
+		val sourceLayerByPastedMesh = LinkedHashMap<String, String>()
+		val syntheticLayerIds = HashSet<String>()
+		for ((oldMeshId, newMeshId) in pasted.pastedMeshIds) {
+			val origLayerId = scene.mesh(oldMeshId)?.layerId ?: continue
+			if (origLayerId in explicitLayers) continue
+			val copiedLayerId = pasted.scene.mesh(newMeshId)?.layerId
+			if (copiedLayerId != null && copiedLayerId != origLayerId) {
+				syntheticLayerIds += copiedLayerId
+			}
+			sourceLayerByPastedMesh[newMeshId] = origLayerId
+		}
+		if (sourceLayerByPastedMesh.isEmpty()) {
+			return pasted.document.withScene(pasted.scene)
+		}
+		val adjustedScene = pasted.scene.copy(
+			meshes = pasted.scene.meshes.map { m ->
+				sourceLayerByPastedMesh[m.id]?.let { orig -> m.copy(layerId = orig) } ?: m
+			},
+			layers = if (syntheticLayerIds.isEmpty()) pasted.scene.layers
+			else pasted.scene.layers.filterNot { it.id.raw in syntheticLayerIds },
+		)
+		val adjustedDoc = if (syntheticLayerIds.isEmpty()) {
+			pasted.document
+		} else {
+			val backed = pasted.document.source as? io.github.psd2live.document.asset.AssetBackedSourceArt
+			val trimmedSource = if (backed != null) {
+				io.github.psd2live.document.asset.AssetBackedSourceArt(
+					widthPx = backed.widthPx,
+					heightPx = backed.heightPx,
+					assets = backed.assets,
+					records = backed.records.filterNot { it.id.raw in syntheticLayerIds },
+					groups = backed.groups,
+				)
+			} else {
+				io.github.psd2live.document.WorkspaceSourceArt(
+					pasted.document.source.widthPx,
+					pasted.document.source.heightPx,
+					pasted.document.source.layers.filterNot { it.id.raw in syntheticLayerIds },
+					pasted.document.source.groups,
+				)
+			}
+			pasted.document.copy(
+				source = trimmedSource,
+				layerVisibility = pasted.document.layerVisibility - syntheticLayerIds,
+				layerOverrides = pasted.document.layerOverrides - syntheticLayerIds,
+			)
+		}
+		return adjustedDoc.withScene(adjustedScene)
+	}
+
+	private fun planUnifiedPasteIds(model: RigPreviewModel, request: JsonObject): Map<String, String> {
+		val sources = request.getValue("sources").jsonArray.map { it.jsonPrimitive.content }
+		val puppet = model.authored.rig.puppet
+		val taken = HashSet<String>().apply {
+			puppet.drawables.mapTo(this) { it.id.raw }
+			puppet.deformers.mapTo(this) { it.id.raw }
+			puppet.parts.mapTo(this) { it.id.raw }
+			puppet.parameters.mapTo(this) { it.id.raw }
+		}
+		val explicit = request["ids"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty()
+		val result = LinkedHashMap<String, String>()
+		for (src in sources) {
+			val id = src.substringAfter(':', src)
+			val nextId = explicit[src] ?: io.github.psd2live.core.StableIds.fresh("${id}_copy") { it in taken }
+			taken += nextId
+			result[src] = nextId
+		}
+		return result
 	}
 
 	// --- Find and replace ---------------------------------------------------------------------------------------------
@@ -243,9 +361,9 @@ internal object WorkspaceObjectEdits {
 	 * and [RigEditOverlay] forwarded atomically in the same edit.
 	 */
 	fun convert(document: WorkspaceDocument, model: RigPreviewModel, renames: List<RigIdConversion.Rename>): WorkspaceDocument {
+		for (rename in renames) refusal(document, model, rename)?.let { throw it }
 		RigIdConversion.refusal(model.rig.puppet, renames)?.let { throw it }
 		RigIdConversion.refusal(model.authored.rig.puppet, renames)?.let { throw it }
-		for (rename in renames) refusal(document, model, rename)?.let { throw it }
 		val journaled = WorkspaceDocumentEdits.journal(document, model, JsonArray(listOf(RigIdConversion.encode(renames))))
 		val parameters = renames.filter { it.kind == "parameter" }.associate { it.from to it.to }
 		val deformers = renames.filter { it.namespace == "deformer" }.associate { it.from to it.to }
@@ -269,11 +387,19 @@ internal object WorkspaceObjectEdits {
 			referencePins = journaled.layout.referencePins.mapValues { (_, points) -> pins(points) },
 			references = journaled.layout.references.map { it.copy(pins = pins(it.pins)) })
 
+		val materializedEdits = if (journaled.rigEdits.expressions == null && parameters.isNotEmpty()) {
+			val beforeParamIds = model.rig.puppet.parameters.mapTo(HashSet()) { it.id.raw }
+			val standard = ModelExpressions.standardFor(beforeParamIds)
+			if (parameters.keys.any { p -> standard.any { e -> e.entries.any { it.parameterId == p } } }) {
+				journaled.rigEdits.copy(expressions = standard)
+			} else journaled.rigEdits
+		} else journaled.rigEdits
+
 		return journaled.copy(
 			parentOverrides = parentOverrides,
 			settings = settings,
 			layout = layout,
-			rigEdits = RigIdConversion.forwardOverlay(journaled.rigEdits, renames),
+			rigEdits = RigIdConversion.forwardOverlay(materializedEdits, renames),
 		)
 	}
 
@@ -281,11 +407,17 @@ internal object WorkspaceObjectEdits {
 	 * Refuses [spec] binding or weighting one of the meshes the bake cannot bind ([SkeletonAutoBuilder.unbaked]) that [previous] did not already: the bake would
 	 * drop the binding without a word. One an older document already holds stays, so its other edits still apply.
 	 */
-	fun refuseUnbakedBindings(spec: SkeletonSpec, previous: SkeletonSpec?, overlay: RigEditOverlay, rig: BuiltRig) {
+	fun refuseUnbakedBindings(
+		spec: SkeletonSpec,
+		previous: SkeletonSpec?,
+		overlay: RigEditOverlay,
+		rig: BuiltRig,
+		analysis: PipelineAnalysis? = null,
+	) {
 		fun bound(s: SkeletonSpec?) = s?.let { it.bones.flatMap { b -> b.drawableIds } + it.manualWeights.keys }.orEmpty().toSet()
 		val added = bound(spec) - bound(previous)
 		if (added.isEmpty()) return
-		val unbaked = SkeletonAutoBuilder.unbaked(overlay, rig)
+		val unbaked = SkeletonAutoBuilder.unbaked(overlay, rig, analysis)
 		added.firstOrNull { it in unbaked }?.let {
 			throw IllegalArgumentException("Mesh $it was converted or made after the generated rig; the skeleton bakes before the journal and cannot bind it")
 		}

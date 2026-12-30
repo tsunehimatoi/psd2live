@@ -128,7 +128,27 @@ internal class LayerTexture(
 		 * Umamo's form of a packed placement: positioned at whole page pixels, and turned about the tile's centre
 		 * when the placement turns, so Umamo's position is where the raster's origin lands.
 		 */
-		fun tilePlacement(placement: AtlasPlacement): TilePlacement {
+		fun tilePlacement(
+			placement: AtlasPlacement,
+			rasterWidth: Int = placement.sourceWidth,
+			rasterHeight: Int = placement.sourceHeight,
+		): TilePlacement {
+			if (placement.collapsed) {
+				val insetX = minOf(1f, placement.width * 0.25f)
+				val insetY = minOf(1f, placement.height * 0.25f)
+				val innerW = (placement.width - 2f * insetX).coerceAtLeast(0.5f)
+				val innerH = (placement.height - 2f * insetY).coerceAtLeast(0.5f)
+				val rw = rasterWidth.coerceAtLeast(1).toFloat()
+				val rh = rasterHeight.coerceAtLeast(1).toFloat()
+				return TilePlacement(
+					pageIndex = placement.page,
+					positionX = placement.x + (placement.width - innerW) * 0.5f,
+					positionY = placement.y + (placement.height - innerH) * 0.5f,
+					scaleX = innerW / rw,
+					scaleY = innerH / rh,
+					rotationDegrees = 0f,
+				)
+			}
 			val origin = placement.toPage(0f, 0f)
 			return TilePlacement(
 				pageIndex = placement.page,
@@ -142,18 +162,18 @@ internal class LayerTexture(
 
 		/** [layer]'s texture on [atlas] under the generator's layer space. */
 		fun packed(layer: ClassifiedLayer, placement: AtlasPlacement, atlas: PackedAtlas): LayerTexture =
-			packed(layer, placement, atlas.pages[placement.page].image.width, atlas.pages[placement.page].image.height)
+			packed(layer, placement, atlas.pages[placement.page].width, atlas.pages[placement.page].height)
 
 		/** [layer]'s texture on a page of [pageWidth] x [pageHeight], its offsets measured from its integer bounds. */
 		fun packed(layer: ClassifiedLayer, placement: AtlasPlacement, pageWidth: Int, pageHeight: Int): LayerTexture {
 			val space = generatorSpace(layer)
 			val bounds = layer.source.bounds
-			return LayerTexture(space, tilePlacement(placement), pageWidth, pageHeight,
+			return LayerTexture(space, tilePlacement(placement, space.rasterWidth, space.rasterHeight), pageWidth, pageHeight,
 				space.left - bounds.left, space.top - bounds.top)
 		}
 
 		fun packed(space: LayerSpace, placement: AtlasPlacement, pageWidth: Int, pageHeight: Int): LayerTexture =
-			LayerTexture(space, tilePlacement(placement), pageWidth, pageHeight)
+			LayerTexture(space, tilePlacement(placement, space.rasterWidth, space.rasterHeight), pageWidth, pageHeight)
 
 		/**
 		 * A packed slice known only by the layer's integer [bounds], whose raster covers them one to one.

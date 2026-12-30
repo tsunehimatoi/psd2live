@@ -1,46 +1,67 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.document.*
-import io.github.psd2live.core.*
-import io.github.psd2live.project.*
-import kotlinx.serialization.json.*
-import io.github.psd2live.document.art.*
+import io.github.psd2live.application.asset.AssetReferenceGraph
+import io.github.psd2live.core.import.LayerSizeBudget
+import io.github.psd2live.core.LayerTags
+import io.github.psd2live.core.RigHitAreas
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.StableIds
+import io.github.psd2live.document.LayerCanvasRect
+import io.github.psd2live.document.LayerClassificationOverride
+import io.github.psd2live.document.LayerType
+import io.github.psd2live.document.PartRole
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
+import io.github.psd2live.document.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceLayer
+import io.github.psd2live.document.WorkspaceSourceMetadata
+import io.github.psd2live.document.art.ChannelMask
+import io.github.psd2live.document.art.LayerBlend
+import io.github.psd2live.document.art.LayerBounds
+import io.github.psd2live.document.art.LayerId
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.art.SourceLayerKind
+import io.github.psd2live.document.asset.AssetBackedSourceArt
+import io.github.psd2live.document.asset.AssetFolder
+import io.github.psd2live.document.asset.AssetId
+import io.github.psd2live.document.asset.AssetKind
+import io.github.psd2live.document.asset.AssetOrigin
+import io.github.psd2live.document.asset.AssetPool
+import io.github.psd2live.document.asset.AssetPoolBuilder
+import io.github.psd2live.document.asset.DirectRasterPixelData
+import io.github.psd2live.document.asset.ImageAsset
+import io.github.psd2live.document.asset.SceneLayerRecord
+import io.github.psd2live.document.asset.SceneLayerRole
+import io.github.psd2live.document.displayedRect
+import io.github.psd2live.project.LayoutReference
+import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.project.WorkspaceRevisions
+import io.github.psd2live.project.WorkspaceSourceGroup
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.math.roundToInt
 
 /**
- * Files read for import, held in this process until the edit that adds them to the document is prepared. Staged
- * content is immutable and named by its digest, so the same import stages under the same token.
- */
-internal object WorkspaceMaterialStaging {
-    private val staged = object : LinkedHashMap<String, List<WorkspaceMaterialFiles.Entry>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<WorkspaceMaterialFiles.Entry>>?) = size > 16
-    }
-
-    fun stage(entries: List<WorkspaceMaterialFiles.Entry>): String {
-        require(entries.isNotEmpty()) { "Nothing to import: no supported image in the given paths" }
-        val token = StableIds.stem("staged_", JsonArray(entries.map { entry -> buildJsonObject {
-            put("name", entry.name); put("folder", JsonArray(entry.folder.map(::JsonPrimitive))); put("kind", entry.kind.name)
-            put("raster", WorkspaceRevisions.rasterDigest(entry.raster.rgba)); put("w", entry.raster.width); put("h", entry.raster.height)
-            entry.placement?.let { put("placement", "${it.left},${it.top},${it.width},${it.height} on ${entry.placementWidth}x${entry.placementHeight}") }
-            entry.svg?.let { put("svg", WorkspaceRevisions.sha256(it.encodeToByteArray())) }
-            put("origin", entry.origin); put("opacity", entry.opacity); put("visible", entry.visible)
-            if (entry.tags.isNotEmpty()) put("tags", JsonArray(entry.tags.map(::JsonPrimitive)))
-            if (entry.reference) put("reference", true)
-        } }))
-        synchronized(staged) { staged[token] = entries }
-        return token
-    }
-
-    fun get(token: String): List<WorkspaceMaterialFiles.Entry> = synchronized(staged) { staged[token] }
-        ?: throw IllegalArgumentException("The staged import $token is no longer held; import the files again")
-}
-
-/**
- * The material library and placing materials on the canvas, as pure candidate edits. The library is document data
- * ([MaterialLibrary]): every edit of it is one history node like any other. A placed layer is a source layer showing a
- * material's pixels ([WorkspaceLayout.layerMaterials]); after the first generation it waits for the next one.
+ * Authoritative operations over [WorkspaceDocument.assets] (`AssetPool`) and asset-backed canvas placements.
+ *
+ * Single Source of Truth:
+ * - Every pixel buffer lives once in [WorkspaceDocument.assets].
+ * - Placing an asset appends a lightweight [SceneLayerRecord] holding its [AssetId] with zero pixel duplication.
+ * - Sharing vs. uniqueness is always explicit: [makeUnique] clones an asset on explicit request; no edit silently forks.
  */
 internal object WorkspaceMaterialEdits {
     const val ADD = "material_add"
@@ -58,17 +79,28 @@ internal object WorkspaceMaterialEdits {
     const val ADD_REFERENCE = "layout_add_reference"
     const val ORDER_REFERENCE = "layout_order_reference"
     const val FORK = "material_fork"
+    const val MAKE_UNIQUE = "asset_make_unique"
+    const val PURGE_UNUSED = "asset_purge_unused"
     const val ADOPT = "material_adopt_layers"
-    val supported = setOf(ADD, FOLDER, MOVE, RENAME, DELETE, TAG, RESOLUTION, PLACE, UNLINK, FORK, ADOPT, REFERENCE, ADD_REFERENCE, ORDER_REFERENCE, WorkspaceReferenceModes.OP, WorkspaceReferenceOpacity.OP, CROP, MARK_REFERENCE) + WorkspaceMaterialPixels.supported +
-        WorkspaceDrawingEdits.supported + WorkspaceMaterialPeel.supported + WorkspaceHdVector.edits
+    const val LAYERS_FOLDER = "Layers"
+
+    val supported = setOf(
+        ADD, FOLDER, MOVE, RENAME, DELETE, TAG, RESOLUTION, PLACE, UNLINK, FORK, MAKE_UNIQUE, PURGE_UNUSED, ADOPT,
+        REFERENCE, ADD_REFERENCE, ORDER_REFERENCE, WorkspaceReferenceModes.OP, WorkspaceReferenceOpacity.OP,
+        CROP, MARK_REFERENCE,
+    ) + WorkspaceMaterialPixels.supported + WorkspaceDrawingEdits.supported + WorkspaceMaterialPeel.supported + WorkspaceHdVector.edits
+
     const val MAX_NAME = 128
-    private const val PLACED_ASSET_PREFIX = "mat_asset_"
 
     fun targetedPlacement(edit: WorkspaceDocumentOperation): Boolean = edit.operation == PLACE &&
         listOf("parent_deformer_id", "anchor_layer_id").any { edit.request[it]?.jsonPrimitive?.contentOrNull != null }
 
-    fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
-              work: WorkspaceRasterWork = WorkspaceRasterWork.Direct): WorkspaceDocument {
+    fun apply(
+        operation: WorkspaceDocumentOperation,
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        work: WorkspaceRasterWork = WorkspaceRasterWork.Direct,
+    ): WorkspaceDocument {
         val request = operation.request
         if (operation.operation in WorkspaceHdVector.edits)
             return WorkspaceHdVector.apply(operation, document, model, work)
@@ -79,21 +111,28 @@ internal object WorkspaceMaterialEdits {
         fun optional(key: String) = request[key]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
         fun strings(key: String) = request[key]?.jsonArray?.map { it.jsonPrimitive.content }
         return when (operation.operation) {
-            ADD -> add(document, WorkspaceMaterialStaging.get(text("staging")), optional("folder_id")).let { added ->
-                // as_reference: the first new material becomes a further reference image, fitted to the canvas.
-                if (request["as_reference"]?.jsonPrimitive?.boolean != true) added else {
-                    val first = added.layout.materials.items.drop(document.layout.materials.items.size).firstOrNull()
-                        ?: throw IllegalArgumentException("Nothing was imported to use as the reference image")
-                    addReference(added, buildJsonObject { put("material_id", first.id); if (request["reference_under"]?.jsonPrimitive?.boolean == true) put("under", true) })
+            ADD -> {
+                val paths = request.getValue("paths").jsonArray.map { java.nio.file.Path.of(it.jsonPrimitive.content) }
+                val entries = WorkspaceMaterialFiles.read(paths, work::checkpoint)
+                add(document, entries, optional("folder_id")).let { added ->
+                    if (request["as_reference"]?.jsonPrimitive?.boolean != true) added else {
+                        val first = added.assets.assets.drop(document.assets.assets.size).firstOrNull()
+                            ?: throw IllegalArgumentException("Nothing was imported to use as the reference image")
+                        addReference(added, buildJsonObject {
+                            put("material_id", first.id.raw)
+                            if (request["reference_under"]?.jsonPrimitive?.boolean == true) put("under", true)
+                        })
+                    }
                 }
             }
             FOLDER -> createFolder(document, text("name"), optional("parent_id"), optional("id"))
             MOVE -> move(document, strings("ids").orEmpty(), optional("folder_id"))
             RENAME -> rename(document, text("id"), text("name"))
-            DELETE -> delete(document, strings("ids").orEmpty())
+            DELETE -> delete(document, model, strings("ids").orEmpty(), cascade = request["cascade"]?.jsonPrimitive?.boolean ?: false)
             TAG -> tag(document, strings("ids").orEmpty(), strings("set"), strings("add").orEmpty(), strings("remove").orEmpty())
-            UNLINK, FORK -> WorkspaceMaterialLinks.forkLayers(document, strings("layer_ids").orEmpty())
-            ADOPT -> WorkspaceMaterialLinks.adopt(document, WorkspaceMaterialLinks.unlinked(document).toSet())
+            UNLINK, FORK, MAKE_UNIQUE -> makeUnique(document, strings("layer_ids").orEmpty())
+            PURGE_UNUSED -> purgeUnused(document, model)
+            ADOPT -> document.withIngestedAssets(AssetOrigin.USER_IMPORT, LAYERS_FOLDER)
             RESOLUTION -> resolution(document, model, text("id"), request["width"]?.jsonPrimitive?.intOrNull,
                 request["height"]?.jsonPrimitive?.intOrNull, request["density"]?.jsonPrimitive?.floatOrNull)
             PLACE -> place(document, model, text("material_id"), request["rect"]?.jsonObject?.let(::rect),
@@ -117,224 +156,339 @@ internal object WorkspaceMaterialEdits {
         }
     }
 
-    private fun rect(value: JsonObject) = LayerCanvasRect(value.getValue("left").jsonPrimitive.float, value.getValue("top").jsonPrimitive.float,
-        value.getValue("width").jsonPrimitive.float, value.getValue("height").jsonPrimitive.float)
-
-    private fun WorkspaceDocument.withLibrary(library: MaterialLibrary): WorkspaceDocument =
-        if (library == layout.materials) this else copy(layout = layout.copy(materials = library))
+    private fun rect(value: JsonObject) = LayerCanvasRect(
+        value.getValue("left").jsonPrimitive.float,
+        value.getValue("top").jsonPrimitive.float,
+        value.getValue("width").jsonPrimitive.float,
+        value.getValue("height").jsonPrimitive.float,
+    )
 
     private fun requireName(name: String): String = name.trim().also {
         require(it.isNotEmpty() && it.length <= MAX_NAME && it.none(Char::isISOControl)) { "A name must be 1-$MAX_NAME printable characters" }
     }
 
-    private fun requireFolder(library: MaterialLibrary, id: String?) {
-        if (id != null) requireNotNull(library.folder(id)) { "Material folder not found: $id" }
+    private fun requireFolder(pool: AssetPool, id: String?) {
+        if (id != null) {
+            val folder = requireNotNull(pool.folder(id)) { "Material folder not found: $id" }
+            require(!folder.systemReadOnly) { "System folder is read-only: ${folder.name}" }
+        }
     }
 
-    private fun taken(library: MaterialLibrary): (String) -> Boolean {
-        val ids = library.folders.mapTo(HashSet()) { it.id } + library.items.map { it.id }
+    private fun taken(pool: AssetPool): (String) -> Boolean {
+        val ids = pool.folders.mapTo(HashSet()) { it.id } + pool.assets.map { it.id.raw }
         return { it in ids }
     }
 
     /** [entries] added under [folderId], each under its folder path, the folders made as needed. */
-    fun add(document: WorkspaceDocument, entries: List<WorkspaceMaterialFiles.Entry>, folderId: String?,
-            checkCancelled: () -> Unit = {}): WorkspaceDocument =
-        addEntries(document, entries, folderId, emptyList(), checkCancelled).first
+    fun add(
+        document: WorkspaceDocument,
+        entries: List<WorkspaceMaterialFiles.Entry>,
+        folderId: String?,
+        checkCancelled: () -> Unit = {},
+    ): WorkspaceDocument = addEntries(document, entries, folderId, checkCancelled).first
 
-    internal fun addEntries(document: WorkspaceDocument, entries: List<WorkspaceMaterialFiles.Entry>, folderId: String?,
-                           placedAssetIds: List<String?>, checkCancelled: () -> Unit): Pair<WorkspaceDocument, List<String>> {
-        val library = document.layout.materials
-        requireFolder(library, folderId)
-        val folders = ArrayList(library.folders); val items = ArrayList(library.items)
-        val ids = HashSet<String>().apply { folders.mapTo(this) { it.id }; items.mapTo(this) { it.id } }
-        // The folder standing for a PSD or CMO3 keeps the file's name, so the browser can show what it was read from.
+    internal fun addEntries(
+        document: WorkspaceDocument,
+        entries: List<WorkspaceMaterialFiles.Entry>,
+        folderId: String?,
+        checkCancelled: () -> Unit = {},
+        originOverride: AssetOrigin? = null,
+    ): Pair<WorkspaceDocument, List<AssetId>> {
+        val pool = document.assets
+        requireFolder(pool, folderId)
+        val folders = ArrayList(pool.folders)
+        val assets = ArrayList(pool.assets)
+        val ids = HashSet<String>().apply { folders.mapTo(this) { it.id }; assets.mapTo(this) { it.id.raw } }
         fun folderFor(entry: WorkspaceMaterialFiles.Entry): String? {
             var parent = folderId
             for ((index, name) in entry.folder.withIndex()) {
                 val existing = folders.firstOrNull { it.parentId == parent && it.name == name }
                 parent = existing?.id ?: StableIds.fresh(StableIds.stem("folder_", parent, name)) { it in ids }.also { id ->
                     ids += id
-                    folders += MaterialFolder(id, requireName(name), parent, origin = if (index == entry.fileFolder) entry.origin.substringBefore('#') else "")
+                    folders += AssetFolder(id, requireName(name), parent, origin = if (index == entry.fileFolder) entry.origin.substringBefore('#') else "")
                 }
             }
             return parent
         }
-        val placedItems = if (placedAssetIds.any { it != null }) indexPlacedAssets(document) else mutableMapOf()
         if (entries.size >= 8) {
             val caller = Thread.currentThread()
             entries.parallelStream().forEach { entry ->
                 if (!caller.isInterrupted) WorkspaceRevisions.rasterDigest(entry.raster.rgba)
             }
         }
-        val linked = entries.mapIndexed { index, entry ->
+        val addedIds = entries.map { entry ->
             checkCancelled()
             val folder = folderFor(entry)
             val digest = WorkspaceRevisions.rasterDigest(entry.raster.rgba)
             val name = requireName(entry.name)
-            // A drawing renders with the document's drawing kit, which a file read on its own cannot know.
             val raster = entry.svg?.let { WorkspaceVectorDrawing.render(it, document.layout.drawingKit, entry.raster.width, entry.raster.height) } ?: entry.raster
-            val candidate = MaterialItem("", name, folder, entry.kind, raster, entry.placement, entry.svg,
-                origin = entry.origin, opacity = entry.opacity, visible = entry.visible,
-                placementWidth = entry.placementWidth, placementHeight = entry.placementHeight, tags = entry.tags, reference = entry.reference)
-            val assetStem = placedAssetIds.getOrNull(index)?.let { assetId -> placedAssetStem(assetId, candidate, digest) }
-            val existing = assetStem?.let(placedItems::get)?.firstOrNull { item ->
-                item.copy(id = "", origin = candidate.origin, raster = raster) == candidate &&
-                    WorkspaceMaterialLinks.shows(item.raster, raster)
-            }
-            if (existing != null) existing.id else {
-                val stem = assetStem ?: StableIds.stem("mat_", folder, entry.name, digest, entry.origin)
-                val id = StableIds.fresh(stem) { it in ids }
-                ids += id
-                val item = candidate.copy(id = id)
-                items += item
-                assetStem?.let { placedItems.getOrPut(it) { arrayListOf() }.add(item) }
-                id
-            }
+            val pixels = if (entry.svg == null && entry.pixels != null) entry.pixels else DirectRasterPixelData(raster)
+            val origin = originOverride ?: entry.assetOrigin
+            val stem = StableIds.stem("mat_", folder, entry.name, digest, entry.origin)
+            val id = AssetId(StableIds.fresh(stem) { it in ids })
+            ids += id.raw
+            assets += ImageAsset(
+                id = id,
+                name = name,
+                folderId = folder,
+                kind = entry.kind,
+                origin = origin,
+                pixels = pixels,
+                svg = entry.svg,
+                defaultPlacement = entry.placement,
+                placementWidth = entry.placementWidth,
+                placementHeight = entry.placementHeight,
+                tags = entry.tags,
+                sourceUri = entry.origin,
+                opacity = entry.opacity,
+                visible = entry.visible,
+                defaultReference = entry.reference,
+            )
+            id
         }
-        return document.withLibrary(MaterialLibrary(folders, items)) to linked
-    }
-
-    private fun placedAssetStem(assetId: String, item: MaterialItem, digest: String) =
-        StableIds.stem(PLACED_ASSET_PREFIX, assetId, item.folderId, item.name, digest, item.raster.width, item.raster.height,
-            item.placement, item.placementWidth, item.placementHeight, item.opacity, item.visible, item.reference)
-
-    /** Match old library items by the link and origin written by the original Layers adoption. */
-    private fun indexPlacedAssets(document: WorkspaceDocument): MutableMap<String, MutableList<MaterialItem>> {
-        fun stemOf(id: String) = id.substringBeforeLast('_').takeIf { id.substringAfterLast('_').toIntOrNull() != null } ?: id
-        val byLayer = document.source.layers.mapNotNull { layer ->
-            (layer as? WorkspaceSourceMetadata)?.sourceAssetId?.let { layer.id.raw to it }
-        }.toMap()
-        val originPrefix = "${WorkspaceMaterialLinks.LAYERS_FOLDER}#"
-        val result = mutableMapOf<String, MutableList<MaterialItem>>()
-        for (item in document.layout.materials.items) {
-            val stem = if (item.id.startsWith(PLACED_ASSET_PREFIX)) {
-                PLACED_ASSET_PREFIX + item.id.removePrefix(PLACED_ASSET_PREFIX).substringBefore('_')
-            } else {
-                if (!item.origin.startsWith(originPrefix)) continue
-                val layerId = item.origin.removePrefix(originPrefix)
-                val assetId = byLayer[layerId] ?: continue
-                if (document.layout.layerMaterials[layerId] != item.id || layerId in document.deletedLayerIds) continue
-                val digest = WorkspaceRevisions.rasterDigest(item.raster.rgba)
-                // A fork or a material imported from elsewhere is an independent item.
-                val oldStem = StableIds.stem("mat_", item.folderId, item.name, digest, item.origin)
-                if (item.id != oldStem && stemOf(item.id) != oldStem) continue
-                placedAssetStem(assetId, item, digest)
-            }
-            result.getOrPut(stem) { arrayListOf() }.add(item)
-        }
-        return result
+        return document.withAssets(AssetPool(folders, assets)) to addedIds
     }
 
     /**
-     * [document] with its source layers added as materials in a folder named [folderName], after [fileName] unless
-     * given (its groups as subfolders), each layer linked to its own material ([WorkspaceLayout.layerMaterials]); only
-     * layers [only] names when given. The materials share the layers' pixels. [sharePlacedAssets] lets equivalent
-     * snapshots of one placed legacy asset use a single material. Placement and pixel defaults belong to each variant.
+     * Ingests [document]'s source layers into [WorkspaceDocument.assets] under [folderName] and rebinds [document.source]
+     * as an [AssetBackedSourceArt] sharing the exact same pixel buffers (zero pixel copy).
      */
-    fun addLinked(document: WorkspaceDocument, fileName: String,
-                  folderName: String = fileName.substringBeforeLast('.').ifEmpty { fileName },
-                  checkCancelled: () -> Unit = {}, only: Set<String>? = null, sharePlacedAssets: Boolean = false): WorkspaceDocument {
+    fun addLinked(
+        document: WorkspaceDocument,
+        fileName: String,
+        folderName: String = fileName.substringBeforeLast('.').ifEmpty { fileName },
+        checkCancelled: () -> Unit = {},
+        only: Set<String>? = null,
+        origin: AssetOrigin = AssetOrigin.PSD_LAYER,
+        existingLayerAssetIds: Map<String, AssetId> = document.layerAssetIds(),
+    ): WorkspaceDocument {
         val layers = document.source.layers.filter { it.raster.width > 0 && it.raster.height > 0 && (only == null || it.id.raw in only) }
         if (layers.isEmpty()) return document
-        val art = if (only == null) document.source else WorkspaceSourceArt(document.source.widthPx, document.source.heightPx, layers, document.source.groups)
-        // Entries come in the layers' order; a reference layer's material places as a reference again.
-        val entries = WorkspaceMaterialFiles.layered(art, listOf(WorkspaceMaterialFiles.name(folderName, "source")), fileName, checkCancelled)
+        val art = if (only == null) document.source
+            else io.github.psd2live.document.WorkspaceSourceArt(document.source.widthPx, document.source.heightPx, layers, document.source.groups)
+        val entries = WorkspaceMaterialFiles.layered(art, listOf(WorkspaceMaterialFiles.name(folderName, "source")), fileName, checkCancelled, origin)
             .mapIndexed { index, entry -> entry.copy(fileFolder = 0, reference = layers.getOrNull(index)?.id?.raw in document.layout.referenceLayerIds) }
-        val placedAssetIds = if (sharePlacedAssets) layers.map { (it as? WorkspaceSourceMetadata)?.sourceAssetId } else emptyList()
-        val (added, itemIds) = addEntries(document, entries, null, placedAssetIds, checkCancelled)
-        return added.copy(layout = added.layout.copy(layerMaterials = added.layout.layerMaterials + layers.map { it.id.raw }.zip(itemIds)))
+        val (added, assetIds) = addEntries(document, entries, null, checkCancelled, originOverride = origin)
+        val mapping = existingLayerAssetIds + added.layerAssetIds() + layers.map { it.id.raw }.zip(assetIds)
+        val (pool, backed) = AssetPoolBuilder.rebind(
+            source = added.source,
+            pool = added.assets,
+            layerAssetIds = mapping,
+            origin = origin,
+            folderName = folderName,
+            sourceUri = fileName,
+            referenceLayerIds = added.layout.referenceLayerIds,
+        )
+        return added.copy(source = backed, assets = pool)
     }
 
     /**
-     * [document] with [entries] (matching its present non-empty layers in order, e.g. from a Layout manifest) added
-     * as materials and linked via `layerMaterials`, preserving vector items and re-syncing pixels when rendered with
-     * the document's drawing kit.
+     * Ingests [entries] (matching [document]'s present non-empty layers in order, e.g. from a Layout manifest) into
+     * [WorkspaceDocument.assets] and binds [document.source] directly onto those [ImageAsset] entries.
      */
-    fun addLinkedEntries(document: WorkspaceDocument, entries: List<WorkspaceMaterialFiles.Entry>,
-                         checkCancelled: () -> Unit = {}): WorkspaceDocument {
+    fun addLinkedEntries(
+        document: WorkspaceDocument,
+        entries: List<WorkspaceMaterialFiles.Entry>,
+        checkCancelled: () -> Unit = {},
+    ): WorkspaceDocument {
         val layers = document.source.layers.filter { it.raster.width > 0 && it.raster.height > 0 }
         if (layers.isEmpty() || entries.isEmpty()) return document
         require(layers.size == entries.size) { "Expected ${layers.size} material entries, got ${entries.size}" }
-        val (added, itemIds) = addEntries(document, entries, null, emptyList(), checkCancelled)
-        val links = added.layout.layerMaterials + layers.map { it.id.raw }.zip(itemIds)
-        val byLayer = layers.mapIndexed { index, layer -> layer.id.raw to added.layout.materials.item(itemIds[index]) }
-            .filter { (layerId, item) -> item != null && !WorkspaceMaterialLinks.shows(layers.first { it.id.raw == layerId }.raster, item.raster) }
-            .associate { (layerId, item) -> layerId to requireNotNull(item).raster }
-        val updatedSource = if (byLayer.isEmpty()) added.source else WorkspaceSourceArt(
-            added.source.widthPx, added.source.heightPx,
-            added.source.layers.map { layer ->
-                val raster = byLayer[layer.id.raw] ?: return@map layer
-                val meta = layer as? WorkspaceSourceMetadata
-                WorkspaceSourceLayer(layer.id, layer.name, layer.groupPath, layer.kind, layer.visible, layer.order, layer.bounds,
-                    layer.opacity, layer.clipped, layer.blend, layer.channelMask, raster, meta?.sourceAssetId, meta?.sourceSpatialReferenceId,
-                    meta?.derived == true, meta?.rect, meta?.layerTransform)
-            },
-            added.source.groups,
+        val (added, assetIds) = addEntries(document, entries, null, checkCancelled)
+        val mapping = added.layerAssetIds() + layers.map { it.id.raw }.zip(assetIds)
+        val (pool, backed) = AssetPoolBuilder.rebind(
+            source = added.source,
+            pool = added.assets,
+            layerAssetIds = mapping,
+            referenceLayerIds = added.layout.referenceLayerIds,
         )
-        return added.copy(source = updatedSource, layout = added.layout.copy(layerMaterials = links))
+        return added.copy(source = backed, assets = pool)
+    }
+
+    /**
+     * Explicit `asset_make_unique` / `material_fork`: clones the shared [ImageAsset] for each layer in [layerIds]
+     * and rebinds only that layer to the newly allocated asset. Single-owner layers stay untouched; unbacked layers
+     * are ingested cleanly.
+     */
+    fun makeUnique(document: WorkspaceDocument, layerIds: Collection<String>): WorkspaceDocument {
+        val ids = layerIds.toSet()
+        if (ids.isEmpty()) return document
+        var next = document
+        for (layerId in ids) {
+            val layer = next.source.layers.singleOrNull { it.id.raw == layerId }
+                ?: throw IllegalArgumentException("Layer not found: $layerId")
+            val currentAssetId = next.assetIdOfLayer(layerId)
+            val currentAsset = currentAssetId?.let(next.assets::asset)
+            if (currentAsset == null) {
+                next = addLinked(next, LAYERS_FOLDER, LAYERS_FOLDER, only = setOf(layerId), origin = AssetOrigin.USER_IMPORT)
+                continue
+            }
+            val graph = AssetReferenceGraph.build(next)
+            val usages = graph.usagesOf(currentAsset.id)
+            if (!usages.isShared) continue
+            val isTaken = taken(next.assets)
+            val newId = AssetId(StableIds.fresh(StableIds.stem("mat_", currentAsset.id.raw, layerId)) { isTaken(it) })
+            val copy = currentAsset.copy(
+                id = newId,
+                pixels = DirectRasterPixelData(layer.raster),
+                defaultPlacement = layer.displayedRect() ?: currentAsset.defaultPlacement,
+            )
+            val nextPool = next.assets.insertAssetAfter(currentAsset.id, copy)
+            next = next.withAssets(nextPool).rebindLayerAsset(layerId, newId)
+        }
+        return next
+    }
+
+    /** Removes every unreferenced user asset from [WorkspaceDocument.assets] in one undoable edit. */
+    fun purgeUnused(document: WorkspaceDocument, model: RigPreviewModel? = null): WorkspaceDocument {
+        val unusedIds = AssetReferenceGraph.build(document, model).unusedAssets().mapTo(HashSet()) { it.id }
+        if (unusedIds.isEmpty()) return document
+        return document.withAssets(document.assets.removeAssets(unusedIds))
     }
 
     fun createFolder(document: WorkspaceDocument, name: String, parentId: String?, id: String?): WorkspaceDocument {
-        val library = document.layout.materials
-        requireFolder(library, parentId)
-        val folderId = id?.also { require(!taken(library)(it) && it.matches(Regex("[A-Za-z0-9_.:-]{1,64}"))) { "Folder id is taken or invalid: $it" } }
-            ?: StableIds.fresh(StableIds.stem("folder_", parentId, name)) { taken(library)(it) }
-        return document.withLibrary(library.copy(folders = library.folders + MaterialFolder(folderId, requireName(name), parentId)))
+        val pool = document.assets
+        requireFolder(pool, parentId)
+        val folderId = id?.also { require(!taken(pool)(it) && it.matches(Regex("[A-Za-z0-9_.:-]{1,64}"))) { "Folder id is taken or invalid: $it" } }
+            ?: StableIds.fresh(StableIds.stem("folder_", parentId, name)) { taken(pool)(it) }
+        return document.withAssets(pool.putFolder(AssetFolder(folderId, requireName(name), parentId)))
     }
 
     fun move(document: WorkspaceDocument, ids: List<String>, folderId: String?): WorkspaceDocument {
         require(ids.size in 1..1024 && ids.distinct().size == ids.size) { "Give 1..1024 distinct ids" }
-        val library = document.layout.materials
-        requireFolder(library, folderId)
+        val pool = document.assets
+        requireFolder(pool, folderId)
         ids.forEach { id ->
-            require(library.item(id) != null || library.folder(id) != null) { "Material not found: $id" }
-            if (library.folder(id) != null) require(folderId == null || folderId !in library.subtree(id)) { "A folder cannot move into itself" }
+            val asset = pool.asset(id)
+            val folder = pool.folder(id)
+            require(asset != null || folder != null) { "Material not found: $id" }
+            if (asset != null) require(!asset.isReadOnly) { "Read-only generated asset cannot be moved: $id" }
+            if (folder != null) {
+                require(!folder.systemReadOnly) { "System folder cannot be moved: ${folder.name}" }
+                require(folderId == null || folderId !in pool.subtree(id)) { "A folder cannot move into itself" }
+            }
         }
         val moving = ids.toSet()
-        return document.withLibrary(MaterialLibrary(
-            library.folders.map { if (it.id in moving) it.copy(parentId = folderId) else it },
-            library.items.map { if (it.id in moving) it.copy(folderId = folderId) else it }))
+        return document.withAssets(AssetPool(
+            folders = pool.folders.map { if (it.id in moving) it.copy(parentId = folderId) else it },
+            assets = pool.assets.map { if (it.id.raw in moving) it.copy(folderId = folderId) else it },
+        ))
     }
 
     fun rename(document: WorkspaceDocument, id: String, name: String): WorkspaceDocument {
-        val library = document.layout.materials
+        val pool = document.assets
         val trimmed = requireName(name)
-        return when {
-            library.item(id) != null -> document.withLibrary(library.copy(items = library.items.map { if (it.id == id) it.copy(name = trimmed) else it }))
-            library.folder(id) != null -> document.withLibrary(library.copy(folders = library.folders.map { if (it.id == id) it.copy(name = trimmed) else it }))
-            else -> throw IllegalArgumentException("Material not found: $id")
+        val asset = pool.asset(id)
+        if (asset != null) {
+            require(!asset.isReadOnly) { "Read-only generated asset cannot be renamed: $id" }
+            return document.withAssets(pool.updateAsset(asset.id) { it.copy(name = trimmed) })
         }
+        val folder = pool.folder(id) ?: throw IllegalArgumentException("Material not found: $id")
+        require(!folder.systemReadOnly) { "System folder cannot be renamed: ${folder.name}" }
+        return document.withAssets(pool.updateFolder(id) { it.copy(name = trimmed) })
     }
 
-    /** The layers showing [itemIds], by item. */
+    /** The present layers referencing each asset in [itemIds], mapped by raw asset ID. */
     fun references(document: WorkspaceDocument, itemIds: Set<String>): Map<String, List<String>> {
-        val present = document.source.layers.mapTo(HashSet()) { it.id.raw } - document.deletedLayerIds
-        return document.layout.layerMaterials.filter { (layer, item) -> item in itemIds && layer in present }.entries
-            .groupBy({ it.value }, { it.key }).mapValues { it.value.sorted() }
+        val graph = AssetReferenceGraph.build(document)
+        return itemIds.mapNotNull { id ->
+            val layers = graph.layersUsing(AssetId(id))
+            if (layers.isEmpty()) null else id to layers
+        }.toMap()
     }
 
-    /** [ids] - items and folders with everything in them - removed; refused while a layer shows one of the items. */
-    fun delete(document: WorkspaceDocument, ids: List<String>): WorkspaceDocument {
+    /**
+     * Deletes [ids] (assets and folders with everything inside them).
+     * - When [cascade] is false (default): refuses while any active layer or reference image uses an asset.
+     * - When [cascade] is true: atomically removes every referencing layer, reference image, and ArtMesh too.
+     */
+    fun delete(
+        document: WorkspaceDocument,
+        model: RigPreviewModel? = null,
+        ids: List<String>,
+        cascade: Boolean = false,
+    ): WorkspaceDocument {
         require(ids.size in 1..1024 && ids.distinct().size == ids.size) { "Give 1..1024 distinct ids" }
-        val library = document.layout.materials
-        val folders = HashSet<String>(); val items = HashSet<String>()
+        val pool = document.assets
+        val folders = HashSet<String>()
+        val assetIds = HashSet<AssetId>()
         for (id in ids) when {
-            library.folder(id) != null -> folders += library.subtree(id)
-            library.item(id) != null -> items += id
+            pool.folder(id) != null -> {
+                val f = pool.folder(id)!!
+                require(!f.systemReadOnly) { "System folder is read-only and cannot be deleted: ${f.name}" }
+                folders += pool.subtree(id)
+            }
+            pool.asset(id) != null -> {
+                val a = pool.asset(id)!!
+                require(!a.isReadOnly) { "Read-only generated asset cannot be deleted: $id" }
+                assetIds += a.id
+            }
             else -> throw IllegalArgumentException("Material not found: $id")
         }
-        library.items.filter { it.folderId in folders }.mapTo(items) { it.id }
-        val used = references(document, items)
-        document.layout.references.firstOrNull { it.materialId in items }?.let {
-            throw IllegalArgumentException("Reference image ${it.id} shows ${it.materialId}; remove or change it with layout_set_reference first")
+        pool.assets.filter { it.folderId in folders }.forEach { asset ->
+            require(!asset.isReadOnly) { "Read-only generated asset cannot be deleted: ${asset.id.raw}" }
+            assetIds += asset.id
         }
-        require(used.isEmpty()) {
-            "Materials in use cannot be deleted; delete these layers first: " + used.entries.joinToString("; ") { (item, layers) -> "$item by ${layers.joinToString()}" }
+        val rawIds = assetIds.mapTo(HashSet()) { it.raw }
+        val graph = AssetReferenceGraph.build(document, model)
+        val blockers = graph.deletionBlockers(assetIds)
+        if (!cascade) {
+            document.layout.references.firstOrNull { it.materialId in rawIds }?.let {
+                throw IllegalArgumentException("Reference image ${it.id} shows ${it.materialId}; remove or change it with layout_set_reference first")
+            }
+            val usageBlockers = blockers.filterValues { it.isUsed }
+            require(usageBlockers.isEmpty()) {
+                "Materials in use cannot be deleted; delete these references first: " +
+                    usageBlockers.entries.joinToString("; ") { (item, usage) ->
+                        val parts = buildList {
+                            if (usage.layerIds.isNotEmpty()) add("layers ${usage.layerIds.joinToString()}")
+                            if (usage.unlayeredDrawableIds.isNotEmpty()) add("meshes ${usage.unlayeredDrawableIds.joinToString()}")
+                            if (usage.referenceIds.isNotEmpty()) add("references ${usage.referenceIds.joinToString()}")
+                            if (usage.hdDerivedAssetIds.isNotEmpty()) add("hd derived ${usage.hdDerivedAssetIds.joinToString { it.raw }}")
+                        }
+                        "${item.raw} by ${parts.joinToString(", ")}"
+                    }
+            }
+            val remainingPool = pool.removeFolders(folders).removeAssets(assetIds)
+            val cleanedSource = pruneDeletedRecordsReferencing(document.source, assetIds, remainingPool)
+            return document.copy(source = cleanedSource, assets = remainingPool)
         }
-        // A deleted layer's link goes with the material; undoing the deletion brings both back.
-        val links = document.layout.layerMaterials.filterValues { it !in items }
-        return document.copy(layout = document.layout.copy(layerMaterials = links,
-            materials = MaterialLibrary(library.folders.filter { it.id !in folders }, library.items.filter { it.id !in items })))
+
+        // Cascade delete: delegate directly to SceneDeleteMutation.delete.
+        val targets = buildList<io.github.psd2live.application.scene.SceneDeleteTarget> {
+            for (aid in assetIds) add(io.github.psd2live.application.scene.SceneDeleteTarget.Asset(aid, cascade = true))
+            for (fid in folders) add(io.github.psd2live.application.scene.SceneDeleteTarget.AssetFolder(fid, cascade = true))
+        }
+        val res = io.github.psd2live.application.scene.SceneDeleteMutation.delete(document, document.scene, targets)
+        return res.document.withScene(res.scene)
+    }
+
+    /** Strips any remaining layer records referencing deleted [removedAssets] or [removedLayers] cleanly. */
+    private fun pruneDeletedRecordsReferencing(
+        source: io.github.psd2live.document.art.SourceArt,
+        removedAssets: Set<AssetId>,
+        remainingPool: AssetPool,
+        removedLayers: Set<String> = emptySet(),
+    ): io.github.psd2live.document.art.SourceArt {
+        if (source is AssetBackedSourceArt) {
+            val kept = source.records.filterNot { it.assetId in removedAssets || it.id.raw in removedLayers }
+            return AssetBackedSourceArt(
+                widthPx = source.widthPx,
+                heightPx = source.heightPx,
+                assets = remainingPool,
+                records = kept,
+                groups = source.groups,
+                spatialMetadataByLayerId = source.spatialMetadataByLayerId.filterKeys { id -> kept.any { it.id.raw == id } },
+            ).withNormalizedOrders()
+        }
+        if (removedLayers.isEmpty() || source.layers.none { it.id.raw in removedLayers }) return source
+        val kept = source.layers.filterNot { it.id.raw in removedLayers }
+        return WorkspaceSourceArt(
+            source.widthPx,
+            source.heightPx,
+            kept.mapIndexed { idx, layer -> WorkspaceSourceLayer.copyOf(layer, kept.lastIndex - idx) },
+            source.groups,
+        )
     }
 
     fun tag(document: WorkspaceDocument, ids: List<String>, set: List<String>?, add: List<String>, remove: List<String>): WorkspaceDocument {
@@ -343,43 +497,50 @@ internal object WorkspaceMaterialEdits {
         require(set == null || (add.isEmpty() && remove.isEmpty())) { "set replaces the tags; do not combine it with add or remove" }
         fun normalized(values: List<String>) = values.map { LayerTags.normalize(it).also(LayerTags::requireValid) }.toSet()
         val replacing = set?.let(::normalized); val adding = normalized(add); val removing = normalized(remove)
-        fun next(tags: Set<String>): Set<String> = (replacing ?: (tags - removing + adding)).also {
+        fun nextTags(tags: Set<String>): Set<String> = (replacing ?: (tags - removing + adding)).also {
             require(!(LayerTags.LEFT in it && LayerTags.RIGHT in it)) { "Tags hold left or right, not both" }
         }
-        val library = document.layout.materials
-        ids.forEach { require(library.item(it) != null || library.folder(it) != null) { "Material not found: $it" } }
+        val pool = document.assets
+        ids.forEach { require(pool.asset(it) != null || pool.folder(it) != null) { "Material not found: $it" } }
         val targets = ids.toSet()
-        return document.withLibrary(MaterialLibrary(
-            library.folders.map { if (it.id in targets) it.copy(tags = next(it.tags)) else it },
-            library.items.map { if (it.id in targets) it.copy(tags = next(it.tags)) else it }))
+        return document.withAssets(AssetPool(
+            folders = pool.folders.map { if (it.id in targets) it.copy(tags = nextTags(it.tags)) else it },
+            assets = pool.assets.map { if (it.id.raw in targets) it.copy(tags = nextTags(it.tags)) else it },
+        ))
     }
 
-    /** Items [ids] - and every item in folders among them - placed as reference layers by default ([reference] true) or not. */
+    /** Assets [ids] - and every asset in folders among them - placed as reference layers by default ([reference] true) or not. */
     fun markReference(document: WorkspaceDocument, ids: List<String>, reference: Boolean): WorkspaceDocument {
         require(ids.size in 1..1024 && ids.distinct().size == ids.size) { "Give 1..1024 distinct ids" }
-        val library = document.layout.materials
-        val folders = HashSet<String>(); val items = HashSet<String>()
+        val pool = document.assets
+        val folders = HashSet<String>(); val assetIds = HashSet<String>()
         for (id in ids) when {
-            library.folder(id) != null -> folders += library.subtree(id)
-            library.item(id) != null -> items += id
+            pool.folder(id) != null -> folders += pool.subtree(id)
+            pool.asset(id) != null -> assetIds += id
             else -> throw IllegalArgumentException("Material not found: $id")
         }
-        return document.withLibrary(library.copy(items = library.items.map {
-            if ((it.id in items || it.folderId in folders) && it.reference != reference) it.copy(reference = reference) else it
+        return document.withAssets(pool.copy(assets = pool.assets.map {
+            if ((it.id.raw in assetIds || it.folderId in folders) && it.defaultReference != reference) it.copy(defaultReference = reference) else it
         }))
     }
 
     /**
-     * Vector item [id] rendered at [width] x [height] pixels, or at [density] texture pixels per canvas unit; every
-     * layer showing it takes the new raster over its unchanged rectangle, as an image replacement does.
+     * Vector asset [id] rendered at [width] x [height] pixels, or at [density] texture pixels per canvas unit; every
+     * layer referencing it immediately reads the updated pixels from [WorkspaceDocument.assets].
      */
-    fun resolution(document: WorkspaceDocument, model: RigPreviewModel, id: String, width: Int?, height: Int?,
-                   density: Float? = null): WorkspaceDocument {
-        val library = document.layout.materials
-        val item = library.item(id) ?: throw IllegalArgumentException("Material not found: $id")
-        val recipe = document.layout.hdRasterRecipe(item)
-        val drawing = recipe?.svg ?: item.svg
-        require(drawing != null && (item.kind == MaterialKind.VECTOR || recipe != null)) { "Material has no scalable drawing: $id" }
+    fun resolution(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        id: String,
+        width: Int?,
+        height: Int?,
+        density: Float? = null,
+    ): WorkspaceDocument {
+        val pool = document.assets
+        val asset = pool.asset(id) ?: throw IllegalArgumentException("Material not found: $id")
+        val recipe = document.hdRasterRecipe(asset)
+        val drawing = recipe?.svg ?: asset.svg
+        require(drawing != null && (asset.kind == AssetKind.VECTOR || recipe != null)) { "Material has no scalable drawing: $id" }
         val explicitSize = width != null || height != null
         require(explicitSize xor (density != null)) { "Give width and height, or density, not both" }
         val (targetW, targetH) = if (explicitSize) {
@@ -397,25 +558,34 @@ internal object WorkspaceMaterialEdits {
             }
             val refs = references(document, setOf(id))[id].orEmpty()
             val rects = refs.mapNotNull { layerId -> document.source.layers.firstOrNull { it.id.raw == layerId }?.displayedRect() }
-            val spanW = rects.maxOfOrNull { it.width } ?: item.placement?.width ?: WorkspaceVectorDrawing.viewBox(drawing).width
-            val spanH = rects.maxOfOrNull { it.height } ?: item.placement?.height ?: WorkspaceVectorDrawing.viewBox(drawing).height
+            val spanW = rects.maxOfOrNull { it.width } ?: asset.defaultPlacement?.width ?: WorkspaceVectorDrawing.viewBox(drawing).width
+            val spanH = rects.maxOfOrNull { it.height } ?: asset.defaultPlacement?.height ?: WorkspaceVectorDrawing.viewBox(drawing).height
             WorkspaceVectorDrawing.clampRasterSize(spanW * d, spanH * d)
         }
-        if (item.raster.width == targetW && item.raster.height == targetH) return document
+        if (asset.width == targetW && asset.height == targetH) return document
         val guide = WorkspaceVectorDrawing.render(drawing, document.layout.drawingKit, targetW, targetH)
-        val raster = if (recipe == null) guide else HdFusion.render(recipe.track, requireNotNull(item.hdOriginal), guide)
-        var next = document.withLibrary(library.copy(items = library.items.map { if (it.id == id) it.copy(raster = raster) else it }))
-        for (layer in references(document, setOf(id))[id].orEmpty()) next = WorkspaceDocumentEdits.replaceImage(next, model, layer, raster)
+        val raster = if (recipe == null) guide else HdFusion.render(recipe.track, requireNotNull(asset.hdOriginal).decodeRaster(), guide)
+        // Update shared asset pixels directly in AssetPool.
+        val refs = references(document, setOf(id))[id].orEmpty()
+        var next = document.withAssetPixels(asset.id, DirectRasterPixelData(raster), clearVector = false)
+        for (layer in refs) next = WorkspaceGenerationEdits.replacedGenerated(next, layer)
         return next
     }
 
-    private fun placeInHierarchy(document: WorkspaceDocument, previousLayerCount: Int, model: RigPreviewModel,
-                                 parent: String?, anchor: String?, inFront: Boolean,
-                                 checkCancelled: () -> Unit): WorkspaceDocument {
+    internal fun pinGenerationForLayers(document: WorkspaceDocument, layerIds: Collection<String>): WorkspaceDocument = document
+
+    private fun placeInHierarchy(
+        document: WorkspaceDocument,
+        previousLayerCount: Int,
+        model: RigPreviewModel,
+        parent: String?,
+        anchor: String?,
+        inFront: Boolean,
+        checkCancelled: () -> Unit,
+    ): WorkspaceDocument {
         require(parent == null || model.rig.puppet.deformers.any { it.id.raw == parent }) { "Parent deformer not found: $parent" }
         val ids = document.source.layers.drop(previousLayerCount).sortedBy { it.order }.map { it.id.raw }
         val ordered = WorkspaceDrawOrderEdits.beside(document, model, anchor, ids, inFront, separateSlots = true)
-        // Reference creation bypasses the ordinary generators, including when part of a folder.
         val references = ids.filter { it in ordered.layout.referenceLayerIds }
         val classified = if (references.isEmpty()) ordered else ordered.copy(layerOverrides = ordered.layerOverrides +
             references.associateWith { LayerClassificationOverride(LayerType.PRESET, SemanticTag.UNKNOWN, Side.NONE) })
@@ -444,41 +614,45 @@ internal object WorkspaceMaterialEdits {
     }
 
     /**
-     * Material [materialId] placed on the canvas as new source layers: an item as one layer, a folder as one layer per
-     * item in it, each folder becoming a source group. The default size is the item's own placement (a PSD layer's
-     * place), else one material pixel per canvas unit fitted into the canvas; [rect] gives an item's rectangle, [at]
-     * centres the placement there. The tags of the item and of the folders above it become the layer's tags. [reference]
-     * places every layer as a reference layer, or none; null follows each item ([MaterialItem.reference]).
+     * Asset or folder [materialId] placed on the canvas as zero-pixel [SceneLayerRecord] references sharing the
+     * authoritative [ImageAsset] entries in [WorkspaceDocument.assets].
      */
-    fun place(document: WorkspaceDocument, model: RigPreviewModel, materialId: String, rect: LayerCanvasRect?, at: List<Float>?,
-              layerId: String?, reference: Boolean? = null): WorkspaceDocument {
-        val library = document.layout.materials
-        val single = library.item(materialId)
-        val folder = library.folder(materialId)
+    fun place(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        materialId: String,
+        rect: LayerCanvasRect?,
+        at: List<Float>?,
+        layerId: String?,
+        reference: Boolean? = null,
+    ): WorkspaceDocument {
+        val pool = document.assets
+        val single = pool.asset(materialId)
+        val folder = pool.folder(materialId)
         require(single != null || folder != null) { "Material not found: $materialId" }
         require(rect == null || single != null) { "rect places a single item; place a folder at a point" }
         require(layerId == null || single != null) { "layer_id names the layer of a single item" }
         val items = single?.let(::listOf) ?: run {
-            val folders = library.subtree(materialId)
-            library.items.filter { it.folderId in folders }
+            val folders = pool.subtree(materialId)
+            pool.assets.filter { it.folderId in folders }
         }
         require(items.isNotEmpty()) { "The folder holds no material: $materialId" }
         val width = document.source.widthPx.toFloat(); val height = document.source.heightPx.toFloat()
-        // A PSD layer keeps its place in the PSD, the PSD's canvas centred on this one and shrunk to fit it: the
-        // same place when both canvases are one size. A place on a canvas of unknown size is centred as a whole.
         fun fitted(cw: Float, ch: Float, r: LayerCanvasRect): LayerCanvasRect {
             if (cw == width && ch == height) return r
             val scale = minOf(1f, width / cw, height / ch)
             val dx = (width - cw * scale) / 2f; val dy = (height - ch * scale) / 2f
             return LayerCanvasRect(dx + r.left * scale, dy + r.top * scale, r.width * scale, r.height * scale)
         }
-        val unknown = items.mapNotNull { item -> item.placement?.takeIf { item.placementWidth <= 0 || item.placementHeight <= 0 } }
-        val unknownSpan = if (unknown.isEmpty()) null else LayerCanvasRect(unknown.minOf { it.left }, unknown.minOf { it.top },
-            unknown.maxOf { it.right } - unknown.minOf { it.left }, unknown.maxOf { it.bottom } - unknown.minOf { it.top })
-        fun natural(item: MaterialItem): LayerCanvasRect {
-            val place = item.placement ?: run {
-                val scale = minOf(1f, width / item.raster.width, height / item.raster.height)
-                val w = item.raster.width * scale; val h = item.raster.height * scale
+        val unknown = items.mapNotNull { item -> item.defaultPlacement?.takeIf { item.placementWidth <= 0 || item.placementHeight <= 0 } }
+        val unknownSpan = if (unknown.isEmpty()) null else LayerCanvasRect(
+            unknown.minOf { it.left }, unknown.minOf { it.top },
+            unknown.maxOf { it.right } - unknown.minOf { it.left }, unknown.maxOf { it.bottom } - unknown.minOf { it.top },
+        )
+        fun natural(item: ImageAsset): LayerCanvasRect {
+            val place = item.defaultPlacement ?: run {
+                val scale = minOf(1f, width / item.width, height / item.height)
+                val w = item.width * scale; val h = item.height * scale
                 return LayerCanvasRect((width - w) / 2f, (height - h) / 2f, w, h)
             }
             if (item.placementWidth > 0 && item.placementHeight > 0) return fitted(item.placementWidth.toFloat(), item.placementHeight.toFloat(), place)
@@ -493,25 +667,26 @@ internal object WorkspaceMaterialEdits {
             val dx = at[0] - (left + right) / 2f; val dy = at[1] - (top + bottom) / 2f
             placements.replaceAll { _, r -> LayerCanvasRect(r.left + dx, r.top + dy, r.width, r.height) }
         }
-        val source = document.source
-        val existing = HashSet<String>().apply { source.layers.mapTo(this) { it.id.raw }; addAll(document.deletedLayerIds) }
-        var minOrder = source.layers.minOfOrNull { it.order } ?: 0
-        val groups = source.groups.toMutableList()
-        val root = folder?.let { library.path(it.parentId) }.orEmpty()
-        val added = ArrayList<SourceLayer>()
-        val links = LinkedHashMap<String, String>()
+        val baseDoc = if (document.source is AssetBackedSourceArt) document else document.withIngestedAssets(AssetOrigin.USER_IMPORT)
+        val backed = baseDoc.source as AssetBackedSourceArt
+        val existing = HashSet<String>().apply { backed.records.mapTo(this) { it.id.raw } }
+        var minOrder = backed.records.minOfOrNull { it.order } ?: 0
+        val groups = backed.groups.toMutableList()
+        val root = folder?.let { baseDoc.assets.path(it.parentId) }.orEmpty()
+        val addedRecords = ArrayList<SceneLayerRecord>()
+        val addedLayerIds = LinkedHashSet<String>()
         val tags = LinkedHashMap<String, Set<String>>()
         val references = LinkedHashSet<String>()
         for (item in items) {
             val id = (if (single != null) layerId else null)?.also {
                 require(it !in existing && it.matches(Regex("[A-Za-z0-9_.:#-]{1,96}"))) { "layer_id is taken or invalid: $it" }
-            } ?: StableIds.fresh(StableIds.stem("placed_", item.id)) { it in existing }
+            } ?: StableIds.fresh(StableIds.stem("placed_", item.id.raw)) { it in existing }
             existing += id
             val place = placements.getValue(item)
             require(place.width > 0f && place.height > 0f && listOf(place.left, place.top, place.width, place.height).all(Float::isFinite)) {
-                "A placement needs a finite positive size" }
-            // A folder placed whole keeps its folders as source groups, under the canvas root.
-            val path = if (folder != null) library.path(item.folderId).drop(root.size).joinToString("/") else ""
+                "A placement needs a finite positive size"
+            }
+            val path = if (folder != null) baseDoc.assets.path(item.folderId).drop(root.size).joinToString("/") else ""
             if (path.isNotEmpty()) {
                 val parts = path.split('/')
                 for (depth in 1..parts.size) {
@@ -520,22 +695,37 @@ internal object WorkspaceMaterialEdits {
                 }
             }
             val bounds = enclosing(place)
-            added += WorkspaceSourceLayer(LayerId(id), item.name, path, SourceLayerKind.Raster, item.visible, --minOrder, bounds,
-                item.opacity, false, LayerBlend.Normal, ChannelMask.ALL, item.raster, null, null, false,
-                rect = place.takeUnless { it == LayerCanvasRect.of(bounds) })
-            links[id] = item.id
-            if (reference ?: item.reference) references += id
-            tags[id] = library.ancestry(item.folderId).flatMapTo(LinkedHashSet()) { it.tags } + item.tags
+            val isRef = reference ?: item.defaultReference
+            addedRecords += SceneLayerRecord(
+                id = LayerId(id),
+                assetId = item.id,
+                name = item.name,
+                groupPath = path,
+                kind = SourceLayerKind.Raster,
+                visible = item.visible,
+                order = --minOrder,
+                bounds = bounds,
+                opacity = item.opacity,
+                clipped = false,
+                blend = LayerBlend.Normal,
+                channelMask = ChannelMask.ALL,
+                rect = place.takeUnless { it == LayerCanvasRect.of(bounds) },
+                role = if (isRef) SceneLayerRole.REFERENCE_IN_STACK else SceneLayerRole.MODEL,
+            )
+            addedLayerIds += id
+            if (isRef) references += id
+            tags[id] = baseDoc.assets.ancestry(item.folderId).flatMapTo(LinkedHashSet()) { it.tags } + item.tags
         }
-        // Placed last, they paint over every layer already there.
-        val art = WorkspaceSourceArt(source.widthPx, source.heightPx, source.layers + added, groups)
-        val generation = document.layout.generation
-        var next = document.copy(source = art, layerVisibility = document.layerVisibility,
-            layout = document.layout.copy(layerMaterials = document.layout.layerMaterials + links,
-                // A reference layer never waits for a generation: none reads it.
-                generation = if (generation.generated) generation.copy(pendingLayerIds = generation.pendingLayerIds + (links.keys - references)) else generation,
-                referenceLayerIds = document.layout.referenceLayerIds + references))
-        // The tags the item and its folders carry: semantic words classify the layer, the rest stay as the user's tags.
+        val nextSource = backed.withAppendedRecords(addedRecords, baseDoc.assets, groups)
+        val generation = baseDoc.layout.generation
+        var next = baseDoc.copy(
+            source = nextSource,
+            layerVisibility = baseDoc.layerVisibility,
+            layout = baseDoc.layout.copy(
+                generation = if (generation.generated) generation.copy(pendingLayerIds = generation.pendingLayerIds + (addedLayerIds - references)) else generation,
+                referenceLayerIds = baseDoc.layout.referenceLayerIds + references,
+            ),
+        )
         for ((id, set) in tags) {
             if (set.isEmpty()) continue
             val resolution = LayerTags.resolve(set)
@@ -549,11 +739,6 @@ internal object WorkspaceMaterialEdits {
     private fun WorkspaceDocument.withReferences(references: List<LayoutReference>) =
         if (references == layout.references) this else copy(layout = layout.copy(references = references))
 
-    /**
-     * A reference image set, changed or cleared ([LayoutReference]): the one `id` names, else the first, made when
-     * there is none; material_id null removes it. A new material without a rect is fitted into the canvas and
-     * centred, scaled up or down; omitted fields keep their values.
-     */
     fun reference(document: WorkspaceDocument, request: JsonObject): WorkspaceDocument {
         val references = document.layout.references
         val id = request["id"]?.jsonPrimitive?.content
@@ -564,7 +749,6 @@ internal object WorkspaceMaterialEdits {
         return document.withReferences(if (current == null) references + next else references.map { if (it === current) next else it })
     }
 
-    /** A further reference image, on top of the others (`layout_add_reference`). */
     fun addReference(document: WorkspaceDocument, request: JsonObject): WorkspaceDocument {
         val references = document.layout.references
         val material = requireNotNull(request["material_id"]?.takeUnless { it is JsonNull }) { "Give material_id" }.jsonPrimitive.content
@@ -574,7 +758,6 @@ internal object WorkspaceMaterialEdits {
         return document.withReferences(references + referenceFrom(document, null, request, id))
     }
 
-    /** Reference image [id] moved to [index] in the drawing order (`layout_order_reference`). */
     fun orderReference(document: WorkspaceDocument, id: String, index: Int): WorkspaceDocument {
         val references = document.layout.references
         val moving = references.firstOrNull { it.id == id } ?: throw IllegalArgumentException("Reference image not found: $id")
@@ -585,13 +768,13 @@ internal object WorkspaceMaterialEdits {
     private fun referenceFrom(document: WorkspaceDocument, current: LayoutReference?, request: JsonObject, id: String): LayoutReference {
         val materialId = request["material_id"]?.jsonPrimitive?.content ?: current?.materialId
             ?: throw IllegalArgumentException("No reference is set; give material_id")
-        val item = document.layout.materials.item(materialId) ?: throw IllegalArgumentException("Material item not found: $materialId")
+        val item = document.assets.asset(materialId) ?: throw IllegalArgumentException("Material item not found: $materialId")
         val width = document.source.widthPx.toFloat(); val height = document.source.heightPx.toFloat()
         val rect = request["rect"]?.jsonObject?.let(::rect)
             ?: current?.rect?.takeIf { current.materialId == materialId }
             ?: run {
-                val scale = minOf(width / item.raster.width, height / item.raster.height)
-                val w = item.raster.width * scale; val h = item.raster.height * scale
+                val scale = minOf(width / item.width, height / item.height)
+                val w = item.width * scale; val h = item.height * scale
                 LayerCanvasRect((width - w) / 2f, (height - h) / 2f, w, h)
             }
         require(rect.width > 0f && rect.height > 0f && listOf(rect.left, rect.top, rect.width, rect.height).all(Float::isFinite)) { "rect needs a finite positive size" }
@@ -601,36 +784,39 @@ internal object WorkspaceMaterialEdits {
         require(rotation.isFinite()) { "rotation must be finite" }
         val pins = WorkspaceLayoutEdits.requestedPoints(request) ?: current?.pins.orEmpty()
         require(pins.size <= WorkspaceLayoutEdits.MAX_POINTS && pins.all { point -> point.size <= WorkspaceLayoutEdits.MAX_PINNED && point.values.all(Float::isFinite) }) {
-            "pins hold at most ${WorkspaceLayoutEdits.MAX_POINTS} points of at most ${WorkspaceLayoutEdits.MAX_PINNED} finite values" }
+            "pins hold at most ${WorkspaceLayoutEdits.MAX_POINTS} points of at most ${WorkspaceLayoutEdits.MAX_PINNED} finite values"
+        }
         return LayoutReference(materialId, rect, opacity, request["visible"]?.jsonPrimitive?.boolean ?: current?.visible ?: true, id,
             ((rotation % 360f) + 360f) % 360f, request["locked"]?.jsonPrimitive?.boolean ?: current?.locked ?: false,
             request["under"]?.jsonPrimitive?.boolean ?: current?.under ?: false, pins)
     }
 
-    /**
-     * A new item holding the pixels of [rect] (the item's pixels) or of [canvasRect] (canvas units, through where the
-     * item sits as the reference image, else its own placement on this canvas) of item [id], losslessly. The new
-     * item's placement is where those pixels sit on the canvas, so placing it lands on the reference.
-     */
-    fun crop(document: WorkspaceDocument, id: String, rect: LayerCanvasRect?, canvasRect: LayerCanvasRect?, name: String?, newId: String?,
-             folderId: String?, folderGiven: Boolean): WorkspaceDocument {
-        val library = document.layout.materials
-        val item = library.item(id) ?: throw IllegalArgumentException("Material item not found: $id")
+    fun crop(
+        document: WorkspaceDocument,
+        id: String,
+        rect: LayerCanvasRect?,
+        canvasRect: LayerCanvasRect?,
+        name: String?,
+        newId: String?,
+        folderId: String?,
+        folderGiven: Boolean,
+    ): WorkspaceDocument {
+        val pool = document.assets
+        val item = pool.asset(id) ?: throw IllegalArgumentException("Material item not found: $id")
         require((rect == null) != (canvasRect == null)) { "Give rect (material pixels) or canvas_rect (canvas units), not both" }
         val canvasW = document.source.widthPx; val canvasH = document.source.heightPx
-        // Where the item's pixels sit on this canvas: the reference rectangle, else its own placement made for this canvas.
         val sits = document.layout.references.firstOrNull { it.materialId == id && it.rotation == 0f }?.rect
-            ?: item.placement?.takeIf { item.placementWidth == canvasW && item.placementHeight == canvasH }
-        val sx = sits?.let { it.width / item.raster.width }; val sy = sits?.let { it.height / item.raster.height }
+            ?: item.defaultPlacement?.takeIf { item.placementWidth == canvasW && item.placementHeight == canvasH }
+        val sx = sits?.let { it.width / item.width }; val sy = sits?.let { it.height / item.height }
         val pixels = rect ?: run {
             val on = requireNotNull(sits) { "canvas_rect needs the item to be the reference image or placed on this canvas; give rect in its pixels" }
             val c = requireNotNull(canvasRect)
             LayerCanvasRect((c.left - on.left) / sx!!, (c.top - on.top) / sy!!, c.width / sx, c.height / sy)
         }
-        val left = floor(pixels.left.toDouble()).toInt().coerceIn(0, item.raster.width - 1)
-        val top = floor(pixels.top.toDouble()).toInt().coerceIn(0, item.raster.height - 1)
-        val right = ceil(pixels.right.toDouble() - 1e-4).toInt().coerceIn(left + 1, item.raster.width)
-        val bottom = ceil(pixels.bottom.toDouble() - 1e-4).toInt().coerceIn(top + 1, item.raster.height)
+        val left = floor(pixels.left.toDouble()).toInt().coerceIn(0, item.width - 1)
+        val top = floor(pixels.top.toDouble()).toInt().coerceIn(0, item.height - 1)
+        val right = ceil(pixels.right.toDouble() - 1e-4).toInt().coerceIn(left + 1, item.width)
+        val bottom = ceil(pixels.bottom.toDouble() - 1e-4).toInt().coerceIn(top + 1, item.height)
         val w = right - left; val h = bottom - top
         val source = item.raster
         val rgba = ByteArray(w * h * 4)
@@ -638,14 +824,27 @@ internal object WorkspaceMaterialEdits {
         val raster = LayerRaster(w, h, rgba)
         val placement = sits?.let { LayerCanvasRect(it.left + left * sx!!, it.top + top * sy!!, w * sx, h * sy) }
         val folder = if (folderGiven) folderId else item.folderId
-        requireFolder(library, folder)
+        requireFolder(pool, folder)
         val itemName = requireName(name ?: "${item.name} ${left},${top} ${w}x${h}")
-        val taken = taken(library)
-        val itemId = newId?.also { require(!taken(it) && it.matches(Regex("[A-Za-z0-9_.:-]{1,64}"))) { "new_id is taken or invalid: $it" } }
-            ?: StableIds.fresh(StableIds.stem("mat_", id, left, top, w, h)) { taken(it) }
-        val cropped = MaterialItem(itemId, itemName, folder, MaterialKind.BITMAP, raster, placement, tags = item.tags,
-            origin = "crop:$id#$left,$top,$w,$h", placementWidth = if (placement != null) canvasW else 0, placementHeight = if (placement != null) canvasH else 0)
-        return document.withLibrary(library.copy(items = library.items + cropped))
+        val isTaken = taken(pool)
+        val itemId = AssetId(
+            newId?.also { require(!isTaken(it) && it.matches(Regex("[A-Za-z0-9_.:-]{1,64}"))) { "new_id is taken or invalid: $it" } }
+                ?: StableIds.fresh(StableIds.stem("mat_", id, left, top, w, h)) { isTaken(it) },
+        )
+        val cropped = ImageAsset(
+            id = itemId,
+            name = itemName,
+            folderId = folder,
+            kind = AssetKind.BITMAP,
+            origin = AssetOrigin.USER_IMPORT,
+            pixels = DirectRasterPixelData(raster),
+            defaultPlacement = placement,
+            placementWidth = if (placement != null) canvasW else 0,
+            placementHeight = if (placement != null) canvasH else 0,
+            tags = item.tags,
+            sourceUri = "crop:$id#$left,$top,$w,$h",
+        )
+        return document.withAssets(pool.putAsset(cropped))
     }
 
     /** The integer bounds enclosing [rect]. */

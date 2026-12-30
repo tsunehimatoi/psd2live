@@ -32,11 +32,29 @@ internal object WorkspaceLayerTransform {
         val meshes = puppet.drawables.filter { model.rig.ownLayerIdByDrawableId[it.id.raw] == layerId && it.mesh != null }
         require(meshes.isNotEmpty()) { "Layer $layerId has no mesh to transform" }
         val edits = meshes.map { drawable -> moved(puppet, drawable.id.raw, delta) }
-        val transformed = (WorkspaceSourceLayer.copyOf(layer, layer.order) as WorkspaceSourceLayer)
-            .copy(layerTransform = delta.after(layer.transform).takeUnless { it.isIdentity })
-        val source = WorkspaceSourceArt(document.source.widthPx, document.source.heightPx,
-            document.source.layers.map { if (it.id.raw == layerId) transformed else it }, document.source.groups)
-        return WorkspaceDocumentEdits.journal(document.copy(source = source), model, JsonArray(edits))
+        val nextTransform = delta.after(layer.transform).takeUnless { it.isIdentity }
+        val source = when (val src = document.source) {
+            is io.github.psd2live.document.asset.AssetBackedSourceArt ->
+                src.updateRecord(layerId) { it.copy(layerTransform = nextTransform) }
+            else -> {
+                val transformed = (WorkspaceSourceLayer.copyOf(layer, layer.order) as WorkspaceSourceLayer)
+                    .copy(layerTransform = nextTransform)
+                WorkspaceSourceArt(document.source.widthPx, document.source.heightPx,
+                    document.source.layers.map { if (it.id.raw == layerId) transformed else it }, document.source.groups)
+            }
+        }
+        val movedDoc = document.copy(source = source)
+        if (movedDoc.scene.meshes.isNotEmpty()) {
+            var nextScene = movedDoc.scene
+            for (edit in edits) {
+                val meshId = edit.getValue("id").jsonPrimitive.content
+                if (nextScene.mesh(meshId) == null) continue
+                val pts = edit.getValue("points").jsonArray.map { it.jsonPrimitive.float }.toFloatArray()
+                nextScene = io.github.psd2live.core.scene.SceneMutations.editMeshVertices(nextScene, meshId, pts)
+            }
+            return movedDoc.withScene(nextScene)
+        }
+        return WorkspaceDocumentEdits.journal(movedDoc, model, JsonArray(edits))
     }
 
     /** The Select-mode edit that takes [id]'s rest geometry through [delta] on the canvas. */

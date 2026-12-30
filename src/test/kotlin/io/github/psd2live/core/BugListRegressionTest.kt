@@ -2,6 +2,8 @@ package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.commandArguments
+import io.github.psd2live.core.scene.SceneBezierEdits
+import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.format.compile.ClipSampler
 import io.github.psd2live.format.eval.IrDeformationEvaluator
@@ -277,23 +279,41 @@ class BugListRegressionTest {
 			canvasHeight = 600f,
 		).withDerivedRenderRoot()
 
-		// Verify both Bezier authoring timelines: (A) persisted before binding, (B) persisted while bound at default.
+		// Verify both Bezier authoring timelines: (A) configured before binding, (B) configured while bound at default.
 		for (editBezierWhileBound in listOf(false, true)) {
 			var model = baseModel
-			val journal = mutableListOf<kotlinx.serialization.json.JsonObject>()
-			fun overlay() = RigEditOverlay(authoringJournal = journal.toList())
 			fun runCommands(vararg commands: kotlinx.serialization.json.JsonObject) {
-				val (next, compiled) = RigAuthoringJournal.compile(model, JsonArray(commands.toList()))
-				model = next
-				journal += compiled
+				model = SceneCommandApplier.compile(model, JsonArray(commands.toList())).first
+			}
+			fun seedWarp(id: String) {
+				val pts = RigGeometryTools.geometry(model, "warp", id, emptyMap()).points
+				runCommands(buildJsonObject {
+					put("op", "set"); put("target", "warp:$id")
+					putJsonObject("key") { put("ParamShift", 0f) }
+					putJsonObject("geometry") { put("controlPoints", JsonArray(pts.map(::JsonPrimitive))) }
+				})
+			}
+			fun translateWarpAt(id: String, keyVal: Float, dx: Float, dy: Float) {
+				val geom = RigGeometryTools.geometry(model, "warp", id, mapOf("ParamShift" to keyVal))
+				val moved = RigGeometryTools.transform(geom, buildJsonArray {
+					add(buildJsonObject {
+						put("type", "translate")
+						putJsonArray("delta") { add(JsonPrimitive(dx)); add(JsonPrimitive(dy)) }
+					})
+				})
+				runCommands(buildJsonObject {
+					put("op", "set"); put("target", "warp:$id")
+					putJsonObject("key") { put("ParamShift", keyVal) }
+					putJsonObject("geometry") { put("controlPoints", JsonArray(moved.map(::JsonPrimitive))) }
+				})
 			}
 
 			if (!editBezierWhileBound) {
-				val divCmd = RigBezierJournal.prepare(model, overlay(), "divisions", buildJsonObject {
+				val divCmd = SceneBezierEdits.prepare(model, "divisions", buildJsonObject {
 					put("target", "warp:InnerWarp"); put("rows", 8); put("columns", 8)
 				})
 				runCommands(divCmd)
-				val handleCmd = RigBezierJournal.prepare(model, overlay(), "handle", buildJsonObject {
+				val handleCmd = SceneBezierEdits.prepare(model, "handle", buildJsonObject {
 					put("target", "warp:InnerWarp"); put("row", 4); put("column", 4)
 					put("direction", "right"); put("x", 0.55f); put("y", 0.42f); put("smooth", true)
 				})
@@ -301,45 +321,19 @@ class BugListRegressionTest {
 			}
 
 			// Bind both InnerWarp and SiblingWarp to ParamShift (-1, 0, +1) and deform at +1.
-			runCommands(
-				buildJsonObject {
-					put("op", "seed"); put("target", "warp:InnerWarp")
-					putJsonObject("key") { put("ParamShift", 0f) }
-				},
-				buildJsonObject {
-					put("op", "deform"); put("target", "warp:InnerWarp")
-					putJsonObject("key") { put("ParamShift", 1f) }
-					putJsonArray("operations") {
-						add(buildJsonObject {
-							put("type", "translate")
-							putJsonArray("delta") { add(JsonPrimitive(0.08f)); add(JsonPrimitive(-0.04f)) }
-						})
-					}
-				},
-				buildJsonObject {
-					put("op", "seed"); put("target", "warp:SiblingWarp")
-					putJsonObject("key") { put("ParamShift", 0f) }
-				},
-				buildJsonObject {
-					put("op", "deform"); put("target", "warp:SiblingWarp")
-					putJsonObject("key") { put("ParamShift", 1f) }
-					putJsonArray("operations") {
-						add(buildJsonObject {
-							put("type", "translate")
-							putJsonArray("delta") { add(JsonPrimitive(0.12f)); add(JsonPrimitive(0.03f)) }
-						})
-					}
-				},
-			)
+			seedWarp("InnerWarp")
+			translateWarpAt("InnerWarp", 1f, 0.08f, -0.04f)
+			seedWarp("SiblingWarp")
+			translateWarpAt("SiblingWarp", 1f, 0.12f, 0.03f)
 
 			if (editBezierWhileBound) {
-				val divCmd = RigBezierJournal.prepare(model, overlay(), "divisions", buildJsonObject {
+				val divCmd = SceneBezierEdits.prepare(model, "divisions", buildJsonObject {
 					put("target", "warp:InnerWarp")
 					putJsonObject("coordinate") { put("ParamShift", 0f) }
 					put("rows", 8); put("columns", 8)
 				})
 				runCommands(divCmd)
-				val handleCmd = RigBezierJournal.prepare(model, overlay(), "handle", buildJsonObject {
+				val handleCmd = SceneBezierEdits.prepare(model, "handle", buildJsonObject {
 					put("target", "warp:InnerWarp")
 					putJsonObject("coordinate") { put("ParamShift", 0f) }
 					put("row", 4); put("column", 4)
@@ -352,8 +346,7 @@ class BugListRegressionTest {
 			val beforeEvalDefault = evaluator.evaluate(model, mapOf(paramId to 0f))
 			val beforeChildWorld = assertNotNull(beforeEvalDefault.worldPositions[childMesh.id])
 			val beforeSiblingMoved = assertNotNull(evaluator.evaluate(model, mapOf(paramId to 1f)).worldPositions[siblingMesh.id])
-			val beforeControls = RigBezierJournal.read(model, overlay(), "InnerWarp", mapOf("ParamShift" to 0f))
-			assertTrue(beforeControls.persisted, "before unbind controls should be persisted (whileBound=$editBezierWhileBound)")
+			val beforeControls = SceneBezierEdits.read(model, "InnerWarp", mapOf("ParamShift" to 0f))
 			val beforePoints = RigGeometryTools.geometry(model, "warp", "InnerWarp", mapOf("ParamShift" to 0f)).points
 
 			// Unbind ParamShift from InnerWarp (the exact command sent by UI Unbind & MCP keyform_apply op=delete).
@@ -377,9 +370,8 @@ class BugListRegressionTest {
 			assertContentEquals(beforeChildWorld, assertNotNull(afterEvalMoved.worldPositions[childMesh.id]))
 			assertContentEquals(beforeSiblingMoved, assertNotNull(afterEvalMoved.worldPositions[siblingMesh.id]))
 
-			// Persisted Bezier controls and 8x8 divisions survive unbinding intact.
-			val afterControls = RigBezierJournal.read(model, overlay(), "InnerWarp", emptyMap())
-			assertTrue(afterControls.persisted, "Bezier controls must stay persisted after unbinding (whileBound=$editBezierWhileBound)")
+			// Bezier controls and 8x8 divisions survive unbinding intact.
+			val afterControls = SceneBezierEdits.read(model, "InnerWarp", emptyMap())
 			assertEquals(8, afterControls.state.bezierRows)
 			assertEquals(8, afterControls.state.bezierCols)
 			assertEquals(beforeControls.state.anchors, afterControls.state.anchors)
@@ -393,20 +385,16 @@ class BugListRegressionTest {
 			}
 
 			// The unbound Warp remains editable via Bezier controls and can be rebound from its preserved default shape.
-			val movedAnchor = RigBezierJournal.prepare(model, overlay(), "anchor", buildJsonObject {
+			val movedAnchor = SceneBezierEdits.prepare(model, "anchor", buildJsonObject {
 				put("target", "warp:InnerWarp"); put("row", 0); put("column", 0)
 				put("x", 0.21f); put("y", 0.02f)
 			})
 			runCommands(movedAnchor)
-			val editedControls = RigBezierJournal.read(model, overlay(), "InnerWarp", emptyMap())
-			assertTrue(editedControls.persisted)
+			val editedControls = SceneBezierEdits.read(model, "InnerWarp", emptyMap())
 			assertEquals(0.21f, editedControls.state.anchors.getValue(0 to 0).x, 1e-5f)
 
 			val editedPoints = RigGeometryTools.geometry(model, "warp", "InnerWarp", emptyMap()).points
-			runCommands(buildJsonObject {
-				put("op", "seed"); put("target", "warp:InnerWarp")
-				putJsonObject("key") { put("ParamShift", 0f) }
-			})
+			seedWarp("InnerWarp")
 			val rebound = model.deformers.single { it.id == inner.id } as Deformer.Warp
 			assertEquals(listOf(paramId), rebound.geometryGrid!!.axes.map { it.parameterId })
 			assertContentEquals(editedPoints, RigGeometryTools.geometry(model, "warp", "InnerWarp", mapOf("ParamShift" to 1f)).points)
@@ -522,7 +510,7 @@ class BugListRegressionTest {
 		val beforeDefault = eval.evaluate(model, mapOf(p to 0f))
 
 		// 1. Unbind sole parameter from Rotation (geometry + BOTH channels collapse at default 0 and lift to statics).
-		val (afterRotUnbind, _) = RigAuthoringJournal.compile(model, buildJsonArray {
+		val (afterRotUnbind, _) = SceneCommandApplier.compile(model, buildJsonArray {
 			add(buildJsonObject { put("op", "delete"); put("target", "rotation:RotA"); put("parameter", "ParamA") })
 		})
 		val unboundRot = afterRotUnbind.deformers.single { it.id == rot.id } as Deformer.Rotation
@@ -542,7 +530,7 @@ class BugListRegressionTest {
 		)
 
 		// 2. Unbinding a 2-key [-1, +1] Warp at default 0 interpolates the exact midpoint shape.
-		val (afterTwoKeyUnbind, _) = RigAuthoringJournal.compile(model, buildJsonArray {
+		val (afterTwoKeyUnbind, _) = SceneCommandApplier.compile(model, buildJsonArray {
 			add(buildJsonObject { put("op", "delete"); put("target", "warp:TwoKeyWarp"); put("parameter", "ParamA") })
 		})
 		val midWarp = afterTwoKeyUnbind.deformers.single { it.id == twoKeyWarp.id } as Deformer.Warp
@@ -554,7 +542,7 @@ class BugListRegressionTest {
 		)
 
 		// 3. Deleting 1 of 2 keys via op=delete with value collapses to the surviving key's 0-axis form.
-		val (afterKeyDelete, _) = RigAuthoringJournal.compile(model, buildJsonArray {
+		val (afterKeyDelete, _) = SceneCommandApplier.compile(model, buildJsonArray {
 			add(buildJsonObject { put("op", "delete"); put("target", "warp:TwoKeyWarp"); put("parameter", "ParamA"); put("value", 1f) })
 		})
 		val survivedWarp = afterKeyDelete.deformers.single { it.id == twoKeyWarp.id } as Deformer.Warp

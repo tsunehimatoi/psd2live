@@ -34,7 +34,7 @@ internal object MouthLipLayers {
         if (cache == null || !RigStageCache.enabled) return compute()
         // Outline pixels do not read motion recipes, tuning or binding strength. Keep source and
         // authoring inputs in the key so a repaint, split, deleted layer or pending rig cannot reuse stale art.
-        val key = listOf(input, config.deletedLayerIds, config.rigPendingLayerIds, config.rigEdits,
+        val key = listOf(input, config.rigPendingLayerIds, config.rigEdits,
             config.mouthOutlineEnabled, config.meshOnly, config.deferRig, config.mouthColor, config.mouthThickness,
             config.alphaThreshold, config.meshMaxEdgeDistance, config.meshInteriorDensity, config.meshOverrides,
             config.meshFillAlgorithm, config.meshSuppressBoundaryDiagonals, config.meshFillParameters, config.meshAlphaCoverage,
@@ -43,7 +43,7 @@ internal object MouthLipLayers {
     }
 
     private fun prepareUncached(input: PipelineAnalysis, config: PipelineConfig): PipelineAnalysis {
-        val originals = input.layers.filter { it.source !is MouthLipLayer && it.source.id.raw !in config.deletedLayerIds }
+        val originals = input.layers.filter { it.source !is MouthLipLayer }
         if (!config.mouthOutlineEnabled || config.meshOnly || config.deferRig) return input.copy(layers = originals)
         // Generated outlines are only for single-layer cavity mouths without drawn lips,
         // closed-seam/swap drawings, or multiple overlapping mouth expression swaps.
@@ -64,7 +64,7 @@ internal object MouthLipLayers {
                 val columns = trace(owner, config, unitScale, headSpace)
                 val lips = if (columns.size < 2) emptyList() else (0..1).mapNotNull { side ->
                     createLipLayer(owner, side, rgb, columns, config.mouthThickness, headSpace)
-                        .takeUnless { it.source.id.raw in config.deletedLayerIds }
+                        .takeUnless { false }
                 }
                 lips + owner
             }

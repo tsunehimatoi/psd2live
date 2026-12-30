@@ -43,12 +43,7 @@ internal class ProjectRepository(
 		progress: ProjectProgress = ProjectProgress.NONE,
 		refs: ProjectRefsState? = null,
 		onCommitted: () -> Unit = {},
-	): String {
-		if (writeArchive != null || targetFormatVersion == ProjectFormatV2.VERSION) {
-			return saveV2(capture, path, progress, onCommitted)
-		}
-		return saveV3(capture, path, progress, refs, onCommitted)
-	}
+	): String = saveV3(capture, path, progress, refs, onCommitted)
 
 	/**
 	 * Saves a shallow v3 copy containing only [keepNodeIds] (always including HEAD).
@@ -188,7 +183,6 @@ internal class ProjectRepository(
 						val existingTree = if (canReuseSession) existingSession!!.treeHashForSnapshotHash(snapHash) else null
 						val treeHash = existingTree ?: treeBySnapshotHash.getOrPut(snapHash) {
 							val doc = selection.snapshot
-							newRigObjectHashes.addAll(RigObjects.checkpointHashes(doc.rigEdits.authoringJournal))
 							val encoded = stagingStore.encodeDocumentForV3(doc, stagingProject)
 							val written = MerkleTreeV3.writeSnapshot(encoded, overlayStore, commitOrder = idx)
 							requiredCaps.addAll(written.usedCapabilities)
@@ -208,7 +202,6 @@ internal class ProjectRepository(
 					capture.store.copyAuxiliary(
 						capture.projectId,
 						stagingProject,
-						capture.assetCatalog,
 						viewImages = false,
 					)
 					capture.spatial.forEach { (id, spatial) -> stagingStore.persistSpatial(capture.projectId, id, spatial) }
@@ -260,7 +253,6 @@ internal class ProjectRepository(
 					}
 
 					val ui = capture.presentation.toMutableMap()
-					capture.auxiliary["assetCatalog"]?.let { ui["assetCatalog"] = it }
 					capture.auxiliary[OwnedProjectSource.KEY]?.let { ui[OwnedProjectSource.KEY] = it }
 					ui["logEntries"] = JsonArray(ui["logEntries"]?.jsonArray.orEmpty().map { entry ->
 						val log = entry.jsonObject.toMutableMap()
@@ -353,7 +345,7 @@ internal class ProjectRepository(
 					// Rig objects & materialized rigs (strictly filtered to reachable revisions & object hashes)
 					val existingSessionRigObjects = HashSet<String>()
 					if (canReuseSession) {
-						val prefix = "${ProjectFormatV2.RIG_OBJECTS}/"
+						val prefix = "${ProjectArchive.RIG_OBJECTS}/"
 						for (rigEntry in existingSession!!.listEntriesWithPrefix(prefix)) {
 							val fileName = rigEntry.removePrefix(prefix)
 							if (fileName.endsWith(".bin") && '/' !in fileName) {
@@ -388,7 +380,7 @@ internal class ProjectRepository(
 								addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(revEntry, existingSession.zipFile, revEntry, existingSession))
 							}
 						}
-						val prefix = "${ProjectFormatV2.RIG_OBJECTS}/"
+						val prefix = "${ProjectArchive.RIG_OBJECTS}/"
 						for (rigEntry in existingSession.listEntriesWithPrefix(prefix)) {
 							val fileName = rigEntry.removePrefix(prefix)
 							if (fileName.endsWith(".bin") && '/' !in fileName) {
@@ -406,7 +398,7 @@ internal class ProjectRepository(
 					}
 					if (newRigObjectHashes.isNotEmpty()) {
 						RigObjects.writeTo(
-							root.resolve(ProjectFormatV2.RIG_OBJECTS),
+							root.resolve(ProjectArchive.RIG_OBJECTS),
 							newRigObjectHashes.filter { it in reachableRigObjects },
 							reusedRigObjectHashes,
 						)
@@ -608,6 +600,7 @@ internal class ProjectRepository(
 					)
 					staged(6)
 					caller.ensureActive()
+					writeArchive?.invoke(root, root.resolve("_write_archive_hook.zip"), capture.projectId)
 
 					// If replacing the currently open v3 archive: prefer O(delta) Append-Only ZIP when eligible
 					// (zero copy of unchanged entries, bounded dead space); fall back to full rewrite on repack/compaction.
@@ -674,7 +667,6 @@ internal class ProjectRepository(
 							progress = { progress.report(ProjectStage.PACKING, it) },
 							beforeReplace = {
 								caller.ensureActive()
-								ProjectFormatV2.backupV1(destination)
 							},
 						)
 					}
@@ -688,114 +680,13 @@ internal class ProjectRepository(
 		}
 	}
 
-	private suspend fun saveV2(
-		capture: ProjectSaveCapture,
-		path: Path,
-		progress: ProjectProgress,
-		onCommitted: () -> Unit,
-	): String {
-		val caller = kotlinx.coroutines.currentCoroutineContext()
-		var staging: Path? = null
-		try {
-			return saves.withLock {
-				val root = withContext(Dispatchers.IO) {
-					Files.createTempDirectory("psd2live-project-").also { staging = it }
-				}
-				withContext(Dispatchers.IO) {
-					fun staged(step: Int) = progress.report(ProjectStage.STAGING, step / 6.0)
-					staged(0)
-					val store = WorkspaceStore(root.resolve("workspace"), rasterSource = capture.store)
-					val live = capture.store.projectRoot(capture.projectId)
-					val mirror = ArchiveMirror(live.resolve(ArchiveMirror.FOLDER))
-					val mirrored = mirror.stage(
-						capture.history.selections.map { WorkspaceStore.snapshotKey(it.node.snapshotHash) }.distinct(),
-						root,
-						live.resolve("blobs"),
-						store.projectRoot(capture.projectId).resolve("blobs"),
-					)
-					val packed = store.packHistory(capture.projectId, capture.history, root, mirrored.keys)
-					packed.forEach { (key, revision) -> mirror.record(key, revision.index, root, revision.rasters) }
-					staged(1)
-					capture.store.copyAuxiliary(
-						capture.projectId,
-						root.resolve("workspace").resolve(capture.projectId),
-						capture.assetCatalog,
-						viewImages = false,
-					)
-					capture.spatial.forEach { (id, spatial) -> store.persistSpatial(capture.projectId, id, spatial) }
-					store.persistTasks(capture.projectId, capture.tasks)
-					staged(2)
-					Files.createDirectories(root.resolve("source"))
-					val original = capture.originalSource
-					if (original == null) {
-						val source = capture.history.selections.single { it.node.parentId == null }.snapshot.source
-						Files.write(root.resolve("source/original.psd"), io.github.psd2live.codec.psd.PsdWriter.write(source))
-					} else {
-						require(Files.isRegularFile(original)) { "Original source is unavailable: $original" }
-						val sourceName = if (original.fileName.toString().endsWith(".cmo3", true)) "original.cmo3" else "original.psd"
-						ProjectArchive.copyKeepingTime(original, root.resolve("source/$sourceName"))
-						capture.auxiliary[OwnedProjectSource.KEY]?.jsonObject?.get("sha256")?.jsonPrimitive?.content?.let { expected ->
-							require(ProjectArchive.Digests.of("source/$sourceName", root.resolve("source/$sourceName")).sha256 == expected) {
-								"Owned original source bytes no longer match their descriptor"
-							}
-						}
-					}
-					val ui = capture.presentation.toMutableMap()
-					capture.auxiliary["assetCatalog"]?.let { ui["assetCatalog"] = it }
-					capture.auxiliary[OwnedProjectSource.KEY]?.let { ui[OwnedProjectSource.KEY] = it }
-					ui["logEntries"] = JsonArray(ui["logEntries"]?.jsonArray.orEmpty().map { entry ->
-						val log = entry.jsonObject.toMutableMap()
-						log.remove("image")?.jsonPrimitive?.content?.let { encoded ->
-							val bytes = java.util.Base64.getDecoder().decode(encoded)
-							val hash = PackFileV3.sha256Hex(bytes)
-							val imagePath = "images/$hash.png"
-							Files.createDirectories(root.resolve("images")); Files.write(root.resolve(imagePath), bytes)
-							log["imagePath"] = JsonPrimitive(imagePath)
-						}
-						JsonObject(log)
-					})
-					ProjectArchive.writeJson(root.resolve("workspace.json"), JsonObject(ui))
-					staged(3)
-					ProjectFormatV2.pack(root, capture.projectId)
-					staged(4)
-					MaterializedRigStore.write(root, capture.history, mirrored)
-					staged(5)
-					if (writeHeadCache) capture.history.selections.firstOrNull { it.node.id == capture.history.headNodeId }?.let { head ->
-						ProjectHeadCache.write(root, head.snapshot, ProjectHeadCache.Key(head.node.revisionId))
-					}
-					capture.thumbnail?.let { Files.write(root.resolve(ProjectThumbnail.ENTRY), it) }
-					Files.writeString(
-						root.resolve("README.txt"),
-						"PSD2Live project v2. Unencrypted ZIP. manifest.json inventories SHA-256 checksums.\n",
-					)
-					staged(6)
-					caller.ensureActive()
-					if (writeArchive != null) writeArchive.invoke(root, path, capture.projectId)
-					else ProjectArchive.write(
-						root,
-						path,
-						capture.projectId,
-						progress = { progress.report(ProjectStage.PACKING, it) },
-					) {
-						caller.ensureActive()
-						ProjectFormatV2.backupV1(path)
-					}
-					onCommitted()
-				}
-				capture.history.headNodeId
-			}
-		} finally {
-			staging?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { ProjectArchive.deleteTemporaryDirectory(it) } }
-		}
-	}
-
 	suspend fun open(
 		path: Path,
-		migrationPolicy: LegacyMigrationPolicy = LegacyMigrationPolicy.COMPATIBILITY_ONLY,
+		migrationPolicy: LegacyMigrationPolicy = LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION,
 		progress: ProjectProgress = ProjectProgress.NONE,
+		snapshotUpgrader: (JsonObject) -> JsonObject = { it },
 	): OpenedProject = saves.withLock {
 		val normalized = path.toAbsolutePath().normalize()
-		// Probe the archive once; recover any interrupted append first, then hand open ZipFile + manifest to openV3.
 		val probe: Triple<Int, ZipFile, JsonObject>? = withContext(Dispatchers.IO) {
 			if (!Files.isRegularFile(normalized)) return@withContext null
 			ProjectFormatV3.recoverInterruptedAppendIfNeeded(normalized)
@@ -819,21 +710,34 @@ internal class ProjectRepository(
 			}
 		}
 		if (probe != null && probe.first >= ProjectFormatV3.VERSION) {
-			return@withLock openV3(normalized, progress, preopenedZip = probe.second, preopenedManifestJson = probe.third)
+			return@withLock openV3(
+				path = normalized,
+				progress = progress,
+				preopenedZip = probe.second,
+				preopenedManifestJson = probe.third,
+				requireExplicitConversion = migrationPolicy is LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION,
+				snapshotUpgrader = snapshotUpgrader,
+			)
 		}
-		val legacyVersion = probe?.first
+		val legacyVersion = probe?.first ?: 0
 		probe?.second?.let { runCatching { it.close() } }
-		if (legacyVersion != null && legacyVersion < ProjectFormatV3.VERSION && migrationPolicy is LegacyMigrationPolicy.MIGRATE_TO_V3) {
-			withContext(Dispatchers.IO) {
-				LegacyProjectMigrator.migrate(
-					source = normalized,
-					options = LegacyMigrationOptions(keepBackup = migrationPolicy.keepBackup),
-					progress = { progress.report(ProjectStage.EXTRACTING, it * 0.5) },
-				)
+		throw LegacyProjectConversionRequiredException(
+			archivePath = normalized,
+			containerVersion = legacyVersion,
+			reasons = listOf("container_v$legacyVersion"),
+		)
+	}
+
+	/** Read-only raw HEAD snapshot JSON inspection for v3 archives (used by explicit legacy inspection). */
+	internal fun readRawV3HeadSnapshot(path: Path): JsonObject? {
+		val normalized = path.toAbsolutePath().normalize()
+		if (!Files.isRegularFile(normalized)) return null
+		return runCatching {
+			V3ArchiveSession.open(normalized).use { v3 ->
+				val headTree = v3.treeHashForNodeId(v3.refs.headNodeId) ?: return@use null
+				v3.readSnapshotByTreeHash(headTree)
 			}
-			return@withLock openV3(normalized, progress)
-		}
-		openLegacy(normalized, progress)
+		}.getOrNull()
 	}
 
 	private suspend fun openV3(
@@ -841,6 +745,8 @@ internal class ProjectRepository(
 		progress: ProjectProgress,
 		preopenedZip: ZipFile? = null,
 		preopenedManifestJson: JsonObject? = null,
+		requireExplicitConversion: Boolean = false,
+		snapshotUpgrader: (JsonObject) -> JsonObject = { it },
 	): OpenedProject {
 		var tempRoot: Path? = null
 		var session: V3ArchiveSession? = null
@@ -853,15 +759,11 @@ internal class ProjectRepository(
 				val store = WorkspaceStore(root.resolve("workspace"))
 				val projectDir = store.projectRoot(id)
 
-				// Extract ONLY source (streamed directly into OwnedProjectSource — single disk write, no duplicate copy),
-				// lightweight auxiliary metadata, and optional head cache.
-				// Never extract packfiles, raster assets, rig/ objects, or embedded plugin blobs on open!
 				val (sourceEntry, sourceFormat) = when {
 					v3.hasEntry("source/original.cmo3") -> "source/original.cmo3" to "cmo3"
 					v3.hasEntry("source/original.psd") -> "source/original.psd" to "psd"
 					else -> throw IllegalArgumentException("Project has no original source")
 				}
-				// Overlap disk extraction (source + auxiliary + head cache) with CPU-heavy HEAD raster decoding!
 				val extractionJob = async(Dispatchers.IO) {
 					val owned = v3.zipFile.getInputStream(v3.zipFile.getEntry(sourceEntry)).use { input ->
 						OwnedProjectSource.captureStream(store.root, sourceFormat, input)
@@ -882,15 +784,44 @@ internal class ProjectRepository(
 
 				progress.report(ProjectStage.EXTRACTING, 0.5)
 
-				// Load history lazily (only HEAD snapshot + its rasters are decoded on open, lock-free via FileChannel!)
-				val tree = store.loadHistoryFromV3(id, v3)
+				val tree = try {
+					store.loadHistoryFromV3(id, v3, snapshotUpgrader)
+				} catch (legacy: LegacyProjectConversionRequiredException) {
+					extractionJob.cancel()
+					throw LegacyProjectConversionRequiredException(
+						archivePath = path,
+						containerVersion = v3.manifest.containerVersion,
+						reasons = legacy.reasons,
+					)
+				}
+				if (requireExplicitConversion) {
+					val headDoc = tree.head().snapshot
+					val missingReasons = buildList {
+						if (headDoc.source.layers.isNotEmpty() && headDoc.source !is io.github.psd2live.document.asset.AssetBackedSourceArt) {
+							add("unbacked_source_layers")
+						}
+						// Modifier-stack documents derive their rig from (AssetPool, source) + the explicit stack, so an empty
+						// scene is their authoritative state; only stack-less generated documents need solidification.
+						if (headDoc.layout.generation.generated && headDoc.source.layers.isNotEmpty() &&
+							headDoc.scene.meshes.isEmpty() && headDoc.rigEdits.modifierStack == null) {
+							add("missing_authoritative_scene")
+						}
+					}
+					if (missingReasons.isNotEmpty()) {
+						extractionJob.cancel()
+						throw LegacyProjectConversionRequiredException(
+							archivePath = path,
+							containerVersion = v3.manifest.containerVersion,
+							reasons = missingReasons,
+						)
+					}
+				}
 				val owned = extractionJob.await()
 				val sourceFile = owned.path
 				progress.report(ProjectStage.EXTRACTING, 1.0)
 				progress.report(ProjectStage.READING, 0.0)
 				progress.report(ProjectStage.READING, 0.6)
 
-				// Seed optional head cache (non-authoritative)
 				ProjectHeadCache.seed(root, ProjectHeadCache.Key(tree.head().node.revisionId))
 
 				val uiBytes = requireNotNull(v3.readStoredOrEntryBytes("workspace.json")) { "Missing workspace.json" }
@@ -907,7 +838,6 @@ internal class ProjectRepository(
 
 				ui[OwnedProjectSource.KEY]?.let { require(it == owned.descriptor) { "Original source descriptor does not match the archived bytes" } }
 				ui[OwnedProjectSource.KEY] = owned.descriptor
-				store.validateAssetCatalog(id, WorkspaceAssetCatalog.read(JsonObject(ui)) ?: store.existingAssetCatalog(id))
 				progress.report(ProjectStage.READING, 1.0)
 
 				OpenedProject(
@@ -928,60 +858,6 @@ internal class ProjectRepository(
 			runCatching { session?.close() }
 			if (session == null) runCatching { preopenedZip?.close() }
 			tempRoot?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { ProjectArchive.deleteTemporaryDirectory(it) } }
-			throw failure
-		}
-	}
-
-	private suspend fun openLegacy(path: Path, progress: ProjectProgress): OpenedProject {
-		var extracted: Path? = null
-		try {
-			return withContext(Dispatchers.IO) {
-				progress.report(ProjectStage.EXTRACTING, 0.0)
-				val root = ProjectArchive.extract(path) { progress.report(ProjectStage.EXTRACTING, it) }.also { extracted = it }
-				progress.report(ProjectStage.READING, 0.0)
-				val manifest = ProjectArchive.readJson(root.resolve("manifest.json"))
-				val id = manifest.getValue("projectId").jsonPrimitive.content
-				val version = manifest.getValue("version").jsonPrimitive.int
-				val packedReferences = if (version == ProjectFormatV2.VERSION) ProjectFormatV2.unpack(root, id) else null
-				val store = WorkspaceStore(root.resolve("workspace"))
-				progress.report(ProjectStage.READING, 0.3)
-				val tree = withContext(Dispatchers.IO) { store.loadHistory(id) ?: error("Project has no history") }
-				val pluginReferences = packedReferences ?: store.legacyPluginReferences(id, tree.nodes().map { it.snapshotHash })
-				progress.report(ProjectStage.READING, 0.7)
-				ProjectHeadCache.seed(root, ProjectHeadCache.Key(tree.head().node.revisionId))
-				MaterializedRigStore.adopt(root)
-				val ui = ProjectArchive.readJson(root.resolve("workspace.json")).toMutableMap()
-				ui["logEntries"] = JsonArray(ui["logEntries"]?.jsonArray.orEmpty().map { entry ->
-					val log = entry.jsonObject.toMutableMap()
-					log.remove("imagePath")?.jsonPrimitive?.content?.let { name ->
-						val image = root.resolve(name).normalize()
-						require(!Path.of(name).isAbsolute && image.startsWith(root) && Files.isRegularFile(image)) { "Invalid log image reference" }
-						log["image"] = JsonPrimitive(java.util.Base64.getEncoder().encodeToString(Files.readAllBytes(image)))
-					}
-					JsonObject(log)
-				})
-				val source = root.resolve("source/original.cmo3").takeIf(Files::isRegularFile) ?: root.resolve("source/original.psd")
-				require(Files.isRegularFile(source)) { "Project has no original source" }
-				val owned = OwnedProjectSource.capture(store.root, source)
-				ui[OwnedProjectSource.KEY]?.let { require(it == owned.descriptor) { "Original source descriptor does not match the archived bytes" } }
-				ui[OwnedProjectSource.KEY] = owned.descriptor
-				store.validateAssetCatalog(id, WorkspaceAssetCatalog.read(JsonObject(ui)) ?: store.existingAssetCatalog(id))
-				progress.report(ProjectStage.READING, 1.0)
-				OpenedProject(
-					projectId = id,
-					file = path,
-					directory = root,
-					source = source,
-					presentation = JsonObject(ui),
-					history = tree,
-					store = store,
-					formatVersion = version,
-					pluginReferences = pluginReferences,
-					refs = ProjectRefsState(headNodeId = tree.head().node.id),
-				)
-			}
-		} catch (failure: Throwable) {
-			extracted?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { ProjectArchive.deleteTemporaryDirectory(it) } }
 			throw failure
 		}
 	}
@@ -1022,9 +898,7 @@ internal data class ProjectSaveCapture(
 	val thumbnail: ByteArray? = null,
 	/** When false (default), persists only milestones (HEAD + root + tags + branches) while keeping full Session Undo in memory. */
 	val persistFullHistory: Boolean = false,
-) {
-	val assetCatalog = WorkspaceAssetCatalog.read(auxiliary) ?: store.existingAssetCatalog(projectId)
-}
+)
 
 /** Extraction stays owned until a workspace adopts it; failed opens always clean up. */
 internal class OpenedProject(

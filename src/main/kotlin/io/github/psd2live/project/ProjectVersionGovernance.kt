@@ -59,22 +59,18 @@ internal object ProjectSchemaRegistry {
 	const val LAYERS = "layers"
 	const val SETTINGS = "settings"
 	const val LAYOUT = "layout"
-	const val MATERIALS = "materials"
+	const val ASSETS = "assets"
+	const val SCENE = "scene"
+	const val ATLAS = "atlas"
 	const val RIG_CORE = "rig.core"
-	const val RIG_IMPORTED_CMO3 = "rig.importedCmo3"
 	const val RIG_MODIFIERS = "rig.modifiers"
-	const val RIG_MESH_SEEDS = "rig.meshSeeds"
 	const val RIG_LANDMARKS = "rig.landmarks"
 	const val RIG_PHYSICS = "rig.physics"
-	const val RIG_WARPS = "rig.warps"
 	const val RIG_SWINGS = "rig.swings"
 	const val RIG_INTERIOR_EFFECTS = "rig.interiorEffects"
-	const val RIG_KEYFORMS = "rig.keyforms"
 	const val RIG_HIT_AREAS = "rig.hitAreas"
 	const val RIG_CLIPS = "rig.clips"
 	const val RIG_SIMULATIONS = "rig.simulations"
-	const val RIG_JOURNAL = "rig.journal"
-	const val RIG_OVERRIDES = "rig.overrides"
 
 	val MAX_SUPPORTED: Map<String, Int> = mapOf(
 		DOCUMENT to 1,
@@ -82,22 +78,18 @@ internal object ProjectSchemaRegistry {
 		LAYERS to 1,
 		SETTINGS to 1,
 		LAYOUT to 1,
-		MATERIALS to 1,
+		ASSETS to 1,
+		SCENE to 1,
+		ATLAS to 1,
 		RIG_CORE to 1,
-		RIG_IMPORTED_CMO3 to 1,
 		RIG_MODIFIERS to 1,
-		RIG_MESH_SEEDS to 1,
 		RIG_LANDMARKS to 1,
 		RIG_PHYSICS to 1,
-		RIG_WARPS to 1,
 		RIG_SWINGS to 1,
 		RIG_INTERIOR_EFFECTS to 1,
-		RIG_KEYFORMS to 1,
 		RIG_HIT_AREAS to 1,
 		RIG_CLIPS to 1,
 		RIG_SIMULATIONS to 1,
-		RIG_JOURNAL to 1,
-		RIG_OVERRIDES to 1,
 	)
 }
 
@@ -323,8 +315,21 @@ internal data class MerkleTreeDiff(
 
 internal sealed interface LegacyMigrationPolicy {
 	data object COMPATIBILITY_ONLY : LegacyMigrationPolicy
+	data object REQUIRE_EXPLICIT_CONVERSION : LegacyMigrationPolicy
 	data class MIGRATE_TO_V3(val keepBackup: Boolean = true) : LegacyMigrationPolicy
 }
+
+/**
+ * Thrown by [ProjectRepository.open] when [LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION] is active and the
+ * archive is a legacy v1/v2 container or a pre-refactor v3 archive carrying legacy state that must pass through
+ * `ProjectMigrationGateway.convertLegacyArchive(...)` first.
+ */
+internal class LegacyProjectConversionRequiredException(
+	val archivePath: Path?,
+	val containerVersion: Int,
+	val reasons: List<String>,
+	message: String = "Project archive requires explicit legacy conversion (container v$containerVersion: ${reasons.joinToString(", ")})",
+) : IllegalStateException(message)
 
 internal data class LegacyMigrationOptions(
 	val keepBackup: Boolean = true,

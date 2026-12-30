@@ -19,6 +19,8 @@ internal class IdentityWeakCache<K : Any, V : Any> {
 	private val queue = ReferenceQueue<Any>()
 	private val map = HashMap<Key, V>()
 
+	fun get(key: K): V? = synchronized(this) { purge(); map[Key(key, null)] }
+
 	fun put(key: K, value: V) {
 		synchronized(this) { purge(); map[Key(key, queue)] = value }
 	}

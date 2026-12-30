@@ -678,7 +678,7 @@ internal object ArtMeshSplitEngine {
         }
         val pieceMesh = DrawableMesh(positions, uvs, indices)
         return try {
-            RasterMeshJournal.validateMesh(pieceMesh)
+            io.github.psd2live.core.scene.SceneMutations.validateMesh(pieceMesh)
             SourcePartitionGeometry.Piece(pieceMesh, sources, oldToNew)
         } catch (_: Throwable) {
             null
@@ -742,7 +742,7 @@ internal object ArtMeshSplitEngine {
         }
         val pieceMesh = DrawableMesh(positions, uvs, indices)
         return try {
-            RasterMeshJournal.validateMesh(pieceMesh)
+            io.github.psd2live.core.scene.SceneMutations.validateMesh(pieceMesh)
             SourcePartitionGeometry.Piece(pieceMesh, sources, oldToNew)
         } catch (_: Throwable) {
             null

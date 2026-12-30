@@ -19,6 +19,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 @org.junit.jupiter.api.Tag("integration")
 class SaveAndCloseTest {
@@ -35,13 +36,13 @@ class SaveAndCloseTest {
                 host.saveProjectAt(archive)
             }
         }
-        val arrangement = ProjectRepository().open(archive).use { opened ->
-            assertFalse(AtlasArrangementCodec.KEY in opened.presentation)
+        val atlas = ProjectRepository().open(archive).use { opened ->
+            assertFalse("atlasArrangement" in opened.presentation)
             assertFalse("headStrength" in opened.presentation)
             val snapshot = opened.history.head().snapshot
             assertNotNull(snapshot.rigEdits.modifierStack)
             assertEquals(headStrength, WorkspaceSettingsCodec.decode(snapshot.settings).headTurnStrength)
-            assertNotNull(AtlasArrangementCodec.decode(snapshot.settings))
+            snapshot.atlas
         }
         PSD2LiveViewModel().use { vm ->
             DesktopWorkspace(vm, temp.resolve("desktop-store")).use { workspace ->
@@ -58,7 +59,7 @@ class SaveAndCloseTest {
                 vm.saveProjectNow()
                 assertFalse(vm.state.value.projectDirty, "Saving current content must clear the desktop dirty flag")
                 assertFalse(workspace.hasUnsavedChanges())
-                assertEquals(arrangement, vm.state.value.atlasArrangement)
+                assertEquals(atlas, vm.state.value.atlas)
                 vm.confirmUnsavedChanges = { fail("Saved current content must close without a prompt") }
                 var closed = false
                 withContext(Dispatchers.Main) { vm.withSavedChanges { closed = true } }
@@ -66,7 +67,7 @@ class SaveAndCloseTest {
                 workspace.open(archive)
                 assertEquals(head, workspace.snapshot().historyHeadNodeId)
                 assertEquals(motions, workspace.motionClips())
-                assertEquals(arrangement, vm.state.value.atlasArrangement)
+                assertEquals(atlas, vm.state.value.atlas)
                 assertFalse(vm.state.value.projectDirty)
             }
         }

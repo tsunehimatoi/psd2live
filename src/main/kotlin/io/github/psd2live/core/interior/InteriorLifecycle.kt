@@ -119,55 +119,11 @@ internal object InteriorLifecycle {
 			overlay.interiorEffects.singleOrNull { it.target == target.removePrefix("mesh:") }
 				?: return overlay
 		val groups = effect.groups.mapTo(HashSet()) { it.id }
-		var next =
-			overlay.copy(
-				interiorEffects = overlay.interiorEffects.filterNot { it.id == effect.id },
-				physicsEdits = overlay.physicsEdits.filterNot { it.id in groups },
-				disabledPhysicsIds = overlay.disabledPhysicsIds - groups,
-				physicsOrder = overlay.physicsOrder.filterNot { it in groups },
-				authoringJournal =
-					overlay.authoringJournal.filterNot {
-						GeneratedOverrides.isOverride(it) &&
-							it["generator"]?.jsonPrimitive?.contentOrNull ==
-								"interiorEffect:${effect.id}"
-					},
-			)
-		val authored = preview.authored.rig.puppet
-		val definitions =
-			effect.rigDefinitions.filter { p -> authored.parameters.none { it.id == p.id } }
-		val probe =
-			next
-				.copy(interiorEffects = next.interiorEffects + effect.enabled(false))
-				.finish(authored.copy(parameters = authored.parameters + definitions))
-				.model
-		val used =
-			referenced(probe, next.physicsEdits + next.interiorEffects.flatMap { it.groups }, next)
-		val retained = definitions.filter { it.id.raw in used }
-		val panelIds = effect.parameterIds.filter { it in used }
-		if (retained.isNotEmpty() || panelIds.isNotEmpty()) {
-			val create = buildJsonObject {
-				put("op", "structure")
-				put(RigEditOverlay.PANEL_AFTER_GENERATION, JsonArray(panelIds.map(::JsonPrimitive)))
-				putJsonArray("edits") {
-					retained.forEach { p ->
-						add(
-							buildJsonObject {
-								put("action", "create")
-								put("kind", "parameter")
-								put("id", p.id.raw)
-								put("name", p.name)
-								put("min", p.min)
-								put("max", p.max)
-								put("default", p.default)
-								put("parameter_kind", p.kind.name)
-								put("repeat", p.repeat)
-							}
-						)
-					}
-				}
-			}
-			next = next.copy(authoringJournal = next.authoringJournal + create)
-		}
-		return next
+		return overlay.copy(
+			interiorEffects = overlay.interiorEffects.filterNot { it.id == effect.id },
+			physicsEdits = overlay.physicsEdits.filterNot { it.id in groups },
+			disabledPhysicsIds = overlay.disabledPhysicsIds - groups,
+			physicsOrder = overlay.physicsOrder.filterNot { it in groups },
+		)
 	}
 }

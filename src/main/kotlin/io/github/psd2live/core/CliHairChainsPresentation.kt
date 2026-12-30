@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.DrawableMesh
@@ -19,7 +19,7 @@ internal object CliHairChainsPresentation {
         } ?: return preview
         val model = preview.rig.puppet
         val targets = binding.targets.mapTo(HashSet()) { it.id }
-        val analysis = RigGenerationSource.analyze(preview.analysis.source, sourceConfig)
+        val analysis = CharacterAnalyzer.analyze(preview.analysis.source, sourceConfig)
         val hairLayers = analysis.layers.filter {
             it.semantic.tag == SemanticTag.FRONT_HAIR || it.semantic.tag == SemanticTag.BACK_HAIR
         }.mapTo(HashSet()) { it.source.id.raw }

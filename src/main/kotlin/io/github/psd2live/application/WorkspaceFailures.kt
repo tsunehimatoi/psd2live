@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import java.io.IOException
 import java.nio.file.AccessDeniedException
+import io.github.psd2live.application.atlas.WorkspaceTileCollision
 
 internal class WorkspaceUnsavedChanges : IllegalStateException("Current workspace has unsaved changes; save first or explicitly discard them")
 internal class WorkspaceBusy : IllegalStateException("Workspace is busy")

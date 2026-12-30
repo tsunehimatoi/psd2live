@@ -26,7 +26,7 @@ class WorkspaceStoreRecoveryTest {
 		)
 		val doc = WorkspaceDocument(
 			WorkspaceSourceArt(4, 4, listOf(layer), emptyList()),
-			emptyMap(), emptySet(), emptyMap(), emptyMap(), RigEditOverlay.Empty,
+			emptyMap(), emptyMap(), emptyMap(), RigEditOverlay.Empty,
 		)
 		val rev = WorkspaceRevisions.of(doc)
 		val tree = WorkspaceHistoryTree(doc, rev, rev)

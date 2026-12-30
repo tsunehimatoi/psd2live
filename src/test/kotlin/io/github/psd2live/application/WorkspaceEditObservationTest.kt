@@ -174,9 +174,7 @@ class WorkspaceEditObservationTest {
         val doc = document()
         val builder = WorkspacePreviewBuilder()
         val initial = builder.build(doc)
-        val checkpoint = RigCheckpoint.encode(initial.authored, initial.sources.bindingKey!!)
-        val runtime = WorkspaceRuntime<RigPreviewModel>({ candidate -> initial.copy(config = initial.config.copy(
-            rigEdits = candidate.rigEdits.copy(authoringJournal = candidate.rigEdits.authoringJournal + checkpoint))) })
+        val runtime = WorkspaceRuntime<RigPreviewModel>({ candidate -> builder.build(candidate) })
         val before = runtime.install(runtime.state.value.state, "project", doc, initial)
         val events = mutableListOf<WorkspaceEditObservation.Event>()
         WorkspaceEditObservation.subscribe(events::add).use {
@@ -188,7 +186,7 @@ class WorkspaceEditObservationTest {
         val published = runtime.capture()
         val stamp = assertNotNull(published.observation)
         assertEquals("outer", stamp.edit.operation)
-        assertNotEquals(stamp.build!!.candidateRevision, stamp.revision)
+        assertEquals(stamp.build!!.candidateRevision, stamp.revision)
         assertEquals(WorkspaceRevisions.of(published.document), stamp.revision)
         assertEquals(published.revision, stamp.revision)
         assertEquals(1, events.count { it.phase == WorkspaceEditObservation.Phase.PUBLISHED })
@@ -232,7 +230,7 @@ class WorkspaceEditObservationTest {
                             executor.submit<Unit> { runBlocking {
                                 withTimeout(2_000) {
                                     host.applyDocumentEdits(requireNotNull(host.stateToken()), "callback noop",
-                                        listOf(WorkspaceDocumentOperation("layer_restore", JsonObject(emptyMap()))), MutationAuthor.USER)
+                                        listOf(WorkspaceDocumentOperation(WorkspaceMaterialEdits.ADOPT, JsonObject(emptyMap()))), MutationAuthor.USER)
                                     reentered = true
                                 }
                             } }.get(3, TimeUnit.SECONDS)

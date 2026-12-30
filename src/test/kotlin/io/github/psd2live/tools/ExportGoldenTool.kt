@@ -32,7 +32,7 @@ class ExportGoldenTool {
 		val report = StringBuilder()
 		for (sample in listOf("tml", "ds")) {
 			val psd = File("examples/$sample/psd-input/$sample.psd").toPath()
-			val plain = PSD2LivePipeline().buildPreview(psd, if (legacy) PipelineConfig(recipe = io.github.psd2live.document.RigRecipe.Legacy) else PipelineConfig())
+			val plain = PSD2LivePipeline().buildPreview(psd, if (legacy) PipelineConfig(recipe = io.github.psd2live.document.settings.RigRecipe.Legacy) else PipelineConfig())
 			val skeletal = PSD2LivePipeline().buildPreview(plain.analysis, plain.config.copy(
 				rigEdits = plain.config.rigEdits.copy(skeleton = SkeletonAutoBuilder.build(plain.analysis, plain.rig))))
 			val wave = MotionClip("wave", "Wave", duration = 1.5f, curves = listOf(MotionCurve("ParamAngleX", listOf(MotionKey(0.2f, 0f),
@@ -52,10 +52,9 @@ class ExportGoldenTool {
 			}
 			// An imported CMO3 goes through its own import path: its atlas is packed again from the layers it brings.
 			val plainCmo3 = File(out, "$label/$sample-plain/$sample.cmo3").readBytes()
-			val (incoming, settings) = io.github.psd2live.core.Cmo3ModelImport.prepare(plainCmo3, io.github.psd2live.core.Cmo3ImportMode.NEW, null,
-				plain.config.copy(exportJson = false))
+			val lazyCmo3 = io.github.psd2live.core.import.Cmo3ModelImport.prepareLazyScene(plainCmo3, config = plain.config.copy(exportJson = false))
 			val dir = File(out, "$label/$sample-imported").apply { deleteRecursively(); mkdirs() }
-			val imported = PSD2LivePipeline().run(incoming, sample, dir.toPath(), settings.copy(exportJson = false))
+			val imported = PSD2LivePipeline().run(lazyCmo3.source, sample, dir.toPath(), lazyCmo3.config.copy(exportJson = false))
 			for (file in imported.exportedFiles.sortedBy { it.path.toString() }) {
 				val bytes = file.path.toFile().readBytes()
 				val name = dir.toPath().toAbsolutePath().relativize(file.path.toAbsolutePath()).toString().replace('\\', '/')

@@ -18,6 +18,7 @@ import java.util.IdentityHashMap
  */
 internal class NativeP2lrtRenderer(
 	private val device: P2lRuntime.GpuDevice,
+	private val sharedTextures: SharedPageTextureRegistry? = null,
 	private val activeTargetProvider: () -> P2lRuntime.GpuDevice.GpuTarget? = { null },
 ) : AutoCloseable {
 	private val textures = IdentityHashMap<BufferedImage, Int>()
@@ -33,14 +34,15 @@ internal class NativeP2lrtRenderer(
 		while (iterator.hasNext()) {
 			val (image, texId) = iterator.next()
 			if (image !in kept) {
-				device.freeTexture(texId)
+				if (sharedTextures != null) sharedTextures.release(image) else device.freeTexture(texId)
 				iterator.remove()
 			}
 		}
 		pageTextureIds = IntArray(pages.size) { index ->
 			val page = pages[index]
 			textures.getOrPut(page) {
-				NativePageTextures.upload(device, page, mipmaps = true, filtering = filtering.current)
+				sharedTextures?.acquire(page, mipmaps = true, filtering = filtering.current)
+					?: NativePageTextures.upload(device, page, mipmaps = true, filtering = filtering.current)
 			}
 		}
 	}
@@ -111,7 +113,8 @@ internal class NativeP2lrtRenderer(
 	override fun close() {
 		headlessTarget?.close()
 		headlessTarget = null
-		textures.values.forEach(device::freeTexture)
+		if (sharedTextures != null) sharedTextures.releaseAll(textures.keys)
+		else textures.values.forEach(device::freeTexture)
 		textures.clear()
 		pageTextureIds = IntArray(0)
 	}

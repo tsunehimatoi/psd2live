@@ -630,10 +630,6 @@ private fun layerPixelSummary(state: PSD2LiveState, layerId: String): String {
 	}
 	val vertices = model.rig.puppet.drawables.filter { model.rig.layerIdByDrawableId[it.id.raw] == layerId }.sumOf { it.mesh?.vertexCount ?: 0 }
 	if (vertices > 0) parts += tr("layers.info.vertices", vertices)
-	val created = model.config.rigEdits.authoringJournal.any {
-		it["op"]?.jsonPrimitive?.contentOrNull == io.github.psd2live.core.RasterMeshCreation.OP && it["layer_id"]?.jsonPrimitive?.contentOrNull == layerId
-	}
-	if (created) parts += tr("layers.info.created")
 	if (source != null && !source.transform.isIdentity) parts += tr("layers.info.moved")
 	return parts.joinToString(" · ")
 }
@@ -671,12 +667,10 @@ internal fun LayersTableView(
 
 	Column(modifier = Modifier.fillMaxSize()) {
 		// Visibility for every layer at once, then what the panel lists.
-		val restoreLabel = tr("layers.restoreAll", state.deletedLayerIds.size)
         val conversion = state.referenceSelectionConversion()
         val conversionLabel = tr(conversion.labelKey, conversion.layerIds.size)
 		val labels = listOf(tr("layers.popup.showAll"), tr("layers.popup.hideAll"), tr("layers.popup.invertVisibility"),
-			tr("layers.reorder.forward"), tr("layers.reorder.backward"), conversionLabel) +
-			if (state.deletedLayerIds.isNotEmpty()) listOf(restoreLabel) else emptyList()
+			tr("layers.reorder.forward"), tr("layers.reorder.backward"), conversionLabel)
 		// Only layers the generator has not read move in the stack; a generated layer's drawing order is the ruler's.
 		val movable = viewModel.reorderableSelection(state).isNotEmpty()
 		fun withKey(label: String, action: ShortcutAction) = state.keymap.labelFor(action)?.let { "$label ($it)" } ?: label
@@ -707,13 +701,6 @@ internal fun LayersTableView(
                 if (conversion.toReference) IconReferenceImage(tint = colors.textPrimary, size = 12.dp)
                 else IconMeshWireframe(tint = colors.textPrimary, modifier = Modifier.size(12.dp))
             }
-			if (state.deletedLayerIds.isNotEmpty()) {
-				PanelToolbarSeparator()
-				PanelToolButton(restoreLabel, showLabel = labelsShown > 6, onClick = { viewModel.restoreAllDeletedLayers() },
-					enabled = true, tooltip = restoreLabel) {
-					IconUndo(modifier = Modifier.size(11.dp), tint = colors.textPrimary)
-				}
-			}
 			val canvasPrefix = if (state.activeWorkspace.canvases.size > 1) "${viewModel.canvasTitle(state.activeCanvas)} · " else ""
 			PanelToolbarText(
 				canvasPrefix + if (analysis != null) tr("layers.summary", visibleCount, layers.size, recognized, unknown) else tr("layers.title"),
@@ -837,16 +824,16 @@ internal fun LayersTableView(
 									}
 								}
 							}
-							// The material this layer shows, which painting it paints.
-							state.layout.layerMaterials[layerId]?.let { materialId -> state.layout.materials.item(materialId) }?.let { material ->
-								val isVector = material.kind == io.github.psd2live.project.MaterialKind.VECTOR
+							// The asset this layer references in AssetPool.
+							state.assetOfLayer(layerId)?.let { material ->
+								val isVector = material.kind == io.github.psd2live.document.asset.AssetKind.VECTOR
 								MaterialLinkChip(
 									name = material.name,
-									shared = state.layout.layerMaterials.count { it.value == material.id },
-									onOpen = { viewModel.openMaterialEditor(material.id) },
+									shared = state.layerAssetIds.count { it.value == material.id },
+									onOpen = { viewModel.openMaterialEditor(material.id.raw) },
 									onUnlink = { viewModel.unlinkMaterials(listOf(layerId)) },
-									onResolution = if (state.layout.canSetResolution(material)) ({ viewModel.requestSvgResolution(material.id) }) else null,
-									onSplitSvg = if (isVector) ({ viewModel.requestSvgSplit(material.id, layerId) }) else null,
+									onResolution = if (state.canSetResolution(material)) ({ viewModel.requestSvgResolution(material.id.raw) }) else null,
+									onSplitSvg = if (isVector) ({ viewModel.requestSvgSplit(material.id.raw, layerId) }) else null,
 									hdAction = when {
 											material.hdOriginal != null -> "layers.hd.restore" to { viewModel.vectorizeHd(layerId, true) }
 											layerId in state.layout.hdCandidates -> "layers.hd.compare" to { viewModel.showHdComparison(layerId) }

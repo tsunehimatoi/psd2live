@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.document.*
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierInstance
@@ -14,6 +15,11 @@ import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.*
+import io.github.psd2live.document.settings.BaseChoice
+import io.github.psd2live.document.settings.FeatureMove
+import io.github.psd2live.document.settings.ModuleChoice
+import io.github.psd2live.document.settings.RigModules
+import io.github.psd2live.document.settings.RigRecipe
 
 class ExpressionGeometryCacheTest {
     companion object {
@@ -55,7 +61,7 @@ class ExpressionGeometryCacheTest {
         val edited = RigBuilder.rigContext(modified, config, cache).fittedBrows(config)
         assertTrue(cache.stages.misses("source fitting: brows") > misses)
         assertNotEquals(before.getValue(Side.LEFT).fit, edited.getValue(Side.LEFT).fit)
-        val atlas = AtlasLayout.pack(analysis.layers, moved)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, moved.atlas.config)
         assertEquals(RigIrMapper.toIr(RigBuilder.build(analysis, atlas, moved).puppet),
             RigIrMapper.toIr(RigBuilder.build(analysis, atlas, moved, cache).puppet))
     }
@@ -74,7 +80,7 @@ class ExpressionGeometryCacheTest {
         val config = document.rawConfig().copy(recipe = recipe, layerOverrides = overrides,
             rigEdits = document.rigEdits.copy(modifierStack = RigModifierStack(instances = listOf(instance)).toJson()))
         val analysis = CharacterAnalyzer.analyze(document.source, config)
-        val atlas = AtlasLayout.pack(analysis.layers, config)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
         val base = RigIrMapper.fromIr(RigIR(Canvas(1f, 1f), emptyList()))
         val cache = PreviewMeshCache()
         val source = RigModifierSource(analysis, atlas, config, mapOf("eye" to eye, "variant" to variant, "angle" to unrelated),
@@ -100,7 +106,7 @@ class ExpressionGeometryCacheTest {
             modules = RigModules.modules.associate { it.id to ModuleChoice(false) })
         val config = document.rawConfig().copy(recipe = recipe)
         val analysis = CharacterAnalyzer.analyze(document.source, config)
-        val atlas = AtlasLayout.pack(analysis.layers, config)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
         val cache = PreviewMeshCache()
         val before = RigBuilder.build(analysis, atlas, config, cache)
         val initial = cache.stages.misses(RigStageCache.MESH)
@@ -133,7 +139,7 @@ class ExpressionGeometryCacheTest {
             (RigModules.EYE_GAZE_LID.id to ModuleChoice(true))))
         val changed = RigBuilder.rigContext(analysis, gaze, cache)
         assertNotSame(after.deformers, changed.deformers)
-        val atlas = AtlasLayout.pack(analysis.layers, config)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
         assertEquals(RigIrMapper.toIr(RigBuilder.build(analysis, atlas, gaze).puppet),
             RigIrMapper.toIr(RigBuilder.build(analysis, atlas, gaze, cache).puppet))
     }
@@ -168,7 +174,7 @@ class ExpressionGeometryCacheTest {
             modules = RigModules.modules.associate { it.id to ModuleChoice(false) })
         val config = document.rawConfig().copy(recipe = recipe)
         val analysis = CharacterAnalyzer.analyze(document.source, config)
-        val atlas = AtlasLayout.pack(analysis.layers, config)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
         val cache = PreviewMeshCache()
         val before = RigBuilder.build(analysis, atlas, config, cache)
         val misses = cache.stages.misses(RigStageCache.MESH)

@@ -30,7 +30,12 @@ internal sealed interface GpuScene {
 internal class RenderRigSnapshot(
 	val atlasPages: List<BufferedImage>,
 	val drawables: List<Drawable>,
-)
+) {
+	/** Pre-indexed drawable lookup shared across all frames of this snapshot (zero per-frame HashMap alloc). */
+	val drawablesById: Map<io.github.psd2live.rig.model.DrawableId, Drawable> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+		drawables.associateBy { it.id }
+	}
+}
 
 internal class CanvasScene(
 	override val width: Int,

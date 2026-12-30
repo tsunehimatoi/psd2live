@@ -47,8 +47,7 @@ internal object WorkspaceReferenceModes {
                 put("id", referenceId); put("under", mode == Mode.BACKGROUND)
             })
             val taken = document.source.layers.mapTo(HashSet()) { it.id.raw }.apply {
-                addAll(document.deletedLayerIds)
-                addAll(WorkspaceReferenceMeshes.createdLayerIds(document))
+                        addAll(WorkspaceReferenceMeshes.createdLayerIds(document))
             }
             val id = StableIds.fresh(StableIds.stem("ref_", reference.id, reference.materialId)) { it in taken }
             var next = WorkspaceMaterialEdits.place(document, model, reference.materialId, reference.rect, null, id, reference = true)
@@ -61,9 +60,12 @@ internal object WorkspaceReferenceModes {
                 })
                 // The reference mesh has yet to be created. Its creation will place it in this frame.
                 val source = next.source
-                next = next.copy(source = WorkspaceSourceArt(source.widthPx, source.heightPx,
-                    source.layers.map { if (it.id.raw == id) (it as WorkspaceSourceLayer).copy(layerTransform = turn) else it },
-                    source.groups))
+                next = next.copy(source = when (source) {
+                    is io.github.psd2live.document.asset.AssetBackedSourceArt -> source.updateRecord(id) { it.copy(layerTransform = turn) }
+                    else -> WorkspaceSourceArt(source.widthPx, source.heightPx,
+                        source.layers.map { if (it.id.raw == id) (it as WorkspaceSourceLayer).copy(layerTransform = turn) else it },
+                        source.groups)
+                })
             }
             next = WorkspaceReferenceOpacity.apply(next, model, buildJsonObject { put("layer_id", id); put("opacity", reference.opacity) })
             next = next.copy(layout = next.layout.copy(references = next.layout.references.filter { it.id != referenceId },
@@ -74,9 +76,9 @@ internal object WorkspaceReferenceModes {
         require(id in document.layout.referenceLayerIds) { "Not a reference layer: $id" }
         if (mode == Mode.LAYER) return document
         val layer = document.source.layers.singleOrNull { it.id.raw == id } ?: throw IllegalArgumentException("Layer not found: $id")
-        // The layer's material is the reference image's pixels; a layer without one gets one first.
-        val adopted = WorkspaceMaterialLinks.adopt(document, setOf(id))
-        val material = requireNotNull(adopted.layout.layerMaterials[id]) { "Reference layer $id shows no material" }
+        // The layer's asset is the reference image's pixels; ensure it is backed by AssetPool.
+        val adopted = if (document.assetIdOfLayer(id) != null) document else document.withIngestedAssets(io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT)
+        val material = requireNotNull(adopted.assetIdOfLayer(id)?.raw) { "Reference layer $id shows no material" }
         val rect = layer.canvasRect()
         val transform = layer.transform
         val centerX = rect.left + rect.width / 2f
@@ -97,7 +99,18 @@ internal object WorkspaceReferenceModes {
             if (pin.isNotEmpty()) put("points", JsonArray(pin.map { point -> JsonObject(point.mapValues { JsonPrimitive(it.value) }) }))
         })
         // A reference in the model goes with its mesh; one not in it yet leaves no trace.
-        val removed = WorkspaceLayerEdits.apply(added, model,
+        val addedRefId = added.layout.references.last().id
+        val distinctRefId = StableIds.fresh(StableIds.stem("ref_", id, material)) { candidate ->
+            candidate == id || added.layout.references.any { it.id == candidate }
+        }
+        val renamedAdded = added.copy(
+            layout = added.layout.copy(
+                references = added.layout.references.map { ref ->
+                    if (ref.id == addedRefId) ref.copy(id = distinctRefId) else ref
+                },
+            ),
+        )
+        val removed = WorkspaceLayerEdits.apply(renamedAdded, model,
             WorkspaceDocumentOperation(WorkspaceLayerEdits.DELETE, buildJsonObject { put("layer_id", id) }))
         return removed.copy(layout = removed.layout.copy(referencePins = removed.layout.referencePins - id))
     }

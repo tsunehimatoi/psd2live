@@ -1,6 +1,5 @@
 package io.github.psd2live.ui.views
 
-import io.github.psd2live.core.idRenames
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -63,7 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
-import io.github.psd2live.document.MotionPresetSettings
+import io.github.psd2live.document.settings.MotionPresetSettings
 import io.github.psd2live.core.MotionPresets
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
@@ -136,7 +135,7 @@ internal fun AnimationPanelView(
 	val skeletonPresets = state.rigEdits.modifierStack == null && state.motionSkeleton
 	// Generating the idle expands its poses onto the bones: only when what it is made from changes. A group
 	// the model presets switch off is not in the model, so it is not listed.
-	val renames = state.rigEdits.idRenames.parameters
+	val renames = emptyMap<String, String>()
 	val generated = remember(skeleton, presets, clips, basic, skeletonPresets, renames) {
 		MotionClips.BUILTIN_NAMES.associateWith { name ->
 			val settings = presets[name] ?: MotionPresetSettings()

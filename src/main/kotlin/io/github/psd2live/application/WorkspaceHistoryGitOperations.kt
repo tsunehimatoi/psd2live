@@ -1,9 +1,9 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.document.HistoryCompactionSettings
-import io.github.psd2live.document.HistoryCompactionStatus
+import io.github.psd2live.document.settings.HistoryCompactionSettings
+import io.github.psd2live.document.settings.HistoryCompactionStatus
 import io.github.psd2live.document.RigEditOverlay
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.history.HistoryBranch
 import io.github.psd2live.history.HistoryDiffResult
 import io.github.psd2live.history.HistoryLogEntry
@@ -294,19 +294,21 @@ data class WorkspaceDocumentDiff(
 			val modifiedLayers = commonLayers.filter { id ->
 				fromLayers[id] != toLayers[id] ||
 					from.layerVisibility[id] != to.layerVisibility[id] ||
-					(id in from.deletedLayerIds) != (id in to.deletedLayerIds) ||
 					from.layerOverrides[id] != to.layerOverrides[id] ||
 					from.parentOverrides[id] != to.parentOverrides[id] ||
-					from.meshOverrides[id] != to.meshOverrides[id] ||
-					from.storedTextureOverrides[id] != to.storedTextureOverrides[id]
+					from.meshOverrides[id] != to.meshOverrides[id]
 			}
 
 			val changedSettings = (from.settings.keys + to.settings.keys)
 				.filter { key -> from.settings[key] != to.settings[key] }
 				.sorted()
 
-			val changedRigSubtrees = diffRigSubtrees(from.rigEdits, to.rigEdits)
-			val (journalAdded, journalRemoved) = diffJournalCounts(from.rigEdits.authoringJournal, to.rigEdits.authoringJournal)
+			val changedRigSubtrees = buildList {
+				addAll(diffRigSubtrees(from.rigEdits, to.rigEdits))
+				if (from.scene != to.scene) add("scene")
+				if (from.assets != to.assets) add("assets")
+				if (from.atlas != to.atlas) add("atlas")
+			}
 			val layoutChanged = from.layout != to.layout
 
 			val summary = buildList {
@@ -315,7 +317,6 @@ data class WorkspaceDocumentDiff(
 				if (modifiedLayers.isNotEmpty()) add("Modified ${modifiedLayers.size} layer(s): ${modifiedLayers.take(5).joinToString(", ")}")
 				if (changedSettings.isNotEmpty()) add("Changed settings: ${changedSettings.joinToString(", ")}")
 				if (changedRigSubtrees.isNotEmpty()) add("Changed rig subtrees: ${changedRigSubtrees.joinToString(", ")}")
-				if (journalAdded > 0 || journalRemoved > 0) add("Authoring journal delta: +$journalAdded / -$journalRemoved")
 				if (layoutChanged) add("Layout state changed")
 			}
 
@@ -325,8 +326,8 @@ data class WorkspaceDocumentDiff(
 				modifiedLayers = modifiedLayers,
 				changedSettings = changedSettings,
 				changedRigSubtrees = changedRigSubtrees,
-				journalAddedCount = journalAdded,
-				journalRemovedCount = journalRemoved,
+				journalAddedCount = 0,
+				journalRemovedCount = 0,
 				layoutChanged = layoutChanged,
 				summaryLines = summary,
 			)
@@ -335,34 +336,20 @@ data class WorkspaceDocumentDiff(
 		private fun diffRigSubtrees(a: RigEditOverlay, b: RigEditOverlay): List<String> {
 			if (a === b || a == b) return emptyList()
 			return buildList {
-				if (a.importedCmo3 != b.importedCmo3) add("importedCmo3")
 				if (a.modifierStack != b.modifierStack) add("modifierStack")
 				if (a.physicsEdits != b.physicsEdits || a.physicsFps != b.physicsFps || a.physicsOrder != b.physicsOrder) add("physics")
-				if (a.warpEdits != b.warpEdits) add("warps")
 				if (a.swingEdits != b.swingEdits) add("swings")
 				if (a.interiorEffects != b.interiorEffects) add("interiorEffects")
-				if (a.keyformSetEdits != b.keyformSetEdits || a.keyformCopyEdits != b.keyformCopyEdits || a.keyformDeleteEdits != b.keyformDeleteEdits) add("keyformSetEdits")
 				if (a.hitAreas != b.hitAreas) add("hitAreas")
 				if (a.touchPolicies != b.touchPolicies) add("touchPolicies")
 				if (a.dynamicSurfaces != b.dynamicSurfaces) add("dynamicSurfaces")
 				if (a.colliders != b.colliders || a.meshColliders != b.meshColliders) add("colliders")
 				if (a.logicGraph != b.logicGraph) add("logicGraph")
 				if (a.motionClips != b.motionClips) add("clips")
-				if (a.parameterEdits != b.parameterEdits || a.deletedParameterIds != b.deletedParameterIds) add("parameters")
 				if (a.simEdits != b.simEdits) add("bakes")
 				if (a.skeleton != b.skeleton) add("skeleton")
-				if (a.structureEdits != b.structureEdits || a.expressions != b.expressions) add("overrides")
-				if (a.authoringJournal != b.authoringJournal) add("journal")
+				if (a.expressions != b.expressions || a.pose != b.pose) add("sidecars")
 			}
-		}
-
-		private fun diffJournalCounts(before: List<JsonObject>, after: List<JsonObject>): Pair<Int, Int> {
-			var commonPrefix = 0
-			val minSize = minOf(before.size, after.size)
-			while (commonPrefix < minSize && (before[commonPrefix] === after[commonPrefix] || before[commonPrefix] == after[commonPrefix])) {
-				commonPrefix++
-			}
-			return (after.size - commonPrefix) to (before.size - commonPrefix)
 		}
 	}
 }
@@ -372,19 +359,6 @@ internal object WorkspaceCherryPicker {
 	data class Applied(val document: WorkspaceDocument, val replayedJournalEntries: Int)
 
 	fun apply(sourceParent: WorkspaceDocument, source: WorkspaceDocument, target: WorkspaceDocument): Applied {
-		val parentJournal = sourceParent.rigEdits.authoringJournal
-		val sourceJournal = source.rigEdits.authoringJournal
-		var commonPrefix = 0
-		val minSize = minOf(parentJournal.size, sourceJournal.size)
-		while (commonPrefix < minSize && parentJournal[commonPrefix] == sourceJournal[commonPrefix]) {
-			commonPrefix++
-		}
-		val journalDelta = if (commonPrefix == parentJournal.size && sourceJournal.size > parentJournal.size) {
-			sourceJournal.subList(commonPrefix, sourceJournal.size)
-		} else {
-			emptyList()
-		}
-
 		val mergedVisibility = target.layerVisibility.toMutableMap()
 		for (key in sourceParent.layerVisibility.keys + source.layerVisibility.keys) {
 			if (sourceParent.layerVisibility[key] != source.layerVisibility[key]) {
@@ -392,10 +366,6 @@ internal object WorkspaceCherryPicker {
 				if (v == null) mergedVisibility.remove(key) else mergedVisibility[key] = v
 			}
 		}
-
-		val addedDeleted = source.deletedLayerIds - sourceParent.deletedLayerIds
-		val removedDeleted = sourceParent.deletedLayerIds - source.deletedLayerIds
-		val mergedDeleted = (target.deletedLayerIds + addedDeleted) - removedDeleted
 
 		val mergedOverrides = target.layerOverrides.toMutableMap()
 		for (key in sourceParent.layerOverrides.keys + source.layerOverrides.keys) {
@@ -429,18 +399,7 @@ internal object WorkspaceCherryPicker {
 			}
 		}
 
-		val mergedTextureOverrides = target.textureOverrides.toMutableMap()
-		for (key in sourceParent.textureOverrides.keys + source.textureOverrides.keys) {
-			if (sourceParent.textureOverrides[key] != source.textureOverrides[key]) {
-				val v = source.textureOverrides[key]
-				if (v == null) mergedTextureOverrides.remove(key) else mergedTextureOverrides[key] = v
-			}
-		}
-
 		var nextRig = target.rigEdits
-		if (journalDelta.isNotEmpty()) {
-			nextRig = nextRig.copy(authoringJournal = nextRig.authoringJournal + journalDelta)
-		}
 		if (sourceParent.rigEdits.modifierStack != source.rigEdits.modifierStack) {
 			nextRig = nextRig.copy(modifierStack = source.rigEdits.modifierStack)
 		}
@@ -453,23 +412,11 @@ internal object WorkspaceCherryPicker {
 		if (sourceParent.rigEdits.physicsOrder != source.rigEdits.physicsOrder) {
 			nextRig = nextRig.copy(physicsOrder = source.rigEdits.physicsOrder)
 		}
-		if (sourceParent.rigEdits.warpEdits != source.rigEdits.warpEdits) {
-			nextRig = nextRig.copy(warpEdits = source.rigEdits.warpEdits)
-		}
 		if (sourceParent.rigEdits.swingEdits != source.rigEdits.swingEdits) {
 			nextRig = nextRig.copy(swingEdits = source.rigEdits.swingEdits)
 		}
 		if (sourceParent.rigEdits.interiorEffects != source.rigEdits.interiorEffects) {
 			nextRig = nextRig.copy(interiorEffects = source.rigEdits.interiorEffects)
-		}
-		if (sourceParent.rigEdits.keyformSetEdits != source.rigEdits.keyformSetEdits) {
-			nextRig = nextRig.copy(keyformSetEdits = source.rigEdits.keyformSetEdits)
-		}
-		if (sourceParent.rigEdits.keyformCopyEdits != source.rigEdits.keyformCopyEdits) {
-			nextRig = nextRig.copy(keyformCopyEdits = source.rigEdits.keyformCopyEdits)
-		}
-		if (sourceParent.rigEdits.keyformDeleteEdits != source.rigEdits.keyformDeleteEdits) {
-			nextRig = nextRig.copy(keyformDeleteEdits = source.rigEdits.keyformDeleteEdits)
 		}
 		if (sourceParent.rigEdits.hitAreas != source.rigEdits.hitAreas) {
 			nextRig = nextRig.copy(hitAreas = source.rigEdits.hitAreas)
@@ -492,36 +439,31 @@ internal object WorkspaceCherryPicker {
 		if (sourceParent.rigEdits.motionClips != source.rigEdits.motionClips) {
 			nextRig = nextRig.copy(motionClips = source.rigEdits.motionClips)
 		}
-		if (sourceParent.rigEdits.parameterEdits != source.rigEdits.parameterEdits) {
-			nextRig = nextRig.copy(parameterEdits = source.rigEdits.parameterEdits)
-		}
-		if (sourceParent.rigEdits.deletedParameterIds != source.rigEdits.deletedParameterIds) {
-			nextRig = nextRig.copy(deletedParameterIds = source.rigEdits.deletedParameterIds)
-		}
 		if (sourceParent.rigEdits.simEdits != source.rigEdits.simEdits) {
 			nextRig = nextRig.copy(simEdits = source.rigEdits.simEdits)
 		}
 		if (sourceParent.rigEdits.skeleton != source.rigEdits.skeleton) {
 			nextRig = nextRig.copy(skeleton = source.rigEdits.skeleton)
 		}
-		if (sourceParent.rigEdits.structureEdits != source.rigEdits.structureEdits) {
-			nextRig = nextRig.copy(structureEdits = source.rigEdits.structureEdits)
-		}
 		if (sourceParent.rigEdits.expressions != source.rigEdits.expressions) {
 			nextRig = nextRig.copy(expressions = source.rigEdits.expressions)
 		}
+		val nextScene = if (sourceParent.scene != source.scene) source.scene else target.scene
+		val nextAtlas = if (sourceParent.atlas != source.atlas) source.atlas else target.atlas
+		val nextAssets = if (sourceParent.assets != source.assets) source.assets else target.assets
 
 		val nextDocument = target.copy(
 			layerVisibility = mergedVisibility,
-			deletedLayerIds = mergedDeleted,
 			layerOverrides = mergedOverrides,
 			parentOverrides = mergedParents,
 			settings = JsonObject(mergedSettings),
 			meshOverrides = mergedMeshOverrides,
-			textureOverrides = mergedTextureOverrides,
 			rigEdits = nextRig,
+			assets = nextAssets,
+			scene = nextScene,
+			atlas = nextAtlas,
 		)
-		return Applied(nextDocument, journalDelta.size)
+		return Applied(nextDocument, 0)
 	}
 }
 

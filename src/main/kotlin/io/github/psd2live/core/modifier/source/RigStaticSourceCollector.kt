@@ -62,8 +62,8 @@ import io.github.psd2live.core.modifier.ModifierAlgorithmContext
 import io.github.psd2live.core.modifier.ModifierSourceBounds
 import io.github.psd2live.core.modifier.RigFittedEyeSource
 import io.github.psd2live.core.modifier.RigSourceCapture
-import io.github.psd2live.document.RecipeSubject
-import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.settings.RecipeSubject
+import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.rig.model.RigIrMapper
@@ -84,7 +84,7 @@ internal object RigStaticSourceCollector {
 
     /**
      * Builds a source [ScaffoldMesh.RawMesh] by reusing solidified neutral geometry in
-     * [seeds] (`config.rigEdits.meshSeeds`) or [incomingNeutralByLayer] first, falling back
+     * [seeds] or [incomingNeutralByLayer] first, falling back
      * to [RigBuilder.buildGridMesh] only when no seeded/incoming neutral geometry exists.
      */
     private fun rawMeshFromSeedOrGrid(
@@ -210,7 +210,7 @@ internal object RigStaticSourceCollector {
         val curve = if (config.mouthShape == "custom") config.mouthCurve else MouthCurve.preset(config.mouthShape)
         val unit = Bounds(0f, 0f, 1f, 1f)
         val unitScale = MeshResolution.unitScale(config, context.analysis.source)
-        val seeds = io.github.psd2live.core.RigMeshSeed.layers(config.rigEdits)
+        val seeds = emptyMap<String, io.github.psd2live.core.ResolvedPart>()
         cache.prefetch(context.analysis.layers.mapNotNull { layer ->
             if (canonicalByLayer[layer.source.id.raw] == null || atlas.placementByLayerId[layer.source.id.raw] == null ||
                 layer.source.id.raw in seeds ||
@@ -308,7 +308,7 @@ internal object RigStaticSourceCollector {
         val moves = mapOf(Side.LEFT to "eye.L", Side.RIGHT to "eye.R").mapKeys { it.key.name }.mapValues { (_, feature) ->
             context.rigMoves(config, feature) { x, y -> space?.toAligned(x, y) ?: (x to y) }
         }
-        val seeds = io.github.psd2live.core.RigMeshSeed.layers(config.rigEdits)
+        val seeds = emptyMap<String, io.github.psd2live.core.ResolvedPart>()
         val unitScale = MeshResolution.unitScale(config, context.analysis.source)
         val topology = LinkedHashMap<String, ScaffoldMeshContext.Material>()
         val targets = targetLayers.mapNotNull { (id, layerId) ->
@@ -367,7 +367,7 @@ internal object RigStaticSourceCollector {
         val moves = mapOf(Side.LEFT to "eye.L", Side.RIGHT to "eye.R").mapKeys { it.key.name }.mapValues { (_, feature) ->
             context.rigMoves(config, feature) { x, y -> space?.toAligned(x, y) ?: (x to y) }
         }
-        val seeds = io.github.psd2live.core.RigMeshSeed.layers(config.rigEdits)
+        val seeds = emptyMap<String, io.github.psd2live.core.ResolvedPart>()
         val unitScale = MeshResolution.unitScale(config, context.analysis.source)
         val topology = LinkedHashMap<String, ScaffoldMeshContext.Material>()
         val targets = targetLayers.mapNotNull { (id, layerId) ->
@@ -408,7 +408,7 @@ internal object RigStaticSourceCollector {
         val eyes = context.fittedEyes(config)?.rigs.orEmpty()
         val layers = context.analysis.layers.associateBy { it.source.id.raw }
         val tuning = config.rigTuning
-        val seeds = io.github.psd2live.core.RigMeshSeed.layers(config.rigEdits)
+        val seeds = emptyMap<String, io.github.psd2live.core.ResolvedPart>()
         val unitScale = MeshResolution.unitScale(config, context.analysis.source)
         val measurements = targetLayers.mapNotNull { (target, layerId) ->
             val layer = layers[layerId] ?: return@mapNotNull null
@@ -450,7 +450,7 @@ internal object RigStaticSourceCollector {
         val names = RigModules.BROW_SHAPE.takeIf {
             it.applies(RecipeSubject.of(context.analysis))
         }?.defines.orEmpty().map { tr(it.nameKey) }
-        val seeds = io.github.psd2live.core.RigMeshSeed.layers(frameConfig.rigEdits)
+        val seeds = emptyMap<String, io.github.psd2live.core.ResolvedPart>()
         val unitScale = MeshResolution.unitScale(frameConfig, frameContext.analysis.source)
         val targets = targetLayers.mapNotNull { (target, layerId) ->
             val layer = layers[layerId]?.takeIf {
@@ -486,7 +486,7 @@ internal object RigStaticSourceCollector {
         frameConfig: PipelineConfig = config,
     ): BrowSpringInputs {
         val effective = config.copy(featureDisplacementEnabled = false)
-        val scaffoldConfig = effective.copy(recipe = io.github.psd2live.document.RigRecipe.Legacy.copy(
+        val scaffoldConfig = effective.copy(recipe = io.github.psd2live.document.settings.RigRecipe.Legacy.copy(
             moves = effective.recipe.moves,
             eyeParts = effective.recipe.eyeParts,
         ))
@@ -504,9 +504,9 @@ internal object RigStaticSourceCollector {
         val defaultOrders = ordered.mapIndexed { index, layer ->
             layer.source.id.raw to ((ordered.size - index) * step).toFloat()
         }.toMap()
-        val meshConfig = effective.copy(recipe = io.github.psd2live.document.RigRecipe.Legacy.copy(
+        val meshConfig = effective.copy(recipe = io.github.psd2live.document.settings.RigRecipe.Legacy.copy(
             modern = effective.recipe.modern,
-            bases = io.github.psd2live.document.RigRecipe.Legacy.bases +
+            bases = io.github.psd2live.document.settings.RigRecipe.Legacy.bases +
                 ("brow" to effective.recipe.bases.getValue("brow")),
             moves = effective.recipe.moves,
             eyeParts = effective.recipe.eyeParts,
@@ -514,7 +514,7 @@ internal object RigStaticSourceCollector {
         val meshContext = if (meshConfig == scaffoldConfig) context else RigBuilder.rigContext(analysis, meshConfig, cache)
         val sourceParents = RigBuilder.faceTurnAndLean(context, effective, RigBuilder.stagesOf(cache)).associateBy { it.id }
         val parameters = RigBuilder.standardParameters(context, effective) + RigBuilder.moduleParameters(context, effective, emptyList())
-        val seeds = io.github.psd2live.core.RigMeshSeed.layers(meshConfig.rigEdits)
+        val seeds = emptyMap<String, io.github.psd2live.core.ResolvedPart>()
         val unitScale = MeshResolution.unitScale(meshConfig, meshContext.analysis.source)
         val targets = targetLayers.mapNotNull { (id, layerId) ->
             val layer = layers[layerId]?.takeIf {
@@ -575,7 +575,7 @@ internal object RigStaticSourceCollector {
         val materials = LinkedHashMap<String, ScaffoldMeshContext.Material>()
         val targets = LinkedHashMap<String, NeckInputs.Target>()
         val canApply = context.analysis.layers.any { it.semantic.tag == SemanticTag.FACE && it.opaquePixels > 0 }
-        val seeds = io.github.psd2live.core.RigMeshSeed.layers(config.rigEdits)
+        val seeds = emptyMap<String, io.github.psd2live.core.ResolvedPart>()
         val unitScale = MeshResolution.unitScale(config, context.analysis.source)
         if (canApply) for ((target, layerId) in targetLayers) {
             val layer = byLayer[layerId] ?: continue
@@ -920,15 +920,15 @@ internal object RigStaticSourceCollector {
         val inputs = io.github.psd2live.core.RigFittedBrowSource.capture(
             context, config, scaffoldId, capturedLayers, eyeProvider, frameContext, frameConfig,
         )
-        val meshConfig = config.copy(recipe = io.github.psd2live.document.RigRecipe.Legacy.copy(
+        val meshConfig = config.copy(recipe = io.github.psd2live.document.settings.RigRecipe.Legacy.copy(
             modern = true,
-            bases = io.github.psd2live.document.RigRecipe.Legacy.bases +
-                ("brow" to io.github.psd2live.document.BaseChoice("brow/fitted")),
+            bases = io.github.psd2live.document.settings.RigRecipe.Legacy.bases +
+                ("brow" to io.github.psd2live.document.settings.BaseChoice("brow/fitted")),
             moves = config.recipe.moves,
             eyeParts = config.recipe.eyeParts,
         ))
         val meshContext = if (meshConfig == config) context else RigBuilder.rigContext(analysis, meshConfig, cache, neutralScaffold = true)
-        val seeds = io.github.psd2live.core.RigMeshSeed.layers(meshConfig.rigEdits)
+        val seeds = emptyMap<String, io.github.psd2live.core.ResolvedPart>()
         val unitScale = MeshResolution.unitScale(meshConfig, meshContext.analysis.source)
         val topology = LinkedHashMap<String, ScaffoldMeshContext.Material>()
         for ((_, layerId) in targetLayers) {
@@ -1046,7 +1046,7 @@ internal object RigStaticSourceCollector {
         cache: PreviewMeshCache,
         scaffoldContext: ModifierAlgorithmContext,
         strength: Float,
-        tuning: io.github.psd2live.document.RigTuning,
+        tuning: io.github.psd2live.document.settings.RigTuning,
         parameterNames: List<String>,
     ): ModifierAlgorithmContext {
         val context = RigBuilder.rigContext(analysis, config, cache, neutralScaffold = true)
@@ -1104,7 +1104,7 @@ internal object RigStaticSourceCollector {
         targetLayers: Map<String, String>,
         primaryByLayer: Map<String, String>,
         strength: Float,
-        tuning: io.github.psd2live.document.RigTuning,
+        tuning: io.github.psd2live.document.settings.RigTuning,
         parameterNames: List<String>,
         upstream: List<io.github.psd2live.core.modifier.ModifierUpstreamCapability>,
     ): ModifierAlgorithmContext {
@@ -1176,7 +1176,7 @@ internal object RigStaticSourceCollector {
             textureSpace,
             BustBindingInputs.Names(tr("model.parameter.bustY"), tr("model.parameter.bustX"), tr("model.group.physics")),
             physics,
-            applies = io.github.psd2live.document.RigModules.BODY_BUST.applies(
+            applies = io.github.psd2live.document.settings.RigModules.BODY_BUST.applies(
                 RecipeSubject.of(analysis),
             ),
         ).encode()
@@ -1235,11 +1235,11 @@ internal object RigStaticSourceCollector {
         val pivot = ScaffoldHead.Point(pivotCanvas.first, pivotCanvas.second)
         val headBounds = toModelBounds(context.head)
         val chinY = context.face.bottom
-        fun tuningFor(plane: HairLegacyMotion.Plane, t: io.github.psd2live.document.RigTuning) = when (plane) {
+        fun tuningFor(plane: HairLegacyMotion.Plane, t: io.github.psd2live.document.settings.RigTuning) = when (plane) {
             HairLegacyMotion.Plane.FRONT -> HairLegacyMotion.Tuning(t.frontHairTurn, t.frontHairTilt, t.frontHairPerspective, t.frontHairSway, t.frontHairCurl, t.hairRollHold)
             HairLegacyMotion.Plane.BACK -> HairLegacyMotion.Tuning(t.backHairTurn, t.backHairTilt, 0f, t.backHairSway, t.backHairCurl, t.hairRollHold)
         }
-        val defaults = io.github.psd2live.document.RigTuning()
+        val defaults = io.github.psd2live.document.settings.RigTuning()
         val planes = linkedMapOf<HairLegacyMotion.Plane, HairLegacyInputs.Source>()
         context.frontHair?.let { frame ->
             planes[HairLegacyMotion.Plane.FRONT] = HairLegacyInputs.Source(
@@ -1488,7 +1488,7 @@ internal object RigStaticSourceCollector {
         val width = fit?.width ?: mouthBox.width.coerceAtLeast(1f)
         val opening = fit?.opening ?: (mouthBox.height / width).coerceAtLeast(0.05f)
         val chin = fitted?.chin ?: 0.6f
-        val reach = if (config.recipe.base("mouth") === io.github.psd2live.document.RigModules.MOUTH_FITTED) {
+        val reach = if (config.recipe.base("mouth") === io.github.psd2live.document.settings.RigModules.MOUTH_FITTED) {
             config.recipe.baseValue("mouth", "reach") / 100f
         } else 1f
         val targetsJson = buildJsonObject {
@@ -1501,7 +1501,7 @@ internal object RigStaticSourceCollector {
                 }
             }
         }
-        val seeds = io.github.psd2live.core.RigMeshSeed.layers(config.rigEdits)
+        val seeds = emptyMap<String, io.github.psd2live.core.ResolvedPart>()
         val unitScale = MeshResolution.unitScale(config, context.analysis.source)
         val raw = ScaffoldMeshContext.capture(targetLayers.values.distinctBy { it.source.id }.map { layer ->
             val layerId = layer.source.id.raw

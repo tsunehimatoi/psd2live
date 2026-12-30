@@ -33,7 +33,14 @@ internal object WorkspaceDrawOrderEdits {
             before - drawable.id.raw + (layer to order)
         }
         if (before == after) return document
-        return document.withOverrides(after)
+        val next = document.withOverrides(after)
+        if (next.scene.meshes.isEmpty()) return next
+        val newOrder = if (value == JsonNull) null else value.jsonPrimitive.float
+        val updatedMeshes = next.scene.meshes.map { mesh ->
+            val matches = mesh.id == drawable.id.raw || (layer == mesh.layerId && mesh.id == drawable.id.raw)
+            if (matches && newOrder != null) mesh.copy(drawOrder = newOrder) else mesh
+        }
+        return if (updatedMeshes == next.scene.meshes) next else next.withScene(next.scene.copy(meshes = updatedMeshes))
     }
 
     private fun WorkspaceDocument.withOverrides(overrides: Map<String, Float>) = copy(settings = JsonObject(settings +

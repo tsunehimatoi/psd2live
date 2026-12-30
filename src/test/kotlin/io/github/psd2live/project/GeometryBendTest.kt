@@ -43,6 +43,7 @@ import java.util.concurrent.TimeUnit
 import java.util.UUID
 import java.util.prefs.Preferences
 import kotlin.test.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 class GeometryBendTest {
     @TempDir lateinit var temp: Path
@@ -92,7 +93,6 @@ class GeometryBendTest {
     @Test fun workspacePlansBendAndReplaysItAfterDisableApplyAndReopen(): Unit = runBlocking {
         val project = SyntheticProject(temp.resolve("source"), 1, 12, 1)
         val config = PipelineConfig(atlasSize = 64, meshSpacing = 8, rigEdits = RigEditOverlay(
-            parameterEdits = listOf(RigParameterEdit(parameter, "Input", -1f, 1f, 0f, created = true)),
             modifierStack = RigModifierStack().toJson()))
         val document = project.tree.head().snapshot.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
         val builder = WorkspacePreviewBuilder()
@@ -134,7 +134,7 @@ class GeometryBendTest {
         assertEquals(setOf(modifierId), RigModifierStack.fromJson(bent.document.rigEdits.modifierStack!!).overrides.keys)
         assertPositions(corrected, RigGeometryTools.geometry(bent.model.rig.puppet, "mesh", id, emptyMap()).points)
         assertEquals(document.source, bent.document.source)
-        assertEquals(document.rigEdits.authoringJournal, bent.document.rigEdits.authoringJournal)
+        assertEquals(document.scene, bent.document.scene)
 
         edit("modifier_enable", buildJsonObject { put("id", modifierId); put("enabled", false) })
         assertEquals(RigIrCompiler.compile(original), RigIrCompiler.compile(runtime.capture().model))
@@ -167,7 +167,7 @@ class GeometryBendTest {
         project.store.persistHistory(SyntheticProject.PROJECT, project.tree.state())
         val saved = temp.resolve("bend.psd2live")
         ProjectRepository(writeHeadCache = false).save(project.capture().copy(persistFullHistory = true), saved)
-        ProjectRepository().open(saved).use { reopened ->
+        ProjectRepository().open(saved, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { reopened ->
             val reloaded = reopened.history.head().snapshot
             assertEquals(applied.document.rigEdits.modifierStack, reloaded.rigEdits.modifierStack)
             assertEquals(expected, RigIrCompiler.compile(WorkspacePreviewBuilder().build(reloaded)))

@@ -1242,12 +1242,12 @@ private fun ScopeAndRuleSection(
 ) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
-	val selectedLayerIds = remember(state.selectedLayerIds, state.selectedLayerId, state.deletedLayerIds) {
-		(state.selectedLayerIds.ifEmpty { setOfNotNull(state.selectedLayerId) }) - state.deletedLayerIds
+	val selectedLayerIds = remember(state.selectedLayerIds, state.selectedLayerId) {
+		state.selectedLayerIds.ifEmpty { setOfNotNull(state.selectedLayerId) }
 	}
 	val currentScopeMaterials = (ui.scope as? EnhanceScope.Materials)?.materialIds.orEmpty()
-	val allBitmapMaterialIds = remember(state.layout.materials) {
-		state.layout.materials.items.mapTo(LinkedHashSet()) { it.id }
+	val allBitmapMaterialIds = remember(state.assets) {
+		state.assets.userAssets().mapTo(LinkedHashSet()) { it.id.raw }
 	}
 
 	InspectorSectionBox(tr("enhance.rules.sectionTitle")) {

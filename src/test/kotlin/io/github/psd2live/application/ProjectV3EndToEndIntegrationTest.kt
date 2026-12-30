@@ -1,14 +1,17 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.document.HistoryCompactionSettings
-import io.github.psd2live.project.LegacyMigrationOptions
-import io.github.psd2live.project.LegacyProjectMigrator
+import io.github.psd2live.document.settings.HistoryCompactionSettings
+import io.github.psd2live.migration.ProjectMigrationGateway
 import io.github.psd2live.project.MutationAuthor
+import io.github.psd2live.project.ProjectArchive
 import io.github.psd2live.project.ProjectFormatDetector
-import io.github.psd2live.project.ProjectFormatV2
 import io.github.psd2live.project.ProjectFormatV3
+import io.github.psd2live.project.ProjectManifestV3
 import io.github.psd2live.project.ProjectRepository
+import io.github.psd2live.project.WorkspaceRevisions
+import io.github.psd2live.project.WorkspaceStore
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
@@ -18,9 +21,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -37,30 +43,92 @@ class ProjectV3EndToEndIntegrationTest {
 	@TempDir
 	lateinit var tempDir: Path
 
+	private fun writeSyntheticV2Archive(path: Path, projectId: String, settings: JsonObject) {
+		val headNodeId = "v2-head-node"
+		val docNode = buildJsonObject {
+			putJsonObject("value") {
+				putJsonObject("layerVisibility") {}
+				putJsonObject("layerOverrides") {}
+				putJsonObject("parentOverrides") {}
+			}
+		}.toString()
+		val settingsNode = buildJsonObject {
+			putJsonObject("value") { put("settings", settings) }
+		}.toString()
+		val sourceNode = buildJsonObject {
+			putJsonObject("value") {
+				put("canvasWidth", 32)
+				put("canvasHeight", 32)
+				put("layers", JsonArray(emptyList()))
+				put("groups", JsonArray(emptyList()))
+			}
+		}.toString()
+		val docHash = WorkspaceRevisions.sha256(docNode.encodeToByteArray())
+		val settingsHash = WorkspaceRevisions.sha256(settingsNode.encodeToByteArray())
+		val sourceHash = WorkspaceRevisions.sha256(sourceNode.encodeToByteArray())
+		val revisionIndex = buildJsonObject {
+			putJsonObject("nodes") {
+				put("document", docHash)
+				put("settings", settingsHash)
+				put("source", sourceHash)
+			}
+		}.toString()
+		val snapHash = WorkspaceRevisions.sha256(revisionIndex.encodeToByteArray())
+		val snapKey = WorkspaceStore.snapshotKey(snapHash)
+		val headNodeKey = WorkspaceRevisions.sha256(headNodeId.encodeToByteArray())
+		val manifest = buildJsonObject {
+			put("format", ProjectManifestV3.FORMAT_NAME)
+			put("containerVersion", 2)
+			put("version", 2)
+			put("projectId", projectId)
+		}.toString()
+		val headJson = buildJsonObject { put("headNodeId", headNodeId) }.toString()
+		val nodeJson = buildJsonObject {
+			put("id", headNodeId)
+			put("snapshotHash", snapHash)
+		}.toString()
+
+		ZipOutputStream(Files.newOutputStream(path)).use { zip ->
+			fun entry(name: String, content: String) {
+				zip.putNextEntry(ZipEntry(name))
+				zip.write(content.encodeToByteArray())
+				zip.closeEntry()
+			}
+			entry(ProjectArchive.MANIFEST, manifest)
+			entry("history/HEAD.json", headJson)
+			entry("history/nodes/$headNodeKey.json", nodeJson)
+			entry("history/revisions/$snapKey.json", revisionIndex)
+			entry("document/nodes/document/$docHash.json", docNode)
+			entry("document/nodes/settings/$settingsHash.json", settingsNode)
+			entry("document/nodes/source/$sourceHash.json", sourceNode)
+		}
+	}
+
 	@Test
 	fun v2ArchiveMigratesToV3AndSupportsMcpGitHistoryRefsRoundTripGcAndThresholdEvaluation() = runBlocking {
 		val archivePath = tempDir.resolve("e2e-character.psd2live")
-		val v2Repo = ProjectRepository(writeHeadCache = false, targetFormatVersion = ProjectFormatV2.VERSION)
 
-		// 1. Author a real project and save it in legacy v2 format.
-		WorkspaceHost(HeadlessPresentation(), tempDir.resolve("store-v2")).use { host ->
-			val created = host.createLayoutProject(32, 32, discardUnsaved = true)
-			val s1 = host.updateProjectSettings(requireNotNull(created.state), buildJsonObject { put("atlasSize", 2048) })
-			host.updateProjectSettings(requireNotNull(s1.state), buildJsonObject { put("meshSpacing", 48) })
-			host.saveCapture(archivePath, repository = v2Repo)
-		}
+		// 1. Write a real legacy v2 project archive with edited settings.
+		writeSyntheticV2Archive(
+			path = archivePath,
+			projectId = "e2e-v2-project",
+			settings = buildJsonObject {
+				put("atlasSize", 2048)
+				put("meshSpacing", 48)
+			},
+		)
 
-		// 2. Detect v2 and migrate to v3 with backup preserved.
+		// 2. Detect v2 and migrate explicitly to v3 with backup preserved.
 		val detectedBefore = assertNotNull(ProjectFormatDetector.detect(archivePath))
-		assertEquals(ProjectFormatV2.VERSION, detectedBefore.containerVersion)
+		assertEquals(2, detectedBefore.containerVersion)
 		assertTrue(detectedBefore.isLegacy)
 
-		val migrated = LegacyProjectMigrator.migrate(archivePath, LegacyMigrationOptions(keepBackup = true))
-		assertEquals(ProjectFormatV2.VERSION, migrated.sourceVersion)
+		val migrated = ProjectMigrationGateway.convertLegacyArchive(archivePath, keepBackup = true)
+		assertEquals(2, migrated.sourceContainerVersion)
 		assertEquals(archivePath, migrated.targetFile)
 		val backupFile = assertNotNull(migrated.backupFile)
 		assertTrue(Files.isRegularFile(backupFile))
-		assertEquals("e2e-character.v2.psd2live", backupFile.fileName.toString())
+		assertEquals("e2e-character.bak.psd2live", backupFile.fileName.toString())
 
 		val detectedAfter = assertNotNull(ProjectFormatDetector.detect(archivePath))
 		assertEquals(ProjectFormatV3.VERSION, detectedAfter.containerVersion)

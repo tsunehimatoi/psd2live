@@ -373,7 +373,7 @@ internal object PackFileV3Writer {
 	internal fun isIncompressibleObject(obj: PackObjectInput): Boolean {
 		val b = obj.bytes
 		if (b.size < INCOMPRESSIBLE_MIN_BYTES) return false
-		if (obj.pathKey == "rig/importedCmo3") return true
+		if (obj.bytes.size >= 4 && obj.bytes[0] == 0x50.toByte() && obj.bytes[1] == 0x4B.toByte()) return true
 		if (b[0] == '"'.code.toByte()) {
 			if (matchesPrefix(b, 1, BASE64_ZIP_PREFIX) ||
 				matchesPrefix(b, 1, BASE64_CAFF_PREFIX) ||

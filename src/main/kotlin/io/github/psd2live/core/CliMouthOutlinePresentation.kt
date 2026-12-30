@@ -22,7 +22,7 @@ internal object CliMouthOutlinePresentation {
         } ?: return preview
 
         val source = preview.analysis.source
-        val measured = RigGenerationSource.prepare(RigGenerationSource.analyze(source, sourceConfig), sourceConfig).geometry
+        val measured = MouthLipLayers.prepare(CharacterAnalyzer.analyze(source, sourceConfig), sourceConfig)
         val cache = PreviewMeshCache()
         val context = RigBuilder.rigContext(measured, sourceConfig, cache)
         val layers = context.analysis.layers.associateBy { it.source.id.raw }

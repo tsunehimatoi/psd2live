@@ -14,6 +14,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import io.github.psd2live.core.import.LayerImport
+import io.github.psd2live.core.import.LayerSizeBudget
 
 /** Decode privately, then publish the complete insertion as one document transaction. */
 internal class WorkspaceImageLayerCommands(private val runtime: WorkspaceRuntime<RigPreviewModel>) {
@@ -97,13 +99,14 @@ internal class WorkspaceImageLayerCommands(private val runtime: WorkspaceRuntime
                     val entry = WorkspaceMaterialFiles.Entry(
                         name = displayName,
                         folder = listOf(IMPORTED_FOLDER),
-                        kind = MaterialKind.VECTOR,
+                        kind = io.github.psd2live.document.asset.AssetKind.VECTOR,
                         raster = raster,
                         placement = rect,
                         svg = prepared.svg,
                         origin = file.name,
                         placementWidth = canvasW,
                         placementHeight = canvasH,
+                        assetOrigin = io.github.psd2live.document.asset.AssetOrigin.HD_VECTOR,
                     )
                     PreparedImport(layer, entry)
                 } else {
@@ -126,6 +129,7 @@ internal class WorkspaceImageLayerCommands(private val runtime: WorkspaceRuntime
         val rasterLayerIds = layerIds - svgByLayer.mapTo(HashSet()) { it.first }
         val committed = commands.executeCandidate(projectId, state, summary, author, mutation = { document, model ->
             context.ensureActive()
+            val existingBindings = document.layerAssetIds()
             val all = document.source.layers + layers
             val source = WorkspaceSourceArt(document.source.widthPx, document.source.heightPx,
                 all.mapIndexed { index, layer -> WorkspaceSourceLayer.copyOf(layer, all.lastIndex - index) }, document.source.groups)
@@ -134,14 +138,25 @@ internal class WorkspaceImageLayerCommands(private val runtime: WorkspaceRuntime
                 layout = if (insertion.reference) document.layout.copy(referenceLayerIds = document.layout.referenceLayerIds + ids)
                     else document.layout.copy(generation = document.layout.generation.let { it.copy(pendingLayerIds = it.pendingLayerIds + ids) }),
                 layerOverrides = document.layerOverrides + ids.associateWith { LayerClassificationOverride(LayerType.PRESET, SemanticTag.UNKNOWN, Side.NONE) })
-            // Each image is a material of the library, the one source of its layer's pixels.
+            // Each image enters AssetPool once and backs its layer directly while preserving all existing layer-asset links.
             var linked = if (rasterLayerIds.isEmpty()) candidate else
-                WorkspaceMaterialEdits.addLinked(candidate, IMPORTED_FOLDER, IMPORTED_FOLDER, { context.ensureActive() }, rasterLayerIds)
+                WorkspaceMaterialEdits.addLinked(
+                    candidate, IMPORTED_FOLDER, IMPORTED_FOLDER,
+                    checkCancelled = { context.ensureActive() },
+                    only = rasterLayerIds,
+                    origin = io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT,
+                    existingLayerAssetIds = existingBindings,
+                )
             if (svgByLayer.isNotEmpty()) {
-                val (withVectors, vectorIds) = WorkspaceMaterialEdits.addEntries(linked, svgByLayer.map { it.second }, null, emptyList()) { context.ensureActive() }
-                linked = withVectors.copy(layout = withVectors.layout.copy(
-                    layerMaterials = withVectors.layout.layerMaterials + svgByLayer.map { it.first }.zip(vectorIds),
-                ))
+                val (withVectors, vectorIds) = WorkspaceMaterialEdits.addEntries(linked, svgByLayer.map { it.second }, null, checkCancelled = { context.ensureActive() })
+                val mapping = existingBindings + withVectors.layerAssetIds() + svgByLayer.map { it.first }.zip(vectorIds)
+                val (pool, backed) = io.github.psd2live.document.asset.AssetPoolBuilder.rebind(
+                    source = withVectors.source,
+                    pool = withVectors.assets,
+                    layerAssetIds = mapping,
+                    referenceLayerIds = withVectors.layout.referenceLayerIds,
+                )
+                linked = withVectors.copy(source = backed, assets = pool)
             }
             val placed = WorkspaceLayerInsertionEdits.materialize(linked, model, layerIds, parent) { context.ensureActive() }
             insertion.anchorLayerId?.let { anchor -> WorkspaceDrawOrderEdits.beside(placed, model, anchor, ids, insertion.inFront) } ?: placed

@@ -1,17 +1,21 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.document.*
 import io.github.psd2live.AppVersion
-import io.github.psd2live.i18n.tr
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.jsonArray
 import io.github.psd2live.codec.psd.PsdReader
+import io.github.psd2live.core.atlas.AtlasBuildOutput
+import io.github.psd2live.core.atlas.AtlasEngine
+import io.github.psd2live.core.atlas.BakedAtlasPage
+import io.github.psd2live.core.scene.SceneStateMapper
+import io.github.psd2live.document.Bounds
+import io.github.psd2live.document.PipelineConfig
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.document.art.SourceArt
-import io.github.psd2live.rig.edit.withDrawablesDeleted
-import io.github.psd2live.rig.model.DeformerId
-import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.document.asset.AssetBackedSourceArt
+import io.github.psd2live.document.asset.AssetPool
+import io.github.psd2live.document.atlas.AtlasMode
+import io.github.psd2live.document.atlas.AtlasState
+import io.github.psd2live.document.scene.SceneState
+import io.github.psd2live.i18n.tr
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigIrMapper
@@ -24,50 +28,64 @@ import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.targets.cubism.moc3.Moc3Sidecars
 import io.github.psd2live.targets.cubism.moc3.format.Moc3
 import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
+import kotlinx.serialization.json.Json
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
-import io.github.psd2live.core.legacy.RigGenerationMigration
 
 class PSD2LivePipeline {
 	internal var deferRuntimeBundles = false
 	internal var rawSourceRotations = false
+	internal var atlasBuildCache = io.github.psd2live.core.atlas.AtlasBuildCache()
+		private set
+	internal fun shareAtlasCacheWith(other: PSD2LivePipeline) {
+		atlasBuildCache = other.atlasBuildCache
+	}
 	internal val modifierCache = io.github.psd2live.core.modifier.RigModifierEvaluationCache()
-    internal var modifierBase: io.github.psd2live.core.modifier.ModifierBaseSnapshot? = null
-    private var modifierBuildOwnerBorrowed = false
-    internal var modifierBuildOwner = ModifierBuildCacheOwner()
-        set(value) {
-            field = value
-            modifierBuildOwnerBorrowed = false
-            value.attach(this)
-        }
-    init { modifierBuildOwner.attach(this) }
-    internal val meshCache: PreviewMeshCache get() = modifierBuildOwner.meshCache()
-    internal fun releaseModifierInputs(owner: ModifierBuildCacheOwner) {
-        if (modifierBuildOwner !== owner) return
-        modifierCache.snapshot = null
-        modifierBase = null
-    }
-    /** Carry content-keyed intermediates between isolated candidates, never a mutable document or worker. */
-    internal fun reuseModifierInputs(current: RigPreviewModel?, shareOwner: Boolean = true) {
-        if (modifierBuildOwner.isClosed) modifierBuildOwner = ModifierBuildCacheOwner()
-        val shared = if (shareOwner) current?.modifierBuildOwner?.takeUnless { it.isClosed } else null
-        if (shared != null) {
-            modifierBuildOwner = shared
-            modifierBuildOwnerBorrowed = true
-        } else if (modifierBuildOwnerBorrowed && !modifierBuildOwner.published) {
-            modifierBuildOwner = ModifierBuildCacheOwner()
-        }
-        current ?: return
-        if (modifierBuildOwner.isClosed) modifierBuildOwner = ModifierBuildCacheOwner()
-        current.modifierEvaluation?.let { modifierCache.snapshot = it }
-        current.modifierBaseSnapshot?.let { modifierBase = it }
-    }
-	private val generatedGeometry = GeneratedGeometryCache()
+	internal var modifierBase: io.github.psd2live.core.modifier.ModifierBaseSnapshot? = null
+	private var modifierBuildOwnerBorrowed = false
+	internal var modifierBuildOwner = ModifierBuildCacheOwner()
+		set(value) {
+			field = value
+			modifierBuildOwnerBorrowed = false
+			value.attach(this)
+		}
+
+	init {
+		modifierBuildOwner.attach(this)
+	}
+
+	internal val meshCache: PreviewMeshCache get() = modifierBuildOwner.meshCache()
+
+	internal fun releaseModifierInputs(owner: ModifierBuildCacheOwner) {
+		if (modifierBuildOwner !== owner) return
+		modifierCache.snapshot = null
+		modifierBase = null
+	}
+
+	/** Carry content-keyed intermediates between isolated candidates, never a mutable document or worker. */
+	internal fun reuseModifierInputs(current: RigPreviewModel?, shareOwner: Boolean = true) {
+		if (modifierBuildOwner.isClosed) modifierBuildOwner = ModifierBuildCacheOwner()
+		val shared = if (shareOwner) current?.modifierBuildOwner?.takeUnless { it.isClosed } else null
+		if (shared != null) {
+			modifierBuildOwner = shared
+			modifierBuildOwnerBorrowed = true
+		} else if (modifierBuildOwnerBorrowed && !modifierBuildOwner.published) {
+			modifierBuildOwner = ModifierBuildCacheOwner()
+		}
+		current ?: return
+		if (modifierBuildOwner.isClosed) modifierBuildOwner = ModifierBuildCacheOwner()
+		current.modifierEvaluation?.let { modifierCache.snapshot = it }
+		current.modifierBaseSnapshot?.let { modifierBase = it }
+	}
+
+	internal fun analyzeSource(source: SourceArt, config: PipelineConfig): PipelineAnalysis =
+		MouthLipLayers.prepare(CharacterAnalyzer.analyze(source, config), config)
+
 	fun inspect(psd: Path, config: PipelineConfig = PipelineConfig()): PipelineAnalysis =
-		RigGenerationSource.analyze(readPsd(psd), config)
+		analyzeSource(readPsd(psd), config)
 
 	internal fun readPsd(psd: Path): SourceArt {
 		require(Files.isRegularFile(psd)) { tr("error.psdMissing", psd) }
@@ -76,41 +94,686 @@ class PSD2LivePipeline {
 		return PsdReader.read(bytes)
 	}
 
-	fun buildPreview(psd: Path, config: PipelineConfig = PipelineConfig(),
-	                 progress: ProgressListener = ProgressListener { _, _ -> }): RigPreviewModel =
-		buildPreview(readPsd(psd), config, progress)
+	fun buildPreview(
+		psd: Path,
+		config: PipelineConfig = PipelineConfig(),
+		progress: ProgressListener = ProgressListener { _, _ -> },
+	): RigPreviewModel = buildPreview(readPsd(psd), config, progress)
 
-	/**
-	 * The preview of [source] under [config]. [previousAtlas] - the atlas of the model a commit starts from - only
-	 * lends its unchanged pages and preview PNG strips ([AtlasLayout]); the layout and pixels are the same without it.
-	 */
 	fun buildPreview(
 		source: SourceArt,
 		config: PipelineConfig = PipelineConfig(),
 		progress: ProgressListener = ProgressListener { _, _ -> },
 		previousAtlas: PackedAtlas? = null,
+		scene: SceneState? = null,
+		assets: AssetPool? = null,
+		atlasState: AtlasState? = null,
 	): RigPreviewModel {
-        if (modifierBuildOwner.isClosed) modifierBuildOwner = ModifierBuildCacheOwner()
+		if (modifierBuildOwner.isClosed) modifierBuildOwner = ModifierBuildCacheOwner()
 		if (config.rigEdits.modifierStack != null) {
 			return try {
-                io.github.psd2live.core.modifier.RigModifierPipeline.build(this, source, config, progress, previousAtlas).also {
-                    if (modifierBuildOwner.isClosed) {
-                        releaseModifierInputs(modifierBuildOwner)
-                        throw java.util.concurrent.CancellationException("Workspace build owner was closed")
-                    }
-                }
-            }
-            catch (failure: Throwable) {
-                if (!modifierBuildOwner.published && !modifierBuildOwnerBorrowed) {
-                    runCatching { modifierBuildOwner.close() }.exceptionOrNull()?.let(failure::addSuppressed)
-                }
-                throw failure
-            }
+				io.github.psd2live.core.modifier.RigModifierPipeline.build(
+					pipeline = this,
+					artwork = source,
+					config = config,
+					progress = progress,
+					previousAtlas = previousAtlas,
+					scene = scene,
+					assets = assets,
+					atlasState = atlasState,
+				).also {
+					if (modifierBuildOwner.isClosed) {
+						releaseModifierInputs(modifierBuildOwner)
+						throw java.util.concurrent.CancellationException("Workspace build owner was closed")
+					}
+				}
+			} catch (failure: Throwable) {
+				if (!modifierBuildOwner.published && !modifierBuildOwnerBorrowed) {
+					runCatching { modifierBuildOwner.close() }.exceptionOrNull()?.let(failure::addSuppressed)
+				}
+				throw failure
+			}
 		}
-		val imported = config.rigEdits.importedCmo3 != null
-		val analysis = if (imported) Cmo3ModelImport.analysis(source, config)
-			else RigBuildProfile.stage("pipeline: analyze") { RigGenerationSource.analyze(source, config) }
-		return buildPreviewInputs(analysis, config, progress, previousAtlas, ordinaryMaterials = false, importedAnalyzed = imported)
+		val hasSceneContent = scene != null && (scene.meshes.isNotEmpty() || scene.deformers.isNotEmpty() ||
+			scene.parameters.isNotEmpty() || scene.parts.isNotEmpty() || scene.parameterTree.isNotEmpty())
+		if (scene != null && hasSceneContent && assets != null) {
+			return buildPreviewFromScene(
+				assets = assets,
+				scene = scene,
+				atlas = atlasState ?: config.atlas,
+				rigEdits = config.rigEdits,
+				config = config,
+				progress = progress,
+				source = source,
+			).first
+		}
+		val analysis = RigBuildProfile.stage("pipeline: analyze") { analyzeSource(source, config) }
+		return buildPreviewInputs(analysis, config, progress, ordinaryMaterials = false)
+	}
+
+	/**
+	 * Reconciles an [AtlasMode.EXTERNAL] plan against [scene] so newly pasted or added ArtMeshes
+	 * referencing either an existing external page asset or a brand-new asset always receive a valid
+	 * page placement (never `texturePage = -1` or raw pixel UVs) with zero eager PNG decode.
+	 */
+	internal fun reconcileExternalPlan(
+		plan: io.github.psd2live.document.atlas.AtlasLayoutPlan,
+		scene: SceneState,
+		assets: AssetPool,
+	): io.github.psd2live.document.atlas.AtlasLayoutPlan {
+		val unplaced = scene.meshes.filter { plan.placementForMesh(it.id) == null }
+		if (unplaced.isEmpty()) return plan
+		val nextPages = plan.pages.toMutableList()
+		val nextPlacements = LinkedHashMap(plan.placements)
+		val placementKeyByAsset = LinkedHashMap<io.github.psd2live.document.asset.AssetId, String>()
+		for ((key, p) in nextPlacements) {
+			if (p.sourceX == 0 && p.sourceY == 0) {
+				placementKeyByAsset.putIfAbsent(p.assetId, key)
+			}
+		}
+		val groupedNewByAsset = LinkedHashMap<io.github.psd2live.document.asset.AssetId, ArrayList<String>>()
+		for (mesh in unplaced) {
+			val existingKey = placementKeyByAsset[mesh.assetId]
+			if (existingKey != null) {
+				val existing = nextPlacements.getValue(existingKey)
+				nextPlacements[existingKey] = existing.copy(meshIds = existing.meshIds + mesh.id)
+			} else {
+				groupedNewByAsset.getOrPut(mesh.assetId) { ArrayList() }.add(mesh.id)
+			}
+		}
+		for ((assetId, meshIds) in groupedNewByAsset) {
+			val asset = assets.asset(assetId)
+			val w = (asset?.pixels?.width ?: 1).coerceAtLeast(1)
+			val h = (asset?.pixels?.height ?: 1).coerceAtLeast(1)
+			val pageIdx = nextPages.size
+			nextPages += io.github.psd2live.document.atlas.AtlasPageSpec(pageIdx, w, h)
+			val islandId = "external_asset_${assetId.raw}"
+			nextPlacements[islandId] = io.github.psd2live.document.atlas.AtlasIslandPlacement(
+				islandId = islandId,
+				assetId = assetId,
+				meshIds = meshIds,
+				page = pageIdx,
+				x = 0,
+				y = 0,
+				width = w,
+				height = h,
+				sourceX = 0,
+				sourceY = 0,
+				sourceWidth = w,
+				sourceHeight = h,
+				scaleX = 1f,
+				scaleY = 1f,
+				rotationDeg = 0f,
+				kind = io.github.psd2live.document.atlas.AtlasIslandKind.NORMAL,
+				safetyMarginPx = 0,
+			)
+		}
+		return plan.copy(pages = nextPages, placements = nextPlacements)
+	}
+
+	/**
+	 * Reuses already-baked pages from [preview] whenever [atlas]'s plan matches [preview.atlas.pages],
+	 * avoiding redundant atlas solving and pixel baking during export.
+	 */
+	internal fun atlasOutputFromPreview(
+		preview: RigPreviewModel,
+		assets: AssetPool,
+		scene: SceneState,
+		atlas: AtlasState,
+	): AtlasBuildOutput {
+		val rawPlan = atlas.plan
+		if (rawPlan != null) {
+			val reconciledPlan = if (atlas.mode == AtlasMode.EXTERNAL) reconcileExternalPlan(rawPlan, scene, assets) else rawPlan
+			val pagesMatch = preview.atlas.pages.size == reconciledPlan.pages.size &&
+				reconciledPlan.pages.indices.all { i ->
+					preview.atlas.pages[i].width == reconciledPlan.pages[i].width &&
+						preview.atlas.pages[i].height == reconciledPlan.pages[i].height
+				}
+			val allMeshesPlaced = scene.meshes.all { m ->
+				reconciledPlan.placementForMesh(m.id) != null ||
+					(atlas.mode == AtlasMode.EXTERNAL && reconciledPlan.placements.values.any { it.assetId == m.assetId && it.sourceX == 0 && it.sourceY == 0 })
+			}
+			if (pagesMatch && allMeshesPlaced) {
+				val reusedPages = preview.atlas.pages.mapIndexed { idx, page ->
+					BakedAtlasPage.fromExternalPng(
+						index = idx,
+						width = page.width,
+						height = page.height,
+						pngBytes = page.png,
+						recipe = "preview-reused:$idx:${page.width}x${page.height}",
+					) { io.github.psd2live.codec.image.PngCodec.read(page.png).rgba }
+				}
+				return AtlasBuildOutput(reconciledPlan, emptyList(), reusedPages)
+			}
+		}
+		return buildPreviewFromScene(
+			assets = assets,
+			scene = scene,
+			atlas = atlas,
+			rigEdits = preview.config.rigEdits,
+			config = preview.config,
+			source = preview.analysis.source,
+		).second
+	}
+
+	/**
+	 * Direct Immediate-Mode SSOT preview build from `(AssetPool, SceneState, AtlasState)`.
+	 *
+	 * NEVER re-runs `RigBuilder`:
+	 * - When `atlas.mode == AtlasMode.EXTERNAL` with an existing plan (e.g. lazy CMO3 import), uses the
+	 *   external PNG pages directly with **0 eager PNG page decodes**.
+	 * - Otherwise runs `AtlasEngine.solveAndBake(...)` and projects `ArtMeshNode.assetUvs` onto the solved
+	 *   atlas without mutating [scene].
+	 */
+	internal fun buildPreviewFromScene(
+		assets: AssetPool,
+		scene: SceneState,
+		atlas: AtlasState = AtlasState(),
+		rigEdits: RigEditOverlay = RigEditOverlay.Empty,
+		config: PipelineConfig = PipelineConfig(),
+		progress: ProgressListener = ProgressListener { _, _ -> },
+		previousPages: List<BakedAtlasPage>? = null,
+		source: SourceArt? = null,
+	): Pair<RigPreviewModel, AtlasBuildOutput> {
+		if (modifierBuildOwner.isClosed) modifierBuildOwner = ModifierBuildCacheOwner()
+		val effectiveConfig = config.copy(rigEdits = rigEdits, atlas = atlas)
+		val effectiveScene = applySceneLayerVisibility(scene, effectiveConfig.layerVisibility)
+		val atlasSignature = io.github.psd2live.core.atlas.AtlasInputSignature.of(
+			assets = assets,
+			meshes = effectiveScene.meshes,
+			mode = atlas.mode,
+			config = atlas.config,
+			overrides = atlas.overrides,
+			plan = atlas.plan,
+		)
+		val cachedAtlasBuild = if (previousPages == null || previousPages === atlasBuildCache.previousBakedPages()) {
+			atlasBuildCache.lookupBuild(atlasSignature)
+		} else null
+		val atlasOutput: AtlasBuildOutput
+		val packedAtlas: PackedAtlas
+		if (cachedAtlasBuild != null) {
+			progress.update("Reusing resident atlas pages", 0.4)
+			atlasOutput = cachedAtlasBuild.output
+			packedAtlas = cachedAtlasBuild.packedAtlas
+		} else {
+			atlasOutput = if (atlas.mode == AtlasMode.EXTERNAL && atlas.plan != null) {
+				progress.update("Using external atlas pages", 0.5)
+				val plan = reconcileExternalPlan(atlas.plan, effectiveScene, assets)
+				val placementByPage = plan.placements.values.groupBy { it.page }
+				val bakedPages = plan.pages.map { spec ->
+					val placement = placementByPage[spec.index]?.firstOrNull()
+					val asset = placement?.let { assets.asset(it.assetId) }
+					val encodedPng = asset?.pixels?.encodedPngOrNull()
+					if (encodedPng != null) {
+						val pngHash = (asset.pixels as? io.github.psd2live.document.asset.EncodedPngPixelData)?.pngSha256
+							?: io.github.psd2live.document.asset.AssetPixelDigests.sha256EncodedPng(encodedPng)
+						BakedAtlasPage.fromExternalPng(
+							index = spec.index,
+							width = spec.width,
+							height = spec.height,
+							pngBytes = encodedPng,
+							recipe = "external:${asset.id.raw}:$pngHash:${spec.width}x${spec.height}",
+						) { asset.pixels.decodeRaster().rgba }
+					} else if (asset != null) {
+						val raster = asset.pixels.decodeRaster()
+						BakedAtlasPage(
+							index = spec.index,
+							width = raster.width,
+							height = raster.height,
+							rgba = raster.rgba,
+							recipe = "external:${asset.id.raw}:${raster.width}x${raster.height}",
+						)
+					} else {
+						BakedAtlasPage(
+							index = spec.index,
+							width = spec.width,
+							height = spec.height,
+							rgba = ByteArray(spec.width * spec.height * 4),
+							recipe = "external:empty:${spec.index}:${spec.width}x${spec.height}",
+						)
+					}
+				}
+				AtlasBuildOutput(plan, emptyList(), bakedPages)
+			} else {
+				progress.update("Solving and baking atlas", 0.3)
+				val prevBaked = previousPages ?: atlasBuildCache.previousBakedPages()
+				AtlasEngine.solveAndBake(
+					assets = assets,
+					scene = effectiveScene,
+					config = atlas.config,
+					mode = atlas.mode,
+					overrides = atlas.overrides,
+					existingPlan = atlas.plan,
+					previousPages = prevBaked,
+					cache = atlasBuildCache,
+				)
+			}
+			val atlasPages = atlasOutput.pages.map { page ->
+				if (atlas.mode == AtlasMode.EXTERNAL && page.hasEncodedPng) {
+					val placement = atlasOutput.plan.placements.values.firstOrNull { it.page == page.index }
+					val aid = placement?.assetId ?: io.github.psd2live.document.asset.AssetId("external:${page.index}")
+					atlasBuildCache.getOrCreateExternalPage(aid, page.pngBytes, page.recipe)
+				} else {
+					atlasBuildCache.getOrCreateBakedPage(page)
+				}
+			}
+			val placementByLayer = LinkedHashMap<String, AtlasPlacement>()
+			val collapsedLayers = LinkedHashSet<String>()
+			val planOrder = if (atlas.mode == AtlasMode.MANUAL) {
+				atlas.plan?.placements?.keys?.withIndex()?.associate { it.value to it.index }.orEmpty()
+			} else emptyMap()
+			val orderedPlacements = if (planOrder.isEmpty()) atlasOutput.plan.placements.values
+				else atlasOutput.plan.placements.values.sortedBy { planOrder[it.islandId] ?: Int.MAX_VALUE }
+			for (p in orderedPlacements) {
+				val isCollapsed = p.kind == io.github.psd2live.document.atlas.AtlasIslandKind.SOLID_COLLAPSED ||
+					p.kind == io.github.psd2live.document.atlas.AtlasIslandKind.EMPTY_COLLAPSED
+				val placement = AtlasPlacement(
+					page = p.page,
+					x = p.x,
+					y = p.y,
+					width = p.width,
+					height = p.height,
+					scaleX = p.scaleX,
+					scaleY = p.scaleY,
+					rotation = p.rotationDeg,
+					sourceX = p.sourceX,
+					sourceY = p.sourceY,
+					sourceWidth = p.sourceWidth,
+					sourceHeight = p.sourceHeight,
+					rotatedOffsetX = p.rotatedOffsetX,
+					rotatedOffsetY = p.rotatedOffsetY,
+					collapsed = isCollapsed,
+				)
+				val orderedMeshIds = if (isCollapsed) p.meshIds.sortedBy { effectiveScene.mesh(it)?.layerId ?: it } else p.meshIds
+				for (mid in orderedMeshIds) {
+					val layerKey = effectiveScene.mesh(mid)?.layerId
+					if (layerKey != null) {
+						placementByLayer.putIfAbsent(layerKey, placement)
+						if (isCollapsed) collapsedLayers += layerKey
+					}
+					placementByLayer.putIfAbsent(mid, placement)
+					if (isCollapsed) collapsedLayers += mid
+				}
+			}
+			packedAtlas = PackedAtlas(
+				pages = atlasPages,
+				placementByLayerId = placementByLayer,
+				fit = atlasOutput.plan.fit,
+				notices = atlasOutput.plan.notices,
+				arranged = atlas.mode != AtlasMode.AUTO,
+				collapsedLayerIds = collapsedLayers,
+			)
+			atlasBuildCache.recordBuild(atlasSignature, atlasOutput, packedAtlas)
+		}
+		val effectiveSource = source ?: AssetBackedSourceArt(
+			widthPx = effectiveScene.canvasWidth.coerceAtLeast(1),
+			heightPx = effectiveScene.canvasHeight.coerceAtLeast(1),
+			assets = assets,
+			records = effectiveScene.layers,
+			groups = emptyList(),
+		)
+		val classifiedLayers = if (atlas.mode == AtlasMode.EXTERNAL) {
+			emptyList()
+		} else {
+			effectiveSource.layers.map { layer ->
+				val backed = layer as? io.github.psd2live.document.asset.AssetBackedSourceLayer
+				val token = if (backed != null) io.github.psd2live.core.atlas.AtlasInputSignature.pixelToken(backed.pixels)
+					else layer.raster.rgba
+				val key = io.github.psd2live.core.atlas.AtlasBuildCache.ClassifiedLayerKey(
+					layerId = layer.id.raw,
+					pixelToken = token,
+					width = if (backed != null) backed.pixels.width else layer.rasterWidth,
+					height = if (backed != null) backed.pixels.height else layer.rasterHeight,
+					left = layer.bounds.left,
+					top = layer.bounds.top,
+					opacityBits = layer.opacity.toRawBits(),
+					visible = layer.visible,
+					name = layer.name,
+					groupPath = layer.groupPath,
+					override = effectiveConfig.layerOverrides[layer.id.raw],
+					alphaThreshold = effectiveConfig.alphaThresholdFor(layer.id.raw),
+					alphaCoverage = effectiveConfig.alphaCoverageFor(layer.id.raw),
+					rect = (layer as? io.github.psd2live.document.WorkspaceSourceMetadata)?.rect,
+					transform = (layer as? io.github.psd2live.document.WorkspaceSourceMetadata)?.layerTransform,
+					record = backed?.record,
+				)
+				atlasBuildCache.getOrClassify(key) { CharacterAnalyzer.classify(layer, effectiveConfig) }
+			}
+		}
+		val box = Bounds(0f, 0f, effectiveSource.widthPx.toFloat(), effectiveSource.heightPx.toFloat())
+		val anchors = if (classifiedLayers.any { it.opaquePixels > 0 }) {
+			CharacterAnalyzer.anchorsFor(classifiedLayers)
+		} else {
+			RigAnchors(box, box, box, box.centerX, box.centerY, box.centerX, box.bottom, box.centerY, box.bottom)
+		}
+		val baseAnalysis = PipelineAnalysis.lazyPreview(effectiveSource, classifiedLayers, anchors, effectiveSource.warnings) {
+			PreviewRenderer.composite(effectiveSource)
+		}
+		val analysis = if (effectiveConfig.mouthOutlineEnabled && atlas.mode != AtlasMode.EXTERNAL && classifiedLayers.isNotEmpty()) {
+			MouthLipLayers.prepare(baseAnalysis, effectiveConfig, meshCache)
+		} else baseAnalysis
+		val useClassifiedAtlas = atlas.mode != AtlasMode.EXTERNAL && classifiedLayers.any { it.source.id.raw in packedAtlas.placementByLayerId }
+		val prebuiltSourceAtlas = if (useClassifiedAtlas) PuppetSourceAtlas.build(analysis, packedAtlas) else null
+		val tileIdByDrawableId: Map<String, io.github.psd2live.rig.model.AtlasTileId> = when {
+			prebuiltSourceAtlas != null -> {
+				val tileIds = prebuiltSourceAtlas.first.tileById.keys
+				buildMap(effectiveScene.meshes.size) {
+					for (m in effectiveScene.meshes) {
+						val lid = m.layerId ?: continue
+						val tid = PuppetSourceAtlas.tileIdFor(lid)
+						if (tid in tileIds) put(m.id, tid)
+					}
+				}
+			}
+			atlas.mode != AtlasMode.EXTERNAL && effectiveScene.meshes.isNotEmpty() -> buildMap(effectiveScene.meshes.size) {
+				for (placement in atlasOutput.plan.placements.values) {
+					if (assets.asset(placement.assetId) == null) continue
+					val tid = PuppetSourceAtlas.tileIdFor(placement.islandId)
+					for (mid in placement.meshIds) put(mid, tid)
+				}
+			}
+			else -> emptyMap()
+		}
+		val rawBuiltRig = SceneStateMapper.toBuiltRig(
+			scene = effectiveScene,
+			plan = atlasOutput.plan,
+			runtimeTarget = effectiveConfig.runtimeTarget,
+			assets = assets,
+			tileIdByDrawableId = tileIdByDrawableId,
+		)
+		val enrichedRig = if (prebuiltSourceAtlas != null) {
+			val (sourceAtlas, sourceFile) = prebuiltSourceAtlas
+			val enrichedPuppet = rawBuiltRig.puppet.copy(
+				atlas = if (rawBuiltRig.puppet.atlas.tiles.isEmpty()) sourceAtlas else rawBuiltRig.puppet.atlas,
+				sources = rawBuiltRig.puppet.sources.ifEmpty { sourceFile },
+			)
+			rawBuiltRig.copy(puppet = enrichedPuppet)
+		} else if (atlas.mode != AtlasMode.EXTERNAL && effectiveScene.meshes.isNotEmpty()) {
+			val buildModifierTileArt = rigEdits.modifierStack != null
+			val sourceId = io.github.psd2live.rig.model.ArtSourceId(PuppetSourceAtlas.SOURCE_ID_RAW)
+			val tiles = ArrayList<io.github.psd2live.rig.model.AtlasTile>()
+			val sourceLayers = ArrayList<io.github.psd2live.rig.model.ArtSourceLayer>()
+			val tileArtList = ArrayList<io.github.psd2live.format.model.TileArt>()
+			val tileByMesh = HashMap<String, io.github.psd2live.rig.model.AtlasTileId>()
+			for (placement in atlasOutput.plan.placements.values) {
+				val asset = assets.asset(placement.assetId) ?: continue
+				val tileId = PuppetSourceAtlas.tileIdFor(placement.islandId)
+				val isCollapsed = placement.kind == io.github.psd2live.document.atlas.AtlasIslandKind.SOLID_COLLAPSED ||
+					placement.kind == io.github.psd2live.document.atlas.AtlasIslandKind.EMPTY_COLLAPSED
+				val tileW: Int
+				val tileH: Int
+				val tileRgba: ByteArray
+				val tilePlacement: io.github.psd2live.rig.model.AtlasPlacement
+				if (isCollapsed) {
+					tileW = placement.width.coerceAtLeast(1)
+					tileH = placement.height.coerceAtLeast(1)
+					tileRgba = if (!buildModifierTileArt) ByteArray(0) else ByteArray(tileW * tileH * 4).also { buf ->
+						if (placement.kind == io.github.psd2live.document.atlas.AtlasIslandKind.SOLID_COLLAPSED) {
+							val r = ((placement.collapsedRgba ushr 24) and 0xFF).toByte()
+							val g = ((placement.collapsedRgba ushr 16) and 0xFF).toByte()
+							val b = ((placement.collapsedRgba ushr 8) and 0xFF).toByte()
+							val a = (placement.collapsedRgba and 0xFF).toByte()
+							var p = 0
+							while (p < buf.size) {
+								buf[p] = r; buf[p + 1] = g; buf[p + 2] = b; buf[p + 3] = a
+								p += 4
+							}
+						}
+					}
+					tilePlacement = io.github.psd2live.rig.model.AtlasPlacement(
+						pageIndex = placement.page,
+						positionX = placement.x.toFloat(),
+						positionY = placement.y.toFloat(),
+						scaleX = 1f,
+						scaleY = 1f,
+						rotationDegrees = 0f,
+					)
+				} else {
+					val sx = placement.sourceX.coerceIn(0, (asset.width - 1).coerceAtLeast(0))
+					val sy = placement.sourceY.coerceIn(0, (asset.height - 1).coerceAtLeast(0))
+					val sw = placement.sourceWidth.coerceIn(1, (asset.width - sx).coerceAtLeast(1))
+					val sh = placement.sourceHeight.coerceIn(1, (asset.height - sy).coerceAtLeast(1))
+					val isFull = sx == 0 && sy == 0 && sw == asset.width && sh == asset.height
+					tileW = if (isFull) asset.width else sw
+					tileH = if (isFull) asset.height else sh
+					tileRgba = if (!buildModifierTileArt) ByteArray(0) else {
+						val raster = asset.pixels.decodeRaster()
+						if (isFull) raster.rgba else {
+							val cropped = ByteArray(sw * sh * 4)
+							for (row in 0 until sh) {
+								System.arraycopy(raster.rgba, (sy + row) * raster.width * 4 + sx * 4, cropped, row * sw * 4, sw * 4)
+							}
+							cropped
+						}
+					}
+					val origin = placement.assetPixelToPagePixel(
+						if (isFull) 0f else sx.toFloat(),
+						if (isFull) 0f else sy.toFloat(),
+					)
+					tilePlacement = io.github.psd2live.rig.model.AtlasPlacement(
+						pageIndex = placement.page,
+						positionX = origin[0],
+						positionY = origin[1],
+						scaleX = placement.scaleX,
+						scaleY = placement.scaleY,
+						rotationDegrees = placement.rotationDeg,
+					)
+				}
+				tiles += io.github.psd2live.rig.model.AtlasTile(
+					id = tileId,
+					name = asset.name,
+					width = tileW,
+					height = tileH,
+					placement = tilePlacement,
+					source = io.github.psd2live.rig.model.SourceLayerRef(sourceId, placement.islandId, true),
+				)
+				sourceLayers += io.github.psd2live.rig.model.ArtSourceLayer(
+					key = placement.islandId,
+					name = asset.name,
+					groupPath = "",
+					left = 0,
+					top = 0,
+					width = tileW,
+					height = tileH,
+					visible = true,
+				)
+				if (buildModifierTileArt) {
+					tileArtList += io.github.psd2live.format.model.TileArt(
+						tileId.raw,
+						tileW,
+						tileH,
+						io.github.psd2live.format.model.Bytes.wrap(tileRgba),
+					)
+				}
+				for (mid in placement.meshIds) tileByMesh[mid] = tileId
+			}
+			val puppetAtlas = io.github.psd2live.rig.model.PuppetAtlas(
+				pages = atlasOutput.pages.map { io.github.psd2live.rig.model.AtlasPage(it.width, it.height) },
+				tiles = tiles,
+				storedUvsAddressPages = true,
+			)
+			val artSource = io.github.psd2live.rig.model.ArtSource(sourceId, "artwork.psd", null, "psd", sourceLayers)
+			val enrichedPuppet = rawBuiltRig.puppet.copy(
+				drawables = rawBuiltRig.puppet.drawables.map { d ->
+					d.atlasTileId?.let { d } ?: tileByMesh[d.id.raw]?.let { tid -> d.copy(atlasTileId = tid) } ?: d
+				},
+				atlas = if (rawBuiltRig.puppet.atlas.tiles.isEmpty()) puppetAtlas else rawBuiltRig.puppet.atlas,
+				sources = rawBuiltRig.puppet.sources.ifEmpty { listOf(artSource) },
+			)
+			rawBuiltRig.copy(
+				puppet = enrichedPuppet,
+				modifierRasterAssets = rawBuiltRig.modifierRasterAssets.ifEmpty { tileArtList },
+			)
+		} else rawBuiltRig
+		val alignedRig = if (enrichedRig.puppet.glues.any { it.id?.startsWith(DepthSplit.WELD_PREFIX) == true }) {
+			enrichedRig.copy(puppet = DepthSplit.alignFrontParents(enrichedRig.puppet, rigEdits))
+		} else enrichedRig
+		val authoredRig = if (rigEdits.modifierStack == null && effectiveConfig.drawOrderOverrides.isNotEmpty()) {
+			alignedRig.withDrawOrderOverrides(effectiveConfig.drawOrderOverrides)
+		} else alignedRig
+		val skeletalRig = if (rigEdits.modifierStack == null && atlas.mode != AtlasMode.EXTERNAL && rigEdits.skeleton?.enabled == true) {
+			val spec = rigEdits.skeleton
+			val bodyFrame = analysis.anchors.character
+			val alreadyBaked = authoredRig.puppet.deformers.any { it.id == SkeletonRig.torsoWarpId } ||
+				SkeletonRig.limbBones(spec).any { b -> authoredRig.puppet.deformers.any { it.id.raw == b.deformerId } }
+			if (alreadyBaked) {
+				authoredRig.copy(skeletonInput = SkeletonBindingInput(spec, bodyFrame))
+			} else {
+				val skinnedPuppet = SkeletonRig.generate(authoredRig.puppet, spec, bodyFrame)
+				authoredRig.copy(puppet = skinnedPuppet, skeletonInput = SkeletonBindingInput(spec, bodyFrame))
+			}
+		} else authoredRig
+		val seeThroughSettings = SeeThroughLayers.Settings.of(effectiveConfig)
+		val rigWithSeeThroughCandidates = if (rigEdits.modifierStack == null && atlas.mode != AtlasMode.EXTERNAL &&
+			classifiedLayers.isNotEmpty()
+		) {
+			val layersById = classifiedLayers.associateBy { it.source.id.raw }
+			val ownLayers = skeletalRig.ownLayerIdByDrawableId
+			val headDrawables = skeletalRig.puppet.drawables.filter { d ->
+				val l = layersById[ownLayers[d.id.raw]] ?: return@filter false
+				RigBuilder.inferredGroup(l, analysis.anchors) == io.github.psd2live.document.LayerGroup.HEAD
+			}
+			val stKey = listOf(
+				effectiveConfig.alphaThreshold,
+				analysis.source.groups,
+				analysis.anchors,
+				headDrawables.map { d -> System.identityHashCode(d) to layersById[ownLayers[d.id.raw]] },
+			)
+			val candidates = atlasBuildCache.getOrComputeSeeThrough(stKey) {
+				val canvasByDrawable by lazy(LazyThreadSafetyMode.NONE) {
+					restMeshesToCanvasSpaceRig(skeletalRig.puppet).drawables.associateBy { it.id }
+				}
+				SeeThroughLayers.candidates(
+					skeletalRig.puppet,
+					effectiveConfig.alphaThreshold,
+					analysis.source.groups,
+				) { id ->
+					layersById[ownLayers[id.raw]]?.takeIf { layer ->
+						RigBuilder.inferredGroup(layer, analysis.anchors) == io.github.psd2live.document.LayerGroup.HEAD
+					}?.let { layer ->
+						val pts = canvasByDrawable[id]?.mesh?.positions
+						if (pts != null && pts.size >= 2) {
+							var minX = Float.POSITIVE_INFINITY; var minY = Float.POSITIVE_INFINITY
+							var maxX = Float.NEGATIVE_INFINITY; var maxY = Float.NEGATIVE_INFINITY
+							var i = 0
+							while (i + 1 < pts.size) {
+								val x = pts[i]; val y = pts[i + 1]
+								if (x < minX) minX = x; if (x > maxX) maxX = x
+								if (y < minY) minY = y; if (y > maxY) maxY = y
+								i += 2
+							}
+							layer.copy(bounds = Bounds(minX, minY, maxX, maxY))
+						} else layer
+					}
+				}
+			}
+			skeletalRig.copy(seeThrough = candidates)
+		} else skeletalRig
+		val hasLegacyGenerators = rigEdits.modifierStack == null && atlas.mode != AtlasMode.EXTERNAL &&
+			(rigEdits.swingEdits.isNotEmpty() || rigEdits.simEdits.isNotEmpty() || rigEdits.interiorEffects.isNotEmpty() ||
+				rigEdits.generatorOverrides.isNotEmpty())
+		val builtRig = when {
+			hasLegacyGenerators -> rigWithSeeThroughCandidates.withRigEdits(
+				rigEdits,
+				effectiveConfig.layerVisibility,
+				effectiveConfig.drawOrderOverrides,
+				seeThroughSettings,
+			)
+			rigWithSeeThroughCandidates.seeThrough != null -> rigWithSeeThroughCandidates.withSeeThrough(seeThroughSettings)
+			else -> skeletalRig
+		}
+		val buildBundle = {
+			val compiled = if (builtRig !== authoredRig || builtRig.puppet.surfaceSlices.isNotEmpty()) {
+				val dummyBundle = CubismRuntimeBundle.deferred { error("unused") }
+				RigIrCompiler.compile(RigPreviewModel(analysis, packedAtlas, builtRig, effectiveConfig, dummyBundle, PreviewRigSources.of(authoredRig)))
+			} else {
+				RigIrCompiler.compileScene(assets, effectiveScene, atlasOutput, rigEdits, effectiveConfig)
+			}
+			val ir = compiled.copy(advanced = compiled.advanced.copy(pose = null))
+			val bundle = io.github.psd2live.targets.cubism.Moc3Target.bundle(ir, moc3ExportOptions("psd2live-preview", effectiveConfig))
+			if (validatesPreviewBundles()) validateBundle(bundle)
+			val manifest = bundle.files.single { it.name.endsWith(".model3.json") }.name
+			CubismRuntimeBundle(manifest, bundle.files.map { CubismRuntimeAsset(it.name, it.bytes) })
+		}
+		val runtimeBundle = if (deferRuntimeBundles) CubismRuntimeBundle.deferred(buildBundle) else buildBundle()
+		progress.update("Scene preview ready", 1.0)
+		val preview = RigPreviewModel(analysis, packedAtlas, builtRig, effectiveConfig, runtimeBundle, PreviewRigSources.of(rigWithSeeThroughCandidates))
+		return preview to atlasOutput
+	}
+
+	private fun applySceneLayerVisibility(scene: SceneState, layerVisibility: Map<String, Boolean>): SceneState {
+		if (layerVisibility.isEmpty() || scene.meshes.isEmpty()) return scene
+		fun resolveVisibility(lid: String?): Boolean? {
+			if (lid == null) return null
+			layerVisibility[lid]?.let { return it }
+			val base = lid.substringBefore('#', "")
+			return if (base.isNotEmpty() && base != lid) layerVisibility[base] else null
+		}
+		val partById = scene.parts.associateBy { it.id }
+		val parentPartOf = HashMap<String, String?>()
+		for (part in scene.parts) {
+			for (child in part.children) {
+				if (child is io.github.psd2live.document.scene.SceneChildRef.PartRef) {
+					parentPartOf[child.id] = part.id
+				}
+			}
+		}
+		fun hoistedPartFor(startPartId: String?): String? {
+			var target = startPartId
+			var current = startPartId
+			while (current != null) {
+				val part = partById[current] ?: break
+				if (!part.visible && part.id.startsWith("source-group:")) {
+					target = parentPartOf[current]
+				}
+				current = parentPartOf[current]
+			}
+			return target
+		}
+
+		var changed = false
+		val hoistedMoves = ArrayList<Triple<String, String?, String?>>() // (meshId, oldPartId, newPartId)
+		val nextMeshes = scene.meshes.map { mesh ->
+			val vis = resolveVisibility(mesh.layerId) ?: return@map mesh
+			val nextPartId = if (vis) hoistedPartFor(mesh.partId) else mesh.partId
+			if (vis == mesh.visible && nextPartId == mesh.partId) {
+				mesh
+			} else {
+				changed = true
+				if (nextPartId != mesh.partId) {
+					hoistedMoves += Triple(mesh.id, mesh.partId, nextPartId)
+				}
+				mesh.copy(visible = vis, partId = nextPartId)
+			}
+		}
+		if (!changed) return scene
+		if (hoistedMoves.isEmpty()) return scene.copy(meshes = nextMeshes)
+
+		val removedFromPart = HashMap<String, HashSet<String>>()
+		val addedToPart = HashMap<String, MutableList<io.github.psd2live.document.scene.SceneChildRef>>()
+		val addedToRoot = ArrayList<io.github.psd2live.document.scene.SceneChildRef>()
+		for ((meshId, oldPartId, newPartId) in hoistedMoves) {
+			if (oldPartId != null) {
+				removedFromPart.getOrPut(oldPartId) { HashSet() } += meshId
+			}
+			val ref = io.github.psd2live.document.scene.SceneChildRef.MeshRef(meshId)
+			if (newPartId != null) {
+				addedToPart.getOrPut(newPartId) { ArrayList() } += ref
+			} else {
+				addedToRoot += ref
+			}
+		}
+		val nextParts = scene.parts.map { part ->
+			val removeIds = removedFromPart[part.id]
+			val addRefs = addedToPart[part.id]
+			if (removeIds == null && addRefs == null) return@map part
+			val filtered = if (removeIds == null) part.children else part.children.filterNot {
+				it is io.github.psd2live.document.scene.SceneChildRef.MeshRef && it.id in removeIds
+			}
+			part.copy(children = if (addRefs == null) filtered else filtered + addRefs)
+		}
+		val nextRootChildren = if (addedToRoot.isEmpty()) scene.rootChildren else scene.rootChildren + addedToRoot
+		return scene.copy(meshes = nextMeshes, parts = nextParts, rootChildren = nextRootChildren)
 	}
 
 	fun buildPreview(
@@ -118,536 +781,147 @@ class PSD2LivePipeline {
 		config: PipelineConfig = PipelineConfig(),
 		progress: ProgressListener = ProgressListener { _, _ -> },
 		previousAtlas: PackedAtlas? = null,
-	): RigPreviewModel = buildPreviewInputs(analysis, config, progress, previousAtlas, ordinaryMaterials = false)
+	): RigPreviewModel = buildPreviewInputs(analysis, config, progress, ordinaryMaterials = false)
 
-    internal fun buildOrdinaryPreview(source: SourceArt, config: PipelineConfig, progress: ProgressListener,
-                                      previousAtlas: PackedAtlas?): RigPreviewModel {
-        val imported = config.rigEdits.importedCmo3 != null
-        val analysis = if (imported) Cmo3ModelImport.analysis(source, config)
-            else RigGenerationSource.analyze(source, config)
-        return buildPreviewInputs(analysis, config, progress, previousAtlas, ordinaryMaterials = true, importedAnalyzed = imported)
-    }
-
-    /** The standalone mesh export has historical static metadata and an empty modifier stack. */
-    internal fun buildRawMeshExport(source: SourceArt, config: PipelineConfig,
-                                    progress: ProgressListener = ProgressListener { _, _ -> }): RigPreviewModel {
-        require(config.meshOnly && config.rigEdits == RigEditOverlay.Empty)
-        val material = buildOrdinaryPreview(source, config.copy(generateDeformers = false), progress, previousAtlas = null)
-        val rig = RigBuilder.meshExportLayout(material.rig, material.analysis, config, meshCache)
-        val overlay = config.rigEdits.copy(modifierStack = io.github.psd2live.core.modifier.RigModifierStack().toJson())
-        val explicit = config.copy(rigEdits = overlay)
-        val built = rig.copy(modifierOutput = RigIrCompiler.compileAuthored(material.analysis, material.atlas, rig, explicit))
-        return material.copy(rig = built, config = explicit, runtimeBundle = previewBundle(material.analysis, material.atlas, built, explicit))
-    }
-
-    /** Assemble standalone mesh motion directly from source when no structural deformers are requested. */
-    internal fun buildRawWithoutDeformers(source: SourceArt, config: PipelineConfig,
-                                          progress: ProgressListener): RigPreviewModel {
-        require(!config.meshOnly && !config.generateDeformers && standaloneSource(config))
-        val analysis = RigGenerationSource.analyze(source, config)
-        val inputs = generationInputs(analysis, config, progress)
-        val base = RigBuilder.buildSourceWithoutDeformers(inputs.analyses.geometry, inputs.atlas, inputs.generationConfig, meshCache)
-        val finished = base.withDrawOrderOverrides(config.drawOrderOverrides).withSeeThrough(SeeThroughLayers.Settings.of(config))
-        val (atlas, rig) = RigLayerDeletion.compact(inputs.atlas, inputs.visible, inputs.visible, finished, config)
-        return RigPreviewModel(inputs.visible, atlas, rig, config,
-            previewBundle(inputs.visible, atlas, rig, config), PreviewRigSources.of(base, inputs.bindingKey),
-            generationAtlas = inputs.atlas.takeIf { it !== atlas })
-    }
-
-    private fun standaloneSource(config: PipelineConfig): Boolean =
-        config.rigEdits == RigEditOverlay.Empty && config.generationSource == null && config.meshSource == null &&
-            !config.deferRig && config.rigPendingLayerIds.isEmpty()
-
-    private fun buildPreviewInputs(analysis: PipelineAnalysis, config: PipelineConfig, progress: ProgressListener,
-                                   previousAtlas: PackedAtlas?, ordinaryMaterials: Boolean, importedAnalyzed: Boolean = false): RigPreviewModel {
-        if (config.rigEdits.modifierStack != null) {
-            return io.github.psd2live.core.modifier.RigModifierPipeline.build(this, analysis.source, config, progress, previousAtlas)
-        }
-        if (RigLayerDeletion.deferred(config)) {
-            val generation = RigLayerDeletion.generationConfig(config)
-            val base = if (ordinaryMaterials) buildOrdinaryPreview(analysis.source, generation, progress, previousAtlas)
-                else buildPreview(analysis.source, generation, progress, previousAtlas)
-            return RigLayerDeletion.preview(base, config, previousAtlas)
-        }
-        if (config.rigEdits.importedCmo3 != null) {
-            val importedAnalysis = if (importedAnalyzed) analysis else Cmo3ModelImport.analysis(analysis.source, config)
-            val (atlas, baseRig) = Cmo3ModelImport.baseRig(analysis.source, config, previousAtlas = previousAtlas)
-            val rig = baseRig.withRigEdits(config.rigEdits, config.layerVisibility, config.drawOrderOverrides, SeeThroughLayers.Settings.of(config))
-            val bundle = previewBundle(importedAnalysis, atlas, rig, config, ordinaryMaterials || deferRuntimeBundles)
-            return RigPreviewModel(importedAnalysis, atlas, rig, config, bundle, PreviewRigSources.of(baseRig))
-        }
-        val inputs = generationInputs(analysis, config, progress, previousAtlas)
-        val (effectiveAnalysis, fullAtlas, generated) = if (ordinaryMaterials && config.deletedLayerIds.isEmpty())
-            generateWithAtlasEncoding(inputs, config, progress)
-        else generatedBase(inputs, config, progress, materialsOnly = ordinaryMaterials)
-        val baseRig = if (ordinaryMaterials)
-            io.github.psd2live.core.modifier.RigOrdinaryMaterials.of(generated, effectiveAnalysis, config.layerVisibility) else generated
-		// The base packs superseded layers (the originals of a split) too; once no mesh samples them the model
-		// packs only the layers it shows, as exports do.
-		val (atlas, rig) = RigLayerDeletion.compact(fullAtlas, effectiveAnalysis, effectiveAnalysis,
-			baseRig.withRigEdits(config.rigEdits, config.layerVisibility, config.drawOrderOverrides, SeeThroughLayers.Settings.of(config)), config, previousAtlas)
-		val runtimeBundle = previewBundle(effectiveAnalysis, atlas, rig, config, ordinaryMaterials || deferRuntimeBundles)
-		return RigPreviewModel(effectiveAnalysis, atlas, rig, config, runtimeBundle, PreviewRigSources.of(baseRig, inputs.bindingKey),
-			generationAtlas = fullAtlas.takeIf { it !== atlas })
+	internal fun buildOrdinaryPreview(
+		source: SourceArt,
+		config: PipelineConfig,
+		progress: ProgressListener,
+		previousAtlas: PackedAtlas? = null,
+	): RigPreviewModel {
+		val analysis = analyzeSource(source, config)
+		return buildPreviewInputs(analysis, config, progress, ordinaryMaterials = true)
 	}
 
-	/** The binding key of the atlas [source] under [config] binds its generated base to ([materializedPreview]). */
-	internal fun bindingKey(source: SourceArt, config: PipelineConfig): String {
-		val generation = RigLayerDeletion.generationConfig(config)
-		return generationInputs(RigGenerationSource.analyze(source, generation), generation, ProgressListener { _, _ -> }).bindingKey
-	}
-
-	/** The generated base of [source] under [config], deletions not applied, and the binding key of its atlas. */
-	internal fun generatedBaseOf(source: SourceArt, config: PipelineConfig, ordinaryMaterials: Boolean = false): Pair<BuiltRig, String> {
-		val generation = RigLayerDeletion.generationConfig(config)
-		val inputs = generationInputs(RigGenerationSource.analyze(source, generation), generation, ProgressListener { _, _ -> })
-		val (analysis, _, rig) = generatedBase(inputs, generation, ProgressListener { _, _ -> }, materialsOnly = ordinaryMaterials)
-		val base = if (ordinaryMaterials)
-			io.github.psd2live.core.modifier.RigOrdinaryMaterials.of(rig, analysis, generation.layerVisibility) else rig
-		return base to inputs.bindingKey
-	}
-
-	/** Whether a preview of [config] can come from a stored authored rig: a generated model, not an imported one. */
-	fun materializable(config: PipelineConfig): Boolean = config.rigEdits.importedCmo3 == null
-
-	/**
-	 * The preview of [source] under [config] from [authored] - the authored state of [config]'s edits, bound to an atlas
-	 * under [bindingKey] - without generating the base rig or replaying the journal. Null when the document now packs to
-	 * an atlas with another binding key. The returned model generates its base rig only when something asks for it.
-	 */
-	internal fun materializedPreview(source: SourceArt, config: PipelineConfig, authored: AuthoredRig, bindingKey: String,
-	                                 progress: ProgressListener = ProgressListener { _, _ -> },
-	                                 previousAtlas: PackedAtlas? = null, rebind: Boolean = false): RigPreviewModel? {
-        if (config.rigEdits.modifierStack != null) return buildPreview(source, config, progress, previousAtlas)
-		require(materializable(config)) { "This document's preview is not built from an authored rig" }
-		// Deletions after a journal that creates or splits meshes filter the full model, as [buildPreview] does.
-		if (RigLayerDeletion.deferred(config)) return materializedPreview(source, RigLayerDeletion.generationConfig(config), authored, bindingKey,
-			progress, previousAtlas, rebind)?.let { RigLayerDeletion.preview(it, config, previousAtlas) }
-		val analysis = RigBuildProfile.stage("pipeline: analyze") { RigGenerationSource.analyze(source, config) }
-		val inputs = generationInputs(analysis, config, progress, previousAtlas)
-		// Another atlas: [rebind] moves the texture coordinates onto it through the canvas (the data is the authored rig);
-		// otherwise the caller builds by generation, which binds exactly.
-		if (inputs.bindingKey != bindingKey && !rebind) return null
-		// An authored rig stored before the current see-through rules keeps its stored mesh topology instead of forcing
-		// a cold mesher rebuild: derive current candidates directly from the stored authored puppet and layer analysis.
-		val seeThroughSettings = SeeThroughLayers.Settings.of(config)
-		val derivedSeeThrough = if (authored.rig.seeThrough == null && seeThroughSettings.enabled) {
-			val layersById = inputs.analyses.textures.layers.associateBy { it.source.id.raw }
-			SeeThroughLayers.candidates(
-				authored.rig.puppet,
-				config.alphaThreshold,
-				inputs.analyses.textures.source.groups,
-			) { id ->
-				val layerId = authored.rig.layerIdByDrawableId[id.raw] ?: return@candidates null
-				layersById[layerId]?.takeIf { RigBuilder.inferredGroup(it, inputs.analyses.textures.anchors) == LayerGroup.HEAD }
-			}
-		} else null
-		@Suppress("NAME_SHADOWING")
-		// Older stored rigs can carry placeholder tile sizes even under the correct binding key.
-		val authored = PuppetSourceAtlas.build(inputs.analyses.textures, inputs.atlas).let { (atlas, sources) -> authored.reboundTo(atlas, sources) }
-		val finishedRig = if (derivedSeeThrough != null) {
-			authored.finished(config.rigEdits, config.layerVisibility, config.drawOrderOverrides, SeeThroughLayers.Settings.OFF)
-				.copy(seeThrough = derivedSeeThrough)
-				.withSeeThrough(seeThroughSettings)
-		} else {
-			authored.finished(config.rigEdits, config.layerVisibility, config.drawOrderOverrides, seeThroughSettings)
-		}
-		val (atlas, rig) = RigLayerDeletion.compact(inputs.atlas, inputs.visible, inputs.visible, finishedRig, config, previousAtlas)
-		val runtimeBundle = buildRuntimeBundle("psd2live-preview", inputs.visible, atlas, rig, config).first
-		return RigPreviewModel(inputs.visible, atlas, rig, config, runtimeBundle,
-			PreviewRigSources.materialized(config.rigEdits, authored, inputs.bindingKey) { generatedBase(inputs, config, ProgressListener { _, _ -> }).rig },
-			generationAtlas = inputs.atlas.takeIf { it !== atlas })
-	}
-
-	private fun PipelineConfig.withoutTextureLayout() =
-		if (textureOverrides.isEmpty() && atlasArrangement == null) this else copy(textureOverrides = emptyMap(), atlasArrangement = null)
-
-	private data class GeneratedBase(val analysis: PipelineAnalysis, val atlas: PackedAtlas, val rig: BuiltRig)
-
-	/** What [generatedBase] computes before the rig builder runs: the analyses and the atlas the base is bound to. */
-	internal class GenerationInputs(val baselineConfig: PipelineConfig, val analyses: RigGenerationSource.Analyses,
-	                                val generationConfig: PipelineConfig, val atlas: PackedAtlas, val visible: PipelineAnalysis) {
-		/**
-		 * What binding a rig to [atlas] reads: every placement, the page sizes and the texture layers' rectangles. A rig
-		 * bound under an equal key has the texture coordinates a rig bound now would have.
-		 */
-		val bindingKey: String by lazy {
-			val text = buildString {
-				atlas.placementByLayerId.toSortedMap().forEach { (layer, placement) -> append("|p:").append(layer).append('=').append(placement) }
-				atlas.pages.forEach { append("|page:").append(it.image.width).append('x').append(it.image.height) }
-				analyses.textures.layers.forEach { layer -> val s = layer.source
-					append("|l:").append(s.id.raw).append(':').append(s.bounds).append(':').append(s.raster.width).append('x').append(s.raster.height)
-				}
-			}
-			java.security.MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).joinToString("") { "%02x".format(it) }
-		}
-	}
-
-	/** Lightweight analyze + atlas pack for modifier HEAD cache restoration (no triangulation or PNG encoding). */
-	internal fun ordinaryGenerationInputs(
+	/** The standalone mesh export has static metadata and an empty modifier stack. */
+	internal fun buildRawMeshExport(
 		source: SourceArt,
 		config: PipelineConfig,
 		progress: ProgressListener = ProgressListener { _, _ -> },
-		previousAtlas: PackedAtlas? = null,
-	): GenerationInputs {
-		val analysis = RigBuildProfile.stage("pipeline: analyze") { RigGenerationSource.analyze(source, config) }
-		return generationInputs(analysis, config, progress, previousAtlas)
+	): RigPreviewModel {
+		require(config.meshOnly && config.rigEdits == RigEditOverlay.Empty)
+		val material = buildOrdinaryPreview(source, config.copy(generateDeformers = false), progress, previousAtlas = null)
+		val rig = RigBuilder.meshExportLayout(material.rig, material.analysis, config, meshCache)
+		val overlay = config.rigEdits.copy(modifierStack = io.github.psd2live.core.modifier.RigModifierStack().toJson())
+		val explicit = config.copy(rigEdits = overlay)
+		val built = rig.copy(modifierOutput = RigIrCompiler.compileAuthored(material.analysis, material.atlas, rig, explicit))
+		return material.copy(rig = built, config = explicit, runtimeBundle = previewBundle(material.analysis, material.atlas, built, explicit))
 	}
 
-	private fun generationInputs(input: PipelineAnalysis, config: PipelineConfig, progress: ProgressListener,
-	                             previousAtlas: PackedAtlas? = null): GenerationInputs {
-		val baselineConfig = RigGenerationBaseline.restore(MeshGenerationBaseline.restore(config))
-		val base = RigBuildProfile.stage("pipeline: analysis prepare") { RigGenerationSource.prepare(input, baselineConfig, config) }
-		val generationConfig = baselineConfig.copy(parentOverrides = generatedParentOverrides(config))
-		val assets = io.github.psd2live.core.modifier.RigModifierRasterAssets.restored(config)
-		val arrangedAssets = io.github.psd2live.core.modifier.RigModifierRasterAssets.arranged(assets, config)
-		val analyses = if (assets.isEmpty()) base else base.copy(textures = base.textures.copy(layers =
-			if (arrangedAssets) io.github.psd2live.core.modifier.RigModifierRasterAssets.sourceOrder(base.textures.layers, assets)
-			else base.textures.layers + assets))
-		val atlas = RigBuildProfile.stage("pipeline: atlas layout") {
-			if (arrangedAssets) AtlasLayout.pack(analyses.textures.layers, config, progress, previousAtlas)
-			else {
-				val packed = AtlasLayout.pack(base.textures.layers, config, progress, previousAtlas)
-				io.github.psd2live.core.modifier.RigModifierRasterAssets.append(packed, assets, config)
-			}
-		}
-		val visible = ArtPrimitiveJournal.visibleAnalysis(analyses.textures, config.rigEdits)
-		return GenerationInputs(baselineConfig, analyses, generationConfig, atlas, visible)
-	}
-
-	/**
-	 * The parent overrides the generation reads: those of the layers it meshes. A layer the journal creates a mesh for
-	 * (an imported image, a partition piece) hangs where its creation puts it, so its override is not a generation input.
-	 */
-	internal fun generatedParentOverrides(config: PipelineConfig): Map<String, String?> {
-		val createdLayers = config.rigEdits.authoringJournal.filter { it["op"]?.jsonPrimitive?.contentOrNull == RasterMeshCreation.OP }
-			.mapTo(HashSet()) { it.getValue("layer_id").jsonPrimitive.content }
-		createdLayers += SourcePartitionJournal.commands(config.rigEdits).flatMap(SourcePartitionJournal::pieces)
-			.map { it.getValue("layer_id").jsonPrimitive.content }
-		return config.parentOverrides - createdLayers
-	}
-
-	/** Preview, path normalization and export must use the same saved generation input. */
-	private fun generatedBase(input: PipelineAnalysis, config: PipelineConfig, progress: ProgressListener,
-	                          previousAtlas: PackedAtlas? = null): GeneratedBase =
-		generatedBase(generationInputs(input, config, progress, previousAtlas), config, progress)
-
-	private fun generateWithAtlasEncoding(inputs: GenerationInputs, config: PipelineConfig,
-	                                      progress: ProgressListener): GeneratedBase {
-		val pages = inputs.atlas.pages.filterNot { it.hasCanonicalPng }.distinct()
-		if (pages.isEmpty()) return generatedBase(inputs, config, progress, materialsOnly = true)
-		// A fresh ordinary source uses this same atlas for the modifier IR. Mesh generation only needs its layout.
-		val encoding = FutureTask {
-			RigBuildProfile.stage("modifier author: encode atlas pages") {
-				pages.parallelStream().forEach { it.png }
-			}
-		}
-		Thread.ofVirtual().name("psd2live-author-atlas").start(encoding)
-		try {
-			val base = generatedBase(inputs, config, progress, materialsOnly = true)
-			RigBuildProfile.stage("modifier author: wait for atlas pages") {
-				try { encoding.get() }
-				catch (failure: ExecutionException) { throw failure.cause ?: failure }
-			}
-			return base
-		} finally {
-			encoding.cancel(true)
-		}
-	}
-
-	private fun generatedBase(inputs: GenerationInputs, config: PipelineConfig, progress: ProgressListener,
-	                          materialsOnly: Boolean = false): GeneratedBase {
-		val baselineConfig = inputs.baselineConfig
-		val analyses = inputs.analyses
-		val generationConfig = inputs.generationConfig
-		val atlas = inputs.atlas
-		val visible = inputs.visible
-		if (config.generationSource == null) {
-			val base = if (materialsOnly && RigBuilder.canBuildMaterials(generationConfig))
-				RigBuilder.buildMaterials(analyses.geometry, atlas, generationConfig, meshCache)
-			else RigBuilder.build(analyses.geometry, atlas, generationConfig, meshCache)
-			val generated = withoutCreatedMeshes(base, config)
-			if (analyses.geometry === analyses.textures) return GeneratedBase(visible, atlas, generated)
-			// Creation records replace their geometry with transparent stand-ins. Their texture inventory must
-			// still describe the current rasters, or replay binds the new meshes to a transparent 1 x 1 tile.
-			val (textures, sources) = PuppetSourceAtlas.build(analyses.textures, atlas)
-			return GeneratedBase(visible, atlas, generated.copy(puppet = generated.puppet.copy(atlas = textures, sources = sources)))
-		}
-		// The geometry rig's UVs are moved onto the texture atlas below, so its own layout ignores the texture
-		// overrides and the stored arrangement, and a texture commit keeps hitting the geometry cache.
-		val geometryConfig = generationConfig.withoutTextureLayout()
-		val geometry = generatedGeometry.getOrPut(analyses.geometry.source, geometryConfig, baselineConfig.withoutTextureLayout()) {
-			val geometryAtlas = RigBuildProfile.stage("pipeline: geometry atlas layout") {
-				AtlasLayout.pack(analyses.geometry.layers, config.withoutTextureLayout(), progress)
-			}
-			GeneratedGeometryCache.Entry(geometryAtlas, RigBuilder.build(analyses.geometry, geometryAtlas, geometryConfig, meshCache))
-		}
-		// The repacked base depends on the geometry rig, its layout, the layout and the texture layers' metadata -
-		// never on their pixels - so a repaint that keeps every tile's size and spot gets the very same base instance,
-		// and replay checkpoints keyed by it keep hitting. The geometry rig counts by identity: the rig builder's
-		// stage cache hands out the same instance whenever every stage input is unchanged, even when the generation
-		// config differs in what no stage reads (a journal entry), which misses the geometry cache.
-		val key = BoundBaseKey(geometry.rig, geometry.atlas.placementByLayerId, geometry.atlas.pages.map { it.image.width to it.image.height },
-			atlas.placementByLayerId, atlas.pages.map { it.image.width to it.image.height },
-			analyses.textures.layers.map { layer -> val s = layer.source
-				listOf(s.id.raw, s.name, s.groupPath, s.visible, s.idIsStable, s.bounds, s.raster.width, s.raster.height) },
-			createdIds(config))
-		val rig = synchronized(boundBases) { boundBases[key] } ?: RigBuildProfile.stage("pipeline: repack") { withoutCreatedMeshes(
-			RigGenerationSource.repack(geometry.rig, analyses.geometry, geometry.atlas, analyses.textures, atlas), config) }
-			.also { synchronized(boundBases) { boundBases[key] = it } }
-		return GeneratedBase(visible, atlas, rig)
-	}
-
-	private data class BoundBaseKey(val geometry: BuiltRig, val geometryPlacements: Map<String, AtlasPlacement>, val geometryPages: List<Pair<Int, Int>>,
-	                                val placements: Map<String, AtlasPlacement>,
-	                                val pages: List<Pair<Int, Int>>, val layers: List<List<Any>>, val created: Set<String>) {
-		override fun equals(other: Any?) = other is BoundBaseKey && geometry === other.geometry && geometryPlacements == other.geometryPlacements &&
-			geometryPages == other.geometryPages && placements == other.placements &&
-			pages == other.pages && layers == other.layers && created == other.created
-		override fun hashCode() = java.util.Objects.hash(System.identityHashCode(geometry), geometryPlacements, geometryPages, placements, pages, layers, created)
-	}
-
-	private val boundBases = object : LinkedHashMap<BoundBaseKey, BuiltRig>(8, 0.75f, true) {
-		override fun removeEldestEntry(eldest: MutableMap.MutableEntry<BoundBaseKey, BuiltRig>?) = size > 4
-	}
-
-	private fun createdIds(config: PipelineConfig): Set<String> =
-		config.rigEdits.authoringJournal.filter { it["op"]?.jsonPrimitive?.contentOrNull == RasterMeshCreation.OP }
-			.mapTo(HashSet()) { it.getValue("id").jsonPrimitive.content }.minus(RigMeshSeed.adopted(config.rigEdits).values.toSet()) +
-			SourcePartitionJournal.commands(config.rigEdits).flatMap(SourcePartitionJournal::pieces).map { it.getValue("id").jsonPrimitive.content }
-
-    /** Keep the original analysis/parent frames, but let journal creations own their mesh IDs. */
-    private fun withoutCreatedMeshes(rig: BuiltRig, config: PipelineConfig): BuiltRig {
-        val ids = createdIds(config)
-        if (ids.isEmpty()) return rig
-        val deleted = ids.mapTo(HashSet()) { DrawableId(it) }
-        return rig.copy(puppet = rig.puppet.withDrawablesDeleted(deleted), unbound = rig.unbound?.withDrawablesDeleted(deleted),
-            layerIdByDrawableId = rig.layerIdByDrawableId - ids, sourceBoundsByDrawableId = rig.sourceBoundsByDrawableId - ids,
-            pageByDrawableId = rig.pageByDrawableId - ids)
-    }
-
-	/** A source partition keeps the existing Warp lattices and their coordinate frames verbatim. */
-	internal fun buildPreviewAfterLayerSplit(
-		current: RigPreviewModel,
+	/** Assemble standalone mesh motion directly from source when no structural deformers are requested. */
+	internal fun buildRawWithoutDeformers(
 		source: SourceArt,
 		config: PipelineConfig,
+		progress: ProgressListener,
 	): RigPreviewModel {
-		val analysis = MouthLipLayers.prepare(CharacterAnalyzer.analyze(source, config), config)
-		val atlas = AtlasLayout.pack(analysis.layers, config)
-		val existingIds = current.stableLayerIdByDrawableId.map { (drawableId, layerId) -> layerId to DrawableId(drawableId) }.toMap() +
-			config.rigEdits.splitDrawableIds.mapValues { DrawableId(it.value) }
-		val ids = RigBuilder.assignSplitDrawableIds(analysis, existingIds)
-		val committedConfig = config.copy(rigEdits = config.rigEdits.copy(
-			splitDrawableIds = ids.mapValues { it.value.raw },
-		))
-		val generated = RigBuilder.buildPreservingDeformers(
-			analysis, atlas, config, meshCache, current.analysis, current.config, ids,
+		val analysis = analyzeSource(source, config)
+		val atlas = packAnalysisAtlas(analysis, config)
+		val base = RigBuilder.buildSourceWithoutDeformers(analysis, atlas, config, meshCache)
+		val finished = base.withDrawOrderOverrides(config.drawOrderOverrides).withSeeThrough(SeeThroughLayers.Settings.of(config))
+		return RigPreviewModel(
+			analysis, atlas, finished, config,
+			previewBundle(analysis, atlas, finished, config),
+			PreviewRigSources.of(base, atlasBindingKey(analysis, atlas)),
 		)
-		val baseRig = generated.copy(puppet = generated.puppet.copy(
-			deformers = current.baseRig.puppet.deformers,
-			parameters = (generated.puppet.parameters + current.baseRig.puppet.parameters).distinctBy { it.id },
-		))
-		val replayed = baseRig.withRigEdits(committedConfig.rigEdits, committedConfig.layerVisibility, committedConfig.drawOrderOverrides, SeeThroughLayers.Settings.of(committedConfig))
-		val rig = replayed.copy(puppet = replayed.puppet.copy(
-			deformers = current.rig.puppet.deformers,
-			parameters = (replayed.puppet.parameters + current.rig.puppet.parameters).distinctBy { it.id },
-		))
-		val bundle = buildRuntimeBundle("psd2live-preview", analysis, atlas, rig, committedConfig).first
-		return RigPreviewModel(analysis, atlas, rig, committedConfig, bundle, PreviewRigSources.of(baseRig))
 	}
 
-	/** Hierarchy-only edits retain textures but rebuild all parent-space geometry and keyforms. */
+	internal fun packAnalysisAtlas(analysis: PipelineAnalysis, config: PipelineConfig): PackedAtlas =
+		RigBuildProfile.stage("pipeline: atlas layout") {
+			AtlasEngine.packClassifiedLayers(
+				layers = analysis.layers,
+				config = config.atlas.config,
+				mode = if (config.atlas.mode == AtlasMode.EXTERNAL) AtlasMode.AUTO else config.atlas.mode,
+				overrides = config.atlas.overrides,
+				existingPlan = config.atlas.plan,
+			)
+		}
+
+	private fun buildPreviewInputs(
+		analysis: PipelineAnalysis,
+		config: PipelineConfig,
+		progress: ProgressListener,
+		ordinaryMaterials: Boolean,
+	): RigPreviewModel {
+		if (config.rigEdits.modifierStack != null) {
+			return io.github.psd2live.core.modifier.RigModifierPipeline.build(this, analysis.source, config, progress, null)
+		}
+		val atlas = packAnalysisAtlas(analysis, config)
+		val generated = if (ordinaryMaterials) {
+			val pages = atlas.pages.filterNot { it.hasCanonicalPng }.distinct()
+			if (pages.isNotEmpty()) {
+				val encoding = FutureTask {
+					RigBuildProfile.stage("modifier author: encode atlas pages") {
+						pages.parallelStream().forEach { it.png }
+					}
+				}
+				Thread.ofVirtual().name("psd2live-author-atlas").start(encoding)
+				try {
+					val base = if (RigBuilder.canBuildMaterials(config))
+						RigBuilder.buildMaterials(analysis, atlas, config, meshCache)
+					else RigBuilder.build(analysis, atlas, config, meshCache)
+					try { encoding.get() } catch (f: ExecutionException) { throw f.cause ?: f }
+					base
+				} finally {
+					encoding.cancel(true)
+				}
+			} else if (RigBuilder.canBuildMaterials(config)) {
+				RigBuilder.buildMaterials(analysis, atlas, config, meshCache)
+			} else {
+				RigBuilder.build(analysis, atlas, config, meshCache)
+			}
+		} else {
+			RigBuilder.build(analysis, atlas, config, meshCache)
+		}
+		val baseRig = if (ordinaryMaterials)
+			io.github.psd2live.core.modifier.RigOrdinaryMaterials.of(generated, analysis, config.layerVisibility)
+		else generated
+		val rig = baseRig.withRigEdits(
+			config.rigEdits,
+			config.layerVisibility,
+			config.drawOrderOverrides,
+			SeeThroughLayers.Settings.of(config),
+		)
+		val runtimeBundle = previewBundle(analysis, atlas, rig, config, ordinaryMaterials || deferRuntimeBundles)
+		return RigPreviewModel(
+			analysis, atlas, rig, config, runtimeBundle,
+			PreviewRigSources.of(baseRig, atlasBindingKey(analysis, atlas)),
+		)
+	}
+
+	internal fun atlasBindingKey(analysis: PipelineAnalysis, atlas: PackedAtlas): String {
+		val text = buildString {
+			atlas.placementByLayerId.toSortedMap().forEach { (layer, placement) -> append("|p:").append(layer).append('=').append(placement) }
+			atlas.pages.forEach { append("|page:").append(it.width).append('x').append(it.height) }
+			analysis.layers.forEach { layer ->
+				val s = layer.source
+				append("|l:").append(s.id.raw).append(':').append(s.bounds).append(':').append(s.raster.width).append('x').append(s.raster.height)
+			}
+		}
+		return java.security.MessageDigest.getInstance("SHA-256")
+			.digest(text.encodeToByteArray())
+			.joinToString("") { "%02x".format(it) }
+	}
+
+	internal fun bindingKey(source: SourceArt, config: PipelineConfig): String {
+		val analysis = analyzeSource(source, config)
+		val atlas = packAnalysisAtlas(analysis, config)
+		return atlasBindingKey(analysis, atlas)
+	}
+
 	fun rebuildPreview(
 		current: RigPreviewModel,
 		config: PipelineConfig,
 		progress: ProgressListener = ProgressListener { _, _ -> },
-	): RigPreviewModel {
-        if (config.rigEdits.modifierStack != null) return buildPreview(current.analysis.source, config, progress, current.atlas)
-        // A generated model's regeneration merges and checkpoints where the document builds ([RigRegenerationCheckpoint]).
-        if (!(materializable(config) && materializable(current.config)) && RigGenerationChange.changed(current, config)) {
-            val prepared = RigGenerationMigration.prepare(this, current, config,
-                progress = ProgressListener { message, fraction -> progress.update(message, fraction * 0.8) })
-            return buildPreview(current.analysis.source, prepared,
-                ProgressListener { message, fraction -> progress.update(message, 0.8 + fraction * 0.2) })
-        }
-        if (meshControlsChanged(current.config, config) && current.config.layerOverrides == config.layerOverrides &&
-            current.config.meshOnly == config.meshOnly && current.config.mouthOutlineEnabled == config.mouthOutlineEnabled) {
-            val frozen = MaterializedMeshRebuild.freeze(current, config)
-            val fullConfig = RigLayerDeletion.generationConfig(frozen)
-            val preceding = if (config.rigEdits.importedCmo3 == null)
-                buildPreview(current.analysis.source, fullConfig, ProgressListener { message, fraction -> progress.update(message, fraction * 0.15) })
-            else {
-                progress.update("Preparing imported mesh textures", 0.0)
-                Cmo3ModelImport.paintingPreview(this, current.analysis.source, fullConfig).also {
-                    progress.update("Prepared imported mesh textures", 0.15)
-                }
-            }
-            val changed = meshSettingsChangedDrawableIds(preceding.copy(config = current.config), fullConfig)
-            val prepared = MaterializedMeshRebuild.prepare(this, preceding, fullConfig, changed,
-                ProgressListener { message, fraction -> progress.update(message, 0.15 + fraction * 0.65) })
-                .copy(deletedLayerIds = config.deletedLayerIds)
-            return buildPreview(current.analysis.source, prepared,
-                ProgressListener { message, fraction -> progress.update(message, 0.8 + fraction * 0.2) })
-        }
-        if (RigLayerDeletion.deferred(config)) {
-            val full = buildPreview(current.analysis.source, RigLayerDeletion.generationConfig(current.config),
-                ProgressListener { message, fraction -> progress.update(message, fraction * 0.15) })
-            val rebuilt = rebuildPreview(full, RigLayerDeletion.generationConfig(config),
-                ProgressListener { message, fraction -> progress.update(message, 0.15 + fraction * 0.85) })
-            return RigLayerDeletion.preview(rebuilt, config.copy(rigEdits = rebuilt.config.rigEdits))
-        }
-        if (config.rigEdits.importedCmo3 != null) return buildPreview(current.analysis, config, progress)
-		if (MeshGenerationBaseline.present(config.rigEdits)) return buildPreview(current.analysis.source, config, progress, current.atlas)
-		// The copies over the bangs are made on the finished rig: their settings only replay.
-		if (current.config.copy(parentOverrides = config.parentOverrides, rigEdits = config.rigEdits, drawOrderOverrides = config.drawOrderOverrides,
-				hairSimulationFront = config.hairSimulationFront, hairSimulationBack = config.hairSimulationBack,
-				seeThroughBrows = config.seeThroughBrows, seeThroughEyes = config.seeThroughEyes, seeThroughOpacity = config.seeThroughOpacity) == config) {
-			val baseRig = if (config.generationSource == null) RigBuilder.build(current.analysis, current.atlas, config, meshCache)
-				else generatedBase(current.analysis, config, progress, current.atlas).rig
-			val rig = baseRig.withRigEdits(config.rigEdits, config.layerVisibility, config.drawOrderOverrides, SeeThroughLayers.Settings.of(config))
-			val bundle = previewBundle(current.analysis, current.atlas, rig, config)
-			return current.copy(rig = rig, config = config, runtimeBundle = bundle, sources = PreviewRigSources.of(baseRig))
-		}
-		val base = current.analysis.copy(layers = current.analysis.layers.filter { it.source !is MouthLipLayer })
-		return buildPreviewPreservingPaths(current, base, config, progress)
-	}
-
-	/**
-	 * A mesh-setting or source rebuild can change triangle indices. Saved deform paths store barycentric
-	 * bindings, so replaying their old indices against the replacement mesh either moves the path or
-	 * rejects the entire preview. Build once without path journal entries, then rebind the saved path
-	 * positions to the new meshes before replaying them.
-	 */
-	private fun buildPreviewPreservingPaths(
-		current: RigPreviewModel,
-		analysis: PipelineAnalysis,
-		config: PipelineConfig,
-		progress: ProgressListener,
-	): RigPreviewModel {
-		val journal = config.rigEdits.authoringJournal
-		val pathPuts = journal.filter { it["op"]?.jsonPrimitive?.contentOrNull == "path_put" }
-		val pathDeletes = journal.filter { it["op"]?.jsonPrimitive?.contentOrNull == "path_delete" }
-		val rebuiltMeshIds = meshSettingsChangedDrawableIds(current, config)
-		if (pathPuts.isEmpty() && pathDeletes.isEmpty() && rebuiltMeshIds.isEmpty()) {
-			return buildPreview(analysis, config, progress)
-		}
-
-		val retainedJournal = journal.filterNot {
-			it["op"]?.jsonPrimitive?.contentOrNull == "path_put" ||
-				it["op"]?.jsonPrimitive?.contentOrNull == "path_delete"
-		}
-		var retainedEdits = config.rigEdits.copy(authoringJournal = retainedJournal)
-		// Meshes born after the original generation input are materialized in the journal. Regenerate
-		// their creation geometry too, before retiring edits tied to the previous vertex inventory.
-		val creations = retainedJournal.filter { it["op"]?.jsonPrimitive?.contentOrNull == RasterMeshCreation.OP &&
-			it["id"]?.jsonPrimitive?.contentOrNull in rebuiltMeshIds }
-		val refreshedCreations = if (creations.isEmpty()) emptyMap() else {
-			val meshInput = config.meshSource ?: analysis.source
-			val customCreations = retainedJournal.filter { it["op"]?.jsonPrimitive?.contentOrNull == RasterMeshCreation.OP }.filter { command -> command["parent"]?.jsonPrimitive?.contentOrNull?.let { parent ->
-				current.baseRig.puppet.deformers.none { it.id.raw == parent }
-			} == true }
-			val custom = customCreations.filter { it["id"]?.jsonPrimitive?.contentOrNull in rebuiltMeshIds }
-			val customLayers = custom.mapTo(HashSet()) { it.getValue("layer_id").jsonPrimitive.content }
-			val meshConfig = config.copy(parentOverrides = config.parentOverrides - customCreations.map { it.getValue("layer_id").jsonPrimitive.content })
-			val meshAnalysis = MouthLipLayers.prepare(CharacterAnalyzer.analyze(meshInput, meshConfig), meshConfig)
-			val meshAtlas = AtlasLayout.pack(meshAnalysis.layers, config, progress)
-			val stableIds = RigBuilder.assignSplitDrawableIds(meshAnalysis, current.stableLayerIdByDrawableId
-				.map { (id, layer) -> layer to DrawableId(id) }.toMap())
-			val originalFrames = RigGenerationSource.prepare(current.analysis, current.config).geometry
-			val regenerated = RigBuilder.buildPreservingDeformers(meshAnalysis, meshAtlas, meshConfig, meshCache,
-				originalFrames, current.config, stableIds)
-			val customRig = if (custom.isEmpty()) null else {
-				val source = object : SourceArt {
-					override val widthPx = meshInput.widthPx
-					override val heightPx = meshInput.heightPx
-					override val groups = meshInput.groups
-					override val layers = meshInput.layers.filter { it.id.raw in customLayers }
-				}
-				val neutralConfig = config.copy(meshOnly = true, generateDeformers = false, generatePhysics = false,
-					parentOverrides = emptyMap(), generationSource = null, meshSource = null, deletedLayerIds = emptySet(),
-					rigEdits = RigEditOverlay.Empty.copy(splitDrawableIds = stableIds.filterKeys { it in customLayers }.mapValues { it.value.raw }))
-				val neutral = buildPreview(source, neutralConfig, progress).rig
-				val parents = custom.associate { it.getValue("id").jsonPrimitive.content to DeformerId(it.getValue("parent").jsonPrimitive.content) }
-				RasterMeshPlacement.underParents(neutral, current.rig.puppet, { parents[it.raw] }) { progress.update("Preparing parent-space mesh", 0.5) }
-			}
-			creations.associate { command ->
-				val id = DrawableId(command.getValue("id").jsonPrimitive.content)
-				val replacementRig = customRig?.takeIf { rig -> rig.puppet.drawables.any { it.id == id } } ?: regenerated
-				require(replacementRig.puppet.drawables.any { it.id == id }) { "Mesh settings cannot remove a created mesh" }
-				val replacement = RasterMeshCreation.encode(replacementRig, id)
-				val geometryFields = setOf("source_bounds", "positions", "triangles", "canvas_uvs", "neutral_bounds", "geometry", "channels", "parameters", "paths")
-				id.raw to kotlinx.serialization.json.JsonObject(command + replacement.filterKeys { it in geometryFields })
-			}
-		}
-		retainedEdits = retainedEdits.copy(authoringJournal = retainedEdits.authoringJournal.map { command ->
-			if (command["op"]?.jsonPrimitive?.contentOrNull == RasterMeshCreation.OP)
-				refreshedCreations[command["id"]?.jsonPrimitive?.contentOrNull] ?: command else command
-		})
-		val (effectiveAnalysis, atlas, baseRig) = generatedBase(analysis, config, progress, current.atlas)
-		for (drawableId in rebuiltMeshIds) {
-			val previousVertexCount = current.baseRig.puppet.drawables
-				.firstOrNull { it.id.raw == drawableId }?.mesh?.vertexCount
-				?: current.rig.puppet.drawables.firstOrNull { it.id.raw == drawableId }?.mesh?.vertexCount
-				?: 0
-			val vertexCount = baseRig.puppet.drawables
-				.firstOrNull { it.id.raw == drawableId }?.mesh?.vertexCount
-				?: refreshedCreations[drawableId]?.get("positions")?.let { it.jsonArray.size / 2 } ?: continue
-			retainedEdits = MeshRebuildEdits.reset(
-				retainedEdits,
-				drawableId,
-				previousVertexCount,
-				vertexCount,
-				meshSettingsChanged = true,
-			)
-		}
-		val retainedRig = baseRig.withRigEdits(retainedEdits, config.layerVisibility, config.drawOrderOverrides, SeeThroughLayers.Settings.of(config))
-		val replacementBasePaths = retainedRig.puppet.deformPaths.mapTo(HashSet()) { it.id }
-		val deleteCommands = pathDeletes
-			.distinctBy { it["id"]?.jsonPrimitive?.content }
-			.filter { command ->
-				command["id"]?.jsonPrimitive?.content?.let(replacementBasePaths::contains) == true
-			}
-
-		val authoredPathIds = pathPuts.mapNotNullTo(HashSet<String>()) { it["id"]?.jsonPrimitive?.content }
-		val replacementDrawables = retainedRig.puppet.drawables.associateBy { it.id.raw }
-		val previousDrawables = current.rig.puppet.drawables.associateBy { it.id.raw }
-		val putCommands = current.rig.puppet.deformPaths
-			.filter { it.id in authoredPathIds }
-			.mapNotNull { path ->
-				val oldMesh = previousDrawables[path.drawableId.raw]?.mesh ?: return@mapNotNull null
-				val newMesh = replacementDrawables[path.drawableId.raw]?.mesh ?: return@mapNotNull null
-				DeformPathJournal.encode(DeformPathJournal.rebind(path, oldMesh, newMesh))
-			}
-
-		val rebasedEdits = rebuiltMeshIds.fold(retainedEdits.copy(
-			authoringJournal = retainedEdits.authoringJournal + deleteCommands + putCommands,
-		)) { edits, drawableId ->
-			val groups = VertexGroupJournal.rebuiltGroups(current.rig.puppet, retainedRig.puppet, drawableId)
-			if (groups.isEmpty()) edits else VertexGroupJournal.replaceMeshGroups(edits, drawableId, groups)
-		}
-		val rebasedConfig = config.copy(rigEdits = rebasedEdits)
-		val rig = baseRig.withRigEdits(rebasedEdits, config.layerVisibility, config.drawOrderOverrides, SeeThroughLayers.Settings.of(config))
-		val runtimeBundle = buildRuntimeBundle(
-			"psd2live-preview",
-			effectiveAnalysis,
-			atlas,
-			rig,
-			rebasedConfig,
-		).first
-		return RigPreviewModel(effectiveAnalysis, atlas, rig, rebasedConfig, runtimeBundle, PreviewRigSources.of(baseRig))
-	}
+	): RigPreviewModel = buildPreview(current.analysis.source, config, progress, current.atlas)
 
 	internal fun globalMeshControlsChanged(before: PipelineConfig, config: PipelineConfig) =
 		before.meshSpacing != config.meshSpacing || before.meshOuterMargin != config.meshOuterMargin ||
-		before.meshEdgeMode != config.meshEdgeMode || before.meshEdgeWidth != config.meshEdgeWidth ||
-		before.meshMaxEdgeDistance != config.meshMaxEdgeDistance || before.meshInteriorDensity != config.meshInteriorDensity ||
-		before.meshFillAlgorithm != config.meshFillAlgorithm || before.meshSuppressBoundaryDiagonals != config.meshSuppressBoundaryDiagonals ||
-		before.meshFillParameters != config.meshFillParameters || before.meshUnits != config.meshUnits ||
-		before.meshTrace != config.meshTrace || before.meshWrap != config.meshWrap ||
-		before.meshAlphaCoverage != config.meshAlphaCoverage || before.alphaThreshold != config.alphaThreshold
-
-	private fun meshControlsChanged(before: PipelineConfig, config: PipelineConfig) =
-		globalMeshControlsChanged(before, config) || before.meshOverrides != config.meshOverrides
+			before.meshEdgeMode != config.meshEdgeMode || before.meshEdgeWidth != config.meshEdgeWidth ||
+			before.meshMaxEdgeDistance != config.meshMaxEdgeDistance || before.meshInteriorDensity != config.meshInteriorDensity ||
+			before.meshFillAlgorithm != config.meshFillAlgorithm || before.meshSuppressBoundaryDiagonals != config.meshSuppressBoundaryDiagonals ||
+			before.meshFillParameters != config.meshFillParameters || before.meshUnits != config.meshUnits ||
+			before.meshTrace != config.meshTrace || before.meshWrap != config.meshWrap ||
+			before.meshAlphaCoverage != config.meshAlphaCoverage || before.alphaThreshold != config.alphaThreshold
 
 	internal fun meshSettingsChangedDrawableIds(current: RigPreviewModel, config: PipelineConfig): Set<String> {
 		val globalSettingsChanged = globalMeshControlsChanged(current.config, config) ||
@@ -656,15 +930,6 @@ class PSD2LivePipeline {
 			current.config.layerOverrides != config.layerOverrides
 		val layersByMesh = current.rig.puppet.drawables.filter { it.mesh != null }.associate {
 			it.id.raw to (current.rig.layerIdByDrawableId[it.id.raw] ?: it.id.raw)
-		}.toMutableMap()
-		if (RigLayerDeletion.deferred(current.config)) {
-			// Deleted meshes still participate in regeneration and must retain replayable topology.
-			current.baseRig.puppet.drawables.filter { it.mesh != null }.forEach {
-				layersByMesh[it.id.raw] = current.baseRig.layerIdByDrawableId[it.id.raw] ?: it.id.raw
-			}
-			current.config.rigEdits.authoringJournal.filter {
-				it["op"]?.jsonPrimitive?.contentOrNull == RasterMeshCreation.OP
-			}.forEach { layersByMesh[it.getValue("id").jsonPrimitive.content] = it.getValue("layer_id").jsonPrimitive.content }
 		}
 		return layersByMesh.filterValues { layerId ->
 			globalSettingsChanged || current.config.meshOverrides[layerId] != config.meshOverrides[layerId]
@@ -682,48 +947,21 @@ class PSD2LivePipeline {
 		return current.copy(config = config, runtimeBundle = runtimeBundle)
 	}
 
-	/** Fast incremental update for rig and keyform edits replayed onto the cached base rig. */
+	/** Incremental update for rig overlay changes on the cached base rig. */
 	internal fun updateRigEdits(
 		current: RigPreviewModel,
 		config: PipelineConfig,
 		baseName: String = "psd2live-preview",
 		stored: AuthoredRig? = null,
 	): RigPreviewModel {
-        if (config.rigEdits.modifierStack != null || current.config.rigEdits.modifierStack != null)
-            return buildPreview(current.analysis.source, config, previousAtlas = current.atlas)
-		// A deferred deletion model keeps the complete generated base and atlas; only its replayed rig and
-		// analysis are filtered. Replay onto that base and filter the same way instead of regenerating it.
-		if (RigLayerDeletion.deferred(config) != RigLayerDeletion.deferred(current.config)) return buildPreview(current.analysis.source, config)
-		// Entries added to the journal act on the current authored rig, and other edits of the journal replay from its last
-		// checkpoint: no base, no replay of the entries before it.
-		// [stored] is the authored state of [config]'s edits already built (an undo, a redo).
-		val appended = if (config.rigEdits == RigEditOverlay.Empty) null
-			else stored?.let { val bound = current.authored.rig.puppet; it.reboundTo(bound.atlas, bound.sources) }
-				?: current.authoredWithoutBase(config.rigEdits)
-		val sources = appended?.let { authored ->
-			val previous = current.sources
-			PreviewRigSources.materialized(config.rigEdits, authored, previous.bindingKey) { previous.base }
-		} ?: current.sources
-		val finished = appended?.finished(config.rigEdits, config.layerVisibility, config.drawOrderOverrides, SeeThroughLayers.Settings.of(config))
+		if (config.rigEdits.modifierStack != null || current.config.rigEdits.modifierStack != null)
+			return buildPreview(current.analysis.source, config, previousAtlas = current.atlas)
+		val rig = stored?.finished(config.rigEdits, config.layerVisibility, config.drawOrderOverrides, SeeThroughLayers.Settings.of(config))
 			?: current.baseRig.withRigEdits(config.rigEdits, config.layerVisibility, config.drawOrderOverrides, SeeThroughLayers.Settings.of(config))
-		val replayed = RigLayerDeletion.rig(finished, current.analysis, config)
-		val rig = current.generationAtlas?.let { full ->
-			RigLayerDeletion.rebind(replayed, current.analysis, full, current.analysis, current.atlas) ?: return buildPreview(current.analysis.source, config)
-		} ?: replayed
 		val (runtimeBundle, _) = buildRuntimeBundle(baseName, current.analysis, current.atlas, rig, config)
-		return current.copy(
-			rig = rig,
-			config = config,
-			runtimeBundle = runtimeBundle,
-			sources = sources,
-		)
+		return current.copy(rig = rig, config = config, runtimeBundle = runtimeBundle)
 	}
 
-	/**
-	 * Whether [a] and [b] are the same art for generation and texturing: equal, or different only in where layers were
-	 * moved as a whole ([io.github.psd2live.document.LayerTransform]), which neither generation nor the atlas reads.
-	 * Layers in [ignoredOpacity] - reference layers, which generators leave out - may also differ in opacity alone.
-	 */
 	fun sameArt(a: SourceArt, b: SourceArt, ignoredOpacity: Set<String> = emptySet()): Boolean {
 		if (a === b || a == b) return true
 		if (a.widthPx != b.widthPx || a.heightPx != b.heightPx || a.groups != b.groups || a.layers.size != b.layers.size) return false
@@ -742,37 +980,36 @@ class PSD2LivePipeline {
 		ignoredOpacity: Set<String> = emptySet(),
 	): Boolean {
 		if (current == null) return false
-        if (config.rigEdits.modifierStack != null || current.config.rigEdits.modifierStack != null) return false
-		if (current.config.rigEdits.importedCmo3 != config.rigEdits.importedCmo3) return false
+		if (config.rigEdits.modifierStack != null || current.config.rigEdits.modifierStack != null) return false
 		if (!sameArt(current.analysis.source, source, ignoredOpacity)) return false
 		if (current.config.rigEdits.skeleton != config.rigEdits.skeleton) return false
-		if (RigBuilder.skeletonJournalInputs(current.config) != RigBuilder.skeletonJournalInputs(config)) return false
 		return current.config.copy(rigEdits = config.rigEdits) == config
 	}
 
-
-	/**
-	 * Writes [model] - the rig the editor shows, as built - as the formats its config enables, each read back and
-	 * checked. The workspace exports its committed model this way, so the files are the preview, never a rebuild.
-	 */
-	fun export(model: RigPreviewModel, sourceName: String, outputDirectory: Path,
-	           progress: ProgressListener = ProgressListener { _, _ -> },
-	           allowMissingPlugins: Boolean = false): PipelineResult {
+	fun export(
+		model: RigPreviewModel,
+		sourceName: String,
+		outputDirectory: Path,
+		progress: ProgressListener = ProgressListener { _, _ -> },
+		allowMissingPlugins: Boolean = false,
+		sceneAssets: AssetPool? = null,
+		sceneState: SceneState? = null,
+		atlasState: AtlasState? = null,
+	): PipelineResult {
 		if (!allowMissingPlugins) {
-			model.config.rigEdits.modifierStack?.let { io.github.psd2live.core.modifier.ModifierPluginCatalog.requireAvailable(io.github.psd2live.core.modifier.RigModifierStack.fromJson(it)) }
+			model.config.rigEdits.modifierStack?.let {
+				io.github.psd2live.core.modifier.ModifierPluginCatalog.requireAvailable(
+					io.github.psd2live.core.modifier.RigModifierStack.fromJson(it),
+				)
+			}
 		}
 		val (analysis, atlas, rig, config) = model
 		val baseName = safeBaseName(sourceName.substringBeforeLast('.'))
-		val imported = config.rigEdits.importedCmo3 != null
 		val generatedLabel = tr("validation.generated")
 		val neutralRig = RigIntegrityValidator.validateNeutralPose(generatedLabel, rig.puppet, rig.sourceBoundsByDrawableId)
 		val generatedAngleWarnings = RigIntegrityValidator.validateHeadAnglePoses(generatedLabel, rig.puppet, neutralRig.boundsByDrawableId)
 		val generatedWarpWarnings = RigIntegrityValidator.validateDirectionalWarpDimensions(generatedLabel, rig.puppet)
 		progress.update(tr("progress.keyforms"), 0.58)
-		// CMO3's editable base mesh is canvas-space. The keyform absolutes remain in parent space;
-		// Umamo's conversion preserves that mixed-space invariant exactly.
-		// Evaluating the mouth at MOUTH_OPEN=1.0f keeps the base mesh in its initial open state matching
-		// the authored PSD layer artwork and atlas UV coordinates, avoiding singular affine transforms in CMO3.
 		val physics = PhysicsCatalog.active(model)
 		val cleaned = io.github.psd2live.core.interior.InteriorLifecycle.exportModel(rig.puppet, config.rigEdits, physics)
 		val idWarnings = RigIdCheck.checked(generatedLabel, cleaned)
@@ -783,8 +1020,37 @@ class PSD2LivePipeline {
 		val files = mutableListOf<ExportedFile>()
 		val warnings = (analysis.warnings + rig.warnings + idWarnings + neutralRig.warnings + generatedAngleWarnings + generatedWarpWarnings +
 			io.github.psd2live.core.interior.InteriorLifecycle.warnings(rig.puppet, config.rigEdits)).toMutableList()
+		val hasGeneratedOverlays = rig.seeThroughCopies.isNotEmpty() ||
+			rig.seeThroughWindows.isNotEmpty() ||
+			rig.puppet.surfaceSlices.isNotEmpty() ||
+			(config.rigEdits.modifierStack == null && (
+				config.rigEdits.swingEdits.isNotEmpty() ||
+					config.rigEdits.simEdits.isNotEmpty() ||
+					config.rigEdits.interiorEffects.isNotEmpty() ||
+					config.rigEdits.skeleton?.enabled == true
+				))
+		val directSceneExport = sceneAssets != null && sceneState != null && sceneState.meshes.isNotEmpty() &&
+			rig.modifierOutput == null && !hasGeneratedOverlays
+		val directAtlasOutput = if (directSceneExport && (config.exportMoc3 || config.exportCmo3)) {
+			atlasOutputFromPreview(model, requireNotNull(sceneAssets), requireNotNull(sceneState), atlasState ?: config.atlas)
+		} else null
 		if (config.exportMoc3) {
-			val (runtimeBundle, runtimeReport) = buildRuntimeBundle(baseName, analysis, atlas, rig, config, validate = true, preview = false)
+			val (runtimeBundle, runtimeReport) = if (directAtlasOutput != null) {
+				val compiled = RigIrCompiler.compileScene(
+					assets = requireNotNull(sceneAssets),
+					scene = requireNotNull(sceneState),
+					atlasOutput = directAtlasOutput,
+					rigEdits = config.rigEdits,
+					config = config,
+					tileArt = false,
+				)
+				val bundle = io.github.psd2live.targets.cubism.Moc3Target.bundle(compiled, moc3ExportOptions(baseName, config))
+				validateBundle(bundle)
+				val manifest = bundle.files.single { it.name.endsWith(".model3.json") }.name
+				CubismRuntimeBundle(manifest, bundle.files.map { CubismRuntimeAsset(it.name, it.bytes) }) to bundle.report
+			} else {
+				buildRuntimeBundle(baseName, analysis, atlas, rig, config, validate = true, preview = false)
+			}
 			for (file in runtimeBundle.assets) files += writeContained(outputRoot, file.path, file.bytes)
 			warnings += runtimeReport.notices.map { noticeText("MOC3", it) }
 			val mocBytes = runtimeBundle.assets.first { it.path.endsWith(".moc3") }.bytes
@@ -799,14 +1065,25 @@ class PSD2LivePipeline {
 		progress.update(tr("progress.exportMoc3"), 0.77)
 
 		if (config.exportCmo3) {
-			val ir = RigIrCompiler.compile(analysis, atlas, rig, config, tileArt = true)
-			val cmo3 = io.github.psd2live.targets.cubism.Cmo3Target { BezierWarp.configureEditor(it, config.rigEdits) }
+			val ir = if (directAtlasOutput != null) {
+				RigIrCompiler.compileScene(
+					assets = requireNotNull(sceneAssets),
+					scene = requireNotNull(sceneState),
+					atlasOutput = directAtlasOutput,
+					rigEdits = config.rigEdits,
+					config = config,
+					tileArt = true,
+				)
+			} else {
+				RigIrCompiler.compile(analysis, atlas, rig, config, tileArt = true)
+			}
+			val divisions = io.github.psd2live.core.scene.SceneBezierEdits.divisionsMap(rig.puppet)
+			val cmo3 = io.github.psd2live.targets.cubism.Cmo3Target { BezierWarp.configureEditor(it, config.rigEdits, divisions) }
 			val cmo3Options = io.github.psd2live.format.compile.ExportOptions(baseName, settings = mapOf("clips" to config.exportCan3.toString()))
 			val converted = cmo3.convert(ir, cmo3Options)
 			val bytes = Cmo3.write(converted.model)
 			files += writeContained(outputRoot, "$baseName.cmo3", bytes)
 			warnings += converted.report.notices.map { noticeText("CMO3", it) }
-			// One line for every layer held above canvas resolution, not one per layer.
 			cmo3.textureLossSummary(ir, cmo3Options)?.let { warnings += "CMO3: $it" }
 			cmo3.can3(ir, cmo3Options, converted)?.let { files += writeContained(outputRoot, "$baseName.can3", it) }
 			warnings += cmo3.can3Losses(ir, cmo3Options).map { "CAN3: ${it.objectId}: ${it.note}" }
@@ -830,15 +1107,13 @@ class PSD2LivePipeline {
 		return PipelineResult(analysis, files, warnings, model)
 	}
 
-	/**
-	 * The moc3 runtime bundle of [rig]. [validate] reads the manifest and every sidecar back: files written for
-	 * the user always are, while the editor's preview bundles - the same compile, rebuilt on every edit and only
-	 * loaded by the preview - skip it unless [validatesPreviewBundles]. Legacy previews use strip-encoded PNGs
-	 * ([AtlasPage.previewPng]) to re-encode only changed rows. Modifier evaluation already needs canonical pages,
-	 * so its preview reuses those bytes. Written bundles also carry canonical pages.
-	 */
-	internal fun previewBundle(analysis: PipelineAnalysis, atlas: PackedAtlas, rig: BuiltRig, config: PipelineConfig,
-	                           defer: Boolean = deferRuntimeBundles): CubismRuntimeBundle {
+	internal fun previewBundle(
+		analysis: PipelineAnalysis,
+		atlas: PackedAtlas,
+		rig: BuiltRig,
+		config: PipelineConfig,
+		defer: Boolean = deferRuntimeBundles,
+	): CubismRuntimeBundle {
 		val build = { RigBuildProfile.stage("pipeline: runtime bundle") { buildRuntimeBundle("psd2live-preview", analysis, atlas, rig, config).first } }
 		return if (defer) CubismRuntimeBundle.deferred(build) else build()
 	}
@@ -854,8 +1129,6 @@ class PSD2LivePipeline {
 	): Pair<CubismRuntimeBundle, ExportReport> {
 		val textures = if (preview && (rig.modifierOutput == null || !atlas.pages.all { it.hasCanonicalPng })) atlas.forPreview() else atlas
 		val compiled = RigIrCompiler.compile(analysis, textures, rig, config)
-		// The Cubism SDK applies a pose3 as it loads, hiding every part of a group but the first; the editor shows and
-		// edits all of them, so only written bundles carry the pose.
 		val ir = if (preview) compiled.copy(advanced = compiled.advanced.copy(pose = null)) else compiled
 		val bundle = io.github.psd2live.targets.cubism.Moc3Target.bundle(ir, moc3ExportOptions(baseName, config))
 		if (validate) validateBundle(bundle)
@@ -863,7 +1136,6 @@ class PSD2LivePipeline {
 		return CubismRuntimeBundle(manifest, bundle.files.map { CubismRuntimeAsset(it.name, it.bytes) }) to bundle.report
 	}
 
-	/** The export settings of [config] as the moc3 target's options. */
 	internal fun moc3ExportOptions(baseName: String, config: PipelineConfig): io.github.psd2live.format.compile.ExportOptions {
 		val pixelsPerUnit = config.exportPixelsPerUnit?.takeIf { it > 0f }
 		return io.github.psd2live.format.compile.ExportOptions(baseName, settings = buildMap {
@@ -874,10 +1146,6 @@ class PSD2LivePipeline {
 		})
 	}
 
-	/**
-	 * Whether preview bundles are read back too: as the `psd2live.validatePreviewBundles` system property says,
-	 * otherwise whenever assertions are on (the test JVMs), so a malformed sidecar still fails in tests.
-	 */
 	internal fun validatesPreviewBundles(): Boolean =
 		System.getProperty("psd2live.validatePreviewBundles")?.toBooleanStrictOrNull() ?: PSD2LivePipeline::class.java.desiredAssertionStatus()
 
@@ -907,9 +1175,7 @@ class PSD2LivePipeline {
 	private fun validateRigShape(label: String, expected: PuppetModel, actual: PuppetModel): List<String> {
 		val warnings = mutableListOf<String>()
 		fun <T> checkSame(kind: String, left: Set<T>, right: Set<T>) {
-			if (left != right) {
-				warnings += tr("error.rigShape", label, kind, left - right, right - left)
-			}
+			if (left != right) warnings += tr("error.rigShape", label, kind, left - right, right - left)
 		}
 		checkSame(tr("validation.parameter"), expected.parameters.map { it.id.raw }.toSet(), actual.parameters.map { it.id.raw }.toSet())
 		checkSame(tr("validation.deformer"), expected.deformers.map { it.id.raw }.toSet(), actual.deformers.map { it.id.raw }.toSet())
@@ -932,8 +1198,7 @@ class PSD2LivePipeline {
 
 	private fun noticeText(format: String, notice: ExportNotice): String =
 		when (notice) {
-			is ExportNotice.MissingSourceArt ->
-				tr("warning.sourceArtRebuilt", format, notice.pageCount)
+			is ExportNotice.MissingSourceArt -> tr("warning.sourceArtRebuilt", format, notice.pageCount)
 			else -> tr("warning.exportNotice", format, notice)
 		}
 
@@ -958,9 +1223,16 @@ class PSD2LivePipeline {
 			}
 			append('"')
 		}
-		val layers = analysis.layers.joinToString(",\n") { layer ->
-			"    {\"source\":${quote(layer.source.name)},\"type\":${quote(layer.semantic.type.name.lowercase())},\"tag\":${quote(layer.semantic.tag.canonicalName)},\"side\":${quote(layer.semantic.side.name)},\"parameter\":${quote(layer.semantic.parameter)},\"switchId\":${layer.semantic.switchId},\"drawable\":${quote(rig.puppet.drawables.firstOrNull { it.name == layer.source.name }?.id?.raw ?: "")}}"
+		val layerEntries = if (analysis.layers.isNotEmpty()) {
+			analysis.layers.map { layer ->
+				"    {\"source\":${quote(layer.source.name)},\"type\":${quote(layer.semantic.type.name.lowercase())},\"tag\":${quote(layer.semantic.tag.canonicalName)},\"side\":${quote(layer.semantic.side.name)},\"parameter\":${quote(layer.semantic.parameter)},\"switchId\":${layer.semantic.switchId},\"drawable\":${quote(rig.puppet.drawables.firstOrNull { it.name == layer.source.name }?.id?.raw ?: "")}}"
+			}
+		} else {
+			rig.puppet.drawables.map { drawable ->
+				"    {\"source\":${quote(drawable.name)},\"type\":\"art\",\"tag\":\"unknown\",\"side\":\"CENTER\",\"parameter\":\"\",\"switchId\":0,\"drawable\":${quote(drawable.id.raw)}}"
+			}
 		}
+		val layers = layerEntries.joinToString(",\n")
 		val physicsEnabled = if (config.rigEdits.modifierStack == null) config.generatePhysics && !config.meshOnly else physicsIds.isNotEmpty()
 		val useFrontHair = PhysicsGenerator.FRONT_HAIR_ID in physicsIds
 		val useBackHair = PhysicsGenerator.BACK_HAIR_ID in physicsIds
@@ -979,7 +1251,7 @@ class PSD2LivePipeline {
 		  "faceRig": {"algorithm":"perspective-parallelogram-nine-pose-v2","angleX":[-45,0,45],"angleY":[-30,0,30],"initialAngleZ":${rig.initialHeadAngleZ},"centerX":${rig.faceCenterX},"centerY":${rig.faceCenterY},"radiusX":${rig.faceRadiusX},"radiusY":${rig.faceRadiusY}},
 		  "deformerHierarchy": {"head":"DeformHeadContainer","face":"DeformFaceNinePose","frontHair":["DeformHairFrontFollow","DeformHairFrontPhysics"],"backHair":["DeformHairBackFollow","DeformHairBackPhysics"]},
 		  "physics": {"enabled":$physicsEnabled,"frontHair":$useFrontHair,"backHair":$useBackHair,"eyeJelly":$useEyeJelly,"groups":[${physicsIds.joinToString(",") { quote(it) }}]},
-		  "summary": {"layers":${analysis.layers.size},"drawables":${rig.puppet.drawables.size},"deformers":${rig.puppet.deformers.size},"parameters":${rig.puppet.parameters.size},"atlasPages":${atlas.pages.size}},
+		  "summary": {"layers":${layerEntries.size},"drawables":${rig.puppet.drawables.size},"deformers":${rig.puppet.deformers.size},"parameters":${rig.puppet.parameters.size},"atlasPages":${atlas.pages.size}},
 		  "layers": [
 		$layers
 		  ],

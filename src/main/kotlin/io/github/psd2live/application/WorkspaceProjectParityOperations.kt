@@ -134,6 +134,47 @@ internal object WorkspaceProjectParitySchemas {
         required = setOf("copied", "targets"),
     )
 
+    val clipboardCutRequest: JsonObject = buildJsonObject {
+        put("type", "object")
+        put("additionalProperties", false)
+        putJsonObject("properties") {
+            putJsonObject("state") {
+                put("type", "string")
+                put("minLength", 1)
+                put("description", "Expected workspace state token for optimistic concurrency checks.")
+            }
+            putJsonObject("targets") {
+                put("type", "array")
+                put("minItems", 1)
+                putJsonObject("items") { put("type", "string"); put("minLength", 1) }
+                put("description", "Rig object IDs or target refs to cut into the cross-project clipboard and delete atomically.")
+            }
+            putJsonObject("summary") {
+                put("type", "string")
+                put("minLength", 1)
+                put("description", "Optional history commit summary for the cut step.")
+            }
+        }
+        putJsonArray("required") { add("targets") }
+    }
+
+    val clipboardCutResult: JsonObject = s.obj(
+        linkedMapOf(
+            "project_id" to s.handle(),
+            "state" to s.handle(),
+            "history_node_id" to s.handle(),
+            "revision" to s.handle(),
+            "applied" to s.boolean(),
+            "cut" to s.boolean(),
+            "clip_id" to s.handle(),
+            "source_project_id" to s.nullable(s.handle()),
+            "copied_at" to s.integer(0),
+            "targets" to s.array(s.handle()),
+            "deleted_count" to s.integer(0),
+        ),
+        required = setOf("project_id", "state", "history_node_id", "revision", "applied", "cut", "targets", "deleted_count"),
+    )
+
     val clipboardPasteRequest: JsonObject = buildJsonObject {
         put("type", "object")
         put("additionalProperties", false)
@@ -173,7 +214,7 @@ internal object WorkspaceProjectParitySchemas {
 /**
  * Registers UI-parity project and cross-project clipboard operations:
  * `project_open_copy`, `project_plugins_status`, `project_plugins_trust`,
- * `object_clipboard_copy`, and `object_clipboard_paste`.
+ * `object_clipboard_copy`, `object_clipboard_cut`, and `object_clipboard_paste`.
  */
 internal fun registerProjectParityOperations(
     registry: WorkspaceOperationRegistry,
@@ -335,6 +376,48 @@ internal fun registerProjectParityOperations(
                 }
                 putJsonArray("targets") { targets.forEach(::add) }
             },
+        )
+    }
+
+    registry.register(
+        WorkspaceOperationDefinition(
+            id = "object_clipboard_cut",
+            description = "Extract one or more Rig objects (and their subtrees/source rasters) into the cross-project clipboard and atomically true-delete them from the current project as one undoable history step, so a subsequent object_clipboard_paste restores them cleanly.",
+            requestSchema = WorkspaceProjectParitySchemas.clipboardCutRequest,
+            kind = WorkspaceOperationKind.DOCUMENT,
+            resultSchema = WorkspaceProjectParitySchemas.clipboardCutResult,
+            capability = OperationCapability.CUBISM,
+        ),
+    ) { request, _ ->
+        val expectedState = request["state"]?.jsonPrimitive?.contentOrNull
+        if (expectedState != null) {
+            val actualState = workspace.stateToken()
+            if (actualState != null && actualState != expectedState) {
+                throw WorkspaceConflict(expectedState, actualState)
+            }
+        }
+        val targets = request.getValue("targets").jsonArray.map { it.jsonPrimitive.content }.distinct()
+        val summary = request["summary"]?.jsonPrimitive?.contentOrNull ?: "Cut objects to cross-project clipboard"
+        val outcome = workspace.cutProjectObjectsToClipboard(
+            targets = targets,
+            summary = summary,
+            author = MutationAuthor.AGENT,
+            expectedState = expectedState,
+        )
+        val lifecycle = outcome.result.lifecycleResult()
+        WorkspaceOperationOutput(
+            JsonObject(
+                lifecycle + buildJsonObject {
+                    put("cut", outcome.copy != null)
+                    outcome.copy?.let { meta ->
+                        put("clip_id", meta.clipId)
+                        if (meta.sourceProjectId != null) put("source_project_id", meta.sourceProjectId) else put("source_project_id", JsonNull)
+                        put("copied_at", meta.copiedAt)
+                    }
+                    putJsonArray("targets") { targets.forEach(::add) }
+                    put("deleted_count", outcome.deletedCount)
+                },
+            ),
         )
     }
 

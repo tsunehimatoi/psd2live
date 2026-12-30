@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierSource
 import io.github.psd2live.project.rawConfig
@@ -19,7 +20,7 @@ class RigRequiredPartsIndexTest {
         val document = Characters.head(physics = false)
         val config = document.rawConfig()
         val analysis = CharacterAnalyzer.analyze(document.source, config)
-        val atlas = AtlasLayout.pack(analysis.layers, config)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
         return RigModifierSource(analysis, atlas, config, emptyMap(),
             materialBase = PuppetModel(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), null))
     }

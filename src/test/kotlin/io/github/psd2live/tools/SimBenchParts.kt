@@ -6,7 +6,6 @@ import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.PrimitiveSkins
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.document.SemanticTag
-import io.github.psd2live.core.VertexGroupJournal
 import io.github.psd2live.core.sim.ModelPresets
 import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.core.sim.SimAuthoring
@@ -38,7 +37,7 @@ internal object SimBenchParts {
 		val named = ArrayList<Pair<String, String>>()
 		for (preset in listOf(ModelPresets.Preset.BACK_HAIR, ModelPresets.Preset.FRONT_HAIR, ModelPresets.Preset.CLOTHING)) {
 			val applied = runCatching {
-				ModelPresets.apply(overlay, overlay.applyTo(base.puppet, base.primitiveSkins), preview.analysis, preview.rig.layerIdByDrawableId, preset)
+				ModelPresets.apply(overlay, io.github.psd2live.core.DocumentGenerators.generate(base.puppet, overlay), preview.analysis, preview.rig.layerIdByDrawableId, preset)
 			}.getOrElse { println("sim-bench: ${preset.jsonName} skipped: ${it.message}"); continue }
 			overlay = applied.overlay
 			for (id in applied.simulationIds) named += when (id) {
@@ -60,12 +59,13 @@ internal object SimBenchParts {
 			val ys = (1 until world.size step 2).map { world[it] }
 			val top = ys.max(); val bottom = ys.min()
 			val pin = VertexGroup("pin", back.id, VertexGroupKind.PIN, FloatArray(world.size / 2) { if (world[it * 2 + 1] > top - (top - bottom) * 0.1f) 1f else 0f })
-			val plain = preview.config.rigEdits.let { it.copy(authoringJournal = it.authoringJournal + VertexGroupJournal.encode(pin)) }
-			val grouped = plain.applyTo(base.puppet, base.primitiveSkins)
+			val baseWithPin = base.puppet.copy(vertexGroups = base.puppet.vertexGroups + pin)
+			val plain = preview.config.rigEdits
+			val grouped = io.github.psd2live.core.DocumentGenerators.generate(baseWithPin, plain)
 			val available = grouped.parameters.mapTo(HashSet()) { it.id.raw }
 			val put = SimAuthoring.put(plain, grouped, RigSimEdit("back10", "Back hair", SimKind.HAIR, listOf(back.id.raw), modes = 2, keys = 5,
 				inputs = RigSimEdit.defaultInputs(available, SimKind.HAIR)))
-			parts += SimBenchPart("back_hair_top10", put, base.puppet, base.primitiveSkins, put.simEdits.single { it.id == "back10" })
+			parts += SimBenchPart("back_hair_top10", put, baseWithPin, base.primitiveSkins, put.simEdits.single { it.id == "back10" })
 		}
 		return parts
 	}

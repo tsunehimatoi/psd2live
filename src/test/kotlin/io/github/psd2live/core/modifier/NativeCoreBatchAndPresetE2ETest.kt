@@ -10,13 +10,13 @@ import io.github.psd2live.application.WorkspaceInitialPreset
 import io.github.psd2live.application.WorkspacePresetInitialization
 import io.github.psd2live.application.WorkspaceRasterWork
 import io.github.psd2live.core.*
-import io.github.psd2live.document.RecipeSubject
-import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.settings.RecipeSubject
+import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.core.sim.*
 import io.github.psd2live.format.model.*
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
 import kotlinx.serialization.encodeToString
@@ -245,7 +245,6 @@ class NativeCoreBatchAndPresetE2ETest {
             val baseDoc = WorkspaceDocument(
                 source = artwork.source,
                 layerVisibility = emptyMap(),
-                deletedLayerIds = emptySet(),
                 layerOverrides = emptyMap(),
                 parentOverrides = emptyMap(),
                 rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()),

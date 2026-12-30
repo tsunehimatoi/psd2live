@@ -161,14 +161,14 @@ class AtlasWindowPerfTool {
 				if (t == 0.0 || t < 0.01) SwingUtilities.invokeAndWait {
 					val s = requireNotNull(vm.textureSnapshot())
 					val at = s.tilesByLayer.getValue(tile.layerId)
-					vm.draggedTextureTile(s, tile.layerId, at.x + 0f, at.y + 600f)?.let { vm.moveTextureTile(s, it) }; vm.applyTextureSession()
+					vm.draggedTextureTile(s, tile.layerId, at.x + 0f, at.y + 600f)?.let { vm.moveTextureTile(s, it) }
 				}
 			}
 			Thread.sleep(1000)
 			phase("commit-density", 0.05) { t ->
 				if (t < 0.01) SwingUtilities.invokeAndWait {
 					val s = requireNotNull(vm.textureSnapshot())
-					vm.setTextureDensity(s, listOf(tile.layerId), 0.5f); vm.applyTextureSession()
+					vm.setTextureDensity(s, listOf(tile.layerId), 0.5f)
 				}
 			}
 			Thread.sleep(1500)

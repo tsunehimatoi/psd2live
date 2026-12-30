@@ -529,7 +529,7 @@ class StreamlineMesherTest {
 			"Smaller edgeBandStepRatio should produce denser multi-layer edge bands (${denseBand.edgeBandEdges.size} vs ${sparseBand.edgeBandEdges.size})")
 
 		// 3) Codec merge & validation round-trip for streamline parameters.
-		val merged = io.github.psd2live.document.WorkspaceSettingsCodec.mergeFillParameters(
+		val merged = io.github.psd2live.document.settings.WorkspaceSettingsCodec.mergeFillParameters(
 			io.github.psd2live.document.MeshFillParameters(),
 			kotlinx.serialization.json.buildJsonObject {
 				put("poisson", kotlinx.serialization.json.buildJsonObject { put("edgeRatio", kotlinx.serialization.json.JsonPrimitive(0.75f)) })

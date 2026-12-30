@@ -48,7 +48,7 @@ internal object WorkspaceCanvasWeightEdits {
      * modifier invalidates its input contract. Record the paint on its output instead. */
     private fun recordPaint(document: WorkspaceDocument, model: RigPreviewModel, changes: JsonArray, autoBake: Boolean): WorkspaceDocument {
         if (autoBake) WorkspaceMeshPointEdits.recordWeights(document, model, changes, autoBake = true)?.let { return it }
-        val writes = RigAuthoringJournal.compile(model.rig.puppet, changes).second
+        val writes = io.github.psd2live.core.scene.SceneCommandApplier.compile(model.rig.puppet, changes).second
         if (writes.isEmpty()) return document
         val evaluated = requireNotNull(model.modifierEvaluation)
         var stack = evaluated.stack
@@ -219,7 +219,7 @@ internal object WorkspaceCanvasWeightEdits {
                 }
                 // A dab that reaches nothing never invents an empty group, matching the canvas.
                 if (existing == null && weights.none { it > 0f }) continue
-                add(VertexGroupJournal.encode(VertexGroup(CanvasWeightAuthoring.name(model, id, kind, name), id, kind, weights)))
+                add(io.github.psd2live.core.scene.SceneCommandApplier.encodeVertexGroup(VertexGroup(CanvasWeightAuthoring.name(model, id, kind, name), id, kind, weights)))
             }
         }
     }

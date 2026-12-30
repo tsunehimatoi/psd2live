@@ -25,7 +25,7 @@ internal object SwingAuthoring {
         val swings = if (index < 0) overlay.swingEdits + next else overlay.swingEdits.toMutableList().also { it[index] = next }
         // A pendulum renamed by a change of directions leaves its old ID's edits behind.
         val stale = overlay.swingEdits.getOrNull(index)?.let(::physicsIds).orEmpty() - physicsIds(next)
-        return PhysicsAuthoring.forget(overlay.copy(authoringJournal = overlay.authoringJournal + commands, swingEdits = swings), stale)
+        return PhysicsAuthoring.forget(overlay.copy(swingEdits = swings), stale)
     }
 
     /** The physics group IDs [swing] generates. */
@@ -161,7 +161,7 @@ internal object SwingAuthoring {
         }
         // Swing parameters are created after the journal replays; the baked keys need them first, so the journal
         // creates them. A journal that replays from a checkpoint never reads the static parameter edits.
-        val existing = authored?.parameters?.mapTo(HashSet()) { it.id.raw }.orEmpty() + overlay.parameterEdits.map { it.id }
+        val existing = authored?.parameters?.mapTo(HashSet()) { it.id.raw }.orEmpty()
         val created = model.parameters.filter { it.id.raw in swing.parameterIds && it.id.raw !in existing }.map { p ->
             buildJsonObject {
                 put("op", "structure")
@@ -174,7 +174,7 @@ internal object SwingAuthoring {
         }
         val swings = if (!swing.hasPhysics) overlay.swingEdits.filterNot { it.id == id }
             else overlay.swingEdits.map { if (it.id == id) it.copy(baked = true) else it }
-        return overlay.copy(authoringJournal = overlay.authoringJournal + created + commands, swingEdits = swings)
+        return overlay.copy(swingEdits = swings)
     }
 
     /** Removes [id]; an unbaked swing takes its generated axes and parameters with it. */

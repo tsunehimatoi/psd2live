@@ -14,7 +14,7 @@ import io.github.psd2live.format.model.*
 import io.github.psd2live.ui.parameterKeyMarks
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.SyntheticProject
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
@@ -164,23 +164,37 @@ class ModifierDeformConflictTest {
     @Test fun autoDeformOnBentMeshRoutesToModifierOverridesWithoutTouchingBaseJournal(): Unit = runBlocking {
         val parameter = "ParamInput"
         val project = SyntheticProject(temp.resolve("auto-bend"), 1, 12, 1)
-        val config = PipelineConfig(atlasSize = 64, meshSpacing = 8, rigEdits = RigEditOverlay(
-            parameterEdits = listOf(RigParameterEdit(parameter, "Input", -1f, 1f, 0f, created = true)),
+        val initialConfig = PipelineConfig(atlasSize = 64, meshSpacing = 8, rigEdits = RigEditOverlay(
             modifierStack = RigModifierStack().toJson()))
-        val document = project.tree.head().snapshot.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
+        val initialDoc = project.tree.head().snapshot.copy(settings = WorkspaceSettingsCodec.encode(initialConfig), rigEdits = initialConfig.rigEdits)
         val builder = WorkspacePreviewBuilder()
+        val initialOriginal = builder.build(initialDoc)
+        val id = initialOriginal.rig.puppet.drawables.single().id.raw
+        val paramCmd = buildJsonObject {
+            put("op", "structure")
+            putJsonArray("edits") {
+                add(buildJsonObject {
+                    put("action", "create"); put("kind", "parameter")
+                    put("id", parameter); put("name", "Input")
+                    put("min", -1f); put("max", 1f); put("default", 0f)
+                    put("parameter_kind", "NORMAL"); put("repeat", false)
+                })
+            }
+        }
+        val seedStack = ModifierAuthorEdits.insert(RigModifierStack(), listOf(ModifierTarget("mesh", id)), id = "seed_param")
+            .withOverrides("seed_param", listOf(paramCmd))
+        val config = initialConfig.copy(rigEdits = RigEditOverlay(modifierStack = seedStack.toJson()))
+        val document = initialDoc.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
         val original = builder.build(document)
         val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { doc, previous -> builder.build(doc, previous) })
         runtime.install(runtime.state.value.state, SyntheticProject.PROJECT, document, original)
         val commands = WorkspaceDocumentCommands(runtime)
 
-        val id = original.rig.puppet.drawables.single().id.raw
         val plan = WorkspaceModifierPlan.prepare(runtime.capture(), buildJsonObject {
             put("type", BendAlgorithmPlugin.TYPE)
             putJsonArray("targets") { addJsonObject { put("kind", "mesh"); put("id", id) } }
         })
         val addEntry = plan.getValue("entries").jsonArray.single().jsonObject
-        val modifierId = addEntry.getValue("id").jsonPrimitive.content
         val beforeAdd = runtime.capture()
         commands.execute(beforeAdd.projectId, beforeAdd.state, "modifier_add",
             listOf(WorkspaceDocumentOperation("modifier_add", addEntry)), MutationAuthor.USER)
@@ -202,9 +216,10 @@ class ModifierDeformConflictTest {
         commands.executeJournal(generated.projectId, generated.state, "Auto deform on bent mesh",
             JsonArray(listOf(autoEdit)), MutationAuthor.USER)
         val after = runtime.capture()
-        assertEquals(document.rigEdits.authoringJournal, after.document.rigEdits.authoringJournal,
-            "Auto deform on a modifier-bent mesh must not fall back into the base authoringJournal")
-        assertEquals(setOf(modifierId), RigModifierStack.fromJson(after.document.rigEdits.modifierStack!!).overrides.keys)
+        assertEquals(document.scene, after.document.scene,
+            "Auto deform on a modifier-bent mesh must not fall back into the base scene")
+        val afterOverrides = RigModifierStack.fromJson(after.document.rigEdits.modifierStack!!).overrides.keys - "seed_param"
+        assertTrue(afterOverrides.isNotEmpty(), "Auto deform must route into modifier overrides")
         val actual = RigGeometryTools.geometry(after.model.rig.puppet, "mesh", id, key).points
         deformed.indices.forEach { i -> assertEquals(deformed[i], actual[i], 0.0001f, "component $i") }
     }

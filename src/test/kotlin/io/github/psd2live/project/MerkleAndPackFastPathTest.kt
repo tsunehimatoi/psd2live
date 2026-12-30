@@ -65,7 +65,7 @@ class MerkleAndPackFastPathTest {
 	}
 
 	@Test
-	fun merkleTreeAndPackFileV3StoreLargeImportedCmo3AsRawFrameLosslessly() {
+	fun merkleTreeAndPackFileV3StoreLargeIncompressibleBlobsAsRawFrameLosslessly() {
 		val rawArchive = ByteArray(240 * 1024)
 		// Synthetic ZIP magic header followed by pseudorandom incompressible payload
 		rawArchive[0] = 0x50; rawArchive[1] = 0x4B; rawArchive[2] = 0x03; rawArchive[3] = 0x04
@@ -76,28 +76,15 @@ class MerkleAndPackFastPathTest {
 		val snapshot = buildJsonObject {
 			put("canvasWidth", 512)
 			put("canvasHeight", 512)
-			putJsonObject("rigEdits") {
-				put("importedCmo3", base64)
+			putJsonObject("settings") {
 				put("notes", "escaped \"quote\" & unicode café")
+				put("payload", base64)
 			}
 		}
 
 		val store = InMemoryV3ObjectStore()
 		val writtenTree = MerkleTreeV3.writeSnapshot(snapshot, store, commitOrder = 0)
 		val inputs = store.allInputs()
-		val cmo3Obj = inputs.single { it.pathKey == "rig/importedCmo3" }
-		assertTrue(PackFileV3Writer.isIncompressibleObject(cmo3Obj))
-
-		// Pack only the large incompressible object at incremental level -> must emit RAW frame (0 Zstd/Deflate overhead)
-		val rawOnlyPack = PackFileV3Writer.write(listOf(cmo3Obj), compressionLevel = ZstdFrameCodec.LEVEL_INCREMENTAL)
-		assertFalse(rawOnlyPack.usesZstd)
-		assertFalse(rawOnlyPack.usesDeflate)
-		val firstFrameCodec = PackFrameCodec.fromCode(rawOnlyPack.packBytes[20])
-		assertEquals(PackFrameCodec.RAW, firstFrameCodec)
-		PackFileV3Reader.fromBytes(rawOnlyPack.packBytes, rawOnlyPack.indexBytes).use { reader ->
-			val restored = assertNotNull(reader.readObject(cmo3Obj.hash))
-			assertContentEquals(cmo3Obj.bytes, restored.bytes)
-		}
 
 		// Full snapshot packfile round-trip preserves exact JSON including large Base64 and escaped unicode
 		val fullPack = PackFileV3Writer.write(inputs, compressionLevel = ZstdFrameCodec.LEVEL_INCREMENTAL)
@@ -107,7 +94,7 @@ class MerkleAndPackFastPathTest {
 			assertEquals(snapshot, restoredSnapshot)
 		}
 
-		// Large generic Base64 ZIP blob outside rig/importedCmo3 is also detected as incompressible
+		// Large Base64 ZIP JSON primitive blob is detected as incompressible and stored in a RAW frame
 		val zipPrefixJson = ByteShuffleFloatCodec.encodeJson(JsonPrimitive(base64)).second
 		val genericObj = PackObjectInput(
 			hash = InMemoryV3ObjectStore.computeObjectHash(PackObjectType.BLOB, PackObjectEncoding.CANONICAL_JSON, zipPrefixJson),
@@ -117,6 +104,16 @@ class MerkleAndPackFastPathTest {
 			pathKey = "custom/blob",
 		)
 		assertTrue(PackFileV3Writer.isIncompressibleObject(genericObj))
+		val rawOnlyPack = PackFileV3Writer.write(listOf(genericObj), compressionLevel = ZstdFrameCodec.LEVEL_INCREMENTAL)
+		assertFalse(rawOnlyPack.usesZstd)
+		assertFalse(rawOnlyPack.usesDeflate)
+		val firstFrameCodec = PackFrameCodec.fromCode(rawOnlyPack.packBytes[20])
+		assertEquals(PackFrameCodec.RAW, firstFrameCodec)
+		PackFileV3Reader.fromBytes(rawOnlyPack.packBytes, rawOnlyPack.indexBytes).use { reader ->
+			val restored = assertNotNull(reader.readObject(genericObj.hash))
+			assertContentEquals(genericObj.bytes, restored.bytes)
+		}
+
 		val repackPack = PackFileV3Writer.write(listOf(genericObj), compressionLevel = ZstdFrameCodec.LEVEL_REPACK)
 		PackFileV3Reader.fromBytes(repackPack.packBytes, repackPack.indexBytes).use { reader ->
 			assertContentEquals(genericObj.bytes, assertNotNull(reader.readObject(genericObj.hash)).bytes)

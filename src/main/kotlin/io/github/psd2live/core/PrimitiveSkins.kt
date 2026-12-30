@@ -13,10 +13,10 @@ import io.github.psd2live.rig.model.PartId
  * replays in the journal, after the skeleton baked the base, so a bake of the base alone never sees limbs split
  * per side and leaves their bones without meshes. The bake decodes the parts its bones bind from their records,
  * skins them with the rest and hands them here; each record then places these in place of decoding its own (see
- * [ArtPrimitiveJournal.replay]). Texture coordinates are canvas units, as the records store them. [glues] are the
+ * Skin carriers for split parts. Texture coordinates are canvas units. [glues] are the
  * welds the bake added between them and other skinned meshes.
  *
- * Version 2 records ([ArtPrimitiveV2]) build every part with the base and hold it back here: [drawables] then
+ * Split parts hold their built drawables here: [drawables] then
  * holds each v2 primitive whole (mesh from the record, generated keyforms, channels, skin), [paths] the deform
  * paths generated on them, [generatedAxes] the generator parameters of each part's keyform grids (what replay
  * composes with the record's authored layer) and [stubs] the superseded drawables the base keeps in their slots
@@ -60,8 +60,8 @@ class PrimitiveSkins internal constructor(
 	val neutralBounds: Map<DrawableId, Bounds> = emptyMap(),
 	/** Per v2 part, the drawable its record's `replace` says it takes the place of. */
 	val replaces: Map<DrawableId, DrawableId> = emptyMap(),
-	/** The v2 layer set the base was built from ([ArtPrimitiveV2.resolve]). */
-	val resolved: ResolvedLayers = ResolvedLayers.Empty,
+	/** The layer set the base was built from. */
+	internal val resolved: ResolvedLayers = ResolvedLayers.Empty,
 ) {
 	/** The held-back v2 parts, in record order. */
 	val parts: List<Drawable> get() = partLayers.keys.mapNotNull { drawables[it] }

@@ -5,6 +5,7 @@ import io.github.psd2live.algorithms.binding.BodyMotionTuning
 import io.github.psd2live.algorithms.binding.BodyStance
 import io.github.psd2live.algorithms.binding.BodyStance.Leg
 import io.github.psd2live.algorithms.binding.TorsoFrame
+import io.github.psd2live.document.settings.RigTuning
 
 /** Captures the measurements that the standing motion solver consumes. */
 internal object BodyStanceSource {

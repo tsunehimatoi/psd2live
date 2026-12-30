@@ -22,7 +22,6 @@ import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.project.AtlasArrangementCodec
 import io.github.psd2live.project.WorkspaceAuxiliaryCodec
 import io.github.psd2live.project.WorkspaceAuxiliaryData
 import io.github.psd2live.project.WorkspaceDocument
@@ -273,11 +272,12 @@ internal class DesktopPresentation(private val viewModel: PSD2LiveViewModel) : W
     /** [ui] with [document]'s fields in place of the ones it shows. */
     private fun withDocument(ui: PSD2LiveState, document: WorkspaceDocument): PSD2LiveState =
         WorkspaceStateCodec.decode(document.settings, ui).copy(
-            documentLayerVisibility = document.layerVisibility, deletedLayerIds = document.deletedLayerIds,
+            documentLayerVisibility = document.layerVisibility,
             layerOverrides = document.layerOverrides, parentOverrides = document.parentOverrides,
             rigEdits = document.rigEdits, meshOverrides = document.meshOverrides,
-            generationSource = document.generationSource, meshSource = document.meshSource,
-            textureOverrides = document.textureOverrides, layout = document.layout)
+            layout = document.layout,
+            assets = document.assets, layerAssetIds = document.layerAssetIds(),
+            scene = document.scene, atlas = document.atlas)
 
     /** The editor's state over [capture]: the archive's presentation of the runtime's document. */
     private fun projection(capture: WorkspaceCapture<RigPreviewModel>, ui: PSD2LiveState): PSD2LiveState {
@@ -287,13 +287,14 @@ internal class DesktopPresentation(private val viewModel: PSD2LiveViewModel) : W
             canvasGuides = auxiliary.canvasGuides,
             timelineAids = auxiliary.timelineAids,
             projectId = capture.projectId, analysis = capture.model.analysis, previewModel = capture.model,
-            documentLayerVisibility = capture.document.layerVisibility, deletedLayerIds = capture.document.deletedLayerIds,
+            documentLayerVisibility = capture.document.layerVisibility,
             layerOverrides = capture.document.layerOverrides, parentOverrides = capture.document.parentOverrides,
             rigEdits = capture.document.rigEdits, meshOverrides = capture.document.meshOverrides,
-            generationSource = capture.document.generationSource,
-            meshSource = capture.document.meshSource,
-            textureOverrides = capture.document.textureOverrides,
             layout = capture.document.layout,
+            assets = capture.document.assets,
+            layerAssetIds = capture.document.layerAssetIds(),
+            scene = capture.document.scene,
+            atlas = capture.document.atlas,
             projectDirty = capture.dirty || ui.projectDirty)
         val workspaces = persisted.workspaces.map { workspace ->
             val authored = PreviewSessions.read(capture.model.rig.puppet.parameters, capture.auxiliary, workspace.id)
@@ -355,10 +356,13 @@ internal class DesktopPresentation(private val viewModel: PSD2LiveViewModel) : W
             ?: file?.let(io.github.psd2live.application.WorkspaceExportSession::archiveSourceName)
             ?: source.fileName?.toString()?.takeUnless(io.github.psd2live.application.WorkspaceExportSession::isPlaceholderOrHashSourceName)
         viewModel.installProjectState(decoded.copy(
-            atlasArrangement = AtlasArrangementCodec.decode(document.settings),
             projectId = projectId, projectFile = file?.toString(), projectSourceName = cleanSourceName,
             inputPath = source.toString(), loadedInputPath = source.toString(),
             analysis = preview.analysis, previewModel = preview,
+            assets = io.github.psd2live.application.asset.AssetPoolProjection.withModifierDerived(document.assets, preview),
+            layerAssetIds = document.layerAssetIds(),
+            scene = document.scene,
+            atlas = document.atlas,
         ), expected, dirty = dirty, document = document)
     }
 

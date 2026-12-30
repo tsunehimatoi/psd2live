@@ -730,7 +730,7 @@ class ReadmeShowcaseTool {
 				val applied = runCatching {
 					io.github.psd2live.core.sim.ModelPresets.apply(
 						overlay,
-						overlay.applyTo(base.puppet, base.primitiveSkins),
+						io.github.psd2live.core.DocumentGenerators.generate(base.puppet, overlay),
 						initial.analysis,
 						initial.rig.layerIdByDrawableId,
 						preset,
@@ -752,7 +752,7 @@ class ReadmeShowcaseTool {
 				println("simStrip: $name baked ${sim.id} (${sim.kind}, ${sim.targets.size} meshes): ${bake.modes.size} modes, fit=${"%.3f".format(bake.fit)}")
 				overlay = io.github.psd2live.core.sim.SimAuthoring.withBake(overlay, sim.id, bake)
 			}
-			val finalPuppet = overlay.applyTo(base.puppet, base.primitiveSkins)
+			val finalPuppet = io.github.psd2live.core.DocumentGenerators.generate(base.puppet, overlay)
 			val finalConfig = initial.config.copy(rigEdits = overlay, generatePhysics = true)
 			val finalPreview = initial.copy(rig = initial.rig.copy(puppet = finalPuppet), config = finalConfig)
 

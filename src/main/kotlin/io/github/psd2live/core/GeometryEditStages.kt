@@ -39,7 +39,7 @@ internal object GeometryEditStages {
         val parameters = source.parameters.mapTo(HashSet()) { it.id.raw }
         for (element in edits) {
             val edit = element.jsonObject
-            require(edit["op"]?.jsonPrimitive?.content in setOf("canvas_geometry", "set", RigBezierJournal.OP)) {
+            require(edit["op"]?.jsonPrimitive?.content in setOf("canvas_geometry", "set", io.github.psd2live.core.scene.SceneBezierEdits.OP)) {
                 "Explicit editing stages accept geometry and keyform values"
             }
             val key = edit["key"]?.jsonObject.orEmpty()

@@ -38,7 +38,7 @@ internal class WorkspaceObservationSession(
         require(id in doc.layout.hdCandidates) { "No measured candidate on this layer" }
         fun change(operation: String, input: WorkspaceDocument) = WorkspaceDocumentEdits.apply(
             WorkspaceDocumentOperation(operation, buildJsonObject { putJsonArray("layer_ids") { add(id) } }), input, current.model)
-        val linked = doc.layout.layerMaterials[id]?.let(doc.layout.materials::item)
+        val linked = doc.assetOfLayer(id)
         val source = if (linked?.hdOriginal == null) doc else change(WorkspaceHdVector.REVERT, doc)
         val candidate = if (source !== doc) doc else change(WorkspaceHdVector.PREVIEW, doc)
         val transient = builder.build(if (source === doc) candidate else source, current.model)

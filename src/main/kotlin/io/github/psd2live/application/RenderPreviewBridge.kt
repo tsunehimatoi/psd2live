@@ -45,7 +45,9 @@ internal object RenderPreviewBridge {
             val nativeDev = activeRes?.nativeGpu
             if (nativeDev != null) {
                 val resRef = WeakReference(activeRes)
-                val nativeRenderer = NativeP2lrtRenderer(nativeDev) { resRef.get()?.activeNativeTarget }
+                val nativeRenderer = NativeP2lrtRenderer(nativeDev, sharedTextures = activeRes.sharedPageTextures()) {
+                    resRef.get()?.activeNativeTarget
+                }
                 object : PreviewP2lrtRenderer {
                     override fun setRig(rig: P2lRuntime.Rig, pages: List<BufferedImage>) =
                         nativeRenderer.setRig(rig, pages)
@@ -65,7 +67,7 @@ internal object RenderPreviewBridge {
                     override fun close() = nativeRenderer.close()
                 }
             } else {
-                val gl = P2lrtGlRenderer()
+                val gl = P2lrtGlRenderer(sharedTextures = activeRes?.sharedPageTextures())
                 object : PreviewP2lrtRenderer {
                     override fun setRig(rig: P2lRuntime.Rig, pages: List<BufferedImage>) = gl.setRig(rig, pages)
                     override fun draw(

@@ -1,6 +1,5 @@
 package io.github.psd2live.ui.state
 
-import io.github.psd2live.core.finish
 import io.github.psd2live.ui.theme.CustomTheme
 import io.github.psd2live.ui.theme.ThemeCatalog
 import io.github.psd2live.ui.theme.ThemeCodec

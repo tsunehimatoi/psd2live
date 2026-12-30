@@ -13,18 +13,13 @@ import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.withDerivedRenderRoot
-import kotlinx.serialization.json.jsonObject
 import io.github.psd2live.document.art.*
+import io.github.psd2live.core.atlas.AtlasEngine
 
-/** Restore independent raster assets before rebinding the authored checkpoint onto the live atlas. */
+/** Modifier raster asset attachment and transparent AssetPool ingestion. */
 internal object RigModifierRasterAssets {
     fun resolve(input: RigIR, outputs: List<ModifierRasterOutput>, checkpoint: () -> Unit): RigIR =
         attach(input, outputs, PipelineConfig(), checkpoint)
-
-    fun arranged(assets: List<ClassifiedLayer>, config: PipelineConfig): Boolean {
-        val tiles = config.atlasArrangement?.tiles ?: return false
-        return assets.any { it.source.id.raw in tiles }
-    }
 
     fun sourceOrder(base: List<ClassifiedLayer>, assets: List<ClassifiedLayer>): List<ClassifiedLayer> {
         val ids = base.mapTo(HashSet()) { it.source.id.raw }
@@ -32,14 +27,6 @@ internal object RigModifierRasterAssets {
         val byOwner = ribbons.groupBy { it.source.id.raw.substringBeforeLast("::mouth-lip-") }
         return base.flatMap { byOwner[it.source.id.raw].orEmpty().sortedBy { lip -> lip.source.id.raw } + it } +
             (assets - ribbons.toSet())
-    }
-
-    fun restored(config: PipelineConfig): List<ClassifiedLayer> {
-        val overlay = config.rigEdits
-        if (overlay.checkpointIndex < 0) return emptyList()
-        val checkpoint = overlay.authoringJournal[overlay.checkpointIndex]
-        if ("modifier_rasters" !in checkpoint.getValue("authored").jsonObject.getValue("header").jsonObject) return emptyList()
-        return layers(RigCheckpoint.decode(checkpoint).authored.rig, config)
     }
 
     fun layers(rig: BuiltRig, config: PipelineConfig): List<ClassifiedLayer> {
@@ -50,7 +37,6 @@ internal object RigModifierRasterAssets {
             }
             val reference = requireNotNull(tile.source) { "Stored modifier tile has no source: ${art.tile}" }
             val source = sources.getValue(reference.sourceId).layers.single { it.key == reference.layerKey }
-            if (source.key in config.deletedLayerIds) return@mapNotNull null
             require(art.width == tile.width && art.height == tile.height &&
                 art.width.toLong() * art.height * 4 == art.rgba.size.toLong()) { "Invalid stored modifier raster: ${art.tile}" }
             val layer = WorkspaceSourceLayer(LayerId(source.key), source.name, source.groupPath, SourceLayerKind.Raster,
@@ -109,7 +95,7 @@ internal object RigModifierRasterAssets {
             val placement = packed.placementByLayerId.getValue(output.layer.key)
             val geometry = requireNotNull(output.mesh.geometry)
             val uvs = if (output.uvSpace == ModifierRasterOutput.UvSpace.PAGE) geometry.uvs else {
-                val page = packed.pages[placement.page].image
+                val page = packed.pages[placement.page]
                 val values = geometry.uvs.toArray()
                 for (i in values.indices step 2) {
                     val pixel = placement.toPage(values[i], values[i + 1])
@@ -124,12 +110,7 @@ internal object RigModifierRasterAssets {
         val placedMeshes = rig.parts.flatMap { it.children }.filterIsInstance<io.github.psd2live.format.model.ChildRef.MeshRef>().mapTo(HashSet()) { it.id } +
             rig.rootChildren.filterIsInstance<io.github.psd2live.format.model.ChildRef.MeshRef>().map { it.id }
         val byOwner = outputs.filter { it.mesh.id !in placedMeshes }.groupBy { it.owner.id }
-        val savedTiles = config.atlasArrangement?.tiles.orEmpty()
-        val nativeLipIds = outputs.filter { output ->
-            val key = output.layer.key
-            key in savedTiles && MouthLipLayer.isLipId(key) &&
-                output.mesh.id == "${output.owner.id}_lip_${key.substringAfterLast('-')}"
-        }.mapTo(HashSet()) { it.mesh.id }
+        val nativeLipIds = emptySet<String>()
         fun children(input: List<io.github.psd2live.format.model.ChildRef>) = input.flatMap { child ->
             val added = if (child is io.github.psd2live.format.model.ChildRef.MeshRef) byOwner[child.id].orEmpty() else emptyList()
             val (native, ordinary) = added.partition { it.mesh.id in nativeLipIds }
@@ -148,11 +129,11 @@ internal object RigModifierRasterAssets {
                 io.github.psd2live.format.model.SourceRef(sourceId, output.layer.key, true))
         }
         val pages = RigBuildProfile.stage("modifier raster: encode pages") {
-            packed.pages.parallelStream().map { TexturePage(it.image.width, it.image.height, Bytes.wrap(it.png)) }.toList()
+            packed.pages.parallelStream().map { TexturePage(it.width, it.height, Bytes.wrap(it.png)) }.toList()
         }
         val textures = rig.textures.copy(
             pages = rig.textures.pages + pages,
-            tilePages = rig.textures.tilePages + packed.pages.map { io.github.psd2live.format.model.PageSize(it.image.width, it.image.height) },
+            tilePages = rig.textures.tilePages + packed.pages.map { io.github.psd2live.format.model.PageSize(it.width, it.height) },
             tiles = rig.textures.tiles + tiles,
             bindings = rig.textures.bindings + meshes.associate { it.id to it.page },
             tileArt = rig.textures.tileArt + outputs.mapIndexed { index, output ->
@@ -178,16 +159,94 @@ internal object RigModifierRasterAssets {
         return ordered.withPuppet(RigIrMapper.fromIr(ordered).withDerivedRenderRoot()).copy(textures = textures).also { checkpoint() }
     }
 
+    /**
+     * Ingests modifier-generated [tileArt] directly into [assets] under the transparent read-only
+     * [io.github.psd2live.document.asset.AssetPool.GENERATED_FOLDER_ID] folder (`AssetOrigin.MODIFIER_DERIVED`),
+     * deduplicating identical rasters by canonical RGBA SHA-256.
+     *
+     * Returns the updated [io.github.psd2live.document.asset.AssetPool] and a `tileId -> AssetId` map.
+     */
+    fun ingestIntoAssetPool(
+        assets: io.github.psd2live.document.asset.AssetPool,
+        tileArt: List<TileArt>,
+        nameByTileId: Map<String, String> = emptyMap(),
+    ): Pair<io.github.psd2live.document.asset.AssetPool, Map<String, io.github.psd2live.document.asset.AssetId>> {
+        if (tileArt.isEmpty()) return assets to emptyMap()
+        val existingByHash = LinkedHashMap<String, io.github.psd2live.document.asset.ImageAsset>()
+        for (existing in assets.assets) {
+            if (existing.kind == io.github.psd2live.document.asset.AssetKind.BITMAP && existing.pixels.hasCanonicalSha256) {
+                existingByHash.putIfAbsent(existing.pixels.sha256, existing)
+            }
+        }
+        val derivedAssets = ArrayList<io.github.psd2live.document.asset.ImageAsset>(assets.modifierDerivedAssets())
+        val usedIds = assets.assets.mapTo(HashSet()) { it.id.raw }
+        val tileToAsset = LinkedHashMap<String, io.github.psd2live.document.asset.AssetId>(tileArt.size)
+        for (art in tileArt) {
+            if (art.width <= 0 || art.height <= 0) continue
+            val pixels = io.github.psd2live.document.asset.DirectRasterPixelData(
+                LayerRaster(art.width, art.height, art.rgba.shared()),
+            )
+            val sha = pixels.sha256
+            val matched = existingByHash[sha]
+                ?: assets.findByContentHash(sha, io.github.psd2live.document.asset.AssetKind.BITMAP, art.width, art.height, includeReadOnly = true)
+            if (matched != null) {
+                tileToAsset[art.tile] = matched.id
+                continue
+            }
+            val safeSlug = art.tile.lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_').ifEmpty { "tile" }
+            var candidateId = "mod_asset_$safeSlug"
+            var suffix = 2
+            while (!usedIds.add(candidateId)) {
+                candidateId = "mod_asset_${safeSlug}_$suffix"
+                suffix++
+            }
+            val asset = io.github.psd2live.document.asset.ImageAsset(
+                id = io.github.psd2live.document.asset.AssetId(candidateId),
+                name = nameByTileId[art.tile]?.takeIf { it.isNotBlank() } ?: art.tile,
+                folderId = io.github.psd2live.document.asset.AssetPool.GENERATED_FOLDER_ID,
+                kind = io.github.psd2live.document.asset.AssetKind.BITMAP,
+                origin = io.github.psd2live.document.asset.AssetOrigin.MODIFIER_DERIVED,
+                pixels = pixels,
+            )
+            existingByHash[sha] = asset
+            derivedAssets += asset
+            tileToAsset[art.tile] = asset.id
+        }
+        return assets.withModifierDerivedAssets(derivedAssets) to tileToAsset
+    }
+
+    private data class PackedAssetKey(
+        val layerId: String,
+        val width: Int,
+        val height: Int,
+        val pixelSha: String,
+        val packConfig: io.github.psd2live.document.atlas.AtlasPackConfig,
+    )
+
+    private val packedAssetCache: MutableMap<PackedAssetKey, PackedAtlas> = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<PackedAssetKey, PackedAtlas>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PackedAssetKey, PackedAtlas>?): Boolean = size > 32
+        },
+    )
+
     /** Appending dedicated pages keeps upstream UVs and page bindings unchanged. */
     fun append(base: PackedAtlas, assets: List<ClassifiedLayer>, config: PipelineConfig): PackedAtlas {
         if (assets.isEmpty()) return base
         require(assets.map { it.source.id.raw }.distinct().size == assets.size &&
             assets.none { it.source.id.raw in base.placementByLayerId }) { "Modifier raster collides with existing artwork" }
-        val budget = config.effectiveAtlasBudget()
+        val packConfig = config.atlas.config.copy(shrinkTailPage = true)
         var next = base
-        // Per-asset pages keep earlier placements unchanged when another modifier adds or removes art.
         for (asset in assets) {
-            val packed = AtlasLayout.pack(listOf(asset), budget.pageSize, budget.padding)
+            val src = asset.source
+            val backed = src as? io.github.psd2live.document.asset.AssetBackedSourceLayer
+            val pixelSha = backed?.pixels?.sha256 ?: run {
+                val r = src.raster
+                io.github.psd2live.document.asset.AssetPixelDigests.sha256Rgba(r.width, r.height, r.rgba)
+            }
+            val cacheKey = PackedAssetKey(src.id.raw, src.rasterWidth, src.rasterHeight, pixelSha, packConfig)
+            val packed = packedAssetCache[cacheKey] ?: AtlasEngine.packClassifiedLayers(listOf(asset), packConfig).also {
+                packedAssetCache[cacheKey] = it
+            }
             val placements = packed.placementByLayerId.mapValues { (_, placement) -> placement.copy(page = placement.page + next.pages.size) }
             next = next.copy(pages = next.pages + packed.pages, placementByLayerId = next.placementByLayerId + placements)
         }

@@ -19,8 +19,10 @@ import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.core.*
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
-import io.github.psd2live.document.TextureOverride
-import io.github.psd2live.document.TexturePin
+import io.github.psd2live.document.atlas.AtlasIslandOverride
+import io.github.psd2live.document.atlas.AtlasMode
+import io.github.psd2live.document.atlas.AtlasPackConfig
+import io.github.psd2live.document.atlas.AtlasState
 import io.github.psd2live.format.compile.document.ContentHash
 import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.project.WorkspaceDocument
@@ -171,8 +173,12 @@ class WindowActivationTool {
                 val next = document.copy(
                     source = fixtureSource(ordinal, identicalTiles = true),
                     settings = JsonObject(document.settings + ("atlasSize" to JsonPrimitive(2048))),
-                    textureOverrides = (0..3).associate { "tile-$it" to TextureOverride(pin = TexturePin(it, 32, 32)) },
-                )
+                    atlas = AtlasState(
+                        mode = AtlasMode.AUTO,
+                        config = AtlasPackConfig(pageSize = 2048, maxPages = 4),
+                        overrides = (0..3).associate { "tile-$it" to AtlasIslandOverride(locked = true) },
+                    ),
+                ).withIngestedAssets()
                 val measurement = RigBuildProfile.measureSuspending(RigBuildProfile.Operation("atlas", "", "", "identical pages", 4, 0)) {
                     builder.build(next)
                 }
@@ -582,8 +588,8 @@ class WindowActivationTool {
         val model = PSD2LivePipeline().apply { deferRuntimeBundles = true }.buildRawMeshExport(source,
             PipelineConfig(meshOnly = true, generatePhysics = false, exportMotions = false, exportMoc3 = false, atlasSize = 512))
         check(model.rig.puppet.drawables.isNotEmpty())
-        return WorkspaceDocument(source, emptyMap(), emptySet(), emptyMap(), emptyMap(), model.config.rigEdits,
-            settings = buildJsonObject { put("meshOnly", true); put("generatePhysics", false) }) to model
+        return WorkspaceDocument(source, emptyMap(), emptyMap(), emptyMap(), model.config.rigEdits,
+            settings = buildJsonObject { put("meshOnly", true); put("generatePhysics", false) }).withIngestedAssets() to model
     }
 
     private fun row(index: Int, expected: WindowActivationAudit.Expected, superseded: Long, rejected: Boolean,

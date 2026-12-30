@@ -9,6 +9,7 @@ import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceLayer
 import io.github.psd2live.document.art.isFullyTransparent
 import io.github.psd2live.util.IdentityWeakCache
+import io.github.psd2live.core.import.LayerSizeBudget
 
 /**
  * The canvas-resolution view of a layer whose raster is not one pixel per canvas unit over its integer bounds.

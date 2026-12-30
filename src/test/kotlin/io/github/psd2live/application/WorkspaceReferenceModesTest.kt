@@ -28,11 +28,12 @@ class WorkspaceReferenceModesTest {
                 presentation.attach(host)
                 host.createLayoutProject(128, 128, discardUnsaved = true)
                 val file = Characters.disc(Files.createDirectories(temp.resolve("material")), size = 20)
-                val staged = WorkspaceMaterialStaging.stage(WorkspaceMaterialFiles.read(listOf(file)))
                 host.applyDocumentEdits(requireNotNull(host.stateToken()), "Import reference fixture",
-                    listOf(WorkspaceDocumentOperation(WorkspaceMaterialEdits.ADD, buildJsonObject { put("staging", staged) })),
+                    listOf(WorkspaceDocumentOperation(WorkspaceMaterialEdits.ADD, buildJsonObject {
+                        putJsonArray("paths") { add(file.toAbsolutePath().toString()) }
+                    })),
                     MutationAuthor.USER)
-                val material = assertNotNull(host.layoutState()).layout.materials.items.single().id
+                val material = assertNotNull(host.layoutState()).assets.userAssets().single().id.raw
                 val rect = LayerCanvasRect(17.25f, 24.5f, 61.5f, 38.25f)
                 WorkspaceOperations(host).use { operations ->
                     val context = WorkspaceOperationContext(MutationAuthor.USER)

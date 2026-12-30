@@ -28,13 +28,16 @@ import java.util.zip.ZipFile
 internal object ProjectArchive {
     val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
     const val MANIFEST = "manifest.json"
+    const val RIG_OBJECTS = "rig/objects"
+    const val WORKING_RIG_OBJECTS = "rig-objects"
+    const val BAKES = "document/bakes"
+    const val LEGACY_V2_VERSION = 2
     fun writeJson(path: Path, value: JsonElement) {
         Files.createDirectories(path.parent)
         Files.writeString(path, json.encodeToString(JsonElement.serializer(), value))
     }
     fun readJson(path: Path): JsonObject = json.parseToJsonElement(Files.readString(path)).jsonObject
-    /** Versions [extract] opens: v1 archives migrate on open, saves write [ProjectFormatV2.VERSION]. */
-    val readableVersions = setOf(1, ProjectFormatV2.VERSION)
+    val readableVersions = setOf(1, LEGACY_V2_VERSION)
 
     /** Entries always written without compression: their content is compressed already, so DEFLATE would only cost time. */
     fun isStored(name: String): Boolean = name.endsWith(".png", ignoreCase = true) || name.endsWith(".cmo3", ignoreCase = true)
@@ -175,7 +178,7 @@ internal object ProjectArchive {
      * on several threads ahead of the one writing them in order. [progress] sees the share of bytes written and read
      * back, from 0 to 1, on the calling thread.
      */
-    fun write(directory: Path, target: Path, projectId: String, version: Int = ProjectFormatV2.VERSION,
+    fun write(directory: Path, target: Path, projectId: String, version: Int = LEGACY_V2_VERSION,
               progress: (Double) -> Unit = {}, beforeReplace: () -> Unit = {}) {
         val files = Files.walk(directory).use { paths -> paths.filter(Files::isRegularFile).toList() }
             .map { directory.relativize(it).toString().replace('\\', '/') to it }

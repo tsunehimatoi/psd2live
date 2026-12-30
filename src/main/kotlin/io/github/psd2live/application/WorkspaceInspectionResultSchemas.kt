@@ -6,6 +6,8 @@ import io.github.psd2live.core.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.RuntimeTarget
 import io.github.psd2live.rig.model.VertexGroupKind
+import io.github.psd2live.document.settings.RigTuning
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 /** Every inspect scope has a discriminator, including empty pages and an unloaded project. */
 internal object WorkspaceInspectionResultSchemas {
@@ -22,6 +24,8 @@ internal object WorkspaceInspectionResultSchemas {
         "outline_edges" to s.integer(0),
         "bounds" to s.vector(4),
         "texel_density" to s.number(),
+        "overflow_pixels" to s.integer(1),
+        "overflow_bounds" to s.vector(4),
     ), setOf("vertices", "triangles", "outline_edges", "bounds"))
     private val objectFields = mapOf("target" to s.handle(), "name" to s.string(), "parent" to s.handle(), "visible" to s.boolean(),
         "forms" to s.integer(0), "axes" to axes,
@@ -89,10 +93,13 @@ internal object WorkspaceInspectionResultSchemas {
         "id" to s.handle(), "name" to s.string(), "fade_in" to s.number(), "fade_out" to s.number(), "entries" to s.integer(0),
     ))
     private val materialSummary = s.obj(mapOf(
-        "id" to s.handle(), "name" to s.string(), "folder_id" to s.handle(), "kind" to s.choices("raster", "vector"),
+        "id" to s.handle(), "name" to s.string(), "folder_id" to s.handle(),
+        "kind" to s.choices("bitmap", "vector"),
+        "origin" to s.choices(*io.github.psd2live.document.asset.AssetOrigin.entries.map { it.name.lowercase() }.toTypedArray()),
+        "read_only" to s.boolean(),
         "width" to s.integer(0), "height" to s.integer(0), "references" to s.integer(0),
         "tags" to s.array(s.string()), "reference" to s.constant(true),
-    ), setOf("id", "name", "kind", "width", "height", "references", "tags"))
+    ), setOf("id", "name", "kind", "origin", "read_only", "width", "height", "references", "tags"))
     private fun page(scope: String, item: JsonObject) = scoped(scope,
         mapOf("items" to s.array(item), "total" to s.integer(0), "next" to s.integer(1)), setOf("items", "total"))
     private val inspect = s.union(listOf(
@@ -143,21 +150,32 @@ internal object WorkspaceSettingsResultTypes {
     val layerMesh = s.obj(meshFields + ("overridden" to s.boolean()))
     /** A stored override leaves out a wrap of zero and inherited alphaCoverage / alphaThreshold. */
     private val storedMesh = s.obj(meshFields, meshFields.keys - "wrap" - "alphaCoverage" - "alphaThreshold")
-    private val scalarSettingFields = io.github.psd2live.document.WorkspaceSettingsSchema.pipelineScalars.associate { field ->
+    private val scalarSettingFields = io.github.psd2live.document.settings.WorkspaceSettingsSchema.pipelineScalars.associate { field ->
         field.key to when (field) {
-            is io.github.psd2live.document.WorkspaceSettingsSchema.BooleanField -> s.boolean()
-            is io.github.psd2live.document.WorkspaceSettingsSchema.IntField ->
+            is io.github.psd2live.document.settings.WorkspaceSettingsSchema.BooleanField -> s.boolean()
+            is io.github.psd2live.document.settings.WorkspaceSettingsSchema.IntField ->
                 if (field.key == "drawOrderStep") s.integer(field.range.first, field.range.last) else s.integer()
-            is io.github.psd2live.document.WorkspaceSettingsSchema.FloatField -> s.number()
-            is io.github.psd2live.document.WorkspaceSettingsSchema.NullableIntField ->
+            is io.github.psd2live.document.settings.WorkspaceSettingsSchema.FloatField -> s.number()
+            is io.github.psd2live.document.settings.WorkspaceSettingsSchema.NullableIntField ->
                 s.nullable(s.integer(field.range.first, field.range.last))
-            is io.github.psd2live.document.WorkspaceSettingsSchema.NullableFloatField -> s.nullable(s.number())
-            is io.github.psd2live.document.WorkspaceSettingsSchema.EnumField ->
+            is io.github.psd2live.document.settings.WorkspaceSettingsSchema.NullableFloatField -> s.nullable(s.number())
+            is io.github.psd2live.document.settings.WorkspaceSettingsSchema.EnumField ->
                 s.choices(*field.choices.toTypedArray())
         }
     }
-    private val optionalScalarKeys = io.github.psd2live.document.WorkspaceSettingsSchema.pipelineScalars
+    private val optionalScalarKeys = io.github.psd2live.document.settings.WorkspaceSettingsSchema.pipelineScalars
         .filter { it.omitWhenDefaultOnEncode }.mapTo(HashSet()) { it.key }
+    private val atlasBudget = s.obj(mapOf(
+        "pageSize" to s.integer(256, 16384),
+        "maxPages" to s.integer(1, 64),
+        "padding" to s.integer(0, 32),
+        "safetyMarginPx" to s.integer(0, 32),
+        "bleedEdgeColors" to s.boolean(),
+        "rotationMode" to s.choices(*io.github.psd2live.document.atlas.AtlasRotationMode.entries.map { it.name }.toTypedArray()),
+        "compressUniformRegions" to s.boolean(),
+        "allowHollowNesting" to s.boolean(),
+        "shrinkTailPage" to s.boolean(),
+    ), setOf("pageSize", "maxPages", "padding"))
     private val settingFields = scalarSettingFields + mapOf(
         "meshFillParameters" to fill,
         "meshOverrides" to s.dictionary(storedMesh),
@@ -165,10 +183,11 @@ internal object WorkspaceSettingsResultTypes {
         "rigTuning" to s.obj(RigTuning.fields.associate { it.id to s.number() }),
         "mouthCurve" to s.array(s.obj(mapOf("x" to s.number(), "y" to s.number()))),
         "rig" to RigModuleSchemas.stored,
+        WorkspaceSettingsCodec.ATLAS to atlasBudget,
     )
     /**
      * A canvas-traced project leaves the trace out, one without wrap the wrap, as projects saved before them did, and one
      * saved before rig modules the rig.
      */
-    val settings = s.obj(settingFields, settingFields.keys - optionalScalarKeys - "rig")
+    val settings = s.obj(settingFields, settingFields.keys - optionalScalarKeys - "rig" - WorkspaceSettingsCodec.ATLAS)
 }

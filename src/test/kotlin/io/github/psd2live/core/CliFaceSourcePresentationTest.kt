@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.MouthOutlineAlgorithm
 import io.github.psd2live.algorithms.binding.MouthOutlineInputs
@@ -147,7 +148,7 @@ class CliFaceSourcePresentationTest {
                 layerOverrides = eyes.layerOverrides + brows.layerOverrides.filterKeys { id -> browLayers.any { it.id.raw == id } })
             val config = RigModifierPipeline.ordinaryConfig(doc.rawConfig())
             val analysis = CharacterAnalyzer.analyze(doc.source, config)
-            val atlas = AtlasLayout.pack(analysis.layers, config)
+            val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
             val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
             val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
             val browIds = ordinary.layerIdByDrawableId.filterValues { layer -> browLayers.any { it.id.raw == layer } }.keys

@@ -1,9 +1,8 @@
 package io.github.psd2live.core.sim
 
-import io.github.psd2live.core.idRenames
 import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
-import io.github.psd2live.document.MotionPresetSettings
+import io.github.psd2live.document.settings.MotionPresetSettings
 import io.github.psd2live.core.MotionPresets
 import io.github.psd2live.core.OneShotMotionPlayer
 import io.github.psd2live.document.RigEditOverlay
@@ -20,9 +19,9 @@ internal object SimMotions {
     /** The motion [name] names in [overlay]: a clip by its ID or export name, or a built-in one; null when none does. */
     fun resolve(overlay: RigEditOverlay, name: String): MotionClip? =
         overlay.motionClips.firstOrNull { it.id == name }
-            ?: OneShotMotionPlayer.clipOf(name, overlay.skeleton, overlay.motionClips, overlay.motionPresets, overlay.idRenames.parameters)
+            ?: OneShotMotionPlayer.clipOf(name, overlay.skeleton, overlay.motionClips, overlay.motionPresets, emptyMap())
             ?: if (name.equals("Idle", ignoreCase = true))
-                runCatching { MotionPresets.clip(name, name, overlay.skeleton, overlay.motionPresets[name] ?: MotionPresetSettings(), overlay.idRenames.parameters) }.getOrNull()
+                runCatching { MotionPresets.clip(name, name, overlay.skeleton, overlay.motionPresets[name] ?: MotionPresetSettings(), emptyMap()) }.getOrNull()
             else null
 
     /**

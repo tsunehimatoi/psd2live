@@ -39,7 +39,7 @@ class LayerFlowPerfTool {
 			run {
 				// The import's parts alone: decoding and placing the image, its mesh, and a build of the result.
 				var t = System.nanoTime()
-				val layer = io.github.psd2live.core.LayerImport.placedLayer(io.github.psd2live.core.LayerImport.decodeRasterFile(file.toFile(), {}),
+				val layer = io.github.psd2live.core.import.LayerImport.placedLayer(io.github.psd2live.core.import.LayerImport.decodeRasterFile(file.toFile(), {}),
 					capture.document.source.widthPx, capture.document.source.heightPx, "probe", "import:probe", checkCancelled = {})
 				report.appendLine("  decode+place: %.0f ms".format(since(t)))
 				val all = capture.document.source.layers + layer

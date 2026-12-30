@@ -23,10 +23,10 @@ class ClosedMouthVisibilityScenario {
             Characters.closedMouthHead().let { document ->
                 document.copy(source = WorkspaceSourceArt(document.source.widthPx, document.source.heightPx,
                     document.source.layers.map { layer -> when (layer.id.raw) {
-                        "mouth" -> (layer as WorkspaceSourceLayer).copy(opacity = .65f)
-                        "closed-mouth" -> (layer as WorkspaceSourceLayer).copy(opacity = .4f)
-                        else -> layer
-                    } }, document.source.groups))
+                        "mouth" -> WorkspaceSourceLayer.of(layer).copy(opacity = .65f)
+                        "closed-mouth" -> WorkspaceSourceLayer.of(layer).copy(opacity = .4f)
+                        else -> WorkspaceSourceLayer.of(layer)
+                    } }, document.source.groups)).withIngestedAssets()
             }
         }
         private val initializedCache = java.util.concurrent.ConcurrentHashMap<Boolean, io.github.psd2live.project.WorkspaceDocument>()

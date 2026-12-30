@@ -6,10 +6,10 @@ import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.algorithms.binding.ModelIdRemap
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.document.BaseChoice
-import io.github.psd2live.document.ModuleChoice
-import io.github.psd2live.document.RigModules
-import io.github.psd2live.document.RigRecipe
+import io.github.psd2live.document.settings.BaseChoice
+import io.github.psd2live.document.settings.ModuleChoice
+import io.github.psd2live.document.settings.RigModules
+import io.github.psd2live.document.settings.RigRecipe
 import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.algorithms.simulation.SimBake
 import io.github.psd2live.algorithms.simulation.SimBakeResult
@@ -33,6 +33,7 @@ import kotlin.math.abs
 import kotlin.test.*
 import io.github.psd2live.core.RigModelIdRemap
 import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 @org.junit.jupiter.api.Tag("integration")
 class WorkspaceLegacyBindingTest {
@@ -152,7 +153,7 @@ class WorkspaceLegacyBindingTest {
         }, emptyList())
         val config = RigModifierPipeline.ordinaryConfig(PipelineConfig(atlasSize = 128, meshSpacing = 6, recipe = RigRecipe.Legacy,
             generatePhysics = false, exportMoc3 = false)).copy(rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()))
-        return WorkspaceDocument(source, emptyMap(), emptySet(), classified.associate { it.id to LayerClassificationOverride(LayerType.PRESET, it.tag, it.side, role = it.role) },
+        return WorkspaceDocument(source, emptyMap(), classified.associate { it.id to LayerClassificationOverride(LayerType.PRESET, it.tag, it.side, role = it.role) },
             emptyMap(), config.rigEdits, WorkspaceSettingsCodec.encode(config))
     }
 
@@ -396,18 +397,48 @@ class WorkspaceLegacyBindingTest {
         val evaluator = RigDeformationEvaluator()
         fun canvas(model: PuppetModel, mesh: Drawable): DrawableMesh {
             val geometry = requireNotNull(mesh.mesh)
-            val uv = RasterMeshJournal.TextureCoordinates(model, mesh).toCanvas(geometry.uvs)
+            val uv = io.github.psd2live.core.scene.TextureCoordinates(model, mesh).toCanvas(geometry.uvs)
             return DrawableMesh(uv, uv, geometry.indices)
         }
         var referenceRig = RigModelIdRemap(parameters = aliases.mapKeys { ParameterId(it.key) }.mapValues { ParameterId(it.value) }).model(native.rig.puppet)
         for (mesh in actual.rig.puppet.drawables) {
             if (targets != null && mesh.id !in targets) continue
             val original = native.rig.puppet.drawables.single { it.id == mesh.id }
-            val plan = RasterMeshJournal.prepare(canvas(native.rig.puppet, original), canvas(actual.rig.puppet, mesh))
-            val texture = RasterMeshJournal.TextureCoordinates(native.rig.puppet, original)
-            val migrated = DrawableMesh(PrimitiveResidual.transfer(requireNotNull(original.mesh).positions, plan.sources),
-                texture.toUvs(canvas(actual.rig.puppet, mesh).uvs), requireNotNull(mesh.mesh).indices)
-            referenceRig = RasterMeshJournal.apply(referenceRig, mesh.id, plan.copy(mesh = migrated))
+            val oldCanvas = canvas(native.rig.puppet, original)
+            val newCanvas = canvas(actual.rig.puppet, mesh)
+            val sources = io.github.psd2live.core.scene.SceneMutations.bindVertexSources(oldCanvas.positions, oldCanvas.indices, newCanvas.positions)
+            val texture = io.github.psd2live.core.scene.TextureCoordinates(native.rig.puppet, original)
+            val migrated = DrawableMesh(PrimitiveResidual.transfer(requireNotNull(original.mesh).positions, sources),
+                texture.toUvs(newCanvas.uvs), requireNotNull(mesh.mesh).indices)
+            referenceRig = referenceRig.copy(drawables = referenceRig.drawables.map { d ->
+                if (d.id != mesh.id) d else d.copy(
+                    mesh = migrated,
+                    geometryGrid = d.geometryGrid?.let { grid ->
+                        io.github.psd2live.rig.model.KeyformGrid(
+                            grid.axes,
+                            grid.cells.map { cell ->
+                                io.github.psd2live.rig.model.KeyformCell(
+                                    cell.coordinate,
+                                    MeshDeltaForm(PrimitiveResidual.transfer(cell.form.positionDeltas, sources)),
+                                )
+                            },
+                        )
+                    },
+                    blendShapes = d.blendShapes.map { binding ->
+                        binding.copy(forms = binding.forms.map { form ->
+                            form?.let { f ->
+                                MeshForm(
+                                    PrimitiveResidual.transfer(f.positionDeltas, sources),
+                                    f.drawOrder,
+                                    f.opacity,
+                                    f.multiplyColor,
+                                    f.screenColor,
+                                )
+                            }
+                        })
+                    },
+                )
+            })
         }
         for (pose in poses) {
             val expectedFrame = evaluator.evaluate(referenceRig, pose)

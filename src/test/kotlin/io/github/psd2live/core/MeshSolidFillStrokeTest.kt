@@ -6,7 +6,7 @@ import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import kotlinx.coroutines.runBlocking
 import io.github.psd2live.document.art.ChannelMask
 import io.github.psd2live.document.art.LayerBlend
@@ -70,7 +70,6 @@ class MeshSolidFillStrokeTest {
             return WorkspaceDocument(
                 source = WorkspaceSourceArt(SHARED_SIZE, SHARED_SIZE, listOf(layer), emptyList()),
                 layerVisibility = emptyMap(),
-                deletedLayerIds = emptySet(),
                 layerOverrides = mapOf("face" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.FACE, side = Side.NONE)),
                 parentOverrides = emptyMap(),
                 rigEdits = RigEditOverlay.Empty,

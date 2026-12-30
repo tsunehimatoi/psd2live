@@ -31,7 +31,7 @@ internal object MeshCoverage {
         val covered = BooleanArray(columns * rows)
         for (drawable in drawables) {
             val mesh = requireNotNull(drawable.mesh)
-            val canvas = runCatching { RasterMeshJournal.TextureCoordinates(model.rig.puppet, drawable).toCanvas(mesh.uvs) }.getOrNull() ?: continue
+            val canvas = runCatching { io.github.psd2live.core.scene.TextureCoordinates(model.rig.puppet, drawable).toCanvas(mesh.uvs) }.getOrNull() ?: continue
             // Each triangle in raster cells.
             fun cx(i: Int) = space.canvasToRasterX(canvas[i * 2]) / step
             fun cy(i: Int) = space.canvasToRasterY(canvas[i * 2 + 1]) / step

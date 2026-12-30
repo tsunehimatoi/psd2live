@@ -18,7 +18,7 @@ import kotlin.math.floor
 /** Layer-local eyedropper in source canvas coordinates; sampling never creates an edit. */
 internal fun WorkspaceDocument.sampleSourceColor(layerId: String, x: Int, y: Int): List<Int> {
     require(x in 0 until source.widthPx && y in 0 until source.heightPx) { "Sample point is outside the canvas" }
-    val layer = source.layers.singleOrNull { it.id.raw == layerId && layerId !in deletedLayerIds }
+    val layer = source.layers.singleOrNull { it.id.raw == layerId }
         ?: throw IllegalArgumentException("Source layer not found: $layerId")
     // The raster pixel under the canvas pixel's centre: a dense layer answers with its own pixel there.
     val space = LayerSpace.of(layer)
@@ -32,7 +32,7 @@ internal fun WorkspaceDocument.sampleSourceColor(layerId: String, x: Int, y: Int
 /** Seeds a canvas-sized paint image from the layer's saved raster and placement. */
 internal fun WorkspaceDocument.sourceLayerImage(id: String, checkpoint: () -> Unit = {}): BufferedImage {
     checkpoint()
-    val layer = source.layers.singleOrNull { it.id.raw == id && id !in deletedLayerIds }
+    val layer = source.layers.singleOrNull { it.id.raw == id }
         ?: throw IllegalArgumentException("Source layer not found: $id")
     require(source.widthPx.toLong() * source.heightPx <= 16_777_216) { "Painting requires a canvas of at most 16 megapixels" }
     val width = source.widthPx
@@ -79,7 +79,7 @@ internal const val GENERATED_LIP_PAINT = "Lip outlines are generated from the mo
 /** Seeds a paint image of layer [id] in its own raster space ([PaintSpace.of]). */
 internal fun WorkspaceDocument.layerPaintImage(id: String, checkpoint: () -> Unit = {}): LayerPaintImage {
     checkpoint()
-    val layer = source.layers.singleOrNull { it.id.raw == id && id !in deletedLayerIds }
+    val layer = source.layers.singleOrNull { it.id.raw == id }
         ?: throw IllegalArgumentException(if (MouthLipLayer.isLipId(id)) GENERATED_LIP_PAINT else "Source layer not found: $id")
     val space = PaintSpace.of(layer, source.widthPx, source.heightPx)
     return LayerPaintImage(space, space.image(layer, checkpoint))
@@ -310,9 +310,57 @@ internal fun WorkspaceDocument.paintSource(arguments: JsonObject): WorkspaceDocu
         output[at] = (pixel ushr 16).toByte(); output[at + 1] = (pixel ushr 8).toByte()
         output[at + 2] = pixel.toByte(); output[at + 3] = (pixel ushr 24).toByte()
     }
+    val nextBounds = LayerBounds(left, top, right - left, bottom - top)
+    val nextRaster = LayerRaster(right - left, bottom - top, output)
+    val backed = source as? io.github.psd2live.document.asset.AssetBackedSourceArt
+    val assetId = backed?.assetIdOf(id)
+    if (backed != null && assetId != null && assets.asset(assetId) != null) {
+        val beforeAsset = assets.require(assetId)
+        val beforeRecord = backed.record(id)
+        var padLeft = 0
+        var padTop = 0
+        if (beforeRecord != null) {
+            val oldRect = beforeRecord.rect ?: io.github.psd2live.document.LayerCanvasRect.of(beforeRecord.bounds)
+            val newRect = io.github.psd2live.document.LayerCanvasRect.of(nextBounds)
+            val oldW = beforeAsset.width
+            val oldH = beforeAsset.height
+            if (oldW > 0 && oldH > 0) {
+                val scaleX = oldRect.width / oldW.toFloat()
+                val scaleY = oldRect.height / oldH.toFloat()
+                if (scaleX > 1e-6f) padLeft = kotlin.math.round((oldRect.left - newRect.left) / scaleX).toInt().coerceAtLeast(0)
+                if (scaleY > 1e-6f) padTop = kotlin.math.round((oldRect.top - newRect.top) / scaleY).toInt().coerceAtLeast(0)
+            }
+        }
+        val paintRefs = layout.references.mapNotNull { ref ->
+            if (ref.materialId == assetId.raw) io.github.psd2live.core.paint.PaintReferenceRect(ref.id, assetId, ref.rect, ref.rotation) else null
+        }
+        val paintResult = io.github.psd2live.core.paint.AssetPaintEngine.replaceAssetPixels(
+            assets = assets,
+            source = backed,
+            scene = scene,
+            assetId = assetId,
+            replacement = nextRaster,
+            fullReplace = true,
+            padLeft = padLeft,
+            padTop = padTop,
+            targetLayerId = id,
+            references = paintRefs,
+        )
+        val nextSource = paintResult.source.updateRecord(id) { rec ->
+            rec.copy(bounds = nextBounds, rect = null, derived = true)
+        }
+        val nextLayout = if (paintResult.updatedReferenceRects.isEmpty()) layout else {
+            layout.copy(
+                references = layout.references.map { ref ->
+                    paintResult.updatedReferenceRects[ref.id]?.let { ref.copy(rect = it) } ?: ref
+                },
+            )
+        }
+        return copy(source = nextSource, assets = paintResult.assets, scene = paintResult.scene, layout = nextLayout)
+    }
     val updated = (WorkspaceSourceLayer.copyOf(layer, layer.order) as WorkspaceSourceLayer).copy(
-        bounds = LayerBounds(left, top, right - left, bottom - top),
-        raster = LayerRaster(right - left, bottom - top, output),
+        bounds = nextBounds,
+        raster = nextRaster,
         sourceAssetId = null, sourceSpatialReferenceId = null, derived = true,
     )
     return copy(source = WorkspaceSourceArt(width, height,

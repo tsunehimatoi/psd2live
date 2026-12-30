@@ -44,11 +44,11 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import io.github.psd2live.application.WorkspaceMaterialPixels
-import io.github.psd2live.application.WorkspacePaintSession
+import io.github.psd2live.ui.PaintSession
 import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.document.asset.AssetKind
+import io.github.psd2live.document.asset.ImageAsset
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.project.MaterialItem
-import io.github.psd2live.project.MaterialKind
 import io.github.psd2live.ui.CanvasEditor
 import io.github.psd2live.ui.CanvasTool
 import io.github.psd2live.ui.EditHierarchyMode
@@ -94,7 +94,7 @@ private enum class MaterialBackdrop(val labelKey: String) { CHECKER("materials.b
 internal fun MaterialEditorWindow(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 	val id by vm.materialEditor.collectAsState()
 	val current = id ?: return
-	val item = state.layout.materials.item(current)
+	val item = state.assets.asset(current)
 	if (item == null) { LaunchedEffect(current) { vm.closeMaterialEditor() }; return }
 	val windowState = rememberWindowState(size = DpSize(1040.dp, 760.dp), position = WindowPosition(Alignment.Center))
 	Window(onCloseRequest = vm::closeMaterialEditor, state = windowState, title = "${tr("materials.editor.title")} - ${item.name}") {
@@ -103,7 +103,7 @@ internal fun MaterialEditorWindow(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 		}
 		androidx.compose.runtime.CompositionLocalProvider(LocalAwtWindow provides window) {
 			CompactToolTheme(colors = state.toolColors, uiScale = AppSettings.uiScale, fontScale = AppSettings.fontScale) {
-				key(item.id) { MaterialEditor(item, state, vm) }
+				key(item.id.raw) { MaterialEditor(item, state, vm) }
 			}
 		}
 	}
@@ -118,25 +118,22 @@ private fun CanvasEditor.takePaintSettings(from: CanvasEditor) {
 	if (paintShape != from.paintShape) selectPaintShape(from.paintShape)
 }
 
-/**
- * Paint mode on a material: a canvas editor of its own, in Paint mode, painting a paint session on [item]'s pixels
- * ([WorkspacePaintSession.materialId]). Everything else is the canvas's: the tool bar, the options bar, the session bar
- * (undo, redo, discard, apply), the context menu, the tip and pick overlays, the strokes landing as the pointer moves
- * and the keys of the keymap. Apply writes the session as one edit (`material_set_pixels`) and every layer showing the
- * material follows; leaving the material or closing the window applies what waits. The colours and tip settings come
- * from the active canvas and go back to it.
- */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2LiveViewModel) {
+internal fun MaterialEditor(item: ImageAsset, state: PSD2LiveState, vm: PSD2LiveViewModel) {
 	val colors = LocalToolColors.current
 	val keymap = state.keymap
-	val base = item.raster
-	val sessionId = WorkspacePaintSession.MATERIAL_PREFIX + item.id
-	val users = remember(state.layout.layerMaterials, item.id) { state.layout.layerMaterials.count { it.value == item.id } }
+	val contentKey = item.pixels.lazyContentKey()
+	val base by produceState<io.github.psd2live.document.art.LayerRaster?>(null, item.id.raw, contentKey) {
+		value = withContext(Dispatchers.Default) { item.raster }
+	}
+	val assetW = (base?.width ?: item.width).coerceAtLeast(1)
+	val assetH = (base?.height ?: item.height).coerceAtLeast(1)
+	val sessionId = PaintSession.MATERIAL_PREFIX + item.id.raw
+	val users = remember(state.layerAssetIds, item.id) { state.layerAssetIds.count { it.value == item.id } }
 	val busy = state.workspaceEditBusy || state.canvasEditBusy
 
-	val editor = remember(item.id) {
+	val editor = remember(item.id.raw) {
 		CanvasEditor(vm, state.activeWorkspace.id, "material-window").apply {
 			val canvas = vm.canvasEditor
 			takePaintSettings(canvas)
@@ -147,10 +144,11 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 	// The session follows the material: opened on it, and opened again when its pixels change while nothing waits.
 	var sessionBase by remember { mutableStateOf<io.github.psd2live.document.art.LayerRaster?>(null) }
 	LaunchedEffect(base) {
+		val loadedBase = base ?: return@LaunchedEffect
 		val session = editor.paintSession
-		if (session == null || sessionBase !== base && !session.isDirty) {
+		if (session == null || sessionBase !== loadedBase && !session.isDirty) {
 			editor.startPaintSession(sessionId, forceReload = true)
-			sessionBase = base
+			sessionBase = loadedBase
 		}
 	}
 	DisposableEffect(editor) {
@@ -159,8 +157,10 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 			// A transform still in hand goes back first, so the session is free to commit.
 			editor.cancelPaintTransform(now = true)
 			val session = editor.paintSession
-			if (session != null && session.isDirty) vm.savePaintSession(session.handle, false, false, tr("editor.paint.commitSummary", item.name)) {}
-			else editor.closePaintSession()
+			if (session != null && session.isDirty) {
+				session.beginCommit()
+				vm.savePaintSession(session, false, false, tr("editor.paint.commitSummary", item.name)) {}
+			} else editor.closePaintSession()
 		}
 	}
 
@@ -175,29 +175,30 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 	var origin by remember { mutableStateOf(Offset.Zero) }
 	fun fit() {
 		if (viewSize.width == 0 || viewSize.height == 0) return
-		scale = minOf(viewSize.width * 0.82f / base.width, viewSize.height * 0.82f / base.height).coerceIn(0.02f, 64f)
-		origin = Offset((viewSize.width - base.width * scale) / 2f, (viewSize.height - base.height * scale) / 2f)
+		scale = minOf(viewSize.width * 0.82f / assetW, viewSize.height * 0.82f / assetH).coerceIn(0.02f, 64f)
+		origin = Offset((viewSize.width - assetW * scale) / 2f, (viewSize.height - assetH * scale) / 2f)
 	}
 	fun actual() {
 		scale = 1f
-		origin = Offset((viewSize.width - base.width) / 2f, (viewSize.height - base.height) / 2f)
+		origin = Offset((viewSize.width - assetW) / 2f, (viewSize.height - assetH) / 2f)
 	}
 	LaunchedEffect(viewSize) { if (scale == 0f) fit() }
-	LaunchedEffect(base.width, base.height) { if (viewSize != IntSize.Zero) fit() }
+	LaunchedEffect(assetW, assetH) { if (viewSize != IntSize.Zero) fit() }
 	fun zoomAt(at: Offset, factor: Float) {
 		val next = (scale * factor).coerceIn(0.02f, 64f)
 		origin = at - (at - origin) * (next / scale)
 		scale = next
 	}
-	val viewport = CanvasViewport(scale.toDouble().coerceAtLeast(1e-3), origin.x.toDouble(), origin.y.toDouble(), base.width.toFloat(), base.height.toFloat())
+	val viewport = CanvasViewport(scale.toDouble().coerceAtLeast(1e-3), origin.x.toDouble(), origin.y.toDouble(), assetW.toFloat(), assetH.toFloat())
 
 	// The adjusted look, made off the UI thread while the sliders move.
 	var adjusted by remember(base) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
 	LaunchedEffect(base, adjustment) {
-		if (!adjustment.colour) { adjusted = null; return@LaunchedEffect }
+		val loadedBase = base
+		if (loadedBase == null || !adjustment.colour) { adjusted = null; return@LaunchedEffect }
 		delay(60)
 		adjusted = withContext(Dispatchers.Default) {
-			WorkspaceMaterialPixels.adjust(base, adjustment.copy(flip = null)).let { io.github.psd2live.ui.utils.rgbaImageBitmap(it.width, it.height, it.rgba) }
+			WorkspaceMaterialPixels.adjust(loadedBase, adjustment.copy(flip = null)).let { io.github.psd2live.ui.utils.rgbaImageBitmap(it.width, it.height, it.rgba) }
 		}
 	}
 	val dirty = editor.paintSession?.isDirty == true
@@ -252,12 +253,14 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 	val checkerCache = remember {
 		object : AutoCloseable {
 			var cellPx = -1
+			var lightArgb = 0
+			var darkArgb = 0
 			var tileImage: SkiaImage? = null
 			var shader: SkiaShader? = null
 			val paint = SkiaPaint().apply { isAntiAlias = false }
-			fun ensurePaint(cell: Int): SkiaPaint {
+			fun ensurePaint(cell: Int, light: Int, dark: Int): SkiaPaint {
 				val safeCell = cell.coerceAtLeast(1)
-				if (shader == null || safeCell != cellPx) {
+				if (shader == null || safeCell != cellPx || light != lightArgb || dark != darkArgb) {
 					shader?.close(); shader = null
 					tileImage?.close(); tileImage = null
 					val size = safeCell * 2
@@ -265,9 +268,9 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 					try {
 						val p = SkiaPaint().apply { isAntiAlias = false }
 						try {
-							p.color = 0xFFF2F2F2.toInt()
+							p.color = light
 							surface.canvas.drawRect(SkiaRect.makeWH(size.toFloat(), size.toFloat()), p)
-							p.color = 0xFFD9D9D9.toInt()
+							p.color = dark
 							surface.canvas.drawRect(SkiaRect.makeXYWH(safeCell.toFloat(), 0f, safeCell.toFloat(), safeCell.toFloat()), p)
 							surface.canvas.drawRect(SkiaRect.makeXYWH(0f, safeCell.toFloat(), safeCell.toFloat(), safeCell.toFloat()), p)
 						} finally {
@@ -278,6 +281,8 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 						shader = img.makeShader(FilterTileMode.REPEAT, FilterTileMode.REPEAT, SamplingMode.DEFAULT, null)
 						paint.shader = shader
 						cellPx = safeCell
+						lightArgb = light
+						darkArgb = dark
 					} finally {
 						surface.close()
 					}
@@ -349,14 +354,14 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 				if (editor.adjustingBrush) { adjustButton = null; editor.endBrushAdjust(cancel = false) }
 				editor.clearHover()
 			}) {
-			val w = base.width * scale; val h = base.height * scale
+			val w = assetW * scale; val h = assetH * scale
 			clipRect(origin.x, origin.y, origin.x + w, origin.y + h) {
 				when (backdrop) {
 					MaterialBackdrop.WHITE -> drawRect(Color.White, origin, Size(w, h))
 					MaterialBackdrop.BLACK -> drawRect(Color.Black, origin, Size(w, h))
 					MaterialBackdrop.CHECKER -> {
 						val cell = 8.dp.toPx().roundToInt().coerceAtLeast(1)
-						val checkerPaint = checkerCache.ensurePaint(cell)
+						val checkerPaint = checkerCache.ensurePaint(cell, colors.checkerLight.toSkiaArgb(), colors.checkerDark.toSkiaArgb())
 						drawIntoCanvas { canvas ->
 							val native = canvas.nativeCanvas
 							native.save()
@@ -369,7 +374,7 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 				val quality = if (scale >= 2f) FilterQuality.None else FilterQuality.Low
 				val shown = adjusted
 				val session = editor.paintSession
-				if (shown != null) drawImage(shown, srcOffset = IntOffset.Zero, srcSize = IntSize(base.width, base.height),
+				if (shown != null) drawImage(shown, srcOffset = IntOffset.Zero, srcSize = IntSize(assetW, assetH),
 					dstOffset = IntOffset(origin.x.roundToInt(), origin.y.roundToInt()), dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
 					filterQuality = quality)
 				// The session's pixels as it paints them, tile by tile.
@@ -396,7 +401,7 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 		FloatingBar(Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 8.dp).onSizeChanged { infoBarWidth = it.width }) {
 			Text(item.name, color = colors.textPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
 				modifier = Modifier.widthIn(max = 200.dp).padding(start = 6.dp))
-			val details = listOfNotNull("${base.width}×${base.height}", if (item.kind == MaterialKind.VECTOR) "SVG" else null,
+			val details = listOfNotNull("${assetW}×${assetH}", if (item.kind == AssetKind.VECTOR) "SVG" else null,
 				"${(scale * 100).roundToInt()}%", if (users > 0) tr("materials.references", users) else tr("materials.unused"))
 			Text(details.joinToString(" · "), color = colors.textMuted, fontSize = 10.5.sp, maxLines = 1, modifier = Modifier.padding(end = 4.dp))
 			BarDivider()
@@ -405,8 +410,8 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 					enabled = !dirty && !busy, tooltip = if (dirty) tr("materials.editor.adjustAfterApply") else null)
 				FloatingMenu(expanded = adjusting, onDismiss = { adjusting = false; refocus() }, width = 260.dp) {
 					FloatingMenuSection(tr("materials.editor.transform"))
-					FloatingMenuRow(tr("materials.editor.flipH"), { vm.adjustMaterial(item.id, WorkspaceMaterialPixels.Adjustment(flip = "horizontal")) })
-					FloatingMenuRow(tr("materials.editor.flipV"), { vm.adjustMaterial(item.id, WorkspaceMaterialPixels.Adjustment(flip = "vertical")) })
+					FloatingMenuRow(tr("materials.editor.flipH"), { vm.adjustMaterial(item.id.raw, WorkspaceMaterialPixels.Adjustment(flip = "horizontal")) })
+					FloatingMenuRow(tr("materials.editor.flipV"), { vm.adjustMaterial(item.id.raw, WorkspaceMaterialPixels.Adjustment(flip = "vertical")) })
 					FloatingMenuDivider()
 					FloatingMenuSection(tr("materials.editor.colour"))
 					FloatingMenuSlider(tr("materials.editor.hue"), adjustment.hue, { adjustment = adjustment.copy(hue = it.roundToInt().toFloat()) }, -180f..180f, "${adjustment.hue.roundToInt()}°")
@@ -416,7 +421,7 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 					Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
 						BarChip(tr("materials.editor.reset"), false, { adjustment = WorkspaceMaterialPixels.Adjustment() }, enabled = adjustment.colour)
 						AccentButton(tr("materials.editor.apply"), {
-							vm.adjustMaterial(item.id, adjustment); adjustment = WorkspaceMaterialPixels.Adjustment(); adjusting = false
+							vm.adjustMaterial(item.id.raw, adjustment); adjustment = WorkspaceMaterialPixels.Adjustment(); adjusting = false
 						}, enabled = adjustment.colour && !busy)
 					}
 				}
@@ -427,14 +432,14 @@ internal fun MaterialEditor(item: MaterialItem, state: PSD2LiveState, vm: PSD2Li
 		FloatingBar(Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
 			for (entry in MaterialBackdrop.entries) BarChip(null, backdrop == entry, { backdrop = entry; refocus() }, tooltip = tr(entry.labelKey)) {
 				Box(Modifier.size(12.dp).clip(RoundedCornerShape(2.dp)).border(1.dp, it, RoundedCornerShape(2.dp)).background(when (entry) {
-					MaterialBackdrop.WHITE -> Color.White; MaterialBackdrop.BLACK -> Color.Black; MaterialBackdrop.CHECKER -> Color(0xFFBFBFBF)
+					MaterialBackdrop.WHITE -> Color.White; MaterialBackdrop.BLACK -> Color.Black; MaterialBackdrop.CHECKER -> colors.checkerDark
 				}))
 			}
 			BarDivider()
 			BarChip(tr("materials.editor.fit"), false, { fit(); refocus() }, tooltip = keymap.labelFor(ShortcutAction.FRAME_VIEW))
 			BarChip("1:1", false, { actual(); refocus() }, tooltip = keymap.labelFor(ShortcutAction.RESET_CAMERA))
 		}
-		if (item.kind == MaterialKind.VECTOR) Text(tr("materials.editor.vectorNote"), color = colors.textMuted, fontSize = 10.5.sp,
+		if (item.kind == AssetKind.VECTOR) Text(tr("materials.editor.vectorNote"), color = colors.textMuted, fontSize = 10.5.sp,
 			modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 52.dp).canvasChrome().frostedGlass(RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 4.dp))
 	}
 }

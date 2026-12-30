@@ -5,7 +5,7 @@ import io.github.psd2live.core.fit.EyeFit
 import io.github.psd2live.core.fit.EyeModules
 import io.github.psd2live.core.fit.EyeOptions
 import io.github.psd2live.algorithms.binding.EyeRig
-import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.rig.model.scalarAt
 import io.github.psd2live.rig.model.ChannelGrids
 import io.github.psd2live.rig.model.FormChannel

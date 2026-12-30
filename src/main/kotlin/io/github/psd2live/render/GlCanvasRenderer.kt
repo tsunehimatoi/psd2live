@@ -43,6 +43,7 @@ internal class GlCanvasRenderer(
 	 * which samples the full page.
 	 */
 	private val mipmaps: Boolean = true,
+	private val sharedTextures: SharedPageTextureRegistry? = null,
 ) : CanvasRenderer {
 	private class Program(val id: Int) {
 		private val locations = HashMap<String, Int>()
@@ -65,6 +66,8 @@ internal class GlCanvasRenderer(
 		var capacityWidth = 0
 		var capacityHeight = 0
 		val meshes = HashMap<DrawableId, MeshBuffers>()
+		val usedScratch = HashSet<DrawableId>()
+		val pagesScratch = ArrayList<BufferedImage>()
 		/** Stencil reference of the last masked draw; cleared and restarted when it would overflow. */
 		var stencilRef = 0
 		/** The paint session's raster on the GPU, and the session it holds. */
@@ -405,7 +408,8 @@ internal class GlCanvasRenderer(
 	 * and the images they keep alive, are freed.
 	 */
 	private fun holdPages(view: View, scene: GpuScene) {
-		val pages = ArrayList<BufferedImage>()
+		val pages = view.pagesScratch
+		pages.clear()
 		if (scene is CanvasScene) pages.addAll(scene.rig.atlasPages)
 		val overlay = when (scene) {
 			is CanvasScene -> scene.overlay
@@ -413,11 +417,15 @@ internal class GlCanvasRenderer(
 		}
 		for (item in overlay.items) {
 			val image = ((item as? TextureQuad)?.texture as? ImageTexture)?.image ?: continue
-			if (pages.none { it === image }) pages += image
+			var present = false
+			for (i in pages.indices) {
+				if (pages[i] === image) { present = true; break }
+			}
+			if (!present) pages += image
 		}
 		val changed = pages.size != view.pages.size || pages.indices.any { pages[it] !== view.pages[it] }
 		if (!changed) return
-		view.pages = pages
+		view.pages = ArrayList(pages)
 		dropUnusedTextures()
 	}
 
@@ -435,13 +443,17 @@ internal class GlCanvasRenderer(
 		val iterator = textures.entries.iterator()
 		while (iterator.hasNext()) {
 			val (image, texture) = iterator.next()
-			if (image !in held) { GL11.glDeleteTextures(texture); iterator.remove() }
+			if (image !in held) {
+				if (sharedTextures != null) sharedTextures.release(image) else GL11.glDeleteTextures(texture)
+				iterator.remove()
+			}
 		}
 	}
 
 	override fun close() {
 		views.keys.toList().forEach(::release)
-		textures.values.forEach(GL11::glDeleteTextures)
+		if (sharedTextures != null) sharedTextures.releaseAll(textures.keys)
+		else textures.values.forEach(GL11::glDeleteTextures)
 		textures.clear()
 		GL20.glDeleteProgram(artwork.id); GL20.glDeleteProgram(lines.id); GL20.glDeleteProgram(points.id)
 		GL20.glDeleteProgram(composite.id); GL30.glDeleteVertexArrays(emptyVao)
@@ -466,7 +478,7 @@ internal class GlCanvasRenderer(
 	}
 
 	private fun drawArtwork(view: View, scene: CanvasScene) {
-		val drawables = scene.rig.drawables.associateBy { it.id }
+		val drawables = scene.rig.drawablesById
 		val pages = scene.rig.atlasPages
 		GL20.glUseProgram(artwork.id)
 		GL20.glUniform4fv(artwork.uniform("u_world"), worldUniform)
@@ -476,7 +488,8 @@ internal class GlCanvasRenderer(
 		val opacity = artwork.uniform("u_opacity")
 		val multiply = artwork.uniform("u_multiply")
 		val screen = artwork.uniform("u_screen")
-		val used = HashSet<DrawableId>()
+		val used = view.usedScratch
+		used.clear()
 		fun meshFor(id: DrawableId): MeshBuffers? {
 			val drawable = drawables[id] ?: return null
 			val mesh = drawable.mesh ?: return null
@@ -1179,7 +1192,9 @@ internal class GlCanvasRenderer(
 	}
 
 	/** [image] as a premultiplied texture ([PageTextures.upload]), uploaded once per page instance. */
-	private fun texture(image: BufferedImage): Int = textures.getOrPut(image) { PageTextures.upload(image, mipmaps, filtering.current) }
+	private fun texture(image: BufferedImage): Int = textures.getOrPut(image) {
+		sharedTextures?.acquire(image, mipmaps, filtering.current) ?: PageTextures.upload(image, mipmaps, filtering.current)
+	}
 
 	private fun ensureTarget(view: View, width: Int, height: Int) {
 		if (view.framebuffer != 0 && width <= view.capacityWidth && height <= view.capacityHeight) return

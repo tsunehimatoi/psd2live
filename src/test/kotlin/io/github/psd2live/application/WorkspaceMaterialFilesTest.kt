@@ -4,7 +4,7 @@ import io.github.psd2live.codec.image.BmpCodec
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.codec.image.WebPReader
 import io.github.psd2live.document.art.RasterImage
-import io.github.psd2live.project.MaterialKind
+import io.github.psd2live.document.asset.AssetKind
 import io.github.psd2live.scenario.Characters
 import org.junit.jupiter.api.io.TempDir
 import java.awt.Color
@@ -41,8 +41,8 @@ class WorkspaceMaterialFilesTest {
 		assertEquals(listOf("arm2" to listOf("parts", "arm"), "arm10" to listOf("parts", "arm"), "tip" to listOf("parts", "arm", "hand", "finger")),
 			entries.map { it.name to it.folder })
 
-		val library = WorkspaceMaterialEdits.add(Characters.figure(), entries, null).layout.materials
-		val tip = library.items.single { it.name == "tip" }
+		val library = WorkspaceMaterialEdits.add(Characters.figure(), entries, null).assets
+		val tip = library.assets.single { it.name == "tip" }
 		assertEquals(listOf("finger", "hand", "arm", "parts"), library.ancestry(tip.folderId).map { it.name })
 	}
 
@@ -53,7 +53,7 @@ class WorkspaceMaterialFilesTest {
 		val pngRgba = solidRgba(4, 4, 200, 64, 128, 128)
 		val pngPath = dir.resolve("sample.png").also { Files.write(it, PngCodec.write(RasterImage(4, 4, pngRgba))) }
 		val pngEntry = WorkspaceMaterialFiles.read(listOf(pngPath)).single()
-		assertEquals(MaterialKind.BITMAP, pngEntry.kind)
+		assertEquals(AssetKind.BITMAP, pngEntry.kind)
 		assertEquals(4, pngEntry.raster.width)
 		assertEquals(4, pngEntry.raster.height)
 		assertContentEquals(pngRgba, pngEntry.raster.rgba)
@@ -115,7 +115,7 @@ class WorkspaceMaterialFilesTest {
 		""".trimIndent()
 		val svgPath = dir.resolve("sample.svg").also { Files.writeString(it, svg) }
 		val svgEntry = WorkspaceMaterialFiles.read(listOf(svgPath)).single()
-		assertEquals(MaterialKind.VECTOR, svgEntry.kind)
+		assertEquals(AssetKind.VECTOR, svgEntry.kind)
 		assertEquals(60, svgEntry.raster.width)
 		assertEquals(40, svgEntry.raster.height)
 		val rendered = WorkspaceVectorDrawing.render(requireNotNull(svgEntry.svg), kit = null, width = 60, height = 40)

@@ -389,6 +389,14 @@ internal fun IconPen.copySheets() {
     panel(2.4f, 6.2f, 9.4f, 9.4f, 1.6f)
 }
 
+/** Crossing blades with finger loops: cut. */
+internal fun IconPen.cutScissors() {
+    ring(5.2f, 13.0f, 2.1f, ICON_FINE)
+    ring(12.8f, 13.0f, 2.1f, ICON_FINE)
+    line(6.6f, 11.2f, 13.2f, 3.2f, ICON_LINE)
+    line(11.4f, 11.2f, 4.8f, 3.2f, ICON_LINE)
+}
+
 /** A clipboard holding a written sheet: paste. */
 internal fun IconPen.pasteBoard() {
     shape(rectPath(3.4f, 3.6f, 11.2f, 12.2f, 1.6f))

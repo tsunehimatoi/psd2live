@@ -11,6 +11,7 @@ import io.github.psd2live.algorithms.simulation.SimKind
 import io.github.psd2live.format.compile.document.ContentHash
 import io.github.psd2live.rig.model.RigIrMapper
 import kotlin.test.Test
+import io.github.psd2live.document.settings.MotionPresetSettings
 
 /**
  * What each generator costs on a real rig against hashing its inputs, to decide which ones a generation cache
@@ -62,16 +63,16 @@ class GeneratorCostTool {
 		var swung = plain.config.rigEdits
 		swung = SwingAuthoring.put(swung, puppet, RigSwingEdit.single("back", "Back", SwingKind.LATERAL, listOf(meshOf(SemanticTag.BACK_HAIR).id.raw),
 			listOf("ParamSwingBack"), shape = SwingShape(magnitude = 0.25f, parallel = 0.7f)))
-		swung = SwingAuthoring.put(swung, swung.applyTo(puppet), RigSwingEdit("front", "Front", listOf(meshOf(SemanticTag.FRONT_HAIR).id.raw), listOf(
+		swung = SwingAuthoring.put(swung, DocumentGenerators.generate(puppet, swung), RigSwingEdit("front", "Front", listOf(meshOf(SemanticTag.FRONT_HAIR).id.raw), listOf(
 			SwingMotion(SwingKind.VERTICAL, listOf("ParamSwingFront_1", "ParamSwingFront_2"), SwingShape(magnitude = 0.1f)),
 			SwingMotion(SwingKind.LATERAL, listOf("ParamSwingFrontX"), SwingShape(magnitude = 0.2f, parallel = 0.8f)))))
-		val beforeSwing = swung.copy(swingEdits = emptyList()).applyTo(puppet)
+		val beforeSwing = DocumentGenerators.generate(puppet, swung.copy(swingEdits = emptyList()))
 		report("swing generator (${swung.swingEdits.size} swings)", time { SwingGenerator.apply(RigIrMapper.toIr(beforeSwing), swung.swingEdits) })
 		report("swing input hash (puppet IR + edits)", time {
 			val ir = RigIrMapper.toIr(beforeSwing)
 			ContentHash.of(swung.swingEdits, ir.deformers, ir.parameters, ir.parameterTree)
 		})
-		report("whole overlay replay with the swings", time { swung.applyTo(puppet) })
+		report("whole overlay replay with the swings", time { DocumentGenerators.generate(puppet, swung) })
 
 		// A baked simulation writes its keyforms on every replay.
 		val back = meshOf(SemanticTag.BACK_HAIR)
@@ -80,16 +81,17 @@ class GeneratorCostTool {
 		val top = ys.max(); val bottom = ys.min()
 		val pin = io.github.psd2live.rig.model.VertexGroup("pin", back.id, io.github.psd2live.rig.model.VertexGroupKind.PIN,
 			FloatArray(world.size / 2) { if (world[it * 2 + 1] > top - (top - bottom) * 0.1f) 1f else 0f })
-		val grouped = plain.config.rigEdits.copy(authoringJournal = plain.config.rigEdits.authoringJournal + VertexGroupJournal.encode(pin))
-		val overlay = SimAuthoring.put(grouped, grouped.applyTo(plain.baseRig.puppet), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw), modes = 1, keys = 3,
+		val baseWithPin = plain.baseRig.puppet.copy(vertexGroups = plain.baseRig.puppet.vertexGroups + pin)
+		val grouped = plain.config.rigEdits
+		val overlay = SimAuthoring.put(grouped, DocumentGenerators.generate(baseWithPin, grouped), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw), modes = 1, keys = 3,
 			inputs = RigSimEdit.defaultInputs(puppet.parameters.mapTo(HashSet()) { it.id.raw }, SimKind.HAIR)))
-		val (bake, bakeMs) = timed { SimBaker.bake(RigIrMapper.toIr(SimAuthoring.unbakedModel(overlay, plain.baseRig.puppet, "back")), overlay.simEdits.single()) }
+		val (bake, bakeMs) = timed { SimBaker.bake(RigIrMapper.toIr(SimAuthoring.unbakedModel(overlay, baseWithPin, "back")), overlay.simEdits.single()) }
 		report("simulation bake (explicit, not replayed)", bakeMs)
 		val baked = SimAuthoring.withBake(overlay, "back", bake)
-		val beforeSim = baked.copy(simEdits = emptyList()).applyTo(plain.baseRig.puppet)
+		val beforeSim = DocumentGenerators.generate(baseWithPin, baked.copy(simEdits = emptyList()))
 		report("simulation generator", time { SimGenerator.apply(RigIrMapper.toIr(beforeSim), baked.simEdits) })
 		report("simulation input hash (bake JSON only)", time { ContentHash.of(baked.simEdits.map { it.toJson() }) })
-		report("whole overlay replay with the simulation", time { baked.applyTo(plain.baseRig.puppet) })
+		report("whole overlay replay with the simulation", time { DocumentGenerators.generate(baseWithPin, baked) })
 
 		val text = "sample ${sample.name}\n" + lines.joinToString("\n")
 		output("generator-cost").resolve("report.txt").writeText(text)

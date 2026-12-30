@@ -1,7 +1,7 @@
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.ImageLayerInsertion
-import io.github.psd2live.core.LayerImport
+import io.github.psd2live.core.import.LayerImport
 import io.github.psd2live.ui.utils.DesktopDropTarget
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

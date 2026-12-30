@@ -1,6 +1,8 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.interior.issue
+import io.github.psd2live.core.paint.AssetPaintEngine
+import io.github.psd2live.document.asset.AssetPool
 import io.github.psd2live.project.WorkspaceKeyformTargetRef
 import io.github.psd2live.rig.edit.MeshTopology
 import kotlinx.serialization.json.*
@@ -59,12 +61,33 @@ internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                     val layerId = model?.rig?.layerIdByDrawableId?.get(ref.id)
                     val sourceLayer = layerId?.let { id -> model.analysis.layers.firstOrNull { it.source.id.raw == id }?.source }
                     val texelDensity = sourceLayer?.let { WorkspaceViewRenderer.texelsPerUnit(it) }?.takeIf { it.isFinite() }
+                    val overflow = if (model != null) {
+                        val alphaThreshold = if (layerId != null && model.config.alphaCoverageFor(layerId)) 0
+                        else layerId?.let { model.config.alphaThresholdFor(it) } ?: 10
+                        AssetPaintEngine.detectDrawableOverflow(
+                            drawable = drawable,
+                            rig = model.rig,
+                            source = model.analysis.source,
+                            assets = queries.layoutState()?.assets ?: AssetPool(),
+                            atlas = model.atlas,
+                            alphaThreshold = alphaThreshold,
+                        )
+                    } else null
                     putJsonObject("mesh_stats") {
                         put("vertices", mesh.vertexCount)
                         put("triangles", mesh.triangleCount)
                         put("outline_edges", outlineEdges)
                         putJsonArray("bounds") { bounds.forEach { add(JsonPrimitive(it)) } }
                         texelDensity?.let { put("texel_density", it) }
+                        overflow?.let { ov ->
+                            put("overflow_pixels", ov.overflowPixelCount)
+                            putJsonArray("overflow_bounds") {
+                                add(JsonPrimitive(ov.canvasLeft))
+                                add(JsonPrimitive(ov.canvasTop))
+                                add(JsonPrimitive(ov.canvasRight))
+                                add(JsonPrimitive(ov.canvasBottom))
+                            }
+                        }
                     }
                 }
                 val paths = puppet?.deformPaths?.filter { it.drawableId.raw == ref.id }.orEmpty()
@@ -298,15 +321,16 @@ internal fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                         } }
                     }
                     "materials" -> queries.layoutState()?.let { layout ->
-                        val refs = WorkspaceMaterialQueries.references(layout)
-                        layout.layout.materials.items.map { item -> buildJsonObject {
-                            put("id", item.id); put("name", item.name)
+                        layout.assets.assets.map { item -> buildJsonObject {
+                            put("id", item.id.raw); put("name", item.name)
                             item.folderId?.let { put("folder_id", it) }
                             put("kind", item.kind.name.lowercase())
-                            put("width", item.raster.width); put("height", item.raster.height)
-                            put("references", refs[item.id].orEmpty().size)
+                            put("origin", item.origin.name.lowercase())
+                            put("read_only", item.isReadOnly)
+                            put("width", item.width); put("height", item.height)
+                            put("references", WorkspaceMaterialQueries.referenceCount(layout, item.id))
                             putJsonArray("tags") { item.tags.sorted().forEach { add(JsonPrimitive(it)) } }
-                            if (item.reference) put("reference", true)
+                            if (item.defaultReference) put("reference", true)
                         } }
                     }.orEmpty()
                     else -> error("Unknown inspect scope")

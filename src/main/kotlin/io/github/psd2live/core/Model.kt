@@ -99,14 +99,91 @@ data class AtlasPlacement(
 	val scaleY: Float = 1f,
 	/** Degrees the tile turns about its centre, counter-clockwise as Umamo's placements count them (y down). */
 	val rotation: Float = 0f,
+	/** Interior UV inset in texture pixels (used by uniform-color collapsed swatches so UVs stay strictly inside the opaque swatch). */
+	val uvInset: Float = 0f,
+	/** Optional source crop origin X inside the layer raster (used by unified [AtlasEngine] placements). */
+	val sourceX: Int = 0,
+	/** Optional source crop origin Y inside the layer raster (used by unified [AtlasEngine] placements). */
+	val sourceY: Int = 0,
+	/** Optional source crop width (> 0 enables unified [AtlasIslandPlacement]-exact projection). */
+	val sourceWidth: Int = 0,
+	/** Optional source crop height (> 0 enables unified [AtlasIslandPlacement]-exact projection). */
+	val sourceHeight: Int = 0,
+	/** Rotated bounding-box center offset X for `FREE_ANGLE` OBB placements. */
+	val rotatedOffsetX: Float = 0f,
+	/** Rotated bounding-box center offset Y for `FREE_ANGLE` OBB placements. */
+	val rotatedOffsetY: Float = 0f,
+	/** True when collapsed to a uniform swatch / 1x1 dot so all UVs project to the swatch center. */
+	val collapsed: Boolean = false,
 ) {
 	/** Page pixel of raster point ([rx], [ry]). */
-	fun toPage(rx: Float, ry: Float): FloatArray = TileTurn.toPage(x.toFloat(), y.toFloat(), width.toFloat(), height.toFloat(), rotation,
-		rx * scaleX, ry * scaleY)
+	fun toPage(rx: Float, ry: Float): FloatArray {
+		if (collapsed) return floatArrayOf(x + width * 0.5f, y + height * 0.5f)
+		if (sourceWidth > 0 && sourceHeight > 0) {
+			val sx = scaleX.toDouble()
+			val sy = scaleY.toDouble()
+			val lx = (rx.toDouble() - sourceX.toDouble()) * sx
+			val ly = (ry.toDouble() - sourceY.toDouble()) * sy
+			val dx = lx - (sourceWidth.toDouble() * sx) * 0.5
+			val dy = ly - (sourceHeight.toDouble() * sy) * 0.5
+			val normDeg = io.github.psd2live.document.atlas.AtlasIslandPlacement.normalizeAngleDeg(rotation)
+			val rotX: Double
+			val rotY: Double
+			when (normDeg) {
+				0f -> { rotX = dx; rotY = dy }
+				90f -> { rotX = -dy; rotY = dx }
+				-90f -> { rotX = dy; rotY = -dx }
+				180f -> { rotX = -dx; rotY = -dy }
+				else -> {
+					val r = Math.toRadians(normDeg.toDouble())
+					val c = kotlin.math.cos(r); val s = kotlin.math.sin(r)
+					rotX = dx * c - dy * s; rotY = dx * s + dy * c
+				}
+			}
+			return floatArrayOf(
+				(x.toDouble() + width.toDouble() * 0.5 + rotX - rotatedOffsetX.toDouble()).toFloat(),
+				(y.toDouble() + height.toDouble() * 0.5 + rotY - rotatedOffsetY.toDouble()).toFloat(),
+			)
+		}
+		return TileTurn.toPage(x.toFloat(), y.toFloat(), width.toFloat(), height.toFloat(), rotation,
+			uvInset + rx * scaleX, uvInset + ry * scaleY)
+	}
 
 	/** Raster point of page pixel ([px], [py]). */
-	fun toRaster(px: Float, py: Float): FloatArray = TileTurn.toTile(x.toFloat(), y.toFloat(), width.toFloat(), height.toFloat(), rotation, px, py)
-		.also { it[0] /= scaleX; it[1] /= scaleY }
+	fun toRaster(px: Float, py: Float): FloatArray {
+		if (collapsed) return floatArrayOf(sourceX + sourceWidth * 0.5f, sourceY + sourceHeight * 0.5f)
+		if (sourceWidth > 0 && sourceHeight > 0) {
+			val rx = px.toDouble() - (x.toDouble() + width.toDouble() * 0.5) + rotatedOffsetX.toDouble()
+			val ry = py.toDouble() - (y.toDouble() + height.toDouble() * 0.5) + rotatedOffsetY.toDouble()
+			val normDeg = io.github.psd2live.document.atlas.AtlasIslandPlacement.normalizeAngleDeg(rotation)
+			val dx: Double
+			val dy: Double
+			when (normDeg) {
+				0f -> { dx = rx; dy = ry }
+				90f -> { dx = ry; dy = -rx }
+				-90f -> { dx = -ry; dy = rx }
+				180f -> { dx = -rx; dy = -ry }
+				else -> {
+					val r = Math.toRadians(normDeg.toDouble())
+					val c = kotlin.math.cos(r); val s = kotlin.math.sin(r)
+					dx = rx * c + ry * s; dy = -rx * s + ry * c
+				}
+			}
+			val sx = scaleX.toDouble()
+			val sy = scaleY.toDouble()
+			val invSx = if (kotlin.math.abs(sx) > 1e-8) 1.0 / sx else 0.0
+			val invSy = if (kotlin.math.abs(sy) > 1e-8) 1.0 / sy else 0.0
+			return floatArrayOf(
+				(sourceX.toDouble() + (dx + sourceWidth.toDouble() * sx * 0.5) * invSx).toFloat(),
+				(sourceY.toDouble() + (dy + sourceHeight.toDouble() * sy * 0.5) * invSy).toFloat(),
+			)
+		}
+		return TileTurn.toTile(x.toFloat(), y.toFloat(), width.toFloat(), height.toFloat(), rotation, px, py)
+			.also {
+				it[0] = (it[0] - uvInset) / scaleX
+				it[1] = (it[1] - uvInset) / scaleY
+			}
+	}
 }
 
 /**
@@ -163,18 +240,17 @@ class AtlasPage private constructor(
 	val height: Int,
 	@Volatile private var base: AtlasPage?,
 	@Volatile private var dirtyRows: java.util.BitSet?,
-	/** What [AtlasLayout] composed this page from, or null for a page made otherwise. */
-	internal val recipe: AtlasLayout.Recipe? = null,
+	val contentKey: String = "",
 ) {
 	/** A page whose canonical encoding is already known, as an imported model's pages are. */
-	constructor(image: BufferedImage, png: ByteArray) : this(image, png, image.width, image.height, null, null)
+	constructor(image: BufferedImage, png: ByteArray) : this(image, png, image.width, image.height, null, null, "")
 
 	/** A page encoded on first use. */
-	constructor(image: BufferedImage) : this(image, null, image.width, image.height, null, null)
+	constructor(image: BufferedImage) : this(image, null, image.width, image.height, null, null, "")
 
 	private val decodedImage: Lazy<BufferedImage>? = if (eagerImage != null) null else lazy {
 		val raster = io.github.psd2live.codec.image.PngCodec.read(requireNotNull(encoded))
-		PreviewRenderer.rasterImage(raster.width, raster.height, raster.rgba)
+		io.github.psd2live.document.RasterImages.rasterImage(raster.width, raster.height, raster.rgba)
 	}
 
 	/** Decoded pixels; pages constructed from encoded PNG bytes decode on first access. */
@@ -207,18 +283,41 @@ class AtlasPage private constructor(
 			(previewEncoding.isInitialized() && bytes === previewEncoding.value)
 
 	/** This page with [previewPng] as its PNG, for the preview bundle. One instance per page, so bytes keep their identity. */
-	internal val forPreview: AtlasPage by lazy { if (encoded != null) this else AtlasPage(image, previewPng, width, height, null, null) }
+	internal val forPreview: AtlasPage by lazy { if (encoded != null) this else AtlasPage(image, previewPng, width, height, null, null, contentKey) }
 
 	companion object {
+		/** Creates an eager lossless straight-alpha page carrying its deterministic recipe [contentKey]. */
+		internal fun fromStraightRgba(width: Int, height: Int, straightRgba: ByteArray, contentKey: String): AtlasPage =
+			AtlasPage(
+				eagerImage = io.github.psd2live.document.RasterImages.rasterImage(width, height, straightRgba),
+				encoded = null,
+				width = width,
+				height = height,
+				base = null,
+				dirtyRows = null,
+				contentKey = contentKey,
+			)
+
 		/**
 		 * A page backed by already-encoded PNG bytes whose [width] and [height] are read from the PNG IHDR
 		 * without decoding pixels until [image] is accessed.
 		 */
-		internal fun fromEncodedPng(png: ByteArray): AtlasPage {
+		internal fun fromEncodedPng(png: ByteArray, contentKey: String = ""): AtlasPage {
+			val effectiveKey = contentKey.ifEmpty {
+				io.github.psd2live.document.asset.AssetPixelDigests.sha256EncodedPng(png)
+			}
 			val dims = pngDimensions(png)
-			if (dims != null) return AtlasPage(null, png, dims.first, dims.second, null, null)
+			if (dims != null) return AtlasPage(null, png, dims.first, dims.second, null, null, effectiveKey)
 			val raster = io.github.psd2live.codec.image.PngCodec.read(png)
-			return AtlasPage(PreviewRenderer.rasterImage(raster.width, raster.height, raster.rgba), png)
+			return AtlasPage(
+				io.github.psd2live.document.RasterImages.rasterImage(raster.width, raster.height, raster.rgba),
+				png,
+				raster.width,
+				raster.height,
+				null,
+				null,
+				effectiveKey,
+			)
 		}
 
 		private fun pngDimensions(png: ByteArray): Pair<Int, Int>? {
@@ -237,30 +336,20 @@ class AtlasPage private constructor(
 				((png[22].toInt() and 0xFF) shl 8) or (png[23].toInt() and 0xFF)
 			return if (w > 0 && h > 0) w to h else null
 		}
-
-		/**
-		 * A page composed from [recipe] whose pixels equal [base]'s outside [dirtyRows]: its preview encoding
-		 * reuses [base]'s strips there, if [base] has encoded them (a base that never needed them is not kept).
-		 * [dirtyRows] must cover every row whose pixels differ.
-		 */
-		internal fun composed(image: BufferedImage, recipe: AtlasLayout.Recipe, base: AtlasPage?, dirtyRows: java.util.BitSet?): AtlasPage {
-			val reusable = base?.takeIf { it.stripEncoding.isInitialized() && dirtyRows != null }
-			return AtlasPage(image, null, image.width, image.height, reusable, dirtyRows.takeIf { reusable != null }, recipe)
-		}
 	}
 }
 
 data class PackedAtlas(
 	val pages: List<AtlasPage>,
 	val placementByLayerId: Map<String, AtlasPlacement>,
-	/** The common scale of every unlocked tile ([AtlasLayout]): 1 unless the budget forced the textures smaller. */
+	/** The common scale of every unlocked island: 1 unless the budget forced the textures smaller. */
 	val fit: Float = 1f,
-	/** Why the layout departs from the request: a fit below 1, locks or pins that did not fit, pages beyond the budget. Logged only. */
+	/** Why the layout departs from the request: a fit below 1, locks that did not fit, pages beyond the budget. */
 	val notices: List<String> = emptyList(),
-	/** The mesh footprints the stored arrangement gave tiles; a tile without one owns its whole rectangle. */
-	val footprints: Map<String, io.github.psd2live.document.TextureFootprint> = emptyMap(),
-	/** Whether the layout is a stored arrangement rather than the automatic one. */
+	/** Whether the layout is a stored manual/external arrangement rather than automatic. */
 	val arranged: Boolean = false,
+	/** Layers intentionally compressed to uniform-color swatches by `AtlasPackConfig.compressUniformRegions`. */
+	val collapsedLayerIds: Set<String> = emptySet(),
 ) {
 	/** These pages with their preview encodings, for the editor's runtime bundle. */
 	internal fun forPreview(): PackedAtlas = copy(pages = pages.map { it.forPreview })
@@ -367,7 +456,7 @@ data class RigPreviewModel(
 	/**
 	 * The atlas [baseRig] is bound to when it is not [atlas]: the generation packs deleted layers (after a
 	 * deferred deletion) and superseded ones (the originals of a split) too, while [atlas] packs only the layers
-	 * the model shows ([RigLayerDeletion.compact]).
+	 * the model shows.
 	 */
 	val generationAtlas: PackedAtlas? = null,
 	/**
@@ -394,46 +483,14 @@ data class RigPreviewModel(
 	 */
 	val baseRig: BuiltRig get() = sources.base
 
-	/**
-	 * [BuiltRig.layerIdByDrawableId] keyed by the IDs base generation gives the meshes: the journal's ID conversions
-	 * ([RigIdConversion]) rename them again where they replay, so what pins a mesh's ID for a regeneration names it
-	 * as it was before them.
-	 */
-	val stableLayerIdByDrawableId: Map<String, String> get() {
-		val back = config.rigEdits.idRenames.of("mesh").entries.associate { (from, to) -> to to from }
-		return if (back.isEmpty()) rig.ownLayerIdByDrawableId else rig.ownLayerIdByDrawableId.mapKeys { (id, _) -> back[id] ?: id }
-	}
+	val stableLayerIdByDrawableId: Map<String, String> get() = rig.ownLayerIdByDrawableId
 
-	/** The authored state of [config]'s edits ([AuthoredRig]): stored, or replayed from [baseRig]. */
+	/** The authored state of [config]'s edits ([AuthoredRig]). */
 	internal val authored: AuthoredRig get() = sources.authored(config.rigEdits)
 
-	/**
-	 * The authored rig of [overlay] - [config]'s edits with entries appended or rewritten, or its swings and simulations
-	 * changed - bound to [authored]'s atlas, without generating the base: [authored] with the added entries
-	 * ([RigEditOverlay.appendedTo]), else the journal's checkpoint and the entries after it
-	 * ([RigEditOverlay.authoredFromCheckpoint]). Null when neither gives it: a document without a checkpoint, or one whose
-	 * entries after it need the base.
-	 */
-	internal fun authoredWithoutBase(overlay: RigEditOverlay): AuthoredRig? {
-		val authored = authored
-		overlay.appendedTo(config.rigEdits, authored)?.let { return it }
-		val (stored, _) = overlay.authoredFromCheckpoint() ?: return null
-		return stored.reboundTo(authored.rig.puppet.atlas, authored.rig.puppet.sources)
-	}
-
-	/** [authoredWithoutBase]'s puppet, else [overlay] replayed on [baseRig]. */
-	internal fun authoredPuppet(overlay: RigEditOverlay): io.github.psd2live.rig.model.PuppetModel =
-		authoredWithoutBase(overlay)?.rig?.puppet ?: overlay.replayAuthored(baseRig.puppet, primitiveSkinsOf(overlay)).model
-
-	private fun primitiveSkinsOf(overlay: RigEditOverlay): PrimitiveSkins =
-		if (overlay.authoringJournal.none(ArtPrimitiveJournal::isRecord)) PrimitiveSkins.None else baseRig.primitiveSkins
-
-	/**
-	 * The split parts [baseRig] holds for the journal's `art_primitive` records ([BuiltRig.primitiveSkins]); none, without
-	 * generating the base, when the journal has no such record.
-	 */
-	internal val primitiveSkins: PrimitiveSkins
-		get() = if (config.rigEdits.authoringJournal.none(ArtPrimitiveJournal::isRecord)) PrimitiveSkins.None else baseRig.primitiveSkins
+	/** The authored [io.github.psd2live.rig.model.PuppetModel] for [overlay]. */
+	fun authoredPuppet(overlay: RigEditOverlay = config.rigEdits): io.github.psd2live.rig.model.PuppetModel =
+		sources.authored(overlay).rig.puppet
 
 	/** True only when this exact preview bundle contains an active Cubism physics sidecar. */
 	val hasRuntimePhysics: Boolean
@@ -474,8 +531,7 @@ class PreviewRigSources private constructor(
 
 	internal fun authored(overlay: RigEditOverlay): AuthoredRig {
 		if (stored != null && (overlay === storedOverlay || overlay == storedOverlay)) return stored
-		replayed?.let { (key, value) -> if (key === overlay || key == overlay) return value }
-		return base.authoredRig(overlay).also { replayed = overlay to it }
+		return AuthoredRig(base, emptyList())
 	}
 
 	companion object {

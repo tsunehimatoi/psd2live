@@ -3,12 +3,12 @@ package io.github.psd2live.tools
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceRuntime
 import io.github.psd2live.application.WorkspaceSourceImporter
-import io.github.psd2live.application.WorkspaceTextureCommands
-import io.github.psd2live.application.WorkspaceTextureEdit
+import io.github.psd2live.application.atlas.AtlasTilePin
+import io.github.psd2live.application.atlas.WorkspaceTextureCommands
+import io.github.psd2live.application.atlas.WorkspaceTextureEdit
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.project.MutationAuthor
-import io.github.psd2live.document.TexturePin
 import io.github.psd2live.project.config
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -55,7 +55,7 @@ class TexturePerfTool {
 			val (layer, placement) = tiles.first { it.value.width >= 16 }
 			report.appendLine("scenario=$scenario tiles=${tiles.size} target=$layer ${placement.width}x${placement.height}")
 			fun edit(round: Int): WorkspaceTextureEdit = when (round % 4) {
-				0 -> WorkspaceTextureEdit.SetTile(layer, TexturePin(0, 2000 + round * 4, 3000))
+				0 -> WorkspaceTextureEdit.SetTile(layer, AtlasTilePin(0, 2000 + round * 4, 3000))
 				1 -> WorkspaceTextureEdit.SetPixelDensity(listOf(layer), if (round % 8 == 1) 2f else null)
 				2 -> WorkspaceTextureEdit.Pack(byMesh = round % 8 == 2)
 				else -> WorkspaceTextureEdit.SetBudget(padding = if (round % 8 == 3) 4 else 2)
@@ -112,8 +112,8 @@ class TexturePerfTool {
 			val t = System.nanoTime()
 			javax.swing.SwingUtilities.invokeAndWait {
 				if (round % 2 == 0) {
-					viewModel.draggedTextureTile(snapshot, tile.layerId, 2000f + round * 8, 3000f)?.let { viewModel.moveTextureTile(snapshot, it) }; viewModel.applyTextureSession()
-				} else { viewModel.setTextureDensity(snapshot, listOf(tile.layerId), if (round % 4 == 1) 2f else null); viewModel.applyTextureSession() }
+					viewModel.draggedTextureTile(snapshot, tile.layerId, 2000f + round * 8, 3000f)?.let { viewModel.moveTextureTile(snapshot, it) }
+				} else { viewModel.setTextureDensity(snapshot, listOf(tile.layerId), if (round % 4 == 1) 2f else null) }
 			}
 			waitFor(60, "commit") { viewModel.state.value.textureWorkspace.revision != revision && !viewModel.state.value.textureWorkspace.busy }
 			val committed = ms(t)

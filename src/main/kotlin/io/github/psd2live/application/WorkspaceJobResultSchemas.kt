@@ -1,6 +1,7 @@
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*
+import io.github.psd2live.application.atlas.WorkspaceTextureSchemas
 
 /** Background operations publish and execute the same terminal business contract. */
 internal object WorkspaceJobResultSchemas {
@@ -83,7 +84,6 @@ internal object WorkspaceJobResultSchemas {
         put("source_split_curves", split)
         put(WorkspaceStructureMeshEdits.OP, requireNotNull(WorkspaceAuthoringResultSchemas.forOperation(WorkspaceStructureMeshEdits.OP)))
         put("preview_pose", requireNotNull(WorkspaceAuthoringResultSchemas.forOperation("preview_pose")))
-        put("paint_session_commit", WorkspacePaintSessionSchemas.commit)
         put(AUDIO_LIP_SYNC_BAKE, WorkspaceMotionBakeOperations.result)
         put("swing_preview", WorkspaceSwingSessionSchemas.result)
         put("swing_preview_commit", WorkspaceSwingSessionSchemas.result)

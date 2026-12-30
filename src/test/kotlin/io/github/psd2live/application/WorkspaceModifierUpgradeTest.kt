@@ -16,7 +16,7 @@ import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.document.RigParameterEdit
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.SyntheticProject
 import io.github.psd2live.project.WorkspaceCreateParameterRequest
@@ -60,10 +60,6 @@ class WorkspaceModifierUpgradeTest {
                 atlasSize = 64,
                 meshSpacing = 8,
                 rigEdits = RigEditOverlay(
-                    parameterEdits = listOf(
-                        RigParameterEdit("ParamInput", "Input", -1f, 1f, 0f, created = true),
-                        RigParameterEdit("ParamOutput", "Output", -1f, 1f, 0f, created = true),
-                    ),
                     modifierStack = RigModifierStack().toJson(),
                 ),
             )
@@ -79,6 +75,27 @@ class WorkspaceModifierUpgradeTest {
         val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) }, rebuildFrom = { doc, previous -> builder.build(doc, previous) })
         runtime.install(runtime.state.value.state, "project", document, model)
         return Fixture(runtime, builder, target)
+    }
+
+    private fun seedParamsStack(target: ModifierTarget): RigModifierStack {
+        val paramCmd = buildJsonObject {
+            put("op", "structure")
+            put("edits", kotlinx.serialization.json.buildJsonArray {
+                for ((id, name) in listOf("ParamInput" to "Input", "ParamOutput" to "Output")) {
+                    add(buildJsonObject {
+                        put("action", "create"); put("kind", "parameter")
+                        put("id", id); put("name", name)
+                        put("min", -1f); put("max", 1f); put("default", 0f)
+                        put("parameter_kind", "NORMAL"); put("repeat", false)
+                    })
+                }
+            })
+        }
+        return io.github.psd2live.core.modifier.ModifierAuthorEdits.insert(
+            RigModifierStack(),
+            listOf(target),
+            id = "seed_params",
+        ).withOverrides("seed_params", listOf(paramCmd))
     }
 
     private fun outdatedStack(target: ModifierTarget): Triple<RigModifierStack, ModifierPluginReference, ModifierPluginReference> {
@@ -98,7 +115,7 @@ class WorkspaceModifierUpgradeTest {
             inputs = listOf(PhysicsInput("ParamInput")),
             outputs = listOf(PhysicsOutput("ParamOutput")),
         )
-        val stack = RigModifierStack()
+        val stack = seedParamsStack(target)
             .add("motion", 1, listOf(target), MotionClips.toJson(clip), id = "m1", plugin = oldMotion)
             .add("physics", 1, listOf(target), physics.toJson(), id = "m2", plugin = oldPhysics)
         return Triple(stack, latestMotion, latestPhysics)
@@ -175,8 +192,8 @@ class WorkspaceModifierUpgradeTest {
     fun singleUpgradeTargetVersionAndNoOpWhenAlreadyLatest(): Unit = runBlocking {
         val f = fixture()
         val (initialStack, latestMotion, latestPhysics) = outdatedStack(f.target)
-        val oldMotion = initialStack.instances[0].plugin!!
-        val oldPhysics = initialStack.instances[1].plugin!!
+        val oldMotion = initialStack.instances.first { it.id == "m1" }.plugin!!
+        val oldPhysics = initialStack.instances.first { it.id == "m2" }.plugin!!
         val doc = f.now.document.copy(rigEdits = f.now.document.rigEdits.copy(modifierStack = initialStack.toJson()))
         f.runtime.install(f.now.state, "upgrade-single", doc, f.builder.build(doc))
 
@@ -224,8 +241,8 @@ class WorkspaceModifierUpgradeTest {
     fun upgradeAllIsAtomicAndReversibleViaUndoRedo(): Unit = runBlocking {
         val f = fixture()
         val (initialStack, latestMotion, latestPhysics) = outdatedStack(f.target)
-        val oldMotion = initialStack.instances[0].plugin!!
-        val oldPhysics = initialStack.instances[1].plugin!!
+        val oldMotion = initialStack.instances.first { it.id == "m1" }.plugin!!
+        val oldPhysics = initialStack.instances.first { it.id == "m2" }.plugin!!
         val doc = f.now.document.copy(rigEdits = f.now.document.rigEdits.copy(modifierStack = initialStack.toJson()))
         f.runtime.install(f.now.state, "upgrade-all", doc, f.builder.build(doc))
 
@@ -320,9 +337,11 @@ class WorkspaceModifierUpgradeTest {
                 .getValue("id") as JsonPrimitive).content
             val target = ModifierTarget("mesh", meshId)
             val (initialStack, latestMotion, latestPhysics) = outdatedStack(target)
-            val oldMotion = initialStack.instances[0].plugin!!
-            val oldPhysics = initialStack.instances[1].plugin!!
+            val oldMotion = initialStack.instances.first { it.id == "m1" }.plugin!!
+            val oldPhysics = initialStack.instances.first { it.id == "m2" }.plugin!!
 
+            val m1Config = initialStack.instances.first { it.id == "m1" }.config
+            val m2Config = initialStack.instances.first { it.id == "m2" }.config
             val added = host.applyDocumentEdits(
                 state = state,
                 summary = "Add test modifiers",
@@ -332,7 +351,7 @@ class WorkspaceModifierUpgradeTest {
                         buildJsonObject {
                             put("id", "upg-m1")
                             put("type", "motion")
-                            put("config", initialStack.instances[0].config)
+                            put("config", m1Config)
                             put("targets", kotlinx.serialization.json.JsonArray(listOf(buildJsonObject {
                                 put("kind", "mesh"); put("id", meshId)
                             })))
@@ -343,7 +362,7 @@ class WorkspaceModifierUpgradeTest {
                         buildJsonObject {
                             put("id", "upg-m2")
                             put("type", "physics")
-                            put("config", initialStack.instances[1].config)
+                            put("config", m2Config)
                             put("targets", kotlinx.serialization.json.JsonArray(listOf(buildJsonObject {
                                 put("kind", "mesh"); put("id", meshId)
                             })))
@@ -437,9 +456,11 @@ class WorkspaceModifierUpgradeTest {
             inputs = listOf(PhysicsInput("NonExistentParam")),
             outputs = listOf(PhysicsOutput("ParamOutput")),
         )
-        val mixedStack = RigModifierStack()
-            .add("motion", 1, listOf(f.target), initialStack.instances[0].config, id = "m1", plugin = initialStack.instances[0].plugin)
-            .add("physics", 1, listOf(f.target), brokenPhysics.toJson(), id = "m2", plugin = initialStack.instances[1].plugin)
+        val m1 = initialStack.instances.first { it.id == "m1" }
+        val m2 = initialStack.instances.first { it.id == "m2" }
+        val mixedStack = seedParamsStack(f.target)
+            .add("motion", 1, listOf(f.target), m1.config, id = "m1", plugin = m1.plugin)
+            .add("physics", 1, listOf(f.target), brokenPhysics.toJson(), id = "m2", plugin = m2.plugin)
         val doc = f.now.document.copy(rigEdits = f.now.document.rigEdits.copy(modifierStack = mixedStack.toJson()))
         f.runtime.install(f.now.state, "upgrade-mixed", doc, f.builder.build(doc))
 
@@ -469,7 +490,7 @@ class WorkspaceModifierUpgradeTest {
         // Undo restores the original stack cleanly
         f.runtime.checkout(f.now.projectId, f.now.state, beforeHead)
         val restored = RigModifierStack.fromJson(requireNotNull(f.now.document.rigEdits.modifierStack))
-        assertEquals(2, restored.instances.size)
+        assertEquals(initialStack.instances.size, restored.instances.size)
         assertEquals(missingRef, restored.instances.first { it.id == "m1" }.plugin)
     }
 
@@ -477,7 +498,7 @@ class WorkspaceModifierUpgradeTest {
     fun upstreamUpgradePreservesDownstreamManualBakeSimulation(): Unit = runBlocking {
         val f = fixture()
         val (initialStack, latestMotion, _) = outdatedStack(f.target)
-        val motionInst = initialStack.instances[0]
+        val motionInst = initialStack.instances.first { it.id == "m1" }
         val simEdit = io.github.psd2live.algorithms.simulation.RigSimEdit(
             id = "cloth_sim",
             name = "Cloth",
@@ -486,7 +507,7 @@ class WorkspaceModifierUpgradeTest {
             inputs = listOf(PhysicsInput("ParamInput")),
             autoBake = true,
         )
-        val baseStack = RigModifierStack()
+        val baseStack = seedParamsStack(f.target)
             .add("motion", 1, listOf(f.target), motionInst.config, id = "m1", plugin = latestMotion)
             .add("simulation", 1, listOf(f.target), simEdit.toJson(), id = "sim1")
         val docWithSim = f.now.document.copy(rigEdits = f.now.document.rigEdits.copy(modifierStack = baseStack.toJson()))

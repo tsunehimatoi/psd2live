@@ -3,10 +3,9 @@ package io.github.psd2live.core.sim
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.ClassifiedLayer
 import io.github.psd2live.core.PipelineAnalysis
-import io.github.psd2live.core.RigAuthoringJournal
+import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.document.SemanticTag
-import io.github.psd2live.core.VertexGroupJournal
 import io.github.psd2live.i18n.tr
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.LayerRaster
@@ -249,7 +248,12 @@ object ModelPresets {
         return PresetWeights(pin)
     }
 
-    class Applied(val overlay: RigEditOverlay, val simulationIds: List<String>, val garments: Map<String, JsonObject>) {
+    class Applied(
+        val overlay: RigEditOverlay,
+        val simulationIds: List<String>,
+        val garments: Map<String, JsonObject>,
+        val weightCommands: List<JsonObject> = emptyList(),
+    ) {
         fun toJson() = buildJsonObject {
             putJsonArray("simulations") { simulationIds.forEach { add(it) } }
             if (garments.isNotEmpty()) putJsonObject("garments") { garments.forEach { (mesh, garment) -> put(mesh, garment) } }
@@ -364,7 +368,7 @@ object ModelPresets {
                 writer.nameWrittenGroups()
             }
         }
-        return Applied(writer.overlay, writer.simulationIds.toList(), garments)
+        return Applied(writer.overlay, writer.simulationIds.toList(), garments, writer.weightCommands.toList())
     }
 
     /** Cloth on a limb or legs bends and bunches less and keeps closer to its drawn shape than a skirt or coat. */
@@ -396,6 +400,7 @@ object ModelPresets {
     /** Journals groups and puts simulations, keeping the model the next command lands on in step. */
     private class Writer(var overlay: RigEditOverlay, var model: PuppetModel, val canvas: Map<String, FloatArray>) {
         val simulationIds = LinkedHashSet<String>()
+        val weightCommands = ArrayList<JsonObject>()
         /** Per simulation, the group name used for each kind written to its meshes. */
         private val written = LinkedHashMap<String, MutableMap<VertexGroupKind, String>>()
 
@@ -403,11 +408,9 @@ object ModelPresets {
             val named = simulation?.let { id -> overlay.simEdits.firstOrNull { it.id == id }?.groups }.orEmpty()
             for ((kind, values) in weights.groups()) {
                 val name = named[SimVertexGroupKind.valueOf(kind.name)] ?: GROUP_NAMES.getValue(kind)
-                val command = VertexGroupJournal.encode(VertexGroup(name, drawable.id, kind, FloatArray(values.size) { values[it].coerceIn(0f, 1f) }))
-                if (!VertexGroupJournal.isNoOp(model, command)) {
-                    overlay = overlay.copy(authoringJournal = overlay.authoringJournal + command)
-                    model = RigAuthoringJournal.apply(model, command)
-                }
+                val command = SceneCommandApplier.encodeVertexGroup(VertexGroup(name, drawable.id, kind, FloatArray(values.size) { values[it].coerceIn(0f, 1f) }))
+                model = SceneCommandApplier.apply(model, command)
+                weightCommands += command
                 if (simulation != null) written.getOrPut(simulation) { LinkedHashMap() }[kind] = name
             }
         }

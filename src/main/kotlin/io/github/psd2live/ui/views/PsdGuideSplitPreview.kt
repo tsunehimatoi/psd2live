@@ -55,7 +55,7 @@ import androidx.compose.ui.unit.dp
 import io.github.psd2live.application.WorkspacePartitionEdits
 import io.github.psd2live.application.WorkspacePsdGuide
 import io.github.psd2live.document.Bounds
-import io.github.psd2live.core.Cmo3ModelImport
+import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.core.LayerTags
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.document.Side

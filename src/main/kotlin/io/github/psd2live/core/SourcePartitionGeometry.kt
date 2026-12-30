@@ -87,7 +87,7 @@ internal object SourcePartitionGeometry {
     }
 
     private fun validate(mesh: DrawableMesh, canvas: FloatArray) {
-        RasterMeshJournal.validateMesh(mesh)
+        io.github.psd2live.core.scene.SceneMutations.validateMesh(mesh)
         require(canvas.size == mesh.positions.size && canvas.all(Float::isFinite)) { "Invalid partition texture coordinates" }
     }
 
@@ -156,7 +156,7 @@ internal object SourcePartitionGeometry {
         fun finish(): Piece {
             require(indices.isNotEmpty()) { "Each source partition must intersect the existing mesh" }
             val mesh = DrawableMesh(positions.toFloatArray(), uvs.toFloatArray(), indices.toIntArray())
-            RasterMeshJournal.validateMesh(mesh)
+            io.github.psd2live.core.scene.SceneMutations.validateMesh(mesh)
             return Piece(mesh, sources.toList(), oldToNew.copyOf())
         }
     }

@@ -7,17 +7,32 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.application.ImageLayerInsertion
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.ui.CreatePlacementKind
 import io.github.psd2live.ui.CreateRelation
-import io.github.psd2live.ui.components.*
+import io.github.psd2live.ui.components.CompactButton
+import io.github.psd2live.ui.components.GridIcon
+import io.github.psd2live.ui.components.IconCollapseBranch
+import io.github.psd2live.ui.components.IconContextualWarp
+import io.github.psd2live.ui.components.IconExpandBranch
+import io.github.psd2live.ui.components.IconRotationDeformer
+import io.github.psd2live.ui.components.IconSelectionBounds
+import io.github.psd2live.ui.components.IconTrash
+import io.github.psd2live.ui.components.IconWarpDeformer
+import io.github.psd2live.ui.components.ModalDialogFrame
+import io.github.psd2live.ui.components.Text
+import io.github.psd2live.ui.components.copySheets
+import io.github.psd2live.ui.components.cutScissors
+import io.github.psd2live.ui.components.pasteBoard
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.ShortcutAction
+import io.github.psd2live.ui.theme.LocalToolColors
+import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.utils.NativeFilePicker
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
 import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.tooloptions.GlidingColumn
-import io.github.psd2live.rig.model.Deformer
 
 /** Deformer actions use the same menu rows and gliding highlight as meshes and references. */
 @Composable
@@ -60,6 +75,8 @@ internal fun DeformerMenu(
     add(false) { FloatingMenuSection(tr("objectOps.section")) }
     add { FloatingMenuRow(tr("objectOps.copy"), { close(); viewModel.copyObjects(listOf(self)) },
         trailing = state.keymap.labelFor(ShortcutAction.COPY), icon = { GridIcon(Modifier.size(12.dp), it) { copySheets() } }) }
+    add(highlight = editable) { FloatingMenuRow(tr("objectOps.cut"), { close(); viewModel.cutObjects(listOf(self)) },
+        enabled = editable, trailing = state.keymap.labelFor(ShortcutAction.CUT), icon = { GridIcon(Modifier.size(12.dp), it) { cutScissors() } }) }
     val canPaste = editable && viewModel.hasObjectClipboard()
     add(highlight = canPaste) { FloatingMenuRow(tr("objectOps.pasteInto"), { close(); viewModel.pasteObjects(parent = self) },
         enabled = canPaste, icon = { GridIcon(Modifier.size(12.dp), it) { pasteBoard() } }) }
@@ -68,25 +85,82 @@ internal fun DeformerMenu(
         icon = { IconExpandBranch(Modifier.size(12.dp), it) }) }
     add { FloatingMenuRow(tr("canvas.hierarchy.collapseBranch"), { close(); collapseBranch() },
         icon = { IconCollapseBranch(Modifier.size(12.dp), it) }) }
-    // The row's name may be one link of a collapsed chain: say whether each delete removes that link or the chain.
-    for (row in deformerDeleteRows(chainIds, deformer.id.raw)) {
-        add(highlight = editable, danger = true) { FloatingMenuRow(
-            if (row.count > 0) tr(row.labelKey, row.count) else tr(row.labelKey),
-            { close(); viewModel.deleteDeformers(row.idsInnermostFirst) }, enabled = editable, danger = true,
-            icon = { IconTrash(Modifier.size(12.dp), it) }) }
+
+    val hasChildren = viewModel.deformerHasChildren(deformer.id.raw) || chainIds.any { viewModel.deformerHasChildren(it) }
+    for (row in deformerDeleteRows(chainIds, deformer.id.raw, hasChildren)) {
+        add(highlight = editable, danger = true) {
+            FloatingMenuRow(
+                label = if (row.count > 0) tr(row.labelKey, row.count) else tr(row.labelKey),
+                onClick = { close(); viewModel.deleteDeformers(row.idsInnermostFirst, deleteSubtree = row.deleteSubtree) },
+                enabled = editable,
+                danger = true,
+                icon = { IconTrash(Modifier.size(12.dp), it) },
+            )
+        }
     }
-    GlidingColumn(Modifier.width(236.dp), rows.size, { rows[it].first }, dangers = { rows[it].second }) { rows[it].third() }
+    GlidingColumn(Modifier.width(248.dp), rows.size, { rows[it].first }, dangers = { rows[it].second }) { rows[it].third() }
 }
 
-/** One delete row of the deformer menu: the whole chain, or just the link the menu is about. */
-internal data class DeformerDeleteRow(val labelKey: String, val count: Int, val idsInnermostFirst: List<String>)
+/** One delete row of the deformer menu: unwrap only (keep children) or delete entire subtree. */
+internal data class DeformerDeleteRow(
+    val labelKey: String,
+    val count: Int,
+    val idsInnermostFirst: List<String>,
+    val deleteSubtree: Boolean = false,
+)
 
 /**
- * The delete rows for a collapsed chain. A single-deformer chain keeps the one "delete" row; a chain names the
- * difference between removing the right-clicked link and removing every link, so the title and the action agree.
+ * The delete rows for a deformer or compacted chain.
+ * Explicitly separates "Delete deformer only (keep children)" from "Delete entire subtree" when children exist.
  */
-internal fun deformerDeleteRows(chainIds: List<String>, focusedId: String): List<DeformerDeleteRow> =
-    if (chainIds.size > 1) listOf(
-        DeformerDeleteRow("canvas.hierarchy.deleteDeformerCurrent", 0, listOf(focusedId)),
-        DeformerDeleteRow("canvas.hierarchy.deleteDeformerChain", chainIds.size, chainIds.asReversed()),
-    ) else listOf(DeformerDeleteRow("canvas.hierarchy.deleteDeformer", 0, chainIds.asReversed()))
+internal fun deformerDeleteRows(
+    chainIds: List<String>,
+    focusedId: String,
+    hasChildren: Boolean = false,
+): List<DeformerDeleteRow> = buildList {
+    if (chainIds.size > 1) {
+        add(DeformerDeleteRow("canvas.hierarchy.deleteDeformerCurrent", 0, listOf(focusedId), deleteSubtree = false))
+        add(DeformerDeleteRow("canvas.hierarchy.deleteDeformerChain", chainIds.size, chainIds.asReversed(), deleteSubtree = false))
+        if (hasChildren) {
+            add(DeformerDeleteRow("canvas.hierarchy.deleteDeformerSubtree", 0, listOf(focusedId), deleteSubtree = true))
+        }
+    } else if (hasChildren) {
+        add(DeformerDeleteRow("canvas.hierarchy.deleteDeformerOnly", 0, chainIds.asReversed(), deleteSubtree = false))
+        add(DeformerDeleteRow("canvas.hierarchy.deleteDeformerSubtree", 0, chainIds.asReversed(), deleteSubtree = true))
+    } else {
+        add(DeformerDeleteRow("canvas.hierarchy.deleteDeformer", 0, chainIds.asReversed(), deleteSubtree = false))
+    }
+}
+
+/**
+ * Explicit delete-mode dialog for Deformers ("Delete deformer only (keep children)" vs "Delete entire subtree")
+ * and Parts ("Ungroup (keep children)" vs "Delete entire subtree") when pressing `Del` in the hierarchy tree.
+ */
+@Composable
+internal fun HierarchyDeleteModeDialog(
+    targetName: String,
+    isPart: Boolean,
+    onDismiss: () -> Unit,
+    onDeleteShellOnly: () -> Unit,
+    onDeleteSubtree: () -> Unit,
+) {
+    val colors = LocalToolColors.current
+    val typography = LocalToolTypography.current
+    val title = tr(if (isPart) "canvas.hierarchy.deletePartDialogTitle" else "canvas.hierarchy.deleteDeformerDialogTitle")
+    val body = tr(if (isPart) "canvas.hierarchy.deletePartDialogBody" else "canvas.hierarchy.deleteDeformerDialogBody", targetName)
+    val keepChildrenLabel = tr(if (isPart) "canvas.hierarchy.ungroupPartKeepChildren" else "canvas.hierarchy.deleteDeformerOnly")
+    val subtreeLabel = tr(if (isPart) "canvas.hierarchy.deletePartSubtree" else "canvas.hierarchy.deleteDeformerSubtree")
+
+    ModalDialogFrame(
+        title = title,
+        onDismiss = onDismiss,
+        width = 400.dp,
+        footer = {
+            CompactButton(tr("action.cancel"), onClick = onDismiss)
+            CompactButton(keepChildrenLabel, onClick = onDeleteShellOnly)
+            CompactButton(subtreeLabel, onClick = onDeleteSubtree, isPrimary = true)
+        },
+    ) {
+        Text(body, style = typography.body, color = colors.textPrimary)
+    }
+}

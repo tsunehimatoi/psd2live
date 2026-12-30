@@ -1,7 +1,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.core.recipe.of
-import io.github.psd2live.document.RecipeSubject
+import io.github.psd2live.document.settings.RecipeSubject
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.algorithms.swing.*
@@ -49,8 +49,8 @@ object PhysicsGenerator {
 			 * chains move that hair.
 			 */
 			fun present(analysis: PipelineAnalysis?, config: PipelineConfig): Presets {
-				val chains = config.recipe.base("hair") === io.github.psd2live.document.RigModules.HAIR_CHAINS
-				val m = io.github.psd2live.document.RigModules
+				val chains = config.recipe.base("hair") === io.github.psd2live.document.settings.RigModules.HAIR_CHAINS
+				val m = io.github.psd2live.document.settings.RigModules
 				// Toggles and switches nudge the chains as they flip (`expression.toggles`).
 				val impulses = if (analysis == null || !m.builds(m.EXPRESSION_TOGGLES, config, RecipeSubject.of(analysis))) emptyList()
 					else analysis.layers.mapNotNull { layer ->

@@ -20,7 +20,7 @@ internal object RotationCorrections {
                 absolute: Boolean = false): JsonObject {
         val keyed = GeneratedOverrides.withGeometryKeys(model, "rotation", id, key)
         val base = requireNotNull(cell(keyed, id, key)) { "Rotation has no editable keyform" }
-        val edited = RigAuthoringJournal.apply(keyed, command)
+        val edited = io.github.psd2live.core.scene.SceneCommandApplier.apply(keyed, command)
         val result = requireNotNull(cell(edited, id, key))
         return buildJsonObject {
             put("op", GeneratedOverrides.OP); put("generator", generator); put("target", "rotation:$id")

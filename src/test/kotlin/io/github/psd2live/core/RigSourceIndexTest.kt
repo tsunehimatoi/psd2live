@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.document.*
 import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.core.modifier.RigModifierSource
@@ -22,7 +23,7 @@ class RigSourceIndexTest {
         val document = Characters.head(physics = false)
         val config = document.rawConfig()
         val analysis = CharacterAnalyzer.analyze(document.source, config)
-        val atlas = AtlasLayout.pack(analysis.layers, config)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
         val base = RigIrMapper.fromIr(RigIR(Canvas(1f, 1f), emptyList()))
         var reads = 0
         val counted = object : AbstractList<ClassifiedLayer>() {
@@ -52,7 +53,7 @@ class RigSourceIndexTest {
         val document = Characters.head(physics = false)
         val config = document.rawConfig()
         val analysis = CharacterAnalyzer.analyze(document.source, config)
-        val atlas = AtlasLayout.pack(analysis.layers, config)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
         val base = RigIrMapper.fromIr(RigIR(Canvas(1f, 1f), emptyList()))
         val face = analysis.layers.first { it.semantic.tag == SemanticTag.FACE }
         val replacement = face.copy(semantic = face.semantic.copy(tag = SemanticTag.FACE_DETAIL))
@@ -82,7 +83,7 @@ class RigSourceIndexTest {
         val document = Characters.head(physics = false)
         val config = document.rawConfig()
         val analysis = CharacterAnalyzer.analyze(document.source, config)
-        val atlas = AtlasLayout.pack(analysis.layers, config)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
         val base = RigIrMapper.fromIr(RigIR(Canvas(1f, 1f), emptyList()))
         val layersByMesh = analysis.layers.associate { it.source.id.raw to it.source.id.raw }
         val targets = layersByMesh.keys.map { ModifierTarget("mesh", it) }

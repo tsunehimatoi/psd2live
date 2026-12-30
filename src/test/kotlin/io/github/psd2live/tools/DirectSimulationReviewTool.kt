@@ -118,7 +118,7 @@ class DirectSimulationReviewTool {
         assertEquals(bake, persisted)
         out.resolve("bake-summary.json").writeText(bake.summary().toString())
         val overlay = SimAuthoring.withBake(part.overlay, part.edit.id, persisted)
-        val rig = preview.rig.copy(puppet = overlay.applyTo(part.base, part.skins))
+        val rig = preview.rig.copy(puppet = io.github.psd2live.core.DocumentGenerators.generate(part.base, overlay))
         val config = preview.config.copy(rigEdits = overlay, generatePhysics = true)
         val expected = SimGenerator.physicsRules(listOf(part.edit.copy(bake = persisted)), rig.puppet.parameters.mapTo(hashSetOf()) { it.id.raw })
         val (bundle, _) = pipeline.buildRuntimeBundle(part.name, preview.analysis, preview.atlas, rig, config, validate = true, preview = false)

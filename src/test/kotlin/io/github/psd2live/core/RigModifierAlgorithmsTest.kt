@@ -8,6 +8,7 @@ import io.github.psd2live.algorithms.physics.PhysicsOutput
 import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.core.sim.*
 import io.github.psd2live.format.model.*
 import io.github.psd2live.format.model.Parameter as IrParameter
@@ -49,7 +50,7 @@ class RigModifierAlgorithmsTest {
         val generated = applyWeights(model)
         assertTrue(model.vertexGroups.isEmpty())
         assertContentEquals(floatArrayOf(1f, 0.5f, 0f), generated.vertexGroups.single().weights)
-        val edited = RigAuthoringJournal.apply(generated, JsonObject(command + ("weights" to JsonArray(List(3) { JsonPrimitive(0.7f) }))))
+        val edited = SceneCommandApplier.apply(generated, JsonObject(command + ("weights" to JsonArray(List(3) { JsonPrimitive(0.7f) }))))
         assertContentEquals(FloatArray(3) { 0.7f }, applyWeights(edited).vertexGroups.single().weights)
         assertEquals(generated, applyWeights(generated))
     }

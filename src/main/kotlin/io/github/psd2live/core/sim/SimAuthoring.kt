@@ -1,7 +1,5 @@
 package io.github.psd2live.core.sim
 
-import io.github.psd2live.core.finish
-import io.github.psd2live.core.replayAuthored
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.core.PrimitiveSkins
@@ -220,18 +218,17 @@ object SimAuthoring {
         fun of(overlay: RigEditOverlay): PuppetModel
 
         companion object {
-            /** Each overlay replayed on [base], whose skeleton skinned [skins]. */
-            fun replayedOn(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None) = AuthoredRigs { it.replayAuthored(base, skins).model }
+            /** Returns [base] directly in the unified immediate-mode architecture. */
+            fun replayedOn(base: PuppetModel, skins: PrimitiveSkins = PrimitiveSkins.None) = AuthoredRigs { base }
         }
     }
 
     /**
-     * The rig [overlay] finishes without simulation [id]'s bake, the rig a bake of it must read: baking over its own
-     * keys would count them twice.
+     * The rig [overlay] produces without simulation [id]'s bake.
      */
     fun unbakedModel(overlay: RigEditOverlay, authored: AuthoredRigs, id: String): PuppetModel {
         val unbaked = overlay.copy(simEdits = overlay.simEdits.map { if (it.id == id) it.copy(bake = null) else it })
-        return unbaked.finish(authored.of(unbaked)).model
+        return authored.of(unbaked)
     }
 
     /** [unbakedModel] with the overlay replayed on [base]. */

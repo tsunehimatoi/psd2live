@@ -4,7 +4,6 @@ import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.core.applyTo
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.document.SemanticTag
-import io.github.psd2live.core.VertexGroupJournal
 import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.core.sim.SimAuthoring
 import io.github.psd2live.core.sim.SimBaker
@@ -37,11 +36,12 @@ class SimBakeProfileTool {
 		val ys = (1 until world.size step 2).map { world[it] }
 		val top = ys.max(); val bottom = ys.min()
 		val pin = VertexGroup("pin", back.id, VertexGroupKind.PIN, FloatArray(world.size / 2) { if (world[it * 2 + 1] > top - (top - bottom) * 0.1f) 1f else 0f })
-		val overlay = initial.config.rigEdits.copy(authoringJournal = initial.config.rigEdits.authoringJournal + VertexGroupJournal.encode(pin))
-		val grouped = overlay.applyTo(initial.baseRig.puppet)
+		val baseWithPin = initial.baseRig.puppet.copy(vertexGroups = initial.baseRig.puppet.vertexGroups + pin)
+		val overlay = initial.config.rigEdits
+		val grouped = io.github.psd2live.core.DocumentGenerators.generate(baseWithPin, overlay)
 		val o = SimAuthoring.put(overlay, grouped, RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw), modes = 2, keys = 5, exaggeration = 1f,
 			inputs = RigSimEdit.defaultInputs(grouped.parameters.mapTo(HashSet()) { p -> p.id.raw }, SimKind.HAIR)))
-		val model = SimAuthoring.unbakedModel(o, initial.baseRig.puppet, "back")
+		val model = SimAuthoring.unbakedModel(o, baseWithPin, "back")
 		val edit = o.simEdits.single()
 		println("sim-profile: vertices ${world.size / 2}, drawables ${model.drawables.size}, inputs ${edit.inputs.map { it.parameter }}")
 

@@ -13,6 +13,12 @@ import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.*
+import io.github.psd2live.document.settings.BaseChoice
+import io.github.psd2live.document.settings.ModuleChoice
+import io.github.psd2live.document.settings.RigModule
+import io.github.psd2live.document.settings.RigModules
+import io.github.psd2live.document.settings.RigRecipe
+import io.github.psd2live.document.settings.RigTuning
 
 /** Immutable source inputs captured with the candidate, never the editor's current selection or a previous output. */
 internal class RigModifierSource(
@@ -32,6 +38,9 @@ internal class RigModifierSource(
             analysis, config, layersByMesh, meshCache,
         )
     }
+    private val materialBaseBounds by lazy {
+        io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.meshWorldBounds(RigIrMapper.toIr(materialBase))
+    }
     private val stageProjections = io.github.psd2live.util.IdentityWeakCache<RigIR, RigModifierSource>()
     private val rawDefinitionsByKey: Map<Pair<String, Int>, RigModifierDefinition> by lazy {
         RigSourceModifiers.rawDefinitions(this).associateBy { it.type to it.version }
@@ -46,8 +55,11 @@ internal class RigModifierSource(
         val baseline = config.rigEdits.landmarks ?: initialLandmarks
         val effectiveIr = if (stageIr.authoring.landmarks != null) stageIr
             else stageIr.copy(authoring = stageIr.authoring.copy(landmarks = baseline))
+        val unmodifiedBounds = if (stageIr.authoring.landmarks == null || stageIr.authoring.landmarks == baseline) {
+            materialBaseBounds
+        } else emptyMap()
         val projectedAnalysis = io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.projectOntoAnalysis(
-            analysis, effectiveIr, layersByMesh, baseline,
+            analysis, effectiveIr, layersByMesh, baseline, unmodifiedBounds,
         )
         if (projectedAnalysis === analysis) this else RigModifierSource(
             projectedAnalysis, atlas, config, layersByMesh, copiedMeshes, materialBase, meshCache, rawArtwork,
@@ -79,7 +91,7 @@ internal class RigModifierSource(
         val lips = prepared.layers.filter { it.source is MouthLipLayer }
         val pack = { RigBuildProfile.stage("source artwork: outline atlas") { RigModifierRasterAssets.append(atlas, lips, native) } }
         val packed = if (RigStageCache.enabled) meshCache.stages.get("mouth outline atlas", 16,
-            listOf(atlas, lips, native.effectiveAtlasBudget()), pack) else pack()
+            listOf(atlas, lips, native.atlas.config), pack) else pack()
         return RigBuilder.build(prepared, packed, native, meshCache)
     }
     private fun generationConfig(strength: Float, tuning: RigTuning, headStrength: Float, recipe: RigRecipe,
@@ -91,17 +103,9 @@ internal class RigModifierSource(
         mouthThickness = outline?.let { RigLegacyBindings.values(it)["thickness"] } ?: 1.5f,
         mouthColor = outline?.let(RigLegacyBindings::outlineColor))
 
-    private val seedJournalEntries by lazy {
-        config.rigEdits.authoringJournal.filter { it["op"]?.jsonPrimitive?.contentOrNull == RigMeshSeed.OP }
-    }
-
     internal fun sourceConfig() = RigModifierPipeline.ordinaryConfig(config).copy(meshOnly = false, generateDeformers = true,
         deferRig = false, rigPendingLayerIds = emptySet(), parentOverrides = emptyMap(),
-        rigEdits = RigEditOverlay(
-            splitDrawableIds = primaryByLayer,
-            meshSeeds = config.rigEdits.meshSeeds,
-            authoringJournal = seedJournalEntries,
-        ))
+        rigEdits = RigEditOverlay.Empty)
 
     private data class Template(val model: PuppetModel, val chains: List<RigModifierChains.Binding>)
     private val templates = HashMap<Map<String, JsonObject>, Template>()
@@ -160,8 +164,11 @@ internal class RigModifierSource(
         val baseline = config.rigEdits.landmarks ?: initialLandmarks
         val effectiveIr = if (stageIr.authoring.landmarks != null) stageIr
             else stageIr.copy(authoring = stageIr.authoring.copy(landmarks = baseline))
+        val unmodifiedBounds = if (stageIr.authoring.landmarks == null || stageIr.authoring.landmarks == baseline) {
+            materialBaseBounds
+        } else emptyMap()
         return io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.projectSourceArtworkViewV1(
-            effectiveIr, sourceArtworkSnapshotV1, layersByMesh, baseline,
+            effectiveIr, sourceArtworkSnapshotV1, layersByMesh, baseline, unmodifiedBounds,
         ).toContext()
     }
 
@@ -365,7 +372,7 @@ internal class RigModifierSource(
         return { target, deformer -> RigSourceModifiers.deformerId(scaffold, target, deformer) }
     }
 
-    private fun eyeModuleParameterNames(vararg modules: io.github.psd2live.document.RigModule): Map<String, String> =
+    private fun eyeModuleParameterNames(vararg modules: io.github.psd2live.document.settings.RigModule): Map<String, String> =
         modules.flatMap { it.defines }.associate { it.id to io.github.psd2live.i18n.tr(it.nameKey) }
 
     fun eyeFittedContext(instance: RigModifierInstance): ModifierAlgorithmContext =
@@ -406,14 +413,14 @@ internal class RigModifierSource(
 
     private fun fittedEyeConfig(base: RigModifierInstance): PipelineConfig {
         val scaffold = provider(base)
-        val corrections = io.github.psd2live.document.WorkspaceSettingsCodec.decodeRecipe(scaffold.config["corrections"])
+        val corrections = io.github.psd2live.document.settings.WorkspaceSettingsCodec.decodeRecipe(scaffold.config["corrections"])
         val eyeVersion = if (base.type == "eye/fitted") base.version else 3
         return sourceConfig().copy(
-            recipe = io.github.psd2live.document.RigRecipe(
+            recipe = io.github.psd2live.document.settings.RigRecipe(
                 modern = true,
-                bases = mapOf("eye" to io.github.psd2live.document.BaseChoice("eye/fitted", eyeVersion)),
-                modules = io.github.psd2live.document.RigModules.modules.associate {
-                    it.id to io.github.psd2live.document.ModuleChoice(false)
+                bases = mapOf("eye" to io.github.psd2live.document.settings.BaseChoice("eye/fitted", eyeVersion)),
+                modules = io.github.psd2live.document.settings.RigModules.modules.associate {
+                    it.id to io.github.psd2live.document.settings.ModuleChoice(false)
                 },
                 moves = corrections.moves,
                 eyeParts = corrections.eyeParts,
@@ -430,7 +437,7 @@ internal class RigModifierSource(
 
     fun eyeSmileContext(instance: RigModifierInstance): ModifierAlgorithmContext {
         val targetLayers = instance.targets.mapNotNull { t -> layersByMesh[t.id]?.let { t.id to it } }.toMap()
-        val names = eyeModuleParameterNames(io.github.psd2live.document.RigModules.EYE_SMILE)
+        val names = eyeModuleParameterNames(io.github.psd2live.document.settings.RigModules.EYE_SMILE)
         return io.github.psd2live.core.modifier.source.RigStaticSourceCollector.eyeSmileSourceInputs(
             analysis, atlas, eyeConfig(instance), meshCache, targetLayers, names, eyeSubParentId(instance),
         )
@@ -438,7 +445,7 @@ internal class RigModifierSource(
 
     fun eyeEmotionContext(instance: RigModifierInstance): ModifierAlgorithmContext {
         val targetLayers = instance.targets.mapNotNull { t -> layersByMesh[t.id]?.let { t.id to it } }.toMap()
-        val names = eyeModuleParameterNames(io.github.psd2live.document.RigModules.EYE_EMOTION)
+        val names = eyeModuleParameterNames(io.github.psd2live.document.settings.RigModules.EYE_EMOTION)
         return io.github.psd2live.core.modifier.source.RigStaticSourceCollector.eyeSmileSourceInputs(
             analysis, atlas, eyeConfig(instance), meshCache, targetLayers, names, eyeSubParentId(instance),
         )
@@ -446,7 +453,7 @@ internal class RigModifierSource(
 
     fun eyeGazeLidContext(instance: RigModifierInstance): ModifierAlgorithmContext {
         val targetLayers = instance.targets.mapNotNull { t -> layersByMesh[t.id]?.let { t.id to it } }.toMap()
-        val names = eyeModuleParameterNames(io.github.psd2live.document.RigModules.EYE_GAZE_LID)
+        val names = eyeModuleParameterNames(io.github.psd2live.document.settings.RigModules.EYE_GAZE_LID)
         val source = io.github.psd2live.core.modifier.source.RigStaticSourceCollector.eyeSmileSourceInputs(
             analysis, atlas, eyeConfig(instance), meshCache, targetLayers, names, eyeSubParentId(instance),
         )
@@ -473,7 +480,7 @@ internal class RigModifierSource(
 
     fun eyeAftershockContext(instance: RigModifierInstance): ModifierAlgorithmContext {
         val targetLayers = instance.targets.mapNotNull { t -> layersByMesh[t.id]?.let { t.id to it } }.toMap()
-        val names = eyeModuleParameterNames(io.github.psd2live.document.RigModules.EYE_AFTERSHOCK)
+        val names = eyeModuleParameterNames(io.github.psd2live.document.settings.RigModules.EYE_AFTERSHOCK)
         val source = io.github.psd2live.core.modifier.source.RigStaticSourceCollector.eyeSmileSourceInputs(
             analysis, atlas, eyeConfig(instance), meshCache, targetLayers, names, eyeSubParentId(instance),
         )
@@ -729,10 +736,10 @@ internal class RigModifierSource(
     ): PipelineConfig {
         val scaffold = provider(instance)
         val preceding = activeBefore(instance).filter { it.config["scaffold"]?.jsonPrimitive?.content == scaffold.id }
-        val corrections = io.github.psd2live.document.WorkspaceSettingsCodec.decodeRecipe(scaffold.config["corrections"])
-        val depthId = io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.id
+        val corrections = io.github.psd2live.document.settings.WorkspaceSettingsCodec.decodeRecipe(scaffold.config["corrections"])
+        val depthId = io.github.psd2live.document.settings.RigModules.FACE_DEPTH_TURN.id
         val faceChoice = preceding.lastOrNull { it.type == RigLegacyBindings.FITTED_FACE || it.type == "face" || it.type == depthId }
-        val areas = io.github.psd2live.document.RigModules.areas
+        val areas = io.github.psd2live.document.settings.RigModules.areas
         val bases = areas.associate { area ->
             val candidateChosen = preceding.lastOrNull { prev ->
                 RigLegacyBindings.find(prev.type)?.let { it.isBase && it.area == area.id } == true || prev.type == area.id
@@ -760,10 +767,10 @@ internal class RigModifierSource(
                 chosen.type == area.id -> base
                 else -> chosen.type
             }
-            area.id to io.github.psd2live.document.BaseChoice(base, chosen?.version ?: area.legacy.version,
+            area.id to io.github.psd2live.document.settings.BaseChoice(base, chosen?.version ?: area.legacy.version,
                 chosen?.let { RigLegacyBindings.values(it.copy(type = specType)) }.orEmpty())
         }
-        val modules = io.github.psd2live.document.RigModules.modules.associate { module ->
+        val modules = io.github.psd2live.document.settings.RigModules.modules.associate { module ->
             val chosen = when {
                 module.id == depthId && extraFace != null -> extraFace
                 module.id == depthId -> preceding.lastOrNull { it.type == depthId }
@@ -771,7 +778,7 @@ internal class RigModifierSource(
                 else -> preceding.lastOrNull { it.type == module.id }
             }
             val moduleSpecType = if (chosen?.type == "face") depthId else chosen?.type
-            module.id to io.github.psd2live.document.ModuleChoice(chosen != null,
+            module.id to io.github.psd2live.document.settings.ModuleChoice(chosen != null,
                 chosen?.version ?: module.version,
                 chosen?.let { RigLegacyBindings.values(it.copy(type = requireNotNull(moduleSpecType))) }.orEmpty())
         }
@@ -792,7 +799,7 @@ internal class RigModifierSource(
         return sourceConfig().copy(
             headTurnStrength = headStrength,
             rigTuning = tuning,
-            recipe = io.github.psd2live.document.RigRecipe(
+            recipe = io.github.psd2live.document.settings.RigRecipe(
                 modern = true,
                 bases = bases,
                 modules = modules,
@@ -1263,9 +1270,6 @@ internal class RigModifierSource(
                 mouthOutlineEnabled = true,
                 mouthThickness = thickness,
                 mouthColor = color,
-                // Outline lip ribbons derive perimeter columns from the unseeded source contour
-                // so they stay topology-locked with CliMouthOutlinePresentation.
-                rigEdits = it.rigEdits.copy(meshSeeds = emptyMap()),
             )
         }
         val outlineRigContext by lazy { RigBuilder.rigContext(analysis, outlineConfig, meshCache) }
@@ -1425,7 +1429,7 @@ internal class RigModifierSource(
 
     fun mouthCheekLidContext(instance: RigModifierInstance): ModifierAlgorithmContext {
         val targetLayers = instance.targets.mapNotNull { t -> layersByMesh[t.id]?.let { t.id to it } }.toMap()
-        val names = eyeModuleParameterNames(io.github.psd2live.document.RigModules.MOUTH_CHEEK_LID)
+        val names = eyeModuleParameterNames(io.github.psd2live.document.settings.RigModules.MOUTH_CHEEK_LID)
         return io.github.psd2live.core.modifier.source.RigStaticSourceCollector.mouthCheekLidSourceInputs(
             analysis, atlas, eyeConfig(instance), meshCache, targetLayers, names, eyeSubParentId(instance),
         )
@@ -1535,7 +1539,7 @@ internal class RigModifierSource(
                 }
             }, label = { io.github.psd2live.i18n.tr(it) })
             val options = instance.config
-            val corrections = io.github.psd2live.document.WorkspaceSettingsCodec.decodeRecipe(options["corrections"])
+            val corrections = io.github.psd2live.document.settings.WorkspaceSettingsCodec.decodeRecipe(options["corrections"])
             val native = sourceConfig().copy(
                 bodyStrength = 1f, headTurnStrength = 1f, rigTuning = RigTuning(),
                 recipe = RigRecipe.Legacy.copy(moves = corrections.moves, eyeParts = corrections.eyeParts),
@@ -1573,7 +1577,7 @@ internal class RigModifierSource(
             // Preview bitmaps and encoded atlas pages are presentation objects recreated on rebuild.
             // Geometry reads classified source pixels and atlas placement, not those objects' identity.
             val sharedKey = listOf(analysis.source, analysis.layers, analysis.anchors, analysis.warnings, analysis.calibration,
-                atlas.placementByLayerId, atlas.pages.map { it.image.width to it.image.height }, atlas.footprints,
+                atlas.placementByLayerId, atlas.pages.map { it.width to it.height },
                 RigModifierPipeline.ordinaryConfig(config), primaryByLayer, key, io.github.psd2live.i18n.I18n.currentLanguage)
             val build = { buildTemplate(instances, scaffold, state, requester) }
             if (RigStageCache.enabled) meshCache.stages.get("modifier geometry template", 64, sharedKey, build) else build()
@@ -1607,7 +1611,7 @@ internal class RigModifierSource(
                 module.id to ModuleChoice(chosen != null, chosen?.version ?: module.version, chosen?.let(RigLegacyBindings::values).orEmpty())
             })
         val outline = state.byType[RigModules.MOUTH_OUTLINE.id]
-        val corrections = io.github.psd2live.document.WorkspaceSettingsCodec.decodeRecipe(scaffold["corrections"])
+        val corrections = io.github.psd2live.document.settings.WorkspaceSettingsCodec.decodeRecipe(scaffold["corrections"])
         val correctedRecipe = recipe.copy(moves = corrections.moves, eyeParts = corrections.eyeParts)
         return generationConfig(bodyStrength, tuning, headStrength, correctedRecipe, outline,
             scaffold["featureDisplacement"]?.jsonPrimitive?.boolean ?: false,
@@ -1863,9 +1867,8 @@ internal class RigModifierSource(
     companion object {
         fun of(model: RigPreviewModel): RigModifierSource {
             val textures = model.modifierAuthorAnalysis ?: model.analysis
-            val config = RigModifierPipeline.ordinaryConfig(model.config).copy(meshOnly = true)
-            return RigModifierSource(RigModifierPipeline.bindingAnalysis(textures, config), model.modifierAuthorAtlas ?: model.atlas,
-                model.config, model.authored.rig.layerIdByDrawableId, model.authored.rig.copiedDrawableIds, model.authored.rig.puppet)
+            return RigModifierSource(textures, model.modifierAuthorAtlas ?: model.atlas,
+                model.config, model.authored.rig.layerIdByDrawableId, emptySet(), model.authored.rig.puppet)
         }
     }
 }
@@ -2049,7 +2052,7 @@ internal object RigSourceModifiers {
                 require(instance.config.keys.all { it in setOf("featureDisplacement", "corrections", "frontHairSway", "backHairSway") }) { "Unknown binding scaffold configuration" }
                 instance.config["corrections"]?.jsonObject?.let { corrections ->
                     require(corrections.keys.all { it in setOf("moves", "eyeParts") }) { "Invalid binding scaffold corrections" }
-                    io.github.psd2live.document.WorkspaceSettingsCodec.mergeRecipe(RigRecipe.Modern, corrections)
+                    io.github.psd2live.document.settings.WorkspaceSettingsCodec.mergeRecipe(RigRecipe.Modern, corrections)
                 }
                 for (key in listOf("featureDisplacement", "frontHairSway", "backHairSway")) instance.config[key]?.jsonPrimitive?.boolean
                 require(instance.targets.all { it.kind == "mesh" }) { "A binding scaffold targets source meshes" }

@@ -90,7 +90,7 @@ internal object CanvasEdits {
      */
     fun withRestAnchors(model: PuppetModel, edit: JsonObject): JsonObject {
         if (edit["op"]?.jsonPrimitive?.contentOrNull != "canvas_geometry") return edit
-        if (edit["mesh_baseline"] != null || MeshSpatialResampler.REST_POSITIONS_KEY in edit) return edit
+        if (MeshSpatialResampler.REST_POSITIONS_KEY in edit) return edit
         val kind = edit["kind"]?.jsonPrimitive?.contentOrNull ?: return edit
         if (kind in setOf("warp", "rotation")) return edit
         val id = edit["id"]?.jsonPrimitive?.contentOrNull ?: return edit
@@ -134,8 +134,9 @@ internal object CanvasEdits {
         val pose = explicitPose ?: key
         val geometry = RigGeometryTools.geometry(model, kind, id, if (pose.isEmpty()) key else pose)
         val points = pointsResolver(geometry.points)
-        require(points.isNotEmpty() && points.size % 2 == 0 && points.all(Float::isFinite))
-        val blendEdit = model.parameters.any { parameter ->
+        require(points.isNotEmpty() && points.size % 2 == 0)
+        for (i in points.indices) require(points[i].isFinite())
+        val blendEdit = key.isNotEmpty() && model.parameters.any { parameter ->
             parameter.kind == io.github.psd2live.document.ParameterKind.BLEND_SHAPE &&
                 abs((key[parameter.id.raw] ?: 0f)) >= io.github.psd2live.rig.model.EPS_KEY
         }
@@ -223,13 +224,6 @@ internal object CanvasEdits {
 
     fun apply(model: PuppetModel, edit: JsonObject): PuppetModel {
         val id = edit.getValue("id").jsonPrimitive.content
-        edit["mesh_baseline"]?.let { baseline ->
-            val target = model.drawables.singleOrNull { it.id.raw == id }
-            require(target?.mesh?.let(RasterMeshJournal::fingerprint) == baseline.jsonPrimitive.content &&
-                target?.parentDeformerId?.raw == edit.getValue("mesh_parent").jsonPrimitive.contentOrNull) {
-                "The source topology or parent of $id changed since its mesh point edit"
-            }
-        }
         return when (edit.getValue("op").jsonPrimitive.content) {
             "canvas_create_rotation" -> {
                 require(model.deformers.none { it.id.raw == id })
@@ -480,7 +474,7 @@ internal object CanvasEdits {
                 val kind = edit.getValue("kind").jsonPrimitive.content
                 val key = edit.getValue("key").jsonObject.mapValues { it.value.jsonPrimitive.float }
                 val explicitPose = edit["pose"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float }
-                val meshForAnchors = if (edit["mesh_baseline"] == null && kind !in setOf("warp", "rotation")) {
+                val meshForAnchors = if (kind !in setOf("warp", "rotation")) {
                     model.findDrawable(id)?.mesh
                 } else null
                 applyGeometryInternal(

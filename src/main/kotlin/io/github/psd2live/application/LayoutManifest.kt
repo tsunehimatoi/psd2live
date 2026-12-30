@@ -13,6 +13,7 @@ import java.util.zip.ZipFile
 import kotlin.io.path.extension
 import kotlin.io.path.name
 import kotlin.io.path.nameWithoutExtension
+import io.github.psd2live.core.import.LayerSizeBudget
 
 /**
  * The PSD2Live layout manifest ([FORMAT], specified in docs/zh/spec/LAYOUT_MANIFEST.md): a JSON file that lays out a
@@ -113,7 +114,7 @@ internal object LayoutManifest {
         layout.layers.withIndex().map { (index, layer) ->
             val hidden = prefixes(layer.group).any { layout.groups[it]?.visible == false }
             WorkspaceMaterialFiles.Entry(layer.name, folder + layer.group.split('/').filter { it.isNotEmpty() },
-                if (layer.svg != null) MaterialKind.VECTOR else MaterialKind.BITMAP,
+                if (layer.svg != null) io.github.psd2live.document.asset.AssetKind.VECTOR else io.github.psd2live.document.asset.AssetKind.BITMAP,
                 layer.raster, layer.rect, svg = layer.svg, origin = "$origin#$index", opacity = layer.opacity, visible = layer.visible && !hidden,
                 placementWidth = layout.width, placementHeight = layout.height, tags = layer.tags.orEmpty(), reference = layer.reference)
         }

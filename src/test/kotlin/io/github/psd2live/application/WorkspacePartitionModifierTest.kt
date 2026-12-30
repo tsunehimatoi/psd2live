@@ -17,6 +17,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 @org.junit.jupiter.api.Tag("integration")
 class WorkspacePartitionModifierTest {
@@ -54,7 +55,7 @@ class WorkspacePartitionModifierTest {
                     rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()),
                 )
                 val imported = WorkspaceDocument(
-                    art, emptyMap(), emptySet(),
+                    art, emptyMap(),
                     shapes.associate { shape -> shape.id to LayerClassificationOverride(LayerType.PRESET, shape.tag, shape.side) },
                     emptyMap(), config.rigEdits, WorkspaceSettingsCodec.encode(config),
                 )
@@ -63,10 +64,7 @@ class WorkspacePartitionModifierTest {
                 val initialized = WorkspaceModifierEdits.apply(
                     WorkspaceDocumentOperation("modifier_initialize", buildJsonObject { put("modifiers", "recommended") }),
                     imported, initial,
-                ).let { doc ->
-                    // Drop lash-right's solidified seed so the authored mesh stays coarse while eye/fitted rewrites its topology.
-                    doc.copy(rigEdits = doc.rigEdits.copy(meshSeeds = doc.rigEdits.meshSeeds - "lash-right"))
-                }
+                )
                 val evaluated = builder.build(initialized, initial)
                 val authoredMesh = requireNotNull(evaluated.authored.rig.puppet.drawables.single {
                     evaluated.authored.rig.ownLayerIdByDrawableId[it.id.raw] == "lash-right"
@@ -103,7 +101,8 @@ class WorkspacePartitionModifierTest {
             }),
             document, model,
         )
-        assertTrue(ArtPrimitiveJournal.commands(split.rigEdits).isNotEmpty())
+        assertTrue(split.source.layers.any { it.id.raw == "lash-right-upper" } && split.source.layers.any { it.id.raw == "lash-right-lower" })
+        assertTrue(split.source.layers.none { it.id.raw == "lash-right" })
 
         val rebuilt = WorkspacePreviewBuilder().build(split, model)
         assertFalse(rebuilt.analysis.layers.any { it.source.id.raw == "lash-right" && it.opaquePixels > 0 })
@@ -133,7 +132,8 @@ class WorkspacePartitionModifierTest {
             }),
             document, model,
         )
-        assertTrue(ArtPrimitiveJournal.commands(split.rigEdits).isNotEmpty())
+        assertTrue(split.source.layers.any { it.id.raw == "lash-right-top" } && split.source.layers.any { it.id.raw == "lash-right-bottom" })
+        assertTrue(split.source.layers.none { it.id.raw == "lash-right" })
 
         val reopened = WorkspacePreviewBuilder().build(split)
         assertTrue(reopened.rig.puppet.drawables.any { reopened.rig.ownLayerIdByDrawableId[it.id.raw] == "lash-right-top" })

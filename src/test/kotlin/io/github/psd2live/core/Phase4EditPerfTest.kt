@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
@@ -146,7 +147,7 @@ class Phase4EditPerfTest {
                 points = movedPoints,
                 ctrl = false,
             )
-            val expected = RigAuthoringJournal.apply(puppet, cmd)
+            val expected = SceneCommandApplier.apply(puppet, cmd)
             val actual = applyCanvasGeometryCommandDirect(
                 model = puppet,
                 mode = mode,
@@ -248,7 +249,7 @@ class Phase4EditPerfTest {
         assertSame(puppet.drawables[1], livePreview.drawables[1])
         assertSame(puppet.drawables[2], livePreview.drawables[2])
 
-        val compiledFromLazyCommands = RigAuthoringJournal.compile(puppet, liveSession.commands).first
+        val compiledFromLazyCommands = SceneCommandApplier.compile(puppet, liveSession.commands).first
         assertEquals(refSession.commands.size, liveSession.commands.size)
         assertArrayEquals(
             refFinal.drawables[0].mesh!!.positions,

@@ -5,6 +5,7 @@ import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 /** Whole replacement is prepared inside the existing document candidate/CAS transaction. */
 internal object WorkspacePresetSwitch {

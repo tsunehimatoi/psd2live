@@ -95,8 +95,9 @@ class WorkspaceModifierSchemasTest {
             val stack = RigModifierStack().add(part, 1, listOf(ModifierTarget("mesh", "base-target")), config, id = "part")
             assertEquals(config, RigModifierStack.fromJson(Json.parseToJsonElement(stack.toJson().toString()).jsonObject).instances.single().config)
             val snapshot = buildJsonObject { putJsonObject("rigEdits") { put("modifierStack", stack.toJson()) } }
-            val index = io.github.psd2live.project.ProjectFormatV2.split(temp.resolve(part), snapshot)
-            val reopened = io.github.psd2live.project.ProjectFormatV2.join(temp.resolve(part), index)
+            val store = io.github.psd2live.project.InMemoryV3ObjectStore()
+            val written = io.github.psd2live.project.MerkleTreeV3.writeSnapshot(snapshot, store)
+            val reopened = io.github.psd2live.project.MerkleTreeV3.readSnapshot(written.rootTreeHash, store)
                 .getValue("rigEdits").jsonObject.getValue("modifierStack").jsonObject
             assertEquals(config, RigModifierStack.fromJson(reopened).instances.single().config)
 
@@ -313,7 +314,7 @@ class WorkspaceModifierSchemasTest {
                 null, null, false,
             ) else layer
         }
-        val artwork = baseFigure.copy(source = io.github.psd2live.document.WorkspaceSourceArt(canvasW, canvasH, layers, baseFigure.source.groups))
+        val artwork = baseFigure.copy(source = io.github.psd2live.document.WorkspaceSourceArt(canvasW, canvasH, layers, baseFigure.source.groups)).withIngestedAssets()
         val empty = artwork.copy(rigEdits = io.github.psd2live.document.RigEditOverlay(modifierStack = RigModifierStack().toJson()))
         val (initialized, model) = WorkspacePresetInitialization.prepare(
             empty, WorkspaceRasterWork.Direct,

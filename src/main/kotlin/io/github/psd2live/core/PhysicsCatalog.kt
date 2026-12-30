@@ -12,12 +12,13 @@ object PhysicsCatalog {
     fun groups(model: RigPreviewModel, config: PipelineConfig = model.config): List<PhysicsGroup> {
         if (config.rigEdits.modifierStack == null) return groups(model.analysis, config,
             model.rig.puppet.parameters.mapTo(HashSet()) { it.id.raw }, model.rig.puppet)
-        val output = requireNotNull(model.rig.modifierOutput) { "Explicit stack has no evaluated physics" }.physics.groups
         val available = model.authored.rig.puppet.parameters.mapTo(HashSet()) { it.id.raw }
         val ordinary = ordered(config.rigEdits.physicsEdits, config.rigEdits.physicsOrder) { it.id }.associate { setting ->
             setting.id to PhysicsGroup(setting, PhysicsOrigin.CUSTOM, null, setting.id !in config.rigEdits.disabledPhysicsIds,
                 issueOf(setting, available))
         }
+        val modifierOutput = model.rig.modifierOutput ?: return ordinary.values.toList()
+        val output = modifierOutput.physics.groups
         val stack = io.github.psd2live.core.modifier.RigModifierStack.fromJson(requireNotNull(config.rigEdits.modifierStack))
         val applied = stack.instances.flatMap { instance ->
             val node = stack.appliedNodes[instance.id]
@@ -31,9 +32,10 @@ object PhysicsCatalog {
         } } + (ordinary + applied).values.filter { row -> output.none { it.id == row.id } }
     }
 
-    fun active(model: RigPreviewModel): List<RigPhysicsEdit> = if (model.config.rigEdits.modifierStack != null)
-        requireNotNull(model.rig.modifierOutput).physics.groups.map(Physics3Json::setting)
-        else if (!model.config.generatePhysics || model.config.meshOnly) emptyList() else groups(model).filter { it.active }.map { it.setting }
+    fun active(model: RigPreviewModel): List<RigPhysicsEdit> = if (model.config.rigEdits.modifierStack != null) {
+        model.rig.modifierOutput?.physics?.groups?.map(Physics3Json::setting)
+            ?: groups(model).filter { it.active }.map { it.setting }
+    } else if (!model.config.generatePhysics || model.config.meshOnly) emptyList() else groups(model).filter { it.active }.map { it.setting }
 
 	/**
 	 * The groups in evaluation order, each with what it exports and why it would not. A user group claims
@@ -50,7 +52,7 @@ object PhysicsCatalog {
 			!effect.enabled || (model != null && effect.issue(model) != null) || effect.parameterIds.any { it !in available }
 		}.flatMapTo(HashSet()) { effect -> effect.groups.map { it.id } }
 		// Generators name standard parameters by their standard IDs; an ID conversion gave them others.
-		val renames = overlay.idRenames.parameters
+		val renames = emptyMap<String, String>()
 		val standard = if (renames.isEmpty()) available else {
 			val original = renames.entries.associate { it.value to it.key }
 			available.mapTo(HashSet()) { original[it] ?: it }
@@ -93,7 +95,7 @@ object PhysicsCatalog {
 	}
 
 	fun groups(analysis: PipelineAnalysis?, config: PipelineConfig, available: Set<String>, model: io.github.psd2live.rig.model.PuppetModel? = null): List<PhysicsGroup> =
-		groups(if (config.rigEdits.importedCmo3 != null) PhysicsGenerator.Presets(false, false, false)
+		groups(if (config.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) PhysicsGenerator.Presets(false, false, false)
 			else PhysicsGenerator.Presets.present(analysis, config), PhysicsGenerator.Presets.enabled(config), config.rigEdits, available, model)
 
 	/** What exports, in evaluation order: nothing when physics is off or the model is mesh-only. */

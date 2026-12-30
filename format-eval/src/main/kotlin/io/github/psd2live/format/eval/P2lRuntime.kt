@@ -1573,6 +1573,28 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			return native.gpuUploadTexture(h(), seg, width, height, format, mipmaps, filtering)
 		}
 
+		/**
+		 * Uploads an int-packed pixel texture by letting [write] populate this device's reusable off-heap staging
+		 * buffer directly, avoiding intermediate 64 MB JVM heap `IntArray` allocations on 4K atlas uploads.
+		 */
+		public fun uploadTextureFromIntWriter(
+			width: Int,
+			height: Int,
+			format: Int = GPU_PIXEL_BGRA8_PREMUL,
+			mipmaps: Boolean = true,
+			filtering: Int = GPU_FILTER_TRILINEAR,
+			write: (java.nio.IntBuffer) -> Unit,
+		): Int {
+			val count = width.toLong() * height.toLong()
+			require(width > 0 && height > 0 && count <= Int.MAX_VALUE / 4) {
+				"Invalid int texture dimensions"
+			}
+			val seg = ensureUploadBytes(count * 4L)
+			val intBuf = seg.asSlice(0L, count * 4L).asByteBuffer().order(java.nio.ByteOrder.nativeOrder()).asIntBuffer()
+			write(intBuf)
+			return native.gpuUploadTexture(h(), seg, width, height, format, mipmaps, filtering)
+		}
+
 		public fun uploadTexture(
 			pixels: ByteArray?,
 			width: Int,

@@ -542,20 +542,6 @@ private fun registerCatalogSourceCommands(catalog: WorkspaceCommands, source: Wo
 			).toJson()
 		}
 	}
-    catalog.register(
-        name = "layer_restore",
-        description = "Restore layers an older version soft-deleted (layer_delete removes layers for good; undo it with history_checkout). Omit layer_ids to restore them all; restoring active layers is a no-op.",
-        inputSchema = WorkspaceCommandSchema(properties = buildJsonObject {
-            putJsonObject("state") { put("type", "string") }
-            putJsonObject("layer_ids") {
-                put("type", "array"); put("minItems", 1); put("maxItems", 256)
-                putJsonObject("items") { put("type", "string"); put("minLength", 1) }
-            }
-        }, required = listOf("state")), hints = MUTATING,
-    ) { request -> mutationResult {
-        source.restoreDeletedLayers(request.arguments["layer_ids"]?.jsonArray?.map { it.jsonPrimitive.content },
-            request.requiredString("state")).toJson()
-    } }
 }
 
 private fun physicsPutSchema(): WorkspaceCommandSchema = WorkspaceCommandSchema(

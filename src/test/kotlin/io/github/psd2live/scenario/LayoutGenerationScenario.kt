@@ -2,8 +2,6 @@ package io.github.psd2live.scenario
 
 import io.github.psd2live.document.*
 import io.github.psd2live.application.WorkspaceLayoutPreview
-import io.github.psd2live.core.RasterMeshCreation
-import io.github.psd2live.core.RigMeshSeed
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
@@ -71,10 +69,10 @@ class LayoutGenerationScenario {
 					parents.any { it.raw == "PaintWarp" } && kotlin.math.abs(motion(id, "ParamPaint", 1f) - displacement) < .01) {
 					"generation changed the imported topology or the original warp's control"
 				}
-				val overlay = now.document.rigEdits
-				expect("owned by the journal", layer !in RigMeshSeed.adopted(overlay) && overlay.authoringJournal.count {
-					it["op"] == JsonPrimitive(RasterMeshCreation.OP) && it["id"] == JsonPrimitive(id)
-				} == 1) { "generation added a second mesh owner" }
+				expect("single mesh owner", meshes(layer) == listOf(id) && puppet.drawables.count { it.id.raw == id } == 1 &&
+					(now.document.scene.meshes.isEmpty() || now.document.scene.meshes.count { it.id == id } == 1)) {
+					"generation added a second mesh owner"
+				}
 				expect("generated once", now.document.layout.generation == WorkspaceGeneration.Generated && head().parentId == previousHead &&
 					runtime.history().selections.size == historySize + 1) { "generation left pending work or added the wrong history" }
 			}

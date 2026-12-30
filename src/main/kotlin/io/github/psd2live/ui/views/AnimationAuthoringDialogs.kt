@@ -1,7 +1,5 @@
 package io.github.psd2live.ui.views
 
-import io.github.psd2live.core.finish
-import io.github.psd2live.core.idRenames
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -146,8 +144,8 @@ private fun ControllerRecorderDialog(
 	val typography = LocalToolTypography.current
 	val parameters = state.previewModel?.rig?.puppet?.parameters.orEmpty()
 	val paramById = remember(parameters) { parameters.associateBy { it.id.raw } }
-	val initialAxes = remember(parameters, state.rigEdits.idRenames.parameters) {
-		AnimationAuthoringDefaults.defaultControllerAxes(parameters, state.rigEdits.idRenames.parameters)
+	val initialAxes = remember(parameters) {
+		AnimationAuthoringDefaults.defaultControllerAxes(parameters, emptyMap())
 	}
 
 	var horizontalTargets by remember { mutableStateOf(initialAxes.first) }
@@ -538,7 +536,7 @@ private fun ApplyTemplateDialog(
 	val paramById = remember(parameters) { parameters.associateBy { it.id.raw } }
 	var clipName by remember(template) { mutableStateOf(template.name) }
 	var mappings by remember(template, parameters) {
-		mutableStateOf(AnimationAuthoringDefaults.buildTemplateTargetMapping(template, parameters, state.rigEdits.idRenames.parameters))
+		mutableStateOf(AnimationAuthoringDefaults.buildTemplateTargetMapping(template, parameters, emptyMap()))
 	}
 	var errorText by remember { mutableStateOf<String?>(null) }
 	var busy by remember { mutableStateOf(false) }
@@ -663,7 +661,7 @@ private fun BakeLipSyncDialog(
 	val paramById = remember(eligible) { eligible.associateBy { it.id.raw } }
 	var wavPath by remember { mutableStateOf<String?>(null) }
 	var parameterId by remember(eligible) {
-		mutableStateOf(AnimationAuthoringDefaults.defaultLipSyncParameterId(parameters, state.rigEdits.idRenames.parameters))
+		mutableStateOf(AnimationAuthoringDefaults.defaultLipSyncParameterId(parameters, emptyMap()))
 	}
 	var fps by remember { mutableStateOf(30) }
 	var gain by remember { mutableStateOf(3f) }

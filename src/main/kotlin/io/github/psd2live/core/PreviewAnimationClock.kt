@@ -6,6 +6,7 @@ import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.abs
 import kotlin.math.sin
+import io.github.psd2live.document.settings.MotionPresetSettings
 
 /** Immutable animation clock; both process sampling and desktop pumps advance this same state. */
 internal data class PreviewAnimationClock(val elapsed: Double = 0.0, val followX: Float = 0f, val followY: Float = 0f,
@@ -47,14 +48,31 @@ internal data class PreviewAnimationClock(val elapsed: Double = 0.0, val followX
 
     fun sample(model: RigPreviewModel, animate: Boolean, tracking: Boolean, motion: Map<ParameterId, Float>): Map<ParameterId, Float> {
         val config = model.config
-        if (config.meshOnly) return model.rig.puppet.parameters.associate { it.id to it.default }
+        val parameters = model.rig.puppet.parameters
+        if (config.meshOnly) {
+            val out = HashMap<ParameterId, Float>(parameters.size * 2)
+            for (i in parameters.indices) {
+                val p = parameters[i]
+                out[p.id] = p.default
+            }
+            return out
+        }
         if (config.rigEdits.modifierStack != null) {
-            val active = model.rig.modifierOutput?.clips.orEmpty().mapTo(HashSet()) { it.id }
-            val idle = if (!animate) emptyMap() else MotionCatalog.entries(config.rigEdits)
-                .filter { it.enabled && it.id in active && (it.exportGroup ?: it.name) in setOf("Idle", "Blink") }
-                .fold(emptyMap<ParameterId, Float>()) { pose, clip -> pose + MotionClips.sampleAll(clip, elapsed, true) }
-            val defaults = model.rig.puppet.parameters.associate { it.id to it.default }
-            return pointerPreviewPose(defaults + idle + motion, followX, followY, model.rig.puppet.parameters, tracking, emptySet())
+            val cached = ModifierSampleCache.forModel(model)
+            val pose = HashMap<ParameterId, Float>(parameters.size * 2)
+            for (i in parameters.indices) {
+                val p = parameters[i]
+                pose[p.id] = p.default
+            }
+            if (animate) {
+                val idleClips = cached.idleClips
+                for (i in idleClips.indices) {
+                    MotionClips.sampleInto(idleClips[i], elapsed, true, pose)
+                }
+            }
+            if (motion.isNotEmpty()) pose.putAll(motion)
+            applyPointerPreviewPoseInPlace(pose, followX, followY, parameters, cached.paramById, tracking, emptySet())
+            return pose
         }
         val settings = MotionPresetSettings.of(config, "Idle")
         val hasIdle = animate && config.motionBasic && config.motionIdle && !settings.deleted && !settings.disabled
@@ -93,5 +111,31 @@ internal data class PreviewAnimationClock(val elapsed: Double = 0.0, val followX
             StandardParameters.BREATH to value(StandardParameters.BREATH))
         val ids = model.rig.puppet.parameters.mapTo(hashSetOf()) { it.id }
         return boundedPreviewPose((base + idle.filterKeys { it !in base } + motion.filterKeys { it !in base }).filterKeys { it in ids }, model.rig.puppet.parameters)
+    }
+
+    private class ModifierSampleEntry(
+        val model: RigPreviewModel,
+        val idleClips: Array<io.github.psd2live.algorithms.motion.MotionClip>,
+        val paramById: Map<ParameterId, io.github.psd2live.rig.model.Parameter>,
+    )
+
+    private object ModifierSampleCache {
+        @Volatile private var cached: ModifierSampleEntry? = null
+
+        fun forModel(model: RigPreviewModel): ModifierSampleEntry {
+            val current = cached
+            if (current != null && current.model === model) return current
+            val active = model.rig.modifierOutput?.clips.orEmpty().mapTo(HashSet()) { it.id }
+            val idle = MotionCatalog.entries(model.config.rigEdits)
+                .filter { it.enabled && it.id in active && (it.exportGroup ?: it.name).let { g -> g == "Idle" || g == "Blink" } }
+                .toTypedArray()
+            val params = model.rig.puppet.parameters
+            val byId = HashMap<ParameterId, io.github.psd2live.rig.model.Parameter>(params.size * 2)
+            for (i in params.indices) {
+                val p = params[i]
+                byId[p.id] = p
+            }
+            return ModifierSampleEntry(model, idle, byId).also { cached = it }
+        }
     }
 }

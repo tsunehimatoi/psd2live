@@ -32,9 +32,12 @@ internal object ExportService {
 	 */
 	val experimental: Set<String> = setOf("spine", "dragonbones", "gltf")
 
-	fun registry(config: PipelineConfig): ExportRegistry = ExportRegistry(listOf(
+	fun registry(
+		config: PipelineConfig,
+		divisionsByWarpId: Map<String, Pair<Int, Int>> = emptyMap(),
+	): ExportRegistry = ExportRegistry(listOf(
 		Moc3Target,
-		Cmo3Target { BezierWarp.configureEditor(it, config.rigEdits) },
+		Cmo3Target { BezierWarp.configureEditor(it, config.rigEdits, divisionsByWarpId) },
 		io.github.psd2live.targets.cubism.VTubeStudioTarget,
 		io.github.psd2live.targets.psd.PosedPsdTarget(IrFrameRenderer),
 		io.github.psd2live.targets.spine.SpineTarget(geometry),
@@ -89,17 +92,50 @@ internal object ExportService {
 		options: ExportOptions,
 		stage: Path,
 		allowMissingPlugins: Boolean = false,
+		sceneAssets: io.github.psd2live.document.asset.AssetPool? = null,
+		sceneState: io.github.psd2live.document.scene.SceneState? = null,
+		atlasState: io.github.psd2live.document.atlas.AtlasState? = null,
 	): ExportReport {
 		// Objects sharing an ID cannot be told apart in any target; the alphabet only matters to Cubism's own formats.
 		val exported = RigIdCheck.exported(preview)
 		RigIdCheck.checked(target.id, exported)
 		val advanced = target.id == "p2lrt" || target.id == "web"
-		val ir = RigIrCompiler.compile(
-			preview,
-			tileArt = target.id == "cmo3",
-			simulations = advanced,
-			allowMissingPlugins = allowMissingPlugins,
-		)
+		val hasGeneratedOverlays = preview.rig.seeThroughCopies.isNotEmpty() ||
+			preview.rig.seeThroughWindows.isNotEmpty() ||
+			preview.rig.puppet.surfaceSlices.isNotEmpty() ||
+			(preview.config.rigEdits.modifierStack == null && (
+				preview.config.rigEdits.swingEdits.isNotEmpty() ||
+					preview.config.rigEdits.simEdits.isNotEmpty() ||
+					preview.config.rigEdits.interiorEffects.isNotEmpty() ||
+					preview.config.rigEdits.skeleton?.enabled == true
+				))
+		val ir = if (sceneAssets != null && sceneState != null && sceneState.meshes.isNotEmpty() &&
+			preview.rig.modifierOutput == null && !hasGeneratedOverlays
+		) {
+			val effAtlas = atlasState ?: preview.config.atlas
+			val atlasOutput = PSD2LivePipeline().apply { deferRuntimeBundles = true }.atlasOutputFromPreview(
+				preview = preview,
+				assets = sceneAssets,
+				scene = sceneState,
+				atlas = effAtlas,
+			)
+			RigIrCompiler.compileScene(
+				assets = sceneAssets,
+				scene = sceneState,
+				atlasOutput = atlasOutput,
+				rigEdits = preview.config.rigEdits,
+				config = preview.config,
+				tileArt = target.id == "cmo3",
+				simulations = advanced,
+			)
+		} else {
+			RigIrCompiler.compile(
+				preview,
+				tileArt = target.id == "cmo3",
+				simulations = advanced,
+				allowMissingPlugins = allowMissingPlugins,
+			)
+		}
 		// The runtime's advanced mode adds virtual bones, simulations and colliders: only its targets carry them.
 		if (advanced) RigIdCheck.checked(target.id, exported, ir.advanced)
 		val root = stage.toAbsolutePath().normalize()

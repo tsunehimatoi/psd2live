@@ -27,7 +27,7 @@ internal object RigMouthOutlineSource {
         cache: PreviewMeshCache? = null,
         checkpoint: () -> Unit = {},
     ): MouthOutlineInputs {
-        val original = analysis.layers.filter { it.source !is MouthLipLayer && it.source.id.raw !in config.deletedLayerIds }
+        val original = analysis.layers.filter { it.source !is MouthLipLayer }
         val byLayer = original.associateBy { it.source.id.raw }
         val eligible = MouthLipLayers.outlineOwners(original).mapTo(hashSetOf()) { it.source.id.raw }
         val excluded = config.rigPendingLayerIds + DepthSplit.frontLayerIds(config)
@@ -50,7 +50,7 @@ internal object RigMouthOutlineSource {
             val layer = byLayer[owner.layer] ?: continue
             if (owner.layer !in eligible || owner.layer in excluded || split.isPartLayer(owner.layer)) continue
             val source = layer.source
-            val sides = (0..1).filterTo(linkedSetOf()) { MouthLipLayer.idFor(owner.layer, it) !in config.deletedLayerIds }
+            val sides = (0..1).toCollection(linkedSetOf())
             if (sides.isEmpty()) continue
             val columns = traces.getOrPut(owner.layer) { MouthLipLayers.trace(layer, config, unitScale, rasterAlignment) }
             if (columns.size < 2) continue

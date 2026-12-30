@@ -1,6 +1,6 @@
 package io.github.psd2live.ui.state
 
-import io.github.psd2live.document.HistoryCompactionSettings
+import io.github.psd2live.document.settings.HistoryCompactionSettings
 import io.github.psd2live.migration.ProjectMigrationPath
 import io.github.psd2live.project.ProjectRepository
 import io.github.psd2live.project.SyntheticProject
@@ -114,10 +114,12 @@ class ProjectHistoryGovernanceUiTest {
 			val v2 = writeZip("old2.psd2live", """{"format":"PSD2Live","version":2,"projectId":"p1"}""")
 			val v3 = writeZip("new3.psd2live", """{"format":"PSD2Live","containerVersion":3,"minReaderVersion":3}""")
 
-			assertEquals(1, DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v1))
-			assertEquals(2, DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v2))
-			assertNull(DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v3))
-			assertNull(DefaultLegacyProjectMigrationBridge.detectLegacyVersion(dir.resolve("missing.psd2live")))
+			runBlocking {
+				assertEquals(1, DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v1))
+				assertEquals(2, DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v2))
+				assertNull(DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v3))
+				assertNull(DefaultLegacyProjectMigrationBridge.detectLegacyVersion(dir.resolve("missing.psd2live")))
+			}
 		} finally {
 			Files.walk(dir).use { paths ->
 				paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
@@ -259,7 +261,7 @@ class ProjectHistoryGovernanceUiTest {
 		withContext(Dispatchers.Main) {
 			PSD2LiveViewModel().use { vm ->
 				vm.legacyMigrationBridge = object : LegacyProjectMigrationBridge {
-					override fun detectLegacyVersion(file: Path): Int = 2
+					override suspend fun detectLegacyVersion(file: Path): Int = 2
 					override suspend fun migrateToV3(
 						file: Path,
 						keepBackup: Boolean,
@@ -359,17 +361,17 @@ class ProjectHistoryGovernanceUiTest {
 							},
 							diagnostics = {
 								val s = vm.state.value
-								"prompt=${s.legacyMigrationPrompt != null}, saving=${s.projectSaving}, dirty=${s.projectDirty}, seeds=${s.rigEdits.meshSeeds.size}, status=${s.statusText}"
+								"prompt=${s.legacyMigrationPrompt != null}, saving=${s.projectSaving}, dirty=${s.projectDirty}, meshes=${s.scene.meshes.size}, status=${s.statusText}"
 							},
 						) {
 							val s = vm.state.value
 							s.legacyMigrationPrompt == null &&
 								!s.projectSaving &&
 								!s.projectDirty &&
-								s.rigEdits.meshSeeds.isNotEmpty() &&
+								s.scene.meshes.isNotEmpty() &&
 								s.statusText.contains("unsolidified-v3.bak.psd2live")
 						}
-						assertTrue(vm.state.value.rigEdits.meshSeeds.isNotEmpty(), "Solidified v3 project must populate meshSeeds")
+						assertTrue(vm.state.value.scene.meshes.isNotEmpty(), "Solidified v3 project must populate scene.meshes")
 						assertNotNull(vm.state.value.rigEdits.landmarks, "Solidified v3 project must populate landmarks")
 						assertTrue(Files.isRegularFile(dir.resolve("unsolidified-v3.bak.psd2live")))
 

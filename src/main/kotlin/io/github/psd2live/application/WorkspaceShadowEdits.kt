@@ -88,18 +88,18 @@ internal object WorkspaceShadowEdits {
         val rig = model.rig
         val puppet = rig.puppet
         val shown = puppet.visibleDrawableIds()
-        val ownLayerIds = rig.ownLayerIdByDrawableId
+        val layerIds = rig.layerIdByDrawableId
         val byLayer = puppet.drawables.asSequence()
             .filter { it.id in shown && it.mesh != null && it.opacity > 0f && it.id.raw !in rig.seeThroughCopies }
-            .groupBy { ownLayerIds[it.id.raw] ?: it.id.raw }
+            .groupBy { layerIds[it.id.raw] ?: it.id.raw }
         val layers = model.analysis.layers.mapNotNull { layer ->
             val id = layer.source.id.raw
             val meshes = byLayer[id].orEmpty()
-            if (layer.opaquePixels == 0 || id in document.deletedLayerIds || id in document.layout.referenceLayerIds || meshes.isEmpty()) null
+            if (layer.opaquePixels == 0 || id in document.layout.referenceLayerIds || meshes.isEmpty()) null
             else AutoLayer(layer, meshes)
         }
         val anchor = layers.firstOrNull()?.meshes?.firstOrNull()?.id?.raw ?: return document
-        val clips = RigOrdinaryMaterials.clipping(model.analysis.source, ownLayerIds)
+        val clips = RigOrdinaryMaterials.clipping(model.analysis.source, layerIds)
         val parts = puppet.parts.associateBy { it.id }
         val parentParts = puppet.parts.flatMap { part ->
             part.children.filterIsInstance<OrgChild.Part>().map { it.id to part.id }
@@ -305,7 +305,8 @@ internal object WorkspaceShadowEdits {
         val rig = model.rig
         val meshes = rig.puppet.drawables.filter { it.mesh != null }
         val meshIds = meshes.mapTo(HashSet()) { it.id.raw }
-        val byLayer = meshes.mapNotNull { mesh -> rig.ownLayerIdByDrawableId[mesh.id.raw]?.let { it to mesh.id.raw } }
+        val byLayer = meshes.filter { it.id.raw !in rig.seeThroughCopies }
+            .mapNotNull { mesh -> rig.layerIdByDrawableId[mesh.id.raw]?.let { it to mesh.id.raw } }
             .groupBy({ it.first }, { it.second })
         return targets.flatMap { target ->
             when {

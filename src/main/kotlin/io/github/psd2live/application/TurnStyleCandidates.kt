@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.settings.RigModules
 import kotlin.math.abs
 import kotlin.random.Random
 

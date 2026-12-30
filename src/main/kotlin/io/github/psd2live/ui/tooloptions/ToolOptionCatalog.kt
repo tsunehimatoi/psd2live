@@ -1,6 +1,5 @@
 package io.github.psd2live.ui.tooloptions
 
-import io.github.psd2live.core.finish
 import io.github.psd2live.core.SkeletonWeightBrushMode
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.BrushFalloff
@@ -526,9 +525,9 @@ private fun MutableList<ToolOption>.addLayerActions(editor: CanvasEditor, layerI
         if (split != null) add(ActionOption("layer.depthSplit", "editor.depthSplit.quick", { it.editable }, { it.viewModel.requestDepthSplit(split.id.raw) },
             OptionIcon.DEPTH_SPLIT, labelArgs = { listOf(split.name) }, place = OptionPlace.MENU, opensDialog = true))
     }
-    val material = editor.state.layout.layerMaterials[layerId]?.let(editor.state.layout.materials::item) ?: return
+    val material = editor.state.assetOfLayer(layerId) ?: return
     add(SectionOption("layer.material", "editor.menu.material", OptionPlace.MENU, submenu = true, icon = OptionIcon.MATERIAL, alwaysFolds = true))
-    add(ActionOption("layer.materialOpen", "materials.menu.edit", { true }, { it.viewModel.openMaterialEditor(material.id) },
+    add(ActionOption("layer.materialOpen", "materials.menu.edit", { true }, { it.viewModel.openMaterialEditor(material.id.raw) },
         OptionIcon.MATERIAL, place = OptionPlace.MENU, opensDialog = true))
     add(ActionOption("layer.materialUnlink", "materials.link.unlink", { it.editable }, { it.viewModel.unlinkMaterials(listOf(layerId)) },
         OptionIcon.UNLINK, place = OptionPlace.MENU))
@@ -1034,7 +1033,7 @@ private fun MutableList<ToolOption>.addPaint(editor: CanvasEditor) {
     add(ActionOption("paint.clear", "editor.paintClear", { it.paintSession != null }, { it.clearCurrentLayerPaint() }, OptionIcon.CLEAR,
         danger = true, place = OptionPlace.MENU))
     // A mesh rebuilt from the pixels just painted, or the material they reach.
-    addLayerActions(editor, editor.paintSession?.layerId?.takeUnless { it.startsWith(io.github.psd2live.application.WorkspacePaintSession.MATERIAL_PREFIX) })
+    addLayerActions(editor, editor.paintSession?.layerId?.takeUnless { it.startsWith(io.github.psd2live.ui.PaintSession.MATERIAL_PREFIX) })
 }
 
 // ─── Interior ───────────────────────────────────────────────────────────────
@@ -1047,7 +1046,7 @@ private fun MutableList<ToolOption>.addFeature(editor: CanvasEditor) {
     // The last feature's base values beside its handles: a drag on one is one history step.
     val area = tool.last?.substringBefore('.')
     val base = area?.let { a -> editor.state.recipe.base(a).takeIf { it.id.endsWith("/fitted") } }
-    if (area != null && base != null) for (knob in base.knobs.filter { it.unit == io.github.psd2live.document.RigTuning.Unit.PERCENT && !it.advanced }) {
+    if (area != null && base != null) for (knob in base.knobs.filter { it.unit == io.github.psd2live.document.settings.RigTuning.Unit.PERCENT && !it.advanced }) {
         add(SliderOption("feature.knob.${knob.id}", "settings.rig.knob.${base.id.replace('/', '.')}.${knob.id}", OptionUnit.PERCENT,
             { knob.range.start / 100f..knob.range.endInclusive / 100f },
             { e -> e.state.recipe.baseValue(area, knob.id) / 100f },

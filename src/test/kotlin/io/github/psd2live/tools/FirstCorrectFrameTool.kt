@@ -168,7 +168,7 @@ class FirstCorrectFrameTool {
             val visibility = source.layers.mapIndexed { index, layer -> layer.id.raw to visible(index, ordinal) }.toMap()
             val currentConfig = base.config.copy(layerVisibility = visibility)
             val model = base.copy(config = currentConfig)
-            val document = WorkspaceDocument(source, visibility, emptySet(), emptyMap(), emptyMap(), currentConfig.rigEdits)
+            val document = WorkspaceDocument(source, visibility, emptyMap(), emptyMap(), currentConfig.rigEdits).withIngestedAssets()
             runtime.install(runtime.state.value.state, "synthetic-$tier", document, model, discardUnsaved = true)
         }
     }

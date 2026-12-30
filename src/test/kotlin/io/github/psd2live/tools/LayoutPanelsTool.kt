@@ -69,9 +69,9 @@ class LayoutPanelsTool {
 					scene.render(clock).use { File(out, "$name.png").writeBytes(requireNotNull(it.encodeToData()).bytes) }
 				}
 				shot("imported")
-				val library = vm.state.value.layout.materials
-				check(library.items.size == Characters.figure().source.layers.size) { "the imported PSD did not become materials: ${library.items.size}" }
-				vm.placeMaterial(library.items.first().id, 300f, 300f)
+				val library = vm.state.value.assets
+				check(library.assets.size == Characters.figure().source.layers.size) { "the imported PSD did not become materials: ${library.assets.size}" }
+				vm.placeMaterial(library.assets.first().id.raw, 300f, 300f)
 				val deadline = System.currentTimeMillis() + 60_000
 				while (vm.state.value.layout.generation.pendingLayerIds.isEmpty()) {
 					check(System.currentTimeMillis() < deadline) { "placing a material did not commit: ${vm.state.value.errorMessage}" }
@@ -156,12 +156,12 @@ class LayoutPanelsTool {
 				scene.close()
 
 				// The material window's view: a brush stroke across the material lands on it and on the layers showing it.
-				val materialId = requireNotNull(vm.state.value.layout.layerMaterials[dropped.id.raw])
-				val unpainted = requireNotNull(vm.state.value.layout.materials.item(materialId)).raster
+				val materialId = requireNotNull(vm.state.value.layerAssetIds[dropped.id.raw]).raw
+				val unpainted = requireNotNull(vm.state.value.assets.asset(materialId)).raster
 				val editor = ImageComposeScene(900, 640, density = Density(1f)) {
 					CompactToolTheme(colors = ToolColors.Dark) {
 						val state by vm.state.collectAsState()
-						state.layout.materials.item(materialId)?.let { io.github.psd2live.ui.views.MaterialEditor(it, state, vm) }
+						state.assets.asset(materialId)?.let { io.github.psd2live.ui.views.MaterialEditor(it, state, vm) }
 					}
 				}
 				fun frame(name: String? = null) {
@@ -182,14 +182,14 @@ class LayoutPanelsTool {
 				// which leaving the window does.
 				frame("editor-painted")
 				Thread.sleep(500)
-				check(vm.state.value.layout.materials.item(materialId)?.raster === unpainted) { "a stroke reached the material before it was applied" }
+				check(vm.state.value.assets.asset(materialId)?.raster === unpainted) { "a stroke reached the material before it was applied" }
 				editor.close()
 				val paintDeadline = System.currentTimeMillis() + 60_000
-				while (vm.state.value.layout.materials.item(materialId)?.raster === unpainted) {
+				while (vm.state.value.assets.asset(materialId)?.raster === unpainted) {
 					check(System.currentTimeMillis() < paintDeadline) { "closing the window did not apply the stroke: ${vm.state.value.errorMessage}" }
 					Thread.sleep(100)
 				}
-				val painted = requireNotNull(vm.state.value.layout.materials.item(materialId)).raster
+				val painted = requireNotNull(vm.state.value.assets.asset(materialId)).raster
 				val shown = vm.state.value.analysis!!.source.layers.single { it.id.raw == dropped.id.raw }.raster
 				check(!painted.rgba.contentEquals(unpainted.rgba) && shown.rgba.contentEquals(painted.rgba)) { "the layer showing the material did not take the stroke" }
 				println("LAYOUT PANELS painted material $materialId (${painted.width}x${painted.height}); applied on leaving, the layer follows")

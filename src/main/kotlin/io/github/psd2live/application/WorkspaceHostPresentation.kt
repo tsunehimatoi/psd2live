@@ -48,7 +48,7 @@ internal interface WorkspaceHostPresentation<V> {
 
     /**
      * Shows [next] built as [preview]. Fields of the presentation's drafts that still equal [base] follow [next], the
-     * others are carried over it ([WorkspaceDraftRebase]); a null [base] replaces every draft, as a history checkout
+     * Under Immediate-Mode SSOT, [next] is projected directly onto the presentation; a null [base] signals a history checkout
      * does. Called inside the runtime's commit, so the presentation and the history change together; it never
      * refuses the commit. A presentation that moved on to another project load than [view] shows nothing.
      */

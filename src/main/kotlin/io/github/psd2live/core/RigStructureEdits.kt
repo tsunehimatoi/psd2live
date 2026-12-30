@@ -85,7 +85,7 @@ internal object RigStructureEdits {
             // chain: this is only the Parts-panel membership, and meshes use `move` instead because they
             // are org children in a way a deformer is not.
             "part" -> setOf("part_id")
-            "delete" -> emptySet()
+            "delete" -> setOf("mode")
             else -> error("Unknown structure action: $action")
         }
         require((edit.keys - allowed - setOf("action", "kind", "id")).isEmpty()) { "Unexpected field for $action" }
@@ -102,8 +102,80 @@ internal object RigStructureEdits {
         }
         return when(action) {
             "delete" -> {
-                require(kind in setOf("warp", "rotation")) { "Only a deformer can be deleted via structure delete" }
-                model.withDeformerDeleted(deformer!!.id)
+                val mode = edit["mode"]?.jsonPrimitive?.contentOrNull?.lowercase()
+                when (kind) {
+                    "warp", "rotation" -> {
+                        if (mode == "delete_subtree") {
+                            val subDeformers = model.deformerSelfAndDescendants(deformer!!.id)
+                            val subMeshIds = model.drawables.filter { it.parentDeformerId in subDeformers }.mapTo(HashSet()) { it.id }
+                            model.copy(
+                                deformers = model.deformers.filterNot { it.id in subDeformers },
+                                drawables = model.drawables.filterNot { it.id in subMeshIds }.map { d ->
+                                    if (d.maskedBy.any { it in subMeshIds }) d.copy(maskedBy = d.maskedBy.filterNot { it in subMeshIds }) else d
+                                },
+                                parts = model.parts.map { p -> p.copy(children = p.children.filterNot { it is OrgChild.Drawable && it.id in subMeshIds }) },
+                                rootChildren = model.rootChildren.filterNot { it is OrgChild.Drawable && it.id in subMeshIds },
+                                glues = model.glues.filterNot { it.meshA in subMeshIds || it.meshB in subMeshIds },
+                                deformPaths = model.deformPaths.filterNot { it.drawableId in subMeshIds },
+                                vertexGroups = model.vertexGroups.filterNot { it.drawableId in subMeshIds },
+                            ).withDerivedRenderRoot()
+                        } else {
+                            model.withDeformerDeleted(deformer!!.id)
+                        }
+                    }
+                    "part" -> {
+                        val targetPart = part!!
+                        if (mode == "delete_subtree") {
+                            val subParts = model.partSelfAndDescendants(targetPart.id)
+                            val subDeformers = model.deformers.filter { it.partId in subParts }
+                                .flatMapTo(HashSet()) { model.deformerSelfAndDescendants(it.id) }
+                            val subMeshIds = HashSet<DrawableId>().apply {
+                                for (p in model.parts) if (p.id in subParts) {
+                                    p.children.filterIsInstance<OrgChild.Drawable>().forEach { add(it.id) }
+                                }
+                                for (d in model.drawables) if (d.parentDeformerId in subDeformers) add(d.id)
+                            }
+                            model.copy(
+                                parts = model.parts.filterNot { it.id in subParts }.map { p ->
+                                    p.copy(children = p.children.filterNot {
+                                        (it is OrgChild.Part && it.id in subParts) || (it is OrgChild.Drawable && it.id in subMeshIds)
+                                    })
+                                },
+                                rootChildren = model.rootChildren.filterNot {
+                                    (it is OrgChild.Part && it.id in subParts) || (it is OrgChild.Drawable && it.id in subMeshIds)
+                                },
+                                deformers = model.deformers.filterNot { it.id in subDeformers },
+                                drawables = model.drawables.filterNot { it.id in subMeshIds }.map { d ->
+                                    if (d.maskedBy.any { it in subMeshIds }) d.copy(maskedBy = d.maskedBy.filterNot { it in subMeshIds }) else d
+                                },
+                                glues = model.glues.filterNot { it.meshA in subMeshIds || it.meshB in subMeshIds },
+                                deformPaths = model.deformPaths.filterNot { it.drawableId in subMeshIds },
+                                vertexGroups = model.vertexGroups.filterNot { it.drawableId in subMeshIds },
+                            ).withDerivedRenderRoot()
+                        } else {
+                            // Ungroup: lift children to parent part or root.
+                            val parentPart = model.parts.firstOrNull { p -> p.children.any { it is OrgChild.Part && it.id == targetPart.id } }
+                            fun replace(children: List<OrgChild>): List<OrgChild> = buildList {
+                                for (c in children) {
+                                    if (c is OrgChild.Part && c.id == targetPart.id) addAll(targetPart.children) else add(c)
+                                }
+                            }
+                            model.copy(
+                                parts = model.parts.filterNot { it.id == targetPart.id }.map { p ->
+                                    if (p.id == parentPart?.id) p.copy(children = replace(p.children)) else p
+                                },
+                                rootChildren = if (parentPart == null) replace(model.rootChildren) else model.rootChildren,
+                                deformers = model.deformers.map { d ->
+                                    if (d.partId == targetPart.id) when (d) {
+                                        is Deformer.Warp -> d.copy(partId = parentPart?.id)
+                                        is Deformer.Rotation -> d.copy(partId = parentPart?.id)
+                                    } else d
+                                },
+                            )
+                        }
+                    }
+                    else -> throw IllegalArgumentException("Only a deformer or part can be deleted via structure delete")
+                }
             }
             "rename" -> {
                 val name = edit.string("name").trim()

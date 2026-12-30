@@ -2,12 +2,10 @@ package io.github.psd2live.application
 
 import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.document.LayerType
-import io.github.psd2live.core.RasterMeshCreation
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
 import io.github.psd2live.project.WorkspaceDocument
-import kotlinx.serialization.json.jsonPrimitive
 import io.github.psd2live.rig.model.OrgChild
 import io.github.psd2live.rig.model.Part
 import io.github.psd2live.rig.model.PartId
@@ -26,10 +24,21 @@ internal object WorkspaceReferenceMeshes {
     const val PART_ID = "PartReference"
     private const val PART_NAME = "Reference"
 
-    /** The layers of [document] whose mesh was created for them rather than generated: imported images, references. */
-    fun createdLayerIds(document: WorkspaceDocument): Set<String> = document.rigEdits.authoringJournal
-        .filter { it["op"]?.jsonPrimitive?.content == RasterMeshCreation.OP }
-        .mapNotNullTo(HashSet()) { it["layer_id"]?.jsonPrimitive?.content }
+    /** The layers of [document] whose mesh was created for them rather than semantically generated. */
+    fun createdLayerIds(document: WorkspaceDocument): Set<String> {
+        if (!document.layout.generation.generated) {
+            return document.scene.meshes.mapNotNullTo(HashSet()) { it.layerId }
+        }
+        val refs = document.layout.referenceLayerIds
+        val pending = document.layout.generation.pendingLayerIds
+        return document.scene.meshes
+            .filter { mesh ->
+                val lid = mesh.layerId ?: return@filter false
+                lid in refs || lid in pending || mesh.partId == PART_ID ||
+                    (mesh.parentDeformerId == null && mesh.partId == null)
+            }
+            .mapNotNullTo(HashSet()) { it.layerId }
+    }
 
     /** The reference layers of [document] that are in the model: those with their own mesh. */
     fun meshed(document: WorkspaceDocument): Set<String> {
@@ -47,7 +56,7 @@ internal object WorkspaceReferenceMeshes {
         val created = createdLayerIds(document)
         val missing = document.source.layers.filter { layer ->
             val id = layer.id.raw
-            id in document.layout.referenceLayerIds && id !in created && id !in document.deletedLayerIds &&
+            id in document.layout.referenceLayerIds && id !in created &&
                 layer.raster.width > 0 && layer.raster.height > 0
         }.mapTo(LinkedHashSet()) { it.id.raw }
         if (missing.isEmpty()) return document

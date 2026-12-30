@@ -52,26 +52,25 @@ internal object NativePageTextures {
 		val littleEndian = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
 		val intData = PageTextures.wholeIntRaster(image, pixelCount)
 		val id = when {
-			littleEndian && intData != null && image.type == BufferedImage.TYPE_INT_ARGB && pixelCount < PARALLEL_PREMULTIPLY_THRESHOLD ->
+			littleEndian && intData != null && image.type == BufferedImage.TYPE_INT_ARGB_PRE ->
 				device.uploadTexture(
 					intData,
-					width,
-					height,
-					format = P2lRuntime.GPU_PIXEL_BGRA8_STRAIGHT,
-					mipmaps = mipmaps,
-					filtering = filterCode,
-				)
-			littleEndian -> {
-				val premul = PageTextures.toPremultipliedArgb(image)
-				device.uploadTexture(
-					premul,
 					width,
 					height,
 					format = P2lRuntime.GPU_PIXEL_BGRA8_PREMUL,
 					mipmaps = mipmaps,
 					filtering = filterCode,
 				)
-			}
+			littleEndian ->
+				device.uploadTextureFromIntWriter(
+					width = width,
+					height = height,
+					format = P2lRuntime.GPU_PIXEL_BGRA8_PREMUL,
+					mipmaps = mipmaps,
+					filtering = filterCode,
+				) { outBuf ->
+					PageTextures.writePremultipliedArgbInto(image, intData, pixelCount, outBuf)
+				}
 			else -> {
 				val premul = PageTextures.toPremultipliedArgb(image)
 				val rgba = ByteArray(pixelCount * 4)
@@ -130,9 +129,11 @@ internal class NativeFilteringFollower(private val mipmaps: Boolean) {
 internal class NativeCanvasRenderer(
 	private val device: P2lRuntime.GpuDevice,
 	private val mipmaps: Boolean = true,
+	private val sharedTextures: SharedPageTextureRegistry? = null,
 ) : CanvasRenderer {
 	private class CachedMesh(val id: Int) {
 		var validIndices: Boolean = false
+		var lastVertexCount: Int = -1
 		var positionSource: FloatArray? = null
 		var uvSource: FloatArray? = null
 		var indexSource: IntArray? = null
@@ -141,6 +142,8 @@ internal class NativeCanvasRenderer(
 	private class View {
 		var headlessTarget: P2lRuntime.GpuDevice.GpuTarget? = null
 		val meshes = HashMap<DrawableId, CachedMesh>()
+		val usedScratch = HashSet<DrawableId>()
+		val pagesScratch = ArrayList<BufferedImage>()
 		var paintTexture: Int = 0
 		var paintSession: Any? = null
 		var paintWidth: Int = 0
@@ -267,13 +270,15 @@ internal class NativeCanvasRenderer(
 
 	override fun close() {
 		views.keys.toList().forEach { release(it, handoffInFrame = false) }
-		textures.values.forEach(device::freeTexture)
+		if (sharedTextures != null) sharedTextures.releaseAll(textures.keys)
+		else textures.values.forEach(device::freeTexture)
 		textures.clear()
 		encoder.close()
 	}
 
 	private fun holdPages(view: View, scene: GpuScene) {
-		val pages = ArrayList<BufferedImage>()
+		val pages = view.pagesScratch
+		pages.clear()
 		if (scene is CanvasScene) pages.addAll(scene.rig.atlasPages)
 		val overlay = when (scene) {
 			is CanvasScene -> scene.overlay
@@ -281,11 +286,15 @@ internal class NativeCanvasRenderer(
 		}
 		for (item in overlay.items) {
 			val image = ((item as? TextureQuad)?.texture as? ImageTexture)?.image ?: continue
-			if (pages.none { it === image }) pages += image
+			var present = false
+			for (i in pages.indices) {
+				if (pages[i] === image) { present = true; break }
+			}
+			if (!present) pages += image
 		}
 		val changed = pages.size != view.pages.size || pages.indices.any { pages[it] !== view.pages[it] }
 		if (!changed) return
-		view.pages = pages
+		view.pages = ArrayList(pages)
 		dropUnusedTextures()
 	}
 
@@ -298,14 +307,17 @@ internal class NativeCanvasRenderer(
 		while (iterator.hasNext()) {
 			val (image, texId) = iterator.next()
 			if (image !in held) {
-				device.freeTexture(texId)
+				if (sharedTextures != null) sharedTextures.release(image) else device.freeTexture(texId)
 				iterator.remove()
 			}
 		}
 	}
 
 	private fun texture(image: BufferedImage): Int =
-		textures.getOrPut(image) { NativePageTextures.upload(device, image, mipmaps, filtering.current) }
+		textures.getOrPut(image) {
+			sharedTextures?.acquire(image, mipmaps, filtering.current)
+				?: NativePageTextures.upload(device, image, mipmaps, filtering.current)
+		}
 
 	private fun syncMesh(
 		view: View,
@@ -319,9 +331,10 @@ internal class NativeCanvasRenderer(
 		val uvChanged = mesh.uvSource !== uvs
 		val idxChanged = mesh.indexSource !== indices
 		if (posChanged || uvChanged || idxChanged) {
-			if (idxChanged || posChanged || uvChanged) {
-				val vertexCount = minOf(world.size, uvs.size) / 2
+			val vertexCount = minOf(world.size, uvs.size) / 2
+			if (idxChanged || vertexCount != mesh.lastVertexCount) {
 				mesh.validIndices = indices.size >= 3 && indices.size % 3 == 0 && indices.all { it in 0 until vertexCount }
+				mesh.lastVertexCount = vertexCount
 			}
 			val uploadIndices = if (idxChanged) {
 				if (mesh.validIndices) indices else IntArray(0)
@@ -344,9 +357,10 @@ internal class NativeCanvasRenderer(
 	}
 
 	private fun encodeArtwork(view: View, scene: CanvasScene) {
-		val drawables = scene.rig.drawables.associateBy { it.id }
+		val drawables = scene.rig.drawablesById
 		val pages = scene.rig.atlasPages
-		val used = HashSet<DrawableId>()
+		val used = view.usedScratch
+		used.clear()
 
 		fun meshFor(id: DrawableId): CachedMesh? {
 			val drawable = drawables[id] ?: return null

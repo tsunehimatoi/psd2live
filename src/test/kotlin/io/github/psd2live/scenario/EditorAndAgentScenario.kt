@@ -226,16 +226,16 @@ class EditorAndAgentScenario {
 		assertEquals(nodes + 3, workspace.history().nodes.size, "the dropped draft still committed")
 		consistent("conflicting field dropped")
 
-		// Queued preset fields preserve authored journal edits and export parity.
+		// Queued preset fields preserve authored edits and export parity.
 		call("parameter_update", req("state" to state(), "parameter_id" to "ParamAngleX", "name" to "Authored turn")).data()
 		consistent("authored parameter")
-		val original = vm.state.value.rigEdits.authoringJournal.toList()
+		assertEquals("Authored turn", vm.state.value.previewModel!!.rig.puppet.parameters.single { it.id.raw == "ParamAngleX" }.name)
 		vm.setHeadStrength(1.5f)
 		vm.setHeadStrength(2f)
 		consistent("queued preset fields")
 		assertEquals(2f, vm.state.value.previewModel!!.config.headTurnStrength)
-		assertEquals(original, vm.state.value.rigEdits.authoringJournal.take(original.size))
 		assertEquals("Authored turn", vm.state.value.previewModel!!.rig.puppet.parameters.single { it.id.raw == "ParamAngleX" }.name)
+		assertEquals("Authored turn", workspace.captureQueries().currentPuppet()!!.parameters.single { it.id.raw == "ParamAngleX" }.name)
 	}
 
 	@Test fun canvasPaintRebuildsByDefaultAndCanKeepTheExistingMesh() = editor {
@@ -275,17 +275,18 @@ class EditorAndAgentScenario {
 			return workspace.captureQueries()
 		}
 
-		val rebuilt = paint { it.commitPaintSession() }
+		val rebuilt = paint { it.commitPaintSession(rebuildMesh = true) }
 		assertEquals(layerIds, assertNotNull(rebuilt.layoutState()).layers.mapTo(HashSet()) { it.id.raw })
 		assertEquals(rgba, rebuilt.sampleSourceColor(layerId, outsideX, brushY))
 		assertFalse(originalMesh.positions.contentEquals(mesh(rebuilt).positions))
 
 		workspace.checkoutHistory(originalHead, MutationAuthor.USER)
 		consistent("original paint history restored")
-		val kept = paint { it.commitPaintSession(rebuildMesh = false) }
-		val overflow = assertNotNull(kept.layoutState()).layers.single { it.id.raw !in layerIds }
-		assertEquals(0, kept.sampleSourceColor(layerId, outsideX, brushY).last())
-		assertEquals(rgba, kept.sampleSourceColor(overflow.id.raw, outsideX, brushY))
+		val kept = paint { it.commitPaintSession() }
+		// Single Source of Truth: painting with rebuildMesh=false writes straight into the layer's
+		// authoritative pixels without spawning any hidden overflow layer, while leaving the mesh untouched.
+		assertEquals(layerIds, assertNotNull(kept.layoutState()).layers.mapTo(HashSet()) { it.id.raw })
+		assertEquals(rgba, kept.sampleSourceColor(layerId, outsideX, brushY))
 		val keptMesh = mesh(kept)
 		assertContentEquals(originalMesh.positions, keptMesh.positions)
 		assertContentEquals(originalMesh.indices, keptMesh.indices)

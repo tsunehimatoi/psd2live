@@ -65,7 +65,7 @@ class LayoutManifestScenario {
 		// Reference layer shows as a quad before generation and stays out of generation.
 		val hair = id("back hair")
 		expect("reference marked", document.layout.referenceLayerIds == setOf(hair) &&
-			document.layout.materials.items.single { it.name == "back hair" }.reference) { "reference not marked" }
+			document.assets.assets.single { it.name == "back hair" }.defaultReference) { "reference not marked" }
 		fun quad() = puppet.drawables.single { now.model.rig.layerIdByDrawableId[it.id.raw] == hair }
 		expect("reference quad", quad().mesh!!.vertexCount == 4 && hair in now.model.atlas.placementByLayerId) { "reference quad unexpected" }
 
@@ -168,9 +168,9 @@ class LayoutManifestScenario {
 		val crest = now.document.source.layers.single { it.id.raw == "crest" }
 		expect("svg density", badge.raster.width == 120 && badge.raster.height == 60) { "badge raster=${badge.raster.width}x${badge.raster.height}" }
 		expect("svg explicit size", crest.raster.width == 96 && crest.raster.height == 96) { "crest raster=${crest.raster.width}x${crest.raster.height}" }
-		val badgeMat = now.document.layout.layerMaterials["badge"]?.let(now.document.layout.materials::item)
-		val crestMat = now.document.layout.layerMaterials["crest"]?.let(now.document.layout.materials::item)
-		expect("vector materials", badgeMat?.kind == MaterialKind.VECTOR && crestMat?.kind == MaterialKind.VECTOR) {
+		val badgeMat = now.document.assetOfLayer("badge")
+		val crestMat = now.document.assetOfLayer("crest")
+		expect("vector materials", badgeMat?.kind == io.github.psd2live.document.asset.AssetKind.VECTOR && crestMat?.kind == io.github.psd2live.document.asset.AssetKind.VECTOR) {
 			"manifest SVG layers lost VECTOR material kind: $badgeMat, $crestMat" }
 	}
 

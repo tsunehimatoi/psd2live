@@ -1,6 +1,5 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.idRenames
 import io.github.psd2live.algorithms.binding.BindingFrames
 import io.github.psd2live.core.CharacterAnalyzer
 import io.github.psd2live.core.PSD2LivePipeline
@@ -9,10 +8,6 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.modifier.ModifierScaffoldFrames
 import io.github.psd2live.project.WorkspaceDocument
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.withDerivedRenderRoot
@@ -29,25 +24,17 @@ internal object WorkspaceLayoutPreview {
         val pending = pendingIds(document) - document.layout.referenceLayerIds
         if (pending.isEmpty()) return model
 
-        val meshRenames = document.rigEdits.idRenames.of("mesh")
-        val authoredBindings = document.rigEdits.authoringJournal
-            .filter { it["op"]?.jsonPrimitive?.contentOrNull == "structure" }
-            .flatMap { (it["edits"] as? JsonArray).orEmpty() }
-            .filterIsInstance<JsonObject>()
-            .filter { it["kind"]?.jsonPrimitive?.contentOrNull == "mesh" && it["action"]?.jsonPrimitive?.contentOrNull == "bind" }
-            .mapNotNullTo(HashSet()) { it["id"]?.jsonPrimitive?.contentOrNull?.let { id -> meshRenames[id] ?: id } }
         val glued = puppet.glues.flatMapTo(HashSet()) { listOf(it.meshA, it.meshB) }
         val owners = model.rig.ownLayerIdByDrawableId
         val candidates = puppet.drawables.filter { mesh ->
             owners[mesh.id.raw] in pending && mesh.mesh != null && mesh.parentDeformerId == null &&
                 mesh.geometryGrid?.axes.isNullOrEmpty() && mesh.blendShapes.isEmpty() &&
-                mesh.id.raw !in authoredBindings && mesh.id !in glued
+                mesh.id !in glued
         }
         if (candidates.isEmpty()) return model
 
         val deformers = puppet.deformers.mapTo(HashSet()) { it.id }
-        val renames = document.rigEdits.idRenames.of("deformer")
-        fun existing(id: String) = DeformerId(renames[id] ?: id).takeIf { it in deformers }
+        fun existing(id: String) = DeformerId(id).takeIf { it in deformers }
         val frames by lazy {
             model.config.rigEdits.modifierStack?.let { ModifierScaffoldFrames(RigModifierStack.fromJson(it), ::existing) }
         }
@@ -90,7 +77,7 @@ internal object WorkspaceLayoutPreview {
 
     fun pendingIds(document: WorkspaceDocument): Set<String> {
         val generation = document.layout.generation
-        val ids = document.source.layers.mapTo(LinkedHashSet()) { it.id.raw } - document.deletedLayerIds
+        val ids = document.source.layers.mapTo(LinkedHashSet()) { it.id.raw }
         if (!generation.generated) return ids
         return (generation.pendingLayerIds + (document.layout.referenceLayerIds - WorkspaceReferenceMeshes.meshed(document)))
             .filterTo(LinkedHashSet()) { it in ids }

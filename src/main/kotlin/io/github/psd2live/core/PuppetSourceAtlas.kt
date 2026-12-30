@@ -59,12 +59,17 @@ internal object PuppetSourceAtlas {
 				height = source.bounds.height,
 				visible = source.visible,
 			)
+			val texLayer = source.textureLayer
+			val texW = texLayer.rasterWidth
+			val texH = texLayer.rasterHeight
 			tiles += AtlasTile(
 				id = tileIdFor(layerId, sourceIdRaw),
 				name = source.name,
-				width = source.textureLayer.raster.width,
-				height = source.textureLayer.raster.height,
-				placement = placement?.let(LayerTexture::tilePlacement),
+				width = texW,
+				height = texH,
+				placement = placement?.let {
+					LayerTexture.tilePlacement(it, texW, texH)
+				},
 				source = SourceLayerRef(
 					sourceId = sourceId,
 					layerKey = source.id.raw,

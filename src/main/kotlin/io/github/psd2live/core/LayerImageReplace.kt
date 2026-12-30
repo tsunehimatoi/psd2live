@@ -12,11 +12,7 @@ import kotlin.math.roundToInt
  * Replaces one layer's pixels with a raster of any size while the layer keeps its place on the canvas.
  *
  * The layer's canvas rectangle and integer bounds do not change; only its raster does, so its density
- * ([LayerSpace]) becomes `raster / rectangle`. The rig is kept: the document's generation input is frozen
- * at the pixels before the first replacement (as a paint that keeps its bindings does), so meshes, keyforms,
- * paths and glue are generated from the same shapes as before. Layer offsets are canvas units, so a
- * rebuild binds the same offsets onto the new raster's tile: only the bound uvs and pages differ. The atlas
- * holds the new raster at its own resolution, scaled by the texture density and the atlas fit ([AtlasLayout]).
+ * ([LayerSpace]) becomes `raster / rectangle`. The atlas holds the new raster at its own resolution.
  *
  * The result is a candidate document; callers rebuild and commit it as any other edit.
  */
@@ -32,15 +28,11 @@ internal object LayerImageReplace {
 	/** Rasters above this many pixels are refused, as any single layer is. */
 	const val MAX_PIXELS: Long = 16L * 1024 * 1024
 
-	/**
-	 * [document] with layer [layerId]'s raster replaced by [raster] laid onto its unchanged canvas rectangle
-	 * by [fit]. The pixels before the first replacement or paint become the generation input.
-	 */
-	data class Result(val source: SourceArt, val generationSource: SourceArt?)
+	/** Result of replacing one layer's raster on its unchanged canvas rectangle. */
+	data class Result(val source: SourceArt)
 
 	fun replace(
 		documentSource: SourceArt,
-		documentGenerationSource: SourceArt?,
 		rigEdits: io.github.psd2live.document.RigEditOverlay,
 		meshTrace: io.github.psd2live.document.MeshTrace,
 		layerId: String,
@@ -63,8 +55,7 @@ internal object LayerImageReplace {
 		val replaced = (WorkspaceSourceLayer.copyOf(layer, layer.order) as WorkspaceSourceLayer).copy(raster = laid)
 		val source = WorkspaceSourceArt(documentSource.widthPx, documentSource.heightPx,
 			layers.mapIndexed { i, old -> if (i == index) replaced else old }, documentSource.groups)
-		return Result(source = source,
-			generationSource = RigGenerationSource.pinned(documentGenerationSource, documentSource, layer, rigEdits, meshTrace))
+		return Result(source = source)
 	}
 
 	/** [raster] centred on transparent pixels so its aspect ratio becomes [aspect] (width over height). */

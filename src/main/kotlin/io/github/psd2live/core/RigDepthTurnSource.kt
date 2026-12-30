@@ -6,7 +6,7 @@ import io.github.psd2live.algorithms.binding.DepthTurnInputs
 import io.github.psd2live.algorithms.binding.DepthTurnMotion
 import io.github.psd2live.algorithms.binding.DepthTurnMouthWarp
 import io.github.psd2live.core.modifier.ModifierAlgorithmResource
-import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.document.art.SourceLayer

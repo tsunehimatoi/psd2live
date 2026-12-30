@@ -172,6 +172,9 @@ internal data class WorkspaceSourceLayer(
 	}
 
 	companion object {
+		fun of(layer: SourceLayer): WorkspaceSourceLayer =
+			(layer as? WorkspaceSourceLayer) ?: (copyOf(layer, layer.order) as WorkspaceSourceLayer)
+
 		fun copyOf(layer: SourceLayer, order: Int): SourceLayer = WorkspaceSourceLayer(
 			id = layer.id,
 			idIsStable = layer.idIsStable,

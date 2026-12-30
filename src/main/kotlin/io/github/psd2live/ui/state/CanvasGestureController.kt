@@ -21,10 +21,17 @@ internal class CanvasGestureController(
         val field = warpControlFields.getOrPut(token) { WarpControlField(expected, current, WorkspaceStateCodec.document(current), source, edit) }
         try {
             val document = io.github.psd2live.application.WorkspaceWarpControlEdits.apply(edit, field.document, field.model)
-            val records = document.rigEdits.authoringJournal.drop(field.document.rigEdits.authoringJournal.size)
+            val targetId = request.getValue("target").let { (it as kotlinx.serialization.json.JsonPrimitive).content }.substringAfter(':')
+            val cmd = if (operation == "warp_set_topology") {
+                val rows = (request.getValue("rows") as kotlinx.serialization.json.JsonPrimitive).content.toInt()
+                val columns = (request.getValue("columns") as kotlinx.serialization.json.JsonPrimitive).content.toInt()
+                io.github.psd2live.core.RigWarpTopology.prepare(field.model.rig.puppet, targetId, rows, columns)
+            } else {
+                io.github.psd2live.core.scene.SceneBezierEdits.prepare(field.model.rig.puppet, operation.removePrefix("warp_bezier_"), request)
+            }
             // The copies over the bangs follow the edited warps' meshes before the commit, as on the canvas.
             val puppet = io.github.psd2live.core.SeeThroughLayers.refresh(
-                records.fold(field.model.rig.puppet) { model, record -> io.github.psd2live.core.RigAuthoringJournal.apply(model, record) }, field.model)
+                io.github.psd2live.core.scene.SceneCommandApplier.apply(field.model.rig.puppet, cmd), field.model)
             val preview = field.model.copy(rig = field.model.rig.copy(puppet = puppet), config = field.model.config.copy(rigEdits = document.rigEdits))
             field.operation = edit; field.preview = preview
             updateState { it.copy(previewModel = preview, previewModelDirty = true, projectDirty = true) }

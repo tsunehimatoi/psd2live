@@ -27,9 +27,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.document.AtlasBudget
+import io.github.psd2live.document.atlas.AtlasPackConfig
+import io.github.psd2live.document.atlas.AtlasRotationMode
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
+import io.github.psd2live.ui.components.CompactCheckbox
 import io.github.psd2live.ui.components.CompactDropdown
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.GridIcon
@@ -92,15 +94,15 @@ internal fun IconTileOutlines(tint: Color, modifier: Modifier = Modifier) = Grid
  * texture panel without a selection both show this block, so the budget has one editor.
  */
 @Composable
-internal fun AtlasBudgetControls(vm: PSD2LiveViewModel, snapshot: TextureSnapshot, enabled: Boolean, labelWidth: Dp = 92.dp) {
-	val budget = snapshot.atlas.budget
+internal fun AtlasPackConfigControls(vm: PSD2LiveViewModel, snapshot: TextureSnapshot, enabled: Boolean, labelWidth: Dp = 92.dp) {
+	val config = snapshot.atlas.config
 	Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
 		Row(verticalAlignment = Alignment.CenterVertically) {
 			FieldLabel(tr("texture.atlas.pageSize"), labelWidth)
 			CompactDropdown(
-				items = (ATLAS_PAGE_SIZES + budget.pageSize).distinct().sorted(),
-				selectedItem = budget.pageSize,
-				onItemSelected = { vm.setAtlasBudget(snapshot, pageSize = it) },
+				items = (ATLAS_PAGE_SIZES + config.pageSize).distinct().sorted(),
+				selectedItem = config.pageSize,
+				onItemSelected = { vm.setAtlasConfig(snapshot, pageSize = it) },
 				itemLabel = { "$it × $it" },
 				enabled = enabled,
 				modifier = Modifier.width(120.dp),
@@ -109,19 +111,61 @@ internal fun AtlasBudgetControls(vm: PSD2LiveViewModel, snapshot: TextureSnapsho
 		}
 		Row(verticalAlignment = Alignment.CenterVertically) {
 			FieldLabel(tr("texture.atlas.maxPages"), labelWidth)
-			CommitNumberField(budget.maxPages.toDouble(), { vm.setAtlasBudget(snapshot, maxPages = it.toInt()) },
+			CommitNumberField(config.maxPages.toDouble(), { vm.setAtlasConfig(snapshot, maxPages = it.toInt()) },
 				Modifier.width(120.dp), min = 1.0, max = 64.0, enabled = enabled)
 		}
 		Row(verticalAlignment = Alignment.CenterVertically) {
 			FieldLabel(tr("texture.atlas.padding"), labelWidth)
-			CommitNumberField(budget.padding.toDouble(), { vm.setAtlasBudget(snapshot, padding = it.toInt()) },
+			CommitNumberField(config.safetyMarginPx.toDouble(), { vm.setAtlasConfig(snapshot, padding = it.toInt()) },
 				Modifier.width(120.dp), min = 0.0, max = 32.0, unit = "px", enabled = enabled)
 		}
-		val defaults = AtlasBudget()
-		if (budget != defaults) {
+		Row(verticalAlignment = Alignment.CenterVertically) {
+			FieldLabel(tr("texture.atlas.rotationMode"), labelWidth)
+			CompactDropdown(
+				items = AtlasRotationMode.entries,
+				selectedItem = config.rotationMode,
+				onItemSelected = { vm.setAtlasConfig(snapshot, rotationMode = it) },
+				itemLabel = { mode ->
+					when (mode) {
+						AtlasRotationMode.NONE -> tr("texture.atlas.rotation.none")
+						AtlasRotationMode.ORTHOGONAL_90 -> tr("texture.atlas.rotation.orthogonal90")
+						AtlasRotationMode.FREE_ANGLE -> tr("texture.atlas.rotation.freeAngle")
+					}
+				},
+				enabled = enabled,
+				modifier = Modifier.width(120.dp),
+				height = 22.dp,
+			)
+		}
+		CompactCheckbox(
+			checked = config.bleedEdgeColors,
+			onCheckedChange = { vm.setAtlasConfig(snapshot, bleedEdgeColors = it) },
+			label = tr("texture.atlas.bleed"),
+			enabled = enabled,
+		)
+		CompactCheckbox(
+			checked = config.compressUniformRegions,
+			onCheckedChange = { vm.setAtlasConfig(snapshot, compressUniformRegions = it) },
+			label = tr("texture.atlas.compressUniform"),
+			enabled = enabled,
+		)
+		CompactCheckbox(
+			checked = config.allowHollowNesting,
+			onCheckedChange = { vm.setAtlasConfig(snapshot, allowHollowNesting = it) },
+			label = tr("texture.atlas.hollowNesting"),
+			enabled = enabled,
+		)
+		CompactCheckbox(
+			checked = config.shrinkTailPage,
+			onCheckedChange = { vm.setAtlasConfig(snapshot, shrinkTailPage = it) },
+			label = tr("texture.atlas.shrinkTail"),
+			enabled = enabled,
+		)
+		val defaults = AtlasPackConfig()
+		if (config != defaults) {
 			Row(verticalAlignment = Alignment.CenterVertically) {
 				Spacer(Modifier.width(labelWidth))
-				CompactButton(tr("texture.atlas.resetBudget"), onClick = { vm.resetAtlasBudget(snapshot) }, enabled = enabled, height = 20.dp)
+				CompactButton(tr("texture.atlas.resetBudget"), onClick = { vm.resetAtlasConfig(snapshot) }, enabled = enabled, height = 20.dp)
 			}
 		}
 	}

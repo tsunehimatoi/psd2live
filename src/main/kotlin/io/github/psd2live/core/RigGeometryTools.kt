@@ -7,10 +7,62 @@ import io.github.psd2live.rig.model.warpBlendDeltasRig
 import io.github.psd2live.rig.model.cellsByLinearIndex
 import io.github.psd2live.rig.model.gridCorners
 import io.github.psd2live.rig.model.*
+import io.github.psd2live.util.IdentityWeakCache
 import kotlin.math.*
 
 /** Geometry stays in parent-local units; selectors use a stable normalized rest domain. */
 internal object RigGeometryTools {
+    internal class ParamIndex(parameters: List<Parameter>) {
+        val paramsByRawId: Map<String, Parameter> = HashMap<String, Parameter>(parameters.size * 2).apply {
+            for (p in parameters) put(p.id.raw, p)
+        }
+        val defaultsById: Map<ParameterId, Float> = HashMap<ParameterId, Float>(parameters.size * 2).apply {
+            for (p in parameters) put(p.id, p.default)
+        }
+        val defaultsByRawId: Map<String, Float> = HashMap<String, Float>(parameters.size * 2).apply {
+            for (p in parameters) put(p.id.raw, p.default)
+        }
+    }
+
+    private val paramIndexCache = IdentityWeakCache<List<Parameter>, ParamIndex>()
+    private val deformerIndexCache = IdentityWeakCache<List<Deformer>, Map<String, Deformer>>()
+    private val domainCache = IdentityWeakCache<FloatArray, FloatArray>()
+
+    internal fun paramIndex(model: PuppetModel): ParamIndex =
+        paramIndexCache.getOrPut(model.parameters) { ParamIndex(model.parameters) }
+
+    private fun deformerById(model: PuppetModel, id: String): Deformer? {
+        val map = deformerIndexCache.getOrPut(model.deformers) {
+            HashMap<String, Deformer>(model.deformers.size * 2).apply {
+                for (d in model.deformers) put(d.id.raw, d)
+            }
+        }
+        return map[id]
+    }
+
+    private fun drawableById(model: PuppetModel, id: String): Drawable? {
+        val drawables = model.drawables
+        for (i in drawables.indices) {
+            val d = drawables[i]
+            if (d.id.raw == id) return d
+        }
+        return null
+    }
+
+    private fun normalizedDomain(base: FloatArray): FloatArray =
+        domainCache.getOrPut(base) {
+            val b = bounds(base)
+            val minX = b[0]; val minY = b[1]; val invW = 1f / b[2]; val invH = 1f / b[3]
+            val domain = FloatArray(base.size)
+            var i = 0
+            while (i + 1 < base.size) {
+                domain[i] = (base[i] - minX) * invW
+                domain[i + 1] = (base[i + 1] - minY) * invH
+                i += 2
+            }
+            domain
+        }
+
     fun rotationHandleLength(model: PuppetModel, rotation: Deformer.Rotation): Float =
         rotation.handleLength ?: 100f
 
@@ -26,31 +78,38 @@ internal object RigGeometryTools {
      * recorded. [pose] itself when the target is not in [model].
      */
     fun referencePose(model: PuppetModel, kind: String, id: String, key: Map<String, Float>, pose: Map<String, Float>): Map<String, Float> {
+        val pIndex = paramIndex(model)
         fun BlendShapeBinding<*>.reads() = listOf(parameterId.raw) + limits.map { it.parameterId.raw }
         val reads: List<String> = when (kind) {
-            "warp" -> (model.deformers.singleOrNull { it.id.raw == id } as? Deformer.Warp)?.let { warp ->
+            "warp" -> (deformerById(model, id) as? Deformer.Warp)?.let { warp ->
                 warp.geometryGrid?.axes.orEmpty().map { it.parameterId.raw } + warp.blendShapes.flatMap { it.reads() } }
-            "rotation" -> (model.deformers.singleOrNull { it.id.raw == id } as? Deformer.Rotation)?.let { rotation ->
+            "rotation" -> (deformerById(model, id) as? Deformer.Rotation)?.let { rotation ->
                 rotation.geometryGrid?.axes.orEmpty().map { it.parameterId.raw } + rotation.blendShapes.flatMap { it.reads() } }
-            "mesh" -> model.drawables.singleOrNull { it.id.raw == id }?.let { drawable ->
+            "mesh" -> drawableById(model, id)?.let { drawable ->
                 drawable.geometryGrid?.axes.orEmpty().map { it.parameterId.raw } + drawable.blendShapes.flatMap { it.reads() } }
             else -> null
         } ?: return pose
         val kept = reads.toHashSet() + key.keys
-        val defaults = model.parameters.associate { it.id.raw to it.default }
+        val defaults = pIndex.defaultsByRawId
         return pose.filter { (parameterId, value) ->
             parameterId in kept && defaults[parameterId]?.let { abs(value - it) <= io.github.psd2live.rig.model.EPS_KEY } != true
         }
     }
 
     fun geometry(model: PuppetModel, kind: String, id: String, pose: Map<String, Float>): Geometry {
-        val params = model.parameters.associateBy { it.id.raw }
-        val defaults = model.parameters.associate { it.id to it.default }
-        val paramValue: (ParameterId) -> Float = { id -> pose[id.raw] ?: defaults[id] ?: 0f }
-        val defaultValue: (ParameterId) -> Float = { id -> defaults[id] ?: 0f }
-        pose.entries.firstOrNull { (id, v) -> params[id]?.let { v.isFinite() && v in it.min..it.max } != true }?.let { (id, v) ->
-            val range = params[id]?.let { " (range ${it.min}..${it.max})" } ?: " (not in this model)"
-            throw IllegalArgumentException("Unknown or out-of-range parameter: $id = $v$range")
+        val pIndex = paramIndex(model)
+        val params = pIndex.paramsByRawId
+        val defaults = pIndex.defaultsById
+        val paramValue: (ParameterId) -> Float = { pid -> pose[pid.raw] ?: defaults[pid] ?: 0f }
+        val defaultValue: (ParameterId) -> Float = { pid -> defaults[pid] ?: 0f }
+        if (pose.isNotEmpty()) {
+            for ((pid, v) in pose) {
+                val p = params[pid]
+                if (p == null || !v.isFinite() || v !in p.min..p.max) {
+                    val range = p?.let { " (range ${it.min}..${it.max})" } ?: " (not in this model)"
+                    throw IllegalArgumentException("Unknown or out-of-range parameter: $pid = $v$range")
+                }
+            }
         }
         fun <T> sample(grid: KeyformGrid<T>?, base: FloatArray, values: (T) -> FloatArray): FloatArray {
             if (grid == null) return base.copyOf()
@@ -60,13 +119,14 @@ internal object RigGeometryTools {
             for (corner in corners) {
                 val form = values(requireNotNull(cells[corner.linearIndex]).form)
                 require(form.size == result.size) { "Malformed geometry" }
-                for (i in result.indices) result[i] += corner.weight * form[i]
+                val w = corner.weight
+                for (i in result.indices) result[i] += w * form[i]
             }
             return result
         }
         return when (kind) {
             "rotation" -> {
-                val rotation = model.deformers.single { it.id.raw == id } as Deformer.Rotation
+                val rotation = deformerById(model, id) as? Deformer.Rotation ?: error("Rotation not found: $id")
                 val grid = rotation.geometryGrid
                 val cells = grid?.let(::cellsByLinearIndex)
                 val corners = grid?.let { gridCorners(it) { p -> pose[p.raw] ?: params[p.raw]?.default ?: 0f } }
@@ -76,41 +136,47 @@ internal object RigGeometryTools {
                     angle+=corner.weight*form.angle; scale+=corner.weight*form.scale
                 } }
                 val length = rotationHandleLength(model, rotation)
-                rotationBlendDeltasRig(rotation, paramValue, defaultValue)?.let { delta ->
-                    x += delta.originX; y += delta.originY; angle += delta.angle; scale += delta.scale
+                if (rotation.blendShapes.isNotEmpty()) {
+                    rotationBlendDeltasRig(rotation, paramValue, defaultValue)?.let { delta ->
+                        x += delta.originX; y += delta.originY; angle += delta.angle; scale += delta.scale
+                    }
                 }
                 val shownRadians=(angle+rotation.baseAngle)*PI.toFloat()/180f
                 val points=floatArrayOf(x,y,x+cos(shownRadians)*length*scale,y+sin(shownRadians)*length*scale)
                 Geometry(points,points.copyOf(),floatArrayOf(0f,0f,1f,1f),null,null,grid?.axes.orEmpty(),grid?.cells?.size ?: 0,rotation.name,rotation.parent?.raw,angle)
             }
             "warp" -> {
-                val w = model.deformers.singleOrNull { it.id.raw == id } as? Deformer.Warp ?: error("Warp not found: $id")
+                val w = deformerById(model, id) as? Deformer.Warp ?: error("Warp not found: $id")
                 val domain = FloatArray((w.rows + 1) * (w.columns + 1) * 2)
                 for (r in 0..w.rows) for (c in 0..w.columns) {
                     val i = (r * (w.columns + 1) + c) * 2
                     domain[i] = c.toFloat() / w.columns; domain[i + 1] = r.toFloat() / w.rows
                 }
                 val points = if (w.geometryGrid == null) domain.copyOf() else sample(w.geometryGrid, FloatArray(domain.size)) { it.controlPoints }
-                warpBlendDeltasRig(w, paramValue, defaultValue)?.let { delta ->
-                    for (i in points.indices) if (i < delta.size) points[i] += delta[i]
+                if (w.blendShapes.isNotEmpty()) {
+                    warpBlendDeltasRig(w, paramValue, defaultValue)?.let { delta ->
+                        for (i in points.indices) if (i < delta.size) points[i] += delta[i]
+                    }
                 }
                 Geometry(points, domain, domain, w.rows, w.columns, w.geometryGrid?.axes.orEmpty(), w.geometryGrid?.cells?.size ?: 0, w.name, w.parent?.raw)
             }
             "mesh" -> {
-                val d = model.drawables.singleOrNull { it.id.raw == id } ?: error("Mesh not found: $id")
+                val d = drawableById(model, id) ?: error("Mesh not found: $id")
                 val base = requireNotNull(d.mesh).positions
-                val bounds = bounds(base)
-                val domain = base.copyOf()
-                for (i in domain.indices step 2) { domain[i] = (base[i] - bounds[0]) / bounds[2]; domain[i+1] = (base[i+1] - bounds[1]) / bounds[3] }
+                val domain = normalizedDomain(base)
                 val points = sample(d.geometryGrid, base) { it.positionDeltas }
-                val blend = meshBlendStateRig(d, paramValue, defaultValue)
-                if (blend != null) {
-                    for (contribution in blend.contributions) {
-                        val deltas = contribution.form.positionDeltas
-                        for (i in points.indices) {
-                            val reference = blend.referenceDeltas?.getOrElse(i) { 0f } ?: 0f
-                            val component = deltas.getOrElse(i) { 0f }
-                            points[i] += contribution.weight * (component - reference)
+                if (d.blendShapes.isNotEmpty()) {
+                    val blend = meshBlendStateRig(d, paramValue, defaultValue)
+                    if (blend != null) {
+                        val refDeltas = blend.referenceDeltas
+                        for (contribution in blend.contributions) {
+                            val deltas = contribution.form.positionDeltas
+                            val w = contribution.weight
+                            for (i in points.indices) {
+                                val reference = if (refDeltas != null && i < refDeltas.size) refDeltas[i] else 0f
+                                val component = if (i < deltas.size) deltas[i] else 0f
+                                points[i] += w * (component - reference)
+                            }
                         }
                     }
                 }
@@ -167,24 +233,29 @@ internal object RigGeometryTools {
 
     /** Additive blend currently shown on top of the grid. Subtract it before writing a normal keyform. */
     fun blendOffset(model: PuppetModel, kind: String, id: String, pose: Map<String, Float>): FloatArray {
-        val defaults = model.parameters.associate { it.id to it.default }
+        val defaults = paramIndex(model).defaultsById
         val paramValue: (ParameterId) -> Float = { parameterId -> pose[parameterId.raw] ?: defaults[parameterId] ?: 0f }
         val defaultValue: (ParameterId) -> Float = { parameterId -> defaults[parameterId] ?: 0f }
         return when (kind) {
             "warp" -> {
-                val warp = model.deformers.single { it.id.raw == id } as Deformer.Warp
-                warpBlendDeltasRig(warp, paramValue, defaultValue) ?: FloatArray(0)
+                val warp = deformerById(model, id) as Deformer.Warp
+                if (warp.blendShapes.isEmpty()) FloatArray(0)
+                else warpBlendDeltasRig(warp, paramValue, defaultValue) ?: FloatArray(0)
             }
             "mesh" -> {
-                val drawable = model.drawables.single { it.id.raw == id }
+                val drawable = drawableById(model, id) ?: error("Mesh not found: $id")
                 val count = drawable.mesh?.positions?.size ?: 0
                 val offset = FloatArray(count)
+                if (drawable.blendShapes.isEmpty()) return offset
                 val blend = meshBlendStateRig(drawable, paramValue, defaultValue) ?: return offset
+                val refDeltas = blend.referenceDeltas
                 for (contribution in blend.contributions) {
                     val deltas = contribution.form.positionDeltas
-                    for (index in offset.indices) {
-                        val reference = blend.referenceDeltas?.getOrElse(index) { 0f } ?: 0f
-                        offset[index] += contribution.weight * (deltas.getOrElse(index) { 0f } - reference)
+                    val w = contribution.weight
+                    for (i in offset.indices) {
+                        val reference = if (refDeltas != null && i < refDeltas.size) refDeltas[i] else 0f
+                        val component = if (i < deltas.size) deltas[i] else 0f
+                        offset[i] += w * (component - reference)
                     }
                 }
                 offset
@@ -195,8 +266,9 @@ internal object RigGeometryTools {
 
     /** Rotation blend added on top of the grid pivot, or null when the deformer has none. */
     fun rotationBlendOffset(model: PuppetModel, id: String, pose: Map<String, Float>): RotationPivotForm? {
-        val rotation = model.deformers.single { it.id.raw == id } as Deformer.Rotation
-        val defaults = model.parameters.associate { it.id to it.default }
+        val rotation = deformerById(model, id) as Deformer.Rotation
+        if (rotation.blendShapes.isEmpty()) return null
+        val defaults = paramIndex(model).defaultsById
         val paramValue: (ParameterId) -> Float = { parameterId -> pose[parameterId.raw] ?: defaults[parameterId] ?: 0f }
         val defaultValue: (ParameterId) -> Float = { parameterId -> defaults[parameterId] ?: 0f }
         val delta = rotationBlendDeltasRig(rotation, paramValue, defaultValue) ?: return null
@@ -204,9 +276,23 @@ internal object RigGeometryTools {
     }
 
     fun bounds(p: FloatArray): FloatArray {
-        require(p.size >= 2 && p.size % 2 == 0 && p.all(Float::isFinite))
-        val xs = p.indices.step(2).map { p[it] }; val ys = p.indices.step(2).map { p[it+1] }
-        return floatArrayOf(xs.min(), ys.min(), (xs.max()-xs.min()).coerceAtLeast(1e-6f), (ys.max()-ys.min()).coerceAtLeast(1e-6f))
+        require(p.size >= 2 && p.size % 2 == 0)
+        var minX = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        var i = 0
+        while (i < p.size) {
+            val x = p[i]
+            val y = p[i + 1]
+            require(x.isFinite() && y.isFinite())
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+            i += 2
+        }
+        return floatArrayOf(minX, minY, (maxX - minX).coerceAtLeast(1e-6f), (maxY - minY).coerceAtLeast(1e-6f))
     }
 
     fun transform(g: Geometry, operations: JsonArray, selection: JsonObject = JsonObject(emptyMap()),

@@ -128,15 +128,60 @@ internal fun DrawScope.drawMeshHandle(
 		hovered -> Color.White
 		else -> tone
 	}
-	// Dark rim, then (selected) a white casing, then the core: three bands no art can swallow all of.
-	val layers = buildList {
-		add(MeshLook.Halo.copy(alpha = 0.8f) to r + MeshLook.HALO_RIM + if (selected) MeshLook.CASING else 0f)
-		if (selected) add(Color.White to r + MeshLook.CASING)
-		add(fill to r)
+	val haloR = r + MeshLook.HALO_RIM + if (selected) MeshLook.CASING else 0f
+	val haloColor = MeshLook.Halo.copy(alpha = 0.8f)
+	when (shape) {
+		HandleShape.ROUND -> {
+			drawCircle(haloColor, haloR, center)
+			if (selected) drawCircle(Color.White, r + MeshLook.CASING, center)
+			drawCircle(fill, r, center)
+		}
+		HandleShape.SQUARE -> {
+			drawRect(haloColor, Offset(center.x - haloR, center.y - haloR), Size(haloR * 2f, haloR * 2f))
+			if (selected) {
+				val casingR = r + MeshLook.CASING
+				drawRect(Color.White, Offset(center.x - casingR, center.y - casingR), Size(casingR * 2f, casingR * 2f))
+			}
+			drawRect(fill, Offset(center.x - r, center.y - r), Size(r * 2f, r * 2f))
+		}
 	}
-	for ((color, radius) in layers) when (shape) {
-		HandleShape.ROUND -> drawCircle(color, radius, center)
-		HandleShape.SQUARE -> drawRect(color, Offset(center.x - radius, center.y - radius), Size(radius * 2f, radius * 2f))
+}
+
+/**
+ * Batched round mesh vertex handles using `PointMode.Points` + `StrokeCap.Round`: pixel-identical to per-vertex
+ * `drawCircle` calls while reducing thousands of Skia ops per frame to 2–3 GPU point-batch draws.
+ */
+internal fun DrawScope.drawMeshHandlesRoundBatch(
+	unselected: List<Offset>,
+	selected: List<Offset>,
+	tone: Color,
+	accent: Color,
+	elementStyle: Boolean,
+) {
+	if (unselected.isNotEmpty()) {
+		if (elementStyle) {
+			val r = MeshLook.POINT + 0.6f
+			val ringPath = Path()
+			for (i in unselected.indices) {
+				val p = unselected[i]
+				ringPath.addOval(androidx.compose.ui.geometry.Rect(p.x - r, p.y - r, p.x + r, p.y + r))
+			}
+			drawPath(ringPath, MeshLook.Halo.copy(alpha = 0.72f), style = Stroke(3.0f))
+			drawPath(ringPath, tone, style = Stroke(1.4f))
+		} else {
+			val r = MeshLook.POINT
+			drawPoints(unselected, PointMode.Points, MeshLook.Halo.copy(alpha = 0.8f), (r + MeshLook.HALO_RIM) * 2f, StrokeCap.Round)
+			drawPoints(unselected, PointMode.Points, tone, r * 2f, StrokeCap.Round)
+		}
+	}
+	if (selected.isNotEmpty()) {
+		val r = MeshLook.POINT_SELECTED
+		val outerR = r + MeshLook.CASING + MeshLook.HALO_RIM
+		val casingR = r + MeshLook.CASING
+		val haloAlpha = if (elementStyle) 0.85f else 0.8f
+		drawPoints(selected, PointMode.Points, MeshLook.Halo.copy(alpha = haloAlpha), outerR * 2f, StrokeCap.Round)
+		drawPoints(selected, PointMode.Points, Color.White, casingR * 2f, StrokeCap.Round)
+		drawPoints(selected, PointMode.Points, accent, r * 2f, StrokeCap.Round)
 	}
 }
 

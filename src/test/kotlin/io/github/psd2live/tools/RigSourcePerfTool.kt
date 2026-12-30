@@ -1,6 +1,6 @@
 package io.github.psd2live.tools
 
-import io.github.psd2live.core.AtlasLayout
+import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.core.AtlasPage
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.PackedAtlas
@@ -75,7 +75,7 @@ class RigSourcePerfTool {
 		val current = reference.copy(layers = reference.layers.mapIndexed { i, layer -> if (i % 3 == 0 && i % 5 != 4) cropped(layer, 3) else layer })
 		line("sample=${sample.name} scale=$scale canvas=${reference.widthPx}x${reference.heightPx} layers=${reference.layers.size} " +
 			"pixels=%.1f MP".format(reference.layers.sumOf { it.raster.width.toLong() * it.raster.height } / 1e6))
-		val config = PipelineConfig(generationSource = reference)
+		val config = PipelineConfig()
 		val pipeline = PSD2LivePipeline()
 		RigBuildProfile.recording = true
 		fun stages(label: String, block: () -> RigPreviewModel): RigPreviewModel {
@@ -105,7 +105,7 @@ class RigSourcePerfTool {
 				layer.copy(source = object : SourceLayer by s { override val raster = LayerRaster(s.raster.width, s.raster.height, s.raster.rgba.copyOf()) })
 			}
 			var start = System.nanoTime()
-			val atlas: PackedAtlas = AtlasLayout.pack(copies, config)
+			val atlas: PackedAtlas = AtlasEngine.packClassifiedLayers(copies, config.atlas.config)
 			line("compose pages (cold) $round: %.0f ms".format(ms(start)))
 			start = System.nanoTime()
 			val bytes = atlas.pages.sumOf { AtlasPage(it.image).previewPng.size.toLong() }

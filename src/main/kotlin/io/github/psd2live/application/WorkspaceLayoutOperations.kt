@@ -1,6 +1,6 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.project.MaterialKind
+import io.github.psd2live.document.asset.AssetKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import java.nio.file.Files
 import java.nio.file.Path
+import io.github.psd2live.application.atlas.WorkspaceTextureEdits
 
 /**
  * Layout operations: semantic tags, variants, generation, the material library and placement. Each document
@@ -64,11 +65,11 @@ internal object WorkspaceLayoutOperations {
         WorkspaceHdVector.REVERT to schema(state + mapOf("layer_ids" to strings(1,128)), listOf("state","layer_ids")),
         WorkspaceHdVector.PREVIEW to schema(state + mapOf("layer_ids" to strings(1,128)), listOf("state","layer_ids")),
         WorkspaceHdVector.ADOPT to schema(state + mapOf("layer_ids" to strings(1,128)), listOf("state","layer_ids")),
-        WorkspaceMaterialEdits.ADD to schema(state + mapOf("staging" to string(), "folder_id" to nullableString(), "as_reference" to boolean(), "reference_under" to boolean()), listOf("state", "staging")),
+        WorkspaceMaterialEdits.ADD to schema(state + mapOf("paths" to strings(1, WorkspaceMaterialFiles.MAX_PATHS), "folder_id" to nullableString(), "as_reference" to boolean(), "reference_under" to boolean()), listOf("state", "paths")),
         WorkspaceMaterialEdits.FOLDER to schema(state + mapOf("name" to string(), "parent_id" to nullableString(), "id" to string()), listOf("state", "name")),
         WorkspaceMaterialEdits.MOVE to schema(state + mapOf("ids" to strings(1, 1024), "folder_id" to nullableString()), listOf("state", "ids")),
         WorkspaceMaterialEdits.RENAME to schema(state + mapOf("id" to string(), "name" to string()), listOf("state", "id", "name")),
-        WorkspaceMaterialEdits.DELETE to schema(state + mapOf("ids" to strings(1, 1024)), listOf("state", "ids")),
+        WorkspaceMaterialEdits.DELETE to schema(state + mapOf("ids" to strings(1, 1024), "cascade" to boolean()), listOf("state", "ids")),
         WorkspaceMaterialEdits.TAG to schema(state + mapOf("ids" to strings(1, 1024), "set" to strings(0, 64), "add" to strings(0, 64),
             "remove" to strings(0, 64)), listOf("state", "ids")),
         WorkspaceMaterialEdits.RESOLUTION to schema(state + mapOf("id" to string(), "width" to integer(1, WorkspaceMaterialFiles.MAX_VECTOR_SIDE),
@@ -84,6 +85,8 @@ internal object WorkspaceLayoutOperations {
         }), listOf("state", "id")),
         WorkspaceMaterialEdits.UNLINK to schema(state + mapOf("layer_ids" to strings(1, 128)), listOf("state", "layer_ids")),
         WorkspaceMaterialEdits.FORK to schema(state + mapOf("layer_ids" to strings(1, 128)), listOf("state", "layer_ids")),
+        WorkspaceMaterialEdits.MAKE_UNIQUE to schema(state + mapOf("layer_ids" to strings(1, 128)), listOf("state", "layer_ids")),
+        WorkspaceMaterialEdits.PURGE_UNUSED to schema(state, listOf("state")),
         WorkspaceMaterialEdits.ADOPT to schema(state, listOf("state")),
         WorkspaceMaterialEdits.MARK_REFERENCE to schema(state + mapOf("ids" to strings(1, 1024), "reference" to boolean()), listOf("state", "ids", "reference")),
         WorkspaceMaterialEdits.REFERENCE to schema(state + mapOf("id" to string(), "material_id" to nullableString(), "rect" to rect,
@@ -105,9 +108,11 @@ internal object WorkspaceLayoutOperations {
             listOf("state", "mode")).let(::oneTarget),
         WorkspaceMaterialEdits.CROP to schema(state + mapOf("id" to string(), "rect" to rect, "canvas_rect" to rect, "name" to string(),
             "new_id" to string(), "folder_id" to nullableString()), listOf("state", "id")),
-        WorkspaceMaterialPixels.SET_PIXELS to schema(state + mapOf("id" to string(), "staging" to string()), listOf("state", "id", "staging")),
+        WorkspaceMaterialPixels.SET_PIXELS to schema(state + mapOf("id" to string(), "png_base64" to string(), "rgba_base64" to string(),
+            "width" to integer(1, 16384), "height" to integer(1, 16384),
+            "pad_left" to integer(0, 16384), "pad_top" to integer(0, 16384)), listOf("state", "id")),
         WorkspaceMaterialPixels.REPLACE_IMAGE to schema(state + mapOf("id" to string(), "path" to string(), "png_base64" to string(),
-            "staging" to string(), "fit" to choices("stretch", "contain"), "rebuild_mesh" to boolean()), listOf("state", "id")),
+            "fit" to choices("stretch", "contain"), "rebuild_mesh" to boolean()), listOf("state", "id")),
         WorkspaceDrawingEdits.DRAW to schema(state + mapOf("id" to string(),
             "svg" to buildJsonObject { put("type", "string"); put("minLength", 1); put("maxLength", WorkspaceVectorDrawing.MAX_LENGTH) },
             "density" to buildJsonObject { put("type", "number"); put("minimum", WorkspaceDrawingEdits.MIN_DENSITY); put("maximum", WorkspaceDrawingEdits.MAX_DENSITY) },
@@ -173,11 +178,11 @@ internal object WorkspaceLayoutOperations {
         WorkspaceHdVector.PREVIEW to "Display a measured candidate on its original layer in the current rig for visual inspection. material_revert_hd restores the source for comparison. No inference is needed.",
         WorkspaceHdVector.ADOPT to "Explicitly adopt a previously measured candidate after visual review in its original group and pose. Its original raster remains recoverable.",
         WorkspaceHdVector.REVERT to "Restore the original raster of each HD layer over its current canvas rectangle. Other layers retain their materials.",
-        WorkspaceMaterialEdits.ADD to "Add materials material_import read and staged (staging token) to the library under folder_id; material_import runs it; as_reference=true also lays the first of them over the canvas as a reference image (behind the model with reference_under=true). One history edit.",
+        WorkspaceMaterialEdits.ADD to "Add materials directly from absolute local paths into AssetPool under folder_id; material_import runs it; as_reference=true also lays the first of them over the canvas as a reference image (behind the model with reference_under=true). One history edit.",
         WorkspaceMaterialEdits.FOLDER to "Create a folder in the material library under parent_id (top level when omitted); give id to name it for later batch members. One history edit.",
         WorkspaceMaterialEdits.MOVE to "Move material items and folders into folder_id (null: the top level). A folder cannot move into itself. One history edit.",
         WorkspaceMaterialEdits.RENAME to "Rename a material item or folder. One history edit.",
-        WorkspaceMaterialEdits.DELETE to "Delete material items and folders with everything in them. Refused while a layer shows one of the items; the error lists those layers. Undo brings them back. One history edit.",
+        WorkspaceMaterialEdits.DELETE to "Delete material items and folders with everything in them. Refused while a layer shows one of the items unless cascade=true (which removes referencing layers, reference images, and ArtMeshes atomically). Undo brings them back. One history edit.",
         WorkspaceMaterialEdits.TAG to "Set, add or remove tags on material items and folders. When a material is placed, its tags and its folders' tags become the layer's tags (see layer_tag). One history edit.",
         WorkspaceMaterialEdits.RESOLUTION to "Render a vector (SVG) material at width x height pixels, or at density texture pixels per canvas unit (${WorkspaceDrawingEdits.MIN_DENSITY}..${WorkspaceDrawingEdits.MAX_DENSITY}). Every layer showing it takes the new pixels over its unchanged canvas rectangle, as layer_replace_image does. One history edit.",
         WorkspaceMaterialEdits.PLACE to "Place a material on the canvas as new source layers: an item as one layer, a folder as one layer per item in it with its subfolders as source groups, items keeping their places relative to each other. " +
@@ -190,9 +195,11 @@ internal object WorkspaceLayoutOperations {
         WorkspaceMaterialPixels.PAINT to "Paint on a material item's own pixels, in its pixel coordinates (origin at the top left), with the raster engine the paint operation uses: one gesture given by mode and its fields, or gestures, a list of up to ${WorkspaceMaterialPixels.MAX_GESTURES} applied in order (a painting session's strokes as one edit). " +
             "brush, pencil and eraser take points, radius and hardness; bucket a point and tolerance; shape from, to, shape, stroke_width and filled; clear erases everything. color is RGBA bytes (default opaque black), opacity 0..1. " +
             "Every layer showing the item takes the new pixels over its unchanged canvas rectangle, as layer_replace_image does; a vector item becomes a bitmap of its current raster. One history edit.",
-        WorkspaceMaterialEdits.UNLINK to "Same as material_fork; kept for older callers.",
-        WorkspaceMaterialEdits.FORK to "Give layers that share a material with other layers a copy of it of their own (beside it in the library, the pixels unchanged); a layer showing no material gets one. Every layer shows a material, its one source: painting a layer that shares its material (Paint mode, source_paint_*, paint_session_begin with its layer_id) paints the material and every layer showing it; any other edit that gives a layer other pixels takes its material along when no other layer shows it, else gives the layer a copy of its own, so a link never breaks. One history edit.",
-        WorkspaceMaterialEdits.ADOPT to "Link every present layer that shows no material to a material in the library folder Layers (its groups as subfolders). Identical placements of the same staged asset share a material. Projects made before every layer had a material can use this after reopening. One history edit; nothing to do adds none.",
+        WorkspaceMaterialEdits.UNLINK to "Same as asset_make_unique / material_fork; kept for older callers.",
+        WorkspaceMaterialEdits.FORK to "Give layers that share an asset a unique copy of their own (beside it in AssetPool, pixels unchanged). One history edit.",
+        WorkspaceMaterialEdits.MAKE_UNIQUE to "Clone a shared asset in AssetPool and rebind the specified layer_ids to their own unique copy so subsequent edits affect only them. One history edit.",
+        WorkspaceMaterialEdits.PURGE_UNUSED to "Delete all unreferenced user assets from AssetPool in one undoable edit.",
+        WorkspaceMaterialEdits.ADOPT to "Ensure every present layer is backed by an entry in AssetPool. One history edit; nothing to do adds none.",
         WorkspaceMaterialEdits.MARK_REFERENCE to "Mark material items - and every item in the folders given - to place as reference layers (reference true) or as model layers (false) " +
             "when layer_place does not say. A layout manifest's reference layers import marked. Placed layers already on the canvas keep what they are; layer_mark_reference changes them. One history edit.",
         WorkspaceMaterialEdits.REFERENCE to "Set reference image id (default the first, made when there is none): a material item laid over the canvas - or under the model with under=true - at opacity (default 0.5), turned rotation degrees clockwise about its centre, to place layers against and compare the model with; locked=true keeps it from moving on the canvas; points lists keyform points (parameter ID to value) it shows at, any of them, as a reference layer's layer_pin_reference - pin gives one, [] or {} shows it at every pose; material_id=null removes it. The reference queries and renders use the first one. " +
@@ -223,8 +230,8 @@ internal object WorkspaceLayoutOperations {
             "parts extracts explicit groups of element ids (#id or @index from material_get.svg_parts), with keep_remainder=true keeping uncovered elements in a remainder part. " +
             "crop_to_bounds (default true) tightens each part's viewBox to its visible alpha bounds and maps its placement on the canvas; density sets texture pixels per canvas unit. " +
             "place_layers (default true when layer_id is given) places each part on the canvas, and replace_source_layer (default true for layer_id) replaces the source layer in place. One history edit.",
-        WorkspaceMaterialPixels.SET_PIXELS to "Write the pixels a material paint session committed (staging names them; paint_session_commit stages and runs this). The item keeps its size; every layer showing it takes the new pixels over its unchanged canvas rectangle; a vector item becomes a bitmap. One history edit.",
-        WorkspaceMaterialPixels.REPLACE_IMAGE to "Replace a material item's pixels with an image of any resolution up to 16 megapixels: give an absolute path (PNG, WebP, TIFF or BMP; single operation only), png_base64, or staging token. fit=stretch (default) fills the rectangle; contain keeps the aspect ratio, centred on transparency. Converts a vector item to bitmap and updates every non-deleted layer referencing the material without forking, keeping each layer's canvas rectangle, meshes, keyforms and bindings unless rebuild_mesh=true (rejected for authored or materialized layers). One history edit.",
+        WorkspaceMaterialPixels.SET_PIXELS to "Write replacement pixels directly onto a material item in AssetPool (via png_base64 or rgba_base64 with width/height). Allows dimension changes (auto-expansion) and shifts/resizes every referencing layer, ArtMesh assetUvs, and reference overlay proportionally; a vector item becomes a bitmap. One history edit.",
+        WorkspaceMaterialPixels.REPLACE_IMAGE to "Replace a material item's pixels with an image of any resolution up to 16 megapixels: give an absolute path (PNG, WebP, TIFF or BMP) or png_base64. fit=stretch (default) fills the rectangle; contain keeps the aspect ratio, centred on transparency. Converts a vector item to bitmap and updates every layer referencing the material without forking, keeping each layer's canvas rectangle, meshes, keyforms and bindings unless rebuild_mesh=true. One history edit.",
         WorkspaceMaterialPixels.ADJUST to "Adjust a material item's pixels: flip (horizontal or vertical), then hue (-180..180 degrees), saturation, lightness and contrast (-100..100 each, 0 unchanged). " +
             "The item keeps its size; every layer showing it takes the new pixels over its unchanged canvas rectangle; a vector item becomes a bitmap of its current raster. One history edit.",
         WorkspaceMaterialPeel.PEEL to "Peel a part off an image: id is the image (a close-up, or the image a previous peel left), revealed the same image generated elsewhere with the part removed and what was under it drawn in, " +
@@ -271,7 +278,8 @@ internal object WorkspaceLayoutOperations {
         WorkspaceReferenceModes.OP -> "Moved a reference to the ${request.getValue("mode").jsonPrimitive.content}"
         WorkspaceReferenceOpacity.OP -> "Set reference opacity"
         WorkspaceMaterialEdits.CROP -> "Cropped material ${request.getValue("id").jsonPrimitive.content}"
-        WorkspaceMaterialEdits.UNLINK, WorkspaceMaterialEdits.FORK -> "Gave ${request.getValue("layer_ids").jsonArray.size} layer(s) materials of their own"
+        WorkspaceMaterialEdits.UNLINK, WorkspaceMaterialEdits.FORK, WorkspaceMaterialEdits.MAKE_UNIQUE -> "Made ${request.getValue("layer_ids").jsonArray.size} layer(s) unique"
+        WorkspaceMaterialEdits.PURGE_UNUSED -> "Purged unused assets"
         WorkspaceMaterialEdits.ADOPT -> "Gave every layer a material"
         WorkspaceMaterialPixels.SET_PIXELS -> "Painted material ${request.getValue("id").jsonPrimitive.content}"
         WorkspaceMaterialPixels.REPLACE_IMAGE -> "Replaced image of material ${request.getValue("id").jsonPrimitive.content}"
@@ -290,9 +298,11 @@ internal object WorkspaceLayoutOperations {
         val tags = s.array(s.string())
         val folder = s.obj(mapOf("id" to s.handle(), "name" to s.string(), "parent_id" to s.handle(), "tags" to tags, "origin" to s.string(),
             "folders" to s.integer(0), "items" to s.integer(0)), setOf("id", "name", "tags", "folders", "items"))
+        val originChoices = s.choices(*io.github.psd2live.document.asset.AssetOrigin.entries.map { it.name.lowercase() }.toTypedArray())
         val item = s.obj(mapOf("id" to s.handle(), "name" to s.string(), "folder_id" to s.handle(), "kind" to s.choices("bitmap", "vector"),
-            "width" to s.integer(1), "height" to s.integer(1), "tags" to tags, "origin" to s.string(), "placement" to s.vector(4),
-            "references" to s.integer(0), "reference" to s.boolean()), setOf("id", "name", "kind", "width", "height", "tags", "references"))
+            "width" to s.integer(1), "height" to s.integer(1), "tags" to tags, "origin" to originChoices, "read_only" to s.boolean(),
+            "placement" to s.vector(4), "references" to s.integer(0), "reference" to s.boolean()),
+            setOf("id", "name", "kind", "origin", "read_only", "width", "height", "tags", "references"))
         s.obj(mapOf("folder_id" to s.handle(), "path" to s.array(s.obj(mapOf("id" to s.handle(), "name" to s.string()))),
             "total" to s.integer(0), "folders" to s.array(folder), "items" to s.array(item), "next" to s.integer(1),
             "reference" to s.obj(mapOf("material_id" to s.handle(), "rect" to s.vector(4), "opacity" to s.number(), "visible" to s.boolean())),
@@ -304,7 +314,7 @@ internal object WorkspaceLayoutOperations {
         val s = WorkspaceResultSchema
         s.obj(mapOf("type" to s.choices("item", "folder"), "id" to s.handle(), "name" to s.string(), "folder_id" to s.handle(),
             "parent_id" to s.handle(), "kind" to s.choices("bitmap", "vector"), "width" to s.integer(1), "height" to s.integer(1),
-            "tags" to s.array(s.string()), "origin" to s.string(), "placement" to s.vector(4), "references" to s.integer(0), "reference" to s.boolean(),
+            "tags" to s.array(s.string()), "origin" to s.string(), "read_only" to s.boolean(), "placement" to s.vector(4), "references" to s.integer(0), "reference" to s.boolean(),
             "layers" to s.array(s.handle()), "folder_path" to s.array(s.string()), "vector_size" to s.array(s.integer(1), 2, 2), "svg" to s.string(),
             "svg_parts" to s.array(s.obj(mapOf("index" to s.integer(0), "id" to s.string(), "tag" to s.string(), "name" to s.string(), "child_count" to s.integer(0)), setOf("index", "tag", "name", "child_count"))),
             "folders" to s.integer(0), "items" to s.integer(0)), setOf("type", "id", "name", "tags", "folder_path"))
@@ -334,29 +344,12 @@ internal fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port
             resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(id)),
             jobResultSchema = WorkspaceJobResultSchemas.result(id))) { request, context ->
             if (id == WorkspaceMaterialPixels.REPLACE_IMAGE && "path" in request) {
-                val state = request.getValue("state").jsonPrimitive.content
                 val path = Path.of(request.getValue("path").jsonPrimitive.content)
                 require(path.isAbsolute) { "Provide an absolute local path" }
-                require("png_base64" !in request && "staging" !in request) { "Give exactly one of path, png_base64 or staging" }
-                val captured = reads.captureQueries().snapshot().state
-                if (captured != state) throw WorkspaceConflict(state, captured)
-                startWorkspaceOperationJob(reads, jobs, id) {
-                    val coroutine = currentCoroutineContext()
-                    coroutine[WorkspaceJobContext]?.progress(0.05f, "Reading image")
-                    val raster = runInterruptible(Dispatchers.IO) { WorkspaceTextureEdits.decodeFile(path) { coroutine.ensureActive() } }
-                    val token = WorkspaceMaterialPixels.stage(raster)
-                    val edits = listOf(WorkspaceDocumentOperation(id, JsonObject(
-                        request - setOf("state", "request_id", "project_id", "path") + ("staging" to JsonPrimitive(token))
-                    )))
-                    val execution = WorkspaceBatchJobExecution(edits, requireNotNull(coroutine[WorkspaceJobCompletion]), coroutine[WorkspaceJobContext])
-                    withContext(execution) {
-                        WorkspaceOperationOutput(port.applyDocumentEdits(state, WorkspaceLayoutOperations.summary(id, request), edits, context.author).batchResult(1))
-                    }
-                }
-            } else {
-                startDocumentBatch(port, reads, jobs, id, request.getValue("state").jsonPrimitive.content, WorkspaceLayoutOperations.summary(id, request),
-                    listOf(WorkspaceDocumentOperation(id, JsonObject(request - setOf("state", "request_id", "project_id")))), context.author)
+                require("png_base64" !in request) { "Give exactly one of path or png_base64" }
             }
+            startDocumentBatch(port, reads, jobs, id, request.getValue("state").jsonPrimitive.content, WorkspaceLayoutOperations.summary(id, request),
+                listOf(WorkspaceDocumentOperation(id, JsonObject(request - setOf("state", "request_id", "project_id")))), context.author)
         }
     }
 
@@ -384,15 +377,15 @@ internal fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port
         startWorkspaceOperationJob(reads, jobs, WorkspaceLayoutOperations.IMPORT) {
             val coroutine = currentCoroutineContext()
             coroutine[WorkspaceJobContext]?.progress(0.05f, "Reading files")
-            val entries = runInterruptible(Dispatchers.IO) { WorkspaceMaterialFiles.read(paths) { coroutine.ensureActive() } }
             val edits = listOf(WorkspaceDocumentOperation(WorkspaceMaterialEdits.ADD, buildJsonObject {
-                put("staging", WorkspaceMaterialStaging.stage(entries)); folder?.let { put("folder_id", it) }
+                put("paths", JsonArray(paths.map { JsonPrimitive(it.toAbsolutePath().toString()) }))
+                folder?.let { put("folder_id", it) }
                 if (asReference) put("as_reference", true)
                 if (under) put("reference_under", true)
             }))
             val execution = WorkspaceBatchJobExecution(edits, requireNotNull(coroutine[WorkspaceJobCompletion]), coroutine[WorkspaceJobContext])
             withContext(execution) {
-                WorkspaceOperationOutput(port.applyDocumentEdits(state, "Imported ${entries.size} material(s)", edits, context.author).batchResult(1))
+                WorkspaceOperationOutput(port.applyDocumentEdits(state, "Imported ${paths.size} material source(s)", edits, context.author).batchResult(1))
             }
         }
     }
@@ -402,7 +395,7 @@ internal fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port
             "query matches names and tags (an item's folders' tags included), kind filters bitmap or vector items, unused keeps items no layer shows. Paged by offset and limit (default 64).",
         WorkspaceLayoutOperations.schema(mapOf("folder_id" to buildJsonObject { put("type", JsonArray(listOf(JsonPrimitive("string"), JsonPrimitive("null")))) },
             "recursive" to buildJsonObject { put("type", "boolean") }, "query" to buildJsonObject { put("type", "string") },
-            "kind" to buildJsonObject { put("type", "string"); put("enum", JsonArray(MaterialKind.entries.map { JsonPrimitive(it.name.lowercase()) })) },
+            "kind" to buildJsonObject { put("type", "string"); put("enum", JsonArray(AssetKind.entries.map { JsonPrimitive(it.name.lowercase()) })) },
             "unused" to buildJsonObject { put("type", "boolean") },
             "offset" to buildJsonObject { put("type", "integer"); put("minimum", 0) },
             "limit" to buildJsonObject { put("type", "integer"); put("minimum", 1); put("description", "Maximum items per page (minimum 1, default 64, unbounded).") }), emptyList()),
@@ -526,7 +519,6 @@ internal fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port
         val layerId = request.getValue("layer_id").jsonPrimitive.content
         val layer = state.layers.singleOrNull { it.id.raw == layerId }
             ?: throw IllegalArgumentException("Source layer not found: $layerId")
-        require(layerId !in state.deletedLayerIds) { "Layer is deleted: $layerId" }
         require(layer.raster.width > 0 && layer.raster.height > 0) { "Layer has no pixels: $layerId" }
         startWorkspaceOperationJob(reads, jobs, WorkspaceLayoutOperations.EXPORT_LAYER_PNG) {
             val coroutine = currentCoroutineContext()

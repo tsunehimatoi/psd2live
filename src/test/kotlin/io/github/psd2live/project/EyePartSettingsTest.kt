@@ -1,12 +1,15 @@
 package io.github.psd2live.project
 
 import io.github.psd2live.document.*
-import io.github.psd2live.application.WorkspaceSettingsDraft
+import io.github.psd2live.application.WorkspaceSettingsIntent
 import io.github.psd2live.document.Side
 import io.github.psd2live.core.fit.*
 import io.github.psd2live.core.recipe.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
+import io.github.psd2live.document.settings.EyePartOverrideCodec
+import io.github.psd2live.document.settings.RigRecipe
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 class EyePartSettingsTest {
 	@Test fun correctionsSurviveHistoryAndARealProjectArchive(@org.junit.jupiter.api.io.TempDir root: java.nio.file.Path) = kotlinx.coroutines.runBlocking<Unit> {
@@ -21,7 +24,7 @@ class EyePartSettingsTest {
 		project.store.persistHistory(SyntheticProject.PROJECT, project.tree.state())
 		val archive = root.resolve("eyes.psd2live")
 		ProjectRepository(writeHeadCache = false).save(project.capture(), archive)
-		ProjectRepository().open(archive).use { reopened ->
+		ProjectRepository().open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { reopened ->
 			assertEquals(recipe, WorkspaceSettingsCodec.decode(reopened.history.head().snapshot.settings).recipe)
 			val records = reopened.history.selections()
 			assertEquals(2, records.size)
@@ -46,7 +49,7 @@ class EyePartSettingsTest {
 	@Test fun resetThenSetPreservesItsOrderAcrossAContinuousSettingsGesture() {
 		val reset = patch { put("layer", JsonNull) }
 		val set = patch { putJsonObject("layer") { put("part", EyePartOverrideCodec.encode(correction)) } }
-		val coalesced = WorkspaceSettingsDraft.coalesce(listOf(reset, set))
+		val coalesced = WorkspaceSettingsIntent.coalesceChanges(listOf(reset, set))
 		val final = coalesced.fold(recipe) { current, update -> WorkspaceSettingsCodec.mergeRecipe(current, update.getValue("rig")).first }
 		assertEquals(mapOf("layer" to mapOf("part" to correction)), final.eyeParts)
 		val empty = WorkspaceSettingsCodec.mergeRecipe(final, buildJsonObject { put("eyeParts", JsonNull) }).first
@@ -57,12 +60,16 @@ class EyePartSettingsTest {
 		assertFailsWith<IllegalArgumentException> { correction.copy(contacts = listOf(EyeContact(EyeRegion.UPPER, 1f, 0f, EyePoint(0f, 0f)))) }
 		assertFailsWith<IllegalArgumentException> { EyePartOverrideCodec.decode(JsonObject(EyePartOverrideCodec.encode(correction) + ("typo" to JsonPrimitive(true)))) }
 	}
-	@Test fun settingsNodeRequiresANewerReaderOnlyWhenCorrectionsExist(@org.junit.jupiter.api.io.TempDir root: java.nio.file.Path) {
+	@Test fun settingsSubtreeRoundTripsEyePartCorrectionsThroughMerkleTreeV3() {
+		val store = InMemoryV3ObjectStore()
 		val before = buildJsonObject { putJsonObject("settings") { put("rig", WorkspaceSettingsCodec.encodeRecipe(RigRecipe.Modern)) } }
-		assertEquals(ProjectFormatV2.NODE_SCHEMA, ProjectFormatV2.schemaOf("settings", before))
-		val snapshot = buildJsonObject { putJsonObject("settings") { put("rig", WorkspaceSettingsCodec.encodeRecipe(recipe)) } }
-		assertEquals(ProjectFormatV2.NODE_SCHEMA_EYE_PARTS, ProjectFormatV2.schemaOf("settings", snapshot))
-		val index = ProjectFormatV2.split(root, snapshot)
-		assertEquals(snapshot, ProjectFormatV2.join(root, index))
+		val after = buildJsonObject { putJsonObject("settings") { put("rig", WorkspaceSettingsCodec.encodeRecipe(recipe)) } }
+		val writtenBefore = MerkleTreeV3.writeSnapshot(before, store, commitOrder = 0)
+		val writtenAfter = MerkleTreeV3.writeSnapshot(after, store, commitOrder = 1)
+		assertEquals(1, writtenBefore.usedSchemas[ProjectSchemaRegistry.SETTINGS])
+		assertEquals(1, writtenAfter.usedSchemas[ProjectSchemaRegistry.SETTINGS])
+		assertNotEquals(writtenBefore.rootTreeHash, writtenAfter.rootTreeHash)
+		assertEquals(before, MerkleTreeV3.readSnapshot(writtenBefore.rootTreeHash, store))
+		assertEquals(after, MerkleTreeV3.readSnapshot(writtenAfter.rootTreeHash, store))
 	}
 }

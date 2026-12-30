@@ -3,11 +3,12 @@ package io.github.psd2live.core.modifier
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.SeeThroughAlgorithm
 import io.github.psd2live.core.*
-import io.github.psd2live.document.RigModule
-import io.github.psd2live.document.RigModules
-import io.github.psd2live.document.RecipeKnob
+import io.github.psd2live.document.settings.RigModule
+import io.github.psd2live.document.settings.RigModules
+import io.github.psd2live.document.settings.RecipeKnob
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.document.settings.RigTuning
 
 /** Descriptions of the existing binding algorithms; all adjustable values belong to the captured instance. */
 internal object RigLegacyBindings {

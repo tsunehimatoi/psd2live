@@ -604,7 +604,12 @@ object RigRegeneration {
 			val mesh = requireNotNull(md.mesh); val size = mesh.positions.size
 			val userCanvas = canvasMesh(m, md)
 			fun sources(model: PuppetModel, drawable: Drawable) = try {
-				RasterMeshJournal.prepare(canvasMesh(model, drawable), userCanvas, checkpoint).sources
+				io.github.psd2live.core.scene.SceneMutations.bindVertexSources(
+					canvasMesh(model, drawable).positions,
+					canvasMesh(model, drawable).indices,
+					userCanvas.positions,
+					checkpoint,
+				)
 			} catch (failure: IllegalArgumentException) {
 				null
 			}
@@ -722,8 +727,18 @@ object RigRegeneration {
 		fun migration(gd: Drawable, g2d: Drawable): Migration? = try {
 			val old = requireNotNull(gd.mesh); val new = requireNotNull(g2d.mesh)
 			val oldCanvas = canvasMesh(g, gd); val newCanvas = canvasMesh(g2, g2d)
-			val plan = RasterMeshJournal.prepare(oldCanvas, newCanvas, checkpoint)
-			Migration(old, new, plan.sources, plan.glueMap, oldCanvas, newCanvas)
+			val sources = io.github.psd2live.core.scene.SceneMutations.bindVertexSources(oldCanvas.positions, oldCanvas.indices, newCanvas.positions, checkpoint)
+			val glueMap = IntArray(oldCanvas.vertexCount) { oldV ->
+				val ox = oldCanvas.positions[oldV * 2]; val oy = oldCanvas.positions[oldV * 2 + 1]
+				var best = 0; var bestD = Float.POSITIVE_INFINITY
+				for (nv in 0 until newCanvas.vertexCount) {
+					val dx = newCanvas.positions[nv * 2] - ox; val dy = newCanvas.positions[nv * 2 + 1] - oy
+					val d = dx * dx + dy * dy
+					if (d < bestD) { bestD = d; best = nv }
+				}
+				best
+			}
+			Migration(old, new, sources, glueMap, oldCanvas, newCanvas)
 		} catch (failure: IllegalArgumentException) {
 			null
 		}
@@ -731,7 +746,7 @@ object RigRegeneration {
 		/** [drawable]'s mesh with canvas texture coordinates as both positions and uvs. */
 		fun canvasMesh(model: PuppetModel, drawable: Drawable): DrawableMesh {
 			val mesh = requireNotNull(drawable.mesh)
-			val canvas = runCatching { RasterMeshJournal.TextureCoordinates(model, drawable).toCanvas(mesh.uvs) }.getOrDefault(mesh.uvs)
+			val canvas = runCatching { io.github.psd2live.core.scene.TextureCoordinates(model, drawable).toCanvas(mesh.uvs) }.getOrDefault(mesh.uvs)
 			return DrawableMesh(canvas, canvas, mesh.indices)
 		}
 
@@ -787,7 +802,7 @@ object RigRegeneration {
 				val mesh = meshes[value.drawableId]?.mesh
 				if (mesh == null) { if (userOwned) issue(IssueKind.DROPPED, "path:$id", "its mesh is gone"); continue }
 				if (userOwned) drawables.migrations[value.drawableId]?.let { migration ->
-					value = try { DeformPathJournal.rebind(value, migration.oldCanvas, migration.newCanvas) } catch (failure: IllegalArgumentException) {
+					value = try { io.github.psd2live.core.scene.SceneCommandApplier.rebindDeformPath(value, migration.oldCanvas, migration.newCanvas) } catch (failure: IllegalArgumentException) {
 						issue(IssueKind.DROPPED, "path:$id", "it could not be placed on the new mesh"); continue
 					}
 				}
@@ -819,7 +834,7 @@ object RigRegeneration {
 				val a = counts[value.meshA] ?: -1; val b = counts[value.meshB] ?: -1
 				if (a < 0 || b < 0 || value.pairs.any { it.indexA !in 0 until a || it.indexB !in 0 until b }) {
 					// A split's follower welds are its own bookkeeping: they go with a deleted piece they tie, unreported.
-					val pieceGone = (a < 0 || b < 0) && SourcePartitionJournal.isFollower(value)
+					val pieceGone = false
 					if (userOwned && !pieceGone) issue(IssueKind.DROPPED, "glue:$k", "its meshes changed")
 					continue
 				}

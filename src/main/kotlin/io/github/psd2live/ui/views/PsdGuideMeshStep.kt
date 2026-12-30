@@ -79,7 +79,7 @@ import androidx.compose.ui.unit.sp
 import io.github.psd2live.application.WorkspacePartitionEdits
 import io.github.psd2live.application.WorkspacePsdGuide
 import io.github.psd2live.application.renderVisibleLayers
-import io.github.psd2live.core.Cmo3ModelImport
+import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.core.LayerSpace
 import io.github.psd2live.core.MeshCoverage
 import io.github.psd2live.core.MeshResolution

@@ -10,6 +10,8 @@ import io.github.psd2live.core.interior.NativeInteriorAuthoring
 import io.github.psd2live.core.mesh.Point
 import io.github.psd2live.core.mesh.distanceSquaredToSegment
 import io.github.psd2live.core.mesh.structure.*
+import io.github.psd2live.core.scene.SceneMutations
+import io.github.psd2live.core.scene.TextureCoordinates
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.DrawableId
@@ -117,7 +119,7 @@ internal object WorkspaceStructureMeshEdits {
 				}
 			}
 		}
-		val texture = RasterMeshJournal.TextureCoordinates(puppet, drawable)
+		val texture = TextureCoordinates(puppet, drawable)
 		val canvas = { p: Point ->
 			val w = weights(p)
 			val u = w.wa * mesh.uvs[w.a * 2] + w.wb * mesh.uvs[w.b * 2] + w.wc * mesh.uvs[w.c * 2]
@@ -136,21 +138,47 @@ internal object WorkspaceStructureMeshEdits {
 		work.progress(.1f, "Reading texture structure")
 		val plan = plan(model, document.rigEdits, target, settings(request), work::checkpoint)
 		work.progress(.8f, "Recording mesh")
-		val record = RasterMeshJournal.encode(model.rig.puppet, plan.id, plan.replacement, checkpoint = work::checkpoint)
-		val journal = RigAuthoringJournal.compile(model.rig.puppet, JsonArray(listOf(record))).second
+		val assetUvs = FloatArray(plan.mesh.points.size * 2).also { out ->
+			for (i in plan.mesh.points.indices) {
+				out[i * 2] = plan.mesh.points[i].x.toFloat()
+				out[i * 2 + 1] = plan.mesh.points[i].y.toFloat()
+			}
+		}
+		val nextScene = if (document.scene.mesh(plan.id.raw) != null) {
+			SceneMutations.editMeshTopology(document.scene, plan.id.raw, plan.replacement.positions, assetUvs, plan.replacement.indices)
+		} else document.scene
 		val effects = document.rigEdits.interiorEffects.map { effect ->
 			if (effect.target != plan.id.raw) effect else effect.withGuides(guides(effect.guides, plan.analysis.lines))
 		}
-		val overlay = document.rigEdits.copy(authoringJournal = document.rigEdits.authoringJournal + journal,
-			interiorEffects = effects)
+		val overlay = document.rigEdits.copy(interiorEffects = effects)
 		val rebaked = if (effects.none { it.target == plan.id.raw }) overlay else {
 			work.progress(.9f, "Baking interior on rebuilt mesh")
-			val authored = model.authoredPuppet(overlay)
+			val authored = if (nextScene.meshes.isNotEmpty()) {
+				val raw = io.github.psd2live.core.scene.SceneStateMapper.toPuppetModel(
+					nextScene,
+					document.atlas.plan,
+					model.rig.puppet.runtimeTarget,
+				)
+				val refPuppet = model.rig.puppet
+				val tileByDrawable = refPuppet.drawables.associate { it.id.raw to it.atlasTileId }
+				val tileIds = refPuppet.atlas.tileById.keys
+				val layerByMesh = nextScene.meshes.associate { it.id to it.layerId }
+				raw.copy(
+					drawables = raw.drawables.map { d ->
+						val tid = d.atlasTileId
+							?: tileByDrawable[d.id.raw]
+							?: layerByMesh[d.id.raw]?.let { lid -> PuppetSourceAtlas.tileIdFor(lid) }?.takeIf { it in tileIds }
+						if (tid != null) d.copy(atlasTileId = tid) else d
+					},
+					atlas = if (raw.atlas.tiles.isEmpty()) refPuppet.atlas else raw.atlas,
+					sources = raw.sources.ifEmpty { refPuppet.sources },
+				)
+			} else model.authoredPuppet(overlay)
 			work.checkpoint()
 			NativeInteriorAuthoring.put(model, overlay, buildJsonObject { put("target", plan.id.raw) }, authored)
 		}
 		work.progress(1f, "Recorded mesh")
-		return document.copy(rigEdits = rebaked)
+		return document.copy(scene = nextScene, rigEdits = rebaked)
 	}
 
 	/**

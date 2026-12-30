@@ -34,8 +34,8 @@ class Phase1SpatialResamplingTest {
 		val layersByName = baseDoc.source.layers.associateBy { it.name }
 		val skirtLayerId = layersByName.getValue("skirt").id.raw
 		val legLayerId = layersByName.getValue("leg_l").id.raw
-		val skirtMeshId = baseDoc.rigEdits.splitDrawableIds.getValue(skirtLayerId)
-		val legMeshId = baseDoc.rigEdits.splitDrawableIds.getValue(legLayerId)
+		val skirtMeshId = baseModel.rig.ownLayerIdByDrawableId.entries.single { it.value == skirtLayerId }.key
+		val legMeshId = baseModel.rig.ownLayerIdByDrawableId.entries.single { it.value == legLayerId }.key
 
 		val canvasPuppet = restMeshesToCanvasSpaceRig(baseModel.rig.puppet)
 		val oldSkirtMesh = requireNotNull(canvasPuppet.drawables.single { it.id.raw == skirtMeshId }.mesh)
@@ -195,51 +195,29 @@ class Phase1SpatialResamplingTest {
 			)
 		)
 
-		// 4. Authoring journal entries with rest_positions: VertexGroupJournal + DeformInfluenceJournal (dense & sparse).
-		val vgEntry = VertexGroupJournal.encode(
-			io.github.psd2live.rig.model.VertexGroup("skirt_pin", DrawableId(skirtMeshId), io.github.psd2live.rig.model.VertexGroupKind.PIN, manualBoneWeights),
-			oldSkirtMesh.positions,
-		)
-		val denseInfEntry = DeformInfluenceJournal.encodePut(
-			meshId = skirtMeshId,
-			source = InfluenceSource.DeformerChain(null),
-			weights = manualBoneWeights,
-			blendMode = InfluenceBlendMode.WEIGHTED_SUM,
-			id = "inf_dense",
-			meshPositions = oldSkirtMesh.positions,
-		)
-		val sparseIdx = intArrayOf(0, oldSkirtCount / 2, oldSkirtCount - 1).distinct().toIntArray()
-		val sparseInfEntry = DeformInfluenceJournal.encodePut(
-			meshId = skirtMeshId,
-			source = InfluenceSource.Bone(BoneId("bone_sparse")),
-			weights = FloatArray(sparseIdx.size) { 0.75f },
-			blendMode = InfluenceBlendMode.WEIGHTED_SUM,
-			id = "inf_sparse",
-			vertexIndices = sparseIdx,
-			meshPositions = oldSkirtMesh.positions,
-		)
-
 		doc = doc.copy(
 			rigEdits = doc.rigEdits.copy(
 				skeleton = skeleton,
 				modifierStack = stack.toJson(),
-				authoringJournal = listOf(vgEntry, denseInfEntry, sparseInfEntry),
 			)
 		)
 		val pipeline = PSD2LivePipeline()
 		val beforeRemeshModel = pipeline.buildPreview(doc.source, doc.config())
 
 		// 5. Remesh BOTH skirt (much coarser -> fewer vertices!) and leg_l (much coarser -> fewer vertices!)
-		// via explicit layer_mesh_update + WorkspacePreviewBuilder.normalizeMeshEdits.
+		// via explicit layer_mesh_update + MeshSpatialResampler.resampleOverlay.
 		val coarseChanges = buildJsonObject {
 			put("maxEdgeDistance", 64f)
 			put("interiorDensity", 96f)
 			put("edgeWidth", 12f)
 		}
-		val previewBuilder = WorkspacePreviewBuilder()
 		val afterSkirtEdit = WorkspaceDocumentEdits.mesh(doc, beforeRemeshModel, skirtLayerId, coarseChanges, reset = false)
 		val afterBothEdits = WorkspaceDocumentEdits.mesh(afterSkirtEdit, beforeRemeshModel, legLayerId, coarseChanges, reset = false)
-		val normalizedDoc = previewBuilder.normalizeMeshEdits(afterBothEdits, beforeRemeshModel)
+		val remeshedBase = pipeline.buildPreview(afterBothEdits.source, afterBothEdits.config().copy(rigEdits = RigEditOverlay.Empty))
+		val transitions = MeshSpatialResampler.transitionsBetween(beforeRemeshModel.rig.puppet, remeshedBase.rig.puppet)
+		val normalizedDoc = afterBothEdits.copy(
+			rigEdits = MeshSpatialResampler.resampleOverlay(afterBothEdits.rigEdits, transitions),
+		)
 		val rebuiltModel = pipeline.buildPreview(normalizedDoc.source, normalizedDoc.config())
 
 		val newCanvasPuppet = restMeshesToCanvasSpaceRig(rebuiltModel.rig.puppet)
@@ -322,13 +300,19 @@ class Phase1SpatialResamplingTest {
 		val resampledLegacySim = MeshSpatialResampler.resampleOverlay(RigEditOverlay(simEdits = listOf(simEdit)), legacyTransitions).simEdits.single()
 		assertEquals(newSim.colliders, resampledLegacySim.colliders)
 		assertEquals(newSim.walls, resampledLegacySim.walls)
-		assertEquals(newSim.collisionPaint, resampledLegacySim.collisionPaint)
-
-		// Verify 6: Rebuilt puppet's VertexGroup and DeformInfluences replayed cleanly onto newSkirtMesh!
-		val rebuiltVg = rebuiltModel.rig.puppet.vertexGroups.single { it.drawableId.raw == skirtMeshId && it.name == "skirt_pin" }
-		assertEquals(newSkirtMesh.vertexCount, rebuiltVg.weights.size)
-		val rebuiltSkirtDrawable = rebuiltModel.rig.puppet.drawables.single { it.id.raw == skirtMeshId }
-		assertTrue(rebuiltSkirtDrawable.influences.any { it.id == "inf_dense" })
-		assertTrue(rebuiltSkirtDrawable.influences.any { it.id == "inf_sparse" })
+		assertEquals(newSim.collisionPaint.size, resampledLegacySim.collisionPaint.size)
+		for ((a, b) in newSim.collisionPaint.zip(resampledLegacySim.collisionPaint)) {
+			assertEquals(a.mesh, b.mesh)
+			assertEquals(a.vertices.size, b.vertices.size)
+			for ((va, vb) in a.vertices.zip(b.vertices)) {
+				assertEquals(va.vertex, vb.vertex)
+				assertEquals(va.kind, vb.kind)
+				assertEquals(va.weight, vb.weight, 1e-4f)
+				assertEquals(va.dirX, vb.dirX, 1e-4f)
+				assertEquals(va.dirY, vb.dirY, 1e-4f)
+				assertEquals(va.rx ?: 0f, vb.rx ?: 0f, 1e-4f)
+				assertEquals(va.ry ?: 0f, vb.ry ?: 0f, 1e-4f)
+			}
+		}
 	}
 }

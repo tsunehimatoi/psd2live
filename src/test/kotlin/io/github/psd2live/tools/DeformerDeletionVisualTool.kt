@@ -1,6 +1,6 @@
 package io.github.psd2live.tools
 
-import io.github.psd2live.core.RigAuthoringJournal
+import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.core.deletionCommand
 import io.github.psd2live.core.deletionExport
 import io.github.psd2live.core.deletionFixture
@@ -20,7 +20,7 @@ class DeformerDeletionVisualTool {
 	@Test fun beforeAfterAndExportKeepTheSameSilhouettes() {
 		requireTools()
 		val before = deletionFixture()
-		val after = RigAuthoringJournal.apply(before, deletionCommand())
+		val after = SceneCommandApplier.apply(before, deletionCommand())
 		val models = listOf("Before" to before, "Deleted" to after, "MOC3 readback" to deletionExport(after))
 		val image = BufferedImage(960, 360, BufferedImage.TYPE_INT_RGB)
 		val graphics = image.createGraphics()

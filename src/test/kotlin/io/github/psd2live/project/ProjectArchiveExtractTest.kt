@@ -69,7 +69,7 @@ class ProjectArchiveExtractTest {
         val path = temp.resolve("model.psd2live")
         val manifest = buildJsonObject {
             put("format", "PSD2Live")
-            put("version", ProjectFormatV2.VERSION)
+            put("version", ProjectArchive.LEGACY_V2_VERSION)
             put("projectId", "archive-path-test")
             putJsonObject("files") {
                 entries.filterNot { it.first.endsWith('/') }.forEach { (name, bytes) ->

@@ -4,6 +4,7 @@ import io.github.psd2live.application.WorkspaceBackend
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
+import io.github.psd2live.application.atlas.registerTextureOperations
 
 /** Process-owned operations and jobs are shared by all desktop MCP sessions. */
 internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
@@ -29,8 +30,6 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
         registerMeshTopologyOperations(registry, workspace)
         registerTextureOperations(registry, workspace, workspace, jobs)
         registerPhysicsPresetApplyOperation(registry, workspace)
-        registerPaintSessionOperations(registry, workspace, workspace, jobs)
-        registerSkeletonDraftOperations(registry, workspace)
         registerSimulationPreviewOperations(registry, workspace, workspace, jobs)
         registerPhysicsAuditionOperations(registry, workspace)
         registerPhysicsMotionBakeOperation(registry, workspace, jobs)
@@ -105,7 +104,7 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
             }, "discard_unsaved" to buildJsonObject { put("type", "boolean") }), listOf("path", "mode")),
             WorkspaceOperationKind.PROJECT, jobBacked = true) { request ->
             val path = absolutePath(request.text("path"))
-            val mode = io.github.psd2live.core.Cmo3ImportMode.valueOf(request.text("mode").uppercase())
+            val mode = io.github.psd2live.core.import.Cmo3ImportMode.valueOf(request.text("mode").uppercase())
             start("project_import_cmo3", allowUnloaded = true) {
                 workspace.importCmo3(path, mode, request["discard_unsaved"]?.jsonPrimitive?.boolean ?: false).lifecycleResult()
             }

@@ -4,14 +4,47 @@ package io.github.psd2live.ui.state
 internal class PreviewFrameRecovery {
     private var model: Any? = null
     private var context: String? = null
+    private var hasStructuredContext = false
+    private var projectGen: Long = Long.MIN_VALUE
+    private var workspaceId: String? = null
+    private var workspaceState: String? = null
+    private var playbackCommands: Long = Long.MIN_VALUE
     private var failures = 0
     private var retryAt = 0L
     private var reported: Pair<Class<*>, String?>? = null
 
     @Synchronized fun shouldAttempt(model: Any?, context: String, now: Long): Boolean {
-        if (this.model !== model || this.context != context) {
+        if (this.model !== model || hasStructuredContext || this.context != context) {
             this.model = model
             this.context = context
+            this.hasStructuredContext = false
+            succeeded()
+        }
+        return now >= retryAt
+    }
+
+    /** Zero-allocation structured-context check for the per-frame preview pump. */
+    @Synchronized fun shouldAttempt(
+        model: Any?,
+        projectGen: Long,
+        workspaceId: String,
+        workspaceState: String?,
+        playbackCommands: Long,
+        now: Long,
+    ): Boolean {
+        if (this.model !== model || !hasStructuredContext ||
+            this.projectGen != projectGen ||
+            this.playbackCommands != playbackCommands ||
+            this.workspaceId != workspaceId ||
+            this.workspaceState != workspaceState
+        ) {
+            this.model = model
+            this.context = null
+            this.hasStructuredContext = true
+            this.projectGen = projectGen
+            this.workspaceId = workspaceId
+            this.workspaceState = workspaceState
+            this.playbackCommands = playbackCommands
             succeeded()
         }
         return now >= retryAt

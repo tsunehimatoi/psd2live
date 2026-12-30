@@ -1,6 +1,6 @@
 package io.github.psd2live.core.modifier
 
-import io.github.psd2live.core.RigAuthoringJournal
+import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
@@ -258,7 +258,7 @@ internal object ModifierPluginOutput {
                 }
                 else -> {
                     require(command["op"]?.jsonPrimitive?.content in operations) { "Unsupported plugin command" }
-                    output = output.withPuppet(RigAuthoringJournal.apply(RigIrMapper.fromIr(output), command))
+                    output = output.withPuppet(SceneCommandApplier.apply(RigIrMapper.fromIr(output), command))
                 }
             }
         }

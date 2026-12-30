@@ -26,27 +26,32 @@ import io.github.psd2live.document.art.LayerId
 import java.nio.file.Path
 import java.util.prefs.Preferences
 import kotlin.test.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 @org.junit.jupiter.api.Tag("integration")
 class ShadowWorkflowTest {
     @TempDir lateinit var temp: Path
 
     private suspend fun createRuntime(layerCount: Int = 3): Pair<WorkspaceRuntime<RigPreviewModel>, WorkspaceDocumentCommands> {
-        val source = SyntheticProject(temp.resolve("source"), layerCount, 12, 1).tree.head().snapshot
+        val rawSource = SyntheticProject(temp.resolve("source"), layerCount, 12, 1).tree.head().snapshot
+        val source = rawSource.withIngestedAssets(io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT)
         val config = PipelineConfig(
             atlasSize = 256,
             meshSpacing = 12,
             runtimeTarget = RuntimeTarget.Cubism53,
             rigEdits = RigEditOverlay(
-                parameterEdits = listOf(
-                    RigParameterEdit("ParamAngleX", "Angle X", -30f, 30f, 0f, created = true),
-                    RigParameterEdit("ParamAngleY", "Angle Y", -30f, 30f, 0f, created = true),
-                ),
                 modifierStack = RigModifierStack().toJson(),
             ),
         )
-        val document = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
+        val initialDoc = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
         val builder = WorkspacePreviewBuilder()
+        val baseModel = builder.build(initialDoc)
+        val baseScene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(baseModel.rig, source.source, source.assets, baseModel.atlas)
+        val extraParams = listOf(
+            io.github.psd2live.document.scene.SceneParameterNode("ParamAngleX", "Angle X", -30f, 30f, 0f),
+            io.github.psd2live.document.scene.SceneParameterNode("ParamAngleY", "Angle Y", -30f, 30f, 0f),
+        ).filter { p -> baseScene.parameters.none { it.id == p.id } }
+        val document = initialDoc.withScene(baseScene.copy(parameters = baseScene.parameters + extraParams))
         val runtime = WorkspaceRuntime<RigPreviewModel>(
             { builder.build(it) },
             rebuildFrom = { doc, previous -> builder.build(doc, previous) },
@@ -292,13 +297,22 @@ class ShadowWorkflowTest {
 
     @Test
     fun `the first shadow edit converts legacy content without dropping authored rig objects`(): Unit = runBlocking {
-        val base = shadowPortrait()
-        val edits = base.rigEdits.copy(modifierStack = null, parameterEdits = listOf(
-            RigParameterEdit("ParamLegacyCheck", "Legacy Check", -1f, 1f, 0f, created = true),
-        ))
-        val legacy = base.copy(rigEdits = edits,
-            settings = WorkspaceSettingsCodec.encode(base.config().copy(meshOnly = true, rigEdits = edits)))
+        val base = shadowPortrait().withIngestedAssets(io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT)
+        val edits = base.rigEdits.copy(modifierStack = null)
+        val meshOnlyDoc = base.copy(
+            rigEdits = edits,
+            settings = WorkspaceSettingsCodec.encode(base.config().copy(meshOnly = true, rigEdits = edits)),
+        )
         val builder = WorkspacePreviewBuilder()
+        val initial = builder.build(meshOnlyDoc)
+        val baseScene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(initial.rig, base.source, base.assets, initial.atlas)
+        val legacy = meshOnlyDoc.withScene(
+            baseScene.copy(
+                parameters = baseScene.parameters + io.github.psd2live.document.scene.SceneParameterNode(
+                    "ParamLegacyCheck", "Legacy Check", -1f, 1f, 0f,
+                ),
+            ),
+        )
         val before = builder.build(legacy)
         assertTrue(before.rig.puppet.parameters.any { it.id.raw == "ParamLegacyCheck" })
         val changed = WorkspaceShadowEdits.apply(WorkspaceDocumentOperation("shadow_world_set", buildJsonObject {

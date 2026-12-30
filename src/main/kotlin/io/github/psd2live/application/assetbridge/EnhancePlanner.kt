@@ -3,7 +3,7 @@ package io.github.psd2live.application.assetbridge
 import io.github.psd2live.application.WorkspaceLayoutState
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.isFullyTransparent
-import io.github.psd2live.project.MaterialKind
+import io.github.psd2live.document.asset.AssetKind
 import io.github.psd2live.project.WorkspaceDocument
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -162,7 +162,6 @@ object EnhancePlanner {
             layout = document.layout,
             layers = document.source.layers,
             pendingLayerIds = document.layout.generation.pendingLayerIds,
-            deletedLayerIds = document.deletedLayerIds,
             canvasWidth = document.source.widthPx,
             canvasHeight = document.source.heightPx,
         )
@@ -191,15 +190,15 @@ object EnhancePlanner {
         extraLayerTags: Map<String, Set<String>> = emptyMap(),
         cacheHitCheck: ((EnhancePlanItem) -> Boolean)? = null,
     ): EnhancePlan {
-        val library = state.layout.materials
-        val liveLayers = state.layers.filter { it.id.raw !in state.deletedLayerIds }
+        val pool = state.assets
+        val liveLayers = state.layers
         val candidates = when (scope) {
             is EnhanceScope.Materials -> {
-                val layerRefsByMaterial = state.layout.layerMaterials
+                val layerRefsByMaterial = state.layerAssetIds
                     .filterKeys { layerId -> liveLayers.any { it.id.raw == layerId } }
-                    .entries.groupBy({ it.value }, { it.key })
+                    .entries.groupBy({ it.value.raw }, { it.key })
                 scope.materialIds.mapNotNull { matId ->
-                    val item = library.item(matId) ?: return@mapNotNull null
+                    val item = pool.asset(matId) ?: return@mapNotNull null
                     val refs = layerRefsByMaterial[matId].orEmpty().sorted()
                     val tags = buildSet {
                         item.tags.forEach { add(it.lowercase()) }
@@ -209,15 +208,15 @@ object EnhancePlanner {
                         }
                     }
                     EnhanceCandidate(
-                        itemKey = item.id,
-                        materialId = item.id,
+                        itemKey = item.id.raw,
+                        materialId = item.id.raw,
                         layerIds = refs,
                         displayName = item.name,
-                        width = item.raster.width,
-                        height = item.raster.height,
-                        isVector = item.kind == MaterialKind.VECTOR,
-                        isReference = item.reference,
-                        isEmpty = item.raster.width <= 0 || item.raster.height <= 0 || item.raster.isFullyTransparent(),
+                        width = item.width,
+                        height = item.height,
+                        isVector = item.kind == AssetKind.VECTOR,
+                        isReference = item.defaultReference,
+                        isEmpty = item.width <= 0 || item.height <= 0 || item.raster.isFullyTransparent(),
                         tags = tags,
                         raster = item.raster,
                     )
@@ -232,8 +231,8 @@ object EnhancePlanner {
                 }
                 targetLayers.map { layer ->
                     val layerId = layer.id.raw
-                    val matId = state.layout.layerMaterials[layerId]
-                    val mat = matId?.let(library::item)
+                    val matId = state.layerAssetIds[layerId]
+                    val mat = matId?.let(pool::asset)
                     val raster = mat?.raster ?: layer.raster
                     val tags = buildSet {
                         state.layout.layerTags[layerId].orEmpty().forEach { add(it.lowercase()) }
@@ -241,14 +240,14 @@ object EnhancePlanner {
                         extraLayerTags[layerId].orEmpty().forEach { add(it.lowercase()) }
                     }
                     EnhanceCandidate(
-                        itemKey = mat?.id ?: layerId,
-                        materialId = mat?.id,
+                        itemKey = mat?.id?.raw ?: layerId,
+                        materialId = mat?.id?.raw,
                         layerIds = listOf(layerId),
                         displayName = mat?.name ?: layer.name,
                         width = raster.width,
                         height = raster.height,
-                        isVector = mat?.kind == MaterialKind.VECTOR,
-                        isReference = layerId in state.layout.referenceLayerIds || mat?.reference == true,
+                        isVector = mat?.kind == AssetKind.VECTOR,
+                        isReference = layerId in state.layout.referenceLayerIds || mat?.defaultReference == true,
                         isEmpty = raster.width <= 0 || raster.height <= 0 || raster.isFullyTransparent(),
                         tags = tags,
                         raster = raster,

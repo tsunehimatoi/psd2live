@@ -1,6 +1,9 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.scene.SceneCommandApplier
+import io.github.psd2live.core.scene.SceneStateMapper
 import io.github.psd2live.document.*
+import io.github.psd2live.document.asset.AssetPool
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.project.*
 import kotlinx.coroutines.runBlocking
@@ -25,13 +28,23 @@ class DeformerDeletionReplayTest {
 	@Test fun deletionReplaysAcrossHistoryAndProjectReopenAndMocExport() = runBlocking {
 		val before = deletionFixture()
 		val rig = BuiltRig(before, emptyMap(), emptyMap(), emptyMap(), 32f, 32f, 16f, 16f, emptyList())
-		val checkpoint = RigCheckpoint.encode(AuthoredRig(rig, emptyList()), "synthetic-deletion")
-		val document = WorkspaceDocument(WorkspaceSourceArt(64, 64, emptyList(), emptyList()),
-			emptyMap(), emptySet(), emptyMap(), emptyMap(), RigEditOverlay(authoringJournal = listOf(checkpoint)))
+		val source = WorkspaceSourceArt(64, 64, emptyList(), emptyList())
+		val emptyAtlas = PackedAtlas(emptyList(), emptyMap())
+		val beforeScene = SceneStateMapper.fromRig(rig, source, AssetPool.Empty, emptyAtlas)
+		val document = WorkspaceDocument(
+			source = source,
+			layerVisibility = emptyMap(),
+			layerOverrides = emptyMap(),
+			parentOverrides = emptyMap(),
+			rigEdits = RigEditOverlay.Empty,
+			scene = beforeScene,
+		)
 		val revision = WorkspaceRevisions.of(document)
 		val history = WorkspaceHistoryTree(document, revision, revision)
 		val root = history.head().node.id
-		val edited = document.copy(rigEdits = document.rigEdits.copy(authoringJournal = listOf(checkpoint, deletionCommand())))
+		val deletedPuppet = SceneCommandApplier.apply(before, deletionCommand())
+		val afterScene = SceneStateMapper.fromRig(rig.copy(puppet = deletedPuppet), source, AssetPool.Empty, emptyAtlas)
+		val edited = document.withScene(afterScene)
 		val editedRevision = WorkspaceRevisions.of(edited)
 		val committed = history.commit(root, edited, editedRevision, editedRevision, "Delete parent rotation", "user")
 		val after = replay(edited)
@@ -48,7 +61,7 @@ class DeformerDeletionReplayTest {
 		repository.save(ProjectSaveCapture("deletion", history.state(), JsonObject(emptyMap()), null, store), file)
 		repository.open(file).use { opened ->
 			assertEquals(history.state().selections.map { it.node }, opened.history.state().selections.map { it.node })
-			assertEquals(edited.rigEdits.authoringJournal, opened.history.head().snapshot.rigEdits.authoringJournal)
+			assertEquals(edited.scene.deformers.map { it.id }, opened.history.head().snapshot.scene.deformers.map { it.id })
 			assertSameGeometry(before, replay(opened.history.selectionAt(root).snapshot))
 			val reopened = replay(opened.history.head().snapshot)
 			assertEquals(after.deformers.map { it.id }, reopened.deformers.map { it.id })
@@ -58,7 +71,7 @@ class DeformerDeletionReplayTest {
 	}
 
 	private fun replay(document: WorkspaceDocument): PuppetModel =
-		requireNotNull(document.rigEdits.authoredFromCheckpoint()).first.rig.puppet
+		SceneStateMapper.toPuppetModel(document.scene)
 
 	private fun assertSameGeometry(expected: PuppetModel, actual: PuppetModel) {
 		val evaluator = RigDeformationEvaluator()

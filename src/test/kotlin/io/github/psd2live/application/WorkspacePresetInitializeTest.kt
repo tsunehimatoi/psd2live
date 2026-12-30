@@ -3,7 +3,7 @@ package io.github.psd2live.application
 import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.document.RigRecipe
+import io.github.psd2live.document.settings.RigRecipe
 import io.github.psd2live.format.compile.FrameSpec
 import io.github.psd2live.project.*
 import io.github.psd2live.scenario.Characters
@@ -13,6 +13,7 @@ import io.github.psd2live.document.art.*
 import io.github.psd2live.rig.model.BlendMode
 import io.github.psd2live.rig.model.OrgChild
 import kotlin.test.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 @org.junit.jupiter.api.Tag("integration")
 class WorkspacePresetInitializeTest {
@@ -24,10 +25,9 @@ class WorkspacePresetInitializeTest {
         val source = WorkspaceSourceArt(64, 64, emptyList(), emptyList())
         val config = PipelineConfig(recipe = RigRecipe.Legacy, atlasSize = 128, meshSpacing = 9,
             headTurnStrength = .3f, hairSimulationFront = true)
-        return WorkspaceDocument(source, mapOf("hidden" to false), setOf("original"),
+        return WorkspaceDocument(source, mapOf("hidden" to false),
             mapOf("left-piece" to LayerClassificationOverride(LayerType.PRESET, SemanticTag.EARS, Side.LEFT)),
-            emptyMap(), RigEditOverlay(modifierStack = stack.toJson(),
-                splitBaselineLayerIds = setOf("original"), splitDrawableIds = mapOf("left-piece" to "piece-mesh")),
+            emptyMap(), RigEditOverlay(modifierStack = stack.toJson()),
             WorkspaceSettingsCodec.encode(config))
     }
 
@@ -47,7 +47,7 @@ class WorkspacePresetInitializeTest {
 
     @Test fun scaffoldKeepsAuthorGroupOpacityAndVisibilityWhileBindingMeshes() {
         val head = sharedHead
-        val layers = head.source.layers.map { it as WorkspaceSourceLayer }
+        val layers = head.source.layers.map { WorkspaceSourceLayer.of(it) }
         val active = layers.single { it.id.raw == "face" }
         val hidden = active.copy(id = LayerId("hidden-overlay"), name = "overlay-reference", groupPath = "references")
         val source = WorkspaceSourceArt(head.source.widthPx, head.source.heightPx,
@@ -75,7 +75,7 @@ class WorkspacePresetInitializeTest {
 
     @Test fun sourceMultiplyGroupCompositesOnceOverTheLayersBelowIt() {
         val head = sharedHead
-        val layer = head.source.layers.single { it.id.raw == "face" } as WorkspaceSourceLayer
+        val layer = WorkspaceSourceLayer.of(head.source.layers.single { it.id.raw == "face" })
         fun patch(id: String, order: Int, group: String, color: IntArray) = layer.copy(
             id = LayerId(id), name = id, order = order, groupPath = group, bounds = LayerBounds(8, 8, 32, 32),
             raster = LayerRaster(32, 32, ByteArray(32 * 32 * 4) { color[it % 4].toByte() }),
@@ -154,7 +154,10 @@ class WorkspacePresetInitializeTest {
             WorkspacePresetInitialize.prepare(original.copy(rigEdits = original.rigEdits.copy(modifierStack = null)), WorkspaceInitialModifiers.RECOMMENDED)
         }
         assertFailsWith<IllegalArgumentException> {
-            WorkspacePresetInitialize.prepare(original.copy(rigEdits = original.rigEdits.copy(importedCmo3 = "imported")), WorkspaceInitialModifiers.RECOMMENDED)
+            WorkspacePresetInitialize.prepare(
+                original.copy(atlas = original.atlas.copy(mode = io.github.psd2live.document.atlas.AtlasMode.EXTERNAL)),
+                WorkspaceInitialModifiers.RECOMMENDED,
+            )
         }
     }
 
@@ -191,7 +194,7 @@ class WorkspacePresetInitializeTest {
         }, emptyList())
         val config = PipelineConfig(atlasSize = 128, meshSpacing = 3, generatePhysics = false,
             rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()))
-        val imported = WorkspaceDocument(art, emptyMap(), emptySet(), shapes.associate { shape ->
+        val imported = WorkspaceDocument(art, emptyMap(), shapes.associate { shape ->
             shape.id to LayerClassificationOverride(LayerType.PRESET, shape.tag, shape.side)
         }, emptyMap(), config.rigEdits, WorkspaceSettingsCodec.encode(config))
         val builder = WorkspacePreviewBuilder()
@@ -206,8 +209,8 @@ class WorkspacePresetInitializeTest {
             put("names", JsonArray(sides.map { JsonPrimitive("Iris ${it.name}") }))
             put("sides", JsonArray(sides.map { JsonPrimitive(it.name.lowercase()) }))
         }), imported, before)
-        val splitRecords = ArtPrimitiveJournal.commands(split.rigEdits)
-        assertTrue(splitRecords.isNotEmpty())
+        assertTrue(ids.all { id -> split.source.layers.any { it.id.raw == id } })
+        assertTrue(split.source.layers.none { it.id.raw == "iris" })
         val splitPreview = builder.build(split)
         // Splitting an unbound source must not smuggle legacy feature warps into ordinary content.
         assertTrue(splitPreview.authored.rig.puppet.drawables.all { it.parentDeformerId == null })
@@ -216,8 +219,7 @@ class WorkspacePresetInitializeTest {
             buildJsonObject { put("modifiers", "recommended") }), split, splitPreview)
         assertEquals(split.layerOverrides, initialized.layerOverrides)
         assertEquals(split.source, initialized.source)
-        assertEquals(split.rigEdits.splitDrawableIds, initialized.rigEdits.splitDrawableIds)
-        assertEquals(splitRecords, ArtPrimitiveJournal.commands(initialized.rigEdits))
+        assertEquals(split.assets, initialized.assets)
         RigBuildProfile.reset()
         RigBuildProfile.recording = true
         val rebuilt = try {
@@ -290,7 +292,7 @@ class WorkspacePresetInitializeTest {
     @Test fun initializationSucceedsWithLegacyRecipeAndDisabledDepthTurn(): Unit = runBlocking {
         val base = sharedHead
         val builder = WorkspacePreviewBuilder()
-        val legacySettings = WorkspaceSettingsCodec.encode(base.config().copy(recipe = io.github.psd2live.document.RigRecipe.Legacy))
+        val legacySettings = WorkspaceSettingsCodec.encode(base.config().copy(recipe = io.github.psd2live.document.settings.RigRecipe.Legacy))
         val legacyDoc = base.copy(settings = legacySettings, rigEdits = base.rigEdits.copy(modifierStack = RigModifierStack().toJson()))
         val legacyPreview = builder.build(legacyDoc)
         val initialized = WorkspaceModifierEdits.apply(
@@ -300,8 +302,8 @@ class WorkspacePresetInitializeTest {
         )
         assertTrue(RigModifierStack.fromJson(requireNotNull(initialized.rigEdits.modifierStack)).instances.isNotEmpty())
 
-        val noDepthTurnRecipe = io.github.psd2live.document.RigRecipe.Modern.let { r ->
-            r.copy(modules = r.modules + (io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.id to io.github.psd2live.document.ModuleChoice(on = false)))
+        val noDepthTurnRecipe = io.github.psd2live.document.settings.RigRecipe.Modern.let { r ->
+            r.copy(modules = r.modules + (io.github.psd2live.document.settings.RigModules.FACE_DEPTH_TURN.id to io.github.psd2live.document.settings.ModuleChoice(on = false)))
         }
         val noDepthDoc = base.copy(
             settings = WorkspaceSettingsCodec.encode(base.config().copy(recipe = noDepthTurnRecipe)),

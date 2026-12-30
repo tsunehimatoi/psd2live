@@ -273,28 +273,28 @@ internal fun registerAuthoringOperations(
     })
     // How far the rig moves each part at the parameters' full values, in the units the model presets show; omitted values keep theirs.
     val rigTuningFields = objectSchema(buildJsonObject {
-        io.github.psd2live.document.RigTuning.fields.forEach { f ->
+        io.github.psd2live.document.settings.RigTuning.fields.forEach { f ->
             put(f.id, buildJsonObject { put("type", "number"); put("minimum", f.range.start); put("maximum", f.range.endInclusive)
                 put("description", "${f.group.name.lowercase()} group${if (f.advanced) " (advanced)" else ""}, in ${f.unit.name.lowercase().replace('_', ' ')}, default ${f.default}") })
         }
     })
-    fun scalarSettingSchema(field: io.github.psd2live.document.WorkspaceSettingsSchema.ScalarField): JsonObject = when (field) {
-        is io.github.psd2live.document.WorkspaceSettingsSchema.BooleanField -> boolean()
-        is io.github.psd2live.document.WorkspaceSettingsSchema.IntField -> integer(field.range.first, field.range.last)
-        is io.github.psd2live.document.WorkspaceSettingsSchema.FloatField -> buildJsonObject {
+    fun scalarSettingSchema(field: io.github.psd2live.document.settings.WorkspaceSettingsSchema.ScalarField): JsonObject = when (field) {
+        is io.github.psd2live.document.settings.WorkspaceSettingsSchema.BooleanField -> boolean()
+        is io.github.psd2live.document.settings.WorkspaceSettingsSchema.IntField -> integer(field.range.first, field.range.last)
+        is io.github.psd2live.document.settings.WorkspaceSettingsSchema.FloatField -> buildJsonObject {
             put("type", "number")
             put("minimum", field.range.start)
             put("maximum", field.range.endInclusive)
         }
-        is io.github.psd2live.document.WorkspaceSettingsSchema.NullableIntField ->
+        is io.github.psd2live.document.settings.WorkspaceSettingsSchema.NullableIntField ->
             oneOf(listOf(integer(field.range.first, field.range.last), buildJsonObject { put("type", "null") }))
-        is io.github.psd2live.document.WorkspaceSettingsSchema.NullableFloatField ->
+        is io.github.psd2live.document.settings.WorkspaceSettingsSchema.NullableFloatField ->
             oneOf(listOf(buildJsonObject {
                 put("type", "number")
                 put("minimum", field.range.start)
                 put("maximum", field.range.endInclusive)
             }, buildJsonObject { put("type", "null") }))
-        is io.github.psd2live.document.WorkspaceSettingsSchema.EnumField ->
+        is io.github.psd2live.document.settings.WorkspaceSettingsSchema.EnumField ->
             choices(*field.choices.toTypedArray())
     }
     val scalarDescriptions = mapOf(
@@ -310,8 +310,8 @@ internal fun registerAuthoringOperations(
             "antialiased edges are never clipped; false (default) meshes what alphaThreshold keeps",
     )
     val projectSettingFields = objectSchema(buildJsonObject {
-        for (field in io.github.psd2live.document.WorkspaceSettingsSchema.pipelineScalars +
-            io.github.psd2live.document.WorkspaceSettingsSchema.historyCompactionScalars) {
+        for (field in io.github.psd2live.document.settings.WorkspaceSettingsSchema.pipelineScalars +
+            io.github.psd2live.document.settings.WorkspaceSettingsSchema.historyCompactionScalars) {
             val baseSchema = scalarSettingSchema(field)
             val desc = scalarDescriptions[field.key]
             put(field.key, if (desc != null) JsonObject(baseSchema + ("description" to JsonPrimitive(desc))) else baseSchema)
@@ -322,14 +322,28 @@ internal fun registerAuthoringOperations(
         }, listOf("x", "y")), 7, 7))
         put("meshFillParameters", fillParameterFields)
         put("rigTuning", rigTuningFields)
-        put(io.github.psd2live.document.WorkspaceSettingsCodec.RIG, RigModuleSchemas.change)
-        put(io.github.psd2live.document.WorkspaceSettingsCodec.HISTORY_COMPACTION, objectSchema(buildJsonObject {
-            for (field in io.github.psd2live.document.WorkspaceSettingsSchema.historyCompactionScalars) {
+        put(io.github.psd2live.document.settings.WorkspaceSettingsCodec.RIG, RigModuleSchemas.change)
+        put(io.github.psd2live.document.settings.WorkspaceSettingsCodec.ATLAS, oneOf(listOf(
+            objectSchema(buildJsonObject {
+                put("pageSize", buildJsonObject { put("type", "integer"); put("enum", JsonArray((8..14).map { JsonPrimitive(1 shl it) })) })
+                put("maxPages", integer(1, 64))
+                put("padding", integer(0, 32))
+                put("safetyMarginPx", integer(0, 32))
+                put("bleedEdgeColors", boolean())
+                put("rotationMode", choices(*io.github.psd2live.document.atlas.AtlasRotationMode.entries.map { it.name }.toTypedArray()))
+                put("compressUniformRegions", boolean())
+                put("allowHollowNesting", boolean())
+                put("shrinkTailPage", boolean())
+            }),
+            buildJsonObject { put("type", "null") },
+        )))
+        put(io.github.psd2live.document.settings.WorkspaceSettingsCodec.HISTORY_COMPACTION, objectSchema(buildJsonObject {
+            for (field in io.github.psd2live.document.settings.WorkspaceSettingsSchema.historyCompactionScalars) {
                 put(field.key, scalarSettingSchema(field))
             }
         }))
     })
-    registerJsonOperation("settings", "Update the project generation/export configuration used by the UI. Inspect scope=settings first. Rebuilds the model and commits history; meshFillParameters, rigTuning and rig fields are merged with the existing configuration; rigTuning sets how far the rig moves each part at the parameters' full values (head turn and face, eyes, brows, mouth, nose and ears, hair, body turn, open, lean, proportion, breath, depth); rig sets how the rig is built area by area (module_catalog lists areas, bases and modules): bases {area: {base, values}} and modules {id: {on, values}}, null entries returning to the default, and moves {feature: {handle: [dx, dy]}} shifts a fitted feature's handle by canvas pixels (eye.L/eye.R inner, outer, upper, lower; brow.L/brow.R inner, outer, arch; mouth left, right, upper, lower), null returning it to the fit; rig {} upgrades a project saved before modules, rig null returns it to the legacy rig.",
+    registerJsonOperation("settings", "Update the project generation/export configuration used by the UI. Inspect scope=settings first. Rebuilds the model and commits history; meshFillParameters, rigTuning, rig, and atlas fields are merged with the existing configuration (atlas accepts pageSize, maxPages, safetyMarginPx/padding, bleedEdgeColors, rotationMode, compressUniformRegions, allowHollowNesting, shrinkTailPage, or null to reset); rigTuning sets how far the rig moves each part at the parameters' full values (head turn and face, eyes, brows, mouth, nose and ears, hair, body turn, open, lean, proportion, breath, depth); rig sets how the rig is built area by area (module_catalog lists areas, bases and modules): bases {area: {base, values}} and modules {id: {on, values}}, null entries returning to the default, and moves {feature: {handle: [dx, dy]}} shifts a fitted feature's handle by canvas pixels (eye.L/eye.R inner, outer, upper, lower; brow.L/brow.R inner, outer, arch; mouth left, right, upper, lower), null returning it to the fit; rig {} upgrades a project saved before modules, rig null returns it to the legacy rig.",
         buildJsonObject { put("state", string()); put("changes", projectSettingFields) }, listOf("state", "changes"), true) { a ->
         workspace.updateProjectSettings(a.text("state"), a.getValue("changes").jsonObject).compact()
     }
@@ -410,7 +424,7 @@ internal fun registerAuthoringOperations(
         put("state", string()); put("layer_id", string()); put("color", paintColor); put("opacity", number())
         put("rebuild_mesh", boolean())
     }
-    registerJsonOperation("paint", "Commit one source-image paint gesture in canvas pixels with the shared raster engine. Brush, pencil, eraser, bucket and shapes use the UI algorithms. Pencil uses a hard tip without antialiasing. Defaults to retaining the mesh and authored bindings; first visible paint on a transparent layer creates its mesh and returns generated object handles in changed. A layer with meshes keeps them: the gesture is cut along them, what lands off them becoming a new layer just above with its own mesh under the same parent and its own material beside the layer's, and erasing off them changing nothing; on a layer showing a material it writes the material, every layer showing it following. rebuild_mesh=true instead grows the layer and migrates existing meshes, forms, paths, weights and glue to cover painted areas. Clear erases pixels while retaining the layer and its bindings even when rebuild_mesh is true. Source and mesh changes share one history node.",
+    registerJsonOperation("paint", "Commit one source-image paint gesture in canvas pixels directly into the layer's authoritative AssetPool pixels with the shared raster engine. Brush, pencil, eraser, bucket and shapes use the UI algorithms. Pencil uses a hard tip without antialiasing. Defaults to retaining existing mesh topology and authored bindings (rebuild_mesh=false): strokes that extend beyond the asset canvas auto-expand the asset and shift all referencing layers; strokes landing outside the current mesh silhouette stay on the asset (reported via overflow_pixels/overflow_bounds in workspace_inspect) without creating hidden overflow layers, and every layer sharing the asset updates immediately. First visible paint on a transparent layer creates its mesh and returns generated object handles in changed. rebuild_mesh=true explicitly regenerates the layer's mesh to cover painted areas while migrating existing forms, paths, weights and glue. Clear erases pixels while retaining the layer and its bindings even when rebuild_mesh is true. Source and mesh changes share one history node.",
         buildJsonObject { put("request", oneOf(listOf(
             variant("mode", "brush", JsonObject(paintCommon + buildJsonObject {
                 put("points", arraySchema(paintPoint, 1, 512)); put("radius", number()); put("hardness", number())
@@ -611,7 +625,7 @@ internal fun registerAuthoringOperations(
     registerCommandOperations("parameter", "Create, update, or delete a parameter definition. kind=blend_shape creates a blend-shape parameter (default 0..1, neutral key at 0). A parameter alone produces no motion: form/deform author its object bindings and keys. Deleting collapses keyed axes at the prior default and removes blend bindings.",
         mapOf("create" to "parameter_create", "update" to "parameter_update", "delete" to "parameter_delete"), true)
     registerCommandOperations("asset", "Use local artwork from your host image generator. split partitions a source layer into polygon-inside/remainder (canvas pixels), before motion authoring; hidden artwork is not generated. For additions prepare a reference, import/register PNG, preview, add. Reference/view handles preserve placement. Generated art is not proof of model motion.",
-        mapOf("split" to "asset_split_artwork", "components" to "asset_split_components", "depth" to "asset_split_depth", "reference" to "asset_prepare_reference", "import" to "asset_import_png", "register" to "asset_register", "preview" to "asset_preview_composite", "add" to "layer_add_from_asset", "place" to "layer_set_placement", "finalize" to "layer_finalize_placement", "inspect" to "asset_inspect", "reprocess" to "asset_reprocess", "remove" to "layer_delete", "restore" to "layer_restore"), true)
+        mapOf("split" to "asset_split_artwork", "components" to "asset_split_components", "depth" to "asset_split_depth", "reference" to "asset_prepare_reference", "import" to "asset_import_png", "register" to "asset_register", "preview" to "asset_preview_composite", "add" to "layer_add_from_asset", "place" to "layer_set_placement", "finalize" to "layer_finalize_placement", "inspect" to "asset_inspect", "reprocess" to "asset_reprocess", "remove" to "layer_delete"), true)
     registerCommandOperations("swing", "Generate regenerating sway on Warps or meshes (wrapped in a tight Warp): kind=lateral swings the tip left/right, kind=vertical up/down (or motions=[...] for both), each on -1/0/1 keys per segment parameter, with a matching pendulum unless physics_enabled=false. parallel keeps the tip edge level so hair with several strands in one Warp sways side by side. Changing a swing recomputes its forms; delete with bake=true to keep them as ordinary keys. Verify with view poses at the parameter endpoints.",
         mapOf("put" to "swing_put", "delete" to "swing_delete"), true)
     registerCommandOperations("interior", "Generate and edit an interior surface on one mesh; compact keyforms and optional native propagation persist with the project.", mapOf("put" to "interior_put", "delete" to "interior_delete"), true)
@@ -955,7 +969,7 @@ internal fun registerAuthoringOperations(
         variant("mode", "get", buildJsonObject {}, emptyList()),
         variant("mode", "propose", buildJsonObject {}, emptyList()),
         variant("mode", "auto", buildJsonObject { put("state", string()) }, listOf("state")),
-        variant("mode", "patch", buildJsonObject { put("state", string()); put("edits", arraySchema(WorkspaceSkeletonDraftSchemas.intents, 1, 128)) }, listOf("state", "edits")),
+        variant("mode", "patch", buildJsonObject { put("state", string()); put("edits", arraySchema(WorkspaceSkeletonPatchCodec.intents, 1, 128)) }, listOf("state", "edits")),
         variant("mode", "put", buildJsonObject {
             put("state", string()); put("spec", objectSchema(buildJsonObject {
                 put("version", integer(1, io.github.psd2live.document.SkeletonSpec.VERSION)); put("enabled", boolean())

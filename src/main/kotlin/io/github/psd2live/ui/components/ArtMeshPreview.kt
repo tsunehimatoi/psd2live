@@ -515,19 +515,27 @@ internal object ArtMeshThumbnailCache {
 
 	private data class GlobalKey(
 		val pageIdentity: Int,
+		val pageContentKey: String,
 		val pageRef: java.lang.ref.WeakReference<AtlasPage>,
 		val thumbKey: ThumbKey,
 	) {
 		override fun equals(other: Any?): Boolean {
 			if (this === other) return true
 			if (other !is GlobalKey) return false
-			if (pageIdentity != other.pageIdentity || thumbKey != other.thumbKey) return false
+			if (thumbKey != other.thumbKey) return false
+			if (pageContentKey.isNotEmpty() && other.pageContentKey.isNotEmpty()) {
+				return pageContentKey == other.pageContentKey
+			}
+			if (pageIdentity != other.pageIdentity) return false
 			val p1 = pageRef.get()
 			val p2 = other.pageRef.get()
 			return p1 != null && p1 === p2
 		}
 
-		override fun hashCode(): Int = 31 * pageIdentity + thumbKey.hashCode()
+		override fun hashCode(): Int {
+			val pk = if (pageContentKey.isNotEmpty()) pageContentKey.hashCode() else pageIdentity
+			return 31 * pk + thumbKey.hashCode()
+		}
 	}
 
 	private class CacheSlot(
@@ -675,7 +683,7 @@ internal object ArtMeshThumbnailCache {
 	}
 
 	private fun globalKey(page: AtlasPage, key: ThumbKey): GlobalKey =
-		GlobalKey(System.identityHashCode(page), java.lang.ref.WeakReference(page), key)
+		GlobalKey(System.identityHashCode(page), page.contentKey, java.lang.ref.WeakReference(page), key)
 
 	private fun putCached(page: AtlasPage, key: ThumbKey, outcome: ArtMeshThumbOutcome) {
 		val bytes = when (outcome) {

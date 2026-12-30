@@ -1,5 +1,6 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.EyeLegacyInputs
 import io.github.psd2live.algorithms.binding.ModelIdRemap
@@ -21,7 +22,7 @@ class LegacyEyeMaskReferencesTest {
         val document = Characters.eyed(legacyEyes = true)
         val config = RigModifierPipeline.ordinaryConfig(document.rawConfig())
         val analysis = CharacterAnalyzer.analyze(document.source, config)
-        val atlas = AtlasLayout.pack(analysis.layers, config)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
         val original = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
         val names = original.puppet.drawables.associate { it.id to
             if (renamed) DrawableId("authored:${it.id.raw}") else it.id }

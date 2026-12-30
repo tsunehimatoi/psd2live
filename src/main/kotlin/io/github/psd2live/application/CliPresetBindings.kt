@@ -9,8 +9,8 @@ import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.RigLegacyBindings
 import io.github.psd2live.core.modifier.RigModifierChains
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.document.RecipeSubject
-import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.settings.RecipeSubject
+import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.document.art.SourceArt
@@ -18,21 +18,21 @@ import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
 
 /** Raw PSD export keeps its public IDs when a preset is evaluated as explicit modifiers. */
-internal class CliPresetBindings(private val source: RigGenerationSource.Analyses, val config: PipelineConfig) {
-    private val context by lazy { RigBuilder.rigContext(source.geometry, config) }
+internal class CliPresetBindings(private val source: PipelineAnalysis, val config: PipelineConfig) {
+    private val context by lazy { RigBuilder.rigContext(source, config) }
     private val chains by lazy {
         RigBuilder.hairChains(context.analysis, context.faceRig, config).map(RigModifierChains::Binding)
     }
 
     val moduleParameters: List<ParameterId> get() =
-        RigModules.parameters(config, RecipeSubject.of(source.geometry)).map { ParameterId(it.id) } +
+        RigModules.parameters(config, RecipeSubject.of(source)).map { ParameterId(it.id) } +
             chains.flatMap { it.native.parameters }
 
     fun bindings(model: RigPreviewModel, stack: RigModifierStack): RigModifierStack {
-        val hierarchy = RigBuilder.rigContext(source.geometry, config, neutralScaffold = true).deformers
+        val hierarchy = RigBuilder.rigContext(source, config, neutralScaffold = true).deformers
             .associate { "shared/deformer:${it.id.raw}" to it.id.raw }
         val parts = ScaffoldParts.build(emptyList()) { it }.parts.associate { "shared/part:${it.id}" to it.id }
-        val lips = source.geometry.layers.mapNotNull { it.source as? MouthLipLayer }.groupBy { it.ownerId }
+        val lips = source.layers.mapNotNull { it.source as? MouthLipLayer }.groupBy { it.ownerId }
         val layerByMesh = model.baseRig.ownLayerIdByDrawableId
         val available = StandardParameters.all.mapTo(HashSet()) { it.id.raw } + chains.flatMap { it.parameters.keys }
         val rules = PhysicsGenerator.moduleRules(available)
@@ -88,12 +88,11 @@ internal class CliPresetBindings(private val source: RigGenerationSource.Analyse
         fun build(pipeline: PSD2LivePipeline, artwork: SourceArt, config: PipelineConfig,
                   progress: ProgressListener): RigPreviewModel {
             progress.update(tr("progress.classify"), 0.0)
-            val analyses = RigGenerationSource.prepare(RigGenerationSource.analyze(artwork, config), config)
+            val analyses = MouthLipLayers.prepare(CharacterAnalyzer.analyze(artwork, config), config)
             val bindings = CliPresetBindings(analyses, config)
             val overlay = config.rigEdits.copy(modifierStack = RigModifierStack().toJson())
-            val document = WorkspaceDocument(artwork, config.layerVisibility, config.deletedLayerIds,
-                config.layerOverrides, config.parentOverrides, overlay, meshOverrides = config.meshOverrides,
-                textureOverrides = config.textureOverrides)
+            val document = WorkspaceDocument(artwork, config.layerVisibility,
+                config.layerOverrides, config.parentOverrides, overlay, meshOverrides = config.meshOverrides)
             progress.update(tr("progress.keyforms"), .2)
             val (_, evaluated) = WorkspacePresetInitialization.prepare(document, WorkspaceRasterWork.Direct,
                 WorkspaceInitialPreset(clothing = false), cliBindings = bindings, restoreSourceRotations = true)

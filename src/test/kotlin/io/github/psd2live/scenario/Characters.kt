@@ -3,8 +3,8 @@ package io.github.psd2live.scenario
 import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.document.BaseChoice
-import io.github.psd2live.document.RigRecipe
+import io.github.psd2live.document.settings.BaseChoice
+import io.github.psd2live.document.settings.RigRecipe
 import io.github.psd2live.project.*
 import io.github.psd2live.document.art.*
 import io.github.psd2live.codec.image.PngCodec
@@ -12,6 +12,7 @@ import io.github.psd2live.codec.psd.PsdWriter
 import io.github.psd2live.document.art.RasterImage
 import java.nio.file.Files
 import java.nio.file.Path
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 /**
  * The synthetic characters scenarios start from. Each part is an opaque, position-coloured shape on its own layer,
@@ -129,10 +130,11 @@ internal object Characters {
 
 	private val closedMouthedCached by lazy {
 		val base = mouthed()
-		val open = base.source.layers.single { it.id.raw == "mouth" } as WorkspaceSourceLayer
+		val backed = base.source as io.github.psd2live.document.asset.AssetBackedSourceArt
+		val open = backed.records.single { it.id.raw == "mouth" }
 		val closed = open.copy(id = LayerId("closed-mouth"), name = "mouth_close", order = open.order + 1)
 		base.copy(
-			source = WorkspaceSourceArt(base.source.widthPx, base.source.heightPx, base.source.layers + closed, base.source.groups),
+			source = io.github.psd2live.document.asset.AssetBackedSourceArt(backed.widthPx, backed.heightPx, backed.assets, backed.records + closed, backed.groups),
 			layerOverrides = base.layerOverrides + mapOf(
 				open.id.raw to LayerClassificationOverride(LayerType.PRESET, SemanticTag.MOUTH_OPEN, Side.NONE),
 				closed.id.raw to LayerClassificationOverride(LayerType.PRESET, SemanticTag.MOUTH_CLOSE, Side.NONE)),
@@ -148,10 +150,11 @@ internal object Characters {
 			Part("mouth", 0, SemanticTag.MOUTH_OPEN, Side.NONE, ellipse(64, 92, 18, 8)),
 			Part("face", 2, SemanticTag.FACE, Side.NONE, ellipse(64, 64, 48, 56)),
 		), PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false, recipe = RigRecipe.Modern))
-		val open = base.source.layers.single { it.id.raw == "mouth" } as WorkspaceSourceLayer
+		val backed = base.source as io.github.psd2live.document.asset.AssetBackedSourceArt
+		val open = backed.records.single { it.id.raw == "mouth" }
 		val closed = open.copy(id = LayerId("closed-mouth"), name = "mouth_close", order = 1)
 		base.copy(
-			source = WorkspaceSourceArt(base.source.widthPx, base.source.heightPx, listOf(open, closed, base.source.layers[1]), base.source.groups),
+			source = io.github.psd2live.document.asset.AssetBackedSourceArt(backed.widthPx, backed.heightPx, backed.assets, listOf(open, closed, backed.records[1]), backed.groups),
 			layerOverrides = base.layerOverrides + ("closed-mouth" to LayerClassificationOverride(LayerType.PRESET, SemanticTag.MOUTH_CLOSE, Side.NONE)),
 			rigEdits = base.rigEdits.copy(modifierStack = RigModifierStack().toJson()),
 		)
@@ -243,7 +246,7 @@ internal object Characters {
 		val hat = Part("hat", 9, SemanticTag.HEADWEAR, Side.NONE, box(170, 2, 250, 30))
 		val source = WorkspaceSourceArt(420, 420, figure.source.layers + layer(hat, 420, 420), figure.source.groups)
 		figure.copy(source = source, layerOverrides = figure.layerOverrides + ("hat" to LayerClassificationOverride(tag = hat.tag, side = hat.side)),
-			layout = WorkspaceLayout(generation = WorkspaceGeneration(pendingLayerIds = setOf("hat"))))
+			layout = WorkspaceLayout(generation = WorkspaceGeneration(pendingLayerIds = setOf("hat")))).withIngestedAssets()
 	}
 
 	/**
@@ -274,7 +277,7 @@ internal object Characters {
 	private fun document(width: Int, height: Int, parts: List<Part>, config: PipelineConfig): WorkspaceDocument {
 		val layers = parts.map { layer(it, width, height) }
 		val overrides = parts.associate { it.id to LayerClassificationOverride(type = LayerType.PRESET, tag = it.tag, side = it.side) }
-		return WorkspaceDocument(WorkspaceSourceArt(width, height, layers, emptyList()), emptyMap(), emptySet(), overrides, emptyMap(),
-			RigEditOverlay.Empty, WorkspaceSettingsCodec.encode(config))
+		return WorkspaceDocument(WorkspaceSourceArt(width, height, layers, emptyList()), emptyMap(), overrides, emptyMap(),
+			RigEditOverlay.Empty, WorkspaceSettingsCodec.encode(config)).withIngestedAssets()
 	}
 }

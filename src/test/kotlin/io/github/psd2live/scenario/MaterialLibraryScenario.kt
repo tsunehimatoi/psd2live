@@ -5,7 +5,6 @@ import io.github.psd2live.application.WorkspaceLayoutPreview
 import io.github.psd2live.application.WorkspaceLayoutState
 import io.github.psd2live.application.WorkspaceMaterialFiles
 import io.github.psd2live.application.WorkspaceMaterialQueries
-import io.github.psd2live.application.WorkspaceMaterialStaging
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.project.*
 import org.junit.jupiter.api.io.TempDir
@@ -29,99 +28,97 @@ class MaterialLibraryScenario {
 		val psd = Characters.headPsd(files)
 		val disc = Characters.disc(files, size = 24)
 		val badge = files.resolve("badge.svg").also { Files.writeString(it, svg) }
-		val entries = WorkspaceMaterialFiles.read(listOf(psd, disc, badge))
-		edit("import the files", "material_add", req("staging" to WorkspaceMaterialStaging.stage(entries)))
-		val library = now.document.layout.materials
+		edit("import the files", "material_add", req("paths" to listOf(psd, disc, badge).map { it.toAbsolutePath().toString() }))
+		val library = now.document.assets
 		val headFolder = library.folders.single { it.name == "head" && it.parentId == null }
-		expect("imported", library.items.count { it.folderId == headFolder.id } == now.document.source.layers.size && headFolder.origin == psd.fileName.toString()) { "PSD folder mismatch" }
-		val vector = library.items.single { it.name == "badge" }
-		expect("vector", vector.kind == MaterialKind.VECTOR && vector.raster.width == 40 && vector.raster.height == 20) { "SVG read mismatch" }
-		val hairItem = library.items.single { it.folderId == headFolder.id && it.name == "hair" }
-		expect("placement", hairItem.placement != null) { "PSD layer lost placement" }
+		expect("imported", library.assets.count { it.folderId == headFolder.id } == now.document.source.layers.size && headFolder.origin == psd.fileName.toString()) { "PSD folder mismatch" }
+		val vector = library.assets.single { it.name == "badge" }
+		expect("vector", vector.kind == io.github.psd2live.document.asset.AssetKind.VECTOR && vector.raster.width == 40 && vector.raster.height == 20) { "SVG read mismatch" }
+		val hairItem = library.assets.single { it.folderId == headFolder.id && it.name == "hair" }
+		expect("placement", hairItem.defaultPlacement != null) { "PSD layer lost placement" }
 
 		edit("make props folder", "material_folder_create", req("name" to "props", "id" to "props"))
-		val discItem = library.items.single { it.name == "disc" }
-		edit("move into props", "material_move", req("ids" to listOf(vector.id, discItem.id), "folder_id" to "props"))
+		val discItem = library.assets.single { it.name == "disc" }
+		edit("move into props", "material_move", req("ids" to listOf(vector.id.raw, discItem.id.raw), "folder_id" to "props"))
 		edit("tag props", "material_tag", req("ids" to listOf("props"), "add" to listOf("headwear", "装饰")))
 
-		edit("place badge", "layer_place", req("material_id" to vector.id, "rect" to mapOf("left" to 10, "top" to 4, "width" to 30, "height" to 15), "layer_id" to "badge"))
+		edit("place badge", "layer_place", req("material_id" to vector.id.raw, "rect" to mapOf("left" to 10, "top" to 4, "width" to 30, "height" to 15), "layer_id" to "badge"))
 		val badgeLayer = now.document.source.layers.single { it.id.raw == "badge" }
-		expect("placed", now.document.layout.layerMaterials["badge"] == vector.id && "badge" in now.document.layout.generation.pendingLayerIds &&
+		expect("placed", now.document.assetIdOfLayer("badge") == vector.id && "badge" in now.document.layout.generation.pendingLayerIds &&
 			now.document.layerOverrides["badge"]?.tag == SemanticTag.HEADWEAR && now.document.layout.layerTags["badge"] == setOf("装饰")) { "placed badge state mismatch" }
 		refused("a material in use cannot be deleted", "material_delete", req("ids" to listOf("props")))
 
-		edit("sharpen vector", "material_set_resolution", req("id" to vector.id, "width" to 80, "height" to 40))
+		edit("sharpen vector", "material_set_resolution", req("id" to vector.id.raw, "width" to 80, "height" to 40))
 		expect("resolution", now.document.source.layers.single { it.id.raw == "badge" }.let { it.raster.width == 80 && it.canvasRect() == badgeLayer.canvasRect() }) { "resolution mismatch" }
 
 		// Replace with disc and place a second linked copy; painting propagates across both until forked.
-		edit("replace badge with disc", "layer_replace_image", req("layer_id" to "badge", "material_id" to discItem.id))
-		edit("place second disc", "layer_place", req("material_id" to discItem.id, "rect" to mapOf("left" to 34, "top" to 4, "width" to 24, "height" to 24), "layer_id" to "badge2"))
+		edit("replace badge with disc", "layer_replace_image", req("layer_id" to "badge", "material_id" to discItem.id.raw))
+		edit("place second disc", "layer_place", req("material_id" to discItem.id.raw, "rect" to mapOf("left" to 34, "top" to 4, "width" to 24, "height" to 24), "layer_id" to "badge2"))
 		fun pixels(id: String) = now.document.source.layers.single { it.id.raw == id }.raster
-		fun discRaster() = now.document.layout.materials.item(discItem.id)!!.raster
-		edit("paint material", "material_paint", req("id" to discItem.id, "mode" to "brush",
+		fun discRaster() = now.document.assets.asset(discItem.id)!!.raster
+		edit("paint material", "material_paint", req("id" to discItem.id.raw, "mode" to "brush",
 			"points" to listOf(listOf(2, 12), listOf(22, 12)), "radius" to 2, "color" to listOf(255, 0, 0, 255)))
 		expect("linked paint", !discRaster().rgba.contentEquals(discItem.raster.rgba) &&
 			pixels("badge").rgba.contentEquals(discRaster().rgba) && pixels("badge2").rgba.contentEquals(discRaster().rgba)) { "linked paint did not propagate" }
-		edit("adjust material", "material_adjust", req("id" to discItem.id, "flip" to "horizontal", "hue" to 20))
+		edit("adjust material", "material_adjust", req("id" to discItem.id.raw, "flip" to "horizontal", "hue" to 20))
 		expect("adjusted", pixels("badge").rgba.contentEquals(discRaster().rgba)) { "adjustment did not reach layer" }
 
-		// Material paint session + conflict detection.
-		val sessions = io.github.psd2live.application.WorkspacePaintSessions(runtime)
-		val painting = sessions.beginMaterial(discItem.id)
-		painting.gesture(req("mode" to "brush", "points" to listOf(listOf(3, 3), listOf(9, 3)), "radius" to 1, "color" to listOf(0, 0, 255, 255)))
-		val image = painting.image()
-		val argb = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
-		val sessionPixels = io.github.psd2live.document.art.LayerRaster(image.width, image.height, ByteArray(argb.size * 4).also { out ->
-			argb.forEachIndexed { i, p -> if (p ushr 24 != 0) { out[i * 4] = (p shr 16).toByte(); out[i * 4 + 1] = (p shr 8).toByte(); out[i * 4 + 2] = p.toByte(); out[i * 4 + 3] = (p ushr 24).toByte() } }
-		})
-		edit("apply session", "material_set_pixels", req("id" to discItem.id, "staging" to io.github.psd2live.application.WorkspaceMaterialPixels.stage(sessionPixels)))
-		val stale = sessions.beginMaterial(discItem.id)
-		edit("paint elsewhere", "material_paint", req("id" to discItem.id, "mode" to "pencil", "points" to listOf(listOf(4, 4)), "radius" to 1))
-		expect("conflict", runCatching { stale.gesture(req("mode" to "clear")) }.exceptionOrNull() is io.github.psd2live.application.WorkspaceConflict) { "stale session not rejected" }
+		// Direct material_set_pixels via inline RGBA (zero staging buffer).
+		val updatedRgba = discRaster().rgba.copyOf().also { out ->
+			out[0] = 0; out[1] = 0; out[2] = 255.toByte(); out[3] = 255.toByte()
+		}
+		edit("apply pixel replacement", "material_set_pixels", req(
+			"id" to discItem.id.raw,
+			"rgba_base64" to java.util.Base64.getEncoder().encodeToString(updatedRgba),
+			"width" to discRaster().width,
+			"height" to discRaster().height,
+		))
+		expect("set pixels", discRaster().rgba.contentEquals(updatedRgba)) { "material_set_pixels did not update raster" }
 
 		// Forking decouples badge from badge2; painting vector rasterizes it.
 		edit("fork badge", "material_fork", req("layer_ids" to listOf("badge")))
-		val own = now.document.layout.layerMaterials.getValue("badge")
+		val own = now.document.assetIdOfLayer("badge")!!
 		expect("forked", own != discItem.id) { "fork did not create new material" }
 		val beforeForkPaint = discRaster()
 		edit("paint badge alone", "source_paint_brush", req("layer_id" to "badge", "points" to listOf(listOf(18, 10)), "radius" to 2, "color" to listOf(0, 255, 0, 255)))
 		expect("decoupled", discRaster() === beforeForkPaint && pixels("badge2").rgba.contentEquals(beforeForkPaint.rgba) &&
-			now.document.layout.materials.item(own)!!.raster.rgba.contentEquals(pixels("badge").rgba)) { "forked paint leaked to shared material" }
-		edit("paint vector", "material_paint", req("id" to vector.id, "mode" to "clear"))
-		expect("rasterized", now.document.layout.materials.item(vector.id)?.kind == MaterialKind.BITMAP) { "painted vector stayed VECTOR" }
+			now.document.assets.asset(own)!!.raster.rgba.contentEquals(pixels("badge").rgba)) { "forked paint leaked to shared material" }
+		edit("paint vector", "material_paint", req("id" to vector.id.raw, "mode" to "clear"))
+		expect("rasterized", now.document.assets.asset(vector.id)?.kind == io.github.psd2live.document.asset.AssetKind.BITMAP) { "painted vector stayed VECTOR" }
 
 		allow("REGENERATION_CONFLICT")
 		edit("generate", "rig_generate", req())
 		expect("generated", !WorkspaceLayoutPreview.isPendingMesh(mesh("badge"))) { "badge did not generate" }
 		reopen()
-		expect("reopened", now.document.layout.materials.folder(headFolder.id)?.origin == headFolder.origin &&
-			now.document.layout.layerMaterials["badge"] == own && now.document.layout.layerMaterials["badge2"] == discItem.id) { "reopened library mismatch" }
+		expect("reopened", now.document.assets.folder(headFolder.id)?.origin == headFolder.origin &&
+			now.document.assetIdOfLayer("badge") == own && now.document.assetIdOfLayer("badge2") == discItem.id) { "reopened library mismatch" }
 
-		val state = WorkspaceLayoutState(now.document.layout, now.document.source.layers, emptySet(), now.document.deletedLayerIds,
-			now.document.source.widthPx, now.document.source.heightPx)
+		val state = WorkspaceLayoutState(now.document.layout, now.document.source.layers, emptySet(),
+			now.document.source.widthPx, now.document.source.heightPx, now.document.assets, now.document.layerAssetIds())
 		val (bytes, count) = WorkspaceMaterialQueries.psd(state, headFolder.id)
 		val back = PsdReader.read(bytes)
 		expect("exported psd", count == back.layers.size && back.layers.map { it.name }.toSet() == Characters.head(physics = false).source.layers.map { it.id.raw }.toSet()) {
 			"exported PSD layers: ${back.layers.map { it.name }}" }
 		expect("exported bounds", back.layers.single { it.name == "hair" }.bounds ==
-			io.github.psd2live.application.WorkspaceMaterialEdits.enclosing(requireNotNull(hairItem.placement))) { "exported layer moved" }
+			io.github.psd2live.application.WorkspaceMaterialEdits.enclosing(requireNotNull(hairItem.defaultPlacement))) { "exported layer moved" }
 	}
 
 	@Test fun vectorImportDensitySplitAndEmptyLayoutPlacementSurviveUndoAndReopen() = Studio.run(temp,
-		WorkspaceDocument(WorkspaceSourceArt(128, 128, emptyList(), emptyList()), emptyMap(), emptySet(), emptyMap(), emptyMap(),
+		WorkspaceDocument(WorkspaceSourceArt(128, 128, emptyList(), emptyList()), emptyMap(), emptyMap(), emptyMap(),
 			RigEditOverlay.Empty, Characters.head(physics = false).settings, layout = WorkspaceLayout(generation = WorkspaceGeneration.NotGenerated)),
 		setOf(Studio.Check.REPLAY)) {
 		expect("empty", puppet.drawables.isEmpty()) { "an empty project shows meshes" }
 		val files = Files.createDirectories(temp.resolve("svg_files"))
 		// Place PSD folder centered on a larger canvas, then generate.
-		val psdEntries = WorkspaceMaterialFiles.read(listOf(Characters.headPsd(files)))
-		edit("import head psd", "material_add", req("staging" to WorkspaceMaterialStaging.stage(psdEntries)))
-		val folder = now.document.layout.materials.folders.single()
+		val headPsdPath = Characters.headPsd(files)
+		val psdEntries = WorkspaceMaterialFiles.read(listOf(headPsdPath))
+		edit("import head psd", "material_add", req("paths" to listOf(headPsdPath.toAbsolutePath().toString())))
+		val folder = now.document.assets.folders.single()
 		edit("place whole head", "layer_place", req("material_id" to folder.id))
 		expect("placed", now.document.source.layers.size == psdEntries.size && puppet.drawables.size == psdEntries.size) { "placed counts off" }
-		val hairItem = now.document.layout.materials.items.single { it.name == "hair" }
-		val hairRect = now.document.source.layers.single { now.document.layout.layerMaterials[it.id.raw] == hairItem.id }.canvasRect()
-		val from = requireNotNull(hairItem.placement)
+		val hairItem = now.document.assets.assets.single { it.name == "hair" }
+		val hairRect = now.document.source.layers.single { now.document.assetIdOfLayer(it.id.raw) == hairItem.id }.canvasRect()
+		val from = requireNotNull(hairItem.defaultPlacement)
 		expect("centred", hairRect.left == from.left + 32f && hairRect.top == from.top + 32f && hairRect.width == from.width) { "PSD not centred: $from -> $hairRect" }
 		edit("generate", "rig_generate", req())
 		expect("generated", puppet.deformers.isNotEmpty()) { "placed head did not generate" }
@@ -143,30 +140,31 @@ class MaterialLibraryScenario {
 				now.projectId, now.state, listOf(singlePath), io.github.psd2live.application.ImageLayerInsertion(), "import svg", MutationAuthor.USER)
 		}
 		val importedLayer = now.document.source.layers.single { it.name == "ribbon" }
-		val importedMatId = requireNotNull(now.document.layout.layerMaterials[importedLayer.id.raw])
-		expect("imported svg", now.document.layout.materials.item(importedMatId)?.kind == MaterialKind.VECTOR) { "not VECTOR" }
+		val importedMatId = requireNotNull(now.document.assetIdOfLayer(importedLayer.id.raw)).raw
+		expect("imported svg", now.document.assets.asset(importedMatId)?.kind == io.github.psd2live.document.asset.AssetKind.VECTOR) { "not VECTOR" }
 		edit("set svg density 4x", "material_set_resolution", req("id" to importedMatId, "density" to 4.0))
 		expect("density 4x", now.document.source.layers.single { it.id == importedLayer.id }.let { it.raster.width == 120 && it.raster.height == 80 }) { "density failed" }
 		step("replace with composite svg") {
-			io.github.psd2live.application.WorkspaceTextureCommands(runtime).execute(now.projectId, now.state,
-				io.github.psd2live.application.WorkspaceTextureEdit.ReplaceImage(importedLayer.id.raw,
-					io.github.psd2live.application.WorkspaceTextureImage.File(compositePath)), MutationAuthor.USER)
+			io.github.psd2live.application.atlas.WorkspaceTextureCommands(runtime).execute(now.projectId, now.state,
+				io.github.psd2live.application.atlas.WorkspaceTextureEdit.ReplaceImage(importedLayer.id.raw,
+					io.github.psd2live.application.atlas.WorkspaceTextureImage.File(compositePath)), MutationAuthor.USER)
 		}
-		val compMatId = requireNotNull(now.document.layout.layerMaterials[importedLayer.id.raw])
-		val state = WorkspaceLayoutState(now.document.layout, now.document.source.layers, emptySet(), now.document.deletedLayerIds, 128, 128)
+		val compMatId = requireNotNull(now.document.assetIdOfLayer(importedLayer.id.raw)).raw
+		val state = WorkspaceLayoutState(now.document.layout, now.document.source.layers, emptySet(), 128, 128,
+			now.document.assets, now.document.layerAssetIds())
 		expect("svg_parts", (WorkspaceMaterialQueries.get(state, compMatId)["svg_parts"] as? kotlinx.serialization.json.JsonArray)?.size == 2) { "missing svg_parts" }
 		edit("split composite svg", "material_split_svg", req("layer_id" to importedLayer.id.raw, "mode" to "groups",
 			"density" to 2.0, "place_layers" to true, "replace_source_layer" to true))
-		expect("split created", importedLayer.id.raw in now.document.deletedLayerIds &&
+		expect("split created", now.document.source.layers.none { it.id == importedLayer.id } &&
 			now.document.source.layers.filter { it.name == "part_a" || it.name == "part_b" }.let { ls ->
-				ls.size == 2 && ls.all { now.document.layout.layerMaterials[it.id.raw]?.let(now.document.layout.materials::item)?.kind == MaterialKind.VECTOR }
+				ls.size == 2 && ls.all { now.document.assetOfLayer(it.id.raw)?.kind == io.github.psd2live.document.asset.AssetKind.VECTOR }
 			}) { "SVG split failed" }
 		undo()
-		expect("undo split", importedLayer.id.raw !in now.document.deletedLayerIds) { "undo did not restore SVG layer" }
+		expect("undo split", now.document.source.layers.any { it.id == importedLayer.id }) { "undo did not restore SVG layer" }
 		redo()
 		reopen()
 		expect("reopen split", now.document.source.layers.filter { it.name == "part_a" || it.name == "part_b" }.let { ls ->
-			ls.size == 2 && ls.all { now.document.layout.layerMaterials[it.id.raw]?.let(now.document.layout.materials::item)?.svg != null }
+			ls.size == 2 && ls.all { now.document.assetOfLayer(it.id.raw)?.svg != null }
 		}) { "split SVG lost on reopen" }
 	}
 }

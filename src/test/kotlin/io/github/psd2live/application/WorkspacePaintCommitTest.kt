@@ -20,6 +20,7 @@ import io.github.psd2live.rig.model.*
 import io.github.psd2live.rig.model.VertexGroupKind
 import java.nio.file.Path
 import kotlin.test.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 @org.junit.jupiter.api.Tag("integration")
 class WorkspacePaintCommitTest {
@@ -41,22 +42,36 @@ class WorkspacePaintCommitTest {
                 runBlocking {
                     val source = SyntheticProject(sharedRoot.resolve("source-$leg-$auto"), 2, 12, 1).tree.head().snapshot
                     val config = PipelineConfig(atlasSize = 64, meshSpacing = 8, generateDeformers = false, generatePhysics = false,
-                        rigEdits = RigEditOverlay(parameterEdits = listOf(RigParameterEdit("Input", "Input", -1f, 1f, 0f, created = true)),
+                        rigEdits = RigEditOverlay(
                             modifierStack = if (leg) null else RigModifierStack().toJson()))
                     var doc = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
                     val builder = WorkspacePreviewBuilder()
                     var model = builder.build(doc)
                     val targets = model.rig.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
                     val weights = model.rig.puppet.drawables.flatMap { mesh -> listOf(VertexGroupKind.PIN, VertexGroupKind.MASS).map { kind ->
-                        VertexGroupJournal.encode(VertexGroup(kind.jsonName, mesh.id, kind,
+                        io.github.psd2live.core.scene.SceneCommandApplier.encodeVertexGroup(VertexGroup(kind.jsonName, mesh.id, kind,
                             FloatArray(mesh.mesh!!.vertexCount) { (it % 4) * .2f }))
                     } }
-                    if (!auto) doc = doc.copy(rigEdits = doc.rigEdits.copy(authoringJournal = weights))
-                    model = builder.build(doc)
+                    val paramCmd = buildJsonObject {
+                        put("op", "structure")
+                        putJsonArray("edits") {
+                            add(buildJsonObject {
+                                put("action", "create"); put("kind", "parameter")
+                                put("id", "Input"); put("name", "Input")
+                                put("min", -1f); put("max", 1f); put("default", 0f)
+                                put("parameter_kind", "NORMAL"); put("repeat", false)
+                            })
+                        }
+                    }
                     if (!leg) {
+                        val seedOverrides = listOf(paramCmd) + if (!auto) weights else emptyList()
+                        val seedStack = ModifierAuthorEdits.insert(RigModifierStack(), targets, id = "seed")
+                            .withOverrides("seed", seedOverrides)
+                        doc = doc.copy(rigEdits = doc.rigEdits.copy(modifierStack = seedStack.toJson()))
+                        model = builder.build(doc)
                         val sim = RigSimEdit("cloth", "Cloth", SimKind.CLOTH, targets.map { it.id }, inputs = listOf(PhysicsInput("Input")))
                         val counts = model.rig.puppet.drawables.associate { it.id.raw to it.mesh!!.vertexCount }
-                        val weighted = weights.fold(model.rig.puppet, VertexGroupJournal::apply)
+                        val weighted = weights.fold(model.rig.puppet, io.github.psd2live.core.scene.SceneCommandApplier::applyVertexGroup)
                         val axis = SimBakedAxis("Mode", floatArrayOf(-1f, 0f, 1f), counts.mapValues { (_, n) ->
                             listOf(FloatArray(n * 2) { -.1f }, FloatArray(n * 2), FloatArray(n * 2) { .1f }) })
                         val baked = sim.copy(bake = SimBakeResult(SimBake.fingerprint(RigIrMapper.toIr(weighted), sim), counts, emptyList(), listOf(SimBakedMode(axis, 1f, 1f))))
@@ -166,12 +181,12 @@ class WorkspacePaintCommitTest {
     @Test fun autoBakeOnUpdatesTheStoredBakeInThePaintTransaction(): Unit = runBlocking {
         val f = fixture()
         val before = f.now
-        val original = RigModifierStack.fromJson(before.document.rigEdits.modifierStack!!).instances.single().config.getValue("bake")
+        val original = RigModifierStack.fromJson(before.document.rigEdits.modifierStack!!).instances.single { it.id == "sim" }.config.getValue("bake")
         val mesh = before.model.rig.puppet.drawables.first()
         val point = CanvasWeightAuthoring.surfaces(before.model.rig.puppet, listOf(mesh.id), emptyMap(), false).single().points.first()
         val paint = request(before.model.rig.puppet, listOf(point))
         f.paint(JsonObject(paint + ("auto_bake" to JsonPrimitive(true))))
-        val updated = RigModifierStack.fromJson(f.now.document.rigEdits.modifierStack!!).instances.single()
+        val updated = RigModifierStack.fromJson(f.now.document.rigEdits.modifierStack!!).instances.single { it.id == "sim" }
         assertTrue(updated.enabled)
         assertNotEquals(original, updated.config.getValue("bake"))
         assertEquals(before.historyHead, f.runtime.history().selections.single { it.node.id == f.now.historyHead }.node.parentId)

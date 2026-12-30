@@ -284,7 +284,7 @@ internal data class ReferenceRow(val target: ReferenceTarget, val name: String, 
 /** The hierarchy's reference image rows: those in front of the model ([under] false, front first) or those behind it. */
 internal fun referenceRows(state: PSD2LiveState, under: Boolean): List<ReferenceRow> = state.layout.references.filter { it.under == under }
 	.let { if (under) it else it.reversed() }.map { r ->
-		ReferenceRow(ReferenceTarget.Image(r.id), state.layout.materials.item(r.materialId)?.name ?: r.materialId,
+		ReferenceRow(ReferenceTarget.Image(r.id), state.assets.asset(r.materialId)?.name ?: r.materialId,
 			if (r.under) ReferenceMode.BACKGROUND else ReferenceMode.FOREGROUND, r.visible, r.pins.isNotEmpty(), r.locked, r.opacity)
 	}
 

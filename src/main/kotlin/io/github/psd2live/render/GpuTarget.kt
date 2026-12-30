@@ -564,12 +564,24 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	private val targets = HashMap<String, GpuTarget>()
 	private val services = HashMap<Any, AutoCloseable>()
 	private var canvas: CanvasRenderer? = null
+	private var sharedTextures: SharedPageTextureRegistry? = null
 	private var recordingWindowFrame = false
 	internal var activeNativeTarget: P2lRuntime.GpuDevice.GpuTarget? = null
 		private set
 	private var d3d12SkiaReadPending = false
 
 	internal val nativeGpu: P2lRuntime.GpuDevice? get() = gpu.nativeGpu
+
+	internal fun sharedPageTextures(): SharedPageTextureRegistry =
+		sharedTextures ?: (nativeGpu?.let { dev ->
+			SharedPageTextureRegistry(
+				uploadFn = { img, mip, filt -> NativePageTextures.upload(dev, img, mip, filt) },
+				freeFn = dev::freeTexture,
+			)
+		} ?: SharedPageTextureRegistry(
+			uploadFn = { img, mip, filt -> PageTextures.upload(img, mip, filt) },
+			freeFn = GL11::glDeleteTextures,
+		)).also { sharedTextures = it }
 
 	internal fun markD3d12SkiaReadPending() {
 		d3d12SkiaReadPending = true
@@ -611,6 +623,8 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 		canvas = null
 		services.values.forEach { runCatching { it.close() } }
 		services.clear()
+		runCatching { sharedTextures?.close() }
+		sharedTextures = null
 	}
 
 	/** Drops references when the owning Skia context is already destroyed and GL/Skia GPU calls are unsafe. */
@@ -621,9 +635,13 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 		if (!gpu.isOpenGl) {
 			runCatching { canvas?.close() }
 			services.values.forEach { runCatching { it.close() } }
+			runCatching { sharedTextures?.close() }
+		} else {
+			sharedTextures?.clearWithoutFree()
 		}
 		canvas = null
 		services.clear()
+		sharedTextures = null
 	}
 
 	internal val skia: DirectContext get() = checkNotNull(gpu.directContext()) { "No Skia context" }
@@ -663,7 +681,8 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	internal fun pixels(viewId: String): Triple<Int, Int, ByteArray>? = targets[viewId]?.pixels()
 
 	internal val canvasRenderer: CanvasRenderer
-		get() = canvas ?: (nativeGpu?.let { NativeCanvasRenderer(it) } ?: GlCanvasRenderer()).also { canvas = it }
+		get() = canvas ?: (nativeGpu?.let { NativeCanvasRenderer(it, sharedTextures = sharedPageTextures()) }
+			?: GlCanvasRenderer(sharedTextures = sharedPageTextures())).also { canvas = it }
 
 	/** This context's [key] object, made on first use and closed with the context's resources. */
 	@Suppress("UNCHECKED_CAST")

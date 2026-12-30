@@ -26,7 +26,7 @@ class WorkspaceBuildPlanTest {
     private val stack = RigModifierStack(listOf(prefix, part, suffix))
     private fun inputs(stack: RigModifierStack = this.stack): WorkspaceBuildInputs {
         val overlay = RigEditOverlay(modifierStack = stack.toJson())
-        val document = WorkspaceDocument(source, emptyMap(), emptySet(), emptyMap(), emptyMap(), overlay)
+        val document = WorkspaceDocument(source, emptyMap(), emptyMap(), emptyMap(), overlay)
         return WorkspaceBuildInputs(document, PipelineConfig(rigEdits = overlay), 7, "en", false)
     }
     private fun contracts(vararg stacks: RigModifierStack) = stacks.flatMap { it.instances }.mapTo(HashSet(), ModifierBuildIdentity::of)
@@ -79,7 +79,7 @@ class WorkspaceBuildPlanTest {
             after.copy(rawSourceRotations = true) to WorkspaceBuildReason.EXECUTION_CHANGED,
             after.copy(config = after.config.copy(atlasSize = 128)) to WorkspaceBuildReason.CONFIG_CHANGED,
             after.copy(document = after.document.copy(settings = buildJsonObject { put("futureSetting", 1) })) to WorkspaceBuildReason.DOCUMENT_CHANGED,
-            after.copy(document = after.document.copy(meshSource = source.copy(heightPx = 32))) to WorkspaceBuildReason.DOCUMENT_CHANGED,
+            after.copy(document = after.document.copy(scene = after.document.scene.copy(canvasHeight = 32))) to WorkspaceBuildReason.DOCUMENT_CHANGED,
         )
         for ((candidate, reason) in cases) assertFull(WorkspaceBuildPlanner.plan(before, candidate, contracts(stack)), reason)
     }
@@ -133,7 +133,7 @@ class WorkspaceBuildPlanTest {
 
     @Test fun ordinaryJournalOrOverlayChangesCannotBeHiddenInsideAStackEdit() {
         val after = inputs(changedPart())
-        val overlay = after.document.rigEdits.copy(authoringJournal = listOf(buildJsonObject { put("op", "future_edit") }))
+        val overlay = after.document.rigEdits.copy(touchPolicies = mapOf("mesh" to 1))
         val changed = after.copy(document = after.document.copy(rigEdits = overlay), config = after.config.copy(rigEdits = overlay))
         assertFull(WorkspaceBuildPlanner.plan(inputs(), changed, contracts(stack)), WorkspaceBuildReason.DOCUMENT_CHANGED)
         assertFailsWith<IllegalArgumentException> { after.copy(config = after.config.copy(rigEdits = RigEditOverlay())) }

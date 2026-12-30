@@ -1,6 +1,7 @@
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*
+import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.core.*
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.rawConfig
@@ -30,7 +31,7 @@ class PartStackParityTest {
     ) {
         val config = RigModifierPipeline.ordinaryConfig(document.rawConfig()).copy(meshSpacing = 40)
         val analysis = CharacterAnalyzer.analyze(document.source, config)
-        val atlas = AtlasLayout.pack(analysis.layers, config)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
         val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
         val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
         val input = RigIrMapper.toIr(ordinary.puppet)

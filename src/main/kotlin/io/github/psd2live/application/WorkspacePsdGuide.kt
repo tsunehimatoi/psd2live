@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Parameter
 import java.nio.file.Path
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 /** A candidate belongs to the import page until the ordinary source-install boundary publishes it. */
 internal class WorkspacePsdGuide(
@@ -134,11 +135,11 @@ internal class WorkspacePsdGuide(
 
     /**
      * Re-applies [decisions] from [base] while carrying over any global or per-layer mesh customizations
-     * present on [meshSource] so revisiting the Split step never drops user mesh tweaks.
+     * present on [meshCandidate] so revisiting the Split step never drops user mesh tweaks.
      */
-    suspend fun splitPreservingMesh(meshSource: Candidate, decisions: List<Split>): Candidate {
-        val customGlobal = globalMeshSettings(meshSource) != globalMeshSettings(base)
-        val overrides = meshSource.document.meshOverrides
+    suspend fun splitPreservingMesh(meshCandidate: Candidate, decisions: List<Split>): Candidate {
+        val customGlobal = globalMeshSettings(meshCandidate) != globalMeshSettings(base)
+        val overrides = meshCandidate.document.meshOverrides
         if (decisions.isEmpty() && !customGlobal && overrides.isEmpty()) return base
         val context = currentCoroutineContext()
         val splitDoc = runInterruptible(Dispatchers.Default) {
@@ -147,16 +148,14 @@ internal class WorkspacePsdGuide(
                     WorkspaceRasterWork.Direct.cancellable(context), freshSource = true)
             }
         }
-        val activeIds = splitDoc.source.layers
-            .map { it.id.raw }
-            .filterTo(HashSet()) { it !in splitDoc.deletedLayerIds }
+        val activeIds = splitDoc.source.layers.mapTo(HashSet()) { it.id.raw }
         val keptOverrides = overrides.filterKeys { it in activeIds }
         var document = splitDoc.copy(meshOverrides = keptOverrides)
         if (customGlobal) {
-            document = document.copy(settings = mergeProjectSettings(document.settings, globalMeshChanges(globalMeshSettings(meshSource))))
+            document = document.copy(settings = mergeProjectSettings(document.settings, globalMeshChanges(globalMeshSettings(meshCandidate))))
         }
-        if (document == meshSource.document) return meshSource
-        return Candidate(document, builder.build(document, meshSource.model))
+        if (document == meshCandidate.document) return meshCandidate
+        return Candidate(document, builder.build(document, meshCandidate.model))
     }
 
     suspend fun splits(candidate: Candidate): Map<String, MeshComponentSplit.Plan> {
@@ -226,7 +225,7 @@ internal class WorkspacePsdGuide(
             config
         }
         val stored = sourceConfig["values"]?.jsonObject.orEmpty()
-        return io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.knobs.associate { knob ->
+        return io.github.psd2live.document.settings.RigModules.FACE_DEPTH_TURN.knobs.associate { knob ->
             knob.id to (stored[knob.id]?.jsonPrimitive?.floatOrNull ?: knob.default)
         }
     }

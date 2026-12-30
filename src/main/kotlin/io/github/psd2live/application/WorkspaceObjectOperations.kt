@@ -1,7 +1,6 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigMeshDuplication
-import io.github.psd2live.core.RigObjectPaste
 import kotlinx.serialization.json.*
 
 /** Request and result contracts of the object edits ([WorkspaceObjectEdits]). */

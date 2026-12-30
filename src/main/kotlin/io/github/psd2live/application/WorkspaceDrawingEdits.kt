@@ -1,14 +1,25 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.document.*
 import io.github.psd2live.core.LayerTags
-import io.github.psd2live.core.RigLayerDeletion
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.StableIds
-import io.github.psd2live.project.*
+import io.github.psd2live.document.LayerCanvasRect
+import io.github.psd2live.document.asset.AssetFolder
+import io.github.psd2live.document.asset.AssetId
+import io.github.psd2live.document.asset.AssetKind
+import io.github.psd2live.document.asset.AssetOrigin
+import io.github.psd2live.document.asset.AssetPool
+import io.github.psd2live.document.asset.DirectRasterPixelData
+import io.github.psd2live.document.asset.ImageAsset
+import io.github.psd2live.document.displayedRect
+import io.github.psd2live.project.DrawingKit
+import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.project.config
 import kotlinx.serialization.json.*
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import io.github.psd2live.application.atlas.WorkspaceTextureEdit
+import io.github.psd2live.application.atlas.WorkspaceTextureEdits
 
 /**
  * Drawing parts as vectors on the canvas ([WorkspaceVectorDrawing]): a drawing is a vector material whose view box is
@@ -33,20 +44,16 @@ internal object WorkspaceDrawingEdits {
         }
 
     /** A material's texture pixels per canvas unit, from its raster over its place. */
-    fun density(item: MaterialItem): Float? = item.placement?.let { place -> (item.raster.width / place.width + item.raster.height / place.height) / 2f }
+    fun density(item: ImageAsset): Float? = item.defaultPlacement?.let { place -> (item.width / place.width + item.height / place.height) / 2f }
 
-    /**
-     * Vector item `id` drawn from `svg` (a new item when the id is free), rendered at `density` texture pixels per canvas
-     * unit - the item's current density, else 1, when omitted. The view box is its place on the canvas.
-     */
     fun draw(document: WorkspaceDocument, model: RigPreviewModel, request: JsonObject): WorkspaceDocument {
         val id = request.getValue("id").jsonPrimitive.content
-        val library = document.layout.materials
-        val existing = library.item(id)
+        val pool = document.assets
+        val existing = pool.asset(id)
         if (existing == null) {
             require(id.matches(ID)) { "A material id is 1-64 letters, digits, _ . : -: $id" }
-            require(library.folder(id) == null) { "$id names a material folder" }
-        } else require(existing.kind == MaterialKind.VECTOR) { "$id is a bitmap material; draw under another id" }
+            require(pool.folder(id) == null) { "$id names a material folder" }
+        } else require(existing.kind == AssetKind.VECTOR) { "$id is a bitmap material; draw under another id" }
         val edits = request["edits"]?.jsonArray?.map { edit ->
             val value = edit.jsonObject
             value.getValue("id").jsonPrimitive.content to value.getValue("set").jsonObject.mapValues { (_, v) -> if (v is JsonNull) null else v.jsonPrimitive.content }
@@ -61,31 +68,37 @@ internal object WorkspaceDrawingEdits {
         val max = WorkspaceMaterialFiles.MAX_VECTOR_SIDE
         require(width <= max && height <= max) { "At density $density the drawing is $width x $height pixels, over $max a side; lower the density or draw the part in pieces" }
         val folderId = if ("folder_id" in request) request["folder_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content else existing?.folderId
-        folderId?.let { requireNotNull(library.folder(it)) { "Material folder not found: $it" } }
+        folderId?.let { requireNotNull(pool.folder(it)) { "Material folder not found: $it" } }
         val name = (request["name"]?.jsonPrimitive?.content ?: existing?.name ?: id).trim()
         require(name.isNotEmpty() && name.length <= 128 && name.none(Char::isISOControl)) { "A name must be 1-128 printable characters" }
-        val raster = existing?.takeIf { it.svg == svg && it.raster.width == width && it.raster.height == height }?.raster
-            ?: WorkspaceVectorDrawing.render(svg, document.layout.drawingKit, width, height)
-        val item = existing?.copy(name = name, folderId = folderId, raster = raster, placement = box, svg = svg,
-            placementWidth = document.source.widthPx, placementHeight = document.source.heightPx)
-            ?: MaterialItem(id, name, folderId, MaterialKind.VECTOR, raster, box, svg,
-                origin = "drawing", placementWidth = document.source.widthPx, placementHeight = document.source.heightPx)
+        val pixels = existing?.takeIf { it.svg == svg && it.width == width && it.height == height }?.pixels
+            ?: DirectRasterPixelData(WorkspaceVectorDrawing.render(svg, document.layout.drawingKit, width, height))
+        val item = existing?.copy(
+            name = name, folderId = folderId, pixels = pixels, defaultPlacement = box, svg = svg,
+            placementWidth = document.source.widthPx, placementHeight = document.source.heightPx,
+        ) ?: ImageAsset(
+            id = AssetId(id), name = name, folderId = folderId, kind = AssetKind.VECTOR, origin = AssetOrigin.HD_VECTOR,
+            pixels = pixels, svg = svg, defaultPlacement = box,
+            placementWidth = document.source.widthPx, placementHeight = document.source.heightPx, sourceUri = "drawing",
+        )
         if (existing == item) return document
-        val items = if (existing == null) library.items + item else library.items.map { if (it.id == id) item else it }
-        val next = document.copy(layout = document.layout.copy(materials = library.copy(items = items)))
+        val refs = if (existing == null) emptyList() else WorkspaceMaterialEdits.references(document, setOf(existing.id.raw))[existing.id.raw].orEmpty()
+        var next = WorkspaceMaterialEdits.pinGenerationForLayers(document, refs).withAssets(pool.putAsset(item))
         return if (existing == null) next else follow(next, model, existing, item)
     }
 
     /**
-     * Layers showing [before] take [after]'s pixels; those over [before]'s place move to [after]'s, so a part redrawn
-     * larger (more hidden area, say) stays where it is drawn.
+     * Layers referencing [before] already read [after]'s pixels via [WorkspaceDocument.assets]; move those over
+     * [before]'s place to [after]'s so a part redrawn larger stays aligned.
      */
-    fun follow(document: WorkspaceDocument, model: RigPreviewModel, before: MaterialItem, after: MaterialItem): WorkspaceDocument {
+    fun follow(document: WorkspaceDocument, model: RigPreviewModel, before: ImageAsset, after: ImageAsset): WorkspaceDocument {
         var next = document
-        for (layerId in WorkspaceMaterialEdits.references(document, setOf(before.id))[before.id].orEmpty()) {
+        val from = before.defaultPlacement; val to = after.defaultPlacement
+        for (layerId in WorkspaceMaterialEdits.references(document, setOf(before.id.raw))[before.id.raw].orEmpty()) {
             val shown = next.source.layers.firstOrNull { it.id.raw == layerId }?.displayedRect()
-            if (after.raster !== before.raster) next = WorkspaceDocumentEdits.replaceImage(next, model, layerId, after.raster)
-            val from = before.placement; val to = after.placement
+            if (!after.pixels.samePixelsAs(before.pixels)) {
+                next = WorkspaceGenerationEdits.replacedGenerated(next, layerId)
+            }
             if (shown != null && from != null && to != null && from != to && same(shown, from))
                 next = WorkspaceTextureEdits.apply(next, model, WorkspaceTextureEdit.SetCanvasRect(layerId, to))
         }
@@ -97,11 +110,6 @@ internal object WorkspaceDrawingEdits {
         return abs(a.left - b.left) <= tolerance && abs(a.top - b.top) <= tolerance && abs(a.width - b.width) <= tolerance && abs(a.height - b.height) <= tolerance
     }
 
-    /**
-     * The drawing kit changed: `colors` merges (null removes a colour), `styles` and `defs` replace. Every vector
-     * material is drawn again with it, at its resolution, and those that change carry their layers along. Refused when
-     * a drawing would be left with a colour the kit no longer has.
-     */
     fun kit(document: WorkspaceDocument, model: RigPreviewModel, request: JsonObject, work: WorkspaceRasterWork): WorkspaceDocument {
         val current = document.layout.drawingKit ?: DrawingKit()
         val colors = LinkedHashMap(current.colors)
@@ -112,43 +120,37 @@ internal object WorkspaceDrawingEdits {
             .takeUnless { it.isEmpty }
         if (kit == document.layout.drawingKit) return document
         var next = document.copy(layout = document.layout.copy(drawingKit = kit))
-        val drawings = document.layout.materials.items.filter { it.kind == MaterialKind.VECTOR }
+        val drawings = document.assets.assets.filter { it.kind == AssetKind.VECTOR }
         val failures = ArrayList<String>()
         drawings.forEachIndexed { index, item ->
             work.checkpoint()
             work.progress(index.toFloat() / drawings.size.coerceAtLeast(1), "Drawing ${item.name} again")
             val raster = try {
-                WorkspaceVectorDrawing.render(requireNotNull(item.svg), kit, item.raster.width, item.raster.height)
-            } catch (e: IllegalArgumentException) { failures += "${item.id}: ${e.message}"; return@forEachIndexed }
+                WorkspaceVectorDrawing.render(requireNotNull(item.svg), kit, item.width, item.height)
+            } catch (e: IllegalArgumentException) { failures += "${item.id.raw}: ${e.message}"; return@forEachIndexed }
             if (raster.rgba.contentEquals(item.raster.rgba)) return@forEachIndexed
-            val redrawn = item.copy(raster = raster)
-            val library = next.layout.materials
-            next = next.copy(layout = next.layout.copy(materials = library.copy(items = library.items.map { if (it.id == item.id) redrawn else it })))
+            val redrawn = item.copy(pixels = DirectRasterPixelData(raster))
+            val refs = WorkspaceMaterialEdits.references(next, setOf(item.id.raw))[item.id.raw].orEmpty()
+            next = WorkspaceMaterialEdits.pinGenerationForLayers(next, refs).withAssets(next.assets.putAsset(redrawn))
             next = follow(next, model, item, redrawn)
         }
         require(failures.isEmpty()) { "The kit would leave drawings unresolved - ${failures.joinToString("; ")}" }
         return next
     }
 
-    /**
-     * Splits a vector (SVG) material — named by `id` or by a source layer `layer_id` showing it — into independent
-     * vector sub-materials sharing exact canvas coordinates, optionally placing them as layers and replacing the
-     * source layer in place.
-     */
     fun split(document: WorkspaceDocument, model: RigPreviewModel, request: JsonObject, work: WorkspaceRasterWork): WorkspaceDocument {
         val givenId = request["id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
         val givenLayerId = request["layer_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
         require((givenId == null) != (givenLayerId == null)) { "Give id (a vector material) or layer_id (a layer showing one), not both" }
 
         val sourceLayer = givenLayerId?.let { layerId ->
-            require(layerId !in document.deletedLayerIds) { "Layer is deleted: $layerId" }
             document.source.layers.singleOrNull { it.id.raw == layerId } ?: throw IllegalArgumentException("Source layer not found: $layerId")
         }
-        val materialId = givenId ?: document.layout.layerMaterials[requireNotNull(givenLayerId)]
+        val materialId = givenId ?: document.assetIdOfLayer(requireNotNull(givenLayerId))?.raw
             ?: throw IllegalArgumentException("Layer $givenLayerId is not linked to a material")
-        val library = document.layout.materials
-        val item = library.item(materialId) ?: throw IllegalArgumentException("Material item not found: $materialId")
-        require(item.kind == MaterialKind.VECTOR) { "Only a vector (SVG) material can be split: $materialId" }
+        val pool = document.assets
+        val item = pool.asset(materialId) ?: throw IllegalArgumentException("Material item not found: $materialId")
+        require(item.kind == AssetKind.VECTOR) { "Only a vector (SVG) material can be split: $materialId" }
         val svg = requireNotNull(item.svg)
 
         val mode = request["mode"]?.jsonPrimitive?.content ?: "groups"
@@ -172,7 +174,7 @@ internal object WorkspaceDrawingEdits {
         }
         val keepRemainder = request["keep_remainder"]?.jsonPrimitive?.boolean ?: false
         val cropToBounds = request["crop_to_bounds"]?.jsonPrimitive?.boolean ?: true
-        val basePlacement = sourceLayer?.displayedRect() ?: item.placement ?: WorkspaceVectorDrawing.viewBox(svg)
+        val basePlacement = sourceLayer?.displayedRect() ?: item.defaultPlacement ?: WorkspaceVectorDrawing.viewBox(svg)
         val inheritedDensity = sourceLayer?.let { l ->
             (l.raster.width / basePlacement.width + l.raster.height / basePlacement.height) / 2f
         } ?: density(item) ?: 1f
@@ -193,52 +195,49 @@ internal object WorkspaceDrawingEdits {
 
         val destinationParent = if ("folder_id" in request) {
             request["folder_id"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content?.also {
-                requireNotNull(library.folder(it)) { "Material folder not found: $it" }
+                requireNotNull(pool.folder(it)) { "Material folder not found: $it" }
             }
         } else {
             item.folderId
         }
 
         val takenIds = HashSet<String>().apply {
-            library.folders.mapTo(this) { it.id }
-            library.items.mapTo(this) { it.id }
+            pool.folders.mapTo(this) { it.id }
+            pool.assets.mapTo(this) { it.id.raw }
         }
         val folderName = "${item.name} parts".take(WorkspaceMaterialEdits.MAX_NAME)
-        val splitFolderId = StableIds.fresh(StableIds.stem("folder_", destinationParent, item.id, "parts")) { it in takenIds }
+        val splitFolderId = StableIds.fresh(StableIds.stem("folder_", destinationParent, item.id.raw, "parts")) { it in takenIds }
         takenIds += splitFolderId
-        val newFolder = MaterialFolder(splitFolderId, folderName, destinationParent, tags = item.tags, origin = item.origin)
+        val newFolder = AssetFolder(splitFolderId, folderName, destinationParent, tags = item.tags, origin = item.sourceUri)
 
         val canvasW = document.source.widthPx
         val canvasH = document.source.heightPx
-        val newItems = ArrayList<MaterialItem>(parts.size)
+        val newItems = ArrayList<ImageAsset>(parts.size)
         for ((index, part) in parts.withIndex()) {
             val partId = part.id?.also {
                 require(it !in takenIds) { "Material id is already taken: $it" }
-            } ?: StableIds.fresh(StableIds.stem("mat_", item.id, index, part.name)) { it in takenIds }
+            } ?: StableIds.fresh(StableIds.stem("mat_", item.id.raw, index, part.name)) { it in takenIds }
             takenIds += partId
-            newItems += MaterialItem(
-                id = partId,
+            newItems += ImageAsset(
+                id = AssetId(partId),
                 name = part.name.trim().take(WorkspaceMaterialEdits.MAX_NAME).ifEmpty { "part ${index + 1}" },
                 folderId = splitFolderId,
-                kind = MaterialKind.VECTOR,
-                raster = part.raster,
-                placement = part.placement,
+                kind = AssetKind.VECTOR,
+                origin = AssetOrigin.HD_VECTOR,
+                pixels = DirectRasterPixelData(part.raster),
                 svg = part.svg,
-                tags = part.tags,
-                origin = "split:${item.id}#$index",
-                opacity = item.opacity,
-                visible = item.visible,
+                defaultPlacement = part.placement,
                 placementWidth = canvasW,
                 placementHeight = canvasH,
-                reference = item.reference,
+                tags = part.tags,
+                sourceUri = "split:${item.id.raw}#$index",
+                opacity = item.opacity,
+                visible = item.visible,
+                defaultReference = item.defaultReference,
             )
         }
 
-        var next = document.copy(
-            layout = document.layout.copy(
-                materials = MaterialLibrary(library.folders + newFolder, library.items + newItems),
-            ),
-        )
+        var next = document.withAssets(AssetPool(pool.folders + newFolder, pool.assets + newItems))
 
         val placeLayers = request["place_layers"]?.jsonPrimitive?.boolean ?: (givenLayerId != null)
         if (!placeLayers) return next
@@ -250,16 +249,15 @@ internal object WorkspaceDrawingEdits {
 
         val takenLayers = HashSet<String>().apply {
             next.source.layers.mapTo(this) { it.id.raw }
-            addAll(next.deletedLayerIds)
         }
         val placedIds = ArrayList<String>(newItems.size)
         val isReference = givenLayerId != null && givenLayerId in document.layout.referenceLayerIds
         for (newItem in newItems) {
             work.checkpoint()
-            val layerId = StableIds.fresh(StableIds.stem("placed_", newItem.id)) { it in takenLayers }
+            val layerId = StableIds.fresh(StableIds.stem("placed_", newItem.id.raw)) { it in takenLayers }
             takenLayers += layerId
             placedIds += layerId
-            next = WorkspaceMaterialEdits.place(next, model, newItem.id, newItem.placement, null, layerId, reference = isReference)
+            next = WorkspaceMaterialEdits.place(next, model, newItem.id.raw, newItem.defaultPlacement, null, layerId, reference = isReference)
         }
 
         if (givenLayerId != null) {
@@ -268,10 +266,7 @@ internal object WorkspaceDrawingEdits {
                 next = WorkspaceLayerInsertionEdits.materialize(next, model, placedIds.toSet(), parentDeformerId, work::checkpoint)
             }
             if (replaceSource) {
-                next = next.copy(
-                    deletedLayerIds = next.deletedLayerIds + givenLayerId,
-                    rigEdits = RigLayerDeletion.preserve(model, next.config()),
-                )
+                next = WorkspaceLayerEdits.delete(next, model, givenLayerId)
             }
         } else {
             next = WorkspaceLayerInsertionEdits.materialize(next, model, placedIds.toSet(), null, work::checkpoint)

@@ -2,12 +2,9 @@ package io.github.psd2live.scenario
 
 import io.github.psd2live.application.ImageLayerInsertion
 import io.github.psd2live.application.WorkspaceRasterEdits
-import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.reboundTo
 import io.github.psd2live.document.CanvasViewport
-import io.github.psd2live.project.config
 import org.junit.jupiter.api.io.TempDir
 import java.awt.image.BufferedImage
 import java.nio.file.Path
@@ -33,16 +30,8 @@ class ImportPlacementScenario {
 		val badge = mesh(layer)
 		assertVisible(now.model, layer, 8, 32)
 
-		// Cached authored rigs with placeholder tile dimensions rebind to real texture pixels.
-		val original = now.model
-		val badInventory = original.rig.puppet.atlas.copy(tiles = original.rig.puppet.atlas.tiles.map {
-			if (it.id == original.rig.puppet.drawables.single { d -> d.id.raw == badge }.atlasTileId) it.copy(width = 1, height = 1) else it
-		})
-		val pipeline = PSD2LivePipeline()
-		val config = now.document.config()
-		val restored = assertNotNull(pipeline.materializedPreview(now.document.source, config,
-			original.authored.reboundTo(badInventory, original.rig.puppet.sources),
-			pipeline.bindingKey(now.document.source, config), rebind = true))
+		// Cold rebuild from authoritative document state resolves real texture pixels, never placeholder tiles.
+		val restored = step("cold rebuild preview") { builder.build(now.document) }
 		assertVisible(restored, layer, 8, 32)
 
 		// Rebuilding mesh from pixels preserves triangulation and visibility.

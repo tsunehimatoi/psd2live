@@ -1,6 +1,5 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.application.WorkspaceDraftRebase
 import io.github.psd2live.application.WorkspaceInitialHair
 import io.github.psd2live.application.WorkspaceInitialPreset
 import io.github.psd2live.application.WorkspaceObjectEdits
@@ -12,6 +11,7 @@ import io.github.psd2live.algorithms.binding.BrowShapeAlgorithm
 import io.github.psd2live.algorithms.binding.BrowSpringAlgorithm
 import io.github.psd2live.algorithms.binding.EyeEmotionAlgorithm
 import io.github.psd2live.algorithms.binding.EyeSmileAlgorithm
+import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.core.modifier.ContextualModifierAlgorithmPlugin
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext
 import io.github.psd2live.core.modifier.ModifierAlgorithmPlugin
@@ -94,7 +94,7 @@ class Phase2LandmarksIrTest {
 				source = WorkspaceSourceArt(eyed.source.widthPx, eyed.source.heightPx, eyed.source.layers + extraLayers, eyed.source.groups),
 				layerOverrides = eyed.layerOverrides + extraOverrides,
 				rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()),
-				settings = io.github.psd2live.document.WorkspaceSettingsCodec.encode(
+				settings = io.github.psd2live.document.settings.WorkspaceSettingsCodec.encode(
 					eyed.rawConfig().copy(atlasSize = 256, meshSpacing = 32, generatePhysics = false, exportMoc3 = false),
 				),
 			)
@@ -114,7 +114,7 @@ class Phase2LandmarksIrTest {
 		private val ordinaryFullFace: FullFaceOrdinary by lazy {
 			val config = RigModifierPipeline.ordinaryConfig(fullFaceDoc.rawConfig())
 			val analysis = CharacterAnalyzer.analyze(fullFaceDoc.source, config)
-			val atlas = AtlasLayout.pack(analysis.layers, config)
+			val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
 			val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
 			val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
 			val baseIr = RigIrMapper.toIr(ordinary.puppet)
@@ -175,35 +175,12 @@ class Phase2LandmarksIrTest {
 		val repo = ProjectRepository(writeHeadCache = false)
 		repo.save(project.capture(), archive)
 
-		repo.open(archive).use { opened ->
+		repo.open(archive, io.github.psd2live.project.LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
 			val restored = opened.history.head().snapshot.rigEdits.landmarks
 			assertEquals(baseLandmarks, restored)
 		}
 
-		// 2. Fine-grained 3-way WorkspaceDraftRebase merges disjoint eye/mesh/scalar landmark edits cleanly
-		val draftLandmarks = baseLandmarks.copy(
-			standingY = 1725f,
-			eyes = baseLandmarks.eyes.map { if (it.side == "LEFT") it.copy(centroidY = 396f) else it },
-			meshes = baseLandmarks.meshes.map { if (it.mesh == "mesh_a") it.copy(centroidX = 508f) else it },
-		)
-		val committedLandmarks = baseLandmarks.copy(
-			faceCenterX = 504f,
-			eyes = baseLandmarks.eyes.map { if (it.side == "RIGHT") it.copy(centroidY = 384f) else it },
-			meshes = baseLandmarks.meshes.map { if (it.mesh == "mesh_b") it.copy(centroidY = 312f) else it },
-		)
-		val draftDoc = docWithLandmarks.copy(rigEdits = docWithLandmarks.rigEdits.copy(landmarks = draftLandmarks))
-		val committedDoc = docWithLandmarks.copy(rigEdits = docWithLandmarks.rigEdits.copy(landmarks = committedLandmarks))
-		val rebased = WorkspaceDraftRebase.rebase(docWithLandmarks, draftDoc, committedDoc)
-		assertTrue(rebased.clean, "Disjoint landmark edits must 3-way merge without conflict: ${rebased.conflicts}")
-		val mergedLm = assertNotNull(rebased.document.rigEdits.landmarks)
-		assertEquals(1725f, mergedLm.standingY)
-		assertEquals(504f, mergedLm.faceCenterX)
-		assertEquals(396f, mergedLm.eyeBySide("LEFT")?.centroidY)
-		assertEquals(384f, mergedLm.eyeBySide("RIGHT")?.centroidY)
-		assertEquals(508f, mergedLm.meshById("mesh_a")?.centroidX)
-		assertEquals(312f, mergedLm.meshById("mesh_b")?.centroidY)
-
-		// 3. RigIdConversion forwards mesh renames into landmarks
+		// 2. RigIdConversion forwards mesh renames into landmarks
 		val (figDoc, figModel) = preparedFullFace
 		val oldMeshId = figModel.authored.rig.puppet.drawables.first().id.raw
 		val newMeshId = "ArtMeshRenamedLandmarkTarget"
@@ -447,9 +424,9 @@ class Phase2LandmarksIrTest {
 	}
 
 	@Test
-	fun mouthAndFaceBindingsRespondToLiveLandmarksAndCollectorReusesMeshSeeds() {
+	fun mouthAndFaceBindingsRespondToLiveLandmarksAndCollectorProducesRawMeshes() {
 		val (solidifiedDoc, preview) = preparedFullFace
-		assertTrue(solidifiedDoc.rigEdits.meshSeeds.isNotEmpty(), "Preset initialization must populate meshSeeds")
+		assertNotNull(solidifiedDoc.rigEdits.landmarks, "Preset initialization must populate landmarks")
 
 		val source = RigModifierSource(
 			analysis = preview.modifierAuthorAnalysis ?: preview.analysis,
@@ -458,46 +435,20 @@ class Phase2LandmarksIrTest {
 			layersByMesh = preview.baseRig.layerIdByDrawableId,
 			materialBase = preview.baseRig.puppet,
 		)
-		// RigModifierSource.sourceConfig() must preserve solidified meshSeeds so RigStaticSourceCollector
-		// reuses neutral seeds instead of gratuitously re-triangulating from PSD.
-		assertEquals(
-			preview.config.rigEdits.meshSeeds.keys,
-			source.sourceConfig().rigEdits.meshSeeds.keys,
-			"RigModifierSource.sourceConfig() must preserve config.rigEdits.meshSeeds",
-		)
-
-		// Verify custom seeded mesh geometry flows directly through RigStaticSourceCollector.scaffoldMeshInputs
-		val targetLayerId = solidifiedDoc.rigEdits.meshSeeds.keys.first()
-		val customSeed = buildJsonObject {
-			val orig = solidifiedDoc.rigEdits.meshSeeds.getValue(targetLayerId)
-			for ((k, v) in orig) {
-				if (k != "mesh") put(k, v)
-			}
-			putJsonObject("mesh") {
-				put("canvas_positions", kotlinx.serialization.json.JsonArray(listOf(10f, 10f, 30f, 10f, 20f, 30f).map(::JsonPrimitive)))
-				put("canvas_uvs", kotlinx.serialization.json.JsonArray(listOf(10f, 10f, 30f, 10f, 20f, 30f).map(::JsonPrimitive)))
-				put("triangles", kotlinx.serialization.json.JsonArray(listOf(0, 1, 2).map(::JsonPrimitive)))
-			}
-		}
-		val seededConfig = source.sourceConfig().copy(
-			rigEdits = source.sourceConfig().rigEdits.copy(
-				meshSeeds = source.sourceConfig().rigEdits.meshSeeds + (targetLayerId to customSeed),
-			),
-		)
+		val firstLayerId = preview.analysis.layers.first().source.id.raw
 		val collected = io.github.psd2live.core.modifier.source.RigStaticSourceCollector.scaffoldMeshInputs(
 			source.analysis,
 			source.atlas,
-			seededConfig,
+			source.sourceConfig(),
 			PreviewMeshCache(),
-			mapOf(targetLayerId to "seeded_mesh_id"),
+			mapOf(firstLayerId to "collected_mesh_id"),
 		)
 		val rawMeshes = io.github.psd2live.algorithms.binding.ScaffoldMeshContext.decodeRawMeshes(
 			collected.resources.getValue("source_meshes"),
 		)
-		assertEquals(
-			6,
-			rawMeshes.getValue("seeded_mesh_id").rigPositions.size,
-			"RigStaticSourceCollector must reuse seeded 3-vertex mesh instead of re-triangulating from PSD",
+		assertTrue(
+			rawMeshes.getValue("collected_mesh_id").rigPositions.size >= 6,
+			"RigStaticSourceCollector must produce valid mesh geometry from classified layers",
 		)
 	}
 

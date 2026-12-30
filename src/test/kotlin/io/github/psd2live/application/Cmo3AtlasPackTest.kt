@@ -1,18 +1,22 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.application.atlas.WorkspaceTextureEdit
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.core.AtlasPage
-import io.github.psd2live.core.Cmo3ImportMode
-import io.github.psd2live.core.Cmo3ModelImport
+import io.github.psd2live.core.import.Cmo3ImportMode
+import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.core.ExportService
 import io.github.psd2live.core.IrFrameRenderer
+import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.PackedAtlas
-import io.github.psd2live.core.RigCheckpoint
 import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.document.AtlasBudget
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.art.RasterImage
+import io.github.psd2live.document.atlas.AtlasIslandKind
+import io.github.psd2live.document.atlas.AtlasMode
+import io.github.psd2live.document.atlas.AtlasPackConfig
+import io.github.psd2live.document.atlas.AtlasState
 import io.github.psd2live.format.compile.FrameSpec
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.MutationAuthor
@@ -28,6 +32,7 @@ import io.github.psd2live.targets.cubism.cmo3.Cmo3Conversion
 import io.github.psd2live.targets.cubism.cmo3.cmo3AtlasPages
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
 import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+import io.github.psd2live.testing.onEdt
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import kotlinx.coroutines.runBlocking
@@ -66,11 +71,11 @@ class Cmo3AtlasPackTest {
         val path = writeUnpackedCmo3(temp.resolve("desktop.cmo3"))
         PSD2LiveViewModel().use { vm ->
             DesktopWorkspace(vm, temp.resolve("desktop-store")).use { workspace ->
-                vm.attachWorkspace(workspace)
+                onEdt { vm.attachWorkspace(workspace) }
                 workspace.importCmo3(path, Cmo3ImportMode.NEW)
                 fun snapshot() = assertNotNull(vm.textureSnapshot())
                 suspend fun arrange() {
-                    vm.arrangeAtlas(snapshot())
+                    onEdt { vm.arrangeAtlas(snapshot()) }
                     withTimeout(30_000) { vm.awaitTextureEdits() }
                 }
                 val layers = List(8) { "Quad$it" }
@@ -319,8 +324,12 @@ class Cmo3AtlasPackTest {
 
                     val previewBeforePack = assertNotNull(presentation.latestPreview)
                     assertTrue(
-                        previewBeforePack.config.rigEdits.authoringJournal.any { it["op"]?.jsonPrimitive?.contentOrNull == RigCheckpoint.OP },
-                        "Expected rig_checkpoint in authoring journal before atlas_pack",
+                        previewBeforePack.rig.puppet.parameters.any { it.id.raw == "ParamBeforePack" },
+                        "Expected ParamBeforePack in puppet before atlas_pack",
+                    )
+                    assertFalse(
+                        previewBeforePack.rig.puppet.drawables.any { it.id.raw == "Quad7" },
+                        "Expected Quad7 deleted before atlas_pack",
                     )
                     assertEquals(10, previewBeforePack.rig.puppet.drawables.size)
                     val beforePackHead = host.history().headNodeId
@@ -332,13 +341,14 @@ class Cmo3AtlasPackTest {
                     assertTrue(packRes.getValue("applied").jsonPrimitive.boolean)
 
                     val packedPreview = assertNotNull(presentation.latestPreview)
+                    val packedPlan = assertNotNull(presentation.latestDocument?.atlas?.plan)
                     assertTrue(packedPreview.atlas.pages.size in 1..8)
                     assertEquals(10, packedPreview.rig.puppet.drawables.size)
                     assertTrue(packedPreview.rig.puppet.parameters.any { it.id.raw == "ParamBeforePack" })
                     for (drawable in packedPreview.rig.puppet.drawables) {
                         assertTrue(drawable.texturePage in packedPreview.atlas.pages.indices,
                             "Drawable ${drawable.id.raw} bound to out-of-range page ${drawable.texturePage}")
-                        assertNotNull(drawable.atlasTileId, "Meshed drawable ${drawable.id.raw} must bind to packed tile after checkpoint rebind")
+                        assertNotNull(packedPlan.placementForMesh(drawable.id.raw), "Meshed drawable ${drawable.id.raw} must bind to packed island")
                     }
                     assertPixelParity(baselineFrame, renderModel(packedPreview), label = "after pre-pack checkpoint + atlas_pack")
 
@@ -490,9 +500,17 @@ class Cmo3AtlasPackTest {
             0,
         )
         val bytes = Cmo3.write(converted.model)
-        val (preparedSource, preparedConfig) = Cmo3ModelImport.prepare(bytes, Cmo3ImportMode.NEW, null, PipelineConfig())
-        val repackedConfig = preparedConfig.copy(atlasBudget = AtlasBudget())
-        val (repackedAtlas, repackedRig) = Cmo3ModelImport.baseRig(preparedSource, repackedConfig)
+        val lazy = Cmo3ModelImport.prepareLazyScene(bytes, folderName = "EmptyPlaceholderTest")
+        val (repackedPreview, atlasOutput) = PSD2LivePipeline().apply { deferRuntimeBundles = true }.buildPreviewFromScene(
+            assets = lazy.assets,
+            scene = lazy.scene,
+            atlas = AtlasState(mode = AtlasMode.AUTO, config = AtlasPackConfig()),
+            rigEdits = lazy.config.rigEdits,
+            config = lazy.config,
+            source = lazy.source,
+        )
+        val repackedAtlas = repackedPreview.atlas
+        val repackedRig = repackedPreview.rig
 
         assertTrue(repackedAtlas.pages.size in 1..8, "Expected <= 8 repacked pages, got ${repackedAtlas.pages.size}")
         for (drawable in repackedRig.puppet.drawables) {
@@ -500,11 +518,12 @@ class Cmo3AtlasPackTest {
                 drawable.texturePage in repackedAtlas.pages.indices,
                 "Drawable ${drawable.id.raw} must never retain stale page index ${drawable.texturePage}",
             )
+            val placement = assertNotNull(atlasOutput.plan.placementForMesh(drawable.id.raw))
             if ((drawable.mesh?.indices?.size ?: 0) < 3) {
                 assertEquals(0, drawable.texturePage)
-                assertNull(drawable.atlasTileId)
+                assertEquals(AtlasIslandKind.EMPTY_COLLAPSED, placement.kind)
             } else {
-                assertNotNull(drawable.atlasTileId)
+                assertEquals(placement.page, drawable.texturePage)
             }
         }
     }

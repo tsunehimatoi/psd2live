@@ -232,7 +232,7 @@ internal object CanvasDeformStroke {
             val merged = mergedLive.map { it.toJson() }
             // The commit compiles these same commands, so the preview goes through compile too: a plain fold
             // would also apply the edits compile drops as no-ops and drift from the committed rig.
-            val next = if (merged.isEmpty()) source else RigAuthoringJournal.compile(source, JsonArray(merged)).first
+            val next = if (merged.isEmpty()) source else io.github.psd2live.core.scene.SceneCommandApplier.compile(source, JsonArray(merged)).first
             samples += sample; previous = sample.point; pendingLive = mergedLive; pending = merged; preview = next
             return next
         }

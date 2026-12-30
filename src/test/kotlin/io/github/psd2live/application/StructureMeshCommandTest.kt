@@ -15,6 +15,7 @@ import java.nio.file.Path
 import kotlin.math.*
 import kotlin.test.*
 import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 /** A cloth panel with one drawn crease, remeshed through the document command as the GUI and MCP do. */
 @org.junit.jupiter.api.Tag("integration")
@@ -41,10 +42,18 @@ class StructureMeshCommandTest {
 			}
 			val layer = WorkspaceSourceLayer(LayerId("cloth"), "cloth", "", SourceLayerKind.Raster, true, 0, LayerBounds(0, 0, SIZE, SIZE), 1f,
 				false, LayerBlend.Normal, ChannelMask.ALL, LayerRaster(SIZE, SIZE, rgba), null, null, false)
-			val doc = WorkspaceDocument(WorkspaceSourceArt(SIZE, SIZE, listOf(layer), emptyList()), emptyMap(), emptySet(),
-				mapOf("cloth" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.OBJECTS, side = Side.NONE)), emptyMap(),
-				RigEditOverlay.Empty, WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 512, generatePhysics = false, exportMoc3 = false)))
-			doc to runBlocking { WorkspacePreviewBuilder().build(doc) }
+			val rawDoc = WorkspaceDocument(
+				source = WorkspaceSourceArt(SIZE, SIZE, listOf(layer), emptyList()),
+				layerVisibility = emptyMap(),
+				layerOverrides = mapOf("cloth" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.OBJECTS, side = Side.NONE)),
+				parentOverrides = emptyMap(),
+				rigEdits = RigEditOverlay.Empty,
+				settings = WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 512, generatePhysics = false, exportMoc3 = false)),
+			)
+			val backedDoc = rawDoc.withIngestedAssets(io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT)
+			val model = runBlocking { WorkspacePreviewBuilder().build(backedDoc) }
+			val scene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(model.rig, backedDoc.source, backedDoc.assets, model.atlas)
+			backedDoc.copy(scene = scene) to model
 		}
 	}
 
@@ -60,8 +69,9 @@ class StructureMeshCommandTest {
 		val plan = WorkspaceStructureMeshEdits.plan(model, document.rigEdits, drawable.id.raw, WorkspaceStructureMeshEdits.settings(request))
 		assertTrue(plan.mesh.lines.any { it.line.kind == StructureKind.FOLD }, "${plan.analysis.lines.map { it.kind }}")
 		val after = WorkspaceDocumentEdits.apply(op(WorkspaceStructureMeshEdits.OP, request), document, model)
-		val added = after.rigEdits.authoringJournal.drop(document.rigEdits.authoringJournal.size)
-		assertEquals(listOf(RasterMeshJournal.OP), added.map { it.getValue("op").jsonPrimitive.content })
+		val sceneMesh = after.scene.requireMesh(drawable.id.raw)
+		assertEquals(plan.replacement.vertexCount, sceneMesh.vertexCount)
+		assertContentEquals(plan.replacement.indices, sceneMesh.indices)
 		val rebuilt = target(builder.build(after)).mesh!!
 		assertEquals(plan.replacement.vertexCount, rebuilt.vertexCount)
 		assertContentEquals(plan.replacement.indices, rebuilt.indices)

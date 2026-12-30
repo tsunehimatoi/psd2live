@@ -70,8 +70,7 @@ internal object WorkspaceReferenceGrid {
                 value.getValue("width").jsonPrimitive.float, value.getValue("height").jsonPrimitive.float)
         }
         val materialId = request.getValue("material_id").jsonPrimitive.content
-        val library = document.layout.materials
-        val item = library.item(materialId) ?: throw IllegalArgumentException("Material item not found: $materialId")
+        val item = document.assets.asset(materialId) ?: throw IllegalArgumentException("Material item not found: $materialId")
         val puppet = model.rig.puppet
         val xParameter = parameter(puppet, request.getValue("x_parameter").jsonPrimitive.content)
         val yParameter = request["y_parameter"]?.jsonPrimitive?.content?.let { parameter(puppet, it) }

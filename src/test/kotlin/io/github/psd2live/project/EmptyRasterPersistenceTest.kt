@@ -30,8 +30,7 @@ class EmptyRasterPersistenceTest {
         val psd = directory.resolve("source.psd")
         Files.write(psd, PsdWriter.write(artwork()))
         val source = PsdReader.read(Files.readAllBytes(psd))
-        val document = WorkspaceDocument(source, emptyMap(), emptySet(), emptyMap(), emptyMap(), RigEditOverlay.Empty,
-            generationSource = source, meshSource = source)
+        val document = WorkspaceDocument(source, emptyMap(), emptyMap(), emptyMap(), RigEditOverlay.Empty)
         val revision = WorkspaceRevisions.of(document)
         val history = WorkspaceHistoryTree(document, revision, revision)
         val edited = document.copy(layerVisibility = mapOf("lyid:1" to false))
@@ -45,16 +44,15 @@ class EmptyRasterPersistenceTest {
         assertEquals(editedRevision, WorkspaceRevisions.of(reloaded.head().snapshot))
         val repository = ProjectRepository(writeHeadCache = false)
         val archive = directory.resolve("empty-layers.psd2live")
-        repository.save(ProjectSaveCapture("project", history.state(), JsonObject(emptyMap()), psd, store), archive)
-        repository.open(archive).use { opened ->
+        repository.save(ProjectSaveCapture("project", history.state(), JsonObject(emptyMap()), psd, store, persistFullHistory = true), archive)
+        repository.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
             assertEquals(editedRevision, WorkspaceRevisions.of(opened.history.head().snapshot))
             for (selection in opened.history.state().selections) {
-                for (restored in listOf(selection.snapshot.source, selection.snapshot.generationSource!!, selection.snapshot.meshSource!!)) {
-                    assertEquals(source.layers.map { it.raster.width to it.raster.height }, restored.layers.map { it.raster.width to it.raster.height })
-                    source.layers.zip(restored.layers).forEach { (before, after) ->
-                        assertEquals(before.id, after.id)
-                        assertContentEquals(before.raster.rgba, after.raster.rgba)
-                    }
+                val restored = selection.snapshot.source
+                assertEquals(source.layers.map { it.raster.width to it.raster.height }, restored.layers.map { it.raster.width to it.raster.height })
+                source.layers.zip(restored.layers).forEach { (before, after) ->
+                    assertEquals(before.id, after.id)
+                    assertContentEquals(before.raster.rgba, after.raster.rgba)
                 }
             }
             val exported = PsdReader.read(PsdWriter.write(opened.history.head().snapshot.source))
@@ -63,7 +61,7 @@ class EmptyRasterPersistenceTest {
     }
 
     @Test fun emptyBlobsAreStillVerifiedRatherThanSilentlySynthesized() {
-        val document = WorkspaceDocument(artwork(), emptyMap(), emptySet(), emptyMap(), emptyMap(), RigEditOverlay.Empty)
+        val document = WorkspaceDocument(artwork(), emptyMap(), emptyMap(), emptyMap(), RigEditOverlay.Empty)
         val revision = WorkspaceRevisions.of(document)
         val store = WorkspaceStore(directory.resolve("store"))
         store.persistHistory("project", WorkspaceHistoryTree(document, revision, revision).state())

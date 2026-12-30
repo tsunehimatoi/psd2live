@@ -38,7 +38,7 @@ internal object RigSourceMeasurements {
         if (stages != null && analysis.calibration == null) {
             val key = listOf(analysis.source, analysis.layers, analysis.anchors, analysis.warnings,
                 config.meshTrace, config.meshAlphaCoverage, MeshResolution.unitScale(config, analysis.source),
-                config.alphaThreshold, RigMeshSeed.layers(config.rigEdits), resolution.partByLayer,
+                config.alphaThreshold, emptyMap<String, Any>(), resolution.partByLayer,
                 analysis.layers.map { meshSettings(it, config).first })
             return stages.get("framed analysis", 64, key) {
                 framedAnalysis(analysis, config, meshCache, resolution)
@@ -64,15 +64,14 @@ internal object RigSourceMeasurements {
 		resolution: PrimitiveResolution,
 	): List<ClassifiedLayer> {
 		val unitScale = MeshResolution.unitScale(config, analysis.source)
-		val seeds = RigMeshSeed.layers(config.rigEdits)
 		// Generate the layers' meshes side by side first; the footprints below, and the mesh stage, read them cached.
 		meshCache?.prefetch(layers.mapNotNull { layer ->
-			if (layer.source.id.raw in seeds || resolution.partByLayer[layer.source.id.raw] != null || layer.opaquePixels <= 0 ||
+			if (resolution.partByLayer[layer.source.id.raw] != null || layer.opaquePixels <= 0 ||
 				layer.semantic.tag in setOf(SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)) null
 			else MeshResolution.input(layer.source, config.meshTrace, unitScale, config.alphaCoverageFor(layer.source.id.raw)) to meshSettings(layer, config).first
 		}, config.alphaThreshold)
 		return layers.map { layer ->
-			val pinned = resolution.partByLayer[layer.source.id.raw] ?: seeds[layer.source.id.raw]
+			val pinned = resolution.partByLayer[layer.source.id.raw]
 			val footprint = (if (pinned != null) pinnedFootprint(pinned) else meshFootprint(layer, config, meshCache, unitScale, layers.size)) ?: return@map layer
 			layer.copy(
 				bounds = footprint.bounds,
@@ -192,10 +191,10 @@ internal object RigSourceMeasurements {
 		val edgeWidth = override?.edgeWidth ?: base.edgeWidth
 		// Fitted lids bend the lashes, white and closed line along their length into arcs; keep defaults
 		// independent of generateDeformers / meshOnly so source capture and native builds share identical topology.
-		val fittedLid = config.recipe.base("eye") === io.github.psd2live.document.RigModules.EYE_FITTED &&
+		val fittedLid = config.recipe.base("eye") === io.github.psd2live.document.settings.RigModules.EYE_FITTED &&
 			layer.semantic.tag in setOf(SemanticTag.EYELASH, SemanticTag.EYEWHITE, SemanticTag.EYE_CLOSE) ||
-			config.recipe.base("brow") === io.github.psd2live.document.RigModules.BROW_FITTED && layer.semantic.tag == SemanticTag.EYEBROW ||
-			config.recipe.base("mouth") === io.github.psd2live.document.RigModules.MOUTH_FITTED &&
+			config.recipe.base("brow") === io.github.psd2live.document.settings.RigModules.BROW_FITTED && layer.semantic.tag == SemanticTag.EYEBROW ||
+			config.recipe.base("mouth") === io.github.psd2live.document.settings.RigModules.MOUTH_FITTED &&
 				layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN, SemanticTag.MOUTH_CLOSE, SemanticTag.TONGUE, SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)
 		val defaultSpacing = if (fittedLid) max(4f, base.maxEdgeDistance / 1.5f) else base.maxEdgeDistance
 		val defaultInterior = if (fittedLid) max(20f, base.interiorDensity / 2f) else base.interiorDensity

@@ -71,8 +71,9 @@ class HitAreaScenario {
 		expect("hidden dropped", visibleNames == listOf("Head", "Torso")) { "visible HitAreas $visibleNames" }
 		expect("hidden loss", losses.any { it.getValue("object").jsonPrimitive.content == skirt && it.getValue("handling").jsonPrimitive.content == "dropped" }) { "losses $losses" }
 		val cmo3 = Files.readAllBytes(export("cmo3").single { it.toString().endsWith(".cmo3") })
-		val (_, replaced) = io.github.psd2live.core.Cmo3ModelImport.prepare(cmo3, io.github.psd2live.core.Cmo3ImportMode.REPLACE, now.model, now.model.config)
-		expect("cmo3 replace", replaced.rigEdits.hitAreas == areas()) { "replacement lost hit areas" }
+		val lazyImport = io.github.psd2live.core.import.Cmo3ModelImport.prepareLazyScene(cmo3, config = now.model.config)
+		expect("cmo3 lazy import", lazyImport.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL &&
+			lazyImport.scene.meshes.any { it.id == face }) { "lazy cmo3 import lost face mesh" }
 
 		// Split carries mesh into area; layer deletion removes it cleanly.
 		edit("split top", "source_split_polygon", req("layer_id" to "top", "names" to listOf("TopL", "TopR"),

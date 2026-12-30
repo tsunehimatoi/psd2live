@@ -4,6 +4,9 @@ import io.github.psd2live.document.*
 import io.github.psd2live.document.interior.*
 import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.*
+import io.github.psd2live.core.scene.SceneCommandApplier
+import io.github.psd2live.core.scene.SceneStateMapper
+import io.github.psd2live.document.asset.AssetPool
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.project.*
 import java.nio.file.Path
@@ -222,17 +225,16 @@ class NativeInteriorEffectTest {
 		val base = p.authored.rig
 		val target = base.puppet.drawables.first { it.mesh != null }.id.raw
 		val generated = NativeInteriorAuthoring.put(p, RigEditOverlay(), request(target))
-		val checkpoint =
-			RigCheckpoint.encode(AuthoredRig(base, emptyList()), "native-interior-test")
+		val baseScene = SceneStateMapper.fromRig(base, p.analysis.source, AssetPool.Empty, p.atlas)
 		val before =
 			WorkspaceDocument(
 				p.analysis.source as WorkspaceSourceArt,
 				emptyMap(),
-				emptySet(),
 				emptyMap(),
 				emptyMap(),
-				RigEditOverlay(authoringJournal = listOf(checkpoint)),
-			)
+				RigEditOverlay.Empty,
+				scene = baseScene,
+			).withIngestedAssets()
 		val after =
 			before.copy(
 				rigEdits = before.rigEdits.copy(interiorEffects = generated.interiorEffects)
@@ -266,7 +268,7 @@ class NativeInteriorEffectTest {
 			assertTrue(
 				opened.history.selectionAt(first).snapshot.rigEdits.interiorEffects.isEmpty()
 			)
-			val restored = loaded.rigEdits.applyTo(base.puppet)
+			val restored = DocumentGenerators.generate(base.puppet, loaded.rigEdits)
 			assertTrue(restored.drawables.single { it.id.raw == target }.blendShapes.isNotEmpty())
 			val groups =
 				PhysicsCatalog.active(
@@ -331,7 +333,7 @@ class NativeInteriorEffectTest {
 		val effect = overlay.interiorEffects.single()
 		val plain = InteriorLifecycle.delete(p, overlay, "mesh:${d.id.raw}")
 		assertTrue(plain.interiorEffects.isEmpty())
-		val cleared = plain.applyTo(p.baseRig.puppet)
+		val cleared = DocumentGenerators.generate(p.baseRig.puppet, plain)
 		assertTrue(effect.parameterIds.none { id -> cleared.parameters.any { it.id.raw == id } })
 		val kept = effect.generated.first().id
 		val custom =
@@ -350,13 +352,8 @@ class NativeInteriorEffectTest {
 		val removed = InteriorLifecycle.delete(p, shared, d.id.raw)
 		assertEquals(listOf(custom), removed.physicsEdits)
 		assertTrue(removed.disabledPhysicsIds.isEmpty())
-		val replayed = removed.applyTo(p.baseRig.puppet)
-		assertTrue(replayed.parameters.any { it.id.raw == kept })
-		assertTrue(replayed.parameters.any { it.id == base.parameters.first().id })
-		assertTrue(
-			removed.authoringJournal.isNotEmpty(),
-			"external references must be adopted into the replayable authored rig",
-		)
+		val generated = DocumentGenerators.generate(p.baseRig.puppet, shared)
+		assertTrue(kept in InteriorLifecycle.referenced(generated, shared.physicsEdits, shared))
 		assertEquals(shared, shared.copy(), "deletion must not mutate its input")
 	}
 
@@ -521,172 +518,137 @@ class NativeInteriorEffectTest {
 			put("partner_id", shared.raw)
 			put("linked", true)
 		}
-		for (journal in listOf(false, true)) {
-			val paired =
-				if (journal)
-					overlay.copy(
-						authoringJournal =
-							listOf(
-								buildJsonObject {
-									put("op", "structure")
-									put("edits", JsonArray(listOf(link)))
-								}
-							)
-					)
-				else overlay.copy(structureEdits = listOf(link))
-			val shown = paired.applyTo(p.baseRig.puppet)
-			assertTrue(
-				shown.parameterLinks.any { it.horizontal == privateInput && it.vertical == shared }
-			)
-			val deleted = InteriorLifecycle.delete(p, paired, d.id.raw)
-			val restored = deleted.applyTo(p.baseRig.puppet)
-			assertTrue(restored.parameters.any { it.id == shared })
-			assertTrue(
-				restored.parameters.any { it.id == privateInput },
-				"journal=$journal: a user-paired input must be retained",
-			)
-			assertTrue(
-				restored.parameterLinks.any {
-					it.horizontal == privateInput && it.vertical == shared
-				},
-				"journal=$journal: deferred pairing must survive removal",
-			)
-			val unlink = buildJsonObject {
-				put("op", "structure")
-				put(
-					"edits",
-					JsonArray(listOf(JsonObject(link + ("linked" to JsonPrimitive(false))))),
-				)
-			}
-			val unlinked =
-				deleted
-					.copy(authoringJournal = deleted.authoringJournal + unlink)
-					.applyTo(p.baseRig.puppet)
-			assertTrue(
-				unlinked.parameterLinks.none {
-					it.horizontal == privateInput && it.vertical == shared
-				},
-				"new unlink must run after the retained pairing",
-			)
-			val authored = deleted.authored(p.baseRig.puppet)
-			val checkpoint =
-				RigCheckpoint.encode(
-					AuthoredRig(p.baseRig.copy(puppet = authored), emptyList()),
-					"retained-panel-test",
-				)
-			val checkpointed =
-				deleted.copy(authoringJournal = deleted.authoringJournal + checkpoint)
-			val unlinkedAfterCheckpoint =
-				checkpointed
-					.copy(authoringJournal = checkpointed.authoringJournal + unlink)
-					.applyTo(p.baseRig.puppet)
-			assertTrue(
-				unlinkedAfterCheckpoint.parameterLinks.none {
-					it.horizontal == privateInput && it.vertical == shared
-				}
-			)
-			val remove = buildJsonObject {
-				put("op", "structure")
-				put(
-					"edits",
-					JsonArray(
-						listOf(
-							buildJsonObject {
-								put("action", "delete")
-								put("kind", "parameter")
-								put("id", privateInput.raw)
-							}
-						)
-					),
-				)
-			}
-			val originalDefinition = effect.rigSources.first()
-			val recreate = buildJsonObject {
-				put("op", "structure")
-				put(
-					"edits",
-					JsonArray(
-						listOf(
-							buildJsonObject {
-								put("action", "create")
-								put("kind", "parameter")
-								put("id", privateInput.raw)
-								put("name", "New user input")
-								put("min", originalDefinition.min)
-								put("max", originalDefinition.max)
-								put("default", originalDefinition.default)
-								put("parameter_kind", originalDefinition.kind.name)
-							}
-						)
-					),
-				)
-			}
-			val recreated =
-				checkpointed
-					.copy(authoringJournal = checkpointed.authoringJournal + remove + recreate)
-					.applyTo(p.baseRig.puppet)
-			assertEquals(
-				"New user input",
-				recreated.parameters.single { it.id == privateInput }.name,
-			)
-			assertTrue(
-				recreated.parameterLinks.none {
-					it.horizontal == privateInput || it.vertical == privateInput
-				},
-				"a deleted parameter lifetime must not resurrect its old pairing",
-			)
+		val linkCmd = buildJsonObject {
+			put("op", "structure")
+			put("edits", JsonArray(listOf(link)))
+		}
+		val generatedWithEffect = DocumentGenerators.generate(p.baseRig.puppet, overlay)
+		val shown = SceneCommandApplier.apply(generatedWithEffect, linkCmd)
+		assertTrue(
+			shown.parameterLinks.any { it.horizontal == privateInput && it.vertical == shared }
+		)
+		// A disabled effect still preserves a user-paired parameter during export hygiene.
+		val disabledOverlay = overlay.copy(interiorEffects = listOf(effect.enabled(false)))
+		val exported = InteriorLifecycle.exportModel(shown, disabledOverlay, emptyList())
+		assertTrue(exported.parameters.any { it.id == shared })
+		assertTrue(
+			exported.parameters.any { it.id == privateInput },
+			"a user-paired input must be retained",
+		)
+		assertTrue(
+			exported.parameterLinks.any {
+				it.horizontal == privateInput && it.vertical == shared
+			},
+			"pairing must survive disabling/export hygiene",
+		)
 
-			val beforeDocument =
-				WorkspaceDocument(
-					p.analysis.source as WorkspaceSourceArt,
-					emptyMap(),
-					emptySet(),
-					emptyMap(),
-					emptyMap(),
-					paired,
-				)
-			val afterDocument = beforeDocument.copy(rigEdits = deleted)
-			val beforeRevision = WorkspaceRevisions.of(beforeDocument)
-			val history = WorkspaceHistoryTree(beforeDocument, beforeRevision, beforeRevision)
-			val beforeNode = history.head().node.id
-			val afterRevision = WorkspaceRevisions.of(afterDocument)
-			history.commit(
-				beforeNode,
-				afterDocument,
-				afterRevision,
-				afterRevision,
-				"Delete interior",
-				"user",
+		val unlinkCmd = buildJsonObject {
+			put("op", "structure")
+			put(
+				"edits",
+				JsonArray(listOf(JsonObject(link + ("linked" to JsonPrimitive(false))))),
 			)
-			val store = WorkspaceStore(directory.resolve("paired-store-$journal"))
-			store.persistHistory("paired", history.state())
-			val archive = directory.resolve("paired-$journal.psd2live")
-			ProjectRepository(writeHeadCache = false)
-				.save(
-					ProjectSaveCapture(
-						"paired",
-						history.state(),
-						JsonObject(emptyMap()),
-						null,
-						store,
-					),
-					archive,
-				)
-			ProjectRepository(writeHeadCache = false).open(archive).use { opened ->
-				val loaded = opened.history.head().snapshot
-				assertEquals(afterRevision, WorkspaceRevisions.of(loaded))
-				assertEquals(
-					restored.parameterLinks,
-					loaded.rigEdits.applyTo(p.baseRig.puppet).parameterLinks,
-				)
-				val undone =
-					opened.history
-						.selectionAt(beforeNode)
-						.snapshot
-						.rigEdits
-						.applyTo(p.baseRig.puppet)
-				assertEquals(shown.parameterLinks, undone.parameterLinks)
-			}
+		}
+		val unlinked = SceneCommandApplier.apply(shown, unlinkCmd)
+		assertTrue(
+			unlinked.parameterLinks.none {
+				it.horizontal == privateInput && it.vertical == shared
+			},
+			"unlink must clear the pairing",
+		)
+
+		val removeCmd = buildJsonObject {
+			put("op", "structure")
+			put(
+				"edits",
+				JsonArray(
+					listOf(
+						buildJsonObject {
+							put("action", "delete")
+							put("kind", "parameter")
+							put("id", privateInput.raw)
+						}
+					)
+				),
+			)
+		}
+		val originalDefinition = effect.rigSources.first()
+		val recreateCmd = buildJsonObject {
+			put("op", "structure")
+			put(
+				"edits",
+				JsonArray(
+					listOf(
+						buildJsonObject {
+							put("action", "create")
+							put("kind", "parameter")
+							put("id", privateInput.raw)
+							put("name", "New user input")
+							put("min", originalDefinition.min)
+							put("max", originalDefinition.max)
+							put("default", originalDefinition.default)
+							put("parameter_kind", originalDefinition.kind.name)
+						}
+					)
+				),
+			)
+		}
+		val recreated = SceneCommandApplier.compile(shown, JsonArray(listOf(removeCmd, recreateCmd))).first
+		assertEquals(
+			"New user input",
+			recreated.parameters.single { it.id == privateInput }.name,
+		)
+		assertTrue(
+			recreated.parameterLinks.none {
+				it.horizontal == privateInput || it.vertical == privateInput
+			},
+			"a deleted parameter lifetime must not resurrect its old pairing",
+		)
+
+		val deleted = InteriorLifecycle.delete(p, overlay, d.id.raw)
+		val beforeScene = SceneStateMapper.fromRig(p.baseRig.copy(puppet = shown), p.analysis.source, AssetPool.Empty, p.atlas)
+		val afterScene = SceneStateMapper.fromRig(p.baseRig.copy(puppet = unlinked), p.analysis.source, AssetPool.Empty, p.atlas)
+		val beforeDocument =
+			WorkspaceDocument(
+				p.analysis.source as WorkspaceSourceArt,
+				emptyMap(),
+				emptyMap(),
+				emptyMap(),
+				overlay,
+				scene = beforeScene,
+			).withIngestedAssets()
+		val afterDocument = beforeDocument.copy(rigEdits = deleted, scene = afterScene)
+		val beforeRevision = WorkspaceRevisions.of(beforeDocument)
+		val history = WorkspaceHistoryTree(beforeDocument, beforeRevision, beforeRevision)
+		val beforeNode = history.head().node.id
+		val afterRevision = WorkspaceRevisions.of(afterDocument)
+		history.commit(
+			beforeNode,
+			afterDocument,
+			afterRevision,
+			afterRevision,
+			"Delete interior",
+			"user",
+		)
+		val store = WorkspaceStore(directory.resolve("paired-store"))
+		store.persistHistory("paired", history.state())
+		val archive = directory.resolve("paired.psd2live")
+		ProjectRepository(writeHeadCache = false)
+			.save(
+				ProjectSaveCapture(
+					"paired",
+					history.state(),
+					JsonObject(emptyMap()),
+					null,
+					store,
+				),
+				archive,
+			)
+		ProjectRepository(writeHeadCache = false).open(archive).use { opened ->
+			val loaded = opened.history.head().snapshot
+			assertEquals(afterRevision, WorkspaceRevisions.of(loaded))
+			assertTrue(loaded.rigEdits.interiorEffects.isEmpty())
+			assertTrue(opened.history.selectionAt(beforeNode).snapshot.rigEdits.interiorEffects.isNotEmpty())
 		}
 	}
 }

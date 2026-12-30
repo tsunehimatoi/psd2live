@@ -2,9 +2,9 @@ package io.github.psd2live.application.assetbridge
 
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceDocumentPort
-import io.github.psd2live.application.WorkspaceImageFit
-import io.github.psd2live.application.WorkspaceTextureEdit
-import io.github.psd2live.application.WorkspaceTextureImage
+import io.github.psd2live.application.atlas.WorkspaceImageFit
+import io.github.psd2live.application.atlas.WorkspaceTextureEdit
+import io.github.psd2live.application.atlas.WorkspaceTextureImage
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.WorkspaceMutationResult

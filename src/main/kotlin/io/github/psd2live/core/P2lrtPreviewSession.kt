@@ -103,6 +103,10 @@ class P2lrtPreviewSession(
 		/** The rig's default values, reset per frame without allocating. */
 		var values = FloatArray(0)
 		var currentValues = FloatArray(0)
+		var lastInputValues = FloatArray(0)
+		var lastInputValid = false
+		var lastCurrentValues = FloatArray(0)
+		var lastCurrentValid = false
 		/** `parameterIds` by raw id and preallocated `ParameterId` keys, built once per rig instead of on every frame. */
 		var parameterIndex: Map<String, Int>? = null
 		var parameterIdObjects: Array<ParameterId>? = null
@@ -121,6 +125,8 @@ class P2lrtPreviewSession(
 			val old = owner
 			owner = next
 			generation = next.generation
+			lastInputValid = false
+			lastCurrentValid = false
 			old.release()
 			return true
 		}
@@ -285,7 +291,7 @@ class P2lrtPreviewSession(
 		previous: Loaded?,
 		simulations: Boolean,
 	): Loaded {
-		val bytes = P2lrt.write(RigIrCompiler.compile(model, simulations = simulations))
+		val bytes = P2lrt.write(RigIrCompiler.compile(model, simulations = simulations, includeTexturePngs = false))
 		val digest = sha256Bytes(bytes)
 		val pages = model.atlas.pages.map { it.image }
 		val reused = previous?.shared?.takeIf { it.digest.contentEquals(digest) && it.retain() }
@@ -596,6 +602,8 @@ class P2lrtPreviewSession(
 			for (i in idObjects.indices) built[idObjects[i]] = currentValues[i]
 			view.lastFeatures = features
 			view.lastPoseOverrides = null
+			view.lastInputValid = false
+			view.lastCurrentValid = false
 			view.lastOutputParameters = built
 			val snapshot = view.interactive.captureSnapshot(rig)
 			return Triple(built, features, snapshot)
@@ -605,19 +613,21 @@ class P2lrtPreviewSession(
 			rig.behaviors(0)
 			view.behaviorFlags = 0
 		}
-		val reuseEvaluatedPose = (features and SIM) == 0 &&
-			view.evalStamp > 0L &&
-			view.lastFeatures == features &&
-			view.lastPoseOverrides == request.parameterOverrides &&
-			view.lastOutputParameters != null
-		if (reuseEvaluatedPose) {
-			return Triple(checkNotNull(view.lastOutputParameters), features, null)
-		}
 		val defaults = rig.defaults
 		val values = if (view.values.size != defaults.size) defaults.copyOf().also { view.values = it }
 		else view.values.also { System.arraycopy(defaults, 0, it, 0, defaults.size) }
 		val index = view.parameterIndex ?: rig.parameterIds.withIndex().associate { it.value to it.index }.also { view.parameterIndex = it }
 		for ((id, value) in request.parameterOverrides) index[id.raw]?.let { values[it] = value }
+		val sameInput = (features and SIM) == 0 &&
+			view.evalStamp > 0L &&
+			view.lastFeatures == features &&
+			view.lastInputValid &&
+			view.lastInputValues.size == values.size &&
+			java.util.Arrays.equals(view.lastInputValues, values) &&
+			view.lastOutputParameters != null
+		if (sameInput) {
+			return Triple(checkNotNull(view.lastOutputParameters), features, null)
+		}
 		rig.values = values
 		if (features and SIM != 0) {
 			val elapsed = if (view.lastFrameNanos == 0L) 0f else ((request.frameTimeNanos - view.lastFrameNanos) / 1e9f).coerceIn(0f, 0.1f)
@@ -629,11 +639,25 @@ class P2lrtPreviewSession(
 		view.evalStamp++
 		val currentValues = if (view.currentValues.size != idObjects.size) FloatArray(idObjects.size).also { view.currentValues = it } else view.currentValues
 		rig.copyCurrentInto(currentValues)
-		val built = HashMap<ParameterId, Float>(idObjects.size * 2)
-		for (i in idObjects.indices) built[idObjects[i]] = currentValues[i]
+		if (view.lastInputValues.size != values.size) view.lastInputValues = FloatArray(values.size)
+		System.arraycopy(values, 0, view.lastInputValues, 0, values.size)
+		view.lastInputValid = true
 		view.lastFeatures = features
-		view.lastPoseOverrides = if (request.parameterOverrides.isEmpty()) emptyMap() else LinkedHashMap(request.parameterOverrides)
-		view.lastOutputParameters = built
+		val sameOutput = view.lastCurrentValid &&
+			view.lastCurrentValues.size == currentValues.size &&
+			java.util.Arrays.equals(view.lastCurrentValues, currentValues) &&
+			view.lastOutputParameters != null
+		val built = if (sameOutput) {
+			checkNotNull(view.lastOutputParameters)
+		} else {
+			if (view.lastCurrentValues.size != currentValues.size) view.lastCurrentValues = FloatArray(currentValues.size)
+			System.arraycopy(currentValues, 0, view.lastCurrentValues, 0, currentValues.size)
+			view.lastCurrentValid = true
+			val map = HashMap<ParameterId, Float>(idObjects.size * 2)
+			for (i in idObjects.indices) map[idObjects[i]] = currentValues[i]
+			view.lastOutputParameters = map
+			map
+		}
 		return Triple(built, features, null)
 	}
 

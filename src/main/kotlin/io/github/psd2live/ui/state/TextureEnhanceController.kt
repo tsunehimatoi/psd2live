@@ -1,7 +1,7 @@
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceDocumentPort
-import io.github.psd2live.application.WorkspaceImageFit
+import io.github.psd2live.application.atlas.WorkspaceImageFit
 import io.github.psd2live.application.WorkspaceLayoutState
 import io.github.psd2live.application.assetbridge.AlphaHandlingMode
 import io.github.psd2live.application.assetbridge.AssetBridgeCache
@@ -1143,9 +1143,10 @@ internal class TextureEnhanceController(
 				layout = state.layout,
 				layers = source.layers,
 				pendingLayerIds = state.layout.generation.pendingLayerIds,
-				deletedLayerIds = state.deletedLayerIds,
 				canvasWidth = source.widthPx,
 				canvasHeight = source.heightPx,
+				assets = state.assets,
+				layerAssetIds = state.layerAssetIds,
 			)
 			val semanticTags = state.layerOverrides.mapValues { (_, ov) ->
 				buildSet {

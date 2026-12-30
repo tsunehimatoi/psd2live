@@ -2,16 +2,16 @@ package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceMaterialEdits
-import io.github.psd2live.application.WorkspaceMaterialFiles
-import io.github.psd2live.application.WorkspaceMaterialStaging
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.testing.awaitState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -33,14 +33,15 @@ class ReferenceOpacityTest {
 					vm.attachWorkspace(workspace)
 					workspace.createLayoutProject(32, 32, discardUnsaved = true)
 					val disc = Characters.disc(Files.createDirectories(temp.resolve("mat")), size = 8)
-					val staged = WorkspaceMaterialStaging.stage(WorkspaceMaterialFiles.read(listOf(disc)))
 					workspace.applyDocumentEdits(
 						workspace.snapshot().state,
 						"Add material",
-						listOf(WorkspaceDocumentOperation(WorkspaceMaterialEdits.ADD, buildJsonObject { put("staging", staged) })),
+						listOf(WorkspaceDocumentOperation(WorkspaceMaterialEdits.ADD, buildJsonObject {
+							putJsonArray("paths") { add(disc.toAbsolutePath().toString()) }
+						})),
 						MutationAuthor.USER,
 					)
-					val material = vm.state.value.layout.materials.items.first().id
+					val material = vm.state.value.assets.userAssets().first().id.raw
 					workspace.applyDocumentEdits(
 						workspace.snapshot().state,
 						"Reference",

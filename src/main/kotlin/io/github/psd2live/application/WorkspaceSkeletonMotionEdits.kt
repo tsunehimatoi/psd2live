@@ -12,7 +12,7 @@ import io.github.psd2live.algorithms.motion.MotionKey
 import io.github.psd2live.core.MotionKeyEdits
 import io.github.psd2live.core.MotionKeyRef
 import io.github.psd2live.core.MotionPresets
-import io.github.psd2live.document.MotionPresetSettings
+import io.github.psd2live.document.settings.MotionPresetSettings
 import io.github.psd2live.document.SkeletonBone
 import io.github.psd2live.core.SkeletonDraftEdits
 import io.github.psd2live.document.SkeletonSpec
@@ -290,4 +290,104 @@ internal object WorkspaceSkeletonMotionEdits {
     }
 
     private fun JsonObject.requiredText(key: String): String = getValue(key).jsonPrimitive.content
+}
+
+/** Pure JSON schema & intent decoder for immediate-mode `skeleton_patch` operations (no session wall). */
+internal object WorkspaceSkeletonPatchCodec {
+    private val s = WorkspaceResultSchema
+    private val bones = s.array(s.handle(), 1, SkeletonDraftEdits.MAX_BONES)
+    private fun intent(kind: String, fields: Map<String, JsonObject> = emptyMap(), required: Set<String> = fields.keys) =
+        s.obj(fields + ("kind" to s.constant(kind)), required + "kind")
+    private val transferFields = mapOf(
+        "source_id" to s.handle(),
+        "target_id" to s.handle(),
+        "mode" to s.choices(*io.github.psd2live.core.SkeletonWeightTransferMode.entries.map { it.name }.toTypedArray()),
+        "tolerance" to s.number(0, 4096),
+        "mirror" to s.boolean(),
+        "mapping" to s.dictionary(s.handle()),
+    )
+    val intents = s.union(
+        listOf(
+            intent("transform", mapOf("bone_ids" to bones, "dx" to s.number(), "dy" to s.number(), "degrees" to s.number(-3600, 3600),
+                "scale" to buildJsonObject { put("type", "number"); put("exclusiveMinimum", 0); put("maximum", 1000) },
+                "descendants" to s.boolean(), "symmetric" to s.boolean()), setOf("bone_ids")),
+            intent("move_joint", mapOf("bone_id" to s.handle(), "end" to s.choices("head", "tail"), "point" to s.vector(2),
+                "symmetric" to s.boolean()), setOf("bone_id", "end", "point")),
+            intent("duplicate", mapOf("bone_ids" to bones, "descendants" to s.boolean(), "transfer_bindings" to s.boolean(),
+                "mirror" to s.boolean(), "suffix" to s.string()), setOf("bone_ids")),
+            intent("subdivide", mapOf("bone_id" to s.handle(), "segments" to s.integer(2, 16))),
+            intent("dissolve", mapOf("bone_id" to s.handle())),
+            intent("chain", mapOf("role" to s.choices(io.github.psd2live.document.BoneRole.TAIL.name, io.github.psd2live.document.BoneRole.WING.name), "enabled" to s.boolean())),
+            intent("create_bone", mapOf("head" to s.vector(2), "tail" to s.vector(2), "parent_id" to s.handle()), setOf("head", "tail")),
+            intent("remove_bone", mapOf("bone_id" to s.handle())),
+            intent("rename", mapOf("bone_id" to s.handle(), "name" to s.handle())),
+            intent("parent", mapOf("bone_id" to s.handle(), "parent_id" to s.handle(), "connect" to s.boolean()), setOf("bone_id")),
+            intent("blend_width", mapOf("bone_id" to s.handle(), "width" to s.number(0)), setOf("bone_id")),
+            intent("flex", mapOf("bone_ids" to bones, "enabled" to s.boolean())),
+            intent("straighten", mapOf("bone_id" to s.handle(), "enabled" to s.boolean(), "pose_name" to s.string()), setOf("bone_id")),
+            intent("limits", mapOf("bone_id" to s.handle(), "min" to s.number(-180, 0), "max" to s.number(0, 180))),
+            intent("ik", mapOf("bone_id" to s.handle(), "settings" to s.obj(mapOf("chainLength" to s.integer(1, 32),
+                "iterations" to s.integer(1, 256), "tolerancePx" to s.number(0.001, 10), "bendDirection" to s.integer(-1, 1)), emptySet()))),
+            intent("bind", mapOf("drawable_ids" to JsonObject(s.array(s.handle(), 1, 256) + ("uniqueItems" to JsonPrimitive(true))),
+                "bone_id" to s.handle()), setOf("drawable_ids")),
+            intent("symmetry_axis", mapOf("x" to s.number())),
+            intent("enabled", mapOf("enabled" to s.boolean())),
+            intent("paint_weights", mapOf("drawable_id" to s.handle(), "bone_id" to s.handle(), "points" to s.array(s.vector(2), 1, 512),
+                "radius" to buildJsonObject { put("type", "number"); put("exclusiveMinimum", 0); put("maximum", 4096) },
+                "strength" to s.number(0, 1), "mode" to s.choices(*io.github.psd2live.core.SkeletonWeightBrushMode.entries.map { it.name }.toTypedArray()),
+                "replace_value" to s.number(0, 1)), setOf("drawable_id", "bone_id", "points", "radius", "strength", "mode")),
+            intent("cleanup_weights", mapOf("drawable_id" to s.handle(), "influences" to s.integer(1, 2), "cutoff" to s.number(0, 1)), setOf("drawable_id")),
+            intent("clear_weights", mapOf("drawable_id" to s.handle())),
+            intent("transfer_weights", transferFields, setOf("source_id", "target_id", "mode")),
+        ),
+    )
+
+    fun parse(input: JsonObject): io.github.psd2live.core.SkeletonDraftIntent {
+        fun text(key: String) = input.getValue(key).jsonPrimitive.content
+        fun bool(key: String) = input[key]?.jsonPrimitive?.boolean ?: false
+        fun number(key: String) = input.getValue(key).jsonPrimitive.float
+        fun point(key: String) = input.getValue(key).jsonArray.let { it[0].jsonPrimitive.float to it[1].jsonPrimitive.float }
+        fun ids(key: String) = input.getValue(key).jsonArray.mapTo(linkedSetOf()) { it.jsonPrimitive.content }
+        return when (val kind = text("kind")) {
+            "transform" -> io.github.psd2live.core.SkeletonDraftIntent.Transform(ids("bone_ids"), input["dx"]?.jsonPrimitive?.float ?: 0f,
+                input["dy"]?.jsonPrimitive?.float ?: 0f, input["degrees"]?.jsonPrimitive?.float ?: 0f,
+                input["scale"]?.jsonPrimitive?.float ?: 1f, bool("descendants"), bool("symmetric"))
+            "move_joint" -> point("point").let { (x, y) ->
+                io.github.psd2live.core.SkeletonDraftIntent.MoveJoint(text("bone_id"), BoneEnd.valueOf(text("end").uppercase()), x, y, bool("symmetric"))
+            }
+            "duplicate" -> io.github.psd2live.core.SkeletonDraftIntent.Duplicate(ids("bone_ids"), bool("descendants"), bool("transfer_bindings"), bool("mirror"),
+                input["suffix"]?.jsonPrimitive?.content)
+            "subdivide" -> io.github.psd2live.core.SkeletonDraftIntent.Subdivide(text("bone_id"), input.getValue("segments").jsonPrimitive.int)
+            "dissolve" -> io.github.psd2live.core.SkeletonDraftIntent.Dissolve(text("bone_id"))
+            "chain" -> io.github.psd2live.core.SkeletonDraftIntent.OptionalChain(io.github.psd2live.document.BoneRole.valueOf(text("role")), bool("enabled"))
+            "create_bone" -> point("head").let { (hx, hy) -> point("tail").let { (tx, ty) ->
+                io.github.psd2live.core.SkeletonDraftIntent.CreateBone(hx, hy, tx, ty, input["parent_id"]?.jsonPrimitive?.content)
+            } }
+            "remove_bone" -> io.github.psd2live.core.SkeletonDraftIntent.RemoveBone(text("bone_id"))
+            "rename" -> io.github.psd2live.core.SkeletonDraftIntent.Rename(text("bone_id"), text("name"))
+            "parent" -> io.github.psd2live.core.SkeletonDraftIntent.Parent(text("bone_id"), input["parent_id"]?.jsonPrimitive?.content, bool("connect"))
+            "blend_width" -> io.github.psd2live.core.SkeletonDraftIntent.BlendWidth(text("bone_id"), input["width"]?.jsonPrimitive?.float)
+            "flex" -> io.github.psd2live.core.SkeletonDraftIntent.Flex(ids("bone_ids"), bool("enabled"))
+            "straighten" -> io.github.psd2live.core.SkeletonDraftIntent.Straighten(text("bone_id"), input["enabled"]?.jsonPrimitive?.boolean ?: true,
+                input["pose_name"]?.jsonPrimitive?.content)
+            "limits" -> io.github.psd2live.core.SkeletonDraftIntent.Limits(text("bone_id"), number("min"), number("max"))
+            "ik" -> io.github.psd2live.core.SkeletonDraftIntent.Ik(text("bone_id"), io.github.psd2live.document.SkeletonIkSettings.fromJson(input.getValue("settings").jsonObject))
+            "bind" -> io.github.psd2live.core.SkeletonDraftIntent.Bind(ids("drawable_ids"), input["bone_id"]?.jsonPrimitive?.content)
+            "symmetry_axis" -> io.github.psd2live.core.SkeletonDraftIntent.SymmetryAxis(number("x"))
+            "enabled" -> io.github.psd2live.core.SkeletonDraftIntent.Enabled(bool("enabled"))
+            "paint_weights" -> io.github.psd2live.core.SkeletonDraftIntent.PaintWeights(text("drawable_id"), text("bone_id"),
+                input.getValue("points").jsonArray.map { p -> p.jsonArray.let { it[0].jsonPrimitive.float to it[1].jsonPrimitive.float } },
+                number("radius"), number("strength"), io.github.psd2live.core.SkeletonWeightBrushMode.valueOf(text("mode")),
+                input["replace_value"]?.jsonPrimitive?.float ?: 1f)
+            "cleanup_weights" -> io.github.psd2live.core.SkeletonDraftIntent.CleanupWeights(text("drawable_id"), input["influences"]?.jsonPrimitive?.int ?: 2,
+                input["cutoff"]?.jsonPrimitive?.float ?: 0.001f)
+            "clear_weights" -> io.github.psd2live.core.SkeletonDraftIntent.ClearWeights(text("drawable_id"))
+            "transfer_weights" -> io.github.psd2live.core.SkeletonDraftIntent.TransferWeights(
+                text("source_id"), text("target_id"), io.github.psd2live.core.SkeletonWeightTransferMode.valueOf(text("mode")),
+                input["tolerance"]?.jsonPrimitive?.float ?: 10f, bool("mirror"),
+                input["mapping"]?.jsonObject.orEmpty().mapValues { it.value.jsonPrimitive.content },
+            )
+            else -> throw IllegalArgumentException("Unknown skeleton patch edit: $kind")
+        }
+    }
 }

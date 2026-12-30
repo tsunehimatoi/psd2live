@@ -189,14 +189,11 @@ internal class MaterialController(
 		val workspace = documentPort()?.takeUnless { fieldsOpen() } ?: return
 		val port: io.github.psd2live.application.WorkspaceDocumentPort = workspace
 		setStatus(tr("materials.importing", files.size))
+		val absolutePaths = files.map { it.toAbsolutePath().toString() }
 		runWorkspaceCommand(onFinished = {}) { state ->
-			val entries = kotlinx.coroutines.withContext(Dispatchers.IO) {
-				io.github.psd2live.application.WorkspaceMaterialFiles.read(files.map { it.toAbsolutePath() })
-			}
-			val token = io.github.psd2live.application.WorkspaceMaterialStaging.stage(entries)
-			port.applyDocumentEdits(state, tr("materials.imported", entries.size), listOf(io.github.psd2live.application.WorkspaceDocumentOperation(
+			port.applyDocumentEdits(state, tr("materials.imported", absolutePaths.size), listOf(io.github.psd2live.application.WorkspaceDocumentOperation(
 				io.github.psd2live.application.WorkspaceMaterialEdits.ADD, kotlinx.serialization.json.buildJsonObject {
-					put("staging", token); folderId?.let { put("folder_id", it) }
+					put("paths", strings(absolutePaths)); folderId?.let { put("folder_id", it) }
 					if (asReference) put("as_reference", true)
 					if (asReference && under) put("reference_under", true)
 				})), MutationAuthor.USER)
@@ -212,8 +209,11 @@ internal class MaterialController(
 	fun renameMaterial(id: String, name: String) = layoutEdit(tr("materials.renamed"), io.github.psd2live.application.WorkspaceMaterialEdits.RENAME,
 		kotlinx.serialization.json.buildJsonObject { put("id", id); put("name", name) })
 
-	fun deleteMaterials(ids: Collection<String>) = layoutEdit(tr("materials.deleted"), io.github.psd2live.application.WorkspaceMaterialEdits.DELETE,
-		kotlinx.serialization.json.buildJsonObject { put("ids", strings(ids)) })
+	fun deleteMaterials(ids: Collection<String>, cascade: Boolean = false) = layoutEdit(tr("materials.deleted"), io.github.psd2live.application.WorkspaceMaterialEdits.DELETE,
+		kotlinx.serialization.json.buildJsonObject { put("ids", strings(ids)); if (cascade) put("cascade", true) })
+
+	fun purgeUnusedAssets() = layoutEdit(tr("materials.purged"), io.github.psd2live.application.WorkspaceMaterialEdits.PURGE_UNUSED,
+		kotlinx.serialization.json.buildJsonObject { })
 
 	fun tagMaterials(ids: Collection<String>, set: Set<String>) = layoutEdit(tr("materials.tagged"), io.github.psd2live.application.WorkspaceMaterialEdits.TAG,
 		kotlinx.serialization.json.buildJsonObject { put("ids", strings(ids)); put("set", strings(set)) })
@@ -326,7 +326,7 @@ internal class MaterialController(
 		kotlinx.serialization.json.buildJsonObject { put("layer_ids", strings(layerIds)) })
 
 	/** Gives every layer that shows no material one of its own (`material_adopt_layers`). */
-	fun adoptLayerMaterials() = layoutEdit(tr("materials.adopt.action"), io.github.psd2live.application.WorkspaceMaterialEdits.ADOPT,
+	fun adoptLayerAssets() = layoutEdit(tr("materials.adopt.action"), io.github.psd2live.application.WorkspaceMaterialEdits.ADOPT,
 		kotlinx.serialization.json.buildJsonObject { })
 
 	/** Generates the rig, or generates it again: what waits joins it, the user's edits stay. [refresh]: mesh replaced images from their new pixels. */

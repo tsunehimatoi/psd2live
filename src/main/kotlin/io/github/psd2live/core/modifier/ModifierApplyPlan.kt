@@ -52,7 +52,7 @@ internal object ModifierApplyPlan {
                     } ?: run {
                         val op = command["op"]?.jsonPrimitive?.contentOrNull
                         val id = command["id"]?.jsonPrimitive?.contentOrNull
-                        val rawKind = if (op == io.github.psd2live.core.RigBezierJournal.OP) "deformer"
+                        val rawKind = if (op == io.github.psd2live.core.scene.SceneBezierEdits.OP) "deformer"
                         else command["kind"]?.jsonPrimitive?.contentOrNull?.let {
                             when (it) {
                                 "warp", "rotation", "deformer" -> "deformer"

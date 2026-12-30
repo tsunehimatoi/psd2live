@@ -130,10 +130,11 @@ class RuntimeConformanceTool {
 		val top = ys.max(); val bottom = ys.min()
 		val pin = io.github.psd2live.rig.model.VertexGroup("pin", back.id, io.github.psd2live.rig.model.VertexGroupKind.PIN,
 			FloatArray(world.size / 2) { if (world[it * 2 + 1] > top - (top - bottom) * 0.1f) 1f else 0f })
-		val grouped = initial.config.rigEdits.copy(authoringJournal = initial.config.rigEdits.authoringJournal + io.github.psd2live.core.VertexGroupJournal.encode(pin))
-		val withSim = SimAuthoring.put(grouped, grouped.applyTo(initial.baseRig.puppet), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw),
+		val baseWithPin = initial.baseRig.puppet.copy(vertexGroups = initial.baseRig.puppet.vertexGroups + pin)
+		val grouped = initial.config.rigEdits
+		val withSim = SimAuthoring.put(grouped, io.github.psd2live.core.DocumentGenerators.generate(baseWithPin, grouped), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw),
 			inputs = RigSimEdit.defaultInputs(puppet.parameters.mapTo(HashSet()) { it.id.raw }, SimKind.HAIR)))
-		val baked = SimAuthoring.withBake(withSim, "back", SimAuthoring.bake(withSim, initial.baseRig.puppet, "back"))
+		val baked = SimAuthoring.withBake(withSim, "back", SimAuthoring.bake(withSim, baseWithPin, "back"))
 		val preview = PSD2LivePipeline().buildPreview(initial.analysis, initial.config.copy(rigEdits = baked))
 		val ir = RigIrCompiler.compile(preview, simulations = true)
 		require(ir.advanced.simulations.isNotEmpty()) { "The simulation did not export" }

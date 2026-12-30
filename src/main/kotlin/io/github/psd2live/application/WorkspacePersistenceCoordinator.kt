@@ -121,4 +121,16 @@ internal class WorkspacePersistenceCoordinator(dispatcher: CoroutineDispatcher =
         }
         scope.cancel()
     }
+
+    /**
+     * Cancels queued writes and waits briefly for any single in-flight IO write to finish closing
+     * its file handles. Returns immediately when the worker is already idle.
+     */
+    fun cancelAndAwaitIdle(timeoutMs: Long = 2_000L) {
+        cancel()
+        if (worker.isCompleted) return
+        val done = java.util.concurrent.CompletableFuture<Unit>()
+        worker.invokeOnCompletion { done.complete(Unit) }
+        runCatching { done.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+    }
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -25,10 +26,15 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -45,11 +51,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.psd2live.application.asset.AssetUsages
+import io.github.psd2live.document.asset.AssetFolder
+import io.github.psd2live.document.asset.AssetId
+import io.github.psd2live.document.asset.AssetKind
+import io.github.psd2live.document.asset.AssetPixelData
+import io.github.psd2live.document.asset.AssetPixelDigests
+import io.github.psd2live.document.asset.AssetPool
+import io.github.psd2live.document.asset.EncodedPngPixelData
+import io.github.psd2live.document.asset.ImageAsset
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.project.MaterialFolder
-import io.github.psd2live.project.MaterialItem
-import io.github.psd2live.project.MaterialKind
-import io.github.psd2live.project.MaterialLibrary
 import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactTextField
@@ -62,6 +73,8 @@ import io.github.psd2live.ui.components.IconPsd
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.FileDropIntent
 import io.github.psd2live.ui.state.PSD2LiveViewModel
+import io.github.psd2live.ui.state.ShortcutAction
+import io.github.psd2live.ui.state.ShortcutScope
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.utils.NativeFilePicker
@@ -78,24 +91,80 @@ import kotlinx.coroutines.withContext
 import io.github.psd2live.document.art.LayerRaster
 
 /**
- * Thumbnails of materials, made on demand off the UI thread and kept by pixel identity: a library of thousands
- * scrolls without decoding anything twice. Three sizes, by the longest side asked for; a wide clear margin is cut away.
+ * Non-decoding content hash key for [AssetPixelData]: uses `canonicalSha256OrNull` when available,
+ * falls back to `pngSha256` on lazy [EncodedPngPixelData] without decoding PNG bytes on the EDT,
+ * and otherwise uses `sha256` (already eager for [io.github.psd2live.document.asset.DirectRasterPixelData]).
+ */
+internal fun AssetPixelData.lazyContentKey(): String =
+	canonicalSha256OrNull ?: (this as? EncodedPngPixelData)?.pngSha256 ?: sha256
+
+/**
+ * Thumbnails of materials, decoded and downsampled strictly off the UI thread and keyed by
+ * `(assetId, contentSha256, tier)` in a bounded LRU cache (max 128 entries, cleared on project switch/close).
  */
 internal object MaterialThumbnails {
-	private val tiers = intArrayOf(128, 512, 2048)
-	private val cache = object : LinkedHashMap<Pair<Int, Int>, ImageBitmap>(64, 0.75f, true) {
-		override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<Int, Int>, ImageBitmap>?) = size > 512
+	internal const val MAX_ENTRIES = 128
+	private const val MAX_BYTES: Long = 32L * 1024L * 1024L
+	private val tiers = intArrayOf(64, 128, 256, 512)
+
+	internal data class CacheKey(val assetId: String, val contentKey: String, val tier: Int)
+
+	private val cache = LinkedHashMap<CacheKey, ImageBitmap>(64, 0.75f, true)
+	private var cacheBytes: Long = 0L
+
+	private fun putCached(key: CacheKey, bitmap: ImageBitmap) {
+		val cost = bitmap.width.toLong() * bitmap.height.toLong() * 4L
+		synchronized(cache) {
+			cache.remove(key)?.let { old -> cacheBytes -= old.width.toLong() * old.height.toLong() * 4L }
+			cache[key] = bitmap
+			cacheBytes += cost
+			val it = cache.entries.iterator()
+			while ((cache.size > MAX_ENTRIES || cacheBytes > MAX_BYTES) && it.hasNext()) {
+				val eldest = it.next()
+				cacheBytes -= eldest.value.width.toLong() * eldest.value.height.toLong() * 4L
+				it.remove()
+			}
+		}
 	}
 
 	fun tier(px: Int): Int = tiers.firstOrNull { it >= px } ?: tiers.last()
 
-	fun cached(raster: LayerRaster, px: Int): ImageBitmap? = synchronized(cache) { cache[System.identityHashCode(raster.rgba) to tier(px)] }
+	fun size(): Int = synchronized(cache) { cache.size }
+
+	fun clear() = synchronized(cache) { cache.clear(); cacheBytes = 0L }
+
+	fun keyFor(asset: ImageAsset, px: Int): CacheKey =
+		CacheKey(asset.id.raw, asset.pixels.lazyContentKey(), tier(px))
+
+	fun cached(asset: ImageAsset, px: Int): ImageBitmap? =
+		synchronized(cache) { cache[keyFor(asset, px)] }
+
+	private val rasterKeys = java.util.WeakHashMap<ByteArray, String>()
+	private var nextRasterKeyId = 0L
+
+	private fun keyFor(raster: LayerRaster, px: Int): CacheKey {
+		val id = synchronized(rasterKeys) {
+			rasterKeys.getOrPut(raster.rgba) { "r${++nextRasterKeyId}:${raster.width}x${raster.height}" }
+		}
+		return CacheKey("raster", id, tier(px))
+	}
+
+	fun cached(raster: LayerRaster, px: Int): ImageBitmap? {
+		val key = keyFor(raster, px)
+		return synchronized(cache) { cache[key] }
+	}
+
+	fun make(asset: ImageAsset, px: Int): ImageBitmap {
+		val key = keyFor(asset, px)
+		synchronized(cache) { cache[key] }?.let { return it }
+		val raster = asset.raster
+		return scaled(trimmed(raster) ?: raster, key.tier).also { putCached(key, it) }
+	}
 
 	fun make(raster: LayerRaster, px: Int): ImageBitmap {
-		val tier = tier(px)
-		val key = System.identityHashCode(raster.rgba) to tier
+		val key = keyFor(raster, px)
 		synchronized(cache) { cache[key] }?.let { return it }
-		return scaled(trimmed(raster) ?: raster, tier).also { synchronized(cache) { cache[key] = it } }
+		return scaled(trimmed(raster) ?: raster, key.tier).also { putCached(key, it) }
 	}
 
 	private fun scaled(raster: LayerRaster, tier: Int): ImageBitmap {
@@ -141,25 +210,25 @@ internal object MaterialThumbnails {
 	}
 }
 
-/** A material's thumbnail at [px] pixels, a placeholder until it is made. */
+/** A material's thumbnail at [px] pixels, decoded strictly off the EDT with a lightweight placeholder until ready. */
 @Composable
-private fun MaterialThumbnail(raster: LayerRaster, px: Int, modifier: Modifier) {
-	val image by produceState(MaterialThumbnails.cached(raster, px), raster, MaterialThumbnails.tier(px)) {
-		if (value == null) value = withContext(Dispatchers.Default) { MaterialThumbnails.make(raster, px) }
+private fun MaterialThumbnail(asset: ImageAsset, px: Int, modifier: Modifier) {
+	val contentKey = asset.pixels.lazyContentKey()
+	val tier = MaterialThumbnails.tier(px)
+	val image by produceState(MaterialThumbnails.cached(asset, px), asset.id.raw, contentKey, tier) {
+		if (value == null) value = withContext(Dispatchers.Default) { MaterialThumbnails.make(asset, px) }
 	}
 	val colors = LocalToolColors.current
-	Box(modifier.background(colors.inputBackground).checkerboard(), contentAlignment = Alignment.Center) {
+	Box(modifier.background(colors.checkerLight).checkerboard(colors.checkerDark), contentAlignment = Alignment.Center) {
 		image?.let { Image(it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(2.dp)) }
 	}
 }
 
-/** A light checkerboard behind transparent pixels. */
-private fun Modifier.checkerboard(cell: Dp = 6.dp): Modifier = this.then(Modifier.drawBehindChecker(cell))
+/** A light checkerboard behind transparent pixels using theme tokens. */
+private fun Modifier.checkerboard(dark: Color, cell: Dp = 6.dp): Modifier =
+	this.drawBehind { checker(dark, cell.toPx()) }
 
-private fun Modifier.drawBehindChecker(cell: Dp): Modifier = this.drawBehind { checker(cell.toPx()) }
-
-private fun DrawScope.checker(cell: Float) {
-	val dark = Color(0x14000000)
+private fun DrawScope.checker(dark: Color, cell: Float) {
 	var y = 0f; var row = 0
 	while (y < size.height) {
 		var x = if (row % 2 == 0) 0f else cell
@@ -183,12 +252,12 @@ private enum class MaterialView { GRID, LIST }
 private sealed interface MaterialEntry {
 	val id: String
 	val name: String
-	data class Folder(val folder: MaterialFolder) : MaterialEntry { override val id get() = folder.id; override val name get() = folder.name }
-	data class Item(val item: MaterialItem) : MaterialEntry { override val id get() = item.id; override val name get() = item.name }
+	data class Folder(val folder: AssetFolder) : MaterialEntry { override val id get() = folder.id; override val name get() = folder.name }
+	data class Item(val item: ImageAsset) : MaterialEntry { override val id get() = item.id.raw; override val name get() = item.name }
 }
 
 /** The kind of file a folder was read from, by its extension: "PSD", "CMO3", or null for a plain folder. */
-private fun fileKind(folder: MaterialFolder): String? = folder.origin.substringAfterLast('.', "").uppercase().takeIf { it == "PSD" || it == "CMO3" }
+private fun fileKind(folder: AssetFolder): String? = folder.origin.substringAfterLast('.', "").uppercase().takeIf { it == "PSD" || it == "CMO3" }
 
 /** A line of the material context menu. */
 internal sealed interface MenuLine {
@@ -207,10 +276,9 @@ internal sealed interface MenuLine {
 internal fun materialLocateLine(
 	users: List<String>,
 	layerNames: Map<String, String>,
-	deletedLayerIds: Set<String>,
 	locate: (String) -> Unit,
 ): MenuLine? {
-	val located = users.filter { it in layerNames && it !in deletedLayerIds }
+	val located = users.filter { it in layerNames }
 	return when (located.size) {
 		0 -> null
 		1 -> MenuLine.Action(tr("materials.menu.locate", 1), { locate(located.single()) }, edits = false)
@@ -222,10 +290,10 @@ internal fun materialLocateLine(
 }
 
 /** Items affected by an entry action, including all descendants of a folder. */
-internal fun materialMenuItems(library: MaterialLibrary, id: String): List<MaterialItem> =
-	library.item(id)?.let(::listOf) ?: library.folder(id)?.let { folder ->
+internal fun materialMenuItems(library: AssetPool, id: String): List<ImageAsset> =
+	library.asset(id)?.let(::listOf) ?: library.folder(id)?.let { folder ->
 		val descendants = library.subtree(folder.id)
-		library.items.filter { it.folderId in descendants }
+		library.assets.filter { it.folderId in descendants }
 	}.orEmpty()
 
 /** Descendant entry handlers consume their press before the background sees the final event pass. */
@@ -262,10 +330,16 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 	val typography = LocalToolTypography.current
 	val window = LocalAwtWindow.current
 	val density = androidx.compose.ui.platform.LocalDensity.current
-	val library = state.layout.materials
-	val references = remember(state.layout.layerMaterials, state.analysis?.source, state.deletedLayerIds) {
-		val present = state.analysis?.source?.layers?.mapTo(HashSet()) { it.id.raw }.orEmpty() - state.deletedLayerIds
-		state.layout.layerMaterials.filterKeys { it in present }.entries.groupBy({ it.value }, { it.key })
+	val library = state.assets
+	val referenceGraph = remember(library, state.layerAssetIds, state.scene, state.atlas, state.layout.references) {
+		vm.assetReferenceGraph(state)
+	}
+	val references = remember(library, referenceGraph) {
+		if (referenceGraph == null) emptyMap()
+		else library.assets.associate { it.id.raw to referenceGraph.layersUsing(it.id) }.filterValues { it.isNotEmpty() }
+	}
+	val unusedCount = remember(library, referenceGraph) {
+		referenceGraph?.unusedAssets()?.size ?: 0
 	}
 	var folderId by remember { mutableStateOf<String?>(null) }
 	if (folderId != null && library.folder(folderId!!) == null) folderId = null
@@ -284,8 +358,23 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 	var menuAt by remember { mutableStateOf(Offset.Zero) }
 	var renaming by remember { mutableStateOf<String?>(null) }
 	var tagging by remember { mutableStateOf<String?>(null) }
+	var cascadeDeleteTarget by remember { mutableStateOf<Pair<String, List<AssetUsages>>?>(null) }
+	val focusRequester = remember { FocusRequester() }
 	val loaded = state.analysis != null
 	val editable = loaded && !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
+
+	fun requestDeleteEntry(targetId: String) {
+		val item = library.asset(targetId)
+		val folder = library.folder(targetId)
+		if (item?.isReadOnly == true || folder?.systemReadOnly == true) return
+		val affected = materialMenuItems(library, targetId)
+		val blockers = referenceGraph?.deletionBlockers(affected.mapTo(HashSet()) { it.id })?.values?.toList().orEmpty()
+		if (blockers.isEmpty()) {
+			vm.deleteMaterials(listOf(targetId))
+		} else {
+			cascadeDeleteTarget = targetId to blockers
+		}
+	}
 
 	// Where each folder target sits in the window, by slot ("tile:", "tree:", "crumb:" and the folder id, ROOT for the top).
 	// Plain HashMap so scrolling tiles/folders does not mutate SnapshotState on every pixel.
@@ -306,7 +395,7 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 		val target = targetAt(carried.position) ?: return false
 		vm.cancelMaterialDrag()
 		val into = target.takeUnless { it == ROOT }
-		val from = library.item(carried.id)?.folderId ?: library.folder(carried.id)?.parentId
+		val from = library.asset(carried.id)?.folderId ?: library.folder(carried.id)?.parentId
 		if (accepts(carried.id, target) && into != from) vm.moveMaterials(listOf(carried.id), into)
 		return true
 	}
@@ -320,17 +409,17 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 		menuShown = true
 	}
 
-	fun entries(): List<MaterialEntry> {
+	val shown = remember(library, folderId, query) {
 		val needle = query.trim()
 		val folders = library.folders.filter { if (needle.isEmpty()) it.parentId == folderId else it.name.contains(needle, true) || it.tags.any { t -> t.equals(needle, true) } }
-		val items = library.items.filter {
+		val items = library.assets.filter {
 			if (needle.isEmpty()) it.folderId == folderId
 			else it.name.contains(needle, true) || (it.tags + library.ancestry(it.folderId).flatMap { f -> f.tags }).any { t -> t.equals(needle, true) }
 		}
-		return folders.map { MaterialEntry.Folder(it) } + items.map { MaterialEntry.Item(it) }
+		folders.map { MaterialEntry.Folder(it) } + items.map { MaterialEntry.Item(it) }
 	}
-	val shown = entries()
-	val treeRows = flattenTree(library, expanded)
+	val expandedSnapshot = expanded.toMap()
+	val treeRows = remember(library, expandedSnapshot) { flattenTree(library, expandedSnapshot) }
 	// Targets that no longer show do not linger.
 	val live = remember(shown, treeRows, folderId, showTree) {
 		buildSet {
@@ -341,7 +430,7 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 	}
 	SideEffect { targets.keys.retainAll { it in live } }
 	// What each folder holds directly, for its tile's count.
-	val held = remember(library) { library.folders.groupingBy { it.parentId }.eachCount() to library.items.groupingBy { it.folderId }.eachCount() }
+	val held = remember(library) { library.folders.groupingBy { it.parentId }.eachCount() to library.assets.groupingBy { it.folderId }.eachCount() }
 	fun counts(id: String) = (held.first[id] ?: 0) + (held.second[id] ?: 0)
 
 	// Files dropped from the system go into the folder under the pointer, else the open one.
@@ -350,7 +439,27 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 		val folder = when (val hit = targetAt(window)) { null -> folderId; ROOT -> null; else -> hit }
 		FileDropIntent.ImportMaterials(folder, tr("drop.intent.importMaterials", folder?.let { library.folder(it)?.name } ?: tr("drop.intent.materialsRoot")))
 	}
-	Box(Modifier.fillMaxSize().onGloballyPositioned { panelCoordinates = it }.then(dropZone).fileDropOutline(vm.fileDrops, "materials")) {
+	Box(
+		Modifier
+			.fillMaxSize()
+			.focusRequester(focusRequester)
+			.focusable()
+			.onPreviewKeyEvent { event ->
+				if (event.type != KeyEventType.KeyDown || state.keyCapture != null || renaming != null || tagging != null) return@onPreviewKeyEvent false
+				val action = state.keymap.match(event, ShortcutScope.CANVAS) ?: state.keymap.match(event, ShortcutScope.APP)
+				val targetId = selected?.takeUnless { it == ROOT }
+				when (action) {
+					ShortcutAction.COPY -> targetId != null && vm.copyAssets(listOf(targetId))
+					ShortcutAction.CUT -> editable && targetId != null && vm.cutAssets(listOf(targetId))
+					ShortcutAction.PASTE -> editable && vm.pasteAssets(folderId)
+					ShortcutAction.DELETE_SELECTION -> if (editable && targetId != null) { requestDeleteEntry(targetId); true } else false
+					else -> false
+				}
+			}
+			.onGloballyPositioned { panelCoordinates = it }
+			.then(dropZone)
+			.fileDropOutline(vm.fileDrops, "materials"),
+	) {
 		Column(Modifier.fillMaxSize()) {
 			val labels = listOf(tr("materials.import"), tr("materials.importFolder"), tr("materials.folder.new"))
 			PanelToolbar(labels = labels, iconCount = 4, search = PanelSearch(query, { query = it }, tr("materials.search")), reservedWidth = 60.dp) { labelsShown ->
@@ -391,18 +500,18 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 					}
 				}
 			}
-			// Projects made before every layer had a material: offer to give the rest theirs.
-			val unlinked = remember(state.layout, state.analysis?.source, state.deletedLayerIds) {
+			// Projects made before every layer had an AssetPool entry: offer to ingest the rest (dimension check avoids EDT PNG decode).
+			val unlinked = remember(state.layerAssetIds, library, state.analysis?.source) {
 				state.analysis?.source?.layers?.count { layer ->
-					layer.id.raw !in state.deletedLayerIds && layer.raster.width > 0 && layer.raster.height > 0 &&
-						state.layout.layerMaterials[layer.id.raw]?.let(library::item) == null
+					layer.bounds.width > 0 && layer.bounds.height > 0 &&
+						state.layerAssetIds[layer.id.raw]?.let(library::asset) == null
 				} ?: 0
 			}
 			if (unlinked > 0) Row(Modifier.fillMaxWidth().background(colors.windowBackground).padding(horizontal = 8.dp, vertical = 3.dp),
 				verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
 				Text(tr("materials.adopt.notice", unlinked), color = colors.textMuted, fontSize = 10.5.sp, maxLines = 2,
 					overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-				io.github.psd2live.ui.components.CompactButton(tr("materials.adopt.action"), onClick = { vm.adoptLayerMaterials() }, height = 22.dp)
+				io.github.psd2live.ui.components.CompactButton(tr("materials.adopt.action"), onClick = { vm.adoptLayerAssets() }, height = 22.dp)
 			}
 			Divider(color = colors.divider)
 			if (!loaded) {
@@ -434,9 +543,9 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 										track("tree:${folder.id}").onGloballyPositioned { origin = it.positionInRoot() },
 										{ folderId = folder.id; query = "" }, { expanded[folder.id] = expanded[folder.id] == false }, { at -> openMenu(folder.id, origin + at) })
 								}
-								is TreeLine.Item -> TreeItemRow(line.item, line.depth + 1, line.item.id == selected, vm,
-									{ selected = line.item.id; vm.showInMaterialEditor(line.item.id) }, { vm.openMaterialEditor(line.item.id) },
-									{ at -> openMenu(line.item.id, at) }, ::drop)
+								is TreeLine.Item -> TreeItemRow(line.item, line.depth + 1, line.item.id.raw == selected, vm,
+									{ runCatching { focusRequester.requestFocus() }; selected = line.item.id.raw; vm.showInMaterialEditor(line.item.id.raw) }, { vm.openMaterialEditor(line.item.id.raw) },
+									{ at -> openMenu(line.item.id.raw, at) }, ::drop)
 							}
 						}
 					}
@@ -461,7 +570,11 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 					.materialBackgroundMenu { openMenu(folderId ?: ROOT, contentOrigin + it, background = true) }) {
 					if (shown.isEmpty()) Text(if (query.isBlank()) tr("materials.empty") else tr("materials.noMatch"), style = typography.caption.copy(fontSize = 11.sp),
 						color = colors.textMuted, modifier = Modifier.align(Alignment.Center).padding(12.dp))
-					val select: (MaterialEntry) -> Unit = { entry -> selected = entry.id; if (entry is MaterialEntry.Item) vm.showInMaterialEditor(entry.id) }
+					val select: (MaterialEntry) -> Unit = { entry ->
+						runCatching { focusRequester.requestFocus() }
+						selected = entry.id
+						if (entry is MaterialEntry.Item) vm.showInMaterialEditor(entry.id)
+					}
 					val open: (MaterialEntry) -> Unit = { entry -> if (entry is MaterialEntry.Folder) { folderId = entry.id; query = "" } else vm.openMaterialEditor(entry.id) }
 					when (view) {
 						MaterialView.GRID -> LazyVerticalGrid(GridCells.Adaptive(thumb.dp + 14.dp), Modifier.fillMaxSize().padding(4.dp)) {
@@ -484,10 +597,13 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 			Divider(color = colors.divider)
 			Row(Modifier.fillMaxWidth().height(22.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
 				horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-				val chosen = selected?.let(library::item)
-				Text(chosen?.let { "${it.name} · ${it.raster.width}×${it.raster.height}" } ?: tr("materials.count", library.items.size, library.folders.size),
+				val chosen = selected?.let(library::asset)
+				Text(chosen?.let { "${it.name} · ${it.width}×${it.height}" } ?: tr("materials.count", library.assets.size, library.folders.size),
 					style = typography.caption.copy(fontSize = 10.sp), color = colors.textMuted,
 					modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+				if (unusedCount > 0 && editable) {
+					CompactButton(tr("materials.purgeUnusedCount", unusedCount), onClick = { vm.purgeUnusedAssets() }, height = 18.dp)
+				}
 				if (view == MaterialView.GRID) CompactSlider(thumb, { thumb = it }, valueRange = 48f..200f, modifier = Modifier.width(90.dp), height = 12.dp)
 			}
 		}
@@ -514,89 +630,103 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 					add(MenuLine.Action(tr("materials.import"), { importInto(into) }))
 					add(MenuLine.Action(tr("materials.importFolder"), { importFolderInto(into) }))
 					add(MenuLine.Rule)
+					add(MenuLine.Action(tr("materials.purgeUnused"), { close(); vm.purgeUnusedAssets() },
+						enabled = unusedCount > 0, danger = unusedCount > 0,
+						trailing = if (unusedCount > 0) "$unusedCount" else null))
+					add(MenuLine.Rule)
 					add(MenuLine.Action(tr("materials.view.grid"), { close(); view = MaterialView.GRID }, selected = view == MaterialView.GRID, edits = false))
 					add(MenuLine.Action(tr("materials.view.list"), { close(); view = MaterialView.LIST }, selected = view == MaterialView.LIST, edits = false))
 					add(MenuLine.Action(tr("materials.view.tree"), { close(); showTree = !showTree }, selected = showTree, edits = false))
 					return@buildList
 				}
-				val item = target?.let(library::item); val folder = target?.let(library::folder)
+				val item = target?.let(library::asset); val folder = target?.let(library::folder)
 				if (item == null && folder == null) return@buildList
+				val readOnly = item?.isReadOnly == true || folder?.systemReadOnly == true
 				add(MenuLine.Section(item?.name ?: folder!!.name))
-				if (item != null) add(MenuLine.Action(tr("materials.menu.edit"), { close(); vm.openMaterialEditor(item.id) }, edits = false))
+				if (item != null && !item.isReadOnly) add(MenuLine.Action(tr("materials.menu.edit"), { close(); vm.openMaterialEditor(item.id.raw) }, edits = false))
 				if (folder != null) add(MenuLine.Action(tr("materials.menu.open"), { close(); folderId = folder.id; query = "" },
 					trailing = fileKind(folder), edits = false))
 				val items = materialMenuItems(library, requireNotNull(target))
-				add(MenuLine.Action(tr("materials.menu.place"), { close(); vm.placeMaterial(target, reference = false) }, enabled = items.isNotEmpty()))
-				val layer = state.selectedLayerId?.takeIf { id -> id !in state.deletedLayerIds && state.analysis?.source?.layers?.any { it.id.raw == id } == true }
-				if (item != null && layer != null) add(MenuLine.Action(tr("materials.menu.replace"), { close(); vm.replaceLayerWithMaterial(layer, item.id) }))
+				add(MenuLine.Action(tr("materials.menu.place"), { close(); vm.placeMaterial(target, reference = false) }, enabled = items.isNotEmpty() && !readOnly))
+				val layer = state.selectedLayerId?.takeIf { id -> state.analysis?.source?.layers?.any { it.id.raw == id } == true }
+				if (item != null && !item.isReadOnly && layer != null) add(MenuLine.Action(tr("materials.menu.replace"), { close(); vm.replaceLayerWithMaterial(layer, item.id.raw) }))
 				// One reference, three places to show it - the hierarchy's reference menu moves it between them later.
 				val out = tr("references.notInModel")
-				add(MenuLine.Submenu(tr("materials.menu.addReference"), buildList {
-					if (item != null) add(MenuLine.Action(tr("references.mode.background"), { close(); vm.setLayoutReference(item.id, under = true) }, trailing = out))
+				if (!readOnly) add(MenuLine.Submenu(tr("materials.menu.addReference"), buildList {
+					if (item != null) add(MenuLine.Action(tr("references.mode.background"), { close(); vm.setLayoutReference(item.id.raw, under = true) }, trailing = out))
 					add(MenuLine.Action(tr("references.mode.layer"), { close(); vm.placeMaterial(target, reference = true) }, enabled = items.isNotEmpty(),
 						trailing = tr("references.inModel")))
-					if (item != null) add(MenuLine.Action(tr("references.mode.foreground"), { close(); vm.setLayoutReference(item.id) }, trailing = out))
+					if (item != null) add(MenuLine.Action(tr("references.mode.foreground"), { close(); vm.setLayoutReference(item.id.raw) }, trailing = out))
 				}))
-				if (item != null && state.layout.canSetResolution(item)) {
-					add(MenuLine.Action(tr("materials.menu.resolution"), { close(); vm.requestSvgResolution(item.id) },
-						trailing = "${item.raster.width}×${item.raster.height}"))
+				if (item != null && state.canSetResolution(item)) {
+					add(MenuLine.Action(tr("materials.menu.resolution"), { close(); vm.requestSvgResolution(item.id.raw) },
+						trailing = "${item.width}×${item.height}"))
 				}
-				if (item != null) {
-					if (item.kind == MaterialKind.VECTOR) {
-						if (state.layout.canSetResolution(item)) {
-							add(MenuLine.Action(tr("materials.menu.enhance"), { close(); vm.requestSvgResolution(item.id) },
+				if (item != null && !item.isReadOnly) {
+					if (item.kind == AssetKind.VECTOR) {
+						if (state.canSetResolution(item)) {
+							add(MenuLine.Action(tr("materials.menu.enhance"), { close(); vm.requestSvgResolution(item.id.raw) },
 								trailing = tr("enhance.badge.svgRoute")))
 						}
 					} else {
 						add(MenuLine.Action(tr("materials.menu.enhance"), {
 							close()
-							vm.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.Materials(setOf(item.id)))
+							vm.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.Materials(setOf(item.id.raw)))
 						}))
 					}
-				} else if (folder != null && items.isNotEmpty()) {
-					val bitmapItems = items.filter { it.kind != MaterialKind.VECTOR }
+				} else if (folder != null && !folder.systemReadOnly && items.isNotEmpty()) {
+					val bitmapItems = items.filter { it.kind != AssetKind.VECTOR }
 					if (bitmapItems.isNotEmpty()) {
 						add(MenuLine.Action(tr("materials.menu.enhance"), {
 							close()
-							vm.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.Materials(items.mapTo(LinkedHashSet()) { it.id }))
+							vm.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.Materials(items.mapTo(LinkedHashSet()) { it.id.raw }))
 						}))
-					} else if (items.size == 1 && state.layout.canSetResolution(items.single())) {
-						add(MenuLine.Action(tr("materials.menu.enhance"), { close(); vm.requestSvgResolution(items.single().id) },
+					} else if (items.size == 1 && state.canSetResolution(items.single())) {
+						add(MenuLine.Action(tr("materials.menu.enhance"), { close(); vm.requestSvgResolution(items.single().id.raw) },
 							trailing = tr("enhance.badge.svgRoute")))
 					}
 				}
-				if (item?.kind == MaterialKind.VECTOR) {
-					add(MenuLine.Action(tr("svg.order.title"), { close(); vm.showSvgOrder(materialId = item.id) }))
-					add(MenuLine.Action(tr("materials.menu.splitSvg"), { close(); vm.requestSvgSplit(item.id) }))
+				if (item?.kind == AssetKind.VECTOR) {
+					add(MenuLine.Action(tr("svg.order.title"), { close(); vm.showSvgOrder(materialId = item.id.raw) }))
+					add(MenuLine.Action(tr("materials.menu.splitSvg"), { close(); vm.requestSvgSplit(item.id.raw) }))
 				}
-				val ids = items.mapTo(HashSet()) { it.id }
-				val users = items.flatMap { references[it.id].orEmpty() }.distinct()
+				val ids = items.mapTo(HashSet()) { it.id.raw }
+				val users = items.flatMap { references[it.id.raw].orEmpty() }.distinct()
 				val referenceCount = state.layout.references.count { it.materialId in ids }
-				// A layer the source no longer has, or one deleted, has nothing to locate: the count and the rows are what opens.
 				val layerNames = state.analysis?.source?.layers?.associate { it.id.raw to it.name }.orEmpty()
-				materialLocateLine(users, layerNames, state.deletedLayerIds) { close(); vm.selectLayer(it) }?.let(::add)
-				add(MenuLine.Rule)
-				add(MenuLine.Action(tr("materials.menu.rename"), { close(); renaming = target }))
-				add(MenuLine.Action(tr("materials.menu.tags"), { close(); tagging = target }))
-				val allReference = items.isNotEmpty() && items.all { it.reference }
-				add(MenuLine.Action(tr("materials.menu.defaultReference"), { close(); vm.markMaterialsReference(listOf(target), !allReference) },
-					enabled = items.isNotEmpty(), selected = allReference))
-				if (folder != null) {
-					add(MenuLine.Action(tr("materials.folder.new"), { close(); vm.createMaterialFolder(uniqueName(library, folder.id, tr("materials.folder.default")), folder.id) }))
-					add(MenuLine.Action(tr("materials.menu.importHere"), { importInto(folder.id) }))
-					add(MenuLine.Action(tr("materials.menu.importFolderHere"), { importFolderInto(folder.id) }))
-					add(MenuLine.Action(tr("materials.menu.exportPsd"), {
-						close()
-						NativeFilePicker.chooseSavePsdFile(window, folder.name)?.let { vm.exportMaterialFolder(folder.id, java.nio.file.Path.of(it)) }
-					}, enabled = items.isNotEmpty()))
+				materialLocateLine(users, layerNames) { close(); vm.selectLayer(it) }?.let(::add)
+				if (!readOnly) {
+					add(MenuLine.Rule)
+					add(MenuLine.Action(tr("materials.menu.rename"), { close(); renaming = target }))
+					add(MenuLine.Action(tr("materials.menu.tags"), { close(); tagging = target }))
+					val allReference = items.isNotEmpty() && items.all { it.defaultReference }
+					add(MenuLine.Action(tr("materials.menu.defaultReference"), { close(); vm.markMaterialsReference(listOf(target), !allReference) },
+						enabled = items.isNotEmpty(), selected = allReference))
+					if (folder != null) {
+						add(MenuLine.Action(tr("materials.folder.new"), { close(); vm.createMaterialFolder(uniqueName(library, folder.id, tr("materials.folder.default")), folder.id) }))
+						add(MenuLine.Action(tr("materials.menu.importHere"), { importInto(folder.id) }))
+						add(MenuLine.Action(tr("materials.menu.importFolderHere"), { importFolderInto(folder.id) }))
+						add(MenuLine.Action(tr("materials.menu.exportPsd"), {
+							close()
+							NativeFilePicker.chooseSavePsdFile(window, folder.name)?.let { vm.exportMaterialFolder(folder.id, java.nio.file.Path.of(it)) }
+						}, enabled = items.isNotEmpty()))
+					}
+					val parent = item?.folderId ?: folder?.parentId
+					if (parent != null) add(MenuLine.Action(tr("materials.menu.moveUp"), { close(); vm.moveMaterials(listOf(target), library.folder(parent)?.parentId) }))
+					val totalUsageCount = items.sumOf { referenceGraph?.refCount(it.id) ?: (references[it.id.raw].orEmpty().size) }
+					add(MenuLine.Action(
+						label = if (totalUsageCount > 0) tr("materials.menu.deleteCascade") else tr("materials.menu.delete"),
+						run = { close(); requestDeleteEntry(target) },
+						enabled = true,
+						danger = true,
+						trailing = when {
+							users.isNotEmpty() -> tr("materials.references", users.size)
+							referenceCount > 0 -> tr("materials.menu.referenceUses", referenceCount)
+							totalUsageCount > 0 -> "$totalUsageCount"
+							else -> null
+						},
+					))
 				}
-				val parent = item?.folderId ?: folder?.parentId
-				if (parent != null) add(MenuLine.Action(tr("materials.menu.moveUp"), { close(); vm.moveMaterials(listOf(target), library.folder(parent)?.parentId) }))
-				// A material a layer shows cannot go; the row says how many layers keep it.
-				add(MenuLine.Action(tr("materials.menu.delete"), { close(); vm.deleteMaterials(listOf(target)) },
-					enabled = users.isEmpty() && referenceCount == 0, danger = true,
-					trailing = when { users.isNotEmpty() -> tr("materials.references", users.size)
-						referenceCount > 0 -> tr("materials.menu.referenceUses", referenceCount); else -> null }))
 			}
 		}.map { line ->
 			fun MenuLine.Action.available() = if (edits) copy(enabled = enabled && editable) else this
@@ -610,8 +740,25 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 			key(menuTarget, menuBackground, menuShown) { MaterialMenuContent(lines) }
 		}
 
+		cascadeDeleteTarget?.let { (targetId, blockers) ->
+			val targetName = library.asset(targetId)?.name ?: library.folder(targetId)?.name ?: targetId
+			val layerNames = state.analysis?.source?.layers?.associate { it.id.raw to it.name }.orEmpty()
+			val drawableNames = state.previewModel?.rig?.puppet?.drawables?.associate { it.id.raw to it.name }.orEmpty()
+			AssetCascadeDeleteDialog(
+				targetName = targetName,
+				blockers = blockers,
+				layerNames = layerNames,
+				drawableNames = drawableNames,
+				onDismiss = { cascadeDeleteTarget = null },
+				onConfirmCascade = {
+					cascadeDeleteTarget = null
+					vm.deleteMaterials(listOf(targetId), cascade = true)
+				},
+			)
+		}
+
 		tagging?.let { id ->
-			val tags = library.item(id)?.tags ?: library.folder(id)?.tags ?: run { tagging = null; return@let }
+			val tags = library.asset(id)?.tags ?: library.folder(id)?.tags ?: run { tagging = null; return@let }
 			NameDialog(tr("materials.menu.tags"), tags.joinToString(", "), onDismiss = { tagging = null }, allowEmpty = true,
 				hint = tr("materials.tags.hint")) { text ->
 				tagging = null
@@ -619,7 +766,7 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 			}
 		}
 		renaming?.let { id ->
-			val current = library.item(id)?.name ?: library.folder(id)?.name ?: run { renaming = null; return@let }
+			val current = library.asset(id)?.name ?: library.folder(id)?.name ?: run { renaming = null; return@let }
 			NameDialog(tr("materials.menu.rename"), current, onDismiss = { renaming = null }) { name -> renaming = null; vm.renameMaterial(id, name) }
 		}
 	}
@@ -658,7 +805,7 @@ private fun MaterialMenuAction(line: MenuLine.Action) =
 
 private const val ROOT = "#root"
 
-private fun uniqueName(library: MaterialLibrary, parent: String?, base: String): String {
+private fun uniqueName(library: AssetPool, parent: String?, base: String): String {
 	val names = library.folders.filter { it.parentId == parent }.mapTo(HashSet()) { it.name }
 	return generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { it !in names }
 }
@@ -667,17 +814,17 @@ private fun uniqueName(library: MaterialLibrary, parent: String?, base: String):
 private sealed interface TreeLine {
 	val key: String
 	val depth: Int
-	data class Folder(val folder: MaterialFolder, override val depth: Int) : TreeLine { override val key get() = "f:" + folder.id }
-	data class Item(val item: MaterialItem, override val depth: Int) : TreeLine { override val key get() = "i:" + item.id }
+	data class Folder(val folder: AssetFolder, override val depth: Int) : TreeLine { override val key get() = "f:" + folder.id }
+	data class Item(val item: ImageAsset, override val depth: Int) : TreeLine { override val key get() = "i:" + item.id.raw }
 }
 
 /**
  * The tree in display order with depth: in each folder its folders, then its items, below unfolded folders only (all
  * but those folded by hand).
  */
-private fun flattenTree(library: MaterialLibrary, expanded: Map<String, Boolean>): List<TreeLine> {
+private fun flattenTree(library: AssetPool, expanded: Map<String, Boolean>): List<TreeLine> {
 	val folders = library.folders.groupBy { it.parentId }
-	val items = library.items.groupBy { it.folderId }
+	val items = library.assets.groupBy { it.folderId }
 	val out = ArrayList<TreeLine>()
 	fun visit(parent: String?, depth: Int) {
 		for (folder in folders[parent].orEmpty()) {
@@ -692,7 +839,7 @@ private fun flattenTree(library: MaterialLibrary, expanded: Map<String, Boolean>
 
 /** An item of the tree: its thumbnail and name; it drags, opens and has its menu as a tile does. */
 @Composable
-private fun TreeItemRow(item: MaterialItem, depth: Int, selected: Boolean, vm: PSD2LiveViewModel, onSelect: () -> Unit, onOpen: () -> Unit,
+private fun TreeItemRow(item: ImageAsset, depth: Int, selected: Boolean, vm: PSD2LiveViewModel, onSelect: () -> Unit, onOpen: () -> Unit,
                         onMenu: (Offset) -> Unit, onDrop: () -> Boolean) {
 	val colors = LocalToolColors.current
 	var origin by remember { mutableStateOf(Offset.Zero) }
@@ -700,7 +847,7 @@ private fun TreeItemRow(item: MaterialItem, depth: Int, selected: Boolean, vm: P
 		.onGloballyPositioned { origin = it.positionInRoot() }
 		.materialGestures(MaterialEntry.Item(item), vm, onSelect, onOpen, onMenu, onDrop) { origin }
 		.padding(start = (2 + depth * 9 + 12).dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-		MaterialThumbnail(item.raster, 32, Modifier.size(14.dp).clip(RoundedCornerShape(2.dp)))
+		MaterialThumbnail(item, 32, Modifier.size(14.dp).clip(RoundedCornerShape(2.dp)))
 		Spacer(Modifier.width(4.dp))
 		Text(item.name, color = if (selected) colors.selectionText else colors.textPrimary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 	}
@@ -805,8 +952,8 @@ private fun MaterialTile(entry: MaterialEntry, size: Dp, selected: Boolean, drop
 	val shape = RoundedCornerShape(5.dp)
 	val tip = when (entry) {
 		is MaterialEntry.Folder -> listOfNotNull(entry.folder.origin.takeIf { it.isNotEmpty() }, tr("materials.folder.openHint", count)).joinToString("\n")
-		is MaterialEntry.Item -> listOfNotNull(entry.name, "${entry.item.raster.width}×${entry.item.raster.height}", entry.item.origin.substringBefore('#').takeIf { it.isNotEmpty() },
-			tr("materials.item.referenceHint").takeIf { entry.item.reference }, tr("materials.item.openHint")).joinToString("\n")
+		is MaterialEntry.Item -> listOfNotNull(entry.name, "${entry.item.width}×${entry.item.height}", entry.item.sourceUri.substringBefore('#').takeIf { it.isNotEmpty() },
+			tr("materials.item.referenceHint").takeIf { entry.item.defaultReference }, tr("materials.item.openHint")).joinToString("\n")
 	}
 	Column(target.padding(3.dp).clip(shape)
 		.background(when { dropping -> colors.accent.copy(alpha = 0.25f); selected -> colors.selection; else -> Color.Transparent })
@@ -821,15 +968,15 @@ private fun MaterialTile(entry: MaterialEntry, size: Dp, selected: Boolean, drop
 			// Sibling tooltip targets keep the image's text tip from covering the badge's mesh preview.
 			io.github.psd2live.ui.views.texture.BarTooltip(tip) {
 				when (entry) {
-					is MaterialEntry.Item -> MaterialThumbnail(entry.item.raster, px, Modifier.fillMaxSize().clip(RoundedCornerShape(3.dp)))
+					is MaterialEntry.Item -> MaterialThumbnail(entry.item, px, Modifier.fillMaxSize().clip(RoundedCornerShape(3.dp)))
 					is MaterialEntry.Folder -> FolderFace(fileKind(entry.folder), size, count, dropping)
 				}
 			}
 			if (references.isNotEmpty()) MaterialUsageBadge(state, references, Modifier.align(Alignment.TopEnd).padding(3.dp))
 			// Placed as a reference layer by default.
-			if (entry is MaterialEntry.Item && entry.item.reference) Box(Modifier.align(Alignment.TopStart).padding(2.dp).clip(RoundedCornerShape(3.dp))
+			if (entry is MaterialEntry.Item && entry.item.defaultReference) Box(Modifier.align(Alignment.TopStart).padding(2.dp).clip(RoundedCornerShape(3.dp))
 				.background(colors.panelElevated.copy(alpha = 0.85f)).padding(1.dp)) { IconReferenceImage(colors.accent, 10.dp) }
-			if (entry is MaterialEntry.Item && entry.item.kind == MaterialKind.VECTOR) Text("SVG", color = colors.textMuted, fontSize = 8.sp,
+			if (entry is MaterialEntry.Item && entry.item.kind == AssetKind.VECTOR) Text("SVG", color = colors.textMuted, fontSize = 8.sp,
 				modifier = Modifier.align(Alignment.BottomStart).padding(2.dp).background(colors.panelElevated.copy(alpha = 0.8f)).padding(horizontal = 2.dp))
 		}
 		io.github.psd2live.ui.views.texture.BarTooltip(tip) {
@@ -850,7 +997,7 @@ private fun MaterialRow(entry: MaterialEntry, selected: Boolean, dropping: Boole
 		.materialGestures(entry, vm, onSelect, onOpen, onMenu, onDrop) { origin }
 		.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
 		when (entry) {
-			is MaterialEntry.Item -> MaterialThumbnail(entry.item.raster, 48, Modifier.size(24.dp).clip(RoundedCornerShape(2.dp)))
+			is MaterialEntry.Item -> MaterialThumbnail(entry.item, 48, Modifier.size(24.dp).clip(RoundedCornerShape(2.dp)))
 			is MaterialEntry.Folder -> Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
 				when (fileKind(entry.folder)) {
 					"PSD" -> IconPsd(Modifier.size(16.dp), colors.textMuted)
@@ -863,9 +1010,9 @@ private fun MaterialRow(entry: MaterialEntry, selected: Boolean, dropping: Boole
 		Text(entry.name, color = text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
 		when (entry) {
 			is MaterialEntry.Item -> {
-				if (entry.item.reference) io.github.psd2live.ui.views.texture.BarTooltip(tr("materials.item.referenceHint")) { IconReferenceImage(colors.accent, 12.dp) }
-				Text(if (entry.item.kind == MaterialKind.VECTOR) "SVG" else tr("materials.kind.bitmap"), color = colors.textMuted, fontSize = 10.sp)
-				Text("${entry.item.raster.width}×${entry.item.raster.height}", color = colors.textMuted, fontSize = 10.sp)
+				if (entry.item.defaultReference) io.github.psd2live.ui.views.texture.BarTooltip(tr("materials.item.referenceHint")) { IconReferenceImage(colors.accent, 12.dp) }
+				Text(if (entry.item.kind == AssetKind.VECTOR) "SVG" else tr("materials.kind.bitmap"), color = colors.textMuted, fontSize = 10.sp)
+				Text("${entry.item.width}×${entry.item.height}", color = colors.textMuted, fontSize = 10.sp)
 				if (references.isNotEmpty()) MaterialUsageBadge(state, references)
 				else Text(tr("materials.unused"), color = colors.textMuted, fontSize = 10.sp)
 			}
@@ -873,6 +1020,59 @@ private fun MaterialRow(entry: MaterialEntry, selected: Boolean, dropping: Boole
 				fileKind(entry.folder)?.let { Text(it, color = colors.textMuted, fontSize = 10.sp) }
 				Text("$count", color = colors.textMuted, fontSize = 10.sp)
 				IconChevron(false, Modifier.size(10.dp), colors.textMuted)
+			}
+		}
+	}
+}
+
+@Composable
+private fun AssetCascadeDeleteDialog(
+	targetName: String,
+	blockers: List<AssetUsages>,
+	layerNames: Map<String, String>,
+	drawableNames: Map<String, String>,
+	onDismiss: () -> Unit,
+	onConfirmCascade: () -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val typography = LocalToolTypography.current
+	val totalRefs = blockers.sumOf { it.totalCount }
+	val referencedItems = remember(blockers, layerNames, drawableNames) {
+		buildList {
+			for (usage in blockers) {
+				for (lid in usage.layerIds) add(tr("materials.cascade.layerRef", layerNames[lid]?.takeIf { it.isNotBlank() } ?: lid))
+				for (did in usage.unlayeredDrawableIds) add(tr("materials.cascade.meshRef", drawableNames[did]?.takeIf { it.isNotBlank() } ?: did))
+				for (rid in usage.referenceIds) add(tr("materials.cascade.overlayRef", rid))
+			}
+		}.distinct()
+	}
+	ModalDialogFrame(
+		title = tr("materials.cascade.title"),
+		onDismiss = onDismiss,
+		width = 420.dp,
+		onConfirm = onConfirmCascade,
+		footer = {
+			CompactButton(tr("action.cancel"), onClick = onDismiss)
+			CompactButton(tr("materials.cascade.confirm"), onClick = onConfirmCascade, isPrimary = true)
+		},
+	) {
+		Text(
+			text = tr("materials.cascade.body", targetName, totalRefs),
+			style = typography.body,
+			color = colors.textPrimary,
+		)
+		LazyColumn(
+			modifier = Modifier
+				.fillMaxWidth()
+				.heightIn(max = 180.dp)
+				.clip(RoundedCornerShape(4.dp))
+				.background(colors.inputBackground)
+				.border(1.dp, colors.border, RoundedCornerShape(4.dp))
+				.padding(6.dp),
+			verticalArrangement = Arrangement.spacedBy(3.dp),
+		) {
+			items(referencedItems) { line ->
+				Text(line, style = typography.caption, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
 			}
 		}
 	}

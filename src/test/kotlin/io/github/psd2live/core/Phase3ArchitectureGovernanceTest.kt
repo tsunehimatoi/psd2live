@@ -10,16 +10,17 @@ import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceSettingsResultTypes
 import io.github.psd2live.application.mergeProjectSettings
 import io.github.psd2live.application.validateOperationSchema
-import io.github.psd2live.core.legacy.LegacyUncheckpointedDriftIsolation
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.quality.GeneratedOverrideQuality
 import io.github.psd2live.core.quality.GeneratedOverrideRule
+import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.RigEditOverlay
-import io.github.psd2live.document.WorkspaceSettingsCodec
-import io.github.psd2live.document.WorkspaceSettingsSchema
+import io.github.psd2live.document.SupersededEntryNote
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsSchema
 import io.github.psd2live.format.compile.CapabilityProfile
 import io.github.psd2live.format.compile.CapabilityScan
 import io.github.psd2live.format.compile.ExportOptions
@@ -168,56 +169,35 @@ class Phase3ArchitectureGovernanceTest {
 			put("geometry", buildJsonObject { put("positionDeltas", JsonArray(List(40) { JsonPrimitive(1.0) })) })
 		}
 
-		// 1. Unsolidified legacy overlay: isolates drift and emits WARNING (never lies as INFO).
-		val unsolidifiedOutcome = RigEditOverlay(authoringJournal = listOf(driftedSet)).applyToReporting(puppet)
-		assertEquals(1, unsolidifiedOutcome.notes.size)
-		val note = unsolidifiedOutcome.notes.single()
-		assertTrue(note.dataLost)
-		val report = GeneratedOverrideQuality.report(unsolidifiedOutcome.issues, unsolidifiedOutcome.notes)
+		// 1. Live Immediate-Mode compile always fails strictly on vertex-count drift (zero silent fallback).
+		assertFailsWith<IllegalArgumentException> {
+			SceneCommandApplier.compile(puppet, JsonArray(listOf(driftedSet)))
+		}
+
+		// 2. Data-losing superseded notes are reported with WARNING severity (never INFO).
+		val note = SupersededEntryNote(
+			index = 0,
+			op = "set",
+			targets = listOf("ArtMeshHair"),
+			detail = "position deltas size mismatch",
+			dataLost = true,
+		)
+		val report = GeneratedOverrideQuality.report(emptyList(), listOf(note))
 		val finding = report.getValue("findings").jsonArray.single().jsonObject
 		assertEquals(GeneratedOverrideRule.UNCHECKPOINTED_MESH_DRIFT_DROPPED.name, finding.getValue("code").jsonPrimitive.content)
 		assertEquals("warning", finding.getValue("severity").jsonPrimitive.content)
 		assertEquals("validity", finding.getValue("category").jsonPrimitive.content)
-
-		// 2. Solidified modern overlay (non-empty meshSeeds): zero silent fallback, fails strictly!
-		val dummySeed = buildJsonObject {
-			put("id", "ArtMeshHair")
-			put("layer_id", "layer:ArtMeshHair")
-			put("source_id", PuppetSourceAtlas.SOURCE_ID_RAW)
-			put("name", "ArtMeshHair")
-			put("source_bounds", JsonArray(listOf(0f, 0f, 64f, 64f).map(::JsonPrimitive)))
-			put("neutral_bounds", JsonArray(listOf(0f, 0f, 64f, 64f).map(::JsonPrimitive)))
-			put("classification", buildJsonObject {
-				put("type", "PRESET")
-				put("tag", "FRONT_HAIR")
-				put("side", "NONE")
-			})
-			put("mesh", buildJsonObject {
-				put("canvas_positions", JsonArray(List(24) { JsonPrimitive(0f) }))
-				put("canvas_uvs", JsonArray(List(24) { JsonPrimitive(0f) }))
-				put("triangles", JsonArray(listOf(0, 1, 2).map(::JsonPrimitive)))
-			})
-			put("fixed_topology", false)
-			put("frozen_axes", JsonArray(emptyList()))
-			put("authored", buildJsonObject {})
-		}
-		val solidifiedOverlay = RigEditOverlay(
-			meshSeeds = mapOf("layer:ArtMeshHair" to dummySeed),
-			authoringJournal = listOf(driftedSet),
-		)
-		assertFailsWith<IllegalArgumentException> {
-			solidifiedOverlay.applyToReporting(puppet)
-		}
 	}
 
 	@Test
-	fun wave3aMigrationGatewayCreatesBakBackupAndIsolatesReadOnlyInspection() {
+	fun wave3aMigrationGatewayCreatesBakBackupAndIsolatesReadOnlyInspection() = runBlocking {
+		val project = SyntheticProject(temp.resolve("bak-src"), layers = 1, size = 16, revisions = 1)
 		val archiveFile = temp.resolve("character.psd2live")
-		ZipOutputStream(Files.newOutputStream(archiveFile)).use { zip ->
-			zip.putNextEntry(ZipEntry("manifest.json"))
-			zip.write("""{"format":"PSD2Live","containerVersion":3,"minReaderVersion":3,"projectId":"p1"}""".toByteArray(Charsets.UTF_8))
-			zip.closeEntry()
-		}
+		val repo = ProjectRepository(writeHeadCache = false)
+		repo.save(
+			ProjectSaveCapture("p1", project.tree.state(), buildJsonObject {}, null, project.store),
+			archiveFile,
+		)
 		val originalBytes = Files.readAllBytes(archiveFile)
 
 		assertEquals(temp.resolve("character.bak.psd2live"), ProjectMigrationGateway.backupPathFor(archiveFile))
@@ -248,17 +228,20 @@ class Phase3ArchitectureGovernanceTest {
 	}
 
 	@Test
-	fun wave3aMigrationGatewayDetectsSolidificationPreviewsRecomputeAndSolidifiesAllPathsViaDocumentEdits() = runBlocking {
+	fun wave3aMigrationGatewayDetectsSolidificationPreviewsRecomputeAndSolidifiesAllPathsOffline() = runBlocking {
 		val project = SyntheticProject(temp.resolve("migrate-doc"), layers = 2, size = 32, revisions = 1)
 		val legacyDoc = project.tree.head().snapshot
 		val legacyModel = WorkspacePreviewBuilder().build(legacyDoc)
-
-		// Legacy document (modifierStack == null) and unsolidified v3 document (modifierStack != null, empty meshSeeds) both require solidification.
-		assertTrue(ProjectMigrationGateway.requiresDocumentSolidification(legacyDoc))
-		val unsolidifiedV3Doc = legacyDoc.copy(
-			rigEdits = legacyDoc.rigEdits.copy(modifierStack = RigModifierStack().toJson()),
+		val repo = ProjectRepository(writeHeadCache = false)
+		val legacyArchive = temp.resolve("migrate-doc-legacy.psd2live")
+		repo.save(
+			ProjectSaveCapture("p-migrate", project.tree.state(), buildJsonObject {}, null, project.store),
+			legacyArchive,
 		)
-		assertTrue(ProjectMigrationGateway.requiresDocumentSolidification(unsolidifiedV3Doc))
+
+		// Legacy document (scene.meshes empty & modifierStack == null) requires solidification.
+		assertTrue(ProjectMigrationGateway.requiresDocumentSolidification(legacyDoc))
+		assertTrue(ProjectMigrationGateway.inspectLegacyArchive(legacyArchive).needsConversion)
 		assertFalse(
 			ProjectMigrationGateway.requiresDocumentSolidification(
 				legacyDoc.copy(layout = legacyDoc.layout.copy(generation = io.github.psd2live.project.WorkspaceGeneration.NotGenerated)),
@@ -266,37 +249,73 @@ class Phase3ArchitectureGovernanceTest {
 			"Ungenerated layout drafts must not prompt for solidification",
 		)
 
-		// Path B recompute preview returns real affected-layer count and modifier count.
+		// Path B recompute preview returns real affected-layer count and modifier count (both in-memory and offline).
 		val preview = ProjectMigrationGateway.previewRecompute(legacyDoc, legacyModel)
 		assertEquals(2, preview.affectedLayerIds.size)
 		assertTrue(preview.droppedDriftCount >= 0)
+		val offlinePreview = assertNotNull(ProjectMigrationGateway.previewRecomputeArchive(legacyArchive))
+		assertEquals(2, offlinePreview.affectedLayerIds.size)
+		assertTrue(offlinePreview.droppedDriftCount >= 0)
 
-		// Path D produces no document mutation operation and leaves the document untouched.
-		assertNull(ProjectMigrationGateway.documentOperationFor(ProjectMigrationPath.READ_ONLY_INSPECT))
+		// Path D: read-only inspection leaves the document and original archive untouched and isolates its temp copy.
 		assertEquals(legacyDoc, ProjectMigrationGateway.applyDocumentPath(legacyDoc, legacyModel, ProjectMigrationPath.READ_ONLY_INSPECT))
+		val roResult = ProjectMigrationGateway.convertLegacyArchive(
+			source = legacyArchive,
+			path = ProjectMigrationPath.READ_ONLY_INSPECT,
+			repository = repo,
+		)
+		try {
+			assertTrue(ProjectMigrationGateway.inspectLegacyArchive(legacyArchive).needsConversion)
+			assertNotEquals(legacyArchive, roResult.targetFile)
+			assertFalse(ProjectMigrationGateway.inspectLegacyArchive(roResult.targetFile).needsConversion)
+		} finally {
+			Files.deleteIfExists(roResult.targetFile)
+			val roParent = roResult.targetFile.parent
+			if (roParent != null && roParent != temp && Files.isDirectory(roParent)) {
+				Files.list(roParent).use { stream ->
+					if (stream.findAny().isEmpty) Files.deleteIfExists(roParent)
+				}
+			}
+		}
 
-		// Paths A, B, and C route through WorkspaceDocumentEdits and guarantee solidified meshSeeds + splitDrawableIds + landmarks.
+		// Paths A, B, and C solidify directly into authoritative SceneState + landmarks + modifierStack.
 		for (path in listOf(
 			ProjectMigrationPath.LOSSLESS_SOLIDIFY,
 			ProjectMigrationPath.RECOMPUTE_MODERN,
 			ProjectMigrationPath.IMPORT_PURE_IR,
 		)) {
-			val op = assertNotNull(ProjectMigrationGateway.documentOperationFor(path))
-			val migratedLegacy = WorkspaceDocumentEdits.apply(op, legacyDoc, legacyModel)
-			assertNotNull(migratedLegacy.rigEdits.modifierStack, "$path must leave a non-null modifierStack")
-			assertTrue(migratedLegacy.rigEdits.meshSeeds.isNotEmpty(), "$path must solidify meshSeeds")
-			assertNotNull(migratedLegacy.rigEdits.landmarks, "$path must solidify landmarks")
+			val directMigrated = ProjectMigrationGateway.applyDocumentPath(legacyDoc, legacyModel, path)
+			assertTrue(directMigrated.scene.meshes.isNotEmpty(), "$path must populate authoritative scene.meshes")
+			assertNotNull(directMigrated.rigEdits.landmarks, "$path must solidify landmarks")
+			assertNotNull(directMigrated.rigEdits.modifierStack, "$path must leave a non-null modifierStack")
 			assertFalse(
-				ProjectMigrationGateway.requiresDocumentSolidification(migratedLegacy),
+				ProjectMigrationGateway.requiresDocumentSolidification(directMigrated),
 				"$path output must satisfy requiresDocumentSolidification == false",
 			)
 
-			// Even an already-v3 document with modifierStack != null but empty meshSeeds gets solidified cleanly!
-			val v3Model = WorkspacePreviewBuilder().build(unsolidifiedV3Doc)
-			val migratedV3 = WorkspaceDocumentEdits.apply(op, unsolidifiedV3Doc, v3Model)
-			assertTrue(migratedV3.rigEdits.meshSeeds.isNotEmpty(), "$path must solidify unsolidified v3 meshSeeds")
-			assertNotNull(migratedV3.rigEdits.landmarks, "$path must solidify unsolidified v3 landmarks")
-			assertFalse(ProjectMigrationGateway.requiresDocumentSolidification(migratedV3))
+			val pathArchive = temp.resolve("migrate-${path.wire}.psd2live")
+			Files.copy(legacyArchive, pathArchive)
+			val converted = ProjectMigrationGateway.convertLegacyArchive(
+				source = pathArchive,
+				keepBackup = true,
+				path = path,
+				repository = repo,
+			)
+			assertTrue(converted.converted, "$path must convert legacy archive")
+			val bak = assertNotNull(converted.backupFile, "$path must write backup when keepBackup=true")
+			assertTrue(Files.isRegularFile(bak))
+			assertFalse(ProjectMigrationGateway.inspectLegacyArchive(pathArchive).needsConversion)
+			repo.open(pathArchive).use { opened ->
+				val head = opened.history.head().snapshot
+				assertTrue(head.scene.meshes.isNotEmpty(), "$path archive must reopen with authoritative scene.meshes")
+				assertNotNull(head.rigEdits.landmarks, "$path archive must reopen with solidified landmarks")
+				assertFalse(ProjectMigrationGateway.requiresDocumentSolidification(head))
+				if (path == ProjectMigrationPath.IMPORT_PURE_IR) {
+					assertNull(head.rigEdits.modifierStack, "IMPORT_PURE_IR archive must discard legacy modifierStack")
+				} else {
+					assertNotNull(head.rigEdits.modifierStack, "$path archive must reopen with non-null modifierStack")
+				}
+			}
 		}
 	}
 
@@ -629,32 +648,25 @@ class Phase3ArchitectureGovernanceTest {
 	}
 
 	@Test
-	fun migrationGatewayHandlesP2lStaleBackupsUserActorCommitAndMalformedDriftRecovery() = runBlocking {
+	fun migrationGatewayHandlesP2lStaleBackupsAndUserActorCommit() = runBlocking {
 		assertEquals(temp.resolve("hero.bak.psd2live"), ProjectMigrationGateway.backupPathFor(temp.resolve("hero.p2l")))
 
 		// Stale backup must never be silently reused when source content differs.
 		val archiveFile = temp.resolve("stale-test.psd2live")
-		ZipOutputStream(Files.newOutputStream(archiveFile)).use { zip ->
-			zip.putNextEntry(ZipEntry("manifest.json"))
-			zip.write("""{"format":"PSD2Live","containerVersion":3,"minReaderVersion":3,"projectId":"p-stale"}""".toByteArray(Charsets.UTF_8))
-			zip.closeEntry()
-		}
+		Files.writeString(archiveFile, "source-v1-content")
 		val staleBak = temp.resolve("stale-test.bak.psd2live")
 		Files.writeString(staleBak, "stale backup content")
 
-		val res = ProjectMigrationGateway.prepareArchive(archiveFile, ProjectMigrationPath.LOSSLESS_SOLIDIFY, keepBackup = true)
-		val createdBak = assertNotNull(res.backupFile)
-		assertEquals("stale-test.bak2.psd2live", createdBak.fileName.toString())
-		assertTrue(Files.readAllBytes(archiveFile).contentEquals(Files.readAllBytes(createdBak)))
+		val resolvedBak = ProjectMigrationGateway.resolveBackupPath(archiveFile)
+		assertEquals("stale-test.bak2.psd2live", resolvedBak.fileName.toString())
+		Files.copy(archiveFile, resolvedBak)
+		// Calling resolveBackupPath again with identical .bak2 reuses .bak2 cleanly instead of creating .bak3.
+		assertEquals(resolvedBak, ProjectMigrationGateway.resolveBackupPath(archiveFile))
 
-		// Calling prepareArchive again with unchanged source reuses identical .bak2 cleanly instead of creating .bak3.
-		val res2 = ProjectMigrationGateway.prepareArchive(archiveFile, ProjectMigrationPath.LOSSLESS_SOLIDIFY, keepBackup = true)
-		assertEquals(createdBak, res2.backupFile)
-
-		// applyArchiveDocumentPath solidifies unsolidified archive and records commit under MutationAuthor.USER.
+		// convertLegacyArchive solidifies an archive missing authoritative scene and records commit under MutationAuthor.USER.
 		val project = SyntheticProject(temp.resolve("solidify-v3"), 1, 16, 1)
 		val savedArchive = temp.resolve("solidify-v3.psd2live")
-		val repo = ProjectRepository()
+		val repo = ProjectRepository(writeHeadCache = false)
 		repo.save(
 			ProjectSaveCapture(
 				projectId = "p-solid",
@@ -665,37 +677,20 @@ class Phase3ArchitectureGovernanceTest {
 			),
 			savedArchive,
 		)
-		val applied = ProjectMigrationGateway.applyArchiveDocumentPath(
-			archivePath = savedArchive,
+		val converted = ProjectMigrationGateway.convertLegacyArchive(
+			source = savedArchive,
+			keepBackup = true,
 			path = ProjectMigrationPath.LOSSLESS_SOLIDIFY,
 			repository = repo,
 			author = MutationAuthor.USER,
 		)
-		assertTrue(applied)
+		assertTrue(converted.converted)
+		assertNotNull(converted.backupFile)
 		repo.open(savedArchive).use { opened ->
 			val head = opened.history.head()
 			assertEquals(MutationAuthor.USER.historyActor, head.node.actor)
-			assertTrue(head.snapshot.rigEdits.meshSeeds.isNotEmpty())
+			assertTrue(head.snapshot.scene.meshes.isNotEmpty())
 			assertNotNull(head.snapshot.rigEdits.modifierStack)
 		}
-
-		// LegacyUncheckpointedDriftIsolation returns null cleanly on malformed "copy" commands.
-		val puppet = singleMeshPuppet("ArtMeshHair", vertexCount = 4)
-		val malformedCopy = buildJsonObject {
-			put("op", "copy")
-			put("target", "mesh:ArtMeshHair")
-			put("from", buildJsonObject { put("ParamX", "not-a-float") })
-			put("channels", JsonArray(listOf(JsonPrimitive(123))))
-		}
-		assertNull(
-			LegacyUncheckpointedDriftIsolation.recoverJournalEntry(
-				model = puppet,
-				command = malformedCopy,
-				skins = PrimitiveSkins(emptyMap(), emptyList()),
-				failure = IllegalArgumentException("position deltas size mismatch"),
-				index = 0,
-				priorNotes = emptyList(),
-			),
-		)
 	}
 }

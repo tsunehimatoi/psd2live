@@ -11,6 +11,10 @@ import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
+import io.github.psd2live.document.settings.ModuleTier
+import io.github.psd2live.document.settings.MotionPresetSettings
+import io.github.psd2live.document.settings.RecipeSubject
+import io.github.psd2live.document.settings.RigModules
 
 /** A preset is a recipe for explicit instances, never a second model-generation pipeline. */
 internal object WorkspacePresetInitialization {
@@ -21,7 +25,7 @@ internal object WorkspacePresetInitialization {
                richness: String? = null, draftInputs: WorkspaceModifierDraftInputs? = null): WorkspaceDocument {
         val pipeline = PSD2LivePipeline()
         try {
-            val planned = plan(document, work, choices, pipeline, richness = richness)
+            val planned = plan(document, work, choices, pipeline, richness = richness, buildFinal = false)
             // The command builder will evaluate the normalized candidate and materialize its bundle.
             draftInputs?.pipeline = pipeline
             return planned.document
@@ -52,7 +56,7 @@ internal object WorkspacePresetInitialization {
                      pipeline: PSD2LivePipeline, requestedVersions: Map<String, Int> = emptyMap(),
                      cliBindings: CliPresetBindings? = null, restoreSourceRotations: Boolean = false,
                      pluginOverrides: Map<String, Pair<String, ModifierPluginReference>> = emptyMap(),
-                     richness: String? = null): Plan {
+                     richness: String? = null, buildFinal: Boolean = true): Plan {
         val rawConfig = cliBindings?.config?.takeIf { restoreSourceRotations }
         fun configOf(candidate: WorkspaceDocument) = rawConfig?.copy(rigEdits = candidate.rigEdits) ?: candidate.config()
         val config = configOf(document)
@@ -60,28 +64,27 @@ internal object WorkspacePresetInitialization {
         require(stack.instances.isEmpty()) { "Initialize presets only into an empty stack" }
         pipeline.deferRuntimeBundles = true
         pipeline.rawSourceRotations = restoreSourceRotations && cliBindings != null && freshSource(config)
-        var baseDocument = if (document.rigEdits.checkpointIndex < 0) document else {
-            val stripped = document.rigEdits.copy(authoringJournal = document.rigEdits.authoringJournal.filterNot {
-                RigCheckpoint.isRecord(it) || it["op"]?.jsonPrimitive?.contentOrNull == ArtPrimitiveJournal.OP
-            })
-            val ordinaryConfig = RigModifierPipeline.ordinaryConfig(configOf(document)).copy(meshOnly = true, rigEdits = stripped)
-            val ordinary = pipeline.buildOrdinaryPreview(document.source, ordinaryConfig, ProgressListener { _, _ -> work.checkpoint() }, previousAtlas = null)
-            val binding = ordinary.sources.bindingKey ?: pipeline.bindingKey(document.source, ordinaryConfig)
-            val checkpoint = RigCheckpoint.encode(ordinary.authored, binding)
-            document.copy(rigEdits = document.rigEdits.copy(authoringJournal = document.rigEdits.authoringJournal.filterNot(RigCheckpoint::isRecord) + checkpoint))
-        }
+        var baseDocument = document
         var skeleton = baseDocument.rigEdits.skeleton
         fun current() = baseDocument.copy(rigEdits = baseDocument.rigEdits.copy(skeleton = skeleton, modifierStack = stack.toJson()))
         fun build(stage: String, candidate: WorkspaceDocument = current()): RigPreviewModel = RigBuildProfile.stage("source preset: $stage") {
             work.checkpoint()
             var lastProgress: Pair<String, Double>? = null
-            pipeline.buildPreview(candidate.source, configOf(candidate), ProgressListener { message, fraction ->
-                work.checkpoint()
-                if (lastProgress != (message to fraction)) {
-                    lastProgress = message to fraction
-                    work.progress(fraction.toFloat(), "$stage: $message")
-                }
-            })
+            val hasScene = candidate.scene.meshes.isNotEmpty()
+            pipeline.buildPreview(
+                candidate.source,
+                configOf(candidate),
+                ProgressListener { message, fraction ->
+                    work.checkpoint()
+                    if (lastProgress != (message to fraction)) {
+                        lastProgress = message to fraction
+                        work.progress(fraction.toFloat(), "$stage: $message")
+                    }
+                },
+                scene = if (hasScene) candidate.scene else null,
+                assets = if (hasScene) candidate.assets else null,
+                atlasState = if (hasScene) candidate.atlas else null,
+            )
         }
         // Planning needs the package graph, but making the ordinary source meshes only needs the empty stack.
         val catalog = FutureTask { RigModifierAlgorithms.registry }.also {
@@ -185,64 +188,20 @@ internal object WorkspacePresetInitialization {
         if (cliBindings != null) stack = cliBindings.bindings(model, stack)
         stack = stack.withSkeleton(skeleton)
         val hadIncomingLandmarks = baseDocument.rigEdits.landmarks != null
-        if (baseDocument.rigEdits.importedCmo3 == null) {
-            val seedConfig = RigMeshSeed.seedRecipeConfig(configOf(baseDocument), stack)
-            val fittedTags = RigMeshSeed.fittedLidTags(seedConfig)
-            val existingSeeds = baseDocument.rigEdits.meshSeeds
-            val editedLayers = baseDocument.meshOverrides.keys + baseDocument.rigEdits.authoringJournal.mapNotNull { entry ->
-                if (entry["op"]?.jsonPrimitive?.contentOrNull in setOf("canvas_topology", RasterMeshJournal.OP)) {
-                    val id = entry["id"]?.jsonPrimitive?.contentOrNull
-                    id?.let { model.baseRig.layerIdByDrawableId[it] ?: it }
-                } else null
-            }
-            val layersToSeed = model.analysis.layers.mapNotNull { layer ->
-                val layerId = layer.source.id.raw
-                when {
-                    layer.opaquePixels <= 0 -> null
-                    layerId !in existingSeeds -> layerId
-                    layer.semantic.tag in fittedTags && layerId !in editedLayers -> layerId
-                    else -> null
-                }
-            }.toSet()
-            val captured = if (layersToSeed.isNotEmpty()) RigMeshSeed.captureNeutral(model, seedConfig, pipeline.meshCache, layersToSeed) else emptyMap()
-            val nextSeeds = if (captured.isEmpty()) existingSeeds else existingSeeds + captured
-            val pinnedIds = RigMeshSeed.pinnedDrawableIds(model, baseDocument.rigEdits.splitDrawableIds, nextSeeds)
-            val layersByMesh = LinkedHashMap<String, String>(model.baseRig.layerIdByDrawableId)
-            for ((layerId, meshId) in pinnedIds) layersByMesh.putIfAbsent(meshId, layerId)
-            val seededDocument = if (captured.isEmpty() && pinnedIds == baseDocument.rigEdits.splitDrawableIds) baseDocument
-                else baseDocument.copy(rigEdits = baseDocument.rigEdits.copy(meshSeeds = nextSeeds, splitDrawableIds = pinnedIds))
-            val nextLandmarks = seededDocument.rigEdits.landmarks
+        if (baseDocument.atlas.mode != io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) {
+            val nextLandmarks = baseDocument.rigEdits.landmarks
                 ?: io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.capture(
                     model.modifierAuthorAnalysis ?: model.analysis,
-                    configOf(seededDocument),
-                    layersByMesh,
+                    configOf(baseDocument),
+                    model.baseRig.layerIdByDrawableId,
                     pipeline.meshCache,
-                    if (captured.isNotEmpty() && existingSeeds.isEmpty() &&
-                        baseDocument.rigEdits.authoringJournal.isEmpty() && freshSource(configOf(baseDocument))) {
-                        null
-                    } else {
-                        model.rig.modifierOutput
-                    },
+                    model.rig.modifierOutput,
                 )
-            if (seededDocument !== baseDocument || nextLandmarks != baseDocument.rigEdits.landmarks) {
-                baseDocument = seededDocument.copy(rigEdits = seededDocument.rigEdits.copy(
-                    landmarks = nextLandmarks,
-                ))
+            if (nextLandmarks != baseDocument.rigEdits.landmarks) {
+                baseDocument = baseDocument.copy(rigEdits = baseDocument.rigEdits.copy(landmarks = nextLandmarks))
             }
         }
         model = build("binding preview")
-        if (!hadIncomingLandmarks && baseDocument.rigEdits.importedCmo3 == null) {
-            val bindingIr = model.rig.modifierOutput
-            if (bindingIr != null) {
-                val anchoredLandmarks = io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.syncWithIr(
-                    bindingIr,
-                    baseDocument.rigEdits.landmarks,
-                )
-                if (anchoredLandmarks != null && anchoredLandmarks != baseDocument.rigEdits.landmarks) {
-                    baseDocument = baseDocument.copy(rigEdits = baseDocument.rigEdits.copy(landmarks = anchoredLandmarks))
-                }
-            }
-        }
         if (choices.skeleton && skeleton == null) {
             skeleton = SkeletonAutoBuilder.build(model)
             stack = stack.withSkeleton(skeleton)
@@ -308,18 +267,40 @@ internal object WorkspacePresetInitialization {
         stack = RigBuildProfile.stage("source preset: simulation preparation") {
             WorkspaceModifierSimulation.prepare(current(), stack, work, pipeline = pipeline, isolateFailures = true)
         }
+        if (!buildFinal) {
+            val candidate = current().let { it.copy(rigEdits = it.rigEdits.withSkeletonNode()) }
+            return Plan(candidate) {
+                val builtFinal = build("final preview", candidate)
+                work.checkpoint()
+                if (rawConfig == null) builtFinal.runtimeBundle.materialize()
+                work.checkpoint()
+                builtFinal
+            }
+        }
+        val builtFinal = build("final preview", current().let { it.copy(rigEdits = it.rigEdits.withSkeletonNode()) })
+        val anchoredLandmarks = if (!hadIncomingLandmarks && baseDocument.atlas.mode != io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) {
+            builtFinal.rig.modifierOutput?.let { finalIr ->
+                io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.anchorMeshBounds(finalIr, baseDocument.rigEdits.landmarks)
+            }
+        } else null
+        val landmarksChanged = anchoredLandmarks != null && anchoredLandmarks != baseDocument.rigEdits.landmarks
+        if (landmarksChanged) {
+            baseDocument = baseDocument.copy(rigEdits = baseDocument.rigEdits.copy(landmarks = anchoredLandmarks))
+        }
         val candidate = current().let { it.copy(rigEdits = it.rigEdits.withSkeletonNode()) }
+        val anchoredFinal = if (landmarksChanged) {
+            build("final preview", candidate)
+        } else builtFinal
         return Plan(candidate) {
-            val finalModel = build("final preview", candidate)
             work.checkpoint()
-            if (rawConfig == null) finalModel.runtimeBundle.materialize()
+            if (rawConfig == null) anchoredFinal.runtimeBundle.materialize()
             work.checkpoint()
-            finalModel
+            anchoredFinal
         }
     }
 
     internal fun freshSource(config: PipelineConfig): Boolean =
-        config.rigEdits.copy(modifierStack = null, meshSeeds = emptyMap(), splitDrawableIds = emptyMap(), landmarks = null) == RigEditOverlay.Empty &&
+        config.rigEdits.copy(modifierStack = null, landmarks = null) == RigEditOverlay.Empty &&
             config.meshOverrides.isEmpty() && config.parentOverrides.isEmpty() &&
             !config.deferRig && config.rigPendingLayerIds.isEmpty()
 }

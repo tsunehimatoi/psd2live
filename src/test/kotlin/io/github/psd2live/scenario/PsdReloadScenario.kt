@@ -18,6 +18,8 @@ import io.github.psd2live.codec.psd.PsdWriter
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import io.github.psd2live.application.atlas.WorkspaceTextureEdit
+import io.github.psd2live.application.atlas.WorkspaceTextureImage
 
 @org.junit.jupiter.api.Tag("integration")
 class PsdReloadScenario {

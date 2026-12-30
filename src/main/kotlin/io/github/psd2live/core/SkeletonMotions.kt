@@ -6,6 +6,7 @@ import io.github.psd2live.rig.model.ParameterId
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import io.github.psd2live.document.settings.MotionPresetSettings
 
 /** A parameter and the curve a motion drives it along. */
 typealias MotionTrack = MotionCurve

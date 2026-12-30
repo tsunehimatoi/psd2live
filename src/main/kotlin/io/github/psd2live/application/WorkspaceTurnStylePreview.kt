@@ -60,7 +60,7 @@ internal class WorkspaceTurnStylePreview(
         }
     }
 
-    private val renames = WorkspaceConvertedIds.parameters(emptyList(), capture.document.rigEdits.authoringJournal)
+    private val renames = emptyMap<String, String>()
 
     suspend fun thumbnail(operation: WorkspaceDocumentOperation): Thumbnail = modelSlots.withPermit {
         val context = currentCoroutineContext()

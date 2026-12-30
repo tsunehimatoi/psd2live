@@ -10,8 +10,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.math.roundToInt
-import io.github.psd2live.document.MotionPresetKnob
-import io.github.psd2live.document.MotionPresetSettings
+import io.github.psd2live.document.settings.MotionPresetKnob
+import io.github.psd2live.document.settings.MotionPresetSettings
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.RigEditOverlay
 

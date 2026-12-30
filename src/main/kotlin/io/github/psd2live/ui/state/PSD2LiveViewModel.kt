@@ -2,7 +2,6 @@ package io.github.psd2live.ui.state
 
 import io.github.psd2live.core.finished
 import io.github.psd2live.rig.model.RigIrMapper
-import io.github.psd2live.core.idRenames
 import io.github.psd2live.core.authoredMasksOf
 import io.github.psd2live.application.SessionRecovery
 
@@ -34,7 +33,7 @@ import io.github.psd2live.core.MotionCatalog
 import io.github.psd2live.core.MotionClips
 import io.github.psd2live.algorithms.motion.MotionHandle
 import io.github.psd2live.algorithms.motion.MotionKey
-import io.github.psd2live.document.MotionPresetSettings
+import io.github.psd2live.document.settings.MotionPresetSettings
 import io.github.psd2live.core.MotionPresets
 import io.github.psd2live.core.MeshComponentSplit
 
@@ -179,6 +178,15 @@ class PSD2LiveViewModel : AutoCloseable {
 			},
 		)
 	}
+	internal val atlasWorkspace by lazy { AtlasWorkspaceController(this) }
+	internal val paint by lazy { PaintController(this) }
+	internal val sceneHierarchy by lazy { SceneHierarchyController(this) }
+	internal val swing by lazy { SwingController(this) }
+	internal val simulation by lazy { SimulationController(this) }
+	internal val clipboard by lazy { ClipboardController(this) }
+	internal val motionController by lazy { MotionEditorController(this) }
+	internal val assetLibrary by lazy { AssetLibraryController(this) }
+	internal val keymapWorkspaces by lazy { KeymapAndWorkspaceController(this) }
     /** Transient hover input; changing it invalidates the canvas without writing document state. */
     private var parameterSnapshotHover by mutableStateOf<ParameterSnapshotPreview?>(null)
 
@@ -203,10 +211,8 @@ class PSD2LiveViewModel : AutoCloseable {
         val splits: List<MeshSplitOffer>,
     )
 
-    internal var pendingMeshSplit by mutableStateOf<MeshSplitOffer?>(null)
-        private set
-    internal var pendingMeshSplitBatch by mutableStateOf<MeshSplitBatchOffer?>(null)
-        private set
+    internal val pendingMeshSplit: MeshSplitOffer? get() = paint.pendingMeshSplit
+    internal val pendingMeshSplitBatch: MeshSplitBatchOffer? get() = paint.pendingMeshSplitBatch
 
     /**
      * The app's pages open as tabs at the head of the workspace strip, in [AppPage] order; the active one covers the
@@ -262,137 +268,25 @@ class PSD2LiveViewModel : AutoCloseable {
         internal var preview: Pair<PuppetModel, RigSwingEdit>? = null
     }
 
-    internal var swingSession by mutableStateOf<SwingSession?>(null)
-        private set
-    private var swingPlayer: Job? = null
-    private var swingDraftJob: Job? = null
-    internal var swingPreviewValues by mutableStateOf(emptyMap<ParameterId, Float>())
-        private set
-
-    /**
-     * Starts a swing session on Warps or meshes; a target already swung (or wrapped for a swing) edits that
-     * swing. The canvas switches to edit mode, where the handles live.
-     */
-    internal fun beginSwing(targets: List<String>) {
-        val state = _state.value
-        if (state.previewModel == null) return
-        if (targets.isEmpty() || state.workspaceEditBusy) return
-        endSwing()
-        setCanvasMode(state.activeCanvas.id, CanvasMode.EDIT)
-        // One canvas session at a time: a pending placement would fight over the corner and the pointer.
-        if (canvasEditor.placement != null) canvasEditor.cancelPlacement()
-        runSwingControl("begin", kotlinx.serialization.json.buildJsonObject {
-            put("targets", kotlinx.serialization.json.JsonArray(targets.map { kotlinx.serialization.json.JsonPrimitive(it) }))
-            put("preset", SwingPreset.HAIR.name)
-        })
-    }
-
-    /** Leaves the session without recording anything. */
-    internal fun endSwing() {
-        val session = swingSession
-        swingDraftJob?.cancel(); swingPlayer?.cancel(); swingPlayer = null
-        if (session != null) {
-            scope.launch {
-                val state = currentWorkspaceState() ?: return@launch
-                runCatching { workspaceBackend?.controlSwingPreview(kotlinx.serialization.json.buildJsonObject {
-                    put("state", state); put("mode", "cancel"); put("session_id", session.sessionId)
-                }, MutationAuthor.USER) }
-            }
-            clearSwingProjection(session)
-        }
-        swingSession = null
-    }
-
-    /** Replaces the draft and refreshes the canvas preview and handles. */
-    internal fun updateSwing(draft: RigSwingEdit) {
-        val session = swingSession ?: return
-        session.draft = draft
-        session.error = null
-        session.motion = session.motion.coerceIn(0, draft.motions.size - 1)
-        runSwingControl("update", kotlinx.serialization.json.buildJsonObject { put("draft", draft.toJson()) })
-    }
-
-    /** Rebuilds the handles for the pose on screen, so they stay on the art when other parameters move. */
-    internal fun refreshSwingGizmo() {
-        val session = swingSession ?: return
-        val (puppet, prepared) = session.preview ?: return
-        session.gizmo = io.github.psd2live.core.SwingGizmo.of(puppet, prepared, values = canvasPose(_state.value), motion = session.motion)
-    }
-
-    /** Takes the settings a handle produced; the handles work on the wrap, the draft keeps the picked targets. */
-    internal fun updateSwingSettings(settings: RigSwingEdit) {
-        val draft = swingSession?.draft ?: return
-        updateSwing(settings.copy(id = draft.id, name = draft.name, targets = draft.targets))
-    }
-
-    /** Sets which directions the draft moves in. */
-    internal fun setSwingKinds(kinds: List<SwingKind>) {
-        if (swingSession == null) return
-        if (kinds.isEmpty()) return
-        runSwingControl("kinds", kotlinx.serialization.json.buildJsonObject { put("kinds", kotlinx.serialization.json.JsonArray(kinds.map { kotlinx.serialization.json.JsonPrimitive(it.name) })) })
-    }
-
-    /** Sets the number of segment parameters in [motion]. */
-    internal fun setSwingSegments(motion: Int, segments: Int) {
-        if (swingSession == null) return
-        runSwingControl("segments", kotlinx.serialization.json.buildJsonObject { put("motion", motion); put("segments", segments) })
-    }
-
-    /** Selects the direction the canvas handles edit. */
-    internal fun selectSwingMotion(motion: Int) {
-        if (swingSession == null) return
-        runSwingControl("select", kotlinx.serialization.json.buildJsonObject { put("motion", motion) })
-    }
-
-    /** Starts every direction of the draft from [preset]'s shape, with its pendulums sized again. */
-    internal fun setSwingPreset(preset: SwingPreset) {
-        if (swingSession == null) return
-        runSwingControl("preset", kotlinx.serialization.json.buildJsonObject { put("preset", preset.name) })
-    }
-
-    /** Gives every direction a pendulum sized from the target, or takes them all away. */
-    internal fun setSwingPhysicsEnabled(enabled: Boolean) {
-        if (swingSession == null) return
-        runSwingControl("physics", kotlinx.serialization.json.buildJsonObject { put("enabled", enabled) })
-    }
-
-    private fun runSwingControl(mode: String, fields: kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.JsonObject(emptyMap())) {
-        val port = workspaceBackend as? WorkspaceSwingPort ?: return
-        val session = swingSession
-        val expected = if (mode == "begin") workspaceBackend?.snapshot() else session?.expectation
-        if (expected == null) return
-        swingDraftJob?.cancel()
-        val committing = mode == "commit"
-        if (committing) { session?.busy = true; updateState { it.copy(canvasEditBusy = true) } }
-        swingDraftJob = scope.launch {
-            try {
-                withContext(Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(expected.projectId, expected.state, MutationAuthor.USER)) {
-                    if (committing && session != null) port.controlSwingPreview(kotlinx.serialization.json.buildJsonObject {
-                        put("state", expected.state); put("mode", "update"); put("session_id", session.sessionId); put("draft", session.draft.toJson())
-                    }, MutationAuthor.USER)
-                    port.controlSwingPreview(kotlinx.serialization.json.JsonObject(fields + kotlinx.serialization.json.buildJsonObject {
-                        put("state", expected.state); put("mode", mode); session?.let { put("session_id", it.sessionId) }
-                    }), MutationAuthor.USER)
-                }
-            } catch (failure: Exception) {
-                if (failure is kotlinx.coroutines.CancellationException) throw failure
-                swingSession?.error = failure.message ?: tr("swing.failed")
-                if (swingSession == null) updateState { it.copy(statusText = failure.message ?: tr("swing.failed")) }
-            } finally {
-                if (committing) { session?.busy = false; updateState { it.copy(canvasEditBusy = false) } }
-            }
-        }
-    }
-
-    private fun clearSwingProjection(session: SwingSession) {
-        if (canvasEditor.preview === session.preview?.first) canvasEditor.preview = null
-        swingPreviewValues = emptyMap()
-    }
+    internal val swingSession: SwingSession? get() = swing.swingSession
+    internal val swingPreviewValues: Map<ParameterId, Float> get() = swing.swingPreviewValues
+    internal fun beginSwing(targets: List<String>) = swing.beginSwing(targets)
+    internal fun endSwing() = swing.endSwing()
+    internal fun updateSwing(draft: RigSwingEdit) = swing.updateSwing(draft)
+    internal fun refreshSwingGizmo() = swing.refreshSwingGizmo()
+    internal fun updateSwingSettings(settings: RigSwingEdit) = swing.updateSwingSettings(settings)
+    internal fun setSwingKinds(kinds: List<SwingKind>) = swing.setSwingKinds(kinds)
+    internal fun setSwingSegments(motion: Int, segments: Int) = swing.setSwingSegments(motion, segments)
+    internal fun selectSwingMotion(motion: Int) = swing.selectSwingMotion(motion)
+    internal fun setSwingPreset(preset: SwingPreset) = swing.setSwingPreset(preset)
+    internal fun setSwingPhysicsEnabled(enabled: Boolean) = swing.setSwingPhysicsEnabled(enabled)
+    internal fun applySwingPreview(preview: io.github.psd2live.application.WorkspaceSwingPreview) = swing.applySwingPreview(preview)
+    internal fun playSwing(play: Boolean) = swing.playSwing(play)
+    internal fun commitSwing() = swing.commitSwing()
+    internal fun deleteSwing(bake: Boolean) = swing.deleteSwing(bake)
 
     /**
      * The pose the edit canvases show and resolve edits at: the one the sliders show ([shownPose]) plus a swing draft.
-     * Playback, swing and stale panel values can name parameters the model no longer has or sit past a range, and the
-     * shared geometry commands reject both, so the pose is kept to the model.
      */
 	internal fun canvasPose(
 		current: PSD2LiveState,
@@ -410,98 +304,6 @@ class PSD2LiveViewModel : AutoCloseable {
 		return io.github.psd2live.core.boundedPreviewPose(pose.filterKeys { it in known }, parameters)
 	}
 
-    internal fun applySwingPreview(preview: io.github.psd2live.application.WorkspaceSwingPreview) {
-        val current = _state.value
-        if (preview.report.getValue("workspace_id").jsonPrimitive.content != current.activeWorkspace.id) return
-        val id = preview.report.getValue("session_id").jsonPrimitive.content
-        if (preview.report.getValue("status").jsonPrimitive.content != "active" || preview.report.getValue("stale").jsonPrimitive.boolean) {
-            val session = swingSession?.takeIf { it.sessionId == id } ?: return
-            clearSwingProjection(session); swingSession = null
-            swingPlayer?.cancel(); swingPlayer = null
-            return
-        }
-        val session = swingSession?.takeIf { it.sessionId == id }
-            ?: SwingSession(preview.existingId, preview.draft, workspaceBackend?.snapshot(), id).also { swingSession = it }
-        session.draft = preview.draft; session.motion = preview.motion; session.playing = preview.playing
-        session.error = null; session.preview = preview.model.rig.puppet to preview.prepared
-        canvasEditor.preview = preview.model.rig.puppet; swingPreviewValues = preview.values
-        refreshSwingGizmo()
-        if (preview.playing && swingPlayer?.isActive != true) swingPlayer = scope.launch {
-            while (isActive && swingSession?.sessionId == id) {
-                delay(16)
-                val frame = workspaceBackend?.swingPreviewFrame(id) ?: break
-                applySwingPreview(frame)
-            }
-        }
-        else if (!preview.playing) { swingPlayer?.cancel(); swingPlayer = null }
-    }
-
-    /** The application session supplies playback frames on its own clock. */
-    internal fun playSwing(play: Boolean) {
-        if (swingSession == null) return
-        runSwingControl("play", kotlinx.serialization.json.buildJsonObject { put("enabled", play) })
-    }
-
-    /** Records the session's swing as one history node and ends the session. */
-    internal fun commitSwing() {
-        if (swingSession == null) return
-        runSwingControl("commit")
-    }
-
-    /** Deletes the edited swing; [bake] first keeps its current forms as ordinary keys. */
-    internal fun deleteSwing(bake: Boolean) {
-        val session = swingSession ?: return
-        val id = session.existingId ?: return
-        if (bake && io.github.psd2live.core.SwingCatalog.owner(_state.value.rigEdits, id) != null) {
-            val expected = modifierEditState() ?: return
-            endSwing()
-            editModifier("modifier_apply", kotlinx.serialization.json.buildJsonObject { put("id", id) }, expected)
-            return
-        }
-        runSwingMutation(session) { workspace, state -> workspace.deleteSwing(id, bake, state, io.github.psd2live.project.MutationAuthor.USER) }
-    }
-
-    private fun runSwingMutation(
-        session: SwingSession,
-        mutation: suspend (WorkspaceSwingPort, String) -> io.github.psd2live.project.WorkspaceMutationResult,
-    ) {
-        if (_state.value.workspaceEditBusy || session.busy) return
-        swingDraftJob?.cancel(); swingPlayer?.cancel(); swingPlayer = null
-        clearSwingProjection(session)
-        session.busy = true
-        updateState { it.copy(canvasEditBusy = true) }
-        scope.launch {
-            try {
-                val workspace = requireNotNull(workspaceBackend) { "Project workspace unavailable" }
-                val expected = requireNotNull(session.expectation) { "Project workspace unavailable" }
-                withContext(Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(
-                    expected.projectId, expected.state, io.github.psd2live.project.MutationAuthor.USER)) {
-                    mutation(workspace, expected.state)
-                }
-                if (swingSession === session) swingSession = null
-            } catch (failure: Exception) {
-                if (failure is kotlinx.coroutines.CancellationException) throw failure
-                if (swingSession === session) workspaceBackend?.swingPreviewFrame(session.sessionId)?.let(::applySwingPreview)
-                session.error = failure.message ?: tr("swing.failed")
-            } finally {
-                session.busy = false
-                updateState { it.copy(canvasEditBusy = false) }
-            }
-        }
-    }
-    // The application owns live scenes; these fields project only the current workspace's returned frames.
-    @Volatile internal var simulationSessionId: String? = null
-        private set
-    private var simStepping: kotlinx.coroutines.Job? = null
-    @Volatile private var simulationEpoch = 0L
-    private var pendingSimulationDelta = 0f
-    private val _simulationFrames = MutableStateFlow<io.github.psd2live.core.sim.SimulatedFrame?>(null)
-    /** The live simulation's latest frame, for the canvas; null while none runs or it is still preparing. */
-    val simulationFrames: StateFlow<io.github.psd2live.core.sim.SimulatedFrame?> = _simulationFrames.asStateFlow()
-    private val _simulationStatus = MutableStateFlow<SimulationStatus>(SimulationStatus.Idle)
-    val simulationStatus: StateFlow<SimulationStatus> = _simulationStatus.asStateFlow()
-    private var simPreparing: kotlinx.coroutines.Job? = null
-
     /** What the simulation panel shows under the list. */
     sealed interface SimulationStatus {
         data object Idle : SimulationStatus
@@ -510,719 +312,85 @@ class PSD2LiveViewModel : AutoCloseable {
         data class Failed(val message: String) : SimulationStatus
     }
 
-    /**
-     * The simulation being baked and how far along, 0..1; null while none is. A batch bakes [count]
-     * simulations one after another, [index] of them done.
-     */
     data class SimulationBaking(val id: String, val progress: Float, val index: Int = 0, val count: Int = 1) {
         val overall: Float get() = (index + progress) / count
     }
 
-    private val _simulationBaking = MutableStateFlow<SimulationBaking?>(null)
-    val simulationBaking: StateFlow<SimulationBaking?> = _simulationBaking.asStateFlow()
     /** A project being opened or saved: what it is doing and how far along, 0..1; null while none is. */
     data class ProjectProgress(val text: String, val fraction: Float)
 
     private val _projectProgress = MutableStateFlow<ProjectProgress?>(null)
     val projectProgress: StateFlow<ProjectProgress?> = _projectProgress.asStateFlow()
-    /** Called from worker threads per buffer read; only a new stage or a whole percent reaches the status bar. */
     internal fun reportProjectProgress(text: String, fraction: Float) = _projectProgress.update { current ->
         val next = fraction.coerceIn(0f, 1f)
         if (current != null && current.text == text && (next * 100).toInt() <= (current.fraction * 100).toInt()) current
         else ProjectProgress(text, next)
     }
     internal fun clearProjectProgress() { _projectProgress.value = null }
-    /** Per simulation, how its bake follows the reference over the motions last checked; a running check is absent. */
-    private val _simulationChecks = MutableStateFlow<Map<String, SimulationCheck>>(emptyMap())
-    val simulationChecks: StateFlow<Map<String, SimulationCheck>> = _simulationChecks.asStateFlow()
-    private var simChecking: kotlinx.coroutines.Job? = null
-    private var simBaking: kotlinx.coroutines.Job? = null
 
-    /**
-     * Simulations waiting for the background bake, each with whether it bakes afresh (the Bake buttons) or,
-     * after an edit, only when missing or stale and from its old pendulum. Touched on the main thread only.
-     */
-    private val simBakeQueue = LinkedHashMap<String, Boolean>()
-    /** The simulations the running bake round is computing; a new request for one of them restarts the round. */
-    private var simBakeRound: Set<String> = emptySet()
-    @Volatile private var simBakeRestart = false
+    internal val simulationSessionId: String? get() = simulation.simulationSessionId
+    val simulationFrames: StateFlow<io.github.psd2live.core.sim.SimulatedFrame?> get() = simulation.simulationFrames
+    val simulationStatus: StateFlow<SimulationStatus> get() = simulation.simulationStatus
+    val simulationBaking: StateFlow<SimulationBaking?> get() = simulation.simulationBaking
+    val simulationChecks: StateFlow<Map<String, SimulationCheck>> get() = simulation.simulationChecks
+    val simulationAutoBake: StateFlow<Boolean> get() = simulation.simulationAutoBake
+    val modelPresetReport: StateFlow<kotlinx.serialization.json.JsonObject?> get() = simulation.modelPresetReport
+    internal var selectedSimulationId: String?
+        get() = simulation.selectedSimulationId
+        set(value) { simulation.selectedSimulationId = value }
 
-    /**
-     * Bakes simulation [id] in the background into parameters, keyforms and pendulums; editing goes on
-     * meanwhile and the bake lands as its own history node once done. Progress arrives in [simulationBaking],
-     * a failure in [simulationStatus].
-     */
-    internal fun bakeSimulation(id: String) {
-        if (io.github.psd2live.core.sim.SimulationCatalog.owner(_state.value.rigEdits, id) != null) {
-            editModifier("simulation_bake", kotlinx.serialization.json.buildJsonObject { put("id", id) })
-            return
-        }
-        if (_state.value.rigEdits.simEdits.none { it.id == id }) return
-        queueSimulationBakes(listOf(id), fresh = true)
-    }
-
-    /**
-     * Queues [ids] for the background bake. A round bakes everything queued one after another, each on the
-     * rig with the bakes before it, and commits the round as one history node on whatever version is current
-     * then; a simulation whose setup changed while it baked is baked again instead of committed stale.
-     */
-    private fun queueSimulationBakes(ids: Collection<String>, fresh: Boolean) {
-        if (ids.isEmpty() || _state.value.previewModel == null) return
-        ids.forEach { simBakeQueue[it] = fresh || simBakeQueue[it] == true }
-        if (ids.any { it in simBakeRound }) simBakeRestart = true
-        if (simBaking?.isActive == true) return
-        simBaking = scope.launch {
-            val self = coroutineContext[kotlinx.coroutines.Job]
-            try {
-                while (simBakeQueue.isNotEmpty()) {
-                    val round = LinkedHashMap(simBakeQueue)
-                    simBakeQueue.clear()
-                    simBakeRound = round.keys
-                    simBakeRestart = false
-                    try {
-                        bakeRound(round)
-                    } catch (restart: kotlinx.coroutines.CancellationException) {
-                        if (!simBakeRestart || self?.isActive != true) throw restart
-                        round.forEach { (id, fresh) -> simBakeQueue[id] = fresh || simBakeQueue[id] == true }
-                    } catch (failure: Exception) {
-                        _simulationStatus.value = SimulationStatus.Failed(failure.message ?: failure.toString())
-                    }
-                }
-            } finally {
-                // A cancelled runner may finish after a new one started; the queue is the new one's then.
-                if (simBaking === self) {
-                    simBakeRound = emptySet()
-                    simBakeQueue.clear()
-                    _simulationBaking.value = null
-                }
-            }
-        }
-    }
-
-    /** Waits until the background bake has committed or dropped everything queued. */
-    internal suspend fun awaitSimulationBakes() {
-        while (true) withContext(Dispatchers.Main) { simBaking?.takeIf { it.isActive } }?.join() ?: return
-    }
-
-    /** Bakes [round] off the main thread, then commits what is still current; see [queueSimulationBakes]. */
-    private suspend fun bakeRound(round: Map<String, Boolean>) {
-        val start = _state.value
-        val model = start.previewModel ?: return
-        val snapshot = workspaceBackend?.snapshot() ?: return
-        // An edit's bake waits only when it is missing or stale; the Bake buttons always bake.
-        val ids = withContext(Dispatchers.Default) {
-            round.keys.filter { id ->
-                val edit = start.rigEdits.simEdits.firstOrNull { it.id == id && it.enabled } ?: return@filter false
-                round.getValue(id) || edit.bake == null || io.github.psd2live.algorithms.simulation.SimBake.stale(RigIrMapper.toIr(model.rig.puppet), edit)
-            }
-        }
-        if (ids.isEmpty()) return
-        _simulationBaking.value = SimulationBaking(ids.first(), 0f, 0, ids.size)
-        val (bakes, failures) = withContext(Dispatchers.Default) {
-            val job = coroutineContext[kotlinx.coroutines.Job]
-            val cancelled = { job?.isCancelled == true || simBakeRestart }
-            var overlay = start.rigEdits
-            val bakes = LinkedHashMap<String, io.github.psd2live.algorithms.simulation.SimBakeResult>()
-            val failures = ArrayList<String>()
-            ids.forEachIndexed { index, id ->
-                val progress = { value: Float -> _simulationBaking.value = SimulationBaking(id, value, index, ids.size) }
-                try {
-                    if (round.getValue(id)) {
-                        val bake = io.github.psd2live.core.sim.SimAuthoring.bake(overlay,
-                            io.github.psd2live.core.sim.SimAuthoring.AuthoredRigs(model::authoredPuppet), id, progress, cancelled)
-                        overlay = io.github.psd2live.core.sim.SimAuthoring.withBake(overlay, id, bake)
-                        bakes[id] = bake
-                    } else {
-                        val (next, failure) = io.github.psd2live.core.sim.SimAuthoring.rebaked(overlay,
-                            io.github.psd2live.core.sim.SimAuthoring.AuthoredRigs(model::authoredPuppet), id, progress, cancelled, autoBake = true)
-                        if (cancelled()) throw kotlinx.coroutines.CancellationException("Bake cancelled")
-                        if (failure != null) failures += "$id: $failure"
-                        else next.simEdits.single { it.id == id }.bake?.takeIf { next !== overlay }?.let { bakes[id] = it }
-                        overlay = next
-                    }
-                } catch (failure: IllegalArgumentException) {
-                    failures += "$id: ${failure.message ?: failure}"
-                }
-                if (cancelled()) throw kotlinx.coroutines.CancellationException("Bake cancelled")
-            }
-            bakes to failures
-        }
-        if (failures.isNotEmpty()) _simulationStatus.value = SimulationStatus.Failed(failures.joinToString("\n"))
-        if (bakes.isNotEmpty()) commitBakes(bakes, round, snapshot.projectId, model.rig.puppet)
-    }
-
-    /**
-     * Commits [bakes] as one history node once no other edit is applying, on the version current then. A
-     * simulation deleted meanwhile is dropped; one whose setup changed is queued again instead.
-     */
-    private suspend fun commitBakes(bakes: Map<String, io.github.psd2live.algorithms.simulation.SimBakeResult>, round: Map<String, Boolean>,
-                                    projectId: String?, baked: io.github.psd2live.rig.model.PuppetModel) {
-        while (true) {
-            _state.first { !it.workspaceEditBusy }
-            val workspace = workspaceBackend ?: return
-            val expected = workspace.snapshot()
-            val head = _state.value
-            val puppet = head.previewModel?.rig?.puppet
-            if (expected.projectId != projectId || puppet == null) return
-            val present = bakes.filterKeys { id -> head.rigEdits.simEdits.any { it.id == id } }
-            // The rig the round started on needs no check; on a newer one each bake must still match its setup.
-            val changed = if (puppet === baked) emptySet() else withContext(Dispatchers.Default) {
-                present.filter { (id, bake) ->
-                    bake.fingerprint != io.github.psd2live.algorithms.simulation.SimBake.fingerprint(RigIrMapper.toIr(puppet), head.rigEdits.simEdits.first { it.id == id })
-                }.keys
-            }
-            changed.forEach { id -> simBakeQueue[id] = round.getValue(id) || simBakeQueue[id] == true }
-            val current = present - changed
-            if (current.isEmpty()) return
-            if (_state.value.workspaceEditBusy) continue
-            updateState { it.copy(canvasEditBusy = true) }
-            try {
-                withContext(Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(
-                    expected.projectId, expected.state, io.github.psd2live.project.MutationAuthor.USER)) {
-                    workspace.putSimulationBakes(current, expected.state)
-                }
-                return
-            } catch (conflict: io.github.psd2live.application.WorkspaceConflict) {
-                continue
-            } catch (switched: io.github.psd2live.application.WorkspaceProjectConflict) {
-                return
-            } catch (failure: Exception) {
-                if (failure is kotlinx.coroutines.CancellationException) throw failure
-                _simulationStatus.value = SimulationStatus.Failed(failure.message ?: failure.toString())
-                return
-            } finally {
-                updateState { it.copy(canvasEditBusy = false) }
-            }
-        }
-    }
-
-    /** The enabled simulations a bake would change: unbaked or stale ones, or every one when all are up to date. */
-    internal fun simulationsToBake(current: PSD2LiveState = _state.value): List<String> {
-        val puppet = current.previewModel?.rig?.puppet ?: return emptyList()
-        val enabled = io.github.psd2live.core.sim.SimulationCatalog.entries(current.rigEdits).filter { it.enabled }
-        val outdated = enabled.filter { it.bake == null || io.github.psd2live.core.sim.SimulationCatalog.stale(current.rigEdits, puppet, it) }
-        return (outdated.ifEmpty { enabled }).map { it.id }
-    }
-
-    /**
-     * Bakes [simulationsToBake] in the background, one after another, each on the rig with the bakes before
-     * it, and commits them together as one history node. A simulation that fails keeps its old bake and is reported.
-     */
-    internal fun bakeAllSimulations() {
-        val ids = simulationsToBake()
-        val (generated, ordinary) = ids.partition { io.github.psd2live.core.sim.SimulationCatalog.owner(_state.value.rigEdits, it) != null }
-        if (generated.isNotEmpty()) {
-            val expected = modifierEditState() ?: return
-            saveDocumentEdits(expected, "Bake simulations", generated.map { id ->
-                io.github.psd2live.application.WorkspaceDocumentOperation("simulation_bake", kotlinx.serialization.json.buildJsonObject { put("id", id) })
-            }) { failure -> if (failure != null) setErrorMessage(failure) else queueSimulationBakes(ordinary, fresh = true) }
-        } else queueSimulationBakes(ordinary, fresh = true)
-    }
-
-    /** Removes every simulation's bake as one history node. */
-    internal fun clearAllSimulationBakes() {
-        val ids = io.github.psd2live.core.sim.SimulationCatalog.entries(_state.value.rigEdits).filter { it.bake != null }.map { it.id }
-        if (ids.isEmpty()) return
-        runSimulationMutation("Cleared simulation bakes") { workspace, state -> workspace.putSimulationBakes(ids.associateWith { null }, state) }
-    }
-
-    /** Stops the background bake and drops what was queued, and stops a bake running inside a workspace edit. */
-    internal fun cancelSimulationBake() {
-        simBakeCancelled = true
-        simBakeQueue.clear()
-        simBakeRound = emptySet()
-        simBaking?.cancel()
-        simBaking = null
-        _simulationBaking.value = null
-    }
-
-    @Volatile private var simBakeCancelled = false
-
-    /**
-     * Runs [bake] for simulation [id] with its progress shown in [simulationBaking] and the status bar's Cancel
-     * wired to its second argument; for bakes that run inside a workspace edit.
-     */
-    internal fun <T> trackSimulationBake(id: String, bake: (progress: (Float) -> Unit, cancelled: () -> Boolean) -> T): T {
-        simBakeCancelled = false
-        _simulationBaking.value = SimulationBaking(id, 0f)
-        try {
-            return bake({ _simulationBaking.value = SimulationBaking(id, it) }, { simBakeCancelled })
-        } finally {
-            _simulationBaking.value = null
-        }
-    }
-
-    /** Removes simulation [id]'s bake: its parameters, keys and pendulums go with it. */
-    internal fun clearSimulationBake(id: String) =
-        runSimulationMutation("Cleared simulation bake $id") { workspace, state -> workspace.putSimulationBake(id, null, state) }
-
-    /** Runs simulation [id] live in the preview, or stops it with null. */
-    internal fun setSimulationPreview(id: String?) {
-        if (_state.value.simulationPreviewId == id) return
-        simPreparing?.cancel()
-        simStepping?.cancel(); simStepping = null
-        val previous = simulationSessionId
-        simulationSessionId = null; simulationEpoch++; pendingSimulationDelta = 0f
-        _simulationFrames.value = null
-        _simulationStatus.value = SimulationStatus.Idle
-        updateState { it.copy(simulationPreviewId = id) }
-        if (previous != null) scope.launch(Dispatchers.Default) {
-            val state = currentWorkspaceState() ?: return@launch
-            try { workspaceBackend?.controlSimulationPreview(kotlinx.serialization.json.buildJsonObject {
-                put("state", state); put("mode", "stop"); put("session_id", previous)
-            }) } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { /* A switched project/workspace owns its own preview. */ }
-        }
-        if (id != null) startSimulationPreview(id)
-    }
-
-    /** The preview canvases on screen, in docking order. */
-    private fun previewCanvases(): List<CanvasWindowState> {
-        val workspace = _state.value.activeWorkspace
-        return workspace.canvases.filter { it.mode == CanvasMode.PREVIEW && it.id !in workspace.hiddenModules }
-    }
-
-    /** How the first preview canvas on screen shows the running reference simulation. */
-    internal fun simulationView(): SimulationView =
-        previewCanvases().firstOrNull()?.session(CanvasMode.PREVIEW)?.view?.simulationView ?: SimulationView.REFERENCE
-
-    /** Shows the running reference simulation as [view] on the first preview canvas on screen. */
-    internal fun setSimulationView(view: SimulationView) {
-        val canvas = previewCanvases().firstOrNull() ?: return
-        setCanvasViewOptions(canvas.id, canvas.session(CanvasMode.PREVIEW).view.copy(simulationView = view), CanvasMode.PREVIEW)
-    }
-
-    /** Simulation [id]'s reference running beside its export: two preview canvases, the export on the first, the reference on the second. */
-    internal fun showSimulationSideBySide(id: String) {
-        if (_state.value.simulationPreviewId != id) setSimulationPreview(id)
-        ensurePreviewCanvas()
-        repeat((2 - previewCanvases().size).coerceAtLeast(0)) { addCanvas(CanvasMode.PREVIEW, focus = false) }
-        val canvases = previewCanvases().takeIf { it.size >= 2 } ?: return
-        val (export, reference) = canvases
-        setCanvasViewOptions(export.id, export.session(CanvasMode.PREVIEW).view.copy(simulationView = SimulationView.EXPORT), CanvasMode.PREVIEW)
-        setCanvasViewOptions(reference.id, reference.session(CanvasMode.PREVIEW).view.copy(simulationView = SimulationView.REFERENCE), CanvasMode.PREVIEW)
-        ensureSdkSessionLoaded()
-    }
-
-    /** Plays motion [name] from rest through the reference simulation and the export's pendulums together, to compare them on it. */
-    internal fun playSimulationMotion(name: String) {
-        restartSimulationPreview()
-        resetPreviewPhysics()
-        triggerMotion(name)
-    }
-
-    /** Plays [motions] through baked simulation [id] and its reference, off the frame thread, and keeps how the bake follows. */
-    internal fun checkSimulation(id: String, motions: List<String>) {
-        val current = _state.value
-        val model = current.previewModel ?: return
-        val overlay = current.rigEdits
-        simChecking?.cancel()
-        _simulationChecks.update { it + (id to SimulationCheck(motions, emptyList(), running = true)) }
-        simChecking = scope.launch(Dispatchers.Default) {
-            val job = coroutineContext[kotlinx.coroutines.Job]
-            val result = try {
-                val results = io.github.psd2live.core.sim.SimulationCatalog.compare(model, overlay, id, motions,
-                    cancelled = { job?.isCancelled == true })
-                SimulationCheck(motions, results.map { io.github.psd2live.algorithms.simulation.SimMotionCheck(it.motion, it.check) })
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (failure: Exception) { SimulationCheck(motions, emptyList(), error = failure.message ?: failure.toString()) }
-            _simulationChecks.update { it + (id to result) }
-        }
-    }
-
-    /** Puts the live simulation back at rest. */
-    internal fun restartSimulationPreview() {
-        val id = simulationSessionId ?: run {
-            _state.value.simulationPreviewId?.let(::startSimulationPreview)
-            return
-        }
-        val current = _state.value; val model = current.previewModel ?: return
-        val state = currentWorkspaceState() ?: return
-        simStepping?.cancel(); pendingSimulationDelta = 0f
-        simPreparing?.cancel()
-        val epoch = simulationEpoch
-        simPreparing = scope.launch(Dispatchers.Default, start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            try { workspaceBackend?.controlSimulationPreview(kotlinx.serialization.json.buildJsonObject {
-                put("state", state); put("mode", "restart"); put("session_id", id)
-                putJsonObject("values") { simulationPose(current, model).forEach { (parameter, value) -> put(parameter.raw, value) } }
-            }) } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (failure: Exception) { if (simulationEpoch == epoch) _simulationStatus.value = SimulationStatus.Failed(failure.message ?: "Could not restart simulation") }
-        }.also { it.start() }
-    }
-
-    private fun startSimulationPreview(id: String) {
-        if (simPreparing?.isActive == true) return
-        val current = _state.value; val model = current.previewModel ?: return
-        val state = currentWorkspaceState() ?: return
-        val epoch = simulationEpoch
-        _simulationStatus.value = SimulationStatus.Preparing
-        simPreparing = scope.launch(Dispatchers.Default, start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            try {
-                workspaceBackend?.controlSimulationPreview(kotlinx.serialization.json.buildJsonObject {
-                    put("state", state); put("mode", "start"); put("simulation_id", id)
-                    putJsonObject("values") { simulationPose(current, model).forEach { (parameter, value) -> put(parameter.raw, value) } }
-                })
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (failure: Exception) {
-                if (simulationEpoch == epoch) _simulationStatus.value = SimulationStatus.Failed(failure.message ?: "Could not prepare simulation")
-            }
-        }.also { it.start() }
-    }
-
-    internal fun applySimulationPreview(preview: io.github.psd2live.application.WorkspaceSimulationPreview) {
-        val current = _state.value
-        if (preview.report.getValue("project_id").jsonPrimitive.content != current.projectId ||
-            preview.report.getValue("workspace_id").jsonPrimitive.content != current.activeWorkspace.id ||
-            preview.model.rig.puppet !== current.previewModel?.rig?.puppet ||
-            preview.report.getValue("state").jsonPrimitive.content != currentWorkspaceState()) return
-        val id = preview.report.getValue("session_id").jsonPrimitive.content
-        if (preview.report.getValue("stale").jsonPrimitive.boolean || preview.report.getValue("status").jsonPrimitive.content == "stopped") {
-            if (simulationSessionId != id) return
-            simulationSessionId = null; _simulationFrames.value = null; _simulationStatus.value = SimulationStatus.Idle
-            updateState { it.copy(simulationPreviewId = null) }
-            return
-        }
-        simulationSessionId = id
-        _simulationFrames.value = preview.frame
-        _simulationStatus.value = SimulationStatus.Running(preview.notes)
-        if (current.simulationPreviewId != preview.frame.simulationId) updateState { it.copy(simulationPreviewId = preview.frame.simulationId) }
-    }
-
-    private val _simulationAutoBake = MutableStateFlow(AppSettings.simulationAutoBake)
-    /** Whether panel edits bake again in their history node; MCP puts keep each simulation's own setting. */
-    val simulationAutoBake: StateFlow<Boolean> = _simulationAutoBake.asStateFlow()
-
-    internal fun setSimulationAutoBake(on: Boolean) {
-        AppSettings.simulationAutoBake = on
-        _simulationAutoBake.value = on
-    }
-
-    /** The simulation selected in the Simulation panel and targeted by the canvas obstacle tool. */
-    internal var selectedSimulationId by mutableStateOf<String?>(null)
-
-    /**
-     * Creates or replaces [edit] as one history node at once; with [simulationAutoBake] on, a missing or stale
-     * bake then follows in the background as its own node.
-     */
-    internal fun putSimulation(edit: io.github.psd2live.algorithms.simulation.RigSimEdit) {
-        val payload = edit.copy(textureDirections = emptyList()).toJson()
-        if (_state.value.rigEdits.modifierStack != null) {
-            editModifier("simulation_put", payload)
-            return
-        }
-        val autoBake = _simulationAutoBake.value
-        runSimulationMutation("Set simulation ${edit.id}", then = { if (autoBake) queueSimulationBakes(listOf(edit.id), fresh = false) }) { workspace, state ->
-            workspace.putSimulation(payload, state, null, autoBake = false).first
-        }
-    }
-
-    /**
-     * Updates capsule obstacles ([colliders]) of simulation [simId] as one history node via `simulation_put`.
-     * Explicitly includes `"obstacles"` (even when empty) so clearing the last obstacle persists cleanly.
-     */
-    internal fun putSimulationObstacles(simId: String, colliders: List<io.github.psd2live.algorithms.simulation.SimCollider>) {
-        val current = _state.value
-        val sim = io.github.psd2live.core.sim.SimulationCatalog.entries(current.rigEdits).firstOrNull { it.id == simId } ?: return
-        if (sim.colliders == colliders) return
-        val payload = kotlinx.serialization.json.buildJsonObject {
-            put("id", kotlinx.serialization.json.JsonPrimitive(simId))
-            put("obstacles", kotlinx.serialization.json.JsonArray(colliders.map { it.toJson() }))
-        }
-        if (current.rigEdits.modifierStack != null) {
-            editModifier("simulation_put", payload)
-            return
-        }
-        val autoBake = _simulationAutoBake.value
-        runSimulationMutation("Update simulation obstacles $simId", then = { if (autoBake) queueSimulationBakes(listOf(simId), fresh = false) }) { workspace, state ->
-            workspace.putSimulation(payload, state, null, autoBake = false).first
-        }
-    }
-
-    /** Activates canvas capsule obstacle editing for simulation [simId]. */
-    internal fun beginSimulationObstacleEdit(simId: String) {
-        val current = _state.value
-        if (current.previewModel == null) return
-        selectedSimulationId = simId
-        setCanvasMode(current.activeCanvas.id, CanvasMode.EDIT)
-        canvasEditorFor(current.activeCanvas.id).activateTool(io.github.psd2live.ui.CanvasTool.SIM_OBSTACLE)
-    }
-
-    /**
-     * Patches painted cloth texture directions (`texture_directions`) of simulation [simId] as one history node
-     * via `simulation_put`. Passing an empty array clears all painted directions on the simulation.
-     */
-    internal fun putSimulationTextureDirections(simId: String, patch: kotlinx.serialization.json.JsonArray) {
-        val current = _state.value
-        val sim = io.github.psd2live.core.sim.SimulationCatalog.entries(current.rigEdits).firstOrNull { it.id == simId } ?: return
-        val payload = kotlinx.serialization.json.buildJsonObject {
-            put("id", kotlinx.serialization.json.JsonPrimitive(sim.id))
-            put(io.github.psd2live.core.sim.SimTextureDirections.FIELD, patch)
-        }
-        if (current.rigEdits.modifierStack != null) {
-            editModifier("simulation_put", payload)
-            return
-        }
-        val autoBake = _simulationAutoBake.value
-        runSimulationMutation("Update simulation texture directions $simId", then = { if (autoBake) queueSimulationBakes(listOf(simId), fresh = false) }) { workspace, state ->
-            workspace.putSimulation(payload, state, null, autoBake = false).first
-        }
-    }
-
-    /** Updates painted cloth/hair collision map (`collision_paint`) of simulation [simId] as one history node via `simulation_put`. */
-    internal fun putSimulationCollisionPaint(simId: String, entries: List<io.github.psd2live.core.sim.SimMeshCollisionPaint>) {
-        val current = _state.value
-        val sim = io.github.psd2live.core.sim.SimulationCatalog.entries(current.rigEdits).firstOrNull { it.id == simId } ?: return
-        if (sim.collisionPaint == entries) return
-        val payload = kotlinx.serialization.json.buildJsonObject {
-            put("id", kotlinx.serialization.json.JsonPrimitive(sim.id))
-            put(io.github.psd2live.core.sim.SimCollisionPaint.FIELD, io.github.psd2live.core.sim.SimCollisionPaint.encode(entries))
-        }
-        if (current.rigEdits.modifierStack != null) {
-            editModifier("simulation_put", payload)
-            return
-        }
-        val autoBake = _simulationAutoBake.value
-        runSimulationMutation("Update simulation collision paint $simId", then = { if (autoBake) queueSimulationBakes(listOf(simId), fresh = false) }) { workspace, state ->
-            workspace.putSimulation(payload, state, null, autoBake = false).first
-        }
-    }
-
-    /** Updates freehand polyline barrier walls (`walls`) of simulation [simId] as one history node via `simulation_put`. */
-    internal fun putSimulationWalls(simId: String, walls: List<io.github.psd2live.algorithms.simulation.SimWallCollider>) {
-        val current = _state.value
-        val sim = io.github.psd2live.core.sim.SimulationCatalog.entries(current.rigEdits).firstOrNull { it.id == simId } ?: return
-        if (sim.walls == walls) return
-        val payload = kotlinx.serialization.json.buildJsonObject {
-            put("id", kotlinx.serialization.json.JsonPrimitive(sim.id))
-            put("walls", kotlinx.serialization.json.JsonArray(walls.map { it.toJson() }))
-        }
-        if (current.rigEdits.modifierStack != null) {
-            editModifier("simulation_put", payload)
-            return
-        }
-        val autoBake = _simulationAutoBake.value
-        runSimulationMutation("Update simulation walls $simId", then = { if (autoBake) queueSimulationBakes(listOf(simId), fresh = false) }) { workspace, state ->
-            workspace.putSimulation(payload, state, null, autoBake = false).first
-        }
-    }
-
-    /** Activates canvas cloth collision paint brush for simulation [simId]. */
-    internal fun beginSimulationCollisionPaint(simId: String) {
-        val current = _state.value
-        if (current.previewModel == null) return
-        selectedSimulationId = simId
-        setCanvasMode(current.activeCanvas.id, CanvasMode.EDIT)
-        canvasEditorFor(current.activeCanvas.id).activateTool(io.github.psd2live.ui.CanvasTool.SIM_COLLISION_PAINT)
-    }
-
-    /** Activates canvas cloth texture-direction brush for simulation [simId]. */
-    internal fun beginSimulationTextureDirectionEdit(simId: String) {
-        val current = _state.value
-        if (current.previewModel == null) return
-        selectedSimulationId = simId
-        setCanvasMode(current.activeCanvas.id, CanvasMode.EDIT)
-        canvasEditorFor(current.activeCanvas.id).activateTool(io.github.psd2live.ui.CanvasTool.SIM_TEXTURE_DIRECTION)
-    }
-
-    /**
-     * Names output [outputId] (a parameter or pendulum of simulation [simId]'s bake) [name]; blank or
-     * [defaultName] goes back to the name after the body. One history node, nothing baked again.
-     */
-    internal fun renameSimulationOutput(simId: String, outputId: String, name: String, defaultName: String) {
-        val sim = io.github.psd2live.core.sim.SimulationCatalog.entries(_state.value.rigEdits).firstOrNull { it.id == simId } ?: return
-        val owner = io.github.psd2live.core.sim.SimulationCatalog.owner(_state.value.rigEdits, simId)
-        val index = owner?.localOutputName(outputId)?.removePrefix("physics:")?.toIntOrNull()
-        val key = index?.let { sim.bake?.pendulums?.getOrNull(it)?.id } ?: outputId
-        val trimmed = name.trim()
-        val names = if (trimmed.isEmpty() || trimmed == defaultName) sim.outputNames - key else sim.outputNames + (key to trimmed)
-        if (names != sim.outputNames) putSimulation(sim.copy(outputNames = names))
-    }
-
-    /**
-     * Writes mode [baked] (as simulation [simId]'s bake names it) as [output] says: its ID, range and gain.
-     * One history node, nothing baked again; the default setting clears it.
-     */
-    internal fun setSimulationOutput(simId: String, baked: String, output: io.github.psd2live.algorithms.simulation.SimOutput) {
-        val sim = io.github.psd2live.core.sim.SimulationCatalog.entries(_state.value.rigEdits).firstOrNull { it.id == simId } ?: return
-        val outputs = if (output.isDefault) sim.outputs - baked else sim.outputs + (baked to output)
-        if (outputs != sim.outputs) putSimulation(sim.copy(outputs = outputs))
-    }
-
-    internal fun deleteSimulation(id: String) {
-        if (_state.value.simulationPreviewId == id) setSimulationPreview(null)
-        runSimulationMutation("Deleted simulation $id") { workspace, state -> workspace.deleteSimulation(id, state) }
-    }
-
-    private val _modelPresetReport = MutableStateFlow<kotlinx.serialization.json.JsonObject?>(null)
-    /** What the last model preset made: its simulations, the garments it read and each bake. */
-    val modelPresetReport: StateFlow<kotlinx.serialization.json.JsonObject?> = _modelPresetReport.asStateFlow()
-
-    /** Applies [preset] to every recognized part, or with [selectedOnly] to the selected layers, as one history node. */
-    internal fun applyModelPreset(preset: io.github.psd2live.core.sim.ModelPresets.Preset, selectedOnly: Boolean) {
-        val current = _state.value
-        val layers = if (selectedOnly) current.selectedLayerIds.ifEmpty { setOfNotNull(current.selectedLayerId) } else emptySet()
-        if (selectedOnly && layers.isEmpty()) return
-        _simulationStatus.value = SimulationStatus.Idle
-        runSimulationMutation("Applied model preset ${preset.jsonName}", mutation = modelPresetMutation(preset, layers))
-    }
-
-    /**
-     * Applies [preset] to [layers] (empty: every recognized part), keeping its report; the simulations it made
-     * that bake on their own are then baked in the background, as their own history node.
-     */
-    private fun modelPresetMutation(
-        preset: io.github.psd2live.core.sim.ModelPresets.Preset,
-        layers: Set<String>,
-    ): suspend (WorkspaceSimulationPort, String) -> io.github.psd2live.project.WorkspaceMutationResult = { workspace, state ->
-        val (result, report) = workspace.applyModelPreset(preset, layers, state, io.github.psd2live.project.MutationAuthor.USER, autoBake = false)
-        _modelPresetReport.value = report
-        val made = (report["simulations"] as? kotlinx.serialization.json.JsonArray)?.map { it.jsonPrimitive.content }.orEmpty()
-        withContext(Dispatchers.Main) {
-            queueSimulationBakes(_state.value.rigEdits.simEdits.filter { it.id in made && it.autoBake }.map { it.id }, fresh = false)
-        }
-        result
-    }
-
-    /** Drops the [front] or back hair simulation preset and brings back the legacy sway, running when [sway]. */
-    internal fun restoreClassicHair(front: Boolean, sway: Boolean = true) {
-        if (_state.value.simulationPreviewId in io.github.psd2live.core.sim.ModelPresets.PRESET_SIMS) setSimulationPreview(null)
-        runSimulationMutation("Restored classic hair sway") { workspace, state ->
-            workspace.restoreClassicHair(front, state, io.github.psd2live.project.MutationAuthor.USER, sway)
-        }
-    }
-
-    /** Removes every clothing simulation preset. */
-    internal fun removeClothingPresets() {
-        if (_state.value.simulationPreviewId in io.github.psd2live.core.sim.ModelPresets.CLOTHING_SIMS.values) setSimulationPreview(null)
-        _simulationStatus.value = SimulationStatus.Idle
-        _modelPresetReport.value = null
-        runSimulationMutation("Removed clothing simulation presets") { workspace, state ->
-            workspace.removeClothingPresets(state, io.github.psd2live.project.MutationAuthor.USER)
-        }
-    }
-
-    /** A new simulation of the meshes of the selected layers; returns its ID, or null with nothing selected. */
-    internal fun createSimulationFromSelection(kind: io.github.psd2live.algorithms.simulation.SimKind): String? {
-        val current = _state.value
-        val model = current.previewModel ?: return null
-        val layers = current.selectedLayerIds.ifEmpty { setOfNotNull(current.selectedLayerId) }
-        // The selected layers' own meshes, and pasted copies selected as themselves.
-        val meshes = model.rig.puppet.drawables.filter { d -> d.mesh != null && (model.rig.ownLayerIdByDrawableId[d.id.raw] ?: d.id.raw) in layers }
-            .map { it.id.raw }.sorted()
-        if (meshes.isEmpty()) return null
-        val id = io.github.psd2live.core.sim.SimAuthoring.nextId(current.rigEdits, meshes)
-        val available = model.rig.puppet.parameters.mapTo(HashSet()) { it.id.raw }
-        putSimulation(io.github.psd2live.algorithms.simulation.RigSimEdit(id, id, kind, meshes, inputs = io.github.psd2live.algorithms.simulation.RigSimEdit.defaultInputs(available, kind)))
-        return id
-    }
-
-    /** Opens the weight brush on [drawableId]'s group of [kind]: selects the mesh's layer and puts the canvas in Edit. */
-    internal fun beginVertexGroupPaint(drawableId: String, kind: io.github.psd2live.rig.model.VertexGroupKind) {
-        val current = _state.value
-        val model = current.previewModel ?: return
-        val layer = model.rig.layerIdByDrawableId[drawableId] ?: return
-        selectLayer(layer)
-        setCanvasMode(current.activeCanvas.id, CanvasMode.EDIT)
-        canvasEditor.weightGroupKind = kind
-        canvasEditor.activateTool(io.github.psd2live.ui.CanvasTool.WEIGHT_PAINT)
-    }
-
-    /** Runs [mutation] in the background, then [then] on the main thread when it succeeded. */
-    private fun runSimulationMutation(
-        summary: String,
-        expected: io.github.psd2live.project.WorkspaceProjectSnapshot? = workspaceBackend?.snapshot(),
-        then: () -> Unit = {},
-        mutation: suspend (WorkspaceSimulationPort, String) -> io.github.psd2live.project.WorkspaceMutationResult,
-    ) {
-        if (_state.value.workspaceEditBusy) return
-        updateState { it.copy(canvasEditBusy = true) }
-        scope.launch { if (performSimulationMutation(summary, mutation, expected)) then() }
-    }
-
-    /**
-     * Runs [mutation] on the project workspace; the caller has set canvasEditBusy, which this clears. Returns
-     * whether it succeeded.
-     */
-    private suspend fun performSimulationMutation(
-        summary: String,
-        mutation: suspend (WorkspaceSimulationPort, String) -> io.github.psd2live.project.WorkspaceMutationResult,
-        expected: io.github.psd2live.project.WorkspaceProjectSnapshot? = workspaceBackend?.snapshot(),
-    ): Boolean {
-        try {
-            val workspace = requireNotNull(workspaceBackend) { "Project workspace unavailable" }
-            val captured = requireNotNull(expected) { "Project workspace unavailable" }
-            withContext(Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(
-                captured.projectId, captured.state, io.github.psd2live.project.MutationAuthor.USER)) {
-                mutation(workspace, captured.state)
-            }
-            return true
-        } catch (failure: Exception) {
-            if (failure is kotlinx.coroutines.CancellationException) throw failure
-            _simulationStatus.value = SimulationStatus.Failed(failure.message ?: summary)
-            return false
-        } finally {
-            updateState { it.copy(canvasEditBusy = false) }
-        }
-    }
-
-    /** The pose the live simulation follows: the playing preview's, or the paused edit pose with its physics. */
-    private fun simulationPose(current: PSD2LiveState, model: RigPreviewModel): Map<ParameterId, Float> =
-        if (current.previewLive && current.animationEnabled && !current.meshOnly && latestLiveParameters.isNotEmpty()) latestLiveParameters
-        else parameterScrubPose(current, current.previewPanelState().parameterValues) + pausedPhysics
-
-    private fun stepSimulationPreview(current: PSD2LiveState, model: RigPreviewModel?, dt: Float) {
-        if (_simulationStatus.value is SimulationStatus.Failed) return
-        val id = current.simulationPreviewId ?: return
-        if (model == null || io.github.psd2live.core.sim.SimulationCatalog.entries(current.rigEdits).none { it.id == id }) {
-            _simulationFrames.value = null
-            return
-        }
-        val session = simulationSessionId
-        if (session == null) {
-            if (_simulationStatus.value !is SimulationStatus.Failed) startSimulationPreview(id)
-            return
-        }
-        pendingSimulationDelta = (pendingSimulationDelta + dt).coerceAtMost(0.2f)
-        if (simStepping?.isActive == true || simPreparing?.isActive == true) return
-        val state = currentWorkspaceState() ?: return
-        val elapsed = pendingSimulationDelta; pendingSimulationDelta = 0f
-        val steps = kotlin.math.ceil(elapsed / 0.05f).toInt().coerceAtLeast(1)
-        simStepping = scope.launch(Dispatchers.Default, start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            try { workspaceBackend?.stepSimulationPreview(kotlinx.serialization.json.buildJsonObject {
-                put("state", state); put("session_id", session); put("dt", elapsed / steps); put("steps", steps)
-                putJsonObject("values") { simulationPose(current, model).forEach { (parameter, value) -> put(parameter.raw, value) } }
-            }) } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (conflict: io.github.psd2live.application.WorkspaceConflict) {
-                if (simulationSessionId == session) {
-                    simulationSessionId = null; _simulationFrames.value = null; _simulationStatus.value = SimulationStatus.Idle
-                }
-            } catch (failure: Exception) {
-                if (simulationSessionId == session) _simulationStatus.value = SimulationStatus.Failed(failure.message ?: "Could not step simulation")
-            }
-        }.also { it.start() }
-    }
+    internal fun bakeSimulation(id: String) = simulation.bakeSimulation(id)
+    internal suspend fun awaitSimulationBakes() = simulation.awaitSimulationBakes()
+    internal fun simulationsToBake(current: PSD2LiveState = _state.value): List<String> = simulation.simulationsToBake(current)
+    internal fun bakeAllSimulations() = simulation.bakeAllSimulations()
+    internal fun clearAllSimulationBakes() = simulation.clearAllSimulationBakes()
+    internal fun cancelSimulationBake() = simulation.cancelSimulationBake()
+    internal fun <T> trackSimulationBake(id: String, bake: (progress: (Float) -> Unit, cancelled: () -> Boolean) -> T): T =
+        simulation.trackSimulationBake(id, bake)
+    internal fun clearSimulationBake(id: String) = simulation.clearSimulationBake(id)
+    internal fun setSimulationPreview(id: String?) = simulation.setSimulationPreview(id)
+    internal fun simulationView(): SimulationView = simulation.simulationView()
+    internal fun setSimulationView(view: SimulationView) = simulation.setSimulationView(view)
+    internal fun showSimulationSideBySide(id: String) = simulation.showSimulationSideBySide(id)
+    internal fun playSimulationMotion(name: String) = simulation.playSimulationMotion(name)
+    internal fun checkSimulation(id: String, motions: List<String>) = simulation.checkSimulation(id, motions)
+    internal fun restartSimulationPreview() = simulation.restartSimulationPreview()
+    internal fun applySimulationPreview(preview: io.github.psd2live.application.WorkspaceSimulationPreview) = simulation.applySimulationPreview(preview)
+    internal fun setSimulationAutoBake(on: Boolean) = simulation.setSimulationAutoBake(on)
+    internal fun putSimulation(edit: io.github.psd2live.algorithms.simulation.RigSimEdit) = simulation.putSimulation(edit)
+    internal fun putSimulationObstacles(simId: String, colliders: List<io.github.psd2live.algorithms.simulation.SimCollider>) =
+        simulation.putSimulationObstacles(simId, colliders)
+    internal fun beginSimulationObstacleEdit(simId: String) = simulation.beginSimulationObstacleEdit(simId)
+    internal fun putSimulationTextureDirections(simId: String, patch: kotlinx.serialization.json.JsonArray) =
+        simulation.putSimulationTextureDirections(simId, patch)
+    internal fun putSimulationCollisionPaint(simId: String, entries: List<io.github.psd2live.core.sim.SimMeshCollisionPaint>) =
+        simulation.putSimulationCollisionPaint(simId, entries)
+    internal fun putSimulationWalls(simId: String, walls: List<io.github.psd2live.algorithms.simulation.SimWallCollider>) =
+        simulation.putSimulationWalls(simId, walls)
+    internal fun beginSimulationCollisionPaint(simId: String) = simulation.beginSimulationCollisionPaint(simId)
+    internal fun beginSimulationTextureDirectionEdit(simId: String) = simulation.beginSimulationTextureDirectionEdit(simId)
+    internal fun renameSimulationOutput(simId: String, outputId: String, name: String, defaultName: String) =
+        simulation.renameSimulationOutput(simId, outputId, name, defaultName)
+    internal fun setSimulationOutput(simId: String, baked: String, output: io.github.psd2live.algorithms.simulation.SimOutput) =
+        simulation.setSimulationOutput(simId, baked, output)
+    internal fun deleteSimulation(id: String) = simulation.deleteSimulation(id)
+    internal fun applyModelPreset(preset: io.github.psd2live.core.sim.ModelPresets.Preset, selectedOnly: Boolean) =
+        simulation.applyModelPreset(preset, selectedOnly)
+    internal fun restoreClassicHair(front: Boolean, sway: Boolean = true) = simulation.restoreClassicHair(front, sway)
+    internal fun removeClothingPresets() = simulation.removeClothingPresets()
+    internal fun createSimulationFromSelection(kind: io.github.psd2live.algorithms.simulation.SimKind): String? =
+        simulation.createSimulationFromSelection(kind)
+    internal fun beginVertexGroupPaint(drawableId: String, kind: io.github.psd2live.rig.model.VertexGroupKind) =
+        simulation.beginVertexGroupPaint(drawableId, kind)
+    private fun stepSimulationPreview(current: PSD2LiveState, model: RigPreviewModel?, dt: Float) =
+        simulation.stepSimulationPreview(current, model, dt)
 
     /** False while a live simulation needs frames, so the paused preview keeps pumping. */
-    val previewSettled: Boolean get() = pausedPhysicsSettled && (_state.value.simulationPreviewId == null || _simulationStatus.value is SimulationStatus.Failed)
-
-    private enum class MeshSplitTrigger { IMPORT, MESH_SETTINGS, LAYER_MENU, MODEL_MENU }
-
-    /** A missing layer list means the whole model. An import always supplies its own layer IDs. */
-    private data class MeshSplitRequest(val trigger: MeshSplitTrigger, val layerIds: List<String>? = null)
-
-    private val meshSplitQueue = ArrayDeque<MeshSplitRequest>()
-    private var activeMeshSplitRequest: MeshSplitRequest? = null
-    private val meshSplitCheck by lazy { MeshSplitCheck(scope) }
-    private val meshSplitChecking get() = meshSplitCheck.running
-    private var meshSplitApplying = false
-    /** Start presets being brought to the model: splits wait for them, since they replace the model. */
-    private var presetsApplying = false
-    private val importPresetContinuation = ImportPresetContinuation()
-    private val meshSplitsBlocked get() = meshSplitChecking || meshSplitApplying || presetsApplying ||
-        pendingMeshSplit != null || pendingMeshSplitBatch != null
+    val previewSettled: Boolean get() = pausedPhysicsSettled && (_state.value.simulationPreviewId == null || simulationStatus.value is SimulationStatus.Failed)
 
     private val stateLock = Any()
     internal val lifecycle = io.github.psd2live.application.WorkspaceLifecycleCoordinator()
+    internal inline fun <T> withProjectStateLock(block: () -> T): T = synchronized(stateLock) { block() }
 
     private fun trackProjectChanges(before: PSD2LiveState, next: PSD2LiveState): PSD2LiveState {
         if (before.projectId != next.projectId || before.projectOpenGeneration != next.projectOpenGeneration ||
@@ -1238,6 +406,8 @@ class PSD2LiveViewModel : AutoCloseable {
     /** Captures an archive projection and its comparison baseline while the caller holds the runtime capture. */
     internal fun <T> withProjectState(read: (PSD2LiveState) -> T): T = synchronized(stateLock) { read(_state.value) }
 
+    internal fun mutateState(transform: (PSD2LiveState) -> PSD2LiveState) = updateState(transform)
+
     private inline fun updateState(transform: (PSD2LiveState) -> PSD2LiveState) {
         var resumeSave = false
         var durableChange: PSD2LiveState? = null
@@ -1252,12 +422,7 @@ class PSD2LiveViewModel : AutoCloseable {
                     if (clips != next.rigEdits.motionClips) next = next.copy(rigEdits = next.rigEdits.copy(motionClips = clips))
                 }
                 if (next.projectOpenGeneration != current.projectOpenGeneration) {
-                    importPresetContinuation.clear()
-                    meshSplitCheck.cancel()
-                    pendingMeshSplit = null
-                    pendingMeshSplitBatch = null
-                    meshSplitQueue.clear()
-                    activeMeshSplitRequest = null
+                    paint.clearOnProjectSwitch()
                 }
                 if (next.activeWorkspace.id != current.activeWorkspace.id || next.projectOpenGeneration != current.projectOpenGeneration)
                     next = next.copy(simulationPreviewId = null)
@@ -1278,9 +443,7 @@ class PSD2LiveViewModel : AutoCloseable {
             pruneParameterSnapshotPreview(after)
             if (before.activeWorkspace.id != after.activeWorkspace.id ||
                 before.projectOpenGeneration != after.projectOpenGeneration) {
-                simulationEpoch++; simPreparing?.cancel(); simStepping?.cancel()
-                simulationSessionId = null; pendingSimulationDelta = 0f
-                _simulationFrames.value = null; _simulationStatus.value = SimulationStatus.Idle
+                simulation.resetLiveSession()
                 motionEditor.playing = false
                 stopProcessMotion()
                 latestLiveParameters = emptyMap()
@@ -1297,9 +460,7 @@ class PSD2LiveViewModel : AutoCloseable {
                 pausedPhysics = emptyMap()
                 latestLiveParameters = emptyMap()
                 if (before.previewModel !== after.previewModel) {
-                    simulationEpoch++; simPreparing?.cancel(); simStepping?.cancel()
-                    simulationSessionId = null; pendingSimulationDelta = 0f
-                    _simulationFrames.value = null; _simulationStatus.value = SimulationStatus.Idle
+                    simulation.resetLiveSession()
                 }
             }
             // With no preview on screen no frame will replace the last one the sliders show.
@@ -1322,15 +483,8 @@ class PSD2LiveViewModel : AutoCloseable {
     private fun replaceState(next: PSD2LiveState) {
         synchronized(stateLock) {
             if (next.projectOpenGeneration != _state.value.projectOpenGeneration) {
-                importPresetContinuation.clear()
-                meshSplitCheck.cancel()
-                simulationEpoch++; simPreparing?.cancel(); simStepping?.cancel()
-                simulationSessionId = null; pendingSimulationDelta = 0f
-                _simulationFrames.value = null; _simulationStatus.value = SimulationStatus.Idle
-                pendingMeshSplit = null
-                pendingMeshSplitBatch = null
-                meshSplitQueue.clear()
-                activeMeshSplitRequest = null
+                paint.clearOnProjectSwitch()
+                simulation.resetLiveSession()
             }
             val logged = trackProjectChanges(_state.value, next).withStateChangeLog(_state.value)
             _state.value = logged
@@ -1376,9 +530,9 @@ class PSD2LiveViewModel : AutoCloseable {
     // Canvas IDs may repeat across workspaces. Transient editing state belongs to both.
     // Guarded by itself: the UI thread and workspace commands both reach it. Two unsynchronized lookups
     // could each create an editor for one canvas and orphan one.
-    private val canvasEditors = mutableMapOf<Pair<String, String>, CanvasEditor>()
+    internal val canvasEditors = mutableMapOf<Pair<String, String>, CanvasEditor>()
     private var editorGeneration = -1L
-    private fun editorsSnapshot(): List<CanvasEditor> = synchronized(canvasEditors) { canvasEditors.values.toList() }
+    internal fun editorsSnapshot(): List<CanvasEditor> = synchronized(canvasEditors) { canvasEditors.values.toList() }
     internal fun canvasEditorFor(canvasId: String): CanvasEditor {
         val current = uiState.value
         return synchronized(canvasEditors) {
@@ -1394,145 +548,34 @@ class PSD2LiveViewModel : AutoCloseable {
     internal val canvasEditor: CanvasEditor get() = canvasEditorFor(uiState.value.activeCanvas.id)
 
     /** Paint confirm for whichever canvas still has the dialog open, not only the focused one. */
-    private fun resetCanvasPaintSessions() {
-        pendingDepthSplit = null
-        pendingMeshFillStroke = null
-        editorsSnapshot().forEach { it.resetPaintSession() }
-    }
+    // ---- Paint, overflow detection, depth split & mesh component split ([PaintController]) ----
 
-    suspend fun applyCommittedPaint(updatedPreview: RigPreviewModel, summary: String) {
-        updateState {
-            it.copy(
-                previewModel = updatedPreview,
-                analysis = updatedPreview.analysis,
-                rigEdits = updatedPreview.config.rigEdits,
-                previewModelDirty = true,
-                projectDirty = true,
-            ).withLog(tr("editor.paint.applied", summary), level = LogLevel.INFO, tag = "Paint")
-        }
-        refreshSdkSession(updatedPreview)
-        commitEditorChange(summary)?.await()
-    }
-
-    /** Paint tools resume from the authoritative model only after their queued commit has completed. */
-    internal fun capturePaintExpectation(): io.github.psd2live.project.WorkspaceProjectSnapshot? =
-        workspaceBackend?.snapshot()?.takeIf { it.loaded }
-
-    internal fun beginPaintSession(layerId: String): io.github.psd2live.application.WorkspacePaintSession? {
-        val backend = workspaceBackend ?: return null
-        val expected = backend.snapshot().takeIf { it.loaded } ?: return null
-        val material = layerId.removePrefix(io.github.psd2live.application.WorkspacePaintSession.MATERIAL_PREFIX).takeIf { it != layerId }
-        // A lip outline has no pixels of its own: the mouth layer and the mouth settings draw it on every build.
-        val layer = _state.value.previewModel?.rig?.layerIdByDrawableId?.get(layerId) ?: layerId
-        if (material == null && io.github.psd2live.core.MouthLipLayer.isLipId(layer)) {
-            setErrorMessage(tr("editor.paint.generatedLip")); return null
-        }
-        return try { if (material != null) backend.beginMaterialPaintSession(material) else backend.beginPaintSession(expected.state, layerId) }
-        catch (failure: Exception) { setErrorMessage(failure.message ?: "Could not begin paint session"); null }
-    }
-
-    internal fun savePaintSession(session: io.github.psd2live.application.WorkspacePaintSession,
-        rebuildMesh: Boolean, preserveSourceRaster: Boolean, summary: String, onCommitted: () -> Unit) {
-        if (_state.value.workspaceEditBusy || _state.value.editorDraftBusy) {
-            setErrorMessage("An editor operation is still being applied"); return
-        }
-        val backend = workspaceBackend ?: run { setErrorMessage("Project workspace unavailable"); return }
-        val sessionState = session.sessionState
-        // A material session outlives the edits made while it was open: it commits against the state now current.
-        val state = if (session.paintsMaterial) backend.snapshot().state else session.workspaceState
-        updateState { it.copy(canvasEditBusy = true) }
-        scope.launch {
-            try {
-                withContext(Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(
-                    session.projectId, state, MutationAuthor.USER)) {
-                    backend.commitPaintSession(state, session.id, sessionState, rebuildMesh, preserveSourceRaster, MutationAuthor.USER)
-                }
-                updateState { it.withLog(tr("editor.paint.applied", summary), level = LogLevel.INFO, tag = "Paint") }
-                onCommitted()
-            } catch (failure: Exception) {
-                if (failure is kotlinx.coroutines.CancellationException) throw failure
-                setErrorMessage(failure.message ?: "Could not save paint changes")
-            } finally { updateState { it.copy(canvasEditBusy = false) } }
-        }
-    }
-
-    internal fun savePaintRaster(request: io.github.psd2live.application.WorkspacePaintRaster,
-                                 expected: io.github.psd2live.project.WorkspaceProjectSnapshot?,
-                                 summary: String, onCommitted: () -> Unit) {
-        if (_state.value.workspaceEditBusy || _state.value.editorDraftBusy) {
-            setErrorMessage("An editor operation is still being applied"); return
-        }
-        val workspace = workspaceBackend ?: run { setErrorMessage("Project workspace unavailable"); return }
-        val captured = expected ?: run { setErrorMessage("Paint session has no captured workspace state"); return }
-        updateState { it.copy(canvasEditBusy = true) }
-        scope.launch {
-            try {
-                withContext(Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(
-                    captured.projectId, captured.state, MutationAuthor.USER)) {
-                    workspace.commitPaintRaster(captured.state, request)
-                }
-                updateState { it.withLog(tr("editor.paint.applied", summary), level = LogLevel.INFO, tag = "Paint") }
-                onCommitted()
-            } catch (failure: Exception) {
-                if (failure is kotlinx.coroutines.CancellationException) throw failure
-                setErrorMessage(failure.message ?: "Could not save paint changes")
-            } finally { updateState { it.copy(canvasEditBusy = false) } }
-        }
-    }
-
-    private fun offerImportMeshSplit(layerIds: List<String>) {
-        if (layerIds.isEmpty() || !_state.value.autoDetectMeshSplitsOnImport) return
-        enqueueMeshSplit(MeshSplitRequest(MeshSplitTrigger.IMPORT, layerIds))
-    }
-
-    private fun offerMeshSplitAfterMeshSettings(layerId: String) =
-        enqueueMeshSplit(MeshSplitRequest(MeshSplitTrigger.MESH_SETTINGS, listOf(layerId)))
-
-    private fun enqueueMeshSplit(request: MeshSplitRequest) {
-        if (request == activeMeshSplitRequest || request in meshSplitQueue) return
-        meshSplitQueue.addLast(request)
-        resumeMeshSplits()
-    }
-
-    /** Scan all source layers on demand from the Model menu. */
-    internal fun requestMeshSplitScan() = enqueueMeshSplit(MeshSplitRequest(MeshSplitTrigger.MODEL_MENU))
-
-    private fun reportMeshSplitCheckFailure(failure: Throwable) {
-        val message = tr("error.meshSplitCheckFailed", workspaceFailureMessage(failure))
-        updateState { it.withLog(message, level = LogLevel.ERROR, tag = "MeshSplit").copy(errorMessage = message) }
-    }
-
-    /** The source layers among [layerIds] whose mesh falls apart into several pieces and can still be split. */
-    private suspend fun detectMeshSplits(preview: RigPreviewModel, layerIds: List<String>, fromImport: Boolean): List<MeshSplitOffer> {
-        val expected = workspaceBackend?.snapshot()
-        return withContext(Dispatchers.Default) {
-            val context = kotlinx.coroutines.currentCoroutineContext()
-            layerIds.mapNotNull { id ->
-                context.ensureActive()
-                val plan = io.github.psd2live.application.WorkspacePartitionEdits.componentPlan(preview, id) { context.ensureActive() }
-                    ?: return@mapNotNull null
-                val source = preview.analysis.source.layers.firstOrNull { it.id.raw == id }
-                    ?: preview.analysis.layers.first { it.source.id.raw == id }.source
-                MeshSplitOffer(id, source.name, plan, preview, expected, fromImport)
-            }
-        }
-    }
-
-    internal fun applyMeshSplitBatch(decisions: List<LayerSplitDecision>) {
-        val offer = pendingMeshSplitBatch ?: return
-        confirmMeshSplits(offer.preview, decisions)
-    }
-
-    internal fun dismissMeshSplitBatch() {
-        if (pendingMeshSplitBatch != null) dismissMeshSplit()
-    }
-
-    internal fun dismissMeshSplit() {
-        pendingMeshSplit = null
-        pendingMeshSplitBatch = null
-        activeMeshSplitRequest = null
-        resumeMeshSplits()
-    }
+    private fun resetCanvasPaintSessions() = paint.resetCanvasPaintSessions()
+    suspend fun applyCommittedPaint(updatedPreview: RigPreviewModel, summary: String) = paint.applyCommittedPaint(updatedPreview, summary)
+    internal fun capturePaintExpectation() = paint.capturePaintExpectation()
+    internal fun beginPaintSession(layerId: String) = paint.beginPaintSession(layerId)
+    internal fun savePaintSession(
+        session: io.github.psd2live.ui.PaintSession,
+        rebuildMesh: Boolean,
+        preserveSourceRaster: Boolean,
+        summary: String,
+        onCommitted: () -> Unit,
+    ) = paint.savePaintSession(session, rebuildMesh, preserveSourceRaster, summary, onCommitted)
+    internal fun savePaintRaster(
+        request: io.github.psd2live.application.WorkspacePaintRaster,
+        expected: io.github.psd2live.project.WorkspaceProjectSnapshot?,
+        summary: String,
+        onCommitted: () -> Unit,
+    ) = paint.savePaintRaster(request, expected, summary, onCommitted)
+    internal fun detectPaintOverflowAsync(layerId: String) = paint.detectOverflowAsync(layerId)
+    internal fun clearPaintOverflow() = paint.clearPaintOverflow()
+    internal fun expandRebuildOverflowMesh(layerId: String? = _state.value.paintOverflow?.layerId) = paint.expandRebuildOverflowMesh(layerId)
+    private fun offerImportMeshSplit(layerIds: List<String>) = paint.offerImportMeshSplit(layerIds)
+    private fun offerMeshSplitAfterMeshSettings(layerId: String) = paint.offerMeshSplitAfterMeshSettings(layerId)
+    internal fun requestMeshSplitScan() = paint.requestMeshSplitScan()
+    internal fun applyMeshSplitBatch(decisions: List<LayerSplitDecision>) = paint.applyMeshSplitBatch(decisions)
+    internal fun dismissMeshSplitBatch() = paint.dismissMeshSplitBatch()
+    internal fun dismissMeshSplit() = paint.dismissMeshSplit()
 
     /** Whether a model is currently loaded in the editor workspace. */
     internal val hasOpenModel: Boolean get() = _state.value.previewModel != null
@@ -1665,7 +708,8 @@ class PSD2LiveViewModel : AutoCloseable {
     /** Whether the start page's presets can apply to the model open now: one generated from a PSD. */
     internal fun startPresetsApplyToCurrent(state: PSD2LiveState = _state.value): Boolean =
         startChoices.modifiers == null && state.rigEdits.modifierStack == null &&
-            state.previewModel != null && !state.meshOnly && state.rigEdits.importedCmo3 == null
+            state.previewModel != null && !state.meshOnly &&
+            state.atlas.mode != io.github.psd2live.document.atlas.AtlasMode.EXTERNAL
 
     /** Brings the open model to the start page's presets, then shows the edit workspace. */
     fun applyStartChoicesToCurrent() {
@@ -1677,8 +721,8 @@ class PSD2LiveViewModel : AutoCloseable {
 
     /** Brings the model to [choices] in the background: after a PSD import, or from the start page. */
     private fun applyStartPresets(choices: StartPresetChoices) {
-        if (presetsApplying) return
-        presetsApplying = true
+        if (paint.presetsApplying) return
+        paint.presetsApplying = true
         scope.launch {
             try {
                 applyPresetChoices(choices)
@@ -1686,8 +730,8 @@ class PSD2LiveViewModel : AutoCloseable {
                 if (failure is kotlinx.coroutines.CancellationException) throw failure
                 setErrorMessage(workspaceFailureMessage(failure))
             } finally {
-                presetsApplying = false
-                resumeMeshSplits()
+                paint.presetsApplying = false
+                paint.resumeMeshSplits()
             }
         }
     }
@@ -1698,7 +742,7 @@ class PSD2LiveViewModel : AutoCloseable {
      */
     private suspend fun applyPresetChoices(choices: StartPresetChoices) {
         val current = _state.value
-        if (current.previewModel == null || current.meshOnly || current.rigEdits.importedCmo3 != null) return
+        if (current.previewModel == null || current.meshOnly || current.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) return
         val parts = PresetParts.of(current.analysis)
         // Both motion switches are one settings intent ahead of the field, so their pose releases are not left
         // to a later diff of the field's draft.
@@ -1756,27 +800,27 @@ class PSD2LiveViewModel : AutoCloseable {
             val simulated = if (front) current.hairSimulationFront else current.hairSimulationBack
             val wanted = if (front) choices.frontHair else choices.backHair
             val preset = if (front) io.github.psd2live.core.sim.ModelPresets.Preset.FRONT_HAIR else io.github.psd2live.core.sim.ModelPresets.Preset.BACK_HAIR
-            if (exists && wanted == HairMode.SIMULATION && !simulated) steps += "Applied model preset ${preset.jsonName}" to modelPresetMutation(preset, emptySet())
+            if (exists && wanted == HairMode.SIMULATION && !simulated) steps += "Applied model preset ${preset.jsonName}" to simulation.modelPresetMutation(preset, emptySet())
             if (simulated && wanted != HairMode.SIMULATION) steps += "Restored classic hair sway" to { workspace, head ->
                 workspace.restoreClassicHair(front, head, io.github.psd2live.project.MutationAuthor.USER, wanted == HairMode.CLASSIC)
             }
         }
         if (parts.clothing && choices.clothing && !clothingNow) {
             val preset = io.github.psd2live.core.sim.ModelPresets.Preset.CLOTHING
-            steps += "Applied model preset ${preset.jsonName}" to modelPresetMutation(preset, emptySet())
+            steps += "Applied model preset ${preset.jsonName}" to simulation.modelPresetMutation(preset, emptySet())
         }
         if (clothingNow && !choices.clothing) steps += "Removed clothing simulation presets" to { workspace, head ->
-            _modelPresetReport.value = null
+            simulation.clearPresetReport()
             workspace.removeClothingPresets(head, io.github.psd2live.project.MutationAuthor.USER)
         }
         if (steps.isEmpty()) return
         workspaceBackend?.awaitEditorDrafts()
         awaitPreviewRebuild()
-        _simulationStatus.value = SimulationStatus.Idle
+        simulation.resetStatus()
         for ((summary, mutation) in steps) {
             if (_state.value.workspaceEditBusy) return
             updateState { it.copy(canvasEditBusy = true) }
-            performSimulationMutation(summary, mutation)
+            simulation.performSimulationMutation(summary, mutation)
         }
     }
 
@@ -1789,10 +833,7 @@ class PSD2LiveViewModel : AutoCloseable {
         }
     }
 
-    internal fun requestMeshSplit(layerId: String) {
-        if (pendingMeshSplit?.layerId == layerId || pendingMeshSplitBatch?.splits?.any { it.layerId == layerId } == true) return
-        enqueueMeshSplit(MeshSplitRequest(MeshSplitTrigger.LAYER_MENU, listOf(layerId)))
-    }
+    internal fun requestMeshSplit(layerId: String) = paint.requestMeshSplit(layerId)
 
     internal data class DepthSplitOffer(
         val preview: RigPreviewModel,
@@ -1803,48 +844,10 @@ class PSD2LiveViewModel : AutoCloseable {
         val expected: io.github.psd2live.project.WorkspaceProjectSnapshot,
     )
 
-    internal var pendingDepthSplit by mutableStateOf<DepthSplitOffer?>(null)
-        private set
-
-    /** The context target is the only copied mesh; all other selected meshes stay between its slices. */
-    internal fun depthSplitMiddleIds(drawableId: String): List<String> {
-        val current = _state.value
-        val preview = current.previewModel ?: return emptyList()
-        val selected = current.selectedLayerIds.ifEmpty { setOfNotNull(current.selectedLayerId) }
-        fun isSelected(id: String) = id in selected || preview.rig.layerIdByDrawableId[id] in selected
-        if (!isSelected(drawableId)) return emptyList()
-        return preview.rig.puppet.drawables.filter {
-            it.id.raw != drawableId && it.mesh != null && isSelected(it.id.raw)
-        }.map { it.id.raw }
-    }
-
-    internal fun requestDepthSplit(drawableId: String) {
-        val current = _state.value
-        if (current.isBusy || current.workspaceEditBusy) return
-        val preview = current.previewModel ?: return
-        if (preview.rig.puppet.drawables.none { it.id.raw == drawableId && it.mesh != null }) return
-        if (canvasEditor.paintSession?.isDirty == true) {
-            setErrorMessage(tr("editor.depthSplit.pendingPaint")); return
-        }
-        val expected = workspaceBackend?.snapshot() ?: return
-        val middleIds = depthSplitMiddleIds(drawableId)
-        if (middleIds.isNotEmpty()) {
-            pendingDepthSplit = null
-            createDepthSplit(DepthSplitOffer(preview, drawableId, current.activeWorkspace.id,
-                current.activeCanvas.id, middleIds.first(), expected), middleIds)
-            return
-        }
-        val others = preview.rig.puppet.drawables.filter { it.id.raw != drawableId && it.mesh != null }
-        val selected = others.firstOrNull { it.id.raw in current.selectedLayerIds ||
-            preview.rig.layerIdByDrawableId[it.id.raw] in current.selectedLayerIds }
-        val neck = others.firstOrNull { d -> preview.analysis.layers.any {
-            it.source.id.raw == preview.rig.layerIdByDrawableId[d.id.raw] && it.semantic.tag == SemanticTag.NECK
-        } }
-        pendingDepthSplit = DepthSplitOffer(preview, drawableId, current.activeWorkspace.id,
-            current.activeCanvas.id, selected?.id?.raw ?: neck?.id?.raw, expected)
-    }
-
-    internal fun dismissDepthSplit() { pendingDepthSplit = null }
+    internal val pendingDepthSplit: DepthSplitOffer? get() = paint.pendingDepthSplit
+    internal fun depthSplitMiddleIds(drawableId: String): List<String> = paint.depthSplitMiddleIds(drawableId)
+    internal fun requestDepthSplit(drawableId: String) = paint.requestDepthSplit(drawableId)
+    internal fun dismissDepthSplit() = paint.dismissDepthSplit()
 
     internal data class MeshFillStrokeOffer(
         val workspaceId: String,
@@ -1855,37 +858,14 @@ class PSD2LiveViewModel : AutoCloseable {
         val layerName get() = session.layerName
     }
 
-    internal var pendingMeshFillStroke by mutableStateOf<MeshFillStrokeOffer?>(null)
-        private set
+    internal val pendingMeshFillStroke: MeshFillStrokeOffer? get() = paint.pendingMeshFillStroke
+    internal fun requestPaintFillStroke(editor: CanvasEditor) = paint.requestPaintFillStroke(editor)
+    internal fun dismissMeshFillStroke() = paint.dismissMeshFillStroke()
+    internal fun applyPaintFillStroke(options: io.github.psd2live.core.MeshFillStrokeOptions) = paint.applyPaintFillStroke(options)
 
-    internal fun requestPaintFillStroke(editor: CanvasEditor) {
-        val current = _state.value
-        if (current.isBusy || current.workspaceEditBusy) return
-        val session = editor.paintSession ?: return
-        val sampled = editor.samplePaintDominantColor()
-        pendingMeshFillStroke = MeshFillStrokeOffer(
-            workspaceId = current.activeWorkspace.id,
-            editor = editor,
-            session = session,
-            sampledColor = sampled,
-        )
-    }
+    // --- Objects: copy, cut, paste, mesh duplication, find and replace, ID conversion ([ClipboardController]) ---
 
-    internal fun dismissMeshFillStroke() { pendingMeshFillStroke = null }
-
-    internal fun applyPaintFillStroke(options: io.github.psd2live.core.MeshFillStrokeOptions) {
-        val offer = pendingMeshFillStroke ?: return
-        pendingMeshFillStroke = null
-        val current = _state.value
-        if (current.projectId != offer.session.handle.projectId || current.activeWorkspace.id != offer.workspaceId) return
-        offer.editor.applyContourFillStroke(options, expectedSession = offer.session)
-    }
-
-    // --- Objects: copy and paste, mesh duplication, find and replace, ID conversion ([WorkspaceObjectEdits]) ---
-
-    /** The copied objects as `kind:id`, for the next paste; editor state, never saved. */
-    internal var objectClipboard by mutableStateOf<List<String>>(emptyList())
-        private set
+    internal val objectClipboard: List<String> get() = clipboard.objectClipboard
 
     internal enum class ObjectDialog { FIND_REPLACE, CONVERT_IDS }
 
@@ -2022,158 +1002,22 @@ class PSD2LiveViewModel : AutoCloseable {
         }
     }
 
-    internal var objectDialog by mutableStateOf<ObjectDialog?>(null)
-        private set
-
-    internal fun openObjectDialog(dialog: ObjectDialog) { if (_state.value.previewModel != null) objectDialog = dialog }
-    internal fun dismissObjectDialog() { objectDialog = null }
-
-    /** The selected objects as `kind:id`: the meshes of the selected layers, then the selected deformer. */
-    internal fun selectedObjectTargets(): List<String> {
-        val current = _state.value
-        val preview = current.previewModel ?: return emptyList()
-        val layers = current.selectedLayerIds.ifEmpty { setOfNotNull(current.selectedLayerId) }
-        val meshes = preview.rig.puppet.drawables.filter { d -> d.mesh != null && (d.id.raw in layers || preview.rig.ownLayerIdByDrawableId[d.id.raw] in layers) }
-            .map { "mesh:${it.id.raw}" }
-        val deformer = current.selectedDeformerId?.let { id -> preview.rig.puppet.deformers.firstOrNull { it.id.raw == id } }
-            ?.let { "${if (it is Deformer.Warp) "warp" else "rotation"}:${it.id.raw}" }
-        return meshes + listOfNotNull(deformer)
-    }
-
-    /** True when either the in-memory clipboard or the shared cross-project clipboard holds Rig objects. */
-    internal fun hasObjectClipboard(): Boolean =
-        objectClipboard.isNotEmpty() || io.github.psd2live.project.CrossProjectClipboard.shared.latestObjectMeta() != null
-
-    /** Copies [targets] (default: the selection); false when there is nothing to copy. */
-    internal fun copyObjects(targets: List<String> = selectedObjectTargets()): Boolean {
-        if (targets.isEmpty()) { setErrorMessage(tr("objectOps.nothingSelected")); return false }
-        val unique = targets.distinct()
-        objectClipboard = unique
-        updateState { it.copy(statusText = tr("objectOps.copied", objectClipboard.size)) }
-        val workspace = workspaceBackend as? DesktopWorkspace
-        if (workspace != null) {
-            scope.launch(Dispatchers.IO) {
-                runCatching { workspace.copyObjectsToCrossProjectClipboard(unique) }
-            }
-        }
-        return true
-    }
-
-    /**
-     * Pastes the copied objects as one undoable edit, under [parent] (`warp:ID` / `rotation:ID`; default: under the
-     * originals' parent). Uses fast in-project paste when copying within the same project, and falls back to the
-     * shared cross-project clipboard package when pasting from another project or window.
-     */
-    internal fun pasteObjects(parent: String? = null): Boolean {
-        val currentProjectId = _state.value.projectId
-        val sharedMeta = io.github.psd2live.project.CrossProjectClipboard.shared.latestObjectMeta()
-        val useCrossProject = sharedMeta != null && (
-            (sharedMeta.sourceProjectId != null && sharedMeta.sourceProjectId != currentProjectId) ||
-                objectClipboard.isEmpty()
-            )
-        if (useCrossProject) {
-            val workspace = workspaceBackend as? DesktopWorkspace ?: return false
-            scope.launch {
-                try {
-                    val outcome = workspace.pasteObjectsFromCrossProjectClipboard(parent, tr("objectOps.pastedCrossProject", 1))
-                    val status = if (outcome.createdParameterCount > 0) {
-                        tr("objectOps.pastedCrossProjectWithParams", outcome.pastedCount, outcome.createdParameterCount)
-                    } else {
-                        tr("objectOps.pastedCrossProject", outcome.pastedCount)
-                    }
-                    updateState { it.copy(statusText = status) }
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    setErrorMessage(failure.message ?: failure.javaClass.simpleName)
-                }
-            }
-            return true
-        }
-        val puppet = _state.value.previewModel?.rig?.puppet ?: return false
-        val present = objectClipboard.filter { target -> io.github.psd2live.application.WorkspaceObjectEdits.objects(puppet)
-            .any { "${it.first}:${it.second}" == target } }
-        if (present.isEmpty()) { setErrorMessage(tr("objectOps.nothingToPaste")); return false }
-        val request = kotlinx.serialization.json.buildJsonObject {
-            put("sources", strings(present)); parent?.let { put("parent", it) }
-        }
-        objectEdit(tr("objectOps.pasted", present.size), io.github.psd2live.application.WorkspaceObjectEdits.PASTE, request)
-        return true
-    }
-
-    /** The selected meshes besides [source]: what a mesh duplication from [source] would change. */
-    internal fun meshDuplicationTargets(source: String): List<String> =
-        selectedObjectTargets().filter { it.startsWith("mesh:") && it != "mesh:$source" }
-
-    internal fun duplicateMesh(source: String, targets: List<String> = meshDuplicationTargets(source)) {
-        if (targets.isEmpty()) return
-        objectEdit(tr("objectOps.meshDuplicated", targets.size), io.github.psd2live.application.WorkspaceObjectEdits.MESH_DUPLICATE,
-            kotlinx.serialization.json.buildJsonObject { put("source", "mesh:$source"); put("targets", strings(targets)) })
-    }
-
-    /** What a find or replace with [request] matches on the shown rig; the dialog's live list. */
-    internal fun findObjects(request: kotlinx.serialization.json.JsonObject): Result<List<io.github.psd2live.application.WorkspaceObjectEdits.Match>> {
-        val model = _state.value.previewModel ?: return Result.success(emptyList())
-        return runCatching { io.github.psd2live.application.WorkspaceObjectEdits.find(model, request) }
-    }
-
-    internal fun replaceObjects(request: kotlinx.serialization.json.JsonObject, count: Int) {
-        // A replace of IDs converts them: the editor's own references follow as for Convert IDs.
-        val converted = findObjects(request).getOrNull().orEmpty().filter { it.field == "id" }
-            .map { io.github.psd2live.core.RigIdConversion.Rename(it.kind, it.id, it.after) }
-        val follow = followConvertedIds(converted)
-        objectEdit(tr("objectOps.renamed", count), io.github.psd2live.application.WorkspaceObjectEdits.RENAME, request) { objectDialog = null; follow() }
-    }
-
-    /** Converts each `kind:id` key of [renames] to its value, with every reference, as one undoable edit. */
-    internal fun convertObjectIds(renames: Map<String, String>) {
-        if (renames.isEmpty()) return
-        val follow = followConvertedIds(renames.map { (target, id) ->
-            io.github.psd2live.core.RigIdConversion.Rename(target.substringBefore(':'), target.substringAfter(':'), id) })
-        objectEdit(tr("objectOps.converted", renames.size), io.github.psd2live.application.WorkspaceObjectEdits.CONVERT_ID,
-            kotlinx.serialization.json.buildJsonObject {
-                put("renames", kotlinx.serialization.json.JsonArray(renames.map { (target, id) ->
-                    kotlinx.serialization.json.buildJsonObject { put("target", target); put("id", id) } }))
-            }) { objectDialog = null; follow() }
-    }
-
-    /**
-     * What makes the editor's own references - the pose and each workspace's, deformer visibility, the object
-     * clipboard - name [renames]' objects by their new IDs once the conversion commits; saved poses and timeline aids
-     * follow in the runtime with the commit itself. The pose is read now, before the rebuilt model drops values of
-     * parameters it no longer has.
-     */
-    private fun followConvertedIds(renames: List<io.github.psd2live.core.RigIdConversion.Rename>): () -> Unit {
-        if (renames.isEmpty()) return {}
-        val parameters = renames.filter { it.kind == "parameter" }.associate { ParameterId(it.from) to ParameterId(it.to) }
-        val deformers = renames.filter { it.namespace == "deformer" }.associate { it.from to it.to }
-        val objects = renames.associate { "${it.kind}:${it.from}" to "${it.kind}:${it.to}" }
-        fun <V> Map<ParameterId, V>.renamed() = if (parameters.isEmpty()) this else mapKeys { parameters[it.key] ?: it.key }
-        fun Set<ParameterId>.renamed() = if (parameters.isEmpty()) this else mapTo(HashSet()) { parameters[it] ?: it }
-        val before = _state.value
-        val values = before.parameterValues.renamed(); val preview = before.previewParameterValues.renamed()
-        val locked = before.lockedParameters.renamed()
-        val poses = before.workspaces.associate { w -> w.id to w.pose?.let { p -> p.copy(parameterValues = p.parameterValues.renamed(),
-            lockedParameters = p.lockedParameters.renamed(), previewParameterValues = p.previewParameterValues.renamed()) } }
-        return {
-            objectClipboard = objectClipboard.map { objects[it] ?: it }
-            updateState { s -> s.copy(
-                parameterValues = if (parameters.isEmpty()) s.parameterValues else s.parameterValues + values.filterKeys { it in parameters.values },
-                previewParameterValues = if (parameters.isEmpty()) s.previewParameterValues else s.previewParameterValues + preview.filterKeys { it in parameters.values },
-                lockedParameters = if (parameters.isEmpty()) s.lockedParameters else s.lockedParameters + locked.filter { it in parameters.values },
-                deformerVisibility = if (deformers.isEmpty()) s.deformerVisibility else s.deformerVisibility.mapKeys { deformers[it.key] ?: it.key },
-                workspaces = if (parameters.isEmpty()) s.workspaces else s.workspaces.map { w -> poses[w.id]?.let { w.copy(pose = it) } ?: w },
-            ) }
-        }
-    }
-
-    private fun objectEdit(summary: String, operation: String, request: kotlinx.serialization.json.JsonObject, done: () -> Unit = {}) {
-        val workspace = workspaceBackend?.takeUnless { editorSessions.anyOpen } ?: return
-        val port: io.github.psd2live.application.WorkspaceDocumentPort = workspace
-        runWorkspaceCommand(after = { done(); updateState { it.copy(statusText = summary) } }) { state ->
-            port.applyDocumentEdits(state, summary, listOf(io.github.psd2live.application.WorkspaceDocumentOperation(operation, request)), MutationAuthor.USER)
-        }
-    }
+    internal val objectDialog: ObjectDialog? get() = clipboard.objectDialog
+    internal fun openObjectDialog(dialog: ObjectDialog) = clipboard.openObjectDialog(dialog)
+    internal fun dismissObjectDialog() = clipboard.dismissObjectDialog()
+    internal fun selectedObjectTargets(): List<String> = clipboard.selectedObjectTargets()
+    internal fun hasObjectClipboard(): Boolean = clipboard.hasObjectClipboard()
+    internal fun copyObjects(targets: List<String> = selectedObjectTargets()): Boolean = clipboard.copyObjects(targets)
+    internal fun cutObjects(targets: List<String> = selectedObjectTargets()): Boolean = clipboard.cutObjects(targets)
+    internal fun pasteObjects(parent: String? = null): Boolean = clipboard.pasteObjects(parent)
+    internal fun copyAssets(ids: List<String>): Boolean = clipboard.copyAssets(ids)
+    internal fun cutAssets(ids: List<String>): Boolean = clipboard.cutAssets(ids)
+    internal fun pasteAssets(targetFolderId: String?): Boolean = clipboard.pasteAssets(targetFolderId)
+    internal fun meshDuplicationTargets(source: String): List<String> = clipboard.meshDuplicationTargets(source)
+    internal fun duplicateMesh(source: String, targets: List<String> = meshDuplicationTargets(source)) = clipboard.duplicateMesh(source, targets)
+    internal fun findObjects(request: kotlinx.serialization.json.JsonObject): Result<List<io.github.psd2live.application.WorkspaceObjectEdits.Match>> = clipboard.findObjects(request)
+    internal fun replaceObjects(request: kotlinx.serialization.json.JsonObject, count: Int) = clipboard.replaceObjects(request, count)
+    internal fun convertObjectIds(renames: Map<String, String>) = clipboard.convertObjectIds(renames)
 
     /** Tools > Update Generated Rig is offered once the journal holds a checkpoint storing the generation it came from. */
     internal fun canUpdateGeneration(state: PSD2LiveState): Boolean =
@@ -2245,173 +1089,8 @@ class PSD2LiveViewModel : AutoCloseable {
         }
     }
 
-    internal fun confirmDepthSplit(middleId: String) {
-        val offer = pendingDepthSplit ?: return
-        if (_state.value.workspaceEditBusy) return
-        pendingDepthSplit = null
-        createDepthSplit(offer, listOf(middleId))
-    }
-
-    private fun createDepthSplit(offer: DepthSplitOffer, middleIds: List<String>) {
-        if (_state.value.previewModel !== offer.preview) {
-            setErrorMessage(tr("editor.depthSplit.changed")); return
-        }
-        val port: io.github.psd2live.application.WorkspaceSourcePort = workspaceBackend ?: return
-        // Named from the split itself (StableIds), as the command would name it.
-        val frontLayerId = io.github.psd2live.core.StableIds.fresh(io.github.psd2live.core.StableIds.stem("depth:", offer.sourceId, middleIds)) { id ->
-            offer.preview.analysis.layers.any { it.source.id.raw == id } }
-        val request = kotlinx.serialization.json.buildJsonObject {
-            put("source_id", offer.sourceId)
-            put("front_layer_id", frontLayerId)
-            put("middle_ids", kotlinx.serialization.json.JsonArray(middleIds.map { kotlinx.serialization.json.JsonPrimitive(it) }))
-            val name = offer.preview.rig.puppet.drawables.single { it.id.raw == offer.sourceId }.name
-            put("names", kotlinx.serialization.json.JsonArray(listOf(tr("editor.depthSplit.backName", name),
-                tr("editor.depthSplit.frontName", name)).map { kotlinx.serialization.json.JsonPrimitive(it) }))
-        }
-        updateState { it.copy(canvasEditBusy = true, statusText = tr("editor.depthSplit.working")) }
-        scope.launch {
-            try {
-                val result = withContext(Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(
-                    offer.expected.projectId, offer.expected.state, MutationAuthor.USER)) {
-                    port.splitDepth(requireNotNull(offer.expected.state), request)
-                }
-                // Both slices replace the source layer; the front is the one to paint.
-                revealCanvasLayers(result.state, offer.workspaceId, offer.canvasId, result.affectedLayerIds)
-                updateCanvasPresentation(offer.workspaceId, offer.canvasId, CanvasMode.EDIT) {
-                    it.copy(selectedLayerId = frontLayerId, selectedLayerIds = setOf(frontLayerId), selectedDeformerId = null)
-                }
-                if (_state.value.activeWorkspace.id == offer.workspaceId && _state.value.activeCanvas.id == offer.canvasId) {
-                    setCanvasMode(offer.canvasId, CanvasMode.EDIT)
-                    val editor = canvasEditorFor(offer.canvasId)
-                    editor.activateTool(io.github.psd2live.ui.CanvasTool.PAINT_ERASER)
-                    editor.startPaintSession(frontLayerId, forceReload = true)
-                    requestCanvasFocus(offer.canvasId)
-                }
-            } catch (failure: Exception) {
-                if (failure is kotlinx.coroutines.CancellationException) throw failure
-                setErrorMessage(failure.message ?: tr("editor.depthSplit.failed"))
-            } finally {
-                updateState { it.copy(canvasEditBusy = false) }
-            }
-        }
-    }
-
-    /** Run pending checks before applying the start presets to a newly imported PSD. */
-    private fun resumeMeshSplits() {
-        checkNextMeshSplit()
-        val choices = importPresetContinuation.take(_state.value.projectOpenGeneration,
-            meshSplitsBlocked || meshSplitQueue.isNotEmpty()) ?: return
-        val expected = currentWorkspaceState() ?: return
-        presetsApplying = true
-        saveDocumentEdits(expected, tr("modifier.switch"), listOf(io.github.psd2live.application.WorkspaceDocumentOperation(
-            "modifier_initialize", kotlinx.serialization.json.buildJsonObject {
-                put("modifiers", choices.initialMode().name.lowercase())
-                if (choices.initialMode() == io.github.psd2live.application.WorkspaceInitialModifiers.CUSTOM)
-                    put("preset", kotlinx.serialization.json.Json.encodeToJsonElement(
-                        io.github.psd2live.application.WorkspaceInitialPreset.serializer(), choices.initialPreset()))
-            }))) { failure ->
-            presetsApplying = false
-            if (failure != null) setErrorMessage(failure)
-            resumeMeshSplits()
-        }
-    }
-
-    private fun checkNextMeshSplit() {
-        if (meshSplitsBlocked) return
-        while (meshSplitQueue.isNotEmpty()) {
-            val request = meshSplitQueue.removeFirst()
-            val fromImport = request.trigger == MeshSplitTrigger.IMPORT
-            if (fromImport && !_state.value.autoDetectMeshSplitsOnImport) continue
-            val preview = _state.value.previewModel ?: continue
-            val manual = request.trigger == MeshSplitTrigger.MODEL_MENU || request.trigger == MeshSplitTrigger.LAYER_MENU
-            if (preview.config.rigEdits.importedCmo3 != null) {
-                if (manual) setErrorMessage(tr("editor.meshSplit.authored"))
-                continue
-            }
-            val layerIds = request.layerIds ?: preview.analysis.source.layers.map { it.id.raw }
-            val previousStatus = _state.value.statusText
-            val scanningStatus = tr("start.splits.scanning")
-            if (manual || fromImport) setStatusText(scanningStatus)
-            activeMeshSplitRequest = request
-            meshSplitCheck.start(
-                action = { detectMeshSplits(preview, layerIds, fromImport) },
-                completed = { offers ->
-                    if (_state.value.previewModel !== preview) {
-                        meshSplitQueue.addFirst(request)
-                    } else when {
-                        offers.size == 1 -> pendingMeshSplit = offers.single()
-                        offers.size > 1 -> pendingMeshSplitBatch = MeshSplitBatchOffer(preview, offers)
-                        request.trigger == MeshSplitTrigger.MODEL_MENU -> setStatusText(tr("start.splits.none"))
-                        request.trigger == MeshSplitTrigger.LAYER_MENU -> setStatusText(tr("editor.meshSplit.none"))
-                        else -> Unit
-                    }
-                },
-                failed = { reportMeshSplitCheckFailure(it) },
-                finished = {
-                    if (_state.value.statusText == scanningStatus) setStatusText(previousStatus)
-                    if (pendingMeshSplit == null && pendingMeshSplitBatch == null) activeMeshSplitRequest = null
-                    resumeMeshSplits()
-                },
-            )
-            return
-        }
-    }
-
-    internal fun confirmMeshSplit(names: List<String>, sides: List<Side>) {
-        val offer = pendingMeshSplit ?: return
-        confirmMeshSplits(offer.preview, listOf(LayerSplitDecision(offer, names, sides)))
-    }
-
-    private fun confirmMeshSplits(preview: RigPreviewModel, decisions: List<LayerSplitDecision>) {
-        val valid = validSplitDecisions(decisions)
-        if (valid.isEmpty()) return
-        val request = activeMeshSplitRequest
-        val generation = _state.value.projectOpenGeneration
-        meshSplitApplying = true
-        pendingMeshSplit = null
-        pendingMeshSplitBatch = null
-        scope.launch {
-            try {
-                if (_state.value.projectOpenGeneration != generation) return@launch
-                if (_state.value.previewModel !== preview) {
-                    if (request != null) meshSplitQueue.addFirst(request)
-                } else {
-                    applyMeshSplits(valid)
-                }
-            } catch (failure: Throwable) {
-                if (failure is kotlinx.coroutines.CancellationException) throw failure
-                setErrorMessage(workspaceFailureMessage(failure))
-            } finally {
-                meshSplitApplying = false
-                activeMeshSplitRequest = null
-                resumeMeshSplits()
-            }
-        }
-    }
-
-    /** The decisions that name every piece, each name once. */
-    private fun validSplitDecisions(decisions: List<LayerSplitDecision>) = decisions.filter { d ->
-        d.names.size == d.offer.plan.components.size &&
-        d.sides.size == d.names.size &&
-        d.names.all { it.isNotBlank() } &&
-        d.names.map(String::trim).distinct().size == d.names.size
-    }
-
-    /** Splits each chosen layer into its pieces as one history step. */
-    private suspend fun applyMeshSplits(validDecisions: List<LayerSplitDecision>) {
-        val workspace = requireNotNull(workspaceBackend) { "Workspace is not ready" }
-        val expected = requireNotNull(validDecisions.first().offer.expected) { "Partition offer has no captured workspace state" }
-        require(validDecisions.all { it.offer.expected?.state == expected.state }) { "Partition offers belong to different states" }
-        val port: io.github.psd2live.application.WorkspaceSourcePort = workspace
-        val requests = validDecisions.map { decision -> kotlinx.serialization.json.buildJsonObject {
-            put("layer_id", decision.offer.layerId)
-            put("names", kotlinx.serialization.json.JsonArray(decision.names.map { kotlinx.serialization.json.JsonPrimitive(it) }))
-            put("sides", kotlinx.serialization.json.JsonArray(decision.sides.map { kotlinx.serialization.json.JsonPrimitive(it.name.lowercase()) }))
-        } }
-        withContext(Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(expected.projectId, expected.state, MutationAuthor.USER)) {
-            port.splitMeshComponents(requireNotNull(expected.state), requests)
-        }
-    }
+    internal fun confirmDepthSplit(middleId: String) = paint.confirmDepthSplit(middleId)
+    internal fun confirmMeshSplit(names: List<String>, sides: List<Side>) = paint.confirmMeshSplit(names, sides)
 
     fun requestCanvasPathTool() {
         editorForFocusedCanvas().activateTool(io.github.psd2live.ui.CanvasTool.CREATE_DEFORM_PATH)
@@ -2444,7 +1123,7 @@ class PSD2LiveViewModel : AutoCloseable {
     internal fun currentWorkspaceState(): String? = workspaceBackend?.stateToken()
 
     /** A completed authored gesture hands over frozen poses through the neutral preview port. */
-    private fun persistAuthoredPose() {
+    internal fun persistAuthoredPose() {
         val port = workspaceBackend as? io.github.psd2live.application.WorkspacePreviewPort ?: return
         val state = currentWorkspaceState() ?: return
         val current = _state.value
@@ -2472,7 +1151,7 @@ class PSD2LiveViewModel : AutoCloseable {
     internal fun applyWarpControlField(token: String, operation: String, request: kotlinx.serialization.json.JsonObject) = canvasGestures.applyWarpControlField(token, operation, request)
     internal fun endWarpControlField(token: String) = canvasGestures.endWarpControlField(token)
 
-    private fun saveWorkspaceEdit(onComplete: (String?) -> Unit, mutation: suspend () -> Unit) {
+    internal fun saveWorkspaceEdit(onComplete: (String?) -> Unit, mutation: suspend () -> Unit) {
         if (_state.value.workspaceEditBusy || _state.value.editorDraftBusy) { onComplete("An editor operation is still being applied"); return }
         updateState { it.copy(canvasEditBusy = true) }
         scope.launch {
@@ -2497,272 +1176,45 @@ class PSD2LiveViewModel : AutoCloseable {
         }
     }
 
-    /** What each open field session will record once it ends; the last value written wins. */
-    private val pendingRigEdits = mutableMapOf<String, kotlinx.serialization.json.JsonObject>()
+    // ---- Rig structure, clipping masks & delete modes ([SceneHierarchyController]) ----
 
-    /**
-     * Live-previews one object property on the puppet and holds the edit for the end of its field session.
-     *
-     * This is what the inspector's fields call on every change. The preview is patched immediately — the
-     * canvas is what the user is watching, and a colour or opacity that only landed on blur would feel
-     * broken — while the document edit waits in [pendingRigEdits] until [endEditorField], so a drag or a
-     * typed number becomes one history node instead of one per sample or keystroke.
-     *
-     * The opening of the session is implicit: the first change on a token starts it, so a call site needs
-     * only the pairing `onEditEnd`.
-     *
-     * @param token identifies the field; the matching `endEditorField` must use the same string.
-     * @param fields the `static` action's own fields, e.g. `"opacity" to JsonPrimitive(0.5f)`.
-     */
     fun applyRigStaticLive(
         token: String,
         kind: String,
         id: String,
         vararg fields: Pair<String, kotlinx.serialization.json.JsonElement>,
-    ) {
-        val edit = structureEdit("static", kind, id, kotlinx.serialization.json.JsonObject(linkedMapOf(*fields)))
-        beginEditorSession(token)
-        pendingRigEdits[token] = edit
-        patchPreview(edit)
-    }
+    ) = sceneHierarchy.applyRigStaticLive(token, kind, id, *fields)
 
-    /**
-     * Records one object property change with no session around it.
-     *
-     * For the controls where a single interaction *is* the whole edit — a checkbox, a dropdown row — so
-     * there is nothing to coalesce and waiting for a blur would just delay the node. Continuous controls
-     * use [applyRigStaticLive] instead.
-     */
-    fun applyRigStaticNow(kind: String, id: String, vararg fields: Pair<String, kotlinx.serialization.json.JsonElement>) {
-        recordStructure(structureEdit("static", kind, id, kotlinx.serialization.json.JsonObject(linkedMapOf(*fields))))
-    }
+    fun applyRigStaticNow(kind: String, id: String, vararg fields: Pair<String, kotlinx.serialization.json.JsonElement>) =
+        sceneHierarchy.applyRigStaticNow(kind, id, *fields)
 
-    /**
-     * The same, for the `rename`, `visibility`, `move` and `bind` actions, which carry fields of their own.
-     */
-    fun applyRigStructureLive(token: String, action: String, kind: String, id: String, fields: kotlinx.serialization.json.JsonObject) {
-        val edit = structureEdit(action, kind, id, fields)
-        beginEditorSession(token)
-        pendingRigEdits[token] = edit
-        patchPreview(edit)
-    }
+    fun applyRigStructureLive(token: String, action: String, kind: String, id: String, fields: kotlinx.serialization.json.JsonObject) =
+        sceneHierarchy.applyRigStructureLive(token, action, kind, id, fields)
 
-    /** Applies the pending edit to the puppet in place, which is what makes the field feel immediate. */
-    private fun patchPreview(edit: kotlinx.serialization.json.JsonObject) {
-        val current = _state.value.previewModel ?: return
-        val patched = runCatching { RigStructureEdits.apply(current.rig.puppet, listOf(edit)) }.getOrNull()
-            ?.let { io.github.psd2live.core.SeeThroughLayers.refresh(it, current) } ?: return
-        updateState {
-            it.copy(
-                previewModel = it.previewModel?.copy(rig = it.previewModel.rig.copy(puppet = patched)) ?: current,
-                previewModelDirty = true,
-                projectDirty = true,
-            )
-        }
-    }
-
-    private fun structureEdit(action: String, kind: String, id: String, fields: kotlinx.serialization.json.JsonObject) =
-        kotlinx.serialization.json.JsonObject(
-            linkedMapOf(
-                "action" to kotlinx.serialization.json.JsonPrimitive(action),
-                "kind" to kotlinx.serialization.json.JsonPrimitive(kind),
-                "id" to kotlinx.serialization.json.JsonPrimitive(id),
-            ) + fields,
-        )
-
-    /**
-     * Records one object property change in the document, as the single history node for the field session
-     * that produced it.
-     *
-     * Call this when the session **ends**, not while it is open: the inspector already patches the puppet
-     * for immediate feedback, and the funnel would read a mid-typing commit as a no-op against that
-     * patched preview — see [PSD2LiveState.previewModelDirty]. Ending the session is what makes the
-     * command describe a change the document has not seen.
-     *
-     * @param action a `structure` action: `rename`, `visibility`, `move`, `bind`, `static`, or `delete`.
-     * @param fields the action's own fields, e.g. `{"opacity": 0.5}` for `static`.
-     */
     fun applyRigStructure(
         action: String,
         kind: String,
         id: String,
         fields: kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.JsonObject(emptyMap()),
-    ) {
-        recordStructure(structureEdit(action, kind, id, fields))
-    }
+    ) = sceneHierarchy.applyRigStructure(action, kind, id, fields)
 
-    /**
-     * Deletes deformers innermost-first (unwrap: children bake into the parent and re-home).
-     * Clears hierarchy overrides and selection for the removed ids.
-     */
-    fun deleteDeformers(idsInnermostFirst: List<String>) {
-        if (idsInnermostFirst.isEmpty()) return
-        val puppet = _state.value.previewModel?.rig?.puppet ?: return
-        val byId = puppet.deformers.associateBy { it.id.raw }
-        val edits = idsInnermostFirst.mapNotNull { id ->
-            val d = byId[id] ?: return@mapNotNull null
-            val kind = when (d) {
-                is Deformer.Warp -> "warp"
-                is Deformer.Rotation -> "rotation"
-            }
-            structureEdit("delete", kind, id, kotlinx.serialization.json.JsonObject(emptyMap()))
-        }
-        if (edits.isEmpty()) return
-        val removed = idsInnermostFirst.toSet()
-        // The journal's delete is the whole edit: old v1 parent overrides stay in the document, as the build reads
-        // them before the journal replays. Only the selection is the editor's own.
-        updateState { current ->
-            current.copy(selectedDeformerId = if (current.selectedDeformerId in removed) null else current.selectedDeformerId)
-        }
-        val expected = currentWorkspaceState() ?: return
-        val command = kotlinx.serialization.json.JsonObject(
-            linkedMapOf(
-                "op" to kotlinx.serialization.json.JsonPrimitive("structure"),
-                "edits" to kotlinx.serialization.json.JsonArray(edits),
-            ),
-        )
-        saveAuthoringEdits(expected, kotlinx.serialization.json.JsonArray(listOf(command))) {}
-    }
+    fun deleteDeformers(idsInnermostFirst: List<String>, deleteSubtree: Boolean = false) =
+        sceneHierarchy.deleteDeformers(idsInnermostFirst, deleteSubtree)
 
-    private fun recordStructure(edit: kotlinx.serialization.json.JsonObject) {
-        recordStructures(listOf(edit))
-    }
+    fun deletePart(partId: String, deleteSubtree: Boolean) = sceneHierarchy.deletePart(partId, deleteSubtree)
+    fun deformerHasChildren(deformerId: String): Boolean = sceneHierarchy.deformerHasChildren(deformerId)
+    fun deleteSelectedObjects(): Boolean = sceneHierarchy.deleteSelectedObjects()
+    fun deleteLayers(layerIds: Collection<String>) = sceneHierarchy.deleteLayers(layerIds)
 
-    private fun recordStructures(edits: List<kotlinx.serialization.json.JsonObject>) {
-        if (edits.isEmpty()) return
-        val expected = currentWorkspaceState() ?: return
-        val command = kotlinx.serialization.json.JsonObject(
-            linkedMapOf(
-                "op" to kotlinx.serialization.json.JsonPrimitive("structure"),
-                "edits" to kotlinx.serialization.json.JsonArray(edits),
-            ),
-        )
-        saveAuthoringEdits(expected, kotlinx.serialization.json.JsonArray(listOf(command))) {}
-    }
+    fun applyClipMask(targetDrawableIds: List<String>, maskDrawableId: String, replace: Boolean = false, invert: Boolean? = null) =
+        sceneHierarchy.applyClipMask(targetDrawableIds, maskDrawableId, replace, invert)
 
-    /**
-     * Applies [maskDrawableId] to one or more [targetDrawableIds] as a single history node.
-     * When [replace] is false, [maskDrawableId] is appended to existing authored masks; when true, it replaces them.
-     * When [invert] is non-null, `invert_mask` is updated in the same edit.
-     */
-    fun applyClipMask(
-        targetDrawableIds: List<String>,
-        maskDrawableId: String,
-        replace: Boolean = false,
-        invert: Boolean? = null,
-    ) {
-        val preview = _state.value.previewModel ?: return
-        val drawables = preview.rig.puppet.drawables
-        val byId = drawables.associateBy { it.id.raw }
-        val mask = byId[maskDrawableId] ?: return
-        val authoredById = drawables.associate { it.id.raw to preview.rig.authoredMasksOf(it) }
+    fun removeClipMask(targetDrawableId: String, maskDrawableId: String) =
+        sceneHierarchy.removeClipMask(targetDrawableId, maskDrawableId)
 
-        fun wouldCycle(targetId: String, candidateMaskId: String): Boolean {
-            if (targetId == candidateMaskId) return true
-            val visited = HashSet<String>()
-            val queue = ArrayDeque<String>()
-            queue.add(candidateMaskId)
-            while (queue.isNotEmpty()) {
-                val cur = queue.removeFirst()
-                if (!visited.add(cur)) continue
-                for (m in authoredById[cur]?.maskedBy.orEmpty()) {
-                    if (m.raw == targetId) return true
-                    if (m.raw !in visited) queue.add(m.raw)
-                }
-            }
-            return false
-        }
-
-        val edits = mutableListOf<kotlinx.serialization.json.JsonObject>()
-        for (targetId in targetDrawableIds.distinct()) {
-            val authored = authoredById[targetId] ?: continue
-            if (wouldCycle(targetId, mask.id.raw)) continue
-            val oldIds = authored.maskedBy.map { it.raw }
-            val nextIds = if (replace) listOf(mask.id.raw) else (oldIds + mask.id.raw).distinct()
-            val nextInvert = invert ?: authored.invertMask
-            if (nextIds == oldIds && nextInvert == authored.invertMask) continue
-            val fields = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
-                "masked_by" to kotlinx.serialization.json.JsonArray(nextIds.map { kotlinx.serialization.json.JsonPrimitive(it) }),
-            )
-            if (nextInvert != authored.invertMask) {
-                fields["invert_mask"] = kotlinx.serialization.json.JsonPrimitive(nextInvert)
-            }
-            edits += structureEdit("static", "mesh", targetId, kotlinx.serialization.json.JsonObject(fields))
-        }
-        recordStructures(edits)
-    }
-
-    /** Removes a single [maskDrawableId] from [targetDrawableId]; resets `invert_mask` if no masks remain. */
-    fun removeClipMask(targetDrawableId: String, maskDrawableId: String) {
-        val preview = _state.value.previewModel ?: return
-        val target = preview.rig.puppet.drawables.firstOrNull { it.id.raw == targetDrawableId } ?: return
-        val authored = preview.rig.authoredMasksOf(target)
-        val oldIds = authored.maskedBy.map { it.raw }
-        val nextIds = oldIds.filterNot { it == maskDrawableId }
-        if (nextIds == oldIds) return
-        val fields = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
-            "masked_by" to kotlinx.serialization.json.JsonArray(nextIds.map { kotlinx.serialization.json.JsonPrimitive(it) }),
-        )
-        if (nextIds.isEmpty() && authored.invertMask) {
-            fields["invert_mask"] = kotlinx.serialization.json.JsonPrimitive(false)
-        }
-        recordStructures(listOf(structureEdit("static", "mesh", targetDrawableId, kotlinx.serialization.json.JsonObject(fields))))
-    }
-
-    /** Clears all authored clipping masks (and resets `invert_mask`) for [targetDrawableIds] in one history node. */
-    fun clearClipMasks(targetDrawableIds: List<String>) {
-        val preview = _state.value.previewModel ?: return
-        val byId = preview.rig.puppet.drawables.associateBy { it.id.raw }
-        val edits = mutableListOf<kotlinx.serialization.json.JsonObject>()
-        for (targetId in targetDrawableIds.distinct()) {
-            val target = byId[targetId] ?: continue
-            val authored = preview.rig.authoredMasksOf(target)
-            if (authored.maskedBy.isEmpty() && !authored.invertMask) continue
-            val fields = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
-                "masked_by" to kotlinx.serialization.json.JsonArray(emptyList()),
-                "invert_mask" to kotlinx.serialization.json.JsonPrimitive(false),
-            )
-            edits += structureEdit("static", "mesh", targetId, kotlinx.serialization.json.JsonObject(fields))
-        }
-        recordStructures(edits)
-    }
-
-    /** Toggles `invert_mask` for all masked drawables in [targetDrawableIds] in one history node. */
-    fun setInvertMask(targetDrawableIds: List<String>, invert: Boolean) {
-        val preview = _state.value.previewModel ?: return
-        val byId = preview.rig.puppet.drawables.associateBy { it.id.raw }
-        val edits = mutableListOf<kotlinx.serialization.json.JsonObject>()
-        for (targetId in targetDrawableIds.distinct()) {
-            val target = byId[targetId] ?: continue
-            val authored = preview.rig.authoredMasksOf(target)
-            if (authored.maskedBy.isEmpty() || authored.invertMask == invert) continue
-            val fields = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
-                "invert_mask" to kotlinx.serialization.json.JsonPrimitive(invert),
-            )
-            edits += structureEdit("static", "mesh", targetId, kotlinx.serialization.json.JsonObject(fields))
-        }
-        recordStructures(edits)
-    }
-
-    /** Selects one or more drawables by their drawable IDs, mapping each to its hierarchy layer ID. */
-    fun selectDrawables(drawableIds: List<String>) {
-        val preview = _state.value.previewModel ?: return
-        val layerIds = drawableIds.mapNotNull { id ->
-            val isCopy = id in preview.rig.seeThroughCopies || id in preview.rig.copiedDrawableIds
-            if (isCopy) id
-            else preview.rig.ownLayerIdByDrawableId[id]
-                ?: id.takeIf { preview.rig.puppet.drawables.any { d -> d.id.raw == id } }
-        }.distinct()
-        if (layerIds.isEmpty()) return
-        selectionAnchorId = layerIds.first()
-        updateState { current ->
-            current.copy(
-                selectedLayerId = layerIds.first(),
-                selectedLayerIds = layerIds.toCollection(LinkedHashSet()),
-                selectedDeformerId = null,
-            )
-        }
-    }
+    fun clearClipMasks(targetDrawableIds: List<String>) = sceneHierarchy.clearClipMasks(targetDrawableIds)
+    fun setInvertMask(targetDrawableIds: List<String>, invert: Boolean) = sceneHierarchy.setInvertMask(targetDrawableIds, invert)
+    fun selectDrawables(drawableIds: List<String>) = sceneHierarchy.selectDrawables(drawableIds)
 
     fun saveParameterDefinition(
 		action: String,
@@ -2795,7 +1247,7 @@ class PSD2LiveViewModel : AutoCloseable {
         val trailing = if (action == "delete") emptyList() else buildList {
             if (action == "create" && parentGroupId != null) add(kotlinx.serialization.json.buildJsonObject {
                 put("op", "structure")
-                put("edits", kotlinx.serialization.json.JsonArray(listOf(structureEdit("move", "parameter", id,
+                put("edits", kotlinx.serialization.json.JsonArray(listOf(sceneHierarchy.structureEdit("move", "parameter", id,
                     kotlinx.serialization.json.buildJsonObject { put("parent_id", parentGroupId) }))))
             })
             addAll(keyEdits)
@@ -2893,10 +1345,10 @@ class PSD2LiveViewModel : AutoCloseable {
             },
         )
     }
-	private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+	internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 	internal val pipeline = PSD2LivePipeline()
 	private val preferences by lazy { AppPreferences.userNodeForPackage(PSD2LiveViewModel::class.java) }
-	private var workspaceBackend: WorkspaceBackend? = null
+	internal var workspaceBackend: WorkspaceBackend? = null
     private val projectLifecycle by lazy {
         ProjectLifecycleController({ _state.value }, { updateState(it) },
             { workspaceBackend?.hasUnsavedChanges() == true }, ::flushEditorFields, ::saveProjectNow, scope)
@@ -2983,14 +1435,36 @@ class PSD2LiveViewModel : AutoCloseable {
                 try {
                     val legacyVersion = withContext(Dispatchers.IO) { legacyMigrationBridge.detectLegacyVersion(path) }
                     if (legacyVersion != null) {
+                        val normalized = path.toAbsolutePath().normalize()
+                        val isV3Solidification = legacyVersion == io.github.psd2live.project.ProjectFormatV3.VERSION
                         if (openingProjectJob === coroutineContext[Job]) openingProjectJob = null
                         updateState {
                             it.copy(
                                 legacyMigrationPrompt = LegacyMigrationPromptState(
-                                    file = path.toAbsolutePath().normalize(),
+                                    file = normalized,
                                     detectedVersion = legacyVersion,
+                                    requiresSolidification = isV3Solidification,
+                                    recomputePreviewLoading = isV3Solidification,
                                 ),
                             )
+                        }
+                        if (isV3Solidification) {
+                            recomputePreviewJob?.cancel()
+                            recomputePreviewJob = scope.launch {
+                                val preview = withContext(Dispatchers.Default) {
+                                    legacyMigrationBridge.previewRecomputeArchive(normalized)
+                                }
+                                updateState { current ->
+                                    val active = current.legacyMigrationPrompt ?: return@updateState current
+                                    if (active.file != normalized) current
+                                    else current.copy(
+                                        legacyMigrationPrompt = active.copy(
+                                            recomputePreview = preview,
+                                            recomputePreviewLoading = false,
+                                        ),
+                                    )
+                                }
+                            }
                         }
                         return@launch
                     }
@@ -2999,45 +1473,6 @@ class PSD2LiveViewModel : AutoCloseable {
                     val openedGeneration = _state.value.projectOpenGeneration
                     if (openedGeneration != generation) {
                         leaveStartPage()
-                        val openedDoc = synchronized(stateLock) {
-                            shownDocument?.takeIf { it.first == openedGeneration }?.second
-                        }
-                        if (openedDoc != null && legacyMigrationBridge.requiresDocumentSolidification(openedDoc)) {
-                            val normalized = path.toAbsolutePath().normalize()
-                            val model = _state.value.previewModel
-                            if (openingProjectJob === coroutineContext[Job]) openingProjectJob = null
-                            updateState {
-                                it.copy(
-                                    legacyMigrationPrompt = LegacyMigrationPromptState(
-                                        file = normalized,
-                                        detectedVersion = io.github.psd2live.project.ProjectFormatV3.VERSION,
-                                        requiresSolidification = true,
-                                        recomputePreviewLoading = model != null,
-                                    ),
-                                )
-                            }
-                            if (model != null) {
-                                recomputePreviewJob?.cancel()
-                                recomputePreviewJob = scope.launch {
-                                    val preview = withContext(Dispatchers.Default) {
-                                        runCatching { legacyMigrationBridge.previewRecompute(openedDoc, model) }.getOrNull()
-                                    }
-                                    updateState { current ->
-                                        val active = current.legacyMigrationPrompt ?: return@updateState current
-                                        if (current.projectOpenGeneration != openedGeneration || active.file != normalized) {
-                                            current
-                                        } else {
-                                            current.copy(
-                                                legacyMigrationPrompt = active.copy(
-                                                    recomputePreview = preview,
-                                                    recomputePreviewLoading = false,
-                                                ),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
@@ -3214,47 +1649,14 @@ class PSD2LiveViewModel : AutoCloseable {
                     }
                     migrationCommitted = _state.value.projectOpenGeneration != generation
                 } else {
-                    val normalizedTarget = migrated.targetFile.toAbsolutePath().normalize()
-                    val alreadyOpen = prompt.requiresSolidification && !prompt.isLegacyContainer &&
-                        _state.value.projectFile?.let { Path.of(it).toAbsolutePath().normalize() } == normalizedTarget
-                    if (!alreadyOpen) {
-                        updateState { it.copy(legacyMigrationPrompt = null, errorMessage = null) }
-                        openProjectNow(migrated.targetFile, discardUnsaved = true)
-                    }
-                    if (alreadyOpen || _state.value.projectOpenGeneration != generation) {
-                        val postOp = io.github.psd2live.migration.ProjectMigrationGateway.documentOperationFor(path)
-                        val port = workspaceBackend
-                        val snap = port?.snapshot()
-                        if (postOp != null && port != null && snap != null) {
-                            updateState { it.copy(canvasEditBusy = true, errorMessage = null) }
-                            val edited = try {
-                                withContext(
-                                    Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(
-                                        snap.projectId,
-                                        snap.state,
-                                        MutationAuthor.USER,
-                                    ),
-                                ) {
-                                    port.applyDocumentEdits(snap.state, "Migrate project (${path.wire})", listOf(postOp), MutationAuthor.USER)
-                                }
-                            } finally {
-                                updateState { it.copy(canvasEditBusy = false) }
-                            }
-                            withContext(
-                                Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(
-                                    edited.projectId,
-                                    edited.state,
-                                    MutationAuthor.USER,
-                                ),
-                            ) {
-                                port.saveProject()
-                            }
-                        }
-                        updateState { it.copy(legacyMigrationPrompt = null) }
-                        migrationCommitted = true
-                    }
+                    updateState { it.copy(legacyMigrationPrompt = null, errorMessage = null) }
+                    openProjectNow(migrated.targetFile, discardUnsaved = true)
+                    migrationCommitted = _state.value.projectOpenGeneration != generation
                 }
                 if (migrationCommitted) {
+                    previewRebuildJob?.cancel()
+                    previewRebuildJob = null
+                    synchronized(stateLock) { previewRebuildToken++ }
                     leaveStartPage()
                     val statusMsg = when {
                         migrated.readOnly -> tr("project.migration.doneReadOnly")
@@ -3419,10 +1821,12 @@ class PSD2LiveViewModel : AutoCloseable {
         projectLifecycle.close()
         modifiers.close()
         materials.close()
+        atlasWorkspace.clearCache()
+        io.github.psd2live.ui.views.MaterialThumbnails.clear()
+        io.github.psd2live.ui.views.texture.AtlasPageThumbnails.clear()
         liveHoverChannel.clear()
         motionEditor.scrubbing = false
-        timelineGestures.clear()
-        pendingMotionKeyField = null
+        motionController.clearOnProjectSwitch()
         canvasGestures.clear()
         previewRebuildJob?.cancel()
         recomputePreviewJob?.cancel()
@@ -3504,11 +1908,12 @@ class PSD2LiveViewModel : AutoCloseable {
             loadedInputPath = if (replacing) current.loadedInputPath else path?.toString(),
             loadedInputFileSignature = if (replacing) current.loadedInputFileSignature else null,
             analysis = preview.analysis, previewModel = preview, previewModelDirty = false,
-            rigEdits = document.rigEdits, generationSource = document.generationSource,
-            meshSource = document.meshSource,
-            textureOverrides = document.textureOverrides, layout = document.layout,
+            rigEdits = document.rigEdits, layout = document.layout,
+            assets = io.github.psd2live.application.asset.AssetPoolProjection.withModifierDerived(document.assets, preview),
+            layerAssetIds = document.layerAssetIds(),
+            scene = document.scene, atlas = document.atlas,
             layerOverrides = document.layerOverrides, documentLayerVisibility = document.layerVisibility,
-            deletedLayerIds = document.deletedLayerIds, parentOverrides = document.parentOverrides, meshOverrides = document.meshOverrides,
+            parentOverrides = document.parentOverrides, meshOverrides = document.meshOverrides,
             layerVisibility = if (replacing) current.layerVisibility else emptyMap(),
             deformerVisibility = if (replacing) current.deformerVisibility else emptyMap(),
             selectedReferenceId = null, selectedLayerId = null, selectedLayerIds = emptySet(), selectedDeformerId = null,
@@ -3584,7 +1989,7 @@ class PSD2LiveViewModel : AutoCloseable {
      * Open field sessions, so a slider drag or a half-typed value commits once rather than per sample or
      * per keystroke. See [EditorFieldSessions].
      */
-    private val editorSessions = EditorFieldSessions { commitEditorChange() }
+    internal val editorSessions = EditorFieldSessions { commitEditorChange() }
     private var editorDraftCount = 0
     /** Settings switches made while a field session is open; the draft replays them through the settings intent. */
     private val editorSettingsIntents = mutableListOf<kotlinx.serialization.json.JsonObject>()
@@ -3594,7 +1999,7 @@ class PSD2LiveViewModel : AutoCloseable {
     /** Settings that commits changed while the open session held settings switches to replay. */
     private val editorTouchedSettings = mutableSetOf<String>()
     /** The last commit shown, by project load: the runtime document the editor's untouched fields mirror. */
-    private var shownDocument: Pair<Long, io.github.psd2live.project.WorkspaceDocument>? = null
+    internal var shownDocument: Pair<Long, io.github.psd2live.project.WorkspaceDocument>? = null
     private class EditorSessionHold(val intents: List<kotlinx.serialization.json.JsonObject>, val yielded: Set<String>,
                                     val effects: List<Pair<kotlinx.serialization.json.JsonObject, suspend () -> Unit>>, val documentEdits: Boolean)
     private data class TakenDraft(val current: PSD2LiveState, val draft: io.github.psd2live.application.WorkspaceEditorDraft,
@@ -3897,8 +2302,12 @@ class PSD2LiveViewModel : AutoCloseable {
      * The edit is recorded before the session closes: closing it can ask the workspace to record an
      * editor change, and the object edit is the one that has to land first.
      */
+    internal fun beginEditorSessionInternal(token: String) = beginEditorSession(token)
+    internal fun editorChangedInternal(summary: String? = null) = editorChanged(summary)
+    internal fun schedulePreviewRebuildInternal() = schedulePreviewRebuild()
+
     fun endEditorField(token: String) {
-        pendingRigEdits.remove(token)?.let(::recordStructure)
+        sceneHierarchy.flushPendingRigEdit(token)
         editorSessions.end(token)
     }
 
@@ -3916,7 +2325,7 @@ class PSD2LiveViewModel : AutoCloseable {
         commitEditorChange(summary)
     }
 
-    private fun commitEditorChange(summary: String? = null): kotlinx.coroutines.Deferred<WorkspaceMutationResult>? {
+    internal fun commitEditorChange(summary: String? = null): kotlinx.coroutines.Deferred<WorkspaceMutationResult>? {
         val backend = workspaceBackend
         // The session's switches, what they yielded, what commits touched meanwhile, the draft and the commit it
         // mirrors are read in one section: a commit shown in between would otherwise go unrecorded.
@@ -4003,7 +2412,7 @@ class PSD2LiveViewModel : AutoCloseable {
             projectAuxiliaryVersion = it.projectAuxiliaryVersion + 1) }
     }
 
-    private fun editSavedProjectData(edit: io.github.psd2live.application.WorkspaceAuxiliaryEdit) {
+    internal fun editSavedProjectData(edit: io.github.psd2live.application.WorkspaceAuxiliaryEdit) {
         val workspace = workspaceBackend as? io.github.psd2live.application.WorkspaceAuxiliaryPort
         if (workspace != null) {
             workspace.editSavedProjectData(workspace.savedProjectData().state, edit)
@@ -4119,7 +2528,7 @@ class PSD2LiveViewModel : AutoCloseable {
     }
 
     /** Takes [workspaceId]'s unwritten cameras out of the pending map; [withPendingCameras] applies them. */
-    private fun takePendingCameras(state: PSD2LiveState, workspaceId: String): Map<String, TabCamera> {
+    internal fun takePendingCameras(state: PSD2LiveState, workspaceId: String): Map<String, TabCamera> {
         val prefix = "${state.projectOpenGeneration}/$workspaceId/"
         val taken = mutableMapOf<String, TabCamera>()
         val iterator = pendingCanvasCameras.entries.iterator()
@@ -4133,7 +2542,7 @@ class PSD2LiveViewModel : AutoCloseable {
         return taken
     }
 
-    private fun PSD2LiveState.withPendingCameras(workspaceId: String, cameras: Map<String, TabCamera>): PSD2LiveState =
+    internal fun PSD2LiveState.withPendingCameras(workspaceId: String, cameras: Map<String, TabCamera>): PSD2LiveState =
         if (cameras.isEmpty()) this else updateWorkspace(workspaceId) { workspace ->
             workspace.copy(canvases = workspace.canvases.map { canvas ->
                 val camera = cameras[canvas.id]
@@ -4284,7 +2693,7 @@ class PSD2LiveViewModel : AutoCloseable {
 			}
 		}
 
-	private val _state = MutableStateFlow(PSD2LiveState(statusText = tr("status.ready")))
+	internal val _state = MutableStateFlow(PSD2LiveState(statusText = tr("status.ready")))
 	val state: StateFlow<PSD2LiveState> = _state.asStateFlow()
 	private val _uiState = mutableStateOf(_state.value)
 	/** Same document [state] publishes, readable as Compose snapshot state so one frame cannot mix two copies. */
@@ -4319,23 +2728,23 @@ class PSD2LiveViewModel : AutoCloseable {
 	private val previewMeshSettingsOverrides = mutableMapOf<String, MeshSettings>()
 	private var previewMeshSettingsBaseline: RigPreviewModel? = null
 	private var motionJob: Job? = null
-	private var processActiveMotion: String? by mutableStateOf(null)
-	@Volatile private var processFrameValues: Map<ParameterId, Float> = emptyMap()
-	@Volatile private var processPlaybackActive = false
-	@Volatile private var processPointerActive = false
+	internal var processActiveMotion: String? by mutableStateOf(null)
+	@Volatile internal var processFrameValues: Map<ParameterId, Float> = emptyMap()
+	@Volatile internal var processPlaybackActive = false
+	@Volatile internal var processPointerActive = false
 	/** Shared by the animation panel and the animation editor. Initialized before [startMotionLoop]. */
 	internal val motionEditor = MotionEditorState()
 	private var activeWorkJob: Job? = null
 
 	private val canvasPointers = mutableMapOf<String, Pair<Float, Float>>()
 	private var pointerOwner: String? = null
-	private var pointerActive = false
+	internal var pointerActive = false
 	private var pointerX = 0f
 	private var pointerY = 0f
 	private var lastTick = System.nanoTime()
 	private var lastSdkParameterPublishNanos = 0L
 	private var lastSdkParameterCanvasId: String? = null
-	private fun refreshSdkSession(preview: RigPreviewModel) = synchronized(stateLock) {
+	internal fun refreshSdkSession(preview: RigPreviewModel) = synchronized(stateLock) {
 		if (_state.value.previewModel !== preview) return@synchronized
 		val display = _layoutAnimationPreview.value?.forState(_state.value) ?: preview
 		invalidateSdkModel(preview, display)
@@ -4356,7 +2765,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		renderCoordinator.invalidateModel(token)
 	}
 
-	private fun ensureSdkSessionLoaded() = synchronized(stateLock) {
+	internal fun ensureSdkSessionLoaded() = synchronized(stateLock) {
 		val current = _state.value
 		val preview = current.previewModel ?: return@synchronized
 		val display = _layoutAnimationPreview.value?.forState(current) ?: preview
@@ -4755,7 +3164,15 @@ class PSD2LiveViewModel : AutoCloseable {
 	fun setAtlasSize(size: Int) {
 		val minRequired = _state.value.minRequiredAtlasSize()
 		val validSize = maxOf(size, minRequired)
-		updateState { it.copy(atlasSize = validSize) }
+		updateState {
+			val derived = io.github.psd2live.document.atlas.AtlasPackConfig.fromLegacyScalars(
+				rawPageSize = validSize,
+				rawSafetyMarginPx = it.atlas.config.safetyMarginPx,
+			)
+			val nextAtlas = if (it.atlas.config.pageSize == derived.pageSize) it.atlas
+				else it.atlas.copy(config = it.atlas.config.copy(pageSize = derived.pageSize))
+			it.copy(atlasSize = validSize, atlas = nextAtlas)
+		}
 		schedulePreviewRebuild()
 		editorChanged()
 	}
@@ -4769,7 +3186,7 @@ class PSD2LiveViewModel : AutoCloseable {
                 put("meshEdgeWidth", settings.edgeWidth.coerceIn(0.5f, 32f)); put("meshMaxEdgeDistance", settings.maxEdgeDistance.coerceIn(1.5f, 128f))
                 put("meshSpacing", settings.maxEdgeDistance.toInt().coerceIn(16, 128)); put("meshInteriorDensity", settings.interiorDensity.coerceIn(6f, 256f))
                 put("meshFillAlgorithm", settings.fillAlgorithm.name); put("meshSuppressBoundaryDiagonals", settings.suppressBoundaryDiagonals)
-                put("meshFillParameters", io.github.psd2live.document.WorkspaceSettingsCodec.encodeFillParameters(settings.fillParameters))
+                put("meshFillParameters", io.github.psd2live.document.settings.WorkspaceSettingsCodec.encodeFillParameters(settings.fillParameters))
                 put("meshWrap", settings.wrap.coerceIn(io.github.psd2live.core.MeshWrap.range))
             }) }
             return
@@ -4941,30 +3358,30 @@ class PSD2LiveViewModel : AutoCloseable {
     fun setBodyStrength(strength: Float) = editPresetSettings(buildJsonObject { put("bodyStrength", strength.coerceIn(0f, 4f)) })
 
     fun setRigTuning(id: String, value: Float) = editPresetSettings(buildJsonObject {
-        put("rigTuning", io.github.psd2live.document.WorkspaceSettingsCodec.encodeRigTuning(_state.value.rigTuning.with(id, value)))
+        put("rigTuning", io.github.psd2live.document.settings.WorkspaceSettingsCodec.encodeRigTuning(_state.value.rigTuning.with(id, value)))
     })
 
     /** Puts the rig values [ids] back to their defaults. */
     fun resetRigTuning(ids: List<String>) = editPresetSettings(buildJsonObject {
-        val defaults = io.github.psd2live.document.RigTuning()
+        val defaults = io.github.psd2live.document.settings.RigTuning()
         val reset = ids.fold(_state.value.rigTuning) { t, id -> t.with(id, defaults.toMap().getValue(id)) }
-        put("rigTuning", io.github.psd2live.document.WorkspaceSettingsCodec.encodeRigTuning(reset))
+        put("rigTuning", io.github.psd2live.document.settings.WorkspaceSettingsCodec.encodeRigTuning(reset))
     })
 
     private fun editRig(change: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) = editPresetSettings(buildJsonObject {
-        putJsonObject(io.github.psd2live.document.WorkspaceSettingsCodec.RIG, change)
+        putJsonObject(io.github.psd2live.document.settings.WorkspaceSettingsCodec.RIG, change)
     })
 
-    /** Switches the rig module [id] on or off; the modules that build on it go with it ([io.github.psd2live.document.RigModules.dependents]). */
+    /** Switches the rig module [id] on or off; the modules that build on it go with it ([io.github.psd2live.document.settings.RigModules.dependents]). */
     fun setRigModule(id: String, on: Boolean) = editRig {
         putJsonObject("modules") {
             putJsonObject(id) { put("on", on) }
-            if (!on) io.github.psd2live.document.RigModules.dependents(id).forEach { putJsonObject(it.id) { put("on", false) } }
+            if (!on) io.github.psd2live.document.settings.RigModules.dependents(id).forEach { putJsonObject(it.id) { put("on", false) } }
         }
     }
 
     fun setRigModuleValue(id: String, knob: String, value: Float) = editRig {
-        val range = requireNotNull(io.github.psd2live.document.RigModules.module(id)?.knob(knob)).range
+        val range = requireNotNull(io.github.psd2live.document.settings.RigModules.module(id)?.knob(knob)).range
         putJsonObject("modules") { putJsonObject(id) { putJsonObject("values") { put(knob, value.coerceIn(range)) } } }
     }
 
@@ -4973,7 +3390,7 @@ class PSD2LiveViewModel : AutoCloseable {
      * every other value of `face.depth-turn` goes back to its default, so the style shows as it is.
      */
     fun applyTurnStyle(index: Int) = editRig {
-        val module = io.github.psd2live.document.RigModules.FACE_DEPTH_TURN
+        val module = io.github.psd2live.document.settings.RigModules.FACE_DEPTH_TURN
         putJsonObject("modules") { putJsonObject(module.id) { putJsonObject("values") {
             for (knob in module.knobs) put(knob.id, if (knob.id == "style") index.toFloat().coerceIn(knob.range) else knob.default)
         } } }
@@ -4994,13 +3411,13 @@ class PSD2LiveViewModel : AutoCloseable {
      */
     fun setRigModules(on: Set<String>) = editRig {
         putJsonObject("modules") {
-            for (module in io.github.psd2live.document.RigModules.modules) putJsonObject(module.id) { put("on", module.id in on) }
+            for (module in io.github.psd2live.document.settings.RigModules.modules) putJsonObject(module.id) { put("on", module.id in on) }
         }
     }
 
     /**
      * Moves [feature]'s [handle] to ([move] canvas pixels from where the fit put it), or returns it there when null: one
-     * change of the rig recipe, one history step ([io.github.psd2live.document.FeatureHandles]).
+     * change of the rig recipe, one history step ([io.github.psd2live.document.settings.FeatureHandles]).
      */
     fun moveFeatureHandle(feature: String, handle: String, move: Pair<Float, Float>?) = editRig {
         putJsonObject("moves") {
@@ -5023,8 +3440,8 @@ class PSD2LiveViewModel : AutoCloseable {
 
     /** Every area back on its default base and every module on at its defaults. */
     fun resetRig() = editRig {
-        putJsonObject("bases") { io.github.psd2live.document.RigModules.areas.forEach { put(it.id, kotlinx.serialization.json.JsonNull) } }
-        putJsonObject("modules") { io.github.psd2live.document.RigModules.modules.forEach { put(it.id, kotlinx.serialization.json.JsonNull) } }
+        putJsonObject("bases") { io.github.psd2live.document.settings.RigModules.areas.forEach { put(it.id, kotlinx.serialization.json.JsonNull) } }
+        putJsonObject("modules") { io.github.psd2live.document.settings.RigModules.modules.forEach { put(it.id, kotlinx.serialization.json.JsonNull) } }
     }
 
     fun setRigModulesExpanded(expanded: Boolean) = updateState { it.copy(rigModulesExpanded = expanded) }
@@ -5035,7 +3452,12 @@ class PSD2LiveViewModel : AutoCloseable {
     }
 
 	fun setTexturePadding(padding: Int) {
-		updateState { it.copy(texturePadding = padding.coerceIn(0, 32)) }
+		val clamped = padding.coerceIn(0, 32)
+		updateState {
+			val nextAtlas = if (it.atlas.config.safetyMarginPx == clamped) it.atlas
+				else it.atlas.copy(config = it.atlas.config.copy(safetyMarginPx = clamped))
+			it.copy(texturePadding = clamped, atlas = nextAtlas)
+		}
 		schedulePreviewRebuild()
 	    editorChanged()
 	}
@@ -5074,7 +3496,7 @@ class PSD2LiveViewModel : AutoCloseable {
     private fun editPresetSettings(changes: kotlinx.serialization.json.JsonObject, after: suspend () -> Unit = {}) {
         val current = _state.value
         val settings = io.github.psd2live.application.WorkspaceSettingsIntent.patchSettings(
-            WorkspaceStateCodec.settings(current), changes, current.rigEdits.importedCmo3 != null)
+            WorkspaceStateCodec.settings(current), changes, current.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL)
         if (settings == WorkspaceStateCodec.settings(current)) return
         synchronized(stateLock) {
             editorSettingsIntents.add(changes)
@@ -5155,11 +3577,12 @@ class PSD2LiveViewModel : AutoCloseable {
 	fun physicsGroups(state: PSD2LiveState = _state.value): List<PhysicsGroup> {
 		val model = state.previewModel ?: return emptyList()
 		if (state.rigEdits.modifierStack != null) return PhysicsCatalog.groups(model, model.config.copy(rigEdits = state.rigEdits))
+		val externalAtlas = state.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL
 		val key = listOf(model.analysis, model.rig.puppet, state.rigEdits.interiorEffects, state.rigEdits.physicsEdits, state.rigEdits.disabledPhysicsIds, state.rigEdits.physicsOrder,
 			state.rigEdits.skeleton, state.rigEdits.swingEdits, state.physicsFrontHair, state.physicsBackHair, state.physicsEyeJelly,
-			state.hairSimulationFront, state.hairSimulationBack, state.rigEdits.importedCmo3, model.config.recipe)
+			state.hairSimulationFront, state.hairSimulationBack, externalAtlas, model.config.recipe)
 		physicsCatalogCache?.let { (k, groups) -> if (k == key) return groups }
-		val groups = PhysicsCatalog.groups(if (state.rigEdits.importedCmo3 != null) PhysicsGenerator.Presets(false, false, false)
+		val groups = PhysicsCatalog.groups(if (externalAtlas) PhysicsGenerator.Presets(false, false, false)
 			else PhysicsGenerator.Presets.present(model.analysis, model.config),
 			PhysicsGenerator.Presets(state.physicsFrontHair, state.physicsBackHair, state.physicsEyeJelly),
 			state.rigEdits, model.rig.puppet.parameters.mapTo(HashSet()) { it.id.raw }, model.rig.puppet)
@@ -5286,7 +3709,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		MotionClips.overrideOf(state.rigEdits.motionClips, name)?.let { return it }
 		val skeleton = state.rigEdits.skeleton
 		// The idle expands its poses onto the bones; the editor reads it every frame while it plays.
-		val renames = state.rigEdits.idRenames.parameters
+		val renames = emptyMap<String, String>()
 		presetClipCache?.takeIf { it.name == name && it.skeleton === skeleton && it.settings == settings && it.renames == renames }?.let { return it.clip }
 		val clip = MotionPresets.clip(MotionEditorState.presetClipId(name), name, skeleton, settings, renames).takeIf { it.curves.isNotEmpty() }
 		if (clip != null) presetClipCache = PresetClip(name, skeleton, settings, clip, renames)
@@ -5357,7 +3780,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	 * same step. The clip keeps its id and what it overrides whatever [transform] returns: a drag transforms
 	 * the clip it started from, which may be the generated one.
 	 */
-	private fun previewMotionClip(id: String, transform: (MotionClip) -> MotionClip) {
+	internal fun previewMotionClip(id: String, transform: (MotionClip) -> MotionClip) {
 		val preset = MotionEditorState.presetOf(id)
 		if (preset == null) {
 			previewMotionClips { clips ->
@@ -5410,7 +3833,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	fun updateMotionClipProperties(id: String, transform: (MotionClip) -> MotionClip) {
 		val clip = motionClips.firstOrNull { it.id == id } ?: editingMotionClip()?.takeIf { it.id == id } ?: return
 		val next = transform(clip)
-		editTimeline("properties", kotlinx.serialization.json.buildJsonObject {
+		motionController.editTimeline("properties", kotlinx.serialization.json.buildJsonObject {
 			put("loop", next.loop); put("duration", next.duration); put("fps", next.fps)
 			put("fade_in", next.fadeIn); put("fade_out", next.fadeOut); put("enabled", next.enabled)
 		}, clip)
@@ -5440,7 +3863,6 @@ class PSD2LiveViewModel : AutoCloseable {
 	}
 
 	internal var animationAuthoringModal by mutableStateOf<AnimationAuthoringModal?>(null)
-		private set
 
 	internal fun closeAnimationAuthoringModal() {
 		val wasRecorder = animationAuthoringModal == AnimationAuthoringModal.ControllerRecorder
@@ -5448,882 +3870,80 @@ class PSD2LiveViewModel : AutoCloseable {
 		if (wasRecorder) requestCanvasFocus(_state.value.activeCanvas.id)
 	}
 
-	internal fun openControllerRecorderDialog() {
-		if (_state.value.previewModel == null) return
-		animationAuthoringModal = AnimationAuthoringModal.ControllerRecorder
-	}
-
-	internal fun canBakePhysics(clip: MotionClip): Boolean =
-		!clip.id.startsWith("preset:") && motionClips.any { it.id == clip.id }
-
-	internal fun openBakePhysicsDialog(clip: MotionClip) {
-		if (_state.value.previewModel == null) return
-		if (!canBakePhysics(clip)) {
-			setErrorMessage(tr("animation.bakePhysics.authoredOnly"))
-			return
-		}
-		animationAuthoringModal = AnimationAuthoringModal.BakePhysics(clip)
-	}
-
-	internal fun openBakeLipSyncDialog() {
-		if (_state.value.previewModel == null) return
-		animationAuthoringModal = AnimationAuthoringModal.BakeLipSync
-	}
-
-	internal fun nextGeneratedMotionId(): String =
-		MotionClips.newId(motionClips, _state.value.timelineAids.clips.keys)
-
-	internal fun uniqueGeneratedMotionName(preferred: String): String =
-		MotionClips.uniqueName(motionClips, preferred)
-
-	internal fun previewControllerPose(controller: io.github.psd2live.core.ParameterController, x: Float, y: Float) {
-		val parameters = _state.value.previewModel?.rig?.puppet?.parameters ?: return
-		val values = runCatching { controller.pose(x, y, parameters) }.getOrNull() ?: return
-		setParameterValues(values, autoKey = null)
-	}
-
-	internal fun commitGeneratedMotionClip(clip: MotionClip, onComplete: (String?) -> Unit = {}) {
-		val state = currentWorkspaceState() ?: run {
-			onComplete(tr("error.workspaceCommandBusy"))
-			return
-		}
-		saveDocumentEdits(
-			state,
-			"Create animation: ${clip.name}",
-			listOf(io.github.psd2live.application.WorkspaceDocumentOperation(
-				"motion_put",
-				kotlinx.serialization.json.buildJsonObject { put("clip", MotionClips.toJson(clip)) },
-			)),
-		) { failure ->
-			if (failure == null) {
-				openMotionInEditor(clip.id)
-			} else {
-				updateState { it.copy(statusText = failure) }
-			}
-			onComplete(failure)
-		}
-	}
-
-	internal fun saveClipAsTemplate(clip: MotionClip) {
-		val parameters = _state.value.previewModel?.rig?.puppet?.parameters ?: return
-		val template = try {
-			io.github.psd2live.core.MotionTemplate.capture(clip, parameters)
-		} catch (failure: Exception) {
-			setErrorMessage(failure.message ?: tr("animation.template.saveFailed"))
-			return
-		}
-		val path = io.github.psd2live.ui.utils.NativeFilePicker.chooseSaveJsonFile(
-			title = tr("animation.template.saveTitle"),
-			defaultName = "${clip.name}.json",
-		) ?: return
-		scope.launch {
-			try {
-				val jsonText = prettyJson.encodeToString(template.toJson()) + "\n"
-				withContext(Dispatchers.IO) { java.nio.file.Files.writeString(java.nio.file.Path.of(path), jsonText) }
-				updateState { it.copy(statusText = tr("animation.template.saved", clip.name)) }
-			} catch (failure: Exception) {
-				if (failure is kotlinx.coroutines.CancellationException) throw failure
-				setErrorMessage(failure.message ?: tr("animation.template.saveFailed"))
-			}
-		}
-	}
-
-	internal fun openApplyTemplateDialog() {
-		if (_state.value.previewModel == null) return
-		val path = io.github.psd2live.ui.utils.NativeFilePicker.chooseJsonFile(title = tr("animation.template.chooseFile")) ?: return
-		scope.launch {
-			try {
-				val file = java.nio.file.Path.of(path)
-				val template = withContext(Dispatchers.IO) {
-					val raw = kotlinx.serialization.json.Json.parseToJsonElement(java.nio.file.Files.readString(file))
-					io.github.psd2live.core.MotionTemplate.fromJson(raw as? kotlinx.serialization.json.JsonObject
-						?: error("Template file must contain a JSON object"))
-				}
-				animationAuthoringModal = AnimationAuthoringModal.ApplyTemplate(template, file.fileName.toString())
-			} catch (failure: Exception) {
-				if (failure is kotlinx.coroutines.CancellationException) throw failure
-				setErrorMessage(failure.message ?: tr("animation.template.loadFailed"))
-			}
-		}
-	}
-
+	internal fun openControllerRecorderDialog() = motionController.openControllerRecorderDialog()
+	internal fun canBakePhysics(clip: MotionClip): Boolean = motionController.canBakePhysics(clip)
+	internal fun openBakePhysicsDialog(clip: MotionClip) = motionController.openBakePhysicsDialog(clip)
+	internal fun openBakeLipSyncDialog() = motionController.openBakeLipSyncDialog()
+	internal fun nextGeneratedMotionId(): String = motionController.nextGeneratedMotionId()
+	internal fun uniqueGeneratedMotionName(preferred: String): String = motionController.uniqueGeneratedMotionName(preferred)
+	internal fun previewControllerPose(controller: io.github.psd2live.core.ParameterController, x: Float, y: Float) =
+		motionController.previewControllerPose(controller, x, y)
+	internal fun commitGeneratedMotionClip(clip: MotionClip, onComplete: (String?) -> Unit = {}) =
+		motionController.commitGeneratedMotionClip(clip, onComplete)
+	internal fun saveClipAsTemplate(clip: MotionClip) = motionController.saveClipAsTemplate(clip)
+	internal fun openApplyTemplateDialog() = motionController.openApplyTemplateDialog()
 	internal fun applyMotionTemplate(
 		template: io.github.psd2live.core.MotionTemplate,
 		clipName: String,
 		mappings: Map<String, String>,
 		onResult: (String?) -> Unit,
-	) {
-		val parameters = _state.value.previewModel?.rig?.puppet?.parameters ?: run {
-			onResult(tr("animation.editor.noModel"))
-			return
-		}
-		val id = nextGeneratedMotionId()
-		val name = uniqueGeneratedMotionName(clipName.trim().ifEmpty { template.name })
-		val clip = try {
-			template.instantiate(id, name, parameters, mappings)
-		} catch (failure: Exception) {
-			onResult(failure.message ?: tr("animation.template.loadFailed"))
-			return
-		}
-		commitGeneratedMotionClip(clip, onResult)
-	}
-
-	private var motionBakeJob: Job? = null
-
-	/** Cancels any active physics or lip-sync workspace bake job. */
-	internal fun cancelMotionBake() {
-		motionBakeJob?.cancel()
-	}
-
-	private fun releaseMotionBake(job: Job) {
-		if (motionBakeJob !== job) return
-		motionBakeJob = null
-		updateState { it.copy(canvasEditBusy = false) }
-	}
-
-	/**
-	 * Runs a workspace motion-bake operation ([operation]) via [WorkspaceOperations], mirroring CLI/MCP
-	 * `job_wait`/`job_cancel` semantics, and opens the resulting clip in the timeline editor.
-	 */
-	private fun runWorkspaceBakeOperation(
-		operation: String,
-		fields: kotlinx.serialization.json.JsonObject,
-		defaultError: String,
-		onResult: (String?) -> Unit,
-	) {
-		val workspace = workspaceBackend ?: run {
-			onResult(tr("animation.editor.noModel"))
-			return
-		}
-		val requestedView = _state.value
-		val projectId = requestedView.projectId ?: run {
-			onResult(tr("animation.editor.noModel"))
-			return
-		}
-		if (requestedView.workspaceEditBusy || requestedView.editorDraftBusy) {
-			onResult(tr("error.workspaceCommandBusy"))
-			return
-		}
-		updateState { it.copy(canvasEditBusy = true, errorMessage = null) }
-		val launched = scope.launch(start = CoroutineStart.LAZY) {
-			val job = coroutineContext[Job]!!
-			try {
-				val clipId = withContext(Dispatchers.Default) {
-					val expected = workspace.snapshot()
-					if (expected.projectId != projectId) throw io.github.psd2live.application.WorkspaceProjectConflict(projectId, expected.projectId)
-					val settledState = workspace.settleEditorDrafts(projectId, expected.state)
-					executeWorkspaceBakeOperation(workspace, projectId, settledState, operation, fields, defaultError)
-				}
-				releaseMotionBake(job)
-				val completed = workspace.captureQueries()
-				val completedSnapshot = completed.snapshot()
-				if (completedSnapshot.projectId != projectId) return@launch
-				val workspaceClips = completed.motionClips()
-				if (workspaceClips.none { it.id == clipId }) return@launch
-				var projected = false
-				var shouldSeek = false
-				updateState { current ->
-					projected = workspaceBackend === workspace && current.projectId == projectId &&
-						current.projectOpenGeneration == requestedView.projectOpenGeneration
-					if (!projected) return@updateState current
-					shouldSeek = selectMotionInEditor(clipId)
-					val edits = if (MotionCatalog.entries(current.rigEdits).any { it.id == clipId }) current.rigEdits
-						else MotionCatalog.replacing(current.rigEdits, workspaceClips)
-					current.copy(rigEdits = edits, requestedDockModule = "animationEditor")
-				}
-				if (!projected) return@launch
-				if (shouldSeek) {
-					// Playback takes the host's history lock. Call it after releasing the UI state lock,
-					// and use the captured result state so the seek cannot land in a replacement project.
-					runCatching {
-						workspace.controlPlayback(kotlinx.serialization.json.buildJsonObject {
-							put("state", completedSnapshot.state); put("mode", "seek"); put("clip_id", clipId); put("time", 0f)
-						})
-					}
-				}
-				onResult(null)
-			} catch (cancelled: kotlinx.coroutines.CancellationException) {
-				throw cancelled
-			} catch (failure: Exception) {
-				releaseMotionBake(job)
-				onResult(failure.message ?: defaultError)
-			}
-		}
-		motionBakeJob = launched
-		launched.invokeOnCompletion {
-			// Cancellation can complete the job before its body runs. Release from the UI scope in either case.
-			scope.launch {
-				releaseMotionBake(launched)
-				runQueuedProjectSave()
-			}
-		}
-		launched.start()
-	}
-
-	/** Bakes pendulum physics from authored [source] via `motion_bake_physics` into a standalone editable clip. */
-	internal fun bakePhysicsToMotion(source: MotionClip, fps: Int, tailSeconds: Float, onResult: (String?) -> Unit) {
-		if (_state.value.previewModel == null) {
-			onResult(tr("animation.editor.noModel"))
-			return
-		}
-		if (!canBakePhysics(source)) {
-			onResult(tr("animation.bakePhysics.authoredOnly"))
-			return
-		}
-		runWorkspaceBakeOperation(
-			io.github.psd2live.application.PHYSICS_MOTION_BAKE,
-			kotlinx.serialization.json.buildJsonObject {
-				put("source_clip_id", source.id)
-				put("fps", fps)
-				put("tail_seconds", tailSeconds)
-				put("name", "${source.name} Physics")
-			},
-			tr("animation.bakePhysics.failed"), onResult,
-		)
-	}
-
-	/** Bakes WAV amplitude from [wavPath] via `motion_bake_lip_sync` onto [parameterId]. */
-	internal fun bakeLipSyncToMotion(
-		wavPath: java.nio.file.Path,
-		parameterId: String,
-		fps: Int,
-		gain: Float,
-		onResult: (String?) -> Unit,
-	) {
-		val parameters = _state.value.previewModel?.rig?.puppet?.parameters ?: run {
-			onResult(tr("animation.editor.noModel"))
-			return
-		}
-		val parameter = parameters.firstOrNull { it.id.raw == parameterId } ?: run {
-			onResult(tr("animation.lipSync.missingParam", parameterId))
-			return
-		}
-		runWorkspaceBakeOperation(
-			io.github.psd2live.application.AUDIO_LIP_SYNC_BAKE,
-			kotlinx.serialization.json.buildJsonObject {
-				put("audio_path", wavPath.toAbsolutePath().normalize().toString())
-				put("mouth_parameter_id", parameterId)
-				put("closed_value", parameter.min)
-				put("fps", fps)
-				put("gain", gain)
-				put("name", tr("animation.lipSync.defaultClipName"))
-			},
-			tr("animation.lipSync.failed"), onResult,
-		)
-	}
-
-	/** Opens [id] in the editor; [focus] brings the editor's dock forward. */
-	fun openMotionInEditor(id: String, focus: Boolean = true) {
-		// The process clock poses the canvases and sliders at the playhead of the motion now open.
-		if (selectMotionInEditor(id) && editingMotionClip() != null)
-			configurePlayback("seek", kotlinx.serialization.json.buildJsonObject { put("clip_id", id); put("time", 0f) })
-		if (focus) requestSelectDockModule("animationEditor")
-	}
-
-	private fun selectMotionInEditor(id: String): Boolean {
-		val opened = motionEditor.clipId != id
-		if (opened) {
-			motionEditor.autoKey = false
-			motionEditor.playing = false
-			motionEditor.selection = emptySet()
-			motionEditor.focusedCurve = null
-			motionEditor.playhead = 0f
-			motionEditor.clipId = id
-		}
-		return opened
-	}
-
-	/** Selects the editor's curve for [parameterId] of the open clip. */
-	fun focusMotionCurve(parameterId: String?) {
-		motionEditor.focusedCurve = parameterId
-	}
-
-	fun closeMotionEditorClip() {
-		val open = motionEditor.clipId != null
-		motionEditor.autoKey = false
-		motionEditor.playing = false
-		motionEditor.syncPlayheadSnapshot()
-		motionEditor.clipId = null
-		motionEditor.selection = emptySet()
-		motionEditor.focusedCurve = null
-		// Release the timeline's pose so the next clock frame does not reopen the motion it carries.
-		if (open) configurePlayback("animation", kotlinx.serialization.json.buildJsonObject { put("enabled", _state.value.animationEnabled) })
-		setMotionFramePose(emptyMap())
-	}
-
-	private fun motionKeyJson(key: MotionKey) = kotlinx.serialization.json.buildJsonObject {
-		put("time", key.time); put("value", key.value); put("interpolation", key.interpolation.name)
-		put("out", kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(key.outHandle.x), kotlinx.serialization.json.JsonPrimitive(key.outHandle.y))))
-		put("in", kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(key.inHandle.x), kotlinx.serialization.json.JsonPrimitive(key.inHandle.y))))
-	}
-	private fun motionSelectionJson(selection: Set<MotionKeyRef>) = kotlinx.serialization.json.buildJsonArray {
-		selection.forEach { ref -> add(kotlinx.serialization.json.buildJsonObject { put("parameter", ref.parameterId); put("time", ref.time) }) }
-	}
-	private fun editTimeline(mode: String, fields: kotlinx.serialization.json.JsonObject, source: MotionClip? = editingMotionClip(), expectedState: String? = currentWorkspaceState()) {
-		val clip = source ?: return
-		val state = expectedState ?: return
-		saveDocumentEdits(state, "Edit timeline", timelineEdits(mode, fields, clip)) { failure -> if (failure != null) updateState { it.copy(statusText = failure) } }
-	}
-
-	/** The timeline [mode] edit of [clip]; a generated motion not yet edited gets its override first. */
-	private fun timelineEdits(mode: String, fields: kotlinx.serialization.json.JsonObject, clip: MotionClip): List<io.github.psd2live.application.WorkspaceDocumentOperation> {
-		val untouched = clip.id.startsWith("preset:")
-		val materialized = if (untouched) clip.copy(id = MotionClips.newId(motionClips, _state.value.timelineAids.clips.keys)) else clip
-		return buildList {
-			if (untouched) add(io.github.psd2live.application.WorkspaceDocumentOperation("motion_put", kotlinx.serialization.json.buildJsonObject { put("clip", MotionClips.toJson(materialized)) }))
-			add(io.github.psd2live.application.WorkspaceDocumentOperation("motion_" + mode,
-				kotlinx.serialization.json.JsonObject(fields + ("id" to kotlinx.serialization.json.JsonPrimitive(materialized.id)))))
-		}
-	}
-
-	fun toggleMotionAutoKey() {
-		if (editingMotionClip() != null) motionEditor.autoKey = !motionEditor.autoKey
-	}
-
-	fun setMotionAutoKey(enabled: Boolean) {
-		motionEditor.autoKey = enabled && editingMotionClip() != null
-	}
-
-
-	/** A curve for [parameterId], keyed at the playhead with the pose the preview shows. */
-	fun addMotionCurve(parameterId: String) {
-		val clip = editingMotionClip() ?: return
-		motionEditor.focusedCurve = parameterId
-		if (clip.curve(parameterId) != null) return
-		val time = motionEditor.livePlayhead.coerceIn(0f, clip.duration)
-		editTimeline("set_key", kotlinx.serialization.json.buildJsonObject { put("parameter", parameterId); put("key", motionKeyJson(MotionKey(time, currentMotionParameterValue(parameterId)))) })
-		motionEditor.selection = setOf(MotionKeyRef(parameterId, time))
-	}
-
-	/** Curves for each of [parameterIds] the clip lacks, keyed at the playhead with the pose shown, in one edit. */
-	fun addMotionCurves(parameterIds: List<String>) {
-		val clip = editingMotionClip() ?: return
-		val missing = parameterIds.filter { clip.curve(it) == null }.ifEmpty { return }
-		val time = motionEditor.livePlayhead.coerceIn(0f, clip.duration)
-		editTimeline("pose", kotlinx.serialization.json.buildJsonObject {
-			put("time", time); putJsonObject("values") { missing.forEach { put(it, currentMotionParameterValue(it)) } }
-		})
-		motionEditor.selection = missing.mapTo(HashSet()) { MotionKeyRef(it, time) }
-	}
-
-	fun removeMotionCurve(parameterId: String) {
-		editTimeline("remove_curve", kotlinx.serialization.json.buildJsonObject { put("parameter", parameterId) })
-		motionEditor.selection = motionEditor.selection.filterTo(HashSet()) { it.parameterId != parameterId }
-		if (motionEditor.focusedCurve == parameterId) motionEditor.focusedCurve = null
-	}
-
-	/** The current authored workspace value, never a cached preview frame. */
-	private fun currentMotionParameterValue(parameterId: String): Float {
-		val state = _state.value.previewPanelState()
-		val id = ParameterId(parameterId)
-		return state.parameterValues[id]
-			?: state.previewModel?.rig?.puppet?.parameters?.firstOrNull { it.id == id }?.default ?: 0f
-	}
-
-	/**
-	 * The key [keyCurrentPose] writes on [curve]: its own value where the preview still shows it, so an untouched
-	 * track keeps a repeating axis's turns, else the shown value at the turn nearest the curve.
-	 */
-	private fun posedKeyValue(curve: io.github.psd2live.algorithms.motion.MotionCurve, time: Float, parameter: io.github.psd2live.rig.model.Parameter?): Float {
-		val raw = MotionClips.sample(curve, time)
-		val shown = currentMotionParameterValue(curve.parameterId)
-		val played = parameter?.let { io.github.psd2live.core.boundedPreviewPose(mapOf(it.id to raw), listOf(it)).getValue(it.id) } ?: raw
-		val span = parameter?.let { it.max - it.min }?.takeIf { it > 0f } ?: 1f
-		return if (kotlin.math.abs(played - shown) <= 1e-5f * span) raw else io.github.psd2live.core.MotionLoops.unwrapped(shown, raw, parameter)
-	}
-
-	/** A key at [time] on [parameterId], at [value] or the curve's value there. */
-	fun setMotionKey(parameterId: String, time: Float, value: Float? = null) {
-		val clip = editingMotionClip() ?: return
-		if (parameterId in openMotionAids().frozen) return
-		val at = time.coerceIn(0f, clip.duration)
-		val ref = MotionKeyRef(parameterId, at)
-		val curve = clip.curve(parameterId)
-		val existing = curve?.keys?.firstOrNull(ref::matches)
-		val v = value ?: curve?.let { MotionClips.sample(it, at) } ?: currentMotionParameterValue(parameterId)
-		editTimeline("set_key", kotlinx.serialization.json.buildJsonObject { put("parameter", parameterId); put("key", motionKeyJson(existing?.copy(value = v) ?: MotionKey(at, v))) })
-		motionEditor.selection = setOf(ref)
-	}
-
-	/** Keys every curve of the open clip at the playhead with the pose the preview shows now. */
-	fun keyCurrentPose() {
-		val clip = editingMotionClip() ?: return
-		val time = motionEditor.livePlayhead.coerceIn(0f, clip.duration)
-		val frozen = openMotionAids().frozen
-		val curves = clip.curves.filter { it.parameterId !in frozen }.ifEmpty { return }
-		val parameters = _state.value.previewModel?.rig?.puppet?.parameters.orEmpty().associateBy { it.id.raw }
-		editTimeline("pose", kotlinx.serialization.json.buildJsonObject {
-			put("time", time); putJsonObject("values") { curves.forEach { curve -> put(curve.parameterId, posedKeyValue(curve, time, parameters[curve.parameterId])) } }
-		})
-		motionEditor.selection = curves.mapTo(HashSet()) { MotionKeyRef(it.parameterId, time) }
-	}
-
-	fun insertSavedSkeletonPose(name: String) {
-		val current = _state.value
-		val saved = current.rigEdits.skeleton?.savedPoses?.get(name) ?: return
-		val clip = editingMotionClip() ?: return
-		val parameters = current.previewModel?.rig?.puppet?.parameters.orEmpty().associateBy { it.id.raw }
-		val values = saved.mapNotNull { (id, value) -> parameters[id]?.let { id to value.coerceIn(it.min, it.max) } }.toMap()
-		val time = motionEditor.livePlayhead.coerceIn(0f, clip.duration)
-		editTimeline("pose", kotlinx.serialization.json.buildJsonObject { put("time", time); putJsonObject("values") { values.forEach { (id, value) -> put(id, value) } } })
-		motionEditor.selection = values.keys.mapTo(linkedSetOf()) { MotionKeyRef(it, time) }
-	}
-
-	fun deleteSelectedMotionKeys() {
-		val selection = motionEditor.selection.takeIf { it.isNotEmpty() } ?: return
-		editTimeline("delete_keys", kotlinx.serialization.json.buildJsonObject { put("selection", motionSelectionJson(selection)) })
-		motionEditor.selection = emptySet()
-	}
-
-	private data class MotionKeyFieldEdit(
-		val generation: Long,
-		val expectedState: String,
-		val clip: MotionClip,
-		val selection: Set<MotionKeyRef>,
-		val transform: (String, MotionKey) -> MotionKey,
-	)
-
-	private var pendingMotionKeyField: MotionKeyFieldEdit? = null
-
-	/** Keystrokes update the field's draft. Blur, idle, a step button or project save commits it once. */
-	internal fun stageMotionKeyField(transform: (String, MotionKey) -> MotionKey) {
-		val pending = pendingMotionKeyField
-		if (pending != null) {
-			pendingMotionKeyField = pending.copy(transform = transform)
-			return
-		}
-		val clip = editingMotionClip() ?: return
-		val selection = motionEditor.selection.takeIf { it.isNotEmpty() } ?: return
-		val expected = currentWorkspaceState() ?: return
-		pendingMotionKeyField = MotionKeyFieldEdit(_state.value.projectOpenGeneration, expected, clip, selection, transform)
-	}
-
-	internal fun commitMotionKeyField() {
-		val edit = pendingMotionKeyField ?: return
-		pendingMotionKeyField = null
-		if (_state.value.projectOpenGeneration != edit.generation) return
-		applyMotionKeyEdit(edit.clip, edit.selection, edit.expectedState, edit.transform)
-	}
-
-	/** Edits the selected keys in place, for menu or other single-step actions. */
-	fun updateSelectedMotionKeys(transform: (String, MotionKey) -> MotionKey) {
-		val clip = editingMotionClip() ?: return
-		val selection = motionEditor.selection.takeIf { it.isNotEmpty() } ?: return
-		val expected = currentWorkspaceState() ?: return
-		applyMotionKeyEdit(clip, selection, expected, transform)
-	}
-
-	private fun applyMotionKeyEdit(clip: MotionClip, selection: Set<MotionKeyRef>, expected: String,
-	                               transform: (String, MotionKey) -> MotionKey) {
-		val ranges = motionKeyLimits()
-		val moved = mutableSetOf<MotionKeyRef>()
-		val replacements = mutableListOf<kotlinx.serialization.json.JsonObject>()
-		MotionKeyEdits.mapKeys(clip, selection) { id, key ->
-			val edited = transform(id, key)
-			val range = ranges[id]
-			edited.copy(
-				time = edited.time.coerceIn(0f, clip.duration),
-				value = if (range != null) edited.value.coerceIn(range) else edited.value,
-			).also { next ->
-				moved += MotionKeyRef(id, next.time)
-				if (next != key) replacements += kotlinx.serialization.json.buildJsonObject {
-					put("parameter", id); put("from_time", key.time); put("key", motionKeyJson(next))
-				}
-			}
-		}
-		if (replacements.isEmpty()) return
-		editTimeline("replace_keys", kotlinx.serialization.json.buildJsonObject { put("keys", kotlinx.serialization.json.JsonArray(replacements)) },
-			source = clip, expectedState = expected)
-		if (editingMotionClip()?.id == clip.id && motionEditor.selection == selection) motionEditor.selection = moved
-	}
-
-	private var lastSyncedMotionClipId: String? = null
-
-	fun copySelectedMotionKeys() {
-		val clip = editingMotionClip() ?: return
-		val copied = MotionKeyEdits.copy(clip, motionEditor.selection)
-		motionEditor.clipboard = copied
-		if (copied.isNotEmpty()) {
-			val payload = kotlinx.serialization.json.buildJsonObject {
-				putJsonArray("keys") {
-					copied.forEach { (id, key) ->
-						add(kotlinx.serialization.json.buildJsonObject {
-							put("parameter", id)
-							put("key", motionKeyJson(key))
-						})
-					}
-				}
-			}
-			runCatching {
-				val meta = io.github.psd2live.project.CrossProjectClipboard.shared.writeMotionClip(_state.value.projectId, payload)
-				lastSyncedMotionClipId = meta.clipId
-			}
-		}
-	}
-
-	private fun syncMotionClipboardFromShared() {
-		val envelope = io.github.psd2live.project.CrossProjectClipboard.shared.readLatestMotionClip() ?: return
-		if (envelope.meta.clipId == lastSyncedMotionClipId) return
-		lastSyncedMotionClipId = envelope.meta.clipId
-		val decoded = runCatching {
-			envelope.payload["keys"]?.jsonArray.orEmpty().mapNotNull { el ->
-				val obj = el.jsonObject
-				val parameterId = obj["parameter"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-				val keyObj = obj["key"]?.jsonObject ?: return@mapNotNull null
-				val outArr = keyObj["out"]?.jsonArray
-				val inArr = keyObj["in"]?.jsonArray
-				val interpolation = keyObj["interpolation"]?.jsonPrimitive?.contentOrNull
-					?.let { name -> runCatching { io.github.psd2live.algorithms.motion.MotionInterpolation.valueOf(name) }.getOrNull() }
-					?: io.github.psd2live.algorithms.motion.MotionInterpolation.BEZIER
-				val key = MotionKey(
-					time = keyObj.getValue("time").jsonPrimitive.float,
-					value = keyObj.getValue("value").jsonPrimitive.float,
-					interpolation = interpolation,
-					outHandle = if (outArr != null && outArr.size == 2) MotionHandle(outArr[0].jsonPrimitive.float, outArr[1].jsonPrimitive.float) else MotionHandle(),
-					inHandle = if (inArr != null && inArr.size == 2) MotionHandle(inArr[0].jsonPrimitive.float, inArr[1].jsonPrimitive.float) else MotionHandle(),
-				)
-				parameterId to key
-			}
-		}.getOrNull() ?: return
-		if (decoded.isNotEmpty()) motionEditor.clipboard = decoded
-	}
-
-	fun pasteMotionKeys() {
-		syncMotionClipboardFromShared()
-		val keys = motionEditor.clipboard.takeIf { it.isNotEmpty() } ?: return
-		val clip = editingMotionClip() ?: return
-		val at = motionEditor.livePlayhead
-		val (next, pasted) = MotionKeyEdits.paste(clip, keys, at)
-		editTimeline("paste_keys", kotlinx.serialization.json.buildJsonObject {
-			put("time", at); putJsonArray("keys") { keys.forEach { (id, key) -> add(kotlinx.serialization.json.buildJsonObject { put("parameter", id); put("key", motionKeyJson(key)) }) } }
-		})
-		motionEditor.selection = pasted
-	}
-
-    private val timelineGestures by lazy {
-        TimelineGestureController({ _state.value }, { workspaceBackend }, ::currentWorkspaceState,
-            motionEditor, { editingMotionClip() }, ::previewMotionClip, ::motionParameterRanges, ::motionKeyLimits,
-            { before -> updateState { state ->
-                val committed = shownDocument?.takeIf { it.first == state.projectOpenGeneration }?.second?.rigEdits?.let(MotionCatalog::entries) ?: before
-                state.copy(rigEdits = MotionCatalog.replacing(state.rigEdits, committed))
-            } }, ::timelineEdits,
-            { action -> saveWorkspaceEdit({ failure -> if (failure != null) setStatusText(failure) }, action) },
-            { name -> updateState { it.withLog(level = LogLevel.WARNING, tag = "Workspace", message = tr("log.editorDraftConflict", name)) } },
-            compositorActive = { compositorActiveCheck() },
-            requestRedraw = { io.github.psd2live.render.SkiaGpu.requestAllRedraws() })
-    }
-    fun beginMotionKeyDrag() = timelineGestures.beginMotionKeyDrag()
-    fun dragMotionKeys(dt: Float, dv: Float = 0f, normalized: Boolean = false) = timelineGestures.dragMotionKeys(dt, dv, normalized)
-    internal fun dragMotionHandle(ref: MotionKeyRef, outgoing: Boolean, handle: MotionHandle) = timelineGestures.dragMotionHandle(ref, outgoing, handle)
-    fun endMotionKeyDrag() = timelineGestures.endMotionKeyDrag()
-    internal fun cancelMotionKeyDrag() = timelineGestures.cancel()
-
-	/** Starts a timeline ruler scrub: pauses playback once and routes samples through live channels. */
-	fun beginMotionPlayheadScrub() {
-		editingMotionClip() ?: return
-		if (motionEditor.scrubbing) return
-		if (motionEditor.playing) {
-			configurePlayback("pause")
-		}
-		motionEditor.scrubbing = true
-	}
-
-	/** Scrubs the playhead at pointer rate without mutating Compose snapshots when GPU compositing is active. */
-	fun scrubMotionPlayhead(time: Float) {
-		val clip = editingMotionClip() ?: return
-		val t = time.coerceIn(0f, clip.duration)
-		if (!motionEditor.scrubbing) beginMotionPlayheadScrub()
-		if (compositorActiveCheck()) {
-			motionEditor.setLivePlayheadOnly(t)
-			val current = _state.value
-			val aids = openMotionAids(current)
-			val sampled = LinkedHashMap<ParameterId, Float>(clip.curves.size)
-			for (curve in clip.curves) {
-				val value = aids.frozen[curve.parameterId] ?: MotionClips.sample(curve, t)
-				sampled[ParameterId(curve.parameterId)] = value
-			}
-			val unlocked = if (current.lockedParameters.isEmpty()) sampled else sampled.filterKeys { it !in current.lockedParameters }
-			val base = current.parameterValues
-			processFrameValues = if (unlocked.isEmpty()) base else base + unlocked
-			motionFramePose = sampled
-			val frame = liveFramePose
-			val nextLive = if (sampled.isEmpty()) frame else if (frame.isEmpty()) sampled else sampled + frame
-			_livePose.value = nextLive
-			livePoseChannel.publishLivePose(nextLive)
-			io.github.psd2live.render.SkiaGpu.requestAllRedraws()
-			return
-		}
-		setMotionPlayhead(t)
-	}
-
-	/** Ends a timeline ruler scrub, syncing the playhead snapshot and committing the seek pose once. */
-	fun endMotionPlayheadScrub() {
-		if (!motionEditor.scrubbing) return
-		motionEditor.scrubbing = false
-		motionEditor.syncPlayheadSnapshot()
-		val clip = editingMotionClip() ?: return
-		val t = motionEditor.livePlayhead.coerceIn(0f, clip.duration)
-		motionEditor.playhead = t
-		configurePlayback("seek", kotlinx.serialization.json.buildJsonObject { put("clip_id", clip.id); put("time", t) })
-	}
-
-	/** Moves the playhead and poses the preview there; the preview pauses so the editor owns the pose. */
-	fun setMotionPlayhead(time: Float) {
-		val clip = editingMotionClip()
-		val t = if (clip != null) time.coerceIn(0f, clip.duration) else time.coerceAtLeast(0f)
-		motionEditor.playhead = t
-		if (clip != null) configurePlayback("seek", kotlinx.serialization.json.buildJsonObject { put("clip_id", clip.id); put("time", t) })
-	}
-
-	/** False when no workspace session took the command; the caller then only has the GUI projection. */
-	private fun configurePlayback(mode: String, fields: kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.JsonObject(emptyMap()),
-	                              expectedState: String? = currentWorkspaceState()): Boolean {
-		val port = workspaceBackend as? io.github.psd2live.application.WorkspacePreviewPort ?: return false
-		val state = expectedState ?: return false
-		return try {
-			port.controlPlayback(kotlinx.serialization.json.JsonObject(fields + mapOf("state" to kotlinx.serialization.json.JsonPrimitive(state), "mode" to kotlinx.serialization.json.JsonPrimitive(mode))))
-			true
-		} catch (failure: Exception) {
-			updateState { it.copy(statusText = failure.message ?: "Could not change playback") }
-			false
-		}
-	}
-
-	private val playbackFrameLock = Any()
-	/** Counts applied playback commands, so a clock frame read before one cannot switch its result back. */
-	@Volatile private var playbackCommands = 0L
-	/** The newest session sequence applied: a result computed before it - a restart that lost a race - is dropped. */
-	private var playbackSequence = 0L
-	/** The session the GUI's play and tracking switches were last handed to: load generation and workspace. */
-	@Volatile private var playbackSyncKey: String? = null
-
-	/**
-	 * The process session owns the play and tracking switches; the canvases and panels only project them.
-	 * A clock frame is discarded when a command landed since it was read, including its pose and playhead.
-	 * Natural motion completion still reaches the buttons when the frame belongs to the current session.
-	 */
-	internal fun applyPlaybackFrame(frame: kotlinx.serialization.json.JsonObject, commandsSeen: Long? = null) {
-		val values = frame.getValue("values").jsonObject.map { (id, value) -> ParameterId(id) to value.jsonPrimitive.float }.toMap()
-		val data = io.github.psd2live.application.PlaybackFrameData(
-			projectId = frame.getValue("project_id").jsonPrimitive.content,
-			state = frame.getValue("state").jsonPrimitive.content,
-			workspaceId = frame.getValue("workspace_id").jsonPrimitive.content,
-			clipId = frame["clip_id"]?.jsonPrimitive?.content,
-			time = frame["time"]?.jsonPrimitive?.float ?: 0f,
-			playing = frame.getValue("playing").jsonPrimitive.boolean,
-			tracking = frame.getValue("tracking").jsonPrimitive.boolean,
-			animation = frame.getValue("animation").jsonPrimitive.boolean,
-			elapsed = frame["elapsed"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-			smoothTracking = frame["smooth_tracking"]?.jsonPrimitive?.boolean ?: false,
-			sequence = frame["sequence"]?.jsonPrimitive?.long ?: 0L,
-			activeMotion = frame["active_motion"]?.jsonPrimitive?.content,
-			pointerActive = frame["pointer_active"]?.jsonPrimitive?.boolean ?: false,
-			values = values,
-		)
-		applyPlaybackFrameData(data, commandsSeen)
-	}
-
-	internal fun applyPlaybackFrameData(frame: io.github.psd2live.application.PlaybackFrameData, commandsSeen: Long? = null) = synchronized(playbackFrameLock) {
-		val current = _state.value
-		if (frame.workspaceId != current.activeWorkspace.id) return@synchronized
-		val state = frame.state
-		if (frame.projectId != current.projectId || state != currentWorkspaceState()) return@synchronized
-		val syncKey = "${current.projectOpenGeneration}/${current.activeWorkspace.id}/${state.substringBeforeLast(':')}"
-		// A tick that waited while another project opened can receive a frame from the new, unsynchronized session.
-		if (commandsSeen != null && (commandsSeen != playbackCommands || syncKey != playbackSyncKey)) return@synchronized
-		// Commands and restarts reach the GUI from several threads; the session numbers its changes, so one applied
-		// after a newer one (an authored commit's restart, computed before a tracking switch) cannot undo it.
-		val sequence = frame.sequence
-		if (sequence < playbackSequence) return@synchronized
-		playbackSequence = sequence
-		if (commandsSeen == null) playbackCommands++
-		playbackSyncKey = syncKey
-		frame.clipId?.let { clipId ->
-			val resolvedClipId = current.rigEdits.motionClips.firstOrNull { clip -> clip.id == clipId }?.builtin
-				?.let(MotionEditorState::presetClipId) ?: clipId
-			if (motionEditor.clipId != resolvedClipId) motionEditor.clipId = resolvedClipId
-			val t = frame.time
-			val playingNow = frame.playing
-			if ((playingNow || motionEditor.scrubbing) && compositedTimelinePanels.get() > 0 && compositorActiveCheck()) {
-				motionEditor.setLivePlayheadOnly(t)
-				io.github.psd2live.render.SkiaGpu.requestAllRedraws()
-			} else {
-				motionEditor.playhead = t
-			}
-		}
-		val playing = frame.playing
-		val animation = frame.animation
-		val tracking = frame.tracking
-		if (motionEditor.playing != playing) motionEditor.playing = playing
-		if (!playing && !motionEditor.scrubbing) motionEditor.syncPlayheadSnapshot()
-		processActiveMotion = frame.activeMotion
-		processPlaybackActive = animation || playing || tracking || frame.clipId != null
-		processPointerActive = frame.pointerActive
-		val values = frame.values
-		processFrameValues = values
-		val composePhysics = current.previewLive && current.previewPhysicsActive &&
-			current.activeWorkspace.pose?.authoringPose != true
-		val preservePhysicsFrame = commandsSeen == null && composePhysics && !animation && !playing && liveFramePose.isNotEmpty()
-		// A control command restarts clocks from the newly authored pose; when physics is active and paused,
-		// preserve only physics-driven (and active pointer-tracked) outputs from liveFramePose so
-		// non-physics authored parameters never pollute drivenValues or override authored sliders.
-		if (preservePhysicsFrame) {
-			val physicsControlled = physicsGroups(current).flatMapTo(HashSet()) { group ->
-				group.setting.outputParameters.map(::ParameterId)
-			}
-			val keepPointer = tracking && (pointerActive || frame.pointerActive)
-			liveFramePose = liveFramePose.filterKeys { id ->
-				id in physicsControlled || (keepPointer && id in POINTER_POSE_PARAMETERS)
-			}
-		} else if (commandsSeen == null) {
-			liveFramePose = emptyMap()
-		}
-		val curves = frame.clipId?.let { editingMotionClip(current)?.curves?.mapTo(HashSet()) { ParameterId(it.parameterId) } }
-		setMotionFramePose(if (curves.isNullOrEmpty()) emptyMap() else values.filterKeys { it in curves })
-		if (commandsSeen == null) emitLivePose()
-		val livePlaybackOrTracking = animation || playing || motionEditor.scrubbing || (tracking && commandsSeen != null)
-		val deferPreviewValuesToChannel = compositorActiveCheck() && livePlaybackOrTracking
-		if (deferPreviewValuesToChannel && !composePhysics) {
-			livePoseChannel.publishLivePose(parameterScrubPose(current, values))
-			io.github.psd2live.render.SkiaGpu.requestAllRedraws()
-		}
-		updateCanvasPresentation(current.activeWorkspace.id, current.previewControlCanvas().id, CanvasMode.PREVIEW) {
-			if (it.projectOpenGeneration != current.projectOpenGeneration) return@updateCanvasPresentation it
-			// One play switch: the canvas shows playing whether the idle clock or the open motion runs.
-			// Clock poses publish after physics composition or directly through LivePoseChannel when composited,
-			// avoiding per-frame _uiState recompositions while playing/tracking/scrubbing.
-			val keepPreviewValues = (commandsSeen != null && composePhysics) || deferPreviewValuesToChannel || preservePhysicsFrame
-			it.copy(animationEnabled = animation || playing,
-				previewParameterValues = if (keepPreviewValues) it.previewParameterValues else parameterScrubPose(it, values),
-				mouseTrackingEnabled = tracking, smoothMouseTracking = frame.smoothTracking)
-		}
-	}
-
-	/**
-	 * Posing by hand stops the one play switch on the session before the pose shows; a local switch alone would
-	 * be turned back on by the next clock frame. A playing motion pauses at its playhead, the idle stops.
-	 */
-	private fun stopPlaybackForAuthoring() {
-		if (!_state.value.previewPanelState().animationEnabled && !motionEditor.playing) return
-		if (editingMotionClip() != null && motionEditor.playing) configurePlayback("pause")
-		else configurePlayback("animation", kotlinx.serialization.json.buildJsonObject { put("enabled", false) })
-	}
-
-	/** The canvas and animation panel play the open motion, or the generated idle when no motion is open. */
-	fun togglePreviewPlayback() {
-		val playing = _state.value.previewPanelState().animationEnabled
-		if (editingMotionClip() != null) setMotionEditorPlaying(!playing)
-		else setAnimationEnabled(!playing)
-	}
-
-	/**
-	 * Hands the GUI's play and tracking switches to a session that has not seen them: a newly loaded project or
-	 * a switched workspace starts a fresh session, while the switches saved with the workspace still show.
-	 */
-	private fun syncPlaybackSession() {
-		val state = currentWorkspaceState() ?: return
-		val current = _state.value
-		if (current.previewModel == null) return
-		val key = "${current.projectOpenGeneration}/${current.activeWorkspace.id}/${state.substringBeforeLast(':')}"
-		if (key == playbackSyncKey) return
-		val panel = current.previewPanelState()
-		if (!configurePlayback("tracking", buildJsonObject { put("enabled", panel.mouseTrackingEnabled); put("smooth", panel.smoothMouseTracking) }, state)) return
-		if (panel.animationEnabled && editingMotionClip(current) == null)
-			configurePlayback("animation", buildJsonObject { put("enabled", true) }, state)
-	}
-
-	fun setMotionEditorPlaying(playing: Boolean) {
-		val clip = editingMotionClip()
-		if (playing && clip == null) return
-		motionEditor.syncPlayheadSnapshot()
-		if (playing && clip != null) {
-			val time = motionEditor.livePlayhead.takeIf { it < clip.duration - 1e-4f } ?: 0f
-			configurePlayback("start", kotlinx.serialization.json.buildJsonObject { put("clip_id", motionEditor.clipId ?: clip.id); put("time", time) })
-		} else configurePlayback("pause")
-	}
-	fun stopMotionEditorPlayback() {
-		motionEditor.syncPlayheadSnapshot()
-		configurePlayback("stop")
-	}
-
-	// Timeline aids: saved project data on the auxiliary CAS (the timeline_* operations), never rig history.
-	/** Bookmarks aside, the aids of the motion open in the editor. */
+	) = motionController.applyMotionTemplate(template, clipName, mappings, onResult)
+	internal fun cancelMotionBake() = motionController.cancelMotionBake()
+	internal fun bakePhysicsToMotion(source: MotionClip, fps: Int, tailSeconds: Float, onResult: (String?) -> Unit) =
+		motionController.bakePhysicsToMotion(source, fps, tailSeconds, onResult)
+	internal fun bakeLipSyncToMotion(wavPath: java.nio.file.Path, parameterId: String, fps: Int, gain: Float, onResult: (String?) -> Unit) =
+		motionController.bakeLipSyncToMotion(wavPath, parameterId, fps, gain, onResult)
+	fun openMotionInEditor(id: String, focus: Boolean = true) = motionController.openMotionInEditor(id, focus)
+	fun focusMotionCurve(parameterId: String?) = motionController.focusMotionCurve(parameterId)
+	fun closeMotionEditorClip() = motionController.closeMotionEditorClip()
+	fun toggleMotionAutoKey() = motionController.toggleMotionAutoKey()
+	fun setMotionAutoKey(enabled: Boolean) = motionController.setMotionAutoKey(enabled)
+	fun addMotionCurve(parameterId: String) = motionController.addMotionCurve(parameterId)
+	fun addMotionCurves(parameterIds: List<String>) = motionController.addMotionCurves(parameterIds)
+	fun removeMotionCurve(parameterId: String) = motionController.removeMotionCurve(parameterId)
+	fun setMotionKey(parameterId: String, time: Float, value: Float? = null) = motionController.setMotionKey(parameterId, time, value)
+	fun keyCurrentPose() = motionController.keyCurrentPose()
+	fun insertSavedSkeletonPose(name: String) = motionController.insertSavedSkeletonPose(name)
+	fun deleteSelectedMotionKeys() = motionController.deleteSelectedMotionKeys()
+	internal fun stageMotionKeyField(transform: (String, MotionKey) -> MotionKey) = motionController.stageMotionKeyField(transform)
+	internal fun commitMotionKeyField() = motionController.commitMotionKeyField()
+	fun updateSelectedMotionKeys(transform: (String, MotionKey) -> MotionKey) = motionController.updateSelectedMotionKeys(transform)
+	fun copySelectedMotionKeys() = motionController.copySelectedMotionKeys()
+	fun pasteMotionKeys() = motionController.pasteMotionKeys()
+	fun beginMotionKeyDrag() = motionController.beginMotionKeyDrag()
+	fun dragMotionKeys(dt: Float, dv: Float = 0f, normalized: Boolean = false) = motionController.dragMotionKeys(dt, dv, normalized)
+	internal fun dragMotionHandle(ref: MotionKeyRef, outgoing: Boolean, handle: MotionHandle) =
+		motionController.dragMotionHandle(ref, outgoing, handle)
+	fun endMotionKeyDrag() = motionController.endMotionKeyDrag()
+	internal fun cancelMotionKeyDrag() = motionController.cancelMotionKeyDrag()
+	fun beginMotionPlayheadScrub() = motionController.beginMotionPlayheadScrub()
+	fun scrubMotionPlayhead(time: Float) = motionController.scrubMotionPlayhead(time)
+	fun endMotionPlayheadScrub() = motionController.endMotionPlayheadScrub()
+	fun setMotionPlayhead(time: Float) = motionController.setMotionPlayhead(time)
+	private fun configurePlayback(
+		mode: String,
+		fields: kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.JsonObject(emptyMap()),
+		expectedState: String? = currentWorkspaceState(),
+	): Boolean = motionController.configurePlayback(mode, fields, expectedState)
+	internal fun applyPlaybackFrame(frame: kotlinx.serialization.json.JsonObject, commandsSeen: Long? = null) =
+		motionController.applyPlaybackFrame(frame, commandsSeen)
+	internal fun applyPlaybackFrameData(frame: io.github.psd2live.application.PlaybackFrameData, commandsSeen: Long? = null) =
+		motionController.applyPlaybackFrameData(frame, commandsSeen)
+	private fun stopPlaybackForAuthoring() = motionController.stopPlaybackForAuthoring()
+	fun togglePreviewPlayback() = motionController.togglePreviewPlayback()
+	private fun syncPlaybackSession() = motionController.syncPlaybackSession()
+	fun setMotionEditorPlaying(playing: Boolean) = motionController.setMotionEditorPlaying(playing)
+	fun stopMotionEditorPlayback() = motionController.stopMotionEditorPlayback()
 	fun openMotionAids(state: PSD2LiveState = _state.value): io.github.psd2live.project.MotionTimelineAids =
-		state.timelineAids.clip(motionEditor.clipId)
-
-	private fun editTimelineAids(edit: io.github.psd2live.project.TimelineAidsEdit) {
-		try {
-			editSavedProjectData(io.github.psd2live.application.WorkspaceAuxiliaryEdit.EditTimeline(edit))
-		} catch (failure: Exception) {
-			if (failure is kotlinx.coroutines.CancellationException) throw failure
-			updateState { it.copy(statusText = failure.message ?: "Could not change the timeline") }
-		}
-	}
-
-	fun toggleMotionBookmark(parameterId: String) {
-		val marked = parameterId in _state.value.timelineAids.bookmarks
-		editTimelineAids(io.github.psd2live.project.TimelineAidsEdit.Bookmark(parameterId, !marked))
-	}
-
-	fun toggleMotionShy(parameterId: String) {
-		val clipId = motionEditor.clipId ?: return
-		editTimelineAids(io.github.psd2live.project.TimelineAidsEdit.Shy(clipId, parameterId, parameterId !in openMotionAids().shy))
-	}
-
-	/** Freezes the track at its value at the playhead, or thaws it. A frozen track's keys cannot be selected or keyed. */
-	fun toggleMotionFreeze(parameterId: String) {
-		val clipId = motionEditor.clipId ?: return
-		val clip = editingMotionClip() ?: return
-		val frozen = parameterId in openMotionAids().frozen
-		val value = if (frozen) null
-			else clip.curve(parameterId)?.let { MotionClips.sample(it, motionEditor.livePlayhead.coerceIn(0f, clip.duration)) } ?: return
-		// An easing curve may overshoot the range between keys; the held value is one the parameter takes.
-		val limits = motionKeyLimits()[parameterId]
-		editTimelineAids(io.github.psd2live.project.TimelineAidsEdit.Freeze(clipId, parameterId, value?.let { v -> limits?.let(v::coerceIn) ?: v }))
-		if (!frozen) motionEditor.selection = motionEditor.selection.filterTo(HashSet()) { it.parameterId != parameterId }
-		// The paused session poses again with the track held (or released).
-		if (!motionEditor.playing) setMotionPlayhead(motionEditor.livePlayhead)
-	}
-
-	/** A marker at [time] (the playhead), on the frame grid while snapping; none where one already is. */
-	fun addMotionMarker(time: Float = motionEditor.livePlayhead) {
-		val clipId = motionEditor.clipId ?: return
-		val clip = editingMotionClip() ?: return
-		val aids = openMotionAids()
-		val at = io.github.psd2live.ui.MotionTimelineGeometry.snap(time.coerceIn(0f, clip.duration), clip.fps, motionEditor.snapToFrames)
-		if (aids.markers.any { kotlin.math.abs(it.time - at) < MotionClips.TIME_EPSILON }) return
-		editTimelineAids(io.github.psd2live.project.TimelineAidsEdit.PutMarker(clipId, io.github.psd2live.project.TimelineMarker(
-			io.github.psd2live.project.TimelineAidsEdits.nextMarkerId(aids), at, color = aids.markers.size % io.github.psd2live.project.TimelineAidsEdits.COLORS)))
-	}
-
-	fun updateMotionMarker(marker: io.github.psd2live.project.TimelineMarker) {
-		val clipId = motionEditor.clipId ?: return
-		if (openMotionAids().markers.none { it == marker }) editTimelineAids(io.github.psd2live.project.TimelineAidsEdit.PutMarker(clipId, marker))
-	}
-
-	fun deleteMotionMarker(id: String) {
-		val clipId = motionEditor.clipId ?: return
-		editTimelineAids(io.github.psd2live.project.TimelineAidsEdit.DeleteMarker(clipId, id))
-	}
-
-	/** The playhead to the next marker after it, or the last one before it. */
-	fun jumpToMotionMarker(forward: Boolean) {
-		val now = motionEditor.livePlayhead
-		val times = openMotionAids().markers.map { it.time }
-		val target = if (forward) times.filter { it > now + MotionClips.TIME_EPSILON }.minOrNull()
-			else times.filter { it < now - MotionClips.TIME_EPSILON }.maxOrNull()
-		target?.let(::setMotionPlayhead)
-	}
-
-	/** Every curve of the open motion but the frozen ones ends where it starts, so its loop has no seam (one history edit). */
-	fun closeMotionLoop() {
-		val clip = editingMotionClip() ?: return
-		val frozen = openMotionAids().frozen
-		val curves = clip.curves.map { it.parameterId }.filter { it !in frozen }.ifEmpty { return }
-		editTimeline("close_loop", kotlinx.serialization.json.buildJsonObject {
-			putJsonArray("parameters") { curves.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
-		})
-	}
+		motionController.openMotionAids(state)
+	fun toggleMotionBookmark(parameterId: String) = motionController.toggleMotionBookmark(parameterId)
+	fun toggleMotionShy(parameterId: String) = motionController.toggleMotionShy(parameterId)
+	fun toggleMotionFreeze(parameterId: String) = motionController.toggleMotionFreeze(parameterId)
+	fun addMotionMarker(time: Float = motionEditor.livePlayhead) = motionController.addMotionMarker(time)
+	fun updateMotionMarker(marker: io.github.psd2live.project.TimelineMarker) = motionController.updateMotionMarker(marker)
+	fun deleteMotionMarker(id: String) = motionController.deleteMotionMarker(id)
+	fun jumpToMotionMarker(forward: Boolean) = motionController.jumpToMotionMarker(forward)
+	fun closeMotionLoop() = motionController.closeMotionLoop()
 	// endregion
 
 	/** Commit an edited armature as one undoable project change and rebuild its derived rig. */
@@ -6362,33 +3982,6 @@ class PSD2LiveViewModel : AutoCloseable {
 	}
 
 	fun setSkeletonPoseMetadata(spec: io.github.psd2live.document.SkeletonSpec) = setSkeleton(spec)
-
-	/** The application session the Skeleton Edit tool drafts in; public operations reach the same sessions. */
-	internal val skeletonDraftPort: io.github.psd2live.application.WorkspaceSkeletonDraftPort? get() = workspaceBackend
-
-	/** Opens the draft on the current state; the rest-pose reset is the session's own commit, not a separate edit. */
-	internal fun openSkeletonDraft(onComplete: (io.github.psd2live.application.WorkspaceSkeletonDraft?, String?) -> Unit) {
-		val port = workspaceBackend
-		val expected = currentWorkspaceState()
-		if (port == null || expected == null) { onComplete(null, "Project workspace unavailable"); return }
-		var opened: io.github.psd2live.application.WorkspaceSkeletonDraft? = null
-		saveWorkspaceEdit({ failure -> onComplete(opened.takeIf { failure == null }, failure) }) {
-			opened = port.openSkeletonDraft(expected)
-		}
-	}
-
-	/** Commits on the draft's own lineage; anything that moved the workspace since it opened is reported as a conflict. */
-	internal fun commitSkeletonDraft(draft: io.github.psd2live.application.WorkspaceSkeletonDraft) {
-		val port = workspaceBackend ?: return
-		val started = _state.value
-		saveWorkspaceEdit({ failure ->
-			if (failure != null) updateState {
-				if (it.projectId == started.projectId && it.projectOpenGeneration == started.projectOpenGeneration) it.copy(statusText = failure) else it
-			}
-		}) {
-			port.commitSkeletonDraft(draft.id, draft.state, draft.sessionState, MutationAuthor.USER)
-		}
-	}
 
 	fun setExportCmo3(enabled: Boolean) {
 		updateState { it.copy(exportCmo3 = enabled) }
@@ -6466,7 +4059,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	/** Back to the default presets; hair simulations stay until their classic sway is restored. */
     fun resetModelPresetsToDefault() {
         updateState { it.copy(strengthSubExpanded = false, dynamicsSubExpanded = false) }
-        editPresetSettings(io.github.psd2live.application.WorkspaceSettingsDraft.presetDefaults())
+        editPresetSettings(io.github.psd2live.application.WorkspaceSettingsIntent.presetDefaults())
     }
 
 	fun setLanguage(language: AppLanguage) {
@@ -6630,676 +4223,114 @@ class PSD2LiveViewModel : AutoCloseable {
 		}
 	}
 
-	// ---- Texture workspace ----
+	// ---- Texture workspace (Immediate-Mode, [AtlasWorkspaceController]) ----
 
-	private var textureSnapshotCache: TextureSnapshot? = null
-
-	/**
-	 * The committed textures and atlas, captured from the workspace runtime. Views key it on the preview model,
-	 * the history head and [TextureWorkspaceState.revision], so commits and undo show at once. Null without a
-	 * loaded project.
-	 */
-	fun textureSnapshot(): TextureSnapshot? {
-		val backend = workspaceBackend ?: return null
-		val view = try { backend.captureTextures() } catch (_: Exception) { return null }
-		textureSnapshotCache?.takeIf { it.projectId == view.projectId && it.state == view.state }?.let { return it }
-		return try { TextureSnapshot(view).also { textureSnapshotCache = it } } catch (_: Exception) { null }
-	}
-
-	private inline fun updateTextureWorkspace(crossinline transform: (TextureWorkspaceState) -> TextureWorkspaceState) {
-		updateState { it.copy(textureWorkspace = transform(it.textureWorkspace)) }
-	}
-
-	fun setTexturePage(page: Int) = updateTextureWorkspace { it.copy(selectedPage = page.coerceAtLeast(0)) }
-	fun setTextureHeatmap(on: Boolean) = updateTextureWorkspace { it.copy(heatmap = on) }
-	fun setTextureOutlines(on: Boolean) = updateTextureWorkspace { it.copy(showOutlines = on) }
-	fun setTextureShowPage(on: Boolean) = updateTextureWorkspace { it.copy(showPage = on) }
-	fun setTextureShowMeshes(on: Boolean) = updateTextureWorkspace { it.copy(showMeshes = on) }
-	fun setTextureArrangeOptions(byMesh: Boolean, selectionOnly: Boolean) =
-		updateTextureWorkspace { it.copy(arrangeByMesh = byMesh, arrangeSelectionOnly = selectionOnly) }
-	fun setTextureReplaceOptions(fit: io.github.psd2live.application.WorkspaceImageFit, rebuildMesh: Boolean) =
-		updateTextureWorkspace { it.copy(replaceFit = fit, replaceRebuildMesh = rebuildMesh) }
-	fun clearTextureError() = updateTextureWorkspace { it.copy(error = null) }
-
-	// ---- Atlas edit session ----
-	//
-	// Moving, scaling and turning tiles edits a session, as painting edits a paint session: every gesture changes
-	// only the tiles the atlas shows (TextureWorkspaceState.session), nothing rebuilds, and Apply commits all of it
-	// as one batch - one rebuild, one history node. Discard drops it.
-
-	/**
-	 * Where [layerId]'s tile lands when dragged to ([x], [y]) on its page, among the tiles as the atlas shows them;
-	 * the atlas view keeps it while the pointer moves, so a drag touches no application state until [moveTextureTile].
-	 */
-	fun draggedTextureTile(snapshot: TextureSnapshot, layerId: String, x: Float, y: Float): TileDragDraft? {
-		val shown = _state.value.textureWorkspace.shown
-		val tile = snapshot.tilesByLayer[layerId]?.shownAs(shown) ?: return null
-		val page = snapshot.atlas.pages.getOrNull(tile.page) ?: return null
-		val others = snapshot.shownTiles(tile.page, shown)
-		return placeDraggedTile(tile, x, y, page.width, page.height) { ix, iy -> snapshot.collides(tile.copy(x = ix, y = iy), ix, iy, others) }
-	}
-
-	/**
-	 * Whether [placed] - tiles by layer at the spots, sizes and turns a gesture would give them - would meet any other
-	 * tile by their meshes' cells, or leave the page; the others as the atlas shows them. Such a placement is refused:
-	 * applied, it would push a tile into free space, somewhere the session never showed it.
-	 */
-	fun texturePlacementCollides(snapshot: TextureSnapshot, placed: Map<String, io.github.psd2live.application.WorkspaceAtlasTile>): Boolean {
-		val overlay = _state.value.textureWorkspace.shown
-		val pages = placed.values.mapTo(HashSet()) { it.page }
-		val shown = pages.flatMap { page -> snapshot.shownTiles(page, overlay) }.map { placed[it.layerId] ?: it }
-		return placed.values.any { tile ->
-			val page = snapshot.atlas.pages.getOrNull(tile.page)
-			val box = io.github.psd2live.core.TileTurn.bounds(tile.x.toFloat(), tile.y.toFloat(), tile.width.toFloat(), tile.height.toFloat(), tile.rotation)
-			page == null || box[0] < -1e-3f || box[1] < -1e-3f || box[2] > page.width + 1e-3f || box[3] > page.height + 1e-3f ||
-				snapshot.collides(tile, tile.x, tile.y, shown)
-		}
-	}
-
-	/**
-	 * Puts [placed] into the session - tiles by layer as a gesture leaves them, their density included - unless one
-	 * would then meet another tile's meshes ([texturePlacementCollides]); [refusal] says why then. One undo step.
-	 */
-	fun placeTextureTiles(snapshot: TextureSnapshot, placed: Map<String, io.github.psd2live.application.WorkspaceAtlasTile>,
-	                      refusal: String = "texture.scale.collides"): Boolean {
-		if (placed.isEmpty()) return false
-		val overlay = _state.value.textureWorkspace.shown
-		// A tile only newly meets another where it grows, moves or turns; a shrink in place never does.
-		val changed = placed.filter { (id, tile) ->
-			val shown = snapshot.tilesByLayer[id]?.shownAs(overlay)
-			shown == null || tile.x != shown.x || tile.y != shown.y || tile.page != shown.page || tile.rotation != shown.rotation ||
-				tile.width > shown.width || tile.height > shown.height
-		}
-		if (changed.isNotEmpty() && texturePlacementCollides(snapshot, changed)) {
-			updateTextureWorkspace { it.copy(error = tr(refusal)) }
-			return false
-		}
-		updateTextureWorkspace { texture ->
-			texture.copy(error = null, sessionUndo = (texture.sessionUndo + listOf(texture.session)).takeLast(200), sessionRedo = emptyList(),
-				session = texture.session + placed.mapValues { (_, tile) ->
-					PendingTile(tile.page, tile.x, tile.y, tile.width, tile.height, tile.density, 0L, io.github.psd2live.document.normalizedRotation(tile.rotation))
-				})
-		}
-		return true
-	}
-
-	/** Ends a tile drag: the tile stands where it was dropped, unless its meshes would meet another's there. */
-	fun moveTextureTile(snapshot: TextureSnapshot, draft: TileDragDraft): Boolean {
-		val tile = snapshot.tilesByLayer[draft.layerId]?.shownAs(_state.value.textureWorkspace.shown)
-		if (tile == null || (tile.x == draft.x && tile.y == draft.y && tile.page == draft.page)) return false
-		if (draft.collides) {
-			updateTextureWorkspace { it.copy(error = tr("texture.drag.collides")) }
-			return false
-		}
-		return placeTextureTiles(snapshot, mapOf(draft.layerId to tile.copy(page = draft.page, x = draft.x, y = draft.y)), "texture.drag.collides")
-	}
-
-	/** Turns [layerId]'s tile to [degrees] about its centre, unless its meshes would then meet another's. */
+	fun textureSnapshot(): TextureSnapshot? = atlasWorkspace.textureSnapshot()
+	fun setTexturePage(page: Int) = atlasWorkspace.setTexturePage(page)
+	fun setTextureHeatmap(on: Boolean) = atlasWorkspace.setTextureHeatmap(on)
+	fun setTextureOutlines(on: Boolean) = atlasWorkspace.setTextureOutlines(on)
+	fun setTextureShowPage(on: Boolean) = atlasWorkspace.setTextureShowPage(on)
+	fun setTextureShowMeshes(on: Boolean) = atlasWorkspace.setTextureShowMeshes(on)
+	fun setTextureShowPageStrip(on: Boolean) = atlasWorkspace.setTextureShowPageStrip(on)
+	fun setTextureLocalAvoidance(on: Boolean) = atlasWorkspace.setTextureLocalAvoidance(on)
+	fun cancelTextureOperation() = atlasWorkspace.cancelTextureOperation()
+	fun takeOverExternalAtlas(snapshot: TextureSnapshot) = atlasWorkspace.takeOverExternalAtlas(snapshot)
+	fun addAtlasPage(snapshot: TextureSnapshot) = atlasWorkspace.addAtlasPage(snapshot)
+	fun removeAtlasPage(snapshot: TextureSnapshot) = atlasWorkspace.removeAtlasPage(snapshot)
+	fun repackAtlasPage(snapshot: TextureSnapshot, pageIndex: Int) = atlasWorkspace.repackAtlasPage(snapshot, pageIndex)
+	fun setTextureArrangeOptions(byMesh: Boolean, selectionOnly: Boolean) = atlasWorkspace.setTextureArrangeOptions(byMesh, selectionOnly)
+	fun setTextureReplaceOptions(fit: io.github.psd2live.application.atlas.WorkspaceImageFit, rebuildMesh: Boolean) =
+		atlasWorkspace.setTextureReplaceOptions(fit, rebuildMesh)
+	fun clearTextureError() = atlasWorkspace.clearTextureError()
+	fun draggedTextureTile(snapshot: TextureSnapshot, layerId: String, x: Float, y: Float): TileDragDraft? =
+		atlasWorkspace.draggedTextureTile(snapshot, layerId, x, y)
+	fun draggedTextureTiles(snapshot: TextureSnapshot, primaryLayerId: String, layerIds: Collection<String>, dx: Float, dy: Float): TileDragDraft? =
+		atlasWorkspace.draggedTextureTiles(snapshot, primaryLayerId, layerIds, dx, dy)
+	fun texturePlacementCollides(snapshot: TextureSnapshot, placed: Map<String, io.github.psd2live.application.atlas.WorkspaceAtlasTile>): Boolean =
+		atlasWorkspace.texturePlacementCollides(snapshot, placed)
+	fun placeTextureTiles(
+		snapshot: TextureSnapshot,
+		placed: Map<String, io.github.psd2live.application.atlas.WorkspaceAtlasTile>,
+		refusal: String = "texture.scale.collides",
+	): Boolean = atlasWorkspace.placeTextureTiles(snapshot, placed, refusal)
+	fun moveTextureTile(snapshot: TextureSnapshot, draft: TileDragDraft): Boolean = atlasWorkspace.moveTextureTile(snapshot, draft)
 	fun rotateTextureTile(snapshot: TextureSnapshot, layerId: String, degrees: Float): Boolean =
-		turnTextureTiles(snapshot, listOf(layerId)) { degrees }
-
-	/**
-	 * Turns each of [layerIds]' tiles to [turn] of the turn the atlas shows for it, about its centre, as one session
-	 * step; refused when one would then meet another's meshes or leave the page.
-	 */
-	fun turnTextureTiles(snapshot: TextureSnapshot, layerIds: List<String>, turn: (Float) -> Float): Boolean {
-		val overlay = _state.value.textureWorkspace.shown
-		val placed = layerIds.mapNotNull { id ->
-			val tile = snapshot.tilesByLayer[id]?.shownAs(overlay) ?: return@mapNotNull null
-			val turned = io.github.psd2live.document.normalizedRotation(turn(tile.rotation))
-			if (turned == tile.rotation) null else id to tile.copy(rotation = turned)
-		}.toMap()
-		return placeTextureTiles(snapshot, placed, "texture.rotate.collides")
-	}
-
-	/**
-	 * Moves [layerIds]' tiles to [page], each at the first free spot from the top left that keeps it off the other
-	 * tiles' meshes and inside the page, at its size and turn, as one session step. Tiles already on [page] stay.
-	 * Refused, with nothing moved, when one finds no spot.
-	 */
-	fun moveTextureTilesToPage(snapshot: TextureSnapshot, layerIds: List<String>, page: Int): Boolean {
-		if (page !in snapshot.atlas.pages.indices) return false
-		val overlay = _state.value.textureWorkspace.shown
-		val moving = layerIds.mapNotNull { snapshot.tilesByLayer[it]?.shownAs(overlay) }.filter { it.page != page }
-		if (moving.isEmpty()) return false
-		val size = snapshot.atlas.pages[page]
-		val padding = snapshot.atlas.budget.padding
-		val standing = snapshot.shownTiles(page, overlay).filter { tile -> moving.none { it.layerId == tile.layerId } }.toMutableList()
-		fun box(tile: io.github.psd2live.application.WorkspaceAtlasTile) =
-			io.github.psd2live.core.TileTurn.bounds(tile.x.toFloat(), tile.y.toFloat(), tile.width.toFloat(), tile.height.toFloat(), tile.rotation)
-		val placed = LinkedHashMap<String, io.github.psd2live.application.WorkspaceAtlasTile>()
-		// The largest first, as a packer would; the others fill around them.
-		for (tile in moving.sortedByDescending { it.width.toLong() * it.height }) {
-			// Where the tile's turned box starts relative to its upright corner.
-			val own = box(tile.copy(x = 0, y = 0))
-			// Spots against the page's top left edges and right of or below each standing tile's turned box.
-			val edges = standing.map(::box)
-			val xs = (listOf(0f) + edges.map { it[2] + padding }).map { kotlin.math.ceil(it - own[0]).toInt() }.distinct().sorted()
-			val ys = (listOf(0f) + edges.map { it[3] + padding }).map { kotlin.math.ceil(it - own[1]).toInt() }.distinct().sorted()
-			val spot = ys.asSequence().flatMap { y -> xs.asSequence().map { x -> x to y } }
-				.filter { (x, y) -> x + own[2] <= size.width && y + own[3] <= size.height }
-				.firstOrNull { (x, y) -> !snapshot.collides(tile.copy(page = page, x = x, y = y), x, y, standing) }
-			if (spot == null) {
-				updateTextureWorkspace { it.copy(error = tr("texture.page.full", page + 1)) }
-				return false
-			}
-			val moved = tile.copy(page = page, x = spot.first, y = spot.second)
-			placed[tile.layerId] = moved
-			standing += moved
-		}
-		return placeTextureTiles(snapshot, placed, "texture.drag.collides")
-	}
-
-	/**
-	 * Shows the atlas as if [factors] (layer id to density ratio) were applied, while the density slider is dragged;
-	 * empty clears it.
-	 */
-	fun previewTextureDensity(factors: Map<String, Float>) {
-		if (_state.value.textureWorkspace.densityPreview != factors) updateTextureWorkspace { it.copy(densityPreview = factors) }
-	}
-
-	/** [layerId]'s density as the atlas shows it: the session's, a queued one's, else the committed one; 1 by default. */
-	fun shownTextureDensity(snapshot: TextureSnapshot, layerId: String): Float =
-		_state.value.textureWorkspace.shown[layerId]?.density ?: snapshot.layer(layerId)?.override?.density ?: 1f
-
-	/**
-	 * [densities] by layer (null resets to 1) into the session, each tile growing or shrinking about its top left, or
-	 * from [origins] where given (a corner drag keeps its opposite corner, so its tile moves too).
-	 */
-	private fun placeDensities(snapshot: TextureSnapshot, densities: Map<String, Float?>, origins: Map<String, Pair<Int, Int>> = emptyMap()): Boolean {
-		val overlay = _state.value.textureWorkspace.shown
-		val placed = densities.mapNotNull { (id, density) ->
-			val committed = snapshot.tilesByLayer[id] ?: return@mapNotNull null
-			val shown = committed.shownAs(overlay)
-			val ratio = (density ?: 1f) / (snapshot.layer(id)?.override?.density ?: 1f)
-			val (x, y) = origins[id] ?: (shown.x to shown.y)
-			id to shown.copy(x = x, y = y, width = Math.round(committed.width * ratio).coerceAtLeast(1),
-				height = Math.round(committed.height * ratio).coerceAtLeast(1), density = density ?: 1f)
-		}.toMap()
-		return placeTextureTiles(snapshot, placed)
-	}
-
-	/** Sets the texture density of [layerIds] in the session (null resets to 1). */
-	fun setTextureDensity(snapshot: TextureSnapshot, layerIds: List<String>, density: Float?) {
-		if (layerIds.isEmpty()) return
-		placeDensities(snapshot, layerIds.associateWith { density })
-		previewTextureDensity(emptyMap())
-	}
-
-	/**
-	 * Scales the density of [layerIds] by [factor] in the session, as a corner handle drag or a "×2" button does: each
-	 * keeps its own ratio to the others, from the density the atlas shows for it, with no steps. [origins] moves a
-	 * tile to keep a corner drag's opposite corner where it was.
-	 */
-	fun scaleTextureDensity(snapshot: TextureSnapshot, layerIds: List<String>, factor: Float, origins: Map<String, Pair<Int, Int>> = emptyMap()) {
-		if (layerIds.isEmpty() || !(factor > 0f) || factor == 1f) return
-		val densities = layerIds.associateWith { id ->
-			val shown = shownTextureDensity(snapshot, id)
-			TextureDensity.clamp(shown * factor).takeIf { it != shown }
-		}.filterValues { it != null }.mapValues { (_, density) -> density!!.takeUnless { it == 1f } }
-		placeDensities(snapshot, densities, origins)
-	}
-
-	fun undoTextureSession() = updateTextureWorkspace { t ->
-		if (t.sessionUndo.isEmpty()) t else t.copy(session = t.sessionUndo.last(), sessionUndo = t.sessionUndo.dropLast(1), sessionRedo = t.sessionRedo + listOf(t.session))
-	}
-
-	fun redoTextureSession() = updateTextureWorkspace { t ->
-		if (t.sessionRedo.isEmpty()) t else t.copy(session = t.sessionRedo.last(), sessionRedo = t.sessionRedo.dropLast(1), sessionUndo = t.sessionUndo + listOf(t.session))
-	}
-
-	/** Drops the session: every tile shows as committed again. */
-	fun discardTextureSession() = updateTextureWorkspace { it.copy(session = emptyMap(), sessionUndo = emptyList(), sessionRedo = emptyList(), error = null) }
-
-	/** Drops atlas edits that belong to the document being left: the session, queued tiles, and the density drag. */
-	internal fun discardUncommittedTextureEdits() = updateTextureWorkspace {
-		it.copy(session = emptyMap(), sessionUndo = emptyList(), sessionRedo = emptyList(),
-			pending = emptyMap(), densityPreview = emptyMap(), error = null)
-	}
-
-	/**
-	 * Applies the session: every density, spot and turn it changed, as one batch - one rebuild and one history node.
-	 * The tiles keep showing where the session put them until that version lands.
-	 */
-	fun applyTextureSession() {
-		val texture = _state.value.textureWorkspace
-		val session = texture.session
-		if (session.isEmpty()) return
-		val snapshot = textureSnapshot() ?: return
-		val densities = session.filter { (id, tile) -> (tile.density ?: 1f) != (snapshot.layer(id)?.override?.density ?: 1f) }
-			.entries.groupBy({ it.value.density?.takeUnless { d -> d == 1f } }, { it.key })
-		val pins = session.filter { (id, tile) ->
-			val committed = snapshot.tilesByLayer[id] ?: return@filter false
-			tile.page != committed.page || tile.x != committed.x || tile.y != committed.y || tile.rotation != committed.rotation
-		}
-		val operations = densities.map { (density, ids) ->
-			io.github.psd2live.application.WorkspaceDocumentOperation("layer_set_pixel_density", kotlinx.serialization.json.buildJsonObject {
-				put("layer_ids", kotlinx.serialization.json.JsonArray(ids.sorted().map { kotlinx.serialization.json.JsonPrimitive(it) }))
-				put("density", density?.let { kotlinx.serialization.json.JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
-			})
-		} + pins.map { (id, tile) ->
-			io.github.psd2live.application.WorkspaceDocumentOperation("atlas_set_tile", kotlinx.serialization.json.buildJsonObject {
-				put("layer_id", kotlinx.serialization.json.JsonPrimitive(id))
-				put("pin", kotlinx.serialization.json.buildJsonObject {
-					put("page", kotlinx.serialization.json.JsonPrimitive(tile.page)); put("x", kotlinx.serialization.json.JsonPrimitive(tile.x)); put("y", kotlinx.serialization.json.JsonPrimitive(tile.y))
-					if (tile.rotation != 0f) put("rotation", kotlinx.serialization.json.JsonPrimitive(tile.rotation))
-				})
-			})
-		}
-		updateTextureWorkspace { it.copy(session = emptyMap(), sessionUndo = emptyList(), sessionRedo = emptyList()) }
-		if (operations.isEmpty()) return
-		queueTextureJob(TextureJob.Batch(tr("texture.session.summary", session.size), operations)) { token -> session.mapValues { it.value.copy(token = token) } }
-	}
-
-	fun setTextureLock(snapshot: TextureSnapshot, layerIds: List<String>, lock: Boolean) {
-		if (layerIds.isEmpty()) return
-		val groups = layerIds.groupBy { snapshot.layer(it)?.override?.density }
-		queueTextureEdits(groups.map { (density, ids) -> io.github.psd2live.application.WorkspaceTextureEdit.SetPixelDensity(ids, density, lock) })
-	}
-
+		atlasWorkspace.rotateTextureTile(snapshot, layerId, degrees)
+	fun turnTextureTiles(snapshot: TextureSnapshot, layerIds: List<String>, turn: (Float) -> Float): Boolean =
+		atlasWorkspace.turnTextureTiles(snapshot, layerIds, turn)
+	fun moveTextureTilesToPage(snapshot: TextureSnapshot, layerIds: List<String>, page: Int): Boolean =
+		atlasWorkspace.moveTextureTilesToPage(snapshot, layerIds, page)
+	fun previewTextureDensity(factors: Map<String, Float>) = atlasWorkspace.previewTextureDensity(factors)
+	fun shownTextureDensity(snapshot: TextureSnapshot, layerId: String): Float = atlasWorkspace.shownTextureDensity(snapshot, layerId)
+	fun setTextureDensity(snapshot: TextureSnapshot, layerIds: List<String>, density: Float?) =
+		atlasWorkspace.setTextureDensity(snapshot, layerIds, density)
+	fun scaleTextureDensity(
+		snapshot: TextureSnapshot,
+		layerIds: List<String>,
+		factor: Float,
+		origins: Map<String, Pair<Int, Int>> = emptyMap(),
+	) = atlasWorkspace.scaleTextureDensity(snapshot, layerIds, factor, origins)
+	internal fun discardUncommittedTextureEdits() = atlasWorkspace.discardUncommittedTextureEdits()
+	fun setTextureLock(snapshot: TextureSnapshot, layerIds: List<String>, lock: Boolean) = atlasWorkspace.setTextureLock(snapshot, layerIds, lock)
 	fun setLayerCanvasRect(snapshot: TextureSnapshot, layerId: String, rect: io.github.psd2live.document.LayerCanvasRect) =
-		queueTextureEdits(listOf(io.github.psd2live.application.WorkspaceTextureEdit.SetCanvasRect(layerId, rect)))
+		atlasWorkspace.setLayerCanvasRect(snapshot, layerId, rect)
+	fun replaceLayerImage(snapshot: TextureSnapshot, layerId: String, file: java.io.File) = atlasWorkspace.replaceLayerImage(snapshot, layerId, file)
+	fun setAtlasConfig(
+		snapshot: TextureSnapshot,
+		pageSize: Int? = null,
+		maxPages: Int? = null,
+		padding: Int? = null,
+		bleedEdgeColors: Boolean? = null,
+		rotationMode: io.github.psd2live.document.atlas.AtlasRotationMode? = null,
+		compressUniformRegions: Boolean? = null,
+		allowHollowNesting: Boolean? = null,
+		shrinkTailPage: Boolean? = null,
+	) = atlasWorkspace.setAtlasConfig(
+		snapshot = snapshot,
+		pageSize = pageSize,
+		maxPages = maxPages,
+		padding = padding,
+		bleedEdgeColors = bleedEdgeColors,
+		rotationMode = rotationMode,
+		compressUniformRegions = compressUniformRegions,
+		allowHollowNesting = allowHollowNesting,
+		shrinkTailPage = shrinkTailPage,
+	)
+	fun arrangeAtlas(
+		snapshot: TextureSnapshot,
+		selection: List<String> = emptyList(),
+		onlySelection: Boolean = _state.value.textureWorkspace.arrangeSelectionOnly,
+	) = atlasWorkspace.arrangeAtlas(snapshot, selection, onlySelection)
+	fun setAtlasAuto(snapshot: TextureSnapshot, auto: Boolean) = atlasWorkspace.setAtlasAuto(snapshot, auto)
+	fun resetAtlasConfig(snapshot: TextureSnapshot) = atlasWorkspace.resetAtlasConfig(snapshot)
+	internal suspend fun awaitTextureEdits() = atlasWorkspace.awaitTextureEdits()
+	internal suspend fun commitTextureEditNow(state: String, edit: io.github.psd2live.application.atlas.WorkspaceTextureEdit):
+		io.github.psd2live.application.atlas.WorkspaceTextureResult = atlasWorkspace.commitTextureEditNow(state, edit)
+	fun saveAtlasPage(snapshot: TextureSnapshot, page: Int, file: java.io.File) = atlasWorkspace.saveAtlasPage(snapshot, page, file)
 
-	/** Replaces [layerId]'s pixels from [file] with the workspace's fit and rebuild choices; the file is read by the command. */
-	fun replaceLayerImage(snapshot: TextureSnapshot, layerId: String, file: java.io.File) {
-		val options = _state.value.textureWorkspace
-		queueTextureEdits(listOf(io.github.psd2live.application.WorkspaceTextureEdit.ReplaceImage(layerId,
-			io.github.psd2live.application.WorkspaceTextureImage.File(file.toPath().toAbsolutePath()), options.replaceFit, options.replaceRebuildMesh)))
-	}
+	// ---- Keyboard shortcuts & workspace tabs ([KeymapAndWorkspaceController]) ----
 
-	fun setAtlasBudget(snapshot: TextureSnapshot, pageSize: Int? = null, maxPages: Int? = null, padding: Int? = null) {
-		val current = snapshot.atlas.budget
-		if ((pageSize ?: current.pageSize) == current.pageSize && (maxPages ?: current.maxPages) == current.maxPages &&
-			(padding ?: current.padding) == current.padding) return
-		queueTextureEdits(listOf(io.github.psd2live.application.WorkspaceTextureEdit.SetBudget(pageSize, maxPages, padding)))
-	}
-
-	/**
-	 * Arranges the atlas once with the workspace's options - by the meshes' footprints or the tile rectangles, all
-	 * tiles or only [selection] - and keeps the result.
-	 */
-	fun arrangeAtlas(snapshot: TextureSnapshot, selection: List<String> = emptyList(),
-	                 onlySelection: Boolean = _state.value.textureWorkspace.arrangeSelectionOnly) {
-		val options = _state.value.textureWorkspace
-		val only = selection.filter { it in snapshot.tilesByLayer }.takeIf { onlySelection && it.isNotEmpty() }
-		queueTextureEdits(listOf(io.github.psd2live.application.WorkspaceTextureEdit.Pack(options.arrangeByMesh, only)))
-	}
-
-	/** Turns the automatic arrangement on (the atlas packs itself on every build) or off (it keeps its layout). */
-	fun setAtlasAuto(snapshot: TextureSnapshot, auto: Boolean) {
-		if (snapshot.atlas.auto == auto) return
-		queueTextureEdits(listOf(io.github.psd2live.application.WorkspaceTextureEdit.SetBudget(auto = auto)))
-	}
-
-	/** The atlas budget back to its defaults; nothing is sent when it already is. */
-	fun resetAtlasBudget(snapshot: TextureSnapshot) {
-		val defaults = io.github.psd2live.document.AtlasBudget()
-		setAtlasBudget(snapshot, defaults.pageSize, defaults.maxPages, defaults.padding)
-	}
-
-	/** Texture work waiting to commit: single texture commands, or an applied session as one document batch. */
-	private sealed interface TextureJob {
-		class Edits(val edits: List<io.github.psd2live.application.WorkspaceTextureEdit>) : TextureJob
-		class Batch(val summary: String, val operations: List<io.github.psd2live.application.WorkspaceDocumentOperation>) : TextureJob
-	}
-
-	private class QueuedTextureJob(val token: Long, val job: TextureJob, val tiles: Set<String>)
-
-	private val textureJobs = kotlinx.coroutines.channels.Channel<QueuedTextureJob>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-	private val textureTokens = java.util.concurrent.atomic.AtomicLong()
-	private val texturesQueued = java.util.concurrent.atomic.AtomicInteger()
-	private var textureWorker: kotlinx.coroutines.Job? = null
-
-	private fun queueTextureEdits(edits: List<io.github.psd2live.application.WorkspaceTextureEdit>) {
-		if (edits.isNotEmpty()) queueTextureJob(TextureJob.Edits(edits)) { emptyMap() }
-	}
-
-	/**
-	 * Queues [job] to commit after every job queued before it; [shows] gives the tiles to show, from the job's token,
-	 * until its version arrives. Nothing is refused for being busy: each runs on the version the previous one left,
-	 * once no other edit holds the workspace.
-	 */
-	private fun queueTextureJob(job: TextureJob, shows: (Long) -> Map<String, PendingTile>) {
-		val token = textureTokens.incrementAndGet()
-		val tiles = shows(token)
-		texturesQueued.incrementAndGet()
-		updateTextureWorkspace { it.copy(busy = true, error = null, pending = if (tiles.isEmpty()) it.pending else it.pending + tiles) }
-		textureJobs.trySend(QueuedTextureJob(token, job, tiles.keys))
-		synchronized(textureJobs) {
-			if (textureWorker?.isActive != true) textureWorker = scope.launch { for (queued in textureJobs) runTextureJob(queued) }
-		}
-	}
-
-	private suspend fun runTextureJob(queued: QueuedTextureJob) {
-		val packing = queued.job is TextureJob.Edits && queued.job.edits.any { it is io.github.psd2live.application.WorkspaceTextureEdit.Pack }
-		try {
-			// Another kind of edit (a canvas gesture, a document command) finishes first; texture edits never interleave with it.
-			_state.first { !it.workspaceEditBusy && !it.editorDraftBusy && !it.canvasEditBusy }
-			updateState { it.copy(canvasEditBusy = true, statusText = if (packing) tr("texture.atlas.arranging") else it.statusText) }
-			val backend = requireNotNull(workspaceBackend) { "Project workspace unavailable" }
-			when (val job = queued.job) {
-				is TextureJob.Edits -> for (edit in job.edits) commitTextureEditNow(backend.captureTextures().state, edit)
-				is TextureJob.Batch -> {
-					val state = backend.captureTextures().state
-					val port: io.github.psd2live.application.WorkspaceDocumentPort = backend
-					val projectId = backend.captureTextures().projectId
-					withContext(Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(projectId, state, MutationAuthor.USER)) {
-						port.applyDocumentEdits(state, job.summary, job.operations, MutationAuthor.USER)
-					}
-					updateTextureWorkspace { it.copy(revision = it.revision + 1) }
-				}
-			}
-			val afterAtlas = backend.captureTextures().atlas()
-			val maxPage = (afterAtlas.pages.size - 1).coerceAtLeast(0)
-			updateState { s ->
-				s.copy(
-					statusText = if (packing) tr("texture.atlas.arranged", afterAtlas.pages.size, afterAtlas.tiles.size) else s.statusText,
-					textureWorkspace = s.textureWorkspace.copy(selectedPage = s.textureWorkspace.selectedPage.coerceIn(0, maxPage)),
-				)
-			}
-		} catch (failure: Exception) {
-			if (failure is kotlinx.coroutines.CancellationException) throw failure
-			val message = if (failure is io.github.psd2live.application.WorkspaceTileCollision) tr("texture.apply.collides", failure.layerIds.size)
-				else failure.message ?: tr("texture.failed")
-			updateState { state ->
-				state.copy(
-					statusText = if (packing) message else state.statusText,
-					textureWorkspace = state.textureWorkspace.copy(error = message),
-				)
-			}
-		} finally {
-			val left = texturesQueued.decrementAndGet()
-			// A later job's tiles keep showing their own result; this job's show what landed (or fall back).
-			updateState { s ->
-				s.copy(canvasEditBusy = false, textureWorkspace = s.textureWorkspace.copy(busy = left > 0,
-					pending = s.textureWorkspace.pending.filterNot { (id, tile) -> id in queued.tiles && tile.token == queued.token }))
-			}
-		}
-	}
-
-	/** Waits for every queued texture edit to commit; for tools and tests. */
-	internal suspend fun awaitTextureEdits() {
-		_state.first { !it.textureWorkspace.busy }
-	}
-
-	/** One texture command on [state] as the user, through the trusted execution context. */
-	internal suspend fun commitTextureEditNow(state: String, edit: io.github.psd2live.application.WorkspaceTextureEdit):
-		io.github.psd2live.application.WorkspaceTextureResult {
-		val backend = requireNotNull(workspaceBackend) { "Project workspace unavailable" }
-		val port: io.github.psd2live.application.WorkspaceTexturePort = backend
-		val projectId = backend.captureTextures().projectId
-		val result = withContext(Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(projectId, state, MutationAuthor.USER)) {
-			port.editTexture(state, edit, MutationAuthor.USER)
-		}
-		updateTextureWorkspace { it.copy(revision = it.revision + 1) }
-		return result
-	}
-
-	/** Writes [page] of the committed atlas to [file] as the export writes it; the status bar tells how it went. */
-	fun saveAtlasPage(snapshot: TextureSnapshot, page: Int, file: java.io.File) {
-		scope.launch {
-			try {
-				withContext(Dispatchers.IO) { file.writeBytes(snapshot.pagePng(page)) }
-				updateState { it.copy(statusText = tr("texture.menu.savePage.done", file.name)) }
-			} catch (failure: Exception) {
-				if (failure is kotlinx.coroutines.CancellationException) throw failure
-				updateTextureWorkspace { it.copy(error = tr("texture.menu.savePage.failed", failure.message ?: file.name)) }
-			}
-		}
-	}
-
-	// -------------------------------------------------------------------------------------
-	// Keyboard shortcuts
-	//
-	// None of these mark the project dirty — the keymap is an application preference, not project
-	// content. Persistence is write-through so the state always mirrors what is on disk.
-	// -------------------------------------------------------------------------------------
-
-	/** Starts recording a replacement for the binding at [index] (use size to append). */
-	fun beginKeyCapture(action: ShortcutAction, index: Int) {
-		updateState { it.copy(keyCapture = KeyCapture(action, index)) }
-	}
-
-	fun cancelKeyCapture() {
-		updateState { it.copy(keyCapture = null) }
-	}
-
-	/**
-	 * Feeds one key event to the active capture. `Esc` abandons it; a refused chord is reported back
-	 * through [KeyCapture.feedback] and recording continues.
-	 */
-	fun captureKeyEvent(event: KeyEvent) {
-		if (_state.value.keyCapture == null) return
-		if (event.key == Key.Escape) {
-			cancelKeyCapture()
-			return
-		}
-		if (isModifierKey(event.key)) return
-		captureBinding(keyBindingOf(event))
-	}
-
-	/**
-	 * Feeds one wheel notch or mouse button press to the active capture, as [captureKeyEvent] does a
-	 * key. The settings panel forwards them from the cell being recorded.
-	 */
-	fun captureBinding(binding: KeyBinding) {
-		val capture = _state.value.keyCapture ?: return
-		val check = _state.value.keymap.validateCapture(capture.action, capture.index, binding)
-		if (check != CaptureCheck.Ok) {
-			updateState { it.copy(keyCapture = capture.copy(feedback = check)) }
-			return
-		}
-		val updated = _state.value.keymap.bindingsFor(capture.action).toMutableList()
-		if (capture.index < updated.size) updated[capture.index] = binding else updated.add(binding)
-		applyBindings(capture.action, updated)
-		cancelKeyCapture()
-	}
-
-	fun removeKeyBinding(action: ShortcutAction, index: Int) {
-		val updated = _state.value.keymap.bindingsFor(action).toMutableList()
-		if (index !in updated.indices) return
-		updated.removeAt(index)
-		applyBindings(action, updated)
-		if (_state.value.keyCapture?.action == action) cancelKeyCapture()
-	}
-
-	/** Drops the override so the action falls back to whatever the active preset defines. */
-	fun resetKeyBinding(action: ShortcutAction) {
-		AppSettings.removeKeymapOverride(action)
-		updateState { it.copy(keymap = loadPersistedKeymap()) }
-	}
-
-	fun applyKeymapPreset(preset: KeymapPreset) {
-		if (_state.value.keymapPreset == preset) return
-		// An override is expressed relative to a base preset, so carrying it across a switch has no
-		// defined meaning. Switching is therefore a full reset of the customisations.
-		AppSettings.clearKeymap()
-		AppSettings.keymapPreset = preset
-		updateState {
-			it.copy(keymapPreset = preset, keymap = Keymap.of(preset), keyCapture = null)
-		}
-	}
-
-	/** Part of "Reset Defaults": back to the shipped Photoshop table with no customisations. */
-	fun resetKeymap() {
-		AppSettings.clearKeymap()
-		updateState {
-			it.copy(keymapPreset = KeymapPreset.PHOTOSHOP, keymap = Keymap.DEFAULT, keyCapture = null)
-		}
-	}
-
-	/**
-	 * Writes [bindings] and refreshes the keymap. A set that matches the preset default drops the
-	 * override entirely, so the row's reset button goes back to being disabled.
-	 */
-	private fun applyBindings(action: ShortcutAction, bindings: List<KeyBinding>) {
-		val preset = _state.value.keymapPreset
-		if (bindings == Keymap.of(preset).bindingsFor(action)) AppSettings.removeKeymapOverride(action)
-		else AppSettings.putKeymapOverride(action, bindings)
-		updateState { it.copy(keymap = loadPersistedKeymap()) }
-	}
-
-
-	/** Shows workspace [id]; asking for any workspace leaves the start page, the one already active included. */
-	fun setActiveWorkspace(id: String) {
-		leaveStartPage()
-        if (_state.value.workspaceEditBusy) return
-		val before = _state.value
-		if (before.activeWorkspaceId == id || before.workspaces.none { it.id == id }) return
-		// The workspace being left keeps the camera its canvases show, even one not written yet.
-		val cameras = takePendingCameras(before, before.activeWorkspace.id)
-		var changed = false
-		updateState { current ->
-			val target = current.workspaces.firstOrNull { it.id == id } ?: return@updateState current
-			if (current.activeWorkspaceId == id) current
-			else {
-				changed = true
-				if (target.canvases.none { it.mode == CanvasMode.PREVIEW && it.id !in target.hiddenModules }) {
-					pointerActive = false
-					stopProcessMotion()
-				}
-                current.withPendingCameras(current.activeWorkspace.id, cameras).copy(activeWorkspaceId = id)
-			}
-		}
-		if (changed && _state.value.previewLive) ensureSdkSessionLoaded()
-	}
-
-	/**
-	 * A new workspace starts from [preset]'s canvases and arrangement. The name stays blank (it
-	 * follows the preset's localized title) unless another workspace already shows that title.
-	 */
-	fun addWorkspace(preset: WorkspacePreset = WorkspacePreset.EDIT): String {
-		val current = _state.value
-		val title = preset.title()
-		val taken = current.workspaces.map { it.displayName() }.toSet()
-		val name = if (title !in taken) "" else
-			generateSequence(2) { it + 1 }.map { "$title $it" }.first { it !in taken }
-		val workspace = presetEditorWorkspace(java.util.UUID.randomUUID().toString(), preset, name)
-		updateState { it.copy(workspaces = it.workspaces + workspace) }
-		// Switching syncs the panel toggles and the preview session, and marks the change itself.
-		setActiveWorkspace(workspace.id)
-		return workspace.id
-	}
-
-	/** Shows a workspace of [preset]: the first one the user already has, else a new one. */
-	fun openWorkspacePreset(preset: WorkspacePreset) {
-		val existing = _state.value.workspaces.firstOrNull { it.preset == preset }
-		if (existing != null) setActiveWorkspace(existing.id) else addWorkspace(preset)
-	}
-
-	/** Copies layout, panel visibility and canvases into a new workspace. */
-	fun duplicateWorkspace(id: String = _state.value.activeWorkspace.id): String {
-		leaveStartPage()
-		val source = _state.value.workspaces.firstOrNull { it.id == id } ?: return addWorkspace()
-		val workspace = source.copy(
-			id = java.util.UUID.randomUUID().toString(),
-			name = tr("workspace.copy", source.displayName()),
-			placeModules = emptyList(),
-		)
-		updateState { it.copy(workspaces = it.workspaces + workspace, activeWorkspaceId = workspace.id) }
-        persistAuthoredPose()
-		return workspace.id
-	}
-
-	fun closeWorkspace(id: String) = closeWorkspaces(listOf(id))
-
-	/** Closes every workspace but [id]. */
-	fun closeOtherWorkspaces(id: String) =
-		closeWorkspaces(_state.value.workspaces.map { it.id }.filter { it != id })
-
-	/** Closes the workspaces after [id] in strip order. */
-	fun closeWorkspacesToRight(id: String) {
-		val ids = _state.value.workspaces.map { it.id }
-		val index = ids.indexOf(id)
-		if (index >= 0) closeWorkspaces(ids.drop(index + 1))
-	}
-
-	/** Closes [ids], always keeping at least one workspace open. */
-	fun closeWorkspaces(ids: Collection<String>) {
-		val current = _state.value
-		val closing = current.workspaces.filter { it.id in ids }
-		if (closing.isEmpty()) return
-		if (closing.size >= current.workspaces.size) {
-			updateState { it.copy(statusText = tr("status.workspaceLast")) }
-			return
-		}
-		// The skeleton belongs to the project, not the canvas: an edit open on a closing canvas is kept.
-		val closingIds = closing.map { it.id }.toSet()
-		synchronized(canvasEditors) { canvasEditors.filterKeys { it.first in closingIds } }.forEach { (key, editor) ->
-			editor.commitSkeletonDraft()
-			synchronized(canvasEditors) { canvasEditors.remove(key) }?.resetPaintSession()
-		}
-		val remaining = current.workspaces.filterNot { it.id in closingIds }
-		val next = if (current.activeWorkspaceId !in closingIds) remaining.first { it.id == current.activeWorkspaceId } else {
-			// The nearest open workspace before the active one, else the first after it.
-			val index = current.workspaces.indexOfFirst { it.id == current.activeWorkspaceId }
-			current.workspaces.take(index).lastOrNull { it.id !in closingIds }
-				?: current.workspaces.drop(index + 1).firstOrNull { it.id !in closingIds }
-				?: remaining.first()
-		}
-		updateState {
-			it.copy(
-				workspaces = remaining,
-				activeWorkspaceId = next.id,
-				statusText = if (closing.size == 1) tr("status.workspaceClosed", closing.single().displayName())
-				else tr("status.workspacesClosed", closing.size),
-			)
-		}
-		if (_state.value.previewLive) ensureSdkSessionLoaded()
-		else {
-			pointerActive = false
-			stopProcessMotion()
-		}
-	}
-
-	/** Moves workspace [id] to [toIndex] in the strip; the active workspace stays active. */
-	fun moveWorkspace(id: String, toIndex: Int) {
-		var changed = false
-		updateState { current ->
-			val from = current.workspaces.indexOfFirst { it.id == id }
-			val to = toIndex.coerceIn(0, current.workspaces.lastIndex)
-			if (from < 0 || from == to) current
-			else {
-				changed = true
-				val reordered = current.workspaces.toMutableList()
-				reordered.add(to, reordered.removeAt(from))
-				current.copy(workspaces = reordered)
-			}
-		}
-	}
-
-	fun renameWorkspace(id: String, name: String) {
-		val trimmed = name.trim()
-		var changed = false
-		updateState { current ->
-			val target = current.workspaces.firstOrNull { it.id == id } ?: return@updateState current
-			if (target.name == trimmed) current
-			else {
-				changed = true
-				current.updateWorkspace(id) { it.copy(name = trimmed) }
-			}
-		}
-	}
-
-	fun cycleWorkspace(delta: Int) {
-		val workspaces = _state.value.workspaces
-		if (workspaces.size < 2) return
-		val index = workspaces.indexOfFirst { it.id == _state.value.activeWorkspaceId }.coerceAtLeast(0)
-		val next = ((index + delta) % workspaces.size + workspaces.size) % workspaces.size
-		setActiveWorkspace(workspaces[next].id)
-	}
-
-	fun activateWorkspaceByIndex(index: Int) {
-		_state.value.workspaces.getOrNull(index)?.let { setActiveWorkspace(it.id) }
-	}
-
-	fun focusCanvas(canvasId: String) {
-		updateState { current ->
-			val workspace = current.activeWorkspace
-			if (workspace.activeCanvasId == canvasId || workspace.canvases.none { it.id == canvasId }) current
-			else current.updateActiveWorkspace { it.copy(activeCanvasId = canvasId) }
-		}
-	}
+	fun beginKeyCapture(action: ShortcutAction, index: Int) = keymapWorkspaces.beginKeyCapture(action, index)
+	fun cancelKeyCapture() = keymapWorkspaces.cancelKeyCapture()
+	fun captureKeyEvent(event: KeyEvent) = keymapWorkspaces.captureKeyEvent(event)
+	fun captureBinding(binding: KeyBinding) = keymapWorkspaces.captureBinding(binding)
+	fun removeKeyBinding(action: ShortcutAction, index: Int) = keymapWorkspaces.removeKeyBinding(action, index)
+	fun resetKeyBinding(action: ShortcutAction) = keymapWorkspaces.resetKeyBinding(action)
+	fun applyKeymapPreset(preset: KeymapPreset) = keymapWorkspaces.applyKeymapPreset(preset)
+	fun resetKeymap() = keymapWorkspaces.resetKeymap()
+	fun setActiveWorkspace(id: String) = keymapWorkspaces.setActiveWorkspace(id)
+	fun addWorkspace(preset: WorkspacePreset = WorkspacePreset.EDIT): String = keymapWorkspaces.addWorkspace(preset)
+	fun openWorkspacePreset(preset: WorkspacePreset) = keymapWorkspaces.openWorkspacePreset(preset)
+	fun duplicateWorkspace(id: String = _state.value.activeWorkspace.id): String = keymapWorkspaces.duplicateWorkspace(id)
+	fun closeWorkspace(id: String) = keymapWorkspaces.closeWorkspace(id)
+	fun closeOtherWorkspaces(id: String) = keymapWorkspaces.closeOtherWorkspaces(id)
+	fun closeWorkspacesToRight(id: String) = keymapWorkspaces.closeWorkspacesToRight(id)
+	fun closeWorkspaces(ids: Collection<String>) = keymapWorkspaces.closeWorkspaces(ids)
+	fun moveWorkspace(id: String, toIndex: Int) = keymapWorkspaces.moveWorkspace(id, toIndex)
+	fun renameWorkspace(id: String, name: String) = keymapWorkspaces.renameWorkspace(id, name)
+	fun cycleWorkspace(delta: Int) = keymapWorkspaces.cycleWorkspace(delta)
+	fun activateWorkspaceByIndex(index: Int) = keymapWorkspaces.activateWorkspaceByIndex(index)
+	fun focusCanvas(canvasId: String) = keymapWorkspaces.focusCanvas(canvasId)
 
 	internal fun requestCanvasFocus(canvasId: String) {
 		focusCanvas(canvasId)
@@ -7648,7 +4679,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		updateState { it.copy(logEntries = emptyList()) }
 	}
 
-	private fun PSD2LiveState.withLog(
+	internal fun PSD2LiveState.withLog(
 		message: String,
 		level: LogLevel = LogLevel.INFO,
 		tag: String = "System",
@@ -7767,290 +4798,50 @@ class PSD2LiveViewModel : AutoCloseable {
 		updateState { it.copy(parameterSearchQuery = query) }
 	}
 
-	/** Last plain click. Shift-range stays anchored here until the next replace or toggle. */
-	private var selectionAnchorId: String? = null
+	// ---- Selection, visibility, deletion & reparenting ([SceneHierarchyController]) ----
 
-	internal fun noteSelectionAnchor(layerId: String?) {
-		selectionAnchorId = layerId
-	}
-
-	/** Plain click replaces, Shift extends, Alt removes the focused canvas's layer set. */
-	fun selectLayer(layerId: String?, additive: Boolean = false, subtractive: Boolean = false) {
-		if (layerId != null && tryApplyClipMaskPick(layerId)) return
-		updateState { current ->
-			val previous = LinkedHashSet(current.selectedLayerIds.ifEmpty { setOfNotNull(current.selectedLayerId) })
-			val selected = when {
-				layerId == null -> LinkedHashSet()
-				subtractive -> LinkedHashSet(previous.filter { it != layerId })
-				additive -> LinkedHashSet(previous).apply { add(layerId) }
-				else -> LinkedHashSet<String>().apply { add(layerId) }
-			}
-			current.copy(
-				selectedReferenceId = null,
-				selectedLayerId = if (subtractive) current.selectedLayerId?.takeIf { it in selected }
-					?: selected.lastOrNull() else layerId,
-				selectedLayerIds = selected,
-				selectedDeformerId = if (selected.isNotEmpty()) null else current.selectedDeformerId,
-			)
-		}
-		when {
-			layerId == null && !additive && !subtractive -> selectionAnchorId = null
-			!additive && !subtractive -> selectionAnchorId = layerId
-			additive && layerId != null -> selectionAnchorId = layerId
-			subtractive && selectionAnchorId == layerId -> selectionAnchorId = _state.value.selectedLayerId
-		}
-	}
-
-	/** Selects [layerIds] at once, as a marquee does: they replace the selection unless [additive]. */
-	fun selectLayers(layerIds: Collection<String>, additive: Boolean = false) {
-		if (layerIds.isEmpty()) {
-			if (!additive) selectLayer(null)
-			return
-		}
-		updateState { current ->
-			val selected = LinkedHashSet<String>()
-			if (additive) selected += current.selectedLayerIds.ifEmpty { setOfNotNull(current.selectedLayerId) }
-			selected += layerIds
-			current.copy(selectedLayerId = layerIds.last(), selectedLayerIds = selected, selectedDeformerId = null)
-		}
-		selectionAnchorId = layerIds.last()
-	}
-
-	/** Takes [layerIds] out of the selection, as an Alt box does. */
-	fun deselectLayers(layerIds: Collection<String>) {
-		val removed = layerIds.toSet()
-		if (removed.isEmpty()) return
-		updateState { current ->
-			val selected = LinkedHashSet(current.selectedLayerIds.ifEmpty { setOfNotNull(current.selectedLayerId) }.filter { it !in removed })
-			current.copy(selectedLayerId = current.selectedLayerId?.takeIf { it in selected } ?: selected.lastOrNull(), selectedLayerIds = selected)
-		}
-		if (selectionAnchorId in removed) selectionAnchorId = _state.value.selectedLayerId
-	}
-
-	fun beginClipMaskPick(sourceDrawableId: String) {
-		val current = _state.value
-		val valid = current.previewModel?.rig?.puppet?.drawables?.any { it.id.raw == sourceDrawableId } == true
-		if (!valid) return
-		updateState {
-			it.copy(
-				clipMaskPickSourceId = if (it.clipMaskPickSourceId == sourceDrawableId) null else sourceDrawableId,
-				statusText = if (it.clipMaskPickSourceId == sourceDrawableId) tr("inspector.clipPickCancelled") else tr("inspector.clipPickPrompt"),
-			)
-		}
-	}
-
-	/** Consumes a layer selection while the Inspector is waiting for a clipping-mask target. */
-	internal fun tryApplyClipMaskPick(layerId: String): Boolean {
-		val current = _state.value
-		val sourceId = current.clipMaskPickSourceId ?: return false
-		val preview = current.previewModel ?: return false
-		val pickedId = preview.rig.ownLayerIdByDrawableId.entries.firstOrNull { it.value == layerId }?.key ?: layerId
-		val source = preview.rig.puppet.drawables.firstOrNull { it.id.raw == sourceId }
-		val picked = preview.rig.puppet.drawables.firstOrNull { it.id.raw == pickedId }
-		if (source == null) {
-			updateState { it.copy(clipMaskPickSourceId = null) }
-			return false
-		}
-		if (picked == null || picked.id == source.id) {
-			updateState { it.copy(statusText = tr("inspector.clipPickInvalid")) }
-			return true
-		}
-		val masks = (preview.rig.authoredMasksOf(source).maskedBy + picked.id).distinct()
-		updateState { it.copy(clipMaskPickSourceId = null, statusText = tr("inspector.clipPickApplied", picked.name)) }
-		applyRigStaticNow("mesh", sourceId, "masked_by" to kotlinx.serialization.json.JsonArray(masks.map { kotlinx.serialization.json.JsonPrimitive(it.raw) }))
-		return true
-	}
-
-	/**
-	 * Selects every layer from the anchor through [clickedId] in [orderedLayerIds].
-	 * The anchor stays put, and [clickedId] becomes the primary item.
-	 */
-	fun selectLayerRange(orderedLayerIds: List<String>, clickedId: String) {
-		val anchor = selectionAnchorId ?: _state.value.selectedLayerId
-		val range = layerSelectionRange(orderedLayerIds, anchor, clickedId)
-		updateState { current ->
-			current.copy(
-				selectedLayerId = clickedId,
-				selectedLayerIds = range.toCollection(LinkedHashSet()),
-				selectedDeformerId = null,
-			)
-		}
-	}
-
-	/** Ctrl-click: add the layer, or drop it when it is already selected. */
-	fun toggleLayerSelection(layerId: String) {
-		val selected = _state.value.selectedLayerIds.ifEmpty { setOfNotNull(_state.value.selectedLayerId) }
-		if (layerId in selected) selectLayer(layerId, subtractive = true)
-		else selectLayer(layerId, additive = true)
-	}
-
-	private fun selectOnCanvas(workspaceId: String, canvasId: String, mode: CanvasMode, layerId: String?) {
-		updateCanvasPresentation(workspaceId, canvasId, mode) {
-			it.copy(
-				selectedLayerId = layerId,
-				selectedLayerIds = setOfNotNull(layerId),
-				selectedDeformerId = if (layerId != null) null else it.selectedDeformerId,
-			)
-		}
-	}
-
-	fun selectDeformer(deformerId: String?) {
-		updateState {
-			it.copy(
-				selectedDeformerId = deformerId,
-				selectedLayerId = if (deformerId != null) null else it.selectedLayerId,
-				selectedLayerIds = if (deformerId != null) emptySet() else it.selectedLayerIds,
-			)
-		}
-	}
-
+	internal fun noteSelectionAnchor(layerId: String?) = sceneHierarchy.noteSelectionAnchor(layerId)
+	fun selectLayer(layerId: String?, additive: Boolean = false, subtractive: Boolean = false) =
+		sceneHierarchy.selectLayer(layerId, additive, subtractive)
+	fun selectLayers(layerIds: Collection<String>, additive: Boolean = false) = sceneHierarchy.selectLayers(layerIds, additive)
+	fun deselectLayers(layerIds: Collection<String>) = sceneHierarchy.deselectLayers(layerIds)
+	fun beginClipMaskPick(sourceDrawableId: String) = sceneHierarchy.beginClipMaskPick(sourceDrawableId)
+	internal fun tryApplyClipMaskPick(layerId: String): Boolean = sceneHierarchy.tryApplyClipMaskPick(layerId)
+	fun selectLayerRange(orderedLayerIds: List<String>, clickedId: String) = sceneHierarchy.selectLayerRange(orderedLayerIds, clickedId)
+	fun toggleLayerSelection(layerId: String) = sceneHierarchy.toggleLayerSelection(layerId)
+	private fun selectOnCanvas(workspaceId: String, canvasId: String, mode: CanvasMode, layerId: String?) =
+		sceneHierarchy.selectOnCanvas(workspaceId, canvasId, mode, layerId)
+	fun selectDeformer(deformerId: String?) = sceneHierarchy.selectDeformer(deformerId)
 	fun setAutoDetectMeshSplitsOnImport(enabled: Boolean) = setPromptEnabled(AppPrompt.MESH_SPLITS_ON_IMPORT, enabled)
-
-	fun setHoveredItem(layerId: String?, deformerId: String?) {
-		val changed = liveHoverChannel.update(layerId, deformerId)
-		if (compositorActiveCheck()) {
-			if (changed) io.github.psd2live.render.SkiaGpu.requestAllRedraws()
-			val current = _state.value
-			if (current.hoveredLayerId != null || current.hoveredDeformerId != null) {
-				updateState {
-					if (it.hoveredLayerId == null && it.hoveredDeformerId == null) it
-					else it.copy(hoveredLayerId = null, hoveredDeformerId = null)
-				}
-			}
-			return
-		}
-		updateState {
-			if (it.hoveredLayerId == layerId && it.hoveredDeformerId == deformerId) it
-			else it.copy(hoveredLayerId = layerId, hoveredDeformerId = deformerId)
-		}
-	}
-
-	fun setDeformerVisibility(deformerId: String, visible: Boolean) =
-		editCanvasVisibility(io.github.psd2live.application.CanvasVisibilityIntent.Deformers(mapOf(deformerId to visible)))
-
-	fun toggleLayerVisibility(layerId: String) {
-		val current = _state.value.isLayerVisible(layerId)
-		setLayerVisibility(layerId, !current)
-	}
-
-	fun setLayerVisibility(layerId: String, visible: Boolean) =
-		editCanvasVisibility(io.github.psd2live.application.CanvasVisibilityIntent.Layers(mapOf(layerId to visible)))
-
-	fun setAllLayersVisibility(visible: Boolean) {
-		if (_state.value.analysis == null) return
-		editCanvasVisibility(io.github.psd2live.application.CanvasVisibilityIntent.AllLayers(visible))
-	}
-
-	fun invertLayerVisibility() {
-		if (_state.value.analysis == null) return
-		editCanvasVisibility(io.github.psd2live.application.CanvasVisibilityIntent.InvertLayers)
-	}
-
-	fun isolateLayer(layerId: String) {
-		if (_state.value.analysis == null) return
-		editCanvasVisibility(io.github.psd2live.application.CanvasVisibilityIntent.ToggleSolo(layerId))
-	}
-
-	/** The focused canvas session's visibility goes through the same processor and CAS as canvas_visibility. */
-	private fun editCanvasVisibility(intent: io.github.psd2live.application.CanvasVisibilityIntent) {
-		val current = _state.value
-		val address = io.github.psd2live.application.CanvasAddress(current.activeWorkspace.id, current.activeCanvas.id,
-			current.activeCanvas.mode.canvasViewMode())
-		val port: io.github.psd2live.application.WorkspaceCanvasVisibilityPort? = workspaceBackend
-		val state = currentWorkspaceState()
-		if (port != null && state != null) {
-			try { port.editCanvasVisibility(state, address, intent) }
-			catch (failure: Exception) { setErrorMessage(failure.message) }
-			return
-		}
-		// Without a loaded workspace there is no CAS; the same processor edits this session directly.
-		val scope = current.previewModel?.let { io.github.psd2live.application.CanvasVisibilityScope.of(it) }
-		val next = try {
-			io.github.psd2live.application.CanvasVisibilityProcessor.apply(CanvasPresentation.capture(current).canvasVisibility(), intent, scope)
-		} catch (failure: IllegalArgumentException) { setErrorMessage(failure.message); return }
-		updateState {
-			it.copy(layerVisibility = next.layers, deformerVisibility = next.deformers, isolatedLayerId = next.isolatedLayerId,
-				isolationSnapshot = next.isolationSnapshot, statusText = tr("status.visibilityChanged"))
-		}
-	}
-
-	/**
-	 * Layers a command just created become visible on the edit canvas that asked for them, through the same
-	 * auxiliary CAS as the eye, on the state that command committed. A newer edit or a closed canvas skips it.
-	 * Returns the state to continue from, since a reveal publishes a new one.
-	 */
-	private fun revealCanvasLayers(state: String?, workspaceId: String, canvasId: String, layerIds: Collection<String>): String? {
-		val port: io.github.psd2live.application.WorkspaceCanvasVisibilityPort = workspaceBackend ?: return state
-		if (state == null || layerIds.isEmpty()) return state
-		val address = io.github.psd2live.application.CanvasAddress(workspaceId, canvasId, CanvasMode.EDIT.canvasViewMode())
-		return try { port.editCanvasVisibility(state, address, io.github.psd2live.application.CanvasVisibilityIntent.Layers(layerIds.associateWith { true })).state }
-		catch (_: IllegalStateException) { state } catch (_: IllegalArgumentException) { state }
-	}
-
-	/** Projects a committed canvas record into its own session; other canvases and the document stay as they are. */
-	internal fun applyCanvasVisibility(expected: PSD2LiveState, address: io.github.psd2live.application.CanvasAddress,
-	                                   value: io.github.psd2live.application.CanvasVisibility, changed: Boolean) = synchronized(stateLock) {
-		val current = _state.value
-		check(current.projectId == expected.projectId && current.projectOpenGeneration == expected.projectOpenGeneration) {
-			"Workspace changed while canvas visibility was being prepared"
-		}
-		val mode = if (address.mode == io.github.psd2live.application.CanvasViewMode.EDIT) CanvasMode.EDIT else CanvasMode.PREVIEW
-		updateCanvasPresentation(address.workspaceId, address.canvasId, mode) {
-			it.copy(layerVisibility = value.layers, deformerVisibility = value.deformers,
-				isolatedLayerId = value.isolatedLayerId, isolationSnapshot = value.isolationSnapshot)
-		}
-		if (changed) updateState {
-			it.copy(statusText = tr("status.visibilityChanged"), projectDirty = it.projectDirty || it.analysis != null,
-				projectEditVersion = it.projectEditVersion + 1, projectAuxiliaryVersion = it.projectAuxiliaryVersion + 1)
-		}
-	}
-
-	fun deleteLayer(layerId: String) {
-		if (workspaceBackend != null) {
-            val port: io.github.psd2live.application.WorkspaceSourcePort = requireNotNull(workspaceBackend)
-            runWorkspaceCommand { state -> port.deleteLayer(layerId, state) }
-            return
-        }
-		val analysis = _state.value.analysis
-		val layerName = analysis?.layers?.firstOrNull { it.source.id.raw == layerId }?.source?.name ?: layerId
-		updateState { current ->
-			current.copy(
-				deletedLayerIds = current.deletedLayerIds + layerId,
-				selectedLayerId = if (current.selectedLayerId == layerId) null else current.selectedLayerId,
-				statusText = tr("status.layerDeleted", layerName),
-			)
-		}
-		schedulePreviewRebuild()
-	    editorChanged()
-	}
-
-	fun restoreAllDeletedLayers() {
-		if (workspaceBackend != null) {
-            val port: io.github.psd2live.application.WorkspaceSourcePort = requireNotNull(workspaceBackend)
-            runWorkspaceCommand { state -> port.restoreDeletedLayers(null, state) }
-            return
-        }
-		updateState { current ->
-			current.copy(
-				deletedLayerIds = emptySet(),
-				statusText = tr("status.allLayersRestored"),
-			)
-		}
-		schedulePreviewRebuild()
-	    editorChanged()
-	}
+	fun setHoveredItem(layerId: String?, deformerId: String?) = sceneHierarchy.setHoveredItem(layerId, deformerId)
+	fun setDeformerVisibility(deformerId: String, visible: Boolean) = sceneHierarchy.setDeformerVisibility(deformerId, visible)
+	fun toggleLayerVisibility(layerId: String) = sceneHierarchy.toggleLayerVisibility(layerId)
+	fun setLayerVisibility(layerId: String, visible: Boolean) = sceneHierarchy.setLayerVisibility(layerId, visible)
+	fun setAllLayersVisibility(visible: Boolean) = sceneHierarchy.setAllLayersVisibility(visible)
+	fun invertLayerVisibility() = sceneHierarchy.invertLayerVisibility()
+	fun isolateLayer(layerId: String) = sceneHierarchy.isolateLayer(layerId)
+	private fun editCanvasVisibility(intent: io.github.psd2live.application.CanvasVisibilityIntent) = sceneHierarchy.editCanvasVisibility(intent)
+	private fun revealCanvasLayers(state: String?, workspaceId: String, canvasId: String, layerIds: Collection<String>): String? =
+		sceneHierarchy.revealCanvasLayers(state, workspaceId, canvasId, layerIds)
+	internal fun applyCanvasVisibility(
+		expected: PSD2LiveState,
+		address: io.github.psd2live.application.CanvasAddress,
+		value: io.github.psd2live.application.CanvasVisibility,
+		changed: Boolean,
+	) = sceneHierarchy.applyCanvasVisibility(expected, address, value, changed)
+	fun deleteLayer(layerId: String) = sceneHierarchy.deleteLayer(layerId)
 
     private fun meshSettingFields(settings: MeshSettings) = kotlinx.serialization.json.buildJsonObject {
         put("outerMargin", settings.outerMargin); put("edgeMode", settings.edgeMode.name); put("edgeWidth", settings.edgeWidth)
         put("maxEdgeDistance", settings.maxEdgeDistance); put("interiorDensity", settings.interiorDensity)
         put("fillAlgorithm", settings.fillAlgorithm.name); put("suppressBoundaryDiagonals", settings.suppressBoundaryDiagonals)
-        put("fillParameters", io.github.psd2live.document.WorkspaceSettingsCodec.encodeFillParameters(settings.fillParameters))
+        put("fillParameters", io.github.psd2live.document.settings.WorkspaceSettingsCodec.encodeFillParameters(settings.fillParameters))
         put("wrap", settings.wrap)
         settings.alphaCoverage?.let { put("alphaCoverage", it) }
         settings.alphaThreshold?.let { put("alphaThreshold", it) }
     }
 
-    private fun runWorkspaceCommand(after: suspend () -> Unit = {}, onFinished: () -> Unit = {}, action: suspend (String) -> WorkspaceMutationResult) {
+    internal fun runWorkspaceCommand(after: suspend () -> Unit = {}, onFinished: () -> Unit = {}, action: suspend (String) -> WorkspaceMutationResult) {
         // The command would act on a state the running edit is about to replace; say so rather than drop it.
         if (_state.value.workspaceEditBusy) { onFinished(); setErrorMessage(tr("error.workspaceCommandBusy")); return }
         flushEditorFields()
@@ -8072,33 +4863,9 @@ class PSD2LiveViewModel : AutoCloseable {
     }
 	/** A hierarchy drag commits one structure journal edit; old v1 parentOverrides are never rewritten. */
     internal data class SkeletonReparent(val child: String, val parent: String?, val state: String)
-    internal var pendingSkeletonReparent by mutableStateOf<SkeletonReparent?>(null)
-        private set
-
-    internal fun resolveSkeletonReparent(apply: Boolean) {
-        val change = pendingSkeletonReparent ?: return
-        pendingSkeletonReparent = null
-        if (apply && change.state == currentWorkspaceState()) commitReparent(change.child, change.parent)
-    }
-
-    fun reparentItem(childId: String, newParentId: String?) {
-        val rig = _state.value.previewModel?.rig ?: return
-        if (rig.skeletonBinding?.meshes?.containsKey(childId) == true ||
-            rig.skeletonBinding?.bones?.any { it.deformer?.raw == childId } == true) {
-            pendingSkeletonReparent = SkeletonReparent(childId, newParentId, currentWorkspaceState() ?: return)
-        } else commitReparent(childId, newParentId)
-    }
-
-	private fun commitReparent(childId: String, newParentId: String?) {
-		val puppet = _state.value.previewModel?.rig?.puppet ?: return
-		val edit = try { io.github.psd2live.application.WorkspaceHierarchyEdits.reparent(puppet, childId, newParentId) }
-			catch (failure: IllegalArgumentException) { setErrorMessage(failure.message); return }
-		if (edit == null) return
-		val port: io.github.psd2live.application.WorkspaceRigPort = workspaceBackend ?: return
-		runWorkspaceCommand(after = { updateState { it.copy(statusText = tr("status.hierarchyUpdated")) } }) { state ->
-			port.authorRig(state, io.github.psd2live.application.WorkspaceHierarchyEdits.journal(edit), MutationAuthor.USER)
-		}
-	}
+    internal val pendingSkeletonReparent: SkeletonReparent? get() = sceneHierarchy.pendingSkeletonReparent
+    internal fun resolveSkeletonReparent(apply: Boolean) = sceneHierarchy.resolveSkeletonReparent(apply)
+    fun reparentItem(childId: String, newParentId: String?) = sceneHierarchy.reparentItem(childId, newParentId)
 
 	/** Where system files dragged over the window would land: the panels under the pointer register their zones. */
 	val fileDrops = FileDropRouter(fallback = { carried ->
@@ -8148,8 +4915,8 @@ class PSD2LiveViewModel : AutoCloseable {
 			}
 			is FileDropIntent.ReplaceImage -> if (material != null) replaceLayerWithMaterial(intent.layerId, material.id) else carried.rasters.firstOrNull()?.let { file ->
 				val options = _state.value.textureWorkspace
-				queueTextureEdits(listOf(io.github.psd2live.application.WorkspaceTextureEdit.ReplaceImage(intent.layerId,
-					io.github.psd2live.application.WorkspaceTextureImage.File(file.toPath().toAbsolutePath()), options.replaceFit, options.replaceRebuildMesh)))
+				atlasWorkspace.queueTextureEdits(listOf(io.github.psd2live.application.atlas.WorkspaceTextureEdit.ReplaceImage(intent.layerId,
+					io.github.psd2live.application.atlas.WorkspaceTextureImage.File(file.toPath().toAbsolutePath()), options.replaceFit, options.replaceRebuildMesh)))
 			}
 			is FileDropIntent.Refuse -> Unit
 		}
@@ -8168,7 +4935,7 @@ class PSD2LiveViewModel : AutoCloseable {
 				}
 			}
 			is io.github.psd2live.ui.utils.DesktopDropTarget.DroppedAction.OpenCmo3 ->
-				importCmo3(action.file.toPath(), io.github.psd2live.core.Cmo3ImportMode.NEW)
+				importCmo3(action.file.toPath(), io.github.psd2live.core.import.Cmo3ImportMode.NEW)
 			is io.github.psd2live.ui.utils.DesktopDropTarget.DroppedAction.SetOutputDir -> {
 				setOutputPath(action.dir.absolutePath)
 				setStatusText(tr("status.outputDirSet", action.dir.name))
@@ -8228,7 +4995,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	/** A material carried by the pointer from the materials panel, at [position] in root coordinates. */
 	data class MaterialDrag(val id: String, val label: String, val position: androidx.compose.ui.geometry.Offset)
 
-    private val materials by lazy {
+    internal val materials by lazy {
         MaterialController({ _state.value }, { workspaceBackend }, { editorSessions.anyOpen },
             { finished, action -> runWorkspaceCommand(onFinished = finished, action = action) }, ::setStatusText,
             { selectReference(it) }, ::toggleLayerVisibility, ::deleteLayer, fileDrops, ::perform)
@@ -8246,7 +5013,15 @@ class PSD2LiveViewModel : AutoCloseable {
 		updateCanvasPresentation(workspaceId, canvasId, CanvasMode.EDIT) {
 			it.copy(selectedReferenceId = id, selectedLayerId = null, selectedLayerIds = emptySet(), selectedDeformerId = null)
 		}
-		selectionAnchorId = null
+		sceneHierarchy.clearSelectionAnchor()
+	}
+
+	/** Computes a live [AssetReferenceGraph] from the authoritative document and evaluated preview model. */
+	internal fun assetReferenceGraph(state: PSD2LiveState = _state.value): io.github.psd2live.application.asset.AssetReferenceGraph? {
+		val doc = (workspaceBackend as? DesktopWorkspace)?.host?.runtime?.state?.value?.capture?.document
+			?: state.analysis?.source?.let { WorkspaceStateCodec.document(state) }
+			?: return null
+		return io.github.psd2live.application.asset.AssetReferenceGraph.build(doc, state.previewModel)
 	}
 
 	fun setLayoutReference(materialId: String?, opacity: Float? = null, removing: String? = null, under: Boolean = false) = materials.setLayoutReference(materialId, opacity, removing, under)
@@ -8293,7 +5068,7 @@ class PSD2LiveViewModel : AutoCloseable {
 
 	fun renameMaterial(id: String, name: String) = materials.renameMaterial(id, name)
 
-	fun deleteMaterials(ids: Collection<String>) = materials.deleteMaterials(ids)
+	fun deleteMaterials(ids: Collection<String>, cascade: Boolean = false) = materials.deleteMaterials(ids, cascade)
 
 	fun tagMaterials(ids: Collection<String>, set: Set<String>) = materials.tagMaterials(ids, set)
 
@@ -8341,83 +5116,14 @@ class PSD2LiveViewModel : AutoCloseable {
 		updateState { it.copy(svgSplitRequest = null) }
 	}
 
-	/** Opens the unified Texture Upscaling / Asset Bridge workspace tab prefilled with [enhanceScope]. */
+	fun makeAssetUnique(layerIds: Collection<String>) = assetLibrary.makeAssetUnique(layerIds)
+	fun purgeUnusedAssets() = materials.purgeUnusedAssets()
 	fun openTextureEnhance(
 		enhanceScope: io.github.psd2live.application.assetbridge.EnhanceScope =
 			io.github.psd2live.application.assetbridge.EnhanceScope.AllBitmapLayers,
-	) {
-		val current = _state.value
-		val (layoutState, extraTags) = TextureEnhanceController.layoutStateFromUi(current) ?: return
-		val curUi = textureEnhance.uiState.value
-		if (!curUi.runtimeInstalling && curUi.stage != TextureEnhanceStage.RUNNING) {
-			textureEnhance.openSession(layoutState, extraTags, enhanceScope)
-		}
-		showPage(AppPage.TEXTURE_ENHANCE, TEXTURE_ENHANCE_CONTENT)
-	}
-
-	/** Cancels any running enhancement/install and closes the Texture Upscaling tab. */
-	fun dismissTextureEnhance() {
-		textureEnhance.cancelRun()
-		textureEnhance.cancelInstall()
-		closePage(AppPage.TEXTURE_ENHANCE)
-		updateState { it.copy(focusCanvasRequest = it.focusCanvasRequest + 1) }
-	}
-
-	/** Commits approved enhanced textures in one atomic undoable workspace batch. */
-	fun applyTextureEnhance(onDone: (Result<Unit>) -> Unit = {}) {
-		scope.launch {
-			val backend = workspaceBackend
-			if (backend == null) {
-				onDone(Result.failure(IllegalStateException("Project workspace unavailable")))
-				return@launch
-			}
-			_state.first { !it.workspaceEditBusy && !it.editorDraftBusy && !it.canvasEditBusy }
-			updateState { it.copy(canvasEditBusy = true) }
-			try {
-				val view = backend.captureTextures()
-				val port: io.github.psd2live.application.WorkspaceDocumentPort = backend
-				val count = textureEnhance.uiState.value.approvedResults.size
-				val summary = tr("enhance.commit.summary", count)
-				val result = withContext(
-					Dispatchers.Default + io.github.psd2live.application.WorkspaceExecution(
-						view.projectId,
-						view.state,
-						MutationAuthor.USER,
-					),
-				) {
-					textureEnhance.commitApproved(
-						documentPort = port,
-						documentState = view.state,
-						summary = summary,
-						fit = _state.value.textureWorkspace.replaceFit,
-						author = MutationAuthor.USER,
-					)
-				}
-				result.fold(
-					onSuccess = {
-						updateTextureWorkspace { it.copy(revision = it.revision + 1) }
-						closePage(AppPage.TEXTURE_ENHANCE)
-						updateState {
-							it.copy(
-								statusText = summary,
-								focusCanvasRequest = it.focusCanvasRequest + 1,
-							)
-						}
-						onDone(Result.success(Unit))
-					},
-					onFailure = { err ->
-						onDone(Result.failure(err))
-					},
-				)
-			} catch (cancel: kotlinx.coroutines.CancellationException) {
-				throw cancel
-			} catch (e: Exception) {
-				onDone(Result.failure(e))
-			} finally {
-				updateState { it.copy(canvasEditBusy = false) }
-			}
-		}
-	}
+	) = assetLibrary.openTextureEnhance(enhanceScope)
+	fun dismissTextureEnhance() = assetLibrary.dismissTextureEnhance()
+	fun applyTextureEnhance(onDone: (Result<Unit>) -> Unit = {}) = assetLibrary.applyTextureEnhance(onDone)
 
 	fun placeMaterial(id: String, x: Float? = null, y: Float? = null, reference: Boolean? = null) = materials.placeMaterial(id, x, y, reference)
 
@@ -8437,384 +5143,63 @@ class PSD2LiveViewModel : AutoCloseable {
 
 	fun unlinkMaterials(layerIds: Collection<String>) = materials.unlinkMaterials(layerIds)
 
-	fun adoptLayerMaterials() = materials.adoptLayerMaterials()
+	fun adoptLayerAssets() = materials.adoptLayerAssets()
 
 	fun generateLayout(refresh: Boolean = true) = materials.generateLayout(refresh)
 
-	private fun strings(values: Collection<String>) = kotlinx.serialization.json.JsonArray(values.map { kotlinx.serialization.json.JsonPrimitive(it) })
+	internal fun strings(values: Collection<String>) = kotlinx.serialization.json.JsonArray(values.map { kotlinx.serialization.json.JsonPrimitive(it) })
 
-	/** A new empty project to place materials on before generating; the Layout workspace shows it. */
-	fun createLayoutProject(width: Int, height: Int) {
-		val workspace = workspaceBackend ?: return
-		withSavedChanges {
-			scope.launch {
-				try {
-					workspace.createLayoutProject(width, height, discardUnsaved = true)
-					leaveStartPage()
-					openWorkspacePreset(WorkspacePreset.LAYOUT)
-				} catch (failure: Exception) {
-					if (failure is kotlinx.coroutines.CancellationException) throw failure
-					setErrorMessage(failure.message)
-				}
-			}
-		}
-	}
-
-	/** Writes material folder [folderId] to [path] as a PSD. */
-	fun exportMaterialFolder(folderId: String, path: java.nio.file.Path) {
-		val queries = (workspaceBackend as? io.github.psd2live.application.WorkspaceReadPort)?.captureQueries() ?: return
-		val layout = queries.layoutState() ?: return
-		scope.launch {
-			try {
-				val (bytes, count) = kotlinx.coroutines.withContext(Dispatchers.Default) { io.github.psd2live.application.WorkspaceMaterialQueries.psd(layout, folderId) }
-				kotlinx.coroutines.withContext(Dispatchers.IO) { java.nio.file.Files.write(path, bytes) }
-				setStatusText(tr("materials.exported", count, path.fileName.toString()))
-			} catch (failure: Exception) {
-				if (failure is kotlinx.coroutines.CancellationException) throw failure
-				setErrorMessage(failure.message)
-			}
-		}
-	}
-
-	/** Sets, adds or removes semantic tags on [layerIds]: the same `layer_tag` edit MCP makes. */
-	fun tagLayers(layerIds: List<String>, set: Set<String>? = null, add: Set<String> = emptySet(), remove: Set<String> = emptySet()) {
-		if (layerIds.isEmpty() || (set == null && add.isEmpty() && remove.isEmpty())) return
-		val workspace = workspaceBackend?.takeUnless { editorSessions.anyOpen } ?: return
-		val port: io.github.psd2live.application.WorkspaceDocumentPort = workspace
-		fun strings(values: Collection<String>) = kotlinx.serialization.json.JsonArray(values.map { kotlinx.serialization.json.JsonPrimitive(it) })
-		runWorkspaceCommand { state -> port.applyDocumentEdits(state, tr("layers.tags.summary", layerIds.size), listOf(
-			io.github.psd2live.application.WorkspaceDocumentOperation(io.github.psd2live.application.WorkspaceLayoutEdits.TAG,
-				kotlinx.serialization.json.buildJsonObject {
-					put("layer_ids", strings(layerIds))
-					if (set != null) put("set", strings(set))
-					if (add.isNotEmpty()) put("add", strings(add))
-					if (remove.isNotEmpty()) put("remove", strings(remove))
-				})), MutationAuthor.USER) }
-	}
-
-	/**
-	 * The selected layers the stack can move and that can be kept as reference: every layer before the first
-	 * generation, the layers placed since, the reference layers.
-	 */
-	fun reorderableSelection(state: PSD2LiveState = _state.value): List<String> {
-		val generation = state.layout.generation
-		return (listOfNotNull(state.selectedLayerId) + state.selectedLayerIds).distinct()
-			.filter { !generation.generated || it in generation.pendingLayerIds || it in state.layout.referenceLayerIds }
-	}
-
-	/**
-	 * The complete selection when every member can change reference type, otherwise none.
-     * A generated source layer must not silently disappear from a mixed conversion.
-	 */
-	fun referenceSelection(state: PSD2LiveState = _state.value): List<String> {
-		val conversion = state.referenceSelectionConversion()
-		return if (conversion.enabled) conversion.layerIds else emptyList()
-	}
-
-	/** Keeps [layerIds] as reference layers or gives them back to the model (`layer_mark_reference`). */
-	fun markLayersReference(layerIds: Collection<String>, reference: Boolean) {
-		if (layerIds.isEmpty()) return
-		layoutEdit(tr(if (reference) "layers.reference.marked" else "layers.reference.unmarked", layerIds.size),
-			io.github.psd2live.application.WorkspaceLayoutEdits.MARK_REFERENCE,
-			kotlinx.serialization.json.buildJsonObject { put("layer_ids", strings(layerIds)); put("reference", reference) })
-	}
-
-	/**
-	 * Toggles the selected layers between reference and model: all of them back to the model when every one is a
-	 * reference, else all of them to reference. False when any member cannot change.
-	 */
-	fun toggleSelectedLayersReference(): Boolean {
-		val conversion = _state.value.referenceSelectionConversion()
-		if (!conversion.enabled) return false
-		markLayersReference(conversion.layerIds, conversion.toReference)
-		return true
-	}
-
-	/** Moves the selected layers in the stack ([to]: front, forward, backward, back) with `layer_reorder`; false when none can move. */
-	fun reorderSelectedLayers(to: String): Boolean {
-		val ids = reorderableSelection()
-		if (ids.isEmpty()) return false
-		layoutEdit(tr("layers.reorder.summary", ids.size), io.github.psd2live.application.WorkspaceLayoutEdits.REORDER,
-			kotlinx.serialization.json.buildJsonObject { put("layer_ids", strings(ids)); put("to", to) })
-		return true
-	}
-
-	/** A layer's variant (none, toggle, switch): the same `layer_set_variant` edit MCP makes. */
-	fun setLayerVariant(layerId: String, variant: io.github.psd2live.core.LayerVariant) {
-		val workspace = workspaceBackend?.takeUnless { editorSessions.anyOpen } ?: return
-		val port: io.github.psd2live.application.WorkspaceDocumentPort = workspace
-		runWorkspaceCommand { state -> port.applyDocumentEdits(state, tr("layers.variant.summary"), listOf(
-			io.github.psd2live.application.WorkspaceDocumentOperation(io.github.psd2live.application.WorkspaceLayoutEdits.VARIANT,
-				kotlinx.serialization.json.buildJsonObject {
-					put("layer_id", layerId)
-					put("variant", when (variant.type) { LayerType.PRESET -> "none"; LayerType.TOGGLE -> "toggle"; LayerType.SWITCH -> "switch" })
-					if (variant.type != LayerType.PRESET) { put("parameter", variant.parameter); put("switch_id", variant.switchId) }
-				})), MutationAuthor.USER) }
-	}
-
-	/** Rebuilds [layerId]'s meshes from its current pixels, migrating their bindings (`layer_mesh_rebuild`). */
-	fun rebuildLayerMesh(layerId: String) {
-		val workspace = workspaceBackend?.takeUnless { editorSessions.anyOpen } ?: return
-		val port: io.github.psd2live.application.WorkspaceDocumentPort = workspace
-		val name = _state.value.analysis?.source?.layers?.firstOrNull { it.id.raw == layerId }?.name ?: layerId
-		runWorkspaceCommand { state -> port.applyDocumentEdits(state, tr("mesh.rebuild.summary", name), listOf(
-			io.github.psd2live.application.WorkspaceDocumentOperation(io.github.psd2live.application.WorkspaceRasterEdits.REBUILD_MESH,
-				kotlinx.serialization.json.buildJsonObject { put("layer_id", layerId) })), MutationAuthor.USER) }
-	}
-
-	/** Commits an ArtMesh Bezier split session into multiple ArtMeshes in one atomic history step. */
+	fun createLayoutProject(width: Int, height: Int) = assetLibrary.createLayoutProject(width, height)
+	fun exportMaterialFolder(folderId: String, path: java.nio.file.Path) = assetLibrary.exportMaterialFolder(folderId, path)
+	fun tagLayers(layerIds: List<String>, set: Set<String>? = null, add: Set<String> = emptySet(), remove: Set<String> = emptySet()) =
+		assetLibrary.tagLayers(layerIds, set, add, remove)
+	fun reorderableSelection(state: PSD2LiveState = _state.value): List<String> = assetLibrary.reorderableSelection(state)
+	fun referenceSelection(state: PSD2LiveState = _state.value): List<String> = assetLibrary.referenceSelection(state)
+	fun markLayersReference(layerIds: Collection<String>, reference: Boolean) = assetLibrary.markLayersReference(layerIds, reference)
+	fun toggleSelectedLayersReference(): Boolean = assetLibrary.toggleSelectedLayersReference()
+	fun reorderSelectedLayers(to: String): Boolean = assetLibrary.reorderSelectedLayers(to)
+	fun setLayerVariant(layerId: String, variant: io.github.psd2live.core.LayerVariant) = assetLibrary.setLayerVariant(layerId, variant)
+	fun rebuildLayerMesh(layerId: String) = assetLibrary.rebuildLayerMesh(layerId)
 	fun commitArtMeshSplit(
 		layerId: String,
 		curves: List<io.github.psd2live.core.SplitCutCurve>,
 		names: List<String>,
 		rebuildMode: io.github.psd2live.core.SplitMeshRebuildMode,
 		onCommitted: () -> Unit = {},
-	) {
-		val workspace = workspaceBackend?.takeUnless { editorSessions.anyOpen } ?: return
-		val port: io.github.psd2live.application.WorkspaceDocumentPort = workspace
-		val layerName = _state.value.analysis?.source?.layers?.firstOrNull { it.id.raw == layerId }?.name ?: layerId
-		val req = kotlinx.serialization.json.buildJsonObject {
-			put("layer_id", kotlinx.serialization.json.JsonPrimitive(layerId))
-			put("curves", kotlinx.serialization.json.JsonArray(curves.map { it.toJson() }))
-			put("names", kotlinx.serialization.json.JsonArray(names.map { kotlinx.serialization.json.JsonPrimitive(it) }))
-			put("rebuild_mode", kotlinx.serialization.json.JsonPrimitive(rebuildMode.jsonName))
-		}
-		runWorkspaceCommand(after = { onCommitted() }) { state ->
-			port.applyDocumentEdits(
-				state,
-				tr("editor.split.commitSummary", layerName, names.size),
-				listOf(io.github.psd2live.application.WorkspaceDocumentOperation("source_split_curves", req)),
-				MutationAuthor.USER,
-			)
-		}
-	}
+	) = assetLibrary.commitArtMeshSplit(layerId, curves, names, rebuildMode, onCommitted)
 
-	fun setLayerDrawOrder(targetId: String, order: Float) {
-		changeLayerDrawOrder(targetId, order)
-	}
+	// ---- Draw order, hit areas, colliders, dynamic surfaces & classification ([SceneHierarchyController]) ----
 
-	fun resetLayerDrawOrder(targetId: String) {
-		changeLayerDrawOrder(targetId, null)
-	}
-
-    private fun changeLayerDrawOrder(targetId: String, order: Float?) {
-        val request = io.github.psd2live.application.WorkspaceDrawOrderEdits.request(targetId, order)
-        workspaceBackend?.takeUnless { editorSessions.anyOpen }?.let { workspace ->
-            val port: io.github.psd2live.application.WorkspaceDocumentPort = workspace
-            runWorkspaceCommand { state -> port.applyDocumentEdits(state, "Updated drawing order", listOf(
-                io.github.psd2live.application.WorkspaceDocumentOperation(io.github.psd2live.application.WorkspaceDrawOrderEdits.OP, request)), MutationAuthor.USER) }
-            return
-        }
-        val current = _state.value
-        val model = current.previewModel ?: return
-        val candidate = try { io.github.psd2live.application.WorkspaceDrawOrderEdits.apply(WorkspaceStateCodec.document(current), model, request) }
-            catch (failure: Exception) { setErrorMessage(failure.message ?: "Invalid drawing order"); return }
-        val orders = candidate.settings.getValue("drawOrderOverrides").jsonObject.mapValues { it.value.jsonPrimitive.float }
-        if (orders == current.drawOrderOverrides) return
-        updateState { it.copy(drawOrderOverrides = orders, projectDirty = true) }
-        editorChanged("Updated drawing order")
-    }
-
-    /** Hit area edits from the inspector and the hierarchy menu: the document operations MCP's hit_area_* run. */
-    private fun editHitAreas(operations: List<io.github.psd2live.application.WorkspaceDocumentOperation>) {
-        if (operations.isEmpty()) return
-        workspaceBackend?.takeUnless { editorSessions.anyOpen }?.let { workspace ->
-            val port: io.github.psd2live.application.WorkspaceDocumentPort = workspace
-            runWorkspaceCommand { state -> port.applyDocumentEdits(state, "Updated hit areas", operations, MutationAuthor.USER) }
-            return
-        }
-        val current = _state.value
-        val model = current.previewModel ?: return
-        val candidate = try {
-            operations.fold(WorkspaceStateCodec.document(current)) { document, operation ->
-                io.github.psd2live.application.WorkspaceHitAreaEdits.apply(operation, document, model)
-            }
-        } catch (failure: Exception) { setErrorMessage(failure.message ?: "Invalid hit area"); return }
-        if (candidate.rigEdits.hitAreas == current.rigEdits.hitAreas) return
-        updateState { it.copy(rigEdits = it.rigEdits.copy(hitAreas = candidate.rigEdits.hitAreas), projectDirty = true) }
-        editorChanged("Updated hit areas")
-    }
-
-    private fun hitAreaOperation(operation: String, request: kotlinx.serialization.json.JsonObject) =
-        io.github.psd2live.application.WorkspaceDocumentOperation(operation, request)
-
-    /** [meshId] in hit area [areaId] alone, or in none: the inspector's choice. */
-    fun assignMeshHitArea(meshId: String, areaId: String?) {
-        val edits = io.github.psd2live.application.WorkspaceHitAreaEdits
-        editHitAreas(_state.value.rigEdits.hitAreas.mapNotNull { area ->
-            val member = meshId in area.meshes
-            when {
-                area.id == areaId && !member -> hitAreaOperation(edits.PUT, edits.put(area.id, meshes = area.meshes + meshId))
-                area.id != areaId && member && area.meshes.size == 1 -> hitAreaOperation(edits.DELETE, edits.delete(area.id))
-                area.id != areaId && member -> hitAreaOperation(edits.PUT, edits.put(area.id, meshes = area.meshes - meshId))
-                else -> null
-            }
-        })
-    }
-
-    /** Adds [meshId] to hit area [areaId], or takes it out: a hierarchy menu row. An area left without meshes is deleted. */
-    fun toggleMeshHitArea(meshId: String, areaId: String) {
-        val edits = io.github.psd2live.application.WorkspaceHitAreaEdits
-        val area = _state.value.rigEdits.hitAreas.firstOrNull { it.id == areaId } ?: return
-        editHitAreas(listOf(when {
-            meshId !in area.meshes -> hitAreaOperation(edits.PUT, edits.put(area.id, meshes = area.meshes + meshId))
-            area.meshes.size == 1 -> hitAreaOperation(edits.DELETE, edits.delete(area.id))
-            else -> hitAreaOperation(edits.PUT, edits.put(area.id, meshes = area.meshes - meshId))
-        }))
-    }
-
-    /** A new hit area of [meshIds], after the existing ones, under the next free `HitArea<n>` ID. */
-    fun createHitArea(meshIds: List<String>) {
-        if (meshIds.isEmpty()) return
-        val edits = io.github.psd2live.application.WorkspaceHitAreaEdits
-        editHitAreas(listOf(hitAreaOperation(edits.PUT, edits.put(io.github.psd2live.core.RigHitAreas.nextId(_state.value.rigEdits.hitAreas), meshes = meshIds))))
-    }
-
-    fun renameHitArea(id: String, name: String) {
-        val trimmed = name.trim()
-        val area = _state.value.rigEdits.hitAreas.firstOrNull { it.id == id } ?: return
-        if (trimmed.isEmpty() || trimmed == area.name) return
-        val edits = io.github.psd2live.application.WorkspaceHitAreaEdits
-        editHitAreas(listOf(hitAreaOperation(edits.PUT, edits.put(id, name = trimmed))))
-    }
-
-    fun changeHitAreaId(id: String, newId: String) {
-        val trimmed = newId.trim()
-        if (trimmed == id || _state.value.rigEdits.hitAreas.none { it.id == id }) return
-        if (!io.github.psd2live.core.RigHitAreas.ID.matches(trimmed)) { setErrorMessage(tr("hitArea.invalidId")); return }
-        val edits = io.github.psd2live.application.WorkspaceHitAreaEdits
-        editHitAreas(listOf(hitAreaOperation(edits.PUT, edits.put(id, newId = trimmed))))
-    }
-
-    fun deleteHitArea(id: String) {
-        val edits = io.github.psd2live.application.WorkspaceHitAreaEdits
-        editHitAreas(listOf(hitAreaOperation(edits.DELETE, edits.delete(id))))
-    }
-
-    /** Head and Body as the generated rig suggests them. */
-    fun presetHitAreas() {
-        val edits = io.github.psd2live.application.WorkspaceHitAreaEdits
-        editHitAreas(listOf(hitAreaOperation(edits.PRESET, kotlinx.serialization.json.JsonObject(emptyMap()))))
-    }
-
-    /** Sets or clears [meshId]'s touch policy override (`0=PASSTHROUGH`, `1=INTERACTIVE`, `2=OCCLUDER`, null=auto). */
-    fun setMeshTouchPolicy(meshId: String, policy: Int?) {
-        val current = _state.value.rigEdits.touchPolicies
-        val next = if (policy == null) current - meshId else current + (meshId to policy)
-        if (next == current) return
-        updateState { it.copy(rigEdits = it.rigEdits.copy(touchPolicies = next), projectDirty = true) }
-        editorChanged("Updated touch policy")
-    }
-
-    /** Selected ArtMesh collider meshId in the unified Simulation Obstacles section. */
-    var selectedMeshColliderId by mutableStateOf<String?>(null)
-
-    /** Enables or disables [meshId] as a zero-tunneling 2D CCD ArtMesh collider for live XPBD cloth. */
-    fun toggleMeshCollider(meshId: String, enabled: Boolean, friction: Float = 0.2f, margin: Float = 1.0f) {
-        val current = _state.value.rigEdits.meshColliders
-        val next = if (enabled) {
-            if (current.any { it.meshId == meshId }) current
-            else current + io.github.psd2live.document.RigMeshCollider(meshId, friction, margin)
-        } else {
-            current.filterNot { it.meshId == meshId }
-        }
-        if (next == current) return
-        if (enabled) selectedMeshColliderId = meshId
-        else if (selectedMeshColliderId == meshId) selectedMeshColliderId = next.firstOrNull()?.meshId
-        updateState { it.copy(rigEdits = it.rigEdits.copy(meshColliders = next), projectDirty = true) }
-        editorChanged("Updated mesh collider")
-    }
-
-    /** Inserts or updates one [RigMeshCollider] configuration (mode, extensions, stiffness, bounce, target sims). */
-    fun updateMeshCollider(collider: io.github.psd2live.document.RigMeshCollider) {
-        val current = _state.value.rigEdits.meshColliders
-        val idx = current.indexOfFirst { it.meshId == collider.meshId }
-        val next = if (idx >= 0) current.mapIndexed { i, c -> if (i == idx) collider else c } else current + collider
-        if (next == current) return
-        selectedMeshColliderId = collider.meshId
-        updateState { it.copy(rigEdits = it.rigEdits.copy(meshColliders = next), projectDirty = true) }
-        editorChanged("Updated mesh collider")
-    }
-
-    /** Removes the ArtMesh collider bound to [meshId]. */
-    fun removeMeshCollider(meshId: String) = toggleMeshCollider(meshId, enabled = false)
-
-    /** Focuses the Simulation dock module and selects [meshId]'s ArtMesh collider for unified editing. */
-    fun openSimulationCollider(meshId: String) {
-        selectedMeshColliderId = meshId
-        setModuleVisible("simulation", true)
-        requestSelectDockModule("simulation")
-    }
-
-    /** Marks or unmarks [meshId] as an embedded dynamic surface (live video/screen/UI texture). */
-    fun toggleDynamicSurface(meshId: String, enabled: Boolean) {
-        val current = _state.value.rigEdits.dynamicSurfaces
-        val next = if (enabled) {
-            if (current.any { it.meshId == meshId }) current
-            else current + io.github.psd2live.document.RigDynamicSurface(id = "surface_${current.size + 1}", meshId = meshId)
-        } else {
-            current.filterNot { it.meshId == meshId }
-        }
-        if (next == current) return
-        updateState { it.copy(rigEdits = it.rigEdits.copy(dynamicSurfaces = next), projectDirty = true) }
-        editorChanged("Updated dynamic surface")
-    }
-
-    /** Updates an authored [RigDynamicSurface]'s ID or 4-corner UV calibration. */
-    fun updateDynamicSurface(surface: io.github.psd2live.document.RigDynamicSurface) {
-        val current = _state.value.rigEdits.dynamicSurfaces
-        val idx = current.indexOfFirst { it.meshId == surface.meshId }
-        if (idx < 0 || current[idx] == surface) return
-        val next = current.mapIndexed { i, s -> if (i == idx) surface else s }
-        updateState { it.copy(rigEdits = it.rigEdits.copy(dynamicSurfaces = next), projectDirty = true) }
-        editorChanged("Updated dynamic surface")
-    }
-
-    /** Reveals and focuses the dockable Logic Graph module in the active workspace. */
-    fun openLogicGraph() {
-        setModuleVisible("logicGraph", true)
-        requestSelectDockModule("logicGraph")
-    }
-
-    /** Commits the authored dual-mode C/GLSL expression script & state machine graph. */
-    fun updateLogicGraph(edit: io.github.psd2live.document.RigLogicGraphEdit?) {
-        val normalized = edit?.takeIf { !it.isEmpty }
-        if (normalized == _state.value.rigEdits.logicGraph) return
-        updateState { it.copy(rigEdits = it.rigEdits.copy(logicGraph = normalized), projectDirty = true) }
-        editorChanged("Updated logic graph")
-    }
-
-    /**
-     * A click on the preview at world point ([worldX], [worldY]) of [geometry]: the hit area there, as the runtime tests
-     * it, also written to the log so a setup can be checked.
-     */
-    internal fun previewHitTest(model: RigPreviewModel, geometry: io.github.psd2live.rig.model.RigDeformedGeometry, worldX: Float, worldY: Float): io.github.psd2live.document.RigHitArea? {
-        val areas = _state.value.rigEdits.hitAreas
-        if (areas.isEmpty()) return null
-        val hit = io.github.psd2live.core.RigHitAreas.areaAt(areas, model.rig.puppet, geometry, worldX, worldY)
-        if (hit != null) addLog(tr("log.hitArea.hit", hit.name, hit.id), tag = "HitArea")
-        else addLog(tr("log.hitArea.miss"), tag = "HitArea")
-        return hit
-    }
-
-	fun setLayerClassification(layerId: String, override: LayerClassificationOverride) {
-        workspaceBackend?.takeUnless { editorSessions.anyOpen }?.let { workspace ->
-            val port: io.github.psd2live.application.WorkspaceSourcePort = workspace
-            runWorkspaceCommand { state -> port.classifyLayer(layerId, kotlinx.serialization.json.buildJsonObject {
-                put("type", override.type.name); put("role", override.tag.name); put("side", override.side.name)
-                put("parameter", override.parameter); put("switch_id", override.switchId)
-            }, state) }
-            return
-        }
-		updateState {
-			it.copy(
-				layerOverrides = it.layerOverrides + (layerId to override),
-				statusText = tr("status.classificationChanged"),
-			)
-		}
-		schedulePreviewRebuild()
-	    editorChanged()
-	}
+	fun setLayerDrawOrder(targetId: String, order: Float) = sceneHierarchy.setLayerDrawOrder(targetId, order)
+	fun resetLayerDrawOrder(targetId: String) = sceneHierarchy.resetLayerDrawOrder(targetId)
+	fun assignMeshHitArea(meshId: String, areaId: String?) = sceneHierarchy.assignMeshHitArea(meshId, areaId)
+	fun toggleMeshHitArea(meshId: String, areaId: String) = sceneHierarchy.toggleMeshHitArea(meshId, areaId)
+	fun createHitArea(meshIds: List<String>) = sceneHierarchy.createHitArea(meshIds)
+	fun renameHitArea(id: String, name: String) = sceneHierarchy.renameHitArea(id, name)
+	fun changeHitAreaId(id: String, newId: String) = sceneHierarchy.changeHitAreaId(id, newId)
+	fun deleteHitArea(id: String) = sceneHierarchy.deleteHitArea(id)
+	fun presetHitAreas() = sceneHierarchy.presetHitAreas()
+	fun setMeshTouchPolicy(meshId: String, policy: Int?) = sceneHierarchy.setMeshTouchPolicy(meshId, policy)
+	var selectedMeshColliderId: String?
+		get() = sceneHierarchy.selectedMeshColliderId
+		set(value) { sceneHierarchy.selectedMeshColliderId = value }
+	fun toggleMeshCollider(meshId: String, enabled: Boolean, friction: Float = 0.2f, margin: Float = 1.0f) =
+		sceneHierarchy.toggleMeshCollider(meshId, enabled, friction, margin)
+	fun updateMeshCollider(collider: io.github.psd2live.document.RigMeshCollider) = sceneHierarchy.updateMeshCollider(collider)
+	fun removeMeshCollider(meshId: String) = sceneHierarchy.removeMeshCollider(meshId)
+	fun openSimulationCollider(meshId: String) = sceneHierarchy.openSimulationCollider(meshId)
+	fun toggleDynamicSurface(meshId: String, enabled: Boolean) = sceneHierarchy.toggleDynamicSurface(meshId, enabled)
+	fun updateDynamicSurface(surface: io.github.psd2live.document.RigDynamicSurface) = sceneHierarchy.updateDynamicSurface(surface)
+	fun openLogicGraph() = sceneHierarchy.openLogicGraph()
+	fun updateLogicGraph(edit: io.github.psd2live.document.RigLogicGraphEdit?) = sceneHierarchy.updateLogicGraph(edit)
+	internal fun previewHitTest(
+		model: RigPreviewModel,
+		geometry: io.github.psd2live.rig.model.RigDeformedGeometry,
+		worldX: Float,
+		worldY: Float,
+	): io.github.psd2live.document.RigHitArea? = sceneHierarchy.previewHitTest(model, geometry, worldX, worldY)
+	fun setLayerClassification(layerId: String, override: LayerClassificationOverride) =
+		sceneHierarchy.setLayerClassification(layerId, override)
 
 	fun toggleParameterLock(id: ParameterId, currentValue: Float? = null) {
 		val current = _state.value
@@ -8867,7 +5252,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	 */
 	fun setParameterValues(values: Map<ParameterId, Float>) = setParameterValues(values, currentAutoKey())
 
-	private fun setParameterValues(values: Map<ParameterId, Float>, autoKey: kotlinx.serialization.json.JsonObject?) {
+	internal fun setParameterValues(values: Map<ParameterId, Float>, autoKey: kotlinx.serialization.json.JsonObject?) {
 		if (canvasEditors[_state.value.activeWorkspace.id to _state.value.activeCanvas.id]?.capturedEditPose != null) return
 		if (values.isEmpty()) return
 		val current = _state.value
@@ -9364,8 +5749,8 @@ class PSD2LiveViewModel : AutoCloseable {
 			val pending = pendingCanvasGuides ?: return
 			if (!workspaceIdle(_state.value)) { _state.first(::workspaceIdle); continue }
 			// A bake reads the state it started from between its rounds, so it is waited out too.
-			if (_simulationBaking.value != null || simBaking?.isActive == true) {
-				_simulationBaking.first { it == null }; simBaking?.join(); continue
+			if (simulation.isBakingActive()) {
+				simulation.awaitActiveBakeOnce(); continue
 			}
 			if (!canvasEditorsIdle()) { androidx.compose.runtime.snapshotFlow { canvasEditorsIdle() }.first { it }; continue }
 			val current = _state.value
@@ -9569,11 +5954,11 @@ class PSD2LiveViewModel : AutoCloseable {
             openWorkspacePreset(if (layout) WorkspacePreset.LAYOUT else WorkspacePreset.EDIT)
             if (!layout) {
                 if (choices.initialMode() != io.github.psd2live.application.WorkspaceInitialModifiers.EMPTY)
-                    importPresetContinuation.start(_state.value.projectOpenGeneration, choices)
+                    paint.importPresetContinuation.start(_state.value.projectOpenGeneration, choices)
                 if (checkImportedMeshSplits) {
                     offerImportMeshSplit(_state.value.previewModel?.analysis?.source?.layers.orEmpty().map { it.id.raw })
                 }
-                resumeMeshSplits()
+                paint.resumeMeshSplits()
             }
         }) { if (layout) it.importLayout(path, discardUnsaved) else it.importPsd(path, discardUnsaved,
             io.github.psd2live.application.WorkspaceInitialModifiers.EMPTY) }
@@ -9682,16 +6067,16 @@ class PSD2LiveViewModel : AutoCloseable {
     }
 
     /** Both adapters invoke the same application source capability; only this entry owns GUI confirmation. */
-    fun importCmo3(path: Path, mode: io.github.psd2live.core.Cmo3ImportMode) {
+    fun importCmo3(path: Path, mode: io.github.psd2live.core.import.Cmo3ImportMode) {
         if (_state.value.isBusy || _state.value.projectSaving) return
-        if (mode == io.github.psd2live.core.Cmo3ImportMode.NEW && _state.value.analysis != null) {
+        if (mode == io.github.psd2live.core.import.Cmo3ImportMode.NEW && _state.value.analysis != null) {
             withSavedChanges { startCmo3Import(path, mode, discardUnsaved = true) }
         } else startCmo3Import(path, mode, discardUnsaved = false)
     }
 
-    private fun startCmo3Import(path: Path, mode: io.github.psd2live.core.Cmo3ImportMode, discardUnsaved: Boolean) =
+    private fun startCmo3Import(path: Path, mode: io.github.psd2live.core.import.Cmo3ImportMode, discardUnsaved: Boolean) =
         startWorkspaceImport(discardUnsaved, tr("cmo3.importing"), afterImport = {
-            if (mode == io.github.psd2live.core.Cmo3ImportMode.NEW) leaveStartPage()
+            if (mode == io.github.psd2live.core.import.Cmo3ImportMode.NEW) leaveStartPage()
         }) {
             it.importCmo3(path.toAbsolutePath().normalize(), mode, discardUnsaved)
         }
@@ -9935,10 +6320,8 @@ class PSD2LiveViewModel : AutoCloseable {
         sdkSession.sampleMotionAwait(bundle, parameters, "AgentObservation", frames, fps, progress, cancelled)
 
 	/**
-	 * Shows one already-built authoritative commit atomically in Compose and the preview. The editor's field drafts
-	 * are carried over it: fields still equal to [base] follow [next], the others stay drafts unless the commit
-	 * changed them too ([io.github.psd2live.application.WorkspaceDraftRebase]); a null [base] replaces them. A state
-	 * already showing another project load is left alone.
+	 * Shows one already-built authoritative commit atomically in Compose and the preview. Under Immediate-Mode SSOT,
+	 * [next] is the single source of truth; a state already showing another project load is left alone.
 	 */
 	internal fun showWorkspaceCommit(
 		preview: RigPreviewModel,
@@ -9955,54 +6338,65 @@ class PSD2LiveViewModel : AutoCloseable {
 			applied = false
 			if (current.projectId != expectedProjectId || current.projectOpenGeneration != expectedProjectOpenGeneration) return@updateState current
 			val draft = current.analysis?.let { WorkspaceStateCodec.document(current) }
-			val rebased = if (base == null || draft == null) io.github.psd2live.application.WorkspaceDraftRebase.Result(next, emptyList())
-				else io.github.psd2live.application.WorkspaceDraftRebase.rebase(base, draft, next)
-			// Replacing the document (a history checkout) discards whatever the editor still drafted over it.
 			val mirrored = shownDocument?.takeIf { it.first == current.projectOpenGeneration }?.second
 			discarded = base == null && draft != null && draft != (mirrored ?: next)
-			// The switches of an open session must not replay onto the version a checkout installs, even before
-			// the host discards its queues.
 			if (base == null) discardEditorSessionDrafts()
-			val shown = rebased.document
+			val conflictedKeys = HashSet<String>()
+			val shownSettings = if (base != null && draft != null) {
+				val merged = next.settings.toMutableMap()
+				val allKeys = base.settings.keys + draft.settings.keys + next.settings.keys
+				for (k in allKeys) {
+					val bv = base.settings[k]
+					val dv = draft.settings[k]
+					val nv = next.settings[k]
+					if (dv != bv) {
+						if (nv == bv) {
+							if (dv != null) merged[k] = dv else merged.remove(k)
+						} else {
+							conflictedKeys += k
+						}
+					}
+				}
+				kotlinx.serialization.json.JsonObject(merged)
+			} else next.settings
+			val shown = if (shownSettings == next.settings) next else next.copy(settings = shownSettings)
 			shownDocument = current.projectOpenGeneration to next
 			if (base != null && editorSettingsIntents.isNotEmpty())
 				(base.settings.keys + next.settings.keys).filterTo(editorTouchedSettings) { base.settings[it] != next.settings[it] }
 			applied = true
-			// A draft preview already past its last suspension point ignores the cancel below; under the state lock
-			// the new token keeps it from publishing the draft over this commit.
 			previewRebuildToken++
-			drafted = shown != next
-			dropSettingsIntents(rebased.conflicts.mapNotNullTo(HashSet()) { it.removePrefix("settings.").takeIf { key -> key != it } })
+			drafted = shown.settings != next.settings
+			dropSettingsIntents(conflictedKeys)
 			val settings = shown.settings
 			val layerVisibility = shown.layerVisibility
-			val deletedLayerIds = shown.deletedLayerIds
 			val layerOverrides = shown.layerOverrides
 			val parentOverrides = shown.parentOverrides
 			val rigEdits = shown.rigEdits
-			val generationSource = shown.generationSource
-			val meshSource = shown.meshSource
-			val textureOverrides = shown.textureOverrides
 			val layout = shown.layout
+			val assets = io.github.psd2live.application.asset.AssetPoolProjection.withModifierDerived(shown.assets, preview)
+			val layerAssetIds = shown.layerAssetIds()
 			val meshOverrides = shown.meshOverrides
+			val shownAtlasConfig = io.github.psd2live.document.settings.WorkspaceSettingsCodec.atlasPackConfig(settings)
+			val shownAtlas = if (shown.atlas.config == shownAtlasConfig) shown.atlas else shown.atlas.copy(config = shownAtlasConfig)
 			io.github.psd2live.ui.state.WorkspaceStateCodec.decode(settings, current).copy(
 				analysis = preview.analysis,
 				previewModel = preview,
 				previewModelDirty = false,
 				documentLayerVisibility = layerVisibility,
-				deletedLayerIds = deletedLayerIds,
 				layerOverrides = layerOverrides,
 				parentOverrides = parentOverrides,
 				rigEdits = rigEdits,
-				generationSource = generationSource,
-				meshSource = meshSource,
-                textureOverrides = textureOverrides,
                 layout = layout,
+                assets = assets,
+                layerAssetIds = layerAssetIds,
+                scene = shown.scene,
+                atlas = shownAtlas,
 				meshOverrides = meshOverrides,
 				selectedLayerId = current.selectedLayerId?.takeIf { selected ->
-					preview.analysis.layers.any { it.source.id.raw == selected } && selected !in deletedLayerIds
+					preview.analysis.layers.any { it.source.id.raw == selected }
 				},
 				selectedLayerIds = current.selectedLayerIds.filterTo(LinkedHashSet()) { selected ->
-					preview.analysis.layers.any { it.source.id.raw == selected } && selected !in deletedLayerIds
+					preview.analysis.layers.any { it.source.id.raw == selected }
 				},
 				// Canvas solo is local presentation; a document commit neither ends nor forgets it.
 				isolationSnapshot = current.isolationSnapshot,
@@ -10015,12 +6409,8 @@ class PSD2LiveViewModel : AutoCloseable {
 				statusText = status,
 				errorMessage = null,
 			).let { shownState ->
-				when {
-					discarded -> shownState.withLog(level = LogLevel.WARNING, tag = "Workspace", message = tr("log.editorDraftDiscarded"))
-					rebased.clean -> shownState
-					else -> shownState.withLog(level = LogLevel.WARNING, tag = "Workspace",
-						message = tr("log.editorDraftConflict", rebased.conflicts.joinToString(", ")))
-				}
+				if (discarded) shownState.withLog(level = LogLevel.WARNING, tag = "Workspace", message = tr("log.editorDraftDiscarded"))
+				else shownState
 			}
 		}
 		if (applied) {
@@ -10055,7 +6445,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	internal fun discardEditorSessionDrafts() = synchronized(stateLock) {
 		editorSettingsIntents.clear(); editorSettingsEffects.clear(); editorYieldedSettings.clear(); editorTouchedSettings.clear()
 		editorDraftHasDocumentEdits = false
-		pendingRigEdits.clear()
+		sceneHierarchy.clearPendingRigEdits()
 	}
 
 	internal fun refreshWorkspaceRenderer(preview: RigPreviewModel) = synchronized(stateLock) {
@@ -10167,7 +6557,7 @@ class PSD2LiveViewModel : AutoCloseable {
 						previewModel = rebuilt,
 						analysis = rebuilt.analysis,
 						rigEdits = if (backend == null && previewMeshSettingsOverrides.isEmpty()) rebuilt.config.rigEdits else current.rigEdits,
-						atlasSize = maxOf(current.atlasSize, packedAtlasSize),
+						atlasSize = if (backend == null) maxOf(current.atlasSize, packedAtlasSize) else current.atlasSize,
 						progress = 1f,
 						lockedParameters = current.lockedParameters.intersect(validParamIds),
 						parameterValues = rebuilt.rig.puppet.parameters.associate { param ->
@@ -10207,14 +6597,14 @@ class PSD2LiveViewModel : AutoCloseable {
 		return config.copy(meshOverrides = config.meshOverrides + previews)
 	}
 
-	@Volatile private var latestLiveParameters: Map<ParameterId, Float> = emptyMap()
+	@Volatile internal var latestLiveParameters: Map<ParameterId, Float> = emptyMap()
 
 	internal var compositorActiveCheck: () -> Boolean = { io.github.psd2live.render.SkiaGpu.hasActiveCompositor() }
 
-	private val livePoseChannel = LivePoseChannel()
-	private val liveHoverChannel = LiveHoverChannel()
+	internal val livePoseChannel = LivePoseChannel()
+	internal val liveHoverChannel = LiveHoverChannel()
 	private val compositedParameterPanels = java.util.concurrent.atomic.AtomicInteger(0)
-	private val compositedTimelinePanels = java.util.concurrent.atomic.AtomicInteger(0)
+	internal val compositedTimelinePanels = java.util.concurrent.atomic.AtomicInteger(0)
 
 	fun liveHoveredLayerId(): String? =
 		if (compositorActiveCheck()) liveHoverChannel.hoveredLayerId else _state.value.hoveredLayerId
@@ -10260,7 +6650,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	fun liveParameterValueNonSnapshot(id: ParameterId, authoredFallback: Float): Float =
 		livePoseChannel.readValue(id, authoredFallback)
 
-	private val _livePose = MutableStateFlow<Map<ParameterId, Float>>(emptyMap())
+	internal val _livePose = MutableStateFlow<Map<ParameterId, Float>>(emptyMap())
 	private val _livePoseShown = MutableStateFlow<Map<ParameterId, Float>>(emptyMap())
 	/**
 	 * Per-parameter mirror of [livePoseShown] for Compose. Reading [livePoseOf] only invalidates the caller when
@@ -10299,26 +6689,27 @@ class PSD2LiveViewModel : AutoCloseable {
 	fun livePoseOf(id: ParameterId): Float? = _livePoseSnapshot[id]
 
 	/** The evaluated frame's part of [livePose]: animation, the pointer's look or paused physics. */
-	@Volatile private var liveFramePose: Map<ParameterId, Float> = emptyMap()
+	@Volatile internal var liveFramePose: Map<ParameterId, Float> = emptyMap()
 	/**
 	 * The timeline's part of [livePose]: while a motion is selected the preview poses its curves at the playhead,
 	 * playing or not, so the sliders of those parameters follow the playhead like the canvases do.
 	 */
-	@Volatile private var motionFramePose: Map<ParameterId, Float> = emptyMap()
+	@Volatile internal var motionFramePose: Map<ParameterId, Float> = emptyMap()
 
 	private fun setLivePose(next: Map<ParameterId, Float>) {
 		liveFramePose = next
 		emitLivePose()
 	}
 
-	private fun setMotionFramePose(next: Map<ParameterId, Float>) {
+	@JvmName("updateMotionFramePose")
+	internal fun setMotionFramePose(next: Map<ParameterId, Float>) {
 		if (next == motionFramePose) return
 		motionFramePose = next
 		emitLivePose()
 	}
 
 	/** Publish the frame and timeline poses to the StateFlow readers, and in time to what the panels show. */
-	private fun emitLivePose() {
+	internal fun emitLivePose() {
 		val frame = liveFramePose; val motion = motionFramePose
 		val next = if (motion.isEmpty()) frame else if (frame.isEmpty()) motion else motion + frame
 		if (next == _livePose.value) return
@@ -10379,7 +6770,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		configurePlayback("trigger", kotlinx.serialization.json.buildJsonObject { put("name", name) })
 	}
 
-	private fun stopProcessMotion(name: String? = null) {
+	internal fun stopProcessMotion(name: String? = null) {
 		if (name != null && !name.equals(processActiveMotion, true)) return
 		if (processActiveMotion == null) return
 		processActiveMotion = null
@@ -10400,8 +6791,15 @@ class PSD2LiveViewModel : AutoCloseable {
     private val previewFrameRecovery = PreviewFrameRecovery()
     private fun tickMotion() {
         val current = _state.value
-        val context = "${current.projectOpenGeneration}/${current.activeWorkspace.id}/${currentWorkspaceState()}/$playbackCommands"
-        if (!previewFrameRecovery.shouldAttempt(current.previewModel, context, System.nanoTime())) return
+        if (!previewFrameRecovery.shouldAttempt(
+                model = current.previewModel,
+                projectGen = current.projectOpenGeneration,
+                workspaceId = current.activeWorkspace.id,
+                workspaceState = currentWorkspaceState(),
+                playbackCommands = motionController.playbackCommands,
+                now = System.nanoTime(),
+            )
+        ) return
 		try {
 			advanceMotionFrame()
             previewFrameRecovery.succeeded()
@@ -10429,7 +6827,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		syncPlaybackSession()
 		var current = _state.value
 		// The timeline plays and poses the edit canvases too, with no preview on screen.
-		val commandsSeen = playbackCommands
+		val commandsSeen = motionController.playbackCommands
 		if ((current.previewLive || motionEditor.clipId != null) && current.previewModel != null && processPlaybackActive) {
 			val port = workspaceBackend as? io.github.psd2live.application.WorkspacePreviewPort
 			val directFrame = port?.playbackFrameDirect(dt)
@@ -10440,7 +6838,7 @@ class PSD2LiveViewModel : AutoCloseable {
 				if (processFrame != null) applyPlaybackFrame(processFrame, commandsSeen)
 			}
 		}
-		if (commandsSeen != playbackCommands) return
+		if (commandsSeen != motionController.playbackCommands) return
 		current = _state.value
 		val inPreview = current.previewLive
 		val isMeshOnly = current.meshOnly
@@ -10451,14 +6849,20 @@ class PSD2LiveViewModel : AutoCloseable {
 		val pausedPhysicsOn = inPreview && !anim && current.previewPhysicsActive &&
 			current.activeWorkspace.pose?.authoringPose != true
 		if (model != null && inPreview && (anim || tracking)) {
-			val liveParams = if (isMeshOnly) {
-				model.rig.puppet.parameters.associate { it.id to it.default }
-			} else processFrameValues.let { inputs ->
+			val parameters = model.rig.puppet.parameters
+			val boundedLiveParams = if (isMeshOnly) {
+				parameters.associate { it.id to it.default }
+			} else {
 				// 4. Physics reads the posed inputs and writes its outputs over them, as Cubism evaluates it.
-				val boundedInputs = io.github.psd2live.core.boundedPreviewPose(inputs, model.rig.puppet.parameters)
-				if (anim && current.previewPhysicsActive) boundedInputs + stepSoftwarePhysics(true, current, model, boundedInputs, dt) else boundedInputs
+				val boundedInputs = io.github.psd2live.core.boundedPreviewPose(processFrameValues, parameters)
+				if (anim && current.previewPhysicsActive) {
+					val physicsOut = stepSoftwarePhysics(true, current, model, boundedInputs, dt)
+					if (physicsOut.isEmpty()) boundedInputs
+					else io.github.psd2live.core.boundedPreviewPose(boundedInputs + physicsOut, parameters)
+				} else {
+					boundedInputs
+				}
 			}
-			val boundedLiveParams = io.github.psd2live.core.boundedPreviewPose(liveParams, model.rig.puppet.parameters)
 			latestLiveParameters = boundedLiveParams
 			// Paused physics publishes the complete pose below. Publishing the bare pose here
 			// first lets the software canvas alternate between resting and swinging parts.
@@ -10511,7 +6915,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	}
 
 	@Volatile private var processPhysicsActive = false
-	private fun resetPreviewPhysics() {
+	internal fun resetPreviewPhysics() {
 		if (!processPhysicsActive) return
 		processPhysicsActive = false
 		val port = workspaceBackend as? io.github.psd2live.application.WorkspacePreviewPort ?: return
@@ -10527,7 +6931,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	 * paused motion, so the preview runs physics here, on the engine checked against the SDK frame by frame,
 	 * and hands the outputs to the renderer with the pose.
 	 */
-	private var pausedPhysics: Map<ParameterId, Float> = emptyMap()
+	internal var pausedPhysics: Map<ParameterId, Float> = emptyMap()
 	/** True once the paused physics has come to rest; the preview then stops asking for frames. */
 	@Volatile var pausedPhysicsSettled = true
 		private set
@@ -10582,6 +6986,38 @@ class PSD2LiveViewModel : AutoCloseable {
 		blink: Float = 1f, motion: Map<ParameterId, Float> = emptyMap()): Map<ParameterId, Float> =
 		io.github.psd2live.core.boundedPreviewPose(processFrameValues.ifEmpty { current.parameterValues } + motion, model.rig.puppet.parameters)
 
+	private fun findPreviewCanvasByViewId(snapshot: PSD2LiveState, viewId: String): CanvasWindowState? {
+		if (viewId.isEmpty() || !viewId.endsWith("/PREVIEW")) return null
+		val firstSlash = viewId.indexOf('/')
+		if (firstSlash <= 0) return null
+		val secondSlash = viewId.indexOf('/', firstSlash + 1)
+		if (secondSlash <= firstSlash + 1) return null
+		val thirdSlash = viewId.length - "/PREVIEW".length
+		if (thirdSlash <= secondSlash + 1) return null
+		var gen = 0L
+		for (i in 0 until firstSlash) {
+			val d = viewId[i] - '0'
+			if (d !in 0..9) return null
+			gen = gen * 10L + d
+		}
+		if (gen != snapshot.projectOpenGeneration) return null
+		val wsId = snapshot.activeWorkspace.id
+		if (secondSlash - firstSlash - 1 != wsId.length || !viewId.regionMatches(firstSlash + 1, wsId, 0, wsId.length)) {
+			return null
+		}
+		val canvasIdLen = thirdSlash - secondSlash - 1
+		val canvases = snapshot.activeWorkspace.canvases
+		for (i in canvases.indices) {
+			val c = canvases[i]
+			if (c.mode == CanvasMode.PREVIEW && c.id.length == canvasIdLen &&
+				viewId.regionMatches(secondSlash + 1, c.id, 0, canvasIdLen)
+			) {
+				return c
+			}
+		}
+		return null
+	}
+
 	fun requestSdkFrame(
 		width: Int,
 		height: Int,
@@ -10594,12 +7030,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		gpu: io.github.psd2live.render.WindowGpu? = null,
 	) {
 		var snapshot = _state.value
-		val keyPrefix = "${snapshot.projectOpenGeneration}/${snapshot.activeWorkspace.id}/"
-		var canvas = if (viewId.startsWith(keyPrefix)) {
-			snapshot.activeWorkspace.canvases.firstOrNull {
-				it.mode == CanvasMode.PREVIEW && "${it.id}/PREVIEW" == viewId.removePrefix(keyPrefix)
-			}
-		} else null
+		var canvas = if (viewId.isNotEmpty()) findPreviewCanvasByViewId(snapshot, viewId) else null
 		if (viewId.isNotEmpty() && canvas == null) return
 		if (snapshot.previewModel == null) return
 		// The canvas the panels follow drives the clock, once per frame it asks for.
@@ -10612,34 +7043,17 @@ class PSD2LiveViewModel : AutoCloseable {
 		if (latest.projectOpenGeneration != snapshot.projectOpenGeneration || latest.activeWorkspace.id != snapshot.activeWorkspace.id) return
 		snapshot = latest
 		canvas = canvas?.let { previous -> snapshot.activeWorkspace.canvases.firstOrNull { it.id == previous.id && it.mode == CanvasMode.PREVIEW } ?: return }
-		val presentation = if (canvas == null || canvas.id == snapshot.activeCanvas.id)
-			CanvasPresentation.capture(snapshot) else canvas.presentation
+		val useActiveCanvasFields = canvas == null || canvas.id == snapshot.activeCanvas.id
+		val presAnim = if (useActiveCanvasFields) snapshot.animationEnabled else canvas!!.presentation.animationEnabled
+		val presTracking = if (useActiveCanvasFields) snapshot.mouseTrackingEnabled else canvas!!.presentation.mouseTrackingEnabled
+		val presParams = if (useActiveCanvasFields) snapshot.parameterValues else canvas!!.presentation.parameterValues
+		val presLocked = if (useActiveCanvasFields) snapshot.lockedParameters else canvas!!.presentation.lockedParameters
 		val inPreview = snapshot.previewLive
 		if (inPreview) {
 			ensureSdkSessionLoaded()
 		}
-		val isAnim = inPreview && presentation.animationEnabled && !snapshot.meshOnly
-		val tracking = inPreview && presentation.mouseTrackingEnabled && !snapshot.meshOnly && snapshot.activeWorkspace.pose?.authoringPose != true
-		val liveParams = latestLiveParameters
-		val previewValues = parameterValuesForPreview(
-			snapshot, presentation.animationEnabled, parameterScrubPose(snapshot, presentation.parameterValues),
-			presentation.lockedParameters, liveParams,
-		).let { pose ->
-			// Playing, the pose already carries the session frame and its physics; paused, the frame adds open motion curves and active tracking.
-			val framed = if (isAnim) {
-				pose
-			} else {
-				var out = pose
-				if (motionEditor.clipId != null && motionFramePose.isNotEmpty()) {
-					out = out + motionFramePose.filterKeys { it !in presentation.lockedParameters }
-				}
-				if (tracking && (pointerActive || processPointerActive) && processFrameValues.isNotEmpty()) {
-					out = out + processFrameValues.filterKeys { it in POINTER_POSE_PARAMETERS && it !in presentation.lockedParameters }
-				}
-				out
-			}
-			parameterScrubPose(snapshot, if (!isAnim && snapshot.activeWorkspace.pose?.authoringPose != true && pausedPhysics.isNotEmpty()) framed + pausedPhysics else framed)
-		}
+		val isAnim = inPreview && presAnim && !snapshot.meshOnly
+		val tracking = inPreview && presTracking && !snapshot.meshOnly && snapshot.activeWorkspace.pose?.authoringPose != true
 		val useInteractiveP2lrt = previewInteractiveEnabled && sdkSession.active == PreviewBackend.P2LRT && !snapshot.meshOnly
 		val useNativeCubismClock = sdkSession.active == PreviewBackend.CUBISM &&
 			isAnim &&
@@ -10650,9 +7064,27 @@ class PSD2LiveViewModel : AutoCloseable {
 		val reqPointerX = if (nativePointerActive && rawPointer != null) rawPointer.first else 0f
 		val reqPointerY = if (nativePointerActive && rawPointer != null) -rawPointer.second else 0f
 		val effectiveOverrides = if (useNativeCubismClock || useInteractiveP2lrt) {
-			presentation.parameterValues.filterKeys { it in presentation.lockedParameters }
+			if (presLocked.isEmpty()) emptyMap() else presParams.filterKeys { it in presLocked }
 		} else {
-			previewValues
+			val liveParams = latestLiveParameters
+			val pose = parameterValuesForPreview(
+				snapshot, presAnim, parameterScrubPose(snapshot, presParams),
+				presLocked, liveParams,
+			)
+			// Playing, the pose already carries the session frame and its physics; paused, the frame adds open motion curves and active tracking.
+			val framed = if (isAnim) {
+				pose
+			} else {
+				var out = pose
+				if (motionEditor.clipId != null && motionFramePose.isNotEmpty()) {
+					out = out + if (presLocked.isEmpty()) motionFramePose else motionFramePose.filterKeys { it !in presLocked }
+				}
+				if (tracking && (pointerActive || processPointerActive) && processFrameValues.isNotEmpty()) {
+					out = out + processFrameValues.filterKeys { it in POINTER_POSE_PARAMETERS && it !in presLocked }
+				}
+				out
+			}
+			parameterScrubPose(snapshot, if (!isAnim && snapshot.activeWorkspace.pose?.authoringPose != true && pausedPhysics.isNotEmpty()) framed + pausedPhysics else framed)
 		}
 		sdkSession.render(
 			PreviewRenderRequest(
@@ -10669,7 +7101,7 @@ class PSD2LiveViewModel : AutoCloseable {
 				parameterOverrides = effectiveOverrides,
 				parameterDefinitions = snapshot.previewModel?.rig?.puppet?.parameters.orEmpty(),
 				pointerTrackingEnabled = nativePointerActive,
-				lockedParameters = presentation.lockedParameters,
+				lockedParameters = presLocked,
 				frameTimeNanos = frameTimeNanos,
                 viewId = viewId,
 				gpu = io.github.psd2live.application.RenderPreviewBridge.wrapWindow(gpu),
@@ -10722,27 +7154,6 @@ class PSD2LiveViewModel : AutoCloseable {
 				notices.forEach { addLog(it, level = LogLevel.WARNING, tag = "Texture") }
 			}
 		}
-		// Regenerations an earlier build merged differently: looked for whenever the checkpoints change, off the UI thread.
-		scope.launch {
-			_state.map { state -> state.previewModel?.let { CheckpointsKey(it.config.rigEdits.authoringJournal.filter(io.github.psd2live.core.RigCheckpoint::isRecord)) } }
-				.distinctUntilChanged().collectLatest { key ->
-					val found = if (key == null || key.records.size < 2) emptyList() else withContext(Dispatchers.Default) {
-						runCatching { workspaceBackend?.captureQueries()?.staleRegenerations() }.getOrNull().orEmpty()
-					}
-					// updateState always publishes a new state, so leave it alone when nothing was found and nothing was shown.
-					val current = _state.value
-					if (current.staleRegenerations != found.size || current.staleRegenerationsDismissed)
-						updateState { it.copy(staleRegenerations = found.size, staleRegenerationsDismissed = false) }
-					if (found.isNotEmpty()) addLog(tr("status.generationUpdate.staleFound", found.size), level = LogLevel.WARNING, tag = "Generation")
-				}
-		}
-	}
-
-	/** A journal's checkpoint records compared by identity: content equality would walk them on every state change. */
-	private class CheckpointsKey(val records: List<kotlinx.serialization.json.JsonObject>) {
-		override fun equals(other: Any?) = other is CheckpointsKey && other.records.size == records.size &&
-			records.indices.all { records[it] === other.records[it] }
-		override fun hashCode() = records.size
 	}
 
 	/** Closes the canvas notice about stale regenerations until the checkpoints change. */
@@ -10770,15 +7181,20 @@ class PSD2LiveViewModel : AutoCloseable {
         projectLifecycle.close()
         modifiers.close()
         materials.close()
+        atlasWorkspace.clearCache()
+        io.github.psd2live.ui.views.MaterialThumbnails.clear()
+        io.github.psd2live.ui.views.texture.AtlasPageThumbnails.clear()
         liveHoverChannel.clear()
         motionEditor.scrubbing = false
-        timelineGestures.clear()
+        motionController.clearOnClose()
         canvasGestures.clear()
         interior.close()
         structureMesh.close()
-        meshSplitCheck.cancel()
+        atlasWorkspace.close()
+        paint.close()
+        io.github.psd2live.ui.views.MaterialThumbnails.clear()
+        io.github.psd2live.ui.views.texture.AtlasPageThumbnails.clear()
 		motionJob?.cancel()
-		motionBakeJob?.cancel()
 		previewRebuildJob?.cancel()
 		activeWorkJob?.cancel()
 		historySizeRefreshJob?.cancel()
@@ -10866,6 +7282,11 @@ internal fun parameterValuesForPreview(
 	}
 
 	// The session frame carries the idle, motion, tracking and physics; locked inspector values stay authoritative.
+	if (lockedParameters.isEmpty()) {
+		return if (parameterValues.isEmpty()) liveParams
+		else if (liveParams.isEmpty()) parameterValues
+		else parameterValues + liveParams
+	}
 	return parameterValues + liveParams.filterKeys { it !in lockedParameters }
 }
 
@@ -10889,7 +7310,7 @@ internal fun parameterValuesAfterPreviewFrame(
  * nothing but those angles then -- merging the whole map would overwrite the pose the user is
  * inspecting (breath, mouth, eyes) with the neutral values a paused motion reports.
  */
-private val POINTER_POSE_PARAMETERS = setOf(
+internal val POINTER_POSE_PARAMETERS = setOf(
 	StandardParameters.ANGLE_X,
 	StandardParameters.ANGLE_Y,
 	StandardParameters.BODY_X,

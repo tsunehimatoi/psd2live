@@ -11,7 +11,7 @@ internal object GeometryEditIntent {
         require(mode in setOf("delta", "absolute"))
         return when (command["op"]?.jsonPrimitive?.content) {
             "canvas_geometry", "set" -> JsonObject(command + (FIELD to JsonPrimitive(mode)))
-            RigBezierJournal.OP -> (command["geometry"] as? JsonObject)?.let {
+            io.github.psd2live.core.scene.SceneBezierEdits.OP -> (command["geometry"] as? JsonObject)?.let {
                 JsonObject(command + ("geometry" to withMode(it, mode)))
             } ?: command
             else -> command

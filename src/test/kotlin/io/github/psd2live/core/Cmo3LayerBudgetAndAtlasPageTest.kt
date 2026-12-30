@@ -7,6 +7,8 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import io.github.psd2live.core.import.Cmo3ModelImport
+import io.github.psd2live.core.import.LayerSizeBudget
 
 class Cmo3LayerBudgetAndAtlasPageTest {
 	@Test

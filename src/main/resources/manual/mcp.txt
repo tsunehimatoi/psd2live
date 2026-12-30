@@ -18,7 +18,7 @@ inspector-palette: rig_edit_structure object_edit_appearance layer_draw_order wo
 partspalatte: workspace_overview object_edit_appearance layer_import_images layer_delete
 deformerpalatte: canvas_warp canvas_rotation rig_create_warp object_edit_appearance rig_edit_structure
 palametorpalatte: parameter_create parameter_update parameter_delete preview_set author_axis keyform_apply
-layers-palette: layer_classify layer_tag layer_set_variant layer_mark_reference layer_reorder layer_restore
+layers-palette: layer_classify layer_tag layer_set_variant layer_mark_reference layer_reorder
 timelinepalatte: motion_list motion_get motion_create motion_set_key motion_pose motion_put
 history-palette: history_list history_checkout history_annotation_put history_checkpoint view_compare_history
 convert-id: object_convert_id object_find object_rename
@@ -26,7 +26,7 @@ divide-the-material: layer_tag layer_classify source_split_components material_s
 reimport-psd: project_import_psd layer_classify layer_tag layer_set_variant
 precautions-for-psd-data: layer_classify layer_tag
 split-by-mesh: source_get_components source_split_components source_split_polygon
-depth-split: source_split_depth paint_session_begin paint_session_commit
+depth-split: source_split_depth source_paint_brush source_paint_eraser
 layout-project: project_create material_import material_set_resolution material_split_svg layer_place layer_tag rig_generate layer_reorder
 psd-import: project_import_psd layer_classify layer_set_variant project_save_as
 psd-re-import: material_import layer_replace_image rig_generate layer_mesh_rebuild
@@ -35,7 +35,7 @@ update-generated-rig: rig_update_generation workspace_preview_regeneration
 cmo3-import: project_import_cmo3
 texture-atlas-edit: atlas_get atlas_set_tile atlas_pack atlas_set_budget layer_set_pixel_density atlas_render_page
 png-file-export-replacement: atlas_render_page layer_replace_image project_export_psd material_export_psd
-paint-mode: paint_session_begin paint_session_control paint_session_commit source_paint_brush source_paint_eraser layer_mesh_rebuild
+paint-mode: source_paint_brush source_paint_eraser layer_mesh_rebuild
 parts: workspace_overview workspace_inspect rig_edit_structure
 edit-parts: rig_edit_structure object_edit_appearance
 edit-parts-sketch: layer_mark_reference layer_pin_reference
@@ -77,8 +77,8 @@ auto-generation-of-sway-motion: swing_put swing_preview swing_preview_commit swi
 edit-vertices: rig_deform keyform_apply
 glue: canvas_glue canvas_glue_edit
 deformpath: path_put path_deform path_get path_list path_preview path_delete
-skinning: skeleton_draft_open skeleton_draft_edit skeleton_draft_preview_transfer skeleton_draft_commit skeleton_bind
-skeleton: skeleton_auto skeleton_get skeleton_draft_open skeleton_draft_commit skeleton_pose preview_pose
+skinning: skeleton_patch skeleton_bind
+skeleton: skeleton_auto skeleton_get skeleton_patch skeleton_pose preview_pose
 generated-overrides: workspace_inspect rig_update_generation workspace_preview_regeneration swing_delete
 motion-mirroring: keyform_apply author_axis
 copy-and-blend-shape: keyform_apply

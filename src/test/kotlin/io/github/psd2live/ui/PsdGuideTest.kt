@@ -242,7 +242,7 @@ class PsdGuideTest {
 			val document = reopened.history.head().snapshot
 			assertEquals(vm.state.value.rigEdits.modifierStack, document.rigEdits.modifierStack)
 			assertEquals(vm.state.value.layerOverrides, document.layerOverrides)
-			assertTrue(original.offer.layerId in document.deletedLayerIds)
+			assertTrue(document.source.layers.none { it.id.raw == original.offer.layerId })
 			assertEquals(correction, document.layerOverrides[layer.source.id.raw])
 		}
 		val exportDir = Files.createDirectory(temp.resolve("export"))
@@ -282,7 +282,7 @@ class PsdGuideTest {
 				mapOf("eyes-r" to Side.RIGHT, "eyes-l" to Side.LEFT),
 				splitLayers.associate { it.name to vm.state.value.layerOverrides[it.id.raw]?.side },
 			)
-			assertTrue(eyesLayerId in vm.state.value.deletedLayerIds)
+			assertTrue(assertNotNull(vm.state.value.analysis).source.layers.none { it.id.raw == eyesLayerId })
 			val stack = RigModifierStack.fromJson(assertNotNull(vm.state.value.rigEdits.modifierStack))
 			assertTrue(stack.instances.isNotEmpty() && stack.instances.all { it.presetGroup == "modern" })
 

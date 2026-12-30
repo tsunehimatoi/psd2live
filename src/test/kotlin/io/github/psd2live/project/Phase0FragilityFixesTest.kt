@@ -1,61 +1,150 @@
 package io.github.psd2live.project
 
+import io.github.psd2live.codec.image.PngCodec
+import io.github.psd2live.codec.psd.PsdWriter
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.document.*
+import io.github.psd2live.document.art.RasterImage
 import io.github.psd2live.format.model.Bytes
 import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.TexturePage
 import io.github.psd2live.format.model.Textures
+import io.github.psd2live.migration.ProjectMigrationGateway
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import kotlin.test.*
 
 class Phase0FragilityFixesTest {
 	@TempDir lateinit var temp: Path
 
-	@Test fun legacyMigratorPreservesV2MeshSeedsIntoV3() = runBlocking<Unit> {
+	@Test fun legacyGatewayConvertsV2ArchiveIntoSolidifiedV3Scene() = runBlocking<Unit> {
 		val project = SyntheticProject(temp.resolve("v2-seeds"), 1, 12, 1)
-		val baseDoc = project.tree.head().snapshot
-		val baseConfig = PipelineConfig(atlasSize = 64, meshSpacing = 8)
-		val built = PSD2LivePipeline().buildPreview(baseDoc.source, baseConfig)
-		val seeds = RigMeshSeed.captureNeutral(built, baseConfig)
-		assertTrue(seeds.isNotEmpty(), "Expected at least one captured neutral mesh seed")
-
-		val docWithSeeds = baseDoc.copy(
-			settings = WorkspaceSettingsCodec.encode(baseConfig),
-			rigEdits = baseDoc.rigEdits.copy(meshSeeds = seeds),
-		)
-		val rev = WorkspaceRevisions.of(docWithSeeds)
-		project.tree.commit(project.tree.head().node.id, docWithSeeds, rev, rev, "Capture mesh seeds", "test")
-		project.store.persistHistory(SyntheticProject.PROJECT, project.tree.state())
+		val sourceArt = project.tree.head().snapshot.source
+		val layer = sourceArt.layers.single()
 
 		val archive = temp.resolve("seeded-v2.psd2live")
-		ProjectRepository(targetFormatVersion = ProjectFormatV2.VERSION).save(project.capture(), archive)
-		assertEquals(ProjectFormatV2.VERSION, ProjectFormatDetector.detect(archive)?.containerVersion)
+		val staging = Files.createTempDirectory(temp, "v2-fragility-stage-")
+		try {
+			val rgbaHash = WorkspaceRevisions.rasterDigest(layer.raster.rgba)
+			val blobKey = WorkspaceRevisions.sha256(rgbaHash.encodeToByteArray())
+			val png = PngCodec.write(RasterImage(layer.raster.width, layer.raster.height, layer.raster.rgba))
+			val assetPath = staging.resolve("assets/$blobKey-${layer.raster.width}x${layer.raster.height}.png")
+			Files.createDirectories(assetPath.parent)
+			Files.write(assetPath, png)
 
-		val migrated = LegacyProjectMigrator.migrate(archive, LegacyMigrationOptions(keepBackup = false))
-		assertEquals(ProjectFormatV2.VERSION, migrated.sourceVersion)
+			fun writeNode(folder: String, kind: String, value: JsonObject): String {
+				val node = buildJsonObject {
+					put("schema", 1)
+					put("kind", kind)
+					put("value", value)
+				}
+				val bytes = node.toString().encodeToByteArray()
+				val hash = WorkspaceRevisions.sha256(bytes)
+				val dst = staging.resolve("$folder/$hash.json")
+				Files.createDirectories(dst.parent)
+				Files.write(dst, bytes)
+				return hash
+			}
+
+			val docHash = writeNode("document/nodes/document", "document", buildJsonObject { put("version", 1) })
+			val settingsHash = writeNode("document/nodes/settings", "settings", buildJsonObject {
+				putJsonObject("settings") { put("atlasSize", 64); put("meshSpacing", 8) }
+			})
+			val sourceHash = writeNode("document/nodes/source", "source", buildJsonObject {
+				put("canvasWidth", sourceArt.widthPx)
+				put("canvasHeight", sourceArt.heightPx)
+				putJsonArray("groups") {}
+				putJsonArray("layers") {
+					addJsonObject {
+						put("id", layer.id.raw)
+						put("name", layer.name)
+						put("groupPath", layer.groupPath)
+						put("kind", layer.kind.name)
+						put("visible", layer.visible)
+						put("order", layer.order)
+						put("left", layer.bounds.left)
+						put("top", layer.bounds.top)
+						put("width", layer.bounds.width)
+						put("height", layer.bounds.height)
+						put("opacity", layer.opacity)
+						put("clipped", layer.clipped)
+						put("blend", layer.blend.name)
+						put("rasterWidth", layer.raster.width)
+						put("rasterHeight", layer.raster.height)
+						put("rgbaBlob", rgbaHash)
+					}
+				}
+			})
+			val rigHash = writeNode("document/nodes/rig", "rig", buildJsonObject {
+				putJsonObject("rigEdits") {}
+			})
+			val headId = "node-v2-head"
+			val snapHash = "snap-v2-head"
+			val snapKey = WorkspaceStore.snapshotKey(snapHash)
+			ProjectArchive.writeJson(staging.resolve("history/revisions/$snapKey.json"), buildJsonObject {
+				put("schema", 1)
+				putJsonObject("nodes") {
+					put("document", docHash)
+					put("settings", settingsHash)
+					put("source", sourceHash)
+					put("rig", rigHash)
+				}
+				putJsonArray("payloads") {}
+				putJsonArray("bakes") {}
+			})
+			val nodeKey = WorkspaceRevisions.sha256(headId.encodeToByteArray())
+			ProjectArchive.writeJson(staging.resolve("history/nodes/$nodeKey.json"), buildJsonObject {
+				put("id", headId)
+				put("revisionId", snapHash)
+				put("snapshotHash", snapHash)
+				put("summary", "Capture v2")
+				put("actor", "test")
+				put("createdAt", Instant.EPOCH.toString())
+			})
+			ProjectArchive.writeJson(staging.resolve("history/HEAD.json"), buildJsonObject {
+				put("version", 1)
+				put("headNodeId", headId)
+				putJsonArray("nodeOrder") { add(JsonPrimitive(headId)) }
+			})
+			Files.createDirectories(staging.resolve("source"))
+			Files.write(staging.resolve("source/original.psd"), PsdWriter.write(sourceArt))
+			ProjectArchive.writeJson(staging.resolve("workspace.json"), JsonObject(emptyMap()))
+			ProjectArchive.write(staging, archive, SyntheticProject.PROJECT, version = ProjectArchive.LEGACY_V2_VERSION)
+		} finally {
+			staging.toFile().deleteRecursively()
+		}
+
+		assertEquals(ProjectArchive.LEGACY_V2_VERSION, ProjectFormatDetector.detect(archive)?.containerVersion)
+		val converted = ProjectMigrationGateway.convertLegacyArchive(archive, keepBackup = false)
+		assertTrue(converted.converted)
+		assertEquals(ProjectArchive.LEGACY_V2_VERSION, converted.sourceContainerVersion)
 		assertEquals(ProjectFormatV3.VERSION, ProjectFormatDetector.detect(archive)?.containerVersion)
 
-		ProjectRepository().open(archive).use { opened ->
-			assertEquals(seeds, opened.history.head().snapshot.rigEdits.meshSeeds)
+		ProjectRepository().open(archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { opened ->
+			val reopened = opened.history.head().snapshot
+			assertEquals(1, reopened.scene.meshes.size, "Converted v3 archive must solidify scene meshes")
+			assertTrue(reopened.scene.meshes.single().vertexCount >= 3)
 		}
 	}
 
-	@Test fun versionGovernanceRejectsUnknownSubtreeSchemasAndAcceptsMeshSeeds() {
-		val manifestWithSeeds = ProjectManifestV3(
+	@Test fun versionGovernanceRejectsUnknownSubtreeSchemasAndAcceptsSsotSchemas() {
+		val manifestWithSsot = ProjectManifestV3(
 			projectId = "p1",
 			requiredCapabilities = ProjectCapabilities.SUPPORTED_REQUIRED,
 			optionalCapabilities = emptySet(),
 			schemaRegistry = ProjectSchemaRegistry.MAX_SUPPORTED,
 		)
-		ProjectVersionGovernance.validate(manifestWithSeeds)
-		assertEquals(1, ProjectSchemaRegistry.MAX_SUPPORTED[ProjectSchemaRegistry.RIG_MESH_SEEDS])
+		ProjectVersionGovernance.validate(manifestWithSsot)
+		assertEquals(1, ProjectSchemaRegistry.MAX_SUPPORTED[ProjectSchemaRegistry.SCENE])
+		assertEquals(1, ProjectSchemaRegistry.MAX_SUPPORTED[ProjectSchemaRegistry.ATLAS])
+		assertEquals(1, ProjectSchemaRegistry.MAX_SUPPORTED[ProjectSchemaRegistry.ASSETS])
 
 		val manifestWithUnknown = ProjectManifestV3(
 			projectId = "p2",
@@ -68,13 +157,13 @@ class Phase0FragilityFixesTest {
 		}
 	}
 
-	@Test fun workspaceRevisionsRemainDeterministicAcrossJournalAppendsWithOverlayPartsCache() {
+	@Test fun workspaceRevisionsRemainDeterministicAcrossOverlayUpdatesWithPrefixCache() {
 		val project = SyntheticProject(temp.resolve("rev-cache"), 1, 12, 1)
 		val base = project.tree.head().snapshot
-		val entry1 = buildJsonObject { put("op", "structure"); putJsonArray("edits") {} }
-		val entry2 = buildJsonObject { put("op", "structure"); putJsonArray("edits") { add(buildJsonObject { put("action", "noop") }) } }
-		val doc1 = base.copy(rigEdits = base.rigEdits.copy(authoringJournal = listOf(entry1)))
-		val doc2 = base.copy(rigEdits = base.rigEdits.copy(authoringJournal = listOf(entry1, entry2)))
+		val hit1 = RigHitArea("Hit1", "Head", listOf("layer-0"))
+		val hit2 = RigHitArea("Hit2", "Body", listOf("layer-0"))
+		val doc1 = base.copy(rigEdits = base.rigEdits.copy(hitAreas = listOf(hit1)))
+		val doc2 = base.copy(rigEdits = base.rigEdits.copy(hitAreas = listOf(hit1, hit2)))
 
 		val rev1a = WorkspaceRevisions.of(doc1)
 		val rev2a = WorkspaceRevisions.of(doc2)
@@ -89,8 +178,28 @@ class Phase0FragilityFixesTest {
 		val project = SyntheticProject(temp.resolve("override-repack"), 2, 16, 1)
 		val source = project.tree.head().snapshot.source
 		val pipeline = PSD2LivePipeline()
-		val smallAtlas = pipeline.buildPreview(source, PipelineConfig(atlasSize = 64, texturePadding = 2, meshSpacing = 8))
-		val largeAtlas = pipeline.buildPreview(source, PipelineConfig(atlasSize = 256, texturePadding = 24, meshSpacing = 8))
+		val smallAtlas = pipeline.buildPreview(
+			source,
+			PipelineConfig(
+				atlasSize = 256,
+				texturePadding = 2,
+				meshSpacing = 8,
+				atlas = io.github.psd2live.document.atlas.AtlasState(
+					config = io.github.psd2live.document.atlas.AtlasPackConfig(pageSize = 256, safetyMarginPx = 2),
+				),
+			),
+		)
+		val largeAtlas = pipeline.buildPreview(
+			source,
+			PipelineConfig(
+				atlasSize = 512,
+				texturePadding = 12,
+				meshSpacing = 8,
+				atlas = io.github.psd2live.document.atlas.AtlasState(
+					config = io.github.psd2live.document.atlas.AtlasPackConfig(pageSize = 512, safetyMarginPx = 12),
+				),
+			),
+		)
 		val meshId = smallAtlas.rig.puppet.drawables.first().id.raw
 
 		// Verify packed atlas UVs actually shifted across atlas repack
@@ -182,8 +291,8 @@ class Phase0FragilityFixesTest {
 		assertTrue(cache.snapshot!!.outputs.all { it.textures.pages == listOf(page) })
 	}
 
-	@Test fun v2JoinAndMigratorRejectFutureNodeSchemasOnMeshSeedsAndJournal() {
-		val snapshot = buildJsonObject {
+	@Test fun workspaceStoreLegacyKeyGateRejectsRemovedMeshSeedsAndAuthoringJournal() {
+		val legacySnapshot = buildJsonObject {
 			putJsonObject("rigEdits") {
 				putJsonArray("authoringJournal") {}
 				putJsonObject("meshSeeds") {
@@ -191,21 +300,8 @@ class Phase0FragilityFixesTest {
 				}
 			}
 		}
-		val v2Root = temp.resolve("v2-schema-gate")
-		val index = ProjectFormatV2.split(v2Root, snapshot)
-		val tamperedNode = buildJsonObject {
-			put("schema", 2)
-			put("kind", "mesh-seeds")
-			putJsonObject("value") { putJsonObject("meshSeeds") {} }
-		}.toString().encodeToByteArray()
-		val tamperedHash = WorkspaceRevisions.sha256(tamperedNode)
-		java.nio.file.Files.write(v2Root.resolve("document/nodes/mesh-seeds/$tamperedHash.json"), tamperedNode)
-
-		val tamperedIndex = JsonObject(
-			index + ("nodes" to JsonObject(index.getValue("nodes").jsonObject + ("mesh-seeds" to JsonPrimitive(tamperedHash))))
-		)
-		assertFailsWith<IllegalArgumentException> {
-			ProjectFormatV2.join(v2Root, tamperedIndex)
-		}
+		val reasons = WorkspaceStore.detectLegacyKeys(legacySnapshot)
+		assertTrue(reasons.isNotEmpty(), "Legacy rig keys meshSeeds/authoringJournal must be flagged by detectLegacyKeys")
+		assertTrue(reasons.any { "authoringJournal" in it && "meshSeeds" in it }, "Unexpected legacy reasons: $reasons")
 	}
 }

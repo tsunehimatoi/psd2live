@@ -22,6 +22,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.application.atlas.WorkspaceTextureEdits
+import io.github.psd2live.application.atlas.atlasBudgetNotices
 
 /** The same document command boundary is used by desktop batches and independent application hosts. */
 internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<RigPreviewModel>,
@@ -102,8 +104,8 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                 }
                 if (hasTexture) {
                     put("atlas_fit", prepared.model.atlas.fit)
-                    put("notices", JsonArray(atlasBudgetNotices(prepared.model.atlas, prepared.model.config.effectiveAtlasBudget(),
-                        prepared.draft.document.textureOverrides).map(::JsonPrimitive)))
+                    put("notices", JsonArray(atlasBudgetNotices(prepared.model.atlas, prepared.draft.document.atlas.config,
+                        prepared.draft.document.atlas.overrides).map(::JsonPrimitive)))
                 }
             }
         } finally {
@@ -144,9 +146,7 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
 
     /**
      * A regeneration's dry run: the same candidate preparation and rebuild as commit, without publishing anything. Reports
-     * the checkpoints the commit would add to the journal - a merge of what the generators make now onto the user's rig
-     * ([io.github.psd2live.core.RigRegenerationCheckpoint]) with what did not carry over cleanly, or the authored rig
-     * checkpointed before new entries - and the objects the candidate adds and removes.
+     * the objects the candidate adds and removes.
      */
     suspend fun previewRegeneration(projectId: String, state: String, edits: List<WorkspaceDocumentOperation>): JsonObject {
         require(edits.size in 1..128) { "Use 1..128 edits" }
@@ -158,11 +158,6 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
             runInterruptible(Dispatchers.Default) {
                 val revision = WorkspaceRevisions.of(prepared.draft.document)
                 val wouldChange = revision != before.revision
-                val earlier = before.model.config.rigEdits.authoringJournal
-                val journal = prepared.model.config.rigEdits.authoringJournal
-                val boundary = (0 until minOf(earlier.size, journal.size)).firstOrNull { earlier[it] !== journal[it] && earlier[it] != journal[it] }
-                    ?: minOf(earlier.size, journal.size)
-                val authored by lazy { before.model.authored }
                 buildJsonObject {
                     put("project_id", JsonPrimitive(before.projectId))
                     put("state", JsonPrimitive(before.state))
@@ -171,17 +166,7 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                     put("candidate_revision", JsonPrimitive(revision))
                     put("dry_run", JsonPrimitive(true))
                     put("would_change", JsonPrimitive(wouldChange))
-                    put("checkpoints", JsonArray((boundary until journal.size).filter { io.github.psd2live.core.RigCheckpoint.isRecord(journal[it]) }.map { index ->
-                        val record = journal[index]
-                        val key = io.github.psd2live.core.RigCheckpoint.decode(record).bindingKey
-                        // The authored rig the edit started from, stored unchanged, is a checkpoint before new entries.
-                        val materialized = io.github.psd2live.core.MaterializedRigCodec.index(authored, key) == record["authored"]
-                        buildJsonObject {
-                            put("index", JsonPrimitive(index))
-                            put("kind", JsonPrimitive(if (materialized) "materialized" else "regeneration"))
-                            put("issues", WorkspaceGenerationUpdate.issues(io.github.psd2live.core.RigCheckpoint.issues(record)))
-                        }
-                    }))
+                    put("checkpoints", JsonArray(emptyList()))
                     put("added", JsonArray(createdObjectIds(before.model.rig.puppet, prepared.model.rig.puppet).map(::JsonPrimitive)))
                     put("removed", JsonArray(createdObjectIds(prepared.model.rig.puppet, before.model.rig.puppet).map(::JsonPrimitive)))
                     prepared.model.rig.modifierReport?.get("entries")?.let { put("modifiers", it) }
@@ -268,7 +253,9 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                 if (operation.operation == "settings_update") {
                     // Settings also release authored poses; both stay in this member's private candidate.
                     val next = runInterruptible(Dispatchers.Default) {
-                        WorkspaceSettingsIntent.parse(draft.document, model, operation.request.getValue("changes").jsonObject).apply(draft, model)
+                        val changes = operation.request.getValue("changes").jsonObject
+                        val updated = WorkspaceSettingsIntent.parse(draft.document, model, changes).apply(draft, model)
+                        updated.copy(document = WorkspaceDocumentEdits.applyRecipeSettings(updated.document, changes))
                     }
                     return@WorkspaceDraftEdit next.copy(document = normalizeCandidate(next.document, model))
                 }
@@ -436,7 +423,10 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                                 poses: (Map<String, WorkspacePose>) -> Unit = {},
                                 beforeCommit: (WorkspaceCapture<RigPreviewModel>, WorkspaceDocument, RigPreviewModel) -> Unit = { _, _, _ -> }): WorkspaceCommit<RigPreviewModel> =
         runtime.executeDraft(projectId, state, summary, author, listOf(WorkspaceDraftEdit { draft, model ->
-            val next = runInterruptible(Dispatchers.Default) { WorkspaceSettingsIntent.parse(draft.document, model, changes).apply(draft, model) }
+            val next = runInterruptible(Dispatchers.Default) {
+                val updated = WorkspaceSettingsIntent.parse(draft.document, model, changes).apply(draft, model)
+                updated.copy(document = WorkspaceDocumentEdits.applyRecipeSettings(updated.document, changes))
+            }
             next.copy(document = normalizeCandidate(next.document, model))
         })) { captured, draft, model ->
             WorkspaceModifierEdits.validateAppliedContent(captured.model, model)
@@ -493,17 +483,16 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                 listOf("layer_id", "parameter_id", "target", "id", "path_id", "instance_id").mapNotNull { field ->
                     (edit.request[field] as? JsonPrimitive)?.takeIf { it.isString }?.content
                 }
-            }.plus((before.document.deletedLayerIds - result.capture.document.deletedLayerIds) +
-                (result.capture.document.deletedLayerIds - before.document.deletedLayerIds))
+            }
                 .plus(createdObjectIds(before.model.rig.puppet, result.capture.model.rig.puppet)).distinct()
                 .plus(result.capture.document.source.layers.map { it.id.raw }.filterNot { id -> before.document.source.layers.any { it.id.raw == id } }
                     .map { "layer:$it" })
                 .plus(before.document.source.layers.map { it.id.raw }.filterNot { id -> result.capture.document.source.layers.any { it.id.raw == id } }
                     .map { "layer:$it" })
-                .plus(result.capture.document.layout.materials.items.map { it.id }.filterNot { id -> before.document.layout.materials.item(id) != null }
-                    .map { "material:$it" })
-                .plus(result.capture.document.layout.materials.items.filter { item -> before.document.layout.materials.item(item.id)?.let { it !== item } == true }
-                    .map { "material:${it.id}" })
+                .plus(result.capture.document.assets.assets.map { it.id }.filterNot { id -> before.document.assets.asset(id) != null }
+                    .map { "material:${it.raw}" })
+                .plus(result.capture.document.assets.assets.filter { item -> before.document.assets.asset(item.id)?.let { it !== item } == true }
+                    .map { "material:${it.id.raw}" })
                 .plus(listOf("reference").filter { before.document.layout.reference != result.capture.document.layout.reference })
                 .plus(listOf("drawing_kit").filter { before.document.layout.drawingKit != result.capture.document.layout.drawingKit })
                 .plus(WorkspaceSidecarEdits.changed(before.document, before.model.rig.puppet, result.capture.document, result.capture.model.rig.puppet)).distinct()
@@ -513,8 +502,8 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                 // A batch that replaced images or moved tiles says how the atlas came out, as the single texture edits do.
                 atlasFit = result.capture.model.atlas.fit.takeIf { edits.any { it.operation in WorkspaceTextureEdits.supported } },
                 atlasNotices = if (edits.none { it.operation in WorkspaceTextureEdits.supported }) emptyList()
-                    else atlasBudgetNotices(result.capture.model.atlas, result.capture.model.config.effectiveAtlasBudget(),
-                        result.capture.document.textureOverrides))
+                    else atlasBudgetNotices(result.capture.model.atlas, result.capture.document.atlas.config,
+                        result.capture.document.atlas.overrides))
         }
 
         /** Stable handles include generated IDs even when a request omitted an optional ID. */
@@ -538,8 +527,8 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
             addAll(createdObjectIds(beforePuppet, afterPuppet))
             val beforeLayers = beforeDoc.source.layers.mapTo(HashSet()) { it.id.raw }
             afterDoc.source.layers.forEach { if (it.id.raw !in beforeLayers) add("layer:${it.id.raw}") }
-            val beforeMaterials = beforeDoc.layout.materials.items.mapTo(HashSet()) { it.id }
-            afterDoc.layout.materials.items.forEach { if (it.id !in beforeMaterials) add("material:${it.id}") }
+            val beforeMaterials = beforeDoc.assets.assets.mapTo(HashSet()) { it.id }
+            afterDoc.assets.assets.forEach { if (it.id !in beforeMaterials) add("material:${it.id.raw}") }
             val beforeMotions = io.github.psd2live.core.MotionCatalog.entries(beforeDoc.rigEdits).mapTo(HashSet()) { it.id }
             io.github.psd2live.core.MotionCatalog.entries(afterDoc.rigEdits).forEach { if (it.id !in beforeMotions) add("motion:${it.id}") }
             val beforePhysics = beforeDoc.rigEdits.physicsEdits.mapTo(HashSet()) { it.id }
@@ -561,13 +550,11 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
             listOf("layer_id", "parameter_id", "target", "id", "path_id", "instance_id").forEach { field ->
                 (edit.request[field] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let(::add)
             }
-            addAll(beforeDoc.deletedLayerIds - afterDoc.deletedLayerIds)
-            addAll(afterDoc.deletedLayerIds - beforeDoc.deletedLayerIds)
             addAll(stepCreated)
             val afterLayers = afterDoc.source.layers.mapTo(HashSet()) { it.id.raw }
             beforeDoc.source.layers.forEach { if (it.id.raw !in afterLayers) add("layer:${it.id.raw}") }
-            afterDoc.layout.materials.items.forEach { item ->
-                if (beforeDoc.layout.materials.item(item.id)?.let { it !== item } == true) add("material:${item.id}")
+            afterDoc.assets.assets.forEach { item ->
+                if (beforeDoc.assets.asset(item.id)?.let { it !== item } == true) add("material:${item.id.raw}")
             }
             if (beforeDoc.layout.reference != afterDoc.layout.reference) add("reference")
             if (beforeDoc.layout.drawingKit != afterDoc.layout.drawingKit) add("drawing_kit")

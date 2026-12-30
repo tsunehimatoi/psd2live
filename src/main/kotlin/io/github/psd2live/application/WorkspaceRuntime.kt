@@ -260,7 +260,7 @@ internal class WorkspaceRuntime<M>(
         var document = before.document
         var auxiliary = before.auxiliary
         var model = before.model
-        var revision = WorkspaceRevisions.of(document)
+        var revision = before.revision
         for ((index, edit) in edits.withIndex()) {
             currentCoroutineContext().ensureActive()
             try {
@@ -277,7 +277,7 @@ internal class WorkspaceRuntime<M>(
                         }
                     validateEdit(index, document, previousModel, candidate.document, model)
                     document = adopted(candidate.document, model)
-                    revision = WorkspaceRevisions.of(document)
+                    revision = if (document === candidate.document) nextRevision else WorkspaceRevisions.of(document)
                 }
                 auxiliary = adoptedAuxiliary(previousModel, model, candidate.auxiliary)
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -695,28 +695,48 @@ internal class WorkspaceRuntime<M>(
         if (expected != actual) throw WorkspaceConflict(expected, actual)
     }
 
-    /**
-     * [document] with the regeneration checkpoints its rebuilt [model] inserted into the journal
-     * ([io.github.psd2live.core.RigRegenerationCheckpoint]): they are part of the edit that produced the model.
-     */
-    private fun adopted(document: WorkspaceDocument, model: M): WorkspaceDocument {
-        val rebuilt = (model as? io.github.psd2live.core.RigPreviewModel)?.config?.rigEdits?.authoringJournal ?: return document
-        val journal = document.rigEdits.authoringJournal
-        if (rebuilt === journal || rebuilt.size <= journal.size) return document
-        val plain = rebuilt.filterNot(io.github.psd2live.core.RigCheckpoint::isRecord)
-        if (plain.size != journal.filterNot(io.github.psd2live.core.RigCheckpoint::isRecord).size ||
-            plain != journal.filterNot(io.github.psd2live.core.RigCheckpoint::isRecord)) return document
-        return document.copy(rigEdits = document.rigEdits.copy(authoringJournal = rebuilt))
-    }
+    private fun adopted(document: WorkspaceDocument, model: M): WorkspaceDocument = document
 
     private fun adoptedAuxiliary(previous: M, next: M, auxiliary: JsonObject): JsonObject {
         val before = previous as? io.github.psd2live.core.RigPreviewModel ?: return auxiliary
         val after = next as? io.github.psd2live.core.RigPreviewModel ?: return auxiliary
-        val parameters = before.rig.puppet.parameters
-        // Only a version that names other parameters can hold a conversion the editor data must follow.
-        val renamed = if (parameters.map { it.id } == after.rig.puppet.parameters.map { it.id }) emptyMap()
-            else WorkspaceConvertedIds.parameters(before.config.rigEdits.authoringJournal, after.config.rigEdits.authoringJournal)
-        return PreviewSessions.migrate(parameters, after.rig.puppet.parameters, WorkspaceConvertedIds.auxiliary(auxiliary, renamed), renamed)
+        val beforeParams = before.rig.puppet.parameters
+        val afterParams = after.rig.puppet.parameters
+        val renamed = inferParameterRenames(beforeParams, afterParams)
+        return PreviewSessions.migrate(beforeParams, afterParams, WorkspaceConvertedIds.auxiliary(auxiliary, renamed), renamed)
+    }
+
+    private fun inferParameterRenames(
+        before: List<io.github.psd2live.rig.model.Parameter>,
+        after: List<io.github.psd2live.rig.model.Parameter>,
+    ): Map<String, String> {
+        if (before === after || before.isEmpty() || after.isEmpty()) return emptyMap()
+        val beforeIds = before.mapTo(HashSet()) { it.id.raw }
+        val afterIds = after.mapTo(HashSet()) { it.id.raw }
+        val removed = before.withIndex().filter { it.value.id.raw !in afterIds }
+        val added = after.withIndex().filter { it.value.id.raw !in beforeIds }
+        if (removed.isEmpty() || added.isEmpty()) return emptyMap()
+        fun sameSpec(a: io.github.psd2live.rig.model.Parameter, b: io.github.psd2live.rig.model.Parameter): Boolean =
+            a.name == b.name && a.min == b.min && a.max == b.max && a.default == b.default && a.kind == b.kind
+        val renames = LinkedHashMap<String, String>()
+        if (before.size == after.size && removed.size == added.size && removed.map { it.index } == added.map { it.index }) {
+            for (i in removed.indices) {
+                val b = removed[i].value
+                val a = added[i].value
+                if (sameSpec(b, a)) renames[b.id.raw] = a.id.raw
+            }
+            if (renames.isNotEmpty()) return renames
+        }
+        val usedAdded = HashSet<Int>()
+        for ((_, b) in removed) {
+            val matches = added.filter { it.index !in usedAdded && sameSpec(b, it.value) }
+            if (matches.size == 1) {
+                val match = matches.single()
+                usedAdded += match.index
+                renames[b.id.raw] = match.value.id.raw
+            }
+        }
+        return renames
     }
 
     private fun <T> commitModel(model: M, action: () -> T): T = synchronized(lock) {

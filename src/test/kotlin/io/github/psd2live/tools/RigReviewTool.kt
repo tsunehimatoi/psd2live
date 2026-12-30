@@ -8,7 +8,7 @@ import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.PhysicsCatalog
 import io.github.psd2live.core.PhysicsEngine
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.document.RigRecipe
+import io.github.psd2live.document.settings.RigRecipe
 import java.awt.image.BufferedImage
 import kotlin.test.Test
 

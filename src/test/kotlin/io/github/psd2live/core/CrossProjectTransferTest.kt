@@ -1,18 +1,37 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.application.atlas.WorkspaceTextureEdits
+import io.github.psd2live.application.clipboard.ClipboardSelection
+import io.github.psd2live.application.clipboard.UnifiedClipboardCodec
+import io.github.psd2live.application.clipboard.UnifiedClipboardEngine
+import io.github.psd2live.core.scene.SceneCommandApplier
+import io.github.psd2live.core.scene.SceneStateMapper
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.RigEditOverlay
-import io.github.psd2live.document.art.*
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
+import io.github.psd2live.document.art.ChannelMask
+import io.github.psd2live.document.art.LayerBlend
+import io.github.psd2live.document.art.LayerBounds
+import io.github.psd2live.document.art.LayerId
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.art.SourceLayerKind
 import io.github.psd2live.project.CrossProjectClipboard
-import io.github.psd2live.rig.model.*
+import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.rig.model.ChannelValue
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
 import java.nio.file.Path
-import kotlin.test.*
+import javax.imageio.ImageIO
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class CrossProjectTransferTest {
     @TempDir lateinit var temp: Path
@@ -28,7 +47,19 @@ class CrossProjectTransferTest {
         return LayerRaster(w, h, rgba)
     }
 
-    private fun buildProject(layerId: String, layerName: String, r: Int, g: Int, b: Int, overlay: RigEditOverlay = RigEditOverlay.Empty): Pair<WorkspaceSourceArt, RigPreviewModel> {
+    private fun encodePng(raster: LayerRaster): ByteArray {
+        val img = io.github.psd2live.application.WorkspaceMaterialPixels.image(raster)
+        return ByteArrayOutputStream().use { out -> ImageIO.write(img, "png", out); out.toByteArray() }
+    }
+
+    private fun buildProject(
+        layerId: String,
+        layerName: String,
+        r: Int,
+        g: Int,
+        b: Int,
+        overlay: RigEditOverlay = RigEditOverlay.Empty,
+    ): Pair<WorkspaceDocument, RigPreviewModel> {
         val raster = solidRaster(32, 32, r, g, b)
         val layer = WorkspaceSourceLayer(
             id = LayerId(layerId),
@@ -50,12 +81,20 @@ class CrossProjectTransferTest {
         val source = WorkspaceSourceArt(128, 128, listOf(layer), emptyList())
         val config = PipelineConfig(atlasSize = 512, meshSpacing = 16, generateDeformers = false, generatePhysics = false, exportMotions = false, rigEdits = overlay)
         val preview = PSD2LivePipeline().buildPreview(source, config)
-        return source to preview
+        val doc = WorkspaceDocument(
+            source = source,
+            layerVisibility = emptyMap(),
+            layerOverrides = emptyMap(),
+            parentOverrides = emptyMap(),
+            rigEdits = overlay,
+        ).withIngestedAssets(io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT)
+        return doc to preview
     }
 
-    @Test fun clipboardRoundTripsObjectPackageAndPrunesOldEntries() {
+    @Test
+    fun clipboardRoundTripsObjectPackageAndPrunesOldEntries() {
         val clipboard = CrossProjectClipboard(temp.resolve("clipboard"))
-        val png = RigCrossProjectTransfer.encodePng(solidRaster(4, 4, 200, 100, 50))
+        val png = encodePng(solidRaster(4, 4, 200, 100, 50))
         repeat(7) { idx ->
             clipboard.writeObjectPackage(
                 sourceProjectId = "proj-$idx",
@@ -67,20 +106,20 @@ class CrossProjectTransferTest {
         assertEquals("proj-6", latest.meta.sourceProjectId)
         assertEquals(6, latest.manifest.getValue("idx").let { (it as JsonPrimitive).content.toInt() })
         assertTrue(latest.rasters.containsKey("r1"))
-        val decoded = RigCrossProjectTransfer.decodePng(latest.rasters.getValue("r1"))
+        val decoded = WorkspaceTextureEdits.decodePng(latest.rasters.getValue("r1"))
         assertEquals(4, decoded.width)
         assertEquals(4, decoded.height)
         assertEquals(200, decoded.rgba[0].toInt() and 0xFF)
     }
 
-    @Test fun crossProjectRigTransferCopiesMeshDeformerAndAutoCreatesMissingParameters() {
-        // Source project A with a custom parameter + custom warp deformer + art mesh
+    @Test
+    fun crossProjectUnifiedClipboardCopiesMeshDeformerAndAutoCreatesMissingParameters() {
         val (_, baseA) = buildProject("layer_wing", "Wing", 240, 80, 40)
         val baseMeshId = baseA.authored.rig.puppet.drawables.first().id.raw
         val setupJournal = listOf(
             buildJsonObject {
                 put("op", "structure")
-                put("edits", kotlinx.serialization.json.buildJsonArray {
+                put("edits", buildJsonArray {
                     add(buildJsonObject {
                         put("action", "create"); put("kind", "parameter")
                         put("id", "ParamCustomWing"); put("name", "Wing Flap")
@@ -93,60 +132,54 @@ class CrossProjectTransferTest {
                 put("op", "canvas_create_warp")
                 put("id", "WarpWing"); put("name", "Wing Warp")
                 put("rows", 2); put("columns", 2)
-                put("meshes", kotlinx.serialization.json.buildJsonArray { add(JsonPrimitive(baseMeshId)) })
+                put("meshes", buildJsonArray { add(JsonPrimitive(baseMeshId)) })
             },
         )
-        val (sourceArtA, previewA) = buildProject("layer_wing", "Wing", 240, 80, 40, RigEditOverlay(authoringJournal = setupJournal))
-        val meshA = previewA.authored.rig.puppet.drawables.first()
-        val rastersA = sourceArtA.layers.associate {
-            it.id.raw to RigCrossProjectTransfer.SourceRasterInput(it.raster, it.bounds, it.name)
-        }
+        val (docA, previewA) = buildProject("layer_wing", "Wing", 240, 80, 40)
+        val editedPuppetA = SceneCommandApplier.compile(
+            previewA.authored.rig.puppet,
+            kotlinx.serialization.json.JsonArray(setupJournal),
+        ).first
+        val sceneA = SceneStateMapper.fromRig(
+            previewA.authored.rig.copy(puppet = editedPuppetA),
+            docA.source,
+            docA.assets,
+            previewA.atlas,
+        )
+        val meshA = sceneA.meshes.first()
+        val engine = UnifiedClipboardEngine()
 
-        val extracted = RigCrossProjectTransfer.extract(
-            rig = previewA.authored.rig,
-            sourceRastersByLayerId = rastersA,
-            targets = listOf("mesh:${meshA.id.raw}", "warp:WarpWing", "parameter:ParamCustomWing"),
+        val snapshot = engine.copy(
+            projectId = "project-a",
+            document = docA,
+            scene = sceneA,
+            selections = listOf(
+                ClipboardSelection.Mesh(meshA.id),
+                ClipboardSelection.Deformer("WarpWing"),
+                ClipboardSelection.Parameter("ParamCustomWing"),
+            ),
+        )
+        val (manifest, rasters) = UnifiedClipboardCodec.encode(snapshot)
+        val decoded = assertNotNull(UnifiedClipboardCodec.decode(manifest, rasters))
+
+        val (docB, previewB) = buildProject("layer_body", "Body", 40, 120, 220)
+        val sceneB = SceneStateMapper.fromRig(previewB.authored.rig, docB.source, docB.assets, previewB.atlas)
+
+        val pasted = engine.paste(
+            targetProjectId = "project-b",
+            targetDocument = docB,
+            targetScene = sceneB,
+            snapshot = decoded,
         )
 
-        // Target project B has a different mesh with colliding ID name possible and no ParamCustomWing
-        val (sourceArtB, previewB) = buildProject("layer_body", "Body", 40, 120, 220)
-        val compiled = RigCrossProjectTransfer.compilePaste(
-            targetModel = previewB,
-            existingLayerIds = sourceArtB.layers.mapTo(HashSet()) { it.id.raw },
-            manifest = extracted.manifest,
-            rasters = extracted.rasters,
-        )
-
-        assertEquals(1, compiled.newLayers.size)
-        assertEquals(1, compiled.createdParameterCount)
-        assertTrue(compiled.journalCommands.any { it["op"]?.let { o -> (o as JsonPrimitive).content } == RigCrossProjectTransfer.OP_IMPORT_DEFORMER })
-        assertTrue(compiled.journalCommands.any { it["op"]?.let { o -> (o as JsonPrimitive).content } == RasterMeshCreation.OP })
-
-        // Rebuild target project B with added source layer + journal commands (tests full Reconstruct + Replay!)
-        val addedLayers = compiled.newLayers.mapIndexed { idx, prep ->
-            WorkspaceSourceLayer(
-                id = LayerId(prep.layerId), name = prep.name, groupPath = "",
-                kind = SourceLayerKind.Raster, visible = true, order = 1 + idx,
-                bounds = prep.bounds, opacity = 1f, clipped = false,
-                blend = LayerBlend.Normal, channelMask = ChannelMask.ALL,
-                raster = prep.raster, sourceAssetId = null, sourceSpatialReferenceId = null, derived = true,
-            )
-        }
-        val combinedSource = WorkspaceSourceArt(sourceArtB.widthPx, sourceArtB.heightPx, sourceArtB.layers + addedLayers, emptyList())
-        val rebuiltConfig = PipelineConfig(
-            atlasSize = 512, meshSpacing = 16, generateDeformers = false, generatePhysics = false, exportMotions = false,
-            generationSource = sourceArtB,
-            rigEdits = RigEditOverlay(authoringJournal = compiled.journalCommands),
-        )
-        val rebuilt = PSD2LivePipeline().buildPreview(combinedSource, rebuiltConfig)
-        val puppet = rebuilt.rig.puppet
-
-        assertTrue(puppet.parameters.any { it.id.raw == "ParamCustomWing" }, "Missing parameter should be auto-created")
-        assertTrue(puppet.deformers.any { it is Deformer.Warp && it.id.raw == "WarpWing" }, "Warp deformer should be replayed")
-        assertEquals(2, puppet.drawables.size, "Target project should now hold original + pasted ArtMesh")
+        assertTrue(pasted.scene.parameters.any { it.id.startsWith("ParamCustomWing") }, "Missing parameter should be pasted: ${pasted.scene.parameters.map { it.id }}")
+        assertTrue(pasted.scene.deformers.any { it.id.startsWith("WarpWing") }, "Warp deformer should be pasted: ${pasted.scene.deformers.map { it.id }}")
+        assertEquals(2, pasted.scene.meshes.size, "Target project should now hold original + pasted ArtMesh")
+        assertEquals(2, pasted.document.assets.assets.size, "Cross-project paste should import referenced asset into target AssetPool")
     }
 
-    @Test fun keyformSnapshotJsonRoundTripAndCrossProjectMisfit() {
+    @Test
+    fun keyformSnapshotJsonRoundTripAndCrossProjectMisfit() {
         val snap = KeyformTools.Snapshot(
             kind = "warp",
             id = "WarpHead",

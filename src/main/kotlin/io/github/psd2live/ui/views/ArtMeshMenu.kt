@@ -167,7 +167,7 @@ internal fun ArtMeshMenu(
             { close(); viewModel.requestDepthSplit(drawable.id.raw) }, enabled = editable && drawable.mesh != null,
             icon = { IconDrawOrder(Modifier.size(12.dp), it) }) }
         val order = state.getEffectiveDrawOrder(drawable.id.raw, layerId, drawable.drawOrder)
-        val ownLayer = layerId?.takeUnless { state.previewModel?.rig?.copiedDrawableIds?.contains(drawable.id.raw) == true }
+        val ownLayer = layerId
         val overridden = ownLayer in state.drawOrderOverrides || drawable.id.raw in state.drawOrderOverrides
         add(highlight = editable) { FloatingMenuRow(tr("canvas.hierarchy.setDrawOrder"),
             { close(); onRequestSetOrder?.invoke(ownLayer ?: drawable.id.raw, drawable.name, order, drawable.drawOrder, overridden) },
@@ -180,9 +180,8 @@ internal fun ArtMeshMenu(
         add(highlight = canCheckMesh) { FloatingMenuRow(tr("canvas.hierarchy.splitMeshComponents"),
             { close(); viewModel.requestMeshSplit(layerId) }, enabled = canCheckMesh,
             icon = { IconMeshWireframe(it, Modifier.size(12.dp)) }) }
-        val vectorMaterial = state.layout.layerMaterials[layerId]?.let(state.layout.materials::item)
-            ?.takeIf { it.kind == io.github.psd2live.project.MaterialKind.VECTOR }
-        val linkedMaterial = state.layout.layerMaterials[layerId]?.let(state.layout.materials::item)
+        val linkedMaterial = state.assetOfLayer(layerId)
+        val vectorMaterial = linkedMaterial?.takeIf { it.kind == io.github.psd2live.document.asset.AssetKind.VECTOR }
         val restore = linkedMaterial?.hdOriginal != null
         if (ownLayer != null) add { FloatingMenuRow(tr("svg.order.title"), { close(); viewModel.showSvgOrder(layerId = ownLayer) }) }
         if (layerId in state.layout.hdCandidates) {
@@ -193,8 +192,8 @@ internal fun ArtMeshMenu(
                 { close(); viewModel.vectorizeHd(layerId, restore) }, enabled = editable) }
         }
         val rasterIds = state.previewModel?.analysis?.source?.layers.orEmpty().map { it.id.raw }.filter { id ->
-            id !in state.deletedLayerIds && id !in state.layout.referenceLayerIds &&
-                state.layout.layerMaterials[id]?.let(state.layout.materials::item)?.let { it.kind == io.github.psd2live.project.MaterialKind.VECTOR || it.hdOriginal != null } != true
+            id !in state.layout.referenceLayerIds &&
+                state.assetOfLayer(id)?.let { it.kind == io.github.psd2live.document.asset.AssetKind.VECTOR || it.hdOriginal != null } != true
         }
         val selectedRasters = rasterIds.filter { it in state.selectedLayerIds }
         if (selectedRasters.size > 1) add { FloatingMenuRow(tr("layers.hd.measureSelection", selectedRasters.size),
@@ -202,19 +201,19 @@ internal fun ArtMeshMenu(
         if (rasterIds.size > 1) add { FloatingMenuRow(tr("layers.hd.measureProject", rasterIds.size),
             { close(); viewModel.measureHdLayers(rasterIds) }, enabled = editable) }
         val recommendedIds = rasterIds + state.layout.hdReports.keys.filter { id ->
-            id !in state.deletedLayerIds && id !in state.layout.referenceLayerIds &&
+            id !in state.layout.referenceLayerIds &&
                 state.layout.hdReports[id]?.get("status") == kotlinx.serialization.json.JsonPrimitive("preview")
         }
         if (recommendedIds.isNotEmpty()) add { FloatingMenuRow(tr("layers.hd.applyProject", recommendedIds.size),
             { close(); viewModel.measureHdLayers(recommendedIds, applyRecommended = true) }, enabled = editable) }
-        val activeHd = state.layout.layerMaterials.filter { (id, material) -> id !in state.deletedLayerIds &&
-            state.layout.materials.item(material)?.hdOriginal != null }.keys
+        val activeHd = state.layerAssetIds.filter { (_, assetId) ->
+            state.assets.asset(assetId)?.hdOriginal != null }.keys
         if (activeHd.isNotEmpty()) add { FloatingMenuRow(tr("layers.hd.restoreProject", activeHd.size),
             { close(); viewModel.restoreHdLayers(activeHd) }, enabled = editable) }
-        if (linkedMaterial != null && state.layout.canSetResolution(linkedMaterial)) {
+        if (linkedMaterial != null && state.canSetResolution(linkedMaterial)) {
             add(highlight = editable) { FloatingMenuRow(tr("materials.menu.resolution"),
-                { close(); viewModel.requestSvgResolution(linkedMaterial.id) }, enabled = editable,
-                trailing = "${linkedMaterial.raster.width}×${linkedMaterial.raster.height}",
+                { close(); viewModel.requestSvgResolution(linkedMaterial.id.raw) }, enabled = editable,
+                trailing = "${linkedMaterial.width}×${linkedMaterial.height}",
                 icon = { IconSelectionBounds(it, Modifier.size(12.dp)) }) }
         }
         val enhanceIds = if (layerId in state.selectedLayerIds && state.selectedLayerIds.size > 1) {
@@ -227,7 +226,7 @@ internal fun ArtMeshMenu(
             enabled = editable, icon = { IconSelectionBounds(it, Modifier.size(12.dp)) }) }
         if (vectorMaterial != null) {
             add(highlight = editable) { FloatingMenuRow(tr("layers.menu.splitSvg"),
-                { close(); viewModel.requestSvgSplit(vectorMaterial.id, layerId) }, enabled = editable,
+                { close(); viewModel.requestSvgSplit(vectorMaterial.id.raw, layerId) }, enabled = editable,
                 icon = { IconMeshWireframe(it, Modifier.size(12.dp)) }) }
         }
         objectRows(drawable, state, viewModel, editable, close, ::add)
@@ -251,6 +250,8 @@ internal fun objectRows(drawable: Drawable, state: PSD2LiveState, viewModel: PSD
     add(false, false) { FloatingMenuSection(tr("objectOps.section")) }
     add(true, false) { FloatingMenuRow(tr("objectOps.copy"), { close(); viewModel.copyObjects(if (self in selection) selection else listOf(self)) },
         trailing = state.keymap.labelFor(ShortcutAction.COPY), icon = { GridIcon(Modifier.size(12.dp), it) { copySheets() } }) }
+    add(editable, false) { FloatingMenuRow(tr("objectOps.cut"), { close(); viewModel.cutObjects(if (self in selection) selection else listOf(self)) },
+        enabled = editable, trailing = state.keymap.labelFor(ShortcutAction.CUT), icon = { GridIcon(Modifier.size(12.dp), it) { cutScissors() } }) }
     val canPaste = editable && viewModel.hasObjectClipboard()
     add(canPaste, false) { FloatingMenuRow(tr("objectOps.paste"), { close(); viewModel.pasteObjects() }, enabled = canPaste,
         trailing = state.keymap.labelFor(ShortcutAction.PASTE), icon = { GridIcon(Modifier.size(12.dp), it) { pasteBoard() } }) }

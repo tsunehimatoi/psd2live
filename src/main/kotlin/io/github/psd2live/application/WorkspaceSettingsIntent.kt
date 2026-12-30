@@ -4,10 +4,9 @@ import io.github.psd2live.core.PhysicsCatalog
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.StandardParameters
-import io.github.psd2live.core.RigLayerDeletion
 import io.github.psd2live.core.minimumAtlasSize
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.project.WorkspaceSettingsPolicy
 import io.github.psd2live.project.config
 import io.github.psd2live.project.rawConfig
@@ -24,8 +23,6 @@ internal class WorkspaceSettingsIntent private constructor(
     val settings: JsonObject,
     /** Parameters every workspace's authored pose returns to its default, except where that workspace locked it. */
     val released: Released,
-    /** Solidified base mesh layers whose effective mesh generation inputs changed under this settings patch. */
-    val invalidatedMeshSeeds: Set<String> = emptySet(),
 ) {
     sealed interface Released {
         data object None : Released
@@ -35,9 +32,10 @@ internal class WorkspaceSettingsIntent private constructor(
 
     /** The document and authored poses after this patch; other auxiliary data is untouched. */
     fun apply(draft: WorkspaceDraft, model: RigPreviewModel): WorkspaceDraft {
-        val rigEdits = if (invalidatedMeshSeeds.isEmpty()) draft.document.rigEdits
-            else draft.document.rigEdits.copy(meshSeeds = draft.document.rigEdits.meshSeeds - invalidatedMeshSeeds)
-        val document = draft.document.copy(settings = settings, rigEdits = rigEdits)
+        val nextAtlasConfig = WorkspaceSettingsCodec.atlasPackConfig(settings)
+        val nextAtlas = if (draft.document.atlas.config == nextAtlasConfig) draft.document.atlas
+            else draft.document.atlas.copy(config = nextAtlasConfig)
+        val document = draft.document.copy(settings = settings, atlas = nextAtlas)
         val parameters = model.rig.puppet.parameters
         val released = when (val released = released) {
             Released.None -> return draft.copy(document = document)
@@ -63,47 +61,54 @@ internal class WorkspaceSettingsIntent private constructor(
             StandardParameters.MOUTH_OPEN, StandardParameters.MOUTH_FORM)
         private val blink = setOf(StandardParameters.EYE_L_OPEN, StandardParameters.EYE_R_OPEN)
 
+        fun presetDefaults(): JsonObject {
+            val keys = setOf(
+                "headStrength", "bodyStrength", "rigTuning", "featureDisplacementEnabled",
+                "mouthOutlineEnabled", "mouthShape", "mouthCurve", "mouthColor", "mouthThickness",
+                "seeThroughBrows", "seeThroughEyes", "seeThroughOpacity", "exportMotions",
+                "motionBasic", "motionIdle", "motionBlink", "motionNod", "motionShake", "motionSkeleton",
+                "generatePhysics", "physicsFrontHair", "physicsBackHair", "physicsEyeJelly",
+            )
+            return JsonObject(WorkspaceSettingsCodec.encode(PipelineConfig()).filterKeys { it in keys })
+        }
+
+        private val switchKeys = setOf(
+            "meshOnly", "motionBasic", "motionIdle", "motionBlink", "generatePhysics",
+            "motionNod", "motionShake", "motionSkeleton", "mouthOutlineEnabled", "featureDisplacementEnabled",
+        )
+
+        fun coalesceChanges(changes: List<JsonObject>): List<JsonObject> = buildList {
+            var pending = JsonObject(emptyMap())
+            fun flush() { if (pending.isNotEmpty()) add(pending); pending = JsonObject(emptyMap()) }
+            for (change in changes) {
+                val structural = change["rig"] == JsonNull || (change["rig"] as? JsonObject)?.containsKey("eyeParts") == true
+                if (change.keys.any { it in switchKeys } || structural) { flush(); add(change) }
+                else pending = mergeObjects(pending, change)
+            }
+            flush()
+        }
+
+        private fun mergeObjects(before: JsonObject, after: JsonObject): JsonObject = JsonObject(
+            before + after.mapValues { (key, value) ->
+                val previous = before[key]
+                if (previous is JsonObject && value is JsonObject) mergeObjects(previous, value) else value
+            },
+        )
+
         fun parse(document: WorkspaceDocument, model: RigPreviewModel, changes: JsonObject): WorkspaceSettingsIntent {
             if (document.rigEdits.modifierStack != null) {
-                val controlled = WorkspaceSettingsDraft.presetDefaults().keys +
+                val controlled = presetDefaults().keys +
                     setOf("rig", "meshOnly", "generateDeformers", "hairSimulationFront", "hairSimulationBack")
                 require(changes.keys.none { it in controlled }) {
                     "This project uses a modifier stack; edit preset content through modifier operations"
                 }
             }
             val before = document.rawConfig()
-            var settings = patchSettings(document.settings, changes, document.rigEdits.importedCmo3 != null)
+            var settings = patchSettings(document.settings, changes, document.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL)
             val after = WorkspaceSettingsCodec.decode(settings)
-            val minimum = minimumAtlasSize(RigLayerDeletion.generationAnalysis(model.analysis, model.config), after.texturePadding)
+            val minimum = minimumAtlasSize(model.analysis, after.texturePadding)
             if (after.atlasSize < minimum) settings = JsonObject(settings + ("atlasSize" to JsonPrimitive(minimum)))
-            val invalidated = invalidatedMeshSeeds(document, model, before, after)
-            return WorkspaceSettingsIntent(settings, released(document, model, before, after), invalidated)
-        }
-
-        private fun invalidatedMeshSeeds(
-            document: WorkspaceDocument,
-            model: RigPreviewModel,
-            before: PipelineConfig,
-            after: PipelineConfig,
-        ): Set<String> {
-            val seeds = document.rigEdits.meshSeeds
-            if (seeds.isEmpty()) return emptySet()
-            val beforeEffective = document.config()
-            val afterEffective = document.copy(settings = WorkspaceSettingsCodec.encode(after)).config()
-            if (!io.github.psd2live.core.PSD2LivePipeline().globalMeshControlsChanged(beforeEffective, afterEffective)) return emptySet()
-            val beforeUnit = io.github.psd2live.core.MeshResolution.unitScale(beforeEffective, document.source)
-            val afterUnit = io.github.psd2live.core.MeshResolution.unitScale(afterEffective, document.source)
-            val traceOrUnitChanged = beforeEffective.meshTrace != afterEffective.meshTrace || beforeUnit != afterUnit
-            return model.analysis.layers.mapNotNullTo(LinkedHashSet()) { layer ->
-                val id = layer.source.id.raw
-                if (id !in seeds) return@mapNotNullTo null
-                val changed = traceOrUnitChanged ||
-                    beforeEffective.alphaThresholdFor(id) != afterEffective.alphaThresholdFor(id) ||
-                    beforeEffective.alphaCoverageFor(id) != afterEffective.alphaCoverageFor(id) ||
-                    io.github.psd2live.core.RigSourceMeasurements.meshSettings(layer, beforeEffective) !=
-                        io.github.psd2live.core.RigSourceMeasurements.meshSettings(layer, afterEffective)
-                id.takeIf { changed }
-            }
+            return WorkspaceSettingsIntent(settings, released(document, model, before, after))
         }
 
         /** Pure display projection of the same linked settings the commit applies. */

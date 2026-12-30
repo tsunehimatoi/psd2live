@@ -7,7 +7,10 @@ import io.github.psd2live.rig.edit.blendParametersIn
 import io.github.psd2live.rig.edit.withBlendShapeCaptured
 import io.github.psd2live.rig.model.*
 import kotlin.math.abs
-import io.github.psd2live.core.legacy.SupersededEntryNote
+import io.github.psd2live.document.SupersededEntryNote
+import io.github.psd2live.core.scene.SceneBezierEdits
+import io.github.psd2live.core.scene.SceneCommandApplier
+import io.github.psd2live.core.scene.TextureCoordinates
 
 /**
  * What an override did not do as recorded. Orphaned: the generated keyform it edits is gone or has another
@@ -149,7 +152,8 @@ internal object GeneratedOverrides {
 			val (base, points) = when (kind) {
 				"warp" -> {
 					val cell = warpCell(keyed, id, key) ?: return@map command
-					cell.form.controlPoints to (runCatching { CanvasGeometryJournal.points(model, command) }.getOrNull() ?: return@map command)
+					val pts = command["points"]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray() ?: return@map command
+					cell.form.controlPoints to pts
 				}
 				else -> {
 					val cell = meshCell(keyed, id, key) ?: return@map command
@@ -160,8 +164,9 @@ internal object GeneratedOverrides {
                         }
                         // The ordinary unkeyed gesture moves the rest mesh. Store its displayed
                         // shift as an offset so the correction stays at this modifier stage.
-                        val displayed = CanvasGeometryJournal.reference(model, command)
-                        val desired = CanvasGeometryJournal.points(command, displayed)
+                        val pose = command["pose"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float } ?: key
+                        val displayed = RigGeometryTools.geometry(model, kind, id, pose).points
+                        val desired = MeshSpatialResampler.resolveCanvasGeometryPoints(command, displayed, model.findDrawable(id)?.mesh)
                         require(desired.size == offsets.size && desired.all(Float::isFinite)) { "Invalid mesh correction points" }
                         offsets to FloatArray(offsets.size) { offsets[it] + (desired[it] - displayed[it]) }
                     } else {
@@ -206,7 +211,7 @@ internal object GeneratedOverrides {
 		fun atDefault(parameterId: String, value: JsonElement) =
 			defaults[parameterId]?.let { abs(value.jsonPrimitive.float - it) <= io.github.psd2live.rig.model.EPS_KEY } == true
 		return journal.map { command ->
-			val bezier = command["op"]?.jsonPrimitive?.contentOrNull == RigBezierJournal.OP
+			val bezier = command["op"]?.jsonPrimitive?.contentOrNull == SceneBezierEdits.OP
 			if (!bezier && command["op"]?.jsonPrimitive?.contentOrNull != "canvas_geometry") return@map command
 			val kind = if (bezier) "warp" else kindOf(command) ?: return@map command
 			val id = command.getValue("id").jsonPrimitive.content
@@ -258,7 +263,7 @@ internal object GeneratedOverrides {
             return latest(graph, owners)
         }
 
-		fun targetKind(target: String): String? = runCatching { RigAuthoringJournal.target(target).kind }.getOrNull()?.let {
+		fun targetKind(target: String): String? = runCatching { SceneCommandApplier.target(target).kind }.getOrNull()?.let {
 			when (it) { RigTargetKind.WARP_DEFORMER -> "warp"; RigTargetKind.ART_MESH -> "mesh"; RigTargetKind.ROTATION_DEFORMER -> "rotation"; else -> null }
 		}
 		fun axisOwner(kind: String, id: String, parameter: String): String? =
@@ -288,7 +293,7 @@ internal object GeneratedOverrides {
 					require(generator == null || generator.startsWith("modifier:")) { keepingChildren(generator!!) }
 					listOf(command)
 				}
-				RigBezierJournal.OP -> {
+				SceneBezierEdits.OP -> {
 					val id = command.getValue("id").jsonPrimitive.content
 					val key = key(command, "key")
 					val generator = generatorOverride ?: owner(graph, shown, "warp", id, key, skins) ?: return@flatMap listOf(command)
@@ -299,7 +304,7 @@ internal object GeneratedOverrides {
                     }
 					require(inner?.get("preserve_children")?.jsonPrimitive?.booleanOrNull != true) { keepingChildren(generator) }
 					val base = requireNotNull(warpCell(shown, id, key)) { "$id has no keyform at $key" }.form.controlPoints
-					val edited = requireNotNull(warpCell(RigBezierJournal.replay(shown, command), id, key)).form.controlPoints
+					val edited = requireNotNull(warpCell(SceneBezierEdits.apply(shown, command), id, key)).form.controlPoints
 					listOf(override(generator, "warp", id, key, base, edited))
 				}
 				"set" -> {
@@ -688,7 +693,7 @@ internal object GeneratedOverrides {
                 if (legacyAtlasUvs) {
                     mesh.uvs.forEach { append(it.toRawBits()).append(',') }
                 } else {
-                    val canvas = runCatching { RasterMeshJournal.TextureCoordinates(model, drawable).toCanvas(mesh.uvs) }.getOrNull()
+                    val canvas = runCatching { TextureCoordinates(model, drawable).toCanvas(mesh.uvs) }.getOrNull()
                     if (canvas != null) {
                         append("canvas:")
                         canvas.forEach { append(kotlin.math.round(it * 100f).toInt()).append(',') }
@@ -837,7 +842,8 @@ internal object GeneratedOverrides {
 		val editedModel = runCatching { CanvasEdits.apply(model, command) }.getOrNull() ?: return null
 		val edited = blendPoints(editedModel, kind, id, blendParameter.id, value) ?: return null
 		val base = blendPoints(model, kind, id, blendParameter.id, value) ?: run {
-			val reference = runCatching { CanvasGeometryJournal.reference(model, command) }.getOrNull() ?: return null
+			val pose = command["pose"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float } ?: key
+			val reference = runCatching { RigGeometryTools.geometry(model, kind, id, pose).points }.getOrNull() ?: return null
 			val unmoved = JsonObject(command + ("points" to JsonArray(reference.map(::JsonPrimitive))) - "v" - "n" - "q" - "d" - "i")
 			val seeded = runCatching { CanvasEdits.apply(model, unmoved) }.getOrNull() ?: return null
 			blendPoints(seeded, kind, id, blendParameter.id, value) ?: return null

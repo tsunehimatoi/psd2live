@@ -63,19 +63,19 @@ class OpenPerfTool {
 			val back = meshes(SemanticTag.BACK_HAIR).first()
 			val accent = front.getOrNull(1) ?: meshes(SemanticTag.HEADWEAR).first()
 			var overlay = skeletal.rigEdits
-			overlay = SwingAuthoring.put(overlay, overlay.applyTo(puppet), RigSwingEdit.single("front", "Front", SwingKind.VERTICAL,
+			overlay = SwingAuthoring.put(overlay, DocumentGenerators.generate(puppet, overlay), RigSwingEdit.single("front", "Front", SwingKind.VERTICAL,
 				listOf(front.first().id.raw), listOf("ParamSwingFront"), shape = SwingShape(magnitude = 0.1f)))
-			overlay = SwingAuthoring.put(overlay, overlay.applyTo(puppet), RigSwingEdit.single("accent", "Accent", SwingKind.LATERAL,
+			overlay = SwingAuthoring.put(overlay, DocumentGenerators.generate(puppet, overlay), RigSwingEdit.single("accent", "Accent", SwingKind.LATERAL,
 				listOf(accent.id.raw), listOf("ParamSwingAccent"), shape = SwingShape(magnitude = 0.2f, parallel = 0.7f)))
 			val world = RigDeformationEvaluator().evaluate(base.rig.puppet, emptyMap()).worldPositions.getValue(back.id)
 			val ys = (1 until world.size step 2).map { world[it] }
 			val top = ys.max(); val bottom = ys.min()
 			val pin = VertexGroup("pin", back.id, VertexGroupKind.PIN,
 				FloatArray(world.size / 2) { if (world[it * 2 + 1] > top - (top - bottom) * 0.1f) 1f else 0f })
-			overlay = overlay.copy(authoringJournal = overlay.authoringJournal + VertexGroupJournal.encode(pin))
-			overlay = SimAuthoring.put(overlay, overlay.applyTo(puppet), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw),
+			val puppetWithPin = puppet.copy(vertexGroups = puppet.vertexGroups + pin)
+			overlay = SimAuthoring.put(overlay, DocumentGenerators.generate(puppetWithPin, overlay), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw),
 				modes = 1, keys = 3, inputs = RigSimEdit.defaultInputs(puppet.parameters.mapTo(HashSet()) { it.id.raw }, SimKind.HAIR)))
-			overlay = SimAuthoring.withBake(overlay, "back", SimBaker.bake(RigIrMapper.toIr(SimAuthoring.unbakedModel(overlay, puppet, "back")), overlay.simEdits.single()))
+			overlay = SimAuthoring.withBake(overlay, "back", SimBaker.bake(RigIrMapper.toIr(SimAuthoring.unbakedModel(overlay, puppetWithPin, "back")), overlay.simEdits.single()))
 			val document = skeletal.copy(rigEdits = overlay)
 			val model = builder.build(document)
 			runtime.install(runtime.state.value.state, plain.projectId, document, model, discardUnsaved = true)

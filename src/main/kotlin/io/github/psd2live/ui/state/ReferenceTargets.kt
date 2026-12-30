@@ -45,7 +45,7 @@ internal data class ReferenceConversion(val layerId: String, val toReference: Bo
 
 internal fun PSD2LiveState.referenceConversion(layerId: String): ReferenceConversion {
 	val reference = layerId in layout.referenceLayerIds
-	val known = analysis?.source?.layers?.any { it.id.raw == layerId } == true && layerId !in deletedLayerIds
+	val known = analysis?.source?.layers?.any { it.id.raw == layerId } == true
 	val allowed = reference || !layout.generation.generated || layerId in layout.generation.pendingLayerIds || layerId in createdLayerIds
 	return ReferenceConversion(layerId, !reference, known && allowed && !isBusy && !workspaceEditBusy && !editorDraftBusy)
 }

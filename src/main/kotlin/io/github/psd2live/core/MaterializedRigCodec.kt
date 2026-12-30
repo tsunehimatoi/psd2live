@@ -5,7 +5,6 @@ import io.github.psd2live.format.compile.Compiler
 import io.github.psd2live.format.compile.RigIrObjects
 import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
-import io.github.psd2live.core.legacy.SupersededEntryNote
 
 /**
  * An [AuthoredRig] as a revision stores it: the authored puppet as [RigIrObjects] (frame, deformers, meshes) and a
@@ -28,10 +27,8 @@ internal object MaterializedRigCodec {
 		val rig = authored.rig
 		val header = buildJsonObject {
 			put("format", FORMAT); put("version", VERSION); put("build", Compiler.version); put("binding_key", bindingKey)
-			if (rig.modifierRasterAssets.isNotEmpty()) put("modifier_rasters", true)
 			putJsonObject("pages") { rig.pageByDrawableId.toSortedMap().forEach { (id, page) -> put(id, page) } }
 			putJsonObject("layers") { rig.layerIdByDrawableId.toSortedMap().forEach { (id, layer) -> put(id, layer) } }
-			if (rig.copiedDrawableIds.isNotEmpty()) put("copied", JsonArray(rig.copiedDrawableIds.sorted().map(::JsonPrimitive)))
 			putJsonObject("bounds") {
 				rig.sourceBoundsByDrawableId.toSortedMap().forEach { (id, b) -> put(id, floats(b.left, b.top, b.right, b.bottom)) }
 			}
@@ -72,7 +69,6 @@ internal object MaterializedRigCodec {
 				numbers(value, 4).let { Bounds(it[0], it[1], it[2], it[3]) }
 			},
 			layerIdByDrawableId = strings("layers"),
-			copiedDrawableIds = header["copied"]?.jsonArray?.mapTo(HashSet()) { it.jsonPrimitive.content }.orEmpty(),
 			faceCenterX = face[0], faceCenterY = face[1], faceRadiusX = face[2], faceRadiusY = face[3],
 			warnings = header.getValue("warnings").jsonArray.map { it.jsonPrimitive.content },
 			initialHeadAngleZ = face[4],

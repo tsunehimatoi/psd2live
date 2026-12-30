@@ -4,7 +4,7 @@ import io.github.psd2live.document.DRAW_ORDER_STEP
 import io.github.psd2live.document.LEGACY_DRAW_ORDER_STEP
 import io.github.psd2live.document.MeshSettings
 import io.github.psd2live.document.PipelineConfig
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int

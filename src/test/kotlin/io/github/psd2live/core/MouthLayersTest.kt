@@ -21,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.core.import.Cmo3ModelImport
 
 /** A mouth drawn in layers: each layer follows the lips its own way, and the names that say which layer is which. */
 class MouthLayersTest {
@@ -252,9 +253,9 @@ class MouthLayersTest {
 		val source = io.github.psd2live.document.WorkspaceSourceArt(64, 64, layers, emptyList())
 		val preview = PSD2LivePipeline().buildPreview(source, PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false))
 		val rig = preview.rig
-		val tongueId = rig.layerIdByDrawableId.entries.single { it.value == "tongue" && it.key !in rig.copiedDrawableIds }.key
+		val tongueId = rig.layerIdByDrawableId.entries.single { it.value == "tongue" && !it.key.endsWith("_Out") }.key
 		val companionId = "${tongueId}_Out"
-		assertTrue(companionId in rig.copiedDrawableIds)
+		assertTrue(rig.puppet.drawables.any { it.id.raw == companionId })
 		val companion = rig.puppet.drawables.single { it.id.raw == companionId }
 		val tongue = rig.puppet.drawables.single { it.id.raw == tongueId }
 		assertEquals(0f, companion.opacity)
@@ -264,22 +265,25 @@ class MouthLayersTest {
 		assertTrue(binding.forms.filterNotNull().all { it.opacity > 0f })
 		assertTrue(tongue.channelGrids.gridsByChannel[io.github.psd2live.rig.model.FormChannel.OPACITY]?.axes?.none { it.parameterId == StandardParameters.MOUTH_OPEN } != false)
 		val rebuilt = PSD2LivePipeline().buildPreview(source, preview.config)
-		assertEquals(rig.copiedDrawableIds, rebuilt.rig.copiedDrawableIds)
+		assertEquals(rig.puppet.drawables.map { it.id }, rebuilt.rig.puppet.drawables.map { it.id })
 		val files = linkedMapOf<String, ByteArray>()
 		io.github.psd2live.format.compile.Compiler.export(io.github.psd2live.targets.cubism.Cmo3Target(),
 			RigIrCompiler.compile(preview, tileArt = true), io.github.psd2live.format.compile.ExportOptions("mouth")) { path, bytes -> files[path] = bytes }
-		val (imported, importedConfig) = Cmo3ModelImport.prepare(files.getValue("mouth.cmo3"), Cmo3ImportMode.NEW, null, preview.config)
-		val readback = PSD2LivePipeline().buildPreview(imported, importedConfig).rig.puppet.drawables.single { it.id.raw == companionId }
+		val imported = Cmo3ModelImport.prepareLazyScene(files.getValue("mouth.cmo3"), config = preview.config)
+		val (readbackPreview, _) = PSD2LivePipeline().buildPreviewFromScene(
+			imported.assets, imported.scene, imported.atlas, imported.config.rigEdits, imported.config, source = imported.source,
+		)
+		val readback = readbackPreview.rig.puppet.drawables.single { it.id.raw == companionId }
 		assertTrue(readback.maskedBy.isEmpty())
 		assertEquals(0f, readback.opacity)
-		val document = io.github.psd2live.project.WorkspaceDocument(source, emptyMap(), emptySet(), emptyMap(), emptyMap(), RigEditOverlay(),
-			settings = io.github.psd2live.document.WorkspaceSettingsCodec.encode(preview.config))
+		val document = io.github.psd2live.project.WorkspaceDocument(source, emptyMap(), emptyMap(), emptyMap(), RigEditOverlay(),
+			settings = io.github.psd2live.document.settings.WorkspaceSettingsCodec.encode(preview.config))
 		io.github.psd2live.scenario.Studio.run(temp, checks = emptySet()) {
 			open(document)
-			val savedCopies = now.model.rig.copiedDrawableIds
+			val savedDrawables = now.model.rig.puppet.drawables.map { it.id.raw }
 			reopen()
-			assertEquals(savedCopies, now.model.rig.copiedDrawableIds)
-			assertTrue(companionId in savedCopies)
+			assertEquals(savedDrawables, now.model.rig.puppet.drawables.map { it.id.raw })
+			assertTrue(companionId in savedDrawables)
 		}
 	}
 
@@ -294,11 +298,11 @@ class MouthLayersTest {
 			id = LayerId("tongue-rear"), order = 3)
 		val source = io.github.psd2live.document.WorkspaceSourceArt(64, 64,
 			layers.map { if (it.id.raw == "opening") it.copy(order = 4) else it } + rearTongue, emptyList())
-		val document = io.github.psd2live.project.WorkspaceDocument(source, emptyMap(), emptySet(), emptyMap(), emptyMap(),
+		val document = io.github.psd2live.project.WorkspaceDocument(source, emptyMap(), emptyMap(), emptyMap(),
 			RigEditOverlay(modifierStack = io.github.psd2live.core.modifier.RigModifierStack().toJson()),
-			settings = io.github.psd2live.document.WorkspaceSettingsCodec.encode(PipelineConfig(
+			settings = io.github.psd2live.document.settings.WorkspaceSettingsCodec.encode(PipelineConfig(
 				atlasSize = 256, generatePhysics = false, exportMoc3 = false,
-				recipe = io.github.psd2live.document.RigRecipe.Modern)))
+				recipe = io.github.psd2live.document.settings.RigRecipe.Modern)))
 		val (_, preview) = io.github.psd2live.application.WorkspacePresetInitialization.prepare(
 			document,
 			io.github.psd2live.application.WorkspaceRasterWork.Direct,
@@ -318,7 +322,7 @@ class MouthLayersTest {
 		val opening = preview.rig.puppet.drawables.single { preview.rig.layerIdByDrawableId[it.id.raw] == "opening" }
 		assertEquals(listOf(opening.id), interiorTongue.maskedBy, "The fitted plugin must retain the interior aperture")
 
-		assertTrue(companion.id.raw in preview.rig.copiedDrawableIds)
+		assertTrue(preview.rig.puppet.drawables.any { it.id == companion.id })
 		val evaluator = io.github.psd2live.rig.model.RigDeformationEvaluator()
 		val rest = evaluator.evaluate(preview.rig.puppet, emptyMap())
 		val extended = evaluator.evaluate(preview.rig.puppet, mapOf(ParameterId(MouthRig.TONGUE_OUT) to 1f))

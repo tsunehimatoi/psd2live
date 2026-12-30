@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +42,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.psd2live.application.ImageLayerInsertion
 import io.github.psd2live.ui.state.FileDropIntent
+import io.github.psd2live.ui.state.ShortcutAction
+import io.github.psd2live.ui.state.ShortcutScope
 import io.github.psd2live.ui.state.TreeDropMark
 import io.github.psd2live.ui.utils.NativeFilePicker
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -65,6 +68,10 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -884,7 +891,7 @@ private fun buildHierarchyFlatData(
 		)
 		drawableFlatIndexById.putIfAbsent(dId, idx)
 		flatMeshObjectIds.add(dId)
-		val isCopy = dId in model.rig.seeThroughCopies || dId in model.rig.copiedDrawableIds
+		val isCopy = dId in model.rig.seeThroughCopies
 		val ownLayerId = model.rig.ownLayerIdByDrawableId[dId]
 		val selectId = (if (isCopy) null else ownLayerId) ?: dId
 		if (seenSelectIds.add(selectId)) orderedMeshSelectIds.add(selectId)
@@ -1098,8 +1105,11 @@ private fun HierarchyTreeList(
 	var showRelations by remember { mutableStateOf(AppSettings.showHierarchyRelations) }
 	var showDrawOrderRuler by remember { mutableStateOf(AppSettings.showDrawOrderRuler) }
 	var pendingClipDrop by remember { mutableStateOf<PendingClipDrop?>(null) }
+	var pendingDeformerDeleteId by remember { mutableStateOf<String?>(null) }
 	var gutterPopoverTarget by remember { mutableStateOf<Pair<String, Offset>?>(null) }
 	var gutterCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+	val treeFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+	val treeEditable = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
 	val hoverPreviewHost = LocalHierarchyHoverPreview.current
 	// Plain HashMap rather than SnapshotStateMap: scrolling updates visible mesh row midpoints per frame and must
 	// never fire SnapshotState invalidations on every row.
@@ -1127,7 +1137,7 @@ private fun HierarchyTreeList(
 	val drawableIdsByLayer = remember(model) {
 		buildMap<String, List<String>> {
 			for ((drawableId, layerId) in model.rig.ownLayerIdByDrawableId) {
-				if (drawableId in model.rig.seeThroughCopies || drawableId in model.rig.copiedDrawableIds) continue
+				if (drawableId in model.rig.seeThroughCopies) continue
 				this[layerId] = (this[layerId].orEmpty() + drawableId).distinct()
 			}
 		}
@@ -1315,7 +1325,7 @@ private fun HierarchyTreeList(
 	// just in front of or behind a mesh row (its upper or lower half), or at the root below the rows.
 	val treeDropZone = Modifier.fileDropZone(viewModel.fileDrops, "hierarchy") { carried, local, _ ->
 		val draggedMaterial = carried.material
-		val draggedFolder = draggedMaterial != null && state.layout.materials.folder(draggedMaterial.id) != null
+		val draggedFolder = draggedMaterial != null && state.assets.folder(draggedMaterial.id) != null
 		if (!carried.unknown && carried.rasters.isEmpty() && draggedMaterial == null) return@fileDropZone null
 		val root = tr("canvas.hierarchy.root")
 		val hit = itemBoundsMap.values.hierarchyRowAt(local.y)
@@ -1399,6 +1409,31 @@ private fun HierarchyTreeList(
 				.weight(1f)
 				.fillMaxWidth()
 				.tutorialTarget(TutorialTargetId.HIERARCHY_TREE)
+				.focusRequester(treeFocusRequester)
+				.focusable()
+				.onPreviewKeyEvent { event ->
+					if (event.type != KeyEventType.KeyDown || state.keyCapture != null) return@onPreviewKeyEvent false
+					val action = state.keymap.match(event, ShortcutScope.CANVAS) ?: state.keymap.match(event, ShortcutScope.APP)
+					when (action) {
+						ShortcutAction.COPY -> viewModel.copyObjects()
+						ShortcutAction.CUT -> treeEditable && viewModel.cutObjects()
+						ShortcutAction.PASTE -> treeEditable && viewModel.pasteObjects()
+						ShortcutAction.DELETE_SELECTION -> {
+							if (!treeEditable) return@onPreviewKeyEvent false
+							val defId = state.selectedDeformerId
+							if (defId != null && viewModel.deformerHasChildren(defId)) {
+								pendingDeformerDeleteId = defId
+								true
+							} else {
+								viewModel.deleteSelectedObjects()
+							}
+						}
+						else -> false
+					}
+				}
+				.onPointerEvent(PointerEventType.Press) {
+					runCatching { treeFocusRequester.requestFocus() }
+				}
 				.onGloballyPositioned { treeRowCoords = it },
 		) {
 			Column(
@@ -1493,7 +1528,7 @@ private fun HierarchyTreeList(
 											// Same parent: reorder draw order relative to the target mesh and its adjacent neighbor
 											val targetDrawable = drawableById[targetDrawableId]
 											val draggedDrawable = drawableById[dragged.objectId]
-											val isCopy = dragged.objectId in model.rig.seeThroughCopies || dragged.objectId in model.rig.copiedDrawableIds
+											val isCopy = dragged.objectId in model.rig.seeThroughCopies
 											if (targetDrawable != null && draggedDrawable != null && !isCopy) {
 												fun effectiveOrder(d: io.github.psd2live.rig.model.Drawable): Float {
 													val own = model.rig.ownLayerIdByDrawableId[d.id.raw] ?: d.id.raw
@@ -1799,7 +1834,23 @@ private fun HierarchyTreeList(
 			}
 
 			// Prompt menu when dropping a drawable that already has masks onto another drawable
-			pendingClipDrop?.let { drop ->
+			pendingDeformerDeleteId?.let { defId ->
+		val defName = deformerNameById[defId] ?: defId
+		HierarchyDeleteModeDialog(
+			targetName = defName,
+			isPart = false,
+			onDismiss = { pendingDeformerDeleteId = null },
+			onDeleteShellOnly = {
+				pendingDeformerDeleteId = null
+				viewModel.deleteDeformers(listOf(defId), deleteSubtree = false)
+			},
+			onDeleteSubtree = {
+				pendingDeformerDeleteId = null
+				viewModel.deleteDeformers(listOf(defId), deleteSubtree = true)
+			},
+		)
+	}
+	pendingClipDrop?.let { drop ->
 				ClipDropChoiceMenu(
 					pending = drop,
 					onApply = { replace, invert ->
@@ -2553,7 +2604,7 @@ internal fun DrawableTreeItem(
 			relationUi.rowMidYByDrawableId.remove(drawable.id.raw)
 		}
 	}
-	val isCopyDrawable = drawable.id.raw in model.rig.seeThroughCopies || drawable.id.raw in model.rig.copiedDrawableIds
+	val isCopyDrawable = drawable.id.raw in model.rig.seeThroughCopies
 	val ownLayerId = model.rig.ownLayerIdByDrawableId[drawable.id.raw]
 	val layerId = if (isCopyDrawable) null else ownLayerId
 	val itemId = layerId ?: drawable.id.raw

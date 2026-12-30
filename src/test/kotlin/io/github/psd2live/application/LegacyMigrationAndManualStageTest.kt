@@ -13,6 +13,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import kotlin.math.abs
 import kotlin.test.*
+import io.github.psd2live.document.settings.BaseChoice
+import io.github.psd2live.document.settings.ModuleChoice
+import io.github.psd2live.document.settings.RigModules
+import io.github.psd2live.document.settings.RigRecipe
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 @org.junit.jupiter.api.Tag("integration")
 class LegacyMigrationAndManualStageTest {
@@ -88,7 +93,6 @@ class LegacyMigrationAndManualStageTest {
         return WorkspaceDocument(
             source = source,
             layerVisibility = mapOf("old-chest" to false),
-            deletedLayerIds = emptySet(),
             layerOverrides = shapes.associate { it.id to LayerClassificationOverride(LayerType.PRESET, it.tag, it.side) },
             parentOverrides = emptyMap(),
             rigEdits = config.rigEdits,

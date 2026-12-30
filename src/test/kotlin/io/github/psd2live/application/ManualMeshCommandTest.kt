@@ -13,6 +13,7 @@ import io.github.psd2live.document.art.*
 import io.github.psd2live.rig.model.DrawableMesh
 import kotlin.math.*
 import kotlin.test.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 /** Hand placement through the document command the canvas and MCP share: replay, history, project restore and interior meshes. */
 @org.junit.jupiter.api.Tag("integration")
@@ -29,10 +30,18 @@ class ManualMeshCommandTest {
 			}
 			val layer = WorkspaceSourceLayer(LayerId("panel"), "panel", "", SourceLayerKind.Raster, true, 0, LayerBounds(0, 0, SIZE, SIZE), 1f,
 				false, LayerBlend.Normal, ChannelMask.ALL, LayerRaster(SIZE, SIZE, rgba), null, null, false)
-			val doc = WorkspaceDocument(WorkspaceSourceArt(SIZE, SIZE, listOf(layer), emptyList()), emptyMap(), emptySet(),
-				mapOf("panel" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.OBJECTS, side = Side.NONE)), emptyMap(),
-				RigEditOverlay.Empty, WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false)))
-			doc to runBlocking { WorkspacePreviewBuilder().build(doc) }
+			val rawDoc = WorkspaceDocument(
+				source = WorkspaceSourceArt(SIZE, SIZE, listOf(layer), emptyList()),
+				layerVisibility = emptyMap(),
+				layerOverrides = mapOf("panel" to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.OBJECTS, side = Side.NONE)),
+				parentOverrides = emptyMap(),
+				rigEdits = RigEditOverlay.Empty,
+				settings = WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false)),
+			)
+			val backedDoc = rawDoc.withIngestedAssets(io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT)
+			val model = runBlocking { WorkspacePreviewBuilder().build(backedDoc) }
+			val scene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(model.rig, backedDoc.source, backedDoc.assets, model.atlas)
+			backedDoc.copy(scene = scene) to model
 		}
 	}
 
@@ -58,7 +67,7 @@ class ManualMeshCommandTest {
 		val id = target(model).id.raw
 		val before = mesh(model)
 		val added = WorkspaceDocumentEdits.apply(addPoints(id, inside(before, 0), inside(before, before.triangleCount / 2)), document, model)
-		assertEquals(listOf("canvas_topology"), added.rigEdits.authoringJournal.map { it.getValue("op").jsonPrimitive.content })
+		assertEquals(before.vertexCount + 2, added.scene.requireMesh(id).vertexCount)
 		val addedModel = builder.build(added)
 		assertEquals(before.vertexCount + 2, mesh(addedModel).vertexCount)
 		assertTrue(MeshManualOps.isLegal(mesh(addedModel)))

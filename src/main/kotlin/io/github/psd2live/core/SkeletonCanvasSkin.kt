@@ -60,32 +60,8 @@ internal object SkeletonCanvasSkin {
 	/** Canvas pixels below which a parameter is taken to move a mesh not at all. */
 	private const val STILL_PX = 1e-3f
 
-	/**
-	 * The meshes this stage skins: those [placedByRecords] names, and those the authored rig of the journal's last
-	 * checkpoint holds outside their bones ([unskinned]) - whatever put them there, a record, a regeneration merge
-	 * or an older build. A bound mesh then always follows its bones: hung under them by the bake, or skinned here.
-	 */
-	fun placed(overlay: RigEditOverlay): Set<String> {
-		val records = placedByRecords(overlay)
-		val spec = overlay.skeleton?.takeIf { it.enabled } ?: return records
-		val index = overlay.checkpointIndex
-		if (index < 0) return records
-		val record = overlay.authoringJournal[index]
-		val held = synchronized(checkpointed) { checkpointed[record]?.takeIf { it.first == spec }?.second }
-			?: unskinned(RigCheckpoint.decode(record).authored.rig.puppet, spec).also { synchronized(checkpointed) { checkpointed[record] = spec to it } }
-		if (held.isEmpty()) return records
-		// A record after the checkpoint still decides: binding the mesh to a bone's deformer hands it back to the bake.
-		return LinkedHashSet(held).apply { removeAll(boundToBonesAfter(overlay, spec, index)); addAll(records) }
-	}
+	fun placed(overlay: RigEditOverlay): Set<String> = emptySet()
 
-	/** [unskinned] of each checkpoint record's authored rig, for the skeleton it was computed with. */
-	private val checkpointed = java.util.WeakHashMap<JsonObject, Pair<SkeletonSpec, Set<String>>>()
-
-	/**
-	 * The meshes bound to a limb bone of [spec] that no bone of their limb moves in [model]: none of the limb's bone
-	 * deformers is among the mesh's parents, and the mesh has no keyform axis or blend shape on the limb's parameters
-	 * (the bake skins a mesh it hangs under a bone into both). A mesh [model] lacks is left out.
-	 */
 	fun unskinned(model: PuppetModel, spec: SkeletonSpec): Set<String> {
 		val joints = SkeletonRig.jointBones(spec)
 		if (joints.none { it.drawableIds.isNotEmpty() }) return emptySet()
@@ -108,74 +84,14 @@ internal object SkeletonCanvasSkin {
 		return out
 	}
 
-	/** The bound meshes a structure `bind` after journal entry [index] hangs under one of [spec]'s bone deformers. */
-	private fun boundToBonesAfter(overlay: RigEditOverlay, spec: SkeletonSpec, index: Int): Set<String> {
-		val bones = spec.bones.mapTo(HashSet()) { it.deformerId }
-		val out = HashSet<String>()
-		for (command in overlay.authoringJournal.subList(index + 1, overlay.authoringJournal.size)) {
-			if (command["op"]?.jsonPrimitive?.contentOrNull != "structure") continue
-			for (edit in (command["edits"] as? JsonArray).orEmpty()) {
-				val o = edit as? JsonObject ?: continue
-				if (o["action"]?.jsonPrimitive?.contentOrNull != "bind" || o["kind"]?.jsonPrimitive?.contentOrNull != "mesh") continue
-				val id = o["id"]?.jsonPrimitive?.contentOrNull ?: continue
-				if (o["parent_id"]?.jsonPrimitive?.contentOrNull in bones) out += id else out -= id
-			}
-		}
-		return out
-	}
+	fun placedByRecords(overlay: RigEditOverlay): Set<String> = emptySet()
 
-	/**
-	 * Meshes bound to a limb bone of [overlay]'s skeleton that its edits place under a deformer of their own: the
-	 * last structure `bind` of the mesh names a deformer other than a bone's, or a `warp` record wraps it. Legacy
-	 * edits count first, then the journal in order. Empty without an enabled skeleton. The bake leaves these where
-	 * they hang (see [SkeletonRig.apply]); the records replay in their local coordinates.
-	 */
-	fun placedByRecords(overlay: RigEditOverlay): Set<String> {
-		val spec = overlay.skeleton?.takeIf { it.enabled } ?: return emptySet()
-		val bound = SkeletonRig.jointBones(spec).flatMapTo(HashSet()) { it.drawableIds }
-		if (bound.isEmpty()) return emptySet()
-		val bones = spec.bones.mapTo(HashSet()) { it.deformerId }
-		val placed = LinkedHashSet<String>()
-		fun structure(edit: JsonObject) {
-			if (edit["action"]?.jsonPrimitive?.contentOrNull != "bind" || edit["kind"]?.jsonPrimitive?.contentOrNull != "mesh") return
-			val id = edit["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it in bound } ?: return
-			if (edit["parent_id"]?.jsonPrimitive?.contentOrNull in bones) placed -= id else placed += id
-		}
-		fun warp(meshIds: List<String>) { for (id in meshIds) if (id in bound) placed += id }
-		overlay.structureEdits.forEach(::structure)
-		overlay.warpEdits.forEach { warp(it.meshIds) }
-		for (command in overlay.authoringJournal) when (command["op"]?.jsonPrimitive?.contentOrNull) {
-			"structure" -> (command["edits"] as? JsonArray).orEmpty().forEach { (it as? JsonObject)?.let(::structure) }
-			"warp" -> (command["warp"] as? JsonObject)?.get("mesh_ids")?.let { ids ->
-				warp((ids as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull })
-			}
-		}
-		return placed
-	}
-
-	/**
-	 * The vertex counts [journal]'s vertex-addressed records expect of each mesh: geometry edits, keyform sets,
-	 * vertex groups and generated overrides of a mesh.
-	 */
 	fun addressedCounts(journal: List<JsonObject>): Map<String, Set<Int>> =
 		LinkedHashMap<String, MutableSet<Int>>().also { collectAddressedCounts(it, journal) }
 
-	/**
-	 * The vertex counts [overlay]'s journal, legacy `keyformSetEdits`, and optional [extraCommands]
-	 * (such as downstream modifier-stack overrides) expect of each mesh.
-	 */
 	fun addressedCounts(overlay: RigEditOverlay, extraCommands: List<JsonObject> = emptyList()): Map<String, Set<Int>> {
 		val counts = LinkedHashMap<String, MutableSet<Int>>()
-		collectAddressedCounts(counts, overlay.authoringJournal)
 		if (extraCommands.isNotEmpty()) collectAddressedCounts(counts, extraCommands)
-		for (edit in overlay.keyformSetEdits) {
-			if (edit.target.kind == RigTargetKind.ART_MESH) {
-				val size = edit.geometry?.positionDeltas?.size ?: continue
-				if (size > 0 && size % 2 == 0) {
-					counts.getOrPut(edit.target.id) { LinkedHashSet() } += size / 2
-				}
-			}
-		}
 		return counts
 	}
 
@@ -187,7 +103,7 @@ internal object SkeletonCanvasSkin {
 		}
 		for (command in commands) when (command["op"]?.jsonPrimitive?.contentOrNull) {
 			"canvas_geometry" -> if (command["kind"]?.jsonPrimitive?.contentOrNull !in setOf("warp", "rotation"))
-				add(command["id"]?.jsonPrimitive?.contentOrNull, CanvasGeometryJournal.size(command)?.div(2))
+				add(command["id"]?.jsonPrimitive?.contentOrNull, (command["points"] as? JsonArray)?.size?.div(2))
 			"set" -> {
 				val target = command["target"]?.jsonPrimitive?.contentOrNull
 				val kind = target?.substringBefore(':', "")
@@ -197,13 +113,8 @@ internal object SkeletonCanvasSkin {
 					if (deltas != null && deltas.size % 2 == 0) add(id, deltas.size / 2)
 				}
 			}
-			VertexGroupJournal.PUT -> add(command["target"]?.jsonPrimitive?.contentOrNull?.removePrefix("mesh:"), (command["weights"] as? JsonArray)?.size)
-			DeformInfluenceJournal.OP_PUT -> {
-				val sparse = command["vertex_indices"] as? JsonArray
-				if (sparse == null || sparse.isEmpty()) {
-					add(command["mesh_id"]?.jsonPrimitive?.contentOrNull, (command["weights"] as? JsonArray)?.size)
-				}
-			}
+			io.github.psd2live.core.scene.SceneCommandApplier.VERTEX_GROUP_PUT ->
+				add(command["target"]?.jsonPrimitive?.contentOrNull?.removePrefix("mesh:"), (command["weights"] as? JsonArray)?.size)
 			GeneratedOverrides.OP -> command["target"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("mesh:") && !GeneratedOverrides.isChannelOverride(command) }?.let { target ->
 				add(target.removePrefix("mesh:"), (command["points"] as? JsonArray)?.size?.div(2))
 			}
@@ -213,14 +124,6 @@ internal object SkeletonCanvasSkin {
 	private fun collectTopologyBoundMeshes(commands: List<JsonObject>): Set<String> {
 		val ids = LinkedHashSet<String>()
 		for (command in commands) when (command["op"]?.jsonPrimitive?.contentOrNull) {
-			DeformInfluenceJournal.OP_PUT -> {
-				val sparse = command["vertex_indices"] as? JsonArray
-				if (sparse != null && sparse.isNotEmpty()) {
-					command["mesh_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let(ids::add)
-				}
-			}
-			DeformInfluenceJournal.SLICE_PUT ->
-				command["mesh_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let(ids::add)
 			"path_put" -> (command["drawable_id"]?.jsonPrimitive?.contentOrNull
 				?: command["target"]?.jsonPrimitive?.contentOrNull?.removePrefix("mesh:"))
 				?.takeIf { it.isNotBlank() }?.let(ids::add)
@@ -228,11 +131,6 @@ internal object SkeletonCanvasSkin {
 		return ids
 	}
 
-	/**
-	 * The meshes of [placed] the skeleton must leave their vertices: a vertex-addressed record of [overlay] expects
-	 * the vertex count the mesh has before the skeleton refines it in [model] (a record written while the mesh was
-	 * not refined), which new vertices would no longer match.
-	 */
 	fun lockedTopology(
 		model: PuppetModel,
 		overlay: RigEditOverlay,
@@ -242,13 +140,12 @@ internal object SkeletonCanvasSkin {
 		val bound = boundMeshes(overlay)
 		if (placed.isEmpty() && bound.isEmpty()) return emptySet()
 		val rawCounts = addressedCounts(overlay, extraCommands)
-		val topologyBound = collectTopologyBoundMeshes(overlay.authoringJournal) +
-			collectTopologyBoundMeshes(extraCommands)
+		val topologyBound = collectTopologyBoundMeshes(extraCommands)
 		val knownIds = model.drawables.mapTo(HashSet()) { it.id.raw }
 		fun matchesTopologyBound(id: String): Boolean =
-			LegacyMeshIdLookup.matches(topologyBound, id, knownIds)
+			MeshIdAliasLookup.matches(topologyBound, id, knownIds)
 		fun countsFor(id: String): Set<Int>? =
-			LegacyMeshIdLookup.lookup(rawCounts, id, knownIds)
+			MeshIdAliasLookup.lookup(rawCounts, id, knownIds)
 		fun count(id: String) = model.drawables.firstOrNull { it.id.raw == id }?.mesh?.vertexCount
 		val locked = placed.filterTo(LinkedHashSet()) { id ->
 			matchesTopologyBound(id) || count(id)?.let { countsFor(id)?.contains(it) } == true

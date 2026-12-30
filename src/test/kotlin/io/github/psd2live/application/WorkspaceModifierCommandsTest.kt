@@ -29,6 +29,10 @@ import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import io.github.psd2live.core.import.Cmo3ImportMode
+import io.github.psd2live.document.settings.MotionPresetSettings
+import io.github.psd2live.document.settings.RigTuning
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 @org.junit.jupiter.api.Tag("integration")
 class WorkspaceModifierCommandsTest {
@@ -60,7 +64,7 @@ class WorkspaceModifierCommandsTest {
         assertTrue(stack.instances.isNotEmpty())
         assertEquals(before.source, initialized.source)
         assertEquals(before.layerOverrides, initialized.layerOverrides)
-        assertEquals(before.rigEdits.parameterEdits, initialized.rigEdits.parameterEdits)
+        assertEquals(before.scene.parameters, initialized.scene.parameters)
         val state = f.now.state
         assertFailsWith<IllegalArgumentException> {
             f.edit("modifier_initialize", buildJsonObject { put("modifiers", "recommended") })
@@ -336,7 +340,7 @@ class WorkspaceModifierCommandsTest {
         val group = io.github.psd2live.rig.model.VertexGroup("Pin", target.id, io.github.psd2live.rig.model.VertexGroupKind.PIN,
             FloatArray(mesh.vertexCount) { (it % 4) * 0.2f })
         val source = RigSimEdit("template", "Cloth", SimKind.CLOTH, listOf(target.id.raw), inputs = listOf(PhysicsInput("ParamInput")))
-        val config = JsonObject(source.toJson() + ("automatic_weights" to JsonArray(listOf(VertexGroupJournal.encode(group)))))
+        val config = JsonObject(source.toJson() + ("automatic_weights" to JsonArray(listOf(io.github.psd2live.core.scene.SceneCommandApplier.encodeVertexGroup(group)))))
         f.edit("modifier_add", add(f, "simulation", config, "cloth"))
         val before = f.now
         val oldBake = assertNotNull(RigSimEdit.fromJson(stack(f).instances.single().config).bake)
@@ -345,7 +349,7 @@ class WorkspaceModifierCommandsTest {
             put("op", "canvas_topology"); put("action", "merge"); put("id", target.id.raw)
             putJsonArray("vertices") { add(edge.endpointLow); add(edge.endpointHigh) }
         }
-        val expected = RigAuthoringJournal.apply(before.model.rig.puppet, merge)
+        val expected = io.github.psd2live.core.scene.SceneCommandApplier.apply(before.model.rig.puppet, merge)
         f.commands.executeJournal(before.projectId, before.state, "Merge cloth vertices", JsonArray(listOf(merge)), MutationAuthor.USER)
         assertEquals(expected.vertexGroups, f.now.model.rig.puppet.vertexGroups)
         assertEquals(oldBake, RigSimEdit.fromJson(stack(f).instances.single { it.id == "cloth" }.config).bake)
@@ -551,16 +555,16 @@ class WorkspaceModifierCommandsTest {
                     val source = cachedSource(k.layerCount)
                     val config = PipelineConfig(atlasSize = 64, meshSpacing = 8, rigEdits = RigEditOverlay(
                         physicsOrder = k.physicsOrder,
-                        parameterEdits = listOf(
-                            RigParameterEdit("ParamInput", "Input", -1f, 1f, 0f, created = true),
-                            RigParameterEdit("ParamOutput", "Output", -1f, 1f, 0f, created = true),
-                        ) + k.additionalParameters,
                         modifierStack = RigModifierStack().toJson(),
                     ))
+                    val params = listOf(
+                        RigParameterEdit("ParamInput", "Input", -1f, 1f, 0f, created = true),
+                        RigParameterEdit("ParamOutput", "Output", -1f, 1f, 0f, created = true),
+                    ) + k.additionalParameters
                     var document = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
                     val builder = WorkspacePreviewBuilder()
                     var model = builder.build(document)
-                    if (k.withWarp) {
+                    val basePuppet = if (k.withWarp) {
                         val ir = RigIrCompiler.compile(model)
                         val original = model.rig.puppet.drawables.single().mesh!!.positions
                         val xs = original.indices.filter { it % 2 == 0 }.map { original[it] }
@@ -576,12 +580,21 @@ class WorkspaceModifierCommandsTest {
                         val geometry = mesh.geometry!!.copy(positions = Floats.of(FloatArray(original.size) { i ->
                             if (i % 2 == 0) (original[i] - left) / width else (original[i] - top) / height
                         }))
-                        val puppet = RigIrMapper.fromIr(ir.copy(deformers = listOf(warp), meshes = listOf(mesh.copy(parent = "warp", geometry = geometry))))
-                        val authored = model.authored.copy(rig = model.authored.rig.copy(puppet = puppet))
-                        val checkpoint = RigCheckpoint.encode(authored, model.sources.bindingKey!!)
-                        document = document.copy(rigEdits = document.rigEdits.copy(authoringJournal = listOf(checkpoint)))
-                        model = builder.build(document)
+                        RigIrMapper.fromIr(ir.copy(deformers = listOf(warp), meshes = listOf(mesh.copy(parent = "warp", geometry = geometry))))
+                    } else {
+                        model.rig.puppet
                     }
+                    val withParams = basePuppet.copy(
+                        parameters = basePuppet.parameters + params.map { it.asParameter() },
+                    )
+                    val scene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(
+                        model.rig.copy(puppet = withParams),
+                        document.source,
+                        document.assets,
+                        model.atlas,
+                    )
+                    document = document.copy(scene = scene)
+                    model = builder.build(document)
                     document to model
                 }
             }
@@ -1337,7 +1350,7 @@ class WorkspaceModifierCommandsTest {
         val path = io.github.psd2live.rig.model.DeformPath("test-path", drawable.id,
             mesh.indices.take(2).map { i -> DeformPathTools.bind(mesh.positions, mesh.indices, mesh.positions[i * 2], mesh.positions[i * 2 + 1]) },
             .2f, hardness = 50f, editLevel = 2)
-        f.commands.executeJournal(f.now.projectId, f.now.state, "Path", JsonArray(listOf(DeformPathJournal.encode(path))), MutationAuthor.USER)
+        f.commands.executeJournal(f.now.projectId, f.now.state, "Path", JsonArray(listOf(io.github.psd2live.core.scene.SceneCommandApplier.encodeDeformPath(path))), MutationAuthor.USER)
         val swing = RigSwingEdit.single("template", "Swing", SwingKind.LATERAL, listOf("warp"), listOf("P"))
         f.edit("modifier_add", add(f, "swing", swing.toJson(), "sway", ModifierTarget("deformer", "warp")))
         val parameter = io.github.psd2live.rig.model.ParameterId(stack(f).instances.single().outputId("swing:lateral:0"))
@@ -1401,9 +1414,9 @@ class WorkspaceModifierCommandsTest {
             val current = f.now
             f.commands.executeJournal(current.projectId, current.state, "Edit stage", JsonArray(listOf(command)), MutationAuthor.USER)
         }
-        val baseJournal = f.now.document.rigEdits.authoringJournal.size
+        val baseScene = f.now.document.scene
         edit("base", emptyMap())
-        assertTrue(f.now.document.rigEdits.authoringJournal.size > baseJournal)
+        assertNotEquals(baseScene, f.now.document.scene)
         assertTrue(stack(f).overrides.isEmpty())
         edit("modifier:sway", mapOf(parameter to .35f))
         assertEquals(setOf("sway"), stack(f).overrides.keys)
@@ -1686,8 +1699,8 @@ class WorkspaceModifierCommandsTest {
         fun points(model: RigPreviewModel = f.now.model) = RigGeometryTools.geometry(model.rig.puppet, "warp", "warp", pose).points
         val before = points().copyOf()
         if (tool != "brush") {
-            val command = if (tool == "bezier") RigBezierJournal.prepare(f.now.model.rig.puppet,
-                f.now.document.rigEdits, "anchor", buildJsonObject {
+            val command = if (tool == "bezier") io.github.psd2live.core.scene.SceneBezierEdits.prepare(f.now.model.rig.puppet,
+                "anchor", buildJsonObject {
                     put("target", "warp:warp"); putJsonObject("coordinate") { put(parameter, .35f) }
                     put("row", 0); put("column", 0); put("x", before[0] + .1f); put("y", before[1])
                 }) else buildJsonObject {
@@ -1750,10 +1763,10 @@ class WorkspaceModifierCommandsTest {
         val swing = RigSwingEdit.single("template", "Swing", SwingKind.LATERAL, listOf("warp"), listOf("P"))
         f.edit("modifier_add", add(f, "swing", swing.toJson(), "sway", ModifierTarget("deformer", "warp")))
         val original = farPoints(f).copyOf()
-        val journal = f.now.document.rigEdits.authoringJournal
+        val scene = f.now.document.scene
         overrideFarPoint(f)
         val edited = f.now
-        assertEquals(journal, edited.document.rigEdits.authoringJournal, "generated edits must not replay before the modifier")
+        assertEquals(scene, edited.document.scene, "generated edits must not mutate the base scene before the modifier")
         val overrides = stack(f).overrides.getValue("sway")
         assertEquals("modifier:sway", overrides.single().getValue("generator").jsonPrimitive.content)
         assertEquals(original[original.lastIndex - 1] + .1f, farPoints(f)[original.lastIndex - 1])
@@ -2028,10 +2041,12 @@ class WorkspaceModifierCommandsTest {
         val actualMesh = actualPuppet.drawables.single { it.id == target }
         fun canvas(model: io.github.psd2live.rig.model.PuppetModel, mesh: io.github.psd2live.rig.model.Drawable): io.github.psd2live.rig.model.DrawableMesh {
             val geometry = mesh.mesh!!
-            val uv = RasterMeshJournal.TextureCoordinates(model, mesh).toCanvas(geometry.uvs)
+            val uv = io.github.psd2live.core.scene.TextureCoordinates(model, mesh).toCanvas(geometry.uvs)
             return io.github.psd2live.rig.model.DrawableMesh(uv, uv, geometry.indices)
         }
-        val sources = RasterMeshJournal.prepare(canvas(native, nativeMesh), canvas(actualPuppet, actualMesh)).sources
+        val oldCanvas = canvas(native, nativeMesh)
+        val newCanvas = canvas(actualPuppet, actualMesh)
+        val sources = io.github.psd2live.core.scene.SceneMutations.bindVertexSources(oldCanvas.positions, oldCanvas.indices, newCanvas.positions)
         for (pose in poses) {
             val actual = evaluator.evaluate(actualPuppet, pose).worldPositions
             val expected = PrimitiveResidual.transfer(evaluator.evaluate(native, pose).worldPositions.getValue(target), sources)

@@ -7,7 +7,7 @@ import io.github.psd2live.core.modifier.BuiltinModifierPlugins
 import io.github.psd2live.core.modifier.RigModifierPipeline
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.modifier.RigOrdinaryMaterials
-import io.github.psd2live.document.RigRecipe
+import io.github.psd2live.document.settings.RigRecipe
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
@@ -158,15 +158,15 @@ class WorkspaceSourceImporterTest {
                     assertSame(thread, Thread.currentThread())
                     assertNull(runtime.state.value.capture, "Projection precedes the single runtime publication")
                     projected = true
-                    assertEquals(original.source.layers.size, document.layout.materials.items.size)
+                    assertEquals(original.source.layers.size, document.assets.assets.size)
                 }
                 assertTrue(projected)
                 assertTrue(reads.isNotEmpty())
                 assertTrue(reads.all { it !== thread }, "Source traversal and hashing must not run on the caller")
                 val document = result.capture.document
-                val items = document.layout.materials.items.associateBy { it.id }
+                val items = document.assets.assets.associateBy { it.id }
                 original.source.layers.forEach { layer ->
-                    val material = items.getValue(document.layout.layerMaterials.getValue(layer.id.raw))
+                    val material = items.getValue(document.assetIdOfLayer(layer.id.raw)!!)
                     assertSame(layer.raster, material.raster, "Materials share the original pixels")
                 }
                 assertEquals(WorkspaceRevisions.reference(document), result.capture.revision)
@@ -180,20 +180,19 @@ class WorkspaceSourceImporterTest {
         val model = WorkspacePreviewBuilder().build(original)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        var preparingRevision = false
-        val source = object : SourceArt by original.source {
-            override val layers: List<SourceLayer> get() {
-                if (preparingRevision) {
-                    entered.countDown()
-                    check(release.await(10, TimeUnit.SECONDS))
-                }
-                return original.source.layers
-            }
-        }
         val runtime = WorkspaceRuntime<RigPreviewModel>({ error("Unused") })
         val before = runtime.read()
         var projected = false
-        val importer = WorkspaceSourceImporter(runtime, build = { preparingRevision = true; model }, readPsd = { source })
+        val importer = WorkspaceSourceImporter(
+            runtime,
+            build = { model },
+            readPsd = { original.source },
+            prepareInstallation = { document ->
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                WorkspaceInstallation.prepare(document)
+            },
+        )
         val path = Files.createFile(directory.resolve("cancel.psd")).toAbsolutePath()
         val job = launch(Dispatchers.Default) {
             importer.importPsd(path, null, before.runtime.state, initialConfig = original.rawConfig()) { _, _, _ -> projected = true }

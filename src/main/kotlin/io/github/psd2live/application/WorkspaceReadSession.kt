@@ -12,7 +12,8 @@ import io.github.psd2live.document.art.isEffectivelyVisible
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.FormChannel
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.core.legacy.SupersededEntryNote
+import io.github.psd2live.document.SupersededEntryNote
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 /** Ephemeral host indicators only; model, source, settings, history and authored pose come from the read. */
 internal data class WorkspaceQueryPresentation(
@@ -55,7 +56,7 @@ internal class WorkspaceReadSession(
     override fun sourceMeshComponents(layerId: String): JsonObject {
         val captured = capture()
         val model = captured.model
-        WorkspaceArtPrimitives.requireCurrent(captured.document.rigEdits, layerId)
+        WorkspacePartitionEdits.requireCurrentSplitId(captured.document.rigEdits, layerId)
         val source = captured.document.source.layers.firstOrNull { it.id.raw == layerId }
             ?: model.analysis.layers.firstOrNull { it.source.id.raw == layerId }?.source
             ?: throw IllegalArgumentException("Source layer not found: $layerId")
@@ -100,25 +101,22 @@ internal class WorkspaceReadSession(
             val source = layer.source
             val id = source.id.raw
             val metadata = source as? WorkspaceSourceMetadata
-            val deleted = id in document!!.deletedLayerIds
-            val semantic = WorkspaceLayoutEdits.pending(document, layer.semantic, id)
+            val semantic = WorkspaceLayoutEdits.pending(document!!, layer.semantic, id)
             WorkspaceLayerSnapshot(id, source.name, source.raster.width, source.raster.height,
                 source.groupPath, source.order, semantic.tag.name.lowercase(), semantic.side.name.lowercase(),
                 semantic.type.name.lowercase(), semantic.parameter, semantic.switchId, semantic.confidence,
                 Bounds(source.bounds.left.toFloat(), source.bounds.top.toFloat(),
                     (source.bounds.left + source.bounds.width).toFloat(), (source.bounds.top + source.bounds.height).toFloat()),
-                layer.bounds, (document.layerVisibility[id] ?: analysis!!.source.isEffectivelyVisible(source)) && !deleted, deleted,
+                layer.bounds, document.layerVisibility[id] ?: analysis!!.source.isEffectivelyVisible(source), false,
                 metadata?.derived == true, metadata?.sourceAssetId, metadata?.sourceSpatialReferenceId,
                 WorkspaceLayoutEdits.tags(document, semantic, id).sorted(), WorkspaceLayoutEdits.isPending(document, id),
-                document.layout.layerMaterials[id])
+                document.assetIdOfLayer(id)?.raw)
         }
-        // Deleted artwork remains in the immutable source even when the generator omits it from analysis.
-        val deleted = if (document == null || analysis == null) emptyList() else deletedLayers(document, analysis, active)
         return WorkspaceProjectSnapshot(
             projectId = captured?.projectId, revisionId = captured?.revision ?: "unloaded", historyHeadNodeId = captured?.historyHead,
             loaded = captured != null, inputName = presentation.inputName, canvasWidth = document?.source?.widthPx,
             canvasHeight = document?.source?.heightPx, busy = presentation.busy, status = presentation.status,
-            selectedLayerId = presentation.selectedLayerId, layers = active + deleted,
+            selectedLayerId = presentation.selectedLayerId, layers = active,
             parameters = currentPuppet()?.parameters.orEmpty().map { parameter ->
                 WorkspaceParameterSnapshot(parameter.id.raw, parameter.name, parameter.min, parameter.max, parameter.default,
                     pose.values[parameter.id] ?: parameter.default, parameter.kind.name.lowercase(), parameter.repeat)
@@ -127,41 +125,6 @@ internal class WorkspaceReadSession(
             persistenceStatus = presentation.persistenceStatus, persistenceError = presentation.persistenceError,
             state = read.runtime.state,
         )
-    }
-
-    /** Classifying soft-deleted artwork is expensive; one immutable document and analysis always yield the same entries. */
-    private fun deletedLayers(document: WorkspaceDocument, analysis: PipelineAnalysis,
-                              active: List<WorkspaceLayerSnapshot>): List<WorkspaceLayerSnapshot> {
-        synchronized(deletedCacheLock) {
-            deletedCache?.let { (cachedDocument, cachedAnalysis, layers) ->
-                if (cachedDocument === document && cachedAnalysis === analysis) return layers
-            }
-        }
-        val included = active.mapTo(HashSet()) { it.id }
-        val config = document.config()
-        val missingDeleted = document.deletedLayerIds - included
-        val layers = document.source.layers.filter { source ->
-            source.id.raw in missingDeleted || "${source.id.raw}:l" in missingDeleted || "${source.id.raw}:r" in missingDeleted
-        }.flatMap { source ->
-            if (config.rigEdits.importedCmo3 != null) listOf(LayerClassifier.classify(source, config.alphaThreshold))
-            else CharacterAnalyzer.expandLayer(CharacterAnalyzer.classify(source, config), config,
-                MeshResolution.unitScale(config, document.source))
-        }.filter { it.source.id.raw in missingDeleted }.map { classified ->
-            val source = classified.source
-            val id = source.id.raw
-            val semantic = classified.semantic
-            val bounds = Bounds(source.bounds.left.toFloat(), source.bounds.top.toFloat(),
-                (source.bounds.left + source.bounds.width).toFloat(), (source.bounds.top + source.bounds.height).toFloat())
-            val metadata = source as? WorkspaceSourceMetadata
-            WorkspaceLayerSnapshot(id, source.name, source.raster.width, source.raster.height, source.groupPath, source.order,
-                semantic.tag.name.lowercase(), semantic.side.name.lowercase(), semantic.type.name.lowercase(), semantic.parameter, semantic.switchId,
-                semantic.confidence, bounds, classified.bounds, false, true, metadata?.derived == true, metadata?.sourceAssetId, metadata?.sourceSpatialReferenceId,
-                WorkspaceLayoutEdits.tags(document, semantic, id).sorted())
-        }
-        synchronized(deletedCacheLock) {
-            deletedCache = Triple(document, analysis, layers)
-        }
-        return layers
     }
 
     override fun history(): WorkspaceHistorySnapshot {
@@ -176,8 +139,7 @@ internal class WorkspaceReadSession(
     override fun currentPuppet(): PuppetModel? = read.runtime.capture?.model?.rig?.puppet
     override fun skeletonSpec(): SkeletonSpec? = read.runtime.capture?.document?.rigEdits?.skeleton
     override fun motionClips(): List<MotionClip> = read.runtime.capture?.document?.rigEdits?.let(MotionCatalog::entries).orEmpty()
-    override fun resolvedMotionParameterId(standardId: String): String =
-        capture().document.rigEdits.idRenames.parameters[standardId] ?: standardId
+    override fun resolvedMotionParameterId(standardId: String): String = standardId
     override fun modelSidecars(): WorkspaceSidecars = capture().let { WorkspaceSidecarEdits.sidecars(it.document, it.model?.rig?.puppet) }
     override fun projectSettings(): JsonObject {
         val document = capture().document
@@ -188,9 +150,20 @@ internal class WorkspaceReadSession(
     override fun hitAreas() = capture().document.rigEdits.hitAreas
     override fun hitAreaModel() = read.runtime.capture?.model
     override fun runtimeExtensions() = read.runtime.capture?.document?.rigEdits ?: io.github.psd2live.document.RigEditOverlay.Empty
-    override fun layoutState(): WorkspaceLayoutState? = read.runtime.capture?.document?.let { document ->
-        WorkspaceLayoutState(document.layout, document.source.layers, WorkspaceLayoutPreview.pendingIds(document), document.deletedLayerIds,
-            document.source.widthPx, document.source.heightPx)
+    override fun layoutState(): WorkspaceLayoutState? = read.runtime.capture?.let { captured ->
+        val document = captured.document
+        val projectedAssets = io.github.psd2live.application.asset.AssetPoolProjection.withModifierDerived(document.assets, captured.model)
+        val graph = io.github.psd2live.application.asset.AssetReferenceGraph.build(document, captured.model)
+        WorkspaceLayoutState(
+            layout = document.layout,
+            layers = document.source.layers,
+            pendingLayerIds = WorkspaceLayoutPreview.pendingIds(document),
+            canvasWidth = document.source.widthPx,
+            canvasHeight = document.source.heightPx,
+            assets = projectedAssets,
+            layerAssetIds = document.layerAssetIds(),
+            assetReferenceCounts = projectedAssets.assets.associate { it.id.raw to graph.refCount(it.id) },
+        )
     }
     override fun rigModules(): JsonObject = read.runtime.capture.let { RigModuleCatalog.describe(it?.document, it?.model) }
     override fun modifierStack(): JsonObject = WorkspaceModifierQueries.describe(capture())
@@ -219,11 +192,8 @@ internal class WorkspaceReadSession(
     override fun supersededEntryNotes(): List<SupersededEntryNote> = read.runtime.capture?.model?.rig?.supersededEntryNotes.orEmpty()
     override fun seeThroughNotes(): List<Pair<String, String>> =
         read.runtime.capture?.model?.rig?.seeThroughNotes.orEmpty().map { it.original to it.reason.wire }
-    override fun regenerationIssues(): List<io.github.psd2live.core.RigRegeneration.Issue> =
-        read.runtime.capture?.document?.rigEdits?.authoringJournal?.lastOrNull(io.github.psd2live.core.RigCheckpoint::isRecord)
-            ?.let(io.github.psd2live.core.RigCheckpoint::issues).orEmpty()
-    override fun staleRegenerations(): List<io.github.psd2live.core.RigRegeneration.Issue> =
-        read.runtime.capture?.model?.let { io.github.psd2live.core.RigRegenerationCheckpoint.staleMerges(it) }.orEmpty()
+    override fun regenerationIssues(): List<io.github.psd2live.core.RigRegeneration.Issue> = emptyList()
+    override fun staleRegenerations(): List<io.github.psd2live.core.RigRegeneration.Issue> = emptyList()
     override fun skeletonBindingIssues(): List<io.github.psd2live.core.quality.SkeletonBindingIssue> {
         val captured = read.runtime.capture ?: return emptyList()
         return captured.model.rig.skeletonBinding?.issues

@@ -198,7 +198,7 @@ internal data class RigModifierStack(
             val targetId = target?.substringAfter(':', "")
             val newTarget = if (namespace in setOf("mesh", "deformer", "part", "layer") && !targetId.isNullOrBlank() &&
                 targetId.none(Char::isISOControl)) single[ModifierTarget(requireNotNull(namespace), targetId)] else null
-            val newId = if (command["mesh_baseline"] == null) null else meshes[id]
+            val newId = id?.let(meshes::get)
             return when {
                 newTarget != null -> JsonObject(command + ("target" to JsonPrimitive("$kind:${newTarget.id}")))
                 newId != null -> JsonObject(command + ("id" to JsonPrimitive(newId)))

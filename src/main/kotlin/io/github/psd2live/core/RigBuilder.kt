@@ -1,9 +1,9 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.core.recipe.of
-import io.github.psd2live.document.RecipeSubject
+import io.github.psd2live.document.settings.RecipeSubject
 import io.github.psd2live.core.recipe.turnStyle
-import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.MouthStrokeMesh
 import io.github.psd2live.algorithms.binding.BodyStance
@@ -87,8 +87,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
-import io.github.psd2live.core.legacy.ArtPrimitiveReplay
-import io.github.psd2live.core.legacy.SupersededEntryNote
+import io.github.psd2live.document.settings.RigTuning
 
 object StandardParameters {
 	val ANGLE_X = ParameterId("ParamAngleX")
@@ -138,7 +137,7 @@ object StandardParameters {
 
 	internal fun tree(custom: List<ParameterId> = emptyList(), modules: List<ParameterId> = emptyList(),
 	                  available: Set<ParameterId>? = null): List<ParameterNode> {
-		val moduleGroups = io.github.psd2live.document.RigModules.modules.flatMap { it.defines }.associate { ParameterId(it.id) to it.group }
+		val moduleGroups = io.github.psd2live.document.settings.RigModules.modules.flatMap { it.defines }.associate { ParameterId(it.id) to it.group }
 		fun group(id: String, name: String, parameters: List<ParameterId>) = ParameterNode.Group(
 			ParameterGroupId(id), name, true, (parameters + modules.filter { moduleGroups[it] == id })
 				.distinct().filter { available == null || it in available }.map { ParameterNode.Param(it) },
@@ -174,11 +173,7 @@ data class BuiltRig(
 	val puppet: PuppetModel,
 	val pageByDrawableId: Map<String, Int>,
 	val sourceBoundsByDrawableId: Map<String, Bounds>,
-	/**
-	 * The source layer whose texture each mesh shows, pasted copies ([copiedDrawableIds]) included: for what a mesh
-	 * draws. Looking a layer's mesh up - picking, draw order, the IDs a regeneration keeps - goes through
-	 * [ownLayerIdByDrawableId], or a copy would stand in for its original.
-	 */
+	/** The source layer whose texture each mesh shows. */
 	val layerIdByDrawableId: Map<String, String>,
 	val faceCenterX: Float,
 	val faceCenterY: Float,
@@ -215,11 +210,6 @@ data class BuiltRig(
 	 * ([SeeThroughLayers.apply]): masks of the finished rig alone, never the document's.
 	 */
 	val seeThroughWindows: Map<String, List<String>> = emptyMap(),
-	/**
-	 * Pasted meshes ([RigObjectPaste]). [layerIdByDrawableId] maps them to the layer whose texture they show, as it
-	 * maps any mesh, but the layer is not theirs: what looks a layer's mesh up ([ownLayerIdByDrawableId]) never finds one.
-	 */
-	val copiedDrawableIds: Set<String> = emptySet(),
     /** Independent source pixels materialized with an applied modifier. Tile metadata lives in the puppet. */
     internal val modifierRasterAssets: List<io.github.psd2live.format.model.TileArt> = emptyList(),
     internal val authoredVirtualBones: List<io.github.psd2live.format.model.Deformer.Rotation> = emptyList(),
@@ -241,80 +231,27 @@ data class BuiltRig(
 	fun layerOf(drawableId: String): String? =
 		layerIdByDrawableId[drawableId] ?: seeThroughCopies[drawableId]?.let(layerIdByDrawableId::get)
 
-	/**
-	 * [layerIdByDrawableId] without pasted copies: each layer's own meshes, for every lookup from a layer to its mesh -
-	 * picking, the IDs a regeneration keeps - so a copy never stands in for its original.
-	 */
-	val ownLayerIdByDrawableId: Map<String, String> by lazy {
-		if (copiedDrawableIds.isEmpty()) layerIdByDrawableId else layerIdByDrawableId - copiedDrawableIds
-	}
-
-	/**
-	 * The puppet with v2 stubs removed and side-channel parts spliced in: what the document shows once every
-	 * version 2 `art_primitive` record ([ArtPrimitiveV2]) has placed its parts, without the journal's authored
-	 * layers. Migration builds compare it in place of [puppet]. Equal to [puppet] when [primitiveSkins] holds no
-	 * stubs - every document without v2 records.
-	 */
-	fun resolvedPuppet(): PuppetModel = resolvedPuppet(null)
-
-	/**
-	 * [resolvedPuppet] with only the parts of [records] - version 2 `art_primitive` records - in place, and only what
-	 * they supersede left out: the generated rig as the journal sees it before the later records. All records when null.
-	 */
-	fun resolvedPuppet(records: List<kotlinx.serialization.json.JsonObject>?): PuppetModel {
-		val skins = primitiveSkins
-		if (skins.stubs.isEmpty() && skins.partLayers.isEmpty()) return puppet
-		val allowedParts = records?.flatMapTo(HashSet()) { record -> ArtPrimitiveJournal.primitives(record).map { DrawableId(it.getValue("id").jsonPrimitive.content) } }
-		val stubs = if (records == null) skins.stubs else skins.stubs.filterTo(HashSet()) { stub ->
-			records.any { record -> record.getValue("supersedes").jsonArray.any { it.jsonPrimitive.content == stub.raw } }
-		}
-		// Parts textured through this puppet's atlas, as their records place them; a part without a tile keeps canvas units.
-		val parts = skins.parts.filter { it.id !in stubs && (allowedParts == null || it.id in allowedParts) }.map { part ->
-			val tile = puppet.atlas.tiles.firstOrNull { it.id == part.atlasTileId }
-			val mesh = part.mesh
-			if (tile == null || mesh == null) part else {
-				val placed = part.copy(texturePage = tile.placement?.pageIndex ?: part.texturePage)
-				runCatching { placed.copy(mesh = DrawableMesh(mesh.positions, RasterMeshJournal.TextureCoordinates(puppet, placed).toUvs(mesh.uvs), mesh.indices)) }
-					.getOrDefault(placed)
+	/** Each layer's own primary mesh, excluding secondary pasted copies that share a source layer. */
+	val ownLayerIdByDrawableId: Map<String, String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+		val seen = HashSet<String>(layerIdByDrawableId.size * 2)
+		var hasDuplicate = false
+		for (value in layerIdByDrawableId.values) {
+			if (!seen.add(value)) {
+				hasDuplicate = true
+				break
 			}
 		}
-		val partIds = parts.mapTo(HashSet()) { it.id }
-		val kept = puppet.drawables.filterNot { it.id in stubs }.map { drawable ->
-			skins.generatedMasks[drawable.id]?.takeIf { masks -> allowedParts == null || masks.none { it in skins.drawables && it !in allowedParts } }
-				?.let { masks -> drawable.copy(maskedBy = masks.filter { it !in stubs }) } ?: drawable
+		if (!hasDuplicate) {
+			layerIdByDrawableId
+		} else {
+			seen.clear()
+			layerIdByDrawableId.filterValues { seen.add(it) }
 		}
-		val drawables = kept + parts
-		val present = drawables.mapTo(HashSet()) { it.id }
-		// Each part takes its passenger's place where they share a slot, otherwise it joins its own slot's end.
-		val placedParts = HashSet<DrawableId>()
-		val tree = puppet.parts.map { owner ->
-			val children = owner.children.flatMap { child ->
-				val id = (child as? OrgChild.Drawable)?.id ?: return@flatMap listOf(child)
-				if (id !in stubs) return@flatMap listOf(child)
-				parts.filter { part -> skins.partSlots[part.id] == owner.id && part.id !in placedParts &&
-					replaced(part.id, id) }
-					.onEach { placedParts += it.id }.map { OrgChild.Drawable(it.id) }
-			}
-			owner.copy(children = children)
-		}.map { owner ->
-			val rest = parts.filter { skins.partSlots[it.id] == owner.id && it.id !in placedParts }
-			if (rest.isEmpty()) owner else owner.copy(children = owner.children + rest.map { OrgChild.Drawable(it.id) }).also { placedParts += rest.map { it.id } }
-		}
-		val glues = puppet.glues.filterNot { it.meshA in stubs || it.meshB in stubs } +
-			skins.glues.filter { (it.meshA in partIds || it.meshB in partIds) && it.meshA in present && it.meshB in present }
-		return puppet.copy(drawables = drawables, parts = tree, glues = glues,
-			deformPaths = puppet.deformPaths.filterNot { it.drawableId in stubs } + skins.paths.filter { it.drawableId in partIds },
-			vertexGroups = puppet.vertexGroups.filterNot { it.drawableId in stubs }).withDerivedRenderRoot()
 	}
 
-	/** Whether v2 part [part] replaces [stub], directly or through records in between. */
-	private fun replaced(part: DrawableId, stub: DrawableId): Boolean {
-		val resolution = primitiveSkins.replaces
-		var current = part
-		val seen = HashSet<DrawableId>()
-		while (seen.add(current)) { current = resolution[current] ?: return false; if (current == stub) return true }
-		return false
-	}
+	fun resolvedPuppet(): PuppetModel = puppet
+
+	fun resolvedPuppet(records: List<kotlinx.serialization.json.JsonObject>?): PuppetModel = puppet
 }
 
 internal data class MeshData(
@@ -433,7 +370,7 @@ object RigBuilder {
 		 * builds the eyes another way. An eye the fit could not read is left out, and its layers fall back to the legacy rig.
 		 */
 		fun fittedEyes(config: PipelineConfig): io.github.psd2live.core.fit.FittedEyes? {
-			if (config.recipe.base("eye") !== io.github.psd2live.document.RigModules.EYE_FITTED) return null
+			if (config.recipe.base("eye") !== io.github.psd2live.document.settings.RigModules.EYE_FITTED) return null
 			return fittedEyes.getOrPut(Identity(config)) {
 				val space = analysis.layers.firstOrNull { it.semantic.tag == SemanticTag.EYEWHITE && it.opaquePixels > 0 }?.let { headSpaceFor(it, config) }
 				fitEyes(config, space)
@@ -446,7 +383,7 @@ object RigBuilder {
 			require(config.parentOverrides.isEmpty() && config.rigEdits.skeleton?.enabled != true) {
 				"Source lid fade measurements require inferred parents without a skeleton"
 			}
-			if (config.recipe.base("eye") !== io.github.psd2live.document.RigModules.EYE_FITTED) return null
+			if (config.recipe.base("eye") !== io.github.psd2live.document.settings.RigModules.EYE_FITTED) return null
 			val firstWhite = analysis.layers.firstOrNull { it.semantic.tag == SemanticTag.EYEWHITE && it.opaquePixels > 0 }
 			val space = headSpace.takeIf { config.generateDeformers && !config.meshOnly && firstWhite != null &&
 				inferredGroup(firstWhite, analysis.anchors) == LayerGroup.HEAD }
@@ -454,7 +391,7 @@ object RigBuilder {
 		}
 
 		private fun fitEyes(config: PipelineConfig, space: HeadCoordinateSpace?): io.github.psd2live.core.fit.FittedEyes {
-			val values = io.github.psd2live.document.RigModules.EYE_FITTED.knobs.map { config.recipe.baseValue("eye", it.id) }
+			val values = io.github.psd2live.document.settings.RigModules.EYE_FITTED.knobs.map { config.recipe.baseValue("eye", it.id) }
 			val options = eyeOptions(config)
 			val toRig = { x: Float, y: Float -> space?.toAligned(x, y) ?: (x to y) }
 			val result = sourceEyes(space)
@@ -480,9 +417,9 @@ object RigBuilder {
 		/** Which eye modules [config] builds on this art, with their values. */
 		fun eyeOptions(config: PipelineConfig): io.github.psd2live.core.fit.EyeOptions {
 			val recipe = config.recipe
-			fun on(module: io.github.psd2live.document.RigModule) = io.github.psd2live.document.RigModules.builds(module, config, recipeSubject)
-			fun value(module: io.github.psd2live.document.RigModule, knob: String) = recipe.value(module.id, knob) / 100f
-			val m = io.github.psd2live.document.RigModules
+			fun on(module: io.github.psd2live.document.settings.RigModule) = io.github.psd2live.document.settings.RigModules.builds(module, config, recipeSubject)
+			fun value(module: io.github.psd2live.document.settings.RigModule, knob: String) = recipe.value(module.id, knob) / 100f
+			val m = io.github.psd2live.document.settings.RigModules
 			return io.github.psd2live.core.fit.EyeOptions(
 				smile = on(m.EYE_SMILE), smileArc = 0.12f * value(m.EYE_SMILE, "arch"), smilePush = value(m.EYE_SMILE, "push"),
 				wide = on(m.EYE_WIDE), wideLift = value(m.EYE_WIDE, "lift"),
@@ -547,7 +484,7 @@ object RigBuilder {
 		 * the face has what the style needs; null otherwise, and the face then turns as it did.
 		 */
 		fun faceTurn(config: PipelineConfig): io.github.psd2live.core.fit.FaceTurn? = faceTurns.getOrPut(Identity(config)) {
-			val m = io.github.psd2live.document.RigModules
+			val m = io.github.psd2live.document.settings.RigModules
 			if (!m.builds(m.FACE_DEPTH_TURN, config, recipeSubject)) java.util.Optional.empty()
 			else java.util.Optional.ofNullable(io.github.psd2live.core.fit.FaceTurn(faceLandmarks(config), m.turnStyle(config)).takeIf { it.usable })
 		}.orElse(null)
@@ -574,11 +511,11 @@ object RigBuilder {
 
 		/** The mouth of the `mouth/fitted` base under [config]; null when the recipe builds the mouth another way. */
 		fun fittedMouth(config: PipelineConfig): io.github.psd2live.core.fit.FittedMouth? {
-			if (config.recipe.base("mouth") !== io.github.psd2live.document.RigModules.MOUTH_FITTED) return null
+			if (config.recipe.base("mouth") !== io.github.psd2live.document.settings.RigModules.MOUTH_FITTED) return null
 			return fittedMouths.getOrPut(Identity(config)) {
-				val m = io.github.psd2live.document.RigModules
-				fun on(module: io.github.psd2live.document.RigModule) = m.builds(module, config, recipeSubject)
-				fun value(module: io.github.psd2live.document.RigModule, knob: String) = config.recipe.value(module.id, knob) / 100f
+				val m = io.github.psd2live.document.settings.RigModules
+				fun on(module: io.github.psd2live.document.settings.RigModule) = m.builds(module, config, recipeSubject)
+				fun value(module: io.github.psd2live.document.settings.RigModule, knob: String) = config.recipe.value(module.id, knob) / 100f
 				val options = io.github.psd2live.core.fit.MouthOptions(
 					early = config.recipe.baseValue("mouth", "early") / 100f, formStrength = config.recipe.baseValue("mouth", "form") / 100f,
 					curve = if (config.mouthShape == "custom") config.mouthCurve else MouthCurve.preset(config.mouthShape),
@@ -633,9 +570,9 @@ object RigBuilder {
 
 		/** The brows of the `brow/fitted` base under [config], by side; empty when the recipe builds the brows another way. */
 		fun fittedBrows(config: PipelineConfig): Map<Side, io.github.psd2live.core.fit.BrowRig> {
-			if (config.recipe.base("brow") !== io.github.psd2live.document.RigModules.BROW_FITTED) return emptyMap()
+			if (config.recipe.base("brow") !== io.github.psd2live.document.settings.RigModules.BROW_FITTED) return emptyMap()
 			return fittedBrows.getOrPut(Identity(config)) {
-				val m = io.github.psd2live.document.RigModules
+				val m = io.github.psd2live.document.settings.RigModules
 				val options = io.github.psd2live.core.fit.BrowOptions(
 					shape = m.builds(m.BROW_SHAPE, config, recipeSubject), shapeStrength = config.recipe.value(m.BROW_SHAPE.id, "strength") / 100f,
 					blink = m.builds(m.BROW_BLINK, config, recipeSubject), blinkDip = config.recipe.value(m.BROW_BLINK.id, "dip") / 100f,
@@ -724,8 +661,7 @@ object RigBuilder {
 			val seen = HashSet<String>()
 			while (seen.add(id)) {
 				if (id == headRotationId.raw) return true
-				id = deformers.firstOrNull { it.id.raw == id }?.parent?.raw
-					?: config.rigEdits.warpEdits.firstOrNull { it.id == id }?.parentId ?: return false
+				id = deformers.firstOrNull { it.id.raw == id }?.parent?.raw ?: return false
 			}
 			return false
 		}
@@ -765,7 +701,7 @@ object RigBuilder {
 				if (id.startsWith("DeformSkel") || config.rigEdits.skeleton?.bones?.any { it.deformerId == id } == true) {
 					return character
 				}
-				id = config.rigEdits.warpEdits.firstOrNull { it.id == id }?.parentId ?: return null
+				return null
 			}
 			return frameByDeformer[id]
 		}
@@ -781,7 +717,7 @@ object RigBuilder {
 	 * Call it once per rig build and keep the result: two contexts derived from different analyses
 	 * describe the same deformers' frames only while every layer bound that feeds them is unchanged.
 	 */
-	/** One feature handle where it sits on the canvas ([io.github.psd2live.document.FeatureHandles]). */
+	/** One feature handle where it sits on the canvas ([io.github.psd2live.document.settings.FeatureHandles]). */
 	data class FeatureHandle(val feature: String, val handle: String, val x: Float, val y: Float)
 
 	/**
@@ -806,35 +742,7 @@ object RigBuilder {
 	}
 
 	internal fun rigContext(inputAnalysis: PipelineAnalysis, config: PipelineConfig, meshCache: PreviewMeshCache? = null, neutralScaffold: Boolean = false): RigContext {
-		val splitBaselineIds = config.rigEdits.splitBaselineLayerIds
-		// Version 2 records: the aggregates read the resolved set - no superseded layer, parts on their pinned meshes.
 		val resolution = PrimitiveResolution.of(config.rigEdits)
-		if (splitBaselineIds.isNotEmpty()) {
-			// The baseline's frames come from the layers it had when it was frozen; version 2 parts are generated layers
-			// of the resolved set like those, and the layers they supersede drop out in the baseline's own context.
-			val neededIds = splitBaselineIds + config.rigEdits.calibrationLayerIds + resolution.partByLayer.keys
-			val originalLayers = inputAnalysis.source.layers.filter { it.id.raw in neededIds }
-			if (originalLayers.isNotEmpty()) {
-				val baselineSource = object : io.github.psd2live.document.art.SourceArt {
-					override val widthPx = inputAnalysis.source.widthPx
-					override val heightPx = inputAnalysis.source.heightPx
-					override val groups = inputAnalysis.source.groups
-					override val layers = originalLayers
-				}
-				val baselineConfig = config.copy(
-					deletedLayerIds = config.deletedLayerIds - splitBaselineIds,
-					rigEdits = config.rigEdits.copy(splitBaselineLayerIds = emptySet()),
-				)
-				val baselineAnalysis = RigBuildProfile.stage("context: split baseline analyze") { CharacterAnalyzer.analyze(baselineSource, baselineConfig) }
-					// Parts as the resolved geometry analysis has them: classified, and never empty (a part a later record
-					// superseded is a transparent stand-in whose pinned mesh still frames it).
-					.let { analyzed -> if (!resolution.active) analyzed else analyzed.copy(layers = analyzed.layers.map { layer ->
-						if (!resolution.isPartLayer(layer.source.id.raw)) layer
-						else resolution.classify(layer, baselineConfig).let { it.copy(opaquePixels = it.opaquePixels.coerceAtLeast(1)) }
-					}) }
-				return rigContext(baselineAnalysis, baselineConfig, meshCache, neutralScaffold).withArtwork(resolvedArtwork(inputAnalysis, config, meshCache))
-			}
-		}
 		val analysis = RigBuildProfile.stage("context: mesh footprints + anchors") { meshFramedAnalysis(inputAnalysis.copy(
 			layers = resolution.aggregates(inputAnalysis.layers.filter { it.source !is MouthLipLayer }),
 		), config, meshCache, resolution) }
@@ -872,10 +780,10 @@ object RigBuilder {
 	 */
 	internal fun sourceSkinMeasurementContext(analysis: PipelineAnalysis, config: PipelineConfig, cache: PreviewMeshCache): RigContext {
 		require(!config.meshOnly && config.generateDeformers && config.parentOverrides.isEmpty() &&
-			config.rigEdits.skeleton?.enabled != true && config.rigEdits.warpEdits.isEmpty()) {
+			config.rigEdits.skeleton?.enabled != true) {
 			"Source skin measurements require unedited native source framing"
 		}
-		val modules = io.github.psd2live.document.RigModules
+		val modules = io.github.psd2live.document.settings.RigModules
 		val subject = RecipeSubject.of(analysis)
 		require(listOf(modules.OUTFIT_SKIRT, modules.OUTFIT_RIBBONS, modules.OUTFIT_CREATURE).none {
 			modules.builds(it, config, subject)
@@ -1087,7 +995,7 @@ object RigBuilder {
 
     /** Mesh-local expressions and lip artwork do not change the shared deformer scaffold. */
     private fun deformerConfig(config: PipelineConfig): PipelineConfig {
-        val m = io.github.psd2live.document.RigModules
+        val m = io.github.psd2live.document.settings.RigModules
         val modules = setOf(m.FACE_DEPTH_TURN.id, m.EYE_GAZE_LID.id, m.BODY_ARMS.id,
             m.OUTFIT_SKIRT.id, m.OUTFIT_RIBBONS.id, m.OUTFIT_CREATURE.id)
         return PipelineConfig(bodyStrength = config.bodyStrength, headTurnStrength = config.headTurnStrength,
@@ -1299,7 +1207,7 @@ object RigBuilder {
         fun <T> withTongues(values: Map<String, T>) = values + tongues.associate { (owner, copy) -> copy.id.raw to values.getValue(owner.raw) }
         return base.copy(puppet = CubismBlendShapes.lawful(withoutLegacyHairSway(puppet, config)),
             layerIdByDrawableId = withTongues(base.layerIdByDrawableId), pageByDrawableId = withTongues(base.pageByDrawableId),
-            sourceBoundsByDrawableId = withTongues(base.sourceBoundsByDrawableId), copiedDrawableIds = tongues.mapTo(HashSet()) { it.second.id.raw })
+            sourceBoundsByDrawableId = withTongues(base.sourceBoundsByDrawableId))
     }
 
     private fun sourceExpressions(analysis: PipelineAnalysis, config: PipelineConfig): ExpressionChannels.Catalog {
@@ -1310,7 +1218,7 @@ object RigBuilder {
             if (type == LayerType.PRESET || parameter.isBlank()) null else
                 ExpressionChannels.Layer(parameter, if (type == LayerType.SWITCH) override?.switchId ?: layer.semantic.switchId else null)
         }
-        val modules = io.github.psd2live.document.RigModules
+        val modules = io.github.psd2live.document.settings.RigModules
         return ExpressionChannels.catalog(layers, modules.builds(modules.EXPRESSION_TOGGLES, config,
             RecipeSubject.of(analysis)))
     }
@@ -1343,9 +1251,9 @@ object RigBuilder {
             fittedMouth != null && layer.semantic.tag in setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN) && (layer.semantic.role != null || layer.source.clipped) && fittedMouth.covers(layer) &&
             fittedMouth.follow(layer).let { it == io.github.psd2live.algorithms.binding.MouthRig.Follow.DEEP || it == io.github.psd2live.algorithms.binding.MouthRig.Follow.INSIDE ||
                 it == io.github.psd2live.algorithms.binding.MouthRig.Follow.OPENING }
-        val skinClip = io.github.psd2live.document.RigModules.let { it.builds(it.FACE_SKIN_CLIP, config, RecipeSubject.of(context.analysis)) }
+        val skinClip = io.github.psd2live.document.settings.RigModules.let { it.builds(it.FACE_SKIN_CLIP, config, RecipeSubject.of(context.analysis)) }
         val faceMasks = if (!skinClip) emptyList() else maskSources.filter { classifiedByDrawable.getValue(it.id).semantic.tag == SemanticTag.FACE }
-        val neckClip = io.github.psd2live.document.RigModules.let { it.builds(it.FACE_NECK, config, RecipeSubject.of(context.analysis)) }
+        val neckClip = io.github.psd2live.document.settings.RigModules.let { it.builds(it.FACE_NECK, config, RecipeSubject.of(context.analysis)) }
         val neckMasks = if (!neckClip) emptyList() else maskSources.filter { classifiedByDrawable.getValue(it.id).semantic.let { s -> s.tag == SemanticTag.NECK && s.role == null } }
         val faceBounds = faceMasks.map { classifiedByDrawable.getValue(it.id).bounds }.reduceOrNull(Bounds::union)
         // A skin overlay mostly on the face: blush, shading, the bangs' shadow. One reaching well past it is something else.
@@ -1405,7 +1313,6 @@ object RigBuilder {
         }.toMap().toMutableMap()
         val sourceMeshes = model.drawables.mapNotNull { drawable ->
             val layer = classified[drawable.id] ?: return@mapNotNull null
-            if (drawable.id.raw in rig.copiedDrawableIds) return@mapNotNull null
             // The inner tongue may already sit under a lowered carrier. The tip starts in the source frame.
             if (layer.semantic.tag == SemanticTag.TONGUE) meshLoweringSource(layer, context, config, atlas, cache, drawable)
             else drawable
@@ -1433,8 +1340,7 @@ object RigBuilder {
         return rig.copy(puppet = CubismBlendShapes.lawful(exported),
             layerIdByDrawableId = withTongues(rig.layerIdByDrawableId),
             pageByDrawableId = withTongues(rig.pageByDrawableId),
-            sourceBoundsByDrawableId = withTongues(rig.sourceBoundsByDrawableId),
-            copiedDrawableIds = rig.copiedDrawableIds + copies.map { it.id.raw })
+            sourceBoundsByDrawableId = withTongues(rig.sourceBoundsByDrawableId))
     }
 
     private fun protrudingTongues(drawables: List<Drawable>, classified: Map<DrawableId, ClassifiedLayer>,
@@ -1615,14 +1521,15 @@ object RigBuilder {
 			val fraction = (index - (before ?: -1)).toFloat() / ((after ?: stack.size) - (before ?: -1))
 			layer.source.id.raw to kotlin.math.round(high + (low - high) * fraction).coerceIn(0f, 1000f)
 		}
-		val pins = plain.rigEdits.splitDrawableIds + generatedRig?.layerIdByDrawableId.orEmpty().entries.associate { it.value to it.key }
-		val ids = assignSplitDrawableIds(analysis(pending), pins.mapValues { DrawableId(it.value) }).mapValues { it.value.raw }
+		val pins = generatedRig?.layerIdByDrawableId.orEmpty().entries.associate { it.value to it.key }
+		val ids = assignSplitDrawableIds(analysis(pending), pins.mapValues { DrawableId(it.value) })
 		val meshConfig = plain.copy(meshOnly = true, generateDeformers = false,
 			drawOrderOverrides = pendingOrders + plain.drawOrderOverrides,
 			layerOverrides = plain.layerOverrides + pending.associate { layer -> layer.source.id.raw to
 				LayerClassificationOverride(LayerType.PRESET, layer.semantic.tag, layer.semantic.side) },
-			rigEdits = plain.rigEdits.copy(splitDrawableIds = ids, skeleton = null))
-		val extra = build(analysis(pending), atlas, meshConfig, meshCache)
+			rigEdits = plain.rigEdits.copy(skeleton = null))
+		val extra = buildWithContext(analysis(pending), atlas, meshConfig, meshCache,
+			rigContext(analysis(pending), meshConfig, meshCache), ids)
 		val meshIds = extra.puppet.drawables.mapTo(HashSet()) { it.id }
 		val base = generatedRig ?: extra
 		val (combinedAtlas, sources) = PuppetSourceAtlas.build(input, atlas)
@@ -1658,38 +1565,7 @@ object RigBuilder {
 	 * before this existed got plain names on the rebuild, and anything authored since names those; the
 	 * journal itself says which naming it speaks. Empty when the document was never split.
 	 */
-	private fun splitStableDrawableIds(inputAnalysis: PipelineAnalysis, config: PipelineConfig): Map<String, DrawableId> {
-		if (config.rigEdits.splitDrawableIds.isNotEmpty() || config.rigEdits.meshSeeds.isNotEmpty()) {
-			val fromSeeds = RigMeshSeed.layers(config.rigEdits).mapValues { it.value.drawableId }
-			return fromSeeds + config.rigEdits.splitDrawableIds.mapValues { DrawableId(it.value) }
-		}
-		val splitBaselineIds = config.rigEdits.splitBaselineLayerIds
-		val splitNamed = config.rigEdits.referencesSplitDrawable() ||
-			config.drawOrderOverrides.keys.any { it.startsWith(SPLIT_DRAWABLE_PREFIX) }
-		if (splitBaselineIds.isEmpty() || !splitNamed) return emptyMap()
-		val neededIds = splitBaselineIds + config.rigEdits.calibrationLayerIds
-		val originalLayers = inputAnalysis.source.layers.filter { it.id.raw in neededIds }
-		if (originalLayers.isEmpty()) return emptyMap()
-		val baselineSource = object : io.github.psd2live.document.art.SourceArt {
-			override val widthPx = inputAnalysis.source.widthPx
-			override val heightPx = inputAnalysis.source.heightPx
-			override val groups = inputAnalysis.source.groups
-			override val layers = originalLayers
-		}
-		val baselineConfig = config.copy(
-			deletedLayerIds = config.deletedLayerIds - splitBaselineIds,
-			rigEdits = config.rigEdits.copy(splitBaselineLayerIds = emptySet()),
-		)
-		val baseline = MouthLipLayers.prepare(CharacterAnalyzer.analyze(baselineSource, baselineConfig), baselineConfig)
-		val counts = mutableMapOf<String, Int>()
-		val ids = LinkedHashMap<String, DrawableId>()
-		for (layer in orderMouthLayers(baseline.layers.sortedBy { it.source.order })) {
-			// The atlas places exactly these layers, and the build names only placed layers.
-			if (layer.source.raster.width <= 0 || layer.source.raster.height <= 0 || layer.opaquePixels == 0) continue
-			ids[layer.source.id.raw] = uniqueDrawableId(layer, counts)
-		}
-		return ids
-	}
+	private fun splitStableDrawableIds(inputAnalysis: PipelineAnalysis, config: PipelineConfig): Map<String, DrawableId> = emptyMap()
 
 	internal fun buildPreservingDeformers(
 		inputAnalysis: PipelineAnalysis,
@@ -1801,11 +1677,9 @@ object RigBuilder {
 		// Keep their values out of this stage's key so successive expression plugins reuse geometry.
 		val meshConfig = stageConfig(config).let { stage -> stage.copy(recipe = stage.recipe.copy(
 			modules = stage.recipe.modules - setOf("expression.cheek", "expression.gloom", "expression.toggles"))) }
-		val seeds = RigMeshSeed.layers(config.rigEdits)
 		val reservedDrawableIds = stableDrawableIds.values.toMutableSet()
 		val orderedLayers = orderMouthLayers(baseLayers.sortedBy { it.source.order })
 		val orderStep = generatedOrderStep(config.drawOrderStep, orderedLayers.size)
-		// A passenger keys a toggle or switch only while the resolved layers still need its parameter.
 		val generatedChains by lazy(LazyThreadSafetyMode.NONE) {
 			hairChains(context.analysis, context.faceRig, config).filter { chain -> context.deformers.any { it.id.raw == chain.warpId } }
 		}
@@ -1816,7 +1690,7 @@ object RigBuilder {
 			val unitScale = MeshResolution.unitScale(config, analysis.source)
 			meshCache.prefetch(orderedLayers.mapNotNull { layer ->
 				if (atlas.placementByLayerId[layer.source.id.raw] == null || layer.opaquePixels == 0 ||
-					layer.source.id.raw in seeds || layer.semantic.tag in setOf(SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)) null
+					layer.semantic.tag in setOf(SemanticTag.TOOTH_T, SemanticTag.TOOTH_B)) null
 				else MeshResolution.input(layer.source, config.meshTrace, unitScale, config.alphaCoverageFor(layer.source.id.raw)) to meshSettings(layer, config).first
 			}, config.alphaThreshold)
 		}
@@ -1830,24 +1704,13 @@ object RigBuilder {
 			val (parentId, parentFrame) = context.parentAndFrame(layer, config)
 			val id = stableDrawableIds[layer.source.id.raw]
 				?: if (stableDrawableIds.isEmpty()) uniqueDrawableId(layer, idCounts)
-				else if (config.rigEdits.splitDrawableIds.isNotEmpty() || config.rigEdits.meshSeeds.isNotEmpty()) {
+				else {
 					var candidate = uniqueDrawableId(layer, idCounts)
 					while (candidate in reservedDrawableIds) candidate = uniqueDrawableId(layer, idCounts)
 					candidate
 				}
-				else stableSplitDrawableId(layer.source.id.raw, stableDrawableIds.values)
 			reservedDrawableIds += id
-			val seed = seeds[layer.source.id.raw]
-			val parts = if (seed != null && (seed.fixedTopology || seed.parent != null || seed.frozenAxes.isNotEmpty())) {
-				val switches = if (materialsOnly) emptyMap() else expressions.switchKeys
-				val (drawable, bounds) = pinnedPart(seed, layer, context, config, shouldBuildDeformers, switches, stages,
-					0f, placement.page)
-				val pinned = requireNotNull(drawable.mesh)
-				val offsets = FloatArray(pinned.uvs.size) { index -> pinned.uvs[index] -
-					if (index % 2 == 0) layer.source.bounds.left else layer.source.bounds.top }
-				val mesh = DrawableMesh(pinned.positions, offsets, pinned.indices)
-				LayerMeshParts(mesh, MeshData(mesh, seed.positions), null, emptyList(), requireNotNull(drawable.geometryGrid), null, bounds)
-			} else meshStage(
+			val parts = meshStage(
 				layer,
 				rigLayer,
 				context,
@@ -1933,32 +1796,6 @@ object RigBuilder {
 		val deferredParts = LinkedHashSet<DrawableId>()
 		val partLayerById = LinkedHashMap<DrawableId, String>()
 		val partNeutralBounds = LinkedHashMap<DrawableId, Bounds>()
-		// The mouth parts of one split open and smile as the one mouth they were: each takes the aperture of all of
-		// them, not its own bounds (a half would otherwise shape itself as a whole mouth and tear at the cut).
-		val mouthTags = setOf(SemanticTag.MOUTH, SemanticTag.MOUTH_OPEN)
-		val mouthApertures = if (!v2) emptyMap() else resolution.parts.mapNotNull { part ->
-			if (part.drawableId in resolution.ribbonParts) return@mapNotNull null
-			partLayers[part.layerId]?.let { context.rigLayer(it) }?.takeIf { it.semantic.tag in mouthTags }?.let { part.recordIndex to it.bounds }
-		}.groupBy({ it.first }, { it.second }).mapValues { (_, bounds) ->
-			Bounds(bounds.minOf { it.left }, bounds.minOf { it.top }, bounds.maxOf { it.right }, bounds.maxOf { it.bottom })
-		}
-		if (v2) for (part in resolution.parts) {
-			val layer = partLayers[part.layerId] ?: continue
-			if (atlas.placementByLayerId[part.layerId] == null || partDrawables.any { it.id == part.drawableId } ||
-				drawables.any { it.id == part.drawableId }) continue
-			val baseIds = drawables.mapTo(HashSet()) { it.id }
-			val standIn = resolution.baseStandIn(part.drawableId, baseIds)
-			val order = config.drawOrderOverrides[part.layerId] ?: config.drawOrderOverrides[part.drawableId.raw]
-				?: (drawables.firstOrNull { it.id == standIn } ?: partDrawables.firstOrNull { it.id == standIn })?.drawOrder
-				?: io.github.psd2live.rig.model.DEFAULT_DRAW_ORDER.toFloat()
-			val built = pinnedPart(part, layer, context, config, shouldBuildDeformers, expressions.switchKeys, stages, order,
-				atlas.placementByLayerId.getValue(part.layerId).page, mouthApertures[part.recordIndex], part.drawableId in resolution.ribbonParts)
-			partDrawables += built.first
-			if (part.parent != null) deferredParts += part.drawableId
-			classifiedByDrawable[part.drawableId] = layer
-			partLayerById[part.drawableId] = part.layerId
-			partNeutralBounds[part.drawableId] = built.second
-		}
 
 		val assemblyStart = System.nanoTime()
 		// Masks are generated among the resolved drawables: a passenger never masks, a part does.
@@ -2042,7 +1879,7 @@ object RigBuilder {
             val (x, y) = faceRig.coordinateSpace.toCanvas(faceRig.centerX, faceRig.centerY)
             return BuiltRig(bound, pageByDrawable, sourceBoundsByDrawable, layerIdByDrawable, x, y,
                 faceRig.radiusX, faceRig.radiusY, warnings, faceRig.initialAngleZ, unbound,
-                seeThrough = seeThrough(bound), copiedDrawableIds = generatedCopies.toSet(),
+                seeThrough = seeThrough(bound),
                 structureEdgesByDrawableId = structureEdgesByDrawable,
                 edgeBandEdgesByDrawableId = edgeBandEdgesByDrawable)
         }
@@ -2086,7 +1923,7 @@ object RigBuilder {
 				}
 				return BuiltRig(skeletonPuppet, pageByDrawable, sourceBoundsByDrawable, layerIdByDrawable, faceCenterCanvas.first,
 					faceCenterCanvas.second, faceRig.radiusX, faceRig.radiusY, warnings, faceRig.initialAngleZ, unbound, primitiveSkins = skins,
-					seeThrough = seeThrough(skeletonPuppet), copiedDrawableIds = generatedCopies.toSet(), skeletonInput = skeleton?.let { SkeletonBindingInput(it, context.bodyFrame) }, generatedChains = generatedChains,
+					seeThrough = seeThrough(skeletonPuppet), skeletonInput = skeleton?.let { SkeletonBindingInput(it, context.bodyFrame) }, generatedChains = generatedChains,
 					structureEdgesByDrawableId = structureEdgesByDrawable,
 					edgeBandEdgesByDrawableId = edgeBandEdgesByDrawable)
 			}
@@ -2113,7 +1950,7 @@ object RigBuilder {
 				faceRig.initialAngleZ,
 				unbound,
 				primitiveSkins = skins,
-				seeThrough = seeThrough(skeletonPuppet), copiedDrawableIds = generatedCopies.toSet(), skeletonInput = skeleton?.let { SkeletonBindingInput(it, context.bodyFrame) }, generatedChains = generatedChains,
+				seeThrough = seeThrough(skeletonPuppet), skeletonInput = skeleton?.let { SkeletonBindingInput(it, context.bodyFrame) }, generatedChains = generatedChains,
 				structureEdgesByDrawableId = structureEdgesByDrawable,
 				edgeBandEdgesByDrawableId = edgeBandEdgesByDrawable,
 			)
@@ -2122,13 +1959,13 @@ object RigBuilder {
 		// The assembled rig, the binding's and the skeleton's inputs and the rest of the result: equal to an earlier
 		// build's, that build's very instance comes back, so replay checkpoints keyed by it keep hitting.
 		val key = BoundKey(assembled, config.hairSimulationFront, config.hairSimulationBack, atlas.placementByLayerId,
-			atlas.pages.map { it.image.width to it.image.height }, inputAnalysis.layers.map(::bindingMeta),
+			atlas.pages.map { it.width to it.height }, inputAnalysis.layers.map(::bindingMeta),
 			classifiedByDrawable.entries.associate { it.key.raw to it.value.source.id.raw },
 			skeleton?.let { listOf(it, context.bodyFrame, context.stance.contentKey, SkeletonRig.clears, skeletonJournalInputs(config)) },
 			listOf(pageByDrawable, sourceBoundsByDrawable, layerIdByDrawable, warnings.toList(), faceCenterCanvas,
 				faceRig.radiusX, faceRig.radiusY, faceRig.initialAngleZ, generatedCopies.toSet()),
 			io.github.psd2live.i18n.I18n.currentLanguage.tag,
-			if (!v2) null else listOf(resolution.resolved.contentKey, maskedParts, deferredParts, generatedMasks, partSlots,
+			if (!v2) null else listOf(maskedParts, deferredParts, generatedMasks, partSlots,
 				partNeutralBounds, ghostIds))
 		val bound = stages.get(RigStageCache.BOUND, 4, key) { finish() to skeletonKey }
 		// Reusing the rig reuses its skeleton bake: keep that bake the most recent, as asking the skeleton cache would.
@@ -2210,7 +2047,7 @@ object RigBuilder {
 				layerVisibility(config, lip.source.id.raw, lip.source.visible))
 		} }
 		val key = listOf(owner, layer.source.id.raw, Identity(parts), parentFrame, lips, meshConfig, io.github.psd2live.i18n.I18n.currentLanguage.tag, rig?.fit, rig?.options,
-			turn?.let { config.recipe.value(io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.id, "turn") to config.recipe.value(io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.id, "depth") })
+			turn?.let { config.recipe.value(io.github.psd2live.document.settings.RigModules.FACE_DEPTH_TURN.id, "turn") to config.recipe.value(io.github.psd2live.document.settings.RigModules.FACE_DEPTH_TURN.id, "depth") })
 		// A kept lip carries the layer of the build that made it; hand out this build's layer of the same content.
 		return stages.get(RigStageCache.LIPS, 64, key, build).map { lip ->
 			val current = generatedLips[lip.layer.source.id.raw] ?: lip.layer
@@ -2233,7 +2070,7 @@ object RigBuilder {
 
 	/** Animal ears, tails and wings (`outfit.creature`); a skeleton moving tails and wings keeps them. */
 	private fun creatureChains(analysis: PipelineAnalysis, config: PipelineConfig): List<io.github.psd2live.core.fit.HairChain> {
-		val m = io.github.psd2live.document.RigModules
+		val m = io.github.psd2live.document.settings.RigModules
 		if (config.meshOnly || !m.builds(m.OUTFIT_CREATURE, config, RecipeSubject.of(analysis))) return emptyList()
 		val skeleton = config.rigEdits.skeleton?.enabled == true
 		val swing = config.recipe.value(m.OUTFIT_CREATURE.id, "swing") / 100f
@@ -2250,7 +2087,7 @@ object RigBuilder {
 	 */
 	private fun clothChains(analysis: PipelineAnalysis, config: PipelineConfig): List<io.github.psd2live.core.fit.HairChain> {
 		if (config.meshOnly) return emptyList()
-		val m = io.github.psd2live.document.RigModules
+		val m = io.github.psd2live.document.settings.RigModules
 		val subject = RecipeSubject.of(analysis)
 		val skirt = m.builds(m.OUTFIT_SKIRT, config, subject); val ribbons = m.builds(m.OUTFIT_RIBBONS, config, subject)
 		if (!skirt && !ribbons) return emptyList()
@@ -2268,7 +2105,7 @@ object RigBuilder {
 	}
 
 	private fun hairOnlyChains(analysis: PipelineAnalysis, faceRig: NinePoseFaceRig, config: PipelineConfig): List<io.github.psd2live.core.fit.HairChain> {
-		if (config.recipe.base("hair") !== io.github.psd2live.document.RigModules.HAIR_CHAINS || config.meshOnly) return emptyList()
+		if (config.recipe.base("hair") !== io.github.psd2live.document.settings.RigModules.HAIR_CHAINS || config.meshOnly) return emptyList()
 		val layers = analysis.layers.filter { layer ->
 			!(layer.semantic.tag == SemanticTag.FRONT_HAIR && config.hairSimulationFront) && !(layer.semantic.tag == SemanticTag.BACK_HAIR && config.hairSimulationBack)
 		}.map { it.riggedIn(analysis.anchors, faceRig.coordinateSpace) }
@@ -2294,7 +2131,7 @@ object RigBuilder {
 
 	private fun withoutLegacyHairSway(puppet: PuppetModel, config: PipelineConfig): PuppetModel {
 		var model = puppet
-		val chains = config.recipe.base("hair") === io.github.psd2live.document.RigModules.HAIR_CHAINS && !config.meshOnly
+		val chains = config.recipe.base("hair") === io.github.psd2live.document.settings.RigModules.HAIR_CHAINS && !config.meshOnly
 		if (config.hairSimulationFront || chains && model.deformers.any { it.id == frontHairPhysicsWarpId }) {
 			model = model.withParameterDeleted(StandardParameters.HAIR_FRONT).withDeformerDeleted(frontHairPhysicsWarpId)
 		}
@@ -2305,29 +2142,9 @@ object RigBuilder {
 	}
 
 	/** Drawables whose topology the user edited by hand; the skeleton must not renumber their vertices. */
-	/** The `art_primitive` records with a part a bone of [skeleton] binds: what [skinnablePrimitives] reads of the journal. */
-	private fun skinnedRecords(skeleton: SkeletonSpec, config: PipelineConfig): List<kotlinx.serialization.json.JsonObject> {
-		val bound = skeleton.bones.flatMapTo(HashSet()) { it.drawableIds }
-		return ArtPrimitiveJournal.commands(config.rigEdits).filter { command ->
-			ArtPrimitiveJournal.primitives(command).any { it["id"]?.jsonPrimitive?.contentOrNull in bound }
-		}
-	}
+	private fun skinnedRecords(skeleton: SkeletonSpec, config: PipelineConfig): List<kotlinx.serialization.json.JsonObject> = emptyList()
 
-	/**
-	 * The split parts [skeleton] binds that are not in the base rig [model]: a split makes its parts in the journal,
-	 * after the bake, so they are decoded from their records for the bake to skin.
-	 */
-	private fun skinnablePrimitives(model: PuppetModel, skeleton: SkeletonSpec, config: PipelineConfig): List<Drawable> {
-		val bound = skeleton.bones.flatMapTo(HashSet()) { it.drawableIds }
-		val parts = ArrayList<Drawable>()
-		val records = ArtPrimitiveJournal.commands(config.rigEdits)
-		for (command in skinnedRecords(skeleton, config)) {
-			// The records before this one place a part whose recorded parent the base no longer generates.
-			val earlier = records.subList(0, records.indexOfFirst { it === command }.coerceAtLeast(0))
-			for (part in ArtPrimitiveReplay.skinnable(model, command, bound, earlier)) if (parts.none { it.id == part.id }) parts += part
-		}
-		return parts
-	}
+	private fun skinnablePrimitives(model: PuppetModel, skeleton: SkeletonSpec, config: PipelineConfig): List<Drawable> = emptyList()
 
 	/** [spec] without bindings of [drawables]: a passenger never binds to a bone. */
 	private fun withoutBindings(spec: SkeletonSpec, drawables: Set<DrawableId>): SkeletonSpec {
@@ -2395,11 +2212,7 @@ object RigBuilder {
 			SkeletonCanvasSkin.addressedCounts(config.rigEdits).filterKeys { it in addressed })
 	}
 
-	internal fun handEditedTopology(config: PipelineConfig): Set<String> =
-		config.rigEdits.authoringJournal
-			.filter { it["op"]?.jsonPrimitive?.contentOrNull == "canvas_topology" }
-			.mapNotNullTo(HashSet()) { it["id"]?.jsonPrimitive?.contentOrNull } +
-			RigMeshSeed.layers(config.rigEdits).values.filter { it.fixedTopology }.map { it.drawableId.raw }
+	internal fun handEditedTopology(config: PipelineConfig): Set<String> = emptySet()
 
 
 	/** A mesh a paint commit replaces, with the atlas slice its texture coordinates were sampled from. */
@@ -2606,12 +2419,11 @@ object RigBuilder {
 			MeshResolution.input(layer.source, config.meshTrace, MeshResolution.unitScale(config, context.analysis.source), config.alphaCoverageFor(layer.source.id.raw)).key,
 			rigLayer.bounds, rigLayer.centroidX, rigLayer.centroidY, parentId, parentFrame, headSpace,
 			listOf(rigLayer.semantic, if (eyeGeometry) faceSignature(context.faceRig) else null, localEyes, localBrow, localMouth, context.headTurn(config)?.let {
-				listOf(faceSignature(context.faceRig), headShell(rigLayer), io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.let { m ->
+				listOf(faceSignature(context.faceRig), headShell(rigLayer), io.github.psd2live.document.settings.RigModules.FACE_DEPTH_TURN.let { m ->
 					m.knobs.map { config.recipe.value(m.id, it.id) } }, config.headTurnStrength, styledFace, styledTurn)
 			}),
 			matchingEyeWhiteBounds(rigLayer, context.eyeWhiteLayers),
 			MeshResolution.unitScale(config, context.analysis.source), meshConfigFor(rigLayer, meshConfig), config.meshOverrides[layer.source.id.raw],
-			RigMeshSeed.layers(config.rigEdits)[layer.source.id.raw],
 			io.github.psd2live.i18n.I18n.currentLanguage.tag)
 		return stages.get(RigStageCache.MESH, maxOf(1024, context.analysis.layers.size + 128), key, build)
 	}
@@ -2643,74 +2455,12 @@ object RigBuilder {
         }))
     }
 
-	/**
-	 * One version 2 part built on its recorded mesh (Rule A): positions are the record's rest canvas positions,
-	 * expressed in the generated parent's frame like any layer's - never re-meshed - with texture coordinates in
-	 * canvas units (its record places it through the current atlas). Keyforms, channels and neutral bounds are
-	 * generated as for a layer of the part's role, against the resolved scaffold; a mouth part gets the whole-mouth
-	 * keyforms but no contour mesh or paths. A generator axis the record froze leaves the geometry to the record.
-	 * A part whose record names a parent keeps canvas positions under it and gets no keyforms.
-	 */
-	private fun pinnedPart(
-		part: ResolvedPart, layer: ClassifiedLayer, context: RigContext, config: PipelineConfig, deformersEnabled: Boolean,
-		switchParamKeys: Map<String, FloatArray>, stages: RigStageCache?, drawOrder: Float, page: Int, mouthAperture: Bounds? = null,
-		ribbon: Boolean = false,
-	): Pair<Drawable, Bounds> {
-		val rigLayer = context.rigLayer(layer)
-		val deferred = part.parent != null
-		val (generatedParent, parentFrame) = if (deferred) null to context.character else context.parentAndFrame(layer, config)
-		val headSpace = if (deferred) null else context.headSpaceFor(layer, config)
-		val canvas = part.positions
-		val rig = FloatArray(canvas.size)
-		val local = FloatArray(canvas.size)
-		for (index in canvas.indices step 2) {
-			val point = headSpace?.toAligned(canvas[index], canvas[index + 1]) ?: (canvas[index] to canvas[index + 1])
-			rig[index] = point.first; rig[index + 1] = point.second
-			local[index] = normalizeX(point.first, parentFrame); local[index + 1] = normalizeY(point.second, parentFrame)
-		}
-		val uvs = part.canvasUvs.copyOf()
-		val data = MeshData(DrawableMesh(local, uvs, part.triangles.copyOf()), rig)
-		val parentId = if (deferred) part.parent else if (deformersEnabled) generatedParent else null
-		val mesh = when {
-			deferred -> DrawableMesh(canvas.copyOf(), uvs, part.triangles.copyOf())
-			parentId != null -> data.mesh
-			else -> DrawableMesh(rig, uvs, part.triangles.copyOf())
-		}
-		val aperture = mouthApertureFor(rigLayer)?.let { mouthAperture ?: it }
-		// A part of a lip ribbon keeps a zero grid: its record carries the ribbon's motion as residual.
-		val generated = if (config.meshOnly || deferred || ribbon) zeroMeshGrid(canvas.size)
-			else buildDrawableGeometry(rigLayer, data, parentFrame, context.faceRig, matchingEyeWhiteBounds(rigLayer, context.eyeWhiteLayers),
-				aperture, config, emptyList(), context.fittedEyes(config), context.fittedBrows(config), context.fittedMouth(config))
-		val geometry = if (generated.axes.any { it.parameterId in part.frozenAxes }) zeroMeshGrid(canvas.size) else generated
-		val override = config.layerOverrides[layer.source.id.raw]
-		val classification = override?.type ?: layer.semantic.type
-		val channels = if (deferred || config.meshOnly && classification == LayerType.PRESET) ChannelGrids.Empty
-			else channelStage(layer, override, switchParamKeys, config.rigTuning, context.hasClosedMouth, stages, eyeSwap(context, config, layer), mouthSwap(context, config, layer), eyeOpenMax(context, config), context.fittedMouth(config)?.let { it.rig?.fit?.layered != null && it.covers(layer) } == true, layer.semantic.role == PartRole.CLOSED_LINE && context.fittedMouth(config)?.rig != null)
-		val drawable = Drawable(
-			id = part.drawableId,
-			name = part.name,
-			parentDeformerId = parentId,
-			blendMode = blendMode(layer.source.blend),
-			maskedBy = emptyList(),
-			mesh = mesh,
-			geometryGrid = geometry,
-			channelGrids = channels,
-			drawOrder = drawOrder.coerceIn(0f, 1000f),
-			opacity = layer.source.opacity.coerceIn(0f, 1f),
-			isVisible = layerVisibility(config, layer.source.id.raw, layer.source.visible),
-			texturePage = page,
-			atlasTileId = PuppetSourceAtlas.tileIdFor(part.layerId, part.sourceId),
-		)
-		val shapes = if (config.meshOnly || deferred || ribbon) emptyList() else moduleBlendShapes(rigLayer, data, parentFrame, context, config, parentId)
-		return drawable.copy(blendShapes = neutralized(shapes, drawable)) to neutralValidationBounds(layer, data, aperture, headSpace, config.meshOnly, config)
-	}
-
 	private data class MeshKey(
 		val layer: LayerMeta, val width: Int, val height: Int, val input: List<Any>,
 		val rigBounds: Bounds, val rigCentroidX: Float, val rigCentroidY: Float,
 		val parent: DeformerId?, val parentFrame: Bounds, val headSpace: HeadCoordinateSpace?,
 		val face: List<Any?>?, val eyeWhites: List<Bounds>, val unitScale: Float,
-		val config: PipelineConfig, val override: MeshSettings?, val seed: ResolvedPart?, val language: String,
+		val config: PipelineConfig, val override: MeshSettings?, val language: String,
 	)
 
 	/** Every value of [rig], which has no equality of its own. */
@@ -3082,7 +2832,7 @@ object RigBuilder {
 					config,
 				)
 				deformers += irisShape
-				deformers += gazeWarp(irisRegion, irisShape.id, facePartId, config.rigTuning, io.github.psd2live.document.RigModules.let { it.builds(it.EYE_GAZE_LID, config, RecipeSubject.of(analysis)) })
+				deformers += gazeWarp(irisRegion, irisShape.id, facePartId, config.rigTuning, io.github.psd2live.document.settings.RigModules.let { it.builds(it.EYE_GAZE_LID, config, RecipeSubject.of(analysis)) })
 			}
 			frontHair?.let { frame ->
 				deformers += hairFollowWarp(
@@ -3213,7 +2963,7 @@ object RigBuilder {
 					for (id in arm.layerIds) pairedParentByLayerId[id] = DeformerId(arm.warp.id) to arm.bounds
 				}
 			} else {
-				val armSwing = io.github.psd2live.document.RigModules.let { it.builds(it.BODY_ARMS, config, RecipeSubject.of(analysis)) }
+				val armSwing = io.github.psd2live.document.settings.RigModules.let { it.builds(it.BODY_ARMS, config, RecipeSubject.of(analysis)) }
 				deformers += armHangWarps(analysis, stance, rigLayerById, deformers, pairedParentByLayerId, pairFrames, bodyPartId, armSwing, ::parent)
 			}
 		}
@@ -3375,14 +3125,14 @@ object RigBuilder {
 
 	/** The head turning in depth under [config] (`face.depth-turn`), or null when the recipe leaves it out. */
 	private fun headTurnOf(analysis: PipelineAnalysis, faceRig: NinePoseFaceRig, config: PipelineConfig): io.github.psd2live.core.fit.HeadTurn? {
-		val m = io.github.psd2live.document.RigModules
+		val m = io.github.psd2live.document.settings.RigModules
 		if (!m.builds(m.FACE_DEPTH_TURN, config, RecipeSubject.of(analysis))) return null
 		val shell = headTurnMeasurements(faceRig, config)
 		return io.github.psd2live.core.fit.HeadTurn(shell[0], shell[1], shell[2], shell[3], shell[4], shell[5], shell[6])
 	}
 
 	internal fun headTurnMeasurements(faceRig: NinePoseFaceRig, config: PipelineConfig): List<Float> {
-		val depth = io.github.psd2live.document.RigModules.FACE_DEPTH_TURN.id
+		val depth = io.github.psd2live.document.settings.RigModules.FACE_DEPTH_TURN.id
 		return listOf(faceRig.centerX, faceRig.centerY, faceRig.radiusX, faceRig.radiusY,
 			config.recipe.value(depth, "turn") / 100f * config.headTurnStrength,
 			config.recipe.value(depth, "depth") / 100f, faceRig.chinY)
@@ -3578,8 +3328,7 @@ object RigBuilder {
 		// All consumers read these arrays as captured source geometry. Motion settings only affect the frame
 		// and whether the contour replaces the source boundary.
 		val key = listOf(layer, parent == null, frame, space, unitScale, meshSettings(layer, config), config.meshTrace,
-			config.alphaCoverageFor(layer.source.id.raw), config.alphaThresholdFor(layer.source.id.raw), contour, placement, page.width, page.height,
-			RigMeshSeed.layers(config.rigEdits)[layer.source.id.raw])
+			config.alphaCoverageFor(layer.source.id.raw), config.alphaThresholdFor(layer.source.id.raw), contour, placement, page.width, page.height)
 		return stages.get("fitted mouth source mesh", maxOf(256, context.analysis.layers.size + 128), key, build)
 	}
 
@@ -3738,23 +3487,6 @@ object RigBuilder {
 		unitScale: Float,
 		useSeed: Boolean = true,
 	): MeshData {
-		val seed = if (useSeed) RigMeshSeed.layers(config.rigEdits)[layer.source.id.raw] else null
-		if (seed != null && seed.positions.isNotEmpty() && seed.triangles.isNotEmpty()) {
-			val canvas = seed.positions
-			val positions = FloatArray(canvas.size)
-			val rig = FloatArray(canvas.size)
-			val uvs = FloatArray(seed.canvasUvs.size)
-			for (index in canvas.indices step 2) {
-				val rigPoint = headSpace?.toAligned(canvas[index], canvas[index + 1]) ?: (canvas[index] to canvas[index + 1])
-				rig[index] = rigPoint.first
-				rig[index + 1] = rigPoint.second
-				positions[index] = normalizeX(rigPoint.first, parentFrame)
-				positions[index + 1] = normalizeY(rigPoint.second, parentFrame)
-				uvs[index] = seed.canvasUvs[index] - layer.source.bounds.left
-				uvs[index + 1] = seed.canvasUvs[index + 1] - layer.source.bounds.top
-			}
-			return MeshData(DrawableMesh(positions, uvs, seed.triangles.copyOf()), rig)
-		}
 		val (settings, unitSpacing) = meshSettings(layer, config)
 		val effectiveSpacing = unitSpacing * unitScale
 
@@ -3913,8 +3645,10 @@ object RigBuilder {
 				if (id == StandardParameters.EYE_L_OPEN || id == StandardParameters.EYE_R_OPEN) 1f else 0f
 			}
 		}
+		val mouthControlledOpacity = drawable.channelGrids[FormChannel.OPACITY]?.axes
+			?.all { it.parameterId == StandardParameters.MOUTH_OPEN } != false
 		return shapes.map { binding ->
-			val opening = binding.parameterId.raw in io.github.psd2live.algorithms.binding.MouthRig.OPENING
+			val opening = mouthControlledOpacity && binding.parameterId.raw in io.github.psd2live.algorithms.binding.MouthRig.OPENING
 			val relative = binding.parameterId == StandardParameters.ANGLE_X || binding.parameterId == StandardParameters.ANGLE_Y ||
 				binding.parameterId == StandardParameters.ANGLE_Z
 			binding.copy(forms = binding.forms.map { form ->
@@ -3952,7 +3686,7 @@ object RigBuilder {
 	private fun neckShapes(layer: ClassifiedLayer, positions: FloatArray, frame: Bounds, context: RigContext, config: PipelineConfig):
 		List<io.github.psd2live.rig.model.BlendShapeBinding<io.github.psd2live.rig.model.MeshForm>> {
 		if (layer.semantic.tag != SemanticTag.NECK) return emptyList()
-		val m = io.github.psd2live.document.RigModules
+		val m = io.github.psd2live.document.settings.RigModules
 		if (!m.builds(m.FACE_NECK, config, RecipeSubject.of(context.analysis))) return emptyList()
 		val (px, py) = context.faceRig.coordinateSpace.toCanvas(context.faceRig.centerX, context.faceRig.mouthLineY)
 		val neck = context.analysis.layers.filter { it.semantic.tag == SemanticTag.NECK && it.semantic.role == null && it.opaquePixels > 0 }
@@ -3994,7 +3728,7 @@ object RigBuilder {
 		if (layer.semantic.tag != SemanticTag.TOPWEAR && layer.semantic.tag != SemanticTag.NECKWEAR) return emptyList()
 		if (layer.semantic.role == PartRole.SLEEVE || layer.semantic.role == PartRole.SKIRT || layer.semantic.role == PartRole.RIBBON ||
 			layer.semantic.role == PartRole.PENDANT) return emptyList()
-		val m = io.github.psd2live.document.RigModules
+		val m = io.github.psd2live.document.settings.RigModules
 		if (!m.builds(m.BODY_BUST, config, RecipeSubject.of(context.analysis))) return emptyList()
 		val torso = context.stance.torso
 		return io.github.psd2live.core.fit.BustRig(torso.centerX, torso.shoulderY, torso.waistY, torso.halfWidth, config.recipe.value(m.BODY_BUST.id, "bounce") / 100f)
@@ -4157,7 +3891,7 @@ object RigBuilder {
 	 * highlights going out.
 	 */
 	private fun withMoodChannels(grids: ChannelGrids, context: RigContext, config: PipelineConfig, layer: ClassifiedLayer): ChannelGrids {
-		val m = io.github.psd2live.document.RigModules
+		val m = io.github.psd2live.document.settings.RigModules
 		val subject = RecipeSubject.of(context.analysis)
 		val cheek = m.builds(m.EXPRESSION_CHEEK, config, subject); val gloom = m.builds(m.EXPRESSION_GLOOM, config, subject)
 		if (!cheek && !gloom) return grids
@@ -4643,10 +4377,10 @@ object RigBuilder {
 		}
 	}
 
-	/** The parameters the rig modules [config] builds add ([io.github.psd2live.document.RigModules.parameters]). */
+	/** The parameters the rig modules [config] builds add ([io.github.psd2live.document.settings.RigModules.parameters]). */
 	internal fun moduleParameters(context: RigContext, config: PipelineConfig, chains: List<io.github.psd2live.core.fit.HairChain>): List<Parameter> {
 		val eyesFitted = context.fittedEyes(config)?.rigs?.isNotEmpty() == true
-		return io.github.psd2live.document.RigModules.parameters(config, RecipeSubject.of(context.analysis))
+		return io.github.psd2live.document.settings.RigModules.parameters(config, RecipeSubject.of(context.analysis))
 			.filter { eyesFitted || !it.id.startsWith("ParamEye") }
 			.map { Parameter(ParameterId(it.id), tr(it.nameKey), it.min, it.max, it.default) } +
 			chainParameters(chains)
@@ -4711,18 +4445,8 @@ object RigBuilder {
 		return DrawableId(if (ordinal == 1) key else "$key$ordinal")
 	}
 
-	/** Whether any edit names a drawable by its split id, i.e. was authored against the split naming. */
-	private fun RigEditOverlay.referencesSplitDrawable(): Boolean {
-		fun split(id: String) = id.startsWith(SPLIT_DRAWABLE_PREFIX)
-		val quoted = "\"$SPLIT_DRAWABLE_PREFIX"
-		return keyformSetEdits.any { split(it.target.id) } ||
-			keyformDeleteEdits.any { split(it.target.id) } ||
-			keyformCopyEdits.any { split(it.sourceTarget.id) || split(it.destinationTarget.id) } ||
-			warpEdits.any { warp -> warp.meshIds.any(::split) } ||
-			skeleton?.bones.orEmpty().any { bone -> bone.drawableIds.any(::split) } ||
-			authoringJournal.any { quoted in it.toString() } ||
-			structureEdits.any { quoted in it.toString() }
-	}
+	private fun RigEditOverlay.referencesSplitDrawable(): Boolean =
+		skeleton?.bones.orEmpty().any { bone -> bone.drawableIds.any { it.startsWith(SPLIT_DRAWABLE_PREFIX) } }
 
 	private const val SPLIT_DRAWABLE_PREFIX = "ArtMeshSplit"
 

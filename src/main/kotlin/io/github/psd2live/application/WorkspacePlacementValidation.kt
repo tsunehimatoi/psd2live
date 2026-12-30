@@ -1,7 +1,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.RasterMeshJournal
+import io.github.psd2live.core.scene.TextureCoordinates
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import kotlin.math.abs
 
@@ -13,7 +13,7 @@ internal fun validateRegisteredNeutral(preview: RigPreviewModel, layerIds: Set<S
         val layerId = preview.rig.layerIdByDrawableId[drawable.id.raw] ?: continue
         if (layerId !in layerIds) continue
         val uv = requireNotNull(drawable.mesh).uvs
-        val canvas = RasterMeshJournal.TextureCoordinates(preview.rig.puppet, drawable).toCanvas(uv)
+        val canvas = TextureCoordinates(preview.rig.puppet, drawable).toCanvas(uv)
         val actual = requireNotNull(evaluated.worldPositions[drawable.id])
         require(actual.size == uv.size)
         for (i in actual.indices step 2) {

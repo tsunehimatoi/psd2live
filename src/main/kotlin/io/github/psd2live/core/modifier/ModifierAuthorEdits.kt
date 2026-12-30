@@ -34,8 +34,7 @@ internal object ModifierAuthorEdits {
     fun ensureTerminal(stack: RigModifierStack, targets: List<ModifierTarget>): Pair<RigModifierStack, String> {
         val normalized = targets.distinct()
         val last = stack.instances.lastOrNull()
-        if (last != null && last.type == TYPE && last.enabled && last.id in stack.appliedNodes &&
-            stack.overrides[last.id].orEmpty().none { "mesh_baseline" in it }) {
+        if (last != null && last.type == TYPE && last.enabled && last.id in stack.appliedNodes) {
             if (last.targets.containsAll(normalized)) return stack to last.id
             val merged = (last.targets + normalized).distinct()
             val updatedInstance = last.copy(targets = merged)
@@ -62,8 +61,7 @@ internal object ModifierAuthorEdits {
         val idx = stack.index(afterId)
         val at = stack.instances[idx]
         fun reusable(inst: RigModifierInstance?): Boolean =
-            inst != null && inst.type == TYPE && inst.enabled && inst.id in stack.appliedNodes &&
-                stack.overrides[inst.id].orEmpty().none { "mesh_baseline" in it }
+            inst != null && inst.type == TYPE && inst.enabled && inst.id in stack.appliedNodes
         fun expand(index: Int): Pair<RigModifierStack, String> {
             val inst = stack.instances[index]
             if (inst.targets.containsAll(normalized)) return stack to inst.id

@@ -36,7 +36,7 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
 import javax.imageio.ImageIO
-import io.github.psd2live.core.legacy.ReplayCheckpoints
+import io.github.psd2live.core.atlas.AtlasEngine
 
 private fun List<Double>.median(): Double = sorted().let { if (it.isEmpty()) 0.0 else it[it.size / 2] }
 
@@ -106,20 +106,20 @@ internal class CommitBaseline(private val sample: Sample, private val out: File,
 			val accent = front.getOrNull(1) ?: listOf(SemanticTag.HEADWEAR, SemanticTag.NECKWEAR, SemanticTag.EARWEAR, SemanticTag.TOPWEAR)
 				.firstNotNullOf { meshes(it).firstOrNull() }
 			var overlay = skeletalDocument.rigEdits
-			overlay = SwingAuthoring.put(overlay, overlay.applyTo(base), RigSwingEdit("front", "Front", listOf(front.first().id.raw), listOf(
+			overlay = SwingAuthoring.put(overlay, DocumentGenerators.generate(base, overlay), RigSwingEdit("front", "Front", listOf(front.first().id.raw), listOf(
 				SwingMotion(SwingKind.VERTICAL, listOf("ParamSwingFront_1", "ParamSwingFront_2"), SwingShape(magnitude = 0.1f)),
 				SwingMotion(SwingKind.LATERAL, listOf("ParamSwingFrontX"), SwingShape(magnitude = 0.2f, parallel = 0.8f)))))
-			overlay = SwingAuthoring.put(overlay, overlay.applyTo(base), RigSwingEdit.single("accent", "Accent", SwingKind.LATERAL,
+			overlay = SwingAuthoring.put(overlay, DocumentGenerators.generate(base, overlay), RigSwingEdit.single("accent", "Accent", SwingKind.LATERAL,
 				listOf(accent.id.raw), listOf("ParamSwingAccent"), shape = SwingShape(magnitude = 0.2f, parallel = 0.7f)))
 			val world = RigDeformationEvaluator().evaluate(skeletal.rig.puppet, emptyMap()).worldPositions.getValue(back.id)
 			val ys = (1 until world.size step 2).map { world[it] }
 			val top = ys.max(); val bottom = ys.min()
 			val pin = VertexGroup("pin", back.id, VertexGroupKind.PIN,
 				FloatArray(world.size / 2) { if (world[it * 2 + 1] > top - (top - bottom) * 0.1f) 1f else 0f })
-			overlay = overlay.copy(authoringJournal = overlay.authoringJournal + VertexGroupJournal.encode(pin))
-			overlay = SimAuthoring.put(overlay, overlay.applyTo(base), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw),
+			val baseWithPin = base.copy(vertexGroups = base.vertexGroups + pin)
+			overlay = SimAuthoring.put(overlay, DocumentGenerators.generate(baseWithPin, overlay), RigSimEdit("back", "Back hair", SimKind.HAIR, listOf(back.id.raw),
 				modes = 1, keys = 3, inputs = RigSimEdit.defaultInputs(base.parameters.mapTo(HashSet()) { it.id.raw }, SimKind.HAIR)))
-			val (bake, bakeMs) = timed { SimBaker.bake(RigIrMapper.toIr(SimAuthoring.unbakedModel(overlay, base, "back")), overlay.simEdits.single()) }
+			val (bake, bakeMs) = timed { SimBaker.bake(RigIrMapper.toIr(SimAuthoring.unbakedModel(overlay, baseWithPin, "back")), overlay.simEdits.single()) }
 			overlay = SimAuthoring.withBake(overlay, "back", bake)
 			val documentA = skeletalDocument.copy(rigEdits = overlay)
 			val (modelA, buildAMs) = timed { builder.build(documentA) }
@@ -257,19 +257,15 @@ internal class CommitBaseline(private val sample: Sample, private val out: File,
 					persists += timed { store.persistHistory(before.projectId, runtime.history()) }.second
 					if (step in setOf(1, 50, 200)) {
 						val after = runtime.capture()
-						val journal = after.document.rigEdits.authoringJournal
 						val window = totals.takeLast(minOf(5, totals.size))
 						add(buildJsonObject {
-							put("appended", step); put("journal_entries", journal.size)
-							put("journal_chars", JsonArray(journal).toString().length)
+							put("appended", step); put("scene_keyforms", after.document.scene.keyforms.size)
 							put("rig_edits_chars", after.document.rigEdits.toString().length)
 							put("commit_ms_median_last5", r1(window.median()))
 							put("rebuild_ms_median_last5", r1(rebuilds.takeLast(window.size).median()))
 							put("persist_ms_median_last5", r1(persists.takeLast(window.size).median()))
 							put("revision_hash_ms", r1(mean(5) { WorkspaceRevisions.of(after.document) }))
 							put("replay_ms", r1(mean(3) { after.model.baseRig.withRigEdits(after.model.config.rigEdits, after.model.config.layerVisibility, after.model.config.drawOrderOverrides) }))
-							put("replay_no_checkpoints_ms", r1(withoutCheckpoints { mean(3) { after.model.baseRig.withRigEdits(after.model.config.rigEdits, after.model.config.layerVisibility, after.model.config.drawOrderOverrides) } }))
-							put("replay_appended_ms", r1(appendedReplay(after.model.baseRig, after.model.config)))
 							put("snapshot_store_bytes", File(storeRoot, after.projectId).walk().filter { it.isFile }.sumOf { it.length() })
 						})
 					}
@@ -494,30 +490,21 @@ internal class CommitBaseline(private val sample: Sample, private val out: File,
 		val config = document.config()
 		stages["settings decode"] = mean(5) { document.config() }
 		lateinit var analysis: PipelineAnalysis
-		stages["analysis"] = mean(2) { analysis = RigGenerationSource.analyze(document.source, config) }
-		val baseline = RigGenerationBaseline.restore(MeshGenerationBaseline.restore(config))
-		lateinit var analyses: RigGenerationSource.Analyses
-		stages["analysis prepare (geometry/texture inputs)"] = mean(2) { analyses = RigGenerationSource.prepare(analysis, baseline, config) }
+		stages["analysis"] = mean(2) { analysis = CharacterAnalyzer.analyze(document.source, config) }
 		lateinit var atlas: PackedAtlas
-		stages["atlas layout (page recipe cache warm)"] = mean(2) { atlas = AtlasLayout.pack(analyses.textures.layers, config.atlasSize, config.texturePadding) }
+		stages["atlas layout (AtlasEngine)"] = mean(2) { atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config) }
 		stages["  preview PNG strips, every page from scratch"] = mean(2) {
 			atlas.pages.forEach { AtlasPagePng.assemble(it.image.width, it.image.height, AtlasPagePng.strips(it.image, null, null)) }
 		}
 		stages["  canonical PNG (exports only)"] = mean(2) { atlas.pages.forEach { ImageIO.write(it.image, "png", ByteArrayOutputStream()) } }
-		val geometryAtlas = if (config.generationSource == null) atlas
-			else AtlasLayout.pack(analyses.geometry.layers, config.atlasSize, config.texturePadding)
-		val generation = baseline.copy(parentOverrides = config.parentOverrides)
-		val plain = generation.copy(rigEdits = generation.rigEdits.copy(skeleton = null))
-		val noSkeleton = mean(2) { RigBuilder.build(analyses.geometry, geometryAtlas, plain, probe.meshCache) }
-		lateinit var built: BuiltRig
-		val hit = mean(2) { built = RigBuilder.build(analyses.geometry, geometryAtlas, generation, probe.meshCache) }
+		val plain = config.copy(rigEdits = config.rigEdits.copy(skeleton = null))
+		val noSkeleton = mean(2) { RigBuilder.build(analysis, atlas, plain, probe.meshCache) }
+		val hit = mean(2) { RigBuilder.build(analysis, atlas, config, probe.meshCache) }
 		SkeletonRig.clearCache()
-		val miss = timed { RigBuilder.build(analyses.geometry, geometryAtlas, generation, probe.meshCache) }.second
+		val miss = timed { RigBuilder.build(analysis, atlas, config, probe.meshCache) }.second
 		stages["base rig without skeleton (mesh cache warm)"] = noSkeleton
 		stages["skeleton, cache hit (key hash + lookup)"] = hit - noSkeleton
 		stages["skeleton, cache miss (bake)"] = miss - noSkeleton
-		if (config.generationSource != null) stages["repack geometry rig onto texture atlas"] =
-			mean(2) { RigGenerationSource.repack(built, analyses.geometry, geometryAtlas, analyses.textures, atlas) }
 		stages.putAll(replayStages(model.baseRig, config))
 		stages.putAll(bundleStages(model))
 		stages["revision hash (warm raster digests)"] = mean(5) { WorkspaceRevisions.of(document) }
@@ -537,33 +524,17 @@ internal class CommitBaseline(private val sample: Sample, private val out: File,
 		val stages = LinkedHashMap<String, Double>()
 		val overlay = config.rigEdits
 		stages["replay total (withRigEdits)"] = mean(3) { base.withRigEdits(overlay, config.layerVisibility, config.drawOrderOverrides) }
-		stages["replay total, no checkpoints or generator reuse"] = withoutCheckpoints { mean(3) { base.withRigEdits(overlay, config.layerVisibility, config.drawOrderOverrides) } }
-		stages["replay total, last entry appended"] = appendedReplay(base, config)
+		stages["replay total, no generator reuse"] = withoutCheckpoints { mean(3) { base.withRigEdits(overlay, config.layerVisibility, config.drawOrderOverrides) } }
 		lateinit var replayed: PuppetModel
-		stages["  journal + static edits"] = mean(3) { replayed = overlay.copy(swingEdits = emptyList(), simEdits = emptyList()).applyTo(base.puppet) }
-		lateinit var generated: PuppetModel
-		stages["  swings + simulation write-back"] = mean(3) { generated = DocumentGenerators.generate(replayed, overlay) }
-		stages["  generated overrides"] = mean(5) { GeneratedOverrides.applyAll(generated, overlay.authoringJournal) }
+		stages["  static edits"] = mean(3) { replayed = DocumentGenerators.generate(base.puppet, overlay.copy(swingEdits = emptyList(), simEdits = emptyList())) }
+		stages["  swings + simulation write-back"] = mean(3) { DocumentGenerators.generate(replayed, overlay) }
 		return stages
 	}
 
 	private fun <T> withoutCheckpoints(block: () -> T): T {
-		val was = ReplayCheckpoints.enabled; val reuse = GeneratorReuse.enabled
-		ReplayCheckpoints.enabled = false; GeneratorReuse.enabled = false
-		try { return block() } finally { ReplayCheckpoints.enabled = was; GeneratorReuse.enabled = reuse }
-	}
-
-	/** The replay of a journal whose prefix (all but the last entry) was replayed just before. */
-	private fun appendedReplay(base: BuiltRig, config: PipelineConfig): Double {
-		val overlay = config.rigEdits
-		if (overlay.authoringJournal.isEmpty()) return 0.0
-		val prefix = overlay.copy(authoringJournal = overlay.authoringJournal.dropLast(1))
-		val runs = (0 until 3).map {
-			ReplayCheckpoints.clear()
-			base.withRigEdits(prefix, config.layerVisibility, config.drawOrderOverrides)
-			timed { base.withRigEdits(overlay, config.layerVisibility, config.drawOrderOverrides) }.second
-		}
-		return runs.average()
+		val reuse = GeneratorReuse.enabled
+		GeneratorReuse.enabled = false
+		try { return block() } finally { GeneratorReuse.enabled = reuse }
 	}
 
 	private fun bundleStages(model: RigPreviewModel): LinkedHashMap<String, Double> {

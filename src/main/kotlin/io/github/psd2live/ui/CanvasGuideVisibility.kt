@@ -5,18 +5,61 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.ui.state.PSD2LiveState
 
+private class GuideVisibilityCacheEntry(
+    val preview: RigPreviewModel,
+    val selectedLayerId: String?,
+    val selectedLayerIds: Set<String>,
+    val selectedDeformerId: String?,
+    val hoveredDeformerId: String?,
+    val showFlag: Boolean,
+    val showAllDeformers: Boolean,
+    val filterSelectedOnly: Boolean,
+    val hierarchyParentOverrides: Map<String, String?>,
+    val deformerVisibility: Map<String, Boolean>,
+    val result: Set<String>,
+)
+
+@Volatile private var cachedWarpGuideEntry: GuideVisibilityCacheEntry? = null
+@Volatile private var cachedRotationGuideEntry: GuideVisibilityCacheEntry? = null
+
 /**
  * Guide visibility is derived from the receiving mode's session, never from an editor instance.
  * By default (`showAllDeformers == false`), only the active hierarchy chain (selected part/deformer + its
  * ancestor deformers) is shown so the canvas stays uncluttered; toggling "Show all deformers" restores all guides.
  */
 internal fun visibleCanvasGuideIds(preview: RigPreviewModel, state: PSD2LiveState, warp: Boolean): Set<String> {
+    val showFlag = if (warp) state.showWarp else state.showRotation
+    if (!showFlag) return emptySet()
+    val cached = if (warp) cachedWarpGuideEntry else cachedRotationGuideEntry
+    if (cached != null &&
+        cached.preview === preview &&
+        cached.showFlag == showFlag &&
+        cached.selectedLayerId == state.selectedLayerId &&
+        cached.selectedLayerIds === state.selectedLayerIds &&
+        cached.selectedDeformerId == state.selectedDeformerId &&
+        cached.hoveredDeformerId == state.hoveredDeformerId &&
+        cached.showAllDeformers == state.showAllDeformers &&
+        cached.filterSelectedOnly == state.filterSelectedOnly &&
+        cached.hierarchyParentOverrides === state.hierarchyParentOverrides &&
+        cached.deformerVisibility === state.deformerVisibility
+    ) {
+        return cached.result
+    }
+
     val puppet = preview.rig.puppet
     val deformers = puppet.deformers
-    val ids = deformers.filter {
-        if (warp) it is Deformer.Warp else it is Deformer.Rotation
-    }.map { it.id.raw }.toSet()
-    if (ids.isEmpty() || !(if (warp) state.showWarp else state.showRotation)) {
+    val ids = HashSet<String>(deformers.size)
+    for (i in deformers.indices) {
+        val d = deformers[i]
+        if (if (warp) d is Deformer.Warp else d is Deformer.Rotation) ids.add(d.id.raw)
+    }
+    if (ids.isEmpty()) {
+        val entry = GuideVisibilityCacheEntry(
+            preview, state.selectedLayerId, state.selectedLayerIds, state.selectedDeformerId, state.hoveredDeformerId,
+            showFlag, state.showAllDeformers, state.filterSelectedOnly, state.hierarchyParentOverrides, state.deformerVisibility,
+            emptySet(),
+        )
+        if (warp) cachedWarpGuideEntry = entry else cachedRotationGuideEntry = entry
         return emptySet()
     }
 
@@ -27,13 +70,15 @@ internal fun visibleCanvasGuideIds(preview: RigPreviewModel, state: PSD2LiveStat
         else -> emptySet()
     }
 
+    val ownByDrawable = preview.rig.ownLayerIdByDrawableId
+    val layerByDrawable = preview.rig.layerIdByDrawableId
     val base: Set<String> = when {
         state.showAllDeformers && !state.filterSelectedOnly -> ids
         selectedDeformer != null || selectedLayers.isNotEmpty() -> {
             val selectedDrawableIds = if (selectedLayers.isEmpty()) emptySet() else {
                 puppet.drawables.mapNotNullTo(HashSet()) { d ->
-                    val layerId = preview.rig.ownLayerIdByDrawableId[d.id.raw]
-                        ?: preview.rig.layerIdByDrawableId[d.id.raw]
+                    val layerId = ownByDrawable[d.id.raw]
+                        ?: layerByDrawable[d.id.raw]
                         ?: d.id.raw
                     if (layerId in selectedLayers) d.id.raw else null
                 }
@@ -64,6 +109,13 @@ internal fun visibleCanvasGuideIds(preview: RigPreviewModel, state: PSD2LiveStat
         else -> emptySet()
     }
     val hovered = state.hoveredDeformerId?.takeIf { it in ids }
-    return (if (hovered != null) base + hovered else base)
+    val result = (if (hovered != null) base + hovered else base)
         .filterTo(mutableSetOf()) { state.isDeformerVisible(it) }
+    val entry = GuideVisibilityCacheEntry(
+        preview, state.selectedLayerId, state.selectedLayerIds, state.selectedDeformerId, state.hoveredDeformerId,
+        showFlag, state.showAllDeformers, state.filterSelectedOnly, state.hierarchyParentOverrides, state.deformerVisibility,
+        result,
+    )
+    if (warp) cachedWarpGuideEntry = entry else cachedRotationGuideEntry = entry
+    return result
 }

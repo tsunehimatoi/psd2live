@@ -47,5 +47,5 @@ private fun building(progress: ProgressListener) = ProgressListener { stage, fra
 
 
 private fun isStandaloneSource(config: PipelineConfig): Boolean =
-    config.rigEdits == RigEditOverlay.Empty && config.generationSource == null && config.meshSource == null &&
+    config.rigEdits == RigEditOverlay.Empty &&
         !config.deferRig && config.rigPendingLayerIds.isEmpty()

@@ -3,7 +3,6 @@ package io.github.psd2live.scenario
 import io.github.psd2live.document.*
 import io.github.psd2live.application.*
 import io.github.psd2live.core.*
-import io.github.psd2live.core.legacy.ReplayCheckpoints
 import io.github.psd2live.format.compile.document.ContentHash
 import io.github.psd2live.project.*
 import io.github.psd2live.rig.model.RigIrMapper
@@ -19,6 +18,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.math.hypot
+import io.github.psd2live.core.import.Cmo3ImportMode
 
 /**
  * Drives one workspace the way the editor and agents do: every edit is a named document operation committed through
@@ -57,7 +57,26 @@ internal class Studio(private val temp: Path, private val checks: Set<Check> = C
 	// ---- Opening ----------------------------------------------------------------------------------------------
 
 	fun open(document: WorkspaceDocument): Studio = apply {
-		step("open document") { runtime.install(runtime.state.value.state, "project", document, builder.build(document)) }
+		step("open document") {
+			val backed = if (document.source.layers.isNotEmpty() && document.source !is io.github.psd2live.document.asset.AssetBackedSourceArt) {
+				document.withIngestedAssets(io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT)
+			} else document
+			val built = builder.build(backed)
+			val ready = if (backed.layout.generation.generated && backed.source.layers.isNotEmpty() &&
+				backed.scene.meshes.isEmpty() && backed.rigEdits.modifierStack == null &&
+				built.authored.rig.puppet.drawables.isNotEmpty()
+			) {
+				val initialScene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(
+					rig = built.authored.rig,
+					source = backed.source,
+					assets = backed.assets,
+					atlas = built.atlas,
+				)
+				backed.withScene(initialScene)
+			} else backed
+			val model = if (ready === backed) built else builder.build(ready)
+			runtime.install(runtime.state.value.state, "project", ready, model)
+		}
 	}
 
 	fun importPsd(path: Path, config: PipelineConfig): Studio = apply {
@@ -280,7 +299,7 @@ internal class Studio(private val temp: Path, private val checks: Set<Check> = C
 	fun hash(model: RigPreviewModel = now.model): String = Oracles.hash(model.rig.puppet)
 
 	fun forgetBuilds() {
-		MaterializedRigStore.clear(); ReplayCheckpoints.clear(); SkeletonRig.clearCache()
+		MaterializedRigStore.clear(); SkeletonRig.clearCache()
 	}
 
 	internal fun verifyFinalReplay() {
@@ -413,7 +432,7 @@ internal object Oracles {
 						p.orEmpty().drop(maxOf(0, at - 60)).take(160) + " -> ..." + q.orEmpty().drop(maxOf(0, at - 60)).take(160)
 				}
 			}
-		return fields(a.copy(source = b.source, generationSource = b.generationSource, meshSource = b.meshSource), b, "") .filter { !it.startsWith("rigEdits") } +
+		return fields(a.copy(source = b.source), b, "") .filter { !it.startsWith("rigEdits") } +
 			fields(a.rigEdits, b.rigEdits, "rigEdits.")
 	}
 

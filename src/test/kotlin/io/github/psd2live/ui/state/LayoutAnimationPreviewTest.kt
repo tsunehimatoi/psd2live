@@ -10,6 +10,7 @@ import io.github.psd2live.project.ProjectRepository
 import io.github.psd2live.project.ProjectSaveCapture
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.WorkspaceStore
+import io.github.psd2live.project.config
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.testing.awaitState
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +38,17 @@ class LayoutAnimationPreviewTest {
         val angle = ParameterId("ParamAngleZ")
         val clip = MotionClip("layout-turn", "Layout turn", loop = false, duration = 2f, fadeIn = 0f, fadeOut = 0f,
             curves = listOf(MotionCurveMath.linear(angle.raw, listOf(0f to 0f, 2f to 30f))))
-        val doc = Characters.withPlacedHat()
+        val base = Characters.withPlacedHat()
+        val initialModel = io.github.psd2live.core.PSD2LivePipeline().apply { deferRuntimeBundles = true }
+            .buildPreview(base.source, base.config())
+        val doc = base.withScene(
+            io.github.psd2live.core.scene.SceneStateMapper.fromRig(
+                rig = initialModel.authored.rig,
+                source = base.source,
+                assets = base.assets,
+                atlas = initialModel.atlas,
+            ),
+        )
         val archive = temp.resolve("layout-placed-hat.psd2live")
         val revision = WorkspaceRevisions.of(doc)
         val tree = WorkspaceHistoryTree(doc, revision, revision)

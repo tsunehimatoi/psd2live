@@ -60,7 +60,7 @@ class CommitPerfTool {
 				report.appendLine("  build(fast?): %.0f ms".format(since(t)))
 				t = System.nanoTime(); GeometrySafetyEvaluator.evaluate(before.model.rig.puppet, after.model.rig.puppet, blockFoldovers = false)
 				report.appendLine("  geometry safety: %.0f ms".format(since(t)))
-				report.appendLine("  journal size=${after.document.rigEdits.authoringJournal.size} chars=${after.document.rigEdits.toString().length}")
+				report.appendLine("  scene meshes=${after.document.scene.meshes.size} keyforms=${after.document.scene.keyforms.size} chars=${after.document.rigEdits.toString().length}")
 			}
 		}
 		out.resolve("report.txt").writeText(report.toString())
@@ -134,7 +134,7 @@ class CommitPerfTool {
 		repeat(6) { round ->
 			val session = viewModel.beginPaintSession(layer)!!
 			session.beginStroke()
-			session.segment(10f, 10f, 60f + round, 40f, io.github.psd2live.core.RasterPaintEngine.Tip(6f), 0xff3366aa.toInt(), 1f, false)
+			session.segment(10f, 10f, 60f + round, 40f, io.github.psd2live.core.RasterPaintEngine.Tip(6f), androidx.compose.ui.graphics.Color(0xff3366aa), 1f, false)
 			session.recordStroke("Stroke")
 			val done = java.util.concurrent.CountDownLatch(1)
 			val t = System.nanoTime()

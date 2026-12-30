@@ -7,6 +7,7 @@ import io.github.psd2live.document.art.LayerRaster
 import java.awt.geom.Area
 import java.awt.geom.Path2D
 import kotlin.math.*
+import io.github.psd2live.application.atlas.WorkspaceAtlasFootprints
 
 internal object HdIris {
     data class Spot(val x: Double,val y: Double,val rx: Double,val ry: Double)

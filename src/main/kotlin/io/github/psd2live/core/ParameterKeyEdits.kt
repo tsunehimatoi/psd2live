@@ -40,7 +40,7 @@ internal object ParameterKeyEdits {
 
     fun apply(model: PuppetModel, edit: JsonObject): PuppetModel {
         if (edit["target"] == null) return applyParameterPoints(model, edit)
-        val ref = RigAuthoringJournal.target(model, edit.getValue("target").jsonPrimitive.content)
+        val ref = io.github.psd2live.core.scene.SceneCommandApplier.target(model, edit.getValue("target").jsonPrimitive.content)
         val owner = ref.asKeyformOwner()
         val parameter = model.parameters.single { it.id.raw == edit.getValue("parameter").jsonPrimitive.content }
         if (parameter.kind == ParameterKind.BLEND_SHAPE) return applyBlendObjectKeys(model, owner, edit, parameter)

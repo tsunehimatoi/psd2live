@@ -5,6 +5,11 @@ import io.github.psd2live.document.*
 import io.github.psd2live.rig.model.ChannelGrids
 import io.github.psd2live.rig.model.KeyformGrid
 import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.document.settings.ModuleCost
+import io.github.psd2live.document.settings.RecipeSubject
+import io.github.psd2live.document.settings.RigModule
+import io.github.psd2live.document.settings.RigModules
+import io.github.psd2live.document.settings.TURN_STYLE_PRESET_COUNT
 
 fun RecipeSubject.Companion.of(analysis: PipelineAnalysis?): RecipeSubject = analysis?.let { result ->
 	RecipeSubject(result.layers.filter { it.opaquePixels > 0 }.map { RecipeSubject.Piece(it.semantic.tag, it.semantic.side, it.semantic.role) }.distinct())

@@ -5,6 +5,7 @@ import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 /**
  * Fills a single mesh with a solid color and/or strokes its boundary edges directly onto its source layer raster,
@@ -20,9 +21,8 @@ internal object WorkspaceMeshFillStrokeEdits {
         work: WorkspaceRasterWork = WorkspaceRasterWork.Direct,
     ): WorkspaceDocument {
         val (drawable, layerId) = resolveTarget(model, targetId(request))
-        val layer = document.source.layers.singleOrNull { it.id.raw == layerId && layerId !in document.deletedLayerIds }
+        val layer = document.source.layers.singleOrNull { it.id.raw == layerId }
             ?: throw IllegalArgumentException("Source layer not found: $layerId")
-        require(document.rigEdits.importedCmo3 == null || layer.id.raw.isNotEmpty())
 
         val options = parseOptions(request)
         work.progress(0.15f, "Rendering mesh solid fill and edge stroke")
@@ -37,18 +37,19 @@ internal object WorkspaceMeshFillStrokeEdits {
         )
 
         work.progress(0.65f, "Committing painted layer pixels")
-        val pixels = PaintPixels(painted.raster, painted.rect ?: LayerCanvasRect.of(painted.bounds))
-        val generation = if (document.rigEdits.importedCmo3 != null) document.generationSource ?: document.source
-        else RigGenerationSource.pinned(
-            document.generationSource,
-            document.source,
-            layer,
-            document.rigEdits,
-            WorkspaceSettingsCodec.decode(document.settings).meshTrace,
+        val targetRect = painted.rect ?: LayerCanvasRect.of(painted.bounds)
+        return WorkspaceRasterEdits.prepare(
+            document = document,
+            model = model,
+            request = WorkspacePaintRaster(
+                layerId = layer.id.raw,
+                raster = painted.raster,
+                rebuildMesh = false,
+                preserveSourceRaster = false,
+                rect = targetRect,
+            ),
+            work = work,
         )
-        val repainted = RasterPaintCommit.paintedSource(model, layer.id.raw, pixels, preserveSourceRaster = false, work::checkpoint)
-        work.progress(1f, "Applied mesh solid fill and edge stroke")
-        return document.copy(source = repainted.source, generationSource = generation)
     }
 
     fun targetId(request: JsonObject): String =
@@ -62,7 +63,7 @@ internal object WorkspaceMeshFillStrokeEdits {
         require(drawable.mesh != null) { "Drawable ${drawable.id.raw} has no mesh" }
         val layerId = model.rig.ownLayerIdByDrawableId[drawable.id.raw]
             ?: model.rig.layerIdByDrawableId[drawable.id.raw]
-            ?: RasterPaintCommit.sourceLayerFor(model, model.analysis, targetId)?.id?.raw
+            ?: io.github.psd2live.core.paint.AssetPaintEngine.sourceLayerFor(model, model.analysis, targetId)?.id?.raw
             ?: throw IllegalArgumentException("Source layer not found for mesh: ${drawable.id.raw}")
         return drawable to layerId
     }

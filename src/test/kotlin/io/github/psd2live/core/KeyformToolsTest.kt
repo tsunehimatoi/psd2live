@@ -1,6 +1,7 @@
 package io.github.psd2live.core
 
-import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.core.scene.SceneBezierEdits
+import io.github.psd2live.core.scene.SceneCommandApplier
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.*
 import kotlin.test.Test
@@ -25,8 +26,8 @@ class KeyformToolsTest {
         fun eye(puppet: PuppetModel) = assertNotNull(RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions[DrawableId("eye")])
         val before = eye(model)
         val delete = tool("delete", "warp:inner") { put("parameter", angle.raw) }
-        val (after, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(delete)))
-        for (result in listOf(after, RigAuthoringJournal.replay(model, journal.single()))) {
+        val (after, journal) = SceneCommandApplier.compile(model, JsonArray(listOf(delete)))
+        for (result in listOf(after, SceneCommandApplier.apply(model, journal.single()))) {
             assertContentEquals(before, eye(result))
             val warp = result.deformers.single { it.id == inner.id } as Deformer.Warp
             assertTrue(assertNotNull(warp.geometryGrid).axes.isEmpty())
@@ -44,42 +45,45 @@ class KeyformToolsTest {
 
     @Test fun unbindingAWarpKeepsBezierHandlesFromItsDefaultKey() {
         val model = fixture()
-        val edit = RigBezierJournal.prepare(model, RigEditOverlay.Empty, "handle", buildJsonObject {
+        val edit = SceneBezierEdits.prepare(model, "handle", buildJsonObject {
             put("target", "warp:face"); put("coordinate", key("ParamAngleX" to 0f))
             put("row", 0); put("column", 0); put("direction", "right"); put("x", 28f); put("y", 23f)
         })
         val delete = tool("delete", "warp:face") { put("parameter", "ParamAngleX") }
-        val (after, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(edit, delete)))
-        val overlay = RigEditOverlay.Empty.copy(authoringJournal = journal)
-        val controls = RigBezierJournal.read(after, overlay, "face", emptyMap())
-        assertTrue(controls.persisted)
-        assertEquals(edit.getValue("controls"), RigBezierJournal.encode(controls))
+        val (after, _) = SceneCommandApplier.compile(model, JsonArray(listOf(edit, delete)))
+        val editedPoints = RigGeometryTools.geometry(SceneCommandApplier.apply(model, edit), "warp", "face", mapOf("ParamAngleX" to 0f)).points
+        val unboundPoints = RigGeometryTools.geometry(after, "warp", "face", emptyMap()).points
+        assertContentEquals(editedPoints, unboundPoints)
+        val controls = SceneBezierEdits.read(after, "face", emptyMap())
+        assertEquals(2, controls.state.bezierRows)
+        assertEquals(2, controls.state.bezierCols)
 
-        // A later edit at a different parameter's default can share this lattice without owning its handles.
-        val other = RigBezierJournal.prepare(after, overlay, "divisions", buildJsonObject {
+        // A later divisions query at a different parameter's default preserves the unbound lattice points.
+        val other = SceneBezierEdits.prepare(after, "divisions", buildJsonObject {
             put("target", "warp:face"); put("coordinate", key("ParamEyeOpen" to 1f))
         })
-        val updated = overlay.copy(authoringJournal = journal + other)
-        assertEquals(edit.getValue("controls"), RigBezierJournal.encode(RigBezierJournal.read(after, updated, "face", emptyMap())))
+        val afterOther = SceneCommandApplier.apply(after, other)
+        assertContentEquals(unboundPoints, RigGeometryTools.geometry(afterOther, "warp", "face", emptyMap()).points)
     }
 
     @Test fun resetPutsAKeyBackToItsDefaultKeyAndReplays() {
         val model = fixture()
-        val (reset, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(tool("reset", "warp:face") { put("key", key("ParamAngleX" to 30f)) })))
+        val journal = KeyformTools.compile(model, tool("reset", "warp:face") { put("key", key("ParamAngleX" to 30f)) })
+        val (reset, _) = SceneCommandApplier.compile(model, JsonArray(journal))
         assertEquals(listOf("set"), journal.map { it.getValue("op").jsonPrimitive.content })
         val neutral = RigGeometryTools.geometry(model, "warp", "face", mapOf("ParamAngleX" to 0f)).points
         val result = RigGeometryTools.geometry(reset, "warp", "face", mapOf("ParamAngleX" to 30f)).points
         assertTrue(neutral.contentEquals(result))
-        val replayed = journal.fold(model) { current, entry -> RigAuthoringJournal.apply(current, entry) }
+        val replayed = journal.fold(model) { current, entry -> SceneCommandApplier.apply(current, entry) }
         assertTrue(result.contentEquals(RigGeometryTools.geometry(replayed, "warp", "face", mapOf("ParamAngleX" to 30f)).points))
     }
 
     @Test fun resetOfPickedVerticesLeavesTheOthers() {
         val model = fixture()
         val closed = RigGeometryTools.geometry(model, "mesh", "eye", mapOf("ParamEyeOpen" to 0f))
-        val reset = RigAuthoringJournal.compile(model, JsonArray(listOf(tool("reset", "mesh:eye") {
+        val reset = applyAll(model, tool("reset", "mesh:eye") {
             put("key", key("ParamEyeOpen" to 0f)); put("to", "rest"); put("vertices", JsonArray(listOf(JsonPrimitive(1))))
-        }))).first
+        })
         val result = RigGeometryTools.geometry(reset, "mesh", "eye", mapOf("ParamEyeOpen" to 0f))
         assertEquals(result.base[2], result.points[2], 1e-6f); assertEquals(result.base[3], result.points[3], 1e-6f)
         for (i in listOf(0, 1, 4, 5, 6, 7)) assertEquals(closed.points[i], result.points[i], 1e-6f, "coordinate $i")
@@ -90,7 +94,7 @@ class KeyformToolsTest {
 
     @Test fun interpolateRemakesAMiddleKeyFromItsNeighbours() {
         val model = fixture()
-        val compiled = RigAuthoringJournal.compile(model, JsonArray(listOf(tool("interpolate", "warp:face") { put("key", key("ParamAngleX" to 0f)) }))).first
+        val compiled = applyAll(model, tool("interpolate", "warp:face") { put("key", key("ParamAngleX" to 0f)) })
         val left = RigGeometryTools.geometry(model, "warp", "face", mapOf("ParamAngleX" to -30f)).points
         val right = RigGeometryTools.geometry(model, "warp", "face", mapOf("ParamAngleX" to 30f)).points
         val middle = RigGeometryTools.geometry(compiled, "warp", "face", mapOf("ParamAngleX" to 0f)).points
@@ -101,9 +105,10 @@ class KeyformToolsTest {
 
     @Test fun pasteCarriesAMeshShapeOntoAnotherKeyAndObject() {
         val model = fixture()
-        val (pasted, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(tool("paste", "mesh:eye") {
+        val journal = KeyformTools.compile(model, tool("paste", "mesh:eye") {
             put("from", key("ParamEyeOpen" to 0f)); put("destination", "mesh:twin"); put("key", key("ParamAngleX" to 30f))
-        })))
+        })
+        val (pasted, _) = SceneCommandApplier.compile(model, JsonArray(journal))
         assertEquals("mesh:twin", journal.single().getValue("target").jsonPrimitive.content)
         val source = RigGeometryTools.geometry(model, "mesh", "eye", mapOf("ParamEyeOpen" to 0f))
         val result = RigGeometryTools.geometry(pasted, "mesh", "twin", mapOf("ParamAngleX" to 30f))
@@ -115,35 +120,35 @@ class KeyformToolsTest {
 
     @Test fun pasteBlendsByRatioAndFlips() {
         val model = fixture()
-        val half = RigAuthoringJournal.compile(model, JsonArray(listOf(tool("paste", "warp:face") {
+        val half = applyAll(model, tool("paste", "warp:face") {
             put("from", key("ParamAngleX" to 30f)); put("key", key("ParamAngleX" to 0f)); put("ratio", 0.5f)
-        }))).first
+        })
         val right = RigGeometryTools.geometry(model, "warp", "face", mapOf("ParamAngleX" to 30f)).points
         val neutral = RigGeometryTools.geometry(model, "warp", "face", mapOf("ParamAngleX" to 0f)).points
         val blended = RigGeometryTools.geometry(half, "warp", "face", mapOf("ParamAngleX" to 0f)).points
         for (i in blended.indices) assertEquals((right[i] + neutral[i]) / 2f, blended[i], 1e-4f, "coordinate $i")
         // A horizontal flip pairs each lattice point with the one in the mirrored column and turns its move around.
-        val flipped = RigAuthoringJournal.compile(model, JsonArray(listOf(tool("paste", "warp:face") {
+        val flipped = applyAll(model, tool("paste", "warp:face") {
             put("from", key("ParamAngleX" to 30f)); put("key", key("ParamAngleX" to 0f)); put("flip", "horizontal")
-        }))).first
+        })
         val result = RigGeometryTools.geometry(flipped, "warp", "face", mapOf("ParamAngleX" to 0f)).points
         for (r in 0..2) for (c in 0..2) {
             val i = (r * 3 + c) * 2; val m = (r * 3 + (2 - c)) * 2
             assertEquals(neutral[i] - (right[m] - neutral[m]), result[i], 1e-4f, "x of $r,$c")
             assertEquals(neutral[i + 1] + (right[m + 1] - neutral[m + 1]), result[i + 1], 1e-4f, "y of $r,$c")
         }
-        val vertical = RigAuthoringJournal.compile(model, JsonArray(listOf(tool("paste", "warp:face") {
+        val vertical = applyAll(model, tool("paste", "warp:face") {
             put("from", key("ParamAngleX" to 30f)); put("key", key("ParamAngleX" to 0f)); put("flip", "vertical")
-        }))).first
+        })
         val down = RigGeometryTools.geometry(vertical, "warp", "face", mapOf("ParamAngleX" to 0f)).points
         for (r in 0..2) for (c in 0..2) {
             val i = (r * 3 + c) * 2; val m = ((2 - r) * 3 + c) * 2
             assertEquals(neutral[i] + (right[m] - neutral[m]), down[i], 1e-4f, "x of $r,$c")
             assertEquals(neutral[i + 1] - (right[m + 1] - neutral[m + 1]), down[i + 1], 1e-4f, "y of $r,$c")
         }
-        val rotation = RigAuthoringJournal.compile(model, JsonArray(listOf(tool("paste", "rotation:arm") {
+        val rotation = applyAll(model, tool("paste", "rotation:arm") {
             put("from", key("ParamAngleX" to 30f)); put("key", key("ParamAngleX" to -30f)); put("flip", "horizontal")
-        }))).first
+        })
         val form = (rotation.deformers.single { it.id.raw == "arm" } as Deformer.Rotation).geometryGrid!!.cells.first().form
         assertEquals(-20f, form.angle, 1e-4f); assertEquals(26f, form.originX, 1e-4f)
     }
@@ -186,7 +191,7 @@ class KeyformToolsTest {
         val twin = KeyformTools.snapshot(model, "mesh:twin", mapOf("ParamAngleX" to 30f))
         val sets = KeyformTools.paste(model, eye, "mesh:twin", mapOf("ParamAngleX" to 30f), null, 1f, null, listOf("geometry")) +
             KeyformTools.paste(model, twin, "mesh:eye", mapOf("ParamEyeOpen" to 0f), null, 1f, null, listOf("geometry"))
-        val swapped = sets.fold(model) { current, set -> RigAuthoringJournal.apply(current, set) }
+        val swapped = sets.fold(model) { current, set -> SceneCommandApplier.apply(current, set) }
         fun moves(m: PuppetModel, id: String, k: Map<String, Float>) = RigGeometryTools.geometry(m, "mesh", id, k).let { g -> FloatArray(8) { g.points[it] - g.base[it] } }
         val eyeMoves = moves(model, "eye", mapOf("ParamEyeOpen" to 0f)); val twinMoves = moves(model, "twin", mapOf("ParamAngleX" to 30f))
         val newTwin = moves(swapped, "twin", mapOf("ParamAngleX" to 30f)); val newEye = moves(swapped, "eye", mapOf("ParamEyeOpen" to 0f))
@@ -227,7 +232,11 @@ class KeyformToolsTest {
         assertEquals(0.4f, (KeyformTools.channelAt(edited, owner, FormChannel.OPACITY, mapOf("ParamEyeOpen" to 0f)) as ChannelValue.Scalar).value, 1e-5f)
     }
 
-    private fun applyAll(model: PuppetModel, command: JsonObject) = RigAuthoringJournal.compile(model, JsonArray(listOf(command))).first
+    private fun applyAll(model: PuppetModel, command: JsonObject): PuppetModel {
+        val op = command.getValue("op").jsonPrimitive.content
+        val commands = if (op in KeyformTools.OPS) KeyformTools.compile(model, command) else listOf(command)
+        return SceneCommandApplier.compile(model, JsonArray(commands)).first
+    }
 
     private fun PuppetModel.withDrawable(id: String, change: (Drawable) -> Drawable) =
         copy(drawables = drawables.map { if (it.id.raw == id) change(it) else it })

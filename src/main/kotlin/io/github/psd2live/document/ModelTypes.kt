@@ -2,6 +2,8 @@ package io.github.psd2live.document
 
 import io.github.psd2live.algorithms.binding.MouthCurve as AlgoMouthCurve
 import io.github.psd2live.algorithms.binding.MouthCurvePoint as AlgoMouthCurvePoint
+import io.github.psd2live.document.settings.RigRecipe
+import io.github.psd2live.document.settings.RigTuning
 
 enum class SemanticTag(val canonicalName: String, val group: LayerGroup) {
 	BACK_HAIR("back hair", LayerGroup.HEAD),
@@ -98,6 +100,10 @@ internal object SeeThroughDefaults {
 	const val DEFAULT_OPACITY = 0.5f
 	val OPACITY_RANGE = 0f..1f
 }
+
+/** Normalizes any angle in degrees into `(-180, 180]`, snapping orthogonal multiples. */
+fun normalizedRotation(degrees: Float): Float =
+	io.github.psd2live.document.atlas.AtlasIslandPlacement.normalizeAngleDeg(degrees)
 
 internal object PhysicsGroupIds {
 	const val FRONT_HAIR_ID = "PhysicsHairFront"
@@ -328,8 +334,6 @@ data class PipelineConfig(
 	val layerOverrides: Map<String, LayerClassificationOverride> = emptyMap(),
 	/** Photoshop-style layer-eye overrides; omitted entries retain their PSD visibility. */
 	val layerVisibility: Map<String, Boolean> = emptyMap(),
-	/** Layers deleted by the user, excluded from atlas packing and rigging. */
-	val deletedLayerIds: Set<String> = emptySet(),
 	/** Editable workspaces may have no artwork or visible pixels. */
 	val allowEmptyArt: Boolean = false,
 	/** Layers with editable meshes whose semantic rig has not been generated yet. */
@@ -346,23 +350,15 @@ data class PipelineConfig(
 	 * consecutive numbering its overrides and keyed orders were authored against.
 	 */
 	val drawOrderStep: Int = DRAW_ORDER_STEP,
-	/** Durable Agent/editor changes replayed over every generated base rig and retained on export. */
+	/** Durable non-scene rig extensions (modifiers, physics, motions, expressions, runtime extensions). */
 	val rigEdits: RigEditOverlay = RigEditOverlay.Empty,
-	/** Optional immutable generation input; textures still come from the current source artwork. */
-	val generationSource: io.github.psd2live.document.art.SourceArt? = null,
-	val meshSource: io.github.psd2live.document.art.SourceArt? = null,
-	/** The stored atlas budget (`atlas` setting); null keeps [atlasSize] and [texturePadding] with the default page count. */
-	val atlasBudget: AtlasBudget? = null,
-	/** Per-layer texture density, lock and pin by source layer ID ([AtlasLayout]). */
-	val textureOverrides: Map<String, TextureOverride> = emptyMap(),
-	/** The stored atlas layout (`atlasArrangement` setting); null arranges the atlas automatically on every build. */
-	val atlasArrangement: AtlasArrangement? = null,
+	/** Single authoritative atlas state (mode, unified pack config, island overrides, layout plan). */
+	val atlas: io.github.psd2live.document.atlas.AtlasState = io.github.psd2live.document.atlas.AtlasState(
+		config = io.github.psd2live.document.atlas.AtlasPackConfig.fromLegacyScalars(atlasSize, texturePadding),
+	),
 	/** Reference layers pinned to parameter keyforms (`layerId -> list of {paramId -> value}`), captured only for `reference_pins/1` plugins. */
 	val referencePins: Map<String, List<Map<String, Float>>> = emptyMap(),
 ) {
-	/** The budget the atlas is packed within: [atlasBudget], else the legacy page size and padding with the default page count. */
-	fun effectiveAtlasBudget(): AtlasBudget = atlasBudget ?: AtlasBudget(atlasSize.coerceAtLeast(1), AtlasBudget.DEFAULT_MAX_PAGES, texturePadding.coerceAtLeast(0))
-
 	/** Effective alpha coverage for [layerId]: per-layer override when set, otherwise [meshAlphaCoverage]. */
 	fun alphaCoverageFor(layerId: String): Boolean = meshOverrides[layerId]?.alphaCoverage ?: meshAlphaCoverage
 

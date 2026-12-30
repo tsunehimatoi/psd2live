@@ -4,14 +4,18 @@ import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceModifierEdits
+import io.github.psd2live.core.modifier.ModifierAuthorEdits
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.document.scene.SceneParameterNode
 import io.github.psd2live.project.*
 import io.github.psd2live.targets.cubism.Cubism3Json
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 class AppliedMotionFileTest {
     @TempDir lateinit var temp: Path
@@ -19,18 +23,41 @@ class AppliedMotionFileTest {
     @Test fun generatedMotionKeepsItsOutputAfterApplyingAndReopening() {
         val project = SyntheticProject(temp, 1, 12, 1)
         val pipeline = PSD2LivePipeline()
-        val overlay = RigEditOverlay.Empty.copy(
-            parameterEdits = listOf(RigParameterEdit("Drive", "Drive", -1f, 1f, 0f, created = true)),
-            modifierStack = RigModifierStack().toJson())
-        val config = PipelineConfig(atlasSize = 64, meshSpacing = 8, rigEdits = overlay)
-        val document = project.tree.head().snapshot.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = overlay)
+        val baseOverlay = RigEditOverlay.Empty.copy(modifierStack = RigModifierStack().toJson())
+        val config = PipelineConfig(atlasSize = 64, meshSpacing = 8, rigEdits = baseOverlay)
+        val initialDoc = project.tree.head().snapshot.copy(
+            settings = WorkspaceSettingsCodec.encode(config),
+            rigEdits = baseOverlay,
+            scene = project.tree.head().snapshot.scene.copy(
+                parameters = listOf(SceneParameterNode("Drive", "Drive", -1f, 1f, 0f)),
+            ),
+        )
+        val initialBase = pipeline.buildPreview(initialDoc.source, initialDoc.config())
+        val target = ModifierTarget("mesh", initialBase.rig.puppet.drawables.single().id.raw)
+        val paramCmd = buildJsonObject {
+            put("op", "structure")
+            putJsonArray("edits") {
+                add(buildJsonObject {
+                    put("action", "create"); put("kind", "parameter")
+                    put("id", "Drive"); put("name", "Drive")
+                    put("min", -1f); put("max", 1f); put("default", 0f)
+                    put("parameter_kind", "NORMAL"); put("repeat", false)
+                })
+            }
+        }
+        val seedStack = ModifierAuthorEdits.insert(RigModifierStack(), listOf(target), id = "seed_drive")
+            .withOverrides("seed_drive", listOf(paramCmd))
+        val overlay = RigEditOverlay.Empty.copy(modifierStack = seedStack.toJson())
+        val document = initialDoc.copy(
+            settings = WorkspaceSettingsCodec.encode(config.copy(rigEdits = overlay)),
+            rigEdits = overlay,
+        )
         val base = pipeline.buildPreview(document.source, document.config())
-        val target = ModifierTarget("mesh", base.rig.puppet.drawables.single().id.raw)
         val clip = MotionClip("draft", "Turn", duration = 1f,
             curves = listOf(MotionCurve("Drive", listOf(MotionKey(0f, 0f), MotionKey(1f, .5f)))),
             events = listOf(MotionEvent(.5f, "halfway")))
-        val stack = RigModifierStack().add("motion", 1, listOf(target), MotionClips.toJson(clip))
-        val instance = stack.instances.single()
+        val stack = seedStack.add("motion", 1, listOf(target), MotionClips.toJson(clip))
+        val instance = stack.instances.last()
         val generated = document.copy(rigEdits = overlay.copy(modifierStack = stack.toJson()))
         val preview = pipeline.buildPreview(generated.source, generated.config())
         val expected = RigIrCompiler.compile(preview)
@@ -47,7 +74,9 @@ class AppliedMotionFileTest {
         assertTrue(RigModifierStack.fromJson(restored.rigEdits.modifierStack!!).instances.isEmpty())
         assertEquals(output.id, restored.rigEdits.motionClips.single().id)
         assertEquals(output.file, restored.rigEdits.motionClips.single().fileStem)
-        val rebuilt = RigIrCompiler.compile(PSD2LivePipeline().buildPreview(restored.source, restored.config()))
+        val rebuilt = RigIrCompiler.compile(PSD2LivePipeline().buildPreviewFromScene(
+            restored.assets, restored.scene, restored.atlas, restored.rigEdits, restored.config(), source = restored.source,
+        ).first)
         assertEquals(expected, rebuilt)
         val export = assertNotNull(Cubism3Json.motion3(rebuilt.clips.single(), rebuilt.parameters.map { it.id }.toSet()))
         val json = Json.parseToJsonElement(export).jsonObject
@@ -60,7 +89,7 @@ class AppliedMotionFileTest {
         val clipB = MotionClip("old", "Name", events = listOf(MotionEvent(0f, "Value, authoringJournal=[]")), fileStem = "stem_a")
         val docA = WorkspaceDocument(
             WorkspaceSourceArt(1, 1, emptyList(), emptyList()),
-            emptyMap(), emptySet(), emptyMap(), emptyMap(),
+            emptyMap(), emptyMap(), emptyMap(),
             RigEditOverlay.Empty.copy(
                 motionClips = listOf(clipA),
                 touchPolicies = linkedMapOf("MeshB" to 1, "MeshA" to 2),
@@ -127,7 +156,7 @@ class AppliedMotionFileTest {
         assertTrue(MotionClips.reconcileParameters(listOf(restored), emptyList()).single().capturedRanges.isEmpty())
     }
 
-    @Test fun newFileMetadataUsesANewerClipsSchemaAndPersistsInTheWorkingStore() {
+    @Test fun newFileMetadataUsesANewerClipsSchemaAndPersistsInTheWorkingStore() = runBlocking {
         val project = SyntheticProject(temp, 1, 8, 1)
         val before = project.tree.head().snapshot
         val ordinary = MotionClip("motion", "Original")
@@ -140,10 +169,11 @@ class AppliedMotionFileTest {
         val restored = WorkspaceStore(project.store.root).loadHistory(SyntheticProject.PROJECT)!!.head().snapshot
         assertEquals(clip, restored.rigEdits.motionClips.single())
         assertEquals(revision, WorkspaceRevisions.of(restored))
-        val clips = buildJsonObject { put("motions", JsonArray(listOf(MotionClips.toJson(clip)))) }
-        assertEquals(ProjectFormatV2.NODE_SCHEMA_MOTION_RANGES, ProjectFormatV2.clipsSchema(clips))
-        val index = ProjectFormatV2.split(temp.resolve("split"), buildJsonObject { put("rigEdits", clips) })
-        val joined = ProjectFormatV2.join(temp.resolve("split"), index).getValue("rigEdits").jsonObject
-        assertEquals(clips.getValue("motions"), joined.getValue("motions"))
+        val archive = temp.resolve("clips-metadata.psd2live")
+        val repository = ProjectRepository(writeHeadCache = false)
+        repository.save(ProjectSaveCapture(SyntheticProject.PROJECT, project.tree.state(), JsonObject(emptyMap()), null, project.store), archive)
+        repository.open(archive, io.github.psd2live.project.LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
+            assertEquals(clip, opened.history.head().snapshot.rigEdits.motionClips.single())
+        }
     }
 }

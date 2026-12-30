@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.*
+import io.github.psd2live.application.atlas.WorkspaceTextureView
 
 @org.junit.jupiter.api.Tag("integration")
 class WorkspacePresentationOriginTest {

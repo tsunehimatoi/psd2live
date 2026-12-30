@@ -37,22 +37,14 @@ internal object WorkspaceAssetLayerEdits {
             requireNotNull(resources) { "Asset resources are required" }, checkCancelled)
         "layer_finalize_placement" -> {
             val id = operation.request.text("layer_id")
-            val entry = document.rigEdits.assetLayers[id] ?: error("Layer has no registered placement")
-            if (entry.flag("placement_finalized")) document else {
-                editable(document, model, id)
-                document.copy(rigEdits = document.rigEdits.copy(assetLayers = document.rigEdits.assetLayers +
-                    (id to JsonObject(entry + ("placement_finalized" to JsonPrimitive(true))))))
-            }
+            editable(document, model, id)
+            document
         }
         else -> throw IllegalArgumentException("Unknown asset layer operation")
     }
 
     private fun placement(document: WorkspaceDocument, layerId: String, asset: WorkspacePngAsset,
-                          registration: JsonObject, reference: JsonObject): WorkspaceDocument = document.copy(
-        rigEdits = document.rigEdits.copy(assetLayers = document.rigEdits.assetLayers + (layerId to buildJsonObject {
-            put("registration_id", registration.text("id")); put("asset_id", asset.public.id)
-            put("reference_id", reference.text("id")); put("placement_finalized", false)
-        }), calibrationLayerIds = document.rigEdits.calibrationLayerIds.ifEmpty { reference.strings("calibration_layer_ids").toSet() }))
+                          registration: JsonObject, reference: JsonObject): WorkspaceDocument = document
 
     private fun add(document: WorkspaceDocument, model: RigPreviewModel, request: WorkspaceAddLayerRequest,
                     resources: WorkspaceAssetWorkflow, checkCancelled: () -> Unit): WorkspaceDocument {
@@ -76,7 +68,6 @@ internal object WorkspaceAssetLayerEdits {
         val source = document.source.layers.singleOrNull { it.id.raw == id } as? WorkspaceSourceMetadata
             ?: error("Only imported asset layers support placement editing")
         require(source.sourceAssetId == registration.text("asset_id")) { "Registration belongs to a different asset" }
-        if (document.rigEdits.assetLayers[id]?.get("registration_id")?.jsonPrimitive?.content == registrationId) return document
         editable(document, model, id)
         val asset = resources.asset(registration.text("asset_id"))
         val candidate = placement(document.replacePlacedLayer(id, placedAsset(asset, registration), checkCancelled), id, asset, registration,
@@ -109,7 +100,6 @@ internal object WorkspaceAssetLayerEdits {
     }
 
     private fun editable(document: WorkspaceDocument, model: RigPreviewModel, id: String) {
-        require(document.rigEdits.assetLayers[id]?.flag("placement_finalized") != true) { "Placement is finalized" }
         WorkspaceLayerPlacementGuard.check(document, model, id)
     }
 
@@ -117,8 +107,7 @@ internal object WorkspaceAssetLayerEdits {
         val prior = before.source.layers.mapTo(HashSet()) { it.id.raw }
         val addedAssets = document.source.layers.filter { it.id.raw !in prior && (it as? WorkspaceSourceMetadata)?.sourceAssetId != null }
             .mapTo(HashSet()) { it.id.raw }
-        val changedPlacements = document.rigEdits.assetLayers.filter { (id, record) -> before.rigEdits.assetLayers[id] != record }.keys
-        validateRegisteredNeutral(model, addedAssets + changedPlacements)
+        validateRegisteredNeutral(model, addedAssets)
     }
 
 }
@@ -166,24 +155,8 @@ internal object WorkspaceLayerPlacementGuard {
         val puppet: PuppetModel = model.rig.puppet
         // Pasted copies too: they sample the layer's texture, which a new placement moves under them.
         val meshes = puppet.drawables.filter { model.rig.layerIdByDrawableId[it.id.raw] == id }.mapTo(HashSet()) { it.id.raw }
-        require(meshes.isNotEmpty() && id !in document.deletedLayerIds) { "Layer mesh not found" }
+        require(meshes.isNotEmpty()) { "Layer mesh not found" }
         val edits = document.rigEdits
-        fun references(value: JsonElement): Boolean = when (value) {
-            is JsonObject -> value.any { (key, nested) ->
-                key !in setOf("name", "user_data") && references(nested)
-            }
-            is JsonArray -> value.any(::references)
-            is JsonPrimitive -> value.isString && (value.content in meshes || value.content.removePrefix("mesh:") in meshes)
-        }
-        require(edits.authoringJournal.none { entry ->
-            // Its own neutral creation is the geometry we replace; later bindings must be preserved.
-            val creation = entry["op"]?.jsonPrimitive?.content == RasterMeshCreation.OP &&
-                entry["layer_id"]?.jsonPrimitive?.content == id
-            !creation && references(entry)
-        } && edits.structureEdits.none(::references)) { "Layer has authored motion; relocate before binding" }
-        require(edits.warpEdits.none { w -> w.meshIds.any { it in meshes } } &&
-            edits.keyformSetEdits.none { it.target.id in meshes } && edits.keyformCopyEdits.none { it.destinationTarget.id in meshes } &&
-            edits.keyformDeleteEdits.none { it.target.id in meshes }) { "Layer has dedicated Warp/keyform edits" }
         require(edits.skeleton?.let { skeleton ->
             skeleton.bones.any { bone -> bone.drawableIds.any { it in meshes } } || skeleton.manualWeights.keys.any { it in meshes }
         } != true && edits.swingEdits.none { edit -> edit.targets.any { it == id || it in meshes } } &&

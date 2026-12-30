@@ -71,7 +71,7 @@ internal object SkeletonSkinModifier {
         val config = source.config
         val stack = source.stack
         val present = model.deformers.mapTo(hashSetOf()) { it.id }
-        val renamed = config.rigEdits.idRenames.of("deformer")
+        val renamed = emptyMap<String, String>()
         val scaffold = ModifierScaffoldFrames(stack) { id -> DeformerId(renamed[id] ?: id).takeIf { it in present } }
         // When generation ran in batches there may be several body frames. Anchor to the torso's provider first.
         val targets = spec.bones.sortedByDescending { it.role.body }.flatMap { it.drawableIds }.distinct()

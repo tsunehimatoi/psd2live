@@ -1,7 +1,13 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import io.github.psd2live.project.ProjectFormatV2
+import io.github.psd2live.history.WorkspaceHistoryTree
+import io.github.psd2live.project.ProjectRepository
+import io.github.psd2live.project.ProjectSaveCapture
+import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.project.WorkspaceRevisions
+import io.github.psd2live.project.WorkspaceStore
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -61,24 +67,25 @@ class RigHitAreasTest {
 		assertEquals("HitArea2", RigHitAreas.nextId(listOf(RigHitArea("HitArea1", "1", listOf("a")), RigHitArea("HitArea3", "3", listOf("b")))))
 	}
 
-	@Test fun areasRoundTripThroughJsonAndTheArchiveNodes() {
+	@Test fun areasRoundTripThroughJsonAndTheArchiveNodes() = runBlocking {
 		val areas = listOf(RigHitArea("HitAreaHead", "头部", listOf("face")), RigHitArea("HitAreaBody", "Body", listOf("top", "skirt")))
 		assertEquals(areas, areas.map(RigHitAreas::toJson).map(RigHitAreas::fromJson))
-		val snapshot = buildJsonObject {
-			putJsonObject("settings") { put("atlasSize", 256) }
-			putJsonObject("rigEdits") {
-				putJsonArray("authoringJournal") {}
-				putJsonArray("motions") {}
-				put("hitAreas", JsonArray(areas.map(RigHitAreas::toJson)))
-			}
+		val document = WorkspaceDocument(
+			source = WorkspaceSourceArt(64, 64, emptyList(), emptyList()),
+			layerVisibility = emptyMap(),
+			layerOverrides = emptyMap(),
+			parentOverrides = emptyMap(),
+			rigEdits = RigEditOverlay(hitAreas = areas),
+		)
+		val revision = WorkspaceRevisions.of(document)
+		val history = WorkspaceHistoryTree(document, revision, revision)
+		val store = WorkspaceStore(temp.resolve("store"))
+		store.persistHistory("hit-areas", history.state())
+		val file = temp.resolve("hit-areas.psd2live")
+		val repository = ProjectRepository(writeHeadCache = false)
+		repository.save(ProjectSaveCapture("hit-areas", history.state(), JsonObject(emptyMap()), null, store), file)
+		repository.open(file).use { opened ->
+			assertEquals(areas, opened.history.head().snapshot.rigEdits.hitAreas)
 		}
-		val index = ProjectFormatV2.split(temp, snapshot)
-		assertEquals(snapshot, ProjectFormatV2.join(temp, index))
-		// The rig node holding them is schema 5, which older readers refuse rather than drop them; without them it stays 1.
-		val rig = ProjectFormatV2.schemaOf("rig", buildJsonObject { putJsonObject("rigEdits") { put("hitAreas", JsonArray(areas.map(RigHitAreas::toJson))) } })
-		assertEquals(ProjectFormatV2.NODE_SCHEMA_HIT_AREAS, rig)
-		assertEquals(ProjectFormatV2.NODE_SCHEMA, ProjectFormatV2.schemaOf("rig", buildJsonObject { putJsonObject("rigEdits") { putJsonArray("motions") {} } }))
-		// The areas are part of the rig definitions, not a node of their own.
-		assertEquals(setOf("settings", "rig", "journal", "document"), index.getValue("nodes").jsonObject.keys)
 	}
 }

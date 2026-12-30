@@ -55,7 +55,7 @@ class LayerDependencyTest {
 		.lineSequence().filter { it.isNotBlank() && !it.startsWith("#") }.toSortedSet()
 
 	@Test fun lowerLayersNeverCallApplicationOrEntryAdapters() {
-		val offenders = listOf("core", "project", "render", "rig", "history", "document", "codec", "util").flatMap { owner ->
+		val offenders = listOf("core", "project", "render", "migration", "rig", "history", "document", "codec", "util").flatMap { owner ->
 			files(owner).flatMap { file -> references(file).filter { reference ->
 				layer(reference) in setOf("application", "agent", "ui") ||
 					(owner in setOf("rig", "document", "util", "history", "codec") && layer(reference) in setOf("core", "project", "render", "targets")) ||
@@ -66,13 +66,15 @@ class LayerDependencyTest {
 	}
 
 	@Test fun cyclicExceptionsAreExactAndShrinkWithTheirCallers() {
+		val expectedExceptions = exceptions()
+		assertEquals(emptySet(), expectedExceptions, "product-layer-exceptions.txt must maintain 0 entries (DoD Gate 1)")
 		val actual = listOf("core", "project", "render").flatMap { owner ->
 			files(owner).flatMap { file -> references(file).filter {
 				layer(it) in setOf("core", "project", "render") && layer(it) != owner
 			}.map { exception(file, it) } }
 		}.toSortedSet()
 		assertTrue(actual.none { it.endsWith(".*") }, "Cross-layer wildcard imports hide new dependencies")
-		assertEquals(exceptions(), actual, "Remove resolved entries; do not broaden a file or package exemption")
+		assertEquals(expectedExceptions, actual, "Remove resolved entries; do not broaden a file or package exemption")
 	}
 
 	@Test fun productLayersIntroduceNoNewCycles() {

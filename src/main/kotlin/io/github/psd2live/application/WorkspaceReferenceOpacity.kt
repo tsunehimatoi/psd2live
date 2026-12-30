@@ -21,16 +21,20 @@ internal object WorkspaceReferenceOpacity {
             return WorkspaceMaterialEdits.reference(document, buildJsonObject { put("id", referenceId); put("opacity", opacity) })
         }
         val id = requireNotNull(layerId)
-        require(id in document.layout.referenceLayerIds && id !in document.deletedLayerIds) { "Not a reference layer: $id" }
+        require(id in document.layout.referenceLayerIds) { "Not a reference layer: $id" }
         val layer = document.source.layers.single { it.id.raw == id }
         val meshes = model.rig.puppet.drawables.filter {
             model.rig.ownLayerIdByDrawableId[it.id.raw] == id && !WorkspaceLayoutPreview.isPendingMesh(it.id.raw)
         }
-        var next = if (layer.opacity == opacity) document else document.copy(source = WorkspaceSourceArt(
-            document.source.widthPx, document.source.heightPx,
-            document.source.layers.map {
-                if (it.id.raw == id) (WorkspaceSourceLayer.copyOf(it, it.order) as WorkspaceSourceLayer).copy(opacity = opacity) else it
-            }, document.source.groups))
+        var next = if (layer.opacity == opacity) document else when (val src = document.source) {
+            is io.github.psd2live.document.asset.AssetBackedSourceArt ->
+                document.copy(source = src.updateRecord(id) { it.copy(opacity = opacity) })
+            else -> document.copy(source = WorkspaceSourceArt(
+                document.source.widthPx, document.source.heightPx,
+                document.source.layers.map {
+                    if (it.id.raw == id) (WorkspaceSourceLayer.copyOf(it, it.order) as WorkspaceSourceLayer).copy(opacity = opacity) else it
+                }, document.source.groups))
+        }
         val edits = meshes.filter { it.opacity != opacity }.map { mesh -> buildJsonObject {
             put("action", "static"); put("kind", "mesh"); put("id", mesh.id.raw); put("opacity", opacity)
         } }

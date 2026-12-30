@@ -6,6 +6,7 @@ import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sign
 import kotlin.math.tanh
+import io.github.psd2live.document.settings.RigTuning
 
 /** Semantic regions that receive a second, feature-specific pass after the face-surface warp. */
 internal enum class FaceFeature {

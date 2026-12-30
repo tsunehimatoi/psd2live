@@ -3,18 +3,20 @@ package io.github.psd2live.project
 import io.github.psd2live.application.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.scene.SceneStateMapper
 import io.github.psd2live.document.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import java.nio.file.Files
 import kotlin.test.*
 
-/** End-to-end tests for base mesh solidification (`RigEditOverlay.meshSeeds`), archive round-trips, and explicit mesh refresh. */
+/** End-to-end tests for SSOT base mesh solidification (`WorkspaceDocument.scene`), v3 archive round-trips, and explicit mesh refresh. */
 class BaseMeshSolidificationTest {
     companion object {
         private val preparedHead: Pair<WorkspaceDocument, RigPreviewModel> by lazy {
-            val artwork = Characters.head(physics = false)
+            val artwork = Characters.head(physics = false).withIngestedAssets()
             val source = artwork.copy(rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()))
             val choices = WorkspaceInitialPreset(
                 clothing = false,
@@ -23,44 +25,43 @@ class BaseMeshSolidificationTest {
                 frontHair = WorkspaceInitialHair.OFF,
                 backHair = WorkspaceInitialHair.OFF,
             )
-            WorkspacePresetInitialization.prepare(source, WorkspaceRasterWork.Direct, choices)
+            val (doc, preview) = WorkspacePresetInitialization.prepare(source, WorkspaceRasterWork.Direct, choices)
+            val scene = SceneStateMapper.fromRig(preview.rig, doc.source, doc.assets, preview.atlas)
+            doc.withScene(scene).copy(rigEdits = doc.rigEdits.copy(modifierStack = RigModifierStack().toJson())) to preview
         }
     }
 
     @Test
-    fun presetInitializationSolidifiesMeshesWithoutPollutingAuthoringJournal() {
+    fun solidifiedScenePreservesExactVertexCountsAcrossAlteredDefaultMeshSpacing() = runBlocking {
         val (doc, preview) = preparedHead
 
-        assertTrue(doc.rigEdits.authoringJournal.isEmpty(), "Solidifying base meshes must not pollute authoringJournal")
         val opaqueLayerIds = doc.source.layers.filter { layer ->
             preview.analysis.layers.firstOrNull { it.source.id == layer.id }?.opaquePixels ?: 0 > 0
         }.map { it.id.raw }.toSet()
         assertTrue(opaqueLayerIds.isNotEmpty())
-        assertEquals(opaqueLayerIds, doc.rigEdits.meshSeeds.keys, "Every opaque source layer must be solidified in meshSeeds")
-        // Verify fixed_topology = false so skeleton refinement is not disabled on solidified base meshes.
-        for ((layerId, seed) in doc.rigEdits.meshSeeds) {
-            assertEquals(false, seed["fixed_topology"]?.jsonPrimitive?.booleanOrNull, "Layer $layerId seed should keep fixed_topology=false")
-        }
+        val sceneLayerIds = doc.scene.meshes.mapNotNull { it.layerId }.toSet()
+        assertTrue(sceneLayerIds.containsAll(opaqueLayerIds), "Every opaque source layer must be solidified in SceneState")
 
-        // Rebuilding with drastically altered default meshSpacing must still produce the exact solidified vertex counts!
-        val baseCounts = preview.baseRig.puppet.drawables.associate { it.id.raw to it.mesh!!.vertexCount }
-        val alteredSettings = doc.config().copy(meshSpacing = 60, meshMaxEdgeDistance = 64f, meshInteriorDensity = 128f)
-        val rebuilt = PSD2LivePipeline().buildPreview(doc.source, alteredSettings)
-        val rebuiltCounts = rebuilt.baseRig.puppet.drawables.associate { it.id.raw to it.mesh!!.vertexCount }
-        assertEquals(baseCounts, rebuiltCounts, "Opening/rebuilding with solidified meshSeeds must never drift vertex counts")
+        // Rebuilding via WorkspacePreviewBuilder with drastically altered default meshSpacing must preserve exact solidified vertex counts!
+        val baseCounts = doc.scene.meshes.associate { it.id to it.vertexCount }
+        val alteredConfig = doc.config().copy(meshSpacing = 60, meshMaxEdgeDistance = 64f, meshInteriorDensity = 128f)
+        val alteredDoc = doc.copy(settings = WorkspaceSettingsCodec.encode(alteredConfig))
+        val rebuilt = WorkspacePreviewBuilder().build(alteredDoc)
+        val rebuiltCounts = rebuilt.rig.puppet.drawables.associate { it.id.raw to it.mesh!!.vertexCount }
+        assertEquals(baseCounts, rebuiltCounts, "Opening/rebuilding with solidified SceneState must never drift vertex counts")
     }
 
     @Test
-    fun meshSeedsRoundTripLosslesslyThroughV2AndV3Archives() = runBlocking {
+    fun solidifiedSceneRoundTripsLosslesslyThroughV3ArchiveAndMerkleTree() = runBlocking {
         val (doc, _) = preparedHead
-        assertTrue(doc.rigEdits.meshSeeds.isNotEmpty())
+        assertTrue(doc.scene.meshes.isNotEmpty())
 
-        val tempDir = Files.createTempDirectory("psd2live-mesh-seeds-test")
+        val tempDir = Files.createTempDirectory("psd2live-scene-solid-test")
         try {
-            // 1. Real WorkspaceStore + ProjectRepository save/reopen (full end-to-end persistence).
+            // 1. Real WorkspaceStore + ProjectRepository save/reopen under strict REQUIRE_EXPLICIT_CONVERSION.
             val archive = tempDir.resolve("solidified.psd2live")
             val store = WorkspaceStore(tempDir.resolve("working"))
-            val projectId = "proj-mesh-seeds"
+            val projectId = "proj-scene-solid"
             val revision = WorkspaceRevisions.of(doc)
             val tree = io.github.psd2live.history.WorkspaceHistoryTree(doc, revision, revision)
             store.persistHistory(projectId, tree.state())
@@ -75,54 +76,42 @@ class BaseMeshSolidificationTest {
                 ),
                 archive,
             )
-            repo.open(archive).use { opened ->
+            repo.open(archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { opened ->
                 val reopenedDoc = opened.history.head().snapshot
-                assertEquals(doc.rigEdits.meshSeeds, reopenedDoc.rigEdits.meshSeeds)
+                assertEquals(doc.scene.meshes.size, reopenedDoc.scene.meshes.size)
+                for ((before, after) in doc.scene.meshes.zip(reopenedDoc.scene.meshes)) {
+                    assertEquals(before.id, after.id)
+                    assertContentEquals(before.restPositions, after.restPositions)
+                    assertContentEquals(before.assetUvs, after.assetUvs)
+                    assertContentEquals(before.indices, after.indices)
+                }
                 assertEquals(WorkspaceRevisions.of(doc), WorkspaceRevisions.of(reopenedDoc))
             }
 
-            // 2. ProjectFormatV2: split into dedicated mesh-seeds node and verify lossless join + sharing across edits.
-            val snapshot = buildJsonObject {
-                putJsonObject("settings") { put("atlasSize", 256) }
-                putJsonObject("rigEdits") {
-                    putJsonArray("authoringJournal") {}
-                    put("meshSeeds", JsonObject(doc.rigEdits.meshSeeds.toSortedMap()))
-                }
-            }
-            val v2Root = tempDir.resolve("v2")
-            val index1 = ProjectFormatV2.split(v2Root, snapshot)
-            val meshSeedsHash1 = index1.getValue("nodes").jsonObject["mesh-seeds"]?.jsonPrimitive?.content
-            assertNotNull(meshSeedsHash1, "ProjectFormatV2 must store meshSeeds in a dedicated content-addressed mesh-seeds node")
-            val rejoined = ProjectFormatV2.join(v2Root, index1)
-            assertEquals(snapshot, rejoined, "ProjectFormatV2 split/join must be 100% lossless with meshSeeds")
-
-            // A subsequent authoring edit must reuse the exact same mesh-seeds node hash.
-            val editedSnapshot = buildJsonObject {
-                putJsonObject("settings") { put("atlasSize", 256) }
-                putJsonObject("rigEdits") {
-                    putJsonArray("authoringJournal") { addJsonObject { put("op", "test_noop") } }
-                    put("meshSeeds", JsonObject(doc.rigEdits.meshSeeds.toSortedMap()))
-                }
-            }
-            val index2 = ProjectFormatV2.split(v2Root, editedSnapshot)
-            assertEquals(meshSeedsHash1, index2.getValue("nodes").jsonObject["mesh-seeds"]?.jsonPrimitive?.content)
-
-            // 3. MerkleTreeV3: write per-layer meshSeeds tree and verify lossless read.
+            // 2. MerkleTreeV3: write solidified scene and verify lossless read + zero scene duplication across unrelated edits.
+            val projectRoot = store.projectRoot(projectId)
+            val snapshot1 = store.encodeDocumentForV3(doc, projectRoot)
+            val editedDoc = doc.copy(settings = JsonObject(doc.settings + ("note" to JsonPrimitive("unchanged-scene"))))
+            val snapshot2 = store.encodeDocumentForV3(editedDoc, projectRoot)
             val v3Store = InMemoryV3ObjectStore()
-            val written = MerkleTreeV3.writeSnapshot(snapshot, v3Store)
-            val readBack = MerkleTreeV3.readSnapshot(written.rootTreeHash, v3Store)
-            assertEquals(snapshot, readBack, "MerkleTreeV3 write/read must be 100% lossless with meshSeeds")
+            val w1 = MerkleTreeV3.writeSnapshot(snapshot1, v3Store, commitOrder = 0)
+            val w2 = MerkleTreeV3.writeSnapshot(snapshot2, v3Store, commitOrder = 1)
+            assertEquals(snapshot1, MerkleTreeV3.readSnapshot(w1.rootTreeHash, v3Store))
+            assertEquals(snapshot2, MerkleTreeV3.readSnapshot(w2.rootTreeHash, v3Store))
+            val diff = MerkleTreeV3.diffTrees(w1.rootTreeHash, w2.rootTreeHash, v3Store)
+            assertEquals(listOf("settings"), diff.modifiedPaths, "Unrelated setting edit must share the entire scene subtree")
         } finally {
             tempDir.toFile().deleteRecursively()
         }
     }
 
     @Test
-    fun explicitLayerMeshUpdateRefreshesOnlyAffectedLayerSeedAndPreservesOthers() = runBlocking {
+    fun explicitLayerMeshUpdateRefreshesOnlyAffectedLayerOverrideAndRebuildsMesh() = runBlocking {
         val (doc, preview) = preparedHead
         val targetLayerId = "face"
-        val originalFaceSeed = assertNotNull(doc.rigEdits.meshSeeds[targetLayerId])
-        val otherSeedsBefore = doc.rigEdits.meshSeeds - targetLayerId
+        val originalFaceVertices = assertNotNull(
+            preview.rig.puppet.drawables.firstOrNull { preview.rig.layerIdByDrawableId[it.id.raw] == targetLayerId }?.mesh?.vertexCount
+        )
 
         val edited = WorkspaceDocumentEdits.mesh(
             doc,
@@ -134,12 +123,13 @@ class BaseMeshSolidificationTest {
             },
             reset = false,
         )
-        assertNull(edited.rigEdits.meshSeeds[targetLayerId], "Explicit layer_mesh_update must drop the affected layer's old seed")
-        assertEquals(otherSeedsBefore, edited.rigEdits.meshSeeds, "Unrelated layers must retain their solidified seeds")
+        assertNotNull(edited.meshOverrides[targetLayerId], "Explicit layer_mesh_update must record override for target layer")
+        assertEquals(setOf(targetLayerId), edited.meshOverrides.keys, "Unrelated layers must not receive mesh overrides")
 
-        val normalized = WorkspacePreviewBuilder().normalizeMeshEdits(edited, preview)
-        val refreshedFaceSeed = assertNotNull(normalized.rigEdits.meshSeeds[targetLayerId], "normalizeMeshEdits must re-solidify the updated layer")
-        assertNotEquals(originalFaceSeed, refreshedFaceSeed, "Re-solidified face seed should reflect the new mesh settings")
-        assertEquals(otherSeedsBefore, normalized.rigEdits.meshSeeds - targetLayerId)
+        val rebuilt = PSD2LivePipeline().buildPreview(edited.source, edited.config().copy(rigEdits = RigEditOverlay.Empty))
+        val refreshedFaceVertices = assertNotNull(
+            rebuilt.rig.puppet.drawables.firstOrNull { rebuilt.rig.layerIdByDrawableId[it.id.raw] == targetLayerId }?.mesh?.vertexCount
+        )
+        assertNotEquals(originalFaceVertices, refreshedFaceVertices, "Rebuilt face mesh should reflect updated mesh settings")
     }
 }

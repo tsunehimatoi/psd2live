@@ -15,6 +15,7 @@ import io.github.psd2live.algorithms.binding.MouthCheekLidAlgorithm
 import io.github.psd2live.application.WorkspaceInitialPreset
 import io.github.psd2live.application.WorkspacePresetInitialization
 import io.github.psd2live.application.WorkspaceRasterWork
+import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.core.modifier.ModifierEvaluationInput
 import io.github.psd2live.core.modifier.ModifierStatus
 import io.github.psd2live.core.modifier.ModifierTarget
@@ -98,7 +99,7 @@ class Phase2BlendShapeLateLoweringTest {
 				exportMoc3 = false,
 			)
 			val analysis = CharacterAnalyzer.analyze(document.source, config)
-			val atlas = AtlasLayout.pack(analysis.layers, config)
+			val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
 			val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
 			val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
 			val baseIr = RigIrMapper.toIr(ordinary.puppet)
@@ -493,7 +494,7 @@ class Phase2BlendShapeLateLoweringTest {
 		val mouthed = Characters.mouthed()
 		val config = RigModifierPipeline.ordinaryConfig(mouthed.rawConfig())
 		val analysis = CharacterAnalyzer.analyze(mouthed.source, config)
-		val atlas = AtlasLayout.pack(analysis.layers, config)
+		val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
 		val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
 		val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
 		val baseIr = RigIrMapper.toIr(ordinary.puppet)

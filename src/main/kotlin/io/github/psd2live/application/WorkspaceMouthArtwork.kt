@@ -26,7 +26,7 @@ internal object WorkspaceMouthArtwork {
                 it.jsonObject["status"]?.jsonPrimitive?.content == "active" }) return emptyList()
 
         val puppet = model.rig.puppet
-        val open = ParameterId(model.config.rigEdits.idRenames.parameters[StandardParameters.MOUTH_OPEN.raw] ?: StandardParameters.MOUTH_OPEN.raw)
+        val open = StandardParameters.MOUTH_OPEN
         val defaults = puppet.parameters.associate { it.id to it.default }
         if (open !in defaults) return emptyList()
         val layers = model.analysis.layers.associateBy { it.source.id.raw }

@@ -1,8 +1,8 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.asset.AssetKind
 import io.github.psd2live.document.canvasRect
-import io.github.psd2live.project.MaterialKind
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.rig.model.PuppetModel
 import kotlinx.coroutines.runBlocking
@@ -16,6 +16,7 @@ import java.nio.file.Path
 import java.util.Base64
 import javax.imageio.ImageIO
 import kotlin.test.*
+import io.github.psd2live.application.atlas.WorkspaceTextureEdits
 
 @org.junit.jupiter.api.Tag("integration")
 class WorkspaceAssetBridgeOpsTest {
@@ -29,9 +30,10 @@ class WorkspaceAssetBridgeOpsTest {
                 host.createLayoutProject(128, 128, discardUnsaved = true)
 
                 val initialPng = writeSolidPng(temp.resolve("src.png"), 20, 20, 40, 120, 200, 255)
-                val staging = WorkspaceMaterialStaging.stage(WorkspaceMaterialFiles.read(listOf(initialPng)))
-                host.edit(WorkspaceDocumentOperation("material_add", buildJsonObject { put("staging", staging) }))
-                val materialId = host.requireLayoutState().layout.materials.items.single().id
+                host.edit(WorkspaceDocumentOperation("material_add", buildJsonObject {
+                    putJsonArray("paths") { add(initialPng.toAbsolutePath().toString()) }
+                }))
+                val materialId = host.requireLayoutState().assets.assets.single().id.raw
 
                 // Place the SAME material onto two layers at different canvas rectangles.
                 host.edit(
@@ -53,7 +55,7 @@ class WorkspaceAssetBridgeOpsTest {
                 val rightMeshBefore = host.puppet().meshOf("right_gem")
                 val leftRectBefore = host.requireLayoutState().layers.single { it.id.raw == "left_gem" }.canvasRect()
                 val rightRectBefore = host.requireLayoutState().layers.single { it.id.raw == "right_gem" }.canvasRect()
-                val materialCountBefore = host.requireLayoutState().layout.materials.items.size
+                val materialCountBefore = host.requireLayoutState().assets.assets.size
 
                 host.edit(WorkspaceDocumentOperation("parameter_create", buildJsonObject {
                     put("parameter_id", "ParamGemShift")
@@ -96,13 +98,13 @@ class WorkspaceAssetBridgeOpsTest {
                 assertEquals(beforeHistory.headNodeId, afterHistory.nodes.single { it.isHead }.parentId)
 
                 val stateAfter = host.requireLayoutState()
-                // No forking: both layers still reference the original material, and no new material item was added.
-                assertEquals(materialCountBefore, stateAfter.layout.materials.items.size)
-                assertEquals(materialId, stateAfter.layout.layerMaterials["left_gem"])
-                assertEquals(materialId, stateAfter.layout.layerMaterials["right_gem"])
+                // No forking: both layers still reference the original asset, and no new asset was added.
+                assertEquals(materialCountBefore, stateAfter.assets.assets.size)
+                assertEquals(materialId, stateAfter.layerAssetIds["left_gem"]?.raw)
+                assertEquals(materialId, stateAfter.layerAssetIds["right_gem"]?.raw)
 
-                val updatedMat = requireNotNull(stateAfter.layout.materials.item(materialId))
-                assertEquals(MaterialKind.BITMAP, updatedMat.kind)
+                val updatedMat = requireNotNull(stateAfter.assets.asset(materialId))
+                assertEquals(AssetKind.BITMAP, updatedMat.kind)
                 assertNull(updatedMat.svg)
                 assertEquals(40, updatedMat.raster.width)
                 assertEquals(40, updatedMat.raster.height)
@@ -132,17 +134,17 @@ class WorkspaceAssetBridgeOpsTest {
                 // 2) Undo restores 20x20 pixels on material and both layers; redo brings back 40x40.
                 host.checkoutHistory(beforeHistory.headNodeId, MutationAuthor.USER)
                 val undone = host.requireLayoutState()
-                assertEquals(20, undone.layout.materials.item(materialId)!!.raster.width)
+                assertEquals(20, undone.assets.asset(materialId)!!.raster.width)
                 assertEquals(20, undone.layers.single { it.id.raw == "left_gem" }.raster.width)
                 assertEquals(20, undone.layers.single { it.id.raw == "right_gem" }.raster.width)
 
                 host.checkoutHistory(afterHistory.headNodeId, MutationAuthor.USER)
                 val redone = host.requireLayoutState()
-                assertEquals(40, redone.layout.materials.item(materialId)!!.raster.width)
+                assertEquals(40, redone.assets.asset(materialId)!!.raster.width)
                 assertEquals(40, redone.layers.single { it.id.raw == "left_gem" }.raster.width)
                 assertEquals(40, redone.layers.single { it.id.raw == "right_gem" }.raster.width)
-                assertEquals(materialId, redone.layout.layerMaterials["left_gem"])
-                assertEquals(materialId, redone.layout.layerMaterials["right_gem"])
+                assertEquals(materialId, redone.layerAssetIds["left_gem"]?.raw)
+                assertEquals(materialId, redone.layerAssetIds["right_gem"]?.raw)
 
                 // 3) Batch execution via `workspace_apply_edits` with `png_base64` + `fit=contain` updates without forking,
                 //    plus guardrails: reject >16 MP and reject `path` inside batch edits.
@@ -169,11 +171,11 @@ class WorkspaceAssetBridgeOpsTest {
 
                     val afterBatch = host.requireLayoutState()
                     // Contain into 1:1 material aspect ratio pads 60x30 to 60x60 cleanly, keeping shared link.
-                    assertEquals(60, afterBatch.layout.materials.item(materialId)!!.raster.width)
-                    assertEquals(60, afterBatch.layout.materials.item(materialId)!!.raster.height)
-                    assertEquals(materialCountBefore, afterBatch.layout.materials.items.size)
-                    assertEquals(materialId, afterBatch.layout.layerMaterials["left_gem"])
-                    assertEquals(materialId, afterBatch.layout.layerMaterials["right_gem"])
+                    assertEquals(60, afterBatch.assets.asset(materialId)!!.raster.width)
+                    assertEquals(60, afterBatch.assets.asset(materialId)!!.raster.height)
+                    assertEquals(materialCountBefore, afterBatch.assets.assets.size)
+                    assertEquals(materialId, afterBatch.layerAssetIds["left_gem"]?.raw)
+                    assertEquals(materialId, afterBatch.layerAssetIds["right_gem"]?.raw)
                     assertEquals(60, afterBatch.layers.single { it.id.raw == "left_gem" }.raster.height)
                     assertEquals(60, afterBatch.layers.single { it.id.raw == "right_gem" }.raster.height)
 
@@ -201,7 +203,7 @@ class WorkspaceAssetBridgeOpsTest {
                     assertEquals("failed", batchPathJob.getValue("status").jsonPrimitive.content)
                     assertContains(batchPathJob.getValue("error").jsonObject.getValue("message").jsonPrimitive.content, "single material_replace_image")
                     assertEquals(historyBeforeReject, host.history())
-                    assertEquals(60, host.requireLayoutState().layout.materials.item(materialId)!!.raster.width)
+                    assertEquals(60, host.requireLayoutState().assets.asset(materialId)!!.raster.width)
                 }
             }
         }
@@ -236,7 +238,7 @@ class WorkspaceAssetBridgeOpsTest {
                     }
                 })
                 val layoutState = host.requireLayoutState()
-                assertTrue(layoutState.layout.layerMaterials.isEmpty(), "Legacy artwork project starts without adopted materials")
+                assertEquals(1, layoutState.layerAssetIds.size, "Unified asset architecture backs artwork layers in AssetPool")
                 val semiLayerId = layoutState.layers.single().id.raw
                 val outPath = temp.resolve("exported").resolve("semi_exported.png")
                 val beforeHistory = host.history()
@@ -273,7 +275,7 @@ class WorkspaceAssetBridgeOpsTest {
                 assertContentEquals(rgba, decoded.rgba)
                 assertEquals(beforeState, host.stateToken())
                 assertEquals(beforeHistory, host.history())
-                assertTrue(host.requireLayoutState().layout.layerMaterials.isEmpty())
+                assertEquals(1, host.requireLayoutState().layerAssetIds.size)
             }
         }
     }

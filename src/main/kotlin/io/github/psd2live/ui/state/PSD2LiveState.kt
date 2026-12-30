@@ -29,6 +29,13 @@ import io.github.psd2live.project.HistoryAnnotation
 @Immutable
 data class SvgOrderRequest(val layerId: String? = null, val materialId: String? = null)
 
+/** Active off-EDT paint overflow diagnostic shown as a dashed canvas outline + one-click mesh rebuild button. */
+@Immutable
+data class PaintOverflowIndicator(
+	val layerId: String,
+	val bounds: io.github.psd2live.core.paint.PaintOverflowBounds,
+)
+
 data class SvgSplitRequest(
 	val materialId: String,
 	val layerId: String? = null,
@@ -636,9 +643,9 @@ data class PSD2LiveState(
 	val alphaThreshold: Int = 8,
 	val headStrength: Float = 1.0f,
 	val bodyStrength: Float = 1.0f,
-	val rigTuning: io.github.psd2live.document.RigTuning = io.github.psd2live.document.RigTuning(),
-	/** How the rig is built area by area ([io.github.psd2live.document.RigModules]); a project saved before modules reads as legacy. */
-	val recipe: io.github.psd2live.document.RigRecipe = io.github.psd2live.document.RigRecipe.Modern,
+	val rigTuning: io.github.psd2live.document.settings.RigTuning = io.github.psd2live.document.settings.RigTuning(),
+	/** How the rig is built area by area ([io.github.psd2live.document.settings.RigModules]); a project saved before modules reads as legacy. */
+	val recipe: io.github.psd2live.document.settings.RigRecipe = io.github.psd2live.document.settings.RigRecipe.Modern,
 	val meshOnly: Boolean = false,
 	val generateDeformers: Boolean = true,
 	val featureDisplacementEnabled: Boolean = false,
@@ -719,6 +726,10 @@ data class PSD2LiveState(
 	val selectedDeformerId: String? = null,
 	/** Reference image selected by the same canvas session as layers and deformers. */
 	val selectedReferenceId: String? = null,
+	/** Active selected Part ID in the hierarchy panel for unified Copy/Cut/Paste. */
+	val selectedPartId: String? = null,
+	/** Active selected Parameter ID in the parameters panel for unified Copy/Cut/Paste. */
+	val selectedParameterId: String? = null,
 	/** Source ArtMesh waiting for the next canvas/layer pick to become its clipping mask. UI-transient. */
 	val clipMaskPickSourceId: String? = null,
 	/** The prompts turned off with "Don't show again"; mirrors [AppSettings.mutedPrompts]. */
@@ -761,6 +772,8 @@ data class PSD2LiveState(
 	val canvasBackground: CanvasBackground = AppSettings.canvasBackground,
 	/** The texture workspace's page, overlays and drag draft; UI-transient, never saved. */
 	val textureWorkspace: TextureWorkspaceState = TextureWorkspaceState(),
+	/** Transient off-EDT paint overflow outline & one-click rebuild indicator; never saved. */
+	val paintOverflow: PaintOverflowIndicator? = null,
 	/**
 	 * Keyboard shortcuts. Not part of the project: like [uiScale] these are application preferences,
 	 * so they are absent from WorkspaceStateCodec and no edit here may mark the project dirty.
@@ -770,21 +783,20 @@ data class PSD2LiveState(
 	val keyCapture: KeyCapture? = null,
 	/** Bumped to pull focus back to the canvas when a modal that stole it closes. */
 	val focusCanvasRequest: Int = 0,
-	val deletedLayerIds: Set<String> = emptySet(),
 	val parentOverrides: Map<String, String?> = emptyMap(),
 	val drawOrderOverrides: Map<String, Float> = emptyMap(),
-	/** Durable parameter/keyform edits replayed after each generated-rig rebuild. */
+	/** Durable non-scene rig extensions (modifiers, physics, motions, expressions, etc.). */
 	val rigEdits: RigEditOverlay = RigEditOverlay.Empty,
-	val generationSource: io.github.psd2live.document.art.SourceArt? = null,
-	val meshSource: io.github.psd2live.document.art.SourceArt? = null,
-	/** Projection of the document's per-layer texture overrides; kept so GUI commits do not drop them. */
-	val textureOverrides: Map<String, io.github.psd2live.document.TextureOverride> = emptyMap(),
-	/** Projection of the document's Layout state (materials, user tags, generation); changed only through commands. */
+	/** Projection of the document's Layout state (user tags, generation, references, drawing kit); changed only through commands. */
 	val layout: io.github.psd2live.project.WorkspaceLayout = io.github.psd2live.project.WorkspaceLayout.Empty,
-	/** Projection of the optional `atlas` budget setting; null keeps the legacy atlasSize/texturePadding behaviour. */
-	val atlasBudget: io.github.psd2live.document.AtlasBudget? = null,
-	/** Projection of the optional stored atlas arrangement; kept so GUI commits do not drop it. */
-	val atlasArrangement: io.github.psd2live.document.AtlasArrangement? = null,
+	/** Projection of the single authoritative [io.github.psd2live.document.asset.AssetPool] (including transparent read-only modifier-derived assets). */
+	val assets: io.github.psd2live.document.asset.AssetPool = io.github.psd2live.document.asset.AssetPool.Empty,
+	/** Live layerId -> AssetId mapping projected from [io.github.psd2live.project.WorkspaceDocument.layerAssetIds]. */
+	val layerAssetIds: Map<String, io.github.psd2live.document.asset.AssetId> = emptyMap(),
+	/** Projection of the authoritative scene state. */
+	val scene: io.github.psd2live.document.scene.SceneState = io.github.psd2live.document.scene.SceneState.Empty,
+	/** Projection of the authoritative atlas state. */
+	val atlas: io.github.psd2live.document.atlas.AtlasState = io.github.psd2live.document.atlas.AtlasState(),
 	/** The simulation the preview runs live over the rig, or null; the canvas then draws in software. */
 	val simulationPreviewId: String? = null,
 	val errorMessage: String? = null,
@@ -800,8 +812,21 @@ data class PSD2LiveState(
     }
 	val darkTheme: Boolean get() = toolColors.isDark
 
+	fun assetOfLayer(layerId: String?): io.github.psd2live.document.asset.ImageAsset? =
+		layerId?.let { layerAssetIds[it]?.let(assets::asset) }
+
+	fun hdRasterRecipe(asset: io.github.psd2live.document.asset.ImageAsset): io.github.psd2live.project.HdLayerCandidate? {
+		if (asset.kind != io.github.psd2live.document.asset.AssetKind.BITMAP || asset.hdOriginal == null) return null
+		return layerAssetIds.entries.firstNotNullOfOrNull { (layerId, assetId) ->
+			if (assetId == asset.id) layout.hdCandidates[layerId] else null
+		}
+	}
+
+	fun canSetResolution(asset: io.github.psd2live.document.asset.ImageAsset): Boolean =
+		asset.kind == io.github.psd2live.document.asset.AssetKind.VECTOR || hdRasterRecipe(asset) != null
+
 	internal val canCheckMeshSplits: Boolean
-		get() = previewModel?.let { it.config.rigEdits.importedCmo3 == null } == true
+		get() = previewModel != null && atlas.mode != io.github.psd2live.document.atlas.AtlasMode.EXTERNAL
 	val showPsdImportGuide: Boolean get() = AppPrompt.PSD_IMPORT_GUIDE !in mutedPrompts
 	val autoDetectMeshSplitsOnImport: Boolean get() = AppPrompt.MESH_SPLITS_ON_IMPORT !in mutedPrompts
 
@@ -949,22 +974,16 @@ data class PSD2LiveState(
 			layerOverrides = layerOverrides,
 			// Canvas visibility must never rewrite the shared model; only the document's own entries apply.
 			layerVisibility = documentLayerVisibility,
-			deletedLayerIds = deletedLayerIds,
 			parentOverrides = parentOverrides,
 			drawOrderOverrides = drawOrderOverrides,
 			drawOrderStep = drawOrderStep,
 			rigEdits = rigEdits,
-			generationSource = generationSource,
-			meshSource = meshSource,
-			atlasBudget = atlasBudget,
-			textureOverrides = textureOverrides.filterValues { !it.isDefault },
-			atlasArrangement = atlasArrangement,
+			atlas = atlas,
 		)
 	}
 
 	fun getEffectiveDrawOrder(drawableId: String, layerId: String?, defaultOrder: Float): Float {
-		// A pasted copy is ordered by its own ID, never by its original's layer.
-		if (layerId != null && previewModel?.rig?.copiedDrawableIds?.contains(drawableId) != true) {
+		if (layerId != null) {
 			drawOrderOverrides[layerId]?.let { return it }
 		}
 		return drawOrderOverrides[drawableId] ?: defaultOrder
@@ -981,10 +1000,9 @@ data class PSD2LiveState(
 		return defaultSettings
 	}
 
-	/** Old v1 overrides the hierarchy still shows; a later journal reparent of the same object supersedes its entry. */
+	/** Old v1 overrides the hierarchy still shows. */
 	val hierarchyParentOverrides: Map<String, String?> by lazy {
-		io.github.psd2live.application.WorkspaceHierarchyEdits.displayParentOverrides(
-			parentOverrides, rigEdits.structureEdits, rigEdits.authoringJournal)
+		io.github.psd2live.application.WorkspaceHierarchyEdits.displayParentOverrides(parentOverrides)
 	}
 
 	fun isLayerVisible(layerId: String, defaultVisible: Boolean = true): Boolean {
@@ -1041,10 +1059,9 @@ data class PSD2LiveState(
 			parameterValues[io.github.psd2live.rig.model.ParameterId(id)] }
 	}
 
-	/** The layers whose mesh the user made rather than a generator: imported images, references in the model. */
+	/** The layers whose mesh is explicitly represented in the scene. */
 	val createdLayerIds: Set<String>
-		get() = rigEdits.authoringJournal.filter { it["op"]?.let { op -> (op as? kotlinx.serialization.json.JsonPrimitive)?.content } == io.github.psd2live.core.RasterMeshCreation.OP }
-			.mapNotNullTo(HashSet()) { (it["layer_id"] as? kotlinx.serialization.json.JsonPrimitive)?.content }
+		get() = scene.meshes.mapNotNullTo(HashSet()) { it.layerId }
 
 	/** Reference images pinned to another keyform than the edit pose: the canvas does not draw them. */
 	val pinnedAwayReferenceImageIds: Set<String>

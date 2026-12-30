@@ -1,7 +1,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.recipe.of
-import io.github.psd2live.document.RecipeSubject
+import io.github.psd2live.document.settings.RecipeSubject
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.algorithms.swing.*
@@ -10,6 +10,7 @@ import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.core.sim.*
 import kotlinx.serialization.json.*
+import io.github.psd2live.document.settings.MotionPresetSettings
 
 /** Captured insertion: resolve dependencies without changing or silently sorting existing entries. */
 internal object WorkspaceModifierPlan {
@@ -26,9 +27,9 @@ internal object WorkspaceModifierPlan {
             val bases = if (algorithm == "legacy") listOf("eye/legacy", "brow/legacy", "mouth/legacy", "body/legacy", "face/legacy", "hair/legacy")
                 else listOf("eye/fitted", "brow/fitted", "mouth/fitted", "body/legacy", RigLegacyBindings.FITTED_FACE, "hair/chains")
             val tiers = when (richness) {
-                "minimal" -> setOf(io.github.psd2live.document.ModuleTier.CORE)
-                "standard" -> setOf(io.github.psd2live.document.ModuleTier.CORE, io.github.psd2live.document.ModuleTier.MAJOR)
-                else -> io.github.psd2live.document.ModuleTier.entries.toSet()
+                "minimal" -> setOf(io.github.psd2live.document.settings.ModuleTier.CORE)
+                "standard" -> setOf(io.github.psd2live.document.settings.ModuleTier.CORE, io.github.psd2live.document.settings.ModuleTier.MAJOR)
+                else -> io.github.psd2live.document.settings.ModuleTier.entries.toSet()
             }
             val modules = RigLegacyBindings.specs.mapNotNull { it.module }.filter { module ->
                 module.id !in PRESET_EXCLUDED_MODULES && module.tier in tiers &&
@@ -227,7 +228,7 @@ internal object WorkspaceModifierPlan {
         }.toMap()
         val entries = applied.overlay.simEdits.filter { it.id in applied.simulationIds }.map { simulation ->
             require(simulation.inputs.isNotEmpty()) { "Add body or head movement before adding a simulation" }
-            val weights = applied.overlay.authoringJournal.filter { command ->
+            val weights = applied.weightCommands.filter { command ->
                 command["target"]?.jsonPrimitive?.content?.removePrefix("mesh:") in simulation.targets
             }.map { command ->
                 val targetId = command["target"]?.jsonPrimitive?.content?.removePrefix("mesh:")

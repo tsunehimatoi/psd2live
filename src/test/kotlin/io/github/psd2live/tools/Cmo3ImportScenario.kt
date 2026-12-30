@@ -1,8 +1,7 @@
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.RigIrMapper
 
-import io.github.psd2live.core.RigCheckpoint
-import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.document.atlas.AtlasMode
 import io.github.psd2live.scenario.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
@@ -31,19 +30,19 @@ class Cmo3ImportScenario {
 		val cmo3 = Studio(source, emptySet()).use { studio -> studio.open(Characters.figure()); studio.export("cmo3").single { it.toString().endsWith(".cmo3") } }
 		Studio.run(temp, checks = setOf(Studio.Check.REPLAY)) {
 			importCmo3(cmo3)
-			expect("in the library", now.document.source.layers.filter { it.raster.width > 0 && it.raster.height > 0 }.all { layer -> now.document.layout.layerMaterials[layer.id.raw]
-				?.let(now.document.layout.materials::item)?.raster?.rgba?.contentEquals(layer.raster.rgba) == true }) { "an imported ArtMesh's image is not a material" }
-			val layer = now.document.rigEdits.importedLayerIds.getValue("ArtMeshBackHair")
-			repeat(RigEditOverlay.CHECKPOINT_INTERVAL + 1) { edit("axis $it", "parameter_create", req("parameter_id" to "P$it", "name" to "P$it")) }
-			val journal = now.document.rigEdits.authoringJournal
-			expect("imported", journal.filter(RigCheckpoint::isRecord).none { "generated" in it }) { "an imported model was regenerated" }
+			expect("in the library", now.document.source.layers.filter { it.raster.width > 0 && it.raster.height > 0 }.all { layer -> now.document.assetOfLayer(layer.id.raw)
+				?.raster?.rgba?.contentEquals(layer.raster.rgba) == true }) { "an imported ArtMesh's image is not a material" }
+			val layer = now.document.scene.meshes.first { it.id == "ArtMeshBackHair" }.layerId
+				?: now.document.source.layers.first().id.raw
+			repeat(10) { edit("axis $it", "parameter_create", req("parameter_id" to "P$it", "name" to "P$it")) }
+			expect("imported", now.document.atlas.mode == AtlasMode.EXTERNAL) { "an imported model lost EXTERNAL atlas mode" }
 			edit("split an imported layer", "source_split_polygon", req("layer_id" to layer, "names" to listOf("Left", "Right"),
 				"polygon" to listOf(listOf(0, 0), listOf(210, 0), listOf(210, 420), listOf(0, 420))))
 			// Not written back as it came: an imported layer's material can change its pixels, and the atlas follows.
-			val face = now.document.rigEdits.importedLayerIds.values.first { id -> id != layer && id !in now.document.deletedLayerIds &&
-				id in now.document.layout.layerMaterials && now.document.source.layers.any { it.id.raw == id && it.raster.width > 0 } }
+			val face = now.document.source.layers.first { it.id.raw != layer &&
+				now.document.assetIdOfLayer(it.id.raw) != null && it.raster.width > 0 }.id.raw
 			val before = now.document.source.layers.single { it.id.raw == face }.raster
-			edit("tint an imported layer's material", "material_adjust", req("id" to now.document.layout.layerMaterials.getValue(face), "hue" to 120))
+			edit("tint an imported layer's material", "material_adjust", req("id" to now.document.assetIdOfLayer(face)!!.raw, "hue" to 120))
 			expect("repainted", !now.document.source.layers.single { it.id.raw == face }.raster.rgba.contentEquals(before.rgba)) {
 				"the imported layer did not take its material's new pixels" }
 			reopen()

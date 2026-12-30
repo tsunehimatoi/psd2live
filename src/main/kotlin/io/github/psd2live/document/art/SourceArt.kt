@@ -173,6 +173,10 @@ interface SourceLayer {
 	val blend: LayerBlend
 	val channelMask: ChannelMask get() = ChannelMask.ALL
 	val raster: LayerRaster
+	/** Pixel width of [raster] without forcing lazy PNG decoding when metadata is already known. */
+	val rasterWidth: Int get() = raster.width
+	/** Pixel height of [raster] without forcing lazy PNG decoding when metadata is already known. */
+	val rasterHeight: Int get() = raster.height
 }
 
 /**

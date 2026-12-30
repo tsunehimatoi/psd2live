@@ -32,7 +32,7 @@ internal class SyntheticProject(val directory: Path, layers: Int, size: Int, rev
 		fun layer(index: Int, raster: LayerRaster) = WorkspaceSourceLayer(LayerId("layer-$index"), "Layer $index", "", SourceLayerKind.Raster, true,
 			index, LayerBounds(0, 0, size, size), 1f, false, LayerBlend.Normal, ChannelMask.ALL, raster, null, null, false)
 		val art = WorkspaceSourceArt(size, size, List(layers) { layer(it, raster(it, 0)) }, emptyList())
-		val root = WorkspaceDocument(art, emptyMap(), emptySet(), emptyMap(), emptyMap(), RigEditOverlay.Empty)
+		val root = WorkspaceDocument(art, emptyMap(), emptyMap(), emptyMap(), RigEditOverlay.Empty).withIngestedAssets()
 		val rootRevision = WorkspaceRevisions.of(root)
 		tree = WorkspaceHistoryTree(root, rootRevision, rootRevision)
 		var document = root
@@ -42,7 +42,7 @@ internal class SyntheticProject(val directory: Path, layers: Int, size: Int, rev
 				document.source.layers.mapIndexed { i, it -> if (i == index) layer(i, raster(i, step)) else it }
 			} else document.source.layers
 			document = document.copy(source = WorkspaceSourceArt(size, size, repainted, emptyList()),
-				layerVisibility = document.layerVisibility + ("layer-${step % layers}" to (step % 2 == 0)))
+				layerVisibility = document.layerVisibility + ("layer-${step % layers}" to (step % 2 == 0))).withIngestedAssets()
 			val revision = WorkspaceRevisions.of(document)
 			tree.commit(tree.head().node.id, document, revision, revision, "Edit $step", "user")
 		}

@@ -7,10 +7,12 @@ import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.core.scene.SceneStateMapper
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.RigEditOverlay
-import io.github.psd2live.document.RigParameterEdit
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.asset.AssetOrigin
+import io.github.psd2live.document.scene.SceneParameterNode
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.SyntheticProject
@@ -58,7 +60,8 @@ class PlaybackDirectAndScrubDynamicsTest {
 		private val sharedFixture: Pair<io.github.psd2live.project.WorkspaceDocument, RigPreviewModel> by lazy {
 			val root = java.nio.file.Files.createTempDirectory("playback-dyn-shared-")
 			root.toFile().deleteOnExit()
-			val source = SyntheticProject(root.resolve("src"), 1, 12, 1).tree.head().snapshot
+			val rawSource = SyntheticProject(root.resolve("src"), 1, 12, 1).tree.head().snapshot
+			val source = rawSource.withIngestedAssets(AssetOrigin.USER_IMPORT)
 			val physics = RigPhysicsEdit(
 				id = "hair_dyn",
 				name = "Hair",
@@ -71,16 +74,25 @@ class PlaybackDirectAndScrubDynamicsTest {
 				meshSpacing = 8,
 				generatePhysics = true,
 				rigEdits = RigEditOverlay(
-					parameterEdits = listOf(
-						RigParameterEdit("ParamAngleX", "Angle X", -30f, 30f, 0f, created = true),
-						RigParameterEdit("ParamHairOut", "Hair Out", -10f, 10f, 0f, created = true),
-					),
 					physicsEdits = listOf(physics),
 					modifierStack = RigModifierStack().toJson(),
 				),
 			)
-			val doc = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
-			doc to runBlocking { WorkspacePreviewBuilder().build(doc) }
+			val initialDoc = source.copy(settings = WorkspaceSettingsCodec.encode(config), rigEdits = config.rigEdits)
+			val builder = WorkspacePreviewBuilder()
+			val baseModel = runBlocking { builder.build(initialDoc) }
+			val baseScene = SceneStateMapper.fromRig(baseModel.rig, source.source, source.assets, baseModel.atlas)
+			val extraParams = listOf(
+				SceneParameterNode("ParamAngleX", "Angle X", -30f, 30f, 0f),
+				SceneParameterNode("ParamHairOut", "Hair Out", -10f, 10f, 0f),
+			).filter { p -> baseScene.parameters.none { it.id == p.id } }
+			val doc = initialDoc.withScene(
+				baseScene.copy(
+					parameters = baseScene.parameters + extraParams,
+					physics = listOf(physics),
+				),
+			)
+			doc to runBlocking { builder.build(doc) }
 		}
 	}
 

@@ -16,6 +16,9 @@ import io.github.psd2live.rig.model.FormChannel
 import io.github.psd2live.rig.model.visibleDrawableIds
 import java.nio.file.Files
 import kotlin.test.*
+import io.github.psd2live.core.import.Cmo3ImportMode
+import io.github.psd2live.core.import.Cmo3ModelImport
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 @org.junit.jupiter.api.Tag("integration")
 class WorkspaceMouthArtworkTest {
@@ -40,7 +43,7 @@ class WorkspaceMouthArtworkTest {
             layer("seam", "upper lip line", "mouth/closed", LayerBounds(20, 49, 60, 2)),
             listOf("mouth/interior", "mouth/alternate").map { WorkspaceSourceGroup(it, it.substringAfterLast('/'), false, 1f,
                 false, LayerBlend.Normal, true) })
-        return WorkspaceDocument(source, emptyMap(), emptySet(), emptyMap(), emptyMap(), RigEditOverlay())
+        return WorkspaceDocument(source, emptyMap(), emptyMap(), emptyMap(), RigEditOverlay())
     }
     @Test fun selectsOnlyTheCompleteConstructionAndPreservesTheSource() {
         val original = document()
@@ -87,7 +90,7 @@ class WorkspaceMouthArtworkTest {
         val primary = layer("m1", "mouth", "", LayerBounds(20, 20, 60, 40))
         val secondary = layer("m2", "mouth 2", "", LayerBounds(25, 25, 50, 20))
         val doc = WorkspaceDocument(WorkspaceSourceArt(100, 100, listOf(primary, secondary), emptyList()),
-            emptyMap(), emptySet(), emptyMap(), emptyMap(), RigEditOverlay())
+            emptyMap(), emptyMap(), emptyMap(), RigEditOverlay())
         val prepared = WorkspaceMouthArtwork.prepare(doc)
         assertEquals(false, prepared.layerVisibility["m2"])
         assertEquals(null, prepared.layerVisibility["m1"])
@@ -188,8 +191,15 @@ class WorkspaceMouthArtworkTest {
         val files = linkedMapOf<String, ByteArray>()
         io.github.psd2live.format.compile.Compiler.export(io.github.psd2live.targets.cubism.Cmo3Target(),
             RigIrCompiler.compile(preview, tileArt = true), io.github.psd2live.format.compile.ExportOptions("mouth")) { path, bytes -> files[path] = bytes }
-        val (art, config) = Cmo3ModelImport.prepare(files.getValue("mouth.cmo3"), Cmo3ImportMode.NEW, null, preview.config)
-        val imported = PSD2LivePipeline().buildPreview(art, config)
+        val lazy = Cmo3ModelImport.prepareLazyScene(files.getValue("mouth.cmo3"), "mouth.cmo3", "mouth.cmo3", preview.config)
+        val (imported, _) = PSD2LivePipeline().buildPreviewFromScene(
+            assets = lazy.assets,
+            scene = lazy.scene,
+            atlas = lazy.atlas,
+            rigEdits = lazy.config.rigEdits,
+            config = lazy.config,
+            source = lazy.source,
+        )
         for ((id, clips) in expected) {
             assertEquals(clips, imported.rig.puppet.drawables.single { it.id.raw == id }.maskedBy.map { it.raw })
             visibleAncestors(imported, id)

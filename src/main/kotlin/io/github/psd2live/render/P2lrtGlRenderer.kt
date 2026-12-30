@@ -28,7 +28,9 @@ import org.lwjgl.system.MemoryUtil
  * Every call runs in a turn of the window whose Skia context created it ([WindowGpu.turn]), into a bound
  * framebuffer with the viewport at its origin.
  */
-internal class P2lrtGlRenderer : AutoCloseable {
+internal class P2lrtGlRenderer(
+	private val sharedTextures: SharedPageTextureRegistry? = null,
+) : AutoCloseable {
 	private class MeshBuffers(
 		val array: Int,
 		val positionByteOffset: Long,
@@ -187,9 +189,17 @@ internal class P2lrtGlRenderer : AutoCloseable {
 		val iterator = textures.entries.iterator()
 		while (iterator.hasNext()) {
 			val (image, texture) = iterator.next()
-			if (image !in kept) { GL11.glDeleteTextures(texture); iterator.remove() }
+			if (image !in kept) {
+				if (sharedTextures != null) sharedTextures.release(image) else GL11.glDeleteTextures(texture)
+				iterator.remove()
+			}
 		}
-		pageTextures = pages.map { page -> textures.getOrPut(page) { PageTextures.upload(page, mipmaps = true, filtering.current) } }
+		pageTextures = pages.map { page ->
+			textures.getOrPut(page) {
+				sharedTextures?.acquire(page, mipmaps = true, filtering = filtering.current)
+					?: PageTextures.upload(page, mipmaps = true, filtering.current)
+			}
+		}
 	}
 
 	/**
@@ -699,7 +709,8 @@ internal class P2lrtGlRenderer : AutoCloseable {
 	override fun close() {
 		releaseMeshes()
 		releaseOffscreen()
-		textures.values.forEach(GL11::glDeleteTextures)
+		if (sharedTextures != null) sharedTextures.releaseAll(textures.keys)
+		else textures.values.forEach(GL11::glDeleteTextures)
 		textures.clear()
 		pageTextures = emptyList()
 		GL30.glDeleteVertexArrays(emptyArray)

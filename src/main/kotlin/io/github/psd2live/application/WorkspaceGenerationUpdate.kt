@@ -1,6 +1,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
+import io.github.psd2live.document.atlas.AtlasMode
 import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.coroutines.currentCoroutineContext
@@ -10,20 +11,17 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 /**
- * The explicit regeneration with this build's generators ([RigRegenerationCheckpoint.updated]): a pure candidate. A
- * document whose journal has a checkpoint keeps what the generators made when it was written - a newer build does not
- * change it on its own - until this command merges what they make now onto the user's edits.
+ * Legacy generation update command retained as a no-op compatibility boundary; modern documents update
+ * generated content directly through their modifier stack.
  */
 internal object WorkspaceGenerationUpdate {
     const val OP = "rig_update_generation"
     val supported = setOf(OP)
-    private val pipeline = PSD2LivePipeline()
 
     class Result(val document: WorkspaceDocument, val updated: Boolean, val issues: List<RigRegeneration.Issue>)
 
-    /** Whether [overlay] keeps a generated rig the command can compare against: a checkpoint storing one. */
-    fun updatable(overlay: RigEditOverlay): Boolean =
-        overlay.authoringJournal.lastOrNull(RigCheckpoint::isRecord)?.let { "generated" in it } == true
+    /** Modern documents use explicit modifiers rather than stored generation checkpoints. */
+    fun updatable(overlay: RigEditOverlay): Boolean = false
 
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
               work: WorkspaceRasterWork = WorkspaceRasterWork.Direct): WorkspaceDocument {
@@ -31,16 +29,11 @@ internal object WorkspaceGenerationUpdate {
         return update(document, model, work).document
     }
 
-    /** [document] regenerated and merged, or unchanged when the generators make what its last checkpoint stores. */
+    /** Returns [document] unchanged; generated content is managed by modifiers. */
     fun update(document: WorkspaceDocument, model: RigPreviewModel, work: WorkspaceRasterWork = WorkspaceRasterWork.Direct): Result {
         require(document.rigEdits.modifierStack == null) { "Update generated content through its modifier instead of legacy regeneration" }
-        require(model.config.rigEdits.importedCmo3 == null) { "An imported model has no generated rig to update" }
-        work.progress(0.1f, "Generating the rig")
-        val update = RigRegenerationCheckpoint.updated(pipeline, model, document.source) {
-            work.checkpoint(); work.progress(0.5f, "Merging the regenerated rig")
-        } ?: return Result(document, false, emptyList())
-        work.progress(1f, "Merged the regenerated rig")
-        return Result(document.copy(rigEdits = update.config.rigEdits), true, update.issues)
+        require(document.atlas.mode != AtlasMode.EXTERNAL) { "An imported model has no generated rig to update" }
+        return Result(document, false, emptyList())
     }
 
     fun issues(issues: List<RigRegeneration.Issue>) = JsonArray(issues.map { issue -> buildJsonObject {

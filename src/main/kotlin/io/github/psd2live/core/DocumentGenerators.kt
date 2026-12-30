@@ -45,7 +45,6 @@ internal object DocumentGenerators {
 	 */
 	const val SKIN = "skeleton.skin"
 
-	/** The pinned inputs of version 2 `art_primitive` records ([ArtPrimitiveV2]): their parts' meshes, layers and roles. */
 	const val PRIMITIVES = "document:primitives"
 	const val JOURNAL = "journal"
 	const val OVERRIDES = "overrides"
@@ -98,7 +97,7 @@ internal object DocumentGenerators {
               modifierReport: JsonObject? = null): GeneratorGraph {
 		val owned = HashSet<String>()
 		fun claim(ids: Collection<String>) = ids.filterTo(LinkedHashSet()) { owned.add(it) }
-		val pinned = if (overlay.authoringJournal.any(ArtPrimitiveV2::isV2)) setOf(PRIMITIVES) else emptySet()
+		val pinned = emptySet<String>()
 		val meshNodes = layers.mapTo(HashSet(), ::meshId)
 		val partKeyforms = LinkedHashMap<String, MutableList<String>>()
 		for ((part, axes) in primitives.ownership) for ((parameter, node) in axes) {
@@ -346,14 +345,6 @@ internal object DocumentGenerators {
 		if (before.swingEdits.map(::swingId) + before.simEdits.map(::simulationId) + before.interiorEffects.map { it.id } !=
 			after.swingEdits.map(::swingId) + after.simEdits.map(::simulationId) + after.interiorEffects.map { it.id })
 			add("document:generators")
-		val journal = { overlay: RigEditOverlay -> overlay.authoringJournal.filterNot { GeneratedOverrides.isOverride(it) } }
-		if (journal(before) != journal(after) || before.parameterEdits != after.parameterEdits || before.structureEdits != after.structureEdits ||
-			before.keyformSetEdits != after.keyformSetEdits || before.keyformCopyEdits != after.keyformCopyEdits ||
-			before.keyformDeleteEdits != after.keyformDeleteEdits || before.warpEdits != after.warpEdits ||
-			before.deletedParameterIds != after.deletedParameterIds) add("document:journal")
-		if (before.authoringJournal.filter(ArtPrimitiveV2::isV2) != after.authoringJournal.filter(ArtPrimitiveV2::isV2)) add(PRIMITIVES)
-		if (before.authoringJournal.filter(GeneratedOverrides::isOverride) != after.authoringJournal.filter(GeneratedOverrides::isOverride))
-			add("document:overrides")
 		val effectsBefore = before.interiorEffects.associateBy { "interiorEffect:" + it.id }
 		val effectsAfter = after.interiorEffects.associateBy { "interiorEffect:" + it.id }
 		for (id in effectsBefore.keys + effectsAfter.keys) if (effectsBefore[id] != effectsAfter[id])

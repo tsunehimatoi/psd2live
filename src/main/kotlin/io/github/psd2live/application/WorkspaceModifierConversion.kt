@@ -5,10 +5,9 @@ import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.document.RecipeSubject
-import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.settings.RecipeSubject
+import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.project.AtlasArrangementCodec
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.config
 import io.github.psd2live.rig.model.RigIrMapper
@@ -86,8 +85,14 @@ internal object WorkspaceModifierConversion {
         val candidate = prepared.copy(rigEdits = prepared.rigEdits.copy(modifierStack = verifiedBakes.toJson()))
         work.progress(.5f, "Verifying converted model presets")
         val pipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
-        fun build(doc: WorkspaceDocument) = pipeline.buildPreview(doc.source, doc.config(),
-            ProgressListener { _, _ -> work.checkpoint() })
+        fun build(doc: WorkspaceDocument) = pipeline.buildPreview(
+            source = doc.source,
+            config = doc.config(),
+            progress = ProgressListener { _, _ -> work.checkpoint() },
+            scene = doc.scene,
+            assets = doc.assets,
+            atlasState = doc.atlas,
+        )
         val converted = build(candidate)
         val captured = verifiedBakes.copy(instances = verifiedBakes.instances.map {
             WorkspaceModifierEdits.captureParameterProviders(it, converted, stopAtConsumer = true)
@@ -176,10 +181,6 @@ internal object WorkspaceModifierConversion {
             tile.source?.layerKey?.let { it !in sourceLayerIds } == true
         }.mapTo(HashSet()) { it.id.raw }
         val generatedRasters = compiled.textures.tileArt.filter { it.tile in generatedTileIds }
-        val settings = if (generatedRasters.isNotEmpty()) {
-            AtlasArrangementCodec.with(document.settings, AtlasLayout.frozen(model.atlas))
-        } else document.settings
-
         val bakedPuppet = RigIrMapper.fromIr(compiled).copy(
             atlas = model.rig.puppet.atlas,
             sources = model.rig.puppet.sources,
@@ -195,14 +196,9 @@ internal object WorkspaceModifierConversion {
             seeThroughNotes = emptyList(),
             seeThroughWindows = emptyMap(),
         )
-        val bakedAuthored = AuthoredRig(bakedRig, model.authored.visibilityTargets)
-        val binding = model.sources.bindingKey ?: if (config.rigEdits.importedCmo3 != null) "cmo3-import"
-            else PSD2LivePipeline().bindingKey(document.source, RigModifierPipeline.ordinaryConfig(config).copy(meshOnly = true))
-        val checkpoint = RigCheckpoint.encode(bakedAuthored, binding)
         val stack = RigModifierStack(meshOnlyExport = config.meshOnly)
         val overlay = document.rigEdits.copy(
             modifierStack = stack.toJson(),
-            authoringJournal = document.rigEdits.authoringJournal + checkpoint,
             skeleton = null,
             swingEdits = emptyList(),
             simEdits = emptyList(),
@@ -212,7 +208,166 @@ internal object WorkspaceModifierConversion {
             motionClips = allClips,
             motionSources = motionSources,
         )
-        return document.copy(settings = settings, rigEdits = overlay)
+        val ingested = if (document.source is io.github.psd2live.document.asset.AssetBackedSourceArt) document
+            else document.withIngestedAssets()
+        val (enrichedAssets, generatedAssetByTile) = if (generatedRasters.isEmpty()) {
+            ingested.assets to emptyMap()
+        } else {
+            RigModifierPipeline.ingestModifierTileArt(ingested.assets, generatedRasters)
+        }
+        val rawBakedScene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(
+            bakedRig, ingested.source, enrichedAssets, model.atlas,
+        ).copy(physics = bakedPhysics, motions = allClips, hitAreas = document.rigEdits.hitAreas)
+        val bakedScene = if (generatedAssetByTile.isEmpty()) rawBakedScene else {
+            val tileByDrawable = bakedRig.puppet.drawables.associate { it.id.raw to it.atlasTileId?.raw }
+            rawBakedScene.copy(meshes = rawBakedScene.meshes.map { mesh ->
+                val tileId = tileByDrawable[mesh.id] ?: mesh.layerId
+                val genAssetId = tileId?.let(generatedAssetByTile::get)
+                if (genAssetId != null && enrichedAssets.asset(mesh.assetId) == null) mesh.copy(assetId = genAssetId) else mesh
+            })
+        }
+        val effectiveAtlas = preserveAtlasState(ingested, model, bakedScene, enrichedAssets)
+        return ingested.copy(assets = enrichedAssets, scene = bakedScene, rigEdits = overlay, atlas = effectiveAtlas)
+    }
+
+    /**
+     * Preserves an already-packed [RigPreviewModel.atlas] as an explicit [io.github.psd2live.document.atlas.AtlasMode.MANUAL]
+     * layout plan so freezing or applying modifiers keeps exact atlas tile coordinates and pixels.
+     */
+    internal fun preserveAtlasState(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        scene: io.github.psd2live.document.scene.SceneState,
+        assets: io.github.psd2live.document.asset.AssetPool,
+    ): io.github.psd2live.document.atlas.AtlasState {
+        val baseAtlas = if (document.atlas == io.github.psd2live.document.atlas.AtlasState()) {
+            document.config().atlas
+        } else document.atlas
+        if (baseAtlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL || baseAtlas.plan != null) {
+            return baseAtlas
+        }
+        val packed = model.atlas
+        if (packed.pages.isEmpty() || scene.meshes.isEmpty()) return baseAtlas
+        val pages = packed.pages.mapIndexed { idx, p ->
+            io.github.psd2live.document.atlas.AtlasPageSpec(idx, p.width, p.height)
+        }
+        val placements = LinkedHashMap<String, io.github.psd2live.document.atlas.AtlasIslandPlacement>()
+        data class NormalGroupKey(
+            val assetId: io.github.psd2live.document.asset.AssetId,
+            val page: Int,
+            val x: Int,
+            val y: Int,
+            val width: Int,
+            val height: Int,
+            val sourceX: Int,
+            val sourceY: Int,
+            val sourceWidth: Int,
+            val sourceHeight: Int,
+            val rotation: Float,
+        )
+        val normalGroups = LinkedHashMap<NormalGroupKey, Pair<AtlasPlacement, MutableList<io.github.psd2live.document.scene.ArtMeshNode>>>()
+        val solidGroups = LinkedHashMap<Int, Pair<AtlasPlacement, MutableList<io.github.psd2live.document.scene.ArtMeshNode>>>()
+        val emptyMeshes = ArrayList<Pair<AtlasPlacement, io.github.psd2live.document.scene.ArtMeshNode>>()
+        val layerOrder = packed.placementByLayerId.keys.withIndex().associate { it.value to it.index }
+        val orderedMeshes = scene.meshes.sortedBy { layerOrder[it.layerId ?: it.id] ?: Int.MAX_VALUE }
+        for (mesh in orderedMeshes) {
+            val p = mesh.layerId?.let(packed.placementByLayerId::get) ?: packed.placementByLayerId[mesh.id] ?: continue
+            val asset = assets.asset(mesh.assetId)
+            if (p.collapsed) {
+                val rgba = asset?.raster?.let { r ->
+                    var found = 0
+                    var o = 0
+                    while (o + 3 < r.rgba.size) {
+                        val a = r.rgba[o + 3].toInt() and 0xFF
+                        if (a > 0) {
+                            found = ((r.rgba[o].toInt() and 0xFF) shl 24) or
+                                ((r.rgba[o + 1].toInt() and 0xFF) shl 16) or
+                                ((r.rgba[o + 2].toInt() and 0xFF) shl 8) or a
+                            break
+                        }
+                        o += 4
+                    }
+                    found
+                } ?: 0
+                if ((rgba and 0xFF) == 0) {
+                    emptyMeshes += p to mesh
+                } else {
+                    solidGroups.getOrPut(rgba) { p to ArrayList() }.second += mesh
+                }
+            } else if (asset != null) {
+                val sw = if (p.sourceWidth > 0) p.sourceWidth else asset.raster.width
+                val sh = if (p.sourceHeight > 0) p.sourceHeight else asset.raster.height
+                val key = NormalGroupKey(mesh.assetId, p.page, p.x, p.y, p.width, p.height, p.sourceX, p.sourceY, sw, sh, p.rotation)
+                normalGroups.getOrPut(key) { p to ArrayList() }.second += mesh
+            }
+        }
+        val orderedEntries = ArrayList<Pair<Int, io.github.psd2live.document.atlas.AtlasIslandPlacement>>()
+        fun minOrder(meshes: List<io.github.psd2live.document.scene.ArtMeshNode>): Int =
+            meshes.minOfOrNull { layerOrder[it.layerId ?: it.id] ?: Int.MAX_VALUE } ?: Int.MAX_VALUE
+        if (emptyMeshes.isNotEmpty()) {
+            val p = emptyMeshes.first().first
+            val meshes = emptyMeshes.map { it.second }
+            orderedEntries += minOrder(meshes) to io.github.psd2live.document.atlas.AtlasIslandPlacement(
+                islandId = "collapsed:empty",
+                assetId = io.github.psd2live.document.asset.AssetId("collapsed:empty"),
+                meshIds = meshes.map { it.id },
+                page = p.page, x = p.x, y = p.y, width = p.width, height = p.height,
+                sourceX = 0, sourceY = 0, sourceWidth = 1, sourceHeight = 1,
+                scaleX = 1f, scaleY = 1f, rotationDeg = 0f,
+                kind = io.github.psd2live.document.atlas.AtlasIslandKind.EMPTY_COLLAPSED,
+                shaped = false,
+            )
+        }
+        for ((rgba, entry) in solidGroups) {
+            val (p, meshes) = entry
+            val id = "collapsed:solid:%08x".format(rgba)
+            orderedEntries += minOrder(meshes) to io.github.psd2live.document.atlas.AtlasIslandPlacement(
+                islandId = id,
+                assetId = meshes.first().assetId,
+                meshIds = meshes.map { it.id },
+                page = p.page, x = p.x, y = p.y, width = p.width, height = p.height,
+                sourceX = 0, sourceY = 0, sourceWidth = p.width, sourceHeight = p.height,
+                scaleX = 1f, scaleY = 1f, rotationDeg = 0f,
+                kind = io.github.psd2live.document.atlas.AtlasIslandKind.SOLID_COLLAPSED,
+                collapsedRgba = rgba,
+                shaped = true,
+            )
+        }
+        for ((key, entry) in normalGroups) {
+            val (p, meshes) = entry
+            val meshIds = meshes.map { it.id }
+            val id = if (meshIds.size == 1) meshIds.single() else "asset:${key.assetId.raw}:${meshIds.min()}"
+            orderedEntries += minOrder(meshes) to io.github.psd2live.document.atlas.AtlasIslandPlacement(
+                islandId = id,
+                assetId = key.assetId,
+                meshIds = meshIds,
+                page = p.page, x = p.x, y = p.y, width = p.width, height = p.height,
+                sourceX = key.sourceX, sourceY = key.sourceY, sourceWidth = key.sourceWidth, sourceHeight = key.sourceHeight,
+                scaleX = p.scaleX, scaleY = p.scaleY, rotationDeg = p.rotation,
+                rotatedOffsetX = p.rotatedOffsetX, rotatedOffsetY = p.rotatedOffsetY,
+                kind = io.github.psd2live.document.atlas.AtlasIslandKind.NORMAL,
+                shaped = false,
+            )
+        }
+        orderedEntries.sortedBy { it.first }.forEach { (_, placement) ->
+            placements[placement.islandId] = placement
+        }
+        if (placements.isEmpty()) return baseAtlas
+        val effectiveConfig = baseAtlas.config.copy(
+            pageSize = packed.pages.first().width.coerceIn(
+                io.github.psd2live.document.atlas.AtlasPackConfig.MIN_PAGE_SIZE,
+                io.github.psd2live.document.atlas.AtlasPackConfig.MAX_PAGE_SIZE,
+            ),
+        )
+        val plan = io.github.psd2live.document.atlas.AtlasLayoutPlan(
+            mode = io.github.psd2live.document.atlas.AtlasMode.MANUAL,
+            config = effectiveConfig,
+            fit = packed.fit,
+            pages = pages,
+            placements = placements,
+            notices = packed.notices,
+        )
+        return baseAtlas.copy(mode = io.github.psd2live.document.atlas.AtlasMode.MANUAL, config = effectiveConfig, plan = plan)
     }
 
     /**
@@ -224,7 +379,14 @@ internal object WorkspaceModifierConversion {
 
         work.progress(.6f, "Verifying frozen rig")
         val pipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
-        val verified = pipeline.buildPreview(finished.source, finished.config(), ProgressListener { _, _ -> work.checkpoint() })
+        val verified = pipeline.buildPreview(
+            source = finished.source,
+            config = finished.config(),
+            progress = ProgressListener { _, _ -> work.checkpoint() },
+            scene = finished.scene,
+            assets = finished.assets,
+            atlasState = finished.atlas,
+        )
         val previous = meaningful(RigIrCompiler.compile(model, tileArt = true, simulations = true))
         val next = meaningful(RigIrCompiler.compile(verified, tileArt = true, simulations = true))
         val diff = if (previous == next) null else mismatch(previous, next)
@@ -241,29 +403,17 @@ internal object WorkspaceModifierConversion {
 
     internal fun capture(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
         val config = model.config
-        val ordinaryOnly = config.meshOnly || config.rigEdits.importedCmo3 != null
-        val checkpointedLegacy = !ordinaryOnly && document.rigEdits.checkpointIndex >= 0
+        val ordinaryOnly = config.meshOnly || document.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL
         val stack = when {
             ordinaryOnly -> dynamics(model, RigModifierStack(meshOnlyExport = config.meshOnly)).withSkeleton(config.rigEdits.skeleton)
-            checkpointedLegacy -> addPresetPhysicsAndMotions(model, dynamics(model, RigModifierStack(meshOnlyExport = config.meshOnly)))
             else -> {
                 val baseStack = dynamics(model, bindings(model, includeSeeThrough = false)).withSkeleton(config.rigEdits.skeleton)
                 appendSeeThrough(model, baseStack)
             }
         }
-        val journal = document.rigEdits.authoringJournal
-        val candidateJournal = if (ordinaryOnly && config.rigEdits.importedCmo3 == null) {
-            val binding = model.sources.bindingKey ?: PSD2LivePipeline().bindingKey(document.source, config)
-            journal + RigCheckpoint.encode(model.authored, binding)
-        } else journal
-        val generatedArt = stack.instances.any { instance -> instance.outputAliases.any { (name, id) ->
-            name.startsWith("mouth-art:") && id in model.atlas.placementByLayerId
-        } }
-        val settings = if (generatedArt) AtlasArrangementCodec.with(document.settings, AtlasLayout.frozen(model.atlas)) else document.settings
-        return document.copy(settings = settings, rigEdits = document.rigEdits.copy(
+        return document.copy(rigEdits = document.rigEdits.copy(
             modifierStack = stack.toJson(),
-            authoringJournal = candidateJournal,
-            skeleton = if (checkpointedLegacy) null else document.rigEdits.skeleton,
+            skeleton = document.rigEdits.skeleton,
             swingEdits = emptyList(),
             simEdits = emptyList(),
             interiorEffects = emptyList(),
@@ -346,7 +496,7 @@ internal object WorkspaceModifierConversion {
         val authored = model.authored.rig.puppet
         val warpIds = authored.deformers.filterIsInstance<io.github.psd2live.rig.model.Deformer.Warp>().mapTo(HashSet()) { it.id.raw }
         var next = stack
-        for (node in DocumentGenerators.graph(overlay, primitives = model.primitiveSkins).order) {
+        for (node in DocumentGenerators.graph(overlay).order) {
             val swing = swings[node.id]
             val simulation = simulations[node.id]
             when {
@@ -391,8 +541,8 @@ internal object WorkspaceModifierConversion {
         val nativePhysics = PhysicsCatalog.active(model)
         val skeleton = config.rigEdits.skeleton?.takeIf { it.enabled }
         // Scaffold captures the neutral hierarchy before anatomical binding replaces its limb carriers.
-        val neutral = if (skeleton == null) model.baseRig else PSD2LivePipeline().generatedBaseOf(
-            model.analysis.source, config.copy(rigEdits = config.rigEdits.copy(skeleton = null))).first
+        val neutral = if (skeleton == null) model.baseRig else PSD2LivePipeline().buildPreview(
+            model.analysis.source, config.copy(rigEdits = config.rigEdits.copy(skeleton = null))).baseRig
         val hierarchyAliases = neutral.puppet.deformers.filter { it.id.raw !in chainWarps }
             .associate { "shared/deformer:${it.id.raw}" to it.id.raw } +
             chains.associate { "shared/deformer:${it.warp.raw}" to it.native.warpId } +
@@ -408,7 +558,7 @@ internal object WorkspaceModifierConversion {
             if (config.featureDisplacementEnabled) put("featureDisplacement", true)
             if (config.hairSimulationFront) put("frontHairSway", false)
             if (config.hairSimulationBack) put("backHairSway", false)
-            val corrections = io.github.psd2live.document.WorkspaceSettingsCodec.encodeRecipe(config.recipe)
+            val corrections = io.github.psd2live.document.settings.WorkspaceSettingsCodec.encodeRecipe(config.recipe)
                 .filterKeys { it in setOf("moves", "eyeParts") }
             if (corrections.isNotEmpty()) put("corrections", JsonObject(corrections))
         }, hierarchyAliases)

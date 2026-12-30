@@ -1,7 +1,7 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.document.HistoryCompactionSettings
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.HistoryCompactionSettings
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject

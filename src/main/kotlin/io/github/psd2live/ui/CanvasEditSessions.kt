@@ -1,7 +1,7 @@
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset
-import io.github.psd2live.core.Cmo3ModelImport
+import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.core.SplitBezierAnchor
 import io.github.psd2live.core.SplitCutCurve
 import io.github.psd2live.core.SplitMeshRebuildMode

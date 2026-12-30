@@ -1,37 +1,48 @@
 package io.github.psd2live.project
 
-import io.github.psd2live.document.*
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.document.LayerType
 import io.github.psd2live.document.PartRole
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
-import kotlinx.serialization.json.*
-import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.rig.model.Parameter
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
-/** A measured candidate remains separate from the editable material library until preview or adoption. */
+/** A measured candidate remains separate from the authoritative [io.github.psd2live.document.asset.AssetPool] until preview or adoption. */
 data class HdLayerCandidate(val svg: String, val source: String, val density: Float, val track: String = "pure_vector")
 
 /**
- * The document's Layout state: what the material library holds, which source layers come from which material, the
- * user's own layer tags, and where generation stands. Every part is empty in a document written before Layout, which
- * then reads and hashes exactly as it did ([isEmpty]).
+ * The document's Layout state: user tags, generation staging, reference overlays/pins, drawing kit, and HD diagnostics.
+ *
+ * Image assets and layer-to-asset bindings no longer live here: all pixel/vector assets are owned exclusively by
+ * [WorkspaceDocument.assets] (`AssetPool`) and referenced directly on each [io.github.psd2live.document.asset.SceneLayerRecord].
  */
 data class WorkspaceLayout(
 	/** The user's own tags per source layer: words outside the generator vocabulary ([io.github.psd2live.core.LayerTags]). */
 	val layerTags: Map<String, Set<String>> = emptyMap(),
-	/** The material each placed source layer shows, by layer ID. */
-	val layerMaterials: Map<String, String> = emptyMap(),
 	val generation: WorkspaceGeneration = WorkspaceGeneration.Generated,
-	val materials: MaterialLibrary = MaterialLibrary.Empty,
 	/** The images laid over or under the canvas to place layers against, in drawing order; never layers, so never generated or exported. */
 	val references: List<LayoutReference> = emptyList(),
 	/** What every vector drawing shares: colour tokens, class rules and definitions ([DrawingKit]). */
 	val drawingKit: DrawingKit? = null,
 	/**
 	 * Source layers kept as reference, by layer ID: they stay in the stack and on the canvas, but the generators never
-	 * read them, so the rig and every export leave them out. Only layers the generator has not read become reference.
+	 * read them, so the rig and every export leave them out.
 	 */
 	val referenceLayerIds: Set<String> = emptySet(),
 	/**
@@ -39,30 +50,20 @@ data class WorkspaceLayout(
 	 * pinned parameter sits at its value ([ReferencePins]); an unpinned one shows at every pose.
 	 */
 	val referencePins: Map<String, List<PinPoint>> = emptyMap(),
-	/** Last HD decision per layer, including raster fallbacks that never created a vector material. */
+	/** Last HD decision per layer, including raster fallbacks that never created a vector asset. */
 	val hdReports: Map<String, JsonObject> = emptyMap(),
 	val hdCandidates: Map<String, HdLayerCandidate> = emptyMap(),
 ) {
 	val isEmpty: Boolean get() = this == Empty
-
-	fun hdRasterRecipe(item: MaterialItem): HdLayerCandidate? {
-		if (item.kind != MaterialKind.BITMAP || item.hdOriginal == null) return null
-		return layerMaterials.entries.firstNotNullOfOrNull { (layerId, materialId) ->
-			if (materialId == item.id) hdCandidates[layerId] else null
-		}
-	}
-
-	fun canSetResolution(item: MaterialItem): Boolean = item.kind == MaterialKind.VECTOR || hdRasterRecipe(item) != null
 
 	/** The first reference image: the one the reference queries and renders compare against. */
 	val reference: LayoutReference? get() = references.firstOrNull()
 
 	fun reference(id: String): LayoutReference? = references.firstOrNull { it.id == id }
 
-	/** [layerTags] and [layerMaterials] without layers no longer in [layerIds]. */
+	/** [layerTags] and per-layer metadata without layers no longer in [layerIds]. */
 	fun retaining(layerIds: Set<String>): WorkspaceLayout = copy(
 		layerTags = layerTags.filterKeys { it in layerIds },
-		layerMaterials = layerMaterials.filterKeys { it in layerIds },
 		generation = generation.retaining(layerIds),
 		hdReports = hdReports.filterKeys { it in layerIds },
 		hdCandidates = hdCandidates.filterKeys { it in layerIds },
@@ -146,7 +147,7 @@ object ReferencePins {
 }
 
 /**
- * A reference image: material [materialId] shown over [rect] on the canvas, turned [rotation] degrees clockwise about
+ * A reference image: asset [materialId] shown over [rect] on the canvas, turned [rotation] degrees clockwise about
  * its centre, at [opacity], over the model or [under] it, to place and compare layers against. A [locked] one cannot
  * be moved on the canvas. It is view data in the document - saved and undone with it - but no layer: the other kind
  * of reference, a reference layer ([WorkspaceLayout.referenceLayerIds]), sits in the layer stack instead.
@@ -194,86 +195,18 @@ data class DrawingKit(val colors: Map<String, String> = emptyMap(), val styles: 
 	}
 }
 
-enum class MaterialKind { BITMAP, VECTOR }
-
 /**
- * A folder of the material library. A null [parentId] puts it at the top. [origin] names the file it was read from
- * (a PSD or CMO3, whose layers it holds); empty for a folder made in the library or read from a directory.
- */
-data class MaterialFolder(val id: String, val name: String, val parentId: String?, val tags: Set<String> = emptySet(), val origin: String = "")
-
-/**
- * One material: a raster, or a vector drawing with the raster it is rendered to at its texture resolution
- * ([raster]'s size). [placement] is the canvas rectangle its source gave it (a PSD layer's position), used as its
- * default placement, on a [placementWidth] x [placementHeight] canvas (the PSD's; 0 when unknown); [origin] names
- * where it was imported from.
- */
-data class MaterialItem(
-	val id: String,
-	val name: String,
-	val folderId: String?,
-	val kind: MaterialKind,
-	val raster: LayerRaster,
-	val placement: LayerCanvasRect? = null,
-	val svg: String? = null,
-	val tags: Set<String> = emptySet(),
-	val origin: String = "",
-	val opacity: Float = 1f,
-	val visible: Boolean = true,
-	val placementWidth: Int = 0,
-	val placementHeight: Int = 0,
-	/** Placed as a reference layer unless the placement says otherwise ([WorkspaceLayout.referenceLayerIds]). */
-	val reference: Boolean = false,
-	/** Immutable original pixels of an HD drawing. Stored as a content-addressed raster in project archives. */
-	val hdOriginal: LayerRaster? = null,
-	val hdOriginalMaterial: String? = null,
-) {
-	init {
-		require(kind != MaterialKind.VECTOR || svg != null) { "A vector material keeps its drawing" }
-		require(raster.width > 0 && raster.height > 0) { "A material raster cannot be empty" }
-	}
-}
-
-/** The material library: folders and items, each list in display order. */
-data class MaterialLibrary(val folders: List<MaterialFolder> = emptyList(), val items: List<MaterialItem> = emptyList()) {
-	private val folderById by lazy { folders.associateBy { it.id } }
-	private val itemById by lazy { items.associateBy { it.id } }
-
-	fun folder(id: String): MaterialFolder? = folderById[id]
-	fun item(id: String): MaterialItem? = itemById[id]
-
-	/** [folderId] and the folders above it, nearest first. */
-	fun ancestry(folderId: String?): List<MaterialFolder> = generateSequence(folderId?.let(::folder)) { it.parentId?.let(::folder) }.toList()
-
-	/** [folderId] and every folder below it. */
-	fun subtree(folderId: String): Set<String> {
-		val children = folders.groupBy { it.parentId }
-		val out = LinkedHashSet<String>()
-		fun visit(id: String) { if (out.add(id)) children[id]?.forEach { visit(it.id) } }
-		visit(folderId)
-		return out
-	}
-
-	/** The folder path of [folderId] as names, top first. */
-	fun path(folderId: String?): List<String> = ancestry(folderId).reversed().map { it.name }
-
-	companion object {
-		val Empty = MaterialLibrary()
-	}
-}
-
-/**
- * JSON form of [WorkspaceLayout], under two top-level snapshot keys: [LAYOUT] (tags, material links, generation)
- * and [MATERIALS] (the library). Each is written only when not empty. Rasters are written as references
- * ([rasterRef]) and read back through [rasterOf].
+ * JSON form of [WorkspaceLayout], under top-level snapshot key [LAYOUT]. Written only when not empty.
+ * Image assets are stored exclusively via [AssetPoolCodec] under `assets`.
  */
 internal object WorkspaceLayoutCodec {
+	const val LAYOUT = "layout"
+
 	private fun encodeReference(reference: LayoutReference) = buildJsonObject {
 		put("materialId", reference.materialId)
 		putJsonArray("rect") { reference.rect.let { listOf(it.left, it.top, it.width, it.height) }.forEach { add(JsonPrimitive(it)) } }
 		put("opacity", reference.opacity)
 		if (!reference.visible) put("visible", false)
-		// Written only when not the default, so a document from before these fields reads and writes as it was.
 		if (reference.id != LayoutReference.FIRST_ID) put("id", reference.id)
 		if (reference.rotation != 0f) put("rotation", reference.rotation)
 		if (reference.locked) put("locked", true)
@@ -283,25 +216,25 @@ internal object WorkspaceLayoutCodec {
 
 	private fun decodeReference(value: JsonObject): LayoutReference {
 		val rect = value.getValue("rect").jsonArray.map { it.jsonPrimitive.float }
-		return LayoutReference(value.getValue("materialId").jsonPrimitive.content, LayerCanvasRect(rect[0], rect[1], rect[2], rect[3]),
-			value["opacity"]?.jsonPrimitive?.float ?: 0.5f, value["visible"]?.jsonPrimitive?.boolean ?: true,
-			value["id"]?.jsonPrimitive?.content ?: LayoutReference.FIRST_ID, value["rotation"]?.jsonPrimitive?.float ?: 0f,
-			value["locked"]?.jsonPrimitive?.boolean ?: false, value["under"]?.jsonPrimitive?.boolean ?: false,
-			value["pins"]?.let(ReferencePins::decode).orEmpty())
+		val assetRef = value["assetId"]?.jsonPrimitive?.contentOrNull ?: value.getValue("materialId").jsonPrimitive.content
+		return LayoutReference(
+			materialId = assetRef,
+			rect = LayerCanvasRect(rect[0], rect[1], rect[2], rect[3]),
+			opacity = value["opacity"]?.jsonPrimitive?.float ?: 0.5f,
+			visible = value["visible"]?.jsonPrimitive?.boolean ?: true,
+			id = value["id"]?.jsonPrimitive?.content ?: LayoutReference.FIRST_ID,
+			rotation = value["rotation"]?.jsonPrimitive?.float ?: 0f,
+			locked = value["locked"]?.jsonPrimitive?.boolean ?: false,
+			under = value["under"]?.jsonPrimitive?.boolean ?: false,
+			pins = value["pins"]?.let(ReferencePins::decode).orEmpty(),
+		)
 	}
 
-	const val LAYOUT = "layout"
-	const val MATERIALS = "materials"
-
 	fun encodeLayout(layout: WorkspaceLayout): JsonObject? {
-		if (layout.layerTags.isEmpty() && layout.layerMaterials.isEmpty() && layout.generation == WorkspaceGeneration.Generated && layout.references.isEmpty() && layout.drawingKit == null &&
-			layout.referenceLayerIds.isEmpty() && layout.referencePins.isEmpty() && layout.hdReports.isEmpty() && layout.hdCandidates.isEmpty()) return null
+		if (layout.isEmpty) return null
 		return buildJsonObject {
 			if (layout.layerTags.isNotEmpty()) putJsonObject("layerTags") {
 				layout.layerTags.toSortedMap().forEach { (id, tags) -> putJsonArray(id) { tags.sorted().forEach { add(JsonPrimitive(it)) } } }
-			}
-			if (layout.layerMaterials.isNotEmpty()) putJsonObject("layerMaterials") {
-				layout.layerMaterials.toSortedMap().forEach { (id, material) -> put(id, material) }
 			}
 			if (layout.hdReports.isNotEmpty()) put("hdReports", JsonObject(layout.hdReports.toSortedMap()))
 			if (layout.hdCandidates.isNotEmpty()) putJsonObject("hdCandidates") {
@@ -319,7 +252,6 @@ internal object WorkspaceLayoutCodec {
 				}
 				if (generation.refreshLayerIds.isNotEmpty()) putJsonArray("refreshLayerIds") { generation.refreshLayerIds.sorted().forEach { add(JsonPrimitive(it)) } }
 			}
-			// One reference image keeps the single object documents had before there could be several.
 			layout.references.singleOrNull()?.let { put("reference", encodeReference(it)) }
 			if (layout.references.size > 1) putJsonArray("references") { layout.references.forEach { add(encodeReference(it)) } }
 			layout.drawingKit?.let { kit -> putJsonObject("drawingKit") {
@@ -334,45 +266,10 @@ internal object WorkspaceLayoutCodec {
 		}
 	}
 
-	fun encodeMaterials(library: MaterialLibrary, rasterRef: (LayerRaster) -> String): JsonObject? {
-		if (library.folders.isEmpty() && library.items.isEmpty()) return null
-		return buildJsonObject {
-			putJsonArray("folders") {
-				library.folders.forEach { folder -> addJsonObject {
-					put("id", folder.id); put("name", folder.name)
-					folder.parentId?.let { put("parentId", it) }
-					if (folder.tags.isNotEmpty()) putJsonArray("tags") { folder.tags.sorted().forEach { add(JsonPrimitive(it)) } }
-					if (folder.origin.isNotEmpty()) put("origin", folder.origin)
-				} }
-			}
-			putJsonArray("items") {
-				library.items.forEach { item -> addJsonObject {
-					put("id", item.id); put("name", item.name)
-					item.folderId?.let { put("folderId", it) }
-					put("kind", item.kind.name)
-					put("rasterWidth", item.raster.width); put("rasterHeight", item.raster.height)
-					put("rgbaBlob", rasterRef(item.raster))
-					item.hdOriginal?.let { original -> putJsonObject("hdOriginal") {
-						put("rgbaBlob", rasterRef(original)); put("rasterWidth", original.width); put("rasterHeight", original.height)
-						item.hdOriginalMaterial?.let { put("material", it) }
-					} }
-					item.placement?.let { rect -> putJsonArray("placement") { listOf(rect.left, rect.top, rect.width, rect.height).forEach { add(JsonPrimitive(it)) } } }
-					if (item.placementWidth > 0 && item.placementHeight > 0) putJsonArray("placementCanvas") { add(JsonPrimitive(item.placementWidth)); add(JsonPrimitive(item.placementHeight)) }
-					item.svg?.let { put("svg", it) }
-					if (item.tags.isNotEmpty()) putJsonArray("tags") { item.tags.sorted().forEach { add(JsonPrimitive(it)) } }
-					if (item.origin.isNotEmpty()) put("origin", item.origin)
-					if (item.opacity != 1f) put("opacity", item.opacity)
-					if (!item.visible) put("visible", false)
-					if (item.reference) put("reference", true)
-				} }
-			}
-		}
-	}
-
-	fun decode(layout: JsonObject?, materials: JsonObject?, rasterOf: (hash: String, width: Int, height: Int) -> ByteArray): WorkspaceLayout {
-		if (layout == null && materials == null) return WorkspaceLayout.Empty
+	fun decode(layout: JsonObject?): WorkspaceLayout {
+		if (layout == null) return WorkspaceLayout.Empty
 		fun strings(value: JsonElement?) = value?.jsonArray?.mapTo(LinkedHashSet()) { it.jsonPrimitive.content }.orEmpty()
-		val generation = layout?.get("generation")?.jsonObject?.let { value ->
+		val generation = layout["generation"]?.jsonObject?.let { value ->
 			WorkspaceGeneration(
 				generated = value.getValue("generated").jsonPrimitive.boolean,
 				pendingLayerIds = strings(value["pendingLayerIds"]),
@@ -380,75 +277,24 @@ internal object WorkspaceLayoutCodec {
 				refreshLayerIds = strings(value["refreshLayerIds"]),
 			)
 		} ?: WorkspaceGeneration.Generated
-		val library = materials?.let { value ->
-			MaterialLibrary(
-				folders = value["folders"]?.jsonArray.orEmpty().map { element ->
-					val folder = element.jsonObject
-					MaterialFolder(folder.getValue("id").jsonPrimitive.content, folder.getValue("name").jsonPrimitive.content,
-						folder["parentId"]?.jsonPrimitive?.contentOrNull, strings(folder["tags"]), folder["origin"]?.jsonPrimitive?.content.orEmpty())
-				},
-				items = value["items"]?.jsonArray.orEmpty().map { element ->
-					val item = element.jsonObject
-					val width = item.getValue("rasterWidth").jsonPrimitive.int
-					val height = item.getValue("rasterHeight").jsonPrimitive.int
-					MaterialItem(
-						id = item.getValue("id").jsonPrimitive.content,
-						name = item.getValue("name").jsonPrimitive.content,
-						folderId = item["folderId"]?.jsonPrimitive?.contentOrNull,
-						kind = MaterialKind.valueOf(item.getValue("kind").jsonPrimitive.content),
-						raster = LayerRaster(width, height, rasterOf(item.getValue("rgbaBlob").jsonPrimitive.content, width, height)),
-						placement = item["placement"]?.jsonArray?.map { it.jsonPrimitive.float }?.let { LayerCanvasRect(it[0], it[1], it[2], it[3]) },
-						svg = item["svg"]?.jsonPrimitive?.contentOrNull,
-						tags = strings(item["tags"]),
-						origin = item["origin"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-						opacity = item["opacity"]?.jsonPrimitive?.float ?: 1f,
-						visible = item["visible"]?.jsonPrimitive?.boolean ?: true,
-						placementWidth = item["placementCanvas"]?.jsonArray?.get(0)?.jsonPrimitive?.int ?: 0,
-						placementHeight = item["placementCanvas"]?.jsonArray?.get(1)?.jsonPrimitive?.int ?: 0,
-						reference = item["reference"]?.jsonPrimitive?.boolean ?: false,
-						hdOriginal = item["hdOriginal"]?.jsonObject?.let { original ->
-							val w = original.getValue("rasterWidth").jsonPrimitive.int
-							val h = original.getValue("rasterHeight").jsonPrimitive.int
-							LayerRaster(w, h, rasterOf(original.getValue("rgbaBlob").jsonPrimitive.content, w, h))
-						},
-						hdOriginalMaterial = item["hdOriginal"]?.jsonObject?.get("material")?.jsonPrimitive?.content,
-					)
-				},
-			)
-		} ?: MaterialLibrary.Empty
 		return WorkspaceLayout(
-			layerTags = layout?.get("layerTags")?.jsonObject?.mapValues { strings(it.value) }.orEmpty(),
-			layerMaterials = layout?.get("layerMaterials")?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty(),
+			layerTags = layout["layerTags"]?.jsonObject?.mapValues { strings(it.value) }.orEmpty(),
 			generation = generation,
-			materials = library,
-			references = layout?.get("references")?.jsonArray?.map { decodeReference(it.jsonObject) }
-				?: listOfNotNull(layout?.get("reference")?.jsonObject?.let(::decodeReference)),
-			drawingKit = layout?.get("drawingKit")?.jsonObject?.let { value ->
+			references = layout["references"]?.jsonArray?.map { decodeReference(it.jsonObject) }
+				?: listOfNotNull(layout["reference"]?.jsonObject?.let(::decodeReference)),
+			drawingKit = layout["drawingKit"]?.jsonObject?.let { value ->
 				DrawingKit(value["colors"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty(),
 					value["styles"]?.jsonPrimitive?.content.orEmpty(), value["defs"]?.jsonPrimitive?.content.orEmpty())
 			},
-			referenceLayerIds = strings(layout?.get("referenceLayerIds")),
-			hdReports = layout?.get("hdReports")?.jsonObject?.mapValues { it.value.jsonObject }.orEmpty(),
-			hdCandidates = layout?.get("hdCandidates")?.jsonObject?.mapValues { (_, item) ->
+			referenceLayerIds = strings(layout["referenceLayerIds"]),
+			hdReports = layout["hdReports"]?.jsonObject?.mapValues { it.value.jsonObject }.orEmpty(),
+			hdCandidates = layout["hdCandidates"]?.jsonObject?.mapValues { (_, item) ->
 				val value = item.jsonObject
 				HdLayerCandidate(value.getValue("svg").jsonPrimitive.content, value.getValue("source").jsonPrimitive.content,
 					value.getValue("density").jsonPrimitive.float, value["track"]?.jsonPrimitive?.content ?: "pure_vector")
 			}.orEmpty(),
-			referencePins = layout?.get("referencePins")?.jsonObject?.mapValues { ReferencePins.decode(it.value) }?.filterValues { it.isNotEmpty() }.orEmpty(),
+			referencePins = layout["referencePins"]?.jsonObject?.mapValues { ReferencePins.decode(it.value) }?.filterValues { it.isNotEmpty() }.orEmpty(),
 		)
-	}
-
-	/** The rasters [materials] names, as `(hash, width, height)`, for loading them ahead of decoding. */
-	fun rasterRefs(materials: JsonObject?): List<Triple<String, Int, Int>> = buildList {
-		for (element in materials?.get("items")?.jsonArray.orEmpty()) {
-			val item = element as? JsonObject ?: continue
-			for (raster in listOfNotNull(item, item["hdOriginal"] as? JsonObject)) {
-				val hash = raster["rgbaBlob"]?.jsonPrimitive?.contentOrNull ?: continue
-				val w = raster["rasterWidth"]?.jsonPrimitive?.intOrNull ?: continue
-				val h = raster["rasterHeight"]?.jsonPrimitive?.intOrNull ?: continue
-				add(Triple(hash, w, h))
-			}
-		}
 	}
 
 	fun encodeClassification(value: LayerClassificationOverride) = buildJsonObject {
@@ -463,9 +309,7 @@ internal object WorkspaceLayoutCodec {
 		value.getValue("switchId").jsonPrimitive.int,
 		value["part"]?.jsonPrimitive?.contentOrNull?.let { name -> PartRole.entries.firstOrNull { it.name == name } })
 
-	/** The text a revision identity hashes for [layout]: its two JSON parts, with rasters as their digests. Empty for an empty layout. */
-	fun canonical(layout: WorkspaceLayout): String = buildString {
-		encodeLayout(layout)?.let { append("|layout:").append(it) }
-		encodeMaterials(layout.materials) { WorkspaceRevisions.rasterDigest(it.rgba) }?.let { append("|materials:").append(it) }
-	}
+	/** The text a revision identity hashes for [layout]. Empty for an empty layout. */
+	fun canonical(layout: WorkspaceLayout): String =
+		encodeLayout(layout)?.let { "|layout:$it" }.orEmpty()
 }

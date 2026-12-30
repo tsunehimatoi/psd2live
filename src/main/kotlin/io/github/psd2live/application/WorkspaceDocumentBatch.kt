@@ -48,7 +48,7 @@ internal data class WorkspaceBatchStepResult(
 
 /**
  * Resolves `$alias.id`, `$alias.target`, `$steps[i].id`, and `$steps[i].target` references inside a batch member's
- * request during candidate preparation. Resolved literal IDs are what enter `authoringJournal`, preserving
+ * request during candidate preparation. Resolved literal IDs are applied directly to `SceneState`, preserving
  * Rebuild + Replay determinism.
  */
 internal object WorkspaceBatchVariables {
@@ -201,6 +201,19 @@ internal suspend fun startDocumentBatch(port: WorkspaceDocumentPort, statePort: 
             previousState = state,
         )
         withContext(execution) {
+            if (operation == "workspace_apply_edits") {
+                edits.forEachIndexed { index, edit ->
+                    if (edit.operation == WorkspaceMaterialPixels.REPLACE_IMAGE && "path" in edit.request) {
+                        throw WorkspaceBatchEditException(
+                            index,
+                            edit.operation,
+                            IllegalArgumentException("Use a single material_replace_image operation for file paths; batches accept png_base64"),
+                            alias = edit.alias,
+                            field = "path",
+                        )
+                    }
+                }
+            }
             if (dryRun) {
                 WorkspaceOperationOutput(port.dryRunDocumentEdits(state, edits))
             } else {

@@ -6,8 +6,13 @@ import io.github.psd2live.algorithms.binding.ScaffoldMesh
 import io.github.psd2live.algorithms.binding.ScaffoldMeshContext
 import io.github.psd2live.core.*
 import io.github.psd2live.core.recipe.*
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import kotlinx.serialization.json.*
+import io.github.psd2live.document.settings.BaseChoice
+import io.github.psd2live.document.settings.ModuleChoice
+import io.github.psd2live.document.settings.RigModule
+import io.github.psd2live.document.settings.RigModules
+import io.github.psd2live.document.settings.RigRecipe
 
 /** Source fitting and raw vertex measurements shared by fitted-mouth add-ons. */
 internal object RigFittedMouthModuleSource {
@@ -75,7 +80,7 @@ internal object RigFittedMouthModuleSource {
         }
         val stages = RigBuilder.stagesOf(source.meshCache)
         val vertices = if (stages == null) captureVertices() else {
-            val seeds = RigMeshSeed.layers(meshConfig.rigEdits)
+            val seeds = emptyMap<String, Any>()
             val layerKeys = distinctLayers.map { layer ->
                 val id = layer.source.id.raw
                 listOf(
@@ -96,7 +101,7 @@ internal object RigFittedMouthModuleSource {
                 listOf(
                     layerKeys,
                     meshConfig.meshTrace,
-                    source.atlas.pages.map { it.image.width to it.image.height },
+                    source.atlas.pages.map { it.width to it.height },
                 ),
                 captureVertices,
             )

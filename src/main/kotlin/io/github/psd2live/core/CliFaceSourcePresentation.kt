@@ -59,7 +59,7 @@ internal object CliFaceSourcePresentation {
     }
 
     fun bindUvs(beforePacking: RigPreviewModel, packed: RigPreviewModel, config: PipelineConfig): RigPreviewModel {
-        val analysis = RigGenerationSource.analyze(packed.analysis.source, config)
+        val analysis = CharacterAnalyzer.analyze(packed.analysis.source, config)
         val layers = analysis.layers.filter {
             it.semantic.tag in setOf(SemanticTag.EYEBROW, SemanticTag.IRIDES, SemanticTag.NOSE)
         }.mapTo(hashSetOf()) { it.source.id.raw }

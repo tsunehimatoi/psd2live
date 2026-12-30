@@ -10,23 +10,23 @@ import io.github.psd2live.rig.model.PuppetModel
 
 /** Adapts a transient raw PSD result to its public export layout. */
 internal object CliPresetPresentation {
-    fun apply(preview: RigPreviewModel, source: RigGenerationSource.Analyses, moduleIds: List<ParameterId>,
+    fun apply(preview: RigPreviewModel, source: PipelineAnalysis, moduleIds: List<ParameterId>,
               config: PipelineConfig): RigPreviewModel {
         // Use the source packing order with the pixels produced by the evaluated plugins.
-        val sourceOrder = source.textures.layers.mapIndexed { index, layer -> layer.source.id.raw to index }.toMap()
+        val sourceOrder = source.layers.mapIndexed { index, layer -> layer.source.id.raw to index }.toMap()
         val exportArt = preview.analysis.copy(layers = preview.analysis.layers.sortedBy {
             sourceOrder[it.source.id.raw] ?: Int.MAX_VALUE
         })
-        val atlas = AtlasLayout.pack(exportArt.layers, config)
-        val rig = requireNotNull(RigLayerDeletion.rebind(preview.rig, preview.analysis, preview.atlas, exportArt, atlas)) {
-            "Raw PSD export cannot bind every generated mesh to its source tile"
-        }
+        val atlas = io.github.psd2live.core.atlas.AtlasEngine.packClassifiedLayers(exportArt.layers, config.atlas.config)
+        val bound = UvBinding.bind(preview.rig.puppet, exportArt, atlas)
+        val pages = bound.puppet.drawables.associate { d -> d.id.raw to d.texturePage }
+        val rig = preview.rig.copy(puppet = bound.puppet, pageByDrawableId = pages)
         val rebound = preview.copy(analysis = exportArt, rig = rig, atlas = atlas)
         val packed = restoreGeneratedFrameIds(CliFaceSourcePresentation.bindUvs(preview, rebound, config))
-        val ordered = orderExportMetadata(CliMouthOutlinePresentation.orderMeshes(packed, source.geometry), moduleIds, config)
+        val ordered = orderExportMetadata(CliMouthOutlinePresentation.orderMeshes(packed, source), moduleIds, config)
         val mouth = CliMouthOutlinePresentation.apply(ordered, config)
         val brows = CliFaceSourcePresentation.restoreBrowForms(preview, mouth, config)
-        val face = CliFaceSourcePresentation.restoreSingleEyeForms(preview, brows, source.geometry, config)
+        val face = CliFaceSourcePresentation.restoreSingleEyeForms(preview, brows, source, config)
         val hasLayeredTongue = preview.modifierEvaluation?.entries.orEmpty().any {
             it.status == ModifierStatus.ACTIVE && it.instance.type == "mouth.tongue" &&
                 BuiltinModifierPlugins.matches(it.instance) &&
@@ -34,7 +34,7 @@ internal object CliPresetPresentation {
                     contribution.change == io.github.psd2live.core.modifier.ModifierChange.ADDED }
         }
         val tongues = if (hasLayeredTongue)
-            face.copy(rig = RigBuilder.sourceTongueExport(face.rig, source.geometry, face.atlas, config))
+            face.copy(rig = RigBuilder.sourceTongueExport(face.rig, source, face.atlas, config))
         else face
         return CliHairChainsPresentation.apply(tongues, config)
     }

@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
 @org.junit.jupiter.api.Tag("integration")
 class WorkspaceThroughHairGroupTest {
     private val head = Characters.head(physics = false)
-    private val paint = head.source.layers.single { it.id.raw == "face" } as io.github.psd2live.document.WorkspaceSourceLayer
+    private val paint = io.github.psd2live.document.WorkspaceSourceLayer.of(head.source.layers.single { it.id.raw == "face" })
 
     private fun box(id: String, name: String, order: Int, bounds: LayerBounds, rgb: IntArray,
                     group: String = "", visible: Boolean = true) = paint.copy(

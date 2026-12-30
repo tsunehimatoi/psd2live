@@ -87,7 +87,7 @@ class SimBakeSuite {
 		val plain = p.edit.copy(exaggeration = 1f, outputs = p.edit.outputs.mapValues { it.value.copy(gain = null) })
 		val bakedOverlay = SimAuthoring.withBake(p.with(plain).overlay, plain.id, bake)
 		val bakedEdit = bakedOverlay.simEdits.single { it.id == plain.id }
-		val baked = bakedOverlay.applyTo(p.base, p.skins)
+		val baked = io.github.psd2live.core.DocumentGenerators.generate(p.base, bakedOverlay)
 		val rules = SimGenerator.physicsRules(listOf(bakedEdit), baked.parameters.mapTo(HashSet()) { it.id.raw })
 		val modes = bake.parameters.map { bakedEdit.outputId(it) to bakedEdit.outputRange(it) }
 

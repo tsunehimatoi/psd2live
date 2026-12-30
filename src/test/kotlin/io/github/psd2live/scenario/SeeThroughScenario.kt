@@ -10,7 +10,7 @@ import io.github.psd2live.core.authoredMasksOf
 import io.github.psd2live.document.RuntimeTarget
 import io.github.psd2live.format.eval.NativeGeometryEvaluator
 import io.github.psd2live.format.eval.P2lRuntime
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -87,9 +87,10 @@ class SeeThroughScenario {
 		}
 		follows("hand edits", SeeThroughLayers.DEFAULT_OPACITY)
 
-		val journal = now.document.rigEdits.authoringJournal
+		val beforeEdits = now.document.rigEdits
+		val beforeScene = now.document.scene
 		edit("raise see-through opacity", "settings_update", req("changes" to mapOf("seeThroughOpacity" to 0.8)))
-		expect("replayed", now.document.rigEdits.authoringJournal == journal) { "opacity change regenerated rig" }
+		expect("replayed", now.document.rigEdits == beforeEdits && now.document.scene == beforeScene) { "opacity change regenerated rig" }
 		follows("opacity", 0.8f)
 		reopen()
 		follows("reopened", 0.8f)
@@ -174,9 +175,10 @@ class SeeThroughScenario {
 		assertEquals(null, MaterializedRigCodec.decode(JsonObject(stored.header - "see_through_rules"), stored.objects).authored.rig.seeThrough)
 
 		// Opacity replay + moc3/cmo3/p2lrt export + toggle off/reopen/on.
-		val journal = now.document.rigEdits.authoringJournal
+		val beforeEdits = now.document.rigEdits
+		val beforeScene = now.document.scene
 		edit("raise see-through opacity", "settings_update", req("changes" to mapOf("seeThroughOpacity" to 0.8)))
-		expect("replayed", now.document.rigEdits.authoringJournal == journal) { "opacity regenerated rig" }
+		expect("replayed", now.document.rigEdits == beforeEdits && now.document.scene == beforeScene) { "opacity regenerated rig" }
 		opened("opacity")
 		edit("export moc3 too", "settings_update", req("changes" to mapOf("exportMoc3" to true)))
 		val moc3 = moc3()
@@ -214,11 +216,7 @@ class SeeThroughScenario {
 		assertEquals(own, result.model.drawables.single { it.id == taken })
 		assertTrue(SeeThroughLayers.Note(brow, SeeThroughLayers.DropReason.ID_TAKEN) in result.notes)
 
-		// Soft deletion compacts atlas and removes copy; refresh tracks uncommitted preview changes.
-		val deleting = now.model.config.copy(deletedLayerIds = setOf("brow_l"), rigEdits = now.model.config.rigEdits.copy(
-			authoringJournal = now.model.config.rigEdits.authoringJournal + kotlinx.serialization.json.buildJsonObject { put("op", io.github.psd2live.core.RigLayerDeletion.OP) }))
-		val deleted = io.github.psd2live.core.RigLayerDeletion.preview(now.model, deleting)
-		assertTrue(deleted.rig.puppet.drawables.none { it.id == taken } && "brow_l" !in deleted.atlas.placementByLayerId)
+		// Refresh tracks uncommitted preview changes.
 		val faded = with(puppet, brow) { it.copy(geometryGrid = null, opacity = 0.25f) }
 		val previewed = SeeThroughLayers.refresh(faded, now.model).drawables.single { it.id == taken }
 		assertEquals(0.25f * settings.opacity, previewed.opacity)
@@ -226,5 +224,9 @@ class SeeThroughScenario {
 		val report = io.github.psd2live.core.quality.GeneratedOverrideQuality.report(emptyList(), emptyList(), noBrow.notes.map { it.original to it.reason.wire })
 		io.github.psd2live.application.validateOperationSchema(report, io.github.psd2live.application.WorkspaceQualitySchemas.generatedOverrides)
 		assertEquals(3, inspect().getValue("quality").jsonObject.getValue("overrides").jsonObject.getValue("checks").jsonArray.size)
+
+		// True layer deletion compacts atlas and removes the generated see-through copy.
+		edit("delete brow_l", "layer_delete", req("layer_id" to "brow_l"))
+		assertTrue(puppet.drawables.none { it.id == taken } && "brow_l" !in now.model.atlas.placementByLayerId)
 	}
 }

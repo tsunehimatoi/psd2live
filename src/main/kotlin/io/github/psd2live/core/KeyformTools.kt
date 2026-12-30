@@ -20,7 +20,7 @@ import kotlin.math.max
  * colours of many keyforms of many objects at once. Shape tools take `vertices` to touch only those points (a mesh's
  * vertices, a warp's control points), the rest keeping the shape at the key.
  *
- * Like `mirror`, they are materialized when compiled ([RigAuthoringJournal.compile]): each becomes ordinary `set`s of
+ * Like `mirror`, they are materialized when compiled ([io.github.psd2live.core.scene.SceneCommandApplier.compile]): each becomes ordinary `set`s of
  * what it computes, so replay never reads another key again. A geometry `set` of a keyform a generator owns is captured
  * as a `generated_override` like any other; the channel `set`s of paste and `multi_key` are ordinary channel keyforms.
  *
@@ -82,7 +82,7 @@ internal object KeyformTools {
     fun snapshot(model: PuppetModel, text: String, from: Map<String, Float>): Snapshot {
         from.keys.forEach { id -> require(model.parameters.any { it.id.raw == id }) { "Unknown parameter: $id" } }
         val shape = Shape.of(model, text)
-        val owner = RigAuthoringJournal.target(model, text).asKeyformOwner()
+        val owner = io.github.psd2live.core.scene.SceneCommandApplier.target(model, text).asKeyformOwner()
         val channels = CHANNELS.filter { (_, channel) -> shape.kind == "mesh" || channel != FormChannel.DRAW_ORDER }
             .mapValues { (_, channel) -> channelAt(model, owner, channel, from) }
         return Snapshot(shape.kind, shape.id, shape.parent, shape.rows, shape.columns, shape.indices, shape.at(from), shape.reference(), channels)
@@ -211,7 +211,7 @@ internal object KeyformTools {
         val names = channels.filter { it != "geometry" }
         if (names.isNotEmpty()) {
             require(key.isNotEmpty()) { "Specify the exact destination key" }
-            val ref = RigAuthoringJournal.target(model, destination)
+            val ref = io.github.psd2live.core.scene.SceneCommandApplier.target(model, destination)
             result += channelSet(ref, key, names.associateWith { name ->
                 val copied = requireNotNull(snapshot.channels[name]) { "${snapshot.id} has no $name to paste" }
                 blend(channelAt(model, ref.asKeyformOwner(), CHANNELS.getValue(name), key), copied, ratio)
@@ -353,7 +353,7 @@ internal object KeyformTools {
         require("drawOrder" !in values || method in setOf("overwrite", "add")) { "Draw order is overwritten or added to, not multiplied or screened" }
         val filters = command["keys"]?.jsonArray?.map { it.jsonObject.mapValues { v -> v.value.jsonPrimitive.float } }
         val ranges = command["ranges"]?.jsonObject?.mapValues { (_, values) -> values.jsonArray.map { it.jsonPrimitive.float } }
-        val targets = command.getValue("targets").jsonArray.map { RigAuthoringJournal.target(model, it.jsonPrimitive.content) }
+        val targets = command.getValue("targets").jsonArray.map { io.github.psd2live.core.scene.SceneCommandApplier.target(model, it.jsonPrimitive.content) }
         require(targets.isNotEmpty()) { "Name at least one target" }
         return targets.flatMap { target ->
             require(target.kind != RigTargetKind.GLUE) { "multi_key edits meshes, deformers and parts" }
@@ -558,7 +558,7 @@ internal object KeyformTools {
 
         companion object {
             fun of(model: PuppetModel, text: String): Shape {
-                val ref = RigAuthoringJournal.target(model, text)
+                val ref = io.github.psd2live.core.scene.SceneCommandApplier.target(model, text)
                 val kind = when (ref.kind) {
                     RigTargetKind.ART_MESH -> "mesh"
                     RigTargetKind.WARP_DEFORMER -> "warp"

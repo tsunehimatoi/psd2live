@@ -4,7 +4,7 @@ import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
 import java.awt.Color
@@ -35,7 +35,7 @@ internal fun shadowPortrait(scale: Int = 1): WorkspaceDocument {
     val settings = WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 512, meshSpacing = 12 * scale,
         runtimeTarget = RuntimeTarget.Cubism53, rigEdits = edits))
     return WorkspaceDocument(WorkspaceSourceArt(240 * scale, 280 * scale, layers, emptyList()),
-        emptyMap(), emptySet(), emptyMap(), emptyMap(), edits, settings)
+        emptyMap(), emptyMap(), emptyMap(), edits, settings).withIngestedAssets()
 }
 
 private fun portraitLayer(name: String, rgb: Int, shape: Shape, order: Int, scale: Int): WorkspaceSourceLayer {

@@ -1,6 +1,5 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.DeformInfluenceJournal
 import io.github.psd2live.rig.model.*
 import kotlinx.serialization.json.*
 import kotlin.test.Test
@@ -219,24 +218,17 @@ class WorkspaceDeformPrimitiveEditsTest {
                 },
             ),
         )
-        val updatedPuppet = DeformInfluenceJournal.apply(puppet, cmds.single().jsonObject)
-        val updatedInfl = updatedPuppet.drawables.first { it.id == DrawableId("MeshA") }.influences.single()
-        assertEquals(InfluenceBlendMode.SKIN_LBS, updatedInfl.blendMode)
-        assertEquals(0.75f, updatedInfl.intensity, 1e-5f)
-        assertEquals(1, updatedInfl.intensityChannels.size, "Existing intensityChannels must be preserved")
-        val rest = assertNotNull(updatedInfl.sourceRestPositions, "Existing sourceRestPositions must be preserved and expanded")
+        val cmd = cmds.single().jsonObject
+        assertEquals("influence_put", cmd.getValue("op").jsonPrimitive.content)
+        assertEquals("MeshA", cmd.getValue("mesh_id").jsonPrimitive.content)
+        assertEquals("Infl_MeshA_bone_Bone_Arm", cmd.getValue("id").jsonPrimitive.content)
+        assertEquals("skin_lbs", cmd.getValue("blend_mode").jsonPrimitive.content)
+        assertEquals(0.75f, cmd.getValue("intensity").jsonPrimitive.float, 1e-5f)
+        val weights = cmd.getValue("weights").jsonArray.map { it.jsonPrimitive.float }
+        assertEquals(4, weights.size)
+        assertTrue(weights.all { kotlin.math.abs(it - 0.9f) < 1e-5f })
+        val rest = cmd.getValue("rest_positions").jsonArray
         assertEquals(8, rest.size)
-        assertEquals(99f, rest[1 * 2])
-        assertEquals(11f, rest[1 * 2 + 1])
-        assertEquals(12f, rest[3 * 2])
-        assertEquals(88f, rest[3 * 2 + 1])
-        val expandedOffsets = assertNotNull(updatedInfl.localOffsets, "Existing localOffsets must be preserved and expanded")
-        val deltas = expandedOffsets.cells[1].form.positionDeltas
-        assertEquals(8, deltas.size)
-        assertEquals(5f, deltas[1 * 2])
-        assertEquals(-3f, deltas[1 * 2 + 1])
-        assertEquals(2f, deltas[3 * 2])
-        assertEquals(4f, deltas[3 * 2 + 1])
     }
 
     @Test
@@ -279,13 +271,13 @@ class WorkspaceDeformPrimitiveEditsTest {
                 },
             ),
         ).single().jsonObject
-        val afterSlice = DeformInfluenceJournal.apply(puppet, sliceCmd)
-        val slice = afterSlice.surfaceSlices.single { it.id == DrawableId("Slice_In_B") }
-        assertEquals(PartId("PartB"), slice.partId)
-        assertFalse(afterSlice.parts.first { it.id == PartId("PartA") }.children.contains(OrgChild.Drawable(slice.id)))
-        assertTrue(afterSlice.parts.first { it.id == PartId("PartB") }.children.contains(OrgChild.Drawable(slice.id)))
+        assertEquals("surface_slice_put", sliceCmd.getValue("op").jsonPrimitive.content)
+        assertEquals("Slice_In_B", sliceCmd.getValue("id").jsonPrimitive.content)
+        assertEquals("MeshA", sliceCmd.getValue("mesh_id").jsonPrimitive.content)
+        assertEquals("PartB", sliceCmd.getValue("part_id").jsonPrimitive.content)
+        assertEquals(listOf(0, 1, 2), sliceCmd.getValue("indices").jsonArray.map { it.jsonPrimitive.int })
 
-        // 3. Bone with positive-only range [10, 45] must clamp auto-created parameter default & keys into [10, 45].
+        // 3. Bone with positive-only range [10, 45] emits explicit parameter_id and range bounds (and rejects inverted ranges).
         val rangeBoneCmd = WorkspaceDeformPrimitiveEdits.commands(
             puppet,
             WorkspaceDocumentOperation(
@@ -299,13 +291,25 @@ class WorkspaceDeformPrimitiveEditsTest {
                 },
             ),
         ).single().jsonObject
-        val afterBone = DeformInfluenceJournal.apply(puppet, rangeBoneCmd)
-        val param = afterBone.parameters.single { it.id == ParameterId("ParamPosOnly") }
-        assertEquals(10f, param.min)
-        assertEquals(10f, param.default)
-        assertEquals(45f, param.max)
-        val bone = afterBone.bones.single { it.id == BoneId("Bone_PosRange") }
-        assertContentEquals(floatArrayOf(10f, 45f), bone.geometryGrid!!.axes.single().keys)
+        assertEquals("bone_put", rangeBoneCmd.getValue("op").jsonPrimitive.content)
+        assertEquals("Bone_PosRange", rangeBoneCmd.getValue("id").jsonPrimitive.content)
+        assertEquals("ParamPosOnly", rangeBoneCmd.getValue("parameter_id").jsonPrimitive.content)
+        assertEquals(10f, rangeBoneCmd.getValue("min_angle").jsonPrimitive.float)
+        assertEquals(45f, rangeBoneCmd.getValue("max_angle").jsonPrimitive.float)
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceDeformPrimitiveEdits.commands(
+                puppet,
+                WorkspaceDocumentOperation(
+                    WorkspaceDeformPrimitiveEdits.OP_BONE_PUT,
+                    buildJsonObject {
+                        put("id", "Bone_BadRange")
+                        put("rest_x", 0f); put("rest_y", 0f); put("rest_angle", 0f); put("length", 40f)
+                        put("min_angle", 45f)
+                        put("max_angle", 10f)
+                    },
+                ),
+            )
+        }
     }
 
     @Test

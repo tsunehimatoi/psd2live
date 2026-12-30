@@ -102,7 +102,7 @@ class ProjectEmbeddedPluginsTest {
 		assertFalse(ProjectCapabilities.EMBEDDED_PLUGINS_V1 in detected.requiredCapabilities)
 
 		// Incremental save adding plugin B reuses plugin A verbatim without duplicating
-		repo.open(archive).use { opened ->
+		repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
 			val cur = opened.history.head()
 			val doc2 = cur.snapshot.copy(
 				rigEdits = cur.snapshot.rigEdits.copy(
@@ -130,7 +130,7 @@ class ProjectEmbeddedPluginsTest {
 			pluginBlobs.forEach { assertEquals(ZipEntry.STORED, it.method) }
 		}
 
-		repo.open(archive).use { reopened ->
+		repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { reopened ->
 			val list = reopened.listEmbeddedPlugins()
 			assertEquals(2, list.size)
 			assertContentEquals(blobA, reopened.openEmbeddedPluginBytes(shaA))
@@ -227,7 +227,7 @@ class ProjectEmbeddedPluginsTest {
 			assertNotNull(zip.getEntry(ProjectEmbeddedPlugins.entryPathForSha256(shaSmall)))
 		}
 
-		ProjectRepository().open(archive).use { opened ->
+		ProjectRepository().open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
 			val byId = opened.listEmbeddedPlugins().associateBy { it.pluginId }
 			assertEquals(3, byId.size)
 
@@ -280,7 +280,7 @@ class ProjectEmbeddedPluginsTest {
 		val archive = temp.resolve("lazy-plug.psd2live")
 		ProjectRepository(writeHeadCache = false, pluginPackageResolver = resolver).save(project.capture(), archive)
 
-		ProjectRepository().open(archive).use { opened ->
+		ProjectRepository().open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
 			val extractedRoot = opened.store.root.parent
 			val extractedFiles = Files.walk(extractedRoot).use { paths ->
 				paths.filter(Files::isRegularFile).map { extractedRoot.relativize(it).toString().replace('\\', '/') }.toList()
@@ -343,7 +343,7 @@ class ProjectEmbeddedPluginsTest {
 		repo.save(project.capture().copy(persistFullHistory = true), archive)
 
 		// Both plugins present initially
-		repo.open(archive).use { opened ->
+		repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
 			assertEquals(setOf("com.example.old", "com.example.head"), opened.listEmbeddedPlugins().map { it.pluginId }.toSet())
 
 			// 1. Shallow save keeping only HEAD prunes com.example.old and keeps com.example.head (even without resolver!)
@@ -357,7 +357,7 @@ class ProjectEmbeddedPluginsTest {
 				assertNull(zip.getEntry(ProjectEmbeddedPlugins.entryPathForSha256(shaOld)), "Shallow save must prune unreachable old plugin")
 				assertNotNull(zip.getEntry(ProjectEmbeddedPlugins.entryPathForSha256(shaHead)), "Shallow save must keep reachable head plugin")
 			}
-			ProjectRepository().open(shallowArchive).use { shallow ->
+			ProjectRepository().open(shallowArchive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { shallow ->
 				assertEquals(listOf("com.example.head"), shallow.listEmbeddedPlugins().map { it.pluginId })
 				assertContentEquals(blobHead, shallow.openEmbeddedPluginBytes(shaHead))
 			}
@@ -370,7 +370,7 @@ class ProjectEmbeddedPluginsTest {
 			assertNull(zip.getEntry(ProjectEmbeddedPlugins.entryPathForSha256(shaOld)), "GC must prune unreachable plugin blob")
 			assertNotNull(zip.getEntry(ProjectEmbeddedPlugins.entryPathForSha256(shaHead)), "GC must retain reachable plugin blob")
 		}
-		repo.open(archive).use { afterGc ->
+		repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { afterGc ->
 			assertEquals(listOf("com.example.head"), afterGc.listEmbeddedPlugins().map { it.pluginId })
 			assertContentEquals(blobHead, afterGc.openEmbeddedPluginBytes(shaHead))
 			assertNull(afterGc.openEmbeddedPluginBytes(shaOld))
@@ -389,7 +389,7 @@ class ProjectEmbeddedPluginsTest {
 		}
 
 		val tempRootForCleanupCheck: Path
-		repo.open(archive).use { opened ->
+		repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
 			val extractedRoot = opened.store.root.parent
 			tempRootForCleanupCheck = extractedRoot
 

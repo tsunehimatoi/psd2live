@@ -48,6 +48,7 @@ import java.time.Instant
 import java.util.UUID
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
+import io.github.psd2live.document.settings.MotionPresetSettings
 
 /**
  * Disk repository for Agent workspace state. History node, snapshot, raster and staged-asset files
@@ -60,7 +61,7 @@ internal class WorkspaceStore(
 	 * working store's PNG for every raster it already holds, linked (or copied with its attributes).
 	 */
 	private val rasterSource: WorkspaceStore? = null,
-) : WorkspaceAssetRepository {
+) {
 	private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 	/**
 	 * Content-addressed files (snapshots, nodes, journal chunks, payloads, rasters) this store wrote or found. They
@@ -80,7 +81,7 @@ internal class WorkspaceStore(
 		// (open, save-over-open, repack/GC reattach) must be registered with RigObjects.
 		MaterializedRigStore.adoptFromV3(session)
 		io.github.psd2live.document.RigObjects.addFolder(
-			projectRoot(session.manifest.projectId).resolve(ProjectFormatV2.WORKING_RIG_OBJECTS),
+			projectRoot(session.manifest.projectId).resolve(ProjectArchive.WORKING_RIG_OBJECTS),
 		)
 	}
 
@@ -115,7 +116,7 @@ internal class WorkspaceStore(
      * them out. The views' spatial references stay, since assets placed from a view name it.
      */
     @Synchronized
-    internal fun copyAuxiliary(projectId: String, target: Path, catalog: WorkspaceAssetCatalog? = null, targetProjectId: String = projectId,
+    internal fun copyAuxiliary(projectId: String, target: Path, targetProjectId: String = projectId,
                                viewImages: Boolean = true) {
         val source = projectRoot(projectId)
         for (folder in listOf("assets", "views", "view-images", "workflow")) {
@@ -123,8 +124,6 @@ internal class WorkspaceStore(
             val directory = source.resolve(folder)
             if (!Files.isDirectory(directory)) continue
             Files.walk(directory).use { paths -> paths.filter(Files::isRegularFile).forEach { file ->
-                if (folder == "assets" && catalog != null && readJson(file).requiredString("id") !in catalog.assets) return@forEach
-                if (folder == "workflow" && catalog != null && readJson(file).requiredString("id") !in catalog.workflow) return@forEach
                 val destination = target.resolve(source.relativize(file))
                 Files.createDirectories(destination.parent)
                 if (folder == "workflow" && targetProjectId != projectId) {
@@ -138,7 +137,6 @@ internal class WorkspaceStore(
         if (Files.isDirectory(assets)) Files.list(assets).use { paths -> paths.filter(Files::isRegularFile).forEach { file ->
             val metadata = readJson(file)
             val id = metadata.requiredString("id")
-            if (catalog != null && id !in catalog.assets) return@forEach
             val name = rasterFileName(metadata.requiredString("rgbaBlob"), metadata.requiredInt("pixelWidth"), metadata.requiredInt("pixelHeight"))
             if (linkRaster(source.resolve("blobs").resolve(name), target.resolve("blobs").resolve(name))) return@forEach
             val asset = loadAsset(projectId, id)!!
@@ -147,12 +145,15 @@ internal class WorkspaceStore(
     }
 
 	@Synchronized
-	fun loadHistory(projectId: String): WorkspaceHistoryTree<WorkspaceDocument>? {
+	fun loadHistory(
+		projectId: String,
+		snapshotUpgrader: (JsonObject) -> JsonObject = { it },
+	): WorkspaceHistoryTree<WorkspaceDocument>? {
 		val project = projectRoot(projectId)
 		val headFile = project.resolve("HEAD.json")
 		val nodesDirectory = project.resolve("history/nodes")
 		if (!Files.isRegularFile(headFile) || !Files.isDirectory(nodesDirectory)) return null
-		io.github.psd2live.document.RigObjects.addFolder(project.resolve(ProjectFormatV2.WORKING_RIG_OBJECTS))
+		io.github.psd2live.document.RigObjects.addFolder(project.resolve(ProjectArchive.WORKING_RIG_OBJECTS))
 		val headDocument = readJson(headFile)
         val headId = headDocument.requiredString("headNodeId")
 		val nodeFiles = Files.list(nodesDirectory).use { stream ->
@@ -184,7 +185,7 @@ internal class WorkspaceStore(
 					synchronized(shared) {
 						val snapshot = readSnapshot(project, fileKey(node.snapshotHash), shared)
 						rasters.putAll(loadRasters(project, listOf(snapshot), rasters.keys))
-						decodeDocument(snapshot, project, rasters, shared.bakeResults)
+						decodeDocument(snapshot, project, rasters, shared.bakeResults, snapshotUpgrader)
 					}
 				}
 			}
@@ -203,7 +204,11 @@ internal class WorkspaceStore(
 	 * Only the HEAD revision is decoded on open; historical revisions load on demand from packfiles.
 	 */
 	@Synchronized
-	internal fun loadHistoryFromV3(projectId: String, session: V3ArchiveSession): WorkspaceHistoryTree<WorkspaceDocument> {
+	internal fun loadHistoryFromV3(
+		projectId: String,
+		session: V3ArchiveSession,
+		snapshotUpgrader: (JsonObject) -> JsonObject = { it },
+	): WorkspaceHistoryTree<WorkspaceDocument> {
 		attachV3Session(session)
 		val project = projectRoot(projectId)
 		val commits = session.commits
@@ -229,7 +234,7 @@ internal class WorkspaceStore(
 							liveRasters[k] = v
 							rasterCache[k] = SoftReference(v)
 						}
-						decodeDocument(snapshot, project, liveRasters, shared.bakeResults)
+						decodeDocument(snapshot, project, liveRasters, shared.bakeResults, snapshotUpgrader)
 					}
 				}
 			}
@@ -310,18 +315,16 @@ internal class WorkspaceStore(
 	internal fun encodeDocumentForV3(document: WorkspaceDocument, project: Path): JsonObject =
 		encodeDocument(document, project)
 
-	/** Whether revision [key]'s snapshot is stored: as a snapshot file, split in the archive mirror, or in a v3 session. */
+	/** Whether revision [key]'s snapshot is stored: as a snapshot file or in a v3 session. */
 	private fun hasSnapshot(project: Path, key: String): Boolean =
 		isStored(project.resolve("history/snapshots/$key.json")) ||
-			isStored(project.resolve("${ArchiveMirror.FOLDER}/revisions/$key.json")) ||
 			v3Session?.treeHashForSnapshotKey(key) != null
 
-	/** Revision [key]'s self-contained snapshot, from its snapshot file, v3 session, or joined from the archive mirror. */
+	/** Revision [key]'s self-contained snapshot, from its snapshot file or v3 session. */
 	private fun readSnapshot(project: Path, key: String, shared: SharedContent): JsonObject {
 		val file = project.resolve("history/snapshots/$key.json")
 		if (Files.isRegularFile(file)) return expandSnapshot(project, readJson(file), shared)
-		v3Session?.readSnapshotByKey(key)?.let { return it }
-		return ArchiveMirror(project.resolve(ArchiveMirror.FOLDER)).snapshot(key, shared)
+		return requireNotNull(v3Session?.readSnapshotByKey(key)) { "Missing snapshot: $key" }
 	}
 
 	internal fun legacyPluginReferences(projectId: String, snapshotHashes: Collection<String>): Set<JsonObject> = buildSet {
@@ -333,103 +336,6 @@ internal class WorkspaceStore(
 			addAll(RigModifierJson.pluginReferenceObjects(stack))
 		}
 	}
-
-    /** Legacy v1 projects have no index; capture their existing immutable IDs once. */
-    @Synchronized
-    fun existingAssetCatalog(projectId: String): WorkspaceAssetCatalog {
-        fun ids(folder: String): Set<String> {
-            val directory = projectRoot(projectId).resolve(folder)
-            if (!Files.isDirectory(directory)) return emptySet()
-            return Files.list(directory).use { paths -> paths.filter(Files::isRegularFile)
-                .map { readJson(it).requiredString("id") }.toList().toSet() }
-        }
-        return WorkspaceAssetCatalog(ids("assets"), ids("workflow"))
-    }
-
-    /**
-     * Checks the catalog's references from the stored metadata. Rasters are not decoded here: the archive's
-     * manifest has checked every file of an opened project, and [loadAsset] checks the pixels against their digest.
-     */
-    @Synchronized
-    fun validateAssetCatalog(projectId: String, catalog: WorkspaceAssetCatalog) {
-        val project = projectRoot(projectId)
-        for (id in catalog.assets) {
-            val asset = requireNotNull(storedAsset(project, id)) { "Catalog asset is missing: $id" }
-            asset.details["reference_id"]?.jsonPrimitive?.content?.let { reference ->
-                require(reference in catalog.workflow) { "Asset reference is outside the catalog" }
-                require(loadWorkflow(projectId, reference).requiredString("kind") == "reference") { "Asset reference has an invalid kind" }
-            }
-        }
-        for (id in catalog.workflow) {
-            val record = loadWorkflow(projectId, id)
-            require(record.requiredString("project_id") == projectId) { "Workflow belongs to another project" }
-            when (record.requiredString("kind")) {
-                "reference" -> require(loadSpatial(projectId, id) != null) { "Reference spatial metadata is missing" }
-                "registration" -> {
-                    require(record.requiredString("asset_id") in catalog.assets && record.requiredString("reference_id") in catalog.workflow) {
-                        "Registration references are outside the catalog"
-                    }
-                    require(loadWorkflow(projectId, record.requiredString("reference_id")).requiredString("kind") == "reference") {
-                        "Registration reference has an invalid kind"
-                    }
-                }
-                else -> throw IllegalArgumentException("Unknown workflow record kind")
-            }
-        }
-    }
-
-    /** Compression and candidate writes occur outside the runtime lock in an owned directory. */
-    fun stageAssets(projectId: String, assets: Collection<WorkspacePngAsset>, workflow: Map<String, JsonObject>,
-                    spatial: Map<String, WorkspaceViewSpatialMetadata>, checkCancelled: () -> Unit = {}): WorkspaceAssetStage {
-        val pending = projectRoot(projectId).resolve(".pending")
-        Files.createDirectories(pending)
-        val directory = Files.createTempDirectory(pending, "asset-")
-        try {
-            val staging = WorkspaceStore(directory)
-            assets.forEach { checkCancelled(); staging.persistAsset(projectId, it) }
-            workflow.forEach { (id, value) -> checkCancelled(); staging.persistWorkflow(projectId, id, value) }
-            spatial.forEach { (id, value) -> checkCancelled(); staging.persistSpatial(projectId, id, value) }
-            checkCancelled()
-            return WorkspaceAssetStage(directory, staging.projectRoot(projectId), this, projectId)
-        } catch (failure: Throwable) {
-            try { deleteAssetStage(directory, projectId) } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
-            throw failure
-        }
-    }
-
-    /** Only delete a staging directory owned by this store and project, without following links. */
-    internal fun deleteAssetStage(directory: Path, projectId: String) {
-        val path = directory.toAbsolutePath().normalize()
-        val pending = projectRoot(projectId).resolve(".pending").toAbsolutePath().normalize()
-        require(path.parent == pending && path.fileName.toString().startsWith("asset-")) { "Invalid asset staging directory" }
-        if (Files.exists(path)) Files.walk(path).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
-    }
-
-    /** Publish immutable files together, or remove only the files created by this attempt. */
-    @Synchronized
-    internal fun publishAssetStage(stage: WorkspaceAssetStage, projectId: String, checkCancelled: () -> Unit, beforePublished: () -> Unit) {
-        val destinationRoot = projectRoot(projectId).toAbsolutePath().normalize()
-        val created = mutableListOf<Path>()
-        try {
-            Files.walk(stage.source).use { paths -> paths.filter(Files::isRegularFile).forEach { file ->
-                checkCancelled()
-                val target = destinationRoot.resolve(stage.source.relativize(file)).normalize()
-                check(target.startsWith(destinationRoot)) { "Asset candidate escaped its project" }
-                Files.createDirectories(target.parent)
-                // Raster names address RGBA/dimensions; keep the existing PNG encoder output.
-                val acceptExisting = target.parent == destinationRoot.resolve("blobs")
-                if (publishImmutable(file, target, acceptExisting)) created.add(target)
-            } }
-            checkCancelled()
-            beforePublished()
-        } catch (failure: Throwable) {
-            stored.removeAll(created.toSet())
-            created.asReversed().forEach { file ->
-                try { Files.deleteIfExists(file) } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
-            }
-            throw failure
-        }
-    }
 
 	private data class HistoryPersistKey(
 		val projectId: String,
@@ -450,18 +356,13 @@ internal class WorkspaceStore(
 	@Synchronized
 	fun persistHistory(projectId: String, state: WorkspaceHistoryState<WorkspaceDocument>) {
 		val project = projectRoot(projectId)
-		// The rig objects checkpoints name are part of the document: on disk before the snapshot that names them.
-		val rigObjects = project.resolve(ProjectFormatV2.WORKING_RIG_OBJECTS)
-		// A history removed behind the store's back is written again in full.
 		if (!Files.isDirectory(project.resolve("history"))) stored.removeIf { it.startsWith(project) }
 		for (selection in state.selections) {
 			val nodePath = project.resolve("history/nodes/${fileKey(selection.node.id)}.json")
-			// A node is written after its snapshot, so a stored node has its snapshot too.
 			if (nodePath in stored) continue
 			val snapshotPath = project.resolve("history/snapshots/${fileKey(selection.node.snapshotHash)}.json")
 			val key = fileKey(selection.node.snapshotHash)
 			if (!hasSnapshot(project, key)) {
-				RigObjects.writeTo(rigObjects, RigObjects.checkpointHashes(selection.snapshot.rigEdits.authoringJournal))
 				val snapshotBytes = shareContent(encodeDocument(selection.snapshot, project), project).toString().encodeToByteArray()
 				writeAtomic(snapshotPath, snapshotBytes, replace = false, pretty = false)
 				stored.add(snapshotPath)
@@ -496,63 +397,20 @@ internal class WorkspaceStore(
 		lastPersistedHistoryKey = historyPersistKey(projectId, state)
 	}
 
-	/**
-	 * Writes [state] into the v2 archive layout under a save's staging [root], without snapshot files: the history
-	 * nodes and HEAD under `history/`, and each revision whose snapshot key ([snapshotKey]) is not in [staged] (linked
-	 * from the archive mirror already) encoded and split into document nodes ([ProjectFormatV2.split]). Rasters go to
-	 * this store's `blobs/`, which [ProjectFormatV2.pack] moves into the archive; rig objects go to its `rig/objects/`.
-	 * Returns the revisions split, by snapshot key.
-	 */
 	@Synchronized
-	fun packHistory(projectId: String, state: WorkspaceHistoryState<WorkspaceDocument>, root: Path,
-	                staged: Set<String> = emptySet()): Map<String, ProjectFormatV2.Packed> {
-		val project = projectRoot(projectId)
-		val history = root.resolve("history")
-		val rigObjects = root.resolve(ProjectFormatV2.RIG_OBJECTS)
-		// Revisions share journal entries, so each payload is written and hashed once.
-		val payloads = ProjectFormatV2.PayloadHashes()
-		val packed = LinkedHashMap<String, ProjectFormatV2.Packed>()
-		// Revisions name mostly the same rig objects: each is written once.
-		val written = HashSet<String>()
-		for (selection in state.selections) {
-			val key = fileKey(selection.node.snapshotHash)
-			if (key !in staged && key !in packed) {
-				RigObjects.writeTo(rigObjects, RigObjects.checkpointHashes(selection.snapshot.rigEdits.authoringJournal).filter(written::add))
-				val snapshot = encodeDocument(selection.snapshot, project)
-				val index = ProjectFormatV2.split(root, snapshot, ProjectFormatV2.PAYLOAD_MIN_CHARS.takeIf { ProjectFormatV2.needsNewerSchema(snapshot) }, payloads)
-				ProjectFormatV2.writeRevision(root, key, index)
-				packed[key] = ProjectFormatV2.Packed(index, rasterFiles(snapshot))
-			}
-			writePretty(history.resolve("nodes/${fileKey(selection.node.id)}.json"), encodeNode(selection.node))
-		}
-		writePretty(history.resolve("HEAD.json"), buildJsonObject {
-			put("version", STORE_VERSION)
-			put("headNodeId", state.headNodeId)
-			putJsonArray("nodeOrder") { state.selections.forEach { add(JsonPrimitive(it.node.id)) } }
-		})
-		return packed
-	}
-
-	/** [value] at [path] in a fresh staging directory, formatted as [writeAtomic] formats JSON. */
-	private fun writePretty(path: Path, value: JsonObject) {
-		Files.createDirectories(path.parent)
-		Files.write(path, json.encodeToString(JsonElement.serializer(), json.parseToJsonElement(value.toString())).encodeToByteArray())
-	}
-
-	@Synchronized
-    override fun persistWorkflow(projectId: String, id: String, value: JsonObject) {
+    fun persistWorkflow(projectId: String, id: String, value: JsonObject) {
         writeImmutable(projectRoot(projectId).resolve("workflow/${fileKey(id)}.json"), value.toString().encodeToByteArray())
     }
 
     @Synchronized
-    override fun loadWorkflow(projectId: String, id: String): JsonObject {
+    fun loadWorkflow(projectId: String, id: String): JsonObject {
         val path = projectRoot(projectId).resolve("workflow/${fileKey(id)}.json")
         require(Files.isRegularFile(path)) { "Workflow record not found: $id" }
         return readJson(path).also { require(it.requiredString("id") == id) }
     }
 
     @Synchronized
-    override fun registrationsForAsset(projectId: String, assetId: String): List<JsonObject> {
+    fun registrationsForAsset(projectId: String, assetId: String): List<JsonObject> {
         val directory=projectRoot(projectId).resolve("workflow")
         if (!Files.isDirectory(directory)) return emptyList()
         return Files.list(directory).use { paths -> paths.filter(Files::isRegularFile).sorted().map { readJson(it) }
@@ -560,7 +418,7 @@ internal class WorkspaceStore(
     }
 
     @Synchronized
-	override fun persistAsset(projectId: String, asset: WorkspacePngAsset) {
+	fun persistAsset(projectId: String, asset: WorkspacePngAsset) {
 		val project = projectRoot(projectId)
 		val blobHash = persistRaster(project, asset.rgba, asset.public.pixelWidth, asset.public.pixelHeight)
 		val value = asset.public
@@ -581,7 +439,7 @@ internal class WorkspaceStore(
 	}
 
 	@Synchronized
-	override fun loadAsset(projectId: String, assetId: String): WorkspacePngAsset? {
+	fun loadAsset(projectId: String, assetId: String): WorkspacePngAsset? {
 		val project = projectRoot(projectId)
 		val (objectValue, public) = assetMetadata(project, assetId) ?: return null
 		return WorkspacePngAsset(
@@ -630,7 +488,7 @@ internal class WorkspaceStore(
     }
 
     @Synchronized
-    override fun persistSpatial(projectId: String, viewId: String, spatial: WorkspaceViewSpatialMetadata) {
+    fun persistSpatial(projectId: String, viewId: String, spatial: WorkspaceViewSpatialMetadata) {
 		val project = projectRoot(projectId)
 		val metadata = buildJsonObject {
 			put("version", STORE_VERSION)
@@ -652,7 +510,7 @@ internal class WorkspaceStore(
 	}
 
 	@Synchronized
-	override fun loadSpatial(projectId: String, viewId: String): WorkspaceViewSpatialMetadata? {
+	fun loadSpatial(projectId: String, viewId: String): WorkspaceViewSpatialMetadata? {
 		val file = projectRoot(projectId).resolve("views/${fileKey(viewId)}.json")
 		if (!Files.isRegularFile(file)) return null
 		val metadata = readJson(file)
@@ -730,13 +588,10 @@ internal class WorkspaceStore(
     }
 
 	private fun encodeDocument(document: WorkspaceDocument, project: Path): JsonObject = buildJsonObject {
-        put("settings", document.settings)
+		put("settings", document.settings)
 		put("version", STORE_VERSION)
-		encodeSource(document.source, project).forEach { (key, value) -> put(key, value) }
-		document.generationSource?.let { put("generationSource", encodeSource(it, project)) }
-		document.meshSource?.let { put("meshSource", encodeSource(it, project)) }
+		encodeSource(document.source, project, document.assets).forEach { (key, value) -> put(key, value) }
 		putJsonObject("layerVisibility") { document.layerVisibility.toSortedMap().forEach { (id, visible) -> put(id, visible) } }
-		putJsonArray("deletedLayerIds") { document.deletedLayerIds.sorted().forEach { add(JsonPrimitive(it)) } }
 		putJsonObject("layerOverrides") {
 			document.layerOverrides.toSortedMap().forEach { (id, override) ->
 				put(id, buildJsonObject {
@@ -764,157 +619,84 @@ internal class WorkspaceStore(
 					put("interiorDensity", s.interiorDensity)
 					put("fillAlgorithm", s.fillAlgorithm.name)
 					put("suppressBoundaryDiagonals", s.suppressBoundaryDiagonals)
-					put("fillParameters", io.github.psd2live.document.WorkspaceSettingsCodec.encodeFillParameters(s.fillParameters))
+					put("fillParameters", io.github.psd2live.document.settings.WorkspaceSettingsCodec.encodeFillParameters(s.fillParameters))
 					if (s.wrap != 0f) put("wrap", s.wrap)
 					s.alphaCoverage?.let { put("alphaCoverage", it) }
 					s.alphaThreshold?.let { put("alphaThreshold", it) }
 				})
 			}
 		}
-		// Written only when a layer has one, so earlier documents keep their stored form.
-		TextureOverrideCodec.encodeAll(document.textureOverrides)?.let { put(TEXTURE_OVERRIDES, it) }
-		// Likewise only for documents with Layout state.
 		WorkspaceLayoutCodec.encodeLayout(document.layout)?.let { put(WorkspaceLayoutCodec.LAYOUT, it) }
-		WorkspaceLayoutCodec.encodeMaterials(document.layout.materials) { persistRaster(project, it.rgba, it.width, it.height) }
-			?.let { put(WorkspaceLayoutCodec.MATERIALS, it) }
+		AssetPoolCodec.encode(
+			pool = document.assets,
+			rgbaRef = { persistRaster(project, it.rgba, it.width, it.height) },
+			pngRef = { persistPng(project, it) },
+			computeCanonicalSha256 = document.atlas.mode != io.github.psd2live.document.atlas.AtlasMode.EXTERNAL,
+		)?.let { put(AssetPoolCodec.ASSETS, it) }
+		if (document.scene != io.github.psd2live.document.scene.SceneState.Empty) {
+			put(
+				io.github.psd2live.document.scene.SceneStateCodec.SCENE,
+				io.github.psd2live.document.scene.SceneStateCodec.encode(
+					scene = document.scene,
+					encodeMotion = io.github.psd2live.algorithms.motion.MotionData::toJson,
+					encodePhysics = io.github.psd2live.algorithms.physics.RigPhysicsEdit::toJson,
+				),
+			)
+		}
+		AtlasStateCodec.encode(document.atlas)?.let { put(AtlasStateCodec.ATLAS, it) }
 		putJsonObject("rigEdits") {
 			document.rigEdits.modifierStack?.let { put("modifierStack", it) }
-			document.rigEdits.importedCmo3?.let { put("importedCmo3", it) }
-			put("importedLayerIds", JsonObject(document.rigEdits.importedLayerIds.mapValues { JsonPrimitive(it.value) }))
 			put("skeleton", document.rigEdits.skeleton?.toJson() ?: JsonNull)
-            put("assetLayers", JsonObject(document.rigEdits.assetLayers))
-            putJsonArray("calibrationLayerIds") { document.rigEdits.calibrationLayerIds.sorted().forEach { add(JsonPrimitive(it)) } }
-            putJsonArray("splitBaselineLayerIds") { document.rigEdits.splitBaselineLayerIds.sorted().forEach { add(JsonPrimitive(it)) } }
-            put("splitDrawableIds", JsonObject(document.rigEdits.splitDrawableIds.mapValues { JsonPrimitive(it.value) }))
-            put("structure", JsonArray(document.rigEdits.structureEdits))
-            put("authoringJournal", JsonArray(document.rigEdits.authoringJournal))
-            putJsonArray("warps") { document.rigEdits.warpEdits.forEach { add(it.toJson()) } }
-            putJsonArray("physics") { document.rigEdits.physicsEdits.forEach { add(it.toJson()) } }
-            if (document.rigEdits.disabledPhysicsIds.isNotEmpty()) putJsonArray("physicsDisabled") { document.rigEdits.disabledPhysicsIds.sorted().forEach { add(JsonPrimitive(it)) } }
-            if (document.rigEdits.physicsOrder.isNotEmpty()) putJsonArray("physicsOrder") { document.rigEdits.physicsOrder.forEach { add(JsonPrimitive(it)) } }
-            if (document.rigEdits.physicsFps != io.github.psd2live.document.RigEditOverlay.DEFAULT_PHYSICS_FPS) put("physicsFps", document.rigEdits.physicsFps)
-            if (document.rigEdits.interiorEffects.isNotEmpty()) putJsonArray("interiorEffects") { document.rigEdits.interiorEffects.forEach { add(it.toJson()) } }
-            putJsonArray("swings") { document.rigEdits.swingEdits.forEach { add(it.toJson()) } }
-            putJsonArray("motions") { document.rigEdits.motionClips.forEach { add(io.github.psd2live.algorithms.motion.MotionData.toJson(it)) } }
-            if (document.rigEdits.motionSources.isNotEmpty()) put("motionSources", JsonObject(document.rigEdits.motionSources))
-            if (document.rigEdits.motionPresets.isNotEmpty()) put("motionPresets", MotionPresetSettings.toJson(document.rigEdits.motionPresets))
-            // Only a document that took its expressions in or has a pose writes them, so others keep their stored form.
-            document.rigEdits.expressions?.let { expressions -> putJsonArray("expressions") { expressions.forEach { add(ModelSidecarSpecs.toJson(it)) } } }
-            document.rigEdits.pose?.let { put("pose", ModelSidecarSpecs.toJson(it)) }
-            if (document.rigEdits.simEdits.isNotEmpty()) putJsonArray("simulations") { document.rigEdits.simEdits.forEach { add(encodeSimulation(it)) } }
-            if (document.rigEdits.hitAreas.isNotEmpty()) putJsonArray("hitAreas") { document.rigEdits.hitAreas.forEach { add(RigHitAreaSpec.toJson(it)) } }
-            if (document.rigEdits.touchPolicies.isNotEmpty()) put("touchPolicies", JsonObject(document.rigEdits.touchPolicies.mapValues { JsonPrimitive(it.value) }))
-            if (document.rigEdits.meshColliders.isNotEmpty()) putJsonArray("meshColliders") { document.rigEdits.meshColliders.forEach { add(RuntimeExtensionSpecs.meshColliderToJson(it)) } }
-            if (document.rigEdits.colliders.isNotEmpty()) putJsonArray("colliders") { document.rigEdits.colliders.forEach { add(RuntimeExtensionSpecs.colliderToJson(it)) } }
-            if (document.rigEdits.dynamicSurfaces.isNotEmpty()) putJsonArray("dynamicSurfaces") { document.rigEdits.dynamicSurfaces.forEach { add(RuntimeExtensionSpecs.surfaceToJson(it)) } }
-            document.rigEdits.logicGraph?.takeIf { !it.isEmpty }?.let { put("logicGraph", RuntimeExtensionSpecs.logicGraphToJson(it)) }
-            if (document.rigEdits.meshSeeds.isNotEmpty()) put("meshSeeds", JsonObject(document.rigEdits.meshSeeds.toSortedMap()))
-            document.rigEdits.landmarks?.let { put("landmarks", io.github.psd2live.document.MetaRigLandmarksJson.toJson(it)) }
-			putJsonArray("parameters") {
-				document.rigEdits.parameterEdits.forEach { edit ->
-					add(buildJsonObject {
-						put("id", edit.id)
-						put("name", edit.name)
-						put("min", edit.min)
-						put("max", edit.max)
-						put("default", edit.default)
-						put("kind", edit.kind.name)
-						put("repeat", edit.repeat)
-						put("created", edit.created)
-					})
-				}
-			}
-			putJsonArray("deletedParameterIds") {
-				document.rigEdits.deletedParameterIds.sorted().forEach { add(JsonPrimitive(it)) }
-			}
-			putJsonArray("keyformSets") {
-				document.rigEdits.keyformSetEdits.forEach { set ->
-					add(buildJsonObject {
-						putJsonObject("target") {
-							put("kind", set.target.kind.name)
-							put("id", set.target.id)
-							set.target.secondaryId?.let { put("secondaryId", it) }
-							set.target.glueId?.let { put("glueId", it) }
-						}
-						putJsonObject("coordinate") {
-							set.coordinate.toSortedMap().forEach { (k, v) -> put(k, v) }
-						}
-						set.geometry?.let { geo ->
-							putJsonObject("geometry") {
-								geo.controlPoints?.let { pts -> putJsonArray("controlPoints") { pts.forEach { add(JsonPrimitive(it)) } } }
-								geo.originX?.let { put("originX", it) }
-								geo.originY?.let { put("originY", it) }
-								geo.angle?.let { put("angle", it) }
-								geo.scale?.let { put("scale", it) }
-								geo.positionDeltas?.let { deltas -> putJsonArray("positionDeltas") { deltas.forEach { add(JsonPrimitive(it)) } } }
-							}
-						}
-						set.channels?.let { ch ->
-							putJsonObject("channels") {
-								ch.opacity?.let { put("opacity", it) }
-								ch.drawOrder?.let { put("drawOrder", it) }
-								ch.multiplyColor?.let { c -> putJsonArray("multiplyColor") { c.forEach { add(JsonPrimitive(it)) } } }
-								ch.screenColor?.let { c -> putJsonArray("screenColor") { c.forEach { add(JsonPrimitive(it)) } } }
-								ch.glueIntensity?.let { put("glueIntensity", it) }
-								ch.flipX?.let { put("flipX", it) }
-								ch.flipY?.let { put("flipY", it) }
-							}
-						}
-					})
-				}
-			}
-			putJsonArray("keyformDeletes") {
-				document.rigEdits.keyformDeleteEdits.forEach { del ->
-					add(buildJsonObject {
-						putJsonObject("target") {
-							put("kind", del.target.kind.name)
-							put("id", del.target.id)
-							del.target.secondaryId?.let { put("secondaryId", it) }
-							del.target.glueId?.let { put("glueId", it) }
-						}
-						put("parameterId", del.parameterId)
-						del.keyValue?.let { put("keyValue", it) }
-						del.channel?.let { put("channel", it) }
-					})
-				}
-			}
-			putJsonArray("keyformCopies") {
-				document.rigEdits.keyformCopyEdits.forEach { copy ->
-					add(buildJsonObject {
-						putJsonObject("sourceTarget") {
-							put("kind", copy.sourceTarget.kind.name)
-							put("id", copy.sourceTarget.id)
-							copy.sourceTarget.secondaryId?.let { put("secondaryId", it) }
-							copy.sourceTarget.glueId?.let { put("glueId", it) }
-						}
-						putJsonObject("sourceCoordinate") {
-							copy.sourceCoordinate.toSortedMap().forEach { (k, v) -> put(k, v) }
-						}
-						putJsonObject("destinationTarget") {
-							put("kind", copy.destinationTarget.kind.name)
-							put("id", copy.destinationTarget.id)
-							copy.destinationTarget.secondaryId?.let { put("secondaryId", it) }
-							copy.destinationTarget.glueId?.let { put("glueId", it) }
-						}
-						putJsonObject("destinationCoordinate") {
-							copy.destinationCoordinate.toSortedMap().forEach { (k, v) -> put(k, v) }
-						}
-						copy.channels?.let { chList ->
-							putJsonArray("channels") { chList.forEach { add(JsonPrimitive(it)) } }
-						}
-					})
-				}
-			}
+			putJsonArray("physics") { document.rigEdits.physicsEdits.forEach { add(it.toJson()) } }
+			if (document.rigEdits.disabledPhysicsIds.isNotEmpty()) putJsonArray("physicsDisabled") { document.rigEdits.disabledPhysicsIds.sorted().forEach { add(JsonPrimitive(it)) } }
+			if (document.rigEdits.physicsOrder.isNotEmpty()) putJsonArray("physicsOrder") { document.rigEdits.physicsOrder.forEach { add(JsonPrimitive(it)) } }
+			if (document.rigEdits.physicsFps != io.github.psd2live.document.RigEditOverlay.DEFAULT_PHYSICS_FPS) put("physicsFps", document.rigEdits.physicsFps)
+			if (document.rigEdits.interiorEffects.isNotEmpty()) putJsonArray("interiorEffects") { document.rigEdits.interiorEffects.forEach { add(it.toJson()) } }
+			putJsonArray("swings") { document.rigEdits.swingEdits.forEach { add(it.toJson()) } }
+			putJsonArray("motions") { document.rigEdits.motionClips.forEach { add(io.github.psd2live.algorithms.motion.MotionData.toJson(it)) } }
+			if (document.rigEdits.motionSources.isNotEmpty()) put("motionSources", JsonObject(document.rigEdits.motionSources))
+			if (document.rigEdits.motionPresets.isNotEmpty()) put("motionPresets", MotionPresetSettings.toJson(document.rigEdits.motionPresets))
+			document.rigEdits.expressions?.let { expressions -> putJsonArray("expressions") { expressions.forEach { add(ModelSidecarSpecs.toJson(it)) } } }
+			document.rigEdits.pose?.let { put("pose", ModelSidecarSpecs.toJson(it)) }
+			if (document.rigEdits.simEdits.isNotEmpty()) putJsonArray("simulations") { document.rigEdits.simEdits.forEach { add(encodeSimulation(it)) } }
+			if (document.rigEdits.hitAreas.isNotEmpty()) putJsonArray("hitAreas") { document.rigEdits.hitAreas.forEach { add(RigHitAreaSpec.toJson(it)) } }
+			if (document.rigEdits.touchPolicies.isNotEmpty()) put("touchPolicies", JsonObject(document.rigEdits.touchPolicies.mapValues { JsonPrimitive(it.value) }))
+			if (document.rigEdits.meshColliders.isNotEmpty()) putJsonArray("meshColliders") { document.rigEdits.meshColliders.forEach { add(RuntimeExtensionSpecs.meshColliderToJson(it)) } }
+			if (document.rigEdits.colliders.isNotEmpty()) putJsonArray("colliders") { document.rigEdits.colliders.forEach { add(RuntimeExtensionSpecs.colliderToJson(it)) } }
+			if (document.rigEdits.dynamicSurfaces.isNotEmpty()) putJsonArray("dynamicSurfaces") { document.rigEdits.dynamicSurfaces.forEach { add(RuntimeExtensionSpecs.surfaceToJson(it)) } }
+			document.rigEdits.logicGraph?.takeIf { !it.isEmpty }?.let { put("logicGraph", RuntimeExtensionSpecs.logicGraphToJson(it)) }
+			document.rigEdits.landmarks?.let { put("landmarks", io.github.psd2live.document.MetaRigLandmarksJson.toJson(it)) }
+			if (document.rigEdits.generatorOverrides.isNotEmpty()) putJsonArray("generatorOverrides") { document.rigEdits.generatorOverrides.forEach { add(it) } }
 		}
 	}
 
 	private fun decodeDocument(
-		value: JsonObject,
+		rawValue: JsonObject,
 		project: Path,
 		rasterCache: MutableMap<String, ByteArray> = mutableMapOf(),
 		bakes: MutableMap<JsonObject, io.github.psd2live.algorithms.simulation.SimBakeResult> = java.util.IdentityHashMap(),
+		snapshotUpgrader: (JsonObject) -> JsonObject = { it },
 	): WorkspaceDocument {
-		val source = decodeSource(value, project, rasterCache)
+		val value = snapshotUpgrader(rawValue)
+		val legacyReasons = detectLegacyKeys(value)
+		if (legacyReasons.isNotEmpty()) {
+			throw LegacyProjectConversionRequiredException(
+				archivePath = project,
+				containerVersion = ProjectFormatV3.VERSION,
+				reasons = legacyReasons,
+			)
+		}
+		val assets = AssetPoolCodec.decode(
+			value = value[AssetPoolCodec.ASSETS]?.jsonObject,
+			rasterOf = { hash, width, height -> rasterCache.getOrPut(hash) { loadRaster(project, hash, width, height) } },
+			pngOf = { hash -> loadPng(project, hash) },
+			pngDecoder = { pngBytes ->
+				val img = io.github.psd2live.codec.image.PngCodec.read(pngBytes)
+				LayerRaster(img.width, img.height, img.rgba)
+			},
+		)
+		val layout = WorkspaceLayoutCodec.decode(value[WorkspaceLayoutCodec.LAYOUT]?.jsonObject)
+		val source = decodeSource(value, project, rasterCache, assets, layout.referenceLayerIds)
 		val overrides = value.optionalObject("layerOverrides").mapValues { (_, element) ->
 			val override = element.jsonObject
 			LayerClassificationOverride(
@@ -923,133 +705,37 @@ internal class WorkspaceStore(
 				side = enumValue(override.requiredString("side")),
 				parameter = override.requiredString("parameter"),
 				switchId = override.requiredInt("switchId"),
-				// A role a later version knows and this one does not reads as left to the analysis.
 				role = override["part"]?.jsonPrimitive?.contentOrNull?.let { name -> PartRole.entries.firstOrNull { it.name == name } },
 			)
 		}
 		val rigEditObject = value.optionalObject("rigEdits")
 		val rigEdits = RigEditOverlay(
-			importedCmo3 = rigEditObject["importedCmo3"]?.jsonPrimitive?.contentOrNull,
-			importedLayerIds = rigEditObject.optionalObject("importedLayerIds").mapValues { it.value.jsonPrimitive.content },
-			// Missing legacy fields disable automatic skeleton generation. Explicit null preserves
-			// a newly saved document's automatic-generation policy and its revision identity.
 			skeleton = when (val skeleton = rigEditObject["skeleton"]) {
 				null -> SkeletonSpec.Disabled
 				JsonNull -> null
 				else -> SkeletonSpec.fromJson(skeleton.jsonObject)
 			},
-            assetLayers = rigEditObject.optionalObject("assetLayers").mapValues { it.value.jsonObject },
-            calibrationLayerIds = rigEditObject.optionalArray("calibrationLayerIds").map { it.jsonPrimitive.content }.toSet(),
-            splitBaselineLayerIds = rigEditObject.optionalArray("splitBaselineLayerIds").map { it.jsonPrimitive.content }.toSet(),
-            splitDrawableIds = rigEditObject.optionalObject("splitDrawableIds").mapValues { it.value.jsonPrimitive.content },
-            structureEdits = rigEditObject.optionalArray("structure").map { it.jsonObject },
-            authoringJournal = rigEditObject.optionalArray("authoringJournal").map { it.jsonObject },
-            warpEdits = rigEditObject.optionalArray("warps").map { io.github.psd2live.document.RigWarpEdit.fromJson(it.jsonObject) },
-            physicsEdits = rigEditObject.optionalArray("physics").map { io.github.psd2live.algorithms.physics.RigPhysicsEdit.fromJson(it.jsonObject) },
-            disabledPhysicsIds = rigEditObject.optionalArray("physicsDisabled").map { it.jsonPrimitive.content }.toSet(),
-            physicsOrder = rigEditObject.optionalArray("physicsOrder").map { it.jsonPrimitive.content },
-            physicsFps = rigEditObject["physicsFps"]?.jsonPrimitive?.intOrNull ?: io.github.psd2live.document.RigEditOverlay.DEFAULT_PHYSICS_FPS,
-            interiorEffects = rigEditObject.optionalArray("interiorEffects").map { io.github.psd2live.document.interior.NativeInteriorEffect.fromJson(it.jsonObject) },
-            swingEdits = rigEditObject.optionalArray("swings").map { io.github.psd2live.algorithms.swing.RigSwingEdit.fromJson(it.jsonObject) },
-            motionClips = rigEditObject.optionalArray("motions").map { io.github.psd2live.algorithms.motion.MotionData.fromJson(it.jsonObject) },
-            motionSources = rigEditObject["motionSources"]?.jsonObject?.mapValues { it.value.jsonObject }.orEmpty(),
-            motionPresets = MotionPresetSettings.fromJson(rigEditObject["motionPresets"]?.jsonObject),
-            expressions = rigEditObject["expressions"]?.jsonArray?.map { ModelSidecarSpecs.fromJson(it.jsonObject) },
-            pose = rigEditObject["pose"]?.jsonObject?.let(ModelSidecarSpecs::fromPoseJson),
-            modifierStack = rigEditObject["modifierStack"]?.jsonObject,
-            simEdits = rigEditObject.optionalArray("simulations").map { decodeSimulation(it.jsonObject, bakes) },
-            hitAreas = rigEditObject.optionalArray("hitAreas").map { RigHitAreaSpec.fromJson(it.jsonObject) },
-            touchPolicies = rigEditObject["touchPolicies"]?.jsonObject?.mapValues { it.value.jsonPrimitive.intOrNull ?: 0 }.orEmpty(),
-            meshColliders = rigEditObject.optionalArray("meshColliders").map { RuntimeExtensionSpecs.meshColliderFromJson(it.jsonObject) },
-            colliders = rigEditObject.optionalArray("colliders").map { RuntimeExtensionSpecs.colliderFromJson(it.jsonObject) },
-            dynamicSurfaces = rigEditObject.optionalArray("dynamicSurfaces").map { RuntimeExtensionSpecs.surfaceFromJson(it.jsonObject) },
-            logicGraph = rigEditObject["logicGraph"]?.jsonObject?.let(RuntimeExtensionSpecs::logicGraphFromJson),
-            meshSeeds = rigEditObject["meshSeeds"]?.jsonObject?.mapValues { it.value.jsonObject }.orEmpty(),
-            landmarks = rigEditObject["landmarks"]?.jsonObject?.let(io.github.psd2live.document.MetaRigLandmarksJson::fromJson),
-			parameterEdits = rigEditObject.optionalArray("parameters").map { element ->
-				val edit = element.jsonObject
-				RigParameterEdit(
-					id = edit.requiredString("id"),
-					name = edit.requiredString("name"),
-					min = edit.requiredFloat("min"),
-					max = edit.requiredFloat("max"),
-					default = edit.requiredFloat("default"),
-					kind = enumValue<ParameterKind>(edit.requiredString("kind")),
-					repeat = edit.requiredBoolean("repeat"),
-					created = edit.requiredBoolean("created"),
-				)
-			},
-			deletedParameterIds = rigEditObject.optionalArray("deletedParameterIds").map { it.jsonPrimitive.content }.toSet(),
-			keyformSetEdits = rigEditObject.optionalArray("keyformSets").map { element ->
-				val obj = element.jsonObject
-				val targetObj = obj.requiredObject("target")
-				val coordObj = obj.requiredObject("coordinate")
-				val geoObj = obj.optionalObject("geometry")
-				val chObj = obj.optionalObject("channels")
-				RigKeyformSetEdit(
-					target = RigTargetRef(
-						kind = enumValue(targetObj.requiredString("kind")),
-						id = targetObj.requiredString("id"),
-						secondaryId = targetObj.optionalString("secondaryId"),
-						glueId = targetObj.optionalString("glueId"),
-					),
-					coordinate = coordObj.mapValues { it.value.jsonPrimitive.floatOrNull ?: 0f },
-					geometry = if (geoObj.isEmpty()) null else RigKeyformGeometryEdit(
-						controlPoints = geoObj.optionalArray("controlPoints").mapNotNull { it.jsonPrimitive.floatOrNull }.takeIf { it.isNotEmpty() },
-						originX = geoObj.optionalFloat("originX"),
-						originY = geoObj.optionalFloat("originY"),
-						angle = geoObj.optionalFloat("angle"),
-						scale = geoObj.optionalFloat("scale"),
-						positionDeltas = geoObj.optionalArray("positionDeltas").mapNotNull { it.jsonPrimitive.floatOrNull }.takeIf { it.isNotEmpty() },
-					),
-					channels = if (chObj.isEmpty()) null else RigKeyformChannelsEdit(
-						opacity = chObj.optionalFloat("opacity"),
-						drawOrder = chObj.optionalFloat("drawOrder"),
-						multiplyColor = chObj.optionalArray("multiplyColor").mapNotNull { it.jsonPrimitive.floatOrNull }.takeIf { it.isNotEmpty() },
-						screenColor = chObj.optionalArray("screenColor").mapNotNull { it.jsonPrimitive.floatOrNull }.takeIf { it.isNotEmpty() },
-						glueIntensity = chObj.optionalFloat("glueIntensity"),
-						flipX = chObj.optionalBoolean("flipX"),
-						flipY = chObj.optionalBoolean("flipY"),
-					),
-				)
-			},
-			keyformDeleteEdits = rigEditObject.optionalArray("keyformDeletes").map { element ->
-				val obj = element.jsonObject
-				val targetObj = obj.requiredObject("target")
-				RigKeyformDeleteEdit(
-					target = RigTargetRef(
-						kind = enumValue(targetObj.requiredString("kind")),
-						id = targetObj.requiredString("id"),
-						secondaryId = targetObj.optionalString("secondaryId"),
-						glueId = targetObj.optionalString("glueId"),
-					),
-					parameterId = obj.requiredString("parameterId"),
-					keyValue = obj.optionalFloat("keyValue"),
-					channel = obj.optionalString("channel"),
-				)
-			},
-			keyformCopyEdits = rigEditObject.optionalArray("keyformCopies").map { element ->
-				val obj = element.jsonObject
-				val sourceTargetObj = obj.requiredObject("sourceTarget")
-				val destTargetObj = obj.requiredObject("destinationTarget")
-				RigKeyformCopyEdit(
-					sourceTarget = RigTargetRef(
-						kind = enumValue(sourceTargetObj.requiredString("kind")),
-						id = sourceTargetObj.requiredString("id"),
-						secondaryId = sourceTargetObj.optionalString("secondaryId"),
-						glueId = sourceTargetObj.optionalString("glueId"),
-					),
-					sourceCoordinate = obj.requiredObject("sourceCoordinate").mapValues { it.value.jsonPrimitive.floatOrNull ?: 0f },
-					destinationTarget = RigTargetRef(
-						kind = enumValue(destTargetObj.requiredString("kind")),
-						id = destTargetObj.requiredString("id"),
-						secondaryId = destTargetObj.optionalString("secondaryId"),
-						glueId = destTargetObj.optionalString("glueId"),
-					),
-					destinationCoordinate = obj.requiredObject("destinationCoordinate").mapValues { it.value.jsonPrimitive.floatOrNull ?: 0f },
-					channels = obj.optionalArray("channels").map { it.jsonPrimitive.content }.takeIf { it.isNotEmpty() },
-				)
-			},
+			physicsEdits = rigEditObject.optionalArray("physics").map { io.github.psd2live.algorithms.physics.RigPhysicsEdit.fromJson(it.jsonObject) },
+			disabledPhysicsIds = rigEditObject.optionalArray("physicsDisabled").map { it.jsonPrimitive.content }.toSet(),
+			physicsOrder = rigEditObject.optionalArray("physicsOrder").map { it.jsonPrimitive.content },
+			physicsFps = rigEditObject["physicsFps"]?.jsonPrimitive?.intOrNull ?: io.github.psd2live.document.RigEditOverlay.DEFAULT_PHYSICS_FPS,
+			interiorEffects = rigEditObject.optionalArray("interiorEffects").map { io.github.psd2live.document.interior.NativeInteriorEffect.fromJson(it.jsonObject) },
+			swingEdits = rigEditObject.optionalArray("swings").map { io.github.psd2live.algorithms.swing.RigSwingEdit.fromJson(it.jsonObject) },
+			motionClips = rigEditObject.optionalArray("motions").map { io.github.psd2live.algorithms.motion.MotionData.fromJson(it.jsonObject) },
+			motionSources = rigEditObject["motionSources"]?.jsonObject?.mapValues { it.value.jsonObject }.orEmpty(),
+			motionPresets = MotionPresetSettings.fromJson(rigEditObject["motionPresets"]?.jsonObject),
+			expressions = rigEditObject["expressions"]?.jsonArray?.map { ModelSidecarSpecs.fromJson(it.jsonObject) },
+			pose = rigEditObject["pose"]?.jsonObject?.let(ModelSidecarSpecs::fromPoseJson),
+			modifierStack = rigEditObject["modifierStack"]?.jsonObject,
+			simEdits = rigEditObject.optionalArray("simulations").map { decodeSimulation(it.jsonObject, bakes) },
+			hitAreas = rigEditObject.optionalArray("hitAreas").map { RigHitAreaSpec.fromJson(it.jsonObject) },
+			touchPolicies = rigEditObject["touchPolicies"]?.jsonObject?.mapValues { it.value.jsonPrimitive.intOrNull ?: 0 }.orEmpty(),
+			meshColliders = rigEditObject.optionalArray("meshColliders").map { RuntimeExtensionSpecs.meshColliderFromJson(it.jsonObject) },
+			colliders = rigEditObject.optionalArray("colliders").map { RuntimeExtensionSpecs.colliderFromJson(it.jsonObject) },
+			dynamicSurfaces = rigEditObject.optionalArray("dynamicSurfaces").map { RuntimeExtensionSpecs.surfaceFromJson(it.jsonObject) },
+			logicGraph = rigEditObject["logicGraph"]?.jsonObject?.let(RuntimeExtensionSpecs::logicGraphFromJson),
+			landmarks = rigEditObject["landmarks"]?.jsonObject?.let(io.github.psd2live.document.MetaRigLandmarksJson::fromJson),
+			generatorOverrides = rigEditObject.optionalArray("generatorOverrides").map { it.jsonObject },
 		).withSkeletonNode()
 		val meshOverrides = value.optionalObject("meshOverrides").mapValues { (_, element) ->
 			val obj = element.jsonObject
@@ -1068,31 +754,38 @@ internal class WorkspaceStore(
 					?.let { runCatching { io.github.psd2live.document.MeshFillAlgorithm.valueOf(it) }.getOrNull() }
 					?: io.github.psd2live.document.MeshFillAlgorithm.GRADED_POISSON,
 				suppressBoundaryDiagonals = obj["suppressBoundaryDiagonals"]?.jsonPrimitive?.booleanOrNull ?: false,
-				fillParameters = io.github.psd2live.document.WorkspaceSettingsCodec.decodeFillParameters(obj["fillParameters"]),
-				wrap = io.github.psd2live.document.WorkspaceSettingsCodec.decodeWrap(obj["wrap"]),
+				fillParameters = io.github.psd2live.document.settings.WorkspaceSettingsCodec.decodeFillParameters(obj["fillParameters"]),
+				wrap = io.github.psd2live.document.settings.WorkspaceSettingsCodec.decodeWrap(obj["wrap"]),
 				alphaCoverage = obj["alphaCoverage"]?.jsonPrimitive?.booleanOrNull,
 				alphaThreshold = obj["alphaThreshold"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 255),
 			)
 		}
+		val scene = io.github.psd2live.document.scene.SceneStateCodec.decode(
+			value = value[io.github.psd2live.document.scene.SceneStateCodec.SCENE]?.jsonObject,
+			decodeMotion = { io.github.psd2live.algorithms.motion.MotionData.fromJson(it.jsonObject) },
+			decodePhysics = { io.github.psd2live.algorithms.physics.RigPhysicsEdit.fromJson(it.jsonObject) },
+		)
+		val atlas = AtlasStateCodec.decode(value[AtlasStateCodec.ATLAS]?.jsonObject)
 		return WorkspaceDocument(
 			source = source,
-			generationSource = value["generationSource"]?.let { decodeSource(it.jsonObject, project, rasterCache) },
-			meshSource = value["meshSource"]?.let { decodeSource(it.jsonObject, project, rasterCache) },
 			layerVisibility = value.optionalObject("layerVisibility").mapValues { it.value.jsonPrimitive.booleanOrNull ?: invalid("layerVisibility.${it.key}") },
-			deletedLayerIds = value.optionalArray("deletedLayerIds").map { it.jsonPrimitive.content }.toSet(),
 			layerOverrides = overrides,
 			parentOverrides = value.optionalObject("parentOverrides").mapValues { it.value.jsonPrimitive.contentOrNull },
 			rigEdits = rigEdits,
-            settings = value["settings"] as? JsonObject ?: JsonObject(emptyMap()),
+			settings = value["settings"] as? JsonObject ?: JsonObject(emptyMap()),
 			meshOverrides = meshOverrides,
-			textureOverrides = TextureOverrideCodec.decodeAll(value[TEXTURE_OVERRIDES]?.jsonObject),
-			layout = WorkspaceLayoutCodec.decode(value[WorkspaceLayoutCodec.LAYOUT]?.jsonObject, value[WorkspaceLayoutCodec.MATERIALS]?.jsonObject) { hash, width, height ->
-				rasterCache.getOrPut(hash) { loadRaster(project, hash, width, height) }
-			},
+			layout = layout,
+			assets = assets,
+			scene = scene,
+			atlas = atlas,
 		)
 	}
 
-	private fun encodeSource(source: SourceArt, project: Path): JsonObject = buildJsonObject {
+	private fun encodeSource(
+		source: SourceArt,
+		project: Path,
+		assets: io.github.psd2live.document.asset.AssetPool? = null,
+	): JsonObject = buildJsonObject {
 		put("canvasWidth", source.widthPx)
 		put("canvasHeight", source.heightPx)
 		putJsonArray("groups") {
@@ -1108,9 +801,17 @@ internal class WorkspaceStore(
 				})
 			}
 		}
-		if (source.layers.size >= 4) {
+		fun canReferenceAsset(layer: SourceLayer): io.github.psd2live.document.asset.AssetBackedSourceLayer? {
+			if (assets == null) return null
+			val backed = layer as? io.github.psd2live.document.asset.AssetBackedSourceLayer ?: return null
+			val live = assets.asset(backed.assetId) ?: return null
+			return if (live.pixels.width == backed.pixels.width && live.pixels.height == backed.pixels.height &&
+				live.pixels.samePixelsAs(backed.pixels)) backed else null
+		}
+		val unbacked = source.layers.filter { canReferenceAsset(it) == null }
+		if (unbacked.size >= 4) {
 			val distinct = LinkedHashMap<String, LayerRaster>()
-			source.layers.forEach { layer ->
+			unbacked.forEach { layer ->
 				val hash = WorkspaceRevisions.rasterDigest(layer.raster.rgba)
 				distinct.putIfAbsent(hash, layer.raster)
 			}
@@ -1123,7 +824,7 @@ internal class WorkspaceStore(
 		putJsonArray("layers") {
 			source.layers.forEach { layer ->
 				val workspaceLayer = layer as? WorkspaceSourceMetadata
-				val blobHash = persistRaster(project, layer.raster.rgba, layer.raster.width, layer.raster.height)
+				val backed = canReferenceAsset(layer)
 				add(buildJsonObject {
 					put("id", layer.id.raw)
 					put("name", layer.name)
@@ -1142,9 +843,14 @@ internal class WorkspaceStore(
 					put("channelGreen", layer.channelMask.green)
 					put("channelBlue", layer.channelMask.blue)
 					put("channelAlpha", layer.channelMask.alpha)
-					put("rasterWidth", layer.raster.width)
-					put("rasterHeight", layer.raster.height)
-					put("rgbaBlob", blobHash)
+					if (backed != null) {
+						put("assetId", backed.assetId.raw)
+					} else {
+						val blobHash = persistRaster(project, layer.raster.rgba, layer.raster.width, layer.raster.height)
+						put("rasterWidth", layer.raster.width)
+						put("rasterHeight", layer.raster.height)
+						put("rgbaBlob", blobHash)
+					}
 					if (!layer.idIsStable) put("idIsStable", false)
 					put("derived", workspaceLayer?.derived == true)
 					workspaceLayer?.sourceAssetId?.let { put("sourceAssetId", it) }
@@ -1160,49 +866,13 @@ internal class WorkspaceStore(
 		}
 	}
 
-	private fun decodeSource(value: JsonObject, project: Path, rasterCache: MutableMap<String, ByteArray>): SourceArt {
-		val layers: List<SourceLayer> = value.optionalArray("layers").map { element ->
-			val layer = element.jsonObject
-			val rasterWidth = layer.requiredInt("rasterWidth")
-			val rasterHeight = layer.requiredInt("rasterHeight")
-			val blobHash = layer.requiredString("rgbaBlob")
-			WorkspaceSourceLayer(
-				id = LayerId(layer.requiredString("id")),
-				idIsStable = layer["idIsStable"]?.jsonPrimitive?.booleanOrNull ?: true,
-				name = layer.requiredString("name"),
-				groupPath = layer.requiredString("groupPath"),
-				kind = enumValue(layer.requiredString("kind")),
-				visible = layer.requiredBoolean("visible"),
-				order = layer.requiredInt("order"),
-				bounds = LayerBounds(layer.requiredInt("left"), layer.requiredInt("top"), layer.requiredInt("width"), layer.requiredInt("height")),
-				opacity = layer.requiredFloat("opacity"),
-				clipped = layer.requiredBoolean("clipped"),
-				blend = enumValue(layer.requiredString("blend")),
-				channelMask = ChannelMask(
-					red = layer.requiredBoolean("channelRed"),
-					green = layer.requiredBoolean("channelGreen"),
-					blue = layer.requiredBoolean("channelBlue"),
-					alpha = layer.requiredBoolean("channelAlpha"),
-				),
-				raster = LayerRaster(
-					rasterWidth,
-					rasterHeight,
-					rasterCache.getOrPut(blobHash) { loadRaster(project, blobHash, rasterWidth, rasterHeight) },
-				),
-				sourceAssetId = layer.optionalString("sourceAssetId"),
-				sourceSpatialReferenceId = layer.optionalString("sourceSpatialReferenceId"),
-				derived = layer.requiredBoolean("derived"),
-				rect = layer["rect"]?.let { element ->
-					val values = element.jsonArray.map { it.jsonPrimitive.floatOrNull ?: invalid("rect") }
-					if (values.size != 4) invalid("rect")
-					LayerCanvasRect(values[0], values[1], values[2], values[3])
-				},
-				layerTransform = layer["transform"]?.let { element ->
-					val values = element.jsonArray.map { it.jsonPrimitive.floatOrNull ?: invalid("transform") }
-					runCatching { LayerTransform.of(values) }.getOrElse { invalid("transform") }.takeUnless { it.isIdentity }
-				},
-			)
-		}
+	private fun decodeSource(
+		value: JsonObject,
+		project: Path,
+		rasterCache: MutableMap<String, ByteArray>,
+		assets: io.github.psd2live.document.asset.AssetPool = io.github.psd2live.document.asset.AssetPool.Empty,
+		referenceLayerIds: Set<String> = emptySet(),
+	): SourceArt {
 		val groups: List<SourceGroup> = value.optionalArray("groups").map { element ->
 			val group = element.jsonObject
 			WorkspaceSourceGroup(
@@ -1214,6 +884,140 @@ internal class WorkspaceStore(
 				blend = enumValue(group.requiredString("blend")),
 				passThrough = group.requiredBoolean("passThrough"),
 			)
+		}
+		val rawLayers = value.optionalArray("layers").map { it.jsonObject }
+		val allAssetBacked = rawLayers.all { layer ->
+			val aid = layer.optionalString("assetId")
+			aid != null && assets.asset(aid) != null
+		}
+		if (allAssetBacked) {
+			val spatial = LinkedHashMap<String, Pair<String?, String?>>()
+			val records = rawLayers.map { layer ->
+				val id = LayerId(layer.requiredString("id"))
+				val assetId = io.github.psd2live.document.asset.AssetId(layer.requiredString("assetId"))
+				val srcAsset = layer.optionalString("sourceAssetId")
+				val srcSpatial = layer.optionalString("sourceSpatialReferenceId")
+				if (srcAsset != null || srcSpatial != null) spatial[id.raw] = srcAsset to srcSpatial
+				io.github.psd2live.document.asset.SceneLayerRecord(
+					id = id,
+					assetId = assetId,
+					name = layer.requiredString("name"),
+					groupPath = layer.requiredString("groupPath"),
+					kind = enumValue(layer.requiredString("kind")),
+					visible = layer.requiredBoolean("visible"),
+					order = layer.requiredInt("order"),
+					bounds = LayerBounds(layer.requiredInt("left"), layer.requiredInt("top"), layer.requiredInt("width"), layer.requiredInt("height")),
+					opacity = layer.requiredFloat("opacity"),
+					clipped = layer.requiredBoolean("clipped"),
+					blend = enumValue(layer.requiredString("blend")),
+					channelMask = ChannelMask(
+						red = layer.requiredBoolean("channelRed"),
+						green = layer.requiredBoolean("channelGreen"),
+						blue = layer.requiredBoolean("channelBlue"),
+						alpha = layer.requiredBoolean("channelAlpha"),
+					),
+					rect = layer["rect"]?.let { element ->
+						val values = element.jsonArray.map { it.jsonPrimitive.floatOrNull ?: invalid("rect") }
+						if (values.size != 4) invalid("rect")
+						LayerCanvasRect(values[0], values[1], values[2], values[3])
+					},
+					layerTransform = layer["transform"]?.let { element ->
+						val values = element.jsonArray.map { it.jsonPrimitive.floatOrNull ?: invalid("transform") }
+						runCatching { LayerTransform.of(values) }.getOrElse { invalid("transform") }.takeUnless { it.isIdentity }
+					},
+					idIsStable = layer["idIsStable"]?.jsonPrimitive?.booleanOrNull ?: true,
+					derived = layer.requiredBoolean("derived"),
+					role = if (id.raw in referenceLayerIds) io.github.psd2live.document.asset.SceneLayerRole.REFERENCE_IN_STACK
+						else io.github.psd2live.document.asset.SceneLayerRole.MODEL,
+				)
+			}
+			return io.github.psd2live.document.asset.AssetBackedSourceArt(
+				widthPx = value.requiredInt("canvasWidth"),
+				heightPx = value.requiredInt("canvasHeight"),
+				assets = assets,
+				records = records,
+				groups = groups,
+				spatialMetadataByLayerId = spatial,
+			)
+		}
+		val layers: List<SourceLayer> = rawLayers.map { layer ->
+			val assetId = layer.optionalString("assetId")?.let { io.github.psd2live.document.asset.AssetId(it) }
+			val asset = assetId?.let(assets::asset)
+			val rect = layer["rect"]?.let { element ->
+				val values = element.jsonArray.map { it.jsonPrimitive.floatOrNull ?: invalid("rect") }
+				if (values.size != 4) invalid("rect")
+				LayerCanvasRect(values[0], values[1], values[2], values[3])
+			}
+			val xf = layer["transform"]?.let { element ->
+				val values = element.jsonArray.map { it.jsonPrimitive.floatOrNull ?: invalid("transform") }
+				runCatching { LayerTransform.of(values) }.getOrElse { invalid("transform") }.takeUnless { it.isIdentity }
+			}
+			if (asset != null) {
+				val id = LayerId(layer.requiredString("id"))
+				io.github.psd2live.document.asset.AssetBackedSourceLayer(
+					record = io.github.psd2live.document.asset.SceneLayerRecord(
+						id = id,
+						assetId = asset.id,
+						name = layer.requiredString("name"),
+						groupPath = layer.requiredString("groupPath"),
+						kind = enumValue(layer.requiredString("kind")),
+						visible = layer.requiredBoolean("visible"),
+						order = layer.requiredInt("order"),
+						bounds = LayerBounds(layer.requiredInt("left"), layer.requiredInt("top"), layer.requiredInt("width"), layer.requiredInt("height")),
+						opacity = layer.requiredFloat("opacity"),
+						clipped = layer.requiredBoolean("clipped"),
+						blend = enumValue(layer.requiredString("blend")),
+						channelMask = ChannelMask(
+							red = layer.requiredBoolean("channelRed"),
+							green = layer.requiredBoolean("channelGreen"),
+							blue = layer.requiredBoolean("channelBlue"),
+							alpha = layer.requiredBoolean("channelAlpha"),
+						),
+						rect = rect,
+						layerTransform = xf,
+						idIsStable = layer["idIsStable"]?.jsonPrimitive?.booleanOrNull ?: true,
+						derived = layer.requiredBoolean("derived"),
+						role = if (id.raw in referenceLayerIds) io.github.psd2live.document.asset.SceneLayerRole.REFERENCE_IN_STACK
+							else io.github.psd2live.document.asset.SceneLayerRole.MODEL,
+					),
+					pixels = asset.pixels,
+					sourceAssetId = layer.optionalString("sourceAssetId"),
+					sourceSpatialReferenceId = layer.optionalString("sourceSpatialReferenceId"),
+				)
+			} else {
+				val rasterWidth = layer.requiredInt("rasterWidth")
+				val rasterHeight = layer.requiredInt("rasterHeight")
+				val blobHash = layer.requiredString("rgbaBlob")
+				WorkspaceSourceLayer(
+					id = LayerId(layer.requiredString("id")),
+					idIsStable = layer["idIsStable"]?.jsonPrimitive?.booleanOrNull ?: true,
+					name = layer.requiredString("name"),
+					groupPath = layer.requiredString("groupPath"),
+					kind = enumValue(layer.requiredString("kind")),
+					visible = layer.requiredBoolean("visible"),
+					order = layer.requiredInt("order"),
+					bounds = LayerBounds(layer.requiredInt("left"), layer.requiredInt("top"), layer.requiredInt("width"), layer.requiredInt("height")),
+					opacity = layer.requiredFloat("opacity"),
+					clipped = layer.requiredBoolean("clipped"),
+					blend = enumValue(layer.requiredString("blend")),
+					channelMask = ChannelMask(
+						red = layer.requiredBoolean("channelRed"),
+						green = layer.requiredBoolean("channelGreen"),
+						blue = layer.requiredBoolean("channelBlue"),
+						alpha = layer.requiredBoolean("channelAlpha"),
+					),
+					raster = LayerRaster(
+						rasterWidth,
+						rasterHeight,
+						rasterCache.getOrPut(blobHash) { loadRaster(project, blobHash, rasterWidth, rasterHeight) },
+					),
+					sourceAssetId = layer.optionalString("sourceAssetId"),
+					sourceSpatialReferenceId = layer.optionalString("sourceSpatialReferenceId"),
+					derived = layer.requiredBoolean("derived"),
+					rect = rect,
+					layerTransform = xf,
+				)
+			}
 		}
 		return WorkspaceSourceArt(value.requiredInt("canvasWidth"), value.requiredInt("canvasHeight"), layers, groups)
 	}
@@ -1314,6 +1118,31 @@ internal class WorkspaceStore(
 	}
 
 	private fun rasterFileName(hash: String, width: Int, height: Int) = "${fileKey(hash)}-${width}x${height}.png"
+
+	private fun pngFileName(hash: String) = "${fileKey(hash)}.raw.png"
+
+	private fun persistPng(project: Path, pngBytes: ByteArray): String {
+		val hash = WorkspaceRevisions.sha256(pngBytes)
+		val name = pngFileName(hash)
+		val path = project.resolve("blobs/$name")
+		if (isStored(path)) return hash
+		val existing = rasterSource?.projectRoot(project.fileName.toString())?.resolve("blobs/$name")
+		if (existing != null && linkRaster(existing, path)) { stored.add(path); return hash }
+		writeImmutable(path, pngBytes)
+		stored.add(path)
+		return hash
+	}
+
+	private fun loadPng(project: Path, hash: String): ByteArray {
+		val name = pngFileName(hash)
+		val file = project.resolve("blobs/$name")
+		val bytes = when {
+			Files.isRegularFile(file) -> Files.readAllBytes(file)
+			else -> v3Session?.readStoredOrEntryBytes("assets/$name")
+		} ?: throw IllegalStateException("Stored PNG asset blob is missing: $hash")
+		require(sha256(bytes) == hash) { "Stored PNG asset hash mismatch: $hash" }
+		return bytes
+	}
 
 	/**
 	 * Gives [target] the immutable raster file [source] when there is one: a hard link, or where links are not
@@ -1634,21 +1463,49 @@ internal class WorkspaceStore(
 
 	companion object {
 		const val STORE_VERSION = 1
-		private const val JOURNAL = "authoringJournal"
-		private const val IMPORTED_CMO3 = "importedCmo3"
 		private const val SIMULATIONS = "simulations"
 		/** Key of a simulation's bake stored as a shared file: `{"$BAKE_REF": "<sha256>"}`. */
 		internal const val BAKE_REF = "\$bake"
-		private const val TEXTURE_OVERRIDES = "textureOverrides"
-		/** Embedded CMO3 baselines at least this long are stored once as a payload. */
-		private const val PAYLOAD_MIN_CHARS = 64 * 1024
-		/** A chunk ends after an entry whose digest starts with one of 4 of the 16 hex digits (about 4 entries per chunk). */
-		private const val CHUNK_MAX_ENTRIES = 16
-		/** Bounds what one commit rewrites: the open tail chunk is at most about this long plus one entry. */
-		private const val CHUNK_MAX_CHARS = 64 * 1024
 		/** Replacing a file retries for about half a second in all before the refusal is reported. */
 		private const val REPLACE_ATTEMPTS = 10
-		private val payloadDigests = IdentityWeakCache<String, String>()
+		private val CLEAN_SNAPSHOT_KEYS = setOf(
+			"version", "settings", "canvasWidth", "canvasHeight", "groups", "layers",
+			"layerVisibility", "layerOverrides", "parentOverrides", "meshOverrides",
+			WorkspaceLayoutCodec.LAYOUT, AssetPoolCodec.ASSETS,
+			io.github.psd2live.document.scene.SceneStateCodec.SCENE,
+			AtlasStateCodec.ATLAS, "rigEdits",
+		)
+		private val CLEAN_RIG_KEYS = setOf(
+			"skeleton", "physics", "physicsDisabled", "physicsOrder", "physicsFps",
+			"swings", "motions", "motionSources", "motionPresets", "simulations",
+			"interiorEffects", "hitAreas", "expressions", "pose", "modifierStack",
+			"touchPolicies", "meshColliders", "colliders", "dynamicSurfaces", "logicGraph", "landmarks",
+			"generatorOverrides",
+		)
+		private val CLEAN_LAYOUT_KEYS = setOf(
+			"layerTags", "generation", "reference", "references", "referenceLayerIds",
+			"referencePins", "drawingKit", "drawings", "hdCandidates", "hdReports", "hdDiagnostics",
+		)
+
+		internal fun detectLegacyKeys(snapshot: JsonObject): List<String> {
+			val reasons = LinkedHashSet<String>()
+			if (MerkleTreeV3.LEGACY_SUBTREE_MARKER in snapshot) reasons += "legacy_merkle_subtree"
+			val unknownRoot = snapshot.keys - CLEAN_SNAPSHOT_KEYS
+			if (unknownRoot.isNotEmpty()) reasons += "legacy_root_keys:${unknownRoot.sorted().joinToString(",")}"
+			val rig = snapshot["rigEdits"] as? JsonObject
+			if (rig != null) {
+				if (MerkleTreeV3.LEGACY_SUBTREE_MARKER in rig) reasons += "legacy_rig_subtree"
+				val unknownRig = rig.keys - CLEAN_RIG_KEYS - MerkleTreeV3.LEGACY_SUBTREE_MARKER
+				if (unknownRig.isNotEmpty()) reasons += "legacy_rig_keys:${unknownRig.sorted().joinToString(",")}"
+			}
+			val layout = snapshot[WorkspaceLayoutCodec.LAYOUT] as? JsonObject
+			if (layout != null) {
+				val unknownLayout = layout.keys - CLEAN_LAYOUT_KEYS
+				if (unknownLayout.isNotEmpty()) reasons += "legacy_layout_keys:${unknownLayout.sorted().joinToString(",")}"
+			}
+			return reasons.toList()
+		}
+
 		/** Each bake's packed bytes and their hash, by the identity of its JSON object. */
 		private val packedBakes = IdentityWeakCache<JsonObject, Pair<String, ByteArray>>()
 		/** Each bake's JSON as last stored, while memory allows, so encoding a commit does not write its numbers out again. */
@@ -1713,128 +1570,52 @@ internal class WorkspaceStore(
 		/** The name of the snapshot file of the revision with [snapshotHash], without `.json`. */
 		internal fun snapshotKey(snapshotHash: String): String = WorkspaceRevisions.sha256(snapshotHash.encodeToByteArray())
 
-		/** The rasters (digest, width, height) [snapshot]'s source art, extra sources and materials name. */
+		/** The rasters (digest, width, height) [snapshot]'s source art and asset pool name. */
 		private fun rasterRefs(snapshot: JsonObject): List<Triple<String, Int, Int>> = buildList {
-			val sources = listOf(snapshot) + listOf("generationSource", "meshSource", "placementSource").mapNotNull { snapshot[it] as? JsonObject }
-			for (source in sources) for (element in source.optionalArray("layers")) {
+			for (element in snapshot.optionalArray("layers")) {
 				val layer = element as? JsonObject ?: continue
 				val hash = layer.optionalString("rgbaBlob") ?: continue
 				val width = layer["rasterWidth"]?.jsonPrimitive?.intOrNull ?: continue
 				val height = layer["rasterHeight"]?.jsonPrimitive?.intOrNull ?: continue
 				add(Triple(hash, width, height))
 			}
-			addAll(WorkspaceLayoutCodec.rasterRefs(snapshot[WorkspaceLayoutCodec.MATERIALS] as? JsonObject))
+			addAll(AssetPoolCodec.rasterRefs(snapshot[AssetPoolCodec.ASSETS] as? JsonObject))
 		}
 
-		/** The blob files under `blobs/` holding the rasters [snapshot] names. */
-		internal fun rasterFiles(snapshot: JsonObject): Set<String> = rasterRefs(snapshot).mapTo(LinkedHashSet()) { (hash, width, height) ->
-			val key = WorkspaceRevisions.sha256(hash.encodeToByteArray())
-			if (width <= 0 || height <= 0) "$key.rgba.gz" else "$key-${width}x${height}.png"
-		}
-
-		/**
-		 * Content-defined chunks of [journal]: a chunk closes after an entry chosen by its own digest, so appending
-		 * entries or changing one entry leaves every other closed chunk, and its file, unchanged.
-		 */
-		internal fun journalChunks(journal: List<JsonObject>): List<List<JsonObject>> {
-			val chunks = ArrayList<List<JsonObject>>()
-			var start = 0
-			var chars = 0L
-			for (i in journal.indices) {
-				val digest = JournalEntryDigests.of(journal[i])
-				chars += digest.length
-				val boundary = digest.sha256[0].digitToInt(16) % 4 == 0
-				if (boundary || i + 1 - start >= CHUNK_MAX_ENTRIES || chars >= CHUNK_MAX_CHARS || i == journal.lastIndex) {
-					chunks.add(journal.subList(start, i + 1))
-					start = i + 1
-					chars = 0
-				}
+		/** The blob files under `blobs/` holding the rasters and raw PNG assets [snapshot] names. */
+		internal fun rasterFiles(snapshot: JsonObject): Set<String> = buildSet {
+			for ((hash, width, height) in rasterRefs(snapshot)) {
+				val key = WorkspaceRevisions.sha256(hash.encodeToByteArray())
+				add(if (width <= 0 || height <= 0) "$key.rgba.gz" else "$key-${width}x${height}.png")
 			}
-			return chunks
+			for (pngHash in AssetPoolCodec.pngRefs(snapshot[AssetPoolCodec.ASSETS] as? JsonObject)) {
+				val key = WorkspaceRevisions.sha256(pngHash.encodeToByteArray())
+				add("$key.raw.png")
+			}
 		}
 
-		/** A chunk's key: the SHA-256 of its entries' digests, so known entries are not hashed again. */
-		internal fun journalChunkKey(entries: List<JsonObject>): String =
-			WorkspaceRevisions.sha256(entries.joinToString("\n") { JournalEntryDigests.of(it).sha256 }.encodeToByteArray())
-
-		/**
-		 * Replaces the parts of an encoded snapshot that later revisions mostly repeat with references to shared,
-		 * content-addressed files: the authoring journal becomes chunks under `history/journal/`, and a large embedded
-		 * CMO3 baseline a payload under `history/payloads/`. A revision then adds only its changed chunks instead of
-		 * a full copy of the journal. [expandSnapshot] restores the original snapshot exactly. The reference shapes
-		 * (an object where v1 has an array or string) make builds without this support fail to read the snapshot
-		 * instead of silently dropping the journal. [write] receives each shared file's path under the project and
-		 * its bytes, and writes those not already there.
-		 */
+		/** Replaces large simulation bakes with content-addressed file references under `history/bakes/`. */
 		internal fun shareContent(value: JsonObject, write: (String, () -> ByteArray) -> Unit): JsonObject {
 			val rig = value["rigEdits"]?.jsonObject ?: return value
-			val changes = LinkedHashMap<String, JsonElement>()
-			val journal = (rig[JOURNAL] as? JsonArray)?.map { it.jsonObject }.orEmpty()
-			if (journal.isNotEmpty()) changes[JOURNAL] = buildJsonObject {
-				put("count", journal.size)
-				putJsonArray("chunks") {
-					for (chunk in journalChunks(journal)) {
-						val key = journalChunkKey(chunk)
-						write("history/journal/$key.json") { JsonArray(chunk).toString().encodeToByteArray() }
-						add(JsonPrimitive(key))
-					}
-				}
-			}
-			(rig[IMPORTED_CMO3] as? JsonPrimitive)?.takeIf { it.isString && it.content.length >= PAYLOAD_MIN_CHARS }?.content?.let { text ->
-				val hash = payloadDigests.getOrPut(text) { WorkspaceRevisions.sha256(text.encodeToByteArray()) }
-				write("history/payloads/$hash.txt") { text.encodeToByteArray() }
-				changes[IMPORTED_CMO3] = buildJsonObject { put("payload", hash) }
-			}
-			(rig[SIMULATIONS] as? JsonArray)?.let { simulations ->
-				val shared = shareBakes(simulations) { hash, bytes -> write("history/bakes/$hash.bin") { bytes } }
-				if (shared !== simulations) changes[SIMULATIONS] = shared
-			}
-			if (changes.isEmpty()) return value
-			return JsonObject(value + ("rigEdits" to JsonObject(rig + changes)))
+			val simulations = rig[SIMULATIONS] as? JsonArray ?: return value
+			val shared = shareBakes(simulations) { hash, bytes -> write("history/bakes/$hash.bin") { bytes } }
+			if (shared === simulations) return value
+			return JsonObject(value + ("rigEdits" to JsonObject(rig + (SIMULATIONS to shared))))
 		}
 
-		/** The self-contained v1 snapshot that [snapshot] stands for, resolving shared journal chunks and payloads. */
+		/** Resolves shared simulation bake references in [snapshot]. */
 		internal fun expandSnapshot(project: Path, snapshot: JsonObject, shared: SharedContent = SharedContent()): JsonObject {
 			val rig = snapshot["rigEdits"] as? JsonObject ?: return snapshot
-			val changes = LinkedHashMap<String, JsonElement>()
-			(rig[JOURNAL] as? JsonObject)?.let { reference ->
-				val keys = reference["chunks"]?.jsonArray?.map { it.jsonPrimitive.content } ?: invalid("authoringJournal.chunks")
-				val entries = keys.flatMap { key ->
-					shared.chunks.getOrPut(key) {
-						require(key.matches(Regex("[0-9a-f]{64}"))) { "Invalid journal chunk reference" }
-						val file = project.resolve("history/journal/$key.json")
-						require(Files.isRegularFile(file)) { "Journal chunk is missing: $key" }
-						val chunk = Json.parseToJsonElement(Files.readString(file)).jsonArray.map { it.jsonObject }
-						require(journalChunkKey(chunk) == key) { "Journal chunk checksum mismatch: $key" }
-						chunk.map { entry -> shared.entries.getOrPut(entry) { entry } }
-					}
+			val simulations = rig[SIMULATIONS] as? JsonArray ?: return snapshot
+			val resolved = resolveBakes(simulations, shared.inlineBakes) { hash ->
+				shared.bakes.getOrPut(hash) {
+					val file = project.resolve("history/bakes/$hash.bin")
+					require(Files.isRegularFile(file)) { "Bake is missing: $hash" }
+					unpackBake(hash, Files.readAllBytes(file))
 				}
-				require(entries.size == reference["count"]?.jsonPrimitive?.intOrNull) { "Journal entry count mismatch" }
-				changes[JOURNAL] = JsonArray(entries)
 			}
-			(rig[IMPORTED_CMO3] as? JsonObject)?.let { reference ->
-				val hash = reference["payload"]?.jsonPrimitive?.contentOrNull ?: invalid("importedCmo3.payload")
-				changes[IMPORTED_CMO3] = JsonPrimitive(shared.payloads.getOrPut(hash) {
-					require(hash.matches(Regex("[0-9a-f]{64}"))) { "Invalid payload reference" }
-					val file = project.resolve("history/payloads/$hash.txt")
-					require(Files.isRegularFile(file)) { "Payload is missing: $hash" }
-					val bytes = Files.readAllBytes(file)
-					require(WorkspaceRevisions.sha256(bytes) == hash) { "Payload checksum mismatch: $hash" }
-					bytes.decodeToString()
-				})
-			}
-			(rig[SIMULATIONS] as? JsonArray)?.let { simulations ->
-				val resolved = resolveBakes(simulations, shared.inlineBakes) { hash ->
-					shared.bakes.getOrPut(hash) {
-						val file = project.resolve("history/bakes/$hash.bin")
-						require(Files.isRegularFile(file)) { "Bake is missing: $hash" }
-						unpackBake(hash, Files.readAllBytes(file))
-					}
-				}
-				if (resolved !== simulations) changes[SIMULATIONS] = resolved
-			}
-			if (changes.isEmpty()) return snapshot
-			return JsonObject(snapshot + ("rigEdits" to JsonObject(rig + changes)))
+			if (resolved === simulations) return snapshot
+			return JsonObject(snapshot + ("rigEdits" to JsonObject(rig + (SIMULATIONS to resolved))))
 		}
 
 		/**

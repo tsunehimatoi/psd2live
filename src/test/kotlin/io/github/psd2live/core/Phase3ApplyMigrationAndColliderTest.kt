@@ -1,8 +1,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.MotionClip
-import io.github.psd2live.algorithms.motion.MotionCurve
-import io.github.psd2live.algorithms.motion.MotionKey
+import io.github.psd2live.algorithms.motion.MotionEvent
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceModifierEdits
 import io.github.psd2live.application.WorkspacePresetSwitch
@@ -17,13 +16,15 @@ import io.github.psd2live.core.modifier.RigModifierEvaluator
 import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.core.modifier.RigModifierRegistry
 import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.core.scene.SceneCommandApplier
+import io.github.psd2live.core.scene.SceneMutations
+import io.github.psd2live.core.scene.SceneStateMapper
 import io.github.psd2live.document.MeshSettings
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.document.RigMeshCollider
-import io.github.psd2live.document.RigParameterEdit
-import io.github.psd2live.document.RigRecipe
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.RigRecipe
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.format.compile.Feature
 import io.github.psd2live.format.compile.Handling
 import io.github.psd2live.format.compile.RigIrBinary
@@ -150,12 +151,10 @@ class Phase3ApplyMigrationAndColliderTest {
 	@Test
 	fun applySelectedPromotesIndexZeroAndKeepsAppliedNodesOnlyWhenUpstreamExistsAndAllowsPresetSwitchAfterFullApply() = runBlocking {
 		val project = SyntheticProject(temp.resolve("clean-apply-switch"), layers = 2, size = 32, revisions = 1)
-		val param = RigParameterEdit("ParamInput", "Input", -1f, 1f, 0f, created = true)
 		val baseConfig = PipelineConfig(
 			atlasSize = 128,
 			meshSpacing = 12,
 			rigEdits = RigEditOverlay(
-				parameterEdits = listOf(param),
 				modifierStack = RigModifierStack().toJson(),
 			),
 		)
@@ -168,19 +167,38 @@ class Phase3ApplyMigrationAndColliderTest {
 		val meshId = baseModel.rig.puppet.drawables.first().id.raw
 		val target = ModifierTarget("mesh", meshId)
 
+		val baseScene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(
+			baseModel.rig,
+			baseDoc.source,
+			baseDoc.assets,
+			baseModel.atlas,
+		)
+		val paramId = "ParamMotionTest"
+		val baseWithParam = baseDoc.withScene(
+			baseScene.copy(
+				parameters = baseScene.parameters + io.github.psd2live.document.scene.SceneParameterNode(
+					id = paramId,
+					name = "Motion Test",
+					min = -1f,
+					max = 1f,
+					default = 0f,
+				),
+			),
+		)
 		fun motionClip(id: String, name: String, value: Float) = MotionClip(
 			id = id,
 			name = name,
 			loop = false,
 			duration = 1f,
 			fps = 30f,
-			curves = listOf(MotionCurve("ParamInput", listOf(MotionKey(0f, value)))),
+			curves = listOf(io.github.psd2live.algorithms.motion.MotionCurve(paramId, listOf(io.github.psd2live.algorithms.motion.MotionKey(0f, 0f), io.github.psd2live.algorithms.motion.MotionKey(1f, value)))),
+			events = listOf(MotionEvent(value, "mark-$id")),
 		)
 
 		val twoStageStack = RigModifierStack()
 			.add("motion", 1, listOf(target), MotionClips.toJson(motionClip("c1", "Clip 1", 0.25f)), id = "m1")
 			.add("motion", 1, listOf(target), MotionClips.toJson(motionClip("c2", "Clip 2", 0.75f)), id = "m2")
-		val docTwo = baseDoc.copy(rigEdits = baseDoc.rigEdits.copy(modifierStack = twoStageStack.toJson()))
+		val docTwo = baseWithParam.copy(rigEdits = baseWithParam.rigEdits.copy(modifierStack = twoStageStack.toJson()))
 		val modelTwo = builder.build(docTwo)
 		val expectedIr = RigIrCompiler.compile(modelTwo)
 
@@ -245,26 +263,25 @@ class Phase3ApplyMigrationAndColliderTest {
 	}
 
 	@Test
-	fun pathAPreservesOldMeshVerticesWhilePathBRecomputesModernMeshesResamplesWeightsAndRefreshesLandmarks() = runBlocking {
+	fun pathASolidifiesSceneVerticesAndImmediateModeRebuildResamplesVertexWeights() = runBlocking {
 		val project = SyntheticProject(temp.resolve("path-a-vs-path-b"), layers = 2, size = 48, revisions = 1)
 		val initialDoc = project.tree.head().snapshot
 		val builder = WorkspacePreviewBuilder()
 
-		// Build an unsolidified v3 project whose current model was built with coarse legacy mesh settings.
 		val firstLayerId = initialDoc.source.layers.first().id.raw
-		val coarseOverlay = RigEditOverlay(modifierStack = RigModifierStack().toJson())
 		val coarseMeshOverrides = mapOf(firstLayerId to MeshSettings(maxEdgeDistance = 48f, interiorDensity = 96f))
 		val coarseConfig = PipelineConfig(
 			atlasSize = 256,
 			recipe = RigRecipe.Legacy,
 			meshOverrides = coarseMeshOverrides,
-			rigEdits = coarseOverlay,
+			rigEdits = RigEditOverlay.Empty,
 		)
 		val coarseDoc = initialDoc.copy(
 			settings = WorkspaceSettingsCodec.encode(coarseConfig),
 			meshOverrides = coarseMeshOverrides,
-			rigEdits = coarseOverlay,
+			rigEdits = RigEditOverlay.Empty,
 		)
+		assertTrue(ProjectMigrationGateway.requiresDocumentSolidification(coarseDoc))
 		val coarseModel = builder.build(coarseDoc)
 		val firstDrawable = coarseModel.baseRig.puppet.drawables.single {
 			coarseModel.baseRig.ownLayerIdByDrawableId[it.id.raw] == firstLayerId
@@ -272,71 +289,48 @@ class Phase3ApplyMigrationAndColliderTest {
 		val oldMesh = requireNotNull(firstDrawable.mesh)
 		val oldVertexCount = oldMesh.vertexCount
 
-		// Attach a per-vertex weight group authored against the old coarse mesh topology.
-		val oldWeights = FloatArray(oldVertexCount) { idx -> if (idx == 0) 1f else 0.25f }
-		val weightEntry = VertexGroupJournal.encode(
-			VertexGroup(name = "Pin", drawableId = DrawableId(firstDrawable.id.raw), kind = VertexGroupKind.PIN, weights = oldWeights),
-		)
-
-		// Now open the unsolidified v3 document under current finer mesh generation settings.
-		val unsolidifiedV3 = coarseDoc.copy(
-			meshOverrides = mapOf(firstLayerId to MeshSettings(maxEdgeDistance = 8f, interiorDensity = 12f)),
-			rigEdits = coarseDoc.rigEdits.copy(
-				authoringJournal = listOf(weightEntry),
-				meshSeeds = emptyMap(),
-				landmarks = null,
-			),
-		)
-		assertTrue(ProjectMigrationGateway.requiresDocumentSolidification(unsolidifiedV3))
-
-		// Preview recompute detects mesh geometry changes on v3 unsolidified document.
-		val recomputePreview = ProjectMigrationGateway.previewRecompute(unsolidifiedV3, coarseModel)
-		assertFalse(recomputePreview.exactMatch)
-		assertTrue("meshes" in recomputePreview.changedFields)
-
-		// Path A (lossless_solidify): preserves the exact old coarse mesh vertices from coarseModel!
+		// Path A (lossless_solidify): solidifies into authoritative SceneState preserving exact coarse vertices & triangles!
 		val pathADoc = ProjectMigrationGateway.applyDocumentPath(
-			unsolidifiedV3,
+			coarseDoc,
 			coarseModel,
 			ProjectMigrationPath.LOSSLESS_SOLIDIFY,
 		)
 		assertFalse(ProjectMigrationGateway.requiresDocumentSolidification(pathADoc))
-		val pathASeed = requireNotNull(pathADoc.rigEdits.meshSeeds[firstLayerId])
-		val pathAPositions = pathASeed.getValue("mesh").jsonObject.getValue("canvas_positions").jsonArray
-		val pathATriangles = pathASeed.getValue("mesh").jsonObject.getValue("triangles").jsonArray.map { it.jsonPrimitive.int }
-		assertEquals(oldVertexCount * 2, pathAPositions.size, "Path A must preserve exact old coarse vertex count")
-		assertEquals(oldMesh.indices.toList(), pathATriangles, "Path A must preserve exact old coarse triangles")
+		val pathAMesh = requireNotNull(pathADoc.scene.mesh(firstDrawable.id.raw))
+		assertEquals(oldVertexCount, pathAMesh.vertexCount, "Path A must preserve exact old coarse vertex count")
+		assertEquals(oldMesh.indices.toList(), pathAMesh.indices.toList(), "Path A must preserve exact old coarse triangles")
 		assertNotNull(pathADoc.rigEdits.landmarks)
 
-		// Path B (recompute_modern): recomputes fresh mesh vertices under current modern rules, resamples weights, refreshes landmarks!
-		val pathBDoc = ProjectMigrationGateway.applyDocumentPath(
-			unsolidifiedV3,
-			coarseModel,
-			ProjectMigrationPath.RECOMPUTE_MODERN,
+		// Attach a per-vertex weight group authored against the old coarse mesh topology and rebuild denser mesh via SceneMutations.
+		val oldWeights = FloatArray(oldVertexCount) { idx -> if (idx == 0) 1f else 0.25f }
+		val weightedPuppet = SceneCommandApplier.applyVertexGroup(
+			SceneStateMapper.toPuppetModel(pathADoc.scene),
+			SceneCommandApplier.encodeVertexGroup(
+				VertexGroup(name = "Pin", drawableId = DrawableId(firstDrawable.id.raw), kind = VertexGroupKind.PIN, weights = oldWeights),
+			),
 		)
-		assertFalse(ProjectMigrationGateway.requiresDocumentSolidification(pathBDoc))
-		assertTrue(pathBDoc.config().recipe.modern, "Path B must adopt modern recipe rules")
-		val pathBSeed = requireNotNull(pathBDoc.rigEdits.meshSeeds[firstLayerId])
-		val pathBPositions = pathBSeed.getValue("mesh").jsonObject.getValue("canvas_positions").jsonArray
-		val newVertexCount = pathBPositions.size / 2
-		assertNotEquals(
-			pathAPositions,
-			pathBPositions,
-			"Path B must genuinely recompute mesh vertices under current settings instead of reusing old vertices",
+		val weightedScene = pathADoc.scene.copy(
+			vertexGroups = listOf(
+				io.github.psd2live.document.scene.SceneVertexGroupNode(
+					name = "Pin",
+					meshId = firstDrawable.id.raw,
+					kind = VertexGroupKind.PIN.jsonName,
+					weights = weightedPuppet.vertexGroups.single().weights,
+				),
+			),
 		)
-		assertTrue(newVertexCount > oldVertexCount, "Finer MeshSettings (maxEdgeDistance=8) should produce more vertices ($newVertexCount) than coarse 48 ($oldVertexCount)")
-
-		// Verify weights were spatially resampled by MeshSpatialResampler to match the recomputed vertex count.
-		val resampledEntry = pathBDoc.rigEdits.authoringJournal.single {
-			it["op"]?.jsonPrimitive?.content == VertexGroupJournal.PUT
-		}
-		val resampledWeights = resampledEntry.getValue("weights").jsonArray.map { it.jsonPrimitive.float }
-		assertEquals(newVertexCount, resampledWeights.size, "Path B must spatially resample vertex weights to recomputed topology")
+		val rebuiltScene = SceneMutations.rebuildMeshFromAsset(
+			scene = weightedScene,
+			assets = pathADoc.assets,
+			meshId = firstDrawable.id.raw,
+			layer = pathADoc.source.layers.first(),
+			settings = MeshSettings(maxEdgeDistance = 8f, interiorDensity = 12f),
+		)
+		val rebuiltMesh = requireNotNull(rebuiltScene.mesh(firstDrawable.id.raw))
+		assertTrue(rebuiltMesh.vertexCount > oldVertexCount, "Finer MeshSettings (maxEdgeDistance=8) should produce more vertices (${rebuiltMesh.vertexCount}) than coarse 48 ($oldVertexCount)")
+		val resampledWeights = rebuiltScene.vertexGroups.single { it.name == "Pin" }.weights
+		assertEquals(rebuiltMesh.vertexCount, resampledWeights.size, "Rebuild must spatially resample vertex weights to recomputed topology")
 		assertTrue(resampledWeights.any { it > 0.5f }, "Resampled weights must preserve spatial pin distribution")
-
-		// Verify MetaRigLandmarks were refreshed from the recomputed geometry.
-		val pathBLandmarks = assertNotNull(pathBDoc.rigEdits.landmarks)
-		assertTrue(pathBLandmarks.meshes.any { it.mesh == firstDrawable.id.raw })
 	}
 
 	@Test

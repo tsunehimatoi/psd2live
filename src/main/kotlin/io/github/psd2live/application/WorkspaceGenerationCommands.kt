@@ -8,7 +8,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
-import io.github.psd2live.core.legacy.RigGenerationJournal
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 internal data class WorkspaceGenerationCommit(val commit: WorkspaceCommit<RigPreviewModel>, val mutation: WorkspaceMutationResult)
 
@@ -19,11 +19,6 @@ internal class WorkspaceGenerationCommands(private val runtime: WorkspaceRuntime
 
     /** Field gestures freeze one draft; generation-only changes use the public pure candidates. */
     suspend fun prepareDraft(before: WorkspaceDocument, current: RigPreviewModel, draft: WorkspaceDocument): WorkspaceDocument {
-        // A public command may have already materialized the complete draft. Re-normalizing
-        // that journal against the gesture's original model would append the transition twice.
-        if (draft.generationSource != null && draft.rigEdits.authoringJournal != before.rigEdits.authoringJournal &&
-            draft.rigEdits.authoringJournal.lastOrNull()?.get("op")?.jsonPrimitive?.contentOrNull == RigGenerationJournal.OP)
-            return draft
         val changes = JsonObject(draft.settings.filter { (key, value) -> before.settings[key] != value })
         if (before.copy(settings = draft.settings, layerOverrides = draft.layerOverrides, meshOverrides = draft.meshOverrides) != draft ||
             (before.settings.keys - draft.settings.keys).isNotEmpty() || changes.keys.any { it !in workspaceProjectSettingKeys } ||
@@ -79,7 +74,7 @@ internal class WorkspaceGenerationCommands(private val runtime: WorkspaceRuntime
     /** Settings-only candidates always start from the committed document; UI previews cannot replace its rig edits. */
     suspend fun prepareSettingsDraft(before: WorkspaceDraft, current: RigPreviewModel, settingsIntents: List<JsonObject>): WorkspaceDraft {
         var next = before; var model = current
-        val patches = WorkspaceSettingsDraft.coalesce(settingsIntents)
+        val patches = WorkspaceSettingsIntent.coalesceChanges(settingsIntents)
         for ((index, changes) in patches.withIndex()) {
             val applied = WorkspaceSettingsIntent.parse(next.document, model, changes).apply(next, model)
             val document = previews.normalizeMeshEdits(applied.document, model)
@@ -129,12 +124,10 @@ internal class WorkspaceGenerationCommands(private val runtime: WorkspaceRuntime
     companion object {
         val supported = setOf("settings_update", "layer_mesh_update", "layer_classify")
 
-        /** Carry preparation's checkpoints and mesh baselines when the visible draft did not edit them. */
+        /** Carry prepared rig edits when the visible draft did not edit them. */
         fun carryPreparedRig(before: WorkspaceDocument, draft: WorkspaceDocument, prepared: WorkspaceDocument): WorkspaceDocument =
             draft.copy(
                 rigEdits = if (draft.rigEdits == before.rigEdits) prepared.rigEdits else draft.rigEdits,
-                generationSource = if (draft.generationSource == before.generationSource) prepared.generationSource else draft.generationSource,
-                meshSource = if (draft.meshSource == before.meshSource) prepared.meshSource else draft.meshSource,
             )
     }
 }

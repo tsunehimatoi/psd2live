@@ -32,7 +32,10 @@ class GeneratedOverrideScenario {
 		val before = far()
 		edit("correct the swing's far end", "rig_deform", req("changes" to listOf(mapOf("target" to "warp:DeformHairBackPhysics", "key" to key,
 			"operations" to listOf(mapOf("type" to "translate", "delta" to listOf(0.1, 0)))))))
-		expect("override", now.document.rigEdits.authoringJournal.any { it["op"]?.toString()?.trim('"') == GeneratedOverrides.OP }) {
+		val stackOverrides = now.document.rigEdits.modifierStack?.let {
+			io.github.psd2live.core.modifier.RigModifierStack.fromJson(it).overrides.values.flatten()
+		}.orEmpty()
+		expect("override", stackOverrides.any(GeneratedOverrides::isOverride) || now.document.scene.keyforms.isNotEmpty()) {
 			"the correction of a generated shape was not recorded as an override"
 		}
 		val corrected = far()

@@ -1,14 +1,22 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.document.*
-import io.github.psd2live.core.LayerSizeBudget
+import io.github.psd2live.core.import.LayerSizeBudget
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.core.StableIds
-import io.github.psd2live.document.canvasRect
-import io.github.psd2live.project.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.document.LayerCanvasRect
+import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.asset.AssetId
+import io.github.psd2live.document.asset.AssetKind
+import io.github.psd2live.document.asset.AssetOrigin
+import io.github.psd2live.document.asset.DirectRasterPixelData
+import io.github.psd2live.document.asset.ImageAsset
+import io.github.psd2live.document.canvasRect
+import io.github.psd2live.project.DrawingKit
+import io.github.psd2live.project.HdLayerCandidate
+import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.project.WorkspaceRevisions
+import kotlinx.serialization.json.*
 import java.io.IOException
 import java.util.Locale
 
@@ -121,7 +129,7 @@ internal object WorkspaceHdVector {
         val ids = operation.request.getValue("layer_ids").jsonArray.map { it.jsonPrimitive.content }
         require(ids.size in 1..128 && ids.distinct().size == ids.size) { "Give 1..128 distinct source layers" }
         val layers = document.source.layers.associateBy { it.id.raw }
-        require(ids.all { it in layers && it !in document.deletedLayerIds }) { "Unknown or deleted HD layer" }
+        require(ids.all { it in layers }) { "Unknown or deleted HD layer" }
         val requestedDensity = operation.request["density"]?.jsonPrimitive?.float
         val tags = model.analysis.layers.associate { it.source.id.raw to it.semantic.tag }
         var next = document
@@ -130,7 +138,7 @@ internal object WorkspaceHdVector {
         for (id in ids) {
             work.checkpoint()
             val layer = layers.getValue(id)
-            val linked = next.layout.layerMaterials[id]?.let(next.layout.materials::item)
+            val linked = next.assetOfLayer(id)
             if (operation.operation == REVERT) {
                 if (linked?.hdOriginal != null) {
                     next = restore(next, model, id, linked)
@@ -142,7 +150,7 @@ internal object WorkspaceHdVector {
                 reports[id] = withStatus(reports[id], "adopted")
                 continue
             }
-            if (linked?.hdOriginal != null || linked?.kind == MaterialKind.VECTOR) continue
+            if (linked?.hdOriginal != null || linked?.kind == AssetKind.VECTOR) continue
             val place = layer.canvasRect()
             fun sourceKey() = "${layer.raster.width}x${layer.raster.height}:" + WorkspaceRevisions.sha256(layer.raster.rgba)
             val staged = candidates[id]
@@ -188,14 +196,33 @@ internal object WorkspaceHdVector {
             val (w, h) = WorkspaceVectorDrawing.clampRasterSize(place.width * item.density, place.height * item.density)
             val pixels = HdFusion.render(item.track, layer.raster, WorkspaceVectorDrawing.render(item.svg, next.layout.drawingKit, w, h))
             reports[id] = withStatus(reports[id], if (operation.operation == PREVIEW) "preview" else "adopted")
-            val lib = next.layout.materials
-            val vectorId = StableIds.fresh(StableIds.stem("hd_", id)) { lib.item(it) != null || lib.folder(it) != null }
-            val vector = MaterialItem(vectorId, linked?.name ?: layer.name, linked?.folderId, if (HdFusion.isVector(item.track)) MaterialKind.VECTOR else MaterialKind.BITMAP, pixels, place, item.svg.takeIf { HdFusion.isVector(item.track) },
-                linked?.tags ?: next.layout.layerTags[id].orEmpty(), linked?.origin.orEmpty(), linked?.opacity ?: layer.opacity,
-                linked?.visible ?: layer.visible, next.source.widthPx, next.source.heightPx, linked?.reference ?: false, layer.raster, linked?.id)
-            val updated = WorkspaceDocumentEdits.replaceImage(next, model, id, pixels)
-            next = updated.copy(layout = updated.layout.copy(materials = lib.copy(items = lib.items + vector),
-                layerMaterials = updated.layout.layerMaterials + (id to vectorId)))
+            val pool = next.assets
+            val vectorId = AssetId(StableIds.fresh(StableIds.stem("hd_", id)) { pool.asset(it) != null || pool.folder(it) != null })
+            val isVec = HdFusion.isVector(item.track)
+            val vector = ImageAsset(
+                id = vectorId,
+                name = linked?.name ?: layer.name,
+                folderId = linked?.folderId,
+                kind = if (isVec) AssetKind.VECTOR else AssetKind.BITMAP,
+                origin = AssetOrigin.HD_VECTOR,
+                pixels = DirectRasterPixelData(pixels),
+                svg = item.svg.takeIf { isVec },
+                hdOriginal = DirectRasterPixelData(layer.raster),
+                hdOriginalAssetId = linked?.id,
+                defaultPlacement = place,
+                placementWidth = next.source.widthPx,
+                placementHeight = next.source.heightPx,
+                tags = linked?.tags ?: next.layout.layerTags[id].orEmpty(),
+                sourceUri = linked?.sourceUri.orEmpty(),
+                opacity = linked?.opacity ?: layer.opacity,
+                visible = linked?.visible ?: layer.visible,
+                defaultReference = linked?.defaultReference ?: false,
+            )
+            val pinned = WorkspaceMaterialEdits.pinGenerationForLayers(next, listOf(id))
+            next = WorkspaceGenerationEdits.replacedGenerated(
+                pinned.withAssets(pool.putAsset(vector)).rebindLayerAsset(id, vectorId),
+                id,
+            )
         }
         return if (reports == next.layout.hdReports && candidates == next.layout.hdCandidates) next
             else next.copy(layout = next.layout.copy(hdReports = reports, hdCandidates = candidates))
@@ -204,23 +231,32 @@ internal object WorkspaceHdVector {
     private fun withStatus(previous: JsonObject?, status: String) =
         JsonObject(previous.orEmpty() + ("status" to JsonPrimitive(status)))
 
-    private fun restore(doc: WorkspaceDocument, model: RigPreviewModel, id: String, vector: MaterialItem): WorkspaceDocument {
-        val original = requireNotNull(vector.hdOriginal)
-        val replaced = WorkspaceDocumentEdits.replaceImage(doc, model, id, original)
-        val layout = replaced.layout
-        val lib = layout.materials
-        var items = lib.items
-        var links = layout.layerMaterials - id
-        val previous = vector.hdOriginalMaterial?.let(lib::item)
-        if (previous != null && previous.kind == MaterialKind.BITMAP && WorkspaceMaterialLinks.shows(original, previous.raster)) {
-            links = links + (id to previous.id)
-        } else if (vector.hdOriginalMaterial != null) {
-            // A shared source material may since have been painted or removed. Keep its newer users untouched.
-            val recovered = StableIds.fresh(StableIds.stem("raster_", id)) { lib.item(it) != null || lib.folder(it) != null }
-            items = items + vector.copy(id = recovered, kind = MaterialKind.BITMAP, raster = original, svg = null, hdOriginal = null, hdOriginalMaterial = null)
-            links = links + (id to recovered)
+    private fun restore(doc: WorkspaceDocument, model: RigPreviewModel, id: String, vector: ImageAsset): WorkspaceDocument {
+        val originalData = requireNotNull(vector.hdOriginal)
+        val original = originalData.decodeRaster()
+        val pinned = WorkspaceMaterialEdits.pinGenerationForLayers(doc, listOf(id))
+        var pool = pinned.assets
+        val previous = vector.hdOriginalAssetId?.let(pool::asset)
+        val targetAssetId = if (previous != null && previous.kind == AssetKind.BITMAP && previous.pixels.samePixelsAs(originalData)) {
+            previous.id
+        } else {
+            val recovered = AssetId(StableIds.fresh(StableIds.stem("raster_", id)) { pool.asset(it) != null || pool.folder(it) != null })
+            pool = pool.putAsset(vector.copy(
+                id = recovered,
+                kind = AssetKind.BITMAP,
+                origin = AssetOrigin.USER_IMPORT,
+                pixels = originalData,
+                svg = null,
+                hdOriginal = null,
+                hdOriginalAssetId = null,
+            ))
+            recovered
         }
-        if (vector.id !in links.values && layout.references.none { it.materialId == vector.id }) items = items.filterNot { it.id == vector.id }
-        return replaced.copy(layout = layout.copy(materials = lib.copy(items = items), layerMaterials = links))
+        var next = pinned.withAssets(pool).rebindLayerAsset(id, targetAssetId)
+        val graph = io.github.psd2live.application.asset.AssetReferenceGraph.build(next)
+        if (!graph.isUsed(vector.id)) {
+            next = next.withAssets(next.assets.removeAssets(setOf(vector.id)))
+        }
+        return WorkspaceGenerationEdits.replacedGenerated(next, id)
     }
 }

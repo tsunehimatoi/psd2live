@@ -930,7 +930,7 @@ internal object ProjectFormatV3 {
 			var historicalRigBytes = 0L
 			var cacheBytes = 0L
 			var cacheEntryCount = 0
-			val rigObjectsPrefix = "${ProjectFormatV2.RIG_OBJECTS}/"
+			val rigObjectsPrefix = "${ProjectArchive.RIG_OBJECTS}/"
 			val rigRevisionsPrefix = "${MaterializedRigStore.FOLDER}/revisions/"
 			val cachePrefix = "cache/"
 			for (e in session.zipFile.entries()) {
@@ -1133,7 +1133,7 @@ internal object ProjectFormatV3 {
 
 			val entries = ArrayList<ArchiveSourceEntry>()
 			var removedExternalBlobs = 0
-			val rigObjectsPrefix = "${ProjectFormatV2.RIG_OBJECTS}/"
+			val rigObjectsPrefix = "${ProjectArchive.RIG_OBJECTS}/"
 			// Copy reachable non-pack, non-loose, non-history-index, non-refs, non-plugins entries
 			val zip = session.zipFile
 			for (ze in zip.entries()) {

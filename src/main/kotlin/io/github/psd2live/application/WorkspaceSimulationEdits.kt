@@ -190,13 +190,7 @@ internal object WorkspaceSimulationEdits {
             next = document.copy(settings = JsonObject(document.settings + (flag to JsonPrimitive(true))))
             val config = next.config()
             val switched = preview.config.copy(hairSimulationFront = config.hairSimulationFront, hairSimulationBack = config.hairSimulationBack)
-            // The legacy sway goes from the generated rig: the journal's rig merges onto the new generation and is
-            // checkpointed, rather than replayed on it ([RigRegenerationCheckpoint]); the weights then address that rig.
-            val checkpointed = RigRegenerationCheckpoint.checkpointed(pipeline, preview, switched, document.source)
-            if (checkpointed != null) {
-                next = next.copy(rigEdits = checkpointed.rigEdits)
-                model = pipeline.buildPreview(document.source, checkpointed, previousAtlas = preview.atlas)
-            } else model = pipeline.rebuildPreview(preview, switched)
+            model = pipeline.rebuildPreview(preview, switched)
         }
         val authored = SimAuthoring.AuthoredRigs(model::authoredPuppet)
         // Parts of a materialized split exist only after the journal: address meshes by the replayed layer map.

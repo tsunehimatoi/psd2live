@@ -8,6 +8,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.ParameterId
 import kotlin.math.abs
+import io.github.psd2live.document.settings.MotionPresetSettings
 
 /** An authored gesture commits its pose and optional timeline recording in the same CAS. */
 internal class WorkspacePoseCommands(private val runtime: WorkspaceRuntime<RigPreviewModel>) {
@@ -66,7 +67,7 @@ internal class WorkspacePoseCommands(private val runtime: WorkspaceRuntime<RigPr
                 ?: id.takeIf { document.rigEdits.modifierStack == null && it.startsWith("preset:") }?.removePrefix("preset:")?.let { builtin ->
                     require(builtin in MotionClips.BUILTIN_NAMES) { "Unknown generated motion" }
                     MotionClips.overrideOf(document.rigEdits.motionClips, builtin) ?: MotionPresets.clip(id, builtin,
-                        document.rigEdits.skeleton, document.rigEdits.motionPresets[builtin] ?: MotionPresetSettings(), document.rigEdits.idRenames.parameters)
+                        document.rigEdits.skeleton, document.rigEdits.motionPresets[builtin] ?: MotionPresetSettings(), emptyMap())
                 }) { "Motion not found: $id" }
             val requestedTime = record.getValue("time").jsonPrimitive.float
             require(requestedTime.isFinite() && requestedTime in 0f..clip.duration) { "Time must lie within the clip" }

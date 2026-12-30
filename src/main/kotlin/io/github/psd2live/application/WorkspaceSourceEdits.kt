@@ -11,6 +11,7 @@ import io.github.psd2live.document.art.*
 import java.awt.geom.Path2D
 import java.nio.file.Files
 import java.nio.file.Path
+import io.github.psd2live.core.import.LayerImport
 
 internal fun sourceArtwork(arguments: JsonObject): Pair<WorkspaceSourceArt, Map<String, LayerClassificationOverride>> {
     val width = arguments.getValue("width").jsonPrimitive.int; val height = arguments.getValue("height").jsonPrimitive.int

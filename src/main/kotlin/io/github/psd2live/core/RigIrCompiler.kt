@@ -19,6 +19,7 @@ import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.core.sim.SimExport
 import kotlinx.serialization.json.*
+import io.github.psd2live.document.settings.MotionPresetSettings
 
 /**
  * Compiles an evaluated rig into the neutral [RigIR] every exporter reads: the rig itself, its packed
@@ -37,13 +38,14 @@ internal object RigIrCompiler {
 		tileArt: Boolean = false,
 		simulations: Boolean = false,
 		allowMissingPlugins: Boolean = false,
+		includeTexturePngs: Boolean = true,
 	): RigIR {
         if (!allowMissingPlugins) {
             preview.config.rigEdits.modifierStack?.let {
                 ModifierPluginCatalog.requireAvailable(io.github.psd2live.core.modifier.RigModifierStack.fromJson(it))
             }
         }
-        return compile(preview.analysis, preview.atlas, preview.rig, preview.config, tileArt, simulations)
+        return compile(preview.analysis, preview.atlas, preview.rig, preview.config, tileArt, simulations, includeTexturePngs)
     }
 
 	/**
@@ -51,15 +53,42 @@ internal object RigIrCompiler {
 	 * [simulations] the baked simulations as the runtime's advanced mode plays them, each calibrated anew (a second
 	 * or so each), which only the runtime's own targets read.
 	 */
-	fun compile(analysis: PipelineAnalysis, atlas: PackedAtlas, rig: BuiltRig, config: PipelineConfig, tileArt: Boolean = false,
-				simulations: Boolean = false): RigIR {
+	fun compile(
+		analysis: PipelineAnalysis,
+		atlas: PackedAtlas,
+		rig: BuiltRig,
+		config: PipelineConfig,
+		tileArt: Boolean = false,
+		simulations: Boolean = false,
+		includeTexturePngs: Boolean = true,
+	): RigIR {
         rig.modifierOutput?.let { output ->
             val roles = orderedParameterRoles(authoredRoles(rig, config, parameterIds(rig)) + output.parameterRoles)
             val evaluated = RigIrMapper.toIr(rig.puppet, physics = output.physics, clips = output.clips, parameterRoles = roles)
                 .copy(restPose = output.restPose)
-            val assembled = assemble(analysis, atlas, rig, config, evaluated, authoredMeshOnly(config), tileArt, simulations = false, applyExtensions = !simulations)
+            val assembled = assemble(analysis, atlas, rig, config, evaluated, authoredMeshOnly(config), tileArt, simulations = false, applyExtensions = !simulations, includeTexturePngs = includeTexturePngs)
             return if (simulations) assembled.copy(advanced = modifierSimulations(rig, config, output, assembled, assembled.advanced))
                 else CubismBlendShapes.lawfulIr(assembled)
+        }
+        if (config.rigEdits.modifierStack != null) {
+            val meshOnly = authoredMeshOnly(config)
+            val available = parameterIds(rig)
+            val physicsGroups = PhysicsCatalog.ordered(config.rigEdits.physicsEdits, config.rigEdits.physicsOrder) { it.id }
+                .filter { it.id !in config.rigEdits.disabledPhysicsIds && PhysicsCatalog.issueOf(it, available)?.blocking != true }
+            val puppet = io.github.psd2live.core.interior.InteriorLifecycle.exportModel(rig.puppet, config.rigEdits, physicsGroups)
+            val exported = rig.copy(puppet = puppet)
+            val ids = parameterIds(exported)
+            val physics = Physics(physicsGroups.map(Physics3Json::group), config.rigEdits.physicsFps.toFloat())
+            val roles = authoredRoles(exported, config, ids)
+            val restPose = (if (meshOnly) defaultMouthRest(config) else emptyMap()) + exported.authoredRestPose.filterKeys { it in ids }
+            val generated = RigIrMapper.toIr(
+                puppet,
+                physics = physics,
+                clips = clips(exported, config, emptyList(), ids, generatePresets = false, meshOnly = meshOnly),
+                parameterRoles = roles,
+            ).copy(restPose = restPose)
+            val assembled = assemble(analysis, atlas, exported, config, generated, meshOnly, tileArt, simulations, includeTexturePngs = includeTexturePngs)
+            return if (simulations) assembled else CubismBlendShapes.lawfulIr(assembled)
         }
         val physicsGroups = PhysicsCatalog.active(analysis, config, rig.puppet.parameters.mapTo(linkedSetOf()) { it.id.raw }, rig.puppet)
         val puppet = io.github.psd2live.core.interior.InteriorLifecycle.exportModel(rig.puppet, config.rigEdits, physicsGroups)
@@ -69,7 +98,254 @@ internal object RigIrCompiler {
         val roles = generatedParameterRoles(ids, config)
         val generated = RigIrMapper.toIr(puppet, physics = physics, clips = clips(exported, config, physicsGroups, ids), parameterRoles = roles)
             .copy(restPose = restPoseOf(exported, config))
-        val assembled = assemble(analysis, atlas, exported, config, generated, config.meshOnly, tileArt, simulations)
+        val assembled = assemble(analysis, atlas, exported, config, generated, config.meshOnly, tileArt, simulations, includeTexturePngs = includeTexturePngs)
+        return if (simulations) assembled else CubismBlendShapes.lawfulIr(assembled)
+    }
+
+    /**
+     * Primary Immediate-Mode SSOT compilation entry: compiles `(AssetPool, SceneState, AtlasBuildOutput)` directly
+     * into neutral [RigIR] for preview and all 8 export targets (`moc3`, `cmo3`, `p2lrt`, `web`, `spine`,
+     * `dragonbones`, `gltf`, `unity`) without running `RigBuilder` or replaying any legacy journal.
+     *
+     * Projects each `ArtMeshNode.assetUvs` through [AtlasBuildOutput.projectMeshPageUvs] so `SOLID_COLLAPSED`
+     * and `EMPTY_COLLAPSED` UVs hit swatch center (zero border-alpha fade) and populates `tileArt`, `tiles`,
+     * and `authoring.sources` when [tileArt] is true (for `Cmo3Target`).
+     */
+    fun compileScene(
+        assets: io.github.psd2live.document.asset.AssetPool,
+        scene: io.github.psd2live.document.scene.SceneState,
+        atlasOutput: io.github.psd2live.core.atlas.AtlasBuildOutput,
+        rigEdits: RigEditOverlay = RigEditOverlay.Empty,
+        config: PipelineConfig = PipelineConfig(),
+        tileArt: Boolean = false,
+        simulations: Boolean = false,
+        includeTexturePngs: Boolean = true,
+    ): RigIR {
+        val mergedClips = if (scene.motions.isEmpty()) rigEdits.motionClips
+        else {
+            val seen = scene.motions.mapTo(HashSet()) { it.id }
+            scene.motions + rigEdits.motionClips.filterNot { it.id in seen }
+        }
+        val mergedPhysics = if (scene.physics.isEmpty()) rigEdits.physicsEdits
+        else {
+            val seen = scene.physics.mapTo(HashSet()) { it.id }
+            scene.physics + rigEdits.physicsEdits.filterNot { it.id in seen }
+        }
+        val effectiveOverlay = rigEdits.copy(
+            motionClips = mergedClips,
+            physicsEdits = mergedPhysics,
+            hitAreas = scene.hitAreas.ifEmpty { rigEdits.hitAreas },
+        )
+        val effectiveConfig = config.copy(rigEdits = effectiveOverlay)
+        val rawBuiltRig = io.github.psd2live.core.scene.SceneStateMapper.toBuiltRig(scene, atlasOutput.plan, effectiveConfig.runtimeTarget)
+        val available = parameterIds(rawBuiltRig)
+        val activePhysicsEdits = PhysicsCatalog.ordered(effectiveOverlay.physicsEdits, effectiveOverlay.physicsOrder) { it.id }
+            .filter { it.id !in effectiveOverlay.disabledPhysicsIds && PhysicsCatalog.issueOf(it, available)?.blocking != true }
+        val exportedPuppet = io.github.psd2live.core.interior.InteriorLifecycle.exportModel(
+            rawBuiltRig.puppet,
+            effectiveOverlay,
+            activePhysicsEdits,
+        )
+        val builtRig = rawBuiltRig.copy(puppet = exportedPuppet)
+        val activePhysics = activePhysicsEdits.map(Physics3Json::group)
+        val compiledClips = clips(
+            rig = builtRig,
+            config = effectiveConfig,
+            physicsGroups = emptyList(),
+            parameterIds = available,
+            generatePresets = false,
+            meshOnly = effectiveConfig.meshOnly,
+        )
+        val roles = authoredRoles(builtRig, effectiveConfig, available)
+        val base = RigIrMapper.toIr(
+            model = builtRig.puppet,
+            physics = Physics(activePhysics, effectiveOverlay.physicsFps.toFloat()),
+            clips = compiledClips,
+            parameterRoles = roles,
+        ).copy(restPose = restPoseOf(builtRig, effectiveConfig))
+
+        val sceneMeshById = scene.meshes.associateBy { it.id }
+        val tileIdByMeshId = LinkedHashMap<String, String>()
+        val sourceId = PuppetSourceAtlas.SOURCE_ID_RAW
+        val textureTiles = ArrayList<io.github.psd2live.format.model.TextureTile>()
+        val tileArtList = ArrayList<TileArt>()
+        val sourceLayers = ArrayList<io.github.psd2live.format.model.SourceLayer>()
+        if (tileArt) {
+            val layerById = scene.layers.associateBy { it.id.raw }
+            for (placement in atlasOutput.plan.placements.values) {
+                val asset = assets.asset(placement.assetId) ?: continue
+                val tileId = PuppetSourceAtlas.tileIdFor(placement.islandId).raw
+                val layerKey = placement.islandId
+                val layerRec = placement.meshIds.firstNotNullOfOrNull { mid ->
+                    sceneMeshById[mid]?.layerId?.let(layerById::get)
+                }
+                val isCollapsed = placement.kind == io.github.psd2live.document.atlas.AtlasIslandKind.SOLID_COLLAPSED ||
+                    placement.kind == io.github.psd2live.document.atlas.AtlasIslandKind.EMPTY_COLLAPSED
+                val tileW: Int
+                val tileH: Int
+                val tileRgba: ByteArray
+                val tilePlacement: io.github.psd2live.format.model.TilePlacement
+                if (isCollapsed) {
+                    tileW = placement.width.coerceAtLeast(1)
+                    tileH = placement.height.coerceAtLeast(1)
+                    tileRgba = ByteArray(tileW * tileH * 4)
+                    if (placement.kind == io.github.psd2live.document.atlas.AtlasIslandKind.SOLID_COLLAPSED) {
+                        val r = ((placement.collapsedRgba ushr 24) and 0xFF).toByte()
+                        val g = ((placement.collapsedRgba ushr 16) and 0xFF).toByte()
+                        val b = ((placement.collapsedRgba ushr 8) and 0xFF).toByte()
+                        val a = (placement.collapsedRgba and 0xFF).toByte()
+                        var p = 0
+                        while (p < tileRgba.size) {
+                            tileRgba[p] = r; tileRgba[p + 1] = g; tileRgba[p + 2] = b; tileRgba[p + 3] = a
+                            p += 4
+                        }
+                    }
+                    tilePlacement = io.github.psd2live.format.model.TilePlacement(
+                        page = placement.page,
+                        x = placement.x.toFloat(),
+                        y = placement.y.toFloat(),
+                        scaleX = 1f,
+                        scaleY = 1f,
+                        rotation = 0f,
+                    )
+                } else {
+                    val raster = asset.pixels.decodeRaster()
+                    val sx = placement.sourceX.coerceIn(0, (raster.width - 1).coerceAtLeast(0))
+                    val sy = placement.sourceY.coerceIn(0, (raster.height - 1).coerceAtLeast(0))
+                    val sw = placement.sourceWidth.coerceIn(1, (raster.width - sx).coerceAtLeast(1))
+                    val sh = placement.sourceHeight.coerceIn(1, (raster.height - sy).coerceAtLeast(1))
+                    val isFullRaster = sx == 0 && sy == 0 && sw == raster.width && sh == raster.height
+                    tileW = if (isFullRaster) raster.width else sw
+                    tileH = if (isFullRaster) raster.height else sh
+                    tileRgba = if (isFullRaster) {
+                        raster.rgba
+                    } else {
+                        val cropped = ByteArray(sw * sh * 4)
+                        val srcStride = raster.width * 4
+                        val dstStride = sw * 4
+                        for (row in 0 until sh) {
+                            System.arraycopy(raster.rgba, (sy + row) * srcStride + sx * 4, cropped, row * dstStride, dstStride)
+                        }
+                        cropped
+                    }
+                    val origin = placement.assetPixelToPagePixel(
+                        if (isFullRaster) 0f else sx.toFloat(),
+                        if (isFullRaster) 0f else sy.toFloat(),
+                    )
+                    tilePlacement = io.github.psd2live.format.model.TilePlacement(
+                        page = placement.page,
+                        x = origin[0],
+                        y = origin[1],
+                        scaleX = placement.scaleX,
+                        scaleY = placement.scaleY,
+                        rotation = placement.rotationDeg,
+                    )
+                }
+                textureTiles += io.github.psd2live.format.model.TextureTile(
+                    id = tileId,
+                    name = layerRec?.name ?: asset.name,
+                    width = tileW,
+                    height = tileH,
+                    placement = tilePlacement,
+                    source = io.github.psd2live.format.model.SourceRef(sourceId, layerKey, true),
+                )
+                tileArtList += TileArt(tileId, tileW, tileH, Bytes.wrap(tileRgba))
+                sourceLayers += io.github.psd2live.format.model.SourceLayer(
+                    key = layerKey,
+                    name = layerRec?.name ?: asset.name,
+                    groupPath = layerRec?.groupPath.orEmpty(),
+                    left = layerRec?.bounds?.left ?: 0,
+                    top = layerRec?.bounds?.top ?: 0,
+                    width = layerRec?.bounds?.width ?: tileW,
+                    height = layerRec?.bounds?.height ?: tileH,
+                    visible = layerRec?.visible ?: true,
+                )
+                for (mid in placement.meshIds) {
+                    tileIdByMeshId[mid] = tileId
+                }
+            }
+        }
+
+        val projectedMeshes = base.meshes.map { meshIr ->
+            val node = sceneMeshById[meshIr.id]
+            val placement = atlasOutput.plan.placementForMesh(meshIr.id)
+                ?: node?.let { n -> atlasOutput.plan.placements.values.firstOrNull { it.assetId == n.assetId && it.sourceX == 0 && it.sourceY == 0 } }
+            val pageSpec = placement?.let { atlasOutput.plan.pages.getOrNull(it.page) }
+            val geometry = meshIr.geometry?.let { g ->
+                if (node != null && placement != null && pageSpec != null && pageSpec.width > 0 && pageSpec.height > 0) {
+                    val assetMeta = assets.asset(node.assetId)
+                    val uvs = io.github.psd2live.core.scene.SceneStateMapper.projectAssetUvsToAtlas(
+                        assetUvs = node.assetUvs,
+                        placement = placement,
+                        pageWidth = pageSpec.width,
+                        pageHeight = pageSpec.height,
+                        assetWidth = assetMeta?.width ?: placement.sourceWidth,
+                        assetHeight = assetMeta?.height ?: placement.sourceHeight,
+                    )
+                    g.copy(uvs = io.github.psd2live.format.model.Floats.wrap(uvs))
+                } else g
+            }
+            meshIr.copy(
+                page = placement?.page ?: meshIr.page,
+                tile = tileIdByMeshId[meshIr.id] ?: meshIr.tile,
+                geometry = geometry,
+            )
+        }
+        val pages = if (includeTexturePngs) {
+            atlasOutput.pages.parallelStream()
+                .map { TexturePage(it.width, it.height, Bytes.wrap(it.pngBytes)) }
+                .toList()
+        } else {
+            atlasOutput.pages.map { TexturePage(it.width, it.height, Bytes.Empty) }
+        }
+        val bindings = scene.meshes.associate { mesh ->
+            val p = atlasOutput.plan.placementForMesh(mesh.id)
+                ?: atlasOutput.plan.placements.values.firstOrNull { it.assetId == mesh.assetId && it.sourceX == 0 && it.sourceY == 0 }
+            mesh.id to (p?.page ?: 0)
+        }
+        val hitAreaAnalysis = run {
+            val dummySource = io.github.psd2live.document.asset.AssetBackedSourceArt(
+                widthPx = scene.canvasWidth.coerceAtLeast(1),
+                heightPx = scene.canvasHeight.coerceAtLeast(1),
+                assets = assets,
+                records = scene.layers,
+                groups = emptyList(),
+            )
+            val classified = if (effectiveConfig.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) emptyList()
+            else dummySource.layers.map { CharacterAnalyzer.classify(it, effectiveConfig) }
+            val box = Bounds(0f, 0f, dummySource.widthPx.toFloat(), dummySource.heightPx.toFloat())
+            val anchors = if (classified.any { it.opaquePixels > 0 }) CharacterAnalyzer.anchorsFor(classified)
+            else RigAnchors(box, box, box, box.centerX, box.centerY, box.centerX, box.bottom, box.centerY, box.bottom)
+            PipelineAnalysis.lazyPreview(dummySource, classified, anchors, emptyList()) { PreviewRenderer.composite(dummySource) }
+        }
+        val baseAdvanced = advanced(builtRig, effectiveConfig, base, simulations).copy(
+            expressions = if (effectiveConfig.meshOnly) emptyList() else RuntimeExtras.expressions(effectiveOverlay, available),
+            hitAreas = RuntimeExtras.hitAreas(builtRig.puppet, hitAreaAnalysis, builtRig.layerIdByDrawableId),
+            pose = if (effectiveConfig.meshOnly) null else RuntimeExtras.pose(effectiveOverlay, builtRig.puppet.parts.mapTo(HashSet()) { it.id.raw }),
+        )
+        val baseLandmarks = base.authoring.landmarks ?: effectiveOverlay.landmarks
+        val syncedLandmarks = baseLandmarks?.let { lm ->
+            io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.syncWithIr(base, lm)
+        }
+        val authoring = base.authoring.copy(
+            sources = if (tileArt && sourceLayers.isNotEmpty()) {
+                listOf(io.github.psd2live.format.model.SourceFile(sourceId, "artwork.psd", null, "psd", sourceLayers))
+            } else base.authoring.sources,
+            landmarks = syncedLandmarks,
+        )
+        val assembled = base.copy(
+            meshes = projectedMeshes,
+            textures = base.textures.copy(
+                pages = pages,
+                bindings = bindings,
+                tilePages = if (tileArt) atlasOutput.pages.map { io.github.psd2live.format.model.PageSize(it.width, it.height) } else base.textures.tilePages,
+                tiles = if (tileArt) textureTiles else base.textures.tiles,
+                tileArt = if (tileArt) tileArtList else emptyList(),
+            ),
+            authoring = authoring,
+            advanced = applyRuntimeExtensions(base, effectiveConfig, effectiveConfig.meshOnly, baseAdvanced),
+            hitAreas = RigHitAreas.toIr(effectiveOverlay.hitAreas),
+        )
         return if (simulations) assembled else CubismBlendShapes.lawfulIr(assembled)
     }
 
@@ -84,7 +360,7 @@ internal object RigIrCompiler {
         val motions = clips(rig, config, emptyList(), available, generatePresets = false, meshOnly = meshOnly)
         val authored = RigIrMapper.toIr(rig.puppet, physics = Physics(groups, config.rigEdits.physicsFps.toFloat()),
             clips = motions, parameterRoles = rig.authoredParameterRoles.filter { role -> role.parameters.all { it in available } }).copy(
-            restPose = (if (meshOnly) legacyMouthRest(config) else emptyMap()) + rig.authoredRestPose.filterKeys { it in available },
+            restPose = (if (meshOnly) defaultMouthRest(config) else emptyMap()) + rig.authoredRestPose.filterKeys { it in available },
         )
         return assemble(analysis, atlas, rig, config, authored, meshOnly, tileArt, simulations = false, includeExpressions = false, syncLandmarks = false)
     }
@@ -98,23 +374,22 @@ internal object RigIrCompiler {
     private fun parameterIds(rig: BuiltRig): Set<String> = rig.puppet.parameters.mapTo(HashSet()) { it.id.raw }
 
     private fun authoredRoles(rig: BuiltRig, config: PipelineConfig, available: Set<String>): List<ParameterRole> =
-        orderedParameterRoles(rig.authoredParameterRoles + parameterRoles(available, config.rigEdits.idRenames.parameters, blink = false))
+        orderedParameterRoles(rig.authoredParameterRoles + parameterRoles(available, emptyMap(), blink = false))
             .filter { role -> role.parameters.all { it in available } }
 
     internal fun restPoseOf(rig: BuiltRig, config: PipelineConfig): Map<String, Float> {
         rig.modifierOutput?.let { return it.restPose }
         val available = parameterIds(rig)
-        return legacyMouthRest(config) + rig.authoredRestPose.filterKeys { it in available }
+        return defaultMouthRest(config) + rig.authoredRestPose.filterKeys { it in available }
     }
 
-    private fun legacyMouthRest(config: PipelineConfig): Map<String, Float> {
-        if (config.rigEdits.importedCmo3 != null) return emptyMap()
-        val mouth = StandardParameters.MOUTH_OPEN.raw
-        return mapOf((config.rigEdits.idRenames.parameters[mouth] ?: mouth) to 1f)
+    private fun defaultMouthRest(config: PipelineConfig): Map<String, Float> {
+        if (config.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) return emptyMap()
+        return mapOf(StandardParameters.MOUTH_OPEN.raw to 1f)
     }
 
     internal fun generatedParameterRoles(available: Set<String>, config: PipelineConfig): List<ParameterRole> =
-        parameterRoles(available, config.rigEdits.idRenames.parameters, config.motionBasic && config.motionBlink && !config.meshOnly)
+        parameterRoles(available, emptyMap(), config.motionBasic && config.motionBlink && !config.meshOnly)
 
     private fun parameterRoles(available: Set<String>, renames: Map<String, String>, blink: Boolean): List<ParameterRole> = buildList {
         // An ID conversion changes the ID the role refers to, not the role.
@@ -130,7 +405,7 @@ internal object RigIrCompiler {
     private fun assemble(analysis: PipelineAnalysis, atlas: PackedAtlas, rig: BuiltRig, config: PipelineConfig,
                          base: RigIR, meshOnly: Boolean, tileArt: Boolean, simulations: Boolean,
                          includeExpressions: Boolean = true, applyExtensions: Boolean = true,
-                         syncLandmarks: Boolean = true): RigIR {
+                         syncLandmarks: Boolean = true, includeTexturePngs: Boolean = true): RigIR {
         val puppet = rig.puppet
         val baseAdvanced = advanced(rig, config, base, simulations).copy(
             expressions = if (meshOnly || !includeExpressions) emptyList() else RuntimeExtras.expressions(config.rigEdits, parameterIds(rig)),
@@ -141,9 +416,14 @@ internal object RigIrCompiler {
         val syncedLandmarks = if (baseLandmarks == null || !syncLandmarks) baseLandmarks else {
             io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.syncWithIr(base, baseLandmarks)
         }
+        val compiledPages = if (includeTexturePngs) {
+            atlas.pages.parallelStream().map { TexturePage(it.width, it.height, Bytes.wrap(it.png)) }.toList()
+        } else {
+            atlas.pages.map { TexturePage(it.width, it.height, Bytes.Empty) }
+        }
         return base.copy(
             textures = base.textures.copy(
-                pages = atlas.pages.parallelStream().map { TexturePage(it.width, it.height, Bytes.wrap(it.png)) }.toList(),
+                pages = compiledPages,
                 bindings = rig.pageByDrawableId,
                 tileArt = if (tileArt) {
                     val layersById = analysis.layers.associate { it.source.id.raw to it.source.textureLayer.raster }
@@ -340,7 +620,7 @@ internal object RigIrCompiler {
         val switches = if (generatePresets) listOf(config.motionBasic, config.motionIdle, config.motionBlink, config.motionNod,
             config.motionShake, config.motionSkeleton) else emptyList()
 		val key = ClipsKey(config.rigEdits.motionClips, rig.puppet.parameters, config.rigEdits.skeleton, config.rigEdits.motionPresets,
-			switches, physicsDriven, config.rigEdits.idRenames.parameters, generatePresets && MotionPresetSettings.natural(config), config.rigEdits.motionSources)
+			switches, physicsDriven, emptyMap(), generatePresets && MotionPresetSettings.natural(config), config.rigEdits.motionSources)
 		synchronized(clipCache) { clipCache[key] }?.let { return it }
 		return compileClips(rig, config, physicsDriven, parameterIds, generatePresets).also { synchronized(clipCache) { clipCache[key] = it } }
 	}
@@ -363,11 +643,7 @@ internal object RigIrCompiler {
 	}
 
     internal fun legacyMotionTracks(config: PipelineConfig, name: String, excluded: Set<String>): List<MotionTrack> {
-        val renames = config.rigEdits.idRenames.parameters
-        val original = renames.entries.associate { it.value to it.key }
-        val native = MotionPresets.tracks(name, config.rigEdits.skeleton, MotionPresetSettings.of(config, name),
-            excluded.mapTo(HashSet()) { original[it] ?: it })
-        return MotionPresets.renamed(native, renames)
+        return MotionPresets.tracks(name, config.rigEdits.skeleton, MotionPresetSettings.of(config, name), excluded)
     }
 
     /** Ordinary clips can key parameters produced by the stack, which the authored input cannot resolve yet. */

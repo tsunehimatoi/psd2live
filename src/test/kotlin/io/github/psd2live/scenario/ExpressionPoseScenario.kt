@@ -8,6 +8,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
+import io.github.psd2live.core.import.Cmo3ModelImport
+import io.github.psd2live.document.atlas.AtlasMode
 
 /**
  * The model's sidecar data, authored as Cubism's animation view and viewer set it: an expression made from a pose and
@@ -28,10 +30,12 @@ class ExpressionPoseScenario {
 			"motion_set_key" to req("id" to "wave", "parameter" to "ParamTail", "key" to mapOf("time" to 1, "value" to 6)))
 		val standard = ModelExpressions.standardFor(puppet.parameters.mapTo(HashSet()) { it.id.raw })
 		expect("standard", now.document.rigEdits.expressions == null) { "a new model already holds expressions of its own" }
-		// Replacing the rig with an imported CMO3 keeps the face's expressions: an imported model has no standard ones.
+		// An imported CMO3 enters lazy external-atlas mode with no standard expressions of its own.
 		val cmo3 = Files.readAllBytes(export("cmo3").single { it.fileName.toString().endsWith(".cmo3") })
-		val replaced = Cmo3ModelImport.prepare(cmo3, Cmo3ImportMode.REPLACE, now.model, now.model.config).second.rigEdits
-		expect("replace", replaced.importedCmo3 != null && replaced.expressions == standard) { "the replacement kept the expressions ${replaced.expressions}" }
+		val replaced = Cmo3ModelImport.prepareLazyScene(cmo3, config = now.model.config)
+		expect("replace", replaced.atlas.mode == AtlasMode.EXTERNAL && replaced.scene.meshes.isNotEmpty() && replaced.config.rigEdits.expressions == null) {
+			"the lazy CMO3 import produced mode=${replaced.atlas.mode}, meshes=${replaced.scene.meshes.size}, expressions=${replaced.config.rigEdits.expressions}"
+		}
 
 		edit("make an expression of a pose", "expression_create", req("id" to "joy", "name" to "Joy", "fade_in" to 0.25,
 			"values" to mapOf("ParamTail" to 4, "ParamAngleX" to 0)))

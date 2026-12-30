@@ -6,6 +6,7 @@ import io.github.psd2live.core.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.document.settings.MotionPresetSettings
 
 data class PlaybackFrameData(
     val projectId: String,
@@ -327,7 +328,7 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
             ?: id.takeIf { it.startsWith("preset:") }?.removePrefix("preset:")?.let { name ->
                 if (name !in MotionClips.BUILTIN_NAMES || !enabled(capture, name)) null
                 else MotionClips.overrideOf(MotionCatalog.entries(document.rigEdits), name) ?: MotionPresets.clip(id, name,
-                    document.rigEdits.skeleton, MotionPresetSettings.of(capture.model.config, name), document.rigEdits.idRenames.parameters)
+                    document.rigEdits.skeleton, MotionPresetSettings.of(capture.model.config, name), emptyMap())
             }
     }
 
@@ -343,7 +344,7 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
     private fun motionId(capture: WorkspaceCapture<RigPreviewModel>, name: String): String {
         val clips = MotionCatalog.entries(capture.document.rigEdits)
         return clips.firstOrNull { it.enabled && (it.id == name || it.name.equals(name, true) || it.exportGroup?.equals(name, true) == true) }?.id ?: OneShotMotionPlayer.clipOf(name, capture.document.rigEdits.skeleton, clips, capture.document.rigEdits.motionPresets,
-            capture.document.rigEdits.idRenames.parameters)
+            emptyMap())
             ?.takeIf { resolved -> clips.any { it.id == resolved.id } }?.id
             ?: clips.firstOrNull { it.id == name }?.id
             ?: MotionClips.BUILTIN_NAMES.firstOrNull { it.equals(name, true) }?.let { "preset:$it" }

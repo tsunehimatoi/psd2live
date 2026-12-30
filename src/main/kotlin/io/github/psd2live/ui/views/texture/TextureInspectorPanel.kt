@@ -28,9 +28,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.application.WorkspaceAtlasTile
-import io.github.psd2live.application.WorkspaceImageFit
-import io.github.psd2live.application.WorkspaceLayerTexture
+import io.github.psd2live.application.atlas.WorkspaceAtlasTile
+import io.github.psd2live.application.atlas.WorkspaceImageFit
+import io.github.psd2live.application.atlas.WorkspaceLayerTexture
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.ui.components.CompactButton
@@ -76,7 +76,7 @@ fun TextureInspectorPanel(state: PSD2LiveState, vm: PSD2LiveViewModel, modifier:
 		val busy = state.isAnalyzing || state.isGenerating
 		if (layers.isEmpty()) {
 			Text(tr("texture.inspector.none"), style = typography.body.copy(fontSize = 11.5.sp), color = colors.textMuted)
-			AtlasSummary(vm, snapshot, busy, sessionOpen = texture.session.isNotEmpty())
+			AtlasSummary(vm, snapshot, busy)
 			return@Column
 		}
 		val primary = layers.first()
@@ -93,27 +93,23 @@ fun TextureInspectorPanel(state: PSD2LiveState, vm: PSD2LiveViewModel, modifier:
 		)
 		val primaryPreview = liveDensityFactors[primary.layerId] ?: texture.densityPreview[primary.layerId]
 		if (layers.size == 1) SizeChain(snapshot, primary, primaryPreview, texture.shown)
-		// Density goes to the edit session; commands that commit at once wait for the session to be applied or discarded.
-		val sessionOpen = texture.session.isNotEmpty()
 		DensitySection(
 			vm = vm,
 			snapshot = snapshot,
 			layers = layers,
 			busy = busy,
-			locking = !busy && !sessionOpen,
+			locking = !busy,
 			onLivePreview = { factors ->
 				liveDensityFactors = factors
 				AtlasLiveDensityPreview.set(vm, factors)
 			},
 		)
 		if (layers.size == 1) primary.tile?.let { RotationRow(vm, snapshot, it.shownAs(texture.shown), busy) }
-		// Why the lock and the pixel commands are greyed out.
-		if (sessionOpen) Text(tr("texture.session.pending"), style = typography.caption.copy(fontSize = 10.sp), color = colors.warning)
 		if (layers.size == 1) {
-			PixelsSection(state, vm, snapshot, primary, busy || sessionOpen)
-			PreciseSection(vm, snapshot, primary, busy || sessionOpen)
+			PixelsSection(state, vm, snapshot, primary, busy)
+			PreciseSection(vm, snapshot, primary, busy)
 		} else if (layers.size > 1) {
-			BatchPixelsSection(vm, layers, busy || sessionOpen)
+			BatchPixelsSection(vm, layers, busy)
 		}
 	}
 }
@@ -212,7 +208,7 @@ private fun DensitySection(
 		CompactButton("2×", onClick = { vm.scaleTextureDensity(snapshot, ids, 2f) }, enabled = !busy, height = 22.dp)
 		CompactButton(tr("texture.inspector.resetDensity"), onClick = { vm.setTextureDensity(snapshot, ids, null) },
 			enabled = !busy && (mixed || density != 1f), height = 22.dp)
-		val locked = layers.count { it.override.lock }
+		val locked = layers.count { it.override.locked }
 		val allLocked = locked == layers.size
 		CompactToggleChip(lockLabel(locked, layers.size), allLocked, { vm.setTextureLock(snapshot, ids, !allLocked) }, enabled = locking,
 			leadingIcon = { IconLock(locked = locked > 0, tint = if (locked > 0) colors.accent else colors.textMuted) }, showCheckWhenSelected = false,
@@ -221,7 +217,7 @@ private fun DensitySection(
 	Text(tr("texture.inspector.pageHint"), style = typography.caption.copy(fontSize = 10.sp), color = colors.textMuted)
 }
 
-/** The tile's turn on the page as the atlas shows it: typed, or back to upright; both go to the edit session. */
+/** The tile's turn on the page as the atlas shows it: typed, or reset to upright; commits directly in Immediate-Mode. */
 @Composable
 private fun RotationRow(vm: PSD2LiveViewModel, snapshot: TextureSnapshot, tile: WorkspaceAtlasTile, busy: Boolean) {
 	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -302,10 +298,10 @@ private fun PreciseSection(vm: PSD2LiveViewModel, snapshot: TextureSnapshot, lay
 
 /**
  * With nothing selected: the atlas at a glance - each page's fill, the space left, what the pages cost in video
- * memory - and its budget, which waits for an open edit session like the page's budget menu.
+ * memory - and its budget controls, committed directly in Immediate-Mode.
  */
 @Composable
-private fun AtlasSummary(vm: PSD2LiveViewModel, snapshot: TextureSnapshot, busy: Boolean, sessionOpen: Boolean) {
+private fun AtlasSummary(vm: PSD2LiveViewModel, snapshot: TextureSnapshot, busy: Boolean) {
 	val colors = LocalToolColors.current
 	val typography = LocalToolTypography.current
 	val atlas = snapshot.atlas
@@ -330,6 +326,5 @@ private fun AtlasSummary(vm: PSD2LiveViewModel, snapshot: TextureSnapshot, busy:
 	Text(tr("texture.inspector.fitHint"), style = typography.caption.copy(fontSize = 10.sp),
 		color = if (atlas.fit < 1f) colors.warning else colors.textMuted)
 	CompactSectionHeader(tr("texture.atlas.budget"))
-	AtlasBudgetControls(vm, snapshot, !busy && !sessionOpen)
-	if (sessionOpen) Text(tr("texture.session.pending"), style = typography.caption.copy(fontSize = 10.sp), color = colors.warning)
+	AtlasPackConfigControls(vm, snapshot, !busy)
 }

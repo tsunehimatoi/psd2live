@@ -16,6 +16,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import io.github.psd2live.core.import.Cmo3ModelImport
+import io.github.psd2live.document.atlas.AtlasMode
+import io.github.psd2live.document.atlas.AtlasState
 
 class Cmo3ModelImportTest {
 
@@ -76,8 +79,8 @@ class Cmo3ModelImportTest {
 		assertEquals(expected.inputs, imported.inputs)
 		assertEquals(expected.outputs, imported.outputs)
 
-		val (_, config) = Cmo3ModelImport.prepare(bytes, Cmo3ImportMode.NEW, null, PipelineConfig())
-		val prepared = config.rigEdits.physicsEdits.single()
+		val lazy = Cmo3ModelImport.prepareLazyScene(bytes)
+		val prepared = lazy.config.rigEdits.physicsEdits.single()
 		assertEquals(expected.inputs, prepared.inputs)
 		assertEquals(expected.outputs, prepared.outputs)
 	}
@@ -309,7 +312,7 @@ class Cmo3ModelImportTest {
 	@Test
 	fun generationRestoredReenablesDefaultsWhileKeepingMeshSpacing() {
 		val imported = PipelineConfig(
-			rigEdits = RigEditOverlay(importedCmo3 = "model.cmo3"),
+			atlas = AtlasState(mode = AtlasMode.EXTERNAL),
 			generateDeformers = false,
 			mouthOutlineEnabled = false,
 			physicsFrontHair = false,
@@ -344,12 +347,15 @@ class Cmo3ModelImportTest {
 			),
 		)
 		val bytes = Cmo3.write(model)
-		val (source, config) = Cmo3ModelImport.prepare(bytes, Cmo3ImportMode.NEW, null, PipelineConfig(atlasSize = 64))
-		val physics = config.rigEdits.physicsEdits
+		val lazy = Cmo3ModelImport.prepareLazyScene(bytes, config = PipelineConfig(atlasSize = 64))
+		val physics = lazy.config.rigEdits.physicsEdits
 		assertEquals(listOf("PhysicsSetting1" to "Hair front", "PhysicsSetting1_2" to "Hair back"), physics.map { it.id to it.name })
 		assertEquals(listOf(listOf("ParamHairFront"), listOf("ParamHairBack")), physics.map { it.outputParameters })
-		assertEquals(physics, Cmo3ModelImport.decode(config.rigEdits.importedCmo3!!).physics, "reopened project reads the same IDs")
-		val ir = RigIrCompiler.compile(PSD2LivePipeline().buildPreview(source, config))
+		assertEquals(physics, Cmo3ModelImport.read(bytes).physics, "reopened project reads the same IDs")
+		val (preview, _) = PSD2LivePipeline().buildPreviewFromScene(
+			lazy.assets, lazy.scene, lazy.atlas, lazy.config.rigEdits, lazy.config, source = lazy.source,
+		)
+		val ir = RigIrCompiler.compile(preview)
 		assertEquals(listOf("PhysicsSetting1", "PhysicsSetting1_2"), ir.physics.groups.map { it.id }, "exports keep the IDs apart")
 	}
 

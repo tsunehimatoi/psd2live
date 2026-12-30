@@ -3,13 +3,13 @@ package io.github.psd2live.application
 import io.github.psd2live.core.recipe.of
 import io.github.psd2live.core.recipe.measure
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.document.ModuleCost
-import io.github.psd2live.document.RecipeKnob
-import io.github.psd2live.document.RecipeSubject
-import io.github.psd2live.document.RigModule
-import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.settings.ModuleCost
+import io.github.psd2live.document.settings.RecipeKnob
+import io.github.psd2live.document.settings.RecipeSubject
+import io.github.psd2live.document.settings.RigModule
+import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import kotlinx.serialization.json.*
 
 /**
@@ -143,7 +143,7 @@ internal object RigModuleSchemas {
 	/** What `settings` accepts under `changes.rig`: the bases and modules to change, null entries for their defaults; null for legacy. */
 	val change: JsonObject = nullable(schema(mapOf(
 		"eyeParts" to eyePartsChange,
-		"moves" to schema(io.github.psd2live.document.FeatureHandles.features.mapValues { (_, handles) ->
+		"moves" to schema(io.github.psd2live.document.settings.FeatureHandles.features.mapValues { (_, handles) ->
 			nullable(schema(handles.associateWith { nullable(eyePoint) }, emptyList()))
 		}, emptyList()),
 		"bases" to schema(RigModules.areas.associate { area ->
@@ -170,7 +170,7 @@ internal object RigModuleSchemas {
 				"values" to buildJsonObject { put("type", "object"); put("additionalProperties", type("number")) }), listOf("version"))
 		}, emptyList()),
 		// Moved feature handles: [dx, dy] canvas pixels by feature and handle.
-		"moves" to schema(io.github.psd2live.document.FeatureHandles.features.mapValues { (_, handles) ->
+		"moves" to schema(io.github.psd2live.document.settings.FeatureHandles.features.mapValues { (_, handles) ->
 			schema(handles.associateWith {
 				buildJsonObject { put("type", "array"); put("items", type("number")); put("minItems", 2); put("maxItems", 2) }
 			}, emptyList())

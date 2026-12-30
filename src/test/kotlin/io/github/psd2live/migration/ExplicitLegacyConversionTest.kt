@@ -1,0 +1,779 @@
+package io.github.psd2live.migration
+
+import io.github.psd2live.application.HeadlessPresentation
+import io.github.psd2live.application.WorkspaceHost
+import io.github.psd2live.codec.image.PngCodec
+import io.github.psd2live.codec.psd.PsdWriter
+import io.github.psd2live.core.AuthoredRig
+import io.github.psd2live.core.IrFrameRenderer
+import io.github.psd2live.core.MaterializedRigCodec
+import io.github.psd2live.core.PSD2LivePipeline
+import io.github.psd2live.core.RigIrCompiler
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.atlas.AtlasBuildOutput
+import io.github.psd2live.core.import.Cmo3ModelImport
+import io.github.psd2live.document.PipelineConfig
+import io.github.psd2live.document.art.RasterImage
+import io.github.psd2live.document.asset.AssetBackedSourceArt
+import io.github.psd2live.document.asset.EncodedPngPixelData
+import io.github.psd2live.document.atlas.AtlasMode
+import io.github.psd2live.format.compile.ExportOptions
+import io.github.psd2live.format.compile.FrameSpec
+import io.github.psd2live.format.model.Bytes
+import io.github.psd2live.format.model.TileArt
+import io.github.psd2live.history.WorkspaceHistoryTree
+import io.github.psd2live.project.InMemoryV3ObjectStore
+import io.github.psd2live.project.LegacyMigrationPolicy
+import io.github.psd2live.project.LegacyProjectConversionRequiredException
+import io.github.psd2live.project.PackObjectEncoding
+import io.github.psd2live.project.PackObjectType
+import io.github.psd2live.project.ProjectArchive
+import io.github.psd2live.project.ProjectFormatV3
+import io.github.psd2live.project.ProjectRefsState
+import io.github.psd2live.project.ProjectRepository
+import io.github.psd2live.project.ProjectSaveCapture
+import io.github.psd2live.project.ProjectSchemaRegistry
+import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.project.WorkspaceRevisions
+import io.github.psd2live.project.WorkspaceStore
+import io.github.psd2live.project.config
+import io.github.psd2live.scenario.Characters
+import io.github.psd2live.targets.cubism.Cmo3Target
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import org.junit.jupiter.api.io.TempDir
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+import java.util.Base64
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * DoD Gate 2 verification: Explicit one-shot legacy archive conversion boundary (`ProjectMigrationGateway` /
+ * `WorkspaceHost.openProject`) across genuine v1, v2, old-v3 (with `authoringJournal`, `RigCheckpoint` +
+ * `modifier_rasters`, `generationSource`, `meshSource`, `deletedLayerIds`, `materials`, `layerMaterials`,
+ * `atlasArrangement`, `TexturePin`), and legacy `importedCmo3` archives.
+ *
+ * Verifies:
+ * 1. Opening any v1, v2, or pre-refactor v3 archive under [LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION]
+ *    or via [WorkspaceHost.openProject] throws [LegacyProjectConversionRequiredException].
+ * 2. One-shot conversion creates an untouched `.bak.psd2live` backup, produces a 100% clean `(AssetPool, SceneState,
+ *    AtlasState)` v3 archive, and clears all legacy fields so reopening NEVER enters conversion again.
+ * 3. Visual rendering before vs. after conversion matches within `< 0.5 / 255` mean channel error and
+ *    `< 0.1%` significantly differing pixels via [IrFrameRenderer].
+ */
+class ExplicitLegacyConversionTest {
+	@TempDir
+	lateinit var temp: Path
+
+	@Test
+	fun oldV3ArchiveWithAllLegacyFieldsConvertsOnceWithBackupZeroReEntryAndPixelFidelity() = runBlocking<Unit> {
+		val base = Characters.head(physics = false)
+		val pipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
+		val basePreview = pipeline.buildPreview(base.source, base.config())
+		val firstLayer = base.source.layers.first()
+		val firstTile = assertNotNull(basePreview.rig.puppet.atlas.tiles.firstOrNull(), "Base fixture must have at least one atlas tile")
+
+		// Synthesize a legacy RigCheckpoint carrying `modifier_rasters` (TileArt) inside authoringJournal.
+		val modW = firstTile.width
+		val modH = firstTile.height
+		val modRgba = ByteArray(modW * modH * 4) { i ->
+			when (i % 4) {
+				0 -> 210.toByte()
+				1 -> 80.toByte()
+				2 -> 140.toByte()
+				else -> 255.toByte()
+			}
+		}
+		val modTileArt = TileArt(firstTile.id.raw, modW, modH, Bytes.wrap(modRgba))
+		val rigWithModRaster = basePreview.rig.copy(modifierRasterAssets = listOf(modTileArt))
+		val encodedRig = MaterializedRigCodec.encode(
+			authored = AuthoredRig(rigWithModRaster, basePreview.authored.visibilityTargets),
+			bindingKey = "legacy-binding",
+		)
+		val rigObjectEntries = LinkedHashMap<String, ByteArray>()
+		fun storeRigObj(bytes: ByteArray): String {
+			val hash = WorkspaceRevisions.sha256(bytes)
+			rigObjectEntries["${ProjectArchive.RIG_OBJECTS}/$hash.bin"] = bytes
+			return hash
+		}
+		val checkpointIndex = buildJsonObject {
+			put("header", encodedRig.header)
+			put("frame", storeRigObj(encodedRig.objects.frame))
+			putJsonArray("deformers") { encodedRig.objects.deformers.forEach { add(JsonPrimitive(storeRigObj(it))) } }
+			putJsonArray("meshes") { encodedRig.objects.meshes.forEach { add(JsonPrimitive(storeRigObj(it))) } }
+		}
+		val checkpointCmd = buildJsonObject {
+			put("op", "rig_checkpoint")
+			put("authored", checkpointIndex)
+		}
+
+		val width = base.source.widthPx
+		val height = base.source.heightPx
+		val beforeRgba = renderLegacy(basePreview, width, height)
+
+		val archive = temp.resolve("old-v3-legacy.psd2live")
+		writeLegacyV3Archive(
+			target = archive,
+			projectId = "legacy-v3",
+			base = base,
+			extraRootEntries = mapOf(
+				"generation-source" to buildJsonObject {
+					put("generationSource", buildLegacySourceJson(base))
+				},
+				"mesh-source" to buildJsonObject {
+					put("meshSource", buildLegacySourceJson(base))
+				},
+				"materials" to buildJsonObject {
+					putJsonObject("materials") {
+						putJsonArray("folders") {}
+						putJsonArray("items") {
+							addJsonObject {
+								put("id", "mat_legacy_v3")
+								put("name", firstLayer.name)
+								put("kind", "BITMAP")
+								put("rasterWidth", firstLayer.raster.width)
+								put("rasterHeight", firstLayer.raster.height)
+								put("rgbaBlob", WorkspaceRevisions.rasterDigest(firstLayer.raster.rgba))
+								put("origin", "legacy.psd#${firstLayer.name}")
+							}
+						}
+					}
+				},
+				"layout" to buildJsonObject {
+					putJsonObject("layout") {
+						putJsonObject("layerMaterials") { put(firstLayer.id.raw, "mat_legacy_v3") }
+					}
+				},
+				"document" to buildJsonObject {
+					putJsonArray("deletedLayerIds") { add(JsonPrimitive("ghost_legacy_layer")) }
+					putJsonObject("textureOverrides") {
+						putJsonObject(firstLayer.id.raw) {
+							put("density", 1.0)
+							put("lock", true)
+							putJsonObject("pin") {
+								put("page", 0)
+								put("x", 8)
+								put("y", 8)
+							}
+						}
+					}
+				},
+				"settings" to buildJsonObject {
+					putJsonObject("settings") {
+						base.settings.forEach { (k, v) -> put(k, v) }
+						putJsonObject("atlasArrangement") {
+							put("version", 1)
+							put("pageSize", 256)
+							putJsonArray("pages") {}
+						}
+					}
+				},
+			),
+			journalChunks = listOf(JsonArray(listOf(checkpointCmd))),
+			extraZipEntries = rigObjectEntries,
+		)
+		val originalBytes = Files.readAllBytes(archive)
+		val repo = ProjectRepository(writeHeadCache = false)
+
+		// 1. Both ProjectRepository and WorkspaceHost.openProject reject old-v3 archive before conversion.
+		assertFailsWith<LegacyProjectConversionRequiredException> {
+			repo.open(archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION)
+		}
+		createHost("oldv3-reject").use { host ->
+			assertFailsWith<LegacyProjectConversionRequiredException> {
+				host.openProject(archive, discardUnsaved = true, repository = repo)
+			}
+		}
+
+		// 2. Inspect detects all legacy state markers cleanly.
+		val initialReport = ProjectMigrationGateway.inspectLegacyArchive(archive, repo)
+		assertTrue(initialReport.needsConversion, "Old v3 archive must trigger explicit conversion")
+		assertTrue("legacy_generation_source" in initialReport.reasons)
+		assertTrue("legacy_mesh_source" in initialReport.reasons)
+		assertTrue("soft_deleted_layer_ghosts" in initialReport.reasons)
+		assertTrue("legacy_texture_overrides" in initialReport.reasons)
+		assertTrue("legacy_atlas_arrangement" in initialReport.reasons)
+		assertTrue("legacy_authoring_journal" in initialReport.reasons)
+		assertTrue("legacy_materials" in initialReport.reasons)
+		assertTrue("legacy_layer_materials" in initialReport.reasons)
+
+		// 3. Explicit one-shot conversion creates exact .bak.psd2live backup and upgrades in place.
+		val converted = ProjectMigrationGateway.convertLegacyArchive(archive, keepBackup = true, repository = repo)
+		assertTrue(converted.converted)
+		val backup = assertNotNull(converted.backupFile, "keepBackup = true must create sibling .bak.psd2live")
+		assertTrue(Files.isRegularFile(backup))
+		assertTrue(originalBytes.contentEquals(Files.readAllBytes(backup)), "Backup bytes must match original bit-for-bit")
+
+		// 4. Reopening converted archive MUST NOT enter legacy conversion again and succeeds via WorkspaceHost.openProject.
+		val postReport = ProjectMigrationGateway.inspectLegacyArchive(archive, repo)
+		assertFalse(postReport.needsConversion, "Converted archive must never re-enter conversion: ${postReport.reasons}")
+
+		createHost("oldv3-open").use { host ->
+			val opened = host.openProject(archive, discardUnsaved = true, repository = repo)
+			val headDoc = opened.document
+			assertTrue(headDoc.source is AssetBackedSourceArt, "Converted archive must use AssetBackedSourceArt")
+			assertTrue(headDoc.assets.assets.isNotEmpty(), "Converted archive must populate AssetPool")
+			assertTrue(
+				headDoc.assets.modifierDerivedAssets().isNotEmpty(),
+				"Legacy RigCheckpoint modifier_rasters must be ingested into AssetPool as MODIFIER_DERIVED",
+			)
+			assertTrue(headDoc.scene.meshes.isNotEmpty(), "Converted archive must populate authoritative SceneState")
+			assertNotNull(headDoc.atlas.plan, "Converted archive must populate authoritative AtlasState.plan")
+			assertFalse("atlasArrangement" in headDoc.settings, "Legacy atlasArrangement must be removed from settings")
+
+			val (afterModel, atlasOutput) = pipeline.buildPreviewFromScene(
+				assets = headDoc.assets,
+				scene = headDoc.scene,
+				atlas = headDoc.atlas,
+				rigEdits = headDoc.rigEdits,
+				config = headDoc.config(),
+			)
+			assertEquals(basePreview.rig.puppet.deformers.size, afterModel.rig.puppet.deformers.size)
+			assertEquals(basePreview.rig.puppet.parameters.size, afterModel.rig.puppet.parameters.size)
+			val afterRgba = renderScene(headDoc, atlasOutput, width, height)
+			assertPixelEquivalence("old-v3", beforeRgba, afterRgba, width, height)
+		}
+	}
+
+	@Test
+	fun legacyV1AndV2ArchivesConvertOnceWithBackupZeroReEntryAndPixelFidelity() = runBlocking<Unit> {
+		val base = Characters.head(physics = false)
+		val pipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
+		val basePreview = pipeline.buildPreview(base.source, base.config())
+		val width = base.source.widthPx
+		val height = base.source.heightPx
+		val beforeRgba = renderLegacy(basePreview, width, height)
+		val repo = ProjectRepository(writeHeadCache = false)
+
+		// --- Build genuine v1 archive (version = 1 + materials + layout.layerMaterials + deletedLayerIds + generationSource) ---
+		val v1Archive = temp.resolve("legacy-v1.psd2live")
+		writeLegacyV1ArchiveWithMaterials(base, v1Archive)
+		val v1OriginalBytes = Files.readAllBytes(v1Archive)
+
+		assertFailsWith<LegacyProjectConversionRequiredException> {
+			repo.open(v1Archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION)
+		}
+		createHost("v1-reject").use { host ->
+			assertFailsWith<LegacyProjectConversionRequiredException> {
+				host.openProject(v1Archive, discardUnsaved = true, repository = repo)
+			}
+		}
+		val v1Report = ProjectMigrationGateway.inspectLegacyArchive(v1Archive, repo)
+		assertTrue(v1Report.needsConversion)
+		assertEquals(1, v1Report.containerVersion)
+		assertTrue("container_v1" in v1Report.reasons)
+
+		val v1Result = ProjectMigrationGateway.convertLegacyArchive(v1Archive, keepBackup = true, repository = repo)
+		assertTrue(v1Result.converted)
+		val v1Bak = assertNotNull(v1Result.backupFile)
+		assertTrue(v1OriginalBytes.contentEquals(Files.readAllBytes(v1Bak)))
+		val postV1 = ProjectMigrationGateway.inspectLegacyArchive(v1Archive, repo)
+		assertFalse(postV1.needsConversion, "Converted v1 must not re-enter conversion: ${postV1.reasons}")
+
+		createHost("v1-open").use { host ->
+			val opened = host.openProject(v1Archive, discardUnsaved = true, repository = repo)
+			val headDoc = opened.document
+			assertTrue(headDoc.source is AssetBackedSourceArt)
+			assertTrue(headDoc.scene.meshes.isNotEmpty())
+			assertNotNull(headDoc.atlas.plan)
+			val (_, atlasOutput) = pipeline.buildPreviewFromScene(
+				headDoc.assets, headDoc.scene, headDoc.atlas, headDoc.rigEdits, headDoc.config(),
+			)
+			val afterRgba = renderScene(headDoc, atlasOutput, width, height)
+			assertPixelEquivalence("v1", beforeRgba, afterRgba, width, height)
+		}
+
+		// --- Build genuine v2 archive (version = 2 + atlasArrangement + TexturePin + generationSource + deletedLayerIds) ---
+		val v2Archive = temp.resolve("legacy-v2.psd2live")
+		writeLegacyV2Archive(base, v2Archive)
+		val v2OriginalBytes = Files.readAllBytes(v2Archive)
+
+		assertFailsWith<LegacyProjectConversionRequiredException> {
+			repo.open(v2Archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION)
+		}
+		createHost("v2-reject").use { host ->
+			assertFailsWith<LegacyProjectConversionRequiredException> {
+				host.openProject(v2Archive, discardUnsaved = true, repository = repo)
+			}
+		}
+		val v2Report = ProjectMigrationGateway.inspectLegacyArchive(v2Archive, repo)
+		assertTrue(v2Report.needsConversion)
+		assertEquals(ProjectArchive.LEGACY_V2_VERSION, v2Report.containerVersion)
+		assertTrue("container_v2" in v2Report.reasons)
+		assertTrue("legacy_generation_source" in v2Report.reasons)
+		assertTrue("soft_deleted_layer_ghosts" in v2Report.reasons)
+		assertTrue("legacy_texture_overrides" in v2Report.reasons)
+		assertTrue("legacy_atlas_arrangement" in v2Report.reasons)
+
+		val v2Result = ProjectMigrationGateway.convertLegacyArchive(v2Archive, keepBackup = true, repository = repo)
+		assertTrue(v2Result.converted)
+		val v2Bak = assertNotNull(v2Result.backupFile)
+		assertTrue(v2OriginalBytes.contentEquals(Files.readAllBytes(v2Bak)))
+		val postV2 = ProjectMigrationGateway.inspectLegacyArchive(v2Archive, repo)
+		assertFalse(postV2.needsConversion, "Converted v2 must not re-enter conversion: ${postV2.reasons}")
+
+		createHost("v2-open").use { host ->
+			val opened = host.openProject(v2Archive, discardUnsaved = true, repository = repo)
+			val headDoc = opened.document
+			assertTrue(headDoc.source is AssetBackedSourceArt)
+			assertTrue(headDoc.scene.meshes.isNotEmpty())
+			assertNotNull(headDoc.atlas.plan)
+			assertFalse("atlasArrangement" in headDoc.settings)
+			val (_, atlasOutput) = pipeline.buildPreviewFromScene(
+				headDoc.assets, headDoc.scene, headDoc.atlas, headDoc.rigEdits, headDoc.config(),
+			)
+			val afterRgba = renderScene(headDoc, atlasOutput, width, height)
+			assertPixelEquivalence("v2", beforeRgba, afterRgba, width, height)
+		}
+	}
+
+	@Test
+	fun legacyImportedCmo3ArchiveConvertsToLazyEncodedPngPagesWithZeroDecodeAndPixelFidelity() = runBlocking<Unit> {
+		val base = Characters.head(physics = false)
+		val pipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
+		val basePreview = pipeline.buildPreview(base.source, base.config())
+		val ir = RigIrCompiler.compile(basePreview, tileArt = true)
+		val cmo3Bytes = Cmo3.write(Cmo3Target().convert(ir, ExportOptions("head-cmo3")).model)
+		val cmo3Base64 = Base64.getEncoder().encodeToString(cmo3Bytes)
+
+		val lazyPreview = Cmo3ModelImport.prepareLazyScene(cmo3Bytes, config = PipelineConfig())
+		val width = lazyPreview.source.widthPx
+		val height = lazyPreview.source.heightPx
+		val (_, beforeAtlasOut) = pipeline.buildPreviewFromScene(
+			assets = lazyPreview.assets,
+			scene = lazyPreview.scene,
+			atlas = lazyPreview.atlas,
+			rigEdits = lazyPreview.config.rigEdits,
+			config = lazyPreview.config,
+		)
+		val beforeRgba = IrFrameRenderer.open(
+			RigIrCompiler.compileScene(lazyPreview.assets, lazyPreview.scene, beforeAtlasOut, lazyPreview.config.rigEdits, lazyPreview.config),
+			false,
+		).use { renderer ->
+			renderer.render(emptyMap(), 0f, FrameSpec(0f, 0f, width.toFloat(), height.toFloat(), width, height)).argb
+		}
+
+		val archive = temp.resolve("legacy-cmo3.psd2live")
+		writeLegacyV3Archive(
+			target = archive,
+			projectId = "legacy-cmo3",
+			base = base,
+			importedCmo3Base64 = cmo3Base64,
+		)
+		val repo = ProjectRepository(writeHeadCache = false)
+
+		val report = ProjectMigrationGateway.inspectLegacyArchive(archive, repo)
+		assertTrue(report.needsConversion)
+		assertTrue("legacy_imported_cmo3" in report.reasons)
+		assertFailsWith<LegacyProjectConversionRequiredException> {
+			repo.open(archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION)
+		}
+
+		val result = ProjectMigrationGateway.convertLegacyArchive(archive, keepBackup = true, repository = repo)
+		assertTrue(result.converted)
+		assertNotNull(result.backupFile)
+		assertFalse(ProjectMigrationGateway.inspectLegacyArchive(archive, repo).needsConversion)
+
+		repo.open(archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { opened ->
+			val headDoc = opened.history.head().snapshot
+			assertEquals(AtlasMode.EXTERNAL, headDoc.atlas.mode)
+			assertNotNull(headDoc.atlas.plan)
+			val cmo3Assets = headDoc.assets.cmo3Assets()
+			assertTrue(cmo3Assets.isNotEmpty(), "CMO3 pages must be stored transparently in AssetPool")
+			for (asset in cmo3Assets) {
+				val pngData = assertNotNull(asset.pixels as? EncodedPngPixelData, "CMO3 page must remain lazy EncodedPngPixelData")
+				assertFalse(pngData.hasDecodedRaster, "Reopened lazy CMO3 page must have 0 eager PNG decodes before preview")
+			}
+
+			val (_, atlasOutput) = pipeline.buildPreviewFromScene(
+				assets = headDoc.assets,
+				scene = headDoc.scene,
+				atlas = headDoc.atlas,
+				rigEdits = headDoc.rigEdits,
+				config = headDoc.config(),
+			)
+			for (asset in cmo3Assets) {
+				val pngData = asset.pixels as EncodedPngPixelData
+				assertFalse(pngData.hasDecodedRaster, "Lazy CMO3 page must STILL have 0 eager PNG decodes after preview build")
+			}
+
+			val afterRgba = renderScene(headDoc, atlasOutput, width, height)
+			assertPixelEquivalence("legacy-cmo3", beforeRgba, afterRgba, width, height)
+		}
+	}
+
+	private fun createHost(name: String): WorkspaceHost<HeadlessPresentation.View> {
+		val presentation = HeadlessPresentation()
+		return WorkspaceHost(presentation, storeRoot = temp.resolve("host-$name")).also {
+			presentation.attach(it)
+		}
+	}
+
+	private fun buildLegacySourceJson(base: WorkspaceDocument): JsonObject = buildJsonObject {
+		put("canvasWidth", base.source.widthPx)
+		put("canvasHeight", base.source.heightPx)
+		putJsonArray("groups") {}
+		putJsonArray("layers") {
+			for (layer in base.source.layers) {
+				addJsonObject {
+					put("id", layer.id.raw)
+					put("name", layer.name)
+					put("groupPath", layer.groupPath)
+					put("kind", layer.kind.name)
+					put("visible", layer.visible)
+					put("order", layer.order)
+					put("left", layer.bounds.left)
+					put("top", layer.bounds.top)
+					put("width", layer.bounds.width)
+					put("height", layer.bounds.height)
+					put("opacity", layer.opacity)
+					put("clipped", layer.clipped)
+					put("blend", layer.blend.name)
+					put("rasterWidth", layer.raster.width)
+					put("rasterHeight", layer.raster.height)
+					put("rgbaBlob", WorkspaceRevisions.rasterDigest(layer.raster.rgba))
+				}
+			}
+		}
+	}
+
+	private fun buildLegacyLayerOverridesJson(base: WorkspaceDocument): JsonObject = buildJsonObject {
+		for ((k, ov) in base.layerOverrides) {
+			putJsonObject(k) {
+				put("type", ov.type.name)
+				put("tag", ov.tag.name)
+				put("side", ov.side.name)
+				if (ov.parameter.isNotEmpty()) put("parameter", ov.parameter)
+				if (ov.switchId != 0) put("switchId", ov.switchId)
+			}
+		}
+	}
+
+	private fun writeLegacyV3Archive(
+		target: Path,
+		projectId: String,
+		base: WorkspaceDocument,
+		extraRootEntries: Map<String, JsonObject> = emptyMap(),
+		journalChunks: List<JsonArray> = emptyList(),
+		importedCmo3Base64: String? = null,
+		extraZipEntries: Map<String, ByteArray> = emptyMap(),
+	) {
+		val entries = ArrayList<ProjectFormatV3.ArchiveSourceEntry>()
+		val seen = HashSet<String>()
+		fun addBytes(name: String, data: ByteArray) {
+			if (seen.add(name)) entries += ProjectFormatV3.ArchiveSourceEntry.Bytes(name, data)
+		}
+		fun putLoose(type: PackObjectType, elem: JsonElement): String {
+			val payload = elem.toString().encodeToByteArray()
+			val hash = InMemoryV3ObjectStore.computeObjectHash(type, PackObjectEncoding.CANONICAL_JSON, payload)
+			val framed = ByteBuffer.allocate(6 + payload.size).order(ByteOrder.BIG_ENDIAN)
+				.put(type.code)
+				.put(PackObjectEncoding.CANONICAL_JSON.code)
+				.putInt(payload.size)
+				.put(payload)
+				.array()
+			addBytes("${ProjectFormatV3.OBJECTS_LOOSE_PREFIX}${hash.substring(0, 2)}/$hash.p2lo", framed)
+			return hash
+		}
+
+		// Store raster PNG blobs for all source layers.
+		for (layer in base.source.layers) {
+			val hash = WorkspaceRevisions.rasterDigest(layer.raster.rgba)
+			val key = WorkspaceRevisions.sha256(hash.encodeToByteArray())
+			val fileName = "$key-${layer.raster.width}x${layer.raster.height}.png"
+			val pngBytes = PngCodec.write(RasterImage(layer.raster.width, layer.raster.height, layer.raster.rgba))
+			addBytes("assets/$fileName", pngBytes)
+		}
+		addBytes("source/original.psd", PsdWriter.write(base.source))
+		addBytes("workspace.json", JsonObject(emptyMap()).toString().encodeToByteArray())
+		extraZipEntries.forEach { (k, v) -> addBytes(k, v) }
+
+		val rootSubtrees = LinkedHashMap<String, String>()
+		rootSubtrees["source"] = putLoose(PackObjectType.BLOB, buildLegacySourceJson(base))
+		rootSubtrees["layers"] = putLoose(
+			PackObjectType.BLOB,
+			buildJsonObject {
+				putJsonObject("layerVisibility") {}
+				put("layerOverrides", buildLegacyLayerOverridesJson(base))
+				putJsonObject("parentOverrides") {}
+				putJsonObject("meshOverrides") {}
+			},
+		)
+		rootSubtrees["settings"] = putLoose(
+			PackObjectType.BLOB,
+			extraRootEntries["settings"] ?: buildJsonObject { put("settings", base.settings) },
+		)
+		for ((k, v) in extraRootEntries) {
+			if (k != "settings") rootSubtrees[k] = putLoose(PackObjectType.BLOB, v)
+		}
+
+		val rigEntries = LinkedHashMap<String, String>()
+		rigEntries["core"] = putLoose(PackObjectType.BLOB, buildJsonObject {})
+		if (journalChunks.isNotEmpty()) {
+			val chunkHashes = journalChunks.map { chunk -> putLoose(PackObjectType.JOURNAL_CHUNK, chunk) }
+			rigEntries["journal"] = putLoose(
+				PackObjectType.TREE,
+				buildJsonObject {
+					putJsonArray("chunks") { chunkHashes.forEach { add(JsonPrimitive(it)) } }
+				},
+			)
+		}
+		if (importedCmo3Base64 != null) {
+			rigEntries["importedCmo3"] = putLoose(PackObjectType.BLOB, JsonPrimitive(importedCmo3Base64))
+		}
+		rootSubtrees["rig"] = putLoose(
+			PackObjectType.TREE,
+			buildJsonObject {
+				put("kind", "tree")
+				putJsonObject("entries") { rigEntries.forEach { (k, h) -> put(k, h) } }
+			},
+		)
+
+		val rootTreeHash = putLoose(
+			PackObjectType.TREE,
+			buildJsonObject {
+				put("kind", "tree")
+				putJsonObject("entries") { rootSubtrees.forEach { (k, h) -> put(k, h) } }
+			},
+		)
+		val commit = ProjectFormatV3.CommitRecord(
+			id = "legacy-head-1",
+			parentId = null,
+			revisionId = "rev-legacy-1",
+			snapshotHash = "snap-legacy-1",
+			treeHash = rootTreeHash,
+			summary = "Legacy v3 snapshot",
+			actor = "user",
+			taskId = null,
+			createdAt = Instant.EPOCH.toString(),
+		)
+		addBytes(ProjectFormatV3.HISTORY_INDEX, ProjectFormatV3.encodeHistoryIndex(listOf(commit)))
+		val refs = ProjectRefsState(headNodeId = commit.id, currentBranch = "main", branches = mapOf("main" to commit.id))
+		ProjectFormatV3.encodeRefsEntries(refs, listOf(commit.id)).forEach { addBytes(it.name, it.data) }
+
+		ProjectFormatV3.writeStoredArchive(
+			target = target,
+			projectId = projectId,
+			entries = entries,
+			requiredCapabilities = emptySet(),
+			optionalCapabilities = emptySet(),
+			schemaRegistry = ProjectSchemaRegistry.MAX_SUPPORTED,
+		)
+	}
+
+	private fun writeLegacyV1ArchiveWithMaterials(base: WorkspaceDocument, target: Path) {
+		val staging = temp.resolve("v1-staging")
+		val projectId = "legacy-v1-proj"
+		val store = WorkspaceStore(staging.resolve("workspace"))
+		val rev = WorkspaceRevisions.of(base)
+		val tree = WorkspaceHistoryTree(base, rev, rev)
+		store.persistHistory(projectId, tree.state())
+
+		val snapKey = WorkspaceStore.snapshotKey(rev)
+		val snapPath = staging.resolve("workspace/$projectId/history/snapshots/$snapKey.json")
+		val rawSnap = Json.parseToJsonElement(Files.readString(snapPath)).jsonObject
+		val firstLayer = base.source.layers.first()
+		val blobHash = WorkspaceRevisions.rasterDigest(firstLayer.raster.rgba)
+		val legacySrc = buildLegacySourceJson(base)
+		val injected = buildJsonObject {
+			rawSnap.forEach { (k, v) -> if (k != "scene" && k != "atlas" && k != "assets" && k != "layers") put(k, v) }
+			put("layers", legacySrc.getValue("layers"))
+			put("generationSource", legacySrc)
+			putJsonArray("deletedLayerIds") { add(JsonPrimitive("ghost_v1_layer")) }
+			putJsonObject("layout") {
+				putJsonObject("layerMaterials") { put(firstLayer.id.raw, "mat_legacy_v1") }
+			}
+			putJsonObject("materials") {
+				putJsonArray("folders") {}
+				putJsonArray("items") {
+					addJsonObject {
+						put("id", "mat_legacy_v1")
+						put("name", firstLayer.name)
+						put("kind", "BITMAP")
+						put("rasterWidth", firstLayer.raster.width)
+						put("rasterHeight", firstLayer.raster.height)
+						put("rgbaBlob", blobHash)
+						put("origin", "legacy.psd#${firstLayer.name}")
+					}
+				}
+			}
+		}
+		Files.writeString(snapPath, injected.toString())
+
+		// Ensure raster blobs exist in workspace/$projectId/blobs/ for v1 reader.
+		val blobsDir = staging.resolve("workspace/$projectId/blobs")
+		Files.createDirectories(blobsDir)
+		for (layer in base.source.layers) {
+			val hash = WorkspaceRevisions.rasterDigest(layer.raster.rgba)
+			val key = WorkspaceRevisions.sha256(hash.encodeToByteArray())
+			val fileName = "$key-${layer.raster.width}x${layer.raster.height}.png"
+			Files.write(blobsDir.resolve(fileName), PngCodec.write(RasterImage(layer.raster.width, layer.raster.height, layer.raster.rgba)))
+		}
+
+		Files.createDirectories(staging.resolve("source"))
+		Files.write(staging.resolve("source/original.psd"), PsdWriter.write(base.source))
+		ProjectArchive.writeJson(staging.resolve("workspace.json"), JsonObject(emptyMap()))
+		ProjectArchive.write(staging, target, projectId, version = 1)
+	}
+
+	private fun writeLegacyV2Archive(base: WorkspaceDocument, target: Path) {
+		val staging = temp.resolve("v2-staging")
+		val projectId = "legacy-v2-proj"
+		val firstLayerId = base.source.layers.first().id.raw
+		val headId = "v2-head-1"
+		val snapHash = "v2-snap-1"
+		val snapKey = WorkspaceStore.snapshotKey(snapHash)
+		val headNodeKey = WorkspaceRevisions.sha256(headId.encodeToByteArray())
+
+		val nodeHashes = LinkedHashMap<String, String>()
+		fun writeNode(kind: String, value: JsonObject) {
+			val wrapped = buildJsonObject { put("value", value) }
+			val encoded = ProjectArchive.json.encodeToString(JsonElement.serializer(), wrapped)
+			val hash = WorkspaceRevisions.sha256(encoded.encodeToByteArray())
+			val nodePath = staging.resolve("document/nodes/$kind/$hash.json")
+			Files.createDirectories(nodePath.parent)
+			Files.writeString(nodePath, encoded)
+			nodeHashes[kind] = hash
+		}
+
+		writeNode("source", buildLegacySourceJson(base))
+		writeNode("generation-source", buildJsonObject { put("generationSource", buildLegacySourceJson(base)) })
+		writeNode(
+			"document",
+			buildJsonObject {
+				putJsonArray("deletedLayerIds") { add(JsonPrimitive("ghost_v2_layer")) }
+				putJsonObject("textureOverrides") {
+					putJsonObject(firstLayerId) {
+						put("density", 1.0)
+						put("lock", true)
+						putJsonObject("pin") {
+							put("page", 0)
+							put("x", 4)
+							put("y", 4)
+						}
+					}
+				}
+			},
+		)
+		writeNode(
+			"layers",
+			buildJsonObject {
+				putJsonObject("layerVisibility") {}
+				put("layerOverrides", buildLegacyLayerOverridesJson(base))
+				putJsonObject("parentOverrides") {}
+				putJsonObject("meshOverrides") {}
+			},
+		)
+		writeNode(
+			"settings",
+			buildJsonObject {
+				putJsonObject("settings") {
+					base.settings.forEach { (k, v) -> put(k, v) }
+					putJsonObject("atlasArrangement") {
+						put("version", 1)
+						put("pageSize", 256)
+						putJsonArray("pages") {}
+					}
+				}
+			},
+		)
+		writeNode("rig", buildJsonObject { putJsonObject("rigEdits") {} })
+
+		ProjectArchive.writeJson(
+			staging.resolve("history/HEAD.json"),
+			buildJsonObject { put("headNodeId", headId) },
+		)
+		ProjectArchive.writeJson(
+			staging.resolve("history/nodes/$headNodeKey.json"),
+			buildJsonObject {
+				put("id", headId)
+				put("snapshotHash", snapHash)
+			},
+		)
+		ProjectArchive.writeJson(
+			staging.resolve("history/revisions/$snapKey.json"),
+			buildJsonObject {
+				putJsonObject("nodes") { nodeHashes.forEach { (k, h) -> put(k, h) } }
+				putJsonArray("payloads") {}
+				putJsonArray("bakes") {}
+			},
+		)
+
+		val assetsDir = staging.resolve("assets")
+		Files.createDirectories(assetsDir)
+		for (layer in base.source.layers) {
+			val hash = WorkspaceRevisions.rasterDigest(layer.raster.rgba)
+			val key = WorkspaceRevisions.sha256(hash.encodeToByteArray())
+			val fileName = "$key-${layer.raster.width}x${layer.raster.height}.png"
+			Files.write(assetsDir.resolve(fileName), PngCodec.write(RasterImage(layer.raster.width, layer.raster.height, layer.raster.rgba)))
+		}
+		Files.createDirectories(staging.resolve("source"))
+		Files.write(staging.resolve("source/original.psd"), PsdWriter.write(base.source))
+		ProjectArchive.writeJson(staging.resolve("workspace.json"), JsonObject(emptyMap()))
+		ProjectArchive.write(staging, target, projectId, version = ProjectArchive.LEGACY_V2_VERSION)
+	}
+
+	private fun renderLegacy(model: RigPreviewModel, width: Int, height: Int): IntArray =
+		IrFrameRenderer.open(RigIrCompiler.compile(model), false).use { renderer ->
+			renderer.render(emptyMap(), 0f, FrameSpec(0f, 0f, width.toFloat(), height.toFloat(), width, height)).argb
+		}
+
+	private fun renderScene(
+		doc: WorkspaceDocument,
+		atlasOutput: AtlasBuildOutput,
+		width: Int,
+		height: Int,
+	): IntArray = IrFrameRenderer.open(
+		RigIrCompiler.compileScene(doc.assets, doc.scene, atlasOutput, doc.rigEdits, doc.config()),
+		false,
+	).use { renderer ->
+		renderer.render(emptyMap(), 0f, FrameSpec(0f, 0f, width.toFloat(), height.toFloat(), width, height)).argb
+	}
+
+	private fun assertPixelEquivalence(label: String, beforeRgba: IntArray, afterRgba: IntArray, width: Int, height: Int) {
+		assertEquals(beforeRgba.size, afterRgba.size, "$label frame buffer size mismatch")
+		var totalChannelDiff = 0L
+		var sigDiffPixels = 0
+		val pixelCount = width * height
+		for (p in 0 until pixelCount) {
+			val a0 = (beforeRgba[p] ushr 24) and 0xFF
+			val a1 = (afterRgba[p] ushr 24) and 0xFF
+			val da = abs(a0 - a1)
+			val dr = abs((((beforeRgba[p] ushr 16) and 0xFF) * a0) / 255 - (((afterRgba[p] ushr 16) and 0xFF) * a1) / 255)
+			val dg = abs((((beforeRgba[p] ushr 8) and 0xFF) * a0) / 255 - (((afterRgba[p] ushr 8) and 0xFF) * a1) / 255)
+			val db = abs(((beforeRgba[p] and 0xFF) * a0) / 255 - ((afterRgba[p] and 0xFF) * a1) / 255)
+			totalChannelDiff += (da + dr + dg + db)
+			if (maxOf(da, dr, dg, db) > 4) sigDiffPixels++
+		}
+		val meanChannelError = totalChannelDiff.toDouble() / (pixelCount * 4.0)
+		val sigDiffRatio = sigDiffPixels.toDouble() / pixelCount.toDouble()
+		assertTrue(
+			meanChannelError < 0.5,
+			"$label mean channel error $meanChannelError exceeded 0.5/255 threshold (sig=$sigDiffPixels/$pixelCount)",
+		)
+		assertTrue(
+			sigDiffRatio < 0.001,
+			"$label significantly differing pixel ratio $sigDiffRatio exceeded 0.1% threshold (mean=$meanChannelError, sig=$sigDiffPixels/$pixelCount)",
+		)
+	}
+}

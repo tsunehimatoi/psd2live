@@ -84,7 +84,7 @@ internal object MaterializedRigStore {
     /** Registers the rig objects and authored rigs an archive extracted to [root] holds. A damaged index is skipped. */
     fun adopt(root: Path) {
         val folder = root.resolve(FOLDER)
-        RigObjects.addFolder(root.resolve(ProjectFormatV2.RIG_OBJECTS))
+        RigObjects.addFolder(root.resolve(ProjectArchive.RIG_OBJECTS))
         if (!enabled || !Files.isDirectory(folder.resolve("revisions"))) return
         try {
             Files.list(folder.resolve("revisions")).use { files ->
@@ -105,7 +105,7 @@ internal object MaterializedRigStore {
      * extracting hundreds of `rig/` files to a temporary directory on open.
      */
     fun adoptFromV3(session: V3ArchiveSession) {
-        val rigPrefix = "${ProjectFormatV2.RIG_OBJECTS}/"
+        val rigPrefix = "${ProjectArchive.RIG_OBJECTS}/"
         RigObjects.addSource(
             session,
             exists = { hash ->
@@ -140,21 +140,11 @@ internal object MaterializedRigStore {
         staged: Map<String, JsonObject> = emptyMap(),
         skipObjectHashes: Set<String> = emptySet(),
     ) {
-        val objects = root.resolve(ProjectFormatV2.RIG_OBJECTS)
-        fun index(selection: io.github.psd2live.history.WorkspaceHistorySelection<WorkspaceDocument>) =
-            if (selection.isLoaded) null else staged[WorkspaceStore.snapshotKey(selection.node.snapshotHash)]
-        val checkpoints = history.selections.map { selection ->
-            index(selection)?.let { index -> index["rig"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty() }
-                ?: RigObjects.checkpointHashes(selection.snapshot.rigEdits.authoringJournal)
-        }
-        val required = checkpoints.flatten()
-        if (required.isNotEmpty()) RigObjects.writeTo(objects, required, skipObjectHashes)
+        val objects = root.resolve(ProjectArchive.RIG_OBJECTS)
         if (!enabled) return
-        val parents = history.selections.mapNotNullTo(HashSet()) { it.node.parentId }
         val written = HashSet<String>()
-        for ((selection, named) in history.selections.zip(checkpoints)) {
-            if (selection.node.id != history.headNodeId && selection.node.id in parents && named.isNotEmpty()) continue
-            val revision = if (index(selection) != null) selection.node.revisionId else WorkspaceRevisions.of(selection.snapshot)
+        for (selection in history.selections) {
+            val revision = if (!selection.isLoaded) selection.node.revisionId else WorkspaceRevisions.of(selection.snapshot)
             if (!revision.matches(SAFE_NAME) || !written.add(revision)) continue
             try {
                 val index = synchronized(stored) { stored[revision] }?.index ?: liveIndex(revision) ?: continue

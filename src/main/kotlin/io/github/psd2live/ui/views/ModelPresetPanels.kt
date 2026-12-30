@@ -42,16 +42,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.application.WorkspaceDocumentOperation
-import io.github.psd2live.document.RigTuning
+import io.github.psd2live.document.settings.RigTuning
 import io.github.psd2live.core.PhysicsGenerator
 import io.github.psd2live.core.sim.ModelPresets
-import io.github.psd2live.document.ModuleCost
-import io.github.psd2live.document.ModuleTier
-import io.github.psd2live.document.RecipeKnob
-import io.github.psd2live.document.RecipeSubject
-import io.github.psd2live.document.RigModule
-import io.github.psd2live.document.RigModules
-import io.github.psd2live.document.RigRecipe
+import io.github.psd2live.document.settings.ModuleCost
+import io.github.psd2live.document.settings.ModuleTier
+import io.github.psd2live.document.settings.RecipeKnob
+import io.github.psd2live.document.settings.RecipeSubject
+import io.github.psd2live.document.settings.RigModule
+import io.github.psd2live.document.settings.RigModules
+import io.github.psd2live.document.settings.RigRecipe
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactCheckbox
@@ -714,7 +714,7 @@ internal fun RigModulePresets(state: PSD2LiveState, viewModel: PSD2LiveViewModel
 						TurnStyleRow(recipe.value(module.id, "style"), usable, viewModel::applyTurnStyle)
 						TurnStyleExploreButton(usable, viewModel) { chosen ->
 							WorkspaceDocumentOperation("settings_update", buildJsonObject {
-								putJsonObject("changes") { putJsonObject(io.github.psd2live.document.WorkspaceSettingsCodec.RIG) {
+								putJsonObject("changes") { putJsonObject(io.github.psd2live.document.settings.WorkspaceSettingsCodec.RIG) {
 									putJsonObject("modules") { putJsonObject(module.id) { putJsonObject("values") {
 										chosen.forEach { (id, value) -> put(id, value) }
 									} } }

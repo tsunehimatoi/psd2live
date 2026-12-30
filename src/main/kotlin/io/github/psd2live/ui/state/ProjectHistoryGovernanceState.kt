@@ -2,12 +2,10 @@ package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.Immutable
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.document.HistoryCompactionSettings
+import io.github.psd2live.document.settings.HistoryCompactionSettings
 import io.github.psd2live.migration.ProjectMigrationGateway
 import io.github.psd2live.migration.ProjectMigrationPath
 import io.github.psd2live.migration.ProjectMigrationRecomputePreview
-import io.github.psd2live.project.LegacyMigrationOptions
-import io.github.psd2live.project.LegacyProjectMigrator
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -16,7 +14,7 @@ import java.nio.file.Path
 
 /**
  * User-configurable history compaction thresholds and retention policy (Settings -> Project & History).
- * Field names and defaults mirror `io.github.psd2live.document.HistoryCompactionSettings`.
+ * Field names and defaults mirror `io.github.psd2live.document.settings.HistoryCompactionSettings`.
  */
 @Immutable
 data class HistoryCompactionPreferences(
@@ -247,12 +245,16 @@ data class LegacyMigrationActionResult(
  * UI-to-storage bridge for open-time legacy project format detection and explicit 4-path migration gateway.
  */
 interface LegacyProjectMigrationBridge {
-	/** Returns 1 or 2 when [file] is a legacy v1/v2 `.psd2live` archive; null for v3+ or non-project files. */
-	fun detectLegacyVersion(file: Path): Int?
+	/** Returns 1, 2, or 3 when [file] requires explicit conversion; null for clean v3 or non-project files. */
+	suspend fun detectLegacyVersion(file: Path): Int?
 
 	/** True when an opened v3 [document] still requires Base IR solidification or legacy-binding migration. */
 	fun requiresDocumentSolidification(document: WorkspaceDocument): Boolean =
 		ProjectMigrationGateway.requiresDocumentSolidification(document)
+
+	/** Computes dry-run Path B recompute impact summary for an archive offline (zero `COMPATIBILITY_ONLY` open). */
+	suspend fun previewRecomputeArchive(file: Path): ProjectMigrationRecomputePreview? =
+		ProjectMigrationGateway.previewRecomputeArchive(file)
 
 	/** Computes dry-run Path B recompute impact summary for an opened [document] + [model]. */
 	fun previewRecompute(
@@ -280,27 +282,22 @@ interface LegacyProjectMigrationBridge {
 }
 
 internal object DefaultLegacyProjectMigrationBridge : LegacyProjectMigrationBridge {
-	override fun detectLegacyVersion(file: Path): Int? =
-		ProjectMigrationGateway.detectLegacyContainerVersion(file)
+	override suspend fun detectLegacyVersion(file: Path): Int? {
+		ProjectMigrationGateway.detectLegacyContainerVersion(file)?.let { return it }
+		val report = runCatching { ProjectMigrationGateway.inspectLegacyArchive(file) }.getOrNull()
+		return if (report != null && report.needsConversion) report.containerVersion else null
+	}
 
 	override suspend fun migrateToV3(
 		file: Path,
 		keepBackup: Boolean,
 		onProgress: (Float) -> Unit,
-	): LegacyMigrationActionResult {
-		val caller = currentCoroutineContext()
-		val result = LegacyProjectMigrator.migrate(
-			source = file,
-			options = LegacyMigrationOptions(keepBackup = keepBackup),
-			progress = { onProgress(it.toFloat()) },
-			checkCancelled = { caller.ensureActive() },
-		)
-		return LegacyMigrationActionResult(
-			targetFile = result.targetFile,
-			backupFile = result.backupFile,
-			migratedRevisionCount = result.migratedRevisionCount,
-		)
-	}
+	): LegacyMigrationActionResult = executeMigration(
+		file = file,
+		path = ProjectMigrationPath.LOSSLESS_SOLIDIFY,
+		keepBackup = keepBackup,
+		onProgress = onProgress,
+	)
 
 	override suspend fun executeMigration(
 		file: Path,
@@ -309,19 +306,19 @@ internal object DefaultLegacyProjectMigrationBridge : LegacyProjectMigrationBrid
 		onProgress: (Float) -> Unit,
 	): LegacyMigrationActionResult {
 		val caller = currentCoroutineContext()
-		val prepared = ProjectMigrationGateway.prepareArchive(
+		val converted = ProjectMigrationGateway.convertLegacyArchive(
 			source = file,
-			path = path,
 			keepBackup = keepBackup,
-			progress = onProgress,
+			path = path,
 			checkCancelled = { caller.ensureActive() },
+			progress = onProgress,
 		)
 		return LegacyMigrationActionResult(
-			targetFile = prepared.targetFile,
-			backupFile = prepared.backupFile,
-			migratedRevisionCount = prepared.migratedRevisionCount,
-			path = prepared.path,
-			readOnly = prepared.readOnly,
+			targetFile = converted.targetFile,
+			backupFile = converted.backupFile,
+			migratedRevisionCount = if (converted.converted) 1 else 0,
+			path = path,
+			readOnly = path == ProjectMigrationPath.READ_ONLY_INSPECT,
 		)
 	}
 }

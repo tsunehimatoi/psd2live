@@ -55,7 +55,7 @@ class ProjectFormatV3Test {
 		assertFalse(detected.isLegacy)
 
 		// Lazy open loads ONLY HEAD and never extracts packfiles or raster PNGs to disk
-		ProjectRepository().open(archive).use { opened ->
+		ProjectRepository().open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
 			val extractedRoot = opened.store.root.parent
 			val extractedFiles = Files.walk(extractedRoot).use { paths ->
 				paths.filter(Files::isRegularFile).map { extractedRoot.relativize(it).toString().replace('\\', '/') }.toList()
@@ -90,22 +90,27 @@ class ProjectFormatV3Test {
 			putJsonArray("groups") {}
 			putJsonArray("layers") {}
 			putJsonObject("settings") { put("preset", "modern") }
+			putJsonObject("atlas") { put("version", 1); put("mode", "AUTO") }
+			putJsonObject("scene") {
+				put("canvasWidth", 512)
+				put("canvasHeight", 512)
+				putJsonArray("meshes") {
+					add(buildJsonObject { put("id", "MeshA"); put("name", "A") })
+				}
+			}
 			putJsonObject("rigEdits") {
-				put("importedCmo3", "base64-cmo3-payload-".repeat(200))
 				put("modifierStack", stack.toJson())
+				putJsonObject("landmarks") { put("version", 1) }
 				putJsonArray("physics") {
 					repeat(physicsCount) { i -> add(buildJsonObject { put("id", "p$i") }) }
 				}
-				putJsonArray("warps") { add(buildJsonObject { put("id", "w1") }) }
 				putJsonArray("swings") { add(buildJsonObject { put("id", "s1") }) }
 				putJsonArray("hitAreas") { add(buildJsonObject { put("id", "h1") }) }
-				putJsonArray("keyformSets") {
+				putJsonArray("motions") {
 					add(buildJsonObject {
-						putJsonArray("positionDeltas") { repeat(32) { add(JsonPrimitive(it * 0.25f)) } }
+						put("id", "m1")
+						putJsonArray("values") { repeat(32) { add(JsonPrimitive(it * 0.25f)) } }
 					})
-				}
-				putJsonArray("authoringJournal") {
-					repeat(5) { i -> add(buildJsonObject { put("op", "edit"); put("i", i) }) }
 				}
 			}
 		}
@@ -139,44 +144,43 @@ class ProjectFormatV3Test {
 	}
 
 	@Test
-	fun chunkedJournalEliminatesQuadraticGrowthAndPreservesOverrideOrder() {
+	fun sceneTreeSplitsMeshesAndReusesUnchangedMeshBlobs() {
 		val store = InMemoryV3ObjectStore()
-		fun makeJournal(count: Int): JsonArray = buildJsonArray {
-			for (i in 0 until count) {
-				if (i == 10 || i == 70) {
-					add(buildJsonObject {
-						put("op", "generated_override")
-						put("indexTag", i)
-						putJsonArray("values") { repeat(16) { add(JsonPrimitive(it * 0.5f)) } }
-					})
-				} else {
-					add(buildJsonObject { put("op", "mesh_edit"); put("seq", i) })
+		fun makeScene(editedMeshOffset: Float) = buildJsonObject {
+			put("version", 1)
+			putJsonObject("scene") {
+				put("canvasWidth", 512)
+				put("canvasHeight", 512)
+				putJsonArray("meshes") {
+					for (i in 0 until 10) {
+						add(buildJsonObject {
+							put("id", "Mesh$i")
+							put("name", "Mesh $i")
+							putJsonArray("restPositions") {
+								val delta = if (i == 5) editedMeshOffset else 0f
+								repeat(16) { k -> add(JsonPrimitive(k * 0.5f + delta)) }
+							}
+						})
+					}
 				}
 			}
 		}
 
-		val snap130 = buildJsonObject {
-			put("version", 1)
-			putJsonObject("rigEdits") { put("authoringJournal", makeJournal(130)) }
-		}
-		val snap131 = buildJsonObject {
-			put("version", 1)
-			putJsonObject("rigEdits") { put("authoringJournal", makeJournal(131)) }
-		}
+		val snapA = makeScene(0f)
+		val snapB = makeScene(1.25f)
 
-		val w130 = MerkleTreeV3.writeSnapshot(snap130, store, commitOrder = 0)
-		val objectsAfter130 = store.size()
-		val w131 = MerkleTreeV3.writeSnapshot(snap131, store, commitOrder = 1)
-		val newObjectsForAppend = store.size() - objectsAfter130
+		val wA = MerkleTreeV3.writeSnapshot(snapA, store, commitOrder = 0)
+		val objectsAfterA = store.size()
+		val wB = MerkleTreeV3.writeSnapshot(snapB, store, commitOrder = 1)
+		val newObjectsForSingleMeshEdit = store.size() - objectsAfterA
 
-		// 130 entries = 2 generated_override + 128 authored = 2 full 64-entry chunks.
-		// Appending 1 entry (129 authored) creates ONLY 1 new tail chunk + journal tree + rig tree + root tree = 4 objects!
-		assertEquals(4, newObjectsForAppend, "Appending 1 journal entry should reuse all prior 64-entry chunks")
-		assertTrue(ProjectCapabilities.JOURNAL_CHUNKED_V1 in w131.usedCapabilities)
+		// Editing 1 of 10 meshes creates ONLY 1 mesh blob + scene/meshes tree + scene tree + root tree = 4 objects!
+		assertEquals(4, newObjectsForSingleMeshEdit, "Editing 1 scene mesh should reuse all other mesh blobs")
+		assertTrue(ProjectCapabilities.BINARY_FLOAT_V1 in wB.usedCapabilities)
+		assertEquals(1, wB.usedSchemas[ProjectSchemaRegistry.SCENE])
 
-		// Lossless round-trip with exact generated_override positions preserved
-		assertEquals(snap130, MerkleTreeV3.readSnapshot(w130.rootTreeHash, store))
-		assertEquals(snap131, MerkleTreeV3.readSnapshot(w131.rootTreeHash, store))
+		assertEquals(snapA, MerkleTreeV3.readSnapshot(wA.rootTreeHash, store))
+		assertEquals(snapB, MerkleTreeV3.readSnapshot(wB.rootTreeHash, store))
 	}
 
 	@Test
@@ -220,7 +224,7 @@ class ProjectFormatV3Test {
 		assertEquals(1, repo.inspectStats(archive)!!.packCount)
 
 		// Open v3, commit & save incrementally — packs should grow 1 -> 2 -> ... -> 8 -> auto-repack to 1 on step 8!
-		repo.open(archive).use { opened ->
+		repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
 			var sawMultiplePacks = false
 			for (step in 1..8) {
 				val head = opened.history.head()
@@ -259,7 +263,7 @@ class ProjectFormatV3Test {
 		}
 
 		// Reopen and verify refs, diffNodes, gc, and saveShallow
-		repo.open(archive).use { reopened ->
+		repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { reopened ->
 			assertEquals(10, reopened.history.nodes().size)
 			assertEquals("main", reopened.refs.currentBranch)
 			assertEquals(reopened.history.head().node.id, reopened.refs.branches["main"])
@@ -275,17 +279,17 @@ class ProjectFormatV3Test {
 				ProjectSaveCapture(reopened.projectId, reopened.history.state(), reopened.presentation, reopened.source, reopened.store),
 				shallowFile,
 			)
-			repo.open(shallowFile).use { shallow ->
+			repo.open(shallowFile, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { shallow ->
 				assertEquals(1, shallow.history.nodes().size)
 				assertEquals(reopened.history.head().node.revisionId, WorkspaceRevisions.of(shallow.history.head().snapshot))
 			}
 		}
 
 		// GC pruning all intermediate nodes except root & head
-		val allIds = repo.open(archive).use { it.history.nodes().map { n -> n.id } }
+		val allIds = repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { it.history.nodes().map { n -> n.id } }
 		val gcResult = repo.gc(archive, setOf(allIds.first(), allIds.last()))
 		assertTrue(gcResult.removedObjects > 0, "Expected GC to remove unreachable objects")
-		repo.open(archive).use { afterGc ->
+		repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { afterGc ->
 			assertEquals(2, afterGc.history.nodes().size)
 		}
 	}
@@ -380,7 +384,7 @@ class ProjectFormatV3Test {
 		}
 		val rigBytes = ByteArray(64) { (it * 37 + 11).toByte() }
 		val rigHash = PackFileV3.sha256Hex(rigBytes)
-		entries += ProjectFormatV3.ArchiveSourceEntry.Bytes("${ProjectFormatV2.RIG_OBJECTS}/$rigHash.bin", rigBytes)
+		entries += ProjectFormatV3.ArchiveSourceEntry.Bytes("${ProjectArchive.RIG_OBJECTS}/$rigHash.bin", rigBytes)
 		val archive = temp.resolve("with-rig.psd2live")
 		ProjectFormatV3.writeStoredArchive(
 			target = archive,
@@ -404,7 +408,7 @@ class ProjectFormatV3Test {
 		assertContentEquals(rigBytes, RigObjects.get(rigHash))
 
 		// Objects persisted to the working store's rig folder stay readable after the archive closes.
-		val workingObjects = store.projectRoot(manifest.projectId).resolve(ProjectFormatV2.WORKING_RIG_OBJECTS)
+		val workingObjects = store.projectRoot(manifest.projectId).resolve(ProjectArchive.WORKING_RIG_OBJECTS)
 		Files.createDirectories(workingObjects)
 		Files.write(workingObjects.resolve("$rigHash.bin"), rigBytes)
 		store.closeV3Session()
@@ -428,7 +432,7 @@ class ProjectFormatV3Test {
 		val initialPackMeta = assertNotNull(offsetsBefore[initialPackEntry])
 
 		// Open, commit one new revision, and save back to the same archive (triggers Append-Only ZIP path).
-		repo.open(archive).use { opened ->
+		repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
 			val head = opened.history.head()
 			val nextDoc = head.snapshot.copy(settings = buildJsonObject { put("appendStep", 1) })
 			val rev = WorkspaceRevisions.of(nextDoc)
@@ -470,7 +474,7 @@ class ProjectFormatV3Test {
 		}
 
 		// Reopen decodes all 3 revisions cleanly.
-		repo.open(archive).use { reopened ->
+		repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { reopened ->
 			assertEquals(3, reopened.history.nodes().size)
 			assertEquals(1, reopened.history.head().snapshot.settings["appendStep"]?.toString()?.toInt())
 		}
@@ -502,7 +506,7 @@ class ProjectFormatV3Test {
 			}.toString(),
 		)
 		Files.write(journalArchive, ByteArray(4096) { (it * 13 + 7).toByte() }, StandardOpenOption.APPEND)
-		repo.open(journalArchive).use { reopened ->
+		repo.open(journalArchive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { reopened ->
 			assertEquals(2, reopened.history.nodes().size)
 		}
 		assertFalse(Files.exists(journalPath))
@@ -513,7 +517,7 @@ class ProjectFormatV3Test {
 		Files.copy(baseArchive, tailArchive)
 		Files.write(tailArchive, ByteArray(128 * 1024) { (it * 29 + 3).toByte() }, StandardOpenOption.APPEND)
 		assertFailsWith<Exception> { ZipFile(tailArchive.toFile()).use { } }
-		repo.open(tailArchive).use { reopened ->
+		repo.open(tailArchive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { reopened ->
 			assertEquals(2, reopened.history.nodes().size)
 		}
 		assertContentEquals(committedBytes, Files.readAllBytes(tailArchive))
@@ -550,7 +554,7 @@ class ProjectFormatV3Test {
 		}.apply { isDaemon = true; start() }
 
 		try {
-			repo.open(archive).use { opened ->
+			repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
 				repeat(4) { step ->
 					val head = opened.history.head()
 					val nextDoc = head.snapshot.copy(
@@ -580,7 +584,7 @@ class ProjectFormatV3Test {
 		}
 
 		assertTrue(inspectSuccesses.get() > 0, "Expected concurrent inspectStats calls to observe valid archive stats")
-		repo.open(archive).use { reopened ->
+		repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { reopened ->
 			assertEquals(6, reopened.history.nodes().size)
 		}
 	}

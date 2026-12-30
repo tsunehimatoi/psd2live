@@ -1,6 +1,10 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.scene.SceneCommandApplier
+import io.github.psd2live.core.scene.SceneMutations
+import io.github.psd2live.core.scene.SceneStateMapper
 import io.github.psd2live.document.*
+import io.github.psd2live.document.asset.AssetPool
 import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
@@ -43,68 +47,14 @@ class ObjectOpsTest {
 			vertexGroups = listOf(VertexGroup("tip", a.id, VertexGroupKind.PIN, floatArrayOf(0f, 0f, 1f, 1f)))).withDerivedRenderRoot()
 	}
 
-	private fun paste(vararg sources: String, extra: JsonObject.() -> JsonObject = { this }) = buildJsonObject {
-		put("op", RigObjectPaste.OP); putJsonArray("sources") { sources.forEach { add(it) } }
-	}.extra()
-
 	private fun world(model: PuppetModel, value: Float) = RigDeformationEvaluator().evaluate(model, mapOf(p to value)).worldPositions
-
-	@Test fun pasteCopiesADeformerWithItsSubtreeAndPointsReferencesAtTheCopies() {
-		val model = fixture()
-		val (pasted, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(paste("rotation:parent"))))
-		assertEquals(listOf(RigObjectPaste.OP), journal.map { it["op"]!!.jsonPrimitive.content })
-		// The same request on the same rig fixes the same IDs.
-		assertEquals(journal, RigAuthoringJournal.compile(model, JsonArray(listOf(paste("rotation:parent")))).second)
-		assertEquals(listOf("parent", "parent_copy", "child", "child_copy"), pasted.deformers.map { it.id.raw })
-		assertEquals(listOf("a", "a_copy", "b", "b_copy", "c"), pasted.drawables.map { it.id.raw })
-		val childCopy = pasted.deformers.single { it.id.raw == "child_copy" }
-		assertEquals("parent_copy", childCopy.parent?.raw)
-		val aCopy = pasted.drawables.single { it.id.raw == "a_copy" }
-		val bCopy = pasted.drawables.single { it.id.raw == "b_copy" }
-		assertEquals("parent_copy", aCopy.parentDeformerId?.raw)
-		assertEquals(listOf("a_copy"), bCopy.maskedBy.map { it.raw })
-		assertEquals("ArmL", aCopy.name)
-		assertEquals(listOf("a", "a_copy", "b", "b_copy"), pasted.parts.single().children.map { (it as OrgChild.Drawable).id.raw })
-		assertTrue(pasted.glues.any { it.meshA.raw == "a_copy" && it.meshB.raw == "b_copy" })
-		assertEquals(listOf("path", "path_copy"), pasted.deformPaths.map { it.id })
-		assertEquals("a_copy", pasted.deformPaths.last().drawableId.raw)
-		assertEquals(listOf("a", "a_copy"), pasted.vertexGroups.map { it.drawableId.raw })
-		// Copies sit where their originals do, at every pose.
-		for (value in listOf(0f, 1f)) {
-			val positions = world(pasted, value)
-			for (id in listOf("a", "b")) assertTrue(positions.getValue(DrawableId(id)).contentEquals(positions.getValue(DrawableId("${id}_copy"))), "$id at $value")
-		}
-	}
-
-	@Test fun pasteFixesRequestedIdsAndPlacesTheRoots() {
-		val model = fixture()
-		val request = paste("mesh:a", "parameter:p") {
-			JsonObject(this + mapOf("parent" to JsonPrimitive("root"), "part" to JsonPrimitive("root"),
-				"ids" to buildJsonObject { put("mesh:a", "ArmCopy") }))
-		}
-		val (pasted, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(request)))
-		assertEquals(listOf(RigObjectPaste.OP, "structure"), journal.map { it["op"]!!.jsonPrimitive.content })
-		val copy = pasted.drawables.single { it.id.raw == "ArmCopy" }
-		assertEquals(null, copy.parentDeformerId)
-		assertTrue(OrgChild.Drawable(copy.id) in pasted.rootChildren)
-		// Bound to the root on the canvas, the copy still shows where the original does at rest (the original's glue aside).
-		val rest = world(pasted.copy(glues = emptyList()), 0f)
-		val original = rest.getValue(DrawableId("a")); val moved = rest.getValue(copy.id)
-		for (i in original.indices) assertEquals(original[i], moved[i], 1e-3f)
-		// A copied parameter is a new axis with the original's range, beside it in its folder.
-		assertEquals(listOf("p", "p_copy"), pasted.parameters.map { it.id.raw })
-		assertEquals(listOf("p", "p_copy"), (pasted.parameterTree.single() as ParameterNode.Group).children.map { (it as ParameterNode.Param).id.raw })
-		assertFailsWith<IllegalArgumentException> {
-			RigAuthoringJournal.compile(model, JsonArray(listOf(paste("mesh:a") { JsonObject(this + ("ids" to buildJsonObject { put("mesh:a", "b") })) })))
-		}
-	}
 
 	@Test fun convertIdRewritesEveryReferenceAndRefusesTakenIds() {
 		val model = fixture()
 		val renames = listOf(RigIdConversion.Rename("parameter", "p", "ParamArm"), RigIdConversion.Rename("mesh", "a", "ArtMeshArm"),
 			RigIdConversion.Rename("rotation", "parent", "RotationArm"), RigIdConversion.Rename("part", "P", "PartArm"),
 			RigIdConversion.Rename("param_group", "G", "GroupArm"))
-		val converted = RigAuthoringJournal.compile(model, JsonArray(listOf(RigIdConversion.encode(renames)))).first
+		val converted = SceneCommandApplier.compile(model, JsonArray(listOf(RigIdConversion.encode(renames)))).first
 		assertEquals(listOf("ParamArm"), converted.parameters.map { it.id.raw })
 		val arm = converted.drawables.single { it.id.raw == "ArtMeshArm" }
 		assertEquals("RotationArm", arm.parentDeformerId?.raw)
@@ -147,13 +97,12 @@ class ObjectOpsTest {
 		assertEquals(setOf("r"), forwarded[0]["key"]!!.jsonObject.keys)
 		assertEquals("r", forwarded[1]["edits"]!!.jsonArray.single().jsonObject["before_id"]!!.jsonPrimitive.content)
 		assertEquals(journal.subList(2, 4), forwarded.subList(2, 4))
-		// Generated physics names standard parameters by their standard IDs, and finds them under the new ones.
-		val overlay = RigEditOverlay(authoringJournal = listOf(RigIdConversion.encode(listOf(RigIdConversion.Rename("parameter", "ParamAngleX", "PARAM_ANGLE_X")))))
-		val hair = PhysicsCatalog.groups(PhysicsGenerator.Presets(true, false, false), PhysicsGenerator.Presets(true, false, false), overlay,
-			setOf("PARAM_ANGLE_X", "ParamAngleZ", "ParamHairFront")).single()
-		assertEquals(listOf("PARAM_ANGLE_X", "ParamAngleZ"), hair.setting.inputs.map { it.parameter })
-		assertEquals(null, hair.issue)
-		assertEquals(listOf("PARAM_ANGLE_X"), MotionPresets.renamed(listOf(MotionCurve("ParamAngleX", listOf(MotionKey(0f, 0f)))), overlay.idRenames.parameters).map { it.parameterId })
+		// Parameter rename maps forward both physics rules and motion curves cleanly.
+		val renameMap = RigIdConversion.renames(listOf(RigIdConversion.encode(listOf(RigIdConversion.Rename("parameter", "ParamAngleX", "PARAM_ANGLE_X"))))).parameters
+		val presetRule = PhysicsGenerator.presetRules(PhysicsGenerator.Presets(true, false, false), setOf("ParamAngleX", "ParamAngleZ", "ParamHairFront")).single()
+		val forwardedRule = RigIdConversion.forward(presetRule, renameMap)
+		assertEquals(listOf("PARAM_ANGLE_X", "ParamAngleZ"), forwardedRule.inputs.map { it.parameter })
+		assertEquals(listOf("PARAM_ANGLE_X"), MotionPresets.renamed(listOf(MotionCurve("ParamAngleX", listOf(MotionKey(0f, 0f)))), renameMap).map { it.parameterId })
 	}
 
 	@Test fun meshDuplicationCopiesTopologyOntoAnotherLayerAndMigratesItsKeyforms() {
@@ -174,8 +123,13 @@ class ObjectOpsTest {
 			listOf(OrgChild.Drawable(open.id), OrgChild.Drawable(closed.id)), null, canvasWidth = 16f, canvasHeight = 16f,
 			atlas = PuppetAtlas(tiles = tiles), sources = listOf(source)).withDerivedRenderRoot()
 		val request = buildJsonObject { put("op", RigMeshDuplication.OP); put("source", "mesh:open"); putJsonArray("targets") { add("mesh:closed") } }
-		val (duplicated, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(request)))
-		assertEquals(listOf(RasterMeshJournal.OP), journal.map { it["op"]!!.jsonPrimitive.content })
+		val planned = RigMeshDuplication.plan(model, request).single()
+		assertEquals(0, planned.outside)
+		val baseRig = BuiltRig(model, emptyMap(), emptyMap(), emptyMap(), 8f, 8f, 8f, 8f, emptyList())
+		val emptySource = WorkspaceSourceArt(16, 16, emptyList(), emptyList())
+		val scene = SceneStateMapper.fromRig(baseRig, emptySource, AssetPool.Empty, PackedAtlas(emptyList(), emptyMap()))
+		val updatedScene = SceneMutations.editMeshTopology(scene, "closed", planned.mesh.positions, planned.mesh.uvs, planned.mesh.indices)
+		val duplicated = SceneStateMapper.toPuppetModel(updatedScene)
 		val mesh = assertNotNull(duplicated.drawables.single { it.id.raw == "closed" }.mesh)
 		assertTrue(mesh.positions.contentEquals(dense))
 		assertTrue(mesh.indices.contentEquals(open.mesh!!.indices))
@@ -183,10 +137,6 @@ class ObjectOpsTest {
 		// The closed eye's keyform moves the copied vertices as it moved its own.
 		val keyed = duplicated.drawables.single { it.id.raw == "closed" }.geometryGrid!!.cells.single { it.coordinate[0] == 1 }.form.positionDeltas
 		for (v in 0 until 5) assertEquals(4f, keyed[v * 2 + 1], 1e-4f)
-		// Replay of the recorded entry reaches the same mesh.
-		val replayed = RigAuthoringJournal.replay(model, journal.single())
-		assertTrue(replayed.drawables.single { it.id.raw == "closed" }.mesh!!.positions.contentEquals(dense))
-		assertEquals(0, RigMeshDuplication.plan(model, request).single().outside)
 	}
 
 	@Test fun exportRefusesSharedIdsAndWarnsAboutForeignCharacters() {

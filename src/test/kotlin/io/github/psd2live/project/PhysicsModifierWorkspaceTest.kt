@@ -14,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 class PhysicsModifierWorkspaceTest {
     @TempDir lateinit var temp: Path
@@ -21,23 +22,26 @@ class PhysicsModifierWorkspaceTest {
     @Test fun unavailablePhysicsVariantsSurviveReopenAndBlockApplyAndExport(): Unit = runBlocking {
         val project = SyntheticProject(temp, 1, 12, 1)
         val (document, stack) = fixture(project)
-        val instance = stack.instances.single()
+        val instance = stack.instances.single { it.id == "phys" }
+
+        fun replacePhysics(next: RigModifierInstance): RigModifierStack =
+            stack.copy(instances = stack.instances.map { if (it.id == "phys") next else it })
 
         // 1. Missing pinned digest survives full archive reopen and blocks apply & export.
         val missingPin = instance.copy(plugin = requireNotNull(instance.plugin).copy(version = "99.99.99", digest = "0".repeat(64)))
-        verifyUnavailablePhysics(project, document, stack.copy(instances = listOf(missingPin)), roundTripArchive = true)
+        verifyUnavailablePhysics(project, document, replacePhysics(missingPin), roundTripArchive = true)
 
         // 2. Unpinned legacy version resolves cleanly when available, and blocks when version is missing.
         val legacy = instance.copy(plugin = null)
         assertTrue(ModifierPluginCatalog.available(legacy))
         val unpinned = document.copy(rigEdits = document.rigEdits.copy(
-            modifierStack = stack.copy(instances = listOf(legacy)).toJson()))
+            modifierStack = replacePhysics(legacy).toJson()))
         val restored = WorkspacePreviewBuilder().build(unpinned)
-        assertEquals(ModifierStatus.ACTIVE, assertNotNull(restored.modifierEvaluation).entries.single().status)
-        verifyUnavailablePhysics(project, document, stack.copy(instances = listOf(legacy.copy(version = 99))), roundTripArchive = false)
+        assertEquals(ModifierStatus.ACTIVE, assertNotNull(restored.modifierEvaluation).entries.single { it.instance.id == "phys" }.status)
+        verifyUnavailablePhysics(project, document, replacePhysics(legacy.copy(version = 99)), roundTripArchive = false)
 
         // 3. Pinned package without requested algorithm version blocks apply & export.
-        verifyUnavailablePhysics(project, document, stack.copy(instances = listOf(instance.copy(version = 99))), roundTripArchive = false)
+        verifyUnavailablePhysics(project, document, replacePhysics(instance.copy(version = 99)), roundTripArchive = false)
     }
 
     private suspend fun verifyUnavailablePhysics(
@@ -46,14 +50,15 @@ class PhysicsModifierWorkspaceTest {
         missing: RigModifierStack,
         roundTripArchive: Boolean,
     ) {
-        val unavailable = missing.instances.single()
+        val unavailable = missing.instances.single { it.id == "phys" }
         assertFalse(ModifierPluginCatalog.available(unavailable))
         val saved = document.copy(rigEdits = document.rigEdits.copy(modifierStack = missing.toJson()))
         val reopened = if (roundTripArchive) reopen(project, saved) else saved
         val preview = WorkspacePreviewBuilder().build(reopened)
 
         assertEquals(missing, RigModifierStack.fromJson(requireNotNull(reopened.rigEdits.modifierStack)))
-        val row = preview.rig.modifierReport!!.getValue("entries").jsonArray.single().jsonObject
+        val row = preview.rig.modifierReport!!.getValue("entries").jsonArray
+            .single { it.jsonObject["id"]?.jsonPrimitive?.content == "phys" }.jsonObject
         assertEquals("missing_plugin", row.getValue("status").jsonPrimitive.content)
         assertTrue(row.getValue("contributions").jsonArray.isEmpty())
         assertTrue(assertNotNull(preview.rig.modifierOutput).physics.groups.isEmpty())
@@ -69,7 +74,7 @@ class PhysicsModifierWorkspaceTest {
     @Test fun applyingPhysicsTransfersOwnershipAndExportReadsBackAfterReopen(): Unit = runBlocking {
         val project = SyntheticProject(temp, 1, 12, 1)
         val (document, stack) = fixture(project)
-        val instance = stack.instances.single()
+        val instance = stack.instances.single { it.id == "phys" }
         val preview = WorkspacePreviewBuilder().build(document)
         val expected = RigIrCompiler.compile(preview)
         val setting = RigPhysicsEdit.fromJson(instance.config).copy(id = "AuthoredPendulum")
@@ -101,19 +106,37 @@ class PhysicsModifierWorkspaceTest {
 
     private fun fixture(project: SyntheticProject): Pair<WorkspaceDocument, RigModifierStack> {
         val source = project.tree.head().snapshot
-        val empty = RigModifierStack()
+        val params = listOf(
+            RigParameterEdit("ParamInput", "Input", -1f, 1f, 0f, created = true),
+            RigParameterEdit("ParamOutput", "Output", -1f, 1f, 0f, created = true),
+        )
+        val baseStack = ModifierAuthorEdits.insert(RigModifierStack(), listOf(ModifierTarget("layer", "layer-0")), id = "params")
+            .withOverrides("params", listOf(buildJsonObject {
+                put("op", "structure")
+                putJsonArray("edits") {
+                    for (p in params) {
+                        addJsonObject {
+                            put("action", "create")
+                            put("kind", "parameter")
+                            put("id", p.id)
+                            put("name", p.name)
+                            put("min", p.min)
+                            put("max", p.max)
+                            put("default", p.default)
+                        }
+                    }
+                }
+            }))
         val config = PipelineConfig(atlasSize = 64, meshSpacing = 8, exportMoc3 = true, exportCmo3 = false,
-            rigEdits = RigEditOverlay(physicsFps = 60, modifierStack = empty.toJson(), parameterEdits = listOf(
-                RigParameterEdit("ParamInput", "Input", -1f, 1f, 0f, created = true),
-                RigParameterEdit("ParamOutput", "Output", -1f, 1f, 0f, created = true))))
+            rigEdits = RigEditOverlay(physicsFps = 60, modifierStack = baseStack.toJson()))
         val mesh = PSD2LivePipeline().buildPreview(source.source, config).rig.puppet.drawables.single().id.raw
         val setting = RigPhysicsEdit("draft", "Pendulum",
             listOf(PhysicsInput("ParamInput", weight = 75f, reflect = true)),
             listOf(PhysicsOutput("ParamOutput", vertex = 2, scale = 0.5f, type = PhysicsSourceType.X)),
             listOf(PhysicsSegment(length = 6f), PhysicsSegment(length = 4f)),
             PhysicsNormalization(angleMin = -20f, angleMax = 30f))
-        val stack = empty.add("physics", 1, listOf(ModifierTarget("mesh", mesh)), setting.toJson(),
-            outputAliases = mapOf("physics" to "AuthoredPendulum"))
+        val stack = baseStack.add("physics", 1, listOf(ModifierTarget("mesh", mesh)), setting.toJson(),
+            id = "phys", outputAliases = mapOf("physics" to "AuthoredPendulum"))
         return source.copy(settings = WorkspaceSettingsCodec.encode(config),
             rigEdits = config.rigEdits.copy(modifierStack = stack.toJson())) to stack
     }
@@ -126,6 +149,6 @@ class PhysicsModifierWorkspaceTest {
         project.store.persistHistory(SyntheticProject.PROJECT, project.tree.state())
         val path = temp.resolve("physics.psd2live")
         ProjectRepository(writeHeadCache = false).save(project.capture(), path)
-        return ProjectRepository().open(path).use { it.history.head().snapshot }
+        return ProjectRepository().open(path, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { it.history.head().snapshot }
     }
 }

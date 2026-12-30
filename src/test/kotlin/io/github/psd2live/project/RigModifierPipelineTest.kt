@@ -11,18 +11,44 @@ import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 class RigModifierPipelineTest {
     @TempDir lateinit var temp: Path
-    private val parameters = listOf(RigParameterEdit("ParamInput", "Input", -1f, 1f, 0f, created = true),
-        RigParameterEdit("ParamOutput", "Output", -1f, 1f, 0f, created = true))
-    private fun config(stack: RigModifierStack?) = PipelineConfig(atlasSize = 64, meshSpacing = 8,
-        rigEdits = RigEditOverlay(parameterEdits = parameters, modifierStack = stack?.toJson()))
+    private val parameters = listOf(
+        RigParameterEdit("ParamInput", "Input", -1f, 1f, 0f, created = true),
+        RigParameterEdit("ParamOutput", "Output", -1f, 1f, 0f, created = true),
+    )
+
+    private fun stackWithParameters(params: List<RigParameterEdit> = parameters): RigModifierStack =
+        ModifierAuthorEdits.insert(RigModifierStack(), listOf(ModifierTarget("layer", "layer-0")), id = "params")
+            .withOverrides("params", listOf(buildJsonObject {
+                put("op", "structure")
+                putJsonArray("edits") {
+                    for (p in params) {
+                        addJsonObject {
+                            put("action", "create")
+                            put("kind", "parameter")
+                            put("id", p.id)
+                            put("name", p.name)
+                            put("min", p.min)
+                            put("max", p.max)
+                            put("default", p.default)
+                        }
+                    }
+                }
+            }))
+
+    private fun config(stack: RigModifierStack?) = PipelineConfig(
+        atlasSize = 64,
+        meshSpacing = 8,
+        rigEdits = RigEditOverlay(modifierStack = stack?.toJson()),
+    )
 
     @Test fun emptyStackBuildsOrdinaryAuthorContentWithoutAnyImplicitPresets() {
         val source = SyntheticProject(temp, 1, 12, 1).tree.head().snapshot.source
         val pipeline = PSD2LivePipeline()
-        val preview = pipeline.buildPreview(source, config(RigModifierStack()))
+        val preview = pipeline.buildPreview(source, config(stackWithParameters()))
         assertTrue(preview.rig.puppet.deformers.isEmpty())
         val ir = RigIrCompiler.compile(preview)
         assertTrue(ir.physics.groups.isEmpty())
@@ -38,7 +64,7 @@ class RigModifierPipelineTest {
 
     @Test fun emptyStacksKeepSourceFoldersAndClippingRatherThanImplicitSemanticRelations() {
         val source = SyntheticProject(temp, 2, 12, 1).tree.head().snapshot.source
-        val layers = source.layers.mapIndexed { index, layer -> (layer as WorkspaceSourceLayer).copy(
+        val layers = source.layers.mapIndexed { index, layer -> (WorkspaceSourceLayer.copyOf(layer, layer.order) as WorkspaceSourceLayer).copy(
             groupPath = "Art/Eyes", clipped = index == 0, name = if (index == 0) "Iris" else "White") }
         val art = WorkspaceSourceArt(source.widthPx, source.heightPx, layers, emptyList())
         val config = config(RigModifierStack()).copy(rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()),
@@ -60,11 +86,11 @@ class RigModifierPipelineTest {
 
     @Test fun ordinaryParametersDoNotImplicitlyRecreateRemovedPresetPhysics() {
         val source = SyntheticProject(temp, 1, 12, 1).tree.head().snapshot.source
-        val config = config(RigModifierStack())
-        val overlay = config.rigEdits.copy(parameterEdits = parameters + listOf(
+        val extraParams = parameters + listOf(
             RigParameterEdit("ParamEyeLOpen", "Open", 0f, 1f, 1f, created = true),
-            RigParameterEdit("ParamEyeLBounce", "Bounce", -1f, 1f, 0f, created = true)))
-        val preview = PSD2LivePipeline().buildPreview(source, config.copy(rigEdits = overlay))
+            RigParameterEdit("ParamEyeLBounce", "Bounce", -1f, 1f, 0f, created = true),
+        )
+        val preview = PSD2LivePipeline().buildPreview(source, config(stackWithParameters(extraParams)))
         assertTrue(RigIrCompiler.compile(preview).physics.groups.isEmpty())
     }
 
@@ -76,7 +102,6 @@ class RigModifierPipelineTest {
         val preview = builder.build(stacked)
         val restored = builder.build(document, preview)
         assertNull(restored.config.rigEdits.modifierStack)
-        assertEquals(document.rigEdits.authoringJournal, restored.config.rigEdits.authoringJournal)
         val cold = PSD2LivePipeline().buildPreview(document.source, document.config())
         assertEquals(RigIrCompiler.compile(cold), RigIrCompiler.compile(restored))
     }
@@ -85,20 +110,22 @@ class RigModifierPipelineTest {
         val project = SyntheticProject(temp, 1, 12, 1)
         val source = project.tree.head().snapshot
         val pipeline = PSD2LivePipeline()
-        val empty = pipeline.buildPreview(source.source, config(RigModifierStack()))
+        val baseStack = stackWithParameters()
+        val empty = pipeline.buildPreview(source.source, config(baseStack))
         val target = ModifierTarget("mesh", empty.rig.puppet.drawables.single().id.raw)
         val rule = RigPhysicsEdit("original", "Physics", listOf(PhysicsInput("ParamInput")), listOf(PhysicsOutput("ParamOutput")))
         val clip = MotionClip("original", "Motion", curves = listOf(MotionCurve("ParamInput", listOf(MotionKey(0f, 0f), MotionKey(1f, 1f)))))
-        val stack = RigModifierStack().add("physics", 1, listOf(target), rule.toJson())
-            .add("motion", 1, listOf(target), MotionClips.toJson(clip))
+        val stack = baseStack
+            .add("physics", 1, listOf(target), rule.toJson(), id = "m1")
+            .add("motion", 1, listOf(target), MotionClips.toJson(clip), id = "m2")
         val config = config(stack)
         val document = source.copy(rigEdits = config.rigEdits, settings = WorkspaceSettingsCodec.encode(config))
         val preview = WorkspacePreviewBuilder().build(document)
         val expected = RigIrCompiler.compile(preview)
-        assertEquals(listOf(stack.instances[0].outputId("physics")), expected.physics.groups.map { it.id })
-        assertEquals(listOf(stack.instances[1].outputId("motion")), expected.clips.map { it.id })
+        assertEquals(listOf(stack.instances.single { it.id == "m1" }.outputId("physics")), expected.physics.groups.map { it.id })
+        assertEquals(listOf(stack.instances.single { it.id == "m2" }.outputId("motion")), expected.clips.map { it.id })
         val report = preview.rig.modifierReport!!.getValue("entries").jsonArray
-        assertEquals(listOf("m1", "m2"), report.map { it.jsonObject.getValue("id").jsonPrimitive.content })
+        assertEquals(listOf("params", "m1", "m2"), report.map { it.jsonObject.getValue("id").jsonPrimitive.content })
         assertTrue(report.all { it.jsonObject.getValue("status").jsonPrimitive.content == "active" })
         val cold = PSD2LivePipeline().buildPreview(document.source, document.config())
         assertEquals(expected, RigIrCompiler.compile(cold))
@@ -118,7 +145,7 @@ class RigModifierPipelineTest {
         project.store.persistHistory(SyntheticProject.PROJECT, project.tree.state())
         val saved = temp.resolve("stack.psd2live")
         ProjectRepository(writeHeadCache = false).save(project.capture(), saved)
-        ProjectRepository().open(saved).use { reopened ->
+        ProjectRepository().open(saved, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { reopened ->
             val restored = WorkspacePreviewBuilder().build(reopened.history.head().snapshot)
             assertEquals(expected, RigIrCompiler.compile(restored))
         }

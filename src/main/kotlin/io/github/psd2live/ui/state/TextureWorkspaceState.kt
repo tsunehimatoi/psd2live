@@ -1,14 +1,17 @@
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.Immutable
-import io.github.psd2live.application.WorkspaceAtlasSnapshot
-import io.github.psd2live.application.WorkspaceAtlasTile
-import io.github.psd2live.application.WorkspaceImageFit
-import io.github.psd2live.application.WorkspaceLayerTexture
-import io.github.psd2live.application.WorkspaceTextureView
+import io.github.psd2live.application.atlas.WorkspaceAtlasSnapshot
+import io.github.psd2live.application.atlas.WorkspaceAtlasTile
+import io.github.psd2live.application.atlas.WorkspaceImageFit
+import io.github.psd2live.application.atlas.WorkspaceLayerTexture
+import io.github.psd2live.application.atlas.WorkspaceTextureView
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.TileTurn
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 
 /**
@@ -39,29 +42,35 @@ data class TextureWorkspaceState(
 	val densityPreview: Map<String, Float> = emptyMap(),
 	/**
 	 * Tiles as queued texture edits leave them, by layer: the atlas shows each where its edit puts it from the
-	 * moment it is made until that edit's version arrives, so no gesture waits for a rebuild.
+	 * moment a gesture finishes until that immediate-mode commit's version arrives, so no gesture waits for a rebuild.
 	 */
 	val pending: Map<String, PendingTile> = emptyMap(),
-	/**
-	 * The atlas edit session: tiles as moves, scales and turns left them since the last apply, by layer. Nothing of it
-	 * is committed until it is applied; until then only the atlas view and the inspector show it.
-	 */
-	val session: Map<String, PendingTile> = emptyMap(),
-	/** Earlier sessions to step back to, oldest first, and the steps undone since. */
-	val sessionUndo: List<Map<String, PendingTile>> = emptyList(),
-	val sessionRedo: List<Map<String, PendingTile>> = emptyList(),
+	/** Whether the collapsible bottom multi-page strip is expanded when multiple pages exist. */
+	val showPageStrip: Boolean = true,
+	/** When enabled, dropping a tile over an unlocked neighbor nudges colliding neighbors aside instead of refusing. */
+	val localAvoidance: Boolean = false,
+	/** True when an imported external atlas has been explicitly left read-only until the user takes over layout. */
+	val externalAtlasTakenOver: Boolean = false,
 	/** Texture commands are queued or running; gestures go on and queue theirs behind them. */
 	val busy: Boolean = false,
+	/** Current operation progress in `0f..1f` while [busy], or null when idle. */
+	val progress: Float? = null,
+	/** Human-readable label of the running texture operation while [busy]. */
+	val operationLabel: String? = null,
 	/** Why the last texture command was refused, shown in the panel until the next command. */
 	val error: String? = null,
 	/** Bumped after each texture commit so views capture again even when nothing else they read changed. */
 	val revision: Int = 0,
 ) {
-	/** The tiles as the atlas shows them over the committed ones: queued commits, then the session over them. */
-	val shown: Map<String, PendingTile> get() = if (session.isEmpty()) pending else pending + session
+	/** The tiles as the atlas shows them over the committed ones (optimistic pending edits only — zero secondary session). */
+	val shown: Map<String, PendingTile> get() = pending
 }
 
-/** A tile dragged to ([x], [y]) on [page], in texture pixels. [collides] when it overlaps another tile. */
+/**
+ * One or more tiles dragged on [page], in texture pixels. [layerId]/([x], [y]) is the primary dragged tile;
+ * [placements] carries all dragged tiles together for multi-select drags. [targetPage] is non-null while
+ * hovering a page thumbnail in the bottom strip for cross-page drop.
+ */
 @Immutable
 data class TileDragDraft(
 	val layerId: String,
@@ -69,7 +78,11 @@ data class TileDragDraft(
 	val x: Int,
 	val y: Int,
 	val collides: Boolean,
-)
+	val placements: Map<String, Pair<Int, Int>> = mapOf(layerId to (x to y)),
+	val targetPage: Int? = null,
+) {
+	val layerIds: Set<String> get() = placements.keys
+}
 
 /**
  * A tile as a queued texture edit leaves it: on [page] at ([x], [y]), [width] x [height] texture pixels, at
@@ -113,38 +126,28 @@ class TextureSnapshot(private val view: WorkspaceTextureView) {
 	 */
 	fun tiles(page: Int): List<WorkspaceAtlasTile> = atlas.tiles.filter { it.page == page && layer(it.layerId)?.deleted == false }
 
-	/** The cells [tile] writes on the page if it stood at ([x], [y]): its arranged footprint's, else its whole rectangle. */
-	internal fun shape(tile: WorkspaceAtlasTile, x: Int, y: Int): io.github.psd2live.core.AtlasArrange.Shape =
-		shapeOf(tile, x, y, view.footprint(tile.layerId))
-
 	/**
 	 * Whether [tile], standing at ([x], [y]) at its size and turn, would meet any of [others] or leave the page: the
-	 * rule the commit keeps tiles by ([io.github.psd2live.application.WorkspaceAtlasPlacements]), the same the
+	 * rule the commit keeps tiles by ([io.github.psd2live.application.atlas.WorkspaceAtlasPlacements]), the same the
 	 * atlas_check_placement query answers, so a spot the view allows is the spot that lands.
 	 */
 	internal fun collides(tile: WorkspaceAtlasTile, x: Int, y: Int, others: List<WorkspaceAtlasTile>): Boolean {
-		val rules = io.github.psd2live.application.WorkspaceAtlasPlacements
+		val rules = io.github.psd2live.application.atlas.WorkspaceAtlasPlacements
 		val moved = view.placed(tile.copy(x = x, y = y))
-		val pageSize = atlas.pages.firstOrNull()?.width ?: atlas.budget.pageSize
-		if (rules.outside(moved, pageSize, atlas.budget.maxPages)) return true
-		return others.any { other -> rules.meet(moved, view.placed(other), atlas.budget.padding, ::cachedShape) }
-	}
-
-	// A drag asks for the standing tiles' shapes on every pointer move; they are the same each time.
-	private data class ShapeKey(val layerId: String, val x: Int, val y: Int, val width: Int, val height: Int, val rotation: Float)
-	private val collisionShapes = ConcurrentHashMap<ShapeKey, io.github.psd2live.core.AtlasArrange.Shape>()
-
-	private fun cachedShape(tile: io.github.psd2live.application.WorkspaceAtlasPlacements.Placed): io.github.psd2live.core.AtlasArrange.Shape {
-		val key = ShapeKey(tile.layerId, tile.x, tile.y, tile.width, tile.height, tile.rotation)
-		collisionShapes[key]?.let { return it }
-		if (collisionShapes.size > 4096) collisionShapes.clear()
-		return io.github.psd2live.application.WorkspaceAtlasPlacements.shape(tile).also { collisionShapes[key] = it }
-	}
-
-	private fun shapeOf(tile: WorkspaceAtlasTile, x: Int, y: Int, footprint: io.github.psd2live.document.TextureFootprint?): io.github.psd2live.core.AtlasArrange.Shape {
-		val layer = layer(tile.layerId)
-		val rasterWidth = layer?.rasterWidth ?: tile.width; val rasterHeight = layer?.rasterHeight ?: tile.height
-		return io.github.psd2live.core.AtlasArrange.shape(x, y, tile.width, tile.height, rasterWidth, rasterHeight, footprint, tile.rotation)
+		val pageSize = atlas.pages.firstOrNull()?.width ?: atlas.config.pageSize
+		if (rules.outside(moved, pageSize, atlas.config.maxPages)) return true
+		val committedSelf = tilesByLayer[tile.layerId]
+		val selfUnchanged = committedSelf != null &&
+			committedSelf.page == tile.page &&
+			committedSelf.x == x &&
+			committedSelf.y == y &&
+			committedSelf.width == tile.width &&
+			committedSelf.height == tile.height &&
+			committedSelf.rotation == tile.rotation
+		return others.any { other ->
+			if (selfUnchanged && tilesByLayer[other.layerId] == other) false
+			else rules.meet(moved, view.placed(other), atlas.config.safetyMarginPx)
+		}
 	}
 
 	/** The raster [layerId]'s tile shows (at its tile size). */
@@ -152,6 +155,13 @@ class TextureSnapshot(private val view: WorkspaceTextureView) {
 
 	/** The page's canonical PNG; encoding a large page takes a while, so read it off the UI thread. */
 	fun pagePng(page: Int): ByteArray = view.pagePng(page)
+
+	/** Stable recipe/content key for [page] so thumbnails never rebuild on unrelated commits. */
+	fun pageContentKey(page: Int): String = view.pageContentKey(page)
+
+	/** Direct downsampled thumbnail of [page] without any PNG encode/decode round-trip. */
+	fun pageThumbnail(page: Int, targetPx: Int = 64): io.github.psd2live.document.art.LayerRaster? =
+		view.pageThumbnail(page, targetPx)
 
 	/** Whether [atlas] is the atlas this version packs, so its page images can be shown as they are. */
 	fun matches(atlas: io.github.psd2live.core.PackedAtlas?): Boolean = atlas != null && atlas.pages.size == this.atlas.pages.size &&
@@ -206,12 +216,85 @@ object TextureDensity {
 }
 
 /**
- * Where a tile dragged to ([x], [y]) lands: exactly there, kept inside the page - no snapping, so it follows the
- * pointer smoothly - and whether its meshes' cells then meet another tile's ([collides]).
+ * Where a tile dragged to ([x], [y]) lands: kept inside the page using its rotated [TileTurn.bounds]
+ * (not its unrotated rectangle) and checked for collisions against standing tiles.
  */
-internal fun placeDraggedTile(tile: WorkspaceAtlasTile, x: Float, y: Float, pageWidth: Int, pageHeight: Int,
-                              collides: (Int, Int) -> Boolean): TileDragDraft {
-	val ix = Math.round(x.coerceIn(0f, (pageWidth - tile.width).coerceAtLeast(0).toFloat()))
-	val iy = Math.round(y.coerceIn(0f, (pageHeight - tile.height).coerceAtLeast(0).toFloat()))
+internal fun placeDraggedTile(
+	tile: WorkspaceAtlasTile,
+	x: Float,
+	y: Float,
+	pageWidth: Int,
+	pageHeight: Int,
+	collides: (Int, Int) -> Boolean,
+): TileDragDraft {
+	val box = TileTurn.bounds(0f, 0f, tile.width.toFloat(), tile.height.toFloat(), tile.rotation)
+	val minX = -box[0]
+	val maxX = (pageWidth - box[2]).coerceAtLeast(minX)
+	val minY = -box[1]
+	val maxY = (pageHeight - box[3]).coerceAtLeast(minY)
+	val ix = Math.round(x.coerceIn(minX, maxX))
+	val iy = Math.round(y.coerceIn(minY, maxY))
 	return TileDragDraft(tile.layerId, tile.page, ix, iy, collides(ix, iy))
 }
+
+/**
+ * Multi-select tile drag: shifts [tiles] together by ([dx], [dy]), clamping the shared delta so every
+ * tile's rotated [TileTurn.bounds] stays inside `[0..pageWidth, 0..pageHeight]`.
+ */
+internal fun placeDraggedTiles(
+	primary: WorkspaceAtlasTile,
+	tiles: List<WorkspaceAtlasTile>,
+	dx: Float,
+	dy: Float,
+	pageWidth: Int,
+	pageHeight: Int,
+	collides: (Map<String, Pair<Int, Int>>) -> Boolean,
+): TileDragDraft {
+	if (tiles.size <= 1) {
+		val single = tiles.firstOrNull() ?: primary
+		return placeDraggedTile(single, single.x + dx, single.y + dy, pageWidth, pageHeight) { ix, iy ->
+			collides(mapOf(single.layerId to (ix to iy)))
+		}
+	}
+	var minDx = Float.NEGATIVE_INFINITY
+	var maxDx = Float.POSITIVE_INFINITY
+	var minDy = Float.NEGATIVE_INFINITY
+	var maxDy = Float.POSITIVE_INFINITY
+	for (tile in tiles) {
+		val box = TileTurn.bounds(tile.x.toFloat(), tile.y.toFloat(), tile.width.toFloat(), tile.height.toFloat(), tile.rotation)
+		minDx = max(minDx, -box[0])
+		maxDx = min(maxDx, pageWidth - box[2])
+		minDy = max(minDy, -box[1])
+		maxDy = min(maxDy, pageHeight - box[3])
+	}
+	val clampedDx = if (minDx <= maxDx) dx.coerceIn(minDx, maxDx) else 0f
+	val clampedDy = if (minDy <= maxDy) dy.coerceIn(minDy, maxDy) else 0f
+	val placements = LinkedHashMap<String, Pair<Int, Int>>(tiles.size)
+	for (tile in tiles) {
+		placements[tile.layerId] = Math.round(tile.x + clampedDx) to Math.round(tile.y + clampedDy)
+	}
+	val primaryPos = placements[primary.layerId] ?: (primary.x to primary.y)
+	return TileDragDraft(
+		layerId = primary.layerId,
+		page = primary.page,
+		x = primaryPos.first,
+		y = primaryPos.second,
+		collides = collides(placements),
+		placements = placements,
+	)
+}
+
+/** True when [tile] appears compressed/folded as a uniform solid or empty stub under uniform-region compression. */
+internal fun isFoldedAtlasTile(snapshot: TextureSnapshot, tile: WorkspaceAtlasTile): Boolean {
+	if (!snapshot.atlas.config.compressUniformRegions) return false
+	val maxFoldedSpan = max(2, 1 + 2 * snapshot.atlas.config.safetyMarginPx)
+	if (tile.width > maxFoldedSpan || tile.height > maxFoldedSpan) return false
+	val layer = snapshot.layer(tile.layerId) ?: return false
+	return layer.rasterWidth >= maxFoldedSpan * 2 || layer.rasterHeight >= maxFoldedSpan * 2
+}
+
+/** Whether the current project uses an unmodified imported external atlas (CMO3) not yet taken over by layout management. */
+internal fun PSD2LiveState.isExternalAtlasReadOnly(): Boolean =
+	!textureWorkspace.externalAtlasTakenOver &&
+		atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL &&
+		atlas.overrides.isEmpty()

@@ -45,11 +45,50 @@ internal object RigCanvasSupport {
 		val puppet: PuppetModel,
 		val parameters: Map<ParameterId, Float>,
 		val geometry: RigDeformedGeometry,
-		val drawablesById: Map<DrawableId, Drawable>,
-	)
+		drawablesByIdInit: Map<DrawableId, Drawable>? = null,
+		deformersByIdInit: Map<io.github.psd2live.rig.model.DeformerId, Deformer>? = null,
+	) {
+		val drawablesById: Map<DrawableId, Drawable> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+			drawablesByIdInit ?: puppet.drawables.associateBy { it.id }
+		}
+		val deformersById: Map<io.github.psd2live.rig.model.DeformerId, Deformer> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+			deformersByIdInit ?: puppet.deformers.associateBy { it.id }
+		}
+	}
 
-	@Volatile
-	private var lastIncrementalMemo: IncrementalMemo? = null
+	private const val MEMO_SLOTS = 4
+	private val memoLock = Any()
+	private val memoRing = arrayOfNulls<IncrementalMemo>(MEMO_SLOTS)
+	private var memoCursor = 0
+
+	private fun findExactMemo(puppet: PuppetModel, parameters: Map<ParameterId, Float>): IncrementalMemo? = synchronized(memoLock) {
+		for (i in 0 until MEMO_SLOTS) {
+			val m = memoRing[i]
+			if (m != null && m.puppet === puppet && m.parameters == parameters) return@synchronized m
+		}
+		null
+	}
+
+	private fun snapshotMemos(): List<IncrementalMemo> = synchronized(memoLock) {
+		val out = ArrayList<IncrementalMemo>(MEMO_SLOTS)
+		for (step in 0 until MEMO_SLOTS) {
+			val idx = (memoCursor - 1 - step + MEMO_SLOTS) % MEMO_SLOTS
+			memoRing[idx]?.let(out::add)
+		}
+		out
+	}
+
+	private fun recordMemo(memo: IncrementalMemo) = synchronized(memoLock) {
+		for (i in 0 until MEMO_SLOTS) {
+			val existing = memoRing[i]
+			if (existing != null && existing.puppet === memo.puppet && existing.parameters == memo.parameters) {
+				memoRing[i] = memo
+				return@synchronized
+			}
+		}
+		memoRing[memoCursor] = memo
+		memoCursor = (memoCursor + 1) % MEMO_SLOTS
+	}
 
 	/**
 	 * The preview at [parameters]: through the Rust runtime once it has compiled the model, else the engine.
@@ -63,16 +102,32 @@ internal object RigCanvasSupport {
 		transient: Boolean = false,
 	): RigDeformedGeometry {
 		val puppet = model.rig.puppet
-		val prev = lastIncrementalMemo
-		if (prev != null && puppet === prev.puppet && parameters == prev.parameters) {
-			return prev.geometry
+		findExactMemo(puppet, parameters)?.let { return it.geometry }
+		val recent = snapshotMemos()
+		var incremental: RigDeformedGeometry? = null
+		var matchedCandidate: IncrementalMemo? = null
+		for (candidate in recent) {
+			incremental = tryEvaluateIncremental(puppet, parameters, candidate)
+			if (incremental != null) {
+				matchedCandidate = candidate
+				break
+			}
 		}
-		val incremental = if (prev != null) tryEvaluateIncremental(puppet, parameters, prev) else null
 		val raw = incremental
 			?: NativePreview.evaluate(model, parameters, allowSchedule = !transient)
 			?: evaluator.evaluate(puppet, parameters)
-		val deduped = if (prev != null && incremental == null) deduplicateWorldPositions(raw, prev.geometry.worldPositions) else raw
-		lastIncrementalMemo = IncrementalMemo(puppet, parameters, deduped, puppet.drawables.associateBy { it.id })
+		val latest = recent.firstOrNull()
+		val deduped = if (latest != null && incremental == null) deduplicateWorldPositions(raw, latest.geometry.worldPositions) else raw
+		val reusedDeformersById = matchedCandidate?.takeIf { it.puppet.deformers === puppet.deformers }?.deformersById
+		recordMemo(
+			IncrementalMemo(
+				puppet,
+				parameters,
+				deduped,
+				drawablesByIdInit = null,
+				deformersByIdInit = reusedDeformersById,
+			),
+		)
 		return deduped
 	}
 
@@ -81,22 +136,48 @@ internal object RigCanvasSupport {
 		parameters: Map<ParameterId, Float>,
 		prev: IncrementalMemo,
 	): RigDeformedGeometry? {
-		if (puppet.deformers !== prev.puppet.deformers ||
-			puppet.bones !== prev.puppet.bones ||
-			puppet.surfaceSlices !== prev.puppet.surfaceSlices ||
-			puppet.parameters !== prev.puppet.parameters ||
-			puppet.parts !== prev.puppet.parts ||
-			puppet.renderRoot !== prev.puppet.renderRoot ||
-			puppet.glues !== prev.puppet.glues ||
-			puppet.drawables.size != prev.drawablesById.size ||
-			parameters != prev.parameters
+		if (parameters != prev.parameters ||
+			puppet.drawables.size != prev.puppet.drawables.size ||
+			puppet.deformers.size != prev.puppet.deformers.size ||
+			(puppet.bones !== prev.puppet.bones && puppet.bones != prev.puppet.bones) ||
+			(puppet.surfaceSlices !== prev.puppet.surfaceSlices && puppet.surfaceSlices != prev.puppet.surfaceSlices) ||
+			(puppet.parameters !== prev.puppet.parameters && puppet.parameters != prev.puppet.parameters) ||
+			(puppet.parts !== prev.puppet.parts && puppet.parts != prev.puppet.parts) ||
+			(puppet.renderRoot !== prev.puppet.renderRoot && puppet.renderRoot != prev.puppet.renderRoot) ||
+			(puppet.glues !== prev.puppet.glues && puppet.glues != prev.puppet.glues)
 		) {
 			return null
 		}
+		val dirtyDeformers = HashSet<io.github.psd2live.rig.model.DeformerId>()
+		if (puppet.deformers !== prev.puppet.deformers) {
+			val prevDefs = prev.puppet.deformers
+			for (i in puppet.deformers.indices) {
+				val def = puppet.deformers[i]
+				val old = if (prevDefs[i].id == def.id) prevDefs[i] else prev.deformersById[def.id] ?: return null
+				if (def.parent != old.parent) return null
+				if (def !== old) dirtyDeformers += def.id
+			}
+			if (dirtyDeformers.isNotEmpty()) {
+				var expanded = true
+				while (expanded) {
+					expanded = false
+					for (def in puppet.deformers) {
+						val p = def.parent
+						if (p != null && p in dirtyDeformers && dirtyDeformers.add(def.id)) {
+							expanded = true
+						}
+					}
+				}
+			}
+		}
 		val dirtyIds = HashSet<DrawableId>()
-		for (d in puppet.drawables) {
-			val old = prev.drawablesById[d.id] ?: return null
-			if (d !== old) dirtyIds += d.id
+		val prevDrawables = prev.puppet.drawables
+		for (i in puppet.drawables.indices) {
+			val d = puppet.drawables[i]
+			val old = if (prevDrawables[i].id == d.id) prevDrawables[i] else prev.drawablesById[d.id] ?: return null
+			if (d !== old || (d.parentDeformerId != null && d.parentDeformerId in dirtyDeformers)) {
+				dirtyIds += d.id
+			}
 		}
 		if (dirtyIds.isEmpty()) return prev.geometry
 		if (puppet.glues.isNotEmpty()) {
@@ -114,63 +195,99 @@ internal object RigCanvasSupport {
 		if (dirtyIds.size * 2 >= puppet.drawables.size) return null
 		val visibleIds = puppet.visibleDrawableIds()
 		val dirtyDrawables = puppet.drawables.filter { it.id in dirtyIds }
-		val dirtySlices = puppet.surfaceSlices.filter { it.meshId in dirtyIds }
+		val dirtySlices = if (puppet.surfaceSlices.isEmpty()) emptyList() else puppet.surfaceSlices.filter { it.meshId in dirtyIds }
 		val subPuppet = puppet.copy(drawables = dirtyDrawables, surfaceSlices = dirtySlices)
 		val subEval = evaluator.evaluate(subPuppet, parameters)
 		val prevGeom = prev.geometry
 		val extraCount = dirtyIds.size + dirtySlices.size
 		val worldPositions = HashMap<DrawableId, FloatArray>(prevGeom.worldPositions.size + extraCount)
 		worldPositions.putAll(prevGeom.worldPositions)
-		val drawOrder = HashMap<DrawableId, Float>(prevGeom.drawOrder.size + extraCount)
-		drawOrder.putAll(prevGeom.drawOrder)
-		val opacity = HashMap<DrawableId, Float>(prevGeom.opacity.size + extraCount)
-		opacity.putAll(prevGeom.opacity)
-		val multiply = HashMap<DrawableId, ColorRgb>(prevGeom.multiplyColor.size + extraCount)
-		multiply.putAll(prevGeom.multiplyColor)
-		val screen = HashMap<DrawableId, ColorRgb>(prevGeom.screenColor.size + extraCount)
-		screen.putAll(prevGeom.screenColor)
+		var drawOrder: HashMap<DrawableId, Float>? = null
+		var opacity: HashMap<DrawableId, Float>? = null
+		var multiply: HashMap<DrawableId, ColorRgb>? = null
+		var screen: HashMap<DrawableId, ColorRgb>? = null
+		fun ensureDrawOrder() = drawOrder ?: HashMap(prevGeom.drawOrder).also { drawOrder = it }
+		fun ensureOpacity() = opacity ?: HashMap(prevGeom.opacity).also { opacity = it }
+		fun ensureMultiply() = multiply ?: HashMap(prevGeom.multiplyColor).also { multiply = it }
+		fun ensureScreen() = screen ?: HashMap(prevGeom.screenColor).also { screen = it }
 		for (id in dirtyIds) {
-			worldPositions.remove(id)
-			drawOrder.remove(id)
-			opacity.remove(id)
-			multiply.remove(id)
-			screen.remove(id)
-			if (id !in visibleIds) continue
-			val newWorld = subEval.worldPositions[id] ?: continue
-			val oldWorld = prevGeom.worldPositions[id]
-			worldPositions[id] = if (oldWorld != null && oldWorld.contentEquals(newWorld)) oldWorld else newWorld
-			subEval.drawOrder[id]?.let { drawOrder[id] = it }
-			subEval.opacity[id]?.let { opacity[id] = it }
-			subEval.multiplyColor[id]?.let { multiply[id] = it }
-			subEval.screenColor[id]?.let { screen[id] = it }
+			if (id !in visibleIds) {
+				worldPositions.remove(id)
+				if (id in prevGeom.drawOrder) ensureDrawOrder().remove(id)
+				if (id in prevGeom.opacity) ensureOpacity().remove(id)
+				if (id in prevGeom.multiplyColor) ensureMultiply().remove(id)
+				if (id in prevGeom.screenColor) ensureScreen().remove(id)
+				continue
+			}
+			val newWorld = subEval.worldPositions[id]
+			if (newWorld != null) {
+				val oldWorld = prevGeom.worldPositions[id]
+				worldPositions[id] = if (oldWorld != null && oldWorld.contentEquals(newWorld)) oldWorld else newWorld
+			} else {
+				worldPositions.remove(id)
+			}
+			val newOrder = subEval.drawOrder[id]
+			if (newOrder != prevGeom.drawOrder[id]) {
+				if (newOrder != null) ensureDrawOrder()[id] = newOrder else ensureDrawOrder().remove(id)
+			}
+			val newOpacity = subEval.opacity[id]
+			if (newOpacity != prevGeom.opacity[id]) {
+				if (newOpacity != null) ensureOpacity()[id] = newOpacity else ensureOpacity().remove(id)
+			}
+			val newMul = subEval.multiplyColor[id]
+			if (newMul != prevGeom.multiplyColor[id]) {
+				if (newMul != null) ensureMultiply()[id] = newMul else ensureMultiply().remove(id)
+			}
+			val newScr = subEval.screenColor[id]
+			if (newScr != prevGeom.screenColor[id]) {
+				if (newScr != null) ensureScreen()[id] = newScr else ensureScreen().remove(id)
+			}
 		}
 		for (slice in dirtySlices) {
 			val id = slice.id
-			worldPositions.remove(id)
-			drawOrder.remove(id)
-			opacity.remove(id)
-			multiply.remove(id)
-			screen.remove(id)
-			if (id !in visibleIds) continue
-			val newWorld = subEval.worldPositions[id] ?: continue
-			val hostWorld = worldPositions[slice.meshId]
-			val oldWorld = prevGeom.worldPositions[id]
-			worldPositions[id] = when {
-				hostWorld != null && hostWorld.contentEquals(newWorld) -> hostWorld
-				oldWorld != null && oldWorld.contentEquals(newWorld) -> oldWorld
-				else -> newWorld
+			if (id !in visibleIds) {
+				worldPositions.remove(id)
+				if (id in prevGeom.drawOrder) ensureDrawOrder().remove(id)
+				if (id in prevGeom.opacity) ensureOpacity().remove(id)
+				if (id in prevGeom.multiplyColor) ensureMultiply().remove(id)
+				if (id in prevGeom.screenColor) ensureScreen().remove(id)
+				continue
 			}
-			subEval.drawOrder[id]?.let { drawOrder[id] = it }
-			subEval.opacity[id]?.let { opacity[id] = it }
-			subEval.multiplyColor[id]?.let { multiply[id] = it }
-			subEval.screenColor[id]?.let { screen[id] = it }
+			val newWorld = subEval.worldPositions[id]
+			if (newWorld != null) {
+				val hostWorld = worldPositions[slice.meshId]
+				val oldWorld = prevGeom.worldPositions[id]
+				worldPositions[id] = when {
+					hostWorld != null && hostWorld.contentEquals(newWorld) -> hostWorld
+					oldWorld != null && oldWorld.contentEquals(newWorld) -> oldWorld
+					else -> newWorld
+				}
+			} else {
+				worldPositions.remove(id)
+			}
+			val newOrder = subEval.drawOrder[id]
+			if (newOrder != prevGeom.drawOrder[id]) {
+				if (newOrder != null) ensureDrawOrder()[id] = newOrder else ensureDrawOrder().remove(id)
+			}
+			val newOpacity = subEval.opacity[id]
+			if (newOpacity != prevGeom.opacity[id]) {
+				if (newOpacity != null) ensureOpacity()[id] = newOpacity else ensureOpacity().remove(id)
+			}
+			val newMul = subEval.multiplyColor[id]
+			if (newMul != prevGeom.multiplyColor[id]) {
+				if (newMul != null) ensureMultiply()[id] = newMul else ensureMultiply().remove(id)
+			}
+			val newScr = subEval.screenColor[id]
+			if (newScr != prevGeom.screenColor[id]) {
+				if (newScr != null) ensureScreen()[id] = newScr else ensureScreen().remove(id)
+			}
 		}
 		return RigDeformedGeometry(
 			worldPositions = worldPositions,
-			drawOrder = drawOrder,
-			opacity = opacity,
-			multiplyColor = multiply,
-			screenColor = screen,
+			drawOrder = drawOrder ?: prevGeom.drawOrder,
+			opacity = opacity ?: prevGeom.opacity,
+			multiplyColor = multiply ?: prevGeom.multiplyColor,
+			screenColor = screen ?: prevGeom.screenColor,
 			partDrawOrders = prevGeom.partDrawOrders,
 			partCompositeStates = prevGeom.partCompositeStates,
 		)

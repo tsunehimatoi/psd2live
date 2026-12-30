@@ -10,10 +10,9 @@ import io.github.psd2live.document.CanvasViewport
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import io.github.psd2live.application.CanvasDraftScope
-import io.github.psd2live.application.CanvasDraftSubmit
-import io.github.psd2live.application.WorkspaceCanvasInputDraft
 import io.github.psd2live.core.*
+import io.github.psd2live.core.scene.SceneBezierEdits
+import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.document.transform
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.tutorial.expandShortcutMarkup
@@ -724,20 +723,23 @@ internal class CanvasEditor(
         if (!dragging || busy || !moved) return false
         val stroke = meshStroke
         if (stroke != null) {
-            return stroke.request.action == CanvasDeformStroke.Action.BRUSH && !shift
+            return stroke.request.action == CanvasDeformStroke.Action.BRUSH ||
+                stroke.request.action == CanvasDeformStroke.Action.SMOOTH ||
+                stroke.request.action == CanvasDeformStroke.Action.INFLATE
         }
         if (swingHandle != null || interiorTool.dragging || featureTool.dragging ||
             simObstacleTool.dragging || simCollisionPaintTool.dragging || simTextureDirectionTool.dragging ||
-            temporaryWarpHandle >= 0 || poseDrag != null || anchorDragging ||
+            anchorDragging ||
             tool == CanvasTool.ARTMESH_SPLIT || pointStroking || subdividing ||
             glueStroking || weightStroking || isPainting || brushSelecting ||
-            marquee.isNotEmpty() || pathDragging ||
-            activeBezierAnchor != null || activeBezierHandle != null ||
+            marquee.isNotEmpty() ||
             placementHandle != PlacementHandle.NONE
         ) {
             return false
         }
-        return boxDrag || tool == CanvasTool.SELECT
+        return boxDrag || tool == CanvasTool.SELECT ||
+            activeBezierAnchor != null || activeBezierHandle != null ||
+            temporaryWarpHandle >= 0 || poseDrag != null || pathDragging
     }
 
     internal fun flushPendingDrag() {
@@ -2294,6 +2296,19 @@ internal class CanvasEditor(
     var drawingPath by mutableStateOf(false)
     var draftPathId by mutableStateOf<String?>(null)
     var draft by mutableStateOf(emptyList<Pair<Float, Float>>())
+    /** Whether the Edit overlay renders cursor-following visuals (brush ring, hover pill, drag readout, etc.). */
+    private fun overlayTracksCursor(): Boolean {
+        if (dragging || adjustingBrush || drawingPath || knifing || pointing) return true
+        if (hierarchyMode == EditHierarchyMode.PAINT) return true
+        if (tool == CanvasTool.BRUSH_SELECT || tool == CanvasTool.GLUE || tool == CanvasTool.WEIGHT_PAINT ||
+            tool in DEFORM_BRUSH_TOOLS || tool == CanvasTool.ARTMESH_SPLIT ||
+            tool == CanvasTool.SIM_COLLISION_PAINT || tool == CanvasTool.SIM_TEXTURE_DIRECTION
+        ) return true
+        if (inObjectFocus && (hoveredLayerIdBacking != null || hoveredDeformerIdBacking != null) && pickMenu == null) return true
+        if (hoveredHandleBacking != BoundingHandle.NONE) return true
+        return false
+    }
+
     @Volatile private var cursorBacking: Offset? = null
     var cursor: Offset?
         get() = cursorBacking
@@ -2428,7 +2443,7 @@ internal class CanvasEditor(
         val stageForOp = when {
             hierarchyMode == EditHierarchyMode.DEFORM -> capturedEditStage ?: geometryEditStage
             hierarchyMode == EditHierarchyMode.SELECT &&
-                op in setOf("canvas_geometry", "set", io.github.psd2live.core.RigBezierJournal.OP) ->
+                op in setOf("canvas_geometry", "set", SceneBezierEdits.OP) ->
                 capturedEditStage ?: geometryEditStage
             else -> "auto"
         }
@@ -2528,18 +2543,18 @@ internal class CanvasEditor(
      * What the open Warp/Rotation placement, knife cut and path were started on. Their later inputs and confirm
      * are read against this capture, so an edit made elsewhere meanwhile is a conflict, not a reinterpretation.
      */
-    private var placementInput: WorkspaceCanvasInputDraft<Unit, DrawableSpaceMapping>? = null
-    private var knifeInput: WorkspaceCanvasInputDraft<MeshRefinementOps.KnifeAnchor, CanvasTarget>? = null
-    private var pathInput: WorkspaceCanvasInputDraft<Pair<Float, Float>, CanvasTarget>? = null
+    private var placementInput: CanvasInputBuffer<Unit, DrawableSpaceMapping>? = null
+    private var knifeInput: CanvasInputBuffer<MeshRefinementOps.KnifeAnchor, CanvasTarget>? = null
+    private var pathInput: CanvasInputBuffer<Pair<Float, Float>, CanvasTarget>? = null
 
     private fun draftScope() = viewModel.uiState.value.let {
         CanvasDraftScope(it.projectId, it.projectOpenGeneration, it.activeWorkspace.id, canvasId)
     }
 
-    private fun <I, F> startInput(targetId: String, frame: F, inputs: List<I>): WorkspaceCanvasInputDraft<I, F>? {
+    private fun <I, F> startInput(targetId: String, frame: F, inputs: List<I>): CanvasInputBuffer<I, F>? {
         val expected = viewModel.currentWorkspaceState() ?: return null
         val source = state.previewModel ?: return null
-        return WorkspaceCanvasInputDraft(expected, draftScope(), source, state.parameterValues.toMap(), targetId, frame, inputs)
+        return CanvasInputBuffer(expected, draftScope(), source, state.parameterValues.toMap(), targetId, frame, inputs)
     }
 
     /** The only say the artist has over snapping: how close, in screen pixels, counts as "on" a vertex or an
@@ -2816,13 +2831,27 @@ internal class CanvasEditor(
         val pose: Map<ParameterId, Float>,
         val worlds: Map<DeformerId, DeformerWorld>,
         val ownLayerIdMap: Map<String, String>,
+        reusedDeformersById: Map<String, Deformer>? = null,
     ) {
-        val deformersById: Map<String, Deformer> = source.deformers.associateBy { it.id.raw }
-        val drawablesByOwnLayerId: Map<String, Drawable> = buildMap(source.drawables.size) {
-            for (d in source.drawables) {
-                val layer = ownLayerIdMap[d.id.raw] ?: continue
-                if (!containsKey(layer)) put(layer, d)
+        val deformersById: Map<String, Deformer> = reusedDeformersById ?: source.deformers.associateBy { it.id.raw }
+        val drawablesByOwnLayerId: Map<String, Drawable> by lazy(LazyThreadSafetyMode.NONE) {
+            buildMap(source.drawables.size) {
+                for (d in source.drawables) {
+                    val layer = ownLayerIdMap[d.id.raw] ?: continue
+                    if (!containsKey(layer)) put(layer, d)
+                }
             }
+        }
+        fun drawableForOwnLayer(layerId: String): Drawable? {
+            val drawables = source.drawables
+            if (drawables.size <= 64) {
+                for (i in drawables.indices) {
+                    val d = drawables[i]
+                    if (ownLayerIdMap[d.id.raw] == layerId) return d
+                }
+                return null
+            }
+            return drawablesByOwnLayerId[layerId]
         }
         val sanitizedPoseMap: Map<String, Float> by lazy(LazyThreadSafetyMode.NONE) {
             if (pose.isEmpty()) emptyMap()
@@ -2858,11 +2887,14 @@ internal class CanvasEditor(
         val reusableWorlds = targetCaches.firstOrNull {
             it.source.deformers === source.deformers && samePose(it.pose, rawPose)
         }?.worlds
+        val reusableDeformersById = targetCaches.firstOrNull {
+            it.source.deformers === source.deformers
+        }?.deformersById
         val worlds = reusableWorlds ?: run {
             val defaults = source.parameters.associate { it.id to it.default }
             buildRigDeformerWorlds(source.deformers, { p -> rawPose[p] ?: defaults[p] ?: 0f }, { defaults[it] ?: 0f })
         }
-        val made = TargetCache(source, rawPose, worlds, ownLayerIdMap)
+        val made = TargetCache(source, rawPose, worlds, ownLayerIdMap, reusedDeformersById = reusableDeformersById)
         targetCaches.removeAll { it.source === source }
         if (targetCaches.size >= 2) targetCaches.removeFirst()
         targetCaches.addLast(made)
@@ -2888,39 +2920,105 @@ internal class CanvasEditor(
      * has no extent of its own, so the only thing it can do is move. The box agrees by construction —
      * `frameOf` answers null for the same selection, which is what keeps the handles off a lone point.
      */
+    private var cachedExtentModel: PuppetModel? = null
+    private var cachedExtentObjectMode: Boolean = false
+    private var cachedExtentHierarchyMode: EditHierarchyMode? = null
+    private var cachedExtentSelectedLayerId: String? = null
+    private var cachedExtentSelectedDeformerId: String? = null
+    private var cachedExtentObjects: Set<String>? = null
+    private var cachedExtentSelection: Map<String, Set<Int>>? = null
+    private var cachedExtentVertices: Set<Int>? = null
+    private var cachedExtentFocusLevel: CanvasFocusLevel? = null
+    private var cachedExtentElementMode: Int = -1
+    private var cachedExtentWeightSync: Boolean = false
+    private var cachedExtentValue: Boolean = false
+
     val selectionHasExtent: Boolean
         get() {
-            if (objectMode) {
-                val activeModel = preview ?: editSource ?: return false
-                val targets = transformTargets(activeModel)
-                if (targets.isEmpty()) return false
-                // A lone rotation deformer uses its pivot/tip arrow rather than a rectangular box.
-                if (targets.size == 1 && targets[0].kind == "rotation") return false
-                return true
+            val activeModel = preview ?: editSource ?: return false
+            val curState = state
+            val curObjMode = objectMode
+            val curHMode = hierarchyMode
+            val curLayerId = curState.selectedLayerId
+            val curDefId = curState.selectedDeformerId
+            val curObjects = objects
+            val curSelection = selection
+            val curVertices = vertices
+            val curFocus = focusLevel
+            val curElemMode = elementMode
+            val curWeightSync = weightSyncCrossLayer
+            if (cachedExtentModel === activeModel &&
+                cachedExtentObjectMode == curObjMode &&
+                cachedExtentHierarchyMode == curHMode &&
+                cachedExtentSelectedLayerId == curLayerId &&
+                cachedExtentSelectedDeformerId == curDefId &&
+                cachedExtentObjects === curObjects &&
+                cachedExtentSelection === curSelection &&
+                cachedExtentVertices === curVertices &&
+                cachedExtentFocusLevel == curFocus &&
+                cachedExtentElementMode == curElemMode &&
+                cachedExtentWeightSync == curWeightSync
+            ) {
+                return cachedExtentValue
             }
-            if (hierarchyMode !in setOf(EditHierarchyMode.DEFORM, EditHierarchyMode.EDIT)) return false
-            if (editsMeshes()) {
-                var firstX = Float.NaN
-                var firstY = Float.NaN
-                for (t in weightBindingMeshTargets()) {
-                    val pts = t.geometry.points
-                    for (idx in selection[t.id].orEmpty()) {
-                        if (idx !in 0 until t.count) continue
-                        val x = pts[idx * 2]; val y = pts[idx * 2 + 1]
-                        if (firstX.isNaN()) { firstX = x; firstY = y }
-                        else if (x != firstX || y != firstY) return true
-                    }
-                }
-                return false
-            }
-            val t = target() ?: return false
-            if (t.kind == "rotation") return true
-            if (t.kind !in POINT_BOX_KINDS) return false
-            val points = t.geometry.points
-            val chosen = vertices.filter { it in 0 until t.count }
-            val first = chosen.firstOrNull() ?: return false
-            return chosen.any { points[it * 2] != points[first * 2] || points[it * 2 + 1] != points[first * 2 + 1] }
+            val result = computeSelectionHasExtent(activeModel, curObjMode, curHMode)
+            cachedExtentModel = activeModel
+            cachedExtentObjectMode = curObjMode
+            cachedExtentHierarchyMode = curHMode
+            cachedExtentSelectedLayerId = curLayerId
+            cachedExtentSelectedDeformerId = curDefId
+            cachedExtentObjects = curObjects
+            cachedExtentSelection = curSelection
+            cachedExtentVertices = curVertices
+            cachedExtentFocusLevel = curFocus
+            cachedExtentElementMode = curElemMode
+            cachedExtentWeightSync = curWeightSync
+            cachedExtentValue = result
+            return result
         }
+
+    private fun computeSelectionHasExtent(
+        activeModel: PuppetModel,
+        curObjMode: Boolean,
+        curHMode: EditHierarchyMode,
+    ): Boolean {
+        if (curObjMode) {
+            val targets = transformTargets(activeModel)
+            if (targets.isEmpty()) return false
+            // A lone rotation deformer uses its pivot/tip arrow rather than a rectangular box.
+            if (targets.size == 1 && targets[0].kind == "rotation") return false
+            return true
+        }
+        if (curHMode != EditHierarchyMode.DEFORM && curHMode != EditHierarchyMode.EDIT) return false
+        if (editsMeshes()) {
+            var firstX = Float.NaN
+            var firstY = Float.NaN
+            for (t in weightBindingMeshTargets()) {
+                val pts = t.geometry.points
+                val sel = selection[t.id] ?: continue
+                for (idx in sel) {
+                    if (idx !in 0 until t.count) continue
+                    val x = pts[idx * 2]; val y = pts[idx * 2 + 1]
+                    if (firstX.isNaN()) { firstX = x; firstY = y }
+                    else if (x != firstX || y != firstY) return true
+                }
+            }
+            return false
+        }
+        val t = target() ?: return false
+        if (t.kind == "rotation") return true
+        if (t.kind !in POINT_BOX_KINDS) return false
+        val points = t.geometry.points
+        var firstX = Float.NaN
+        var firstY = Float.NaN
+        for (idx in vertices) {
+            if (idx !in 0 until t.count) continue
+            val x = points[idx * 2]; val y = points[idx * 2 + 1]
+            if (firstX.isNaN()) { firstX = x; firstY = y }
+            else if (x != firstX || y != firstY) return true
+        }
+        return false
+    }
 
     /**
      * Whether the shared Precise Transform controls have something to act on.
@@ -2952,7 +3050,7 @@ internal class CanvasEditor(
         if (deformerId == null && layerId == null) return null
         val cache = targetCache(resolvedSource, rig.ownLayerIdByDrawableId)
         val deformer = if (deformerId != null) cache.deformersById[deformerId] else null
-        val drawable = if (deformer == null && layerId != null) cache.drawablesByOwnLayerId[layerId] else null
+        val drawable = if (deformer == null && layerId != null) cache.drawableForOwnLayer(layerId) else null
         val kind: String; val id: String; val parent: DeformerId?; val indices: IntArray
         if (deformer is Deformer.Warp) {
             if (!deformer.isSelectable || !deformer.isVisible || currentState.deformerVisibility[deformer.id.raw] == false) return null
@@ -3239,8 +3337,7 @@ internal class CanvasEditor(
         // The session paints in the layer's own frame; the canvas shows it where the layer was moved, scaled or turned to.
         val frame = state.previewModel?.analysis?.source?.layers?.singleOrNull { it.id.raw == targetLid }?.transform
             ?: io.github.psd2live.document.LayerTransform.IDENTITY
-        val handle = viewModel.beginPaintSession(targetLid) ?: return null
-        val newSession = PaintSession(handle).also { it.frame = frame }
+        val newSession = viewModel.beginPaintSession(targetLid)?.also { it.frame = frame } ?: return null
         paintSession = newSession
         keepPaintSizesOnScreen()
         return newSession
@@ -3318,6 +3415,7 @@ internal class CanvasEditor(
     /**
      * Auto-applies any uncommitted paint strokes into undo history before closing the session
      * (matching MaterialEditorWindow), or cleanly closes when no strokes were drawn.
+     * Never silently rebuilds mesh topology (`rebuildMesh = false`); overflow is checked off-EDT.
      */
     fun finishPaintSession(onCommitted: (() -> Unit)? = null) {
         if (paintTransform != null) cancelPaintTransform(now = true)
@@ -3327,9 +3425,11 @@ internal class CanvasEditor(
             onCommitted?.invoke()
             return
         }
-        val rebuild = canRebuildPaintMesh
+        val rebuild = false
+        val layerId = session.layerId
+        val isMaterial = session.paintsMaterial
         val summary = tr("editor.paint.commitSummary", session.layerName)
-        retirePaintSession { it.dismiss() }
+        retirePaintSession { it.beginCommit() }
         paintSession = null
         dropPaintTransformState()
         isPainting = false
@@ -3337,7 +3437,8 @@ internal class CanvasEditor(
         paintStrokeCurrent = null
         paintLastEnd = null
         paintSelectDraft = emptyList(); paintQuickStroke = mutableListOf()
-        viewModel.savePaintSession(session.handle, rebuild, false, summary) {
+        viewModel.savePaintSession(session, rebuild, false, summary) {
+            if (!isMaterial) viewModel.detectPaintOverflowAsync(layerId)
             onCommitted?.invoke()
         }
     }
@@ -3375,22 +3476,27 @@ internal class CanvasEditor(
         get() {
             val session = paintSession ?: return false
             val preview = state.previewModel ?: return false
-            if (session.handle.paintsMaterial) return false
-            val layer = RasterPaintCommit.sourceLayerFor(preview, preview.analysis, session.layerId) ?: return false
+            if (session.paintsMaterial) return false
+            val layer = preview.analysis.source.layers.singleOrNull { it.id.raw == session.layerId } ?: return false
             return !DepthSplit.isFrontLayer(preview, layer.id.raw)
         }
 
-    fun commitPaintSession(rebuildMesh: Boolean = canRebuildPaintMesh) {
+    fun commitPaintSession(rebuildMesh: Boolean = false) {
         // A transform in hand lands first; the commit follows once it has.
         if (paintTransform != null) { applyPaintTransform { commitPaintSession(rebuildMesh) }; return }
         if (paintWorking) return
         val session = paintSession ?: return
         if (!session.isDirty) return
-        viewModel.savePaintSession(session.handle, rebuildMesh && canRebuildPaintMesh, false, tr("editor.paint.commitSummary", session.layerName)) {
+        val willRebuild = rebuildMesh && canRebuildPaintMesh
+        session.beginCommit()
+        viewModel.savePaintSession(session, willRebuild, false, tr("editor.paint.commitSummary", session.layerName)) {
             paintSession = startPaintSession(session.layerId, forceReload = true)
             isPainting = false
             paintStrokeStart = null
             paintStrokeCurrent = null
+            if (!willRebuild && !session.paintsMaterial) {
+                viewModel.detectPaintOverflowAsync(session.layerId)
+            }
         }
     }
 
@@ -3735,7 +3841,7 @@ internal class CanvasEditor(
     internal class PaintTransformInHand(val box: PaintTransformBox, val region: java.awt.Rectangle,
         val preview: androidx.compose.ui.graphics.ImageBitmap)
 
-    /** The free transform in hand, or null; its pixels are off the raster ([io.github.psd2live.application.WorkspacePaintSession.lift]) meanwhile. */
+    /** The free transform in hand, or null; its pixels are off the raster ([PaintSession.lift]) meanwhile. */
     var paintTransform by mutableStateOf<PaintTransformInHand?>(null)
         private set
     /** Smooth (bilinear) resampling for a transform; off keeps hard pixels, for pixel art. */
@@ -3761,7 +3867,7 @@ internal class CanvasEditor(
         val serial = paintTransformSerial
         paintTransformLifting = true
         paintInBackground {
-            var lift: io.github.psd2live.application.WorkspacePaintLift? = null
+            var lift: PaintLift? = null
             var answered = false
             try { lift = session.lift(); answered = true } finally {
                 val taken = lift
@@ -4353,7 +4459,7 @@ internal class CanvasEditor(
         }
         val input = placementInput ?: return
         val controls = try {
-            RigBezierJournal.prepare(CanvasEdits.apply(input.model.rig.puppet, cmd), input.model.config.rigEdits, "divisions", buildJsonObject {
+            SceneBezierEdits.prepare(CanvasEdits.apply(input.model.rig.puppet, cmd), "divisions", buildJsonObject {
                 put("target", "warp:$id"); put("rows", p.bezierRows); put("columns", p.bezierCols)
             })
         } catch (failure: Exception) { error = failure.message; return }
@@ -4391,7 +4497,7 @@ internal class CanvasEditor(
     }
 
     /** The ghost stays up until the write lands, so a refused one can be adjusted or cancelled. */
-    private fun commitPlacedInput(input: WorkspaceCanvasInputDraft<Unit, DrawableSpaceMapping>, commands: List<JsonObject>, id: String) {
+    private fun commitPlacedInput(input: CanvasInputBuffer<Unit, DrawableSpaceMapping>, commands: List<JsonObject>, id: String) {
         commitInput(input, commands) {
             if (placementInput === input) { placementInput = null; placement = null }
             finishCreateSession(id)
@@ -4399,7 +4505,7 @@ internal class CanvasEditor(
     }
 
     /** Confirms a multi-input draft against its own start; a refused write leaves the draft open for Esc. */
-    private fun <I, F> commitInput(input: WorkspaceCanvasInputDraft<I, F>, commands: List<JsonObject>, onSuccess: () -> Unit) {
+    private fun <I, F> commitInput(input: CanvasInputBuffer<I, F>, commands: List<JsonObject>, onSuccess: () -> Unit) {
         topologyFills = null
         if (!editable || !input.open) return
         when (val submit = input.submit(draftScope(), JsonArray(commands))) {
@@ -4898,9 +5004,7 @@ internal class CanvasEditor(
         clearHover()
     }
 
-    val warpBezierDivisions: Map<String, Pair<Int, Int>> get() = model.deformers.filterIsInstance<Deformer.Warp>().associate {
-        it.id.raw to RigBezierJournal.divisions(state.previewModel?.config?.rigEdits ?: state.rigEdits, it.id.raw)
-    }
+    val warpBezierDivisions: Map<String, Pair<Int, Int>> get() = SceneBezierEdits.divisionsMap(model)
     private var bezierTargetId: String? = null
     private var bezierSourcePoints: FloatArray? = null
     private var bezierResidual = FloatArray(0)
@@ -4929,8 +5033,7 @@ internal class CanvasEditor(
                 val cur = bezierState
                 if (cur == null || bezierTargetId != t.id || cur.bezierRows != bRows || cur.bezierCols != bCols ||
                     (!dragging && !busy && bezierSourcePoints?.contentEquals(t.geometry.points) != true)) {
-                    val controls = RigBezierJournal.read(model, state.previewModel?.config?.rigEdits ?: state.rigEdits,
-                        t.id, coordinate(t), pose)
+                    val controls = SceneBezierEdits.read(model, t.id, coordinate(t), pose)
                     bezierState = controls.state
                     bezierResidual = controls.residual
                     bezierTargetId = t.id
@@ -4948,7 +5051,7 @@ internal class CanvasEditor(
 		if (t.kind != "warp" || !editable || busy) return
 		val warp = model.deformers.filterIsInstance<Deformer.Warp>().firstOrNull { it.id.raw == t.id } ?: return
 		clearHover()
-		commit(RigBezierJournal.prepare(model, state.previewModel?.config?.rigEdits ?: state.rigEdits, "reset", bezierRequest(t)))
+		commit(SceneBezierEdits.prepare(model, "reset", bezierRequest(t)))
 	}
 
     fun clearHover() {
@@ -5077,6 +5180,10 @@ internal class CanvasEditor(
     private var cachedCornersViewport: CanvasViewport? = null
     private var cachedCorners = emptyMap<String, java.awt.geom.Area>()
 
+    private var cachedPickableCornersPoints: Map<String, FloatArray>? = null
+    private var cachedPickableCornersViewport: CanvasViewport? = null
+    private var cachedPickableCorners = emptyMap<String, java.awt.geom.Area>()
+
     private var warpOutlineSource: PuppetModel? = null
     private var warpOutlinePose = emptyMap<ParameterId, Float>()
     private var warpOutlineIds = emptySet<String>()
@@ -5099,7 +5206,7 @@ internal class CanvasEditor(
         if (cachedGeometrySource !== drawn.rig.puppet || cachedGeometryPose != pose) {
             cachedGeometrySource = drawn.rig.puppet
             cachedGeometryPose = pose
-            cachedGeometry = RigCanvasSupport.evaluate(drawn, pose)
+            cachedGeometry = RigCanvasSupport.evaluate(drawn, pose, transient = displayPuppet != null)
         }
         return cachedGeometry
     }
@@ -5112,13 +5219,18 @@ internal class CanvasEditor(
             cachedBounds = RigCanvasSupport.boundsByDrawable(geometry)
             cachedBoundsGeometry = geometry
         }
+        val visibleIds = if (state.pinnedAwayReferenceIds.isEmpty()) {
+            state.effectiveVisibleLayerIds
+        } else {
+            state.effectiveVisibleLayerIds - state.pinnedAwayReferenceIds
+        }
         return RigCanvasSupport.hitLayers(
             source,
             cachedBounds,
             viewport.canvasX(pos.x.toInt()),
             viewport.canvasY(pos.y.toInt()),
             // Reference layers pinned to another keyform are not on the canvas to pick.
-            state.effectiveVisibleLayerIds - state.pinnedAwayReferenceIds,
+            visibleIds,
             geometry,
             state.drawOrderOverrides
         ).filter { target(source.rig.puppet, it, null) != null }
@@ -5210,6 +5322,18 @@ internal class CanvasEditor(
     private fun badgeAt(pos: Offset, viewport: CanvasViewport): String? =
         deformerCorners(viewport).entries.firstOrNull { it.value.contains(pos.x.toDouble(), pos.y.toDouble()) }?.key
 
+    private var cachedPickableWarpsSource: PuppetModel? = null
+    private var cachedPickableWarpsVisibility: Map<String, Boolean>? = null
+    private var cachedPickableWarps: Set<String> = emptySet()
+    private var cachedPickableRotationsSource: PuppetModel? = null
+    private var cachedPickableRotationsVisibility: Map<String, Boolean>? = null
+    private var cachedPickableRotations: Set<String> = emptySet()
+    private var cachedHitNeedlesSource: PuppetModel? = null
+    private var cachedHitNeedlesPose: Map<ParameterId, Float>? = null
+    private var cachedHitNeedlesViewport: CanvasViewport? = null
+    private var cachedHitNeedlesIds: Set<String> = emptySet()
+    private var cachedHitNeedles: List<RigInformationOverlay.RotationNeedle> = emptyList()
+
     /**
      * Visible warp deformers that can be directly picked on canvas when `showWarp` is ON,
      * including when nothing is currently selected.
@@ -5220,10 +5344,18 @@ internal class CanvasEditor(
         if (active.isNotEmpty()) return active
         if (state.selectedLayerId == null && state.selectedDeformerId == null && objects.isEmpty()) {
             val source = drawnPreview?.rig?.puppet ?: return emptySet()
-            return source.deformers
+            val vis = state.deformerVisibility
+            if (cachedPickableWarpsSource === source && cachedPickableWarpsVisibility === vis) {
+                return cachedPickableWarps
+            }
+            val result = source.deformers
                 .filterIsInstance<Deformer.Warp>()
                 .map { it.id.raw }
                 .filterTo(LinkedHashSet()) { state.isDeformerVisible(it) && target(source, null, it) != null }
+            cachedPickableWarpsSource = source
+            cachedPickableWarpsVisibility = vis
+            cachedPickableWarps = result
+            return result
         }
         return emptySet()
     }
@@ -5238,10 +5370,18 @@ internal class CanvasEditor(
         if (active.isNotEmpty()) return active
         if (state.selectedLayerId == null && state.selectedDeformerId == null && objects.isEmpty()) {
             val source = drawnPreview?.rig?.puppet ?: return emptySet()
-            return source.deformers
+            val vis = state.deformerVisibility
+            if (cachedPickableRotationsSource === source && cachedPickableRotationsVisibility === vis) {
+                return cachedPickableRotations
+            }
+            val result = source.deformers
                 .filterIsInstance<Deformer.Rotation>()
                 .map { it.id.raw }
                 .filterTo(LinkedHashSet()) { state.isDeformerVisible(it) && target(source, null, it) != null }
+            cachedPickableRotationsSource = source
+            cachedPickableRotationsVisibility = vis
+            cachedPickableRotations = result
+            return result
         }
         return emptySet()
     }
@@ -5256,7 +5396,17 @@ internal class CanvasEditor(
         val warpIds = pickableVisibleWarpIds()
         if (warpIds.isNotEmpty()) {
             val points = warpOutlinePoints(source, warpIds)
-            val corners = RigCanvasSupport.deformerCorners(RigCanvasSupport.deformerOutlines(source, points), viewport)
+            val corners = if (cachedCornersPoints === points && cachedCornersViewport == viewport) {
+                cachedCorners
+            } else if (cachedPickableCornersPoints === points && cachedPickableCornersViewport == viewport) {
+                cachedPickableCorners
+            } else {
+                RigCanvasSupport.deformerCorners(RigCanvasSupport.deformerOutlines(source, points), viewport).also {
+                    cachedPickableCorners = it
+                    cachedPickableCornersPoints = points
+                    cachedPickableCornersViewport = viewport
+                }
+            }
             corners.entries.firstOrNull { it.value.contains(pos.x.toDouble(), pos.y.toDouble()) }?.key?.let { return it }
 
             var bestWarpId: String? = null
@@ -5305,10 +5455,25 @@ internal class CanvasEditor(
         val rotationIds = pickableVisibleRotationIds()
         if (rotationIds.isNotEmpty()) {
             val shownPose = viewModel.canvasPose(state)
-            val needles = RigInformationOverlay.rotationNeedles(
-                source, shownPose, viewport, rotationIds,
-                state.selectedDeformerId, hoveredDeformerIdBacking, dimUnselected = false,
-            )
+            val needles = if (
+                cachedHitNeedlesSource === source &&
+                cachedHitNeedlesPose == shownPose &&
+                cachedHitNeedlesViewport == viewport &&
+                cachedHitNeedlesIds == rotationIds
+            ) {
+                cachedHitNeedles
+            } else {
+                RigInformationOverlay.rotationNeedles(
+                    source, shownPose, viewport, rotationIds,
+                    state.selectedDeformerId, null, dimUnselected = false,
+                ).also {
+                    cachedHitNeedlesSource = source
+                    cachedHitNeedlesPose = shownPose
+                    cachedHitNeedlesViewport = viewport
+                    cachedHitNeedlesIds = rotationIds
+                    cachedHitNeedles = it
+                }
+            }
             for (needle in needles) {
                 val pivot = Offset(needle.pivot.x, needle.pivot.y)
                 val tip = Offset(needle.tip.x, needle.tip.y)
@@ -5321,24 +5486,32 @@ internal class CanvasEditor(
     }
 
     fun updateHover(pos: Offset, viewport: CanvasViewport, ctrl: Boolean = false, shift: Boolean = false) {
-        cursor = pos
         if (dragging) {
+            cursor = pos
             hasPendingHoverState = false
             pendingHoverViewport = null
             return
         }
-        if (canvasComposited && hoverEvaluatedThisFrame && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) {
+        if (canvasComposited && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) {
+            val movedCursor = cursorBacking != pos
+            cursorBacking = pos
             pendingHoverPos = pos
             pendingHoverViewport = viewport
             pendingHoverCtrl = ctrl
             pendingHoverShift = shift
             hasPendingHoverState = true
+            // Always wake the next frame so onFrameBegin() flushes pendingHoverPos (never deadlocks when
+            // moving from empty space onto an object) while coalescing 240Hz/1000Hz pointer storms to 1 hit-test/frame.
+            if (movedCursor && overlayTracksCursor()) notifyOverlayDraw() else requestLiveRedraw()
             return
         }
+        val movedCursor = cursorBacking != pos
+        cursorBacking = pos
         hasPendingHoverState = false
         pendingHoverViewport = null
         hoverEvaluatedThisFrame = true
         applyHoverNow(pos, viewport, ctrl, shift, inFrameRender = false)
+        if (movedCursor && overlayTracksCursor()) notifyOverlayDraw()
     }
 
     private fun applyHoverNow(
@@ -5706,7 +5879,13 @@ internal class CanvasEditor(
 
     /** The layers a Select-mode box drag moves as wholes, and the canvas transform it applies to all of them. */
     private class LayerMove(val layerIds: List<String>, val transform: io.github.psd2live.document.LayerTransform)
+    private class PendingLayerMoveArgs(
+        val targets: List<CanvasTarget>,
+        val worlds: List<FloatArray>,
+        val movedSets: List<Set<Int>>,
+    )
     private var pendingLayers: LayerMove? = null
+    private var pendingLayerArgs: PendingLayerMoveArgs? = null
 
     /**
      * The whole-layer move a box drag makes, or null when it moves anything else: every mesh of each layer it touches,
@@ -5721,18 +5900,31 @@ internal class CanvasEditor(
         if (!atRest) return null
         val layerOf = model.rig.layerIdByDrawableId
         val layers = targets.map { layerOf[it.id] ?: return null }.distinct()
+        val sourceLayerIds = model.analysis.source.layers.mapTo(HashSet()) { it.id.raw }
+        if (layers.any { it !in sourceLayerIds }) return null
         val ids = targets.mapTo(HashSet()) { it.id }
         if (layers.any { layer -> layerOf.any { (mesh, owner) -> owner == layer && mesh !in ids } }) return null
-        // Canvas points (y down) before and after the drag, fitted with one affine map.
-        val before = ArrayList<Float>(); val after = ArrayList<Float>()
-        targets.forEachIndexed { index, item ->
+        // Canvas points (y down) before and after the drag, fitted with one affine map without boxing.
+        var totalFloats = 0
+        for (item in targets) totalFloats += item.geometry.points.size
+        val before = FloatArray(totalFloats)
+        val after = FloatArray(totalFloats)
+        var out = 0
+        for (index in targets.indices) {
+            val item = targets[index]
             val start = item.mapping.localToWorld(item.geometry.points)
-            for (i in 0 until start.size / 2) {
-                before += start[i * 2]; before += -start[i * 2 + 1]
-                after += worlds[index][i * 2]; after += -worlds[index][i * 2 + 1]
+            val end = worlds[index]
+            var i = 0
+            while (i + 1 < start.size) {
+                before[out] = start[i]
+                before[out + 1] = -start[i + 1]
+                after[out] = end[i]
+                after[out + 1] = -end[i + 1]
+                out += 2
+                i += 2
             }
         }
-        val fit = io.github.psd2live.core.AffineFit.fit(before.toFloatArray(), after.toFloatArray()) ?: return null
+        val fit = io.github.psd2live.core.AffineFit.fit(before, after) ?: return null
         val transform = runCatching { io.github.psd2live.document.LayerTransform.of(fit.toList()) }.getOrNull() ?: return null
         return LayerMove(layers, transform)
     }
@@ -5765,7 +5957,7 @@ internal class CanvasEditor(
         val expected = gestureState ?: viewModel.currentWorkspaceState()
         if (expected == null) { endTransformBox(); return false }
         try {
-            val result = RigAuthoringJournal.compile(requireNotNull(editSource), JsonArray(commands))
+            val result = SceneCommandApplier.compile(requireNotNull(editSource), JsonArray(commands))
             // A gesture that ends where it started compiles to nothing: dragging a vertex back onto
             // itself, or a numeric transform applied with its identity values. Dispatching that would ask
             // the workspace for an edit that cannot change anything, so drop it here and let the caller's
@@ -6159,7 +6351,7 @@ internal class CanvasEditor(
     fun multiKeyAxes(targets: List<String> = multiKeyTargets()): Map<String, List<Float>> {
         val source = editSource ?: return emptyMap()
         val axes = LinkedHashMap<String, MutableSet<Float>>()
-        for (ref in targets) for (key in KeyformTools.keyformKeys(source, RigAuthoringJournal.target(source, ref)))
+        for (ref in targets) for (key in KeyformTools.keyformKeys(source, SceneCommandApplier.target(source, ref)))
             for ((id, value) in key) axes.getOrPut(id) { sortedSetOf() } += value
         return axes.mapValues { it.value.toList() }
     }
@@ -6168,7 +6360,7 @@ internal class CanvasEditor(
     fun multiKeyCount(targets: List<String>, ranges: Map<String, Set<Float>>): Int {
         val source = editSource ?: return 0
         return targets.sumOf { ref ->
-            KeyformTools.keyformKeys(source, RigAuthoringJournal.target(source, ref)).count { key ->
+            KeyformTools.keyformKeys(source, SceneCommandApplier.target(source, ref)).count { key ->
                 ranges.all { (id, values) -> key[id]?.let { k -> values.any { abs(it - k) <= io.github.psd2live.rig.model.EPS_KEY } } ?: true }
             }
         }
@@ -6347,7 +6539,7 @@ internal class CanvasEditor(
             }
             val cmd = geometryCommand(t, t.mapping.worldToLocal(world, t.geometry.points, uvMap.keys))
             cmds += cmd
-            nextPreview = RigAuthoringJournal.apply(nextPreview, cmd)
+            nextPreview = SceneCommandApplier.apply(nextPreview, cmd)
         }
         preview = nextPreview
         pendingObjects = cmds
@@ -6694,7 +6886,7 @@ internal class CanvasEditor(
                     closed = pathClosed && points.size >= 3,
                     editLevel = pathLevel,
                 )
-            commitInput(input, listOf(DeformPathJournal.encode(path))) {
+            commitInput(input, listOf(SceneCommandApplier.encodeDeformPath(path))) {
                 if (pathInput === input) pathInput = null
                 activePath = path.id; drawingPath = false; draft = emptyList()
                 placement = null
@@ -6709,7 +6901,7 @@ internal class CanvasEditor(
     }
 
     fun changePath(update: (DeformPath) -> DeformPath) {
-        try { selectedPath()?.let { gestureState = null; commit(DeformPathJournal.encode(update(it))) } }
+        try { selectedPath()?.let { gestureState = null; commit(SceneCommandApplier.encodeDeformPath(update(it))) } }
         catch (failure: IllegalArgumentException) { error = failure.message }
     }
 
@@ -7680,7 +7872,7 @@ internal class CanvasEditor(
         val generation = state.projectOpenGeneration
         try {
             val isPrimitive = operation.operation in io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.supported
-            preview = localPreview ?: if (!isPrimitive) RigAuthoringJournal.compile(base,
+            preview = localPreview ?: if (!isPrimitive) SceneCommandApplier.compile(base,
                 io.github.psd2live.application.WorkspaceCanvasWeightEdits.commands(base, operation)).first else base
             busy = true; error = null
             val submitted = if (operation.operation == "vertex_group_paint") operation.copy(request =
@@ -8040,7 +8232,7 @@ internal class CanvasEditor(
             val values = paintedWeights(id) ?: return@fold current
             if (paintedGroup(id) == null && values.none { it > 0f }) return@fold current
             val group = VertexGroup(paintedGroupName(id), DrawableId(id), weightGroupKind, values)
-            VertexGroupJournal.apply(current, VertexGroupJournal.encode(group))
+            SceneCommandApplier.applyVertexGroup(current, SceneCommandApplier.encodeVertexGroup(group))
         }
         weightStroke = emptyMap()
         weightGradient = null
@@ -8075,7 +8267,7 @@ internal class CanvasEditor(
         }
         val commands = targets.mapNotNull { t ->
             val mesh = model.drawables.firstOrNull { it.id.raw == t.id }?.mesh ?: return@mapNotNull null
-            VertexGroupJournal.encode(VertexGroup(paintedGroupName(t.id), DrawableId(t.id), weightGroupKind, FloatArray(mesh.vertexCount) { value.coerceIn(0f, 1f) }))
+            SceneCommandApplier.encodeVertexGroup(VertexGroup(paintedGroupName(t.id), DrawableId(t.id), weightGroupKind, FloatArray(mesh.vertexCount) { value.coerceIn(0f, 1f) }))
         }
         if (commands.isEmpty()) return
         gestureState = null
@@ -8117,7 +8309,7 @@ internal class CanvasEditor(
             }
             return
         }
-        val commands = targets.mapNotNull { t -> paintedGroup(t.id)?.let { VertexGroupJournal.delete(t.id, it.name) } }
+        val commands = targets.mapNotNull { t -> paintedGroup(t.id)?.let { SceneCommandApplier.deleteVertexGroup(t.id, it.name) } }
         if (commands.isEmpty()) return
         gestureState = null
         commitBatch(commands)
@@ -8242,13 +8434,15 @@ internal class CanvasEditor(
      * candidates.
      */
     fun objectPick(pos: Offset, viewport: CanvasViewport, ctrl: Boolean): HierarchyPick? {
-        val ring = hierarchyRing(pos, viewport)
-        if (!ctrl || ring.isEmpty()) {
-            deformerHitAt(pos, viewport)?.let { return HierarchyPick(deformerId = it) }
-        }
-        if (ring.isEmpty()) return null
         if (!ctrl) {
-            return ring.firstOrNull { it.layerId != null } ?: ring.first()
+            deformerHitAt(pos, viewport)?.let { return HierarchyPick(deformerId = it) }
+            val topLayer = layerCandidates(pos, viewport).firstOrNull()
+            return topLayer?.let { HierarchyPick(layerId = it) }
+        }
+        val ring = hierarchyRing(pos, viewport)
+        if (ring.isEmpty()) {
+            deformerHitAt(pos, viewport)?.let { return HierarchyPick(deformerId = it) }
+            return null
         }
         val layers = ring.mapNotNull { it.layerId }
         if (layers.isNotEmpty()) {
@@ -9130,17 +9324,14 @@ internal class CanvasEditor(
         moved = moved || (pos - start).getDistance() > 2f
         if (!moved) return
         if (!flushingDrag && canCoalesceActiveDrag(shift)) {
-            if (dragEvaluatedThisFrame) {
-                pendingDragPos = pos
-                pendingDragViewport = viewport
-                pendingDragShift = shift
-                pendingDragAlt = alt
-                pendingDragCtrl = ctrl
-                hasPendingDragState = true
-                requestLiveRedraw()
-                return
-            }
-            dragEvaluatedThisFrame = true
+            pendingDragPos = pos
+            pendingDragViewport = viewport
+            pendingDragShift = shift
+            pendingDragAlt = alt
+            pendingDragCtrl = ctrl
+            hasPendingDragState = true
+            requestLiveRedraw()
+            return
         } else if (!flushingDrag) {
             hasPendingDragState = false
             pendingDragViewport = null
@@ -9236,9 +9427,9 @@ internal class CanvasEditor(
             // Keep the authored handles when this lattice is committed. Reconstructing them
             // from sampled anchors would straighten the curves before the next gesture.
             bezierSourcePoints = evaluated.copyOf()
-            val cmd = RigBezierJournal.materialize(source, t.id, coordinate(t), pose,
-                RigBezierJournal.Controls(requireNotNull(bezierState), bezierResidual), preserveChildren = effectiveCtrl)
-            preview = RigAuthoringJournal.apply(source, cmd); pending = cmd; previous = pos
+            val cmd = SceneBezierEdits.materialize(source, t.id, coordinate(t), pose,
+                SceneBezierEdits.Controls(requireNotNull(bezierState), bezierResidual), preserveChildren = effectiveCtrl)
+            preview = SceneCommandApplier.apply(source, cmd); pending = cmd; previous = pos
             return
         }
 
@@ -9254,10 +9445,10 @@ internal class CanvasEditor(
                 require(points.size == bezierResidual.size); for (index in points.indices) points[index] += bezierResidual[index]
             } ?: return
             bezierSourcePoints = evaluated.copyOf()
-            val cmd = RigBezierJournal.materialize(source, t.id, coordinate(t), pose,
-                RigBezierJournal.Controls(requireNotNull(bezierState), bezierResidual), preserveChildren = effectiveCtrl)
+            val cmd = SceneBezierEdits.materialize(source, t.id, coordinate(t), pose,
+                SceneBezierEdits.Controls(requireNotNull(bezierState), bezierResidual), preserveChildren = effectiveCtrl)
             // The anchor moves by steps from the last point, so that point is the straightened one.
-            preview = RigAuthoringJournal.apply(source, cmd); pending = cmd; previous = at
+            preview = SceneCommandApplier.apply(source, cmd); pending = cmd; previous = at
             return
         }
 
@@ -9352,7 +9543,8 @@ internal class CanvasEditor(
                 pendingObjectsSupplier = {
                     targets.mapIndexed { itemIndex, item -> geometryCommand(item, localPointsList[itemIndex], frozenCtrl) }
                 }
-                pendingLayers = if (objectMode && !editing) wholeLayerTransform(targets, worlds, movedSets) else null
+                pendingLayers = null
+                pendingLayerArgs = if (objectMode && !editing) PendingLayerMoveArgs(targets, worlds, movedSets) else null
                 var nextPreview = source
                 for (itemIndex in targets.indices) {
                     nextPreview = applyGeometryCommandDirect(nextPreview, targets[itemIndex], localPointsList[itemIndex], ctrl = frozenCtrl)
@@ -9370,7 +9562,7 @@ internal class CanvasEditor(
                         val points = DeformPathTools.positions(path, t.geometry.points).toMutableList()
                         points[pathPoint] = dest
                         val cmd = geometryCommand(t, DeformPathTools.deform(t.geometry.points, source.deformPaths, path.id, points, io.github.psd2live.rig.model.deformPathCanvasScaleRig(source, source.drawables.single { it.id == path.drawableId })))
-                        preview = RigAuthoringJournal.apply(source, cmd)
+                        preview = SceneCommandApplier.apply(source, cmd)
                         pending = cmd
                     } else {
                         // EDIT / create: rebind control point only — mesh geometry stays put.
@@ -9379,8 +9571,8 @@ internal class CanvasEditor(
                         val updated = path.copy(
                             points = path.points.mapIndexed { i, p -> if (i == pathPoint) rebound else p },
                         )
-                        val cmd = DeformPathJournal.encode(updated)
-                        preview = RigAuthoringJournal.apply(source, cmd)
+                        val cmd = SceneCommandApplier.encodeDeformPath(updated)
+                        preview = SceneCommandApplier.apply(source, cmd)
                         pending = cmd
                     }
                     previous = pos
@@ -9676,7 +9868,9 @@ internal class CanvasEditor(
         if (marquee.isNotEmpty()) { endTransformBox(); return }
 
         val cmd = pending
-        val layers = pendingLayers; pendingLayers = null
+        val deferredArgs = pendingLayerArgs; pendingLayerArgs = null
+        val layers = pendingLayers ?: deferredArgs?.let { wholeLayerTransform(it.targets, it.worlds, it.movedSets) }
+        pendingLayers = null
         if (moved && layers != null) commitLayerTransform(layers)
         else if (moved && pendingObjects.isNotEmpty()) { if (!commitBatch(pendingObjects)) preview = null }
         else if (moved && cmd != null) { if (!commitBatch(listOf(cmd))) preview = null }
@@ -10003,7 +10197,7 @@ private const val BRUSH_RADIUS_STEP_PX = 12f
 /** How near the first point, in screen pixels, a click closes the polygon lasso. */
 private const val POLYGON_CLOSE_PX = 8f
 
-/** The most points a lasso request carries ([io.github.psd2live.application.WorkspacePaintSessionSchemas.selection]). */
+/** The most points a lasso selection request carries. */
 private const val LASSO_MAX_POINTS = 4096
 
 /** How near, in screen pixels, a press must come to a free transform handle to take it. */

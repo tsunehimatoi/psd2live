@@ -34,9 +34,7 @@ class SafetyGoldenTool {
 				if (kind == "mesh") put("preserve_image", true)
 				put("points", JsonArray(points.map(::JsonPrimitive)))
 			}
-			val journal = runCatching { RigAuthoringJournal.compile(before, JsonArray(listOf(command))).second }.getOrNull() ?: return@repeat
-			val candidate = preview.baseRig.withRigEdits(overlay.copy(authoringJournal = overlay.authoringJournal + journal),
-				preview.config.layerVisibility, preview.config.drawOrderOverrides).puppet
+			val candidate = runCatching { io.github.psd2live.core.scene.SceneCommandApplier.apply(before, command) }.getOrNull() ?: return@repeat
 			for (block in listOf(false, true)) {
 				val start = System.nanoTime()
 				val report = GeometrySafetyEvaluator.evaluate(before, candidate, blockFoldovers = block)

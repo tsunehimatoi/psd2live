@@ -371,38 +371,6 @@ internal object RigIdConversion {
 
 		return next.copy(
 			skeleton = nextSkeleton,
-			parameterEdits = if (parameters.isEmpty()) next.parameterEdits else next.parameterEdits.map { if (it.id in parameters) it.copy(id = parameters.getValue(it.id)) else it },
-			deletedParameterIds = if (parameters.isEmpty()) next.deletedParameterIds else next.deletedParameterIds - parameters.values.toSet(),
-			keyformSetEdits = next.keyformSetEdits.map { s ->
-				s.copy(
-					target = forwardTargetRef(s.target, meshes, deformers, parts),
-					coordinate = if (parameters.isEmpty() || s.coordinate.keys.none { it in parameters }) s.coordinate
-					else s.coordinate.entries.associate { (k, v) -> (parameters[k] ?: k) to v },
-				)
-			},
-			keyformDeleteEdits = next.keyformDeleteEdits.map { d ->
-				d.copy(
-					target = forwardTargetRef(d.target, meshes, deformers, parts),
-					parameterId = parameters[d.parameterId] ?: d.parameterId,
-				)
-			},
-			keyformCopyEdits = next.keyformCopyEdits.map { c ->
-				c.copy(
-					sourceTarget = forwardTargetRef(c.sourceTarget, meshes, deformers, parts),
-					sourceCoordinate = if (parameters.isEmpty() || c.sourceCoordinate.keys.none { it in parameters }) c.sourceCoordinate
-					else c.sourceCoordinate.entries.associate { (k, v) -> (parameters[k] ?: k) to v },
-					destinationTarget = forwardTargetRef(c.destinationTarget, meshes, deformers, parts),
-					destinationCoordinate = if (parameters.isEmpty() || c.destinationCoordinate.keys.none { it in parameters }) c.destinationCoordinate
-					else c.destinationCoordinate.entries.associate { (k, v) -> (parameters[k] ?: k) to v },
-				)
-			},
-			warpEdits = if (deformers.isEmpty() && meshes.isEmpty()) next.warpEdits else next.warpEdits.map { w ->
-				w.copy(
-					id = deformers[w.id] ?: w.id,
-					parentId = deformers[w.parentId] ?: w.parentId,
-					meshIds = if (meshes.isEmpty()) w.meshIds else w.meshIds.map { meshes[it] ?: it },
-				)
-			},
 			physicsEdits = if (parameters.isEmpty()) next.physicsEdits else next.physicsEdits.map { forward(it, parameters) },
 			swingEdits = if (deformers.isEmpty() && parameters.isEmpty()) next.swingEdits else next.swingEdits.map { sw ->
 				sw.copy(

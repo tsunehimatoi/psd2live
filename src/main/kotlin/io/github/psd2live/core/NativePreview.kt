@@ -10,8 +10,6 @@ import io.github.psd2live.rig.model.RigDeformedGeometry
 import io.github.psd2live.rig.model.RigPartRenderState
 import io.github.psd2live.rig.model.visibleDrawableIds
 import java.lang.ref.WeakReference
-import java.util.Collections
-import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -52,11 +50,12 @@ internal object NativePreview {
 		override fun close() = rig.close()
 	}
 
-	/** Sessions by puppet; a failed compile is remembered as null so it is not retried. */
-	private val sessions: MutableMap<PuppetModel, Session?> = Collections.synchronizedMap(WeakHashMap())
+	private class SessionSlot(val session: Session?)
+
+	/** Sessions by puppet identity (strict `===`, never structural `PuppetModel.hashCode`/`equals`); failed compiles store null. */
+	private val sessions = io.github.psd2live.util.IdentityWeakCache<PuppetModel, SessionSlot>()
 	/**
-	 * The puppet evaluated last and its session, matched by identity: the map hashes and compares the whole puppet,
-	 * which every frame of a drag would otherwise pay.
+	 * The puppet evaluated last and its session, matched by identity in O(1) without touching the map lock.
 	 */
 	@Volatile private var last: Pair<WeakReference<PuppetModel>, Session>? = null
 	private val pendingModel = AtomicReference<RigPreviewModel?>(null)
@@ -71,9 +70,15 @@ internal object NativePreview {
 	): RigDeformedGeometry? {
 		val runtime = runtime ?: return null
 		val puppet = model.rig.puppet
-		val session = last?.takeIf { it.first.get() === puppet }?.second ?: synchronized(sessions) {
-			if (puppet in sessions) sessions[puppet] else null.also { if (allowSchedule) schedule(runtime, model) }
-		}?.also { last = WeakReference(puppet) to it } ?: return null
+		val session = last?.takeIf { it.first.get() === puppet }?.second ?: run {
+			val slot = sessions.get(puppet)
+			if (slot != null) {
+				slot.session?.also { last = WeakReference(puppet) to it }
+			} else {
+				if (allowSchedule) schedule(runtime, model)
+				null
+			}
+		} ?: return null
 
 		return synchronized(session) {
 			runCatching { evaluateSession(session, parameters) }.getOrNull()
@@ -101,15 +106,14 @@ internal object NativePreview {
 
 		for (index in session.visibleDrawables.indices) {
 			val drawable = session.visibleDrawables[index] ?: continue
+			// `rig.vertices(index)` already returns a fresh FloatArray; flip Y in-place for zero extra array GC.
 			val pts = rig.vertices(index)
-			val flipped = FloatArray(pts.size)
-			var i = 0
-			while (i + 1 < pts.size) {
-				flipped[i] = pts[i]
-				flipped[i + 1] = -pts[i + 1]
+			var i = 1
+			while (i < pts.size) {
+				pts[i] = -pts[i]
 				i += 2
 			}
-			positions[drawable] = flipped
+			positions[drawable] = pts
 			opacity[drawable] = rig.opacity(index)
 			drawOrder[drawable] = rig.drawOrder(index)
 			rig.colors(index, mul, scr)
@@ -168,12 +172,12 @@ internal object NativePreview {
 				while (true) {
 					val next = pendingModel.getAndSet(null) ?: break
 					val puppet = next.rig.puppet
-					if (synchronized(sessions) { puppet in sessions }) continue
+					if (sessions.get(puppet) != null) continue
 					val session = runCatching {
-						val rig = runtime.load(RigIrCompiler.compile(next)).also { it.behaviors(0) }
+						val rig = runtime.load(RigIrCompiler.compile(next, includeTexturePngs = false)).also { it.behaviors(0) }
 						Session(rig, puppet.visibleDrawableIds(), collectIsolatedGroupParts(puppet.renderRoot))
 					}.getOrNull()
-					sessions[puppet] = session
+					sessions.put(puppet, SessionSlot(session))
 				}
 			} finally {
 				compiling.set(false)

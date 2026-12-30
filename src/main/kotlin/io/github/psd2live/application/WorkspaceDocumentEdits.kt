@@ -11,6 +11,11 @@ import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.document.ParameterKind
+import io.github.psd2live.application.atlas.WorkspaceImageFit
+import io.github.psd2live.application.atlas.WorkspaceTextureEdit
+import io.github.psd2live.application.atlas.WorkspaceTextureEdits
+import io.github.psd2live.application.atlas.WorkspaceTextureImage
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 /** A request is a pure candidate edit; it has no paths, jobs, UI projection or history effects. */
 data class WorkspaceDocumentOperation(val operation: String, val request: JsonObject, val alias: String? = null)
@@ -49,10 +54,9 @@ internal object WorkspaceDocumentEdits {
               assetResources: WorkspaceAssetWorkflow? = null,
               draftInputs: WorkspaceModifierDraftInputs? = null,
               bakeSourceClipId: String? = null): WorkspaceDocument =
-        // A layer an edit gave pixels of its own no longer shows its material.
-        WorkspaceReferenceMeshes.ensure(WorkspaceMaterialLinks.reconcile(document,
+        WorkspaceReferenceMeshes.ensure(
             applyGenerated(operation, document, model, simulationWork, physicsWork, rasterWork, assetResources, draftInputs,
-                bakeSourceClipId)), model)
+                bakeSourceClipId), model)
 
     /** [layerId] showing [raster] over its unchanged rectangle, as `layer_replace_image` does. */
     fun replaceImage(document: WorkspaceDocument, model: RigPreviewModel, layerId: String, raster: io.github.psd2live.document.art.LayerRaster,
@@ -64,7 +68,7 @@ internal object WorkspaceDocumentEdits {
               assetResources: WorkspaceAssetWorkflow?, draftInputs: WorkspaceModifierDraftInputs?,
               bakeSourceClipId: String?): WorkspaceDocument {
         val request = operation.request
-        WorkspaceArtPrimitives.requireCurrentReferences(document.rigEdits, model, request)
+        WorkspacePartitionEdits.requireCurrentSplitReferences(document.rigEdits, model, request)
         // Every document operation, not only journal edits: a copy over the bangs is made anew on each build.
         refuseCopies(model, request)
         return when (operation.operation) {
@@ -172,9 +176,30 @@ internal object WorkspaceDocumentEdits {
     /** Document-only view of [WorkspaceSettingsIntent]; draft commands also apply its authored-pose releases. */
     fun settings(document: WorkspaceDocument, model: RigPreviewModel, changes: JsonObject): WorkspaceDocument {
         val intent = WorkspaceSettingsIntent.parse(document, model, changes)
-        val rigEdits = if (intent.invalidatedMeshSeeds.isEmpty()) document.rigEdits
-            else document.rigEdits.copy(meshSeeds = document.rigEdits.meshSeeds - intent.invalidatedMeshSeeds)
-        return document.copy(settings = intent.settings, rigEdits = rigEdits)
+        return applyRecipeSettings(document.copy(settings = intent.settings), changes)
+    }
+
+    /**
+     * Re-materializes authoritative [SceneState] when rig-recipe generation settings (`rig`) change on a
+     * non-modifier, non-external scene-backed document so recipe switches take effect and survive reopen.
+     */
+    fun applyRecipeSettings(document: WorkspaceDocument, changes: JsonObject): WorkspaceDocument {
+        if (document.scene.meshes.isEmpty() ||
+            document.rigEdits.modifierStack != null ||
+            document.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL ||
+            WorkspaceSettingsCodec.RIG !in changes
+        ) return document
+        val backed = if (document.source.layers.isNotEmpty() && document.source !is io.github.psd2live.document.asset.AssetBackedSourceArt) {
+            document.withIngestedAssets(io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT)
+        } else document
+        val rebuilt = PSD2LivePipeline().apply { deferRuntimeBundles = true }.buildPreview(backed.source, backed.config())
+        val nextScene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(
+            rig = rebuilt.authored.rig,
+            source = backed.source,
+            assets = backed.assets,
+            atlas = rebuilt.atlas,
+        )
+        return backed.withScene(nextScene)
     }
 
     /**
@@ -185,7 +210,6 @@ internal object WorkspaceDocumentEdits {
     fun classify(document: WorkspaceDocument, model: RigPreviewModel, id: String, classification: LayerClassificationOverride): WorkspaceDocument {
         require(classification.switchId >= 0) { "switch_id must be nonnegative" }
         val layer = model.analysis.layers.firstOrNull { it.source.id.raw == id } ?: throw IllegalArgumentException("Layer not found: $id")
-        require(id !in document.deletedLayerIds) { "Layer is deleted: $id" }
         // A role the user names must be the layer's; one left to the analysis matches whatever it guessed.
         fun matches(current: LayerSemantic) = current.type == classification.type && current.tag == classification.tag &&
             current.side == classification.side && current.parameter == classification.parameter && current.switchId == classification.switchId &&
@@ -202,11 +226,10 @@ internal object WorkspaceDocumentEdits {
 
     fun mesh(document: WorkspaceDocument, model: RigPreviewModel, id: String, changes: JsonObject?, reset: Boolean): WorkspaceDocument {
         require(reset || changes?.isNotEmpty() == true) { "Provide layer mesh changes or reset" }
-        require(document.source.layers.any { it.id.raw == id } && id !in document.deletedLayerIds) { "Layer not found: $id" }
+        require(document.source.layers.any { it.id.raw == id }) { "Layer not found: $id" }
         if (reset) {
             if (id !in document.meshOverrides) return document
-            val rigEdits = if (id in document.rigEdits.meshSeeds) document.rigEdits.copy(meshSeeds = document.rigEdits.meshSeeds - id) else document.rigEdits
-            return document.copy(meshOverrides = document.meshOverrides - id, rigEdits = rigEdits)
+            return document.copy(meshOverrides = document.meshOverrides - id)
         }
         val change = requireNotNull(changes)
         val allowed = setOf("outerMargin", "edgeMode", "edgeWidth", "maxEdgeDistance", "interiorDensity", "fillAlgorithm", "suppressBoundaryDiagonals", "fillParameters", "wrap", "alphaCoverage", "alphaThreshold")
@@ -227,8 +250,7 @@ internal object WorkspaceDocumentEdits {
             change["alphaCoverage"]?.jsonPrimitive?.boolean ?: base.alphaCoverage,
             alphaThreshold)
         if (settings == base) return document
-        val rigEdits = if (id in document.rigEdits.meshSeeds) document.rigEdits.copy(meshSeeds = document.rigEdits.meshSeeds - id) else document.rigEdits
-        return document.copy(meshOverrides = document.meshOverrides + (id to settings), rigEdits = rigEdits)
+        return document.copy(meshOverrides = document.meshOverrides + (id to settings))
     }
 
     fun parameter(document: WorkspaceDocument, model: RigPreviewModel, mode: String, request: JsonObject): WorkspaceDocument {
@@ -239,6 +261,16 @@ internal object WorkspaceDocumentEdits {
             // A generator's own parameter goes with the generator; once the user has taken it in, it is theirs to delete.
             if (id in GeneratedParameterAdoption.generated(model.rig.puppet, model.authored.rig.puppet))
                 throw io.github.psd2live.core.RigRefusal(io.github.psd2live.core.RigRefusal.Code.OWNED_BY_GENERATOR, "$id belongs to a swing or simulation; remove that instead", "parameter:$id")
+            if (isDirectSceneDocument(document)) {
+                val res = io.github.psd2live.application.scene.SceneDeleteMutation.delete(
+                    document,
+                    document.scene,
+                    listOf(io.github.psd2live.application.scene.SceneDeleteTarget.Parameter(id)),
+                )
+                return res.document.withScene(res.scene)
+                    .withMotionClips { MotionClips.withoutParameter(it, id) }
+                    .let { it.copy(rigEdits = ModelSidecars.withoutParameter(it.rigEdits, id)) }
+            }
             return appendParameterCommand(document, model, mode, id).withMotionClips { MotionClips.withoutParameter(it, id) }
                 .let { it.copy(rigEdits = ModelSidecars.withoutParameter(it.rigEdits, id)) }
         }
@@ -258,7 +290,7 @@ internal object WorkspaceDocumentEdits {
             request["max"]?.jsonPrimitive?.float ?: current?.max ?: 1f,
             request["default"]?.jsonPrimitive?.float ?: current?.default ?: 0f, kind,
             request["repeat"]?.jsonPrimitive?.boolean ?: current?.repeat ?: false,
-            created = mode == "create" || document.rigEdits.parameterEdits.any { it.id == id && it.created })
+            created = mode == "create")
         if (mode == "update" && current != null && current.min == edit.min &&
             current.max == edit.max && current.default == edit.default && current.kind == edit.kind && current.repeat == edit.repeat) {
             if (current.name == edit.name) return document
@@ -315,41 +347,340 @@ internal object WorkspaceDocumentEdits {
                 }
             }) }
         }
-        val journal = GeneratedParameterAdoption.adopted(model.rig.puppet, model.authored.rig.puppet, listOf(command))
-        return document.copy(rigEdits = document.rigEdits.copy(authoringJournal = document.rigEdits.authoringJournal + journal))
+        return journal(document, model, JsonArray(listOf(command)))
+    }
+
+    private fun isDirectSceneDocument(document: WorkspaceDocument): Boolean {
+        if (document.scene.meshes.isEmpty()) return false
+        val stack = document.rigEdits.modifierStack
+        val activeInstances = (stack?.get("instances") as? JsonArray)?.isNotEmpty() == true
+        return !activeInstances
+    }
+
+    /**
+     * Direct Immediate-Mode scene mutation path for SSOT documents: mutates [WorkspaceDocument.scene] directly
+     * via [io.github.psd2live.core.scene.SceneMutations] / [io.github.psd2live.application.scene.SceneDeleteMutation].
+     */
+    private fun applyDirectSceneEdits(document: WorkspaceDocument, model: RigPreviewModel, edits: JsonArray): WorkspaceDocument {
+        var curDoc = document
+        var curScene = document.scene
+        val clean = GeometryEditStages.clean(edits)
+        val remaining = ArrayList<JsonObject>()
+        for (raw in clean) {
+            val cmd = raw.jsonObject
+            val op = cmd["op"]?.jsonPrimitive?.contentOrNull
+            if (op == "structure") {
+                val structEdits = cmd["edits"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+                val nonDelete = ArrayList<JsonObject>()
+                for (se in structEdits) {
+                    if (se["action"]?.jsonPrimitive?.contentOrNull == "delete") {
+                        val kind = se["kind"]?.jsonPrimitive?.contentOrNull
+                        val id = se["id"]?.jsonPrimitive?.contentOrNull ?: continue
+                        val modeStr = se["mode"]?.jsonPrimitive?.contentOrNull?.lowercase()
+                        val target = when (kind) {
+                            "warp", "rotation" -> io.github.psd2live.application.scene.SceneDeleteTarget.Deformer(
+                                id,
+                                if (modeStr == "delete_subtree") io.github.psd2live.application.scene.DeformerDeleteMode.DELETE_SUBTREE
+                                else io.github.psd2live.application.scene.DeformerDeleteMode.REPARENT_CHILDREN,
+                            )
+                            "part" -> io.github.psd2live.application.scene.SceneDeleteTarget.Part(
+                                id,
+                                if (modeStr == "delete_subtree") io.github.psd2live.application.scene.PartDeleteMode.DELETE_SUBTREE
+                                else io.github.psd2live.application.scene.PartDeleteMode.UNGROUP_KEEP_CHILDREN,
+                            )
+                            "parameter" -> io.github.psd2live.application.scene.SceneDeleteTarget.Parameter(id)
+                            else -> null
+                        }
+                        if (target != null) {
+                            val deleted = io.github.psd2live.application.scene.SceneDeleteMutation.delete(curDoc, curScene, listOf(target))
+                            curDoc = if (kind == "warp" || kind == "rotation") {
+                                deleted.document.copy(rigEdits = SwingAuthoring.withoutTargets(deleted.document.rigEdits, setOf(id)))
+                            } else deleted.document
+                            curScene = deleted.scene
+                            continue
+                        }
+                    }
+                    nonDelete += se
+                }
+                if (nonDelete.isNotEmpty()) {
+                    remaining += buildJsonObject { put("op", "structure"); put("edits", JsonArray(nonDelete)) }
+                }
+                continue
+            }
+            if (op == "canvas_geometry") {
+                val kind = cmd["kind"]?.jsonPrimitive?.contentOrNull
+                val id = cmd["id"]?.jsonPrimitive?.contentOrNull
+                val key = cmd["key"]?.jsonObject
+                val isRest = key == null || key.isEmpty()
+                val preserveChildren = cmd["preserve_children"]?.jsonPrimitive?.booleanOrNull == true
+                val pts = cmd["points"]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray()
+                if (isRest && !preserveChildren && id != null && pts != null) {
+                    when (kind) {
+                        "mesh" -> if (curScene.mesh(id) != null && pts.size == curScene.requireMesh(id).restPositions.size) {
+                            curScene = io.github.psd2live.core.scene.SceneMutations.editMeshVertices(curScene, id, pts)
+                            continue
+                        }
+                        "warp" -> if (curScene.deformer(id) is io.github.psd2live.document.scene.WarpDeformerNode) {
+                            curScene = io.github.psd2live.core.scene.SceneMutations.editWarpControlPoints(curScene, id, pts)
+                            continue
+                        }
+                        "rotation" -> if (curScene.deformer(id) is io.github.psd2live.document.scene.RotationDeformerNode && pts.size >= 2) {
+                            curScene = io.github.psd2live.core.scene.SceneMutations.editRotationPivot(
+                                curScene,
+                                id,
+                                originX = pts[0],
+                                originY = pts[1],
+                                angle = cmd["angle"]?.jsonPrimitive?.floatOrNull,
+                                scale = cmd["scale"]?.jsonPrimitive?.floatOrNull,
+                            )
+                            continue
+                        }
+                    }
+                }
+            }
+            remaining += cmd
+        }
+        if (remaining.isNotEmpty()) {
+            if (curDoc.source !is io.github.psd2live.document.asset.AssetBackedSourceArt && curDoc.source.layers.isNotEmpty()) {
+                curDoc = curDoc.withIngestedAssets()
+            }
+            val sourceRig = model.authored.rig
+            val refPuppet = sourceRig.puppet
+            val basePuppet = if (curScene.meshes.isNotEmpty()) {
+                val raw = io.github.psd2live.core.scene.SceneStateMapper.toPuppetModel(curScene, curDoc.atlas.plan)
+                val refTiles = refPuppet.atlas
+                val refSources = refPuppet.sources
+                val tileByDrawable = refPuppet.drawables.associate { it.id.raw to it.atlasTileId }
+                val uvsByDrawable = if (curDoc.atlas.plan == null) {
+                    refPuppet.drawables.mapNotNull { d -> d.mesh?.let { m -> d.id.raw to m.uvs } }.toMap()
+                } else emptyMap()
+                val tileIds = refTiles.tileById.keys
+                val layerByMesh = curScene.meshes.associate { it.id to it.layerId }
+                raw.copy(
+                    drawables = raw.drawables.map { d ->
+                        val tid = d.atlasTileId
+                            ?: tileByDrawable[d.id.raw]
+                            ?: layerByMesh[d.id.raw]?.let { lid -> PuppetSourceAtlas.tileIdFor(lid) }?.takeIf { it in tileIds }
+                        val refUvs = uvsByDrawable[d.id.raw]
+                        val fixedMesh = if (refUvs != null && d.mesh != null && d.mesh.uvs.size == refUvs.size) {
+                            io.github.psd2live.rig.model.DrawableMesh(d.mesh.positions, refUvs.copyOf(), d.mesh.indices)
+                        } else d.mesh
+                        d.copy(
+                            atlasTileId = tid ?: d.atlasTileId,
+                            mesh = fixedMesh,
+                        )
+                    },
+                    atlas = if (raw.atlas.tiles.isEmpty()) refTiles else raw.atlas,
+                    sources = raw.sources.ifEmpty { refSources },
+                )
+            } else {
+                refPuppet
+            }
+            val deletedDeformers = SwingAuthoring.deletedDeformers(remaining)
+            if (deletedDeformers.isNotEmpty()) {
+                curDoc = curDoc.copy(rigEdits = SwingAuthoring.withoutTargets(curDoc.rigEdits, deletedDeformers))
+            }
+            val (updatedPuppet, _) = io.github.psd2live.core.scene.SceneCommandApplier.compile(basePuppet, JsonArray(remaining))
+            val meshRenames = RigIdConversion.renames(remaining).of("mesh")
+            val reverseMeshRenames = meshRenames.entries.associate { (from, to) -> to to from }
+            val remappedLayers = if (meshRenames.isEmpty()) sourceRig.layerIdByDrawableId
+            else sourceRig.layerIdByDrawableId.entries.associate { (k, v) -> (meshRenames[k] ?: k) to v }
+            val remappedPages = if (meshRenames.isEmpty()) sourceRig.pageByDrawableId
+            else sourceRig.pageByDrawableId.entries.associate { (k, v) -> (meshRenames[k] ?: k) to v }
+            val remappedBounds = if (meshRenames.isEmpty()) sourceRig.sourceBoundsByDrawableId
+            else sourceRig.sourceBoundsByDrawableId.entries.associate { (k, v) -> (meshRenames[k] ?: k) to v }
+            val rebuiltRig = sourceRig.copy(
+                puppet = updatedPuppet,
+                layerIdByDrawableId = remappedLayers,
+                pageByDrawableId = remappedPages,
+                sourceBoundsByDrawableId = remappedBounds,
+            )
+            val mapped = io.github.psd2live.core.scene.SceneStateMapper.fromRig(
+                rig = rebuiltRig,
+                source = curDoc.source,
+                assets = curDoc.assets,
+                atlas = model.modifierAuthorAtlas ?: model.atlas,
+                plan = curDoc.atlas.plan,
+            )
+            // Preserve existing assetId, layerId, and assetUvs on every mesh whose vertex count did not change;
+            // on topology changes for collapsed/external/non-layer meshes, interpolate om.assetUvs via barycentric binding.
+            val oldMeshes = curScene.meshes.associateBy { it.id }
+            val oldDeformers = curScene.deformers.associateBy { it.id }
+            val baseDrawablesById = basePuppet.drawables.associateBy { it.id.raw }
+            val updatedDrawablesById = updatedPuppet.drawables.associateBy { it.id.raw }
+            val baseDeformersById = basePuppet.deformers.associateBy { it.id.raw }
+            val updatedDeformersById = updatedPuppet.deformers.associateBy { it.id.raw }
+            val sourceLayerIds = curDoc.source.layers.mapTo(HashSet()) { it.id.raw }
+            val preservedDeformers = mapped.deformers.map { nd ->
+                val od = oldDeformers[nd.id]
+                if (od != null && baseDeformersById[nd.id] === updatedDeformersById[nd.id] && od == nd) od else nd
+            }
+            val preservedMeshes = mapped.meshes.map { nm ->
+                val om = oldMeshes[nm.id] ?: reverseMeshRenames[nm.id]?.let(oldMeshes::get)
+                if (om != null && om.id == nm.id && baseDrawablesById[nm.id] === updatedDrawablesById[nm.id] &&
+                    om.vertexCount == nm.vertexCount &&
+                    om.parentDeformerId == nm.parentDeformerId &&
+                    om.partId == nm.partId &&
+                    om.drawOrder == nm.drawOrder &&
+                    om.opacity == nm.opacity &&
+                    om.visible == nm.visible &&
+                    om.locked == nm.locked &&
+                    om.name == nm.name &&
+                    om.maskedBy == nm.maskedBy &&
+                    om.invertMask == nm.invertMask &&
+                    om.blendMode == nm.blendMode &&
+                    om.userData == nm.userData
+                ) {
+                    om
+                } else if (om != null && om.vertexCount == nm.vertexCount) {
+                    val candidate = nm.copy(assetId = om.assetId, layerId = om.layerId, assetUvs = om.assetUvs)
+                    if (candidate == om) om else candidate
+                } else if (om != null) {
+                    val islandPlacement = curDoc.atlas.plan?.placementForMesh(nm.id)
+                    val isCollapsed = islandPlacement != null &&
+                        islandPlacement.kind != io.github.psd2live.document.atlas.AtlasIslandKind.NORMAL
+                    val missingSourceLayer = om.layerId == null || om.layerId !in sourceLayerIds
+                    val reprojectedUvs = if ((isCollapsed || islandPlacement == null || missingSourceLayer) &&
+                        om.vertexCount >= 3 && om.indices.size >= 3
+                    ) {
+                        val sources = io.github.psd2live.core.scene.SceneMutations.bindVertexSources(
+                            om.restPositions,
+                            om.indices,
+                            nm.restPositions,
+                        )
+                        FloatArray(nm.restPositions.size).also { out ->
+                            for (v in 0 until nm.vertexCount) {
+                                when (val s = sources[v]) {
+                                    is io.github.psd2live.rig.edit.VertexSource.FromOld -> {
+                                        out[v * 2] = om.assetUvs[s.oldIndex * 2]
+                                        out[v * 2 + 1] = om.assetUvs[s.oldIndex * 2 + 1]
+                                    }
+                                    is io.github.psd2live.rig.edit.VertexSource.BarycentricOf -> {
+                                        out[v * 2] = om.assetUvs[s.oldA * 2] * s.wa + om.assetUvs[s.oldB * 2] * s.wb + om.assetUvs[s.oldC * 2] * s.wc
+                                        out[v * 2 + 1] = om.assetUvs[s.oldA * 2 + 1] * s.wa + om.assetUvs[s.oldB * 2 + 1] * s.wb + om.assetUvs[s.oldC * 2 + 1] * s.wc
+                                    }
+                                    is io.github.psd2live.rig.edit.VertexSource.LerpOf -> {
+                                        out[v * 2] = om.assetUvs[s.oldA * 2] * (1f - s.t) + om.assetUvs[s.oldB * 2] * s.t
+                                        out[v * 2 + 1] = om.assetUvs[s.oldA * 2 + 1] * (1f - s.t) + om.assetUvs[s.oldB * 2 + 1] * s.t
+                                    }
+                                    is io.github.psd2live.rig.edit.VertexSource.AverageOf -> {
+                                        val inv = 1f / s.oldIndices.size.coerceAtLeast(1)
+                                        var u = 0f; var vv = 0f
+                                        for (idx in s.oldIndices) { u += om.assetUvs[idx * 2]; vv += om.assetUvs[idx * 2 + 1] }
+                                        out[v * 2] = u * inv; out[v * 2 + 1] = vv * inv
+                                    }
+                                    is io.github.psd2live.rig.edit.VertexSource.WeightedOf -> {
+                                        var u = 0f; var vv = 0f
+                                        for (k in s.indices.indices) {
+                                            val idx = s.indices[k]; val w = s.weights[k]
+                                            u += om.assetUvs[idx * 2] * w; vv += om.assetUvs[idx * 2 + 1] * w
+                                        }
+                                        out[v * 2] = u; out[v * 2 + 1] = vv
+                                    }
+                                }
+                            }
+                        }
+                    } else nm.assetUvs
+                    nm.copy(assetId = om.assetId, layerId = om.layerId, assetUvs = reprojectedUvs)
+                } else nm
+            }
+            curScene = mapped.copy(
+                deformers = preservedDeformers,
+                meshes = preservedMeshes,
+                layers = curScene.layers.ifEmpty { mapped.layers },
+                references = curScene.references,
+                hitAreas = curScene.hitAreas,
+                motions = curScene.motions,
+                physics = curScene.physics,
+            )
+        }
+        val transitionAtlas = if (document.scene.meshes.isEmpty() && curScene.meshes.isNotEmpty() && curDoc.rigEdits.modifierStack != null) {
+            WorkspaceModifierConversion.preserveAtlasState(
+                curDoc,
+                model.copy(atlas = model.modifierAuthorAtlas ?: model.atlas),
+                curScene,
+                curDoc.assets,
+            )
+        } else curDoc.atlas
+        return curDoc.copy(atlas = transitionAtlas).withScene(curScene)
     }
 
     fun journal(document: WorkspaceDocument, model: RigPreviewModel, edits: JsonArray): WorkspaceDocument {
         refuseCopies(model, edits)
-        WorkspaceMeshPointEdits.record(document, model, edits)?.let { return it }
-        WorkspaceMeshPointEdits.recordWeights(document, model, edits)?.let { return it }
-        // Recorded on the shown rig, they replay on the authored one, before the generators.
         val stage = GeometryEditStages.stage(edits)
-        val selected = GeometryEditStages.resolve(model, stage)
         val clean = GeometryEditStages.clean(edits)
+        val overlay = document.rigEdits
+        if (isDirectSceneDocument(document) || overlay.modifierStack == null) {
+            if (overlay.modifierStack == null && (overlay.swingEdits.isNotEmpty() || overlay.simEdits.isNotEmpty() || overlay.interiorEffects.isNotEmpty())) {
+                val graph = DocumentGenerators.graph(overlay)
+                val captured = GeneratedOverrides.capture(model.rig.puppet, overlay, clean, graph = graph)
+                val (_, compiled) = io.github.psd2live.core.scene.SceneCommandApplier.compile(model.rig.puppet, captured)
+                val journalOnly = GeneratedOverrides.journalOnly(model.rig.puppet, model.authored.rig.puppet, compiled)
+                val owned = GeneratedOverrides.ownedWrites(
+                    model.rig.puppet,
+                    overlay,
+                    journalOnly,
+                    authored = model.authored.rig.puppet,
+                    graph = graph,
+                )
+                val ownedList = owned.map { it.jsonObject }
+                val overrides = ownedList.filter(GeneratedOverrides::isOverride)
+                if (overrides.isNotEmpty()) {
+                    val ordinary = ownedList.filterNot(GeneratedOverrides::isOverride)
+                    var next = document.copy(rigEdits = overlay.copy(generatorOverrides = overlay.generatorOverrides + overrides))
+                    next = if (ordinary.isNotEmpty()) {
+                        applyDirectSceneEdits(next, model, JsonArray(ordinary))
+                    } else if (next.scene.meshes.isEmpty()) {
+                        val backed = if (next.source.layers.isNotEmpty() && next.source !is io.github.psd2live.document.asset.AssetBackedSourceArt) {
+                            next.withIngestedAssets(io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT)
+                        } else next
+                        val initialScene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(
+                            rig = model.authored.rig,
+                            source = backed.source,
+                            assets = backed.assets,
+                            atlas = model.atlas,
+                        )
+                        backed.withScene(initialScene)
+                    } else next
+                    return rebakeInteriors(next, model, clean.map { it.jsonObject })
+                }
+            }
+            val direct = applyDirectSceneEdits(document, model, clean)
+            return rebakeInteriors(direct, model, clean.map { it.jsonObject })
+        }
+        WorkspaceMeshPointEdits.record(document, model, edits)?.let { return it }
+        val selected = GeometryEditStages.resolve(model, stage)
         val explicit = stage != "auto" && !(stage == "final" && model.modifierEvaluation == null)
         if (explicit) GeometryEditStages.validateExplicit(selected.puppet, clean)
-        val recorded = if (explicit && selected.generator == null)
-            JournalRecording.Entries(RigAuthoringJournal.compile(selected.puppet, clean).second)
-        else JournalRecording.record(selected.puppet, model.authored.rig.puppet, document.rigEdits, clean, model.primitiveSkins,
-            selected.report, selected.generator)
-        var overlay = document.rigEdits
-        val journal = if (overlay.modifierStack == null) recorded.commands else {
-            val (updatedStack, ordinary) = routeModifierCommands(
-                stack = RigModifierStack.fromJson(overlay.modifierStack),
-                document = document,
-                model = model,
-                stage = stage,
-                report = selected.report,
-                recorded = recorded,
+        val recordedCommands = if (explicit && selected.generator == null) {
+            io.github.psd2live.core.scene.SceneCommandApplier.compile(selected.puppet, clean).second
+        } else {
+            val graph = DocumentGenerators.graph(overlay, modifierReport = selected.report)
+            val captured = GeneratedOverrides.capture(selected.puppet, overlay, clean, graph = graph, generatorOverride = selected.generator)
+            val (_, compiled) = io.github.psd2live.core.scene.SceneCommandApplier.compile(selected.puppet, captured)
+            val journalOnly = GeneratedOverrides.journalOnly(selected.puppet, model.authored.rig.puppet, compiled)
+            GeneratedOverrides.ownedWrites(
+                selected.puppet,
+                overlay,
+                journalOnly,
+                authored = model.authored.rig.puppet,
+                graph = graph,
+                generatorOverride = selected.generator,
             )
-            overlay = overlay.copy(modifierStack = updatedStack.toJson())
-            ordinary
         }
-        // A deleted Warp leaves the swings that moved it in the same step.
-        val next = document.copy(rigEdits = SwingAuthoring.withoutTargets(overlay.copy(
-            authoringJournal = document.rigEdits.authoringJournal + journal), SwingAuthoring.deletedDeformers(journal)))
-        return rebakeInteriors(next, model, journal)
+        val (updatedStack, ordinary) = routeModifierCommands(
+            stack = RigModifierStack.fromJson(overlay.modifierStack),
+            document = document,
+            model = model,
+            stage = stage,
+            report = selected.report,
+            recordedCommands = recordedCommands,
+        )
+        var next = document.copy(rigEdits = SwingAuthoring.withoutTargets(overlay.copy(modifierStack = updatedStack.toJson()), SwingAuthoring.deletedDeformers(ordinary)))
+        if (ordinary.isNotEmpty()) {
+            next = applyDirectSceneEdits(next, model, JsonArray(ordinary))
+        }
+        return rebakeInteriors(next, model, ordinary)
     }
 
     private fun modifierTargetFor(kind: String, id: String): ModifierTarget? = when (kind) {
@@ -401,7 +732,7 @@ internal object WorkspaceDocumentEdits {
                 val norm = if (raw in setOf("warp", "rotation")) raw else "mesh"
                 norm to id
             }
-            RigBezierJournal.OP -> command["id"]?.jsonPrimitive?.contentOrNull?.let { "warp" to it }
+            io.github.psd2live.core.scene.SceneBezierEdits.OP -> command["id"]?.jsonPrimitive?.contentOrNull?.let { "warp" to it }
             "set" -> if ("geometry" !in command) null else {
                 val t = command["target"]?.jsonPrimitive?.contentOrNull ?: return null
                 val raw = t.substringBefore(':', "")
@@ -428,7 +759,7 @@ internal object WorkspaceDocumentEdits {
         model: RigPreviewModel,
         stage: String,
         report: JsonObject?,
-        recorded: JournalRecording.Entries,
+        recordedCommands: List<JsonObject>,
     ): Pair<RigModifierStack, List<JsonObject>> {
         var currentStack = stack
         val evaluation = if (stage == "auto") model.modifierEvaluation else null
@@ -439,12 +770,13 @@ internal object WorkspaceDocumentEdits {
             io.github.psd2live.rig.model.RigIrMapper.fromIr(requireNotNull(evaluation).outputs[index])
         }
         val autoGraph = if (stage == "auto") DocumentGenerators.graph(
-            document.rigEdits, primitives = model.primitiveSkins, modifierReport = report,
+            document.rigEdits, modifierReport = report,
         ) else null
         val ordinary = ArrayList<JsonObject>()
         val terminalCommands = ArrayList<JsonObject>()
         val terminalTargets = ArrayList<ModifierTarget>()
         val afterStageId = if (stage.startsWith("after:")) stage.removePrefix("after:") else null
+        val explicitModifierStageId = if (stage.startsWith("modifier:")) stage.removePrefix("modifier:") else null
         val afterStageCommands = ArrayList<JsonObject>()
         val afterStageTargets = ArrayList<ModifierTarget>()
         val currentInstanceIds = currentStack.instances.mapTo(HashSet()) { it.id }
@@ -462,8 +794,17 @@ internal object WorkspaceDocumentEdits {
             return eval.entries[matchIndex].instance.id
         }
 
-        for (command in recorded.commands) {
+        for (command in recordedCommands) {
             val owner = command["generator"]?.jsonPrimitive?.contentOrNull
+            // Explicit "modifier:<id>" attaches the compiled command directly as an override on <id>.
+            if (explicitModifierStageId != null && explicitModifierStageId in currentInstanceIds) {
+                val tagged = if (owner == stage) command else JsonObject(command + ("generator" to JsonPrimitive(stage)))
+                currentStack = currentStack.withOverrides(
+                    explicitModifierStageId,
+                    currentStack.overrides[explicitModifierStageId].orEmpty() + tagged,
+                )
+                continue
+            }
             // Explicit "after:<id>" routes into an explicit reorderable manual stage right after <id>,
             // keeping procedural modifiers free of hidden overrides.
             if (afterStageId != null && afterStageId in currentInstanceIds) {
@@ -546,13 +887,6 @@ internal object WorkspaceDocumentEdits {
             }
             currentStack = currentStack.withOverrides(terminalOwner, currentStack.overrides[terminalOwner].orEmpty() + rewritten)
         }
-        if (recorded.evaluatedOpacity.isNotEmpty()) {
-            val targets = recorded.evaluatedOpacity.map { command ->
-                ModifierTarget("mesh", command.getValue("target").jsonPrimitive.content.removePrefix("mesh:"))
-            }.distinct()
-            val (updated, owner) = ModifierAuthorEdits.ensureTerminal(currentStack, targets)
-            currentStack = updated.withOverrides(owner, updated.overrides[owner].orEmpty() + recorded.evaluatedOpacity)
-        }
         return currentStack to ordinary
     }
 
@@ -577,7 +911,18 @@ internal object WorkspaceDocumentEdits {
             puppet.drawables.firstOrNull { it.id.raw == target }?.mesh?.let(io.github.psd2live.core.interior.InteriorMeshStamp::of)
         val current = candidates.filter { stamp(before, it.target) == it.meshStamp }
         if (current.isEmpty()) return document
-        val authored = model.authoredPuppet(document.rigEdits)
+        val authored = if (document.scene.meshes.isNotEmpty()) {
+            PSD2LivePipeline().apply { deferRuntimeBundles = true }.buildPreviewFromScene(
+                assets = document.assets,
+                scene = document.scene,
+                atlas = document.atlas,
+                rigEdits = document.rigEdits,
+                config = document.config(),
+                source = document.source,
+            ).first.authored.rig.puppet
+        } else {
+            model.authoredPuppet(document.rigEdits)
+        }
         var overlay = document.rigEdits
         for (effect in current) {
             val stamped = stamp(authored, effect.target) ?: continue
@@ -596,8 +941,8 @@ internal object WorkspaceDocumentEdits {
         return document.copy(rigEdits = overlay)
     }
 
-    /** The request fields that name a mesh to act on: the split's reference fields, an edited object's id, its masks and parent. */
-    private val copyReferenceFields = WorkspaceArtPrimitives.referenceFields + setOf("id", "ids", "masked_by", "mask_ids", "source", "sources", "target", "targets")
+    /** The request fields that name a mesh to act on: an edited object's id, its masks and parent. */
+    private val copyReferenceFields = setOf("layer_id", "layer_ids", "drawable_id", "mesh_id", "parent_deformer_id", "anchor_layer_id", "id", "ids", "masked_by", "mask_ids", "source", "sources", "target", "targets")
 
     /**
      * Refuses [edits] whose reference fields ([copyReferenceFields]) name a copy over the bangs the shown rig holds - as
@@ -637,13 +982,13 @@ internal object WorkspaceDocumentEdits {
         val spec = if (request.text("mode") == "patch") {
             val edits = request.getValue("edits").jsonArray
             require(edits.size in 1..128)
-            val intents = edits.map { WorkspaceSkeletonDraftSchemas.parse(it.jsonObject) { null } }
+            val intents = edits.map { WorkspaceSkeletonPatchCodec.parse(it.jsonObject) }
             SkeletonDraftEdits.applyAll(requireNotNull(document.rigEdits.skeleton), model, intents).spec
         } else WorkspaceSkeletonMotionEdits.skeleton(document.rigEdits.skeleton, request) {
             SkeletonAutoBuilder.build(model.copy(config = model.config.copy(rigEdits = document.rigEdits)))
         }
         SkeletonDraftEdits.validated(spec, model.rig.puppet.drawables.mapTo(HashSet()) { it.id.raw })
-        WorkspaceObjectEdits.refuseUnbakedBindings(spec, document.rigEdits.skeleton, document.rigEdits, model.rig)
+        WorkspaceObjectEdits.refuseUnbakedBindings(spec, document.rigEdits.skeleton, document.rigEdits, model.rig, model.analysis)
         return document.copy(rigEdits = document.rigEdits.copy(skeleton = spec).withSkeletonNode())
     }
 
@@ -655,7 +1000,7 @@ internal object WorkspaceDocumentEdits {
         val current = MotionCatalog.entries(overlay)
         val clips = WorkspaceSkeletonMotionEdits.motion(
             current, request, ranges, overlay.skeleton, overlay.motionPresets,
-            MotionLoops.keyLimits(parameters), parameters, overlay.idRenames.parameters,
+            MotionLoops.keyLimits(parameters), parameters, emptyMap(),
             reserveBuiltinNames = overlay.modifierStack == null)
         if (bakeSourceClipId != null) {
             require(request["mode"]?.jsonPrimitive?.content == "put")

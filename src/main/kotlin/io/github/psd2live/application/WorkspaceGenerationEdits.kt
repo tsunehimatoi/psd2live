@@ -18,34 +18,178 @@ internal object WorkspaceGenerationEdits {
         val layout = document.layout
         val generation = layout.generation
         if (!generation.generated) {
-            // The first generation reads every layer as it is now.
-            return seeded(document, model).copy(layout = layout.copy(generation = WorkspaceGeneration.Generated),
-                layerOverrides = document.layerOverrides + generation.pendingClassifications, generationSource = null, meshSource = null)
+            // The first generation reads every layer as it is now and merges into any existing authored scene.
+            val next = document.copy(
+                layout = layout.copy(generation = WorkspaceGeneration.Generated),
+                layerOverrides = document.layerOverrides + generation.pendingClassifications,
+            )
+            return materializeGeneratedScene(next, document.scene)
         }
         // The reference layers stay out of every generation.
         val pending = WorkspaceLayoutPreview.pendingIds(document) - layout.referenceLayerIds
         val refreshed = (refresh ?: generation.refreshLayerIds).toSet()
         refreshed.forEach { id ->
-            require(document.source.layers.any { it.id.raw == id } && id !in document.deletedLayerIds) { "Layer not found: $id" }
+            require(document.source.layers.any { it.id.raw == id }) { "Layer not found: $id" }
             require(id !in pending && id !in layout.referenceLayerIds) { "Layer $id has not been generated yet" }
         }
         if (pending.isEmpty() && generation.pendingClassifications.isEmpty() && refreshed.isEmpty()) return document
-        // Absent from the frozen generation input, a layer generates from its current pixels.
-        val drop = pending + refreshed
-        val seeded = seeded(document, model)
-        return seeded.copy(
-            rigEdits = seeded.rigEdits.let {
-                it.copy(
-                    authoringJournal = it.authoringJournal + RigMeshSeed.refresh(refreshed),
-                    meshSeeds = it.meshSeeds - refreshed,
-                )
-            },
+        val next = document.copy(
             layerOverrides = document.layerOverrides + generation.pendingClassifications,
-            generationSource = document.generationSource?.without(drop),
-            meshSource = document.meshSource?.without(drop),
-            layout = layout.copy(generation = generation.copy(pendingLayerIds = emptySet(), pendingClassifications = emptyMap(),
-                refreshLayerIds = generation.refreshLayerIds - refreshed)),
+            layout = layout.copy(generation = generation.copy(
+                pendingLayerIds = emptySet(),
+                pendingClassifications = emptyMap(),
+                refreshLayerIds = generation.refreshLayerIds - refreshed,
+            )),
         )
+        return materializeGeneratedScene(next, document.scene, refreshed)
+    }
+
+    /**
+     * Runs semantic generation via [PSD2LivePipeline] and merges the generated deformers/parameters/bindings
+     * onto [priorScene] so pre-existing user parameters, groups, reference quads, and imported mesh topologies
+     * are preserved while pending/unmeshed layers receive generated meshes and parent deformer bindings.
+     */
+    private fun materializeGeneratedScene(
+        document: WorkspaceDocument,
+        priorScene: io.github.psd2live.document.scene.SceneState,
+        refreshed: Set<String> = emptySet(),
+    ): WorkspaceDocument {
+        val backed = if (document.source.layers.isNotEmpty() && document.source !is io.github.psd2live.document.asset.AssetBackedSourceArt) {
+            document.withIngestedAssets(io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT)
+        } else document
+        val built = PSD2LivePipeline().buildPreview(backed.source, backed.config())
+        val genScene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(
+            rig = built.rig,
+            source = backed.source,
+            assets = backed.assets,
+            atlas = built.atlas,
+        )
+        val referenceIds = backed.layout.referenceLayerIds
+        val priorMeshByLayer = priorScene.meshes.filter { it.layerId != null && it.layerId !in refreshed }
+            .associateBy { requireNotNull(it.layerId) }
+        val genMeshByLayer = genScene.meshes.filter { it.layerId != null }.associateBy { requireNotNull(it.layerId) }
+
+        val remappedMeshId = HashMap<String, String>()
+        val mergedMeshes = ArrayList<io.github.psd2live.document.scene.ArtMeshNode>()
+        val seenLayers = HashSet<String>()
+        val seenMeshIds = HashSet<String>()
+
+        for (genMesh in genScene.meshes) {
+            val lid = genMesh.layerId
+            if (lid != null && lid in referenceIds) {
+                val refPrior = priorMeshByLayer[lid]
+                if (refPrior != null) {
+                    remappedMeshId[genMesh.id] = refPrior.id
+                    mergedMeshes += refPrior
+                    seenLayers += lid
+                    seenMeshIds += refPrior.id
+                    continue
+                }
+            }
+            val existing = lid?.let(priorMeshByLayer::get)
+            if (existing != null) {
+                remappedMeshId[genMesh.id] = existing.id
+                val targetParent = existing.parentDeformerId ?: genMesh.parentDeformerId
+                val adjustedPositions = if (existing.parentDeformerId == null && targetParent != null) {
+                    val shell = io.github.psd2live.rig.model.Drawable(
+                        id = io.github.psd2live.rig.model.DrawableId(existing.id),
+                        name = existing.name,
+                        parentDeformerId = io.github.psd2live.rig.model.DeformerId(targetParent),
+                        blendMode = io.github.psd2live.rig.model.BlendMode.Normal,
+                        maskedBy = emptyList(),
+                        mesh = null,
+                        geometryGrid = null,
+                    )
+                    RasterMeshPlacement.underParent(built.rig.puppet, shell, existing.restPositions) ?: existing.restPositions
+                } else existing.restPositions
+                mergedMeshes += existing.copy(
+                    restPositions = adjustedPositions,
+                    parentDeformerId = targetParent,
+                    partId = existing.partId ?: genMesh.partId,
+                )
+                seenLayers += lid
+                seenMeshIds += existing.id
+            } else {
+                mergedMeshes += genMesh
+                lid?.let { seenLayers += it }
+                seenMeshIds += genMesh.id
+            }
+        }
+        for (priorMesh in priorScene.meshes) {
+            if (priorMesh.id in seenMeshIds) continue
+            if (priorMesh.layerId != null && priorMesh.layerId in seenLayers) continue
+            if (priorMesh.layerId != null && backed.source.layers.none { it.id.raw == priorMesh.layerId }) continue
+            mergedMeshes += priorMesh
+            seenMeshIds += priorMesh.id
+        }
+
+        fun remapChild(ref: io.github.psd2live.document.scene.SceneChildRef): io.github.psd2live.document.scene.SceneChildRef = when (ref) {
+            is io.github.psd2live.document.scene.SceneChildRef.MeshRef ->
+                io.github.psd2live.document.scene.SceneChildRef.MeshRef(remappedMeshId[ref.id] ?: ref.id)
+            is io.github.psd2live.document.scene.SceneChildRef.PartRef -> ref
+        }
+        val genPartIds = genScene.parts.mapTo(HashSet()) { it.id }
+        val mergedParts = genScene.parts.map { p -> p.copy(children = p.children.map(::remapChild).distinct()) } +
+            priorScene.parts.filter { it.id !in genPartIds }
+        val genDefIds = genScene.deformers.mapTo(HashSet()) { it.id }
+        val mergedDeformers = genScene.deformers + priorScene.deformers.filter { it.id !in genDefIds }
+        val genParamIds = genScene.parameters.mapTo(HashSet()) { it.id }
+        val mergedParams = genScene.parameters + priorScene.parameters.filter { it.id !in genParamIds }
+        val genTreeIds = LinkedHashSet<String>().also { out ->
+            fun walk(nodes: List<io.github.psd2live.document.scene.SceneParameterTreeNode>) {
+                for (n in nodes) when (n) {
+                    is io.github.psd2live.document.scene.SceneParameterTreeNode.ParamRef -> out += n.id
+                    is io.github.psd2live.document.scene.SceneParameterTreeNode.GroupNode -> { out += n.id; walk(n.children) }
+                }
+            }
+            walk(genScene.parameterTree)
+        }
+        val extraTree = priorScene.parameterTree.filter { node ->
+            when (node) {
+                is io.github.psd2live.document.scene.SceneParameterTreeNode.ParamRef -> node.id !in genTreeIds
+                is io.github.psd2live.document.scene.SceneParameterTreeNode.GroupNode -> node.id !in genTreeIds
+            }
+        }
+        val genRemapped = genScene.keyforms.map { kf ->
+            if (kf.targetKind == io.github.psd2live.document.scene.SceneKeyformTargetKind.MESH) {
+                val mappedId = remappedMeshId[kf.targetId]
+                if (mappedId != null && mappedId != kf.targetId) {
+                    val existing = priorMeshByLayer.values.firstOrNull { it.id == mappedId }
+                    if (existing != null && kf.vertexDeltas != null && kf.vertexDeltas.size != existing.restPositions.size) {
+                        kf.copy(targetId = mappedId, vertexDeltas = null)
+                    } else kf.copy(targetId = mappedId)
+                } else kf
+            } else kf
+        }
+        val genTargets = genRemapped.mapTo(HashSet()) { it.targetKind to it.targetId }
+        val remappedKeyforms = genRemapped + priorScene.keyforms.filter { (it.targetKind to it.targetId) !in genTargets }
+        val ownedByPart = mergedParts.flatMapTo(HashSet()) { p ->
+            p.children.filterIsInstance<io.github.psd2live.document.scene.SceneChildRef.MeshRef>().map { it.id }
+        }
+        val rootPartIds = mergedParts.flatMapTo(HashSet()) { p ->
+            p.children.filterIsInstance<io.github.psd2live.document.scene.SceneChildRef.PartRef>().map { it.id }
+        }
+        val mergedRoot = (genScene.rootChildren.map(::remapChild) +
+            priorScene.rootChildren.filter { ref ->
+                when (ref) {
+                    is io.github.psd2live.document.scene.SceneChildRef.PartRef -> ref.id !in genPartIds && ref.id !in rootPartIds
+                    is io.github.psd2live.document.scene.SceneChildRef.MeshRef -> ref.id in seenMeshIds && ref.id !in ownedByPart
+                }
+            }).distinct()
+        val finalScene = genScene.copy(
+            parts = mergedParts,
+            deformers = mergedDeformers,
+            meshes = mergedMeshes,
+            rootChildren = mergedRoot,
+            parameters = mergedParams,
+            parameterTree = genScene.parameterTree + extraTree,
+            keyforms = remappedKeyforms.filter { it.vertexDeltas != null || it.controlPoints != null || it.originX != null || it.opacity != null || it.drawOrder != null || it.multiplyColor != null || it.screenColor != null || it.glueIntensity != null },
+            references = priorScene.references,
+            hitAreas = priorScene.hitAreas.ifEmpty { genScene.hitAreas },
+            motions = priorScene.motions.ifEmpty { genScene.motions },
+            physics = priorScene.physics.ifEmpty { genScene.physics },
+        )
+        return backed.withScene(finalScene)
     }
 
     /** Explicit stacks keep authored meshes and add bindings only for targets not already captured by a structure. */
@@ -55,68 +199,53 @@ internal object WorkspaceGenerationEdits {
         val pending = WorkspaceLayoutPreview.pendingIds(document) - document.layout.referenceLayerIds
         val refreshed = (refresh ?: generation.refreshLayerIds).toSet()
         refreshed.forEach { id ->
-            require(document.source.layers.any { it.id.raw == id } && id !in document.deletedLayerIds) { "Layer not found: $id" }
+            require(document.source.layers.any { it.id.raw == id }) { "Layer not found: $id" }
             require(id !in pending && id !in document.layout.referenceLayerIds) { "Layer $id has not been generated yet" }
         }
-        val seed = seeded(document, model)
-        val pins = model.stableLayerIdByDrawableId.entries.groupBy({ it.value }, { it.key })
-            .filterValues { it.size == 1 }.mapValues { it.value.single() }
-        val candidate = seed.copy(
-            rigEdits = seed.rigEdits.copy(splitDrawableIds = pins + seed.rigEdits.splitDrawableIds,
-                authoringJournal = seed.rigEdits.authoringJournal + RigMeshSeed.refresh(refreshed),
-                meshSeeds = seed.rigEdits.meshSeeds - refreshed),
-            layerOverrides = seed.layerOverrides + generation.pendingClassifications,
-            generationSource = seed.generationSource?.without(pending + refreshed),
-            meshSource = seed.meshSource?.without(pending + refreshed),
-            layout = seed.layout.copy(generation = WorkspaceGeneration.Generated.copy(
+        var candidate = document.copy(
+            layerOverrides = document.layerOverrides + generation.pendingClassifications,
+            layout = document.layout.copy(generation = WorkspaceGeneration.Generated.copy(
                 refreshLayerIds = generation.refreshLayerIds - refreshed)),
         )
+        if (candidate.scene.meshes.isNotEmpty()) {
+            val existingLayerIds = candidate.scene.meshes.mapNotNullTo(HashSet()) { it.layerId }
+            val missingArtwork = candidate.source.layers.filter { layer ->
+                layer.id.raw !in existingLayerIds &&
+                    layer.id.raw !in candidate.layout.referenceLayerIds &&
+                    layer.raster.width > 0 && layer.raster.height > 0
+            }.mapTo(LinkedHashSet()) { it.id.raw }
+            if (missingArtwork.isNotEmpty()) {
+                candidate = WorkspaceLayerInsertionEdits.materialize(candidate, model, missingArtwork, null, work::checkpoint)
+            }
+        }
         val stack = RigModifierStack.fromJson(requireNotNull(candidate.rigEdits.modifierStack))
         if (group == WorkspaceModifierPlan.RECOMMENDED_GROUP && stack.instances.isEmpty() && stack.appliedCapabilities.isEmpty() && group != "none")
             return WorkspacePresetSwitch.apply(candidate, "modern", work)
-        val built = PSD2LivePipeline().buildPreview(candidate.source, candidate.config())
-        val solidifiedCandidate = if (candidate.rigEdits.importedCmo3 == null) {
-            val unseeded = built.analysis.layers.mapNotNull { layer ->
-                layer.source.id.raw.takeIf { layer.opaquePixels > 0 && it !in candidate.rigEdits.meshSeeds && it !in candidate.layout.referenceLayerIds }
-            }.toSet()
-            val newSeeds = if (unseeded.isEmpty()) emptyMap()
-            else RigMeshSeed.captureNeutral(built, RigMeshSeed.seedRecipeConfig(built.config, stack), layers = unseeded)
-            val allSeeds = candidate.rigEdits.meshSeeds + newSeeds
-            val allPins = RigMeshSeed.pinnedDrawableIds(built, candidate.rigEdits.splitDrawableIds, allSeeds)
-            candidate.copy(rigEdits = candidate.rigEdits.copy(meshSeeds = allSeeds, splitDrawableIds = allPins))
-        } else candidate
-        if (group == "none") return solidifiedCandidate
+        val built = PSD2LivePipeline().buildPreview(
+            source = candidate.source,
+            config = candidate.config(),
+            scene = candidate.scene,
+            assets = candidate.assets,
+            atlasState = candidate.atlas,
+        )
+        if (group == "none") return candidate
         val covered = (stack.instances.filter { it.type == RigSourceModifiers.SCAFFOLD }.flatMap { it.targets } +
             stack.appliedCapabilities.filter { it.type == RigSourceModifiers.SCAFFOLD }.flatMap { it.targets }).mapTo(HashSet()) { it.id }
         val targets = built.rig.puppet.drawables.filter { it.mesh != null && it.id.raw !in covered &&
-            built.rig.ownLayerIdByDrawableId[it.id.raw]?.let { layer -> layer !in solidifiedCandidate.layout.referenceLayerIds } == true }
-        if (targets.isEmpty()) return solidifiedCandidate
+            built.rig.ownLayerIdByDrawableId[it.id.raw]?.let { layer -> layer !in candidate.layout.referenceLayerIds } == true }
+        if (targets.isEmpty()) return candidate
         val skin = stack.instances.singleOrNull { it.type == SkeletonSkinModifier.TYPE && it.id !in stack.appliedNodes }
         val next = WorkspaceModifierPlan.plan(built, stack, buildJsonObject {
             put("group", group)
             putJsonArray("targets") { targets.forEach { addJsonObject { put("kind", "mesh"); put("id", it.id.raw) } } }
         }).first
-        return solidifiedCandidate.copy(rigEdits = solidifiedCandidate.rigEdits.copy(modifierStack = (if (skin == null) next else {
+        return candidate.copy(rigEdits = candidate.rigEdits.copy(modifierStack = (if (skin == null) next else {
             val later = next.instances.filterNot { it.id == skin.id }.indexOfFirst {
                 it.type in setOf("geometry.bend", "simulation", "swing", "physics", "motion") || it.type.startsWith("shadow.")
             }
             next.move(skin.id, if (later < 0) next.instances.lastIndex else later)
         }).toJson()).withSkeletonNode())
     }
-
-    private fun seeded(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
-        val pending = (WorkspaceLayoutPreview.pendingIds(document) + document.layout.generation.pendingClassifications.keys) - document.layout.referenceLayerIds
-        // Explicit presets bind the meshes after the authoring journal has replayed. Adopting a
-        // journal-owned raster into the generated base would also replay its original creation.
-        val layers = if (document.rigEdits.modifierStack == null) pending
-            else pending - RigGenerationSource.createdCoverage(document.rigEdits).keys
-        val records = RigMeshSeed.capture(model, layers)
-        return if (records.isEmpty()) document else document.copy(rigEdits = document.rigEdits.copy(
-            authoringJournal = document.rigEdits.authoringJournal + records))
-    }
-
-    private fun SourceArt.without(ids: Set<String>): SourceArt =
-        if (layers.none { it.id.raw in ids }) this else WorkspaceSourceArt(widthPx, heightPx, layers.filter { it.id.raw !in ids }, groups)
 
     /**
      * [document] after the image of generated layer [id] was replaced: the rig keeps its geometry, and the next

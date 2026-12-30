@@ -183,7 +183,7 @@ internal class WorkspaceSwingSessions(private val runtime: WorkspaceRuntime<RigP
         val puppet = before.swingEdits.firstOrNull { it.id == edit.id }?.let { RigIrMapper.fromIr(SwingGenerator.strip(RigIrMapper.toIr(capture.model.rig.puppet), it)) } ?: capture.model.rig.puppet
         val overlay = SwingAuthoring.put(before, puppet, edit)
         val prepared = overlay.swingEdits.single { it.id == edit.id }
-        val wrapped = overlay.authoringJournal.drop(before.authoringJournal.size).fold(puppet, RigAuthoringJournal::apply)
+        val wrapped = puppet
         capture.model.copy(rig = capture.model.rig.copy(puppet = RigIrMapper.fromIr(SwingGenerator.apply(RigIrMapper.toIr(wrapped), listOf(prepared))))) to prepared
     }
 

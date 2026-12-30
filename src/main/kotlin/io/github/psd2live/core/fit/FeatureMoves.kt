@@ -1,6 +1,6 @@
 package io.github.psd2live.core.fit
 
-import io.github.psd2live.document.FeatureHandles
+import io.github.psd2live.document.settings.FeatureHandles
 import io.github.psd2live.algorithms.binding.FeatureInterpolation
 import io.github.psd2live.algorithms.binding.moved as moveEyeHandles
 

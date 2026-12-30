@@ -11,7 +11,7 @@ import kotlin.math.*
  * object (a head turned right made from the head turned left), onto the object on the other side (the right eye from
  * the left), or in place.
  *
- * Like `deform`, it is materialized when compiled ([RigAuthoringJournal.compile]): each mirrored keyform becomes an
+ * Like `deform`, it is materialized when compiled ([io.github.psd2live.core.scene.SceneCommandApplier.compile]): each mirrored keyform becomes an
  * ordinary `set` of the points it computes, so replay never reflects anything again. The reflection is of the
  * object's own deformation, in a frame fixed at rest - the parents at their defaults - since a parent's keyforms are
  * mirrored as its own: every source point's move from rest, taken onto the canvas, is reflected and given to the
@@ -36,14 +36,14 @@ internal object KeyformMirror {
         require((command.keys - setOf("op", "target", "destination", "from", "key", "all_keys", "axis_x", "reflect", "side", "channels")).isEmpty()) {
             "Unexpected mirror field: ${(command.keys - setOf("op", "target", "destination", "from", "key", "all_keys", "axis_x", "reflect", "side", "channels")).first()}"
         }
-        val source = RigAuthoringJournal.target(model, command.text("target"))
+        val source = io.github.psd2live.core.scene.SceneCommandApplier.target(model, command.text("target"))
         val sourceKind = kindName(source.kind)
         requireExists(model, sourceKind, source.id)
         val destinationText = command["destination"]?.jsonPrimitive?.content
         val destination = when (destinationText) {
             null -> source
             "auto" -> requireNotNull(counterpart(model, source)) { "No opposite-side ${sourceKind} found for ${source.id}; name the destination" }
-            else -> RigAuthoringJournal.target(model, destinationText)
+            else -> io.github.psd2live.core.scene.SceneCommandApplier.target(model, destinationText)
         }
         val kind = kindName(destination.kind)
         require(kind == sourceKind) { "Mirror source and destination must be the same kind (got $sourceKind and $kind)" }

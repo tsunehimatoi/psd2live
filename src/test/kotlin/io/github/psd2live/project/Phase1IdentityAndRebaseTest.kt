@@ -15,7 +15,6 @@ import io.github.psd2live.algorithms.swing.SwingKind
 import io.github.psd2live.algorithms.swing.SwingMotion
 import io.github.psd2live.application.WorkspaceDocumentEdits
 import io.github.psd2live.application.WorkspaceDocumentOperation
-import io.github.psd2live.application.WorkspaceDraftRebase
 import io.github.psd2live.application.WorkspaceInitialHair
 import io.github.psd2live.application.WorkspaceInitialPreset
 import io.github.psd2live.application.WorkspaceObjectEdits
@@ -25,6 +24,7 @@ import io.github.psd2live.application.WorkspaceRasterWork
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.RigIdConversion
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.scene.SceneStateMapper
 import io.github.psd2live.core.modifier.BakedWeightInput
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierStack
@@ -84,102 +84,38 @@ class Phase1IdentityAndRebaseTest {
 		val hair2Id = layersByName.getValue("front_hair_2").id.raw
 		val hair3Id = layersByName.getValue("front_hair_3").id.raw
 
-		// 1. splitDrawableIds must be locked immediately alongside meshSeeds.
-		assertEquals(initialDoc.rigEdits.meshSeeds.keys, initialDoc.rigEdits.splitDrawableIds.keys)
-		val hair1Mesh = initialDoc.rigEdits.splitDrawableIds.getValue(hair1Id)
-		val hair2Mesh = initialDoc.rigEdits.splitDrawableIds.getValue(hair2Id)
-		val hair3Mesh = initialDoc.rigEdits.splitDrawableIds.getValue(hair3Id)
+		// 1. Solidified SceneState pins stable ArtMeshNode IDs per source layer.
+		val solidified = initialDoc.withIngestedAssets().withScene(
+			SceneStateMapper.fromRig(initialModel.rig, initialDoc.source, initialDoc.withIngestedAssets().assets, initialModel.atlas)
+		).copy(rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()))
+		val hair1Mesh = solidified.scene.meshes.single { it.layerId == hair1Id }.id
+		val hair2Mesh = solidified.scene.meshes.single { it.layerId == hair2Id }.id
+		val hair3Mesh = solidified.scene.meshes.single { it.layerId == hair3Id }.id
 		assertNotEquals(hair1Mesh, hair2Mesh)
 		assertNotEquals(hair2Mesh, hair3Mesh)
 
-		// 2. Even if splitDrawableIds were cleared (simulating a Phase-0 archive), deleting front_hair
-		// must NOT renumber front_hair_2 or front_hair_3.
-		val unpinnedDoc = initialDoc.copy(rigEdits = initialDoc.rigEdits.copy(splitDrawableIds = emptyMap()))
-		val pipeline = PSD2LivePipeline()
-		val previewBuilder = WorkspacePreviewBuilder()
+		// 2. Deleting front_hair must NOT renumber front_hair_2 or front_hair_3 in SceneState.
 		val afterDelete = WorkspaceDocumentEdits.apply(
 			WorkspaceDocumentOperation("layer_delete", buildJsonObject { put("layer_id", hair1Id) }),
-			unpinnedDoc,
+			solidified,
 			initialModel,
-		).let { previewBuilder.normalizeMeshEdits(it, initialModel) }
-		val rebuiltAfterDelete = pipeline.buildPreview(afterDelete.source, afterDelete.config())
-
+		)
+		val rebuiltAfterDelete = WorkspacePreviewBuilder().build(afterDelete)
+		assertEquals(hair2Mesh, afterDelete.scene.meshes.single { it.layerId == hair2Id }.id)
+		assertEquals(hair3Mesh, afterDelete.scene.meshes.single { it.layerId == hair3Id }.id)
+		assertNull(afterDelete.scene.meshes.firstOrNull { it.layerId == hair1Id })
 		assertEquals(hair2Mesh, rebuiltAfterDelete.rig.ownLayerIdByDrawableId.entries.single { it.value == hair2Id }.key)
 		assertEquals(hair3Mesh, rebuiltAfterDelete.rig.ownLayerIdByDrawableId.entries.single { it.value == hair3Id }.key)
-		assertFalse(hair1Id in afterDelete.rigEdits.meshSeeds)
 
-		// 3. Reclassifying front_hair_2 to HEADWEAR and rebuilding must also keep hair2Mesh and hair3Mesh intact.
+		// 3. Reclassifying front_hair_2 to HEADWEAR and rebuilding keeps hair2Mesh and hair3Mesh intact.
 		val reclassified = afterDelete.copy(
 			layerOverrides = afterDelete.layerOverrides + (hair2Id to LayerClassificationOverride(
 				LayerType.PRESET, SemanticTag.HEADWEAR, Side.NONE, "", 0
 			))
-		).let { previewBuilder.normalizeMeshEdits(it, rebuiltAfterDelete) }
-		val rebuiltAfterRetag = pipeline.buildPreview(reclassified.source, reclassified.config())
+		)
+		val rebuiltAfterRetag = WorkspacePreviewBuilder().build(reclassified)
 		assertEquals(hair2Mesh, rebuiltAfterRetag.rig.ownLayerIdByDrawableId.entries.single { it.value == hair2Id }.key)
 		assertEquals(hair3Mesh, rebuiltAfterRetag.rig.ownLayerIdByDrawableId.entries.single { it.value == hair3Id }.key)
-	}
-
-	@Test
-	fun fineGrainedDraftRebaseMergesOverlaySubfieldsAndRejectsRewrittenTargetJournal() {
-		val firstMesh = "ArtMeshFirst"
-		val firstLayer = "layer_a"
-		val secondLayer = "layer_b"
-		val base = WorkspaceDocument(
-			source = WorkspaceSourceArt(16, 16, emptyList(), emptyList()),
-			layerVisibility = emptyMap(),
-			deletedLayerIds = emptySet(),
-			layerOverrides = emptyMap(),
-			parentOverrides = emptyMap(),
-			rigEdits = RigEditOverlay(
-				authoringJournal = listOf(buildJsonObject { put("command", "base") }),
-			),
-		)
-
-		// Draft edits touchPolicies, colliders, deletedLayerIds, and appends "draft" to journal.
-		val draft = base.copy(
-			deletedLayerIds = setOf(firstLayer),
-			rigEdits = base.rigEdits.copy(
-				authoringJournal = base.rigEdits.authoringJournal + buildJsonObject { put("command", "draft") },
-				touchPolicies = mapOf(firstMesh to TouchPolicy.OCCLUDER),
-				colliders = listOf(RigCollider(id = "col_head", meshId = firstMesh, radiusA = 12f)),
-			),
-		)
-		// Commit edits physicsEdits, deletedLayerIds (different layer), and appends "agent" to journal.
-		val physics = PhysicsGenerator.presetRules(
-			PhysicsGenerator.Presets(true, false, false),
-			setOf("ParamAngleX", "ParamAngleZ", "ParamHairFront"),
-		).first().copy(id = "phys_hair")
-		val next = base.copy(
-			deletedLayerIds = setOf(secondLayer),
-			rigEdits = base.rigEdits.copy(
-				authoringJournal = base.rigEdits.authoringJournal + buildJsonObject { put("command", "agent") },
-				physicsEdits = listOf(physics),
-			),
-		)
-
-		val merged = WorkspaceDraftRebase.rebase(base, draft, next)
-		assertTrue(merged.clean, "Disjoint RigEditOverlay and deletedLayerIds edits must merge cleanly: ${merged.conflicts}")
-		assertEquals(setOf(secondLayer, firstLayer), merged.document.deletedLayerIds)
-		assertEquals(mapOf(firstMesh to TouchPolicy.OCCLUDER), merged.document.rigEdits.touchPolicies)
-		assertEquals(listOf("col_head"), merged.document.rigEdits.colliders.map { it.id })
-		assertEquals(listOf("phys_hair"), merged.document.rigEdits.physicsEdits.map { it.id })
-		assertEquals(
-			listOf("base", "agent", "draft"),
-			merged.document.rigEdits.authoringJournal.map { it.getValue("command").jsonPrimitive.content },
-		)
-
-		// If the committed document rewrote authoringJournal (e.g., checkpoint/reset), draft's journal append must NOT
-		// silently concatenate onto the rewritten journal, while non-conflicting overlay subfields still carry over!
-		val nextRewrittenJournal = next.copy(
-			rigEdits = next.rigEdits.copy(authoringJournal = listOf(buildJsonObject { put("command", "checkpoint") }))
-		)
-		val partial = WorkspaceDraftRebase.rebase(base, draft, nextRewrittenJournal)
-		assertEquals(listOf("rigEdits"), partial.conflicts)
-		assertEquals(
-			listOf("checkpoint"),
-			partial.document.rigEdits.authoringJournal.map { it.getValue("command").jsonPrimitive.content },
-		)
-		assertEquals(mapOf(firstMesh to TouchPolicy.OCCLUDER), partial.document.rigEdits.touchPolicies)
 	}
 
 	@Test
@@ -239,15 +175,6 @@ class Phase1IdentityAndRebaseTest {
 		val richDoc = doc.copy(
 			parentOverrides = mapOf(doc.source.layers.first().id.raw to oldDeformer),
 			rigEdits = doc.rigEdits.copy(
-				parameterEdits = listOf(RigParameterEdit(oldParam, "Drive", -30f, 30f, 0f)),
-				keyformSetEdits = listOf(
-					RigKeyformSetEdit(
-						target = RigTargetRef(RigTargetKind.ART_MESH, oldMesh),
-						coordinate = mapOf(oldParam to 10f),
-						channels = RigKeyformChannelsEdit(opacity = 0.8f),
-					)
-				),
-				warpEdits = listOf(RigWarpEdit("WarpChild1", "Child", oldDeformer, listOf(oldMesh))),
 				swingEdits = listOf(
 					RigSwingEdit(
 						id = "sw1",
@@ -286,11 +213,6 @@ class Phase1IdentityAndRebaseTest {
 
 		assertEquals(newDeformer, converted.parentOverrides.values.single())
 		val ov = converted.rigEdits
-		assertEquals(listOf(newParam), ov.parameterEdits.map { it.id })
-		assertEquals(newMesh, ov.keyformSetEdits.single().target.id)
-		assertEquals(setOf(newParam), ov.keyformSetEdits.single().coordinate.keys)
-		assertEquals(newDeformer, ov.warpEdits.single().parentId)
-		assertEquals(listOf(newMesh), ov.warpEdits.single().meshIds)
 		assertEquals(listOf(newDeformer), ov.swingEdits.single().targets)
 		assertEquals(listOf(newParam), ov.swingEdits.single().parameterIds)
 		assertEquals(listOf(newMesh), ov.hitAreas.single().meshes)

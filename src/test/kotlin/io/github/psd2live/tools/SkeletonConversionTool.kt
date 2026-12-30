@@ -6,7 +6,7 @@ import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.application.WorkspaceModifierConversionMismatch
 import io.github.psd2live.core.*
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.scenario.Studio
 import io.github.psd2live.scenario.req
 import org.junit.jupiter.api.io.TempDir
@@ -26,7 +26,7 @@ class SkeletonConversionTool {
         val mesh = mode == "mesh"
         val upgrade = mode == "upgrade"
         val plain = PSD2LivePipeline().buildPreview(sample.path, PipelineConfig(
-            meshOnly = mesh, recipe = if (legacy) io.github.psd2live.document.RigRecipe.Legacy else PipelineConfig().recipe))
+            meshOnly = mesh, recipe = if (legacy) io.github.psd2live.document.settings.RigRecipe.Legacy else PipelineConfig().recipe))
         val automatic = SkeletonAutoBuilder.build(plain.analysis, plain.rig)
         val tail = System.getenv("PSD2LIVE_TEST_TAIL") == "1"
         val baseSpec = if (!tail) automatic else {
@@ -50,9 +50,9 @@ class SkeletonConversionTool {
         val custom = MotionClip("custom-arm", "Custom arm", curves = listOf(MotionCurve(owner.parameterId,
             listOf(MotionKey(0f, 0f), MotionKey(1f, 12f)))))
         val config = plain.config
-        val doc = WorkspaceDocument(plain.analysis.source, config.layerVisibility, config.deletedLayerIds,
+        val doc = WorkspaceDocument(plain.analysis.source, config.layerVisibility,
             config.layerOverrides, config.parentOverrides, config.rigEdits.copy(skeleton = spec, motionClips = if (mesh) emptyList() else listOf(custom)),
-            io.github.psd2live.project.AtlasArrangementCodec.with(WorkspaceSettingsCodec.encode(config), AtlasLayout.frozen(plain.atlas)))
+            WorkspaceSettingsCodec.encode(config)).withIngestedAssets()
         Studio.run(temp, doc, emptySet()) {
             if (mesh) {
                 val target = puppet.drawables.first { it.mesh != null && it.id.raw.contains("Hair") }

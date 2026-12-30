@@ -330,7 +330,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 						io.github.psd2live.util.P2lEnv.isProjectFileName(name) -> viewModel.openProject(path)
 						name.endsWith(".psd", ignoreCase = true) -> viewModel.openPsdGuide(path)
 						name.endsWith(".cmo3", ignoreCase = true) -> viewModel.withSavedChanges {
-							viewModel.importCmo3(path, io.github.psd2live.core.Cmo3ImportMode.NEW)
+							viewModel.importCmo3(path, io.github.psd2live.core.import.Cmo3ImportMode.NEW)
 						}
 						else -> viewModel.withSavedChanges {
 							viewModel.setInputPath(selected)
@@ -342,12 +342,12 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		}
 		val onNewCmo3Action: () -> Unit = {
 			if (!isBusy) NativeFilePicker.chooseCmo3File(window, state.inputPath)?.let {
-				viewModel.withSavedChanges { viewModel.importCmo3(Path.of(it), io.github.psd2live.core.Cmo3ImportMode.NEW) }
+				viewModel.withSavedChanges { viewModel.importCmo3(Path.of(it), io.github.psd2live.core.import.Cmo3ImportMode.NEW) }
 			}
 		}
 		val onReplaceCmo3Action: () -> Unit = {
 			NativeFilePicker.chooseCmo3File(window, state.inputPath)?.let {
-				viewModel.importCmo3(Path.of(it), io.github.psd2live.core.Cmo3ImportMode.REPLACE)
+				viewModel.importCmo3(Path.of(it), io.github.psd2live.core.import.Cmo3ImportMode.REPLACE)
 			}
 		}
         val onReanalyzeAction = {
@@ -486,10 +486,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 					if (hasInput && !isBusy) { viewModel.openExportPsdDialog(); true } else false
 				ShortcutAction.UNDO -> {
 					val ed = viewModel.canvasEditor
-					// An open atlas edit session steps back first, as a paint session does.
-					if (state.textureWorkspace.sessionUndo.isNotEmpty()) {
-						viewModel.undoTextureSession()
-					} else if (ed.hierarchyMode == EditHierarchyMode.PAINT && ed.canUndoPaint()) {
+					if (ed.hierarchyMode == EditHierarchyMode.PAINT && ed.canUndoPaint()) {
 						ed.undoPaint()
 					} else {
 						viewModel.undoHistory()
@@ -498,9 +495,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 				}
 				ShortcutAction.REDO -> {
 					val ed = viewModel.canvasEditor
-					if (state.textureWorkspace.sessionRedo.isNotEmpty()) {
-						viewModel.redoTextureSession()
-					} else if (ed.hierarchyMode == EditHierarchyMode.PAINT && ed.canRedoPaint()) {
+					if (ed.hierarchyMode == EditHierarchyMode.PAINT && ed.canRedoPaint()) {
 						ed.redoPaint()
 					} else {
 						viewModel.redoHistory()
@@ -905,47 +900,53 @@ private fun FrameWindowScope.PSD2LiveAppContent(
         state.svgOrderRequest?.let { request ->
             androidx.compose.runtime.key(state.projectOpenGeneration, request) {
                 val layer = state.previewModel?.analysis?.source?.layers?.firstOrNull { it.id.raw == request.layerId }
-                val item = (request.materialId ?: state.layout.layerMaterials[request.layerId])?.let(state.layout.materials::item)
-                val original = item?.hdOriginal ?: layer?.raster?.takeIf { item?.svg == null }
+                val item = request.materialId?.let(state.assets::asset) ?: state.assetOfLayer(request.layerId)
+                val original by androidx.compose.runtime.produceState<io.github.psd2live.document.art.LayerRaster?>(
+                    null, item?.id, item?.hdOriginal, layer,
+                ) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        item?.hdOriginal?.decodeRaster() ?: layer?.raster?.takeIf { item?.svg == null }
+                    }
+                }
                 io.github.psd2live.ui.components.SvgPaintOrderDialog(layer?.name ?: item?.name.orEmpty(),
                     request.layerId?.let { state.layout.hdCandidates[it]?.svg } ?: item?.svg,
-                    original, layer?.canvasRect() ?: item?.placement, state.layout.drawingKit) { viewModel.showSvgOrder() }
+                    original, layer?.canvasRect() ?: item?.defaultPlacement, state.layout.drawingKit) { viewModel.showSvgOrder() }
             }
         }
-		val resolutionMaterial = state.svgResolutionMaterialId?.let(state.layout.materials::item)
+		val resolutionMaterial = state.svgResolutionMaterialId?.let(state.assets::asset)
 		state.hdComparisonLayerId?.takeIf { it in state.layout.hdCandidates }?.let { id ->
 			val pose = if (state.activeCanvas.mode == io.github.psd2live.ui.state.CanvasMode.PREVIEW) {
 				viewModel.livePose.value.ifEmpty { state.previewParameterValues }
 			} else state.parameterValues
-			io.github.psd2live.ui.components.HdComparisonDialog(id, pose, state.layout.layerMaterials[id]?.let(state.layout.materials::item)?.hdOriginal == null, viewModel)
+			io.github.psd2live.ui.components.HdComparisonDialog(id, pose, state.assetOfLayer(id)?.hdOriginal == null, viewModel)
 		}
-		if (resolutionMaterial != null && state.layout.canSetResolution(resolutionMaterial)) {
-			val approxDensity = resolutionMaterial.placement?.takeIf { it.width > 0 }?.let {
-				resolutionMaterial.raster.width.toFloat() / it.width
+		if (resolutionMaterial != null && state.canSetResolution(resolutionMaterial)) {
+			val approxDensity = resolutionMaterial.defaultPlacement?.takeIf { it.width > 0 }?.let {
+				resolutionMaterial.width.toFloat() / it.width
 			}
 			io.github.psd2live.ui.components.SvgResolutionDialog(
 				itemName = resolutionMaterial.name,
-				currentWidth = resolutionMaterial.raster.width,
-				currentHeight = resolutionMaterial.raster.height,
+				currentWidth = resolutionMaterial.width,
+				currentHeight = resolutionMaterial.height,
 				currentDensity = approxDensity,
 				onDismiss = { viewModel.dismissSvgResolution() },
 				onApplyDensity = { density ->
 					viewModel.dismissSvgResolution()
-					viewModel.setMaterialDensity(resolutionMaterial.id, density)
+					viewModel.setMaterialDensity(resolutionMaterial.id.raw, density)
 				},
 				onApplySize = { width, height ->
 					viewModel.dismissSvgResolution()
-					viewModel.setMaterialResolution(resolutionMaterial.id, width, height)
+					viewModel.setMaterialResolution(resolutionMaterial.id.raw, width, height)
 				},
 			)
 		}
 
 		val splitRequest = state.svgSplitRequest
-		val splitMaterial = splitRequest?.materialId?.let(state.layout.materials::item)
+		val splitMaterial = splitRequest?.materialId?.let(state.assets::asset)
 		val splitSvg = splitMaterial?.svg
-		if (splitRequest != null && splitMaterial != null && splitMaterial.kind == io.github.psd2live.project.MaterialKind.VECTOR && splitSvg != null) {
-			val defaultDensity = splitMaterial.placement?.takeIf { it.width > 0 }?.let {
-				(splitMaterial.raster.width.toFloat() / it.width).coerceIn(
+		if (splitRequest != null && splitMaterial != null && splitMaterial.kind == io.github.psd2live.document.asset.AssetKind.VECTOR && splitSvg != null) {
+			val defaultDensity = splitMaterial.defaultPlacement?.takeIf { it.width > 0 }?.let {
+				(splitMaterial.width.toFloat() / it.width).coerceIn(
 					io.github.psd2live.application.WorkspaceDrawingEdits.MIN_DENSITY,
 					io.github.psd2live.application.WorkspaceDrawingEdits.MAX_DENSITY,
 				)
@@ -958,7 +959,7 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 				onConfirm = { groups, density, placeLayers ->
 					viewModel.dismissSvgSplit()
 					viewModel.splitSvgMaterial(
-						id = if (splitRequest.layerId == null) splitMaterial.id else null,
+						id = if (splitRequest.layerId == null) splitMaterial.id.raw else null,
 						layerId = splitRequest.layerId,
 						groups = groups,
 						density = density,

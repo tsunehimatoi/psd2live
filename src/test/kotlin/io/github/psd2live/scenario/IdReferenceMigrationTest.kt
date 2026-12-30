@@ -4,7 +4,6 @@ import io.github.psd2live.application.WorkspaceInitialModifiers
 import io.github.psd2live.application.WorkspaceSourceImporter
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigGeometryTools
-import io.github.psd2live.core.RigObjectPaste
 import io.github.psd2live.core.modifier.ModifierStatus
 import io.github.psd2live.project.ReferencePins
 import io.github.psd2live.ui.EditHierarchyMode
@@ -42,9 +41,9 @@ class IdReferenceMigrationTest {
     private fun Studio.scaffold() = now.model.modifierEvaluation!!.entries.single { it.instance.type == "rig.scaffold" }
 
     private fun Studio.pasteFace(): String {
+        val before = puppet.drawables.mapTo(HashSet()) { it.id.raw }
         edit("paste the face", "object_paste", req("sources" to listOf("mesh:${mesh("face")}")))
-        return now.document.rigEdits.authoringJournal.filter { it["op"]?.jsonPrimitive?.content == RigObjectPaste.OP }
-            .flatMap(RigObjectPaste::copies).single().newId
+        return puppet.drawables.map { it.id.raw }.single { it !in before }
     }
 
     @Test fun liveModifierBindingsSurviveRenamePolygonSplitAndHandEditedDepthSplit() = Studio.run(temp, checks = setOf(Studio.Check.REPLAY)) {

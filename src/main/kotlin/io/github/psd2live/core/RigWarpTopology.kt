@@ -18,7 +18,7 @@ internal object RigWarpTopology {
     fun fingerprint(warp: Deformer.Warp): String {
         val data = buildJsonObject {
             put("rows", warp.rows); put("columns", warp.columns); put("quad", warp.isQuadTransform)
-            put("geometry", warp.geometryGrid?.let { RasterMeshCreation.grid(it) { f -> floats(f.controlPoints) } } ?: JsonNull)
+            put("geometry", warp.geometryGrid?.let { encodeGrid(it) { f -> floats(f.controlPoints) } } ?: JsonNull)
             put("blends", JsonArray(warp.blendShapes.map { b -> buildJsonObject {
                 put("parameter", b.parameterId.raw); put("keys", floats(b.keys)); put("neutral", b.neutralIndex)
                 put("forms", JsonArray(b.forms.map { it?.let { f -> floats(f.controlPoints) } ?: JsonNull }))
@@ -95,6 +95,14 @@ internal object RigWarpTopology {
         if (rows == warp.rows && columns == warp.columns && grid == warp.geometryGrid && bindings == warp.blendShapes) return model
         val replacement = warp.copy(rows = rows, columns = columns, geometryGrid = grid, blendShapes = bindings)
         return model.copy(deformers = model.deformers.map { if (it.id == warp.id) replacement else it })
+    }
+
+    private fun <T> encodeGrid(grid: KeyformGrid<T>, encode: (T) -> JsonElement): JsonObject = buildJsonObject {
+        put("axes", JsonArray(grid.axes.map { axis -> buildJsonObject { put("parameter", axis.parameterId.raw); put("keys", floats(axis.keys)) } }))
+        put("cells", JsonArray(grid.cells.map { cell -> buildJsonObject {
+            put("coordinate", JsonArray(cell.coordinate.map(::JsonPrimitive)))
+            put("form", encode(cell.form))
+        } }))
     }
 
     internal fun floats(points: FloatArray) = JsonArray(points.map(::JsonPrimitive))

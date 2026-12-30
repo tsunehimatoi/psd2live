@@ -1,6 +1,6 @@
 package io.github.psd2live.tools
 
-import io.github.psd2live.document.MotionPresetSettings
+import io.github.psd2live.document.settings.MotionPresetSettings
 import io.github.psd2live.core.MotionPresets
 import io.github.psd2live.core.PreviewAnimationClock
 import io.github.psd2live.document.RigEditOverlay

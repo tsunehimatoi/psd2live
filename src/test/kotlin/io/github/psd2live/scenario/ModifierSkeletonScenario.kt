@@ -9,7 +9,7 @@ import io.github.psd2live.core.RigGeometryTools
 import io.github.psd2live.document.SkeletonBone
 import io.github.psd2live.core.SkeletonMount
 import io.github.psd2live.document.SkeletonSpec
-import io.github.psd2live.core.VertexGroupJournal
+import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.algorithms.simulation.SimCollider
 import io.github.psd2live.algorithms.simulation.SimKind
@@ -100,7 +100,7 @@ class ModifierSkeletonScenario {
             listOf(arm), inputs = listOf(PhysicsInput("ParamArmRA")),
             colliders = listOf(SimCollider(other, 0, 1, 2f)))
         val config = JsonObject(cloth.toJson() + ("automatic_weights" to JsonArray(
-            listOf(VertexGroupJournal.encode(pin)))))
+            listOf(SceneCommandApplier.encodeVertexGroup(pin)))))
         edit("simulate the bound sleeve", "modifier_add", req("type" to "simulation", "version" to 1, "id" to "sleeve-cloth",
             "targets" to listOf(req("kind" to "mesh", "id" to arm)), "config" to config))
         edit("project a sleeve shadow", "shadow_put", req("kind" to "cast", "name" to "Sleeve cast",

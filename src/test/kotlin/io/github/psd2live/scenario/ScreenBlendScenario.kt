@@ -23,14 +23,15 @@ class ScreenBlendScenario {
 	@TempDir lateinit var temp: Path
 
 	private fun screened() = Characters.head(physics = false).let { document ->
-		val source = document.source as WorkspaceSourceArt
-		document.copy(source = source.copy(layers = source.layers.map { layer ->
+		val layers = document.source.layers.map { layer ->
 			when (layer.id.raw) {
-				"face" -> (layer as WorkspaceSourceLayer).copy(blend = LayerBlend.Screen)
-				"hair" -> (layer as WorkspaceSourceLayer).copy(blend = LayerBlend.Add)
-				else -> layer
+				"face" -> WorkspaceSourceLayer.of(layer).copy(blend = LayerBlend.Screen)
+				"hair" -> WorkspaceSourceLayer.of(layer).copy(blend = LayerBlend.Add)
+				else -> WorkspaceSourceLayer.of(layer)
 			}
-		}))
+		}
+		document.copy(source = WorkspaceSourceArt(document.source.widthPx, document.source.heightPx, layers, document.source.groups))
+			.withIngestedAssets()
 	}
 
 	@Test fun aScreenLayerStaysScreenFromThePsdToTheExport() = Studio.run(temp, screened()) {

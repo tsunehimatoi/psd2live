@@ -2,11 +2,14 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.StableIds
 import io.github.psd2live.document.LayerCanvasRect
-import io.github.psd2live.project.MaterialItem
-import io.github.psd2live.project.MaterialKind
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.asset.AssetId
+import io.github.psd2live.document.asset.AssetKind
+import io.github.psd2live.document.asset.AssetOrigin
+import io.github.psd2live.document.asset.DirectRasterPixelData
+import io.github.psd2live.document.asset.ImageAsset
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.*
-import io.github.psd2live.document.art.LayerRaster
 import kotlin.math.abs
 import kotlin.math.cbrt
 import kotlin.math.ceil
@@ -62,34 +65,34 @@ internal object WorkspaceMaterialPeel {
 
     /** Item [id] placed at [rect], or where item [from] sits (scaled to its own pixels by the rectangle), or nowhere. */
     fun placement(document: WorkspaceDocument, id: String, rect: LayerCanvasRect?, from: String?, clear: Boolean): WorkspaceDocument {
-        val library = document.layout.materials
-        val item = library.item(id) ?: throw IllegalArgumentException("Material item not found: $id")
+        val pool = document.assets
+        val item = pool.asset(id) ?: throw IllegalArgumentException("Material item not found: $id")
         require(listOf(rect != null, from != null, clear).count { it } == 1) { "Give canvas_rect, from, or canvas_rect null to clear" }
         val canvasW = document.source.widthPx; val canvasH = document.source.heightPx
         val place = when {
             clear -> null
             rect != null -> rect
             else -> {
-                val other = library.item(from!!) ?: throw IllegalArgumentException("Material item not found: $from")
-                requireNotNull(other.placement?.takeIf { other.placementWidth == canvasW && other.placementHeight == canvasH }) {
+                val other = pool.asset(from!!) ?: throw IllegalArgumentException("Material item not found: $from")
+                requireNotNull(other.defaultPlacement?.takeIf { other.placementWidth == canvasW && other.placementHeight == canvasH }) {
                     "$from has no place on this canvas" }
             }
         }
         place?.let { require(it.width > 0f && it.height > 0f && listOf(it.left, it.top, it.width, it.height).all(Float::isFinite)) { "canvas_rect needs a finite positive size" } }
-        val next = item.copy(placement = place, placementWidth = if (place != null) canvasW else 0, placementHeight = if (place != null) canvasH else 0)
+        val next = item.copy(defaultPlacement = place, placementWidth = if (place != null) canvasW else 0, placementHeight = if (place != null) canvasH else 0)
         if (next == item) return document
-        return document.copy(layout = document.layout.copy(materials = library.copy(items = library.items.map { if (it.id == id) next else it })))
+        return document.withAssets(pool.putAsset(next))
     }
 
     private fun peel(document: WorkspaceDocument, request: JsonObject, work: WorkspaceRasterWork): WorkspaceDocument {
-        val library = document.layout.materials
+        val pool = document.assets
         fun item(key: String) = request[key]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content?.let { id ->
-            library.item(id) ?: throw IllegalArgumentException("Material item not found: $id") }
+            pool.asset(id) ?: throw IllegalArgumentException("Material item not found: $id") }
         val source = requireNotNull(item("id"))
         val revealed = requireNotNull(item("revealed"))
         val region = item("region")
-        for (other in listOfNotNull(revealed, region)) require(other.raster.width == source.raster.width && other.raster.height == source.raster.height) {
-            "${other.id} is ${other.raster.width}x${other.raster.height}; it must be the size of ${source.id} (${source.raster.width}x${source.raster.height})" }
+        for (other in listOfNotNull(revealed, region)) require(other.width == source.width && other.height == source.height) {
+            "${other.id.raw} is ${other.width}x${other.height}; it must be the size of ${source.id.raw} (${source.width}x${source.height})" }
         val threshold = request["threshold"]?.jsonArray?.map { it.jsonPrimitive.float }
         val options = Options(low = threshold?.get(0) ?: 8f, high = threshold?.get(1) ?: 30f,
             grow = request["grow"]?.jsonPrimitive?.int ?: 0, core = request["core"]?.jsonPrimitive?.int ?: 0,
@@ -98,20 +101,30 @@ internal object WorkspaceMaterialPeel {
             keep = request["keep"]?.jsonArray?.map { point -> point.jsonArray.let { it[0].jsonPrimitive.int to it[1].jsonPrimitive.int } }.orEmpty(),
             compareScale = request["compare_scale"]?.jsonPrimitive?.int ?: 1)
         val result = peel(source.raster, revealed.raster, region?.raster, options, work::checkpoint)
-        require(result.coverage > 0f) { "${source.id} and ${revealed.id} do not differ above the threshold${if (region != null) " inside the region" else ""}; nothing to peel" }
-        val ids = library.folders.mapTo(HashSet()) { it.id } + library.items.map { it.id }
+        require(result.coverage > 0f) { "${source.id.raw} and ${revealed.id.raw} do not differ above the threshold${if (region != null) " inside the region" else ""}; nothing to peel" }
+        val ids = pool.folders.mapTo(HashSet()) { it.id } + pool.assets.map { it.id.raw }
         fun fresh(key: String, suffix: String): String = request[key]?.jsonPrimitive?.content?.also {
             require(it !in ids && it.matches(Regex("[A-Za-z0-9_.:-]{1,64}"))) { "$key is taken or invalid: $it" }
-        } ?: StableIds.fresh(StableIds.stem("mat_", source.id, revealed.id, region?.id, suffix)) { it in ids }
+        } ?: StableIds.fresh(StableIds.stem("mat_", source.id.raw, revealed.id.raw, region?.id?.raw, suffix)) { it in ids }
         val partId = fresh("part_id", "part")
         val baseId = fresh("base_id", "base").also { require(it != partId) { "part_id and base_id must differ" } }
         val name = request["name"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() } ?: source.name
-        fun derived(id: String, itemName: String, raster: LayerRaster, tags: Set<String>) = MaterialItem(id, itemName.take(128), source.folderId,
-            MaterialKind.BITMAP, raster, source.placement, tags = tags, origin = "peel:${source.id}-${revealed.id}",
-            placementWidth = source.placementWidth, placementHeight = source.placementHeight)
+        fun derived(id: String, itemName: String, raster: LayerRaster, tags: Set<String>) = ImageAsset(
+            id = AssetId(id),
+            name = itemName.take(128),
+            folderId = source.folderId,
+            kind = AssetKind.BITMAP,
+            origin = AssetOrigin.USER_IMPORT,
+            pixels = DirectRasterPixelData(raster),
+            defaultPlacement = source.defaultPlacement,
+            placementWidth = source.placementWidth,
+            placementHeight = source.placementHeight,
+            tags = tags,
+            sourceUri = "peel:${source.id.raw}-${revealed.id.raw}",
+        )
         val part = derived(partId, name, result.part, emptySet())
         val base = derived(baseId, "${source.name} under $name", result.base, source.tags)
-        return document.copy(layout = document.layout.copy(materials = library.copy(items = library.items + part + base)))
+        return document.withAssets(pool.putAsset(part).putAsset(base))
     }
 
     /**

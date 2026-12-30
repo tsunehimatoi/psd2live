@@ -1,6 +1,7 @@
 package io.github.psd2live.project
 
 import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.document.RigHitArea
 import io.github.psd2live.document.art.LayerBlend
 import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerId
@@ -47,14 +48,13 @@ class WorkspaceRevisionsStripTest {
 		return WorkspaceDocument(
 			source = source,
 			layerVisibility = emptyMap(),
-			deletedLayerIds = emptySet(),
 			layerOverrides = emptyMap(),
 			parentOverrides = emptyMap(),
 			rigEdits = rigEdits,
 			settings = settings,
 			meshOverrides = emptyMap(),
 			layout = WorkspaceLayout.Empty,
-		)
+		).withIngestedAssets()
 	}
 
 	@Test
@@ -62,14 +62,14 @@ class WorkspaceRevisionsStripTest {
 		val docA = simpleDoc(
 			rigEdits = RigEditOverlay(
 				touchPolicies = linkedMapOf("meshB" to 2, "meshA" to 1),
-				deletedParameterIds = linkedSetOf("ParamB", "ParamA"),
+				disabledPhysicsIds = linkedSetOf("PhysB", "PhysA"),
 			),
 			settings = JsonObject(linkedMapOf("z" to JsonPrimitive(1), "a" to JsonPrimitive(-0.0))),
 		)
 		val docB = simpleDoc(
 			rigEdits = RigEditOverlay(
 				touchPolicies = linkedMapOf("meshA" to 1, "meshB" to 2),
-				deletedParameterIds = linkedSetOf("ParamA", "ParamB"),
+				disabledPhysicsIds = linkedSetOf("PhysA", "PhysB"),
 			),
 			settings = JsonObject(linkedMapOf("a" to JsonPrimitive(+0.0), "z" to JsonPrimitive(1))),
 		)
@@ -78,16 +78,16 @@ class WorkspaceRevisionsStripTest {
 	}
 
 	@Test
-	fun canonicalRevisionIncrementalJournalChainMatchesReferenceAndDistinguishesFieldSpoofing() {
+	fun canonicalRevisionOverlayMutationsMatchReferenceAndDistinguishFieldSpoofing() {
 		val base = simpleDoc(
 			rigEdits = RigEditOverlay(
-				importedCmo3 = "RigEditOverlay(pose=null, touchPolicies={meshA=1}, authoringJournal=[])",
-				authoringJournal = listOf(buildJsonObject { put("op", JsonPrimitive("step1")) }),
+				hitAreas = listOf(RigHitArea("HitA", "RigEditOverlay(pose=null, touchPolicies={meshA=1})", listOf("layer-1"))),
+				touchPolicies = mapOf("meshA" to 1),
 			)
 		)
 		val step2 = base.copy(
 			rigEdits = base.rigEdits.copy(
-				authoringJournal = base.rigEdits.authoringJournal + buildJsonObject { put("op", JsonPrimitive("step2")) }
+				hitAreas = base.rigEdits.hitAreas + RigHitArea("HitB", "Step 2", listOf("layer-1")),
 			)
 		)
 		assertEquals(WorkspaceRevisions.reference(base), WorkspaceRevisions.of(base))
@@ -97,7 +97,7 @@ class WorkspaceRevisionsStripTest {
 
 	@Test
 	fun revisionOfMatchesReferenceAndStoreRoundTripsStraightAlphaLosslessly() {
-		val doc = simpleDoc(rigEdits = RigEditOverlay(importedCmo3 = "BASE64PAYLOAD"))
+		val doc = simpleDoc(rigEdits = RigEditOverlay(hitAreas = listOf(RigHitArea("HitA", "Head", listOf("layer-1")))))
 		val rgba = doc.source.layers.single().raster.rgba
 		assertEquals(WorkspaceRevisions.reference(doc), WorkspaceRevisions.of(doc))
 
@@ -119,7 +119,7 @@ class WorkspaceRevisionsStripTest {
 					),
 					archive,
 				)
-				val opened = ProjectRepository().open(archive)
+				val opened = ProjectRepository().open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY)
 				try {
 					val loaded = opened.history.head().snapshot
 					assertEquals(rev, WorkspaceRevisions.of(loaded))
@@ -135,11 +135,11 @@ class WorkspaceRevisionsStripTest {
 	}
 
 	@Test
-	fun parallelMeshSeedsCanonicalEncodingMatchesReferenceAndIsOrderInvariant() {
-		val seedsA = linkedMapOf<String, JsonObject>()
-		val seedsB = linkedMapOf<String, JsonObject>()
+	fun motionSourcesCanonicalEncodingMatchesReferenceAndIsOrderInvariant() {
+		val sourcesA = linkedMapOf<String, JsonObject>()
+		val sourcesB = linkedMapOf<String, JsonObject>()
 		val entries = (0 until 12).map { i ->
-			"layer_$i" to buildJsonObject {
+			"clip_$i" to buildJsonObject {
 				put("id", JsonPrimitive("ArtMesh_$i"))
 				put("name", JsonPrimitive("图层_$i"))
 				put("fixed_topology", JsonPrimitive(i % 2 == 0))
@@ -148,16 +148,16 @@ class WorkspaceRevisionsStripTest {
 				put("negZero", JsonPrimitive(-0.0))
 			}
 		}
-		for ((k, v) in entries) seedsA[k] = v
-		for ((k, v) in entries.asReversed()) seedsB[k] = v
+		for ((k, v) in entries) sourcesA[k] = v
+		for ((k, v) in entries.asReversed()) sourcesB[k] = v
 
-		val docA = simpleDoc(rigEdits = RigEditOverlay(meshSeeds = seedsA))
-		val docB = simpleDoc(rigEdits = RigEditOverlay(meshSeeds = seedsB))
+		val docA = simpleDoc(rigEdits = RigEditOverlay(motionSources = sourcesA))
+		val docB = simpleDoc(rigEdits = RigEditOverlay(motionSources = sourcesB))
 		assertEquals(WorkspaceRevisions.reference(docA), WorkspaceRevisions.of(docA))
 		assertEquals(WorkspaceRevisions.of(docA), WorkspaceRevisions.of(docB))
 
-		val smallSeeds = linkedMapOf("layer_0" to entries[0].second, "layer_1" to entries[1].second)
-		val smallDoc = simpleDoc(rigEdits = RigEditOverlay(meshSeeds = smallSeeds))
+		val smallSources = linkedMapOf("clip_0" to entries[0].second, "clip_1" to entries[1].second)
+		val smallDoc = simpleDoc(rigEdits = RigEditOverlay(motionSources = smallSources))
 		assertEquals(WorkspaceRevisions.reference(smallDoc), WorkspaceRevisions.of(smallDoc))
 	}
 

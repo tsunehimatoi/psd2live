@@ -12,6 +12,11 @@ import kotlinx.serialization.json.jsonObject
 import io.github.psd2live.document.art.*
 import kotlin.math.abs
 import kotlin.test.*
+import io.github.psd2live.document.settings.BaseChoice
+import io.github.psd2live.document.settings.FeatureMove
+import io.github.psd2live.document.settings.RigModules
+import io.github.psd2live.document.settings.RigRecipe
+import io.github.psd2live.document.settings.RigTuning
 
 /** Numeric source capture retains the native fit without constructing its discarded animated scaffold. */
 class LidFadeSourceMeasurementsTest {

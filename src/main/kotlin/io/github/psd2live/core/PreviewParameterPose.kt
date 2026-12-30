@@ -22,27 +22,67 @@ internal fun boundedPreviewPose(values: Map<ParameterId, Float>, parameters: Lis
     return bounded ?: values
 }
 
+internal fun boundPreviewPoseInPlace(pose: MutableMap<ParameterId, Float>, parameters: List<Parameter>) {
+    for (i in parameters.indices) {
+        val parameter = parameters[i]
+        val value = pose[parameter.id] ?: continue
+        val next = if (!value.isFinite()) parameter.default
+            else if (parameter.repeat) MotionLoops.wrap(value, parameter.min, parameter.max)
+            else value.coerceIn(parameter.min, parameter.max)
+        if (next != value) pose[parameter.id] = next
+    }
+}
+
+private val trackingBindingIds: Array<ParameterId> =
+    Array(CUBISM_POINTER_TRACKING_BINDINGS.size) { ParameterId(CUBISM_POINTER_TRACKING_BINDINGS[it].parameterId) }
+
+internal fun applyPointerPreviewPoseInPlace(
+    pose: MutableMap<ParameterId, Float>,
+    x: Float,
+    y: Float,
+    parameters: List<Parameter>,
+    paramById: Map<ParameterId, Parameter>,
+    tracking: Boolean,
+    locked: Set<ParameterId> = emptySet(),
+    smooth: PreviewAnimationClock? = null,
+) {
+    if (tracking) {
+        if (smooth != null) {
+            fun applyAxis(id: ParameterId, offset: Float) {
+                if (id !in locked) paramById[id]?.let { pose[id] = it.default + offset }
+            }
+            applyAxis(StandardParameters.ANGLE_X, smooth.followX * 38f)
+            applyAxis(StandardParameters.ANGLE_Y, -smooth.followY * 24f)
+            applyAxis(StandardParameters.BODY_X, smooth.bodyX * 8f)
+            applyAxis(StandardParameters.BODY_Y, -smooth.bodyY * 8f)
+            applyAxis(StandardParameters.EYE_BALL_X, smooth.followX)
+            applyAxis(StandardParameters.EYE_BALL_Y, -smooth.followY)
+        } else {
+            val bindings = CUBISM_POINTER_TRACKING_BINDINGS
+            for (i in bindings.indices) {
+                val id = trackingBindingIds[i]
+                if (id in locked) continue
+                val parameter = paramById[id] ?: continue
+                val binding = bindings[i]
+                pose[id] = parameter.default + x * binding.xScale + y * binding.yScale
+            }
+        }
+    }
+    boundPreviewPoseInPlace(pose, parameters)
+}
+
 /** Tracking owns its axes; an old inspector pose must not be added to the look target. */
 internal fun pointerPreviewPose(
     values: Map<ParameterId, Float>, x: Float, y: Float, parameters: List<Parameter>,
     tracking: Boolean, locked: Set<ParameterId> = emptySet(), smooth: PreviewAnimationClock? = null,
 ): Map<ParameterId, Float> {
     if (!tracking) return boundedPreviewPose(values, parameters)
-    val pose = values.toMutableMap()
-    val byId = parameters.associateBy { it.id }
-    if (smooth != null) {
-        val offsets = mapOf(StandardParameters.ANGLE_X to smooth.followX * 38f,
-            StandardParameters.ANGLE_Y to -smooth.followY * 24f,
-            StandardParameters.BODY_X to smooth.bodyX * 8f, StandardParameters.BODY_Y to -smooth.bodyY * 8f,
-            StandardParameters.EYE_BALL_X to smooth.followX, StandardParameters.EYE_BALL_Y to -smooth.followY)
-        for ((id, offset) in offsets) if (id !in locked) byId[id]?.let { pose[id] = it.default + offset }
-        return boundedPreviewPose(pose, parameters)
+    val pose = HashMap<ParameterId, Float>(maxOf(values.size, parameters.size) * 2).apply { putAll(values) }
+    val byId = HashMap<ParameterId, Parameter>(parameters.size * 2)
+    for (i in parameters.indices) {
+        val p = parameters[i]
+        byId[p.id] = p
     }
-    for (binding in CUBISM_POINTER_TRACKING_BINDINGS) {
-        val id = ParameterId(binding.parameterId)
-        if (id in locked) continue
-        val parameter = byId[id] ?: continue
-        pose[id] = parameter.default + x * binding.xScale + y * binding.yScale
-    }
-    return boundedPreviewPose(pose, parameters)
+    applyPointerPreviewPoseInPlace(pose, x, y, parameters, byId, tracking = true, locked = locked, smooth = smooth)
+    return pose
 }

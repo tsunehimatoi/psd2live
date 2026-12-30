@@ -1,22 +1,56 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.document.*
-import io.github.psd2live.core.*
+import io.github.psd2live.core.DocumentGenerators
+import io.github.psd2live.core.LayerSpace
+import io.github.psd2live.core.PSD2LivePipeline
+import io.github.psd2live.core.ProgressListener
+import io.github.psd2live.core.RasterMeshPlacement
+import io.github.psd2live.core.RigBuilder
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.StableIds
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.project.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.core.scene.SceneStateMapper
+import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.art.SourceLayer
-import io.github.psd2live.rig.model.*
+import io.github.psd2live.document.asset.AssetBackedSourceArt
+import io.github.psd2live.document.asset.AssetId
+import io.github.psd2live.document.scene.ArtMeshNode
+import io.github.psd2live.document.scene.SceneChildRef
+import io.github.psd2live.document.scene.SceneState
+import io.github.psd2live.document.transform
+import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.project.config
+import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
-/** Source additions keep the preceding geometry input, rig frames and object identities. */
+/** Source layer insertion helper in the unified single-source architecture. */
 internal object WorkspaceLayerInsertionEdits {
-    fun freeze(document: WorkspaceDocument, model: RigPreviewModel) = document.copy(
-        rigEdits = RigLayerDeletion.preserve(model, document.config()),
-        generationSource = document.generationSource ?: document.source)
+    fun freeze(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument = document
 
-    /** A live modifier's deformer only exists after ordinary creation has replayed. Bind at the owning stage. */
-    fun materialize(document: WorkspaceDocument, model: RigPreviewModel, ids: Set<String>, parent: String?,
-                    checkCancelled: () -> Unit): WorkspaceDocument {
+    /** A live modifier's deformer only exists after ordinary creation has run. Bind at the owning stage. */
+    fun materialize(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        ids: Set<String>,
+        parent: String?,
+        checkCancelled: () -> Unit,
+    ): WorkspaceDocument {
+        checkCancelled()
+        if (ids.isEmpty()) return document
         val owner = parent?.takeIf { id -> model.authored.rig.puppet.deformers.none { it.id.raw == id } }?.let { id ->
             val graph = DocumentGenerators.graph(document.rigEdits, modifierReport = model.rig.modifierReport)
             val kind = when (model.rig.puppet.deformers.firstOrNull { it.id.raw == id }) {
@@ -33,28 +67,40 @@ internal object WorkspaceLayerInsertionEdits {
         if (owner == null) return materialized
 
         val overlay = materialized.rigEdits
-        val stack = RigModifierStack.fromJson(requireNotNull(overlay.modifierStack))
+        val stackJson = overlay.modifierStack ?: return materialized
+        val stack = RigModifierStack.fromJson(stackJson)
         val overrides = stack.overrides[owner].orEmpty()
-        // Registration edits replace the ordinary mesh under its existing ID. Its existing canvas bind still replays.
-        val lastBinds = overrides.asSequence().filter { it["op"]?.jsonPrimitive?.content == "structure" }
+        val lastBinds = overrides.asSequence()
+            .filter { it["op"]?.jsonPrimitive?.contentOrNull == "structure" }
             .flatMap { it.getValue("edits").jsonArray.asSequence().map(JsonElement::jsonObject) }
-            .filter { it["action"]?.jsonPrimitive?.content == "bind" && it["kind"]?.jsonPrimitive?.content == "mesh" }
-            .associateBy { it.getValue("id") }
-        val meshes = overlay.authoringJournal.asSequence().filter { it["op"]?.jsonPrimitive?.content == RasterMeshCreation.OP &&
-            it["layer_id"]?.jsonPrimitive?.content in ids }.map { it.getValue("id") }.distinct().filter { id ->
-                val bind = lastBinds[id]
-                bind?.get("parent_id")?.jsonPrimitive?.contentOrNull != parent || bind?.get("space")?.jsonPrimitive?.content != "canvas"
-            }.toList()
-        if (meshes.isEmpty()) return materialized
+            .filter { it["action"]?.jsonPrimitive?.contentOrNull == "bind" && it["kind"]?.jsonPrimitive?.contentOrNull == "mesh" }
+            .associateBy { it.getValue("id").jsonPrimitive.content }
 
-        val bindings = meshes.map { id ->
+        val meshIds = LinkedHashSet<String>()
+        for ((drawableId, layerId) in model.rig.layerIdByDrawableId) {
+            if (layerId in ids || drawableId in ids) meshIds += drawableId
+        }
+        for (mesh in materialized.scene.meshes) {
+            if (mesh.id in ids || mesh.layerId in ids) meshIds += mesh.id
+        }
+        val toBind = meshIds.filter { id ->
+            val bind = lastBinds[id]
+            bind?.get("parent_id")?.jsonPrimitive?.contentOrNull != parent ||
+                bind["space"]?.jsonPrimitive?.contentOrNull != "canvas"
+        }
+        if (toBind.isEmpty()) return materialized
+
+        val bindings = toBind.map { id ->
             buildJsonObject {
                 put("op", "structure")
                 put("generator", "modifier:$owner")
                 putJsonArray("edits") {
                     addJsonObject {
-                        put("action", "bind"); put("kind", "mesh"); put("id", id)
-                        put("parent_id", requireNotNull(parent)); put("space", "canvas")
+                        put("action", "bind")
+                        put("kind", "mesh")
+                        put("id", JsonPrimitive(id))
+                        put("parent_id", requireNotNull(parent))
+                        put("space", "canvas")
                     }
                 }
             }
@@ -62,100 +108,198 @@ internal object WorkspaceLayerInsertionEdits {
         return materialized.copy(rigEdits = overlay.copy(modifierStack = stack.withOverrides(owner, overrides + bindings).toJson()))
     }
 
-    /**
-     * The mesh ID each of [ids] gets: the one its mesh already has, else a fresh `ArtMeshImage…` no rig, journal record or
-     * other layer holds. A one-layer build alone would name every image the same.
-     */
-    private fun meshIds(document: WorkspaceDocument, current: RigPreviewModel, ids: Set<String>): Map<String, String> {
-        // A pending layer's quad or plain mesh is no mesh of the rig: its ID is not kept.
-        val existing = current.rig.layerIdByDrawableId.entries.filter { it.value in ids && !WorkspaceLayoutPreview.isPendingMesh(it.key) }
+    private fun meshIds(
+        document: WorkspaceDocument,
+        current: RigPreviewModel,
+        baseScene: SceneState,
+        ids: Set<String>,
+    ): Map<String, String> {
+        val existingFromScene = baseScene.meshes.filter { it.layerId in ids && !WorkspaceLayoutPreview.isPendingMesh(it.id) }
+            .groupBy({ requireNotNull(it.layerId) }, { it.id })
+        val existingFromModel = current.rig.layerIdByDrawableId.entries
+            .filter { it.value in ids && !WorkspaceLayoutPreview.isPendingMesh(it.key) }
             .groupBy({ it.value }, { it.key })
         val taken = HashSet<String>()
+        baseScene.meshes.mapTo(taken) { it.id }
         current.rig.puppet.drawables.mapTo(taken) { it.id.raw }
         current.authored.rig.puppet.drawables.mapTo(taken) { it.id.raw }
-        document.rigEdits.authoringJournal.filter { it["op"]?.jsonPrimitive?.content == RasterMeshCreation.OP }
-            .mapTo(taken) { it.getValue("id").jsonPrimitive.content }
-        taken += document.rigEdits.splitDrawableIds.values
         return ids.associateWith { layer ->
-            document.rigEdits.splitDrawableIds[layer] ?: existing[layer]?.singleOrNull()
+            existingFromScene[layer]?.singleOrNull()
+                ?: existingFromModel[layer]?.singleOrNull()
                 ?: StableIds.fresh("ArtMeshImage") { it in taken }.also { taken += it }
         }
     }
 
-    /** Generated root geometry is converted through the actual parent's neutral transform. */
-    private fun recordCreations(document: WorkspaceDocument, current: RigPreviewModel, ids: Set<String>, parent: String?,
-                                checkCancelled: () -> Unit): WorkspaceDocument {
+    private fun recordCreations(
+        document: WorkspaceDocument,
+        current: RigPreviewModel,
+        ids: Set<String>,
+        parent: String?,
+        checkCancelled: () -> Unit,
+    ): WorkspaceDocument {
         checkCancelled()
-        val meshIds = meshIds(document, current, ids)
-        val layers = document.source.layers.filter { it.id.raw in ids }
-        val orderStep = RigBuilder.generatedOrderStep(document.config().drawOrderStep, layers.size)
-        val orders = layers.sortedBy { it.order }.mapIndexed { index, layer -> layer.id.raw to ((layers.size - index) * orderStep).toFloat() }.toMap()
+        val layers = document.source.layers.filter { it.id.raw in ids && it.raster.width > 0 && it.raster.height > 0 }
+        if (layers.isEmpty()) return document
+
+        val baseScene = when {
+            document.scene.meshes.isNotEmpty() -> document.scene
+            document.layout.generation.generated -> SceneStateMapper.fromRig(
+                current.authored.rig,
+                document.source,
+                document.assets,
+                current.atlas,
+                document.atlas.plan,
+            )
+            else -> document.scene.copy(
+                canvasWidth = document.source.widthPx.coerceAtLeast(1),
+                canvasHeight = document.source.heightPx.coerceAtLeast(1),
+            )
+        }
+
+        val chosenIds = meshIds(document, current, baseScene, ids)
+        val decodedConfig = document.config()
+        val orderStep = RigBuilder.generatedOrderStep(decodedConfig.drawOrderStep, layers.size)
+        val orders = layers.sortedBy { it.order }.mapIndexed { index, layer ->
+            layer.id.raw to ((layers.size - index) * orderStep).toFloat()
+        }.toMap()
         val references = layers.filter { it.id.raw in document.layout.referenceLayerIds }
         val artwork = layers.filterNot { it.id.raw in document.layout.referenceLayerIds }
-        val source = WorkspaceSourceArt(document.source.widthPx, document.source.heightPx, artwork, document.source.groups)
-        val config = document.config().copy(meshOnly = true, generateDeformers = false, generatePhysics = false,
-            parentOverrides = emptyMap(), generationSource = null, meshSource = null, deletedLayerIds = emptySet(),
-            rigEdits = RigEditOverlay.Empty.copy(splitDrawableIds = meshIds))
         val parentId = parent?.let(::DeformerId)
+        val backed = document.source as? AssetBackedSourceArt
         val transforms = layers.associate { it.id.raw to it.transform }
-        val meshed = if (artwork.isEmpty()) emptyList() else {
-            val generated = PSD2LivePipeline().buildPreview(source, config, ProgressListener { _, _ -> checkCancelled() })
-            val rig = RasterMeshPlacement.underParents(generated.rig, current.rig.puppet, { parentId },
-                { mesh -> generated.rig.layerIdByDrawableId[mesh.raw]?.let(transforms::get) ?: LayerTransform.IDENTITY }, checkCancelled)
-            rig.puppet.drawables.map { drawable -> checkCancelled(); RasterMeshCreation.encode(rig, drawable.id) }
+
+        fun assetIdFor(layer: SourceLayer): AssetId =
+            backed?.assetIdOf(layer.id.raw)
+                ?: document.assets.asset(layer.id.raw)?.id
+                ?: AssetId(layer.id.raw)
+
+        fun orderFor(meshId: String, layerId: String): Float =
+            decodedConfig.drawOrderOverrides[layerId]
+                ?: decodedConfig.drawOrderOverrides[meshId]
+                ?: orders[layerId]
+                ?: 500f
+
+        val createdNodes = ArrayList<ArtMeshNode>(layers.size)
+
+        if (artwork.isNotEmpty()) {
+            val artSource = WorkspaceSourceArt(document.source.widthPx, document.source.heightPx, artwork, document.source.groups)
+            val meshConfig = decodedConfig.copy(
+                meshOnly = true,
+                generateDeformers = false,
+                generatePhysics = false,
+                parentOverrides = emptyMap(),
+                rigEdits = RigEditOverlay.Empty,
+            )
+            val generated = PSD2LivePipeline().buildPreview(
+                source = artSource,
+                config = meshConfig,
+                progress = ProgressListener { _, _ -> checkCancelled() },
+            )
+            val placedRig = RasterMeshPlacement.underParents(
+                generated.rig,
+                current.rig.puppet,
+                { parentId },
+                { mesh -> generated.rig.layerIdByDrawableId[mesh.raw]?.let(transforms::get) ?: io.github.psd2live.document.LayerTransform.IDENTITY },
+                checkCancelled,
+            )
+            val artScene = SceneStateMapper.fromRig(placedRig, artSource, document.assets, generated.atlas)
+            val layerById = artwork.associateBy { it.id.raw }
+            for (node in artScene.meshes) {
+                checkCancelled()
+                val lid = node.layerId ?: placedRig.layerIdByDrawableId[node.id]
+                val srcLayer = lid?.let(layerById::get)
+                val targetId = lid?.let(chosenIds::get) ?: node.id
+                createdNodes += node.copy(
+                    id = targetId,
+                    assetId = srcLayer?.let(::assetIdFor) ?: node.assetId,
+                    layerId = lid,
+                    parentDeformerId = parent,
+                    drawOrder = if (lid != null) orderFor(targetId, lid) else node.drawOrder,
+                    opacity = srcLayer?.opacity ?: node.opacity,
+                    visible = srcLayer?.visible ?: node.visible,
+                )
+            }
         }
-        val records = (meshed + references.map { layer ->
+
+        for (layer in references) {
             checkCancelled()
-            rectangle(current, layer, DrawableId(meshIds.getValue(layer.id.raw)), parentId)
-        }).map { command ->
-            val id = command.getValue("id").jsonPrimitive.content
-            val layer = command.getValue("layer_id").jsonPrimitive.content
-            val ordered = JsonObject(command + ("order" to JsonPrimitive(
-                config.drawOrderOverrides[layer] ?: config.drawOrderOverrides[id] ?: orders.getValue(layer))))
-            if (document.rigEdits.importedCmo3 == null) ordered else JsonObject(ordered +
-                ("source_id" to JsonPrimitive(Cmo3ModelImport.PAINT_SOURCE_ID)))
+            val meshId = chosenIds.getValue(layer.id.raw)
+            createdNodes += rectangleNode(
+                current = current,
+                layer = layer,
+                id = DrawableId(meshId),
+                assetId = assetIdFor(layer),
+                parent = parentId,
+                drawOrder = orderFor(meshId, layer.id.raw),
+            )
         }
-        val byId = records.associateBy { it.getValue("id").jsonPrimitive.content }
-        val replaced = mutableSetOf<String>()
-        // Replay starts at the checkpoint, so only a creation record after it is rewritten. A mesh the authored rig already
-        // holds - its creation before the checkpoint, or generated from the layer and checkpointed since - gets a record
-        // that replaces it: a rewrite before the checkpoint would never replay, and a second creation would collide.
-        val checkpoint = document.rigEdits.checkpointIndex
-        val journal = document.rigEdits.authoringJournal.mapIndexed { index, entry ->
-            val id = entry["id"]?.jsonPrimitive?.content
-            if (index > checkpoint && entry["op"]?.jsonPrimitive?.content == RasterMeshCreation.OP && id in byId) {
-                require(replaced.add(requireNotNull(id))) { "Duplicate mesh creation record" }
-                byId.getValue(id).let { if (RasterMeshCreation.replaces(entry)) RasterMeshCreation.replacing(it) else it }
-            } else entry
-        } + records.filterNot { it.getValue("id").jsonPrimitive.content in replaced }.map { record ->
-            val id = record.getValue("id").jsonPrimitive.content
-            if (current.authored.rig.puppet.drawables.any { it.id.raw == id }) RasterMeshCreation.replacing(record) else record
+
+        if (createdNodes.isEmpty()) return document
+
+        val byId = createdNodes.associateBy { it.id }
+        val replaced = HashSet<String>()
+        val nextMeshes = baseScene.meshes.map { existing ->
+            byId[existing.id]?.also { replaced += existing.id } ?: existing
+        } + createdNodes.filterNot { it.id in replaced }
+
+        val ownedByPart = baseScene.parts.flatMapTo(HashSet()) { p ->
+            p.children.filterIsInstance<SceneChildRef.MeshRef>().map { it.id }
         }
-        // The generators never mesh a layer a creation record owns ([RigGenerationSource.createdCoverage]); no placeholder is stored.
-        return document.copy(rigEdits = document.rigEdits.copy(authoringJournal = journal))
+        val inRoot = baseScene.rootChildren.filterIsInstance<SceneChildRef.MeshRef>().mapTo(HashSet()) { it.id }
+        val addedRoots = createdNodes.map { it.id }.filter { it !in ownedByPart && it !in inRoot }.map(SceneChildRef::MeshRef)
+        val nextScene = baseScene.copy(
+            canvasWidth = baseScene.canvasWidth.takeIf { it > 0 } ?: document.source.widthPx.coerceAtLeast(1),
+            canvasHeight = baseScene.canvasHeight.takeIf { it > 0 } ?: document.source.heightPx.coerceAtLeast(1),
+            meshes = nextMeshes,
+            rootChildren = baseScene.rootChildren + addedRoots,
+            layers = backed?.records ?: baseScene.layers,
+        )
+        return document.withScene(nextScene)
     }
 
     /** Reference layers sample the whole raster on four corners, without tracing or triangulating its pixels. */
-    private fun rectangle(current: RigPreviewModel, layer: SourceLayer, id: DrawableId, parent: DeformerId?): JsonObject {
+    private fun rectangleNode(
+        current: RigPreviewModel,
+        layer: SourceLayer,
+        id: DrawableId,
+        assetId: AssetId,
+        parent: DeformerId?,
+        drawOrder: Float,
+    ): ArtMeshNode {
         val space = LayerSpace.of(layer)
         val canvas = floatArrayOf(space.left, space.top, space.right, space.top, space.right, space.bottom, space.left, space.bottom)
         val shown = RasterMeshPlacement.shown(canvas, layer.transform)
-        val tile = PuppetSourceAtlas.tileIdFor(layer.id.raw)
-        val shell = Drawable(id, layer.name, parent, BlendMode.Normal, emptyList(), null, null,
-            atlasTileId = tile, opacity = layer.opacity, isVisible = layer.visible, drawOrder = 10f)
-        val positions = if (parent == null) shown else
-            requireNotNull(RasterMeshPlacement.underParent(current.rig.puppet, shell, shown)) { "Parent transform cannot place the reference" }
-        val drawable = shell.copy(mesh = DrawableMesh(positions, floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f), intArrayOf(0, 1, 2, 0, 2, 3)))
-        val bounds = layer.bounds
-        val puppet = PuppetModel(parameters = emptyList(), parts = emptyList(), deformers = emptyList(), rootPartId = null,
-            drawables = listOf(drawable), rootChildren = listOf(OrgChild.Drawable(id)),
-            atlas = PuppetAtlas(tiles = listOf(AtlasTile(tile, layer.name, layer.raster.width, layer.raster.height,
-                source = SourceLayerRef(ArtSourceId(PuppetSourceAtlas.SOURCE_ID_RAW), layer.id.raw, layer.idIsStable)))),
-            sources = listOf(ArtSource(ArtSourceId(PuppetSourceAtlas.SOURCE_ID_RAW), "artwork.psd", null, "psd", layers = listOf(
-                ArtSourceLayer(layer.id.raw, layer.name, layer.groupPath, bounds.left, bounds.top, bounds.width, bounds.height, layer.visible)))))
-        val rig = current.rig.copy(puppet = puppet, layerIdByDrawableId = mapOf(id.raw to layer.id.raw),
-            sourceBoundsByDrawableId = mapOf(id.raw to Bounds(shown.indices.step(2).minOf { shown[it] }, shown.indices.step(2).minOf { shown[it + 1] },
-                shown.indices.step(2).maxOf { shown[it] }, shown.indices.step(2).maxOf { shown[it + 1] })))
-        return RasterMeshCreation.encode(rig, id)
+        val shell = Drawable(
+            id = id,
+            name = layer.name,
+            parentDeformerId = parent,
+            blendMode = BlendMode.Normal,
+            maskedBy = emptyList(),
+            mesh = null,
+            geometryGrid = null,
+            opacity = layer.opacity,
+            isVisible = layer.visible,
+            drawOrder = drawOrder,
+        )
+        val positions = if (parent == null) shown else requireNotNull(
+            RasterMeshPlacement.underParent(current.rig.puppet, shell, shown),
+        ) { "Parent transform cannot place the reference" }
+        val w = layer.raster.width.toFloat()
+        val h = layer.raster.height.toFloat()
+        val assetUvs = floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h)
+        val indices = intArrayOf(0, 1, 2, 0, 2, 3)
+        return ArtMeshNode(
+            id = id.raw,
+            name = layer.name,
+            assetId = assetId,
+            layerId = layer.id.raw,
+            restPositions = positions,
+            assetUvs = assetUvs,
+            indices = indices,
+            parentDeformerId = parent?.raw,
+            drawOrder = drawOrder,
+            opacity = layer.opacity,
+            visible = layer.visible,
+        )
     }
 }

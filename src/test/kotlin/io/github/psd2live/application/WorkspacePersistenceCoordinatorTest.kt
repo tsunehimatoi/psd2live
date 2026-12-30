@@ -1,6 +1,5 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.core.finish
 import kotlinx.coroutines.*
 import kotlin.test.*
 

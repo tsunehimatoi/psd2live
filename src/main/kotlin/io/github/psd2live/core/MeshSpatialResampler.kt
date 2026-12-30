@@ -13,6 +13,7 @@ import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.document.RigKeyformSetEdit
 import io.github.psd2live.document.RigMeshCollider
 import io.github.psd2live.document.RigTargetKind
+import io.github.psd2live.core.scene.SceneMutations
 import io.github.psd2live.rig.edit.VertexSource
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.DrawableMesh
@@ -53,10 +54,7 @@ internal object MeshSpatialResampler {
         val newNorm: FloatArray by lazy { RigSimulationWeights.normalizedRestPositions(newCanvasPositions) }
         val sources: List<VertexSource> by lazy {
             if (oldCount <= 0 || newCount <= 0) emptyList()
-            else RasterMeshJournal.prepare(
-                DrawableMesh(oldCanvasPositions, FloatArray(oldCanvasPositions.size), oldIndices),
-                DrawableMesh(newCanvasPositions, FloatArray(newCanvasPositions.size), newIndices),
-            ).sources
+            else SceneMutations.bindVertexSources(oldCanvasPositions, oldIndices, newCanvasPositions)
         }
     }
 
@@ -167,25 +165,17 @@ internal object MeshSpatialResampler {
             if (updated == stack) raw else updated.toJson()
         }
 
-        val nextKeyformSetEdits = if (!resampleJournal || overlay.keyformSetEdits.isEmpty()) overlay.keyformSetEdits
-        else overlay.keyformSetEdits.map { edit -> resampleKeyformSetEdit(edit, transitions) }
-
-        val nextJournal = if (!resampleJournal || overlay.authoringJournal.isEmpty()) overlay.authoringJournal
-        else overlay.authoringJournal.map { entry -> resampleJournalEntry(entry, transitions) }
-
         return overlay.copy(
             skeleton = nextSkeleton,
             colliders = nextColliders,
             meshColliders = nextMeshColliders,
             simEdits = nextSimEdits,
             modifierStack = nextModifierStack,
-            keyformSetEdits = nextKeyformSetEdits,
-            authoringJournal = nextJournal,
         )
     }
 
     private fun lookupTransition(transitions: Map<String, MeshTransition>, id: String): MeshTransition? =
-        LegacyMeshIdLookup.lookup(transitions, id, transitions.keys)
+        MeshIdAliasLookup.lookup(transitions, id, transitions.keys)
 
     /** Normalizes a point `(x, y)` into `[0, 1]^2` relative to the axis-aligned bounding box of [positions]. */
     fun normalizePoint(x: Float, y: Float, positions: FloatArray): Pair<Float, Float> {
@@ -588,76 +578,34 @@ internal object MeshSpatialResampler {
     }
 
     /**
-     * Resolves points for an unbaselined `canvas_geometry` command on an ArtMesh.
-     * When the topology matches, delegates directly to [CanvasGeometryJournal.points]; when topology
-     * changed and optional `rest_positions` anchors exist, smoothly resamples deltas onto [mesh].
+     * Resolves points for a `canvas_geometry` command on an ArtMesh, resampling deltas when topology changed
+     * and normalized `rest_positions` anchors are present.
      */
     fun resolveCanvasGeometryPoints(command: JsonObject, basePoints: FloatArray, mesh: DrawableMesh?): FloatArray {
-        if (command["mesh_baseline"] != null || mesh == null) {
-            return CanvasGeometryJournal.points(command, basePoints)
-        }
+        val rawPoints = command["points"]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray()
+            ?: return basePoints
+        if (rawPoints.size == basePoints.size || mesh == null) return rawPoints
         val kind = command["kind"]?.jsonPrimitive?.contentOrNull
-        if (kind in setOf("warp", "rotation")) {
-            return CanvasGeometryJournal.points(command, basePoints)
-        }
-        val expectedSize = CanvasGeometryJournal.size(command)
-        if (expectedSize == basePoints.size) {
-            return CanvasGeometryJournal.points(command, basePoints)
-        }
-        val restArr = command[REST_POSITIONS_KEY] as? JsonArray
-            ?: return CanvasGeometryJournal.points(command, basePoints)
+        if (kind in setOf("warp", "rotation")) return rawPoints
+        val restArr = command[REST_POSITIONS_KEY] as? JsonArray ?: return rawPoints
         val srcNorm = FloatArray(restArr.size) { restArr[it].jsonPrimitive.float }
-        if (srcNorm.isEmpty() || srcNorm.size % 2 != 0 || !srcNorm.all(Float::isFinite)) {
-            return CanvasGeometryJournal.points(command, basePoints)
+        if (srcNorm.size != rawPoints.size || srcNorm.isEmpty() || srcNorm.size % 2 != 0 || !srcNorm.all(Float::isFinite)) {
+            return rawPoints
         }
         val dstNorm = RigSimulationWeights.normalizedRestPositions(mesh.positions)
-        if (dstNorm.size != basePoints.size) {
-            return CanvasGeometryJournal.points(command, basePoints)
+        if (dstNorm.size != basePoints.size) return rawPoints
+        val oldDeltas = FloatArray(rawPoints.size)
+        for (v in 0 until rawPoints.size / 2) {
+            val (rx, ry) = denormalizePoint(srcNorm[v * 2], srcNorm[v * 2 + 1], mesh.positions)
+            oldDeltas[v * 2] = rawPoints[v * 2] - rx
+            oldDeltas[v * 2 + 1] = rawPoints[v * 2 + 1] - ry
         }
-        val resampledDeltas: FloatArray = if (CanvasGeometryJournal.isEncoded(command)) {
-            val n = command["n"]?.jsonPrimitive?.intOrNull ?: return CanvasGeometryJournal.points(command, basePoints)
-            val q = command["q"]?.jsonPrimitive?.intOrNull ?: return CanvasGeometryJournal.points(command, basePoints)
-            val step = Math.scalb(1f, q)
-            val dArr = command["d"]?.jsonArray?.map { it.jsonPrimitive.long } ?: return CanvasGeometryJournal.points(command, basePoints)
-            val iArr = command["i"]?.jsonArray?.map { it.jsonPrimitive.int }
-            when {
-                iArr == null && dArr.size == n && srcNorm.size == n -> {
-                    val oldDeltas = FloatArray(n) { dArr[it] * step }
-                    resampleVec2Field(oldDeltas, srcNorm, dstNorm)
-                }
-                iArr != null && dArr.size == iArr.size * 2 && srcNorm.size == n -> {
-                    val oldDeltas = FloatArray(n)
-                    for ((k, v) in iArr.withIndex()) {
-                        if (v in 0 until n / 2) {
-                            oldDeltas[v * 2] = dArr[k * 2] * step
-                            oldDeltas[v * 2 + 1] = dArr[k * 2 + 1] * step
-                        }
-                    }
-                    resampleVec2Field(oldDeltas, srcNorm, dstNorm)
-                }
-                iArr != null && dArr.size == iArr.size * 2 && srcNorm.size == iArr.size * 2 -> {
-                    val movedDeltas = FloatArray(dArr.size) { dArr[it] * step }
-                    applySparseAnchoredDeltas(movedDeltas, srcNorm, dstNorm)
-                }
-                else -> return CanvasGeometryJournal.points(command, basePoints)
-            }
-        } else {
-            val rawPoints = command["points"]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray()
-                ?: return CanvasGeometryJournal.points(command, basePoints)
-            if (rawPoints.size != srcNorm.size) return CanvasGeometryJournal.points(command, basePoints)
-            val oldDeltas = FloatArray(rawPoints.size)
-            for (v in 0 until rawPoints.size / 2) {
-                val (rx, ry) = denormalizePoint(srcNorm[v * 2], srcNorm[v * 2 + 1], mesh.positions)
-                oldDeltas[v * 2] = rawPoints[v * 2] - rx
-                oldDeltas[v * 2 + 1] = rawPoints[v * 2 + 1] - ry
-            }
-            resampleVec2Field(oldDeltas, srcNorm, dstNorm)
-        }
+        val resampledDeltas = resampleVec2Field(oldDeltas, srcNorm, dstNorm)
         return FloatArray(basePoints.size) { basePoints[it] + resampledDeltas[it] }
     }
 
     /**
-     * Resamples an unbaselined `"set"` command's `geometry.positionDeltas` onto [mesh] when the size
+     * Resamples a `"set"` command's `geometry.positionDeltas` onto [mesh] when the size
      * mismatches and normalized `rest_positions` anchors are present; returns null otherwise.
      */
     fun resampleSetCommandForMesh(command: JsonObject, mesh: DrawableMesh): JsonObject? {
@@ -677,15 +625,6 @@ internal object MeshSpatialResampler {
                 ("geometry" to nextGeo) +
                 (REST_POSITIONS_KEY to JsonArray(dstNorm.map { JsonPrimitive(round4(it)) })),
         )
-    }
-
-    private fun resampleKeyformSetEdit(edit: RigKeyformSetEdit, transitions: Map<String, MeshTransition>): RigKeyformSetEdit {
-        if (edit.target.kind != RigTargetKind.ART_MESH) return edit
-        val deltas = edit.geometry?.positionDeltas ?: return edit
-        val tr = lookupTransition(transitions, edit.target.id) ?: return edit
-        if (deltas.size != tr.oldCount * 2) return edit
-        val resampled = resampleVec2WithTransition(deltas.toFloatArray(), null, tr)
-        return edit.copy(geometry = edit.geometry.copy(positionDeltas = resampled.toList()))
     }
 
     private fun resolveOldVertexCanvas(index: Int, anchorX: Float?, anchorY: Float?, tr: MeshTransition): Pair<Float, Float> {
@@ -1048,301 +987,6 @@ internal object MeshSpatialResampler {
             merged["automatic_weights"] = updatedAutoWeights
         }
         return JsonObject(merged)
-    }
-
-    private fun resampleJournalEntry(entry: JsonObject, transitions: Map<String, MeshTransition>): JsonObject {
-        return when (entry["op"]?.jsonPrimitive?.contentOrNull) {
-            VertexGroupJournal.PUT -> {
-                val target = entry["target"]?.jsonPrimitive?.contentOrNull?.removePrefix("mesh:") ?: return entry
-                val tr = lookupTransition(transitions, target) ?: return entry
-                val stored = entry["weights"]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray() ?: return entry
-                val restJson = entry[VertexGroupJournal.REST_POSITIONS_KEY]?.jsonArray
-                val srcNorm = restJson?.takeIf { it.size == stored.size * 2 }?.let { FloatArray(it.size) { i -> it[i].jsonPrimitive.float } }
-                val resampled = resampleScalarArray(stored, srcNorm, tr)
-                JsonObject(
-                    entry + ("weights" to JsonArray(resampled.map { JsonPrimitive(round4(it)) })) +
-                        (VertexGroupJournal.REST_POSITIONS_KEY to JsonArray(tr.newNorm.map { JsonPrimitive(round4(it)) }))
-                )
-            }
-            DeformInfluenceJournal.OP_PUT -> {
-                val meshId = entry["mesh_id"]?.jsonPrimitive?.contentOrNull ?: return entry
-                val tr = lookupTransition(transitions, meshId) ?: return entry
-                val stored = entry["weights"]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray() ?: return entry
-                val rawIndices = entry["vertex_indices"]?.jsonArray?.map { it.jsonPrimitive.int }?.toIntArray() ?: IntArray(0)
-                val denseOld = if (rawIndices.isEmpty()) stored else {
-                    val d = FloatArray(tr.oldCount)
-                    for (k in rawIndices.indices) {
-                        val idx = rawIndices[k]
-                        if (idx in 0 until tr.oldCount && k < stored.size) d[idx] = stored[k]
-                    }
-                    d
-                }
-                val restJson = entry[REST_POSITIONS_KEY]?.jsonArray
-                val srcNorm = if (rawIndices.isEmpty()) {
-                    restJson?.takeIf { it.size == stored.size * 2 }?.let { FloatArray(it.size) { i -> it[i].jsonPrimitive.float } }
-                } else null
-                val resampled = resampleScalarArray(denseOld, srcNorm, tr)
-                val updated = entry.toMutableMap()
-                updated.remove("vertex_indices")
-                updated["weights"] = JsonArray(resampled.map { JsonPrimitive(round4(it)) })
-                updated[REST_POSITIONS_KEY] = JsonArray(tr.newNorm.map { JsonPrimitive(round4(it)) })
-                JsonObject(updated)
-            }
-            "path_put" -> resamplePathPutEntry(entry, transitions)
-            "canvas_glue_edit" -> resampleGlueEditEntry(entry, transitions)
-            DeformInfluenceJournal.SLICE_PUT -> resampleSurfaceSliceEntry(entry, transitions)
-            "canvas_geometry" -> resampleCanvasGeometryEntry(entry, transitions)
-            "set" -> resampleSetEntry(entry, transitions)
-            else -> entry
-        }
-    }
-
-    private fun resamplePathPutEntry(entry: JsonObject, transitions: Map<String, MeshTransition>): JsonObject {
-        val meshId = entry["target"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("mesh:") }?.removePrefix("mesh:")
-            ?: entry["drawable_id"]?.jsonPrimitive?.contentOrNull
-            ?: return entry
-        val tr = lookupTransition(transitions, meshId) ?: return entry
-        if (tr.newCount <= 0 || tr.newIndices.size < 3) return entry
-        val points = entry["points"] as? JsonArray ?: return entry
-        if (points.isEmpty()) return entry
-        val topAnchors = entry["rest_anchors"]?.jsonArray?.takeIf { it.size == points.size * 2 }
-        val resampled = ArrayList<JsonObject>(points.size)
-        for (i in points.indices) {
-            val obj = points[i] as? JsonObject ?: return entry
-            val a = obj["a"]?.jsonPrimitive?.intOrNull
-            val b = obj["b"]?.jsonPrimitive?.intOrNull
-            val c = obj["c"]?.jsonPrimitive?.intOrNull
-            val wa = obj["wa"]?.jsonPrimitive?.floatOrNull
-            val wb = obj["wb"]?.jsonPrimitive?.floatOrNull
-            val wc = obj["wc"]?.jsonPrimitive?.floatOrNull
-            val corner = obj["corner"]?.jsonPrimitive?.booleanOrNull ?: false
-            val storedRx = obj[POINT_ANCHOR_X]?.jsonPrimitive?.floatOrNull
-                ?: topAnchors?.get(i * 2)?.jsonPrimitive?.floatOrNull
-            val storedRy = obj[POINT_ANCHOR_Y]?.jsonPrimitive?.floatOrNull
-                ?: topAnchors?.get(i * 2 + 1)?.jsonPrimitive?.floatOrNull
-            val (px, py, anchorPair) = if (a != null && b != null && c != null && wa != null && wb != null && wc != null &&
-                a in 0 until tr.oldCount && b in 0 until tr.oldCount && c in 0 until tr.oldCount) {
-                val x = tr.oldCanvasPositions[a * 2] * wa + tr.oldCanvasPositions[b * 2] * wb + tr.oldCanvasPositions[c * 2] * wc
-                val y = tr.oldCanvasPositions[a * 2 + 1] * wa + tr.oldCanvasPositions[b * 2 + 1] * wb + tr.oldCanvasPositions[c * 2 + 1] * wc
-                Triple(x, y, normalizePoint(x, y, tr.newCanvasPositions))
-            } else if (storedRx != null && storedRy != null && storedRx.isFinite() && storedRy.isFinite()) {
-                val (x, y) = denormalizePoint(storedRx, storedRy, tr.newCanvasPositions)
-                Triple(x, y, storedRx to storedRy)
-            } else {
-                return entry
-            }
-            val bound = DeformPathTools.bind(tr.newCanvasPositions, tr.newIndices, px, py, corner)
-            resampled += buildJsonObject {
-                put("a", bound.a); put("b", bound.b); put("c", bound.c)
-                put("wa", bound.wa); put("wb", bound.wb); put("wc", bound.wc)
-                put("corner", bound.corner)
-                put(POINT_ANCHOR_X, round4(anchorPair.first))
-                put(POINT_ANCHOR_Y, round4(anchorPair.second))
-            }
-        }
-        return JsonObject(entry + ("points" to JsonArray(resampled)))
-    }
-
-    private fun resampleGlueEditEntry(entry: JsonObject, transitions: Map<String, MeshTransition>): JsonObject {
-        val meshA = entry["mesh_a"]?.jsonPrimitive?.contentOrNull
-        val meshB = entry["mesh_b"]?.jsonPrimitive?.contentOrNull
-        val trA = meshA?.let { lookupTransition(transitions, it) }
-        val trB = meshB?.let { lookupTransition(transitions, it) }
-        if (trA == null && trB == null) return entry
-
-        fun resampleSide(hitsKey: String, anchorsKey: String, tr: MeshTransition): Pair<List<Int>, FloatArray> {
-            val rawHits = entry[hitsKey]?.jsonArray?.mapNotNull { it.jsonPrimitive.intOrNull }.orEmpty()
-            if (rawHits.isEmpty() || tr.newCount <= 0) return emptyList<Int>() to FloatArray(0)
-            val storedAnchors = entry[anchorsKey]?.jsonArray?.mapNotNull { it.jsonPrimitive.floatOrNull }?.toFloatArray()
-            val mapped = LinkedHashSet<Int>(rawHits.size)
-            for (k in rawHits.indices) {
-                val oldIdx = rawHits[k]
-                val (cx, cy) = when {
-                    oldIdx in 0 until tr.oldCount ->
-                        tr.oldCanvasPositions[oldIdx * 2] to tr.oldCanvasPositions[oldIdx * 2 + 1]
-                    storedAnchors != null && k * 2 + 1 < storedAnchors.size ->
-                        denormalizePoint(storedAnchors[k * 2], storedAnchors[k * 2 + 1], tr.newCanvasPositions)
-                    else -> continue
-                }
-                mapped.add(nearestNewVertex(cx, cy, tr))
-            }
-            val sorted = mapped.sorted()
-            return sorted to captureVertexAnchors(sorted, tr.newCanvasPositions)
-        }
-
-        val updated = entry.toMutableMap()
-        if (trA != null && "hits_a" in entry) {
-            val (nextHits, nextAnchors) = resampleSide("hits_a", HITS_A_ANCHORS_KEY, trA)
-            updated["hits_a"] = JsonArray(nextHits.map(::JsonPrimitive))
-            if (nextAnchors.isNotEmpty()) {
-                updated[HITS_A_ANCHORS_KEY] = JsonArray(nextAnchors.map(::JsonPrimitive))
-            } else {
-                updated.remove(HITS_A_ANCHORS_KEY)
-            }
-        }
-        if (trB != null && "hits_b" in entry) {
-            val (nextHits, nextAnchors) = resampleSide("hits_b", HITS_B_ANCHORS_KEY, trB)
-            updated["hits_b"] = JsonArray(nextHits.map(::JsonPrimitive))
-            if (nextAnchors.isNotEmpty()) {
-                updated[HITS_B_ANCHORS_KEY] = JsonArray(nextAnchors.map(::JsonPrimitive))
-            } else {
-                updated.remove(HITS_B_ANCHORS_KEY)
-            }
-        }
-        return JsonObject(updated)
-    }
-
-    private fun resampleSurfaceSliceEntry(entry: JsonObject, transitions: Map<String, MeshTransition>): JsonObject {
-        val meshId = entry["mesh_id"]?.jsonPrimitive?.contentOrNull ?: return entry
-        val tr = lookupTransition(transitions, meshId) ?: return entry
-        if (tr.newCount <= 0) return entry
-        val updated = entry.toMutableMap()
-        var changed = false
-        if ("indices" in entry) {
-            val rawIndices = entry["indices"]?.jsonArray?.mapNotNull { it.jsonPrimitive.intOrNull }?.toIntArray() ?: IntArray(0)
-            val storedAnchors = entry[TRIANGLE_ANCHORS_KEY]?.jsonArray?.mapNotNull { it.jsonPrimitive.floatOrNull }?.toFloatArray()
-            val sourceAnchors = when {
-                storedAnchors != null && storedAnchors.size >= 6 && storedAnchors.size % 6 == 0 -> storedAnchors
-                rawIndices.isNotEmpty() && rawIndices.size % 3 == 0 && rawIndices.all { it in 0 until tr.oldCount } ->
-                    captureSliceTriangleAnchors(rawIndices, tr.oldCanvasPositions)
-                else -> FloatArray(0)
-            }
-            if (sourceAnchors.isNotEmpty()) {
-                val resampledIndices = resampleSliceTriangles(sourceAnchors, tr.newCanvasPositions, tr.newIndices)
-                val refreshedAnchors = captureSliceTriangleAnchors(resampledIndices, tr.newCanvasPositions)
-                updated["indices"] = JsonArray(resampledIndices.map(::JsonPrimitive))
-                updated[TRIANGLE_ANCHORS_KEY] = JsonArray(refreshedAnchors.map(::JsonPrimitive))
-                changed = true
-            }
-        }
-        if ("uvs" in entry) {
-            val rawUvs = entry["uvs"]?.jsonArray?.mapNotNull { it.jsonPrimitive.floatOrNull }?.toFloatArray()
-            if (rawUvs != null && rawUvs.isNotEmpty()) {
-                val srcNorm = entry[REST_POSITIONS_KEY]?.jsonArray?.mapNotNull { it.jsonPrimitive.floatOrNull }?.toFloatArray()
-                    ?.takeIf { it.size == rawUvs.size }
-                val resampledUvs = resampleVec2WithTransition(rawUvs, srcNorm, tr)
-                updated["uvs"] = JsonArray(resampledUvs.map(::JsonPrimitive))
-                updated[REST_POSITIONS_KEY] = JsonArray(tr.newNorm.map { JsonPrimitive(round4(it)) })
-                changed = true
-            }
-        }
-        return if (changed) JsonObject(updated) else entry
-    }
-
-    private fun resampleCanvasGeometryEntry(entry: JsonObject, transitions: Map<String, MeshTransition>): JsonObject {
-        if (entry["mesh_baseline"] != null) return entry
-        val kind = entry["kind"]?.jsonPrimitive?.contentOrNull
-        if (kind in setOf("warp", "rotation")) return entry
-        val id = entry["id"]?.jsonPrimitive?.contentOrNull ?: return entry
-        val tr = lookupTransition(transitions, id) ?: return entry
-        if (tr.newCount <= 0) return entry
-        val restJson = entry[REST_POSITIONS_KEY]?.jsonArray
-        val storedNorm = restJson?.mapNotNull { it.jsonPrimitive.floatOrNull }?.toFloatArray()
-
-        if (CanvasGeometryJournal.isEncoded(entry)) {
-            val n = entry["n"]?.jsonPrimitive?.intOrNull ?: return entry
-            val q = entry["q"]?.jsonPrimitive?.intOrNull ?: return entry
-            val step = Math.scalb(1f, q)
-            val dArr = entry["d"]?.jsonArray?.map { it.jsonPrimitive.long } ?: return entry
-            val iArr = entry["i"]?.jsonArray?.map { it.jsonPrimitive.int }
-            val newDeltas: FloatArray = when {
-                iArr == null && dArr.size == n -> {
-                    val oldDeltas = FloatArray(n) { dArr[it] * step }
-                    if (n == tr.oldCount * 2) resampleVec2WithTransition(oldDeltas, null, tr)
-                    else if (storedNorm != null && storedNorm.size == n) resampleVec2Field(oldDeltas, storedNorm, tr.newNorm)
-                    else return entry
-                }
-                iArr != null && dArr.size == iArr.size * 2 -> {
-                    if (n == tr.oldCount * 2) {
-                        val oldDeltas = FloatArray(n)
-                        for ((k, v) in iArr.withIndex()) {
-                            if (v in 0 until tr.oldCount) {
-                                oldDeltas[v * 2] = dArr[k * 2] * step
-                                oldDeltas[v * 2 + 1] = dArr[k * 2 + 1] * step
-                            }
-                        }
-                        resampleVec2WithTransition(oldDeltas, null, tr)
-                    } else if (storedNorm != null && storedNorm.size == n) {
-                        val oldDeltas = FloatArray(n)
-                        for ((k, v) in iArr.withIndex()) {
-                            if (v in 0 until n / 2) {
-                                oldDeltas[v * 2] = dArr[k * 2] * step
-                                oldDeltas[v * 2 + 1] = dArr[k * 2 + 1] * step
-                            }
-                        }
-                        resampleVec2Field(oldDeltas, storedNorm, tr.newNorm)
-                    } else if (storedNorm != null && storedNorm.size == iArr.size * 2) {
-                        val movedDeltas = FloatArray(dArr.size) { dArr[it] * step }
-                        applySparseAnchoredDeltas(movedDeltas, storedNorm, tr.newNorm)
-                    } else return entry
-                }
-                else -> return entry
-            }
-            var magnitude = 0f
-            for (v in newDeltas) magnitude = max(magnitude, abs(v))
-            val nextExp = Math.getExponent(max(magnitude, 1e-30f)) - CANVAS_GEOMETRY_RELATIVE_BITS
-            val nextStep = Math.scalb(1.0, nextExp)
-            val quantized = LongArray(newDeltas.size) { (newDeltas[it].toDouble() / nextStep).roundToLong() }
-            val moved = (0 until tr.newCount).filter { quantized[it * 2] != 0L || quantized[it * 2 + 1] != 0L }
-            val sparse = moved.size * 3 < quantized.size
-            val updated = entry.toMutableMap()
-            updated.remove("i")
-            updated["v"] = JsonPrimitive(CanvasGeometryJournal.VERSION)
-            updated["n"] = JsonPrimitive(quantized.size)
-            updated["q"] = JsonPrimitive(nextExp)
-            if (sparse) {
-                updated["i"] = JsonArray(moved.map(::JsonPrimitive))
-                updated["d"] = JsonArray(moved.flatMap { listOf(JsonPrimitive(quantized[it * 2]), JsonPrimitive(quantized[it * 2 + 1])) })
-            } else {
-                updated["d"] = JsonArray(quantized.map(::JsonPrimitive))
-            }
-            updated[REST_POSITIONS_KEY] = JsonArray(tr.newNorm.map { JsonPrimitive(round4(it)) })
-            return JsonObject(updated)
-        } else {
-            val rawPoints = entry["points"]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray() ?: return entry
-            val nextPoints = when {
-                rawPoints.size == tr.oldCount * 2 -> resampleVec2WithTransition(rawPoints, null, tr)
-                storedNorm != null && storedNorm.size == rawPoints.size -> {
-                    val oldDeltas = FloatArray(rawPoints.size)
-                    for (v in 0 until rawPoints.size / 2) {
-                        val (rx, ry) = denormalizePoint(storedNorm[v * 2], storedNorm[v * 2 + 1], tr.newCanvasPositions)
-                        oldDeltas[v * 2] = rawPoints[v * 2] - rx
-                        oldDeltas[v * 2 + 1] = rawPoints[v * 2 + 1] - ry
-                    }
-                    val newDeltas = resampleVec2Field(oldDeltas, storedNorm, tr.newNorm)
-                    FloatArray(tr.newCount * 2) { tr.newCanvasPositions[it] + newDeltas[it] }
-                }
-                else -> return entry
-            }
-            return JsonObject(
-                entry +
-                    ("points" to JsonArray(nextPoints.map(::JsonPrimitive))) +
-                    (REST_POSITIONS_KEY to JsonArray(tr.newNorm.map { JsonPrimitive(round4(it)) })),
-            )
-        }
-    }
-
-    private fun resampleSetEntry(entry: JsonObject, transitions: Map<String, MeshTransition>): JsonObject {
-        val target = entry["target"]?.jsonPrimitive?.contentOrNull ?: return entry
-        val kind = target.substringBefore(':', "")
-        if (runCatching { RigTargetKind.fromString(kind) }.getOrNull() != RigTargetKind.ART_MESH) return entry
-        val meshId = target.substringAfter(':', "")
-        val tr = lookupTransition(transitions, meshId) ?: return entry
-        val geometry = entry["geometry"] as? JsonObject ?: return entry
-        val deltasArr = geometry["positionDeltas"] as? JsonArray ?: return entry
-        if (deltasArr.isEmpty() || deltasArr.size % 2 != 0) return entry
-        val oldDeltas = FloatArray(deltasArr.size) { deltasArr[it].jsonPrimitive.float }
-        val srcNorm = (entry[REST_POSITIONS_KEY] ?: geometry[REST_POSITIONS_KEY])?.jsonArray
-            ?.mapNotNull { it.jsonPrimitive.floatOrNull }?.toFloatArray()
-            ?.takeIf { it.size == oldDeltas.size }
-        if (oldDeltas.size != tr.oldCount * 2 && srcNorm == null) return entry
-        val resampled = resampleVec2WithTransition(oldDeltas, srcNorm, tr)
-        val nextGeo = JsonObject(geometry + ("positionDeltas" to JsonArray(resampled.map(::JsonPrimitive))))
-        return JsonObject(
-            entry +
-                ("geometry" to nextGeo) +
-                (REST_POSITIONS_KEY to JsonArray(tr.newNorm.map { JsonPrimitive(round4(it)) })),
-        )
     }
 
     fun round4(value: Float): Float {

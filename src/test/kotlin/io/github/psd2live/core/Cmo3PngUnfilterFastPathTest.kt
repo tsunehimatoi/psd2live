@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertTrue
+import io.github.psd2live.core.import.Cmo3ModelImport
 
 class Cmo3PngUnfilterFastPathTest {
 	private fun referencePaeth(a: Int, b: Int, c: Int): Int {

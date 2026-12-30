@@ -11,8 +11,9 @@ import io.github.psd2live.application.WorkspaceModifierPlan
 import io.github.psd2live.application.WorkspacePresetInitialization
 import io.github.psd2live.application.WorkspaceRasterWork
 import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.core.*
-import io.github.psd2live.document.RigRecipe
+import io.github.psd2live.document.settings.RigRecipe
 import io.github.psd2live.core.sim.*
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
@@ -35,6 +36,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 @org.junit.jupiter.api.Tag("integration")
 class ParameterFolderOrganizationTest {
@@ -64,18 +66,18 @@ class ParameterFolderOrganizationTest {
         val browLayers = browed.source.layers.filter { it.id.raw in setOf("brow_r", "brow_l") }
         val mouthLayer = mouthed.source.layers.single { it.id.raw == "mouth" }
         val layers = ArrayList<WorkspaceSourceLayer>(baseLayers.size + browLayers.size + 2)
-        baseLayers.mapTo(layers) { it as WorkspaceSourceLayer }
+        baseLayers.mapTo(layers) { WorkspaceSourceLayer.of(it) }
         val nextOrder = (layers.maxOf { it.order }) + 1
         browLayers.forEachIndexed { index, layer ->
-            layers += (layer as WorkspaceSourceLayer).copy(order = nextOrder + index)
+            layers += WorkspaceSourceLayer.of(layer).copy(order = nextOrder + index)
         }
-        layers += (mouthLayer as WorkspaceSourceLayer).copy(order = nextOrder + browLayers.size)
+        layers += WorkspaceSourceLayer.of(mouthLayer).copy(order = nextOrder + browLayers.size)
         val overrides = LinkedHashMap<String, LayerClassificationOverride>()
         overrides.putAll(eyed.layerOverrides)
         browed.layerOverrides.filterKeys { it in setOf("brow_r", "brow_l") }.forEach { (k, v) -> overrides[k] = v }
         overrides["mouth"] = mouthed.layerOverrides.getValue("mouth")
         if (withExpressionToggle) {
-            val toggleSource = (browLayers.first() as WorkspaceSourceLayer).copy(
+            val toggleSource = WorkspaceSourceLayer.of(browLayers.first()).copy(
                 id = LayerId("badge"),
                 name = "badge",
                 order = nextOrder + browLayers.size + 1,
@@ -308,7 +310,7 @@ class ParameterFolderOrganizationTest {
     @Test fun chainParametersDropLayerNamePrefixAndUseConciseLocaleNames() {
         val base = Characters.head(physics = true, hairChains = true)
         val narrowHairLayers = base.source.layers.map { raw ->
-            val layer = raw as WorkspaceSourceLayer
+            val layer = WorkspaceSourceLayer.of(raw)
             if (layer.id.raw != "hair") layer else {
                 val w = layer.raster.width
                 val h = layer.raster.height
@@ -326,7 +328,7 @@ class ParameterFolderOrganizationTest {
         )
         val config = RigModifierPipeline.ordinaryConfig(doc.rawConfig())
         val analysis = CharacterAnalyzer.analyze(doc.source, config)
-        val atlas = AtlasLayout.pack(analysis.layers, config)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, config.atlas.config)
         val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, config), analysis)
         val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
         val stack = RigModifierStack()

@@ -10,6 +10,7 @@ import io.github.psd2live.codec.psd.PsdReader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 enum class WorkspaceInitialModifiers { RECOMMENDED, EMPTY, MINIMAL, DEFAULT, FULL, CUSTOM }
 
@@ -31,6 +32,7 @@ internal class WorkspaceSourceImporter(
     private val preparePreset: (WorkspaceDocument, WorkspaceRasterWork, WorkspaceInitialPreset) -> Pair<WorkspaceDocument, RigPreviewModel> =
         { document, work, choices -> WorkspacePresetInitialization.prepare(document, work, choices) },
     private val rebuild: suspend (WorkspaceDocument, RigPreviewModel) -> RigPreviewModel = { document, _ -> build(document) },
+    private val prepareInstallation: (WorkspaceDocument) -> WorkspaceInstallation = WorkspaceInstallation::prepare,
 ) {
     suspend fun importPsd(path: Path, projectId: String?, state: String, discardUnsaved: Boolean = false,
                          initialConfig: PipelineConfig = PipelineConfig(),
@@ -75,8 +77,11 @@ internal class WorkspaceSourceImporter(
                              initialConfig: PipelineConfig = PipelineConfig(),
                              project: (WorkspaceDocument, RigPreviewModel, String) -> Unit = { _, _, _ -> }): WorkspaceCommit<RigPreviewModel> {
         require(width in 1..8192 && height in 1..8192 && width.toLong() * height <= 16_777_216) { "Canvas must be 1..8192 per side and at most 16 megapixels" }
+        val emptyArt = io.github.psd2live.document.asset.AssetBackedSourceArt(
+            width, height, io.github.psd2live.document.asset.AssetPool.Empty, emptyList(),
+        )
         return install(projectId, state, discardUnsaved, initialConfig, "Created layout project",
-            { Prepared(WorkspaceSourceArt(width, height, emptyList(), emptyList()), emptyMap()) }, project, layout = true, modifiers = WorkspaceInitialModifiers.EMPTY)
+            { Prepared(emptyArt, emptyMap()) }, project, layout = true, modifiers = WorkspaceInitialModifiers.EMPTY)
     }
 
     /**
@@ -127,8 +132,7 @@ internal class WorkspaceSourceImporter(
             val id = newProjectId()
             val installed = installPrepared(state, id, document, built,
                 auxiliary = JsonObject(sourceAuxiliary + WorkspaceAuxiliaryCodec.encode(WorkspaceAuxiliaryData()) +
-                    PreviewSessions.initial(built.rig.puppet.parameters, initialWorkspaceIds()) +
-                    ("assetCatalog" to WorkspaceAssetCatalog().encode())), discardUnsaved = discardUnsaved, dirty = true) {
+                    PreviewSessions.initial(built.rig.puppet.parameters, initialWorkspaceIds())), discardUnsaved = discardUnsaved, dirty = true) {
                 project(document, built, id)
             }
             val result = WorkspaceCommit(installed, true)
@@ -155,15 +159,17 @@ internal class WorkspaceSourceImporter(
                                        modifiers: WorkspaceInitialModifiers?, choices: WorkspaceInitialPreset?): WorkspaceDocument {
         val source = input.source; val overrides = input.overrides
         val config = WorkspaceInitialPreset.applyToConfig(modifiers, choices, initialConfig).copy(
-            layerVisibility = emptyMap(), deletedLayerIds = emptySet(),
+            layerVisibility = emptyMap(),
             layerOverrides = overrides, parentOverrides = emptyMap(), drawOrderOverrides = emptyMap(), meshOverrides = emptyMap(),
-            rigEdits = RigEditOverlay.Empty, generationSource = null, meshSource = null)
+            rigEdits = RigEditOverlay.Empty)
         val overlay = if (modifiers == null) RigEditOverlay.Empty else RigEditOverlay(
             modifierStack = io.github.psd2live.core.modifier.RigModifierStack().toJson())
-        val created = WorkspaceDocument(source, emptyMap(), emptySet(), overrides, emptyMap(), overlay,
+        val created = WorkspaceDocument(source, emptyMap(), overrides, emptyMap(), overlay,
             WorkspaceSettingsCodec.encode(config),
             layout = if (layout) WorkspaceLayout(generation = WorkspaceGeneration.NotGenerated, layerTags = input.userTags,
-                referenceLayerIds = input.references) else WorkspaceLayout.Empty)
+                referenceLayerIds = input.references) else WorkspaceLayout.Empty,
+            assets = (source as? io.github.psd2live.document.asset.AssetBackedSourceArt)?.assets
+                ?: io.github.psd2live.document.asset.AssetPool.Empty)
         // An imported file's layers are also materials of the new project, each layer showing its own: they can be
         // replaced, placed again or exported from the material browser. The rig reads only the source, as before.
         val context = currentCoroutineContext()
@@ -183,57 +189,151 @@ internal class WorkspaceSourceImporter(
     private suspend fun publishSource(state: String, document: WorkspaceDocument, built: RigPreviewModel, config: PipelineConfig,
                                       sourceAuxiliary: JsonObject, discardUnsaved: Boolean,
                                       project: (WorkspaceDocument, RigPreviewModel, String) -> Unit): WorkspaceCapture<RigPreviewModel> {
-        // A new project keeps its first layout: the atlas is arranged on request, not on every edit. The stored
-        // arrangement is that layout exactly, so the model it builds is this one.
-        val arrangement = AtlasLayout.frozen(built.modifierAuthorAtlas ?: built.atlas)
-        val newlySeeded = built.config.rigEdits.meshSeeds.isEmpty() && built.config.rigEdits.importedCmo3 == null
-        val solidifiedRigEdits = if (newlySeeded) {
-            val stack = built.config.rigEdits.modifierStack?.let(io.github.psd2live.core.modifier.RigModifierStack::fromJson)
+        val solidifiedLandmarks = built.config.rigEdits.landmarks ?: if (document.atlas.mode != io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) {
             val meshCache = built.modifierBuildOwner?.takeUnless { it.isClosed }?.meshCache()
-            val seeds = RigMeshSeed.captureNeutral(built, RigMeshSeed.seedRecipeConfig(built.config, stack), meshCache)
-            val pinnedIds = RigMeshSeed.pinnedDrawableIds(built, built.config.rigEdits.splitDrawableIds, seeds)
-            val layersByMesh = LinkedHashMap<String, String>(built.rig.layerIdByDrawableId)
-            for ((layerId, meshId) in pinnedIds) layersByMesh.putIfAbsent(meshId, layerId)
-            val solidifiedLandmarks = built.config.rigEdits.landmarks
-                ?: io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.capture(
-                    built.modifierAuthorAnalysis ?: built.analysis,
-                    built.config,
-                    layersByMesh,
-                    meshCache,
-                )
-            if (seeds.isEmpty() && pinnedIds == built.config.rigEdits.splitDrawableIds &&
-                solidifiedLandmarks == built.config.rigEdits.landmarks) built.config.rigEdits
-            else built.config.rigEdits.copy(
-                meshSeeds = if (seeds.isEmpty()) built.config.rigEdits.meshSeeds else seeds,
-                splitDrawableIds = pinnedIds,
-                landmarks = solidifiedLandmarks,
+            io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.capture(
+                built.modifierAuthorAnalysis ?: built.analysis,
+                built.config,
+                built.rig.layerIdByDrawableId,
+                meshCache,
             )
-        } else if (built.config.rigEdits.importedCmo3 == null && built.config.rigEdits.splitDrawableIds.isEmpty()) {
-            val pinnedIds = RigMeshSeed.pinnedDrawableIds(built, built.config.rigEdits.splitDrawableIds, built.config.rigEdits.meshSeeds)
-            if (pinnedIds.isEmpty()) built.config.rigEdits else built.config.rigEdits.copy(splitDrawableIds = pinnedIds)
-        } else built.config.rigEdits
-        // The preview was generated from effective settings; the document keeps the raw ones it was given.
-        val prepared = document.copy(rigEdits = solidifiedRigEdits,
-            settings = AtlasArrangementCodec.with(WorkspaceSettingsCodec.encode(WorkspaceSettingsPolicy.restoreRaw(built.config, config)), arrangement))
-        val preview = if (newlySeeded && solidifiedRigEdits.meshSeeds.isNotEmpty()) {
-            val rebuilt = rebuild(prepared, built)
-            rebuilt.copy(config = rebuilt.config.copy(atlasArrangement = arrangement), atlas = rebuilt.atlas.copy(arranged = true))
-                .retainModifierCachesFrom(rebuilt)
+        } else null
+        val solidifiedRigEdits = if (solidifiedLandmarks == built.config.rigEdits.landmarks) built.config.rigEdits
+            else built.config.rigEdits.copy(landmarks = solidifiedLandmarks)
+        val basePrepared = document.copy(
+            rigEdits = solidifiedRigEdits,
+            settings = WorkspaceSettingsCodec.encode(WorkspaceSettingsPolicy.restoreRaw(built.config, config)),
+        )
+        val preview = built.copy(config = built.config.copy(rigEdits = solidifiedRigEdits)).retainModifierCachesFrom(built)
+        val backedPrepared = if (basePrepared.source.layers.isNotEmpty() && basePrepared.source !is io.github.psd2live.document.asset.AssetBackedSourceArt) {
+            basePrepared.withIngestedAssets(io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT)
+        } else basePrepared
+        val hasModifierStack = backedPrepared.rigEdits.modifierStack != null
+        val baseModel = preview.modifierBaseSnapshot?.model
+        val baseRig = if (hasModifierStack) {
+            baseModel?.rig ?: preview.authored.finished(solidifiedRigEdits, backedPrepared.layerVisibility, emptyMap())
         } else {
-            built.copy(config = built.config.copy(atlasArrangement = arrangement, rigEdits = solidifiedRigEdits),
-                atlas = built.atlas.copy(arranged = true))
-                .retainModifierCachesFrom(built)
+            preview.rig
         }
+        val baseAtlas = if (hasModifierStack) {
+            baseModel?.atlas ?: preview.modifierAuthorAtlas ?: preview.atlas
+        } else {
+            preview.atlas
+        }
+        val baseAnalysis = if (hasModifierStack) {
+            baseModel?.analysis ?: preview.modifierAuthorAnalysis ?: preview.analysis
+        } else {
+            preview.analysis
+        }
+        val (prepared, syncedPreview) = if (backedPrepared.scene.meshes.isEmpty() && baseRig.puppet.drawables.isNotEmpty()) {
+            var enrichedAssets = backedPrepared.assets
+            val lipLayers = baseAnalysis.layers.map { it.source }.filterIsInstance<io.github.psd2live.core.MouthLipLayer>()
+            for (lip in lipLayers) {
+                val aid = io.github.psd2live.document.asset.AssetId(lip.id.raw)
+                if (enrichedAssets.asset(aid) == null && lip.raster.width > 0 && lip.raster.height > 0) {
+                    enrichedAssets = enrichedAssets.copy(
+                        assets = enrichedAssets.assets + io.github.psd2live.document.asset.ImageAsset(
+                            id = aid,
+                            name = lip.name,
+                            folderId = null,
+                            kind = io.github.psd2live.document.asset.AssetKind.BITMAP,
+                            origin = io.github.psd2live.document.asset.AssetOrigin.MODIFIER_DERIVED,
+                            pixels = io.github.psd2live.document.asset.DirectRasterPixelData(lip.raster),
+                        ),
+                    )
+                }
+            }
+            val sourceWithLips = if (lipLayers.isEmpty()) backedPrepared.source else io.github.psd2live.document.WorkspaceSourceArt(
+                backedPrepared.source.widthPx,
+                backedPrepared.source.heightPx,
+                backedPrepared.source.layers + lipLayers,
+                backedPrepared.source.groups,
+            )
+            val initialScene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(
+                rig = baseRig,
+                source = sourceWithLips,
+                assets = enrichedAssets,
+                atlas = baseAtlas,
+            )
+            val packConfig = WorkspaceSettingsCodec.atlasPackConfig(backedPrepared.settings)
+            val sharedPipeline = PSD2LivePipeline().apply {
+                deferRuntimeBundles = true
+                reuseModifierInputs(preview)
+            }
+            val solvedPlan = runCatching {
+                io.github.psd2live.core.atlas.AtlasEngine.solve(
+                    assets = enrichedAssets,
+                    meshes = initialScene.meshes,
+                    config = packConfig,
+                    mode = io.github.psd2live.document.atlas.AtlasMode.AUTO,
+                    cache = sharedPipeline.atlasBuildCache,
+                ).first
+            }.getOrNull()
+            val rawNextDoc = backedPrepared.copy(
+                assets = enrichedAssets,
+                scene = initialScene,
+                atlas = io.github.psd2live.document.atlas.AtlasState(
+                    mode = io.github.psd2live.document.atlas.AtlasMode.AUTO,
+                    config = packConfig,
+                    plan = solvedPlan,
+                ),
+            )
+            val nextDoc = if (solvedPlan != null && hasModifierStack) {
+                val rawStack = io.github.psd2live.core.modifier.RigModifierStack.fromJson(
+                    requireNotNull(rawNextDoc.rigEdits.modifierStack),
+                )
+                if (rawStack.instances.any { it.enabled && it.type == "simulation" && it.id !in rawStack.appliedNodes }) {
+                    val refreshedStack = WorkspaceModifierSimulation.prepare(
+                        document = rawNextDoc,
+                        stack = rawStack,
+                        work = WorkspaceRasterWork.Direct,
+                        pipeline = sharedPipeline,
+                        preserveValidBakes = true,
+                    )
+                    if (refreshedStack == rawStack) rawNextDoc
+                    else rawNextDoc.copy(rigEdits = rawNextDoc.rigEdits.copy(modifierStack = refreshedStack.toJson()))
+                } else rawNextDoc
+            } else rawNextDoc
+            val nextPreview = if (solvedPlan != null && !hasModifierStack) {
+                sharedPipeline.buildPreviewFromScene(
+                    assets = nextDoc.assets,
+                    scene = nextDoc.scene,
+                    atlas = nextDoc.atlas,
+                    rigEdits = nextDoc.rigEdits,
+                    config = nextDoc.config(),
+                    source = nextDoc.source,
+                ).first.retainModifierCachesFrom(preview)
+            } else if (solvedPlan != null) {
+                val nextConfig = nextDoc.config()
+                val inputs = WorkspaceBuildInputs(
+                    nextDoc,
+                    nextConfig,
+                    io.github.psd2live.core.modifier.ModifierPluginStore.shared.revision.value,
+                    io.github.psd2live.i18n.I18n.currentLanguage.toString(),
+                    sharedPipeline.rawSourceRotations,
+                )
+                sharedPipeline.buildPreview(
+                    source = nextDoc.source,
+                    config = nextConfig,
+                    previousAtlas = baseAtlas,
+                    scene = nextDoc.scene,
+                    assets = nextDoc.assets,
+                    atlasState = nextDoc.atlas,
+                ).also { model ->
+                    model.modifierEvaluation = model.modifierEvaluation?.copy(buildInputs = inputs)
+                }
+            } else preview
+            nextDoc to nextPreview
+        } else backedPrepared to preview
         val id = newProjectId()
         return try {
-            installPrepared(state, id, prepared, preview,
+            installPrepared(state, id, prepared, syncedPreview,
                 auxiliary = JsonObject(sourceAuxiliary + WorkspaceAuxiliaryCodec.encode(WorkspaceAuxiliaryData()) +
-                    PreviewSessions.initial(preview.rig.puppet.parameters, initialWorkspaceIds()) +
-                    ("assetCatalog" to WorkspaceAssetCatalog().encode())), discardUnsaved = discardUnsaved, dirty = true) {
-                project(prepared, preview, id)
+                    PreviewSessions.initial(syncedPreview.rig.puppet.parameters, initialWorkspaceIds())), discardUnsaved = discardUnsaved, dirty = true) {
+                project(prepared, syncedPreview, id)
             }
         } finally {
-            preview.modifierBuildOwner?.takeUnless { it.published || it === built.modifierBuildOwner }?.close()
+            syncedPreview.modifierBuildOwner?.takeUnless { it.published || it === built.modifierBuildOwner }?.close()
         }
     }
 
@@ -243,7 +343,7 @@ internal class WorkspaceSourceImporter(
                                         project: () -> Unit): WorkspaceCapture<RigPreviewModel> {
         val installation = runInterruptible(Dispatchers.Default) {
             RigBuildProfile.threadStage("source import: revision and initial history") {
-                WorkspaceInstallation.prepare(document)
+                prepareInstallation(document)
             }
         }
         // Cancellation after preparation must not install a candidate, even if its state token is still current.

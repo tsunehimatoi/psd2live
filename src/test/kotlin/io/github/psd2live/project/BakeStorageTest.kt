@@ -51,18 +51,17 @@ class BakeStorageTest {
 		assertEquals(project.tree.selections().mapNotNull { it.snapshot.rigEdits.simEdits.singleOrNull()?.bake?.toJson() }, bakes.map { it.toJson() })
 
 		val saved = temp.resolve("baked.psd2live")
-		ProjectRepository(writeHeadCache = false, targetFormatVersion = ProjectFormatV2.VERSION).save(project.capture(), saved)
-		ZipFile(saved.toFile()).use { zip ->
-			val names = zip.entries().toList().map { it.name }
-			assertEquals(2, names.count { it.startsWith("${ProjectFormatV2.BAKES}/") && it.endsWith(".bin") })
-			val rigNodes = names.filter { it.startsWith("document/nodes/rig/") }
-			assertTrue(rigNodes.none { zip.getInputStream(zip.getEntry(it)).readBytes().decodeToString().contains("\"offsets\"") })
-			val schemas = names.filter { it.startsWith("history/revisions/") }.map { name ->
-				Json.parseToJsonElement(zip.getInputStream(zip.getEntry(name)).readBytes().decodeToString()).jsonObject.getValue("schema").jsonPrimitive.int
-			}
-			assertEquals(listOf(ProjectFormatV2.REVISION_SCHEMA, ProjectFormatV2.REVISION_SCHEMA_BAKES), schemas.distinct().sorted())
+		ProjectRepository(writeHeadCache = false).save(project.capture().copy(persistFullHistory = true), saved)
+		V3ArchiveSession.open(saved).use { session ->
+			assertEquals(1, session.manifest.schemaRegistry[ProjectSchemaRegistry.RIG_SIMULATIONS])
+			val reachable = MerkleTreeV3.collectReachableWithPaths(session.commits.map { it.treeHash }, session.objectStore)
+			val bakeObjects = reachable.keys.mapNotNull { session.objectStore.get(it) }.filter { it.type == PackObjectType.BAKE }
+			assertEquals(2, bakeObjects.size, "Two distinct bakes must be stored once each as BAKE objects across all revisions")
+			val simObjects = reachable.entries.filter { it.value.first == "rig/simulations" }.mapNotNull { session.objectStore.get(it.key) }
+			assertTrue(simObjects.isNotEmpty())
+			assertTrue(simObjects.none { ByteShuffleFloatCodec.decodeJson(it.encoding, it.bytes).toString().contains("\"offsets\"") })
 		}
-		ProjectRepository().open(saved).use { opened ->
+		ProjectRepository().open(saved, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
 			val before = project.tree.selections().associate { it.node.id to it.node.revisionId }
 			assertEquals(before, opened.history.selections().associate { it.node.id to it.node.revisionId })
 			for (selection in opened.history.selections()) assertEquals(selection.node.revisionId, WorkspaceRevisions.of(selection.snapshot))

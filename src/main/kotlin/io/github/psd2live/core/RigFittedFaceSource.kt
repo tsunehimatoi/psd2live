@@ -6,8 +6,8 @@ import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.DepthTurnMotion
 import io.github.psd2live.algorithms.binding.FittedFaceLattices
 import io.github.psd2live.algorithms.binding.FittedHeadTurnSource
-import io.github.psd2live.document.RecipeSubject
-import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.settings.RecipeSubject
+import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.rig.model.DeformerId
 
 /** Captures the source side of the styled face transition, without sampling any generated pose. */

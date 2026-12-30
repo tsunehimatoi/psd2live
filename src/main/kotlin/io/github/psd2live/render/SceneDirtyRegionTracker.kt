@@ -222,6 +222,7 @@ internal class SceneDirtyRegionTracker : AutoCloseable {
 		offsetX: Float,
 		offsetY: Float,
 		forceFull: Boolean,
+		mayHaveTreeChanges: Boolean = true,
 	): DirtyRegionOutcome {
 		if (attachFailed || rootNode == null || windowWidth <= 0 || windowHeight <= 0) {
 			synchronized(holeLock) { clearHoleBoundsLocked() }
@@ -247,6 +248,19 @@ internal class SceneDirtyRegionTracker : AutoCloseable {
 		hadSceneLayersLastFrame = popupLayersNow
 		val nonZeroSceneOffset = abs(offsetX) > 0.01f || abs(offsetY) > 0.01f
 		val mustFull = forceFull || !hasBaselineSnapshot || popupFallback || nonZeroSceneOffset
+
+		// O(1) fast path: when Compose reported zero snapshot/layout invalidations, zero OwnedLayers were
+		// dirtied, and no composited hole moved, skip the full reflective LayoutNode tree walk completely.
+		if (!mustFull && !mayHaveTreeChanges && capturedDirty.isEmpty() && holeMaxX <= holeMinX) {
+			val capture = installedList
+			if (capture != null) {
+				val orig = capture.original
+				for (i in 0 until orig.size) {
+					orig[i]?.let { capturedDirty[it] = java.lang.Boolean.TRUE }
+				}
+			}
+			return DirtyRegionOutcome.Clean
+		}
 
 		var dirtyMinX = if (holeMaxX > holeMinX) holeMinX + offsetX else Float.POSITIVE_INFINITY
 		var dirtyMinY = if (holeMaxY > holeMinY) holeMinY + offsetY else Float.POSITIVE_INFINITY

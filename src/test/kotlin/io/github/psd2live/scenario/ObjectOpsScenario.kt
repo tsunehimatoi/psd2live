@@ -4,7 +4,6 @@ import io.github.psd2live.application.WorkspaceFailure
 import io.github.psd2live.application.WorkspaceHitAreaEdits
 import io.github.psd2live.application.WorkspaceObjectEdits
 import io.github.psd2live.core.ModelExpressions
-import io.github.psd2live.core.RigObjectPaste
 import io.github.psd2live.core.SeeThroughLayers
 import kotlinx.serialization.json.jsonPrimitive
 import io.github.psd2live.rig.model.DrawableId
@@ -23,8 +22,11 @@ class ObjectOpsScenario {
 	private fun convert(vararg renames: Pair<String, String>) =
 		req("renames" to renames.map { (target, id) -> mapOf("target" to target, "id" to id) })
 
-	private fun Studio.pasted(): List<String> = now.document.rigEdits.authoringJournal
-		.filter { it["op"]?.jsonPrimitive?.content == RigObjectPaste.OP }.flatMap { RigObjectPaste.copies(it) }.map { it.newId }
+	private fun Studio.pasteMesh(label: String, sourceMeshId: String): String {
+		val before = ids().toHashSet()
+		edit(label, WorkspaceObjectEdits.PASTE, req("sources" to listOf("mesh:$sourceMeshId")))
+		return ids().single { it !in before }
+	}
 
 	private fun Studio.ids() = puppet.drawables.map { it.id.raw }
 
@@ -32,8 +34,7 @@ class ObjectOpsScenario {
 
 	@Test fun pasteConvertDrawOrderAndChainedSplitOnHead() = Studio.run(temp, Characters.head(physics = false), setOf(Studio.Check.REPLAY)) {
 		val face = mesh("face")
-		edit("paste the face", WorkspaceObjectEdits.PASTE, req("sources" to listOf("mesh:$face")))
-		val copy = pasted().single()
+		val copy = pasteMesh("paste the face", face)
 		expect("pasted", mesh("face") == face && copy in ids()) { "the face layer names ${meshes("face")}" }
 
 		// Pasted copy keeps its own draw order, reference opacity preview, and canvas place.
@@ -95,8 +96,7 @@ class ObjectOpsScenario {
 
 		// Converted mesh survives regeneration; converted/pasted sleeves are excluded from skeleton auto & bind.
 		edit("convert right sleeve", WorkspaceObjectEdits.CONVERT_ID, convert("mesh:${mesh("sleeve_r")}" to "ArtMeshSleeveRight"))
-		edit("paste left sleeve", WorkspaceObjectEdits.PASTE, req("sources" to listOf("mesh:${mesh("sleeve_l")}")))
-		val pastedSleeve = pasted().single()
+		val pastedSleeve = pasteMesh("paste left sleeve", mesh("sleeve_l"))
 		edit("reclassify right sleeve", "layer_classify", req("layer_id" to "sleeve_r", "role" to "objects"))
 		expect("regenerated", meshes("top") == listOf("ArtMeshTop") && puppet.drawables.single { it.id.raw == "ArtMeshTop" }.name == "Shirt") {
 			"converted top did not survive regeneration" }
@@ -128,8 +128,7 @@ class ObjectOpsScenario {
 		val through = SeeThroughLayers.copyId(DrawableId(brow)).raw
 		fun copies() = now.model.rig.seeThroughCopies
 		expect("copies", copies()[through] == brow) { "copies ${copies()}" }
-		edit("paste the brow", WorkspaceObjectEdits.PASTE, req("sources" to listOf("mesh:$brow")))
-		val pastedBrow = pasted().single()
+		val pastedBrow = pasteMesh("paste the brow", brow)
 		expect("pasted", pastedBrow in ids() && pastedBrow !in copies().values && mesh("brow_l") == brow) {
 			"the pasted brow $pastedBrow; copies ${copies()}" }
 		for ((name, operation, request) in listOf(

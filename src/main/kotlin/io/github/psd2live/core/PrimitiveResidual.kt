@@ -17,15 +17,15 @@ import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 
 /**
- * Rule B of version 2 `art_primitive` records ([ArtPrimitiveV2]): what the user authored on a split part is kept
+ * Residual delta helpers: what the user authored on a split part is kept
  * as the difference from what the generators made, so the part follows later regeneration.
  *
  * At capture, A is the superseded drawable's authored state carried onto a part, G the generators' output for it
  * carried the same way, and P the part the base generated on the pinned mesh. The residual A - G of a keyform
  * cell is converted into P's parent space. Cells on the user-axis plane - every generator axis (an axis of P's
- * grid) at its default - become the record's [ArtPrimitiveV2.GEOMETRY_RESIDUAL]; a cell with a generator axis
+ * grid) at its default - become the geometry residual; a cell with a generator axis
  * away from its default becomes a `generated_override` (base P, points P + residual) the three-way merge applies
- * after every generator. Channels carry their residual on every cell ([ArtPrimitiveV2.CHANNELS_RESIDUAL]).
+ * after every generator. Channels carry their residual on every cell.
  *
  * At replay the part's grid spans the generated axes and the residual's axes; a plane cell is the generated value
  * plus the residual, any other cell the generated value (an override merges in later). For an unchanged generator

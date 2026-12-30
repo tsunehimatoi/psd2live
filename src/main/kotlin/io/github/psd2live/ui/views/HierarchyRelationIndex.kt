@@ -1,6 +1,5 @@
 package io.github.psd2live.ui.views
 
-import io.github.psd2live.core.ArtPrimitiveJournal
 import io.github.psd2live.core.DepthSplit
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.SeeThroughLayers
@@ -416,37 +415,6 @@ internal class HierarchyRelationIndex(
 			)
 		}
 
-		private fun extractDepthSplitPairs(model: RigPreviewModel, presentIds: Set<String>): List<DepthSplitPair> {
-			val pairs = mutableListOf<DepthSplitPair>()
-			val drawableByOwnLayer = model.rig.ownLayerIdByDrawableId.entries.associate { it.value to it.key }
-			val drawableByLayer = model.rig.layerIdByDrawableId.entries.associate { it.value to it.key }
-			val glueById = model.rig.puppet.glues.mapNotNull { g -> g.id?.let { it to g } }.toMap()
-
-			for (entry in model.config.rigEdits.authoringJournal) {
-				when (entry["op"]?.jsonPrimitive?.contentOrNull) {
-					DepthSplit.OP -> {
-						val backId = entry["source"]?.jsonPrimitive?.contentOrNull ?: continue
-						val frontId = entry["id"]?.jsonPrimitive?.contentOrNull ?: continue
-						val glueId = entry["glue_id"]?.jsonPrimitive?.contentOrNull
-						if (backId in presentIds && frontId in presentIds) {
-							pairs += DepthSplitPair(backId, frontId, glueId)
-						}
-					}
-					ArtPrimitiveJournal.OP -> {
-						val depth = entry["depth"] as? JsonObject ?: continue
-						val glueId = depth["glue_id"]?.jsonPrimitive?.contentOrNull
-						val backLayer = depth["back"]?.jsonPrimitive?.contentOrNull
-						val frontLayer = depth["front"]?.jsonPrimitive?.contentOrNull
-						val weld = glueId?.let(glueById::get)
-						val backId = weld?.meshA?.raw ?: backLayer?.let { drawableByOwnLayer[it] ?: drawableByLayer[it] }
-						val frontId = weld?.meshB?.raw ?: frontLayer?.let { drawableByOwnLayer[it] ?: drawableByLayer[it] }
-						if (backId != null && frontId != null && backId in presentIds && frontId in presentIds) {
-							pairs += DepthSplitPair(backId, frontId, glueId)
-						}
-					}
-				}
-			}
-			return pairs
-		}
+		private fun extractDepthSplitPairs(model: RigPreviewModel, presentIds: Set<String>): List<DepthSplitPair> = emptyList()
 	}
 }

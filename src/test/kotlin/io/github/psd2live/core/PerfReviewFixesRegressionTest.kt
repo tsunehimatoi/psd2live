@@ -2,7 +2,9 @@ package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.binding.BindingComparison
 import io.github.psd2live.algorithms.binding.BindingMerge
+import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.scene.SceneMutations
 import io.github.psd2live.document.*
 import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.format.eval.VertexSource
@@ -61,7 +63,7 @@ class PerfReviewFixesRegressionTest {
         val document = Characters.mouthed()
         val baseConfig = RigModifierPipeline.ordinaryConfig(document.rawConfig())
         val analysis = CharacterAnalyzer.analyze(document.source, baseConfig)
-        val atlas = AtlasLayout.pack(analysis.layers, baseConfig)
+        val atlas = AtlasEngine.packClassifiedLayers(analysis.layers, baseConfig.atlas.config)
         val ordinary = RigOrdinaryMaterials.of(RigBuilder.build(analysis, atlas, baseConfig), analysis)
         val targets = ordinary.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) }
         val stack = RigModifierStack()
@@ -210,33 +212,27 @@ class PerfReviewFixesRegressionTest {
         val validPos = floatArrayOf(0f, 0f, 10f, 0f, 0f, 10f)
         val validUvs = floatArrayOf(0f, 0f, 10f, 0f, 0f, 10f)
         val validTris = intArrayOf(0, 1, 2)
-        assertTrue(
-            RigMeshSeed.canRememberSeed(
-                "d1", "l1", "s1", LayerBounds(0, 0, 100, 100),
-                0f, 0f, 10f, 10f, validPos, validUvs, validTris,
-            ),
-        )
-        // Area > 16_777_216 (5000 * 5000 = 25_000_000) must not be remembered.
-        assertFalse(
-            RigMeshSeed.canRememberSeed(
-                "d1", "l1", "s1", LayerBounds(0, 0, 5000, 5000),
-                0f, 0f, 10f, 10f, validPos, validUvs, validTris,
-            ),
-        )
-        // Non-finite position must not be remembered.
-        assertFalse(
-            RigMeshSeed.canRememberSeed(
-                "d1", "l1", "s1", LayerBounds(0, 0, 100, 100),
-                0f, 0f, 10f, 10f, floatArrayOf(Float.NaN, 0f, 10f, 0f, 0f, 10f), validUvs, validTris,
-            ),
-        )
-        // Degenerate zero-area triangle must not be remembered (fails RasterMeshJournal.validateMesh).
-        assertFalse(
-            RigMeshSeed.canRememberSeed(
-                "d1", "l1", "s1", LayerBounds(0, 0, 100, 100),
-                0f, 0f, 10f, 0f, floatArrayOf(0f, 0f, 5f, 0f, 10f, 0f), validUvs, validTris,
-            ),
-        )
+        SceneMutations.validateMesh(io.github.psd2live.rig.model.DrawableMesh(validPos, validUvs, validTris))
+        // Non-finite position must be rejected.
+        assertFailsWith<IllegalArgumentException> {
+            SceneMutations.validateMesh(
+                io.github.psd2live.rig.model.DrawableMesh(
+                    floatArrayOf(Float.NaN, 0f, 10f, 0f, 0f, 10f), validUvs, validTris,
+                ),
+            )
+        }
+        // Out-of-range triangle index must be rejected.
+        assertFailsWith<IllegalArgumentException> {
+            SceneMutations.validateMesh(
+                io.github.psd2live.rig.model.DrawableMesh(validPos, validUvs, intArrayOf(0, 1, 5)),
+            )
+        }
+        // Fewer than 3 vertices must be rejected.
+        assertFailsWith<IllegalArgumentException> {
+            SceneMutations.validateMesh(
+                io.github.psd2live.rig.model.DrawableMesh(floatArrayOf(0f, 0f, 1f, 0f), floatArrayOf(0f, 0f, 1f, 0f), validTris),
+            )
+        }
     }
 
     @Test fun bindingMergeMaterializesEmptyParameterTreeRejectsDuplicatesAndUpdatesDeformerCache() {

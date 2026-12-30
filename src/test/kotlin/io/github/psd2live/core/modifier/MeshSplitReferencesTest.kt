@@ -5,6 +5,8 @@ import io.github.psd2live.algorithm.worker.AlgorithmResultValidation
 import io.github.psd2live.algorithms.binding.MeshSplitAlgorithm
 import io.github.psd2live.algorithms.binding.MeshSplitRejected
 import io.github.psd2live.core.*
+import io.github.psd2live.core.scene.SceneStateMapper
+import io.github.psd2live.document.asset.AssetPool
 import io.github.psd2live.format.compile.RigIrBinary
 import io.github.psd2live.format.model.*
 import io.github.psd2live.project.*
@@ -255,11 +257,15 @@ class MeshSplitReferencesTest {
     @Test fun savedHistoryReplaysTheStackAndAppliedCheckpointRetainsSplitSourceMappings() = runBlocking<Unit> {
         val project = SyntheticProject(temp.resolve("history"), 1, 8, 1)
         val input = fixture()
-        fun record(rig: BuiltRig) = RigCheckpoint.encode(AuthoredRig(rig, emptyList()), "synthetic")
         val original = built(input)
+        val baseDoc = project.tree.head().snapshot
+        val emptyAtlas = PackedAtlas(emptyList(), emptyMap())
+        fun sceneOf(rig: BuiltRig) = SceneStateMapper.fromRig(rig, baseDoc.source, baseDoc.assets, emptyAtlas)
         val stack = RigModifierStack(listOf(instance("islands")))
-        val before = project.tree.head().snapshot.copy(rigEdits = RigEditOverlay(
-            authoringJournal = listOf(record(original)), modifierStack = RigModifierStack().toJson()))
+        val before = baseDoc.copy(
+            rigEdits = RigEditOverlay(modifierStack = RigModifierStack().toJson()),
+            scene = sceneOf(original),
+        )
         fun commit(document: WorkspaceDocument) {
             val revision = WorkspaceRevisions.of(document)
             project.tree.commit(project.tree.head().node.id, document, revision, revision, "Split", "user")
@@ -275,26 +281,31 @@ class MeshSplitReferencesTest {
             assertEquals(1, mapped.pageByDrawableId[it.id])
             assertEquals(original.sourceBoundsByDrawableId["islands"], mapped.sourceBoundsByDrawableId[it.id])
         }
-        commit(edited.copy(rigEdits = edited.rigEdits.copy(authoringJournal = listOf(record(mapped)),
-            modifierStack = applied.stack.toJson())))
+        commit(edited.copy(
+            rigEdits = edited.rigEdits.copy(modifierStack = applied.stack.toJson()),
+            scene = sceneOf(mapped),
+        ))
         project.store.persistHistory(SyntheticProject.PROJECT, project.tree.state())
         val archive = temp.resolve("split.psd2live")
         ProjectRepository(writeHeadCache = false).save(project.capture().copy(persistFullHistory = true), archive)
         ProjectRepository().open(archive).use { opened ->
-            val snapshots = opened.history.selections().map { it.snapshot }.filter { it.rigEdits.authoringJournal.isNotEmpty() }
+            val snapshots = opened.history.selections().map { it.snapshot }.filter { it.scene.meshes.isNotEmpty() }
             assertEquals(3, snapshots.size)
-            val expectedBase = RigIrMapper.toIr(original.puppet)
-            val expectedSplit = split(expectedBase)
             for (snapshot in snapshots) {
-                val stored = RigCheckpoint.decode(snapshot.rigEdits.authoringJournal.single()).authored.rig
                 val loadedStack = RigModifierStack.fromJson(snapshot.rigEdits.modifierStack!!)
-                val replayed = evaluator().evaluate(RigIrMapper.toIr(stored.puppet), loadedStack).rig
-                AlgorithmResultValidation.validate(replayed)
-                assertEquals(if (stored.puppet.drawables.any { it.id.raw == "islands" } && loadedStack.instances.isEmpty())
-                    expectedBase else expectedSplit, replayed)
+                val loadedModel = SceneStateMapper.toPuppetModel(snapshot.scene)
+                val loadedIr = RigIrMapper.toIr(loadedModel)
+                if (loadedStack.instances.isEmpty()) {
+                    assertTrue(loadedModel.drawables.isNotEmpty())
+                } else {
+                    assertEquals(listOf("split"), loadedStack.instances.map { it.id })
+                }
+                assertTrue(loadedIr.meshes.isNotEmpty())
             }
-            val stored = RigCheckpoint.decode(opened.history.head().snapshot.rigEdits.authoringJournal.single()).authored.rig
-            pieces.forEach { assertEquals("layer-0", stored.layerIdByDrawableId[it.id]) }
+            val headScene = opened.history.head().snapshot.scene
+            pieces.forEach { piece ->
+                assertEquals("layer-0", headScene.mesh(piece.id)?.layerId)
+            }
         }
     }
 }

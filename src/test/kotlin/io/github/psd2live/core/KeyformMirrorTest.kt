@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.core.scene.SceneCommandApplier
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.*
 import kotlin.test.Test
@@ -11,7 +12,8 @@ import kotlin.test.assertTrue
 class KeyformMirrorTest {
     @Test fun warpTurnMirrorsOntoTheOppositeKey() {
         val model = fixture()
-        val (mirrored, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(mirror("warp:face") { put("from", key("ParamAngleX" to 30f)) })))
+        val journal = KeyformMirror.compile(model, mirror("warp:face") { put("from", key("ParamAngleX" to 30f)) })
+        val (mirrored, _) = SceneCommandApplier.compile(model, JsonArray(journal))
         assertEquals(listOf("set"), journal.map { it.getValue("op").jsonPrimitive.content })
         assertEquals(-30f, journal.single().getValue("key").jsonObject.getValue("ParamAngleX").jsonPrimitive.float)
         val rest = RigGeometryTools.geometry(model, "warp", "face", emptyMap()).points
@@ -24,13 +26,13 @@ class KeyformMirrorTest {
         }
         // The positive side is untouched, and replaying the journal gives the compiled rig.
         assertTrue(turned.contentEquals(RigGeometryTools.geometry(mirrored, "warp", "face", mapOf("ParamAngleX" to 30f)).points))
-        val replayed = journal.fold(model) { current, entry -> RigAuthoringJournal.apply(current, entry) }
+        val replayed = journal.fold(model) { current, entry -> SceneCommandApplier.apply(current, entry) }
         assertTrue(result.contentEquals(RigGeometryTools.geometry(replayed, "warp", "face", mapOf("ParamAngleX" to -30f)).points))
     }
 
     @Test fun allKeysOnOneObjectCopyOnlyTheChosenSide() {
         val model = fixture()
-        val journal = RigAuthoringJournal.compile(model, JsonArray(listOf(mirror("warp:face") { put("all_keys", true) }))).second
+        val journal = KeyformMirror.compile(model, mirror("warp:face") { put("all_keys", true) })
         assertEquals(listOf(-30f), journal.map { it.getValue("key").jsonObject.getValue("ParamAngleX").jsonPrimitive.float })
         val back = KeyformMirror.compile(model, mirror("warp:face") { put("all_keys", true); put("side", "negative") })
         assertEquals(listOf(30f), back.map { it.getValue("key").jsonObject.getValue("ParamAngleX").jsonPrimitive.float })
@@ -38,9 +40,10 @@ class KeyformMirrorTest {
 
     @Test fun eyeMirrorsOntoTheOppositeEyeThroughItsParent() {
         val model = fixture()
-        val (mirrored, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(mirror("mesh:ArtMeshEyeL") {
+        val journal = KeyformMirror.compile(model, mirror("mesh:ArtMeshEyeL") {
             put("destination", "auto"); put("from", key("ParamEyeLOpen" to 0f))
-        })))
+        })
+        val (mirrored, _) = SceneCommandApplier.compile(model, JsonArray(journal))
         val set = journal.single()
         assertEquals("mesh:ArtMeshEyeR", set.getValue("target").jsonPrimitive.content)
         assertEquals(mapOf("ParamEyeROpen" to 0f), set.getValue("key").jsonObject.mapValues { it.value.jsonPrimitive.float })

@@ -51,13 +51,13 @@ internal class WorkspaceRenderSession(
         val captured = capture()
         val reference = request.reference?.let { view ->
             val set = captured.document.layout.reference ?: throw IllegalArgumentException("No reference image is set; layout_set_reference sets one")
-            val item = requireNotNull(captured.document.layout.materials.item(set.materialId)) { "Reference material not found: ${set.materialId}" }
+            val item = requireNotNull(captured.document.assets.asset(set.materialId)) { "Reference material not found: ${set.materialId}" }
             ViewReferenceImage(PreviewRenderer.rasterImage(item.raster.width, item.raster.height, item.raster.rgba), set.rect, view.mode,
                 view.opacity ?: set.opacity, set.rotation)
         }
         val outlines = request.outlineMaterialIds.map { id ->
-            val item = captured.document.layout.materials.item(id) ?: throw IllegalArgumentException("Material item not found: $id")
-            val place = item.placement?.takeIf { item.placementWidth == captured.document.source.widthPx && item.placementHeight == captured.document.source.heightPx }
+            val item = captured.document.assets.asset(id) ?: throw IllegalArgumentException("Material item not found: $id")
+            val place = item.defaultPlacement?.takeIf { item.placementWidth == captured.document.source.widthPx && item.placementHeight == captured.document.source.heightPx }
                 ?: throw IllegalArgumentException("$id has no place on this canvas to outline; outline drawings and crops")
             ViewOutline(id, PreviewRenderer.rasterImage(item.raster.width, item.raster.height, item.raster.rgba), place)
         }
@@ -111,7 +111,6 @@ internal class WorkspaceRenderSession(
 
 private fun WorkspaceDocument.renderLayerVisible(layer: SourceLayer, model: RigPreviewModel): Boolean {
     val id = layer.id.raw
-    if (id in deletedLayerIds) return false
     val parent = id.takeIf { it.endsWith(":l") || it.endsWith(":r") }?.dropLast(2)
     return layerVisibility[id] ?: parent?.let(layerVisibility::get) ?: model.analysis.source.isEffectivelyVisible(layer)
 }

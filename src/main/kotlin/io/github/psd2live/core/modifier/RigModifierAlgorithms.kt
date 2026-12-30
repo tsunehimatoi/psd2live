@@ -89,7 +89,7 @@ internal object RigModifierAlgorithms {
                     val kind = edit.getValue("kind").jsonPrimitive.content
                     val id = edit.getValue("id").jsonPrimitive.content
                     try {
-                        model = RigAuthoringJournal.apply(model, command)
+                        model = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
                         if (kind == "parameter" && edit.getValue("action").jsonPrimitive.content == "update") parameterOverrides += id
                     } catch (_: IllegalArgumentException) {
                         issues += GeneratedOverrideIssue(GeneratedOverrideIssueKind.ORPHANED, "modifier:${instance.id}",
@@ -98,7 +98,7 @@ internal object RigModifierAlgorithms {
                 } else if (command["op"]?.jsonPrimitive?.content in setOf("parameter_keys", "delete") &&
                     command["generator"]?.jsonPrimitive?.content == "modifier:${instance.id}") {
                     val changed = try {
-                        val edited = RigAuthoringJournal.apply(model, command)
+                        val edited = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
                         if (command["target"] == null && command["parameter"]?.jsonPrimitive?.content == ClosedMouthVisibility.PARAMETER.raw)
                             MouthVisibilityCustomization.keepOpacity(model, edited, protectedOpacity)
                         else edited
@@ -114,7 +114,7 @@ internal object RigModifierAlgorithms {
                             target ?: "parameter:$parameter", emptyMap(), 1, 1, GeneratedOverrideOrphanReason.MISSING_KEYFORM)
                     } else if (target == null) parameterOverrides += parameter
                     model = changed
-                } else model = RigAuthoringJournal.apply(model, command)
+                } else model = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
             }
             val updated = rig.withPuppet(model)
             ModifierOverrideResult(updated, issues, updated.parameters.filter { it.id in parameterOverrides }.associateBy { it.id })
@@ -142,7 +142,7 @@ internal object RigModifierAlgorithms {
                 }
             } else if (command["op"]?.jsonPrimitive?.content == "structure" && command["generator"]?.jsonPrimitive?.content == "modifier:${instance.id}") {
                 try {
-                    model = RigAuthoringJournal.apply(model, command)
+                    model = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
                     retained += command
                 } catch (_: IllegalArgumentException) {
                     // Drop superseded/orphaned structure edit
@@ -150,7 +150,7 @@ internal object RigModifierAlgorithms {
             } else if (command["op"]?.jsonPrimitive?.content in setOf("parameter_keys", "delete") &&
                 command["generator"]?.jsonPrimitive?.content == "modifier:${instance.id}") {
                 val changed = try {
-                    val edited = RigAuthoringJournal.apply(model, command)
+                    val edited = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
                     if (command["target"] == null && command["parameter"]?.jsonPrimitive?.content == ClosedMouthVisibility.PARAMETER.raw)
                         MouthVisibilityCustomization.keepOpacity(model, edited, protectedOpacity)
                     else edited
@@ -165,7 +165,7 @@ internal object RigModifierAlgorithms {
                 }
             } else {
                 try {
-                    model = RigAuthoringJournal.apply(model, command)
+                    model = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
                     retained += command
                 } catch (_: IllegalArgumentException) {
                     // Drop unapplicable command

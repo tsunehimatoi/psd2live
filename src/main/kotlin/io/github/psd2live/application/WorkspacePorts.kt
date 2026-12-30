@@ -14,7 +14,13 @@ import kotlinx.coroutines.Deferred
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigIrMapper
-import io.github.psd2live.core.legacy.SupersededEntryNote
+import io.github.psd2live.document.SupersededEntryNote
+import io.github.psd2live.application.atlas.WorkspaceTextureEdit
+import io.github.psd2live.application.atlas.WorkspaceTextureResult
+import io.github.psd2live.application.atlas.WorkspaceTextureView
+import io.github.psd2live.core.import.Cmo3ImportMode
+import io.github.psd2live.document.settings.HistoryCompactionSettings
+import io.github.psd2live.document.settings.HistoryCompactionStatus
 
 private val noSamplingProgress: (Float) -> Unit = {}
 private val noSamplingCancellation: () -> Boolean = { false }
@@ -143,14 +149,16 @@ interface WorkspaceQueries : WorkspaceStatePort {
     fun modifierConvertPreview(mode: String = "stack", onCheckpoint: () -> Unit = {}): kotlinx.serialization.json.JsonObject = error("Modifier conversion preview is unavailable")
 }
 
-/** A captured document's Layout state ([io.github.psd2live.project.WorkspaceLayout]) and the layers it applies to. */
+/** A captured document's Layout state ([io.github.psd2live.project.WorkspaceLayout]), authoritative [assets], and layers. */
 data class WorkspaceLayoutState(
     val layout: io.github.psd2live.project.WorkspaceLayout,
     val layers: List<io.github.psd2live.document.art.SourceLayer>,
     val pendingLayerIds: Set<String>,
-    val deletedLayerIds: Set<String>,
     val canvasWidth: Int,
     val canvasHeight: Int,
+    val assets: io.github.psd2live.document.asset.AssetPool = io.github.psd2live.document.asset.AssetPool.Empty,
+    val layerAssetIds: Map<String, io.github.psd2live.document.asset.AssetId> = emptyMap(),
+    val assetReferenceCounts: Map<String, Int>? = null,
 )
 
 /** Capture once before composing a response; the returned queries never revisit live state. */
@@ -202,8 +210,6 @@ interface WorkspaceSourcePort {
         fields: JsonObject,
         expectedState: String,
     ): WorkspaceMutationResult
-    /** Restore selected deleted layers, or all of them when IDs are omitted. */
-    suspend fun restoreDeletedLayers(layerIds: List<String>?, expectedState: String, taskId: String? = null): WorkspaceMutationResult
 }
 
 /**
@@ -215,17 +221,6 @@ interface WorkspaceTexturePort {
     fun captureTextures(): WorkspaceTextureView
     /** Commits [edit] on [state]; an edit that changes nothing returns applied=false and adds no history node. */
     suspend fun editTexture(state: String, edit: WorkspaceTextureEdit, author: MutationAuthor = MutationAuthor.AGENT): WorkspaceTextureResult
-}
-
-/** Private raster drafts share stroke history and only publish on an explicit once commit. */
-interface WorkspacePaintPort {
-    fun listPaintSessions(): List<JsonObject>
-    fun beginPaintSession(state: String, layerId: String): WorkspacePaintSession
-    /** A session painting material item [materialId] of the library; its commit writes `material_set_pixels`. */
-    fun beginMaterialPaintSession(materialId: String): WorkspacePaintSession
-    suspend fun controlPaintSession(request: JsonObject): WorkspaceWorkflowResult
-    suspend fun commitPaintSession(state: String, sessionId: String, sessionState: String,
-        rebuildMesh: Boolean, preserveSourceRaster: Boolean, author: MutationAuthor): WorkspaceMutationResult
 }
 
 interface WorkspaceSettingsPort {
@@ -254,20 +249,6 @@ interface WorkspaceRigPort {
 
 interface WorkspaceSkeletonPort {
     suspend fun editSkeleton(state: String, request: JsonObject): WorkspaceMutationResult
-}
-
-/** The Skeleton Edit draft as an application session; the canvas editor and public operations share it. */
-interface WorkspaceSkeletonDraftPort {
-    /** Resets the active workspace pose to rest as the draft's own CAS on [state]; the draft continues from its result. */
-    suspend fun openSkeletonDraft(state: String): WorkspaceSkeletonDraft
-    fun skeletonDrafts(): List<WorkspaceSkeletonDraft>
-    fun skeletonDraft(sessionId: String): WorkspaceSkeletonDraft
-    fun skeletonDraftRevision(sessionId: String, revision: Long): SkeletonSpec?
-    /** [state] is the draft's lineage and [sessionState] its latest revision; all [intents] apply or none. */
-    fun editSkeletonDraft(sessionId: String, state: String, sessionState: String, intents: List<SkeletonDraftIntent>): WorkspaceSkeletonDraft
-    fun previewSkeletonWeightTransfer(sessionId: String, transfer: SkeletonDraftIntent.TransferWeights): Pair<Map<String, String>, SkeletonManualWeights.Transfer?>
-    suspend fun commitSkeletonDraft(sessionId: String, state: String, sessionState: String, author: MutationAuthor): WorkspaceSkeletonDraftCommit
-    fun cancelSkeletonDraft(sessionId: String): WorkspaceSkeletonDraft
 }
 
 interface WorkspaceMotionPort {
@@ -559,6 +540,13 @@ data class CrossProjectClipboardPasteInfo(
     val createdParameterCount: Int,
 )
 
+/** Outcome of cutting objects into the cross-project clipboard and removing them atomically. */
+data class CrossProjectClipboardCutInfo(
+    val result: WorkspaceMutationResult,
+    val copy: CrossProjectClipboardCopyInfo?,
+    val deletedCount: Int,
+)
+
 /**
  * Optional UI-parity project operations (detached copy open, v3 embedded plugin trust, cross-project clipboard).
  * Default implementations keep existing test fakes and minimal backends source-compatible.
@@ -575,6 +563,14 @@ interface WorkspaceProjectParityPort {
 
     suspend fun copyProjectObjectsToClipboard(targets: List<String>): CrossProjectClipboardCopyInfo? =
         throw IllegalStateException("Cross-project object clipboard is not available on this workspace backend")
+
+    suspend fun cutProjectObjectsToClipboard(
+        targets: List<String>,
+        summary: String = "Cut objects to cross-project clipboard",
+        author: MutationAuthor = MutationAuthor.AGENT,
+        expectedState: String? = null,
+    ): CrossProjectClipboardCutInfo =
+        throw IllegalStateException("Cross-project object clipboard cut is not available on this workspace backend")
 
     suspend fun pasteProjectObjectsFromClipboard(
         targetParent: String? = null,
@@ -593,12 +589,10 @@ interface WorkspaceBackend :
     WorkspaceSourcePort,
     WorkspaceGenerationUpdatePort,
     WorkspaceTexturePort,
-    WorkspacePaintPort,
     WorkspaceSettingsPort,
     WorkspaceParameterPort,
     WorkspaceRigPort,
     WorkspaceSkeletonPort,
-    WorkspaceSkeletonDraftPort,
     WorkspaceMotionPort,
     WorkspacePreviewPort,
     WorkspacePhysicsPort,

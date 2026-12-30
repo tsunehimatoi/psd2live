@@ -1,5 +1,7 @@
 package io.github.psd2live.rig.model
 
+import io.github.psd2live.document.scene.SceneBezierControls
+
 sealed interface Deformer {
 	val id: DeformerId
 	val name: String
@@ -27,6 +29,9 @@ sealed interface Deformer {
 		override val isVisible: Boolean = true,
 		override val isEnabled: Boolean = true,
 		val blendShapes: List<BlendShapeBinding<WarpForm>> = emptyList(),
+		val bezierRows: Int = 2,
+		val bezierColumns: Int = 2,
+		val bezierControlsByKey: Map<String, SceneBezierControls> = emptyMap(),
 	) : Deformer
 
 	data class Rotation(

@@ -1,18 +1,34 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.project.MaterialKind
-import io.github.psd2live.project.MaterialItem
-import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.core.LayerImageReplace
 import io.github.psd2live.core.RigPreviewModel
-import kotlinx.serialization.json.*
+import io.github.psd2live.core.paint.AssetPaintDab
+import io.github.psd2live.core.paint.AssetPaintEngine
+import io.github.psd2live.core.paint.PaintReferenceRect
 import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.asset.AssetBackedSourceArt
+import io.github.psd2live.document.asset.AssetId
+import io.github.psd2live.document.asset.AssetKind
+import io.github.psd2live.document.asset.AssetOrigin
+import io.github.psd2live.document.asset.DirectRasterPixelData
+import io.github.psd2live.document.asset.ImageAsset
+import io.github.psd2live.project.WorkspaceDocument
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.awt.image.BufferedImage
+import java.util.Base64
+import io.github.psd2live.application.atlas.WorkspaceImageFit
+import io.github.psd2live.application.atlas.WorkspaceTextureEdits
 
 /**
- * Pixel edits of a material item: a paint gesture on its own pixels and image adjustments (flip, hue, saturation,
- * lightness, contrast). The item keeps its size, so every layer showing it takes the new pixels over its unchanged
- * rectangle, as `material_set_resolution` does. A vector item edited this way becomes a bitmap of its current raster.
+ * Single-channel Immediate-Mode pixel edits of a material item in [WorkspaceDocument.assets],
+ * routed directly through [AssetPaintEngine] with zero staging buffer wall.
  */
 internal object WorkspaceMaterialPixels {
     const val PAINT = "material_paint"
@@ -20,74 +36,183 @@ internal object WorkspaceMaterialPixels {
     const val SET_PIXELS = "material_set_pixels"
     const val REPLACE_IMAGE = "material_replace_image"
     val supported = setOf(PAINT, ADJUST, SET_PIXELS, REPLACE_IMAGE)
-
-    /** Pixels a material paint session or replacement commits, held in this process until the edit that writes them is prepared. */
-    private val staged = object : LinkedHashMap<String, LayerRaster>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LayerRaster>?) = size > 64
-    }
-
-    /** Stages [raster] for `material_set_pixels`; the token names its pixels. */
-    fun stage(raster: LayerRaster): String {
-        val token = "pixels_" + io.github.psd2live.project.WorkspaceRevisions.rasterDigest(raster.rgba).take(24) + "_${raster.width}x${raster.height}"
-        synchronized(staged) { staged[token] = raster }
-        return token
-    }
-
-    private fun staged(token: String): LayerRaster = synchronized(staged) { staged[token] }
-        ?: throw IllegalArgumentException("The staged pixels $token are no longer held; commit the paint session again")
     val flips = listOf("horizontal", "vertical")
 
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
               work: WorkspaceRasterWork = WorkspaceRasterWork.Direct): WorkspaceDocument {
         val request = operation.request
         val id = request.getValue("id").jsonPrimitive.content
-        val item = document.layout.materials.item(id) ?: throw IllegalArgumentException("Material not found: $id")
+        val item = document.assets.asset(id) ?: throw IllegalArgumentException("Material not found: $id")
+        require(!item.isReadOnly) { "Read-only generated asset cannot be edited directly: $id" }
         if (operation.operation == REPLACE_IMAGE) {
-            val path = request["path"]?.jsonPrimitive?.content
-            val pngBase64 = request["png_base64"]?.jsonPrimitive?.content
-            val staging = request["staging"]?.jsonPrimitive?.content
-            require(listOfNotNull(path, pngBase64, staging).size == 1) { "Give exactly one of path, png_base64 or staging" }
-            require(path == null) { "A file path is read only by a single material_replace_image; in a batch give png_base64 or staging" }
-            val rawRaster = if (staging != null) staged(staging)
-                else WorkspaceTextureEdits.decodePng(decodePngBase64(requireNotNull(pngBase64)), work::checkpoint)
+            val path = request["path"]?.jsonPrimitive?.contentOrNull
+            val pngBase64 = request["png_base64"]?.jsonPrimitive?.contentOrNull
+            require(listOfNotNull(path, pngBase64).size == 1) { "Give exactly one of path or png_base64" }
+            val rawRaster = if (path != null) {
+                WorkspaceTextureEdits.decodeFile(java.nio.file.Path.of(path), work::checkpoint)
+            } else {
+                WorkspaceTextureEdits.decodePng(decodePngBase64(requireNotNull(pngBase64)), work::checkpoint)
+            }
             require(rawRaster.width > 0 && rawRaster.height > 0) { "Replacement raster is empty" }
             require(rawRaster.rgba.size.toLong() == rawRaster.width.toLong() * rawRaster.height * 4) { "Replacement raster does not match its size" }
             require(rawRaster.width.toLong() * rawRaster.height <= LayerImageReplace.MAX_PIXELS) { "Image exceeds 16 megapixels" }
             val fit = request["fit"]?.jsonPrimitive?.content?.let { WorkspaceImageFit.valueOf(it.uppercase()) } ?: WorkspaceImageFit.STRETCH
             val rebuildMesh = request["rebuild_mesh"]?.jsonPrimitive?.boolean ?: false
             val laid = if (fit == WorkspaceImageFit.CONTAIN) {
-                val aspect = item.placement?.takeIf { it.width > 0f && it.height > 0f }?.let { it.width / it.height }
-                    ?: (item.raster.width.toFloat() / item.raster.height)
+                val aspect = item.defaultPlacement?.takeIf { it.width > 0f && it.height > 0f }?.let { it.width / it.height }
+                    ?: (item.width.toFloat() / item.height)
                 LayerImageReplace.contained(rawRaster, aspect)
             } else rawRaster
-            if (laid.width == item.raster.width && laid.height == item.raster.height &&
-                laid.rgba.contentEquals(item.raster.rgba) && item.kind == MaterialKind.BITMAP && !rebuildMesh) return document
+            val currentRaster = item.raster
+            if (laid.width == currentRaster.width && laid.height == currentRaster.height &&
+                laid.rgba.contentEquals(currentRaster.rgba) && item.kind == AssetKind.BITMAP && !rebuildMesh) return document
             return replace(document, model, item, laid, rebuildMesh, work::checkpoint)
         }
+        val currentRaster = item.raster
+        var padLeftPx = 0
+        var padTopPx = 0
         val raster = when (operation.operation) {
-            SET_PIXELS -> staged(request.getValue("staging").jsonPrimitive.content).also {
-                require(it.width == item.raster.width && it.height == item.raster.height) { "The pixels must keep the material's size" }
+            SET_PIXELS -> decodeInlineRaster(request, work::checkpoint).also {
+                require(it.width > 0 && it.height > 0) { "Replacement raster is empty" }
+                require(it.width.toLong() * it.height <= LayerImageReplace.MAX_PIXELS) { "Image exceeds 16 megapixels" }
+                require(it.rgba.size.toLong() == it.width.toLong() * it.height * 4) { "Replacement raster does not match its size" }
+                padLeftPx = (request["pad_left"]?.jsonPrimitive?.int ?: 0).coerceAtLeast(0)
+                padTopPx = (request["pad_top"]?.jsonPrimitive?.int ?: 0).coerceAtLeast(0)
             }
-            PAINT -> paint(item.raster, request, work)
-            ADJUST -> adjust(item.raster, Adjustment.of(request), work::checkpoint)
+            PAINT -> paint(currentRaster, request, work)
+            ADJUST -> adjust(currentRaster, Adjustment.of(request), work::checkpoint)
             else -> throw IllegalArgumentException("Not a material pixel edit: ${operation.operation}")
         }
-        if (raster.width == item.raster.width && raster.height == item.raster.height &&
-            raster.rgba.contentEquals(item.raster.rgba) && item.kind == MaterialKind.BITMAP) return document
-        return replace(document, model, item, raster, checkCancelled = work::checkpoint)
+        if (raster.width == currentRaster.width && raster.height == currentRaster.height &&
+            raster.rgba.contentEquals(currentRaster.rgba) && item.kind == AssetKind.BITMAP) return document
+        val shiftOnResize = operation.operation == SET_PIXELS &&
+            (raster.width != currentRaster.width || raster.height != currentRaster.height || padLeftPx != 0 || padTopPx != 0)
+        return replace(
+            document = document,
+            model = model,
+            item = item,
+            raster = raster,
+            shiftReferencesOnResize = shiftOnResize,
+            padLeftPx = padLeftPx.toFloat(),
+            padTopPx = padTopPx.toFloat(),
+            checkCancelled = work::checkpoint,
+        )
     }
 
-    /** [item] showing [raster] in the library and in every layer that shows it. */
-    fun replace(document: WorkspaceDocument, model: RigPreviewModel, item: MaterialItem, raster: LayerRaster,
-                rebuildMesh: Boolean = false, checkCancelled: () -> Unit = {}): WorkspaceDocument {
-        val library = document.layout.materials
-        val edited = item.copy(raster = raster, kind = MaterialKind.BITMAP, svg = null)
-        var next = document.copy(layout = document.layout.copy(materials = library.copy(items = library.items.map { if (it.id == item.id) edited else it })))
-        for (layer in WorkspaceMaterialEdits.references(document, setOf(item.id))[item.id].orEmpty()) {
-            checkCancelled()
-            next = WorkspaceTextureEdits.apply(next, model,
-                WorkspaceTextureEdit.ReplaceImage(layer, WorkspaceTextureImage.Raster(raster), WorkspaceImageFit.STRETCH, rebuildMesh),
-                checkCancelled)
+    private fun decodeInlineRaster(request: JsonObject, checkpoint: () -> Unit): LayerRaster {
+        val pngBase64 = request["png_base64"]?.jsonPrimitive?.contentOrNull
+        if (pngBase64 != null) {
+            return WorkspaceTextureEdits.decodePng(decodePngBase64(pngBase64), checkpoint)
+        }
+        val rgbaBase64 = request["rgba_base64"]?.jsonPrimitive?.contentOrNull
+            ?: throw IllegalArgumentException("material_set_pixels requires png_base64 or rgba_base64 with width and height")
+        val width = request.getValue("width").jsonPrimitive.int
+        val height = request.getValue("height").jsonPrimitive.int
+        return LayerRaster(width, height, Base64.getDecoder().decode(rgbaBase64))
+    }
+
+    /** Direct Immediate-Mode circular brush/eraser dab commit through [AssetPaintEngine.paintAsset]. */
+    fun paintDabs(
+        document: WorkspaceDocument,
+        assetId: AssetId,
+        dabs: List<AssetPaintDab>,
+        targetLayerId: String? = null,
+        targetMeshId: String? = null,
+    ): WorkspaceDocument {
+        val backed = document.source as? AssetBackedSourceArt
+            ?: throw IllegalStateException("Asset painting requires AssetBackedSourceArt")
+        val paintRefs = document.layout.references.mapNotNull { ref ->
+            if (ref.materialId == assetId.raw) PaintReferenceRect(ref.id, assetId, ref.rect, ref.rotation) else null
+        }
+        val result = AssetPaintEngine.paintAsset(
+            assets = document.assets,
+            source = backed,
+            scene = document.scene,
+            assetId = assetId,
+            dabs = dabs,
+            targetLayerId = targetLayerId,
+            targetMeshId = targetMeshId,
+            references = paintRefs,
+        )
+        val nextLayout = if (result.updatedReferenceRects.isEmpty()) document.layout else {
+            document.layout.copy(
+                references = document.layout.references.map { ref ->
+                    result.updatedReferenceRects[ref.id]?.let { ref.copy(rect = it) } ?: ref
+                },
+            )
+        }
+        return document.copy(assets = result.assets, source = result.source, scene = result.scene, layout = nextLayout)
+    }
+
+    /** Updates [item] directly in [WorkspaceDocument.assets] through [AssetPaintEngine.replaceAssetPixels]. */
+    fun replace(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        item: ImageAsset,
+        raster: LayerRaster,
+        rebuildMesh: Boolean = false,
+        checkCancelled: () -> Unit = {},
+        shiftReferencesOnResize: Boolean = false,
+        padLeftPx: Float = 0f,
+        padTopPx: Float = 0f,
+    ): WorkspaceDocument {
+        val oldWidth = item.width
+        val oldHeight = item.height
+        val refs = WorkspaceMaterialEdits.references(document, setOf(item.id.raw))[item.id.raw].orEmpty()
+        var next = WorkspaceMaterialEdits.pinGenerationForLayers(document, refs)
+        val backed = next.source as? AssetBackedSourceArt
+        if (backed != null) {
+            val paintRefs = next.layout.references.mapNotNull { ref ->
+                if (ref.materialId == item.id.raw) PaintReferenceRect(ref.id, item.id, ref.rect, ref.rotation) else null
+            }
+            val paintResult = AssetPaintEngine.replaceAssetPixels(
+                assets = next.assets,
+                source = backed,
+                scene = next.scene,
+                assetId = item.id,
+                replacement = raster,
+                fullReplace = true,
+                padLeft = if (shiftReferencesOnResize) kotlin.math.round(padLeftPx).toInt().coerceAtLeast(0) else 0,
+                padTop = if (shiftReferencesOnResize) kotlin.math.round(padTopPx).toInt().coerceAtLeast(0) else 0,
+                references = paintRefs,
+                preserveCanvasRect = !shiftReferencesOnResize,
+            )
+            val nextLayout = if (paintResult.updatedReferenceRects.isEmpty()) next.layout else {
+                next.layout.copy(
+                    references = next.layout.references.map { ref ->
+                        paintResult.updatedReferenceRects[ref.id]?.let { ref.copy(rect = it) } ?: ref
+                    },
+                )
+            }
+            next = next.copy(
+                assets = paintResult.assets,
+                source = paintResult.source,
+                scene = paintResult.scene,
+                layout = nextLayout,
+            )
+        } else {
+            next = next.withAssetPixels(item.id, DirectRasterPixelData(raster), origin = AssetOrigin.PAINTED, clearVector = true)
+            if (shiftReferencesOnResize) {
+                next = WorkspaceRasterEdits.shiftAssetReferencesOnResize(
+                    document = next,
+                    assetId = item.id,
+                    oldWidth = oldWidth,
+                    oldHeight = oldHeight,
+                    newWidth = raster.width,
+                    newHeight = raster.height,
+                    padLeftPx = padLeftPx,
+                    padTopPx = padTopPx,
+                )
+            }
+        }
+        if (rebuildMesh) {
+            for (layer in refs) {
+                checkCancelled()
+                next = WorkspaceTextureEdits.rebuildLayerMeshAfterAssetUpdate(next, model, layer)
+            }
+        }
+        for (layer in refs) {
+            next = WorkspaceGenerationEdits.replacedGenerated(next, layer)
         }
         return next
     }

@@ -2,7 +2,7 @@ package io.github.psd2live.scenario
 
 import io.github.psd2live.document.*
 import io.github.psd2live.core.*
-import io.github.psd2live.document.WorkspaceSettingsCodec
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -16,6 +16,7 @@ import io.github.psd2live.rig.model.scalarAt
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.Test
+import io.github.psd2live.document.settings.RigRecipe
 
 /**
  * The rig's modules, recipes, feature handles, blend-shape legality, and layer part roles are project data:

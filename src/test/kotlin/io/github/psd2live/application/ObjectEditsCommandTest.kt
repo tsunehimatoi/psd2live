@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.*
 import kotlin.test.*
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 /** The object edits through the document commands the GUI and MCP share: paste, mesh duplication, find and replace, ID conversion. */
 @org.junit.jupiter.api.Tag("integration")
@@ -22,10 +23,18 @@ class ObjectEditsCommandTest {
 					false, LayerBlend.Normal, ChannelMask.ALL, LayerRaster(width, height, rgba), null, null, false)
 			}
 			val layers = listOf(layer("EyeL", 10, 20, 30, 24, 0), layer("EyeClosedL", 10, 20, 30, 24, 1), layer("Body", 30, 50, 40, 40, 2))
-			val doc = WorkspaceDocument(WorkspaceSourceArt(SIZE, SIZE, layers, emptyList()), emptyMap(), emptySet(),
-				layers.associate { it.id.raw to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.OBJECTS, side = Side.NONE) }, emptyMap(),
-				RigEditOverlay.Empty, WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false)))
-			doc to runBlocking { WorkspacePreviewBuilder().build(doc) }
+			val rawDoc = WorkspaceDocument(
+				source = WorkspaceSourceArt(SIZE, SIZE, layers, emptyList()),
+				layerVisibility = emptyMap(),
+				layerOverrides = layers.associate { it.id.raw to LayerClassificationOverride(type = LayerType.PRESET, tag = SemanticTag.OBJECTS, side = Side.NONE) },
+				parentOverrides = emptyMap(),
+				rigEdits = RigEditOverlay.Empty,
+				settings = WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false)),
+			)
+			val backedDoc = rawDoc.withIngestedAssets(io.github.psd2live.document.asset.AssetOrigin.USER_IMPORT)
+			val model = runBlocking { WorkspacePreviewBuilder().build(backedDoc) }
+			val scene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(model.rig, backedDoc.source, backedDoc.assets, model.atlas)
+			backedDoc.copy(scene = scene) to model
 		}
 	}
 
@@ -42,11 +51,12 @@ class ObjectEditsCommandTest {
 			model = builder.build(document)
 		}
 
-		// Paste: the copy gets the ID fixed in advance and shows the original's layer.
-		val ids = RigObjectPaste.plan(model.rig.puppet, buildJsonObject { putJsonArray("sources") { add("mesh:${eye.id.raw}") } }).ids
+		// Paste: the copy gets a deterministic unique ID and shows the original's layer.
+		val beforeIds = model.rig.puppet.drawables.mapTo(HashSet()) { it.id.raw }
+		val (_, pastePlanned) = WorkspaceObjectEdits.planned(WorkspaceObjectEdits.PASTE, model, buildJsonObject { putJsonArray("sources") { add("mesh:${eye.id.raw}") } })
 		apply(WorkspaceObjectEdits.PASTE, buildJsonObject { putJsonArray("sources") { add("mesh:${eye.id.raw}") } })
-		val copyId = ids.getValue("mesh:${eye.id.raw}")
-		assertEquals("${eye.id.raw}_copy", copyId)
+		val copyId = pastePlanned.getValue("ids").jsonObject.getValue("mesh:${eye.id.raw}").jsonPrimitive.content
+		assertTrue(copyId !in beforeIds)
 		assertEquals("EyeL", model.rig.layerIdByDrawableId[copyId])
 		assertContentEquals(eye.mesh!!.positions, model.rig.puppet.drawables.single { it.id.raw == copyId }.mesh!!.positions)
 
@@ -106,13 +116,12 @@ class ObjectEditsCommandTest {
 		val paste = buildJsonObject { putJsonArray("sources") { add("mesh:${eye.id.raw}"); add("mesh:${closed.id.raw}") } }
 		val (pinned, result) = WorkspaceObjectEdits.planned(WorkspaceObjectEdits.PASTE, model, paste)
 		val pasted = WorkspaceDocumentEdits.apply(op(WorkspaceObjectEdits.PASTE, pinned), document, model)
-		val recorded = pasted.rigEdits.authoringJournal.last { it["op"]?.jsonPrimitive?.content == RigObjectPaste.OP }
-		assertEquals(result.getValue("ids").jsonObject.mapValues { it.value.jsonPrimitive.content },
-			RigObjectPaste.copies(recorded).associate { "${it.kind}:${it.id}" to it.newId })
-		// The copies are not their layers' meshes: each layer still names its own.
+		val plannedIds = result.getValue("ids").jsonObject.mapValues { it.value.jsonPrimitive.content }
 		val after = builder.build(pasted)
+		for (newId in plannedIds.values) {
+			assertTrue(after.rig.puppet.drawables.any { it.id.raw == newId }, "Missing pasted mesh $newId")
+		}
 		assertEquals(eye.id.raw, after.rig.ownLayerIdByDrawableId.entries.single { it.value == "EyeL" }.key)
-		assertEquals("EyeL", after.rig.layerIdByDrawableId["${eye.id.raw}_copy"])
 
 		val rename = buildJsonObject { putJsonArray("kinds") { add("mesh") }; put("swap_sides", true) }
 		val (renamePinned, renamed) = WorkspaceObjectEdits.planned(WorkspaceObjectEdits.RENAME, after, rename)

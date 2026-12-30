@@ -1,6 +1,5 @@
 package io.github.psd2live.ui.views
 
-import io.github.psd2live.core.finish
 import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.application.WorkspaceDocumentEdits
 import io.github.psd2live.application.WorkspaceDocumentOperation

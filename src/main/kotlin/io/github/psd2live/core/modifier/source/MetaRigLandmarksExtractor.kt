@@ -82,7 +82,6 @@ internal object MetaRigLandmarksExtractor {
 		for ((meshId, layerId) in layersByMesh.entries.sortedBy { it.key }) {
 			val layer = layersById[layerId] ?: continue
 			val rect = rig?.let { ir -> rigMeshesById[meshId]?.let { computeWorldMeshRect(ir, it, effectivePose, evaluatedWorld) } }
-				?: seedNeutralRect(config.rigEdits.meshSeeds[layerId])
 				?: layer.bounds.toLandmarkRect()
 			val cx = if (layer.centroidX.isFinite() && layer.opaquePixels > 0) layer.centroidX else rect.centerX
 			val cy = if (layer.centroidY.isFinite() && layer.opaquePixels > 0) layer.centroidY else rect.centerY
@@ -137,6 +136,47 @@ internal object MetaRigLandmarksExtractor {
 		return LandmarkRect(left, top, right, bottom)
 	}
 
+	fun meshWorldBounds(rig: RigIR): Map<String, LandmarkRect> {
+		if (rig.meshes.isEmpty()) return emptyMap()
+		val defaults = rig.parameters.associate { it.id to it.default }
+		val effectivePose = if (rig.restPose.isEmpty()) defaults else defaults + rig.restPose
+		val evaluatedWorld = lazy(LazyThreadSafetyMode.NONE) {
+			runCatching {
+				io.github.psd2live.format.eval.IrDeformationEvaluator.evaluate(rig, effectivePose).worldPositions
+			}.getOrNull()
+		}
+		val result = LinkedHashMap<String, LandmarkRect>(rig.meshes.size)
+		for (mesh in rig.meshes) {
+			computeWorldMeshRect(rig, mesh, effectivePose, evaluatedWorld)?.let { result[mesh.id] = it }
+		}
+		return result
+	}
+
+	/**
+	 * Anchors only per-mesh [MeshLandmark.restBounds] to [rig]'s evaluated rest-pose world bounds
+	 * without perturbing the captured pixel-level `eyes`/`mouth`/`headBounds`/`faceCenter` landmarks.
+	 * Used during preset initialization so fitted meshes (e.g. eye/mouth) establish a fixed point
+	 * with zero feedback amplification across rebuilds.
+	 */
+	fun anchorMeshBounds(
+		rig: RigIR,
+		fallback: MetaRigLandmarks? = rig.authoring.landmarks,
+	): MetaRigLandmarks? {
+		val base = fallback ?: return null
+		if (base.meshes.isEmpty() || rig.meshes.isEmpty()) return base
+		val boundsByMesh = meshWorldBounds(rig)
+		var anyChanged = false
+		val updatedMeshes = base.meshes.map { lm ->
+			val worldRect = boundsByMesh[lm.mesh] ?: return@map lm
+			if (sameRect(worldRect, lm.restBounds)) lm
+			else {
+				anyChanged = true
+				lm.copy(restBounds = worldRect)
+			}
+		}
+		return if (!anyChanged) base else base.copy(meshes = updatedMeshes)
+	}
+
 	/**
 	 * Synchronizes solidified [MetaRigLandmarks] with live [rig] world-space rest geometry so upstream manual
 	 * mesh transforms, re-parenting, or landmark edits propagate directly to downstream modifiers.
@@ -144,6 +184,7 @@ internal object MetaRigLandmarksExtractor {
 	fun syncWithIr(
 		rig: RigIR,
 		fallback: MetaRigLandmarks? = rig.authoring.landmarks,
+		unmodifiedBounds: Map<String, LandmarkRect> = emptyMap(),
 	): MetaRigLandmarks? {
 		val base = fallback ?: return null
 		if (base.meshes.isEmpty() || rig.meshes.isEmpty()) return base
@@ -165,7 +206,8 @@ internal object MetaRigLandmarksExtractor {
 		val updatedMeshes = base.meshes.map { lm ->
 			val irMesh = rigMeshesById[lm.mesh] ?: return@map lm
 			val worldRect = computeWorldMeshRect(rig, irMesh, effectivePose, evaluatedWorld) ?: return@map lm
-			if (sameRect(worldRect, lm.restBounds)) {
+			if (sameRect(worldRect, lm.restBounds) ||
+				(unmodifiedBounds[lm.mesh]?.let { sameRect(worldRect, it) } == true)) {
 				lm
 			} else {
 				anyMeshMoved = true
@@ -224,8 +266,9 @@ internal object MetaRigLandmarksExtractor {
 		rig: RigIR,
 		layersByMesh: Map<String, String>,
 		baseline: MetaRigLandmarks? = null,
+		unmodifiedBounds: Map<String, LandmarkRect> = emptyMap(),
 	): PipelineAnalysis {
-		val synced = syncWithIr(rig) ?: return analysis
+		val synced = syncWithIr(rig, unmodifiedBounds = unmodifiedBounds) ?: return analysis
 		if (baseline != null && synced == baseline) return analysis
 		val byLayer = LinkedHashMap<String, MeshLandmark>()
 		for (lm in synced.meshes) {
@@ -322,8 +365,9 @@ internal object MetaRigLandmarksExtractor {
 		base: SourceArtworkViewV1,
 		layersByMesh: Map<String, String>,
 		baseline: MetaRigLandmarks? = null,
+		unmodifiedBounds: Map<String, LandmarkRect> = emptyMap(),
 	): SourceArtworkViewV1 {
-		val synced = syncWithIr(rig) ?: return base
+		val synced = syncWithIr(rig, unmodifiedBounds = unmodifiedBounds) ?: return base
 		if (baseline != null && synced == baseline) return base
 		val byLayer = LinkedHashMap<String, MeshLandmark>()
 		for (lm in synced.meshes) {

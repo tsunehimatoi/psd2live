@@ -4,7 +4,7 @@ import io.github.psd2live.core.RigInformationOverlay
 
 import io.github.psd2live.core.RigGeometryTools
 import io.github.psd2live.document.RigEditOverlay
-import io.github.psd2live.core.RigBezierJournal
+import io.github.psd2live.core.scene.SceneBezierEdits
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.*
 
@@ -26,7 +26,7 @@ internal object WorkspaceRigGeometry {
             else model.drawables.single { it.id.raw==id }.mesh!!.indices
         val offset=a["offset"]?.jsonPrimitive?.int ?: 0
         val limit=a["limit"]?.jsonPrimitive?.int ?: 64
-        val controls = if(kind == "warp" && preview == null) RigBezierJournal.read(model, overlay, id, pose) else null
+        val controls = if(kind == "warp" && preview == null) SceneBezierEdits.read(model, id, pose) else null
         val controlCount = controls?.let { it.state.anchors.size + it.state.handles.size } ?: 0
         require(offset in 0..maxOf(g.points.size/2, controlCount) && limit >= 1)
         val space=a["space"]?.jsonPrimitive?.content ?: "local"
@@ -48,7 +48,7 @@ internal object WorkspaceRigGeometry {
                 put("coordinateSpace", "parent_local_x_right_y_down")
                 put("anchorCount", editable.state.anchors.size); put("handleCount", editable.state.handles.size)
                 if(detail == "points") {
-                    val encoded = RigBezierJournal.encode(editable)
+                    val encoded = SceneBezierEdits.encode(editable)
                     val entries = encoded.getValue("anchors").jsonArray.map { value -> buildJsonObject { put("kind", "anchor"); put("value", value) } } +
                         encoded.getValue("handles").jsonArray.map { value -> buildJsonObject { put("kind", "handle"); put("value", value) } }
                     val end = minOf(offset + limit, entries.size)

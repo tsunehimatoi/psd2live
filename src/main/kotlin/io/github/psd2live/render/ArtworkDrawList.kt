@@ -68,6 +68,8 @@ data class ArtworkOptions(
 )
 
 internal object ArtworkDrawList {
+	private val EMPTY_INT_ARRAY = IntArray(0)
+
 	/** The meshes of [drawables] at [geometry] to draw, back to front. */
 	fun build(
 		allDrawables: List<Drawable>,
@@ -80,7 +82,7 @@ internal object ArtworkDrawList {
 	): List<ArtworkDraw> {
 		val drawables = allDrawables.filter { it.mesh != null && it.id in geometry.worldPositions }
 			.sortedBy(displayOrder)
-		val byId = allDrawables.associateBy { it.id }
+		var byId: Map<DrawableId, Drawable>? = null
 		val visible = options.visibleLayerIds
 		val out = ArrayList<ArtworkDraw>(drawables.size)
 		for (drawable in drawables) {
@@ -97,12 +99,20 @@ internal object ArtworkDrawList {
 			val page = pageByDrawableId[drawable.id.raw] ?: drawable.texturePage
 			val tinted = options.tintColor != 0 && options.tintLayerIds != null &&
 				((layerId != null && layerId in options.tintLayerIds) || drawable.id.raw in options.tintLayerIds)
-			val masks = if (drawable.maskedBy.isEmpty()) emptyList()
-				else drawable.maskedBy.filter { id ->
-					val source = byId[id]
+			val masks: List<DrawableId>
+			val maskPages: IntArray
+			if (drawable.maskedBy.isEmpty()) {
+				masks = emptyList()
+				maskPages = EMPTY_INT_ARRAY
+			} else {
+				val map = byId ?: allDrawables.associateBy { it.id }.also { byId = it }
+				masks = drawable.maskedBy.filter { id ->
+					val source = map[id]
 					source != null && source.isVisible && source.mesh != null && id in geometry.worldPositions
 				}
-			val maskPages = IntArray(masks.size) { pageByDrawableId[masks[it].raw] ?: byId.getValue(masks[it]).texturePage }
+				maskPages = if (masks.isEmpty()) EMPTY_INT_ARRAY
+					else IntArray(masks.size) { pageByDrawableId[masks[it].raw] ?: map.getValue(masks[it]).texturePage }
+			}
 			out += ArtworkDraw(drawable.id, page, opacity, if (tinted) options.tintColor else 0, options.tintAlpha, masks, maskPages,
 				invertMask = masks.isNotEmpty() && drawable.invertMask, blendMode = drawable.blendMode, alphaBlend = drawable.alphaBlendMode,
 				multiply = geometry.multiplyColor[drawable.id] ?: ColorRgb.MultiplyIdentity,

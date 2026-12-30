@@ -2,6 +2,7 @@ package io.github.psd2live.project
 
 import io.github.psd2live.document.RigModifierJson
 import io.github.psd2live.document.RigObjects
+import io.github.psd2live.document.scene.SceneStateCodec
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -114,36 +115,35 @@ internal class CompositeV3ObjectStore(
 /**
  * Fine-grained Merkle Tree for Project Format v3.
  *
- * Splits each workspace snapshot into a hierarchy of content-addressed trees & blobs:
- * - Root Tree -> `document`, `source`, extra sources, `layers`, `settings`, `layout`, `materials`, `rig`
- * - `rig` Subtree -> `core`, `importedCmo3`, `modifierStack` (split per instance), `physics`, `warps`,
- *   `swings`, `interiorEffects`, `keyformSetEdits`, `hitAreas`, `clips`, `simulations` + `bakes`,
- *   `journal` (persistent 64-entry chunks), `overrides`, and `extensions` (unknown-key passthrough).
+ * Splits each clean single-source workspace snapshot into a hierarchy of content-addressed trees & blobs:
+ * - Root Tree -> `document`, `source`, `layers`, `settings`, `layout`, `assets`, `scene`, `atlas`, `rig`
+ * - `rig` Subtree -> `core`, `modifierStack` (split per instance), `landmarks`, `physics`,
+ *   `swings`, `interiorEffects`, `hitAreas`, `clips`, `simulations` + `bakes`, and `extensions`.
  */
 internal object MerkleTreeV3 {
-	const val JOURNAL_CHUNK_SIZE = 64
-
 	private val json = Json { ignoreUnknownKeys = true }
 
 	private val sourceKeys = listOf("canvasWidth", "canvasHeight", "groups", "layers")
-	private val layerKeys = listOf("layerVisibility", "deletedLayerIds", "layerOverrides", "parentOverrides", "meshOverrides", "textureOverrides")
-	private val sourceParts = mapOf("generationSource" to "generation-source", "meshSource" to "mesh-source", "placementSource" to "placement-source")
-	private val layoutParts = mapOf(WorkspaceLayoutCodec.LAYOUT to "layout", WorkspaceLayoutCodec.MATERIALS to "materials")
+	private val layerKeys = listOf("layerVisibility", "layerOverrides", "parentOverrides", "meshOverrides")
+	private val layoutParts = mapOf(
+		WorkspaceLayoutCodec.LAYOUT to "layout",
+		AssetPoolCodec.ASSETS to "assets",
+	)
 	private val clipKeys = setOf("motions", "motionSources", "motionPresets", "expressions", "pose")
 	private val rigCoreKeys = setOf(
-		"importedLayerIds", "skeleton", "assetLayers", "calibrationLayerIds", "splitBaselineLayerIds",
-		"splitDrawableIds", "structure", "parameters", "deletedParameterIds", "keyformDeletes",
-		"keyformCopies", "physicsDisabled", "physicsOrder", "physicsFps",
+		"skeleton", "physicsDisabled", "physicsOrder", "physicsFps",
+		"touchPolicies", "meshColliders", "colliders", "dynamicSurfaces", "logicGraph",
 	)
 	private val rigDedicatedKeys = setOf(
-		"importedCmo3", "modifierStack", "physics", "warps", "swings", "interiorEffects",
-		"keyformSets", "hitAreas", "simulations", "authoringJournal", "meshSeeds", "landmarks",
+		"modifierStack", "physics", "swings", "interiorEffects",
+		"hitAreas", "simulations", "landmarks",
 	) + clipKeys
 
-	private const val JOURNAL = "authoringJournal"
 	private const val SIMULATIONS = "simulations"
-	private const val OVERRIDE = "generated_override"
 	private const val BAKE_REF = WorkspaceStore.BAKE_REF
+	internal const val LEGACY_SUBTREE_MARKER = "__legacy_subtree__"
+	private val cleanRootTreeKeys = setOf("document", "settings", "source", "layout", "assets", "scene", "atlas", "layers", "rig")
+	private val cleanRigTreeKeys = setOf("core", "modifierStack", "landmarks", "physics", "swings", "interiorEffects", "hitAreas", "clips", "simulations", "extensions")
 
 	data class WrittenTree(
 		val rootTreeHash: String,
@@ -195,17 +195,24 @@ internal object MerkleTreeV3 {
 			rootEntries["settings"] = putJsonBlob("settings", JsonObject(mapOf("settings" to it)))
 			schemas[ProjectSchemaRegistry.SETTINGS] = 1
 		}
-		for ((key, kind) in sourceParts) {
-			snapshot[key]?.let {
-				rootEntries[kind] = putJsonBlob(kind, JsonObject(mapOf(key to it)))
-				schemas[ProjectSchemaRegistry.SOURCE] = 1
-			}
-		}
 		for ((key, kind) in layoutParts) {
 			snapshot[key]?.let {
 				rootEntries[kind] = putJsonBlob(kind, JsonObject(mapOf(key to it)))
-				schemas[if (kind == "layout") ProjectSchemaRegistry.LAYOUT else ProjectSchemaRegistry.MATERIALS] = 1
+				schemas[if (kind == "layout") ProjectSchemaRegistry.LAYOUT else ProjectSchemaRegistry.ASSETS] = 1
 			}
+		}
+
+		(snapshot[SceneStateCodec.SCENE] as? JsonObject)?.let { sceneObj ->
+			rootEntries[SceneStateCodec.SCENE] = writeSceneTree(sceneObj, store, commitOrder, capabilities)
+			schemas[ProjectSchemaRegistry.SCENE] = 1
+		}
+		snapshot[AtlasStateCodec.ATLAS]?.let { atlasObj ->
+			rootEntries[AtlasStateCodec.ATLAS] = putJsonBlob(
+				AtlasStateCodec.ATLAS,
+				JsonObject(mapOf(AtlasStateCodec.ATLAS to atlasObj)),
+				preferBinaryFloat = true,
+			)
+			schemas[ProjectSchemaRegistry.ATLAS] = 1
 		}
 
 		// Fine-grained Rig subtree split
@@ -213,48 +220,26 @@ internal object MerkleTreeV3 {
 			capabilities.add(ProjectCapabilities.TREE_RIG_SPLIT_V1)
 			val rigEntries = LinkedHashMap<String, String>()
 
-			// 1. Core scalar/small rig fields
 			val core = JsonObject(rig.filterKeys { it in rigCoreKeys })
 			if (core.isNotEmpty()) {
 				rigEntries["core"] = putJsonBlob("rig/core", core)
 				schemas[ProjectSchemaRegistry.RIG_CORE] = 1
 			}
 
-			// 2. importedCmo3
-			rig["importedCmo3"]?.let { cmo3 ->
-				rigEntries["importedCmo3"] = putJsonBlob("rig/importedCmo3", cmo3)
-				schemas[ProjectSchemaRegistry.RIG_IMPORTED_CMO3] = 1
-			}
-
-			// 3. modifierStack (split by modifier instance ID)
 			(rig["modifierStack"] as? JsonObject)?.let { stack ->
 				pluginReferences.addAll(RigModifierJson.runtimePluginReferenceObjects(stack))
 				rigEntries["modifierStack"] = writeModifierStackTree(stack, store, commitOrder, capabilities)
 				schemas[ProjectSchemaRegistry.RIG_MODIFIERS] = 1
 			}
 
-			// 3b. meshSeeds (split per layer ID with binary float encoding)
-			(rig["meshSeeds"] as? JsonObject)?.takeIf { it.isNotEmpty() }?.let { seeds ->
-				val seedEntries = LinkedHashMap<String, String>()
-				for (layerId in seeds.keys.sorted()) {
-					seedEntries[layerId] = putJsonBlob("rig/meshSeeds/$layerId", seeds.getValue(layerId), preferBinaryFloat = true)
-				}
-				rigEntries["meshSeeds"] = putTree("rig/meshSeeds", seedEntries)
-				schemas[ProjectSchemaRegistry.RIG_MESH_SEEDS] = 1
-			}
 			(rig["landmarks"] as? JsonObject)?.let { landmarks ->
 				rigEntries["landmarks"] = putJsonBlob("rig/landmarks", landmarks, preferBinaryFloat = true)
 				schemas[ProjectSchemaRegistry.RIG_LANDMARKS] = 1
 			}
 
-			// 4. physics, warps, swings, hitAreas (float arrays auto-shuffled when present)
 			rig["physics"]?.let {
 				rigEntries["physics"] = putJsonBlob("rig/physics", it, preferBinaryFloat = true)
 				schemas[ProjectSchemaRegistry.RIG_PHYSICS] = 1
-			}
-			rig["warps"]?.let {
-				rigEntries["warps"] = putJsonBlob("rig/warps", it, preferBinaryFloat = true)
-				schemas[ProjectSchemaRegistry.RIG_WARPS] = 1
 			}
 			rig["swings"]?.let {
 				rigEntries["swings"] = putJsonBlob("rig/swings", it, preferBinaryFloat = true)
@@ -264,25 +249,17 @@ internal object MerkleTreeV3 {
 				rigEntries["hitAreas"] = putJsonBlob("rig/hitAreas", it)
 				schemas[ProjectSchemaRegistry.RIG_HIT_AREAS] = 1
 			}
-
-			// 5. Numeric-heavy rig sub-nodes: interiorEffects & keyformSetEdits (binary float encoded)
 			rig["interiorEffects"]?.let {
 				rigEntries["interiorEffects"] = putJsonBlob("rig/interiorEffects", it, preferBinaryFloat = true)
 				schemas[ProjectSchemaRegistry.RIG_INTERIOR_EFFECTS] = 1
 			}
-			rig["keyformSets"]?.let {
-				rigEntries["keyformSetEdits"] = putJsonBlob("rig/keyformSetEdits", it, preferBinaryFloat = true)
-				schemas[ProjectSchemaRegistry.RIG_KEYFORMS] = 1
-			}
 
-			// 6. clips (motions, motionSources, motionPresets, expressions, pose)
 			val clips = JsonObject(rig.filterKeys { it in clipKeys })
 			if (clips.isNotEmpty()) {
 				rigEntries["clips"] = putJsonBlob("rig/clips", clips, preferBinaryFloat = true)
 				schemas[ProjectSchemaRegistry.RIG_CLIPS] = 1
 			}
 
-			// 7. simulations + independent content-addressed bakes
 			(rig[SIMULATIONS] as? JsonArray)?.let { simulations ->
 				val sharedSims = buildJsonArray {
 					for (simElem in simulations) {
@@ -300,60 +277,6 @@ internal object MerkleTreeV3 {
 				schemas[ProjectSchemaRegistry.RIG_SIMULATIONS] = 1
 			}
 
-			// 8. authoringJournal -> persistent 64-entry chunks + separate overrides blob
-			(rig[JOURNAL] as? JsonArray)?.let { journal ->
-				val (generated, authored) = journal.withIndex().partition { (_, command) ->
-					(command as? JsonObject)?.get("op")?.jsonPrimitive?.contentOrNull == OVERRIDE
-				}
-				val authoredEntries = authored.map { it.value }
-				if (authoredEntries.isNotEmpty() || generated.isEmpty()) {
-					capabilities.add(ProjectCapabilities.JOURNAL_CHUNKED_V1)
-					val chunkHashes = ArrayList<String>()
-					var i = 0
-					while (i < authoredEntries.size) {
-						val end = minOf(i + JOURNAL_CHUNK_SIZE, authoredEntries.size)
-						val chunkArray = JsonArray(authoredEntries.subList(i, end))
-						val chunkHash = putJsonBlob(
-							pathKey = "rig/journal/chunk-${chunkHashes.size}",
-							value = chunkArray,
-							preferBinaryFloat = true,
-							type = PackObjectType.JOURNAL_CHUNK,
-						)
-						chunkHashes.add(chunkHash)
-						i = end
-					}
-					val journalIndex = buildJsonObject {
-						put("kind", "journal-tree")
-						put("chunkSize", JOURNAL_CHUNK_SIZE)
-						put("count", authoredEntries.size)
-						putJsonArray("chunks") { chunkHashes.forEach { add(JsonPrimitive(it)) } }
-					}
-					rigEntries["journal"] = store.put(
-						PackObjectType.TREE,
-						PackObjectEncoding.CANONICAL_JSON,
-						journalIndex.toString().encodeToByteArray(),
-						"rig/journal",
-						commitOrder,
-					)
-					schemas[ProjectSchemaRegistry.RIG_JOURNAL] = 1
-				}
-				if (generated.isNotEmpty()) {
-					val overridesJson = buildJsonObject {
-						putJsonArray("entries") {
-							generated.forEach { (index, command) ->
-								add(buildJsonObject {
-									put("index", index)
-									put("command", command)
-								})
-							}
-						}
-					}
-					rigEntries["overrides"] = putJsonBlob("rig/overrides", overridesJson, preferBinaryFloat = true)
-					schemas[ProjectSchemaRegistry.RIG_OVERRIDES] = 1
-				}
-			}
-
-			// 9. Unknown/extension keys inside rigEdits (passthrough preservation)
 			val unknownRig = JsonObject(rig.filterKeys { it !in rigCoreKeys && it !in rigDedicatedKeys })
 			if (unknownRig.isNotEmpty()) {
 				rigEntries["extensions"] = putJsonBlob("rig/extensions", unknownRig)
@@ -362,8 +285,7 @@ internal object MerkleTreeV3 {
 			rootEntries["rig"] = putTree("rig", rigEntries)
 		}
 
-		// Remaining top-level document keys
-		val knownTop = (sourceKeys + layerKeys + "settings" + sourceParts.keys + layoutParts.keys + "rigEdits").toSet()
+		val knownTop = (sourceKeys + layerKeys + "settings" + layoutParts.keys + SceneStateCodec.SCENE + AtlasStateCodec.ATLAS + "rigEdits").toSet()
 		val docRest = JsonObject(snapshot.filterKeys { it !in knownTop })
 		if (docRest.isNotEmpty()) {
 			rootEntries["document"] = putJsonBlob("document", docRest)
@@ -436,6 +358,85 @@ internal object MerkleTreeV3 {
 		)
 	}
 
+	private fun writeSceneTree(
+		scene: JsonObject,
+		store: V3ObjectStore,
+		commitOrder: Int,
+		capabilities: MutableSet<String>,
+	): String {
+		fun putSceneBlob(pathKey: String, value: JsonElement): String {
+			val (enc, bytes) = ByteShuffleFloatCodec.encodeJson(value, preferBinaryFloat = true)
+			if (enc == PackObjectEncoding.BINARY_FLOAT_JSON) {
+				capabilities.add(ProjectCapabilities.BINARY_FLOAT_V1)
+			}
+			return store.put(PackObjectType.BLOB, enc, bytes, pathKey, commitOrder)
+		}
+		val entries = LinkedHashMap<String, String>()
+		val splitKeys = setOf("meshes", "keyforms", "deformers")
+		val meta = JsonObject(scene.filterKeys { it !in splitKeys })
+		entries["__meta"] = putSceneBlob("scene/__meta", meta)
+		(scene["deformers"] as? JsonArray)?.let {
+			entries["deformers"] = putSceneBlob("scene/deformers", it)
+		}
+		(scene["keyforms"] as? JsonArray)?.let {
+			entries["keyforms"] = putSceneBlob("scene/keyforms", it)
+		}
+		val meshOrder = ArrayList<String>()
+		(scene["meshes"] as? JsonArray)?.let { meshes ->
+			val meshEntries = LinkedHashMap<String, String>()
+			meshes.forEachIndexed { idx, elem ->
+				val rawId = (elem as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+				val key = if (rawId != null && rawId !in meshEntries) rawId else "#$idx"
+				meshOrder.add(key)
+				meshEntries[key] = putSceneBlob("scene/meshes/$key", elem)
+			}
+			val meshesTree = buildJsonObject {
+				put("kind", "scene-meshes-tree")
+				putJsonArray("order") { meshOrder.forEach { add(JsonPrimitive(it)) } }
+				putJsonObject("entries") { meshEntries.toSortedMap().forEach { (k, v) -> put(k, v) } }
+			}
+			entries["meshes"] = store.put(
+				PackObjectType.TREE,
+				PackObjectEncoding.CANONICAL_JSON,
+				meshesTree.toString().encodeToByteArray(),
+				"scene/meshes",
+				commitOrder,
+			)
+		}
+		val sceneTree = buildJsonObject {
+			put("kind", "scene-tree")
+			putJsonObject("entries") { entries.toSortedMap().forEach { (k, v) -> put(k, v) } }
+		}
+		return store.put(
+			PackObjectType.TREE,
+			PackObjectEncoding.CANONICAL_JSON,
+			sceneTree.toString().encodeToByteArray(),
+			"scene",
+			commitOrder,
+		)
+	}
+
+	private fun readSceneTree(hash: String, store: V3ObjectStore): JsonObject {
+		val obj = requireNotNull(store.get(hash)) { "Missing scene object: $hash" }
+		val elem = ByteShuffleFloatCodec.decodeJson(obj.encoding, obj.bytes).jsonObject
+		if (obj.type != PackObjectType.TREE || elem["kind"]?.jsonPrimitive?.contentOrNull != "scene-tree") {
+			return elem
+		}
+		val entries = elem.getValue("entries").jsonObject.mapValues { it.value.jsonPrimitive.content }
+		val result = LinkedHashMap<String, JsonElement>()
+		entries["__meta"]?.let { result.putAll(readJsonObject(it, store)) }
+		entries["deformers"]?.let { result["deformers"] = readJsonElement(it, store) }
+		entries["meshes"]?.let { meshesHash ->
+			val mTree = readJsonObject(meshesHash, store)
+			require(mTree["kind"]?.jsonPrimitive?.contentOrNull == "scene-meshes-tree") { "Expected scene-meshes-tree: $meshesHash" }
+			val order = mTree.getValue("order").jsonArray.map { it.jsonPrimitive.content }
+			val mEntries = mTree.getValue("entries").jsonObject.mapValues { it.value.jsonPrimitive.content }
+			result["meshes"] = JsonArray(order.map { key -> readJsonElement(mEntries.getValue(key), store) })
+		}
+		entries["keyforms"]?.let { result["keyforms"] = readJsonElement(it, store) }
+		return JsonObject(result)
+	}
+
 	fun readSnapshot(rootTreeHash: String, store: V3ObjectStore): JsonObject {
 		val rootTree = readJsonObject(rootTreeHash, store)
 		require(rootTree["kind"]?.jsonPrimitive?.contentOrNull == "tree") { "Expected root tree object: $rootTreeHash" }
@@ -445,13 +446,16 @@ internal object MerkleTreeV3 {
 		rootEntries["document"]?.let { snapshot.putAll(readJsonObject(it, store)) }
 		rootEntries["settings"]?.let { snapshot.putAll(readJsonObject(it, store)) }
 		rootEntries["source"]?.let { snapshot.putAll(readJsonObject(it, store)) }
-		for (kind in sourceParts.values) {
-			rootEntries[kind]?.let { snapshot.putAll(readJsonObject(it, store)) }
-		}
 		for (kind in layoutParts.values) {
 			rootEntries[kind]?.let { snapshot.putAll(readJsonObject(it, store)) }
 		}
+		rootEntries[SceneStateCodec.SCENE]?.let { snapshot[SceneStateCodec.SCENE] = readSceneTree(it, store) }
+		rootEntries[AtlasStateCodec.ATLAS]?.let { snapshot.putAll(readJsonObject(it, store)) }
 		rootEntries["layers"]?.let { snapshot.putAll(readJsonObject(it, store)) }
+		val unknownRootSubtrees = rootEntries.keys - cleanRootTreeKeys
+		if (unknownRootSubtrees.isNotEmpty()) {
+			snapshot[LEGACY_SUBTREE_MARKER] = JsonArray(unknownRootSubtrees.sorted().map(::JsonPrimitive))
+		}
 
 		rootEntries["rig"]?.let { rigHash ->
 			val rigTree = readJsonObject(rigHash, store)
@@ -460,24 +464,11 @@ internal object MerkleTreeV3 {
 			val rig = LinkedHashMap<String, JsonElement>()
 
 			rigEntries["core"]?.let { rig.putAll(readJsonObject(it, store)) }
-			rigEntries["importedCmo3"]?.let { rig["importedCmo3"] = readJsonElement(it, store) }
 			rigEntries["modifierStack"]?.let { rig["modifierStack"] = readModifierStack(it, store) }
-			rigEntries["meshSeeds"]?.let { seedsHash ->
-				val seedsTree = readJsonObject(seedsHash, store)
-				require(seedsTree["kind"]?.jsonPrimitive?.contentOrNull == "tree") { "Expected meshSeeds tree object: $seedsHash" }
-				val entries = seedsTree.getValue("entries").jsonObject
-				val map = LinkedHashMap<String, JsonElement>(entries.size)
-				for ((layerId, hashElem) in entries) {
-					map[layerId] = readJsonObject(hashElem.jsonPrimitive.content, store)
-				}
-				rig["meshSeeds"] = JsonObject(map)
-			}
 			rigEntries["landmarks"]?.let { rig["landmarks"] = readJsonElement(it, store) }
 			rigEntries["physics"]?.let { rig["physics"] = readJsonElement(it, store) }
-			rigEntries["warps"]?.let { rig["warps"] = readJsonElement(it, store) }
 			rigEntries["swings"]?.let { rig["swings"] = readJsonElement(it, store) }
 			rigEntries["interiorEffects"]?.let { rig["interiorEffects"] = readJsonElement(it, store) }
-			rigEntries["keyformSetEdits"]?.let { rig["keyformSets"] = readJsonElement(it, store) }
 			rigEntries["hitAreas"]?.let { rig["hitAreas"] = readJsonElement(it, store) }
 			rigEntries["clips"]?.let { rig.putAll(readJsonObject(it, store)) }
 
@@ -499,35 +490,11 @@ internal object MerkleTreeV3 {
 				rig[SIMULATIONS] = resolved
 			}
 
-			val authored: List<JsonElement>? = rigEntries["journal"]?.let { journalHash ->
-				val jTree = readJsonObject(journalHash, store)
-				require(jTree["kind"]?.jsonPrimitive?.contentOrNull == "journal-tree") { "Expected journal-tree: $journalHash" }
-				val expectedCount = jTree.getValue("count").jsonPrimitive.int
-				val chunks = jTree.getValue("chunks").jsonArray.map { it.jsonPrimitive.content }
-				val list = ArrayList<JsonElement>(expectedCount)
-				for (chunkHash in chunks) {
-					val chunkArr = readJsonElement(chunkHash, store).jsonArray
-					list.addAll(chunkArr)
-				}
-				require(list.size == expectedCount) { "Journal chunk entry count mismatch: expected $expectedCount, got ${list.size}" }
-				list
-			}
-			val generated: List<JsonObject>? = rigEntries["overrides"]?.let { ovHash ->
-				readJsonObject(ovHash, store).getValue("entries").jsonArray.map { it.jsonObject }
-			}
-			if (authored != null || generated != null) {
-				val placed = generated.orEmpty().associate {
-					it.getValue("index").jsonPrimitive.int to it.getValue("command")
-				}
-				val size = authored.orEmpty().size + generated.orEmpty().size
-				require(placed.size == generated.orEmpty().size && placed.keys.all { it in 0 until size }) {
-					"Invalid override positions in v3 journal"
-				}
-				val iter = authored.orEmpty().iterator()
-				rig[JOURNAL] = JsonArray(List(size) { idx -> placed[idx] ?: iter.next() })
-			}
-
 			rigEntries["extensions"]?.let { rig.putAll(readJsonObject(it, store)) }
+			val unknownRigSubtrees = rigEntries.keys - cleanRigTreeKeys
+			if (unknownRigSubtrees.isNotEmpty()) {
+				rig[LEGACY_SUBTREE_MARKER] = JsonArray(unknownRigSubtrees.sorted().map(::JsonPrimitive))
+			}
 			snapshot["rigEdits"] = JsonObject(rig)
 		}
 
@@ -695,21 +662,16 @@ internal object MerkleTreeV3 {
 
 	/**
 	 * Collects all external ZIP archive blobs reachable from [rootTreeHashes]:
-	 * - `first`: raster filenames under `assets/` (referenced by `source`, `*-source`, and `materials`)
-	 * - `second`: rig checkpoint object SHA-256 hashes under `rig/objects/<hash>.bin`
+	 * - `first`: raster filenames under `assets/` (referenced by `source` and `assets`)
+	 * - `second`: rig object SHA-256 hashes under `rig/objects/<hash>.bin`
 	 */
 	fun collectReachableExternalBlobs(
 		rootTreeHashes: Collection<String>,
 		store: V3ObjectStore,
 	): Pair<Set<String>, Set<String>> {
 		val rasterFiles = LinkedHashSet<String>()
-		val rigObjectHashes = LinkedHashSet<String>()
 		val seenRasterBlobs = HashSet<String>()
-		val seenRigTrees = HashSet<String>()
-		val seenJournalTrees = HashSet<String>()
-		val seenJournalChunks = HashSet<String>()
-		val seenOverrides = HashSet<String>()
-		val rasterSubtrees = listOf("source", "generation-source", "mesh-source", "placement-source", "materials", "extensions")
+		val rasterSubtrees = listOf("source", "assets", "extensions")
 		for (rootHash in rootTreeHashes.distinct()) {
 			val rootObj = store.get(rootHash) ?: continue
 			if (rootObj.type != PackObjectType.TREE) continue
@@ -722,41 +684,8 @@ internal object MerkleTreeV3 {
 					rasterFiles.addAll(WorkspaceStore.rasterFiles(blob))
 				}
 			}
-			val rigHash = rootEntries["rig"]?.jsonPrimitive?.contentOrNull ?: continue
-			if (!seenRigTrees.add(rigHash)) continue
-			val rigObj = store.get(rigHash) ?: continue
-			if (rigObj.type != PackObjectType.TREE) continue
-			val rigTree = runCatching { ByteShuffleFloatCodec.decodeJson(rigObj.encoding, rigObj.bytes).jsonObject }.getOrNull() ?: continue
-			val rigEntries = rigTree["entries"] as? JsonObject ?: continue
-			rigEntries["journal"]?.jsonPrimitive?.contentOrNull?.let { journalHash ->
-				if (seenJournalTrees.add(journalHash)) {
-					runCatching { readJsonElement(journalHash, store) }.getOrNull()?.let { elem ->
-						if (elem is JsonObject && elem["kind"]?.jsonPrimitive?.contentOrNull == "journal-tree") {
-							for (chunkElem in (elem["chunks"] as? JsonArray).orEmpty()) {
-								val chunkHash = chunkElem.jsonPrimitive.contentOrNull ?: continue
-								if (!seenJournalChunks.add(chunkHash)) continue
-								runCatching { readJsonElement(chunkHash, store) }.getOrNull()?.let { chunk ->
-									val list = (chunk as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-									rigObjectHashes.addAll(RigObjects.checkpointHashes(list))
-								}
-							}
-						} else if (elem is JsonArray) {
-							rigObjectHashes.addAll(RigObjects.checkpointHashes(elem.mapNotNull { it as? JsonObject }))
-						}
-					}
-				}
-			}
-			rigEntries["overrides"]?.jsonPrimitive?.contentOrNull?.let { ovHash ->
-				if (seenOverrides.add(ovHash)) {
-					runCatching { readJsonObject(ovHash, store) }.getOrNull()?.let { ovObj ->
-						val commands = (ovObj["entries"] as? JsonArray).orEmpty()
-							.mapNotNull { (it as? JsonObject)?.get("command") as? JsonObject }
-						rigObjectHashes.addAll(RigObjects.checkpointHashes(commands))
-					}
-				}
-			}
 		}
-		return rasterFiles to rigObjectHashes
+		return rasterFiles to emptySet()
 	}
 
 	private fun collectBakeRefs(elem: JsonElement, onHash: (String) -> Unit) {

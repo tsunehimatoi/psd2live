@@ -39,7 +39,16 @@ internal class WorkspaceExportSession(
         val stage = staging(target.parent ?: target)
         try {
             val result = runInterruptible(Dispatchers.Default) {
-                pipeline.export(exportModel, sourceName, stage, progress(context, 0f, 0.9f), allowMissingPlugins = allowMissingPlugins)
+                pipeline.export(
+                    model = exportModel,
+                    sourceName = sourceName,
+                    outputDirectory = stage,
+                    progress = progress(context, 0f, 0.9f),
+                    allowMissingPlugins = allowMissingPlugins,
+                    sceneAssets = captured.document.assets,
+                    sceneState = captured.document.scene,
+                    atlasState = captured.document.atlas,
+                )
             }
             val files = result.exportedFiles.map { file ->
                 val relative = stage.relativize(file.path.toAbsolutePath().normalize())
@@ -67,7 +76,7 @@ internal class WorkspaceExportSession(
     ): JsonObject {
         require(outputDirectory.isAbsolute && !Files.isRegularFile(outputDirectory)) { "Provide an absolute output directory" }
         val config = generated.config
-        val target = ExportService.registry(config)[targetId]
+        val target = ExportService.registry(config, io.github.psd2live.core.scene.SceneBezierEdits.divisionsMap(generated.rig.puppet))[targetId]
         val baseName = sourceName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_', '.').ifEmpty { "model" }
         val context = currentCoroutineContext()
         context.ensureActive()
@@ -76,7 +85,16 @@ internal class WorkspaceExportSession(
         try {
             val options = ExportService.options(target, baseName, config, settings)
             val report = runInterruptible(Dispatchers.Default) {
-                ExportService.writeStaged(generated, target, options, stage, allowMissingPlugins = allowMissingPlugins)
+                ExportService.writeStaged(
+                    generated,
+                    target,
+                    options,
+                    stage,
+                    allowMissingPlugins = allowMissingPlugins,
+                    sceneAssets = captured.document.assets,
+                    sceneState = captured.document.scene,
+                    atlasState = captured.document.atlas,
+                )
             }
             val output = buildJsonObject {
                 put("state", captured.state); put("revision", captured.revision); put("target", report.target); put("compiler", report.compiler)

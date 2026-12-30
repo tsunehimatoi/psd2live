@@ -172,7 +172,7 @@ class Phase1CleanApplyAndStorageGcTest {
 
 		// 4. Open archive, Apply modifier at HEAD, and save using default lightweight milestone policy (persistFullHistory = false).
 		// In-memory Session Undo keeps all 3 steps, while on-disk archive keeps root + HEAD and physically GCs .p2lplugin!
-		repo.open(archive).use { opened ->
+		repo.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { opened ->
 			val fullyAppliedStack = evaluator.applyThrough(
 				baseIr,
 				frozenBoostStack,
@@ -310,7 +310,7 @@ class Phase1CleanApplyAndStorageGcTest {
 		assertTrue(Files.size(archive) < sizeBeforeGc, "Archive size must physically shrink after purging deleted raster")
 
 		// Reopen and verify HEAD state is 100% intact
-		repoWithCache.open(archive).use { reopened ->
+		repoWithCache.open(archive, LegacyMigrationPolicy.COMPATIBILITY_ONLY).use { reopened ->
 			assertEquals(2, reopened.history.head().snapshot.source.layers.size)
 			assertEquals(revDeleted, reopened.history.head().node.revisionId)
 		}

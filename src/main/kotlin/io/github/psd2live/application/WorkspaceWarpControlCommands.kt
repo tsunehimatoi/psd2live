@@ -1,6 +1,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*
+import io.github.psd2live.core.scene.SceneBezierEdits
 import io.github.psd2live.project.*
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -26,12 +27,7 @@ internal object WorkspaceWarpControlEdits {
             if (rows == warp.rows && columns == warp.columns) return document
             RigWarpTopology.prepare(model.rig.puppet, id, rows, columns)
         } else {
-            val result = RigBezierJournal.prepare(model.rig.puppet, document.rigEdits, operation.operation.removePrefix("warp_bezier_"), request)
-            val old = document.rigEdits.authoringJournal.lastOrNull {
-                it["op"]?.jsonPrimitive?.contentOrNull == RigBezierJournal.OP && it["id"] == result["id"] && it["key"] == result["key"]
-            }
-            if (old != null && old["basis"] == result["basis"] && old["controls"] == result["controls"] && result["basis"] == result["expected"]) return document
-            result
+            SceneBezierEdits.prepare(model.rig.puppet, operation.operation.removePrefix("warp_bezier_"), request)
         }
         return WorkspaceDocumentEdits.journal(document, model, JsonArray(listOf(command)))
     }
@@ -55,8 +51,14 @@ internal class WorkspaceWarpControlCommands(private val runtime: WorkspaceRuntim
         val output = JsonObject(mutation.compact() + buildJsonObject {
             put("target", operation.request.getValue("target"))
             if (operation.operation == "warp_set_topology") {
-                val record = result.capture.document.rigEdits.authoringJournal.lastOrNull { it["op"]?.jsonPrimitive?.contentOrNull == RigWarpTopology.OP }
-                put("max_surface_error", if (result.applied) requireNotNull(record).getValue("max_surface_error") else JsonPrimitive(0f))
+                val targetId = operation.request.getValue("target").jsonPrimitive.content.substringAfter(':')
+                val rows = operation.request.getValue("rows").jsonPrimitive.int
+                val columns = operation.request.getValue("columns").jsonPrimitive.int
+                val error = if (result.applied) {
+                    runCatching { RigWarpTopology.prepare(before.model.rig.puppet, targetId, rows, columns).getValue("max_surface_error") }
+                        .getOrDefault(JsonPrimitive(0f))
+                } else JsonPrimitive(0f)
+                put("max_surface_error", error)
                 put("error_space", "parent_local"); put("probe_divisions", 64)
             }
         })

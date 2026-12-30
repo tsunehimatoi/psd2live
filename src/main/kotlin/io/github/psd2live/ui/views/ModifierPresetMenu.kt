@@ -29,9 +29,9 @@ import io.github.psd2live.core.PhysicsGenerator
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.document.ModuleTier
-import io.github.psd2live.document.RecipeSubject
-import io.github.psd2live.document.RigModules
+import io.github.psd2live.document.settings.ModuleTier
+import io.github.psd2live.document.settings.RecipeSubject
+import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.core.sim.ModelPresets
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.*
