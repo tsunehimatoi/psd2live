@@ -9,11 +9,12 @@ import java.util.prefs.Preferences
  * the JVM before the user can reach Settings > Graphics.
  *
  * A pending marker is flushed to [preferences] before Skiko or AWT initializes any graphics backend, and cleared only
- * once the first window has rendered and settled ([finish]). Consecutive unfinished startups degrade progressively:
+ * once the first window has rendered and settled ([finish]). Consecutive unfinished startups degrade progressively for
+ * the current session only without overwriting the user's saved graphics preferences:
  * 1. First interrupted startup ([Step.SAFE_OPENGL]): turns off window/canvas MSAA, [WindowCompositor] offscreen caching,
- *    and GPU editing canvases ([RenderPath.SOFTWARE_CANVAS]).
+ *    and GPU editing canvases ([RenderPath.SOFTWARE_CANVAS]) for this session.
  * 2. Second consecutive interrupted startup ([Step.SOFTWARE]): switches the entire window to [RenderPath.SOFTWARE]
- *    (`skiko.renderApi=SOFTWARE`), bypassing the system OpenGL driver completely.
+ *    (`skiko.renderApi=SOFTWARE`) for this session, bypassing the system GPU driver completely.
  */
 class GraphicsStartupRecovery(
 	private val preferences: Preferences,
@@ -49,7 +50,6 @@ class GraphicsStartupRecovery(
 			val failures = (preferences.getInt(KEY_FAILURES, 0) + 1).coerceAtMost(2)
 			val safeGl = safeOpenGl(stored)
 			return if (failures == 1 && stored != safeGl) {
-				persistOptions(safeGl)
 				preferences.putBoolean(KEY_PENDING, true)
 				preferences.putInt(KEY_FAILURES, 1)
 				preferences.putLong(KEY_PENDING_PID, currentPid)
@@ -58,7 +58,6 @@ class GraphicsStartupRecovery(
 				Outcome(safeGl, Step.SAFE_OPENGL)
 			} else {
 				val software = safeSoftware(stored)
-				persistOptions(software)
 				preferences.putBoolean(KEY_PENDING, false)
 				preferences.putInt(KEY_FAILURES, 0)
 				preferences.remove(KEY_PENDING_PID)
@@ -96,12 +95,6 @@ class GraphicsStartupRecovery(
 		preferences.putInt(KEY_FAILURES, 0)
 		preferences.remove(KEY_PENDING_PID)
 		preferences.flush()
-	}
-
-	private fun persistOptions(options: GraphicsOptions) {
-		for ((key, value) in options.toStored()) {
-			preferences.put(key, value)
-		}
 	}
 
 	companion object {

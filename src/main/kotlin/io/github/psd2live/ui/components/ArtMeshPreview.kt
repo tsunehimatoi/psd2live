@@ -127,8 +127,7 @@ internal fun ArtMeshPreview(
 ) {
 	val colors = LocalToolColors.current
 	val density = LocalDensity.current
-	val awtWindow = LocalAwtWindow.current
-	val windowGpu = remember(awtWindow) { awtWindow?.let(SkiaGpu::of) }?.takeIf { it.valid() && it.gl33Supported }
+	val windowGpu = io.github.psd2live.ui.views.rememberWindowGpu()?.takeIf { it.valid() && it.gl33Supported }
 	var measuredPx by remember { mutableIntStateOf(0) }
 
 	val requestedPx = if (size != null) {

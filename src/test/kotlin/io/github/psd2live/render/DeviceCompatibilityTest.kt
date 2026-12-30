@@ -71,9 +71,13 @@ class DeviceCompatibilityTest {
 		assertFalse(out2.options.windowCache)
 		assertTrue(preferences.getBoolean(GraphicsStartupRecovery.KEY_PENDING, false))
 		assertEquals(1, preferences.getInt(GraphicsStartupRecovery.KEY_FAILURES, 0))
+		// Recovery must stay session-only and never overwrite the user's stored preferences on disk.
+		val storedAfterStage1 = GraphicsOptions.stored { key -> preferences.get(key, null) }
+		assertEquals(RenderPath.GPU, storedAfterStage1.renderPath)
+		assertTrue(storedAfterStage1.windowCache)
 
 		// Launch 2 ALSO crashes natively (e.g. wglCreateContext/glXCreateContext segfaults in the driver itself).
-		// Launch 3 escalates to Stage 2: full software rendering (skiko.renderApi=SOFTWARE).
+		// Launch 3 escalates to Stage 2: full software rendering (skiko.renderApi=SOFTWARE) for this session only.
 		val launch3 = GraphicsStartupRecovery(preferences)
 		val out3 = launch3.begin()
 		assertEquals(GraphicsStartupRecovery.Step.SOFTWARE, out3.step)
@@ -83,6 +87,17 @@ class DeviceCompatibilityTest {
 		assertFalse(out3.options.windowCache)
 		assertFalse(preferences.getBoolean(GraphicsStartupRecovery.KEY_PENDING, true))
 		assertEquals(0, preferences.getInt(GraphicsStartupRecovery.KEY_FAILURES, -1))
+		val storedAfterStage2 = GraphicsOptions.stored { key -> preferences.get(key, null) }
+		assertEquals(RenderPath.GPU, storedAfterStage2.renderPath)
+		assertTrue(storedAfterStage2.windowCache)
+
+		// Subsequent normal launch after recovery clears markers resumes the user's stored GPU settings.
+		val launch4 = GraphicsStartupRecovery(preferences)
+		val out4 = launch4.begin()
+		assertEquals(GraphicsStartupRecovery.Step.NONE, out4.step)
+		assertEquals(RenderPath.GPU, out4.options.renderPath)
+		assertTrue(out4.options.windowCache)
+		launch4.finish()
 	}
 
 	@Test

@@ -242,12 +242,28 @@ private fun FrameWindowScope.PSD2LiveAppContent(
 		}
 	}
 	val canvasRenderer by io.github.psd2live.render.SkiaGpu.status.collectAsState()
-	LaunchedEffect(canvasRenderer) {
+	val currentGraphics by AppSettings.graphicsFlow.collectAsState()
+	LaunchedEffect(canvasRenderer, currentGraphics.renderPath, currentGraphics.windowCache) {
+		val softwareCanvas = currentGraphics.renderPath != io.github.psd2live.render.RenderPath.GPU
+		val cacheSuffix = if (!io.github.psd2live.render.GraphicsSettings.compositing) " · windowCache=OFF" else ""
 		when (val status = canvasRenderer) {
-			is io.github.psd2live.render.SkiaGpu.Status.Ready ->
-				viewModel.addLog(tr("log.renderer.canvasGpu", status.description), tag = "Render")
+			is io.github.psd2live.render.SkiaGpu.Status.Ready -> {
+				if (softwareCanvas) {
+					viewModel.addLog(
+						tr("log.renderer.canvasSoftware", "${tr(currentGraphics.renderPath.labelKey)} · ${status.description}$cacheSuffix"),
+						level = LogLevel.WARNING,
+						tag = "Render",
+					)
+				} else {
+					viewModel.addLog(
+						tr("log.renderer.canvasGpu", "${status.description}$cacheSuffix"),
+						level = if (cacheSuffix.isNotEmpty()) LogLevel.WARNING else LogLevel.INFO,
+						tag = "Render",
+					)
+				}
+			}
 			is io.github.psd2live.render.SkiaGpu.Status.Unavailable ->
-				viewModel.addLog(tr("log.renderer.canvasSoftware", status.reason), level = LogLevel.WARNING, tag = "Render")
+				viewModel.addLog(tr("log.renderer.canvasSoftware", "${status.reason}$cacheSuffix"), level = LogLevel.WARNING, tag = "Render")
 			io.github.psd2live.render.SkiaGpu.Status.Starting -> Unit
 		}
 	}

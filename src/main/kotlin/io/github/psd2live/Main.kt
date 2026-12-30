@@ -192,6 +192,18 @@ private fun prepareDesktopGraphics(armRecovery: Boolean = true) {
 	// Companion mode applies stored settings read-only so background MCP sessions never downgrade GUI prefs.
 	val startupGraphics = if (armRecovery) AppSettings.beginGraphicsStartupSession() else AppSettings.graphics
 	io.github.psd2live.render.GraphicsSettings.applyAtStartup(startupGraphics)
+	val effectiveSummary = buildString {
+		append("Graphics: path=${startupGraphics.renderPath}")
+		if (io.github.psd2live.render.GraphicsSettings.isWindows && startupGraphics.renderPath != io.github.psd2live.render.RenderPath.SOFTWARE) {
+			append(", api=${startupGraphics.windowsGraphicsApi}")
+		}
+		append(", windowCache=${if (io.github.psd2live.render.GraphicsSettings.compositing) "ON" else "OFF"}")
+		append(", vsync=${startupGraphics.vsync}")
+		if (startupGraphics.canvasAntialiasing != io.github.psd2live.render.CanvasAntialiasing.OFF) {
+			append(", canvasAA=${startupGraphics.canvasAntialiasing}")
+		}
+	}
+	println(effectiveSummary)
 }
 
 /** The Dock shows the Java icon on macOS: the window icon only reaches the title bar and taskbar elsewhere. */
