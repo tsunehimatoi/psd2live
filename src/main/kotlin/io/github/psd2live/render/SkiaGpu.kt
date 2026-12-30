@@ -231,12 +231,44 @@ object SkiaGpu {
 		stale.forEach { it.dispose() }
 	}
 
+	private val activeRenderWindow = ThreadLocal<WindowGpu?>()
+
+	internal val currentRenderWindow: WindowGpu? get() = activeRenderWindow.get()
+
+	internal fun isInsideRenderTurn(): Boolean = activeRenderWindow.get() != null
+
+	internal fun beginRenderTurn(gpu: WindowGpu): WindowGpu? {
+		val prev = activeRenderWindow.get()
+		activeRenderWindow.set(gpu)
+		return prev
+	}
+
+	internal fun endRenderTurn(prev: WindowGpu?) {
+		if (prev == null) activeRenderWindow.remove() else activeRenderWindow.set(prev)
+	}
+
 	/** Requests a redraw on every active GPU window (main + floating docks); zero allocation on the caller thread. */
 	fun requestAllRedraws() {
 		val gpus = activeGpus
 		var stale = false
 		for (i in gpus.indices) {
 			val gpu = gpus[i]
+			if (gpu.valid() && gpu.isDisplayable) gpu.requestRedraw() else stale = true
+		}
+		if (stale) pruneActiveGpus()
+	}
+
+	/**
+	 * Requests a redraw on every active GPU window OTHER than [except].
+	 * Used when live pose updates run synchronously inside [except]'s pre-compositor `drain()` turn so
+	 * [except] paints the new pose in this exact frame without scheduling a redundant second present.
+	 */
+	fun requestOtherRedraws(except: WindowGpu?) {
+		val gpus = activeGpus
+		var stale = false
+		for (i in gpus.indices) {
+			val gpu = gpus[i]
+			if (gpu === except) continue
 			if (gpu.valid() && gpu.isDisplayable) gpu.requestRedraw() else stale = true
 		}
 		if (stale) pruneActiveGpus()
@@ -931,9 +963,9 @@ class WindowGpu internal constructor(
 	/** Runs posted tasks at the start of every frame the window renders, then draws it through the compositor. */
 	private fun ensureInstalled() {
 		if (!valid()) return
-		SkiaGpu.ensureExactLayerHiDpiSync(layer)
 		val current = layer.renderDelegate ?: return
 		if (current === installed) return
+		SkiaGpu.ensureExactLayerHiDpiSync(layer)
 		// Unwrap stale WindowRenderWrappers left by a disposed/replaced redrawer so `inner` stays directly on
 		// ComposeSceneMediator (`directMediator == true`) instead of building a dead wrapper chain.
 		var inner = current
@@ -987,7 +1019,12 @@ class WindowGpu internal constructor(
 							resources.beginCanvasFrame()
 							canvasFrame = true
 						}
-						drain()
+						val prevRenderWin = SkiaGpu.beginRenderTurn(this@WindowGpu)
+						try {
+							drain()
+						} finally {
+							SkiaGpu.endRenderTurn(prevRenderWin)
+						}
 						if (compositor !== composer) {
 							inner.onRender(canvas, width, height, nanoTime)
 							return@withBackendLock

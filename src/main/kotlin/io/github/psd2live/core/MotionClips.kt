@@ -176,6 +176,17 @@ object MotionClips {
 		}
 	}
 
+	/** Zero-boxing curve sampling directly into a dense parameter [FloatArray] via pre-resolved [curveSlots]. */
+	fun sampleIntoArray(clip: MotionClip, time: Double, loop: Boolean, curveSlots: IntArray, out: FloatArray) {
+		val t = if (loop) (time % clip.duration).toFloat().let { if (it < 0f) it + clip.duration else it }
+		else time.toFloat().coerceIn(0f, clip.duration)
+		val curves = clip.curves
+		for (i in curves.indices) {
+			val slot = curveSlots[i]
+			if (slot >= 0) out[slot] = sample(curves[i], t)
+		}
+	}
+
 	/** A clip id unused by [clips]. */
 	/**
 	 * An unused motion ID. [reserved] are IDs to skip as well - a deleted motion's, which its timeline aids still

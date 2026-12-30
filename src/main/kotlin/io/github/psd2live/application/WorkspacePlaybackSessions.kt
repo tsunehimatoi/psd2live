@@ -109,14 +109,8 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
         val params = capture.model.rig.puppet.parameters
         val pose = readPoseCached(params, capture.auxiliary, workspaceId)
         val defs = paramDefsById(params)
-        val mergedInputs = LinkedHashMap<ParameterId, Float>(pose.values.size + inputs.size)
-        mergedInputs.putAll(pose.values)
-        for ((id, value) in inputs) {
-            val param = defs[id] ?: continue
-            if (value.isFinite()) mergedInputs[id] = value.coerceIn(param.min, param.max)
-        }
         if (reset) session.physics.reset()
-        val output = session.physics.step(capture.model, mergedInputs, pose.locked, dt, playing)
+        val output = session.physics.step(capture.model, inputs, pose.locked, dt, playing, pose.values, defs)
         sessions[workspaceId] = session
         return PreviewPhysicsData(capture.projectId, capture.state, workspaceId, session.physics.settled, output)
     }
@@ -260,16 +254,69 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
     }
 
     private fun resultData(capture: WorkspaceCapture<RigPreviewModel>, workspaceId: String, session: Session): PlaybackFrameData {
-        val pose = readPoseCached(capture.model.rig.puppet.parameters, capture.auxiliary, workspaceId)
+        val parameters = capture.model.rig.puppet.parameters
+        val pose = readPoseCached(parameters, capture.auxiliary, workspaceId)
+        val defs = paramDefsById(parameters)
         val clip = session.clipId?.let { clip(capture, it) }
-        val base = if (session.animation && !capture.model.config.meshOnly) {
-            val oneShot = session.motionId?.let { clip(capture, it) }?.let { MotionClips.sampleAll(it, session.motionTime.toDouble(), false) }.orEmpty()
-            val generated = session.animationClock.sample(capture.model, true, false, oneShot)
-            boundedPreviewPose(pose.values + generated.filterKeys { it !in pose.locked }, capture.model.rig.puppet.parameters)
-        } else sample(capture.model, pose, clip, session.time, frozen = frozen(capture, clip))
-        val values = pointerPreviewPose(base, session.pointer?.first ?: 0f, session.pointer?.second ?: 0f,
-            capture.model.rig.puppet.parameters, session.tracking && session.pointer != null, pose.locked,
-            session.trackingClock.takeIf { session.smoothTracking })
+        val values: Map<ParameterId, Float>
+        if (session.animation && !capture.model.config.meshOnly) {
+            val oneShotClip = session.motionId?.let { clip(capture, it) }
+            val locked = pose.locked
+            val fastMap = if (oneShotClip == null && locked.isEmpty()) {
+                session.animationClock.sampleModifierArray(
+                    model = capture.model,
+                    animate = true,
+                    tracking = session.tracking && session.pointer != null,
+                    pointerX = session.pointer?.first ?: 0f,
+                    pointerY = session.pointer?.second ?: 0f,
+                    smooth = session.trackingClock.takeIf { session.smoothTracking },
+                )
+            } else null
+            if (fastMap != null) {
+                values = fastMap
+            } else {
+                val oneShot = oneShotClip?.let { MotionClips.sampleAll(it, session.motionTime.toDouble(), false) }.orEmpty()
+                val out = HashMap<ParameterId, Float>(maxOf(pose.values.size, parameters.size) * 2)
+                out.putAll(pose.values)
+                if (!session.animationClock.sampleModifierInto(capture.model, true, false, oneShot, locked, out)) {
+                    val generated = session.animationClock.sample(capture.model, true, false, oneShot)
+                    if (locked.isEmpty()) {
+                        out.putAll(generated)
+                    } else {
+                        for ((k, v) in generated) if (k !in locked) out[k] = v
+                    }
+                }
+                applyPointerPreviewPoseInPlace(
+                    pose = out,
+                    x = session.pointer?.first ?: 0f,
+                    y = session.pointer?.second ?: 0f,
+                    parameters = parameters,
+                    paramById = defs,
+                    tracking = session.tracking && session.pointer != null,
+                    locked = locked,
+                    smooth = session.trackingClock.takeIf { session.smoothTracking },
+                )
+                values = out
+            }
+        } else {
+            val base = sample(capture.model, pose, clip, session.time, frozen = frozen(capture, clip))
+            if (session.tracking && session.pointer != null) {
+                val out = HashMap<ParameterId, Float>(maxOf(base.size, parameters.size) * 2).apply { putAll(base) }
+                applyPointerPreviewPoseInPlace(
+                    pose = out,
+                    x = session.pointer.first,
+                    y = session.pointer.second,
+                    parameters = parameters,
+                    paramById = defs,
+                    tracking = true,
+                    locked = pose.locked,
+                    smooth = session.trackingClock.takeIf { session.smoothTracking },
+                )
+                values = out
+            } else {
+                values = boundedPreviewPose(base, parameters)
+            }
+        }
         return PlaybackFrameData(
             projectId = capture.projectId,
             state = capture.state,

@@ -196,17 +196,15 @@ internal class PaintController(private val vm: PSD2LiveViewModel) {
 				val raster = item.raster
 				val image = BufferedImage(raster.width, raster.height, BufferedImage.TYPE_INT_ARGB)
 				val rgba = raster.rgba
-				image.setRGB(
-					0, 0, raster.width, raster.height,
-					IntArray(raster.width * raster.height) { i ->
-						val o = i * 4
-						((rgba[o + 3].toInt() and 255) shl 24) or
-							((rgba[o].toInt() and 255) shl 16) or
-							((rgba[o + 1].toInt() and 255) shl 8) or
-							(rgba[o + 2].toInt() and 255)
-					},
-					0, raster.width,
-				)
+				val dst = (image.raster.dataBuffer as java.awt.image.DataBufferInt).data
+				var o = 0
+				for (i in dst.indices) {
+					dst[i] = ((rgba[o + 3].toInt() and 255) shl 24) or
+						((rgba[o].toInt() and 255) shl 16) or
+						((rgba[o + 1].toInt() and 255) shl 8) or
+						(rgba[o + 2].toInt() and 255)
+					o += 4
+				}
 				PaintSession(
 					projectId = expected.projectId,
 					workspaceState = expectedState,

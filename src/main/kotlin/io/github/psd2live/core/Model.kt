@@ -350,6 +350,8 @@ data class PackedAtlas(
 	val arranged: Boolean = false,
 	/** Layers intentionally compressed to uniform-color swatches by `AtlasPackConfig.compressUniformRegions`. */
 	val collapsedLayerIds: Set<String> = emptySet(),
+	/** Authoritative [io.github.psd2live.document.atlas.AtlasLayoutPlan] that baked these pages, when solved via AtlasEngine. */
+	val plan: io.github.psd2live.document.atlas.AtlasLayoutPlan? = null,
 ) {
 	/** These pages with their preview encodings, for the editor's runtime bundle. */
 	internal fun forPreview(): PackedAtlas = copy(pages = pages.map { it.forPreview })

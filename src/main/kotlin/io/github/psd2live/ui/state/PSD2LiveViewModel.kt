@@ -285,9 +285,22 @@ class PSD2LiveViewModel : AutoCloseable {
     internal fun commitSwing() = swing.commitSwing()
     internal fun deleteSwing(bake: Boolean) = swing.deleteSwing(bake)
 
-    /**
-     * The pose the edit canvases show and resolve edits at: the one the sliders show ([shownPose]) plus a swing draft.
-     */
+	private var cachedKnownParamsRef: List<io.github.psd2live.rig.model.Parameter>? = null
+	private var cachedKnownParamIds: Set<ParameterId> = emptySet()
+
+	private fun knownParameterIds(parameters: List<io.github.psd2live.rig.model.Parameter>): Set<ParameterId> {
+		if (cachedKnownParamsRef !== parameters) {
+			val set = HashSet<ParameterId>(parameters.size * 2)
+			for (i in parameters.indices) set.add(parameters[i].id)
+			cachedKnownParamIds = set
+			cachedKnownParamsRef = parameters
+		}
+		return cachedKnownParamIds
+	}
+
+	/**
+	 * The pose the edit canvases show and resolve edits at: the one the sliders show ([shownPose]) plus a swing draft.
+	 */
 	internal fun canvasPose(
 		current: PSD2LiveState,
 		live: Map<ParameterId, Float> = livePose.value,
@@ -295,13 +308,32 @@ class PSD2LiveViewModel : AutoCloseable {
 		canvasEditors[current.activeWorkspace.id to current.activeCanvas.id]?.capturedEditPose?.let { return it }
 		val trial = interior.poseFor(current)
 		val effectiveLive = if (motionEditor.scrubbing) livePose.value else live
-		val pose = shownPose(current, effectiveLive) + swingPreviewValues + trial
+		val shown = shownPose(current, effectiveLive)
+		val pose = if (swingPreviewValues.isEmpty() && trial.isEmpty()) {
+			shown
+		} else {
+			HashMap<ParameterId, Float>((shown.size + swingPreviewValues.size + trial.size) * 2).apply {
+				putAll(shown)
+				if (swingPreviewValues.isNotEmpty()) putAll(swingPreviewValues)
+				if (trial.isNotEmpty()) putAll(trial)
+			}
+		}
 		val parameters =
 			interior.modelFor(current)?.parameters
 				?: current.previewModel?.rig?.puppet?.parameters
 				?: return pose
-		val known = parameters.mapTo(HashSet()) { it.id }
-		return io.github.psd2live.core.boundedPreviewPose(pose.filterKeys { it in known }, parameters)
+		val known = knownParameterIds(parameters)
+		var allKnown = true
+		for (key in pose.keys) {
+			if (key !in known) {
+				allKnown = false
+				break
+			}
+		}
+		val filtered = if (allKnown) pose else HashMap<ParameterId, Float>(pose.size * 2).apply {
+			for ((k, v) in pose) if (k in known) put(k, v)
+		}
+		return io.github.psd2live.core.boundedPreviewPose(filtered, parameters)
 	}
 
     /** What the simulation panel shows under the list. */
@@ -2831,19 +2863,42 @@ class PSD2LiveViewModel : AutoCloseable {
 				}
 			}
 			if (publishParameters || current.sdkStatus != "ready") {
-				updateState { latest ->
-					if (canvas == null || latest.activeWorkspace.id != current.activeWorkspace.id ||
-						latest.previewControlCanvas().id != canvas.id || !previewFrameMatchesState(latest, frame.animationEnabled)) {
-						if (latest.sdkStatus == "ready") latest else latest.copy(sdkStatus = "ready")
-					} else {
-						val values = if (publishParameters) parameterValuesAfterPreviewFrame(latest, frame.parameters)
-							else latest.previewParameterValues
-						if (latest.sdkStatus == "ready" && values == latest.previewParameterValues) latest
-						else latest.copy(sdkStatus = "ready", previewParameterValues = values)
+				val applyStatus = {
+					updateState { latest ->
+						if (canvas == null || latest.activeWorkspace.id != current.activeWorkspace.id ||
+							latest.previewControlCanvas().id != canvas.id || !previewFrameMatchesState(latest, frame.animationEnabled)) {
+							if (latest.sdkStatus == "ready") latest else latest.copy(sdkStatus = "ready")
+						} else {
+							val values = if (publishParameters) parameterValuesAfterPreviewFrame(latest, frame.parameters)
+								else latest.previewParameterValues
+							if (latest.sdkStatus == "ready" && values == latest.previewParameterValues) latest
+							else latest.copy(sdkStatus = "ready", previewParameterValues = values)
+						}
 					}
+				}
+				if (io.github.psd2live.render.SkiaGpu.isInsideRenderTurn()) {
+					javax.swing.SwingUtilities.invokeLater(applyStatus)
+				} else {
+					applyStatus()
 				}
 			}
 		}
+	}
+
+	private var cachedCoveredAuthoredRef: Map<ParameterId, Float>? = null
+	private var cachedCoveredKeyArray: Array<ParameterId>? = null
+	private var cachedCoveredResult: Boolean = false
+
+	private fun isAuthoredCoveredBy(authored: Map<ParameterId, Float>, incoming: io.github.psd2live.rig.model.ParameterFloatMap): Boolean {
+		if (authored.isEmpty()) return true
+		if (cachedCoveredAuthoredRef === authored && cachedCoveredKeyArray === incoming.keyArray) {
+			return cachedCoveredResult
+		}
+		val covered = incoming.coversAll(authored)
+		cachedCoveredAuthoredRef = authored
+		cachedCoveredKeyArray = incoming.keyArray
+		cachedCoveredResult = covered
+		return covered
 	}
 
 	/** The frame's pose for the panels: all of it while animating, the pointer's look while paused. */
@@ -2852,9 +2907,28 @@ class PSD2LiveViewModel : AutoCloseable {
 		val tracked = canvasPointers[frame.viewId] != null && panel.mouseTrackingEnabled && !current.meshOnly && current.activeWorkspace.pose?.authoringPose != true
 		val swinging = pausedPhysics
 		setLivePose(when {
-			frame.animationEnabled -> panel.parameterValues + frame.parameters
-			tracked || swinging.isNotEmpty() -> frame.parameters.filterKeys {
-				it !in panel.lockedParameters && ((tracked && it in POINTER_POSE_PARAMETERS) || it in swinging)
+			frame.animationEnabled -> {
+				val incoming = frame.parameters
+				if (panel.parameterValues.isEmpty() ||
+					(incoming is io.github.psd2live.rig.model.ParameterFloatMap && isAuthoredCoveredBy(panel.parameterValues, incoming))
+				) {
+					incoming
+				} else {
+					HashMap<ParameterId, Float>((panel.parameterValues.size + incoming.size) * 2).apply {
+						putAll(panel.parameterValues)
+						putAll(incoming)
+					}
+				}
+			}
+			tracked || swinging.isNotEmpty() -> {
+				val locked = panel.lockedParameters
+				val out = HashMap<ParameterId, Float>(16)
+				for ((k, v) in frame.parameters) {
+					if (k !in locked && ((tracked && k in POINTER_POSE_PARAMETERS) || k in swinging)) {
+						out[k] = v
+					}
+				}
+				out
 			}
 			else -> emptyMap()
 		})
@@ -6708,6 +6782,8 @@ class PSD2LiveViewModel : AutoCloseable {
 		emitLivePose()
 	}
 
+	private var lastDrivenKeyArray: Array<ParameterId>? = null
+
 	/** Publish the frame and timeline poses to the StateFlow readers, and in time to what the panels show. */
 	internal fun emitLivePose() {
 		val frame = liveFramePose; val motion = motionFramePose
@@ -6716,7 +6792,14 @@ class PSD2LiveViewModel : AutoCloseable {
 		_livePose.value = next
 		livePoseChannel.publishLivePose(next)
 		if (compositedParameterPanels.get() > 0 && compositorActiveCheck()) {
-			io.github.psd2live.render.SkiaGpu.requestAllRedraws()
+			val activeWin = io.github.psd2live.render.SkiaGpu.currentRenderWindow
+			if (activeWin != null) {
+				// Current window is about to run WindowCompositor.render() right after drain();
+				// only notify OTHER detached windows (zero redundant second present on single window).
+				io.github.psd2live.render.SkiaGpu.requestOtherRedraws(activeWin)
+			} else {
+				io.github.psd2live.render.SkiaGpu.requestAllRedraws()
+			}
 		}
 		showLivePose()
 	}
@@ -6725,12 +6808,43 @@ class PSD2LiveViewModel : AutoCloseable {
 	private fun showLivePose() {
 		val next = _livePose.value
 		val activeNow = next.isNotEmpty()
-		if (_livePoseActiveState.value != activeNow) {
-			_livePoseActiveState.value = activeNow
+		val needsActiveUpdate = _livePoseActiveState.value != activeNow
+		val fastSameDrivenKeys = next is io.github.psd2live.rig.model.ParameterFloatMap &&
+			lastDrivenKeyArray === next.keyArray &&
+			_livePoseDrivenIdsState.value.size == next.size
+		val needsDrivenUpdate = !fastSameDrivenKeys && run {
+			val currentDriven = _livePoseDrivenIdsState.value
+			next.size != currentDriven.size || !currentDriven.containsAll(next.keys)
 		}
-		val currentDriven = _livePoseDrivenIdsState.value
-		if (next.size != currentDriven.size || !currentDriven.containsAll(next.keys)) {
-			_livePoseDrivenIdsState.value = if (next.isEmpty()) emptySet() else next.keys.toSet()
+		if (needsActiveUpdate || needsDrivenUpdate) {
+			val applySnapshotStates = {
+				val latest = _livePose.value
+				val latestActive = latest.isNotEmpty()
+				if (_livePoseActiveState.value != latestActive) {
+					_livePoseActiveState.value = latestActive
+				}
+				val curDriven = _livePoseDrivenIdsState.value
+				if (latest.isEmpty()) {
+					lastDrivenKeyArray = null
+					if (curDriven.isNotEmpty()) _livePoseDrivenIdsState.value = emptySet()
+				} else if (latest is io.github.psd2live.rig.model.ParameterFloatMap) {
+					if (lastDrivenKeyArray !== latest.keyArray || curDriven.size != latest.size) {
+						val set = HashSet<ParameterId>(latest.size * 2)
+						val ka = latest.keyArray
+						for (i in ka.indices) set.add(ka[i])
+						_livePoseDrivenIdsState.value = set
+						lastDrivenKeyArray = ka
+					}
+				} else if (latest.size != curDriven.size || !curDriven.containsAll(latest.keys)) {
+					lastDrivenKeyArray = null
+					_livePoseDrivenIdsState.value = latest.keys.toSet()
+				}
+			}
+			if (io.github.psd2live.render.SkiaGpu.isInsideRenderTurn()) {
+				javax.swing.SwingUtilities.invokeLater(applySnapshotStates)
+			} else {
+				applySnapshotStates()
+			}
 		}
 		val wait = livePoseShownNanos + LIVE_POSE_SHOWN_INTERVAL_NANOS - System.nanoTime()
 		if (wait > 0 && next.isNotEmpty()) {
@@ -6854,11 +6968,29 @@ class PSD2LiveViewModel : AutoCloseable {
 				parameters.associate { it.id to it.default }
 			} else {
 				// 4. Physics reads the posed inputs and writes its outputs over them, as Cubism evaluates it.
-				val boundedInputs = io.github.psd2live.core.boundedPreviewPose(processFrameValues, parameters)
+				val boundedInputs: Map<ParameterId, Float> =
+					if (processFrameValues is io.github.psd2live.rig.model.ParameterFloatMap && processFrameValues.size == parameters.size) {
+						processFrameValues
+					} else {
+						io.github.psd2live.core.boundedPreviewPose(processFrameValues, parameters)
+					}
 				if (anim && current.previewPhysicsActive) {
 					val physicsOut = stepSoftwarePhysics(true, current, model, boundedInputs, dt)
 					if (physicsOut.isEmpty()) boundedInputs
-					else io.github.psd2live.core.boundedPreviewPose(boundedInputs + physicsOut, parameters)
+					else {
+						val fastMerged = if (boundedInputs is io.github.psd2live.rig.model.ParameterFloatMap &&
+							physicsOut is io.github.psd2live.rig.model.ParameterFloatMap
+						) {
+							io.github.psd2live.rig.model.ParameterFloatMap.mergeClamped(boundedInputs, physicsOut, parameters)
+						} else null
+						fastMerged ?: run {
+							val merged = HashMap<ParameterId, Float>((boundedInputs.size + physicsOut.size) * 2)
+							merged.putAll(boundedInputs)
+							merged.putAll(physicsOut)
+							io.github.psd2live.core.boundPreviewPoseInPlace(merged, parameters)
+							merged
+						}
+					}
 				} else {
 					boundedInputs
 				}
@@ -7067,24 +7199,34 @@ class PSD2LiveViewModel : AutoCloseable {
 			if (presLocked.isEmpty()) emptyMap() else presParams.filterKeys { it in presLocked }
 		} else {
 			val liveParams = latestLiveParameters
-			val pose = parameterValuesForPreview(
-				snapshot, presAnim, parameterScrubPose(snapshot, presParams),
-				presLocked, liveParams,
-			)
-			// Playing, the pose already carries the session frame and its physics; paused, the frame adds open motion curves and active tracking.
-			val framed = if (isAnim) {
-				pose
+			val canReuseLiveDirect = isAnim &&
+				presLocked.isEmpty() &&
+				!snapshot.meshOnly &&
+				parameterScrub == null &&
+				liveParams is io.github.psd2live.rig.model.ParameterFloatMap &&
+				isAuthoredCoveredBy(presParams, liveParams)
+			if (canReuseLiveDirect) {
+				liveParams
 			} else {
-				var out = pose
-				if (motionEditor.clipId != null && motionFramePose.isNotEmpty()) {
-					out = out + if (presLocked.isEmpty()) motionFramePose else motionFramePose.filterKeys { it !in presLocked }
+				val pose = parameterValuesForPreview(
+					snapshot, presAnim, parameterScrubPose(snapshot, presParams),
+					presLocked, liveParams,
+				)
+				// Playing, the pose already carries the session frame and its physics; paused, the frame adds open motion curves and active tracking.
+				val framed = if (isAnim) {
+					pose
+				} else {
+					var out = pose
+					if (motionEditor.clipId != null && motionFramePose.isNotEmpty()) {
+						out = out + if (presLocked.isEmpty()) motionFramePose else motionFramePose.filterKeys { it !in presLocked }
+					}
+					if (tracking && (pointerActive || processPointerActive) && processFrameValues.isNotEmpty()) {
+						out = out + processFrameValues.filterKeys { it in POINTER_POSE_PARAMETERS && it !in presLocked }
+					}
+					out
 				}
-				if (tracking && (pointerActive || processPointerActive) && processFrameValues.isNotEmpty()) {
-					out = out + processFrameValues.filterKeys { it in POINTER_POSE_PARAMETERS && it !in presLocked }
-				}
-				out
+				parameterScrubPose(snapshot, if (!isAnim && snapshot.activeWorkspace.pose?.authoringPose != true && pausedPhysics.isNotEmpty()) framed + pausedPhysics else framed)
 			}
-			parameterScrubPose(snapshot, if (!isAnim && snapshot.activeWorkspace.pose?.authoringPose != true && pausedPhysics.isNotEmpty()) framed + pausedPhysics else framed)
 		}
 		sdkSession.render(
 			PreviewRenderRequest(
@@ -7283,9 +7425,12 @@ internal fun parameterValuesForPreview(
 
 	// The session frame carries the idle, motion, tracking and physics; locked inspector values stay authoritative.
 	if (lockedParameters.isEmpty()) {
-		return if (parameterValues.isEmpty()) liveParams
-		else if (liveParams.isEmpty()) parameterValues
-		else parameterValues + liveParams
+		return when {
+			parameterValues.isEmpty() -> liveParams
+			liveParams.isEmpty() -> parameterValues
+			liveParams is io.github.psd2live.rig.model.ParameterFloatMap && liveParams.coversAll(parameterValues) -> liveParams
+			else -> parameterValues + liveParams
+		}
 	}
 	return parameterValues + liveParams.filterKeys { it !in lockedParameters }
 }

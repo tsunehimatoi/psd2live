@@ -4,6 +4,8 @@ import kotlinx.coroutines.launch
 import io.github.psd2live.ui.SELECTION_TOOLS
 import io.github.psd2live.ui.build
 import io.github.psd2live.ui.buildPlan
+import io.github.psd2live.ui.DirectSourceRenderBinding
+import io.github.psd2live.ui.toDirectSourceRenderBinding
 import io.github.psd2live.ui.toRenderSnapshot
 
 import io.github.psd2live.core.RigInformationOverlay
@@ -511,20 +513,20 @@ fun CanvasViewportComposable(
 	}
 	val editingPainter = remember(previewModel?.atlas) { previewModel?.atlas?.let(::SkiaRigPainter) }
 	DisposableEffect(editingPainter) { onDispose { editingPainter?.close() } }
-	// Source pixels: the edit canvas samples each layer's raster instead of its atlas tile. Only the software
-	// painter can, so such a canvas skips the GPU renderer while the option is on.
+	// Source pixels: samples each layer's authoritative ImageAsset raster directly instead of its packed atlas tile.
+	// Runs natively on GPU (D3D12/Metal/OpenGL) via DirectSourceRenderBinding, with Skia SourcePixelImages as software fallback.
 	val sourcePixels = mode == CanvasMode.EDIT && viewOptions.sourcePixels
-	val sourceImages = remember(previewModel, sourcePixels) { if (sourcePixels) previewModel?.let(::SourcePixelImages) else null }
+	val gpuAvailable = previewGpu != null
+	val gpuReady = !softwareCanvas && gpuAvailable && !CanvasGpu.failed
+	val sourceImages = remember(previewModel, sourcePixels, gpuReady) {
+		if (sourcePixels && !gpuReady) previewModel?.let(::SourcePixelImages) else null
+	}
 	DisposableEffect(sourceImages) { onDispose { sourceImages?.close() } }
 	val artworkCache = remember { CachedSkiaPicture() }
 	DisposableEffect(artworkCache) { onDispose { artworkCache.close() } }
 	val snapshotArtworkCache = remember { CachedSkiaPicture() }
 	DisposableEffect(snapshotArtworkCache) { onDispose { snapshotArtworkCache.close() } }
 	val guideCache = remember { CanvasGuideImageCache() }
-	// The GPU renderer draws this canvas's artwork in Skia's own context when the window renders with OpenGL;
-	// the Skia painter above stays the fallback.
-	val gpuAvailable = previewGpu != null
-	val gpuReady = !softwareCanvas && !sourcePixels && gpuAvailable && !CanvasGpu.failed
 	// The GPU edit canvas and its overlay are composited together: the overlay paints over the artwork's hole.
 	val editComposited = mode == CanvasMode.EDIT && gpuReady && previewModel != null
 	SideEffect { editor.canvasComposited = editComposited }
@@ -2442,7 +2444,7 @@ fun CanvasViewportComposable(
 						val hoverSilhouetteKey = if (hoveredDrawables.isEmpty() || hoverTintColor == 0) null
 							else hoveredDrawables.map { it.id } to hoverTintColor
 						val gpuPaint = paintSession?.takeIf { showTexture && it.gpuPreview }
-						CanvasGpu.draw(awtWindow, gpuKey, listOf(puppetRef, atlasRef, geometryRef, viewport, w, h, options, showTexture, wireKey,
+						CanvasGpu.draw(awtWindow, gpuKey, listOf(puppetRef, atlasRef, geometryRef, viewport, w, h, options, showTexture, sourcePixels, wireKey,
 							hoverSilhouetteKey, guideKey, pathIds, canvasState.pathShowWidth, canvasState.pathShowHardness,
 							IdentityKey(gpuPaint), gpuPaint?.gpuVersion)) {
 							val paint = gpuPaint?.let { session ->
@@ -2451,12 +2453,14 @@ fun CanvasViewportComposable(
 								io.github.psd2live.render.PaintScene(session, session.docWidth, session.docHeight,
 									listOfNotNull(session.takeGpuUpload(full)), session.shownCorners)
 							}
-							val artworkPlan = if (showTexture) artworkDrawListMemo.build(model, geometry, options) else ArtworkPlan.EMPTY
+							val rigSnapshot = renderSnapshotMemo.snapshot(model, sourcePixels)
+							val pageOverride = renderSnapshotMemo.pageOverride(model, sourcePixels)
+							val artworkPlan = if (showTexture) artworkDrawListMemo.build(model, geometry, options, pageOverride) else ArtworkPlan.EMPTY
 							val hoverSilhouetteItems = if (hoverSilhouetteKey == null) emptyList()
 								else MeshWireframe.hoverSilhouette(geometry, hoveredDrawables, hoverTintColor)
 							CanvasScene(
 								w, h, viewport,
-								renderSnapshotMemo.snapshot(model),
+								rigSnapshot,
 								geometry,
 								artworkPlan.draws,
 								OverlayScene(meshWireframeMemo.items(geometry, wireItems, wireKey, showTexture) + hoverSilhouetteItems + gpuRigGuides()),
@@ -3645,12 +3649,24 @@ private class IdentityKey(val value: Any?) {
 	override fun hashCode(): Int = System.identityHashCode(value)
 }
 
-/** Caches [RigPreviewModel.toRenderSnapshot] across pan/zoom/pose frames. */
+/** Caches [RigPreviewModel.toRenderSnapshot] and GPU-native [DirectSourceRenderBinding] across pan/zoom/pose frames. */
 private class RenderSnapshotMemo {
 	private var model: RigPreviewModel? = null
 	private var snapshot: io.github.psd2live.render.RenderRigSnapshot? = null
+	private var directModel: RigPreviewModel? = null
+	private var directBinding: DirectSourceRenderBinding? = null
 
-	fun snapshot(model: RigPreviewModel): io.github.psd2live.render.RenderRigSnapshot {
+	private fun direct(model: RigPreviewModel): DirectSourceRenderBinding {
+		val existing = directBinding
+		if (existing != null && directModel === model) return existing
+		val next = model.toDirectSourceRenderBinding()
+		directModel = model
+		directBinding = next
+		return next
+	}
+
+	fun snapshot(model: RigPreviewModel, sourcePixels: Boolean = false): io.github.psd2live.render.RenderRigSnapshot {
+		if (sourcePixels) return direct(model).snapshot
 		val existing = snapshot
 		if (existing != null && this.model === model) return existing
 		val next = model.toRenderSnapshot()
@@ -3658,6 +3674,9 @@ private class RenderSnapshotMemo {
 		this.snapshot = next
 		return next
 	}
+
+	fun pageOverride(model: RigPreviewModel, sourcePixels: Boolean): Map<String, Int>? =
+		if (sourcePixels) direct(model).pageByDrawableId else null
 }
 
 /** Caches [ArtworkDrawList.buildPlan] across pan/zoom frames. */
@@ -3665,14 +3684,21 @@ private class ArtworkDrawListMemo {
 	private var model: RigPreviewModel? = null
 	private var geometry: RigDeformedGeometry? = null
 	private var options: ArtworkOptions? = null
+	private var pageOverride: Map<String, Int>? = null
 	private var plan: ArtworkPlan = ArtworkPlan.EMPTY
 
-	fun build(model: RigPreviewModel, geometry: RigDeformedGeometry, options: ArtworkOptions): ArtworkPlan {
-		if (this.model === model && this.geometry === geometry && this.options == options) return plan
-		val next = ArtworkDrawList.buildPlan(model, geometry, options)
+	fun build(
+		model: RigPreviewModel,
+		geometry: RigDeformedGeometry,
+		options: ArtworkOptions,
+		pageOverride: Map<String, Int>? = null,
+	): ArtworkPlan {
+		if (this.model === model && this.geometry === geometry && this.options == options && this.pageOverride === pageOverride) return plan
+		val next = ArtworkDrawList.buildPlan(model, geometry, options, pageOverride)
 		this.model = model
 		this.geometry = geometry
 		this.options = options
+		this.pageOverride = pageOverride
 		this.plan = next
 		return next
 	}

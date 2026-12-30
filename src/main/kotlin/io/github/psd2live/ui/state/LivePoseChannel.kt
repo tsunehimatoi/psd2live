@@ -43,6 +43,9 @@ internal class LivePoseChannel {
 	private var authoredWriteStamp: Int = 0
 	private var liveSlotStamp: IntArray = IntArray(0)
 	private var liveWriteStamp: Int = 0
+	private var lastFastLiveKeyArray: Array<ParameterId>? = null
+	private var lastFastLiveTable: ParameterSlotTable? = null
+	private var lastFastLiveSlots: IntArray = IntArray(0)
 
 	@Volatile var liveActive: Boolean = false
 		private set
@@ -163,12 +166,36 @@ internal class LivePoseChannel {
 			val b = current.bus
 			val stamp = nextStamp(liveSlotStamp, liveWriteStamp)
 			liveWriteStamp = stamp
-			for ((id, v) in live) {
-				val slot = table.slotOf(id.raw)
-				if (slot >= 0) {
-					b.drivenValues[slot] = v
-					lp[slot] = 1
-					liveSlotStamp[slot] = stamp
+			if (live is io.github.psd2live.rig.model.ParameterFloatMap) {
+				val keys = live.keyArray
+				val vals = live.valuesArray
+				val slots = if (lastFastLiveKeyArray === keys && lastFastLiveTable === table) {
+					lastFastLiveSlots
+				} else {
+					IntArray(keys.size) { i -> table.slotOf(keys[i].raw) }.also {
+						lastFastLiveKeyArray = keys
+						lastFastLiveTable = table
+						lastFastLiveSlots = it
+					}
+				}
+				val driven = b.drivenValues
+				val stamps = liveSlotStamp
+				for (i in slots.indices) {
+					val slot = slots[i]
+					if (slot >= 0) {
+						driven[slot] = vals[i]
+						lp[slot] = 1
+						stamps[slot] = stamp
+					}
+				}
+			} else {
+				for ((id, v) in live) {
+					val slot = table.slotOf(id.raw)
+					if (slot >= 0) {
+						b.drivenValues[slot] = v
+						lp[slot] = 1
+						liveSlotStamp[slot] = stamp
+					}
 				}
 			}
 			for (i in lp.indices) {

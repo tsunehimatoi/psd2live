@@ -113,6 +113,9 @@ internal object RenderPreviewBridge {
             wrappedWindows.getOrPut(gpu) {
                 val ref = WeakReference(gpu)
                 object : PreviewWindowGpu {
+                    override val insideRenderTurn: Boolean
+                        get() = SkiaGpu.currentRenderWindow === ref.get()
+
                     override fun post(task: (PreviewGpuResources) -> Unit): Boolean {
                         val live = ref.get()?.takeIf { it.valid() } ?: return false
                         live.post { res -> withTurnResources(res) { task(wrapResources(res)) } }

@@ -46,6 +46,90 @@ internal data class PreviewAnimationClock(val elapsed: Double = 0.0, val followX
             bodyX = body(bodyX, followX, x), bodyY = body(bodyY, followY, y))
     }
 
+    /**
+     * Zero-HashMap dense-array sampling for modifier-stack models when [motion] and [locked] are empty.
+     * Allocates only one `FloatArray(parameters.size)` wrapped in [io.github.psd2live.rig.model.ParameterFloatMap].
+     */
+    fun sampleModifierArray(
+        model: RigPreviewModel,
+        animate: Boolean,
+        tracking: Boolean,
+        pointerX: Float,
+        pointerY: Float,
+        smooth: PreviewAnimationClock?,
+    ): io.github.psd2live.rig.model.ParameterFloatMap? {
+        val config = model.config
+        if (config.meshOnly || config.rigEdits.modifierStack == null) return null
+        val cached = ModifierSampleCache.forModel(model)
+        val parameters = model.rig.puppet.parameters
+        val values = cached.defaultValues.copyOf()
+        if (animate) {
+            val idleClips = cached.idleClips
+            val idleSlots = cached.idleCurveSlots
+            for (i in idleClips.indices) {
+                MotionClips.sampleIntoArray(idleClips[i], elapsed, true, idleSlots[i], values)
+            }
+        }
+        applyPointerPreviewPoseArray(
+            values = values,
+            x = pointerX,
+            y = pointerY,
+            parameters = parameters,
+            indexByRaw = cached.indexByRaw,
+            tracking = tracking,
+            locked = emptySet(),
+            smooth = smooth,
+        )
+        return io.github.psd2live.rig.model.ParameterFloatMap(cached.paramKeys, values, cached.indexByRaw)
+    }
+
+    /**
+     * Zero-extra-map sampling for modifier-stack models directly into [out] (respecting [locked] parameters).
+     * Returns true if handled directly into [out], false when caller should fall back to [sample].
+     */
+    fun sampleModifierInto(
+        model: RigPreviewModel,
+        animate: Boolean,
+        tracking: Boolean,
+        motion: Map<ParameterId, Float>,
+        locked: Set<ParameterId>,
+        out: MutableMap<ParameterId, Float>,
+    ): Boolean {
+        val config = model.config
+        if (config.meshOnly || config.rigEdits.modifierStack == null) return false
+        val parameters = model.rig.puppet.parameters
+        val cached = ModifierSampleCache.forModel(model)
+        if (locked.isEmpty()) {
+            for (i in parameters.indices) {
+                val p = parameters[i]
+                out[p.id] = p.default
+            }
+            if (animate) {
+                val idleClips = cached.idleClips
+                for (i in idleClips.indices) {
+                    MotionClips.sampleInto(idleClips[i], elapsed, true, out)
+                }
+            }
+            if (motion.isNotEmpty()) out.putAll(motion)
+        } else {
+            val tmp = HashMap<ParameterId, Float>(parameters.size * 2)
+            for (i in parameters.indices) {
+                val p = parameters[i]
+                if (p.id !in locked) tmp[p.id] = p.default
+            }
+            if (animate) {
+                val idleClips = cached.idleClips
+                for (i in idleClips.indices) {
+                    MotionClips.sampleInto(idleClips[i], elapsed, true, tmp)
+                }
+            }
+            if (motion.isNotEmpty()) tmp.putAll(motion)
+            for ((k, v) in tmp) if (k !in locked) out[k] = v
+        }
+        applyPointerPreviewPoseInPlace(out, followX, followY, parameters, cached.paramById, tracking, locked)
+        return true
+    }
+
     fun sample(model: RigPreviewModel, animate: Boolean, tracking: Boolean, motion: Map<ParameterId, Float>): Map<ParameterId, Float> {
         val config = model.config
         val parameters = model.rig.puppet.parameters
@@ -116,7 +200,11 @@ internal data class PreviewAnimationClock(val elapsed: Double = 0.0, val followX
     private class ModifierSampleEntry(
         val model: RigPreviewModel,
         val idleClips: Array<io.github.psd2live.algorithms.motion.MotionClip>,
+        val idleCurveSlots: Array<IntArray>,
         val paramById: Map<ParameterId, io.github.psd2live.rig.model.Parameter>,
+        val paramKeys: Array<ParameterId>,
+        val indexByRaw: Map<String, Int>,
+        val defaultValues: FloatArray,
     )
 
     private object ModifierSampleCache {
@@ -131,11 +219,19 @@ internal data class PreviewAnimationClock(val elapsed: Double = 0.0, val followX
                 .toTypedArray()
             val params = model.rig.puppet.parameters
             val byId = HashMap<ParameterId, io.github.psd2live.rig.model.Parameter>(params.size * 2)
+            val indexByRaw = HashMap<String, Int>(params.size * 2)
+            val keys = Array(params.size) { params[it].id }
+            val defaults = FloatArray(params.size) { params[it].default }
             for (i in params.indices) {
                 val p = params[i]
                 byId[p.id] = p
+                indexByRaw[p.id.raw] = i
             }
-            return ModifierSampleEntry(model, idle, byId).also { cached = it }
+            val curveSlots = Array(idle.size) { ci ->
+                val curves = idle[ci].curves
+                IntArray(curves.size) { k -> indexByRaw[curves[k].parameterId] ?: -1 }
+            }
+            return ModifierSampleEntry(model, idle, curveSlots, byId, keys, indexByRaw, defaults).also { cached = it }
         }
     }
 }

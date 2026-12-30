@@ -210,13 +210,53 @@ internal object WorkspaceModifierConversion {
         )
         val ingested = if (document.source is io.github.psd2live.document.asset.AssetBackedSourceArt) document
             else document.withIngestedAssets()
+        val tileSourcesById = bakedRig.puppet.sources.associateBy { it.id }
+        val tileNameById = LinkedHashMap<String, String>()
+        for (tile in bakedRig.puppet.atlas.tiles) {
+            val ref = tile.source ?: continue
+            val srcName = tileSourcesById[ref.sourceId]?.layers?.firstOrNull { it.key == ref.layerKey }?.name
+            if (!srcName.isNullOrBlank()) tileNameById[tile.id.raw] = srcName
+        }
         val (enrichedAssets, generatedAssetByTile) = if (generatedRasters.isEmpty()) {
             ingested.assets to emptyMap()
         } else {
-            RigModifierPipeline.ingestModifierTileArt(ingested.assets, generatedRasters)
+            RigModifierPipeline.ingestModifierTileArt(ingested.assets, generatedRasters, tileNameById)
         }
+        val assetIdByLayerOrTile = LinkedHashMap<String, io.github.psd2live.document.asset.AssetId>(generatedAssetByTile.size * 2)
+        assetIdByLayerOrTile.putAll(generatedAssetByTile)
+        val backedBase = ingested.source as? io.github.psd2live.document.asset.AssetBackedSourceArt
+        val extraRecords = ArrayList<io.github.psd2live.document.asset.SceneLayerRecord>()
+        if (generatedAssetByTile.isNotEmpty() && backedBase != null) {
+            val existingRecordIds = backedBase.records.mapTo(HashSet()) { it.id.raw }
+            var nextOrder = (backedBase.records.maxOfOrNull { it.order } ?: 0) + 1
+            for (tile in bakedRig.puppet.atlas.tiles) {
+                val aid = generatedAssetByTile[tile.id.raw] ?: continue
+                val ref = tile.source ?: continue
+                val srcLayer = tileSourcesById[ref.sourceId]?.layers?.firstOrNull { it.key == ref.layerKey } ?: continue
+                assetIdByLayerOrTile[srcLayer.key] = aid
+                if (existingRecordIds.add(srcLayer.key)) {
+                    extraRecords += io.github.psd2live.document.asset.SceneLayerRecord(
+                        id = io.github.psd2live.document.art.LayerId(srcLayer.key),
+                        name = srcLayer.name,
+                        groupPath = srcLayer.groupPath,
+                        assetId = aid,
+                        order = nextOrder++,
+                        bounds = io.github.psd2live.document.art.LayerBounds(srcLayer.left, srcLayer.top, srcLayer.width, srcLayer.height),
+                        visible = srcLayer.visible,
+                    )
+                }
+            }
+        }
+        val updatedSource = if (backedBase != null) {
+            backedBase.withAssets(enrichedAssets).withRecords(backedBase.records + extraRecords)
+        } else ingested.source
         val rawBakedScene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(
-            bakedRig, ingested.source, enrichedAssets, model.atlas,
+            rig = bakedRig,
+            source = updatedSource,
+            assets = enrichedAssets,
+            atlas = model.atlas,
+            plan = model.atlas.plan,
+            assetIdByTileId = assetIdByLayerOrTile,
         ).copy(physics = bakedPhysics, motions = allClips, hitAreas = document.rigEdits.hitAreas)
         val bakedScene = if (generatedAssetByTile.isEmpty()) rawBakedScene else {
             val tileByDrawable = bakedRig.puppet.drawables.associate { it.id.raw to it.atlasTileId?.raw }
@@ -227,7 +267,7 @@ internal object WorkspaceModifierConversion {
             })
         }
         val effectiveAtlas = preserveAtlasState(ingested, model, bakedScene, enrichedAssets)
-        return ingested.copy(assets = enrichedAssets, scene = bakedScene, rigEdits = overlay, atlas = effectiveAtlas)
+        return ingested.copy(source = updatedSource, assets = enrichedAssets, scene = bakedScene, rigEdits = overlay, atlas = effectiveAtlas)
     }
 
     /**
@@ -243,11 +283,36 @@ internal object WorkspaceModifierConversion {
         val baseAtlas = if (document.atlas == io.github.psd2live.document.atlas.AtlasState()) {
             document.config().atlas
         } else document.atlas
-        if (baseAtlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL || baseAtlas.plan != null) {
+        if (baseAtlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) {
             return baseAtlas
         }
         val packed = model.atlas
         if (packed.pages.isEmpty() || scene.meshes.isEmpty()) return baseAtlas
+        val bakedPlan = packed.plan
+        if (bakedPlan != null && scene.meshes.all { bakedPlan.placementForMesh(it.id) != null || it.layerId !in packed.placementByLayerId }) {
+            val existingPlan = baseAtlas.plan
+            if (existingPlan == bakedPlan) return baseAtlas
+            val manualPlan = bakedPlan.copy(mode = io.github.psd2live.document.atlas.AtlasMode.MANUAL)
+            return baseAtlas.copy(
+                mode = io.github.psd2live.document.atlas.AtlasMode.MANUAL,
+                config = manualPlan.config,
+                plan = manualPlan,
+            )
+        }
+        val existingPlan = baseAtlas.plan
+        if (existingPlan != null) {
+            val pagesMatch = existingPlan.pages.size == packed.pages.size &&
+                existingPlan.pages.indices.all { idx ->
+                    existingPlan.pages[idx].width == packed.pages[idx].width &&
+                        existingPlan.pages[idx].height == packed.pages[idx].height
+                }
+            val meshesCovered = pagesMatch && scene.meshes.all { mesh ->
+                val ep = existingPlan.placementForMesh(mesh.id) ?: return@all false
+                val pp = mesh.layerId?.let(packed.placementByLayerId::get) ?: packed.placementByLayerId[mesh.id]
+                pp == null || (ep.page == pp.page && ep.x == pp.x && ep.y == pp.y && ep.width == pp.width && ep.height == pp.height)
+            }
+            if (meshesCovered) return baseAtlas
+        }
         val pages = packed.pages.mapIndexed { idx, p ->
             io.github.psd2live.document.atlas.AtlasPageSpec(idx, p.width, p.height)
         }

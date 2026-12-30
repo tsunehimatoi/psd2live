@@ -118,9 +118,21 @@ internal object RigModifierPipeline {
         val evaluated = base.rig.withModifierMeshes(puppet, output.textures.tileArt)
             .copy(modifierOutput = output, modifierReport = result.report(), skeletonInput = binding)
         val extra = RigModifierRasterAssets.layers(evaluated, config).filterNot { it.source.id.raw in base.atlas.placementByLayerId }
-        val atlas = RigModifierRasterAssets.append(base.atlas, extra, config)
+        val unified = if (extra.isNotEmpty() && useDirectScene && effAtlasState.mode != io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) {
+            RigModifierRasterAssets.repackUnified(
+                baseAssets = requireNotNull(assets),
+                baseScene = requireNotNull(scene),
+                effAtlasState = effAtlasState,
+                baseAtlas = base.atlas,
+                evaluated = evaluated,
+                extra = extra,
+                config = config,
+                cache = pipeline.atlasBuildCache,
+            )
+        } else null
+        val atlas = unified?.atlas ?: RigModifierRasterAssets.append(base.atlas, extra, config)
         val composed = if (extra.isEmpty()) base.analysis else base.analysis.copy(layers = base.analysis.layers + extra)
-        val rig = evaluated
+        val rig = unified?.rig ?: evaluated
         progress.update("Compiling modifier result", .95)
         val bundle = pipeline.previewBundle(composed, atlas, rig, config)
         return base.copy(analysis = composed, atlas = atlas, rig = rig, config = config, runtimeBundle = bundle,

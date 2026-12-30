@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
@@ -25,7 +27,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -36,6 +40,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.core.AtlasPage
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.render.GpuThumbKey
+import io.github.psd2live.render.GpuThumbRequest
+import io.github.psd2live.render.GpuThumbSlot
+import io.github.psd2live.render.GpuThumbnailService
+import io.github.psd2live.render.SkiaGpu
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.Drawable
@@ -45,12 +54,13 @@ import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
-import io.github.psd2live.ui.utils.toSkiaImage
+import io.github.psd2live.ui.views.LocalAwtWindow
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.skia.BlendMode
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -59,7 +69,8 @@ import org.jetbrains.skia.FilterMode
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.MipmapMode
 import org.jetbrains.skia.VertexMode
-import java.lang.ref.SoftReference
+import java.awt.image.BufferedImage
+import java.awt.image.DataBufferInt
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
@@ -71,6 +82,9 @@ import org.jetbrains.skia.Image as SkiaImage
 import org.jetbrains.skia.Paint as SkiaPaint
 import org.jetbrains.skia.Rect as SkiaRect
 import org.jetbrains.skia.Shader as SkiaShader
+
+private val GPU_THUMB_MIPMAP_SAMPLING = FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR)
+private val gpuThumbnailBatchVersion = mutableIntStateOf(0)
 
 /** Backdrop style painted behind a transparent ArtMesh preview. */
 internal enum class ArtMeshPreviewBackdrop {
@@ -113,6 +127,8 @@ internal fun ArtMeshPreview(
 ) {
 	val colors = LocalToolColors.current
 	val density = LocalDensity.current
+	val awtWindow = LocalAwtWindow.current
+	val windowGpu = remember(awtWindow) { awtWindow?.let(SkiaGpu::of) }?.takeIf { it.valid() && it.gl33Supported }
 	var measuredPx by remember { mutableIntStateOf(0) }
 
 	val requestedPx = if (size != null) {
@@ -121,18 +137,47 @@ internal fun ArtMeshPreview(
 		val padPx = with(density) { (contentPadding * 2).toPx() }.roundToInt()
 		(measuredPx - padPx).coerceAtLeast(0)
 	}
+	val useGpuAtlas = windowGpu != null && requestedPx in 1..(GpuThumbnailService.SLOT_PX + 32)
 	val tier = if (requestedPx > 0) ArtMeshThumbnailCache.tier(requestedPx) else 0
 
-	val request = remember(model, drawable, tier) {
-		if (model != null && drawable != null && tier > 0) {
+	val gpuKey = remember(model, drawable, useGpuAtlas) {
+		if (useGpuAtlas && model != null && drawable != null) {
+			ArtMeshThumbnailCache.buildGpuKey(model, drawable)
+		} else null
+	}
+	val gpuSlot: GpuThumbSlot? = if (windowGpu != null && gpuKey != null) {
+		// Read the single shared batch version only while our slot is not yet populated so once ready,
+		// unrelated thumbnail batches never recompose already-settled rows.
+		GpuThumbnailService.peek(windowGpu, gpuKey) ?: run {
+			@Suppress("UNUSED_VARIABLE")
+			val batchTick = gpuThumbnailBatchVersion.intValue
+			GpuThumbnailService.peek(windowGpu, gpuKey)
+		}
+	} else null
+
+	LaunchedEffect(windowGpu, gpuKey, model, drawable) {
+		if (windowGpu != null && gpuKey != null && model != null && drawable != null) {
+			if (GpuThumbnailService.peek(windowGpu, gpuKey) != null) return@LaunchedEffect
+			val req = withContext(Dispatchers.Default) {
+				ArtMeshThumbnailCache.buildGpuRequest(model, drawable, gpuKey)
+			} ?: return@LaunchedEffect
+			GpuThumbnailService.request(windowGpu, req) {
+				gpuThumbnailBatchVersion.intValue = gpuThumbnailBatchVersion.intValue + 1
+			}
+		}
+	}
+
+	val request = remember(model, drawable, tier, useGpuAtlas) {
+		if (!useGpuAtlas && model != null && drawable != null && tier > 0) {
 			ArtMeshThumbnailCache.buildRequest(model, drawable, tier)
 		} else {
 			null
 		}
 	}
 
-	val immediate = remember(request) {
+	val immediate = remember(request, useGpuAtlas, gpuSlot) {
 		when {
+			useGpuAtlas -> if (gpuSlot != null) ArtMeshThumbState.Loading else ArtMeshThumbState.Loading
 			model == null || drawable == null -> ArtMeshThumbState.Empty
 			tier == 0 -> ArtMeshThumbState.Loading
 			request == null -> ArtMeshThumbState.Empty
@@ -140,7 +185,11 @@ internal fun ArtMeshPreview(
 		}
 	}
 
-	val thumbState by produceState(initialValue = immediate, key1 = request) {
+	val thumbState by produceState(initialValue = immediate, key1 = request, key2 = useGpuAtlas) {
+		if (useGpuAtlas) {
+			value = if (model != null && drawable != null && gpuKey != null) ArtMeshThumbState.Loading else ArtMeshThumbState.Empty
+			return@produceState
+		}
 		val req = request
 		if (req == null) {
 			value = if (model != null && drawable != null && tier == 0) ArtMeshThumbState.Loading else ArtMeshThumbState.Empty
@@ -167,6 +216,8 @@ internal fun ArtMeshPreview(
 	}
 
 	val sizedModifier = if (size != null) modifier.size(size) else modifier.onSizeChanged { measuredPx = maxOf(it.width, it.height) }
+	val gpuDrawPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
+	DisposableEffect(gpuDrawPaint) { onDispose { gpuDrawPaint.close() } }
 	val framedModifier = sizedModifier
 		.clip(shape)
 		.then(if (border != null) Modifier.border(border, shape) else Modifier)
@@ -187,6 +238,28 @@ internal fun ArtMeshPreview(
 			}
 			onDrawBehind {
 				if (this.size.width <= 0f || this.size.height <= 0f) return@onDrawBehind
+				if (gpuSlot != null && !gpuSlot.image.isClosed) {
+					drawBackdrop(backdrop, checkerBrush, colors.checkerDark)
+					val availW = (this.size.width - padPx * 2f).coerceAtLeast(1f)
+					val availH = (this.size.height - padPx * 2f).coerceAtLeast(1f)
+					val scale = minOf(availW / gpuSlot.srcWidth.coerceAtLeast(1f), availH / gpuSlot.srcHeight.coerceAtLeast(1f))
+					val dstW = (gpuSlot.srcWidth * scale).coerceAtLeast(1f)
+					val dstH = (gpuSlot.srcHeight * scale).coerceAtLeast(1f)
+					val dstL = (this.size.width - dstW) * 0.5f
+					val dstT = (this.size.height - dstH) * 0.5f
+					drawIntoCanvas { canvas ->
+						gpuDrawPaint.alpha = (alpha.coerceIn(0f, 1f) * 255f).roundToInt()
+						canvas.skiaCanvas.drawImageRect(
+							gpuSlot.image,
+							SkiaRect.makeXYWH(gpuSlot.srcLeft, gpuSlot.srcTop, gpuSlot.srcWidth, gpuSlot.srcHeight),
+							SkiaRect.makeXYWH(dstL, dstT, dstW, dstH),
+							GPU_THUMB_MIPMAP_SAMPLING,
+							gpuDrawPaint,
+							true,
+						)
+					}
+					return@onDrawBehind
+				}
 				when (val state = thumbState) {
 					is ArtMeshThumbState.Ready -> {
 						drawBackdrop(backdrop, checkerBrush, colors.checkerDark)
@@ -429,29 +502,122 @@ internal object ArtMeshThumbnailCache {
 		override fun hashCode(): Int = 31 * System.identityHashCode(page) + key.hashCode()
 	}
 
-	private class PageSkia(val image: SkiaImage, val shader: SkiaShader)
-
 	private class PageEntry {
-		private val skiaLock = Any()
-		@Volatile
-		private var skiaRef: SoftReference<PageSkia>? = null
 		val inFlight = ConcurrentHashMap<ThumbKey, CompletableDeferred<ArtMeshThumbOutcome>>()
+	}
 
-		fun getOrCreateSkia(page: AtlasPage): PageSkia {
-			skiaRef?.get()?.let { return it }
-			synchronized(skiaLock) {
-				skiaRef?.get()?.let { return it }
-				val image = page.image.toSkiaImage()
-				val sampling = FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR)
-				val shader = image.makeShader(
-					org.jetbrains.skia.FilterTileMode.CLAMP,
-					org.jetbrains.skia.FilterTileMode.CLAMP,
-					sampling,
-					null,
-				)
-				return PageSkia(image, shader).also { skiaRef = SoftReference(it) }
+	private class SubCropSkia(
+		val image: SkiaImage,
+		val shader: SkiaShader,
+		val offsetX: Int,
+		val offsetY: Int,
+	) : AutoCloseable {
+		override fun close() {
+			shader.close()
+			image.close()
+		}
+	}
+
+	/**
+	 * Extracts ONLY the tight UV pixel sub-rectangle of [mesh] directly from [pageImage] into a tiny
+	 * premultiplied Skia image (typically tens of KB instead of copying an entire 64 MB 4096x4096 page).
+	 */
+	private fun extractTightUvSubCrop(pageImage: BufferedImage, mesh: DrawableMesh): SubCropSkia? {
+		val pageW = pageImage.width
+		val pageH = pageImage.height
+		if (pageW <= 0 || pageH <= 0) return null
+		var uMin = Float.POSITIVE_INFINITY
+		var uMax = Float.NEGATIVE_INFINITY
+		var vMin = Float.POSITIVE_INFINITY
+		var vMax = Float.NEGATIVE_INFINITY
+		val uvs = mesh.uvs
+		var i = 0
+		while (i + 1 < uvs.size) {
+			val u = uvs[i]
+			val v = uvs[i + 1]
+			if (u.isFinite() && v.isFinite()) {
+				if (u < uMin) uMin = u
+				if (u > uMax) uMax = u
+				if (v < vMin) vMin = v
+				if (v > vMax) vMax = v
+			}
+			i += 2
+		}
+		if (!uMin.isFinite() || !vMin.isFinite()) return null
+		val pad = 2
+		val x0 = (floor(uMin * pageW).toInt() - pad).coerceIn(0, pageW - 1)
+		val y0 = (floor(vMin * pageH).toInt() - pad).coerceIn(0, pageH - 1)
+		val x1 = (ceil(uMax * pageW).toInt() + pad).coerceIn(x0 + 1, pageW)
+		val y1 = (ceil(vMax * pageH).toInt() + pad).coerceIn(y0 + 1, pageH)
+		val w = x1 - x0
+		val h = y1 - y0
+		val pixels = ByteArray(w * h * 4)
+		val srcInts = (pageImage.raster.dataBuffer as? DataBufferInt)?.data
+		val isPremul = pageImage.type == BufferedImage.TYPE_INT_ARGB_PRE
+		if (srcInts != null && srcInts.size >= pageW * pageH &&
+			(pageImage.type == BufferedImage.TYPE_INT_ARGB || isPremul)
+		) {
+			var dst = 0
+			for (row in 0 until h) {
+				val srcRow = (y0 + row) * pageW + x0
+				for (col in 0 until w) {
+					val argb = srcInts[srcRow + col]
+					val a = (argb ushr 24) and 0xFF
+					if (a == 0) {
+						dst += 4
+					} else if (a == 255 || isPremul) {
+						pixels[dst++] = ((argb ushr 16) and 0xFF).toByte()
+						pixels[dst++] = ((argb ushr 8) and 0xFF).toByte()
+						pixels[dst++] = (argb and 0xFF).toByte()
+						pixels[dst++] = a.toByte()
+					} else {
+						val r = (((argb ushr 16) and 0xFF) * a + 127) / 255
+						val g = (((argb ushr 8) and 0xFF) * a + 127) / 255
+						val b = ((argb and 0xFF) * a + 127) / 255
+						pixels[dst++] = r.toByte()
+						pixels[dst++] = g.toByte()
+						pixels[dst++] = b.toByte()
+						pixels[dst++] = a.toByte()
+					}
+				}
+			}
+		} else {
+			val rowBuf = IntArray(w)
+			var dst = 0
+			for (row in 0 until h) {
+				pageImage.getRGB(x0, y0 + row, w, 1, rowBuf, 0, w)
+				for (col in 0 until w) {
+					val argb = rowBuf[col]
+					val a = (argb ushr 24) and 0xFF
+					if (a == 0) {
+						dst += 4
+					} else if (a == 255) {
+						pixels[dst++] = ((argb ushr 16) and 0xFF).toByte()
+						pixels[dst++] = ((argb ushr 8) and 0xFF).toByte()
+						pixels[dst++] = (argb and 0xFF).toByte()
+						pixels[dst++] = 255.toByte()
+					} else {
+						val r = (((argb ushr 16) and 0xFF) * a + 127) / 255
+						val g = (((argb ushr 8) and 0xFF) * a + 127) / 255
+						val b = ((argb and 0xFF) * a + 127) / 255
+						pixels[dst++] = r.toByte()
+						pixels[dst++] = g.toByte()
+						pixels[dst++] = b.toByte()
+						pixels[dst++] = a.toByte()
+					}
+				}
 			}
 		}
+		val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.PREMUL)
+		val image = SkiaImage.makeRaster(info, pixels, w * 4)
+		val sampling = FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR)
+		val shader = image.makeShader(
+			org.jetbrains.skia.FilterTileMode.CLAMP,
+			org.jetbrains.skia.FilterTileMode.CLAMP,
+			sampling,
+			null,
+		)
+		return SubCropSkia(image, shader, x0, y0)
 	}
 
 	private class PuppetEntry(private val puppet: PuppetModel) {
@@ -566,6 +732,29 @@ internal object ArtMeshThumbnailCache {
 	fun findDrawable(model: RigPreviewModel, drawableId: String): Drawable? =
 		puppetEntry(model.rig.puppet).drawableById[drawableId]
 
+	fun buildGpuKey(model: RigPreviewModel, drawable: Drawable): GpuThumbKey? {
+		val mesh = drawable.mesh ?: return null
+		if (mesh.uvs.isEmpty() || mesh.vertexCount == 0 || mesh.indices.size < 3) return null
+		val page = resolvePage(model, drawable) ?: return null
+		val pEntry = puppetEntry(model.rig.puppet)
+		return GpuThumbKey(
+			pageIdentity = System.identityHashCode(page),
+			pageContentKey = page.contentKey,
+			drawableId = drawable.id.raw,
+			meshFingerprint = meshFingerprint(mesh),
+			deformerChainSignature = pEntry.deformerChainSignature(drawable.parentDeformerId),
+		)
+	}
+
+	fun buildGpuRequest(model: RigPreviewModel, drawable: Drawable, key: GpuThumbKey): GpuThumbRequest? {
+		val mesh = drawable.mesh ?: return null
+		val page = resolvePage(model, drawable) ?: return null
+		val worldPositions = puppetEntry(model.rig.puppet).restWorldPositions()[drawable.id]
+			?: mesh.positions
+		if (worldPositions.size < mesh.vertexCount * 2) return null
+		return GpuThumbRequest(key, page.image, drawable, worldPositions)
+	}
+
 	fun buildRequest(model: RigPreviewModel, drawable: Drawable, tier: Int): Request? {
 		val mesh = drawable.mesh ?: return null
 		if (mesh.uvs.isEmpty() || mesh.vertexCount == 0) return null
@@ -637,33 +826,35 @@ internal object ArtMeshThumbnailCache {
 		return created.await()
 	}
 
-	/** Synchronous render entry point for tests and background workers. */
+	/** Synchronous render entry point for tests and background CPU fallback (zero 64MB full-page copy). */
 	internal fun renderSynchronously(request: Request): ArtMeshThumbOutcome {
 		cachedExact(request)?.let { return it }
 		val mesh = request.drawable.mesh ?: return ArtMeshThumbOutcome.Empty
 		if (mesh.uvs.isEmpty() || mesh.vertexCount == 0) return ArtMeshThumbOutcome.Empty
 
-		val pEntry = pageEntry(request.page)
-		val pageSkia = pEntry.getOrCreateSkia(request.page)
-		val pageW = pageSkia.image.width.toFloat()
-		val pageH = pageSkia.image.height.toFloat()
+		val pageImage = request.page.image
+		val pageW = pageImage.width.toFloat()
+		val pageH = pageImage.height.toFloat()
 		if (pageW <= 0f || pageH <= 0f) return ArtMeshThumbOutcome.Empty
 
 		val worldPositions = puppetEntry(request.model.rig.puppet).restWorldPositions()[request.drawable.id]
-		val outcome = if (
-			worldPositions != null &&
-			worldPositions.size == mesh.positions.size &&
-			mesh.indices.size >= 3
-		) {
-			renderMeshTriangles(mesh, worldPositions, pageSkia, pageW, pageH, request.key.tier)
-		} else {
-			renderFallbackRegion(request.model, request.drawable, mesh, pageSkia, request.key.tier)
-		}
+		val outcome = extractTightUvSubCrop(pageImage, mesh)?.use { subCrop ->
+			if (
+				worldPositions != null &&
+				worldPositions.size == mesh.positions.size &&
+				mesh.indices.size >= 3
+			) {
+				renderMeshTriangles(mesh, worldPositions, subCrop, pageW, pageH, request.key.tier)
+			} else {
+				renderFallbackRegion(subCrop, request.key.tier)
+			}
+		} ?: ArtMeshThumbOutcome.Empty
 		putCached(request.page, request.key, outcome)
 		return outcome
 	}
 
 	internal fun clearForTesting() {
+		GpuThumbnailService.clearForTesting()
 		synchronized(lruLock) {
 			lru.clear()
 			lruBytes = 0L
@@ -743,7 +934,7 @@ internal object ArtMeshThumbnailCache {
 	private fun renderMeshTriangles(
 		mesh: DrawableMesh,
 		worldPositions: FloatArray,
-		pageSkia: PageSkia,
+		subCrop: SubCropSkia,
 		pageW: Float,
 		pageH: Float,
 		tier: Int,
@@ -769,13 +960,15 @@ internal object ArtMeshThumbnailCache {
 			return ArtMeshThumbOutcome.Empty
 		}
 
-		// Expand UV texel coordinates once (shared across pass 1 and optional sparse-trim pass 2).
+		// Expand UV texel coordinates relative to the tight sub-crop origin (zero 64MB full-page copy).
 		val validCount = mesh.indices.size
 		val texCoords = FloatArray(validCount * 2)
+		val offX = subCrop.offsetX.toFloat()
+		val offY = subCrop.offsetY.toFloat()
 		for (k in 0 until validCount) {
 			val vIdx = mesh.indices[k].coerceIn(0, vertexCount - 1)
-			texCoords[k * 2] = mesh.uvs[vIdx * 2] * pageW
-			texCoords[k * 2 + 1] = mesh.uvs[vIdx * 2 + 1] * pageH
+			texCoords[k * 2] = mesh.uvs[vIdx * 2] * pageW - offX
+			texCoords[k * 2 + 1] = mesh.uvs[vIdx * 2 + 1] * pageH - offY
 		}
 
 		fun rasterizeWorldRect(rx0: Float, rx1: Float, ry0: Float, ry1: Float, targetSide: Int): SkiaBitmap? {
@@ -797,7 +990,7 @@ internal object ArtMeshThumbnailCache {
 				canvas.clear(0)
 				SkiaPaint().use { paint ->
 					paint.isAntiAlias = true
-					paint.shader = pageSkia.shader
+					paint.shader = subCrop.shader
 					canvas.drawVertices(
 						VertexMode.TRIANGLES,
 						screenPositions,
@@ -860,36 +1053,11 @@ internal object ArtMeshThumbnailCache {
 	}
 
 	private fun renderFallbackRegion(
-		model: RigPreviewModel,
-		drawable: Drawable,
-		mesh: DrawableMesh,
-		pageSkia: PageSkia,
+		subCrop: SubCropSkia,
 		tier: Int,
 	): ArtMeshThumbOutcome {
-		val pageW = pageSkia.image.width
-		val pageH = pageSkia.image.height
-		val layerId = model.rig.layerIdByDrawableId[drawable.id.raw]
-		val placement = layerId?.let { model.atlas.placementByLayerId[it] }?.takeIf { it.rotation == 0f }
-		var uMin = Float.POSITIVE_INFINITY
-		var uMax = Float.NEGATIVE_INFINITY
-		var vMin = Float.POSITIVE_INFINITY
-		var vMax = Float.NEGATIVE_INFINITY
-		var i = 0
-		while (i + 1 < mesh.uvs.size) {
-			val u = mesh.uvs[i]
-			val v = mesh.uvs[i + 1]
-			if (u < uMin) uMin = u
-			if (u > uMax) uMax = u
-			if (v < vMin) vMin = v
-			if (v > vMax) vMax = v
-			i += 2
-		}
-		val left = (placement?.x ?: floor(uMin * pageW).toInt()).coerceIn(0, pageW)
-		val top = (placement?.y ?: floor(vMin * pageH).toInt()).coerceIn(0, pageH)
-		val right = (placement?.let { it.x + it.width } ?: ceil(uMax * pageW).toInt()).coerceIn(left, pageW)
-		val bottom = (placement?.let { it.y + it.height } ?: ceil(vMax * pageH).toInt()).coerceIn(top, pageH)
-		val srcW = right - left
-		val srcH = bottom - top
+		val srcW = subCrop.image.width
+		val srcH = subCrop.image.height
 		if (srcW <= 0 || srcH <= 0) return ArtMeshThumbOutcome.Empty
 
 		val scale = minOf(1f, tier.toFloat() / maxOf(srcW, srcH))
@@ -902,8 +1070,8 @@ internal object ArtMeshThumbnailCache {
 			SkiaPaint().use { paint ->
 				paint.isAntiAlias = true
 				canvas.drawImageRect(
-					pageSkia.image,
-					SkiaRect.makeXYWH(left.toFloat(), top.toFloat(), srcW.toFloat(), srcH.toFloat()),
+					subCrop.image,
+					SkiaRect.makeWH(srcW.toFloat(), srcH.toFloat()),
 					SkiaRect.makeWH(outW.toFloat(), outH.toFloat()),
 					FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR),
 					paint,

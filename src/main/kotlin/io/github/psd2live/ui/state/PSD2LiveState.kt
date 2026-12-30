@@ -1060,8 +1060,9 @@ data class PSD2LiveState(
 	}
 
 	/** The layers whose mesh is explicitly represented in the scene. */
-	val createdLayerIds: Set<String>
-		get() = scene.meshes.mapNotNullTo(HashSet()) { it.layerId }
+	val createdLayerIds: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+		scene.meshes.mapNotNullTo(HashSet()) { it.layerId }
+	}
 
 	/** Reference images pinned to another keyform than the edit pose: the canvas does not draw them. */
 	val pinnedAwayReferenceImageIds: Set<String>

@@ -1,5 +1,6 @@
 package io.github.psd2live.core
 
+import androidx.compose.ui.graphics.asSkiaBitmap
 import io.github.psd2live.application.WorkspaceInitialModifiers
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceRuntime
@@ -43,6 +44,7 @@ import io.github.psd2live.project.config
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.WorkspaceStateCodec
+import io.github.psd2live.ui.toDirectSourceRenderBinding
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.io.TempDir
@@ -578,5 +580,257 @@ class ImmediateModeResidencyAndPerfTest {
 				assertEquals(v, out.getValue(k), 1e-6f, "Mismatch at t=$t for $k")
 			}
 		}
+	}
+
+	@Test
+	fun physicsEngineStepIntoArrayMatchesMapStepBitForBit() {
+		val base = Characters.head(physics = true).source
+		val psd = temp.resolve("physics_parity.psd").toAbsolutePath()
+		Files.write(psd, PsdWriter.write(base))
+		val builder = WorkspacePreviewBuilder()
+		val runtime = WorkspaceRuntime<RigPreviewModel>(
+			rebuild = { doc -> builder.build(doc) },
+			rebuildFrom = { doc, prev -> builder.build(doc, prev) },
+		)
+		val importer = WorkspaceSourceImporter(runtime, build = { doc -> builder.build(doc) })
+		val commit = runBlocking {
+			importer.importPsd(
+				path = psd,
+				projectId = null,
+				state = runtime.state.value.state,
+				discardUnsaved = true,
+				modifiers = WorkspaceInitialModifiers.RECOMMENDED,
+			)
+		}
+		val model = commit.capture.model
+		val groups = PhysicsCatalog.active(model)
+		val ranges = PhysicsEngine.ranges(io.github.psd2live.rig.model.RigIrMapper.parametersToIr(model.rig.puppet.parameters))
+		val fps = model.config.rigEdits.physicsFps.toFloat()
+		val engMap = PhysicsEngine(groups, ranges, fps)
+		val engArr = PhysicsEngine(groups, ranges, fps)
+
+		val names = engArr.touchedParameterNames
+		val inputArr = FloatArray(names.size)
+		val outArr = FloatArray(names.size)
+		val outWritten = BooleanArray(names.size)
+		val keys = Array(names.size) { io.github.psd2live.rig.model.ParameterId(names[it]) }
+		val indexByRaw = names.withIndex().associate { it.value to it.index }
+
+		for (step in 0 until 40) {
+			val angleX = kotlin.math.sin(step * 0.25).toFloat() * 25f
+			val angleY = kotlin.math.cos(step * 0.2).toFloat() * 15f
+			val mapInputs = mapOf("ParamAngleX" to angleX, "ParamAngleY" to angleY)
+			val expected = engMap.step(mapInputs, 1f / 60f)
+
+			for (i in names.indices) {
+				inputArr[i] = mapInputs[names[i]] ?: engArr.defaultValueAt(i)
+			}
+			engArr.stepIntoArray(inputArr, 1f / 60f, outArr, outWritten)
+
+			val pfm = io.github.psd2live.rig.model.ParameterFloatMap(keys, outArr.copyOf(), indexByRaw)
+			for ((paramName, expVal) in expected) {
+				val slot = requireNotNull(indexByRaw[paramName]) { "Missing physics output slot for $paramName" }
+				assertTrue(outWritten[slot], "Expected output slot $paramName to be written at step $step")
+				assertEquals(expVal, outArr[slot], 0f, "Bit-exact mismatch for $paramName at step $step")
+				assertEquals(expVal, pfm.getFloatOrNaN(io.github.psd2live.rig.model.ParameterId(paramName)), 0f)
+			}
+		}
+	}
+
+	@Test
+	fun modifierDerivedMouthLipRastersPackIntoUnifiedAtlasAndModifierApplySucceeds() = runBlocking {
+		val base = Characters.head(physics = true).source
+		val mw = 96
+		val mh = 64
+		val mRgba = ByteArray(mw * mh * 4)
+		var mp = 0
+		for (y in 0 until mh) {
+			for (x in 0 until mw) {
+				val dx = (x - mw / 2f) / (mw * 0.42f)
+				val dy = (y - mh / 2f) / (mh * 0.38f)
+				val inside = dx * dx + dy * dy <= 1f
+				mRgba[mp++] = 180.toByte()
+				mRgba[mp++] = 60.toByte()
+				mRgba[mp++] = 70.toByte()
+				mRgba[mp++] = if (inside) 255.toByte() else 0
+			}
+		}
+		val mouthLayer = io.github.psd2live.document.WorkspaceSourceLayer(
+			id = io.github.psd2live.document.art.LayerId("mouth_open_layer"),
+			name = "mouth open",
+			groupPath = "Face",
+			kind = io.github.psd2live.document.art.SourceLayerKind.Raster,
+			visible = true,
+			order = 99,
+			bounds = io.github.psd2live.document.art.LayerBounds(base.widthPx / 2 - mw / 2, base.heightPx / 2 + 40, mw, mh),
+			opacity = 1f,
+			clipped = false,
+			blend = io.github.psd2live.document.art.LayerBlend.Normal,
+			channelMask = io.github.psd2live.document.art.ChannelMask.ALL,
+			raster = LayerRaster(mw, mh, mRgba),
+			sourceAssetId = null,
+			sourceSpatialReferenceId = null,
+			derived = false,
+		)
+		val combined = io.github.psd2live.document.WorkspaceSourceArt(base.widthPx, base.heightPx, base.layers + mouthLayer, base.groups)
+		val psd = temp.resolve("mouth_lips_unified.psd").toAbsolutePath()
+		Files.write(psd, PsdWriter.write(combined))
+
+		val builder = WorkspacePreviewBuilder()
+		val runtime = WorkspaceRuntime<RigPreviewModel>(
+			rebuild = { doc -> builder.build(doc) },
+			rebuildFrom = { doc, prev -> builder.build(doc, prev) },
+		)
+		val importer = WorkspaceSourceImporter(runtime, build = { doc -> builder.build(doc) })
+		val commit = importer.importPsd(
+			path = psd,
+			projectId = null,
+			state = runtime.state.value.state,
+			discardUnsaved = true,
+			modifiers = WorkspaceInitialModifiers.RECOMMENDED,
+		)
+		val doc = commit.capture.document
+		val stack = io.github.psd2live.core.modifier.RigModifierStack.fromJson(requireNotNull(doc.rigEdits.modifierStack))
+		val mouthMod = requireNotNull(stack.instances.firstOrNull { it.type == "mouth" })
+		val updatedCfg = JsonObject(
+			mouthMod.config + ("outline" to kotlinx.serialization.json.JsonPrimitive(true)) +
+				("thickness" to kotlinx.serialization.json.JsonPrimitive(2.0f)),
+		)
+		val nextStack = stack.copy(instances = stack.instances.map { if (it.id == mouthMod.id) it.copy(config = updatedCfg) else it })
+		val docWithLips = doc.copy(rigEdits = doc.rigEdits.copy(modifierStack = nextStack.toJson()))
+		val modelWithLips = builder.build(docWithLips, commit.capture.model)
+
+		assertTrue(modelWithLips.rig.modifierRasterAssets.size >= 2, "Expected MouthLipLayer derived rasters")
+		assertEquals(
+			1,
+			modelWithLips.atlas.pages.size,
+			"Modifier-derived MouthLipLayer rasters must pack into the unified main atlas instead of spawning tail pages",
+		)
+
+		val prefixApplied = io.github.psd2live.application.WorkspaceModifierEdits.apply(
+			io.github.psd2live.application.WorkspaceDocumentOperation(
+				"modifier_apply",
+				kotlinx.serialization.json.buildJsonObject {
+					put("id", kotlinx.serialization.json.JsonPrimitive(mouthMod.id))
+					put("scope", kotlinx.serialization.json.JsonPrimitive("prefix"))
+				},
+			),
+			docWithLips,
+			modelWithLips,
+		)
+		assertTrue(prefixApplied.assets.assets.size > docWithLips.assets.assets.size, "Applied derived rasters must be ingested into AssetPool")
+
+		val lastEnabled = requireNotNull(nextStack.instances.lastOrNull { it.enabled })
+		val fullApplied = io.github.psd2live.application.WorkspaceModifierEdits.apply(
+			io.github.psd2live.application.WorkspaceDocumentOperation(
+				"modifier_apply",
+				kotlinx.serialization.json.buildJsonObject {
+					put("id", kotlinx.serialization.json.JsonPrimitive(lastEnabled.id))
+					put("scope", kotlinx.serialization.json.JsonPrimitive("prefix"))
+				},
+			),
+			docWithLips,
+			modelWithLips,
+		)
+		assertEquals(0, io.github.psd2live.core.modifier.RigModifierStack.fromJson(requireNotNull(fullApplied.rigEdits.modifierStack)).instances.size)
+	}
+
+	@Test
+	fun directSourceRenderBindingProjectsAssetUvsAndReusesResidentImages() = runBlocking {
+		val builder = WorkspacePreviewBuilder()
+		val doc1 = twoMeshSceneDoc()
+		val p1 = builder.build(doc1)
+		val binding1 = p1.toDirectSourceRenderBinding()
+		assertTrue(binding1.snapshot.atlasPages.size >= p1.atlas.pages.size)
+		for (drawable in binding1.snapshot.drawables) {
+			val mesh = requireNotNull(drawable.mesh)
+			for (uv in mesh.uvs) {
+				assertTrue(uv in -0.05f..1.05f, "Direct-source UV must be normalized to asset space, got $uv")
+			}
+		}
+
+		// Non-pixel edit (drawOrder) must keep identical premultiplied BufferedImage instances for zero VRAM re-upload.
+		val doc2 = doc1.withScene(doc1.scene.updateMesh("m1") { it.copy(drawOrder = 720f) })
+		val p2 = builder.build(doc2, p1)
+		val binding2 = p2.toDirectSourceRenderBinding()
+		assertEquals(binding1.snapshot.atlasPages.size, binding2.snapshot.atlasPages.size)
+		for (i in binding1.snapshot.atlasPages.indices) {
+			assertSame(
+				binding1.snapshot.atlasPages[i],
+				binding2.snapshot.atlasPages[i],
+				"Direct-source image at slot $i must keep identical BufferedImage instance across non-pixel edits",
+			)
+		}
+	}
+
+	@Test
+	fun artMeshThumbnailTightSubCropFallbackRendersVisiblePixelsWithoutFullPageCopy() = runBlocking {
+		val builder = WorkspacePreviewBuilder()
+		val doc = twoMeshSceneDoc()
+		val model = builder.build(doc)
+		val drawable = model.rig.puppet.drawables.first()
+		val req = requireNotNull(io.github.psd2live.ui.components.ArtMeshThumbnailCache.buildRequest(model, drawable, 32))
+		val outcome = io.github.psd2live.ui.components.ArtMeshThumbnailCache.renderSynchronously(req)
+		assertTrue(outcome is io.github.psd2live.ui.components.ArtMeshThumbOutcome.Ready, "Expected ready thumbnail, got $outcome")
+		val skia = outcome.image.asSkiaBitmap()
+		assertEquals(32, skia.width)
+		assertEquals(32, skia.height)
+		var opaque = 0
+		for (y in 0 until skia.height) {
+			for (x in 0 until skia.width) {
+				if ((skia.getColor(x, y) ushr 24) > 0) opaque++
+			}
+		}
+		assertTrue(opaque > 0, "Expected visible pixels in tight-UV ArtMesh thumbnail fallback")
+	}
+
+	@Test
+	fun parameterFloatMapMergeClampedAndLivePoseChannelFastPathMatchMapSemantics() {
+		val params = List(200) { i ->
+			io.github.psd2live.rig.model.Parameter(
+				id = io.github.psd2live.rig.model.ParameterId("ParamTest_$i"),
+				name = "Test $i",
+				min = -30f,
+				max = 30f,
+				default = 0f,
+			)
+		}
+		val keys = Array(params.size) { params[it].id }
+		val indexByRaw = params.withIndex().associate { it.value.id.raw to it.index }
+		val baseVals = FloatArray(params.size) { (it % 11 - 5).toFloat() }
+		val baseMap = io.github.psd2live.rig.model.ParameterFloatMap(keys, baseVals, indexByRaw)
+
+		val ovKeys = Array(50) { params[it * 3].id }
+		val ovIndex = ovKeys.withIndex().associate { it.value.raw to it.index }
+		val ovVals = FloatArray(50) { idx -> if (idx % 2 == 0) 45f else -45f } // intentionally out of [-30, 30]
+		val ovMap = io.github.psd2live.rig.model.ParameterFloatMap(ovKeys, ovVals, ovIndex)
+
+		val merged = requireNotNull(io.github.psd2live.rig.model.ParameterFloatMap.mergeClamped(baseMap, ovMap, params))
+		assertEquals(params.size, merged.size)
+		assertTrue(merged.coversAll(baseMap))
+		assertTrue(merged.coversAll(ovMap))
+		for (i in 0 until 50) {
+			val targetId = params[i * 3].id
+			val expected = if (i % 2 == 0) 30f else -30f
+			assertEquals(expected, merged.getFloatOrNaN(targetId), 0f)
+		}
+
+		// Verify LivePoseChannel fast-path reads ParameterFloatMap slots identically to Map.
+		val channel = io.github.psd2live.ui.state.LivePoseChannel()
+		channel.syncParameters(params)
+		channel.publishLivePose(merged)
+		assertTrue(channel.liveActive)
+		val v0 = channel.liveVersion
+		for (i in params.indices) {
+			val slot = channel.slotOf(params[i].id)
+			assertEquals(merged.valuesArray[i], channel.readValueAtSlot(slot, params[i].id, -999f), 0f)
+		}
+		// Second frame with same keyArray exercises cached IntArray slot map with zero HashMap lookups.
+		val nextVals = merged.valuesArray.copyOf().also { it[0] = 12.5f }
+		val nextMap = io.github.psd2live.rig.model.ParameterFloatMap(keys, nextVals, indexByRaw)
+		assertFalse(nextMap == merged)
+		channel.publishLivePose(nextMap)
+		assertEquals(v0 + 1, channel.liveVersion)
+		assertEquals(12.5f, channel.readValueAtSlot(channel.slotOf(params[0].id), params[0].id, -999f), 0f)
 	}
 }

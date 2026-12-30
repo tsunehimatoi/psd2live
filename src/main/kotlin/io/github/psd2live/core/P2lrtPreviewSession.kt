@@ -110,6 +110,14 @@ class P2lrtPreviewSession(
 		/** `parameterIds` by raw id and preallocated `ParameterId` keys, built once per rig instead of on every frame. */
 		var parameterIndex: Map<String, Int>? = null
 		var parameterIdObjects: Array<ParameterId>? = null
+		/** Cached slot mapping from incoming `ParameterFloatMap.keyArray` -> native rig parameter index (zero per-frame HashMap lookups). */
+		var lastOverrideKeyArray: Array<ParameterId>? = null
+		var lastOverrideSlots: IntArray = IntArray(0)
+		var lastCubismDefsRef: List<io.github.psd2live.rig.model.Parameter>? = null
+		var cubismMins: FloatArray = FloatArray(0)
+		var cubismMaxs: FloatArray = FloatArray(0)
+		var cubismDefaults: FloatArray = FloatArray(0)
+		var cubismHasRange: BooleanArray = BooleanArray(0)
 		var lastFeatures: Int = -1
 		var lastNativeClock: Boolean = false
 		var lastPointerX: Float = Float.NaN
@@ -545,8 +553,35 @@ class P2lrtPreviewSession(
 				presentation = presentation,
 				interactiveSnapshot = interactiveSnapshot,
 			),
+			view.gpu,
 			current.generation,
 		)
+	}
+
+	private fun applyOverridesIntoArray(
+		view: View,
+		overrides: Map<ParameterId, Float>,
+		index: Map<String, Int>,
+		values: FloatArray,
+	) {
+		if (overrides is io.github.psd2live.rig.model.ParameterFloatMap) {
+			val keys = overrides.keyArray
+			val vals = overrides.valuesArray
+			val slots = if (view.lastOverrideKeyArray === keys) {
+				view.lastOverrideSlots
+			} else {
+				IntArray(keys.size) { i -> index[keys[i].raw] ?: -1 }.also {
+					view.lastOverrideKeyArray = keys
+					view.lastOverrideSlots = it
+				}
+			}
+			for (i in slots.indices) {
+				val slot = slots[i]
+				if (slot >= 0) values[slot] = vals[i]
+			}
+			return
+		}
+		for ((id, value) in overrides) index[id.raw]?.let { values[it] = value }
 	}
 
 	private fun evaluateP2lrtRig(
@@ -587,7 +622,7 @@ class P2lrtPreviewSession(
 			val values = if (view.values.size != defaults.size) defaults.copyOf().also { view.values = it }
 			else view.values.also { System.arraycopy(defaults, 0, it, 0, defaults.size) }
 			val index = view.parameterIndex ?: rig.parameterIds.withIndex().associate { it.value to it.index }.also { view.parameterIndex = it }
-			for ((id, value) in request.parameterOverrides) index[id.raw]?.let { values[it] = value }
+			applyOverridesIntoArray(view, request.parameterOverrides, index, values)
 			rig.values = values
 			view.interactive.processCommands(rig, elapsed)
 			var stages = P2lRuntime.STAGE_GRAPH or P2lRuntime.STAGE_EXPRESSIONS or P2lRuntime.STAGE_BEHAVIORS or P2lRuntime.STAGE_POSES or P2lRuntime.STAGE_CLIPS
@@ -598,8 +633,7 @@ class P2lrtPreviewSession(
 			view.evalStamp++
 			val currentValues = if (view.currentValues.size != idObjects.size) FloatArray(idObjects.size).also { view.currentValues = it } else view.currentValues
 			rig.copyCurrentInto(currentValues)
-			val built = HashMap<ParameterId, Float>(idObjects.size * 2)
-			for (i in idObjects.indices) built[idObjects[i]] = currentValues[i]
+			val built = io.github.psd2live.rig.model.ParameterFloatMap(idObjects, currentValues.copyOf(), index)
 			view.lastFeatures = features
 			view.lastPoseOverrides = null
 			view.lastInputValid = false
@@ -617,7 +651,7 @@ class P2lrtPreviewSession(
 		val values = if (view.values.size != defaults.size) defaults.copyOf().also { view.values = it }
 		else view.values.also { System.arraycopy(defaults, 0, it, 0, defaults.size) }
 		val index = view.parameterIndex ?: rig.parameterIds.withIndex().associate { it.value to it.index }.also { view.parameterIndex = it }
-		for ((id, value) in request.parameterOverrides) index[id.raw]?.let { values[it] = value }
+		applyOverridesIntoArray(view, request.parameterOverrides, index, values)
 		val sameInput = (features and SIM) == 0 &&
 			view.evalStamp > 0L &&
 			view.lastFeatures == features &&
@@ -653,8 +687,7 @@ class P2lrtPreviewSession(
 			if (view.lastCurrentValues.size != currentValues.size) view.lastCurrentValues = FloatArray(currentValues.size)
 			System.arraycopy(currentValues, 0, view.lastCurrentValues, 0, currentValues.size)
 			view.lastCurrentValid = true
-			val map = HashMap<ParameterId, Float>(idObjects.size * 2)
-			for (i in idObjects.indices) map[idObjects[i]] = currentValues[i]
+			val map = io.github.psd2live.rig.model.ParameterFloatMap(idObjects, currentValues.copyOf(), index)
 			view.lastOutputParameters = map
 			map
 		}
@@ -752,9 +785,47 @@ class P2lrtPreviewSession(
 
 		val currentValues = if (view.currentValues.size != idObjects.size) FloatArray(idObjects.size).also { view.currentValues = it } else view.currentValues
 		rig.copyCurrentInto(currentValues)
-		val built = HashMap<ParameterId, Float>(idObjects.size * 2)
-		for (i in idObjects.indices) built[idObjects[i]] = currentValues[i]
-		val output = if (request.parameterDefinitions.isNotEmpty()) boundedPreviewPose(built, request.parameterDefinitions) else built
+		val defs = request.parameterDefinitions
+		if (defs.isNotEmpty()) {
+			if (view.lastCubismDefsRef !== defs || view.cubismHasRange.size != idObjects.size) {
+				val byRaw = HashMap<String, io.github.psd2live.rig.model.Parameter>(defs.size * 2)
+				for (i in defs.indices) byRaw[defs[i].id.raw] = defs[i]
+				val mins = FloatArray(idObjects.size)
+				val maxs = FloatArray(idObjects.size)
+				val defaults = FloatArray(idObjects.size)
+				val hasRange = BooleanArray(idObjects.size)
+				for (i in idObjects.indices) {
+					val p = byRaw[idObjects[i].raw]
+					if (p != null) {
+						mins[i] = p.min
+						maxs[i] = p.max
+						defaults[i] = p.default
+						hasRange[i] = true
+					}
+				}
+				view.cubismMins = mins
+				view.cubismMaxs = maxs
+				view.cubismDefaults = defaults
+				view.cubismHasRange = hasRange
+				view.lastCubismDefsRef = defs
+			}
+			val hasRange = view.cubismHasRange
+			val mins = view.cubismMins
+			val maxs = view.cubismMaxs
+			val defaults = view.cubismDefaults
+			for (i in currentValues.indices) {
+				if (hasRange[i]) {
+					val v = currentValues[i]
+					currentValues[i] = if (v.isFinite()) v.coerceIn(mins[i], maxs[i]) else defaults[i]
+				}
+			}
+		}
+		val canonicalIndex = if (shared.canonicalByWritten.isEmpty()) index else {
+			HashMap<String, Int>(idObjects.size * 2).also { m ->
+				for (i in idObjects.indices) m[idObjects[i].raw] = i
+			}
+		}
+		val output = io.github.psd2live.rig.model.ParameterFloatMap(idObjects, currentValues.copyOf(), canonicalIndex)
 		view.lastOutputParameters = output
 		return output
 	}
@@ -776,7 +847,27 @@ class P2lrtPreviewSession(
 		view.gpu.post { resources -> resources.release(viewId) }
 	}
 
-	private fun postFrame(frame: PreviewFrame, generation: Long) {
+	private fun postFrame(frame: PreviewFrame, gpu: PreviewWindowGpu, generation: Long) {
+		// Pre-compositor synchronous delivery inside the window's active `drain()` turn on EDT:
+		// updates LivePoseChannel BEFORE WindowCompositor paints the Parameters Panel in this exact same frame
+		// (0-frame latency lockstep AND zero redundant second D3D12/OpenGL swapchain present).
+		if (gpu.insideRenderTurn &&
+			SwingUtilities.isEventDispatchThread() &&
+			!closed &&
+			generation == loaded?.generation &&
+			latestDelivery.isEmpty() &&
+			deliveryScheduled.compareAndSet(false, true)
+		) {
+			try {
+				onFrame(frame)
+			} finally {
+				deliveryScheduled.set(false)
+				if (!closed && !latestDelivery.isEmpty() && deliveryScheduled.compareAndSet(false, true)) {
+					SwingUtilities.invokeLater(::deliver)
+				}
+			}
+			return
+		}
 		latestDelivery.put(frame.viewId, Delivery(generation, frame))
 		if (deliveryScheduled.compareAndSet(false, true)) SwingUtilities.invokeLater(::deliver)
 	}

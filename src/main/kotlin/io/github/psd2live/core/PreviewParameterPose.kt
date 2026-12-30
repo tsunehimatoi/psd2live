@@ -71,6 +71,49 @@ internal fun applyPointerPreviewPoseInPlace(
     boundPreviewPoseInPlace(pose, parameters)
 }
 
+/** Zero-allocation dense-array pointer preview + clamping matching [applyPointerPreviewPoseInPlace]. */
+internal fun applyPointerPreviewPoseArray(
+    values: FloatArray,
+    x: Float,
+    y: Float,
+    parameters: List<Parameter>,
+    indexByRaw: Map<String, Int>,
+    tracking: Boolean,
+    locked: Set<ParameterId> = emptySet(),
+    smooth: PreviewAnimationClock? = null,
+) {
+    if (tracking) {
+        if (smooth != null) {
+            fun applyAxis(id: ParameterId, offset: Float) {
+                if (id !in locked) {
+                    val idx = indexByRaw[id.raw] ?: return
+                    values[idx] = parameters[idx].default + offset
+                }
+            }
+            applyAxis(StandardParameters.ANGLE_X, smooth.followX * 38f)
+            applyAxis(StandardParameters.ANGLE_Y, -smooth.followY * 24f)
+            applyAxis(StandardParameters.BODY_X, smooth.bodyX * 8f)
+            applyAxis(StandardParameters.BODY_Y, -smooth.bodyY * 8f)
+            applyAxis(StandardParameters.EYE_BALL_X, smooth.followX)
+            applyAxis(StandardParameters.EYE_BALL_Y, -smooth.followY)
+        } else {
+            val bindings = CUBISM_POINTER_TRACKING_BINDINGS
+            for (i in bindings.indices) {
+                val id = trackingBindingIds[i]
+                if (id in locked) continue
+                val idx = indexByRaw[id.raw] ?: continue
+                val binding = bindings[i]
+                values[idx] = parameters[idx].default + x * binding.xScale + y * binding.yScale
+            }
+        }
+    }
+    for (i in parameters.indices) {
+        val p = parameters[i]
+        val v = values[i]
+        values[i] = if (v.isFinite()) v.coerceIn(p.min, p.max) else p.default
+    }
+}
+
 /** Tracking owns its axes; an old inspector pose must not be added to the look target. */
 internal fun pointerPreviewPose(
     values: Map<ParameterId, Float>, x: Float, y: Float, parameters: List<Parameter>,

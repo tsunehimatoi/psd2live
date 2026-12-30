@@ -402,6 +402,7 @@ class PSD2LivePipeline {
 				notices = atlasOutput.plan.notices,
 				arranged = atlas.mode != AtlasMode.AUTO,
 				collapsedLayerIds = collapsedLayers,
+				plan = atlasOutput.plan,
 			)
 			atlasBuildCache.recordBuild(atlasSignature, atlasOutput, packedAtlas)
 		}

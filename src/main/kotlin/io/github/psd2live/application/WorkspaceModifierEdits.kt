@@ -481,29 +481,98 @@ internal object WorkspaceModifierEdits {
         val ingested = if (document.source is io.github.psd2live.document.asset.AssetBackedSourceArt) document
             else document.withIngestedAssets()
         val sourceLayerIds = ingested.source.layers.mapTo(HashSet()) { it.id.raw }
-        val nonSourceTileArt = applied.authored.textures.tileArt.filter { it.tile !in sourceLayerIds }
+        val generatedTileIds = authored.rig.puppet.atlas.tiles.filter { tile ->
+            tile.source?.layerKey?.let { it !in sourceLayerIds } == true
+        }.mapTo(HashSet()) { it.id.raw }
+        val nonSourceTileArt = applied.authored.textures.tileArt.filter { it.tile in generatedTileIds }
+        val tileSourcesById = authored.rig.puppet.sources.associateBy { it.id }
+        val tileNameById = LinkedHashMap<String, String>()
+        for (tile in authored.rig.puppet.atlas.tiles) {
+            val ref = tile.source ?: continue
+            val srcName = tileSourcesById[ref.sourceId]?.layers?.firstOrNull { it.key == ref.layerKey }?.name
+            if (!srcName.isNullOrBlank()) tileNameById[tile.id.raw] = srcName
+        }
         val (enrichedAssets, generatedAssetByTile) = if (nonSourceTileArt.isEmpty()) {
             ingested.assets to emptyMap()
         } else {
-            RigModifierPipeline.ingestModifierTileArt(ingested.assets, nonSourceTileArt)
+            RigModifierPipeline.ingestModifierTileArt(ingested.assets, nonSourceTileArt, tileNameById)
         }
+        val assetIdByLayerOrTile = LinkedHashMap<String, io.github.psd2live.document.asset.AssetId>(generatedAssetByTile.size * 2)
+        assetIdByLayerOrTile.putAll(generatedAssetByTile)
+        val backedBase = ingested.source as? io.github.psd2live.document.asset.AssetBackedSourceArt
+        val extraRecords = ArrayList<io.github.psd2live.document.asset.SceneLayerRecord>()
+        if (generatedAssetByTile.isNotEmpty() && backedBase != null) {
+            val existingRecordIds = backedBase.records.mapTo(HashSet()) { it.id.raw }
+            var nextOrder = (backedBase.records.maxOfOrNull { it.order } ?: 0) + 1
+            for (tile in authored.rig.puppet.atlas.tiles) {
+                val aid = generatedAssetByTile[tile.id.raw] ?: continue
+                val ref = tile.source ?: continue
+                val srcLayer = tileSourcesById[ref.sourceId]?.layers?.firstOrNull { it.key == ref.layerKey } ?: continue
+                assetIdByLayerOrTile[srcLayer.key] = aid
+                if (existingRecordIds.add(srcLayer.key)) {
+                    extraRecords += io.github.psd2live.document.asset.SceneLayerRecord(
+                        id = io.github.psd2live.document.art.LayerId(srcLayer.key),
+                        name = srcLayer.name,
+                        groupPath = srcLayer.groupPath,
+                        assetId = aid,
+                        order = nextOrder++,
+                        bounds = io.github.psd2live.document.art.LayerBounds(srcLayer.left, srcLayer.top, srcLayer.width, srcLayer.height),
+                        visible = srcLayer.visible,
+                    )
+                }
+            }
+        }
+        val updatedSource = if (backedBase != null) {
+            backedBase.withAssets(enrichedAssets).withRecords(backedBase.records + extraRecords)
+        } else ingested.source
+        val authorAtlas = model.modifierAuthorAtlas ?: model.atlas
         val rawBakedScene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(
-            authored.rig, ingested.source, enrichedAssets, model.atlas,
-        ).copy(
+            rig = authored.rig,
+            source = updatedSource,
+            assets = enrichedAssets,
+            atlas = authorAtlas,
+            plan = authorAtlas.plan,
+            assetIdByTileId = assetIdByLayerOrTile,
+        )
+        // Preserve exact existing assetUvs for base meshes whose UVs still match authorAtlas (zero ULP round-trip drift).
+        val existingMeshesById = ingested.scene.meshes.associateBy { it.id }
+        val authoredDrawablesById = authored.rig.puppet.drawables.associateBy { it.id.raw }
+        val bakedScene = rawBakedScene.copy(
+            meshes = rawBakedScene.meshes.map { m ->
+                val prev = existingMeshesById[m.id]
+                val authoredMesh = authoredDrawablesById[m.id]?.mesh
+                if (prev != null &&
+                    authoredMesh != null &&
+                    prev.assetId == m.assetId &&
+                    prev.assetUvs.size == m.assetUvs.size &&
+                    prev.indices.contentEquals(m.indices)
+                ) {
+                    val authorPlan = authorAtlas.plan
+                    val authorPlanPlacement = authorPlan?.placementForMesh(m.id)
+                    val authorPlanPage = authorPlanPlacement?.let { authorPlan.pages.getOrNull(it.page) }
+                    val matchesAuthorUvs = if (authorPlanPlacement != null && authorPlanPage != null) {
+                        val assetMeta = enrichedAssets.asset(prev.assetId)
+                        val reprojected = io.github.psd2live.core.scene.SceneStateMapper.projectAssetUvsToAtlas(
+                            assetUvs = prev.assetUvs,
+                            placement = authorPlanPlacement,
+                            pageWidth = authorPlanPage.width,
+                            pageHeight = authorPlanPage.height,
+                            assetWidth = assetMeta?.width ?: authorPlanPlacement.sourceWidth,
+                            assetHeight = assetMeta?.height ?: authorPlanPlacement.sourceHeight,
+                        )
+                        reprojected.size == authoredMesh.uvs.size && reprojected.indices.all { i ->
+                            kotlin.math.abs(reprojected[i] - authoredMesh.uvs[i]) <= 1e-6f
+                        }
+                    } else prev.restPositions.contentEquals(m.restPositions)
+                    if (matchesAuthorUvs) m.copy(assetUvs = prev.assetUvs) else m
+                } else m
+            },
             physics = physics,
             motions = nextClips,
             hitAreas = document.rigEdits.hitAreas,
         )
-        val bakedScene = if (generatedAssetByTile.isEmpty()) rawBakedScene else {
-            val tileByDrawable = authored.rig.puppet.drawables.associate { it.id.raw to it.atlasTileId?.raw }
-            rawBakedScene.copy(meshes = rawBakedScene.meshes.map { mesh ->
-                val tileId = tileByDrawable[mesh.id] ?: mesh.layerId
-                val genAssetId = tileId?.let(generatedAssetByTile::get)
-                if (genAssetId != null && enrichedAssets.asset(mesh.assetId) == null) mesh.copy(assetId = genAssetId) else mesh
-            })
-        }
         val effectiveAtlas = WorkspaceModifierConversion.preserveAtlasState(ingested, model, bakedScene, enrichedAssets)
-        val candidate = ingested.copy(assets = enrichedAssets, rigEdits = overlay, scene = bakedScene, atlas = effectiveAtlas)
+        val candidate = ingested.copy(source = updatedSource, assets = enrichedAssets, rigEdits = overlay, scene = bakedScene, atlas = effectiveAtlas)
         work.checkpoint()
         work.progress(.7f, "Verifying applied modifier content")
         val rebuilt = PSD2LivePipeline().buildPreview(
@@ -513,8 +582,9 @@ internal object WorkspaceModifierEdits {
             assets = candidate.assets,
             atlasState = candidate.atlas,
         )
-        val actual = RigIrCompiler.compile(rebuilt)
-        val expected = RigIrCompiler.compile(model)
+        val verifyTileArt = nonSourceTileArt.isNotEmpty()
+        val actual = RigIrCompiler.compile(rebuilt, tileArt = verifyTileArt)
+        val expected = RigIrCompiler.compile(model, tileArt = verifyTileArt)
         require(actual == expected) {
             val fields = io.github.psd2live.format.model.RigIR::class.java.declaredFields
                 .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }.filter { field ->

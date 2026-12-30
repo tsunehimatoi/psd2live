@@ -43,6 +43,8 @@ interface PreviewGpuExecutor : AutoCloseable {
 /** Neutral window GPU handle attached to [PreviewRenderRequest]. */
 interface PreviewWindowGpu {
     fun post(task: (PreviewGpuResources) -> Unit): Boolean
+    /** True while executing inside this window's pre-compositor `drain()` turn on the UI thread. */
+    val insideRenderTurn: Boolean get() = false
 }
 
 /** Neutral GPU renderer interface for `.p2lrt` and `cubism-host` preview sessions (OpenGL, Metal, Direct3D 12). */

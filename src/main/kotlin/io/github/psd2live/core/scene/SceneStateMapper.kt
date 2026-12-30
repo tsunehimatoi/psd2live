@@ -93,6 +93,7 @@ internal object SceneStateMapper {
 		assets: AssetPool,
 		atlas: PackedAtlas,
 		plan: AtlasLayoutPlan? = null,
+		assetIdByTileId: Map<String, AssetId> = emptyMap(),
 	): SceneState {
 		val puppet = rig.puppet
 		val canvasPuppet = restMeshesToCanvasSpaceRig(puppet)
@@ -212,6 +213,8 @@ internal object SceneStateMapper {
 			val tileKey = drawable.atlasTileId?.raw
 			val assetId = layerId?.let(::resolveAssetIdForLayer)
 				?: textureSourceLayerId?.let(::resolveAssetIdForLayer)
+				?: tileKey?.let(assetIdByTileId::get)
+				?: layerId?.let(assetIdByTileId::get)
 				?: tileKey?.let { tk -> assets.asset(tk)?.id }
 				?: AssetId(layerId ?: tileKey ?: drawable.id.raw)
 			val assetUvs = computeAssetUvs(
@@ -222,6 +225,7 @@ internal object SceneStateMapper {
 				atlas = atlas,
 				plan = plan,
 				assetRaster = assets.asset(assetId)?.raster,
+				puppetAtlas = puppet.atlas,
 			)
 			drawable.geometryGrid?.let { grid ->
 				for (cell in grid.cells) {
@@ -1344,7 +1348,7 @@ internal object SceneStateMapper {
 		return KeyformGrid(axes, cellsByIndex.values.toList())
 	}
 
-	private fun computeAssetUvs(
+	internal fun computeAssetUvs(
 		drawable: Drawable,
 		canvasPositions: FloatArray,
 		layerId: String?,
@@ -1352,6 +1356,7 @@ internal object SceneStateMapper {
 		atlas: PackedAtlas,
 		plan: AtlasLayoutPlan? = null,
 		assetRaster: io.github.psd2live.document.art.LayerRaster? = null,
+		puppetAtlas: io.github.psd2live.rig.model.PuppetAtlas? = null,
 	): FloatArray {
 		val mesh = requireNotNull(drawable.mesh)
 		val islandPlacement = plan?.placementForMesh(drawable.id.raw)
@@ -1466,6 +1471,22 @@ internal object SceneStateMapper {
 					return out
 				}
 			}
+		}
+		// Fallback for modifier-derived tiles (e.g. MouthLipLayer) whose UVs live in puppet.atlas pages
+		// rather than the pre-modifier author atlas.
+		val tilePlacement = drawable.atlasTileId?.let { puppetAtlas?.tileById?.get(it) }?.placement
+		val tilePage = tilePlacement?.let { puppetAtlas?.pages?.getOrNull(it.pageIndex) }
+		if (tilePlacement != null && tilePage != null && tilePage.width > 0 && tilePage.height > 0 &&
+			mesh.uvs.size == canvasPositions.size && tilePlacement.scaleX != 0f && tilePlacement.scaleY != 0f
+		) {
+			return io.github.psd2live.core.modifier.RigModifierRasterAssets.unprojectTilePlacementUvs(
+				uvs = mesh.uvs,
+				tp = tilePlacement,
+				pageW = tilePage.width,
+				pageH = tilePage.height,
+				assetW = assetRaster?.width ?: tilePage.width,
+				assetH = assetRaster?.height ?: tilePage.height,
+			)
 		}
 		val layer = layerId?.let(layersById::get)
 		if (layer != null) {

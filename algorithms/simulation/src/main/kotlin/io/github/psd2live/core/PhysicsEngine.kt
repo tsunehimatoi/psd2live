@@ -74,19 +74,55 @@ class PhysicsEngine(settings: List<RigPhysicsEdit>, ranges: Map<String, Range>, 
 		}
 	}
 
+	private class CompiledInput(val paramIdx: Int, val type: PhysicsSourceType, val weight: Float, val reflect: Boolean)
+	private class CompiledOutput(val paramIdx: Int, val output: PhysicsOutput, val min: Float, val max: Float, val weight: Float, val scale: Float)
+
 	private val ranges = ranges.toMap()
 	val strands: List<Strand> = settings.map(::Strand)
 	/** Every parameter the strands read or write. */
 	private val touched: List<String> = settings.flatMap { it.parameters }.distinct().filter { it in this.ranges }
-	/** Cubism's `_parameterInputCaches`: the inputs as of the last step. */
-	private val inputCaches = HashMap<String, Float>()
+	private val paramNames: Array<String> = touched.toTypedArray()
+	private val paramIndex: HashMap<String, Int> = HashMap<String, Int>(paramNames.size * 2).apply {
+		for (i in paramNames.indices) put(paramNames[i], i)
+	}
+	private val paramRanges: Array<Range> = Array(paramNames.size) { this.ranges.getValue(paramNames[it]) }
+	private val inputCacheArr = FloatArray(paramNames.size)
+	private val inputCacheValid = BooleanArray(paramNames.size)
+	private val stepCacheArr = FloatArray(paramNames.size)
+	private val outArr = FloatArray(paramNames.size)
+	private val outWritten = BooleanArray(paramNames.size)
+	private val compiledInputs: Array<Array<CompiledInput>> = Array(strands.size) { sIdx ->
+		strands[sIdx].setting.inputs.mapNotNull { inp ->
+			val idx = paramIndex[inp.parameter] ?: return@mapNotNull null
+			CompiledInput(idx, inp.type, inp.weight / MAXIMUM_WEIGHT, inp.reflect)
+		}.toTypedArray()
+	}
+	private val compiledOutputs: Array<Array<CompiledOutput>> = Array(strands.size) { sIdx ->
+		val s = strands[sIdx]
+		s.setting.outputs.mapNotNull { o ->
+			if (o.vertex !in 1 until s.size) return@mapNotNull null
+			val idx = paramIndex[o.parameter] ?: return@mapNotNull null
+			val r = paramRanges[idx]
+			CompiledOutput(idx, o, minOf(r.min, r.max), maxOf(r.min, r.max), o.weight / MAXIMUM_WEIGHT, scaleOf(o))
+		}.toTypedArray()
+	}
+	private val compiledOutputSlot: Array<IntArray> = Array(strands.size) { sIdx ->
+		val s = strands[sIdx]
+		val outList = s.setting.outputs
+		val slots = ArrayList<Int>(outList.size)
+		for (k in outList.indices) {
+			val o = outList[k]
+			if (o.vertex in 1 until s.size && paramIndex[o.parameter] != null) slots.add(k)
+		}
+		slots.toIntArray()
+	}
 	private var remain = 0f
 
 	fun strand(id: String): Strand? = strands.firstOrNull { it.setting.id == id }
 
 	fun reset() {
 		strands.forEach(Strand::reset)
-		inputCaches.clear()
+		inputCacheValid.fill(false)
 		remain = 0f
 	}
 
@@ -107,7 +143,13 @@ class PhysicsEngine(settings: List<RigPhysicsEdit>, ranges: Map<String, Range>, 
 				old.highest.copyInto(strand.highest); old.lowest.copyInto(strand.lowest)
 			}
 		}
-		inputCaches.putAll(previous.inputCaches)
+		for (i in paramNames.indices) {
+			val prevIdx = previous.paramIndex[paramNames[i]] ?: continue
+			if (previous.inputCacheValid[prevIdx]) {
+				inputCacheArr[i] = previous.inputCacheArr[prevIdx]
+				inputCacheValid[i] = true
+			}
+		}
 		remain = previous.remain
 	}
 
@@ -117,44 +159,95 @@ class PhysicsEngine(settings: List<RigPhysicsEdit>, ranges: Map<String, Range>, 
 	 */
 	fun step(values: Map<String, Float>, dt: Float): Map<String, Float> {
 		if (dt <= 0f || strands.isEmpty()) return emptyMap()
-		fun value(p: String) = values[p] ?: ranges.getValue(p).default
+		val out = HashMap<String, Float>(paramNames.size * 2)
+		stepInto(values, dt, out)
+		return out
+	}
+
+	val touchedParameterNames: Array<String> get() = paramNames
+
+	fun defaultValueAt(index: Int): Float = paramRanges[index].default
+
+	/**
+	 * Zero-allocation primitive-array physics step: [inputArr] holds current values aligned with
+	 * [touchedParameterNames]. Writes driven outputs into [outArr] and marks written slots in [outWritten].
+	 */
+	fun stepIntoArray(inputArr: FloatArray, dt: Float, outArr: FloatArray, outWritten: BooleanArray) {
+		outWritten.fill(false)
+		if (dt <= 0f || strands.isEmpty()) return
 		remain += dt
 		if (remain > MAX_DELTA_TIME) remain = 0f
-		for (p in touched) inputCaches.getOrPut(p) { value(p) }
-		val h = fps?.takeIf { it > 0f }?.let { 1f / it } ?: dt
-		val caches = HashMap<String, Float>()
-		while (remain >= h) {
-			for (s in strands) s.current.copyInto(s.previous)
-			// Inputs at this step's time, interpolated from the previous step's toward this frame's.
-			val w = h / remain
-			for (p in touched) {
-				val v = inputCaches.getValue(p) * (1f - w) + value(p) * w
-				caches[p] = v
-				inputCaches[p] = v
+		val nParams = paramNames.size
+		for (p in 0 until nParams) {
+			if (!inputCacheValid[p]) {
+				inputCacheArr[p] = inputArr[p]
+				inputCacheValid[p] = true
 			}
-			// A group's outputs land in the caches, where a later group reads them in the same step.
-			for (s in strands) {
-				advance(s, caches, h)
-				s.setting.outputs.forEachIndexed { k, o ->
-					if (o.vertex !in 1 until s.size) return@forEachIndexed
-					val raw = output(s, o)
+		}
+		val h = fps?.takeIf { it > 0f }?.let { 1f / it } ?: dt
+		while (remain >= h) {
+			for (sIdx in strands.indices) {
+				val s = strands[sIdx]
+				s.current.copyInto(s.previous)
+			}
+			val w = h / remain
+			val oneMinusW = 1f - w
+			for (p in 0 until nParams) {
+				val v = inputCacheArr[p] * oneMinusW + inputArr[p] * w
+				stepCacheArr[p] = v
+				inputCacheArr[p] = v
+			}
+			for (sIdx in strands.indices) {
+				val s = strands[sIdx]
+				advanceCompiled(s, compiledInputs[sIdx], stepCacheArr, h)
+				val outs = compiledOutputs[sIdx]
+				val slots = compiledOutputSlot[sIdx]
+				for (i in outs.indices) {
+					val co = outs[i]
+					val k = slots[i]
+					val raw = output(s, co.output)
 					s.current[k] = raw
 					if (raw > s.highest[k]) s.highest[k] = raw
 					if (raw < s.lowest[k]) s.lowest[k] = raw
-					caches[o.parameter]?.let { caches[o.parameter] = blend(it, raw, o) }
+					val pIdx = co.paramIdx
+					stepCacheArr[pIdx] = blendCompiled(stepCacheArr[pIdx], raw, co)
 				}
 			}
 			remain -= h
 		}
-		// Between steps the outputs interpolate; with no Fps that is always the step before.
 		val alpha = remain / h
-		val out = HashMap<String, Float>()
-		for (s in strands) s.setting.outputs.forEachIndexed { k, o ->
-			if (o.vertex !in 1 until s.size || o.parameter !in ranges) return@forEachIndexed
-			out[o.parameter] = blend(out[o.parameter] ?: value(o.parameter), s.previous[k] * (1f - alpha) + s.current[k] * alpha, o)
+		val oneMinusAlpha = 1f - alpha
+		for (sIdx in strands.indices) {
+			val s = strands[sIdx]
+			val outs = compiledOutputs[sIdx]
+			val slots = compiledOutputSlot[sIdx]
+			for (i in outs.indices) {
+				val co = outs[i]
+				val k = slots[i]
+				val pIdx = co.paramIdx
+				val baseVal = if (outWritten[pIdx]) outArr[pIdx] else inputArr[pIdx]
+				outArr[pIdx] = blendCompiled(baseVal, s.previous[k] * oneMinusAlpha + s.current[k] * alpha, co)
+				outWritten[pIdx] = true
+			}
 		}
-		return out
 	}
+
+	/** Zero-allocation physics integration writing driven parameter outputs directly into [out]. */
+	fun stepInto(values: Map<String, Float>, dt: Float, out: MutableMap<String, Float>) {
+		out.clear()
+		if (dt <= 0f || strands.isEmpty()) return
+		val nParams = paramNames.size
+		val inBuf = if (stepInputScratch.size == nParams) stepInputScratch else FloatArray(nParams).also { stepInputScratch = it }
+		for (p in 0 until nParams) {
+			inBuf[p] = values[paramNames[p]] ?: paramRanges[p].default
+		}
+		stepIntoArray(inBuf, dt, outArr, outWritten)
+		for (p in 0 until nParams) {
+			if (outWritten[p]) out[paramNames[p]] = outArr[p]
+		}
+	}
+
+	private var stepInputScratch = FloatArray(0)
 
 	/** Runs the strands toward rest under [values]. */
 	fun settle(values: Map<String, Float>, seconds: Float = 2f, progress: (Float) -> Unit = {}, cancelled: () -> Boolean = { false }): Map<String, Float> {
@@ -168,20 +261,19 @@ class PhysicsEngine(settings: List<RigPhysicsEdit>, ranges: Map<String, Range>, 
 		return out
 	}
 
-	private fun advance(strand: Strand, caches: Map<String, Float>, dt: Float) {
-		val setting = strand.setting
-		val n = setting.normalization
+	private fun advanceCompiled(strand: Strand, inputs: Array<CompiledInput>, caches: FloatArray, dt: Float) {
+		val n = strand.setting.normalization
 		var tx = 0f
 		var ty = 0f
 		var angle = 0f
-		for (input in setting.inputs) {
-			val range = ranges[input.parameter] ?: continue
-			val value = caches[input.parameter] ?: range.default
-			val weight = input.weight / MAXIMUM_WEIGHT
+		for (i in inputs.indices) {
+			val input = inputs[i]
+			val range = paramRanges[input.paramIdx]
+			val value = caches[input.paramIdx]
 			when (input.type) {
-				PhysicsSourceType.X -> tx += normalize(value, range, n.positionMin, n.positionMax, n.positionDefault, input.reflect) * weight
-				PhysicsSourceType.Y -> ty += normalize(value, range, n.positionMin, n.positionMax, n.positionDefault, input.reflect) * weight
-				PhysicsSourceType.ANGLE -> angle += normalize(value, range, n.angleMin, n.angleMax, n.angleDefault, input.reflect) * weight
+				PhysicsSourceType.X -> tx += normalize(value, range, n.positionMin, n.positionMax, n.positionDefault, input.reflect) * input.weight
+				PhysicsSourceType.Y -> ty += normalize(value, range, n.positionMin, n.positionMax, n.positionDefault, input.reflect) * input.weight
+				PhysicsSourceType.ANGLE -> angle += normalize(value, range, n.angleMin, n.angleMax, n.angleDefault, input.reflect) * input.weight
 			}
 		}
 		val radian = degreesToRadian(-angle)
@@ -189,6 +281,11 @@ class PhysicsEngine(settings: List<RigPhysicsEdit>, ranges: Map<String, Range>, 
 		tx = tx * cos(radian) - ty * sin(radian)
 		ty = tx * sin(radian) + ty * cos(radian)
 		updateParticles(strand, tx, ty, angle, MOVEMENT_THRESHOLD * n.positionMax, dt)
+	}
+
+	private fun blendCompiled(current: Float, raw: Float, co: CompiledOutput): Float {
+		val value = (raw * co.scale).coerceIn(co.min, co.max)
+		return if (co.weight >= 1f) value else current * (1f - co.weight) + value * co.weight
 	}
 
 	private fun updateParticles(s: Strand, tx: Float, ty: Float, totalAngle: Float, threshold: Float, dt: Float) {
