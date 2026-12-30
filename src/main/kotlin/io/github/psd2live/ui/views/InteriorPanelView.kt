@@ -223,20 +223,22 @@ private fun InteriorBody(
 				}
 			}
 			try {
-				publishTrialValues()
-				var lastPublishedVersion = vm.interior.trialVersion
-				var last = 0L
-				while (true) {
-					val now = windowGpu.awaitFrame()
-					val dt = if (last == 0L) 0f else (now - last) / 1_000_000_000f
-					last = now
-					if (dt > 0f) {
-						vm.interior.stepTrial(dt)
-					}
-					val version = vm.interior.trialVersion
-					if (version != lastPublishedVersion) {
-						lastPublishedVersion = version
-						publishTrialValues()
+				kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+					publishTrialValues()
+					var lastPublishedVersion = vm.interior.trialVersion
+					var last = 0L
+					while (true) {
+						val now = windowGpu.awaitFrame()
+						val dt = if (last == 0L) 0f else (now - last) / 1_000_000_000f
+						last = now
+						if (dt > 0f) {
+							vm.interior.stepTrial(dt)
+						}
+						val version = vm.interior.trialVersion
+						if (version != lastPublishedVersion) {
+							lastPublishedVersion = version
+							publishTrialValues()
+						}
 					}
 				}
 			} finally {

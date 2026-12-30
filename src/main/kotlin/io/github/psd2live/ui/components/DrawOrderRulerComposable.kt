@@ -48,6 +48,7 @@ import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
+import io.github.psd2live.ui.theme.ToolColors
 import io.github.psd2live.ui.tutorial.TutorialTargetId
 import io.github.psd2live.ui.tutorial.tutorialTarget
 import io.github.psd2live.ui.views.LiveCompositedHole
@@ -128,6 +129,67 @@ private class DrawOrderRulerSkiaResources : AutoCloseable {
 	val fillPaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.FILL }
 	val strokePaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.STROKE }
 	val arrowBuilder = SkiaPathBuilder()
+	private var paintedAny = false
+	private var paintedCenterBits = Int.MIN_VALUE
+	private var paintedSpanBits = Int.MIN_VALUE
+	private var paintedEntries: List<DrawOrderBaseEntry>? = null
+	private var paintedSelected: DrawOrderBaseEntry? = null
+	private var paintedDragging = false
+	private var paintedDragTargetId: String? = null
+	private var paintedDragOrderBits = Int.MIN_VALUE
+	private var paintedColors: ToolColors? = null
+	private var paintedDensityBits = Int.MIN_VALUE
+	private var paintedFontScaleBits = Int.MIN_VALUE
+
+	fun isLayerStale(
+		center: Float,
+		span: Float,
+		entries: List<DrawOrderBaseEntry>,
+		selected: DrawOrderBaseEntry?,
+		dragging: Boolean,
+		dragTargetId: String?,
+		dragOrder: Float,
+		colors: ToolColors,
+		density: Float,
+		fontScale: Float,
+	): Boolean {
+		if (!paintedAny) return true
+		return center.toRawBits() != paintedCenterBits ||
+			span.toRawBits() != paintedSpanBits ||
+			entries !== paintedEntries ||
+			selected !== paintedSelected ||
+			dragging != paintedDragging ||
+			dragTargetId != paintedDragTargetId ||
+			dragOrder.toRawBits() != paintedDragOrderBits ||
+			colors != paintedColors ||
+			density.toRawBits() != paintedDensityBits ||
+			fontScale.toRawBits() != paintedFontScaleBits
+	}
+
+	fun markPainted(
+		center: Float,
+		span: Float,
+		entries: List<DrawOrderBaseEntry>,
+		selected: DrawOrderBaseEntry?,
+		dragging: Boolean,
+		dragTargetId: String?,
+		dragOrder: Float,
+		colors: ToolColors,
+		density: Float,
+		fontScale: Float,
+	) {
+		paintedAny = true
+		paintedCenterBits = center.toRawBits()
+		paintedSpanBits = span.toRawBits()
+		paintedEntries = entries
+		paintedSelected = selected
+		paintedDragging = dragging
+		paintedDragTargetId = dragTargetId
+		paintedDragOrderBits = dragOrder.toRawBits()
+		paintedColors = colors
+		paintedDensityBits = density.toRawBits()
+		paintedFontScaleBits = fontScale.toRawBits()
+	}
 
 	override fun close() {
 		staticCache.close()
@@ -467,13 +529,26 @@ fun DrawOrderRuler(
 		fillBg: Boolean,
 	) {
 		if (w <= 0f || h <= 0f) return
+		val center = live.viewCenter
+		val span = live.viewSpan
+		val list = baseEntriesNow
+		val sel = selectedBaseNow
+		resources.markPainted(
+			center = center,
+			span = span,
+			entries = list,
+			selected = sel,
+			dragging = live.isLeftDragging,
+			dragTargetId = live.activeDragTargetId,
+			dragOrder = live.activeDragOrder,
+			colors = colors,
+			density = d,
+			fontScale = fs,
+		)
 		if (fillBg) {
 			resources.bgPaint.color = rulerBgArgb
 			canvas.drawRect(SkiaRect.makeWH(w, h), resources.bgPaint)
 		}
-		val center = live.viewCenter
-		val span = live.viewSpan
-		val list = baseEntriesNow
 		val staticKey = DrawOrderStaticKey(
 			viewCenterBits = center.toRawBits(),
 			viewSpanBits = span.toRawBits(),
@@ -487,7 +562,7 @@ fun DrawOrderRuler(
 			drawRulerStaticLayer(center, span, list)
 		}
 
-		val sel = selectedBaseNow ?: return
+		if (sel == null) return
 		val selOrder = if (live.isLeftDragging && live.activeDragTargetId == sel.layerId && live.activeDragOrder.isFinite()) {
 			live.activeDragOrder
 		} else {
@@ -751,6 +826,21 @@ fun DrawOrderRuler(
 			gpu = windowGpu,
 			viewId = holeViewId,
 			enabled = composited,
+			layer = holeViewId,
+			stale = {
+				resources.isLayerStale(
+					center = live.viewCenter,
+					span = live.viewSpan,
+					entries = baseEntriesNow,
+					selected = selectedBaseNow,
+					dragging = live.isLeftDragging,
+					dragTargetId = live.activeDragTargetId,
+					dragOrder = live.activeDragOrder,
+					colors = colors,
+					density = localDensity.density,
+					fontScale = localDensity.fontScale,
+				)
+			},
 			closeables = resources,
 			onFallbackDraw = {
 				@Suppress("UNUSED_EXPRESSION")

@@ -119,6 +119,9 @@ internal fun LiveCompositedHole(
 	order: Int = 0,
 	clear: Boolean = true,
 	abovePicture: Boolean = false,
+	layer: String? = null,
+	stale: (() -> Boolean)? = null,
+	skipClipWhenUnclipped: Boolean = false,
 	closeables: AutoCloseable? = null,
 	onFallbackDraw: DrawScope.() -> Unit,
 	onSkiaDraw: (canvas: Canvas, width: Float, height: Float, density: Float, fontScale: Float) -> Unit,
@@ -126,8 +129,9 @@ internal fun LiveCompositedHole(
 	val fallbackState = rememberUpdatedState(onFallbackDraw)
 	val skiaDrawState = rememberUpdatedState(onSkiaDraw)
 	val enabledState = rememberUpdatedState(enabled)
-	val holder = remember(gpu, viewId, order, clear, abovePicture) {
-		LiveHoleHolder(gpu, viewId, order, clear, abovePicture, enabledState, fallbackState, skiaDrawState)
+	val staleState = rememberUpdatedState(stale)
+	val holder = remember(gpu, viewId, order, clear, abovePicture, layer, skipClipWhenUnclipped) {
+		LiveHoleHolder(gpu, viewId, order, clear, abovePicture, enabledState, fallbackState, skiaDrawState, layer, staleState, skipClipWhenUnclipped)
 	}
 	DisposableEffect(closeables) {
 		onDispose { runCatching { closeables?.close() } }
@@ -152,7 +156,20 @@ internal class LiveHoleHolder(
 	private val enabled: androidx.compose.runtime.State<Boolean>,
 	private val onFallbackDraw: androidx.compose.runtime.State<DrawScope.() -> Unit>,
 	private val onSkiaDraw: androidx.compose.runtime.State<(Canvas, Float, Float, Float, Float) -> Unit>,
+	private val layer: String? = null,
+	private val staleCheck: androidx.compose.runtime.State<(() -> Boolean)?>? = null,
+	private val skipClipWhenUnclipped: Boolean = false,
 ) {
+	private val staleCallback: () -> Boolean = { staleCheck?.value?.invoke() ?: true }
+	private var lastClipEnabled: Boolean = true
+
+	private fun computeNeedsClip(): Boolean {
+		if (!skipClipWhenUnclipped) return true
+		return abs(clipLeft - unclippedX) > 0.5f ||
+			abs(clipTop - unclippedY) > 0.5f ||
+			abs(clipWidth - fullWidth) > 0.5f ||
+			abs(clipHeight - fullHeight) > 0.5f
+	}
 	private var disposed = false
 	private var drawTrigger by mutableIntStateOf(0)
 	private var needsDrawSync = true
@@ -220,6 +237,7 @@ internal class LiveHoleHolder(
 			fullHeight = nodeHeight
 			val validBounds = clipWidth > 0.5f && clipHeight > 0.5f && fullWidth > 0.5f && fullHeight > 0.5f
 			if (shown) {
+				val needsClip = computeNeedsClip()
 				if (!validBounds) {
 					hide()
 					needsDrawSync = true
@@ -228,7 +246,8 @@ internal class LiveHoleHolder(
 				} else if (clipLeft != lastClipLeft ||
 					clipTop != lastClipTop ||
 					clipWidth != lastClipWidth ||
-					clipHeight != lastClipHeight
+					clipHeight != lastClipHeight ||
+					needsClip != lastClipEnabled
 				) {
 					lastUnclippedX = unclippedX
 					lastUnclippedY = unclippedY
@@ -236,14 +255,17 @@ internal class LiveHoleHolder(
 					lastClipTop = clipTop
 					lastClipWidth = clipWidth
 					lastClipHeight = clipHeight
+					lastClipEnabled = needsClip
 					val view = CompositedView(
 						left = clipLeft,
 						top = clipTop,
 						width = clipWidth,
 						height = clipHeight,
 						order = order,
-						layer = null,
+						layer = layer,
+						stale = staleCallback,
 						abovePicture = abovePicture,
+						clip = needsClip,
 						paint = paintCallback,
 					)
 					cachedView = view
@@ -349,11 +371,13 @@ internal class LiveHoleHolder(
 				lastDensity = density
 				lastFontScale = fontScale
 				needsDrawSync = false
+				val needsClip = computeNeedsClip()
 				val geomChanged = !shown ||
 					clipLeft != lastClipLeft ||
 					clipTop != lastClipTop ||
 					clipWidth != lastClipWidth ||
-					clipHeight != lastClipHeight
+					clipHeight != lastClipHeight ||
+					needsClip != lastClipEnabled
 				if (geomChanged) {
 					lastUnclippedX = unclippedX
 					lastUnclippedY = unclippedY
@@ -361,14 +385,17 @@ internal class LiveHoleHolder(
 					lastClipTop = clipTop
 					lastClipWidth = clipWidth
 					lastClipHeight = clipHeight
+					lastClipEnabled = needsClip
 					val view = CompositedView(
 						left = clipLeft,
 						top = clipTop,
 						width = clipWidth,
 						height = clipHeight,
 						order = order,
-						layer = null,
+						layer = layer,
+						stale = staleCallback,
 						abovePicture = abovePicture,
+						clip = needsClip,
 						paint = paintCallback,
 					)
 					cachedView = view

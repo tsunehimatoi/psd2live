@@ -409,9 +409,11 @@ internal fun GuideSpinner(
         val trackArgb = trackColor.toSkiaArgb()
         val arcArgb = color.toSkiaArgb()
         LaunchedEffect(windowGpu) {
-            while (true) {
-                windowGpu.awaitFrame()
-                windowGpu.requestRedraw()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                while (true) {
+                    windowGpu.awaitFrame()
+                    windowGpu.requestRedraw()
+                }
             }
         }
         LiveCompositedHole(

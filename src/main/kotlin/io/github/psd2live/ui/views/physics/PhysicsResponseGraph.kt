@@ -89,6 +89,8 @@ private class ResponseGraphSkiaResources : AutoCloseable {
 	private var cachedVersion = -1L
 	private var cachedW = -1f
 	private var cachedH = -1f
+	var paintedVersion = Long.MIN_VALUE
+	var paintedThemeArgb = 0
 	private var cachedDragPath: SkiaPath? = null
 	private val cachedOutputPaths = ArrayList<Pair<Int, SkiaPath>>(4)
 
@@ -152,6 +154,8 @@ private class ResponseSummarySkiaResources : AutoCloseable {
 	private var lastVersion = -1L
 	private var lastText: String? = null
 	private var lastMaxWidth = -1f
+	var paintedVersion = Long.MIN_VALUE
+	var paintedThemeArgb = 0
 
 	fun ensureFont(sizePx: Float): Pair<SkiaFont, Float> {
 		val existing = font
@@ -294,6 +298,8 @@ internal fun ResponseGraph(
 			val textMutedArgb = colors.textMuted.toSkiaArgb()
 
 			fun paintGraph(canvas: SkiaCanvas, w: Float, h: Float, fillBg: Boolean) {
+				graphResources.paintedVersion = holder.version
+				graphResources.paintedThemeArgb = inputBgArgb
 				if (fillBg) {
 					graphResources.bgPaint.color = inputBgArgb
 					canvas.drawRect(SkiaRect.makeWH(w, h), graphResources.bgPaint)
@@ -356,6 +362,11 @@ internal fun ResponseGraph(
 					gpu = windowGpu,
 					viewId = graphViewId,
 					enabled = true,
+					layer = graphViewId,
+					stale = {
+						graphResources.paintedVersion != holder.version ||
+							graphResources.paintedThemeArgb != inputBgArgb
+					},
 					closeables = graphResources,
 					onFallbackDraw = {
 						drawIntoCanvas { canvas ->
@@ -379,6 +390,11 @@ internal fun ResponseGraph(
 						gpu = windowGpu,
 						viewId = lineViewId,
 						enabled = true,
+						layer = lineViewId,
+						stale = {
+							lineResources.paintedVersion != holder.version ||
+								lineResources.paintedThemeArgb != panelBgArgb
+						},
 						closeables = lineResources,
 						onFallbackDraw = {
 							drawIntoCanvas { canvas ->
@@ -401,6 +417,8 @@ internal fun ResponseGraph(
 							}
 						},
 						onSkiaDraw = { canvas, w, h, d, fs ->
+							lineResources.paintedVersion = holder.version
+							lineResources.paintedThemeArgb = panelBgArgb
 							lineResources.bgPaint.color = panelBgArgb
 							canvas.drawRect(SkiaRect.makeWH(w, h), lineResources.bgPaint)
 							val snap = holder.snapshot ?: return@LiveCompositedHole

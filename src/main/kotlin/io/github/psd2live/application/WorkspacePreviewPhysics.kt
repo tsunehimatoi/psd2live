@@ -154,6 +154,7 @@ internal class WorkspacePreviewPhysics {
         var writtenCount = 0
         var moved = false
         var exactSame = released.isEmpty() && cachedOutMap.isNotEmpty()
+        val hasLocked = locked.isNotEmpty()
         for (i in 0 until n) {
             if (!outWritten[i]) {
                 if (lastValid[i]) {
@@ -162,8 +163,7 @@ internal class WorkspacePreviewPhysics {
                 }
                 continue
             }
-            val pid = ids[i]
-            if (pid in locked) {
+            if (hasLocked && ids[i] in locked) {
                 if (lastValid[i]) {
                     lastValid[i] = false
                     exactSame = false

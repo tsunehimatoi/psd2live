@@ -210,12 +210,14 @@ private fun ControllerRecorderDialog(
 		live.recordingActive = true
 		live.notifyChanged(windowGpu, compositedPad)
 		try {
-			while (recording === rec) {
-				val now = ((System.nanoTime() - recordingStartNanos) / 1_000_000_000.0).toFloat()
-				live.elapsedSeconds = now.coerceAtMost(rec.maxDuration)
-				live.notifyChanged(windowGpu, compositedPad)
-				if (now >= rec.maxDuration) break
-				if (compositedPad && windowGpu != null) windowGpu.awaitFrame() else delay(16L)
+			kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+				while (recording === rec) {
+					val now = ((System.nanoTime() - recordingStartNanos) / 1_000_000_000.0).toFloat()
+					live.elapsedSeconds = now.coerceAtMost(rec.maxDuration)
+					live.notifyChanged(windowGpu, compositedPad)
+					if (now >= rec.maxDuration) break
+					if (compositedPad && windowGpu != null) windowGpu.awaitFrame() else delay(16L)
+				}
 			}
 		} finally {
 			live.recordingActive = false

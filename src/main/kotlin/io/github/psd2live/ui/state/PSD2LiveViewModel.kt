@@ -2807,10 +2807,7 @@ class PSD2LiveViewModel : AutoCloseable {
 
 	internal fun acceptSdkFrame(frame: PreviewFrame, nowNanos: Long = System.nanoTime()) {
 		val current = state.value
-		val canvas = current.activeWorkspace.canvases.firstOrNull {
-			it.mode == CanvasMode.PREVIEW &&
-			"${current.projectOpenGeneration}/${current.activeWorkspace.id}/${it.id}/PREVIEW" == frame.viewId
-		}
+		val canvas = if (frame.viewId.isNotEmpty()) findPreviewCanvasByViewId(current, frame.viewId) else null
 		if (frame.viewId.isNotEmpty() && (canvas == null || !renderCoordinator.contains(frame.viewId))) return
 		val animationEnabled = canvas?.presentation?.animationEnabled ?: current.animationEnabled
 		if (!current.previewLive || frame.animationEnabled != (animationEnabled && !current.meshOnly)) return
@@ -6933,6 +6930,28 @@ class PSD2LiveViewModel : AutoCloseable {
 		}
 	}
 
+	private var lastMergeBaseKeys: Array<ParameterId>? = null
+	private var lastMergeOverlayKeys: Array<ParameterId>? = null
+	private var lastMergeSlots: IntArray = IntArray(0)
+
+	private fun mergeClampedCached(
+		base: io.github.psd2live.rig.model.ParameterFloatMap,
+		overlay: io.github.psd2live.rig.model.ParameterFloatMap,
+		parameters: List<io.github.psd2live.rig.model.Parameter>,
+	): io.github.psd2live.rig.model.ParameterFloatMap? {
+		val slots = if (lastMergeBaseKeys === base.keyArray && lastMergeOverlayKeys === overlay.keyArray) {
+			lastMergeSlots
+		} else {
+			val ovKeys = overlay.keyArray
+			IntArray(ovKeys.size) { i -> base.indexOfRaw(ovKeys[i].raw) }.also {
+				lastMergeBaseKeys = base.keyArray
+				lastMergeOverlayKeys = ovKeys
+				lastMergeSlots = it
+			}
+		}
+		return io.github.psd2live.rig.model.ParameterFloatMap.mergeClampedWithSlots(base, overlay, slots, parameters)
+	}
+
 	private fun advanceMotionFrame() {
 		val now = System.nanoTime()
 		val dt = ((now - lastTick) / 1_000_000_000.0).coerceIn(0.001, 0.08).toFloat()
@@ -6981,7 +7000,7 @@ class PSD2LiveViewModel : AutoCloseable {
 						val fastMerged = if (boundedInputs is io.github.psd2live.rig.model.ParameterFloatMap &&
 							physicsOut is io.github.psd2live.rig.model.ParameterFloatMap
 						) {
-							io.github.psd2live.rig.model.ParameterFloatMap.mergeClamped(boundedInputs, physicsOut, parameters)
+							mergeClampedCached(boundedInputs, physicsOut, parameters)
 						} else null
 						fastMerged ?: run {
 							val merged = HashMap<ParameterId, Float>((boundedInputs.size + physicsOut.size) * 2)

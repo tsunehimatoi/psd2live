@@ -276,6 +276,9 @@ object SkiaGpu {
 
 	/** True when any open GPU window currently composites via [WindowCompositor]. */
 	fun hasActiveCompositor(): Boolean {
+		currentRenderWindow?.let { active ->
+			if (active.composited.value) return true
+		}
 		val gpus = activeGpus
 		for (i in gpus.indices) {
 			if (gpus[i].valid() && gpus[i].isDisplayable && gpus[i].composited.value) return true
@@ -451,6 +454,8 @@ class WindowGpu internal constructor(
 	val compositorFrames: Pair<Long, Long> get() = composedFrames.get() to pictureFrames.get()
 	internal val composedFrames = java.util.concurrent.atomic.AtomicLong()
 	internal val pictureFrames = java.util.concurrent.atomic.AtomicLong()
+	/** Current window's Skia DirectContext during `WindowCompositor.render`; null outside render turns. */
+	@Volatile internal var activeSkiaContext: DirectContext? = null
 
 	internal val contentScale: Float get() = runCatching { layer.contentScale }.getOrDefault(1f)
 	internal val isDisplayable: Boolean get() = runCatching { layer.isDisplayable }.getOrDefault(false)
@@ -1031,8 +1036,13 @@ class WindowGpu internal constructor(
 						}
 						if (current) directContext()?.let(cacheBudget::apply)
 						val skia = if (GraphicsSettings.compositing && current) directContext() else null
-						val composited = skia != null && runCatching { composer.render(canvas, width, height, nanoTime, skia) }
-							.onFailure { presentation.end(false); System.err.println("Window compositor failed: $it") }.getOrDefault(false)
+						activeSkiaContext = skia
+						val composited = try {
+							skia != null && runCatching { composer.render(canvas, width, height, nanoTime, skia) }
+								.onFailure { presentation.end(false); System.err.println("Window compositor failed: $it") }.getOrDefault(false)
+						} finally {
+							activeSkiaContext = null
+						}
 						if (!composited && !multisampled.render(canvas, width, height) { inner.onRender(it, width, height, nanoTime) })
 							inner.onRender(canvas, width, height, nanoTime)
 						if (composited != _composited.value) {

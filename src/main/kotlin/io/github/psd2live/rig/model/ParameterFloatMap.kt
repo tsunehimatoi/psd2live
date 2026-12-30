@@ -93,5 +93,28 @@ class ParameterFloatMap(
 			}
 			return ParameterFloatMap(base.keyArray, merged, base.indexByRaw)
 		}
+
+		/**
+		 * Zero-HashMap merge of [overlay] onto [base] using pre-resolved [overlayToBaseSlots].
+		 * Returns `null` if any slot is negative or sizes mismatch so the caller can fall back cleanly.
+		 */
+		fun mergeClampedWithSlots(
+			base: ParameterFloatMap,
+			overlay: ParameterFloatMap,
+			overlayToBaseSlots: IntArray,
+			parameters: List<Parameter>,
+		): ParameterFloatMap? {
+			if (base.size != parameters.size || overlayToBaseSlots.size != overlay.size) return null
+			val merged = base.valuesArray.copyOf()
+			val ovVals = overlay.valuesArray
+			for (i in overlayToBaseSlots.indices) {
+				val slot = overlayToBaseSlots[i]
+				if (slot < 0) return null
+				val v = ovVals[i]
+				val p = parameters[slot]
+				merged[slot] = if (v.isFinite()) v.coerceIn(p.min, p.max) else p.default
+			}
+			return ParameterFloatMap(base.keyArray, merged, base.indexByRaw)
+		}
 	}
 }

@@ -1,17 +1,35 @@
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.layout.LayoutCoordinates
+import io.github.psd2live.render.DeadContextRetainer
+import io.github.psd2live.render.WindowGpu
 import io.github.psd2live.rig.model.EPS_KEY
 import io.github.psd2live.ui.components.SliderKeyMark
 import io.github.psd2live.ui.components.SliderKeyShape
 import org.jetbrains.skia.Canvas as SkiaCanvas
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorSpace
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.DirectContext
+import org.jetbrains.skia.Image as SkiaImage
+import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Paint as SkiaPaint
 import org.jetbrains.skia.PaintMode as SkiaPaintMode
 import org.jetbrains.skia.PaintStrokeCap as SkiaPaintStrokeCap
 import org.jetbrains.skia.PathEffect as SkiaPathEffect
+import org.jetbrains.skia.PixelGeometry
 import org.jetbrains.skia.RRect as SkiaRRect
 import org.jetbrains.skia.Rect as SkiaRect
+import org.jetbrains.skia.Surface as SkiaSurface
+import org.jetbrains.skia.SurfaceProps
 import kotlin.math.abs
+import kotlin.math.ceil
+
+private fun mulArgbAlpha(argb: Int, factor: Float): Int {
+	if (factor >= 0.99f) return argb
+	val a = (((argb ushr 24) and 0xFF) * factor + 0.5f).toInt().coerceIn(0, 255)
+	return (a shl 24) or (argb and 0x00FFFFFF)
+}
 
 /**
  * Non-snapshot mutable holder for imperative [LayoutCoordinates] reads (context menus, drag press hit-testing).
@@ -70,6 +88,40 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 	val layerPaint = SkiaPaint()
 	private var placedStarts = FloatArray(8)
 	private var placedEnds = FloatArray(8)
+	private var staticBgImage: SkiaImage? = null
+	private var staticBgContext: DirectContext? = null
+	private var bgW = 0
+	private var bgH = 0
+	private var bgDensityBits = 0
+	private var bgFontScaleBits = 0
+	private var bgStartBits = 0
+	private var bgEndBits = 0
+	private var bgMarksRef: List<SliderKeyMark>? = null
+	private var bgMarkHiRef: BooleanArray? = null
+	private var bgPreparedRef: Array<PreparedTrackAxisMark>? = null
+	private var bgHoverBits = Int.MIN_VALUE
+	private var bgInsetBits = 0
+	private var bgKeyRBits = 0
+	private var bgThumbRBits = 0
+	private var bgHoleBgArgb = 0
+	private var bgAlphaBits = 0
+	private var bgTrackArgb = 0
+	private var bgKeyStrokeArgb = 0
+	private var bgPanelBgArgb = 0
+	private var bgAccentArgb = 0
+	private var bgAccentHaloArgb = 0
+	private var bgTextMutedArgb = 0
+
+	private fun releaseStaticBg(currentContext: DirectContext?) {
+		val img = staticBgImage ?: return
+		if (currentContext != null && staticBgContext === currentContext) {
+			runCatching { img.close() }
+		} else {
+			DeadContextRetainer.retain(img)
+		}
+		staticBgImage = null
+		staticBgContext = null
+	}
 
 	private fun ensureSpanCapacity(required: Int) {
 		if (placedStarts.size < required) {
@@ -79,20 +131,15 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 		}
 	}
 
-	fun drawTrack(
+	private fun drawStaticTrackBackdrop(
 		canvas: SkiaCanvas,
 		width: Float,
 		height: Float,
 		density: Float,
 		fontScale: Float,
 		valueStart: Float,
-		valueEnd: Float,
 		span: Float,
-		currentValue: Float,
-		enabled: Boolean,
-		thumbShape: SliderKeyShape,
 		marks: List<SliderKeyMark>,
-		markValues: FloatArray,
 		markHighlighted: BooleanArray,
 		preparedMarks: Array<PreparedTrackAxisMark>,
 		hoverKey: Float?,
@@ -101,7 +148,7 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 		thumbRadiusDpValue: Float,
 		fillBg: Boolean,
 		holeBgArgb: Int,
-		applyAlphaLayer: Boolean,
+		needAlphaLayer: Boolean,
 		drawAlpha: Float,
 		trackColorArgb: Int,
 		keyStrokeArgb: Int,
@@ -109,14 +156,11 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 		accentArgb: Int,
 		accentHaloArgb: Int,
 		textMutedArgb: Int,
-		disabledArgb: Int,
 	) {
-		if (width <= 0f || height <= 0f) return
 		if (fillBg) {
 			bgPaint.color = holeBgArgb
 			canvas.drawRect(SkiaRect.makeWH(width, height), bgPaint)
 		}
-		val needAlphaLayer = applyAlphaLayer && drawAlpha < 0.99f
 		if (needAlphaLayer) {
 			layerPaint.alpha = (drawAlpha * 255f + 0.5f).toInt().coerceIn(0, 255)
 			canvas.saveLayer(0f, 0f, width, height, layerPaint)
@@ -136,8 +180,6 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 
 			strokePaint.strokeCap = SkiaPaintStrokeCap.BUTT
 			strokePaint.strokeWidth = 1.15f * density
-			// Draw unbound hollow marks first, then bound highlighted marks on top so a newly added
-			// keyform near an unbound parameter stop is never visually occluded by the hollow dot.
 			for (drawHighlightedPass in 0..1) {
 				val wantHighlighted = drawHighlightedPass == 1
 				for (idx in marks.indices) {
@@ -216,45 +258,276 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 					placedCount++
 				}
 			}
-
-			val v = currentValue.coerceIn(valueStart, valueEnd)
-			val thumbX = xOf(v)
-			var onKey = false
-			for (i in markValues.indices) {
-				if (abs(markValues[i] - v) < EPS_KEY) {
-					onKey = true
-					break
-				}
-			}
-			if (!enabled) {
-				fillPaint.color = disabledArgb
-				canvas.drawCircle(thumbX, cy, thumbR, fillPaint)
-			} else {
-				fillPaint.color = accentArgb
-				when (thumbShape) {
-					SliderKeyShape.Circle -> {
-						canvas.drawCircle(thumbX, cy, thumbR, fillPaint)
-						if (onKey) {
-							canvas.drawCircle(thumbX, cy, thumbR * 0.42f, whitePaint)
-						}
-					}
-					SliderKeyShape.Square -> {
-						val cr = thumbR * 0.25f
-						canvas.drawRRect(SkiaRRect.makeXYWH(thumbX - thumbR, cy - thumbR, thumbR * 2f, thumbR * 2f, cr), fillPaint)
-						if (onKey) {
-							val innerR = thumbR * 0.42f
-							val icr = innerR * 0.25f
-							canvas.drawRRect(SkiaRRect.makeXYWH(thumbX - innerR, cy - innerR, innerR * 2f, innerR * 2f, icr), whitePaint)
-						}
-					}
-				}
-			}
 		} finally {
 			if (needAlphaLayer) canvas.restore()
 		}
 	}
 
+	private fun drawTrackThumb(
+		canvas: SkiaCanvas,
+		width: Float,
+		height: Float,
+		density: Float,
+		valueStart: Float,
+		valueEnd: Float,
+		span: Float,
+		currentValue: Float,
+		enabled: Boolean,
+		thumbShape: SliderKeyShape,
+		markValues: FloatArray,
+		insetDpValue: Float,
+		thumbRadiusDpValue: Float,
+		accentArgb: Int,
+		disabledArgb: Int,
+		alphaFactor: Float,
+	) {
+		val inset = insetDpValue * density
+		val thumbR = thumbRadiusDpValue * density
+		val cy = height - thumbR - density
+		val usable = (width - 2f * inset).coerceAtLeast(1f)
+		val v = currentValue.coerceIn(valueStart, valueEnd)
+		val thumbX = inset + ((v - valueStart) / span).coerceIn(0f, 1f) * usable
+		var onKey = false
+		for (i in markValues.indices) {
+			if (abs(markValues[i] - v) < EPS_KEY) {
+				onKey = true
+				break
+			}
+		}
+		if (!enabled) {
+			fillPaint.color = mulArgbAlpha(disabledArgb, alphaFactor)
+			canvas.drawCircle(thumbX, cy, thumbR, fillPaint)
+		} else {
+			fillPaint.color = mulArgbAlpha(accentArgb, alphaFactor)
+			val innerColor = mulArgbAlpha(0xFFFFFFFF.toInt(), alphaFactor)
+			when (thumbShape) {
+				SliderKeyShape.Circle -> {
+					canvas.drawCircle(thumbX, cy, thumbR, fillPaint)
+					if (onKey) {
+						whitePaint.color = innerColor
+						canvas.drawCircle(thumbX, cy, thumbR * 0.42f, whitePaint)
+					}
+				}
+				SliderKeyShape.Square -> {
+					val cr = thumbR * 0.25f
+					canvas.drawRRect(SkiaRRect.makeXYWH(thumbX - thumbR, cy - thumbR, thumbR * 2f, thumbR * 2f, cr), fillPaint)
+					if (onKey) {
+						val innerR = thumbR * 0.42f
+						val icr = innerR * 0.25f
+						whitePaint.color = innerColor
+						canvas.drawRRect(SkiaRRect.makeXYWH(thumbX - innerR, cy - innerR, innerR * 2f, innerR * 2f, icr), whitePaint)
+					}
+				}
+			}
+		}
+	}
+
+	fun drawTrack(
+		canvas: SkiaCanvas,
+		width: Float,
+		height: Float,
+		density: Float,
+		fontScale: Float,
+		valueStart: Float,
+		valueEnd: Float,
+		span: Float,
+		currentValue: Float,
+		enabled: Boolean,
+		thumbShape: SliderKeyShape,
+		marks: List<SliderKeyMark>,
+		markValues: FloatArray,
+		markHighlighted: BooleanArray,
+		preparedMarks: Array<PreparedTrackAxisMark>,
+		hoverKey: Float?,
+		insetDpValue: Float,
+		keyRadiusDpValue: Float,
+		thumbRadiusDpValue: Float,
+		fillBg: Boolean,
+		holeBgArgb: Int,
+		applyAlphaLayer: Boolean,
+		drawAlpha: Float,
+		trackColorArgb: Int,
+		keyStrokeArgb: Int,
+		panelBgArgb: Int,
+		accentArgb: Int,
+		accentHaloArgb: Int,
+		textMutedArgb: Int,
+		disabledArgb: Int,
+		gpu: WindowGpu? = null,
+	) {
+		if (width <= 0f || height <= 0f) return
+		val needAlphaLayer = applyAlphaLayer && drawAlpha < 0.99f
+		val skia = if (fillBg) gpu?.activeSkiaContext else null
+		if (skia != null) {
+			val wPx = ceil(width).toInt().coerceAtLeast(1)
+			val hPx = ceil(height).toInt().coerceAtLeast(1)
+			val dBits = density.toRawBits()
+			val fsBits = fontScale.toRawBits()
+			val sBits = valueStart.toRawBits()
+			val eBits = valueEnd.toRawBits()
+			val hBits = hoverKey?.toRawBits() ?: Int.MIN_VALUE
+			val inBits = insetDpValue.toRawBits()
+			val krBits = keyRadiusDpValue.toRawBits()
+			val trBits = thumbRadiusDpValue.toRawBits()
+			val aBits = if (needAlphaLayer) drawAlpha.toRawBits() else 1f.toRawBits()
+			var img = staticBgImage
+			val valid = img != null &&
+				staticBgContext === skia &&
+				bgW == wPx &&
+				bgH == hPx &&
+				bgDensityBits == dBits &&
+				bgFontScaleBits == fsBits &&
+				bgStartBits == sBits &&
+				bgEndBits == eBits &&
+				bgMarksRef === marks &&
+				bgMarkHiRef === markHighlighted &&
+				bgPreparedRef === preparedMarks &&
+				bgHoverBits == hBits &&
+				bgInsetBits == inBits &&
+				bgKeyRBits == krBits &&
+				bgThumbRBits == trBits &&
+				bgHoleBgArgb == holeBgArgb &&
+				bgAlphaBits == aBits &&
+				bgTrackArgb == trackColorArgb &&
+				bgKeyStrokeArgb == keyStrokeArgb &&
+				bgPanelBgArgb == panelBgArgb &&
+				bgAccentArgb == accentArgb &&
+				bgAccentHaloArgb == accentHaloArgb &&
+				bgTextMutedArgb == textMutedArgb
+			if (!valid) {
+				releaseStaticBg(skia)
+				val info = ImageInfo(wPx, hPx, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
+				val props = SurfaceProps(gpu?.pixelGeometry ?: PixelGeometry.UNKNOWN)
+				val surface = runCatching { SkiaSurface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull()
+				if (surface != null) {
+					try {
+						drawStaticTrackBackdrop(
+							canvas = surface.canvas,
+							width = width,
+							height = height,
+							density = density,
+							fontScale = fontScale,
+							valueStart = valueStart,
+							span = span,
+							marks = marks,
+							markHighlighted = markHighlighted,
+							preparedMarks = preparedMarks,
+							hoverKey = hoverKey,
+							insetDpValue = insetDpValue,
+							keyRadiusDpValue = keyRadiusDpValue,
+							thumbRadiusDpValue = thumbRadiusDpValue,
+							fillBg = true,
+							holeBgArgb = holeBgArgb,
+							needAlphaLayer = needAlphaLayer,
+							drawAlpha = drawAlpha,
+							trackColorArgb = trackColorArgb,
+							keyStrokeArgb = keyStrokeArgb,
+							panelBgArgb = panelBgArgb,
+							accentArgb = accentArgb,
+							accentHaloArgb = accentHaloArgb,
+							textMutedArgb = textMutedArgb,
+						)
+						img = surface.makeImageSnapshot()
+						staticBgImage = img
+						staticBgContext = skia
+						bgW = wPx
+						bgH = hPx
+						bgDensityBits = dBits
+						bgFontScaleBits = fsBits
+						bgStartBits = sBits
+						bgEndBits = eBits
+						bgMarksRef = marks
+						bgMarkHiRef = markHighlighted
+						bgPreparedRef = preparedMarks
+						bgHoverBits = hBits
+						bgInsetBits = inBits
+						bgKeyRBits = krBits
+						bgThumbRBits = trBits
+						bgHoleBgArgb = holeBgArgb
+						bgAlphaBits = aBits
+						bgTrackArgb = trackColorArgb
+						bgKeyStrokeArgb = keyStrokeArgb
+						bgPanelBgArgb = panelBgArgb
+						bgAccentArgb = accentArgb
+						bgAccentHaloArgb = accentHaloArgb
+						bgTextMutedArgb = textMutedArgb
+					} finally {
+						surface.close()
+					}
+				}
+			}
+			if (img != null) {
+				canvas.drawImage(img, 0f, 0f)
+				drawTrackThumb(
+					canvas = canvas,
+					width = width,
+					height = height,
+					density = density,
+					valueStart = valueStart,
+					valueEnd = valueEnd,
+					span = span,
+					currentValue = currentValue,
+					enabled = enabled,
+					thumbShape = thumbShape,
+					markValues = markValues,
+					insetDpValue = insetDpValue,
+					thumbRadiusDpValue = thumbRadiusDpValue,
+					accentArgb = accentArgb,
+					disabledArgb = disabledArgb,
+					alphaFactor = if (needAlphaLayer) drawAlpha else 1f,
+				)
+				return
+			}
+		}
+
+		drawStaticTrackBackdrop(
+			canvas = canvas,
+			width = width,
+			height = height,
+			density = density,
+			fontScale = fontScale,
+			valueStart = valueStart,
+			span = span,
+			marks = marks,
+			markHighlighted = markHighlighted,
+			preparedMarks = preparedMarks,
+			hoverKey = hoverKey,
+			insetDpValue = insetDpValue,
+			keyRadiusDpValue = keyRadiusDpValue,
+			thumbRadiusDpValue = thumbRadiusDpValue,
+			fillBg = fillBg,
+			holeBgArgb = holeBgArgb,
+			needAlphaLayer = needAlphaLayer,
+			drawAlpha = drawAlpha,
+			trackColorArgb = trackColorArgb,
+			keyStrokeArgb = keyStrokeArgb,
+			panelBgArgb = panelBgArgb,
+			accentArgb = accentArgb,
+			accentHaloArgb = accentHaloArgb,
+			textMutedArgb = textMutedArgb,
+		)
+		drawTrackThumb(
+			canvas = canvas,
+			width = width,
+			height = height,
+			density = density,
+			valueStart = valueStart,
+			valueEnd = valueEnd,
+			span = span,
+			currentValue = currentValue,
+			enabled = enabled,
+			thumbShape = thumbShape,
+			markValues = markValues,
+			insetDpValue = insetDpValue,
+			thumbRadiusDpValue = thumbRadiusDpValue,
+			accentArgb = accentArgb,
+			disabledArgb = disabledArgb,
+			alphaFactor = if (needAlphaLayer) drawAlpha else 1f,
+		)
+	}
+
 	override fun close() {
+		releaseStaticBg(staticBgContext)
 		bgPaint.close()
 		fillPaint.close()
 		strokePaint.close()
@@ -279,6 +552,53 @@ internal class DirectPadSkiaResources : AutoCloseable {
 	val layerPaint = SkiaPaint()
 	private var dashEffect: SkiaPathEffect? = null
 	private var dashDensity = -1f
+	private var staticBgImage: SkiaImage? = null
+	private var staticBgContext: DirectContext? = null
+	private var bgW = 0
+	private var bgH = 0
+	private var bgDensityBits = 0
+	private var bgFontScaleBits = 0
+	private var bgHMinBits = 0
+	private var bgHMaxBits = 0
+	private var bgVMinBits = 0
+	private var bgVMaxBits = 0
+	private var bgReverseY = false
+	private var bgXKeysRef: FloatArray? = null
+	private var bgYKeysRef: FloatArray? = null
+	private var bgXLabelsRef: Array<String>? = null
+	private var bgYLabelsRef: Array<String>? = null
+	private var bgXBlendRef: BooleanArray? = null
+	private var bgYBlendRef: BooleanArray? = null
+	private var bgXMatchRef: BooleanArray? = null
+	private var bgYMatchRef: BooleanArray? = null
+	private var bgHasHiX = false
+	private var bgHasHiY = false
+	private var bgNeutralXBits = Int.MIN_VALUE
+	private var bgNeutralYBits = Int.MIN_VALUE
+	private var bgHoveredPair: Pair<Float, Float>? = null
+	private var bgInsetHBits = 0
+	private var bgInsetVBits = 0
+	private var bgKeyRBits = 0
+	private var bgHoleBgArgb = 0
+	private var bgAlphaBits = 0
+	private var bgBorderArgb = 0
+	private var bgGridArgb = 0
+	private var bgKeyStrokeArgb = 0
+	private var bgPanelBgArgb = 0
+	private var bgAccentArgb = 0
+	private var bgAccentHaloArgb = 0
+	private var bgTextMutedArgb = 0
+
+	private fun releaseStaticBg(currentContext: DirectContext?) {
+		val img = staticBgImage ?: return
+		if (currentContext != null && staticBgContext === currentContext) {
+			runCatching { img.close() }
+		} else {
+			DeadContextRetainer.retain(img)
+		}
+		staticBgImage = null
+		staticBgContext = null
+	}
 
 	private fun prepareDashPaint(density: Float): SkiaPaint {
 		if (dashEffect == null || abs(density - dashDensity) > 0.01f) {
@@ -293,7 +613,7 @@ internal class DirectPadSkiaResources : AutoCloseable {
 		return dashPaint
 	}
 
-	fun drawPad(
+	private fun drawStaticPadBackdrop(
 		canvas: SkiaCanvas,
 		width: Float,
 		height: Float,
@@ -303,10 +623,6 @@ internal class DirectPadSkiaResources : AutoCloseable {
 		hMax: Float,
 		vMin: Float,
 		vMax: Float,
-		xVal: Float,
-		yVal: Float,
-		xLocked: Boolean,
-		yLocked: Boolean,
 		reverseY: Boolean,
 		xKeyArray: FloatArray,
 		yKeyArray: FloatArray,
@@ -324,10 +640,9 @@ internal class DirectPadSkiaResources : AutoCloseable {
 		insetHorizontalDpValue: Float,
 		insetVerticalDpValue: Float,
 		keyRadiusDpValue: Float,
-		thumbRadiusDpValue: Float,
 		fillBg: Boolean,
 		holeBgArgb: Int,
-		applyAlphaLayer: Boolean,
+		needAlphaLayer: Boolean,
 		drawAlpha: Float,
 		borderColorArgb: Int,
 		gridColorArgb: Int,
@@ -336,14 +651,11 @@ internal class DirectPadSkiaResources : AutoCloseable {
 		accentArgb: Int,
 		accentHaloArgb: Int,
 		textMutedArgb: Int,
-		disabledArgb: Int,
 	) {
-		if (width <= 0f || height <= 0f) return
 		if (fillBg) {
 			bgPaint.color = holeBgArgb
 			canvas.drawRect(SkiaRect.makeWH(width, height), bgPaint)
 		}
-		val needAlphaLayer = applyAlphaLayer && drawAlpha < 0.99f
 		if (needAlphaLayer) {
 			layerPaint.alpha = (drawAlpha * 255f + 0.5f).toInt().coerceIn(0, 255)
 			canvas.saveLayer(0f, 0f, width, height, layerPaint)
@@ -356,7 +668,6 @@ internal class DirectPadSkiaResources : AutoCloseable {
 			val spanX = (hMax - hMin).takeIf { it > 1e-4f } ?: 1f
 			val spanY = (vMax - vMin).takeIf { it > 1e-4f } ?: 1f
 			val keyR = keyRadiusDpValue * density
-			val thumbR = thumbRadiusDpValue * density
 
 			fun xPx(v: Float) = insetX + ((v - hMin) / spanX).coerceIn(0f, 1f) * padW
 			fun yPx(v: Float) = insetY + ((if (reverseY) v - vMin else vMax - v) / spanY).coerceIn(0f, 1f) * padH
@@ -452,37 +763,352 @@ internal class DirectPadSkiaResources : AutoCloseable {
 					}
 				}
 			}
-
-			val hx = xPx(xVal)
-			val hy = yPx(yVal)
-			var onKeyX = false
-			for (i in xKeyArray.indices) {
-				if (abs(xKeyArray[i] - xVal) < EPS_KEY) {
-					onKeyX = true
-					break
-				}
-			}
-			var onKeyY = false
-			if (onKeyX) {
-				for (j in yKeyArray.indices) {
-					if (abs(yKeyArray[j] - yVal) < EPS_KEY) {
-						onKeyY = true
-						break
-					}
-				}
-			}
-			val onKey = onKeyX && onKeyY
-			fillPaint.color = if (xLocked && yLocked) disabledArgb else accentArgb
-			canvas.drawCircle(hx, hy, thumbR, fillPaint)
-			if (onKey && (!xLocked || !yLocked)) {
-				canvas.drawCircle(hx, hy, thumbR * 0.42f, whitePaint)
-			}
 		} finally {
 			if (needAlphaLayer) canvas.restore()
 		}
 	}
 
+	private fun drawPadThumb(
+		canvas: SkiaCanvas,
+		width: Float,
+		height: Float,
+		density: Float,
+		hMin: Float,
+		hMax: Float,
+		vMin: Float,
+		vMax: Float,
+		xVal: Float,
+		yVal: Float,
+		xLocked: Boolean,
+		yLocked: Boolean,
+		reverseY: Boolean,
+		xKeyArray: FloatArray,
+		yKeyArray: FloatArray,
+		insetHorizontalDpValue: Float,
+		insetVerticalDpValue: Float,
+		thumbRadiusDpValue: Float,
+		accentArgb: Int,
+		disabledArgb: Int,
+		alphaFactor: Float,
+	) {
+		val insetX = insetHorizontalDpValue * density
+		val insetY = insetVerticalDpValue * density
+		val padW = (width - 2f * insetX).coerceAtLeast(1f)
+		val padH = (height - 2f * insetY).coerceAtLeast(1f)
+		val spanX = (hMax - hMin).takeIf { it > 1e-4f } ?: 1f
+		val spanY = (vMax - vMin).takeIf { it > 1e-4f } ?: 1f
+		val thumbR = thumbRadiusDpValue * density
+		val hx = insetX + ((xVal - hMin) / spanX).coerceIn(0f, 1f) * padW
+		val hy = insetY + ((if (reverseY) yVal - vMin else vMax - yVal) / spanY).coerceIn(0f, 1f) * padH
+		var onKeyX = false
+		for (i in xKeyArray.indices) {
+			if (abs(xKeyArray[i] - xVal) < EPS_KEY) {
+				onKeyX = true
+				break
+			}
+		}
+		var onKeyY = false
+		if (onKeyX) {
+			for (j in yKeyArray.indices) {
+				if (abs(yKeyArray[j] - yVal) < EPS_KEY) {
+					onKeyY = true
+					break
+				}
+			}
+		}
+		val onKey = onKeyX && onKeyY
+		fillPaint.color = mulArgbAlpha(if (xLocked && yLocked) disabledArgb else accentArgb, alphaFactor)
+		canvas.drawCircle(hx, hy, thumbR, fillPaint)
+		if (onKey && (!xLocked || !yLocked)) {
+			whitePaint.color = mulArgbAlpha(0xFFFFFFFF.toInt(), alphaFactor)
+			canvas.drawCircle(hx, hy, thumbR * 0.42f, whitePaint)
+		}
+	}
+
+	fun drawPad(
+		canvas: SkiaCanvas,
+		width: Float,
+		height: Float,
+		density: Float,
+		fontScale: Float,
+		hMin: Float,
+		hMax: Float,
+		vMin: Float,
+		vMax: Float,
+		xVal: Float,
+		yVal: Float,
+		xLocked: Boolean,
+		yLocked: Boolean,
+		reverseY: Boolean,
+		xKeyArray: FloatArray,
+		yKeyArray: FloatArray,
+		xLabelTexts: Array<String>,
+		yLabelTexts: Array<String>,
+		xKeyBlendFlags: BooleanArray,
+		yKeyBlendFlags: BooleanArray,
+		xKeyMatches: BooleanArray,
+		yKeyMatches: BooleanArray,
+		hasHiX: Boolean,
+		hasHiY: Boolean,
+		neutralX: Float?,
+		neutralY: Float?,
+		hoveredPair: Pair<Float, Float>?,
+		insetHorizontalDpValue: Float,
+		insetVerticalDpValue: Float,
+		keyRadiusDpValue: Float,
+		thumbRadiusDpValue: Float,
+		fillBg: Boolean,
+		holeBgArgb: Int,
+		applyAlphaLayer: Boolean,
+		drawAlpha: Float,
+		borderColorArgb: Int,
+		gridColorArgb: Int,
+		keyStrokeArgb: Int,
+		panelBgArgb: Int,
+		accentArgb: Int,
+		accentHaloArgb: Int,
+		textMutedArgb: Int,
+		disabledArgb: Int,
+		gpu: WindowGpu? = null,
+	) {
+		if (width <= 0f || height <= 0f) return
+		val needAlphaLayer = applyAlphaLayer && drawAlpha < 0.99f
+		val skia = if (fillBg) gpu?.activeSkiaContext else null
+		if (skia != null) {
+			val wPx = ceil(width).toInt().coerceAtLeast(1)
+			val hPx = ceil(height).toInt().coerceAtLeast(1)
+			val dBits = density.toRawBits()
+			val fsBits = fontScale.toRawBits()
+			val hMinB = hMin.toRawBits()
+			val hMaxB = hMax.toRawBits()
+			val vMinB = vMin.toRawBits()
+			val vMaxB = vMax.toRawBits()
+			val nxB = neutralX?.toRawBits() ?: Int.MIN_VALUE
+			val nyB = neutralY?.toRawBits() ?: Int.MIN_VALUE
+			val inHB = insetHorizontalDpValue.toRawBits()
+			val inVB = insetVerticalDpValue.toRawBits()
+			val krB = keyRadiusDpValue.toRawBits()
+			val aBits = if (needAlphaLayer) drawAlpha.toRawBits() else 1f.toRawBits()
+			var img = staticBgImage
+			val valid = img != null &&
+				staticBgContext === skia &&
+				bgW == wPx &&
+				bgH == hPx &&
+				bgDensityBits == dBits &&
+				bgFontScaleBits == fsBits &&
+				bgHMinBits == hMinB &&
+				bgHMaxBits == hMaxB &&
+				bgVMinBits == vMinB &&
+				bgVMaxBits == vMaxB &&
+				bgReverseY == reverseY &&
+				bgXKeysRef === xKeyArray &&
+				bgYKeysRef === yKeyArray &&
+				bgXLabelsRef === xLabelTexts &&
+				bgYLabelsRef === yLabelTexts &&
+				bgXBlendRef === xKeyBlendFlags &&
+				bgYBlendRef === yKeyBlendFlags &&
+				bgXMatchRef === xKeyMatches &&
+				bgYMatchRef === yKeyMatches &&
+				bgHasHiX == hasHiX &&
+				bgHasHiY == hasHiY &&
+				bgNeutralXBits == nxB &&
+				bgNeutralYBits == nyB &&
+				bgHoveredPair == hoveredPair &&
+				bgInsetHBits == inHB &&
+				bgInsetVBits == inVB &&
+				bgKeyRBits == krB &&
+				bgHoleBgArgb == holeBgArgb &&
+				bgAlphaBits == aBits &&
+				bgBorderArgb == borderColorArgb &&
+				bgGridArgb == gridColorArgb &&
+				bgKeyStrokeArgb == keyStrokeArgb &&
+				bgPanelBgArgb == panelBgArgb &&
+				bgAccentArgb == accentArgb &&
+				bgAccentHaloArgb == accentHaloArgb &&
+				bgTextMutedArgb == textMutedArgb
+			if (!valid) {
+				releaseStaticBg(skia)
+				val info = ImageInfo(wPx, hPx, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
+				val props = SurfaceProps(gpu?.pixelGeometry ?: PixelGeometry.UNKNOWN)
+				val surface = runCatching { SkiaSurface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull()
+				if (surface != null) {
+					try {
+						drawStaticPadBackdrop(
+							canvas = surface.canvas,
+							width = width,
+							height = height,
+							density = density,
+							fontScale = fontScale,
+							hMin = hMin,
+							hMax = hMax,
+							vMin = vMin,
+							vMax = vMax,
+							reverseY = reverseY,
+							xKeyArray = xKeyArray,
+							yKeyArray = yKeyArray,
+							xLabelTexts = xLabelTexts,
+							yLabelTexts = yLabelTexts,
+							xKeyBlendFlags = xKeyBlendFlags,
+							yKeyBlendFlags = yKeyBlendFlags,
+							xKeyMatches = xKeyMatches,
+							yKeyMatches = yKeyMatches,
+							hasHiX = hasHiX,
+							hasHiY = hasHiY,
+							neutralX = neutralX,
+							neutralY = neutralY,
+							hoveredPair = hoveredPair,
+							insetHorizontalDpValue = insetHorizontalDpValue,
+							insetVerticalDpValue = insetVerticalDpValue,
+							keyRadiusDpValue = keyRadiusDpValue,
+							fillBg = true,
+							holeBgArgb = holeBgArgb,
+							needAlphaLayer = needAlphaLayer,
+							drawAlpha = drawAlpha,
+							borderColorArgb = borderColorArgb,
+							gridColorArgb = gridColorArgb,
+							keyStrokeArgb = keyStrokeArgb,
+							panelBgArgb = panelBgArgb,
+							accentArgb = accentArgb,
+							accentHaloArgb = accentHaloArgb,
+							textMutedArgb = textMutedArgb,
+						)
+						img = surface.makeImageSnapshot()
+						staticBgImage = img
+						staticBgContext = skia
+						bgW = wPx
+						bgH = hPx
+						bgDensityBits = dBits
+						bgFontScaleBits = fsBits
+						bgHMinBits = hMinB
+						bgHMaxBits = hMaxB
+						bgVMinBits = vMinB
+						bgVMaxBits = vMaxB
+						bgReverseY = reverseY
+						bgXKeysRef = xKeyArray
+						bgYKeysRef = yKeyArray
+						bgXLabelsRef = xLabelTexts
+						bgYLabelsRef = yLabelTexts
+						bgXBlendRef = xKeyBlendFlags
+						bgYBlendRef = yKeyBlendFlags
+						bgXMatchRef = xKeyMatches
+						bgYMatchRef = yKeyMatches
+						bgHasHiX = hasHiX
+						bgHasHiY = hasHiY
+						bgNeutralXBits = nxB
+						bgNeutralYBits = nyB
+						bgHoveredPair = hoveredPair
+						bgInsetHBits = inHB
+						bgInsetVBits = inVB
+						bgKeyRBits = krB
+						bgHoleBgArgb = holeBgArgb
+						bgAlphaBits = aBits
+						bgBorderArgb = borderColorArgb
+						bgGridArgb = gridColorArgb
+						bgKeyStrokeArgb = keyStrokeArgb
+						bgPanelBgArgb = panelBgArgb
+						bgAccentArgb = accentArgb
+						bgAccentHaloArgb = accentHaloArgb
+						bgTextMutedArgb = textMutedArgb
+					} finally {
+						surface.close()
+					}
+				}
+			}
+			if (img != null) {
+				canvas.drawImage(img, 0f, 0f)
+				drawPadThumb(
+					canvas = canvas,
+					width = width,
+					height = height,
+					density = density,
+					hMin = hMin,
+					hMax = hMax,
+					vMin = vMin,
+					vMax = vMax,
+					xVal = xVal,
+					yVal = yVal,
+					xLocked = xLocked,
+					yLocked = yLocked,
+					reverseY = reverseY,
+					xKeyArray = xKeyArray,
+					yKeyArray = yKeyArray,
+					insetHorizontalDpValue = insetHorizontalDpValue,
+					insetVerticalDpValue = insetVerticalDpValue,
+					thumbRadiusDpValue = thumbRadiusDpValue,
+					accentArgb = accentArgb,
+					disabledArgb = disabledArgb,
+					alphaFactor = if (needAlphaLayer) drawAlpha else 1f,
+				)
+				return
+			}
+		}
+
+		drawStaticPadBackdrop(
+			canvas = canvas,
+			width = width,
+			height = height,
+			density = density,
+			fontScale = fontScale,
+			hMin = hMin,
+			hMax = hMax,
+			vMin = vMin,
+			vMax = vMax,
+			reverseY = reverseY,
+			xKeyArray = xKeyArray,
+			yKeyArray = yKeyArray,
+			xLabelTexts = xLabelTexts,
+			yLabelTexts = yLabelTexts,
+			xKeyBlendFlags = xKeyBlendFlags,
+			yKeyBlendFlags = yKeyBlendFlags,
+			xKeyMatches = xKeyMatches,
+			yKeyMatches = yKeyMatches,
+			hasHiX = hasHiX,
+			hasHiY = hasHiY,
+			neutralX = neutralX,
+			neutralY = neutralY,
+			hoveredPair = hoveredPair,
+			insetHorizontalDpValue = insetHorizontalDpValue,
+			insetVerticalDpValue = insetVerticalDpValue,
+			keyRadiusDpValue = keyRadiusDpValue,
+			fillBg = fillBg,
+			holeBgArgb = holeBgArgb,
+			needAlphaLayer = needAlphaLayer,
+			drawAlpha = drawAlpha,
+			borderColorArgb = borderColorArgb,
+			gridColorArgb = gridColorArgb,
+			keyStrokeArgb = keyStrokeArgb,
+			panelBgArgb = panelBgArgb,
+			accentArgb = accentArgb,
+			accentHaloArgb = accentHaloArgb,
+			textMutedArgb = textMutedArgb,
+		)
+		drawPadThumb(
+			canvas = canvas,
+			width = width,
+			height = height,
+			density = density,
+			hMin = hMin,
+			hMax = hMax,
+			vMin = vMin,
+			vMax = vMax,
+			xVal = xVal,
+			yVal = yVal,
+			xLocked = xLocked,
+			yLocked = yLocked,
+			reverseY = reverseY,
+			xKeyArray = xKeyArray,
+			yKeyArray = yKeyArray,
+			insetHorizontalDpValue = insetHorizontalDpValue,
+			insetVerticalDpValue = insetVerticalDpValue,
+			thumbRadiusDpValue = thumbRadiusDpValue,
+			accentArgb = accentArgb,
+			disabledArgb = disabledArgb,
+			alphaFactor = if (needAlphaLayer) drawAlpha else 1f,
+		)
+	}
+
 	override fun close() {
+		releaseStaticBg(staticBgContext)
 		dashPaint.pathEffect = null
 		dashEffect?.close()
 		dashEffect = null

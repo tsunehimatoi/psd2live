@@ -1533,6 +1533,7 @@ private fun ParameterValueInput(
 				gpu = holeGpu,
 				viewId = holeViewId!!,
 				enabled = holeEnabled,
+				skipClipWhenUnclipped = true,
 				closeables = resources,
 				onFallbackDraw = {
 					drawIntoCanvas { canvas ->
@@ -1831,6 +1832,7 @@ internal fun ParameterTrack(
 			accentHaloArgb = accentHaloArgb,
 			textMutedArgb = textMutedArgb,
 			disabledArgb = disabledArgb,
+			gpu = holeGpu,
 		)
 	}
 
@@ -1854,6 +1856,7 @@ internal fun ParameterTrack(
 			gpu = holeGpu,
 			viewId = holeViewId,
 			enabled = holeEnabled,
+			skipClipWhenUnclipped = true,
 			onFallbackDraw = {
 				drawIntoCanvas { canvas ->
 					paintTrack(
@@ -2704,6 +2707,7 @@ internal fun ParameterPad2D(
 			accentHaloArgb = accentHaloArgb,
 			textMutedArgb = textMutedArgb,
 			disabledArgb = disabledArgb,
+			gpu = holeGpu,
 		)
 	}
 
@@ -2729,6 +2733,7 @@ internal fun ParameterPad2D(
 			gpu = holeGpu,
 			viewId = holeViewId,
 			enabled = holeEnabled,
+			skipClipWhenUnclipped = true,
 			onFallbackDraw = {
 				drawIntoCanvas { canvas ->
 					paintPad(

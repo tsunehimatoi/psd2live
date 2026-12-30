@@ -50,6 +50,8 @@ class CompositedView(
 	val isEmpty: () -> Boolean = { false },
 	/** When true, paints over the cached Compose picture rather than under a cleared hole (e.g. live HUD text on translucent bars). */
 	val abovePicture: Boolean = false,
+	/** When false, skips `canvas.clipRect` when the caller guarantees its draws stay within the hole bounds (enables Skia D3D12 batching). */
+	val clip: Boolean = true,
 	/** Draws the view at the origin on [canvas] with [frame], the view's latest texture (null before its first). */
 	val paint: (canvas: Canvas, frame: GpuFrame?) -> Unit,
 )
@@ -208,7 +210,8 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		val orderOrLayerChanged = prev == null ||
 			prev.abovePicture != view.abovePicture ||
 			prev.order != view.order ||
-			prev.layer != view.layer
+			prev.layer != view.layer ||
+			prev.clip != view.clip
 		val existingSlot = viewSlots[viewId]
 		if (existingSlot != null && !orderOrLayerChanged) {
 			existingSlot.value = view
@@ -478,7 +481,9 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 				val clipY = rawTop - snappedTop
 				canvas.save()
 				canvas.translate(snappedLeft, snappedTop)
-				canvas.clipRect(Rect.makeLTRB(clipX, clipY, clipX + view.width, clipY + view.height))
+				if (view.clip) {
+					canvas.clipRect(Rect.makeLTRB(clipX, clipY, clipX + view.width, clipY + view.height))
+				}
 				try {
 					val paintedLayer = layer != null && paintLayer(layer, shown.subList(i, end), canvas, skia)
 					if (!paintedLayer) {

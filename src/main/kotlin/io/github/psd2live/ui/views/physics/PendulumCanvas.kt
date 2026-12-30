@@ -361,17 +361,19 @@ internal fun PendulumEditor(
 		var last = 0L
 		val pacer = FramePacer(frameIntervalNanos(fps))
 		if (compositedPanel && windowGpu != null) {
-			while (true) {
-				val now = windowGpu.awaitFrame()
-				if (!pacer.due(now)) continue
-				val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.1f)
-				last = now
-				if (dt > 0f && runtime.audition.frameOrNull() != null) {
-					val frame = runtime.audition.step(inputs(), dt)
-					runtime.outputs = frame.outputs
-					runtime.publishPeaks(now, frame, composited = true)
+			kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+				while (true) {
+					val now = windowGpu.awaitFrame()
+					if (!pacer.due(now)) continue
+					val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.1f)
+					last = now
+					if (dt > 0f && runtime.audition.frameOrNull() != null) {
+						val frame = runtime.audition.step(inputs(), dt)
+						runtime.outputs = frame.outputs
+						runtime.publishPeaks(now, frame, composited = true)
+					}
+					windowGpu.requestRedraw()
 				}
-				windowGpu.requestRedraw()
 			}
 		} else {
 			while (true) withFrameNanos { now ->

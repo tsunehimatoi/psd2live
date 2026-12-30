@@ -165,8 +165,31 @@ internal fun LiveGuidePreview(preview: WorkspacePsdGuide.Preview?, modifier: Mod
         var lastFrame = 0L
         // Use the editor's playback clocks while active and stop requesting frames when the model settles.
         val pacer = FramePacer(frameIntervalNanos(60))
-        do {
-            val now = if (composited && windowGpu != null) windowGpu.awaitFrame() else withFrameNanos { it }
+        if (composited && windowGpu != null) {
+            withContext(Dispatchers.Main.immediate) {
+                do {
+                    val now = windowGpu.awaitFrame()
+                    if (!pacer.due(now)) continue
+                    val dt = if (lastFrame == 0L) 1f / 60f else ((now - lastFrame) / 1e9f).coerceIn(.001f, .1f)
+                    lastFrame = now
+                    val follow = live.pointer.takeIf { tracking }
+                    val requested = live.clock.advance(dt, idleOn, model.config, null)
+                    live.frame = withContext(Dispatchers.Default) {
+                        val base = if (idleOn) requested.sample(model, true, false, emptyMap()) else emptyMap()
+                        val input = pointerPreviewPose(base, follow?.x ?: 0f, follow?.y ?: 0f, model.rig.puppet.parameters,
+                            tracking = follow != null)
+                        val pose = if (physicsOn) {
+                            val outputs = physicsLock.withLock { physicsClock.step(model, input, emptySet(), dt, idleOn) }
+                            boundedPreviewPose(input + outputs, model.rig.puppet.parameters)
+                        } else input
+                        GuideRigFrame(preview, RigCanvasSupport.evaluate(model, pose))
+                    }
+                    live.clock = requested
+                    windowGpu.requestRedraw()
+                } while (isActive && (idleOn || trackingActive || physicsOn && !physicsClock.settled))
+            }
+        } else do {
+            val now = withFrameNanos { it }
             if (!pacer.due(now)) continue
             val dt = if (lastFrame == 0L) 1f / 60f else ((now - lastFrame) / 1e9f).coerceIn(.001f, .1f)
             lastFrame = now
