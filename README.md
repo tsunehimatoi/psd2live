@@ -240,7 +240,7 @@ The editor CPU evaluator, `RigIR` evaluator, and Rust `p2l-runtime` (across `.p2
 | **Physics & Dynamic Steps (`Physics` / `Sim`)** | Multi-segment pendulum chains over continuous fixed and jittered timesteps; live cloth solver trajectories | Per-frame pendulum output delta `≤ 2 × 10⁻⁵`; standalone cloth solver positions bit-identical (`0`) |
 | **Premultiplied RGBA & Codecs (`RGBA`)** | 18 color blends × alpha blends, normal/inverted masks, backface culling, and nested isolated groups; raw / deflate / zstd container decoding | Pixel-aligned between runtime and reference rasterizers; bit-identical decoded rig structures and poses across container codecs |
 
-Verification tools: `RuntimeConformanceTool`, `p2lrt-conformance`, `EvaluatorParityMatrixTest`, `SoftwareRenderParityTest`, and `CubismParityTool` (see [Runtime Spec](docs/en/spec/RUNTIME.md) and [Export Targets](docs/en/spec/EXPORT_TARGETS.md)).
+Verification tools: `RuntimeConformanceTool`, `p2lrt-conformance`, `P2lrtFullFeaturePipelineTest`, `FullPipelineFeatureMatrixTest`, `full_feature_gpu_conformance`, and `CubismParityTool` (see [Runtime Spec](docs/en/spec/RUNTIME.md) and [Export Targets](docs/en/spec/EXPORT_TARGETS.md)).
 
 </details>
 

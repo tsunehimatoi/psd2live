@@ -240,7 +240,7 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 | **物理与动态步进（`Physics` / `Sim`）** | 多段摆锤链在固定与抖动步长下的连续多帧积分；实时布料求解器连续动态轨迹 | 摆锤输出逐帧偏差 `≤ 2 × 10⁻⁵`；独立布料求解器逐帧坐标逐位一致（`0`） |
 | **预乘 RGBA 合成与编码（`RGBA`）** | 18 种颜色混合 × Alpha 混合、正反相遮罩、背面剔除与嵌套离屏隔离组光栅化；未压缩 / deflate / zstd 容器解码 | 运行时光栅与参考光栅逐像素对齐；不同容器编码加载后结构与求值逐位一致 |
 
-核验工具：`RuntimeConformanceTool`、`p2lrt-conformance`、`EvaluatorParityMatrixTest`、`SoftwareRenderParityTest` 与 `CubismParityTool`（规范见[运行时](docs/zh/spec/RUNTIME.md)与[导出目标](docs/zh/spec/EXPORT_TARGETS.md)）。
+核验工具：`RuntimeConformanceTool`、`p2lrt-conformance`、`P2lrtFullFeaturePipelineTest`、`FullPipelineFeatureMatrixTest`、`full_feature_gpu_conformance` 与 `CubismParityTool`（规范见[运行时](docs/zh/spec/RUNTIME.md)与[导出目标](docs/zh/spec/EXPORT_TARGETS.md)）。
 
 </details>
 

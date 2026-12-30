@@ -4,7 +4,10 @@ fun PuppetModel.withDerivedRenderRoot(): PuppetModel = copy(renderRoot = deriveR
 
 fun PuppetModel.deriveRenderRoot(): RenderGroup {
 	val partById = parts.associateBy { it.id }
-	val drawableIds = drawables.mapTo(HashSet()) { it.id }
+	val drawableIds = HashSet<DrawableId>(drawables.size + surfaceSlices.size).apply {
+		for (d in drawables) add(d.id)
+		for (s in surfaceSlices) add(s.id)
+	}
 	val maskSubtrees by lazy { drawablesByPartSubtree() }
 
 	fun resolvedComposite(part: Part): PartComposite? {
@@ -58,7 +61,7 @@ fun PuppetModel.deriveRenderRoot(): RenderGroup {
 		}
 	}
 	collectPlaced(root)
-	val missing = drawables.map { it.id }.filter { it !in placed }.map { RenderDrawable(it) }
+	val missing = (drawables.map { it.id } + surfaceSlices.map { it.id }).filter { it !in placed }.map { RenderDrawable(it) }
 	return if (missing.isEmpty()) {
 		root
 	} else {

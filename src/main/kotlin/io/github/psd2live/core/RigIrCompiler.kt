@@ -298,10 +298,15 @@ internal object RigIrCompiler {
         } else {
             atlasOutput.pages.map { TexturePage(it.width, it.height, Bytes.Empty) }
         }
-        val bindings = scene.meshes.associate { mesh ->
-            val p = atlasOutput.plan.placementForMesh(mesh.id)
-                ?: atlasOutput.plan.placements.values.firstOrNull { it.assetId == mesh.assetId && it.sourceX == 0 && it.sourceY == 0 }
-            mesh.id to (p?.page ?: 0)
+        val bindings = buildMap(scene.meshes.size + builtRig.puppet.surfaceSlices.size) {
+            for (mesh in scene.meshes) {
+                val p = atlasOutput.plan.placementForMesh(mesh.id)
+                    ?: atlasOutput.plan.placements.values.firstOrNull { it.assetId == mesh.assetId && it.sourceX == 0 && it.sourceY == 0 }
+                put(mesh.id, p?.page ?: 0)
+            }
+            for (slice in builtRig.puppet.surfaceSlices) {
+                put(slice.id.raw, slice.texturePage.takeIf { it >= 0 } ?: get(slice.meshId.raw) ?: 0)
+            }
         }
         val hitAreaAnalysis = run {
             val dummySource = io.github.psd2live.document.asset.AssetBackedSourceArt(

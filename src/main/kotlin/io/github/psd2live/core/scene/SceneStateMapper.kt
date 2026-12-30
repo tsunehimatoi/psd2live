@@ -1027,6 +1027,11 @@ internal object SceneStateMapper {
 				boundsByDrawable[mesh.id] = Bounds(minX, minY, maxX, maxY)
 			}
 		}
+		for (slice in puppet.surfaceSlices) {
+			pageByDrawable[slice.id.raw] = slice.texturePage.takeIf { it >= 0 }
+				?: pageByDrawable[slice.meshId.raw]
+				?: 0
+		}
 		val cw = scene.canvasWidth.coerceAtLeast(1).toFloat()
 		val ch = scene.canvasHeight.coerceAtLeast(1).toFloat()
 		return BuiltRig(

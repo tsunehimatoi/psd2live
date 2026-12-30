@@ -240,7 +240,7 @@ p2l-mcp stdio                                  # 네이티브 Stdio MCP 서비�
 | **물리 및 동적 스텝 (`Physics` / `Sim`)** | 고정 및 지터 프레임 간격에서의 다단 진자 체인 연속 적분; 실시간 천 솔버 연속 궤적 | 진자 출력 프레임당 편차 `≤ 2 × 10⁻⁵`; 단독 천 솔버 좌표 비트 단위 일치(`0`) |
 | **프리멀티플라이드 RGBA 합성 및 인코딩 (`RGBA`)** | 18종 색상 블렌드 × 알파 블렌드, 정/역마스크, 백페이스 컬링, 중첩 격리 그룹 래스터화; 비압축 / deflate / zstd 컨테이너 디코딩 | 런타임과 기준 래스터라이저 픽셀 단위 정렬; 모든 컨테이너 인코딩 로드 후 구조 및 평가값 비트 단위 일치 |
 
-검증 도구: `RuntimeConformanceTool`, `p2lrt-conformance`, `EvaluatorParityMatrixTest`, `SoftwareRenderParityTest`, `CubismParityTool` (명세는 [런타임](docs/ko/spec/RUNTIME.md) 및 [내보내기 대상](docs/ko/spec/EXPORT_TARGETS.md) 참고).
+검증 도구: `RuntimeConformanceTool`, `p2lrt-conformance`, `P2lrtFullFeaturePipelineTest`, `FullPipelineFeatureMatrixTest`, `full_feature_gpu_conformance`, `CubismParityTool` (명세는 [런타임](docs/ko/spec/RUNTIME.md) 및 [내보내기 대상](docs/ko/spec/EXPORT_TARGETS.md) 참고).
 
 </details>
 

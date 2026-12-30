@@ -240,7 +240,7 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 | **物理・動的ステップ（`Physics` / `Sim`）** | 固定および揺らぎ刻み幅での多段振り子鎖の連続ステップ積分、リアルタイムクロスソルバーの連続軌跡 | 振り子出力のフレーム誤差 `≤ 2 × 10⁻⁵`、単体クロスソルバー座標はビット単位完全一致（`0`） |
 | **乗算済み RGBA 合成と符号化（`RGBA`）** | 18 種カラーブレンド × アルファブレンド、正反マスク、背面カリング、入れ子分離グループ描画。非圧縮 / deflate / zstd コンテナ展開 | ランタイムと基準ラスタライザがピクセル単位で整合。各コンテナ展開後の構造と評価値がビット単位一致 |
 
-検証ツール：`RuntimeConformanceTool`、`p2lrt-conformance`、`EvaluatorParityMatrixTest`、`SoftwareRenderParityTest`、`CubismParityTool`（仕様は[ランタイム](docs/ja/spec/RUNTIME.md)と[書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md)を参照）。
+検証ツール：`RuntimeConformanceTool`、`p2lrt-conformance`、`P2lrtFullFeaturePipelineTest`、`FullPipelineFeatureMatrixTest`、`full_feature_gpu_conformance`、`CubismParityTool`（仕様は[ランタイム](docs/ja/spec/RUNTIME.md)と[書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md)を参照）。
 
 </details>
 
