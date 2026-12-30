@@ -429,13 +429,18 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 	val renderKey = remember { "atlas-page-" + java.util.UUID.randomUUID() }
 	DisposableEffect(renderKey) { onDispose { CanvasGpu.release(renderKey) } }
 	val tileImages = rememberTileImages(snapshot, enabled = !gpuReady)
+	val rawPageRaster = rememberRawPageRaster(snapshot, page, enabled = tiles.isEmpty() && texture.showPage)
+	val rawPageBitmap = remember(rawPageRaster, gpuReady) {
+		if (gpuReady || rawPageRaster == null) null else rgbaImageBitmap(rawPageRaster.width, rawPageRaster.height, rawPageRaster.rgba)
+	}
 	val masks = remember(snapshot, tiles) { tiles.filter { it.shaped }.associate { it.layerId to maskPath(snapshot.shape(it, it.x, it.y)) } }
 	val maskCells = remember(snapshot, tiles) { tiles.filter { it.shaped }.associate { it.layerId to maskRects(snapshot.shape(it, it.x, it.y), it) } }
 	val selection = remember(state.selectedLayerIds, state.selectedLayerId, snapshot) { textureSelection(state, snapshot) }
 	val selected = remember(selection) { selection.toSet() }
 	val meshes = rememberMeshes(state, snapshot, page)
-	// Gestures edit the session, so nothing holds them back but a whole rebuild.
+	// Gestures edit the session, so nothing holds them back but a whole rebuild; layout commands wait for texture jobs too.
 	val busy = state.isAnalyzing || state.isGenerating
+	val layoutBusy = busy || texture.busy
 	// While the session holds changes, commands that would lay the atlas out anew wait for it to be applied or discarded.
 	val sessionOpen = texture.session.isNotEmpty()
 
@@ -443,6 +448,7 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 	// pan, zoom, hover and drags never recompose AtlasPageCanvas or replay the window's Compose Picture.
 	val live = remember { AtlasLiveState() }
 	remember(page, snapshot) { live.syncPageAndSnapshot(page, snapshot, gpu) }
+	androidx.compose.runtime.LaunchedEffect(texture.busy) { live.notifyChange(gpu) }
 	var menu by remember { mutableStateOf<AtlasMenu?>(null) }
 	val canvasOriginState = remember { mutableStateOf(Offset.Zero) }
 	val focusRequester = remember { FocusRequester() }
@@ -949,15 +955,19 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 					val liftedKey = tiles.mapNotNull { tile -> moved(tile)?.let { tile.layerId to it } }
 					// Drawn here, in the window's Skia context, for this very frame: no queue, no read-back, no reprojection.
 					CanvasGpu.draw(awtWindow, renderKey, listOf(snapshot, page, w, h, viewport, texture.showPage, texture.heatmap, texture.showMeshes, meshes,
-						selected, liftedKey, tiles, colors.accent, colors.textPrimary)) {
+						selected, liftedKey, tiles, colors.accent, colors.textPrimary, rawPageRaster)) {
 						live.overlayCache.scene(AtlasSceneInput(snapshot, tiles, w, h, viewport, texture.showPage, texture.heatmap,
 							meshes?.takeIf { texture.showMeshes }, maskCells, selected,
-							colors.textPrimary.copy(alpha = 0.35f).toArgb(), colors.accent.copy(alpha = 0.9f).toArgb()), ::moved)
+							colors.textPrimary.copy(alpha = 0.35f).toArgb(), colors.accent.copy(alpha = 0.9f).toArgb(), rawPageRaster), ::moved)
 							.also { if (liftedKey.isNotEmpty()) AtlasPageProbe.liftedGpuFrames.incrementAndGet() }
 					}?.let { drawGpuFrame(it) }
 				} else withTransform({ translate(transform.left, transform.top); scale(transform.scale, transform.scale, Offset.Zero) }) {
 					if (texture.showPage) {
-						for (tile in tiles) if (moved(tile) == null) tilePixels(tile, TileFrame.of(tile), art, masks[tile.layerId])
+						if (tiles.isEmpty()) {
+							rawPageBitmap?.let { drawImage(it, dstSize = IntSize(pageInfo.width, pageInfo.height), alpha = art, filterQuality = filter) }
+						} else {
+							for (tile in tiles) if (moved(tile) == null) tilePixels(tile, TileFrame.of(tile), art, masks[tile.layerId])
+						}
 					}
 				}
 				drawRect(colors.border, pageRect.topLeft, pageRect.size, style = Stroke(1f))
@@ -1058,8 +1068,8 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 					onClick = { vm.arrangeAtlas(snapshot, selection) },
 					open = arrangeMenu,
 					onMenu = { arrangeMenu = !arrangeMenu },
-					enabled = !busy && !sessionOpen,
-					tooltip = tr(if (sessionOpen) "texture.session.pending" else "texture.atlas.arrangeHint"),
+					enabled = !layoutBusy && !sessionOpen,
+					tooltip = tr(if (sessionOpen) "texture.session.pending" else if (texture.busy) "texture.atlas.arranging" else "texture.atlas.arrangeHint"),
 					menuTooltip = tr("texture.atlas.arrangeMenu"),
 				)
 				// The menu holds only how the next Arrange works - a choice of method and of scope; the button runs it.
@@ -1084,13 +1094,31 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 			BarDivider()
 			// The automatic arrangement is a mode, so a chip that stays lit while it is on; Arrange is one action that
 			// keeps its result.
-			BarChip(tr("texture.atlas.auto"), atlas.auto, { vm.setAtlasAuto(snapshot, !atlas.auto) }, enabled = !busy && !sessionOpen,
+			BarChip(tr("texture.atlas.auto"), atlas.auto, { vm.setAtlasAuto(snapshot, !atlas.auto) }, enabled = !layoutBusy && !sessionOpen,
 				tooltip = tr(if (sessionOpen) "texture.session.pending" else "texture.atlas.autoHint"), icon = { IconArrangeAuto(it) })
 			if (atlas.pages.size > 1) {
 				BarDivider()
-				for (info in atlas.pages) {
-					BarChip("${info.index + 1}", info.index == page, { vm.setTexturePage(info.index) },
-						tooltip = tr("texture.atlas.page", info.index + 1, info.width, info.height, info.tileCount, "%.0f".format(info.occupancy * 100f)))
+				if (atlas.pages.size <= 8) {
+					for (info in atlas.pages) {
+						BarChip("${info.index + 1}", info.index == page, { vm.setTexturePage(info.index) },
+							tooltip = tr("texture.atlas.page", info.index + 1, info.width, info.height, info.tileCount, "%.0f".format(info.occupancy * 100f)))
+					}
+				} else {
+					var pageMenu by remember { mutableStateOf(false) }
+					Box {
+						BarChip("${page + 1} / ${atlas.pages.size}", false, { pageMenu = !pageMenu }, chevron = true, open = pageMenu,
+							tooltip = tr("texture.atlas.page", page + 1, pageInfo.width, pageInfo.height, pageInfo.tileCount, "%.0f".format(pageInfo.occupancy * 100f)))
+						FloatingMenu(pageMenu, { pageMenu = false }, width = 220.dp) {
+							for (info in atlas.pages) {
+								FloatingMenuRow(
+									label = tr("texture.atlas.pageShort", info.index + 1),
+									onClick = { pageMenu = false; vm.setTexturePage(info.index) },
+									selected = info.index == page,
+									trailing = "${info.width}×${info.height} · ${info.tileCount}",
+								)
+							}
+						}
+					}
 				}
 			}
 		}
@@ -1104,7 +1132,7 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 					icon = { IconAtlasPages(it) })
 				FloatingMenu(budgetMenu, { budgetMenu = false }, width = 270.dp, alignment = Alignment.TopEnd) {
 					FloatingMenuSection(tr("texture.atlas.budget"))
-					Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) { AtlasBudgetControls(vm, snapshot, !busy && !sessionOpen, labelWidth = 96.dp) }
+					Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) { AtlasBudgetControls(vm, snapshot, !layoutBusy && !sessionOpen, labelWidth = 96.dp) }
 				}
 			}
 		}
@@ -1157,6 +1185,7 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 			page = page,
 			pageWidth = pageInfo.width,
 			pageHeight = pageInfo.height,
+			busy = texture.busy,
 			colors = colors,
 			gpu = gpu,
 			viewId = "$renderKey/status",
@@ -1166,7 +1195,7 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 				.height(32.dp),
 		)
 
-		AtlasContextMenu(menu, { menu = null }, state, vm, snapshot, selection, busy, onFrame = ::frameSelection, onReset = ::resetView)
+		AtlasContextMenu(menu, { menu = null }, state, vm, snapshot, selection, layoutBusy, onFrame = ::frameSelection, onReset = ::resetView)
 	}
 }
 
@@ -1188,6 +1217,7 @@ private fun AtlasStatusPill(
 	page: Int,
 	pageWidth: Int,
 	pageHeight: Int,
+	busy: Boolean,
 	colors: ToolColors,
 	gpu: WindowGpu?,
 	viewId: String,
@@ -1200,13 +1230,14 @@ private fun AtlasStatusPill(
 	val currentPage by rememberUpdatedState(page)
 	val currentPageWidth by rememberUpdatedState(pageWidth)
 	val currentPageHeight by rememberUpdatedState(pageHeight)
+	val currentBusy by rememberUpdatedState(busy)
 	val currentColors by rememberUpdatedState(colors)
 
 	fun paintPill(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, density: Float, fontScale: Float) {
 		val snap = currentSnapshot
 		val p = currentPage.coerceIn(0, snap.atlas.pages.lastIndex)
 		val scale = live.zoom * live.fitScale(currentPageWidth, currentPageHeight)
-		val (text, warning) = statusText(snap, currentTiles, live.tileDrag, live.densityDrag, live.turnDrag, live.hovered, p, scale)
+		val (text, warning) = statusText(snap, currentTiles, live.tileDrag, live.densityDrag, live.turnDrag, live.hovered, p, scale, currentBusy)
 		painter.draw(canvas, width, height, density, fontScale, text, warning, currentColors)
 	}
 
@@ -1392,7 +1423,8 @@ private fun atlasCursor(panning: Boolean, space: Boolean, moving: Boolean, boxin
 
 /** The status pill: the gesture, the tile under the pointer, or the page; true when it warns. */
 private fun statusText(snapshot: TextureSnapshot, tiles: List<WorkspaceAtlasTile>, draft: TileDragDraft?, scaling: DensityDrag?,
-                       turning: TurnDrag?, hovered: String?, page: Int, scale: Float): Pair<String, Boolean> {
+                       turning: TurnDrag?, hovered: String?, page: Int, scale: Float, busy: Boolean = false): Pair<String, Boolean> {
+	if (busy) return tr("texture.atlas.arranging") to false
 	val zoom = "${Math.round(scale * 100f)}%"
 	if (scaling != null) {
 		val tile = tiles.firstOrNull { it.layerId == scaling.primary }
@@ -1551,7 +1583,7 @@ private fun rememberMeshes(state: PSD2LiveState, snapshot: TextureSnapshot, page
 		if (model == null || !snapshot.matches(model.atlas)) return@produceState
 		val key = Triple(model, snapshot, page)
 		value = key to withContext(Dispatchers.Default) {
-			val image = model.atlas.pages.getOrNull(page)?.image ?: return@withContext AtlasMeshes(emptyMap(), emptyMap())
+			val pageEntry = model.atlas.pages.getOrNull(page) ?: return@withContext AtlasMeshes(emptyMap(), emptyMap())
 			val paths = HashMap<String, Path>()
 			val segments = HashMap<String, ArrayList<Float>>()
 			for (drawable in model.rig.puppet.drawables) {
@@ -1561,8 +1593,8 @@ private fun rememberMeshes(state: PSD2LiveState, snapshot: TextureSnapshot, page
 				val path = paths.getOrPut(layerId) { Path() }
 				val lines = segments.getOrPut(layerId) { ArrayList() }
 				val uv = mesh.uvs
-				fun x(v: Int) = uv[v * 2] * image.width
-				fun y(v: Int) = uv[v * 2 + 1] * image.height
+				fun x(v: Int) = uv[v * 2] * pageEntry.width
+				fun y(v: Int) = uv[v * 2 + 1] * pageEntry.height
 				// Each edge once: neighbouring triangles share theirs, and a wireframe is mostly shared edges.
 				val edges = io.github.psd2live.render.MeshWireframe.uniqueEdges(mesh.indices)
 				for (e in edges.indices step 2) {
@@ -1576,6 +1608,23 @@ private fun rememberMeshes(state: PSD2LiveState, snapshot: TextureSnapshot, page
 		}
 	}
 	return built?.takeIf { it.first == Triple(model, snapshot, page) }?.second
+}
+
+/**
+ * Lazily decodes only the currently viewed page's raw PNG when the page has no arranged tiles (such as an
+ * un-repacked imported CMO3) so the canvas displays its imported pixels instead of an empty checkerboard.
+ */
+@Composable
+private fun rememberRawPageRaster(snapshot: TextureSnapshot, page: Int, enabled: Boolean): io.github.psd2live.document.art.LayerRaster? {
+	val value by produceState<io.github.psd2live.document.art.LayerRaster?>(null, snapshot, page, enabled) {
+		value = if (!enabled) null else withContext(Dispatchers.Default) {
+			runCatching {
+				val decoded = io.github.psd2live.codec.image.PngCodec.read(snapshot.pagePng(page))
+				io.github.psd2live.document.art.LayerRaster(decoded.width, decoded.height, decoded.rgba)
+			}.getOrNull()
+		}
+	}
+	return value
 }
 
 /**

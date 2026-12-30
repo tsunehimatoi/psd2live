@@ -208,21 +208,22 @@ class WorkspaceTextureView internal constructor(private val capture: WorkspaceCa
         val tiles = model.atlas.placementByLayerId.keys.sorted().mapNotNull(::tile)
         val pages = model.atlas.pages.mapIndexed { index, page ->
             val onPage = tiles.filter { it.page == index }
-            val area = page.image.width.toLong() * page.image.height
+            val area = page.width.toLong() * page.height
             // A shaped tile counts only the cells its meshes use: nested tiles' rectangles overlap, so summing
             // rectangles read a half-empty page as full.
             val used = onPage.sumOf { tile ->
                 val rect = tile.width.toDouble() * tile.height
                 meshFootprint(tile.layerId)?.let { rect * it.area / (it.columns.toDouble() * it.rows) } ?: rect
             }
-            WorkspaceAtlasPage(index, page.image.width, page.image.height, onPage.size,
+            WorkspaceAtlasPage(index, page.width, page.height, onPage.size,
                 if (area == 0L) 0f else (used / area).toFloat().coerceIn(0f, 1f))
         }
         val overflow = WorkspaceAtlasFootprints.overflowing(model)
         val budget = document.config().effectiveAtlasBudget()
         val notices = atlasBudgetNotices(model.atlas, budget, document.textureOverrides) + if (overflow.isEmpty()) emptyList() else listOf("Meshes of " + overflow.joinToString() +
             " reach beyond the footprint they were arranged by; arrange the atlas again so their tiles keep clear of their neighbours.")
-        return WorkspaceAtlasSnapshot(budget, pages, model.atlas.fit, notices, tiles, !model.atlas.arranged)
+        val unarrangedImport = document.rigEdits.importedCmo3 != null && model.atlas.placementByLayerId.isEmpty() && model.atlas.pages.isNotEmpty()
+        return WorkspaceAtlasSnapshot(budget, pages, model.atlas.fit, notices, tiles, !model.atlas.arranged && !unarrangedImport)
     }
 
     /** The page's canonical PNG, byte for byte what exports write. */
@@ -605,7 +606,7 @@ internal object WorkspaceTextureEdits {
             require(edit.layerId in model.atlas.placementByLayerId) { "Layer ${edit.layerId} has no atlas tile to pin" }
             val budget = document.config().effectiveAtlasBudget()
             require(pin.page < budget.maxPages) { "Page ${pin.page} is outside the budget of ${budget.maxPages} page(s)" }
-            val pageSize = model.atlas.pages.firstOrNull()?.image?.width ?: budget.pageSize
+            val pageSize = model.atlas.pages.firstOrNull()?.width ?: budget.pageSize
             require(pin.x < pageSize && pin.y < pageSize) { "Pin lies outside the ${pageSize}px page" }
         }
         val stored = AtlasArrangementCodec.decode(document.settings)
@@ -628,16 +629,26 @@ internal object WorkspaceTextureEdits {
         edit.pageSize?.let { require(it in pageSizes) { "page_size must be a power of two in 256..16384" } }
         edit.maxPages?.let { require(it in 1..64) { "max_pages must lie in 1..64" } }
         edit.padding?.let { require(it in 0..32) { "padding must lie in 0..32" } }
+        val imported = document.rigEdits.importedCmo3 != null
+        val unarrangedImport = imported && model.atlas.placementByLayerId.isEmpty()
         val stored = WorkspaceSettingsCodec.decodeAtlasBudget(document.settings)
         val current = stored ?: WorkspaceSettingsCodec.atlasBudget(document.settings)
         val next = AtlasBudget(edit.pageSize ?: current.pageSize, edit.maxPages ?: current.maxPages, edit.padding ?: current.padding)
-        val budgeted = if (next == current) document
+        val persistBudget = next != current || (imported && stored == null && (edit.auto == true || unarrangedImport))
+        val budgeted = if (!persistBudget) document
             else document.copy(settings = JsonObject(document.settings + (WorkspaceSettingsCodec.ATLAS to WorkspaceSettingsCodec.encodeAtlasBudget(next))))
         val arranged = AtlasArrangementCodec.decode(document.settings)
         return when (edit.auto) {
             true -> withArrangement(budgeted, null)
-            // Turning the automatic arrangement off keeps the layout the atlas has now.
-            false -> if (arranged != null) budgeted else withArrangement(budgeted, AtlasLayout.frozen(model.atlas))
+            // Turning the automatic arrangement off keeps the layout the atlas has now; an un-repacked imported CMO3
+            // packs its layers first so it never freezes an empty placement table.
+            false -> if (arranged != null) budgeted else if (unarrangedImport) {
+                val packConfig = budgeted.config()
+                val layers = Cmo3ModelImport.packableLayers(budgeted.source, packConfig)
+                val arrangement = AtlasLayout.arrange(layers, packConfig, emptyMap(), model.atlas, null)
+                    ?: throw IllegalArgumentException("The textures do not fit the atlas budget even at the smallest scale; raise the page size or page count")
+                withArrangement(budgeted, arrangement)
+            } else withArrangement(budgeted, AtlasLayout.frozen(model.atlas))
             null -> budgeted
         }
     }
@@ -656,8 +667,11 @@ internal object WorkspaceTextureEdits {
         val overrides = document.textureOverrides.filterKeys { it in known }.mapValues { (_, value) -> value.copy(pin = null) }
             .filterValues { !it.isDefault }
         val cleaned = withOverrides(document, overrides.toMutableMap())
-        val footprints = if (edit.byMesh) WorkspaceAtlasFootprints.of(model) else emptyMap()
-        val arrangement = AtlasLayout.arrange(model.analysis.layers, cleaned.config(), footprints, model.atlas, edit.layerIds?.toSet())
+        val packConfig = cleaned.config()
+        val layers = if (document.rigEdits.importedCmo3 != null) Cmo3ModelImport.packableLayers(cleaned.source, packConfig)
+            else model.analysis.layers
+        val footprints = if (edit.byMesh) WorkspaceAtlasFootprints.of(model, layers) else emptyMap()
+        val arrangement = AtlasLayout.arrange(layers, packConfig, footprints, model.atlas, edit.layerIds?.toSet())
             ?: throw IllegalArgumentException("The textures do not fit the atlas budget even at the smallest scale; raise the page size or page count")
         return withArrangement(cleaned, arrangement)
     }
@@ -748,23 +762,45 @@ internal object WorkspaceAtlasFootprints {
     /** Every textured mesh's triangles in its layer's raster pixels, by layer. */
     internal fun trianglesForLayer(model: RigPreviewModel, id: String): List<FloatArray> = covered(model, id)[id]?.triangles.orEmpty()
 
-    private fun covered(model: RigPreviewModel, only: String? = null): Map<String, Covered> {
+    private fun covered(
+        model: RigPreviewModel,
+        only: String? = null,
+        layers: List<ClassifiedLayer> = model.analysis.layers,
+    ): Map<String, Covered> {
         val atlas = model.atlas
+        val imported = model.config.rigEdits.importedCmo3 != null
+        val layersById by lazy { layers.associateBy { it.source.id.raw } }
         val out = LinkedHashMap<String, Covered>()
         for (drawable in model.rig.puppet.drawables) {
             val mesh = drawable.mesh ?: continue
             val layerId = model.rig.layerIdByDrawableId[drawable.id.raw] ?: continue
             if (only != null && layerId != only) continue
-            val at = atlas.placementByLayerId[layerId] ?: continue
-            val page = atlas.pages.getOrNull(at.page)?.image ?: continue
-            val covered = out.getOrPut(layerId) {
-                Covered(Math.round(at.width / at.scaleX).coerceAtLeast(1), Math.round(at.height / at.scaleY).coerceAtLeast(1))
-            }
-            val uv = mesh.uvs; val indices = mesh.indices
-            for (t in 0 until indices.size - 2 step 3) covered.triangles += FloatArray(6) { k ->
-                val vertex = indices[t + k / 2]
-                // Through the tile's turn: the raster point each texture coordinate samples.
-                at.toRaster(uv[vertex * 2] * page.width, uv[vertex * 2 + 1] * page.height)[k % 2]
+            val indices = mesh.indices
+            if (indices.size < 3) continue
+            val at = atlas.placementByLayerId[layerId]
+            if (at != null) {
+                val page = atlas.pages.getOrNull(at.page) ?: continue
+                val covered = out.getOrPut(layerId) {
+                    Covered(Math.round(at.width / at.scaleX).coerceAtLeast(1), Math.round(at.height / at.scaleY).coerceAtLeast(1))
+                }
+                val uv = mesh.uvs
+                for (t in 0 until indices.size - 2 step 3) covered.triangles += FloatArray(6) { k ->
+                    val vertex = indices[t + k / 2]
+                    // Through the tile's turn: the raster point each texture coordinate samples.
+                    at.toRaster(uv[vertex * 2] * page.width, uv[vertex * 2 + 1] * page.height)[k % 2]
+                }
+            } else if (imported) {
+                val textureLayer = layersById[layerId]?.source?.textureLayer ?: continue
+                val raster = textureLayer.raster
+                if (raster.width <= 0 || raster.height <= 0) continue
+                val space = LayerSpace.of(textureLayer)
+                val canvas = Cmo3ModelImport.textureCanvas(model, drawable)
+                val covered = out.getOrPut(layerId) { Covered(raster.width, raster.height) }
+                for (t in 0 until indices.size - 2 step 3) covered.triangles += FloatArray(6) { k ->
+                    val vertex = indices[t + k / 2]
+                    if (k % 2 == 0) space.canvasToRasterX(canvas[vertex * 2])
+                    else space.canvasToRasterY(canvas[vertex * 2 + 1])
+                }
             }
         }
         return out
@@ -776,9 +812,9 @@ internal object WorkspaceAtlasFootprints {
      * Each tile's footprint: the cells its meshes cover, with any art outside them added as a stored arrangement
      * adds it on every build ([AtlasArrange.covering]), so what is arranged and dragged here is what is kept.
      */
-    fun of(model: RigPreviewModel): Map<String, TextureFootprint> {
-        val rasters = model.analysis.layers.associate { it.source.id.raw to it.source.textureLayer.raster }
-        return covered(model).mapNotNull { (id, covered) ->
+    fun of(model: RigPreviewModel, layers: List<ClassifiedLayer> = model.analysis.layers): Map<String, TextureFootprint> {
+        val rasters = layers.associate { it.source.id.raw to it.source.textureLayer.raster }
+        return covered(model, layers = layers).mapNotNull { (id, covered) ->
             val meshes = AtlasArrange.footprint(covered.rasterWidth, covered.rasterHeight, cell(covered.rasterWidth, covered.rasterHeight), covered.triangles)
                 ?: return@mapNotNull null
             val raster = rasters[id] ?: return@mapNotNull id to meshes

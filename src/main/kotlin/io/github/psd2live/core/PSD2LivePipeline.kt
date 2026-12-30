@@ -171,7 +171,7 @@ class PSD2LivePipeline {
         }
         if (config.rigEdits.importedCmo3 != null) {
             val importedAnalysis = if (importedAnalyzed) analysis else Cmo3ModelImport.analysis(analysis.source, config)
-            val (atlas, baseRig) = Cmo3ModelImport.baseRig(analysis.source, config)
+            val (atlas, baseRig) = Cmo3ModelImport.baseRig(analysis.source, config, previousAtlas = previousAtlas)
             val rig = baseRig.withRigEdits(config.rigEdits, config.layerVisibility, config.drawOrderOverrides, SeeThroughLayers.Settings.of(config))
             val bundle = previewBundle(importedAnalysis, atlas, rig, config, ordinaryMaterials || deferRuntimeBundles)
             return RigPreviewModel(importedAnalysis, atlas, rig, config, bundle, PreviewRigSources.of(baseRig))

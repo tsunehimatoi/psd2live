@@ -69,6 +69,7 @@ internal class AtlasSceneInput(
 	val selected: Set<String>,
 	val wireColor: Int,
 	val accentColor: Int,
+	val fallbackPage: io.github.psd2live.document.art.LayerRaster? = null,
 )
 
 /**
@@ -112,6 +113,7 @@ internal class AtlasOverlaySceneCache {
 		val accentColor: Int,
 		val nearest: Boolean,
 		val lifted: List<Pair<String, TileFrame>>,
+		val fallbackPage: io.github.psd2live.document.art.LayerRaster?,
 	)
 
 	private var cachedKey: Key? = null
@@ -139,6 +141,7 @@ internal class AtlasOverlaySceneCache {
 			accentColor = input.accentColor,
 			nearest = nearest,
 			lifted = liftedKey,
+			fallbackPage = input.fallbackPage,
 		)
 		val overlay = if (key == cachedKey && cachedOverlay != null) {
 			cachedOverlay!!
@@ -201,7 +204,16 @@ private fun buildAtlasOverlayScene(
 	}
 	val liftedIds = if (lifted.isEmpty()) emptySet() else lifted.mapTo(HashSet()) { it.first.layerId }
 	val standing = if (liftedIds.isEmpty()) input.tiles else input.tiles.filter { it.layerId !in liftedIds }
-	if (input.showPage) for (tile in standing) pixels(tile, TileFrame.of(tile), art, own = true)
+	if (input.showPage) {
+		if (standing.isEmpty() && lifted.isEmpty() && input.fallbackPage != null) {
+			val page = input.fallbackPage
+			val corners = world(TileFrame(0f, 0f, page.width.toFloat(), page.height.toFloat(), 0f))
+			items += TextureQuad(RasterTexture(page.width, page.height, page.rgba), corners[0], corners[1], corners[4], corners[5],
+				alpha = art, nearest = nearest, clip = null, corners = corners)
+		} else {
+			for (tile in standing) pixels(tile, TileFrame.of(tile), art, own = true)
+		}
+	}
 	if (input.heatmap) for (tile in standing) {
 		val argb = heatColor(TextureDensity.heat(snapshot.texelsPerCanvasUnit(tile))).copy(alpha = 0.55f).toArgb()
 		items += FillBatch(argb, listOf(world(TileFrame.of(tile))))

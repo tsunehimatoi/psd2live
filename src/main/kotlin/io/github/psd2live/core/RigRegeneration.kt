@@ -7,7 +7,7 @@ import io.github.psd2live.rig.edit.withDeformerMoved
 import io.github.psd2live.rig.model.FormInterpolator
 import io.github.psd2live.rig.model.RotationPivotInterpolator
 import io.github.psd2live.rig.model.WarpLatticeInterpolator
-import io.github.psd2live.rig.model.withAxisCollapsed
+import io.github.psd2live.rig.model.withAxisCollapsedRetainingConstant
 import io.github.psd2live.rig.model.withKeyInserted
 import io.github.psd2live.rig.model.*
 import io.github.psd2live.format.model.RigIR as Ir
@@ -215,15 +215,11 @@ object RigRegeneration {
 				var current = grid ?: return null
 				while (current.axes.isNotEmpty()) {
 					val axis = current.axes.first()
+					if (axis.keys.isEmpty()) return null
 					val value = (defaults[axis.parameterId] ?: 0f).coerceIn(axis.keys.first(), axis.keys.last())
-					current = current.withKeyInserted(axis.parameterId, value, interpolator)
-					if (current.axes.size == 1) {
-						val keys = current.axes.single().keys
-						val index = keys.indices.minByOrNull { kotlin.math.abs(keys[it] - value) } ?: return null
-						val form = current.cells.firstOrNull { it.coordinate.single() == index }?.form ?: return null
-						return KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), form)))
-					}
-					current = current.withAxisCollapsed(axis.parameterId, value) ?: return null
+					val next = current.withAxisCollapsedRetainingConstant(axis.parameterId, value, interpolator)
+					if (next === current) return null
+					current = next
 				}
 				return current
 			}

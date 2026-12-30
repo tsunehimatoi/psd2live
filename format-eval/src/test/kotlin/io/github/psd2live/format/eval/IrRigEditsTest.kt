@@ -376,4 +376,175 @@ class IrRigEditsTest {
 		assertEquals(emptySet(), ir.unsupportedFeaturesInUse(RuntimeTarget.NoTarget))
 		assertEquals("5.0", RuntimeTarget.Ayagami.cubismLevelText())
 	}
+
+	@Test
+	fun parameterDeleteRetainsUnboundDeformersNonZeroOffsetsAndInfluenceIntensity() {
+		val p = Parameter("P", "P", -1f, 1f, 0f)
+		val outerWarp = Deformer.Warp(
+			id = "wOuter",
+			name = "Outer",
+			parent = null,
+			part = null,
+			rows = 1,
+			columns = 1,
+			bilinear = true,
+			lattice = KeyGrid.single(LatticePoints(Floats.values(100f, 50f, 300f, 50f, 100f, 250f, 300f, 250f))),
+		)
+		val innerRest = Floats.values(0.2f, 0.1f, 0.8f, 0.1f, 0.2f, 0.9f, 0.8f, 0.9f)
+		val innerMoved = Floats.values(0.3f, 0.2f, 0.9f, 0.2f, 0.3f, 1.0f, 0.9f, 1.0f)
+		val innerWarp = Deformer.Warp(
+			id = "wInner",
+			name = "Inner",
+			parent = "wOuter",
+			part = null,
+			rows = 1,
+			columns = 1,
+			bilinear = true,
+			lattice = KeyGrid(
+				listOf(KeyAxis("P", Floats.values(-1f, 0f, 1f))),
+				listOf(
+					KeyCell(Ints.values(0), LatticePoints(innerMoved)),
+					KeyCell(Ints.values(1), LatticePoints(innerRest)),
+					KeyCell(Ints.values(2), LatticePoints(innerMoved)),
+				),
+			),
+		)
+		val rot = Deformer.Rotation(
+			id = "rSole",
+			name = "Rot",
+			parent = null,
+			part = null,
+			baseAngle = 15f,
+			pivot = KeyGrid(
+				listOf(KeyAxis("P", Floats.values(-1f, 0f, 1f))),
+				listOf(
+					KeyCell(Ints.values(0), Pivot(40f, 60f, -20f, 1f)),
+					KeyCell(Ints.values(1), Pivot(40f, 60f, 10f, 1.5f)),
+					KeyCell(Ints.values(2), Pivot(40f, 60f, 35f, 1f)),
+				),
+			),
+		)
+		val unitMesh = MeshGeometry(
+			Floats.values(0.25f, 0.25f, 0.75f, 0.25f, 0.5f, 0.75f),
+			Floats.values(0f, 0f, 1f, 0f, 0.5f, 1f),
+			Ints.values(0, 1, 2),
+		)
+		val childMesh = Mesh("mChild", "Child", parent = "wInner", geometry = unitMesh, offsets = null)
+		val rotChild = Mesh("mRotChild", "RotChild", parent = "rSole", geometry = unitMesh, offsets = null)
+		val nonZeroOffsetMesh = Mesh(
+			id = "mOffset",
+			name = "Offset",
+			parent = null,
+			geometry = unitMesh,
+			offsets = KeyGrid(
+				listOf(KeyAxis("P", Floats.values(0f, 1f))),
+				listOf(
+					KeyCell(Ints.values(0), MeshOffsets(Floats.values(3f, -2f, 0f, 0f, 1f, 4f))),
+					KeyCell(Ints.values(1), MeshOffsets(Floats.values(9f, 9f, 0f, 0f, 0f, 0f))),
+				),
+			),
+			influences = listOf(
+				DeformInfluence(
+					source = InfluenceSource.DeformerChain("rSole"),
+					weights = Floats.values(1f, 1f, 1f),
+					intensity = 0.8f,
+					intensityChannels = listOf(
+						KeyGrid(
+							listOf(KeyAxis("P", Floats.values(0f, 1f))),
+							listOf(
+								KeyCell(Ints.values(0), ChannelValue.Scalar(0.5f)),
+								KeyCell(Ints.values(1), ChannelValue.Scalar(1.0f)),
+							),
+						),
+					),
+				),
+			),
+		)
+		val zeroOffsetMesh = Mesh(
+			id = "mZero",
+			name = "Zero",
+			parent = null,
+			geometry = unitMesh,
+			offsets = KeyGrid(
+				listOf(KeyAxis("P", Floats.values(0f, 1f))),
+				listOf(
+					KeyCell(Ints.values(0), MeshOffsets(Floats.values(0f, 0f, 0f, 0f, 0f, 0f))),
+					KeyCell(Ints.values(1), MeshOffsets(Floats.values(5f, 0f, 0f, 0f, 0f, 0f))),
+				),
+			),
+		)
+		val nonRestBone = Bone(
+			id = "bMoved",
+			name = "Moved",
+			parent = null,
+			restX = 10f,
+			restY = 20f,
+			restAngle = 0f,
+			length = 15f,
+			pivot = KeyGrid(
+				listOf(KeyAxis("P", Floats.values(0f, 1f))),
+				listOf(
+					KeyCell(Ints.values(0), Pivot(10f, 20f, 12f, 1.25f)),
+					KeyCell(Ints.values(1), Pivot(10f, 20f, 45f, 1f)),
+				),
+			),
+		)
+		val restBone = Bone(
+			id = "bRest",
+			name = "Rest",
+			parent = null,
+			restX = 10f,
+			restY = 20f,
+			restAngle = 0f,
+			length = 15f,
+			pivot = KeyGrid(
+				listOf(KeyAxis("P", Floats.values(0f, 1f))),
+				listOf(
+					KeyCell(Ints.values(0), Pivot(10f, 20f, 0f, 1f)),
+					KeyCell(Ints.values(1), Pivot(10f, 20f, 30f, 1f)),
+				),
+			),
+		)
+
+		val ir = RigIR(
+			canvas = Canvas(400f, 400f),
+			parameters = listOf(p),
+			deformers = listOf(outerWarp, innerWarp, rot),
+			meshes = listOf(childMesh, rotChild, nonZeroOffsetMesh, zeroOffsetMesh),
+			bones = listOf(nonRestBone, restBone),
+		)
+		val beforeEval = IrDeformationEvaluator.evaluate(ir, mapOf("P" to 0f))
+		val deleted = ir.withParameterDeleted("P")
+		val afterEval = IrDeformationEvaluator.evaluate(deleted, emptyMap())
+
+		val keptInner = deleted.deformers.single { it.id == "wInner" } as Deformer.Warp
+		val keptLattice = assertNotNull(keptInner.lattice)
+		assertTrue(keptLattice.axes.isEmpty())
+		assertEquals(innerRest, keptLattice.cells.single().form.points)
+
+		val keptRot = deleted.deformers.single { it.id == "rSole" } as Deformer.Rotation
+		val keptPivot = assertNotNull(keptRot.pivot)
+		assertTrue(keptPivot.axes.isEmpty())
+		assertEquals(Pivot(40f, 60f, 10f, 1.5f), keptPivot.cells.single().form)
+
+		for (meshId in listOf("mChild", "mRotChild", "mOffset", "mZero")) {
+			val expectedPos = beforeEval.worldPositions.getValue(meshId)
+			val actualPos = assertNotNull(afterEval.worldPositions[meshId], "$meshId disappeared after deleting sole parameter")
+			assertEquals(expectedPos.size, actualPos.size)
+			for (i in expectedPos.indices) {
+				assertEquals(expectedPos[i], actualPos[i], 1e-4f, "$meshId[$i]")
+			}
+		}
+
+		val keptOffsetMesh = deleted.meshes.single { it.id == "mOffset" }
+		val keptOffsets = assertNotNull(keptOffsetMesh.offsets)
+		assertTrue(keptOffsets.axes.isEmpty())
+		assertEquals(0.4f, keptOffsetMesh.influences.single().intensity, 1e-5f)
+		assertTrue(keptOffsetMesh.influences.single().intensityChannels.isEmpty())
+
+		assertNull(deleted.meshes.single { it.id == "mZero" }.offsets)
+		assertNotNull(deleted.bones.single { it.id == "bMoved" }.pivot)
+		assertTrue(deleted.bones.single { it.id == "bMoved" }.pivot!!.axes.isEmpty())
+		assertNull(deleted.bones.single { it.id == "bRest" }.pivot)
+	}
 }

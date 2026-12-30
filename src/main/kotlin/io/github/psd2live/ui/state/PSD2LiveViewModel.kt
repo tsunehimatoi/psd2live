@@ -6971,10 +6971,11 @@ class PSD2LiveViewModel : AutoCloseable {
 	}
 
 	private suspend fun runTextureJob(queued: QueuedTextureJob) {
+		val packing = queued.job is TextureJob.Edits && queued.job.edits.any { it is io.github.psd2live.application.WorkspaceTextureEdit.Pack }
 		try {
 			// Another kind of edit (a canvas gesture, a document command) finishes first; texture edits never interleave with it.
 			_state.first { !it.workspaceEditBusy && !it.editorDraftBusy && !it.canvasEditBusy }
-			updateState { it.copy(canvasEditBusy = true) }
+			updateState { it.copy(canvasEditBusy = true, statusText = if (packing) tr("texture.atlas.arranging") else it.statusText) }
 			val backend = requireNotNull(workspaceBackend) { "Project workspace unavailable" }
 			when (val job = queued.job) {
 				is TextureJob.Edits -> for (edit in job.edits) commitTextureEditNow(backend.captureTextures().state, edit)
@@ -6987,6 +6988,14 @@ class PSD2LiveViewModel : AutoCloseable {
 					}
 					updateTextureWorkspace { it.copy(revision = it.revision + 1) }
 				}
+			}
+			val afterAtlas = backend.captureTextures().atlas()
+			val maxPage = (afterAtlas.pages.size - 1).coerceAtLeast(0)
+			updateState { s ->
+				s.copy(
+					statusText = if (packing) tr("texture.atlas.arranged", afterAtlas.pages.size, afterAtlas.tiles.size) else s.statusText,
+					textureWorkspace = s.textureWorkspace.copy(selectedPage = s.textureWorkspace.selectedPage.coerceIn(0, maxPage)),
+				)
 			}
 		} catch (failure: Exception) {
 			if (failure is kotlinx.coroutines.CancellationException) throw failure

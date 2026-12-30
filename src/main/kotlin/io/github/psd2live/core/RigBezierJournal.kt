@@ -4,6 +4,7 @@ import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.*
 import java.security.MessageDigest
+import kotlin.math.abs
 
 /** Editable controls live in the journal; the runtime and CMO3 retain the sampled Warp lattice. */
 internal object RigBezierJournal {
@@ -19,27 +20,95 @@ internal object RigBezierJournal {
         val geometry = RigGeometryTools.geometry(model, "warp", id, pose)
         val basis = fingerprint(geometry.points)
         val (rows, columns) = divisions(overlay, id)
-        var formerKey: Map<String, Float>? = null
-        for (record in overlay.authoringJournal.asReversed()) {
-            val op = record["op"]?.jsonPrimitive?.contentOrNull
-            // Only records before this Warp's unbind can supply handles from the former default key.
-            if (op == "delete" && formerKey == null && key.isEmpty() && geometry.axes.isEmpty()) {
-                val channel = record["channel"]?.jsonPrimitive?.contentOrNull
-                if ("value" in record || (channel != null && !channel.equals("geometry", ignoreCase = true))) continue
-                val target = record.getValue("target").jsonPrimitive.content
-                if (target.substringAfter(':') != id) continue
-                if (RigTargetKind.fromString(target.substringBefore(':')) != RigTargetKind.WARP_DEFORMER) continue
-                val axis = record.getValue("parameter").jsonPrimitive.content
-                val parameter = model.parameters.firstOrNull { it.id.raw == axis && it.kind == ParameterKind.NORMAL } ?: continue
-                formerKey = mapOf(axis to parameter.default)
-                continue
+        val hasBasisCandidate = overlay.authoringJournal.any { record ->
+            record["op"]?.jsonPrimitive?.contentOrNull == OP &&
+                record["id"]?.jsonPrimitive?.contentOrNull == id &&
+                record["basis"]?.jsonPrimitive?.contentOrNull == basis &&
+                record.getValue("controls").jsonObject.let {
+                    it.getValue("rows").jsonPrimitive.int == rows && it.getValue("columns").jsonPrimitive.int == columns
+                }
+        }
+        if (hasBasisCandidate) {
+            val warp = model.deformers.firstOrNull { it.id.raw == id } as? Deformer.Warp
+            val activeAxes = geometry.axes.mapTo(HashSet()) { it.parameterId.raw } +
+                warp?.blendShapes.orEmpty().map { it.parameterId.raw }
+            val defaults = model.parameters.associate { it.id.raw to it.default }
+            // Parameters removed from this Warp after a candidate Bezier record: maps axis -> default value
+            // when unbound at default, or null when deleted / collapsed to a surviving key.
+            val collapsedAxes = LinkedHashMap<String, Float?>()
+            for (deletedId in overlay.deletedParameterIds) {
+                if (deletedId !in activeAxes) collapsedAxes[deletedId] = null
             }
-            if (op != OP || record["id"]?.jsonPrimitive?.contentOrNull != id || record["basis"]?.jsonPrimitive?.contentOrNull != basis) continue
-            val savedKey = coordinate(record.getValue("key"))
-            if (savedKey != key && savedKey != formerKey) continue
-            val controls = record.getValue("controls").jsonObject
-            if (controls.getValue("rows").jsonPrimitive.int == rows && controls.getValue("columns").jsonPrimitive.int == columns) {
-                return decode(controls, geometry.points.size).copy(persisted = true)
+            fun sameCoordinate(a: Map<String, Float>, b: Map<String, Float>): Boolean =
+                a.size == b.size && a.all { (parameterId, value) ->
+                    b[parameterId]?.let { abs(value - it) < EPS_KEY } == true
+                }
+            fun matchesActiveAxes(recordKey: Map<String, Float>): Boolean =
+                recordKey.all { (parameterId, value) ->
+                    if (parameterId !in activeAxes) true
+                    else {
+                        val expected = key[parameterId] ?: pose[parameterId] ?: defaults[parameterId] ?: 0f
+                        abs(value - expected) < EPS_KEY
+                    }
+                }
+            fun matchesCollapsedAxes(recordKey: Map<String, Float>): Boolean =
+                recordKey.all { (parameterId, value) ->
+                    if (parameterId in activeAxes) true
+                    else if (parameterId !in collapsedAxes) false
+                    else {
+                        val expected = collapsedAxes[parameterId]
+                        expected == null || abs(value - expected) < EPS_KEY
+                    }
+                }
+            for (record in overlay.authoringJournal.asReversed()) {
+                val op = record["op"]?.jsonPrimitive?.contentOrNull
+                when (op) {
+                    "delete" -> {
+                        val channel = record["channel"]?.jsonPrimitive?.contentOrNull
+                        if (channel == null || channel.equals("geometry", ignoreCase = true)) {
+                            val target = record["target"]?.jsonPrimitive?.contentOrNull
+                            val kind = target?.substringBefore(':')?.let { runCatching { RigTargetKind.fromString(it) }.getOrNull() }
+                            if (kind == RigTargetKind.WARP_DEFORMER && target.substringAfter(':') == id) {
+                                val axis = record["parameter"]?.jsonPrimitive?.contentOrNull
+                                if (axis != null && axis !in activeAxes && axis !in collapsedAxes) {
+                                    collapsedAxes[axis] = if ("value" in record) null else defaults[axis]
+                                }
+                            }
+                        }
+                        continue
+                    }
+                    "structure" -> {
+                        record["edits"]?.jsonArray?.forEach { element ->
+                            val edit = element.jsonObject
+                            if (edit["kind"]?.jsonPrimitive?.contentOrNull == "parameter" &&
+                                edit["action"]?.jsonPrimitive?.contentOrNull == "delete"
+                            ) {
+                                val axis = edit["id"]?.jsonPrimitive?.contentOrNull
+                                if (axis != null && axis !in activeAxes && axis !in collapsedAxes) {
+                                    collapsedAxes[axis] = null
+                                }
+                            }
+                        }
+                        continue
+                    }
+                    "parameter_keys" -> {
+                        val action = record["action"]?.jsonPrimitive?.contentOrNull
+                        if (record["target"] == null && action in setOf("delete", "set")) {
+                            val axis = record["parameter"]?.jsonPrimitive?.contentOrNull
+                            if (axis != null && axis !in activeAxes && axis !in collapsedAxes) {
+                                collapsedAxes[axis] = null
+                            }
+                        }
+                        continue
+                    }
+                }
+                if (op != OP || record["id"]?.jsonPrimitive?.contentOrNull != id || record["basis"]?.jsonPrimitive?.contentOrNull != basis) continue
+                val controls = record.getValue("controls").jsonObject
+                if (controls.getValue("rows").jsonPrimitive.int != rows || controls.getValue("columns").jsonPrimitive.int != columns) continue
+                val savedKey = coordinate(record.getValue("key"))
+                if (sameCoordinate(savedKey, key) || (matchesActiveAxes(savedKey) && matchesCollapsedAxes(savedKey))) {
+                    return decode(controls, geometry.points.size).copy(persisted = true)
+                }
             }
         }
         // Non-Bezier editing, changing pose, or changing conversion topology invalidates the

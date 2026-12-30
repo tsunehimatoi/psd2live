@@ -4,6 +4,7 @@ import io.github.psd2live.document.ParameterKind
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.edit.removeBlendKey
 import io.github.psd2live.rig.edit.retargetBlendKeys
+import io.github.psd2live.rig.edit.withCollapsedChannels
 import io.github.psd2live.rig.edit.withParameterKeys
 import io.github.psd2live.rig.model.EPS_KEY
 import io.github.psd2live.rig.model.EPS_SPAN
@@ -276,10 +277,16 @@ internal object ParameterKeyEdits {
         return values.toList()
     }
 
-    private fun <T> KeyformGrid<T>.retargetPoint(parameterId: ParameterId, from: Float, to: Float?, delete: Boolean): KeyformGrid<T>? {
+    private fun <T> KeyformGrid<T>.retargetPoint(
+        parameterId: ParameterId,
+        from: Float,
+        to: Float?,
+        delete: Boolean,
+        retainConstant: Boolean = false,
+    ): KeyformGrid<T>? {
         val index = keyIndexAt(parameterId, from)
         if (index < 0) return this
-        if (delete) return withKeyRemoved(parameterId, index)
+        if (delete) return withKeyRemoved(parameterId, index, retainConstant = retainConstant)
         val destination = keyDestinationFor(parameterId, index, requireNotNull(to))
         require(destination != null && destination == to) { "Keys must remain distinct" }
         return withKeyMoved(parameterId, index, to)
@@ -291,7 +298,8 @@ internal object ParameterKeyEdits {
         for (drawable in drawables) {
             val geometry = drawable.geometryGrid
             if (geometry != null) {
-                val next = geometry.retargetPoint(parameterId, from, to, delete)
+                val retargeted = geometry.retargetPoint(parameterId, from, to, delete, retainConstant = true)
+                val next = if (retargeted === geometry) geometry else retargeted?.nullIfZeroConstant()
                 if (next !== geometry) current = current.withReplacedGeometryGrid(KeyformOwner.Drawable(drawable.id), next)
             }
             current = current.retargetChannels(KeyformOwner.Drawable(drawable.id), drawable.channelGrids, parameterId, from, to, delete)
@@ -301,7 +309,7 @@ internal object ParameterKeyEdits {
                 is Deformer.Warp -> {
                     val geometry = deformer.geometryGrid
                     if (geometry != null) {
-                        val next = geometry.retargetPoint(parameterId, from, to, delete)
+                        val next = geometry.retargetPoint(parameterId, from, to, delete, retainConstant = true)
                         if (next !== geometry) current = current.withReplacedGeometryGrid(KeyformOwner.Deformer(deformer.id), next)
                     }
                     current = current.retargetChannels(KeyformOwner.Deformer(deformer.id), deformer.channelGrids, parameterId, from, to, delete)
@@ -309,7 +317,7 @@ internal object ParameterKeyEdits {
                 is Deformer.Rotation -> {
                     val geometry = deformer.geometryGrid
                     if (geometry != null) {
-                        val next = geometry.retargetPoint(parameterId, from, to, delete)
+                        val next = geometry.retargetPoint(parameterId, from, to, delete, retainConstant = true)
                         if (next !== geometry) current = current.withReplacedGeometryGrid(KeyformOwner.Deformer(deformer.id), next)
                     }
                     current = current.retargetChannels(KeyformOwner.Deformer(deformer.id), deformer.channelGrids, parameterId, from, to, delete)
@@ -334,13 +342,20 @@ internal object ParameterKeyEdits {
         delete: Boolean,
     ): PuppetModel {
         var changed = false
+        val lifted = LinkedHashMap<FormChannel, ChannelValue>()
         val next = buildMap {
             for ((channel, grid) in grids.gridsByChannel) {
-                val updated = grid.retargetPoint(parameterId, from, to, delete)
+                val updated = grid.retargetPoint(parameterId, from, to, delete, retainConstant = true)
                 if (updated !== grid) changed = true
-                if (updated != null) put(channel, updated)
+                if (updated != null) {
+                    if (updated.axes.isEmpty() && grid.axes.isNotEmpty()) {
+                        updated.cells.firstOrNull()?.form?.let { lifted[channel] = it }
+                    } else {
+                        put(channel, updated)
+                    }
+                }
             }
         }
-        return if (!changed) this else withReplacedChannelGrids(owner, ChannelGrids(next))
+        return if (!changed) this else withCollapsedChannels(owner, CollapsedChannels(ChannelGrids(next), lifted))
     }
 }

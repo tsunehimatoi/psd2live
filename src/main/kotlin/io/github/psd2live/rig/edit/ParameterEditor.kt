@@ -84,7 +84,11 @@ private fun PuppetModel.withoutParameter(id: ParameterId): PuppetModel {
 	val keepValue = deleted.default
 	val newDrawables =
 		drawables.map { drawable ->
-			val collapsed = drawable.geometryGrid?.withAxisCollapsed(id, keepValue)
+			val collapsed =
+				drawable.geometryGrid?.let { grid ->
+					val next = grid.withAxisCollapsedRetainingConstant(id, keepValue, MeshDeltaInterpolator)
+					if (next === grid) grid else next.nullIfZeroConstant()
+				}
 			val scrubbed = drawable.channelGrids.withAxisCollapsedLifting(id, keepValue)
 			if (collapsed === drawable.geometryGrid && scrubbed.channelGrids === drawable.channelGrids) {
 				drawable
@@ -104,7 +108,7 @@ private fun PuppetModel.withoutParameter(id: ParameterId): PuppetModel {
 			val scrubbed = deformer.channelGrids.withAxisCollapsedLifting(id, keepValue)
 			when (deformer) {
 				is Deformer.Warp -> {
-					val collapsed = deformer.geometryGrid?.withAxisCollapsed(id, keepValue)
+					val collapsed = deformer.geometryGrid?.withAxisCollapsedRetainingConstant(id, keepValue, WarpLatticeInterpolator)
 					if (collapsed === deformer.geometryGrid && scrubbed.channelGrids === deformer.channelGrids) {
 						deformer
 					} else {
@@ -119,7 +123,7 @@ private fun PuppetModel.withoutParameter(id: ParameterId): PuppetModel {
 				}
 
 				is Deformer.Rotation -> {
-					val collapsed = deformer.geometryGrid?.withAxisCollapsed(id, keepValue)
+					val collapsed = deformer.geometryGrid?.withAxisCollapsedRetainingConstant(id, keepValue, RotationPivotInterpolator)
 					if (collapsed === deformer.geometryGrid && scrubbed.channelGrids === deformer.channelGrids) {
 						deformer
 					} else {
@@ -175,17 +179,6 @@ private fun PuppetModel.withoutParameter(id: ParameterId): PuppetModel {
 		parts = newParts,
 		glues = newGlues,
 	).withoutBlendParameter(id)
-}
-
-private fun CollapsedChannels.withFractionalDrawOrderKept(): CollapsedChannels {
-	if (!lifted.hasFractionalDrawOrder()) {
-		return this
-	}
-	val constantTrack = KeyformGrid(emptyList(), listOf(KeyformCell(IntArray(0), lifted[FormChannel.DRAW_ORDER]!!)))
-	return CollapsedChannels(
-		ChannelGrids(channelGrids.gridsByChannel + (FormChannel.DRAW_ORDER to constantTrack)),
-		lifted,
-	)
 }
 
 private fun removeParameterLeaf(nodes: List<ParameterNode>, id: ParameterId): List<ParameterNode> =

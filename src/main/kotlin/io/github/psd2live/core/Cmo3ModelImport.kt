@@ -277,7 +277,9 @@ internal object Cmo3ModelImport {
             layerVisibility = if (replace) config.layerVisibility - importedLayers.map { it.id.raw }.toSet() else emptyMap(),
             deletedLayerIds = if (replace) config.deletedLayerIds - importedLayers.map { it.id.raw }.toSet() else emptySet(),
             parentOverrides = emptyMap(), drawOrderOverrides = emptyMap(),
-            meshOverrides = if (replace) config.meshOverrides - importedLayers.map { it.id.raw }.toSet() else emptyMap())
+            meshOverrides = if (replace) config.meshOverrides - importedLayers.map { it.id.raw }.toSet() else emptyMap(),
+            textureOverrides = emptyMap(),
+            atlasArrangement = null)
     }
 
     internal fun <T, K> mergeById(old: List<T>, incoming: List<T>, id: (T) -> K): List<T> {
@@ -338,11 +340,23 @@ internal object Cmo3ModelImport {
      * Resolve through the immutable import triangle's UVs until that drawable has a canvas art tile. */
     fun textureCanvas(preview: RigPreviewModel, drawable: Drawable, puppet: PuppetModel = preview.rig.puppet): FloatArray {
         val mesh = requireNotNull(drawable.mesh)
-        if (preview.config.rigEdits.importedCmo3 == null ||
-            puppet.atlas.tiles.single { it.id == drawable.atlasTileId }.source?.sourceId?.raw == PAINT_SOURCE_ID)
+        val tile = drawable.atlasTileId?.let { id -> puppet.atlas.tiles.singleOrNull { it.id == id } }
+        if (preview.config.rigEdits.importedCmo3 == null || tile?.source?.sourceId?.raw == PAINT_SOURCE_ID)
             return RasterMeshJournal.TextureCoordinates(puppet, drawable).toCanvas(mesh.uvs)
-        val original = decode(requireNotNull(preview.config.rigEdits.importedCmo3)).puppet.drawables.single { it.id == drawable.id }.mesh!!
+        val doc = decode(requireNotNull(preview.config.rigEdits.importedCmo3))
+        val original = doc.puppet.drawables.firstOrNull { it.id == drawable.id }?.mesh
+            ?: preview.rig.layerIdByDrawableId[drawable.id.raw]?.let { layerId ->
+                preview.config.rigEdits.importedLayerIds.entries.firstOrNull { it.value == layerId }?.key
+                    ?.let { origId -> doc.puppet.drawables.firstOrNull { it.id.raw == origId }?.mesh }
+            }
+            ?: return mesh.positions.copyOf()
+        return canvasFromImportedMesh(mesh, original)
+    }
+
+    /** Projects [mesh]'s UVs onto canvas positions through the original imported [original] mesh. */
+    internal fun canvasFromImportedMesh(mesh: DrawableMesh, original: DrawableMesh): FloatArray {
         if (mesh.uvs.contentEquals(original.uvs)) return original.positions.copyOf()
+        if (original.indices.size < 3 || original.uvs.size < 6) return mesh.positions.copyOf()
         return FloatArray(mesh.uvs.size).also { canvas ->
             for (vertex in 0 until mesh.vertexCount) {
                 val bound = DeformPathTools.bind(original.uvs, original.indices, mesh.uvs[vertex * 2], mesh.uvs[vertex * 2 + 1])
@@ -353,6 +367,46 @@ internal object Cmo3ModelImport {
     }
 
     const val PAINT_SOURCE_ID = "cmo3-painted-art"
+
+    /**
+     * Layers of an imported CMO3 that participate in full atlas packing (shared by [baseRig] and `atlas_pack` so
+     * arranged layouts and built atlases always agree on the exact same tile set). Active meshed drawables and any
+     * layer with non-zero alpha retain `opaquePixels >= 1` so faint art is never dropped and transparent meshes do not
+     * sample neighboring tiles; empty-mesh transparent placeholders stay at `opaquePixels = 0`.
+     */
+    internal fun packableLayers(source: SourceArt, config: PipelineConfig): List<ClassifiedLayer> {
+        val doc = decode(requireNotNull(config.rigEdits.importedCmo3))
+        val ids = config.rigEdits.importedLayerIds
+        val baseline = (config.generationSource ?: source).layers.associateBy { it.id.raw }
+        val frozenConfig = MeshGenerationBaseline.restore(config)
+        val frozenLayers = MouthLipLayers.prepare(analysis(source, frozenConfig), frozenConfig).layers
+        val live = MouthLipLayers.prepare(analysis(source, config), config)
+        val inventory = (frozenLayers + RigGenerationTextures.layers(source, config) + live.layers)
+            .associateBy { it.source.id.raw }.values.toList()
+        val partitionCoverage = RigGenerationSource.partitionCoverage(config.rigEdits)
+        val createdCoverage = RigGenerationSource.createdCoverage(config.rigEdits)
+        val depthFronts = DepthSplit.frontLayerIds(config.rigEdits)
+        val meshedLayerIds = HashSet<String>().apply {
+            for (d in doc.puppet.drawables) {
+                val layerId = ids[d.id.raw] ?: continue
+                if (layerId in config.deletedLayerIds) continue
+                val mesh = d.mesh
+                if (mesh != null && mesh.indices.size >= 3) add(layerId)
+            }
+            addAll(partitionCoverage.keys)
+            addAll(createdCoverage.keys)
+            addAll(depthFronts)
+        }
+        return inventory.map { layer ->
+            val id = layer.source.id.raw
+            val coverage = baseline[id]?.bounds ?: partitionCoverage[id] ?: createdCoverage[id]
+            val covered = coverage?.let { RigGenerationSource.padded(layer.source, it) } ?: layer.source
+            val raster = covered.textureLayer.raster
+            val keep = raster.width > 0 && raster.height > 0 &&
+                (layer.opaquePixels > 0 || id in meshedLayerIds || !raster.isFullyTransparent())
+            layer.copy(source = covered, opaquePixels = if (keep) layer.opaquePixels.coerceAtLeast(1) else 0)
+        }
+    }
 
     /** Canvas-space preparation is temporary; unrelated imported texture addresses stay durable. */
     fun paintingPreview(pipeline: PSD2LivePipeline, source: SourceArt, config: PipelineConfig): RigPreviewModel {
@@ -365,10 +419,11 @@ internal object Cmo3ModelImport {
 
     /**
      * The imported model's rig over a texture atlas packed from its current layers, as any project packs its own: the
-     * imported model is not written back as it came, so every edit of its pixels reaches the atlas and the exports.
-     * [normalizeAllTextures] false keeps the imported pages for the layers no edit changed.
+     * imported model is not written back as it came, so every edit of its pixels or atlas layout reaches the atlas and
+     * the exports. Without explicit atlas settings or [normalizeAllTextures], unchanged layers keep the imported pages.
      */
-    fun baseRig(source: SourceArt, config: PipelineConfig, normalizeAllTextures: Boolean = false): Pair<PackedAtlas, BuiltRig> {
+    fun baseRig(source: SourceArt, config: PipelineConfig, normalizeAllTextures: Boolean = false,
+                previousAtlas: PackedAtlas? = null): Pair<PackedAtlas, BuiltRig> {
         val doc = decode(requireNotNull(config.rigEdits.importedCmo3))
         val ids = config.rigEdits.importedLayerIds
         val layers = source.layers.associateBy { it.id.raw }
@@ -380,60 +435,80 @@ internal object Cmo3ModelImport {
         val bounds = puppet.drawables.mapNotNull { d -> d.mesh?.positions?.takeIf { it.isNotEmpty() }?.let { d.id.raw to bounds(it) } }.toMap()
         val rig = BuiltRig(puppet, doc.pages, bounds, ids, source.widthPx / 2f, source.heightPx / 2f,
             source.widthPx / 2f, source.heightPx / 2f, emptyList())
-        (config.generationSource ?: source.takeIf { normalizeAllTextures })?.let { original ->
-            val baseline = original.layers.associateBy { it.id.raw }
-            val migrated = config.rigEdits.authoringJournal.mapNotNullTo(HashSet()) { record ->
-                when (record["op"]?.jsonPrimitive?.content) {
-                    RasterMeshJournal.OP -> record["id"]?.jsonPrimitive?.content?.let(ids::get)
-                    RigMeshActivation.OP -> record["layer_id"]?.jsonPrimitive?.content
-                    else -> null
+        val repackAll = normalizeAllTextures ||
+            config.atlasArrangement != null ||
+            config.atlasBudget != null ||
+            config.textureOverrides.isNotEmpty()
+        (config.generationSource ?: source.takeIf { repackAll })?.let { original ->
+            val analysisLayers = if (repackAll) {
+                packableLayers(source, config)
+            } else {
+                val baseline = original.layers.associateBy { it.id.raw }
+                val migrated = config.rigEdits.authoringJournal.mapNotNullTo(HashSet()) { record ->
+                    when (record["op"]?.jsonPrimitive?.content) {
+                        RasterMeshJournal.OP -> record["id"]?.jsonPrimitive?.content?.let(ids::get)
+                        RigMeshActivation.OP -> record["layer_id"]?.jsonPrimitive?.content
+                        else -> null
+                    }
+                }
+                val frozenConfig = MeshGenerationBaseline.restore(config)
+                val frozenLayers = MouthLipLayers.prepare(analysis(source, frozenConfig), frozenConfig).layers
+                val live = MouthLipLayers.prepare(analysis(source, config), config)
+                val inventory = (frozenLayers + RigGenerationTextures.layers(source, config) + live.layers)
+                    .associateBy { it.source.id.raw }.values.toList()
+                val partitionCoverage = RigGenerationSource.partitionCoverage(config.rigEdits)
+                inventory.map { layer ->
+                    val coverage = baseline[layer.source.id.raw]?.bounds ?: partitionCoverage[layer.source.id.raw]
+                    val covered = coverage?.let { RigGenerationSource.padded(layer.source, it) } ?: layer.source
+                    layer.copy(source = covered, opaquePixels = layer.opaquePixels.coerceAtLeast(1))
+                }.filter { layer ->
+                    val current = layers[layer.source.id.raw] ?: layer.source
+                    val old = baseline[current.id.raw]
+                    current.id.raw in migrated || old == null || current.bounds != old.bounds ||
+                        current.raster.width != old.raster.width || current.raster.height != old.raster.height ||
+                        !current.raster.rgba.contentEquals(old.raster.rgba)
                 }
             }
-            val frozenConfig = MeshGenerationBaseline.restore(config)
-            val frozenLayers = MouthLipLayers.prepare(analysis(source, frozenConfig), frozenConfig).layers
-            val live = MouthLipLayers.prepare(analysis(source, config), config)
-            val inventory = live.copy(layers = (frozenLayers + RigGenerationTextures.layers(source, config) + live.layers)
-                .associateBy { it.source.id.raw }.values.toList())
-            val partitionCoverage = RigGenerationSource.partitionCoverage(config.rigEdits)
-            val analysis = inventory.let { input -> input.copy(layers = input.layers.map { layer ->
-                val coverage = baseline[layer.source.id.raw]?.bounds ?: partitionCoverage[layer.source.id.raw]
-                val covered = coverage?.let { RigGenerationSource.padded(layer.source, it) } ?: layer.source
-                layer.copy(source = covered, opaquePixels = layer.opaquePixels.coerceAtLeast(1))
-            }.filter { layer ->
-                val current = layers[layer.source.id.raw] ?: layer.source
-                val old = baseline[current.id.raw]
-                normalizeAllTextures || current.id.raw in migrated || old == null || current.bounds != old.bounds ||
-                    current.raster.width != old.raster.width || current.raster.height != old.raster.height ||
-                    !current.raster.rgba.contentEquals(old.raster.rgba)
-            }) }
-            if (analysis.layers.isEmpty()) return doc.atlas to rig
-            val atlas = AtlasLayout.pack(analysis.layers, config)
+            if (analysisLayers.none { it.opaquePixels > 0 && it.source.raster.width > 0 && it.source.raster.height > 0 }) {
+                return doc.atlas to rig
+            }
+            val analysis = analysis(source, config).copy(layers = analysisLayers)
+            val atlas = AtlasLayout.pack(analysis.layers, config, previous = previousAtlas.takeIf { repackAll })
             val packedLayers = analysis.layers.associateBy { it.source.id.raw }
-            val offset = if (normalizeAllTextures) 0 else doc.atlas.pages.size
-            val pages = doc.pages.toMutableMap()
+            val offset = if (repackAll) 0 else doc.atlas.pages.size
+            val pages = if (repackAll) LinkedHashMap() else doc.pages.toMutableMap()
             for ((drawableId, layerId) in ids) atlas.placementByLayerId[layerId]?.let { pages[drawableId] = it.page + offset }
             val drawables = puppet.drawables.map { drawable ->
-                val id = ids[drawable.id.raw] ?: return@map drawable
-                val layer = packedLayers[id] ?: return@map drawable
-                val placement = atlas.placementByLayerId.getValue(id)
+                val id = ids[drawable.id.raw]
+                val layer = id?.let(packedLayers::get)
+                val placement = id?.let(atlas.placementByLayerId::get)
+                if (id == null || layer == null || placement == null) {
+                    return@map if (!repackAll) drawable else {
+                        val fallbackPage = if (atlas.pages.isNotEmpty()) 0 else -1
+                        if (fallbackPage >= 0) pages[drawable.id.raw] = fallbackPage
+                        drawable.copy(texturePage = fallbackPage, atlasTileId = null)
+                    }
+                }
                 val mesh = drawable.mesh ?: return@map drawable.copy(texturePage = placement.page + offset,
-                    atlasTileId = PuppetSourceAtlas.tileIdFor(id, PAINT_SOURCE_ID))
-                val page = atlas.pages[placement.page].image
-                val uvs = LayerTexture.packed(layer, placement, page.width, page.height).toUvs(mesh.positions)
+                    atlasTileId = PuppetSourceAtlas.tileIdFor(id, PAINT_SOURCE_ID)).also {
+                    pages[drawable.id.raw] = placement.page + offset
+                }
+                val page = atlas.pages[placement.page]
+                val uvs = LayerTexture.packed(LayerSpace.of(layer.source.textureLayer), placement, page.width, page.height).toUvs(mesh.positions)
                 pages[drawable.id.raw] = placement.page + offset
                 drawable.copy(mesh = DrawableMesh(mesh.positions, uvs, mesh.indices),
                     texturePage = placement.page + offset, atlasTileId = PuppetSourceAtlas.tileIdFor(id, PAINT_SOURCE_ID))
             }
             val (paintAtlas, paintSources) = PuppetSourceAtlas.build(analysis, atlas, sourceIdRaw = PAINT_SOURCE_ID)
-            val puppetAtlas = if (normalizeAllTextures) paintAtlas else puppet.atlas.copy(
+            val puppetAtlas = if (repackAll) paintAtlas else puppet.atlas.copy(
                 pages = puppet.atlas.pages + paintAtlas.pages,
                 tiles = puppet.atlas.tiles.map { tile ->
                     if (puppet.atlas.storedUvsAddressPages) tile else tile.copy(placement = null)
                 } + paintAtlas.tiles.map { tile ->
                     tile.copy(placement = tile.placement?.let { it.copy(pageIndex = it.pageIndex + puppet.atlas.pages.size) })
                 }, storedUvsAddressPages = true)
-            val sources = if (normalizeAllTextures) paintSources else puppet.sources + paintSources
-            val packed = if (normalizeAllTextures) atlas else PackedAtlas(doc.atlas.pages + atlas.pages,
+            val sources = if (repackAll) paintSources else puppet.sources + paintSources
+            val packed = if (repackAll) atlas else PackedAtlas(doc.atlas.pages + atlas.pages,
                 atlas.placementByLayerId.mapValues { (_, placement) -> placement.copy(page = placement.page + offset) })
             return packed to rig.copy(puppet = puppet.copy(drawables = drawables, atlas = puppetAtlas, sources = sources), pageByDrawableId = pages)
         }
