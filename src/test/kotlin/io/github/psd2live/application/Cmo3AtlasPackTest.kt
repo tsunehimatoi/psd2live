@@ -14,6 +14,7 @@ import io.github.psd2live.document.AtlasBudget
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.art.RasterImage
 import io.github.psd2live.format.compile.FrameSpec
+import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.rig.model.BlendMode
@@ -27,7 +28,10 @@ import io.github.psd2live.targets.cubism.cmo3.Cmo3Conversion
 import io.github.psd2live.targets.cubism.cmo3.cmo3AtlasPages
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
 import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+import io.github.psd2live.ui.state.DesktopWorkspace
+import io.github.psd2live.ui.state.PSD2LiveViewModel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -56,6 +60,40 @@ import kotlin.test.assertTrue
 
 class Cmo3AtlasPackTest {
     @TempDir lateinit var temp: Path
+
+    @Test
+    fun desktopArrangeReportsAnImpossibleBudgetAndRecoversOnRetry() = runBlocking {
+        val path = writeUnpackedCmo3(temp.resolve("desktop.cmo3"))
+        PSD2LiveViewModel().use { vm ->
+            DesktopWorkspace(vm, temp.resolve("desktop-store")).use { workspace ->
+                vm.attachWorkspace(workspace)
+                workspace.importCmo3(path, Cmo3ImportMode.NEW)
+                fun snapshot() = assertNotNull(vm.textureSnapshot())
+                suspend fun arrange() {
+                    vm.arrangeAtlas(snapshot())
+                    withTimeout(30_000) { vm.awaitTextureEdits() }
+                }
+                val layers = List(8) { "Quad$it" }
+                vm.commitTextureEditNow(snapshot().state, WorkspaceTextureEdit.SetPixelDensity(layers, 4f, lock = true))
+                vm.commitTextureEditNow(snapshot().state, WorkspaceTextureEdit.SetBudget(pageSize = 256, maxPages = 1))
+                val before = snapshot()
+                arrange()
+                val failed = vm.state.value
+                assertEquals(before.state, snapshot().state)
+                val error = assertNotNull(failed.textureWorkspace.error)
+                assertTrue(error.contains("atlas budget"), error)
+                assertEquals(error, failed.statusText)
+
+                vm.commitTextureEditNow(snapshot().state, WorkspaceTextureEdit.SetBudget(pageSize = 1024))
+                arrange()
+                assertNull(vm.state.value.textureWorkspace.error)
+                val packed = snapshot().atlas
+                assertEquals(11, packed.tiles.size)
+                assertFalse(packed.auto)
+                assertEquals(tr("texture.atlas.arranged", packed.pages.size, packed.tiles.size), vm.state.value.statusText)
+            }
+        }
+    }
 
     @Test
     fun unpackedCmo3KeepsRawPagesLazilyThenPacksMeshAndRectWithPixelParity() = runBlocking {
