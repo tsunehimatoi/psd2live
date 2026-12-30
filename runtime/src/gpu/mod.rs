@@ -3235,4 +3235,68 @@ mod tests {
             assert_eq!(got, opaque, "offset {offset}");
         }
     }
+
+    #[test]
+    fn cubism_add_over_transparent_preserves_premul_glow_across_cpu_and_gpu() {
+        use crate::rig::*;
+        let mut m = crate::tests::mesh("glow", None, vec![]);
+        m.page = 0;
+        m.blend = 1; // Cubism additive
+        m.geometry = Some(Geometry {
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            indices: vec![0, 2, 1, 1, 2, 3],
+            positions: vec![0.0, 0.0, 16.0, 0.0, 0.0, 16.0, 16.0, 16.0],
+        });
+        let mut r = crate::tests::rig(vec![], vec![], vec![m]);
+        r.canvas.width = 16.0;
+        r.canvas.height = 16.0;
+        r.textures = vec![Texture {
+            kind: TextureKind::External,
+            width: 4,
+            height: 4,
+            uri: "glow.png".into(),
+            data: vec![],
+        }];
+        r.render.children.push(RenderNode::Mesh(0));
+        let mut h = Handle::new(std::sync::Arc::new(crate::ffi::Model::new(r)));
+        let glow_rgba = [220u8, 120, 60, 255].repeat(16);
+        let mut cpu_premul = vec![0u8; 16 * 16 * 4];
+        unsafe {
+            crate::ffi::p2l_evaluate(&mut h);
+            assert!(crate::ffi::p2l_render_texture(&mut h, 0, glow_rgba.as_ptr(), 4, 4));
+            let tr = [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0];
+            assert!(crate::ffi::p2l_render(&mut h, cpu_premul.as_mut_ptr(), 16, 16, tr.as_ptr(), 0));
+        }
+        let center = (8 * 16 + 8) * 4;
+        assert_eq!(&cpu_premul[center..center + 4], &[220, 120, 60, 0]);
+
+        for scale in [1u32, 2u32] {
+            let mut gpu = GpuEngine::new(software::SoftwareBackend::new());
+            let tid = gpu
+                .upload_texture(Some(&glow_rgba), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_BILINEAR)
+                .unwrap();
+            let mut target = gpu.backend.create_target().unwrap();
+            gpu.backend.ensure_target(&mut target, 16, 16, 0, scale).unwrap();
+            assert!(gpu.draw_rig(&mut target, scale, &h, &[tid], 16, 16, 1.0, 0.0, 0.0));
+            let mut sw_px = vec![0u8; 16 * 16 * 4];
+            assert!(gpu.backend.read_target_pixels(&mut target, 16, 16, &mut sw_px));
+            assert_eq!(&sw_px[center..center + 4], &[220, 120, 60, 0], "sw_gpu scale={scale}");
+            gpu.backend.destroy_target(target);
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            let mut gpu = GpuEngine::new(d3d11::D3d11Backend::new(0, 0).unwrap());
+            let tid = gpu
+                .upload_texture(Some(&glow_rgba), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_BILINEAR)
+                .unwrap();
+            let mut target = gpu.backend.create_target().unwrap();
+            gpu.backend.ensure_target(&mut target, 16, 16, 0, 1).unwrap();
+            assert!(gpu.draw_rig(&mut target, 1, &h, &[tid], 16, 16, 1.0, 0.0, 0.0));
+            let mut hw_px = vec![0u8; 16 * 16 * 4];
+            assert!(gpu.backend.read_target_pixels(&mut target, 16, 16, &mut hw_px));
+            assert_eq!(&hw_px[center..center + 4], &[220, 120, 60, 0], "d3d11 additive glow");
+            gpu.backend.destroy_target(target);
+        }
+    }
 }

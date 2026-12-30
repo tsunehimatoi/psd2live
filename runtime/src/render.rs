@@ -556,12 +556,10 @@ pub fn to_rgba8(pixels: &[f32], straight: bool, out: &mut [u8]) {
             o.copy_from_slice(&[channel(p[0]), channel(p[1]), channel(p[2]), (a * inv + 0.5) as u8]);
         }
     } else {
+        // Premultiplied output preserves RGB even when alpha == 0 (e.g. Cubism additive glow over transparent pixels),
+        // matching hardware GPU render targets and SSAA resolve.
         for (p, o) in pixels.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
             let a = p[3].clamp(0.0, 1.0);
-            if a <= 0.0 {
-                o.copy_from_slice(&[0, 0, 0, 0]);
-                continue;
-            }
             let channel = |v: f32| (v.clamp(0.0, 1.0) * inv + 0.5) as u8;
             o.copy_from_slice(&[channel(p[0]), channel(p[1]), channel(p[2]), (a * inv + 0.5) as u8]);
         }
@@ -608,5 +606,15 @@ mod tests {
         assert_eq!(out, [128, 0, 0, 128]);
         to_rgba8(&[0.25, 0.0, 0.0, 0.5], false, &mut out);
         assert_eq!(out, [64, 0, 0, 128]);
+    }
+
+    #[test]
+    fn premultiplied_output_preserves_additive_glow_at_zero_alpha() {
+        let mut premul = [0u8; 4];
+        to_rgba8(&[0.8, 0.9, 1.0, 0.0], false, &mut premul);
+        assert_eq!(premul, [204, 230, 255, 0]);
+        let mut straight = [0u8; 4];
+        to_rgba8(&[0.8, 0.9, 1.0, 0.0], true, &mut straight);
+        assert_eq!(straight, [0, 0, 0, 0]);
     }
 }
