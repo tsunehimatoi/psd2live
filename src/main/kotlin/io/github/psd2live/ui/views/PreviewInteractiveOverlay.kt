@@ -323,10 +323,12 @@ internal fun PreviewInteractiveCanvasOverlay(
 	val useHole = gpu != null && viewId != null && holeEnabled()
 
 	LaunchedEffect(frameFlow, gpu, viewId) {
-		frameFlow.collect {
-			val composited = gpu != null && viewId != null && currentHoleEnabled() && gpu.composited.value
-			if (composited) gpu.requestRedraw()
-			else fallbackTick.value++
+		kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+			frameFlow.collect {
+				val composited = gpu != null && viewId != null && currentHoleEnabled() && gpu.composited.value
+				if (composited) gpu.requestRedraw()
+				else fallbackTick.value++
+			}
 		}
 	}
 

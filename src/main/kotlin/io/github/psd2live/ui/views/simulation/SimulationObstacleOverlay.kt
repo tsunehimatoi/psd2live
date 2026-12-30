@@ -362,9 +362,11 @@ internal fun SimulationPreviewObstaclesOverlay(
 	val useHole = gpu != null && viewId != null && holeEnabled()
 
 	LaunchedEffect(frameFlow, gpu, viewId) {
-		frameFlow.collect { frame ->
-			val composited = gpu != null && viewId != null && currentHoleEnabled() && gpu.composited.value
-			liveState.onFrame(frame, gpu, composited)
+		kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+			frameFlow.collect { frame ->
+				val composited = gpu != null && viewId != null && currentHoleEnabled() && gpu.composited.value
+				liveState.onFrame(frame, gpu, composited)
+			}
 		}
 	}
 

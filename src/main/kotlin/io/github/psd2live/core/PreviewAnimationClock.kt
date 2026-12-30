@@ -47,6 +47,112 @@ internal data class PreviewAnimationClock(val elapsed: Double = 0.0, val followX
     }
 
     /**
+     * Zero-HashMap dense-array sampling for both modifier-stack and legacy models when [motion] and [locked] are empty.
+     * Allocates only one `FloatArray(parameters.size)` wrapped in [io.github.psd2live.rig.model.ParameterFloatMap].
+     */
+    fun sampleArray(
+        model: RigPreviewModel,
+        basePoseValues: FloatArray,
+        animate: Boolean,
+        tracking: Boolean,
+        pointerX: Float,
+        pointerY: Float,
+        smooth: PreviewAnimationClock?,
+    ): io.github.psd2live.rig.model.ParameterFloatMap? {
+        val config = model.config
+        if (config.meshOnly) return null
+        return if (config.rigEdits.modifierStack != null) {
+            sampleModifierArray(model, animate, tracking, pointerX, pointerY, smooth)
+        } else {
+            sampleLegacyArray(model, basePoseValues, animate, tracking, pointerX, pointerY, smooth)
+        }
+    }
+
+    /**
+     * Zero-HashMap dense-array sampling for non-modifier (legacy or modifiers-cleared) models when `motion` and
+     * `locked` are empty. Preserves untouched parameter values from [basePoseValues] and produces bit-exact results
+     * matching [sample] followed by [applyPointerPreviewPoseInPlace].
+     */
+    fun sampleLegacyArray(
+        model: RigPreviewModel,
+        basePoseValues: FloatArray,
+        animate: Boolean,
+        tracking: Boolean,
+        pointerX: Float,
+        pointerY: Float,
+        smooth: PreviewAnimationClock?,
+    ): io.github.psd2live.rig.model.ParameterFloatMap? {
+        val config = model.config
+        if (config.meshOnly || config.rigEdits.modifierStack != null) return null
+        val parameters = model.rig.puppet.parameters
+        if (basePoseValues.size != parameters.size) return null
+        val cached = LegacySampleCache.forModel(model)
+        val values = basePoseValues.copyOf()
+        val hasIdle = animate && cached.idleEnabledConfig
+        if (cached.idxAngleX >= 0) values[cached.idxAngleX] = 0f
+        if (cached.idxAngleY >= 0) values[cached.idxAngleY] = 0f
+        if (cached.idxAngleZ >= 0) values[cached.idxAngleZ] = 0f
+        if (cached.idxBodyX >= 0) values[cached.idxBodyX] = 0f
+        if (cached.idxBodyY >= 0) values[cached.idxBodyY] = 0f
+        if (cached.idxBodyZ >= 0) values[cached.idxBodyZ] = 0f
+        if (cached.idxBreath >= 0) values[cached.idxBreath] = 0f
+        if (cached.idxEyeLOpen >= 0) values[cached.idxEyeLOpen] = 1f
+        if (cached.idxEyeROpen >= 0) values[cached.idxEyeROpen] = 1f
+        if (hasIdle) {
+            val overrideClip = cached.idleOverrideClip
+            if (overrideClip != null) {
+                MotionClips.sampleIntoArray(overrideClip, elapsed, true, cached.idleOverrideSlots, values)
+            } else {
+                val tracks = cached.idleTracks
+                val slots = cached.idleTrackSlots
+                for (i in tracks.indices) {
+                    val slot = slots[i]
+                    if (slot >= 0) values[slot] = SkeletonMotions.sample(tracks[i], elapsed, loop = true)
+                }
+            }
+        }
+        val blinking = animate && cached.blinkEnabledConfig
+        val blink = if (cached.settings.natural) {
+            if (blinking) MotionClips.sample(
+                MotionGenerator.naturalBlinkTracks[0],
+                (elapsed % SkeletonMotions.IDLE_DURATION.toDouble()).toFloat(),
+            ) else 1f
+        } else {
+            val phase = elapsed % 4.6
+            if (blinking && phase in 4.18..4.46) {
+                (1.0 - sin((phase - 4.18) / 0.28 * PI)).toFloat().coerceIn(0f, 1f)
+            } else 1f
+        }
+        val follow = hasIdle
+        if (cached.idxAngleX >= 0 && follow) values[cached.idxAngleX] = followX * 38f + values[cached.idxAngleX]
+        if (cached.idxAngleY >= 0 && follow) values[cached.idxAngleY] = -followY * 24f + values[cached.idxAngleY]
+        if (cached.idxBodyX >= 0) values[cached.idxBodyX] = ((if (follow) bodyX * 8f else 0f) + values[cached.idxBodyX]).coerceIn(-10f, 10f)
+        if (cached.idxBodyY >= 0) values[cached.idxBodyY] = ((if (follow) -bodyY * 8f else 0f) + values[cached.idxBodyY]).coerceIn(-10f, 10f)
+        if (cached.idxEyeBallX >= 0) values[cached.idxEyeBallX] = if (follow) followX.coerceIn(-1f, 1f) else 0f
+        if (cached.idxEyeBallY >= 0) values[cached.idxEyeBallY] = if (follow) (-followY).coerceIn(-1f, 1f) else 0f
+        if (cached.idxEyeLOpen >= 0) values[cached.idxEyeLOpen] = minOf(blink, 1f, values[cached.idxEyeLOpen])
+        if (cached.idxEyeROpen >= 0) values[cached.idxEyeROpen] = minOf(blink, 1f, values[cached.idxEyeROpen])
+        if (cached.idxMouthForm >= 0) values[cached.idxMouthForm] = if (hasIdle) sin(elapsed * 0.41).toFloat() * 0.18f else 0f
+        if (cached.idxMouthOpen >= 0) {
+            val mouthPhase = elapsed % 5.8
+            values[cached.idxMouthOpen] = if (hasIdle && mouthPhase in 1.25..2.45) {
+                sin((mouthPhase - 1.25) / 1.2 * PI).toFloat().coerceAtLeast(0f)
+            } else 0f
+        }
+        applyPointerPreviewPoseArray(
+            values = values,
+            x = pointerX,
+            y = pointerY,
+            parameters = parameters,
+            indexByRaw = cached.indexByRaw,
+            tracking = tracking,
+            locked = emptySet(),
+            smooth = smooth,
+        )
+        return io.github.psd2live.rig.model.ParameterFloatMap(cached.paramKeys, values, cached.indexByRaw)
+    }
+
+    /**
      * Zero-HashMap dense-array sampling for modifier-stack models when [motion] and [locked] are empty.
      * Allocates only one `FloatArray(parameters.size)` wrapped in [io.github.psd2live.rig.model.ParameterFloatMap].
      */
@@ -232,6 +338,85 @@ internal data class PreviewAnimationClock(val elapsed: Double = 0.0, val followX
                 IntArray(curves.size) { k -> indexByRaw[curves[k].parameterId] ?: -1 }
             }
             return ModifierSampleEntry(model, idle, curveSlots, byId, keys, indexByRaw, defaults).also { cached = it }
+        }
+    }
+
+    private class LegacySampleEntry(
+        val model: RigPreviewModel,
+        val settings: MotionPresetSettings,
+        val idleEnabledConfig: Boolean,
+        val blinkEnabledConfig: Boolean,
+        val idleOverrideClip: io.github.psd2live.algorithms.motion.MotionClip?,
+        val idleOverrideSlots: IntArray,
+        val idleTracks: Array<MotionTrack>,
+        val idleTrackSlots: IntArray,
+        val paramKeys: Array<ParameterId>,
+        val indexByRaw: Map<String, Int>,
+        val idxAngleX: Int,
+        val idxAngleY: Int,
+        val idxAngleZ: Int,
+        val idxBodyX: Int,
+        val idxBodyY: Int,
+        val idxBodyZ: Int,
+        val idxEyeBallX: Int,
+        val idxEyeBallY: Int,
+        val idxEyeLOpen: Int,
+        val idxEyeROpen: Int,
+        val idxMouthForm: Int,
+        val idxMouthOpen: Int,
+        val idxBreath: Int,
+    )
+
+    private object LegacySampleCache {
+        @Volatile private var cached: LegacySampleEntry? = null
+
+        fun forModel(model: RigPreviewModel): LegacySampleEntry {
+            val current = cached
+            if (current != null && current.model === model) return current
+            val config = model.config
+            val params = model.rig.puppet.parameters
+            val indexByRaw = HashMap<String, Int>(params.size * 2)
+            val keys = Array(params.size) { params[it].id }
+            for (i in params.indices) indexByRaw[params[i].id.raw] = i
+            val settings = MotionPresetSettings.of(config, "Idle")
+            val idleEnabledConfig = config.motionBasic && config.motionIdle && !settings.deleted && !settings.disabled
+            val blinkEnabledConfig = config.motionBasic && config.motionBlink &&
+                config.rigEdits.motionPresets["Blink"]?.let { !it.deleted && !it.disabled } != false
+            val overrideClip = if (idleEnabledConfig) MotionClips.overrideOf(config.rigEdits.motionClips, "Idle") else null
+            val overrideSlots = if (overrideClip != null) {
+                val curves = overrideClip.curves
+                IntArray(curves.size) { k -> indexByRaw[curves[k].parameterId] ?: -1 }
+            } else IntArray(0)
+            val tracks = if (idleEnabledConfig && overrideClip == null) {
+                SkeletonMotions.liveIdleTracks(config.rigEdits.skeleton, settings).toTypedArray()
+            } else emptyArray()
+            val trackSlots = IntArray(tracks.size) { k -> indexByRaw[tracks[k].parameterId] ?: -1 }
+            fun slot(id: ParameterId): Int = indexByRaw[id.raw] ?: -1
+            return LegacySampleEntry(
+                model = model,
+                settings = settings,
+                idleEnabledConfig = idleEnabledConfig,
+                blinkEnabledConfig = blinkEnabledConfig,
+                idleOverrideClip = overrideClip,
+                idleOverrideSlots = overrideSlots,
+                idleTracks = tracks,
+                idleTrackSlots = trackSlots,
+                paramKeys = keys,
+                indexByRaw = indexByRaw,
+                idxAngleX = slot(StandardParameters.ANGLE_X),
+                idxAngleY = slot(StandardParameters.ANGLE_Y),
+                idxAngleZ = slot(StandardParameters.ANGLE_Z),
+                idxBodyX = slot(StandardParameters.BODY_X),
+                idxBodyY = slot(StandardParameters.BODY_Y),
+                idxBodyZ = slot(StandardParameters.BODY_Z),
+                idxEyeBallX = slot(StandardParameters.EYE_BALL_X),
+                idxEyeBallY = slot(StandardParameters.EYE_BALL_Y),
+                idxEyeLOpen = slot(StandardParameters.EYE_L_OPEN),
+                idxEyeROpen = slot(StandardParameters.EYE_R_OPEN),
+                idxMouthForm = slot(StandardParameters.MOUTH_FORM),
+                idxMouthOpen = slot(StandardParameters.MOUTH_OPEN),
+                idxBreath = slot(StandardParameters.BREATH),
+            ).also { cached = it }
         }
     }
 }

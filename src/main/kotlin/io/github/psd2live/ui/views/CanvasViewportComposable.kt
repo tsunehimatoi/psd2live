@@ -662,13 +662,18 @@ fun CanvasViewportComposable(
 
 	val latestPreviewGpu by rememberUpdatedState(previewGpu)
 	LaunchedEffect(frameFlow) {
-		frameFlow.collect { frame ->
-			if (frame == null) {
-				fpsCounter.reset()
-				camera.setFps(0f, latestPreviewGpu, previewHole.get())
-			} else {
-				val measured = fpsCounter.record(System.nanoTime())
-				if (measured != null) camera.setFps(measured, latestPreviewGpu, previewHole.get())
+		// Collect on Main.immediate instead of Compose's FlushCoroutineDispatcher: frameFlow emits on every
+		// preview frame, and resuming on FlushCoroutineDispatcher would mark BaseComposeScene.hasInvalidations()
+		// true every frame and force WindowCompositor to record + RTree-index the entire UI window on every tick.
+		withContext(Dispatchers.Main.immediate) {
+			frameFlow.collect { frame ->
+				if (frame == null) {
+					fpsCounter.reset()
+					camera.setFps(0f, latestPreviewGpu, previewHole.get())
+				} else {
+					val measured = fpsCounter.record(System.nanoTime())
+					if (measured != null) camera.setFps(measured, latestPreviewGpu, previewHole.get())
+				}
 			}
 		}
 	}
@@ -3459,6 +3464,7 @@ private class PreviewFpsLabelPainter : AutoCloseable {
 	private var fontSizePx = -1f
 	private var baselineOffset = 0f
 	private var textLine: org.jetbrains.skia.TextLine? = null
+	private var textBlob: org.jetbrains.skia.TextBlob? = null
 	private var textWidth = 0f
 	private var lastTenths = Int.MIN_VALUE
 	private var lastColorArgb = 0
@@ -3474,26 +3480,35 @@ private class PreviewFpsLabelPainter : AutoCloseable {
 	) {
 		val f = ensureFont(11f * density * fontScale)
 		val tenths = if (fps.isFinite() && fps > 0.05f) (fps * 10f).roundToInt() else -1
-		if (textLine == null || tenths != lastTenths) {
+		if ((textBlob == null && textLine == null) || tenths != lastTenths) {
+			textBlob?.close()
+			textBlob = null
 			textLine?.close()
+			textLine = null
 			val label = if (tenths >= 0) {
 				"${tenths / 10}.${tenths % 10} FPS"
 			} else {
 				"-- FPS"
 			}
 			val shaped = org.jetbrains.skia.TextLine.make(label, f)
-			textLine = shaped
 			textWidth = shaped.width
+			val blob = shaped.textBlob
+			if (blob != null) {
+				textBlob = blob
+				shaped.close()
+			} else {
+				textLine = shaped
+			}
 			lastTenths = tenths
 		}
 		if (colorArgb != lastColorArgb) {
 			paint.color = colorArgb
 			lastColorArgb = colorArgb
 		}
-		val line = textLine ?: return
 		val drawX = kotlin.math.round(((widthPx - textWidth) * 0.5f).coerceAtLeast(0f))
 		val baselineY = kotlin.math.round(heightPx * 0.5f + baselineOffset)
-		canvas.drawTextLine(line, drawX, baselineY, paint)
+		textBlob?.let { canvas.drawTextBlob(it, drawX, baselineY, paint) }
+			?: textLine?.let { canvas.drawTextLine(it, drawX, baselineY, paint) }
 	}
 
 	private fun ensureFont(sizePx: Float): org.jetbrains.skia.Font {
@@ -3512,6 +3527,8 @@ private class PreviewFpsLabelPainter : AutoCloseable {
 		baselineOffset = -(metrics.ascent + metrics.descent) * 0.5f
 		font = created
 		fontSizePx = sizePx
+		textBlob?.close()
+		textBlob = null
 		textLine?.close()
 		textLine = null
 		lastTenths = Int.MIN_VALUE
@@ -3519,6 +3536,8 @@ private class PreviewFpsLabelPainter : AutoCloseable {
 	}
 
 	override fun close() {
+		textBlob?.close()
+		textBlob = null
 		textLine?.close()
 		textLine = null
 		font?.close()
@@ -3821,17 +3840,19 @@ private fun HitAreaHighlight(
 	val fallbackTick = remember(area, model) { androidx.compose.runtime.mutableIntStateOf(0) }
 	val compositedState by rememberUpdatedState(composited)
 	LaunchedEffect(area, model, frames) {
-		frames.collectLatest { frame ->
-			val values = currentPose(frame)
-			val next = withContext(Dispatchers.Default) {
-				io.github.psd2live.core.RigHitAreas.drawn(listOf(area), model.rig.puppet, RigCanvasSupport.evaluateExact(model, values))
-			}
-			holder.drawn = next
-			holder.version++
-			if (compositedState && gpu != null && gpu.composited.value) {
-				gpu.requestRedraw()
-			} else {
-				fallbackTick.intValue++
+		withContext(Dispatchers.Main.immediate) {
+			frames.collectLatest { frame ->
+				val values = currentPose(frame)
+				val next = withContext(Dispatchers.Default) {
+					io.github.psd2live.core.RigHitAreas.drawn(listOf(area), model.rig.puppet, RigCanvasSupport.evaluateExact(model, values))
+				}
+				holder.drawn = next
+				holder.version++
+				if (compositedState && gpu != null && gpu.composited.value) {
+					gpu.requestRedraw()
+				} else {
+					fallbackTick.intValue++
+				}
 			}
 		}
 	}

@@ -26,6 +26,10 @@ internal class WorkspacePreviewPhysics {
     private var activeOutSlots = IntArray(0)
     private var activeOutKeys: Array<ParameterId> = emptyArray()
     private var activeOutIndex: Map<String, Int> = emptyMap()
+    private var cachedInputKeyArray: Array<ParameterId>? = null
+    private var touchedInputSlots = IntArray(0)
+    private var cachedDefaultKeyArray: Array<ParameterId>? = null
+    private var touchedDefaultSlots = IntArray(0)
     private val paramIdCache = HashMap<String, ParameterId>(64)
     private var cachedOutMap: Map<ParameterId, Float> = emptyMap()
     var settled: Boolean = true
@@ -69,6 +73,10 @@ internal class WorkspacePreviewPhysics {
         activeOutSlots = IntArray(0)
         activeOutKeys = emptyArray()
         activeOutIndex = emptyMap()
+        cachedInputKeyArray = null
+        touchedInputSlots = IntArray(0)
+        cachedDefaultKeyArray = null
+        touchedDefaultSlots = IntArray(0)
         cachedOutMap = emptyMap()
     }
 
@@ -102,18 +110,42 @@ internal class WorkspacePreviewPhysics {
         val n = ids.size
         val fastInputs = inputs as? io.github.psd2live.rig.model.ParameterFloatMap
         val fastPoseDefaults = poseDefaults as? io.github.psd2live.rig.model.ParameterFloatMap
+        val inSlots = if (fastInputs != null) {
+            if (cachedInputKeyArray !== fastInputs.keyArray || touchedInputSlots.size != n) {
+                cachedInputKeyArray = fastInputs.keyArray
+                touchedInputSlots = IntArray(n) { fastInputs.indexOfRaw(ids[it].raw) }
+            }
+            touchedInputSlots
+        } else null
+        val defSlots = if (fastPoseDefaults != null) {
+            if (cachedDefaultKeyArray !== fastPoseDefaults.keyArray || touchedDefaultSlots.size != n) {
+                cachedDefaultKeyArray = fastPoseDefaults.keyArray
+                touchedDefaultSlots = IntArray(n) { fastPoseDefaults.indexOfRaw(ids[it].raw) }
+            }
+            touchedDefaultSlots
+        } else null
+        val fastInVals = fastInputs?.valuesArray
+        val fastDefVals = fastPoseDefaults?.valuesArray
         for (i in 0 until n) {
-            val pid = ids[i]
-            val raw = if (fastInputs != null) fastInputs.getFloatOrNaN(pid) else (inputs[pid] ?: Float.NaN)
+            val raw = if (inSlots != null && fastInVals != null) {
+                val slot = inSlots[i]
+                if (slot >= 0) fastInVals[slot] else Float.NaN
+            } else {
+                inputs[ids[i]] ?: Float.NaN
+            }
             val v = if (raw.isFinite()) {
                 if (touchedHasRange[i]) raw.coerceIn(touchedMins[i], touchedMaxs[i])
                 else {
-                    val def = paramDefs[pid]
+                    val def = paramDefs[ids[i]]
                     if (def != null) raw.coerceIn(def.min, def.max) else raw
                 }
             } else {
-                val fallback = if (fastPoseDefaults != null) fastPoseDefaults.getFloatOrNaN(pid)
-                    else (poseDefaults[pid] ?: Float.NaN)
+                val fallback = if (defSlots != null && fastDefVals != null) {
+                    val slot = defSlots[i]
+                    if (slot >= 0) fastDefVals[slot] else Float.NaN
+                } else {
+                    poseDefaults[ids[i]] ?: Float.NaN
+                }
                 if (fallback.isFinite()) fallback else touchedDefaults[i]
             }
             inputArr[i] = v

@@ -226,21 +226,25 @@ object SkeletonMotions {
 
 	@Volatile private var preparedIdle: PreparedIdle? = null
 
+	internal fun liveIdleTracks(spec: SkeletonSpec?, settings: MotionPresetSettings = MotionPresetSettings()): List<MotionTrack> {
+		// Building a skeleton idle expands pose tracks into joint curves. It depends only on the
+		// immutable skeleton and the settings, while this sampler runs on every preview frame.
+		val cached = preparedIdle
+		return if (cached != null && cached.spec === spec && cached.settings == settings) cached.tracks else synchronized(this) {
+			val current = preparedIdle
+			if (current != null && current.spec === spec && current.settings == settings) current.tracks else
+				MotionPresets.tracks("Idle", spec, settings.copy(values = settings.values + (MotionPresets.BLINK to 0f)))
+					.also { preparedIdle = PreparedIdle(spec, settings, it) }
+		}
+	}
+
 	/**
 	 * The values the idle, tuned by [settings], holds at [elapsed] seconds, body parameters included. The
 	 * preview evaluates the same tracks the export writes; it blinks on its own clock, so the idle's blink
 	 * stays out.
 	 */
 	fun liveIdle(spec: SkeletonSpec?, elapsed: Double, settings: MotionPresetSettings = MotionPresetSettings()): Map<ParameterId, Float> {
-		// Building a skeleton idle expands pose tracks into joint curves. It depends only on the
-		// immutable skeleton and the settings, while this sampler runs on every preview frame.
-		val cached = preparedIdle
-		val tracks = if (cached != null && cached.spec === spec && cached.settings == settings) cached.tracks else synchronized(this) {
-			val current = preparedIdle
-			if (current != null && current.spec === spec && current.settings == settings) current.tracks else
-				MotionPresets.tracks("Idle", spec, settings.copy(values = settings.values + (MotionPresets.BLINK to 0f)))
-					.also { preparedIdle = PreparedIdle(spec, settings, it) }
-		}
+		val tracks = liveIdleTracks(spec, settings)
 		return tracks.associate { ParameterId(it.parameterId) to sample(it, elapsed, loop = true) }
 	}
 

@@ -41,18 +41,33 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
     private var cachedPoseParams: List<Parameter>? = null
     private var cachedPoseWorkspaceId: String? = null
     private var cachedPose: WorkspacePose? = null
+    private var cachedPoseValues: FloatArray = FloatArray(0)
     private var cachedParamDefsSource: List<Parameter>? = null
     private var cachedParamDefsMap: Map<ParameterId, Parameter> = emptyMap()
+    private var cachedGenState: String? = null
+    private var cachedGenValue: String = ""
+
+    private fun generationOf(state: String): String {
+        if (cachedGenState === state) return cachedGenValue
+        return state.substringBeforeLast(':').also {
+            cachedGenState = state
+            cachedGenValue = it
+        }
+    }
 
     private fun readPoseCached(parameters: List<Parameter>, auxiliary: JsonObject, workspaceId: String): WorkspacePose {
         if (cachedPoseAux === auxiliary && cachedPoseParams === parameters && cachedPoseWorkspaceId == workspaceId) {
             cachedPose?.let { return it }
         }
-        return PreviewSessions.read(parameters, auxiliary, workspaceId).also {
+        return PreviewSessions.read(parameters, auxiliary, workspaceId).also { pose ->
             cachedPoseAux = auxiliary
             cachedPoseParams = parameters
             cachedPoseWorkspaceId = workspaceId
-            cachedPose = it
+            cachedPose = pose
+            cachedPoseValues = FloatArray(parameters.size) { i ->
+                val p = parameters[i]
+                pose.values[p.id] ?: p.default
+            }
         }
     }
 
@@ -104,7 +119,7 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
         require(capture.projectId == projectId) { "Operation targets another project" }
         require(workspaceId.isNotBlank()) { "Workspace ID must be nonempty" }
         require(dt.isFinite() && dt in 0f..1f) { "Physics delta must lie within 0..1 seconds" }
-        val generation = state.substringBeforeLast(':')
+        val generation = generationOf(state)
         val session = sessions[workspaceId]?.takeIf { it.projectId == projectId && it.generation == generation } ?: Session(projectId, generation)
         val params = capture.model.rig.puppet.parameters
         val pose = readPoseCached(params, capture.auxiliary, workspaceId)
@@ -225,7 +240,7 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
                                 initialTracking: Boolean = false, initialSmoothTracking: Boolean = false): PlaybackFrameData {
         require(dt == null || (dt.isFinite() && dt in 0f..1f)) { "Frame delta must lie within 0..1 seconds" }
         val capture = runtime.capture()
-        val generation = capture.state.substringBeforeLast(':')
+        val generation = generationOf(capture.state)
         var session = sessions[workspaceId]?.takeIf { it.projectId == capture.projectId && it.generation == generation }
             ?: Session(capture.projectId, generation, tracking = initialTracking, smoothTracking = initialSmoothTracking)
         val now = System.nanoTime()
@@ -263,8 +278,9 @@ internal class WorkspacePlaybackSessions(private val runtime: WorkspaceRuntime<R
             val oneShotClip = session.motionId?.let { clip(capture, it) }
             val locked = pose.locked
             val fastMap = if (oneShotClip == null && locked.isEmpty()) {
-                session.animationClock.sampleModifierArray(
+                session.animationClock.sampleArray(
                     model = capture.model,
+                    basePoseValues = cachedPoseValues,
                     animate = true,
                     tracking = session.tracking && session.pointer != null,
                     pointerX = session.pointer?.first ?: 0f,

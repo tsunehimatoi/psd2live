@@ -110,7 +110,9 @@ internal fun applyPointerPreviewPoseArray(
     for (i in parameters.indices) {
         val p = parameters[i]
         val v = values[i]
-        values[i] = if (v.isFinite()) v.coerceIn(p.min, p.max) else p.default
+        values[i] = if (!v.isFinite()) p.default
+            else if (p.repeat) MotionLoops.wrap(v, p.min, p.max)
+            else v.coerceIn(p.min, p.max)
     }
 }
 
