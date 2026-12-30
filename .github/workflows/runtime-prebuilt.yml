@@ -90,8 +90,8 @@ jobs:
           NAME: ${{ steps.asset.outputs.name }}
         run: |
           cargo test --release
-          cargo test --release --features cubism-host
-          cargo build --release --lib --features cubism-host
+          cargo test --release --features cubism-host,desktop-host
+          cargo build --release --lib --features cubism-host,desktop-host
           cp target/release/libp2l_runtime.so "$NAME"
           sha256sum "$NAME" > "$NAME.sha256"
           # The library first: the checksum marks the pair as complete.

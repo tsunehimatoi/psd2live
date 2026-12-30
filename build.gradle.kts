@@ -467,9 +467,9 @@ val buildRuntime = tasks.register<Exec>("buildRuntime") {
 	workingDir = runtimeDir
 	inputs.property("cubismHost", cubismHost)
 	if (cubismHost) {
-		commandLine("cargo", "build", "--release", "--lib", "--features", "cubism-host")
+		commandLine("cargo", "build", "--release", "--lib", "--features", "cubism-host,desktop-host")
 	} else {
-		commandLine("cargo", "build", "--release", "--lib")
+		commandLine("cargo", "build", "--release", "--lib", "--features", "desktop-host")
 	}
 	if (hostOs == "macos") {
 		val macosDeploymentTarget = System.getenv("MACOSX_DEPLOYMENT_TARGET")?.takeIf { it.isNotBlank() } ?: "13.0"

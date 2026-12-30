@@ -139,6 +139,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		fun gpuEnableSkikoD3d12Tearing(directXDevicePtr: Long, expectedHwnd: Long): Boolean
 		fun gpuCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment
 		fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment
+		fun gpuCreateOpenGlCurrent(isGles: Boolean, error: MemorySegment, errorCapacity: Long): MemorySegment
 		fun gpuCreateSoftware(): MemorySegment
 		fun gpuDestroy(gpu: MemorySegment)
 		fun gpuBackend(gpu: MemorySegment): Int
@@ -151,6 +152,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		fun gpuFreeMesh(gpu: MemorySegment, meshId: Int)
 		fun gpuTargetCreate(gpu: MemorySegment): MemorySegment
 		fun gpuTargetEnsure(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, samples: Int, scale: Int, outNativeTex: MemorySegment, outCapW: MemorySegment, outCapH: MemorySegment, outFormat: MemorySegment): Boolean
+		fun gpuTargetGlFramebuffer(target: MemorySegment): Int
 		fun gpuTargetNotifyState(gpu: MemorySegment, target: MemorySegment, nativeState: Int)
 		fun gpuTargetReadPixels(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, outRgbaPremul: MemorySegment): Boolean
 		fun gpuTargetDestroy(gpu: MemorySegment, target: MemorySegment)
@@ -285,6 +287,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lGpuEnableSkikoD3d12Tearing = optional("p2l_gpu_enable_skiko_d3d12_tearing", FunctionDescriptor.of(BYTE, LONG, LONG))
 		private val p2lGpuCreateMetal = optional("p2l_gpu_create_metal", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
 		private val p2lGpuCreateD3d12 = optional("p2l_gpu_create_d3d12", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
+		private val p2lGpuCreateOpenGlCurrent = optional("p2l_gpu_create_opengl_current", FunctionDescriptor.of(ADDRESS, BYTE, ADDRESS, LONG))
 		private val p2lGpuCreateSoftware = optional("p2l_gpu_create_software", FunctionDescriptor.of(ADDRESS))
 		private val p2lGpuDestroy = optional("p2l_gpu_destroy", FunctionDescriptor.ofVoid(ADDRESS))
 		private val p2lGpuBackend = optional("p2l_gpu_backend", FunctionDescriptor.of(INT, ADDRESS), critical = true)
@@ -297,6 +300,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lGpuFreeMesh = optional("p2l_gpu_free_mesh", FunctionDescriptor.ofVoid(ADDRESS, INT))
 		private val p2lGpuTargetCreate = optional("p2l_gpu_target_create", FunctionDescriptor.of(ADDRESS, ADDRESS))
 		private val p2lGpuTargetEnsure = optional("p2l_gpu_target_ensure", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, INT, INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS))
+		private val p2lGpuTargetGlFramebuffer = optional("p2l_gpu_target_gl_framebuffer", FunctionDescriptor.of(INT, ADDRESS), critical = true)
 		private val p2lGpuTargetNotifyState = optional("p2l_gpu_target_notify_state", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, INT), critical = true)
 		private val p2lGpuTargetReadPixels = optional("p2l_gpu_target_read_pixels", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, ADDRESS))
 		private val p2lGpuTargetDestroy = optional("p2l_gpu_target_destroy", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS))
@@ -462,6 +466,8 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			p2lGpuCreateMetal?.let { it.invokeExact(mtlDevice, mtlQueue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
 			p2lGpuCreateD3d12?.let { it.invokeExact(d3d12Device, d3d12Queue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
+		override fun gpuCreateOpenGlCurrent(isGles: Boolean, error: MemorySegment, errorCapacity: Long): MemorySegment =
+			p2lGpuCreateOpenGlCurrent?.let { it.invokeExact((if (isGles) 1 else 0).toByte(), error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuCreateSoftware(): MemorySegment =
 			p2lGpuCreateSoftware?.let { it.invokeExact() as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuDestroy(gpu: MemorySegment) { p2lGpuDestroy?.invokeExact(gpu) }
@@ -482,6 +488,8 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			p2lGpuTargetCreate?.let { it.invokeExact(gpu) as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuTargetEnsure(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, samples: Int, scale: Int, outNativeTex: MemorySegment, outCapW: MemorySegment, outCapH: MemorySegment, outFormat: MemorySegment): Boolean =
 			p2lGpuTargetEnsure?.let { (it.invokeExact(gpu, target, width, height, samples, scale, outNativeTex, outCapW, outCapH, outFormat) as Byte).toInt() != 0 } ?: false
+		override fun gpuTargetGlFramebuffer(target: MemorySegment): Int =
+			p2lGpuTargetGlFramebuffer?.let { it.invokeExact(target) as Int } ?: 0
 		override fun gpuTargetNotifyState(gpu: MemorySegment, target: MemorySegment, nativeState: Int) { p2lGpuTargetNotifyState?.invokeExact(gpu, target, nativeState) }
 		override fun gpuTargetReadPixels(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, outRgbaPremul: MemorySegment): Boolean =
 			p2lGpuTargetReadPixels?.let { (it.invokeExact(gpu, target, width, height, outRgbaPremul) as Byte).toInt() != 0 } ?: false
@@ -614,6 +622,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lGpuEnableSkikoD3d12Tearing = optional("p2l_gpu_enable_skiko_d3d12_tearing", FunctionDescriptor.of(BYTE, LONG, LONG))
 		private val p2lGpuCreateMetal = optional("p2l_gpu_create_metal", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
 		private val p2lGpuCreateD3d12 = optional("p2l_gpu_create_d3d12", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
+		private val p2lGpuCreateOpenGlCurrent = optional("p2l_gpu_create_opengl_current", FunctionDescriptor.of(ADDRESS, BYTE, ADDRESS, LONG))
 		private val p2lGpuCreateSoftware = optional("p2l_gpu_create_software", FunctionDescriptor.of(ADDRESS))
 		private val p2lGpuDestroy = optional("p2l_gpu_destroy", FunctionDescriptor.ofVoid(ADDRESS))
 		private val p2lGpuBackend = optional("p2l_gpu_backend", FunctionDescriptor.of(INT, ADDRESS), critical = true)
@@ -626,6 +635,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lGpuFreeMesh = optional("p2l_gpu_free_mesh", FunctionDescriptor.ofVoid(ADDRESS, INT))
 		private val p2lGpuTargetCreate = optional("p2l_gpu_target_create", FunctionDescriptor.of(ADDRESS, ADDRESS))
 		private val p2lGpuTargetEnsure = optional("p2l_gpu_target_ensure", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, INT, INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS))
+		private val p2lGpuTargetGlFramebuffer = optional("p2l_gpu_target_gl_framebuffer", FunctionDescriptor.of(INT, ADDRESS), critical = true)
 		private val p2lGpuTargetNotifyState = optional("p2l_gpu_target_notify_state", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, INT), critical = true)
 		private val p2lGpuTargetReadPixels = optional("p2l_gpu_target_read_pixels", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, INT, INT, ADDRESS))
 		private val p2lGpuTargetDestroy = optional("p2l_gpu_target_destroy", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS))
@@ -791,6 +801,8 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			p2lGpuCreateMetal?.let { it.invokeExact(mtlDevice, mtlQueue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
 			p2lGpuCreateD3d12?.let { it.invokeExact(d3d12Device, d3d12Queue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
+		override fun gpuCreateOpenGlCurrent(isGles: Boolean, error: MemorySegment, errorCapacity: Long): MemorySegment =
+			p2lGpuCreateOpenGlCurrent?.let { it.invokeExact((if (isGles) 1 else 0).toByte(), error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuCreateSoftware(): MemorySegment =
 			p2lGpuCreateSoftware?.let { it.invokeExact() as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuDestroy(gpu: MemorySegment) { p2lGpuDestroy?.invokeExact(gpu) }
@@ -811,6 +823,8 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			p2lGpuTargetCreate?.let { it.invokeExact(gpu) as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuTargetEnsure(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, samples: Int, scale: Int, outNativeTex: MemorySegment, outCapW: MemorySegment, outCapH: MemorySegment, outFormat: MemorySegment): Boolean =
 			p2lGpuTargetEnsure?.let { (it.invokeExact(gpu, target, width, height, samples, scale, outNativeTex, outCapW, outCapH, outFormat) as Byte).toInt() != 0 } ?: false
+		override fun gpuTargetGlFramebuffer(target: MemorySegment): Int =
+			p2lGpuTargetGlFramebuffer?.let { it.invokeExact(target) as Int } ?: 0
 		override fun gpuTargetNotifyState(gpu: MemorySegment, target: MemorySegment, nativeState: Int) { p2lGpuTargetNotifyState?.invokeExact(gpu, target, nativeState) }
 		override fun gpuTargetReadPixels(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, outRgbaPremul: MemorySegment): Boolean =
 			p2lGpuTargetReadPixels?.let { (it.invokeExact(gpu, target, width, height, outRgbaPremul) as Byte).toInt() != 0 } ?: false
@@ -1508,6 +1522,17 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		GpuDevice(handle)
 	}
 
+	/** Creates an OpenGL 3.3 Core (or OpenGL ES 3.0 when [isGles]) GPU backend bound to the calling thread's active GL context. */
+	public fun createOpenGlGpu(isGles: Boolean = false): GpuDevice = Arena.ofConfined().use { arena ->
+		val error = arena.allocate(512L)
+		val handle = native.gpuCreateOpenGlCurrent(isGles, error, 512L)
+		if (handle == MemorySegment.NULL) {
+			val msg = error.getString(0, Charsets.UTF_8).ifBlank { "OpenGL GPU backend unavailable" }
+			throw IllegalStateException(msg)
+		}
+		GpuDevice(handle)
+	}
+
 	public fun createSoftwareGpu(): GpuDevice {
 		val handle = native.gpuCreateSoftware()
 		if (handle == MemorySegment.NULL) throw IllegalStateException("ABI 1.7 software GPU backend unavailable")
@@ -1767,6 +1792,12 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 					capacityHeight = outH.get(INT, 0L),
 					nativeFormat = outFmt.get(INT, 0L),
 				)
+			}
+
+			/** Returns the OpenGL resolve FBO handle backing this target (0 on non-OpenGL backends or before [ensure]). */
+			public fun glFramebuffer(): Int {
+				val tgtPtr = targetPtr ?: return 0
+				return native.gpuTargetGlFramebuffer(tgtPtr)
 			}
 
 			/** Updates the external resource state left on this target's resolve texture by the host graphics engine (e.g. Skia D3D12 `COPY_SOURCE`). */
@@ -2111,6 +2142,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		public const val GPU_BACKEND_SOFTWARE: Int = 1
 		public const val GPU_BACKEND_METAL: Int = 2
 		public const val GPU_BACKEND_D3D12: Int = 3
+		public const val GPU_BACKEND_OPENGL: Int = 4
 
 		public const val GPU_PIXEL_BGRA8_PREMUL: Int = 0
 		public const val GPU_PIXEL_RGBA8_PREMUL: Int = 1

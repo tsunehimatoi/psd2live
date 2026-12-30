@@ -16,7 +16,7 @@ runs:
           extra_test_args=(-- --test-threads=1)
         fi
         cargo test --locked --release --manifest-path runtime/Cargo.toml "${extra_test_args[@]}"
-        cargo test --locked --release --manifest-path runtime/Cargo.toml --features cubism-host "${extra_test_args[@]}"
-        cargo build --locked --release --lib --manifest-path runtime/Cargo.toml --features cubism-host
+        cargo test --locked --release --manifest-path runtime/Cargo.toml --features cubism-host,desktop-host "${extra_test_args[@]}"
+        cargo build --locked --release --lib --manifest-path runtime/Cargo.toml --features cubism-host,desktop-host
         cargo test --locked --release --manifest-path plugins/native-core/Cargo.toml
         cargo build --locked --release --manifest-path plugins/native-core/Cargo.toml

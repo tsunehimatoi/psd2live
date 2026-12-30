@@ -10,7 +10,6 @@ import io.github.psd2live.render.GpuExecutor
 import io.github.psd2live.render.GpuResources
 import io.github.psd2live.render.GraphicsSettings
 import io.github.psd2live.render.NativeP2lrtRenderer
-import io.github.psd2live.render.P2lrtGlRenderer
 import io.github.psd2live.render.PrimaryGpuExecutor
 import io.github.psd2live.render.SkiaGpu
 import io.github.psd2live.render.TargetQuality
@@ -41,49 +40,29 @@ internal object RenderPreviewBridge {
             gpu == null || gpu === wrapWindow(SkiaGpu.primary)
         }
         PreviewRenderHost.p2lrtRendererFactory = {
-            val activeRes = activeTurnResources.get()
-            val nativeDev = activeRes?.nativeGpu
-            if (nativeDev != null) {
-                val resRef = WeakReference(activeRes)
-                val nativeRenderer = NativeP2lrtRenderer(nativeDev, sharedTextures = activeRes.sharedPageTextures()) {
-                    resRef.get()?.activeNativeTarget
-                }
-                object : PreviewP2lrtRenderer {
-                    override fun setRig(rig: P2lRuntime.Rig, pages: List<BufferedImage>) =
-                        nativeRenderer.setRig(rig, pages)
+            val activeRes = checkNotNull(activeTurnResources.get()) { "No active GPU resources for p2lrt preview" }
+            val nativeDev = checkNotNull(activeRes.nativeGpu) { "Native GPU device is unavailable for p2lrt preview" }
+            val resRef = WeakReference(activeRes)
+            val nativeRenderer = NativeP2lrtRenderer(nativeDev, sharedTextures = activeRes.sharedPageTextures()) {
+                resRef.get()?.activeNativeTarget
+            }
+            object : PreviewP2lrtRenderer {
+                override fun setRig(rig: P2lRuntime.Rig, pages: List<BufferedImage>) =
+                    nativeRenderer.setRig(rig, pages)
 
-                    override fun draw(
-                        rig: P2lRuntime.Rig,
-                        framebuffer: Int,
-                        width: Int,
-                        height: Int,
-                        pixelsPerCanvas: Float,
-                        offsetX: Float,
-                        offsetY: Float,
-                        samples: Int,
-                        evalStamp: Long,
-                    ) = nativeRenderer.draw(rig, width, height, pixelsPerCanvas, offsetX, offsetY)
+                override fun draw(
+                    rig: P2lRuntime.Rig,
+                    framebuffer: Int,
+                    width: Int,
+                    height: Int,
+                    pixelsPerCanvas: Float,
+                    offsetX: Float,
+                    offsetY: Float,
+                    samples: Int,
+                    evalStamp: Long,
+                ) = nativeRenderer.draw(rig, width, height, pixelsPerCanvas, offsetX, offsetY)
 
-                    override fun close() = nativeRenderer.close()
-                }
-            } else {
-                val gl = P2lrtGlRenderer(sharedTextures = activeRes?.sharedPageTextures())
-                object : PreviewP2lrtRenderer {
-                    override fun setRig(rig: P2lRuntime.Rig, pages: List<BufferedImage>) = gl.setRig(rig, pages)
-                    override fun draw(
-                        rig: P2lRuntime.Rig,
-                        framebuffer: Int,
-                        width: Int,
-                        height: Int,
-                        pixelsPerCanvas: Float,
-                        offsetX: Float,
-                        offsetY: Float,
-                        samples: Int,
-                        evalStamp: Long,
-                    ) = gl.draw(rig, framebuffer, width, height, pixelsPerCanvas, offsetX, offsetY, samples, evalStamp)
-
-                    override fun close() = gl.close()
-                }
+                override fun close() = nativeRenderer.close()
             }
         }
     }

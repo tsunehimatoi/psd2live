@@ -21,6 +21,12 @@ host-allocator = []
 cubism-host = []
 # Optional: links against a user-downloaded Live2DCubismCore static or shared library at compile time via CUBISM_SDK_ROOT.
 cubism-sdk = ["cubism-host"]
+# Optional: exports PSD2Live desktop editor canvas scene commands (`p2l_gpu_draw_canvas_scene`, `p2l_gpu_sync_mesh`, `p2l_gpu_free_mesh`).
+editor-canvas = []
+# Optional: exports Skiko desktop window interop probes (`p2l_gpu_probe_skiko_*`, `p2l_gpu_enable_skiko_d3d12_tearing`, `p2l_gpu_target_gl_framebuffer`).
+skiko-interop = []
+# Convenience feature bundle enabled by PSD2Live's desktop editor builds (omitted from standalone MIT `p2l-runtime` distributions).
+desktop-host = ["editor-canvas", "skiko-interop"]
 # Backward-compatible alias for the default pure .p2lrt-only configuration.
 p2lrt-only = ["host-allocator"]
 

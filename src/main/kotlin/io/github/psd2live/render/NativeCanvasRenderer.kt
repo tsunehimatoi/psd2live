@@ -13,19 +13,6 @@ import java.nio.ByteOrder
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * Common GPU editing-canvas and atlas-page renderer contract implemented by [GlCanvasRenderer] (OpenGL 3.3)
- * and [NativeCanvasRenderer] (macOS Metal, Windows Direct3D 12, and headless software conformance).
- */
-internal interface CanvasRenderer : AutoCloseable {
-	val hasPendingPageHandoff: Boolean
-	val pageTextureCount: Int
-	fun draw(viewId: String, scene: GpuScene, target: DrawTarget)
-	fun render(viewId: String, scene: GpuScene): Bitmap
-	fun release(viewId: String, handoffInFrame: Boolean = false)
-	fun finishPageHandoff()
-}
-
 internal object NativePageTextures {
 	private const val PARALLEL_PREMULTIPLY_THRESHOLD = 262_144
 
@@ -118,19 +105,19 @@ internal class NativeFilteringFollower(private val mipmaps: Boolean) {
 }
 
 /**
- * Draws [CanvasScene] and [AtlasScene] frames through `p2l_gpu_draw_canvas_scene` (ABI 1.7) on Metal,
- * Direct3D 12, or the cross-platform reference software backend.
+ * Unified GPU editing-canvas and atlas-page renderer driven by `p2l_gpu_draw_canvas_scene` across
+ * Direct3D 12, Metal, OpenGL 3.3, and the cross-platform reference software backend.
  *
- * Preserves [GlCanvasRenderer]'s copy-on-write mesh identity caching (pan/zoom uploads zero vertices; deformation
- * uploads only changed world-position arrays), incremental [PaintScene] sub-rectangle updates, atlas page handoff
- * across multi-window transitions, 18×5 blend/alpha composite layers, smooth mask coverage unions, and all 5
- * [OverlayItem] primitives in a single off-heap encoded command submission per frame.
+ * Keeps copy-on-write mesh identity caching (pan/zoom uploads zero vertices; deformation uploads only changed
+ * world-position arrays), incremental [PaintScene] sub-rectangle updates, atlas page handoff across multi-window
+ * transitions, 18×5 blend/alpha composite layers, smooth mask coverage unions, and all 5 [OverlayItem] primitives
+ * in a single off-heap encoded command submission per frame.
  */
 internal class NativeCanvasRenderer(
 	private val device: P2lRuntime.GpuDevice,
 	private val mipmaps: Boolean = true,
 	private val sharedTextures: SharedPageTextureRegistry? = null,
-) : CanvasRenderer {
+) : AutoCloseable {
 	private class CachedMesh(val id: Int) {
 		var validIndices: Boolean = false
 		var lastVertexCount: Int = -1
@@ -155,18 +142,21 @@ internal class NativeCanvasRenderer(
 
 	private val nextMeshId = AtomicInteger(1)
 	private val encoder = P2lRuntime.GpuSceneEncoder(initialWords = 8192)
-	private val textures = IdentityHashMap<BufferedImage, Int>()
+	private val ownsRegistry = sharedTextures == null
+	private val registry = sharedTextures ?: SharedPageTextureRegistry(
+		uploadFn = { img, mip, filt -> NativePageTextures.upload(device, img, mip, filt) },
+		freeFn = device::freeTexture,
+	)
 	private val views = HashMap<String, View>()
 	private val filtering = NativeFilteringFollower(mipmaps)
-	private var pageCollectionPending = false
 	private var leafMaskMeshes = IntArray(8)
 	private var leafMaskTextures = IntArray(8)
 
-	override val hasPendingPageHandoff: Boolean get() = pageCollectionPending
+	val hasPendingPageHandoff: Boolean get() = registry.hasPendingDeferred
 
-	override val pageTextureCount: Int get() = textures.size
+	val pageTextureCount: Int get() = registry.size
 
-	override fun draw(viewId: String, scene: GpuScene, target: DrawTarget) {
+	fun draw(viewId: String, scene: GpuScene, target: DrawTarget) {
 		val nativeTarget = checkNotNull(target.nativeTarget) {
 			"NativeCanvasRenderer requires a DrawTarget backed by P2lRuntime.GpuDevice.GpuTarget"
 		}
@@ -174,7 +164,7 @@ internal class NativeCanvasRenderer(
 		val height = scene.height.coerceAtLeast(1)
 		val view = views.getOrPut(viewId) { View() }
 		filtering.follow(device) {
-			textures.values.asSequence() + views.values.asSequence().flatMap { it.rasters.values }
+			registry.textureIds() + views.values.asSequence().flatMap { it.rasters.values }
 		}
 		holdPages(view, scene)
 		encoder.reset()
@@ -210,7 +200,7 @@ internal class NativeCanvasRenderer(
 		}
 	}
 
-	override fun render(viewId: String, scene: GpuScene): Bitmap {
+	fun render(viewId: String, scene: GpuScene): Bitmap {
 		val width = scene.width.coerceAtLeast(1)
 		val height = scene.height.coerceAtLeast(1)
 		val view = views.getOrPut(viewId) { View() }
@@ -243,9 +233,7 @@ internal class NativeCanvasRenderer(
 		return bitmap
 	}
 
-	fun release(viewId: String) = release(viewId, handoffInFrame = false)
-
-	override fun release(viewId: String, handoffInFrame: Boolean) {
+	fun release(viewId: String, handoffInFrame: Boolean = false) {
 		val view = views.remove(viewId) ?: return
 		view.meshes.values.forEach { device.freeMesh(it.id) }
 		view.meshes.clear()
@@ -260,26 +248,33 @@ internal class NativeCanvasRenderer(
 		view.rasters.clear()
 		view.rastersDrawn.clear()
 		if (view.pages.isNotEmpty()) {
-			if (handoffInFrame) pageCollectionPending = true else dropUnusedTextures()
+			registry.releaseAll(view.pages, defer = handoffInFrame)
+			view.pages = emptyList()
 		}
 	}
 
-	override fun finishPageHandoff() {
-		if (pageCollectionPending) dropUnusedTextures()
+	fun finishPageHandoff() {
+		registry.flushDeferred()
 	}
 
 	override fun close() {
 		views.keys.toList().forEach { release(it, handoffInFrame = false) }
-		if (sharedTextures != null) sharedTextures.releaseAll(textures.keys)
-		else textures.values.forEach(device::freeTexture)
-		textures.clear()
+		if (ownsRegistry) registry.close() else registry.flushDeferred()
 		encoder.close()
 	}
 
 	private fun holdPages(view: View, scene: GpuScene) {
 		val pages = view.pagesScratch
 		pages.clear()
-		if (scene is CanvasScene) pages.addAll(scene.rig.atlasPages)
+		if (scene is CanvasScene) {
+			for (img in scene.rig.atlasPages) {
+				var present = false
+				for (i in pages.indices) {
+					if (pages[i] === img) { present = true; break }
+				}
+				if (!present) pages += img
+			}
+		}
 		val overlay = when (scene) {
 			is CanvasScene -> scene.overlay
 			is AtlasScene -> scene.overlay
@@ -292,32 +287,26 @@ internal class NativeCanvasRenderer(
 			}
 			if (!present) pages += image
 		}
-		val changed = pages.size != view.pages.size || pages.indices.any { pages[it] !== view.pages[it] }
+		val prev = view.pages
+		val changed = pages.size != prev.size || pages.indices.any { pages[it] !== prev[it] }
 		if (!changed) return
-		view.pages = ArrayList(pages)
-		dropUnusedTextures()
-	}
-
-	private fun dropUnusedTextures() {
-		pageCollectionPending = false
-		if (textures.isEmpty()) return
-		val held = java.util.Collections.newSetFromMap(IdentityHashMap<BufferedImage, Boolean>())
-		for (view in views.values) held += view.pages
-		val iterator = textures.entries.iterator()
-		while (iterator.hasNext()) {
-			val (image, texId) = iterator.next()
-			if (image !in held) {
-				if (sharedTextures != null) sharedTextures.release(image) else device.freeTexture(texId)
-				iterator.remove()
+		for (img in pages) {
+			if (prev.none { it === img }) {
+				registry.acquire(img, mipmaps, filtering.current)
 			}
 		}
+		for (img in prev) {
+			if (pages.none { it === img }) {
+				registry.release(img, defer = false)
+			}
+		}
+		view.pages = ArrayList(pages)
 	}
 
-	private fun texture(image: BufferedImage): Int =
-		textures.getOrPut(image) {
-			sharedTextures?.acquire(image, mipmaps, filtering.current)
-				?: NativePageTextures.upload(device, image, mipmaps, filtering.current)
-		}
+	private fun texture(image: BufferedImage): Int {
+		val existing = registry.lookup(image)
+		return if (existing != 0) existing else registry.acquire(image, mipmaps, filtering.current)
+	}
 
 	private fun syncMesh(
 		view: View,

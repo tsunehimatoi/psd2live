@@ -6,6 +6,7 @@ import io.github.psd2live.application.WorkspaceRuntime
 import io.github.psd2live.core.*
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
+import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.render.*
 import io.github.psd2live.ui.build
@@ -68,21 +69,24 @@ class FirstCorrectFrameTool {
                     metadata["java"] = System.getProperty("java.version")
                     metadata["os"] = System.getProperty("os.name") + " " + System.getProperty("os.version")
                     metadata["processors"] = Runtime.getRuntime().availableProcessors().toString()
-                    for ((tier, columns) in listOf("small" to 4, "medium" to 12, "large" to 24)) {
-                        // Model generation and authoritative installation are explicitly outside this metric.
-                        val fixture = Fixture(tier, columns)
-                        for (index in 1..samples) {
-                            fixture.install(index)
-                            rows += sample(fixture, "renderer_cold", index, renderer = null)
-                        }
-                        GlCanvasRenderer(mipmaps = false).use { renderer ->
-                            repeat(if (benchmark) 5 else 1) { index ->
-                                fixture.install(index)
-                                draw(fixture.runtime.capture(), fixture, renderer) // discarded warm-up; no timing sample
-                            }
+                    val runtime = checkNotNull(P2lRuntime.load()?.takeIf { it.gpuSupported }) { "Native p2l_runtime with GPU support unavailable" }
+                    runtime.createOpenGlGpu(isGles = false).use { gpu ->
+                        for ((tier, columns) in listOf("small" to 4, "medium" to 12, "large" to 24)) {
+                            // Model generation and authoritative installation are explicitly outside this metric.
+                            val fixture = Fixture(tier, columns)
                             for (index in 1..samples) {
                                 fixture.install(index)
-                                rows += sample(fixture, "renderer_warm", index, renderer)
+                                rows += sample(fixture, "renderer_cold", index, gpu = gpu, renderer = null)
+                            }
+                            NativeCanvasRenderer(gpu, mipmaps = false).use { renderer ->
+                                repeat(if (benchmark) 5 else 1) { index ->
+                                    fixture.install(index)
+                                    draw(fixture.runtime.capture(), fixture, renderer) // discarded warm-up; no timing sample
+                                }
+                                for (index in 1..samples) {
+                                    fixture.install(index)
+                                    rows += sample(fixture, "renderer_warm", index, gpu = gpu, renderer = renderer)
+                                }
                             }
                         }
                     }
@@ -98,14 +102,14 @@ class FirstCorrectFrameTool {
         }
     }
 
-    private fun sample(fixture: Fixture, mode: String, index: Int, renderer: GlCanvasRenderer?): Row {
+    private fun sample(fixture: Fixture, mode: String, index: Int, gpu: P2lRuntime.GpuDevice, renderer: NativeCanvasRenderer?): Row {
         val candidate = "${fixture.tier}/$mode/$index"
         val expected = fixture.expected(index)
         val started = System.nanoTime()
         val captured = RigBuildProfile.stage("first frame: capture") { fixture.runtime.capture() }
         val probe = FirstCorrectFrameProbe("first-frame/$candidate", captured.revision, candidate, captured.model, started, expected)
         val result = if (renderer == null) {
-            val fresh = RigBuildProfile.stage("first frame: renderer initialization") { GlCanvasRenderer(mipmaps = false) }
+            val fresh = RigBuildProfile.stage("first frame: renderer initialization") { NativeCanvasRenderer(gpu, mipmaps = false) }
             fresh.use { draw(captured, fixture, it) }
         } else draw(captured, fixture, renderer)
         val elapsed = probe.complete(captured.revision, candidate, result.model, result.pixels, result.completedAt)
@@ -117,7 +121,7 @@ class FirstCorrectFrameTool {
 
     private class Readback(val model: RigPreviewModel, val pixels: List<Int>, val drawnMeshes: Int, val completedAt: Long)
 
-    private fun draw(captured: WorkspaceCapture<RigPreviewModel>, fixture: Fixture, renderer: GlCanvasRenderer): Readback {
+    private fun draw(captured: WorkspaceCapture<RigPreviewModel>, fixture: Fixture, renderer: NativeCanvasRenderer): Readback {
         val scene = RigBuildProfile.stage("first frame: evaluate and scene") {
             val model = captured.model
             val pose = RigCanvasSupport.evaluateExact(model)

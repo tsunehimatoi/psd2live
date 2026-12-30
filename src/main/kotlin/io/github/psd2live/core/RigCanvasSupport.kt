@@ -94,7 +94,7 @@ internal object RigCanvasSupport {
 	 * The preview at [parameters]: through the Rust runtime once it has compiled the model, else the engine.
 	 * When [transient] is true (live drag preview), avoids scheduling throwaway background native compiles,
 	 * evaluates only dirty drawables (+ transitive glue partners) when deformers/parts/pose are unchanged,
-	 * and preserves [FloatArray] reference identity on unchanged meshes so [GlCanvasRenderer] skips redundant VBO uploads.
+	 * and preserves [FloatArray] reference identity on unchanged meshes so the native canvas renderer skips redundant uploads.
 	 */
 	fun evaluate(
 		model: RigPreviewModel,

@@ -560,22 +560,10 @@ typedef struct P2lVulkanInit {
 #define P2L_GPU_FILTER_ANISO_8X 8
 #define P2L_GPU_FILTER_ANISO_16X 16
 
-#define P2L_GPU_CMD_DRAW_LEAF 1u
-#define P2L_GPU_CMD_BEGIN_GROUP 2u
-#define P2L_GPU_CMD_END_GROUP 3u
-#define P2L_GPU_CMD_LINE_BATCH 4u
-#define P2L_GPU_CMD_POINT_BATCH 5u
-#define P2L_GPU_CMD_POLYLINE_BATCH 6u
-#define P2L_GPU_CMD_FILL_BATCH 7u
-#define P2L_GPU_CMD_TEXTURE_QUAD 8u
-
-bool p2l_gpu_probe_skiko_metal(uint64_t metal_device_obj, uint64_t *out_mtl_device, uint64_t *out_mtl_queue);
-bool p2l_gpu_probe_skiko_d3d12(uint64_t directx_device_ptr, uint64_t expected_hwnd, uint64_t *out_d3d12_device,
-                               uint64_t *out_d3d12_queue);
-bool p2l_gpu_enable_skiko_d3d12_tearing(uint64_t directx_device_ptr, uint64_t expected_hwnd);
 P2lGpu *p2l_gpu_create_metal(uint64_t mtl_device, uint64_t mtl_command_queue, char *error, size_t error_capacity);
 P2lGpu *p2l_gpu_create_d3d12(uint64_t d3d12_device, uint64_t d3d12_command_queue, char *error, size_t error_capacity);
 P2lGpu *p2l_gpu_create_opengl(P2lGlGetProcAddress loader, void *user, bool is_gles, char *error, size_t error_capacity);
+P2lGpu *p2l_gpu_create_opengl_current(bool is_gles, char *error, size_t error_capacity);
 P2lGpu *p2l_gpu_create_d3d11(uint64_t d3d11_device, uint64_t d3d11_context, char *error, size_t error_capacity);
 P2lGpu *p2l_gpu_create_vulkan(const P2lVulkanInit *init, char *error, size_t error_capacity);
 P2lGpu *p2l_gpu_create_software(void);
@@ -588,9 +576,6 @@ bool p2l_gpu_update_texture(P2lGpu *gpu, uint32_t texture_id, uint32_t x, uint32
                             const uint8_t *pixels, int32_t format);
 bool p2l_gpu_set_texture_filtering(P2lGpu *gpu, uint32_t texture_id, int32_t filtering);
 void p2l_gpu_free_texture(P2lGpu *gpu, uint32_t texture_id);
-bool p2l_gpu_sync_mesh(P2lGpu *gpu, uint32_t mesh_id, const float *positions, uint32_t position_floats,
-                       const float *uvs, uint32_t uv_floats, const uint32_t *indices, uint32_t index_count);
-void p2l_gpu_free_mesh(P2lGpu *gpu, uint32_t mesh_id);
 P2lGpuTarget *p2l_gpu_target_create(P2lGpu *gpu);
 /* Ensures [target] has a backing texture of at least [width] x [height] with the requested MSAA [samples] and
  * supersampling [scale]. Non-NULL output pointers receive the native texture handle, allocated capacity, and
@@ -611,8 +596,33 @@ void p2l_gpu_target_destroy(P2lGpu *gpu, P2lGpuTarget *target);
 bool p2l_gpu_draw_rig(P2lGpu *gpu, P2lGpuTarget *target, const P2lRig *rig, const uint32_t *page_textures,
                       uint32_t page_count, uint32_t width, uint32_t height, float scale, float offset_x,
                       float offset_y);
+
+/* Optional PSD2Live desktop editor extensions (only exported when built with `--features editor-canvas` /
+ * `--features skiko-interop` / `--features desktop-host`; omitted from standalone MIT `p2l-runtime` builds). */
+#if defined(P2L_ENABLE_DESKTOP_HOST) || defined(P2L_ENABLE_EDITOR_CANVAS)
+#define P2L_GPU_CMD_DRAW_LEAF 1u
+#define P2L_GPU_CMD_BEGIN_GROUP 2u
+#define P2L_GPU_CMD_END_GROUP 3u
+#define P2L_GPU_CMD_LINE_BATCH 4u
+#define P2L_GPU_CMD_POINT_BATCH 5u
+#define P2L_GPU_CMD_POLYLINE_BATCH 6u
+#define P2L_GPU_CMD_FILL_BATCH 7u
+#define P2L_GPU_CMD_TEXTURE_QUAD 8u
+
+bool p2l_gpu_sync_mesh(P2lGpu *gpu, uint32_t mesh_id, const float *positions, uint32_t position_floats,
+                       const float *uvs, uint32_t uv_floats, const uint32_t *indices, uint32_t index_count);
+void p2l_gpu_free_mesh(P2lGpu *gpu, uint32_t mesh_id);
 bool p2l_gpu_draw_canvas_scene(P2lGpu *gpu, P2lGpuTarget *target, uint32_t width, uint32_t height,
                                const float *pixel_transform, const uint32_t *commands, size_t command_words);
+#endif
+
+#if defined(P2L_ENABLE_DESKTOP_HOST) || defined(P2L_ENABLE_SKIKO_INTEROP)
+bool p2l_gpu_probe_skiko_metal(uint64_t metal_device_obj, uint64_t *out_mtl_device, uint64_t *out_mtl_queue);
+bool p2l_gpu_probe_skiko_d3d12(uint64_t directx_device_ptr, uint64_t expected_hwnd, uint64_t *out_d3d12_device,
+                               uint64_t *out_d3d12_queue);
+bool p2l_gpu_enable_skiko_d3d12_tearing(uint64_t directx_device_ptr, uint64_t expected_hwnd);
+uint32_t p2l_gpu_target_gl_framebuffer(const P2lGpuTarget *target);
+#endif
 
 #ifdef __cplusplus
 }

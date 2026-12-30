@@ -2995,6 +2995,7 @@ pub extern "C" fn p2l_abi_version() -> u32 {
 
 // --- native multi-platform GPU renderer (ABI 1.7 / 1.8) ---
 
+#[cfg(feature = "skiko-interop")]
 #[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_probe_skiko_metal(
     metal_device_obj: u64,
@@ -3017,6 +3018,7 @@ pub unsafe extern "C" fn p2l_gpu_probe_skiko_metal(
     .unwrap_or(false)
 }
 
+#[cfg(feature = "skiko-interop")]
 #[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_probe_skiko_d3d12(
     directx_device_ptr: u64,
@@ -3040,6 +3042,7 @@ pub unsafe extern "C" fn p2l_gpu_probe_skiko_d3d12(
     .unwrap_or(false)
 }
 
+#[cfg(feature = "skiko-interop")]
 #[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_enable_skiko_d3d12_tearing(
     directx_device_ptr: u64,
@@ -3105,6 +3108,27 @@ pub unsafe extern "C" fn p2l_gpu_create_opengl(
 ) -> *mut crate::gpu::GpuDevice {
     match panic::catch_unwind(AssertUnwindSafe(|| {
         crate::gpu::GpuDevice::new_opengl(loader, user, is_gles)
+    })) {
+        Ok(Ok(dev)) => Box::into_raw(Box::new(dev)),
+        Ok(Err(msg)) => {
+            write_error(&msg, error, error_capacity);
+            ptr::null_mut()
+        }
+        Err(payload) => {
+            write_error(&panic_message(payload.as_ref()), error, error_capacity);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_create_opengl_current(
+    is_gles: bool,
+    error: *mut c_char,
+    error_capacity: usize,
+) -> *mut crate::gpu::GpuDevice {
+    match panic::catch_unwind(AssertUnwindSafe(|| {
+        crate::gpu::GpuDevice::new_opengl_current(is_gles)
     })) {
         Ok(Ok(dev)) => Box::into_raw(Box::new(dev)),
         Ok(Err(msg)) => {
@@ -3289,6 +3313,7 @@ pub unsafe extern "C" fn p2l_gpu_free_texture(gpu: *mut crate::gpu::GpuDevice, t
     }
 }
 
+#[cfg(feature = "editor-canvas")]
 #[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_sync_mesh(
     gpu: *mut crate::gpu::GpuDevice,
@@ -3324,6 +3349,7 @@ pub unsafe extern "C" fn p2l_gpu_sync_mesh(
     .unwrap_or(false)
 }
 
+#[cfg(feature = "editor-canvas")]
 #[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_free_mesh(gpu: *mut crate::gpu::GpuDevice, mesh_id: u32) {
     if !gpu.is_null() && mesh_id != 0 {
@@ -3375,6 +3401,20 @@ pub unsafe extern "C" fn p2l_gpu_target_ensure(
         true
     }))
     .unwrap_or(false)
+}
+
+#[cfg(feature = "skiko-interop")]
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_target_gl_framebuffer(
+    target: *const crate::gpu::GpuRenderTarget,
+) -> u32 {
+    if target.is_null() {
+        return 0;
+    }
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        crate::gpu::GpuDevice::target_gl_framebuffer(&*target)
+    }))
+    .unwrap_or(0)
 }
 
 #[no_mangle]
@@ -3457,6 +3497,7 @@ pub unsafe extern "C" fn p2l_gpu_draw_rig(
     .unwrap_or(false)
 }
 
+#[cfg(feature = "editor-canvas")]
 #[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_draw_canvas_scene(
     gpu: *mut crate::gpu::GpuDevice,

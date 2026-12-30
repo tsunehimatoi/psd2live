@@ -6,6 +6,11 @@
 //! alongside a bit-accurate cross-platform reference `SoftwareBackend` (`P2L_GPU_BACKEND_SOFTWARE`)
 //! for headless conformance testing and driverless fallback.
 
+#![cfg_attr(
+    not(any(feature = "editor-canvas", feature = "skiko-interop", test)),
+    allow(dead_code)
+)]
+
 pub mod software;
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -2427,6 +2432,19 @@ impl GpuDevice {
         Err("OpenGL GPU backend is not available on wasm32".to_string())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new_opengl_current(is_gles: bool) -> Result<Self, String> {
+        let backend = opengl::OpenGlBackend::new_current(is_gles)?;
+        Ok(Self {
+            engine: EngineVariant::OpenGl(GpuEngine::new(backend)),
+        })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn new_opengl_current(_is_gles: bool) -> Result<Self, String> {
+        Err("OpenGL GPU backend is not available on wasm32".to_string())
+    }
+
     #[cfg(target_os = "windows")]
     pub fn new_d3d11(device: u64, context: u64) -> Result<Self, String> {
         let backend = d3d11::D3d11Backend::new(device, context)?;
@@ -2578,6 +2596,7 @@ impl GpuDevice {
         }
     }
 
+    #[cfg(any(feature = "editor-canvas", test))]
     pub fn sync_mesh(
         &mut self,
         mesh_id: u32,
@@ -2600,6 +2619,7 @@ impl GpuDevice {
         }
     }
 
+    #[cfg(any(feature = "editor-canvas", test))]
     pub fn free_mesh(&mut self, mesh_id: u32) {
         match &mut self.engine {
             EngineVariant::Software(e) => e.free_mesh(mesh_id),
@@ -2708,6 +2728,15 @@ impl GpuDevice {
             }
             #[allow(unreachable_patterns)]
             _ => None,
+        }
+    }
+
+    #[cfg(any(feature = "skiko-interop", test))]
+    pub fn target_gl_framebuffer(target: &GpuRenderTarget) -> u32 {
+        match &target.target {
+            #[cfg(not(target_arch = "wasm32"))]
+            TargetVariant::OpenGl { inner, .. } => inner.resolve_fbo_id(),
+            _ => 0,
         }
     }
 
@@ -2848,6 +2877,7 @@ impl GpuDevice {
         }
     }
 
+    #[cfg(any(feature = "editor-canvas", test))]
     pub fn draw_canvas_scene(
         &mut self,
         target: &mut GpuRenderTarget,
@@ -2886,6 +2916,7 @@ impl GpuDevice {
     }
 }
 
+#[cfg(any(feature = "skiko-interop", test))]
 pub fn probe_skiko_metal(
     metal_device_obj: u64,
     out_device: &mut u64,
@@ -2902,6 +2933,7 @@ pub fn probe_skiko_metal(
     }
 }
 
+#[cfg(any(feature = "skiko-interop", test))]
 pub fn probe_skiko_d3d12(
     directx_device_ptr: u64,
     expected_hwnd: u64,
@@ -2919,6 +2951,7 @@ pub fn probe_skiko_d3d12(
     }
 }
 
+#[cfg(any(feature = "skiko-interop", test))]
 pub fn enable_skiko_d3d12_tearing(directx_device_ptr: u64, expected_hwnd: u64) -> bool {
     #[cfg(target_os = "windows")]
     {

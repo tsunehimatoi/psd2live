@@ -123,7 +123,7 @@ internal object ArtworkDrawList {
 
 	/**
 	 * Converts [plan] into a hierarchical [ArtworkNode] tree filtered to [draws], resolving group composite states
-	 * and group mask textures once so [GlCanvasRenderer] and [io.github.psd2live.ui.SkiaRigPainter] agree 1-to-1.
+	 * and group mask textures once so [NativeCanvasRenderer] and [io.github.psd2live.ui.SkiaRigPainter] agree 1-to-1.
 	 */
 	fun buildNodes(
 		plan: List<RigRenderPlanNode>?,

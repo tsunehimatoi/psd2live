@@ -583,7 +583,11 @@ class WindowGpu internal constructor(
 				clearLayerPicture(releaseGpuResources = false)
 				tasks.clear()
 				resources.closeWithoutContext()
-				runCatching { nativeGpu?.close() }
+				if (!isOpenGl) {
+					runCatching { nativeGpu?.close() }
+				} else {
+					DeadContextRetainer.retain(nativeGpu)
+				}
 				nativeGpu = null
 				compositor?.close(releaseGpuResources = false)
 				compositor = null
@@ -714,7 +718,35 @@ class WindowGpu internal constructor(
 					description = "$adapter | Direct3D 12"
 					println("Direct3D 12: $description")
 				}
-				is GlBinding -> Unit
+				is GlBinding -> {
+					if (capabilities == null) {
+						val probed = try {
+							GL.createCapabilities()
+						} catch (failure: Throwable) {
+							if (failure is VirtualMachineError) throw failure
+							failCapabilities("OpenGL native bindings unavailable (${failure.message ?: failure.javaClass.simpleName})")
+							return false
+						}
+						capabilities = probed
+						val profile = if (probed.OpenGL32) runCatching { GL11.glGetInteger(0x9126) }.getOrDefault(0) else 0 // GL_CONTEXT_PROFILE_MASK
+						coreProfile = profile and 1 != 0
+						if (!supportsGpuCanvasCapabilities(probed.OpenGL33)) {
+							val rendererName = runCatching { GL11.glGetString(GL11.GL_RENDERER) }.getOrNull() ?: "Unknown GPU"
+							val versionName = runCatching { GL11.glGetString(GL11.GL_VERSION) }.getOrNull() ?: "Unknown version"
+							description = "$rendererName | $versionName${if (coreProfile) " core" else ""}"
+							failCapabilities("OpenGL 3.3 required ($description)")
+							return false
+						}
+					} else {
+						GL.setCapabilities(capabilities)
+					}
+					val created = runtime.createOpenGlGpu(isGles = false)
+					nativeGpu = created
+					val adapter = created.adapterName.ifBlank { runCatching { GL11.glGetString(GL11.GL_RENDERER) }.getOrNull() ?: "OpenGL GPU" }
+					val versionName = runCatching { GL11.glGetString(GL11.GL_VERSION) }.getOrNull() ?: "OpenGL 3.3"
+					description = "$adapter | $versionName${if (coreProfile) " core" else ""}"
+					println("OpenGL: $description")
+				}
 			}
 			if (this === SkiaGpu.primary) SkiaGpu.refreshStatus(this)
 			true
@@ -734,70 +766,30 @@ class WindowGpu internal constructor(
 		// Installed before the context check: the installed delegate is what makes the context current (Linux).
 		if (javax.swing.SwingUtilities.isEventDispatchThread()) ensureInstalled()
 		if (!isCurrent()) return null
-		if (!isOpenGl) {
-			return withBackendLock {
-				if (directContext() == null) return@withBackendLock null
-				if (!ensureNativeBackendInitialized()) return@withBackendLock null
-				if (inTurn) {
-					runTasks()
-					return@withBackendLock block(resources)
-				}
-				inTurn = true
-				try {
-					resources.flushPendingD3d12SkiaReads()
-					runTasks()
-					block(resources).also { consecutiveNativeTurnFailures = 0 }
-				} catch (failure: Throwable) {
-					if (failure is VirtualMachineError) throw failure
-					consecutiveNativeTurnFailures += 1
-					if (consecutiveNativeTurnFailures >= 3) {
-						failCapabilities("${backend.api} native rendering lost (${failure.message ?: failure.javaClass.simpleName})")
-					}
-					throw failure
-				} finally {
-					inTurn = false
-				}
+		return withBackendLock {
+			val skia = directContext() ?: return@withBackendLock null
+			if (!ensureNativeBackendInitialized()) return@withBackendLock null
+			if (isOpenGl) capabilities?.let { GL.setCapabilities(it) }
+			if (inTurn) {
+				runTasks()
+				return@withBackendLock block(resources)
 			}
-		}
-		val skia = directContext() ?: return null
-		if (capabilities == null) {
-			val probed = try {
-				GL.createCapabilities()
+			inTurn = true
+			try {
+				resources.flushPendingD3d12SkiaReads()
+				runTasks()
+				block(resources).also { consecutiveNativeTurnFailures = 0 }
 			} catch (failure: Throwable) {
 				if (failure is VirtualMachineError) throw failure
-				return failCapabilities("OpenGL native bindings unavailable (${failure.message ?: failure.javaClass.simpleName})")
+				consecutiveNativeTurnFailures += 1
+				if (consecutiveNativeTurnFailures >= 3) {
+					failCapabilities("${backend.api} native rendering lost (${failure.message ?: failure.javaClass.simpleName})")
+				}
+				throw failure
+			} finally {
+				inTurn = false
+				if (isOpenGl) skia.resetGLAll()
 			}
-			capabilities = probed
-			val rendererName = runCatching { GL11.glGetString(GL11.GL_RENDERER) }.getOrNull() ?: "Unknown GPU"
-			val versionName = runCatching { GL11.glGetString(GL11.GL_VERSION) }.getOrNull() ?: "Unknown version"
-			val profile = if (probed.OpenGL32) runCatching { GL11.glGetInteger(0x9126) }.getOrDefault(0) else 0 // GL_CONTEXT_PROFILE_MASK
-			coreProfile = profile and 1 != 0
-			description = "$rendererName | $versionName${if (coreProfile) " core" else ""}"
-			println("OpenGL: $description")
-			if (!supportsGpuCanvasCapabilities(probed.OpenGL33)) {
-				return failCapabilities("OpenGL 3.3 required ($description)")
-			}
-			if (this === SkiaGpu.primary) SkiaGpu.refreshStatus(this)
-		} else {
-			GL.setCapabilities(capabilities)
-		}
-		if (inTurn) {
-			runTasks()
-			return block(resources)
-		}
-		// Skiko flushes at frame swap and GpuTarget renders before its image is sampled; flushing inside turn()
-		// would split WindowCompositor's MSAA layer pass on every frame. Only WindowGpu.dispose() flushes explicitly.
-		inTurn = true
-		// No glGetError here: it waits for the driver's thread where the driver has one (NVIDIA's threaded optimization,
-		// Mesa's glthread) or for the host (WSL, virtual machines). Code that checks errors clears them just before.
-		try {
-			resources.restoreDefaults()
-			runTasks()
-			return block(resources)
-		} finally {
-			inTurn = false
-			// Skia sets again whatever it uses; the next turn starts from restoreDefaults.
-			skia.resetGLAll()
 		}
 	}
 

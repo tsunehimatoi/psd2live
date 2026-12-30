@@ -9,7 +9,7 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.format.model.*
 import io.github.psd2live.render.GpuTarget
-import io.github.psd2live.render.P2lrtGlRenderer
+import io.github.psd2live.render.NativeP2lrtRenderer
 import io.github.psd2live.render.TargetQuality
 import io.github.psd2live.targets.runtime.P2lrt
 import kotlinx.coroutines.runBlocking
@@ -179,10 +179,12 @@ class P2lrtShadowVisualTool {
                 GL11.glDisable(GL11.GL_DITHER)
                 GL11.glEnable(GL13.GL_MULTISAMPLE)
                 DirectContext.makeGL().use { skia ->
-                    P2lrtGlRenderer().use { renderer ->
-                        val target = GpuTarget(coreProfile = true)
-                        try { block(FrameRenderer(runtime, skia, renderer, target)) }
-                        finally { target.dispose() }
+                    runtime.createOpenGlGpu(isGles = false).use { gpu ->
+                        NativeP2lrtRenderer(gpu).use { renderer ->
+                            val target = GpuTarget(coreProfile = true, nativeDevice = gpu)
+                            try { block(FrameRenderer(runtime, skia, renderer, target)) }
+                            finally { target.dispose() }
+                        }
                     }
                 }
             } finally { glfwDestroyWindow(window); GL.setCapabilities(null) }
@@ -195,7 +197,7 @@ class P2lrtShadowVisualTool {
 
     private class FrameRenderer(
         private val runtime: P2lRuntime, private val skia: DirectContext,
-        private val renderer: P2lrtGlRenderer, private val target: GpuTarget,
+        private val renderer: NativeP2lrtRenderer, private val target: GpuTarget,
     ) {
         fun draw(model: RigPreviewModel): Pixels = draw(RigIrCompiler.compile(model), model.atlas.pages.map { it.image })
 
@@ -206,8 +208,7 @@ class P2lrtShadowVisualTool {
                 rig.evaluate()
                 renderer.setRig(rig, pages)
                 checkNotNull(target.render(skia, width, height, bottomUp = false, wanted = quality) { frame ->
-                    check(frame.samples == quality.samples) { "${quality.samples}x MSAA unavailable" }
-                    renderer.draw(rig, frame.framebuffer, width, height, 1f, 0f, 0f, samples = frame.samples)
+                    renderer.draw(rig, width, height, 1f, 0f, 0f, frame.nativeTarget)
                 })
             }
             val (_, _, rgba) = checkNotNull(target.pixels())

@@ -6,13 +6,12 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import java.awt.image.BufferedImage
-import java.util.IdentityHashMap
 
 /**
  * Native GPU renderer for evaluated [P2lRuntime.Rig] instances (`.p2lrt` and `cubism-host` `.moc3` previews)
- * over `p2l_gpu_draw_rig` (ABI 1.7: macOS Metal, Windows Direct3D 12, and cross-platform reference software).
+ * over `p2l_gpu_draw_rig` (macOS Metal, Windows Direct3D 12, OpenGL 3.3, and cross-platform reference software).
  *
- * Unlike [P2lrtGlRenderer], dynamic deformed vertices never cross the JVM FFM boundary: `p2l_gpu_draw_rig`
+ * Dynamic deformed vertices never cross the JVM FFM boundary: `p2l_gpu_draw_rig`
  * reads `P2lRig`'s evaluated geometry, render commands, isolated part composites, dynamic surfaces (`SURF`),
  * and 18×5 blend/alpha modes directly inside `p2l_runtime` and records commands onto the shared native queue.
  */
@@ -21,29 +20,34 @@ internal class NativeP2lrtRenderer(
 	private val sharedTextures: SharedPageTextureRegistry? = null,
 	private val activeTargetProvider: () -> P2lRuntime.GpuDevice.GpuTarget? = { null },
 ) : AutoCloseable {
-	private val textures = IdentityHashMap<BufferedImage, Int>()
+	private val ownsRegistry = sharedTextures == null
+	private val registry = sharedTextures ?: SharedPageTextureRegistry(
+		uploadFn = { img, mip, filt -> NativePageTextures.upload(device, img, mip, filt) },
+		freeFn = device::freeTexture,
+	)
+	private var heldPages: List<BufferedImage> = emptyList()
 	private var pageTextureIds: IntArray = IntArray(0)
 	private val filtering = NativeFilteringFollower(mipmaps = true)
 	private var headlessTarget: P2lRuntime.GpuDevice.GpuTarget? = null
 
 	fun setRig(rig: P2lRuntime.Rig, pages: List<BufferedImage>) {
-		val kept = java.util.Collections.newSetFromMap(IdentityHashMap<BufferedImage, Boolean>()).apply {
-			addAll(pages)
+		val distinct = ArrayList<BufferedImage>(pages.size)
+		for (page in pages) {
+			if (distinct.none { it === page }) distinct += page
 		}
-		val iterator = textures.entries.iterator()
-		while (iterator.hasNext()) {
-			val (image, texId) = iterator.next()
-			if (image !in kept) {
-				if (sharedTextures != null) sharedTextures.release(image) else device.freeTexture(texId)
-				iterator.remove()
+		for (page in distinct) {
+			if (heldPages.none { it === page }) {
+				registry.acquire(page, mipmaps = true, filtering = filtering.current)
 			}
 		}
+		for (prev in heldPages) {
+			if (distinct.none { it === prev }) {
+				registry.release(prev, defer = false)
+			}
+		}
+		heldPages = distinct
 		pageTextureIds = IntArray(pages.size) { index ->
-			val page = pages[index]
-			textures.getOrPut(page) {
-				sharedTextures?.acquire(page, mipmaps = true, filtering = filtering.current)
-					?: NativePageTextures.upload(device, page, mipmaps = true, filtering = filtering.current)
-			}
+			registry.lookup(pages[index])
 		}
 	}
 
@@ -59,7 +63,7 @@ internal class NativeP2lrtRenderer(
 		val dst = checkNotNull(target) {
 			"NativeP2lrtRenderer.draw called outside an active native GpuTarget render pass"
 		}
-		filtering.follow(device) { textures.values.asSequence() }
+		filtering.follow(device) { pageTextureIds.asSequence().filter { it != 0 }.distinct() }
 		check(
 			device.drawRig(
 				target = dst,
@@ -113,9 +117,9 @@ internal class NativeP2lrtRenderer(
 	override fun close() {
 		headlessTarget?.close()
 		headlessTarget = null
-		if (sharedTextures != null) sharedTextures.releaseAll(textures.keys)
-		else textures.values.forEach(device::freeTexture)
-		textures.clear()
+		registry.releaseAll(heldPages, defer = false)
+		heldPages = emptyList()
+		if (ownsRegistry) registry.close()
 		pageTextureIds = IntArray(0)
 	}
 }

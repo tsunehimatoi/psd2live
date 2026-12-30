@@ -8,6 +8,7 @@ import io.github.psd2live.core.AtlasPage
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.rig.eval.DeformedGeometry
 import io.github.psd2live.rig.eval.PartRenderState
 import io.github.psd2live.rig.model.AlphaBlendMode
@@ -31,7 +32,10 @@ import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.DirectContext
 import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.Surface
 import org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MAJOR
 import org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MINOR
 import org.lwjgl.glfw.GLFW.GLFW_FALSE
@@ -73,8 +77,14 @@ class GlCanvasRenderGroupTest {
 			}
 		}
 	}
-	private fun <T> withHeadlessGl(block: (GlCanvasRenderer) -> T): T {
+	private fun <T> withHeadlessGl(block: (P2lRuntime.GpuDevice, NativeCanvasRenderer) -> T): T {
 		val requireGl = System.getenv("PSD2LIVE_REQUIRE_GL_TEST") == "1"
+		val requireNative = System.getenv("PSD2LIVE_NATIVE_REQUIRED") == "1"
+		val runtime = P2lRuntime.load()?.takeIf { it.gpuSupported }
+		if (runtime == null) {
+			check(!requireNative && !requireGl) { "Native p2l_runtime with GPU support is required" }
+			assumeTrue(false, "Native p2l_runtime with GPU support unavailable")
+		}
 		val initialized = runCatching { glfwInit() }.getOrElse { failure ->
 			if (requireGl) throw failure
 			assumeTrue(false, "GLFW unavailable in this test environment: ${failure.message}")
@@ -98,7 +108,11 @@ class GlCanvasRenderGroupTest {
 			try {
 				glfwMakeContextCurrent(window)
 				GL.createCapabilities()
-				return GlCanvasRenderer(mipmaps = false).use(block)
+				return checkNotNull(runtime).createOpenGlGpu(isGles = false).use { gpu ->
+					NativeCanvasRenderer(gpu, mipmaps = false).use { renderer ->
+						block(gpu, renderer)
+					}
+				}
 			} finally {
 				glfwDestroyWindow(window)
 				GL.setCapabilities(null)
@@ -256,7 +270,7 @@ class GlCanvasRenderGroupTest {
 		val shadowGeom = RigCanvasSupport.evaluateExact(shadowed)
 		val shadowPlan = ArtworkDrawList.buildPlan(shadowed, shadowGeom, ArtworkOptions())
 
-		withHeadlessGl { renderer ->
+		withHeadlessGl { gpu, renderer ->
 			for (invert in listOf(false, true)) {
 				val innerGroup = RenderGroup(
 					partId = PartId("inner"),
@@ -360,6 +374,39 @@ class GlCanvasRenderGroupTest {
 			} finally {
 				glShadow.close()
 				skiaShadow.close()
+			}
+
+			// Verify zero-readback GpuTarget + Skia DirectContext.makeGL() wrapping of Rust OpenGlBackend resolve FBO
+			// (matching top-left origin orientation with zero vertical flip and zero double-free on teardown).
+			DirectContext.makeGL().use { skia ->
+				val target = GpuTarget(coreProfile = true, nativeDevice = gpu)
+				val skiaShadowRef = renderSkia(shadowed, shadowGeom, shadowVp, shadowW, shadowH)
+				val outBmp = Bitmap().apply { allocPixels(ImageInfo(shadowW, shadowH, ColorType.RGBA_8888, ColorAlphaType.PREMUL)) }
+				try {
+					val frame = checkNotNull(target.render(skia, shadowW, shadowH, bottomUp = false, wanted = TargetQuality.NONE) { dt ->
+						renderer.draw("shadow-skia-gl", shadowScene, dt)
+					})
+					skia.resetGLAll()
+					val readSurface = checkNotNull(Surface.makeRenderTarget(skia, false, ImageInfo(shadowW, shadowH, ColorType.RGBA_8888, ColorAlphaType.PREMUL)))
+					try {
+						readSurface.canvas.clear(0)
+						readSurface.canvas.drawImageRect(
+							frame.image,
+							Rect.makeWH(frame.width.toFloat(), frame.height.toFloat()),
+							Rect.makeWH(shadowW.toFloat(), shadowH.toFloat()),
+						)
+						skia.flush()
+						assertTrue(readSurface.readPixels(outBmp, 0, 0), "Skia OpenGL readPixels failed")
+					} finally {
+						readSurface.close()
+					}
+					assertBitmapsMatch("GpuTarget+Skia OpenGL shadowPortrait", skiaShadowRef, outBmp, maxChannelDelta = 5, maxOutlierFraction = 0.02)
+				} finally {
+					outBmp.close()
+					skiaShadowRef.close()
+					target.dispose()
+					skia.flush()
+				}
 			}
 		}
 	}

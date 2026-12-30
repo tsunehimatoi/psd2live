@@ -1518,6 +1518,9 @@ impl OpenGlTarget {
             _not_send_sync: PhantomData,
         }
     }
+    pub(crate) fn resolve_fbo_id(&self) -> u32 {
+        self.resolve_fbo
+    }
 }
 
 /// Cross-platform OpenGL 3.3 Core & OpenGL ES 3.0 GPU backend.
@@ -1709,6 +1712,144 @@ unsafe fn create_rgba8_texture(gl: &GlFns, width: u32, height: u32) -> GLuint {
 }
 
 impl OpenGlBackend {
+    /// Creates an OpenGL 3.3 Core (`is_gles == false`) or OpenGL ES 3.0 (`is_gles == true`)
+    /// backend using the currently bound GL context and the host platform's already-loaded GL symbol
+    /// resolver (WGL on Windows, GLX/EGL/RTLD_DEFAULT on Linux/Unix — never loading libraries from CWD).
+    pub fn new_current(is_gles: bool) -> Result<Self, String> {
+        #[cfg(target_os = "windows")]
+        {
+            type HMODULE = *mut c_void;
+            type WglGetProcAddressFn = unsafe extern "system" fn(*const c_char) -> *const c_void;
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn GetModuleHandleA(module_name: *const c_char) -> HMODULE;
+                fn GetProcAddress(module: HMODULE, proc_name: *const c_char) -> *mut c_void;
+            }
+            struct WinCurrentLoader {
+                opengl32: HMODULE,
+                wgl_get_proc: Option<WglGetProcAddressFn>,
+            }
+            unsafe extern "C" fn win_loader(sym: *const c_char, user: *mut c_void) -> *const c_void {
+                let ctx = &*(user as *const WinCurrentLoader);
+                if let Some(wgl) = ctx.wgl_get_proc {
+                    let p = wgl(sym);
+                    let addr = p as usize;
+                    if addr != 0 && addr != 1 && addr != 2 && addr != 3 && addr != usize::MAX {
+                        return p;
+                    }
+                }
+                GetProcAddress(ctx.opengl32, sym) as *const c_void
+            }
+            let opengl32 = unsafe { GetModuleHandleA(c"opengl32.dll".as_ptr()) };
+            if opengl32.is_null() {
+                return Err("opengl32.dll is not loaded in the current process".to_string());
+            }
+            let wgl_raw = unsafe { GetProcAddress(opengl32, c"wglGetProcAddress".as_ptr()) };
+            let wgl_get_proc = if wgl_raw.is_null() {
+                None
+            } else {
+                Some(unsafe { std::mem::transmute::<*mut c_void, WglGetProcAddressFn>(wgl_raw) })
+            };
+            let mut state = WinCurrentLoader {
+                opengl32,
+                wgl_get_proc,
+            };
+            Self::new(Some(win_loader), (&mut state as *mut WinCurrentLoader).cast(), is_gles)
+        }
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
+        {
+            type GlxOrEglGetProcFn = unsafe extern "C" fn(*const c_char) -> *const c_void;
+            const RTLD_LAZY: i32 = 1;
+            #[cfg(target_os = "linux")]
+            const RTLD_NOLOAD: i32 = 4;
+            #[cfg(not(target_os = "linux"))]
+            const RTLD_NOLOAD: i32 = 0;
+            #[cfg_attr(any(target_os = "linux", target_os = "android"), link(name = "dl"))]
+            extern "C" {
+                fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
+                fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+                fn dlclose(handle: *mut c_void) -> i32;
+            }
+            struct UnixCurrentLoader {
+                get_proc: Option<GlxOrEglGetProcFn>,
+                fallback_handle: *mut c_void,
+            }
+            unsafe extern "C" fn unix_loader(sym: *const c_char, user: *mut c_void) -> *const c_void {
+                let ctx = &*(user as *const UnixCurrentLoader);
+                if let Some(gp) = ctx.get_proc {
+                    let p = gp(sym);
+                    if !p.is_null() {
+                        return p;
+                    }
+                }
+                if !ctx.fallback_handle.is_null() {
+                    let p = dlsym(ctx.fallback_handle, sym);
+                    if !p.is_null() {
+                        return p as *const c_void;
+                    }
+                }
+                dlsym(ptr::null_mut(), sym) as *const c_void
+            }
+            unsafe {
+                let mut opened: *mut c_void = ptr::null_mut();
+                let mut resolve_in = |handle: *mut c_void| -> Option<GlxOrEglGetProcFn> {
+                    let names: &[&CStr] = if is_gles {
+                        &[c"eglGetProcAddress", c"glXGetProcAddressARB", c"glXGetProcAddress"]
+                    } else {
+                        &[c"glXGetProcAddressARB", c"glXGetProcAddress", c"eglGetProcAddress"]
+                    };
+                    for name in names {
+                        let p = dlsym(handle, name.as_ptr());
+                        if !p.is_null() {
+                            return Some(std::mem::transmute::<*mut c_void, GlxOrEglGetProcFn>(p));
+                        }
+                    }
+                    None
+                };
+                let mut get_proc = resolve_in(ptr::null_mut());
+                if get_proc.is_none() && RTLD_NOLOAD != 0 {
+                    let candidates: &[&CStr] = if is_gles {
+                        &[c"libEGL.so.1", c"libGLESv2.so.2", c"libGL.so.1"]
+                    } else {
+                        &[c"libGL.so.1", c"libGLX.so.0", c"libEGL.so.1"]
+                    };
+                    for lib in candidates {
+                        let h = dlopen(lib.as_ptr(), RTLD_LAZY | RTLD_NOLOAD);
+                        if !h.is_null() {
+                            if let Some(gp) = resolve_in(h) {
+                                get_proc = Some(gp);
+                                opened = h;
+                                break;
+                            }
+                            dlclose(h);
+                        }
+                    }
+                }
+                let mut state = UnixCurrentLoader {
+                    get_proc,
+                    fallback_handle: opened,
+                };
+                let result = Self::new(
+                    Some(unix_loader),
+                    (&mut state as *mut UnixCurrentLoader).cast(),
+                    is_gles,
+                );
+                if !opened.is_null() {
+                    dlclose(opened);
+                }
+                result
+            }
+        }
+        #[cfg(not(any(
+            target_os = "windows",
+            all(unix, not(any(target_os = "macos", target_os = "ios")))
+        )))]
+        {
+            let _ = is_gles;
+            Err("Current-context OpenGL auto-loader is only supported on Windows and Linux".to_string())
+        }
+    }
+
     /// Creates an OpenGL 3.3 Core (`is_gles == false`) or OpenGL ES 3.0 (`is_gles == true`)
     /// backend using the currently bound GL context and the supplied symbol loader.
     pub fn new(
@@ -4860,5 +5001,22 @@ mod tests {
             ogl.backend.destroy_target(gl_tgt);
             sw.backend.destroy_target(sw_tgt);
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn opengl_current_context_auto_loader_and_target_fbo() {
+        let Some(_ctx) = (unsafe { WglCore33Context::create() }) else {
+            return;
+        };
+        let mut dev = crate::gpu::GpuDevice::new_opengl_current(false)
+            .expect("GpuDevice::new_opengl_current must succeed on an active WGL Core 3.3 context");
+        assert_eq!(dev.backend_kind(), crate::gpu::BACKEND_OPENGL);
+        let mut tgt = dev.create_target().expect("create_target");
+        assert_eq!(crate::gpu::GpuDevice::target_gl_framebuffer(&tgt), 0);
+        let info = dev.ensure_target(&mut tgt, 32, 24, 0, 1).expect("ensure_target");
+        assert_ne!(info.native_texture, 0);
+        assert_ne!(crate::gpu::GpuDevice::target_gl_framebuffer(&tgt), 0);
+        dev.destroy_target(tgt);
     }
 }
