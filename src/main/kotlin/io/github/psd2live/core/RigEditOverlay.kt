@@ -21,6 +21,7 @@ import io.github.psd2live.rig.model.RotationPivotInterpolator
 import io.github.psd2live.rig.model.WarpLatticeInterpolator
 import io.github.psd2live.rig.model.axisIndexOf
 import io.github.psd2live.rig.model.keyIndexAt
+import io.github.psd2live.rig.model.warpControlPointsAt
 import io.github.psd2live.rig.model.withAxisCollapsed
 import io.github.psd2live.rig.model.withAxisSeeded
 import io.github.psd2live.rig.model.withFormCaptured
@@ -448,6 +449,14 @@ internal fun keyformChannelOf(name: String): FormChannel? {
         ?: throw IllegalArgumentException("Unknown keyform channel: $name")
 }
 
+// A Warp needs a lattice even with no axes. Its child meshes live in that lattice's local space.
+private fun PuppetModel.unboundWarpGrid(owner: KeyformOwner, defaultValue: Float): KeyformGrid<WarpLatticeForm>? {
+	if (owner !is KeyformOwner.Deformer) return null
+	val warp = deformers.firstOrNull { it.id == owner.id } as? Deformer.Warp ?: return null
+	val points = warpControlPointsAt(warp.geometryGrid) { defaultValue } ?: return null
+	return KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), WarpLatticeForm(points))))
+}
+
 internal fun applyKeyformDelete(model: PuppetModel, delete: RigKeyformDeleteEdit): PuppetModel {
     val requestedChannel = delete.channel?.let(::keyformChannelOf)
 	val paramId = ParameterId(delete.parameterId)
@@ -470,6 +479,7 @@ internal fun applyKeyformDelete(model: PuppetModel, delete: RigKeyformDeleteEdit
 				}
 			} else {
 				val collapsed = grid.withAxisCollapsed(paramId, param.default)
+					?: current.unboundWarpGrid(owner, param.default)
 				current = current.withReplacedGeometryGrid(owner, collapsed)
 			}
 		}

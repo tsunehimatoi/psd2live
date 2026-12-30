@@ -1,13 +1,68 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.RigEditOverlay
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.*
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class KeyformToolsTest {
+    @Test fun unbindingTheLastWarpAxisKeepsItsChildInPlaceOnReplay() {
+        val base = fixture()
+        val face = base.deformers.filterIsInstance<Deformer.Warp>().single()
+        val angle = ParameterId("ParamAngleX")
+        val keys = floatArrayOf(-30f, 0f, 30f)
+        val inner = Deformer.Warp(DeformerId("inner"), "Inner", face.id, null, 1, 1, true,
+            KeyformGrid(listOf(KeyformAxis(angle, keys)), keys.mapIndexed { i, value ->
+                val x = .2f + value / 300f
+                KeyformCell(intArrayOf(i), WarpLatticeForm(floatArrayOf(x, .1f, .8f, .1f, x, .7f, .8f, .7f)))
+            }))
+        val model = base.copy(deformers = base.deformers + inner).withDrawable("eye") { it.copy(parentDeformerId = inner.id) }
+        fun eye(puppet: PuppetModel) = assertNotNull(RigDeformationEvaluator().evaluate(puppet, emptyMap()).worldPositions[DrawableId("eye")])
+        val before = eye(model)
+        val delete = tool("delete", "warp:inner") { put("parameter", angle.raw) }
+        val (after, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(delete)))
+        for (result in listOf(after, RigAuthoringJournal.replay(model, journal.single()))) {
+            assertContentEquals(before, eye(result))
+            val warp = result.deformers.single { it.id == inner.id } as Deformer.Warp
+            assertTrue(assertNotNull(warp.geometryGrid).axes.isEmpty())
+            assertEquals(face, result.deformers.single { it.id == face.id })
+        }
+    }
+
+    @Test fun unbindingAWarpSamplesTheDefaultBetweenKeys() {
+        val base = fixture()
+        val model = base.copy(parameters = base.parameters.map { if (it.id.raw == "ParamAngleX") it.copy(default = 15f) else it })
+        val expected = RigGeometryTools.geometry(model, "warp", "face", emptyMap()).points
+        val after = applyAll(model, tool("delete", "warp:face") { put("parameter", "ParamAngleX") })
+        assertContentEquals(expected, RigGeometryTools.geometry(after, "warp", "face", mapOf("ParamAngleX" to -30f)).points)
+    }
+
+    @Test fun unbindingAWarpKeepsBezierHandlesFromItsDefaultKey() {
+        val model = fixture()
+        val edit = RigBezierJournal.prepare(model, RigEditOverlay.Empty, "handle", buildJsonObject {
+            put("target", "warp:face"); put("coordinate", key("ParamAngleX" to 0f))
+            put("row", 0); put("column", 0); put("direction", "right"); put("x", 28f); put("y", 23f)
+        })
+        val delete = tool("delete", "warp:face") { put("parameter", "ParamAngleX") }
+        val (after, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(edit, delete)))
+        val overlay = RigEditOverlay.Empty.copy(authoringJournal = journal)
+        val controls = RigBezierJournal.read(after, overlay, "face", emptyMap())
+        assertTrue(controls.persisted)
+        assertEquals(edit.getValue("controls"), RigBezierJournal.encode(controls))
+
+        // A later edit at a different parameter's default can share this lattice without owning its handles.
+        val other = RigBezierJournal.prepare(after, overlay, "divisions", buildJsonObject {
+            put("target", "warp:face"); put("coordinate", key("ParamEyeOpen" to 1f))
+        })
+        val updated = overlay.copy(authoringJournal = journal + other)
+        assertEquals(edit.getValue("controls"), RigBezierJournal.encode(RigBezierJournal.read(after, updated, "face", emptyMap())))
+    }
+
     @Test fun resetPutsAKeyBackToItsDefaultKeyAndReplays() {
         val model = fixture()
         val (reset, journal) = RigAuthoringJournal.compile(model, JsonArray(listOf(tool("reset", "warp:face") { put("key", key("ParamAngleX" to 30f)) })))

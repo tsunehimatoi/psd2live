@@ -19,12 +19,29 @@ internal object RigBezierJournal {
         val geometry = RigGeometryTools.geometry(model, "warp", id, pose)
         val basis = fingerprint(geometry.points)
         val (rows, columns) = divisions(overlay, id)
-        val saved = overlay.authoringJournal.lastOrNull { record ->
-            record["op"]?.jsonPrimitive?.contentOrNull == OP && record["id"]?.jsonPrimitive?.contentOrNull == id &&
-                coordinate(record.getValue("key")) == key && record["basis"]?.jsonPrimitive?.contentOrNull == basis &&
-                record.getValue("controls").jsonObject.let { it.getValue("rows").jsonPrimitive.int == rows && it.getValue("columns").jsonPrimitive.int == columns }
+        var formerKey: Map<String, Float>? = null
+        for (record in overlay.authoringJournal.asReversed()) {
+            val op = record["op"]?.jsonPrimitive?.contentOrNull
+            // Only records before this Warp's unbind can supply handles from the former default key.
+            if (op == "delete" && formerKey == null && key.isEmpty() && geometry.axes.isEmpty()) {
+                val channel = record["channel"]?.jsonPrimitive?.contentOrNull
+                if ("value" in record || (channel != null && !channel.equals("geometry", ignoreCase = true))) continue
+                val target = record.getValue("target").jsonPrimitive.content
+                if (target.substringAfter(':') != id) continue
+                if (RigTargetKind.fromString(target.substringBefore(':')) != RigTargetKind.WARP_DEFORMER) continue
+                val axis = record.getValue("parameter").jsonPrimitive.content
+                val parameter = model.parameters.firstOrNull { it.id.raw == axis && it.kind == ParameterKind.NORMAL } ?: continue
+                formerKey = mapOf(axis to parameter.default)
+                continue
+            }
+            if (op != OP || record["id"]?.jsonPrimitive?.contentOrNull != id || record["basis"]?.jsonPrimitive?.contentOrNull != basis) continue
+            val savedKey = coordinate(record.getValue("key"))
+            if (savedKey != key && savedKey != formerKey) continue
+            val controls = record.getValue("controls").jsonObject
+            if (controls.getValue("rows").jsonPrimitive.int == rows && controls.getValue("columns").jsonPrimitive.int == columns) {
+                return decode(controls, geometry.points.size).copy(persisted = true)
+            }
         }
-        if (saved != null) return decode(saved.getValue("controls").jsonObject, geometry.points.size).copy(persisted = true)
         // Non-Bezier editing, changing pose, or changing conversion topology invalidates the
         // saved sampled basis. Reconstruct controls and retain the unsampled detail as residual.
         val state = BezierDeformerState(rows, columns).apply { initFromLattice(geometry.points, geometry.rows!!, geometry.columns!!) }
