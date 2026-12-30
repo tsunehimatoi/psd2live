@@ -2195,6 +2195,8 @@ impl VulkanBackend {
                 }
             }
         }
+        // Before `init_guard`: on an error the guard still calls into this library.
+        let mut dyn_lib: Option<DynamicLib> = None;
         let mut init_guard = OwnedVkGuard {
             inst: ptr::null_mut(),
             dev: ptr::null_mut(),
@@ -2205,7 +2207,6 @@ impl VulkanBackend {
         };
 
         // 1. Resolve vkGetInstanceProcAddr (from VulkanInit or dynamic platform loader).
-        let mut dyn_lib: Option<DynamicLib> = None;
         let gipa: PFN_vkGetInstanceProcAddr = if let Some(i) = init {
             if !i.get_instance_proc_addr.is_null() {
                 std::mem::transmute(i.get_instance_proc_addr)
