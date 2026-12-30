@@ -28,6 +28,9 @@ pub mod opengl;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod vulkan;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod driver_turn;
+
 use crate::eval::{render_group_part, RENDER_END_GROUP};
 use crate::ffi::Handle;
 use crate::rig::TextureKind;
