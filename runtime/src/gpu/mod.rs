@@ -386,6 +386,12 @@ fn intersect_rect(a: [u32; 4], b: [u32; 4]) -> Option<[u32; 4]> {
     }
 }
 
+/// Whether `inner` lies entirely inside `outer`, both `[x, y, width, height]`.
+#[inline]
+fn contains_rect(outer: [u32; 4], inner: [u32; 4]) -> bool {
+    intersect_rect(outer, inner) == Some(inner)
+}
+
 #[inline]
 fn project_bounds_to_scissor(
     bounds: [f32; 4],
@@ -625,6 +631,8 @@ pub(crate) struct GpuEngine<B: GpuBackend> {
     group_ends: Vec<usize>,
     group_stack: Vec<usize>,
     last_mask_key: Vec<(u32, u32)>,
+    /// Scissor of the pass that drew `last_mask_key`; the mask target holds that mask only inside it.
+    last_mask_scissor: [u32; 4],
     /// Optional cache of embedded PNG textures lazily uploaded when `page_textures` is NULL in `draw_rig`.
     embedded_rig_textures: HashMap<(usize, usize), u32>,
 }
@@ -642,6 +650,7 @@ impl<B: GpuBackend> GpuEngine<B> {
             group_ends: Vec::new(),
             group_stack: Vec::new(),
             last_mask_key: Vec::new(),
+            last_mask_scissor: [0; 4],
             embedded_rig_textures: HashMap::new(),
         }
     }
@@ -1043,7 +1052,10 @@ impl<B: GpuBackend> GpuEngine<B> {
                 key.push((mid, tid));
             }
         }
-        if self.last_mask_key == key && !key.is_empty() {
+        if self.last_mask_key == key
+            && !key.is_empty()
+            && contains_rect(self.last_mask_scissor, scissor)
+        {
             return true;
         }
         self.ops.push(LowOp::BeginPass {
@@ -1086,11 +1098,8 @@ impl<B: GpuBackend> GpuEngine<B> {
                 scissor,
             });
         }
-        // Only cache full-viewport mask passes; sub-scissor masks may miss outside their rect.
-        self.last_mask_key.clear();
-        if scissor[0] == 0 && scissor[1] == 0 {
-            self.last_mask_key = key;
-        }
+        self.last_mask_key = key;
+        self.last_mask_scissor = scissor;
         self.ops.push(LowOp::BeginPass {
             pass: return_pass,
             clear_color: None,
@@ -3065,5 +3074,165 @@ mod tests {
         assert_eq!(&pixels[clip_px..clip_px + 4], &[0, 255, 0, 255]);
 
         dev.destroy_target(target);
+    }
+
+    const MASKED_FRAME: u32 = 100;
+    /// Reaches past the top-left corner, so its scissor starts at (0, 0) but covers only a small part of the frame.
+    const CORNER: [f32; 4] = [-5.0, -5.0, 15.0, 15.0];
+    const CENTER: [f32; 4] = [50.0, 50.0, 90.0, 90.0];
+
+    /// An opaque rig whose `areas` (x0, y0, x1, y1), drawn in order, are all clipped by one hidden mesh as large as the
+    /// canvas. The mask is on the meshes themselves, or with `grouped` on an isolated group around each.
+    fn masked_rig(areas: &[[f32; 4]], grouped: bool) -> Handle {
+        use crate::rig::*;
+        let side = MASKED_FRAME as f32;
+        let quad = |id: &str, [x0, y0, x1, y1]: [f32; 4]| {
+            let mut m = crate::tests::mesh(id, None, vec![]);
+            m.page = 0;
+            m.geometry = Some(Geometry {
+                uvs: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                indices: vec![0, 2, 1, 1, 2, 3],
+                positions: vec![x0, y0, x1, y0, x0, y1, x1, y1],
+            });
+            m
+        };
+        let mut meshes = vec![quad("mask", [0.0, 0.0, side, side])];
+        meshes[0].opacity = 0.0;
+        for (i, &area) in areas.iter().enumerate() {
+            let mut m = quad(&format!("part{i}"), area);
+            if !grouped {
+                m.masked_by = vec![0];
+            }
+            meshes.push(m);
+        }
+        let mut r = crate::tests::rig(vec![], vec![], meshes);
+        r.canvas.width = side;
+        r.canvas.height = side;
+        r.textures = vec![Texture { kind: TextureKind::External, width: 4, height: 4, uri: "page.png".into(), data: vec![] }];
+        for i in 0..areas.len() {
+            let mesh = i + 1;
+            if !grouped {
+                r.render.children.push(RenderNode::Mesh(mesh));
+                continue;
+            }
+            let composite = Composite {
+                blend: 0, alpha_blend: 0, masked_by: vec![0], masked_by_parts: vec![], invert_mask: false,
+                opacity: 1.0, multiply: [1.0; 3], screen: [0.0; 3],
+            };
+            r.parts.push(Part {
+                id: format!("G{i}"), name: format!("G{i}"), visible: true, sketch: false, group_mode: 2, draw_order: 500,
+                children: vec![Child::Mesh(mesh)], channels: vec![], composite: composite.clone(), shapes: vec![],
+            });
+            r.render.children.push(RenderNode::Group(RenderGroup {
+                part: Some(i), draw_order: 500, channels: vec![], composite: Some(composite), children: vec![RenderNode::Mesh(mesh)],
+            }));
+        }
+        let mut handle = Handle::new(std::sync::Arc::new(crate::ffi::Model::new(r)));
+        let page = [220u8, 80, 50, 255].repeat(16);
+        assert!(unsafe { crate::ffi::p2l_render_texture(&mut handle, 0, page.as_ptr(), 4, 4) });
+        handle
+    }
+
+    /// Draws the rig moved by `offset` pixels on both axes, checks the frame against `p2l_render` and against the
+    /// expected number of opaque pixels, and returns how many mask passes the frame took.
+    fn check_masked_rig<B: GpuBackend>(gpu: &mut GpuEngine<B>, handle: &mut Handle, offset: f32, opaque: usize) -> usize {
+        let side = MASKED_FRAME;
+        let count = |pixels: &[u8]| pixels.chunks_exact(4).filter(|p| p[3] == 255).count();
+        let mut want = vec![0u8; (side * side * 4) as usize];
+        let transform = [1.0f32, 0.0, 0.0, 1.0, offset, offset];
+        assert!(unsafe { crate::ffi::p2l_render(handle, want.as_mut_ptr(), side, side, transform.as_ptr(), 0) });
+        assert_eq!(count(&want), opaque, "p2l_render at offset {offset}");
+
+        let mut target = gpu.backend.create_target().unwrap();
+        gpu.backend.ensure_target(&mut target, side, side, 0, 1).unwrap();
+        assert!(gpu.draw_rig(&mut target, 1, handle, &[], side, side, 1.0, offset, offset));
+        let mut got = vec![0u8; want.len()];
+        assert!(gpu.backend.read_target_pixels(&mut target, side, side, &mut got));
+        gpu.backend.destroy_target(target);
+        assert_eq!(count(&got), opaque, "draw_rig at offset {offset}");
+        let max_diff = want.iter().zip(&got).map(|(&a, &b)| a.abs_diff(b)).max().unwrap();
+        assert!(max_diff <= 1, "draw_rig diverged from p2l_render by {max_diff} at offset {offset}");
+
+        gpu.ops.iter().filter(|op| matches!(op, LowOp::BeginPass { pass: PassTarget::Mask, .. })).count()
+    }
+
+    fn check_masks_after_a_part_in_the_corner<B: GpuBackend>(backend: B, grouped: bool) {
+        let mut gpu = GpuEngine::new(backend);
+        let mut handle = masked_rig(&[CORNER, CENTER], grouped);
+        // The mask cuts the corner part to 15x15, wherever the view puts it; the other part is 40x40.
+        for offset in [0.0, 6.0] {
+            check_masked_rig(&mut gpu, &mut handle, offset, 15 * 15 + 40 * 40);
+        }
+    }
+
+    #[test]
+    fn a_part_in_the_top_left_corner_leaves_the_mask_of_later_parts_whole() {
+        check_masks_after_a_part_in_the_corner(software::SoftwareBackend::new(), false);
+    }
+
+    #[test]
+    fn a_group_in_the_top_left_corner_leaves_the_mask_of_later_groups_whole() {
+        check_masks_after_a_part_in_the_corner(software::SoftwareBackend::new(), true);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn d3d11_a_part_in_the_top_left_corner_leaves_the_mask_of_later_parts_whole() {
+        check_masks_after_a_part_in_the_corner(d3d11::D3d11Backend::new(0, 0).unwrap(), false);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn d3d11_a_group_in_the_top_left_corner_leaves_the_mask_of_later_groups_whole() {
+        check_masks_after_a_part_in_the_corner(d3d11::D3d11Backend::new(0, 0).unwrap(), true);
+    }
+
+    fn check_mask_reuse<B: GpuBackend>(backend: B) {
+        let mut gpu = GpuEngine::new(backend);
+        let inside = [60.0, 60.0, 80.0, 80.0];
+        let overlapping = [70.0, 70.0, 95.0, 95.0];
+        let frame = [0.0, 0.0, 100.0, 100.0];
+        for grouped in [false, true] {
+            for (areas, opaque, passes) in [
+                ([frame, CENTER], 100 * 100, 1),
+                ([CENTER, inside], 40 * 40, 1),
+                ([inside, CENTER], 40 * 40, 2),
+                ([CENTER, overlapping], 40 * 40 + 25 * 25 - 20 * 20, 2),
+            ] {
+                let mut handle = masked_rig(&areas, grouped);
+                let got = check_masked_rig(&mut gpu, &mut handle, 0.0, opaque);
+                assert_eq!(got, passes, "{areas:?}, grouped: {grouped}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_mask_pass_is_reused_only_inside_the_area_it_covered() {
+        check_mask_reuse(software::SoftwareBackend::new());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn d3d11_a_mask_pass_is_reused_only_inside_the_area_it_covered() {
+        check_mask_reuse(d3d11::D3d11Backend::new(0, 0).unwrap());
+    }
+
+    #[test]
+    fn a_mask_is_drawn_again_in_the_next_frame() {
+        let mut gpu = GpuEngine::new(software::SoftwareBackend::new());
+        let handle = masked_rig(&[[-50.0, -50.0, 150.0, 150.0]], false);
+        // The caller's page texture keeps its id, so both frames ask for the same masks and only the view moves.
+        let page = [220u8, 80, 50, 255].repeat(16);
+        let page = gpu.upload_texture(Some(&page), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_BILINEAR).unwrap();
+        let side = MASKED_FRAME;
+        let mut target = gpu.backend.create_target().unwrap();
+        gpu.backend.ensure_target(&mut target, side, side, 0, 1).unwrap();
+        for (offset, opaque) in [(0.0, 100 * 100), (30.0, 70 * 70)] {
+            assert!(gpu.draw_rig(&mut target, 1, &handle, &[page], side, side, 1.0, offset, offset));
+            let mut pixels = vec![0u8; (side * side * 4) as usize];
+            assert!(gpu.backend.read_target_pixels(&mut target, side, side, &mut pixels));
+            let got = pixels.chunks_exact(4).filter(|p| p[3] == 255).count();
+            assert_eq!(got, opaque, "offset {offset}");
+        }
     }
 }
