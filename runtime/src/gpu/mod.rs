@@ -979,7 +979,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                 let m = cmd as usize;
                 let opacity = handle.evaluator.pose.opacity.get(m).copied().unwrap_or(0.0);
                 if opacity > 0.0 {
-                    if let Some(b) = crate::hit::mesh_bounds(&handle.evaluator.pose, m) {
+                    if let Some(b) = crate::hit::mesh_bounds_for(&handle.model.rig, &handle.evaluator.pose, m) {
                         acc = union_rect(acc, project_bounds_to_scissor(b, view_tr, draw_w, draw_h));
                     }
                 }
@@ -2934,6 +2934,74 @@ pub fn enable_skiko_d3d12_tearing(directx_device_ptr: u64, expected_hwnd: u64) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Draws an isolated group at half opacity around `grouped` and checks that `draw_rig` covers `covered` pixels as
+    /// `p2l_render` does. Mesh 1 is a surface slice showing all of a hidden 40x40 host; mesh 2 is a plain 20x20 mesh
+    /// apart from it.
+    fn check_group_with_a_slice(grouped: &[usize], covered: usize) {
+        use crate::rig::*;
+        const SIDE: u32 = 100;
+        let quad = |id: &str, x: f32, y: f32, size: f32| {
+            let mut m = crate::tests::mesh(id, None, vec![]);
+            m.page = 0;
+            m.geometry = Some(Geometry {
+                positions: vec![x, y, x + size, y, x, y + size, x + size, y + size],
+                uvs: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                indices: vec![0, 2, 1, 1, 2, 3],
+            });
+            m
+        };
+        let mut host = quad("host", 10.0, 10.0, 40.0);
+        host.opacity = 0.0;
+        let mut slice = quad("slice", 0.0, 0.0, 0.0);
+        slice.geometry.as_mut().unwrap().positions.clear();
+        slice.slice_of = Some(0);
+        let mut rig = crate::tests::rig(vec![], vec![], vec![host, slice, quad("plain", 70.0, 70.0, 20.0)]);
+        rig.canvas.width = SIDE as f32;
+        rig.canvas.height = SIDE as f32;
+        rig.textures = vec![Texture { width: 4, height: 4, kind: TextureKind::External, data: vec![], uri: "page.png".into() }];
+        let composite = Composite {
+            blend: 0, alpha_blend: 0, masked_by: vec![], masked_by_parts: vec![], invert_mask: false,
+            opacity: 0.5, multiply: [1.0; 3], screen: [0.0; 3],
+        };
+        rig.parts = vec![Part {
+            id: "Group".into(), name: "Group".into(), visible: true, sketch: false, group_mode: 2, draw_order: 500,
+            children: grouped.iter().map(|&m| Child::Mesh(m)).collect(), channels: vec![], composite: composite.clone(), shapes: vec![],
+        }];
+        rig.render.children = vec![RenderNode::Group(RenderGroup {
+            part: Some(0), draw_order: 500, channels: vec![], composite: Some(composite),
+            children: grouped.iter().map(|&m| RenderNode::Mesh(m)).collect(),
+        })];
+        let mut handle = Handle::new(std::sync::Arc::new(crate::ffi::Model::new(rig)));
+        let page = [220u8, 80, 50, 255].repeat(16);
+        assert!(unsafe { crate::ffi::p2l_render_texture(&mut handle, 0, page.as_ptr(), 4, 4) });
+
+        let count = |pixels: &[u8]| pixels.chunks_exact(4).filter(|p| p[3] != 0).count();
+        let mut want = vec![0u8; (SIDE * SIDE * 4) as usize];
+        assert!(unsafe { crate::ffi::p2l_render(&mut handle, want.as_mut_ptr(), SIDE, SIDE, std::ptr::null(), 0) });
+        assert_eq!(count(&want), covered, "p2l_render");
+
+        let mut gpu = GpuEngine::new(software::SoftwareBackend::new());
+        let mut target = gpu.backend.create_target().unwrap();
+        gpu.backend.ensure_target(&mut target, SIDE, SIDE, 0, 1).unwrap();
+        assert!(gpu.draw_rig(&mut target, 1, &handle, &[], SIDE, SIDE, 1.0, 0.0, 0.0));
+        let mut got = vec![0u8; want.len()];
+        assert!(gpu.backend.read_target_pixels(&mut target, SIDE, SIDE, &mut got));
+        gpu.backend.destroy_target(target);
+        assert_eq!(count(&got), covered, "draw_rig");
+        let max_diff = want.iter().zip(&got).map(|(&a, &b)| a.abs_diff(b)).max().unwrap();
+        assert!(max_diff <= 1, "draw_rig diverged from p2l_render by {max_diff}");
+    }
+
+    #[test]
+    fn an_isolated_group_of_only_a_surface_slice_draws() {
+        check_group_with_a_slice(&[1], 40 * 40);
+    }
+
+    #[test]
+    fn a_surface_slice_is_not_cut_to_the_plain_meshes_of_its_isolated_group() {
+        check_group_with_a_slice(&[1, 2], 40 * 40 + 20 * 20);
+    }
 
     fn push_f32(out: &mut Vec<u32>, v: f32) {
         out.push(v.to_bits());

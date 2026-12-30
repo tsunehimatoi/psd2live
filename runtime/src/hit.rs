@@ -107,7 +107,8 @@ fn verts_bounds(verts: &[f32]) -> Option<[f32; 4]> {
 }
 
 /// Computes the deformed canvas-space bounding box `[min_x, min_y, max_x, max_y]` of mesh [m].
-/// Returns `None` when the mesh has no vertices.
+/// Returns `None` when the mesh has no vertices of its own, which includes every `SurfaceSlice`; [mesh_bounds_for]
+/// resolves those.
 #[inline]
 pub fn mesh_bounds(pose: &Pose, m: usize) -> Option<[f32; 4]> {
     verts_bounds(pose.vertices.get(m)?)
