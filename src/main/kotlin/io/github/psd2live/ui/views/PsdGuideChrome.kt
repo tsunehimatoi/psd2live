@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,6 +27,7 @@ import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import java.util.concurrent.atomic.AtomicLong
@@ -38,21 +41,30 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.IconCheck
+import io.github.psd2live.ui.state.GuideOtherLayersMode
 import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.Spacing
+import io.github.psd2live.ui.views.texture.BarChip
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal enum class GuideBannerTone { INFO, SUCCESS, WARNING, ERROR }
 
@@ -113,6 +125,79 @@ internal fun GuideBadge(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/** Alpha of the whole artwork behind the focused layers in [GuideOtherLayersMode.DIM]. */
+internal const val GUIDE_DIMMED_ALPHA = 0.22f
+
+/** Chips of a canvas bar that choose how the layers around the focused ones are shown. */
+@Composable
+internal fun GuideOtherLayersChips(mode: GuideOtherLayersMode, onSelect: (GuideOtherLayersMode) -> Unit) {
+    GuideOtherLayersMode.entries.forEach { option ->
+        BarChip(
+            label = tr("psdGuide.mesh.others.${option.name.lowercase()}"),
+            selected = mode == option,
+            onClick = { onSelect(option) },
+        )
+    }
+}
+
+/** A layer's artwork cropped to its opaque pixels on a small checkerboard, or [fallbackBitmap] without a [raster]. */
+@Composable
+internal fun GuideLayerThumbnail(
+    raster: LayerRaster?,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    fallbackBitmap: ImageBitmap? = null,
+    hovered: Boolean = false,
+    size: Dp = 24.dp,
+) {
+    val colors = LocalToolColors.current
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val rendered by produceState(
+        initialValue = raster?.let { MaterialThumbnails.cached(it, px) } ?: fallbackBitmap,
+        raster,
+        fallbackBitmap,
+        px,
+    ) {
+        value = when {
+            raster != null && raster.width > 0 && raster.height > 0 ->
+                MaterialThumbnails.cached(raster, px) ?: withContext(Dispatchers.Default) {
+                    MaterialThumbnails.make(raster, px)
+                }
+            else -> fallbackBitmap
+        }
+    }
+    val shape = RoundedCornerShape(Corners.Control)
+    val borderColor = when {
+        selected -> colors.selectionText.copy(alpha = 0.78f)
+        hovered -> colors.accent.copy(alpha = 0.90f)
+        else -> colors.border.copy(alpha = 0.65f)
+    }
+    val borderWidth = if (selected || hovered) 1.dp else 0.5.dp
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .border(borderWidth, borderColor, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawGuideChecker(
+                light = colors.checkerLight,
+                dark = colors.checkerDark,
+                cell = 4.dp.toPx(),
+            )
+        }
+        rendered?.let { bmp ->
+            Image(
+                bitmap = bmp,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().padding(1.5.dp),
+            )
+        }
     }
 }
 

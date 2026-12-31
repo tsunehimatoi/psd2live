@@ -4,10 +4,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import io.github.psd2live.application.PsdGuideBindings
@@ -20,6 +22,7 @@ import io.github.psd2live.core.MeshComponentSplit
 import io.github.psd2live.core.NativePreview
 import io.github.psd2live.core.StandardParameters
 import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.core.textureLayer
 import io.github.psd2live.document.Bounds
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
@@ -43,7 +46,7 @@ import io.github.psd2live.ui.state.AppPage
 import io.github.psd2live.ui.state.AppPrompt
 import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.DesktopWorkspace
-import io.github.psd2live.ui.state.MeshOtherLayersMode
+import io.github.psd2live.ui.state.GuideOtherLayersMode
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.PsdGuideState
 import io.github.psd2live.ui.state.PsdGuideStep
@@ -52,6 +55,9 @@ import io.github.psd2live.ui.state.StartSection
 import io.github.psd2live.ui.state.TaskProgress
 import io.github.psd2live.ui.state.WorkspacePreset
 import io.github.psd2live.ui.state.taskProgress
+import io.github.psd2live.ui.theme.CompactToolTheme
+import io.github.psd2live.ui.theme.ToolColors
+import io.github.psd2live.ui.views.BindingGuidePreview
 import io.github.psd2live.ui.views.GuideRigCanvas
 import io.github.psd2live.ui.views.GuideRigRenderers
 import io.github.psd2live.ui.views.MeshBudgetCodec
@@ -538,6 +544,67 @@ class PsdGuideTest {
 		}
 	}
 
+	@OptIn(ExperimentalComposeUiApi::class)
+	@Test fun bindingStepShowsTheFocusedLayerItself() = editor { vm, _ ->
+		vm.openExternalFile(Characters.figurePsd(temp).toString())
+		val guide = vm.psdGuide
+		settled(guide)
+		val source = assertNotNull(guide.source)
+		val report = assertNotNull(guide.bindings)
+		fun layer(name: String) = report.layers.single { it.source.name == name }
+
+		// The scene has the PSD's size, so its pixels are the canvas's.
+		val scene = ImageComposeScene(420, 420, density = Density(1f), coroutineContext = currentCoroutineContext()) {
+			CompactToolTheme { BindingGuidePreview(guide, source) }
+		}
+		try {
+			var time = 0L
+			fun pixels(vararg points: Pair<Int, Int>): List<Int> {
+				Snapshot.sendApplyNotifications()
+				time += 1_000_000_000
+				return scene.render(time).use { image ->
+					Bitmap().use { bmp ->
+						bmp.allocN32Pixels(image.width, image.height)
+						image.readPixels(bmp, 0, 0)
+						points.map { (x, y) -> bmp.getColor(x, y) }
+					}
+				}
+			}
+			fun art(name: String, x: Int, y: Int): Int = layer(name).source.textureLayer.let { texture ->
+				val o = ((y - texture.bounds.top) * texture.raster.width + x - texture.bounds.left) * 4
+				fun channel(i: Int) = texture.raster.rgba[o + i].toInt() and 0xff
+				(channel(3) shl 24) or (channel(0) shl 16) or (channel(1) shl 8) or channel(2)
+			}
+			val covered = 210 to 100 // The face lies over the back hair here.
+			val aside = 210 to 270 // Only the skirt.
+			val empty = 60 to 270
+			val face = art("face", covered.first, covered.second)
+			val hair = art("back_hair", covered.first, covered.second)
+			val skirt = art("skirt", aside.first, aside.second)
+			assertEquals(listOf(face, skirt), pixels(covered, aside))
+
+			guide.bindingFocus = listOf(layer("back_hair").source.id.raw)
+			val (dimHair, dimSkirt, checker) = pixels(covered, aside, empty)
+			assertEquals(hair, dimHair, "The focused layer must show through the layers above it")
+			assertTrue(dimSkirt != skirt && dimSkirt != checker, "The other layers must stay visible but dimmed")
+
+			guide.bindingOtherLayersMode = GuideOtherLayersMode.HIDE
+			val (aloneHair, noSkirt) = pixels(covered, aside)
+			assertEquals(hair, aloneHair)
+			assertTrue(noSkirt in setOf(ToolColors.Dark.checkerLight.toArgb(), ToolColors.Dark.checkerDark.toArgb()), "The other layers must be gone")
+
+			// Several focused layers, as a duplicate finding selects them, keep the PSD's stacking.
+			guide.bindingFocus = listOf("face", "back_hair", "skirt").map { layer(it).source.id.raw }
+			assertEquals(listOf(face, skirt), pixels(covered, aside))
+
+			guide.bindingFocus = listOf(layer("back_hair").source.id.raw)
+			guide.bindingOtherLayersMode = GuideOtherLayersMode.SHOW
+			assertEquals(skirt, pixels(aside).single())
+		} finally {
+			scene.close()
+		}
+	}
+
 	@Test fun defaultSplitNamingMidlineAndMeshGuidePureHelpers() {
 		fun planFor(vararg centers: Pair<Float, Float>): MeshComponentSplit.Plan {
 			val width = centers.size
@@ -594,14 +661,16 @@ class PsdGuideTest {
 			assertEquals(pct, MeshBudgetCodec.interiorPercent(MeshBudgetCodec.interiorDensity(pct)))
 		}
 
-		// MeshOtherLayersMode state defaults and clear.
+		// GuideOtherLayersMode state defaults and clear.
 		val state = PsdGuideState(CoroutineScope(Dispatchers.Unconfined))
-		assertEquals(MeshOtherLayersMode.DIM, state.meshOtherLayersMode)
+		assertEquals(GuideOtherLayersMode.DIM, state.meshOtherLayersMode)
 		state.meshHoveredLayerId = "layer-1"
-		state.meshOtherLayersMode = MeshOtherLayersMode.HIDE
+		state.meshOtherLayersMode = GuideOtherLayersMode.HIDE
+		state.bindingOtherLayersMode = GuideOtherLayersMode.SHOW
 		state.clear()
 		assertNull(state.meshHoveredLayerId)
-		assertEquals(MeshOtherLayersMode.DIM, state.meshOtherLayersMode)
+		assertEquals(GuideOtherLayersMode.DIM, state.meshOtherLayersMode)
+		assertEquals(GuideOtherLayersMode.DIM, state.bindingOtherLayersMode)
 
 		// Hit testing respects transparent cutouts and front-to-back render order.
 		fun makeQuadLayer(id: String, order: Int, left: Float, top: Float, w: Int, h: Int, opaque: (Int, Int) -> Boolean): MeshGuideLayerGeometry {
