@@ -17,9 +17,9 @@ import io.github.psd2live.document.asset.ImageAsset
  */
 internal object AssetPoolProjection {
 	fun withModifierDerived(pool: AssetPool, model: RigPreviewModel?): AssetPool {
-		val rig = model?.rig ?: return pool
+		val rig = model?.rig ?: return pool.withoutEphemeralPreviewAssets()
 		val modifierAssets = rig.modifierRasterAssets
-		if (modifierAssets.isEmpty()) return pool
+		if (modifierAssets.isEmpty()) return pool.withoutEphemeralPreviewAssets()
 		val sourcesById = rig.puppet.sources.associateBy { it.id }
 		val tilesById = rig.puppet.atlas.tileById
 		val derived = modifierAssets.mapNotNull { art ->
@@ -40,6 +40,7 @@ internal object AssetPoolProjection {
 				pixels = DirectRasterPixelData(LayerRaster(art.width, art.height, art.rgba.shared())),
 				defaultPlacement = placement,
 				sourceUri = "modifier:${art.tile}",
+				ephemeralPreview = true,
 			)
 		}
 		return pool.withModifierDerivedAssets(derived)

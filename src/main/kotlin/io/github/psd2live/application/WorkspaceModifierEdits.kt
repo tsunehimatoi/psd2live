@@ -492,10 +492,16 @@ internal object WorkspaceModifierEdits {
             val srcName = tileSourcesById[ref.sourceId]?.layers?.firstOrNull { it.key == ref.layerKey }?.name
             if (!srcName.isNullOrBlank()) tileNameById[tile.id.raw] = srcName
         }
+        val durableBaseAssets = ingested.assets.withoutEphemeralPreviewAssets()
         val (enrichedAssets, generatedAssetByTile) = if (nonSourceTileArt.isEmpty()) {
-            ingested.assets to emptyMap()
+            durableBaseAssets to emptyMap()
         } else {
-            RigModifierPipeline.ingestModifierTileArt(ingested.assets, nonSourceTileArt, tileNameById)
+            RigModifierRasterAssets.ingestIntoAssetPool(
+                assets = durableBaseAssets,
+                tileArt = nonSourceTileArt,
+                nameByTileId = tileNameById,
+                ephemeralPreview = false,
+            )
         }
         val assetIdByLayerOrTile = LinkedHashMap<String, io.github.psd2live.document.asset.AssetId>(generatedAssetByTile.size * 2)
         assetIdByLayerOrTile.putAll(generatedAssetByTile)

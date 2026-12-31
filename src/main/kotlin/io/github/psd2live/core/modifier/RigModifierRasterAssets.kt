@@ -162,7 +162,10 @@ internal object RigModifierRasterAssets {
     /**
      * Ingests modifier-generated [tileArt] directly into [assets] under the transparent read-only
      * [io.github.psd2live.document.asset.AssetPool.GENERATED_FOLDER_ID] folder (`AssetOrigin.MODIFIER_DERIVED`),
-     * deduplicating identical rasters by canonical RGBA SHA-256.
+     * deduplicating identical rasters by canonical RGBA SHA-256 against durable pool assets.
+     *
+     * Pass [ephemeralPreview] = `false` (default) for durable applied/frozen/migrated assets that must survive
+     * save/reopen and UI projection, or `true` for transient live preview-only modifier rasters.
      *
      * Returns the updated [io.github.psd2live.document.asset.AssetPool] and a `tileId -> AssetId` map.
      */
@@ -170,16 +173,20 @@ internal object RigModifierRasterAssets {
         assets: io.github.psd2live.document.asset.AssetPool,
         tileArt: List<TileArt>,
         nameByTileId: Map<String, String> = emptyMap(),
+        ephemeralPreview: Boolean = false,
     ): Pair<io.github.psd2live.document.asset.AssetPool, Map<String, io.github.psd2live.document.asset.AssetId>> {
         if (tileArt.isEmpty()) return assets to emptyMap()
         val existingByHash = LinkedHashMap<String, io.github.psd2live.document.asset.ImageAsset>()
         for (existing in assets.assets) {
+            if (existing.ephemeralPreview) continue
             if (existing.kind == io.github.psd2live.document.asset.AssetKind.BITMAP && existing.pixels.hasCanonicalSha256) {
                 existingByHash.putIfAbsent(existing.pixels.sha256, existing)
             }
         }
-        val derivedAssets = ArrayList<io.github.psd2live.document.asset.ImageAsset>(assets.modifierDerivedAssets())
-        val usedIds = assets.assets.mapTo(HashSet()) { it.id.raw }
+        val addedAssets = ArrayList<io.github.psd2live.document.asset.ImageAsset>(tileArt.size)
+        val usedIds = assets.assets
+            .filterNot { ephemeralPreview && it.ephemeralPreview }
+            .mapTo(HashSet()) { it.id.raw }
         val tileToAsset = LinkedHashMap<String, io.github.psd2live.document.asset.AssetId>(tileArt.size)
         for (art in tileArt) {
             if (art.width <= 0 || art.height <= 0) continue
@@ -188,7 +195,14 @@ internal object RigModifierRasterAssets {
             )
             val sha = pixels.sha256
             val matched = existingByHash[sha]
-                ?: assets.findByContentHash(sha, io.github.psd2live.document.asset.AssetKind.BITMAP, art.width, art.height, includeReadOnly = true)
+                ?: assets.findByContentHash(
+                    sha256 = sha,
+                    kind = io.github.psd2live.document.asset.AssetKind.BITMAP,
+                    width = art.width,
+                    height = art.height,
+                    includeReadOnly = true,
+                    includeEphemeralPreview = false,
+                )
             if (matched != null) {
                 tileToAsset[art.tile] = matched.id
                 continue
@@ -207,12 +221,18 @@ internal object RigModifierRasterAssets {
                 kind = io.github.psd2live.document.asset.AssetKind.BITMAP,
                 origin = io.github.psd2live.document.asset.AssetOrigin.MODIFIER_DERIVED,
                 pixels = pixels,
+                ephemeralPreview = ephemeralPreview,
             )
             existingByHash[sha] = asset
-            derivedAssets += asset
+            addedAssets += asset
             tileToAsset[art.tile] = asset.id
         }
-        return assets.withModifierDerivedAssets(derivedAssets) to tileToAsset
+        val nextPool = if (ephemeralPreview) {
+            assets.withModifierDerivedAssets(addedAssets)
+        } else {
+            assets.withDurableModifierDerivedAssets(addedAssets)
+        }
+        return nextPool to tileToAsset
     }
 
     private data class PackedAssetKey(
@@ -272,7 +292,12 @@ internal object RigModifierRasterAssets {
         }
         if (extraTileArt.isEmpty()) return null
 
-        val (unifiedAssets, assetIdByTile) = ingestIntoAssetPool(baseAssets, extraTileArt, nameByTileId)
+        val (unifiedAssets, assetIdByTile) = ingestIntoAssetPool(
+            assets = baseAssets,
+            tileArt = extraTileArt,
+            nameByTileId = nameByTileId,
+            ephemeralPreview = true,
+        )
         val baseMeshById = baseScene.meshes.associateBy { it.id }
         val baseMeshByLayerId = baseScene.meshes.mapNotNull { m -> m.layerId?.let { it to m } }.toMap()
         val evaluatedById = evaluated.puppet.drawables.associateBy { it.id.raw }

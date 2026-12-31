@@ -338,10 +338,12 @@ data class AssetPool(
 		width: Int? = null,
 		height: Int? = null,
 		includeReadOnly: Boolean = false,
+		includeEphemeralPreview: Boolean = false,
 	): ImageAsset? {
 		var pendingLazy: MutableList<ImageAsset>? = null
 		for (asset in assets) {
 			if (asset.kind != kind) continue
+			if (!includeEphemeralPreview && asset.ephemeralPreview) continue
 			if (!includeReadOnly && asset.isReadOnly) continue
 			if (width != null && asset.width != width) continue
 			if (height != null && asset.height != height) continue
@@ -455,9 +457,44 @@ data class AssetPool(
 		assets.filter { it.hdOriginalAssetId == hdAssetId }
 
 	/**
+	 * Upserts durable persisted [AssetOrigin.MODIFIER_DERIVED] assets (`ephemeralPreview = false`) into the system
+	 * [GENERATED_FOLDER_ID] folder, replacing any existing entry with the same [AssetId] in place and preserving all
+	 * other assets without creating duplicate [AssetId] entries.
+	 */
+	fun withDurableModifierDerivedAssets(derived: List<ImageAsset>): AssetPool {
+		if (derived.isEmpty()) return this
+		val normalizedById = LinkedHashMap<AssetId, ImageAsset>(derived.size)
+		for (item in derived) {
+			normalizedById[item.id] = item.copy(
+				folderId = GENERATED_FOLDER_ID,
+				origin = AssetOrigin.MODIFIER_DERIVED,
+				ephemeralPreview = false,
+			)
+		}
+		val nextAssets = ArrayList<ImageAsset>(assets.size + normalizedById.size)
+		val seenIds = HashSet<AssetId>(assets.size + normalizedById.size)
+		for (existing in assets) {
+			if (!seenIds.add(existing.id)) continue
+			nextAssets += normalizedById.remove(existing.id) ?: existing
+		}
+		for (added in normalizedById.values) {
+			if (seenIds.add(added.id)) nextAssets += added
+		}
+		val nextFolders = if (folders.any { it.id == GENERATED_FOLDER_ID }) folders else {
+			folders + AssetFolder(
+				id = GENERATED_FOLDER_ID,
+				name = GENERATED_FOLDER_NAME,
+				parentId = null,
+				systemReadOnly = true,
+			)
+		}
+		return AssetPool(nextFolders, nextAssets)
+	}
+
+	/**
 	 * Synchronizes transparent read-only ephemeral modifier preview textures into the system [GENERATED_FOLDER_ID]
 	 * folder, replacing ONLY previous [ImageAsset.ephemeralPreview] entries while preserving durable persisted
-	 * [AssetOrigin.MODIFIER_DERIVED] assets referenced by `SceneState.meshes`.
+	 * [AssetOrigin.MODIFIER_DERIVED] assets referenced by `SceneState.meshes` and preventing duplicate [AssetId]s.
 	 */
 	fun withModifierDerivedAssets(derived: List<ImageAsset>): AssetPool {
 		val baseAssets = assets.filterNot { it.ephemeralPreview }
@@ -467,8 +504,19 @@ data class AssetPool(
 			return if (baseAssets.size == assets.size && baseFolders.size == folders.size) this
 			else AssetPool(baseFolders, baseAssets)
 		}
-		val normalized = derived.map {
-			it.copy(folderId = GENERATED_FOLDER_ID, origin = AssetOrigin.MODIFIER_DERIVED, ephemeralPreview = true)
+		val baseIds = baseAssets.mapTo(HashSet()) { it.id }
+		val deduped = LinkedHashMap<AssetId, ImageAsset>(derived.size)
+		for (item in derived) {
+			if (item.id in baseIds) continue
+			deduped[item.id] = item.copy(
+				folderId = GENERATED_FOLDER_ID,
+				origin = AssetOrigin.MODIFIER_DERIVED,
+				ephemeralPreview = true,
+			)
+		}
+		if (deduped.isEmpty()) {
+			return if (baseAssets.size == assets.size && baseFolders.size == folders.size) this
+			else AssetPool(baseFolders, baseAssets)
 		}
 		val nextFolders = if (baseFolders.any { it.id == GENERATED_FOLDER_ID }) baseFolders else {
 			baseFolders + AssetFolder(
@@ -478,7 +526,7 @@ data class AssetPool(
 				systemReadOnly = true,
 			)
 		}
-		return AssetPool(nextFolders, baseAssets + normalized)
+		return AssetPool(nextFolders, baseAssets + deduped.values)
 	}
 
 	/** Removes ONLY ephemeral UI preview projections, preserving all durable persisted assets. */
