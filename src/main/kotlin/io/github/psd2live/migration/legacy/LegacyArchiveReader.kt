@@ -39,6 +39,7 @@ import java.util.zip.ZipFile
 internal class LegacyArchiveReader private constructor(
 	val containerVersion: Int,
 	val projectId: String,
+	val headRevisionId: String?,
 	val headSnapshot: JsonObject,
 	val presentation: JsonObject,
 	val manifestSchemas: Map<String, Int>,
@@ -74,6 +75,16 @@ internal class LegacyArchiveReader private constructor(
 	}
 
 	fun readThumbnail(): ByteArray? = readEntryBytes(ProjectThumbnail.ENTRY)
+
+	fun readHeadMaterializedRigIndex(): JsonObject? {
+		val rev = headRevisionId?.takeIf { it.isNotBlank() } ?: return null
+		val candidates = listOf(
+			"${io.github.psd2live.project.MaterializedRigStore.FOLDER}/revisions/$rev.json",
+			"${wsPrefix}${io.github.psd2live.project.MaterializedRigStore.FOLDER}/revisions/$rev.json",
+		)
+		val bytes = candidates.firstNotNullOfOrNull(::readEntryBytes) ?: return null
+		return runCatching { json.parseToJsonElement(bytes.decodeToString()).jsonObject }.getOrNull()
+	}
 
 	fun listEmbeddedPlugins(): List<EmbeddedPluginDescriptor> =
 		v3Session?.listEmbeddedPlugins().orEmpty()
@@ -142,11 +153,13 @@ internal class LegacyArchiveReader private constructor(
 							recover = true,
 							allowRetiredLegacySchemas = true,
 						)
-						val headTree = requireNotNull(session.treeHashForNodeId(session.refs.headNodeId)) { "Missing v3 HEAD tree" }
+						val headCommit = session.commits.firstOrNull { it.id == session.refs.headNodeId }
+						val headTree = requireNotNull(headCommit?.treeHash ?: session.treeHashForNodeId(session.refs.headNodeId)) { "Missing v3 HEAD tree" }
 						val (rawHead, legacySubtrees) = readRawV3SnapshotWithSubtrees(headTree, session.objectStore)
 						LegacyArchiveReader(
 							containerVersion = version,
 							projectId = projectId,
+							headRevisionId = headCommit?.revisionId,
 							headSnapshot = rawHead,
 							presentation = presentation,
 							manifestSchemas = session.manifest.schemaRegistry,
@@ -156,12 +169,12 @@ internal class LegacyArchiveReader private constructor(
 						)
 					}
 					version == 2 -> {
-						val rawHead = readV2HeadSnapshot(zip)
-						LegacyArchiveReader(version, projectId, rawHead, presentation, emptyMap(), emptySet(), zip, null)
+						val (headRevId, rawHead) = readV2HeadSnapshot(zip)
+						LegacyArchiveReader(version, projectId, headRevId, rawHead, presentation, emptyMap(), emptySet(), zip, null)
 					}
 					version == 1 -> {
-						val rawHead = readV1HeadSnapshot(zip, projectId)
-						LegacyArchiveReader(version, projectId, rawHead, presentation, emptyMap(), emptySet(), zip, null)
+						val (headRevId, rawHead) = readV1HeadSnapshot(zip, projectId)
+						LegacyArchiveReader(version, projectId, headRevId, rawHead, presentation, emptyMap(), emptySet(), zip, null)
 					}
 					else -> error("Unsupported legacy archive version: $version")
 				}
@@ -171,7 +184,7 @@ internal class LegacyArchiveReader private constructor(
 			}
 		}
 
-		private fun readV1HeadSnapshot(zip: ZipFile, projectId: String): JsonObject {
+		private fun readV1HeadSnapshot(zip: ZipFile, projectId: String): Pair<String?, JsonObject> {
 			val prefix = "workspace/$projectId/"
 			val headEntry = requireNotNull(zip.getEntry("${prefix}HEAD.json")) { "v1 archive missing HEAD.json" }
 			val headJson = json.parseToJsonElement(zip.getInputStream(headEntry).use { it.readBytes().decodeToString() }).jsonObject
@@ -186,11 +199,12 @@ internal class LegacyArchiveReader private constructor(
 				}
 				?: error("v1 archive missing HEAD node: $headId")
 			val nodeJson = json.parseToJsonElement(zip.getInputStream(nodeEntry).use { it.readBytes().decodeToString() }).jsonObject
+			val headRevisionId = nodeJson["revisionId"]?.jsonPrimitive?.contentOrNull
 			val snapHash = nodeJson.getValue("snapshotHash").jsonPrimitive.content
 			val snapKey = WorkspaceStore.snapshotKey(snapHash)
 			val snapEntry = requireNotNull(zip.getEntry("${prefix}history/snapshots/$snapKey.json")) { "v1 archive missing snapshot: $snapKey" }
 			val raw = json.parseToJsonElement(zip.getInputStream(snapEntry).use { it.readBytes().decodeToString() }).jsonObject
-			val rig = raw["rigEdits"] as? JsonObject ?: return raw
+			val rig = raw["rigEdits"] as? JsonObject ?: return headRevisionId to raw
 			val changes = LinkedHashMap<String, JsonElement>()
 			(rig["authoringJournal"] as? JsonObject)?.let { ref ->
 				val keys = ref.getValue("chunks").jsonArray.map { it.jsonPrimitive.content }
@@ -212,10 +226,10 @@ internal class LegacyArchiveReader private constructor(
 				}
 				if (resolved !== sims) changes["simulations"] = resolved
 			}
-			return if (changes.isEmpty()) raw else JsonObject(raw + ("rigEdits" to JsonObject(rig + changes)))
+			return headRevisionId to (if (changes.isEmpty()) raw else JsonObject(raw + ("rigEdits" to JsonObject(rig + changes))))
 		}
 
-		private fun readV2HeadSnapshot(zip: ZipFile): JsonObject {
+		private fun readV2HeadSnapshot(zip: ZipFile): Pair<String?, JsonObject> {
 			val headEntry = requireNotNull(zip.getEntry("history/HEAD.json")) { "v2 archive missing history/HEAD.json" }
 			val headJson = json.parseToJsonElement(zip.getInputStream(headEntry).use { it.readBytes().decodeToString() }).jsonObject
 			val headId = headJson.getValue("headNodeId").jsonPrimitive.content
@@ -229,10 +243,11 @@ internal class LegacyArchiveReader private constructor(
 				}
 				?: error("v2 archive missing HEAD node: $headId")
 			val nodeJson = json.parseToJsonElement(zip.getInputStream(nodeEntry).use { it.readBytes().decodeToString() }).jsonObject
+			val headRevisionId = nodeJson["revisionId"]?.jsonPrimitive?.contentOrNull
 			val snapKey = WorkspaceStore.snapshotKey(nodeJson.getValue("snapshotHash").jsonPrimitive.content)
 			val revEntry = requireNotNull(zip.getEntry("history/revisions/$snapKey.json")) { "v2 archive missing revision index: $snapKey" }
 			val index = json.parseToJsonElement(zip.getInputStream(revEntry).use { it.readBytes().decodeToString() }).jsonObject
-			return joinV2Revision(zip, index)
+			return headRevisionId to joinV2Revision(zip, index)
 		}
 
 		private fun joinV2Revision(zip: ZipFile, index: JsonObject): JsonObject {

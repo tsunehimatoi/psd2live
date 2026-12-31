@@ -22,6 +22,9 @@ import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.atlas.AtlasBuildOutput
 import io.github.psd2live.core.import.Cmo3ModelImport
+import io.github.psd2live.core.modifier.BuiltinModifierPlugins
+import io.github.psd2live.core.modifier.ModifierPluginReference
+import io.github.psd2live.core.modifier.ModifierStatus
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.document.LayerCanvasRect
@@ -687,11 +690,27 @@ class ExplicitLegacyConversionTest {
 		}
 		assertTrue(ProjectThumbnail.read(archive) != null, "Thumbnail must survive conversion")
 
-		// 4. Pure modifier-stack pre-refactor v3 archive (no legacy generators) preserves modifierStack intact.
-		val stackArchive = temp.resolve("pre-refactor-v3-stack.psd2live")
+		// 4. Pre-refactor v3 archive with old-version pinned builtin modifiers (e.g. rig.scaffold@1.0.69):
+		//    - Path A (LOSSLESS_SOLIDIFY) must bake into SceneState and leave 0 modifier instances (no broken/disabled modifiers on reopen).
+		//    - Path B (RECOMPUTE_MODERN) must rebind builtin plugins to current versions and keep SceneState.Empty so rig.scaffold evaluates cleanly.
+		val previewForTargets = PSD2LivePipeline().apply { deferRuntimeBundles = true }.buildPreview(base.source, base.config())
+		val staleScaffoldPlugin = ModifierPluginReference(
+			id = BuiltinModifierPlugins.reference("rig.scaffold", 2)!!.id,
+			version = "1.0.0",
+			digest = "0".repeat(64),
+		)
+		val staleStack = RigModifierStack()
+			.add(
+				type = "rig.scaffold",
+				version = 2,
+				targets = previewForTargets.rig.puppet.drawables.map { ModifierTarget("mesh", it.id.raw) },
+				id = "scaffold-1",
+				plugin = staleScaffoldPlugin,
+			)
+		val pathAArchive = temp.resolve("pre-refactor-v3-stale-pathA.psd2live")
 		writeLegacyV3Archive(
-			target = stackArchive,
-			projectId = "pre-refactor-v3-stack",
+			target = pathAArchive,
+			projectId = "pre-refactor-v3-stale-a",
 			base = base,
 			schemaRegistry = retiredSchemas,
 			extraRootEntries = mapOf(
@@ -703,17 +722,72 @@ class ExplicitLegacyConversionTest {
 				},
 			),
 			extraRigEntries = mapOf(
-				"modifierStack" to stack.toJson(),
+				"modifierStack" to staleStack.toJson(),
 			),
 		)
-		assertTrue(ProjectMigrationGateway.convertLegacyArchive(stackArchive, keepBackup = false, repository = repo).converted)
-		repo.open(stackArchive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { opened ->
-			val head = opened.history.head().snapshot
+		assertTrue(
+			ProjectMigrationGateway.convertLegacyArchive(
+				source = pathAArchive,
+				keepBackup = false,
+				path = ProjectMigrationPath.LOSSLESS_SOLIDIFY,
+				repository = repo,
+			).converted,
+		)
+		createHost("pathA-stale-open").use { host ->
+			val opened = host.openProject(pathAArchive, discardUnsaved = true, repository = repo)
+			val head = opened.document
+			assertTrue(head.scene.meshes.isNotEmpty(), "Path A must solidify evaluated meshes into SceneState")
+			val convertedStack = RigModifierStack.fromJson(assertNotNull(head.rigEdits.modifierStack))
 			assertEquals(
-				listOf("mod-keep"),
-				RigModifierStack.fromJson(assertNotNull(head.rigEdits.modifierStack)).instances.map { it.id },
-				"Pure modifier-stack archive must preserve its modifierStack across migration",
+				emptyList(),
+				convertedStack.instances,
+				"Path A (LOSSLESS_SOLIDIFY) must bake modifiers into SceneState and leave 0 stale modifier instances",
 			)
+			val disabledOrFailed = opened.model.modifierEvaluation?.entries.orEmpty()
+				.filter { it.status != ModifierStatus.ACTIVE }
+			assertEquals(emptyList(), disabledOrFailed, "Reopened Path A project must have 0 broken/disabled modifiers")
+		}
+
+		val pathBArchive = temp.resolve("pre-refactor-v3-stale-pathB.psd2live")
+		writeLegacyV3Archive(
+			target = pathBArchive,
+			projectId = "pre-refactor-v3-stale-b",
+			base = base,
+			schemaRegistry = retiredSchemas,
+			extraRootEntries = mapOf(
+				"materials" to buildJsonObject {
+					putJsonObject("materials") {
+						putJsonArray("folders") {}
+						putJsonArray("items") {}
+					}
+				},
+			),
+			extraRigEntries = mapOf(
+				"modifierStack" to staleStack.toJson(),
+			),
+		)
+		assertTrue(
+			ProjectMigrationGateway.convertLegacyArchive(
+				source = pathBArchive,
+				keepBackup = false,
+				path = ProjectMigrationPath.RECOMPUTE_MODERN,
+				repository = repo,
+			).converted,
+		)
+		createHost("pathB-stale-open").use { host ->
+			val opened = host.openProject(pathBArchive, discardUnsaved = true, repository = repo)
+			val head = opened.document
+			assertTrue(head.scene.meshes.isEmpty(), "Path B with active modifierStack must keep SceneState.Empty so rig.scaffold runs on clean base")
+			val reboundStack = RigModifierStack.fromJson(assertNotNull(head.rigEdits.modifierStack))
+			assertEquals(listOf("scaffold-1"), reboundStack.instances.map { it.id })
+			assertEquals(
+				BuiltinModifierPlugins.reference("rig.scaffold", 2),
+				reboundStack.instances.single().plugin,
+				"Path B must rebind historical builtin plugin versions onto the current build",
+			)
+			val disabledOrFailed = opened.model.modifierEvaluation?.entries.orEmpty()
+				.filter { it.status != ModifierStatus.ACTIVE }
+			assertEquals(emptyList(), disabledOrFailed, "Reopened Path B project must evaluate all rebound modifiers cleanly without errors")
 		}
 	}
 

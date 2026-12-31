@@ -18,6 +18,7 @@ import io.github.psd2live.core.applyKeyformSet
 import io.github.psd2live.core.applyTo
 import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.core.import.Cmo3ModelImport
+import io.github.psd2live.core.modifier.BuiltinModifierPlugins
 import io.github.psd2live.core.modifier.RigModifierRasterAssets
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.scene.SceneCommandApplier
@@ -619,19 +620,34 @@ internal object LegacyProjectConverter {
 		var evaluatedRig: io.github.psd2live.core.BuiltRig? = null
 		var evaluatedAtlas: PackedAtlas? = null
 		var evaluatedPhysics: List<RigPhysicsEdit> = cleanRigBase.physicsEdits
+		val upgradedModifierStack = upgradeBuiltinPluginReferences(cleanRigBase.modifierStack)
+		val hasActiveUpgradedModifiers = (upgradedModifierStack?.get("instances") as? JsonArray)?.isNotEmpty() == true
+		val keepLiveModifierStack = path == ProjectMigrationPath.RECOMPUTE_MODERN && hasActiveUpgradedModifiers
 
-		// For LOSSLESS_SOLIDIFY / IMPORT_PURE_IR / READ_ONLY_INSPECT, honor the last RigCheckpoint directly.
-		// For RECOMPUTE_MODERN, rebuild fresh from source using the modern pipeline.
-		if (path != ProjectMigrationPath.RECOMPUTE_MODERN && cpIdx >= 0) {
-			val cp = rawJournal[cpIdx]
-			val authoredIdx = cp["authored"]?.jsonObject
-				?: throw IllegalStateException("Legacy rig_checkpoint at journal #$cpIdx is missing 'authored' index")
-			val decoded = decodeLegacyCheckpoint(authoredIdx, reader)
-				?: throw IllegalStateException("Failed to decode legacy rig_checkpoint at journal #$cpIdx")
-			var puppet = decoded.authored.rig.puppet
-			puppet = replayJournalCommands(puppet, rawJournal, startIndex = cpIdx + 1, checkCancelled = checkCancelled)
-			decoded.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
-			evaluatedRig = decoded.authored.rig.copy(puppet = puppet)
+		// For LOSSLESS_SOLIDIFY / IMPORT_PURE_IR / READ_ONLY_INSPECT:
+		// 1. Honor the last RigCheckpoint in authoringJournal (replaying post-checkpoint edits).
+		// 2. Otherwise honor the archive's stored MaterializedRig cache (`rig/revisions/<headRev>.json`)
+		//    so even missing third-party or older builtin plugin versions solidify bit-identically.
+		// For RECOMPUTE_MODERN, rebuild fresh from source using the modern pipeline & current builtin plugins.
+		if (path != ProjectMigrationPath.RECOMPUTE_MODERN) {
+			if (cpIdx >= 0) {
+				val cp = rawJournal[cpIdx]
+				val authoredIdx = cp["authored"]?.jsonObject
+					?: throw IllegalStateException("Legacy rig_checkpoint at journal #$cpIdx is missing 'authored' index")
+				val decoded = decodeLegacyCheckpoint(authoredIdx, reader)
+					?: throw IllegalStateException("Failed to decode legacy rig_checkpoint at journal #$cpIdx")
+				var puppet = decoded.authored.rig.puppet
+				puppet = replayJournalCommands(puppet, rawJournal, startIndex = cpIdx + 1, checkCancelled = checkCancelled)
+				decoded.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
+				evaluatedRig = decoded.authored.rig.copy(puppet = puppet)
+			} else {
+				reader.readHeadMaterializedRigIndex()?.let { matIndex ->
+					decodeLegacyCheckpoint(matIndex, reader)?.let { decoded ->
+						decoded.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
+						evaluatedRig = decoded.authored.rig
+					}
+				}
+			}
 		}
 
 		val hasLegacyGenerators = cleanRigBase.swingEdits.isNotEmpty() ||
@@ -645,10 +661,15 @@ internal object LegacyProjectConverter {
 			} else backedSource
 			val evalRigEdits = when {
 				path == ProjectMigrationPath.IMPORT_PURE_IR -> cleanRigBase.copy(modifierStack = null)
-				hasLegacyGenerators && path == ProjectMigrationPath.RECOMPUTE_MODERN && cleanRigBase.modifierStack != null ->
-					cleanRigBase.copy(swingEdits = emptyList(), simEdits = emptyList(), interiorEffects = emptyList())
+				hasLegacyGenerators && path == ProjectMigrationPath.RECOMPUTE_MODERN && upgradedModifierStack != null ->
+					cleanRigBase.copy(
+						modifierStack = upgradedModifierStack,
+						swingEdits = emptyList(),
+						simEdits = emptyList(),
+						interiorEffects = emptyList(),
+					)
 				hasLegacyGenerators -> cleanRigBase.copy(modifierStack = null)
-				else -> cleanRigBase
+				else -> cleanRigBase.copy(modifierStack = upgradedModifierStack)
 			}
 			val evalConfig = baseDoc.config().copy(rigEdits = evalRigEdits)
 			val preview = pipeline.buildPreview(
@@ -671,15 +692,24 @@ internal object LegacyProjectConverter {
 		}
 
 		val tileNameById = evaluatedRig?.puppet?.atlas?.tiles?.associate { it.id.raw to it.name }.orEmpty()
-		val (poolWithModifiers, tileToAssetId) = RigModifierRasterAssets.ingestIntoAssetPool(
-			assets = finalPool,
-			tileArt = modifierTileArt.values.toList(),
-			nameByTileId = tileNameById,
-		)
+		val (poolWithModifiers, tileToAssetId) = if (keepLiveModifierStack) {
+			finalPool to emptyMap()
+		} else {
+			RigModifierRasterAssets.ingestIntoAssetPool(
+				assets = finalPool,
+				tileArt = modifierTileArt.values.toList(),
+				nameByTileId = tileNameById,
+			)
+		}
 		finalPool = poolWithModifiers
 		val finalSource = backedSource.withAssets(finalPool)
 
-		val finalScene = if (evaluatedRig != null) {
+		// On Path B (RECOMPUTE_MODERN) with an active modifier stack, keep SceneState.Empty so RigModifierPipeline
+		// builds cleanly from (AssetPool, source) + modifierStack instead of feeding post-rigged deformers back into
+		// `rig.scaffold` ("A shared binding hierarchy requires targets in the same authored frame").
+		val finalScene = if (keepLiveModifierStack) {
+			io.github.psd2live.document.scene.SceneState.Empty
+		} else if (evaluatedRig != null) {
 			val baseScene = SceneStateMapper.fromRig(
 				rig = evaluatedRig,
 				source = finalSource,
@@ -722,21 +752,24 @@ internal object LegacyProjectConverter {
 		val (solvedPlan, _) = if (finalScene.meshes.isNotEmpty()) {
 			AtlasEngine.solve(finalPool, finalScene.meshes, packConfig, AtlasMode.AUTO, overrides, checkCancelled = checkCancelled)
 		} else AtlasLayoutPlan.Empty to emptyList()
-		val finalAtlas = AtlasState(
-			mode = targetMode,
-			config = packConfig,
-			overrides = overrides,
-			plan = solvedPlan.copy(mode = targetMode),
-		)
+		val finalAtlas = if (keepLiveModifierStack) {
+			AtlasState(mode = AtlasMode.AUTO, config = packConfig)
+		} else {
+			AtlasState(
+				mode = targetMode,
+				config = packConfig,
+				overrides = overrides,
+				plan = solvedPlan.copy(mode = targetMode),
+			)
+		}
 		val baseCleanOverlay = cleanRigOverlay(
-			source = cleanRigBase,
+			source = cleanRigBase.copy(modifierStack = upgradedModifierStack),
 			physics = evaluatedPhysics,
 			meshOnly = baseDoc.config().meshOnly,
 			stripModifierStack = path == ProjectMigrationPath.IMPORT_PURE_IR ||
-				(hasLegacyGenerators && path != ProjectMigrationPath.RECOMPUTE_MODERN),
-			solidifyStackToEmpty = path == ProjectMigrationPath.LOSSLESS_SOLIDIFY &&
-				(cpIdx >= 0 || rawJournal.isNotEmpty() || hasLegacyPuppetEdits(rawRig)),
-			stripLegacyGenerators = hasLegacyGenerators && path == ProjectMigrationPath.RECOMPUTE_MODERN && cleanRigBase.modifierStack != null,
+				(hasLegacyGenerators && !keepLiveModifierStack),
+			solidifyStackToEmpty = !keepLiveModifierStack && path != ProjectMigrationPath.IMPORT_PURE_IR,
+			stripLegacyGenerators = hasLegacyGenerators && keepLiveModifierStack,
 		)
 		val preSolidified = baseDoc.copy(
 			source = finalSource,
@@ -745,7 +778,7 @@ internal object LegacyProjectConverter {
 			atlas = finalAtlas,
 			rigEdits = baseCleanOverlay,
 		)
-		val finalDoc = if (baseCleanOverlay.landmarks == null && finalAtlas.mode != AtlasMode.EXTERNAL && evaluatedRig != null) {
+		val finalDoc = if (baseCleanOverlay.landmarks == null && !keepLiveModifierStack && finalAtlas.mode != AtlasMode.EXTERNAL && evaluatedRig != null) {
 			val tempPreview = PSD2LivePipeline().apply { deferRuntimeBundles = true }.buildPreviewFromScene(
 				assets = finalPool,
 				scene = finalScene,
@@ -893,10 +926,11 @@ internal object LegacyProjectConverter {
 		}
 		val finalSource = lazyImport.source.withAssets(mergedPool)
 		val cleanOverlay = cleanRigOverlay(
-			source = cleanRigBase,
+			source = cleanRigBase.copy(modifierStack = upgradeBuiltinPluginReferences(cleanRigBase.modifierStack)),
 			physics = mergedPhysics,
 			meshOnly = baseConfig.meshOnly,
 			stripModifierStack = path == ProjectMigrationPath.IMPORT_PURE_IR,
+			solidifyStackToEmpty = path != ProjectMigrationPath.RECOMPUTE_MODERN && path != ProjectMigrationPath.IMPORT_PURE_IR,
 		)
 		progress(1f)
 		return WorkspaceDocument(
@@ -1307,6 +1341,39 @@ internal object LegacyProjectConverter {
 			if (!ov.isDefault) overrides[mesh.id] = ov
 		}
 		return overrides
+	}
+
+	/**
+	 * Rebinds pinned historical builtin plugin references (e.g. `builtin.xxx@1.0.69` from an older app release)
+	 * onto the current build's bundled [BuiltinModifierPlugins] references so Path A fallback evaluation and
+	 * Path B modern recompute never fail with `Missing plugin: builtin.*@<oldVersion>`.
+	 * Third-party / custom plugin references are preserved verbatim.
+	 */
+	private fun upgradeBuiltinPluginReferences(stackJson: JsonObject?): JsonObject? {
+		if (stackJson == null) return null
+		val stack = runCatching { RigModifierStack.fromJson(stackJson) }.getOrNull() ?: return stackJson
+		var changed = false
+		val upgradedInstances = stack.instances.map { instance ->
+			val plugin = instance.plugin
+			val isBuiltin = plugin == null || plugin.id == "builtin" || plugin.id.startsWith("builtin.")
+			val currentRef = if (isBuiltin) BuiltinModifierPlugins.reference(instance.type, instance.version) else null
+			if (currentRef != null && plugin != currentRef) {
+				changed = true
+				instance.copy(plugin = currentRef)
+			} else instance
+		}
+		val upgradedApplied = stack.appliedCapabilities.map { cap ->
+			val plugin = cap.plugin
+			val isBuiltin = plugin != null && (plugin.id == "builtin" || plugin.id.startsWith("builtin."))
+			val currentRef = if (isBuiltin) BuiltinModifierPlugins.reference(cap.type, cap.version) else null
+			if (currentRef != null && plugin != currentRef) {
+				changed = true
+				cap.copy(plugin = currentRef)
+			} else cap
+		}
+		return if (changed) {
+			stack.copy(instances = upgradedInstances, appliedCapabilities = upgradedApplied).toJson()
+		} else stackJson
 	}
 
 	private fun cleanRigOverlay(
