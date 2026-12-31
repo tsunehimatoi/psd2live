@@ -885,8 +885,7 @@ internal object LegacyProjectConverter {
 		}
 		val preserveNullModifierStack = path == ProjectMigrationPath.IMPORT_PURE_IR ||
 			(!keepLiveModifierStack && (
-				effectiveRigBase.modifierStack == null ||
-					hasLegacyGenerators ||
+				hasLegacyGenerators ||
 					hasStandaloneSkeleton ||
 					hasStandaloneGeneratorOverrides
 				))
