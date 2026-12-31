@@ -255,7 +255,9 @@ fn sample_texture(tex: &SwTexture, u: f32, v: f32, lod: f32, nearest_mag: bool) 
 
 #[inline(always)]
 fn inside_top_left(w: f32, dy: f32, dx: f32) -> bool {
-    w > 0.0 || (w == 0.0 && (dy > 0.0 || (dy == 0.0 && dx < 0.0)))
+    // `dy = start.y - end.y`, `dx = end.x - start.x` for CCW y-down triangles:
+    // left edges go down (`dy < 0`), top horizontal edges go left (`dy == 0 && dx < 0`).
+    w > 0.0 || (w == 0.0 && (dy < 0.0 || (dy == 0.0 && dx < 0.0)))
 }
 
 #[inline]
@@ -465,9 +467,18 @@ impl GpuBackend for SoftwareBackend {
         scratch: &FrameScratch,
         ops: &[LowOp],
     ) -> bool {
+        if width == 0
+            || height == 0
+            || width > target.capacity_width
+            || height > target.capacity_height
+        {
+            return false;
+        }
         let scale = target.effective_scale.max(1);
-        let draw_w = width.max(1) * scale;
-        let draw_h = height.max(1) * scale;
+        let (Some(draw_w), Some(draw_h)) = (width.checked_mul(scale), height.checked_mul(scale))
+        else {
+            return false;
+        };
         target.draw_surface.ensure(draw_w, draw_h);
         self.mask_surface.ensure(draw_w, draw_h);
         self.active_pass = PassTarget::Root;
@@ -1094,8 +1105,8 @@ impl GpuBackend for SoftwareBackend {
                     let [sc_x, sc_y, sc_w, sc_h] = scissor;
                     let sc_x0 = sc_x.min(draw_w) as i64;
                     let sc_y0 = sc_y.min(draw_h) as i64;
-                    let sc_x1 = (sc_x + sc_w).min(draw_w) as i64;
-                    let sc_y1 = (sc_y + sc_h).min(draw_h) as i64;
+                    let sc_x1 = sc_x.saturating_add(sc_w).min(draw_w) as i64;
+                    let sc_y1 = sc_y.saturating_add(sc_h).min(draw_h) as i64;
                     if sc_x0 >= sc_x1 || sc_y0 >= sc_y1 {
                         continue;
                     }
@@ -1109,6 +1120,8 @@ impl GpuBackend for SoftwareBackend {
                     };
                     let stride = dst_surf.width as usize;
                     let extent = radius_px + 1.0;
+                    let max_r = radius_px + 0.5;
+                    let max_r2 = max_r * max_r;
                     let pts = &scratch.floats[pt_offset..pt_offset + pt_count * 2];
                     for pt in pts.chunks_exact(2) {
                         let pc_x = sx * pt[0] + tx;
@@ -1122,10 +1135,15 @@ impl GpuBackend for SoftwareBackend {
                         }
                         for y in y0..=y1 {
                             let dy = (y as f32 + 0.5) - pc_y;
+                            let dy2 = dy * dy;
                             let row = y as usize * stride;
                             for x in x0..=x1 {
                                 let dx = (x as f32 + 0.5) - pc_x;
-                                let d = (dx * dx + dy * dy).sqrt();
+                                let d2 = dx * dx + dy2;
+                                if d2 >= max_r2 {
+                                    continue;
+                                }
+                                let d = d2.sqrt();
                                 let outside = (d - radius_px + 0.5).clamp(0.0, 1.0);
                                 let cov = 1.0 - outside;
                                 if cov <= 0.0 || (once_stencil && cov < 0.5) {

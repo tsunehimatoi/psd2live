@@ -124,19 +124,24 @@ impl<'a> BinaryCursor<'a> {
     fn new(data: &'a [u8]) -> Self {
         Self { data, pos: 0 }
     }
+    fn remaining(&self) -> usize {
+        self.data.len().saturating_sub(self.pos)
+    }
     fn u8(&mut self) -> Option<u8> {
         let v = *self.data.get(self.pos)?;
         self.pos += 1;
         Some(v)
     }
     fn u16(&mut self) -> Option<u16> {
-        let s = self.data.get(self.pos..self.pos + 2)?;
-        self.pos += 2;
+        let end = self.pos.checked_add(2)?;
+        let s = self.data.get(self.pos..end)?;
+        self.pos = end;
         Some(u16::from_le_bytes([s[0], s[1]]))
     }
     fn i32(&mut self) -> Option<i32> {
-        let s = self.data.get(self.pos..self.pos + 4)?;
-        self.pos += 4;
+        let end = self.pos.checked_add(4)?;
+        let s = self.data.get(self.pos..end)?;
+        self.pos = end;
         Some(i32::from_le_bytes([s[0], s[1], s[2], s[3]]))
     }
     fn u32(&mut self) -> Option<u32> {
@@ -147,8 +152,9 @@ impl<'a> BinaryCursor<'a> {
     }
     fn cstring(&mut self) -> Option<CString> {
         let len = self.u32()? as usize;
-        let s = self.data.get(self.pos..self.pos + len)?;
-        self.pos += len;
+        let end = self.pos.checked_add(len)?;
+        let s = self.data.get(self.pos..end)?;
+        self.pos = end;
         let cleaned: Vec<u8> = s.iter().copied().filter(|&b| b != 0).collect();
         CString::new(cleaned).ok()
     }
@@ -324,22 +330,15 @@ pub extern "C" fn p2l_wasm_free_template(template_id: u32) {
     }
 }
 
-/// Releases the WASM instance and unused template state associated with `instance_id`.
+/// Releases the WASM instance associated with `instance_id` without evicting the parent
+/// template (templates remain valid for future `p2l_rig_create` handles until `p2l_wasm_free_template`).
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn p2l_wasm_free_instance(instance_id: u32) {
     if instance_id == 0 {
         return;
     }
-    let mut reg = registry().lock().unwrap();
-    if let Some(inst) = reg.instances.remove(&instance_id) {
-        let tid = inst.template_id;
-        let tpl_ptr = Arc::as_ptr(&inst.template);
-        drop(inst);
-        if reg.pending_template == Some(tid) {
-            reg.pending_template = None;
-        }
-        reg.templates.retain(|_, arc| Arc::as_ptr(arc) != tpl_ptr || Arc::strong_count(arc) > 1);
-    }
+    let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+    reg.instances.remove(&instance_id);
 }
 
 /// Phase 1 of the WebAssembly `cubism-host` frame loop: advances [stages] by [dt] seconds and writes
@@ -370,6 +369,9 @@ fn decode_template(bytes: &[u8]) -> Option<WasmTemplate> {
     let ppu = c.f32()?;
 
     let n_params = c.u32()? as usize;
+    if n_params > c.remaining() / 24 {
+        return None;
+    }
     let mut param_id_cstrs = Vec::with_capacity(n_params);
     let mut param_types = Vec::with_capacity(n_params);
     let mut param_min = Vec::with_capacity(n_params);
@@ -387,6 +389,9 @@ fn decode_template(bytes: &[u8]) -> Option<WasmTemplate> {
     let param_id_ptrs: Vec<*const c_char> = param_id_cstrs.iter().map(|s| s.as_ptr()).collect();
 
     let n_parts = c.u32()? as usize;
+    if n_parts > c.remaining() / 16 {
+        return None;
+    }
     let mut part_id_cstrs = Vec::with_capacity(n_parts);
     let mut part_default_opacities = Vec::with_capacity(n_parts);
     let mut part_parents = Vec::with_capacity(n_parts);
@@ -400,6 +405,9 @@ fn decode_template(bytes: &[u8]) -> Option<WasmTemplate> {
     let part_id_ptrs: Vec<*const c_char> = part_id_cstrs.iter().map(|s| s.as_ptr()).collect();
 
     let n_draw = c.u32()? as usize;
+    if n_draw > c.remaining() / 66 {
+        return None;
+    }
     let mut draw_id_cstrs = Vec::with_capacity(n_draw);
     let mut draw_cflags = Vec::with_capacity(n_draw);
     let mut draw_tex = Vec::with_capacity(n_draw);
@@ -431,6 +439,9 @@ fn decode_template(bytes: &[u8]) -> Option<WasmTemplate> {
         init_scr_colors.push([c.f32()?, c.f32()?, c.f32()?, c.f32()?]);
 
         let mc = c.u32()? as usize;
+        if mc > c.remaining() / 4 || mc > i32::MAX as usize {
+            return None;
+        }
         draw_mask_counts.push(mc as i32);
         let mut masks = Vec::with_capacity(mc);
         for _ in 0..mc {
@@ -439,8 +450,11 @@ fn decode_template(bytes: &[u8]) -> Option<WasmTemplate> {
         draw_masks_vecs.push(masks);
 
         let vc = c.u32()? as usize;
+        if vc > c.remaining() / 8 || vc > i32::MAX as usize {
+            return None;
+        }
         draw_vcounts.push(vc as i32);
-        total_verts += vc;
+        total_verts = total_verts.checked_add(vc)?;
         let mut uvs = Vec::with_capacity(vc);
         for _ in 0..vc {
             uvs.push([c.f32()?, c.f32()?]);
@@ -448,6 +462,9 @@ fn decode_template(bytes: &[u8]) -> Option<WasmTemplate> {
         draw_uv_vecs.push(uvs);
 
         let ic = c.u32()? as usize;
+        if ic > c.remaining() / 2 || ic > i32::MAX as usize {
+            return None;
+        }
         draw_icounts.push(ic as i32);
         let mut idxs = Vec::with_capacity(ic);
         for _ in 0..ic {
@@ -470,12 +487,19 @@ fn decode_template(bytes: &[u8]) -> Option<WasmTemplate> {
         .map(|v| if v.is_empty() { ptr::null() } else { v.as_ptr() })
         .collect();
 
-    let mut init_positions_flat = Vec::with_capacity(total_verts * 2);
-    for _ in 0..(total_verts * 2) {
+    let total_floats = total_verts.checked_mul(2)?;
+    if total_floats > c.remaining() / 4 {
+        return None;
+    }
+    let mut init_positions_flat = Vec::with_capacity(total_floats);
+    for _ in 0..total_floats {
         init_positions_flat.push(c.f32()?);
     }
 
     let n_off = c.u32()? as usize;
+    if n_off > c.remaining() / 48 {
+        return None;
+    }
     let mut off_owners = Vec::with_capacity(n_off);
     let mut off_cflags = Vec::with_capacity(n_off);
     let mut off_blend_modes = Vec::with_capacity(n_off);

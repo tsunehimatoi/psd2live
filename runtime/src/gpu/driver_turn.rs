@@ -4,14 +4,15 @@
 //! inside it when one thread destroys a Vulkan device while another uses OpenGL. An OpenGL thread
 //! that is only exiting is enough: Windows holds the loader lock while the DLL cleans up after it,
 //! the cleanup waits for a lock that the Vulkan side apparently holds, and the Vulkan side waits
-//! for a new thread, which cannot start without the loader lock. It happens without any runtime
-//! code, so the tests have to keep apart.
+//! for a new thread, which cannot start without the loader lock. On Linux, NVIDIA's 595.x Vulkan
+//! ICD can also deadlock when multiple test threads create/destroy Vulkan instances concurrently.
+//! Serializing hardware GPU tests with `DriverTurn` avoids these driver-side races on all platforms.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 #[cfg(target_os = "windows")]
 use std::{
     ffi::c_void,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 #[cfg(target_os = "windows")]
@@ -26,15 +27,20 @@ extern "system" {
 #[cfg(target_os = "windows")]
 static LAST_THREAD: Mutex<Option<(u32, OwnedHandle)>> = Mutex::new(None);
 
+#[cfg(not(target_os = "windows"))]
+static DRIVER_LOCK: Mutex<()> = Mutex::new(());
+
 /// A test's turn with the driver. Take it before creating a context or a device.
 #[must_use]
 pub(crate) struct DriverTurn {
     #[cfg(target_os = "windows")]
     _last_thread: MutexGuard<'static, Option<(u32, OwnedHandle)>>,
+    #[cfg(not(target_os = "windows"))]
+    _guard: MutexGuard<'static, ()>,
 }
 
 impl DriverTurn {
-    /// Waits for the previous test to finish and for its thread to exit.
+    /// Waits for the previous test to finish and (on Windows) for its thread to exit.
     #[cfg(target_os = "windows")]
     pub(crate) fn take() -> Self {
         const SYNCHRONIZE: u32 = 0x0010_0000;
@@ -62,6 +68,8 @@ impl DriverTurn {
 
     #[cfg(not(target_os = "windows"))]
     pub(crate) fn take() -> Self {
-        Self {}
+        Self {
+            _guard: DRIVER_LOCK.lock().unwrap_or_else(PoisonError::into_inner),
+        }
     }
 }

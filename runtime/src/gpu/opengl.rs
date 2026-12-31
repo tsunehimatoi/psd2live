@@ -925,6 +925,8 @@ struct FullStateGuard {
     framebuffer_srgb: bool,
     color_logic_op: bool,
     polygon_mode: [GLint; 2],
+    primitive_restart: bool,
+    primitive_restart_fixed_index: bool,
 }
 
 impl FullStateGuard {
@@ -1042,11 +1044,31 @@ impl FullStateGuard {
         if !is_gles {
             if let Some(gl_polygon_mode) = gl.glPolygonMode {
                 (gl.glGetIntegerv)(GL_POLYGON_MODE, polygon_mode.as_mut_ptr());
-                if polygon_mode[0] != GL_FILL as GLint {
+                if polygon_mode[0] != GL_FILL as GLint || polygon_mode[1] != GL_FILL as GLint {
                     gl_polygon_mode(GL_FRONT_AND_BACK, GL_FILL);
                 }
             }
         }
+        const GL_PRIMITIVE_RESTART: GLenum = 0x8F9D;
+        const GL_PRIMITIVE_RESTART_FIXED_INDEX: GLenum = 0x8D69;
+        let primitive_restart = if !is_gles {
+            let enabled = (gl.glIsEnabled)(GL_PRIMITIVE_RESTART) != 0;
+            if enabled {
+                (gl.glDisable)(GL_PRIMITIVE_RESTART);
+            }
+            enabled
+        } else {
+            false
+        };
+        let primitive_restart_fixed_index = if is_gles {
+            let enabled = (gl.glIsEnabled)(GL_PRIMITIVE_RESTART_FIXED_INDEX) != 0;
+            if enabled {
+                (gl.glDisable)(GL_PRIMITIVE_RESTART_FIXED_INDEX);
+            }
+            enabled
+        } else {
+            false
+        };
 
         Self {
             gl,
@@ -1102,6 +1124,8 @@ impl FullStateGuard {
             framebuffer_srgb,
             color_logic_op,
             polygon_mode,
+            primitive_restart,
+            primitive_restart_fixed_index,
         }
     }
 }
@@ -1126,10 +1150,15 @@ impl Drop for FullStateGuard {
                     (gl.glEnable)(GL_COLOR_LOGIC_OP);
                 }
                 if let Some(gl_polygon_mode) = gl.glPolygonMode {
-                    if self.polygon_mode[0] != GL_FILL as GLint {
+                    if self.polygon_mode[0] != GL_FILL as GLint || self.polygon_mode[1] != GL_FILL as GLint {
                         gl_polygon_mode(GL_FRONT_AND_BACK, self.polygon_mode[0] as GLenum);
                     }
                 }
+                if self.primitive_restart {
+                    (gl.glEnable)(0x8F9D);
+                }
+            } else if self.primitive_restart_fixed_index {
+                (gl.glEnable)(0x8D69);
             }
             if self.rasterizer_discard {
                 (gl.glEnable)(GL_RASTERIZER_DISCARD);
@@ -1754,45 +1783,125 @@ impl OpenGlBackend {
                 fn GetProcAddress(module: HMODULE, proc_name: *const c_char) -> *mut c_void;
             }
             struct WinCurrentLoader {
-                opengl32: HMODULE,
-                wgl_get_proc: Option<WglGetProcAddressFn>,
+                primary_mod: HMODULE,
+                secondary_mod: HMODULE,
+                get_proc: Option<WglGetProcAddressFn>,
             }
             unsafe extern "C" fn win_loader(sym: *const c_char, user: *mut c_void) -> *const c_void {
                 let ctx = &*(user as *const WinCurrentLoader);
-                if let Some(wgl) = ctx.wgl_get_proc {
-                    let p = wgl(sym);
+                if let Some(gp) = ctx.get_proc {
+                    let p = gp(sym);
                     let addr = p as usize;
                     if addr != 0 && addr != 1 && addr != 2 && addr != 3 && addr != usize::MAX {
                         return p;
                     }
                 }
-                GetProcAddress(ctx.opengl32, sym) as *const c_void
+                if !ctx.primary_mod.is_null() {
+                    let p = GetProcAddress(ctx.primary_mod, sym);
+                    if !p.is_null() {
+                        return p as *const c_void;
+                    }
+                }
+                if !ctx.secondary_mod.is_null() {
+                    let p = GetProcAddress(ctx.secondary_mod, sym);
+                    if !p.is_null() {
+                        return p as *const c_void;
+                    }
+                }
+                ptr::null()
             }
-            let opengl32 = unsafe { GetModuleHandleA(c"opengl32.dll".as_ptr()) };
-            if opengl32.is_null() {
-                return Err("opengl32.dll is not loaded in the current process".to_string());
-            }
-            let wgl_raw = unsafe { GetProcAddress(opengl32, c"wglGetProcAddress".as_ptr()) };
-            let wgl_get_proc = if wgl_raw.is_null() {
-                None
-            } else {
-                Some(unsafe { std::mem::transmute::<*mut c_void, WglGetProcAddressFn>(wgl_raw) })
+            let (primary_mod, secondary_mod, get_proc) = unsafe {
+                if is_gles {
+                    let egl = GetModuleHandleA(c"libEGL.dll".as_ptr());
+                    let gles = GetModuleHandleA(c"libGLESv2.dll".as_ptr());
+                    if !egl.is_null() || !gles.is_null() {
+                        let gp_raw = if !egl.is_null() {
+                            GetProcAddress(egl, c"eglGetProcAddress".as_ptr())
+                        } else {
+                            ptr::null_mut()
+                        };
+                        let gp = if gp_raw.is_null() {
+                            None
+                        } else {
+                            Some(std::mem::transmute::<*mut c_void, WglGetProcAddressFn>(gp_raw))
+                        };
+                        (gles, egl, gp)
+                    } else {
+                        let opengl32 = GetModuleHandleA(c"opengl32.dll".as_ptr());
+                        if opengl32.is_null() {
+                            return Err("Neither libEGL.dll/libGLESv2.dll nor opengl32.dll is loaded in the current process".to_string());
+                        }
+                        let wgl_raw = GetProcAddress(opengl32, c"wglGetProcAddress".as_ptr());
+                        let gp = (!wgl_raw.is_null())
+                            .then(|| std::mem::transmute::<*mut c_void, WglGetProcAddressFn>(wgl_raw));
+                        (opengl32, ptr::null_mut(), gp)
+                    }
+                } else {
+                    let opengl32 = GetModuleHandleA(c"opengl32.dll".as_ptr());
+                    if opengl32.is_null() {
+                        return Err("opengl32.dll is not loaded in the current process".to_string());
+                    }
+                    let wgl_raw = GetProcAddress(opengl32, c"wglGetProcAddress".as_ptr());
+                    let gp = (!wgl_raw.is_null())
+                        .then(|| std::mem::transmute::<*mut c_void, WglGetProcAddressFn>(wgl_raw));
+                    (opengl32, ptr::null_mut(), gp)
+                }
             };
             let mut state = WinCurrentLoader {
-                opengl32,
-                wgl_get_proc,
+                primary_mod,
+                secondary_mod,
+                get_proc,
             };
             Self::new(Some(win_loader), (&mut state as *mut WinCurrentLoader).cast(), is_gles)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            const RTLD_LAZY: i32 = 1;
+            const RTLD_NOLOAD: i32 = 16;
+            extern "C" {
+                fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
+                fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+                fn dlclose(handle: *mut c_void) -> i32;
+            }
+            unsafe extern "C" fn macos_loader(sym: *const c_char, user: *mut c_void) -> *const c_void {
+                let handle = user;
+                if !handle.is_null() {
+                    let p = dlsym(handle, sym);
+                    if !p.is_null() {
+                        return p as *const c_void;
+                    }
+                }
+                dlsym((-2isize) as *mut c_void, sym) as *const c_void
+            }
+            unsafe {
+                let h = dlopen(
+                    c"/System/Library/Frameworks/OpenGL.framework/OpenGL".as_ptr(),
+                    RTLD_LAZY | RTLD_NOLOAD,
+                );
+                let result = Self::new(Some(macos_loader), h, is_gles);
+                if !h.is_null() {
+                    dlclose(h);
+                }
+                result
+            }
         }
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
         {
             type GlxOrEglGetProcFn = unsafe extern "C" fn(*const c_char) -> *const c_void;
+            type CurrentCtxFn = unsafe extern "C" fn() -> *mut c_void;
             const RTLD_LAZY: i32 = 1;
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "android", target_env = "ohos"))]
             const RTLD_NOLOAD: i32 = 4;
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "android", target_env = "ohos")))]
             const RTLD_NOLOAD: i32 = 0;
-            #[cfg_attr(any(target_os = "linux", target_os = "android"), link(name = "dl"))]
+            #[cfg(all(target_os = "android", target_pointer_width = "32"))]
+            const RTLD_DEFAULT: *mut c_void = (-1isize) as *mut c_void;
+            #[cfg(not(all(target_os = "android", target_pointer_width = "32")))]
+            const RTLD_DEFAULT: *mut c_void = ptr::null_mut();
+            #[cfg_attr(
+                any(target_os = "linux", target_os = "android", target_env = "ohos"),
+                link(name = "dl")
+            )]
             extern "C" {
                 fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
                 fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
@@ -1800,7 +1909,8 @@ impl OpenGlBackend {
             }
             struct UnixCurrentLoader {
                 get_proc: Option<GlxOrEglGetProcFn>,
-                fallback_handle: *mut c_void,
+                core_handle: *mut c_void,
+                loader_handle: *mut c_void,
             }
             unsafe extern "C" fn unix_loader(sym: *const c_char, user: *mut c_void) -> *const c_void {
                 let ctx = &*(user as *const UnixCurrentLoader);
@@ -1810,18 +1920,40 @@ impl OpenGlBackend {
                         return p;
                     }
                 }
-                if !ctx.fallback_handle.is_null() {
-                    let p = dlsym(ctx.fallback_handle, sym);
+                if !ctx.core_handle.is_null() {
+                    let p = dlsym(ctx.core_handle, sym);
                     if !p.is_null() {
                         return p as *const c_void;
                     }
                 }
-                dlsym(ptr::null_mut(), sym) as *const c_void
+                if !ctx.loader_handle.is_null() {
+                    let p = dlsym(ctx.loader_handle, sym);
+                    if !p.is_null() {
+                        return p as *const c_void;
+                    }
+                }
+                dlsym(RTLD_DEFAULT, sym) as *const c_void
             }
             unsafe {
-                let mut opened: *mut c_void = ptr::null_mut();
-                let mut resolve_in = |handle: *mut c_void| -> Option<GlxOrEglGetProcFn> {
-                    let names: &[&CStr] = if is_gles {
+                let mut loader_handle: *mut c_void = ptr::null_mut();
+                let mut core_handle: *mut c_void = ptr::null_mut();
+
+                // Detect whether the calling thread currently holds an active EGL or GLX context so
+                // Wayland desktop-GL (EGL) contexts do not mistakenly resolve via GLX.
+                let prefer_egl = if is_gles {
+                    true
+                } else {
+                    let egl_cur = dlsym(RTLD_DEFAULT, c"eglGetCurrentContext".as_ptr());
+                    let glx_cur = dlsym(RTLD_DEFAULT, c"glXGetCurrentContext".as_ptr());
+                    let has_egl = !egl_cur.is_null()
+                        && !std::mem::transmute::<*mut c_void, CurrentCtxFn>(egl_cur)().is_null();
+                    let has_glx = !glx_cur.is_null()
+                        && !std::mem::transmute::<*mut c_void, CurrentCtxFn>(glx_cur)().is_null();
+                    has_egl && !has_glx
+                };
+
+                let resolve_in = |handle: *mut c_void| -> Option<GlxOrEglGetProcFn> {
+                    let names: &[&CStr] = if prefer_egl {
                         &[c"eglGetProcAddress", c"glXGetProcAddressARB", c"glXGetProcAddress"]
                     } else {
                         &[c"glXGetProcAddressARB", c"glXGetProcAddress", c"eglGetProcAddress"]
@@ -1834,47 +1966,68 @@ impl OpenGlBackend {
                     }
                     None
                 };
-                let mut get_proc = resolve_in(ptr::null_mut());
+                let mut get_proc = resolve_in(RTLD_DEFAULT);
                 if get_proc.is_none() && RTLD_NOLOAD != 0 {
-                    let candidates: &[&CStr] = if is_gles {
-                        &[c"libEGL.so.1", c"libGLESv2.so.2", c"libGL.so.1"]
+                    let candidates: &[&CStr] = if prefer_egl {
+                        &[c"libEGL.so.1", c"libEGL.so", c"libGLESv3.so", c"libGLESv2.so.2", c"libGLESv2.so", c"libGL.so.1"]
                     } else {
-                        &[c"libGL.so.1", c"libGLX.so.0", c"libEGL.so.1"]
+                        &[c"libGL.so.1", c"libGLX.so.0", c"libEGL.so.1", c"libEGL.so"]
                     };
                     for lib in candidates {
                         let h = dlopen(lib.as_ptr(), RTLD_LAZY | RTLD_NOLOAD);
                         if !h.is_null() {
                             if let Some(gp) = resolve_in(h) {
                                 get_proc = Some(gp);
-                                opened = h;
+                                loader_handle = h;
                                 break;
                             }
                             dlclose(h);
                         }
                     }
                 }
+                // Open already-loaded core GL/GLES library so core functions resolve even when
+                // eglGetProcAddress lacks EGL_KHR_get_all_proc_addresses.
+                if RTLD_NOLOAD != 0 {
+                    let core_candidates: &[&CStr] = if is_gles {
+                        &[c"libGLESv3.so", c"libGLESv2.so.2", c"libGLESv2.so", c"libGL.so.1"]
+                    } else {
+                        &[c"libOpenGL.so.0", c"libGL.so.1", c"libGL.so"]
+                    };
+                    for lib in core_candidates {
+                        let h = dlopen(lib.as_ptr(), RTLD_LAZY | RTLD_NOLOAD);
+                        if !h.is_null() {
+                            core_handle = h;
+                            break;
+                        }
+                    }
+                }
                 let mut state = UnixCurrentLoader {
                     get_proc,
-                    fallback_handle: opened,
+                    core_handle,
+                    loader_handle,
                 };
                 let result = Self::new(
                     Some(unix_loader),
                     (&mut state as *mut UnixCurrentLoader).cast(),
                     is_gles,
                 );
-                if !opened.is_null() {
-                    dlclose(opened);
+                if !core_handle.is_null() {
+                    dlclose(core_handle);
+                }
+                if !loader_handle.is_null() {
+                    dlclose(loader_handle);
                 }
                 result
             }
         }
         #[cfg(not(any(
             target_os = "windows",
+            target_os = "macos",
             all(unix, not(any(target_os = "macos", target_os = "ios")))
         )))]
         {
             let _ = is_gles;
-            Err("Current-context OpenGL auto-loader is only supported on Windows and Linux".to_string())
+            Err("Current-context OpenGL auto-loader is not supported on this target".to_string())
         }
     }
 
@@ -2432,6 +2585,10 @@ impl Drop for OpenGlBackend {
     fn drop(&mut self) {
         unsafe {
             let gl = &self.gl;
+            // Guard against segfaults if the host window/Skiko already destroyed or unbound the GL context.
+            if (gl.glGetString)(GL_VERSION).is_null() {
+                return;
+            }
             for (_, t) in self.textures.drain() {
                 if t.tex != 0 {
                     (gl.glDeleteTextures)(1, &t.tex);
@@ -3612,7 +3769,13 @@ impl GpuBackend for OpenGlBackend {
                         if seg_count == 0 || scissor[2] == 0 || scissor[3] == 0 {
                             continue;
                         }
-                        let seg_slice = &scratch.floats[seg_offset..seg_offset + seg_count * 4];
+        let Some(seg_slice) = seg_count
+            .checked_mul(4)
+            .and_then(|n| seg_offset.checked_add(n))
+            .and_then(|end| scratch.floats.get(seg_offset..end))
+        else {
+            continue;
+        };
                         (self.gl.glBindVertexArray)(self.vao_line);
                         (self.gl.glBindBuffer)(GL_ARRAY_BUFFER, self.line_vbo);
                         (self.gl.glBufferData)(

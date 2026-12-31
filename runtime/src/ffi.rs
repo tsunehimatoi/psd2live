@@ -20,7 +20,7 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::ptr;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// The ABI version, `p2l_abi_version`: the major changes when a function changes or goes, the minor when
@@ -78,8 +78,12 @@ pub(crate) struct Group {
     pub(crate) masks: Vec<u32>,
 }
 
+/// Monotonic unique ID assigned to each `Model` so GPU texture caches never alias freed addresses.
+static NEXT_MODEL_ID: AtomicU64 = AtomicU64::new(1);
+
 /// What every rig loaded from one file shares, read-only: the rig and the strings and indices handed out about it.
 pub struct Model {
+    pub(crate) id: u64,
     pub(crate) rig: Rig,
     #[cfg(feature = "cubism-host")]
     cubism: Option<crate::cubism::CubismModelData>,
@@ -238,6 +242,7 @@ impl Model {
         let gui = rig.gui.as_ref();
         let gui_nodes = gui.map_or(&[][..], |g| &g.nodes[..]);
         Model {
+            id: NEXT_MODEL_ID.fetch_add(1, Ordering::Relaxed),
             #[cfg(feature = "cubism-host")]
             cubism: None,
             skinning: std::array::from_fn(|_| std::sync::OnceLock::new()),

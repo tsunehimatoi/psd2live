@@ -16,13 +16,43 @@ type Sel = *mut c_void;
 type Class = *mut c_void;
 type NSUInteger = usize;
 type NSInteger = isize;
+// On macOS x86_64 (OBJC_BOOL_IS_BOOL = 0), Objective-C BOOL is `signed char` (`i8`) and methods may
+// return any non-zero byte; transmuting that as Rust `bool` is UB. On ARM64/iOS, BOOL is C `_Bool`.
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+type ObjcBool = i8;
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+type ObjcBool = bool;
+
+#[inline]
+fn objc_bool_is_true(v: ObjcBool) -> bool {
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        v != 0
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+    {
+        v
+    }
+}
+
+#[inline]
+fn to_objc_bool(v: bool) -> ObjcBool {
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        if v { 1 } else { 0 }
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+    {
+        v
+    }
+}
 
 #[link(name = "objc", kind = "dylib")]
 extern "C" {
     fn objc_getClass(name: *const c_char) -> Class;
     fn object_getClass(obj: Id) -> Class;
     fn class_getName(cls: Class) -> *const c_char;
-    fn class_respondsToSelector(cls: Class, sel: Sel) -> bool;
+    fn class_respondsToSelector(cls: Class, sel: Sel) -> ObjcBool;
     fn sel_registerName(name: *const c_char) -> Sel;
     fn objc_msgSend();
     fn objc_autoreleasePoolPush() -> *mut c_void;
@@ -105,7 +135,8 @@ pub fn probe_skiko_metal(
     out_device: &mut u64,
     out_queue: &mut u64,
 ) -> bool {
-    if metal_device_obj == 0 || (metal_device_obj & 0x7) != 0 {
+    // Reject null, misaligned pointers, and ARM64 ObjC tagged pointers (MSB set).
+    if metal_device_obj == 0 || (metal_device_obj & 0x7) != 0 || (metal_device_obj >> 63) != 0 {
         return false;
     }
     let _pool = AutoreleasePool::new();
@@ -125,8 +156,8 @@ pub fn probe_skiko_metal(
         }
         let sel_adapter = sel(c"adapter");
         let sel_queue = sel(c"queue");
-        if !class_respondsToSelector(obj_cls, sel_adapter)
-            || !class_respondsToSelector(obj_cls, sel_queue)
+        if !objc_bool_is_true(class_respondsToSelector(obj_cls, sel_adapter))
+            || !objc_bool_is_true(class_respondsToSelector(obj_cls, sel_queue))
         {
             return false;
         }
@@ -164,6 +195,7 @@ const MTL_STORAGE_MODE_SHARED: NSUInteger = 0;
 #[cfg(target_os = "macos")]
 const MTL_STORAGE_MODE_MANAGED: NSUInteger = 1;
 const MTL_STORAGE_MODE_PRIVATE: NSUInteger = 2;
+const MTL_RESOURCE_STORAGE_MODE_SHARED: NSUInteger = MTL_STORAGE_MODE_SHARED << 4;
 
 const MTL_PRIMITIVE_TYPE_TRIANGLE: NSUInteger = 3;
 const MTL_PRIMITIVE_TYPE_TRIANGLE_STRIP: NSUInteger = 4;
@@ -560,7 +592,7 @@ impl MetalBackend {
             let queue = retain_obj(mtl_queue as Id);
 
             let get_id: unsafe extern "C" fn(Id, Sel) -> Id = transmute(objc_msgSend as *const ());
-            let get_bool: unsafe extern "C" fn(Id, Sel) -> bool =
+            let get_bool: unsafe extern "C" fn(Id, Sel) -> ObjcBool =
                 transmute(objc_msgSend as *const ());
             let name_ns = get_id(device, sel(c"name"));
             let name_str = nsstring_to_rust(name_ns);
@@ -572,11 +604,11 @@ impl MetalBackend {
             .unwrap();
             let has_unified_memory = if cfg!(target_os = "ios") {
                 true
-            } else if class_respondsToSelector(
+            } else if objc_bool_is_true(class_respondsToSelector(
                 object_getClass(device),
                 sel(c"hasUnifiedMemory"),
-            ) {
-                get_bool(device, sel(c"hasUnifiedMemory"))
+            )) {
+                objc_bool_is_true(get_bool(device, sel(c"hasUnifiedMemory")))
             } else {
                 cfg!(target_arch = "aarch64")
             };
@@ -625,7 +657,29 @@ impl MetalBackend {
                 return Err(format!("Metal shader compilation failed: {desc}"));
             }
 
-            let load_fn = |fn_name: &str| -> Result<Id, String> {
+            // RAII guard so any `?` below releases previously acquired Objective-C objects cleanly.
+            struct ObjCleanup(Vec<Id>);
+            impl ObjCleanup {
+                fn track(&mut self, obj: Id) -> Id {
+                    if !obj.is_null() {
+                        self.0.push(obj);
+                    }
+                    obj
+                }
+                fn disarm(&mut self) {
+                    self.0.clear();
+                }
+            }
+            impl Drop for ObjCleanup {
+                fn drop(&mut self) {
+                    for obj in self.0.drain(..).rev() {
+                        unsafe { release_obj(obj) };
+                    }
+                }
+            }
+            let mut cleanup = ObjCleanup(vec![device, queue, library]);
+
+            let mut load_fn = |fn_name: &str| -> Result<Id, String> {
                 let ns = nsstring(fn_name);
                 let f: unsafe extern "C" fn(Id, Sel, Id) -> Id =
                     transmute(objc_msgSend as *const ());
@@ -634,7 +688,7 @@ impl MetalBackend {
                 if func.is_null() {
                     Err(format!("Missing Metal shader function `{fn_name}`"))
                 } else {
-                    Ok(func)
+                    Ok(cleanup.track(func))
                 }
             };
 
@@ -648,8 +702,8 @@ impl MetalBackend {
             let fn_point_fs = load_fn("p2l_point_fs")?;
             let fn_down_fs = load_fn("p2l_downsample_fs")?;
 
-            let stencil_disabled = Self::make_stencil_state(device, None)?;
-            let stencil_write_one = Self::make_stencil_state(
+            let stencil_disabled = cleanup.track(Self::make_stencil_state(device, None)?);
+            let stencil_write_one = cleanup.track(Self::make_stencil_state(
                 device,
                 Some((
                     MTL_COMPARE_FUNCTION_ALWAYS,
@@ -658,8 +712,8 @@ impl MetalBackend {
                     0xff,
                     0xff,
                 )),
-            )?;
-            let stencil_test_one = Self::make_stencil_state(
+            )?);
+            let stencil_test_one = cleanup.track(Self::make_stencil_state(
                 device,
                 Some((
                     MTL_COMPARE_FUNCTION_EQUAL,
@@ -668,8 +722,8 @@ impl MetalBackend {
                     0xff,
                     0x00,
                 )),
-            )?;
-            let stencil_invert_eo = Self::make_stencil_state(
+            )?);
+            let stencil_invert_eo = cleanup.track(Self::make_stencil_state(
                 device,
                 Some((
                     MTL_COMPARE_FUNCTION_ALWAYS,
@@ -678,8 +732,8 @@ impl MetalBackend {
                     0xff,
                     0xff,
                 )),
-            )?;
-            let stencil_cover_eo = Self::make_stencil_state(
+            )?);
+            let stencil_cover_eo = cleanup.track(Self::make_stencil_state(
                 device,
                 Some((
                     MTL_COMPARE_FUNCTION_NOT_EQUAL,
@@ -688,8 +742,8 @@ impl MetalBackend {
                     0xff,
                     0xff,
                 )),
-            )?;
-            let stencil_once = Self::make_stencil_state(
+            )?);
+            let stencil_once = cleanup.track(Self::make_stencil_state(
                 device,
                 Some((
                     MTL_COMPARE_FUNCTION_EQUAL,
@@ -698,50 +752,50 @@ impl MetalBackend {
                     0xff,
                     0xff,
                 )),
-            )?;
+            )?);
 
-            let sampler_nearest = Self::make_sampler(
+            let sampler_nearest = cleanup.track(Self::make_sampler(
                 device,
                 MTL_SAMPLER_MIN_MAG_NEAREST,
                 MTL_SAMPLER_MIN_MAG_NEAREST,
                 MTL_SAMPLER_MIP_NOT_MIPMAPPED,
                 1,
-            )?;
-            let sampler_bilinear = Self::make_sampler(
+            )?);
+            let sampler_bilinear = cleanup.track(Self::make_sampler(
                 device,
                 MTL_SAMPLER_MIN_MAG_LINEAR,
                 MTL_SAMPLER_MIN_MAG_LINEAR,
                 MTL_SAMPLER_MIP_NOT_MIPMAPPED,
                 1,
-            )?;
-            let sampler_trilinear = Self::make_sampler(
+            )?);
+            let sampler_trilinear = cleanup.track(Self::make_sampler(
                 device,
                 MTL_SAMPLER_MIN_MAG_LINEAR,
                 MTL_SAMPLER_MIN_MAG_LINEAR,
                 MTL_SAMPLER_MIP_LINEAR,
                 1,
-            )?;
-            let sampler_aniso4 = Self::make_sampler(
+            )?);
+            let sampler_aniso4 = cleanup.track(Self::make_sampler(
                 device,
                 MTL_SAMPLER_MIN_MAG_LINEAR,
                 MTL_SAMPLER_MIN_MAG_LINEAR,
                 MTL_SAMPLER_MIP_LINEAR,
                 4,
-            )?;
-            let sampler_aniso8 = Self::make_sampler(
+            )?);
+            let sampler_aniso8 = cleanup.track(Self::make_sampler(
                 device,
                 MTL_SAMPLER_MIN_MAG_LINEAR,
                 MTL_SAMPLER_MIN_MAG_LINEAR,
                 MTL_SAMPLER_MIP_LINEAR,
                 8,
-            )?;
-            let sampler_aniso16 = Self::make_sampler(
+            )?);
+            let sampler_aniso16 = cleanup.track(Self::make_sampler(
                 device,
                 MTL_SAMPLER_MIN_MAG_LINEAR,
                 MTL_SAMPLER_MIN_MAG_LINEAR,
                 MTL_SAMPLER_MIP_LINEAR,
                 16,
-            )?;
+            )?);
 
             let dummy_tex = Self::create_texture_2d(
                 device,
@@ -754,6 +808,34 @@ impl MetalBackend {
                 MTL_TEXTURE_USAGE_SHADER_READ,
                 false,
             );
+            if dummy_tex.is_null() {
+                return Err("Failed to allocate Metal 1x1 dummy texture".to_string());
+            }
+            let zero_px = [0u8; 4];
+            let replace_f: unsafe extern "C" fn(
+                Id,
+                Sel,
+                MTLRegion,
+                NSUInteger,
+                *const c_void,
+                NSUInteger,
+            ) = transmute(objc_msgSend as *const ());
+            replace_f(
+                dummy_tex,
+                sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"),
+                MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: 1,
+                        height: 1,
+                        depth: 1,
+                    },
+                },
+                0,
+                zero_px.as_ptr() as *const c_void,
+                4,
+            );
+            cleanup.disarm();
 
             Ok(Self {
                 device,
@@ -919,13 +1001,13 @@ impl MetalBackend {
     }
 
     unsafe fn supports_sample_count(&self, count: u32) -> bool {
-        let f: unsafe extern "C" fn(Id, Sel, NSUInteger) -> bool =
+        let f: unsafe extern "C" fn(Id, Sel, NSUInteger) -> ObjcBool =
             transmute(objc_msgSend as *const ());
-        f(
+        objc_bool_is_true(f(
             self.device,
             sel(c"supportsTextureSampleCount:"),
             count as NSUInteger,
-        )
+        ))
     }
 
     unsafe fn pipeline_for(&mut self, key: PipelineKey) -> Option<Id> {
@@ -936,7 +1018,8 @@ impl MetalBackend {
         let set_id: unsafe extern "C" fn(Id, Sel, Id) = transmute(objc_msgSend as *const ());
         let set_uint: unsafe extern "C" fn(Id, Sel, NSUInteger) =
             transmute(objc_msgSend as *const ());
-        let set_bool: unsafe extern "C" fn(Id, Sel, bool) = transmute(objc_msgSend as *const ());
+        let set_bool: unsafe extern "C" fn(Id, Sel, ObjcBool) =
+            transmute(objc_msgSend as *const ());
         let get_id: unsafe extern "C" fn(Id, Sel) -> Id = transmute(objc_msgSend as *const ());
         let get_at: unsafe extern "C" fn(Id, Sel, NSUInteger) -> Id =
             transmute(objc_msgSend as *const ());
@@ -978,9 +1061,9 @@ impl MetalBackend {
             },
         );
         match key.blend {
-            0 => set_bool(att0, sel(c"setBlendingEnabled:"), false),
+            0 => set_bool(att0, sel(c"setBlendingEnabled:"), to_objc_bool(false)),
             1 => {
-                set_bool(att0, sel(c"setBlendingEnabled:"), true);
+                set_bool(att0, sel(c"setBlendingEnabled:"), to_objc_bool(true));
                 set_uint(att0, sel(c"setSourceRGBBlendFactor:"), MTL_BLEND_FACTOR_ONE);
                 set_uint(
                     att0,
@@ -995,7 +1078,7 @@ impl MetalBackend {
                 );
             }
             2 => {
-                set_bool(att0, sel(c"setBlendingEnabled:"), true);
+                set_bool(att0, sel(c"setBlendingEnabled:"), to_objc_bool(true));
                 set_uint(att0, sel(c"setSourceRGBBlendFactor:"), MTL_BLEND_FACTOR_ONE);
                 set_uint(
                     att0,
@@ -1014,7 +1097,7 @@ impl MetalBackend {
                 );
             }
             _ => {
-                set_bool(att0, sel(c"setBlendingEnabled:"), true);
+                set_bool(att0, sel(c"setBlendingEnabled:"), to_objc_bool(true));
                 set_uint(
                     att0,
                     sel(c"setSourceRGBBlendFactor:"),
@@ -1104,7 +1187,7 @@ impl MetalBackend {
             self.device,
             sel(c"newBufferWithLength:options:"),
             cap,
-            MTL_STORAGE_MODE_SHARED,
+            MTL_RESOURCE_STORAGE_MODE_SHARED,
         );
         if buf.is_null() {
             return None;
@@ -1338,14 +1421,25 @@ impl GpuBackend for MetalBackend {
         h: u32,
         bgra_premul: &[u8],
     ) -> bool {
+        let _pool = AutoreleasePool::new();
         let Some(entry) = self.textures.get(&tex_id) else { return false };
-        if w == 0 || h == 0 || x + w > entry.width || y + h > entry.height {
+        let (Some(x_end), Some(y_end)) = (x.checked_add(w), y.checked_add(h)) else {
+            return false;
+        };
+        if w == 0 || h == 0 || x_end > entry.width || y_end > entry.height {
             return false;
         }
-        let row_bytes = (w as usize) * 4;
-        if bgra_premul.len() < row_bytes * (h as usize) {
+        let Some(row_bytes) = (w as usize).checked_mul(4) else {
+            return false;
+        };
+        let Some(total_bytes) = row_bytes.checked_mul(h as usize) else {
+            return false;
+        };
+        if bgra_premul.len() < total_bytes {
             return false;
         }
+        let tex = entry.tex;
+        let mipmapped = entry.mipmapped;
         unsafe {
             let replace_f: unsafe extern "C" fn(
                 Id,
@@ -1368,13 +1462,29 @@ impl GpuBackend for MetalBackend {
                 },
             };
             replace_f(
-                entry.tex,
+                tex,
                 sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"),
                 region,
                 0,
                 bgra_premul.as_ptr() as *const c_void,
                 row_bytes,
             );
+            if mipmapped {
+                let get_id: unsafe extern "C" fn(Id, Sel) -> Id =
+                    transmute(objc_msgSend as *const ());
+                let set_id: unsafe extern "C" fn(Id, Sel, Id) =
+                    transmute(objc_msgSend as *const ());
+                let call0: unsafe extern "C" fn(Id, Sel) = transmute(objc_msgSend as *const ());
+                let cmd = get_id(self.queue, sel(c"commandBuffer"));
+                if !cmd.is_null() {
+                    let blit = get_id(cmd, sel(c"blitCommandEncoder"));
+                    if !blit.is_null() {
+                        set_id(blit, sel(c"generateMipmapsForTexture:"), tex);
+                        call0(blit, sel(c"endEncoding"));
+                    }
+                    call0(cmd, sel(c"commit"));
+                }
+            }
         }
         true
     }
@@ -1399,6 +1509,7 @@ impl GpuBackend for MetalBackend {
         if mesh_id == 0 {
             return false;
         }
+        let _pool = AutoreleasePool::new();
         let device = self.device;
         let entry = self.meshes.entry(mesh_id).or_default();
         unsafe {
@@ -1418,7 +1529,7 @@ impl GpuBackend for MetalBackend {
                         device,
                         sel(c"newBufferWithLength:options:"),
                         alloc_len,
-                        MTL_STORAGE_MODE_SHARED,
+                        MTL_RESOURCE_STORAGE_MODE_SHARED,
                     );
                     if buf.is_null() {
                         *cap = 0;
@@ -1634,15 +1745,17 @@ impl GpuBackend for MetalBackend {
             #[cfg(target_os = "macos")]
             if !self.has_unified_memory {
                 let sync_cmd = get_id(self.queue, sel(c"commandBuffer"));
-                if !sync_cmd.is_null() {
-                    let blit = get_id(sync_cmd, sel(c"blitCommandEncoder"));
-                    if !blit.is_null() {
-                        set_id(blit, sel(c"synchronizeResource:"), target.resolve_tex);
-                        call0(blit, sel(c"endEncoding"));
-                    }
-                    call0(sync_cmd, sel(c"commit"));
-                    call0(sync_cmd, sel(c"waitUntilCompleted"));
+                if sync_cmd.is_null() {
+                    return false;
                 }
+                let blit = get_id(sync_cmd, sel(c"blitCommandEncoder"));
+                if blit.is_null() {
+                    return false;
+                }
+                set_id(blit, sel(c"synchronizeResource:"), target.resolve_tex);
+                call0(blit, sel(c"endEncoding"));
+                call0(sync_cmd, sel(c"commit"));
+                call0(sync_cmd, sel(c"waitUntilCompleted"));
             } else if !target.last_cmd_buf.is_null() {
                 call0(target.last_cmd_buf, sel(c"waitUntilCompleted"));
             }
@@ -1698,13 +1811,39 @@ impl GpuBackend for MetalBackend {
         scratch: &FrameScratch,
         ops: &[LowOp],
     ) -> bool {
-        if target.resolve_tex.is_null() {
+        if target.resolve_tex.is_null()
+            || width == 0
+            || height == 0
+            || width > target.capacity_width
+            || height > target.capacity_height
+        {
             return false;
+        }
+        if ops.is_empty() {
+            return true;
         }
         let _pool = AutoreleasePool::new();
         let scale = target.effective_scale.max(1);
-        let draw_w = width.max(1) * scale;
-        let draw_h = height.max(1) * scale;
+        let (Some(draw_w), Some(draw_h)) = (width.checked_mul(scale), height.checked_mul(scale))
+        else {
+            return false;
+        };
+        let clamp_scissor = |rect: [u32; 4], max_w: u32, max_h: u32| -> Option<MTLScissorRect> {
+            if rect[2] == 0 || rect[3] == 0 || rect[0] >= max_w || rect[1] >= max_h {
+                return None;
+            }
+            let w = rect[2].min(max_w - rect[0]);
+            let h = rect[3].min(max_h - rect[1]);
+            if w == 0 || h == 0 {
+                return None;
+            }
+            Some(MTLScissorRect {
+                x: rect[0] as NSUInteger,
+                y: rect[1] as NSUInteger,
+                width: w as NSUInteger,
+                height: h as NSUInteger,
+            })
+        };
 
         unsafe {
             self.reclaim_pages();
@@ -1775,6 +1914,7 @@ impl GpuBackend for MetalBackend {
             let mut active_pass = PassTarget::Root;
             let mut active_samples: u8 = 1;
             let mut active_has_stencil = false;
+            let mut root_touched = false;
 
             let close_encoder = |enc: &mut Id| {
                 if !enc.is_null() {
@@ -1952,6 +2092,9 @@ impl GpuBackend for MetalBackend {
                         clear_stencil,
                     } => {
                         active_pass = pass;
+                        if matches!(pass, PassTarget::Root) {
+                            root_touched = true;
+                        }
                         let is_full_clear = matches!(
                             clear_color,
                             Some([0, 0, cw, ch]) if cw >= draw_w && ch >= draw_h
@@ -1972,108 +2115,104 @@ impl GpuBackend for MetalBackend {
 
                         // Sub-rect transparent clear via blending-disabled full-screen triangle clipped to scissor.
                         if let Some(rect) = clear_color {
-                            if !is_full_clear && rect[2] > 0 && rect[3] > 0 {
-                                let clear_quad_verts: [f32; 12] = [
-                                    0.0,
-                                    0.0,
-                                    draw_w as f32,
-                                    0.0,
-                                    0.0,
-                                    draw_h as f32,
-                                    draw_w as f32,
-                                    0.0,
-                                    draw_w as f32,
-                                    draw_h as f32,
-                                    0.0,
-                                    draw_h as f32,
-                                ];
-                                let clear_idx: [u32; 6] = [0, 1, 2, 3, 4, 5];
-                                if let (Some((vb, v_off)), Some((ib, i_off)), Some(pso)) = (
-                                    self.alloc_upload_bytes(std::slice::from_raw_parts(
-                                        clear_quad_verts.as_ptr() as *const u8,
-                                        48,
-                                    )),
-                                    self.alloc_upload_bytes(std::slice::from_raw_parts(
-                                        clear_idx.as_ptr() as *const u8,
-                                        24,
-                                    )),
-                                    self.pipeline_for(PipelineKey {
-                                        program: 0,
-                                        samples: active_samples,
-                                        stencil_attached: active_has_stencil,
-                                        blend: 0,
-                                        color_write: true,
-                                    }),
-                                ) {
-                                    let uni = MeshUniforms {
-                                        transform: [1.0, 0.0, 1.0, 0.0],
-                                        target_size: [draw_w as f32, draw_h as f32],
-                                        _pad0: [0.0; 2],
-                                        solid_rgba: [0.0; 4],
-                                        mult_opacity: [1.0; 4],
-                                        screen_flags: [0.0; 4],
-                                        shader_kind: 1,
-                                        flip_y: 0,
-                                        _pad1: 0,
-                                        _pad2: 0,
-                                        homog_row0: [0.0; 4],
-                                        homog_row1: [0.0; 4],
-                                        homog_row2: [0.0; 4],
-                                    };
-                                    set_id(encoder, sel(c"setRenderPipelineState:"), pso);
-                                    if active_has_stencil {
-                                        set_id(
+                            if !is_full_clear {
+                                if let Some(mtl_sc) = clamp_scissor(rect, draw_w, draw_h) {
+                                    let clear_quad_verts: [f32; 12] = [
+                                        0.0,
+                                        0.0,
+                                        draw_w as f32,
+                                        0.0,
+                                        0.0,
+                                        draw_h as f32,
+                                        draw_w as f32,
+                                        0.0,
+                                        draw_w as f32,
+                                        draw_h as f32,
+                                        0.0,
+                                        draw_h as f32,
+                                    ];
+                                    let clear_idx: [u32; 6] = [0, 1, 2, 3, 4, 5];
+                                    if let (Some((vb, v_off)), Some((ib, i_off)), Some(pso)) = (
+                                        self.alloc_upload_bytes(std::slice::from_raw_parts(
+                                            clear_quad_verts.as_ptr() as *const u8,
+                                            48,
+                                        )),
+                                        self.alloc_upload_bytes(std::slice::from_raw_parts(
+                                            clear_idx.as_ptr() as *const u8,
+                                            24,
+                                        )),
+                                        self.pipeline_for(PipelineKey {
+                                            program: 0,
+                                            samples: active_samples,
+                                            stencil_attached: active_has_stencil,
+                                            blend: 0,
+                                            color_write: true,
+                                        }),
+                                    ) {
+                                        let uni = MeshUniforms {
+                                            transform: [1.0, 0.0, 1.0, 0.0],
+                                            target_size: [draw_w as f32, draw_h as f32],
+                                            _pad0: [0.0; 2],
+                                            solid_rgba: [0.0; 4],
+                                            mult_opacity: [1.0; 4],
+                                            screen_flags: [0.0; 4],
+                                            shader_kind: 1,
+                                            flip_y: 0,
+                                            _pad1: 0,
+                                            _pad2: 0,
+                                            homog_row0: [0.0; 4],
+                                            homog_row1: [0.0; 4],
+                                            homog_row2: [0.0; 4],
+                                        };
+                                        set_id(encoder, sel(c"setRenderPipelineState:"), pso);
+                                        if active_has_stencil {
+                                            set_id(
+                                                encoder,
+                                                sel(c"setDepthStencilState:"),
+                                                self.stencil_disabled,
+                                            );
+                                        }
+                                        set_uint(encoder, sel(c"setCullMode:"), MTL_CULL_MODE_NONE);
+                                        set_sc(encoder, sel(c"setScissorRect:"), mtl_sc);
+                                        set_buf(encoder, sel(c"setVertexBuffer:offset:atIndex:"), vb, v_off, 0);
+                                        set_buf(encoder, sel(c"setVertexBuffer:offset:atIndex:"), vb, v_off, 1);
+                                        set_bytes(
                                             encoder,
-                                            sel(c"setDepthStencilState:"),
-                                            self.stencil_disabled,
+                                            sel(c"setVertexBytes:length:atIndex:"),
+                                            &uni as *const _ as *const c_void,
+                                            std::mem::size_of::<MeshUniforms>(),
+                                            2,
+                                        );
+                                        set_bytes(
+                                            encoder,
+                                            sel(c"setFragmentBytes:length:atIndex:"),
+                                            &uni as *const _ as *const c_void,
+                                            std::mem::size_of::<MeshUniforms>(),
+                                            2,
+                                        );
+                                        set_tex(encoder, sel(c"setFragmentTexture:atIndex:"), self.dummy_tex, 0);
+                                        set_tex(encoder, sel(c"setFragmentTexture:atIndex:"), self.dummy_tex, 1);
+                                        set_tex(encoder, sel(c"setFragmentTexture:atIndex:"), self.dummy_tex, 2);
+                                        set_samp(encoder, sel(c"setFragmentSamplerState:atIndex:"), self.sampler_nearest, 0);
+                                        set_samp(encoder, sel(c"setFragmentSamplerState:atIndex:"), self.sampler_bilinear, 1);
+                                        draw_indexed(
+                                            encoder,
+                                            sel(c"drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:"),
+                                            MTL_PRIMITIVE_TYPE_TRIANGLE,
+                                            6,
+                                            MTL_INDEX_TYPE_UINT32,
+                                            ib,
+                                            i_off,
                                         );
                                     }
-                                    set_uint(encoder, sel(c"setCullMode:"), MTL_CULL_MODE_NONE);
-                                    set_sc(
-                                        encoder,
-                                        sel(c"setScissorRect:"),
-                                        MTLScissorRect {
-                                            x: rect[0] as NSUInteger,
-                                            y: rect[1] as NSUInteger,
-                                            width: rect[2] as NSUInteger,
-                                            height: rect[3] as NSUInteger,
-                                        },
-                                    );
-                                    set_buf(encoder, sel(c"setVertexBuffer:offset:atIndex:"), vb, v_off, 0);
-                                    set_buf(encoder, sel(c"setVertexBuffer:offset:atIndex:"), vb, v_off, 1);
-                                    set_bytes(
-                                        encoder,
-                                        sel(c"setVertexBytes:length:atIndex:"),
-                                        &uni as *const _ as *const c_void,
-                                        std::mem::size_of::<MeshUniforms>(),
-                                        2,
-                                    );
-                                    set_bytes(
-                                        encoder,
-                                        sel(c"setFragmentBytes:length:atIndex:"),
-                                        &uni as *const _ as *const c_void,
-                                        std::mem::size_of::<MeshUniforms>(),
-                                        2,
-                                    );
-                                    set_tex(encoder, sel(c"setFragmentTexture:atIndex:"), self.dummy_tex, 0);
-                                    set_tex(encoder, sel(c"setFragmentTexture:atIndex:"), self.dummy_tex, 1);
-                                    set_tex(encoder, sel(c"setFragmentTexture:atIndex:"), self.dummy_tex, 2);
-                                    set_samp(encoder, sel(c"setFragmentSamplerState:atIndex:"), self.sampler_nearest, 0);
-                                    set_samp(encoder, sel(c"setFragmentSamplerState:atIndex:"), self.sampler_bilinear, 1);
-                                    draw_indexed(
-                                        encoder,
-                                        sel(c"drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:"),
-                                        MTL_PRIMITIVE_TYPE_TRIANGLE,
-                                        6,
-                                        MTL_INDEX_TYPE_UINT32,
-                                        ib,
-                                        i_off,
-                                    );
                                 }
                             }
                         }
                     }
                     LowOp::ClearStencil => {
+                        if matches!(active_pass, PassTarget::Mask) {
+                            continue;
+                        }
                         let Some((s, hs)) = open_pass(
                             self,
                             &mut encoder,
@@ -2214,9 +2353,9 @@ impl GpuBackend for MetalBackend {
                                 homography_inv,
                                 flip_y,
                             } => {
-                                let ext = self
-                                    .textures
-                                    .get(&(surface_tex as u32))
+                                let ext = u32::try_from(surface_tex)
+                                    .ok()
+                                    .and_then(|id| self.textures.get(&id))
                                     .map(|e| e.tex)
                                     .unwrap_or(surface_tex as Id);
                                 if ext.is_null() {
@@ -2278,6 +2417,9 @@ impl GpuBackend for MetalBackend {
                             homog_row2: h2,
                         };
 
+                        let Some(mtl_sc) = clamp_scissor(scissor, draw_w, draw_h) else {
+                            continue;
+                        };
                         set_id(encoder, sel(c"setRenderPipelineState:"), pso);
                         if active_has_stencil {
                             let (ds_state, st_ref) = match stencil {
@@ -2299,16 +2441,7 @@ impl GpuBackend for MetalBackend {
                                 CullMode::FrontCwFront => MTL_CULL_MODE_FRONT,
                             },
                         );
-                        set_sc(
-                            encoder,
-                            sel(c"setScissorRect:"),
-                            MTLScissorRect {
-                                x: scissor[0] as NSUInteger,
-                                y: scissor[1] as NSUInteger,
-                                width: scissor[2] as NSUInteger,
-                                height: scissor[3] as NSUInteger,
-                            },
-                        );
+                        set_sc(encoder, sel(c"setScissorRect:"), mtl_sc);
                         set_buf(
                             encoder,
                             sel(c"setVertexBuffer:offset:atIndex:"),
@@ -2368,39 +2501,53 @@ impl GpuBackend for MetalBackend {
                         screen,
                         mask,
                     } => {
+                        if matches!(dst, PassTarget::Layer(d) if d == src_depth) {
+                            continue;
+                        }
                         close_encoder(&mut encoder);
                         if src_depth as usize >= self.layers.len()
                             || !self.ensure_snapshot(draw_w, draw_h)
                         {
                             continue;
                         }
-                        let dst_single_tex = match dst {
+                        let (dst_single_tex, dst_w, dst_h) = match dst {
                             PassTarget::Root => {
+                                root_touched = true;
                                 if target.effective_scale > 1 {
-                                    target.ssaa_color_tex
+                                    (
+                                        target.ssaa_color_tex,
+                                        target.capacity_width * target.effective_scale,
+                                        target.capacity_height * target.effective_scale,
+                                    )
                                 } else {
                                     // Note: if MSAA is active, earlier Root passes used StoreAndMultisampleResolve into target.resolve_tex!
-                                    target.resolve_tex
+                                    (target.resolve_tex, target.capacity_width, target.capacity_height)
                                 }
                             }
                             PassTarget::Layer(d) => {
                                 if d as usize >= self.layers.len() {
                                     continue;
                                 }
-                                self.layers[d as usize].color_tex
+                                let l = &self.layers[d as usize];
+                                (l.color_tex, l.width, l.height)
                             }
                             PassTarget::Mask => continue,
+                        };
+                        let bound_w = draw_w.min(dst_w).min(self.snapshot_w);
+                        let bound_h = draw_h.min(dst_h).min(self.snapshot_h);
+                        let Some(mtl_sc) = clamp_scissor(scissor, bound_w, bound_h) else {
+                            continue;
                         };
                         let blit = get_id(cmd_buf, sel(c"blitCommandEncoder"));
                         if !blit.is_null() {
                             let origin = MTLOrigin {
-                                x: scissor[0] as NSUInteger,
-                                y: scissor[1] as NSUInteger,
+                                x: mtl_sc.x,
+                                y: mtl_sc.y,
                                 z: 0,
                             };
                             let size = MTLSize {
-                                width: scissor[2] as NSUInteger,
-                                height: scissor[3] as NSUInteger,
+                                width: mtl_sc.width,
+                                height: mtl_sc.height,
                                 depth: 1,
                             };
                             blit_copy(
@@ -2469,16 +2616,7 @@ impl GpuBackend for MetalBackend {
                             );
                         }
                         set_uint(encoder, sel(c"setCullMode:"), MTL_CULL_MODE_NONE);
-                        set_sc(
-                            encoder,
-                            sel(c"setScissorRect:"),
-                            MTLScissorRect {
-                                x: scissor[0] as NSUInteger,
-                                y: scissor[1] as NSUInteger,
-                                width: scissor[2] as NSUInteger,
-                                height: scissor[3] as NSUInteger,
-                            },
-                        );
+                        set_sc(encoder, sel(c"setScissorRect:"), mtl_sc);
                         set_bytes(
                             encoder,
                             sel(c"setFragmentBytes:length:atIndex:"),
@@ -2537,6 +2675,9 @@ impl GpuBackend for MetalBackend {
                             once_flag: if once_stencil { 1.0 } else { 0.0 },
                             color_premul,
                         };
+                        let Some(mtl_sc) = clamp_scissor(scissor, draw_w, draw_h) else {
+                            continue;
+                        };
                         set_id(encoder, sel(c"setRenderPipelineState:"), pso);
                         if active_has_stencil {
                             set_id(
@@ -2551,16 +2692,7 @@ impl GpuBackend for MetalBackend {
                             set_u32(encoder, sel(c"setStencilReferenceValue:"), 0);
                         }
                         set_uint(encoder, sel(c"setCullMode:"), MTL_CULL_MODE_NONE);
-                        set_sc(
-                            encoder,
-                            sel(c"setScissorRect:"),
-                            MTLScissorRect {
-                                x: scissor[0] as NSUInteger,
-                                y: scissor[1] as NSUInteger,
-                                width: scissor[2] as NSUInteger,
-                                height: scissor[3] as NSUInteger,
-                            },
-                        );
+                        set_sc(encoder, sel(c"setScissorRect:"), mtl_sc);
                         set_buf(encoder, sel(c"setVertexBuffer:offset:atIndex:"), sb, so, 0);
                         set_bytes(
                             encoder,
@@ -2625,6 +2757,9 @@ impl GpuBackend for MetalBackend {
                             once_flag: if once_stencil { 1.0 } else { 0.0 },
                             _pad: [0.0; 3],
                         };
+                        let Some(mtl_sc) = clamp_scissor(scissor, draw_w, draw_h) else {
+                            continue;
+                        };
                         set_id(encoder, sel(c"setRenderPipelineState:"), pso);
                         if active_has_stencil {
                             set_id(
@@ -2639,16 +2774,7 @@ impl GpuBackend for MetalBackend {
                             set_u32(encoder, sel(c"setStencilReferenceValue:"), 0);
                         }
                         set_uint(encoder, sel(c"setCullMode:"), MTL_CULL_MODE_NONE);
-                        set_sc(
-                            encoder,
-                            sel(c"setScissorRect:"),
-                            MTLScissorRect {
-                                x: scissor[0] as NSUInteger,
-                                y: scissor[1] as NSUInteger,
-                                width: scissor[2] as NSUInteger,
-                                height: scissor[3] as NSUInteger,
-                            },
-                        );
+                        set_sc(encoder, sel(c"setScissorRect:"), mtl_sc);
                         set_buf(encoder, sel(c"setVertexBuffer:offset:atIndex:"), pb, po, 0);
                         set_bytes(
                             encoder,
@@ -2679,7 +2805,7 @@ impl GpuBackend for MetalBackend {
             close_encoder(&mut encoder);
 
             // 2x SSAA box-filter resolve into `target.resolve_tex` when supersampling is active.
-            if scale == 2 && !target.ssaa_color_tex.is_null() {
+            if root_touched && scale == 2 && !target.ssaa_color_tex.is_null() {
                 let rp_desc = new_f(cls(c"MTLRenderPassDescriptor"), sel(c"new"));
                 let col_arr = get_id(rp_desc, sel(c"colorAttachments"));
                 let col0 = get_at(col_arr, sel(c"objectAtIndexedSubscript:"), 0);
@@ -2768,5 +2894,222 @@ impl GpuBackend for MetalBackend {
             call0(cmd_buf, sel(c"commit"));
         }
         true
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use crate::gpu::{
+        software::SoftwareBackend, GpuEngine, CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP,
+        CMD_FILL_BATCH, CMD_LINE_BATCH, CMD_POINT_BATCH, CMD_POLYLINE_BATCH, CMD_TEXTURE_QUAD,
+        FILTER_NEAREST, FILTER_TRILINEAR, PIXEL_RGBA8_PREMUL, PIXEL_RGBA8_STRAIGHT,
+        QUAD_FLAG_NEAREST_MAG,
+    };
+
+    #[link(name = "Metal", kind = "framework")]
+    extern "C" {
+        fn MTLCreateSystemDefaultDevice() -> Id;
+    }
+
+    fn push_leaf(
+        words: &mut Vec<u32>,
+        mesh_id: u32,
+        texture_id: u32,
+        blend_mode: u32,
+        opacity: f32,
+        masks: &[(u32, u32)],
+    ) {
+        words.push(CMD_DRAW_LEAF);
+        words.push(mesh_id);
+        words.push(texture_id);
+        words.push(blend_mode);
+        words.push(0);
+        words.push(0);
+        words.push(opacity.to_bits());
+        words.extend_from_slice(&[1.0f32.to_bits(); 3]);
+        words.extend_from_slice(&[0.0f32.to_bits(); 3]);
+        words.push(masks.len() as u32);
+        for &(mm, mt) in masks {
+            words.push(mm);
+            words.push(mt);
+        }
+    }
+
+    #[test]
+    fn metal_uniform_struct_sizes_match_msl_abi() {
+        assert_eq!(std::mem::size_of::<MeshUniforms>(), 144);
+        assert_eq!(std::mem::size_of::<CompositeUniforms>(), 48);
+        assert_eq!(std::mem::size_of::<LineUniforms>(), 48);
+        assert_eq!(std::mem::size_of::<PointUniforms>(), 80);
+        assert_eq!(std::mem::size_of::<DownsampleUniforms>(), 16);
+    }
+
+    #[test]
+    fn metal_hardware_masks_groups_lines_points_msaa_ssaa_and_software_parity() {
+        let _pool = AutoreleasePool::new();
+        unsafe {
+            let device = MTLCreateSystemDefaultDevice();
+            if device.is_null() {
+                return;
+            }
+            let get_id: unsafe extern "C" fn(Id, Sel) -> Id = transmute(objc_msgSend as *const ());
+            let queue = get_id(device, sel(c"newCommandQueue"));
+            if queue.is_null() {
+                release_obj(device);
+                return;
+            }
+
+            let backend = MetalBackend::new(device as u64, queue as u64)
+                .expect("MetalBackend::new must succeed on macOS Metal device");
+            assert_eq!(backend.backend_kind(), BACKEND_METAL);
+            assert!(!backend.adapter_name_cstr().to_bytes().is_empty());
+
+            let mut mtl = GpuEngine::new(backend);
+            let mut sw = GpuEngine::new(SoftwareBackend::new());
+
+            let mut red = vec![0u8; 16 * 16 * 4];
+            let mut blue = vec![0u8; 16 * 16 * 4];
+            let mut mask = vec![0u8; 16 * 16 * 4];
+            for i in 0..(16 * 16) {
+                red[i * 4..i * 4 + 4].copy_from_slice(&[220, 40, 60, 255]);
+                blue[i * 4..i * 4 + 4].copy_from_slice(&[40, 120, 240, 255]);
+                let a = if (i % 16) < 8 { 255 } else { 0 };
+                mask[i * 4..i * 4 + 4].copy_from_slice(&[255, 255, 255, a]);
+            }
+
+            let m_red = mtl.upload_texture(Some(&red), 16, 16, PIXEL_RGBA8_STRAIGHT, true, FILTER_TRILINEAR).unwrap();
+            let m_blue = mtl.upload_texture(Some(&blue), 16, 16, PIXEL_RGBA8_STRAIGHT, true, FILTER_TRILINEAR).unwrap();
+            let m_mask = mtl.upload_texture(Some(&mask), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+            let s_red = sw.upload_texture(Some(&red), 16, 16, PIXEL_RGBA8_STRAIGHT, true, FILTER_TRILINEAR).unwrap();
+            let s_blue = sw.upload_texture(Some(&blue), 16, 16, PIXEL_RGBA8_STRAIGHT, true, FILTER_TRILINEAR).unwrap();
+            let s_mask = sw.upload_texture(Some(&mask), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+
+            let patch = [220u8, 40, 60, 255].repeat(16);
+            assert!(mtl.update_texture(m_red, 0, 0, 4, 4, &patch, PIXEL_RGBA8_STRAIGHT));
+            assert!(sw.update_texture(s_red, 0, 0, 4, 4, &patch, PIXEL_RGBA8_STRAIGHT));
+
+            let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let idx = [0u32, 2, 1, 1, 2, 3];
+            let full_pos = [0.0f32, 0.0, 64.0, 0.0, 0.0, 64.0, 64.0, 64.0];
+            assert!(mtl.sync_mesh(1, Some(&full_pos), Some(&uvs), Some(&idx)));
+            assert!(mtl.sync_mesh(2, Some(&full_pos), Some(&uvs), Some(&idx)));
+            assert!(sw.sync_mesh(1, Some(&full_pos), Some(&uvs), Some(&idx)));
+            assert!(sw.sync_mesh(2, Some(&full_pos), Some(&uvs), Some(&idx)));
+
+            let mut mtl_tgt = mtl.backend.create_target().unwrap();
+            let mut sw_tgt = sw.backend.create_target().unwrap();
+
+            for &(w, h, samples, scale) in &[
+                (64u32, 64u32, 0u32, 1u32),
+                (64, 64, 4, 1),
+                (64, 64, 0, 2),
+                (113, 97, 4, 1),
+            ] {
+                let info = mtl.backend.ensure_target(&mut mtl_tgt, w, h, samples, scale).unwrap();
+                let _ = sw.backend.ensure_target(&mut sw_tgt, w, h, 0, info.effective_scale);
+
+                let build_cmds = |t_r: u32, t_b: u32, t_m: u32| {
+                    let mut cmds = Vec::new();
+                    push_leaf(&mut cmds, 1, t_r, 0, 1.0, &[]);
+                    cmds.extend_from_slice(&[CMD_BEGIN_GROUP, 10, 0, 0]);
+                    cmds.push(0.85f32.to_bits());
+                    cmds.extend_from_slice(&[1.0f32.to_bits(); 3]);
+                    cmds.extend_from_slice(&[0.0f32.to_bits(); 3]);
+                    cmds.extend_from_slice(&[1, 1, t_m]);
+                    push_leaf(&mut cmds, 2, t_b, 0, 1.0, &[]);
+                    cmds.push(CMD_END_GROUP);
+                    cmds.extend_from_slice(&[CMD_LINE_BATCH, 0xFFFF_FFFF, 2.0f32.to_bits(), 1]);
+                    for f in [4.0f32, 60.0, 60.0, 60.0] {
+                        cmds.push(f.to_bits());
+                    }
+                    // Exercises PointUniforms (80 bytes in Rust & MSL)
+                    cmds.extend_from_slice(&[CMD_POINT_BATCH, 0xFF00_FF00, 0xFFFF_FFFF, 4.0f32.to_bits(), 1.0f32.to_bits(), 1]);
+                    for f in [56.0f32, 10.0] {
+                        cmds.push(f.to_bits());
+                    }
+                    // Exercises Polyline once_stencil
+                    cmds.extend_from_slice(&[CMD_POLYLINE_BATCH, 0x80FF_FF00, 4.0f32.to_bits(), 1, 4]);
+                    for f in [12.0f32, 12.0, 28.0, 12.0, 28.0, 28.0, 12.0, 28.0] {
+                        cmds.push(f.to_bits());
+                    }
+                    cmds
+                };
+
+                assert!(mtl.draw_canvas_scene(&mut mtl_tgt, info.effective_scale, w, h, [1.0, 0.0, 1.0, 0.0], &build_cmds(m_red, m_blue, m_mask)));
+                assert!(sw.draw_canvas_scene(&mut sw_tgt, info.effective_scale, w, h, [1.0, 0.0, 1.0, 0.0], &build_cmds(s_red, s_blue, s_mask)));
+
+                let mut m_px = vec![0u8; (w * h * 4) as usize];
+                let mut s_px = vec![0u8; (w * h * 4) as usize];
+                assert!(mtl.backend.read_target_pixels(&mut mtl_tgt, w, h, &mut m_px));
+                assert!(sw.backend.read_target_pixels(&mut sw_tgt, w, h, &mut s_px));
+
+                for &(px, py) in &[(20usize, 20usize), (44, 20), (2, 2), (32, 60), (56, 10)] {
+                    let off = (py * (w as usize) + px) * 4;
+                    for c in 0..4 {
+                        let diff = (m_px[off + c] as i32 - s_px[off + c] as i32).abs();
+                        assert!(
+                            diff <= 4,
+                            "Metal ({w}x{h} s={samples} sc={scale}) pixel ({px},{py}) ch {c}: mtl={:?} sw={:?}",
+                            &m_px[off..off + 4],
+                            &s_px[off..off + 4]
+                        );
+                    }
+                }
+            }
+
+            // Exercise even-odd FillBatch, clipped TextureQuad, empty ops, and OOB/self-feedback CompositeLayer guards
+            let green_patch = [0u8, 255, 0, 255].repeat(4);
+            let m_paint = mtl.upload_texture(None, 4, 4, PIXEL_RGBA8_PREMUL, false, FILTER_NEAREST).unwrap();
+            assert!(mtl.update_texture(m_paint, 0, 0, 2, 2, &green_patch, PIXEL_RGBA8_PREMUL));
+            let _ = mtl.backend.ensure_target(&mut mtl_tgt, 32, 32, 0, 1).unwrap();
+            let mut ov = Vec::new();
+            ov.extend_from_slice(&[CMD_FILL_BATCH, 0xFFFF_0000, 2, 4]);
+            for &v in &[4.0f32, 4.0, 28.0, 4.0, 28.0, 28.0, 4.0, 28.0] { ov.push(v.to_bits()); }
+            ov.push(4);
+            for &v in &[10.0f32, 10.0, 22.0, 10.0, 22.0, 22.0, 10.0, 22.0] { ov.push(v.to_bits()); }
+            ov.extend_from_slice(&[CMD_TEXTURE_QUAD, m_paint, QUAD_FLAG_NEAREST_MAG, 1.0f32.to_bits()]);
+            for &v in &[0.0f32, 0.0, 32.0, 0.0, 0.0, 32.0, 32.0, 32.0] { ov.push(v.to_bits()); }
+            for &v in &[0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0] { ov.push(v.to_bits()); }
+            ov.push(1);
+            for &v in &[12.0f32, 12.0, 15.0, 15.0] { ov.push(v.to_bits()); }
+            assert!(mtl.draw_canvas_scene(&mut mtl_tgt, 1, 32, 32, [1.0, 0.0, 1.0, 0.0], &ov));
+
+            // Empty ops & OOB scissor & self-feedback CompositeLayer must never crash Metal
+            let scratch = FrameScratch::default();
+            assert!(mtl.backend.execute_frame(&mut mtl_tgt, 32, 32, &scratch, &[]));
+            assert!(!mtl.backend.execute_frame(&mut mtl_tgt, 10000, 32, &scratch, &[]));
+            let bad_ops = [
+                LowOp::CompositeLayer {
+                    src_depth: 0,
+                    dst: PassTarget::Layer(0),
+                    scissor: [0, 0, 32, 32],
+                    color_mode: 0,
+                    alpha_mode: 0,
+                    opacity: 1.0,
+                    multiply: [1.0; 3],
+                    screen: [0.0; 3],
+                    mask: MaskSampling::None,
+                },
+                LowOp::CompositeLayer {
+                    src_depth: 0,
+                    dst: PassTarget::Root,
+                    scissor: [999, 999, 32, 32],
+                    color_mode: 0,
+                    alpha_mode: 0,
+                    opacity: 1.0,
+                    multiply: [1.0; 3],
+                    screen: [0.0; 3],
+                    mask: MaskSampling::None,
+                },
+            ];
+            assert!(mtl.backend.execute_frame(&mut mtl_tgt, 32, 32, &scratch, &bad_ops));
+
+            mtl.backend.destroy_target(mtl_tgt);
+            sw.backend.destroy_target(sw_tgt);
+            drop(mtl);
+            release_obj(queue);
+            release_obj(device);
+        }
     }
 }

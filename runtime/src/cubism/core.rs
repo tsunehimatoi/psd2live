@@ -163,9 +163,29 @@ mod sys_dl {
     use std::path::Path;
 
     #[cfg(all(target_os = "android", target_pointer_width = "32"))]
-    const RTLD_NOW: c_int = 0;
-    #[cfg(not(all(target_os = "android", target_pointer_width = "32")))]
-    const RTLD_NOW: c_int = 2;
+    const DLOPEN_FLAGS: c_int = 0; // RTLD_NOW on 32-bit Android Bionic
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    const DLOPEN_FLAGS: c_int = 2 | 4; // RTLD_NOW | RTLD_LOCAL (macOS defaults to RTLD_GLOBAL!)
+    #[cfg(not(any(
+        all(target_os = "android", target_pointer_width = "32"),
+        target_os = "macos",
+        target_os = "ios"
+    )))]
+    const DLOPEN_FLAGS: c_int = 2; // RTLD_NOW | RTLD_LOCAL
+
+    #[cfg(all(p2l_linked_cubism_core, target_os = "android", target_pointer_width = "32"))]
+    pub const RTLD_DEFAULT_HANDLE: *mut c_void = (-1isize) as *mut c_void;
+    #[cfg(all(p2l_linked_cubism_core, any(target_os = "macos", target_os = "ios")))]
+    pub const RTLD_DEFAULT_HANDLE: *mut c_void = (-2isize) as *mut c_void;
+    #[cfg(all(
+        p2l_linked_cubism_core,
+        not(any(
+            all(target_os = "android", target_pointer_width = "32"),
+            target_os = "macos",
+            target_os = "ios"
+        ))
+    ))]
+    pub const RTLD_DEFAULT_HANDLE: *mut c_void = std::ptr::null_mut();
 
     #[cfg_attr(
         any(target_os = "linux", target_os = "android", target_env = "ohos"),
@@ -182,7 +202,7 @@ mod sys_dl {
         let c = CString::new(s).map_err(|_| "Path contains interior NUL byte".to_string())?;
         unsafe {
             let _ = dlerror();
-            let h = dlopen(c.as_ptr(), RTLD_NOW);
+            let h = dlopen(c.as_ptr(), DLOPEN_FLAGS);
             if h.is_null() {
                 let err = dlerror();
                 let msg = if err.is_null() {
@@ -566,14 +586,16 @@ pub fn ensure_core() -> Result<Arc<CubismCoreApi>, String> {
             return Ok(Arc::clone(api));
         }
     }
+    let mut guard = core_slot()
+        .write()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(api) = guard.as_ref() {
+        return Ok(Arc::clone(api));
+    }
     #[cfg(p2l_linked_cubism_core)]
     {
-        // If linked at compile time and dynamic discovery is not overriding it, try resolving symbols from
-        // the current process image or use linked base entry points.
         if let Some(api) = linked_core_api() {
-            if let Ok(mut guard) = core_slot().write() {
-                *guard = Some(Arc::clone(&api));
-            }
+            *guard = Some(Arc::clone(&api));
             return Ok(api);
         }
     }
@@ -590,9 +612,7 @@ pub fn ensure_core() -> Result<Arc<CubismCoreApi>, String> {
             return Err(not_installed_message());
         }
     };
-    if let Ok(mut guard) = core_slot().write() {
-        *guard = Some(Arc::clone(&api));
-    }
+    *guard = Some(Arc::clone(&api));
     Ok(api)
 }
 
@@ -603,63 +623,80 @@ pub fn core_version() -> u32 {
 
 #[cfg(p2l_linked_cubism_core)]
 fn linked_core_api() -> Option<Arc<CubismCoreApi>> {
-    Some(Arc::new(CubismCoreApi {
-        _library: None,
-        get_version: linked::csmGetVersion,
-        get_latest_moc_version: None,
-        get_moc_version: None,
-        has_moc_consistency: None,
-        revive_moc_in_place: linked::csmReviveMocInPlace,
-        get_sizeof_model: linked::csmGetSizeofModel,
-        initialize_model_in_place: linked::csmInitializeModelInPlace,
-        update_model: linked::csmUpdateModel,
-        read_canvas_info: linked::csmReadCanvasInfo,
-        get_parameter_count: linked::csmGetParameterCount,
-        get_parameter_ids: linked::csmGetParameterIds,
-        get_parameter_types: None,
-        get_parameter_minimum_values: linked::csmGetParameterMinimumValues,
-        get_parameter_maximum_values: linked::csmGetParameterMaximumValues,
-        get_parameter_default_values: linked::csmGetParameterDefaultValues,
-        get_parameter_values: linked::csmGetParameterValues,
-        get_parameter_repeats: None,
-        get_parameter_key_counts: None,
-        get_parameter_key_values: None,
-        get_part_count: linked::csmGetPartCount,
-        get_part_ids: linked::csmGetPartIds,
-        get_part_opacities: linked::csmGetPartOpacities,
-        get_part_parent_part_indices: None,
-        get_part_offscreen_indices: None,
-        get_drawable_count: linked::csmGetDrawableCount,
-        get_drawable_ids: linked::csmGetDrawableIds,
-        get_drawable_constant_flags: linked::csmGetDrawableConstantFlags,
-        get_drawable_dynamic_flags: linked::csmGetDrawableDynamicFlags,
-        get_drawable_texture_indices: linked::csmGetDrawableTextureIndices,
-        get_drawable_draw_orders: linked::csmGetDrawableDrawOrders,
-        get_drawable_render_orders: None,
-        get_render_orders: None,
-        get_drawable_opacities: linked::csmGetDrawableOpacities,
-        get_drawable_mask_counts: linked::csmGetDrawableMaskCounts,
-        get_drawable_masks: linked::csmGetDrawableMasks,
-        get_drawable_vertex_counts: linked::csmGetDrawableVertexCounts,
-        get_drawable_vertex_positions: linked::csmGetDrawableVertexPositions,
-        get_drawable_vertex_uvs: linked::csmGetDrawableVertexUvs,
-        get_drawable_index_counts: linked::csmGetDrawableIndexCounts,
-        get_drawable_indices: linked::csmGetDrawableIndices,
-        get_drawable_multiply_colors: None,
-        get_drawable_screen_colors: None,
-        get_drawable_parent_part_indices: None,
-        get_drawable_blend_modes: None,
-        reset_drawable_dynamic_flags: linked::csmResetDrawableDynamicFlags,
-        get_offscreen_count: None,
-        get_offscreen_owner_indices: None,
-        get_offscreen_constant_flags: None,
-        get_offscreen_blend_modes: None,
-        get_offscreen_mask_counts: None,
-        get_offscreen_masks: None,
-        get_offscreen_opacities: None,
-        get_offscreen_multiply_colors: None,
-        get_offscreen_screen_colors: None,
-    }))
+    // Resolve optional Cubism 4.x/5.x symbols dynamically from the linked process image so
+    // render orders, multiply/screen colors, blend modes, and offscreen groups remain intact
+    // under `--features cubism-sdk`.
+    unsafe fn opt_linked<T>(name: &str) -> Option<T> {
+        #[cfg(unix)]
+        {
+            let p = sys_dl::sym(sys_dl::RTLD_DEFAULT_HANDLE, name)?;
+            Some(std::mem::transmute_copy(&p))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = name;
+            None
+        }
+    }
+    unsafe {
+        Some(Arc::new(CubismCoreApi {
+            _library: None,
+            get_version: linked::csmGetVersion,
+            get_latest_moc_version: opt_linked("csmGetLatestMocVersion"),
+            get_moc_version: opt_linked("csmGetMocVersion"),
+            has_moc_consistency: opt_linked("csmHasMocConsistency"),
+            revive_moc_in_place: linked::csmReviveMocInPlace,
+            get_sizeof_model: linked::csmGetSizeofModel,
+            initialize_model_in_place: linked::csmInitializeModelInPlace,
+            update_model: linked::csmUpdateModel,
+            read_canvas_info: linked::csmReadCanvasInfo,
+            get_parameter_count: linked::csmGetParameterCount,
+            get_parameter_ids: linked::csmGetParameterIds,
+            get_parameter_types: opt_linked("csmGetParameterTypes"),
+            get_parameter_minimum_values: linked::csmGetParameterMinimumValues,
+            get_parameter_maximum_values: linked::csmGetParameterMaximumValues,
+            get_parameter_default_values: linked::csmGetParameterDefaultValues,
+            get_parameter_values: linked::csmGetParameterValues,
+            get_parameter_repeats: opt_linked("csmGetParameterRepeats"),
+            get_parameter_key_counts: opt_linked("csmGetParameterKeyCounts"),
+            get_parameter_key_values: opt_linked("csmGetParameterKeyValues"),
+            get_part_count: linked::csmGetPartCount,
+            get_part_ids: linked::csmGetPartIds,
+            get_part_opacities: linked::csmGetPartOpacities,
+            get_part_parent_part_indices: opt_linked("csmGetPartParentPartIndices"),
+            get_part_offscreen_indices: opt_linked("csmGetPartOffscreenIndices"),
+            get_drawable_count: linked::csmGetDrawableCount,
+            get_drawable_ids: linked::csmGetDrawableIds,
+            get_drawable_constant_flags: linked::csmGetDrawableConstantFlags,
+            get_drawable_dynamic_flags: linked::csmGetDrawableDynamicFlags,
+            get_drawable_texture_indices: linked::csmGetDrawableTextureIndices,
+            get_drawable_draw_orders: linked::csmGetDrawableDrawOrders,
+            get_drawable_render_orders: opt_linked("csmGetDrawableRenderOrders"),
+            get_render_orders: opt_linked("csmGetRenderOrders"),
+            get_drawable_opacities: linked::csmGetDrawableOpacities,
+            get_drawable_mask_counts: linked::csmGetDrawableMaskCounts,
+            get_drawable_masks: linked::csmGetDrawableMasks,
+            get_drawable_vertex_counts: linked::csmGetDrawableVertexCounts,
+            get_drawable_vertex_positions: linked::csmGetDrawableVertexPositions,
+            get_drawable_vertex_uvs: linked::csmGetDrawableVertexUvs,
+            get_drawable_index_counts: linked::csmGetDrawableIndexCounts,
+            get_drawable_indices: linked::csmGetDrawableIndices,
+            get_drawable_multiply_colors: opt_linked("csmGetDrawableMultiplyColors"),
+            get_drawable_screen_colors: opt_linked("csmGetDrawableScreenColors"),
+            get_drawable_parent_part_indices: opt_linked("csmGetDrawableParentPartIndices"),
+            get_drawable_blend_modes: opt_linked("csmGetDrawableBlendModes"),
+            reset_drawable_dynamic_flags: linked::csmResetDrawableDynamicFlags,
+            get_offscreen_count: opt_linked("csmGetOffscreenCount"),
+            get_offscreen_owner_indices: opt_linked("csmGetOffscreenOwnerIndices"),
+            get_offscreen_constant_flags: opt_linked("csmGetOffscreenConstantFlags"),
+            get_offscreen_blend_modes: opt_linked("csmGetOffscreenBlendModes"),
+            get_offscreen_mask_counts: opt_linked("csmGetOffscreenMaskCounts"),
+            get_offscreen_masks: opt_linked("csmGetOffscreenMasks"),
+            get_offscreen_opacities: opt_linked("csmGetOffscreenOpacities"),
+            get_offscreen_multiply_colors: opt_linked("csmGetOffscreenMultiplyColors"),
+            get_offscreen_screen_colors: opt_linked("csmGetOffscreenScreenColors"),
+        }))
+    }
 }
 
 fn not_installed_message() -> String {
@@ -779,8 +816,14 @@ fn resolve_library_candidate(path: &Path) -> Option<PathBuf> {
 
     let mut candidates: Vec<PathBuf> = Vec::new();
     if cfg!(target_os = "windows") {
-        let arch = if cfg!(target_arch = "x86") { "x86" } else { "x86_64" };
-        let dll_dir = if cfg!(target_arch = "x86") { "x86" } else { "x86_64" };
+        let arch = if cfg!(target_arch = "x86") {
+            "x86"
+        } else if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "x86_64"
+        };
+        let dll_dir = arch;
         if let Some(parent) = core_lib.parent() {
             candidates.push(parent.join("dll").join("windows").join(dll_dir).join(name));
         }

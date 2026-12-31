@@ -358,16 +358,21 @@ fn triangles(
     }
 }
 
-/// Inside the edge with weight [w]: positive, or zero on a top or left edge (by the edge's direction).
+/// Inside the edge with weight [w]: positive, or zero on a top or left edge (hardware top-left fill rule).
+/// Here `dy = start.y - end.y` and `dx = end.x - start.x` (after canonicalizing to CCW in y-down space),
+/// so a left edge (going down) has `dy < 0` and a top horizontal edge (going left) has `dy == 0 && dx < 0`.
 #[inline(always)]
 fn inside(w: f32, dy: f32, dx: f32) -> bool {
-    w > 0.0 || (w == 0.0 && (dy > 0.0 || (dy == 0.0 && dx < 0.0)))
+    w > 0.0 || (w == 0.0 && (dy < 0.0 || (dy == 0.0 && dx < 0.0)))
 }
 
 /// The texture bilinearly at ([u], [v]), premultiplied, 0..1.
 #[inline]
 fn sample(t: &Image, u: f32, v: f32) -> [f32; 4] {
     let (w, h) = (t.width as usize, t.height as usize);
+    if w == 0 || h == 0 || t.rgba.len() < w.saturating_mul(h).saturating_mul(4) {
+        return [0.0; 4];
+    }
     let fx = (u * w as f32 - 0.5).clamp(0.0, (w - 1) as f32);
     let fy = (v * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
     let (x0, y0) = (fx as usize, fy as usize);

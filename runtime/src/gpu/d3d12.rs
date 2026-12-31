@@ -2943,10 +2943,10 @@ impl D3d12Backend {
             Flags: 0,
             NumQualityLevels: 0,
         };
-        // D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS = 1
+        // D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS = 4 (1 was D3D12_FEATURE_ARCHITECTURE!)
         check_f(
             self.device,
-            1,
+            4,
             &mut data as *mut _ as *mut c_void,
             std::mem::size_of::<D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS>() as u32,
         ) == 0

@@ -63,7 +63,8 @@ fragment float4 p2l_mesh_fs(
             dot(u.homog_row1.xyz, float3(in.raw_pos, 1.0)),
             dot(u.homog_row2.xyz, float3(in.raw_pos, 1.0))
         );
-        float2 suv = p.xy / max(abs(p.z), 1e-6) * sign(p.z);
+        if (abs(p.z) < 1e-6) discard_fragment();
+        float2 suv = p.xy / p.z;
         if (u.flip_y != 0) suv.y = 1.0 - suv.y;
         float4 ext = surfTex.sample(sampLinear, clamp(suv, 0.0, 1.0));
         if (ext.a <= 0.0) discard_fragment();
@@ -72,7 +73,10 @@ fragment float4 p2l_mesh_fs(
         float scale = art_a * u.mult_opacity.w;
         int mm = int(u.screen_flags.w + 0.5);
         if (mm >= 1) {
-            float m = maskTex.read(uint2(in.pos.xy)).a;
+            uint2 mpx = uint2(in.pos.xy);
+            float m = (mpx.x < maskTex.get_width() && mpx.y < maskTex.get_height())
+                ? maskTex.read(mpx).a
+                : 0.0;
             scale *= (mm == 2) ? (1.0 - m) : m;
         }
         if (scale <= 0.0) discard_fragment();
@@ -85,7 +89,10 @@ fragment float4 p2l_mesh_fs(
     float scale = u.mult_opacity.w;
     int mm = int(u.screen_flags.w + 0.5);
     if (mm >= 1) {
-        float m = maskTex.read(uint2(in.pos.xy)).a;
+        uint2 mpx = uint2(in.pos.xy);
+        float m = (mpx.x < maskTex.get_width() && mpx.y < maskTex.get_height())
+            ? maskTex.read(mpx).a
+            : 0.0;
         scale *= (mm == 2) ? (1.0 - m) : m;
     }
     if (scale <= 0.0) discard_fragment();
@@ -164,15 +171,20 @@ fragment float4 p2l_composite_fs(
     texture2d<float> maskTex [[texture(2)]]
 ) {
     uint2 px = uint2(in.pos.xy);
+    if (px.x >= layerTex.get_width() || px.y >= layerTex.get_height()) discard_fragment();
     float4 layer = layerTex.read(px);
     float layerScale = u.mult_opacity.w;
     if (u.use_mask != 0) {
-        float cov = maskTex.read(px).a;
+        float cov = (px.x < maskTex.get_width() && px.y < maskTex.get_height())
+            ? maskTex.read(px).a
+            : 0.0;
         layerScale *= (u.invert_mask != 0) ? (1.0 - cov) : cov;
     }
     layer *= layerScale;
     if (layer.a <= 0.0) discard_fragment();
-    float4 dest = destTex.read(px);
+    float4 dest = (px.x < destTex.get_width() && px.y < destTex.get_height())
+        ? destTex.read(px)
+        : float4(0.0);
     float srcA = layer.a;
     float dstA = dest.a;
     float3 Cs = (srcA > 0.0) ? clamp(layer.rgb / srcA, 0.0, 1.0) : float3(0.0);
@@ -258,7 +270,9 @@ struct PointUniforms {
     float4 fill_premul;
     float4 stroke_premul;
     float once_flag;
-    float3 _pad;
+    float _pad0;
+    float _pad1;
+    float _pad2;
 };
 
 struct PointVaryings {

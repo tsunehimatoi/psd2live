@@ -415,10 +415,10 @@ fn project_bounds_to_scissor(
     let px1 = transform[0] * max_x + transform[1];
     let py0 = transform[2] * min_y + transform[3];
     let py1 = transform[2] * max_y + transform[3];
-    let left = (px0.min(px1).floor() as i64 - 2).max(0) as u32;
-    let top = (py0.min(py1).floor() as i64 - 2).max(0) as u32;
-    let right = ((px0.max(px1).ceil() as i64 + 2).max(0) as u32).min(draw_w);
-    let bottom = ((py0.max(py1).ceil() as i64 + 2).max(0) as u32).min(draw_h);
+    let left = (px0.min(px1).floor() as i64 - 2).clamp(0, draw_w as i64) as u32;
+    let top = (py0.min(py1).floor() as i64 - 2).clamp(0, draw_h as i64) as u32;
+    let right = (px0.max(px1).ceil() as i64 + 2).clamp(0, draw_w as i64) as u32;
+    let bottom = (py0.max(py1).ceil() as i64 + 2).clamp(0, draw_h as i64) as u32;
     if right <= left || bottom <= top {
         None
     } else {
@@ -642,7 +642,7 @@ pub(crate) struct GpuEngine<B: GpuBackend> {
     /// Scissor of the pass that drew `last_mask_key`; the mask target holds that mask only inside it.
     last_mask_scissor: [u32; 4],
     /// Optional cache of embedded PNG textures lazily uploaded when `page_textures` is NULL in `draw_rig`.
-    embedded_rig_textures: HashMap<(usize, usize), u32>,
+    embedded_rig_textures: HashMap<(u64, usize), (u32, std::sync::Weak<crate::ffi::Model>)>,
 }
 
 impl<B: GpuBackend> GpuEngine<B> {
@@ -804,16 +804,34 @@ impl<B: GpuBackend> GpuEngine<B> {
         offset_y: f32,
     ) -> bool {
         let ssaa = target_scale.max(1);
-        let draw_w = width.max(1) * ssaa;
-        let draw_h = height.max(1) * ssaa;
+        let (Some(draw_w), Some(draw_h)) =
+            (width.max(1).checked_mul(ssaa), height.max(1).checked_mul(ssaa))
+        else {
+            return false;
+        };
         let full_scissor = [0, 0, draw_w, draw_h];
         let s_f = ssaa as f32;
         let view_tr = [scale * s_f, offset_x * s_f, scale * s_f, offset_y * s_f];
 
+        // Reclaim cached embedded textures whose owning `Model` has been dropped.
+        let mut stale_tids: Vec<u32> = Vec::new();
+        self.embedded_rig_textures.retain(|_, (tid, weak)| {
+            if weak.strong_count() == 0 {
+                stale_tids.push(*tid);
+                false
+            } else {
+                true
+            }
+        });
+        for tid in stale_tids {
+            self.backend.free_texture(tid);
+        }
+
         // Resolve page texture IDs (either caller-supplied `page_textures` or lazy embedded PNG uploads).
-        let model_key = std::sync::Arc::as_ptr(&handle.model) as usize;
+        let model_key = handle.model.id;
         let tex_count = handle.model.rig.textures.len();
         let mut resolved_pages = vec![0u32; tex_count];
+        let mut transient_override_tids: Vec<u32> = Vec::new();
         for (page, slot) in resolved_pages.iter_mut().enumerate() {
             if let Some(&tid) = page_textures.get(page) {
                 if tid != 0 {
@@ -822,7 +840,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                 }
             }
             if let Some(host_img) = handle.textures.get(page).and_then(|t| t.as_ref()) {
-                // Transient host override texture via `p2l_render_texture` (rare on GPU path; upload if not cached).
+                // Transient host override texture via `p2l_render_texture`; freed after frame execution.
                 if let Some(tid) = self.upload_texture(
                     Some(&host_img.rgba),
                     host_img.width,
@@ -831,11 +849,12 @@ impl<B: GpuBackend> GpuEngine<B> {
                     true,
                     FILTER_TRILINEAR,
                 ) {
+                    transient_override_tids.push(tid);
                     *slot = tid;
                     continue;
                 }
             }
-            if let Some(&cached) = self.embedded_rig_textures.get(&(model_key, page)) {
+            if let Some(&(cached, _)) = self.embedded_rig_textures.get(&(model_key, page)) {
                 *slot = cached;
                 continue;
             }
@@ -854,7 +873,10 @@ impl<B: GpuBackend> GpuEngine<B> {
                                 true,
                                 FILTER_TRILINEAR,
                             ) {
-                                self.embedded_rig_textures.insert((model_key, page), tid);
+                                self.embedded_rig_textures.insert(
+                                    (model_key, page),
+                                    (tid, std::sync::Arc::downgrade(&handle.model)),
+                                );
                                 *slot = tid;
                             }
                         }
@@ -913,6 +935,9 @@ impl<B: GpuBackend> GpuEngine<B> {
             &self.frame_scratch,
             &self.ops,
         );
+        for tid in transient_override_tids {
+            self.backend.free_texture(tid);
+        }
         ok
     }
 

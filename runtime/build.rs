@@ -19,6 +19,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CUBISM_SDK_PATH");
     println!("cargo:rerun-if-env-changed=CUBISM_CORE_LIBRARY");
     println!("cargo:rerun-if-env-changed=CUBISM_SDK_LINK");
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    println!("cargo:rerun-if-env-changed=IPHONEOS_DEPLOYMENT_TARGET");
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
@@ -239,7 +241,11 @@ fn find_core_in_sdk(
             candidates.push(core_lib.join("libLive2DCubismCore.a"));
         }
         "windows" => {
-            let arch = if target_arch == "x86" { "x86" } else { "x86_64" };
+            let arch = match target_arch {
+                "x86" => "x86",
+                "aarch64" => "arm64",
+                _ => "x86_64",
+            };
             for msvc in ["143", "142", "141"] {
                 if !prefer_static {
                     candidates.push(core_lib.join("windows").join(arch).join(msvc).join("dll").join("Live2DCubismCore_MD.lib"));
@@ -261,9 +267,11 @@ fn precompile_d3d12_shaders() -> bool {
     use std::fs;
     use std::ptr;
 
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+
     #[link(name = "kernel32")]
     extern "system" {
-        fn LoadLibraryA(name: *const c_char) -> *mut c_void;
+        fn LoadLibraryExA(name: *const c_char, file: *mut c_void, flags: u32) -> *mut c_void;
         fn GetProcAddress(module: *mut c_void, proc_name: *const c_char) -> *mut c_void;
     }
 
@@ -299,7 +307,11 @@ fn precompile_d3d12_shaders() -> bool {
     ];
 
     unsafe {
-        let d3dc = LoadLibraryA(c"d3dcompiler_47.dll".as_ptr());
+        let d3dc = LoadLibraryExA(
+            c"d3dcompiler_47.dll".as_ptr(),
+            ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        );
         if d3dc.is_null() {
             return false;
         }
@@ -361,8 +373,23 @@ fn precompile_metal_shaders(sdk: &str) -> bool {
     let air_path = PathBuf::from(&out_dir).join("p2l_metal.air");
     let lib_path = PathBuf::from(&out_dir).join("p2l_metal.metallib");
 
+    let min_ver_flag = match sdk {
+        "iphoneos" => {
+            let ver = env::var("IPHONEOS_DEPLOYMENT_TARGET").unwrap_or_else(|_| "14.0".to_string());
+            format!("-mios-version-min={ver}")
+        }
+        "iphonesimulator" => {
+            let ver = env::var("IPHONEOS_DEPLOYMENT_TARGET").unwrap_or_else(|_| "14.0".to_string());
+            format!("-mios-simulator-version-min={ver}")
+        }
+        _ => {
+            let ver = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "13.0".to_string());
+            format!("-mmacosx-version-min={ver}")
+        }
+    };
+
     let ok_air = Command::new("xcrun")
-        .args(["-sdk", sdk, "metal", "-O2", "-c"])
+        .args(["-sdk", sdk, "metal", "-O2", &min_ver_flag, "-c"])
         .arg(&metal_src)
         .arg("-o")
         .arg(&air_path)
