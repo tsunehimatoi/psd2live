@@ -24,7 +24,9 @@ sealed interface SceneChildRef {
  * Immediate-Mode authoritative ArtMesh node.
  *
  * Stores geometry directly against its single [AssetPool] entry:
- * - [restPositions]: canvas-space rest coordinates `[x0, y0, x1, y1, ...]`.
+ * - [restPositions]: rest coordinates `[x0, y0, x1, y1, ...]` in the space of the parent deformer: 0..1 under a
+ *   warp, canvas pixels without a parent. A project saved by an older `.cmo3` import has canvas pixels everywhere, and
+ *   offsets that count from there.
  * - [assetUvs]: **asset pixel-space coordinates** `[u0, v0, u1, v1, ...]` in `[0..asset.width, 0..asset.height]`.
  *
  * Because [assetUvs] live in asset pixel space rather than atlas page space, repacking, resizing, rotating,

@@ -149,7 +149,7 @@ internal object Cmo3DeformPaths {
 			if (paths == baseline.authoring.paths.filter { it.mesh == id }) continue
 			val defaultForm = defaultKeyform(source) ?: continue
 			val vertices = defaultForm.positions as? FloatArray ?: error("Deform path default keyform has no positions")
-			val canvasVertices = requireNotNull(drawable.geometry).positions.shared()
+			val canvasVertices = source.positions as? FloatArray ?: error("Deform path ArtMesh has no base")
 			val extensions = CArrayList<Any?>().apply {
 				addAll(
 					Cmo3Import.elementsOf(source._extensions).filterNot {

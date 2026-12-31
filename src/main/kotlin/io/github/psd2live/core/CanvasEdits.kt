@@ -26,9 +26,9 @@ import kotlin.math.PI
  *
  * This is what keeps editing from changing the picture: a vertex carries the texel it samples along with
  * it, so the triangle keeps covering the same image wherever the vertex is dragged to. The UV side of the
- * shift comes from [RigGeometryTools.uvAffine], the drawable's own position-to-UV map, which every
- * generated mesh satisfies exactly - so the render is not merely close to the original, it is the same
- * mapping evaluated at moved points.
+ * shift comes from [RigGeometryTools.uvsMovedBy], which goes through the drawable's own position-to-UV map.
+ * Every generated mesh satisfies that map exactly - so the render is not merely close to the original, it
+ * is the same mapping evaluated at moved points.
  *
  * A mesh that cannot pin an affine down (degenerate, or hand-built by something else) falls back to
  * leaving the UVs alone, which is the old behaviour rather than a wrong guess.
@@ -36,13 +36,7 @@ import kotlin.math.PI
 internal fun DrawableMesh.movedBy(shift: FloatArray): DrawableMesh {
     require(shift.size == positions.size) { "A vertex shift must match the mesh" }
     val moved = FloatArray(positions.size) { positions[it] + shift[it] }
-    val phi = RigGeometryTools.uvAffine(positions, uvs) ?: return DrawableMesh(moved, uvs, indices)
-    val movedUvs = FloatArray(uvs.size)
-    for (i in moved.indices step 2) {
-        movedUvs[i] = phi[0] * moved[i] + phi[1] * moved[i + 1] + phi[4]
-        movedUvs[i + 1] = phi[2] * moved[i] + phi[3] * moved[i + 1] + phi[5]
-    }
-    return DrawableMesh(moved, movedUvs, indices)
+    return DrawableMesh(moved, RigGeometryTools.uvsMovedBy(positions, uvs, shift), indices)
 }
 
 /** Replayable canvas operations. The preview and persisted history use this same reducer. */

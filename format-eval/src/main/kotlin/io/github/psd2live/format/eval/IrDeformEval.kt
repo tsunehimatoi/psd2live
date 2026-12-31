@@ -1917,14 +1917,34 @@ public fun meshLocalPosed(ir: RigIR, parameters: Map<String, Float>, meshId: Str
 	return sampleMeshLocal(grid, geo.positions.shared(), normalizedParamLookup(ir, parameters))
 }
 
-private class DefaultPoseFallback(val hiddenIds: Set<String>, val clampedDefaults: Map<String, Float>)
+/**
+ * Where each mesh of [ir] shows without its glue: at the default pose changed by [wanted] or, hidden there, at the nearest
+ * pose that shows it. All hidden meshes share one if there is one that shows them all. Those that take turns have none.
+ */
+private class ShownMeshes(private val ir: RigIR, private val wanted: Map<String, Float>) {
+	private val unglued = ir.copy(
+		glues = emptyList(),
+		meshes = ir.meshes.map { if (it.influences.isEmpty()) it else it.copy(influences = emptyList()) },
+	)
+	private val poseById = HashMap<String, Map<String, Float>>()
+	val worldPositions = HashMap<String, FloatArray>()
 
-private fun defaultPoseFallbackFor(ir: RigIR, defaultPose: IrDeformedGeometry): DefaultPoseFallback? {
-	val hiddenAtDefault = ir.meshes
-		.filter { it.geometry != null && defaultPose.worldPositions[it.id] == null }
-		.map { it.id }
-	if (hiddenAtDefault.isEmpty()) return null
-	return DefaultPoseFallback(hiddenAtDefault.toSet(), clampedDefaultsFor(ir, hiddenAtDefault))
+	init {
+		show(ir.meshes, wanted)
+		hidden().let { if (it.isNotEmpty()) show(it, nearestShowing(it)) }
+		for (mesh in hidden()) show(listOf(mesh), nearestShowing(listOf(mesh)))
+	}
+
+	private fun hidden(): List<Mesh> = ir.meshes.filter { it.geometry != null && it.id !in worldPositions }
+
+	private fun nearestShowing(meshes: List<Mesh>): Map<String, Float> = clampedDefaultsFor(ir, meshes.map { it.id }) + wanted
+
+	private fun show(meshes: List<Mesh>, pose: Map<String, Float>) {
+		val shown = IrDeformationEvaluator.evaluate(unglued, pose).worldPositions
+		for (mesh in meshes) shown[mesh.id]?.let { worldPositions[mesh.id] = it; poseById[mesh.id] = pose }
+	}
+
+	fun poseOf(meshId: String): Map<String, Float> = poseById[meshId] ?: wanted
 }
 
 private fun clampedDefaultsFor(ir: RigIR, hiddenIds: List<String>): Map<String, Float> {
@@ -1971,33 +1991,58 @@ private fun clampedDefaultsFor(ir: RigIR, hiddenIds: List<String>): Map<String, 
 }
 
 /**
- * Rewrites each mesh's rest geometry to its default-pose canvas-space geometry (pre-Y-negation),
- * rebasing `offsets` and `shapes` so `base + delta` continues to reconstruct parent-space positions.
+ * Where the vertices of each mesh lie on the canvas at the default pose, in pixels with y down, by mesh id.
+ * [initialPoseOverrides] change that pose. A mesh it hides is taken at the nearest pose that shows it; glue does not count.
  */
-public fun restMeshesToCanvasSpace(ir: RigIR, initialPoseOverrides: Map<String, Float> = emptyMap()): RigIR {
-	val preGlue = ir.copy(
-		glues = emptyList(),
-		meshes = ir.meshes.map { if (it.influences.isEmpty()) it else it.copy(influences = emptyList()) },
-	)
-	val defaultPose = IrDeformationEvaluator.evaluate(preGlue, initialPoseOverrides)
-	val fallback = defaultPoseFallbackFor(ir, defaultPose)
-	val clampedPose = fallback?.let { rescue ->
-		IrDeformationEvaluator.evaluate(preGlue, rescue.clampedDefaults + initialPoseOverrides)
+public fun meshesOnCanvas(ir: RigIR, initialPoseOverrides: Map<String, Float> = emptyMap()): Map<String, FloatArray> =
+	ShownMeshes(ir, initialPoseOverrides).worldPositions.mapValues { (_, world) ->
+		FloatArray(world.size) { i -> if (i % 2 == 1) -world[i] else world[i] }
 	}
 
+/**
+ * Where the vertices of each mesh lie on the canvas at rest, like [meshesOnCanvas] for a pose. The parent puts them there,
+ * except in a project saved by an older .cmo3 import: its meshes rest on the canvas as they are, whatever their parent.
+ * The key nearest to the rest tells the two apart. It shows the mesh close to its rest in only one of the two places.
+ */
+public fun meshesAtRestOnCanvas(ir: RigIR): Map<String, FloatArray> {
+	fun place(offsetsOf: (Mesh) -> MeshOffsets?) = meshesOnCanvas(
+		ir.copy(meshes = ir.meshes.map { mesh -> mesh.copy(offsets = offsetsOf(mesh)?.let { KeyGrid.single(it) }, shapes = emptyList()) }),
+	)
+	val throughParents = place { null }
+	val nearestKeys = place { mesh -> mesh.offsets?.cells?.map { it.form }?.minByOrNull { key -> key.deltas.shared().maxOfOrNull(::abs) ?: 0f } }
+	val rests = ir.meshes.associate { it.id to it.geometry?.positions?.shared() }
+	return throughParents.mapValues { (id, place) ->
+		val rest = rests[id]
+		val key = nearestKeys[id]
+		if (rest != null && key != null && rest.restsOnCanvas(place, key)) rest else place
+	}
+}
+
+/** Whether this rest lies on the canvas itself: nearer to where [key] shows the mesh than the [place] its parent gives it. */
+private fun FloatArray.restsOnCanvas(place: FloatArray, key: FloatArray): Boolean {
+	fun farthest(points: FloatArray) = points.indices.maxOfOrNull { abs(points[it] - key[it]) } ?: 0f
+	fun size(points: FloatArray) = points.indices.maxOfOrNull { abs(points[it] - points[it % 2]) } ?: 0f
+	// A rest in the 0..1 of a warp is near a key in the top left corner of the canvas too, but tiny beside it.
+	return farthest(this) < farthest(place) && size(this) * 10f >= size(key)
+}
+
+/**
+ * Rewrites each mesh's rest geometry to its default-pose canvas-space geometry (pre-Y-negation),
+ * rebasing `offsets` and `shapes` so `base + delta` continues to reconstruct parent-space positions.
+ * Under a warp the pixels take digits from every offset; [meshesOnCanvas] gives the same geometry beside an exact rig.
+ */
+public fun restMeshesToCanvasSpace(ir: RigIR, initialPoseOverrides: Map<String, Float> = emptyMap()): RigIR {
+	val onCanvas = meshesOnCanvas(ir, initialPoseOverrides)
 	val updatedMeshes = ir.meshes.map { mesh ->
 		val geo = mesh.geometry ?: return@map mesh
-		val worldPositions = defaultPose.worldPositions[mesh.id]
-			?: clampedPose?.worldPositions?.get(mesh.id)
-			?: return@map mesh
-		if (worldPositions.size != geo.positions.size) return@map mesh
+		val canvasBase = onCanvas[mesh.id] ?: return@map mesh
+		if (canvasBase.size != geo.positions.size) return@map mesh
 		val anyCellMismatches =
 			(mesh.offsets?.cells?.any { it.form.deltas.size != geo.positions.size } ?: false) ||
 				mesh.shapes.any { binding -> binding.shapes.any { shape -> shape != null && shape.deltas.size != geo.positions.size } }
 		if (anyCellMismatches) return@map mesh
 
 		val oldPositions = geo.positions.shared()
-		val canvasBase = FloatArray(worldPositions.size) { i -> if (i % 2 == 1) -worldPositions[i] else worldPositions[i] }
 		val rebasedOffsets = mesh.offsets?.let { grid ->
 			KeyGrid(
 				grid.axes,
@@ -2043,20 +2088,9 @@ public fun canvasToParentSpaceFor(
 	ir: RigIR,
 	initialPoseOverrides: Map<String, Float> = emptyMap(),
 ): (String, FloatArray) -> FloatArray? {
-	val preGlue = ir.copy(
-		glues = emptyList(),
-		meshes = ir.meshes.map { if (it.influences.isEmpty()) it else it.copy(influences = emptyList()) },
-	)
-	val defaultPose = IrDeformationEvaluator.evaluate(preGlue, initialPoseOverrides)
-	val fallback = defaultPoseFallbackFor(ir, defaultPose)
-
+	val shown = ShownMeshes(ir, initialPoseOverrides)
 	return { meshId, positions ->
-		val pose = if (fallback != null && meshId in fallback.hiddenIds) {
-			fallback.clampedDefaults + initialPoseOverrides
-		} else {
-			initialPoseOverrides
-		}
-		meshSpaceMapping(ir, pose, meshId)?.let { mapping ->
+		meshSpaceMapping(ir, shown.poseOf(meshId), meshId)?.let { mapping ->
 			val world = FloatArray(positions.size) { index -> if (index % 2 == 0) positions[index] else -positions[index] }
 			val seed = FloatArray(positions.size) { LATTICE_CENTRE }
 			mapping.worldToLocal(world, seed, (0 until positions.size / 2).toSet())

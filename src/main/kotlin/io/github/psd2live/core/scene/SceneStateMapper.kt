@@ -4,6 +4,7 @@ import io.github.psd2live.core.AtlasPlacement
 import io.github.psd2live.core.BuiltRig
 import io.github.psd2live.core.LayerSpace
 import io.github.psd2live.core.PackedAtlas
+import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.document.Bounds
 import io.github.psd2live.document.ParameterKind
 import io.github.psd2live.document.RuntimeTarget
@@ -66,11 +67,13 @@ import io.github.psd2live.rig.model.ParameterNode
 import io.github.psd2live.rig.model.Part
 import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.RotationPivotForm
 import io.github.psd2live.rig.model.VertexGroup
 import io.github.psd2live.rig.model.VertexGroupKind
 import io.github.psd2live.rig.model.WarpLatticeForm
 import io.github.psd2live.rig.model.partByDrawable
+import io.github.psd2live.rig.model.meshesAtRestOnCanvasRig
 import io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig
 import io.github.psd2live.rig.model.withDerivedRenderRoot
 import kotlin.math.abs
@@ -1027,6 +1030,25 @@ internal object SceneStateMapper {
 	}
 
 	/**
+	 * Where the art of the meshes of [puppet] belongs on the canvas, by mesh id: where they lie at rest, or where they are
+	 * at the default pose if that is within, as a closed mouth is. Worked out on the first read, since every edit builds
+	 * a rig and only exports and modifiers read this.
+	 */
+	private class CanvasBounds(private val puppet: PuppetModel) : AbstractMap<String, Bounds>() {
+		private val bounds by lazy {
+			val atDefault = RigCanvasSupport.boundsByDrawable(RigDeformationEvaluator().evaluate(puppet, emptyMap()))
+			meshesAtRestOnCanvasRig(puppet).filterValues { it.isNotEmpty() }.mapValues { (id, points) ->
+				val (xs, ys) = points.indices.partition { it % 2 == 0 }.toList().map { axis -> axis.map(points::get) }
+				val rest = Bounds(xs.min(), ys.min(), xs.max(), ys.max())
+				atDefault[id]?.takeIf { it.left >= rest.left && it.top >= rest.top && it.right <= rest.right && it.bottom <= rest.bottom } ?: rest
+			}
+		}
+		override val entries get() = bounds.entries
+		override fun get(key: String) = bounds[key]
+		override fun containsKey(key: String) = key in bounds
+	}
+
+	/**
 	 * Builds a [BuiltRig] directly from [SceneState] + [AtlasLayoutPlan] ready for Stage B pipeline and
 	 * `RigIrCompiler` cutover without touching any legacy journal or checkpoint replay.
 	 */
@@ -1040,28 +1062,10 @@ internal object SceneStateMapper {
 		val puppet = toPuppetModel(scene, plan, runtimeTarget, assets, tileIdByDrawableId)
 		val pageByDrawable = LinkedHashMap<String, Int>(scene.meshes.size)
 		val layerByDrawable = LinkedHashMap<String, String>(scene.meshes.size)
-		val boundsByDrawable = LinkedHashMap<String, Bounds>(scene.meshes.size)
 		for (mesh in scene.meshes) {
 			val page = plan?.placementForMesh(mesh.id)?.page ?: 0
 			pageByDrawable[mesh.id] = page
 			mesh.layerId?.let { layerByDrawable[mesh.id] = it }
-			if (mesh.restPositions.size >= 2) {
-				var minX = Float.POSITIVE_INFINITY
-				var minY = Float.POSITIVE_INFINITY
-				var maxX = Float.NEGATIVE_INFINITY
-				var maxY = Float.NEGATIVE_INFINITY
-				var i = 0
-				while (i + 1 < mesh.restPositions.size) {
-					val x = mesh.restPositions[i]
-					val y = mesh.restPositions[i + 1]
-					if (x < minX) minX = x
-					if (y < minY) minY = y
-					if (x > maxX) maxX = x
-					if (y > maxY) maxY = y
-					i += 2
-				}
-				boundsByDrawable[mesh.id] = Bounds(minX, minY, maxX, maxY)
-			}
 		}
 		for (slice in puppet.surfaceSlices) {
 			pageByDrawable[slice.id.raw] = slice.texturePage.takeIf { it >= 0 }
@@ -1073,7 +1077,7 @@ internal object SceneStateMapper {
 		return BuiltRig(
 			puppet = puppet,
 			pageByDrawableId = pageByDrawable,
-			sourceBoundsByDrawableId = boundsByDrawable,
+			sourceBoundsByDrawableId = CanvasBounds(puppet),
 			layerIdByDrawableId = layerByDrawable,
 			faceCenterX = cw * 0.5f,
 			faceCenterY = ch * 0.5f,

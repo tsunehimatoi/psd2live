@@ -6,7 +6,6 @@ import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.KeyGrid
 import io.github.psd2live.format.model.LatticePoints
-import io.github.psd2live.format.model.MeshOffsets
 import io.github.psd2live.format.model.Pivot
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.targets.cubism.cmo3.Cmo3Conversion
@@ -15,7 +14,6 @@ import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
 import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.targets.cubism.internal.RasterImage
-import io.github.psd2live.format.eval.restMeshesToCanvasSpace
 import io.github.psd2live.targets.cubism.lowering.CubismLateLowering
 
 /**
@@ -108,15 +106,8 @@ public class Cmo3Target(
 		val target = RuntimeTarget.parseOrDefault(ir.authoring.runtime)
 		val lateLowered = CubismLateLowering.lower(ir, target, enableInfluenceCompat)
 		val loweredIr = lateLowered.ir
-		// CMO3 stores rest meshes in canvas space, but evaluates mesh forms in their parent's space.
-		// Keep an explicit static form for unkeyed children before rebasing their rest mesh for export,
-		// and for unkeyed deformers so every deformer in CMO3 carries a default keyform.
-		val withStaticChildren = loweredIr.copy(
-			meshes = loweredIr.meshes.map { mesh ->
-				val geometry = mesh.geometry
-				if (mesh.parent == null || geometry == null || mesh.offsets != null) mesh
-				else mesh.copy(offsets = KeyGrid.single(MeshOffsets(Floats.wrap(FloatArray(geometry.positions.size)))))
-			},
+		// Every deformer in CMO3 carries a default keyform.
+		val exportIr = loweredIr.copy(
 			deformers = loweredIr.deformers.map { deformer ->
 				when (deformer) {
 					is Deformer.Warp ->
@@ -128,7 +119,6 @@ public class Cmo3Target(
 				}
 			},
 		)
-		val exportIr = restMeshesToCanvasSpace(withStaticChildren, loweredIr.restPose)
 		val pages = loweredIr.textures.pages.mapIndexed { index, page ->
 			require(page.png.size > 0) { "Texture page $index has no pixels" }
 			Cmo3Conversion.AtlasPage(page.png.shared(), page.width, page.height)
