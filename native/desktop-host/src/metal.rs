@@ -185,8 +185,11 @@ const MTL_STORE_ACTION_STORE: NSUInteger = 1;
 const MTL_TEXTURE_TYPE_2D: NSUInteger = 2;
 const MTL_TEXTURE_USAGE_RENDER_TARGET: NSUInteger = 4;
 const MTL_STORAGE_MODE_SHARED: NSUInteger = 0;
+#[cfg(all(test, target_os = "macos"))]
+const MTL_STORAGE_MODE_MANAGED: NSUInteger = 1;
 const MTL_STORAGE_MODE_PRIVATE: NSUInteger = 2;
 const MTL_RESOURCE_STORAGE_MODE_SHARED: NSUInteger = MTL_STORAGE_MODE_SHARED << 4;
+const DEFAULT_UPLOAD_PAGE_CAP: NSUInteger = 512 * 1024;
 
 const MTL_PRIMITIVE_TYPE_TRIANGLE: NSUInteger = 3;
 const MTL_PRIMITIVE_TYPE_TRIANGLE_STRIP: NSUInteger = 4;
@@ -668,16 +671,27 @@ impl MetalOverlay {
     unsafe fn reclaim_pages(&mut self) {
         let get_status: unsafe extern "C" fn(Id, Sel) -> NSUInteger =
             transmute(objc_msgSend as *const ());
-        for page in &mut self.pages {
-            if !page.in_flight_cmd.is_null() {
-                let status = get_status(page.in_flight_cmd, sel(c"status"));
+        let mut i = 0;
+        while i < self.pages.len() {
+            let idle = if !self.pages[i].in_flight_cmd.is_null() {
+                let status = get_status(self.pages[i].in_flight_cmd, sel(c"status"));
                 if status >= 4 {
-                    release_obj(page.in_flight_cmd);
-                    page.in_flight_cmd = ptr::null_mut();
-                    page.used = 0;
+                    release_obj(self.pages[i].in_flight_cmd);
+                    self.pages[i].in_flight_cmd = ptr::null_mut();
+                    self.pages[i].used = 0;
+                    true
+                } else {
+                    false
                 }
             } else {
-                page.used = 0;
+                self.pages[i].used = 0;
+                true
+            };
+            if idle && self.pages[i].cap > DEFAULT_UPLOAD_PAGE_CAP {
+                // `SharedPage::drop` releases `buf` (and `in_flight_cmd` is already null here).
+                drop(self.pages.swap_remove(i));
+            } else {
+                i += 1;
             }
         }
         self.active_page = None;
@@ -685,29 +699,28 @@ impl MetalOverlay {
 
     unsafe fn alloc_upload_bytes(&mut self, data: &[u8]) -> Option<(Id, NSUInteger)> {
         let len = data.len().max(16);
-        let aligned = (len + 255) & !255;
+        let aligned = len.checked_add(255)? & !255;
         if let Some(idx) = self.active_page {
             let p = &mut self.pages[idx];
-            if p.used + aligned <= p.cap {
+            if p.used.checked_add(aligned).is_some_and(|end| end <= p.cap) {
                 let off = p.used;
                 ptr::copy_nonoverlapping(data.as_ptr(), p.ptr.add(off), data.len());
-                p.used += aligned;
+                p.used = off + aligned;
                 return Some((p.buf, off));
             }
         }
-        if let Some(idx) = self
-            .pages
-            .iter()
-            .position(|p| p.in_flight_cmd.is_null() && p.used + aligned <= p.cap)
-        {
+        if let Some(idx) = self.pages.iter().position(|p| {
+            p.in_flight_cmd.is_null()
+                && p.used.checked_add(aligned).is_some_and(|end| end <= p.cap)
+        }) {
             self.active_page = Some(idx);
             let p = &mut self.pages[idx];
             let off = p.used;
             ptr::copy_nonoverlapping(data.as_ptr(), p.ptr.add(off), data.len());
-            p.used += aligned;
+            p.used = off + aligned;
             return Some((p.buf, off));
         }
-        let cap = aligned.max(512 * 1024);
+        let cap = aligned.max(DEFAULT_UPLOAD_PAGE_CAP);
         let new_buf: unsafe extern "C" fn(Id, Sel, NSUInteger, NSUInteger) -> Id =
             transmute(objc_msgSend as *const ());
         let get_contents: unsafe extern "C" fn(Id, Sel) -> *mut u8 =
@@ -1236,6 +1249,19 @@ mod tests {
             let log_w = 96u32;
             let log_h = 80u32;
 
+            let get_bool: unsafe extern "C" fn(Id, Sel) -> ObjcBool =
+                transmute(objc_msgSend as *const ());
+            let has_unified_memory = if cfg!(target_os = "ios") {
+                true
+            } else if objc_bool_is_true(class_respondsToSelector(
+                object_getClass(device),
+                sel(c"hasUnifiedMemory"),
+            )) {
+                objc_bool_is_true(get_bool(device, sel(c"hasUnifiedMemory")))
+            } else {
+                cfg!(target_arch = "aarch64")
+            };
+
             let new_f: unsafe extern "C" fn(Class, Sel) -> Id =
                 transmute(objc_msgSend as *const ());
             let set_uint: unsafe extern "C" fn(Id, Sel, NSUInteger) =
@@ -1250,7 +1276,18 @@ mod tests {
             set_uint(desc, sel(c"setMipmapLevelCount:"), 1);
             set_uint(desc, sel(c"setSampleCount:"), 1);
             set_uint(desc, sel(c"setUsage:"), MTL_TEXTURE_USAGE_RENDER_TARGET);
-            set_uint(desc, sel(c"setStorageMode:"), MTL_STORAGE_MODE_SHARED);
+            #[cfg(target_os = "macos")]
+            let storage_mode = if has_unified_memory {
+                MTL_STORAGE_MODE_SHARED
+            } else {
+                MTL_STORAGE_MODE_MANAGED
+            };
+            #[cfg(not(target_os = "macos"))]
+            let storage_mode = {
+                let _ = has_unified_memory;
+                MTL_STORAGE_MODE_SHARED
+            };
+            set_uint(desc, sel(c"setStorageMode:"), storage_mode);
             let tex = create_f(device, sel(c"newTextureWithDescriptor:"), desc);
             release_obj(desc);
             assert!(!tex.is_null());
@@ -1322,9 +1359,19 @@ mod tests {
                 &cmds,
             ));
 
-            // Wait for queue completion via a barrier command buffer
+            // Wait for queue completion via a barrier command buffer (and synchronize managed CPU mirror on non-UMA macOS)
             let call0: unsafe extern "C" fn(Id, Sel) = transmute(objc_msgSend as *const ());
             let fence_cmd = get_id(queue, sel(c"commandBuffer"));
+            assert!(!fence_cmd.is_null());
+            #[cfg(target_os = "macos")]
+            if !has_unified_memory {
+                let set_id: unsafe extern "C" fn(Id, Sel, Id) =
+                    transmute(objc_msgSend as *const ());
+                let blit = get_id(fence_cmd, sel(c"blitCommandEncoder"));
+                assert!(!blit.is_null());
+                set_id(blit, sel(c"synchronizeResource:"), tex);
+                call0(blit, sel(c"endEncoding"));
+            }
             call0(fence_cmd, sel(c"commit"));
             call0(fence_cmd, sel(c"waitUntilCompleted"));
 

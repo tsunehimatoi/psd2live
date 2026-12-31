@@ -217,9 +217,10 @@ def stage_distribution(
     render_template(templates_dir / "github" / "PULL_REQUEST_TEMPLATE.md.in", gh_dst / "PULL_REQUEST_TEMPLATE.md", replacements)
     copy_tree_filtered(templates_dir / "github" / "workflows", gh_dst / "workflows")
 
-    # 5. Patch Cargo.toml & Cargo.lock for crates.io & version alignment
+    # 5. Patch Cargo.toml & Cargo.lock (root + godot) for crates.io & version alignment
     patch_cargo_toml(out_dir / "Cargo.toml", version, dist_repo)
     patch_cargo_lock(out_dir / "Cargo.lock", version)
+    patch_cargo_lock(out_dir / "godot" / "Cargo.lock", version)
 
     # 6. Audit staged tree
     audit_staged_tree(out_dir)

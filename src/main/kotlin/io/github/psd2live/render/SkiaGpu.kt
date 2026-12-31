@@ -848,6 +848,10 @@ class WindowGpu internal constructor(
 					println("Direct3D 12: $description")
 				}
 				is GlBinding -> {
+					val host = desktopHost ?: run {
+						failCapabilities("PSD2Live desktop-host native library unavailable")
+						return false
+					}
 					if (capabilities == null) {
 						val probed = try {
 							GL.createCapabilities()
@@ -871,7 +875,7 @@ class WindowGpu internal constructor(
 					}
 					val created = runtime.createOpenGlGpu(isGles = false)
 					val overlay = try {
-						desktopHost?.createOpenGlOverlay()
+						host.createOpenGlOverlay()
 					} catch (failure: Throwable) {
 						runCatching { created.close() }
 						throw failure
@@ -903,6 +907,7 @@ class WindowGpu internal constructor(
 		if (UiThreadDispatch.isUiThread()) ensureInstalled()
 		if (!isCurrent()) return null
 		return withBackendLock {
+			if (disposed || !valid() || capabilitiesFailed || !gl33Supported) return@withBackendLock null
 			val skia = directContext() ?: return@withBackendLock null
 			if (!ensureNativeBackendInitialized()) return@withBackendLock null
 			if (isOpenGl) capabilities?.let { GL.setCapabilities(it) }

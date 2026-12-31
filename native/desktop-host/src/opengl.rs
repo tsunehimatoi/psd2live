@@ -1090,10 +1090,26 @@ impl OpenGlOverlay {
                 let mut loader_handle: *mut c_void = ptr::null_mut();
                 let mut core_handle: *mut c_void = ptr::null_mut();
 
-                let egl_cur = dlsym(RTLD_DEFAULT, c"eglGetCurrentContext".as_ptr());
-                let glx_cur = dlsym(RTLD_DEFAULT, c"glXGetCurrentContext".as_ptr());
-                let has_egl = !egl_cur.is_null()
+                let mut egl_cur = dlsym(RTLD_DEFAULT, c"eglGetCurrentContext".as_ptr());
+                let mut has_egl = !egl_cur.is_null()
                     && !transmute::<*mut c_void, CurrentCtxFn>(egl_cur)().is_null();
+                if !has_egl && egl_cur.is_null() && RTLD_NOLOAD != 0 {
+                    for lib in &[c"libEGL.so.1", c"libEGL.so"] {
+                        let h = dlopen(lib.as_ptr(), RTLD_LAZY | RTLD_NOLOAD);
+                        if !h.is_null() {
+                            egl_cur = dlsym(h, c"eglGetCurrentContext".as_ptr());
+                            if !egl_cur.is_null() {
+                                has_egl = !transmute::<*mut c_void, CurrentCtxFn>(egl_cur)()
+                                    .is_null();
+                            }
+                            dlclose(h);
+                            if !egl_cur.is_null() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let glx_cur = dlsym(RTLD_DEFAULT, c"glXGetCurrentContext".as_ptr());
                 let has_glx = !glx_cur.is_null()
                     && !transmute::<*mut c_void, CurrentCtxFn>(glx_cur)().is_null();
                 let prefer_egl = has_egl && !has_glx;

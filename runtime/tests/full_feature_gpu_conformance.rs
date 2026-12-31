@@ -14,6 +14,8 @@
 //! - Error-amplifying draw-order flip zone (blendshape + `Limit`) and `Bone` / `SKIN_LBS` /
 //!   `SKIN_DQS` / `WEIGHTED_SUM` deformation influences with `IntensityModulator`.
 
+#![cfg(feature = "gpu-software")]
+
 use std::sync::Arc;
 
 use p2l_runtime::ffi::{

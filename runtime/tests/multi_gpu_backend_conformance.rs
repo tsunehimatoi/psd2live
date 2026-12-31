@@ -20,9 +20,16 @@
 //! - `P2L_REQUIRE_OPENGL=1`: fail if no OpenGL context passes.
 //! - `P2L_REQUIRE_METAL=1`: fail if no Metal device passes.
 
+#![cfg(feature = "gpu-software")]
 #![allow(non_snake_case, non_camel_case_types, dead_code)]
 
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::CStr;
+#[cfg(any(
+    all(not(target_arch = "wasm32"), any(feature = "gpu-vulkan", feature = "gpu-opengl")),
+    all(target_os = "windows", any(feature = "gpu-d3d12", feature = "gpu-d3d11")),
+    all(target_os = "macos", feature = "gpu-metal")
+))]
+use std::ffi::{c_char, c_void};
 use std::ptr;
 use std::sync::Arc;
 
@@ -34,20 +41,29 @@ use p2l_runtime::ffi::{
     p2l_render_texture, p2l_set_parameter, p2l_update, Handle, Model,
 };
 use p2l_runtime::ffi::{p2l_gpu_draw_canvas_scene, p2l_gpu_free_mesh, p2l_gpu_sync_mesh};
-#[cfg(not(target_arch = "wasm32"))]
-use p2l_runtime::ffi::{p2l_gpu_create_opengl_current, p2l_gpu_create_vulkan, VulkanInit};
-#[cfg(target_os = "windows")]
-use p2l_runtime::ffi::{p2l_gpu_create_d3d11, p2l_gpu_create_d3d12};
-#[cfg(target_os = "macos")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "gpu-opengl"))]
+use p2l_runtime::ffi::p2l_gpu_create_opengl_current;
+#[cfg(all(not(target_arch = "wasm32"), feature = "gpu-vulkan"))]
+use p2l_runtime::ffi::{p2l_gpu_create_vulkan, VulkanInit};
+#[cfg(all(target_os = "windows", feature = "gpu-d3d11"))]
+use p2l_runtime::ffi::p2l_gpu_create_d3d11;
+#[cfg(all(target_os = "windows", feature = "gpu-d3d12"))]
+use p2l_runtime::ffi::p2l_gpu_create_d3d12;
+#[cfg(all(target_os = "macos", feature = "gpu-metal"))]
 use p2l_runtime::ffi::p2l_gpu_create_metal;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "gpu-metal"))]
 use p2l_runtime::gpu::BACKEND_METAL;
-#[cfg(target_os = "windows")]
-use p2l_runtime::gpu::{BACKEND_D3D11, BACKEND_D3D12};
+#[cfg(all(target_os = "windows", feature = "gpu-d3d11"))]
+use p2l_runtime::gpu::BACKEND_D3D11;
+#[cfg(all(target_os = "windows", feature = "gpu-d3d12"))]
+use p2l_runtime::gpu::BACKEND_D3D12;
+#[cfg(all(not(target_arch = "wasm32"), feature = "gpu-opengl"))]
+use p2l_runtime::gpu::BACKEND_OPENGL;
+#[cfg(all(not(target_arch = "wasm32"), feature = "gpu-vulkan"))]
+use p2l_runtime::gpu::BACKEND_VULKAN;
 use p2l_runtime::gpu::{
-    GpuDevice, BACKEND_OPENGL, BACKEND_SOFTWARE, BACKEND_VULKAN, FILTER_BILINEAR,
-    FILTER_TRILINEAR, PIXEL_RGBA8_STRAIGHT,
+    GpuDevice, BACKEND_SOFTWARE, FILTER_BILINEAR, FILTER_TRILINEAR, PIXEL_RGBA8_STRAIGHT,
 };
 use p2l_runtime::gpu::{
     CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP, CMD_TEXTURE_QUAD, FILTER_NEAREST,
@@ -63,6 +79,10 @@ const CANVAS_H: u32 = 160;
 // Driver serialization guard (avoids NVIDIA WGL/EGL/Vulkan driver races)
 // =============================================================================
 
+#[cfg(any(
+    all(not(target_arch = "wasm32"), any(feature = "gpu-vulkan", feature = "gpu-opengl")),
+    all(target_os = "macos", feature = "gpu-metal")
+))]
 mod driver_turn {
     use std::sync::{Mutex, MutexGuard, PoisonError};
     #[cfg(target_os = "windows")]
@@ -1045,6 +1065,7 @@ unsafe fn verify_canvas_scene_conformance(
 // 1. CPU + Software GPU Baseline Test
 // =============================================================================
 
+#[cfg(feature = "gpu-software")]
 #[test]
 fn cpu_and_software_gpu_baseline_conformance() {
     unsafe {
@@ -1058,7 +1079,7 @@ fn cpu_and_software_gpu_baseline_conformance() {
 // 2. Vulkan: Enumerate & Test EVERY Physical Device (Dual-GPU / NVIDIA / Intel / Lavapipe)
 // =============================================================================
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "gpu-software", feature = "gpu-vulkan"))]
 #[test]
 fn all_vulkan_physical_devices_conformance_and_lifecycle() {
     let _turn = driver_turn::DriverTurn::take();
@@ -1476,7 +1497,11 @@ fn all_vulkan_physical_devices_conformance_and_lifecycle() {
 // 3. Windows Direct3D 12 & Direct3D 11: Enumerate & Test EVERY DXGI Adapter + WARP
 // =============================================================================
 
-#[cfg(target_os = "windows")]
+#[cfg(all(
+    target_os = "windows",
+    feature = "gpu-software",
+    any(feature = "gpu-d3d12", feature = "gpu-d3d11")
+))]
 mod win_dxgi {
     use super::*;
 
@@ -1579,7 +1604,7 @@ mod win_dxgi {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "gpu-software", feature = "gpu-d3d12"))]
 #[test]
 fn all_d3d12_adapters_and_warp_conformance() {
     #[repr(C)]
@@ -1662,7 +1687,7 @@ fn all_d3d12_adapters_and_warp_conformance() {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "gpu-software", feature = "gpu-d3d11"))]
 #[test]
 fn all_d3d11_adapters_and_warp_conformance() {
     #[link(name = "kernel32", kind = "dylib")]
@@ -1763,7 +1788,7 @@ fn all_d3d11_adapters_and_warp_conformance() {
 // 4. Windows OpenGL (WGL 3.3 Core)
 // =============================================================================
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "gpu-software", feature = "gpu-opengl"))]
 #[test]
 fn windows_opengl_wgl_conformance() {
     let _turn = driver_turn::DriverTurn::take();
@@ -1926,7 +1951,11 @@ fn windows_opengl_wgl_conformance() {
 // 5. Linux / Android Headless EGL (Desktop GL 3.3+ Core + GLES 3.0+)
 // =============================================================================
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    feature = "gpu-software",
+    feature = "gpu-opengl"
+))]
 #[test]
 fn linux_opengl_egl_and_glx_conformance() {
     let _turn = driver_turn::DriverTurn::take();
@@ -2154,7 +2183,7 @@ fn linux_opengl_egl_and_glx_conformance() {
 // 6. macOS Metal: Enumerate & Test EVERY Metal Device (Apple Silicon + Intel / Discrete)
 // =============================================================================
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "gpu-software", feature = "gpu-metal"))]
 #[test]
 fn macos_all_metal_devices_conformance() {
     let _turn = driver_turn::DriverTurn::take();

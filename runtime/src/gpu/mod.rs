@@ -26,14 +26,9 @@ pub mod vulkan;
 
 #[cfg(all(
     test,
+    feature = "gpu-software",
     not(target_arch = "wasm32"),
-    any(
-        feature = "gpu-d3d12",
-        feature = "gpu-d3d11",
-        feature = "gpu-opengl",
-        feature = "gpu-vulkan",
-        feature = "gpu-metal"
-    )
+    any(feature = "gpu-opengl", feature = "gpu-vulkan")
 ))]
 mod driver_turn;
 

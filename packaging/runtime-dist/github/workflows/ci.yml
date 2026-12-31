@@ -108,5 +108,5 @@ jobs:
       - name: Check Godot 4 GDExtension build (both variants)
         working-directory: godot
         run: |
-          cargo build --release
-          cargo build --release --features cubism-host
+          cargo build --locked --release
+          cargo build --locked --release --features cubism-host

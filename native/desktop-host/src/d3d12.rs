@@ -1971,6 +1971,10 @@ impl D3d12Overlay {
     }
 
     unsafe fn wait_fence(&self, val: u64) {
+        self.wait_fence_timeout(val, 500);
+    }
+
+    unsafe fn wait_fence_timeout(&self, val: u64, timeout_ms: u32) {
         if val == 0 || self.is_device_removed() {
             return;
         }
@@ -1981,7 +1985,7 @@ impl D3d12Overlay {
         let set_ev: unsafe extern "system" fn(*mut c_void, u64, *mut c_void) -> HRESULT =
             std::mem::transmute(vtable_slot(self.fence, 9));
         if set_ev(self.fence, val, self.fence_event) == 0 && !self.fence_event.is_null() {
-            WaitForSingleObject(self.fence_event, 500);
+            WaitForSingleObject(self.fence_event, timeout_ms);
         }
     }
 
@@ -1990,7 +1994,7 @@ impl D3d12Overlay {
             return;
         }
         let v = self.signal_queue();
-        self.wait_fence(v);
+        self.wait_fence_timeout(v, 2000);
     }
 
     #[inline]
@@ -2313,11 +2317,16 @@ impl D3d12Overlay {
             return None;
         }
 
-        let slot = self.free_dsvs.pop().unwrap_or_else(|| {
-            let s = self.next_dsv;
-            self.next_dsv = (self.next_dsv + 1).min(MAX_DSVS - 1);
+        let slot = if let Some(s) = self.free_dsvs.pop() {
             s
-        });
+        } else if self.next_dsv < MAX_DSVS {
+            let s = self.next_dsv;
+            self.next_dsv += 1;
+            s
+        } else {
+            com_release(ds_res);
+            return None;
+        };
         let create_dsv: unsafe extern "system" fn(
             *mut c_void,
             *mut c_void,

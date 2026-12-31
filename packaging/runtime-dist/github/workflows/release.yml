@@ -151,7 +151,7 @@ jobs:
             fi
             cargo build --locked --release --lib --target "$TARGET" ${extra[@]+"${extra[@]}"}
             # Godot GDExtension depends on p2l-runtime with default-features = false (no GPU backends).
-            (cd godot && cargo build --release --target "$TARGET" ${extra[@]+"${extra[@]}"})
+            (cd godot && cargo build --locked --release --target "$TARGET" ${extra[@]+"${extra[@]}"})
 
             if [[ "$OS_NAME" == "windows" ]]; then
               cp "target/$TARGET/release/p2l_runtime.dll" "$STAGE/lib/"
@@ -259,6 +259,7 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
         run: |
           set -euo pipefail
           mkdir -p dist/archives
@@ -295,8 +296,8 @@ jobs:
             cp "$MAC_STAGE/lib/libp2l_runtime.dylib" "dist/unity-macos/${variant}/libp2l_runtime.dylib"
 
             (cd godot && \
-              cargo build --release --target aarch64-apple-darwin ${extra[@]+"${extra[@]}"} && \
-              cargo build --release --target x86_64-apple-darwin ${extra[@]+"${extra[@]}"})
+              cargo build --locked --release --target aarch64-apple-darwin ${extra[@]+"${extra[@]}"} && \
+              cargo build --locked --release --target x86_64-apple-darwin ${extra[@]+"${extra[@]}"})
             lipo -create \
               godot/target/aarch64-apple-darwin/release/libp2l_godot.dylib \
               godot/target/x86_64-apple-darwin/release/libp2l_godot.dylib \
@@ -422,7 +423,7 @@ jobs:
               gclang="$NDK_BIN/${gtriple}21-clang"
               gvar="CARGO_TARGET_$(echo "$gtarget" | tr 'a-z-' 'A-Z_')_LINKER"
               (cd godot && env "$gvar=$gclang" "CC_${gtarget//-/_}=$gclang" \
-                cargo build --release --target "$gtarget" ${extra[@]+"${extra[@]}"})
+                cargo build --locked --release --target "$gtarget" ${extra[@]+"${extra[@]}"})
               mkdir -p "dist/godot-android/${variant}/${gabi}"
               cp "godot/target/${gtarget}/release/libp2l_godot.so" "dist/godot-android/${variant}/${gabi}/libp2l_godot.so"
             done

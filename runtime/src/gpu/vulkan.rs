@@ -1858,7 +1858,7 @@ impl HostSlabPool {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "gpu-software"))]
     fn active_slab_count(&self) -> usize {
         self.slabs.iter().filter(|s| s.is_some()).count()
     }

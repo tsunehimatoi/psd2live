@@ -25,14 +25,14 @@ struct GUID {
     data4: [u8; 8],
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gpu-software"))]
 const IID_ID3D12_DEVICE: GUID = GUID {
     data1: 0x1898_19f1,
     data2: 0x1db6,
     data3: 0x4b57,
     data4: [0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7],
 };
-#[cfg(test)]
+#[cfg(all(test, feature = "gpu-software"))]
 const IID_ID3D12_COMMAND_QUEUE: GUID = GUID {
     data1: 0x0ec8_70a6,
     data2: 0x5d7e,

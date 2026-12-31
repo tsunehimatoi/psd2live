@@ -200,8 +200,12 @@ internal class GpuTarget(
 		if (dev.backend == P2lRuntime.GPU_BACKEND_OPENGL) {
 			check(glFbId != 0) { "OpenGL native target has no resolve framebuffer" }
 		}
-		if (dev.backend == P2lRuntime.GPU_BACKEND_D3D12 && info.nativeTexture != nativeTexturePtr) {
-			if (nativeTexturePtr != 0L) {
+		val nativeTargetChanged = info.nativeTexture != nativeTexturePtr ||
+			info.capacityWidth != capacityWidth ||
+			info.capacityHeight != capacityHeight ||
+			info.nativeFormat != nativeFormat
+		if (dev.backend == P2lRuntime.GPU_BACKEND_D3D12 && nativeTargetChanged) {
+			if (nativeTexturePtr != 0L && nativeTexturePtr != info.nativeTexture) {
 				overlayRenderer?.notifyD3d12State(nativeTexturePtr, 0)
 			}
 			overlayRenderer?.notifyD3d12State(info.nativeTexture, 0)
@@ -238,13 +242,7 @@ internal class GpuTarget(
 			bitmap.setImmutable()
 			Image.makeFromBitmap(bitmap).also { bitmap.close(); image = it }
 		} else {
-			if (nativeSurface == null ||
-				info.nativeTexture != nativeTexturePtr ||
-				glFbId != nativeFramebufferId ||
-				info.capacityWidth != capacityWidth ||
-				info.capacityHeight != capacityHeight ||
-				info.nativeFormat != nativeFormat
-			) {
+			if (nativeSurface == null || nativeTargetChanged || glFbId != nativeFramebufferId) {
 				image?.close(); image = null
 				nativeSurface?.close(); nativeSurface = null
 				nativeBackendRenderTarget?.close(); nativeBackendRenderTarget = null

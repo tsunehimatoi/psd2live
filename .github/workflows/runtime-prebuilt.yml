@@ -120,10 +120,10 @@ jobs:
       - name: Create the release if missing
         shell: bash
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
             --title "Prebuilt runtime" --prerelease --latest=false \
             --notes "Prebuilt p2l_runtime (runtime/) and psd2live_desktop_host (native/desktop-host/) libraries (Windows, Linux, macOS x86_64 & aarch64), downloaded by source builds without cargo. Not a product release." \
-            || gh release view "$TAG" >/dev/null
+            || gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null
 
       - name: Build and upload missing runtime targets
         shell: bash
@@ -137,7 +137,7 @@ jobs:
           TEST_TARGET: ${{ matrix.test_target }}
         run: |
           set -euo pipefail
-          EXISTING=$(gh release view "$TAG" --json assets --jq '.assets[].name' || true)
+          EXISTING=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' || true)
 
           MISSING=()
           for entry in $TARGETS; do
@@ -153,6 +153,10 @@ jobs:
           if [[ ${#MISSING[@]} -eq 0 ]]; then
             echo "All runtime targets for ${OS_NAME} already published for hash ${HASH}."
             exit 0
+          fi
+
+          if [[ "$OS_NAME" == "macos" ]]; then
+            export MACOSX_DEPLOYMENT_TARGET="13.0"
           fi
 
           TEST_EXTRA=()
@@ -177,8 +181,8 @@ jobs:
               shasum -a 256 "$NAME" > "$NAME.sha256"
             fi
             # The library first: the checksum marks the pair as complete.
-            gh release upload "$TAG" "$NAME" --clobber
-            gh release upload "$TAG" "$NAME.sha256" --clobber
+            gh release upload "$TAG" "$NAME" -R "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$TAG" "$NAME.sha256" -R "$GITHUB_REPOSITORY" --clobber
           done
 
       - name: Build and upload missing desktop-host targets
@@ -192,7 +196,7 @@ jobs:
           TEST_TARGET: ${{ matrix.test_target }}
         run: |
           set -euo pipefail
-          EXISTING=$(gh release view "$TAG" --json assets --jq '.assets[].name' || true)
+          EXISTING=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' || true)
 
           MISSING=()
           for entry in $TARGETS; do
@@ -208,6 +212,10 @@ jobs:
           if [[ ${#MISSING[@]} -eq 0 ]]; then
             echo "All desktop-host targets for ${OS_NAME} already published for hash ${HASH}."
             exit 0
+          fi
+
+          if [[ "$OS_NAME" == "macos" ]]; then
+            export MACOSX_DEPLOYMENT_TARGET="13.0"
           fi
 
           TEST_EXTRA=()
@@ -234,8 +242,8 @@ jobs:
               else
                 shasum -a 256 "$NAME" > "$NAME.sha256"
               fi
-              # The library first: the checksum marks the pair as complete.
-              gh release upload "$TAG" "$NAME" --clobber
-              gh release upload "$TAG" "$NAME.sha256" --clobber
             )
+            # The library first: the checksum marks the pair as complete.
+            gh release upload "$TAG" "$STAGE_DIR/$NAME" -R "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$TAG" "$STAGE_DIR/$NAME.sha256" -R "$GITHUB_REPOSITORY" --clobber
           done
