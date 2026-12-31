@@ -66,11 +66,11 @@
 
 | 发行包 | 目标平台与内容 | 变体 |
 | --- | --- | --- |
-| **C/C++ 桌面 SDK**（`p2lrt-sdk-v<ver>-<platform>`） | Windows `x64` / `arm64`（`.zip`）、macOS `universal`（`arm64 + x86_64`）、Linux `x86_64` / `aarch64`（`.tar.gz`）—— 头文件、动/静态库、CMake、pkg-config | 标准版 & `-cubism-host` |
+| **C/C++ 桌面 SDK**（`p2lrt-sdk-v<ver>-<platform>`） | Windows `x64` / `arm64`（`.zip`）、macOS `universal`（`arm64 + x86_64`）、Linux `x86_64` / `aarch64`（glibc 动/静态 & `musl` 静态 `.tar.gz`）—— 头文件、库文件、CMake、pkg-config | 标准版 & `-cubism-host` |
 | **Android NDK**（`p2lrt-android-v<ver>`） | `arm64-v8a`、`armeabi-v7a`、`x86_64`（`libp2l_runtime.so` + `p2l_runtime.h`） | 标准版 & `-cubism-host` |
-| **iOS**（`p2lrt-ios-v<ver>`） | `P2lRuntime.xcframework`（`aarch64-apple-ios` 真机 + `aarch64-apple-ios-sim` 模拟器） | 标准版 & `-cubism-host` |
+| **iOS**（`p2lrt-ios-v<ver>`） | `P2lRuntime.xcframework`（`aarch64-apple-ios` 真机 + `arm64`/`x86_64` 通用模拟器） | 标准版 & `-cubism-host` |
 | **Web / WASM**（`p2lrt-web-v<ver>.tar.gz`） | `p2l_runtime.wasm`、`p2l_runtime_cubism_host.wasm`、`p2l.js`、`index.d.ts`、`package.json` | 同时包含两份 WASM |
-| **Godot 4.3+ 插件**（`p2lrt-godot-v<ver>`） | Windows `x64`/`arm64`、Linux `x86_64`/`arm64`、macOS `universal` 的 GDExtension 二进制 | 标准版 & `-cubism-host` |
+| **Godot 4.3+ 插件**（`p2lrt-godot-v<ver>`） | Windows `x64`/`arm64`、Linux `x86_64`/`arm64`、macOS `universal` 及 Android `arm64-v8a`/`armeabi-v7a`/`x86_64` 的 GDExtension 二进制 | 标准版 & `-cubism-host` |
 | **Unity UPM**（`com.psd2live.runtime-<ver>.tgz` 与 `#upm`） | C# 绑定 + Windows、Linux、macOS、Android、iOS 全平台原生插件 | 标准版 & `-cubism-host` |
 
 ## 快速开始

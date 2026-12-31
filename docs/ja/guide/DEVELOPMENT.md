@@ -17,7 +17,7 @@
 - **Gradle**：リポジトリ同梱の Wrapper を使用します。Windows は `.\gradlew.bat`、Linux / macOS は `./gradlew` を実行してください（以下 `./gradlew` に統一）。
 - **任意コンポーネント**：
   - **`.moc3` 比較プレビューと Host 層**：アプリ本体の Gradle ビルドは既定で Host 層を有効化します（導入手順は [外部ランタイムと Host 設定](EXTERNAL_SDK_SETUP.md)）。`runtime/` 単体の `cargo build` は既定で Host 層を含みません。
-  - **Rust ランタイム（`runtime/`）**：要件を満たす `cargo` がインストールされていれば自動ビルドされます。Linux で `cargo` がない場合は既定で CI ビルド済みバイナリをダウンロードし SHA-256 検証します（`-Ppsd2live.prebuiltRuntime=false` で無効化）。オフラインや未検出時は組み込み評価器にフォールバックします。`runtime/` の開発反復時は `-Ppsd2live.fastRuntime=true` で LTO を切って高速ビルドできます（配布用パッケージには使用しないでください）。
+  - **Rust ランタイム（`runtime/`）**：要件を満たす `cargo` がインストールされていれば自動ビルドされます。Windows / Linux / macOS で `cargo` がない場合は既定で CI ビルド済みバイナリ（`runtime-prebuilt`）をダウンロードし SHA-256 検証します（`-Ppsd2live.prebuiltRuntime=false` で無効化）。オフラインや未検出時は組み込み評価器にフォールバックします。`runtime/` の開発反復時は `-Ppsd2live.fastRuntime=true` で LTO を切って高速ビルドできます（配布用パッケージには使用しないでください）。
 
 ---
 

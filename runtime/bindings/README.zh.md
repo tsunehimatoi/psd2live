@@ -5,7 +5,7 @@
 
 `p2l-runtime` 是 [PSD2Live](https://github.com/tsunehimatoi/psd2live) 生态（`p2l-desktop`、`p2l-cli` / `p2l-mcp`、`p2l-runtime` 及独立轻量预览器 [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)）的 MIT 许可播放核心，通过 `include/p2l_runtime.h` 暴露单一向后兼容的 **C ABI 1.8**。下文路径与命令均以 `runtime/` 目录（或 `p2l-runtime` 仓库根目录）为基准。
 
-运行 `cargo build --release` 可构建动态库（`p2l_runtime.dll` / `libp2l_runtime.so` / `libp2l_runtime.dylib`）与静态库。启动时校验 `P2L_ABI_COMPATIBLE(p2l_abi_version())` 后，可按需选择两种接入方式：
+**集成无需安装 Rust 工具链**：直接前往 [`tsunehimatoi/p2l-runtime` Releases](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) 下载开箱即用的预编译 SDK（覆盖 Windows `x64`/`arm64`、macOS `universal2`、Linux `x86_64`/`aarch64` glibc 与静态 `musl`、Android NDK、iOS `P2lRuntime.xcframework`、Web/WASM、Godot 4 桌面+Android 与 Unity UPM，均提供纯 `.p2lrt` 与 `-cubism-host` 双变体）。仅在自定义特性或编译期静态链接本地 SDK 时才需执行 `cargo build --release` 从源码构建。启动时校验 `P2L_ABI_COMPATIBLE(p2l_abi_version())` 后，可按需选择两种接入方式：
 - 直接调用内置硬件加速 GPU 后端（`p2l_gpu_*`：**Direct3D 12**、**Direct3D 11**、macOS & iOS **Metal**、**OpenGL 3.3 Core / OpenGL ES 3.0**、**Vulkan 1.1+**）或内置软件光栅渲染器（`p2l_render`）；
 - 按 `include/p2l_runtime.h` 顶部定义的合成规则，将求值后的网格数据交由自有引擎绘制。
 

@@ -78,8 +78,8 @@
 - **렌더링 경로**: 내장 멀티 플랫폼 네이티브 GPU 백엔드(`p2l_gpu_*`: Direct3D 12, Direct3D 11, macOS/iOS Metal, OpenGL 3.3 Core / OpenGL ES 3.0, Vulkan 1.1+ 및 참조 소프트웨어 GPU)로 직접 그리거나, 호스트가 평가된 기하·속성을 읽어 `p2l_runtime.h` 상단에 정의된 프리멀티플라이드 부동소수점 합성 규칙대로 렌더링하는 두 경로를 모두 지원합니다(`:format-compile`의 `SoftwareRasterizer`와 일치하며 18종 색상 혼합 모드, Porter-Duff 알파 모드, 텍스처 알파 기반 정·역 마스크 및 중첩 격리 그룹 지원).
 - **CPU 소프트웨어 렌더링(`p2l_render`)**: 가장 최근 평가 결과를 RGBA8 버퍼로 래스터화합니다. 비-인터레이스 PNG 디코더를 내장하며, KTX2 및 외부 텍스처 페이지는 `p2l_render_texture`로 제공합니다. 자체 GPU 렌더러가 없는 호스트나 썸네일/검증 용도에 적합합니다.
 - **사전 빌드 배포판**:
-  - **독립 MIT 릴리스([`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest))**: 매 릴리스마다 순수 `.p2lrt` 표준판과 `-cubism-host` 변형을 함께 제공하며, 데스크톱 C/C++ SDK(Windows x64/arm64, macOS universal2, Linux x86_64/aarch64), Android NDK(`arm64-v8a`, `armeabi-v7a`, `x86_64`), iOS `P2lRuntime.xcframework`(기기 + 시뮬레이터), Web/WASM, Godot 4.3+ 애드온, Unity UPM(데스크톱 + Android + iOS)을 포함합니다.
-  - **PSD2Live 번들 및 소스 캐시**: PSD2Live 데스크톱 및 6개 플랫폼 헤드리스 포터블 패키지는 네이티브 `p2l_runtime`(`cubism-host` 포함)을 내장합니다. 메인 저장소의 롤링 프리릴리스 `runtime-prebuilt`는 `cargo`가 없는 Linux 소스 빌드를 위해 Linux x86_64/aarch64 공유 라이브러리를 제공합니다.
+  - **독립 MIT 릴리스([`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest))**: 매 릴리스마다 순수 `.p2lrt` 표준판과 `-cubism-host` 변형을 함께 제공하며, 데스크톱 C/C++ SDK(Windows x64/arm64, macOS universal2, Linux x86_64/aarch64 glibc 및 정적 `musl`), Android NDK(`arm64-v8a`, `armeabi-v7a`, `x86_64`), iOS `P2lRuntime.xcframework`(`arm64` 기기 + `arm64`/`x86_64` 유니버설 시뮬레이터), Web/WASM, Godot 4.3+ 애드온(데스크톱 + Android), Unity UPM(데스크톱 + Android + iOS)을 포함합니다.
+  - **PSD2Live 번들 및 소스 캐시**: PSD2Live 데스크톱 및 6개 플랫폼 헤드리스 포터블 패키지는 네이티브 `p2l_runtime`(`cubism-host` 포함)을 내장합니다. 메인 저장소의 롤링 프리릴리스 `runtime-prebuilt`는 `cargo`가 없는 소스 빌드를 위해 Windows / Linux / macOS(`x86_64`·`aarch64`) 6개 타깃 공유 라이브러리를 제공합니다.
 - **언어 및 플랫폼 바인딩**(자세한 내용은 [`runtime/bindings/README.md`](../../../runtime/bindings/README.md) 참조):
   - **C/C++**: 헤더 파일 및 `runtime/examples/c/render_example.c`
   - **.NET / Unity**: `bindings/csharp/P2lNative.cs`(201개 전체 P/Invoke 선언 자동 생성), `P2l.cs` 및 소프트웨어 렌더링 컴포넌트 `bindings/unity/P2LCharacter.cs`

@@ -11,7 +11,7 @@ PSD2Live 桌面端发行包与导出的 Web 运行时（`p2l_runtime.wasm`）**�
 | --- | --- | --- |
 | 在 PSD2Live 桌面端启用 1:1 Cubism 比对预览 | **无需编译** | [1. 桌面编辑器一键安装](#1-桌面编辑器一键安装无需编译) |
 | 在网页中同时兼容渲染 `.p2lrt` 和 `.moc3` / `.zip` | **无需编译** | [2. Web 网页端兼容接入](#2-web-网页端兼容接入无需编译) |
-| 在自研原生程序（C / C++ / Rust 等）中集成 `p2lrt` | 需要编译 | [3. 原生开发者手动编译 `p2lrt`](#3-原生开发者手动编译-p2lrt按需开启-host-层) |
+| 在自研原生程序（C / C++ / C# / Godot / Unity / 移动端等）中集成 `p2lrt` | **无需编译**（优先用预编译包） | [3. 原生集成：下载预编译包或按需编译](#3-原生集成下载预编译包或按需编译) |
 
 ---
 
@@ -80,9 +80,21 @@ PSD2Live 导出 **Web** 目标时会自动生成 `p2l.js` 和预编译的 `p2l_r
 
 ---
 
-## 3. 原生开发者手动编译 `p2lrt`（按需开启 Host 层）
+## 3. 原生集成：下载预编译包或按需编译
 
-直接对 `runtime/` 执行 `cargo build` 时，**默认不编译 `.moc3` Host 层**（`p2l_cubism_host_enabled() == false`，纯 `.p2lrt` 运行时）。如需让现有的 `p2l_model_load` / `p2l_rig_load` / `p2l_model_load_file` / `p2l_rig_load_file` 调用无需修改即可同时识别 `.p2lrt` 与 `.moc3` / `.model3.json` / `.zip`，在编译时显式启用对应 feature：
+### 优先方式：直接下载预编译包（无需安装 Rust / NDK / Xcode）
+
+独立 MIT 仓库 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) 的每次发布都通过 GitHub Actions 预先编译好全平台产物（均同时提供纯 `.p2lrt` 标准版与内置动态加载 Host 层的 `-cubism-host` 变体，不含任何 Cubism SDK 文件）：
+
+- **C/C++ 桌面 SDK**：Windows `x64`/`arm64`、macOS `universal2`、Linux `x86_64`/`aarch64`（glibc 与 `musl` 静态库）
+- **移动端**：Android NDK（`arm64-v8a` / `armeabi-v7a` / `x86_64`）、iOS `P2lRuntime.xcframework`（`arm64` 真机 + `arm64`/`x86_64` 通用模拟器）
+- **引擎与 Web**：Godot 4.3+ 插件（桌面 + Android）、Unity UPM（桌面 + Android + iOS）、Web/WASM
+
+如需支持 `.moc3`，直接下载 `-cubism-host` 变体并在运行期通过 `p2l_set_cubism_core(...)`、`CUBISM_CORE_LIBRARY` 或 `CUBISM_SDK_ROOT` 指向你自行获取的官方 `Live2DCubismCore` 即可，无需自行编译。
+
+### 可选方式：从源码编译（仅自定义裁切或编译期静态链接时需要）
+
+直接对 `runtime/` 执行 `cargo build` 时，**默认不编译 `.moc3` Host 层**（`p2l_cubism_host_enabled() == false`，纯 `.p2lrt` 运行时）。如需自定义编译或在编译期静态链接本地 SDK，显式启用对应 feature：
 
 ```bash
 # 默认：不含 Host 层，仅支持 .p2lrt（MIT）

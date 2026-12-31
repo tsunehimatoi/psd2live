@@ -78,8 +78,8 @@
 - **渲染方式**：运行时支持两种渲染路径——调用内置跨平台原生 GPU 后端（`p2l_gpu_*`：Direct3D 12、Direct3D 11、macOS/iOS Metal、OpenGL 3.3 Core / OpenGL ES 3.0、Vulkan 1.1+ 及软件 GPU 参考后端），或由宿主提取求值几何并按 `p2l_runtime.h` 开头定义的预乘浮点合成规则自行绘制（与 `:format-compile` 的 `SoftwareRasterizer` 一致，覆盖全部 18 种颜色混合模式、Porter-Duff 透明度模式、按纹理 alpha 的正反相遮罩与嵌套隔离组）。
 - **CPU 软件渲染（`p2l_render`）**：将最近一次求值光栅化到 RGBA8 缓冲，内置非隔行 PNG 解码，KTX2 与外部贴图页经 `p2l_render_texture` 提供，适合无自带 GPU 渲染器的宿主或缩略图/校验场景。
 - **预编译分发**：
-  - **独立 MIT 发行包（[`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)）**：每次版本均同时提供标准纯 `.p2lrt` 与 `-cubism-host` 两种变体，覆盖 C/C++ 桌面 SDK（Windows x64/arm64、macOS universal2、Linux x86_64/aarch64）、Android NDK（`arm64-v8a`、`armeabi-v7a`、`x86_64`）、iOS `P2lRuntime.xcframework`（真机 + 模拟器）、Web/WASM、Godot 4.3+ 插件与 Unity UPM（桌面 + Android + iOS）。
-  - **PSD2Live 内置与源码缓存**：PSD2Live 桌面版与 6 平台无头便携包直接捆绑原生 `p2l_runtime`（默认含 `cubism-host`）；主仓库滚动预发布标签 `runtime-prebuilt` 另提供 Linux x86_64/aarch64 动态库供无 Rust 工具链的 Linux 源码构建自动下载。
+  - **独立 MIT 发行包（[`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)）**：每次版本均同时提供标准纯 `.p2lrt` 与 `-cubism-host` 两种变体，覆盖 C/C++ 桌面 SDK（Windows x64/arm64、macOS universal2、Linux x86_64/aarch64 glibc 与 `musl` 静态库）、Android NDK（`arm64-v8a`、`armeabi-v7a`、`x86_64`）、iOS `P2lRuntime.xcframework`（`arm64` 真机 + `arm64`/`x86_64` 通用模拟器）、Web/WASM、Godot 4.3+ 插件（桌面 + Android）与 Unity UPM（桌面 + Android + iOS）。
+  - **PSD2Live 内置与源码缓存**：PSD2Live 桌面版与 6 平台无头便携包直接捆绑原生 `p2l_runtime`（默认含 `cubism-host`）；主仓库滚动预发布标签 `runtime-prebuilt` 另提供 Windows / Linux / macOS（`x86_64` 与 `aarch64`）全 6 平台动态库供无 Rust 工具链的源码构建自动下载。
 - **语言与平台绑定**（详见 [`runtime/bindings/README.md`](../../../runtime/bindings/README.md)）：
   - **C/C++**：头文件与 `runtime/examples/c/render_example.c`；
   - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（自动生成全部 201 个 P/Invoke 声明）、`P2l.cs` 与软件渲染组件 `bindings/unity/P2LCharacter.cs`；

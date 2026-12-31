@@ -14,8 +14,8 @@
 | **CI** | `.github/workflows/ci.yml` | 일반 `push` / `pull_request`에서는 4개 플랫폼 매트릭스(Windows x64, Xvfb OpenGL 및 Vulkan Lavapipe를 포함한 Linux x64 / ARM64, Metal API Validation과 렌더링·계약 검증을 수행하는 macOS ARM64), `pluginBuildTest`, MIT `p2l-runtime` 배포 감사를 실행합니다(순수 문서 변경과 `chore(release)` / `chore(sync)` 커밋은 자동 건너뜀). 주간 예약 실행 또는 수동 `workflow_dispatch`(`full_matrix: true`)에서는 Windows ARM64, macOS ARM64/Intel DMG 패키징 및 런처/워커 스모크 검사를 포함한 전체 6개 플랫폼 매트릭스로 확장됩니다. |
 | **Docs Check** | `.github/workflows/docs-check.yml` | 문서 및 README 변경 시 중/영/일/한 4개 언어 문서 편제 일치성과 로컬 상대 링크 무결성을 검증합니다(`.github/scripts/check_docs.py`). |
 | **Release** | `.github/workflows/release.yml` | 수동 `workflow_dispatch` 또는 `v*` 태그 푸시 시 Windows, Linux, macOS용 데스크톱 배포판, 헤드리스 포터블 패키지, 크로스 플랫폼 헤드리스 Fat JAR을 빌드하여 GitHub Release와 `SHA256SUMS.txt`를 게시합니다. |
-| **Runtime Prebuilt** | `.github/workflows/runtime-prebuilt.yml` | Rust 툴체인이 없는 소스 빌드를 위해 Linux x86_64 / aarch64 `p2l_runtime` 사전 빌드 동적 라이브러리를 소스 해시 검증용으로 게시합니다. |
-| **Sync runtime distribution** | `.github/workflows/runtime-sync.yml` | `runtime-v*` 태그 푸시 또는 수동 실행 시 `runtime/`, `p2l.js` 및 다중 언어 바인딩을 감사·패키징하여 독립 MIT 저장소 `p2l-runtime`에 동기화 배포하며, 순수 `.p2lrt` 및 `-cubism-host` 두 변형으로 데스크톱 C/C++ SDK(Windows x64/arm64, macOS universal2, Linux x86_64/aarch64), Android NDK, iOS XCFramework, Web/WASM, Godot 4, Unity UPM 사전 빌드 패키지를 게시합니다. |
+| **Runtime Prebuilt** | `.github/workflows/runtime-prebuilt.yml` | Rust 툴체인이 없는 소스 빌드를 위해 Windows / Linux / macOS(`x86_64`·`aarch64`) 6개 타깃 `p2l_runtime` 사전 빌드 동적 라이브러리를 소스 해시 검증용으로 게시합니다. |
+| **Sync runtime distribution** | `.github/workflows/runtime-sync.yml` | `runtime-v*` 태그 푸시 또는 수동 실행 시 `runtime/`, `p2l.js` 및 다중 언어 바인딩을 감사·패키징하여 독립 MIT 저장소 `p2l-runtime`에 동기화 배포하며, 순수 `.p2lrt` 및 `-cubism-host` 두 변형으로 데스크톱 C/C++ SDK(Windows x64/arm64, macOS universal2, Linux glibc 및 정적 `musl` x86_64/aarch64), Android NDK, iOS 유니버설 XCFramework, Web/WASM, Godot 4(데스크톱 + Android), Unity UPM 사전 빌드 패키지를 게시합니다. |
 
 ## 버전 배포하기
 

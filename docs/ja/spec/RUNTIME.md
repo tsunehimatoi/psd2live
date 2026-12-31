@@ -78,8 +78,8 @@
 - **描画方式**：内蔵のマルチプラットフォームネイティブ GPU バックエンド（`p2l_gpu_*`：Direct3D 12、Direct3D 11、macOS/iOS Metal、OpenGL 3.3 Core / OpenGL ES 3.0、Vulkan 1.1+、およびリファレンスソフトウェア GPU バックエンド）で直接描画するか、ホスト側で評価済みジオメトリを取得し `p2l_runtime.h` 冒頭のプリマルチプライ浮動小数点合成規則に従って描画する 2 経路に対応します（`:format-compile` の `SoftwareRasterizer` と一致し、全 18 種の色ブレンドモード、Porter-Duff アルファモード、テクスチャアルファによる正反マスク、入れ子隔離グループを網羅）。
 - **CPU ソフトウェアレンダリング（`p2l_render`）**：直近の評価結果を RGBA8 バッファへラスタライズします。非インターレース PNG デコードを内蔵し、KTX2 や外部テクスチャページは `p2l_render_texture` で供給します。独自 GPU レンダラを持たないホストやサムネイル・検証用途に適します。
 - **ビルド済み配布物**：
-  - **独立 MIT リリース（[`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)）**：各バージョンで標準純 `.p2lrt` 版と `-cubism-host` 版の双方を提供し、デスクトップ C/C++ SDK（Windows x64/arm64、macOS universal2、Linux x86_64/aarch64）、Android NDK（`arm64-v8a`、`armeabi-v7a`、`x86_64`）、iOS `P2lRuntime.xcframework`（実機＋シミュレータ）、Web/WASM、Godot 4.3+ アドオン、Unity UPM（デスクトップ＋Android＋iOS）を網羅します。
-  - **PSD2Live 同梱およびソースキャッシュ**：PSD2Live のデスクトップ版と 6 プラットフォーム向けヘッドレスポータブル版はネイティブ `p2l_runtime`（`cubism-host` 込み）を同梱します。メインリポジトリのローリングプレリリース `runtime-prebuilt` では、`cargo` 未導入の Linux ソースビルド向けに Linux x86_64/aarch64 共有ライブラリを自動取得用に公開しています。
+  - **独立 MIT リリース（[`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)）**：各バージョンで標準純 `.p2lrt` 版と `-cubism-host` 版の双方を提供し、デスクトップ C/C++ SDK（Windows x64/arm64、macOS universal2、Linux x86_64/aarch64 glibc・静的 `musl`）、Android NDK（`arm64-v8a`、`armeabi-v7a`、`x86_64`）、iOS `P2lRuntime.xcframework`（`arm64` 実機＋`arm64`/`x86_64` ユニバーサルシミュレータ）、Web/WASM、Godot 4.3+ アドオン（デスクトップ＋Android）、Unity UPM（デスクトップ＋Android＋iOS）を網羅します。
+  - **PSD2Live 同梱およびソースキャッシュ**：PSD2Live のデスクトップ版と 6 プラットフォーム向けヘッドレスポータブル版はネイティブ `p2l_runtime`（`cubism-host` 込み）を同梱します。メインリポジトリのローリングプレリリース `runtime-prebuilt` では、`cargo` 未導入のソースビルド向けに Windows / Linux / macOS（`x86_64`・`aarch64`）全 6 ターゲットの共有ライブラリを自動取得用に公開しています。
 - **言語・プラットフォームバインディング**（詳細は [`runtime/bindings/README.md`](../../../runtime/bindings/README.md) 参照）：
   - **C/C++**：ヘッダと `runtime/examples/c/render_example.c`。
   - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（全 201 個の P/Invoke 宣言を自動生成）、`P2l.cs`、ソフトウェア描画コンポーネント `bindings/unity/P2LCharacter.cs`。

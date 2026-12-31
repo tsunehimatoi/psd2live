@@ -11,7 +11,7 @@ PSD2Live 데스크톱 배포 패키지와 내보내기된 Web 런타임(`p2l_run
 | --- | --- | --- |
 | PSD2Live 데스크톱 앱에서 1:1 Cubism 비교 미리보기 사용 | **빌드 불필요** | [1. 데스크톱 편집기 원클릭 설치](#1-데스크톱-편집기-원클릭-설치빌드-불필요) |
 | 웹에서 하나의 플레이어로 `.p2lrt`와 `.moc3` / `.zip`을 함께 렌더링 | **빌드 불필요** | [2. Web 웹페이지 호환 연동](#2-web-웹페이지-호환-연동빌드-불필요) |
-| 자체 네이티브 앱(C / C++ / Rust 등)에 `p2lrt` 직접 컴파일 연동 | 빌드 필요 | [3. 네이티브 개발자용 `p2lrt` 수동 빌드](#3-네이티브-개발자용-p2lrt-수동-빌드host-계층-선택-활성화) |
+| 자체 네이티브 앱(C / C++ / C# / Godot / Unity / 모바일 등)에 `p2lrt` 연동 | **빌드 불필요**(사전 빌드 SDK) | [3. 네이티브 연동: 사전 빌드 SDK 또는 선택적 소스 빌드](#3-네이티브-연동-사전-빌드-sdk-또는-선택적-소스-빌드) |
 
 ---
 
@@ -80,9 +80,21 @@ PSD2Live에서 **Web** 대상으로 내보내면 `p2l.js`와 사전 컴파일된
 
 ---
 
-## 3. 네이티브 개발자용 `p2lrt` 수동 빌드(Host 계층 선택 활성화)
+## 3. 네이티브 연동: 사전 빌드 SDK 또는 선택적 소스 빌드
 
-`runtime/`에서 직접 `cargo build`를 실행할 때는 **기본적으로 `.moc3` Host 계층을 컴파일하지 않습니다**(`p2l_cubism_host_enabled() == false`, 순수 `.p2lrt` 런타임). 기존 `p2l_model_load` / `p2l_rig_load` / `p2l_model_load_file` / `p2l_rig_load_file` 코드를 수정하지 않고 `.p2lrt`와 `.moc3` / `.model3.json` / `.zip`을 함께 로드하려면 해당 feature를 명시적으로 켭니다:
+### 권장: 사전 빌드 패키지 바로 사용(Rust / NDK / Xcode 불필요)
+
+독립 MIT 저장소 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)의 매 릴리스에서는 순수 `.p2lrt` 표준판과 동적 로드 Host 계층이 포함된 `-cubism-host` 변형(Cubism SDK 바이너리 미포함)을 모두 GitHub Actions로 미리 빌드해 제공합니다:
+
+- **C/C++ 데스크톱 SDK**: Windows `x64`/`arm64`, macOS `universal2`, Linux `x86_64`/`aarch64`(glibc 및 정적 `musl`)
+- **모바일**: Android NDK(`arm64-v8a` / `armeabi-v7a` / `x86_64`), iOS `P2lRuntime.xcframework`(`arm64` 기기 + `arm64`/`x86_64` 유니버설 시뮬레이터)
+- **엔진 및 Web**: Godot 4.3+ 애드온(데스크톱 + Android), Unity UPM(데스크톱 + Android + iOS), Web/WASM
+
+`.moc3`까지 지원하려면 `-cubism-host` 패키지를 다운로드한 뒤 실행 시 `p2l_set_cubism_core(...)`, `CUBISM_CORE_LIBRARY` 또는 `CUBISM_SDK_ROOT`로 직접 확보한 공식 `Live2DCubismCore`를 지정하면 별도 컴파일 없이 바로 사용할 수 있습니다.
+
+### 선택: 소스에서 직접 빌드(커스텀 구성 또는 컴파일 시 정적 링크용)
+
+`runtime/`에서 직접 `cargo build`를 실행할 때는 **기본적으로 `.moc3` Host 계층을 컴파일하지 않습니다**(`p2l_cubism_host_enabled() == false`, 순수 `.p2lrt` 런타임). 커스텀 빌드나 컴파일 시 정적 링크가 필요한 경우 해당 feature를 명시적으로 켭니다:
 
 ```bash
 # 기본값: Host 계층 미포함 (.p2lrt 전용, MIT)

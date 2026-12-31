@@ -17,7 +17,7 @@ This page is for running from source, using the CLI, or contributing code. Relea
 - **Gradle**: Use the bundled wrapper—`.\gradlew.bat` on Windows, `./gradlew` on Linux/macOS (written `./gradlew` below).
 - **Optional Components**:
   - **`.moc3` Comparison & Host Layer**: Desktop Gradle builds enable the clean-room Host layer by default (see [External Runtime & Host Setup](EXTERNAL_SDK_SETUP.md)); standalone `cargo build` of `runtime/` omits it by default.
-  - **Rust Runtime (`runtime/`)**: Built automatically when a compatible `cargo` is installed. On Linux without `cargo`, Gradle downloads a SHA-256-verified prebuilt library from CI (disable with `-Ppsd2live.prebuiltRuntime=false`), falling back to the built-in evaluator if offline or unavailable. When iterating on `runtime/`, pass `-Ppsd2live.fastRuntime=true` to skip LTO for faster builds (do not use for packaging).
+  - **Rust Runtime (`runtime/`)**: Built automatically when a compatible `cargo` is installed. Without `cargo` on Windows, Linux, or macOS, Gradle downloads a SHA-256-verified prebuilt library from CI (`runtime-prebuilt`; disable with `-Ppsd2live.prebuiltRuntime=false`), falling back to the built-in evaluator if offline or unavailable. When iterating on `runtime/`, pass `-Ppsd2live.fastRuntime=true` to skip LTO for faster builds (do not use for packaging).
 
 ---
 

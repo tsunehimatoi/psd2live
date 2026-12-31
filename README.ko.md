@@ -342,7 +342,7 @@ p2l-mcp stdio                                  # 네이티브 Stdio MCP 서비�
 
 ## 소스에서 빌드
 
-JDK 25와 저장소에 포함된 Gradle Wrapper가 필요합니다. 로컬에 Rust 툴체인이 설치되어 있으면 `p2l-runtime` 네이티브 라이브러리를 자동 컴파일하며, Linux에서 `cargo`가 없을 때는 `runtime-prebuilt`에서 SHA-256 검증된 사전 빌드 라이브러리를 자동 다운로드하고, 사용할 수 없으면 내장 JVM 평가기로 폴백합니다.
+JDK 25와 저장소에 포함된 Gradle Wrapper가 필요합니다. 로컬에 Rust 툴체인이 설치되어 있으면 `p2l-runtime` 네이티브 라이브러리를 자동 컴파일하며, Windows / Linux / macOS에서 `cargo`가 없을 때는 `runtime-prebuilt`에서 SHA-256 검증된 사전 빌드 라이브러리를 자동 다운로드하고, 사용할 수 없으면 내장 JVM 평가기로 폴백합니다.
 
 ```bash
 # 데스크톱 편집기 실행 (Windows: .\gradlew.bat run 또는 run-gui.bat)

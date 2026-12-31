@@ -342,7 +342,7 @@ Press `F1` for built-in interactive tutorials; see [User Guide](docs/en/guide/US
 
 ## Build from Source
 
-Requires JDK 25 and the repository's Gradle Wrapper; when a Rust toolchain is installed locally, `p2l-runtime` compiles automatically (on Linux without `cargo`, Gradle downloads the matching hash-verified prebuilt library from `runtime-prebuilt` when available, falling back to the built-in JVM evaluator otherwise).
+Requires JDK 25 and the repository's Gradle Wrapper; when a Rust toolchain is installed locally, `p2l-runtime` compiles automatically (without `cargo`, Gradle downloads the matching hash-verified prebuilt library from `runtime-prebuilt` on Windows, Linux, and macOS when available, falling back to the built-in JVM evaluator otherwise).
 
 ```bash
 # Launch desktop editor (Windows: .\gradlew.bat run or run-gui.bat)

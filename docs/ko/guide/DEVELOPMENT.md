@@ -17,7 +17,7 @@
 - **Gradle**: 저장소 내장 Wrapper를 사용합니다. Windows는 `.\gradlew.bat`, Linux / macOS는 `./gradlew`(이하 `./gradlew`로 통일).
 - **선택 구성 요소**:
   - **`.moc3` 비교 미리보기 및 Host 계층**: 데스크톱 Gradle 빌드는 기본적으로 Host 계층을 활성화하며([외부 런타임 및 Host 설정](EXTERNAL_SDK_SETUP.md) 참고), `runtime/` 단독 `cargo build`는 기본적으로 Host 계층을 포함하지 않습니다.
-  - **Rust 런타임(`runtime/`)**: 버전 조건을 만족하는 `cargo`가 설치되어 있으면 자동 빌드됩니다. Linux에 `cargo`가 없으면 기본적으로 CI 사전 빌드를 내려받아 SHA-256을 검증하며(`-Ppsd2live.prebuiltRuntime=false`로 비활성화), 오프라인이거나 찾지 못하면 내장 평가기로 폴백합니다. `runtime/`을 반복 개발할 때는 `-Ppsd2live.fastRuntime=true`로 LTO를 꺼서 컴파일을 빠르게 할 수 있습니다(패키징에는 사용 금지).
+  - **Rust 런타임(`runtime/`)**: 버전 조건을 만족하는 `cargo`가 설치되어 있으면 자동 빌드됩니다. Windows / Linux / macOS에 `cargo`가 없으면 기본적으로 CI 사전 빌드(`runtime-prebuilt`)를 내려받아 SHA-256을 검증하며(`-Ppsd2live.prebuiltRuntime=false`로 비활성화), 오프라인이거나 찾지 못하면 내장 평가기로 폴백합니다. `runtime/`을 반복 개발할 때는 `-Ppsd2live.fastRuntime=true`로 LTO를 꺼서 컴파일을 빠르게 할 수 있습니다(패키징에는 사용 금지).
 
 ---
 

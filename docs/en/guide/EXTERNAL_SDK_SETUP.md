@@ -11,7 +11,7 @@ PSD2Live desktop distributions and exported Web runtimes (`p2l_runtime.wasm`) **
 | --- | --- | --- |
 | Enable 1:1 Cubism comparison preview in the PSD2Live desktop app | **No** | [1. Desktop Editor One-Click Setup](#1-desktop-editor-one-click-setup-no-build-required) |
 | Render both `.p2lrt` and `.moc3` / `.zip` on the Web with one player | **No** | [2. Web Integration](#2-web-integration-no-build-required) |
-| Embed `p2lrt` into your own native app (C / C++ / Rust, etc.) | Yes | [3. Manual `p2lrt` Compilation](#3-manual-p2lrt-compilation-for-native-developers) |
+| Embed `p2lrt` into your own native app (C / C++ / C# / Godot / Unity / Mobile, etc.) | **No** (prebuilt SDKs) | [3. Native Integration: Prebuilt SDKs or Optional Build](#3-native-integration-prebuilt-sdks-or-optional-build) |
 
 ---
 
@@ -80,9 +80,21 @@ Place these files in the same static directory:
 
 ---
 
-## 3. Manual `p2lrt` Compilation for Native Developers
+## 3. Native Integration: Prebuilt SDKs or Optional Build
 
-Running `cargo build` directly on `runtime/` **omits the `.moc3` Host layer by default** (`p2l_cubism_host_enabled() == false`, pure `.p2lrt` runtime). To let existing `p2l_model_load` / `p2l_rig_load` / `p2l_model_load_file` / `p2l_rig_load_file` calls transparently load both `.p2lrt` and `.moc3` / `.model3.json` / `.zip` bundles, opt in with the corresponding Cargo feature:
+### Recommended: Download Prebuilt Packages (No Rust / NDK / Xcode Needed)
+
+Every release in the standalone MIT repository [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) ships CI-precompiled packages in both pure `.p2lrt` and `-cubism-host` (dynamic-loading hooks only; zero Cubism SDK binaries bundled) variants:
+
+- **C/C++ Desktop SDKs**: Windows `x64`/`arm64`, macOS `universal2`, Linux `x86_64`/`aarch64` (glibc and static `musl`)
+- **Mobile**: Android NDK (`arm64-v8a` / `armeabi-v7a` / `x86_64`), iOS `P2lRuntime.xcframework` (`arm64` device + universal `arm64`/`x86_64` simulator)
+- **Engines & Web**: Godot 4.3+ addon (Desktop + Android), Unity UPM (Desktop + Android + iOS), Web/WASM
+
+To also load `.moc3` bundles, simply download the `-cubism-host` variant and point `p2l_set_cubism_core(...)`, `CUBISM_CORE_LIBRARY`, or `CUBISM_SDK_ROOT` to your locally obtained official `Live2DCubismCore` at runtime—no compilation required.
+
+### Optional: Build from Source (Only for Custom Builds or Static SDK Linking)
+
+Running `cargo build` directly on `runtime/` **omits the `.moc3` Host layer by default** (`p2l_cubism_host_enabled() == false`, pure `.p2lrt` runtime). When customizing features or statically linking a local SDK at compile time, opt in with the corresponding Cargo feature:
 
 ```bash
 # Default: no Host layer compiled (.p2lrt only, MIT)

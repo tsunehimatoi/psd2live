@@ -342,7 +342,7 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 
 ## ソースからビルド
 
-JDK 25 とリポジトリ同梱の Gradle Wrapper が必要です。ローカルに Rust ツールチェーンがある環境では `p2l-runtime` ネイティブライブラリが自動ビルドされます（Linux で `cargo` がない場合は `runtime-prebuilt` から SHA-256 検証済みバイナリを自動取得し、利用できない場合は内蔵 JVM 評価器へフォールバックします）。
+JDK 25 とリポジトリ同梱の Gradle Wrapper が必要です。ローカルに Rust ツールチェーンがある環境では `p2l-runtime` ネイティブライブラリが自動ビルドされます（Windows / Linux / macOS で `cargo` がない場合は `runtime-prebuilt` から SHA-256 検証済みバイナリを自動取得し、利用できない場合は内蔵 JVM 評価器へフォールバックします）。
 
 ```bash
 # デスクトップエディター起動（Windows：.\gradlew.bat run または run-gui.bat）

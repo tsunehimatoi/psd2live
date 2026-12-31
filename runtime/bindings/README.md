@@ -5,7 +5,7 @@
 
 `p2l-runtime` is the MIT-licensed playback core of the [PSD2Live](https://github.com/tsunehimatoi/psd2live) ecosystem (`p2l-desktop`, `p2l-cli` / `p2l-mcp`, `p2l-runtime`, and the standalone lightweight viewer [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)). It exposes one backward-compatible **C ABI 1.8** in `include/p2l_runtime.h`. All paths and commands below are relative to the `runtime/` directory (or the `p2l-runtime` repository root).
 
-Build the library with `cargo build --release` (`p2l_runtime.dll` / `libp2l_runtime.so` / `libp2l_runtime.dylib`, plus a static library). Check `P2L_ABI_COMPATIBLE(p2l_abi_version())` at startup, then either:
+**No Rust toolchain required for integration**: download ready-to-use prebuilt SDKs (Windows `x64`/`arm64`, macOS `universal2`, Linux `x86_64`/`aarch64` glibc & static `musl`, Android NDK, iOS `P2lRuntime.xcframework`, Web/WASM, Godot 4 Desktop+Android, and Unity UPM — in both pure `.p2lrt` and `-cubism-host` variants) from [`tsunehimatoi/p2l-runtime` Releases](https://github.com/tsunehimatoi/p2l-runtime/releases/latest). Building from source (`cargo build --release`) is only needed when customizing features or statically linking a local SDK. Check `P2L_ABI_COMPATIBLE(p2l_abi_version())` at startup, then either:
 - Render directly with the built-in hardware-accelerated GPU backends (`p2l_gpu_*`: **Direct3D 12**, **Direct3D 11**, **Metal** on macOS & iOS, **OpenGL 3.3 Core / OpenGL ES 3.0**, **Vulkan 1.1+**) or the built-in software renderer (`p2l_render`), or
 - Draw meshes yourself in any engine following the compositing rules at the top of `include/p2l_runtime.h`.
 

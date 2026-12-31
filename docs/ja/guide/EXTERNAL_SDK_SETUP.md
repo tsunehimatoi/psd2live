@@ -11,7 +11,7 @@ PSD2Live デスクトップ配布パッケージおよび書き出される Web 
 | --- | --- | --- |
 | PSD2Live デスクトップ版で 1:1 Cubism 比較プレビューを使う | **ビルド不要** | [1. デスクトップエディターでのワンクリック導入](#1-デスクトップエディターでのワンクリック導入ビルド不要) |
 | Web ページ上で `.p2lrt` と `.moc3` / `.zip` を共通コードで描画する | **ビルド不要** | [2. Web ページでの互換導入](#2-web-ページでの互換導入ビルド不要) |
-| 自作ネイティブアプリ（C / C++ / Rust 等）に `p2lrt` を組み込む | ビルド必要 | [3. ネイティブ開発者向け `p2lrt` 手動ビルド](#3-ネイティブ開発者向け-p2lrt-手動ビルドhost-層は任意) |
+| 自作ネイティブアプリ（C / C++ / C# / Godot / Unity / モバイル等）に `p2lrt` を組み込む | **ビルド不要**（ビルド済み SDK） | [3. ネイティブ組み込み：ビルド済み SDK または任意ビルド](#3-ネイティブ組み込みビルド済み-sdk-または任意ビルド) |
 
 ---
 
@@ -80,9 +80,21 @@ PSD2Live から **Web** ターゲットを書き出すと、`p2l.js` とビル�
 
 ---
 
-## 3. ネイティブ開発者向け `p2lrt` 手動ビルド（Host 層は任意）
+## 3. ネイティブ組み込み：ビルド済み SDK または任意ビルド
 
-`runtime/` を直接 `cargo build` する場合、**既定では `.moc3` Host 層はコンパイルされません**（`p2l_cubism_host_enabled() == false`、純粋 `.p2lrt` ランタイム）。既存の `p2l_model_load` / `p2l_rig_load` / `p2l_model_load_file` / `p2l_rig_load_file` を変更せずに `.p2lrt` と `.moc3` / `.model3.json` / `.zip` を自動判別して読み込む場合は、必要な feature を明示指定します：
+### 推奨：ビルド済みパッケージを直接利用（Rust / NDK / Xcode 不要）
+
+独立 MIT リポジトリ [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) の各リリースでは、純 `.p2lrt` 標準版と動的ロード用 Host 層入りの `-cubism-host` 版（Cubism SDK バイナリ非同梱）の双方を GitHub Actions で事前ビルドして公開しています：
+
+- **C/C++ デスクトップ SDK**：Windows `x64`/`arm64`、macOS `universal2`、Linux `x86_64`/`aarch64`（glibc および静的 `musl`）
+- **モバイル**：Android NDK（`arm64-v8a` / `armeabi-v7a` / `x86_64`）、iOS `P2lRuntime.xcframework`（`arm64` 実機＋`arm64`/`x86_64` ユニバーサルシミュレータ）
+- **エンジン・Web**：Godot 4.3+ アドオン（デスクトップ＋Android）、Unity UPM（デスクトップ＋Android＋iOS）、Web/WASM
+
+`.moc3` も扱う場合は `-cubism-host` 版を入手し、実行時に `p2l_set_cubism_core(...)`、`CUBISM_CORE_LIBRARY`、または `CUBISM_SDK_ROOT` でユーザー自身の公式 `Live2DCubismCore` を指定するだけでビルド不要です。
+
+### 任意：ソースからビルド（独自構成または静的リンク時のみ）
+
+`runtime/` を直接 `cargo build` する場合、**既定では `.moc3` Host 層はコンパイルされません**（`p2l_cubism_host_enabled() == false`、純粋 `.p2lrt` ランタイム）。独自構成やビルド時の静的リンクが必要な場合は feature を明示指定します：
 
 ```bash
 # 既定：Host 層を含まない純粋 .p2lrt ランタイム（MIT）

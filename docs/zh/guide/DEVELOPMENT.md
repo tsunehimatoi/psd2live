@@ -17,7 +17,7 @@
 - **Gradle**：使用仓库自带 Wrapper，Windows 执行 `.\gradlew.bat`，Linux / macOS 执行 `./gradlew`（下文统一写作 `./gradlew`）。
 - **可选组件**：
   - **`.moc3` 比对预览与 Host 层**：主程序构建默认开启净室 Host 层（本地配置见 [外部运行库与 Host 配置](EXTERNAL_SDK_SETUP.md)）；独立 `cargo build` 编译 `runtime/` 默认不带 Host 层。
-  - **Rust 运行时（`runtime/`）**：本机装有满足版本要求的 `cargo` 时自动构建；Linux 无 `cargo` 时默认从 CI 预构建下载并校验 SHA-256（`-Ppsd2live.prebuiltRuntime=false` 关闭），离线或未找到时回退到内置求值器。迭代 `runtime/` 时可加 `-Ppsd2live.fastRuntime=true` 关闭 LTO 加速编译（勿用于打包）。
+  - **Rust 运行时（`runtime/`）**：本机装有满足版本要求的 `cargo` 时自动构建；Windows / Linux / macOS 无 `cargo` 时默认从 CI 预构建（`runtime-prebuilt`）下载并校验 SHA-256（`-Ppsd2live.prebuiltRuntime=false` 关闭），离线或未找到时回退到内置求值器。迭代 `runtime/` 时可加 `-Ppsd2live.fastRuntime=true` 关闭 LTO 加速编译（勿用于打包）。
 
 ---
 

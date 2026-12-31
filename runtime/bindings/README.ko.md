@@ -5,7 +5,7 @@
 
 `p2l-runtime`은 [PSD2Live](https://github.com/tsunehimatoi/psd2live) 생태계(`p2l-desktop`, `p2l-cli` / `p2l-mcp`, `p2l-runtime` 및 독립 경량 뷰어 [`p2l-player`](https://github.com/tsunehimatoi/p2l-player))의 MIT 라이선스 재생 코어이며, `include/p2l_runtime.h`를 통해 하위 호환 단일 **C ABI 1.8**을 제공합니다. 아래 모든 경로와 명령은 `runtime/` 디렉터리(또는 `p2l-runtime` 저장소 루트) 기준입니다.
 
-`cargo build --release`로 공유 라이브러리(`p2l_runtime.dll` / `libp2l_runtime.so` / `libp2l_runtime.dylib`)와 정적 라이브러리를 빌드합니다. 시작 시 `P2L_ABI_COMPATIBLE(p2l_abi_version())`을 확인한 뒤 다음 중 하나를 선택합니다:
+**연동에 Rust 툴체인이 필요하지 않습니다**: [`tsunehimatoi/p2l-runtime` Releases](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)에서 바로 사용할 수 있는 사전 빌드 SDK(Windows `x64`/`arm64`, macOS `universal2`, Linux `x86_64`/`aarch64` glibc 및 정적 `musl`, Android NDK, iOS `P2lRuntime.xcframework`, Web/WASM, Godot 4 데스크톱+Android, Unity UPM — 순수 `.p2lrt` 및 `-cubism-host` 두 변형 모두 제공)를 다운로드하세요. `cargo build --release` 소스 빌드는 커스텀 구성이나 정적 링크가 필요할 때만 수행하면 됩니다. 시작 시 `P2L_ABI_COMPATIBLE(p2l_abi_version())`을 확인한 뒤 다음 중 하나를 선택합니다:
 - 내장 하드웨어 가속 GPU 백엔드(`p2l_gpu_*`: **Direct3D 12**, **Direct3D 11**, macOS & iOS **Metal**, **OpenGL 3.3 Core / OpenGL ES 3.0**, **Vulkan 1.1+**) 또는 내장 소프트웨어 렌더러(`p2l_render`)로 직접 렌더링하거나,
 - `include/p2l_runtime.h` 상단의 합성 규칙에 따라 평가된 메시 데이터를 자체 엔진에서 직접 그립니다.
 
