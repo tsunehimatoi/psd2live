@@ -28,19 +28,23 @@ import io.github.psd2live.ui.buildPlan
 import io.github.psd2live.ui.toRenderSnapshot
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
+import io.github.psd2live.ui.host.GlfwComposeHost
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.DirectContext
 import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
 import org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MAJOR
 import org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MINOR
 import org.lwjgl.glfw.GLFW.GLFW_FALSE
 import org.lwjgl.glfw.GLFW.GLFW_OPENGL_CORE_PROFILE
+import org.lwjgl.glfw.GLFW.GLFW_OPENGL_FORWARD_COMPAT
 import org.lwjgl.glfw.GLFW.GLFW_OPENGL_PROFILE
+import org.lwjgl.glfw.GLFW.GLFW_TRUE
 import org.lwjgl.glfw.GLFW.GLFW_VISIBLE
 import org.lwjgl.glfw.GLFW.glfwCreateWindow
 import org.lwjgl.glfw.GLFW.glfwDefaultWindowHints
@@ -95,15 +99,19 @@ class GlCanvasRenderGroupTest {
 			assumeTrue(false, "GLFW display unavailable in headless environment")
 		}
 		try {
+			val (glProfile, forwardCompat) = GlfwComposeHost.resolveOpenGlProfileHint()
 			glfwDefaultWindowHints()
 			glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE)
 			glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3)
 			glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3)
-			glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE)
+			glfwWindowHint(GLFW_OPENGL_PROFILE, glProfile)
+			if (forwardCompat) {
+				glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE)
+			}
 			val window = glfwCreateWindow(128, 128, "GlCanvasRenderGroupTest", 0L, 0L)
 			if (window == 0L) {
-				check(!requireGl) { "OpenGL 3.3 Core context unavailable" }
-				assumeTrue(false, "OpenGL 3.3 Core context unavailable in this environment")
+				check(!requireGl) { "OpenGL 3.3 context unavailable" }
+				assumeTrue(false, "OpenGL 3.3 context unavailable in this environment")
 			}
 			try {
 				glfwMakeContextCurrent(window)
@@ -379,7 +387,8 @@ class GlCanvasRenderGroupTest {
 			// Verify zero-readback GpuTarget + Skia DirectContext.makeGL() wrapping of Rust OpenGlBackend resolve FBO
 			// (matching top-left origin orientation with zero vertical flip and zero double-free on teardown).
 			DirectContext.makeGL().use { skia ->
-				val target = GpuTarget(coreProfile = true, nativeDevice = gpu)
+				val (glProfile, _) = GlfwComposeHost.resolveOpenGlProfileHint()
+				val target = GpuTarget(coreProfile = glProfile == GLFW_OPENGL_CORE_PROFILE, nativeDevice = gpu)
 				val skiaShadowRef = renderSkia(shadowed, shadowGeom, shadowVp, shadowW, shadowH)
 				val outBmp = Bitmap().apply { allocPixels(ImageInfo(shadowW, shadowH, ColorType.RGBA_8888, ColorAlphaType.PREMUL)) }
 				try {
@@ -395,7 +404,20 @@ class GlCanvasRenderGroupTest {
 					}
 					skia.resetGLAll()
 					val readSurface = checkNotNull(Surface.makeRenderTarget(skia, false, ImageInfo(shadowW, shadowH, ColorType.RGBA_8888, ColorAlphaType.PREMUL)))
+					var rectProbePx = 0
 					try {
+						readSurface.canvas.clear(0)
+						Paint().apply { color = 0xFFFF0000.toInt() }.use { red ->
+							readSurface.canvas.drawRect(Rect.makeWH(16f, 16f), red)
+						}
+						skia.flush()
+						skia.submit(true)
+						val probe = Bitmap().apply { allocPixels(ImageInfo(4, 4, ColorType.RGBA_8888, ColorAlphaType.PREMUL)) }
+						try {
+							if (readSurface.readPixels(probe, 0, 0)) rectProbePx = probe.getColor(2, 2)
+						} finally {
+							probe.close()
+						}
 						readSurface.canvas.clear(0)
 						readSurface.canvas.drawImageRect(
 							frame.image,
@@ -408,7 +430,13 @@ class GlCanvasRenderGroupTest {
 					} finally {
 						readSurface.close()
 					}
-					assertBitmapsMatch("GpuTarget+Skia OpenGL shadowPortrait", skiaShadowRef, outBmp, maxChannelDelta = 5, maxOutlierFraction = 0.02)
+					assertBitmapsMatch(
+						"GpuTarget+Skia OpenGL shadowPortrait (rectProbe=0x${rectProbePx.toUInt().toString(16)})",
+						skiaShadowRef,
+						outBmp,
+						maxChannelDelta = 5,
+						maxOutlierFraction = 0.02,
+					)
 				} finally {
 					outBmp.close()
 					skiaShadowRef.close()

@@ -154,9 +154,6 @@ jobs:
           PSD2LIVE_NATIVE_REQUIRED: '1'
           PSD2LIVE_REQUIRE_GL_TEST: '1'
           LIBGL_ALWAYS_SOFTWARE: '1'
-          # Mesa 25.2.8 + LLVM 20.1.2 ARM64 llvmpipe JIT miscompiles Skia Ganesh drawImageRect shaders;
-          # softpipe provides an exact OpenGL 3.3 Core software rasterizer without the LLVM JIT bug.
-          GALLIUM_DRIVER: ${{ matrix.os == 'ubuntu-24.04-arm' && 'softpipe' || '' }}
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24 +iglx" \
             ./gradlew :test --rerun --tests 'io.github.psd2live.render.GlCanvasRenderGroupTest' \
