@@ -70,7 +70,9 @@ class RenderP2RegressionTest {
 		val layer = SkiaLayer()
 		val redrawer = dummyRedrawer()
 		attachDummyRedrawer(layer, redrawer)
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+		// Cross-platform OpenGL binding owned by a distinct thread so isCurrent()/makeCurrent()
+		// return false cleanly without invoking Windows-only WGL symbols on Linux/macOS.
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
 		assertTrue(gpu.valid())
 		return Triple(layer, redrawer, gpu)
 	}
@@ -522,7 +524,7 @@ class RenderP2RegressionTest {
 	fun p2_21_multisampledWindowRenderDoesNotCloseSurfacesOffContext() {
 		val prevOptions = GraphicsSettings.current
 		val (_, _, gpu) = newValidOpenGlWindowGpu()
-		assertFalse(gpu.isCurrentContext(), "Test WGL context must not be current on this thread")
+		assertFalse(gpu.isCurrentContext(), "Test OpenGL context must not be current on this thread")
 		val multisampled = MultisampledWindow(gpu)
 		val surface = Surface.makeRasterN32Premul(32, 32)
 		val outSurface = Surface.makeRasterN32Premul(32, 32)
