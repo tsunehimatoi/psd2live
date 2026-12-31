@@ -450,63 +450,8 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 			if (!validMeta) {
 				atlas.invalidate(atlasKey)
 			}
-			val slice = atlas.getOrBake(skia, atlasKey, wPx, hPx) { bgCanvas ->
-				drawStaticTrackBackdrop(
-					canvas = bgCanvas,
-					width = width,
-					height = height,
-					density = density,
-					fontScale = fontScale,
-					valueStart = valueStart,
-					span = span,
-					marks = marks,
-					markHighlighted = markHighlighted,
-					preparedMarks = preparedMarks,
-					hoverKey = hoverKey,
-					insetDpValue = insetDpValue,
-					keyRadiusDpValue = keyRadiusDpValue,
-					thumbRadiusDpValue = thumbRadiusDpValue,
-					fillBg = fillBg,
-					holeBgArgb = holeBgArgb,
-					needAlphaLayer = needAlphaLayer,
-					drawAlpha = drawAlpha,
-					trackColorArgb = trackColorArgb,
-					keyStrokeArgb = keyStrokeArgb,
-					panelBgArgb = panelBgArgb,
-					keyFillArgb = keyFillArgb,
-					accentArgb = accentArgb,
-					accentHaloArgb = accentHaloArgb,
-					relatedKeyArgb = relatedKeyArgb,
-					relatedHaloArgb = relatedHaloArgb,
-					textMutedArgb = textMutedArgb,
-				)
-			}
+			val slice = atlas.peek(atlasKey)
 			if (slice != null) {
-				bgW = wPx
-				bgH = hPx
-				bgFillBg = fillBg
-				bgDensityBits = dBits
-				bgFontScaleBits = fsBits
-				bgStartBits = sBits
-				bgEndBits = eBits
-				bgMarksRef = marks
-				bgMarkHiRef = markHighlighted
-				bgPreparedRef = preparedMarks
-				bgHoverBits = hBits
-				bgInsetBits = inBits
-				bgKeyRBits = krBits
-				bgThumbRBits = trBits
-				bgHoleBgArgb = holeBgArgb
-				bgAlphaBits = aBits
-				bgTrackArgb = trackColorArgb
-				bgKeyStrokeArgb = keyStrokeArgb
-				bgPanelBgArgb = panelBgArgb
-				bgKeyFillArgb = keyFillArgb
-				bgAccentArgb = accentArgb
-				bgAccentHaloArgb = accentHaloArgb
-				bgRelatedKeyArgb = relatedKeyArgb
-				bgRelatedHaloArgb = relatedHaloArgb
-				bgTextMutedArgb = textMutedArgb
 				canvas.drawImageRect(
 					slice.image,
 					slice.srcRect,
@@ -540,6 +485,66 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 					alphaFactor = if (needAlphaLayer) drawAlpha else 1f,
 				)
 				return
+			}
+			// Batch misses onto the mutable page without taking per-widget makeImageSnapshot() COW clones;
+			// WindowGpu flushes dirty shelf atlas pages once at the end of the render turn.
+			val baked = atlas.ensureBaked(skia, atlasKey, wPx, hPx) { bgCanvas ->
+				drawStaticTrackBackdrop(
+					canvas = bgCanvas,
+					width = width,
+					height = height,
+					density = density,
+					fontScale = fontScale,
+					valueStart = valueStart,
+					span = span,
+					marks = marks,
+					markHighlighted = markHighlighted,
+					preparedMarks = preparedMarks,
+					hoverKey = hoverKey,
+					insetDpValue = insetDpValue,
+					keyRadiusDpValue = keyRadiusDpValue,
+					thumbRadiusDpValue = thumbRadiusDpValue,
+					fillBg = fillBg,
+					holeBgArgb = holeBgArgb,
+					needAlphaLayer = needAlphaLayer,
+					drawAlpha = drawAlpha,
+					trackColorArgb = trackColorArgb,
+					keyStrokeArgb = keyStrokeArgb,
+					panelBgArgb = panelBgArgb,
+					keyFillArgb = keyFillArgb,
+					accentArgb = accentArgb,
+					accentHaloArgb = accentHaloArgb,
+					relatedKeyArgb = relatedKeyArgb,
+					relatedHaloArgb = relatedHaloArgb,
+					textMutedArgb = textMutedArgb,
+				)
+			}
+			if (baked) {
+				bgW = wPx
+				bgH = hPx
+				bgFillBg = fillBg
+				bgDensityBits = dBits
+				bgFontScaleBits = fsBits
+				bgStartBits = sBits
+				bgEndBits = eBits
+				bgMarksRef = marks
+				bgMarkHiRef = markHighlighted
+				bgPreparedRef = preparedMarks
+				bgHoverBits = hBits
+				bgInsetBits = inBits
+				bgKeyRBits = krBits
+				bgThumbRBits = trBits
+				bgHoleBgArgb = holeBgArgb
+				bgAlphaBits = aBits
+				bgTrackArgb = trackColorArgb
+				bgKeyStrokeArgb = keyStrokeArgb
+				bgPanelBgArgb = panelBgArgb
+				bgKeyFillArgb = keyFillArgb
+				bgAccentArgb = accentArgb
+				bgAccentHaloArgb = accentHaloArgb
+				bgRelatedKeyArgb = relatedKeyArgb
+				bgRelatedHaloArgb = relatedHaloArgb
+				bgTextMutedArgb = textMutedArgb
 			}
 		}
 
@@ -1084,89 +1089,8 @@ internal class DirectPadSkiaResources : AutoCloseable {
 			if (!validMeta) {
 				atlas.invalidate(atlasKey)
 			}
-			val slice = atlas.getOrBake(skia, atlasKey, wPx, hPx) { bgCanvas ->
-				drawStaticPadBackdrop(
-					canvas = bgCanvas,
-					width = width,
-					height = height,
-					density = density,
-					fontScale = fontScale,
-					hMin = hMin,
-					hMax = hMax,
-					vMin = vMin,
-					vMax = vMax,
-					reverseY = reverseY,
-					xKeyArray = xKeyArray,
-					yKeyArray = yKeyArray,
-					xLabelTexts = xLabelTexts,
-					yLabelTexts = yLabelTexts,
-					xKeyBlendFlags = xKeyBlendFlags,
-					yKeyBlendFlags = yKeyBlendFlags,
-					xKeyMatches = xKeyMatches,
-					yKeyMatches = yKeyMatches,
-					hasHiX = hasHiX,
-					hasHiY = hasHiY,
-					neutralX = neutralX,
-					neutralY = neutralY,
-					hoveredPair = hoveredPair,
-					insetHorizontalDpValue = insetHorizontalDpValue,
-					insetVerticalDpValue = insetVerticalDpValue,
-					keyRadiusDpValue = keyRadiusDpValue,
-					fillBg = fillBg,
-					holeBgArgb = holeBgArgb,
-					needAlphaLayer = needAlphaLayer,
-					drawAlpha = drawAlpha,
-					borderColorArgb = borderColorArgb,
-					gridColorArgb = gridColorArgb,
-					keyStrokeArgb = keyStrokeArgb,
-					panelBgArgb = panelBgArgb,
-					keyFillArgb = keyFillArgb,
-					accentArgb = accentArgb,
-					accentHaloArgb = accentHaloArgb,
-					relatedKeyArgb = relatedKeyArgb,
-					relatedHaloArgb = relatedHaloArgb,
-					textMutedArgb = textMutedArgb,
-				)
-			}
+			val slice = atlas.peek(atlasKey)
 			if (slice != null) {
-				bgW = wPx
-				bgH = hPx
-				bgFillBg = fillBg
-				bgDensityBits = dBits
-				bgFontScaleBits = fsBits
-				bgHMinBits = hMinB
-				bgHMaxBits = hMaxB
-				bgVMinBits = vMinB
-				bgVMaxBits = vMaxB
-				bgReverseY = reverseY
-				bgXKeysRef = xKeyArray
-				bgYKeysRef = yKeyArray
-				bgXLabelsRef = xLabelTexts
-				bgYLabelsRef = yLabelTexts
-				bgXBlendRef = xKeyBlendFlags
-				bgYBlendRef = yKeyBlendFlags
-				bgXMatchRef = xKeyMatches
-				bgYMatchRef = yKeyMatches
-				bgHasHiX = hasHiX
-				bgHasHiY = hasHiY
-				bgNeutralXBits = nxB
-				bgNeutralYBits = nyB
-				bgHoveredPair = hoveredPair
-				bgInsetHBits = inHB
-				bgInsetVBits = inVB
-				bgKeyRBits = krB
-				bgHoleBgArgb = holeBgArgb
-				bgAlphaBits = aBits
-				bgBorderArgb = borderColorArgb
-				bgGridArgb = gridColorArgb
-				bgKeyStrokeArgb = keyStrokeArgb
-				bgPanelBgArgb = panelBgArgb
-				bgKeyFillArgb = keyFillArgb
-				bgAccentArgb = accentArgb
-				bgAccentHaloArgb = accentHaloArgb
-				bgRelatedKeyArgb = relatedKeyArgb
-				bgRelatedHaloArgb = relatedHaloArgb
-				bgTextMutedArgb = textMutedArgb
 				canvas.drawImageRect(
 					slice.image,
 					slice.srcRect,
@@ -1210,6 +1134,92 @@ internal class DirectPadSkiaResources : AutoCloseable {
 					alphaFactor = if (needAlphaLayer) drawAlpha else 1f,
 				)
 				return
+			}
+			// Batch misses onto the mutable page without taking per-widget makeImageSnapshot() COW clones;
+			// WindowGpu flushes dirty shelf atlas pages once at the end of the render turn.
+			val baked = atlas.ensureBaked(skia, atlasKey, wPx, hPx) { bgCanvas ->
+				drawStaticPadBackdrop(
+					canvas = bgCanvas,
+					width = width,
+					height = height,
+					density = density,
+					fontScale = fontScale,
+					hMin = hMin,
+					hMax = hMax,
+					vMin = vMin,
+					vMax = vMax,
+					reverseY = reverseY,
+					xKeyArray = xKeyArray,
+					yKeyArray = yKeyArray,
+					xLabelTexts = xLabelTexts,
+					yLabelTexts = yLabelTexts,
+					xKeyBlendFlags = xKeyBlendFlags,
+					yKeyBlendFlags = yKeyBlendFlags,
+					xKeyMatches = xKeyMatches,
+					yKeyMatches = yKeyMatches,
+					hasHiX = hasHiX,
+					hasHiY = hasHiY,
+					neutralX = neutralX,
+					neutralY = neutralY,
+					hoveredPair = hoveredPair,
+					insetHorizontalDpValue = insetHorizontalDpValue,
+					insetVerticalDpValue = insetVerticalDpValue,
+					keyRadiusDpValue = keyRadiusDpValue,
+					fillBg = fillBg,
+					holeBgArgb = holeBgArgb,
+					needAlphaLayer = needAlphaLayer,
+					drawAlpha = drawAlpha,
+					borderColorArgb = borderColorArgb,
+					gridColorArgb = gridColorArgb,
+					keyStrokeArgb = keyStrokeArgb,
+					panelBgArgb = panelBgArgb,
+					keyFillArgb = keyFillArgb,
+					accentArgb = accentArgb,
+					accentHaloArgb = accentHaloArgb,
+					relatedKeyArgb = relatedKeyArgb,
+					relatedHaloArgb = relatedHaloArgb,
+					textMutedArgb = textMutedArgb,
+				)
+			}
+			if (baked) {
+				bgW = wPx
+				bgH = hPx
+				bgFillBg = fillBg
+				bgDensityBits = dBits
+				bgFontScaleBits = fsBits
+				bgHMinBits = hMinB
+				bgHMaxBits = hMaxB
+				bgVMinBits = vMinB
+				bgVMaxBits = vMaxB
+				bgReverseY = reverseY
+				bgXKeysRef = xKeyArray
+				bgYKeysRef = yKeyArray
+				bgXLabelsRef = xLabelTexts
+				bgYLabelsRef = yLabelTexts
+				bgXBlendRef = xKeyBlendFlags
+				bgYBlendRef = yKeyBlendFlags
+				bgXMatchRef = xKeyMatches
+				bgYMatchRef = yKeyMatches
+				bgHasHiX = hasHiX
+				bgHasHiY = hasHiY
+				bgNeutralXBits = nxB
+				bgNeutralYBits = nyB
+				bgHoveredPair = hoveredPair
+				bgInsetHBits = inHB
+				bgInsetVBits = inVB
+				bgKeyRBits = krB
+				bgHoleBgArgb = holeBgArgb
+				bgAlphaBits = aBits
+				bgBorderArgb = borderColorArgb
+				bgGridArgb = gridColorArgb
+				bgKeyStrokeArgb = keyStrokeArgb
+				bgPanelBgArgb = panelBgArgb
+				bgKeyFillArgb = keyFillArgb
+				bgAccentArgb = accentArgb
+				bgAccentHaloArgb = accentHaloArgb
+				bgRelatedKeyArgb = relatedKeyArgb
+				bgRelatedHaloArgb = relatedHaloArgb
+				bgTextMutedArgb = textMutedArgb
 			}
 		}
 
@@ -1710,60 +1720,8 @@ internal class DirectRingSkiaResources : AutoCloseable {
 			if (!validMeta) {
 				atlas.invalidate(atlasKey)
 			}
-			val slice = atlas.getOrBake(skia, atlasKey, wPx, hPx) { bgCanvas ->
-				drawStaticRingBackdrop(
-					canvas = bgCanvas,
-					width = width,
-					height = height,
-					density = density,
-					fontScale = fontScale,
-					valueStart = valueStart,
-					valueEnd = valueEnd,
-					span = span,
-					marks = marks,
-					markHighlighted = markHighlighted,
-					preparedMarks = preparedMarks,
-					hoverKey = hoverKey,
-					keyRadiusDpValue = keyRadiusDpValue,
-					fillBg = fillBg,
-					holeBgArgb = holeBgArgb,
-					needAlphaLayer = needAlphaLayer,
-					drawAlpha = drawAlpha,
-					trackColorArgb = trackColorArgb,
-					keyStrokeArgb = keyStrokeArgb,
-					panelBgArgb = panelBgArgb,
-					keyFillArgb = keyFillArgb,
-					accentArgb = accentArgb,
-					accentHaloArgb = accentHaloArgb,
-					relatedKeyArgb = relatedKeyArgb,
-					relatedHaloArgb = relatedHaloArgb,
-					textMutedArgb = textMutedArgb,
-				)
-			}
+			val slice = atlas.peek(atlasKey)
 			if (slice != null) {
-				bgW = wPx
-				bgH = hPx
-				bgFillBg = fillBg
-				bgDensityBits = dBits
-				bgFontScaleBits = fsBits
-				bgStartBits = sBits
-				bgEndBits = eBits
-				bgMarksRef = marks
-				bgMarkHiRef = markHighlighted
-				bgPreparedRef = preparedMarks
-				bgHoverBits = hBits
-				bgKeyRBits = krBits
-				bgHoleBgArgb = holeBgArgb
-				bgAlphaBits = aBits
-				bgTrackArgb = trackColorArgb
-				bgKeyStrokeArgb = keyStrokeArgb
-				bgPanelBgArgb = panelBgArgb
-				bgKeyFillArgb = keyFillArgb
-				bgAccentArgb = accentArgb
-				bgAccentHaloArgb = accentHaloArgb
-				bgRelatedKeyArgb = relatedKeyArgb
-				bgRelatedHaloArgb = relatedHaloArgb
-				bgTextMutedArgb = textMutedArgb
 				canvas.drawImageRect(
 					slice.image,
 					slice.srcRect,
@@ -1793,6 +1751,63 @@ internal class DirectRingSkiaResources : AutoCloseable {
 					alphaFactor = if (needAlphaLayer) drawAlpha else 1f,
 				)
 				return
+			}
+			// Batch misses onto the mutable page without taking per-widget makeImageSnapshot() COW clones;
+			// WindowGpu flushes dirty shelf atlas pages once at the end of the render turn.
+			val baked = atlas.ensureBaked(skia, atlasKey, wPx, hPx) { bgCanvas ->
+				drawStaticRingBackdrop(
+					canvas = bgCanvas,
+					width = width,
+					height = height,
+					density = density,
+					fontScale = fontScale,
+					valueStart = valueStart,
+					valueEnd = valueEnd,
+					span = span,
+					marks = marks,
+					markHighlighted = markHighlighted,
+					preparedMarks = preparedMarks,
+					hoverKey = hoverKey,
+					keyRadiusDpValue = keyRadiusDpValue,
+					fillBg = fillBg,
+					holeBgArgb = holeBgArgb,
+					needAlphaLayer = needAlphaLayer,
+					drawAlpha = drawAlpha,
+					trackColorArgb = trackColorArgb,
+					keyStrokeArgb = keyStrokeArgb,
+					panelBgArgb = panelBgArgb,
+					keyFillArgb = keyFillArgb,
+					accentArgb = accentArgb,
+					accentHaloArgb = accentHaloArgb,
+					relatedKeyArgb = relatedKeyArgb,
+					relatedHaloArgb = relatedHaloArgb,
+					textMutedArgb = textMutedArgb,
+				)
+			}
+			if (baked) {
+				bgW = wPx
+				bgH = hPx
+				bgFillBg = fillBg
+				bgDensityBits = dBits
+				bgFontScaleBits = fsBits
+				bgStartBits = sBits
+				bgEndBits = eBits
+				bgMarksRef = marks
+				bgMarkHiRef = markHighlighted
+				bgPreparedRef = preparedMarks
+				bgHoverBits = hBits
+				bgKeyRBits = krBits
+				bgHoleBgArgb = holeBgArgb
+				bgAlphaBits = aBits
+				bgTrackArgb = trackColorArgb
+				bgKeyStrokeArgb = keyStrokeArgb
+				bgPanelBgArgb = panelBgArgb
+				bgKeyFillArgb = keyFillArgb
+				bgAccentArgb = accentArgb
+				bgAccentHaloArgb = accentHaloArgb
+				bgRelatedKeyArgb = relatedKeyArgb
+				bgRelatedHaloArgb = relatedHaloArgb
+				bgTextMutedArgb = textMutedArgb
 			}
 		}
 

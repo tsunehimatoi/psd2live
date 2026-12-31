@@ -337,10 +337,13 @@ object GlfwComposeHost {
 		override fun close() {
 			if (closed) return
 			closed = true
-			openFlag.set(false)
-			runCatching { GLFW.glfwMakeContextCurrent(windowHandle) }
-			runCatching { scene.close() }
-			SkiaGpu.unregisterExternalPrimary(windowGpu)
+			try {
+				runCatching { GLFW.glfwMakeContextCurrent(windowHandle) }
+				runCatching { scene.close() }
+				SkiaGpu.unregisterExternalPrimary(windowGpu)
+			} finally {
+				openFlag.set(false)
+			}
 			runCatching { surface?.close() }
 			runCatching { backendTarget?.close() }
 			surface = null
@@ -400,17 +403,15 @@ object GlfwComposeHost {
 		}
 		UiThreadDispatch.install(dispatcher)
 
-		val hostBridge = object : ExternalWindowHost {
-			override fun isOpen(): Boolean = openFlag.get() && !GLFW.glfwWindowShouldClose(handle)
-			override fun isFocused(): Boolean = focusedFlag.get()
-			override fun contentScale(): Float = cachedScale
-			override fun refreshRateHz(): Int = cachedRefreshHz
-			override fun directContext(): DirectContext? = directContext.takeIf { !it.isClosed }
-			override fun requestRedraw() {
-				redrawFlag.set(true)
-				GLFW.glfwPostEmptyEvent()
-			}
-		}
+		val hostBridge = createExternalHost(
+			openFlag = openFlag,
+			focusedFlag = focusedFlag,
+			redrawFlag = redrawFlag,
+			getScale = { cachedScale },
+			getRefreshHz = { cachedRefreshHz },
+			getDirectContext = { directContext.takeIf { !it.isClosed } },
+			postEmptyEvent = { GLFW.glfwPostEmptyEvent() },
+		)
 
 		val windowGpu = WindowGpu.createForGlfw(handle, ownerThread, hostBridge)
 		SkiaGpu.registerExternalPrimary(windowGpu)
@@ -545,6 +546,28 @@ object GlfwComposeHost {
 		} finally {
 			runCatching { viewModel.close() }
 			session.close()
+		}
+	}
+
+	internal fun createExternalHost(
+		openFlag: AtomicBoolean,
+		focusedFlag: AtomicBoolean,
+		redrawFlag: AtomicBoolean,
+		getScale: () -> Float,
+		getRefreshHz: () -> Int,
+		getDirectContext: () -> DirectContext?,
+		postEmptyEvent: () -> Unit,
+	): ExternalWindowHost = object : ExternalWindowHost {
+		// Remains true while the GLFW window and GL context are still alive, including after glfwWindowShouldClose
+		// triggers loop exit, until Session.close() finishes unregisterExternalPrimary and clears openFlag.
+		override fun isOpen(): Boolean = openFlag.get()
+		override fun isFocused(): Boolean = focusedFlag.get()
+		override fun contentScale(): Float = getScale()
+		override fun refreshRateHz(): Int = getRefreshHz()
+		override fun directContext(): DirectContext? = getDirectContext()
+		override fun requestRedraw() {
+			redrawFlag.set(true)
+			postEmptyEvent()
 		}
 	}
 

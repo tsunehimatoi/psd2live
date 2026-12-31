@@ -30,21 +30,20 @@ internal class NativeP2lrtRenderer(
 	private val filtering = NativeFilteringFollower(mipmaps = true)
 	private var headlessTarget: P2lRuntime.GpuDevice.GpuTarget? = null
 
-	fun setRig(rig: P2lRuntime.Rig, pages: List<BufferedImage>) {
+	fun setRig(rig: P2lRuntime.Rig, pages: List<BufferedImage>) = setPages(pages)
+
+	internal fun setPages(pages: List<BufferedImage>) {
 		val distinct = ArrayList<BufferedImage>(pages.size)
 		for (page in pages) {
 			if (distinct.none { it === page }) distinct += page
 		}
-		for (page in distinct) {
-			if (heldPages.none { it === page }) {
-				registry.acquire(page, mipmaps = true, filtering = filtering.current)
-			}
-		}
-		for (prev in heldPages) {
-			if (distinct.none { it === prev }) {
-				registry.release(prev, defer = false)
-			}
-		}
+		NativeCanvasRenderer.acquireAndReleasePages(
+			registry = registry,
+			prev = heldPages,
+			next = distinct,
+			mipmaps = true,
+			filtering = filtering.current,
+		)
 		heldPages = distinct
 		pageTextureIds = IntArray(pages.size) { index ->
 			registry.lookup(pages[index])

@@ -58,6 +58,7 @@ class SkiaShelfAtlas(
 		val keys = ArrayList<Any>(64)
 		var nextShelfY: Int = 0
 		var snapshot: Image? = null
+		var snapshotVersion: Long = 0L
 		var dirty: Boolean = false
 		var generation: Long = 0L
 
@@ -76,6 +77,7 @@ class SkiaShelfAtlas(
 		val y: Int,
 		val w: Int,
 		val h: Int,
+		val requiredVersion: Long,
 		var slice: SkiaShelfSlice? = null,
 	)
 
@@ -99,6 +101,7 @@ class SkiaShelfAtlas(
 	val hitCount = AtomicLong(0L)
 	val pageAllocationCount = AtomicLong(0L)
 	val evictionCount = AtomicLong(0L)
+	val snapshotCount = AtomicLong(0L)
 
 	/** Begins a render turn at most once per [frameId], preventing multiple callers in one frame from advancing retirement. */
 	fun beginFrame(skia: DirectContext?, frameId: Long) {
@@ -119,11 +122,12 @@ class SkiaShelfAtlas(
 		reclaimRetired(releaseGpuResources = skia != null && !skia.isClosed)
 	}
 
-	/** O(1) lookup of a previously baked and flushed slice; returns null if missing or its page is still dirty. */
+	/** O(1) lookup of a previously baked and flushed slice; returns null if missing or not yet snapshotted. */
 	fun peek(key: Any): SkiaShelfSlice? {
 		if (closed) return null
 		val entry = entries[key] ?: return null
 		entry.page.lastUsedTurn = turnCounter
+		if (entry.page.snapshotVersion < entry.requiredVersion) return null
 		val img = entry.page.snapshot ?: return null
 		if (img.isClosed) return null
 		val cached = entry.slice
@@ -190,7 +194,15 @@ class SkiaShelfAtlas(
 		page.dirty = true
 		page.lastUsedTurn = turnCounter
 		page.keys.add(key)
-		entries[key] = Entry(key = key, page = page, x = x, y = y, w = widthPx, h = heightPx)
+		entries[key] = Entry(
+			key = key,
+			page = page,
+			x = x,
+			y = y,
+			w = widthPx,
+			h = heightPx,
+			requiredVersion = page.snapshotVersion + 1L,
+		)
 		bakeCount.incrementAndGet()
 		return true
 	}
@@ -202,11 +214,16 @@ class SkiaShelfAtlas(
 			val page = pages[i]
 			if (!page.dirty) continue
 			page.dirty = false
-			page.snapshot?.let { old ->
-				retired.addLast(RetiredImage(old, turnCounter + RETIRE_DELAY_TURNS))
+			val nextSnap = runCatching { page.surface.makeImageSnapshot() }.getOrNull()
+			if (nextSnap != null) {
+				page.snapshot?.let { old ->
+					retired.addLast(RetiredImage(old, turnCounter + RETIRE_DELAY_TURNS))
+				}
+				page.snapshot = nextSnap
+				page.snapshotVersion++
+				page.generation = ++generationCounter
+				snapshotCount.incrementAndGet()
 			}
-			page.snapshot = runCatching { page.surface.makeImageSnapshot() }.getOrNull()
-			page.generation = ++generationCounter
 		}
 	}
 
@@ -407,8 +424,13 @@ class SkiaShelfAtlas(
  * always torn down safely while the owning context is current or retained via [DeadContextRetainer].
  */
 object SkiaShelfAtlasRegistry {
+	private class WindowAtlases {
+		val map = HashMap<String, SkiaShelfAtlas>(4)
+		@Volatile var snapshot: Array<SkiaShelfAtlas> = emptyArray()
+	}
+
 	private val lock = Any()
-	private val perWindow = WeakHashMap<WindowGpu, HashMap<String, SkiaShelfAtlas>>()
+	private val perWindow = WeakHashMap<WindowGpu, WindowAtlases>()
 	private val softwareFallback = HashMap<String, SkiaShelfAtlas>()
 
 	fun forWindow(
@@ -423,11 +445,11 @@ object SkiaShelfAtlasRegistry {
 				SkiaShelfAtlas(pageWidth = pageWidth, pageHeight = pageHeight, maxPages = maxPages)
 			}
 		}
-		val map = perWindow.getOrPut(gpu) {
-			val created = HashMap<String, SkiaShelfAtlas>()
+		val bucket = perWindow.getOrPut(gpu) {
+			val created = WindowAtlases()
 			gpu.registerPictureHolder { releaseGpuResources ->
 				val toClose = synchronized(lock) {
-					perWindow.remove(gpu)?.values?.toList().orEmpty()
+					perWindow.remove(gpu)?.map?.values?.toList().orEmpty()
 				}
 				for (atlas in toClose) {
 					runCatching { atlas.close(releaseGpuResources) }
@@ -435,8 +457,27 @@ object SkiaShelfAtlasRegistry {
 			}
 			created
 		}
-		map.getOrPut(namespace) {
-			SkiaShelfAtlas(pageWidth = pageWidth, pageHeight = pageHeight, maxPages = maxPages)
+		val existing = bucket.map[namespace]
+		if (existing != null) return@synchronized existing
+		val created = SkiaShelfAtlas(pageWidth = pageWidth, pageHeight = pageHeight, maxPages = maxPages)
+		bucket.map[namespace] = created
+		bucket.snapshot = bucket.map.values.toTypedArray()
+		created
+	}
+
+	/** Advances render-turn retirement for every atlas on [gpu], even when incremental-dirty panels are idle. */
+	internal fun beginRenderTurn(gpu: WindowGpu, skia: DirectContext?, frameId: Long) {
+		val atlases = synchronized(lock) { perWindow[gpu]?.snapshot } ?: return
+		for (i in atlases.indices) {
+			atlases[i].beginFrame(skia, frameId)
+		}
+	}
+
+	/** Flushes all deferred dirty page snapshots once at the end of a render turn (zero per-widget COW clones). */
+	internal fun flushDirtySnapshots(gpu: WindowGpu) {
+		val atlases = synchronized(lock) { perWindow[gpu]?.snapshot } ?: return
+		for (i in atlases.indices) {
+			atlases[i].flushSnapshots()
 		}
 	}
 

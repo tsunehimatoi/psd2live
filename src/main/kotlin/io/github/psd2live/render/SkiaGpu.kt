@@ -1127,7 +1127,7 @@ class WindowGpu internal constructor(
 		var canvasFrame = false
 		try {
 			val started = System.nanoTime()
-			renderTurnCount.incrementAndGet()
+			val renderTurn = renderTurnCount.incrementAndGet()
 			resumeFrameWaiters(nanoTime)
 			FrameInputBatcher.flushAll()
 			val current = makeCurrent()
@@ -1142,7 +1142,11 @@ class WindowGpu internal constructor(
 				SkiaGpu.endRenderTurn(prevRenderWin)
 			}
 			if (current) directContext()?.let(cacheBudget::apply)
-			val liveSkia = if (current) directContext() else null
+			val liveSkia = if (current) directContext()?.takeIf { !it.isClosed } else null
+			if (liveSkia != null) {
+				SkiaShelfAtlasRegistry.beginRenderTurn(this, liveSkia, renderTurn)
+				GpuThumbnailService.onWindowRenderTurn(this, renderTurn)
+			}
 			val composer = syncCompositorForRuntimeToggle(releaseGpuResources = current && liveSkia != null) {
 				val extDelegate = externalCompositorDelegate ?: return@syncCompositorForRuntimeToggle null
 				val extInvalidations = externalHasInvalidations ?: return@syncCompositorForRuntimeToggle null
@@ -1158,6 +1162,7 @@ class WindowGpu internal constructor(
 				}
 				ok
 			} finally {
+				if (liveSkia != null) SkiaShelfAtlasRegistry.flushDirtySnapshots(this)
 				activeSkiaContext = null
 			}
 			if (composited != _composited.value) {
@@ -1228,7 +1233,7 @@ class WindowGpu internal constructor(
 					var canvasFrame = false
 					try {
 						val started = System.nanoTime()
-						renderTurnCount.incrementAndGet()
+						val renderTurn = renderTurnCount.incrementAndGet()
 						pacing?.frame(started, active = windowActive())
 						resumeFrameWaiters(nanoTime)
 						FrameInputBatcher.flushAll()
@@ -1251,7 +1256,11 @@ class WindowGpu internal constructor(
 							return@withBackendLock
 						}
 						if (current) directContext()?.let(cacheBudget::apply)
-						val liveSkia = if (current) directContext() else null
+						val liveSkia = if (current) directContext()?.takeIf { !it.isClosed } else null
+						if (liveSkia != null) {
+							SkiaShelfAtlasRegistry.beginRenderTurn(this@WindowGpu, liveSkia, renderTurn)
+							GpuThumbnailService.onWindowRenderTurn(this@WindowGpu, renderTurn)
+						}
 						val composer = syncCompositorForRuntimeToggle(releaseGpuResources = current && liveSkia != null) {
 							WindowCompositor(this@WindowGpu, inner)
 						}
@@ -1264,6 +1273,7 @@ class WindowGpu internal constructor(
 								inner.onRender(canvas, width, height, nanoTime)
 							ok
 						} finally {
+							if (liveSkia != null) SkiaShelfAtlasRegistry.flushDirtySnapshots(this@WindowGpu)
 							activeSkiaContext = null
 						}
 						if (composited != _composited.value) {
@@ -1383,13 +1393,14 @@ internal class MultisampledWindow(private val gpu: WindowGpu) : AutoCloseable {
 
 	/** Records [draw] and draws it into [canvas] through the multisampled target; false when it did not. */
 	fun render(canvas: org.jetbrains.skia.Canvas, width: Int, height: Int, draw: (org.jetbrains.skia.Canvas) -> Unit): Boolean {
+		if (!gpu.isCurrentContext()) return false
 		val samples = effectiveSamples()
 		if (samples <= 1 || width <= 0 || height <= 0) {
-			close()
+			val contextAlive = gpu.directContext()?.let { !it.isClosed } == true
+			close(releaseGpuResources = contextAlive)
 			return false
 		}
-		if (!gpu.isCurrentContext()) return false
-		val context = gpu.directContext() ?: return false
+		val context = gpu.directContext()?.takeIf { !it.isClosed } ?: return false
 		val geometry = gpu.pixelGeometry ?: org.jetbrains.skia.PixelGeometry.UNKNOWN
 		if (surfaces[0] == null || surfaceWidth != width || surfaceHeight != height || surfaceSamples != samples || surfaceGeometry != geometry) {
 			close(releaseGpuResources = true)

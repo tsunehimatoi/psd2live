@@ -156,6 +156,8 @@ internal class NativeCanvasRenderer(
 
 	val pageTextureCount: Int get() = registry.size
 
+	internal fun rasterTextureCountForTest(viewId: String): Int = views[viewId]?.rasters?.size ?: 0
+
 	fun draw(viewId: String, scene: GpuScene, target: DrawTarget) {
 		val nativeTarget = checkNotNull(target.nativeTarget) {
 			"NativeCanvasRenderer requires a DrawTarget backed by P2lRuntime.GpuDevice.GpuTarget"
@@ -169,6 +171,7 @@ internal class NativeCanvasRenderer(
 		holdPages(view, scene)
 		encoder.reset()
 
+		view.rastersDrawn.clear()
 		when (scene) {
 			is CanvasScene -> {
 				encodeArtwork(view, scene)
@@ -176,20 +179,10 @@ internal class NativeCanvasRenderer(
 				encodePaint(view, scene.paint)
 			}
 			is AtlasScene -> {
-				view.rastersDrawn.clear()
 				encodeOverlay(view, scene.overlay)
-				if (view.rasters.size > view.rastersDrawn.size) {
-					val iterator = view.rasters.entries.iterator()
-					while (iterator.hasNext()) {
-						val (rgba, texId) = iterator.next()
-						if (rgba !in view.rastersDrawn) {
-							device.freeTexture(texId)
-							iterator.remove()
-						}
-					}
-				}
 			}
 		}
+		sweepUnusedRasters(view.rasters, view.rastersDrawn, device::freeTexture)
 
 		val sx = scene.viewport.scale.toFloat()
 		val tx = scene.viewport.offsetX.toFloat()
@@ -290,17 +283,54 @@ internal class NativeCanvasRenderer(
 		val prev = view.pages
 		val changed = pages.size != prev.size || pages.indices.any { pages[it] !== prev[it] }
 		if (!changed) return
-		for (img in pages) {
-			if (prev.none { it === img }) {
-				registry.acquire(img, mipmaps, filtering.current)
-			}
-		}
-		for (img in prev) {
-			if (pages.none { it === img }) {
-				registry.release(img, defer = false)
-			}
-		}
+		acquireAndReleasePages(registry, prev, pages, mipmaps, filtering.current)
 		view.pages = ArrayList(pages)
+	}
+
+	companion object {
+		internal fun acquireAndReleasePages(
+			registry: SharedPageTextureRegistry,
+			prev: List<BufferedImage>,
+			next: List<BufferedImage>,
+			mipmaps: Boolean,
+			filtering: TextureFiltering,
+		) {
+			val acquired = ArrayList<BufferedImage>()
+			try {
+				for (img in next) {
+					if (prev.none { it === img }) {
+						registry.acquire(img, mipmaps, filtering)
+						acquired.add(img)
+					}
+				}
+			} catch (failure: Throwable) {
+				for (i in acquired.lastIndex downTo 0) {
+					runCatching { registry.release(acquired[i], defer = false) }
+				}
+				throw failure
+			}
+			for (img in prev) {
+				if (next.none { it === img }) {
+					registry.release(img, defer = false)
+				}
+			}
+		}
+
+		internal fun sweepUnusedRasters(
+			rasters: IdentityHashMap<ByteArray, Int>,
+			rastersDrawn: Set<ByteArray>,
+			freeTexture: (Int) -> Unit,
+		) {
+			if (rasters.size <= rastersDrawn.size) return
+			val iterator = rasters.entries.iterator()
+			while (iterator.hasNext()) {
+				val (rgba, texId) = iterator.next()
+				if (rgba !in rastersDrawn) {
+					freeTexture(texId)
+					iterator.remove()
+				}
+			}
+		}
 	}
 
 	private fun texture(image: BufferedImage): Int {

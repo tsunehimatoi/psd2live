@@ -132,6 +132,7 @@ internal class WindowCompositor(
 	private var layerSamples = 0
 	private var pixelGeometry: PixelGeometry = PixelGeometry.UNKNOWN
 	private val layers = HashMap<String, Layer>()
+	internal var ringSurfaceAllocatorForTest: ((Int, Int, Int, PixelGeometry) -> Surface?)? = null
 	private val viewComparator = compareBy<Map.Entry<String, CompositedView>>(
 		{ if (it.value.abovePicture) 1 else 0 },
 		{ if (it.value.layer != null) 0 else it.value.order },
@@ -340,12 +341,14 @@ internal class WindowCompositor(
 
 	internal fun allocatedSurfaceCountForTest(): Int = surfaces.count { it != null }
 
-	private fun allocateRingSurface(skia: DirectContext, w: Int, h: Int, targetSamples: Int, geom: PixelGeometry): Surface? {
+	private fun allocateRingSurface(skia: DirectContext?, w: Int, h: Int, targetSamples: Int, geom: PixelGeometry): Surface? {
+		ringSurfaceAllocatorForTest?.let { return it(w, h, targetSamples, geom) }
+		val ctx = skia ?: return null
 		val info = ImageInfo(w, h, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
 		val props = SurfaceProps(geom)
 		// Skiko throws, rather than returning null, when the GPU cannot make the target.
-		return MultisampledWindow.target(skia, info, props, targetSamples)
-			?: runCatching { Surface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull()
+		return MultisampledWindow.target(ctx, info, props, targetSamples)
+			?: runCatching { Surface.makeRenderTarget(ctx, false, info, 0, props) }.getOrNull()
 	}
 
 	private fun clearSurfaceRing(releaseGpuResources: Boolean) {
@@ -554,8 +557,8 @@ internal class WindowCompositor(
 								for (k in members.indices) {
 									val entry = members[k]
 									val mv = entry.value
-									val rl = kotlin.math.round(dx + mv.left - snappedLeft)
-									val rt = kotlin.math.round(dy + mv.top - snappedTop)
+									val rl = snapIncrementalPixel(dx + mv.left - snappedLeft)
+									val rt = snapIncrementalPixel(dy + mv.top - snappedTop)
 									canvas.save()
 									canvas.translate(rl, rt)
 									if (mv.clip) canvas.clipRect(Rect.makeWH(mv.width, mv.height))
@@ -718,7 +721,7 @@ internal class WindowCompositor(
 	 * 3-slot 1x GPU surface ring. Stationary members are copied 1:1 via `ClipMode.DIFFERENCE` with zero draw calls,
 	 * and only members whose [CompositedView.stale] returns true are cleared and repainted inside their own rects.
 	 */
-	private fun paintIncrementalLayer(
+	internal fun paintIncrementalLayer(
 		name: String,
 		members: List<Map.Entry<String, CompositedView>>,
 		dx: Float,
@@ -728,7 +731,7 @@ internal class WindowCompositor(
 		unionW: Int,
 		unionH: Int,
 		canvas: Canvas,
-		skia: DirectContext,
+		skia: DirectContext?,
 	): Boolean {
 		var hasNonEmpty = false
 		for (k in members.indices) {
@@ -817,11 +820,10 @@ internal class WindowCompositor(
 				try {
 					for (d in 0 until dirtyMaskCount) {
 						val base = dirtyIndices[d] * 4
-						val rl = kotlin.math.floor(rects[base])
-						val rt = kotlin.math.floor(rects[base + 1])
-						val rr = kotlin.math.ceil(rects[base] + rects[base + 2])
-						val rb = kotlin.math.ceil(rects[base + 1] + rects[base + 3])
-						targetCanvas.clipRect(Rect.makeLTRB(rl, rt, rr, rb), ClipMode.DIFFERENCE, false)
+						val rect = snappedIncrementalRect(rects[base], rects[base + 1], rects[base + 2], rects[base + 3])
+						if (rect.width > 0f && rect.height > 0f) {
+							targetCanvas.clipRect(rect, ClipMode.DIFFERENCE, false)
+						}
 					}
 					targetCanvas.drawImage(prevImage, 0f, 0f, copySrcPaint)
 				} finally {
@@ -831,21 +833,18 @@ internal class WindowCompositor(
 					val idx = dirtyIndices[d]
 					val entry = members[idx]
 					val mv = entry.value
-					if (mv.isEmpty()) continue
 					val base = idx * 4
-					val rawL = rects[base]
-					val rawT = rects[base + 1]
-					val rl = kotlin.math.floor(rawL)
-					val rt = kotlin.math.floor(rawT)
-					val rr = kotlin.math.ceil(rawL + rects[base + 2])
-					val rb = kotlin.math.ceil(rawT + rects[base + 3])
+					val rect = snappedIncrementalRect(rects[base], rects[base + 1], rects[base + 2], rects[base + 3])
+					if (rect.width <= 0f || rect.height <= 0f) continue
 					val s = targetCanvas.save()
 					try {
-						targetCanvas.clipRect(Rect.makeLTRB(rl, rt, rr, rb), ClipMode.INTERSECT, false)
+						targetCanvas.clipRect(rect, ClipMode.INTERSECT, false)
 						targetCanvas.clear(0)
-						targetCanvas.translate(kotlin.math.round(rawL), kotlin.math.round(rawT))
-						if (mv.clip) targetCanvas.clipRect(Rect.makeWH(mv.width, mv.height))
-						mv.paint(targetCanvas, gpu.resources.frame(entry.key))
+						if (!mv.isEmpty()) {
+							targetCanvas.translate(rect.left, rect.top)
+							if (mv.clip) targetCanvas.clipRect(Rect.makeWH(mv.width, mv.height))
+							mv.paint(targetCanvas, gpu.resources.frame(entry.key))
+						}
 					} finally {
 						targetCanvas.restoreToCount(s)
 					}
@@ -923,9 +922,12 @@ internal class WindowCompositor(
 			if (mv.isEmpty() || mv.width <= 0f || mv.height <= 0f) continue
 			val rawL = dx + mv.left - originLeft
 			val rawT = dy + mv.top - originTop
+			val rect = snappedIncrementalRect(rawL, rawT, mv.width, mv.height)
+			if (rect.width <= 0f || rect.height <= 0f) continue
 			val s = targetCanvas.save()
 			try {
-				targetCanvas.translate(kotlin.math.round(rawL), kotlin.math.round(rawT))
+				targetCanvas.clipRect(rect, ClipMode.INTERSECT, false)
+				targetCanvas.translate(rect.left, rect.top)
 				if (mv.clip) targetCanvas.clipRect(Rect.makeWH(mv.width, mv.height))
 				mv.paint(targetCanvas, gpu.resources.frame(entry.key))
 			} finally {
@@ -936,6 +938,18 @@ internal class WindowCompositor(
 
 	companion object {
 		internal const val RING_SLOTS = 3
+
+		/** Half-up integer pixel snapping so adjacent fractional-DPI members share an exact integer boundary. */
+		internal fun snapIncrementalPixel(value: Float): Float = kotlin.math.floor(value + 0.5f)
+
+		/** Computes an exact integer-snapped dirty/clip rect aligned with `translate(rect.left, rect.top)`. */
+		internal fun snappedIncrementalRect(rawL: Float, rawT: Float, width: Float, height: Float): Rect {
+			val l = snapIncrementalPixel(rawL)
+			val t = snapIncrementalPixel(rawT)
+			val r = snapIncrementalPixel(rawL + width).coerceAtLeast(l)
+			val b = snapIncrementalPixel(rawT + height).coerceAtLeast(t)
+			return Rect.makeLTRB(l, t, r, b)
+		}
 
 		/** Called on every draw or layout request the compositor sees; for the development tools. */
 		@Volatile var onInvalidate: (() -> Unit)? = null

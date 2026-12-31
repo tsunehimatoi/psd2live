@@ -99,7 +99,7 @@ object GpuThumbnailService {
 	private const val SCRATCH_VIEW_ID = "__psd2live_gpu_thumb_scratch__"
 	private const val RETIRE_DELAY_TURNS = 4
 
-	private val serviceKey = Any()
+	internal val serviceKey = Any()
 	private val emptyIntArray = IntArray(0)
 	private val queueLock = Any()
 	private val windowStates = WeakHashMap<WindowGpu, WindowThumbState>()
@@ -167,7 +167,7 @@ object GpuThumbnailService {
 					return@post
 				}
 				val atlas = resources.service(serviceKey) { GpuThumbnailAtlas(resources, state.slots) }
-				val rendered = atlas.drainBatch(state)
+				val rendered = atlas.drainBatch(state, gpu.renderTurnCount.get())
 				if (rendered > 0 && state.notifyPending.compareAndSet(false, true)) {
 					UiThreadDispatch.post {
 						state.notifyPending.set(false)
@@ -181,6 +181,13 @@ object GpuThumbnailService {
 				}
 			}
 		}
+	}
+
+	/** Advances retired-snapshot reclamation on window render turns even when thumbnail draining is idle. */
+	internal fun onWindowRenderTurn(gpu: WindowGpu, frameId: Long) {
+		val atlas = gpu.resources.serviceOrNull(serviceKey) as? GpuThumbnailAtlas ?: return
+		if (!atlas.hasRetiredSnapshots()) return
+		atlas.advanceTurn(frameId)
 	}
 
 	internal fun pendingCountForTest(gpu: WindowGpu): Int = stateFor(gpu).pending.size
@@ -216,15 +223,26 @@ object GpuThumbnailService {
 		private val lruOrder = LinkedHashMap<GpuThumbKey, Pair<Int, Int>>(128, 0.75f, true) // key -> (pageIdx, slotIdx)
 		private val retired = ArrayDeque<RetiredImage>()
 		private var turnCounter = 0L
+		private var lastFrameId = Long.MIN_VALUE
 		private val clearPaint = SkiaPaint().apply { blendMode = SkiaBlendMode.CLEAR }
 		private val copyPaint = SkiaPaint().apply {
 			blendMode = SkiaBlendMode.SRC
 			isAntiAlias = false
 		}
 
-		fun drainBatch(state: WindowThumbState): Int {
+		internal fun hasRetiredSnapshots(): Boolean = retired.isNotEmpty()
+
+		internal fun retiredCountForTest(): Int = retired.size
+
+		internal fun advanceTurn(frameId: Long) {
+			if (frameId != Long.MIN_VALUE && frameId == lastFrameId) return
+			if (frameId != Long.MIN_VALUE) lastFrameId = frameId
 			turnCounter++
 			reclaimRetired()
+		}
+
+		fun drainBatch(state: WindowThumbState, frameId: Long = Long.MIN_VALUE): Int {
+			advanceTurn(frameId)
 			var rendered = 0
 			while (rendered < BATCH_PER_TURN) {
 				val req = state.pending.poll() ?: break

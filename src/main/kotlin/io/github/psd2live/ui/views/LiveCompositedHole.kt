@@ -177,7 +177,11 @@ internal class LiveHoleHolder(
 	private val skipClipWhenUnclipped: Boolean = false,
 	private val incrementalDirty: Boolean = false,
 ) {
-	private val staleCallback: () -> Boolean = { staleCheck?.value?.invoke() ?: true }
+	private val staleCallback: () -> Boolean = {
+		val originMoved = unclippedX != paintedUnclippedX || unclippedY != paintedUnclippedY
+		val userStale = staleCheck?.value?.invoke() ?: true
+		originMoved || userStale
+	}
 	private var lastClipEnabled: Boolean = true
 
 	private fun computeNeedsClip(): Boolean {
@@ -205,6 +209,8 @@ internal class LiveHoleHolder(
 	private var shown = false
 	private var lastUnclippedX = Float.NaN
 	private var lastUnclippedY = Float.NaN
+	private var paintedUnclippedX = Float.NaN
+	private var paintedUnclippedY = Float.NaN
 	private var lastClipLeft = Float.NaN
 	private var lastClipTop = Float.NaN
 	private var lastClipWidth = Float.NaN
@@ -214,6 +220,8 @@ internal class LiveHoleHolder(
 
 	private val paintCallback: (Canvas, io.github.psd2live.render.GpuFrame?) -> Unit = { target, _ ->
 		if (!disposed) {
+			paintedUnclippedX = unclippedX
+			paintedUnclippedY = unclippedY
 			val dx = unclippedX - clipLeft
 			val dy = unclippedY - clipTop
 			val shifted = abs(dx) > 0.01f || abs(dy) > 0.01f
@@ -296,6 +304,21 @@ internal class LiveHoleHolder(
 					// Clipped scroll containers can keep clipTop/clipHeight fixed while unclipped origin moves.
 					lastUnclippedX = unclippedX
 					lastUnclippedY = unclippedY
+					val view = CompositedView(
+						left = clipLeft,
+						top = clipTop,
+						width = clipWidth,
+						height = clipHeight,
+						order = order,
+						layer = layer,
+						stale = staleCallback,
+						abovePicture = abovePicture,
+						clip = needsClip,
+						incrementalDirty = incrementalDirty,
+						paint = paintCallback,
+					)
+					cachedView = view
+					windowGpu?.showView(viewId, view)
 					if (windowGpu != null && !windowGpu.compositing) windowGpu.requestRedraw()
 				}
 			} else if (validBounds && needsDrawSync && enabled.value && windowGpu?.composited?.value == true) {
@@ -391,6 +414,8 @@ internal class LiveHoleHolder(
 				needsDrawSync = false
 				val needsClip = computeNeedsClip()
 				val geomChanged = !shown ||
+					unclippedX != lastUnclippedX ||
+					unclippedY != lastUnclippedY ||
 					clipLeft != lastClipLeft ||
 					clipTop != lastClipTop ||
 					clipWidth != lastClipWidth ||
@@ -440,6 +465,10 @@ internal class LiveHoleHolder(
 			if (current != null) gpu?.hideView(viewId, current) else gpu?.hideView(viewId)
 			shown = false
 			cachedView = null
+			lastUnclippedX = Float.NaN
+			lastUnclippedY = Float.NaN
+			paintedUnclippedX = Float.NaN
+			paintedUnclippedY = Float.NaN
 			lastClipLeft = Float.NaN
 			lastClipTop = Float.NaN
 			lastClipWidth = Float.NaN
