@@ -319,6 +319,12 @@ internal class RigModifierSource(
             it.type == contract || isPackagedAuthorContext(it, setOf(contract))
         }?.let { RigLegacyBindings.values(it.copy(type = contract))["strength"] ?: 100f }
 
+    /** Tracks the artist put on an ordinary mesh, without those that applied modifiers left there. */
+    private fun ownChannels(drawable: Drawable): Map<FormChannel, KeyformGrid<ChannelValue>> {
+        val applied = stack.appliedChannels[drawable.id.raw].orEmpty().mapTo(HashSet()) { it.name }
+        return drawable.channelGrids.gridsByChannel.filterKeys { it.name !in applied }
+    }
+
     fun cheekContext(instance: RigModifierInstance): ModifierAlgorithmContext {
         val priorCheek = priorMoodStrength(instance, "expression.cheek")
         val priorGloom = priorMoodStrength(instance, "expression.gloom")
@@ -337,7 +343,7 @@ internal class RigModifierSource(
                 else -> io.github.psd2live.algorithms.binding.CheekSource.LayerKind.OTHER
             }
             val baseDrawable = primaryByLayer[layerId]?.let(materialById::get)
-            val generatedMultiply = baseDrawable?.channelGrids?.gridsByChannel?.containsKey(io.github.psd2live.rig.model.FormChannel.MULTIPLY_COLOR) == true
+            val generatedMultiply = baseDrawable != null && FormChannel.MULTIPLY_COLOR in ownChannels(baseDrawable)
             target.id to io.github.psd2live.algorithms.binding.CheekSource.Layer(kind, priorCheek, priorGloom, generatedMultiply)
         }.toMap()
         return io.github.psd2live.algorithms.binding.CheekSource(
@@ -632,7 +638,7 @@ internal class RigModifierSource(
             )
             val baseDrawable = primaryByLayer[layerId]?.let(materialById::get)
             neutral[target.id] = if (baseDrawable != null) {
-                io.github.psd2live.rig.model.RigIrMapper.meshToIr(baseDrawable).copy(
+                io.github.psd2live.rig.model.RigIrMapper.meshToIr(baseDrawable.copy(channelGrids = ChannelGrids(ownChannels(baseDrawable)))).copy(
                     id = target.id, name = target.id, parent = null, geometry = null, offsets = null, shapes = emptyList(),
                 )
             } else {

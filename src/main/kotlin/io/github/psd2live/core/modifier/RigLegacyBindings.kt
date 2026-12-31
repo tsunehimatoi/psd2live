@@ -47,6 +47,8 @@ internal object RigLegacyBindings {
         Spec("hair/legacy", setOf(StandardParameters.HAIR_FRONT, StandardParameters.HAIR_BACK), fields("hair")),
     )
     const val FITTED_FACE = "face/fitted"
+    private val moodBindings = setOf("expression.cheek", "psd2live.native.core/expression-cheek",
+        "expression.gloom", "psd2live.native.core/expression-gloom")
     val specs = legacy + Spec(FITTED_FACE, legacy.single { it.area == "face" }.parameters,
         fields("face").filter { RigTuning.replacedBy[it.id] != RigModules.FACE_DEPTH_TURN.id }, strength = true,
         knobs = RigModules.FACE_DEPTH_TURN.knobs) + listOf(RigModules.EYE_FITTED, RigModules.BROW_FITTED, RigModules.MOUTH_FITTED, RigModules.HAIR_CHAINS).map { base ->
@@ -196,8 +198,13 @@ internal object RigLegacyBindings {
         },
         plugin = when {
             spec.expressionToggles -> io.github.psd2live.algorithms.binding.ExpressionAlgorithm()
-            spec.expressionCheek -> io.github.psd2live.algorithms.binding.CheekAlgorithm()
-            spec.expressionGloom -> io.github.psd2live.algorithms.binding.GloomAlgorithm()
+            // Both moods share the multiply color track, so each continues the other's strength once that one is applied.
+            spec.expressionCheek -> object : ChangingModifierAlgorithmPlugin by io.github.psd2live.algorithms.binding.CheekAlgorithm(), ModifierOptionalUpstream {
+                override val optionalUpstream = moodBindings
+            }
+            spec.expressionGloom -> object : ReadingModifierAlgorithmPlugin by io.github.psd2live.algorithms.binding.GloomAlgorithm(), ModifierOptionalUpstream {
+                override val optionalUpstream = moodBindings
+            }
             spec.eyeLidFade -> object : ReadingModifierAlgorithmPlugin {
                 private val lidFade = io.github.psd2live.algorithms.binding.LidFadeAlgorithm()
                 override fun changes(input: ModifierEvaluationInput, instance: RigModifierInstance, checkpoint: () -> Unit) =
