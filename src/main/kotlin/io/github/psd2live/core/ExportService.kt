@@ -107,12 +107,14 @@ internal object ExportService {
 				preview.config.rigEdits.swingEdits.isNotEmpty() ||
 					preview.config.rigEdits.simEdits.isNotEmpty() ||
 					preview.config.rigEdits.interiorEffects.isNotEmpty() ||
-					preview.config.rigEdits.skeleton?.enabled == true
+					preview.config.rigEdits.skeleton?.enabled == true ||
+					preview.config.rigEdits.generatorOverrides.isNotEmpty()
 				))
 		val ir = if (sceneAssets != null && sceneState != null && sceneState.meshes.isNotEmpty() &&
 			preview.rig.modifierOutput == null && !hasGeneratedOverlays
 		) {
 			val effAtlas = atlasState ?: preview.config.atlas
+			val effConfig = preview.config.copy(atlas = effAtlas)
 			val atlasOutput = PSD2LivePipeline().apply { deferRuntimeBundles = true }.atlasOutputFromPreview(
 				preview = preview,
 				assets = sceneAssets,
@@ -124,9 +126,10 @@ internal object ExportService {
 				scene = sceneState,
 				atlasOutput = atlasOutput,
 				rigEdits = preview.config.rigEdits,
-				config = preview.config,
+				config = effConfig,
 				tileArt = target.id == "cmo3",
 				simulations = advanced,
+				analysis = preview.analysis,
 			)
 		} else {
 			RigIrCompiler.compile(

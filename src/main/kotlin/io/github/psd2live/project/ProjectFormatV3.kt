@@ -589,6 +589,217 @@ internal object ProjectFormatV3 {
 	}
 
 	/**
+	 * Resolves the effective committed end offset of an archive strictly read-only, without acquiring a write
+	 * lock, truncating [path], or deleting its sibling `.p2l-append-journal`.
+	 * Returns `null` when the archive is already valid at EOF or no earlier committed boundary exists.
+	 */
+	internal fun findCommittedArchiveEndReadOnly(path: Path): Long? = withArchiveReadLock(path) {
+		val normalized = path.toAbsolutePath().normalize()
+		if (!Files.isRegularFile(normalized)) return@withArchiveReadLock null
+		val currentSize = Files.size(normalized)
+		val journalPath = appendJournalPath(normalized)
+		if (Files.isRegularFile(journalPath)) {
+			val parsed = runCatching {
+				val obj = json.parseToJsonElement(Files.readString(journalPath)).jsonObject
+				val prevSize = obj.getValue("prevSize").jsonPrimitive.content.toLong()
+				val tailLen = obj.getValue("tailLen").jsonPrimitive.int
+				val prevTailCrc = obj.getValue("prevTailCrc").jsonPrimitive.content.toLong()
+				Triple(prevSize, tailLen, prevTailCrc)
+			}.getOrNull()
+			if (parsed != null) {
+				val (prevSize, tailLen, prevTailCrc) = parsed
+				if (currentSize > prevSize && prevSize >= 22L && tailLen in 1..64 && prevSize >= tailLen) {
+					val tail = ByteArray(tailLen)
+					FileChannel.open(normalized, StandardOpenOption.READ).use { ch ->
+						ZipStoredEntryLocator.readFully(ch, prevSize - tailLen, tail)
+					}
+					val actualCrc = CRC32().apply { update(tail) }.value
+					if (actualCrc == prevTailCrc) {
+						return@withArchiveReadLock prevSize
+					}
+				}
+			}
+		}
+		if (runCatching { ZipFile(normalized.toFile()).use { true } }.getOrDefault(false)) {
+			return@withArchiveReadLock null
+		}
+		findLastValidArchiveEnd(normalized)?.takeIf { it < currentSize }
+	}
+
+	/**
+	 * Reads `manifest.json` bytes strictly read-only without mutating [path] or deleting any append journal,
+	 * even when an interrupted append left uncommitted trailing bytes past the last committed EOCD.
+	 */
+	internal fun readManifestBytesReadOnly(path: Path): ByteArray? = withArchiveReadLock(path) {
+		val normalized = path.toAbsolutePath().normalize()
+		if (!Files.isRegularFile(normalized)) return@withArchiveReadLock null
+		val committedEnd = findCommittedArchiveEndReadOnly(normalized)
+		if (committedEnd == null) {
+			return@withArchiveReadLock runCatching {
+				ZipFile(normalized.toFile()).use { zip ->
+					val entry = zip.getEntry(ProjectArchive.MANIFEST) ?: return@use null
+					zip.getInputStream(entry).use { it.readBytes() }
+				}
+			}.getOrNull()
+		}
+		readZipEntryAtEndReadOnly(normalized, committedEnd, ProjectArchive.MANIFEST)
+	}
+
+	/**
+	 * Copies the committed prefix `[0, committedEnd)` of [path] into an isolated temporary file in the system
+	 * temp directory so read-only inspection can open it with `ZipFile`/`V3ArchiveSession` without mutating
+	 * [path], its parent directory, or any sibling `.p2l-append-journal`. Caller is responsible for deletion.
+	 */
+	internal fun copyCommittedPrefixToTempFile(path: Path, committedEnd: Long): Path = withArchiveReadLock(path) {
+		val normalized = path.toAbsolutePath().normalize()
+		val tempFile = Files.createTempFile("psd2live-ro-prefix-", ".psd2live")
+		try {
+			FileChannel.open(normalized, StandardOpenOption.READ).use { src ->
+				FileChannel.open(
+					tempFile,
+					StandardOpenOption.WRITE,
+					StandardOpenOption.TRUNCATE_EXISTING,
+				).use { dst ->
+					var pos = 0L
+					var remaining = minOf(committedEnd, src.size())
+					val buf = ByteBuffer.allocate(1 shl 18)
+					while (remaining > 0L) {
+						buf.clear()
+						buf.limit(minOf(remaining, buf.capacity().toLong()).toInt())
+						val read = src.read(buf, pos)
+						if (read <= 0) break
+						buf.flip()
+						while (buf.hasRemaining()) dst.write(buf)
+						pos += read
+						remaining -= read
+					}
+				}
+			}
+			tempFile
+		} catch (failure: Throwable) {
+			runCatching { Files.deleteIfExists(tempFile) }
+			throw failure
+		}
+	}
+
+	private fun readZipEntryAtEndReadOnly(path: Path, logicalEnd: Long, entryName: String): ByteArray? = runCatching {
+		if (logicalEnd < 22L) return@runCatching null
+		FileChannel.open(path, StandardOpenOption.READ).use { ch ->
+			val end = minOf(logicalEnd, ch.size())
+			if (end < 22L) return@use null
+			val searchLen = minOf(end, 65535L + 22L).toInt()
+			val tailBuf = ByteArray(searchLen)
+			ZipStoredEntryLocator.readFully(ch, end - searchLen, tailBuf)
+			var eocdRel = -1
+			for (i in searchLen - 22 downTo 0) {
+				if (tailBuf[i] == 0x50.toByte() && tailBuf[i + 1] == 0x4b.toByte() &&
+					tailBuf[i + 2] == 0x05.toByte() && tailBuf[i + 3] == 0x06.toByte()
+				) {
+					val commentLen = ByteBuffer.wrap(tailBuf, i + 20, 2).order(ByteOrder.LITTLE_ENDIAN).short.toInt() and 0xFFFF
+					if (i + 22 + commentLen == searchLen) {
+						eocdRel = i
+						break
+					}
+				}
+			}
+			if (eocdRel < 0) return@use null
+			val eocdPos = end - searchLen + eocdRel
+			val eocd = ByteBuffer.wrap(tailBuf, eocdRel, 22).slice().order(ByteOrder.LITTLE_ENDIAN)
+			var entryCount = eocd.getShort(10).toLong() and 0xFFFFL
+			var cdSize = eocd.getInt(12).toLong() and 0xFFFFFFFFL
+			var cdOffset = eocd.getInt(16).toLong() and 0xFFFFFFFFL
+			if (cdOffset == 0xFFFFFFFFL || cdSize == 0xFFFFFFFFL || entryCount == 0xFFFFL) {
+				if (eocdPos < 20L) return@use null
+				val loc = ByteArray(20)
+				ZipStoredEntryLocator.readFully(ch, eocdPos - 20L, loc)
+				val locBuf = ByteBuffer.wrap(loc).order(ByteOrder.LITTLE_ENDIAN)
+				if (locBuf.int != 0x07064b50) return@use null
+				locBuf.int
+				val z64Offset = locBuf.long
+				if (z64Offset < 0L || z64Offset + 56L > eocdPos - 20L) return@use null
+				val z64 = ByteArray(56)
+				ZipStoredEntryLocator.readFully(ch, z64Offset, z64)
+				val z64Buf = ByteBuffer.wrap(z64).order(ByteOrder.LITTLE_ENDIAN)
+				if (z64Buf.int != 0x06064b50) return@use null
+				z64Buf.position(32)
+				entryCount = z64Buf.long
+				cdSize = z64Buf.long
+				cdOffset = z64Buf.long
+			}
+			if (entryCount <= 0L || cdSize <= 0L || cdSize > 128L * 1024 * 1024 || cdOffset < 0L || cdOffset + cdSize > eocdPos) {
+				return@use null
+			}
+			val cdBytes = ByteArray(cdSize.toInt())
+			ZipStoredEntryLocator.readFully(ch, cdOffset, cdBytes)
+			val cd = ByteBuffer.wrap(cdBytes).order(ByteOrder.LITTLE_ENDIAN)
+			while (cd.remaining() >= 46) {
+				if (cd.int != 0x02014b50) return@use null
+				cd.position(cd.position() + 6)
+				val method = cd.short.toInt() and 0xFFFF
+				cd.position(cd.position() + 8)
+				val compSize32 = cd.int.toLong() and 0xFFFFFFFFL
+				val uncompSize32 = cd.int.toLong() and 0xFFFFFFFFL
+				val nameLen = cd.short.toInt() and 0xFFFF
+				val extraLen = cd.short.toInt() and 0xFFFF
+				val commentLen = cd.short.toInt() and 0xFFFF
+				cd.position(cd.position() + 8)
+				val localOffset32 = cd.int.toLong() and 0xFFFFFFFFL
+				if (cd.remaining() < nameLen + extraLen + commentLen) return@use null
+				val nameBytes = ByteArray(nameLen).also(cd::get)
+				val extraBytes = ByteArray(extraLen).also(cd::get)
+				cd.position(cd.position() + commentLen)
+				if (nameBytes.decodeToString() != entryName) continue
+				var uncompSize = uncompSize32
+				var compSize = compSize32
+				var localOffset = localOffset32
+				if (uncompSize32 == 0xFFFFFFFFL || compSize32 == 0xFFFFFFFFL || localOffset32 == 0xFFFFFFFFL) {
+					val eb = ByteBuffer.wrap(extraBytes).order(ByteOrder.LITTLE_ENDIAN)
+					while (eb.remaining() >= 4) {
+						val tag = eb.short.toInt() and 0xFFFF
+						val esz = eb.short.toInt() and 0xFFFF
+						if (tag == 1 && eb.remaining() >= esz) {
+							val limitEnd = eb.position() + esz
+							if (uncompSize32 == 0xFFFFFFFFL && eb.remaining() >= 8) uncompSize = eb.long
+							if (compSize32 == 0xFFFFFFFFL && eb.remaining() >= 8) compSize = eb.long
+							if (localOffset32 == 0xFFFFFFFFL && eb.remaining() >= 8) localOffset = eb.long
+							eb.position(limitEnd)
+						} else {
+							eb.position((eb.position() + esz).coerceAtMost(eb.limit()))
+						}
+					}
+				}
+				if (localOffset < 0L || compSize < 0L || compSize > 64L * 1024 * 1024 || uncompSize < 0L || uncompSize > 64L * 1024 * 1024) {
+					return@use null
+				}
+				val localHdr = ByteArray(30)
+				ZipStoredEntryLocator.readFully(ch, localOffset, localHdr)
+				val lh = ByteBuffer.wrap(localHdr).order(ByteOrder.LITTLE_ENDIAN)
+				if (lh.int != 0x04034b50) return@use null
+				lh.position(26)
+				val lNameLen = lh.short.toInt() and 0xFFFF
+				val lExtraLen = lh.short.toInt() and 0xFFFF
+				val dataOffset = localOffset + 30L + lNameLen + lExtraLen
+				if (dataOffset + compSize > cdOffset) return@use null
+				val payload = ByteArray(compSize.toInt())
+				ZipStoredEntryLocator.readFully(ch, dataOffset, payload)
+				return@use when (method) {
+					java.util.zip.ZipEntry.STORED -> payload
+					java.util.zip.ZipEntry.DEFLATED -> {
+						val inflater = java.util.zip.Inflater(true)
+						try {
+							java.util.zip.InflaterInputStream(java.io.ByteArrayInputStream(payload), inflater).use { it.readBytes() }
+						} finally {
+							inflater.end()
+						}
+					}
+					else -> null
+				}
+			}
+			null
+		}
+	}.getOrNull()
+
+	/**
 	 * Recovers an archive left with partial trailing bytes after an interrupted Append-Only ZIP save.
 	 * Uses the sibling `.p2l-append-journal` for O(1) rollback when present, and falls back to scanning
 	 * backwards for the last valid PSD2Live EOCD/Central Directory when no journal exists.
@@ -867,7 +1078,11 @@ internal object ProjectFormatV3 {
 		withArchiveReadLock(path) {
 			if (!Files.isRegularFile(path)) return@withArchiveReadLock null
 			val archiveSize = Files.size(path)
-			ZipFile(path.toFile()).use { zip ->
+			val committedEnd = findCommittedArchiveEndReadOnly(path)
+			val tempCopy = committedEnd?.let { copyCommittedPrefixToTempFile(path, it) }
+			val readPath = tempCopy ?: path
+			try {
+			ZipFile(readPath.toFile()).use { zip ->
 				val manifestEntry = zip.getEntry(ProjectArchive.MANIFEST) ?: return@withArchiveReadLock null
 				val manifest = zip.getInputStream(manifestEntry).use {
 					json.parseToJsonElement(it.readBytes().decodeToString()).jsonObject
@@ -899,7 +1114,7 @@ internal object ProjectFormatV3 {
 				}
 			}
 			V3ArchiveSession.open(
-				path,
+				readPath,
 				preopenedZip = null,
 				preopenedManifestJson = null,
 				recover = false,
@@ -1034,6 +1249,9 @@ internal object ProjectFormatV3 {
 				cacheBytes = cacheBytes,
 				cacheEntryCount = cacheEntryCount,
 			)
+			}
+			} finally {
+				tempCopy?.let { runCatching { Files.deleteIfExists(it) } }
 			}
 		}
 	}.getOrNull()

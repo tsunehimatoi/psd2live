@@ -120,6 +120,7 @@ internal object RigIrCompiler {
         tileArt: Boolean = false,
         simulations: Boolean = false,
         includeTexturePngs: Boolean = true,
+        analysis: PipelineAnalysis? = null,
     ): RigIR {
         val mergedClips = if (scene.motions.isEmpty()) rigEdits.motionClips
         else {
@@ -137,32 +138,65 @@ internal object RigIrCompiler {
             hitAreas = scene.hitAreas.ifEmpty { rigEdits.hitAreas },
         )
         val effectiveConfig = config.copy(rigEdits = effectiveOverlay)
+        val isExternal = effectiveConfig.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL ||
+            atlasOutput.plan.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL
+        val useGeneratedDefaults = !isExternal && effectiveOverlay.modifierStack == null
+        val meshOnly = if (effectiveOverlay.modifierStack != null) authoredMeshOnly(effectiveConfig) else effectiveConfig.meshOnly
         val rawBuiltRig = io.github.psd2live.core.scene.SceneStateMapper.toBuiltRig(scene, atlasOutput.plan, effectiveConfig.runtimeTarget)
+        val sceneAnalysis = analysis ?: run {
+            val dummySource = io.github.psd2live.document.asset.AssetBackedSourceArt(
+                widthPx = scene.canvasWidth.coerceAtLeast(1),
+                heightPx = scene.canvasHeight.coerceAtLeast(1),
+                assets = assets,
+                records = scene.layers,
+                groups = emptyList(),
+            )
+            val classified = if (isExternal) emptyList()
+            else dummySource.layers.map { CharacterAnalyzer.classify(it, effectiveConfig) }
+            val box = Bounds(0f, 0f, dummySource.widthPx.toFloat(), dummySource.heightPx.toFloat())
+            val anchors = if (classified.any { it.opaquePixels > 0 }) CharacterAnalyzer.anchorsFor(classified)
+            else RigAnchors(box, box, box, box.centerX, box.centerY, box.centerX, box.bottom, box.centerY, box.bottom)
+            PipelineAnalysis.lazyPreview(dummySource, classified, anchors, emptyList()) { PreviewRenderer.composite(dummySource) }
+        }
         val available = parameterIds(rawBuiltRig)
-        val activePhysicsEdits = PhysicsCatalog.ordered(effectiveOverlay.physicsEdits, effectiveOverlay.physicsOrder) { it.id }
-            .filter { it.id !in effectiveOverlay.disabledPhysicsIds && PhysicsCatalog.issueOf(it, available)?.blocking != true }
+        val activePhysicsEdits = if (useGeneratedDefaults) {
+            PhysicsCatalog.active(sceneAnalysis, effectiveConfig, available, rawBuiltRig.puppet)
+        } else {
+            PhysicsCatalog.ordered(effectiveOverlay.physicsEdits, effectiveOverlay.physicsOrder) { it.id }
+                .filter { it.id !in effectiveOverlay.disabledPhysicsIds && PhysicsCatalog.issueOf(it, available)?.blocking != true }
+        }
         val exportedPuppet = io.github.psd2live.core.interior.InteriorLifecycle.exportModel(
             rawBuiltRig.puppet,
             effectiveOverlay,
             activePhysicsEdits,
         )
         val builtRig = rawBuiltRig.copy(puppet = exportedPuppet)
+        val ids = parameterIds(builtRig)
         val activePhysics = activePhysicsEdits.map(Physics3Json::group)
         val compiledClips = clips(
             rig = builtRig,
             config = effectiveConfig,
-            physicsGroups = emptyList(),
-            parameterIds = available,
-            generatePresets = false,
-            meshOnly = effectiveConfig.meshOnly,
+            physicsGroups = if (useGeneratedDefaults) activePhysicsEdits else emptyList(),
+            parameterIds = ids,
+            generatePresets = useGeneratedDefaults,
+            meshOnly = meshOnly,
         )
-        val roles = authoredRoles(builtRig, effectiveConfig, available)
+        val roles = if (useGeneratedDefaults && builtRig.authoredParameterRoles.isEmpty()) {
+            generatedParameterRoles(ids, effectiveConfig)
+        } else {
+            authoredRoles(builtRig, effectiveConfig, ids)
+        }
+        val restPose = if (effectiveOverlay.modifierStack != null) {
+            (if (meshOnly) defaultMouthRest(effectiveConfig) else emptyMap()) + builtRig.authoredRestPose.filterKeys { it in ids }
+        } else {
+            restPoseOf(builtRig, effectiveConfig)
+        }
         val base = RigIrMapper.toIr(
             model = builtRig.puppet,
             physics = Physics(activePhysics, effectiveOverlay.physicsFps.toFloat()),
             clips = compiledClips,
             parameterRoles = roles,
-        ).copy(restPose = restPoseOf(builtRig, effectiveConfig))
+        ).copy(restPose = restPose)
 
         val sceneMeshById = scene.meshes.associateBy { it.id }
         val tileIdByMeshId = LinkedHashMap<String, String>()
@@ -308,25 +342,10 @@ internal object RigIrCompiler {
                 put(slice.id.raw, slice.texturePage.takeIf { it >= 0 } ?: get(slice.meshId.raw) ?: 0)
             }
         }
-        val hitAreaAnalysis = run {
-            val dummySource = io.github.psd2live.document.asset.AssetBackedSourceArt(
-                widthPx = scene.canvasWidth.coerceAtLeast(1),
-                heightPx = scene.canvasHeight.coerceAtLeast(1),
-                assets = assets,
-                records = scene.layers,
-                groups = emptyList(),
-            )
-            val classified = if (effectiveConfig.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) emptyList()
-            else dummySource.layers.map { CharacterAnalyzer.classify(it, effectiveConfig) }
-            val box = Bounds(0f, 0f, dummySource.widthPx.toFloat(), dummySource.heightPx.toFloat())
-            val anchors = if (classified.any { it.opaquePixels > 0 }) CharacterAnalyzer.anchorsFor(classified)
-            else RigAnchors(box, box, box, box.centerX, box.centerY, box.centerX, box.bottom, box.centerY, box.bottom)
-            PipelineAnalysis.lazyPreview(dummySource, classified, anchors, emptyList()) { PreviewRenderer.composite(dummySource) }
-        }
         val baseAdvanced = advanced(builtRig, effectiveConfig, base, simulations).copy(
-            expressions = if (effectiveConfig.meshOnly) emptyList() else RuntimeExtras.expressions(effectiveOverlay, available),
-            hitAreas = RuntimeExtras.hitAreas(builtRig.puppet, hitAreaAnalysis, builtRig.layerIdByDrawableId),
-            pose = if (effectiveConfig.meshOnly) null else RuntimeExtras.pose(effectiveOverlay, builtRig.puppet.parts.mapTo(HashSet()) { it.id.raw }),
+            expressions = if (meshOnly) emptyList() else RuntimeExtras.expressions(effectiveOverlay, ids),
+            hitAreas = RuntimeExtras.hitAreas(builtRig.puppet, sceneAnalysis, builtRig.layerIdByDrawableId),
+            pose = if (meshOnly) null else RuntimeExtras.pose(effectiveOverlay, builtRig.puppet.parts.mapTo(HashSet()) { it.id.raw }),
         )
         val baseLandmarks = base.authoring.landmarks ?: effectiveOverlay.landmarks
         val syncedLandmarks = baseLandmarks?.let { lm ->
@@ -348,7 +367,7 @@ internal object RigIrCompiler {
                 tileArt = if (tileArt) tileArtList else emptyList(),
             ),
             authoring = authoring,
-            advanced = applyRuntimeExtensions(base, effectiveConfig, effectiveConfig.meshOnly, baseAdvanced),
+            advanced = applyRuntimeExtensions(base, effectiveConfig, meshOnly, baseAdvanced),
             hitAreas = RigHitAreas.toIr(effectiveOverlay.hitAreas),
         )
         return if (simulations) assembled else CubismBlendShapes.lawfulIr(assembled)

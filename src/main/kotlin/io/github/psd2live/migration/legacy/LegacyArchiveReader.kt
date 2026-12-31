@@ -26,6 +26,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.ByteArrayInputStream
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipFile
@@ -40,12 +41,14 @@ internal class LegacyArchiveReader private constructor(
 	val containerVersion: Int,
 	val projectId: String,
 	val headRevisionId: String?,
+	val headSnapshotHash: String?,
 	val headSnapshot: JsonObject,
 	val presentation: JsonObject,
 	val manifestSchemas: Map<String, Int>,
 	val legacySubtreeNames: Set<String>,
 	private val zip: ZipFile,
 	private val v3Session: V3ArchiveSession?,
+	private val tempPrefixFile: Path? = null,
 ) : AutoCloseable {
 	private val wsPrefix = "workspace/$projectId/"
 
@@ -77,11 +80,17 @@ internal class LegacyArchiveReader private constructor(
 	fun readThumbnail(): ByteArray? = readEntryBytes(ProjectThumbnail.ENTRY)
 
 	fun readHeadMaterializedRigIndex(): JsonObject? {
-		val rev = headRevisionId?.takeIf { it.isNotBlank() } ?: return null
-		val candidates = listOf(
-			"${io.github.psd2live.project.MaterializedRigStore.FOLDER}/revisions/$rev.json",
-			"${wsPrefix}${io.github.psd2live.project.MaterializedRigStore.FOLDER}/revisions/$rev.json",
+		val revisionKeys = listOfNotNull(
+			headRevisionId?.takeIf { it.isNotBlank() },
+			headSnapshotHash?.takeIf { it.isNotBlank() && it != headRevisionId },
 		)
+		if (revisionKeys.isEmpty()) return null
+		val candidates = revisionKeys.flatMap { rev ->
+			listOf(
+				"${io.github.psd2live.project.MaterializedRigStore.FOLDER}/revisions/$rev.json",
+				"${wsPrefix}${io.github.psd2live.project.MaterializedRigStore.FOLDER}/revisions/$rev.json",
+			)
+		}
 		val bytes = candidates.firstNotNullOfOrNull(::readEntryBytes) ?: return null
 		return runCatching { json.parseToJsonElement(bytes.decodeToString()).jsonObject }.getOrNull()
 	}
@@ -117,14 +126,13 @@ internal class LegacyArchiveReader private constructor(
 
 	fun loadRigObject(hash: String): ByteArray? {
 		val candidates = listOf("${ProjectArchive.RIG_OBJECTS}/$hash.bin", "${wsPrefix}${ProjectArchive.WORKING_RIG_OBJECTS}/$hash.bin")
-		return candidates.firstNotNullOfOrNull { p ->
-			zip.getEntry(p)?.let { e -> zip.getInputStream(e).use { it.readBytes() } }
-		}
+		return candidates.firstNotNullOfOrNull(::readEntryBytes)
 	}
 
 	override fun close() {
 		runCatching { v3Session?.close() }
 		runCatching { zip.close() }
+		tempPrefixFile?.let { runCatching { Files.deleteIfExists(it) } }
 	}
 
 	companion object {
@@ -132,7 +140,16 @@ internal class LegacyArchiveReader private constructor(
 		private val HASH = Regex("[0-9a-f]{64}")
 
 		fun open(archivePath: Path): LegacyArchiveReader {
-			val zip = ZipFile(archivePath.toFile())
+			val normalized = archivePath.toAbsolutePath().normalize()
+			val committedEnd = ProjectFormatV3.findCommittedArchiveEndReadOnly(normalized)
+			val tempPrefix = committedEnd?.let { ProjectFormatV3.copyCommittedPrefixToTempFile(normalized, it) }
+			val readPath = tempPrefix ?: normalized
+			val zip = try {
+				ZipFile(readPath.toFile())
+			} catch (failure: Throwable) {
+				tempPrefix?.let { runCatching { Files.deleteIfExists(it) } }
+				throw failure
+			}
 			try {
 				val manifestEntry = requireNotNull(zip.getEntry(ProjectArchive.MANIFEST)) { "Missing manifest.json" }
 				val manifest = json.parseToJsonElement(zip.getInputStream(manifestEntry).use { it.readBytes().decodeToString() }).jsonObject
@@ -147,10 +164,10 @@ internal class LegacyArchiveReader private constructor(
 				return when {
 					version >= ProjectFormatV3.VERSION -> {
 						val session = V3ArchiveSession.open(
-							path = archivePath,
+							path = readPath,
 							preopenedZip = null,
-							preopenedManifestJson = null,
-							recover = true,
+							preopenedManifestJson = manifest,
+							recover = false,
 							allowRetiredLegacySchemas = true,
 						)
 						val headCommit = session.commits.firstOrNull { it.id == session.refs.headNodeId }
@@ -160,31 +177,34 @@ internal class LegacyArchiveReader private constructor(
 							containerVersion = version,
 							projectId = projectId,
 							headRevisionId = headCommit?.revisionId,
+							headSnapshotHash = headCommit?.snapshotHash,
 							headSnapshot = rawHead,
 							presentation = presentation,
 							manifestSchemas = session.manifest.schemaRegistry,
 							legacySubtreeNames = legacySubtrees,
 							zip = zip,
 							v3Session = session,
+							tempPrefixFile = tempPrefix,
 						)
 					}
 					version == 2 -> {
-						val (headRevId, rawHead) = readV2HeadSnapshot(zip)
-						LegacyArchiveReader(version, projectId, headRevId, rawHead, presentation, emptyMap(), emptySet(), zip, null)
+						val (headRevId, headSnapHash, rawHead) = readV2HeadSnapshot(zip)
+						LegacyArchiveReader(version, projectId, headRevId, headSnapHash, rawHead, presentation, emptyMap(), emptySet(), zip, null, tempPrefix)
 					}
 					version == 1 -> {
-						val (headRevId, rawHead) = readV1HeadSnapshot(zip, projectId)
-						LegacyArchiveReader(version, projectId, headRevId, rawHead, presentation, emptyMap(), emptySet(), zip, null)
+						val (headRevId, headSnapHash, rawHead) = readV1HeadSnapshot(zip, projectId)
+						LegacyArchiveReader(version, projectId, headRevId, headSnapHash, rawHead, presentation, emptyMap(), emptySet(), zip, null, tempPrefix)
 					}
 					else -> error("Unsupported legacy archive version: $version")
 				}
 			} catch (failure: Throwable) {
 				runCatching { zip.close() }
+				tempPrefix?.let { runCatching { Files.deleteIfExists(it) } }
 				throw failure
 			}
 		}
 
-		private fun readV1HeadSnapshot(zip: ZipFile, projectId: String): Pair<String?, JsonObject> {
+		private fun readV1HeadSnapshot(zip: ZipFile, projectId: String): Triple<String?, String, JsonObject> {
 			val prefix = "workspace/$projectId/"
 			val headEntry = requireNotNull(zip.getEntry("${prefix}HEAD.json")) { "v1 archive missing HEAD.json" }
 			val headJson = json.parseToJsonElement(zip.getInputStream(headEntry).use { it.readBytes().decodeToString() }).jsonObject
@@ -204,7 +224,7 @@ internal class LegacyArchiveReader private constructor(
 			val snapKey = WorkspaceStore.snapshotKey(snapHash)
 			val snapEntry = requireNotNull(zip.getEntry("${prefix}history/snapshots/$snapKey.json")) { "v1 archive missing snapshot: $snapKey" }
 			val raw = json.parseToJsonElement(zip.getInputStream(snapEntry).use { it.readBytes().decodeToString() }).jsonObject
-			val rig = raw["rigEdits"] as? JsonObject ?: return headRevisionId to raw
+			val rig = raw["rigEdits"] as? JsonObject ?: return Triple(headRevisionId, snapHash, raw)
 			val changes = LinkedHashMap<String, JsonElement>()
 			(rig["authoringJournal"] as? JsonObject)?.let { ref ->
 				val keys = ref.getValue("chunks").jsonArray.map { it.jsonPrimitive.content }
@@ -226,10 +246,10 @@ internal class LegacyArchiveReader private constructor(
 				}
 				if (resolved !== sims) changes["simulations"] = resolved
 			}
-			return headRevisionId to (if (changes.isEmpty()) raw else JsonObject(raw + ("rigEdits" to JsonObject(rig + changes))))
+			return Triple(headRevisionId, snapHash, if (changes.isEmpty()) raw else JsonObject(raw + ("rigEdits" to JsonObject(rig + changes))))
 		}
 
-		private fun readV2HeadSnapshot(zip: ZipFile): Pair<String?, JsonObject> {
+		private fun readV2HeadSnapshot(zip: ZipFile): Triple<String?, String, JsonObject> {
 			val headEntry = requireNotNull(zip.getEntry("history/HEAD.json")) { "v2 archive missing history/HEAD.json" }
 			val headJson = json.parseToJsonElement(zip.getInputStream(headEntry).use { it.readBytes().decodeToString() }).jsonObject
 			val headId = headJson.getValue("headNodeId").jsonPrimitive.content
@@ -244,10 +264,11 @@ internal class LegacyArchiveReader private constructor(
 				?: error("v2 archive missing HEAD node: $headId")
 			val nodeJson = json.parseToJsonElement(zip.getInputStream(nodeEntry).use { it.readBytes().decodeToString() }).jsonObject
 			val headRevisionId = nodeJson["revisionId"]?.jsonPrimitive?.contentOrNull
-			val snapKey = WorkspaceStore.snapshotKey(nodeJson.getValue("snapshotHash").jsonPrimitive.content)
+			val snapHash = nodeJson.getValue("snapshotHash").jsonPrimitive.content
+			val snapKey = WorkspaceStore.snapshotKey(snapHash)
 			val revEntry = requireNotNull(zip.getEntry("history/revisions/$snapKey.json")) { "v2 archive missing revision index: $snapKey" }
 			val index = json.parseToJsonElement(zip.getInputStream(revEntry).use { it.readBytes().decodeToString() }).jsonObject
-			return headRevisionId to joinV2Revision(zip, index)
+			return Triple(headRevisionId, snapHash, joinV2Revision(zip, index))
 		}
 
 		private fun joinV2Revision(zip: ZipFile, index: JsonObject): JsonObject {

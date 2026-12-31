@@ -16,7 +16,6 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.zip.ZipFile
 
 /**
  * Formal 3-layer version governance for PSD2Live Project Format v3+.
@@ -277,33 +276,28 @@ internal object ProjectFormatDetector {
 
 	fun detect(file: Path): DetectedProjectFormat? = runCatching {
 		if (!Files.isRegularFile(file)) return null
-		ProjectFormatV3.recoverInterruptedAppendIfNeeded(file)
-		ZipFile(file.toFile()).use { zip ->
-			val entry = zip.getEntry(ProjectArchive.MANIFEST) ?: return null
-			val manifest = zip.getInputStream(entry).use {
-				json.parseToJsonElement(it.readBytes().decodeToString()).jsonObject
-			}
-			if (manifest["format"]?.jsonPrimitive?.contentOrNull != ProjectManifestV3.FORMAT_NAME) return null
-			val version = manifest["containerVersion"]?.jsonPrimitive?.intOrNull
-				?: manifest["version"]?.jsonPrimitive?.intOrNull
-				?: return null
-			val schemas = (manifest["schemaRegistry"] as? JsonObject)
-				?.mapNotNull { (k, v) -> v.jsonPrimitive.intOrNull?.let { k to it } }
-				?.toMap()
-				.orEmpty()
-			DetectedProjectFormat(
-				containerVersion = version,
-				projectId = manifest["projectId"]?.jsonPrimitive?.contentOrNull,
-				isLegacy = version < ProjectManifestV3.CURRENT_CONTAINER_VERSION,
-				minReaderVersion = manifest["minReaderVersion"]?.jsonPrimitive?.intOrNull ?: version,
-				writerAppVersion = manifest["writerAppVersion"]?.jsonPrimitive?.contentOrNull,
-				requiredCapabilities = manifest["requiredCapabilities"]?.jsonArray
-					?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet().orEmpty(),
-				optionalCapabilities = manifest["optionalCapabilities"]?.jsonArray
-					?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet().orEmpty(),
-				schemaRegistry = schemas,
-			)
-		}
+		val manifestBytes = ProjectFormatV3.readManifestBytesReadOnly(file) ?: return null
+		val manifest = json.parseToJsonElement(manifestBytes.decodeToString()).jsonObject
+		if (manifest["format"]?.jsonPrimitive?.contentOrNull != ProjectManifestV3.FORMAT_NAME) return null
+		val version = manifest["containerVersion"]?.jsonPrimitive?.intOrNull
+			?: manifest["version"]?.jsonPrimitive?.intOrNull
+			?: return null
+		val schemas = (manifest["schemaRegistry"] as? JsonObject)
+			?.mapNotNull { (k, v) -> v.jsonPrimitive.intOrNull?.let { k to it } }
+			?.toMap()
+			.orEmpty()
+		DetectedProjectFormat(
+			containerVersion = version,
+			projectId = manifest["projectId"]?.jsonPrimitive?.contentOrNull,
+			isLegacy = version < ProjectManifestV3.CURRENT_CONTAINER_VERSION,
+			minReaderVersion = manifest["minReaderVersion"]?.jsonPrimitive?.intOrNull ?: version,
+			writerAppVersion = manifest["writerAppVersion"]?.jsonPrimitive?.contentOrNull,
+			requiredCapabilities = manifest["requiredCapabilities"]?.jsonArray
+				?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet().orEmpty(),
+			optionalCapabilities = manifest["optionalCapabilities"]?.jsonArray
+				?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet().orEmpty(),
+			schemaRegistry = schemas,
+		)
 	}.getOrNull()
 }
 

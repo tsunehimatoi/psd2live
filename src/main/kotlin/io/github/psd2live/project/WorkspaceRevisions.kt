@@ -488,7 +488,9 @@ internal object WorkspaceRevisions {
 	}
 
 	private fun digestOfSceneState(scene: SceneState, cached: Boolean): ByteArray = sha256Digest {
-		writeInt(scene.canvasWidth); writeInt(scene.canvasHeight); writeNullableString(scene.rootPartId)
+		writeInt(scene.canvasWidth); writeInt(scene.canvasHeight)
+		writeNullableFloat(scene.worldOriginX); writeNullableFloat(scene.worldOriginY); writeNullableFloat(scene.pixelsPerUnit)
+		writeNullableString(scene.rootPartId)
 		writeInt(scene.parts.size); for (p in scene.parts) writePart(p)
 		writeInt(scene.deformers.size)
 		for (d in scene.deformers) writeRaw(if (cached) deformerDigestCache.getOrPut(d) { digestOfDeformer(d) } else digestOfDeformer(d))

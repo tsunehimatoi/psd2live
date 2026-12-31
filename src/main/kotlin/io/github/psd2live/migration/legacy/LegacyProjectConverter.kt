@@ -5,17 +5,23 @@ import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.algorithms.swing.RigSwingEdit
 import io.github.psd2live.codec.image.PngCodec
+import io.github.psd2live.core.GeneratedOverrides
 import io.github.psd2live.core.MaterializedRigCodec
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.PackedAtlas
 import io.github.psd2live.core.PhysicsCatalog
+import io.github.psd2live.core.PipelineAnalysis
 import io.github.psd2live.core.ProgressListener
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.RigStructureEdits
+import io.github.psd2live.core.SeeThroughLayers
+import io.github.psd2live.core.SkeletonBindingInput
+import io.github.psd2live.core.SkeletonRig
 import io.github.psd2live.core.applyKeyformCopy
 import io.github.psd2live.core.applyKeyformDelete
 import io.github.psd2live.core.applyKeyformSet
 import io.github.psd2live.core.applyTo
+import io.github.psd2live.core.finished
 import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.core.modifier.BuiltinModifierPlugins
@@ -541,6 +547,11 @@ internal object LegacyProjectConverter {
 		val rawCmo3 = rawRig["importedCmo3"]?.jsonPrimitive?.contentOrNull
 		val deletedIds = (raw["deletedLayerIds"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }.toSet()
 		val cleanRigBase = decodeCleanRigOverlay(rawRig)
+		val journalGeneratorOverrides = rawJournal.filter {
+			it["op"]?.jsonPrimitive?.contentOrNull == GeneratedOverrides.OP
+		}
+		val effectiveRigBase = if (journalGeneratorOverrides.isEmpty()) cleanRigBase
+		else cleanRigBase.copy(generatorOverrides = (cleanRigBase.generatorOverrides + journalGeneratorOverrides).distinct())
 		val layout = WorkspaceLayoutCodec.decode(raw[WorkspaceLayoutCodec.LAYOUT] as? JsonObject)
 		val cpIdx = rawJournal.indexOfLast { it["op"]?.jsonPrimitive?.contentOrNull == "rig_checkpoint" }
 
@@ -556,7 +567,7 @@ internal object LegacyProjectConverter {
 				hadArrangement = hadArrangement,
 				rawSettings = rawSettings,
 				cleanSettings = cleanSettings,
-				cleanRigBase = cleanRigBase,
+				cleanRigBase = effectiveRigBase,
 				layout = layout,
 				path = path,
 				reader = reader,
@@ -607,7 +618,7 @@ internal object LegacyProjectConverter {
 			layerVisibility = layerVisibility,
 			layerOverrides = layerOverrides,
 			parentOverrides = parentOverrides,
-			rigEdits = cleanRigBase,
+			rigEdits = effectiveRigBase,
 			settings = cleanSettings,
 			meshOverrides = meshOverrides,
 			layout = layout.retaining(remainingIds),
@@ -619,18 +630,31 @@ internal object LegacyProjectConverter {
 		var finalPool = reboundPool
 		var evaluatedRig: io.github.psd2live.core.BuiltRig? = null
 		var evaluatedAtlas: PackedAtlas? = null
-		var evaluatedPhysics: List<RigPhysicsEdit> = cleanRigBase.physicsEdits
-		val upgradedModifierStack = upgradeBuiltinPluginReferences(cleanRigBase.modifierStack)
+		var evaluatedPhysics: List<RigPhysicsEdit> = effectiveRigBase.physicsEdits
+		val upgradedModifierStack = upgradeBuiltinPluginReferences(effectiveRigBase.modifierStack)
 		val hasActiveUpgradedModifiers = (upgradedModifierStack?.get("instances") as? JsonArray)?.isNotEmpty() == true
 		val keepLiveModifierStack = path == ProjectMigrationPath.RECOMPUTE_MODERN && hasActiveUpgradedModifiers
+		val hasLegacyGenerators = effectiveRigBase.swingEdits.isNotEmpty() ||
+			effectiveRigBase.simEdits.isNotEmpty() ||
+			effectiveRigBase.interiorEffects.isNotEmpty()
+		val hasStandaloneSkeleton = effectiveRigBase.modifierStack == null && effectiveRigBase.skeleton?.enabled == true
+		val hasStandaloneGeneratorOverrides = effectiveRigBase.modifierStack == null && effectiveRigBase.generatorOverrides.isNotEmpty()
+
+		var cachedAnalysis: PipelineAnalysis? = null
+		fun resolveAnalysis(cfg: PipelineConfig): PipelineAnalysis? {
+			if (backedSource.layers.isEmpty()) return null
+			return cachedAnalysis ?: PSD2LivePipeline().analyzeSource(backedSource, cfg).also { cachedAnalysis = it }
+		}
 
 		// For LOSSLESS_SOLIDIFY / IMPORT_PURE_IR / READ_ONLY_INSPECT:
 		// 1. Honor the last RigCheckpoint in authoringJournal (replaying post-checkpoint edits).
 		// 2. Otherwise honor the archive's stored MaterializedRig cache (`rig/revisions/<headRev>.json`)
 		//    so even missing third-party or older builtin plugin versions solidify bit-identically.
+		// Remember v4.1.4 stored pre-generator `AuthoredRig` in both checkpoints and `rig/revisions/<rev>.json`:
+		// finish it with standalone skeleton + generators/overrides + visibility/drawOrder, and evaluate active physics.
 		// For RECOMPUTE_MODERN, rebuild fresh from source using the modern pipeline & current builtin plugins.
 		if (path != ProjectMigrationPath.RECOMPUTE_MODERN) {
-			if (cpIdx >= 0) {
+			var decodedAuthored = if (cpIdx >= 0) {
 				val cp = rawJournal[cpIdx]
 				val authoredIdx = cp["authored"]?.jsonObject
 					?: throw IllegalStateException("Legacy rig_checkpoint at journal #$cpIdx is missing 'authored' index")
@@ -639,20 +663,64 @@ internal object LegacyProjectConverter {
 				var puppet = decoded.authored.rig.puppet
 				puppet = replayJournalCommands(puppet, rawJournal, startIndex = cpIdx + 1, checkCancelled = checkCancelled)
 				decoded.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
-				evaluatedRig = decoded.authored.rig.copy(puppet = puppet)
+				decoded.authored.copy(rig = decoded.authored.rig.copy(puppet = puppet))
 			} else {
 				reader.readHeadMaterializedRigIndex()?.let { matIndex ->
 					decodeLegacyCheckpoint(matIndex, reader)?.let { decoded ->
 						decoded.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
-						evaluatedRig = decoded.authored.rig
+						decoded.authored
 					}
+				}
+			}
+			if (decodedAuthored != null) {
+				val baseCfg = baseDoc.config()
+				val finishOverlay = effectiveRigBase.copy(
+					modifierStack = if (hasLegacyGenerators) null else effectiveRigBase.modifierStack,
+				)
+				if (finishOverlay.modifierStack == null && finishOverlay.skeleton?.enabled == true) {
+					val spec = finishOverlay.skeleton
+					val bodyFrame = resolveAnalysis(baseCfg)?.anchors?.character
+					if (bodyFrame != null) {
+						val alreadyBaked = decodedAuthored.rig.puppet.deformers.any { it.id == SkeletonRig.torsoWarpId } ||
+							SkeletonRig.limbBones(spec).any { b -> decodedAuthored.rig.puppet.deformers.any { it.id.raw == b.deformerId } }
+						val nextRig = if (alreadyBaked) {
+							decodedAuthored.rig.copy(skeletonInput = SkeletonBindingInput(spec, bodyFrame))
+						} else {
+							decodedAuthored.rig.copy(
+								puppet = SkeletonRig.generate(decodedAuthored.rig.puppet, spec, bodyFrame),
+								skeletonInput = SkeletonBindingInput(spec, bodyFrame),
+							)
+						}
+						decodedAuthored = decodedAuthored.copy(rig = nextRig)
+					}
+				}
+				val finishedRig = if (finishOverlay.modifierStack == null) {
+					decodedAuthored.finished(
+						overlay = finishOverlay,
+						layerVisibility = baseCfg.layerVisibility,
+						drawOrderOverrides = baseCfg.drawOrderOverrides,
+						seeThrough = SeeThroughLayers.Settings.OFF,
+					)
+				} else {
+					decodedAuthored.finished(
+						overlay = RigEditOverlay.Empty,
+						layerVisibility = baseCfg.layerVisibility,
+						drawOrderOverrides = baseCfg.drawOrderOverrides,
+						seeThrough = SeeThroughLayers.Settings.OFF,
+					)
+				}
+				evaluatedRig = finishedRig
+				val availableParams = finishedRig.puppet.parameters.mapTo(linkedSetOf()) { it.id.raw }
+				val physicsConfig = baseCfg.copy(rigEdits = finishOverlay)
+				evaluatedPhysics = if (finishOverlay.modifierStack == null) {
+					PhysicsCatalog.active(resolveAnalysis(physicsConfig), physicsConfig, availableParams, finishedRig.puppet)
+				} else {
+					PhysicsCatalog.ordered(finishOverlay.physicsEdits, finishOverlay.physicsOrder) { it.id }
+						.filter { it.id !in finishOverlay.disabledPhysicsIds && PhysicsCatalog.issueOf(it, availableParams)?.blocking != true }
 				}
 			}
 		}
 
-		val hasLegacyGenerators = cleanRigBase.swingEdits.isNotEmpty() ||
-			cleanRigBase.simEdits.isNotEmpty() ||
-			cleanRigBase.interiorEffects.isNotEmpty()
 		if (evaluatedRig == null && layout.generation.generated && backedSource.layers.isNotEmpty()) {
 			val pipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
 			val genSource = if (path != ProjectMigrationPath.RECOMPUTE_MODERN && raw["generationSource"] is JsonObject) {
@@ -660,16 +728,16 @@ internal object LegacyProjectConverter {
 				if (decodedGen.layers.isNotEmpty()) decodedGen else backedSource
 			} else backedSource
 			val evalRigEdits = when {
-				path == ProjectMigrationPath.IMPORT_PURE_IR -> cleanRigBase.copy(modifierStack = null)
+				path == ProjectMigrationPath.IMPORT_PURE_IR -> effectiveRigBase.copy(modifierStack = null)
 				hasLegacyGenerators && path == ProjectMigrationPath.RECOMPUTE_MODERN && upgradedModifierStack != null ->
-					cleanRigBase.copy(
+					effectiveRigBase.copy(
 						modifierStack = upgradedModifierStack,
 						swingEdits = emptyList(),
 						simEdits = emptyList(),
 						interiorEffects = emptyList(),
 					)
-				hasLegacyGenerators -> cleanRigBase.copy(modifierStack = null)
-				else -> cleanRigBase.copy(modifierStack = upgradedModifierStack)
+				hasLegacyGenerators -> effectiveRigBase.copy(modifierStack = null)
+				else -> effectiveRigBase.copy(modifierStack = upgradedModifierStack)
 			}
 			val evalConfig = baseDoc.config().copy(rigEdits = evalRigEdits)
 			val preview = pipeline.buildPreview(
@@ -736,8 +804,8 @@ internal object LegacyProjectConverter {
 			baseScene.copy(
 				meshes = remappedMeshes,
 				physics = evaluatedPhysics,
-				motions = cleanRigBase.motionClips,
-				hitAreas = cleanRigBase.hitAreas,
+				motions = effectiveRigBase.motionClips,
+				hitAreas = effectiveRigBase.hitAreas,
 			)
 		} else {
 			SceneStateCodec.decode(
@@ -762,13 +830,19 @@ internal object LegacyProjectConverter {
 				plan = solvedPlan.copy(mode = targetMode),
 			)
 		}
+		val preserveNullModifierStack = path == ProjectMigrationPath.IMPORT_PURE_IR ||
+			(!keepLiveModifierStack && (
+				effectiveRigBase.modifierStack == null ||
+					hasLegacyGenerators ||
+					hasStandaloneSkeleton ||
+					hasStandaloneGeneratorOverrides
+				))
 		val baseCleanOverlay = cleanRigOverlay(
-			source = cleanRigBase.copy(modifierStack = upgradedModifierStack),
+			source = effectiveRigBase.copy(modifierStack = upgradedModifierStack),
 			physics = evaluatedPhysics,
 			meshOnly = baseDoc.config().meshOnly,
-			stripModifierStack = path == ProjectMigrationPath.IMPORT_PURE_IR ||
-				(hasLegacyGenerators && !keepLiveModifierStack),
-			solidifyStackToEmpty = !keepLiveModifierStack && path != ProjectMigrationPath.IMPORT_PURE_IR,
+			stripModifierStack = preserveNullModifierStack,
+			solidifyStackToEmpty = !keepLiveModifierStack && !preserveNullModifierStack,
 			stripLegacyGenerators = hasLegacyGenerators && keepLiveModifierStack,
 		)
 		val preSolidified = baseDoc.copy(
@@ -925,12 +999,14 @@ internal object LegacyProjectConverter {
 			)
 		}
 		val finalSource = lazyImport.source.withAssets(mergedPool)
+		val preserveNullCmo3Stack = path == ProjectMigrationPath.IMPORT_PURE_IR ||
+			(path != ProjectMigrationPath.RECOMPUTE_MODERN && cleanRigBase.modifierStack == null)
 		val cleanOverlay = cleanRigOverlay(
 			source = cleanRigBase.copy(modifierStack = upgradeBuiltinPluginReferences(cleanRigBase.modifierStack)),
 			physics = mergedPhysics,
 			meshOnly = baseConfig.meshOnly,
-			stripModifierStack = path == ProjectMigrationPath.IMPORT_PURE_IR,
-			solidifyStackToEmpty = path != ProjectMigrationPath.RECOMPUTE_MODERN && path != ProjectMigrationPath.IMPORT_PURE_IR,
+			stripModifierStack = preserveNullCmo3Stack,
+			solidifyStackToEmpty = path != ProjectMigrationPath.RECOMPUTE_MODERN && !preserveNullCmo3Stack,
 		)
 		progress(1f)
 		return WorkspaceDocument(
