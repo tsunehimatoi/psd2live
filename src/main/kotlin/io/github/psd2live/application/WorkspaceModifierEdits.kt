@@ -572,8 +572,12 @@ internal object WorkspaceModifierEdits {
             hitAreas = document.rigEdits.hitAreas,
         )
         val hasRemainingModifiers = applied.stack.instances.any { it.enabled }
+        // AUTO reproduces the current pages only when the remaining modifiers repack the atlas with their own tiles, which
+        // gives it a plan of its own. Otherwise the model still shows the author atlas, and packing the baked scene
+        // afresh could move its islands, so that layout is pinned.
+        val repackedByModifiers = model.atlas.plan != authorAtlas.plan
         val effectiveAtlas = if (hasRemainingModifiers && nonSourceTileArt.isEmpty() && model.modifierAuthorAtlas != null) {
-            if (ingested.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.AUTO) ingested.atlas
+            if (repackedByModifiers && ingested.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.AUTO) ingested.atlas
             else WorkspaceModifierConversion.preserveAtlasState(ingested, model.copy(atlas = model.modifierAuthorAtlas), bakedScene, enrichedAssets)
         } else {
             WorkspaceModifierConversion.preserveAtlasState(ingested, model, bakedScene, enrichedAssets)
