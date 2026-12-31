@@ -415,6 +415,24 @@ internal object RigIrCompiler {
     internal fun generatedParameterRoles(available: Set<String>, config: PipelineConfig): List<ParameterRole> =
         parameterRoles(available, emptyMap(), config.motionBasic && config.motionBlink && !config.meshOnly)
 
+    /** Parameter IDs assigned to Cubism's EyeBlink or LipSync groups (where Cubism forbids Repeat). */
+    internal fun effectParameterIds(model: RigPreviewModel): Set<String> {
+        val available = parameterIds(model.rig)
+        val roles = buildList {
+            val output = model.rig.modifierOutput
+            if (output != null) {
+                addAll(authoredRoles(model.rig, model.config, available))
+                addAll(output.parameterRoles)
+            } else if (model.rig.authoredParameterRoles.isNotEmpty()) {
+                addAll(authoredRoles(model.rig, model.config, available))
+            } else {
+                addAll(generatedParameterRoles(available, model.config))
+            }
+        }
+        return roles.filter { it.role == "EyeBlink" || it.role == "LipSync" }
+            .flatMapTo(HashSet()) { it.parameters }
+    }
+
     private fun parameterRoles(available: Set<String>, renames: Map<String, String>, blink: Boolean): List<ParameterRole> = buildList {
         // An ID conversion changes the ID the role refers to, not the role.
         fun standard(id: String) = renames[id] ?: id

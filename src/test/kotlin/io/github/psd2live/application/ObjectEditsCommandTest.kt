@@ -149,4 +149,62 @@ class ObjectEditsCommandTest {
 		assertEquals("PartFace", WorkspaceObjectEdits.standardId("part", "PARTS_01_FACE"))
 		assertEquals(null, WorkspaceObjectEdits.standardId("parameter", "ParamAngleX"))
 	}
+
+	@Test
+	fun blendShapeAndRepeatParameterContractsThroughDocumentCommands() = runBlocking {
+		val builder = WorkspacePreviewBuilder()
+		var (document, model) = sharedBase
+		suspend fun apply(name: String, request: JsonObject) {
+			document = WorkspaceDocumentEdits.apply(op(name, request), document, model)
+			model = builder.build(document)
+		}
+
+		// Creating a blend_shape parameter without explicit min defaults to 0..1 with neutral 0.
+		apply("parameter_create", buildJsonObject {
+			put("parameter_id", "ParamPuff")
+			put("name", "Puff")
+			put("kind", "blend_shape")
+		})
+		val puff = model.rig.puppet.parameters.single { it.id.raw == "ParamPuff" }
+		assertEquals(ParameterKind.BLEND_SHAPE, puff.kind)
+		assertEquals(0f, puff.min)
+		assertEquals(1f, puff.max)
+		assertEquals(0f, puff.default)
+
+		// Unbound parameter can switch between normal and blend_shape and enable repeat.
+		apply("parameter_create", buildJsonObject {
+			put("parameter_id", "ParamSpin")
+			put("name", "Spin")
+		})
+		apply("parameter_update", buildJsonObject {
+			put("parameter_id", "ParamSpin")
+			put("kind", "blend_shape")
+			put("min", 0)
+			put("max", 1)
+			put("default", 0)
+			put("repeat", true)
+		})
+		val spin = model.rig.puppet.parameters.single { it.id.raw == "ParamSpin" }
+		assertEquals(ParameterKind.BLEND_SHAPE, spin.kind)
+		assertTrue(spin.repeat)
+
+		// EyeBlink / LipSync role parameters cannot enable repeat.
+		apply("parameter_create", buildJsonObject {
+			put("parameter_id", "ParamMouthOpenY")
+			put("name", "Mouth Open")
+			put("min", 0)
+			put("max", 1)
+			put("default", 0)
+		})
+		assertFailsWith<IllegalArgumentException> {
+			WorkspaceDocumentEdits.apply(
+				op("parameter_update", buildJsonObject {
+					put("parameter_id", "ParamMouthOpenY")
+					put("repeat", true)
+				}),
+				document,
+				model,
+			)
+		}
+	}
 }

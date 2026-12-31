@@ -1273,7 +1273,7 @@ class PSD2LiveViewModel : AutoCloseable {
                 if (action != "delete") {
                     put("name", name); put("min", min); put("default", default); put("max", max)
                     put("kind", parameterKind.name)
-                    put("repeat", repeat && parameterKind == io.github.psd2live.document.ParameterKind.NORMAL)
+                    put("repeat", repeat)
                 }
             })
         val trailing = if (action == "delete") emptyList() else buildList {

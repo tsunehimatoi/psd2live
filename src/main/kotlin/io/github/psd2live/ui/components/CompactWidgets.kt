@@ -359,6 +359,21 @@ fun IconParameterLink(
 	}
 }
 
+/** Circular dial icon beside the link pin for toggling a repeating parameter between linear and ring modes. */
+@Composable
+fun IconParameterRing(
+	active: Boolean,
+	modifier: Modifier = Modifier.size(12.dp),
+	tint: Color = LocalToolColors.current.textMuted,
+) = GridIcon(modifier, tint) {
+	ring(9f, 9.5f, 5.2f, width = if (active) 1.75f else 1.4f)
+	dot(9f, 4.3f, if (active) 2.2f else 1.7f)
+	if (active) {
+		line(9f, 9.5f, 9f, 6.2f, width = 1.4f)
+		dot(9f, 9.5f, 1.1f)
+	}
+}
+
 /** Plus: add. */
 @Composable
 fun IconAdd(
@@ -1736,7 +1751,7 @@ fun CompactSlider(
 				}
 				SliderKeyShape.Square -> {
 					resources.fillPaint.color = thumbColorArgb
-					val cr = thumbR * 0.35f
+					val cr = (thumbR * 0.14f).coerceAtMost(1.0f * density)
 					canvas.drawRRect(
 						SkiaRRect.makeXYWH(thumbX - thumbR, cy - thumbR, thumbR * 2f, thumbR * 2f, cr),
 						resources.fillPaint,
@@ -1901,11 +1916,12 @@ fun CompactSlider(
 				drawCircle(colors.accent, thumbR, Offset(thumbX, cy), style = Stroke(1.2.dp.toPx()))
 			}
 			SliderKeyShape.Square -> {
+				val cr = (thumbR * 0.14f).coerceAtMost(1.0.dp.toPx())
 				drawRoundRect(
 					thumbColor,
 					Offset(thumbX - thumbR, cy - thumbR),
 					Size(thumbR * 2f, thumbR * 2f),
-					CornerRadius(thumbR * 0.35f),
+					CornerRadius(cr),
 				)
 			}
 		}

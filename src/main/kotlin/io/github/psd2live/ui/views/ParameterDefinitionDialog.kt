@@ -15,7 +15,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import io.github.psd2live.core.ParameterKeyEdits
+import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.ui.componentsForParameter
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.ModalPanel
 import io.github.psd2live.ui.components.ModalTone
@@ -54,11 +56,22 @@ internal fun ParameterDefinitionDialog(
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
     val focusManager = LocalFocusManager.current
-    val baseModel = remember { state.previewModel?.rig?.puppet }
+    val previewModel = remember { state.previewModel }
+    val baseModel = remember { previewModel?.rig?.puppet }
+    val effectParamIds = remember(previewModel) { previewModel?.let(RigIrCompiler::effectParameterIds).orEmpty() }
     val expectedState = remember { viewModel.currentWorkspaceState() }
     val copiesOnOpen = parameter != null && initialAction == ParameterDefinitionInitialAction.COPY
     var copying by remember { mutableStateOf(copiesOnOpen) }
     val creating = parameter == null || copying
+    val isGeneratedLocked = remember(creating, parameter, state.rigEdits.modifierStack, previewModel) {
+        !creating && parameter != null && state.rigEdits.modifierStack != null &&
+            previewModel?.authored?.rig?.puppet?.parameters?.none { it.id == parameter.id } == true
+    }
+    val hasExistingBindings = remember(creating, parameter, baseModel) {
+        !creating && parameter != null && baseModel != null &&
+            baseModel.componentsForParameter(parameter.id).isNotEmpty()
+    }
+    val canChangeKind = creating || (!isGeneratedLocked && !hasExistingBindings)
     var id by remember { mutableStateOf(when {
         copiesOnOpen -> baseModel?.freshParameterId()?.raw.orEmpty()
         else -> parameter?.id?.raw ?: baseModel?.freshParameterId()?.raw.orEmpty()
@@ -72,6 +85,8 @@ internal fun ParameterDefinitionDialog(
     var max by remember { mutableStateOf((parameter?.max ?: 1f).toString()) }
     var kind by remember { mutableStateOf(parameter?.kind ?: ParameterKind.NORMAL) }
     var repeat by remember { mutableStateOf(parameter?.repeat ?: false) }
+    val repeatBlockedByRole = id.trim() in effectParamIds
+    val canChangeRepeat = !isGeneratedLocked && !repeatBlockedByRole
     var deleting by remember { mutableStateOf(parameter != null && initialAction == ParameterDefinitionInitialAction.DELETE) }
     var failure by remember { mutableStateOf<String?>(null) }
     var keyEdits by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
@@ -79,19 +94,31 @@ internal fun ParameterDefinitionDialog(
     val low = min.toFloatOrNull()
     val neutral = default.toFloatOrNull()
     val high = max.toFloatOrNull()
+    val blendRangeMissingZero = kind == ParameterKind.BLEND_SHAPE && low != null && high != null &&
+        low.isFinite() && high.isFinite() && low < high && 0f !in low..high
     val valid = id.isNotBlank() && name.isNotBlank() &&
         (!creating || baseModel?.parameters.orEmpty().none { it.id.raw == id.trim() }) &&
         low != null && neutral != null && high != null && low.isFinite() && neutral.isFinite() && high.isFinite() &&
-        low < high && neutral in low..high
+        low < high && neutral in low..high && !blendRangeMissingZero
     val normalizedKeyEdits = keyEdits.map { JsonObject(it + ("parameter" to JsonPrimitive(id.trim()))) }
-    val staged = remember(baseModel, id, name, low, neutral, high, valid, keyEdits, creating, kind) {
+    val staged = remember(baseModel, id, name, low, neutral, high, valid, keyEdits, creating, kind, repeat) {
         runCatching {
             check(valid)
             val base = requireNotNull(baseModel)
             val paramId = ParameterId(id.trim())
             val definition = if (creating) base.withParameterCreated(paramId, name.trim(), kind)
             else base.withParameterRenamed(paramId, name.trim())
-            normalizedKeyEdits.fold(definition.withParameterRange(paramId, low, neutral, high), ParameterKeyEdits::apply)
+            val ranged = definition.withParameterRange(paramId, low, neutral, high).let { m ->
+                m.copy(parameters = m.parameters.map { p ->
+                    if (p.id == paramId) {
+                        val seededKeys = if (kind == ParameterKind.BLEND_SHAPE && p.keys.isNullOrEmpty()) {
+                            listOf(0f, if (high > 0f) high else low).distinct().sorted()
+                        } else p.keys
+                        p.copy(kind = kind, repeat = repeat && !repeatBlockedByRole, keys = seededKeys)
+                    } else p
+                })
+            }
+            normalizedKeyEdits.fold(ranged, ParameterKeyEdits::apply)
         }
     }
     val fallback = remember(baseModel, parameter?.id, keyEdits) {
@@ -133,7 +160,7 @@ internal fun ParameterDefinitionDialog(
             neutral ?: 0f,
             high ?: 1f,
             parameterKind = kind,
-            repeat = repeat,
+            repeat = repeat && !repeatBlockedByRole,
             keyEdits = if (action == "delete") emptyList() else normalizedKeyEdits,
             expectedState = expectedState,
             parentGroupId = if (creating) parentGroupId else null,
@@ -199,40 +226,54 @@ internal fun ParameterDefinitionDialog(
                             label = tr("parameters.lock"),
                         )
                     }
-                    if (creating) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CompactButton(tr("parameters.kindNormal"), {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CompactButton(tr("parameters.kindNormal"), {
+                            if (kind != ParameterKind.NORMAL) {
                                 kind = ParameterKind.NORMAL
-                            }, enabled = !busy, isPrimary = kind == ParameterKind.NORMAL, height = 22.dp)
-                            CompactButton(tr("parameters.kindBlend"), {
+                                keyEdits = emptyList()
+                                undone = emptyList()
+                                failure = null
+                            }
+                        }, enabled = !busy && canChangeKind, isPrimary = kind == ParameterKind.NORMAL, height = 22.dp)
+                        CompactButton(tr("parameters.kindBlend"), {
+                            if (kind != ParameterKind.BLEND_SHAPE) {
                                 kind = ParameterKind.BLEND_SHAPE
-                                if (min == "-1.0" || min == "-1") min = "0"
-                                if (max == "1.0" || max == "1") max = "1"
-                                if (default == "0.0" || default == "0") default = "0"
-                                if (low == -1f && high == 1f && neutral == 0f) {
+                                keyEdits = emptyList()
+                                undone = emptyList()
+                                failure = null
+                                if ((low == -1f && high == 1f && neutral == 0f) ||
+                                    (low != null && high != null && 0f !in low..high)
+                                ) {
                                     min = "0"
                                     default = "0"
                                     max = "1"
                                 }
-                            }, enabled = !busy, isPrimary = kind == ParameterKind.BLEND_SHAPE, height = 22.dp)
-                        }
+                            }
+                        }, enabled = !busy && canChangeKind, isPrimary = kind == ParameterKind.BLEND_SHAPE, height = 22.dp)
                     }
-                    if (kind == ParameterKind.NORMAL) {
-                        // Part of the definition: the value wraps, and motions may key it turns past its range.
-                        CompactCheckbox(
-                            checked = repeat,
-                            onCheckedChange = { repeat = it },
-                            label = tr("parameters.repeat"),
-                            enabled = !busy,
-                        )
+                    if (!canChangeKind && !creating) {
+                        Text(tr("parameters.kindLockedHint"), style = typography.caption, color = colors.textMuted)
+                    }
+                    // Part of the definition: the value wraps, and motions may key it turns past its range.
+                    CompactCheckbox(
+                        checked = repeat && !repeatBlockedByRole,
+                        onCheckedChange = { repeat = it },
+                        label = tr("parameters.repeat"),
+                        enabled = !busy && canChangeRepeat,
+                    )
+                    if (repeatBlockedByRole) {
+                        Text(tr("parameters.repeatRoleBlockedHint"), style = typography.caption, color = colors.textMuted)
+                    } else if (repeat) {
                         // A target that cannot carry the setting drops it on export: the hint warns then.
                         val carried = baseModel?.runtimeTarget?.supports(io.github.psd2live.document.RuntimeFeature.ParameterRepeat) != false
-                        if (repeat) Text(tr("parameters.repeatHint"), style = typography.caption, color = if (carried) colors.textMuted else colors.warning)
+                        Text(tr("parameters.repeatHint"), style = typography.caption, color = if (carried) colors.textMuted else colors.warning)
                     }
                     if (copying) {
                         Text(tr("parameters.duplicateHint"), style = typography.caption, color = colors.textMuted)
                     }
-                    if (!valid) {
+                    if (blendRangeMissingZero) {
+                        Text(tr("parameters.blendRangeRequiresZero"), style = typography.caption, color = colors.error)
+                    } else if (!valid) {
                         Text(tr("parameters.invalidDefinition"), style = typography.caption, color = colors.error)
                     }
                     if (axisModel != null && axisParameter != null) {

@@ -54,20 +54,22 @@ internal fun registerWorkspaceCommands(catalog: WorkspaceCommands, workspace: Wo
 private fun registerCatalogParameterCommands(catalog: WorkspaceCommands, parameter: WorkspaceParameterPort) {
 	catalog.register(
 		name = "parameter_create",
-		description = "Create a real Cubism parameter in the authoritative rig. kind=blend_shape stores an additive blend-shape parameter (square keys, neutral at 0) instead of a keyform axis. It survives layer/mesh rebuilds, history checkout, restart and export.",
+		description = "Create a real Cubism parameter in the authoritative rig. kind=blend_shape stores an additive blend-shape parameter (square keys, default range 0..1 with neutral at 0; cannot be linked into a 2D pair) instead of a keyform axis. repeat=true wraps out-of-range values (forbidden on EyeBlink/LipSync parameters). It survives layer/mesh rebuilds, history checkout, restart and export.",
 		inputSchema = parameterCreateSchema(),
 		hints = MUTATING,
 	) { request ->
+		val kind = request.optionalString("kind") ?: "normal"
+		val defaultMin = if (kind.equals("blend_shape", ignoreCase = true)) 0f else -1f
 		mutationResult {
 			parameter.createParameter(
 				WorkspaceCreateParameterRequest(
 					id = request.requiredString("parameter_id"),
 					expectedState = request.requiredString("state"),
 					name = request.requiredString("name"),
-					min = request.float("min", -1f),
+					min = request.float("min", defaultMin),
 					max = request.float("max", 1f),
 					default = request.float("default", 0f),
-					kind = request.optionalString("kind") ?: "normal",
+					kind = kind,
 					repeat = request.boolean("repeat", false),
 					taskId = request.optionalString("task_id"),
 				),
@@ -77,7 +79,7 @@ private fun registerCatalogParameterCommands(catalog: WorkspaceCommands, paramet
 
 	catalog.register(
 		name = "parameter_update",
-		description = "Update a Cubism parameter's name, numeric range/default, kind, or repeat flag. The stable parameter ID is not renamed.",
+		description = "Update a Cubism parameter's name, numeric range/default, kind (normal <-> blend_shape when unbound), or repeat flag (forbidden on EyeBlink/LipSync). The stable parameter ID is not renamed.",
 		inputSchema = parameterUpdateSchema(),
 		hints = MUTATING,
 	) { request ->

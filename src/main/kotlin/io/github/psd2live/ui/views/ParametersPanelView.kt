@@ -128,6 +128,10 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.ParameterKeyBoundComponent
 import io.github.psd2live.ui.ParameterKeyMarks
 import io.github.psd2live.ui.ParameterKeyOwner
+import io.github.psd2live.ui.ParameterMiddleClickTarget
+import io.github.psd2live.ui.componentsForParameter
+import io.github.psd2live.ui.componentsForParameters
+import io.github.psd2live.ui.resolveParameterMiddleClickTarget
 import io.github.psd2live.ui.components.ColorPickerPopupContent
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.CompactMenuItem
@@ -141,6 +145,7 @@ import io.github.psd2live.ui.components.ArtMeshIcon
 import io.github.psd2live.ui.components.IconFolder
 import io.github.psd2live.ui.components.IconLock
 import io.github.psd2live.ui.components.IconParameterLink
+import io.github.psd2live.ui.components.IconParameterRing
 import io.github.psd2live.ui.components.IconPhysics
 import io.github.psd2live.ui.components.IconReset
 import io.github.psd2live.ui.components.IconRotationDeformer
@@ -168,11 +173,14 @@ import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
+import io.github.psd2live.ui.theme.ToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import java.awt.Cursor
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import io.github.psd2live.rig.edit.materializedParameterTree
 import io.github.psd2live.rig.model.EPS_KEY
@@ -501,6 +509,8 @@ internal fun ParametersListView(
 	}
 	val openOverrides = remember { mutableStateMapOf<String, Boolean>() }
 	val padHeights = remember { mutableStateMapOf<Pair<ParameterId, ParameterId>, Dp>() }
+	val ringModes = remember { mutableStateMapOf<ParameterId, Boolean>() }
+	val ringHeights = remember { mutableStateMapOf<ParameterId, Dp>() }
 	var renamingGroupId by remember { mutableStateOf<String?>(null) }
 	var renameDraft by remember { mutableStateOf("") }
 	var renameOriginal by remember { mutableStateOf("") }
@@ -557,11 +567,27 @@ internal fun ParametersListView(
 	}
 
 	val layerIdByDrawableId = model?.rig?.layerIdByDrawableId.orEmpty()
+	val drawableIdByLayerId = remember(layerIdByDrawableId) {
+		layerIdByDrawableId.entries.associate { (drawableId, layerId) -> layerId to drawableId }
+	}
 	fun selectBoundComponent(component: ParameterKeyBoundComponent) {
 		when (component.kind) {
 			"mesh" -> viewModel.selectLayer(layerIdByDrawableId[component.id] ?: component.id)
 			"deformer" -> viewModel.selectDeformer(component.id)
 			else -> Unit
+		}
+	}
+	fun selectParameterBoundObjects(parameterIds: List<ParameterId>) {
+		val currentPuppet = latestState.value.previewModel?.rig?.puppet ?: return
+		val bound = currentPuppet.componentsForParameters(parameterIds)
+		if (bound.isEmpty()) return
+		val cur = latestState.value
+		val curLayerIds = cur.selectedLayerIds.ifEmpty { setOfNotNull(cur.selectedLayerId) }
+		val curDrawableIds = curLayerIds.mapTo(HashSet()) { layerId -> drawableIdByLayerId[layerId] ?: layerId }
+		when (val target = resolveParameterMiddleClickTarget(bound, cur.selectedDeformerId, curDrawableIds)) {
+			is ParameterMiddleClickTarget.Deformer -> viewModel.selectDeformer(target.deformerId)
+			is ParameterMiddleClickTarget.Drawables -> viewModel.selectDrawables(target.drawableIds)
+			null -> Unit
 		}
 	}
 	fun reportKeyHover(
@@ -889,6 +915,10 @@ internal fun ParametersListView(
 										)
 									}
 									is ParameterPanelRow.Single -> {
+										val isRing = row.parameter.repeat &&
+											(ringModes[row.parameter.id] ?: AppSettings.parameterRingMode(row.parameter.id.raw))
+										val ringHeight = ringHeights[row.parameter.id]
+											?: AppSettings.parameterRingHeight(row.parameter.id.raw).dp
 										ParameterRowItem(
 											param = row.parameter,
 											depth = row.depth,
@@ -898,8 +928,24 @@ internal fun ParametersListView(
                                             related = row.parameter.id in relatedIds,
                                             selectedKeys = selectedKeyMarks[row.parameter.id]?.allKeys.orEmpty(),
 											nextSiblingParam = row.nextSiblingParam,
+											ringMode = isRing,
+											ringHeight = ringHeight,
+											onToggleRingMode = {
+												val next = !isRing
+												ringModes[row.parameter.id] = next
+												AppSettings.setParameterRingMode(row.parameter.id.raw, next)
+											},
+											onRingHeightChange = {
+												ringHeights[row.parameter.id] = it
+											},
+											onRingHeightChangeFinished = {
+												AppSettings.setParameterRingHeight(row.parameter.id.raw, it.value)
+											},
 											onLinkWith = { targetParamId ->
 												viewModel.setParameterLink(row.parameter.id.raw, targetParamId, true)
+											},
+											onSelectBoundObjects = {
+												selectParameterBoundObjects(listOf(row.parameter.id))
 											},
 											onKeyHover = { key, trackCoords, localY ->
 												if (key == null || puppet == null) {
@@ -956,6 +1002,9 @@ internal fun ParametersListView(
 											verticalKeys = keyMarksByParameter[row.vertical.id],
 											onUnlink = {
 												viewModel.setParameterLink(row.horizontal.id.raw, row.vertical.id.raw, false)
+											},
+											onSelectBoundObjects = { ids ->
+												selectParameterBoundObjects(ids)
 											},
 											onKeyHover = { xKey, yKey, trackCoords, localY ->
 												if (xKey == null || yKey == null || puppet == null) {
@@ -1635,7 +1684,7 @@ private fun ParameterValueEditor(param: Parameter, value: () -> Float, enabled: 
 			.onFocusChanged { focus ->
 				if (focused && !focus.isFocused) {
 					if (enabledState) draft.replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() }?.let {
-						onValueChange(it.coerceIn(param.min, param.max))
+						onValueChange(wrapParameterInputValue(it, param.min, param.max, param.repeat))
 					}
 					onClose()
 				}
@@ -1661,11 +1710,56 @@ private val ParamRowNameStart = 2.dp + ParamRowLinkWidth + ParamRowLinkSpacer
 private val ParamTrackInsetHorizontal = 6.dp
 private val ParamPadInsetVertical = 14.dp
 private val ParamKeyRadius = 2.8.dp
-private val ParamThumbRadius = 5.2.dp
+private val ParamThumbRadius = 4.8.dp
 
 /**
- * Cubism Parameter palette track: thin line + hollow key dots + live2d handle (blue with white core on-key).
- * Left drag = free scrub. Hover a key then right-click = snap to that key.
+ * Maps a raw slider fraction [rawFraction] (0 at min, 1 at max) to a parameter value.
+ * For repeating parameters, values dragged strictly outside `[0, 1]` wrap continuously around the range
+ * (e.g. `1.3` past the right end wraps to `0.3` from the left; `-0.3` wraps to `0.7`).
+ */
+internal fun mapParameterTrackPosition(
+	rawFraction: Float,
+	min: Float,
+	max: Float,
+	repeat: Boolean,
+): Float {
+	val span = max - min
+	if (!rawFraction.isFinite() || !span.isFinite() || span <= 0f) return min
+	val t = if (repeat && (rawFraction < 0f || rawFraction > 1f)) {
+		val mod = rawFraction % 1f
+		val wrapped = if (mod < 0f) mod + 1f else mod
+		if (wrapped == 0f) 0f else wrapped
+	} else {
+		rawFraction.coerceIn(0f, 1f)
+	}
+	val result = (min + t * span).coerceIn(min, max)
+	return if (result == 0f) 0f else result
+}
+
+/** Normalizes a typed numeric input value: wraps out-of-range values for repeating parameters, clamps otherwise. */
+internal fun wrapParameterInputValue(
+	value: Float,
+	min: Float,
+	max: Float,
+	repeat: Boolean,
+): Float {
+	val span = max - min
+	if (!value.isFinite() || !span.isFinite() || span <= 0f) return min
+	if (!repeat || value in min..max) {
+		val clamped = value.coerceIn(min, max)
+		return if (clamped == 0f) 0f else clamped
+	}
+	val mod = (value - min) % span
+	val wrapped = min + if (mod < 0f) mod + span else mod
+	val bounded = wrapped.coerceIn(min, max)
+	return if (bounded == 0f) 0f else bounded
+}
+
+/**
+ * Cubism Parameter palette track: thin line + key dots (green when bound to selection, hollow otherwise) +
+ * semantic current-value thumb (red for normal, purple for repeat; crisp square for blend shapes).
+ * Left drag = free scrub (wraps past endpoints when [repeat]). Hover a key then right-click = snap to that key.
+ * Middle-click = select bound object(s).
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -1678,7 +1772,9 @@ internal fun ParameterTrack(
     highlightedKeys: List<Float> = emptyList(),
 	modifier: Modifier = Modifier,
 	enabled: Boolean = true,
+	repeat: Boolean = false,
 	thumbShape: SliderKeyShape = SliderKeyShape.Circle,
+	onMiddleClick: (() -> Unit)? = null,
 	onHoverKey: ((key: Float?, trackCoords: LayoutCoordinates?, localY: Float) -> Unit)? = null,
 	onGestureStart: () -> Unit = {},
 	onGestureEnd: () -> Unit = {},
@@ -1694,7 +1790,9 @@ internal fun ParameterTrack(
 	val colors = LocalToolColors.current
 	val changeValue by rememberUpdatedState(onValueChange)
 	val hoverKeyCb by rememberUpdatedState(onHoverKey)
+	val middleClickCb by rememberUpdatedState(onMiddleClick)
 	val valueNow by rememberUpdatedState(value)
+	val repeatNow by rememberUpdatedState(repeat)
 	val span = (valueRange.endInclusive - valueRange.start).takeIf { it > 1e-6f } ?: 1f
 	val marks = remember(keyMarks, valueRange) {
 		keyMarks
@@ -1717,7 +1815,7 @@ internal fun ParameterTrack(
 
 	fun valueOf(x: Float, width: Float, inset: Float): Float {
 		val usable = (width - 2f * inset).coerceAtLeast(1f)
-		return valueRange.start + ((x - inset) / usable).coerceIn(0f, 1f) * span
+		return mapParameterTrackPosition((x - inset) / usable, valueRange.start, valueRange.endInclusive, repeatNow)
 	}
 
 	fun hitKey(x: Float, width: Float, inset: Float, radius: Float): Float? {
@@ -1762,6 +1860,11 @@ internal fun ParameterTrack(
 			hoverKeyCb?.invoke(null, null, 0f)
 		}
 		.onPointerEvent(PointerEventType.Press) { event ->
+			if (event.button == PointerButton.Tertiary) {
+				middleClickCb?.invoke()
+				event.changes.forEach { it.consume() }
+				return@onPointerEvent
+			}
 			if (!enabled || event.button != PointerButton.Secondary) return@onPointerEvent
 			val x = event.changes.firstOrNull()?.position?.x ?: return@onPointerEvent
 			val inset = insetDp.toPx()
@@ -1811,10 +1914,15 @@ internal fun ParameterTrack(
 		onDispose { resources.close() }
 	}
 	val trackColorArgb = colors.textMuted.copy(alpha = 0.55f).toSkiaArgb()
-	val keyStrokeArgb = colors.textMuted.copy(alpha = 0.85f).toSkiaArgb()
+	val keyStrokeArgb = parameterKeyStrokeArgb(colors)
 	val panelBgArgb = colors.panelBackground.toSkiaArgb()
+	val keyFillArgb = parameterKeyFillArgb(colors)
 	val accentArgb = colors.accent.toSkiaArgb()
 	val accentHaloArgb = colors.accent.copy(alpha = 0.22f).toSkiaArgb()
+	val relatedKeyArgb = colors.paramRelatedKey.toSkiaArgb()
+	val relatedHaloArgb = colors.paramRelatedKey.copy(alpha = 0.26f).toSkiaArgb()
+	val normalThumbArgb = colors.paramThumb.toSkiaArgb()
+	val repeatThumbArgb = colors.paramRepeatThumb.toSkiaArgb()
 	val textMutedArgb = colors.textMuted.toSkiaArgb()
 	val disabledArgb = colors.textDisabled.toSkiaArgb()
 
@@ -1840,6 +1948,7 @@ internal fun ParameterTrack(
 			currentValue = currentVal,
 			enabled = enabled,
 			thumbShape = thumbShape,
+			isRepeat = repeat,
 			marks = marks,
 			markValues = markValues,
 			markHighlighted = markHighlighted,
@@ -1855,8 +1964,13 @@ internal fun ParameterTrack(
 			trackColorArgb = trackColorArgb,
 			keyStrokeArgb = keyStrokeArgb,
 			panelBgArgb = panelBgArgb,
+			keyFillArgb = keyFillArgb,
 			accentArgb = accentArgb,
 			accentHaloArgb = accentHaloArgb,
+			relatedKeyArgb = relatedKeyArgb,
+			relatedHaloArgb = relatedHaloArgb,
+			normalThumbArgb = normalThumbArgb,
+			repeatThumbArgb = repeatThumbArgb,
 			textMutedArgb = textMutedArgb,
 			disabledArgb = disabledArgb,
 			gpu = holeGpu,
@@ -1871,12 +1985,17 @@ internal fun ParameterTrack(
 			highlightedKeys,
 			hoverKey,
 			enabled,
+			repeat,
 			drawAlpha,
 			valueRange,
 			thumbShape,
 			holeBgArgb,
 			accentArgb,
+			relatedKeyArgb,
+			normalThumbArgb,
+			repeatThumbArgb,
 			panelBgArgb,
+			keyFillArgb,
 			isResizing,
 		) { Any() }
 		val dirtyState = remember {
@@ -2003,6 +2122,358 @@ private fun ParameterLinkSlot(
 	) { content() }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ParameterRingToggleSlot(
+	active: Boolean,
+	onClick: () -> Unit,
+	modifier: Modifier = Modifier,
+) {
+	val colors = LocalToolColors.current
+	val interaction = remember { MutableInteractionSource() }
+	val hovered by interaction.collectIsHoveredAsState()
+	val tooltip = tr(if (active) "parameters.ringModeDisableTooltip" else "parameters.ringModeEnableTooltip")
+	TooltipArea(
+		tooltip = { ParameterTooltip(tooltip) },
+		delayMillis = Motion.TooltipDelay,
+	) {
+		Box(
+			modifier = modifier
+				.size(width = ParamRowLinkWidth, height = 16.dp)
+				.hoverable(interaction)
+				.clickable(interactionSource = interaction, indication = null, onClick = onClick)
+				.pointerHoverIcon(HandPointer),
+			contentAlignment = Alignment.Center,
+		) {
+			IconParameterRing(
+				active = active,
+				modifier = Modifier.size(12.dp),
+				tint = when {
+					active -> colors.paramRepeatThumb
+					hovered -> colors.textPrimary
+					else -> colors.textMuted.copy(alpha = 0.78f)
+				},
+			)
+		}
+	}
+}
+
+/**
+ * Circular 360° dial control for a repeating parameter: 12 o'clock is the min/max seam, clockwise covers the range.
+ * Left drag rotates continuously around the ring across the seam; hover + right-click snaps to a key; middle-click
+ * selects bound object(s).
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun ParameterRingTrack(
+	value: () -> Float,
+	onValueChange: (Float) -> Unit,
+	valueRange: ClosedFloatingPointRange<Float>,
+	keyMarks: List<SliderKeyMark>,
+	highlightedKeys: List<Float> = emptyList(),
+	modifier: Modifier = Modifier,
+	enabled: Boolean = true,
+	thumbShape: SliderKeyShape = SliderKeyShape.Circle,
+	onMiddleClick: (() -> Unit)? = null,
+	onHoverKey: ((key: Float?, trackCoords: LayoutCoordinates?, localY: Float) -> Unit)? = null,
+	onGestureStart: () -> Unit = {},
+	onGestureEnd: () -> Unit = {},
+	holeGpu: WindowGpu? = null,
+	holeViewId: String? = null,
+	holeLayer: String? = null,
+	holeEnabled: Boolean = false,
+	holeBgArgb: Int = 0,
+	drawAlpha: Float = 1f,
+	slotVersion: (() -> Long)? = null,
+	isResizing: Boolean = false,
+) {
+	val colors = LocalToolColors.current
+	val changeValue by rememberUpdatedState(onValueChange)
+	val hoverKeyCb by rememberUpdatedState(onHoverKey)
+	val middleClickCb by rememberUpdatedState(onMiddleClick)
+	val valueNow by rememberUpdatedState(value)
+	val span = (valueRange.endInclusive - valueRange.start).takeIf { it > 1e-6f } ?: 1f
+	val marks = remember(keyMarks, valueRange) {
+		val filtered = keyMarks
+			.filter { it.value >= valueRange.start - 1e-4f && it.value <= valueRange.endInclusive + 1e-4f }
+			.sortedBy { it.value }
+		val dedup = ArrayList<SliderKeyMark>(filtered.size)
+		for (mark in filtered) {
+			if (dedup.none { parameterRingKeysMatch(it.value, mark.value, span) }) {
+				dedup.add(mark)
+			}
+		}
+		dedup
+	}
+	val markValues = remember(marks) { FloatArray(marks.size) { marks[it].value } }
+	val marksState by rememberUpdatedState(marks)
+	var hoverKey by remember { mutableStateOf<Float?>(null) }
+	val ringCoords = remember { LayoutCoordsBox() }
+	val keyRadiusDp = ParamKeyRadius
+	val thumbRadiusDp = ParamThumbRadius
+
+	fun hitKey(pos: Offset, width: Float, height: Float, density: Float, radiusPx: Float): Pair<Float, Float>? {
+		val geom = computeParameterRingGeometry(width, height, density)
+		var best: Pair<Float, Float>? = null
+		var bestDist = radiusPx
+		for (mark in marksState) {
+			val theta = parameterRingAngle(mark.value, valueRange.start, valueRange.endInclusive)
+			val mx = geom.cx + (cos(theta) * geom.radius).toFloat()
+			val my = geom.cy + (sin(theta) * geom.radius).toFloat()
+			val dist = hypot(mx - pos.x, my - pos.y)
+			if (dist <= bestDist) {
+				bestDist = dist
+				best = mark.value to my
+			}
+		}
+		return best
+	}
+
+	fun valueAt(pos: Offset, width: Float, height: Float, density: Float): Float? {
+		val geom = computeParameterRingGeometry(width, height, density)
+		val dx = pos.x - geom.cx
+		val dy = pos.y - geom.cy
+		if (hypot(dx, dy) < 2f * density) return null
+		return parameterRingValueFromOffset(dx, dy, valueRange.start, valueRange.endInclusive)
+	}
+
+	val pointerModifier = modifier
+		.onGloballyPositioned { ringCoords.value = it }
+		.pointerHoverIcon(
+			if (enabled) PointerIcon(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR))
+			else PointerIcon.Default,
+		)
+		.onPointerEvent(PointerEventType.Move) { event ->
+			if (!enabled) return@onPointerEvent
+			if (event.changes.any { it.pressed }) {
+				if (hoverKey != null) {
+					hoverKey = null
+					hoverKeyCb?.invoke(null, null, 0f)
+				}
+				return@onPointerEvent
+			}
+			val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
+			val hit = hitKey(pos, size.width.toFloat(), size.height.toFloat(), density, 10.dp.toPx())
+			val key = hit?.first
+			if (key != hoverKey) {
+				hoverKey = key
+				hoverKeyCb?.invoke(key, ringCoords.value, hit?.second ?: (size.height * 0.5f))
+			}
+		}
+		.onPointerEvent(PointerEventType.Exit) {
+			hoverKey = null
+			hoverKeyCb?.invoke(null, null, 0f)
+		}
+		.onPointerEvent(PointerEventType.Press) { event ->
+			if (event.button == PointerButton.Tertiary) {
+				middleClickCb?.invoke()
+				event.changes.forEach { it.consume() }
+				return@onPointerEvent
+			}
+			if (!enabled || event.button != PointerButton.Secondary) return@onPointerEvent
+			val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
+			val hit = hitKey(pos, size.width.toFloat(), size.height.toFloat(), density, 10.dp.toPx()) ?: return@onPointerEvent
+			changeValue(hit.first)
+			event.changes.forEach { it.consume() }
+		}
+		.pointerInput(valueRange, enabled) {
+			if (!enabled) return@pointerInput
+			awaitEachGesture {
+				val down = awaitFirstDown()
+				if (currentEvent.button != null && currentEvent.button != PointerButton.Primary) {
+					down.consume()
+					do {
+						val event = awaitPointerEvent()
+						event.changes.forEach { it.consume() }
+					} while (event.changes.any { it.pressed })
+					return@awaitEachGesture
+				}
+				try {
+					onGestureStart()
+					val clickedKey = hitKey(down.position, size.width.toFloat(), size.height.toFloat(), density, 7.dp.toPx())?.first
+					(clickedKey ?: valueAt(down.position, size.width.toFloat(), size.height.toFloat(), density))?.let(changeValue)
+					down.consume()
+					drag(down.id) { change ->
+						change.consume()
+						valueAt(change.position, size.width.toFloat(), size.height.toFloat(), density)?.let(changeValue)
+					}
+				} finally {
+					onGestureEnd()
+				}
+			}
+		}
+
+	val markHighlighted = remember(marks, highlightedKeys, span) {
+		BooleanArray(marks.size) { idx ->
+			val mv = marks[idx].value
+			highlightedKeys.any { parameterRingKeysMatch(it, mv, span) }
+		}
+	}
+	val preparedMarks = remember(marks, markHighlighted, hoverKey) {
+		buildPreparedTrackAxisMarks(marks, markHighlighted, hoverKey)
+	}
+	val resources = remember { DirectRingSkiaResources() }
+	DisposableEffect(resources) {
+		onDispose { resources.close() }
+	}
+	val trackColorArgb = colors.textMuted.copy(alpha = 0.55f).toSkiaArgb()
+	val keyStrokeArgb = parameterKeyStrokeArgb(colors)
+	val panelBgArgb = colors.panelBackground.toSkiaArgb()
+	val keyFillArgb = parameterKeyFillArgb(colors)
+	val accentArgb = colors.accent.toSkiaArgb()
+	val accentHaloArgb = colors.accent.copy(alpha = 0.22f).toSkiaArgb()
+	val relatedKeyArgb = colors.paramRelatedKey.toSkiaArgb()
+	val relatedHaloArgb = colors.paramRelatedKey.copy(alpha = 0.26f).toSkiaArgb()
+	val repeatThumbArgb = colors.paramRepeatThumb.toSkiaArgb()
+	val textMutedArgb = colors.textMuted.toSkiaArgb()
+	val disabledArgb = colors.textDisabled.toSkiaArgb()
+
+	fun paintRing(
+		canvas: org.jetbrains.skia.Canvas,
+		width: Float,
+		height: Float,
+		d: Float,
+		fs: Float,
+		fillBg: Boolean,
+		applyAlphaLayer: Boolean,
+		currentVal: Float,
+	) {
+		resources.drawRing(
+			canvas = canvas,
+			width = width,
+			height = height,
+			density = d,
+			fontScale = fs,
+			valueStart = valueRange.start,
+			valueEnd = valueRange.endInclusive,
+			span = span,
+			currentValue = currentVal,
+			enabled = enabled,
+			thumbShape = thumbShape,
+			marks = marks,
+			markValues = markValues,
+			markHighlighted = markHighlighted,
+			preparedMarks = preparedMarks,
+			hoverKey = hoverKey,
+			keyRadiusDpValue = keyRadiusDp.value,
+			thumbRadiusDpValue = thumbRadiusDp.value,
+			fillBg = fillBg,
+			holeBgArgb = holeBgArgb,
+			applyAlphaLayer = applyAlphaLayer,
+			drawAlpha = drawAlpha,
+			trackColorArgb = trackColorArgb,
+			keyStrokeArgb = keyStrokeArgb,
+			panelBgArgb = panelBgArgb,
+			keyFillArgb = keyFillArgb,
+			accentArgb = accentArgb,
+			accentHaloArgb = accentHaloArgb,
+			relatedKeyArgb = relatedKeyArgb,
+			relatedHaloArgb = relatedHaloArgb,
+			repeatThumbArgb = repeatThumbArgb,
+			textMutedArgb = textMutedArgb,
+			disabledArgb = disabledArgb,
+			gpu = holeGpu,
+			isResizing = isResizing,
+		)
+	}
+
+	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
+		val slotVersionNow by rememberUpdatedState(slotVersion)
+		val visualStamp = remember(
+			marks,
+			highlightedKeys,
+			hoverKey,
+			enabled,
+			drawAlpha,
+			valueRange,
+			thumbShape,
+			holeBgArgb,
+			accentArgb,
+			relatedKeyArgb,
+			repeatThumbArgb,
+			panelBgArgb,
+			keyFillArgb,
+			isResizing,
+		) { Any() }
+		val dirtyState = remember {
+			object {
+				var lastSlotVersion = Long.MIN_VALUE
+				var lastValueBits = Int.MIN_VALUE
+				var lastVisual: Any? = null
+			}
+		}
+		LaunchedEffect(holeGpu, visualStamp) {
+			holeGpu.requestRedraw()
+		}
+		LiveCompositedHole(
+			modifier = pointerModifier,
+			gpu = holeGpu,
+			viewId = holeViewId,
+			enabled = holeEnabled,
+			layer = holeLayer,
+			incrementalDirty = holeLayer != null,
+			stale = if (holeLayer != null) {
+				{
+					val verGetter = slotVersionNow
+					val valueChanged = if (verGetter != null) {
+						verGetter() != dirtyState.lastSlotVersion
+					} else {
+						valueNow().toRawBits() != dirtyState.lastValueBits
+					}
+					valueChanged || visualStamp !== dirtyState.lastVisual
+				}
+			} else null,
+			skipClipWhenUnclipped = true,
+			onFallbackDraw = {
+				drawIntoCanvas { canvas ->
+					paintRing(
+						canvas = canvas.nativeCanvas,
+						width = size.width,
+						height = size.height,
+						d = density,
+						fs = fontScale,
+						fillBg = false,
+						applyAlphaLayer = true,
+						currentVal = valueNow(),
+					)
+				}
+			},
+			onSkiaDraw = { canvas, w, h, d, fs ->
+				val v = valueNow()
+				dirtyState.lastSlotVersion = slotVersionNow?.invoke() ?: Long.MIN_VALUE
+				dirtyState.lastValueBits = v.toRawBits()
+				dirtyState.lastVisual = visualStamp
+				paintRing(
+					canvas = canvas,
+					width = w,
+					height = h,
+					d = d,
+					fs = fs,
+					fillBg = true,
+					applyAlphaLayer = true,
+					currentVal = v,
+				)
+			},
+		)
+		return
+	}
+
+	Canvas(modifier = pointerModifier.alpha(drawAlpha)) {
+		drawIntoCanvas { canvas ->
+			paintRing(
+				canvas = canvas.nativeCanvas,
+				width = size.width,
+				height = size.height,
+				d = density,
+				fs = fontScale,
+				fillBg = false,
+				applyAlphaLayer = false,
+				currentVal = value(),
+			)
+		}
+	}
+}
+
 @Composable
 internal fun ParameterTooltip(text: String) {
 	val colors = LocalToolColors.current
@@ -2060,7 +2531,13 @@ private fun ParameterRowItem(
     related: Boolean,
     selectedKeys: List<Float>,
 	nextSiblingParam: Parameter?,
+	ringMode: Boolean = false,
+	ringHeight: Dp = 86.dp,
+	onToggleRingMode: () -> Unit = {},
+	onRingHeightChange: (Dp) -> Unit = {},
+	onRingHeightChangeFinished: (Dp) -> Unit = {},
 	onLinkWith: (String) -> Unit,
+	onSelectBoundObjects: () -> Unit,
 	onKeyHover: (key: Float?, trackCoords: LayoutCoordinates?, localY: Float) -> Unit,
 	onDragPress: (localPos: Offset, rowCoords: LayoutCoordinates) -> Unit,
 	holeGpu: WindowGpu?,
@@ -2095,15 +2572,19 @@ private fun ParameterRowItem(
 	val rowBgArgb = if (isLocked) compositeOverArgb(colors.selection.copy(alpha = 0.22f).toSkiaArgb(), rowParentBgArgb) else rowParentBgArgb
 	val sliderMarks = remember(keyMarks) { keyMarks.toSliderMarks() }
 	val rowCoords = remember { LayoutCoordsBox() }
-	val canLink = nextSiblingParam != null
+	val canLink = nextSiblingParam != null &&
+		param.kind != ParameterKind.BLEND_SHAPE &&
+		nextSiblingParam.kind != ParameterKind.BLEND_SHAPE
+	val showRingToggle = param.repeat
+	val activeRing = showRingToggle && ringMode
 
 	Row(
 		modifier = Modifier
 			.fillMaxWidth()
 			.onGloballyPositioned { rowCoords.value = it }
 			.background(if (isLocked) colors.selection.copy(alpha = 0.22f) else Color.Transparent)
-			.padding(start = (2 + depth * ParamRowDepthIndent).dp, end = 0.dp, top = 1.dp, bottom = 1.dp)
-			.height(30.dp),
+			.padding(start = (2 + depth * ParamRowDepthIndent).dp, end = 0.dp, top = if (activeRing) 3.dp else 1.dp, bottom = if (activeRing) 3.dp else 1.dp)
+			.height(if (activeRing) ringHeight else 30.dp),
 		verticalAlignment = Alignment.CenterVertically,
 	) {
 		// Cubism: faint single chain link to the left of the name.
@@ -2115,29 +2596,77 @@ private fun ParameterRowItem(
 			modifier = Modifier.width(ParamRowLinkWidth),
 		)
 		Spacer(Modifier.width(ParamRowLinkSpacer))
-		EditableParameterName(param, depth, isLocked, currentValue, rowState, viewModel, related)
-		ParameterNameDivider()
-		ParameterTrack(
+		if (showRingToggle) {
+			ParameterRingToggleSlot(
+				active = activeRing,
+				onClick = onToggleRingMode,
+				modifier = Modifier.width(ParamRowLinkWidth),
+			)
+			Spacer(Modifier.width(ParamRowLinkSpacer))
+		}
+		EditableParameterName(
+			param = param,
+			depth = depth,
+			locked = isLocked,
 			value = currentValue,
-			enabled = !controlled,
-			onValueChange = { viewModel.setParameterValueFromPanel(param.id, it) },
-			valueRange = param.min..param.max,
-			keyMarks = sliderMarks,
-            highlightedKeys = selectedKeys,
-			modifier = Modifier.weight(1f),
-			thumbShape = if (param.kind == ParameterKind.BLEND_SHAPE) SliderKeyShape.Square else SliderKeyShape.Circle,
-			onHoverKey = onKeyHover,
-			onGestureStart = viewModel::beginParameterScrub,
-			onGestureEnd = viewModel::endParameterScrub,
-			holeGpu = holeGpu,
-			holeViewId = "$holePrefix:track:${param.id.raw}",
-			holeLayer = holeLayer,
-			holeEnabled = holeEnabled,
-			holeBgArgb = rowBgArgb,
-			drawAlpha = if (controlled) 0.45f else 1f,
-			slotVersion = slotVersion,
-			isResizing = isResizing,
+			rowState = rowState,
+			viewModel = viewModel,
+			related = related,
+			leadingExtraWidth = if (showRingToggle) ParamRowLinkWidth + ParamRowLinkSpacer else 0.dp,
+			onSelectBoundObjects = onSelectBoundObjects,
 		)
+		ParameterNameDivider(pad = activeRing)
+		if (activeRing) {
+			Column(Modifier.weight(1f).fillMaxHeight()) {
+				ParameterRingTrack(
+					value = currentValue,
+					enabled = !controlled,
+					onValueChange = { viewModel.setParameterValueFromPanel(param.id, it) },
+					valueRange = param.min..param.max,
+					keyMarks = sliderMarks,
+					highlightedKeys = selectedKeys,
+					modifier = Modifier.weight(1f).fillMaxWidth(),
+					thumbShape = if (param.kind == ParameterKind.BLEND_SHAPE) SliderKeyShape.Square else SliderKeyShape.Circle,
+					onMiddleClick = onSelectBoundObjects,
+					onHoverKey = onKeyHover,
+					onGestureStart = viewModel::beginParameterScrub,
+					onGestureEnd = viewModel::endParameterScrub,
+					holeGpu = holeGpu,
+					holeViewId = "$holePrefix:ring:${param.id.raw}",
+					holeLayer = holeLayer,
+					holeEnabled = holeEnabled,
+					holeBgArgb = rowBgArgb,
+					drawAlpha = if (controlled) 0.45f else 1f,
+					slotVersion = slotVersion,
+					isResizing = isResizing,
+				)
+				PadHeightHandle(ringHeight, onRingHeightChange, onRingHeightChangeFinished)
+			}
+		} else {
+			ParameterTrack(
+				value = currentValue,
+				enabled = !controlled,
+				repeat = param.repeat,
+				onValueChange = { viewModel.setParameterValueFromPanel(param.id, it) },
+				valueRange = param.min..param.max,
+				keyMarks = sliderMarks,
+	            highlightedKeys = selectedKeys,
+				modifier = Modifier.weight(1f),
+				thumbShape = if (param.kind == ParameterKind.BLEND_SHAPE) SliderKeyShape.Square else SliderKeyShape.Circle,
+				onMiddleClick = onSelectBoundObjects,
+				onHoverKey = onKeyHover,
+				onGestureStart = viewModel::beginParameterScrub,
+				onGestureEnd = viewModel::endParameterScrub,
+				holeGpu = holeGpu,
+				holeViewId = "$holePrefix:track:${param.id.raw}",
+				holeLayer = holeLayer,
+				holeEnabled = holeEnabled,
+				holeBgArgb = rowBgArgb,
+				drawAlpha = if (controlled) 0.45f else 1f,
+				slotVersion = slotVersion,
+				isResizing = isResizing,
+			)
+		}
 		ParameterValueInput(
 			param = param,
 			value = currentValue,
@@ -2177,6 +2706,7 @@ private fun LinkedParameterPad(
     relatedIds: Set<ParameterId>,
 	verticalKeys: ParameterKeyMarks?,
 	onUnlink: () -> Unit,
+	onSelectBoundObjects: (List<ParameterId>) -> Unit,
 	onKeyHover: (xKey: Float?, yKey: Float?, trackCoords: LayoutCoordinates?, localY: Float) -> Unit,
 	onDragPress: (localPos: Offset, rowCoords: LayoutCoordinates) -> Unit,
 	holeGpu: WindowGpu?,
@@ -2249,8 +2779,12 @@ private fun LinkedParameterPad(
 		)
 		Spacer(Modifier.width(ParamRowLinkSpacer))
 		Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-			EditableParameterName(horizontal, depth, xLocked, xValue, rowState, viewModel, horizontal.id in relatedIds)
-			EditableParameterName(vertical, depth, yLocked, yValue, rowState, viewModel, vertical.id in relatedIds)
+			EditableParameterName(horizontal, depth, xLocked, xValue, rowState, viewModel, horizontal.id in relatedIds) {
+				onSelectBoundObjects(listOf(horizontal.id))
+			}
+			EditableParameterName(vertical, depth, yLocked, yValue, rowState, viewModel, vertical.id in relatedIds) {
+				onSelectBoundObjects(listOf(vertical.id))
+			}
 		}
 		ParameterNameDivider(pad = true)
 		Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -2273,6 +2807,7 @@ private fun LinkedParameterPad(
 					}
 					viewModel.setParameterValuesFromPanel(values)
 				},
+				onMiddleClick = { onSelectBoundObjects(listOf(horizontal.id, vertical.id)) },
 				onHoverKey = onKeyHover,
 				onGestureStart = viewModel::beginParameterScrub,
 				onGestureEnd = viewModel::endParameterScrub,
@@ -2550,6 +3085,7 @@ internal fun ParameterPad2D(
 	verticalKeys: ParameterKeyMarks?,
 	modifier: Modifier,
 	onChange: (Float, Float) -> Unit,
+	onMiddleClick: (() -> Unit)? = null,
 	onHoverKey: ((xKey: Float?, yKey: Float?, trackCoords: LayoutCoordinates?, localY: Float) -> Unit)? = null,
 	onGestureStart: () -> Unit = {},
 	onGestureEnd: () -> Unit = {},
@@ -2587,8 +3123,11 @@ internal fun ParameterPad2D(
 
 	val onChangeState by rememberUpdatedState(onChange)
 	val hoverKeyCb by rememberUpdatedState(onHoverKey)
+	val middleClickCb by rememberUpdatedState(onMiddleClick)
 	val xLockedState by rememberUpdatedState(xLocked)
 	val yLockedState by rememberUpdatedState(yLocked)
+	val xRepeatNow by rememberUpdatedState(horizontal.repeat)
+	val yRepeatNow by rememberUpdatedState(vertical.repeat)
 	val xValueNow by rememberUpdatedState(xValue)
 	val yValueNow by rememberUpdatedState(yValue)
 	val xKeysState by rememberUpdatedState(xKeyList)
@@ -2597,6 +3136,12 @@ internal fun ParameterPad2D(
 	val hMax by rememberUpdatedState(horizontal.max)
 	val vMin by rememberUpdatedState(vertical.min)
 	val vMax by rememberUpdatedState(vertical.max)
+	val padIsRepeat = horizontal.repeat || vertical.repeat
+	val padThumbShape = if (horizontal.kind == ParameterKind.BLEND_SHAPE || vertical.kind == ParameterKind.BLEND_SHAPE) {
+		SliderKeyShape.Square
+	} else {
+		SliderKeyShape.Circle
+	}
 
 	var hoverKey by remember { mutableStateOf<Pair<Float, Float>?>(null) }
 	val padCoords = remember { LayoutCoordsBox() }
@@ -2653,6 +3198,11 @@ internal fun ParameterPad2D(
 			hoverKeyCb?.invoke(null, null, null, 0f)
 		}
 		.onPointerEvent(PointerEventType.Press) { event ->
+			if (event.button == PointerButton.Tertiary) {
+				middleClickCb?.invoke()
+				event.changes.forEach { it.consume() }
+				return@onPointerEvent
+			}
 			if ((xLockedState && yLockedState) || event.button != PointerButton.Secondary) return@onPointerEvent
 			val hit = hoverKey ?: return@onPointerEvent
 			onChangeState(
@@ -2678,11 +3228,17 @@ internal fun ParameterPad2D(
 				fun freeAt(pos: Offset) {
 					val w = (size.width - 2f * insetX).coerceAtLeast(1f)
 					val h = (size.height - 2f * insetY).coerceAtLeast(1f)
-					val nx = ((pos.x - insetX) / w).coerceIn(0f, 1f)
-					val ny = ((pos.y - insetY) / h).coerceIn(0f, 1f)
+					val rawNx = (pos.x - insetX) / w
+					val rawNy = (pos.y - insetY) / h
+					val mappedX = mapParameterTrackPosition(rawNx, hMin, hMax, xRepeatNow)
+					val mappedY = if (reverseYNow) {
+						mapParameterTrackPosition(rawNy, vMin, vMax, yRepeatNow)
+					} else {
+						mapParameterTrackPosition(1f - rawNy, vMin, vMax, yRepeatNow)
+					}
 					onChangeState(
-						if (!xLockedState) hMin + nx * (hMax - hMin) else xValueNow(),
-						if (!yLockedState) if(reverseYNow)vMin+ny*(vMax-vMin)else vMax-ny*(vMax-vMin) else yValueNow(),
+						if (!xLockedState) mappedX else xValueNow(),
+						if (!yLockedState) mappedY else yValueNow(),
 					)
 				}
 				try {
@@ -2724,10 +3280,15 @@ internal fun ParameterPad2D(
 	}
 	val borderColorArgb = colors.textMuted.copy(alpha = 0.50f).toSkiaArgb()
 	val gridColorArgb = colors.textMuted.copy(alpha = 0.40f).toSkiaArgb()
-	val keyStrokeArgb = colors.textMuted.copy(alpha = 0.85f).toSkiaArgb()
+	val keyStrokeArgb = parameterKeyStrokeArgb(colors)
 	val panelBgArgb = colors.panelBackground.toSkiaArgb()
+	val keyFillArgb = parameterKeyFillArgb(colors)
 	val accentArgb = colors.accent.toSkiaArgb()
 	val accentHaloArgb = colors.accent.copy(alpha = 0.22f).toSkiaArgb()
+	val relatedKeyArgb = colors.paramRelatedKey.toSkiaArgb()
+	val relatedHaloArgb = colors.paramRelatedKey.copy(alpha = 0.26f).toSkiaArgb()
+	val normalThumbArgb = colors.paramThumb.toSkiaArgb()
+	val repeatThumbArgb = colors.paramRepeatThumb.toSkiaArgb()
 	val textMutedArgb = colors.textMuted.toSkiaArgb()
 	val disabledArgb = colors.textDisabled.toSkiaArgb()
 
@@ -2756,6 +3317,8 @@ internal fun ParameterPad2D(
 			yVal = curY,
 			xLocked = xLocked,
 			yLocked = yLocked,
+			isRepeat = padIsRepeat,
+			thumbShape = padThumbShape,
 			reverseY = reverseY,
 			xKeyArray = xKeyArray,
 			yKeyArray = yKeyArray,
@@ -2782,8 +3345,13 @@ internal fun ParameterPad2D(
 			gridColorArgb = gridColorArgb,
 			keyStrokeArgb = keyStrokeArgb,
 			panelBgArgb = panelBgArgb,
+			keyFillArgb = keyFillArgb,
 			accentArgb = accentArgb,
 			accentHaloArgb = accentHaloArgb,
+			relatedKeyArgb = relatedKeyArgb,
+			relatedHaloArgb = relatedHaloArgb,
+			normalThumbArgb = normalThumbArgb,
+			repeatThumbArgb = repeatThumbArgb,
 			textMutedArgb = textMutedArgb,
 			disabledArgb = disabledArgb,
 			gpu = holeGpu,
@@ -2802,11 +3370,17 @@ internal fun ParameterPad2D(
 			hoverKey,
 			xLocked,
 			yLocked,
+			padIsRepeat,
+			padThumbShape,
 			reverseY,
 			drawAlpha,
 			holeBgArgb,
 			accentArgb,
+			relatedKeyArgb,
+			normalThumbArgb,
+			repeatThumbArgb,
 			panelBgArgb,
+			keyFillArgb,
 			isResizing,
 		) { Any() }
 		val dirtyState = remember {
@@ -2909,6 +3483,18 @@ internal fun ParameterKeyMarks?.toSliderMarks(): List<SliderKeyMark> {
 	}
 }
 
+private fun parameterKeyFillArgb(colors: ToolColors): Int = androidx.compose.ui.graphics.lerp(
+	colors.panelBackground,
+	if (colors.isDark) colors.textPrimary else Color.White,
+	if (colors.isDark) 0.34f else 0.90f,
+).toSkiaArgb()
+
+private fun parameterKeyStrokeArgb(colors: ToolColors): Int = if (colors.isDark) {
+	androidx.compose.ui.graphics.lerp(colors.textMuted, colors.textPrimary, 0.30f).toSkiaArgb()
+} else {
+	colors.textMuted.copy(alpha = 0.88f).toSkiaArgb()
+}
+
 /**
  * What the canvases show for [param]: the slider being dragged, else the evaluated frame (animation, the pointer's
  * look, paused physics, or the open motion at the playhead), else the authored pose. Whichever canvas has focus,
@@ -2953,6 +3539,8 @@ private fun EditableParameterName(
     rowState: ParameterRowState,
     viewModel: PSD2LiveViewModel,
     related: Boolean,
+    leadingExtraWidth: Dp = 0.dp,
+    onSelectBoundObjects: () -> Unit = {},
 ) {
     // A click opens the definition, a right click the parameter's menu; the menu's dialog rows reuse the same
     // dialog with the state they need (properties, duplicate, delete confirmation).
@@ -2973,7 +3561,7 @@ private fun EditableParameterName(
     TooltipArea(
         tooltip = { ParameterTooltip(param.name + if (physicsOutput) " · " +
             tr(if (controlled) "parameters.physicsControlled" else "parameters.physicsOutput") else "") },
-        modifier = Modifier.width(LocalParameterNameWidth.current - (depth * ParamRowDepthIndent).dp),
+        modifier = Modifier.width((LocalParameterNameWidth.current - (depth * ParamRowDepthIndent).dp - leadingExtraWidth).coerceAtLeast(16.dp)),
         delayMillis = Motion.TooltipDelay,
     ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2996,6 +3584,11 @@ private fun EditableParameterName(
                 dialogAction = ParameterDefinitionInitialAction.PROPERTIES
             }
             .onPointerEvent(PointerEventType.Press) { event ->
+                if (event.button == PointerButton.Tertiary) {
+                    onSelectBoundObjects()
+                    event.changes.forEach { it.consume() }
+                    return@onPointerEvent
+                }
                 if (event.button == PointerButton.Secondary && editable) {
                     // The menu opens at the press: translate it from the name into the layout that holds the popup.
                     val click = event.changes.firstOrNull()?.position ?: Offset.Zero

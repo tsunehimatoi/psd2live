@@ -291,6 +291,12 @@ internal object WorkspaceDocumentEdits {
             request["default"]?.jsonPrimitive?.float ?: current?.default ?: 0f, kind,
             request["repeat"]?.jsonPrimitive?.boolean ?: current?.repeat ?: false,
             created = mode == "create")
+        if (edit.repeat && id in io.github.psd2live.core.RigIrCompiler.effectParameterIds(model)) {
+            throw IllegalArgumentException("Repeat cannot be enabled on EyeBlink or LipSync parameter $id")
+        }
+        if (edit.kind == ParameterKind.BLEND_SHAPE) {
+            require(0f in edit.min..edit.max) { "Blend shape parameter $id range must include 0 (neutral base)" }
+        }
         if (mode == "update" && current != null && current.min == edit.min &&
             current.max == edit.max && current.default == edit.default && current.kind == edit.kind && current.repeat == edit.repeat) {
             if (current.name == edit.name) return document

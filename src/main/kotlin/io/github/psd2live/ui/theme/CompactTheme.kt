@@ -42,6 +42,12 @@ data class ToolColors(
 	val error: Color = Color(0xFFE05252),
 	val checkerLight: Color = Color(0xFF3A3D42),
 	val checkerDark: Color = Color(0xFF303236),
+	/** Parameter panel: keyform dot bound to the currently selected object. */
+	val paramRelatedKey: Color = Color(0xFF52D681),
+	/** Parameter panel: current-value handle for normal parameters. */
+	val paramThumb: Color = Color(0xFF4B7EE8),
+	/** Parameter panel: current-value handle for repeating parameters. */
+	val paramRepeatThumb: Color = Color(0xFFB080F0),
 	/** The dim laid over the workspace behind a modal dialog. */
 	val scrim: Color = Color(0x99000000),
 	/** A second highlight beside [accent] for live or current things: a connected agent, the history head. */
@@ -92,6 +98,9 @@ data class ToolColors(
 			error = Color(0xFFC42B2B),
 			checkerLight = Color(0xFFECEEF1),
 			checkerDark = Color(0xFFDEE1E6),
+			paramRelatedKey = Color(0xFF28B86A),
+			paramThumb = Color(0xFF3574F0),
+			paramRepeatThumb = Color(0xFF8552D6),
 			scrim = Color(0x80000000),
 			highlight = Color(0xFF1F7A66),
 			highlightContainer = Color(0xFFE3F4EF),

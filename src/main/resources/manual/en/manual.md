@@ -1347,9 +1347,9 @@ Generated models use the Cubism standard parameter IDs, so after export they can
 With **Repeat** on, a parameter's value runs on past its maximum from its minimum, and past its minimum from its maximum: for a wheel that keeps turning, a windmill or a tail that swings round and round.
 ## Set it
 1. Click the parameter's name in the Parameters panel to open **Parameter properties**.
-2. Tick **Repeat (wrap from the maximum back to the minimum)** and click **Save**. This is one undoable history step; only ordinary parameters can repeat, blend-shape parameters cannot.
+2. Tick **Repeat (wrap from the maximum back to the minimum)** and click **Save**. This is one undoable history step; parameters assigned to EyeBlink or LipSync cannot enable Repeat.
 ## What it does
-- The preview and the runtimes wrap the value into the range. The maximum and the minimum are the same pose, so the shapes at both ends should match.
+- The preview and the runtimes wrap the value into the range. The maximum and the minimum are the same pose, so the shapes at both ends should match. Dragging the slider past either end wraps continuously around the range, and the handle shows in purple.
 - A motion may key the parameter past its range, up to 64 turns, for a continuous spin; see [[timeline-basic-operation-repeat]].
 - The `moc3` gets the parameter repeat flag (section 54, Cubism 3.0+), the `cmo3` its `isRepeat`.
 - The value wraps as in Cubism: exactly whole turns past the maximum land on the minimum, and below the minimum on the maximum.

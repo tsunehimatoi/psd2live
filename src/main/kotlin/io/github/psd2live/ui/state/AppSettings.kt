@@ -296,6 +296,54 @@ object AppSettings {
 		runCatching { preferences.putFloat(key, clamped) }
 	}
 
+	private val parameterRingModeKeyCache = ConcurrentHashMap<String, String>()
+	private val parameterRingModeCache = ConcurrentHashMap<String, Boolean>()
+	private val parameterRingHeightKeyCache = ConcurrentHashMap<String, String>()
+	private val parameterRingHeightCache = ConcurrentHashMap<String, Float>()
+
+	private fun parameterRingPrefKey(prefix: String, cache: ConcurrentHashMap<String, String>, parameterId: String): String =
+		cache.computeIfAbsent(parameterId) {
+			val digest = MessageDigest.getInstance("SHA-256").digest(it.toByteArray(Charsets.UTF_8))
+			val hex = CharArray(digest.size * 2)
+			val digits = "0123456789abcdef"
+			for (i in digest.indices) {
+				val v = digest[i].toInt() and 0xFF
+				hex[i * 2] = digits[v ushr 4]
+				hex[i * 2 + 1] = digits[v and 0x0F]
+			}
+			prefix + String(hex, 0, 24)
+		}
+
+	fun parameterRingMode(parameterId: String): Boolean {
+		val key = parameterRingPrefKey("param_ring_mode_", parameterRingModeKeyCache, parameterId)
+		return parameterRingModeCache.computeIfAbsent(key) { prefKey ->
+			runCatching { preferences.getBoolean(prefKey, false) }.getOrDefault(false)
+		}
+	}
+
+	fun setParameterRingMode(parameterId: String, ring: Boolean) {
+		val key = parameterRingPrefKey("param_ring_mode_", parameterRingModeKeyCache, parameterId)
+		if (parameterRingModeCache.put(key, ring) == ring) return
+		runCatching { preferences.putBoolean(key, ring) }
+	}
+
+	fun parameterRingHeight(parameterId: String): Float {
+		val key = parameterRingPrefKey("param_ring_h_", parameterRingHeightKeyCache, parameterId)
+		return parameterRingHeightCache.computeIfAbsent(key) { prefKey ->
+			runCatching { preferences.getFloat(prefKey, 86f) }
+				.getOrDefault(86f)
+				.let { if (it.isFinite()) it.coerceIn(64f, 220f) else 86f }
+		}
+	}
+
+	fun setParameterRingHeight(parameterId: String, height: Float) {
+		if (!height.isFinite()) return
+		val clamped = height.coerceIn(64f, 220f)
+		val key = parameterRingPrefKey("param_ring_h_", parameterRingHeightKeyCache, parameterId)
+		if (parameterRingHeightCache.put(key, clamped) == clamped) return
+		runCatching { preferences.putFloat(key, clamped) }
+	}
+
 	data class DisplayMetrics(
 		val physicalWidth: Int,
 		val physicalHeight: Int,

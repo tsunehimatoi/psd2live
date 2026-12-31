@@ -81,6 +81,9 @@ enum class ColorToken(
 
 	CHECKER_LIGHT("checkerLight", ColorTokenGroup.CANVAS, { it.checkerLight }, { c, v -> c.copy(checkerLight = v) }),
 	CHECKER_DARK("checkerDark", ColorTokenGroup.CANVAS, { it.checkerDark }, { c, v -> c.copy(checkerDark = v) }),
+	PARAM_RELATED_KEY("paramRelatedKey", ColorTokenGroup.CANVAS, { it.paramRelatedKey }, { c, v -> c.copy(paramRelatedKey = v) }),
+	PARAM_THUMB("paramThumb", ColorTokenGroup.CANVAS, { it.paramThumb }, { c, v -> c.copy(paramThumb = v) }),
+	PARAM_REPEAT_THUMB("paramRepeatThumb", ColorTokenGroup.CANVAS, { it.paramRepeatThumb }, { c, v -> c.copy(paramRepeatThumb = v) }),
 	;
 
 	val labelKey: String get() = "theme.token.$key"
@@ -174,13 +177,24 @@ data class ThemeSeeds(
 	val success: Color,
 	val warning: Color,
 	val error: Color,
+	val paramRelatedKey: Color? = null,
+	val paramThumb: Color? = null,
+	val paramRepeatThumb: Color? = null,
 ) {
 	fun derive(): ToolColors {
 		val template = if (isDark) ToolColors.Dark else ToolColors.Light
 		return template
 			.copy(textPrimary = text)
 			.withSurfaceFamily(panel)
-			.copy(isDark = isDark, windowBackground = window, success = success, warning = warning)
+			.copy(
+				isDark = isDark,
+				windowBackground = window,
+				success = success,
+				warning = warning,
+				paramRelatedKey = paramRelatedKey ?: template.paramRelatedKey,
+				paramThumb = paramThumb ?: template.paramThumb,
+				paramRepeatThumb = paramRepeatThumb ?: template.paramRepeatThumb,
+			)
 			.withTextFamily(text)
 			.withAccentFamily(accent)
 			.withHighlightFamily(highlight)
@@ -235,6 +249,9 @@ object ThemeCatalog {
 				success = Color(0xFF9ECE6A),
 				warning = Color(0xFFE0AF68),
 				error = Color(0xFFF7768E),
+				paramRelatedKey = Color(0xFF8CE070),
+				paramThumb = Color(0xFF6993F5),
+				paramRepeatThumb = Color(0xFFBB9AF7),
 			).derive(),
 		),
 		BuiltInTheme(
@@ -249,6 +266,9 @@ object ThemeCatalog {
 				success = Color(0xFFA3BE8C),
 				warning = Color(0xFFEBCB8B),
 				error = Color(0xFFBF616A),
+				paramRelatedKey = Color(0xFFA3BE8C),
+				paramThumb = Color(0xFF6897C4),
+				paramRepeatThumb = Color(0xFFB48EAD),
 			).derive(),
 		),
 		BuiltInTheme(
@@ -263,6 +283,9 @@ object ThemeCatalog {
 				success = Color(0xFF7CC47F),
 				warning = Color(0xFFDDA24A),
 				error = Color(0xFFE06A5E),
+				paramRelatedKey = Color(0xFFE2BA64),
+				paramThumb = Color(0xFF4FAD7A),
+				paramRepeatThumb = Color(0xFFB88CE0),
 			).derive(),
 		),
 		BuiltInTheme(
@@ -277,6 +300,9 @@ object ThemeCatalog {
 				success = Color(0xFF5CE65C),
 				warning = Color(0xFFFFA630),
 				error = Color(0xFFFF5C5C),
+				paramRelatedKey = Color(0xFF38E8C6),
+				paramThumb = Color(0xFFFFD21F),
+				paramRepeatThumb = Color(0xFFD28CFF),
 			).derive().let {
 				// Borders carry the layout here, so they get far more contrast than the ratio gives.
 				it.copy(border = Color(0xFF8A8A8A), borderHover = Color(0xFFFFFFFF), divider = Color(0xFF5A5A5A))
@@ -294,6 +320,9 @@ object ThemeCatalog {
 				success = Color(0xFF859900),
 				warning = Color(0xFFB58900),
 				error = Color(0xFFDC322F),
+				paramRelatedKey = Color(0xFF719E07),
+				paramThumb = Color(0xFF268BD2),
+				paramRepeatThumb = Color(0xFF6C71C4),
 			).derive(),
 		),
 		BuiltInTheme(
@@ -308,6 +337,9 @@ object ThemeCatalog {
 				success = Color(0xFF3F8D36),
 				warning = Color(0xFFB97810),
 				error = Color(0xFFC42B2B),
+				paramRelatedKey = Color(0xFF2E9E8A),
+				paramThumb = Color(0xFFD6588A),
+				paramRepeatThumb = Color(0xFF8D62C9),
 			).derive(),
 		),
 	)

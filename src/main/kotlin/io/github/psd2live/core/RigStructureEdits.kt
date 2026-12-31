@@ -350,13 +350,18 @@ internal object RigStructureEdits {
             }
             val parameterKind = edit["parameter_kind"]?.jsonPrimitive?.content?.let(ParameterKind::valueOf)
                 ?: existing?.kind ?: ParameterKind.NORMAL
+            if (parameterKind == ParameterKind.BLEND_SHAPE) {
+                require(0f in min..max) {
+                    "Blend shape parameter ${parameterId.raw} range must include 0 (neutral base)"
+                }
+            }
             if (existing != null && existing.kind != parameterKind) {
                 if (parameterKind == ParameterKind.NORMAL) {
                     require(!hasBlendBindings(model, parameterId)) {
                         "Cannot change blend shape parameter ${parameterId.raw} to normal while blend shapes are bound to it"
                     }
                 } else {
-                    require(!hasKeyformAxes(model, parameterId)) {
+                    require(!hasKeyformAxes(model, parameterId) && !hasBlendBindings(model, parameterId)) {
                         "Cannot change normal parameter ${parameterId.raw} to blend_shape while keyforms are bound to it"
                     }
                 }
@@ -372,9 +377,23 @@ internal object RigStructureEdits {
 				model.withParameterRenamed(parameterId, name)
 			}
 			next = next.withParameterRange(parameterId, min, default, max)
-            next = next.copy(parameters = next.parameters.map { parameter ->
-                if (parameter.id == parameterId) parameter.copy(kind = parameterKind, repeat = repeat) else parameter
-            })
+            next = next.copy(
+                parameters = next.parameters.map { parameter ->
+                    if (parameter.id == parameterId) {
+                        val seededKeys = if (parameterKind == ParameterKind.BLEND_SHAPE && parameter.keys.isNullOrEmpty()) {
+                            listOf(0f, if (max > 0f) max else min).distinct().sorted()
+                        } else {
+                            parameter.keys
+                        }
+                        parameter.copy(kind = parameterKind, repeat = repeat, keys = seededKeys)
+                    } else parameter
+                },
+                parameterLinks = if (parameterKind == ParameterKind.BLEND_SHAPE) {
+                    next.parameterLinks.filterNot { it.horizontal == parameterId || it.vertical == parameterId }
+                } else {
+                    next.parameterLinks
+                },
+            )
 			if (action == "create" && "parent_id" in edit) {
 				val parent = parentId()
 				require(parent == null || next.parameterTree.anyGroup(parent)) { "Parent folder not found: $parent" }
@@ -433,9 +452,16 @@ internal object RigStructureEdits {
             }
             "link" -> {
                 require(kind == "parameter") { "link belongs to a parameter" }
+                val first = ParameterId(id)
                 val partner = ParameterId(edit.string("partner_id"))
                 val linked = edit.getValue("linked").jsonPrimitive.boolean
-                model.withParameterLink(ParameterId(id), partner, linked)
+                if (linked) {
+                    val blendInPair = model.parameters.any {
+                        (it.id == first || it.id == partner) && it.kind == ParameterKind.BLEND_SHAPE
+                    }
+                    require(!blendInPair) { "Blend shape parameters cannot be linked into a 2D pair" }
+                }
+                model.withParameterLink(first, partner, linked)
             }
             "move" -> {
                 val node = when (kind) {

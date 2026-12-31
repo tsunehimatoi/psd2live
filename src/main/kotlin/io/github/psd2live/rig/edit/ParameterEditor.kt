@@ -237,6 +237,9 @@ fun PuppetModel.withParameterLink(horizontal: ParameterId, vertical: ParameterId
 		if (known.size != 2) {
 			return this
 		}
+		if (known.any { it.kind == ParameterKind.BLEND_SHAPE }) {
+			return this
+		}
 		val linkedMembers = parameterLinks.flatMap { link -> listOf(link.horizontal, link.vertical) }.toSet()
 		if (horizontal in linkedMembers || vertical in linkedMembers) {
 			return this

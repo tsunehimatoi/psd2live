@@ -59,7 +59,9 @@ fun PuppetModel.componentsAtParameterKey(parameterId: ParameterId, keyValue: Flo
 	fun List<KeyformAxis>.hasKey(): Boolean = any { it.parameterId == parameterId && it.keys.hasKey() }
 
 	for (part in parts) {
-		if (part.channelGrids.allAxes().hasKey()) {
+		if (part.channelGrids.allAxes().hasKey() ||
+			part.blendShapes.any { it.parameterId == parameterId && it.keys.hasKey() }
+		) {
 			result += ParameterKeyBoundComponent("part", part.id.raw, part.name)
 		}
 	}
@@ -111,18 +113,142 @@ fun PuppetModel.componentsAtParameterKeys(keys: List<Pair<ParameterId, Float>>):
 	return result
 }
 
-/** Sorted geometry, channel and blend keys for one owner, or the whole rig when owner is null. */
+/**
+ * All components bound to [parameterId] (across any keyform grid, channel grid, or blend shape).
+ * Order follows the rig: deformers, drawables, parts, then glues.
+ */
+fun PuppetModel.componentsForParameter(parameterId: ParameterId): List<ParameterKeyBoundComponent> {
+	val result = ArrayList<ParameterKeyBoundComponent>()
+	fun List<KeyformAxis>.uses(): Boolean = any { it.parameterId == parameterId }
+	for (deformer in deformers) {
+		val geometry = when (deformer) {
+			is Deformer.Warp -> deformer.geometryGrid
+			is Deformer.Rotation -> deformer.geometryGrid
+		}
+		val blendShapes = when (deformer) {
+			is Deformer.Warp -> deformer.blendShapes
+			is Deformer.Rotation -> deformer.blendShapes
+		}
+		if (geometry?.axes.orEmpty().uses() ||
+			deformer.channelGrids.allAxes().uses() ||
+			blendShapes.any { it.parameterId == parameterId }
+		) {
+			val subtype = if (deformer is Deformer.Warp) "warp" else "rotation"
+			result += ParameterKeyBoundComponent("deformer", deformer.id.raw, deformer.name, subtype)
+		}
+	}
+	for (drawable in drawables) {
+		if (drawable.geometryGrid?.axes.orEmpty().uses() ||
+			drawable.channelGrids.allAxes().uses() ||
+			drawable.blendShapes.any { it.parameterId == parameterId }
+		) {
+			result += ParameterKeyBoundComponent("mesh", drawable.id.raw, drawable.name)
+		}
+	}
+	for (part in parts) {
+		if (part.channelGrids.allAxes().uses() || part.blendShapes.any { it.parameterId == parameterId }) {
+			result += ParameterKeyBoundComponent("part", part.id.raw, part.name)
+		}
+	}
+	for (glue in glues) {
+		if (glue.channelGrids.allAxes().uses()) {
+			val glueId = glue.id ?: "${glue.meshA.raw}:${glue.meshB.raw}"
+			val glueName = glue.id ?: "Glue ${glue.meshA.raw} · ${glue.meshB.raw}"
+			result += ParameterKeyBoundComponent("glue", glueId, glueName)
+		}
+	}
+	return result
+}
+
+/**
+ * Union of components bound to any of [parameterIds]; components bound to ALL parameters in [parameterIds]
+ * come first (so middle-clicking a linked 2D pad prioritizes shared 2D owners), preserving rig order within each group.
+ */
+fun PuppetModel.componentsForParameters(parameterIds: List<ParameterId>): List<ParameterKeyBoundComponent> {
+	val distinct = parameterIds.distinct()
+	if (distinct.isEmpty()) return emptyList()
+	if (distinct.size == 1) return componentsForParameter(distinct.first())
+	val perParam = distinct.map { componentsForParameter(it) }
+	val counts = LinkedHashMap<ParameterKeyOwner, Int>()
+	val byOwner = LinkedHashMap<ParameterKeyOwner, ParameterKeyBoundComponent>()
+	for (list in perParam) {
+		for (component in list) {
+			counts[component.owner] = (counts[component.owner] ?: 0) + 1
+			byOwner.putIfAbsent(component.owner, component)
+		}
+	}
+	return byOwner.values.sortedByDescending { counts[it.owner] ?: 0 }
+}
+
+/** Result of middle-clicking a parameter row to select its bound object(s). */
+sealed interface ParameterMiddleClickTarget {
+	data class Deformer(val deformerId: String) : ParameterMiddleClickTarget
+	data class Drawables(val drawableIds: List<String>) : ParameterMiddleClickTarget
+}
+
+/**
+ * Resolves the next selection target when middle-clicking a parameter with [bound] components.
+ *
+ * - Only meshes bound -> selects all bound meshes at once.
+ * - Deformers (and optionally meshes) bound -> selects the first bound deformer, and repeated middle-clicks
+ *   cycle through remaining bound deformers, then the combined bound-meshes group, then wrap around.
+ */
+fun resolveParameterMiddleClickTarget(
+	bound: List<ParameterKeyBoundComponent>,
+	currentDeformerId: String?,
+	currentDrawableIds: Set<String>,
+): ParameterMiddleClickTarget? {
+	val deformers = bound.filter { it.kind == "deformer" }.map { it.id }
+	val meshes = bound.filter { it.kind == "mesh" }.map { it.id }
+	val slots = buildList<ParameterMiddleClickTarget> {
+		deformers.forEach { add(ParameterMiddleClickTarget.Deformer(it)) }
+		if (meshes.isNotEmpty()) add(ParameterMiddleClickTarget.Drawables(meshes))
+	}
+	if (slots.isEmpty()) return null
+	if (slots.size == 1) return slots.first()
+	val currentIndex = when {
+		currentDeformerId != null -> slots.indexOfFirst { it is ParameterMiddleClickTarget.Deformer && it.deformerId == currentDeformerId }
+		currentDrawableIds.isNotEmpty() -> {
+			val meshSet = meshes.toSet()
+			if (meshSet.isNotEmpty() && currentDrawableIds == meshSet) {
+				slots.indexOfFirst { it is ParameterMiddleClickTarget.Drawables }
+			} else -1
+		}
+		else -> -1
+	}
+	return slots[(currentIndex + 1) % slots.size]
+}
+
+/**
+ * Sorted geometry, channel and blend keys for one owner, or the whole rig when owner is null.
+ *
+ * Key shape follows the owning parameter's [io.github.psd2live.document.ParameterKind]: normal parameters
+ * (including those carrying deferred mid-stack additive RigIR shapes such as 9-axis head turn) report circular
+ * [ParameterKeyMarks.gridKeys], while true [io.github.psd2live.document.ParameterKind.BLEND_SHAPE] parameters
+ * report square [ParameterKeyMarks.blendKeys].
+ */
 fun PuppetModel.parameterKeyMarks(owner: ParameterKeyOwner? = null): Map<ParameterId, ParameterKeyMarks> {
+	val kindByParameter = parameters.associate { it.id to it.kind }
 	val gridKeysByParameter = HashMap<ParameterId, MutableSet<Float>>()
 	val blendKeysByParameter = HashMap<ParameterId, MutableSet<Float>>()
 
 	fun addGridKeys(parameterId: ParameterId, keys: FloatArray) {
-		val values = gridKeysByParameter.getOrPut(parameterId) { sortedSetOf() }
+		val target = if (kindByParameter[parameterId] == io.github.psd2live.document.ParameterKind.BLEND_SHAPE) {
+			blendKeysByParameter
+		} else {
+			gridKeysByParameter
+		}
+		val values = target.getOrPut(parameterId) { sortedSetOf() }
 		keys.forEach { keyValue -> values.add(keyValue) }
 	}
 
 	fun addBlendKeys(parameterId: ParameterId, keys: FloatArray) {
-		val values = blendKeysByParameter.getOrPut(parameterId) { sortedSetOf() }
+		val target = if (kindByParameter[parameterId] == io.github.psd2live.document.ParameterKind.BLEND_SHAPE) {
+			blendKeysByParameter
+		} else {
+			gridKeysByParameter
+		}
+		val values = target.getOrPut(parameterId) { sortedSetOf() }
 		keys.forEach { keyValue -> values.add(keyValue) }
 	}
 
@@ -150,6 +276,7 @@ fun PuppetModel.parameterKeyMarks(owner: ParameterKeyOwner? = null): Map<Paramet
 	for (part in parts) {
         if (owner != null && (owner.kind != "part" || owner.id != part.id.raw)) continue
 		part.channelGrids.allAxes().forEach { axis -> addGridKeys(axis.parameterId, axis.keys) }
+		part.blendShapes.forEach { binding -> addBlendKeys(binding.parameterId, binding.keys) }
 	}
 	for (glue in glues) {
         if (owner != null) continue
