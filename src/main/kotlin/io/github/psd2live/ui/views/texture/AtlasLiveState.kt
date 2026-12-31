@@ -141,14 +141,12 @@ internal class AtlasLiveState {
 			zoom = 1f
 			pan = Offset.Zero
 			hovered = null
-			version++
-			gpu?.requestRedraw()
+			notifyChange(gpu)
 		} else if (boundSnapshot !== snapshot) {
 			boundSnapshot = snapshot
 			if (hovered != null) {
 				hovered = null
-				version++
-				gpu?.requestRedraw()
+				notifyChange(gpu)
 			}
 		}
 	}

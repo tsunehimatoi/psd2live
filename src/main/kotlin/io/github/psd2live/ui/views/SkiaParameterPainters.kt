@@ -365,7 +365,7 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 		val skia = gpu?.activeSkiaContext
 		if (skia != null && !activeResize) {
 			val atlas = SkiaShelfAtlasRegistry.forWindow(gpu, PARAM_TRACK_ATLAS_NS)
-			atlas.beginFrame(skia, gpu.composedFrames.get())
+			atlas.beginFrame(skia, gpu.renderTurnCount.get())
 			if (boundAtlas !== atlas) {
 				boundAtlas?.invalidate(atlasKey)
 				boundAtlas = atlas
@@ -890,7 +890,7 @@ internal class DirectPadSkiaResources : AutoCloseable {
 		val skia = gpu?.activeSkiaContext
 		if (skia != null && !activeResize) {
 			val atlas = SkiaShelfAtlasRegistry.forWindow(gpu, PARAM_PAD_ATLAS_NS)
-			atlas.beginFrame(skia, gpu.composedFrames.get())
+			atlas.beginFrame(skia, gpu.renderTurnCount.get())
 			if (boundAtlas !== atlas) {
 				boundAtlas?.invalidate(atlasKey)
 				boundAtlas = atlas

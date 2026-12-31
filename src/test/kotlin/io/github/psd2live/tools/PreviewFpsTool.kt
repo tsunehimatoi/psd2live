@@ -73,11 +73,11 @@ class PreviewFpsTool {
 
 	private fun run() {
 		requireTools()
-		SkiaGpu.requestOpenGl()
 		if (setting("PSD2LIVE_VSYNC", "1") == "0") System.setProperty("skiko.vsync.enabled", "false")
 		if (setting("PSD2LIVE_ADAPTIVE", "0") == "1") System.setProperty("psd2live.adaptiveVsync", "true")
 		System.getenv("PSD2LIVE_MSAA")?.let { System.setProperty("psd2live.msaa", it) }
 		if (setting("PSD2LIVE_COMPOSITOR", "1") == "0") System.setProperty("psd2live.compositor", "false")
+		SkiaGpu.requestOpenGl()
 		val sample = Sample.fromEnvironment()
 		val seconds = setting("PSD2LIVE_SECONDS", "5").toInt()
 		val out = output("preview-fps")

@@ -520,6 +520,8 @@ class WindowGpu internal constructor(
 	val compositorFrames: Pair<Long, Long> get() = composedFrames.get() to pictureFrames.get()
 	internal val composedFrames = java.util.concurrent.atomic.AtomicLong()
 	internal val pictureFrames = java.util.concurrent.atomic.AtomicLong()
+	/** Monotonic counter incremented on every rendered frame regardless of whether `windowCache` is enabled. */
+	internal val renderTurnCount = java.util.concurrent.atomic.AtomicLong()
 	/** Current window's Skia DirectContext during `WindowCompositor.render`; null outside render turns. */
 	@Volatile internal var activeSkiaContext: DirectContext? = null
 
@@ -1069,6 +1071,7 @@ class WindowGpu internal constructor(
 		var canvasFrame = false
 		try {
 			val started = System.nanoTime()
+			renderTurnCount.incrementAndGet()
 			resumeFrameWaiters(nanoTime)
 			FrameInputBatcher.flushAll()
 			val current = makeCurrent()
@@ -1164,6 +1167,7 @@ class WindowGpu internal constructor(
 					var canvasFrame = false
 					try {
 						val started = System.nanoTime()
+						renderTurnCount.incrementAndGet()
 						pacing?.frame(started, active = windowActive())
 						resumeFrameWaiters(nanoTime)
 						FrameInputBatcher.flushAll()
@@ -1347,17 +1351,9 @@ internal class MultisampledWindow(private val gpu: WindowGpu) : AutoCloseable {
 				surface.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
 			}
 		}
-		val picture = org.jetbrains.skia.PictureRecorder().use { recorder ->
-			draw(recorder.beginRecording(org.jetbrains.skia.Rect.makeWH(width.toFloat(), height.toFloat())))
-			recorder.finishRecordingAsPicture()
-		}
-		try {
-			surface.canvas.clear(0)
-			surface.canvas.drawPicture(picture)
-			surface.makeImageSnapshot().use { canvas.drawImage(it, 0f, 0f) }
-		} finally {
-			picture.close()
-		}
+		surface.canvas.clear(0)
+		draw(surface.canvas)
+		surface.makeImageSnapshot().use { canvas.drawImage(it, 0f, 0f) }
 		return true
 	}
 

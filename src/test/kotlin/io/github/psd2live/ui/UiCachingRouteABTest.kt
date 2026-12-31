@@ -1,13 +1,18 @@
 package io.github.psd2live.ui
 
+import androidx.compose.ui.geometry.Offset
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.document.ParameterKind
 import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.testing.onEdt
 import io.github.psd2live.ui.state.LivePoseChannel
+import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.views.HierarchyFixedRowMath
 import io.github.psd2live.ui.views.HierarchyRowHitMetrics
 import io.github.psd2live.ui.views.HierarchyScrollController
 import io.github.psd2live.ui.views.SkiaMonoValuePainter
+import io.github.psd2live.ui.views.texture.AtlasLiveState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -112,5 +117,49 @@ class UiCachingRouteABTest {
 		assertEquals("def_leaf", metrics.resolveSegment(180f, "def_leaf"))
 		assertEquals("def_leaf", metrics.resolveSegment(5f, "def_leaf"))
 		assertFalse(controller.scrollBy(0.0))
+	}
+
+	@Test
+	fun `CanvasEditor non-composited fallback coalesces hover and flushes without recursive tick`() {
+		onEdt {
+			val vm = PSD2LiveViewModel()
+			try {
+				val editor = CanvasEditor(vm)
+				editor.canvasComposited = false
+				editor.hasFallbackFrameDriver = true
+				var flushed = 0
+				editor.onHoverFlushed = { flushed++ }
+				val vp = CanvasViewport(scale = 1.0, offsetX = 0.0, offsetY = 0.0, canvasWidth = 800f, canvasHeight = 600f)
+
+				val tickBefore = editor.observeLiveDrawFallback()
+				editor.updateHover(Offset(100f, 120f), vp)
+				editor.updateHover(Offset(140f, 160f), vp)
+				assertTrue(editor.hasCoalescedHover, "Pointer hover must coalesce while non-composited fallback driver is active")
+				val tickQueued = editor.observeLiveDrawFallback()
+				assertTrue(tickQueued > tickBefore, "Non-composited hover must bump fallbackTick to schedule Compose draw")
+
+				editor.onFrameBegin()
+				assertFalse(editor.hasCoalescedHover, "onFrameBegin must flush pending coalesced hover")
+				assertEquals(1, flushed)
+				assertEquals(
+					tickQueued,
+					editor.observeLiveDrawFallback(),
+					"Flushing inside onFrameBegin must suppress redraw requests to avoid recursive draw loops",
+				)
+			} finally {
+				vm.close()
+			}
+		}
+	}
+
+	@Test
+	fun `AtlasLiveState advances fallbackTick when compositing is inactive`() {
+		onEdt {
+			val live = AtlasLiveState()
+			val tick0 = live.fallbackTick.value
+			live.notifyChange(gpu = null)
+			assertEquals(1L, live.version)
+			assertTrue(live.fallbackTick.value > tick0, "Uncached atlas changes must bump fallbackTick")
+		}
 	}
 }

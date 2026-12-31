@@ -628,6 +628,8 @@ internal class CanvasEditor(
 
     /** True while the owning canvas viewport is actively rendering through [CompositedCanvas] on the GPU. */
     @Volatile internal var canvasComposited: Boolean = false
+    /** True while an active non-composited Compose viewport drives [onFrameBegin] via [observeLiveDrawFallback]. */
+    @Volatile internal var hasFallbackFrameDriver: Boolean = false
 
     private val liveDrawFallbackTick = mutableIntStateOf(0)
     @Volatile private var suppressLiveRedrawRequest = false
@@ -719,7 +721,8 @@ internal class CanvasEditor(
     private var flushingDrag = false
 
     private fun canCoalesceActiveDrag(shift: Boolean): Boolean {
-        if (!canvasComposited || !io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) return false
+        val hasDriver = (canvasComposited && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) || hasFallbackFrameDriver
+        if (!hasDriver) return false
         if (!dragging || busy || !moved) return false
         val stroke = meshStroke
         if (stroke != null) {
@@ -742,7 +745,7 @@ internal class CanvasEditor(
             temporaryWarpHandle >= 0 || poseDrag != null || pathDragging
     }
 
-    internal fun flushPendingDrag() {
+    internal fun flushPendingDrag(inFrameRender: Boolean = false) {
         if (!hasPendingDragState || flushingDrag) return
         val vp = pendingDragViewport
         val pos = pendingDragPos
@@ -752,11 +755,14 @@ internal class CanvasEditor(
         hasPendingDragState = false
         pendingDragViewport = null
         if (vp == null) return
+        val prevSuppress = suppressLiveRedrawRequest
+        if (inFrameRender) suppressLiveRedrawRequest = true
         flushingDrag = true
         try {
             move(pos, vp, shift, alt, ctrl)
         } finally {
             flushingDrag = false
+            suppressLiveRedrawRequest = prevSuppress
         }
     }
 
@@ -774,7 +780,7 @@ internal class CanvasEditor(
             onHoverFlushed?.invoke()
         }
         if (hasPendingDragState) {
-            flushPendingDrag()
+            flushPendingDrag(inFrameRender = true)
         }
     }
 
@@ -5492,7 +5498,8 @@ internal class CanvasEditor(
             pendingHoverViewport = null
             return
         }
-        if (canvasComposited && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) {
+        val hasCoalescingDriver = (canvasComposited && io.github.psd2live.render.SkiaGpu.hasActiveCompositor()) || hasFallbackFrameDriver
+        if (hasCoalescingDriver) {
             val movedCursor = cursorBacking != pos
             cursorBacking = pos
             pendingHoverPos = pos

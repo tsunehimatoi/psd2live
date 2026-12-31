@@ -528,8 +528,15 @@ fun CanvasViewportComposable(
 	DisposableEffect(snapshotArtworkCache) { onDispose { snapshotArtworkCache.close() } }
 	val guideCache = remember { CanvasGuideImageCache() }
 	// The GPU edit canvas and its overlay are composited together: the overlay paints over the artwork's hole.
-	val editComposited = mode == CanvasMode.EDIT && gpuReady && previewModel != null
-	SideEffect { editor.canvasComposited = editComposited }
+	// Must require `previewGpu.composited.value` so when `windowCache=OFF`, Compose subscribes to `observeLiveFallback()`.
+	val editComposited = mode == CanvasMode.EDIT && gpuReady && previewModel != null && previewGpu.composited.value
+	SideEffect {
+		editor.canvasComposited = editComposited
+		editor.hasFallbackFrameDriver = mode == CanvasMode.EDIT && !editComposited
+	}
+	DisposableEffect(editor) {
+		onDispose { editor.hasFallbackFrameDriver = false }
+	}
 	fun isCameraComposited(): Boolean = if (mode == CanvasMode.EDIT) editComposited else previewHole.get()
 	val cameraLiveVersion: () -> Long = remember(camera) { { camera.version } }
 	val artLiveVersion: () -> Long = remember(viewModel, camera, editor, mode) {
@@ -564,6 +571,7 @@ fun CanvasViewportComposable(
 	}
 	val observeLiveFallback: () -> Unit = remember(camera, editor, mode) {
 		{
+			if (mode == CanvasMode.EDIT) editor.onFrameBegin()
 			camera.observeFallback()
 			if (mode == CanvasMode.EDIT) editor.observeLiveDrawFallback()
 		}
@@ -2110,6 +2118,8 @@ fun CanvasViewportComposable(
 				drawRect(color = colors.windowBackground)
 				return@CompositedCanvas
 			}
+			// Non-composited Edit fallback: flush coalesced pointer drag/hover and subscribe BEFORE reading displayPuppet.
+			if (mode == CanvasMode.EDIT && !editComposited) observeLiveFallback()
 			val livePuppet = if (mode == CanvasMode.EDIT) editor.displayPuppet else null
 			val model = if (livePuppet != null && livePuppet !== baseModel.rig.puppet) {
 				liveModelMemo.model(baseModel, livePuppet)
@@ -2182,8 +2192,8 @@ fun CanvasViewportComposable(
 				return@CompositedCanvas
 			}
 
-			// Non-composited fallback (software Edit, non-hole Preview, snapshot): subscribe to live camera/editor ticks.
-			if (!editComposited) observeLiveFallback()
+			// Non-composited fallback (non-hole Preview, snapshot): subscribe to live camera ticks.
+			if (mode != CanvasMode.EDIT && !editComposited) observeLiveFallback()
 
 			if (mode != CanvasMode.EDIT) when (background.kind) {
 				// One cached texture fill replaces thousands of per-frame checkerboard draw calls.

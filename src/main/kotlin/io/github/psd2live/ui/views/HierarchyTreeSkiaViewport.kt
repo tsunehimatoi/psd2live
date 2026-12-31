@@ -413,7 +413,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		val skia = gpu?.activeSkiaContext
 		val atlas = if (skia != null) {
 			SkiaShelfAtlasRegistry.forWindow(gpu, HIERARCHY_ROW_ATLAS_NS).also {
-				it.beginFrame(skia, gpu.composedFrames.get())
+				it.beginFrame(skia, gpu.renderTurnCount.get())
 			}
 		} else null
 
