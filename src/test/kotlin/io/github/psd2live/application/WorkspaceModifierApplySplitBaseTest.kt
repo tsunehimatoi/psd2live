@@ -58,13 +58,13 @@ class WorkspaceModifierApplySplitBaseTest {
 
 	/** Applies through the [type] modifier and rebuilds the result, as reopening the project would. */
 	private fun Project.applyThrough(type: String): Project = runBlocking {
-		val end = stack.instances.indexOfFirst { it.type == type }
+		val end = stack.instances.indexOfLast { it.type == type }
 		val applied = WorkspaceModifierEdits.apply(WorkspaceDocumentOperation("modifier_apply", buildJsonObject {
 			put("id", stack.instances[end].id); put("scope", "prefix")
 		}), document, model)
 		val next = Project(applied, builder.build(applied))
 		assertEquals(types.drop(end + 1), next.types)
-		next.assertEveryModifierRuns()
+		if (next.types.isNotEmpty()) next.assertEveryModifierRuns()
 		val expected = RigIrCompiler.compile(model, tileArt = true); val actual = RigIrCompiler.compile(next.model, tileArt = true)
 		val changed = RigIR::class.memberProperties.filter { it.get(expected) != it.get(actual) }.map { it.name }
 		assertEquals(emptyList(), changed, "Applying $type changed the model")
@@ -120,9 +120,37 @@ class WorkspaceModifierApplySplitBaseTest {
 			.fold(import(left = setOf("mouth.outline", "expression.gloom"))) { project, type -> project.applyThrough(type) }
 	}
 
+	// The outline draws its ribbons as artwork of their own, which becomes source layers of the document.
+	@Test
+	fun theRemainingModifiersDoNotMeasureTheRibbonsOfAnAppliedOutline() {
+		val project = import(left = setOf("body.bust"))
+		val applied = project.applyThrough("mouth.capture")
+		val ribbons = applied.document.source.layers.map { it.id.raw } - project.document.source.layers.map { it.id.raw }.toSet()
+		assertEquals(2, ribbons.size, ribbons.toString())
+		assertEquals(ribbons.toSet(), applied.stack.appliedLayers)
+		val rest = applied.applyThrough("mouth.spring")
+		assertEquals(ribbons.toSet(), rest.stack.appliedLayers)
+		// With the whole stack applied, the ribbons are ordinary artwork.
+		assertEquals(emptySet(), rest.applyThrough(rest.types.last()).stack.appliedLayers)
+	}
+
+	@Test
+	fun generatingLaterLayersLeavesTheRibbonsOfAnAppliedOutlineAlone() = runBlocking {
+		val applied = import(left = setOf("body.bust")).applyThrough("mouth.capture")
+		val classified = WorkspaceDocumentEdits.apply(WorkspaceDocumentOperation("layer_classify", buildJsonObject {
+			put("layer_id", "nose"); put("role", "objects")
+		}), applied.document, applied.model)
+		val generated = WorkspaceGenerationEdits.generate(classified, applied.model, null)
+		val next = Project(generated, builder.build(generated))
+		assertEquals(applied.types, next.types)
+		next.assertEveryModifierRuns()
+	}
+
+
+
 	@Test
 	fun boundsFromBeforeAnApplyFollowARenamedMeshAndEndWithASplitOne() {
-		assertTrue("appliedSourceBounds" !in RigModifierStack().toJson())
+		assertTrue(setOf("appliedSourceBounds", "appliedLayers").none { it in RigModifierStack().toJson() })
 		val bounds = ModifierSourceBounds(1f, 2f, 3f, 4f)
 		val stack = RigModifierStack(appliedSourceBounds = mapOf("mouth" to bounds, "eye" to bounds))
 		assertEquals(stack, RigModifierStack.fromJson(stack.toJson()))

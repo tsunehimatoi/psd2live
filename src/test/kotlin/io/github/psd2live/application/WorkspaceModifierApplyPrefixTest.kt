@@ -196,19 +196,21 @@ class WorkspaceModifierApplyPrefixTest {
 	}
 
 	@Test
-	fun simulationPrefixAndPresetValidationRespectAppliedChannelsAndSourceBounds() {
+	fun simulationPrefixAndPresetValidationRespectAppliedChannelsSourceBoundsAndLayers() {
 		val base = RigModifierStack().add("rig.scaffold", 1, listOf(ModifierTarget("mesh", "face")), id = "m1")
 		val withChannels = base.copy(appliedChannels = mapOf("face" to setOf(Channel.MULTIPLY_COLOR)))
 		val withBounds = base.copy(appliedSourceBounds = mapOf("face" to ModifierSourceBounds(0f, 0f, 10f, 10f)))
+		val withLayers = base.copy(appliedLayers = setOf("ribbon"))
 		assertEquals(1, WorkspaceModifierSimulation.unchangedPrefix(base, base))
 		assertEquals(0, WorkspaceModifierSimulation.unchangedPrefix(base, withChannels))
 		assertEquals(0, WorkspaceModifierSimulation.unchangedPrefix(base, withBounds))
+		assertEquals(0, WorkspaceModifierSimulation.unchangedPrefix(base, withLayers))
 
 		val node = Preferences.userRoot().node("io.github.psd2live.tests/presets-applied-${UUID.randomUUID()}")
 		try {
 			val library = WorkspaceModelPresetLibrary(node)
 			val json = Json { encodeDefaults = true }
-			for (dirty in listOf(withChannels, withBounds)) {
+			for (dirty in listOf(withChannels, withBounds, withLayers)) {
 				val entry = WorkspaceModelPresetEntry(id = "dirty", name = "Dirty", stack = dirty.toJson())
 				assertFailsWith<IllegalArgumentException> {
 					library.importJson(json.encodeToString(WorkspaceModelPresetEntry.serializer(), entry))

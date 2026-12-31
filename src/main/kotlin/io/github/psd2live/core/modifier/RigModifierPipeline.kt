@@ -87,8 +87,7 @@ internal object RigModifierPipeline {
         } ?: RigIrCompiler.compileAuthored(base.analysis, base.atlas, base.rig, config)
         // A failed binding does not invalidate its immutable ordinary artwork input.
         pipeline.modifierBase = ModifierBaseSnapshot(baseKey, base, input)
-        val source = RigModifierSource(base.analysis, base.atlas, config, base.rig.layerIdByDrawableId,
-            emptySet(), base.rig.puppet, pipeline.meshCache, artwork)
+        val source = RigModifierSource.of(stack, base.analysis, base.atlas, config, base.rig, pipeline.meshCache, artwork)
         val skeleton = config.rigEdits.skeleton
         val layout = skeleton?.copy(manualWeights = emptyMap(), bones = skeleton.bones.map { it.copy(blendWidth = null) })
         val skinActive = stack.instances.any { it.enabled && it.type == SkeletonSkinModifier.TYPE } ||
