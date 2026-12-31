@@ -386,38 +386,16 @@ class GlCanvasRenderGroupTest {
 					val frame = checkNotNull(target.render(skia, shadowW, shadowH, bottomUp = false, wanted = TargetQuality.NONE) { dt ->
 						renderer.draw("shadow-skia-gl", shadowScene, dt)
 					})
-					val errAfterTarget = GL11.glGetError()
-					val nativePx = checkNotNull(target.pixels()) { "OpenGL native target pixels() returned null" }
-					val nativeOpaqueCount = (3 until nativePx.third.size step 4).count { (nativePx.third[it].toInt() and 0xFF) > 0 }
-					assertTrue(nativeOpaqueCount > 1000, "Native OpenGL target had too few drawn pixels ($nativeOpaqueCount), glErr=0x${errAfterTarget.toString(16)}")
+					val snapBmp = Bitmap().apply { allocPixels(ImageInfo(shadowW, shadowH, ColorType.RGBA_8888, ColorAlphaType.PREMUL)) }
+					try {
+						assertTrue(frame.image.readPixels(skia, snapBmp, 0, 0), "Skia OpenGL snapshot readPixels failed")
+						assertBitmapsMatch("GpuTarget+Skia OpenGL snapshot shadowPortrait", skiaShadowRef, snapBmp, maxChannelDelta = 5, maxOutlierFraction = 0.02)
+					} finally {
+						snapBmp.close()
+					}
 					skia.resetGLAll()
 					val readSurface = checkNotNull(Surface.makeRenderTarget(skia, false, ImageInfo(shadowW, shadowH, ColorType.RGBA_8888, ColorAlphaType.PREMUL)))
-					var clearProbePx = 0
-					var snapDirectOpaque = -1
 					try {
-						// Probe whether Skia GL clear+readPixels works at all on this driver.
-						readSurface.canvas.clear(0xFF123456.toInt())
-						skia.flush()
-						skia.submit(true)
-						val probeBmp = Bitmap().apply { allocPixels(ImageInfo(4, 4, ColorType.RGBA_8888, ColorAlphaType.PREMUL)) }
-						try {
-							if (readSurface.readPixels(probeBmp, 0, 0)) clearProbePx = probeBmp.getColor(0, 0)
-						} finally {
-							probeBmp.close()
-						}
-						// Probe reading frame.image directly via Skia DirectContext.
-						val snapBmp = Bitmap().apply { allocPixels(ImageInfo(shadowW, shadowH, ColorType.RGBA_8888, ColorAlphaType.PREMUL)) }
-						try {
-							if (frame.image.readPixels(skia, snapBmp, 0, 0)) {
-								var cnt = 0
-								for (py in 0 until shadowH) for (px in 0 until shadowW) {
-									if ((snapBmp.getColor(px, py) ushr 24 and 0xFF) > 0) cnt++
-								}
-								snapDirectOpaque = cnt
-							}
-						} finally {
-							snapBmp.close()
-						}
 						readSurface.canvas.clear(0)
 						readSurface.canvas.drawImageRect(
 							frame.image,
@@ -430,16 +408,7 @@ class GlCanvasRenderGroupTest {
 					} finally {
 						readSurface.close()
 					}
-					val errAfterRead = GL11.glGetError()
-					val glRenderer = runCatching { GL11.glGetString(GL11.GL_RENDERER) }.getOrNull()
-					val glVersion = runCatching { GL11.glGetString(GL11.GL_VERSION) }.getOrNull()
-					assertBitmapsMatch(
-						"GpuTarget+Skia OpenGL shadowPortrait (nativeOpaque=$nativeOpaqueCount snapDirect=$snapDirectOpaque clearProbe=0x${clearProbePx.toUInt().toString(16)} err1=0x${errAfterTarget.toString(16)} err2=0x${errAfterRead.toString(16)} gl='$glRenderer' '$glVersion')",
-						skiaShadowRef,
-						outBmp,
-						maxChannelDelta = 5,
-						maxOutlierFraction = 0.02,
-					)
+					assertBitmapsMatch("GpuTarget+Skia OpenGL shadowPortrait", skiaShadowRef, outBmp, maxChannelDelta = 5, maxOutlierFraction = 0.02)
 				} finally {
 					outBmp.close()
 					skiaShadowRef.close()
