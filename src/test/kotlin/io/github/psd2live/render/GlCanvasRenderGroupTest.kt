@@ -392,7 +392,32 @@ class GlCanvasRenderGroupTest {
 					assertTrue(nativeOpaqueCount > 1000, "Native OpenGL target had too few drawn pixels ($nativeOpaqueCount), glErr=0x${errAfterTarget.toString(16)}")
 					skia.resetGLAll()
 					val readSurface = checkNotNull(Surface.makeRenderTarget(skia, false, ImageInfo(shadowW, shadowH, ColorType.RGBA_8888, ColorAlphaType.PREMUL)))
+					var clearProbePx = 0
+					var snapDirectOpaque = -1
 					try {
+						// Probe whether Skia GL clear+readPixels works at all on this driver.
+						readSurface.canvas.clear(0xFF123456.toInt())
+						skia.flush()
+						skia.submit(true)
+						val probeBmp = Bitmap().apply { allocPixels(ImageInfo(4, 4, ColorType.RGBA_8888, ColorAlphaType.PREMUL)) }
+						try {
+							if (readSurface.readPixels(probeBmp, 0, 0)) clearProbePx = probeBmp.getColor(0, 0)
+						} finally {
+							probeBmp.close()
+						}
+						// Probe reading frame.image directly via Skia DirectContext.
+						val snapBmp = Bitmap().apply { allocPixels(ImageInfo(shadowW, shadowH, ColorType.RGBA_8888, ColorAlphaType.PREMUL)) }
+						try {
+							if (frame.image.readPixels(skia, snapBmp, 0, 0)) {
+								var cnt = 0
+								for (py in 0 until shadowH) for (px in 0 until shadowW) {
+									if ((snapBmp.getColor(px, py) ushr 24 and 0xFF) > 0) cnt++
+								}
+								snapDirectOpaque = cnt
+							}
+						} finally {
+							snapBmp.close()
+						}
 						readSurface.canvas.clear(0)
 						readSurface.canvas.drawImageRect(
 							frame.image,
@@ -406,8 +431,10 @@ class GlCanvasRenderGroupTest {
 						readSurface.close()
 					}
 					val errAfterRead = GL11.glGetError()
+					val glRenderer = runCatching { GL11.glGetString(GL11.GL_RENDERER) }.getOrNull()
+					val glVersion = runCatching { GL11.glGetString(GL11.GL_VERSION) }.getOrNull()
 					assertBitmapsMatch(
-						"GpuTarget+Skia OpenGL shadowPortrait (nativeOpaque=$nativeOpaqueCount err1=0x${errAfterTarget.toString(16)} err2=0x${errAfterRead.toString(16)})",
+						"GpuTarget+Skia OpenGL shadowPortrait (nativeOpaque=$nativeOpaqueCount snapDirect=$snapDirectOpaque clearProbe=0x${clearProbePx.toUInt().toString(16)} err1=0x${errAfterTarget.toString(16)} err2=0x${errAfterRead.toString(16)} gl='$glRenderer' '$glVersion')",
 						skiaShadowRef,
 						outBmp,
 						maxChannelDelta = 5,
