@@ -44,7 +44,7 @@ internal class WorkspaceModelPresetLibrary(private val node: Preferences) {
         val clean = stack.copy(organization = RigModifierOrganization.nodes(stack), instances = stack.instances.map { entry ->
             entry.copy(inputFingerprint = null, config = if (entry.type == "simulation")
                 JsonObject(entry.config.filterKeys { it != "bake" } + ("auto_bake" to JsonPrimitive(true))) else entry.config)
-        }, appliedCapabilities = emptyList())
+        }, appliedCapabilities = emptyList(), appliedSourceBounds = emptyMap())
         val existing = snapshot().firstOrNull { it.nameKey == null && it.name == name.trim() }
         return store(WorkspaceModelPresetEntry(existing?.id ?: UUID.randomUUID().toString(), name.trim(),
             stack = clean.toJson(), targetNames = names.filterKeys { id -> stack.instances.any { item -> item.targets.any { it.id == id } } }))

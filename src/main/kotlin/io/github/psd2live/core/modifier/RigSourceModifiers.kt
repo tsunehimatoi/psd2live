@@ -9,6 +9,7 @@ import io.github.psd2live.algorithms.binding.ScaffoldPartsContext
 import io.github.psd2live.core.*
 import io.github.psd2live.core.recipe.*
 import io.github.psd2live.format.compile.RigIrBinary
+import io.github.psd2live.format.model.LandmarkRect
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
@@ -38,8 +39,11 @@ internal class RigModifierSource(
             analysis, config, layersByMesh, meshCache,
         )
     }
+    /** Rest bounds of the meshes no modifier has moved. Applying one moved its ordinary mesh, so the stack keeps those bounds. */
     private val materialBaseBounds by lazy {
-        io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.meshWorldBounds(RigIrMapper.toIr(materialBase))
+        val applied = if (config.rigEdits.modifierStack == null) emptyMap() else stack.appliedSourceBounds
+        io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor.meshWorldBounds(RigIrMapper.toIr(materialBase)) +
+            applied.mapValues { (_, bounds) -> LandmarkRect(bounds.left, bounds.top, bounds.right, bounds.bottom) }
     }
     private val stageProjections = io.github.psd2live.util.IdentityWeakCache<RigIR, RigModifierSource>()
     private val rawDefinitionsByKey: Map<Pair<String, Int>, RigModifierDefinition> by lazy {
@@ -399,7 +403,8 @@ internal class RigModifierSource(
         val baseId = instance.config["dependencies"]?.jsonObject?.get("eye/fitted")?.jsonPrimitive?.content
             ?: instance.config["base"]?.jsonPrimitive?.content
         val base = if (baseId != null) {
-            stack.instances.firstOrNull { it.id == baseId }
+            // An applied base left the stack; only its capability still describes it.
+            stack.instances.firstOrNull { it.id == baseId } ?: activeBefore(instance).firstOrNull { it.id == baseId }
         } else {
             activeBefore(instance).lastOrNull {
                 isFittedEyeInstance(it) && it.config["scaffold"] == instance.config["scaffold"]
@@ -1712,7 +1717,11 @@ internal class RigModifierSource(
         val active = activeSoFar ?: stack.appliedCapabilities.filter { it.id != null }.mapTo(ArrayList(stack.appliedCapabilities.size + stack.instances.size)) {
             RigModifierInstance(requireNotNull(it.id), it.type, it.version, it.targets, config = it.config,
                 outputAliases = it.outputAliases, plugin = it.plugin)
-        }.also { activeSoFar = it }
+        }.also { applied ->
+            activeSoFar = applied
+            // A remaining module captures its applied base again, at the position the base had.
+            applied.forEachIndexed { index, instance -> activePrefixes.putIfAbsent(instance.id, applied.take(index)) }
+        }
         val registry = RigModifierAlgorithms.registry
         while (activePrefixCursor < targetIndex) {
             val previous = stack.instances[activePrefixCursor]
@@ -1769,8 +1778,7 @@ internal class RigModifierSource(
     /** Mirror ordered dependency eligibility, so a paused module cannot leak into a later source transition. */
     internal fun activeBefore(instance: RigModifierInstance): List<RigModifierInstance> = synchronized(sourceMemoLock) {
         activePrefixes[instance.id]?.let { return@synchronized it }
-        val idx = stack.index(instance.id)
-        advanceActivePrefixesLocked(idx)
+        advanceActivePrefixesLocked(if (instance.id in appliedCapabilityIds) 0 else stack.index(instance.id))
         activePrefixes[instance.id] ?: emptyList()
     }
 

@@ -73,7 +73,13 @@ internal object WorkspacePresetSwitch {
             "Preset content has authored overrides. Apply the affected presets before switching the complete preset."
         }
         val cleared = previous.instances.fold(previous) { stack, entry -> stack.remove(entry.id) }
-            .copy(organization = null, meshOnlyExport = false, appliedCapabilities = emptyList(), appliedChannels = emptyMap())
+            .copy(
+                organization = null,
+                meshOnlyExport = false,
+                appliedCapabilities = emptyList(),
+                appliedChannels = emptyMap(),
+                appliedSourceBounds = emptyMap(),
+            )
         if (preset.baseline == "empty") {
             return document.copy(
                 rigEdits = document.rigEdits.copy(

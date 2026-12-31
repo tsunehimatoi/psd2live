@@ -1,7 +1,9 @@
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithm.worker.AlgorithmResultValidation
+import io.github.psd2live.core.modifier.source.MetaRigLandmarksExtractor
 import io.github.psd2live.format.model.Channel
+import io.github.psd2live.format.model.LandmarkRect
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.Deformer
@@ -290,7 +292,9 @@ internal class RigModifierEvaluator(
         val writers = HashMap<Pair<String, String>, Pair<String, RigModifierDefinition>>()
         val previous = cache?.snapshot?.takeIf { it.plugins == pluginRevision }
         val saved = previous?.takeIf { it.context == context && sameAuthoredIr(it.authored, authored) &&
-            it.stack.appliedCapabilities == stack.appliedCapabilities && it.stack.appliedChannels == stack.appliedChannels }
+            it.stack.appliedCapabilities == stack.appliedCapabilities &&
+            it.stack.appliedChannels == stack.appliedChannels &&
+            it.stack.appliedSourceBounds == stack.appliedSourceBounds }
         val authorContexts = HashMap<String, ModifierAlgorithmContext>()
         val authorContextInputs = HashMap<String, RigIR>()
         fun capture(stageIr: RigIR, instance: RigModifierInstance): ModifierAlgorithmContext {
@@ -1002,6 +1006,7 @@ internal class RigModifierEvaluator(
             pendingWeightEdits = stack.pendingWeightEdits - consumed,
             initializationFailures = stack.initializationFailures - consumed,
             retryRevisions = stack.retryRevisions - consumed,
+            appliedSourceBounds = if (remainingInstances.isEmpty()) emptyMap() else appliedSourceBounds(authored, prefix.rig, stack),
             organization = if (remainingInstances.isEmpty()) null else stack.organization?.filter { it.name != null || it.id !in consumed },
             retiredIds = remainingRetiredIds,
             appliedCapabilities = remainingCapabilities,
@@ -1020,6 +1025,18 @@ internal class RigModifierEvaluator(
     private fun appliedChannels(authored: RigIR, applied: RigIR, stack: RigModifierStack): Map<String, Set<Channel>> {
         val own = authored.meshes.associate { it.id to it.channels.keys - stack.appliedChannels[it.id].orEmpty() }
         return applied.meshes.associate { it.id to it.channels.keys - own[it.id].orEmpty() }.filterValues { it.isNotEmpty() }
+    }
+
+    /** Rest bounds from before any apply, for the meshes whose bounds in [applied] differ from them. */
+    private fun appliedSourceBounds(authored: RigIR, applied: RigIR, stack: RigModifierStack): Map<String, ModifierSourceBounds> {
+        // Source captures measure ordinary meshes at the parameter defaults, so an applied rest pose stays out here too.
+        fun bounds(rig: RigIR) = MetaRigLandmarksExtractor.meshWorldBounds(rig.copy(restPose = emptyMap()))
+        val source = bounds(authored).mapValues { (_, rect) -> ModifierSourceBounds(rect.left, rect.top, rect.right, rect.bottom) } +
+            stack.appliedSourceBounds
+        return bounds(applied).mapNotNull { (id, rect) ->
+            source[id]?.takeUnless { MetaRigLandmarksExtractor.sameRect(LandmarkRect(it.left, it.top, it.right, it.bottom), rect) }
+                ?.let { id to it }
+        }.toMap()
     }
 
     /** Retains only capabilities actually required or optionally consumed by [remainingInstances] or their overrides. */
