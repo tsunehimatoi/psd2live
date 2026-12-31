@@ -1,5 +1,6 @@
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.format.model.Channel
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -53,10 +54,18 @@ internal data class RigModifierStack(
     val retryRevisions: Map<String, Long> = emptyMap(),
     /** Materialized ordinary stages stay at their original evaluation positions. */
     val appliedNodes: Map<String, AppliedModifierNode> = emptyMap(),
+    /** Rest bounds that ordinary meshes had before applied modifiers moved them. The remaining modifiers still measure against them. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val appliedSourceBounds: Map<String, ModifierSourceBounds> = emptyMap(),
     /** Authored weights changed; retain saved bakes and enabled state until an explicit Bake. */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val pendingWeightEdits: Map<String, List<BakedWeightInput>> = emptyMap(),
+    /** Channel tracks that applied modifiers left on ordinary meshes. Later modifiers must not take them for the artist's own. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val appliedChannels: Map<String, Set<Channel>> = emptyMap(),
 ) {
     init {
         require(nextId > 0) { "Invalid modifier ID sequence" }
@@ -234,7 +243,7 @@ internal data class RigModifierStack(
         }, appliedCapabilities = appliedCapabilities.map {
             if (shadowType(it.type)) it.copy(targets = it.targets.flatMap(::shadowTargets).distinct(), config = retargetShadow(it.config))
             else it.copy(targets = retarget(it.targets))
-        },
+        }, appliedChannels = retargetAppliedChannels(replacements),
             appliedNodes = appliedNodes + authorNodes.mapValues { (_, node) ->
                 node.copy(capability = node.capability.copy(targets = retarget(node.capability.targets)))
             },
@@ -244,7 +253,22 @@ internal data class RigModifierStack(
             pendingWeightEdits = if (meshes.isEmpty()) pendingWeightEdits else pendingWeightEdits.mapValues { (_, list) ->
                 list.map { item -> meshes[item.mesh]?.let { item.copy(mesh = it) } ?: item }
             },
+            // The pieces of a split mesh have no rest bounds of their own from before the apply.
+            appliedSourceBounds = appliedSourceBounds.entries.mapNotNull { (id, bounds) ->
+                if (ModifierTarget("mesh", id) in replacements) meshes[id]?.let { it to bounds } else id to bounds
+            }.toMap(),
         )
+    }
+
+    /** Every replacement inherits the tracks of the mesh it stands for. */
+    private fun retargetAppliedChannels(replacements: Map<ModifierTarget, List<ModifierTarget>>): Map<String, Set<Channel>> {
+        if (appliedChannels.keys.none { ModifierTarget("mesh", it) in replacements }) return appliedChannels
+        val result = LinkedHashMap<String, Set<Channel>>()
+        for ((mesh, channels) in appliedChannels) {
+            val target = ModifierTarget("mesh", mesh)
+            for (next in replacements[target] ?: listOf(target)) if (next.kind == "mesh") result.merge(next.id, channels) { a, b -> a + b }
+        }
+        return result
     }
 
     /** Forward parameter ID renames across modifier provider maps and embedded physics/swing/motion/simulation configs. */

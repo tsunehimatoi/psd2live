@@ -27,6 +27,7 @@ import io.github.psd2live.document.atlas.AtlasIslandPlacement
 import io.github.psd2live.document.atlas.AtlasLayoutPlan
 import io.github.psd2live.document.atlas.AtlasMode
 import io.github.psd2live.document.atlas.AtlasPackConfig
+import io.github.psd2live.document.atlas.AtlasPageSpec
 import io.github.psd2live.document.atlas.AtlasRotationMode
 import io.github.psd2live.document.atlas.AtlasState
 import io.github.psd2live.document.scene.ArtMeshNode
@@ -765,6 +766,127 @@ class AtlasEnginePackingTest {
 				throw IllegalStateException("user_cancelled")
 			}
 		}
+	}
+
+	@Test
+	fun remeshingAnIslandKeepsThePageWhenTheArtworkStaysCovered() {
+		// A disc whose transparent surroundings carry hidden color, as exported PSD layers do.
+		val size = 64
+		val raster = patternedRaster(size, size, 3)
+		for (y in 0 until size) for (x in 0 until size) {
+			val dx = x + 0.5f - size / 2; val dy = y + 0.5f - size / 2
+			if (dx * dx + dy * dy > 22 * 22) raster.rgba[(y * size + x) * 4 + 3] = 0
+		}
+		val disc = AssetId("disc")
+		val pool = AssetPool(assets = listOf(ImageAsset(disc, "Disc", null, AssetKind.BITMAP, AssetOrigin.PSD_LAYER, DirectRasterPixelData(raster))))
+		val quad = quadMesh("mesh_disc", disc, size.toFloat(), size.toFloat())
+		// The same bounds with cut corners: it covers the whole disc and fewer transparent texels.
+		val a = 16f; val b = size - a; val s = size.toFloat()
+		val points = floatArrayOf(a, 0f, b, 0f, s, a, s, b, b, s, a, s, 0f, b, 0f, a)
+		val octagon = quad.copy(restPositions = points, assetUvs = points.copyOf(),
+			indices = intArrayOf(0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7))
+		for (bleed in listOf(true, false)) for (scale in listOf(1f, 0.75f)) {
+			val config = AtlasPackConfig(pageSize = 256, safetyMarginPx = 2, bleedEdgeColors = bleed)
+			val solved = AtlasEngine.solve(pool, listOf(quad), config).first
+			val placed = solved.placementForMesh(quad.id)!!
+			val plan = solved.copy(placements = mapOf(placed.islandId to placed.copy(scaleX = scale, scaleY = scale,
+				width = (size * scale).toInt(), height = (size * scale).toInt())))
+			fun page(mesh: ArtMeshNode) =
+				AtlasPageBaker.bake(plan, UvIslandExtractor.extractFromMeshes(pool, listOf(mesh), config)).single().rgba
+			assertTrue(page(quad).contentEquals(page(octagon)), "bleed=$bleed scale=$scale")
+		}
+	}
+
+	@Test
+	fun nestedIslandTransparentInteriorIsNotOverwrittenByOuterHiddenColorWithoutBleed() {
+		// Outer hollow frame (64x64): patterned opaque border + hidden non-zero RGB (200,80,40,0) under transparent texels.
+		val outerSize = 64
+		val outerRgba = ByteArray(outerSize * outerSize * 4)
+		for (y in 0 until outerSize) for (x in 0 until outerSize) {
+			val o = (y * outerSize + x) * 4
+			val border = x < 8 || x >= outerSize - 8 || y < 8 || y >= outerSize - 8
+			if (border) {
+				outerRgba[o] = (140 + x).toByte()
+				outerRgba[o + 1] = (60 + y).toByte()
+				outerRgba[o + 2] = 40
+				outerRgba[o + 3] = 255.toByte()
+			} else {
+				outerRgba[o] = 200.toByte()
+				outerRgba[o + 1] = 80
+				outerRgba[o + 2] = 40
+				outerRgba[o + 3] = 0
+			}
+		}
+		// Inner 20x20 island placed inside the outer hollow center, with a patterned opaque rim and (0,0,0,0) transparent center.
+		val innerSize = 20
+		val innerRgba = ByteArray(innerSize * innerSize * 4)
+		for (y in 0 until innerSize) for (x in 0 until innerSize) {
+			val rim = x < 2 || x >= innerSize - 2 || y < 2 || y >= innerSize - 2
+			if (rim) {
+				val o = (y * innerSize + x) * 4
+				innerRgba[o] = (30 + x * 4).toByte(); innerRgba[o + 1] = (150 + y * 3).toByte(); innerRgba[o + 2] = 220.toByte(); innerRgba[o + 3] = 255.toByte()
+			}
+		}
+		val outerId = AssetId("outer_frame")
+		val innerId = AssetId("inner_patch")
+		val pool = AssetPool(assets = listOf(
+			ImageAsset(outerId, "Outer", null, AssetKind.BITMAP, AssetOrigin.PSD_LAYER, DirectRasterPixelData(LayerRaster(outerSize, outerSize, outerRgba))),
+			ImageAsset(innerId, "Inner", null, AssetKind.BITMAP, AssetOrigin.PSD_LAYER, DirectRasterPixelData(LayerRaster(innerSize, innerSize, innerRgba))),
+		))
+		// Hollow ring mesh (4 border strips, leaving [8..56)x[8..56) uncovered by outer triangles).
+		val s = outerSize.toFloat(); val b = 8f; val e = s - b
+		val outerPts = floatArrayOf(
+			0f, 0f, s, 0f, s, s, 0f, s,
+			b, b, e, b, e, e, b, e,
+		)
+		val outerMesh = ArtMeshNode(
+			id = "mesh_outer", name = "mesh_outer", assetId = outerId,
+			restPositions = outerPts, assetUvs = outerPts.copyOf(),
+			indices = intArrayOf(
+				0, 1, 5, 0, 5, 4,
+				1, 2, 6, 1, 6, 5,
+				2, 3, 7, 2, 7, 6,
+				3, 0, 4, 3, 4, 7,
+			),
+		)
+		val innerMesh = quadMesh("mesh_inner", innerId, innerSize.toFloat(), innerSize.toFloat())
+		val config = AtlasPackConfig(pageSize = 256, safetyMarginPx = 2, bleedEdgeColors = false)
+		val islands = UvIslandExtractor.extractFromMeshes(pool, listOf(outerMesh, innerMesh), config)
+		val outerIsland = islands.single { it.meshIds.contains("mesh_outer") }
+		val innerIsland = islands.single { it.meshIds.contains("mesh_inner") }
+		val plan = AtlasLayoutPlan(
+			mode = AtlasMode.MANUAL,
+			config = config,
+			fit = 1f,
+			pages = listOf(AtlasPageSpec(0, 256, 256)),
+			placements = mapOf(
+				outerIsland.id to AtlasIslandPlacement(
+					islandId = outerIsland.id, meshIds = outerIsland.meshIds, assetId = outerId,
+					page = 0, x = 16, y = 16, width = outerSize, height = outerSize,
+					sourceX = 0, sourceY = 0, sourceWidth = outerSize, sourceHeight = outerSize,
+					scaleX = 1f, scaleY = 1f,
+				),
+				innerIsland.id to AtlasIslandPlacement(
+					islandId = innerIsland.id, meshIds = innerIsland.meshIds, assetId = innerId,
+					page = 0, x = 38, y = 38, width = innerSize, height = innerSize,
+					sourceX = 0, sourceY = 0, sourceWidth = innerSize, sourceHeight = innerSize,
+					scaleX = 1f, scaleY = 1f,
+				),
+			),
+		)
+		val page = AtlasPageBaker.bake(plan, islands).single().rgba
+		// Center of inner island (page 48,48): claimed by inner's triangles, must stay (0,0,0,0) instead of outer's hidden (200,80,40,0).
+		val innerCenter = (48 * 256 + 48) * 4
+		assertEquals(0, page[innerCenter].toInt() and 0xFF)
+		assertEquals(0, page[innerCenter + 1].toInt() and 0xFF)
+		assertEquals(0, page[innerCenter + 2].toInt() and 0xFF)
+		assertEquals(0, page[innerCenter + 3].toInt() and 0xFF)
+		// Unclaimed hollow pixel outside inner island (page 28,28): keeps outer's hidden RGB (200,80,40,0).
+		val outerHollow = (28 * 256 + 28) * 4
+		assertEquals(200, page[outerHollow].toInt() and 0xFF)
+		assertEquals(80, page[outerHollow + 1].toInt() and 0xFF)
+		assertEquals(40, page[outerHollow + 2].toInt() and 0xFF)
+		assertEquals(0, page[outerHollow + 3].toInt() and 0xFF)
 	}
 
 	@Test

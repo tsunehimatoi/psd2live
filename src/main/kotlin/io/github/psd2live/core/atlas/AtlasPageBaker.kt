@@ -94,8 +94,10 @@ internal class BakedAtlasPage private constructor(
  * 2. Uses **polygon-masked blitting** so small islands nested inside a larger ArtMesh's hollow interior are NEVER overwritten.
  * 3. Uses **exact lossless integer copy / transpose** for `0°`, `90°`, `-90°`, and `180°` at `scale == 1` across ALL
  *    width/height parities (even×even, odd×even, even×odd, odd×odd) — 0-byte diff!
- * 4. Delegates edge color extrusion to [AtlasEdgeBleed] (`O(perimeter * passes)` BFS frontier).
- * 5. Lazily encodes PNG bytes only on demand.
+ * 4. Never lets the triangles decide which color hidden under fully transparent texels reaches the page, so a remeshed
+ *    island keeps its page. The bleed replaces that color; without a bleed the whole source crop keeps it.
+ * 5. Delegates edge color extrusion to [AtlasEdgeBleed] (`O(perimeter * passes)` BFS frontier).
+ * 6. Lazily encodes PNG bytes only on demand.
  */
 internal object AtlasPageBaker {
 	fun bake(
@@ -137,19 +139,42 @@ internal object AtlasPageBaker {
 		checkCancelled: () -> Unit,
 	): BakedAtlasPage {
 		val pageRgba = ByteArray(pageW * pageH * 4)
-		for (p in placements) {
+		val preserveUncovered = !bleed || margin <= 0
+		val claimed = if (preserveUncovered) BooleanArray(pageW * pageH) else null
+		val triMasks = if (preserveUncovered) arrayOfNulls<BooleanArray>(placements.size) else null
+		for (i in placements.indices) {
 			checkAtlasCancelled(checkCancelled)
+			val p = placements[i]
 			val island = islandById[p.islandId] ?: continue
 			when (p.kind) {
 				AtlasIslandKind.EMPTY_COLLAPSED -> Unit
-				AtlasIslandKind.SOLID_COLLAPSED -> blitSolidSwatch(pageRgba, pageW, pageH, p)
-				AtlasIslandKind.NORMAL -> blitNormalIsland(pageRgba, pageW, pageH, p, island, margin, bleed, checkCancelled)
+				AtlasIslandKind.SOLID_COLLAPSED -> blitSolidSwatch(pageRgba, pageW, pageH, p, claimed)
+				AtlasIslandKind.NORMAL -> {
+					val mask = blitNormalIsland(pageRgba, pageW, pageH, p, island, margin, bleed, checkCancelled, claimed)
+					if (triMasks != null) triMasks[i] = mask
+				}
+			}
+		}
+		if (claimed != null && triMasks != null) {
+			for (i in placements.indices) {
+				checkAtlasCancelled(checkCancelled)
+				val p = placements[i]
+				if (p.kind != AtlasIslandKind.NORMAL) continue
+				val triMask = triMasks[i] ?: continue
+				val island = islandById[p.islandId] ?: continue
+				blitUncoveredHiddenColors(pageRgba, claimed, pageW, pageH, p, island, triMask, checkCancelled)
 			}
 		}
 		return BakedAtlasPage(pageIndex, pageW, pageH, pageRgba, recipe)
 	}
 
-	private fun blitSolidSwatch(pageRgba: ByteArray, pageW: Int, pageH: Int, p: AtlasIslandPlacement) {
+	private fun blitSolidSwatch(
+		pageRgba: ByteArray,
+		pageW: Int,
+		pageH: Int,
+		p: AtlasIslandPlacement,
+		claimed: BooleanArray? = null,
+	) {
 		val r = ((p.collapsedRgba ushr 24) and 0xFF).toByte()
 		val g = ((p.collapsedRgba ushr 16) and 0xFF).toByte()
 		val b = ((p.collapsedRgba ushr 8) and 0xFF).toByte()
@@ -161,9 +186,22 @@ internal object AtlasPageBaker {
 		for (y in y0 until y1) {
 			val row = y * pageW
 			for (x in x0 until x1) {
-				val o = (row + x) * 4
+				val idx = row + x
+				val o = idx * 4
 				pageRgba[o] = r; pageRgba[o + 1] = g; pageRgba[o + 2] = b; pageRgba[o + 3] = a
+				if (claimed != null) claimed[idx] = true
 			}
+		}
+	}
+
+	private fun isOrthogonalExactFastPath(p: AtlasIslandPlacement, normDeg: Float): Boolean {
+		val isUnitScale = abs(p.scaleX - 1f) < 1e-4f && abs(p.scaleY - 1f) < 1e-4f
+		val zeroOffset = abs(p.rotatedOffsetX) < 1e-4f && abs(p.rotatedOffsetY) < 1e-4f
+		if (!isUnitScale || !zeroOffset) return false
+		return when (normDeg) {
+			0f, 180f -> p.width == p.sourceWidth && p.height == p.sourceHeight
+			90f, -90f -> p.width == p.sourceHeight && p.height == p.sourceWidth
+			else -> false
 		}
 	}
 
@@ -176,7 +214,14 @@ internal object AtlasPageBaker {
 		margin: Int,
 		bleed: Boolean,
 		checkCancelled: () -> Unit,
-	) {
+		claimed: BooleanArray? = null,
+	): BooleanArray? {
+		val src = island.raster
+		val srcW = src.width
+		val srcH = src.height
+		val srcRgba = src.rgba
+		if (srcW <= 0 || srcH <= 0) return null
+
 		val pad = if (bleed) margin.coerceAtLeast(0) else 0
 		val localW = p.width + pad * 2
 		val localH = p.height + pad * 2
@@ -184,15 +229,8 @@ internal object AtlasPageBaker {
 		val written = BooleanArray(localW * localH)
 
 		val triMask: BooleanArray? = if (island.localIndices.size >= 3) rasterizeLocalTriangles(island, p) else null
-
 		val normDeg = AtlasIslandPlacement.normalizeAngleDeg(p.rotationDeg)
-		val isUnitScale = abs(p.scaleX - 1f) < 1e-4f && abs(p.scaleY - 1f) < 1e-4f
-		val zeroOffset = abs(p.rotatedOffsetX) < 1e-4f && abs(p.rotatedOffsetY) < 1e-4f
-		val src = island.raster
-		val srcW = src.width
-		val srcH = src.height
-		val srcRgba = src.rgba
-		if (srcW <= 0 || srcH <= 0) return
+		val fastPath = isOrthogonalExactFastPath(p, normDeg)
 
 		// Strictly clamp all sampling to the island's crop [minSx..maxSx] x [minSy..maxSy] to prevent neighbor bleed.
 		val minSx = p.sourceX.coerceIn(0, srcW - 1)
@@ -200,13 +238,7 @@ internal object AtlasPageBaker {
 		val minSy = p.sourceY.coerceIn(0, srcH - 1)
 		val maxSy = (p.sourceY + p.sourceHeight - 1).coerceIn(minSy, srcH - 1)
 
-		val orthogonalExactSize = when (normDeg) {
-			0f, 180f -> p.width == p.sourceWidth && p.height == p.sourceHeight
-			90f, -90f -> p.width == p.sourceHeight && p.height == p.sourceWidth
-			else -> false
-		}
-
-		if (isUnitScale && zeroOffset && orthogonalExactSize) {
+		if (fastPath) {
 			// Exact lossless integer copy / transpose fast path for ALL width/height parities (0-byte diff!).
 			for (dy in 0 until p.height) {
 				if ((dy and 63) == 0) checkAtlasCancelled(checkCancelled)
@@ -224,6 +256,7 @@ internal object AtlasPageBaker {
 					}
 					if (sx < minSx || sx > maxSx || sy < minSy || sy > maxSy) continue
 					val srcOff = (sy * srcW + sx) * 4
+					if (srcRgba[srcOff + 3].toInt() == 0 && pad > 0) continue
 					val lIdx = lRow + dx
 					val dstOff = lIdx * 4
 					localRgba[dstOff] = srcRgba[srcOff]
@@ -262,7 +295,7 @@ internal object AtlasPageBaker {
 					if (sx < minSx - 0.5f || sy < minSy - 0.5f || sx > maxSx + 0.5f || sy > maxSy + 0.5f) continue
 					val lIdx = lRow + dx
 					sampleBilinearPremul(srcRgba, srcW, minSx, maxSx, minSy, maxSy, sx, sy, localRgba, lIdx * 4)
-					written[lIdx] = true
+					written[lIdx] = localRgba[lIdx * 4 + 3].toInt() != 0
 				}
 			}
 		}
@@ -284,12 +317,85 @@ internal object AtlasPageBaker {
 				val px = originX + lx
 				if (px !in 0 until pageW) continue
 				val lOff = lIdx * 4
-				val pOff = (pRow + px) * 4
+				val pIdx = pRow + px
+				val pOff = pIdx * 4
 				if ((localRgba[lOff + 3].toInt() and 0xFF) == 0 && (pageRgba[pOff + 3].toInt() and 0xFF) > 0) continue
 				pageRgba[pOff] = localRgba[lOff]
 				pageRgba[pOff + 1] = localRgba[lOff + 1]
 				pageRgba[pOff + 2] = localRgba[lOff + 2]
 				pageRgba[pOff + 3] = localRgba[lOff + 3]
+				if (claimed != null) claimed[pIdx] = true
+			}
+		}
+		if (claimed != null && !fastPath) {
+			// Record triangle coverage of scaled/rotated islands too so Pass 2 never writes another island's hidden RGB into them.
+			for (dy in 0 until p.height) {
+				val py = p.y + dy
+				if (py !in 0 until pageH) continue
+				val triRow = dy * p.width
+				val pRow = py * pageW
+				for (dx in 0 until p.width) {
+					if (triMask != null && !triMask[triRow + dx]) continue
+					val px = p.x + dx
+					if (px in 0 until pageW) claimed[pRow + px] = true
+				}
+			}
+		}
+		return if (fastPath) triMask else null
+	}
+
+	/** Adds only the hidden color of transparent texels outside [triMask] onto unclaimed, still-empty page pixels. */
+	private fun blitUncoveredHiddenColors(
+		pageRgba: ByteArray,
+		claimed: BooleanArray,
+		pageW: Int,
+		pageH: Int,
+		p: AtlasIslandPlacement,
+		island: UvIsland,
+		triMask: BooleanArray,
+		checkCancelled: () -> Unit,
+	) {
+		val src = island.raster
+		val srcW = src.width
+		val srcH = src.height
+		val srcRgba = src.rgba
+		if (srcW <= 0 || srcH <= 0) return
+
+		val normDeg = AtlasIslandPlacement.normalizeAngleDeg(p.rotationDeg)
+		val minSx = p.sourceX.coerceIn(0, srcW - 1)
+		val maxSx = (p.sourceX + p.sourceWidth - 1).coerceIn(minSx, srcW - 1)
+		val minSy = p.sourceY.coerceIn(0, srcH - 1)
+		val maxSy = (p.sourceY + p.sourceHeight - 1).coerceIn(minSy, srcH - 1)
+
+		for (dy in 0 until p.height) {
+			if ((dy and 63) == 0) checkAtlasCancelled(checkCancelled)
+			val py = p.y + dy
+			if (py !in 0 until pageH) continue
+			val triRow = dy * p.width
+			val pRow = py * pageW
+			for (dx in 0 until p.width) {
+				if (triMask[triRow + dx]) continue
+				val px = p.x + dx
+				if (px !in 0 until pageW) continue
+				val pIdx = pRow + px
+				if (claimed[pIdx]) continue
+				val pOff = pIdx * 4
+				if ((pageRgba[pOff].toInt() or pageRgba[pOff + 1].toInt() or pageRgba[pOff + 2].toInt() or pageRgba[pOff + 3].toInt()) != 0) continue
+				val sx: Int
+				val sy: Int
+				when (normDeg) {
+					0f -> { sx = p.sourceX + dx; sy = p.sourceY + dy }
+					90f -> { sx = p.sourceX + dy; sy = p.sourceY + (p.sourceHeight - 1 - dx) }
+					-90f -> { sx = p.sourceX + (p.sourceWidth - 1 - dy); sy = p.sourceY + dx }
+					else -> { sx = p.sourceX + (p.sourceWidth - 1 - dx); sy = p.sourceY + (p.sourceHeight - 1 - dy) }
+				}
+				if (sx < minSx || sx > maxSx || sy < minSy || sy > maxSy) continue
+				val srcOff = (sy * srcW + sx) * 4
+				if (srcRgba[srcOff + 3].toInt() != 0) continue
+				pageRgba[pOff] = srcRgba[srcOff]
+				pageRgba[pOff + 1] = srcRgba[srcOff + 1]
+				pageRgba[pOff + 2] = srcRgba[srcOff + 2]
+				pageRgba[pOff + 3] = 0
 			}
 		}
 	}
