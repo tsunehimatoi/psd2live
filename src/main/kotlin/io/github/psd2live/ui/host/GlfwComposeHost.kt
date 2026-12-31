@@ -354,7 +354,31 @@ object GlfwComposeHost {
 			}
 			runCatching { Callbacks.glfwFreeCallbacks(windowHandle) }
 			runCatching { GLFW.glfwDestroyWindow(windowHandle) }
+			runCatching { GLFW.glfwSetErrorCallback(null)?.free() }
+			runCatching { GLFW.glfwTerminate() }
 		}
+
+		internal fun waitForNextEventOrFrame(timeoutSeconds: Double = 0.016) {
+			if (!redrawFlag.get() && !scene.hasInvalidations()) {
+				GLFW.glfwWaitEventsTimeout(timeoutSeconds)
+			}
+		}
+	}
+
+	internal fun resolveOpenGlProfileHint(isMac: Boolean = io.github.psd2live.render.GraphicsSettings.isMac): Pair<Int, Boolean> =
+		if (isMac) GLFW.GLFW_OPENGL_CORE_PROFILE to true else GLFW.GLFW_OPENGL_COMPAT_PROFILE to false
+
+	internal fun cursorToFramebufferPx(
+		xpos: Double,
+		ypos: Double,
+		windowWidth: Int,
+		windowHeight: Int,
+		framebufferWidth: Int,
+		framebufferHeight: Int,
+	): Pair<Float, Float> {
+		val sx = framebufferWidth.coerceAtLeast(1).toDouble() / windowWidth.coerceAtLeast(1).toDouble()
+		val sy = framebufferHeight.coerceAtLeast(1).toDouble() / windowHeight.coerceAtLeast(1).toDouble()
+		return (xpos * sx).toFloat() to (ypos * sy).toFloat()
 	}
 
 	/**
@@ -372,12 +396,16 @@ object GlfwComposeHost {
 	): Session {
 		GLFWErrorCallback.createPrint(System.err).set()
 		check(GLFW.glfwInit()) { "Failed to initialize GLFW" }
+		val (glProfile, forwardCompat) = resolveOpenGlProfileHint()
 		GLFW.glfwDefaultWindowHints()
 		GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, if (visible) GLFW.GLFW_TRUE else GLFW.GLFW_FALSE)
 		GLFW.glfwWindowHint(GLFW.GLFW_RESIZABLE, GLFW.GLFW_TRUE)
 		GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 3)
 		GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 3)
-		GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_PROFILE, GLFW.GLFW_OPENGL_COMPAT_PROFILE)
+		GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_PROFILE, glProfile)
+		if (forwardCompat) {
+			GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_FORWARD_COMPAT, GLFW.GLFW_TRUE)
+		}
 		GLFW.glfwWindowHint(GLFW.GLFW_DOUBLEBUFFER, GLFW.GLFW_TRUE)
 		GLFW.glfwWindowHint(GLFW.GLFW_STENCIL_BITS, 8)
 		GLFW.glfwWindowHint(GLFW.GLFW_SCALE_TO_MONITOR, GLFW.GLFW_TRUE)
@@ -475,8 +503,18 @@ object GlfwComposeHost {
 			redrawFlag.set(true)
 		}
 		GLFW.glfwSetCursorPosCallback(handle) { _, xpos, ypos ->
-			// Convert logical screen coords to framebuffer pixel coords for ComposeScene.
-			session.recordPointerMove((xpos * cachedScale).toFloat(), (ypos * cachedScale).toFloat())
+			// Derive exact window->framebuffer ratio dynamically: on Windows/X11 with GLFW_SCALE_TO_MONITOR
+			// window size == framebuffer size (1:1), while on macOS/Wayland framebuffer size == window size * scale.
+			val (px, py) = MemoryStack.stackPush().use { stack ->
+				val ww = stack.mallocInt(1)
+				val wh = stack.mallocInt(1)
+				val fw = stack.mallocInt(1)
+				val fh = stack.mallocInt(1)
+				GLFW.glfwGetWindowSize(handle, ww, wh)
+				GLFW.glfwGetFramebufferSize(handle, fw, fh)
+				cursorToFramebufferPx(xpos, ypos, ww.get(0), wh.get(0), fw.get(0), fh.get(0))
+			}
+			session.recordPointerMove(px, py)
 		}
 		GLFW.glfwSetMouseButtonCallback(handle) { _, button, action, mods ->
 			session.recordPointerButton(button, action == GLFW.GLFW_PRESS, mods)
@@ -541,6 +579,7 @@ object GlfwComposeHost {
 		}
 		try {
 			while (!session.shouldClose()) {
+				session.waitForNextEventOrFrame(if (vsync) 0.016 else 0.008)
 				session.stepFrame(pollEvents = true, swapBuffers = true)
 			}
 		} finally {

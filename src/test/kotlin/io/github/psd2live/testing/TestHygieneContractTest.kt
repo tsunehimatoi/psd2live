@@ -190,4 +190,22 @@ class TestHygieneContractTest {
 			"All repository Kotlin source files (root and subprojects) must use LF line endings (no CR / CRLF)",
 		)
 	}
+
+	@Test fun testsDoNotUsePlatformSpecificGlBindingWithoutOsGuard() {
+		val wglUse = Regex("""\bGlBinding\.Wgl\b""")
+		val glxUse = Regex("""\bGlBinding\.Glx\b""")
+		val osGuard = Regex("""\bassumeTrue\s*\([^\n]*os\.name""")
+		val offenders = ArrayList<String>()
+		for (file in testFiles) {
+			val text = strippedByFile.getValue(file)
+			if ((wglUse.containsMatchIn(text) || glxUse.containsMatchIn(text)) && !osGuard.containsMatchIn(text)) {
+				offenders += rel(file)
+			}
+		}
+		assertEquals(
+			emptyList(),
+			offenders,
+			"Cross-platform tests must use GlBinding.Glfw (or guard GlBinding.Wgl/Glx with Assumptions.assumeTrue on os.name) to avoid UnsatisfiedLinkError on Linux/macOS CI",
+		)
+	}
 }

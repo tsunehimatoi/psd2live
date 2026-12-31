@@ -178,6 +178,19 @@ internal object SkikoInternals {
 		findClass("org.jetbrains.skiko.redrawer.MetalRedrawer")
 	}
 
+	val metalRedrawerDrawLockField: Field? by lazy {
+		metalRedrawerClass?.let { findField(it, "drawLock") }
+	}
+
+	/** Extracts Skiko's `MetalRedrawer.drawLock` monitor object, or null for synthetic test doubles. */
+	fun metalDrawLockOf(redrawer: Any): Any? {
+		val field = metalRedrawerDrawLockField
+		if (field != null && field.declaringClass.isInstance(redrawer)) {
+			return runCatching { field.get(redrawer) }.getOrNull()
+		}
+		return null
+	}
+
 	val metalContextHandlerClass: Class<*>? by lazy {
 		findClass("org.jetbrains.skiko.context.MetalContextHandler")
 	}
@@ -363,6 +376,7 @@ internal object SkikoInternals {
 		metalRedrawerClass?.let { cls ->
 			checkPresent("MetalRedrawer.contextHandler", findField(cls, "contextHandler"))
 			checkPresent("MetalRedrawer._device", findField(cls, "_device"))
+			checkPresent("MetalRedrawer.drawLock", metalRedrawerDrawLockField)
 		} ?: missing.add("MetalRedrawer")
 		checkPresent("MetalContextHandler.device", metalContextHandlerDeviceField)
 		direct3DRedrawerClass?.let { cls ->

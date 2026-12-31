@@ -1,4 +1,5 @@
 #include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -155,25 +156,69 @@ struct JavaStart {
 	jclass main_class;
 	jmethodID main_method;
 	jobjectArray args;
+	pthread_mutex_t lock;
+	int finished;
+	int exit_code;
 };
+
+static void stop_main_loop(void *context) {
+	(void)context;
+	CFRunLoopStop(CFRunLoopGetMain());
+}
 
 static void *run_editor(void *argument) {
 	struct JavaStart *start = argument;
 	JNIEnv *env = NULL;
-	if ((*start->vm)->AttachCurrentThread(start->vm, (void **)&env, NULL) != JNI_OK) return NULL;
-	jclass thread_class = (*env)->FindClass(env, "java/lang/Thread");
-	jclass loader_class = (*env)->FindClass(env, "java/lang/ClassLoader");
-	jobject thread = (*env)->CallStaticObjectMethod(env, thread_class,
-		(*env)->GetStaticMethodID(env, thread_class, "currentThread", "()Ljava/lang/Thread;"));
-	jobject loader = (*env)->CallStaticObjectMethod(env, loader_class,
-		(*env)->GetStaticMethodID(env, loader_class, "getSystemClassLoader", "()Ljava/lang/ClassLoader;"));
-	(*env)->CallVoidMethod(env, thread,
-		(*env)->GetMethodID(env, thread_class, "setContextClassLoader", "(Ljava/lang/ClassLoader;)V"), loader);
-	(*env)->CallStaticVoidMethod(env, start->main_class, start->main_method, start->args);
-	if ((*env)->ExceptionCheck(env)) (*env)->ExceptionDescribe(env);
-	(*start->vm)->DetachCurrentThread(start->vm);
-	CFRunLoopStop(CFRunLoopGetMain());
+	int code = 0;
+	if ((*start->vm)->AttachCurrentThread(start->vm, (void **)&env, NULL) == JNI_OK && env != NULL) {
+		jclass thread_class = (*env)->FindClass(env, "java/lang/Thread");
+		jclass loader_class = (*env)->FindClass(env, "java/lang/ClassLoader");
+		if (thread_class != NULL && loader_class != NULL) {
+			jmethodID current_thread = (*env)->GetStaticMethodID(env, thread_class, "currentThread", "()Ljava/lang/Thread;");
+			jmethodID sys_loader = (*env)->GetStaticMethodID(env, loader_class, "getSystemClassLoader", "()Ljava/lang/ClassLoader;");
+			jmethodID set_loader = (*env)->GetMethodID(env, thread_class, "setContextClassLoader", "(Ljava/lang/ClassLoader;)V");
+			if (current_thread != NULL && sys_loader != NULL && set_loader != NULL) {
+				jobject thread = (*env)->CallStaticObjectMethod(env, thread_class, current_thread);
+				jobject loader = (*env)->CallStaticObjectMethod(env, loader_class, sys_loader);
+				if (thread != NULL && loader != NULL) {
+					(*env)->CallVoidMethod(env, thread, set_loader, loader);
+				}
+			}
+		}
+		if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+		(*env)->CallStaticVoidMethod(env, start->main_class, start->main_method, start->args);
+		if ((*env)->ExceptionCheck(env)) {
+			(*env)->ExceptionDescribe(env);
+			code = 1;
+		}
+		(*start->vm)->DetachCurrentThread(start->vm);
+	} else {
+		code = 1;
+	}
+	pthread_mutex_lock(&start->lock);
+	start->exit_code = code;
+	start->finished = 1;
+	pthread_mutex_unlock(&start->lock);
+	dispatch_async_f(dispatch_get_main_queue(), NULL, stop_main_loop);
 	return NULL;
+}
+
+static jstring utf8_jstring(JNIEnv *env, jclass string_class, jmethodID ctor_bytes_utf8, jstring utf8_name, const char *raw) {
+	if (raw == NULL) return (*env)->NewStringUTF(env, "");
+	if (ctor_bytes_utf8 != NULL && utf8_name != NULL) {
+		size_t len = strlen(raw);
+		if (len <= (size_t)INT32_MAX) {
+			jbyteArray arr = (*env)->NewByteArray(env, (jsize)len);
+			if (arr != NULL) {
+				if (len > 0) (*env)->SetByteArrayRegion(env, arr, 0, (jsize)len, (const jbyte *)raw);
+				jstring str = (jstring)(*env)->NewObject(env, string_class, ctor_bytes_utf8, arr, utf8_name);
+				(*env)->DeleteLocalRef(env, arr);
+				if (!(*env)->ExceptionCheck(env) && str != NULL) return str;
+				(*env)->ExceptionClear(env);
+			}
+		}
+	}
+	return (*env)->NewStringUTF(env, raw);
 }
 
 static char *read_line_file(const char *path) {
@@ -398,24 +443,40 @@ int psd2live_launch(const char *resources, int argc, char **argv) {
 	}
 	int user_count = argc > 0 ? argc - 1 : 0;
 	jclass string_class = (*env)->FindClass(env, "java/lang/String");
+	jmethodID string_bytes_ctor = string_class != NULL
+		? (*env)->GetMethodID(env, string_class, "<init>", "([BLjava/lang/String;)V")
+		: NULL;
+	jstring utf8_name = string_bytes_ctor != NULL ? (*env)->NewStringUTF(env, "UTF-8") : NULL;
 	jobjectArray user_args = (*env)->NewObjectArray(env, user_count, string_class, NULL);
 	for (int i = 0; i < user_count; i++) {
-		jstring value = (*env)->NewStringUTF(env, argv[i + 1]);
+		jstring value = utf8_jstring(env, string_class, string_bytes_ctor, utf8_name, argv[i + 1]);
 		(*env)->SetObjectArrayElement(env, user_args, i, value);
+		if (value != NULL) (*env)->DeleteLocalRef(env, value);
 	}
+	if (utf8_name != NULL) (*env)->DeleteLocalRef(env, utf8_name);
 	struct JavaStart *start = calloc(1, sizeof(struct JavaStart));
 	if (start == NULL) return 1;
 	start->vm = vm;
 	start->main_class = (*env)->NewGlobalRef(env, main_class_ref);
 	start->main_method = main_method;
 	start->args = (*env)->NewGlobalRef(env, user_args);
+	pthread_mutex_init(&start->lock, NULL);
 	note(main_class);
 	pthread_t thread;
 	if (pthread_create(&thread, NULL, run_editor, start) != 0) {
 		note_error("Could not start the editor thread.");
 		return 1;
 	}
-	pthread_detach(thread);
-	CFRunLoopRun();
-	return 0;
+	for (;;) {
+		pthread_mutex_lock(&start->lock);
+		int done = start->finished;
+		pthread_mutex_unlock(&start->lock);
+		if (done) break;
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, true);
+	}
+	pthread_join(thread, NULL);
+	int exit_code = start->exit_code;
+	pthread_mutex_destroy(&start->lock);
+	free(start);
+	return exit_code;
 }

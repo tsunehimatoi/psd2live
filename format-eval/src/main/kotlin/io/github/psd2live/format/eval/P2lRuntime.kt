@@ -2186,11 +2186,11 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 
 		/** The native library file, or null when none is configured or found. */
 		public fun locate(): File? {
-			System.getProperty("psd2live.runtime.library")?.let { return File(it).takeIf(File::isFile) }
+			System.getProperty("psd2live.runtime.library")?.takeIf { it.isNotBlank() }?.let { return File(it).takeIf(File::isFile) }
 			System.getenv("PSD2LIVE_RUNTIME")?.takeIf { it.isNotBlank() }?.let { File(it) }?.let { f ->
 				return if (f.isDirectory) File(f, name).takeIf(File::isFile) else f.takeIf(File::isFile)
 			}
-			System.getProperty("psd2live.runtime.dir")?.let { File(it, name) }?.takeIf(File::isFile)?.let { return it }
+			System.getProperty("psd2live.runtime.dir")?.takeIf { it.isNotBlank() }?.let { File(it, name) }?.takeIf(File::isFile)?.let { return it }
 			// A packaged app keeps it among its resources.
 			System.getProperty("compose.application.resources.dir")?.let { File(it, name) }?.takeIf(File::isFile)?.let { return it }
 			// Windows ends the default library path with ".", the working directory. That is often the folder of the project
@@ -2270,6 +2270,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val loadLock = Any()
 		@Volatile private var pendingPrimaryLookup: SymbolLookup? = null
 		private var primaryPath: String? = null
+		private var primaryInitFailed: Boolean = false
 		private val extraLibraries = ConcurrentHashMap<String, Bindings>()
 
 		/**
@@ -2278,10 +2279,14 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		 */
 		public fun load(library: File? = locate()): P2lRuntime? {
 			library ?: return null
-			val canonical = library.canonicalPath
+			val canonical = try {
+				library.canonicalPath
+			} catch (_: java.io.IOException) {
+				return null
+			}
 			val bindings: Bindings = try {
 				synchronized(loadLock) {
-					if (primaryPath == null) {
+					if (primaryPath == null && !primaryInitFailed) {
 						val lookup = SymbolLookup.libraryLookup(library.toPath(), Arena.global())
 						if (!validateLookup(lookup)) return null
 						pendingPrimaryLookup = lookup
@@ -2289,6 +2294,9 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 							val primary = PrimaryBindings
 							primaryPath = canonical
 							primary
+						} catch (e: Throwable) {
+							primaryInitFailed = true
+							throw e
 						} finally {
 							pendingPrimaryLookup = null
 						}

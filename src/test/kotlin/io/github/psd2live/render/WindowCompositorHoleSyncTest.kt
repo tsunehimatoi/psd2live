@@ -24,7 +24,7 @@ class WindowCompositorHoleSyncTest {
 		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
 		val redrawer = Any()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
 		return WindowCompositor(gpu, SkikoRenderDelegate { _, _, _, _ -> })
 	}
 
@@ -222,11 +222,11 @@ class WindowCompositorHoleSyncTest {
 		val layer = SkiaLayer()
 		val r1 = Any()
 		val r2 = Any()
-		val gpu1 = WindowGpu(layer, r1, GlBinding.Wgl(1L, r1, null, layer), Any(), contextField)
+		val gpu1 = WindowGpu(layer, r1, GlBinding.Glfw(1L, Thread("test-gl-owner-1")), Any(), contextField)
 		val view = CompositedView(16f, 24f, 200f, 120f) { _, _ -> }
 		gpu1.showView("preview:main", view)
 
-		val gpu2 = WindowGpu(layer, r2, GlBinding.Wgl(2L, r2, null, layer), Any(), contextField)
+		val gpu2 = WindowGpu(layer, r2, GlBinding.Glfw(2L, Thread("test-gl-owner-2")), Any(), contextField)
 		gpu2.importCompositedViews(gpu1.exportCompositedViews().ifEmpty { mapOf("preview:main" to view) })
 		val comp2 = WindowCompositor(gpu2, SkikoRenderDelegate { _, _, _, _ -> })
 		for ((id, v) in mapOf("preview:main" to view)) comp2.show(id, v)
@@ -275,7 +275,7 @@ class WindowCompositorHoleSyncTest {
 		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
 		val redrawer = dummyRedrawer()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
 		val compositor = WindowCompositor(gpu, SkikoRenderDelegate { _, _, _, _ -> })
 		val enabled = androidx.compose.runtime.mutableStateOf(true)
 		val fallback = androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit>({})
@@ -361,7 +361,7 @@ class WindowCompositorHoleSyncTest {
 		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
 		val redrawer = dummyRedrawer()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
 		val compositor = WindowCompositor(gpu, SkikoRenderDelegate { _, _, _, _ -> })
 		var recordCount = 0
 		val drawLambda = androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit>({

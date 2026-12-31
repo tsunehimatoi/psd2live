@@ -495,7 +495,7 @@ class CubismResourceOwnershipTest {
         fun owner(): GpuResources {
             val handler = ContextHandlerStub()
             // Never shows an AWT window or makes a context current. It supplies identity and empty target storage.
-            return WindowGpu(SkiaLayer(), Any(), GlBinding.Wgl(0L, 0L), handler,
+            return WindowGpu(SkiaLayer(), Any(), GlBinding.Glfw(0L, Thread("test-gl-owner")), handler,
                 handler.javaClass.getDeclaredField("context").apply { isAccessible = true }).resources
         }
 

@@ -401,10 +401,17 @@ object GraphicsSettings {
 		}
 		val explicitVsync = System.getProperty("skiko.vsync.enabled") != null
 		if (isWindows && options.renderPath != RenderPath.SOFTWARE && !explicitVsync) {
-			// On Windows (Direct3D 12 and OpenGL), disabling Skiko's fixed vsync flag lets AdaptiveVsync pace
-			// DwmFlush() cleanly off-EDT without reflectively mutating Skiko's final SkiaLayerProperties.isVsyncEnabled.
-			System.setProperty("skiko.vsync.enabled", "false")
-			windowsVsyncManagedByPacer = options.vsync != VsyncMode.OFF || adaptiveOverride
+			if (options.vsync == VsyncMode.ON && !adaptiveOverride) {
+				// Respect explicit VSync=ON: keep Skiko's native present SyncInterval=1 so non-preview UI frames
+				// never tear with ALLOW_TEARING.
+				System.setProperty("skiko.vsync.enabled", "true")
+				windowsVsyncManagedByPacer = false
+			} else {
+				// For VSync=OFF or Adaptive VSync, disabling Skiko's fixed vsync flag lets AdaptiveVsync pace
+				// DwmFlush() cleanly off-EDT without reflectively mutating Skiko's final SkiaLayerProperties.isVsyncEnabled.
+				System.setProperty("skiko.vsync.enabled", "false")
+				windowsVsyncManagedByPacer = options.vsync != VsyncMode.OFF || adaptiveOverride
+			}
 		} else {
 			windowsVsyncManagedByPacer = false
 			if (options.vsync == VsyncMode.OFF && !explicitVsync) System.setProperty("skiko.vsync.enabled", "false")

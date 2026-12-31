@@ -163,6 +163,15 @@ object AppSettings {
 	/** How the window and canvases draw; what waits for the next start is said in [io.github.psd2live.render.GraphicsOptions]. */
 	val graphicsFlow: kotlinx.coroutines.flow.StateFlow<io.github.psd2live.render.GraphicsOptions> get() = graphicsState
 
+	/**
+	 * Persisted graphics options on disk before any session-only [GraphicsStartupRecovery] fallback.
+	 * When startup recovery lowers `renderPath`/`windowCache` for this session, editing an unrelated
+	 * field (e.g. `performanceOverlay` or `frameRateLimit`) must not permanently overwrite the user's
+	 * stored `renderPath`/`windowCache` unless the user explicitly changed them.
+	 */
+	@Volatile private var recoveryPersistedBaseline: io.github.psd2live.render.GraphicsOptions? = null
+	@Volatile private var recoverySessionSnapshot: io.github.psd2live.render.GraphicsOptions? = null
+
 	var graphics: io.github.psd2live.render.GraphicsOptions
 		get() = graphicsState.value
 		set(value) {
@@ -171,12 +180,35 @@ object AppSettings {
 			softwareCanvasState.value = value.renderPath != io.github.psd2live.render.RenderPath.GPU
 			previewFrameRateState.value = value.frameRateLimit.fps
 			io.github.psd2live.render.GraphicsSettings.update(value)
-			runCatching { for ((key, stored) in value.toStored()) preferences.put(key, stored) }
+			val toPersist = computePersistedGraphicsOptions(value)
+			runCatching { for ((key, stored) in toPersist.toStored()) preferences.put(key, stored) }
 			// Windows keeps the card per program in its own settings; written now, read when PSD2Live next starts.
 			if (value.gpu != previous.gpu && io.github.psd2live.render.GraphicsSettings.isWindows) {
 				Thread({ io.github.psd2live.render.GraphicsDevices.applyWindowsPreference(value.gpu) }, "psd2live-gpu-preference").apply { isDaemon = true }.start()
 			}
 		}
+
+	private fun computePersistedGraphicsOptions(
+		value: io.github.psd2live.render.GraphicsOptions,
+	): io.github.psd2live.render.GraphicsOptions {
+		val baseline = recoveryPersistedBaseline ?: return value
+		val sessionSnap = recoverySessionSnapshot ?: return value
+		var merged = value
+		if (value.renderPath == sessionSnap.renderPath && baseline.renderPath != sessionSnap.renderPath) {
+			merged = merged.copy(renderPath = baseline.renderPath)
+		}
+		if (value.windowCache == sessionSnap.windowCache && baseline.windowCache != sessionSnap.windowCache) {
+			merged = merged.copy(windowCache = baseline.windowCache)
+		}
+		if (merged == value) {
+			// User explicitly changed all recovery-overridden fields; clear the session-only overlay.
+			recoveryPersistedBaseline = null
+			recoverySessionSnapshot = null
+		} else {
+			recoveryPersistedBaseline = merged
+		}
+		return merged
+	}
 
 	private val softwareCanvasState = kotlinx.coroutines.flow.MutableStateFlow(graphicsState.value.renderPath != io.github.psd2live.render.RenderPath.GPU)
 
@@ -464,9 +496,14 @@ object AppSettings {
 		}
 		pendingGraphicsRecoveryNotice = outcome.step
 		if (outcome.options != current) {
+			recoveryPersistedBaseline = current
+			recoverySessionSnapshot = outcome.options
 			graphicsState.value = outcome.options
 			softwareCanvasState.value = outcome.options.renderPath != io.github.psd2live.render.RenderPath.GPU
 			previewFrameRateState.value = outcome.options.frameRateLimit.fps
+		} else {
+			recoveryPersistedBaseline = null
+			recoverySessionSnapshot = null
 		}
 		if (outcome.step != io.github.psd2live.render.GraphicsStartupRecovery.Step.NONE) {
 			System.err.println("Previous graphics startup did not complete; switched to safe mode (${outcome.step}: ${outcome.options.renderPath}).")

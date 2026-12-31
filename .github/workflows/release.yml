@@ -158,6 +158,14 @@ jobs:
           & "build/headless/stage/PSD2Live-headless/bin/psd2live-headless.bat" mcp --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (mcp --help) failed" }
 
+      - name: Verify clean distribution contents (Windows ARM64)
+        shell: pwsh
+        run: |
+          $jars = @(Get-ChildItem 'build/compose/binaries/main/app/PSD2Live/app' -File -Filter "psd2live-$env:VERSION*.jar")
+          if ($jars.Count -ne 1) { throw "Expected one packaged PSD2Live JAR, found $($jars.Count)" }
+          python -c "import sys,zipfile; names=zipfile.ZipFile(sys.argv[1]).namelist(); assert not any(n.startswith('cubism/') for n in names)" $jars[0].FullName
+          if (Test-Path 'build/compose/binaries/main/app/PSD2Live/app/resources/ffmpeg') { throw "Release app image must not bundle ffmpeg" }
+
       - name: Verify clean distribution contents
         shell: pwsh
         run: |
@@ -290,6 +298,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (targets) failed" }
           & "build/headless/stage/PSD2Live-headless/bin/psd2live-headless.bat" mcp --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (mcp --help) failed" }
+
+      - name: Verify clean distribution contents (Windows ARM64)
+        shell: pwsh
+        run: |
+          $jars = @(Get-ChildItem 'build/compose/binaries/main/app/PSD2Live/app' -File -Filter "psd2live-$env:VERSION*.jar")
+          if ($jars.Count -ne 1) { throw "Expected one packaged PSD2Live JAR, found $($jars.Count)" }
+          python -c "import sys,zipfile; names=zipfile.ZipFile(sys.argv[1]).namelist(); assert not any(n.startswith('cubism/') for n in names)" $jars[0].FullName
+          if (Test-Path 'build/compose/binaries/main/app/PSD2Live/app/resources/ffmpeg') { throw "Release app image must not bundle ffmpeg" }
 
       - name: Upload unsigned Windows ARM64 artifacts for SignPath
         id: upload-unsigned-windows-arm64
@@ -460,6 +476,25 @@ jobs:
           architecture: ${{ matrix.arch }}
           run-tests: 'false'
           release-optimize: 'true'
+      - name: Run native Rust & Metal tests before publishing (macOS ${{ matrix.arch }})
+        uses: ./.github/actions/test-native
+      - name: Verify clean distribution contents (macOS ${{ matrix.arch }})
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          jars=(build/PSD2Live.app/Contents/app/psd2live-"$VERSION"*.jar)
+          if [[ ${#jars[@]} -ne 1 ]]; then
+            echo "::error::Expected one packaged PSD2Live JAR in macOS bundle, found ${#jars[@]}"
+            exit 1
+          fi
+          python3 -c "import sys,zipfile; names=zipfile.ZipFile(sys.argv[1]).namelist(); assert not any(n.startswith('cubism/') for n in names)" "${jars[0]}"
+          if [[ -e build/PSD2Live.app/Contents/app/resources/ffmpeg ]]; then
+            echo "::error::Release macOS bundle must not include ffmpeg"
+            exit 1
+          fi
       - name: Package headless portable (macOS ${{ matrix.arch }})
         shell: bash
         run: ./gradlew headlessPortable -Ppsd2live.releaseOptimize=true --no-daemon --no-configuration-cache --stacktrace

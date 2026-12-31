@@ -40,7 +40,7 @@ class SkikoInternalsContractTest {
 		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
 		val redrawer = Any()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
 
 		val deadCompositor = WindowCompositor(gpu, org.jetbrains.skiko.SkikoRenderDelegate { _, _, _, _ -> })
 		// Force a GPU-like software stand-in is not needed to verify compositor close(false) idempotency and dead-context safety.
@@ -68,7 +68,7 @@ class SkikoInternalsContractTest {
 		val pictureField = assertNotNull(SkikoInternals.skiaLayerPictureField)
 		val layer = SkiaLayer()
 		val redrawer = Any()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
 
 		// Install a real Skia Picture into SkiaLayer.picture to simulate Skiko's last recorded frame.
 		val layerPicture = org.jetbrains.skia.PictureRecorder().use { rec ->
@@ -136,7 +136,7 @@ class SkikoInternalsContractTest {
 		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
 		val redrawer = Any()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
 
 		val recorded = org.jetbrains.skia.PictureRecorder().use { rec ->
 			rec.beginRecording(org.jetbrains.skia.Rect.makeWH(24f, 24f))
@@ -270,7 +270,7 @@ class SkikoInternalsContractTest {
 		fun makeWindowGpu(): WindowGpu {
 			val layer = SkiaLayer()
 			val redrawer = Any()
-			return WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+			return WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
 		}
 
 		var gpu: WindowGpu? = makeWindowGpu()
@@ -306,7 +306,7 @@ class SkikoInternalsContractTest {
 		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
 		val redrawer = Any()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
 		gpu.dispose()
 
 		val iterations = AtomicInteger(0)

@@ -626,7 +626,11 @@ class NativeGpuRendererConformanceTest {
 				guid(arena, 0x1bc6ea02, 0xef36, 0x464f, 0xbf, 0x0c, 0x21, 0xca, 0x39, 0xe5, 0x16, 0x8a),
 				ppFactory,
 			) as Int
-			assumeTrue(hrFactory == 0, "DXGI factory unavailable")
+			if (System.getenv("PSD2LIVE_NATIVE_REQUIRED") == "1") {
+				assertEquals(0, hrFactory, "DXGI factory unavailable under PSD2LIVE_NATIVE_REQUIRED=1")
+			} else {
+				assumeTrue(hrFactory == 0, "DXGI factory unavailable")
+			}
 			val factoryPtr = ppFactory.get(ValueLayout.ADDRESS, 0).address()
 			var adapterPtr = 0L
 			var devicePtr = 0L
@@ -655,7 +659,11 @@ class NativeGpuRendererConformanceTest {
 					}
 					comRelease(cand)
 				}
-				assumeTrue(devicePtr != 0L, "No Direct3D 12 adapter available")
+				if (System.getenv("PSD2LIVE_NATIVE_REQUIRED") == "1") {
+					assertTrue(devicePtr != 0L, "No Direct3D 12 adapter available under PSD2LIVE_NATIVE_REQUIRED=1")
+				} else {
+					assumeTrue(devicePtr != 0L, "No Direct3D 12 adapter available")
+				}
 
 				val createQueue = linker.downcallHandle(
 					vtblSlot(devicePtr, 8),
@@ -816,6 +824,112 @@ class NativeGpuRendererConformanceTest {
 				comRelease(devicePtr)
 				comRelease(adapterPtr)
 				comRelease(factoryPtr)
+			}
+		}
+	}
+
+	@Test
+	fun macOsMetalSharedSkiaContextMultiFrameCompositingAndQualityTransitions() = runBlocking {
+		assumeTrue(System.getProperty("os.name").orEmpty().lowercase().contains("mac"), "macOS Metal test")
+		val runtime = loadRuntimeOrSkip()
+		Library.load()
+
+		val linker = Linker.nativeLinker()
+		Arena.ofConfined().use { arena ->
+			val metalLib = SymbolLookup.libraryLookup("/System/Library/Frameworks/Metal.framework/Metal", arena)
+			val objcLib = SymbolLookup.libraryLookup("/usr/lib/libobjc.A.dylib", arena)
+			val createDev = linker.downcallHandle(
+				metalLib.find("MTLCreateSystemDefaultDevice").orElseThrow(),
+				FunctionDescriptor.of(ValueLayout.ADDRESS),
+			)
+			val selRegister = linker.downcallHandle(
+				objcLib.find("sel_registerName").orElseThrow(),
+				FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+			)
+			val msgSendPtr = linker.downcallHandle(
+				objcLib.find("objc_msgSend").orElseThrow(),
+				FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+			)
+			val msgSendVoid = linker.downcallHandle(
+				objcLib.find("objc_msgSend").orElseThrow(),
+				FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+			)
+
+			val mtlDev = (createDev.invokeExact() as MemorySegment).address()
+			if (System.getenv("PSD2LIVE_NATIVE_REQUIRED") == "1") {
+				assertTrue(mtlDev != 0L, "MTLCreateSystemDefaultDevice returned null under PSD2LIVE_NATIVE_REQUIRED=1")
+			} else {
+				assumeTrue(mtlDev != 0L, "No Metal device available")
+			}
+			val selNewQueue = selRegister.invokeExact(arena.allocateFrom("newCommandQueue")) as MemorySegment
+			val selRelease = selRegister.invokeExact(arena.allocateFrom("release")) as MemorySegment
+			val mtlQueue = (msgSendPtr.invokeExact(MemorySegment.ofAddress(mtlDev), selNewQueue) as MemorySegment).address()
+			assertTrue(mtlQueue != 0L, "Metal newCommandQueue returned null")
+
+			try {
+				val model = baseShadowModel
+				val p2lrtBytes = P2lrt.write(RigIrCompiler.compile(model, simulations = false))
+				val pages = model.atlas.pages.map { it.image }
+
+				DirectContext.makeMetal(mtlDev, mtlQueue).use { skia ->
+					runtime.createMetalGpu(mtlDev, mtlQueue).use { mtlGpu ->
+						assertTrue(mtlGpu.adapterName.isNotBlank(), "Expected non-blank Metal adapter name")
+						val winInfo = ImageInfo(160, 100, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
+						val windowSurface = checkNotNull(Surface.makeRenderTarget(skia, false, winInfo)) {
+							"Failed to create shared Skia Metal window surface"
+						}
+						val previewTarget = GpuTarget(coreProfile = false, nativeDevice = mtlGpu)
+						try {
+							runtime.load(p2lrtBytes).use { rig ->
+								rig.behaviors(0)
+								rig.evaluate()
+								val (_, rigCanvasH) = rig.canvas
+								NativeP2lrtRenderer(mtlGpu).use { nativeP2lrt ->
+									nativeP2lrt.setRig(rig, pages)
+									val qualities = listOf(
+										TargetQuality.NONE,
+										TargetQuality(samples = 4, scale = 1),
+										TargetQuality(samples = 0, scale = 2),
+										TargetQuality.NONE,
+									)
+									val rigScale = 0.85f * 76f / rigCanvasH.coerceAtLeast(1f)
+									for (frame in 0 until 8) {
+										val quality = qualities[frame / 2]
+										rig.update(1f / 60f)
+										val frameImg = checkNotNull(
+											previewTarget.render(skia, 76, 92, bottomUp = false, wanted = quality) { dt ->
+												nativeP2lrt.draw(rig, 76, 92, rigScale, 4f, 4f, dt.nativeTarget)
+											},
+										) { "Metal NativeP2lrtRenderer.draw failed on frame $frame (quality=$quality)" }
+
+										val c = windowSurface.canvas
+										c.clear(0xFF161A22.toInt())
+										c.drawImageRect(
+											frameImg.image,
+											Rect.makeWH(frameImg.width.toFloat(), frameImg.height.toFloat()),
+											Rect.makeXYWH(4f, 4f, 76f, 92f),
+										)
+										skia.flush()
+										skia.submit(frame == 7)
+									}
+									val (pw, ph, px) = checkNotNull(previewTarget.pixels()) { "Metal GpuTarget.pixels() failed" }
+									assertEquals(76, pw)
+									assertEquals(92, ph)
+									val nonZero = (0 until pw * ph).count { px[it * 4 + 3] != 0.toByte() }
+									assertTrue(nonZero > 150, "Expected Metal previewTarget readback to have rendered pixels ($nonZero)")
+								}
+							}
+						} finally {
+							previewTarget.dispose()
+							windowSurface.close()
+							skia.flush()
+							skia.submit(true)
+						}
+					}
+				}
+			} finally {
+				msgSendVoid.invokeExact(MemorySegment.ofAddress(mtlQueue), selRelease)
+				msgSendVoid.invokeExact(MemorySegment.ofAddress(mtlDev), selRelease)
 			}
 		}
 	}

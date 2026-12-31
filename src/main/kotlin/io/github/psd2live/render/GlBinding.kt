@@ -18,6 +18,9 @@ internal sealed interface WindowBackend {
 
 	val api: GpuApi
 
+	/** Skiko redrawer monitor synchronizing GPU context/queue access with Skiko's draw thread (D3D12 & Metal). */
+	val drawLock: Any? get() = null
+
 	fun isCurrent(): Boolean
 
 	fun makeCurrent(): Boolean
@@ -29,6 +32,8 @@ internal sealed interface WindowBackend {
 		private val handler: Any,
 	) : WindowBackend {
 		override val api: GpuApi get() = GpuApi.METAL
+
+		override val drawLock: Any? = SkikoInternals.metalDrawLockOf(redrawer)
 
 		override fun isCurrent(): Boolean =
 			javax.swing.SwingUtilities.isEventDispatchThread() && runCatching { layer.isDisplayable }.getOrDefault(false)
@@ -45,7 +50,7 @@ internal sealed interface WindowBackend {
 	) : WindowBackend {
 		override val api: GpuApi get() = GpuApi.DIRECT3D12
 
-		val drawLock: Any? = SkikoInternals.direct3DDrawLockOf(redrawer)
+		override val drawLock: Any? = SkikoInternals.direct3DDrawLockOf(redrawer)
 
 		override fun isCurrent(): Boolean =
 			javax.swing.SwingUtilities.isEventDispatchThread() && runCatching { layer.isDisplayable }.getOrDefault(false)
@@ -114,7 +119,8 @@ internal sealed class GlBinding : WindowBackend {
 		/** Convenience constructor with a fixed HDC (used by unit tests). */
 		constructor(context: Long, device: Long) : this(context, null, null, null, device)
 
-		override fun isCurrent(): Boolean = org.lwjgl.opengl.WGL.wglGetCurrentContext(null) == context
+		override fun isCurrent(): Boolean =
+			GraphicsSettings.isWindows && runCatching { org.lwjgl.opengl.WGL.wglGetCurrentContext(null) == context }.getOrDefault(false)
 
 		override fun makeCurrent(): Boolean {
 			if (isCurrent()) return true
@@ -142,7 +148,7 @@ internal sealed class GlBinding : WindowBackend {
 			get() = observedContext.takeIf { it != 0L } ?: handle
 
 		override fun isCurrent(): Boolean {
-			val current = org.lwjgl.opengl.GLX.glXGetCurrentContext()
+			val current = runCatching { org.lwjgl.opengl.GLX.glXGetCurrentContext() }.getOrDefault(0L)
 			if (current == 0L) return false
 			val known = observedContext
 			if (known != 0L) return current == known

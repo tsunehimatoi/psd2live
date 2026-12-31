@@ -62,7 +62,7 @@ class RenderP1RegressionTest {
 		val layer = SkiaLayer()
 		val redrawer = dummyRedrawer()
 		attachDummyRedrawer(layer, redrawer)
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Wgl(1L, redrawer, null, layer), Any(), contextField)
+		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
 		assertTrue(gpu.valid())
 		return gpu
 	}

@@ -1537,13 +1537,14 @@ val headlessRuntime = tasks.register<Exec>("headlessRuntime") {
 
 val headlessStage = tasks.register("headlessStage") {
 	group = "distribution"
-	description = "Stages the headless portable directory (runtime, headless JAR, launcher scripts, mcp_proxy.py)."
-	dependsOn(headlessHostJar, headlessRuntime, buildWindowsLauncher)
+	description = "Stages the headless portable directory (runtime, headless JAR, native p2l_runtime, launcher scripts, mcp_proxy.py)."
+	dependsOn(headlessHostJar, headlessRuntime, buildWindowsLauncher, buildRuntime, fetchPrebuiltRuntime)
 	val stageDir = layout.buildDirectory.dir("headless/stage/PSD2Live-headless")
 	val jarFile = headlessHostJar.flatMap { it.outputJar }
 	val runtimeDir = layout.buildDirectory.dir("headless/runtime")
 	val proxyFile = layout.projectDirectory.file("tools/mcp_proxy.py")
 	val launcherBinary = windowsLauncherExe
+	val nativeRuntimeLib = runtimeLibrary
 	val currentOs = hostOs
 	inputs.file(jarFile)
 	inputs.dir(runtimeDir)
@@ -1559,12 +1560,15 @@ val headlessStage = tasks.register("headlessStage") {
 		runtimeDir.get().asFile.copyRecursively(root.resolve("runtime"), overwrite = true)
 		val appDir = root.resolve("app").apply { mkdirs() }
 		jarFile.get().asFile.copyTo(appDir.resolve("psd2live-headless.jar"), overwrite = true)
+		if (nativeRuntimeLib.isFile) {
+			nativeRuntimeLib.copyTo(appDir.resolve(nativeRuntimeLib.name), overwrite = true)
+		}
 		proxyFile.asFile.copyTo(root.resolve("mcp_proxy.py"), overwrite = true)
 		val binDir = root.resolve("bin").apply { mkdirs() }
 		val batBody = "@echo off\r\n" +
 			"setlocal\r\n" +
 			"set \"DIR=%~dp0..\"\r\n" +
-			"\"%DIR%\\runtime\\bin\\java.exe\" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar \"%DIR%\\app\\psd2live-headless.jar\" %*\r\n"
+			"\"%DIR%\\runtime\\bin\\java.exe\" -Djava.awt.headless=true -Dpsd2live.runtime.dir=\"%DIR%\\app\" --enable-native-access=ALL-UNNAMED -jar \"%DIR%\\app\\psd2live-headless.jar\" %*\r\n"
 		binDir.resolve("psd2live-headless.bat").writeText(batBody, Charsets.UTF_8)
 		if (currentOs == "windows" && launcherBinary.isFile) {
 			for (exeName in listOf("p2l.exe", "p2l-cli.exe", "p2l-mcp.exe")) {
@@ -1574,14 +1578,14 @@ val headlessStage = tasks.register("headlessStage") {
 			binDir.resolve("p2l.cmd").writeText(batBody, Charsets.UTF_8)
 			binDir.resolve("p2l-cli.cmd").writeText(batBody, Charsets.UTF_8)
 			binDir.resolve("p2l-mcp.cmd").writeText(
-				"@echo off\r\nsetlocal\r\nset \"DIR=%~dp0..\"\r\n\"%DIR%\\runtime\\bin\\java.exe\" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar \"%DIR%\\app\\psd2live-headless.jar\" mcp %*\r\n",
+				"@echo off\r\nsetlocal\r\nset \"DIR=%~dp0..\"\r\n\"%DIR%\\runtime\\bin\\java.exe\" -Djava.awt.headless=true -Dpsd2live.runtime.dir=\"%DIR%\\app\" --enable-native-access=ALL-UNNAMED -jar \"%DIR%\\app\\psd2live-headless.jar\" mcp %*\r\n",
 				Charsets.UTF_8,
 			)
 		}
 		val shBody = "#!/usr/bin/env sh\n" +
 			"set -eu\n" +
 			"DIR=\"\$(CDPATH= cd -- \"\$(dirname -- \"\$0\")/..\" && pwd)\"\n" +
-			"exec \"\$DIR/runtime/bin/java\" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar \"\$DIR/app/psd2live-headless.jar\" \"\$@\"\n"
+			"exec \"\$DIR/runtime/bin/java\" -Djava.awt.headless=true -Dpsd2live.runtime.dir=\"\$DIR/app\" --enable-native-access=ALL-UNNAMED -jar \"\$DIR/app/psd2live-headless.jar\" \"\$@\"\n"
 		for (shName in listOf("psd2live-headless", "p2l", "p2l-cli")) {
 			val sh = binDir.resolve(shName)
 			sh.writeText(shBody, Charsets.UTF_8)
@@ -1592,7 +1596,7 @@ val headlessStage = tasks.register("headlessStage") {
 			"#!/usr/bin/env sh\n" +
 				"set -eu\n" +
 				"DIR=\"\$(CDPATH= cd -- \"\$(dirname -- \"\$0\")/..\" && pwd)\"\n" +
-				"exec \"\$DIR/runtime/bin/java\" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar \"\$DIR/app/psd2live-headless.jar\" mcp \"\$@\"\n",
+				"exec \"\$DIR/runtime/bin/java\" -Djava.awt.headless=true -Dpsd2live.runtime.dir=\"\$DIR/app\" --enable-native-access=ALL-UNNAMED -jar \"\$DIR/app/psd2live-headless.jar\" mcp \"\$@\"\n",
 			Charsets.UTF_8,
 		)
 		mcpSh.setExecutable(true, false)

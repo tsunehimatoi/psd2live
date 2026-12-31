@@ -15,6 +15,20 @@ runs:
         if [[ "${{ runner.os }}" == "Windows" ]]; then
           extra_test_args=(-- --test-threads=1)
         fi
+        if [[ "${{ runner.os }}" == "macOS" ]]; then
+          export METAL_DEVICE_WRAPPER_TYPE=1
+          export P2L_REQUIRE_METAL=1
+        fi
+        if [[ "${{ runner.os }}" == "Linux" ]]; then
+          export P2L_REQUIRE_VULKAN=1
+        fi
+        cargo check --locked --manifest-path runtime/Cargo.toml --no-default-features
+        if [[ "${{ runner.os }}" == "Linux" ]] && command -v rustup >/dev/null 2>&1; then
+          rustup target add wasm32-unknown-unknown >/dev/null 2>&1 || true
+          if rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
+            cargo check --locked --manifest-path runtime/Cargo.toml --target wasm32-unknown-unknown --no-default-features
+          fi
+        fi
         cargo test --locked --release --manifest-path runtime/Cargo.toml "${extra_test_args[@]}"
         cargo test --locked --release --manifest-path runtime/Cargo.toml --features cubism-host,desktop-host "${extra_test_args[@]}"
         cargo build --locked --release --lib --manifest-path runtime/Cargo.toml --features cubism-host,desktop-host

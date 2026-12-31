@@ -205,11 +205,15 @@ object SkiaGpu {
 	 */
 	fun disposeAllWindows() {
 		val toDispose = synchronized(windows) {
-			val list = ArrayList<WindowGpu>(windows.size)
+			val list = ArrayList<WindowGpu>(windows.size + 1)
 			for ((win, gpu) in windows) {
 				disposedWindows[win] = true
 				if (gpu != null) list.add(gpu)
 			}
+			externalPrimary?.let { ext ->
+				if (!list.contains(ext)) list.add(ext)
+			}
+			externalPrimary = null
 			windows.clear()
 			observedWindows.clear()
 			windowBackdrops.clear()
@@ -254,6 +258,9 @@ object SkiaGpu {
 				iterator.remove()
 				if (gpu != null) (pruned ?: ArrayList<WindowGpu>().also { pruned = it }).add(gpu)
 			}
+		}
+		externalPrimary?.takeIf { it.valid() }?.let { ext ->
+			if (!list.contains(ext)) list.add(ext)
 		}
 		activeGpus = list.toTypedArray()
 		return pruned ?: emptyList()
@@ -487,7 +494,9 @@ class WindowGpu internal constructor(
 			layer,
 			handler,
 			::directContext,
-			{ valid() && isCurrentContext() },
+			// On D3D12 and Metal, Skiko runs ContextHandler.drawContent on DispatcherToBlockOn (not EDT)
+			// while holding drawLock; only OpenGL requires a thread-bound GL context check here.
+			{ valid() && (!isOpenGl || isCurrentContext()) },
 			{ frame -> frame.presentation?.let { resources.frame(it.viewId) === frame } == true },
 			{ compositor?.presentationOffset() },
 		)
@@ -591,7 +600,7 @@ class WindowGpu internal constructor(
 	 * finalize it against a deleted context.
 	 */
 	private inline fun <T> withBackendLock(block: () -> T): T {
-		val lock = (backend as? WindowBackend.Direct3D12Backend)?.drawLock
+		val lock = backend.drawLock
 		return if (lock != null) synchronized(lock) { block() } else block()
 	}
 
@@ -743,7 +752,7 @@ class WindowGpu internal constructor(
 		}
 
 	/** Whether this context is current on the calling thread, which is what lets GPU calls reach it. */
-	private fun isCurrent(): Boolean = backend.isCurrent()
+	private fun isCurrent(): Boolean = runCatching { backend.isCurrent() }.getOrDefault(false)
 
 	private fun failCapabilities(reason: String): Nothing? {
 		capabilitiesFailed = true
@@ -786,16 +795,19 @@ class WindowGpu internal constructor(
 							return false
 						}
 					// Upgrade Skiko's HWND swapchain to ALLOW_TEARING + DXGI_SCALING_NONE while between frames
-					// so VSync=OFF runs uncapped (>240 FPS) on D3D12 and odd-pixel HiDPI resizes never stretch-blur.
-					runCatching {
-						val ctx = directContext()?.takeIf { !it.isClosed }
-						if (ctx != null) {
-							ctx.flush()
-							ctx.submit(true)
-							if (handler != null && SkikoInternals.disposeContextHandlerCanvas(handler)) {
+					// when VSync is OFF or Adaptive-managed so VSync=OFF runs uncapped (>240 FPS) on D3D12,
+					// while leaving explicit VSync=ON on Skiko's native SyncInterval=1 swapchain without tearing.
+					if (GraphicsSettings.startup?.vsync != VsyncMode.ON || GraphicsSettings.windowsVsyncManagedByPacer) {
+						runCatching {
+							val ctx = directContext()?.takeIf { !it.isClosed }
+							if (ctx != null) {
 								ctx.flush()
 								ctx.submit(true)
-								runtime.enableSkikoD3d12Tearing(dxPtr, hwnd)
+								if (handler != null && SkikoInternals.disposeContextHandlerCanvas(handler)) {
+									ctx.flush()
+									ctx.submit(true)
+									runtime.enableSkikoD3d12Tearing(dxPtr, hwnd)
+								}
 							}
 						}
 					}
