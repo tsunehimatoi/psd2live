@@ -154,13 +154,17 @@ PSD2LIVE_TOOLS=1 PSD2LIVE_SAMPLE=tml ./gradlew test --tests "io.github.psd2live.
 ```text
 psd2live/
 ├─ src/main/kotlin/io/github/psd2live/
-│  ├─ document/          # 源图、图层变换与纹理值类型（不依赖 core/project/application/ui）
-│  ├─ core/              # 生成流水线、质量检查与可重放编辑
-│  ├─ project/           # WorkspaceDocument、WorkspaceStore 与 .psd2live 归档
+│  ├─ document/          # 权威像素池、场景态、图集规约与值类型（不依赖 core/project/application/ui）
+│  ├─ rig/               # 绑定模型、关键形与变形数据结构
+│  ├─ codec/             # 源图与格式编解码
+│  ├─ core/              # 生成流水线、修改器栈、插件运行时与质量检查
+│  ├─ project/           # WorkspaceDocument、WorkspaceStore 与 .psd2live v3 归档
+│  ├─ migration/         # 旧版 v1/v2/legacy 工程的显式一次性转换边界
 │  ├─ application/       # WorkspaceRuntime、宿主、命令注册与 schema（不依赖 ui/Compose）
-│  ├─ history/           # 分支式撤销 / 重做
+│  ├─ history/           # 分支式 Merkle 撤销 / 重做
 │  ├─ agent/             # 本地 MCP 服务与公开操作
-│  ├─ render/            # 编辑画布与 p2lrt GPU 渲染
+│  ├─ help/              # 离线可检索帮助与手册索引
+│  ├─ render/            # 编辑画布与 p2lrt 原生 GPU 渲染
 │  ├─ ui/                # Compose Desktop 界面、ViewModel、主题、快捷键与交互教程
 │  ├─ i18n/              # 四语文案加载（src/main/resources/i18n/）
 │  └─ util/              # 通用工具
@@ -181,7 +185,7 @@ psd2live/
 ### 核心不变式
 
 - **模块与层依赖**：MIT 模块（`format-*`、`targets:*` 中开放目标、`algorithm-api`）不得依赖 GPL 模块；根项目包边界由 `LayerDependencyTest` 强制检查，禁止把流水线或业务逻辑写进 Compose 界面。
-- **重建与重放**：工程持久化的是 `WorkspaceDocument` 与可序列化的 `RigEditOverlay`。新增编辑必须落入可序列化字段（优先作为 `authoringJournal` JSON 命令），且 GUI 与 MCP 共用同一套操作，详见 [文档层](../spec/DOCUMENT_LAYER.md)。
+- **单一权威状态与显式迁移**：像素唯一存于 `AssetPool`，场景/图层/网格/变形器/绑定唯一存于 `SceneState`，图集排布唯一存于 `AtlasSpec`，借助不可变结构共享写入 Merkle 历史树；旧版格式统一在 `migration/` 入口一次性转换，活跃主干代码禁止维护双副本或残留旧重放路径（由 `SingleStateArchitectureContractTest` 与 `LayerDependencyTest` 守卫）。GUI 与 MCP 共用同一套操作，详见 [文档层](../spec/DOCUMENT_LAYER.md)。
 - **四语同步**：新增界面文案须同时更新 `Messages{,_zh_CN,_ja,_ko}.properties`（`CatalogContractsTest` 校验）；内置手册须同步 `manual/{zh,en,ja,ko}/`（`ManualTest` 校验）；功能更新须同步 `src/main/resources/whatsnew/<语言>.md`（`WhatsNewTest` 校验）。
 - **交付核对**：导出运行时模型时须完整交付 `.model3.json` 引用的全部文件；`.psd2live.json` 仅为诊断报告，继续编辑请保存 `.psd2live` 工程。
 
@@ -189,16 +193,15 @@ psd2live/
 
 ```mermaid
 flowchart LR
-    Doc["WorkspaceDocument<br/>(源图 + RigEditOverlay + 设置)"] --> Build["RigBuilder<br/>基础生成"]
-    Build --> Replay["RigEditOverlay.applyTo<br/>重放日志 + 修改器栈"]
-    Replay --> IR["RigIrCompiler -> RigIR"]
+    Doc["WorkspaceDocument<br/>(AssetPool + SceneState + AtlasSpec + 设置)"] --> Eval["修改器栈与场景求值<br/>(Immediate-Mode 单一权威状态)"]
+    Eval --> IR["RigIrCompiler -> RigIR"]
     IR --> Export["ExportTarget<br/>(Cubism / p2lrt / Web / Unity / 视频)"]
 ```
 
-- **新增一个可重放编辑**：在 `core/RigAuthoringJournal.kt` 定义确定性 JSON 命令 → 在 `application/WorkspaceAuthoringOperations.kt` 注册操作与严格 `requestSchema`/`resultSchema` → UI 连续拖拽用 `beginEditorGesture` / `beginEditorField` 走同一命令 → 补齐撤销/重做与保存重开测试。
+- **新增编辑操作**：在 `document/scene/` / `core/` 更新确定性权威状态变更 → 在 `application/WorkspaceAuthoringOperations.kt` 注册操作与严格 `requestSchema`/`resultSchema` → UI 连续拖拽用 `beginEditorGesture` / `beginEditorField` 走同一命令 → 补齐撤销/重做与保存重开测试。
 - **新增 UI 与快捷键**：复用 `LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*`，快捷键只登记在 `ui/state/ShortcutRegistry.kt`，四语文案同步写入 `Messages*.properties`。
 - **新增生成器或导出目标**：生成器在 `core/DocumentGenerators.kt` 登记并接入 `GeneratedOverrides`；导出目标实现 `:format-compile` 的 `ExportTarget` 契约，不引入时间戳或随机 ID。
-- **常用契约测试**：`LayerDependencyTest`（模块与包边界）、`CatalogContractsTest`（四语键集与操作契约）、`ManualTest`（内置帮助四语与 `mcp.txt` 映射）、`ProjectFormatV3Test`（归档拆分无损）、`pluginBuildTest`（插件端到端构建）。
+- **常用契约测试**：`LayerDependencyTest`（模块与包边界）、`SingleStateArchitectureContractTest`（单一权威状态与无旧路径残留）、`CatalogContractsTest`（四语键集与操作契约）、`ManualTest`（内置帮助四语与 `mcp.txt` 映射）、`ProjectFormatV3Test`（归档拆分无损）、`P2lRuntimeValidationTest`（Rust 运行时与 C ABI）与 `pluginBuildTest`（插件端到端构建）。
 
 ---
 

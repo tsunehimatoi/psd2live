@@ -29,7 +29,7 @@
 
 PSD2Live 以无界面编辑内核与中立绑定 IR（`RigIR`）为底座，拆分为面向桌面创作、命令行与 Agent 自动化、运行时嵌入及日常预览的独立组件——按需组合，互不强耦合：
 
-- **无界面内核与三端同源**：图层素材、变形原语、修改器重放与撤销历史均在 `Editor Core` 内实现；`p2l-desktop`（含托盘 `p2l companion`）、`p2l-cli` 与 `p2l-mcp` 共用同一套操作接口。
+- **无界面内核与三端同源**：统一的权威像素、场景与图集状态（`AssetPool` / `SceneState` / `AtlasSpec`）、非破坏性修改器与分支式 Merkle 历史均在 `Editor Core` 内直接维护，旧版工程在入口做显式一次性迁移；`p2l-desktop`（含托盘 `p2l companion`）、`p2l-cli` 与 `p2l-mcp` 共用同一套操作接口。
 - **中立中间表示（`RigIR`）**：手工编辑与修改器计算结果先统一编译为 `RigIR`（`format-model` / `format-compile`，MIT），统一父子局部坐标空间（画布、弯曲格点、旋转局部坐标系）、多维稀疏关键形网格、合成树与扩展原语，再由各目标模块导出为 `.p2lrt`、Cubism 格式或图像/视频并生成损失报告。
 - **共享求值与运行时（`p2l-runtime`）**：独立的纯 Rust 库（MIT），负责参数求值、物理、交互与多后端渲染，通过 C 接口嵌入外部宿主与 `p2l-player`；编辑器自身也经 `:format-eval` 调用同一个库完成画布求值、实时预览与离线烘焙。
 
@@ -42,7 +42,7 @@ flowchart LR
     end
 
     subgraph CORE["无界面核心引擎"]
-        PIPE["编辑器 Core（图层 · 变形原语 · 编辑重放）"]
+        PIPE["编辑器 Core（统一素材 · 场景 · 图集 · 历史）"]
         MOD["修改器栈（内置算法 · plugin-sdk · 外部桥接）"]
         PIPE <--> MOD
     end
@@ -79,7 +79,7 @@ flowchart LR
 
 | 组件 | 定位与职责 | 位置 / 入口 | 许可 |
 | --- | --- | --- | --- |
-| **编辑器 Core** | 无界面核心：管理图层素材、变形原语、可重放编辑与撤销历史 | `src/.../{document,rig,core,project,history,application}` | GPL-3.0 |
+| **编辑器 Core** | 无界面核心：统一管理素材/场景/图集权威状态、变形原语、旧档迁移与分支历史 | `src/.../{document,rig,core,project,migration,history,application}` | GPL-3.0 |
 | **中立 IR 与编译层** | `RigIR` 模型、求值桥接与多目标导出编译框架（含结构化损失报告） | `format-model` · `format-compile` · `format-eval` · `targets/*` | MIT（`targets/{cubism,psd}` 代码为 GPL-3.0；涉 Cubism 格式须另遵守[第三方声明](#第三方格式与组件说明notice)） |
 | **修改器与插件** | 非破坏性修改器栈、内置算法模块与多语言插件 SDK / 外部桥接 | `core/modifier` · `algorithms/*` · [`plugin-sdk/`](plugin-sdk/) · [`bridges/`](bridges/comfyui-psd2live-bridge/README.md) | MIT（SDK/API）/ GPL-3.0 |
 | **`p2l-desktop`** | 模块化桌面 2D 绑定与动画编辑器；支持 `p2l companion` 托盘单面板弹窗模式 | `p2l` / `p2l-desktop` / `p2l companion` | GPL-3.0 |
@@ -146,7 +146,7 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 | 层次 | 职责与定位 | 许可与边界 |
 | --- | --- | --- |
 | **`.p2lrt` 模型容器** | 编译后的二进制交付格式：核心变形层之外，原生骨骼蒙皮、实时布料碰撞、逻辑图与动态表面作为可选扩展共存于同一文件 | 开放格式规范，不含编辑期工程状态（编辑仍保存 `.psd2live`） |
-| **`p2l-runtime` 核心库** | [`runtime/`](runtime/) 下的纯 Rust 库与统一 C 接口（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）：实现求值、物理、实时布料、点击测试与逻辑图，内置 Direct3D、Metal、OpenGL / ES、Vulkan 及 CPU 软件光栅（覆盖 18 种混合模式、正反相遮罩与嵌套隔离组）；宿主也可仅取求值几何接入自有渲染器 | MIT，默认构建零外部专有 SDK 依赖（同步发布于 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime)） |
+| **`p2l-runtime` 核心库** | [`runtime/`](runtime/) 下的纯 Rust 库与统一 C ABI 1.8（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）：实现求值、物理、实时布料、点击测试与逻辑图，内置 Direct3D 12/11、Metal（macOS/iOS）、OpenGL 3.3 / ES 3.0、Vulkan 1.1+ 及 CPU 软件光栅（覆盖 18 种混合模式、正反相遮罩与嵌套隔离组）；宿主也可仅取求值几何接入自有渲染器 | MIT，默认构建零外部专有 SDK 依赖；桌面、Android、iOS、Web、Godot 与 Unity 预编译包发布于 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) |
 | **可选 `.moc3` Host 层** | 可选编译特性（默认关闭）：搭配用户自行获取的官方 `Live2DCubismCore` 时，可在桌面、移动与网页端通过同一套接口加载 `.p2lrt` 与 `.moc3` | MIT 净室适配层；不分发官方 SDK，加载 `.moc3` 须遵守[第三方声明](#第三方格式与组件说明notice) |
 | **`p2l-player` 独立预览器** | 独立仓库 [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player)：基于 `p2l-runtime` 的纯 Rust 轻量跨平台预览器（无需 JVM），支持 `.p2lrt` 与 Cubism 模型、透明桌面、置顶、参数滑块与动画播放，视觉风格与 `p2l-desktop` 一致 | MIT，专注日常预览 / 调参 / 动画播放 |
 | **语言绑定与引擎集成** | C / C++、Web（WebAssembly + WebGL）、Godot `P2LCharacter` 节点（[`runtime/godot/`](runtime/godot/)）、C# / .NET 与移动端原生工程绑定 | MIT，详见[多语言绑定](runtime/bindings/README.zh.md) |
@@ -238,9 +238,9 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 | **绘制值与渲染序列（`DrawOrder` / `RenderOrder`）** | 动态绘制顺序插值、混合形独立取整（`floor(v + 0.001)`）、同值树序保持及零透明度离屏隔离组剔除 | 绘制值误差 `< 1 × 10⁻³`；实际渲染序列一致（仅 `1 ULP` 浮点临界平局点除外） |
 | **乘算色与屏幕色（`Color`）** | 变形器、部件与网格的乘算色 / 屏幕色通道插值与级联 | `< 1 × 10⁻⁴` |
 | **物理与动态步进（`Physics` / `Sim`）** | 多段摆锤链在固定与抖动步长下的连续多帧积分；实时布料求解器连续动态轨迹 | 摆锤输出逐帧偏差 `≤ 2 × 10⁻⁵`；独立布料求解器逐帧坐标逐位一致（`0`） |
-| **预乘 RGBA 合成与编码（`RGBA`）** | 18 种颜色混合 × Alpha 混合、正反相遮罩、背面剔除与嵌套离屏隔离组光栅化；未压缩 / deflate / zstd 容器解码 | 运行时光栅与参考光栅逐像素对齐；不同容器编码加载后结构与求值逐位一致 |
+| **预乘 RGBA 合成与编码（`RGBA`）** | D3D12 / D3D11 / Metal / Vulkan / OpenGL·ES / 软件后端的 18 种颜色混合 × Alpha 混合、正反相遮罩、背面剔除与嵌套离屏隔离组光栅化；未压缩 / deflate / zstd 容器解码 | GPU 与参考软件光栅逐像素对齐；不同容器编码加载后结构与求值逐位一致 |
 
-核验工具：`RuntimeConformanceTool`、`p2lrt-conformance`、`P2lrtFullFeaturePipelineTest`、`FullPipelineFeatureMatrixTest`、`full_feature_gpu_conformance` 与 `CubismParityTool`（规范见[运行时](docs/zh/spec/RUNTIME.md)与[导出目标](docs/zh/spec/EXPORT_TARGETS.md)）。
+核验工具：`RuntimeConformanceTool`、`p2lrt-conformance`、`P2lrtFullFeaturePipelineTest`、`FullPipelineFeatureMatrixTest`、`full_feature_gpu_conformance`、`multi_gpu_backend_conformance` 与 `CubismParityTool`（规范见[运行时](docs/zh/spec/RUNTIME.md)与[导出目标](docs/zh/spec/EXPORT_TARGETS.md)）。
 
 </details>
 
@@ -289,10 +289,11 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 
 | 平台 | 发行包 | 说明 |
 | --- | --- | --- |
-| Windows（x64 / ARM64） | 安装版 EXE、便携版 ZIP、无头便携版 ZIP | 自带运行时；安装器可选注册 `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` 至 `PATH`；视频导出自动识别系统 FFmpeg 或在设置 / `p2l ffmpeg` 中按需安装 |
-| Linux（x86_64 / arm64） | Deb、tar.gz、无头便携版 tar.gz | 自带运行时，支持 X11 与原生 Wayland |
-| macOS | DMG、无头便携版 tar.gz | 自带运行时；未公证构建首次启动请在访达中右键打开 |
-| 跨平台无头包 | `PSD2Live-*-headless.jar` | 需本机 Java 环境，面向服务器、CI 与 Agent 管线 |
+| Windows（x64 / ARM64） | 安装版 EXE、便携版 ZIP、无头便携版 ZIP | 自带 JRE 与原生 `p2l-runtime`；安装器可选注册 `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` 至 `PATH`；视频导出自动识别系统 FFmpeg 或在设置 / `p2l ffmpeg` 中按需安装 |
+| Linux（x86_64 / arm64） | Deb、tar.gz、无头便携版 tar.gz | 自带 JRE 与原生 `p2l-runtime`，支持 X11 与原生 Wayland |
+| macOS（ARM64 / x86_64） | DMG、无头便携版 tar.gz | 自带 JRE 与原生 `p2l-runtime`；未公证构建首次启动请在访达中右键打开 |
+| 跨平台无头包 | `PSD2Live-*-headless.jar` | 需本机 Java 25 环境，面向服务器、CI 与 Agent 管线 |
+| 独立运行时（`p2l-runtime`） | C/C++ SDK、Android NDK、iOS XCFramework、Web/WASM、Godot 4、Unity UPM | 以 MIT 许可独立发布于 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)，同时提供纯 `.p2lrt` 标准版与 `-cubism-host` 变体 |
 
 <details>
 <summary>升级与卸载说明</summary>
@@ -313,7 +314,7 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 
 ## 从源码构建
 
-需要 JDK 25 与仓库自带 Gradle Wrapper；本机安装 Rust 工具链时会自动编译 `p2l-runtime` 原生库（缺失时自动回退至内置 JVM 求值器）。
+需要 JDK 25 与仓库自带 Gradle Wrapper；本机安装 Rust 工具链时会自动编译 `p2l-runtime` 原生库（Linux 无 `cargo` 时默认从 `runtime-prebuilt` 下载并校验 SHA-256，不可用时自动回退至内置 JVM 求值器）。
 
 ```bash
 # 启动桌面编辑器（Windows：.\gradlew.bat run 或 run-gui.bat）

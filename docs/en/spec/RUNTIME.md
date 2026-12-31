@@ -5,7 +5,7 @@
 
 [Documentation](../README.md) · [`.p2lrt` 2.0 Format](P2LRT_V2.md) · [Export Targets](EXPORT_TARGETS.md)
 
-`runtime/` is a standalone Rust library (MIT) for playing PSD2Live-compiled `.p2lrt` models (parameter-driven deformation, physics, and motion clips), exposed to other languages and engines via a C ABI. The editor invokes the exact same library through `:format-eval` (JNA).
+`runtime/` is a standalone Rust library (MIT) for playing PSD2Live-compiled `.p2lrt` models (parameter-driven deformation, physics, and motion clips), exposed to other languages and engines via a C ABI. The editor invokes the exact same library through `:format-eval` (JDK 25 Foreign Function & Memory API).
 
 ## Components and Build
 
@@ -75,8 +75,11 @@ The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 8`; 
 
 ## Rendering Architecture, Software Rendering, and Platform Bindings
 
-- **Rendering split**: The runtime focuses on evaluation and outputs geometry/attributes; GPU rendering is performed by the host following the premultiplied floating-point compositing rules at the top of `p2l_runtime.h` (matching `:format-compile` `SoftwareRasterizer` across all color blend modes, Porter-Duff alpha modes, texture-alpha normal/inverted masks, and isolated groups).
+- **Rendering modes**: The runtime supports two rendering paths — invoking its built-in native cross-platform GPU backends (`p2l_gpu_*`: Direct3D 12, Direct3D 11, macOS/iOS Metal, OpenGL 3.3 Core / OpenGL ES 3.0, Vulkan 1.1+, and reference Software GPU), or reading evaluated geometry into a host renderer following the premultiplied floating-point compositing rules at the top of `p2l_runtime.h` (matching `:format-compile` `SoftwareRasterizer` across all 18 color blend modes, Porter-Duff alpha modes, texture-alpha normal/inverted masks, and nested isolated groups).
 - **CPU software renderer (`p2l_render`)**: Rasterizes the latest evaluation into an RGBA8 buffer with built-in non-interlaced PNG decoding (KTX2 and external pages supplied via `p2l_render_texture`), ideal for hosts without a GPU renderer, thumbnails, or verification.
+- **Prebuilt distributions**:
+  - **Standalone MIT releases ([`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest))**: Every release provides both pure `.p2lrt` and `-cubism-host` variants covering Desktop C/C++ SDKs (Windows x64/arm64, macOS universal2, Linux x86_64/aarch64), Android NDK (`arm64-v8a`, `armeabi-v7a`, `x86_64`), iOS `P2lRuntime.xcframework` (device + simulator), Web/WASM, Godot 4.3+ addon, and Unity UPM (Desktop + Android + iOS).
+  - **PSD2Live bundled & source cache**: PSD2Live desktop and 6-platform headless portable packages bundle native `p2l_runtime` (with `cubism-host`); the rolling `runtime-prebuilt` prerelease in the main repo additionally publishes Linux x86_64/aarch64 shared libraries for Linux source builds without `cargo`.
 - **Language and platform bindings** (see [`runtime/bindings/README.md`](../../../runtime/bindings/README.md)):
   - **C/C++**: Header and `runtime/examples/c/render_example.c`;
   - **.NET / Unity**: `bindings/csharp/P2lNative.cs` (auto-generated with all 201 P/Invoke declarations), `P2l.cs`, and software-rendered `bindings/unity/P2LCharacter.cs`;

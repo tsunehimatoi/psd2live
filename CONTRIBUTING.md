@@ -38,15 +38,15 @@ Use `./gradlew` on Linux/macOS and `.\gradlew.bat` on Windows (JDK 25 required).
 | Algorithm Contract | `:algorithm-api` | MIT | Depends only on `:format-model` and `kotlinx-serialization-json`; never depend on app, Compose, project, or history |
 | Algorithm Worker & Built-ins | `:algorithm-worker`, `:algorithms:{binding,geometry,motion,physics,shadow,simulation,swing}` | GPL-3.0 | Exchange IR via `:format-model`; never depend on `:targets:cubism` or third-party proprietary SDKs |
 | Cubism & PSD Targets | `:targets:cubism`, `:targets:psd` | GPL-3.0 | Never commit or redistribute third-party proprietary binaries |
-| Root App (`src/main/kotlin/io/github/psd2live/`) | `document`, `core`, `project`, `application`, `history`, `agent`, `render`, `ui`, `i18n`, `util` | GPL-3.0 | Enforced by `LayerDependencyTest`: `document` has no `core`/`project`/`application`/`ui` deps; `project` has no `application`/Compose/MCP deps; `application` has no `ui`/Compose deps |
+| Root App (`src/main/kotlin/io/github/psd2live/`) | `document`, `rig`, `codec`, `core`, `project`, `migration`, `application`, `history`, `agent`, `help`, `render`, `ui`, `i18n`, `util` | GPL-3.0 | Enforced by `LayerDependencyTest`: `document` has no `core`/`project`/`render`/`rig`/`codec`/`application`/`agent`/`ui` deps; `core`/`project`/`migration`/`render` have no `application`/Compose/MCP deps; `application`/`agent`/`help` have no `ui`/Compose deps |
 
 ### Key Source Entry Points
 
 | Task | Where to Look First |
 | --- | --- |
 | CLI arguments & subcommands | `src/main/kotlin/io/github/psd2live/Main.kt`, `ExportCli.kt`, `AnimationCli.kt`, `HeadlessMcp.kt` |
-| Replayable edits & authoring journal | `core/RigEditOverlay.kt`, `core/RigAuthoringJournal.kt`, `core/DocumentGenerators.kt` |
-| Project persistence (`.psd2live` v3) | `project/WorkspaceDocument.kt`, `project/WorkspaceStore.kt`, `project/ProjectFormatV3.kt` |
+| Authoritative asset / scene / atlas state | `document/asset/AssetPool.kt`, `document/scene/SceneState.kt`, `document/atlas/AtlasSpec.kt`, `core/RigEditOverlay.kt`, `core/DocumentGenerators.kt` |
+| Project persistence & legacy migration (`.psd2live` v3) | `project/WorkspaceDocument.kt`, `project/WorkspaceStore.kt`, `project/ProjectFormatV3.kt`, `migration/ProjectMigrationGateway.kt` |
 | Public operations & schemas | `application/WorkspaceOperations.kt`, `WorkspaceAuthoringOperations.kt`, `WorkspaceModifierOperations.kt`, `WorkspacePluginOperations.kt`, `WorkspacePluginDevOperations.kt` |
 | MCP server, families & help | `agent/AgentMcpService.kt`, `agent/AgentToolFamilies.kt`, `agent/AgentToolCatalog.kt`, `agent/AgentOperationDocs.kt` |
 | Plugin runtime & hot reload | `core/modifier/ModifierPluginStore.kt`, `InProcessPluginRuntime.kt`, `WasmPluginRuntime.kt`, `ExternalServicePluginRuntime.kt`, `PluginDevBuilder.kt`, `WorkspaceModifierCodeSwap.kt` |
@@ -57,7 +57,7 @@ Use `./gradlew` on Linux/macOS and `.\gradlew.bat` on Windows (JDK 25 required).
 
 ## 2. Core Invariants (Must Hold on Every PR)
 
-1. **Rebuild + Replay**: `WorkspaceDocument` (source artwork + layer overrides + `RigEditOverlay` + settings + mesh overrides) is the persistent truth. Every new edit must serialize into `RigEditOverlay` (prefer `authoringJournal` JSON commands) and replay identically across GUI, MCP, undo/redo, and save/reopen.
+1. **Immediate-Mode Single Source of Truth**: Pixels live solely in `AssetPool`, scene/layers/meshes/deformers/bindings live solely in `SceneState`, and atlas layout lives solely in `AtlasSpec` — persisted through structural-sharing Merkle history in `WorkspaceDocument` (`ProjectFormatV3`). Legacy project conversion happens once at the `migration/` boundary; active code must never maintain duplicate synced copies or legacy replay branches (enforced by `SingleStateArchitectureContractTest` and `LayerDependencyTest`). Every new edit must work identically across GUI, MCP, undo/redo, and save/reopen.
 2. **Deterministic IDs & Outputs**: Never generate random UUIDs for created objects, parameters, or exports (except Cubism `.cmo3` GUIDs where required).
 3. **Single Command Channel & Concurrency**: GUI gestures and MCP operations share the same `WorkspaceHost` / `WorkspaceOperations` path. Expensive work runs off the UI thread (`runInterruptible(Dispatchers.Default)`), and commits update via CAS into a single history node.
 4. **4-Language Parity**:

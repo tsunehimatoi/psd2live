@@ -11,11 +11,11 @@
 
 | 工作流 | 文件 | 作用 |
 | --- | --- | --- |
-| **CI** | `.github/workflows/ci.yml` | 常规 `push` / `pull_request` 运行快速 x64 矩阵测试与 `pluginBuildTest`（自动跳过纯文档与 `chore(release)` / `chore(sync)` 提交）；每周定时任务或手动 `workflow_dispatch`（`full_matrix: true`）执行完整的 6 平台矩阵测试、独立 `runtime/` 默认/Host 构建与打包冒烟检查。 |
+| **CI** | `.github/workflows/ci.yml` | 常规 `push` / `pull_request` 运行 4 平台矩阵（Windows x64、Linux x64 / ARM64 含 Xvfb OpenGL 与 Vulkan Lavapipe、macOS ARM64 含 Metal API Validation 与渲染/契约校验）、`pluginBuildTest` 及 MIT `p2l-runtime` 分发审计（自动跳过纯文档与 `chore(release)` / `chore(sync)` 提交）；每周定时任务或手动 `workflow_dispatch`（`full_matrix: true`）扩展至完整 6 平台矩阵（含 Windows ARM64 与 macOS ARM64/Intel DMG 打包及启动器/worker 冒烟检查）。 |
 | **Docs Check** | `.github/workflows/docs-check.yml` | 文档与 README 变更时校验中/英/日/韩四语文档篇目一致性与本地相对链接完整性（`.github/scripts/check_docs.py`）。 |
 | **Release** | `.github/workflows/release.yml` | 手动 `workflow_dispatch` 或推送 `v*` 标签时，构建 Windows、Linux、macOS 的桌面发行包、无头便携包与跨平台无头 Fat JAR，并发布 GitHub Release 与 `SHA256SUMS.txt`。 |
 | **Runtime Prebuilt** | `.github/workflows/runtime-prebuilt.yml` | 构建 Linux x86_64 与 aarch64 的 `p2l_runtime` 预构建动态库产物，供无 Rust 工具链的源码构建按源文件哈希校验下载。 |
-| **Sync runtime distribution** | `.github/workflows/runtime-sync.yml` | 推送 `runtime-v*` 标签或手动触发时，将 `runtime/`、`p2l.js` 与多语言绑定审计打包并同步发布至独立 MIT 仓库 `p2l-runtime`（含桌面、Android NDK 与 iOS XCFramework 产物）。 |
+| **Sync runtime distribution** | `.github/workflows/runtime-sync.yml` | 推送 `runtime-v*` 标签或手动触发时，将 `runtime/`、`p2l.js` 与多语言绑定审计打包并同步发布至独立 MIT 仓库 `p2l-runtime`，在纯 `.p2lrt` 与 `-cubism-host` 双变体下构建桌面 C/C++ SDK（Windows x64/arm64、macOS universal2、Linux x86_64/aarch64）、Android NDK、iOS XCFramework、Web/WASM、Godot 4 与 Unity UPM 预编译产物。 |
 
 ## 发布一个版本
 

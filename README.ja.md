@@ -29,7 +29,7 @@
 
 PSD2Live はヘッドレス編集コアと中立リグ IR（`RigIR`）を基盤とし、デスクトップ制作、CLI・Agent 自動化、ランタイム組み込み、日常プレビュー向けの独立したコンポーネントへ分割されています——用途に応じて組み合わせられ、互いに密結合しません。
 
-- **ヘッドレスコアと共通フロントエンド**：レイヤー素材、変形原語、モディファイアリプレイ、Undo 履歴はすべて `Editor Core` 内に実装されており、`p2l-desktop`（トレイ常駐 `p2l companion` を含む）、`p2l-cli`、`p2l-mcp` は同一の操作インターフェースを共有します。
+- **ヘッドレスコアと共通フロントエンド**：統一された信頼できるピクセル・シーン・アトラス状態（`AssetPool` / `SceneState` / `AtlasSpec`）、非破壊モディファイア、ブランチ型 Merkle 履歴はすべて `Editor Core` 内で直接管理され、旧形式プロジェクトは入口で明示的に一括変換されます。`p2l-desktop`（トレイ常駐 `p2l companion` を含む）、`p2l-cli`、`p2l-mcp` は同一の操作インターフェースを共有します。
 - **中立中間表現（`RigIR`）**：手作業の編集とモディファイアの計算結果はまず `RigIR`（`format-model` / `format-compile`、MIT）へ統一コンパイルされ、親子ローカル座標空間（キャンバス、ワープ格子、回転ローカル座標系）、多次元の疎キーフォームグリッド、合成ツリー、拡張原語を統一した上で、各ターゲットから `.p2lrt`、Cubism 形式、画像／動画へ損失レポート付きで出力されます。
 - **共通評価とランタイム（`p2l-runtime`）**：独立した純 Rust ライブラリ（MIT）としてパラメータ評価、物理、対話、マルチバックエンド描画を担い、C インターフェース経由で外部ホストや `p2l-player` に組み込まれます。エディター自身も `:format-eval` 経由で同じライブラリを呼び出し、キャンバス評価・リアルタイムプレビュー・オフラインベイクを実行します。
 
@@ -42,7 +42,7 @@ flowchart LR
     end
 
     subgraph CORE["ヘッドレスコアエンジン"]
-        PIPE["Editor Core（レイヤー · 変形原語 · 編集リプレイ）"]
+        PIPE["Editor Core（統一素材 · シーン · アトラス · 履歴）"]
         MOD["モディファイアスタック（内蔵アルゴリズム · plugin-sdk · ブリッジ）"]
         PIPE <--> MOD
     end
@@ -79,7 +79,7 @@ flowchart LR
 
 | コンポーネント | 位置付けと役割 | 配置 / 入口 | ライセンス |
 | --- | --- | --- | --- |
-| **Editor Core** | ヘッドレス核：レイヤー素材、変形原語、リプレイ可能な編集、Undo 履歴を管理 | `src/.../{document,rig,core,project,history,application}` | GPL-3.0 |
+| **Editor Core** | ヘッドレス核：統一素材／シーン／アトラス状態、変形原語、旧形式移行、ブランチ履歴を管理 | `src/.../{document,rig,core,project,migration,history,application}` | GPL-3.0 |
 | **中立 IR とコンパイル層** | `RigIR` モデル、評価ブリッジ、構造化損失レポート付きマルチターゲット書き出し基盤 | `format-model` · `format-compile` · `format-eval` · `targets/*` | MIT（`targets/{cubism,psd}` のコードは GPL-3.0。Cubism 形式に関わる利用は[サードパーティ注記](#サードパーティ形式とコンポーネントに関する注記notice)も要遵守） |
 | **モディファイアとプラグイン** | 非破壊モディファイアスタック、内蔵アルゴリズム群、多言語プラグイン SDK／外部ブリッジ | `core/modifier` · `algorithms/*` · [`plugin-sdk/`](plugin-sdk/) · [`bridges/`](bridges/comfyui-psd2live-bridge/README.md) | MIT（SDK/API）/ GPL-3.0 |
 | **`p2l-desktop`** | モジュラー型デスクトップ 2D リギング＆アニメーションエディター。`p2l companion` 単一パネル展開に対応 | `p2l` / `p2l-desktop` / `p2l companion` | GPL-3.0 |
@@ -146,7 +146,7 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 | レイヤー | 役割と位置付け | ライセンスと境界 |
 | --- | --- | --- |
 | **`.p2lrt` モデルコンテナ** | コンパイル済みバイナリ配信形式：コア変形層に加え、ネイティブボーンスキニング、リアルタイムクロス衝突、ロジック図、動的サーフェスが任意拡張として単一ファイルに共存 | オープン仕様。編集用プロジェクト状態は含みません（編集は `.psd2live` で保存） |
-| **`p2l-runtime` コアライブラリ** | [`runtime/`](runtime/) の純 Rust ライブラリと統一 C API（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）：評価、物理、リアルタイムクロス、ヒットテスト、ロジック図に加え、Direct3D、Metal、OpenGL / ES、Vulkan、CPU ソフトラスタライザを内蔵（18 種ブレンド、正反マスク、入れ子分離グループ対応）。評価ジオメトリのみを自前レンダラーへ渡すことも可能 | MIT。既定ビルドは外部専有 SDK 依存ゼロ（[`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) へ同期公開） |
+| **`p2l-runtime` コアライブラリ** | [`runtime/`](runtime/) の純 Rust ライブラリと統一 C ABI 1.8（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）：評価、物理、リアルタイムクロス、ヒットテスト、ロジック図に加え、Direct3D 12/11、Metal（macOS/iOS）、OpenGL 3.3 / ES 3.0、Vulkan 1.1+、CPU ソフトラスタライザを内蔵（18 種ブレンド、正反マスク、入れ子分離グループ対応）。評価ジオメトリのみを自前レンダラーへ渡すことも可能 | MIT。既定ビルドは外部専有 SDK 依存ゼロ。デスクトップ・Android・iOS・Web・Godot・Unity 向けビルド済み SDK を [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) で公開 |
 | **任意 `.moc3` Host 層** | 任意のビルド機能（既定無効）：ユーザー自身が取得した公式 `Live2DCubismCore` と組み合わせることで、デスクトップ・モバイル・Web で同一 API から `.p2lrt` と `.moc3` を読込可能 | MIT クリーンルーム層。公式 SDK は非配布。`.moc3` 読込時は[サードパーティ注記](#サードパーティ形式とコンポーネントに関する注記notice)を要遵守 |
 | **`p2l-player` 独立ビューアー** | 独立リポジトリ [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player)：`p2l-runtime` ベースの純 Rust 軽量ビューアー（JVM 不要）。`.p2lrt` と Cubism モデル、透過デスクトップ、最前面固定、パラメータ調整、モーション再生に対応し、UI スタイルは `p2l-desktop` と統一 | MIT。日常のプレビュー・パラメータ確認・再生に特化 |
 | **言語バインディングとエンジン統合** | C / C++、Web（WebAssembly + WebGL）、Godot `P2LCharacter` ノード（[`runtime/godot/`](runtime/godot/)）、C# / .NET、モバイル向けネイティブ統合 | MIT。詳細は[多言語バインディング](runtime/bindings/README.ja.md)を参照 |
@@ -238,9 +238,9 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 | **描画値と描画順序（`DrawOrder` / `RenderOrder`）** | 動的描画順補間、ブレンドシェイプ個別丸め（`floor(v + 0.001)`）、同値時のツリー順維持、不透明度ゼロ分離グループの除外 | 描画値誤差 `< 1 × 10⁻³`、実描画シーケンス一致（`1 ULP` 浮動小数点境界タイを除く） |
 | **乗算色・スクリーン色（`Color`）** | デフォーマ・パーツ・メッシュの乗算色／スクリーン色補間とカスケード合成 | `< 1 × 10⁻⁴` |
 | **物理・動的ステップ（`Physics` / `Sim`）** | 固定および揺らぎ刻み幅での多段振り子鎖の連続ステップ積分、リアルタイムクロスソルバーの連続軌跡 | 振り子出力のフレーム誤差 `≤ 2 × 10⁻⁵`、単体クロスソルバー座標はビット単位完全一致（`0`） |
-| **乗算済み RGBA 合成と符号化（`RGBA`）** | 18 種カラーブレンド × アルファブレンド、正反マスク、背面カリング、入れ子分離グループ描画。非圧縮 / deflate / zstd コンテナ展開 | ランタイムと基準ラスタライザがピクセル単位で整合。各コンテナ展開後の構造と評価値がビット単位一致 |
+| **乗算済み RGBA 合成と符号化（`RGBA`）** | D3D12 / D3D11 / Metal / Vulkan / OpenGL·ES / ソフト各バックエンドの 18 種カラーブレンド × アルファブレンド、正反マスク、背面カリング、入れ子分離グループ描画。非圧縮 / deflate / zstd コンテナ展開 | GPU と基準ソフトラスタライザがピクセル単位で整合。各コンテナ展開後の構造と評価値がビット単位一致 |
 
-検証ツール：`RuntimeConformanceTool`、`p2lrt-conformance`、`P2lrtFullFeaturePipelineTest`、`FullPipelineFeatureMatrixTest`、`full_feature_gpu_conformance`、`CubismParityTool`（仕様は[ランタイム](docs/ja/spec/RUNTIME.md)と[書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md)を参照）。
+検証ツール：`RuntimeConformanceTool`、`p2lrt-conformance`、`P2lrtFullFeaturePipelineTest`、`FullPipelineFeatureMatrixTest`、`full_feature_gpu_conformance`、`multi_gpu_backend_conformance`、`CubismParityTool`（仕様は[ランタイム](docs/ja/spec/RUNTIME.md)と[書き出しターゲット](docs/ja/spec/EXPORT_TARGETS.md)を参照）。
 
 </details>
 
@@ -289,10 +289,11 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 
 | プラットフォーム | パッケージ | 備考 |
 | --- | --- | --- |
-| Windows（x64 / ARM64） | インストーラー EXE、ポータブル ZIP、ヘッドレス ZIP | ランタイム同梱。インストーラーで `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` を `PATH` 登録可能。動画出力は `PATH` 上の FFmpeg 自動検出または設定 / `p2l ffmpeg` から導入 |
-| Linux（x86_64 / arm64） | Deb、tar.gz、ヘッドレス tar.gz | ランタイム同梱。X11・ネイティブ Wayland 対応 |
-| macOS | DMG、ヘッドレス tar.gz | ランタイム同梱。未公証ビルドの初回起動時は Finder で右クリック →「開く」を実行 |
-| クロスプラットフォーム無頭版 | `PSD2Live-*-headless.jar` | ローカル Java 環境が必要。サーバー・CI・Agent パイプライン向け |
+| Windows（x64 / ARM64） | インストーラー EXE、ポータブル ZIP、ヘッドレス ZIP | JRE・ネイティブ `p2l-runtime` 同梱。インストーラーで `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` を `PATH` 登録可能。動画出力は `PATH` 上の FFmpeg 自動検出または設定 / `p2l ffmpeg` から導入 |
+| Linux（x86_64 / arm64） | Deb、tar.gz、ヘッドレス tar.gz | JRE・ネイティブ `p2l-runtime` 同梱。X11・ネイティブ Wayland 対応 |
+| macOS（ARM64 / x86_64） | DMG、ヘッドレス tar.gz | JRE・ネイティブ `p2l-runtime` 同梱。未公証ビルドの初回起動時は Finder で右クリック →「開く」を実行 |
+| クロスプラットフォーム無頭版 | `PSD2Live-*-headless.jar` | ローカル Java 25 環境が必要。サーバー・CI・Agent パイプライン向け |
+| 独立ランタイム（`p2l-runtime`） | C/C++ SDK、Android NDK、iOS XCFramework、Web/WASM、Godot 4、Unity UPM | MIT ライセンスで [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) から単独公開（標準 `.p2lrt` 版および `-cubism-host` 版） |
 
 <details>
 <summary>アップグレードとアンインストール</summary>
@@ -313,7 +314,7 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 
 ## ソースからビルド
 
-JDK 25 とリポジトリ同梱の Gradle Wrapper が必要です。ローカルに Rust ツールチェーンがある環境では `p2l-runtime` ネイティブライブラリが自動ビルドされます（未導入時は内蔵 JVM 評価器へ自動フォールバック）。
+JDK 25 とリポジトリ同梱の Gradle Wrapper が必要です。ローカルに Rust ツールチェーンがある環境では `p2l-runtime` ネイティブライブラリが自動ビルドされます（Linux で `cargo` がない場合は `runtime-prebuilt` から SHA-256 検証済みバイナリを自動取得し、利用できない場合は内蔵 JVM 評価器へフォールバックします）。
 
 ```bash
 # デスクトップエディター起動（Windows：.\gradlew.bat run または run-gui.bat）

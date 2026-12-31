@@ -154,13 +154,17 @@ The repository contains the root project plus 21 Gradle subprojects (see [`setti
 ```text
 psd2live/
 ├─ src/main/kotlin/io/github/psd2live/
-│  ├─ document/          # Source images, layer transforms & texture value types (no core/project/application/ui deps)
-│  ├─ core/              # Generation pipeline, quality checks & replayable edits
-│  ├─ project/           # WorkspaceDocument, WorkspaceStore & .psd2live archives
+│  ├─ document/          # Authoritative AssetPool, SceneState, AtlasSpec & value types (no core/project/application/ui deps)
+│  ├─ rig/               # Rig model, keyform & deformer data structures
+│  ├─ codec/             # Source image & format codecs
+│  ├─ core/              # Generation pipeline, modifier stack, plugin runtimes & quality checks
+│  ├─ project/           # WorkspaceDocument, WorkspaceStore & .psd2live v3 archives
+│  ├─ migration/         # Explicit one-shot conversion boundary for legacy v1/v2/legacy projects
 │  ├─ application/       # WorkspaceRuntime, host, command registry & schemas (no ui/Compose deps)
-│  ├─ history/           # Branching undo / redo
+│  ├─ history/           # Branching Merkle undo / redo
 │  ├─ agent/             # Local MCP server & public operations
-│  ├─ render/            # Edit canvas & p2lrt GPU rendering
+│  ├─ help/              # Offline searchable help & manual index
+│  ├─ render/            # Edit canvas & p2lrt native GPU rendering
 │  ├─ ui/                # Compose Desktop UI, ViewModel, theme, shortcuts & interactive tutorial
 │  ├─ i18n/              # 4-language message loader (src/main/resources/i18n/)
 │  └─ util/              # Shared utilities
@@ -181,7 +185,7 @@ psd2live/
 ### Core Invariants
 
 - **Module & Layer Boundaries**: MIT modules (`format-*`, open `targets:*`, `algorithm-api`) must never depend on GPL modules. Root package boundaries are enforced by `LayerDependencyTest`; never place pipeline or business logic inside Compose UI.
-- **Rebuild & Replay**: Projects persist `WorkspaceDocument` and serializable `RigEditOverlay`. New edits must land in serializable fields (preferably as `authoringJournal` JSON commands) shared by GUI and MCP; see [Document Layer](../spec/DOCUMENT_LAYER.md).
+- **Single Source of Truth & Explicit Migration**: Pixels live solely in `AssetPool`, scene/layers/meshes/deformers/bindings live solely in `SceneState`, and atlas layout lives solely in `AtlasSpec`, persisted via structural-sharing Merkle history. Legacy formats convert once at the `migration/` boundary; active code must never keep duplicate synced copies or legacy replay branches (enforced by `SingleStateArchitectureContractTest` and `LayerDependencyTest`). GUI and MCP share the exact same operations; see [Document Layer](../spec/DOCUMENT_LAYER.md).
 - **4-Language Sync**: New UI strings must update all four `Messages{,_zh_CN,_ja,_ko}.properties` files (`CatalogContractsTest`); in-app manual pages must sync `manual/{zh,en,ja,ko}/` (`ManualTest`); feature updates must sync `src/main/resources/whatsnew/<lang>.md` (`WhatsNewTest`).
 - **Delivery Check**: When shipping runtime models, include every file referenced by `.model3.json`. `.psd2live.json` is a diagnostic report only—save a `.psd2live` project to continue editing later.
 
@@ -189,16 +193,15 @@ psd2live/
 
 ```mermaid
 flowchart LR
-    Doc["WorkspaceDocument<br/>(Source + RigEditOverlay + Settings)"] --> Build["RigBuilder<br/>Base Rig"]
-    Build --> Replay["RigEditOverlay.applyTo<br/>Journal + Modifier Stack"]
-    Replay --> IR["RigIrCompiler -> RigIR"]
+    Doc["WorkspaceDocument<br/>(AssetPool + SceneState + AtlasSpec + Settings)"] --> Eval["Modifier Stack & Scene Evaluation<br/>(Immediate-Mode Single Source)"]
+    Eval --> IR["RigIrCompiler -> RigIR"]
     IR --> Export["ExportTarget<br/>(Cubism / p2lrt / Web / Unity / Video)"]
 ```
 
-- **Add a replayable edit**: Define a deterministic JSON command in `core/RigAuthoringJournal.kt` → register operation + strict `requestSchema`/`resultSchema` in `application/WorkspaceAuthoringOperations.kt` → dispatch from UI via `beginEditorGesture` / `beginEditorField` → test undo/redo and save/reopen replay.
+- **Add an authoring edit**: Implement the deterministic state update in `document/scene/` / `core/` → register the operation + strict `requestSchema`/`resultSchema` in `application/WorkspaceAuthoringOperations.kt` → dispatch from UI via `beginEditorGesture` / `beginEditorField` → test undo/redo and save/reopen round-trips.
 - **Add UI & shortcuts**: Reuse `LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*`, register shortcuts only in `ui/state/ShortcutRegistry.kt`, and sync all 4 `Messages*.properties`.
 - **Add a generator or export target**: Register generators in `core/DocumentGenerators.kt` with `GeneratedOverrides`; implement `:format-compile` `ExportTarget` with deterministic outputs (no timestamps or random IDs).
-- **Key contract tests**: `LayerDependencyTest` (module/package boundaries), `CatalogContractsTest` (4-language keys & operation contracts), `ManualTest` (in-app manual parity & `mcp.txt`), `ProjectFormatV3Test` (lossless archive round-trip), and `pluginBuildTest` (end-to-end plugin build).
+- **Key contract tests**: `LayerDependencyTest` (module/package boundaries), `SingleStateArchitectureContractTest` (single-source state & zero legacy leakage), `CatalogContractsTest` (4-language keys & operation contracts), `ManualTest` (in-app manual parity & `mcp.txt`), `ProjectFormatV3Test` (lossless archive round-trip), `P2lRuntimeValidationTest` (Rust runtime & C ABI), and `pluginBuildTest` (end-to-end plugin build).
 
 ---
 

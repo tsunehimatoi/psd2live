@@ -29,7 +29,7 @@
 
 PSD2Live는 헤드리스 편집 코어와 중립 리그 IR(`RigIR`)을 기반으로 데스크톱 창작, CLI 및 Agent 자동화, 런타임 임베드, 일상 모델 프리뷰를 위한 독립 구성 요소로 나뉘어 있으며 필요에 따라 강결합 없이 조합해 사용할 수 있습니다.
 
-- **헤드리스 코어와 공유 프런트엔드**: 레이어 소재, 변형 원시 객체, 모디파이어 리플레이, 실행 취소 히스토리는 모두 `Editor Core` 안에 구현되어 있으며 `p2l-desktop`(트레이 상주 `p2l companion` 포함), `p2l-cli`, `p2l-mcp`가 동일한 작업 인터페이스를 공유합니다.
+- **헤드리스 코어와 공유 프런트엔드**: 단일 권위 픽셀·씬·아틀라스 상태(`AssetPool` / `SceneState` / `AtlasSpec`), 비파괴 모디파이어, 분기형 Merkle 히스토리는 모두 `Editor Core` 내에서 직접 관리되며 구버전 프로젝트는 진입 시점에 명시적으로 일괄 마이그레이션됩니다. `p2l-desktop`(트레이 상주 `p2l companion` 포함), `p2l-cli`, `p2l-mcp`가 동일한 작업 인터페이스를 공유합니다.
 - **중립 중간 표현 (`RigIR`)**: 수동 편집과 모디파이어 계산 결과는 먼저 `RigIR`(`format-model` / `format-compile`, MIT)로 컴파일되어 부모-자식 로컬 좌표 공간(캔버스, 워프 격자, 회전 로컬 좌표계), 다차원 희소 키폼 그리드, 합성 트리 및 확장 원시 객체를 통합한 뒤 각 대상 모듈을 통해 `.p2lrt`, Cubism 포맷 또는 이미지/비디오로 손실 리포트와 함께 출력됩니다.
 - **공유 평가 및 런타임 (`p2l-runtime`)**: 독립 순수 Rust 라이브러리(MIT)로서 파라미터 평가, 물리, 인터랙션, 다중 백엔드 렌더링을 담당하며 C 인터페이스를 통해 외부 호스트와 `p2l-player`에 임베드됩니다. 편집기 자체도 `:format-eval`을 통해 같은 라이브러리를 호출하여 캔버스 평가, 실시간 프리뷰, 오프라인 베이킹을 수행합니다.
 
@@ -42,7 +42,7 @@ flowchart LR
     end
 
     subgraph CORE["헤드리스 코어 엔진"]
-        PIPE["편집기 Core (레이어 · 변형 원시 객체 · 편집 리플레이)"]
+        PIPE["편집기 Core (통합 소재 · 씬 · 아틀라스 · 히스토리)"]
         MOD["모디파이어 스택 (내장 알고리즘 · plugin-sdk · 브리지)"]
         PIPE <--> MOD
     end
@@ -79,7 +79,7 @@ flowchart LR
 
 | 구성 요소 | 위치 및 역할 | 위치 / 진입점 | 라이선스 |
 | --- | --- | --- | --- |
-| **편집기 Core** | 헤드리스 코어: 레이어 소재, 변형 원시 객체, 리플레이 가능한 편집 및 실행 취소 히스토리 관리 | `src/.../{document,rig,core,project,history,application}` | GPL-3.0 |
+| **편집기 Core** | 헤드리스 코어: 통합 소재/씬/아틀라스 권위 상태, 변형 원시 객체, 구버전 마이그레이션 및 분기 히스토리 관리 | `src/.../{document,rig,core,project,migration,history,application}` | GPL-3.0 |
 | **중립 IR 및 컴파일 계층** | `RigIR` 모델, 평가 브리지 및 구조화 손실 리포트를 포함한 다중 대상 내보내기 프레임워크 | `format-model` · `format-compile` · `format-eval` · `targets/*` | MIT (`targets/{cubism,psd}` 코드는 GPL-3.0; Cubism 포맷 관련 사용 시 [제3자 안내](#제3자-포맷-및-구성-요소-안내-notice) 별도 준수 필요) |
 | **모디파이어 및 플러그인** | 비파괴 모디파이어 스택, 내장 알고리즘 모듈 및 다국어 플러그인 SDK / 외부 브리지 | `core/modifier` · `algorithms/*` · [`plugin-sdk/`](plugin-sdk/) · [`bridges/`](bridges/comfyui-psd2live-bridge/README.md) | MIT (SDK/API) / GPL-3.0 |
 | **`p2l-desktop`** | 모듈형 데스크톱 2D 리깅 & 애니메이션 편집기; `p2l companion` 트레이 단일 패널 팝아웃 지원 | `p2l` / `p2l-desktop` / `p2l companion` | GPL-3.0 |
@@ -146,7 +146,7 @@ p2l-mcp stdio                                  # 네이티브 Stdio MCP 서비�
 | 계층 | 역할 및 위치 | 라이선스 및 경계 |
 | --- | --- | --- |
 | **`.p2lrt` 모델 컨테이너** | 컴파일된 바이너리 배포 포맷: 코어 변형 계층 외에 네이티브 본 스키닝, 실시간 천 충돌, 로직 그래프, 동적 서피스가 선택형 확장으로 단일 파일에 공존 | 개방형 포맷 규격으로 편집 프로젝트 상태 미포함(편집은 `.psd2live`로 저장) |
-| **`p2l-runtime` 코어 라이브러리** | [`runtime/`](runtime/)의 순수 Rust 라이브러리 및 통합 C 인터페이스([`p2l_runtime.h`](runtime/include/p2l_runtime.h)): 평가, 물리, 실시간 천, 히트 테스트, 로직 그래프 구현과 함께 Direct3D, Metal, OpenGL / ES, Vulkan 및 CPU 소프트웨어 래스터라이저 내장(18종 블렌드, 정/역마스크, 중첩 격리 그룹 지원); 평가 지오메트리만 자체 렌더러로 전달 가능 | MIT, 기본 빌드 시 외부 독점 SDK 의존성 제로([`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime)에 동기화 배포) |
+| **`p2l-runtime` 코어 라이브러리** | [`runtime/`](runtime/)의 순수 Rust 라이브러리 및 통합 C ABI 1.8([`p2l_runtime.h`](runtime/include/p2l_runtime.h)): 평가, 물리, 실시간 천, 히트 테스트, 로직 그래프 구현과 함께 Direct3D 12/11, Metal(macOS/iOS), OpenGL 3.3 / ES 3.0, Vulkan 1.1+ 및 CPU 소프트웨어 래스터라이저 내장(18종 블렌드, 정/역마스크, 중첩 격리 그룹 지원); 평가 지오메트리만 자체 렌더러로 전달 가능 | MIT, 기본 빌드 시 외부 독점 SDK 의존성 제로; 데스크톱·Android·iOS·Web·Godot·Unity 사전 빌드 SDK를 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)에서 배포 |
 | **선택형 `.moc3` Host 계층** | 선택형 컴파일 기능(기본 비활성): 사용자가 직접 확보한 공식 `Live2DCubismCore`와 결합 시 데스크톱, 모바일, 웹에서 동일한 인터페이스로 `.p2lrt`와 `.moc3` 로드 가능 | MIT 클린룸 어댑터; 공식 SDK 미배포, `.moc3` 로드 시 [제3자 안내](#제3자-포맷-및-구성-요소-안내-notice) 준수 필요 |
 | **`p2l-player` 독립 뷰어** | 독립 저장소 [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player): `p2l-runtime` 기반 순수 Rust 경량 크로스 플랫폼 뷰어(JVM 불필요)로 `.p2lrt`와 Cubism 모델, 투명 데스크톱, 항상 위 고정, 파라미터 슬라이더, 모션 재생을 지원하며 `p2l-desktop`과 일관된 시각 스타일 제공 | MIT, 일상 프리뷰 / 파라미터 조절 / 애니메이션 재생에 집중 |
 | **언어 바인딩 및 엔진 연동** | C / C++, Web(WebAssembly + WebGL), Godot `P2LCharacter` 노드([`runtime/godot/`](runtime/godot/)), C# / .NET 및 모바일 네이티브 바인딩 | MIT, 자세한 내용은 [다국어 바인딩](runtime/bindings/README.ko.md) 참고 |
@@ -238,9 +238,9 @@ p2l-mcp stdio                                  # 네이티브 Stdio MCP 서비�
 | **그리기 값 및 렌더링 순서 (`DrawOrder` / `RenderOrder`)** | 동적 그리기 순서 보간, 블렌드 셰이프 개별 내림(`floor(v + 0.001)`), 동점 시 트리 순서 유지 및 불투명도 0 격리 그룹 컬링 | 그리기 값 오차 `< 1 × 10⁻³`; 실제 렌더링 시퀀스 일치(`1 ULP` 부동소수점 경계 동점 제외) |
 | **곱하기 및 스크린 색상 (`Color`)** | 디포머, 파츠, 메시의 곱하기 / 스크린 색상 보간 및 단계별 합성 | `< 1 × 10⁻⁴` |
 | **물리 및 동적 스텝 (`Physics` / `Sim`)** | 고정 및 지터 프레임 간격에서의 다단 진자 체인 연속 적분; 실시간 천 솔버 연속 궤적 | 진자 출력 프레임당 편차 `≤ 2 × 10⁻⁵`; 단독 천 솔버 좌표 비트 단위 일치(`0`) |
-| **프리멀티플라이드 RGBA 합성 및 인코딩 (`RGBA`)** | 18종 색상 블렌드 × 알파 블렌드, 정/역마스크, 백페이스 컬링, 중첩 격리 그룹 래스터화; 비압축 / deflate / zstd 컨테이너 디코딩 | 런타임과 기준 래스터라이저 픽셀 단위 정렬; 모든 컨테이너 인코딩 로드 후 구조 및 평가값 비트 단위 일치 |
+| **프리멀티플라이드 RGBA 합성 및 인코딩 (`RGBA`)** | D3D12 / D3D11 / Metal / Vulkan / OpenGL·ES / 소프트웨어 백엔드의 18종 색상 블렌드 × 알파 블렌드, 정/역마스크, 백페이스 컬링, 중첩 격리 그룹 래스터화; 비압축 / deflate / zstd 컨테이너 디코딩 | GPU와 기준 소프트웨어 래스터라이저 픽셀 단위 정렬; 모든 컨테이너 인코딩 로드 후 구조 및 평가값 비트 단위 일치 |
 
-검증 도구: `RuntimeConformanceTool`, `p2lrt-conformance`, `P2lrtFullFeaturePipelineTest`, `FullPipelineFeatureMatrixTest`, `full_feature_gpu_conformance`, `CubismParityTool` (명세는 [런타임](docs/ko/spec/RUNTIME.md) 및 [내보내기 대상](docs/ko/spec/EXPORT_TARGETS.md) 참고).
+검증 도구: `RuntimeConformanceTool`, `p2lrt-conformance`, `P2lrtFullFeaturePipelineTest`, `FullPipelineFeatureMatrixTest`, `full_feature_gpu_conformance`, `multi_gpu_backend_conformance`, `CubismParityTool` (명세는 [런타임](docs/ko/spec/RUNTIME.md) 및 [내보내기 대상](docs/ko/spec/EXPORT_TARGETS.md) 참고).
 
 </details>
 
@@ -289,10 +289,11 @@ p2l-mcp stdio                                  # 네이티브 Stdio MCP 서비�
 
 | 플랫폼 | 패키지 | 비고 |
 | --- | --- | --- |
-| Windows (x64 / ARM64) | 설치형 EXE, 포터블 ZIP, 헤드리스 포터블 ZIP | 런타임 내장; 설치 프로그램에서 `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp`의 `PATH` 등록 선택 가능; 비디오 내보내기는 시스템 FFmpeg 자동 감지 또는 설정 / `p2l ffmpeg`에서 설치 |
-| Linux (x86_64 / arm64) | Deb, tar.gz, 헤드리스 포터블 tar.gz | 런타임 내장, X11 및 네이티브 Wayland 지원 |
-| macOS | DMG, 헤드리스 포터블 tar.gz | 런타임 내장; 미공증 빌드의 첫 실행 시 Finder에서 우클릭 후 열기 실행 |
-| 크로스 플랫폼 헤드리스 | `PSD2Live-*-headless.jar` | 로컬 Java 환경 필요; 서버, CI 및 Agent 파이프라인용 |
+| Windows (x64 / ARM64) | 설치형 EXE, 포터블 ZIP, 헤드리스 포터블 ZIP | JRE 및 네이티브 `p2l-runtime` 내장; 설치 프로그램에서 `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp`의 `PATH` 등록 선택 가능; 비디오 내보내기는 시스템 FFmpeg 자동 감지 또는 설정 / `p2l ffmpeg`에서 설치 |
+| Linux (x86_64 / arm64) | Deb, tar.gz, 헤드리스 포터블 tar.gz | JRE 및 네이티브 `p2l-runtime` 내장, X11 및 네이티브 Wayland 지원 |
+| macOS (ARM64 / x86_64) | DMG, 헤드리스 포터블 tar.gz | JRE 및 네이티브 `p2l-runtime` 내장; 미공증 빌드의 첫 실행 시 Finder에서 우클릭 후 열기 실행 |
+| 크로스 플랫폼 헤드리스 | `PSD2Live-*-headless.jar` | 로컬 Java 25 환경 필요; 서버, CI 및 Agent 파이프라인용 |
+| 독립 런타임 (`p2l-runtime`) | C/C++ SDK, Android NDK, iOS XCFramework, Web/WASM, Godot 4, Unity UPM | MIT 라이선스로 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)에서 별도 배포(표준 `.p2lrt` 및 `-cubism-host` 변형 제공) |
 
 <details>
 <summary>업그레이드 및 제거 안내</summary>
@@ -313,7 +314,7 @@ p2l-mcp stdio                                  # 네이티브 Stdio MCP 서비�
 
 ## 소스에서 빌드
 
-JDK 25와 저장소에 포함된 Gradle Wrapper가 필요합니다. 로컬에 Rust 툴체인이 설치되어 있으면 `p2l-runtime` 네이티브 라이브러리를 자동 컴파일하며 없을 경우 내장 JVM 평가기로 자동 폴백합니다.
+JDK 25와 저장소에 포함된 Gradle Wrapper가 필요합니다. 로컬에 Rust 툴체인이 설치되어 있으면 `p2l-runtime` 네이티브 라이브러리를 자동 컴파일하며, Linux에서 `cargo`가 없을 때는 `runtime-prebuilt`에서 SHA-256 검증된 사전 빌드 라이브러리를 자동 다운로드하고, 사용할 수 없으면 내장 JVM 평가기로 폴백합니다.
 
 ```bash
 # 데스크톱 편집기 실행 (Windows: .\gradlew.bat run 또는 run-gui.bat)

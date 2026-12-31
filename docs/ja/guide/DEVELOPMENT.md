@@ -154,13 +154,17 @@ PSD2LIVE_TOOLS=1 PSD2LIVE_SAMPLE=tml ./gradlew test --tests "io.github.psd2live.
 ```text
 psd2live/
 ├─ src/main/kotlin/io/github/psd2live/
-│  ├─ document/          # ソース画像・レイヤー変換・テクスチャの値型（core/project/application/ui に非依存）
-│  ├─ core/              # 生成パイプライン・品質チェック・リプレイ可能な編集
-│  ├─ project/           # WorkspaceDocument・WorkspaceStore・.psd2live アーカイブ
+│  ├─ document/          # 権威ピクセルプール・シーン状態・アトラス規約・値型（core/project/application/ui に非依存）
+│  ├─ rig/               # リグモデル・キーフォーム・デフォーマデータ構造
+│  ├─ codec/             # ソース画像およびフォーマットコーデック
+│  ├─ core/              # 生成パイプライン・モディファイアスタック・プラグイン実行系・品質チェック
+│  ├─ project/           # WorkspaceDocument・WorkspaceStore・.psd2live v3 アーカイブ
+│  ├─ migration/         # 旧版 v1/v2/legacy プロジェクトの明示的一括変換境界
 │  ├─ application/       # WorkspaceRuntime・ホスト・コマンド登録とスキーマ（ui/Compose に非依存）
-│  ├─ history/           # ブランチ型取り消し / やり直し
+│  ├─ history/           # ブランチ型 Merkle 取り消し / やり直し
 │  ├─ agent/             # ローカル MCP サービスと公開操作
-│  ├─ render/            # 編集キャンバスと p2lrt GPU レンダリング
+│  ├─ help/              # オフライン検索ヘルプとマニュアル索引
+│  ├─ render/            # 編集キャンバスと p2lrt ネイティブ GPU レンダリング
 │  ├─ ui/                # Compose Desktop UI・ViewModel・テーマ・ショートカット・対話型チュートリアル
 │  ├─ i18n/              # 4 言語メッセージ読み込み（src/main/resources/i18n/）
 │  └─ util/              # 汎用ユーティリティ
@@ -181,7 +185,7 @@ psd2live/
 ### コア不変条件
 
 - **モジュールとレイヤー依存**：MIT モジュール（`format-*`、オープンな `targets:*`、`algorithm-api`）は GPL モジュールに依存できません。ルートプロジェクトのパッケージ境界は `LayerDependencyTest` で強制され、パイプラインや業務ロジックを Compose UI に書くことは禁止されています。
-- **再構築とリプレイ**：プロジェクトが保存するのは `WorkspaceDocument` とシリアライズ可能な `RigEditOverlay` です。新しい編集は必ずシリアライズ可能フィールド（優先的に `authoringJournal` の JSON コマンド）へ記録し、GUI と MCP で同一の操作を共有します。詳細は [ドキュメント層](../spec/DOCUMENT_LAYER.md) を参照してください。
+- **単一の信頼できる状態と明示的移行**：ピクセルは `AssetPool`、シーン／レイヤー／メッシュ／デフォーマ／リグは `SceneState`、アトラス配置は `AtlasSpec` に一元保持し、構造共有で Merkle 履歴へ保存します。旧形式は `migration/` 入口で一度だけ明示変換し、現行コードに二重コピーや旧リプレイ分岐を残しません（`SingleStateArchitectureContractTest` と `LayerDependencyTest` で強制）。GUI と MCP は同一の操作を共有します。詳細は [ドキュメント層](../spec/DOCUMENT_LAYER.md) を参照してください。
 - **4 言語同期**：UI 文言は `Messages{,_zh_CN,_ja,_ko}.properties`（`CatalogContractsTest`）、アプリ内マニュアルは `manual/{zh,en,ja,ko}/`（`ManualTest`）、機能更新は `src/main/resources/whatsnew/<言語>.md`（`WhatsNewTest`）を同期します。
 - **納品確認**：ランタイムモデルを書き出す際は `.model3.json` が参照するすべてのファイルを揃えて納品してください。`.psd2live.json` は診断レポート専用であり、継続編集には `.psd2live` プロジェクトを保存します。
 
@@ -189,16 +193,15 @@ psd2live/
 
 ```mermaid
 flowchart LR
-    Doc["WorkspaceDocument<br/>(素材 + RigEditOverlay + 設定)"] --> Build["RigBuilder<br/>ベース生成"]
-    Build --> Replay["RigEditOverlay.applyTo<br/>ジャーナル + モディファイアスタック"]
-    Replay --> IR["RigIrCompiler -> RigIR"]
+    Doc["WorkspaceDocument<br/>(AssetPool + SceneState + AtlasSpec + 設定)"] --> Eval["モディファイアスタックとシーン評価<br/>(Immediate-Mode 単一状態)"]
+    Eval --> IR["RigIrCompiler -> RigIR"]
     IR --> Export["ExportTarget<br/>(Cubism / p2lrt / Web / Unity / 動画)"]
 ```
 
-- **リプレイ可能な編集を追加**：`core/RigAuthoringJournal.kt` に決定的 JSON コマンドを追加 → `application/WorkspaceAuthoringOperations.kt` に操作と厳格なスキーマを登録 → UI は `beginEditorGesture` / `beginEditorField` 経由で同一コマンドを実行 → アンドゥ・保存再オープンをテスト。
+- **編集操作を追加**：`document/scene/` / `core/` に決定的な状態更新を実装 → `application/WorkspaceAuthoringOperations.kt` に操作と厳格なスキーマを登録 → UI は `beginEditorGesture` / `beginEditorField` 経由で同一コマンドを実行 → アンドゥ・保存再オープンをテスト。
 - **UI とショートカット追加**：`LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*` を再利用し、ショートカットは `ui/state/ShortcutRegistry.kt` に一元登録、4 言語の `Messages*.properties` を更新。
 - **ジェネレーター / 書き出しターゲット追加**：ジェネレーターは `core/DocumentGenerators.kt` と `GeneratedOverrides` に登録；書き出しターゲットは `:format-compile` の `ExportTarget` を実装（タイムスタンプやランダム ID 禁止）。
-- **主な契約テスト**：`LayerDependencyTest`、`CatalogContractsTest`、`ManualTest`、`ProjectFormatV3Test`、`pluginBuildTest`。
+- **主な契約テスト**：`LayerDependencyTest`、`SingleStateArchitectureContractTest`、`CatalogContractsTest`、`ManualTest`、`ProjectFormatV3Test`、`P2lRuntimeValidationTest`、`pluginBuildTest`。
 
 ---
 

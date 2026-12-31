@@ -29,7 +29,7 @@
 
 Built on a headless editing core and a neutral rig IR (`RigIR`), PSD2Live is split into decoupled components for desktop authoring, CLI & Agent automation, runtime embedding, and model viewing—combined as needed without tight coupling:
 
-- **Headless Core & Shared Frontends**: Artwork layers, deformation primitives, modifier replay, and undo history reside inside `Editor Core`; `p2l-desktop` (including tray mode `p2l companion`), `p2l-cli`, and `p2l-mcp` share the same operation layer.
+- **Headless Core & Shared Frontends**: Unified authoritative pixel, scene, and atlas state (`AssetPool` / `SceneState` / `AtlasSpec`), non-destructive modifiers, and branching Merkle history reside inside `Editor Core`, with explicit one-shot migration for legacy projects; `p2l-desktop` (including tray mode `p2l companion`), `p2l-cli`, and `p2l-mcp` share the same operation layer.
 - **Neutral Intermediate Representation (`RigIR`)**: Manual edits and evaluated modifiers compile into `RigIR` (`format-model` / `format-compile`, MIT), unifying parent-relative coordinate spaces (canvas, Warp lattice, Rotation local space), multi-axis sparse keyform grids, compositing trees, and extended primitives before target exporters output `.p2lrt`, Cubism formats, or image/video files with a loss report.
 - **Shared Evaluation & Runtime (`p2l-runtime`)**: A standalone pure-Rust library (MIT) handling parameter evaluation, physics, interaction, and multi-backend rendering via a C interface for external hosts and `p2l-player`; the editor itself calls the same library via `:format-eval` for canvas evaluation, live preview, and offline baking.
 
@@ -42,7 +42,7 @@ flowchart LR
     end
 
     subgraph CORE["Headless Core Engine"]
-        PIPE["Editor Core (Layers · Primitives · Edit Replay)"]
+        PIPE["Editor Core (Unified Asset · Scene · Atlas · History)"]
         MOD["Modifier Stack (Built-ins · plugin-sdk · Bridges)"]
         PIPE <--> MOD
     end
@@ -79,7 +79,7 @@ flowchart LR
 
 | Component | Role & Responsibility | Location / Entrypoint | License |
 | --- | --- | --- | --- |
-| **Editor Core** | Headless core managing artwork layers, deformation primitives, replayable edits, and undo history | `src/.../{document,rig,core,project,history,application}` | GPL-3.0 |
+| **Editor Core** | Headless core managing unified asset/scene/atlas state, deformation primitives, legacy migration, and branching history | `src/.../{document,rig,core,project,migration,history,application}` | GPL-3.0 |
 | **Neutral IR & Compiler** | `RigIR` model, evaluation bridge, and multi-target export framework with structured loss reports | `format-model` · `format-compile` · `format-eval` · `targets/*` | MIT (`targets/{cubism,psd}` code is GPL-3.0; workflows touching Cubism formats must also comply with the [Third-Party Notice](#third-party-formats-and-components-notice)) |
 | **Modifiers & Plugins** | Non-destructive modifier stack, built-in algorithm modules, and multi-language plugin SDK / bridges | `core/modifier` · `algorithms/*` · [`plugin-sdk/`](plugin-sdk/) · [`bridges/`](bridges/comfyui-psd2live-bridge/README.md) | MIT (SDK/API) / GPL-3.0 |
 | **`p2l-desktop`** | Modular desktop 2D rigging & animation editor; includes `p2l companion` single-panel tray mode | `p2l` / `p2l-desktop` / `p2l companion` | GPL-3.0 |
@@ -146,7 +146,7 @@ The runtime stack separates container format, core evaluation/rendering library,
 | Layer | Role & Scope | License & Boundary |
 | --- | --- | --- |
 | **`.p2lrt` Model Container** | Compiled binary delivery format: alongside core deformation, native bone skinning, live cloth collision, logic graphs, and dynamic surfaces coexist as optional extension chunks in one file | Open format spec without authoring project state (authoring saves `.psd2live`) |
-| **`p2l-runtime` Core Library** | Pure-Rust library in [`runtime/`](runtime/) with unified C interface ([`p2l_runtime.h`](runtime/include/p2l_runtime.h)): evaluation, physics, live cloth, hit testing, and logic graphs, plus built-in Direct3D, Metal, OpenGL / ES, Vulkan, and CPU software rasterizer (all 18 blend modes, normal/inverted masks, nested isolated groups); hosts can also read evaluated geometry into their own renderer | MIT, zero proprietary SDK dependencies in default builds (mirrored at [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime)) |
+| **`p2l-runtime` Core Library** | Pure-Rust library in [`runtime/`](runtime/) with unified C ABI 1.8 ([`p2l_runtime.h`](runtime/include/p2l_runtime.h)): evaluation, physics, live cloth, hit testing, and logic graphs, plus built-in Direct3D 12/11, Metal (macOS/iOS), OpenGL 3.3 / ES 3.0, Vulkan 1.1+, and CPU software rasterizer (all 18 blend modes, normal/inverted masks, nested isolated groups); hosts can also read evaluated geometry into their own renderer | MIT, zero proprietary SDK dependencies in default builds; prebuilt SDKs for Desktop, Android, iOS, Web, Godot, and Unity at [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) |
 | **Optional `.moc3` Host Layer** | Opt-in build feature (off by default): paired with a user-obtained official `Live2DCubismCore`, loads both `.p2lrt` and `.moc3` across desktop, mobile, and Web through one unified API | MIT clean-room adapter; distributes no official SDK; loading `.moc3` is subject to the [Third-Party Notice](#third-party-formats-and-components-notice) |
 | **`p2l-player` Standalone Viewer** | Standalone repository [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player): pure-Rust lightweight cross-platform viewer built on `p2l-runtime` (no JVM), supporting `.p2lrt` and Cubism models, transparent desktop, always-on-top, parameter sliders, and motion playback with visual styling matching `p2l-desktop` | MIT, focused on everyday preview / parameter tuning / playback |
 | **Bindings & Engine Integration** | C / C++, Web (WebAssembly + WebGL), Godot `P2LCharacter` node ([`runtime/godot/`](runtime/godot/)), C# / .NET, and native mobile bindings | MIT; see [Language Bindings](runtime/bindings/README.md) |
@@ -238,9 +238,9 @@ The editor CPU evaluator, `RigIR` evaluator, and Rust `p2l-runtime` (across `.p2
 | **Draw Value & Render Order (`DrawOrder` / `RenderOrder`)** | Dynamic draw-order interpolation, separate blend-shape flooring (`floor(v + 0.001)`), tree-order tie preservation, and zero-opacity isolated group culling | Draw value delta `< 1 × 10⁻³`; identical sorted render sequence (except `1 ULP` floating-point boundary ties) |
 | **Multiply & Screen Color (`Color`)** | Deformer, part, and mesh multiply / screen color interpolation and cascading | `< 1 × 10⁻⁴` |
 | **Physics & Dynamic Steps (`Physics` / `Sim`)** | Multi-segment pendulum chains over continuous fixed and jittered timesteps; live cloth solver trajectories | Per-frame pendulum output delta `≤ 2 × 10⁻⁵`; standalone cloth solver positions bit-identical (`0`) |
-| **Premultiplied RGBA & Codecs (`RGBA`)** | 18 color blends × alpha blends, normal/inverted masks, backface culling, and nested isolated groups; raw / deflate / zstd container decoding | Pixel-aligned between runtime and reference rasterizers; bit-identical decoded rig structures and poses across container codecs |
+| **Premultiplied RGBA & Codecs (`RGBA`)** | 18 color blends × alpha blends, normal/inverted masks, backface culling, and nested isolated groups across D3D12 / D3D11 / Metal / Vulkan / OpenGL·ES / software backends; raw / deflate / zstd container decoding | Pixel-aligned across GPU and reference software rasterizers; bit-identical decoded rig structures and poses across container codecs |
 
-Verification tools: `RuntimeConformanceTool`, `p2lrt-conformance`, `P2lrtFullFeaturePipelineTest`, `FullPipelineFeatureMatrixTest`, `full_feature_gpu_conformance`, and `CubismParityTool` (see [Runtime Spec](docs/en/spec/RUNTIME.md) and [Export Targets](docs/en/spec/EXPORT_TARGETS.md)).
+Verification tools: `RuntimeConformanceTool`, `p2lrt-conformance`, `P2lrtFullFeaturePipelineTest`, `FullPipelineFeatureMatrixTest`, `full_feature_gpu_conformance`, `multi_gpu_backend_conformance`, and `CubismParityTool` (see [Runtime Spec](docs/en/spec/RUNTIME.md) and [Export Targets](docs/en/spec/EXPORT_TARGETS.md)).
 
 </details>
 
@@ -289,10 +289,11 @@ Get the latest packages from [Releases](https://github.com/tsunehimatoi/psd2live
 
 | Platform | Packages | Notes |
 | --- | --- | --- |
-| Windows (x64 / ARM64) | Installer EXE, Portable ZIP, Headless Portable ZIP | Bundled runtime; installer optionally adds `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` to `PATH`; video export detects `PATH` FFmpeg or installs on demand via Settings / `p2l ffmpeg` |
-| Linux (x86_64 / arm64) | Deb, tar.gz, Headless Portable tar.gz | Bundled runtime; supports X11 and native Wayland |
-| macOS | DMG, Headless Portable tar.gz | Bundled runtime; on first launch of unnotarized builds, right-click → Open in Finder |
-| Cross-Platform Headless | `PSD2Live-*-headless.jar` | Requires local Java runtime; for servers, CI, and Agent pipelines |
+| Windows (x64 / ARM64) | Installer EXE, Portable ZIP, Headless Portable ZIP | Bundled JRE & native `p2l-runtime`; installer optionally adds `p2l` / `p2l-desktop` / `p2l-cli` / `p2l-mcp` to `PATH`; video export detects `PATH` FFmpeg or installs on demand via Settings / `p2l ffmpeg` |
+| Linux (x86_64 / arm64) | Deb, tar.gz, Headless Portable tar.gz | Bundled JRE & native `p2l-runtime`; supports X11 and native Wayland |
+| macOS (ARM64 / x86_64) | DMG, Headless Portable tar.gz | Bundled JRE & native `p2l-runtime`; on first launch of unnotarized builds, right-click → Open in Finder |
+| Cross-Platform Headless | `PSD2Live-*-headless.jar` | Requires local Java 25 runtime; for servers, CI, and Agent pipelines |
+| Standalone Runtime (`p2l-runtime`) | C/C++ SDK, Android NDK, iOS XCFramework, Web/WASM, Godot 4, Unity UPM | Published independently (MIT) at [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) in standard `.p2lrt` and `-cubism-host` variants |
 
 <details>
 <summary>Upgrade & uninstall notes</summary>
@@ -313,7 +314,7 @@ Press `F1` for built-in interactive tutorials; see [User Guide](docs/en/guide/US
 
 ## Build from Source
 
-Requires JDK 25 and the repository's Gradle Wrapper; when a Rust toolchain is installed locally, `p2l-runtime` compiles automatically (falling back to the built-in JVM evaluator otherwise).
+Requires JDK 25 and the repository's Gradle Wrapper; when a Rust toolchain is installed locally, `p2l-runtime` compiles automatically (on Linux without `cargo`, Gradle downloads the matching hash-verified prebuilt library from `runtime-prebuilt` when available, falling back to the built-in JVM evaluator otherwise).
 
 ```bash
 # Launch desktop editor (Windows: .\gradlew.bat run or run-gui.bat)

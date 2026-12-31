@@ -13,7 +13,7 @@
 [![PSD2Live](https://img.shields.io/github/v/release/@MAIN_REPO@?style=flat-square&logo=github&logoColor=white&label=PSD2Live%20%C2%B7%20%E3%82%A8%E3%83%87%E3%82%A3%E3%82%BF%E3%83%BC&labelColor=1f2937&color=2563eb)](https://github.com/@MAIN_REPO@)
 [![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%E3%83%93%E3%83%A5%E3%83%BC%E3%82%A2%E3%83%BC%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
-[**リリース**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [エコシステム](#psd2live-エコシステム) &nbsp;·&nbsp; [GPU バックエンド](#プラットフォームと-gpu-バックエンド一覧abi-18) &nbsp;·&nbsp; [ビルドバリアント](#ビルドバリアント) &nbsp;·&nbsp; [クイックスタート](#クイックスタート) &nbsp;·&nbsp; [バインディング](bindings/README.ja.md) &nbsp;·&nbsp; [Godot](godot/README.ja.md) &nbsp;·&nbsp; [ビルド](#ソースからビルド)
+[**リリース**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [エコシステム](#psd2live-エコシステム) &nbsp;·&nbsp; [GPU バックエンド](#プラットフォームと-gpu-バックエンド一覧abi-18) &nbsp;·&nbsp; [ビルド済みリリース](#ビルドバリアントとビルド済みリリース) &nbsp;·&nbsp; [クイックスタート](#クイックスタート) &nbsp;·&nbsp; [バインディング](bindings/README.ja.md) &nbsp;·&nbsp; [Godot](godot/README.ja.md) &nbsp;·&nbsp; [ビルド](#ソースからビルド)
 
 > [!NOTE]
 > 本リポジトリは [`psd2live/runtime`](https://github.com/@MAIN_REPO@/tree/master/runtime) から自動同期される **MIT 配布ミラー** です。
@@ -47,12 +47,21 @@
 
 すぐ使えるデスクトップビューアーをお探しですか？ **[`p2l-player`](https://github.com/tsunehimatoi/p2l-player)** は `p2l-runtime` 上に直接構築された軽量クロスプラットフォームビューアーで、ハードウェア描画、透過デスクトップ、最前面固定、パラメータ調整、モーション再生に対応しています。
 
-## ビルドバリアント
+## ビルドバリアントとビルド済みリリース
 
-各リリースでは 2 種類のビルド済みバリアントを提供します：
+各 GitHub Release では `SHA256SUMS.txt` とビルド来歴証明付きで **2 種類のバリアント** を公開します：
 
 1. **標準版（既定、純 `.p2lrt`）**：サードパーティ SDK 依存ゼロで `.p2lrt` リグを再生します。
 2. **任意 `-cubism-host` バリアント**：`--features cubism-host` でビルドされ、動的読み込みフックを追加します。**ユーザー自身が用意した**公式 `Live2DCubismCore` ライブラリ（`p2l_set_cubism_core`、`CUBISM_CORE_LIBRARY`、または `CUBISM_SDK_ROOT` で指定）と組み合わせることで、既存の `p2l_rig_load*` / `p2l_model_load*` 呼び出しから `.moc3` / `.model3.json` / `.zip` モデルも読み込めます。Cubism SDK バイナリは同梱されません。
+
+| パッケージ | 対象プラットフォーム・内容 | バリアント |
+| --- | --- | --- |
+| **C/C++ デスクトップ SDK**（`p2lrt-sdk-v<ver>-<platform>`） | Windows `x64` / `arm64`（`.zip`）、macOS `universal`（`arm64 + x86_64`）、Linux `x86_64` / `aarch64`（`.tar.gz`）—— ヘッダ、共有・静的ライブラリ、CMake、pkg-config | 標準版 & `-cubism-host` |
+| **Android NDK**（`p2lrt-android-v<ver>`） | `arm64-v8a`、`armeabi-v7a`、`x86_64`（`libp2l_runtime.so` + `p2l_runtime.h`） | 標準版 & `-cubism-host` |
+| **iOS**（`p2lrt-ios-v<ver>`） | `P2lRuntime.xcframework`（`aarch64-apple-ios` 実機 + `aarch64-apple-ios-sim` シミュレータ） | 標準版 & `-cubism-host` |
+| **Web / WASM**（`p2lrt-web-v<ver>.tar.gz`） | `p2l_runtime.wasm`、`p2l_runtime_cubism_host.wasm`、`p2l.js`、`index.d.ts`、`package.json` | 両 WASM を同梱 |
+| **Godot 4.3+ アドオン**（`p2lrt-godot-v<ver>`） | Windows `x64`/`arm64`、Linux `x86_64`/`arm64`、macOS `universal` 用 GDExtension バイナリ | 標準版 & `-cubism-host` |
+| **Unity UPM**（`com.psd2live.runtime-<ver>.tgz` および `#upm`） | C# バインディング + Windows・Linux・macOS・Android・iOS 用ネイティブプラグイン | 標準版 & `-cubism-host` |
 
 ## クイックスタート
 
@@ -74,6 +83,10 @@ if (!P2L_ABI_COMPATIBLE(p2l_abi_version())) {
 ```
 
 完全なサンプルは `examples/c/render_example.c` および[多言語バインディングガイド](bindings/README.ja.md)を参照してください。
+
+### Android（NDK）および iOS（XCFramework）
+- **Android**：Releases から `p2lrt-android-v<version>.tar.gz`（または `-cubism-host.tar.gz`）をダウンロードし、`libs/{arm64-v8a,armeabi-v7a,x86_64}/libp2l_runtime.so` をアプリの `jniLibs/`（または Unity の `Assets/Plugins/Android/libs/`）へ配置します。Vulkan 1.1+、OpenGL ES 3.0、CPU ソフトウェア描画に対応します。
+- **iOS**：`p2lrt-ios-v<version>.tar.gz`（または `-cubism-host.tar.gz`）をダウンロードし、Xcode へ `P2lRuntime.xcframework`（実機＋シミュレータ）を組み込みます。ネイティブ Metal、OpenGL ES 3.0、Vulkan/MoltenVK、CPU ソフトウェア描画に対応します。
 
 ### Web / TypeScript（npm）
 ```bash

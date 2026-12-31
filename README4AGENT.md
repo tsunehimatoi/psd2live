@@ -230,7 +230,7 @@ If you hit a genuine, reproducible bug in PSD2Live (crash, unexpected `output_co
      - PSD2Live version, OS/arch, and release variant (Desktop / Headless Portable / Fat JAR / source).
      - Exact CLI or MCP command, sanitized request payload, exit code / `error.code`, and expected vs. actual behavior.
      - Minimal synthetic reproduction steps.
-   - Or open a Pull Request following [`CONTRIBUTING.md`](CONTRIBUTING.md) (respecting MIT/GPL module boundaries, replayable `RigEditOverlay` edits, deterministic IDs, 4-language parity where applicable, and passing `./gradlew test`).
+   - Or open a Pull Request following [`CONTRIBUTING.md`](CONTRIBUTING.md) (respecting MIT/GPL module boundaries, single-source authoritative state and history persistence, deterministic IDs, 4-language parity where applicable, and passing `./gradlew test`).
 3. **Never share or upload** private user artwork, `.psd` / `.psd2live` files, local paths, access tokens, or third-party proprietary SDK binaries without explicit user consent.
 
 ---

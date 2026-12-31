@@ -154,13 +154,17 @@ PSD2LIVE_TOOLS=1 PSD2LIVE_SAMPLE=tml ./gradlew test --tests "io.github.psd2live.
 ```text
 psd2live/
 ├─ src/main/kotlin/io/github/psd2live/
-│  ├─ document/          # 원본 이미지, 레이어 변환, 텍스처 값 타입(core/project/application/ui 미의존)
-│  ├─ core/              # 생성 파이프라인, 품질 검사, 재현 가능한 편집
-│  ├─ project/           # WorkspaceDocument, WorkspaceStore, .psd2live 아카이브
+│  ├─ document/          # 권위 픽셀 풀, 씬 상태, 아틀라스 규약 및 값 타입(core/project/application/ui 미의존)
+│  ├─ rig/               # 리그 모델, 키폼 및 디포머 데이터 구조
+│  ├─ codec/             # 원본 이미지 및 포맷 코덱
+│  ├─ core/              # 생성 파이프라인, 모디파이어 스택, 플러그인 런타임 및 품질 검사
+│  ├─ project/           # WorkspaceDocument, WorkspaceStore, .psd2live v3 아카이브
+│  ├─ migration/         # 구버전 v1/v2/legacy 프로젝트의 명시적 일괄 변환 경계
 │  ├─ application/       # WorkspaceRuntime, 호스트, 명령 등록 및 스키마(ui/Compose 미의존)
-│  ├─ history/           # 분기형 실행 취소 / 다시 실행
+│  ├─ history/           # 분기형 Merkle 실행 취소 / 다시 실행
 │  ├─ agent/             # 로컬 MCP 서버 및 공개 작업
-│  ├─ render/            # 편집 캔버스 및 p2lrt GPU 렌더링
+│  ├─ help/              # 오프라인 검색 도움말 및 매뉴얼 색인
+│  ├─ render/            # 편집 캔버스 및 p2lrt 네이티브 GPU 렌더링
 │  ├─ ui/                # Compose Desktop UI, ViewModel, 테마, 단축키, 인터랙티브 튜토리얼
 │  ├─ i18n/              # 4개 언어 문구 로더(src/main/resources/i18n/)
 │  └─ util/              # 공용 유틸리티
@@ -181,7 +185,7 @@ psd2live/
 ### 핵심 불변식
 
 - **모듈 및 계층 의존성**: MIT 모듈(`format-*`, 오픈 `targets:*`, `algorithm-api`)은 GPL 모듈에 의존할 수 없습니다. 루트 프로젝트의 패키지 경계는 `LayerDependencyTest`로 강제되며 파이프라인이나 비즈니스 로직을 Compose UI에 작성하지 않습니다.
-- **재구성 및 리플레이**: 프로젝트가 영속화하는 것은 `WorkspaceDocument`와 직렬화 가능한 `RigEditOverlay`입니다. 새 편집 기능은 직렬화 가능한 필드(우선 `authoringJournal` JSON 명령)에 기록되어야 하며 GUI와 MCP가 같은 작업을 공유합니다. 자세한 내용은 [문서 계층](../spec/DOCUMENT_LAYER.md)을 참고하세요.
+- **단일 권위 상태 및 명시적 마이그레이션**: 픽셀은 `AssetPool`, 씬/레이어/메시/디포머/바인딩은 `SceneState`, 아틀라스 배치는 `AtlasSpec`에만 보관하며 구조 공유로 Merkle 히스토리에 저장합니다. 구버전 형식은 `migration/` 경계에서 한 번만 명시 변환하며 활성 코드에 이중 사본이나 구 리플레이 분기를 남기지 않습니다(`SingleStateArchitectureContractTest` 및 `LayerDependencyTest`로 보호). GUI와 MCP가 동일한 작업을 공유합니다. 자세한 내용은 [문서 계층](../spec/DOCUMENT_LAYER.md)을 참고하세요.
 - **4개 언어 동기화**: UI 문구는 `Messages{,_zh_CN,_ja,_ko}.properties`(`CatalogContractsTest`), 앱 내 매뉴얼은 `manual/{zh,en,ja,ko}/`(`ManualTest`), 새 소식은 `src/main/resources/whatsnew/<언어>.md`(`WhatsNewTest`)를 4개 언어로 동기화합니다.
 - **배포 파일 확인**: 런타임 모델을 내보낼 때는 `.model3.json`이 참조하는 모든 파일을 함께 전달해야 합니다. `.psd2live.json`은 진단 리포트일 뿐이므로 편집을 이어 가려면 `.psd2live` 프로젝트로 저장하세요.
 
@@ -189,16 +193,15 @@ psd2live/
 
 ```mermaid
 flowchart LR
-    Doc["WorkspaceDocument<br/>(소재 + RigEditOverlay + 설정)"] --> Build["RigBuilder<br/>기본 생성"]
-    Build --> Replay["RigEditOverlay.applyTo<br/>저널 + 모디파이어 스택"]
-    Replay --> IR["RigIrCompiler -> RigIR"]
+    Doc["WorkspaceDocument<br/>(AssetPool + SceneState + AtlasSpec + 설정)"] --> Eval["모디파이어 스택 및 씬 평가<br/>(Immediate-Mode 단일 권위 상태)"]
+    Eval --> IR["RigIrCompiler -> RigIR"]
     IR --> Export["ExportTarget<br/>(Cubism / p2lrt / Web / Unity / 영상)"]
 ```
 
-- **리플레이 가능한 편집 추가**: `core/RigAuthoringJournal.kt`에 결정적 JSON 명령 추가 → `application/WorkspaceAuthoringOperations.kt`에 작업과 엄격한 스키마 등록 → UI는 `beginEditorGesture` / `beginEditorField`로 동일 명령 실행 → 실행취소 및 저장/재오픈 테스트 작성.
+- **편집 작업 추가**: `document/scene/` / `core/`에 결정적 상태 갱신을 구현 → `application/WorkspaceAuthoringOperations.kt`에 작업과 엄격한 스키마 등록 → UI는 `beginEditorGesture` / `beginEditorField`로 동일 명령 실행 → 실행취소 및 저장/재오픈 테스트 작성.
 - **UI 및 단축키 추가**: `LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*` 재사용, 단축키는 `ui/state/ShortcutRegistry.kt`에만 등록, 4개 언어 `Messages*.properties` 동기화.
 - **생성기 / 내보내기 대상 추가**: 생성기는 `core/DocumentGenerators.kt` 및 `GeneratedOverrides`에 등록; 내보내기 대상은 `:format-compile`의 `ExportTarget` 구현(타임스탬프·랜덤 ID 금지).
-- **핵심 계약 테스트**: `LayerDependencyTest`, `CatalogContractsTest`, `ManualTest`, `ProjectFormatV3Test`, `pluginBuildTest`.
+- **핵심 계약 테스트**: `LayerDependencyTest`, `SingleStateArchitectureContractTest`, `CatalogContractsTest`, `ManualTest`, `ProjectFormatV3Test`, `P2lRuntimeValidationTest`, `pluginBuildTest`.
 
 ---
 
