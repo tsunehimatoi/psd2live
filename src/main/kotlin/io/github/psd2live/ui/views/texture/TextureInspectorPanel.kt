@@ -45,10 +45,14 @@ import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.TextureDensity
 import io.github.psd2live.ui.state.PendingTile
 import io.github.psd2live.ui.state.TextureSnapshot
+import io.github.psd2live.ui.state.isExternalAtlasReadOnly
 import io.github.psd2live.ui.state.shownAs
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.utils.NativeFilePicker
+
+internal fun isTextureInspectorEditingEnabled(state: PSD2LiveState): Boolean =
+	!state.isAnalyzing && !state.isGenerating && !state.isExternalAtlasReadOnly()
 
 /**
  * The texture workspace's layer panel, the companion of the atlas page. Editing happens on the page - drag a
@@ -72,11 +76,12 @@ fun TextureInspectorPanel(state: PSD2LiveState, vm: PSD2LiveViewModel, modifier:
 		}
 		val ids = remember(state.selectedLayerIds, state.selectedLayerId, snapshot) { textureSelection(state, snapshot) }
 		val layers = ids.mapNotNull(snapshot::layer)
-		// Texture edits queue behind each other, so a running one disables nothing here; only a whole rebuild does.
-		val busy = state.isAnalyzing || state.isGenerating
+		// Texture edits queue behind each other, so a running one disables nothing here; whole rebuilds and
+		// unmodified external atlases lock layout/texture edits consistently with AtlasPageView.
+		val readOnly = !isTextureInspectorEditingEnabled(state)
 		if (layers.isEmpty()) {
 			Text(tr("texture.inspector.none"), style = typography.body.copy(fontSize = 11.5.sp), color = colors.textMuted)
-			AtlasSummary(vm, snapshot, busy)
+			AtlasSummary(vm, snapshot, readOnly)
 			return@Column
 		}
 		val primary = layers.first()
@@ -97,19 +102,19 @@ fun TextureInspectorPanel(state: PSD2LiveState, vm: PSD2LiveViewModel, modifier:
 			vm = vm,
 			snapshot = snapshot,
 			layers = layers,
-			busy = busy,
-			locking = !busy,
+			busy = readOnly,
+			locking = !readOnly,
 			onLivePreview = { factors ->
 				liveDensityFactors = factors
 				AtlasLiveDensityPreview.set(vm, factors)
 			},
 		)
-		if (layers.size == 1) primary.tile?.let { RotationRow(vm, snapshot, it.shownAs(texture.shown), busy) }
+		if (layers.size == 1) primary.tile?.let { RotationRow(vm, snapshot, it.shownAs(texture.shown), readOnly) }
 		if (layers.size == 1) {
-			PixelsSection(state, vm, snapshot, primary, busy)
-			PreciseSection(vm, snapshot, primary, busy)
+			PixelsSection(state, vm, snapshot, primary, readOnly)
+			PreciseSection(vm, snapshot, primary, readOnly)
 		} else if (layers.size > 1) {
-			BatchPixelsSection(vm, layers, busy)
+			BatchPixelsSection(vm, layers, readOnly)
 		}
 	}
 }
@@ -237,9 +242,10 @@ private fun PixelsSection(state: PSD2LiveState, vm: PSD2LiveViewModel, snapshot:
 	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
 		for (fit in WorkspaceImageFit.entries) {
 			CompactToggleChip(tr("texture.inspector.fit.${fit.name.lowercase()}"), texture.replaceFit == fit,
-				{ vm.setTextureReplaceOptions(fit, texture.replaceRebuildMesh) }, showCheckWhenSelected = false)
+				{ vm.setTextureReplaceOptions(fit, texture.replaceRebuildMesh) }, enabled = !busy, showCheckWhenSelected = false)
 		}
-		CompactCheckbox(texture.replaceRebuildMesh, { vm.setTextureReplaceOptions(texture.replaceFit, it) }, label = tr("texture.inspector.rebuildMesh"))
+		CompactCheckbox(texture.replaceRebuildMesh, { vm.setTextureReplaceOptions(texture.replaceFit, it) }, enabled = !busy,
+			label = tr("texture.inspector.rebuildMesh"))
 	}
 	Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
 		CompactButton(tr("texture.inspector.replace"), onClick = {

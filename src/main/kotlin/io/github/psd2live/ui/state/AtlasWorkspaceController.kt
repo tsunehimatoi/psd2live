@@ -21,6 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -29,7 +30,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import java.io.File
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.ceil
 
@@ -51,17 +52,46 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 
 	private val textureJobs = Channel<QueuedTextureJob>(Channel.UNLIMITED)
 	private val textureTokens = AtomicLong()
-	private val texturesQueued = AtomicInteger()
+	private val queueLock = Any()
+	private val pendingTokens = LinkedHashSet<Long>()
+	private var activeToken: Long = 0L
+	private var cancelledThroughToken: Long = 0L
 	private var textureWorker: Job? = null
 	@Volatile private var activeTextureJob: Job? = null
+
+	internal val pendingJobCountForTest: Int
+		get() = synchronized(queueLock) { pendingTokens.size }
 
 	fun clearCache() {
 		textureSnapshotCache = null
 	}
 
+	fun resetOnProjectSwitch() {
+		val jobToCancel: Job?
+		synchronized(queueLock) {
+			val mark = textureTokens.get()
+			if (mark > cancelledThroughToken) cancelledThroughToken = mark
+			jobToCancel = activeTextureJob
+			while (true) {
+				val drained = textureJobs.tryReceive().getOrNull() ?: break
+				pendingTokens.remove(drained.token)
+			}
+		}
+		jobToCancel?.cancel(CancellationException("Project switched"))
+		clearCache()
+	}
+
 	fun close() {
-		activeTextureJob?.cancel()
-		activeTextureJob = null
+		val jobToCancel: Job?
+		synchronized(queueLock) {
+			val mark = textureTokens.get()
+			if (mark > cancelledThroughToken) cancelledThroughToken = mark
+			jobToCancel = activeTextureJob
+			activeTextureJob = null
+			activeToken = 0L
+			pendingTokens.clear()
+		}
+		jobToCancel?.cancel()
 		textureWorker?.cancel()
 		textureWorker = null
 		textureJobs.close()
@@ -93,24 +123,36 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 	fun clearTextureError() = updateTextureWorkspace { it.copy(error = null) }
 
 	/**
-	 * Cancels any running or queued atlas packing / layout operation immediately and restores clean idle state.
+	 * Cancels any running or queued atlas packing / layout operation without clobbering ownership
+	 * of `canvasEditBusy` or newer jobs queued while an active job unwinds.
 	 */
 	fun cancelTextureOperation() {
-		activeTextureJob?.cancel(CancellationException("Texture operation cancelled by user"))
-		activeTextureJob = null
-		while (textureJobs.tryReceive().isSuccess) {
-			texturesQueued.decrementAndGet().coerceAtLeast(0)
+		val cancelMark: Long
+		val jobToCancel: Job?
+		val hasRunningJob: Boolean
+		val remaining: Boolean
+		synchronized(queueLock) {
+			cancelMark = textureTokens.get()
+			if (cancelMark > cancelledThroughToken) cancelledThroughToken = cancelMark
+			jobToCancel = activeTextureJob
+			while (true) {
+				val drained = textureJobs.tryReceive().getOrNull() ?: break
+				pendingTokens.remove(drained.token)
+			}
+			hasRunningJob = jobToCancel != null && activeToken != 0L
+			remaining = pendingTokens.isNotEmpty()
 		}
-		texturesQueued.set(0)
+		jobToCancel?.cancel(CancellationException("Texture operation cancelled by user"))
 		vm.mutateState { s ->
+			val stillActive = hasRunningJob || remaining
 			s.copy(
-				canvasEditBusy = false,
 				statusText = tr("texture.atlas.cancelled"),
 				textureWorkspace = s.textureWorkspace.copy(
-					busy = false,
-					progress = null,
-					operationLabel = null,
-					pending = emptyMap(),
+					busy = stillActive,
+					progress = if (stillActive) s.textureWorkspace.progress else null,
+					operationLabel = if (stillActive) s.textureWorkspace.operationLabel else null,
+					externalAtlasTakenOver = false,
+					pending = s.textureWorkspace.pending.filterValues { tile -> tile.token > cancelMark },
 				),
 			)
 		}
@@ -576,7 +618,9 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 	private fun queueTextureJob(job: TextureJob, label: String? = null, shows: (Long) -> Map<String, PendingTile>) {
 		val token = textureTokens.incrementAndGet()
 		val tiles = shows(token)
-		texturesQueued.incrementAndGet()
+		synchronized(queueLock) {
+			pendingTokens.add(token)
+		}
 		val caption = label ?: if (job is TextureJob.Edits && job.edits.any { it is WorkspaceTextureEdit.Pack }) {
 			tr("texture.atlas.arranging")
 		} else {
@@ -599,11 +643,64 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 		}
 	}
 
+	private fun finishTextureTokenUi(
+		queued: QueuedTextureJob,
+		acquiredCanvasBusy: Boolean,
+		ownsActive: Boolean,
+		isTakeOver: Boolean,
+	) {
+		val hasMore = synchronized(queueLock) { pendingTokens.isNotEmpty() }
+		vm.mutateState { s ->
+			val filteredPending = s.textureWorkspace.pending.filterNot { (id, tile) ->
+				id in queued.tiles && tile.token == queued.token
+			}
+			val nextTexture = if (ownsActive || !hasMore) {
+				s.textureWorkspace.copy(
+					busy = hasMore,
+					progress = if (hasMore) 0.15f else null,
+					operationLabel = if (hasMore) s.textureWorkspace.operationLabel else null,
+					externalAtlasTakenOver = if (isTakeOver) false else s.textureWorkspace.externalAtlasTakenOver,
+					pending = filteredPending,
+				)
+			} else {
+				s.textureWorkspace.copy(
+					externalAtlasTakenOver = if (isTakeOver) false else s.textureWorkspace.externalAtlasTakenOver,
+					pending = filteredPending,
+				)
+			}
+			s.copy(
+				canvasEditBusy = if (acquiredCanvasBusy) false else s.canvasEditBusy,
+				textureWorkspace = nextTexture,
+			)
+		}
+	}
+
 	private suspend fun runTextureJob(queued: QueuedTextureJob) {
 		val packing = queued.job is TextureJob.Edits && queued.job.edits.any { it is WorkspaceTextureEdit.Pack }
+		val isTakeOver = queued.job is TextureJob.Edits && queued.job.edits.any { it is WorkspaceTextureEdit.TakeOver }
+		val alreadyCancelled = synchronized(queueLock) {
+			if (queued.token <= cancelledThroughToken) {
+				pendingTokens.remove(queued.token)
+				true
+			} else {
+				activeToken = queued.token
+				false
+			}
+		}
+		if (alreadyCancelled) {
+			finishTextureTokenUi(queued, acquiredCanvasBusy = false, ownsActive = false, isTakeOver = isTakeOver)
+			return
+		}
+		val acquiredCanvasBusy = AtomicBoolean(false)
 		val job = vm.scope.launch {
 			try {
-				vm._state.first { !it.workspaceEditBusy && !it.editorDraftBusy && !it.canvasEditBusy }
+				while (true) {
+					ensureActive()
+					val cur = vm._state.value
+					if (!cur.workspaceEditBusy && !cur.editorDraftBusy && !cur.canvasEditBusy) break
+					vm._state.first { !it.workspaceEditBusy && !it.editorDraftBusy && !it.canvasEditBusy }
+				}
+				ensureActive()
 				vm.mutateState {
 					it.copy(
 						canvasEditBusy = true,
@@ -611,6 +708,7 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 						textureWorkspace = it.textureWorkspace.copy(progress = 0.25f),
 					)
 				}
+				acquiredCanvasBusy.set(true)
 				val backend = requireNotNull(vm.workspaceBackend) { "Project workspace unavailable" }
 				when (val payload = queued.job) {
 					is TextureJob.Edits -> {
@@ -646,29 +744,31 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 				vm.mutateState { state ->
 					state.copy(
 						statusText = if (packing) message else state.statusText,
-						textureWorkspace = state.textureWorkspace.copy(error = message),
-					)
-				}
-			} finally {
-				val left = texturesQueued.decrementAndGet().coerceAtLeast(0)
-				vm.mutateState { s ->
-					s.copy(
-						canvasEditBusy = false,
-						textureWorkspace = s.textureWorkspace.copy(
-							busy = left > 0,
-							progress = if (left > 0) 0.15f else null,
-							operationLabel = if (left > 0) s.textureWorkspace.operationLabel else null,
-							pending = s.textureWorkspace.pending.filterNot { (id, tile) -> id in queued.tiles && tile.token == queued.token },
+						textureWorkspace = state.textureWorkspace.copy(
+							error = message,
+							externalAtlasTakenOver = if (isTakeOver) false else state.textureWorkspace.externalAtlasTakenOver,
 						),
 					)
 				}
 			}
 		}
-		activeTextureJob = job
+		synchronized(queueLock) {
+			activeTextureJob = job
+			if (queued.token <= cancelledThroughToken) {
+				job.cancel(CancellationException("Texture operation cancelled by user"))
+			}
+		}
 		try {
 			job.join()
 		} finally {
-			if (activeTextureJob === job) activeTextureJob = null
+			val ownsActive: Boolean
+			synchronized(queueLock) {
+				if (activeTextureJob === job) activeTextureJob = null
+				pendingTokens.remove(queued.token)
+				ownsActive = activeToken == queued.token
+				if (ownsActive) activeToken = 0L
+			}
+			finishTextureTokenUi(queued, acquiredCanvasBusy.get(), ownsActive, isTakeOver)
 		}
 	}
 

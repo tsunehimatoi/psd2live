@@ -1047,6 +1047,10 @@ private fun buildHierarchyFlatData(
 	)
 }
 
+@Composable
+internal fun rememberHierarchyScrollController(state: PSD2LiveState): HierarchyScrollController =
+	remember(state.projectId, state.projectOpenGeneration) { HierarchyScrollController() }
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun HierarchyTreeList(
@@ -1217,7 +1221,7 @@ private fun HierarchyTreeList(
 		}
 	}
 
-	val scrollController = remember(model) { HierarchyScrollController() }
+	val scrollController = rememberHierarchyScrollController(state)
 	val rowHeightPxForReveal = with(density) { TREE_ROW_HEIGHT_DP.dp.toPx() }
 	val topPadPxForReveal = with(density) { 2.dp.toPx() }
 

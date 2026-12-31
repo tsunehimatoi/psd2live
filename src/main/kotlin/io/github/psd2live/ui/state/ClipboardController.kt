@@ -104,7 +104,8 @@ internal class ClipboardController(private val vm: PSD2LiveViewModel) {
 	}
 
 	fun hasObjectClipboard(): Boolean =
-		objectClipboard.isNotEmpty() || assetClipboardIds.isNotEmpty() || CrossProjectClipboard.shared.latestObjectMeta() != null
+		objectClipboard.isNotEmpty() || assetClipboardIds.isNotEmpty() || pendingClipboardWrite?.isActive == true ||
+			CrossProjectClipboard.shared.latestObjectMeta() != null
 
 	fun copyObjects(targets: List<String> = selectedObjectTargets()): Boolean {
 		if (targets.isEmpty()) {
@@ -139,9 +140,10 @@ internal class ClipboardController(private val vm: PSD2LiveViewModel) {
 			}
 		}
 		if (targets.isEmpty()) return false
+		if (!copyObjects(targets)) return false
 		assetClipboardIds = targets.map { it.substringAfter(':') }
 		assetClipboardCut = false
-		return copyObjects(targets)
+		return true
 	}
 
 	/** Cuts asset/folder IDs in the Materials panel via UnifiedClipboardEngine + CrossProjectClipboard. */
@@ -236,7 +238,9 @@ internal class ClipboardController(private val vm: PSD2LiveViewModel) {
 		}
 		val prevWrite = pendingClipboardWrite
 		val summary = tr("objectOps.cutDone", unique.size)
-		vm.scope.launch {
+		assetClipboardIds = emptyList()
+		assetClipboardCut = false
+		pendingClipboardWrite = vm.scope.launch {
 			try {
 				prevWrite?.join()
 				workspace.cutProjectObjectsToClipboard(unique, summary, MutationAuthor.USER, null)

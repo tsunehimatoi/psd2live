@@ -2037,6 +2037,10 @@ internal class CanvasEditor(
      */
     private fun retirePaintSession(end: (PaintSession) -> Unit) {
         val session = paintSession ?: return
+        retirePaintSession(session, end)
+    }
+
+    private fun retirePaintSession(session: PaintSession, end: (PaintSession) -> Unit) {
         val work = paintSessionWork
         paintSessionWork = kotlinx.coroutines.SupervisorJob(paintWork.coroutineContext[kotlinx.coroutines.Job])
         paintJob = null
@@ -3435,7 +3439,6 @@ internal class CanvasEditor(
         val layerId = session.layerId
         val isMaterial = session.paintsMaterial
         val summary = tr("editor.paint.commitSummary", session.layerName)
-        retirePaintSession { it.beginCommit() }
         paintSession = null
         dropPaintTransformState()
         isPainting = false
@@ -3443,9 +3446,21 @@ internal class CanvasEditor(
         paintStrokeCurrent = null
         paintLastEnd = null
         paintSelectDraft = emptyList(); paintQuickStroke = mutableListOf()
-        viewModel.savePaintSession(session, rebuild, false, summary) {
-            if (!isMaterial) viewModel.detectPaintOverflowAsync(layerId)
-            onCommitted?.invoke()
+        retirePaintSession(session) { retired ->
+            retired.beginCommit()
+            viewModel.paint.savePaintSession(
+                session = retired,
+                rebuildMesh = rebuild,
+                preserveSourceRaster = false,
+                summary = summary,
+                onCommitted = {
+                    if (!isMaterial) viewModel.detectPaintOverflowAsync(layerId)
+                    onCommitted?.invoke()
+                },
+                onFailed = {
+                    if (paintSession == null) paintSession = retired
+                },
+            )
         }
     }
 

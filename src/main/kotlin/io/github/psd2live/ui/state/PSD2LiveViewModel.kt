@@ -1854,7 +1854,7 @@ class PSD2LiveViewModel : AutoCloseable {
         projectLifecycle.close()
         modifiers.close()
         materials.close()
-        atlasWorkspace.clearCache()
+        atlasWorkspace.resetOnProjectSwitch()
         io.github.psd2live.ui.views.MaterialThumbnails.clear()
         io.github.psd2live.ui.views.texture.AtlasPageThumbnails.clear()
         liveHoverChannel.clear()
@@ -1879,6 +1879,7 @@ class PSD2LiveViewModel : AutoCloseable {
             projectHistorySizeBytes = 0L,
             projectStorageLedger = null,
             projectOpenGeneration = nextGeneration,
+            textureWorkspace = state.textureWorkspace.resetForProject(),
             recentFiles = AppSettings.recentFiles(),
         ))
         mirrorInstalled(document)
@@ -1961,10 +1962,12 @@ class PSD2LiveViewModel : AutoCloseable {
             canvasGuides = if (replacing) current.canvasGuides else emptyList(),
             timelineAids = if (replacing) current.timelineAids else io.github.psd2live.project.TimelineAids(),
             projectDirty = true, projectEditVersion = current.projectEditVersion + 1,
+            textureWorkspace = current.textureWorkspace.resetForProject(),
             showProjectLocationDialog = false, statusText = status, errorMessage = null,
         )
         if (replacing) {
             previewRebuildJob?.cancel()
+            atlasWorkspace.resetOnProjectSwitch()
             resetCanvasPaintSessions()
             replaceState(next)
             mirrorInstalled(document)

@@ -49,7 +49,7 @@ data class TextureWorkspaceState(
 	val showPageStrip: Boolean = true,
 	/** When enabled, dropping a tile over an unlocked neighbor nudges colliding neighbors aside instead of refusing. */
 	val localAvoidance: Boolean = false,
-	/** True when an imported external atlas has been explicitly left read-only until the user takes over layout. */
+	/** Optimistic flag while a TakeOver command is in-flight; authoritative layout mode is [PSD2LiveState.atlas]. */
 	val externalAtlasTakenOver: Boolean = false,
 	/** Texture commands are queued or running; gestures go on and queue theirs behind them. */
 	val busy: Boolean = false,
@@ -64,6 +64,19 @@ data class TextureWorkspaceState(
 ) {
 	/** The tiles as the atlas shows them over the committed ones (optimistic pending edits only — zero secondary session). */
 	val shown: Map<String, PendingTile> get() = pending
+
+	/** Resets project-scoped atlas session state on project switch, open, or source import while keeping view toggles. */
+	fun resetForProject(): TextureWorkspaceState = copy(
+		selectedPage = 0,
+		densityPreview = emptyMap(),
+		pending = emptyMap(),
+		externalAtlasTakenOver = false,
+		busy = false,
+		progress = null,
+		operationLabel = null,
+		error = null,
+		revision = 0,
+	)
 }
 
 /**
@@ -295,6 +308,6 @@ internal fun isFoldedAtlasTile(snapshot: TextureSnapshot, tile: WorkspaceAtlasTi
 
 /** Whether the current project uses an unmodified imported external atlas (CMO3) not yet taken over by layout management. */
 internal fun PSD2LiveState.isExternalAtlasReadOnly(): Boolean =
-	!textureWorkspace.externalAtlasTakenOver &&
+	!(textureWorkspace.externalAtlasTakenOver && textureWorkspace.busy) &&
 		atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL &&
 		atlas.overrides.isEmpty()

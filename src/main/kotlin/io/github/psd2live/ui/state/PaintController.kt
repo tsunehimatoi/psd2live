@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -61,6 +62,8 @@ internal class PaintController(private val vm: PSD2LiveViewModel) {
 	internal var presetsApplying = false
 	internal val importPresetContinuation = ImportPresetContinuation()
 	private var overflowDetectJob: Job? = null
+	private var paintCommitTail: Job? = null
+	private val pendingCommitSessions = HashSet<PaintSession>()
 
 	var pendingMeshSplit by mutableStateOf<PSD2LiveViewModel.MeshSplitOffer?>(null)
 		private set
@@ -247,23 +250,56 @@ internal class PaintController(private val vm: PSD2LiveViewModel) {
 		preserveSourceRaster: Boolean,
 		summary: String,
 		onCommitted: () -> Unit,
+		onFailed: () -> Unit = {},
 	) {
-		if (vm._state.value.workspaceEditBusy || vm._state.value.editorDraftBusy) {
-			vm.setErrorMessage("An editor operation is still being applied")
-			return
-		}
-		val backend = vm.workspaceBackend ?: run {
+		if (vm.workspaceBackend == null) {
+			session.retryCommit()
 			vm.setErrorMessage("Project workspace unavailable")
+			onFailed()
 			return
 		}
-		val state = if (session.paintsMaterial) backend.snapshot().state else session.workspaceState
-		if (state == null) {
-			vm.setErrorMessage("Project workspace state unavailable")
+		if (!synchronized(pendingCommitSessions) { pendingCommitSessions.add(session) }) {
 			return
 		}
-		vm.mutateState { it.copy(canvasEditBusy = true) }
-		vm.scope.launch {
+		val generation = vm._state.value.projectOpenGeneration
+		val prev = paintCommitTail
+		val job = vm.scope.launch {
+			var acquiredBusy = false
 			try {
+				prev?.join()
+				while (true) {
+					val cur = vm._state.value
+					if (cur.projectOpenGeneration != generation) {
+						session.retryCommit()
+						return@launch
+					}
+					if (!cur.workspaceEditBusy && !cur.editorDraftBusy && !cur.canvasEditBusy) {
+						break
+					}
+					vm._state.first {
+						it.projectOpenGeneration != generation ||
+							(!it.workspaceEditBusy && !it.editorDraftBusy && !it.canvasEditBusy)
+					}
+				}
+				val backend = vm.workspaceBackend ?: run {
+					session.retryCommit()
+					vm.setErrorMessage("Project workspace unavailable")
+					onFailed()
+					return@launch
+				}
+				val snapshot = backend.snapshot()
+				if (!snapshot.loaded || snapshot.projectId != session.projectId) {
+					session.retryCommit()
+					return@launch
+				}
+				val state = snapshot.state ?: run {
+					session.retryCommit()
+					vm.setErrorMessage("Project workspace state unavailable")
+					onFailed()
+					return@launch
+				}
+				vm.mutateState { it.copy(canvasEditBusy = true) }
+				acquiredBusy = true
 				withContext(Dispatchers.Default + WorkspaceExecution(session.projectId, state, MutationAuthor.USER)) {
 					val ctx = currentCoroutineContext()
 					if (session.paintsMaterial) {
@@ -295,10 +331,15 @@ internal class PaintController(private val vm: PSD2LiveViewModel) {
 				session.retryCommit()
 				if (failure is CancellationException) throw failure
 				vm.setErrorMessage(failure.message ?: "Could not save paint changes")
+				onFailed()
 			} finally {
-				vm.mutateState { it.copy(canvasEditBusy = false) }
+				synchronized(pendingCommitSessions) { pendingCommitSessions.remove(session) }
+				if (acquiredBusy) {
+					vm.mutateState { it.copy(canvasEditBusy = false) }
+				}
 			}
 		}
+		paintCommitTail = job
 	}
 
 	fun savePaintRaster(
@@ -307,11 +348,7 @@ internal class PaintController(private val vm: PSD2LiveViewModel) {
 		summary: String,
 		onCommitted: () -> Unit,
 	) {
-		if (vm._state.value.workspaceEditBusy || vm._state.value.editorDraftBusy) {
-			vm.setErrorMessage("An editor operation is still being applied")
-			return
-		}
-		val workspace = vm.workspaceBackend ?: run {
+		if (vm.workspaceBackend == null) {
 			vm.setErrorMessage("Project workspace unavailable")
 			return
 		}
@@ -319,9 +356,27 @@ internal class PaintController(private val vm: PSD2LiveViewModel) {
 			vm.setErrorMessage("Paint session has no captured workspace state")
 			return
 		}
-		vm.mutateState { it.copy(canvasEditBusy = true) }
-		vm.scope.launch {
+		val generation = vm._state.value.projectOpenGeneration
+		val prev = paintCommitTail
+		val job = vm.scope.launch {
+			var acquiredBusy = false
 			try {
+				prev?.join()
+				while (true) {
+					val cur = vm._state.value
+					if (cur.projectOpenGeneration != generation) return@launch
+					if (!cur.workspaceEditBusy && !cur.editorDraftBusy && !cur.canvasEditBusy) break
+					vm._state.first {
+						it.projectOpenGeneration != generation ||
+							(!it.workspaceEditBusy && !it.editorDraftBusy && !it.canvasEditBusy)
+					}
+				}
+				val workspace = vm.workspaceBackend ?: run {
+					vm.setErrorMessage("Project workspace unavailable")
+					return@launch
+				}
+				vm.mutateState { it.copy(canvasEditBusy = true) }
+				acquiredBusy = true
 				withContext(Dispatchers.Default + WorkspaceExecution(captured.projectId, captured.state, MutationAuthor.USER)) {
 					workspace.commitPaintRaster(captured.state, request)
 				}
@@ -331,9 +386,12 @@ internal class PaintController(private val vm: PSD2LiveViewModel) {
 				if (failure is CancellationException) throw failure
 				vm.setErrorMessage(failure.message ?: "Could not save paint changes")
 			} finally {
-				vm.mutateState { it.copy(canvasEditBusy = false) }
+				if (acquiredBusy) {
+					vm.mutateState { it.copy(canvasEditBusy = false) }
+				}
 			}
 		}
+		paintCommitTail = job
 	}
 
 	// ---- Contour Fill / Stroke Dialog ----
