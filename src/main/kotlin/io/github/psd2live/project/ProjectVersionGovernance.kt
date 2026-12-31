@@ -91,6 +91,29 @@ internal object ProjectSchemaRegistry {
 		RIG_CLIPS to 1,
 		RIG_SIMULATIONS to 1,
 	)
+
+	/**
+	 * Subtree schemas produced by pre-refactor v3 writers that were retired when the format moved
+	 * to Single Source of Truth `(AssetPool, SceneState, AtlasState)`.
+	 *
+	 * Archives declaring these keys at version `<= max` require explicit offline legacy conversion
+	 * ([LegacyProjectConversionRequiredException]), never an "upgrade PSD2Live" error.
+	 */
+	val RETIRED_V3_SCHEMAS: Map<String, Int> = mapOf(
+		"materials" to 1,
+		"rig.importedCmo3" to 1,
+		"rig.meshSeeds" to 1,
+		"rig.warps" to 1,
+		"rig.keyforms" to 1,
+		"rig.journal" to 1,
+		"rig.overrides" to 1,
+	)
+
+	fun retiredLegacySchemasIn(schemaRegistry: Map<String, Int>): Map<String, Int> =
+		schemaRegistry.filter { (subtree, version) ->
+			val retiredMax = RETIRED_V3_SCHEMAS[subtree]
+			retiredMax != null && version in 1..retiredMax
+		}
 }
 
 internal class UnsupportedProjectFormatException(
@@ -176,6 +199,9 @@ internal object ProjectVersionGovernance {
 		manifest: ProjectManifestV3,
 		supportedCapabilities: Set<String> = ProjectCapabilities.SUPPORTED_REQUIRED,
 		maxSchemas: Map<String, Int> = ProjectSchemaRegistry.MAX_SUPPORTED,
+		retiredLegacySchemas: Map<String, Int> = ProjectSchemaRegistry.RETIRED_V3_SCHEMAS,
+		allowRetiredLegacySchemas: Boolean = false,
+		archivePath: Path? = null,
 	) {
 		if (manifest.format != ProjectManifestV3.FORMAT_NAME) {
 			throw UnsupportedProjectFormatException("Unsupported project format: ${manifest.format}")
@@ -198,10 +224,20 @@ internal object ProjectVersionGovernance {
 			)
 		}
 		val unsupportedSchemas = LinkedHashMap<String, Int>()
+		val foundRetiredLegacy = LinkedHashMap<String, Int>()
 		for ((subtree, version) in manifest.schemaRegistry) {
 			val max = maxSchemas[subtree]
-			if (version <= 0 || max == null || version > max) {
-				unsupportedSchemas[subtree] = version
+			if (max != null) {
+				if (version <= 0 || version > max) {
+					unsupportedSchemas[subtree] = version
+				}
+			} else {
+				val retiredMax = retiredLegacySchemas[subtree]
+				if (retiredMax != null && version in 1..retiredMax) {
+					foundRetiredLegacy[subtree] = version
+				} else {
+					unsupportedSchemas[subtree] = version
+				}
 			}
 		}
 		if (unsupportedSchemas.isNotEmpty()) {
@@ -209,6 +245,13 @@ internal object ProjectVersionGovernance {
 				"Project requires newer subtree schemas: ${unsupportedSchemas.entries.joinToString { "${it.key}=v${it.value}" }}. Please upgrade PSD2Live.",
 				containerVersion = manifest.containerVersion,
 				unsupportedSchemas = unsupportedSchemas,
+			)
+		}
+		if (!allowRetiredLegacySchemas && foundRetiredLegacy.isNotEmpty()) {
+			throw LegacyProjectConversionRequiredException(
+				archivePath = archivePath,
+				containerVersion = manifest.containerVersion,
+				reasons = listOf("legacy_v3_schemas:${foundRetiredLegacy.keys.sorted().joinToString(",")}"),
 			)
 		}
 		// optionalCapabilities are intentionally ignored when unknown (forward compatibility).
@@ -223,7 +266,11 @@ internal data class DetectedProjectFormat(
 	val writerAppVersion: String?,
 	val requiredCapabilities: Set<String>,
 	val optionalCapabilities: Set<String>,
-)
+	val schemaRegistry: Map<String, Int> = emptyMap(),
+) {
+	val hasRetiredLegacySchemas: Boolean
+		get() = ProjectSchemaRegistry.retiredLegacySchemasIn(schemaRegistry).isNotEmpty()
+}
 
 internal object ProjectFormatDetector {
 	private val json = Json { ignoreUnknownKeys = true }
@@ -240,6 +287,10 @@ internal object ProjectFormatDetector {
 			val version = manifest["containerVersion"]?.jsonPrimitive?.intOrNull
 				?: manifest["version"]?.jsonPrimitive?.intOrNull
 				?: return null
+			val schemas = (manifest["schemaRegistry"] as? JsonObject)
+				?.mapNotNull { (k, v) -> v.jsonPrimitive.intOrNull?.let { k to it } }
+				?.toMap()
+				.orEmpty()
 			DetectedProjectFormat(
 				containerVersion = version,
 				projectId = manifest["projectId"]?.jsonPrimitive?.contentOrNull,
@@ -250,6 +301,7 @@ internal object ProjectFormatDetector {
 					?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet().orEmpty(),
 				optionalCapabilities = manifest["optionalCapabilities"]?.jsonArray
 					?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet().orEmpty(),
+				schemaRegistry = schemas,
 			)
 		}
 	}.getOrNull()

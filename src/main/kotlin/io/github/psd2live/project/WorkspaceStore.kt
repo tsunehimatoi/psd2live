@@ -1468,21 +1468,21 @@ internal class WorkspaceStore(
 		internal const val BAKE_REF = "\$bake"
 		/** Replacing a file retries for about half a second in all before the refusal is reported. */
 		private const val REPLACE_ATTEMPTS = 10
-		private val CLEAN_SNAPSHOT_KEYS = setOf(
+		internal val CLEAN_SNAPSHOT_KEYS = setOf(
 			"version", "settings", "canvasWidth", "canvasHeight", "groups", "layers",
 			"layerVisibility", "layerOverrides", "parentOverrides", "meshOverrides",
 			WorkspaceLayoutCodec.LAYOUT, AssetPoolCodec.ASSETS,
 			io.github.psd2live.document.scene.SceneStateCodec.SCENE,
 			AtlasStateCodec.ATLAS, "rigEdits",
 		)
-		private val CLEAN_RIG_KEYS = setOf(
+		internal val CLEAN_RIG_KEYS = setOf(
 			"skeleton", "physics", "physicsDisabled", "physicsOrder", "physicsFps",
 			"swings", "motions", "motionSources", "motionPresets", "simulations",
 			"interiorEffects", "hitAreas", "expressions", "pose", "modifierStack",
 			"touchPolicies", "meshColliders", "colliders", "dynamicSurfaces", "logicGraph", "landmarks",
 			"generatorOverrides",
 		)
-		private val CLEAN_LAYOUT_KEYS = setOf(
+		internal val CLEAN_LAYOUT_KEYS = setOf(
 			"layerTags", "generation", "reference", "references", "referenceLayerIds",
 			"referencePins", "drawingKit", "drawings", "hdCandidates", "hdReports", "hdDiagnostics",
 		)

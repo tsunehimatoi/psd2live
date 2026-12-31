@@ -3,9 +3,12 @@ package io.github.psd2live.migration.legacy
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.project.ByteShuffleFloatCodec
+import io.github.psd2live.project.EmbeddedPluginDescriptor
+import io.github.psd2live.project.MerkleTreeV3
 import io.github.psd2live.project.PackObjectType
 import io.github.psd2live.project.ProjectArchive
 import io.github.psd2live.project.ProjectFormatV3
+import io.github.psd2live.project.ProjectThumbnail
 import io.github.psd2live.project.V3ArchiveSession
 import io.github.psd2live.project.V3ObjectStore
 import io.github.psd2live.project.WorkspaceRevisions
@@ -38,6 +41,8 @@ internal class LegacyArchiveReader private constructor(
 	val projectId: String,
 	val headSnapshot: JsonObject,
 	val presentation: JsonObject,
+	val manifestSchemas: Map<String, Int>,
+	val legacySubtreeNames: Set<String>,
 	private val zip: ZipFile,
 	private val v3Session: V3ArchiveSession?,
 ) : AutoCloseable {
@@ -52,6 +57,29 @@ internal class LegacyArchiveReader private constructor(
 		val entry = zip.getEntry(name) ?: return null
 		return name to zip.getInputStream(entry).use { it.readBytes() }
 	}
+
+	fun readEntryBytes(entryName: String): ByteArray? {
+		if (v3Session != null) return v3Session.readStoredOrEntryBytes(entryName)
+		val entry = zip.getEntry(entryName) ?: return null
+		return zip.getInputStream(entry).use { it.readBytes() }
+	}
+
+	fun listEntriesWithPrefix(prefix: String): List<String> {
+		if (v3Session != null) return v3Session.listEntriesWithPrefix(prefix)
+		val out = ArrayList<String>()
+		for (entry in zip.entries()) {
+			if (!entry.isDirectory && entry.name.startsWith(prefix)) out.add(entry.name)
+		}
+		return out
+	}
+
+	fun readThumbnail(): ByteArray? = readEntryBytes(ProjectThumbnail.ENTRY)
+
+	fun listEmbeddedPlugins(): List<EmbeddedPluginDescriptor> =
+		v3Session?.listEmbeddedPlugins().orEmpty()
+
+	fun openEmbeddedPluginBytes(sha256: String): ByteArray? =
+		v3Session?.openEmbeddedPluginBytes(sha256)
 
 	fun loadRaster(hash: String, width: Int, height: Int): ByteArray {
 		val key = WorkspaceRevisions.sha256(hash.encodeToByteArray())
@@ -107,18 +135,33 @@ internal class LegacyArchiveReader private constructor(
 
 				return when {
 					version >= ProjectFormatV3.VERSION -> {
-						val session = V3ArchiveSession.open(archivePath)
+						val session = V3ArchiveSession.open(
+							path = archivePath,
+							preopenedZip = null,
+							preopenedManifestJson = null,
+							recover = true,
+							allowRetiredLegacySchemas = true,
+						)
 						val headTree = requireNotNull(session.treeHashForNodeId(session.refs.headNodeId)) { "Missing v3 HEAD tree" }
-						val rawHead = readRawV3Snapshot(headTree, session.objectStore)
-						LegacyArchiveReader(version, projectId, rawHead, presentation, zip, session)
+						val (rawHead, legacySubtrees) = readRawV3SnapshotWithSubtrees(headTree, session.objectStore)
+						LegacyArchiveReader(
+							containerVersion = version,
+							projectId = projectId,
+							headSnapshot = rawHead,
+							presentation = presentation,
+							manifestSchemas = session.manifest.schemaRegistry,
+							legacySubtreeNames = legacySubtrees,
+							zip = zip,
+							v3Session = session,
+						)
 					}
 					version == 2 -> {
 						val rawHead = readV2HeadSnapshot(zip)
-						LegacyArchiveReader(version, projectId, rawHead, presentation, zip, null)
+						LegacyArchiveReader(version, projectId, rawHead, presentation, emptyMap(), emptySet(), zip, null)
 					}
 					version == 1 -> {
 						val rawHead = readV1HeadSnapshot(zip, projectId)
-						LegacyArchiveReader(version, projectId, rawHead, presentation, zip, null)
+						LegacyArchiveReader(version, projectId, rawHead, presentation, emptyMap(), emptySet(), zip, null)
 					}
 					else -> error("Unsupported legacy archive version: $version")
 				}
@@ -245,8 +288,14 @@ internal class LegacyArchiveReader private constructor(
 			return JsonObject(snapshot)
 		}
 
+		private val cleanRootTreeKeys = setOf("document", "settings", "source", "layout", "assets", "scene", "atlas", "layers", "rig")
+		private val cleanRigTreeKeys = setOf("core", "modifierStack", "landmarks", "physics", "swings", "interiorEffects", "hitAreas", "clips", "simulations", "extensions")
+
 		/** Reads ANY v3 root tree including pre-refactor legacy subtrees (`materials`, `generation-source`, `rig/journal`, `rig/importedCmo3`, etc.). */
-		fun readRawV3Snapshot(rootTreeHash: String, store: V3ObjectStore): JsonObject {
+		fun readRawV3Snapshot(rootTreeHash: String, store: V3ObjectStore): JsonObject =
+			readRawV3SnapshotWithSubtrees(rootTreeHash, store).first
+
+		fun readRawV3SnapshotWithSubtrees(rootTreeHash: String, store: V3ObjectStore): Pair<JsonObject, Set<String>> {
 			fun readElem(hash: String): JsonElement {
 				val obj = requireNotNull(store.get(hash)) { "Missing v3 object: $hash" }
 				return ByteShuffleFloatCodec.decodeJson(obj.encoding, obj.bytes)
@@ -254,6 +303,8 @@ internal class LegacyArchiveReader private constructor(
 			fun readObj(hash: String): JsonObject = readElem(hash).jsonObject
 			val rootTree = readObj(rootTreeHash)
 			val rootEntries = rootTree.getValue("entries").jsonObject.mapValues { it.value.jsonPrimitive.content }
+			val legacySubtrees = LinkedHashSet<String>()
+			for (k in rootEntries.keys - cleanRootTreeKeys) legacySubtrees += k
 			val snapshot = LinkedHashMap<String, JsonElement>()
 			val flatSubtrees = listOf(
 				"document", "settings", "source", "generation-source", "mesh-source", "placement-source",
@@ -283,6 +334,7 @@ internal class LegacyArchiveReader private constructor(
 			rootEntries["rig"]?.let { rigHash ->
 				val rigTree = readObj(rigHash)
 				val rigEntries = rigTree.getValue("entries").jsonObject.mapValues { it.value.jsonPrimitive.content }
+				for (k in rigEntries.keys - cleanRigTreeKeys) legacySubtrees += "rig/$k"
 				val rig = LinkedHashMap<String, JsonElement>()
 				rigEntries["core"]?.let { rig.putAll(readObj(it)) }
 				rigEntries["importedCmo3"]?.let { rig["importedCmo3"] = readElem(it) }
@@ -325,9 +377,14 @@ internal class LegacyArchiveReader private constructor(
 					}
 				}
 				val authored = rigEntries["journal"]?.let { jh ->
-					val jt = readObj(jh)
-					val chunks = jt.getValue("chunks").jsonArray.map { it.jsonPrimitive.content }
-					chunks.flatMap { ch -> readElem(ch).jsonArray }
+					when (val je = readElem(jh)) {
+						is JsonArray -> je.toList()
+						is JsonObject -> {
+							val chunks = je.getValue("chunks").jsonArray.map { it.jsonPrimitive.content }
+							chunks.flatMap { ch -> readElem(ch).jsonArray }
+						}
+						else -> emptyList()
+					}
 				}
 				val generated = rigEntries["overrides"]?.let { oh ->
 					readObj(oh).getValue("entries").jsonArray.map { it.jsonObject }
@@ -343,7 +400,7 @@ internal class LegacyArchiveReader private constructor(
 				rigEntries["extensions"]?.let { rig.putAll(readObj(it)) }
 				snapshot["rigEdits"] = JsonObject(rig)
 			}
-			return JsonObject(snapshot)
+			return JsonObject(snapshot) to legacySubtrees
 		}
 	}
 }

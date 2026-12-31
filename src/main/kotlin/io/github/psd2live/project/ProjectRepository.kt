@@ -42,8 +42,9 @@ internal class ProjectRepository(
 		path: Path,
 		progress: ProjectProgress = ProjectProgress.NONE,
 		refs: ProjectRefsState? = null,
+		pluginPackageResolverOverride: PluginPackageResolver? = null,
 		onCommitted: () -> Unit = {},
-	): String = saveV3(capture, path, progress, refs, onCommitted)
+	): String = saveV3(capture, path, progress, refs, onCommitted, pluginPackageResolverOverride = pluginPackageResolverOverride)
 
 	/**
 	 * Saves a shallow v3 copy containing only [keepNodeIds] (always including HEAD).
@@ -123,6 +124,7 @@ internal class ProjectRepository(
 		refs: ProjectRefsState?,
 		onCommitted: () -> Unit,
 		forceFreshPack: Boolean = false,
+		pluginPackageResolverOverride: PluginPackageResolver? = null,
 	): String {
 		val caller = kotlinx.coroutines.currentCoroutineContext()
 		var staging: Path? = null
@@ -499,10 +501,11 @@ internal class ProjectRepository(
 
 					// Project-bundled lightweight plugins (`plugins/index.json` + deduplicated `plugins/<sha256>.p2lplugin`)
 					val sourceSession = capture.store.v3Session?.takeIf { !it.isClosed && it.manifest.projectId == capture.projectId }
+					val effectivePluginResolver = pluginPackageResolverOverride ?: pluginPackageResolver
 					if (pluginRefs.isNotEmpty()) {
 						val descriptorsByKey = LinkedHashMap<Triple<String, String, String>, EmbeddedPluginDescriptor>()
 						for (ref in pluginRefs) {
-							val resolved = pluginPackageResolver.resolve(ref)
+							val resolved = effectivePluginResolver.resolve(ref)
 							if (resolved != null) {
 								val normalizedSha = resolved.sha256.lowercase()
 								val eligible = ProjectEmbeddedPlugins.shouldEmbedBlob(
@@ -726,18 +729,6 @@ internal class ProjectRepository(
 			containerVersion = legacyVersion,
 			reasons = listOf("container_v$legacyVersion"),
 		)
-	}
-
-	/** Read-only raw HEAD snapshot JSON inspection for v3 archives (used by explicit legacy inspection). */
-	internal fun readRawV3HeadSnapshot(path: Path): JsonObject? {
-		val normalized = path.toAbsolutePath().normalize()
-		if (!Files.isRegularFile(normalized)) return null
-		return runCatching {
-			V3ArchiveSession.open(normalized).use { v3 ->
-				val headTree = v3.treeHashForNodeId(v3.refs.headNodeId) ?: return@use null
-				v3.readSnapshotByTreeHash(headTree)
-			}
-		}.getOrNull()
 	}
 
 	private suspend fun openV3(

@@ -201,7 +201,14 @@ class SingleStateArchitectureContractTest {
 			val relative = rel(file)
 			val pkg = relative.substringBefore('/')
 			for ((label, pattern) in bannedActivePatterns) {
-				if (pattern.containsMatchIn(text)) {
+				val subject = if (relative == "project/ProjectVersionGovernance.kt" && label == "black-box Base64 importedCmo3 field") {
+					// Manifest schema governance must recognize the retired v3 schema key literal to route old
+					// archives to explicit conversion rather than reporting a false "Please upgrade PSD2Live" error.
+					text.replace("\"rig.importedCmo3\"", "")
+				} else {
+					text
+				}
+				if (pattern.containsMatchIn(subject)) {
 					offenders += "$relative -> $label"
 				}
 			}

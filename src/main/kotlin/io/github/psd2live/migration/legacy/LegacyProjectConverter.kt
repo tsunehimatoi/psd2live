@@ -2,6 +2,7 @@ package io.github.psd2live.migration.legacy
 
 import io.github.psd2live.algorithms.motion.MotionData
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
+import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.algorithms.swing.RigSwingEdit
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.core.MaterializedRigCodec
@@ -82,11 +83,17 @@ import io.github.psd2live.migration.ProjectMigrationPath
 import io.github.psd2live.project.AssetPoolCodec
 import io.github.psd2live.project.AtlasStateCodec
 import io.github.psd2live.project.MutationAuthor
+import io.github.psd2live.project.OwnedProjectSource
+import io.github.psd2live.project.PluginPackageResolver
 import io.github.psd2live.project.ProjectArchive
+import io.github.psd2live.project.ProjectEmbeddedPlugins
 import io.github.psd2live.project.ProjectFormatDetector
 import io.github.psd2live.project.ProjectFormatV3
+import io.github.psd2live.project.ProjectPluginEmbedPolicy
 import io.github.psd2live.project.ProjectRepository
 import io.github.psd2live.project.ProjectSaveCapture
+import io.github.psd2live.project.ProjectSchemaRegistry
+import io.github.psd2live.project.ResolvedPluginPackage
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceLayoutCodec
 import io.github.psd2live.project.WorkspaceRevisions
@@ -95,6 +102,7 @@ import io.github.psd2live.project.config
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
@@ -106,6 +114,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.util.Base64
 
 /** Diagnostic report explaining whether an archive requires explicit one-shot legacy conversion. */
 data class LegacyConversionReport(
@@ -148,7 +157,14 @@ internal object LegacyProjectConverter {
 		if (detected.containerVersion < ProjectFormatV3.VERSION) {
 			reasons += "container_v${detected.containerVersion}"
 		}
+		val retiredSchemas = ProjectSchemaRegistry.retiredLegacySchemasIn(detected.schemaRegistry)
+		if (retiredSchemas.isNotEmpty()) {
+			reasons += "legacy_v3_schemas:${retiredSchemas.keys.sorted().joinToString(",")}"
+		}
 		LegacyArchiveReader.open(normalized).use { reader ->
+			if (reader.legacySubtreeNames.isNotEmpty()) {
+				reasons += "legacy_merkle_subtree:${reader.legacySubtreeNames.sorted().joinToString(",")}"
+			}
 			reasons += inspectRawSnapshot(reader.headSnapshot)
 		}
 		return LegacyConversionReport(
@@ -167,26 +183,31 @@ internal object LegacyProjectConverter {
 		}
 		if ("generationSource" in raw) reasons += "legacy_generation_source"
 		if ("meshSource" in raw) reasons += "legacy_mesh_source"
-		if ((raw["deletedLayerIds"] as? JsonArray)?.isNotEmpty() == true) reasons += "soft_deleted_layer_ghosts"
-		if ((raw["textureOverrides"] as? JsonObject)?.isNotEmpty() == true) reasons += "legacy_texture_overrides"
+		if ("deletedLayerIds" in raw) reasons += "soft_deleted_layer_ghosts"
+		if ("textureOverrides" in raw) reasons += "legacy_texture_overrides"
+		val unknownRoot = raw.keys - WorkspaceStore.CLEAN_SNAPSHOT_KEYS - setOf(
+			"materials", "generationSource", "meshSource", "deletedLayerIds", "textureOverrides",
+		)
+		if (unknownRoot.isNotEmpty()) {
+			reasons += "legacy_root_keys:${unknownRoot.sorted().joinToString(",")}"
+		}
+		if (rawLayout != null) {
+			val unknownLayout = rawLayout.keys - WorkspaceStore.CLEAN_LAYOUT_KEYS - LegacyAssetSnapshotConverter.LEGACY_LAYER_MATERIALS
+			if (unknownLayout.isNotEmpty()) {
+				reasons += "legacy_layout_keys:${unknownLayout.sorted().joinToString(",")}"
+			}
+		}
 		val rawSettings = raw["settings"] as? JsonObject
 		if (rawSettings != null && LEGACY_ATLAS_ARRANGEMENT_KEY in rawSettings) reasons += "legacy_atlas_arrangement"
 		val rawRig = raw["rigEdits"] as? JsonObject
 		if (rawRig != null) {
-			if (rawRig["importedCmo3"]?.jsonPrimitive?.contentOrNull != null) reasons += "legacy_imported_cmo3"
-			if ((rawRig["authoringJournal"] as? JsonArray)?.isNotEmpty() == true) reasons += "legacy_authoring_journal"
-			if ((rawRig["meshSeeds"] as? JsonObject)?.isNotEmpty() == true) reasons += "legacy_mesh_seeds"
-			val extraRig = rawRig.keys - setOf(
-				"skeleton", "physics", "physicsDisabled", "physicsOrder", "physicsFps",
-				"swings", "motions", "motionSources", "motionPresets", "simulations",
-				"interiorEffects", "hitAreas", "expressions", "pose", "modifierStack",
-				"touchPolicies", "meshColliders", "colliders", "dynamicSurfaces", "logicGraph", "landmarks",
+			if ("importedCmo3" in rawRig) reasons += "legacy_imported_cmo3"
+			if ("authoringJournal" in rawRig) reasons += "legacy_authoring_journal"
+			if ("meshSeeds" in rawRig) reasons += "legacy_mesh_seeds"
+			val extraRig = rawRig.keys - WorkspaceStore.CLEAN_RIG_KEYS - setOf(
 				"importedCmo3", "authoringJournal", "meshSeeds",
 			)
-			if (extraRig.any { k ->
-				val v = rawRig[k]
-				(v is JsonArray && v.isNotEmpty()) || (v is JsonObject && v.isNotEmpty())
-			}) reasons += "legacy_rig_edits"
+			if (extraRig.isNotEmpty()) reasons += "legacy_rig_edits"
 		}
 		val layers = (raw["layers"] as? JsonArray).orEmpty()
 		if (layers.isNotEmpty()) {
@@ -194,7 +215,11 @@ internal object LegacyProjectConverter {
 			if (anyUnbacked) reasons += "unbacked_source_layers"
 			val generated = (rawLayout?.get("generation") as? JsonObject)?.get("generated")?.jsonPrimitive?.booleanOrNull ?: true
 			val sceneMeshes = ((raw[SceneStateCodec.SCENE] as? JsonObject)?.get("meshes") as? JsonArray).orEmpty()
-			if (generated && sceneMeshes.isEmpty()) reasons += "missing_authoritative_scene"
+			val atlasMode = (raw[AtlasStateCodec.ATLAS] as? JsonObject)?.get("mode")?.jsonPrimitive?.contentOrNull
+			val hasModifierStack = rawRig?.get("modifierStack") is JsonObject
+			if (generated && sceneMeshes.isEmpty() && !hasModifierStack && !AtlasMode.EXTERNAL.name.equals(atlasMode, ignoreCase = true)) {
+				reasons += "missing_authoritative_scene"
+			}
 		}
 		return reasons.toList()
 	}
@@ -280,7 +305,8 @@ internal object LegacyProjectConverter {
 
 		val tempWorkspace = Files.createTempDirectory("psd2live-legacy-conv-")
 		try {
-			val (projectId, presentation, cleanDoc, originalSourceFile) = LegacyArchiveReader.open(normalized).use { reader ->
+			val store = WorkspaceStore(tempWorkspace.resolve("store"))
+			val extracted = LegacyArchiveReader.open(normalized).use { reader ->
 				checkCancelled()
 				val clean = convertRawSnapshot(reader, path, checkCancelled) { frac ->
 					progress(0.2f + frac * 0.6f)
@@ -291,24 +317,43 @@ internal object LegacyProjectConverter {
 					Files.write(dst, bytes)
 					dst
 				}
-				Quad(reader.projectId, reader.presentation, clean, origPath)
+				val hydratedPresentation = hydratePresentationForSave(
+					presentation = reader.presentation,
+					reader = reader,
+					keepOwnedOriginalDescriptor = origPath != null,
+				)
+				val thumbnailBytes = reader.readThumbnail()
+				val projectDir = store.projectRoot(reader.projectId)
+				copyAuxiliaryEntries(reader, projectDir)
+				val pluginResolver = stageEmbeddedPlugins(reader, tempWorkspace.resolve("embedded-plugins"))
+				ExtractedArchiveState(
+					projectId = reader.projectId,
+					presentation = hydratedPresentation,
+					document = clean,
+					originalSource = origPath,
+					thumbnail = thumbnailBytes,
+					pluginResolver = pluginResolver,
+				)
 			}
 
 			checkCancelled()
-			val store = WorkspaceStore(tempWorkspace.resolve("store"))
-			val revision = WorkspaceRevisions.of(cleanDoc)
-			val history = WorkspaceHistoryTree(cleanDoc, revision, revision)
+			val revision = WorkspaceRevisions.of(extracted.document)
+			val history = WorkspaceHistoryTree(extracted.document, revision, revision)
+			val tasks = runCatching { store.loadTasks(extracted.projectId) }.getOrDefault(emptyList())
 			progress(0.85f)
 			repository.save(
 				capture = ProjectSaveCapture(
-					projectId = projectId,
+					projectId = extracted.projectId,
 					history = history.state(),
-					presentation = presentation,
-					originalSource = originalSourceFile,
+					presentation = extracted.presentation,
+					originalSource = extracted.originalSource,
 					store = store,
+					tasks = tasks,
+					thumbnail = extracted.thumbnail,
 					persistFullHistory = true,
 				),
 				path = target,
+				pluginPackageResolverOverride = extracted.pluginResolver,
 			)
 		} catch (t: Throwable) {
 			readOnlyTempDir?.let { runCatching { ProjectArchive.deleteTemporaryDirectory(it) } }
@@ -328,7 +373,94 @@ internal object LegacyProjectConverter {
 		)
 	}
 
-	private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+	private data class ExtractedArchiveState(
+		val projectId: String,
+		val presentation: JsonObject,
+		val document: WorkspaceDocument,
+		val originalSource: Path?,
+		val thumbnail: ByteArray?,
+		val pluginResolver: PluginPackageResolver?,
+	)
+
+	/**
+	 * Restores any `logEntries[].imagePath` entries into inline Base64 `"image"` payloads so
+	 * [ProjectRepository.save] re-writes `images/<hash>.png` into the converted archive (preventing
+	 * `Missing log image` errors on reopen), and strips stale [OwnedProjectSource.KEY] when no
+	 * original source binary was present in the legacy archive.
+	 */
+	private fun hydratePresentationForSave(
+		presentation: JsonObject,
+		reader: LegacyArchiveReader,
+		keepOwnedOriginalDescriptor: Boolean,
+	): JsonObject {
+		val updated = presentation.toMutableMap()
+		if (!keepOwnedOriginalDescriptor) {
+			updated.remove(OwnedProjectSource.KEY)
+		}
+		val rawLogs = updated["logEntries"] as? JsonArray
+		if (rawLogs != null) {
+			updated["logEntries"] = JsonArray(rawLogs.map { elem ->
+				val obj = elem as? JsonObject ?: return@map elem
+				val imagePath = obj["imagePath"]?.jsonPrimitive?.contentOrNull
+				if (imagePath == null || "image" in obj) return@map obj
+				val safePath = !Path.of(imagePath).isAbsolute && !imagePath.contains("..")
+				val bytes = if (safePath) reader.readEntryBytes(imagePath) else null
+				val next = obj.toMutableMap()
+				next.remove("imagePath")
+				if (bytes != null) {
+					next["image"] = JsonPrimitive(Base64.getEncoder().encodeToString(bytes))
+				}
+				JsonObject(next)
+			})
+		}
+		return JsonObject(updated)
+	}
+
+	private fun copyAuxiliaryEntries(reader: LegacyArchiveReader, projectDir: Path) {
+		val normalizedRoot = projectDir.toAbsolutePath().normalize()
+		for (auxEntry in reader.listEntriesWithPrefix("auxiliary/")) {
+			val rel = auxEntry.removePrefix("auxiliary/")
+			if (rel.isBlank() || rel.contains('\\') || rel.startsWith('/')) continue
+			val dst = normalizedRoot.resolve(rel).normalize()
+			if (!dst.startsWith(normalizedRoot)) continue
+			val bytes = reader.readEntryBytes(auxEntry) ?: continue
+			Files.createDirectories(dst.parent)
+			Files.write(dst, bytes)
+		}
+	}
+
+	private fun stageEmbeddedPlugins(reader: LegacyArchiveReader, stagingDir: Path): PluginPackageResolver? {
+		val descriptors = reader.listEmbeddedPlugins()
+		if (descriptors.isEmpty()) return null
+		val stagedBySha = HashMap<String, Path>()
+		for (desc in descriptors) {
+			val sha = desc.sha256.lowercase()
+			if (!desc.isEmbedded || !ProjectEmbeddedPlugins.isValidSha256(sha)) continue
+			val bytes = reader.openEmbeddedPluginBytes(sha) ?: continue
+			Files.createDirectories(stagingDir)
+			val dst = stagingDir.resolve("$sha${ProjectEmbeddedPlugins.PLUGIN_BLOB_EXTENSION}")
+			Files.write(dst, bytes)
+			stagedBySha[sha] = dst
+		}
+		return PluginPackageResolver { ref ->
+			val refSha = ProjectEmbeddedPlugins.extractReferenceSha256(ref)
+			val refId = ProjectEmbeddedPlugins.extractReferenceId(ref)
+			val refVersion = ProjectEmbeddedPlugins.extractReferenceVersion(ref)
+			val matched = descriptors.firstOrNull { refSha != null && it.sha256.lowercase() == refSha }
+				?: descriptors.firstOrNull { refId != null && refVersion != null && it.pluginId == refId && it.version == refVersion }
+				?: return@PluginPackageResolver null
+			val sha = matched.sha256.lowercase()
+			ResolvedPluginPackage(
+				pluginId = matched.pluginId,
+				version = matched.version,
+				sha256 = sha,
+				sizeBytes = matched.sizeBytes,
+				embedPolicy = ProjectPluginEmbedPolicy.fromWireValue(matched.embedPolicy),
+				externalArtifacts = matched.externalArtifacts,
+				packagePath = stagedBySha[sha],
+			)
+		}
+	}
 
 	/**
 	 * Normalizes a live [WorkspaceDocument] (and optional evaluated [evaluatedModel]) into a clean
@@ -443,14 +575,15 @@ internal object LegacyProjectConverter {
 				LayerRaster(img.width, img.height, img.rgba)
 			},
 		)
-		val rawSource = decodeLegacySource(raw, deletedIds, assets, reader, rasterCache)
+		val (rawSource, rawBindings) = decodeLegacySource(raw, deletedIds, assets, reader, rasterCache)
 		val fallbackSourceObj = (raw["meshSource"] as? JsonObject) ?: (raw["generationSource"] as? JsonObject)
-		val effectiveSource = if (rawSource.layers.isNotEmpty()) rawSource
-		else if (fallbackSourceObj != null) decodeLegacySource(fallbackSourceObj, deletedIds, assets, reader, rasterCache)
-		else rawSource
-		val existingBindings = effectiveSource.layers.mapNotNull { layer ->
-			(layer as? io.github.psd2live.document.asset.AssetBackedSourceLayer)?.let { it.id.raw to it.assetId }
-		}.toMap()
+		val (effectiveSource, existingBindings) = if (rawSource.layers.isNotEmpty()) {
+			rawSource to rawBindings
+		} else if (fallbackSourceObj != null) {
+			decodeLegacySource(fallbackSourceObj, deletedIds, assets, reader, rasterCache)
+		} else {
+			rawSource to rawBindings
+		}
 		val (reboundPool, backedSource) = AssetPoolBuilder.rebind(
 			source = effectiveSource,
 			pool = assets,
@@ -501,15 +634,23 @@ internal object LegacyProjectConverter {
 			evaluatedRig = decoded.authored.rig.copy(puppet = puppet)
 		}
 
-		if (evaluatedRig == null && backedSource.layers.isNotEmpty()) {
+		val hasLegacyGenerators = cleanRigBase.swingEdits.isNotEmpty() ||
+			cleanRigBase.simEdits.isNotEmpty() ||
+			cleanRigBase.interiorEffects.isNotEmpty()
+		if (evaluatedRig == null && layout.generation.generated && backedSource.layers.isNotEmpty()) {
 			val pipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
 			val genSource = if (path != ProjectMigrationPath.RECOMPUTE_MODERN && raw["generationSource"] is JsonObject) {
-				val decodedGen = decodeLegacySource(raw.getValue("generationSource").jsonObject, deletedIds, finalPool, reader, rasterCache)
+				val (decodedGen, _) = decodeLegacySource(raw.getValue("generationSource").jsonObject, deletedIds, finalPool, reader, rasterCache)
 				if (decodedGen.layers.isNotEmpty()) decodedGen else backedSource
 			} else backedSource
-			val evalConfig = baseDoc.config().copy(
-				rigEdits = if (path == ProjectMigrationPath.RECOMPUTE_MODERN) cleanRigBase else cleanRigBase.copy(modifierStack = null),
-			)
+			val evalRigEdits = when {
+				path == ProjectMigrationPath.IMPORT_PURE_IR -> cleanRigBase.copy(modifierStack = null)
+				hasLegacyGenerators && path == ProjectMigrationPath.RECOMPUTE_MODERN && cleanRigBase.modifierStack != null ->
+					cleanRigBase.copy(swingEdits = emptyList(), simEdits = emptyList(), interiorEffects = emptyList())
+				hasLegacyGenerators -> cleanRigBase.copy(modifierStack = null)
+				else -> cleanRigBase
+			}
+			val evalConfig = baseDoc.config().copy(rigEdits = evalRigEdits)
 			val preview = pipeline.buildPreview(
 				genSource,
 				evalConfig,
@@ -591,7 +732,11 @@ internal object LegacyProjectConverter {
 			source = cleanRigBase,
 			physics = evaluatedPhysics,
 			meshOnly = baseDoc.config().meshOnly,
-			stripModifierStack = path == ProjectMigrationPath.IMPORT_PURE_IR,
+			stripModifierStack = path == ProjectMigrationPath.IMPORT_PURE_IR ||
+				(hasLegacyGenerators && path != ProjectMigrationPath.RECOMPUTE_MODERN),
+			solidifyStackToEmpty = path == ProjectMigrationPath.LOSSLESS_SOLIDIFY &&
+				(cpIdx >= 0 || rawJournal.isNotEmpty() || hasLegacyPuppetEdits(rawRig)),
+			stripLegacyGenerators = hasLegacyGenerators && path == ProjectMigrationPath.RECOMPUTE_MODERN && cleanRigBase.modifierStack != null,
 		)
 		val preSolidified = baseDoc.copy(
 			source = finalSource,
@@ -954,7 +1099,7 @@ internal object LegacyProjectConverter {
 		assets: AssetPool,
 		reader: LegacyArchiveReader,
 		rasterCache: MutableMap<String, ByteArray>,
-	): WorkspaceSourceArt {
+	): Pair<WorkspaceSourceArt, Map<String, AssetId>> {
 		val canvasW = raw["canvasWidth"]?.jsonPrimitive?.intOrNull ?: 1
 		val canvasH = raw["canvasHeight"]?.jsonPrimitive?.intOrNull ?: 1
 		val groups: List<SourceGroup> = (raw["groups"] as? JsonArray).orEmpty().map { el ->
@@ -976,6 +1121,7 @@ internal object LegacyProjectConverter {
 				override val passThrough: Boolean = passThroughVal
 			}
 		}
+		val bindings = LinkedHashMap<String, AssetId>()
 		val layers = (raw["layers"] as? JsonArray).orEmpty().mapNotNull { el ->
 			val obj = el.jsonObject
 			val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
@@ -986,6 +1132,7 @@ internal object LegacyProjectConverter {
 			val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
 			val assetId = obj["assetId"]?.jsonPrimitive?.contentOrNull?.let(::AssetId)
 			val linkedAsset = assetId?.let(assets::asset)
+			if (linkedAsset != null) bindings[id] = linkedAsset.id
 			val raster = if (linkedAsset != null) {
 				linkedAsset.pixels.decodeRaster()
 			} else {
@@ -998,14 +1145,22 @@ internal object LegacyProjectConverter {
 					LayerRaster(maxOf(1, rw), maxOf(1, rh), ByteArray(maxOf(1, rw) * maxOf(1, rh) * 4))
 				}
 			}
-			val rectObj = obj["rect"] as? JsonObject
-			val rect = rectObj?.let {
-				LayerCanvasRect(
-					it["left"]?.jsonPrimitive?.floatOrNull ?: left.toFloat(),
-					it["top"]?.jsonPrimitive?.floatOrNull ?: top.toFloat(),
-					it["width"]?.jsonPrimitive?.floatOrNull ?: width.toFloat(),
-					it["height"]?.jsonPrimitive?.floatOrNull ?: height.toFloat(),
+			val rect = when (val rectElem = obj["rect"]) {
+				is JsonArray -> rectElem.takeIf { it.size == 4 }?.let { a ->
+					LayerCanvasRect(
+						a[0].jsonPrimitive.floatOrNull ?: left.toFloat(),
+						a[1].jsonPrimitive.floatOrNull ?: top.toFloat(),
+						a[2].jsonPrimitive.floatOrNull ?: width.toFloat(),
+						a[3].jsonPrimitive.floatOrNull ?: height.toFloat(),
+					)
+				}
+				is JsonObject -> LayerCanvasRect(
+					rectElem["left"]?.jsonPrimitive?.floatOrNull ?: left.toFloat(),
+					rectElem["top"]?.jsonPrimitive?.floatOrNull ?: top.toFloat(),
+					rectElem["width"]?.jsonPrimitive?.floatOrNull ?: width.toFloat(),
+					rectElem["height"]?.jsonPrimitive?.floatOrNull ?: height.toFloat(),
 				)
+				else -> null
 			}
 			val tfArr = obj["transform"] as? JsonArray
 			val transform = tfArr?.takeIf { it.size == 6 }?.let { a ->
@@ -1013,8 +1168,14 @@ internal object LegacyProjectConverter {
 					a[0].jsonPrimitive.floatOrNull ?: 1f, a[1].jsonPrimitive.floatOrNull ?: 0f,
 					a[2].jsonPrimitive.floatOrNull ?: 0f, a[3].jsonPrimitive.floatOrNull ?: 1f,
 					a[4].jsonPrimitive.floatOrNull ?: 0f, a[5].jsonPrimitive.floatOrNull ?: 0f,
-				)
+				).takeUnless { it.isIdentity }
 			}
+			val channelMask = ChannelMask(
+				red = obj["channelRed"]?.jsonPrimitive?.booleanOrNull ?: true,
+				green = obj["channelGreen"]?.jsonPrimitive?.booleanOrNull ?: true,
+				blue = obj["channelBlue"]?.jsonPrimitive?.booleanOrNull ?: true,
+				alpha = obj["channelAlpha"]?.jsonPrimitive?.booleanOrNull ?: true,
+			)
 			WorkspaceSourceLayer(
 				id = LayerId(id),
 				name = obj["name"]?.jsonPrimitive?.contentOrNull ?: id,
@@ -1026,17 +1187,17 @@ internal object LegacyProjectConverter {
 				opacity = obj["opacity"]?.jsonPrimitive?.floatOrNull ?: 1f,
 				clipped = obj["clipped"]?.jsonPrimitive?.booleanOrNull ?: false,
 				blend = obj["blend"]?.jsonPrimitive?.contentOrNull?.let { runCatching { LayerBlend.valueOf(it) }.getOrNull() } ?: LayerBlend.Normal,
-				channelMask = ChannelMask.ALL,
+				channelMask = channelMask,
 				raster = raster,
-				sourceAssetId = assetId?.raw,
-				sourceSpatialReferenceId = null,
-				derived = false,
+				sourceAssetId = obj["sourceAssetId"]?.jsonPrimitive?.contentOrNull,
+				sourceSpatialReferenceId = obj["sourceSpatialReferenceId"]?.jsonPrimitive?.contentOrNull,
+				derived = obj["derived"]?.jsonPrimitive?.booleanOrNull ?: false,
 				rect = rect,
 				layerTransform = transform,
 				idIsStable = obj["idIsStable"]?.jsonPrimitive?.booleanOrNull ?: true,
 			)
 		}
-		return WorkspaceSourceArt(canvasW, canvasH, layers, groups)
+		return WorkspaceSourceArt(canvasW, canvasH, layers, groups) to bindings
 	}
 
 	private fun decodeCleanRigOverlay(rig: JsonObject): RigEditOverlay = RigEditOverlay(
@@ -1057,6 +1218,7 @@ internal object LegacyProjectConverter {
 		expressions = (rig["expressions"] as? JsonArray)?.mapNotNull { runCatching { ModelSidecarSpecs.fromJson(it.jsonObject) }.getOrNull() },
 		pose = (rig["pose"] as? JsonObject)?.let { runCatching { ModelSidecarSpecs.fromPoseJson(it) }.getOrNull() },
 		modifierStack = rig["modifierStack"] as? JsonObject,
+		simEdits = (rig["simulations"] as? JsonArray).orEmpty().mapNotNull { runCatching { RigSimEdit.fromJson(it.jsonObject) }.getOrNull() },
 		hitAreas = (rig["hitAreas"] as? JsonArray).orEmpty().mapNotNull { runCatching { RigHitAreaSpec.fromJson(it.jsonObject) }.getOrNull() },
 		touchPolicies = (rig["touchPolicies"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.intOrNull ?: 0 }.orEmpty(),
 		meshColliders = (rig["meshColliders"] as? JsonArray).orEmpty().mapNotNull { runCatching { RuntimeExtensionSpecs.meshColliderFromJson(it.jsonObject) }.getOrNull() },
@@ -1064,6 +1226,7 @@ internal object LegacyProjectConverter {
 		dynamicSurfaces = (rig["dynamicSurfaces"] as? JsonArray).orEmpty().mapNotNull { runCatching { RuntimeExtensionSpecs.surfaceFromJson(it.jsonObject) }.getOrNull() },
 		logicGraph = (rig["logicGraph"] as? JsonObject)?.let { runCatching { RuntimeExtensionSpecs.logicGraphFromJson(it) }.getOrNull() },
 		landmarks = (rig["landmarks"] as? JsonObject)?.let { runCatching { MetaRigLandmarksJson.fromJson(it) }.getOrNull() },
+		generatorOverrides = (rig["generatorOverrides"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject },
 	)
 
 	private fun decodeLayerOverrides(obj: JsonObject?, remaining: Set<String>): Map<String, LayerClassificationOverride> =
@@ -1151,18 +1314,27 @@ internal object LegacyProjectConverter {
 		physics: List<RigPhysicsEdit>,
 		meshOnly: Boolean,
 		stripModifierStack: Boolean = false,
+		solidifyStackToEmpty: Boolean = false,
+		stripLegacyGenerators: Boolean = false,
 	): RigEditOverlay = RigEditOverlay(
 		skeleton = source.skeleton,
 		physicsEdits = physics,
 		disabledPhysicsIds = source.disabledPhysicsIds,
-		physicsOrder = physics.map { it.id },
+		physicsOrder = source.physicsOrder.ifEmpty { physics.map { it.id } },
 		physicsFps = source.physicsFps,
+		interiorEffects = if (stripLegacyGenerators) emptyList() else source.interiorEffects,
+		swingEdits = if (stripLegacyGenerators) emptyList() else source.swingEdits,
 		motionClips = source.motionClips,
 		motionSources = source.motionSources,
 		motionPresets = source.motionPresets,
 		expressions = source.expressions,
 		pose = source.pose,
-		modifierStack = if (stripModifierStack) null else RigModifierStack(meshOnlyExport = meshOnly).toJson(),
+		modifierStack = when {
+			stripModifierStack -> null
+			solidifyStackToEmpty -> RigModifierStack(meshOnlyExport = meshOnly).toJson()
+			else -> source.modifierStack ?: RigModifierStack(meshOnlyExport = meshOnly).toJson()
+		},
+		simEdits = if (stripLegacyGenerators) emptyList() else source.simEdits,
 		hitAreas = source.hitAreas,
 		touchPolicies = source.touchPolicies,
 		meshColliders = source.meshColliders,
@@ -1170,5 +1342,6 @@ internal object LegacyProjectConverter {
 		logicGraph = source.logicGraph,
 		colliders = source.colliders,
 		landmarks = source.landmarks,
+		generatorOverrides = source.generatorOverrides,
 	)
 }

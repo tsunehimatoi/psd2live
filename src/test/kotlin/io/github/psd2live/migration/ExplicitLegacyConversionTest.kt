@@ -1,6 +1,16 @@
 package io.github.psd2live.migration
 
+import io.github.psd2live.MigrateCli
+import io.github.psd2live.algorithms.simulation.RigSimEdit
+import io.github.psd2live.algorithms.simulation.SimBakeResult
+import io.github.psd2live.algorithms.simulation.SimBakedAxis
+import io.github.psd2live.algorithms.simulation.SimBakedMode
+import io.github.psd2live.algorithms.simulation.SimKind
+import io.github.psd2live.algorithms.swing.RigSwingEdit
+import io.github.psd2live.algorithms.swing.SwingKind
+import io.github.psd2live.algorithms.swing.SwingMotion
 import io.github.psd2live.application.HeadlessPresentation
+import io.github.psd2live.application.WorkspaceFailure
 import io.github.psd2live.application.WorkspaceHost
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.codec.psd.PsdWriter
@@ -12,14 +22,26 @@ import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.atlas.AtlasBuildOutput
 import io.github.psd2live.core.import.Cmo3ModelImport
+import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.PipelineConfig
+import io.github.psd2live.document.art.ChannelMask
 import io.github.psd2live.document.art.RasterImage
 import io.github.psd2live.document.asset.AssetBackedSourceArt
 import io.github.psd2live.document.asset.EncodedPngPixelData
 import io.github.psd2live.document.atlas.AtlasMode
+import io.github.psd2live.document.interior.InteriorMotionSettings
+import io.github.psd2live.document.interior.InteriorSurfaceSettings
+import io.github.psd2live.document.interior.NativeInteriorEffect
+import io.github.psd2live.format.model.Parameter as IrParameter
 import io.github.psd2live.format.compile.ExportOptions
 import io.github.psd2live.format.compile.FrameSpec
+import io.github.psd2live.format.model.BlendBinding
 import io.github.psd2live.format.model.Bytes
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.TileArt
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.project.InMemoryV3ObjectStore
@@ -28,11 +50,14 @@ import io.github.psd2live.project.LegacyProjectConversionRequiredException
 import io.github.psd2live.project.PackObjectEncoding
 import io.github.psd2live.project.PackObjectType
 import io.github.psd2live.project.ProjectArchive
+import io.github.psd2live.project.ProjectFormatDetector
 import io.github.psd2live.project.ProjectFormatV3
 import io.github.psd2live.project.ProjectRefsState
 import io.github.psd2live.project.ProjectRepository
 import io.github.psd2live.project.ProjectSaveCapture
 import io.github.psd2live.project.ProjectSchemaRegistry
+import io.github.psd2live.project.ProjectThumbnail
+import io.github.psd2live.project.UnsupportedProjectFormatException
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.WorkspaceStore
@@ -40,6 +65,7 @@ import io.github.psd2live.project.config
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.targets.cubism.Cmo3Target
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.ui.state.DefaultLegacyProjectMigrationBridge
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -47,8 +73,11 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -65,6 +94,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -422,6 +452,363 @@ class ExplicitLegacyConversionTest {
 		}
 	}
 
+	@Test
+	fun preRefactorV3RetiredSubtreeSchemasRouteToExplicitConversionAndPreserveAllRigAndArchivePayloads() = runBlocking<Unit> {
+		val base = Characters.head(physics = false)
+		val firstLayer = base.source.layers.first()
+		val archive = temp.resolve("real-pre-refactor-v3.psd2live")
+
+		val logImgPng = PngCodec.write(RasterImage(2, 2, ByteArray(16) { 0xFF.toByte() }))
+		val logImgHash = WorkspaceRevisions.sha256(logImgPng)
+		val logImgPath = "images/$logImgHash.png"
+		val thumbPng = PngCodec.write(RasterImage(4, 4, ByteArray(64) { 0xAA.toByte() }))
+		val workspaceJson = buildJsonObject {
+			putJsonArray("logEntries") {
+				addJsonObject {
+					put("message", "Rendered preview")
+					put("tag", "Agent")
+					put("imagePath", logImgPath)
+				}
+			}
+		}
+		val tasksJson = buildJsonObject {
+			put("version", 1)
+			putJsonArray("tasks") {
+				addJsonObject {
+					put("id", "task-legacy-1")
+					put("objective", "Preserve tasks across migration")
+					putJsonArray("plan") {}
+					put("status", "DONE")
+					put("progress", 1.0)
+					put("inputRevisionId", "rev-0")
+					put("inputHistoryHeadNodeId", "head-0")
+					put("createdAt", Instant.EPOCH.toString())
+					put("updatedAt", Instant.EPOCH.toString())
+					putJsonArray("artifactIds") {}
+					putJsonArray("events") {}
+				}
+			}
+		}
+
+		val stack = RigModifierStack().add("physics", 1, listOf(ModifierTarget("mesh", "body")), id = "mod-keep")
+		val bake = SimBakeResult(
+			"fp-mig",
+			mapOf("mesh" to 2),
+			emptyList(),
+			listOf(SimBakedMode(SimBakedAxis("ParamSimMig", floatArrayOf(-1f, 0f, 1f), mapOf("mesh" to listOf(floatArrayOf(0f, 0f, 0f, 0f), floatArrayOf(0f, 0f, 0f, 0f), floatArrayOf(1f, 2f, 3f, 4f)))), 8f, 0.5f)),
+		)
+		val sim = RigSimEdit("sim-mig", "Ribbon", SimKind.CLOTH, listOf("mesh"), bake = bake)
+		val effect = NativeInteriorEffect(
+			id = "fx-mig",
+			target = firstLayer.id.raw,
+			name = "Gloss",
+			enabled = true,
+			settings = InteriorSurfaceSettings(),
+			motion = InteriorMotionSettings(),
+			sources = listOf(
+				IrParameter("ParamSrcX", "Src X", -1f, 1f, 0f),
+				IrParameter("ParamSrcY", "Src Y", -1f, 1f, 0f),
+			),
+			created = emptySet(),
+			generated = emptyList(),
+			bindings = listOf(
+				BlendBinding(
+					parameter = "ParamSrcX",
+					keys = Floats.values(-1f, 0f, 1f),
+					neutralIndex = 1,
+					shapes = listOf(
+						MeshShape(deltas = Floats.values(0f, 0f), drawOrder = 0f, opacity = 1f, multiply = Rgb(1f, 1f, 1f), screen = Rgb(0f, 0f, 0f)),
+						MeshShape(deltas = Floats.values(0f, 0f), drawOrder = 0f, opacity = 1f, multiply = Rgb(1f, 1f, 1f), screen = Rgb(0f, 0f, 0f)),
+						MeshShape(deltas = Floats.values(1f, 0f), drawOrder = 0f, opacity = 1f, multiply = Rgb(1f, 1f, 1f), screen = Rgb(0f, 0f, 0f)),
+					),
+				),
+			),
+			groups = emptyList(),
+			meshStamp = "stamp-1",
+			guides = emptyList(),
+			errorPixels = 0.0,
+			tolerancePixels = 1.0,
+		)
+		val swing = RigSwingEdit(
+			id = "swing-mig",
+			name = "Strand",
+			targets = listOf(firstLayer.id.raw),
+			motions = listOf(SwingMotion(SwingKind.LATERAL, listOf("ParamSwing1"))),
+		)
+		val genOverride = buildJsonObject {
+			put("op", "generated_override")
+			put("target", "mesh:${firstLayer.id.raw}")
+			putJsonObject("key") { put("ParamAngleX", 30.0f) }
+			putJsonArray("base") { add(JsonPrimitive(0f)); add(JsonPrimitive(0f)) }
+			putJsonArray("points") { add(JsonPrimitive(1f)); add(JsonPrimitive(0f)) }
+		}
+
+		val retiredSchemas = mapOf(
+			ProjectSchemaRegistry.DOCUMENT to 1,
+			ProjectSchemaRegistry.SOURCE to 1,
+			ProjectSchemaRegistry.LAYERS to 1,
+			ProjectSchemaRegistry.SETTINGS to 1,
+			ProjectSchemaRegistry.LAYOUT to 1,
+			ProjectSchemaRegistry.RIG_CORE to 1,
+			ProjectSchemaRegistry.RIG_MODIFIERS to 1,
+			ProjectSchemaRegistry.RIG_PHYSICS to 1,
+			ProjectSchemaRegistry.RIG_SWINGS to 1,
+			ProjectSchemaRegistry.RIG_INTERIOR_EFFECTS to 1,
+			ProjectSchemaRegistry.RIG_SIMULATIONS to 1,
+		) + ProjectSchemaRegistry.RETIRED_V3_SCHEMAS
+
+		val customSource = buildJsonObject {
+			put("canvasWidth", base.source.widthPx)
+			put("canvasHeight", base.source.heightPx)
+			putJsonArray("groups") {}
+			putJsonArray("layers") {
+				for ((idx, layer) in base.source.layers.withIndex()) {
+					addJsonObject {
+						put("id", layer.id.raw)
+						put("name", layer.name)
+						put("groupPath", layer.groupPath)
+						put("kind", layer.kind.name)
+						put("visible", layer.visible)
+						put("order", layer.order)
+						put("left", layer.bounds.left)
+						put("top", layer.bounds.top)
+						put("width", layer.bounds.width)
+						put("height", layer.bounds.height)
+						put("opacity", layer.opacity)
+						put("clipped", layer.clipped)
+						put("blend", layer.blend.name)
+						put("channelRed", true)
+						put("channelGreen", idx != 0)
+						put("channelBlue", true)
+						put("channelAlpha", true)
+						put("rasterWidth", layer.raster.width)
+						put("rasterHeight", layer.raster.height)
+						put("rgbaBlob", WorkspaceRevisions.rasterDigest(layer.raster.rgba))
+						if (idx == 0) {
+							putJsonArray("rect") {
+								add(JsonPrimitive(layer.bounds.left + 0.25f))
+								add(JsonPrimitive(layer.bounds.top + 0.25f))
+								add(JsonPrimitive((layer.bounds.width - 0.5f).coerceAtLeast(0.5f)))
+								add(JsonPrimitive((layer.bounds.height - 0.5f).coerceAtLeast(0.5f)))
+							}
+						}
+					}
+				}
+			}
+		}
+
+		writeLegacyV3Archive(
+			target = archive,
+			projectId = "pre-refactor-v3",
+			base = base,
+			customSourceJson = customSource,
+			workspaceJson = workspaceJson,
+			schemaRegistry = retiredSchemas,
+			extraRootEntries = mapOf(
+				"materials" to buildJsonObject {
+					putJsonObject("materials") {
+						putJsonArray("folders") {}
+						putJsonArray("items") {}
+					}
+				},
+			),
+			extraRigEntries = mapOf(
+				"modifierStack" to stack.toJson(),
+				"simulations" to JsonArray(listOf(sim.toJson())),
+				"interiorEffects" to JsonArray(listOf(effect.toJson())),
+				"swings" to JsonArray(listOf(swing.toJson())),
+				"warps" to JsonArray(emptyList()),
+				"keyformSetEdits" to JsonArray(emptyList()),
+				"extensions" to buildJsonObject {
+					putJsonArray("generatorOverrides") { add(genOverride) }
+				},
+			),
+			extraZipEntries = mapOf(
+				logImgPath to logImgPng,
+				ProjectThumbnail.ENTRY to thumbPng,
+				"auxiliary/tasks.json" to tasksJson.toString().encodeToByteArray(),
+			),
+		)
+
+		val repo = ProjectRepository(writeHeadCache = false)
+		val detected = assertNotNull(ProjectFormatDetector.detect(archive))
+		assertEquals(3, detected.containerVersion)
+		assertTrue(detected.hasRetiredLegacySchemas)
+
+		// 1. Direct open throws LegacyProjectConversionRequiredException (NEVER "Please upgrade PSD2Live").
+		val rejected = assertFailsWith<LegacyProjectConversionRequiredException> {
+			repo.open(archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION)
+		}
+		assertEquals(3, rejected.containerVersion)
+		assertTrue(rejected.reasons.any { it.startsWith("legacy_v3_schemas:") })
+		val failure = WorkspaceFailure.from(rejected)
+		assertEquals("legacy_project_conversion_required", failure.code)
+		assertTrue("p2l migrate" in failure.details.toString())
+
+		// 2. UI bridge and storage stats recognize legacy v3 cleanly without swallowing an upgrade error.
+		assertEquals(3, DefaultLegacyProjectMigrationBridge.detectLegacyVersion(archive))
+		assertNotNull(ProjectFormatV3.inspectStats(archive))
+
+		// 3. Explicit conversion preserves simEdits+bake, interiorEffects, swingEdits,
+		//    generatorOverrides, layer rect/channelMask, log images, thumbnail, and auxiliary tasks.
+		val report = ProjectMigrationGateway.inspectLegacyArchive(archive, repo)
+		assertTrue(report.needsConversion)
+		assertTrue(report.reasons.any { it.startsWith("legacy_v3_schemas:") })
+
+		val result = ProjectMigrationGateway.convertLegacyArchive(archive, keepBackup = true, repository = repo)
+		assertTrue(result.converted)
+		assertNotNull(result.backupFile)
+		assertFalse(ProjectMigrationGateway.inspectLegacyArchive(archive, repo).needsConversion)
+
+		repo.open(archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { opened ->
+			val head = opened.history.head().snapshot
+			assertTrue(head.source is AssetBackedSourceArt)
+			val backedFirst = head.source.layers.first() as io.github.psd2live.document.asset.AssetBackedSourceLayer
+			assertEquals(
+				LayerCanvasRect(
+					firstLayer.bounds.left + 0.25f,
+					firstLayer.bounds.top + 0.25f,
+					(firstLayer.bounds.width - 0.5f).coerceAtLeast(0.5f),
+					(firstLayer.bounds.height - 0.5f).coerceAtLeast(0.5f),
+				),
+				backedFirst.record.rect,
+			)
+			assertEquals(ChannelMask(red = true, green = false, blue = true, alpha = true), backedFirst.channelMask)
+			assertEquals(listOf("sim-mig"), head.rigEdits.simEdits.map { it.id })
+			assertNotNull(head.rigEdits.simEdits.single().bake, "Simulation bake must survive conversion")
+			assertEquals(listOf("fx-mig"), head.rigEdits.interiorEffects.map { it.id })
+			assertEquals(listOf("swing-mig"), head.rigEdits.swingEdits.map { it.id })
+			assertEquals(listOf(genOverride), head.rigEdits.generatorOverrides)
+			val logs = opened.presentation["logEntries"]?.jsonArray
+			assertNotNull(logs)
+			assertEquals(1, logs.size)
+			assertNotNull(logs[0].jsonObject["image"]?.jsonPrimitive?.content, "Log image must be preserved and reopened cleanly")
+			assertEquals(listOf("task-legacy-1"), opened.store.loadTasks("pre-refactor-v3").map { it.id })
+		}
+		assertTrue(ProjectThumbnail.read(archive) != null, "Thumbnail must survive conversion")
+
+		// 4. Pure modifier-stack pre-refactor v3 archive (no legacy generators) preserves modifierStack intact.
+		val stackArchive = temp.resolve("pre-refactor-v3-stack.psd2live")
+		writeLegacyV3Archive(
+			target = stackArchive,
+			projectId = "pre-refactor-v3-stack",
+			base = base,
+			schemaRegistry = retiredSchemas,
+			extraRootEntries = mapOf(
+				"materials" to buildJsonObject {
+					putJsonObject("materials") {
+						putJsonArray("folders") {}
+						putJsonArray("items") {}
+					}
+				},
+			),
+			extraRigEntries = mapOf(
+				"modifierStack" to stack.toJson(),
+			),
+		)
+		assertTrue(ProjectMigrationGateway.convertLegacyArchive(stackArchive, keepBackup = false, repository = repo).converted)
+		repo.open(stackArchive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { opened ->
+			val head = opened.history.head().snapshot
+			assertEquals(
+				listOf("mod-keep"),
+				RigModifierStack.fromJson(assertNotNull(head.rigEdits.modifierStack)).instances.map { it.id },
+				"Pure modifier-stack archive must preserve its modifierStack across migration",
+			)
+		}
+	}
+
+	@Test
+	fun genuineNewerSubtreeSchemaStillThrowsUnsupportedFormatAndEmptyLegacyKeysNeverDeadlock() = runBlocking<Unit> {
+		val base = Characters.head(physics = false)
+		val repo = ProjectRepository(writeHeadCache = false)
+
+		// 1. Genuine unknown/future subtree schema must still throw UnsupportedProjectFormatException.
+		val futureArchive = temp.resolve("future-v3.psd2live")
+		writeLegacyV3Archive(
+			target = futureArchive,
+			projectId = "future-v3",
+			base = base,
+			schemaRegistry = ProjectSchemaRegistry.MAX_SUPPORTED + ("rig.futureSubtree" to 1),
+		)
+		val ex = assertFailsWith<UnsupportedProjectFormatException> {
+			repo.open(futureArchive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION)
+		}
+		assertEquals(mapOf("rig.futureSubtree" to 1), ex.unsupportedSchemas)
+		assertNull(DefaultLegacyProjectMigrationBridge.detectLegacyVersion(futureArchive))
+		assertEquals("unsupported_project_format", WorkspaceFailure.from(ex).code)
+
+		// 2. Empty legacy keys (authoringJournal=[], warps=[]) must be detected by inspect (no deadlock with open).
+		val emptyLegacyArchive = temp.resolve("empty-legacy-keys.psd2live")
+		writeLegacyV3Archive(
+			target = emptyLegacyArchive,
+			projectId = "empty-legacy",
+			base = base,
+			extraRigEntries = mapOf(
+				"warps" to JsonArray(emptyList()),
+				"journal" to JsonArray(emptyList()),
+			),
+		)
+		assertFailsWith<LegacyProjectConversionRequiredException> {
+			repo.open(emptyLegacyArchive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION)
+		}
+		val emptyReport = ProjectMigrationGateway.inspectLegacyArchive(emptyLegacyArchive, repo)
+		assertTrue(emptyReport.needsConversion, "Empty legacy keys must trigger conversion to prevent inspect/open deadlock")
+		assertEquals(0, MigrateCli.run(listOf("migrate", emptyLegacyArchive.toString(), "--inspect", "--json")))
+		assertEquals(0, MigrateCli.run(listOf("migrate", emptyLegacyArchive.toString(), "--json")))
+		assertFalse(ProjectMigrationGateway.inspectLegacyArchive(emptyLegacyArchive, repo).needsConversion)
+
+		// 3. Clean SSOT v3 archive with generatorOverrides must NOT falsely trigger legacy conversion.
+		val cleanDoc = repo.open(emptyLegacyArchive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { opened ->
+			val head = opened.history.head().snapshot
+			head.copy(
+				rigEdits = head.rigEdits.copy(
+					generatorOverrides = listOf(buildJsonObject { put("op", "generated_override"); put("target", "mesh:a") }),
+				),
+			)
+		}
+		val cleanArchive = temp.resolve("clean-with-gen-overrides.psd2live")
+		val store = WorkspaceStore(temp.resolve("clean-store"))
+		val rev = WorkspaceRevisions.of(cleanDoc)
+		val hist = WorkspaceHistoryTree(cleanDoc, rev, rev)
+		repo.save(
+			ProjectSaveCapture("clean-gen", hist.state(), JsonObject(emptyMap()), null, store, persistFullHistory = true),
+			cleanArchive,
+		)
+		val cleanReport = ProjectMigrationGateway.inspectLegacyArchive(cleanArchive, repo)
+		assertFalse(cleanReport.needsConversion, "Clean v3 archive with generatorOverrides must not re-trigger migration: ${cleanReport.reasons}")
+
+		// 4. Ungenerated legacy project converts without forcing rig generation.
+		val ungeneratedArchive = temp.resolve("ungenerated-legacy.psd2live")
+		writeLegacyV3Archive(
+			target = ungeneratedArchive,
+			projectId = "ungenerated-legacy",
+			base = base,
+			extraRootEntries = mapOf(
+				"layout" to buildJsonObject {
+					putJsonObject("layout") {
+						putJsonObject("generation") {
+							put("generated", false)
+						}
+					}
+				},
+			),
+		)
+		assertTrue(ProjectMigrationGateway.convertLegacyArchive(ungeneratedArchive, keepBackup = false, repository = repo).converted)
+		repo.open(ungeneratedArchive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { opened ->
+			val head = opened.history.head().snapshot
+			assertFalse(head.layout.generation.generated)
+			assertTrue(head.scene.meshes.isEmpty(), "Ungenerated legacy project must stay ungenerated after conversion")
+		}
+
+		// 5. ProjectArchive.deleteTemporaryDirectory accepts converter temp prefixes without leaking.
+		val convTemp = Files.createTempDirectory("psd2live-legacy-conv-")
+		val roTemp = Files.createTempDirectory("psd2live-readonly-")
+		ProjectArchive.deleteTemporaryDirectory(convTemp)
+		ProjectArchive.deleteTemporaryDirectory(roTemp)
+		assertFalse(Files.exists(convTemp))
+		assertFalse(Files.exists(roTemp))
+	}
+
 	private fun createHost(name: String): WorkspaceHost<HeadlessPresentation.View> {
 		val presentation = HeadlessPresentation()
 		return WorkspaceHost(presentation, storeRoot = temp.resolve("host-$name")).also {
@@ -474,9 +861,13 @@ class ExplicitLegacyConversionTest {
 		projectId: String,
 		base: WorkspaceDocument,
 		extraRootEntries: Map<String, JsonObject> = emptyMap(),
+		extraRigEntries: Map<String, JsonElement> = emptyMap(),
 		journalChunks: List<JsonArray> = emptyList(),
 		importedCmo3Base64: String? = null,
 		extraZipEntries: Map<String, ByteArray> = emptyMap(),
+		customSourceJson: JsonObject? = null,
+		workspaceJson: JsonObject = JsonObject(emptyMap()),
+		schemaRegistry: Map<String, Int> = ProjectSchemaRegistry.MAX_SUPPORTED,
 	) {
 		val entries = ArrayList<ProjectFormatV3.ArchiveSourceEntry>()
 		val seen = HashSet<String>()
@@ -505,11 +896,11 @@ class ExplicitLegacyConversionTest {
 			addBytes("assets/$fileName", pngBytes)
 		}
 		addBytes("source/original.psd", PsdWriter.write(base.source))
-		addBytes("workspace.json", JsonObject(emptyMap()).toString().encodeToByteArray())
+		addBytes("workspace.json", workspaceJson.toString().encodeToByteArray())
 		extraZipEntries.forEach { (k, v) -> addBytes(k, v) }
 
 		val rootSubtrees = LinkedHashMap<String, String>()
-		rootSubtrees["source"] = putLoose(PackObjectType.BLOB, buildLegacySourceJson(base))
+		rootSubtrees["source"] = putLoose(PackObjectType.BLOB, customSourceJson ?: buildLegacySourceJson(base))
 		rootSubtrees["layers"] = putLoose(
 			PackObjectType.BLOB,
 			buildJsonObject {
@@ -529,6 +920,9 @@ class ExplicitLegacyConversionTest {
 
 		val rigEntries = LinkedHashMap<String, String>()
 		rigEntries["core"] = putLoose(PackObjectType.BLOB, buildJsonObject {})
+		for ((k, v) in extraRigEntries) {
+			rigEntries[k] = putLoose(PackObjectType.BLOB, v)
+		}
 		if (journalChunks.isNotEmpty()) {
 			val chunkHashes = journalChunks.map { chunk -> putLoose(PackObjectType.JOURNAL_CHUNK, chunk) }
 			rigEntries["journal"] = putLoose(
@@ -577,7 +971,7 @@ class ExplicitLegacyConversionTest {
 			entries = entries,
 			requiredCapabilities = emptySet(),
 			optionalCapabilities = emptySet(),
-			schemaRegistry = ProjectSchemaRegistry.MAX_SUPPORTED,
+			schemaRegistry = schemaRegistry,
 		)
 	}
 

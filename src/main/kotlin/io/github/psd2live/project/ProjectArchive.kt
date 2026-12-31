@@ -428,12 +428,16 @@ internal object ProjectArchive {
             zips.forEach { runCatching { it.close() } }
         }
     }
+    private val ownedTempPrefixes = listOf("psd2live-project-", "psd2live-legacy-conv-", "psd2live-readonly-")
+
     /** Only accepts directories created by this project subsystem in the OS temporary directory. */
     fun deleteTemporaryDirectory(root: Path) {
         val path = root.toAbsolutePath().normalize()
         // The temporary directory may be named through a link or a Windows short name; compare where both lead.
         fun real(of: Path) = runCatching { of.toRealPath() }.getOrElse { of.toAbsolutePath().normalize() }
-        require(real(path.parent) == real(Path.of(System.getProperty("java.io.tmpdir"))) && path.fileName.toString().startsWith("psd2live-project-"))
+        val dirName = path.fileName?.toString().orEmpty()
+        require(real(path.parent) == real(Path.of(System.getProperty("java.io.tmpdir"))) &&
+            ownedTempPrefixes.any(dirName::startsWith))
         if (!Files.exists(path)) return
         Files.walk(path).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
     }

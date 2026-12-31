@@ -283,9 +283,18 @@ interface LegacyProjectMigrationBridge {
 
 internal object DefaultLegacyProjectMigrationBridge : LegacyProjectMigrationBridge {
 	override suspend fun detectLegacyVersion(file: Path): Int? {
-		ProjectMigrationGateway.detectLegacyContainerVersion(file)?.let { return it }
-		val report = runCatching { ProjectMigrationGateway.inspectLegacyArchive(file) }.getOrNull()
-		return if (report != null && report.needsConversion) report.containerVersion else null
+		val detected = io.github.psd2live.project.ProjectFormatDetector.detect(file) ?: return null
+		if (detected.isLegacy && detected.containerVersion in 1..2) return detected.containerVersion
+		if (detected.hasRetiredLegacySchemas) return detected.containerVersion
+		val report = try {
+			ProjectMigrationGateway.inspectLegacyArchive(file)
+		} catch (_: io.github.psd2live.project.UnsupportedProjectFormatException) {
+			// Genuine future/unknown format: let normal open surface the "Please upgrade PSD2Live" error.
+			return null
+		} catch (_: Exception) {
+			return null
+		}
+		return if (report.needsConversion) report.containerVersion else null
 	}
 
 	override suspend fun migrateToV3(

@@ -3187,6 +3187,39 @@ class PSD2LiveViewModel : AutoCloseable {
 						updateState { it.copy(projectConflictPrompt = ProjectConflictPromptState(target, holder)) }
 						return
 					}
+					val legacyVersion = withContext(Dispatchers.IO) { legacyMigrationBridge.detectLegacyVersion(target) }
+					if (legacyVersion != null) {
+						val isV3Solidification = legacyVersion == io.github.psd2live.project.ProjectFormatV3.VERSION
+						updateState {
+							it.copy(
+								legacyMigrationPrompt = LegacyMigrationPromptState(
+									file = target,
+									detectedVersion = legacyVersion,
+									requiresSolidification = isV3Solidification,
+									recomputePreviewLoading = isV3Solidification,
+								),
+							)
+						}
+						if (isV3Solidification) {
+							recomputePreviewJob?.cancel()
+							recomputePreviewJob = scope.launch {
+								val preview = withContext(Dispatchers.Default) {
+									legacyMigrationBridge.previewRecomputeArchive(target)
+								}
+								updateState { current ->
+									val active = current.legacyMigrationPrompt ?: return@updateState current
+									if (active.file != target) current
+									else current.copy(
+										legacyMigrationPrompt = active.copy(
+											recomputePreview = preview,
+											recomputePreviewLoading = false,
+										),
+									)
+								}
+							}
+						}
+						return
+					}
 					val generation = _state.value.projectOpenGeneration
 					openProjectNow(target, discardUnsaved = true)
 					if (_state.value.projectOpenGeneration != generation) leaveStartPage()

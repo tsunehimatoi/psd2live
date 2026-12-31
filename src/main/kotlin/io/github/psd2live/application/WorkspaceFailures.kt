@@ -109,6 +109,8 @@ internal data class WorkspaceFailure private constructor(
                 if (failure is WorkspaceBatchEditException) putBatchFailure(failure)
             })
             val code = when (failure) {
+                is io.github.psd2live.project.LegacyProjectConversionRequiredException -> "legacy_project_conversion_required"
+                is io.github.psd2live.project.UnsupportedProjectFormatException -> "unsupported_project_format"
                 is io.github.psd2live.core.GeometrySafetyRejectedException -> "geometry_unsafe"
                 is WorkspaceBatchEditException -> "invalid_edit"
                 is WorkspaceTileCollision -> "tile_collides"
@@ -130,6 +132,26 @@ internal data class WorkspaceFailure private constructor(
             }
             val details = buildJsonObject {
                 when (failure) {
+                    is io.github.psd2live.project.LegacyProjectConversionRequiredException -> {
+                        failure.archivePath?.let { put("archive_path", it.toString()) }
+                        put("container_version", failure.containerVersion)
+                        put("reasons", JsonArray(failure.reasons.map(::JsonPrimitive)))
+                        put(
+                            "recovery_hint",
+                            "Run `p2l migrate \"${failure.archivePath ?: "<project.psd2live>"}\"` to convert this legacy archive explicitly (keeps a .bak.psd2live backup by default), or open it in the PSD2Live desktop app.",
+                        )
+                    }
+                    is io.github.psd2live.project.UnsupportedProjectFormatException -> {
+                        failure.containerVersion?.let { put("container_version", it) }
+                        if (failure.missingCapabilities.isNotEmpty()) {
+                            put("missing_capabilities", JsonArray(failure.missingCapabilities.sorted().map(::JsonPrimitive)))
+                        }
+                        if (failure.unsupportedSchemas.isNotEmpty()) {
+                            putJsonObject("unsupported_schemas") {
+                                failure.unsupportedSchemas.toSortedMap().forEach { (k, v) -> put(k, v) }
+                            }
+                        }
+                    }
                     is io.github.psd2live.core.GeometrySafetyRejectedException -> put("diagnostics", failure.safetyReport.toJson())
                     is WorkspaceRequestValidationException -> {
                         put("field", failure.fieldPath)

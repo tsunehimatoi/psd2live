@@ -113,11 +113,21 @@ class ProjectHistoryGovernanceUiTest {
 			val v1 = writeZip("old1.psd2live", """{"format":"PSD2Live","version":1}""")
 			val v2 = writeZip("old2.psd2live", """{"format":"PSD2Live","version":2,"projectId":"p1"}""")
 			val v3 = writeZip("new3.psd2live", """{"format":"PSD2Live","containerVersion":3,"minReaderVersion":3}""")
+			val v3Retired = writeZip(
+				"retired3.psd2live",
+				"""{"format":"PSD2Live","containerVersion":3,"minReaderVersion":3,"projectId":"p2","schemaRegistry":{"materials":1,"rig.journal":1,"rig.warps":1,"rig.keyforms":1,"rig.meshSeeds":1}}""",
+			)
+			val v3Future = writeZip(
+				"future3.psd2live",
+				"""{"format":"PSD2Live","containerVersion":3,"minReaderVersion":3,"projectId":"p3","schemaRegistry":{"rig.futureSubtree":1}}""",
+			)
 
 			runBlocking {
 				assertEquals(1, DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v1))
 				assertEquals(2, DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v2))
 				assertNull(DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v3))
+				assertEquals(3, DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v3Retired))
+				assertNull(DefaultLegacyProjectMigrationBridge.detectLegacyVersion(v3Future))
 				assertNull(DefaultLegacyProjectMigrationBridge.detectLegacyVersion(dir.resolve("missing.psd2live")))
 			}
 		} finally {
@@ -388,6 +398,42 @@ class ProjectHistoryGovernanceUiTest {
 						}
 						assertNull(vm.state.value.legacyMigrationPrompt, "Already-solidified v3 project must not re-prompt")
 					}
+				}
+			}
+		} finally {
+			Files.walk(dir).use { paths ->
+				paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+			}
+		}
+	}
+
+	@Test
+	fun openExternalFileTriggersLegacyMigrationPromptInsteadOfBypassing() = runBlocking {
+		val dir = Files.createTempDirectory("psd2live-ext-open-mig-")
+		try {
+			val fakeLegacy = dir.resolve("external-legacy.psd2live")
+			Files.writeString(fakeLegacy, "stub")
+			withContext(Dispatchers.Main) {
+				PSD2LiveViewModel().use { vm ->
+					vm.legacyMigrationBridge = object : LegacyProjectMigrationBridge {
+						override suspend fun detectLegacyVersion(file: Path): Int = 3
+						override suspend fun previewRecomputeArchive(file: Path) = null
+						override suspend fun migrateToV3(
+							file: Path,
+							keepBackup: Boolean,
+							onProgress: (Float) -> Unit,
+						) = LegacyMigrationActionResult(file)
+					}
+					vm.openExternalFile(fakeLegacy.toString())
+					awaitState(
+						description = "legacy migration prompt via openExternalFile",
+						timeoutMs = 5_000L,
+						failureMessage = { vm.state.value.errorMessage },
+					) { vm.state.value.legacyMigrationPrompt != null }
+					val prompt = assertNotNull(vm.state.value.legacyMigrationPrompt)
+					assertEquals(fakeLegacy.toAbsolutePath().normalize(), prompt.file)
+					assertEquals(3, prompt.detectedVersion)
+					assertTrue(prompt.requiresSolidification)
 				}
 			}
 		} finally {

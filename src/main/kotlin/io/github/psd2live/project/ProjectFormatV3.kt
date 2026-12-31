@@ -898,7 +898,13 @@ internal object ProjectFormatV3 {
 					)
 				}
 			}
-			V3ArchiveSession.open(path, preopenedZip = null, preopenedManifestJson = null, recover = false).use { session ->
+			V3ArchiveSession.open(
+				path,
+				preopenedZip = null,
+				preopenedManifestJson = null,
+				recover = false,
+				allowRetiredLegacySchemas = true,
+			).use { session ->
 			val commits = session.commits
 			val headCommit = commits.firstOrNull { it.id == session.refs.headNodeId } ?: commits.lastOrNull()
 			val (headRasters, headCheckpointRigObjects) = if (headCommit != null) {
@@ -1506,13 +1512,14 @@ internal class V3ArchiveSession private constructor(
 	companion object {
 		private val json = Json { ignoreUnknownKeys = true }
 
-		fun open(path: Path): V3ArchiveSession = open(path, null, null, recover = true)
+		fun open(path: Path): V3ArchiveSession = open(path, null, null, recover = true, allowRetiredLegacySchemas = false)
 
 		fun open(
 			path: Path,
 			preopenedZip: ZipFile?,
 			preopenedManifestJson: JsonObject?,
 			recover: Boolean = true,
+			allowRetiredLegacySchemas: Boolean = false,
 		): V3ArchiveSession {
 			val normalized = path.toAbsolutePath().normalize()
 			if (recover && preopenedZip == null) {
@@ -1527,7 +1534,11 @@ internal class V3ArchiveSession private constructor(
 					json.parseToJsonElement(zip.getInputStream(manifestEntry).use { it.readBytes().decodeToString() }).jsonObject
 				}
 				val manifest = ProjectManifestV3.fromJson(manifestJson)
-				ProjectVersionGovernance.validate(manifest)
+				ProjectVersionGovernance.validate(
+					manifest = manifest,
+					allowRetiredLegacySchemas = allowRetiredLegacySchemas,
+					archivePath = normalized,
+				)
 
 				// Validate entry inventory completeness (fast metadata check, no full read!).
 				// Non-authoritative cache/ entries may be deleted externally without invalidating the archive.
