@@ -225,7 +225,7 @@ internal fun ParameterDefinitionDialog(
                             label = tr("parameters.repeat"),
                             enabled = !busy,
                         )
-                        // A target before Cubism 5.3 drops the setting on export: the hint warns then.
+                        // A target that cannot carry the setting drops it on export: the hint warns then.
                         val carried = baseModel?.runtimeTarget?.supports(io.github.psd2live.document.RuntimeFeature.ParameterRepeat) != false
                         if (repeat) Text(tr("parameters.repeatHint"), style = typography.caption, color = if (carried) colors.textMuted else colors.warning)
                     }
