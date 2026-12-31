@@ -193,6 +193,11 @@ internal class GpuTarget(
 
 		// `tgt` encapsulates effective MSAA/SSAA internally inside `p2l_gpu_draw_*`, so callers draw in logical frame pixels (scale = 1).
 		draw(DrawTarget(0, 1, 0, tgt))
+		if (dev.backend == P2lRuntime.GPU_BACKEND_OPENGL) {
+			// Rust OpenGlBackend just issued raw OpenGL commands on the shared context; invalidate Skia's
+			// GL state cache before wrapping/snapshotting the resolve FBO.
+			skia.resetGLAll()
+		}
 
 		val snapshot: Image = if (dev.backend == P2lRuntime.GPU_BACKEND_SOFTWARE) {
 			image?.close()

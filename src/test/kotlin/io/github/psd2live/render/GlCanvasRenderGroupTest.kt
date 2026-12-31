@@ -386,6 +386,10 @@ class GlCanvasRenderGroupTest {
 					val frame = checkNotNull(target.render(skia, shadowW, shadowH, bottomUp = false, wanted = TargetQuality.NONE) { dt ->
 						renderer.draw("shadow-skia-gl", shadowScene, dt)
 					})
+					val errAfterTarget = GL11.glGetError()
+					val nativePx = checkNotNull(target.pixels()) { "OpenGL native target pixels() returned null" }
+					val nativeOpaqueCount = (3 until nativePx.third.size step 4).count { (nativePx.third[it].toInt() and 0xFF) > 0 }
+					assertTrue(nativeOpaqueCount > 1000, "Native OpenGL target had too few drawn pixels ($nativeOpaqueCount), glErr=0x${errAfterTarget.toString(16)}")
 					skia.resetGLAll()
 					val readSurface = checkNotNull(Surface.makeRenderTarget(skia, false, ImageInfo(shadowW, shadowH, ColorType.RGBA_8888, ColorAlphaType.PREMUL)))
 					try {
@@ -396,11 +400,19 @@ class GlCanvasRenderGroupTest {
 							Rect.makeWH(shadowW.toFloat(), shadowH.toFloat()),
 						)
 						skia.flush()
+						skia.submit(true)
 						assertTrue(readSurface.readPixels(outBmp, 0, 0), "Skia OpenGL readPixels failed")
 					} finally {
 						readSurface.close()
 					}
-					assertBitmapsMatch("GpuTarget+Skia OpenGL shadowPortrait", skiaShadowRef, outBmp, maxChannelDelta = 5, maxOutlierFraction = 0.02)
+					val errAfterRead = GL11.glGetError()
+					assertBitmapsMatch(
+						"GpuTarget+Skia OpenGL shadowPortrait (nativeOpaque=$nativeOpaqueCount err1=0x${errAfterTarget.toString(16)} err2=0x${errAfterRead.toString(16)})",
+						skiaShadowRef,
+						outBmp,
+						maxChannelDelta = 5,
+						maxOutlierFraction = 0.02,
+					)
 				} finally {
 					outBmp.close()
 					skiaShadowRef.close()
