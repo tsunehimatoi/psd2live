@@ -387,8 +387,10 @@ internal object SceneStateMapper {
 				drawable.screenColor != ColorRgb.ScreenIdentity ||
 				drawable.alphaBlendMode != io.github.psd2live.rig.model.AlphaBlendMode.Over ||
 				drawable.culling
+			// Sparse influences do not tell the vertex count they were made for, so the rest positions go along with them.
+			val restMesh = drawable.mesh?.takeIf { drawable.influences.any { it.vertexIndices.isNotEmpty() } }
 			if (!needsExt) null else drawable.copy(
-				mesh = null,
+				mesh = restMesh?.let { DrawableMesh(it.positions, FloatArray(0), IntArray(0)) },
 				geometryGrid = null,
 				channelGrids = ChannelGrids.Empty,
 				maskedBy = emptyList(),
@@ -904,13 +906,14 @@ internal object SceneStateMapper {
 					?: ed.blendShapes.firstNotNullOfOrNull { b ->
 						b.forms.firstNotNullOfOrNull { f -> f?.positionDeltas?.size?.div(2) }
 					}
-					?: ed.influences.firstNotNullOfOrNull { inf ->
+					// A sparse influence only counts the vertices it lists.
+					?: ed.influences.filter { it.vertexIndices.isEmpty() }.firstNotNullOfOrNull { inf ->
 						inf.sourceRestPositions?.size?.div(2)
 							?: inf.localOffsets?.cells?.firstOrNull()?.form?.positionDeltas?.size?.div(2)
 							?: inf.localShapes.firstNotNullOfOrNull { b ->
 								b.forms.firstNotNullOfOrNull { f -> f?.positionDeltas?.size?.div(2) }
 							}
-							?: inf.weights.size.takeIf { inf.vertexIndices.isEmpty() && it > 0 }
+							?: inf.weights.size.takeIf { it > 0 }
 					}
 				val sameVerts = expectedVerts == null || vertCount == expectedVerts
 				val validInfluences = if (!sameVerts || ed.influences.isEmpty() || vertCount == null) {
@@ -920,9 +923,10 @@ internal object SceneStateMapper {
 						val denseOk = inf.vertexIndices.isNotEmpty() || inf.weights.isEmpty() || inf.weights.size == vertCount
 						val sparseOk = inf.vertexIndices.isEmpty() ||
 							(inf.weights.size == inf.vertexIndices.size && inf.vertexIndices.all { it in 0 until vertCount })
-						val restOk = inf.sourceRestPositions == null || inf.sourceRestPositions.size == vertCount * 2
-						val offsetsOk = inf.localOffsets == null || inf.localOffsets.cells.all { it.form.positionDeltas.size == vertCount * 2 }
-						val shapesOk = inf.localShapes.all { b -> b.forms.all { f -> f == null || f.positionDeltas.size == vertCount * 2 } }
+						val coordinates = 2 * if (inf.vertexIndices.isEmpty()) vertCount else inf.vertexIndices.size
+						val restOk = inf.sourceRestPositions == null || inf.sourceRestPositions.size == coordinates
+						val offsetsOk = inf.localOffsets == null || inf.localOffsets.cells.all { it.form.positionDeltas.size == coordinates }
+						val shapesOk = inf.localShapes.all { b -> b.forms.all { f -> f == null || f.positionDeltas.size == coordinates } }
 						denseOk && sparseOk && restOk && offsetsOk && shapesOk
 					}
 				}

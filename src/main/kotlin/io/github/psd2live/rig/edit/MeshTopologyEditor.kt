@@ -3,6 +3,7 @@ package io.github.psd2live.rig.edit
 import io.github.psd2live.format.eval.VertexSource as IrVertexSource
 import io.github.psd2live.rig.model.*
 import kotlin.math.abs
+import kotlin.math.hypot
 
 enum class MeshSelectMode {
 	Vertex,
@@ -113,8 +114,13 @@ fun PuppetModel.withMeshTopologyEdit(id: DrawableId, edit: MeshTopologyEdit): Pu
 	}
 
 	val newInfluences =
-		drawable.influences.map { inf ->
-			remapDeformInfluence(inf, edit.vertexSources, oldMesh.vertexCount)
+		drawable.influences.mapNotNull { inf ->
+			if (inf.vertexIndices.isNotEmpty()) {
+				remapSparseInfluence(inf, edit, oldMesh)
+			} else {
+				val remapped = remapInfluenceValues(inf, edit.vertexSources, oldMesh.vertexCount)
+				remapped.copy(weights = FloatArray(newVertexCount) { remapped.weights[it].coerceIn(0f, 1f) })
+			}
 		}
 
 	val newDrawables =
@@ -176,81 +182,70 @@ fun PuppetModel.withMeshTopologyEdit(id: DrawableId, edit: MeshTopologyEdit): Pu
 	return copy(drawables = newDrawables, surfaceSlices = newSurfaceSlices, glues = newGlues, vertexGroups = newVertexGroups)
 }
 
-private fun remapDeformInfluence(
-	inf: DeformInfluence,
-	vertexSources: List<VertexSource>,
-	oldVertexCount: Int,
-): DeformInfluence {
-	fun toDenseScalar(values: FloatArray, indices: IntArray): FloatArray {
-		val dense = FloatArray(oldVertexCount)
-		if (indices.isEmpty()) {
-			val limit = minOf(oldVertexCount, values.size)
-			for (i in 0 until limit) dense[i] = values[i]
-		} else {
-			val limit = minOf(indices.size, values.size)
-			for (k in 0 until limit) {
-				val v = indices[k]
-				if (v in 0 until oldVertexCount) dense[v] = values[k]
-			}
+/** The old vertices a new one is made of, with their shares, which add up to one. */
+private fun VertexSource.shares(): List<Pair<Int, Float>> {
+	val shares = when (this) {
+		is VertexSource.FromOld -> listOf(oldIndex to 1f)
+		is VertexSource.AverageOf -> oldIndices.map { it to 1f }
+		is VertexSource.LerpOf -> listOf(oldA to 1f - t, oldB to t)
+		is VertexSource.BarycentricOf -> listOf(oldA to wa, oldB to wb, oldC to wc)
+		is VertexSource.WeightedOf -> indices.indices.map { indices[it] to weights[it] }
+	}.filter { abs(it.second) > 1e-4f }
+	val total = shares.fold(0f) { sum, share -> sum + share.second }
+	return shares.map { (index, share) -> index to share / total }
+}
+
+/**
+ * A sparse influence, such as glue, holds for the vertices it lists and says nothing about their neighbours. So a new
+ * vertex belongs to it only if all the old ones it is made of do. Null if none is left.
+ */
+private fun remapSparseInfluence(inf: DeformInfluence, edit: MeshTopologyEdit, oldMesh: DrawableMesh): DeformInfluence? {
+	val entryOf = HashMap<Int, Int>()
+	inf.vertexIndices.forEachIndexed { entry, vertex -> entryOf[vertex] = entry }
+	fun distance(newIndex: Int, oldIndex: Int) = hypot(
+		edit.newMesh.positions[newIndex * 2] - oldMesh.positions[oldIndex * 2],
+		edit.newMesh.positions[newIndex * 2 + 1] - oldMesh.positions[oldIndex * 2 + 1],
+	)
+	// A remesh takes the nearest old vertex for a new one outside the old mesh. Only the closest of them continues it.
+	val closest = HashMap<Int, Float>()
+	edit.vertexSources.forEachIndexed { newIndex, source ->
+		if (source is VertexSource.FromOld && source.oldIndex in entryOf) {
+			closest.merge(source.oldIndex, distance(newIndex, source.oldIndex), ::minOf)
 		}
-		return dense
 	}
-	fun toDenseCoords(values: FloatArray, indices: IntArray): FloatArray {
-		val dense = FloatArray(oldVertexCount * 2)
-		if (indices.isEmpty()) {
-			val limit = minOf(oldVertexCount * 2, values.size)
-			for (i in 0 until limit) dense[i] = values[i]
-		} else {
-			val limit = minOf(indices.size, values.size / 2)
-			for (k in 0 until limit) {
-				val v = indices[k]
-				if (v in 0 until oldVertexCount) {
-					dense[v * 2] = values[k * 2]
-					dense[v * 2 + 1] = values[k * 2 + 1]
-				}
-			}
-		}
-		return dense
-	}
-	val denseWeights = toDenseScalar(inf.weights, inf.vertexIndices)
-	val weightPairs = FloatArray(oldVertexCount * 2) { if (it % 2 == 0) denseWeights[it / 2] else 0f }
-	val remappedWeightsPairs = remapMeshDeltas(MeshDeltaForm(weightPairs), vertexSources, oldVertexCount).positionDeltas
-	val newWeights = FloatArray(vertexSources.size) { remappedWeightsPairs[it * 2].coerceIn(0f, 1f) }
-	val newSourceRest = inf.sourceRestPositions?.let { oldRest ->
-		remapMeshDeltas(MeshDeltaForm(toDenseCoords(oldRest, inf.vertexIndices)), vertexSources, oldVertexCount).positionDeltas
-	}
-	val newLocalOffsets = inf.localOffsets?.let { grid ->
-		KeyformGrid(
-			axes = grid.axes,
-			cells = grid.cells.map { cell ->
-				KeyformCell(
-					cell.coordinate,
-					remapMeshDeltas(MeshDeltaForm(toDenseCoords(cell.form.positionDeltas, inf.vertexIndices)), vertexSources, oldVertexCount),
-				)
-			},
+	val vertices = ArrayList<Int>()
+	val entries = ArrayList<VertexSource>()
+	edit.vertexSources.forEachIndexed { newIndex, source ->
+		val shares = source.shares()
+		if (shares.isEmpty() || shares.any { it.first !in entryOf }) return@forEachIndexed
+		if (source is VertexSource.FromOld && distance(newIndex, source.oldIndex) > closest.getValue(source.oldIndex)) return@forEachIndexed
+		vertices += newIndex
+		entries += VertexSource.WeightedOf(
+			IntArray(shares.size) { entryOf.getValue(shares[it].first) },
+			FloatArray(shares.size) { shares[it].second },
 		)
 	}
-	val newLocalShapes = inf.localShapes.map { binding ->
-		binding.copy(
-			forms = binding.forms.map { form ->
-				form?.let {
-					MeshForm(
-						remapMeshDeltas(MeshDeltaForm(toDenseCoords(it.positionDeltas, inf.vertexIndices)), vertexSources, oldVertexCount).positionDeltas,
-						it.drawOrder,
-						it.opacity,
-						it.multiplyColor,
-						it.screenColor,
-					)
-				}
-			},
-		)
-	}
+	if (vertices.isEmpty()) return null
+	return remapInfluenceValues(inf, entries, inf.vertexIndices.size).copy(vertexIndices = vertices.toIntArray())
+}
+
+/** The per-vertex values of [inf], where [sources] refer to its [oldCount] entries. */
+private fun remapInfluenceValues(inf: DeformInfluence, sources: List<VertexSource>, oldCount: Int): DeformInfluence {
+	fun remap(values: FloatArray) = remapMeshDeltas(MeshDeltaForm(values), sources, oldCount)
+	val weights = remap(FloatArray(oldCount * 2) { if (it % 2 == 0) inf.weights.getOrElse(it / 2) { 0f } else 0f }).positionDeltas
 	return inf.copy(
-		weights = newWeights,
-		vertexIndices = IntArray(0),
-		sourceRestPositions = newSourceRest,
-		localOffsets = newLocalOffsets,
-		localShapes = newLocalShapes,
+		weights = FloatArray(sources.size) { weights[it * 2] },
+		sourceRestPositions = inf.sourceRestPositions?.let { remap(it).positionDeltas },
+		localOffsets = inf.localOffsets?.let { grid ->
+			KeyformGrid(axes = grid.axes, cells = grid.cells.map { cell -> KeyformCell(cell.coordinate, remap(cell.form.positionDeltas)) })
+		},
+		localShapes = inf.localShapes.map { binding ->
+			binding.copy(
+				forms = binding.forms.map { form ->
+					form?.let { MeshForm(remap(it.positionDeltas).positionDeltas, it.drawOrder, it.opacity, it.multiplyColor, it.screenColor) }
+				},
+			)
+		},
 	)
 }
 
