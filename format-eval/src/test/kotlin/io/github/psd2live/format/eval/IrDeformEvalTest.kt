@@ -212,6 +212,72 @@ class IrDeformEvalTest {
 		assertNull(seam("missing", floatArrayOf(0f, 0f)))
 	}
 
+	/** Meshes that take turns have no pose in common that shows them, and their warp stands elsewhere at each of theirs. */
+	@Test
+	fun meshesHiddenInTurnGoToTheCanvasAndBackEachAtItsOwnPose() {
+		fun square(left: Float) = LatticePoints(Floats.values(left, 0f, left + 100f, 0f, left, 100f, left + 100f, 100f))
+		val warp = Deformer.Warp(
+			"w", "w", parent = null, part = null, rows = 1, columns = 1, bilinear = true,
+			lattice = KeyGrid(listOf(KeyAxis("T", Floats.values(0f, 3f))), listOf(KeyCell(Ints.values(0), square(0f)), KeyCell(Ints.values(1), square(300f)))),
+		)
+		fun mesh(id: String, from: Float, to: Float) = Mesh(
+			id, id, "w", geometry = MeshGeometry(Floats.values(0.5f, 0.25f), Floats.values(0f, 0f), Ints.Empty),
+			offsets = KeyGrid(listOf(KeyAxis("T", Floats.values(from, to))), List(2) { KeyCell(Ints.values(it), MeshOffsets(Floats.values(0f, 0f))) }),
+		)
+		val ir = RigIR(
+			canvas = Canvas(400f, 100f), parameters = listOf(Parameter("T", "T", 0f, 3f, 0f)), deformers = listOf(warp),
+			meshes = listOf(mesh("first", 1f, 1.5f), mesh("second", 2f, 2.5f)),
+		)
+		val canvasIr = restMeshesToCanvasSpace(ir)
+		val back = canvasToParentSpaceFor(canvasIr)
+		for ((id, x) in listOf("first" to 150f, "second" to 250f)) {
+			val onCanvas = canvasIr.meshes.single { it.id == id }.geometry!!.positions.shared()
+			assertContentEquals(floatArrayOf(x, 25f), onCanvas, 1e-3f)
+			assertContentEquals(floatArrayOf(0.5f, 0.25f), assertNotNull(back(id, onCanvas)), 1e-4f)
+		}
+	}
+
+	/** A mesh rests in the space of its parent, or on the canvas already if an older .cmo3 import has saved its project. */
+	@Test
+	fun meshesAtRestAreFoundInTheSpaceOfTheirParentAndOnTheCanvas() {
+		val deformers = listOf(
+			Deformer.Warp("warp", "warp", null, null, rows = 1, columns = 1, bilinear = true, lattice = KeyGrid.single(
+				LatticePoints(Floats.values(1000f, 2000f, 4000f, 2000f, 1000f, 3000f, 4000f, 3000f)),
+			)),
+			Deformer.Rotation("rotation", "rotation", null, null, baseAngle = 0f, pivot = KeyGrid.single(Pivot(700f, 900f, 0f, 1f))),
+		)
+		fun box(left: Float, top: Float, right: Float, bottom: Float) = floatArrayOf(left, top, right, top, right, bottom, left, bottom)
+		val inWarp = box(0.5f, 0.5f, 0.6f, 0.7f)
+		val warped = box(2500f, 2500f, 2800f, 2700f)
+		val inRotation = box(-50f, -20f, 50f, 20f)
+		val turned = box(650f, 880f, 750f, 920f)
+		class Case(val id: String, val parent: String, val rest: FloatArray, val onCanvas: FloatArray, vararg val keys: FloatArray)
+		val cases = listOf(
+			Case("in the warp", "warp", inWarp, warped, box(0.5f, 0.6f, 0.6f, 0.6f), inWarp),
+			Case("in the warp, no keys", "warp", inWarp, warped),
+			Case("in the warp, all keys by the corner of the canvas", "warp", inWarp, warped, box(-0.33f, -2f, -0.23f, -1.8f)),
+			Case("in the rotation, one key by the corner of the canvas", "rotation", inRotation, turned, box(-750f, -920f, -650f, -880f), inRotation),
+			Case("on the canvas under the warp", "warp", warped, warped, inWarp),
+			Case("on the canvas under the warp, closed", "warp", warped, warped, box(0.5f, 0.6f, 0.6f, 0.6f)),
+			Case("on the canvas under the rotation", "rotation", turned, turned, inRotation, box(-40f, -20f, 60f, 20f)),
+		)
+		val ir = RigIR(
+			canvas = Canvas(5000f, 4000f), parameters = listOf(Parameter("P", "P", 0f, 1f, 0f)), deformers = deformers,
+			meshes = cases.map { case ->
+				val axes = if (case.keys.size < 2) emptyList() else listOf(KeyAxis("P", Floats.values(0f, 1f)))
+				Mesh(case.id, case.id, case.parent, geometry = MeshGeometry(Floats.wrap(case.rest), Floats.wrap(FloatArray(8)), Ints.values(0, 1, 2, 0, 2, 3)),
+					offsets = if (case.keys.isEmpty()) null else KeyGrid(axes, case.keys.mapIndexed { i, key ->
+						KeyCell(if (axes.isEmpty()) Ints.Empty else Ints.values(i), MeshOffsets(Floats.wrap(FloatArray(8) { key[it] - case.rest[it] })))
+					}))
+			},
+		)
+		val atRest = meshesAtRestOnCanvas(ir)
+		for (case in cases) {
+			val found = atRest.getValue(case.id)
+			assertTrue(found.indices.all { abs(found[it] - case.onCanvas[it]) <= 1e-2f }, "${case.id}: ${found.toList()}")
+		}
+	}
+
 	private fun assertContentEquals(expected: FloatArray, actual: FloatArray, tol: Float) {
 		assertEquals(expected.size, actual.size)
 		for (i in expected.indices) {

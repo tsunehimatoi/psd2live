@@ -98,9 +98,9 @@ internal object SceneMutations {
 
 	/**
 	 * Directly updates vertex rest positions (and optional asset-pixel UVs) on [meshId] only.
-	 * When [nextAssetUvs] is null and [preserveImage] is true, recomputes [ArtMeshNode.assetUvs] through
-	 * the mesh's own position-to-UV affine map ([RigGeometryTools.uvAffine]) so dragged vertices keep
-	 * sampling the same image texels (matching `DrawableMesh.movedBy`).
+	 * When [nextAssetUvs] is null and [preserveImage] is true, moves [ArtMeshNode.assetUvs] of the dragged
+	 * vertices along ([RigGeometryTools.uvsMovedBy]) so they keep sampling the same image (matching
+	 * `DrawableMesh.movedBy`).
 	 * Never touches [AssetPool] or sibling meshes referencing the same [io.github.psd2live.document.asset.AssetId].
 	 */
 	fun editMeshVertices(
@@ -117,23 +117,11 @@ internal object SceneMutations {
 		require(nextRestPositions.all(Float::isFinite)) { "Mesh restPositions must be finite" }
 		val uvs = when {
 			nextAssetUvs != null -> nextAssetUvs
-			preserveImage -> {
-				val phi = RigGeometryTools.uvAffine(target.restPositions, target.assetUvs)
-				if (phi == null) {
-					target.assetUvs
-				} else {
-					FloatArray(target.assetUvs.size).also { out ->
-						var i = 0
-						while (i + 1 < nextRestPositions.size) {
-							val x = nextRestPositions[i]
-							val y = nextRestPositions[i + 1]
-							out[i] = phi[0] * x + phi[1] * y + phi[4]
-							out[i + 1] = phi[2] * x + phi[3] * y + phi[5]
-							i += 2
-						}
-					}
-				}
-			}
+			preserveImage -> RigGeometryTools.uvsMovedBy(
+				target.restPositions,
+				target.assetUvs,
+				FloatArray(nextRestPositions.size) { nextRestPositions[it] - target.restPositions[it] },
+			)
 			else -> target.assetUvs
 		}
 		require(uvs.size == nextRestPositions.size) {

@@ -231,6 +231,19 @@ internal object RigGeometryTools {
         return if (out.all(Float::isFinite)) out else null
     }
 
+    /**
+     * [uvs] once the vertices at [positions] have moved by [shift]: each takes the texel of its new place. Only the shift
+     * goes through [uvAffine], so a vertex that stays keeps its texel also in a mesh that no single affine lays on its
+     * texture, such as an imported one that rests in a pose.
+     */
+    fun uvsMovedBy(positions: FloatArray, uvs: FloatArray, shift: FloatArray): FloatArray {
+        val phi = uvAffine(positions, uvs) ?: return uvs
+        return FloatArray(uvs.size) { i ->
+            val x = shift[i / 2 * 2]; val y = shift[i / 2 * 2 + 1]
+            uvs[i] + if (i % 2 == 0) phi[0] * x + phi[1] * y else phi[2] * x + phi[3] * y
+        }
+    }
+
     /** Additive blend currently shown on top of the grid. Subtract it before writing a normal keyform. */
     fun blendOffset(model: PuppetModel, kind: String, id: String, pose: Map<String, Float>): FloatArray {
         val defaults = paramIndex(model).defaultsById

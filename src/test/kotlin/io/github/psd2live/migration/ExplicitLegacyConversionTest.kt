@@ -18,6 +18,7 @@ import io.github.psd2live.core.AuthoredRig
 import io.github.psd2live.core.IrFrameRenderer
 import io.github.psd2live.core.MaterializedRigCodec
 import io.github.psd2live.core.PSD2LivePipeline
+import io.github.psd2live.core.RigGeometryTools
 import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.atlas.AtlasBuildOutput
@@ -27,6 +28,7 @@ import io.github.psd2live.core.modifier.ModifierPluginReference
 import io.github.psd2live.core.modifier.ModifierStatus
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.core.scene.SceneStateMapper
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.art.ChannelMask
@@ -67,7 +69,9 @@ import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.project.config
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.targets.cubism.Cmo3Target
+import io.github.psd2live.targets.cubism.cmo3.Cmo3GraphIndex
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.ui.state.DefaultLegacyProjectMigrationBridge
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -454,6 +458,45 @@ class ExplicitLegacyConversionTest {
 
 			val afterRgba = renderScene(headDoc, atlasOutput, width, height)
 			assertPixelEquivalence("legacy-cmo3", beforeRgba, afterRgba, width, height)
+		}
+	}
+
+	/** Old projects hold the keys edited over an imported model as offsets from its base on the canvas, in pixels. */
+	@Test
+	fun keysEditedOverALegacyImportedCmo3StayWhereTheyWere() = runBlocking<Unit> {
+		val base = Characters.head(physics = false)
+		val ir = RigIrCompiler.compile(PSD2LivePipeline().buildPreview(base.source, base.config()), tileArt = true)
+		val cmo3 = Cmo3Target().convert(ir, ExportOptions("head-cmo3")).model
+		val mesh = ir.meshes.first { mesh -> mesh.parent != null && mesh.offsets?.axes?.isNotEmpty() == true }
+		val source = Cmo3GraphIndex(cmo3.root as CModelSource).drawableByIdStr.getValue(mesh.id)
+		val canvasBase = source.positions as FloatArray
+		val defaults = ir.parameters.associate { it.id to it.default }
+		val key = mesh.offsets!!.axes.associate { it.parameter to defaults.getValue(it.parameter) } + mesh.offsets!!.axes.first().let { it.parameter to it.keys[0] }
+		val wanted = FloatArray(canvasBase.size) { mesh.geometry!!.positions[it] + 0.01f }
+
+		val archive = temp.resolve("legacy-cmo3-keys.psd2live")
+		writeLegacyV3Archive(
+			target = archive,
+			projectId = "legacy-cmo3-keys",
+			base = base,
+			importedCmo3Base64 = Base64.getEncoder().encodeToString(Cmo3.write(cmo3)),
+			extraRigEntries = mapOf("keyformSetEdits" to buildJsonArray {
+				addJsonObject {
+					putJsonObject("target") { put("kind", "ART_MESH"); put("id", mesh.id) }
+					putJsonObject("coordinate") { key.forEach { (parameter, value) -> put(parameter, value) } }
+					putJsonObject("geometry") {
+						putJsonArray("positionDeltas") { for (i in wanted.indices) add(JsonPrimitive(wanted[i] - canvasBase[i])) }
+					}
+				}
+			}),
+		)
+		val repo = ProjectRepository(writeHeadCache = false)
+		assertTrue(ProjectMigrationGateway.convertLegacyArchive(archive, keepBackup = false, repository = repo).converted)
+		repo.open(archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { opened ->
+			val puppet = SceneStateMapper.toPuppetModel(opened.history.head().snapshot.scene)
+			val points = RigGeometryTools.geometry(puppet, "mesh", mesh.id, key).points
+			val farthest = wanted.indices.maxOf { abs(wanted[it] - points[it]) }
+			assertTrue(farthest <= 1e-3f, "${mesh.id} is $farthest away from its edited key")
 		}
 	}
 

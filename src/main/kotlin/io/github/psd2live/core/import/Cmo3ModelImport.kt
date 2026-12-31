@@ -26,6 +26,7 @@ import io.github.psd2live.document.atlas.AtlasMode
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.rig.model.meshesAtRestOnCanvasRig
 import io.github.psd2live.targets.cubism.cmo3.Cmo3AtlasIngest
 import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
 import io.github.psd2live.targets.cubism.cmo3.cmo3AtlasIngest
@@ -76,10 +77,11 @@ internal object Cmo3ModelImport {
                         val physics: List<RigPhysicsEdit>, val fps: Int?,
                         val densityByDrawableId: Map<String, Pair<Float, Float>> = emptyMap())
 
-    fun read(bytes: ByteArray): Document {
+    /** [restOnCanvas] is for the conversion of old projects alone: see [Cmo3Import.fromModelSourceRestingOnCanvas]. */
+    fun read(bytes: ByteArray, restOnCanvas: Boolean = false): Document {
         val model = Cmo3.read(bytes)
         val root = model.root as? CModelSource ?: error("Invalid CMO3 model root")
-        val puppet = RigIrMapper.fromIr(Cmo3Import.fromModelSource(root))
+        val puppet = RigIrMapper.fromIr(if (restOnCanvas) Cmo3Import.fromModelSourceRestingOnCanvas(root) else Cmo3Import.fromModelSource(root))
         val textures = cmo3AtlasPages(root, model::extractLayerPng)
         val pages = textures.pageBytes.map(AtlasPage::fromEncodedPng)
         val set = root.physicsSettingsSourceSet as? CPhysicsSettingsSourceSet
@@ -176,8 +178,9 @@ internal object Cmo3ModelImport {
         folderName: String = "Imported CMO3",
         sourceUri: String = "",
         config: PipelineConfig = PipelineConfig(),
+        restOnCanvas: Boolean = false,
     ): LazyCmo3SceneImport {
-        val incoming = read(bytes)
+        val incoming = read(bytes, restOnCanvas)
         val slug = folderName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "cmo3" }
         val folderId = "folder_cmo3_$slug"
         val folder = io.github.psd2live.document.asset.AssetFolder(
@@ -342,7 +345,10 @@ internal object Cmo3ModelImport {
         )
     }
 
-    /** Convenience helper decoding a Base64-encoded `.cmo3` payload directly into lazy SSOT state. */
+    /**
+     * The Base64-encoded `.cmo3` an old project carries, as lazy SSOT state. Its meshes rest on the canvas, where the
+     * project's own edits count their offsets from.
+     */
     fun toLazyCmo3Scene(
         encodedBase64: String,
         folderName: String = "Imported CMO3",
@@ -353,6 +359,7 @@ internal object Cmo3ModelImport {
         folderName = folderName,
         sourceUri = sourceUri,
         config = config,
+        restOnCanvas = true,
     )
 
     /** Maps a drawable's mesh UVs back to canvas coordinates through its atlas tile placement. */
@@ -382,6 +389,8 @@ internal object Cmo3ModelImport {
     internal fun layers(doc: Document, ids: Map<String, String>): List<SourceLayer> {
         val drawables = doc.puppet.drawables
         if (drawables.isEmpty()) return emptyList()
+        // At rest a mesh shows its art. The default pose may have closed it, as it does a mouth.
+        val canvasById = meshesAtRestOnCanvasRig(doc.puppet)
         // Group drawables by atlas page so each page is decoded at most once and released
         // immediately after its layers are rasterized (peak heap stays at 1 decoded page).
         val byPage = LinkedHashMap<Int, ArrayList<Int>>()
@@ -401,7 +410,7 @@ internal object Cmo3ModelImport {
             val pageHeight = pageEntry?.height ?: 0
             for (index in drawableIndices) {
                 val d = drawables[index]
-                val canvas = d.mesh?.positions?.takeIf { it.isNotEmpty() }
+                val canvas = canvasById[d.id.raw]?.takeIf { it.isNotEmpty() }
                 val rawBounds = canvas?.let(::bounds)
                 val b = if (rawBounds != null && rawBounds.left.isFinite() && rawBounds.top.isFinite() &&
                     rawBounds.right.isFinite() && rawBounds.bottom.isFinite()

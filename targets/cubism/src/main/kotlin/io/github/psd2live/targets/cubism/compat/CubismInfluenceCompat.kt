@@ -1581,6 +1581,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 
 		var bestMesh: Mesh? = null
 		var bestMap: Map<Int, Int>? = null
+		var bestExact = false
 		var bestRank = Int.MAX_VALUE
 		var bestScore = Float.MAX_VALUE
 
@@ -1623,7 +1624,16 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 				!isSelf -> 5
 				else -> 6
 			}
-			if (rank < bestRank || (rank == bestRank && totalScore < bestScore)) {
+			// A seam lifted from a file holds an exact copy of its origin, which no near match outranks: under a warp
+			// [POS_MATCH_EPS] spans pixels, and a layer copied beside the origin fits it too.
+			val exact = totalScore == 0f
+			val better = when {
+				exact != bestExact -> exact
+				rank != bestRank -> rank < bestRank
+				else -> totalScore < bestScore
+			}
+			if (better) {
+				bestExact = exact
 				bestRank = rank
 				bestScore = totalScore
 				bestMesh = cand
@@ -1987,6 +1997,8 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 		val baseIntensity = mod?.base ?: 1f
 		val seamShapes = mod?.shapes.orEmpty()
 		val scaleA = infA.intensity
+		var best: CubismSeamRecord? = null
+		var bestScore = Float.MAX_VALUE
 
 		for (candidate in allMeshes) {
 			if (candidate.id == meshA.id) continue
@@ -1996,6 +2008,7 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			val matcher = VertexDeltaMatcher.create(infA, candidate) ?: continue
 			val baseB = candidate.geometry?.positions?.shared() ?: continue
 			val pairs = ArrayList<CubismSeamPair>(nA)
+			var score = 0f
 			var allMatched = true
 			for (i in 0 until nA) {
 				if (i >= wA.size) break
@@ -2011,9 +2024,11 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 					break
 				}
 				pairs.add(CubismSeamPair(vA, vB, weight, 0f))
+				score += match.score
 			}
-			if (allMatched && pairs.isNotEmpty()) {
-				return CubismSeamRecord(
+			if (allMatched && pairs.isNotEmpty() && score < bestScore) {
+				bestScore = score
+				best = CubismSeamRecord(
 					id = infA.groupId ?: infA.id,
 					meshA = meshA.id,
 					meshB = candidate.id,
@@ -2022,9 +2037,10 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 					intensity = baseIntensity,
 					shapes = seamShapes,
 				)
+				if (score == 0f) return best
 			}
 		}
-		return null
+		return best
 	}
 
 	// ---- Vertex Position + Offset/Shape Disambiguation (Cluster 5B) ----
@@ -2236,10 +2252,12 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 			return if (bestIdx >= 0) VertexMatch(bestIdx, bestScore) else null
 		}
 
-		if (preferred != null) {
-			scan(preferred)?.let { return it }
-		}
-		return scan(null)
+		// [POS_MATCH_EPS] spans pixels under a warp, where the neighbours in a dense seam fit too. So the nearest vertex of all
+		// is taken, and a preferred one where it is as near.
+		val wanted = preferred?.let(::scan)
+		if (wanted?.score == 0f) return wanted
+		val nearest = scan(null)
+		return if (wanted != null && (nearest == null || wanted.score <= nearest.score)) wanted else nearest
 	}
 
 	private fun uniqueProxyId(existing: Set<String>, meshId: String, index: Int): String {

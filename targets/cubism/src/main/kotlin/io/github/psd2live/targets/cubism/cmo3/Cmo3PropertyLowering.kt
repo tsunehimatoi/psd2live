@@ -69,6 +69,7 @@ internal class Cmo3PropertyLowering(
 	private val editor: Cmo3GraphEditor,
 	private val baseline: RigIR,
 	private val edited: RigIR,
+	private val canvasBase: Cmo3CanvasBase,
 	private val notices: MutableList<ExportNotice>,
 	private val pagesRecomposed: Boolean = false,
 	private val reconciledTileIds: Set<String> = emptySet(),
@@ -84,8 +85,8 @@ internal class Cmo3PropertyLowering(
 	private val writesExtendedBlend = (index.modelSource.targetVersionNo as? Int)?.supportsCmo3ExtendedBlend == true
 
 	private val weldDivergedDrawableNames = ArrayList<String>()
-	private val keyforms = Cmo3KeyformLowering(index, editor, baseline, notices)
-	private val structure = Cmo3StructureLowering(index.modelSource, index, editor, edited, notices, editedSeams = editedSeams)
+	private val keyforms = Cmo3KeyformLowering(index, editor, baseline, canvasBase, notices)
+	private val structure = Cmo3StructureLowering(index.modelSource, index, editor, edited, canvasBase, notices, editedSeams = editedSeams)
 
 	private fun unsupported(
 		category: ExportEntityCategory,
@@ -426,36 +427,22 @@ internal class Cmo3PropertyLowering(
 	}
 
 	private fun lowerMeshPositions(source: CArtMeshSource, drawableId: String, editedDrawable: Mesh) {
-		val origBase = source.positions as? FloatArray
-		val newBase = editedDrawable.geometry?.positions?.shared()
-		if (origBase == null || newBase == null || origBase.size != newBase.size) {
+		val baselineDrawable = baselineDrawableById[drawableId]
+		val baselineRest = baselineDrawable?.geometry?.positions?.shared()
+		val rest = editedDrawable.geometry?.positions?.shared()
+		if (baselineRest == null || rest == null || baselineRest.size != rest.size) {
 			unsupported(ExportEntityCategory.Drawable, drawableId, ExportNoticeReason.BaseGeometryVertexCountMismatch)
 			return
 		}
 		for (form in Cmo3Import.elementsOf(source.keyforms).filterIsInstance<CArtMeshForm>()) {
 			val origAbsolute = form.positions as? FloatArray ?: continue
-			if (origAbsolute.size != newBase.size) {
+			if (origAbsolute.size != rest.size) {
 				continue
 			}
-			val rebased =
-				FloatArray(origAbsolute.size) { component ->
-					if (newBase[component].toRawBits() == origBase[component].toRawBits()) {
-						origAbsolute[component]
-					} else {
-						newBase[component] + (origAbsolute[component] - origBase[component])
-					}
-				}
-			form.positions = rebased
+			form.positions = formMovedWithRest(origAbsolute, baselineRest, rest)
 			editor.ensureChildSlot(form, "CArtMeshForm", "positions")
 		}
-		source.positions = newBase.copyOf()
-		editor.ensureChildSlot(source, "CArtMeshSource", "positions", "uvs")
-		val editableMesh = Cmo3Import.editableMeshOf(source)
-		val pointArray = editableMesh?.point as? FloatArray
-		if (editableMesh != null && (pointArray == null || pointArray.size == newBase.size)) {
-			editableMesh.point = newBase.copyOf()
-			editor.ensureChildSlot(editableMesh, "GEditableMesh2", "point", "pointPriority")
-		}
+		canvasBase.write(source, baselineDrawable, editedDrawable, editor)
 	}
 
 	private fun lowerMeshUvs(source: CArtMeshSource, drawableId: String, editedDrawable: Mesh) {

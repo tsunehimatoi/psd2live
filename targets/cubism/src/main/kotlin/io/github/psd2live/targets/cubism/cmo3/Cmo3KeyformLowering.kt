@@ -64,6 +64,7 @@ internal class Cmo3KeyformLowering(
 	private val index: Cmo3GraphIndex,
 	private val editor: Cmo3GraphEditor,
 	private val baseline: RigIR,
+	private val canvasBase: Cmo3CanvasBase,
 	private val notices: MutableList<ExportNotice>,
 ) {
 	private val parameterIdByUuid: Map<String, String> =
@@ -361,12 +362,13 @@ internal class Cmo3KeyformLowering(
 		alsoWriteBase: Boolean,
 	) {
 		val subject = editedDrawable.id
-		val editedBase = editedDrawable.geometry?.positions?.shared()
-		if (editedBase == null) {
+		val rest = editedDrawable.geometry?.positions?.shared()
+		if (rest == null) {
 			unsupported(ExportEntityCategory.Drawable, subject, ExportNoticeReason.KeyformsWithoutBaseMesh)
 			return
 		}
-		val baselineBase = baselineDrawableById[editedDrawable.id]?.geometry?.positions?.shared()
+		val baselineDrawable = baselineDrawableById[editedDrawable.id]
+		val baselineRest = baselineDrawable?.geometry?.positions?.shared()?.takeIf { it.size == rest.size }
 		val statics =
 			mapOf<Channel, ChannelValue>(
 				Channel.DRAW_ORDER to ChannelValue.Scalar(editedDrawable.drawOrder),
@@ -406,17 +408,16 @@ internal class Cmo3KeyformLowering(
 						screenColor = Cmo3SkeletonBuilder.identityScreenColor()
 						coordType = template?.coordType ?: formCoordType(editedDrawable.parent != null)
 					}
-			val origAbsolute = (existing?.positions as? FloatArray)?.takeIf { it.size == editedBase.size }
+			val origAbsolute = (existing?.positions as? FloatArray)?.takeIf { it.size == rest.size }
 			val absolute =
-				FloatArray(editedBase.size) { component ->
+				FloatArray(rest.size) { component ->
 					val delta = deltas?.getOrNull(component) ?: 0f
 					val reusable =
 						origAbsolute != null &&
-							baselineBase != null &&
-							baselineBase.size == editedBase.size &&
-							editedBase[component].toRawBits() == baselineBase[component].toRawBits() &&
-							delta.toRawBits() == (origAbsolute[component] - baselineBase[component]).toRawBits()
-					if (reusable) origAbsolute[component] else editedBase[component] + delta
+							baselineRest != null &&
+							rest[component].toRawBits() == baselineRest[component].toRawBits() &&
+							delta.toRawBits() == (origAbsolute[component] - baselineRest[component]).toRawBits()
+					if (reusable) origAbsolute[component] else rest[component] + delta
 				}
 			form.positions = absolute
 			editor.ensureChildSlot(form, "CArtMeshForm", "positions")
@@ -444,8 +445,7 @@ internal class Cmo3KeyformLowering(
 				gridForms.add(writeMeshForm(existing, (cell.geometry as? MeshOffsets)?.deltas?.shared(), cell.channels))
 			}
 			if (alsoWriteBase) {
-				val origBase = source.positions as? FloatArray
-				if (!rebuildMorphs && origBase != null && origBase.size == editedBase.size) {
+				if (!rebuildMorphs && baselineRest != null) {
 					val rewrittenGridForms = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
 					gridForms.forEach { gridForm -> rewrittenGridForms.add(gridForm) }
 					for (morphForm in existingMorphForms(source.keyformMorphTargetSet, source.keyforms)) {
@@ -453,28 +453,14 @@ internal class Cmo3KeyformLowering(
 							continue
 						}
 						val origAbsolute = morphForm.positions as? FloatArray
-						if (origAbsolute == null || origAbsolute.size != editedBase.size) {
+						if (origAbsolute == null || origAbsolute.size != rest.size) {
 							continue
 						}
-						morphForm.positions =
-							FloatArray(origAbsolute.size) { component ->
-								if (editedBase[component].toRawBits() == origBase[component].toRawBits()) {
-									origAbsolute[component]
-								} else {
-									editedBase[component] + (origAbsolute[component] - origBase[component])
-								}
-							}
+						morphForm.positions = formMovedWithRest(origAbsolute, baselineRest, rest)
 						editor.ensureChildSlot(morphForm, "CArtMeshForm", "positions")
 					}
 				}
-				source.positions = editedBase.copyOf()
-				editor.ensureChildSlot(source, "CArtMeshSource", "positions", "uvs")
-				val editableMesh = Cmo3Import.editableMeshOf(source)
-				val pointArray = editableMesh?.point as? FloatArray
-				if (editableMesh != null && (pointArray == null || pointArray.size == editedBase.size)) {
-					editableMesh.point = editedBase.copyOf()
-					editor.ensureChildSlot(editableMesh, "GEditableMesh2", "point", "pointPriority")
-				}
+				canvasBase.write(source, baselineDrawable, editedDrawable, editor)
 			}
 			if (!writeGridWeb(source, subject, source.keyformGridSource, { source.keyformGridSource = it }, bundle, gridForms)) {
 				return
