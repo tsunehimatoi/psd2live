@@ -177,7 +177,8 @@ internal fun <V> WorkspaceHost<V>.submitDirectEdit(
                     current.facts().projectId == expectedUi.facts().projectId &&
                         current.facts().openGeneration == expectedUi.facts().openGeneration,
                 ) { "Editor edit belongs to an old project load" }
-                showCommit(model, next, summary, current, base = null)
+                // Settings still showing this edit follow its commit; later ones belong to an edit yet to commit.
+                showCommit(model, next, summary, current, base = document)
             }
             WorkspaceDocumentCommands.changedPoses(captured, prepared, preview).takeIf { it.isNotEmpty() }
                 ?.let { presentation.posesChanged(expectedUi, it) }
@@ -189,7 +190,7 @@ internal fun <V> WorkspaceHost<V>.submitDirectEdit(
                     if (committed.applied) {
                         scheduleHistoryPersistence(projectId)
                     } else {
-                        showCommit(committed.capture.model, committed.capture.document, summary, current, base = null)
+                        showCommit(committed.capture.model, committed.capture.document, summary, current, base = document)
                     }
                     presentation.modelPublished(committed.capture.model)
                 }

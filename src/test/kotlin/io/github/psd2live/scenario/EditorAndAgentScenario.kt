@@ -5,6 +5,7 @@ import io.github.psd2live.agent.AgentToolProfile
 import io.github.psd2live.agent.createAgentMcpServer
 import io.github.psd2live.application.*
 import io.github.psd2live.core.RasterPaintEngine
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.state.PSD2LiveViewModel
@@ -14,6 +15,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
 import io.github.psd2live.rig.model.ParameterId
@@ -236,6 +238,29 @@ class EditorAndAgentScenario {
 		assertEquals(2f, vm.state.value.previewModel!!.config.headTurnStrength)
 		assertEquals("Authored turn", vm.state.value.previewModel!!.rig.puppet.parameters.single { it.id.raw == "ParamAngleX" }.name)
 		assertEquals("Authored turn", workspace.captureQueries().currentPuppet()!!.parameters.single { it.id.raw == "ParamAngleX" }.name)
+	}
+
+	@Test fun aSliderMovedWhileAnEarlierChangeCommitsKeepsItsLastValue() = editor {
+		workspace.importPsd(Characters.headPsd(temp).toString(), true)
+		consistent("imported")
+		val nodes = workspace.history().nodes.size
+		fun committed() = WorkspaceSettingsCodec.decode(workspace.captureQueries().projectSettings()).headTurnStrength
+		// The first change cannot commit before the drag has moved the slider on.
+		workspace.host.editMutex.withLock {
+			withContext(Dispatchers.Main) {
+				vm.setHeadStrength(1.1f)
+				vm.beginEditorGesture()
+				vm.setHeadStrength(2.3f)
+			}
+		}
+		workspace.awaitEditorDrafts()
+		assertEquals(1.1f, committed())
+		assertEquals(2.3f, vm.state.value.headStrength, "the earlier commit moved the slider back")
+		withContext(Dispatchers.Main) { vm.endEditorGesture() }
+		consistent("slider released")
+		assertEquals(2.3f, committed(), "the slider's last value was lost")
+		assertEquals(2.3f, vm.state.value.previewModel!!.config.headTurnStrength)
+		assertEquals(nodes + 2, workspace.history().nodes.size)
 	}
 
 	@Test fun canvasPaintRebuildsByDefaultAndCanKeepTheExistingMesh() = editor {
