@@ -69,7 +69,7 @@ internal object WorkspaceMaterialQueries {
         state.assetReferenceCounts?.get(assetId.raw)?.let { return it }
         val present = state.layers.mapTo(HashSet()) { it.id.raw }
         val layerCount = state.layerAssetIds.count { (lid, aid) -> lid in present && aid == assetId }
-        val refCount = state.layout.references.count { it.materialId == assetId.raw }
+        val refCount = state.references.count { it.assetId == assetId }
         val hdCount = state.assets.assets.count { it.id != assetId && it.hdOriginalAssetId == assetId }
         return layerCount + refCount + hdCount
     }
@@ -105,14 +105,14 @@ internal object WorkspaceMaterialQueries {
             folderId?.let { put("folder_id", it) }
             putJsonArray("path") { pool.ancestry(folderId).reversed().forEach { add(buildJsonObject { put("id", it.id); put("name", it.name) }) } }
             put("total", rows.size)
-            state.layout.reference?.let { reference -> putJsonObject("reference") {
-                put("material_id", reference.materialId)
+            state.reference?.let { reference -> putJsonObject("reference") {
+                put("material_id", reference.assetId.raw)
                 putJsonArray("rect") { reference.rect.let { listOf(it.left, it.top, it.width, it.height) }.forEach { add(JsonPrimitive(it)) } }
                 put("opacity", reference.opacity); put("visible", reference.visible)
             } }
-            if (state.layout.references.isNotEmpty()) putJsonArray("references") {
-                for (reference in state.layout.references) add(buildJsonObject {
-                    put("id", reference.id); put("material_id", reference.materialId)
+            if (state.references.isNotEmpty()) putJsonArray("references") {
+                for (reference in state.references) add(buildJsonObject {
+                    put("id", reference.id); put("material_id", reference.assetId.raw)
                     putJsonArray("rect") { reference.rect.let { listOf(it.left, it.top, it.width, it.height) }.forEach { add(JsonPrimitive(it)) } }
                     put("opacity", reference.opacity); put("visible", reference.visible); put("rotation", reference.rotation)
                     put("locked", reference.locked); put("under", reference.under)

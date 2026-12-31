@@ -613,7 +613,7 @@ fun CanvasViewportComposable(
 	// The Layout reference images and their pixel handles, laid over or under Edit canvases; keeps encoded PNGs
 	// undecoded across unrelated state emissions and compares by stable AssetPixelData instead of LayerRaster.
 	val layoutReferences by remember(viewModel) {
-		viewModel.state.map { s -> s.layout.references.mapNotNull { r -> s.assets.asset(r.materialId)?.pixels?.let { r to it } } }
+		viewModel.state.map { s -> s.scene.references.mapNotNull { r -> s.assets.asset(r.assetId)?.pixels?.let { r to it } } }
 			.distinctUntilChanged()
 	}.collectAsState(emptyList())
 	// Each material's pixels converted once while its pixel handle stays resident.
@@ -813,7 +813,7 @@ fun CanvasViewportComposable(
 	// The window whose Skia context this preview draws in; the frame's texture lives there.
 	fun selectedReference() = shownReferences().firstOrNull { it.first.id == viewModel.uiState.value.forCanvas(canvasId).selectedReferenceId }?.first
 	fun editableSelectedReference() = selectedReference()?.takeUnless { it.locked }
-	fun referenceAt(at: Offset): io.github.psd2live.project.LayoutReference? {
+	fun referenceAt(at: Offset): io.github.psd2live.document.scene.SceneReferenceNode? {
 		val viewport = currentViewportFor(viewSize)
 		return pickCanvasReference(shownReferences().map { it.first }, at, viewport) {
 			editor.layerCandidates(at, viewport).isNotEmpty()

@@ -548,7 +548,7 @@ private fun MutableList<ToolOption>.addReferencePins(editor: CanvasEditor, layer
     if (puppet.parameters.isEmpty()) return
     add(SectionOption("layer.pin", "layers.pin.menu", OptionPlace.MENU, submenu = true, icon = OptionIcon.PIN, alwaysFolds = true))
     add(ReferencePinsOption("layer.pins", target))
-    if (target.pin(editor.state.layout).isNotEmpty()) add(ActionOption("layer.unpin", "layers.pin.clear", { it.editable }, { e ->
+    if (target.pin(editor.state).isNotEmpty()) add(ActionOption("layer.unpin", "layers.pin.clear", { it.editable }, { e ->
         e.viewModel.setReferencePin(target, emptyList())
     }, OptionIcon.CLEAR, place = OptionPlace.MENU))
 }

@@ -493,7 +493,7 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
                     .map { "material:${it.raw}" })
                 .plus(result.capture.document.assets.assets.filter { item -> before.document.assets.asset(item.id)?.let { it !== item } == true }
                     .map { "material:${it.id.raw}" })
-                .plus(listOf("reference").filter { before.document.layout.reference != result.capture.document.layout.reference })
+                .plus(listOf("reference").filter { before.document.scene.references != result.capture.document.scene.references })
                 .plus(listOf("drawing_kit").filter { before.document.layout.drawingKit != result.capture.document.layout.drawingKit })
                 .plus(WorkspaceSidecarEdits.changed(before.document, before.model.rig.puppet, result.capture.document, result.capture.model.rig.puppet)).distinct()
             return WorkspaceMutationResult(result.capture.historyHead, result.capture.revision, emptyList(), summary,
@@ -556,7 +556,7 @@ internal class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<R
             afterDoc.assets.assets.forEach { item ->
                 if (beforeDoc.assets.asset(item.id)?.let { it !== item } == true) add("material:${item.id.raw}")
             }
-            if (beforeDoc.layout.reference != afterDoc.layout.reference) add("reference")
+            if (beforeDoc.scene.references != afterDoc.scene.references) add("reference")
             if (beforeDoc.layout.drawingKit != afterDoc.layout.drawingKit) add("drawing_kit")
             addAll(WorkspaceSidecarEdits.changed(beforeDoc, beforePuppet, afterDoc, afterPuppet))
         }.distinct()

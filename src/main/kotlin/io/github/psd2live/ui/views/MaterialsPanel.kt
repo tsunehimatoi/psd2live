@@ -331,7 +331,7 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 	val window = LocalAwtWindow.current
 	val density = androidx.compose.ui.platform.LocalDensity.current
 	val library = state.assets
-	val referenceGraph = remember(library, state.layerAssetIds, state.scene, state.atlas, state.layout.references) {
+	val referenceGraph = remember(library, state.layerAssetIds, state.scene, state.atlas) {
 		vm.assetReferenceGraph(state)
 	}
 	val references = remember(library, referenceGraph) {
@@ -692,7 +692,7 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 				}
 				val ids = items.mapTo(HashSet()) { it.id.raw }
 				val users = items.flatMap { references[it.id.raw].orEmpty() }.distinct()
-				val referenceCount = state.layout.references.count { it.materialId in ids }
+				val referenceCount = state.scene.references.count { it.assetId.raw in ids }
 				val layerNames = state.analysis?.source?.layers?.associate { it.id.raw to it.name }.orEmpty()
 				materialLocateLine(users, layerNames) { close(); vm.selectLayer(it) }?.let(::add)
 				if (!readOnly) {

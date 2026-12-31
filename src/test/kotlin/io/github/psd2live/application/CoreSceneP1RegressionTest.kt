@@ -38,10 +38,10 @@ import io.github.psd2live.document.scene.SceneGluePair
 import io.github.psd2live.document.scene.SceneKeyformEntry
 import io.github.psd2live.document.scene.SceneKeyformTargetKind
 import io.github.psd2live.document.scene.SceneParameterNode
+import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.document.scene.SceneVertexGroupNode
 import io.github.psd2live.document.scene.WarpDeformerNode
-import io.github.psd2live.project.LayoutReference
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceLayout
 import io.github.psd2live.rig.edit.withParameterDeleted
@@ -147,14 +147,14 @@ class CoreSceneP1RegressionTest {
 		val recFace = SceneLayerRecord(LayerId("layer_face"), faceAsset.id, "Face", order = 1, bounds = LayerBounds(0, 0, 16, 16))
 		val recEye = SceneLayerRecord(LayerId("layer_eye"), eyeAsset.id, "Eye", order = 0, bounds = LayerBounds(2, 2, 16, 16))
 		val source = AssetBackedSourceArt(64, 64, pool, listOf(recFace, recEye))
-		val ref = LayoutReference(materialId = refAsset.id.raw, rect = LayerCanvasRect(0f, 0f, 32f, 32f), id = "ref_1")
+		val ref = SceneReferenceNode(id = "ref_1", assetId = refAsset.id, rect = LayerCanvasRect(0f, 0f, 32f, 32f))
 		val doc = WorkspaceDocument(
 			source = source,
 			layerVisibility = mapOf("layer_face" to true, "layer_eye" to true),
 			layerOverrides = emptyMap(),
 			parentOverrides = emptyMap(),
 			rigEdits = RigEditOverlay.Empty,
-			layout = WorkspaceLayout(references = listOf(ref)),
+			layout = WorkspaceLayout.Empty,
 			assets = pool,
 		)
 
@@ -188,8 +188,9 @@ class CoreSceneP1RegressionTest {
 			glues = listOf(glue),
 			deformPaths = listOf(path),
 			vertexGroups = listOf(vg),
+			references = listOf(ref),
 		)
-		return doc to scene
+		return doc.withScene(scene) to scene
 	}
 
 	@Test
@@ -453,7 +454,7 @@ class CoreSceneP1RegressionTest {
 		val cutFolder = clip.cut("proj-a", doc, scene, listOf(ClipboardSelection.AssetFolder("folder_head")))
 		assertTrue(cutFolder.document.assets.folders.isEmpty())
 		assertTrue(cutFolder.scene.meshes.isEmpty())
-		assertTrue(cutFolder.document.layout.references.isEmpty())
+		assertTrue(cutFolder.scene.references.isEmpty())
 		val pastedFolder = clip.paste("proj-a", cutFolder.document, cutFolder.scene)
 		assertEquals(1, pastedFolder.document.assets.folders.size)
 		assertEquals(3, pastedFolder.document.assets.assets.size)
@@ -461,8 +462,8 @@ class CoreSceneP1RegressionTest {
 		assertNotNull(pastedFolder.scene.mesh("mesh_eye"))
 		assertEquals(listOf("mesh_face"), pastedFolder.scene.requireMesh("mesh_eye").maskedBy)
 		assertTrue(pastedFolder.scene.glues.any { it.meshA == "mesh_face" && it.meshB == "mesh_eye" })
-		assertEquals(1, pastedFolder.document.layout.references.size)
-		assertEquals("ref_1", pastedFolder.document.layout.references.single().id)
+		assertEquals(1, pastedFolder.scene.references.size)
+		assertEquals("ref_1", pastedFolder.scene.references.single().id)
 	}
 
 	@Test

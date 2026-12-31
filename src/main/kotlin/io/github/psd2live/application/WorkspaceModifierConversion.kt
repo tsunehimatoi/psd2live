@@ -263,7 +263,7 @@ internal object WorkspaceModifierConversion {
             atlas = model.atlas,
             plan = model.atlas.plan,
             assetIdByTileId = assetIdByLayerOrTile,
-        ).copy(physics = bakedPhysics, motions = allClips, hitAreas = document.rigEdits.hitAreas)
+        ).copy(references = document.scene.references, physics = bakedPhysics, motions = allClips, hitAreas = document.rigEdits.hitAreas)
         val bakedScene = if (generatedAssetByTile.isEmpty()) rawBakedScene else {
             val tileByDrawable = bakedRig.puppet.drawables.associate { it.id.raw to it.atlasTileId?.raw }
             rawBakedScene.copy(meshes = rawBakedScene.meshes.map { mesh ->

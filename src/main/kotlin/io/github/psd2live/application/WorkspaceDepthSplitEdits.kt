@@ -176,6 +176,7 @@ internal object WorkspaceDepthSplitEdits {
 
         val baseScene = if (baseDoc.scene.meshes.isNotEmpty()) baseDoc.scene
         else SceneStateMapper.fromRig(authoredRig, baseDoc.source, baseDoc.assets, model.modifierAuthorAtlas ?: model.atlas)
+            .copy(references = baseDoc.scene.references)
         val sourceMesh = requireNotNull(baseScene.mesh(sourceId)) { "Source mesh missing from scene: $sourceId" }
         val backMesh = sourceMesh.copy(
             id = backMeshId,

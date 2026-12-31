@@ -159,7 +159,7 @@ class AgentReadBackScenario {
 		val nodes = host.history().nodes.size
 		val job = edit("material_import", "paths" to listOf(Characters.disc(files, size = 16).toString()), "as_reference" to true, "reference_under" to true)
 		job["id"]?.let { call("job_wait", req("id" to it.jsonPrimitive.content, "timeout_ms" to 20000)) }
-		assertTrue(assertNotNull(host.layoutState()).layout.references.single().under, "the background reference is not behind the model")
+		assertTrue(assertNotNull(host.layoutState()).references.single().under, "the background reference is not behind the model")
 		assertEquals(nodes + 1, host.history().nodes.size, "the background reference took more than one history edit")
 		val layersBefore = assertNotNull(host.layoutState()).layers.map { it.id.raw }.toSet()
 		val layers = edit("layer_import_images", "paths" to listOf(Characters.disc(files, size = 12).toString()), "as_reference" to true)

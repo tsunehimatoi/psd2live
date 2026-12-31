@@ -79,7 +79,9 @@ import io.github.psd2live.document.atlas.AtlasPackConfig
 import io.github.psd2live.document.atlas.AtlasRotationMode
 import io.github.psd2live.document.atlas.AtlasState
 import io.github.psd2live.document.interior.NativeInteriorEffect
+import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.document.scene.SceneStateCodec
+import io.github.psd2live.project.ReferencePins
 import io.github.psd2live.document.settings.MotionPresetSettings
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.format.compile.RigIrObjects
@@ -199,7 +201,11 @@ internal object LegacyProjectConverter {
 			reasons += "legacy_root_keys:${unknownRoot.sorted().joinToString(",")}"
 		}
 		if (rawLayout != null) {
-			val unknownLayout = rawLayout.keys - WorkspaceStore.CLEAN_LAYOUT_KEYS - LegacyAssetSnapshotConverter.LEGACY_LAYER_MATERIALS
+			if ("reference" in rawLayout || "references" in rawLayout) {
+				reasons += "legacy_layout_references"
+			}
+			val unknownLayout = rawLayout.keys - WorkspaceStore.CLEAN_LAYOUT_KEYS -
+				LegacyAssetSnapshotConverter.LEGACY_LAYER_MATERIALS - setOf("reference", "references")
 			if (unknownLayout.isNotEmpty()) {
 				reasons += "legacy_layout_keys:${unknownLayout.sorted().joinToString(",")}"
 			}
@@ -410,7 +416,7 @@ internal object LegacyProjectConverter {
 				val obj = elem as? JsonObject ?: return@map elem
 				val imagePath = obj["imagePath"]?.jsonPrimitive?.contentOrNull
 				if (imagePath == null || "image" in obj) return@map obj
-				val safePath = !Path.of(imagePath).isAbsolute && !imagePath.contains("..")
+				val safePath = runCatching { !Path.of(imagePath).isAbsolute }.getOrDefault(false) && !imagePath.contains("..")
 				val bytes = if (safePath) reader.readEntryBytes(imagePath) else null
 				val next = obj.toMutableMap()
 				next.remove("imagePath")
@@ -508,6 +514,7 @@ internal object LegacyProjectConverter {
 			val physics = PhysicsCatalog.active(evaluatedModel)
 			val builtScene = baseScene.copy(
 				meshes = remappedMeshes,
+				references = document.scene.references,
 				physics = physics,
 				motions = document.rigEdits.motionClips,
 				hitAreas = document.rigEdits.hitAreas,
@@ -552,7 +559,13 @@ internal object LegacyProjectConverter {
 		}
 		val effectiveRigBase = if (journalGeneratorOverrides.isEmpty()) cleanRigBase
 		else cleanRigBase.copy(generatorOverrides = (cleanRigBase.generatorOverrides + journalGeneratorOverrides).distinct())
-		val layout = WorkspaceLayoutCodec.decode(raw[WorkspaceLayoutCodec.LAYOUT] as? JsonObject)
+		val rawLayoutObj = raw[WorkspaceLayoutCodec.LAYOUT] as? JsonObject
+		val layout = WorkspaceLayoutCodec.decode(rawLayoutObj)
+		val rawSceneDecodedRefs = (raw[SceneStateCodec.SCENE] as? JsonObject)?.let { sceneObj ->
+			runCatching { SceneStateCodec.decode(sceneObj).references }.getOrDefault(emptyList())
+		}.orEmpty()
+		val legacyLayoutRefs = decodeLegacyLayoutReferences(rawLayoutObj)
+		val mergedReferences = mergeReferenceNodes(rawSceneDecodedRefs, legacyLayoutRefs)
 		val cpIdx = rawJournal.indexOfLast { it["op"]?.jsonPrimitive?.contentOrNull == "rig_checkpoint" }
 
 		// CMO3 legacy archive conversion: ALWAYS preserve the CMO3 rig and lazy EncodedPngPixelData pages,
@@ -569,6 +582,7 @@ internal object LegacyProjectConverter {
 				cleanSettings = cleanSettings,
 				cleanRigBase = effectiveRigBase,
 				layout = layout,
+				preservedReferences = mergedReferences,
 				path = path,
 				reader = reader,
 				checkCancelled = checkCancelled,
@@ -795,11 +809,12 @@ internal object LegacyProjectConverter {
 		finalPool = poolWithModifiers
 		val finalSource = backedSource.withAssets(finalPool)
 
-		// On Path B (RECOMPUTE_MODERN) with an active modifier stack, keep SceneState.Empty so RigModifierPipeline
-		// builds cleanly from (AssetPool, source) + modifierStack instead of feeding post-rigged deformers back into
-		// `rig.scaffold` ("A shared binding hierarchy requires targets in the same authored frame").
+		// On Path B (RECOMPUTE_MODERN) with an active modifier stack, keep SceneState.Empty (except preserved
+		// reference overlays) so RigModifierPipeline builds cleanly from (AssetPool, source) + modifierStack
+		// instead of feeding post-rigged deformers back into `rig.scaffold`.
 		val finalScene = if (keepLiveModifierStack) {
-			io.github.psd2live.document.scene.SceneState.Empty
+			if (mergedReferences.isEmpty()) io.github.psd2live.document.scene.SceneState.Empty
+			else io.github.psd2live.document.scene.SceneState(references = mergedReferences)
 		} else if (evaluatedRig != null) {
 			val baseScene = SceneStateMapper.fromRig(
 				rig = evaluatedRig,
@@ -839,16 +854,18 @@ internal object LegacyProjectConverter {
 			}
 			baseScene.copy(
 				meshes = remappedMeshes,
+				references = mergedReferences,
 				physics = evaluatedPhysics,
 				motions = effectiveRigBase.motionClips,
 				hitAreas = effectiveRigBase.hitAreas,
 			)
 		} else {
-			SceneStateCodec.decode(
+			val decoded = SceneStateCodec.decode(
 				value = raw[SceneStateCodec.SCENE] as? JsonObject,
 				decodeMotion = { MotionData.fromJson(it.jsonObject) },
 				decodePhysics = { RigPhysicsEdit.fromJson(it.jsonObject) },
 			)
+			if (mergedReferences == decoded.references) decoded else decoded.copy(references = mergedReferences)
 		}
 
 		val overrides = convertLegacyOverrides(raw["textureOverrides"] as? JsonObject, finalScene)
@@ -924,6 +941,7 @@ internal object LegacyProjectConverter {
 		cleanSettings: JsonObject,
 		cleanRigBase: RigEditOverlay,
 		layout: io.github.psd2live.project.WorkspaceLayout,
+		preservedReferences: List<SceneReferenceNode>,
 		path: ProjectMigrationPath,
 		reader: LegacyArchiveReader,
 		checkCancelled: () -> Unit,
@@ -1121,6 +1139,7 @@ internal object LegacyProjectConverter {
 			applyVisibilityToScene(
 				mapped.copy(
 					meshes = remappedMeshes,
+					references = preservedReferences,
 					physics = mergedPhysics,
 					motions = cleanRigBase.motionClips,
 					hitAreas = cleanRigBase.hitAreas,
@@ -1129,6 +1148,7 @@ internal object LegacyProjectConverter {
 		} else {
 			applyVisibilityToScene(
 				lazyImport.scene.copy(
+					references = preservedReferences,
 					physics = mergedPhysics,
 					motions = cleanRigBase.motionClips,
 					hitAreas = cleanRigBase.hitAreas,
@@ -1624,6 +1644,40 @@ internal object LegacyProjectConverter {
 		return if (changed) {
 			stack.copy(instances = upgradedInstances, appliedCapabilities = upgradedApplied).toJson()
 		} else stackJson
+	}
+
+	private fun decodeLegacyLayoutReferences(rawLayout: JsonObject?): List<SceneReferenceNode> {
+		if (rawLayout == null) return emptyList()
+		val items = (rawLayout["references"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+			?: listOfNotNull(rawLayout["reference"] as? JsonObject)
+		return items.mapNotNull { value ->
+			val rectArr = (value["rect"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.floatOrNull }
+			if (rectArr == null || rectArr.size < 4) return@mapNotNull null
+			val assetRaw = value["assetId"]?.jsonPrimitive?.contentOrNull
+				?: value["materialId"]?.jsonPrimitive?.contentOrNull
+				?: return@mapNotNull null
+			SceneReferenceNode(
+				id = value["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: SceneReferenceNode.FIRST_ID,
+				assetId = AssetId(assetRaw),
+				rect = LayerCanvasRect(rectArr[0], rectArr[1], rectArr[2], rectArr[3]),
+				opacity = (value["opacity"]?.jsonPrimitive?.floatOrNull ?: 0.5f).coerceIn(0f, 1f),
+				visible = value["visible"]?.jsonPrimitive?.booleanOrNull ?: true,
+				rotation = value["rotation"]?.jsonPrimitive?.floatOrNull?.takeIf { it.isFinite() } ?: 0f,
+				locked = value["locked"]?.jsonPrimitive?.booleanOrNull ?: false,
+				under = value["under"]?.jsonPrimitive?.booleanOrNull ?: false,
+				pins = value["pins"]?.let { runCatching { ReferencePins.decode(it) }.getOrNull() }.orEmpty(),
+			)
+		}
+	}
+
+	private fun mergeReferenceNodes(
+		sceneRefs: List<SceneReferenceNode>,
+		legacyRefs: List<SceneReferenceNode>,
+	): List<SceneReferenceNode> {
+		if (legacyRefs.isEmpty()) return sceneRefs
+		if (sceneRefs.isEmpty()) return legacyRefs
+		val seen = sceneRefs.mapTo(HashSet()) { it.id }
+		return sceneRefs + legacyRefs.filter { it.id !in seen }
 	}
 
 	private fun cleanRigOverlay(

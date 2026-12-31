@@ -6,11 +6,11 @@ import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.RasterImage
 import io.github.psd2live.document.asset.AssetId
 import io.github.psd2live.document.asset.AssetPool
+import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.document.scene.SceneStateCodec
 import io.github.psd2live.project.AssetPoolCodec
 import io.github.psd2live.project.CrossProjectClipboard
-import io.github.psd2live.project.LayoutReference
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -85,7 +85,7 @@ internal object UnifiedClipboardCodec {
 			if (snapshot.references.isNotEmpty()) putJsonArray("references") {
 				for (ref in snapshot.references) addJsonObject {
 					put("id", ref.id)
-					put("materialId", ref.materialId)
+					put("assetId", ref.assetId.raw)
 					putJsonObject("rect") {
 						put("left", ref.rect.left)
 						put("top", ref.rect.top)
@@ -148,15 +148,17 @@ internal object UnifiedClipboardCodec {
 			}
 		}
 		val scene = SceneStateCodec.decode(manifest["scene"]?.jsonObject)
-		val references = manifest["references"]?.jsonArray.orEmpty().map { el ->
+		val references = manifest["references"]?.jsonArray?.map { el ->
 			val obj = el.jsonObject
 			val r = obj.getValue("rect").jsonObject
 			val pins = obj["pins"]?.jsonArray.orEmpty().map { p ->
 				p.jsonObject.mapValues { (_, v) -> v.jsonPrimitive.float }
 			}
-			LayoutReference(
+			val assetRef = obj["assetId"]?.jsonPrimitive?.contentOrNull
+				?: obj.getValue("materialId").jsonPrimitive.content
+			SceneReferenceNode(
 				id = obj.getValue("id").jsonPrimitive.content,
-				materialId = obj.getValue("materialId").jsonPrimitive.content,
+				assetId = AssetId(assetRef),
 				rect = LayerCanvasRect(
 					r.getValue("left").jsonPrimitive.float,
 					r.getValue("top").jsonPrimitive.float,
@@ -170,7 +172,7 @@ internal object UnifiedClipboardCodec {
 				locked = obj["locked"]?.jsonPrimitive?.booleanOrNull ?: false,
 				pins = pins,
 			)
-		}
+		} ?: scene.references
 		val explicitPool = AssetPoolCodec.decode(
 			value = manifest["explicitAssets"]?.jsonObject,
 			rasterOf = ::loadRaster,

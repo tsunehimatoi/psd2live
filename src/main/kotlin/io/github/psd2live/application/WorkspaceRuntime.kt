@@ -775,5 +775,5 @@ internal class WorkspaceRuntime<M>(
 
 /** Whether [after] differs from [before] only in its reference images, which no build of the model reads. */
 internal fun onlyReferenceImagesChanged(before: WorkspaceDocument, after: WorkspaceDocument): Boolean =
-    before.layout.references != after.layout.references &&
-        before.copy(layout = before.layout.copy(references = after.layout.references)) == after
+    before.scene.references != after.scene.references &&
+        before.copy(scene = before.scene.copy(references = after.scene.references)) == after

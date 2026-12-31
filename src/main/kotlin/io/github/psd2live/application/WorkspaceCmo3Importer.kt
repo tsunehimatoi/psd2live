@@ -110,7 +110,8 @@ internal class WorkspaceCmo3Importer(
             meshOverrides = emptyMap(),
             layout = current?.document?.layout?.let(::replacedLayout) ?: WorkspaceLayout.Empty,
             assets = mergedAssets,
-            scene = lazyImport.scene,
+            scene = if (current == null || current.document.scene.references.isEmpty()) lazyImport.scene
+                else lazyImport.scene.copy(references = current.document.scene.references),
             atlas = lazyImport.atlas,
         )
         progress(0.6f, "Building lazy scene preview")
@@ -150,10 +151,10 @@ internal class WorkspaceCmo3Importer(
 }
 
 /**
- * What a CMO3 replacement keeps of the [replaced] document's Layout: the reference images and drawing kit.
+ * What a CMO3 replacement keeps of the [replaced] document's Layout: the drawing kit (reference images stay on `scene.references`).
  */
 internal fun replacedLayout(replaced: WorkspaceLayout): WorkspaceLayout =
-    WorkspaceLayout(references = replaced.references, drawingKit = replaced.drawingKit)
+    WorkspaceLayout(drawingKit = replaced.drawingKit)
 
 internal fun WorkspaceCommit<RigPreviewModel>.mutation(summary: String) = WorkspaceMutationResult(
     capture.historyHead,

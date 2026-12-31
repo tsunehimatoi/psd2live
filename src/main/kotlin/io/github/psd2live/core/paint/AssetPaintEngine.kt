@@ -440,7 +440,7 @@ internal object AssetPaintEngine {
 				}
 		}
 
-		// Compute updated canvas rects for external LayoutReference overlays (and SceneState references) pointing to assetId.
+		// Compute updated canvas rects for SceneState references (and any caller-supplied overlay rects) pointing to assetId.
 		val updatedRefRects = if (expansion == null) emptyMap() else buildMap {
 			for (ref in nextScene.references) {
 				if (ref.assetId == assetId) put(ref.id, ref.rect)

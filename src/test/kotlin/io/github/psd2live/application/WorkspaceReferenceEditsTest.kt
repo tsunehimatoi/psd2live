@@ -1,16 +1,18 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.document.LayerCanvasRect
-import io.github.psd2live.project.LayoutReference
-import io.github.psd2live.project.WorkspaceLayoutCodec
+import io.github.psd2live.document.asset.AssetId
+import io.github.psd2live.document.scene.SceneReferenceNode
+import io.github.psd2live.document.scene.SceneState
+import io.github.psd2live.document.scene.SceneStateCodec
 import io.github.psd2live.scenario.Characters
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @org.junit.jupiter.api.Tag("integration")
@@ -23,34 +25,33 @@ class WorkspaceReferenceEditsTest {
 	fun referencesAreAddedTurnedLockedLaidUnderAndReordered() {
 		val one = WorkspaceMaterialEdits.addReference(document, buildJsonObject { put("material_id", face) })
 		val two = WorkspaceMaterialEdits.addReference(one, buildJsonObject { put("material_id", hair); put("opacity", 0.8f) })
-		val (first, second) = two.layout.references
-		assertEquals(LayoutReference.FIRST_ID, first.id)
-		assertTrue(second.id.startsWith("ref_") && second.materialId == hair && second.opacity == 0.8f)
+		val (first, second) = two.scene.references
+		assertEquals(SceneReferenceNode.FIRST_ID, first.id)
+		assertTrue(second.id.startsWith("ref_") && second.assetId.raw == hair && second.opacity == 0.8f)
 		val turned = WorkspaceMaterialEdits.reference(two, buildJsonObject {
 			put("id", second.id); put("rotation", -30f); put("locked", true); put("under", true)
-		}).layout.reference(second.id)!!
+		}).scene.reference(second.id)!!
 		assertEquals(330f, turned.rotation)
 		assertTrue(turned.locked && turned.under && turned.rect == second.rect)
 		// Without an id the first one is meant, as before there could be several.
 		val faded = WorkspaceMaterialEdits.reference(two, buildJsonObject { put("opacity", 0.25f) })
-		assertEquals(listOf(0.25f, 0.8f), faded.layout.references.map { it.opacity })
+		assertEquals(listOf(0.25f, 0.8f), faded.scene.references.map { it.opacity })
 		val ordered = WorkspaceMaterialEdits.orderReference(two, second.id, 0)
-		assertEquals(listOf(second.id, first.id), ordered.layout.references.map { it.id })
+		assertEquals(listOf(second.id, first.id), ordered.scene.references.map { it.id })
 		val removed = WorkspaceMaterialEdits.reference(ordered, buildJsonObject { put("id", second.id); put("material_id", JsonNull) })
-		assertEquals(listOf(first.id), removed.layout.references.map { it.id })
+		assertEquals(listOf(first.id), removed.scene.references.map { it.id })
 	}
 
 	@Test
-	fun aSingleReferenceIsWrittenAsDocumentsBeforeSeveralWrote() {
-		val single = document.layout.copy(references = listOf(LayoutReference(face, LayerCanvasRect(1f, 2f, 30f, 40f), 0.4f)))
-		val written = WorkspaceLayoutCodec.encodeLayout(single)!!
-		assertEquals(setOf("materialId", "rect", "opacity"), written.getValue("reference").jsonObject.keys)
-		assertNull(written["references"])
-		val several = single.copy(references = single.references + LayoutReference(hair, LayerCanvasRect(0f, 0f, 10f, 10f), id = "ref_x",
+	fun referencesRoundTripThroughAuthoritativeSceneStateCodec() {
+		val single = SceneState(references = listOf(SceneReferenceNode(assetId = AssetId(face), rect = LayerCanvasRect(1f, 2f, 30f, 40f), opacity = 0.4f)))
+		val written = SceneStateCodec.encode(single)
+		assertEquals(setOf("id", "assetId", "rect", "opacity"), written.getValue("references").jsonArray.single().jsonObject.keys)
+		val several = single.copy(references = single.references + SceneReferenceNode(id = "ref_x", assetId = AssetId(hair), rect = LayerCanvasRect(0f, 0f, 10f, 10f),
 			rotation = 15f, locked = true, under = true))
-		val read = WorkspaceLayoutCodec.decode(WorkspaceLayoutCodec.encodeLayout(several))
+		val read = SceneStateCodec.decode(SceneStateCodec.encode(several))
 		assertEquals(several.references, read.references)
-		assertEquals(single.references, WorkspaceLayoutCodec.decode(written).references)
+		assertEquals(single.references, SceneStateCodec.decode(written).references)
 	}
 
 	@Test
@@ -64,21 +65,21 @@ class WorkspaceReferenceEditsTest {
 				add(buildJsonObject { put(parameter.id.raw, parameter.max) }); add(buildJsonObject { put(parameter.id.raw, parameter.min) })
 			})
 		})
-		val reference = image.layout.references.single()
+		val reference = image.scene.references.single()
 		suspend fun mode(document: io.github.psd2live.project.WorkspaceDocument, build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
 			WorkspaceReferenceModes.apply(document, builder.build(document), buildJsonObject(build))
 		val behind = mode(image) { put("reference_id", reference.id); put("mode", "background") }
-		assertTrue(behind.layout.references.single().under)
+		assertTrue(behind.scene.references.single().under)
 		// Into the stack: a reference layer showing the same material over the same rectangle, pinned the same.
 		val layered = mode(behind) { put("reference_id", reference.id); put("mode", "layer") }
-		assertTrue(layered.layout.references.isEmpty())
+		assertTrue(layered.scene.references.isEmpty())
 		val layer = layered.layout.referenceLayerIds.single()
 		assertEquals(face, layered.assetIdOfLayer(layer)?.raw)
 		assertEquals(listOf(mapOf(parameter.id.raw to parameter.max), mapOf(parameter.id.raw to parameter.min)), layered.layout.referencePins[layer])
 		// And out again in front: an image once more, the layer gone.
 		val front = mode(layered) { put("layer_id", layer); put("mode", "foreground") }
-		val back = front.layout.references.single()
-		assertTrue(!back.under && back.materialId == face && back.pins == reference.pins)
+		val back = front.scene.references.single()
+		assertTrue(!back.under && back.assetId.raw == face && back.pins == reference.pins)
 		assertTrue(front.layout.referenceLayerIds.isEmpty() && front.source.layers.none { it.id.raw == layer })
 		assertEquals(reference.rect, back.rect)
 		assertEquals(reference.opacity, back.opacity)

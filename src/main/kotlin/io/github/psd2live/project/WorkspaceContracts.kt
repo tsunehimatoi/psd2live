@@ -266,7 +266,7 @@ enum class WorkspaceViewBackground {
 	CHECKERBOARD,
 }
 
-/** How a view draws the document's reference image ([LayoutReference]): over the model, under it, or their difference. */
+/** How a view draws the document's reference image ([io.github.psd2live.document.scene.SceneReferenceNode]): over the model, under it, or their difference. */
 enum class WorkspaceViewReferenceMode { OVER, UNDER, DIFFERENCE }
 
 data class WorkspaceViewReference(val mode: WorkspaceViewReferenceMode, val opacity: Float? = null)

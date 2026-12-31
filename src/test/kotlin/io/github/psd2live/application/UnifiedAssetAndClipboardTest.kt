@@ -47,12 +47,12 @@ import io.github.psd2live.document.scene.SceneGluePair
 import io.github.psd2live.document.scene.SceneKeyformEntry
 import io.github.psd2live.document.scene.SceneKeyformTargetKind
 import io.github.psd2live.document.scene.SceneParameterNode
+import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.document.scene.SceneStateCodec
 import io.github.psd2live.document.scene.SceneVertexGroupNode
 import io.github.psd2live.document.scene.WarpDeformerNode
 import io.github.psd2live.history.WorkspaceHistoryTree
-import io.github.psd2live.project.LayoutReference
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceLayout
 import io.github.psd2live.rig.eval.rotationXform
@@ -128,9 +128,9 @@ class UnifiedAssetAndClipboardTest {
 		val recFace = SceneLayerRecord(LayerId("layer_face"), faceAsset.id, "Face", order = 1, bounds = LayerBounds(0, 0, 16, 16))
 		val recEye = SceneLayerRecord(LayerId("layer_eye"), eyeAsset.id, "Eye", order = 0, bounds = LayerBounds(2, 2, 16, 16))
 		val source = AssetBackedSourceArt(64, 64, pool, listOf(recFace, recEye))
-		val ref = LayoutReference(materialId = refAsset.id.raw, rect = LayerCanvasRect(0f, 0f, 32f, 32f), id = "ref_1")
+		val ref = SceneReferenceNode(id = "ref_1", assetId = refAsset.id, rect = LayerCanvasRect(0f, 0f, 32f, 32f))
 		val doc = WorkspaceDocument(source, mapOf("layer_face" to true, "layer_eye" to true), emptyMap(), emptyMap(),
-			rigEdits = io.github.psd2live.document.RigEditOverlay.Empty, layout = WorkspaceLayout(references = listOf(ref)), assets = pool)
+			rigEdits = io.github.psd2live.document.RigEditOverlay.Empty, layout = WorkspaceLayout.Empty, assets = pool)
 
 		val partHead = PartNode("part_head", "Head", null, listOf(SceneChildRef.MeshRef("mesh_face"), SceneChildRef.MeshRef("mesh_eye")))
 		val rotHead = RotationDeformerNode("rot_head", "HeadRot", parentDeformerId = null, partId = "part_head", originX = 32f, originY = 32f)
@@ -156,8 +156,9 @@ class UnifiedAssetAndClipboardTest {
 			glues = listOf(glue),
 			deformPaths = listOf(path),
 			vertexGroups = listOf(vg),
+			references = listOf(ref),
 		)
-		return doc to scene
+		return doc.withScene(scene) to scene
 	}
 
 	@Test
@@ -286,10 +287,10 @@ class UnifiedAssetAndClipboardTest {
 
 		// Reference Copy+Paste + Cut+Paste + Delete.
 		val cutRef = clip.cut("proj-a", doc, scene, listOf(ClipboardSelection.Reference("ref_1")))
-		assertTrue(cutRef.document.layout.references.isEmpty())
+		assertTrue(cutRef.scene.references.isEmpty())
 		val pastedRef = clip.paste("proj-a", cutRef.document, cutRef.scene)
-		assertEquals(1, pastedRef.document.layout.references.size)
-		assertEquals("asset_ref", pastedRef.document.layout.references.single().materialId)
+		assertEquals(1, pastedRef.scene.references.size)
+		assertEquals(AssetId("asset_ref"), pastedRef.scene.references.single().assetId)
 
 		// Asset / Folder explicit Copy+Paste creates distinct independent asset; ref-checked delete blocks unless cascade=true.
 		clip.copy("proj-a", doc, scene, listOf(ClipboardSelection.Asset(AssetId("asset_eye"))))
@@ -643,10 +644,10 @@ class UnifiedAssetAndClipboardTest {
 		// 4. Reference: Copy+Paste + Cross-project Paste + Delete
 		clip.copy("proj-a", doc, scene, listOf(ClipboardSelection.Reference("ref_1")))
 		val crossRef = clip.paste("proj-b", emptyTargetDoc, emptyTargetScene)
-		assertEquals(1, crossRef.document.layout.references.size)
+		assertEquals(1, crossRef.scene.references.size)
 		assertEquals(1, crossRef.document.assets.assets.size)
 		val delRef = SceneDeleteMutation.delete(doc, scene, listOf(SceneDeleteTarget.Reference("ref_1")))
-		assertTrue(delRef.document.layout.references.isEmpty())
+		assertTrue(delRef.scene.references.isEmpty())
 
 		// 5. AssetFolder: Copy+Paste + Cut+Paste + Cross-project Paste + Delete (ref-checked & cascade)
 		clip.copy("proj-a", doc, scene, listOf(ClipboardSelection.AssetFolder("folder_head")))

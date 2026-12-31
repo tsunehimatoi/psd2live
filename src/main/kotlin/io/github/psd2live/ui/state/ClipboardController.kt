@@ -80,7 +80,7 @@ internal class ClipboardController(private val vm: PSD2LiveViewModel) {
 			}
 		}
 		current.selectedReferenceId?.let { refId ->
-			if (current.layout.references.any { it.id == refId }) {
+			if (current.scene.references.any { it.id == refId }) {
 				targets += "reference:$refId"
 			}
 		}

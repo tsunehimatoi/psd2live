@@ -24,7 +24,8 @@ import io.github.psd2live.document.asset.DirectRasterPixelData
 import io.github.psd2live.document.asset.ImageAsset
 import io.github.psd2live.document.asset.SceneLayerRecord
 import io.github.psd2live.document.atlas.AtlasRotationMode
-import io.github.psd2live.project.LayoutReference
+import io.github.psd2live.document.scene.SceneReferenceNode
+import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceLayout
@@ -140,10 +141,12 @@ class AtlasAndMaterialSchemaContractTest {
 			),
 		)
 		val backed = AssetBackedSourceArt(128, 128, pool, records)
-		val layout = WorkspaceLayout(
+		val scene = SceneState(
+			canvasWidth = 128,
+			canvasHeight = 128,
 			references = listOf(
-				LayoutReference(id = "ref_1", materialId = refOnlyId.raw, rect = LayerCanvasRect(0f, 0f, 8f, 8f)),
-				LayoutReference(id = "ref_shared", materialId = sharedId.raw, rect = LayerCanvasRect(80f, 80f, 16f, 16f)),
+				SceneReferenceNode(id = "ref_1", assetId = refOnlyId, rect = LayerCanvasRect(0f, 0f, 8f, 8f)),
+				SceneReferenceNode(id = "ref_shared", assetId = sharedId, rect = LayerCanvasRect(80f, 80f, 16f, 16f)),
 			),
 		)
 		val doc = WorkspaceDocument(
@@ -153,7 +156,8 @@ class AtlasAndMaterialSchemaContractTest {
 			parentOverrides = emptyMap(),
 			rigEdits = RigEditOverlay.Empty,
 			assets = pool,
-			layout = layout,
+			scene = scene,
+			layout = WorkspaceLayout.Empty,
 			settings = WorkspaceSettingsCodec.encode(PipelineConfig(atlasSize = 256, generatePhysics = false, exportMoc3 = false)),
 		)
 		return Triple(doc, sharedId, unusedId)
@@ -228,6 +232,7 @@ class AtlasAndMaterialSchemaContractTest {
 			assets = doc.assets,
 			layerAssetIds = doc.layerAssetIds(),
 			assetReferenceCounts = doc.assets.assets.associate { it.id.raw to graph.refCount(it.id) },
+			references = doc.scene.references,
 		)
 
 		val allList = WorkspaceMaterialQueries.list(layoutState, JsonObject(emptyMap()))
@@ -287,7 +292,7 @@ class AtlasAndMaterialSchemaContractTest {
 		assertEquals(LayerBounds(32, 16, 48, 40), recB.bounds)
 
 		// ref_shared overlay at (80, 80, 16, 16) at 1:1 scale -> shifts to (76, 78, 24, 20).
-		val refShared = updated.layout.references.single { it.id == "ref_shared" }
+		val refShared = updated.scene.references.single { it.id == "ref_shared" }
 		assertEquals(LayerCanvasRect(76f, 78f, 24f, 20f), refShared.rect)
 	}
 
@@ -377,7 +382,7 @@ class AtlasAndMaterialSchemaContractTest {
 		val deleted = WorkspaceMaterialEdits.delete(nonBacked, model = null, ids = listOf(sharedId.raw), cascade = true)
 		assertNull(deleted.assets.asset(sharedId))
 		assertTrue(deleted.source.layers.none { it.id.raw in setOf("layer_a", "layer_b") })
-		assertTrue(deleted.layout.references.none { it.materialId == sharedId.raw })
+		assertTrue(deleted.scene.references.none { it.assetId == sharedId })
 
 		val hostText = Path.of("src/main/kotlin/io/github/psd2live/application/WorkspaceHost.kt").toFile().readText()
 		assertFalse(hostText.contains("import io.github.psd2live.application.*"))

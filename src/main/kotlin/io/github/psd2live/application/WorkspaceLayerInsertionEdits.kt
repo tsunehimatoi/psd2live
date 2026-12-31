@@ -149,7 +149,7 @@ internal object WorkspaceLayerInsertionEdits {
                 document.assets,
                 current.atlas,
                 document.atlas.plan,
-            )
+            ).copy(references = document.scene.references)
             else -> document.scene.copy(
                 canvasWidth = document.source.widthPx.coerceAtLeast(1),
                 canvasHeight = document.source.heightPx.coerceAtLeast(1),

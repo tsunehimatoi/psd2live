@@ -37,8 +37,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.project.LayoutReference
 import io.github.psd2live.project.PinPoint
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.IconEye
@@ -71,7 +71,7 @@ import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
 
 /** [reference]'s pixels where it sits on the canvas, turned about its centre, as [viewport] shows the canvas. */
-internal fun DrawScope.drawReference(reference: LayoutReference, image: ImageBitmap, viewport: CanvasViewport) {
+internal fun DrawScope.drawReference(reference: SceneReferenceNode, image: ImageBitmap, viewport: CanvasViewport) {
 	val r = reference.rect
 	val left = viewport.x(r.left).toFloat(); val top = (viewport.offsetY + r.top * viewport.scale).toFloat()
 	val width = (r.width * viewport.scale).toFloat(); val height = (r.height * viewport.scale).toFloat()
@@ -282,9 +282,9 @@ internal data class ReferenceRow(val target: ReferenceTarget, val name: String, 
                                  val pinned: Boolean, val locked: Boolean, val opacity: Float?)
 
 /** The hierarchy's reference image rows: those in front of the model ([under] false, front first) or those behind it. */
-internal fun referenceRows(state: PSD2LiveState, under: Boolean): List<ReferenceRow> = state.layout.references.filter { it.under == under }
+internal fun referenceRows(state: PSD2LiveState, under: Boolean): List<ReferenceRow> = state.scene.references.filter { it.under == under }
 	.let { if (under) it else it.reversed() }.map { r ->
-		ReferenceRow(ReferenceTarget.Image(r.id), state.assets.asset(r.materialId)?.name ?: r.materialId,
+		ReferenceRow(ReferenceTarget.Image(r.id), state.assets.asset(r.assetId)?.name ?: r.assetId.raw,
 			if (r.under) ReferenceMode.BACKGROUND else ReferenceMode.FOREGROUND, r.visible, r.pins.isNotEmpty(), r.locked, r.opacity)
 	}
 
@@ -409,7 +409,7 @@ internal fun ReferenceMenu(row: ReferenceRow, state: PSD2LiveState, viewModel: P
 		GlidingColumn(Modifier.width(236.dp), rows.size, { rows[it].first }, onHover = { if (it != pinIndex) pinsOpen = false }, dangers = { rows[it].second }) { rows[it].third() }
 		MenuSecondLevel("pins".takeIf { pinsOpen }) {
 			if (puppet != null) {
-				val points = row.target.pin(state.layout)
+				val points = row.target.pin(state)
 				GlidingColumn(Modifier.width(236.dp), if (points.isEmpty()) 2 else 3, { it == 2 && editable }) { i ->
 					when (i) {
 						0 -> FloatingMenuSection(tr("layers.pin.menu"))

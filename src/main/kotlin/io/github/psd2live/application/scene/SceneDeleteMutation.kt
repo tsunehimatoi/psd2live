@@ -273,19 +273,10 @@ internal object SceneDeleteMutation {
 				}
 
 				is SceneDeleteTarget.Reference -> {
-					val hadDocRef = curDoc.layout.references.any { it.id == target.referenceId }
-					val hadSceneRef = curScene.references.any { it.id == target.referenceId }
-					if (hadDocRef) {
-						curDoc = curDoc.copy(
-							layout = curDoc.layout.copy(
-								references = curDoc.layout.references.filterNot { it.id == target.referenceId },
-							),
-						)
-					}
-					if (hadSceneRef) {
+					if (curScene.references.any { it.id == target.referenceId }) {
 						curScene = curScene.copy(references = curScene.references.filterNot { it.id == target.referenceId })
+						deletedRefs += target.referenceId
 					}
-					if (hadDocRef || hadSceneRef) deletedRefs += target.referenceId
 				}
 
 				is SceneDeleteTarget.Asset -> {
@@ -335,6 +326,15 @@ internal object SceneDeleteMutation {
 				is SceneDeleteTarget.Parameter -> {
 					if (curScene.parameter(target.parameterId) == null) continue
 					curScene = deleteParameterPreservingGeometryAndChannels(curScene, target.parameterId)
+					if (curScene.references.any { ref -> ref.pins.any { target.parameterId in it } }) {
+						curScene = curScene.copy(
+							references = curScene.references.map { ref ->
+								if (ref.pins.none { target.parameterId in it }) ref else {
+									ref.copy(pins = ref.pins.mapNotNull { pin -> (pin - target.parameterId).takeIf { it.isNotEmpty() } })
+								}
+							},
+						)
+					}
 					val nextLayout = if (curDoc.layout.referencePins.isEmpty()) curDoc.layout else {
 						val keptPins = curDoc.layout.referencePins.mapValues { (_, pins) ->
 							pins.mapNotNull { pin -> (pin - target.parameterId).takeIf { it.isNotEmpty() } }
@@ -364,7 +364,7 @@ internal object SceneDeleteMutation {
 		}
 
 		return SceneDeleteResult(
-			document = curDoc,
+			document = curDoc.withScene(curScene),
 			scene = curScene,
 			deletedMeshIds = deletedMeshes,
 			deletedDeformerIds = deletedDeformers,
@@ -726,7 +726,6 @@ internal object SceneDeleteMutation {
 			throw IllegalArgumentException("$label is still referenced ($blockers); pass cascade=true to delete all references")
 		}
 
-		val rawIds = assetIds.mapTo(HashSet()) { it.raw }
 		var nextScene = if (meshesUsing.isNotEmpty()) scene.removeMeshes(meshesUsing) else scene
 		if (nextScene.layers.isNotEmpty() && layersUsing.isNotEmpty()) {
 			nextScene = nextScene.copy(layers = nextScene.layers.filterNot { it.id.raw in layersUsing })
@@ -741,14 +740,6 @@ internal object SceneDeleteMutation {
 			nextDoc = removed.first
 			removed.second
 		} else emptySet()
-
-		if (refsUsing.isNotEmpty() || nextDoc.layout.references.any { it.materialId in rawIds }) {
-			nextDoc = nextDoc.copy(
-				layout = nextDoc.layout.copy(
-					references = nextDoc.layout.references.filterNot { it.id in refsUsing || it.materialId in rawIds },
-				),
-			)
-		}
 
 		// Clean any remaining AssetBackedSourceArt records referencing deleted assets, then drop assets & folders.
 		var nextPool = nextDoc.assets.removeFolders(folderIds).removeAssets(assetIds)

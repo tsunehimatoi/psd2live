@@ -1483,7 +1483,7 @@ internal class WorkspaceStore(
 			"generatorOverrides",
 		)
 		internal val CLEAN_LAYOUT_KEYS = setOf(
-			"layerTags", "generation", "reference", "references", "referenceLayerIds",
+			"layerTags", "generation", "referenceLayerIds",
 			"referencePins", "drawingKit", "drawings", "hdCandidates", "hdReports", "hdDiagnostics",
 		)
 

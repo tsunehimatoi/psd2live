@@ -25,7 +25,6 @@ import io.github.psd2live.document.scene.ArtMeshNode
 import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.project.LayoutReference
 import io.github.psd2live.project.WorkspaceLayout
 import io.github.psd2live.render.SkiaShelfAtlas
 import io.github.psd2live.rig.model.Bone
@@ -216,27 +215,25 @@ class UiP2Phase5HierarchyRegressionTest {
 		)
 		assertEquals(1, countSharedAssetUsages(singlePaired, sharedId.raw))
 
-		// Adding a layout reference image referencing the same asset raises count to 2.
-		val withLayoutRef = singlePaired.copy(
-			layout = WorkspaceLayout(
-				references = listOf(LayoutReference(materialId = sharedId.raw, rect = rect, id = "ref_1")),
+		// Adding a scene reference image referencing the same asset raises count to 2.
+		val withFirstRef = singlePaired.copy(
+			scene = singlePaired.scene.copy(
+				references = listOf(SceneReferenceNode(id = "ref_1", assetId = sharedId, rect = rect)),
 			),
 		)
-		assertEquals(2, countSharedAssetUsages(withLayoutRef, sharedId.raw))
+		assertEquals(2, countSharedAssetUsages(withFirstRef, sharedId.raw))
 
-		// Adding an unlayered ArtMesh + a SceneReferenceNode + an HD-derived asset raises count to 5.
-		val withAll = withLayoutRef.copy(
+		// Adding an unlayered ArtMesh + a second SceneReferenceNode + an HD-derived asset raises count to 5.
+		val withAll = withFirstRef.copy(
 			assets = pool,
-			scene = withLayoutRef.scene.copy(
-				meshes = withLayoutRef.scene.meshes + ArtMeshNode(
+			scene = withFirstRef.scene.copy(
+				meshes = withFirstRef.scene.meshes + ArtMeshNode(
 					"M_unlayered", "Unlayered", sharedId, layerId = null,
 					restPositions = floatArrayOf(0f, 0f, 2f, 0f, 2f, 2f),
 					assetUvs = floatArrayOf(0f, 0f, 2f, 0f, 2f, 2f),
 					indices = intArrayOf(0, 1, 2),
 				),
-				references = listOf(
-					SceneReferenceNode(id = "scene_ref_2", assetId = sharedId, rect = rect),
-				),
+				references = withFirstRef.scene.references + SceneReferenceNode(id = "scene_ref_2", assetId = sharedId, rect = rect),
 			),
 		)
 		assertEquals(5, countSharedAssetUsages(withAll, sharedId.raw))

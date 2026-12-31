@@ -50,8 +50,8 @@ internal class WorkspaceRenderSession(
     override suspend fun renderModel(request: WorkspaceModelViewRequest): WorkspaceRenderedView {
         val captured = capture()
         val reference = request.reference?.let { view ->
-            val set = captured.document.layout.reference ?: throw IllegalArgumentException("No reference image is set; layout_set_reference sets one")
-            val item = requireNotNull(captured.document.assets.asset(set.materialId)) { "Reference material not found: ${set.materialId}" }
+            val set = captured.document.scene.reference ?: throw IllegalArgumentException("No reference image is set; layout_set_reference sets one")
+            val item = requireNotNull(captured.document.assets.asset(set.assetId)) { "Reference material not found: ${set.assetId.raw}" }
             ViewReferenceImage(PreviewRenderer.rasterImage(item.raster.width, item.raster.height, item.raster.rgba), set.rect, view.mode,
                 view.opacity ?: set.opacity, set.rotation)
         }

@@ -65,7 +65,7 @@ class WorkspaceReferenceModesTest {
                         assertEquals(initialNodes + 1, host.history().nodes.size)
                         return assertNotNull(host.layoutState()).layout.referenceLayerIds.single()
                     }
-                    val layer = toLayer(assertNotNull(host.layoutState()).layout.references.single().id)
+                    val layer = toLayer(assertNotNull(host.layoutState()).references.single().id)
                     assertReferenceMesh(host, layer, rect)
 
                     val archive = temp.resolve("rotated-reference.psd2live")
@@ -77,8 +77,8 @@ class WorkspaceReferenceModesTest {
                     edit("reference_set_mode", buildJsonObject { put("layer_id", layer); put("mode", "background") })
                     val afterRemoval = assertNotNull(host.layoutState())
                     assertTrue(afterRemoval.layers.none { it.id.raw == layer })
-                    val reference = afterRemoval.layout.references.single()
-                    assertEquals(material, reference.materialId)
+                    val reference = afterRemoval.references.single()
+                    assertEquals(material, reference.assetId.raw)
                     assertEquals(rect.left, reference.rect.left, 1e-3f)
                     assertEquals(rect.top, reference.rect.top, 1e-3f)
                     assertEquals(rect.width, reference.rect.width, 1e-3f)
@@ -91,7 +91,7 @@ class WorkspaceReferenceModesTest {
                     host.saveProjectAt(imageArchive)
                     host.createLayoutProject(64, 64, discardUnsaved = true)
                     host.openProjectAt(imageArchive, discardUnsaved = true)
-                    assertEquals(reference, assertNotNull(host.layoutState()).layout.references.single())
+                    assertEquals(reference, assertNotNull(host.layoutState()).references.single())
 
                     val secondLayer = toLayer(reference.id)
                     assertNotEquals(layer, secondLayer)

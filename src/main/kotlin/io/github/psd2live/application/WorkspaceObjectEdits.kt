@@ -99,7 +99,7 @@ internal object WorkspaceObjectEdits {
 			"warp", "rotation", "deformer" -> scene.deformer(id)?.let { io.github.psd2live.application.clipboard.ClipboardSelection.Deformer(id) }
 			"part" -> scene.part(id)?.let { io.github.psd2live.application.clipboard.ClipboardSelection.Part(id) }
 			"layer" -> if (document.source.layers.any { it.id.raw == id }) io.github.psd2live.application.clipboard.ClipboardSelection.CanvasLayer(id) else null
-			"reference" -> if (document.layout.references.any { it.id == id }) io.github.psd2live.application.clipboard.ClipboardSelection.Reference(id) else null
+			"reference" -> if (scene.reference(id) != null) io.github.psd2live.application.clipboard.ClipboardSelection.Reference(id) else null
 			"asset", "material" -> document.assets.asset(id)?.let { io.github.psd2live.application.clipboard.ClipboardSelection.Asset(it.id) }
 			"folder" -> document.assets.folder(id)?.let { io.github.psd2live.application.clipboard.ClipboardSelection.AssetFolder(id) }
 			"parameter" -> scene.parameter(id)?.let { io.github.psd2live.application.clipboard.ClipboardSelection.Parameter(id) }
@@ -117,6 +117,7 @@ internal object WorkspaceObjectEdits {
 		}
 		val scene = if (baseDoc.scene.meshes.isNotEmpty()) baseDoc.scene
 		else io.github.psd2live.core.scene.SceneStateMapper.fromRig(model.authored.rig, baseDoc.source, baseDoc.assets, model.atlas)
+			.copy(references = baseDoc.scene.references)
 		val selections = parsePasteSelections(sources, scene, baseDoc)
 		require(selections.isNotEmpty()) { "None of the requested paste sources exist in the model" }
 		val targetDeformer = request["parent"]?.jsonPrimitive?.contentOrNull?.takeUnless { it == "root" }?.substringAfter(':')
@@ -439,7 +440,10 @@ internal object WorkspaceObjectEdits {
 		fun pins(points: List<PinPoint>) = points.map { point -> point.mapKeys { parameters[it.key] ?: it.key } }
 		val layout = if (parameters.isEmpty()) journaled.layout else journaled.layout.copy(
 			referencePins = journaled.layout.referencePins.mapValues { (_, points) -> pins(points) },
-			references = journaled.layout.references.map { it.copy(pins = pins(it.pins)) })
+		)
+		val nextScene = if (parameters.isEmpty() || journaled.scene.references.isEmpty()) journaled.scene else {
+			journaled.scene.copy(references = journaled.scene.references.map { it.copy(pins = pins(it.pins)) })
+		}
 
 		val materializedEdits = if (journaled.rigEdits.expressions == null && parameters.isNotEmpty()) {
 			val beforeParamIds = model.rig.puppet.parameters.mapTo(HashSet()) { it.id.raw }
@@ -453,6 +457,7 @@ internal object WorkspaceObjectEdits {
 			parentOverrides = parentOverrides,
 			settings = settings,
 			layout = layout,
+			scene = nextScene,
 			rigEdits = RigIdConversion.forwardOverlay(materializedEdits, renames),
 		)
 	}

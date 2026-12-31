@@ -1147,6 +1147,7 @@ internal class TextureEnhanceController(
 				canvasHeight = source.heightPx,
 				assets = state.assets,
 				layerAssetIds = state.layerAssetIds,
+				references = state.scene.references,
 			)
 			val semanticTags = state.layerOverrides.mapValues { (_, ov) ->
 				buildSet {

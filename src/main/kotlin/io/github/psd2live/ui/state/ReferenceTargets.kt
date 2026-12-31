@@ -1,7 +1,6 @@
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.project.PinPoint
-import io.github.psd2live.project.WorkspaceLayout
 import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
@@ -31,10 +30,10 @@ sealed interface ReferenceTarget {
 	data class Image(val id: String) : ReferenceTarget
 	data class Layer(val layerId: String) : ReferenceTarget
 
-	/** The keyform points [layout] pins it to (parameter ID to value each); none shows it at every pose. */
-	fun pin(layout: WorkspaceLayout): List<PinPoint> = when (this) {
-		is Image -> layout.reference(id)?.pins.orEmpty()
-		is Layer -> layout.referencePins[layerId].orEmpty()
+	/** The keyform points [state] pins it to (parameter ID to value each); none shows it at every pose. */
+	fun pin(state: PSD2LiveState): List<PinPoint> = when (this) {
+		is Image -> state.scene.reference(id)?.pins.orEmpty()
+		is Layer -> state.layout.referencePins[layerId].orEmpty()
 	}
 }
 

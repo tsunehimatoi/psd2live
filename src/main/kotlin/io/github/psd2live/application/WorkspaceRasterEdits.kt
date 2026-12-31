@@ -10,7 +10,6 @@ import io.github.psd2live.core.ProgressListener
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.defaultMeshSettings
 import io.github.psd2live.core.paint.AssetPaintEngine
-import io.github.psd2live.core.paint.PaintReferenceRect
 import io.github.psd2live.core.scene.SceneMutations
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
@@ -260,9 +259,6 @@ internal object WorkspaceRasterEdits {
                 if (!expanded && updatedRaster.rgba.contentEquals(targetAsset.raster.rgba) && !rebuild) return document
                 val backedSource = document.source as? AssetBackedSourceArt
                 var next = if (backedSource != null) {
-                    val paintRefs = document.layout.references.mapNotNull { ref ->
-                        if (ref.materialId == targetAssetId.raw) PaintReferenceRect(ref.id, targetAssetId, ref.rect, ref.rotation) else null
-                    }
                     val paintResult = AssetPaintEngine.replaceAssetPixels(
                         assets = document.assets,
                         source = backedSource,
@@ -273,20 +269,11 @@ internal object WorkspaceRasterEdits {
                         padLeft = padLeft,
                         padTop = padTop,
                         targetLayerId = id,
-                        references = paintRefs,
                     )
-                    val updatedLayout = if (paintResult.updatedReferenceRects.isEmpty()) document.layout else {
-                        document.layout.copy(
-                            references = document.layout.references.map { ref ->
-                                paintResult.updatedReferenceRects[ref.id]?.let { ref.copy(rect = it) } ?: ref
-                            },
-                        )
-                    }
                     document.copy(
                         assets = paintResult.assets,
                         source = paintResult.source,
                         scene = paintResult.scene,
-                        layout = updatedLayout,
                     )
                 } else {
                     var updated = document.withAssetPixels(targetAssetId, DirectRasterPixelData(updatedRaster), origin = AssetOrigin.PAINTED, clearVector = true)
@@ -376,9 +363,6 @@ internal object WorkspaceRasterEdits {
                 if (scaleY > 1e-6f) padTop = kotlin.math.round((oldRect.top - newRect.top) / scaleY).toInt().coerceAtLeast(0)
             }
         }
-        val paintRefs = document.layout.references.mapNotNull { ref ->
-            if (ref.materialId == assetId.raw) PaintReferenceRect(ref.id, assetId, ref.rect, ref.rotation) else null
-        }
         val paintResult = AssetPaintEngine.replaceAssetPixels(
             assets = document.assets,
             source = backed,
@@ -389,7 +373,6 @@ internal object WorkspaceRasterEdits {
             padLeft = padLeft,
             padTop = padTop,
             targetLayerId = layerId,
-            references = paintRefs,
         )
         val nextAssets = paintResult.assets.updateAsset(assetId) { asset ->
             asset.copy(defaultPlacement = updatedLayer.storedCanvasRect ?: LayerCanvasRect.of(updatedLayer.bounds))
@@ -400,23 +383,15 @@ internal object WorkspaceRasterEdits {
                 rect = updatedLayer.storedCanvasRect,
             )
         }
-        val nextLayout = if (paintResult.updatedReferenceRects.isEmpty()) document.layout else {
-            document.layout.copy(
-                references = document.layout.references.map { ref ->
-                    paintResult.updatedReferenceRects[ref.id]?.let { ref.copy(rect = it) } ?: ref
-                },
-            )
-        }
         return document.copy(
             source = nextBacked,
             assets = nextAssets,
             scene = paintResult.scene,
-            layout = nextLayout,
         )
     }
 
     /**
-     * Shifts and resizes every [io.github.psd2live.document.asset.SceneLayerRecord] and [io.github.psd2live.project.LayoutReference]
+     * Shifts and resizes every [io.github.psd2live.document.asset.SceneLayerRecord] and [io.github.psd2live.document.scene.SceneReferenceNode]
      * referencing [assetId] when the asset's pixel dimensions change from `([oldWidth], [oldHeight])` to `([newWidth], [newHeight])`
      * with origin shift `([padLeftPx], [padTopPx])` in asset pixels.
      */
@@ -484,13 +459,13 @@ internal object WorkspaceRasterEdits {
             }
             else -> src
         }
-        val nextRefs = document.layout.references.map { ref ->
-            if (ref.materialId != assetId.raw) ref
+        val nextRefs = document.scene.references.map { ref ->
+            if (ref.assetId != assetId) ref
             else ref.copy(rect = resizedRect(ref.rect, ref.rotation))
         }
-        val nextLayout = if (nextRefs == document.layout.references) document.layout
-            else document.layout.copy(references = nextRefs)
-        return document.copy(source = nextSource, assets = nextAssets, layout = nextLayout)
+        val nextScene = if (nextRefs == document.scene.references) document.scene
+            else document.scene.copy(references = nextRefs)
+        return document.copy(source = nextSource, assets = nextAssets, scene = nextScene)
     }
 
     /** Computes the union of [matRect] and any visible painted pixels from [pixels] projected into [space]. */

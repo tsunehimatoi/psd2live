@@ -149,7 +149,7 @@ interface WorkspaceQueries : WorkspaceStatePort {
     fun modifierConvertPreview(mode: String = "stack", onCheckpoint: () -> Unit = {}): kotlinx.serialization.json.JsonObject = error("Modifier conversion preview is unavailable")
 }
 
-/** A captured document's Layout state ([io.github.psd2live.project.WorkspaceLayout]), authoritative [assets], and layers. */
+/** A captured document's Layout state ([io.github.psd2live.project.WorkspaceLayout]), authoritative [assets], [references], and layers. */
 data class WorkspaceLayoutState(
     val layout: io.github.psd2live.project.WorkspaceLayout,
     val layers: List<io.github.psd2live.document.art.SourceLayer>,
@@ -159,7 +159,11 @@ data class WorkspaceLayoutState(
     val assets: io.github.psd2live.document.asset.AssetPool = io.github.psd2live.document.asset.AssetPool.Empty,
     val layerAssetIds: Map<String, io.github.psd2live.document.asset.AssetId> = emptyMap(),
     val assetReferenceCounts: Map<String, Int>? = null,
-)
+    val references: List<io.github.psd2live.document.scene.SceneReferenceNode> = emptyList(),
+) {
+    /** The first reference image: the one reference queries and renders compare against. */
+    val reference: io.github.psd2live.document.scene.SceneReferenceNode? get() = references.firstOrNull()
+}
 
 /** Capture once before composing a response; the returned queries never revisit live state. */
 interface WorkspaceReadPort : WorkspaceQueries {

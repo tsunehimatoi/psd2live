@@ -1,6 +1,5 @@
 package io.github.psd2live.project
 
-import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.document.LayerType
 import io.github.psd2live.document.PartRole
@@ -27,17 +26,16 @@ import kotlinx.serialization.json.putJsonObject
 data class HdLayerCandidate(val svg: String, val source: String, val density: Float, val track: String = "pure_vector")
 
 /**
- * The document's Layout state: user tags, generation staging, reference overlays/pins, drawing kit, and HD diagnostics.
+ * The document's Layout state: user tags, generation staging, reference layer pins, drawing kit, and HD diagnostics.
  *
- * Image assets and layer-to-asset bindings no longer live here: all pixel/vector assets are owned exclusively by
- * [WorkspaceDocument.assets] (`AssetPool`) and referenced directly on each [io.github.psd2live.document.asset.SceneLayerRecord].
+ * Image assets and layer-to-asset bindings live exclusively in [WorkspaceDocument.assets] (`AssetPool`) and
+ * [io.github.psd2live.document.asset.SceneLayerRecord]; canvas reference overlays live exclusively in
+ * [WorkspaceDocument.scene] (`SceneState.references`).
  */
 data class WorkspaceLayout(
 	/** The user's own tags per source layer: words outside the generator vocabulary ([io.github.psd2live.core.LayerTags]). */
 	val layerTags: Map<String, Set<String>> = emptyMap(),
 	val generation: WorkspaceGeneration = WorkspaceGeneration.Generated,
-	/** The images laid over or under the canvas to place layers against, in drawing order; never layers, so never generated or exported. */
-	val references: List<LayoutReference> = emptyList(),
 	/** What every vector drawing shares: colour tokens, class rules and definitions ([DrawingKit]). */
 	val drawingKit: DrawingKit? = null,
 	/**
@@ -55,11 +53,6 @@ data class WorkspaceLayout(
 	val hdCandidates: Map<String, HdLayerCandidate> = emptyMap(),
 ) {
 	val isEmpty: Boolean get() = this == Empty
-
-	/** The first reference image: the one the reference queries and renders compare against. */
-	val reference: LayoutReference? get() = references.firstOrNull()
-
-	fun reference(id: String): LayoutReference? = references.firstOrNull { it.id == id }
 
 	/** [layerTags] and per-layer metadata without layers no longer in [layerIds]. */
 	fun retaining(layerIds: Set<String>): WorkspaceLayout = copy(
@@ -108,7 +101,7 @@ data class WorkspaceGeneration(
 typealias PinPoint = Map<String, Float>
 
 /**
- * Where pinned references show ([WorkspaceLayout.referencePins], [LayoutReference.pins]): at any of their keyform
+ * Where pinned references show ([WorkspaceLayout.referencePins], [io.github.psd2live.document.scene.SceneReferenceNode.pins]): at any of their keyform
  * points - a pose whose every parameter of the point lies within [TOLERANCE] of the parameter's range of the point's
  * value. No points shows them at every pose; a parameter the rig no longer has does not hide.
  */
@@ -147,35 +140,6 @@ object ReferencePins {
 }
 
 /**
- * A reference image: asset [materialId] shown over [rect] on the canvas, turned [rotation] degrees clockwise about
- * its centre, at [opacity], over the model or [under] it, to place and compare layers against. A [locked] one cannot
- * be moved on the canvas. It is view data in the document - saved and undone with it - but no layer: the other kind
- * of reference, a reference layer ([WorkspaceLayout.referenceLayerIds]), sits in the layer stack instead.
- */
-data class LayoutReference(
-	val materialId: String,
-	val rect: LayerCanvasRect,
-	val opacity: Float = 0.5f,
-	val visible: Boolean = true,
-	val id: String = FIRST_ID,
-	val rotation: Float = 0f,
-	val locked: Boolean = false,
-	val under: Boolean = false,
-	/** The keyform points it shows at, as a reference layer's [WorkspaceLayout.referencePins]: none shows it at every pose. */
-	val pins: List<PinPoint> = emptyList(),
-) {
-	init {
-		require(opacity in 0f..1f) { "Reference opacity is 0..1" }
-		require(rotation.isFinite()) { "Reference rotation must be finite" }
-	}
-
-	companion object {
-		/** The ID of a document's first reference image, which documents with a single one keep. */
-		const val FIRST_ID = "reference"
-	}
-}
-
-/**
  * What the vector drawings of one document share, so their parts read as one painting: [colors] named for
  * `var(--name)` in any drawing, [styles] class rules (`.line { stroke: var(--line) }`) and [defs] (gradients, filters)
  * every drawing can refer to. A drawing's own rules and definitions of the same name take precedence.
@@ -197,38 +161,11 @@ data class DrawingKit(val colors: Map<String, String> = emptyMap(), val styles: 
 
 /**
  * JSON form of [WorkspaceLayout], under top-level snapshot key [LAYOUT]. Written only when not empty.
- * Image assets are stored exclusively via [AssetPoolCodec] under `assets`.
+ * Image assets are stored exclusively via [AssetPoolCodec] under `assets`, and reference image overlays are stored
+ * exclusively via [io.github.psd2live.document.scene.SceneStateCodec] under `scene.references`.
  */
 internal object WorkspaceLayoutCodec {
 	const val LAYOUT = "layout"
-
-	private fun encodeReference(reference: LayoutReference) = buildJsonObject {
-		put("materialId", reference.materialId)
-		putJsonArray("rect") { reference.rect.let { listOf(it.left, it.top, it.width, it.height) }.forEach { add(JsonPrimitive(it)) } }
-		put("opacity", reference.opacity)
-		if (!reference.visible) put("visible", false)
-		if (reference.id != LayoutReference.FIRST_ID) put("id", reference.id)
-		if (reference.rotation != 0f) put("rotation", reference.rotation)
-		if (reference.locked) put("locked", true)
-		if (reference.under) put("under", true)
-		if (reference.pins.isNotEmpty()) put("pins", ReferencePins.encode(reference.pins))
-	}
-
-	private fun decodeReference(value: JsonObject): LayoutReference {
-		val rect = value.getValue("rect").jsonArray.map { it.jsonPrimitive.float }
-		val assetRef = value["assetId"]?.jsonPrimitive?.contentOrNull ?: value.getValue("materialId").jsonPrimitive.content
-		return LayoutReference(
-			materialId = assetRef,
-			rect = LayerCanvasRect(rect[0], rect[1], rect[2], rect[3]),
-			opacity = value["opacity"]?.jsonPrimitive?.float ?: 0.5f,
-			visible = value["visible"]?.jsonPrimitive?.boolean ?: true,
-			id = value["id"]?.jsonPrimitive?.content ?: LayoutReference.FIRST_ID,
-			rotation = value["rotation"]?.jsonPrimitive?.float ?: 0f,
-			locked = value["locked"]?.jsonPrimitive?.boolean ?: false,
-			under = value["under"]?.jsonPrimitive?.boolean ?: false,
-			pins = value["pins"]?.let(ReferencePins::decode).orEmpty(),
-		)
-	}
 
 	fun encodeLayout(layout: WorkspaceLayout): JsonObject? {
 		if (layout.isEmpty) return null
@@ -252,8 +189,6 @@ internal object WorkspaceLayoutCodec {
 				}
 				if (generation.refreshLayerIds.isNotEmpty()) putJsonArray("refreshLayerIds") { generation.refreshLayerIds.sorted().forEach { add(JsonPrimitive(it)) } }
 			}
-			layout.references.singleOrNull()?.let { put("reference", encodeReference(it)) }
-			if (layout.references.size > 1) putJsonArray("references") { layout.references.forEach { add(encodeReference(it)) } }
 			layout.drawingKit?.let { kit -> putJsonObject("drawingKit") {
 				if (kit.colors.isNotEmpty()) putJsonObject("colors") { kit.colors.toSortedMap().forEach { (name, value) -> put(name, value) } }
 				if (kit.styles.isNotEmpty()) put("styles", kit.styles)
@@ -280,8 +215,6 @@ internal object WorkspaceLayoutCodec {
 		return WorkspaceLayout(
 			layerTags = layout["layerTags"]?.jsonObject?.mapValues { strings(it.value) }.orEmpty(),
 			generation = generation,
-			references = layout["references"]?.jsonArray?.map { decodeReference(it.jsonObject) }
-				?: listOfNotNull(layout["reference"]?.jsonObject?.let(::decodeReference)),
 			drawingKit = layout["drawingKit"]?.jsonObject?.let { value ->
 				DrawingKit(value["colors"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty(),
 					value["styles"]?.jsonPrimitive?.content.orEmpty(), value["defs"]?.jsonPrimitive?.content.orEmpty())

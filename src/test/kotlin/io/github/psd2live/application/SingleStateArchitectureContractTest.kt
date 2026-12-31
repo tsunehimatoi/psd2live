@@ -157,6 +157,8 @@ class SingleStateArchitectureContractTest {
 			"retired MaterialKind enum" to Regex("""\bMaterialKind\b"""),
 			"legacy applyMigrationPath leaked into active packages" to Regex("""\bapplyMigrationPath\b"""),
 			"retired migrationOperationSpec dual-track hook" to Regex("""\bmigrationOperationSpec\b"""),
+			"retired dual-source LayoutReference type" to Regex("""\bLayoutReference\b"""),
+			"retired dual-source layout.references accessor" to Regex("""\blayout\.references\b"""),
 		)
 
 		private val nonProjectActivePackages = setOf("core", "render", "application", "agent", "ui")

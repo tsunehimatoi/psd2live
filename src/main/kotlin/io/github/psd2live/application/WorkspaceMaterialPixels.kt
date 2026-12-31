@@ -4,7 +4,6 @@ import io.github.psd2live.core.LayerImageReplace
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.paint.AssetPaintDab
 import io.github.psd2live.core.paint.AssetPaintEngine
-import io.github.psd2live.core.paint.PaintReferenceRect
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.asset.AssetBackedSourceArt
 import io.github.psd2live.document.asset.AssetId
@@ -121,9 +120,6 @@ internal object WorkspaceMaterialPixels {
     ): WorkspaceDocument {
         val backed = document.source as? AssetBackedSourceArt
             ?: throw IllegalStateException("Asset painting requires AssetBackedSourceArt")
-        val paintRefs = document.layout.references.mapNotNull { ref ->
-            if (ref.materialId == assetId.raw) PaintReferenceRect(ref.id, assetId, ref.rect, ref.rotation) else null
-        }
         val result = AssetPaintEngine.paintAsset(
             assets = document.assets,
             source = backed,
@@ -132,16 +128,8 @@ internal object WorkspaceMaterialPixels {
             dabs = dabs,
             targetLayerId = targetLayerId,
             targetMeshId = targetMeshId,
-            references = paintRefs,
         )
-        val nextLayout = if (result.updatedReferenceRects.isEmpty()) document.layout else {
-            document.layout.copy(
-                references = document.layout.references.map { ref ->
-                    result.updatedReferenceRects[ref.id]?.let { ref.copy(rect = it) } ?: ref
-                },
-            )
-        }
-        return document.copy(assets = result.assets, source = result.source, scene = result.scene, layout = nextLayout)
+        return document.copy(assets = result.assets, source = result.source, scene = result.scene)
     }
 
     /** Updates [item] directly in [WorkspaceDocument.assets] through [AssetPaintEngine.replaceAssetPixels]. */
@@ -162,9 +150,6 @@ internal object WorkspaceMaterialPixels {
         var next = WorkspaceMaterialEdits.pinGenerationForLayers(document, refs)
         val backed = next.source as? AssetBackedSourceArt
         if (backed != null) {
-            val paintRefs = next.layout.references.mapNotNull { ref ->
-                if (ref.materialId == item.id.raw) PaintReferenceRect(ref.id, item.id, ref.rect, ref.rotation) else null
-            }
             val paintResult = AssetPaintEngine.replaceAssetPixels(
                 assets = next.assets,
                 source = backed,
@@ -174,21 +159,12 @@ internal object WorkspaceMaterialPixels {
                 fullReplace = true,
                 padLeft = if (shiftReferencesOnResize) kotlin.math.round(padLeftPx).toInt().coerceAtLeast(0) else 0,
                 padTop = if (shiftReferencesOnResize) kotlin.math.round(padTopPx).toInt().coerceAtLeast(0) else 0,
-                references = paintRefs,
                 preserveCanvasRect = !shiftReferencesOnResize,
             )
-            val nextLayout = if (paintResult.updatedReferenceRects.isEmpty()) next.layout else {
-                next.layout.copy(
-                    references = next.layout.references.map { ref ->
-                        paintResult.updatedReferenceRects[ref.id]?.let { ref.copy(rect = it) } ?: ref
-                    },
-                )
-            }
             next = next.copy(
                 assets = paintResult.assets,
                 source = paintResult.source,
                 scene = paintResult.scene,
-                layout = nextLayout,
             )
         } else {
             next = next.withAssetPixels(item.id, DirectRasterPixelData(raster), origin = AssetOrigin.PAINTED, clearVector = true)

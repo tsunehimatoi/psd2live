@@ -403,7 +403,7 @@ data class SceneVertexGroupNode(
  * Lightweight canvas reference overlay node pointing directly to one [AssetId] in [io.github.psd2live.document.asset.AssetPool].
  */
 data class SceneReferenceNode(
-	val id: String,
+	val id: String = FIRST_ID,
 	val assetId: AssetId,
 	val rect: LayerCanvasRect,
 	val opacity: Float = 0.5f,
@@ -417,6 +417,11 @@ data class SceneReferenceNode(
 		require(id.isNotBlank()) { "SceneReferenceNode id must not be blank" }
 		require(opacity in 0f..1f) { "Reference opacity must be in 0..1" }
 		require(rotation.isFinite()) { "Reference rotation must be finite" }
+	}
+
+	companion object {
+		/** The ID of a document's first reference image, which documents with a single one keep. */
+		const val FIRST_ID = "reference"
 	}
 }
 
@@ -472,6 +477,9 @@ data class SceneState(
 	fun requirePart(id: String): PartNode = partById[id] ?: throw IllegalArgumentException("Part not found: $id")
 	fun parameter(id: String): SceneParameterNode? = paramById[id]
 	fun layer(id: String): SceneLayerRecord? = layerById[id]
+	/** The first reference image: the one reference queries and renders compare against. */
+	val reference: SceneReferenceNode? get() = references.firstOrNull()
+
 	fun reference(id: String): SceneReferenceNode? = referenceById[id]
 
 	fun meshesUsingAsset(assetId: AssetId): List<ArtMeshNode> = meshes.filter { it.assetId == assetId }

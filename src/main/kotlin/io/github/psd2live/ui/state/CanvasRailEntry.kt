@@ -70,7 +70,7 @@ data class CanvasViewContent(
 			return CanvasViewContent(
 				edit = edit,
 				textures = puppet?.drawables?.any { it.mesh != null } == true,
-				reference = state.layout.references.isNotEmpty(),
+				reference = state.scene.references.isNotEmpty(),
 				referenceLayers = model?.referenceLayerIds?.isNotEmpty() == true,
 				warps = puppet?.deformers?.any { it is io.github.psd2live.rig.model.Deformer.Warp } == true,
 				rotations = puppet?.deformers?.any { it is io.github.psd2live.rig.model.Deformer.Rotation } == true,

@@ -33,7 +33,7 @@ import io.github.psd2live.document.asset.ImageAsset
 import io.github.psd2live.document.asset.SceneLayerRecord
 import io.github.psd2live.document.asset.SceneLayerRole
 import io.github.psd2live.document.displayedRect
-import io.github.psd2live.project.LayoutReference
+import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.WorkspaceSourceGroup
@@ -433,8 +433,8 @@ internal object WorkspaceMaterialEdits {
         val graph = AssetReferenceGraph.build(document, model)
         val blockers = graph.deletionBlockers(assetIds)
         if (!cascade) {
-            document.layout.references.firstOrNull { it.materialId in rawIds }?.let {
-                throw IllegalArgumentException("Reference image ${it.id} shows ${it.materialId}; remove or change it with layout_set_reference first")
+            document.scene.references.firstOrNull { it.assetId.raw in rawIds }?.let {
+                throw IllegalArgumentException("Reference image ${it.id} shows ${it.assetId.raw}; remove or change it with layout_set_reference first")
             }
             val usageBlockers = blockers.filterValues { it.isUsed }
             require(usageBlockers.isEmpty()) {
@@ -736,42 +736,42 @@ internal object WorkspaceMaterialEdits {
         return next
     }
 
-    private fun WorkspaceDocument.withReferences(references: List<LayoutReference>) =
-        if (references == layout.references) this else copy(layout = layout.copy(references = references))
+    private fun WorkspaceDocument.withReferences(references: List<SceneReferenceNode>) =
+        if (references == scene.references) this else copy(scene = scene.copy(references = references))
 
     fun reference(document: WorkspaceDocument, request: JsonObject): WorkspaceDocument {
-        val references = document.layout.references
+        val references = document.scene.references
         val id = request["id"]?.jsonPrimitive?.content
         val current = if (id == null) references.firstOrNull()
             else references.firstOrNull { it.id == id } ?: throw IllegalArgumentException("Reference image not found: $id")
         if (request["material_id"] is JsonNull) return document.withReferences(references.filter { it !== current })
-        val next = referenceFrom(document, current, request, current?.id ?: LayoutReference.FIRST_ID)
+        val next = referenceFrom(document, current, request, current?.id ?: SceneReferenceNode.FIRST_ID)
         return document.withReferences(if (current == null) references + next else references.map { if (it === current) next else it })
     }
 
     fun addReference(document: WorkspaceDocument, request: JsonObject): WorkspaceDocument {
-        val references = document.layout.references
+        val references = document.scene.references
         val material = requireNotNull(request["material_id"]?.takeUnless { it is JsonNull }) { "Give material_id" }.jsonPrimitive.content
         val taken = references.mapTo(HashSet()) { it.id }
-        val id = if (LayoutReference.FIRST_ID !in taken) LayoutReference.FIRST_ID
+        val id = if (SceneReferenceNode.FIRST_ID !in taken) SceneReferenceNode.FIRST_ID
             else StableIds.fresh(StableIds.stem("ref_", material, references.size)) { it in taken }
         return document.withReferences(references + referenceFrom(document, null, request, id))
     }
 
     fun orderReference(document: WorkspaceDocument, id: String, index: Int): WorkspaceDocument {
-        val references = document.layout.references
+        val references = document.scene.references
         val moving = references.firstOrNull { it.id == id } ?: throw IllegalArgumentException("Reference image not found: $id")
         require(index in references.indices) { "index is 0..${references.lastIndex}" }
         return document.withReferences(references.filter { it !== moving }.toMutableList().apply { add(index, moving) })
     }
 
-    private fun referenceFrom(document: WorkspaceDocument, current: LayoutReference?, request: JsonObject, id: String): LayoutReference {
-        val materialId = request["material_id"]?.jsonPrimitive?.content ?: current?.materialId
+    private fun referenceFrom(document: WorkspaceDocument, current: SceneReferenceNode?, request: JsonObject, id: String): SceneReferenceNode {
+        val materialId = request["material_id"]?.jsonPrimitive?.content ?: current?.assetId?.raw
             ?: throw IllegalArgumentException("No reference is set; give material_id")
         val item = document.assets.asset(materialId) ?: throw IllegalArgumentException("Material item not found: $materialId")
         val width = document.source.widthPx.toFloat(); val height = document.source.heightPx.toFloat()
         val rect = request["rect"]?.jsonObject?.let(::rect)
-            ?: current?.rect?.takeIf { current.materialId == materialId }
+            ?: current?.rect?.takeIf { current.assetId.raw == materialId }
             ?: run {
                 val scale = minOf(width / item.width, height / item.height)
                 val w = item.width * scale; val h = item.height * scale
@@ -786,9 +786,17 @@ internal object WorkspaceMaterialEdits {
         require(pins.size <= WorkspaceLayoutEdits.MAX_POINTS && pins.all { point -> point.size <= WorkspaceLayoutEdits.MAX_PINNED && point.values.all(Float::isFinite) }) {
             "pins hold at most ${WorkspaceLayoutEdits.MAX_POINTS} points of at most ${WorkspaceLayoutEdits.MAX_PINNED} finite values"
         }
-        return LayoutReference(materialId, rect, opacity, request["visible"]?.jsonPrimitive?.boolean ?: current?.visible ?: true, id,
-            ((rotation % 360f) + 360f) % 360f, request["locked"]?.jsonPrimitive?.boolean ?: current?.locked ?: false,
-            request["under"]?.jsonPrimitive?.boolean ?: current?.under ?: false, pins)
+        return SceneReferenceNode(
+            id = id,
+            assetId = AssetId(materialId),
+            rect = rect,
+            opacity = opacity,
+            visible = request["visible"]?.jsonPrimitive?.boolean ?: current?.visible ?: true,
+            rotation = ((rotation % 360f) + 360f) % 360f,
+            locked = request["locked"]?.jsonPrimitive?.boolean ?: current?.locked ?: false,
+            under = request["under"]?.jsonPrimitive?.boolean ?: current?.under ?: false,
+            pins = pins,
+        )
     }
 
     fun crop(
@@ -805,7 +813,7 @@ internal object WorkspaceMaterialEdits {
         val item = pool.asset(id) ?: throw IllegalArgumentException("Material item not found: $id")
         require((rect == null) != (canvasRect == null)) { "Give rect (material pixels) or canvas_rect (canvas units), not both" }
         val canvasW = document.source.widthPx; val canvasH = document.source.heightPx
-        val sits = document.layout.references.firstOrNull { it.materialId == id && it.rotation == 0f }?.rect
+        val sits = document.scene.references.firstOrNull { it.assetId.raw == id && it.rotation == 0f }?.rect
             ?: item.defaultPlacement?.takeIf { item.placementWidth == canvasW && item.placementHeight == canvasH }
         val sx = sits?.let { it.width / item.width }; val sy = sits?.let { it.height / item.height }
         val pixels = rect ?: run {

@@ -21,7 +21,7 @@ import kotlin.math.hypot
 
 /**
  * One reference, three places to show it: behind the model or in front of it as a reference image
- * ([io.github.psd2live.project.LayoutReference]), or in the layer stack as a reference layer between the ArtMeshes
+ * ([io.github.psd2live.document.scene.SceneReferenceNode]), or in the layer stack as a reference layer between the ArtMeshes
  * ([io.github.psd2live.project.WorkspaceLayout.referenceLayerIds]). Moving a reference between them keeps its
  * material, placement, rotation, visibility and keyform pin. Lock and draw order belong to their respective modes.
  */
@@ -42,15 +42,15 @@ internal object WorkspaceReferenceModes {
         val layerId = request["layer_id"]?.jsonPrimitive?.content
         require((referenceId == null) != (layerId == null)) { "Give reference_id (a reference image) or layer_id (a reference layer)" }
         if (referenceId != null) {
-            val reference = document.layout.reference(referenceId) ?: throw IllegalArgumentException("Reference image not found: $referenceId")
+            val reference = document.scene.reference(referenceId) ?: throw IllegalArgumentException("Reference image not found: $referenceId")
             if (mode != Mode.LAYER) return WorkspaceMaterialEdits.reference(document, buildJsonObject {
                 put("id", referenceId); put("under", mode == Mode.BACKGROUND)
             })
             val taken = document.source.layers.mapTo(HashSet()) { it.id.raw }.apply {
                         addAll(WorkspaceReferenceMeshes.createdLayerIds(document))
             }
-            val id = StableIds.fresh(StableIds.stem("ref_", reference.id, reference.materialId)) { it in taken }
-            var next = WorkspaceMaterialEdits.place(document, model, reference.materialId, reference.rect, null, id, reference = true)
+            val id = StableIds.fresh(StableIds.stem("ref_", reference.id, reference.assetId.raw)) { it in taken }
+            var next = WorkspaceMaterialEdits.place(document, model, reference.assetId.raw, reference.rect, null, id, reference = true)
             val rotation = normalizedRotation(reference.rotation)
             if (rotation != 0f) {
                 val rect = reference.rect
@@ -68,8 +68,10 @@ internal object WorkspaceReferenceModes {
                 })
             }
             next = WorkspaceReferenceOpacity.apply(next, model, buildJsonObject { put("layer_id", id); put("opacity", reference.opacity) })
-            next = next.copy(layout = next.layout.copy(references = next.layout.references.filter { it.id != referenceId },
-                referencePins = if (reference.pins.isEmpty()) next.layout.referencePins else next.layout.referencePins + (id to reference.pins)))
+            next = next.copy(
+                scene = next.scene.copy(references = next.scene.references.filter { it.id != referenceId }),
+                layout = if (reference.pins.isEmpty()) next.layout else next.layout.copy(referencePins = next.layout.referencePins + (id to reference.pins)),
+            )
             return if (reference.visible) next else next.copy(layerVisibility = next.layerVisibility + (id to false))
         }
         val id = requireNotNull(layerId)
@@ -99,13 +101,13 @@ internal object WorkspaceReferenceModes {
             if (pin.isNotEmpty()) put("points", JsonArray(pin.map { point -> JsonObject(point.mapValues { JsonPrimitive(it.value) }) }))
         })
         // A reference in the model goes with its mesh; one not in it yet leaves no trace.
-        val addedRefId = added.layout.references.last().id
+        val addedRefId = added.scene.references.last().id
         val distinctRefId = StableIds.fresh(StableIds.stem("ref_", id, material)) { candidate ->
-            candidate == id || added.layout.references.any { it.id == candidate }
+            candidate == id || added.scene.references.any { it.id == candidate }
         }
         val renamedAdded = added.copy(
-            layout = added.layout.copy(
-                references = added.layout.references.map { ref ->
+            scene = added.scene.copy(
+                references = added.scene.references.map { ref ->
                     if (ref.id == addedRefId) ref.copy(id = distinctRefId) else ref
                 },
             ),

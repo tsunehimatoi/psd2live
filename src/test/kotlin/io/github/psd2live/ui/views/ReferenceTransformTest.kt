@@ -3,7 +3,9 @@ package io.github.psd2live.ui.views
 import androidx.compose.ui.geometry.Offset
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.document.LayerCanvasRect
-import io.github.psd2live.project.LayoutReference
+import io.github.psd2live.document.asset.AssetId
+import io.github.psd2live.document.scene.SceneReferenceNode
+import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.project.WorkspaceLayout
 import io.github.psd2live.ui.BoundingHandle
 import io.github.psd2live.ui.TransformDrag
@@ -21,7 +23,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ReferenceTransformTest {
-	private val reference = LayoutReference("material", LayerCanvasRect(20f, 30f, 100f, 80f), rotation = 30f)
+	private val reference = SceneReferenceNode(assetId = AssetId("material"), rect = LayerCanvasRect(20f, 30f, 100f, 80f), rotation = 30f)
 	private fun viewport(scale: Double) = CanvasViewport(scale, 123.0, -57.0, 800f, 600f)
 	private fun point(expected: Offset, actual: Offset) {
 		assertEquals(expected.x, actual.x, 1e-3f)
@@ -77,7 +79,7 @@ class ReferenceTransformTest {
 	}
 
 	@Test fun scalingInteractionPublishesLiveDraftsCommitsOnceAndCancelsCleanly() {
-		val source = LayoutReference("material", LayerCanvasRect(100f, 100f, 180f, 120f), opacity = 1f)
+		val source = SceneReferenceNode(assetId = AssetId("material"), rect = LayerCanvasRect(100f, 100f, 180f, 120f), opacity = 1f)
 		val interaction = ReferenceCanvasInteraction()
 		val view = CanvasViewport(1.0, 0.0, 0.0, 500f, 400f)
 
@@ -97,8 +99,8 @@ class ReferenceTransformTest {
 		val view = CanvasViewport(1.0, 0.0, 0.0, 500f, 400f)
 		val rect = LayerCanvasRect(50f, 50f, 200f, 200f)
 		val inside = Offset(150f, 150f)
-		val lockedForeground = LayoutReference("mat_fg", rect, id = "ref_fg", locked = true, under = false)
-		val lockedBackground = LayoutReference("mat_bg", rect, id = "ref_bg", locked = true, under = true)
+		val lockedForeground = SceneReferenceNode(id = "ref_fg", assetId = AssetId("mat_fg"), rect = rect, locked = true, under = false)
+		val lockedBackground = SceneReferenceNode(id = "ref_bg", assetId = AssetId("mat_bg"), rect = rect, locked = true, under = true)
 
 		var probedModel = false
 		assertNull(
@@ -121,10 +123,10 @@ class ReferenceTransformTest {
 		val view = CanvasViewport(1.0, 0.0, 0.0, 500f, 400f)
 		val rect = LayerCanvasRect(50f, 50f, 200f, 200f)
 		val inside = Offset(150f, 150f)
-		val unlockedBg = LayoutReference("mat_bg", rect, id = "ref_bg", locked = false, under = true)
-		val unlockedFg = LayoutReference("mat_fg", rect, id = "ref_fg", locked = false, under = false)
-		val lockedTopFg = LayoutReference("mat_top", rect, id = "ref_top", locked = true, under = false)
-		val hiddenTopFg = LayoutReference("mat_hidden", rect, id = "ref_hidden", visible = false, locked = false, under = false)
+		val unlockedBg = SceneReferenceNode(id = "ref_bg", assetId = AssetId("mat_bg"), rect = rect, locked = false, under = true)
+		val unlockedFg = SceneReferenceNode(id = "ref_fg", assetId = AssetId("mat_fg"), rect = rect, locked = false, under = false)
+		val lockedTopFg = SceneReferenceNode(id = "ref_top", assetId = AssetId("mat_top"), rect = rect, locked = true, under = false)
+		val hiddenTopFg = SceneReferenceNode(id = "ref_hidden", assetId = AssetId("mat_hidden"), rect = rect, visible = false, locked = false, under = false)
 
 		// Locked and hidden foreground references do not block an unlocked foreground reference underneath.
 		assertEquals(
@@ -144,21 +146,21 @@ class ReferenceTransformTest {
 
 	@Test fun canvasContextMenuIgnoresLockedReferenceImagesWhileHierarchyKeepsThemSelectable() {
 		val rect = LayerCanvasRect(0f, 0f, 100f, 100f)
-		val lockedRef = LayoutReference("mat_locked", rect, id = "ref_locked", locked = true, under = true)
-		val unlockedRef = LayoutReference("mat_unlocked", rect, id = "ref_unlocked", locked = false, under = false)
+		val lockedRef = SceneReferenceNode(id = "ref_locked", assetId = AssetId("mat_locked"), rect = rect, locked = true, under = true)
+		val unlockedRef = SceneReferenceNode(id = "ref_unlocked", assetId = AssetId("mat_unlocked"), rect = rect, locked = false, under = false)
 		val layout = WorkspaceLayout(
-			references = listOf(lockedRef, unlockedRef),
 			referenceLayerIds = setOf("layer_ref"),
 		)
+		val scene = SceneState(references = listOf(lockedRef, unlockedRef))
 
-		val lockedSelected = PSD2LiveState(layout = layout, selectedReferenceId = lockedRef.id, recentFiles = emptyList())
+		val lockedSelected = PSD2LiveState(layout = layout, scene = scene, selectedReferenceId = lockedRef.id, recentFiles = emptyList())
 		assertEquals(ReferenceTarget.Image(lockedRef.id), selectedReferenceRow(lockedSelected)?.target)
 		assertNull(selectedCanvasReferenceRow(lockedSelected), "Locked reference image must pass canvas context menu through to tools")
 
-		val unlockedSelected = PSD2LiveState(layout = layout, selectedReferenceId = unlockedRef.id, recentFiles = emptyList())
+		val unlockedSelected = PSD2LiveState(layout = layout, scene = scene, selectedReferenceId = unlockedRef.id, recentFiles = emptyList())
 		assertEquals(ReferenceTarget.Image(unlockedRef.id), selectedCanvasReferenceRow(unlockedSelected)?.target)
 
-		val refLayerSelected = PSD2LiveState(layout = layout, selectedLayerId = "layer_ref", recentFiles = emptyList())
+		val refLayerSelected = PSD2LiveState(layout = layout, scene = scene, selectedLayerId = "layer_ref", recentFiles = emptyList())
 		assertEquals(ReferenceTarget.Layer("layer_ref"), selectedCanvasReferenceRow(refLayerSelected)?.target)
 	}
 }

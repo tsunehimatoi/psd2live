@@ -17,7 +17,7 @@ internal object WorkspaceReferenceOpacity {
         val opacity = request.getValue("opacity").jsonPrimitive.float
         require(opacity in 0f..1f) { "opacity is 0..1" }
         if (referenceId != null) {
-            require(document.layout.reference(referenceId) != null) { "Reference image not found: $referenceId" }
+            require(document.scene.reference(referenceId) != null) { "Reference image not found: $referenceId" }
             return WorkspaceMaterialEdits.reference(document, buildJsonObject { put("id", referenceId); put("opacity", opacity) })
         }
         val id = requireNotNull(layerId)

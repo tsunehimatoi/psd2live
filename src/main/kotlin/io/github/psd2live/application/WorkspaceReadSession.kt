@@ -163,6 +163,7 @@ internal class WorkspaceReadSession(
             assets = projectedAssets,
             layerAssetIds = document.layerAssetIds(),
             assetReferenceCounts = projectedAssets.assets.associate { it.id.raw to graph.refCount(it.id) },
+            references = document.scene.references,
         )
     }
     override fun rigModules(): JsonObject = read.runtime.capture.let { RigModuleCatalog.describe(it?.document, it?.model) }

@@ -49,7 +49,7 @@ internal data class AssetUsages(
  *
  * Holds zero persisted state of its own: every reference count, sharing check, unused-asset purge,
  * and deletion blocker query reads the exact current document & scene truth:
- * - Tracks `SceneLayerRecord` / `SourceLayer`, `LayoutReference` / `SceneReferenceNode`, `SceneState.meshes`,
+ * - Tracks `SceneLayerRecord` / `SourceLayer`, `SceneReferenceNode`, `SceneState.meshes`,
  *   `RigPreviewModel.rig.puppet.drawables`, `ImageAsset.hdOriginalAssetId`, and read-only `MODIFIER_DERIVED`.
  * - Never double-counts a 1:1 CanvasLayer + its own ArtMesh.
  * - Never marks unlayered ArtMeshes, Reference Images, HD originals, or `MODIFIER_DERIVED` assets as unused.
@@ -131,17 +131,9 @@ internal class AssetReferenceGraph(
 			}
 
 			val refsMut = LinkedHashMap<AssetId, LinkedHashSet<String>>()
-			for (ref in document.layout.references) {
-				val assetId = AssetId(ref.materialId)
-				if (pool.asset(assetId) != null) {
-					refsMut.getOrPut(assetId) { LinkedHashSet() }.add(ref.id)
-				}
-			}
-			if (scene != null) {
-				for (ref in scene.references) {
-					if (pool.asset(ref.assetId) != null) {
-						refsMut.getOrPut(ref.assetId) { LinkedHashSet() }.add(ref.id)
-					}
+			for (ref in (scene ?: document.scene).references) {
+				if (pool.asset(ref.assetId) != null) {
+					refsMut.getOrPut(ref.assetId) { LinkedHashSet() }.add(ref.id)
 				}
 			}
 

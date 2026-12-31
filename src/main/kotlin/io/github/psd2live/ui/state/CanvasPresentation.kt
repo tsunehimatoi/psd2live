@@ -172,7 +172,7 @@ internal fun pruneCanvasSessions(state: PSD2LiveState): PSD2LiveState {
         val selectedLayer = selectedLayerId?.takeIf { it in layerIds }
         val selectedLayers = selectedLayerIds.filterTo(LinkedHashSet()) { it in layerIds }
         val selectedDeformer = selectedDeformerId?.takeIf { it in deformerIds }
-        val selectedReference = selectedReferenceId?.takeIf { id -> state.layout.references.any { it.id == id } }
+        val selectedReference = selectedReferenceId?.takeIf { id -> state.scene.references.any { it.id == id } }
         val hoveredLayer = hoveredLayerId?.takeIf { it in layerIds }
         val hoveredDeformer = hoveredDeformerId?.takeIf { it in deformerIds }
         val isolated = isolatedLayerId?.takeIf { it in layerIds }
@@ -287,7 +287,7 @@ internal fun PSD2LiveState.reconcileSelection(previous: PSD2LiveState): PSD2Live
     val modelChanged = selectedLayerId != previous.selectedLayerId || selectedLayerIds != previous.selectedLayerIds ||
         selectedDeformerId != previous.selectedDeformerId
     return if ((modelChanged && (selectedLayerId != null || selectedLayerIds.isNotEmpty() || selectedDeformerId != null)) ||
-        layout.references.none { it.id == selectedReferenceId }) copy(selectedReferenceId = null)
+        scene.references.none { it.id == selectedReferenceId }) copy(selectedReferenceId = null)
     else if (selectedLayerId != null || selectedLayerIds.isNotEmpty() || selectedDeformerId != null)
         copy(selectedLayerId = null, selectedLayerIds = emptySet(), selectedDeformerId = null)
     else this

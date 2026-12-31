@@ -5,10 +5,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import io.github.psd2live.document.CanvasViewport
-import io.github.psd2live.project.LayoutReference
-import io.github.psd2live.ui.*
+import io.github.psd2live.document.scene.SceneReferenceNode
+import io.github.psd2live.ui.BoundingHandle
+import io.github.psd2live.ui.TransformDrag
+import io.github.psd2live.ui.TransformFrame
+import io.github.psd2live.ui.TransformHandles
+import io.github.psd2live.ui.intoTransformFrame
+import io.github.psd2live.ui.transformHandleAt
 
-internal fun LayoutReference.contains(pointer: Offset, viewport: CanvasViewport): Boolean {
+internal fun SceneReferenceNode.contains(pointer: Offset, viewport: CanvasViewport): Boolean {
     val frame = transformFrame(viewport)
     return frame.bounds.contains(pointer.intoTransformFrame(frame.pivot, frame.angleDeg))
 }
@@ -19,11 +24,11 @@ internal fun LayoutReference.contains(pointer: Offset, viewport: CanvasViewport)
  * selectable from the hierarchy.
  */
 internal fun pickCanvasReference(
-    references: List<LayoutReference>,
+    references: List<SceneReferenceNode>,
     pointer: Offset,
     viewport: CanvasViewport,
     hasModelLayerAtPointer: () -> Boolean,
-): LayoutReference? {
+): SceneReferenceNode? {
     val interactive = references.filter { it.visible && !it.locked }
     return interactive.lastOrNull { !it.under && it.contains(pointer, viewport) }
         ?: interactive.lastOrNull { it.under && it.contains(pointer, viewport) }
@@ -32,7 +37,7 @@ internal fun pickCanvasReference(
 
 /** Canvas-owned input and preview. Neither the tree nor the transform frame owns a second selection. */
 internal class ReferenceCanvasInteraction {
-    var draft by mutableStateOf<LayoutReference?>(null)
+    var draft by mutableStateOf<SceneReferenceNode?>(null)
         private set
     var hovered by mutableStateOf(BoundingHandle.NONE)
         private set
@@ -45,13 +50,13 @@ internal class ReferenceCanvasInteraction {
     private var gesture: Gesture? = null
     val active get() = activeHandle != BoundingHandle.NONE
     val referenceId get() = gesture?.source?.id ?: draft?.id
-    private data class Gesture(val source: LayoutReference, val frame: TransformFrame, val drag: TransformDrag, val scale: Float)
+    private data class Gesture(val source: SceneReferenceNode, val frame: TransformFrame, val drag: TransformDrag, val scale: Float)
 
-    fun frame(reference: LayoutReference, viewport: CanvasViewport): TransformFrame =
+    fun frame(reference: SceneReferenceNode, viewport: CanvasViewport): TransformFrame =
         (draft?.takeIf { it.id == reference.id } ?: reference).transformFrame(viewport)
             .withAnchor(anchorUv.takeIf { anchorId == reference.id })
 
-    fun press(reference: LayoutReference, viewport: CanvasViewport, at: Offset, handles: TransformHandles): Boolean {
+    fun press(reference: SceneReferenceNode, viewport: CanvasViewport, at: Offset, handles: TransformHandles): Boolean {
         if (reference.locked) return false
         val frame = frame(reference, viewport)
         val handle = transformHandleAt(at, frame, handles)
@@ -71,13 +76,13 @@ internal class ReferenceCanvasInteraction {
         else draft = press.source.transformed(press.frame, press.drag.apply(at, null, shift, alt), press.scale)
     }
 
-    fun hover(reference: LayoutReference?, viewport: CanvasViewport, at: Offset, handles: TransformHandles) {
+    fun hover(reference: SceneReferenceNode?, viewport: CanvasViewport, at: Offset, handles: TransformHandles) {
         pointer = at
         hovered = reference?.takeUnless { it.locked }?.let { transformHandleAt(at, frame(it, viewport), handles) } ?: BoundingHandle.NONE
     }
 
     /** Return a single placement to commit on release, keeping the preview until the document catches up. */
-    fun release(): LayoutReference? {
+    fun release(): SceneReferenceNode? {
         val press = gesture ?: return null
         val changed = draft?.takeIf { it.id == press.source.id && it != press.source && activeHandle != BoundingHandle.ANCHOR }
         gesture = null

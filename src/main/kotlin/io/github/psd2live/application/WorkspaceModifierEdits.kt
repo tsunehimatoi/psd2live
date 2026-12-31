@@ -573,6 +573,7 @@ internal object WorkspaceModifierEdits {
                     if (matchesAuthorUvs) m.copy(assetUvs = prev.assetUvs) else m
                 } else m
             },
+            references = ingested.scene.references,
             physics = physics,
             motions = nextClips,
             hitAreas = document.rigEdits.hitAreas,

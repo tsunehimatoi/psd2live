@@ -331,9 +331,6 @@ internal fun WorkspaceDocument.paintSource(arguments: JsonObject): WorkspaceDocu
                 if (scaleY > 1e-6f) padTop = kotlin.math.round((oldRect.top - newRect.top) / scaleY).toInt().coerceAtLeast(0)
             }
         }
-        val paintRefs = layout.references.mapNotNull { ref ->
-            if (ref.materialId == assetId.raw) io.github.psd2live.core.paint.PaintReferenceRect(ref.id, assetId, ref.rect, ref.rotation) else null
-        }
         val paintResult = io.github.psd2live.core.paint.AssetPaintEngine.replaceAssetPixels(
             assets = assets,
             source = backed,
@@ -344,19 +341,11 @@ internal fun WorkspaceDocument.paintSource(arguments: JsonObject): WorkspaceDocu
             padLeft = padLeft,
             padTop = padTop,
             targetLayerId = id,
-            references = paintRefs,
         )
         val nextSource = paintResult.source.updateRecord(id) { rec ->
             rec.copy(bounds = nextBounds, rect = null, derived = true)
         }
-        val nextLayout = if (paintResult.updatedReferenceRects.isEmpty()) layout else {
-            layout.copy(
-                references = layout.references.map { ref ->
-                    paintResult.updatedReferenceRects[ref.id]?.let { ref.copy(rect = it) } ?: ref
-                },
-            )
-        }
-        return copy(source = nextSource, assets = paintResult.assets, scene = paintResult.scene, layout = nextLayout)
+        return copy(source = nextSource, assets = paintResult.assets, scene = paintResult.scene)
     }
     val updated = (WorkspaceSourceLayer.copyOf(layer, layer.order) as WorkspaceSourceLayer).copy(
         bounds = nextBounds,

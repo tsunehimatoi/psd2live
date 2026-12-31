@@ -35,8 +35,8 @@ internal object WorkspaceReferenceQueries {
     }
 
     private fun reference(state: WorkspaceLayoutState): Reference {
-        val set = state.layout.reference ?: throw IllegalArgumentException("No reference image is set; layout_set_reference sets one")
-        val item = state.assets.asset(set.materialId) ?: throw IllegalArgumentException("Reference material not found: ${set.materialId}")
+        val set = state.reference ?: throw IllegalArgumentException("No reference image is set; layout_set_reference sets one")
+        val item = state.assets.asset(set.assetId) ?: throw IllegalArgumentException("Reference material not found: ${set.assetId.raw}")
         return Reference(item.raster, set.rect)
     }
 

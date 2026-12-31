@@ -32,7 +32,6 @@ import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.document.scene.SceneVertexGroupNode
 import io.github.psd2live.document.scene.WarpDeformerNode
-import io.github.psd2live.project.LayoutReference
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.rig.model.BlendShapeBinding
 import io.github.psd2live.rig.model.ChannelGrids
@@ -78,7 +77,7 @@ data class UnifiedClipboardSnapshot(
 	val deformers: List<DeformerNode> = emptyList(),
 	val meshes: List<ArtMeshNode> = emptyList(),
 	val layers: List<SceneLayerRecord> = emptyList(),
-	val references: List<LayoutReference> = emptyList(),
+	val references: List<SceneReferenceNode> = emptyList(),
 	val parameters: List<SceneParameterNode> = emptyList(),
 	val keyforms: List<SceneKeyformEntry> = emptyList(),
 	val glues: List<SceneGlueNode> = emptyList(),
@@ -336,9 +335,7 @@ internal class UnifiedClipboardEngine {
 		val takenLayerIds = targetDocument.source.layers.mapTo(HashSet()) { it.id.raw }.apply {
 			targetScene.layers.mapTo(this) { it.id.raw }
 		}
-		val takenRefIds = targetDocument.layout.references.mapTo(HashSet()) { it.id }.apply {
-			targetScene.references.mapTo(this) { it.id }
-		}
+		val takenRefIds = targetScene.references.mapTo(HashSet()) { it.id }
 		val takenParamIds = targetScene.parameters.mapTo(HashSet()) { it.id }
 		val takenPathIds = targetScene.deformPaths.mapTo(HashSet()) { it.id }
 		val takenGlueIds = targetScene.glues.mapTo(HashSet()) { it.id }
@@ -535,21 +532,8 @@ internal class UnifiedClipboardEngine {
 			)
 		}
 		val newRefs = snapshot.references.map { ref ->
-			val aid = resolveReferencedAsset(AssetId(ref.materialId))
-			ref.copy(id = refIdMap.getValue(ref.id), materialId = aid.raw)
-		}
-		val newSceneRefs = newRefs.map { ref ->
-			SceneReferenceNode(
-				id = ref.id,
-				assetId = AssetId(ref.materialId),
-				rect = ref.rect,
-				opacity = ref.opacity,
-				visible = ref.visible,
-				rotation = ref.rotation,
-				locked = ref.locked,
-				under = ref.under,
-				pins = ref.pins,
-			)
+			val aid = resolveReferencedAsset(ref.assetId)
+			ref.copy(id = refIdMap.getValue(ref.id), assetId = aid)
 		}
 
 		val addedParams = explicitNewParams + autoCreatedParams
@@ -581,7 +565,7 @@ internal class UnifiedClipboardEngine {
 			deformPaths = targetScene.deformPaths + newPaths,
 			vertexGroups = targetScene.vertexGroups + newGroups,
 			layers = if (targetScene.layers.isEmpty() && newLayerRecords.isEmpty()) targetScene.layers else targetScene.layers + newLayerRecords,
-			references = if (targetScene.references.isEmpty() && newSceneRefs.isEmpty()) targetScene.references else targetScene.references + newSceneRefs,
+			references = if (targetScene.references.isEmpty() && newRefs.isEmpty()) targetScene.references else targetScene.references + newRefs,
 			authoredVirtualBones = nextAuthoredVirtualBones,
 		)
 
@@ -599,9 +583,7 @@ internal class UnifiedClipboardEngine {
 				layerVisibility = nextDoc.layerVisibility + newLayerRecords.associate { it.id.raw to it.visible },
 			)
 		}
-		if (newRefs.isNotEmpty()) {
-			nextDoc = nextDoc.copy(layout = nextDoc.layout.copy(references = nextDoc.layout.references + newRefs))
-		}
+		nextDoc = nextDoc.withScene(nextScene)
 
 		return UnifiedPasteResult(
 			document = nextDoc,
@@ -698,26 +680,7 @@ internal class UnifiedClipboardEngine {
 					aid?.let { SceneLayerRecord.of(srcLayer, it) }
 				}
 		}
-		val refsById = LinkedHashMap<String, LayoutReference>()
-		for (ref in document.layout.references) {
-			if (ref.id in refIds) refsById[ref.id] = ref
-		}
-		for (ref in scene.references) {
-			if (ref.id in refIds && ref.id !in refsById) {
-				refsById[ref.id] = LayoutReference(
-					materialId = ref.assetId.raw,
-					rect = ref.rect,
-					opacity = ref.opacity,
-					visible = ref.visible,
-					id = ref.id,
-					rotation = ref.rotation,
-					locked = ref.locked,
-					under = ref.under,
-					pins = ref.pins,
-				)
-			}
-		}
-		val refs = refsById.values.toList()
+		val refs = scene.references.filter { it.id in refIds }
 		val params = scene.parameters.filter { it.id in paramIds }
 		val folders = document.assets.folders.filter { it.id in folderIds }
 		val explicitAssets = document.assets.assets.filter { it.id in explicitAssetIds }
@@ -741,7 +704,7 @@ internal class UnifiedClipboardEngine {
 		}
 		meshes.forEach { embed(it.assetId) }
 		layers.forEach { embed(it.assetId) }
-		refs.forEach { embed(AssetId(it.materialId)) }
+		refs.forEach { embed(it.assetId) }
 
 		val embeddedParameters = LinkedHashMap<String, SceneParameterNode>()
 		for (kf in keyforms) {

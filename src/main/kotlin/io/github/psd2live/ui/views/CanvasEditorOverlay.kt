@@ -2057,9 +2057,6 @@ internal fun countSharedAssetUsages(state: PSD2LiveState, assetIdRaw: String?): 
     }
 
     val refs = LinkedHashSet<String>()
-    for (ref in state.layout.references) {
-        if (ref.materialId == assetIdRaw) refs += ref.id
-    }
     for (ref in state.scene.references) {
         if (ref.assetId == assetId) refs += ref.id
     }

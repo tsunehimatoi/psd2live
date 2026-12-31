@@ -1068,7 +1068,7 @@ data class PSD2LiveState(
 	val pinnedAwayReferenceImageIds: Set<String>
 		get() {
 			val parameters = previewModel?.rig?.puppet?.parameters ?: return emptySet()
-			return io.github.psd2live.project.ReferencePins.hidden(layout.references.filter { it.pins.isNotEmpty() }.associate { it.id to it.pins }, parameters) { id ->
+			return io.github.psd2live.project.ReferencePins.hidden(scene.references.filter { it.pins.isNotEmpty() }.associate { it.id to it.pins }, parameters) { id ->
 				parameterValues[io.github.psd2live.rig.model.ParameterId(id)] }
 		}
 

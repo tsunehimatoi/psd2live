@@ -462,7 +462,7 @@ class PSD2LiveViewModel : AutoCloseable {
                 // and dock updates must never pay that cost; only a new model can invalidate ids.
                 if (next.previewModel !== current.previewModel ||
                     next.projectOpenGeneration != current.projectOpenGeneration ||
-                    next.layout.references.map { it.id } != current.layout.references.map { it.id }
+                    next.scene.references.map { it.id } != current.scene.references.map { it.id }
                 ) next = pruneCanvasSessions(next)
                 trackProjectChanges(current, next)
             }
@@ -7412,8 +7412,6 @@ class PSD2LiveViewModel : AutoCloseable {
         modifiers.close()
         materials.close()
         atlasWorkspace.clearCache()
-        io.github.psd2live.ui.views.MaterialThumbnails.clear()
-        io.github.psd2live.ui.views.texture.AtlasPageThumbnails.clear()
         liveHoverChannel.clear()
         motionEditor.scrubbing = false
         motionController.clearOnClose()

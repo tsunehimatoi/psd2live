@@ -920,6 +920,123 @@ class ExplicitLegacyConversionTest {
 		}
 	}
 
+	@Test
+	fun legacyLayoutReferencesAndIllegalLogImagePathConvertCleanlyToSceneReferences() = runBlocking<Unit> {
+		val base = Characters.head(physics = false)
+		val firstLayer = base.source.layers.first()
+		val archive = temp.resolve("legacy-layout-refs.psd2live")
+		val repo = ProjectRepository(writeHeadCache = false)
+
+		val workspaceJson = buildJsonObject {
+			putJsonArray("logEntries") {
+				addJsonObject {
+					put("message", "Entry with Windows-illegal path chars")
+					put("tag", "Agent")
+					put("imagePath", "images/bad<>:\"|?*.png")
+				}
+			}
+		}
+
+		writeLegacyV3Archive(
+			target = archive,
+			projectId = "legacy-layout-refs",
+			base = base,
+			workspaceJson = workspaceJson,
+			extraRootEntries = mapOf(
+				"materials" to buildJsonObject {
+					putJsonObject("materials") {
+						putJsonArray("folders") {}
+						putJsonArray("items") {
+							addJsonObject {
+								put("id", "mat_ref_legacy")
+								put("name", firstLayer.name)
+								put("kind", "BITMAP")
+								put("rasterWidth", firstLayer.raster.width)
+								put("rasterHeight", firstLayer.raster.height)
+								put("rgbaBlob", WorkspaceRevisions.rasterDigest(firstLayer.raster.rgba))
+								put("origin", "legacy.psd#${firstLayer.name}")
+							}
+						}
+					}
+				},
+				"layout" to buildJsonObject {
+					putJsonObject("layout") {
+						putJsonArray("references") {
+							addJsonObject {
+								put("id", "reference")
+								put("materialId", "mat_ref_legacy")
+								putJsonArray("rect") {
+									add(JsonPrimitive(12f))
+									add(JsonPrimitive(18f))
+									add(JsonPrimitive(40f))
+									add(JsonPrimitive(30f))
+								}
+								put("opacity", 0.7f)
+								put("visible", true)
+								put("rotation", 45f)
+								put("locked", true)
+								put("under", true)
+								putJsonObject("pins") { put("ParamAngleX", 15f) }
+							}
+							addJsonObject {
+								put("id", "ref_second")
+								put("materialId", "mat_ref_legacy")
+								putJsonArray("rect") {
+									add(JsonPrimitive(2f))
+									add(JsonPrimitive(4f))
+									add(JsonPrimitive(20f))
+									add(JsonPrimitive(24f))
+								}
+								put("opacity", 0.35f)
+								put("visible", false)
+							}
+						}
+					}
+				},
+			),
+		)
+
+		// Opening directly under REQUIRE_EXPLICIT_CONVERSION must flag legacy_layout_references.
+		val report = ProjectMigrationGateway.inspectLegacyArchive(archive, repo)
+		assertTrue(report.needsConversion)
+		assertTrue("legacy_layout_references" in report.reasons, "Expected legacy_layout_references in ${report.reasons}")
+		assertFailsWith<LegacyProjectConversionRequiredException> {
+			repo.open(archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION)
+		}
+
+		// Explicit conversion migrates layout.references -> scene.references and survives Windows-illegal imagePath cleanly.
+		val result = ProjectMigrationGateway.convertLegacyArchive(archive, keepBackup = true, repository = repo)
+		assertTrue(result.converted)
+		val postReport = ProjectMigrationGateway.inspectLegacyArchive(archive, repo)
+		assertFalse(postReport.needsConversion, "Converted archive must never re-enter conversion: ${postReport.reasons}")
+
+		repo.open(archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { opened ->
+			val doc = opened.history.head().snapshot
+			assertEquals(2, doc.scene.references.size)
+			val first = doc.scene.references[0]
+			assertEquals("reference", first.id)
+			assertEquals("mat_ref_legacy", first.assetId.raw)
+			assertEquals(LayerCanvasRect(12f, 18f, 40f, 30f), first.rect)
+			assertEquals(0.7f, first.opacity, 1e-4f)
+			assertEquals(true, first.visible)
+			assertEquals(45f, first.rotation, 1e-4f)
+			assertEquals(true, first.locked)
+			assertEquals(true, first.under)
+			assertEquals(listOf(mapOf("ParamAngleX" to 15f)), first.pins)
+
+			val second = doc.scene.references[1]
+			assertEquals("ref_second", second.id)
+			assertEquals(false, second.visible)
+			assertEquals(0.35f, second.opacity, 1e-4f)
+
+			val logs = opened.presentation["logEntries"]?.jsonArray
+			assertNotNull(logs)
+			assertEquals(1, logs.size)
+			assertNull(logs[0].jsonObject["imagePath"], "Unsafe imagePath must be stripped during conversion")
+			assertNull(logs[0].jsonObject["image"], "Unsafe imagePath must not resolve an archive entry")
+		}
+	}
+
 	private fun buildLegacyLayerOverridesJson(base: WorkspaceDocument): JsonObject = buildJsonObject {
 		for ((k, ov) in base.layerOverrides) {
 			putJsonObject(k) {

@@ -49,11 +49,11 @@ class ReferenceOpacityTest {
 						MutationAuthor.USER,
 					)
 					val before = assertNotNull(vm.state.value.historySnapshot)
-					val reference = vm.state.value.layout.references.single()
+					val reference = vm.state.value.scene.references.single()
 					for (value in listOf(0f, 0.12f, 0.37f, 0.63f)) {
 						vm.previewReferenceOpacity(reference.id, value)
 						assertEquals(ReferenceOpacityDraft(ReferenceTarget.Image(reference.id), value), vm.referenceOpacityDraft.value)
-						assertEquals(reference.opacity, vm.state.value.layout.references.single().opacity)
+						assertEquals(reference.opacity, vm.state.value.scene.references.single().opacity)
 						assertEquals(before.nodes.size, vm.state.value.historySnapshot?.nodes?.size)
 					}
 					vm.commitReferenceOpacity(reference.id, 0.63f)
@@ -62,13 +62,13 @@ class ReferenceOpacityTest {
 						timeoutMs = 10_000L,
 						failureMessage = { vm.state.value.errorMessage },
 					) { vm.referenceOpacityDraft.value == null && !vm.state.value.workspaceEditBusy }
-					assertEquals(0.63f, vm.state.value.layout.references.single().opacity)
+					assertEquals(0.63f, vm.state.value.scene.references.single().opacity)
 					val after = assertNotNull(vm.state.value.historySnapshot)
 					assertEquals(before.nodes.size + 1, after.nodes.size)
 					workspace.checkoutHistory(before.headNodeId, MutationAuthor.USER)
-					assertEquals(reference.opacity, vm.state.value.layout.references.single().opacity)
+					assertEquals(reference.opacity, vm.state.value.scene.references.single().opacity)
 					workspace.checkoutHistory(after.headNodeId, MutationAuthor.USER)
-					assertEquals(0.63f, vm.state.value.layout.references.single().opacity)
+					assertEquals(0.63f, vm.state.value.scene.references.single().opacity)
 
 					// Failure clears transient feedback too, without publishing a history node.
 					vm.previewReferenceOpacity("missing", 0.4f)

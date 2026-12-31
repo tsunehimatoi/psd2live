@@ -53,7 +53,7 @@ internal class MaterialController(
 	/** Adds material [materialId] as a further reference image, in front of the model or [under] it (`layout_add_reference`), or removes every one showing it with null. */
 	fun setLayoutReference(materialId: String?, opacity: Float? = null, removing: String? = null, under: Boolean = false) {
 		if (materialId == null) {
-			val ids = state().layout.references.filter { removing == null || it.materialId == removing }.map { it.id }
+			val ids = state().scene.references.filter { removing == null || it.assetId.raw == removing }.map { it.id }
 			if (ids.isNotEmpty()) documentPort()?.let { backend ->
 				val port: io.github.psd2live.application.WorkspaceDocumentPort = backend
 				runWorkspaceCommand(onFinished = {}) { state -> port.applyDocumentEdits(state, tr("references.removed"), ids.map { id ->
@@ -126,7 +126,7 @@ internal class MaterialController(
 
 	/** Shows [target] at keyform [point] too, or no longer there when it already does. */
 	fun toggleReferencePoint(target: ReferenceTarget, point: io.github.psd2live.project.PinPoint) {
-		val points = target.pin(state().layout)
+		val points = target.pin(state())
 		val existing = points.firstOrNull { ReferencePinRows.same(it, point) }
 		setReferencePin(target, if (existing != null) points - existing else points + point)
 	}

@@ -203,7 +203,7 @@ internal object WorkspaceDocumentEdits {
             source = backed.source,
             assets = backed.assets,
             atlas = rebuilt.atlas,
-        )
+        ).copy(references = backed.scene.references)
         return backed.withScene(nextScene)
     }
 
@@ -729,7 +729,7 @@ internal object WorkspaceDocumentEdits {
                             source = backed.source,
                             assets = backed.assets,
                             atlas = model.atlas,
-                        )
+                        ).copy(references = backed.scene.references)
                         backed.withScene(initialScene)
                     } else next
                     return rebakeInteriors(next, model, clean.map { it.jsonObject })

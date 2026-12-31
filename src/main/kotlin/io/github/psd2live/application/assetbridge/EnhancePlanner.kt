@@ -164,6 +164,7 @@ object EnhancePlanner {
             pendingLayerIds = document.layout.generation.pendingLayerIds,
             canvasWidth = document.source.widthPx,
             canvasHeight = document.source.heightPx,
+            references = document.scene.references,
         )
         val semanticTagsByLayer = document.layerOverrides.mapValues { (_, ov) ->
             buildSet {

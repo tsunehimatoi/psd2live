@@ -18,7 +18,6 @@ import io.github.psd2live.document.scene.ArtMeshNode
 import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.migration.legacy.LegacyAssetSnapshotConverter
-import io.github.psd2live.project.LayoutReference
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.ProjectRepository
 import io.github.psd2live.project.ProjectSaveCapture
@@ -375,11 +374,6 @@ class AssetPoolSingleSourceTest {
 		pool = pool.withModifierDerivedAssets(listOf(aModDerived))
 		var doc = base.withAssets(pool)
 		doc = WorkspaceMaterialEdits.place(doc, model, aPaired.id.raw, LayerCanvasRect(0f, 0f, 8f, 8f), null, "layer_paired")
-		doc = doc.copy(
-			layout = doc.layout.copy(
-				references = listOf(LayoutReference(materialId = aRefOnly.id.raw, rect = LayerCanvasRect(0f, 0f, 8f, 8f), id = "ref_only")),
-			),
-		)
 
 		// SceneState has a 1:1 mesh for `layer_paired` PLUS an unlayered ArtMesh (`layerId = null`) for `a_unlayered`!
 		val pairedMesh = ArtMeshNode(
@@ -404,7 +398,10 @@ class AssetPoolSingleSourceTest {
 			canvasWidth = 64,
 			canvasHeight = 64,
 			meshes = listOf(pairedMesh, unlayeredMesh),
-			references = listOf(SceneReferenceNode("scene_ref_hd", aHdVec.id, LayerCanvasRect(0f, 0f, 8f, 8f))),
+			references = listOf(
+				SceneReferenceNode("ref_only", aRefOnly.id, LayerCanvasRect(0f, 0f, 8f, 8f)),
+				SceneReferenceNode("scene_ref_hd", aHdVec.id, LayerCanvasRect(0f, 0f, 8f, 8f)),
+			),
 		)
 
 		val graph = AssetReferenceGraph.build(doc, model = model, scene = scene)
@@ -413,7 +410,7 @@ class AssetPoolSingleSourceTest {
 		assertEquals(1, graph.refCount(aPaired.id), "1:1 CanvasLayer + ArtMesh must not be double-counted")
 		assertFalse(graph.isShared(aPaired.id), "Single 1:1 CanvasLayer + ArtMesh is not shared")
 
-		// Unlayered ArtMesh, LayoutReference, HD original, and MODIFIER_DERIVED must NEVER be marked unused!
+		// Unlayered ArtMesh, SceneReferenceNode, HD original, and MODIFIER_DERIVED must NEVER be marked unused!
 		assertEquals(1, graph.refCount(aUnlayeredMesh.id))
 		assertEquals(1, graph.refCount(aRefOnly.id))
 		assertEquals(1, graph.refCount(aHdOrig.id))

@@ -47,6 +47,7 @@ internal class WorkspaceCrossProjectPaste(
         val baseRig = baseModel?.rig ?: model.authored.rig
         val baseAtlas = baseModel?.atlas ?: model.modifierAuthorAtlas ?: model.atlas
         return SceneStateMapper.fromRig(baseRig, document.source, document.assets, baseAtlas)
+            .copy(references = document.scene.references)
     }
 
     /** Maps target specs (`mesh:id`, `warp:id`, `rotation:id`, `part:id`, `layer:id`, `reference:id`, `asset:id`, `folder:id`, `parameter:id`, or bare IDs) to [ClipboardSelection]. */
@@ -63,7 +64,7 @@ internal class WorkspaceCrossProjectPaste(
                 "layer" -> if (document.source.layers.any { it.id.raw == id } || scene.layer(id) != null) {
                     out += ClipboardSelection.CanvasLayer(id)
                 }
-                "reference" -> if (document.layout.references.any { it.id == id } || scene.references.any { it.id == id }) {
+                "reference" -> if (scene.reference(id) != null) {
                     out += ClipboardSelection.Reference(id)
                 }
                 "asset", "material" -> if (document.assets.asset(id) != null) out += ClipboardSelection.Asset(AssetId(id))
@@ -74,7 +75,7 @@ internal class WorkspaceCrossProjectPaste(
                     scene.deformer(id) != null -> out += ClipboardSelection.Deformer(id)
                     scene.part(id) != null -> out += ClipboardSelection.Part(id)
                     scene.parameter(id) != null -> out += ClipboardSelection.Parameter(id)
-                    document.layout.references.any { it.id == id } -> out += ClipboardSelection.Reference(id)
+                    scene.reference(id) != null -> out += ClipboardSelection.Reference(id)
                     document.assets.asset(id) != null -> out += ClipboardSelection.Asset(AssetId(id))
                     document.assets.folder(id) != null -> out += ClipboardSelection.AssetFolder(id)
                     document.source.layers.any { it.id.raw == id } -> out += ClipboardSelection.CanvasLayer(id)
