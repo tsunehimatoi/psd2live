@@ -689,18 +689,23 @@ class NativeGpuRendererConformanceTest {
 				val pages = model.atlas.pages.map { it.image }
 
 				DirectContext.makeDirect3D(adapterPtr, devicePtr, queuePtr).use { skia ->
+					val desktopHost = DesktopHostNative.load()
+					if (System.getenv("PSD2LIVE_NATIVE_REQUIRED") == "1") {
+						assertTrue(desktopHost != null, "Native psd2live_desktop_host required under PSD2LIVE_NATIVE_REQUIRED=1")
+					}
 					runtime.createD3d12Gpu(devicePtr, queuePtr).use { d3dGpu ->
 						assertEquals(0, deviceRemovedReason(devicePtr), "Device must remain healthy after createD3d12Gpu")
 						assertTrue(d3dGpu.adapterName.isNotBlank(), "Expected non-blank D3D12 adapter name")
 
+						val d3dOverlay = desktopHost?.createD3d12Overlay(devicePtr, queuePtr)
 						val winInfo = ImageInfo(160, 100, ColorType.RGBA_8888, ColorAlphaType.PREMUL)
 						val windowSurface = checkNotNull(Surface.makeRenderTarget(skia, false, winInfo)) {
 							"Failed to create shared Skia D3D12 window surface"
 						}
-						val editTarget = GpuTarget(coreProfile = false, nativeDevice = d3dGpu)
+						val editTarget = GpuTarget(coreProfile = false, nativeDevice = d3dGpu, overlayRenderer = d3dOverlay)
 						val previewTarget = GpuTarget(coreProfile = false, nativeDevice = d3dGpu)
 						try {
-							NativeCanvasRenderer(d3dGpu, mipmaps = true).use { canvasRenderer ->
+							NativeCanvasRenderer(d3dGpu, mipmaps = true, overlayRenderer = d3dOverlay).use { canvasRenderer ->
 								NativeP2lrtRenderer(d3dGpu).use { p2lrtRenderer ->
 									runtime.load(p2lrtBytes).use { rig ->
 										rig.behaviors(1)
@@ -745,7 +750,11 @@ class NativeGpuRendererConformanceTest {
 												geometry = geom,
 												draws = basePlan.draws,
 												nodes = basePlan.nodes,
-												overlay = OverlayScene(listOf(LineBatch(0x80FFFFFF.toInt(), 1.5f, floatArrayOf(0f, 0f, 40f, -40f)))),
+												overlay = if (d3dOverlay != null) {
+													OverlayScene(listOf(LineBatch(0x80FFFFFF.toInt(), 1.5f, floatArrayOf(0f, 0f, 40f, -40f))))
+												} else {
+													OverlayScene.EMPTY
+												},
 											)
 											val editFrame = checkNotNull(
 												editTarget.render(skia, editW, editH, bottomUp = false, wanted = quality) { dt ->
@@ -811,6 +820,7 @@ class NativeGpuRendererConformanceTest {
 						} finally {
 							editTarget.dispose()
 							previewTarget.dispose()
+							d3dOverlay?.close()
 							windowSurface.close()
 							skia.flush()
 							skia.submit(true)

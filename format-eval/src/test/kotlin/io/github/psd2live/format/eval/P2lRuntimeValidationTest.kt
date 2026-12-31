@@ -75,8 +75,6 @@ class P2lRuntimeValidationTest {
 		assertTrue(runtime.gpuSupported, "Expected ABI 1.7+ GPU support in compiled p2l_runtime")
 		val abiMinor = runtime.abiVersion and 0xffff
 		assertTrue(abiMinor >= 7, "Expected ABI minor >= 7, got $abiMinor")
-		assertNull(runtime.probeSkikoMetal(0L))
-		assertNull(runtime.probeSkikoD3d12(0L, 0L))
 
 		runtime.createSoftwareGpu().use { gpu ->
 			assertEquals(P2lRuntime.GPU_BACKEND_SOFTWARE, gpu.backend)
@@ -130,10 +128,6 @@ class P2lRuntimeValidationTest {
 						scrR = 0f, scrG = 0f, scrB = 0f,
 					)
 					enc.endGroup()
-					enc.fillBatch(0x800000FF.toInt(), listOf(floatArrayOf(0f, 0f, 4f, 0f, 4f, 4f, 0f, 4f)))
-					enc.lineBatch(0xFFFFFFFF.toInt(), 2f, floatArrayOf(0f, 30f, 32f, 30f))
-					enc.polylineBatch(0xFFFFFF00.toInt(), 2f, closed = false, floatArrayOf(2f, 2f, 6f, 2f, 6f, 6f))
-					enc.pointBatch(0xFFFF00FF.toInt(), 0xFF000000.toInt(), 2.5f, 1f, floatArrayOf(30f, 2f))
 					enc.textureQuad(
 						textureId = texId,
 						nearest = true,

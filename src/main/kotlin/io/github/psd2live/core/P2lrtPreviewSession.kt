@@ -331,8 +331,8 @@ class P2lrtPreviewSession(
 		val bundle = model.runtimeBundle
 		val fingerprint = CubismBundleFingerprint.of(bundle, previous?.cubismFingerprint)
 		val textureSet = fingerprint.texturePaths.toSet()
-		val qdBytes = encodeCubismPreviewBundle(bundle, stubTextures = textureSet)
-		val digest = sha256Bytes(qdBytes)
+		val zipBytes = encodeCubismStoredZipBundle(bundle, stubTextures = textureSet)
+		val digest = sha256Bytes(zipBytes)
 
 		val assetsByPath = bundle.assets.associateBy { it.path }
 		val pages = resolveCubismPreviewPages(
@@ -358,7 +358,7 @@ class P2lrtPreviewSession(
 		val manifestText = assetsByPath[bundle.manifestPath]?.bytes?.decodeToString().orEmpty()
 		val slots = cubismMotionSlots(manifestText)
 
-		val nativeModel = runtime.loadModel(qdBytes)
+		val nativeModel = runtime.loadModel(zipBytes)
 		val shared = SharedModel(
 			id = sharedIdSeq.incrementAndGet(),
 			model = nativeModel,
@@ -1004,10 +1004,10 @@ class P2lrtPreviewSession(
 
 			val manifestText = bundle.assets.firstOrNull { it.path == bundle.manifestPath }?.bytes?.decodeToString().orEmpty()
 			val stubTextures = cubismManifestTexturePaths(bundle.manifestPath, manifestText).toSet()
-			val qdBytes = encodeCubismPreviewBundle(bundle, stubTextures = stubTextures)
+			val zipBytes = encodeCubismStoredZipBundle(bundle, stubTextures = stubTextures)
 			val written = runCatching { cubismWrittenParameterIds(bundle, parameters) }.getOrDefault(emptyMap())
 
-			return rt.load(qdBytes).use { rig ->
+			return rt.load(zipBytes).use { rig ->
 				checkpoint()
 				val clipIndex = rig.groupClip(group, 0)
 				require(clipIndex >= 0 && rig.playLayer(0, clipIndex, 3)) { "Observation motion could not start" }

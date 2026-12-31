@@ -103,18 +103,20 @@ internal class NativeFilteringFollower(private val mipmaps: Boolean) {
 }
 
 /**
- * Unified GPU editing-canvas and atlas-page renderer driven by `p2l_gpu_draw_canvas_scene` across
- * Direct3D 12, Metal, OpenGL 3.3, and the cross-platform reference software backend.
+ * Unified GPU editing-canvas and atlas-page renderer combining pure `p2l_gpu_draw_canvas_scene` (Artwork,
+ * `TextureQuad`, and incremental [PaintScene] uploads) with standalone `psd2live_desktop_host` zero-copy vector
+ * overlay drawing (`LineBatch`, `PointBatch`, `PolylineBatch`, `FillBatch`) across Direct3D 12, Metal,
+ * OpenGL 3.3, and the cross-platform reference software backend.
  *
  * Keeps copy-on-write mesh identity caching (pan/zoom uploads zero vertices; deformation uploads only changed
  * world-position arrays), incremental [PaintScene] sub-rectangle updates, atlas page handoff across multi-window
- * transitions, 18×5 blend/alpha composite layers, smooth mask coverage unions, and all 5 [OverlayItem] primitives
- * in a single off-heap encoded command submission per frame.
+ * transitions, 18×5 blend/alpha composite layers, and smooth mask coverage unions with zero CPU readback.
  */
 internal class NativeCanvasRenderer(
 	private val device: P2lRuntime.GpuDevice,
 	private val mipmaps: Boolean = true,
 	private val sharedTextures: SharedPageTextureRegistry? = null,
+	private val overlayRenderer: DesktopHostNative.OverlayRenderer? = null,
 ) : AutoCloseable {
 	private class CachedMesh(val id: Int) {
 		var validIndices: Boolean = false
@@ -140,6 +142,7 @@ internal class NativeCanvasRenderer(
 
 	private val nextMeshId = AtomicInteger(1)
 	private val encoder = P2lRuntime.GpuSceneEncoder(initialWords = 8192)
+	private val overlayEncoder = DesktopOverlayEncoder(initialWords = 4096)
 	private val ownsRegistry = sharedTextures == null
 	private val registry = sharedTextures ?: SharedPageTextureRegistry(
 		uploadFn = { img, mip, filt -> NativePageTextures.upload(device, img, mip, filt) },
@@ -168,6 +171,8 @@ internal class NativeCanvasRenderer(
 		}
 		holdPages(view, scene)
 		encoder.reset()
+		overlayEncoder.reset()
+		target.softwareOverlayPostProcess = null
 
 		view.rastersDrawn.clear()
 		when (scene) {
@@ -186,8 +191,50 @@ internal class NativeCanvasRenderer(
 		val tx = scene.viewport.offsetX.toFloat()
 		val sy = (-scene.viewport.scale).toFloat()
 		val ty = scene.viewport.offsetY.toFloat()
+		// Always run `drawCanvasScene` (even with 0 words for vector-only AtlasScene) so `p2l_runtime`
+		// clears the target to transparent before `desktop-host` blends overlays with LoadOp=Load.
 		check(device.drawCanvasScene(nativeTarget, width, height, sx, tx, sy, ty, encoder)) {
 			"Native GPU canvas scene draw failed (${width}x$height)"
+		}
+		if (overlayEncoder.wordCount > 0) {
+			if (device.backend == P2lRuntime.GPU_BACKEND_SOFTWARE) {
+				target.softwareOverlayPostProcess = { rgbaAddress, rgbaBytes, w, h ->
+					val host = DesktopHostNative.load()
+						?: error("PSD2Live desktop-host native library is required for software overlay rendering")
+					val ok = if (rgbaAddress != 0L) {
+						host.drawSoftwareToAddress(rgbaAddress, w, h, sx, tx, sy, ty, overlayEncoder)
+					} else {
+						host.drawSoftware(checkNotNull(rgbaBytes), w, h, sx, tx, sy, ty, overlayEncoder)
+					}
+					check(ok) { "Software desktop overlay draw failed (${w}x$h)" }
+				}
+			} else {
+				val overlay = checkNotNull(overlayRenderer) {
+					"DesktopHostNative.OverlayRenderer is required to draw vector overlays on GPU backend ${device.backend}"
+				}
+				val info = checkNotNull(target.nativeTargetInfo) {
+					"NativeCanvasRenderer requires DrawTarget.nativeTargetInfo to draw hardware vector overlays"
+				}
+				val nativeHandle = if (device.backend == P2lRuntime.GPU_BACKEND_OPENGL) {
+					val fb = if (target.framebuffer != 0) target.framebuffer else nativeTarget.glFramebuffer()
+					check(fb != 0) { "OpenGL native target has no resolve framebuffer" }
+					fb.toLong() and 0xFFFFFFFFL
+				} else {
+					info.nativeTexture
+				}
+				check(
+					overlay.draw(
+						nativeTargetHandle = nativeHandle,
+						targetCapacityW = info.capacityWidth,
+						targetCapacityH = info.capacityHeight,
+						nativeFormat = info.nativeFormat,
+						logicalW = width,
+						logicalH = height,
+						sx = sx, tx = tx, sy = sy, ty = ty,
+						encoder = overlayEncoder,
+					),
+				) { "Native GPU desktop overlay draw failed (${width}x$height)" }
+			}
 		}
 	}
 
@@ -196,10 +243,12 @@ internal class NativeCanvasRenderer(
 		val height = scene.height.coerceAtLeast(1)
 		val view = views.getOrPut(viewId) { View() }
 		val target = view.headlessTarget ?: device.createTarget().also { view.headlessTarget = it }
-		checkNotNull(target.ensure(width, height, samples = 0, scale = 1)) {
+		val info = checkNotNull(target.ensure(width, height, samples = 0, scale = 1)) {
 			"Render target $width x $height failed: out of memory"
 		}
-		draw(viewId, scene, DrawTarget(0, 1, 0, target))
+		val glFb = if (device.backend == P2lRuntime.GPU_BACKEND_OPENGL) target.glFramebuffer() else 0
+		val drawTarget = DrawTarget(glFb, 1, 0, target, info)
+		draw(viewId, scene, drawTarget)
 
 		val bitmap = Bitmap()
 		bitmap.allocPixels(ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.PREMUL))
@@ -210,10 +259,12 @@ internal class NativeCanvasRenderer(
 				check(target.readPixelsToAddress(width, height, pixmap.addr)) {
 					"Native GPU target pixel readback failed"
 				}
+				drawTarget.softwareOverlayPostProcess?.invoke(pixmap.addr, null, width, height)
 			} else {
 				val bytes = checkNotNull(target.readPixels(width, height)) {
 					"Native GPU target pixel readback failed"
 				}
+				drawTarget.softwareOverlayPostProcess?.invoke(0L, bytes, width, height)
 				bitmap.installPixels(bitmap.imageInfo, bytes, tightRowBytes)
 			}
 		} finally {
@@ -252,6 +303,7 @@ internal class NativeCanvasRenderer(
 		views.keys.toList().forEach { release(it, handoffInFrame = false) }
 		if (ownsRegistry) registry.close() else registry.flushDeferred()
 		encoder.close()
+		overlayEncoder.close()
 	}
 
 	private fun holdPages(view: View, scene: GpuScene) {
@@ -511,22 +563,22 @@ internal class NativeCanvasRenderer(
 		for (item in overlay.items) when (item) {
 			is LineBatch -> {
 				if (item.segments.size >= 4) {
-					encoder.lineBatch(item.argb, item.width, item.segments)
+					overlayEncoder.lineBatch(item.argb, item.width, item.segments)
 				}
 			}
 			is PointBatch -> {
 				if (item.centers.size >= 2) {
-					encoder.pointBatch(item.fillArgb, item.strokeArgb, item.radius, item.ring, item.centers)
+					overlayEncoder.pointBatch(item.fillArgb, item.strokeArgb, item.radius, item.ring, item.centers)
 				}
 			}
 			is PolylineBatch -> {
 				if (item.points.size >= 4) {
-					encoder.polylineBatch(item.argb, item.width, item.closed, item.points)
+					overlayEncoder.polylineBatch(item.argb, item.width, item.closed, item.points)
 				}
 			}
 			is FillBatch -> {
 				if (item.contours.isNotEmpty()) {
-					encoder.fillBatch(item.argb, item.contours)
+					overlayEncoder.fillBatch(item.argb, item.contours)
 				}
 			}
 			is TextureQuad -> encodeQuad(view, item)

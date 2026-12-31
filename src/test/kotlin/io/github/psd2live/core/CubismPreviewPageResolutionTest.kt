@@ -4,7 +4,12 @@ import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.document.RasterImages
 import io.github.psd2live.document.art.RasterImage
 import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
@@ -138,5 +143,55 @@ class CubismPreviewPageResolutionTest {
 		assertEquals(BufferedImage.TYPE_INT_ARGB, image.type)
 		assertEquals(0xDDAABBCC.toInt(), image.getRGB(0, 0))
 		assertEquals(0xFF102030.toInt(), image.getRGB(1, 0))
+	}
+
+	@Test
+	fun encodeCubismStoredZipBundleWritesDeterministicUncompressedZipWithStubTextures() {
+		val manifest = """{"Version":3,"FileReferences":{"Moc":"model.moc3","Textures":["tex/page_00.png","tex/page_01.png"]}}"""
+			.encodeToByteArray()
+		val mocBytes = byteArrayOf('M'.code.toByte(), 'O'.code.toByte(), 'C'.code.toByte(), '3'.code.toByte(), 1, 2, 3, 4)
+		val tex0 = ByteArray(256) { (it * 7).toByte() }
+		val tex1 = ByteArray(128) { (it * 13).toByte() }
+		val bundle = CubismRuntimeBundle(
+			manifestPath = "model.model3.json",
+			assets = listOf(
+				CubismRuntimeAsset("model.model3.json", manifest),
+				CubismRuntimeAsset("./model.moc3", mocBytes),
+				CubismRuntimeAsset("tex\\page_00.png", tex0),
+				CubismRuntimeAsset("tex/page_01.png", tex1),
+			),
+		)
+
+		val zip1 = encodeCubismStoredZipBundle(bundle, stubTextures = setOf("tex/page_00.png"))
+		val zip2 = encodeCubismStoredZipBundle(bundle, stubTextures = setOf("tex/page_00.png"))
+		assertContentEquals(zip1, zip2, "Stored ZIP bytes must be deterministic across identical bundles")
+		assertTrue(zip1.size >= 22)
+		assertEquals('P'.code.toByte(), zip1[0])
+		assertEquals('K'.code.toByte(), zip1[1])
+		assertEquals(3.toByte(), zip1[2])
+		assertEquals(4.toByte(), zip1[3])
+
+		val decoded = LinkedHashMap<String, ByteArray>()
+		val crc = CRC32()
+		ZipInputStream(ByteArrayInputStream(zip1), Charsets.UTF_8).use { zis ->
+			while (true) {
+				val entry = zis.nextEntry ?: break
+				val payload = zis.readBytes()
+				assertEquals(ZipEntry.STORED, entry.method, "Entry ${entry.name} must use STORED method (0)")
+				assertEquals(payload.size.toLong(), entry.size)
+				assertEquals(payload.size.toLong(), entry.compressedSize)
+				crc.reset()
+				crc.update(payload)
+				assertEquals(crc.value, entry.crc, "Entry ${entry.name} CRC32 mismatch")
+				decoded[entry.name] = payload
+				zis.closeEntry()
+			}
+		}
+
+		assertEquals(setOf("model.model3.json", "model.moc3", "tex/page_00.png", "tex/page_01.png"), decoded.keys)
+		assertContentEquals(manifest, decoded.getValue("model.model3.json"))
+		assertContentEquals(mocBytes, decoded.getValue("model.moc3"))
+		assertContentEquals(CUBISM_STUB_TEXTURE_PNG, decoded.getValue("tex/page_00.png"))
+		assertContentEquals(tex1, decoded.getValue("tex/page_01.png"))
 	}
 }

@@ -3,9 +3,14 @@ package io.github.psd2live.core
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.time.LocalDateTime
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * What a runtime bundle's assets hash to, with the texture pages its manifest lists in page order.
@@ -188,6 +193,51 @@ internal fun encodeCubismPreviewBundle(bundle: CubismRuntimeBundle, stubTextures
 		buffer.put(payloads[index])
 	}
 	return buffer.array()
+}
+
+private val STORED_ZIP_EPOCH: LocalDateTime = LocalDateTime.of(1980, 1, 1, 0, 0)
+
+/**
+ * Standard in-memory Stored (uncompressed, `method = 0`) `.zip` container for `p2l_runtime`'s Cubism Host Layer.
+ * Zero deflate overhead, valid CRC32 on every entry, and fixed DOS timestamps so identical bundles yield
+ * bit-for-bit identical SHA-256 digests across reloads.
+ * Paths in [stubTextures] are replaced with [CUBISM_STUB_TEXTURE_PNG] so the GPU renderer supplies pages directly.
+ */
+internal fun encodeCubismStoredZipBundle(bundle: CubismRuntimeBundle, stubTextures: Set<String> = emptySet()): ByteArray {
+	val normalizedStubs = if (stubTextures.isEmpty()) emptySet() else stubTextures.mapTo(HashSet(stubTextures.size * 2)) {
+		normalizeBundlePath(it).trimStart('/')
+	}
+	var estimatedBytes = 256L
+	for (asset in bundle.assets) {
+		val norm = normalizeBundlePath(asset.path).trimStart('/')
+		val payload = if (asset.path in stubTextures || norm in normalizedStubs) CUBISM_STUB_TEXTURE_PNG else asset.bytes
+		estimatedBytes += 96L + norm.length * 2L + payload.size
+	}
+	require(estimatedBytes <= Int.MAX_VALUE - 8) { "Cubism preview bundle is too large to pass in memory" }
+	val out = ByteArrayOutputStream(estimatedBytes.toInt())
+	val crc = CRC32()
+	val writtenPaths = HashSet<String>(bundle.assets.size * 2)
+	ZipOutputStream(out, Charsets.UTF_8).use { zos ->
+		zos.setMethod(ZipOutputStream.STORED)
+		for (asset in bundle.assets) {
+			val entryName = normalizeBundlePath(asset.path).trimStart('/')
+			if (entryName.isEmpty() || !writtenPaths.add(entryName)) continue
+			val payload = if (asset.path in stubTextures || entryName in normalizedStubs) CUBISM_STUB_TEXTURE_PNG else asset.bytes
+			crc.reset()
+			crc.update(payload)
+			val entry = ZipEntry(entryName).apply {
+				method = ZipEntry.STORED
+				size = payload.size.toLong()
+				compressedSize = payload.size.toLong()
+				this.crc = crc.value
+				timeLocal = STORED_ZIP_EPOCH
+			}
+			zos.putNextEntry(entry)
+			if (payload.isNotEmpty()) zos.write(payload)
+			zos.closeEntry()
+		}
+	}
+	return out.toByteArray()
 }
 
 /** MOC3 preserves parameter order but may shorten and disambiguate their IDs to fit its 64-byte records. */

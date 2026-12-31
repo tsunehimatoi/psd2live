@@ -484,8 +484,12 @@ class WindowGpu internal constructor(
 	/** The `HGLRC` or `GLXContext` Skia draws with on OpenGL windows; 0 on Metal / Direct3D 12. */
 	internal val glContext: Long get() = (backend as? GlBinding)?.context ?: 0L
 
-	/** Shared `p2l_gpu` native renderer instance on Metal / Direct3D 12 windows; null on OpenGL. */
+	/** Shared `p2l_gpu` native renderer instance on Metal / Direct3D 12 / OpenGL windows. */
 	internal var nativeGpu: P2lRuntime.GpuDevice? = null
+		private set
+
+	/** Per-window native GPU vector overlay renderer (`psd2live_desktop_host`) sharing this window's GPU device/context. */
+	internal var desktopOverlay: DesktopHostNative.OverlayRenderer? = null
 		private set
 
 	private val presentation: WindowFramePresentation? = if (layer != null && handler != null) {
@@ -658,6 +662,8 @@ class WindowGpu internal constructor(
 					tasks.clear()
 					resources.closeWithoutContext()
 				}
+				runCatching { desktopOverlay?.close() }
+				desktopOverlay = null
 				runCatching { nativeGpu?.close() }
 				nativeGpu = null
 				runCatching { liveContext.flush() }
@@ -668,10 +674,13 @@ class WindowGpu internal constructor(
 				tasks.clear()
 				resources.closeWithoutContext()
 				if (!isOpenGl) {
+					runCatching { desktopOverlay?.close() }
 					runCatching { nativeGpu?.close() }
 				} else {
+					DeadContextRetainer.retain(desktopOverlay)
 					DeadContextRetainer.retain(nativeGpu)
 				}
+				desktopOverlay = null
 				nativeGpu = null
 				compositor?.close(releaseGpuResources = false)
 				compositor = null
@@ -767,27 +776,43 @@ class WindowGpu internal constructor(
 		return try {
 			val runtime = P2lRuntime.load()?.takeIf { it.gpuSupported }
 				?: run {
-					failCapabilities("PSD2Live native GPU runtime (ABI 1.7) unavailable")
+					failCapabilities("PSD2Live native GPU runtime (ABI 1.7+) unavailable")
 					return false
 				}
+			val desktopHost = DesktopHostNative.load()
 			when (val b = backend) {
 				is WindowBackend.MetalBackend -> {
+					val host = desktopHost ?: run {
+						failCapabilities("PSD2Live desktop-host native library unavailable")
+						return false
+					}
 					val obj = b.metalDeviceObj()
-					val (mtlDev, mtlQueue) = runtime.probeSkikoMetal(obj)
+					val (mtlDev, mtlQueue) = host.probeSkikoMetal(obj)
 						?: run {
 							failCapabilities("Skiko Metal device probe failed")
 							return false
 						}
 					val created = runtime.createMetalGpu(mtlDev, mtlQueue)
+					val overlay = try {
+						host.createMetalOverlay(mtlDev, mtlQueue)
+					} catch (failure: Throwable) {
+						runCatching { created.close() }
+						throw failure
+					}
 					nativeGpu = created
+					desktopOverlay = overlay
 					val adapter = created.adapterName.ifBlank { "Apple Metal GPU" }
 					description = "$adapter | Metal"
 					println("Metal: $description")
 				}
 				is WindowBackend.Direct3D12Backend -> {
+					val host = desktopHost ?: run {
+						failCapabilities("PSD2Live desktop-host native library unavailable")
+						return false
+					}
 					val dxPtr = b.directXDevicePtr()
 					val hwnd = b.expectedHwnd()
-					val (d3dDev, d3dQueue) = runtime.probeSkikoD3d12(dxPtr, hwnd)
+					val (d3dDev, d3dQueue) = host.probeSkikoD3d12(dxPtr, hwnd)
 						?: run {
 							failCapabilities("Skiko Direct3D 12 device probe failed")
 							return false
@@ -804,13 +829,20 @@ class WindowGpu internal constructor(
 								if (handler != null && SkikoInternals.disposeContextHandlerCanvas(handler)) {
 									ctx.flush()
 									ctx.submit(true)
-									runtime.enableSkikoD3d12Tearing(dxPtr, hwnd)
+									host.enableSkikoD3d12Tearing(dxPtr, hwnd)
 								}
 							}
 						}
 					}
 					val created = runtime.createD3d12Gpu(d3dDev, d3dQueue)
+					val overlay = try {
+						host.createD3d12Overlay(d3dDev, d3dQueue)
+					} catch (failure: Throwable) {
+						runCatching { created.close() }
+						throw failure
+					}
 					nativeGpu = created
+					desktopOverlay = overlay
 					val adapter = created.adapterName.ifBlank { b.adapterName().orEmpty() }.ifBlank { "Direct3D 12 GPU" }
 					description = "$adapter | Direct3D 12"
 					println("Direct3D 12: $description")
@@ -838,7 +870,14 @@ class WindowGpu internal constructor(
 						GL.setCapabilities(capabilities)
 					}
 					val created = runtime.createOpenGlGpu(isGles = false)
+					val overlay = try {
+						desktopHost?.createOpenGlOverlay()
+					} catch (failure: Throwable) {
+						runCatching { created.close() }
+						throw failure
+					}
 					nativeGpu = created
+					desktopOverlay = overlay
 					val adapter = created.adapterName.ifBlank { runCatching { GL11.glGetString(GL11.GL_RENDERER) }.getOrNull() ?: "OpenGL GPU" }
 					val versionName = runCatching { GL11.glGetString(GL11.GL_VERSION) }.getOrNull() ?: "OpenGL 3.3"
 					description = "$adapter | $versionName${if (coreProfile) " core" else ""}"

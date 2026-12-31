@@ -56,7 +56,11 @@ class DrawTarget internal constructor(
 	val scale: Int,
 	val samples: Int,
 	internal val nativeTarget: P2lRuntime.GpuDevice.GpuTarget? = null,
+	internal val nativeTargetInfo: P2lRuntime.GpuTargetInfo? = null,
 ) {
+	/** Optional in-place software overlay pass run on the readback premultiplied RGBA8 pixels in software mode. */
+	internal var softwareOverlayPostProcess: ((rgbaAddress: Long, rgbaBytes: ByteArray?, width: Int, height: Int) -> Unit)? = null
+
 	companion object {
 		/** The framebuffer bound now, drawn at its own size: for tests and tools drawing into their own. */
 		fun bound(): DrawTarget = DrawTarget(GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING), 1, 0)
@@ -76,6 +80,7 @@ internal class GpuTarget(
 	private val coreProfile: Boolean,
 	private val nativeDevice: P2lRuntime.GpuDevice? = null,
 	private val ownerResources: GpuResources? = null,
+	private val overlayRenderer: DesktopHostNative.OverlayRenderer? = null,
 ) {
 	private var texture = 0
 	private var depthStencil = 0
@@ -191,11 +196,23 @@ internal class GpuTarget(
 			} else null
 		} ?: error("Render target $w x $h failed: out of memory")
 
-		// `tgt` encapsulates effective MSAA/SSAA internally inside `p2l_gpu_draw_*`, so callers draw in logical frame pixels (scale = 1).
-		draw(DrawTarget(0, 1, 0, tgt))
+		val glFbId = if (dev.backend == P2lRuntime.GPU_BACKEND_OPENGL) tgt.glFramebuffer() else 0
 		if (dev.backend == P2lRuntime.GPU_BACKEND_OPENGL) {
-			// Rust OpenGlBackend just issued raw OpenGL commands on the shared context; invalidate Skia's
-			// GL state cache before wrapping/snapshotting the resolve FBO.
+			check(glFbId != 0) { "OpenGL native target has no resolve framebuffer" }
+		}
+		if (dev.backend == P2lRuntime.GPU_BACKEND_D3D12 && info.nativeTexture != nativeTexturePtr) {
+			if (nativeTexturePtr != 0L) {
+				overlayRenderer?.notifyD3d12State(nativeTexturePtr, 0)
+			}
+			overlayRenderer?.notifyD3d12State(info.nativeTexture, 0)
+		}
+
+		// `tgt` encapsulates effective MSAA/SSAA internally inside `p2l_gpu_draw_*`, so callers draw in logical frame pixels (scale = 1).
+		val drawTarget = DrawTarget(glFbId, 1, 0, tgt, info)
+		draw(drawTarget)
+		if (dev.backend == P2lRuntime.GPU_BACKEND_OPENGL) {
+			// Rust OpenGlBackend (and optional desktop-host overlay) just issued raw OpenGL commands on the shared
+			// context; invalidate Skia's GL state cache before wrapping/snapshotting the resolve FBO.
 			skia.resetGLAll()
 		}
 
@@ -208,8 +225,10 @@ internal class GpuTarget(
 			try {
 				if (pixmap.rowBytes == w * 4 && pixmap.addr != 0L) {
 					check(tgt.readPixelsToAddress(w, h, pixmap.addr)) { "Software GPU target readback failed" }
+					drawTarget.softwareOverlayPostProcess?.invoke(pixmap.addr, null, w, h)
 				} else {
 					val bytes = checkNotNull(tgt.readPixels(w, h)) { "Software GPU target readback failed" }
+					drawTarget.softwareOverlayPostProcess?.invoke(0L, bytes, w, h)
 					bitmap.installPixels(bitmap.imageInfo, bytes, w * 4)
 				}
 			} finally {
@@ -219,10 +238,6 @@ internal class GpuTarget(
 			bitmap.setImmutable()
 			Image.makeFromBitmap(bitmap).also { bitmap.close(); image = it }
 		} else {
-			val glFbId = if (dev.backend == P2lRuntime.GPU_BACKEND_OPENGL) tgt.glFramebuffer() else 0
-			if (dev.backend == P2lRuntime.GPU_BACKEND_OPENGL) {
-				check(glFbId != 0) { "OpenGL native target has no resolve framebuffer" }
-			}
 			if (nativeSurface == null ||
 				info.nativeTexture != nativeTexturePtr ||
 				glFbId != nativeFramebufferId ||
@@ -277,6 +292,7 @@ internal class GpuTarget(
 				// Skia's `makeImageSnapshot` transitions wrapped D3D12 render targets explicitly to `COPY_SOURCE` (0x800)
 				// and keeps `GrD3DResourceState` in `COPY_SOURCE` across subsequent snapshots.
 				tgt.notifyNativeState(D3D12_RESOURCE_STATE_COPY_SOURCE)
+				overlayRenderer?.notifyD3d12State(info.nativeTexture, D3D12_RESOURCE_STATE_COPY_SOURCE)
 			}
 			if (needsNativeSkiaReadFlush(dev.backend)) {
 				if (ownerResources != null) {
@@ -414,6 +430,9 @@ internal class GpuTarget(
 			nativeSurface = null
 			runCatching { nativeBackendRenderTarget?.close() }
 			nativeBackendRenderTarget = null
+			if (backend == P2lRuntime.GPU_BACKEND_D3D12 && nativeTexturePtr != 0L) {
+				overlayRenderer?.notifyD3d12State(nativeTexturePtr, 0)
+			}
 			runCatching { nativeTarget?.close() }
 			nativeTarget = null
 			nativeTexturePtr = 0L
@@ -444,6 +463,9 @@ internal class GpuTarget(
 		nativeSurface = null
 		DeadContextRetainer.retain(nativeBackendRenderTarget)
 		nativeBackendRenderTarget = null
+		if (nativeDevice?.backend == P2lRuntime.GPU_BACKEND_D3D12 && nativeTexturePtr != 0L) {
+			overlayRenderer?.notifyD3d12State(nativeTexturePtr, 0)
+		}
 		if (nativeDevice?.backend != P2lRuntime.GPU_BACKEND_OPENGL) {
 			runCatching { nativeTarget?.close() }
 		}
@@ -566,6 +588,7 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	private var nativeSkiaReadPending = false
 
 	internal val nativeGpu: P2lRuntime.GpuDevice? get() = gpu.nativeGpu
+	internal val desktopOverlay: DesktopHostNative.OverlayRenderer? get() = gpu.desktopOverlay
 
 	internal fun sharedPageTextures(): SharedPageTextureRegistry =
 		sharedTextures ?: run {
@@ -661,7 +684,7 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 		presentation: io.github.psd2live.util.PresentationFrame? = null,
 		draw: (DrawTarget) -> Unit,
 	): GpuFrame? {
-		val target = targets.getOrPut(viewId) { GpuTarget(coreProfile, nativeGpu, this) }
+		val target = targets.getOrPut(viewId) { GpuTarget(coreProfile, nativeGpu, this, desktopOverlay) }
 		return target.render(skia, width, height, bottomUp, quality, presentation) { drawTarget ->
 			val prev = activeNativeTarget
 			activeNativeTarget = drawTarget.nativeTarget
@@ -683,6 +706,7 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 		get() = canvas ?: NativeCanvasRenderer(
 			checkNotNull(nativeGpu) { "Native GPU device is not initialized" },
 			sharedTextures = sharedPageTextures(),
+			overlayRenderer = desktopOverlay,
 		).also { canvas = it }
 
 	/** This context's [key] object, made on first use and closed with the context's resources. */

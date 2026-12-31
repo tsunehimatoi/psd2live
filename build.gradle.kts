@@ -297,6 +297,8 @@ tasks.withType<Test>().configureEach {
 	systemProperty("psd2live.worker.aotCacheDir", layout.buildDirectory.dir("tmp/test-worker-aot-cache").get().asFile.absolutePath)
 	// The Rust runtime, when built with `cargo build --release` in runtime/; tests that need it skip without it.
 	systemProperty("psd2live.runtime.dir", file("runtime/target/release").absolutePath)
+	// The standalone desktop-host native library (Skiko probes + GPU vector overlays), when built in native/desktop-host/.
+	systemProperty("psd2live.desktopHost.dir", file("native/desktop-host/target/release").absolutePath)
 	// Where the app looks for what only a checkout has (SourceCheckout); it never searches the working directory.
 	systemProperty("psd2live.sourceRoot", projectDir.absolutePath)
 }
@@ -317,13 +319,14 @@ tasks.test {
 		// Short regression runs finish sooner without compiling long-lived optimized JVM code.
 		jvmArgs("-XX:TieredStopAtLevel=1")
 	}
-	mustRunAfter("buildRuntime")
+	mustRunAfter("buildRuntime", "buildDesktopHost")
 	useJUnitPlatform { excludeTags("plugin-build") }
 	inputs.property("nativeRequired", providers.environmentVariable("PSD2LIVE_NATIVE_REQUIRED").orElse("0"))
 	inputs.property("gitPluginTest", providers.environmentVariable("PSD2LIVE_PLUGIN_GIT_TEST").orElse("0"))
 	inputs.file("plugins/native-core/plugin.manifest.json")
 	inputs.files(fileTree("plugins/native-core/target/release") { include("psd2live-native-core", "psd2live-native-core.exe") })
 	inputs.files(fileTree("runtime/target/release") { include(System.mapLibraryName("p2l_runtime")) })
+	inputs.files(fileTree("native/desktop-host/target/release") { include(System.mapLibraryName("psd2live_desktop_host")) })
 }
 
 // Fast local unit/contract suite: excludes scenario/integration (@Tag("integration")) and plugin-build tests.
@@ -343,7 +346,7 @@ val integrationTest = tasks.register<Test>("integrationTest") {
 	testClassesDirs = sourceSets.test.get().output.classesDirs
 	classpath = sourceSets.test.get().runtimeClasspath
 	jvmArgs("-XX:TieredStopAtLevel=1")
-	mustRunAfter("buildRuntime")
+	mustRunAfter("buildRuntime", "buildDesktopHost")
 	useJUnitPlatform {
 		includeTags("integration")
 		excludeTags("plugin-build")
@@ -353,6 +356,7 @@ val integrationTest = tasks.register<Test>("integrationTest") {
 	inputs.file("plugins/native-core/plugin.manifest.json")
 	inputs.files(fileTree("plugins/native-core/target/release") { include("psd2live-native-core", "psd2live-native-core.exe") })
 	inputs.files(fileTree("runtime/target/release") { include(System.mapLibraryName("p2l_runtime")) })
+	inputs.files(fileTree("native/desktop-host/target/release") { include(System.mapLibraryName("psd2live_desktop_host")) })
 }
 
 // A managed plugin build starts its own Gradle processes. Keep this acceptance suite in check and CI,
@@ -467,9 +471,9 @@ val buildRuntime = tasks.register<Exec>("buildRuntime") {
 	workingDir = runtimeDir
 	inputs.property("cubismHost", cubismHost)
 	if (cubismHost) {
-		commandLine("cargo", "build", "--release", "--lib", "--features", "cubism-host,desktop-host")
+		commandLine("cargo", "build", "--release", "--lib", "--features", "cubism-host")
 	} else {
-		commandLine("cargo", "build", "--release", "--lib", "--features", "desktop-host")
+		commandLine("cargo", "build", "--release", "--lib")
 	}
 	if (hostOs == "macos") {
 		val macosDeploymentTarget = System.getenv("MACOSX_DEPLOYMENT_TARGET")?.takeIf { it.isNotBlank() } ?: "13.0"
@@ -595,12 +599,183 @@ val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 	}
 }
 
+// Standalone PSD2Live desktop-host native crate (native/desktop-host/): Skiko Metal/D3D12 interop probes,
+// D3D12 tearing swapchain upgrade, and zero-copy GPU/software editor vector overlays. Built and staged for
+// desktop runs, tests, and desktop distributables, and intentionally omitted from headless CLI/MCP distributions.
+val desktopHostLibrary = file("native/desktop-host/target/release/" + System.mapLibraryName("psd2live_desktop_host"))
+val desktopHostRustVersion: String? = file("native/desktop-host/Cargo.toml")
+	.takeIf(File::isFile)
+	?.let { Regex("^rust-version\\s*=\\s*\"([0-9.]+)\"", RegexOption.MULTILINE).find(it.readText())?.groupValues?.get(1) }
+val buildDesktopHost = tasks.register<Exec>("buildDesktopHost") {
+	group = "build"
+	description = "Builds the standalone desktop-host native library (native/desktop-host) with cargo."
+	val crateDir = file("native/desktop-host")
+	val needRustVersion = desktopHostRustVersion
+	onlyIf {
+		if (!crateDir.resolve("Cargo.toml").isFile) {
+			logger.lifecycle("Skipping desktop-host native build: native/desktop-host/Cargo.toml not found.")
+			return@onlyIf false
+		}
+		val cargoOk = runCatching { ProcessBuilder("cargo", "--version").start().waitFor() == 0 }.getOrDefault(false)
+		if (!cargoOk) {
+			logger.lifecycle("Skipping desktop-host native build: cargo was not found.")
+			return@onlyIf false
+		}
+		val have = runCatching {
+			val process = ProcessBuilder("rustc", "--version").directory(crateDir).redirectErrorStream(true).start()
+			val output = process.inputStream.bufferedReader().readText()
+			if (process.waitFor() == 0) Regex("rustc (\\d+(\\.\\d+)*)").find(output)?.groupValues?.get(1) else null
+		}.getOrNull()
+		fun versionAtLeast(version: String, minimum: String): Boolean {
+			val aParts = version.split('.').map { it.toIntOrNull() ?: 0 }
+			val bParts = minimum.split('.').map { it.toIntOrNull() ?: 0 }
+			for (i in 0 until maxOf(aParts.size, bParts.size)) {
+				val a = aParts.getOrElse(i) { 0 }
+				val b = bParts.getOrElse(i) { 0 }
+				if (a != b) return a > b
+			}
+			return true
+		}
+		if (have != null && needRustVersion != null && !versionAtLeast(have, needRustVersion)) {
+			logger.warn("Skipping desktop-host native build: rustc $have is older than $needRustVersion.")
+			return@onlyIf false
+		}
+		true
+	}
+	workingDir = crateDir
+	commandLine("cargo", "build", "--release", "--lib")
+	if (hostOs == "macos") {
+		val macosDeploymentTarget = System.getenv("MACOSX_DEPLOYMENT_TARGET")?.takeIf { it.isNotBlank() } ?: "13.0"
+		inputs.property("macosDeploymentTarget", macosDeploymentTarget)
+		environment("MACOSX_DEPLOYMENT_TARGET", macosDeploymentTarget)
+	}
+	val fastRuntime = findProperty("psd2live.fastRuntime")?.toString() == "true"
+	inputs.property("fastRuntime", fastRuntime)
+	if (fastRuntime) {
+		environment("CARGO_PROFILE_RELEASE_LTO", "off")
+		environment("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16")
+	}
+	inputs.files(fileTree("native/desktop-host/src"))
+	inputs.files(fileTree("native/desktop-host") { include("build.rs", "Cargo.toml", "Cargo.lock") })
+	outputs.file(desktopHostLibrary)
+}
+
+val desktopHostStamp = file("native/desktop-host/target/release/psd2live_desktop_host.source-hash")
+tasks.register("printDesktopHostHash") {
+	group = "help"
+	description = "Prints the hash of the desktop-host sources that names their prebuilt library."
+	val crateDir = file("native/desktop-host")
+	doLast {
+		if (!crateDir.resolve("Cargo.toml").isFile) {
+			throw GradleException("native/desktop-host/Cargo.toml not found")
+		}
+		val srcDir = crateDir.resolve("src")
+		val files = (
+			srcDir.walkTopDown().filter { it.isFile }.toList() +
+				listOfNotNull(
+					crateDir.resolve("build.rs").takeIf { it.isFile },
+					crateDir.resolve("Cargo.toml").takeIf { it.isFile },
+					crateDir.resolve("Cargo.lock").takeIf { it.isFile },
+				)
+			).sortedBy { it.relativeTo(crateDir).invariantSeparatorsPath }
+		val digest = MessageDigest.getInstance("SHA-256")
+		for (file in files) {
+			digest.update(file.relativeTo(crateDir).invariantSeparatorsPath.toByteArray())
+			digest.update(0.toByte())
+			digest.update(file.readBytes().filter { it != '\r'.code.toByte() }.toByteArray())
+			digest.update(0.toByte())
+		}
+		println(digest.digest().joinToString("") { "%02x".format(it) }.take(16))
+	}
+}
+val fetchPrebuiltDesktopHost = tasks.register("fetchPrebuiltDesktopHost") {
+	group = "build"
+	description = "Downloads the prebuilt desktop-host native library when cargo cannot build it."
+	val prebuiltOptOut = findProperty("psd2live.prebuiltRuntime")?.toString() == "false"
+	val os = hostOs
+	val arm = hostArm
+	val crateDir = file("native/desktop-host")
+	val needRustVersion = desktopHostRustVersion
+	val libFile = desktopHostLibrary
+	val stampFile = desktopHostStamp
+	onlyIf {
+		if (prebuiltOptOut || !crateDir.resolve("Cargo.toml").isFile) return@onlyIf false
+		if (os != "linux" && os != "windows" && os != "macos") return@onlyIf false
+		val cargoOk = runCatching { ProcessBuilder("cargo", "--version").start().waitFor() == 0 }.getOrDefault(false)
+		if (!cargoOk) return@onlyIf true
+		val have = runCatching {
+			val process = ProcessBuilder("rustc", "--version").directory(crateDir).redirectErrorStream(true).start()
+			val output = process.inputStream.bufferedReader().readText()
+			if (process.waitFor() == 0) Regex("rustc (\\d+(\\.\\d+)*)").find(output)?.groupValues?.get(1) else null
+		}.getOrNull()
+		if (have == null || needRustVersion == null) return@onlyIf false
+		val aParts = have.split('.').map { it.toIntOrNull() ?: 0 }
+		val bParts = needRustVersion.split('.').map { it.toIntOrNull() ?: 0 }
+		for (i in 0 until maxOf(aParts.size, bParts.size)) {
+			val a = aParts.getOrElse(i) { 0 }
+			val b = bParts.getOrElse(i) { 0 }
+			if (a != b) return@onlyIf a < b
+		}
+		false
+	}
+	doLast {
+		val srcDir = crateDir.resolve("src")
+		val files = (
+			srcDir.walkTopDown().filter { it.isFile }.toList() +
+				listOfNotNull(
+					crateDir.resolve("build.rs").takeIf { it.isFile },
+					crateDir.resolve("Cargo.toml").takeIf { it.isFile },
+					crateDir.resolve("Cargo.lock").takeIf { it.isFile },
+				)
+			).sortedBy { it.relativeTo(crateDir).invariantSeparatorsPath }
+		val digest = MessageDigest.getInstance("SHA-256")
+		for (file in files) {
+			digest.update(file.relativeTo(crateDir).invariantSeparatorsPath.toByteArray())
+			digest.update(0.toByte())
+			digest.update(file.readBytes().filter { it != '\r'.code.toByte() }.toByteArray())
+			digest.update(0.toByte())
+		}
+		val hash = digest.digest().joinToString("") { "%02x".format(it) }.take(16)
+		if (libFile.isFile && (!stampFile.isFile || stampFile.readText().trim() == hash)) return@doLast
+		val name = "psd2live_desktop_host-$hash-$os-${if (arm) "aarch64" else "x86_64"}.${libFile.extension}"
+		val base = "https://github.com/tsunehimatoi/psd2live/releases/download/runtime-prebuilt/"
+		val client = HttpClient.newBuilder()
+			.followRedirects(HttpClient.Redirect.NORMAL)
+			.connectTimeout(Duration.ofSeconds(15)).build()
+		fun download(asset: String): ByteArray? {
+			val request = HttpRequest.newBuilder(URI.create(base + asset))
+				.timeout(Duration.ofSeconds(120)).build()
+			val response: HttpResponse<ByteArray> = client.send(request, HttpResponse.BodyHandlers.ofByteArray())
+			return if (response.statusCode() == 200) response.body() else null
+		}
+		try {
+			val library = download(name)
+			val expected = download("$name.sha256")?.toString(Charsets.UTF_8)?.trim()?.substringBefore(' ')
+			if (library == null || expected == null) {
+				logger.lifecycle("No prebuilt desktop-host library for these sources ($name). Install Rust 1.87+ (rustup) to build it.")
+				return@doLast
+			}
+			val actual = MessageDigest.getInstance("SHA-256").digest(library).joinToString("") { "%02x".format(it) }
+			check(actual.equals(expected, ignoreCase = true)) { "checksum mismatch for $name" }
+			libFile.parentFile.mkdirs()
+			val part = File(libFile.path + ".part")
+			part.writeBytes(library)
+			Files.move(part.toPath(), libFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+			stampFile.writeText(hash)
+			logger.lifecycle("Downloaded the prebuilt desktop-host library ($name); cargo was not available.")
+		} catch (e: Exception) {
+			logger.warn("Could not download the prebuilt desktop-host library ($name): ${e.message}.")
+		}
+	}
+}
+
 // Compose registers `run` once the project is evaluated.
 afterEvaluate {
 	tasks.named<JavaExec>("run") {
-		dependsOn(buildRuntime, fetchPrebuiltRuntime)
+		dependsOn(buildRuntime, fetchPrebuiltRuntime, buildDesktopHost, fetchPrebuiltDesktopHost)
 		javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })
 		systemProperty("psd2live.runtime.dir", runtimeLibrary.parentFile.absolutePath)
+		systemProperty("psd2live.desktopHost.dir", desktopHostLibrary.parentFile.absolutePath)
 		systemProperty("psd2live.sourceRoot", projectDir.absolutePath)
 	}
 	// createDistributable does not track what prepareAppResources put together, so wire its inputs explicitly.
@@ -609,10 +784,11 @@ afterEvaluate {
 
 // License texts and the stdio MCP bridge ship inside every package, under the app's resources directory, beside the runtime.
 tasks.withType<Sync>().matching { it.name == "prepareAppResources" }.configureEach {
-	dependsOn(buildRuntime, fetchPrebuiltRuntime)
+	dependsOn(buildRuntime, fetchPrebuiltRuntime, buildDesktopHost, fetchPrebuiltDesktopHost)
 	from("LICENSE", "THIRD_PARTY_NOTICES.md", "tools/mcp_proxy.py")
 	from("licenses") { into("licenses") }
 	from(runtimeLibrary.parentFile) { include(runtimeLibrary.name) }
+	from(desktopHostLibrary.parentFile) { include(desktopHostLibrary.name) }
 }
 
 // Saved algorithm plugins run in separate JVMs through $JAVA = java.home/bin/java.

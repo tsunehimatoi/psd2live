@@ -132,11 +132,8 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		fun surfaceScreenToUv(rig: MemorySegment, index: Int, x: Float, y: Float, hitFlags: Int, u: MemorySegment, v: MemorySegment): Boolean
 		fun frameTelemetry(rig: MemorySegment, settled: MemorySegment, nextWakeupMs: MemorySegment, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean
 
-		// Optional ABI 1.7 native multi-platform GPU renderer (Metal, Direct3D 12, and reference software backend)
+		// Optional ABI 1.7+ native multi-platform GPU renderer (Metal, Direct3D 12, OpenGL, and reference software backend)
 		fun gpuSupported(): Boolean
-		fun gpuProbeSkikoMetal(metalDeviceObj: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean
-		fun gpuProbeSkikoD3d12(directXDevicePtr: Long, expectedHwnd: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean
-		fun gpuEnableSkikoD3d12Tearing(directXDevicePtr: Long, expectedHwnd: Long): Boolean
 		fun gpuCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment
 		fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment
 		fun gpuCreateOpenGlCurrent(isGles: Boolean, error: MemorySegment, errorCapacity: Long): MemorySegment
@@ -282,9 +279,6 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lSurfaceMesh = optional("p2l_surface_mesh", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
 		private val p2lSurfaceScreenToUv = optional("p2l_surface_screen_to_uv", FunctionDescriptor.of(BYTE, ADDRESS, INT, FLOAT, FLOAT, INT, ADDRESS, ADDRESS))
 		private val p2lFrameTelemetry = optional("p2l_frame_telemetry", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS), critical = true)
-		private val p2lGpuProbeSkikoMetal = optional("p2l_gpu_probe_skiko_metal", FunctionDescriptor.of(BYTE, LONG, ADDRESS, ADDRESS))
-		private val p2lGpuProbeSkikoD3d12 = optional("p2l_gpu_probe_skiko_d3d12", FunctionDescriptor.of(BYTE, LONG, LONG, ADDRESS, ADDRESS))
-		private val p2lGpuEnableSkikoD3d12Tearing = optional("p2l_gpu_enable_skiko_d3d12_tearing", FunctionDescriptor.of(BYTE, LONG, LONG))
 		private val p2lGpuCreateMetal = optional("p2l_gpu_create_metal", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
 		private val p2lGpuCreateD3d12 = optional("p2l_gpu_create_d3d12", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
 		private val p2lGpuCreateOpenGlCurrent = optional("p2l_gpu_create_opengl_current", FunctionDescriptor.of(ADDRESS, BYTE, ADDRESS, LONG))
@@ -456,12 +450,6 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		override fun frameTelemetry(rig: MemorySegment, settled: MemorySegment, nextWakeupMs: MemorySegment, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean =
 			p2lFrameTelemetry?.let { (it.invokeExact(rig, settled, nextWakeupMs, minX, minY, maxX, maxY) as Byte).toInt() != 0 } ?: false
 		override fun gpuSupported(): Boolean = p2lGpuCreateSoftware != null && p2lGpuDrawRig != null && p2lGpuDrawCanvasScene != null
-		override fun gpuProbeSkikoMetal(metalDeviceObj: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean =
-			p2lGpuProbeSkikoMetal?.let { (it.invokeExact(metalDeviceObj, outDevice, outQueue) as Byte).toInt() != 0 } ?: false
-		override fun gpuProbeSkikoD3d12(directXDevicePtr: Long, expectedHwnd: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean =
-			p2lGpuProbeSkikoD3d12?.let { (it.invokeExact(directXDevicePtr, expectedHwnd, outDevice, outQueue) as Byte).toInt() != 0 } ?: false
-		override fun gpuEnableSkikoD3d12Tearing(directXDevicePtr: Long, expectedHwnd: Long): Boolean =
-			p2lGpuEnableSkikoD3d12Tearing?.let { (it.invokeExact(directXDevicePtr, expectedHwnd) as Byte).toInt() != 0 } ?: false
 		override fun gpuCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
 			p2lGpuCreateMetal?.let { it.invokeExact(mtlDevice, mtlQueue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
@@ -617,9 +605,6 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		private val p2lSurfaceMesh = optional("p2l_surface_mesh", FunctionDescriptor.of(INT, ADDRESS, INT), critical = true)
 		private val p2lSurfaceScreenToUv = optional("p2l_surface_screen_to_uv", FunctionDescriptor.of(BYTE, ADDRESS, INT, FLOAT, FLOAT, INT, ADDRESS, ADDRESS))
 		private val p2lFrameTelemetry = optional("p2l_frame_telemetry", FunctionDescriptor.of(BYTE, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS), critical = true)
-		private val p2lGpuProbeSkikoMetal = optional("p2l_gpu_probe_skiko_metal", FunctionDescriptor.of(BYTE, LONG, ADDRESS, ADDRESS))
-		private val p2lGpuProbeSkikoD3d12 = optional("p2l_gpu_probe_skiko_d3d12", FunctionDescriptor.of(BYTE, LONG, LONG, ADDRESS, ADDRESS))
-		private val p2lGpuEnableSkikoD3d12Tearing = optional("p2l_gpu_enable_skiko_d3d12_tearing", FunctionDescriptor.of(BYTE, LONG, LONG))
 		private val p2lGpuCreateMetal = optional("p2l_gpu_create_metal", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
 		private val p2lGpuCreateD3d12 = optional("p2l_gpu_create_d3d12", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
 		private val p2lGpuCreateOpenGlCurrent = optional("p2l_gpu_create_opengl_current", FunctionDescriptor.of(ADDRESS, BYTE, ADDRESS, LONG))
@@ -791,12 +776,6 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		override fun frameTelemetry(rig: MemorySegment, settled: MemorySegment, nextWakeupMs: MemorySegment, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean =
 			p2lFrameTelemetry?.let { (it.invokeExact(rig, settled, nextWakeupMs, minX, minY, maxX, maxY) as Byte).toInt() != 0 } ?: false
 		override fun gpuSupported(): Boolean = p2lGpuCreateSoftware != null && p2lGpuDrawRig != null && p2lGpuDrawCanvasScene != null
-		override fun gpuProbeSkikoMetal(metalDeviceObj: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean =
-			p2lGpuProbeSkikoMetal?.let { (it.invokeExact(metalDeviceObj, outDevice, outQueue) as Byte).toInt() != 0 } ?: false
-		override fun gpuProbeSkikoD3d12(directXDevicePtr: Long, expectedHwnd: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean =
-			p2lGpuProbeSkikoD3d12?.let { (it.invokeExact(directXDevicePtr, expectedHwnd, outDevice, outQueue) as Byte).toInt() != 0 } ?: false
-		override fun gpuEnableSkikoD3d12Tearing(directXDevicePtr: Long, expectedHwnd: Long): Boolean =
-			p2lGpuEnableSkikoD3d12Tearing?.let { (it.invokeExact(directXDevicePtr, expectedHwnd) as Byte).toInt() != 0 } ?: false
 		override fun gpuCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
 			p2lGpuCreateMetal?.let { it.invokeExact(mtlDevice, mtlQueue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
 		override fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
@@ -858,7 +837,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		native.cubismCoreVersion()
 	}
 
-	/** Loads a compiled `.p2lrt`, `.moc3`, `QDPREVIEW` or `.zip` rig; throws [IllegalArgumentException] on failure. */
+	/** Loads a compiled `.p2lrt`, `.moc3`, or `.zip` rig; throws [IllegalArgumentException] on failure. */
 	public fun load(bytes: ByteArray): Rig = Arena.ofConfined().use { arena ->
 		val data = arena.allocateFrom(BYTE, *bytes)
 		val error = arena.allocate(512L)
@@ -871,7 +850,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 
 	public fun load(ir: RigIR): Rig = load(encodeIr(ir))
 
-	/** Loads a `.p2lrt`, `.model3.json`, `.moc3`, `.zip`, `QDPREVIEW` file or model directory from disk. */
+	/** Loads a `.p2lrt`, `.model3.json`, `.moc3`, `.zip` file or model directory from disk. */
 	public fun loadFile(path: Path): Rig = Arena.ofConfined().use { arena ->
 		val pathSeg = arena.allocateFrom(path.toAbsolutePath().normalize().toString())
 		val error = arena.allocate(512L)
@@ -893,7 +872,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		Model(handle)
 	}
 
-	/** Reads a `.p2lrt`, `.model3.json`, `.moc3`, `.zip`, `QDPREVIEW` file or model directory into a shared [Model]. */
+	/** Reads a `.p2lrt`, `.model3.json`, `.moc3`, `.zip` file or model directory into a shared [Model]. */
 	public fun loadModelFile(path: Path): Model = Arena.ofConfined().use { arena ->
 		val pathSeg = arena.allocateFrom(path.toAbsolutePath().normalize().toString())
 		val error = arena.allocate(512L)
@@ -1467,40 +1446,8 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 
 	public data class Telemetry(val settled: Boolean, val nextWakeupMs: Long)
 
-	/** Whether this loaded `p2l_runtime` supports ABI 1.7 native GPU rendering (`p2l_gpu_*`). */
+	/** Whether this loaded `p2l_runtime` supports ABI 1.7+ native GPU rendering (`p2l_gpu_*`). */
 	public val gpuSupported: Boolean get() = (abiVersion and 0xffff) >= 7 && native.gpuSupported()
-
-	/** Safely probes Skiko's macOS `MetalDevice` ObjC object for `(id<MTLDevice>, id<MTLCommandQueue>)`. */
-	public fun probeSkikoMetal(metalDeviceObj: Long): Pair<Long, Long>? {
-		if (metalDeviceObj == 0L || !gpuSupported) return null
-		return Arena.ofConfined().use { arena ->
-			val dev = arena.allocate(LONG)
-			val queue = arena.allocate(LONG)
-			if (native.gpuProbeSkikoMetal(metalDeviceObj, dev, queue)) {
-				val d = dev.get(LONG, 0L)
-				val q = queue.get(LONG, 0L)
-				if (d != 0L && q != 0L) d to q else null
-			} else null
-		}
-	}
-
-	/** Safely probes Skiko's Windows `DirectXDevice` struct for `(ID3D12Device*, ID3D12CommandQueue*)`. */
-	public fun probeSkikoD3d12(directXDevicePtr: Long, expectedHwnd: Long = 0L): Pair<Long, Long>? {
-		if (directXDevicePtr == 0L || !gpuSupported) return null
-		return Arena.ofConfined().use { arena ->
-			val dev = arena.allocate(LONG)
-			val queue = arena.allocate(LONG)
-			if (native.gpuProbeSkikoD3d12(directXDevicePtr, expectedHwnd, dev, queue)) {
-				val d = dev.get(LONG, 0L)
-				val q = queue.get(LONG, 0L)
-				if (d != 0L && q != 0L) d to q else null
-			} else null
-		}
-	}
-
-	/** Upgrades Skiko's Windows D3D12 HWND swapchain to `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` + `DXGI_SCALING_NONE`. */
-	public fun enableSkikoD3d12Tearing(directXDevicePtr: Long, expectedHwnd: Long = 0L): Boolean =
-		directXDevicePtr != 0L && gpuSupported && native.gpuEnableSkikoD3d12Tearing(directXDevicePtr, expectedHwnd)
 
 	public fun createMetalGpu(mtlDevice: Long, mtlCommandQueue: Long): GpuDevice = Arena.ofConfined().use { arena ->
 		val error = arena.allocate(512L)
@@ -1984,69 +1931,6 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 			putInt(GPU_CMD_END_GROUP)
 		}
 
-		public fun lineBatch(argb: Int, width: Float, segments: FloatArray) {
-			val segCount = segments.size / 4
-			if (segCount <= 0) return
-			val floats = segCount * 4
-			ensureExtra(4 + floats)
-			putInt(GPU_CMD_LINE_BATCH)
-			putInt(argb)
-			putFloat(width)
-			putInt(segCount)
-			putFloats(segments, floats)
-		}
-
-		public fun pointBatch(fillArgb: Int, strokeArgb: Int, radius: Float, ring: Float, centers: FloatArray) {
-			val ptCount = centers.size / 2
-			if (ptCount <= 0) return
-			val floats = ptCount * 2
-			ensureExtra(6 + floats)
-			putInt(GPU_CMD_POINT_BATCH)
-			putInt(fillArgb)
-			putInt(strokeArgb)
-			putFloat(radius)
-			putFloat(ring)
-			putInt(ptCount)
-			putFloats(centers, floats)
-		}
-
-		public fun polylineBatch(argb: Int, width: Float, closed: Boolean, points: FloatArray) {
-			val ptCount = points.size / 2
-			if (ptCount < 2) return
-			val floats = ptCount * 2
-			ensureExtra(5 + floats)
-			putInt(GPU_CMD_POLYLINE_BATCH)
-			putInt(argb)
-			putFloat(width)
-			putInt(if (closed) 1 else 0)
-			putInt(ptCount)
-			putFloats(points, floats)
-		}
-
-		public fun fillBatch(argb: Int, contours: List<FloatArray>) {
-			var validContours = 0
-			var totalWords = 3
-			for (c in contours) {
-				val v = c.size / 2
-				if (v >= 3) {
-					validContours++
-					totalWords += 1 + v * 2
-				}
-			}
-			if (validContours == 0) return
-			ensureExtra(totalWords)
-			putInt(GPU_CMD_FILL_BATCH)
-			putInt(argb)
-			putInt(validContours)
-			for (c in contours) {
-				val v = c.size / 2
-				if (v >= 3) {
-					putInt(v)
-					putFloats(c, v * 2)
-				}
-			}
-		}
-
 		public fun textureQuad(
 			textureId: Int,
 			nearest: Boolean,
@@ -2159,10 +2043,6 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		public const val GPU_CMD_DRAW_LEAF: Int = 1
 		public const val GPU_CMD_BEGIN_GROUP: Int = 2
 		public const val GPU_CMD_END_GROUP: Int = 3
-		public const val GPU_CMD_LINE_BATCH: Int = 4
-		public const val GPU_CMD_POINT_BATCH: Int = 5
-		public const val GPU_CMD_POLYLINE_BATCH: Int = 6
-		public const val GPU_CMD_FILL_BATCH: Int = 7
 		public const val GPU_CMD_TEXTURE_QUAD: Int = 8
 
 		public const val GPU_LEAF_INVERT_MASK: Int = 1
