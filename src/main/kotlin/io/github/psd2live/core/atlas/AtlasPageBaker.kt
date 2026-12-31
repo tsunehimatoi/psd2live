@@ -94,8 +94,10 @@ internal class BakedAtlasPage private constructor(
  * 2. Uses **polygon-masked blitting** so small islands nested inside a larger ArtMesh's hollow interior are NEVER overwritten.
  * 3. Uses **exact lossless integer copy / transpose** for `0°`, `90°`, `-90°`, and `180°` at `scale == 1` across ALL
  *    width/height parities (even×even, odd×even, even×odd, odd×odd) — 0-byte diff!
- * 4. Delegates edge color extrusion to [AtlasEdgeBleed] (`O(perimeter * passes)` BFS frontier).
- * 5. Lazily encodes PNG bytes only on demand.
+ * 4. Never lets the triangles decide which color hidden under fully transparent texels reaches the page, so a remeshed
+ *    island keeps its page. The bleed replaces that color; without a bleed the whole source crop keeps it.
+ * 5. Delegates edge color extrusion to [AtlasEdgeBleed] (`O(perimeter * passes)` BFS frontier).
+ * 6. Lazily encodes PNG bytes only on demand.
  */
 internal object AtlasPageBaker {
 	fun bake(
@@ -146,6 +148,11 @@ internal object AtlasPageBaker {
 				AtlasIslandKind.NORMAL -> blitNormalIsland(pageRgba, pageW, pageH, p, island, margin, bleed, checkCancelled)
 			}
 		}
+		if (!bleed || margin <= 0) for (p in placements) {
+			checkAtlasCancelled(checkCancelled)
+			val island = islandById[p.islandId] ?: continue
+			if (p.kind == AtlasIslandKind.NORMAL) blitNormalIsland(pageRgba, pageW, pageH, p, island, margin, bleed, checkCancelled, uncovered = true)
+		}
 		return BakedAtlasPage(pageIndex, pageW, pageH, pageRgba, recipe)
 	}
 
@@ -167,6 +174,7 @@ internal object AtlasPageBaker {
 		}
 	}
 
+	/** With [uncovered], adds only the hidden color of transparent texels outside the triangles, where the page is still empty. */
 	private fun blitNormalIsland(
 		pageRgba: ByteArray,
 		pageW: Int,
@@ -176,6 +184,7 @@ internal object AtlasPageBaker {
 		margin: Int,
 		bleed: Boolean,
 		checkCancelled: () -> Unit,
+		uncovered: Boolean = false,
 	) {
 		val pad = if (bleed) margin.coerceAtLeast(0) else 0
 		val localW = p.width + pad * 2
@@ -213,7 +222,7 @@ internal object AtlasPageBaker {
 				val triRow = dy * p.width
 				val lRow = (dy + pad) * localW + pad
 				for (dx in 0 until p.width) {
-					if (triMask != null && !triMask[triRow + dx]) continue
+					if ((triMask == null || triMask[triRow + dx]) == uncovered) continue
 					val sx: Int
 					val sy: Int
 					when (normDeg) {
@@ -224,6 +233,8 @@ internal object AtlasPageBaker {
 					}
 					if (sx < minSx || sx > maxSx || sy < minSy || sy > maxSy) continue
 					val srcOff = (sy * srcW + sx) * 4
+					val transparent = srcRgba[srcOff + 3].toInt() == 0
+					if (transparent && pad > 0 || uncovered && !transparent) continue
 					val lIdx = lRow + dx
 					val dstOff = lIdx * 4
 					localRgba[dstOff] = srcRgba[srcOff]
@@ -234,6 +245,8 @@ internal object AtlasPageBaker {
 				}
 			}
 		} else {
+			// Resampled texels carry no hidden color.
+			if (uncovered) return
 			// Exact inverse of AtlasIslandPlacement.assetPixelToPagePixel (preserving rotatedOffsetX/Y!).
 			val rad = Math.toRadians(normDeg.toDouble())
 			val cosA = cos(rad).toFloat()
@@ -262,7 +275,7 @@ internal object AtlasPageBaker {
 					if (sx < minSx - 0.5f || sy < minSy - 0.5f || sx > maxSx + 0.5f || sy > maxSy + 0.5f) continue
 					val lIdx = lRow + dx
 					sampleBilinearPremul(srcRgba, srcW, minSx, maxSx, minSy, maxSy, sx, sy, localRgba, lIdx * 4)
-					written[lIdx] = true
+					written[lIdx] = localRgba[lIdx * 4 + 3].toInt() != 0
 				}
 			}
 		}
@@ -286,6 +299,7 @@ internal object AtlasPageBaker {
 				val lOff = lIdx * 4
 				val pOff = (pRow + px) * 4
 				if ((localRgba[lOff + 3].toInt() and 0xFF) == 0 && (pageRgba[pOff + 3].toInt() and 0xFF) > 0) continue
+				if (uncovered && (pageRgba[pOff].toInt() or pageRgba[pOff + 1].toInt() or pageRgba[pOff + 2].toInt()) != 0) continue
 				pageRgba[pOff] = localRgba[lOff]
 				pageRgba[pOff + 1] = localRgba[lOff + 1]
 				pageRgba[pOff + 2] = localRgba[lOff + 2]

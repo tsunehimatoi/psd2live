@@ -768,6 +768,35 @@ class AtlasEnginePackingTest {
 	}
 
 	@Test
+	fun remeshingAnIslandKeepsThePageWhenTheArtworkStaysCovered() {
+		// A disc whose transparent surroundings carry hidden color, as exported PSD layers do.
+		val size = 64
+		val raster = patternedRaster(size, size, 3)
+		for (y in 0 until size) for (x in 0 until size) {
+			val dx = x + 0.5f - size / 2; val dy = y + 0.5f - size / 2
+			if (dx * dx + dy * dy > 22 * 22) raster.rgba[(y * size + x) * 4 + 3] = 0
+		}
+		val disc = AssetId("disc")
+		val pool = AssetPool(assets = listOf(ImageAsset(disc, "Disc", null, AssetKind.BITMAP, AssetOrigin.PSD_LAYER, DirectRasterPixelData(raster))))
+		val quad = quadMesh("mesh_disc", disc, size.toFloat(), size.toFloat())
+		// The same bounds with cut corners: it covers the whole disc and fewer transparent texels.
+		val a = 16f; val b = size - a; val s = size.toFloat()
+		val points = floatArrayOf(a, 0f, b, 0f, s, a, s, b, b, s, a, s, 0f, b, 0f, a)
+		val octagon = quad.copy(restPositions = points, assetUvs = points.copyOf(),
+			indices = intArrayOf(0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7))
+		for (bleed in listOf(true, false)) for (scale in listOf(1f, 0.75f)) {
+			val config = AtlasPackConfig(pageSize = 256, safetyMarginPx = 2, bleedEdgeColors = bleed)
+			val solved = AtlasEngine.solve(pool, listOf(quad), config).first
+			val placed = solved.placementForMesh(quad.id)!!
+			val plan = solved.copy(placements = mapOf(placed.islandId to placed.copy(scaleX = scale, scaleY = scale,
+				width = (size * scale).toInt(), height = (size * scale).toInt())))
+			fun page(mesh: ArtMeshNode) =
+				AtlasPageBaker.bake(plan, UvIslandExtractor.extractFromMeshes(pool, listOf(mesh), config)).single().rgba
+			assertTrue(page(quad).contentEquals(page(octagon)), "bleed=$bleed scale=$scale")
+		}
+	}
+
+	@Test
 	fun benchmark220Realistic100PlusTriHollowAndConcaveMeshesUnderTimeBudgetAndManualStability() {
 		// Build 220 realistic complex ArtMeshes, EVERY mesh having 100+ triangles:
 		// - 20 complex hollow annulus ArtMeshes (128 triangles each!)
