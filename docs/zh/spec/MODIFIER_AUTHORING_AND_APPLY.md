@@ -60,6 +60,7 @@
 
 - **禁止重排非交换顺序**：例如 `A → B → C` 中不能将 `B(A(基础))` 写入基础后继续运行 `A`。
 - **整洁应用（Clean Apply）退出**：固化并清理前缀或全栈后，同步过滤仅运行期插件引用、清除已消费修改器的幽灵状态与孤立记录，让脱离修改器栈的模型恢复为纯净的普通静态工程；若 `selected` 位于栈首（索引 0），自动提升为干净前缀应用。
+- **前缀应用后的通道归属**：只要栈中仍保留其他修改器，就会记录被并入前缀所生成的网格通道轨道（`appliedChannels`）。保留的以及后续添加的修改器（例如 `expression.cheek` 与 `expression.gloom`）会在这些轨道上继续叠加，同时仍不改动作者自己制作的轨道。
 - **显式旧工程迁移与直接冻结（`modifier_convert` / `modifier_freeze_ir`）**：
   - `modifier_convert_preview`（只读试运行）与 `modifier_convert` 支持 `mode: "stack"`（重建可编辑修改器栈）与 `mode: "bake"`（直接将已求值旧模型冻结为普通静态内容 + 空栈，不触发旧生成器重拟合），失败时返回结构化对象与 `objects.rest_pose` 差异详情，确认后可传 `accept_differences: true` 提交。
   - 对于含缺失或不兼容插件的修改器栈，可通过 `modifier_freeze_ir` 将当前已求值/已恢复的 IR 直接冻结为普通静态内容并清空栈（单步可撤销）。

@@ -1,6 +1,7 @@
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithm.worker.AlgorithmResultValidation
+import io.github.psd2live.format.model.Channel
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.Deformer
@@ -289,7 +290,7 @@ internal class RigModifierEvaluator(
         val writers = HashMap<Pair<String, String>, Pair<String, RigModifierDefinition>>()
         val previous = cache?.snapshot?.takeIf { it.plugins == pluginRevision }
         val saved = previous?.takeIf { it.context == context && sameAuthoredIr(it.authored, authored) &&
-            it.stack.appliedCapabilities == stack.appliedCapabilities }
+            it.stack.appliedCapabilities == stack.appliedCapabilities && it.stack.appliedChannels == stack.appliedChannels }
         val authorContexts = HashMap<String, ModifierAlgorithmContext>()
         val authorContextInputs = HashMap<String, RigIR>()
         fun capture(stageIr: RigIR, instance: RigModifierInstance): ModifierAlgorithmContext {
@@ -1004,6 +1005,7 @@ internal class RigModifierEvaluator(
             organization = if (remainingInstances.isEmpty()) null else stack.organization?.filter { it.name != null || it.id !in consumed },
             retiredIds = remainingRetiredIds,
             appliedCapabilities = remainingCapabilities,
+            appliedChannels = if (remainingInstances.isEmpty()) emptyMap() else appliedChannels(authored, prefix.rig, stack),
         )
         val result = evaluate(prefix.rig, remaining, checkpoint = checkpoint)
         require(result.entries.none { entry -> entry.instance.enabled &&
@@ -1012,6 +1014,12 @@ internal class RigModifierEvaluator(
             }) }) { "Applying this prefix would invalidate retained modifiers or their authored corrections" }
         require(complete.rig == result.rig) { "Applying this prefix would change the remaining modifiers' result" }
         return AppliedModifierPrefix(prefix.rig, remaining, result)
+    }
+
+    /** Mesh tracks in [applied] that the artist does not own: written by this prefix, or by one applied before it. */
+    private fun appliedChannels(authored: RigIR, applied: RigIR, stack: RigModifierStack): Map<String, Set<Channel>> {
+        val own = authored.meshes.associate { it.id to it.channels.keys - stack.appliedChannels[it.id].orEmpty() }
+        return applied.meshes.associate { it.id to it.channels.keys - own[it.id].orEmpty() }.filterValues { it.isNotEmpty() }
     }
 
     /** Retains only capabilities actually required or optionally consumed by [remainingInstances] or their overrides. */
