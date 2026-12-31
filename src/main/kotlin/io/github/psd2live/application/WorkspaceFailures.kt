@@ -108,6 +108,11 @@ internal data class WorkspaceFailure private constructor(
                 refusal.target?.let { put("target", it) }
                 if (failure is WorkspaceBatchEditException) putBatchFailure(failure)
             })
+            val tileCollision = generateSequence(failure) { it.cause }.take(8).firstOrNull { it is WorkspaceTileCollision } as WorkspaceTileCollision?
+            if (tileCollision != null) return WorkspaceFailure("tile_collides", tileCollision.message ?: "tile_collides", buildJsonObject {
+                put("layer_ids", JsonArray(tileCollision.layerIds.map(::JsonPrimitive)))
+                if (failure is WorkspaceBatchEditException) putBatchFailure(failure)
+            })
             val code = when (failure) {
                 is io.github.psd2live.project.LegacyProjectConversionRequiredException -> "legacy_project_conversion_required"
                 is io.github.psd2live.project.UnsupportedProjectFormatException -> "unsupported_project_format"

@@ -316,12 +316,13 @@ class PSD2LivePipeline {
 						) { asset.pixels.decodeRaster().rgba }
 					} else if (asset != null) {
 						val raster = asset.pixels.decodeRaster()
+						val pixelHash = asset.pixels.sha256
 						BakedAtlasPage(
 							index = spec.index,
 							width = raster.width,
 							height = raster.height,
 							rgba = raster.rgba,
-							recipe = "external:${asset.id.raw}:${raster.width}x${raster.height}",
+							recipe = "external:${asset.id.raw}:$pixelHash:${raster.width}x${raster.height}",
 						)
 					} else {
 						BakedAtlasPage(

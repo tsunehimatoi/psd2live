@@ -3,7 +3,6 @@ package io.github.psd2live.application
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.ProgressListener
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.document.atlas.AtlasMode
 import io.github.psd2live.project.ProjectHeadCache
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceRevisions
@@ -53,7 +52,6 @@ internal class WorkspacePreviewBuilder(
         val hasScene = s.meshes.isNotEmpty() || s.deformers.isNotEmpty() || s.parameters.isNotEmpty() ||
             s.parts.isNotEmpty() || s.parameterTree.isNotEmpty()
         if (!hasScene) return false
-        if (document.atlas.mode == AtlasMode.EXTERNAL) return true
         return !hasActiveModifierInstances(document.rigEdits)
     }
 

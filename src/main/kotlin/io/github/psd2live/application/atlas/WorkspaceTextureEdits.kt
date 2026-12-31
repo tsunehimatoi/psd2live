@@ -19,6 +19,10 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.StableIds
 import io.github.psd2live.core.TileTurn
 import io.github.psd2live.core.atlas.AtlasEngine
+import io.github.psd2live.core.atlas.IslandMaskBuilder
+import io.github.psd2live.core.atlas.PageBitmaskGrid
+import io.github.psd2live.core.atlas.UvIsland
+import io.github.psd2live.core.atlas.UvIslandExtractor
 import io.github.psd2live.core.defaultMeshSettings
 import io.github.psd2live.core.import.LayerImport
 import io.github.psd2live.core.textureLayer
@@ -31,8 +35,11 @@ import io.github.psd2live.document.art.SourceLayer
 import io.github.psd2live.document.asset.AssetId
 import io.github.psd2live.document.asset.AssetKind
 import io.github.psd2live.document.asset.DirectRasterPixelData
+import io.github.psd2live.document.atlas.AtlasIslandKind
 import io.github.psd2live.document.atlas.AtlasIslandOverride
 import io.github.psd2live.document.atlas.AtlasIslandPlacement
+import io.github.psd2live.document.atlas.AtlasLayoutPlan
+import io.github.psd2live.document.atlas.AtlasLockConflict
 import io.github.psd2live.document.atlas.AtlasMode
 import io.github.psd2live.document.atlas.AtlasPackConfig
 import io.github.psd2live.document.atlas.AtlasPageSpec
@@ -614,25 +621,53 @@ internal object WorkspaceTextureEdits {
     }
 
     fun requireKept(before: WorkspaceDocument, beforeModel: RigPreviewModel, after: WorkspaceDocument, afterModel: RigPreviewModel) {
-        val afterPlan = after.atlas.plan ?: return
-        val beforeConflictIds = before.atlas.plan?.lockedConflicts?.mapTo(HashSet()) { it.islandId }.orEmpty()
-        val newConflict = afterPlan.lockedConflicts.firstOrNull { it.islandId !in beforeConflictIds }
-        if (newConflict != null) {
-            throw IllegalArgumentException(newConflict.reason)
+        if (after.atlas.mode == AtlasMode.EXTERNAL) return
+        val afterDocPlan = after.atlas.plan
+        val afterModelPlan = afterModel.atlas.plan
+        val afterPlan = afterDocPlan ?: afterModelPlan ?: return
+        val beforePlan = before.atlas.plan ?: beforeModel.atlas.plan
+        val beforeConflictIds = buildSet {
+            before.atlas.plan?.lockedConflicts?.forEach { add(it.islandId) }
+            beforeModel.atlas.plan?.lockedConflicts?.forEach { add(it.islandId) }
+        }
+        val collidingLayers = LinkedHashSet<String>()
+        fun addIslandLayers(islandId: String, plan: AtlasLayoutPlan) {
+            val placement = plan.placements[islandId]
+            if (placement != null) {
+                collidingLayers += layerIdsForPlacement(after, placement)
+            } else {
+                collidingLayers += islandId
+            }
+        }
+        for (conflict in afterDocPlan?.lockedConflicts.orEmpty()) {
+            if (conflict.islandId !in beforeConflictIds) {
+                addIslandLayers(conflict.islandId, afterDocPlan!!)
+            }
+        }
+        for (conflict in afterModelPlan?.lockedConflicts.orEmpty()) {
+            if (conflict.islandId !in beforeConflictIds) {
+                addIslandLayers(conflict.islandId, afterModelPlan!!)
+            }
         }
         for (placement in afterPlan.placements.values) {
             val pageSpec = afterPlan.pages.getOrNull(placement.page)
-                ?: throw IllegalArgumentException("Tile ${placement.islandId} references missing page ${placement.page}")
-            if (placement.x < 0 || placement.y < 0 ||
+            val outsidePage = pageSpec == null ||
+                placement.x < 0 || placement.y < 0 ||
                 placement.x + placement.width > pageSpec.width ||
                 placement.y + placement.height > pageSpec.height
-            ) {
-                throw IllegalArgumentException(
-                    "Tile ${placement.islandId} lies outside ${pageSpec.width}x${pageSpec.height}px page ${placement.page}",
-                )
+            val newlyPastBudget = placement.page !in 0 until after.atlas.config.maxPages &&
+                beforePlan?.placements?.get(placement.islandId)?.page != placement.page
+            if (outsidePage || newlyPastBudget) {
+                collidingLayers += layerIdsForPlacement(after, placement)
             }
         }
+        if (collidingLayers.isNotEmpty()) {
+            throw WorkspaceTileCollision(collidingLayers.sorted())
+        }
     }
+
+    private fun layerIdsForPlacement(document: WorkspaceDocument, placement: AtlasIslandPlacement): List<String> =
+        placement.meshIds.map { mid -> document.scene.mesh(mid)?.layerId ?: mid }.distinct().ifEmpty { listOf(placement.islandId) }
 
     val placementEdits = setOf("atlas_set_tile", "layer_set_pixel_density")
     val relayoutEdits = setOf("atlas_set_budget", "atlas_pack", "atlas_take_over", "layer_replace_image")
@@ -838,15 +873,75 @@ internal object WorkspaceTextureEdits {
         if (document.atlas.mode == AtlasMode.EXTERNAL) {
             return document.withAtlas(document.atlas.copy(overrides = overrides))
         }
-        val isManual = document.atlas.mode == AtlasMode.MANUAL
-        val repackIds = if (isManual) islandIdsForLayers(document, edit.layerIds).takeIf { it.isNotEmpty() } else null
+        val config = document.atlas.config
+        if (document.atlas.mode == AtlasMode.MANUAL) {
+            val basePlan = document.atlas.plan?.takeIf { it.placements.isNotEmpty() }
+                ?: model.atlas.plan?.takeIf { it.placements.isNotEmpty() }
+            if (basePlan != null) {
+                val targetKeys = LinkedHashSet<String>()
+                for (lid in edit.layerIds) {
+                    targetKeys += lid
+                    targetKeys += overrideKeysForLayer(document, lid)
+                }
+                val islands = if (document.scene.meshes.isNotEmpty()) {
+                    UvIslandExtractor.extractFromMeshes(
+                        assets = document.assets,
+                        meshes = document.scene.meshes,
+                        config = config,
+                        overrides = overrides,
+                        existingPlacements = basePlan.placements,
+                    )
+                } else emptyList()
+                val islandById = islands.associateBy { it.id }
+                val resizedIslandIds = LinkedHashSet<String>()
+                val updatedPlacements = basePlan.placements.mapValues { (islandId, placement) ->
+                    val targeted = islandId in targetKeys || placement.meshIds.any { it in targetKeys }
+                    if (!targeted || placement.kind != AtlasIslandKind.NORMAL) {
+                        placement
+                    } else {
+                        resizedIslandIds += islandId
+                        val island = islandById[islandId]
+                        val locked = island?.locked ?: (
+                            overrides[islandId]?.locked
+                                ?: placement.meshIds.any { overrides[it]?.locked == true }
+                            )
+                        val density = island?.density ?: nextDensity
+                        val nextScale = density * (if (locked) 1f else basePlan.fit)
+                        val (nextW, nextH, nextRotOffX, nextRotOffY) = recomputePlacementGeometry(
+                            placement = placement,
+                            island = island,
+                            targetRot = AtlasIslandPlacement.normalizeAngleDeg(placement.rotationDeg),
+                            scaleX = nextScale,
+                            scaleY = nextScale,
+                            config = config,
+                        )
+                        placement.copy(
+                            width = nextW,
+                            height = nextH,
+                            scaleX = nextScale,
+                            scaleY = nextScale,
+                            rotatedOffsetX = nextRotOffX,
+                            rotatedOffsetY = nextRotOffY,
+                        )
+                    }
+                }
+                val candidatePlan = basePlan.copy(
+                    mode = AtlasMode.MANUAL,
+                    config = config,
+                    placements = updatedPlacements,
+                    lockedConflicts = emptyList(),
+                )
+                val validatedPlan = validateManualPlanConflicts(candidatePlan, islands, config, resizedIslandIds)
+                return document.withAtlas(AtlasState(mode = AtlasMode.MANUAL, config = config, overrides = overrides, plan = validatedPlan))
+            }
+        }
         val nextAtlas = resolveAtlasState(
             document = document,
-            config = document.atlas.config,
+            config = config,
             mode = document.atlas.mode,
             overrides = overrides,
-            keepExistingPlan = isManual,
-            repackOnlyIds = repackIds,
+            keepExistingPlan = false,
+            repackOnlyIds = null,
         )
         return document.withAtlas(nextAtlas)
     }
@@ -855,71 +950,224 @@ internal object WorkspaceTextureEdits {
         requireTextureLayer(document, model, edit.layerId)
         val config = document.atlas.config
         val pin = edit.pin
+        val keys = overrideKeysForLayer(document, edit.layerId)
         if (pin != null) {
-            require(edit.layerId in model.atlas.placementByLayerId) { "Layer ${edit.layerId} has no atlas tile to pin" }
+            val hasPlacement = edit.layerId in model.atlas.placementByLayerId ||
+                document.atlas.plan?.placements?.values?.any { p ->
+                    p.islandId == edit.layerId || keys.any { it in p.meshIds }
+                } == true
+            require(hasPlacement) { "Layer ${edit.layerId} has no atlas tile to pin" }
             require(pin.page in 0 until config.maxPages) { "Page ${pin.page} is outside the budget of ${config.maxPages} page(s)" }
-            val targetPage = model.atlas.pages.getOrNull(pin.page)
-            val pageWidth = targetPage?.width ?: config.pageSize
-            val pageHeight = targetPage?.height ?: config.pageSize
-            require(pin.x in 0 until pageWidth && pin.y in 0 until pageHeight) { "Pin lies outside the ${pageWidth}x${pageHeight}px page ${pin.page}" }
         }
         val overrides = document.atlas.overrides.toMutableMap()
-        val keys = overrideKeysForLayer(document, edit.layerId)
         for (key in keys) {
             val cur = overrides[key] ?: AtlasIslandOverride()
             val updated = cur.copy(locked = pin != null)
             if (updated.isDefault) overrides.remove(key) else overrides[key] = updated
         }
-        val currentPlan = document.atlas.plan
-        var plan = currentPlan
-        if (pin != null && currentPlan != null && currentPlan.placements.isNotEmpty()) {
-            val targetRot = AtlasIslandPlacement.normalizeAngleDeg(pin.rotation)
-            val updatedPlacements = currentPlan.placements.mapValues { (_, placement) ->
-                if (keys.any { it in placement.meshIds } || placement.islandId == edit.layerId) {
-                    val oldRot = AtlasIslandPlacement.normalizeAngleDeg(placement.rotationDeg)
-                    val oldQuarter = oldRot == 90f || oldRot == -90f
-                    val newQuarter = targetRot == 90f || targetRot == -90f
-                    val isOrthogonal = targetRot == 0f || targetRot == 90f || targetRot == -90f || targetRot == 180f
-                    val (nextW, nextH) = when {
-                        isOrthogonal && (oldRot == 0f || oldRot == 90f || oldRot == -90f || oldRot == 180f) ->
-                            if (oldQuarter != newQuarter) placement.height to placement.width else placement.width to placement.height
-                        isOrthogonal -> {
-                            val sw = kotlin.math.ceil(placement.sourceWidth * placement.scaleX).toInt().coerceAtLeast(1)
-                            val sh = kotlin.math.ceil(placement.sourceHeight * placement.scaleY).toInt().coerceAtLeast(1)
-                            if (newQuarter) sh to sw else sw to sh
-                        }
-                        else -> {
-                            val rad = Math.toRadians(targetRot.toDouble())
-                            val c = kotlin.math.abs(kotlin.math.cos(rad)).toFloat()
-                            val s = kotlin.math.abs(kotlin.math.sin(rad)).toFloat()
-                            val sw = placement.sourceWidth * placement.scaleX
-                            val sh = placement.sourceHeight * placement.scaleY
-                            kotlin.math.ceil(sw * c + sh * s).toInt().coerceAtLeast(1) to
-                                kotlin.math.ceil(sw * s + sh * c).toInt().coerceAtLeast(1)
-                        }
-                    }
-                    placement.copy(
-                        page = pin.page,
-                        x = pin.x,
-                        y = pin.y,
-                        width = nextW,
-                        height = nextH,
-                        rotationDeg = targetRot,
-                        rotatedOffsetX = if (isOrthogonal) 0f else placement.rotatedOffsetX,
-                        rotatedOffsetY = if (isOrthogonal) 0f else placement.rotatedOffsetY,
-                    )
-                } else placement
-            }
-            val nextPages = if (pin.page >= currentPlan.pages.size) {
-                currentPlan.pages + (currentPlan.pages.size..pin.page).map { idx ->
-                    AtlasPageSpec(idx, config.pageSize, config.pageSize)
-                }
-            } else currentPlan.pages
-            plan = currentPlan.copy(mode = AtlasMode.MANUAL, pages = nextPages, placements = updatedPlacements)
+        if (pin == null) {
+            val currentPlan = document.atlas.plan
+            val nextPlan = if (currentPlan != null && document.atlas.mode == AtlasMode.MANUAL && document.scene.meshes.isNotEmpty()) {
+                val islands = UvIslandExtractor.extractFromMeshes(
+                    assets = document.assets,
+                    meshes = document.scene.meshes,
+                    config = config,
+                    overrides = overrides,
+                    existingPlacements = currentPlan.placements,
+                )
+                validateManualPlanConflicts(currentPlan, islands, config, emptySet())
+            } else currentPlan
+            return document.withAtlas(AtlasState(mode = document.atlas.mode, config = config, overrides = overrides, plan = nextPlan))
         }
-        val nextMode = if (pin != null) AtlasMode.MANUAL else document.atlas.mode
-        val nextAtlas = AtlasState(mode = nextMode, config = config, overrides = overrides, plan = plan)
+        val basePlan = document.atlas.plan?.takeIf { it.placements.isNotEmpty() }
+            ?: model.atlas.plan?.takeIf { it.placements.isNotEmpty() }
+            ?: if (document.scene.meshes.isNotEmpty()) {
+                AtlasEngine.solve(
+                    assets = document.assets,
+                    meshes = document.scene.meshes,
+                    config = config,
+                    mode = if (document.atlas.mode == AtlasMode.EXTERNAL) AtlasMode.AUTO else document.atlas.mode,
+                    overrides = document.atlas.overrides,
+                ).first
+            } else null
+        requireNotNull(basePlan) { "Layer ${edit.layerId} has no atlas plan to pin" }
+        val islands = if (document.scene.meshes.isNotEmpty()) {
+            UvIslandExtractor.extractFromMeshes(
+                assets = document.assets,
+                meshes = document.scene.meshes,
+                config = config,
+                overrides = overrides,
+                existingPlacements = basePlan.placements,
+            )
+        } else emptyList()
+        val islandById = islands.associateBy { it.id }
+        val targetRot = AtlasIslandPlacement.normalizeAngleDeg(pin.rotation)
+        val movedIslandIds = LinkedHashSet<String>()
+        val updatedPlacements = basePlan.placements.mapValues { (islandId, placement) ->
+            if (keys.any { it in placement.meshIds } || placement.islandId == edit.layerId) {
+                movedIslandIds += islandId
+                val (nextW, nextH, nextRotOffX, nextRotOffY) = recomputePlacementGeometry(
+                    placement = placement,
+                    island = islandById[islandId],
+                    targetRot = targetRot,
+                    scaleX = placement.scaleX,
+                    scaleY = placement.scaleY,
+                    config = config,
+                )
+                placement.copy(
+                    page = pin.page,
+                    x = pin.x,
+                    y = pin.y,
+                    width = nextW,
+                    height = nextH,
+                    rotationDeg = targetRot,
+                    rotatedOffsetX = nextRotOffX,
+                    rotatedOffsetY = nextRotOffY,
+                )
+            } else placement
+        }
+        val nextPages = if (pin.page >= basePlan.pages.size) {
+            basePlan.pages + (basePlan.pages.size..pin.page).map { idx ->
+                AtlasPageSpec(idx, config.pageSize, config.pageSize)
+            }
+        } else basePlan.pages
+        val candidatePlan = basePlan.copy(
+            mode = AtlasMode.MANUAL,
+            config = config,
+            pages = nextPages,
+            placements = updatedPlacements,
+            lockedConflicts = emptyList(),
+        )
+        val validatedPlan = validateManualPlanConflicts(candidatePlan, islands, config, movedIslandIds)
+        val nextAtlas = AtlasState(mode = AtlasMode.MANUAL, config = config, overrides = overrides, plan = validatedPlan)
         return document.withAtlas(nextAtlas)
+    }
+
+    private data class RotatedPlacementGeometry(
+        val width: Int,
+        val height: Int,
+        val rotatedOffsetX: Float,
+        val rotatedOffsetY: Float,
+    )
+
+    private fun recomputePlacementGeometry(
+        placement: AtlasIslandPlacement,
+        island: UvIsland?,
+        targetRot: Float,
+        scaleX: Float,
+        scaleY: Float,
+        config: AtlasPackConfig,
+    ): RotatedPlacementGeometry {
+        if (placement.kind != AtlasIslandKind.NORMAL) {
+            return RotatedPlacementGeometry(placement.width, placement.height, 0f, 0f)
+        }
+        if (island != null) {
+            val baseCore = IslandMaskBuilder.buildBaseCore(island, targetRot, scaleX, config, scaleY)
+            return RotatedPlacementGeometry(
+                width = kotlin.math.ceil(baseCore.baseSpanX).toInt().coerceAtLeast(1),
+                height = kotlin.math.ceil(baseCore.baseSpanY).toInt().coerceAtLeast(1),
+                rotatedOffsetX = baseCore.baseRotatedOffsetX,
+                rotatedOffsetY = baseCore.baseRotatedOffsetY,
+            )
+        }
+        val normRot = AtlasIslandPlacement.normalizeAngleDeg(targetRot)
+        val sw = placement.sourceWidth * scaleX
+        val sh = placement.sourceHeight * scaleY
+        return when (normRot) {
+            0f, 180f -> RotatedPlacementGeometry(
+                width = kotlin.math.ceil(sw).toInt().coerceAtLeast(1),
+                height = kotlin.math.ceil(sh).toInt().coerceAtLeast(1),
+                rotatedOffsetX = 0f,
+                rotatedOffsetY = 0f,
+            )
+            90f, -90f -> RotatedPlacementGeometry(
+                width = kotlin.math.ceil(sh).toInt().coerceAtLeast(1),
+                height = kotlin.math.ceil(sw).toInt().coerceAtLeast(1),
+                rotatedOffsetX = 0f,
+                rotatedOffsetY = 0f,
+            )
+            else -> {
+                val rad = Math.toRadians(normRot.toDouble())
+                val c = kotlin.math.abs(kotlin.math.cos(rad)).toFloat()
+                val s = kotlin.math.abs(kotlin.math.sin(rad)).toFloat()
+                RotatedPlacementGeometry(
+                    width = kotlin.math.ceil(sw * c + sh * s).toInt().coerceAtLeast(1),
+                    height = kotlin.math.ceil(sw * s + sh * c).toInt().coerceAtLeast(1),
+                    rotatedOffsetX = 0f,
+                    rotatedOffsetY = 0f,
+                )
+            }
+        }
+    }
+
+    private fun validateManualPlanConflicts(
+        plan: AtlasLayoutPlan,
+        islands: List<UvIsland>,
+        config: AtlasPackConfig,
+        prioritizedIds: Set<String>,
+    ): AtlasLayoutPlan {
+        val islandById = islands.associateBy { it.id }
+        val orderedPlacements = ArrayList<AtlasIslandPlacement>(plan.placements.size)
+        for ((id, p) in plan.placements) if (id !in prioritizedIds) orderedPlacements += p
+        for ((id, p) in plan.placements) if (id in prioritizedIds) orderedPlacements += p
+
+        val cell = config.cellSizePx
+        val marginCells = IslandMaskBuilder.ceilDiv(config.safetyMarginPx, cell)
+        val grids = HashMap<Int, PageBitmaskGrid>()
+        val placedBoxes = ArrayList<AtlasIslandPlacement>()
+        val conflicts = ArrayList<AtlasLockConflict>()
+        val conflictIds = LinkedHashSet<String>()
+
+        for (p in orderedPlacements) {
+            val pageSpec = plan.pages.getOrNull(p.page)
+            val outOfBounds = p.page !in 0 until config.maxPages ||
+                pageSpec == null ||
+                p.x < 0 || p.y < 0 ||
+                p.x + p.width > pageSpec.width ||
+                p.y + p.height > pageSpec.height
+            if (outOfBounds) {
+                if (conflictIds.add(p.islandId)) {
+                    conflicts += AtlasLockConflict(
+                        p.islandId,
+                        "Locked island lies outside page bounds at (${p.x}, ${p.y}) on page ${p.page}",
+                    )
+                }
+                continue
+            }
+            val island = islandById[p.islandId]
+            if (island != null) {
+                val mask = IslandMaskBuilder.buildMask(island, p.rotationDeg, p.scaleX, p.scaleY, config)
+                val grid = grids.getOrPut(p.page) {
+                    PageBitmaskGrid((pageSpec.width / cell).coerceAtLeast(1), (pageSpec.height / cell).coerceAtLeast(1))
+                }
+                val placeCx = (p.x / cell) - marginCells
+                val placeCy = (p.y / cell) - marginCells
+                if (grid.collidesClipped(mask, placeCx, placeCy)) {
+                    if (conflictIds.add(p.islandId)) {
+                        conflicts += AtlasLockConflict(
+                            p.islandId,
+                            "Locked island overlaps neighbor at (${p.x}, ${p.y}) on page ${p.page}",
+                        )
+                    }
+                }
+                grid.stamp(mask, placeCx, placeCy)
+            } else {
+                val pad = config.safetyMarginPx
+                val overlaps = placedBoxes.any { other ->
+                    other.page == p.page &&
+                        p.x < other.x + other.width + pad && other.x < p.x + p.width + pad &&
+                        p.y < other.y + other.height + pad && other.y < p.y + p.height + pad
+                }
+                if (overlaps && conflictIds.add(p.islandId)) {
+                    conflicts += AtlasLockConflict(
+                        p.islandId,
+                        "Locked island overlaps neighbor at (${p.x}, ${p.y}) on page ${p.page}",
+                    )
+                }
+                placedBoxes += p
+            }
+        }
+        return plan.copy(lockedConflicts = conflicts)
     }
 
     private fun budget(document: WorkspaceDocument, model: RigPreviewModel, edit: WorkspaceTextureEdit.SetBudget): WorkspaceDocument {
@@ -1009,8 +1257,15 @@ internal object WorkspaceTextureEdits {
         val nextSettings = if (WorkspaceSettingsCodec.ATLAS in document.settings) document.settings
             else JsonObject(document.settings + (WorkspaceSettingsCodec.ATLAS to WorkspaceSettingsCodec.encodeAtlasConfig(config)))
         val nextMode = if (edit.auto) AtlasMode.AUTO else AtlasMode.MANUAL
+        val overrides = document.atlas.overrides.toMutableMap()
+        val targetKeys = (document.scene.meshes.map { it.id } + document.source.layers.map { it.id.raw }).distinct()
+        for (key in targetKeys) {
+            val cur = overrides[key] ?: AtlasIslandOverride()
+            val updated = cur.copy(shaped = edit.byMesh)
+            if (updated.isDefault) overrides.remove(key) else overrides[key] = updated
+        }
         val budgeted = document.copy(settings = nextSettings)
-        val nextAtlas = resolveAtlasState(budgeted, config, nextMode, budgeted.atlas.overrides, keepExistingPlan = false)
+        val nextAtlas = resolveAtlasState(budgeted, config, nextMode, overrides, keepExistingPlan = false)
         return budgeted.withAtlas(nextAtlas)
     }
 

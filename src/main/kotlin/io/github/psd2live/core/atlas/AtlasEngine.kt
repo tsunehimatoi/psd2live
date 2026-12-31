@@ -1,13 +1,16 @@
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.document.asset.AssetPool
+import io.github.psd2live.document.atlas.AtlasIslandKind
 import io.github.psd2live.document.atlas.AtlasIslandOverride
 import io.github.psd2live.document.atlas.AtlasLayoutPlan
 import io.github.psd2live.document.atlas.AtlasMode
 import io.github.psd2live.document.atlas.AtlasPackConfig
-import io.github.psd2live.document.atlas.AtlasRotationMode
 import io.github.psd2live.document.scene.ArtMeshNode
 import io.github.psd2live.document.scene.SceneState
+import java.util.Collections
+import java.util.WeakHashMap
+import kotlin.math.abs
 
 /** Complete output of [AtlasEngine.solveAndBake]: pure geometric plan + decoupled lazily-encoded baked pages. */
 internal data class AtlasBuildOutput(
@@ -47,6 +50,9 @@ internal data class AtlasBuildOutput(
  * hollow bitmask packer -> parallel polygon-masked bleed baker pipeline.
  */
 internal object AtlasEngine {
+	private val solvedPlanTopologies: MutableMap<AtlasLayoutPlan, Map<String, String>> =
+		Collections.synchronizedMap(WeakHashMap())
+
 	/** Pure geometric solve (fast, no pixel baking) for live UI drag/preview/repacking. */
 	fun solve(
 		assets: AssetPool,
@@ -74,7 +80,20 @@ internal object AtlasEngine {
 			return existingPlan to islands
 		}
 		val plan = HollowBitmaskPacker.pack(islands, config, mode, existing, repackOnlyIds, checkCancelled)
+		recordPlanTopologies(plan, islands)
 		return plan to islands
+	}
+
+	private fun islandContourFingerprint(island: UvIsland): String =
+		"${island.topologySha256}:${island.hasHollowInterior}"
+
+	private fun recordPlanTopologies(plan: AtlasLayoutPlan, islands: List<UvIsland>) {
+		if (plan.lockedConflicts.isNotEmpty()) return
+		val map = HashMap<String, String>(islands.size * 2)
+		for (island in islands) {
+			map[island.id] = islandContourFingerprint(island)
+		}
+		solvedPlanTopologies[plan] = map
 	}
 
 	private fun canReuseSolvedPlan(
@@ -85,6 +104,8 @@ internal object AtlasEngine {
 	): Boolean {
 		if (plan.mode != mode || plan.config != config || plan.lockedConflicts.isNotEmpty()) return false
 		if (plan.placements.size != islands.size) return false
+		val recordedTopologies = solvedPlanTopologies[plan]
+		if (recordedTopologies != null && recordedTopologies.size != islands.size) return false
 		for (island in islands) {
 			val p = plan.placements[island.id] ?: return false
 			if (p.page !in plan.pages.indices) return false
@@ -95,12 +116,51 @@ internal object AtlasEngine {
 				p.sourceWidth != island.sourceWidth || p.sourceHeight != island.sourceHeight ||
 				p.shaped != island.shaped
 			) return false
-			if (island.kind == io.github.psd2live.document.atlas.AtlasIslandKind.NORMAL) {
+			if (island.kind == AtlasIslandKind.NORMAL) {
 				val expectedScale = island.density * (if (island.locked) 1f else plan.fit)
-				if (kotlin.math.abs(p.scaleX - expectedScale) > 1e-3f ||
-					kotlin.math.abs(p.scaleY - expectedScale) > 1e-3f
+				if (abs(p.scaleX - expectedScale) > 1e-3f ||
+					abs(p.scaleY - expectedScale) > 1e-3f
 				) return false
 			}
+			if (recordedTopologies != null && recordedTopologies[island.id] != islandContourFingerprint(island)) {
+				return false
+			}
+		}
+		if (recordedTopologies == null) {
+			if (!verifyPlanNonOverlapping(plan, islands, config)) return false
+			recordPlanTopologies(plan, islands)
+		}
+		return true
+	}
+
+	private fun verifyPlanNonOverlapping(
+		plan: AtlasLayoutPlan,
+		islands: List<UvIsland>,
+		config: AtlasPackConfig,
+	): Boolean {
+		val cell = config.cellSizePx
+		val marginCells = IslandMaskBuilder.ceilDiv(config.safetyMarginPx, cell)
+		val grids = HashMap<Int, PageBitmaskGrid>(plan.pages.size * 2)
+		for (island in islands) {
+			val p = plan.placements[island.id] ?: return false
+			val pageSpec = plan.pages.getOrNull(p.page) ?: return false
+			if (p.x < 0 || p.y < 0 || p.x + p.width > pageSpec.width || p.y + p.height > pageSpec.height) {
+				return false
+			}
+			val mask = IslandMaskBuilder.buildMask(island, p.rotationDeg, p.scaleX, p.scaleY, config)
+			if (abs(p.width - mask.corePixelW) > 1 || abs(p.height - mask.corePixelH) > 1 ||
+				abs(p.rotatedOffsetX - mask.rotatedOffsetX) > 1e-3f ||
+				abs(p.rotatedOffsetY - mask.rotatedOffsetY) > 1e-3f
+			) {
+				return false
+			}
+			val grid = grids.getOrPut(p.page) {
+				PageBitmaskGrid((pageSpec.width / cell).coerceAtLeast(1), (pageSpec.height / cell).coerceAtLeast(1))
+			}
+			val placeCx = (p.x / cell) - marginCells
+			val placeCy = (p.y / cell) - marginCells
+			if (grid.collidesClipped(mask, placeCx, placeCy)) return false
+			grid.stamp(mask, placeCx, placeCy)
 		}
 		return true
 	}
