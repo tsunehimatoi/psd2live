@@ -393,7 +393,8 @@ internal class RigModifierSource(
         val baseId = instance.config["dependencies"]?.jsonObject?.get("eye/fitted")?.jsonPrimitive?.content
             ?: instance.config["base"]?.jsonPrimitive?.content
         val base = if (baseId != null) {
-            stack.instances.firstOrNull { it.id == baseId }
+            // An applied base left the stack; only its capability still describes it.
+            stack.instances.firstOrNull { it.id == baseId } ?: activeBefore(instance).firstOrNull { it.id == baseId }
         } else {
             activeBefore(instance).lastOrNull {
                 isFittedEyeInstance(it) && it.config["scaffold"] == instance.config["scaffold"]
