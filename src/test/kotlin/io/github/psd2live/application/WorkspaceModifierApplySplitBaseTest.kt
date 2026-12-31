@@ -152,6 +152,12 @@ class WorkspaceModifierApplySplitBaseTest {
 			.fold(import(left = setOf("body.bust"))) { project, type -> project.applyThrough(type) }
 	}
 
+	@Test
+	fun applyingTheMouthOutlineKeepsTheChestThatFollowsIt() {
+		val project = import()
+		assertTrue(project.types.indexOf("body.bust") > project.types.indexOf("mouth.spring"), project.types.toString())
+		for (type in listOf("mouth.outline", "mouth.vowel", "mouth.capture", "mouth.jaw", "mouth.spring")) project.applyThrough(type)
+	}
 
 	@Test
 	fun boundsFromBeforeAnApplyFollowARenamedMeshAndEndWithASplitOne() {
