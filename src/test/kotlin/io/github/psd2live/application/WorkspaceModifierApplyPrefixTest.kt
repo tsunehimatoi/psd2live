@@ -2,6 +2,7 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.modifier.ModifierSourceBounds
 import io.github.psd2live.core.modifier.ModifierStatus
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierStack
@@ -29,6 +30,8 @@ import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -36,9 +39,12 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.UUID
+import java.util.prefs.Preferences
 import kotlin.reflect.full.memberProperties
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** `modifier_apply` with `scope=prefix` on a PSD imported with the recommended modifiers: every apply keeps the result. */
@@ -187,5 +193,30 @@ class WorkspaceModifierApplyPrefixTest {
 		val split = stack.retarget(mapOf(face to listOf(ModifierTarget("mesh", "left"), ModifierTarget("mesh", "right"))))
 		assertEquals(mapOf("left" to setOf(Channel.MULTIPLY_COLOR), "right" to setOf(Channel.MULTIPLY_COLOR), "eye" to setOf(Channel.OPACITY)),
 			split.appliedChannels)
+	}
+
+	@Test
+	fun simulationPrefixAndPresetValidationRespectAppliedChannelsAndSourceBounds() {
+		val base = RigModifierStack().add("rig.scaffold", 1, listOf(ModifierTarget("mesh", "face")), id = "m1")
+		val withChannels = base.copy(appliedChannels = mapOf("face" to setOf(Channel.MULTIPLY_COLOR)))
+		val withBounds = base.copy(appliedSourceBounds = mapOf("face" to ModifierSourceBounds(0f, 0f, 10f, 10f)))
+		assertEquals(1, WorkspaceModifierSimulation.unchangedPrefix(base, base))
+		assertEquals(0, WorkspaceModifierSimulation.unchangedPrefix(base, withChannels))
+		assertEquals(0, WorkspaceModifierSimulation.unchangedPrefix(base, withBounds))
+
+		val node = Preferences.userRoot().node("io.github.psd2live.tests/presets-applied-${UUID.randomUUID()}")
+		try {
+			val library = WorkspaceModelPresetLibrary(node)
+			val json = Json { encodeDefaults = true }
+			for (dirty in listOf(withChannels, withBounds)) {
+				val entry = WorkspaceModelPresetEntry(id = "dirty", name = "Dirty", stack = dirty.toJson())
+				assertFailsWith<IllegalArgumentException> {
+					library.importJson(json.encodeToString(WorkspaceModelPresetEntry.serializer(), entry))
+				}
+			}
+		} finally {
+			node.removeNode()
+			Preferences.userRoot().flush()
+		}
 	}
 }

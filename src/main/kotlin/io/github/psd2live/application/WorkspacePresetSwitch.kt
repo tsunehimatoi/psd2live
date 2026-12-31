@@ -87,7 +87,8 @@ internal object WorkspacePresetSwitch {
                 ),
             )
         }
-        require(previous.instances.isEmpty() || previous.appliedCapabilities.isEmpty()) {
+        require(previous.instances.isEmpty() ||
+            (previous.appliedCapabilities.isEmpty() && previous.appliedChannels.isEmpty() && previous.appliedSourceBounds.isEmpty())) {
             "Applied preset content already exists; switch presets before applying them"
         }
         if (preset.stack != null) {
