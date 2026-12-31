@@ -90,6 +90,7 @@ import io.github.psd2live.targets.cubism.internal.channelsOf
 import io.github.psd2live.targets.cubism.internal.fanOutMesh
 import io.github.psd2live.targets.cubism.internal.fanOutRotation
 import io.github.psd2live.targets.cubism.internal.fanOutWarp
+import io.github.psd2live.format.eval.meshesOnCanvas
 import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.targets.cubism.internal.withChannelsCompacted
 import io.github.psd2live.targets.cubism.internal.withDerivedRenderRoot
@@ -97,6 +98,7 @@ import io.github.psd2live.targets.cubism.lowering.CubismSeamLifter
 import io.github.psd2live.targets.cubism.lowering.CubismSeamPair
 import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 import io.github.psd2live.targets.cubism.runtimeTargetOfCmo3Target
+import kotlin.math.abs
 
 /** Maps a parsed CMO3 model graph into [RigIR]. */
 public object Cmo3Import {
@@ -106,7 +108,18 @@ public object Cmo3Import {
 	public fun fromModelSource(modelSource: CModelSource, compactChannels: Boolean = true): RigIR =
 		importModelSource(modelSource, compactChannels).ir
 
-	public fun importModelSource(modelSource: CModelSource, compactChannels: Boolean = true): Cmo3ImportedDocument {
+	/**
+	 * [fromModelSource] with every mesh resting where the file keeps its base: on the canvas in pixels, whatever its
+	 * parent. Journals of old projects hold offsets from there, so only their conversion may ask for it. Under a warp
+	 * each key then loses the digits that the pixels take.
+	 */
+	public fun fromModelSourceRestingOnCanvas(modelSource: CModelSource): RigIR =
+		importModelSource(modelSource, compactChannels = true, restOnCanvas = true).ir
+
+	public fun importModelSource(modelSource: CModelSource, compactChannels: Boolean = true): Cmo3ImportedDocument =
+		importModelSource(modelSource, compactChannels, restOnCanvas = false)
+
+	private fun importModelSource(modelSource: CModelSource, compactChannels: Boolean, restOnCanvas: Boolean): Cmo3ImportedDocument {
 		val parameterSources =
 			elementsOf((modelSource.parameterSourceSet as? CParameterSourceSet)?._sources)
 				.filterIsInstance<CParameterSource>()
@@ -339,10 +352,11 @@ public object Cmo3Import {
 		val defaultByParameter = parameters.associate { it.id to it.default }
 		val orderedDrawableSources = drawableSources.sortedByDescending { renderIndexByUuid[uuidOf(it.guid)] ?: Int.MAX_VALUE }
 		val atlasIngest = cmo3AtlasIngest(modelSource)
+		val rests = if (restOnCanvas) null else restsOf(orderedDrawableSources, paramIdByUuid, deformerIdByUuid, parameters, deformers)
 
 		val meshes =
-			orderedDrawableSources.map { source ->
-				val geometry = meshOf(source)
+			orderedDrawableSources.mapIndexed { sourceIndex, source ->
+				val geometry = meshOf(source, rests?.get(sourceIndex))
 				val basePositions = geometry?.positions?.shared()
 				val fannedMesh =
 					buildGrid(source.keyformGridSource, source.keyforms, paramIdByUuid) { form ->
@@ -633,8 +647,55 @@ public object Cmo3Import {
 	private fun colorRgbOf(value: Any?): Rgb? =
 		(value as? CFloatColor)?.let { Rgb(it.red, it.green, it.blue) }
 
-	private fun meshOf(source: CArtMeshSource): MeshGeometry? {
-		val positions = source.positions as? FloatArray ?: return null
+	/**
+	 * Where each of [sources] rests: at one of its keys. Those are in the space of the parent deformer, as the rest of a
+	 * [Mesh] is; the base of a source is on the canvas, in pixels, and shows the art as drawn. The key is the default one,
+	 * unless that distorts the art where another does not: a mouth that is closed by default has a flat default key. Then
+	 * it is the nearest to the default of those that do not. Null for a source without a key to rest at.
+	 */
+	private fun restsOf(
+		sources: List<CArtMeshSource>,
+		paramIdByUuid: Map<String, String>,
+		deformerIdByUuid: Map<String, String>,
+		parameters: List<Parameter>,
+		deformers: List<Deformer>,
+	): List<FloatArray?> {
+		val keysOfSources =
+			sources.map { source ->
+				val base = source.positions as? FloatArray
+				buildGrid(source.keyformGridSource, source.keyforms, paramIdByUuid) { form ->
+					((form as? CArtMeshForm)?.positions as? FloatArray)?.takeIf { it.size == base?.size }
+				}?.takeIf { it.cells.isNotEmpty() }
+			}
+		// Each key as a mesh of its own, so that one evaluation puts them all on the canvas.
+		val keysAsMeshes =
+			keysOfSources.flatMapIndexed { sourceIndex, keys ->
+				val parent = deformerIdByUuid[uuidOf(sources[sourceIndex].targetDeformerGuid)]
+				keys?.cells.orEmpty().mapIndexed { keyIndex, key ->
+					Mesh("$sourceIndex/$keyIndex", "", parent, geometry = MeshGeometry(Floats.wrap(key.form), Floats.Empty, Ints.Empty), offsets = null)
+				}
+			}
+		val onCanvas = meshesOnCanvas(RigIR(Canvas(0f, 0f), parameters, deformers = deformers, meshes = keysAsMeshes))
+		val defaultByParameter = parameters.associate { it.id to it.default }
+		return keysOfSources.mapIndexed { sourceIndex, keys ->
+			if (keys == null) return@mapIndexed null
+			val base = sources[sourceIndex].positions as FloatArray
+			val distortions = keys.cells.indices.map { keyIndex -> onCanvas["$sourceIndex/$keyIndex"]?.let { distortion(base, it) } ?: 1.0 }
+			val defaultCoordinate = keys.defaultCoordinate(defaultByParameter)
+			fun stepsFromDefault(keyIndex: Int): Int {
+				val coordinate = keys.cells[keyIndex].coordinate
+				return defaultCoordinate.indices.sumOf { axisIndex -> abs(coordinate[axisIndex] - defaultCoordinate[axisIndex]) }
+			}
+			val least = distortions.min()
+			val rest = keys.cells.indices.filter { distortions[it] <= least + DISTORTED }.minWith(compareBy(::stepsFromDefault, { distortions[it] }))
+			keys.cells[rest].form.takeIf { points -> points.all { it.isFinite() } }
+		}
+	}
+
+	/** The mesh of [source] at rest in [rest]; on its base when that has another number of vertices. */
+	private fun meshOf(source: CArtMeshSource, rest: FloatArray?): MeshGeometry? {
+		val base = source.positions as? FloatArray ?: return null
+		val positions = rest?.takeIf { it.size == base.size } ?: base
 		val storedUvs = source.uvs as? FloatArray ?: FloatArray(0)
 		val indices = source.indices as? IntArray ?: IntArray(0)
 		val uvs =

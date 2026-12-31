@@ -59,6 +59,7 @@ internal class Cmo3StructureLowering(
 	private val index: Cmo3GraphIndex,
 	private val editor: Cmo3GraphEditor,
 	private val edited: RigIR,
+	private val canvasBase: Cmo3CanvasBase,
 	private val notices: MutableList<ExportNotice>,
 	private val drawableBindings: Map<String, Cmo3DrawableTextureBinding> = emptyMap(),
 	private val editedSeams: List<CubismSeamRecord> = edited.glues.map(CubismSeamRecord::fromLegacyGlue),
@@ -544,8 +545,8 @@ internal class Cmo3StructureLowering(
 			unsupported(ExportEntityCategory.Drawable, subject, ExportNoticeReason.DrawableHasNoMesh)
 			return false
 		}
-		val cleanIndices = Cmo3MeshSanitizer.cleanIndices(geometry, editedDrawable.vertexCount).shared()
-		val positions = geometry.positions.shared()
+		val positions = requireNotNull(canvasBase.of(editedDrawable, source))
+		val cleanIndices = Cmo3MeshSanitizer.cleanIndices(geometry.indices, positions).shared()
 		val uvs = geometry.uvs.shared()
 		source.indices = cleanIndices.copyOf()
 		editor.ensureChildSlot(source, "CArtMeshSource", "indices", "keyforms")

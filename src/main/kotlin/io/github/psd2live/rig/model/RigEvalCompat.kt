@@ -1,6 +1,7 @@
 package io.github.psd2live.rig.model
 
 import io.github.psd2live.format.eval.canvasToParentSpaceFor as irCanvasToParentSpaceFor
+import io.github.psd2live.format.eval.meshesAtRestOnCanvas as irMeshesAtRestOnCanvas
 import io.github.psd2live.format.eval.restMeshesToCanvasSpace as irRestMeshesToCanvasSpace
 import io.github.psd2live.rig.eval.CpuDeformationEvaluator
 import io.github.psd2live.rig.eval.DeformPathMetrics
@@ -59,6 +60,9 @@ fun restMeshesToCanvasSpaceRig(
 ): PuppetModel = RigIrMapper.fromIr(
 	irRestMeshesToCanvasSpace(RigIrMapper.toIr(model), RigIrMapper.poseToIr(initialPoseOverrides)),
 )
+
+/** Where the vertices of each mesh lie on the canvas at rest, by the raw id of its drawable. */
+fun meshesAtRestOnCanvasRig(model: PuppetModel): Map<String, FloatArray> = irMeshesAtRestOnCanvas(RigIrMapper.toIr(model))
 
 fun canvasToParentSpaceForRig(
 	puppet: PuppetModel,

@@ -54,6 +54,7 @@ internal object Cmo3AtlasUndedup {
 		ir: RigIR,
 		pages: List<Cmo3Conversion.AtlasPage>,
 		pageIndexByDrawableId: Map<String, Int>,
+		canvasBase: Cmo3CanvasBase = Cmo3CanvasBase(ir),
 	): Result {
 		val placementsBySlot = LinkedHashMap<SlotKey, LinkedHashMap<List<Long>, MutableList<String>>>()
 		val rectBySlot = HashMap<SlotKey, IntArray>()
@@ -62,7 +63,7 @@ internal object Cmo3AtlasUndedup {
 			val page = pages.getOrNull(pageIndex) ?: continue
 			val geometry = mesh.geometry ?: continue
 			val uvs = geometry.uvs.shared()
-			val positions = geometry.positions.shared()
+			val positions = canvasBase.of(mesh) ?: continue
 			val indices = geometry.indices.shared()
 			val rect = Cmo3ImageChainBuilder.patchRectOf(uvs, page.width, page.height) ?: continue
 			val slotKey = SlotKey(pageIndex, uvs, indices)

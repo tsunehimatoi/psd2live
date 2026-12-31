@@ -12,7 +12,6 @@ import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CTextureManager
 import io.github.psd2live.targets.cubism.cmo3FileFormatVersion
 import io.github.psd2live.targets.cubism.cmo3TargetVersionNo
 import io.github.psd2live.targets.cubism.internal.RasterImage
-import io.github.psd2live.format.eval.restMeshesToCanvasSpace
 import io.github.psd2live.targets.cubism.lowering.CubismLateLowering
 import io.github.psd2live.targets.cubism.moc3.export.Moc3VersionDowngrade
 import kotlin.math.roundToInt
@@ -78,12 +77,13 @@ public object Cmo3Conversion {
 		val downgrade = Moc3VersionDowngrade.stripForCmo3(loweredForCmo3, target)
 		val (effectiveSeams, seamStripNotices) = Moc3VersionDowngrade.stripSeams(rawSeams, target)
 		val orders = Cmo3DrawOrders.integral(downgrade.ir)
-		val compatibleIr = Cmo3MeshSanitizer.sanitize(orders.ir)
+		val canvasBase = Cmo3CanvasBase(orders.ir)
+		val compatibleIr = Cmo3MeshSanitizer.sanitize(orders.ir, canvasBase)
 		val sourceImages = Cmo3SourceLayerWeb.inputsOf(compatibleIr, tileRasters)
 		val realDrawableIds = sourceImages.flatMapTo(HashSet()) { image -> image.layers.flatMap { layer -> layer.drawableIds } }
 		val allPageIndexByDrawableId = loweredForCmo3.textures.bindings + pageIndexByDrawableId
 		val cropPageIndexByDrawableId = allPageIndexByDrawableId.filterKeys { drawableId -> drawableId !in realDrawableIds }
-		val undedup = Cmo3AtlasUndedup.undeduplicate(compatibleIr, pages, cropPageIndexByDrawableId)
+		val undedup = Cmo3AtlasUndedup.undeduplicate(compatibleIr, pages, cropPageIndexByDrawableId, canvasBase)
 		val effectiveIr = undedup.ir
 		val effectivePages = undedup.pages
 		val effectivePageIndexByDrawableId = undedup.pageIndexByDrawableId
@@ -100,11 +100,12 @@ public object Cmo3Conversion {
 		for (mesh in effectiveIr.meshes) {
 			val pageIndex = effectivePageIndexByDrawableId[mesh.id] ?: continue
 			val geometry = mesh.geometry ?: continue
+			val base = canvasBase.of(mesh) ?: continue
 			regionsByPage.getOrNull(pageIndex)?.add(
 				Cmo3ImageChainBuilder.DrawableRegion(
 					mesh.id,
 					geometry.uvs.shared(),
-					geometry.positions.shared(),
+					base,
 					geometry.indices.shared(),
 				),
 			)
@@ -138,7 +139,7 @@ public object Cmo3Conversion {
 					?: effectivePageIndexByDrawableId[mesh.id]?.let { pageIndex -> chain.pageFallbackBindings.getOrNull(pageIndex) }
 			binding?.let { resolved -> bindings[mesh.id] = resolved }
 		}
-		val report = Cmo3Export.apply(effectiveIr, model, bindings, enableInfluenceCompat = enableInfluenceCompat, preLoweredSeams = effectiveSeams)
+		val report = Cmo3Export.apply(effectiveIr, model, bindings, enableInfluenceCompat = enableInfluenceCompat, preLoweredSeams = effectiveSeams, freshBase = canvasBase)
 		val everyDrawableIsReal = sourceImages.isNotEmpty() && effectiveIr.meshes.all { mesh -> mesh.id in realDrawableIds }
 		val leading = ArrayList<ExportNotice>()
 		if (!everyDrawableIsReal) {

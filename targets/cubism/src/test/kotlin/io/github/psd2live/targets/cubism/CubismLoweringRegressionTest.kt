@@ -21,6 +21,7 @@ import io.github.psd2live.format.model.Ints
 import io.github.psd2live.format.model.KeyAxis
 import io.github.psd2live.format.model.KeyCell
 import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.LatticePoints
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.MeshGeometry
 import io.github.psd2live.format.model.MeshOffsets
@@ -290,6 +291,31 @@ class CubismLoweringRegressionTest {
 				assertTrue(err < 1e-2f, "Intensity*channel mismatch on $id at $pose: err=$err")
 			}
 		}
+	}
+
+	/** Under a warp the tolerance for a partner is 0.001 of it, so a mesh lying beside the partner fits too: the nearest one is meant. */
+	@Test
+	fun compatPairsPaintedWeightsWithTheNearestMesh() {
+		val warp = Deformer.Warp(
+			"Warp", "Warp", parent = null, part = null, rows = 1, columns = 1, bilinear = true,
+			lattice = KeyGrid.single(LatticePoints(Floats.values(0f, 0f, 3000f, 0f, 0f, 3000f, 3000f, 3000f))),
+		)
+		val rest = floatArrayOf(0.5f, 0.5f, 0.51f, 0.5f, 0.51f, 0.51f)
+		fun mesh(id: String, parent: String?, positions: FloatArray, influences: List<DeformInfluence> = emptyList()) = Mesh(
+			id, id, parent, geometry = MeshGeometry(Floats.of(positions), Floats.wrap(FloatArray(6)), Ints.values(0, 1, 2)), offsets = null, influences = influences,
+		)
+		val painted = DeformInfluence(InfluenceSource.DeformerChain("Warp"), Floats.values(0.75f), InfluenceBlendMode.WEIGHTED_SUM, Ints.values(1), sourceRestPositions = Floats.values(0.51f, 0.5f))
+		val ir = RigIR(
+			canvas = Canvas(3000f, 3000f), parameters = emptyList(), deformers = listOf(warp),
+			meshes = listOf(
+				mesh("Arm", null, floatArrayOf(1500f, 1500f, 1530f, 1500f, 1530f, 1530f), listOf(painted)),
+				mesh("Beside", "Warp", FloatArray(6) { rest[it] + if (it % 2 == 0) 0.0005f else 0f }),
+				mesh("Hand", "Warp", rest),
+			),
+		)
+		val seam = CubismInfluenceLowering.lower(ir, RuntimeTarget.Cubism50, enableCompat = true, notices = ArrayList()).seams.single()
+		assertEquals("Hand", seam.meshB)
+		assertEquals(listOf(1 to 1), seam.pairs.map { it.vertexA to it.vertexB })
 	}
 
 	// ---- 2b. CubismInfluenceCompat: static + dynamic shared-vertex factorization ----

@@ -67,6 +67,7 @@ public object Cmo3Export {
 		modelThumbnail: RasterImage? = null,
 		enableInfluenceCompat: Boolean = true,
 		preLoweredSeams: List<CubismSeamRecord>? = null,
+		freshBase: Cmo3CanvasBase? = null,
 	): ExportReport {
 		val modelSource = target.root as? CModelSource ?: error("CMO3 model root is not a CModelSource")
 		val baseline = Cmo3Import.fromModelSource(modelSource)
@@ -92,6 +93,7 @@ public object Cmo3Export {
 		if (diff.isEmpty && baseline.authoring.paths == effectiveEdited.authoring.paths && glueOrderUnchanged) {
 			return ExportReport(ExportFormat.Cmo3, notices)
 		}
+		val canvasBase = freshBase ?: Cmo3CanvasBase(effectiveEdited, opened = baseline)
 		val editor = target.edit()
 		val webResult = Cmo3AtlasWebLowering(target, modelSource, baseline, effectiveEdited, editor, tileRasters, nowMillis).reconcile(recomposedPages)
 		val pagesRecomposed = webResult.pagesRecomposed
@@ -114,6 +116,7 @@ public object Cmo3Export {
 				Cmo3GraphIndex(modelSource),
 				editor,
 				effectiveEdited,
+				canvasBase,
 				notices,
 				bindings,
 				effectiveSeams,
@@ -126,6 +129,7 @@ public object Cmo3Export {
 				Cmo3GraphIndex(modelSource),
 				editor,
 				effectiveEdited,
+				canvasBase,
 				notices,
 				bindings,
 				effectiveSeams,
@@ -296,6 +300,7 @@ public object Cmo3Export {
 				editor = editor,
 				baseline = baseline,
 				edited = effectiveEdited,
+				canvasBase = canvasBase,
 				notices = notices,
 				pagesRecomposed = pagesRecomposed,
 				reconciledTileIds = webResult.reconciledTileIds,
