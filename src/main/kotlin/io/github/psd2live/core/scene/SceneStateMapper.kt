@@ -340,7 +340,7 @@ internal object SceneStateMapper {
 
 	private const val RIG_EXT_PREFIX = "rigir_ext:"
 
-	private fun encodeRigExtensions(
+	internal fun encodeRigExtensions(
 		puppet: PuppetModel,
 		virtualBones: List<io.github.psd2live.format.model.Deformer.Rotation>,
 	): List<String> {
@@ -447,7 +447,7 @@ internal object SceneStateMapper {
 	private val deformerCache = io.github.psd2live.util.IdentityWeakCache<DeformerNode, CachedDeformer>()
 	private val extCache = io.github.psd2live.util.IdentityWeakCache<List<String>, CachedExt>()
 
-	private fun decodeRigExtensions(entries: List<String>): Pair<PuppetModel, List<io.github.psd2live.format.model.Deformer.Rotation>>? =
+	internal fun decodeRigExtensions(entries: List<String>): Pair<PuppetModel, List<io.github.psd2live.format.model.Deformer.Rotation>>? =
 		extCache.getOrPut(entries) {
 			val raw = entries.firstOrNull { it.startsWith(RIG_EXT_PREFIX) }?.removePrefix(RIG_EXT_PREFIX)
 			val decoded = if (raw == null) null else {
@@ -899,14 +899,36 @@ internal object SceneStateMapper {
 				userData = mesh.userData,
 			)
 			val built = if (ed != null) {
+				val vertCount = baseBuilt.mesh?.vertexCount
 				val expectedVerts = ed.mesh?.vertexCount
 					?: ed.blendShapes.firstNotNullOfOrNull { b ->
 						b.forms.firstNotNullOfOrNull { f -> f?.positionDeltas?.size?.div(2) }
 					}
-				val sameVerts = expectedVerts == null || baseBuilt.mesh?.vertexCount == expectedVerts
+					?: ed.influences.firstNotNullOfOrNull { inf ->
+						inf.sourceRestPositions?.size?.div(2)
+							?: inf.localOffsets?.cells?.firstOrNull()?.form?.positionDeltas?.size?.div(2)
+							?: inf.localShapes.firstNotNullOfOrNull { b ->
+								b.forms.firstNotNullOfOrNull { f -> f?.positionDeltas?.size?.div(2) }
+							}
+							?: inf.weights.size.takeIf { inf.vertexIndices.isEmpty() && it > 0 }
+					}
+				val sameVerts = expectedVerts == null || vertCount == expectedVerts
+				val validInfluences = if (!sameVerts || ed.influences.isEmpty() || vertCount == null) {
+					emptyList()
+				} else {
+					ed.influences.filter { inf ->
+						val denseOk = inf.vertexIndices.isNotEmpty() || inf.weights.isEmpty() || inf.weights.size == vertCount
+						val sparseOk = inf.vertexIndices.isEmpty() ||
+							(inf.weights.size == inf.vertexIndices.size && inf.vertexIndices.all { it in 0 until vertCount })
+						val restOk = inf.sourceRestPositions == null || inf.sourceRestPositions.size == vertCount * 2
+						val offsetsOk = inf.localOffsets == null || inf.localOffsets.cells.all { it.form.positionDeltas.size == vertCount * 2 }
+						val shapesOk = inf.localShapes.all { b -> b.forms.all { f -> f == null || f.positionDeltas.size == vertCount * 2 } }
+						denseOk && sparseOk && restOk && offsetsOk && shapesOk
+					}
+				}
 				baseBuilt.copy(
 					blendShapes = if (sameVerts && ed.blendShapes.isNotEmpty()) ed.blendShapes else baseBuilt.blendShapes,
-					influences = ed.influences.ifEmpty { baseBuilt.influences },
+					influences = validInfluences.ifEmpty { baseBuilt.influences },
 					textureSourceId = ed.textureSourceId ?: baseBuilt.textureSourceId,
 					multiplyColor = ed.multiplyColor,
 					screenColor = ed.screenColor,
@@ -965,6 +987,16 @@ internal object SceneStateMapper {
 			VertexGroup(vg.name, DrawableId(vg.meshId), kind, vg.weights.copyOf())
 		}
 
+		val survivingMeshIds = scene.meshes.mapTo(HashSet()) { it.id }
+		val rawSlices = extPuppet?.surfaceSlices.orEmpty().filter { it.meshId.raw in survivingMeshIds }
+		val validSliceAndMeshIds = survivingMeshIds + rawSlices.map { it.id.raw }
+		val validSlices = rawSlices.map { slice ->
+			val cleanedMasks = slice.maskedBy.filter { it.raw in validSliceAndMeshIds }
+			val cleanedTex = slice.textureSourceId?.takeIf { it.raw in validSliceAndMeshIds }
+			if (cleanedMasks.size == slice.maskedBy.size && cleanedTex == slice.textureSourceId) slice
+			else slice.copy(maskedBy = cleanedMasks, textureSourceId = cleanedTex)
+		}
+
 		return PuppetModel(
 			parameters = parameters,
 			parts = parts,
@@ -985,7 +1017,7 @@ internal object SceneStateMapper {
 			deformPaths = deformPaths,
 			vertexGroups = vertexGroups,
 			bones = extPuppet?.bones.orEmpty(),
-			surfaceSlices = extPuppet?.surfaceSlices.orEmpty(),
+			surfaceSlices = validSlices,
 			landmarks = extPuppet?.landmarks,
 		).withDerivedRenderRoot()
 	}
@@ -1214,7 +1246,7 @@ internal object SceneStateMapper {
 		}
 	}
 
-	private fun appendChannelKeyforms(
+	internal fun appendChannelKeyforms(
 		out: MutableList<SceneKeyformEntry>,
 		kind: SceneKeyformTargetKind,
 		targetId: String,
@@ -1341,7 +1373,7 @@ internal object SceneStateMapper {
 		return if (map.isEmpty()) ChannelGrids.Empty else ChannelGrids(map)
 	}
 
-	private fun <TForm> restCellOf(
+	internal fun <TForm> restCellOf(
 		grid: KeyformGrid<TForm>,
 		defaultByParamId: Map<ParameterId, Float>,
 	): KeyformCell<TForm>? {

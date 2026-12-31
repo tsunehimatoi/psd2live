@@ -7,6 +7,8 @@ import io.github.psd2live.document.RigHitArea
 import io.github.psd2live.document.RigHitAreaSpec
 import io.github.psd2live.document.asset.AssetId
 import io.github.psd2live.document.asset.SceneLayerRecord
+import io.github.psd2live.format.compile.RigIrBinary
+import java.util.Base64
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -590,15 +592,17 @@ data class SceneState(
 	 */
 	fun removeMeshes(meshIds: Set<String>): SceneState {
 		if (meshIds.isEmpty()) return this
+		val (nextAuthoredVirtualBones, removedSliceIds) = pruneRigExtensionsForRemovedMeshes(authoredVirtualBones, meshIds)
+		val allRemovedIds = if (removedSliceIds.isEmpty()) meshIds else meshIds + removedSliceIds
 		val nextMeshes = meshes.filterNot { it.id in meshIds }.map { mesh ->
-			val filteredMasks = mesh.maskedBy.filterNot { it in meshIds }
+			val filteredMasks = mesh.maskedBy.filterNot { it in allRemovedIds }
 			if (filteredMasks.size == mesh.maskedBy.size) mesh else mesh.copy(maskedBy = filteredMasks)
 		}
 		val nextParts = parts.map { part ->
-			val filtered = part.children.filterNot { it is SceneChildRef.MeshRef && it.id in meshIds }
+			val filtered = part.children.filterNot { it is SceneChildRef.MeshRef && it.id in allRemovedIds }
 			if (filtered.size == part.children.size) part else part.copy(children = filtered)
 		}
-		val nextRoot = rootChildren.filterNot { it is SceneChildRef.MeshRef && it.id in meshIds }
+		val nextRoot = rootChildren.filterNot { it is SceneChildRef.MeshRef && it.id in allRemovedIds }
 		val removedGlueIds = glues.filter { it.meshA in meshIds || it.meshB in meshIds }.mapTo(HashSet()) { it.id }
 		val nextKeyforms = keyforms.filterNot {
 			(it.targetKind == SceneKeyformTargetKind.MESH && it.targetId in meshIds) ||
@@ -607,7 +611,7 @@ data class SceneState(
 		val nextGlues = glues.filterNot { it.meshA in meshIds || it.meshB in meshIds }
 		val nextPaths = deformPaths.filterNot { it.meshId in meshIds }
 		val nextGroups = vertexGroups.filterNot { it.meshId in meshIds }
-		val nextHitAreas = RigHitAreaSpec.replaceMeshes(hitAreas, meshIds.associateWith { emptyList() })
+		val nextHitAreas = RigHitAreaSpec.replaceMeshes(hitAreas, allRemovedIds.associateWith { emptyList() })
 		return copy(
 			parts = nextParts,
 			meshes = nextMeshes,
@@ -617,7 +621,67 @@ data class SceneState(
 			deformPaths = nextPaths,
 			vertexGroups = nextGroups,
 			hitAreas = nextHitAreas,
+			authoredVirtualBones = nextAuthoredVirtualBones,
 		)
+	}
+
+	private fun pruneRigExtensionsForRemovedMeshes(
+		entries: List<String>,
+		meshIds: Set<String>,
+	): Pair<List<String>, Set<String>> {
+		if (entries.isEmpty()) return entries to emptySet()
+		val extPrefix = "rigir_ext:"
+		val extIdx = entries.indexOfFirst { it.startsWith(extPrefix) }
+		if (extIdx < 0) return entries to emptySet()
+		val raw = entries[extIdx].removePrefix(extPrefix)
+		val ir = runCatching { RigIrBinary.decode(Base64.getDecoder().decode(raw)) }.getOrNull()
+			?: return entries to emptySet()
+		val removedSliceIds = ir.surfaceSlices
+			.filter { it.meshId in meshIds || it.id in meshIds }
+			.mapTo(LinkedHashSet()) { it.id }
+		val allRemoved = if (removedSliceIds.isEmpty()) meshIds else meshIds + removedSliceIds
+		var changed = removedSliceIds.isNotEmpty()
+		val nextSlices = ir.surfaceSlices
+			.filterNot { it.id in allRemoved }
+			.map { slice ->
+				val nextMasks = slice.maskedBy.filterNot { it in allRemoved }
+				val nextTex = slice.textureSource?.takeUnless { it in allRemoved }
+				if (nextMasks.size == slice.maskedBy.size && nextTex == slice.textureSource) slice
+				else {
+					changed = true
+					slice.copy(maskedBy = nextMasks, textureSource = nextTex)
+				}
+			}
+		val nextExtMeshes = ir.meshes
+			.filterNot { it.id in meshIds }
+			.map { m ->
+				val nextTex = m.textureSource?.takeUnless { it in meshIds }
+				if (nextTex == m.textureSource) m
+				else {
+					changed = true
+					m.copy(textureSource = nextTex)
+				}
+			}
+		if (nextExtMeshes.size != ir.meshes.size) changed = true
+		if (!changed) return entries to removedSliceIds
+		val nextIr = ir.copy(meshes = nextExtMeshes, surfaceSlices = nextSlices)
+		val hasParamKeys = nextIr.parameters.any { it.keys != null }
+		val isEmptyExt = nextIr.advanced.virtualBones.isEmpty() &&
+			nextIr.bones.isEmpty() &&
+			nextIr.surfaceSlices.isEmpty() &&
+			!hasParamKeys &&
+			nextIr.authoring.landmarks == null &&
+			!nextIr.authoring.rendersFromSourceLayers &&
+			nextIr.parts.isEmpty() &&
+			nextIr.deformers.isEmpty() &&
+			nextIr.meshes.isEmpty()
+		val nextEntries = if (isEmptyExt) {
+			entries.filterIndexed { i, _ -> i != extIdx }
+		} else {
+			val encoded = extPrefix + Base64.getEncoder().encodeToString(RigIrBinary.encode(nextIr))
+			entries.toMutableList().also { it[extIdx] = encoded }
+		}
+		return nextEntries to removedSliceIds
 	}
 
 	companion object {

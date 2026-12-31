@@ -12,6 +12,7 @@ import io.github.psd2live.document.scene.SceneBezierAnchor
 import io.github.psd2live.document.scene.SceneBezierControls
 import io.github.psd2live.document.scene.SceneBezierHandle
 import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.EPS_KEY
 import io.github.psd2live.rig.model.PuppetModel
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -29,6 +30,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.security.MessageDigest
+import kotlin.math.abs
 
 /** Immediate-mode Bezier warp lattice editing helpers persisted directly on [Deformer.Warp] / [WarpDeformerNode]. */
 internal object SceneBezierEdits {
@@ -52,15 +54,19 @@ internal object SceneBezierEdits {
 		val warp = model.deformers.firstOrNull { it.id.raw == id } as? Deformer.Warp
 		val (rows, columns) = divisions(model, id)
 		val fp = fingerprint(geometry.points)
-		val coordKey = canonicalKey(key)
-		val saved = warp?.bezierControlsByKey?.get(coordKey)
-			?: warp?.bezierControlsByKey?.get(canonicalKey(refPose))
-		if (saved != null &&
-			saved.rows == rows &&
-			saved.columns == columns &&
-			saved.basisFingerprint == fp &&
-			saved.residual.size == geometry.points.size
-		) {
+		val saved = findPersistedControls(
+			model = model,
+			warp = warp,
+			activeAxes = geometry.axes.mapTo(HashSet()) { it.parameterId.raw } +
+				warp?.blendShapes.orEmpty().map { it.parameterId.raw },
+			key = key,
+			refPose = refPose,
+			rows = rows,
+			columns = columns,
+			fp = fp,
+			pointCount = geometry.points.size,
+		)
+		if (saved != null) {
 			val state = BezierDeformerState(saved.rows, saved.columns)
 			for (a in saved.anchors) {
 				state.anchors[a.row to a.col] = BezierAnchor(a.row, a.col, a.x, a.y)
@@ -185,7 +191,10 @@ internal object SceneBezierEdits {
 		val coordKey = canonicalKey(key)
 		val updatedDeformers = afterGeom.deformers.map { d ->
 			if (d is Deformer.Warp && d.id.raw == id) {
-				val kept = d.bezierControlsByKey.filterValues { it.rows == rows && it.columns == columns }
+				val kept = d.bezierControlsByKey.filter { (k, v) ->
+					v.rows == rows && v.columns == columns &&
+						parseKey(k)?.let { !sameCoordinate(it, key) } != false
+				}
 				d.copy(
 					bezierRows = rows,
 					bezierColumns = columns,
@@ -242,8 +251,71 @@ internal object SceneBezierEdits {
 		return Controls(state, residual)
 	}
 
+	private fun findPersistedControls(
+		model: PuppetModel,
+		warp: Deformer.Warp?,
+		activeAxes: Set<String>,
+		key: Map<String, Float>,
+		refPose: Map<String, Float>,
+		rows: Int,
+		columns: Int,
+		fp: String,
+		pointCount: Int,
+	): SceneBezierControls? {
+		val byKey = warp?.bezierControlsByKey ?: return null
+		if (byKey.isEmpty()) return null
+		fun valid(c: SceneBezierControls?): SceneBezierControls? =
+			c?.takeIf { it.rows == rows && it.columns == columns && it.basisFingerprint == fp && it.residual.size == pointCount }
+
+		valid(byKey[canonicalKey(key)])?.let { return it }
+		valid(byKey[canonicalKey(refPose)])?.let { return it }
+
+		val validEntries = byKey.entries.mapNotNull { (raw, ctrl) ->
+			val ok = valid(ctrl) ?: return@mapNotNull null
+			val parsed = parseKey(raw) ?: return@mapNotNull null
+			parsed to ok
+		}
+		if (validEntries.isEmpty()) return null
+
+		validEntries.firstOrNull { (parsed, _) -> sameCoordinate(parsed, key) }?.let { return it.second }
+		validEntries.firstOrNull { (parsed, _) -> sameCoordinate(parsed, refPose) }?.let { return it.second }
+
+		val defaults = model.parameters.associate { it.id.raw to it.default }
+		val activeMatched = validEntries.filter { (parsed, _) ->
+			parsed.all { (paramId, value) ->
+				if (paramId !in activeAxes) true
+				else {
+					val expected = key[paramId] ?: refPose[paramId] ?: defaults[paramId] ?: 0f
+					abs(value - expected) < EPS_KEY
+				}
+			}
+		}
+		if (activeMatched.isEmpty()) return null
+		return activeMatched.minByOrNull { (parsed, _) ->
+			val extraNonActive = parsed.keys.count { it !in activeAxes }
+			val missingActive = activeAxes.count { it !in parsed }
+			extraNonActive * 1024 + missingActive
+		}?.second
+	}
+
+	private fun sameCoordinate(a: Map<String, Float>, b: Map<String, Float>): Boolean =
+		a.size == b.size && a.all { (pid, v) -> b[pid]?.let { abs(v - it) < EPS_KEY } == true }
+
+	private fun parseKey(raw: String): Map<String, Float>? {
+		if (raw.isEmpty()) return emptyMap()
+		val out = LinkedHashMap<String, Float>()
+		for (part in raw.split(',')) {
+			val idx = part.indexOf('=')
+			if (idx <= 0) return null
+			val k = part.substring(0, idx)
+			val v = part.substring(idx + 1).toFloatOrNull() ?: return null
+			out[k] = if (v == 0f) 0f else v
+		}
+		return out
+	}
+
 	private fun canonicalKey(key: Map<String, Float>): String =
-		key.toSortedMap().entries.joinToString(",") { (k, v) -> "$k=$v" }
+		key.toSortedMap().entries.joinToString(",") { (k, v) -> "$k=${if (v == 0f) 0f else v}" }
 
 	private fun coordinate(value: JsonElement) = value.jsonObject.mapValues { it.value.jsonPrimitive.float }
 	private fun keyJson(key: Map<String, Float>) = buildJsonObject { key.toSortedMap().forEach { (id, value) -> put(id, value) } }

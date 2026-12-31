@@ -1,6 +1,8 @@
 package io.github.psd2live.application.scene
 
 import io.github.psd2live.application.asset.AssetReferenceGraph
+import io.github.psd2live.core.MotionClips
+import io.github.psd2live.core.scene.SceneStateMapper
 import io.github.psd2live.document.RigHitAreaSpec
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
@@ -15,10 +17,16 @@ import io.github.psd2live.document.scene.SceneKeyformTargetKind
 import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.document.scene.WarpDeformerNode
 import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.rig.edit.withParameterDeleted
 import io.github.psd2live.rig.eval.rotationXform
 import io.github.psd2live.rig.eval.warpApply
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.flagAt
+import io.github.psd2live.rig.model.rotationFormAt
+import io.github.psd2live.rig.model.warpControlPointsAt
 import kotlinx.serialization.json.JsonObject
-import kotlin.math.abs
 
 /** Explicit strategy when deleting a Warp or Rotation deformer that has child deformers or ArtMeshes. */
 enum class DeformerDeleteMode {
@@ -237,11 +245,19 @@ internal object SceneDeleteMutation {
 				is SceneDeleteTarget.CanvasLayer -> {
 					val assetId = curDoc.assetIdOfLayer(target.layerId)
 						?: curScene.layer(target.layerId)?.assetId
-					// Remove ONLY meshes explicitly owned by this exact layerId; NEVER delete pasted copies!
-					val ownedMeshes = curScene.meshes.filter { it.layerId == target.layerId }.mapTo(LinkedHashSet()) { it.id }
+					// Remove ONLY the primary mesh owned by this exact layerId; NEVER delete pasted copies!
+					// If any legacy secondary mesh shares the same layerId, detach its layerId rather than deleting it.
+					val matchingMeshes = curScene.meshes.filter { it.layerId == target.layerId }
+					val ownedMeshes = matchingMeshes.firstOrNull()?.let { linkedSetOf(it.id) } ?: LinkedHashSet()
+					val detachedCopyIds = matchingMeshes.drop(1).mapTo(HashSet()) { it.id }
 					if (ownedMeshes.isNotEmpty()) {
 						curScene = curScene.removeMeshes(ownedMeshes)
 						deletedMeshes += ownedMeshes
+					}
+					if (detachedCopyIds.isNotEmpty()) {
+						curScene = curScene.copy(
+							meshes = curScene.meshes.map { m -> if (m.id in detachedCopyIds) m.copy(layerId = null) else m },
+						)
 					}
 					val removed = removeCanvasLayers(curDoc, setOf(target.layerId))
 					curDoc = removed.first
@@ -317,64 +333,8 @@ internal object SceneDeleteMutation {
 				}
 
 				is SceneDeleteTarget.Parameter -> {
-					val param = curScene.parameter(target.parameterId) ?: continue
-					val nextParams = curScene.parameters.filterNot { it.id == target.parameterId }
-					// #117 geometry-preserving invariant:
-					// - Drop degenerate 0-axis keyforms (leaving node rest geometry untouched).
-					// - When multi-axis keyforms collapse onto the same remaining coordinate, pick the slice closest
-					//   to the deleted parameter's default value (deterministic tie-break by value).
-					val surviving = ArrayList<SceneKeyformEntry>()
-					val collapsedGroups = LinkedHashMap<Triple<SceneKeyformTargetKind, String, Map<String, Float>>, MutableList<Pair<Float, SceneKeyformEntry>>>()
-					for (kf in curScene.keyforms) {
-						val deletedVal = kf.coordinate[target.parameterId]
-						if (deletedVal == null) {
-							surviving += kf
-						} else {
-							val stripped = kf.coordinate - target.parameterId
-							if (stripped.isNotEmpty()) {
-								val key = Triple(kf.targetKind, kf.targetId, stripped)
-								collapsedGroups.getOrPut(key) { ArrayList() }.add(deletedVal to kf.copy(coordinate = stripped))
-							}
-						}
-					}
-					val existingKeys = surviving.mapTo(HashSet()) { Triple(it.targetKind, it.targetId, it.coordinate) }
-					for ((key, candidates) in collapsedGroups) {
-						if (key in existingKeys) continue
-						val best = candidates.minWith(
-							compareBy<Pair<Float, SceneKeyformEntry>> { abs(it.first - param.default) }
-								.thenBy { it.first },
-						).second
-						surviving += best
-						existingKeys += key
-					}
-					curScene = curScene.copy(
-						parameters = nextParams,
-						keyforms = surviving,
-						parameterTree = pruneParameterTree(curScene.parameterTree, target.parameterId),
-						parameterLinks = curScene.parameterLinks.filterNot {
-							it.horizontal == target.parameterId || it.vertical == target.parameterId
-						},
-						authoredParameterRoles = curScene.authoredParameterRoles.mapNotNull { role ->
-							val kept = role.parameters.filterNot { it == target.parameterId }
-							if (kept.size == role.parameters.size) role
-							else if (kept.isEmpty()) null
-							else role.copy(parameters = kept)
-						},
-						authoredRestPose = curScene.authoredRestPose - target.parameterId,
-						motions = curScene.motions.map { clip ->
-							val keptCurves = clip.curves.filterNot { it.parameterId == target.parameterId }
-							if (keptCurves.size == clip.curves.size) clip else clip.copy(curves = keptCurves)
-						},
-						physics = curScene.physics.filterNot { ph ->
-							ph.inputs.any { it.parameter == target.parameterId } &&
-								ph.inputs.all { it.parameter == target.parameterId }
-						}.map { ph ->
-							val keptIn = ph.inputs.filterNot { it.parameter == target.parameterId }
-							val keptOut = ph.outputs.filterNot { it.parameter == target.parameterId }
-							if (keptIn.size == ph.inputs.size && keptOut.size == ph.outputs.size) ph
-							else ph.copy(inputs = keptIn, outputs = keptOut)
-						},
-					)
+					if (curScene.parameter(target.parameterId) == null) continue
+					curScene = deleteParameterPreservingGeometryAndChannels(curScene, target.parameterId)
 					val nextLayout = if (curDoc.layout.referencePins.isEmpty()) curDoc.layout else {
 						val keptPins = curDoc.layout.referencePins.mapValues { (_, pins) ->
 							pins.mapNotNull { pin -> (pin - target.parameterId).takeIf { it.isNotEmpty() } }
@@ -387,10 +347,7 @@ internal object SceneDeleteMutation {
 							val kept = ex.entries.filterNot { it.parameterId == target.parameterId }
 							if (kept.size == ex.entries.size) ex else ex.copy(entries = kept)
 						}
-						val nextClips = rig.motionClips.map { clip ->
-							val kept = clip.curves.filterNot { it.parameterId == target.parameterId }
-							if (kept.size == clip.curves.size) clip else clip.copy(curves = kept)
-						}
+						val nextClips = MotionClips.withoutParameter(rig.motionClips, target.parameterId)
 						val nextPhys = rig.physicsEdits.map { ph ->
 							val keptIn = ph.inputs.filterNot { it.parameter == target.parameterId }
 							val keptOut = ph.outputs.filterNot { it.parameter == target.parameterId }
@@ -419,6 +376,145 @@ internal object SceneDeleteMutation {
 		)
 	}
 
+	/**
+	 * Deletes [parameterId] from [scene] while preserving the #117 invariants via [withParameterDeleted]:
+	 * - Interpolates multi-axis grids at `param.default` (instead of picking nearest key).
+	 * - Retains 0-axis constant geometry/transforms on Warp, Rotation, and non-zero ArtMesh.
+	 * - Lifts collapsed channel values (`opacity`, `drawOrder`, `multiplyColor`, `screenColor`, `flipX`, `flipY`, `glueIntensity`)
+	 *   onto static node fields and `rigir_ext:`.
+	 * - Remaps `bezierControlsByKey` on Warp deformers and strips blend-shape bindings on [parameterId].
+	 */
+	private fun deleteParameterPreservingGeometryAndChannels(scene: SceneState, parameterId: String): SceneState {
+		val puppet = SceneStateMapper.toPuppetModel(scene)
+		val collapsed = puppet.withParameterDeleted(ParameterId(parameterId))
+		val defaultByParamId = collapsed.parameters.associate { it.id to it.default }
+		val deformersById = collapsed.deformers.associateBy { it.id.raw }
+		val drawablesById = collapsed.drawables.associateBy { it.id.raw }
+		val gluesById = collapsed.glues.associateBy { it.id }
+		val nextKeyforms = ArrayList<SceneKeyformEntry>()
+
+		for (part in collapsed.parts) {
+			SceneStateMapper.appendChannelKeyforms(nextKeyforms, SceneKeyformTargetKind.PART, part.id.raw, part.channelGrids)
+		}
+
+		val nextDeformers = scene.deformers.map { node ->
+			val updated = deformersById[node.id]
+			when (node) {
+				is WarpDeformerNode -> {
+					val w = updated as? Deformer.Warp ?: return@map node
+					val restPoints = w.geometryGrid?.let { SceneStateMapper.restCellOf(it, defaultByParamId) }?.form?.controlPoints
+						?: node.controlPoints
+					w.geometryGrid?.let { grid ->
+						if (grid.axes.isNotEmpty()) {
+							for (cell in grid.cells) {
+								val coord = grid.axes.mapIndexed { idx, axis -> axis.parameterId.raw to axis.keys[cell.coordinate[idx]] }.toMap()
+								nextKeyforms += SceneKeyformEntry(
+									targetKind = SceneKeyformTargetKind.WARP,
+									targetId = node.id,
+									coordinate = coord,
+									controlPoints = cell.form.controlPoints.copyOf(),
+								)
+							}
+						}
+					}
+					SceneStateMapper.appendChannelKeyforms(nextKeyforms, SceneKeyformTargetKind.WARP, node.id, w.channelGrids)
+					node.copy(
+						controlPoints = restPoints.copyOf(),
+						opacity = w.opacity,
+						bezierControlsByKey = w.bezierControlsByKey,
+					)
+				}
+
+				is RotationDeformerNode -> {
+					val r = updated as? Deformer.Rotation ?: return@map node
+					val rest = r.geometryGrid?.let { SceneStateMapper.restCellOf(it, defaultByParamId) }?.form
+					r.geometryGrid?.let { grid ->
+						if (grid.axes.isNotEmpty()) {
+							for (cell in grid.cells) {
+								val coord = grid.axes.mapIndexed { idx, axis -> axis.parameterId.raw to axis.keys[cell.coordinate[idx]] }.toMap()
+								nextKeyforms += SceneKeyformEntry(
+									targetKind = SceneKeyformTargetKind.ROTATION,
+									targetId = node.id,
+									coordinate = coord,
+									originX = cell.form.originX,
+									originY = cell.form.originY,
+									angle = cell.form.angle,
+									scale = cell.form.scale,
+								)
+							}
+						}
+					}
+					SceneStateMapper.appendChannelKeyforms(nextKeyforms, SceneKeyformTargetKind.ROTATION, node.id, r.channelGrids)
+					node.copy(
+						originX = rest?.originX ?: node.originX,
+						originY = rest?.originY ?: node.originY,
+						angle = rest?.angle ?: node.angle,
+						scale = rest?.scale ?: node.scale,
+						opacity = r.opacity,
+						flipX = r.flipX,
+						flipY = r.flipY,
+					)
+				}
+			}
+		}
+
+		val nextMeshes = scene.meshes.map { mesh ->
+			val d = drawablesById[mesh.id] ?: return@map mesh
+			d.geometryGrid?.let { grid ->
+				for (cell in grid.cells) {
+					val coord = grid.axes.mapIndexed { idx, axis -> axis.parameterId.raw to axis.keys[cell.coordinate[idx]] }.toMap()
+					nextKeyforms += SceneKeyformEntry(
+						targetKind = SceneKeyformTargetKind.MESH,
+						targetId = mesh.id,
+						coordinate = coord,
+						vertexDeltas = cell.form.positionDeltas.copyOf(),
+					)
+				}
+			}
+			SceneStateMapper.appendChannelKeyforms(nextKeyforms, SceneKeyformTargetKind.MESH, mesh.id, d.channelGrids)
+			mesh.copy(drawOrder = d.drawOrder, opacity = d.opacity)
+		}
+
+		val nextGlues = scene.glues.map { glue ->
+			val g = gluesById[glue.id] ?: return@map glue
+			SceneStateMapper.appendChannelKeyforms(nextKeyforms, SceneKeyformTargetKind.GLUE, glue.id, g.channelGrids)
+			glue.copy(intensity = g.intensity)
+		}
+
+		val existingVirtualBones = SceneStateMapper.decodeRigExtensions(scene.authoredVirtualBones)?.second.orEmpty()
+		val nextAuthoredVirtualBones = SceneStateMapper.encodeRigExtensions(collapsed, existingVirtualBones)
+
+		return scene.copy(
+			parameters = scene.parameters.filterNot { it.id == parameterId },
+			deformers = nextDeformers,
+			meshes = nextMeshes,
+			glues = nextGlues,
+			keyforms = nextKeyforms,
+			parameterTree = pruneParameterTree(scene.parameterTree, parameterId),
+			parameterLinks = scene.parameterLinks.filterNot {
+				it.horizontal == parameterId || it.vertical == parameterId
+			},
+			authoredParameterRoles = scene.authoredParameterRoles.mapNotNull { role ->
+				val kept = role.parameters.filterNot { it == parameterId }
+				if (kept.size == role.parameters.size) role
+				else if (kept.isEmpty()) null
+				else role.copy(parameters = kept)
+			},
+			authoredRestPose = scene.authoredRestPose - parameterId,
+			authoredVirtualBones = nextAuthoredVirtualBones,
+			motions = MotionClips.withoutParameter(scene.motions, parameterId),
+			physics = scene.physics.filterNot { ph ->
+				ph.inputs.any { it.parameter == parameterId } &&
+					ph.inputs.all { it.parameter == parameterId }
+			}.map { ph ->
+				val keptIn = ph.inputs.filterNot { it.parameter == parameterId }
+				val keptOut = ph.outputs.filterNot { it.parameter == parameterId }
+				if (keptIn.size == ph.inputs.size && keptOut.size == ph.outputs.size) ph
+				else ph.copy(inputs = keptIn, outputs = keptOut)
+			},
+		)
+	}
+
 	private fun interface LocalPointMap {
 		fun map(x: Float, y: Float, out: FloatArray)
 	}
@@ -426,16 +522,63 @@ internal object SceneDeleteMutation {
 	/**
 	 * Shell-deletes [deformer] and reparents all direct child deformers and ArtMeshes to `deformer.parentDeformerId`,
 	 * transforming child control points, rotation pivots, mesh rest positions, and keyform deltas through [deformer]'s
-	 * rest transform (matching `StructureEditor.withDeformerDeleted`) so every child preserves its exact world pose.
+	 * rest transform (matching `DeformerCascade` / `StructureEditor.withDeformerDeleted`) so every child preserves
+	 * its exact runtime world pose while leaving pure channel-only keyforms untouched.
 	 */
 	private fun reparentChildrenAndDeleteDeformer(scene: SceneState, deformer: DeformerNode): SceneState {
 		val grandParent = deformer.parentDeformerId
-		val mapper = restLocalMapper(deformer)
+		val hasParentKeyforms = scene.keyforms.any {
+			(it.targetKind == SceneKeyformTargetKind.WARP || it.targetKind == SceneKeyformTargetKind.ROTATION) &&
+				it.targetId == deformer.id
+		}
+		val sampledParent: Deformer? = if (!hasParentKeyforms) null else {
+			SceneStateMapper.toPuppetModel(scene).deformers.firstOrNull { it.id.raw == deformer.id }
+		}
+		val defaults = scene.parameters.associate { ParameterId(it.id) to it.default }
+		val defaultValue: (ParameterId) -> Float = { defaults[it] ?: 0f }
+
 		val deletedRotation = deformer as? RotationDeformerNode
-		val parentAngle = if (deletedRotation != null) {
-			deletedRotation.baseAngle + deletedRotation.angle + (if (deletedRotation.flipY) 180f else 0f)
+		val parentRotSample = (sampledParent as? Deformer.Rotation)
+		val restRotPivot = parentRotSample?.let { rotationFormAt(it.geometryGrid, defaultValue) }
+		val parentFlipX = parentRotSample?.channelGrids?.flagAt(FormChannel.FLIP_X, parentRotSample.flipX, defaultValue)
+			?: deletedRotation?.flipX ?: false
+		val parentFlipY = parentRotSample?.channelGrids?.flagAt(FormChannel.FLIP_Y, parentRotSample.flipY, defaultValue)
+			?: deletedRotation?.flipY ?: false
+		val parentScale = restRotPivot?.scale ?: deletedRotation?.scale ?: 1f
+		val parentBaseAndRestAngle = if (deletedRotation != null) {
+			deletedRotation.baseAngle + (restRotPivot?.angle ?: deletedRotation.angle)
 		} else 0f
-		val parentScale = deletedRotation?.scale ?: 1f
+		val parentHeadingOffset = if (deletedRotation != null) {
+			parentBaseAndRestAngle + (if (parentFlipY) 180f else 0f) + (if (parentScale < 0f) 180f else 0f)
+		} else 0f
+		val mapper = when (deformer) {
+			is WarpDeformerNode -> {
+				val sampledCp = (sampledParent as? Deformer.Warp)?.let { warpControlPointsAt(it.geometryGrid, defaultValue) }
+				val cp = sampledCp ?: deformer.controlPoints
+				val expected = (deformer.rows + 1) * (deformer.columns + 1) * 2
+				if (deformer.rows < 1 || deformer.columns < 1 || cp.size < expected) null
+				else {
+					val cols = deformer.columns
+					val rows = deformer.rows
+					val bilinear = deformer.isQuadTransform
+					LocalPointMap { x, y, out -> warpApply(cp, cols, rows, bilinear, x, y, out, 0) }
+				}
+			}
+
+			is RotationDeformerNode -> {
+				val ox = restRotPivot?.originX ?: deformer.originX
+				val oy = restRotPivot?.originY ?: deformer.originY
+				val xform = rotationXform(
+					angleDegrees = parentBaseAndRestAngle,
+					scale = parentScale,
+					flipX = parentFlipX,
+					flipY = parentFlipY,
+					ox = ox,
+					oy = oy,
+				)
+				LocalPointMap { x, y, out -> xform.apply(x, y, out, 0) }
+			}
+		}
 
 		val childWarpIds = HashSet<String>()
 		val childRotOld = HashMap<String, RotationDeformerNode>()
@@ -463,7 +606,7 @@ internal object SceneDeleteMutation {
 							parentDeformerId = grandParent,
 							originX = scratch[0],
 							originY = scratch[1],
-							angle = child.angle + parentAngle,
+							baseAngle = child.baseAngle + parentHeadingOffset,
 							scale = child.scale * parentScale,
 						)
 					}
@@ -499,14 +642,19 @@ internal object SceneDeleteMutation {
 				SceneKeyformTargetKind.ROTATION -> {
 					val oldRot = childRotOld[kf.targetId]
 					if (oldRot != null) {
-						val scratch = FloatArray(2)
-						mapper.map(kf.originX ?: oldRot.originX, kf.originY ?: oldRot.originY, scratch)
-						kf.copy(
-							originX = scratch[0],
-							originY = scratch[1],
-							angle = (kf.angle ?: oldRot.angle) + parentAngle,
-							scale = (kf.scale ?: oldRot.scale) * parentScale,
-						)
+						val hasGeometry = kf.originX != null || kf.originY != null || kf.angle != null || kf.scale != null
+						if (!hasGeometry) {
+							kf
+						} else {
+							val scratch = FloatArray(2)
+							mapper.map(kf.originX ?: oldRot.originX, kf.originY ?: oldRot.originY, scratch)
+							kf.copy(
+								originX = scratch[0],
+								originY = scratch[1],
+								angle = kf.angle ?: oldRot.angle,
+								scale = (kf.scale ?: oldRot.scale) * parentScale,
+							)
+						}
 					} else kf
 				}
 
@@ -522,32 +670,6 @@ internal object SceneDeleteMutation {
 		}
 
 		return scene.copy(deformers = nextDeformers, meshes = nextMeshes, keyforms = nextKeyforms)
-	}
-
-	private fun restLocalMapper(deformer: DeformerNode): LocalPointMap? = when (deformer) {
-		is WarpDeformerNode -> {
-			val expected = (deformer.rows + 1) * (deformer.columns + 1) * 2
-			if (deformer.rows < 1 || deformer.columns < 1 || deformer.controlPoints.size < expected) null
-			else {
-				val cp = deformer.controlPoints
-				val cols = deformer.columns
-				val rows = deformer.rows
-				val bilinear = deformer.isQuadTransform
-				LocalPointMap { x, y, out -> warpApply(cp, cols, rows, bilinear, x, y, out, 0) }
-			}
-		}
-
-		is RotationDeformerNode -> {
-			val xform = rotationXform(
-				angleDegrees = deformer.baseAngle + deformer.angle,
-				scale = deformer.scale,
-				flipX = deformer.flipX,
-				flipY = deformer.flipY,
-				ox = deformer.originX,
-				oy = deformer.originY,
-			)
-			LocalPointMap { x, y, out -> xform.apply(x, y, out, 0) }
-		}
 	}
 
 	private fun mapInterleaved(points: FloatArray, mapper: LocalPointMap): FloatArray {

@@ -13,8 +13,11 @@ import io.github.psd2live.document.RigTargetRef
 import io.github.psd2live.rig.edit.Pose
 import io.github.psd2live.rig.edit.blendParametersIn
 import io.github.psd2live.rig.edit.channelValueAt
+import io.github.psd2live.rig.edit.collapseSliceValue
 import io.github.psd2live.rig.edit.geometryGridOf
 import io.github.psd2live.rig.edit.gridCoordinateOf
+import io.github.psd2live.rig.edit.pruneBezierControlsForRemovedKey
+import io.github.psd2live.rig.edit.remapBezierControlsOnAxisCollapse
 import io.github.psd2live.rig.edit.removeBlendBinding
 import io.github.psd2live.rig.edit.removeBlendKey
 import io.github.psd2live.rig.edit.withBlendShapeCaptured
@@ -133,35 +136,40 @@ internal fun applyKeyformDelete(model: PuppetModel, delete: RigKeyformDeleteEdit
 			if (delete.keyValue != null) {
 				val keyIndex = grid.keyIndexAt(paramId, delete.keyValue)
 				if (keyIndex >= 0) {
+					val axisIndex = grid.axisIndexOf(paramId)
+					val oldKeys = grid.axes[axisIndex].keys
+					val deletedKeyVal = oldKeys[keyIndex]
 					current = current.withGeometryKeyRemoved(owner, param, keyIndex)
+					if (delete.target.kind == RigTargetKind.WARP_DEFORMER) {
+						val afterGrid = current.geometryGridOf(owner)
+						val axisCollapsed = afterGrid == null || afterGrid.axisIndexOf(paramId) < 0
+						val survivingVal = if (axisCollapsed) {
+							val survivingIdx = if (keyIndex == 0) minOf(1, oldKeys.size - 1) else keyIndex - 1
+							oldKeys[survivingIdx]
+						} else 0f
+						current = current.copy(
+							deformers = current.deformers.map { d ->
+								if (d is Deformer.Warp && d.id.raw == delete.target.id && d.bezierControlsByKey.isNotEmpty()) {
+									val updatedBezier = if (axisCollapsed) {
+										remapBezierControlsOnAxisCollapse(d.bezierControlsByKey, param.id.raw, survivingVal)
+									} else {
+										pruneBezierControlsForRemovedKey(d.bezierControlsByKey, param.id.raw, deletedKeyVal)
+									}
+									if (updatedBezier === d.bezierControlsByKey) d else d.copy(bezierControlsByKey = updatedBezier)
+								} else d
+							},
+						)
+					}
 				}
 			} else {
+				val sliceValue = grid.collapseSliceValue(paramId, param.default)
 				current = current.withGeometryAxisUnbound(owner, param)
 				if (delete.target.kind == RigTargetKind.WARP_DEFORMER) {
 					current = current.copy(
 						deformers = current.deformers.map { d ->
 							if (d is Deformer.Warp && d.id.raw == delete.target.id && d.bezierControlsByKey.isNotEmpty()) {
-								val remapped = LinkedHashMap<String, io.github.psd2live.document.scene.SceneBezierControls>()
-								for ((rawKey, ctrl) in d.bezierControlsByKey) {
-									if (rawKey.isEmpty()) {
-										remapped[rawKey] = ctrl
-										continue
-									}
-									val pairs = rawKey.split(',').mapNotNull { part ->
-										val idx = part.indexOf('=')
-										if (idx <= 0) null else part.substring(0, idx) to part.substring(idx + 1).toFloatOrNull()
-									}
-									val paramEntry = pairs.firstOrNull { it.first == param.id.raw }
-									if (paramEntry == null) {
-										remapped[rawKey] = ctrl
-									} else if (paramEntry.second != null && kotlin.math.abs(paramEntry.second!! - param.default) <= 1e-4f) {
-										val stripped = pairs.filterNot { it.first == param.id.raw }
-											.sortedBy { it.first }
-											.joinToString(",") { (k, v) -> "$k=$v" }
-										remapped.putIfAbsent(stripped, ctrl)
-									}
-								}
-								d.copy(bezierControlsByKey = remapped)
+								val remapped = remapBezierControlsOnAxisCollapse(d.bezierControlsByKey, param.id.raw, sliceValue)
+								if (remapped === d.bezierControlsByKey) d else d.copy(bezierControlsByKey = remapped)
 							} else d
 						},
 					)

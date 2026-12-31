@@ -306,14 +306,26 @@ class UnifiedAssetAndClipboardTest {
 		assertNull(cascaded.scene.mesh("mesh_eye"))
 		assertTrue(cascaded.document.source.layers.none { it.id.raw == "layer_eye" })
 
-		// Parameter Copy+Paste + Cut+Paste + Delete cleans degenerate keyforms while keeping meshes intact.
+		// Parameter Copy+Paste + Cut+Paste + Delete preserves #117 0-axis constant geometry while stripping the deleted axis.
 		clip.copy("proj-a", doc, scene, listOf(ClipboardSelection.Parameter("ParamAngleX")))
 		val paramPasted = clip.paste("proj-a", doc, scene)
 		assertEquals(2, paramPasted.scene.parameters.size)
 		val paramDeleted = SceneDeleteMutation.delete(doc, scene, listOf(SceneDeleteTarget.Parameter("ParamAngleX")))
 		assertTrue(paramDeleted.scene.parameters.isEmpty())
-		assertTrue(paramDeleted.scene.keyforms.isEmpty(), "Degenerate single-axis keyforms must be cleaned on parameter delete")
+		assertTrue(
+			paramDeleted.scene.keyforms.none { "ParamAngleX" in it.coordinate },
+			"Deleted parameter axis must be removed from all keyforms",
+		)
 		assertEquals(2, paramDeleted.scene.meshes.size, "Deleting parameter preserves rest geometry of meshes")
+		val preservedWarp = paramDeleted.scene.requireDeformer("warp_eye") as WarpDeformerNode
+		assertContentEquals(
+			floatArrayOf(2f, 0f, 18f, 0f, 2f, 16f, 18f, 16f),
+			preservedWarp.controlPoints,
+			"Deleting last axis preserves Warp constant geometry on node",
+		)
+		val preservedEyeKf = paramDeleted.scene.keyforms.single { it.targetId == "mesh_eye" }
+		assertTrue(preservedEyeKf.coordinate.isEmpty(), "Non-zero mesh delta collapses to a 0-axis constant entry")
+		assertContentEquals(floatArrayOf(3f, 0f, 3f, 0f, 3f, 0f, 3f, 0f), preservedEyeKf.vertexDeltas!!)
 	}
 
 	@Test

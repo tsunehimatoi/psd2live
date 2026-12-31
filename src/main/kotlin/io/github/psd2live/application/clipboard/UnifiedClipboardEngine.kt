@@ -1,10 +1,12 @@
 package io.github.psd2live.application.clipboard
 
+import io.github.psd2live.application.asset.AssetReferenceGraph
 import io.github.psd2live.application.scene.DeformerDeleteMode
 import io.github.psd2live.application.scene.PartDeleteMode
 import io.github.psd2live.application.scene.SceneDeleteMutation
 import io.github.psd2live.application.scene.SceneDeleteTarget
 import io.github.psd2live.core.StableIds
+import io.github.psd2live.core.scene.SceneStateMapper
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.art.LayerId
 import io.github.psd2live.document.asset.AssetBackedSourceArt
@@ -32,6 +34,19 @@ import io.github.psd2live.document.scene.SceneVertexGroupNode
 import io.github.psd2live.document.scene.WarpDeformerNode
 import io.github.psd2live.project.LayoutReference
 import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.rig.model.BlendShapeBinding
+import io.github.psd2live.rig.model.ChannelGrids
+import io.github.psd2live.rig.model.DeformInfluence
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.InfluenceSource
+import io.github.psd2live.rig.model.KeyformAxis
+import io.github.psd2live.rig.model.KeyformGrid
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PartId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.SurfaceSlice
 
 /** Target selector for unified Copy / Cut operations across all 8 object types. */
 sealed interface ClipboardSelection {
@@ -73,6 +88,7 @@ data class UnifiedClipboardSnapshot(
 	val explicitAssets: List<ImageAsset> = emptyList(),
 	val embeddedAssets: Map<AssetId, ImageAsset> = emptyMap(),
 	val embeddedParameters: Map<String, SceneParameterNode> = emptyMap(),
+	val rigExtensions: List<String> = emptyList(),
 ) {
 	val isEmpty: Boolean
 		get() = parts.isEmpty() && deformers.isEmpty() && meshes.isEmpty() && layers.isEmpty() &&
@@ -179,7 +195,6 @@ internal class UnifiedClipboardEngine {
 		selections: List<ClipboardSelection>,
 	): UnifiedCutResult {
 		val snapshot = extract(projectId, document, scene, selections, isCut = true)
-		currentSnapshot = snapshot
 		val deleteTargets = selections.map { sel ->
 			when (sel) {
 				is ClipboardSelection.Mesh -> SceneDeleteTarget.Mesh(sel.meshId)
@@ -193,6 +208,7 @@ internal class UnifiedClipboardEngine {
 			}
 		}
 		val deleted = SceneDeleteMutation.delete(document, scene, deleteTargets)
+		currentSnapshot = snapshot
 		return UnifiedCutResult(snapshot, deleted.document, deleted.scene)
 	}
 
@@ -490,6 +506,26 @@ internal class UnifiedClipboardEngine {
 			grp.copy(meshId = m, weights = grp.weights.copyOf())
 		}
 
+		val (nextAuthoredVirtualBones, extraExtParamIds) = mergeRigExtensionsOnPaste(
+			targetScene = targetScene,
+			snapshotExtensions = snapshot.rigExtensions,
+			partIdMap = partIdMap,
+			deformerIdMap = deformerIdMap,
+			meshIdMap = meshIdMap,
+			paramIdMap = paramIdMap,
+			existingDeformerIds = existingDeformerIds,
+			existingPartIds = existingPartIds,
+			targetPartId = targetPartId,
+			takenMeshIds = takenMeshIds,
+			allocId = ::allocId,
+		)
+		for (pid in extraExtParamIds) {
+			if (pid !in allExistingParams && autoCreatedParamIds.add(pid)) {
+				val embedded = snapshot.embeddedParameters[pid]
+				autoCreatedParams += embedded?.copy(id = pid) ?: SceneParameterNode(pid, pid, -1f, 1f, 0f)
+			}
+		}
+
 		// 5. Append pasted CanvasLayers & References to targetDocument (backed directly by shared AssetIds in pool!).
 		val newLayerRecords = snapshot.layers.map { rec ->
 			val aid = resolveReferencedAsset(rec.assetId)
@@ -546,6 +582,7 @@ internal class UnifiedClipboardEngine {
 			vertexGroups = targetScene.vertexGroups + newGroups,
 			layers = if (targetScene.layers.isEmpty() && newLayerRecords.isEmpty()) targetScene.layers else targetScene.layers + newLayerRecords,
 			references = if (targetScene.references.isEmpty() && newSceneRefs.isEmpty()) targetScene.references else targetScene.references + newSceneRefs,
+			authoredVirtualBones = nextAuthoredVirtualBones,
 		)
 
 		var nextDoc = targetDocument.withAssets(pool)
@@ -610,15 +647,34 @@ internal class UnifiedClipboardEngine {
 			}
 		}
 
+		for (a in document.assets.assets) {
+			if (a.folderId in folderIds) explicitAssetIds += a.id
+		}
+
+		// When cutting, capture every dependent entity that SceneDeleteMutation.delete will remove so
+		// Cut + Paste is 100% lossless across CanvasLayer, Asset, and AssetFolder selections.
+		if (isCut) {
+			if (explicitAssetIds.isNotEmpty()) {
+				val graph = AssetReferenceGraph.build(document, scene = scene)
+				for (aid in explicitAssetIds) {
+					for (m in scene.meshesUsingAsset(aid)) meshIds += m.id
+					layerIds += graph.layersUsing(aid)
+					refIds += graph.referencesUsing(aid)
+				}
+			}
+			if (layerIds.isNotEmpty()) {
+				for (lid in layerIds) {
+					scene.meshes.firstOrNull { it.layerId == lid }?.let { meshIds += it.id }
+				}
+			}
+		}
+
 		// Transitive closure: Parts pull in their deformers & meshes; Deformers pull in descendant deformers & child meshes.
 		for (d in scene.deformers) {
 			if (d.partId in partIds) deformerIds += scene.deformerSubtreeIds(d.id)
 		}
 		for (m in scene.meshes) {
 			if (m.partId in partIds || m.parentDeformerId in deformerIds) meshIds += m.id
-		}
-		for (a in document.assets.assets) {
-			if (a.folderId in folderIds) explicitAssetIds += a.id
 		}
 
 		val parts = scene.parts.filter { it.id in partIds }
@@ -696,6 +752,19 @@ internal class UnifiedClipboardEngine {
 			}
 		}
 
+		val (rigExtensions, extParamIds) = extractRigExtensions(
+			scene = scene,
+			partIds = partIds,
+			deformerIds = deformerIds,
+			meshIds = meshIds,
+			paramIds = paramIds,
+		)
+		for (pid in extParamIds) {
+			if (pid !in embeddedParameters) {
+				scene.parameter(pid)?.let { embeddedParameters[pid] = it }
+			}
+		}
+
 		return UnifiedClipboardSnapshot(
 			sourceProjectId = projectId,
 			isCut = isCut,
@@ -714,6 +783,258 @@ internal class UnifiedClipboardEngine {
 			explicitAssets = explicitAssets,
 			embeddedAssets = embedded,
 			embeddedParameters = embeddedParameters,
+			rigExtensions = rigExtensions,
 		)
+	}
+
+	private fun extractRigExtensions(
+		scene: SceneState,
+		partIds: Set<String>,
+		deformerIds: Set<String>,
+		meshIds: Set<String>,
+		paramIds: Set<String>,
+	): Pair<List<String>, Set<String>> {
+		if (scene.authoredVirtualBones.isEmpty()) return emptyList<String>() to emptySet()
+		val extPuppet = SceneStateMapper.decodeRigExtensions(scene.authoredVirtualBones)?.first
+			?: return emptyList<String>() to emptySet()
+		val extParts = extPuppet.parts.filter { it.id.raw in partIds }
+		val extDeformers = extPuppet.deformers.filter { it.id.raw in deformerIds }
+		val extDrawables = extPuppet.drawables.filter { it.id.raw in meshIds }
+		val extSlices = extPuppet.surfaceSlices.filter { it.meshId.raw in meshIds }
+		val referencedParamIds = LinkedHashSet<String>()
+		fun recordBlendParams(bindings: List<BlendShapeBinding<*>>) {
+			for (b in bindings) referencedParamIds += b.parameterId.raw
+		}
+		fun recordGridParams(grid: KeyformGrid<*>?) {
+			if (grid != null) for (axis in grid.axes) referencedParamIds += axis.parameterId.raw
+		}
+		fun recordChannelParams(channels: ChannelGrids) {
+			for (g in channels.gridsByChannel.values) recordGridParams(g)
+		}
+		for (p in extParts) recordBlendParams(p.blendShapes)
+		for (d in extDeformers) when (d) {
+			is Deformer.Warp -> recordBlendParams(d.blendShapes)
+			is Deformer.Rotation -> recordBlendParams(d.blendShapes)
+		}
+		for (m in extDrawables) {
+			recordBlendParams(m.blendShapes)
+			for (inf in m.influences) {
+				recordGridParams(inf.localOffsets)
+				recordBlendParams(inf.localShapes)
+				for (ch in inf.intensityChannels) recordGridParams(ch)
+				for (mod in inf.intensityModulators) {
+					recordGridParams(mod.track)
+					recordBlendParams(mod.shapes)
+				}
+			}
+		}
+		for (s in extSlices) {
+			recordChannelParams(s.channelGrids)
+			recordBlendParams(s.blendShapes)
+		}
+		val extParams = extPuppet.parameters.filter { it.id.raw in paramIds || it.id.raw in referencedParamIds }
+		if (extParts.isEmpty() && extDeformers.isEmpty() && extDrawables.isEmpty() &&
+			extSlices.isEmpty() && extParams.none { it.keys != null }
+		) {
+			return emptyList<String>() to referencedParamIds
+		}
+		val minimal = PuppetModel(
+			parameters = extParams,
+			parts = extParts,
+			deformers = extDeformers,
+			drawables = extDrawables,
+			rootChildren = emptyList(),
+			rootPartId = null,
+			surfaceSlices = extSlices,
+			canvasWidth = extPuppet.canvasWidth,
+			canvasHeight = extPuppet.canvasHeight,
+			worldOriginX = extPuppet.worldOriginX,
+			worldOriginY = extPuppet.worldOriginY,
+			pixelsPerUnit = extPuppet.pixelsPerUnit,
+		)
+		return SceneStateMapper.encodeRigExtensions(minimal, emptyList()) to referencedParamIds
+	}
+
+	private fun mergeRigExtensionsOnPaste(
+		targetScene: SceneState,
+		snapshotExtensions: List<String>,
+		partIdMap: Map<String, String>,
+		deformerIdMap: Map<String, String>,
+		meshIdMap: Map<String, String>,
+		paramIdMap: Map<String, String>,
+		existingDeformerIds: Set<String>,
+		existingPartIds: Set<String>,
+		targetPartId: String?,
+		takenMeshIds: Set<String>,
+		allocId: (List<String>, String, MutableSet<String>) -> String,
+	): Pair<List<String>, Set<String>> {
+		if (snapshotExtensions.isEmpty()) return targetScene.authoredVirtualBones to emptySet()
+		val srcExt = SceneStateMapper.decodeRigExtensions(snapshotExtensions)?.first
+			?: return targetScene.authoredVirtualBones to emptySet()
+		val targetPair = SceneStateMapper.decodeRigExtensions(targetScene.authoredVirtualBones)
+		val targetExt = targetPair?.first
+		val targetVirtualBones = targetPair?.second.orEmpty()
+		val referencedParamIds = LinkedHashSet<String>()
+
+		fun remapParamId(pid: ParameterId): ParameterId {
+			val mapped = paramIdMap[pid.raw] ?: pid.raw
+			referencedParamIds += mapped
+			return ParameterId(mapped)
+		}
+		fun <T : Any> remapBlends(list: List<BlendShapeBinding<T>>): List<BlendShapeBinding<T>> =
+			list.map { it.copy(parameterId = remapParamId(it.parameterId)) }
+		fun <TForm> remapGrid(grid: KeyformGrid<TForm>?): KeyformGrid<TForm>? = grid?.let { g ->
+			KeyformGrid(g.axes.map { KeyformAxis(remapParamId(it.parameterId), it.keys) }, g.cells)
+		}
+		fun remapChannels(channels: ChannelGrids): ChannelGrids =
+			if (channels.isEmpty) channels
+			else ChannelGrids(channels.gridsByChannel.mapValues { (_, g) -> requireNotNull(remapGrid(g)) })
+		fun remapInfluence(inf: DeformInfluence): DeformInfluence {
+			val nextSource = when (val s = inf.source) {
+				is InfluenceSource.Bone -> s
+				is InfluenceSource.DeformerChain -> InfluenceSource.DeformerChain(
+					s.deformerId?.raw?.let { old ->
+						deformerIdMap[old] ?: old.takeIf { it in existingDeformerIds }
+					}?.let(::DeformerId),
+				)
+			}
+			return inf.copy(
+				source = nextSource,
+				intensityChannels = inf.intensityChannels.mapNotNull(::remapGrid),
+				intensityModulators = inf.intensityModulators.map { mod ->
+					mod.copy(track = remapGrid(mod.track), shapes = remapBlends(mod.shapes))
+				},
+				localOffsets = remapGrid(inf.localOffsets),
+				localShapes = remapBlends(inf.localShapes),
+			)
+		}
+
+		val remappedParts = srcExt.parts.mapNotNull { part ->
+			val newId = partIdMap[part.id.raw] ?: return@mapNotNull null
+			part.copy(id = PartId(newId), blendShapes = remapBlends(part.blendShapes))
+		}
+		val remappedDeformers = srcExt.deformers.mapNotNull { def ->
+			val newId = deformerIdMap[def.id.raw] ?: return@mapNotNull null
+			val nextParent = def.parent?.raw?.let { deformerIdMap[it] ?: it.takeIf { id -> id in existingDeformerIds } }?.let(::DeformerId)
+			val nextPart = def.partId?.raw?.let { partIdMap[it] ?: targetPartId ?: it.takeIf { id -> id in existingPartIds } }?.let(::PartId)
+			when (def) {
+				is Deformer.Warp -> def.copy(
+					id = DeformerId(newId),
+					parent = nextParent,
+					partId = nextPart,
+					blendShapes = remapBlends(def.blendShapes),
+				)
+				is Deformer.Rotation -> def.copy(
+					id = DeformerId(newId),
+					parent = nextParent,
+					partId = nextPart,
+					blendShapes = remapBlends(def.blendShapes),
+				)
+			}
+		}
+		val remappedDrawables = srcExt.drawables.mapNotNull { d ->
+			val newId = meshIdMap[d.id.raw] ?: return@mapNotNull null
+			val nextParent = d.parentDeformerId?.raw?.let { deformerIdMap[it] ?: it.takeIf { id -> id in existingDeformerIds } }?.let(::DeformerId)
+			val nextTex = d.textureSourceId?.raw?.let { meshIdMap[it] ?: it.takeIf { id -> targetScene.mesh(id) != null } }?.let(::DrawableId)
+			d.copy(
+				id = DrawableId(newId),
+				parentDeformerId = nextParent,
+				blendShapes = remapBlends(d.blendShapes),
+				influences = d.influences.map(::remapInfluence),
+				textureSourceId = nextTex,
+			)
+		}
+		val takenSliceIds = HashSet<String>(takenMeshIds).apply {
+			targetExt?.surfaceSlices?.mapTo(this) { it.id.raw }
+		}
+		val remappedSlices = srcExt.surfaceSlices.mapNotNull { s ->
+			val hostMeshId = meshIdMap[s.meshId.raw] ?: return@mapNotNull null
+			val newSliceId = allocId(listOf("slice", "mesh"), s.id.raw, takenSliceIds)
+			val nextPart = s.partId?.raw?.let { partIdMap[it] ?: targetPartId ?: it.takeIf { id -> id in existingPartIds } }?.let(::PartId)
+			val nextMasks = s.maskedBy.mapNotNull { m ->
+				(meshIdMap[m.raw] ?: m.raw.takeIf { targetScene.mesh(it) != null })?.let(::DrawableId)
+			}
+			val nextTex = s.textureSourceId?.raw?.let { meshIdMap[it] ?: it.takeIf { id -> targetScene.mesh(id) != null } }?.let(::DrawableId)
+			SurfaceSlice(
+				id = DrawableId(newSliceId),
+				name = s.name,
+				meshId = DrawableId(hostMeshId),
+				indices = s.indices.copyOf(),
+				uvs = s.uvs?.copyOf(),
+				partId = nextPart,
+				blendMode = s.blendMode,
+				alphaBlendMode = s.alphaBlendMode,
+				maskedBy = nextMasks,
+				invertMask = s.invertMask,
+				channelGrids = remapChannels(s.channelGrids),
+				drawOrder = s.drawOrder,
+				opacity = s.opacity,
+				multiplyColor = s.multiplyColor,
+				screenColor = s.screenColor,
+				culling = s.culling,
+				isVisible = s.isVisible,
+				isSelectable = s.isSelectable,
+				textureSourceId = nextTex,
+				texturePage = s.texturePage,
+				atlasTileId = s.atlasTileId,
+				blendShapes = remapBlends(s.blendShapes),
+				userData = s.userData,
+			)
+		}
+		val remappedParams = srcExt.parameters.mapNotNull { p ->
+			val newId = paramIdMap[p.id.raw] ?: p.id.raw
+			if (p.keys == null && newId !in referencedParamIds) null
+			else p.copy(id = ParameterId(newId))
+		}
+
+		if (remappedParts.isEmpty() && remappedDeformers.isEmpty() && remappedDrawables.isEmpty() &&
+			remappedSlices.isEmpty() && remappedParams.none { it.keys != null }
+		) {
+			return targetScene.authoredVirtualBones to referencedParamIds
+		}
+
+		val existingParamsById = LinkedHashMap<ParameterId, io.github.psd2live.rig.model.Parameter>()
+		targetExt?.parameters?.forEach { existingParamsById[it.id] = it }
+		for (p in remappedParams) {
+			val prev = existingParamsById[p.id]
+			if (prev == null || (prev.keys == null && p.keys != null)) {
+				existingParamsById[p.id] = p
+			}
+		}
+		val mergedParts = LinkedHashMap<PartId, io.github.psd2live.rig.model.Part>().apply {
+			targetExt?.parts?.forEach { put(it.id, it) }
+			remappedParts.forEach { put(it.id, it) }
+		}.values.toList()
+		val mergedDeformers = LinkedHashMap<DeformerId, Deformer>().apply {
+			targetExt?.deformers?.forEach { put(it.id, it) }
+			remappedDeformers.forEach { put(it.id, it) }
+		}.values.toList()
+		val mergedDrawables = LinkedHashMap<DrawableId, io.github.psd2live.rig.model.Drawable>().apply {
+			targetExt?.drawables?.forEach { put(it.id, it) }
+			remappedDrawables.forEach { put(it.id, it) }
+		}.values.toList()
+		val mergedSlices = LinkedHashMap<DrawableId, SurfaceSlice>().apply {
+			targetExt?.surfaceSlices?.forEach { put(it.id, it) }
+			remappedSlices.forEach { put(it.id, it) }
+		}.values.toList()
+
+		val mergedPuppet = PuppetModel(
+			parameters = existingParamsById.values.toList(),
+			parts = mergedParts,
+			deformers = mergedDeformers,
+			drawables = mergedDrawables,
+			rootChildren = emptyList(),
+			rootPartId = null,
+			bones = targetExt?.bones.orEmpty(),
+			surfaceSlices = mergedSlices,
+			canvasWidth = targetExt?.canvasWidth ?: targetScene.canvasWidth.toFloat(),
+			canvasHeight = targetExt?.canvasHeight ?: targetScene.canvasHeight.toFloat(),
+			worldOriginX = targetExt?.worldOriginX ?: (targetScene.worldOriginX ?: (targetScene.canvasWidth * 0.5f)),
+			worldOriginY = targetExt?.worldOriginY ?: (targetScene.worldOriginY ?: (-targetScene.canvasHeight * 0.5f)),
+			pixelsPerUnit = targetExt?.pixelsPerUnit ?: targetScene.pixelsPerUnit,
+			rendersFromSourceLayers = targetExt?.rendersFromSourceLayers ?: false,
+			landmarks = targetExt?.landmarks,
+		)
+		return SceneStateMapper.encodeRigExtensions(mergedPuppet, targetVirtualBones) to referencedParamIds
 	}
 }

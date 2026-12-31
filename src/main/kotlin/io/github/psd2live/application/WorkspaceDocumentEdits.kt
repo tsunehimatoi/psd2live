@@ -261,7 +261,7 @@ internal object WorkspaceDocumentEdits {
             // A generator's own parameter goes with the generator; once the user has taken it in, it is theirs to delete.
             if (id in GeneratedParameterAdoption.generated(model.rig.puppet, model.authored.rig.puppet))
                 throw io.github.psd2live.core.RigRefusal(io.github.psd2live.core.RigRefusal.Code.OWNED_BY_GENERATOR, "$id belongs to a swing or simulation; remove that instead", "parameter:$id")
-            if (isDirectSceneDocument(document)) {
+            if (isDirectSceneDocument(document) && document.scene.parameter(id) != null) {
                 val res = io.github.psd2live.application.scene.SceneDeleteMutation.delete(
                     document,
                     document.scene,
@@ -388,14 +388,20 @@ internal object WorkspaceDocumentEdits {
                                 if (modeStr == "delete_subtree") io.github.psd2live.application.scene.PartDeleteMode.DELETE_SUBTREE
                                 else io.github.psd2live.application.scene.PartDeleteMode.UNGROUP_KEEP_CHILDREN,
                             )
-                            "parameter" -> io.github.psd2live.application.scene.SceneDeleteTarget.Parameter(id)
+                            "parameter" -> if (curScene.parameter(id) != null) {
+                                io.github.psd2live.application.scene.SceneDeleteTarget.Parameter(id)
+                            } else null
                             else -> null
                         }
                         if (target != null) {
                             val deleted = io.github.psd2live.application.scene.SceneDeleteMutation.delete(curDoc, curScene, listOf(target))
-                            curDoc = if (kind == "warp" || kind == "rotation") {
-                                deleted.document.copy(rigEdits = SwingAuthoring.withoutTargets(deleted.document.rigEdits, setOf(id)))
-                            } else deleted.document
+                            curDoc = when (kind) {
+                                "warp", "rotation" -> deleted.document.copy(rigEdits = SwingAuthoring.withoutTargets(deleted.document.rigEdits, setOf(id)))
+                                "parameter" -> deleted.document
+                                    .withMotionClips { MotionClips.withoutParameter(it, id) }
+                                    .let { it.copy(rigEdits = ModelSidecars.withoutParameter(it.rigEdits, id)) }
+                                else -> deleted.document
+                            }
                             curScene = deleted.scene
                             continue
                         }

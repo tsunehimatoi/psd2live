@@ -1,7 +1,9 @@
 package io.github.psd2live.rig.edit
 
 import io.github.psd2live.document.ParameterKind
+import io.github.psd2live.document.scene.SceneBezierControls
 import io.github.psd2live.rig.model.*
+import kotlin.math.abs
 
 fun PuppetModel.freshParameterId(): ParameterId {
 	val existing = parameters.map { parameter -> parameter.id }.toSet()
@@ -108,8 +110,13 @@ private fun PuppetModel.withoutParameter(id: ParameterId): PuppetModel {
 			val scrubbed = deformer.channelGrids.withAxisCollapsedLifting(id, keepValue)
 			when (deformer) {
 				is Deformer.Warp -> {
+					val sliceValue = deformer.geometryGrid?.collapseSliceValue(id, keepValue) ?: keepValue
 					val collapsed = deformer.geometryGrid?.withAxisCollapsedRetainingConstant(id, keepValue, WarpLatticeInterpolator)
-					if (collapsed === deformer.geometryGrid && scrubbed.channelGrids === deformer.channelGrids) {
+					val remappedBezier = remapBezierControlsOnAxisCollapse(deformer.bezierControlsByKey, id.raw, sliceValue)
+					if (collapsed === deformer.geometryGrid &&
+						scrubbed.channelGrids === deformer.channelGrids &&
+						remappedBezier === deformer.bezierControlsByKey
+					) {
 						deformer
 					} else {
 						deformer.copy(
@@ -118,6 +125,7 @@ private fun PuppetModel.withoutParameter(id: ParameterId): PuppetModel {
 							opacity = scrubbed.lifted.scalarOr(FormChannel.OPACITY, deformer.opacity),
 							multiplyColor = scrubbed.lifted.colorOr(FormChannel.MULTIPLY_COLOR, deformer.multiplyColor),
 							screenColor = scrubbed.lifted.colorOr(FormChannel.SCREEN_COLOR, deformer.screenColor),
+							bezierControlsByKey = remappedBezier,
 						)
 					}
 				}
@@ -601,6 +609,100 @@ private fun childrenOf(nodes: List<ParameterNode>, parentId: ParameterGroupId?):
 		return nodes
 	}
 	return findGroup(nodes, parentId)?.children.orEmpty()
+}
+
+internal fun canonicalBezierCoordinateKey(coordinate: Map<String, Float>): String =
+	coordinate.toSortedMap().entries.joinToString(",") { (k, v) -> "$k=${if (v == 0f) 0f else v}" }
+
+internal fun parseBezierCoordinateKey(rawKey: String): Map<String, Float>? {
+	if (rawKey.isEmpty()) return emptyMap()
+	val out = LinkedHashMap<String, Float>()
+	for (part in rawKey.split(',')) {
+		val idx = part.indexOf('=')
+		if (idx <= 0) return null
+		val key = part.substring(0, idx)
+		val value = part.substring(idx + 1).toFloatOrNull() ?: return null
+		out[key] = if (value == 0f) 0f else value
+	}
+	return out
+}
+
+internal fun <TForm> KeyformGrid<TForm>.collapseSliceValue(parameterId: ParameterId, keepKeyValue: Float): Float {
+	val axisIndex = axisIndexOf(parameterId)
+	if (axisIndex < 0) return keepKeyValue
+	val keys = axes[axisIndex].keys
+	if (keys.isEmpty()) return keepKeyValue
+	val exactOrClamped =
+		!isDense ||
+			keys.size < 2 ||
+			!keepKeyValue.isFinite() ||
+			keyIndexAt(parameterId, keepKeyValue) >= 0 ||
+			keepKeyValue <= keys.first() + EPS_KEY ||
+			keepKeyValue >= keys.last() - EPS_KEY
+	if (!exactOrClamped) return keepKeyValue
+	var bestIndex = 0
+	var bestDist = abs(keys[0] - keepKeyValue)
+	for (i in 1 until keys.size) {
+		val dist = abs(keys[i] - keepKeyValue)
+		if (dist < bestDist) {
+			bestDist = dist
+			bestIndex = i
+		}
+	}
+	return keys[bestIndex]
+}
+
+internal fun remapBezierControlsOnAxisCollapse(
+	controlsByKey: Map<String, SceneBezierControls>,
+	parameterId: String,
+	keepValue: Float,
+): Map<String, SceneBezierControls> {
+	if (controlsByKey.isEmpty()) return controlsByKey
+	var touched = false
+	val untouched = LinkedHashMap<String, SceneBezierControls>(controlsByKey.size)
+	val remappedFromParam = LinkedHashMap<String, SceneBezierControls>()
+	for ((rawKey, ctrl) in controlsByKey) {
+		val parsed = parseBezierCoordinateKey(rawKey)
+		if (parsed == null) {
+			untouched[rawKey] = ctrl
+			continue
+		}
+		val paramVal = parsed[parameterId]
+		if (paramVal == null) {
+			val normKey = canonicalBezierCoordinateKey(parsed)
+			if (normKey != rawKey) touched = true
+			untouched[normKey] = ctrl
+		} else {
+			touched = true
+			if (abs(paramVal - keepValue) < EPS_KEY) {
+				val stripped = canonicalBezierCoordinateKey(parsed - parameterId)
+				remappedFromParam[stripped] = ctrl
+			}
+		}
+	}
+	if (!touched) return controlsByKey
+	untouched.putAll(remappedFromParam)
+	return untouched
+}
+
+internal fun pruneBezierControlsForRemovedKey(
+	controlsByKey: Map<String, SceneBezierControls>,
+	parameterId: String,
+	removedKeyValue: Float,
+): Map<String, SceneBezierControls> {
+	if (controlsByKey.isEmpty()) return controlsByKey
+	var removedAny = false
+	val kept = LinkedHashMap<String, SceneBezierControls>(controlsByKey.size)
+	for ((rawKey, ctrl) in controlsByKey) {
+		val parsed = parseBezierCoordinateKey(rawKey)
+		val paramVal = parsed?.get(parameterId)
+		if (paramVal != null && abs(paramVal - removedKeyValue) < EPS_KEY) {
+			removedAny = true
+		} else {
+			kept[rawKey] = ctrl
+		}
+	}
+	return if (removedAny) kept else controlsByKey
 }
 
 internal fun flattenParamIds(nodes: List<ParameterNode>): List<ParameterId> {

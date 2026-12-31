@@ -8,8 +8,10 @@ import io.github.psd2live.project.PinPoint
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.OrgChild
 import io.github.psd2live.rig.model.ParameterNode
 import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.partByDrawable
 
 /**
  * Object-level edits Cubism keeps in its Edit menu: unified clipboard paste ([io.github.psd2live.core.clipboard.UnifiedClipboardEngine]), duplicate one mesh's
@@ -59,10 +61,10 @@ internal object WorkspaceObjectEdits {
 
 	private fun plan(operation: String, model: RigPreviewModel, request: JsonObject): Pair<JsonObject, JsonObject> = when (operation) {
 		PASTE -> {
-			val ids = planUnifiedPasteIds(model, request)
+			val (ids, paths) = planUnifiedPaste(model, request)
 			JsonObject(request + ("ids" to JsonObject(ids.mapValues { JsonPrimitive(it.value) }))) to buildJsonObject {
 				put("ids", JsonObject(ids.mapValues { JsonPrimitive(it.value) }))
-				putJsonObject("paths") {}
+				put("paths", JsonObject(paths.mapValues { JsonPrimitive(it.value) }))
 			}
 		}
 		RENAME -> {
@@ -117,7 +119,6 @@ internal object WorkspaceObjectEdits {
 		else io.github.psd2live.core.scene.SceneStateMapper.fromRig(model.authored.rig, baseDoc.source, baseDoc.assets, model.atlas)
 		val selections = parsePasteSelections(sources, scene, baseDoc)
 		require(selections.isNotEmpty()) { "None of the requested paste sources exist in the model" }
-		val explicitLayers = sources.filter { it.startsWith("layer:") }.mapTo(HashSet()) { it.removePrefix("layer:") }
 		val targetDeformer = request["parent"]?.jsonPrimitive?.contentOrNull?.takeUnless { it == "root" }?.substringAfter(':')
 		val targetPart = request["part"]?.jsonPrimitive?.contentOrNull?.takeUnless { it == "root" }?.substringAfter(':')
 		val pinnedIds = request["ids"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty()
@@ -132,76 +133,129 @@ internal object WorkspaceObjectEdits {
 			targetPartId = targetPart,
 			pinnedIds = pinnedIds,
 		)
-		// For same-document ArtMesh pastes via object_paste, share the original source layerId directly
-		// instead of synthesizing a separate `<layer>_copy` canvas layer.
-		val sourceLayerByPastedMesh = LinkedHashMap<String, String>()
-		val syntheticLayerIds = HashSet<String>()
-		for ((oldMeshId, newMeshId) in pasted.pastedMeshIds) {
-			val origLayerId = scene.mesh(oldMeshId)?.layerId ?: continue
-			if (origLayerId in explicitLayers) continue
-			val copiedLayerId = pasted.scene.mesh(newMeshId)?.layerId
-			if (copiedLayerId != null && copiedLayerId != origLayerId) {
-				syntheticLayerIds += copiedLayerId
-			}
-			sourceLayerByPastedMesh[newMeshId] = origLayerId
-		}
-		if (sourceLayerByPastedMesh.isEmpty()) {
-			return pasted.document.withScene(pasted.scene)
-		}
-		val adjustedScene = pasted.scene.copy(
-			meshes = pasted.scene.meshes.map { m ->
-				sourceLayerByPastedMesh[m.id]?.let { orig -> m.copy(layerId = orig) } ?: m
-			},
-			layers = if (syntheticLayerIds.isEmpty()) pasted.scene.layers
-			else pasted.scene.layers.filterNot { it.id.raw in syntheticLayerIds },
-		)
-		val adjustedDoc = if (syntheticLayerIds.isEmpty()) {
-			pasted.document
-		} else {
-			val backed = pasted.document.source as? io.github.psd2live.document.asset.AssetBackedSourceArt
-			val trimmedSource = if (backed != null) {
-				io.github.psd2live.document.asset.AssetBackedSourceArt(
-					widthPx = backed.widthPx,
-					heightPx = backed.heightPx,
-					assets = backed.assets,
-					records = backed.records.filterNot { it.id.raw in syntheticLayerIds },
-					groups = backed.groups,
-				)
-			} else {
-				io.github.psd2live.document.WorkspaceSourceArt(
-					pasted.document.source.widthPx,
-					pasted.document.source.heightPx,
-					pasted.document.source.layers.filterNot { it.id.raw in syntheticLayerIds },
-					pasted.document.source.groups,
-				)
-			}
-			pasted.document.copy(
-				source = trimmedSource,
-				layerVisibility = pasted.document.layerVisibility - syntheticLayerIds,
-				layerOverrides = pasted.document.layerOverrides - syntheticLayerIds,
-			)
-		}
-		return adjustedDoc.withScene(adjustedScene)
+		return pasted.document.withScene(pasted.scene)
 	}
 
-	private fun planUnifiedPasteIds(model: RigPreviewModel, request: JsonObject): Map<String, String> {
+	private fun planUnifiedPaste(model: RigPreviewModel, request: JsonObject): Pair<Map<String, String>, Map<String, String>> {
 		val sources = request.getValue("sources").jsonArray.map { it.jsonPrimitive.content }
 		val puppet = model.authored.rig.puppet
-		val taken = HashSet<String>().apply {
-			puppet.drawables.mapTo(this) { it.id.raw }
-			puppet.deformers.mapTo(this) { it.id.raw }
-			puppet.parts.mapTo(this) { it.id.raw }
-			puppet.parameters.mapTo(this) { it.id.raw }
-		}
 		val explicit = request["ids"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty()
-		val result = LinkedHashMap<String, String>()
-		for (src in sources) {
-			val id = src.substringAfter(':', src)
-			val nextId = explicit[src] ?: io.github.psd2live.core.StableIds.fresh("${id}_copy") { it in taken }
-			taken += nextId
-			result[src] = nextId
+
+		val partById = puppet.parts.associateBy { it.id.raw }
+		val deformersByParent = puppet.deformers.groupBy { it.parent?.raw }
+		fun partSubtree(rootId: String): Set<String> {
+			if (rootId !in partById) return emptySet()
+			val out = LinkedHashSet<String>()
+			fun visit(id: String) {
+				if (!out.add(id)) return
+				val p = partById[id] ?: return
+				for (child in p.children) {
+					if (child is OrgChild.Part) visit(child.id.raw)
+				}
+			}
+			visit(rootId)
+			return out
 		}
-		return result
+		fun deformerSubtree(rootId: String): Set<String> {
+			if (puppet.deformers.none { it.id.raw == rootId }) return emptySet()
+			val out = LinkedHashSet<String>()
+			fun visit(id: String) {
+				if (!out.add(id)) return
+				deformersByParent[id]?.forEach { visit(it.id.raw) }
+			}
+			visit(rootId)
+			return out
+		}
+
+		val partIds = LinkedHashSet<String>()
+		val deformerIds = LinkedHashSet<String>()
+		val meshIds = LinkedHashSet<String>()
+		val paramIds = LinkedHashSet<String>()
+		val otherSources = ArrayList<String>()
+
+		for (src in sources) {
+			val kind = src.substringBefore(':', "")
+			val id = src.substringAfter(':', src)
+			when (kind) {
+				"part" -> partIds += partSubtree(id)
+				"warp", "rotation", "deformer" -> deformerIds += deformerSubtree(id)
+				"mesh" -> if (puppet.drawables.any { it.id.raw == id }) meshIds += id
+				"parameter" -> if (puppet.parameters.any { it.id.raw == id }) paramIds += id
+				else -> otherSources += src
+			}
+		}
+
+		// Transitive closure matching UnifiedClipboardEngine.extract:
+		// Parts pull in their deformers & meshes; Deformers pull in descendant deformers & child meshes.
+		for (d in puppet.deformers) {
+			if (d.partId?.raw in partIds) deformerIds += deformerSubtree(d.id.raw)
+		}
+		val partOwnerByDrawable = puppet.partByDrawable()
+		for (m in puppet.drawables) {
+			if (partOwnerByDrawable[m.id]?.raw in partIds || m.parentDeformerId?.raw in deformerIds) {
+				meshIds += m.id.raw
+			}
+		}
+
+		val takenPartIds = puppet.parts.mapTo(HashSet()) { it.id.raw }
+		val takenDeformerIds = puppet.deformers.mapTo(HashSet()) { it.id.raw }
+		val takenMeshIds = puppet.drawables.mapTo(HashSet()) { it.id.raw }
+		val takenParamIds = puppet.parameters.mapTo(HashSet()) { it.id.raw }
+		val takenPathIds = puppet.deformPaths.mapTo(HashSet()) { it.id }
+
+		fun alloc(keys: List<String>, oldId: String, taken: MutableSet<String>): String {
+			val pinned = keys.firstNotNullOfOrNull { explicit[it] } ?: explicit[oldId]
+			val chosen = if (pinned != null && pinned.isNotBlank() && pinned !in taken) {
+				pinned
+			} else {
+				io.github.psd2live.core.StableIds.fresh("${oldId}_copy") { it in taken }
+			}
+			taken += chosen
+			return chosen
+		}
+
+		val ids = LinkedHashMap<String, String>()
+		for (p in puppet.parts) {
+			if (p.id.raw in partIds) {
+				val handle = "part:${p.id.raw}"
+				ids[handle] = alloc(listOf(handle), p.id.raw, takenPartIds)
+			}
+		}
+		for (d in puppet.deformers) {
+			if (d.id.raw in deformerIds) {
+				val kind = if (d is Deformer.Warp) "warp" else "rotation"
+				val handle = "$kind:${d.id.raw}"
+				ids[handle] = alloc(listOf(handle, "deformer:${d.id.raw}"), d.id.raw, takenDeformerIds)
+			}
+		}
+		for (m in puppet.drawables) {
+			if (m.id.raw in meshIds) {
+				val handle = "mesh:${m.id.raw}"
+				ids[handle] = alloc(listOf(handle), m.id.raw, takenMeshIds)
+			}
+		}
+		for (p in puppet.parameters) {
+			if (p.id.raw in paramIds) {
+				val handle = "parameter:${p.id.raw}"
+				ids[handle] = alloc(listOf(handle), p.id.raw, takenParamIds)
+			}
+		}
+		val takenOther = HashSet<String>().apply {
+			addAll(takenPartIds); addAll(takenDeformerIds); addAll(takenMeshIds); addAll(takenParamIds)
+		}
+		for (src in otherSources) {
+			val id = src.substringAfter(':', src)
+			ids[src] = alloc(listOf(src), id, takenOther)
+		}
+
+		val paths = LinkedHashMap<String, String>()
+		for (path in puppet.deformPaths) {
+			if (path.drawableId.raw in meshIds) {
+				val handle = "path:${path.id}"
+				paths[handle] = alloc(listOf(handle), path.id, takenPathIds)
+			}
+		}
+		return ids to paths
 	}
 
 	// --- Find and replace ---------------------------------------------------------------------------------------------
