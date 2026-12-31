@@ -34,7 +34,17 @@ internal class PageBitmaskGrid(val cols: Int, val rows: Int) {
 
 	fun collides(mask: IslandMask, cx: Int, cy: Int): Boolean {
 		if (cx < 0 || cy < 0 || cx + mask.maskCellsW > cols || cy + mask.maskCellsH > rows) return true
+		return blockedShifts(mask, cx, cy) > 0
+	}
 
+	/**
+	 * How many positions from `(cx, cy)` rightward are certain to collide, or `0` when [mask] fits there. [mask] must lie
+	 * inside the page at `(cx, cy)`.
+	 *
+	 * An occupied page cell under the last of `n` consecutive cells of a mask row stays covered while the mask moves right
+	 * by up to `n - 1`, so none of those positions needs a check of its own.
+	 */
+	private fun blockedShifts(mask: IslandMask, cx: Int, cy: Int): Int {
 		// L1 coarseAny fast-accept: if every overlapping 8x8 superblock is completely empty, zero collision!
 		val bx0 = cx ushr 3
 		val bx1 = (cx + mask.maskCellsW - 1) ushr 3
@@ -57,7 +67,7 @@ internal class PageBitmaskGrid(val cols: Int, val rows: Int) {
 				bx += spanBits
 			}
 		}
-		if (!anyOccupiedBlock) return false
+		if (!anyOccupiedBlock) return 0
 
 		// L2 fine word-shifted bitmask intersection (64 cells tested per CPU instruction).
 		val wordShift = cx ushr 6
@@ -69,21 +79,18 @@ internal class PageBitmaskGrid(val cols: Int, val rows: Int) {
 		for (my in mask.checkOrder) {
 			val pRowOff = (cy + my) * wordsPerRow + wordShift
 			val mRowOff = my * mwpr
-			if (bitShift == 0) {
-				for (w in 0 until mwpr) {
-					if ((mWords[mRowOff + w] and fine[pRowOff + w]) != 0L) return true
-				}
-			} else {
-				for (w in 0 until mwpr) {
-					val mw = mWords[mRowOff + w]
-					if (mw == 0L) continue
-					val lo = fine[pRowOff + w] ushr bitShift
-					val hi = if (wordShift + w + 1 < wordsPerRow) fine[pRowOff + w + 1] shl invShift else 0L
-					if ((mw and (lo or hi)) != 0L) return true
-				}
+			for (w in 0 until mwpr) {
+				val mw = mWords[mRowOff + w]
+				if (mw == 0L) continue
+				var page = fine[pRowOff + w] ushr bitShift
+				if (bitShift != 0 && wordShift + w + 1 < wordsPerRow) page = page or (fine[pRowOff + w + 1] shl invShift)
+				val hit = mw and page
+				if (hit == 0L) continue
+				// Length of the run of set mask cells ending at the rightmost collision in this word.
+				return java.lang.Long.numberOfLeadingZeros((mw shl java.lang.Long.numberOfLeadingZeros(hit)).inv())
 			}
 		}
-		return false
+		return 0
 	}
 
 	/**
@@ -268,7 +275,7 @@ internal class PageBitmaskGrid(val cols: Int, val rows: Int) {
 
 	/**
 	 * Finds the top-leftmost free `(cx, cy)` for [mask] (packed as `(cx shl 16) or cy`), or null if none fits.
-	 * Uses `rowFirstFree`, `coarseFull` 8-cell superblock skipping, and L2 word-level free-gap skipping.
+	 * Uses `rowFirstFree`, `coarseFull` 8-cell superblock skipping, L2 word-level free-gap skipping, and [blockedShifts].
 	 */
 	fun findFirstFree(mask: IslandMask): Int? =
 		findFirstFreeInRegion(mask, 0, cols - mask.maskCellsW, 0, rows - mask.maskCellsH)
@@ -307,10 +314,11 @@ internal class PageBitmaskGrid(val cols: Int, val rows: Int) {
 					cx += max(1, skip)
 					continue
 				}
-				if (!collides(mask, cx, cy)) {
+				val blocked = blockedShifts(mask, cx, cy)
+				if (blocked == 0) {
 					return (cx shl 16) or cy
 				}
-				cx++
+				cx += blocked
 			}
 			cy++
 		}
