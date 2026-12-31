@@ -18,6 +18,12 @@ fn mock_core_library() -> PathBuf {
     static LIB_PATH: OnceLock<PathBuf> = OnceLock::new();
     LIB_PATH
         .get_or_init(|| {
+            if let Ok(prebuilt) = std::env::var("P2L_TEST_MOCK_CUBISM_CORE") {
+                let p = PathBuf::from(prebuilt);
+                if p.is_file() {
+                    return p;
+                }
+            }
             let dir = std::env::temp_dir().join(format!("p2l_mock_cubism_core_{}", std::process::id()));
             let _ = fs::create_dir_all(&dir);
             let src = dir.join("mock_core.rs");

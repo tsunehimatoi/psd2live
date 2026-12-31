@@ -1945,10 +1945,10 @@ fn windows_opengl_wgl_conformance() {
 }
 
 // =============================================================================
-// 5. Linux Headless EGL Surfaceless (Desktop GL 3.3+ Core + GLES 3.0+) & GLX
+// 5. Linux / Android Headless EGL (Desktop GL 3.3+ Core + GLES 3.0+)
 // =============================================================================
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn linux_opengl_egl_and_glx_conformance() {
     let _turn = driver_turn::DriverTurn::take();
@@ -1970,6 +1970,12 @@ fn linux_opengl_egl_and_glx_conformance() {
     const EGL_RENDERABLE_TYPE: i32 = 0x3040;
     const EGL_OPENGL_BIT: i32 = 0x0008;
     const EGL_OPENGL_ES3_BIT: i32 = 0x0040;
+    const EGL_WIDTH: i32 = 0x3057;
+    const EGL_HEIGHT: i32 = 0x3056;
+    const EGL_RED_SIZE: i32 = 0x3024;
+    const EGL_GREEN_SIZE: i32 = 0x3023;
+    const EGL_BLUE_SIZE: i32 = 0x3022;
+    const EGL_ALPHA_SIZE: i32 = 0x3021;
     const EGL_NONE: i32 = 0x3038;
     const EGL_OPENGL_API: u32 = 0x30A2;
     const EGL_OPENGL_ES_API: u32 = 0x30A0;
@@ -1981,7 +1987,18 @@ fn linux_opengl_egl_and_glx_conformance() {
     unsafe {
         let mut tested = 0usize;
 
-        let egl_lib = dlopen(c"libEGL.so.1".as_ptr(), 2);
+        #[cfg(all(target_os = "android", target_pointer_width = "32"))]
+        const RTLD_NOW: i32 = 0;
+        #[cfg(not(all(target_os = "android", target_pointer_width = "32")))]
+        const RTLD_NOW: i32 = 2;
+
+        let mut egl_lib: *mut c_void = ptr::null_mut();
+        for name in [c"libEGL.so.1", c"libEGL.so"] {
+            egl_lib = dlopen(name.as_ptr(), RTLD_NOW);
+            if !egl_lib.is_null() {
+                break;
+            }
+        }
         if !egl_lib.is_null() {
             let get_display: unsafe extern "C" fn(*mut c_void) -> EGLDisplay =
                 std::mem::transmute(dlsym(egl_lib, c"eglGetDisplay".as_ptr()));
@@ -1998,16 +2015,23 @@ fn linux_opengl_egl_and_glx_conformance() {
                 std::mem::transmute(dlsym(egl_lib, c"eglCreateContext".as_ptr()));
             let destroy_context: unsafe extern "C" fn(EGLDisplay, EGLContext) -> u32 =
                 std::mem::transmute(dlsym(egl_lib, c"eglDestroyContext".as_ptr()));
+            let create_pbuffer: unsafe extern "C" fn(EGLDisplay, EGLConfig, *const i32) -> EGLSurface =
+                std::mem::transmute(dlsym(egl_lib, c"eglCreatePbufferSurface".as_ptr()));
+            let destroy_surface: unsafe extern "C" fn(EGLDisplay, EGLSurface) -> u32 =
+                std::mem::transmute(dlsym(egl_lib, c"eglDestroySurface".as_ptr()));
             let make_current: unsafe extern "C" fn(EGLDisplay, EGLSurface, EGLSurface, EGLContext) -> u32 =
                 std::mem::transmute(dlsym(egl_lib, c"eglMakeCurrent".as_ptr()));
 
-            // Try surfaceless EGL display first, then default display.
+            // Try surfaceless EGL display first on desktop Linux, then default display.
             let mut dpy: EGLDisplay = ptr::null_mut();
+            #[cfg(target_os = "linux")]
             if !get_platform_display_raw.is_null() {
                 let get_plat: unsafe extern "C" fn(u32, *mut c_void, *const isize) -> EGLDisplay =
                     std::mem::transmute(get_platform_display_raw);
                 dpy = get_plat(EGL_PLATFORM_SURFACELESS_MESA, ptr::null_mut(), ptr::null());
             }
+            #[cfg(not(target_os = "linux"))]
+            let _ = (get_platform_display_raw, EGL_PLATFORM_SURFACELESS_MESA, EGL_OPENGL_BIT, EGL_OPENGL_API, EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT);
             if dpy.is_null() {
                 dpy = get_display(ptr::null_mut());
             }
@@ -2015,11 +2039,22 @@ fn linux_opengl_egl_and_glx_conformance() {
             let mut maj = 0i32;
             let mut min = 0i32;
             if !dpy.is_null() && initialize(dpy, &mut maj, &mut min) != 0 {
-                // Keep libGL/libGLESv2 loaded so `p2l_gpu_create_opengl_current` resolves core symbols.
-                let gl_lib = dlopen(c"libOpenGL.so.0".as_ptr(), 1 | 256); // RTLD_LAZY | RTLD_GLOBAL
-                let gles_lib = dlopen(c"libGLESv2.so.2".as_ptr(), 1 | 256);
+                // Keep libGL/libGLES loaded so `p2l_gpu_create_opengl_current` resolves core symbols.
+                let mut gl_lib: *mut c_void = ptr::null_mut();
+                #[cfg(target_os = "linux")]
+                {
+                    gl_lib = dlopen(c"libOpenGL.so.0".as_ptr(), 1 | 256);
+                }
+                let mut gles_lib: *mut c_void = ptr::null_mut();
+                for name in [c"libGLESv3.so", c"libGLESv2.so.2", c"libGLESv2.so"] {
+                    gles_lib = dlopen(name.as_ptr(), 1 | 256);
+                    if !gles_lib.is_null() {
+                        break;
+                    }
+                }
 
-                // A. EGL Desktop OpenGL 3.3 Core
+                // A. EGL Desktop OpenGL 3.3 Core (Linux)
+                #[cfg(target_os = "linux")]
                 if bind_api(EGL_OPENGL_API) != 0 {
                     let cfg_attribs = [
                         EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
@@ -2035,7 +2070,6 @@ fn linux_opengl_egl_and_glx_conformance() {
                         EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
                         EGL_NONE,
                     ];
-                    // On surfaceless EGL (e.g. NVIDIA/Mesa), try chosen config first, then EGL_NO_CONFIG_KHR (null).
                     let mut ctx = if has_cfg {
                         create_context(dpy, cfg, ptr::null_mut(), ctx_attribs.as_ptr())
                     } else {
@@ -2062,11 +2096,15 @@ fn linux_opengl_egl_and_glx_conformance() {
                     }
                 }
 
-                // B. EGL OpenGL ES 3.0+
+                // B. EGL OpenGL ES 3.0+ (Linux + Android)
                 if bind_api(EGL_OPENGL_ES_API) != 0 {
                     let cfg_attribs = [
                         EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
                         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+                        EGL_RED_SIZE, 8,
+                        EGL_GREEN_SIZE, 8,
+                        EGL_BLUE_SIZE, 8,
+                        EGL_ALPHA_SIZE, 8,
                         EGL_NONE,
                     ];
                     let mut cfg: EGLConfig = ptr::null_mut();
@@ -2085,18 +2123,36 @@ fn linux_opengl_egl_and_glx_conformance() {
                     if ctx.is_null() {
                         ctx = create_context(dpy, ptr::null_mut(), ptr::null_mut(), ctx_attribs.as_ptr());
                     }
-                    if !ctx.is_null() && make_current(dpy, ptr::null_mut(), ptr::null_mut(), ctx) != 0 {
+                    let mut surf: EGLSurface = ptr::null_mut();
+                    let mut is_current = !ctx.is_null()
+                        && make_current(dpy, ptr::null_mut(), ptr::null_mut(), ctx) != 0;
+                    if !is_current && !ctx.is_null() && has_cfg {
+                        let pb_attribs = [EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE];
+                        surf = create_pbuffer(dpy, cfg, pb_attribs.as_ptr());
+                        if !surf.is_null() {
+                            is_current = make_current(dpy, surf, surf, ctx) != 0;
+                        }
+                    }
+                    if is_current {
                         let mut err = [0 as c_char; 256];
                         let gpu = p2l_gpu_create_opengl_current(true, err.as_mut_ptr(), err.len());
                         assert!(
                             !gpu.is_null(),
-                            "Linux EGL GLES 3.0 init failed: {}",
+                            "EGL GLES 3.0 init failed: {}",
                             CStr::from_ptr(err.as_ptr()).to_string_lossy()
                         );
-                        verify_gpu_device_conformance(gpu, BACKEND_OPENGL, "OpenGL[Linux-EGL-GLES3]", None);
+                        let label = if cfg!(target_os = "android") {
+                            "OpenGL[Android-EGL-GLES3]"
+                        } else {
+                            "OpenGL[Linux-EGL-GLES3]"
+                        };
+                        verify_gpu_device_conformance(gpu, BACKEND_OPENGL, label, None);
                         p2l_gpu_destroy(gpu);
                         tested += 1;
                         make_current(dpy, ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+                    }
+                    if !surf.is_null() {
+                        destroy_surface(dpy, surf);
                     }
                     if !ctx.is_null() {
                         destroy_context(dpy, ctx);
@@ -2111,7 +2167,7 @@ fn linux_opengl_egl_and_glx_conformance() {
         }
 
         if env_flag("P2L_REQUIRE_OPENGL") {
-            assert!(tested > 0, "P2L_REQUIRE_OPENGL=1 but no Linux EGL/GL context passed");
+            assert!(tested > 0, "P2L_REQUIRE_OPENGL=1 but no EGL/GLES context passed");
         }
     }
 }
