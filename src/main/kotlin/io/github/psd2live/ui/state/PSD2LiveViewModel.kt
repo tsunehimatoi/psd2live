@@ -1438,6 +1438,7 @@ class PSD2LiveViewModel : AutoCloseable {
             discardRejectedDraft = discardUnsaved)
 
     private var openingProjectJob: Job? = null
+    internal suspend fun awaitOpeningProject() { openingProjectJob?.join() }
     private var recomputePreviewJob: Job? = null
     private var historyCompactionJob: Job? = null
     private var historySizeRefreshJob: Job? = null
@@ -2352,58 +2353,69 @@ class PSD2LiveViewModel : AutoCloseable {
 	}
 
     private fun editorChanged(summary: String? = null) {
-        editorDraftHasDocumentEdits = true
-        if (editorSessions.anyOpen) return
-        commitEditorChange(summary)
+        val backend = workspaceBackend
+        val taken = synchronized(stateLock) {
+            editorDraftHasDocumentEdits = true
+            if (editorSessions.anyOpen) null else takeEditorChangeLocked(backend)
+        }
+        if (taken != null && backend != null) submitTakenEditorChange(backend, taken, summary)
     }
 
-    internal fun commitEditorChange(summary: String? = null): kotlinx.coroutines.Deferred<WorkspaceMutationResult>? {
-        val backend = workspaceBackend
-        // The session's switches, what they yielded, what commits touched meanwhile, the draft and the commit it
-        // mirrors are read in one section: a commit shown in between would otherwise go unrecorded.
-        val taken = synchronized(stateLock) {
-            val session = EditorSessionHold(editorSettingsIntents.toList(), editorYieldedSettings.toSet() + editorTouchedSettings,
-                editorSettingsEffects.toList(), editorDraftHasDocumentEdits)
-            editorSettingsIntents.clear(); editorYieldedSettings.clear(); editorTouchedSettings.clear()
-            editorSettingsEffects.clear(); editorDraftHasDocumentEdits = false
-            backend ?: return null
-            val intents = session.intents
-            val captured = _state.value
-            if (captured.analysis == null) return null
-            val document = WorkspaceStateCodec.document(captured)
-            // The draft's untouched fields mirror the last commit shown here. The runtime publishes a commit's state
-            // only after showing it, so the state read now may be older than that commit; the queue then carries
-            // the draft from origin onto it.
-            val origin = shownDocument?.takeIf { it.first == captured.projectOpenGeneration }?.second
-            val expected = backend.snapshot()
-            if (!expected.loaded || expected.projectId == null) return null
-            // A switch turned off and back on leaves the document as it was but still released poses.
-            if (intents.isEmpty() && !captured.editorDraftBusy && (document == origin ||
-                io.github.psd2live.project.WorkspaceRevisions.of(document) == expected.revisionId)) return null
-            // The draft's commit checks the state still holds this document and installs its own model. A local
-            // preview rebuild in flight would write rigEdits/atlasSize in between, so it is superseded here.
-            previewRebuildToken++
-            previewRebuildJob?.cancel()
-            // A setting another author's commit changed (or won) during the session keeps that value where a switch
-            // replayed with the draft would write another - unless the editor has changed it again since.
-            val yielded = session.yielded.filterTo(HashSet()) { key -> origin != null && document.settings[key] == origin.settings[key] }
-            // A switch withdrawn whole also leaves out what it does to the preview.
-            val effects = session.effects.filterNot { (changes, _) -> changes.keys.all { it in yielded } }.map { it.second }
-            TakenDraft(captured, io.github.psd2live.application.WorkspaceEditorDraft(document, origin, yielded), expected,
-                intents, effects, !session.documentEdits && intents.isNotEmpty())
-        }
-        val workspace: io.github.psd2live.application.WorkspaceEditorDraftPort = backend!!
+    private fun takeEditorChangeLocked(backend: WorkspaceBackend?): TakenDraft? {
+        val session = EditorSessionHold(editorSettingsIntents.toList(), editorYieldedSettings.toSet() + editorTouchedSettings,
+            editorSettingsEffects.toList(), editorDraftHasDocumentEdits)
+        editorSettingsIntents.clear(); editorYieldedSettings.clear(); editorTouchedSettings.clear()
+        editorSettingsEffects.clear(); editorDraftHasDocumentEdits = false
+        backend ?: return null
+        val intents = session.intents
+        val captured = _state.value
+        if (captured.analysis == null) return null
+        val document = WorkspaceStateCodec.document(captured)
+        // The draft's untouched fields mirror the last commit shown here. The runtime publishes a commit's state
+        // only after showing it, so the state read now may be older than that commit; the queue then carries
+        // the draft from origin onto it.
+        val origin = shownDocument?.takeIf { it.first == captured.projectOpenGeneration }?.second
+        val expected = backend.snapshot()
+        if (!expected.loaded || expected.projectId == null) return null
+        // A switch turned off and back on leaves the document as it was but still released poses.
+        if (intents.isEmpty() && !captured.editorDraftBusy && (document == origin ||
+            io.github.psd2live.project.WorkspaceRevisions.of(document) == expected.revisionId)) return null
+        // The draft's commit checks the state still holds this document and installs its own model. A local
+        // preview rebuild in flight would write rigEdits/atlasSize in between, so it is superseded here.
+        previewRebuildToken++
+        previewRebuildJob?.cancel()
+        // A setting another author's commit changed (or won) during the session keeps that value where a switch
+        // replayed with the draft would write another - unless the editor has changed it again since.
+        val yielded = session.yielded.filterTo(HashSet()) { key -> origin != null && document.settings[key] == origin.settings[key] }
+        // A switch withdrawn whole also leaves out what it does to the preview.
+        val effects = session.effects.filterNot { (changes, _) -> changes.keys.all { it in yielded } }.map { it.second }
+        editorDraftCount++
+        updateState { it.copy(editorDraftBusy = true) }
+        return TakenDraft(captured, io.github.psd2live.application.WorkspaceEditorDraft(document, origin, yielded), expected,
+            intents, effects, !session.documentEdits && intents.isNotEmpty())
+    }
+
+    private fun submitTakenEditorChange(
+        backend: WorkspaceBackend,
+        taken: TakenDraft,
+        summary: String? = null,
+    ): kotlinx.coroutines.Deferred<WorkspaceMutationResult> {
+        val workspace: io.github.psd2live.application.WorkspaceEditorDraftPort = backend
         val (current, draft, expected) = taken
         val intents = taken.intents
         val effects = taken.effects
         val settingsOnly = taken.settingsOnly
-        val result = if (settingsOnly) workspace.submitEditorSettingsDraft(expected.projectId!!, expected.state, draft, intents,
-            summary ?: "Updated model presets", MutationAuthor.USER)
-        else workspace.submitEditorDraft(expected.projectId!!, expected.state, draft, intents,
-            summary ?: "Workspace changed in the editor", MutationAuthor.USER)
-        synchronized(stateLock) {
-            editorDraftCount++
-            updateState { it.copy(editorDraftBusy = true) }
+        val result = try {
+            if (settingsOnly) workspace.submitEditorSettingsDraft(expected.projectId!!, expected.state, draft, intents,
+                summary ?: "Updated model presets", MutationAuthor.USER)
+            else workspace.submitEditorDraft(expected.projectId!!, expected.state, draft, intents,
+                summary ?: "Workspace changed in the editor", MutationAuthor.USER)
+        } catch (failure: Throwable) {
+            synchronized(stateLock) {
+                editorDraftCount--
+                updateState { it.copy(editorDraftBusy = editorDraftCount > 0) }
+            }
+            throw failure
         }
         scope.launch {
             var committed = false
@@ -2431,6 +2443,14 @@ class PSD2LiveViewModel : AutoCloseable {
             }
         }
         return result
+    }
+
+    internal fun commitEditorChange(summary: String? = null): kotlinx.coroutines.Deferred<WorkspaceMutationResult>? {
+        val backend = workspaceBackend
+        // The session's switches, what they yielded, what commits touched meanwhile, the draft and the commit it
+        // mirrors are read in one section: a commit shown in between would otherwise go unrecorded.
+        val taken = synchronized(stateLock) { takeEditorChangeLocked(backend) } ?: return null
+        return submitTakenEditorChange(backend!!, taken, summary)
     }
     internal fun installSavedProjectData(expected: PSD2LiveState, before: io.github.psd2live.project.WorkspaceAuxiliaryData,
                                           next: io.github.psd2live.project.WorkspaceAuxiliaryData) = synchronized(stateLock) {
@@ -3565,18 +3585,29 @@ class PSD2LiveViewModel : AutoCloseable {
 
     /** All preset controls project settings patches; only the application prepares the rig and releases poses. */
     private fun editPresetSettings(changes: kotlinx.serialization.json.JsonObject, after: suspend () -> Unit = {}) {
-        val current = _state.value
-        val settings = io.github.psd2live.application.WorkspaceSettingsIntent.patchSettings(
-            WorkspaceStateCodec.settings(current), changes, current.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL)
-        if (settings == WorkspaceStateCodec.settings(current)) return
+        val backend = workspaceBackend
+        var shouldRebuildPreview = false
+        var taken: TakenDraft? = null
         synchronized(stateLock) {
+            val current = _state.value
+            val settings = io.github.psd2live.application.WorkspaceSettingsIntent.patchSettings(
+                WorkspaceStateCodec.settings(current), changes, current.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL)
+            if (settings == WorkspaceStateCodec.settings(current)) return
             editorSettingsIntents.add(changes)
             editorSettingsEffects.add(changes to after)
+            updateState { WorkspaceStateCodec.decode(settings, it) }
+            if (editorSessions.anyOpen) {
+                shouldRebuildPreview = true
+            } else {
+                taken = takeEditorChangeLocked(backend)
+            }
         }
-        updateState { WorkspaceStateCodec.decode(settings, it) }
-        if (editorSessions.anyOpen) {
+        val pending = taken
+        if (shouldRebuildPreview) {
             schedulePreviewRebuild()
-        } else commitEditorChange("Updated model presets")
+        } else if (pending != null && backend != null) {
+            submitTakenEditorChange(backend, pending, "Updated model presets")
+        }
     }
 
 

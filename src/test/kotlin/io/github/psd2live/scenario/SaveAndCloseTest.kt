@@ -227,7 +227,10 @@ class SaveAndCloseTest {
         assertEquals(generation, vm.state.value.projectOpenGeneration)
         vm.confirmUnsavedChanges = { prompts++; 1 }
         vm.openProject(archive)
-        withTimeout(20_000) { vm.state.first { it.projectOpenGeneration > generation } }
+        withTimeout(20_000) {
+            vm.awaitOpeningProject()
+            vm.state.first { it.projectOpenGeneration > generation }
+        }
         assertEquals(2, prompts)
         assertFalse(vm.state.value.projectDirty)
 

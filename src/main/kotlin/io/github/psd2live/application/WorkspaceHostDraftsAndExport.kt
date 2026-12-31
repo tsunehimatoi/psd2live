@@ -150,64 +150,66 @@ internal fun <V> WorkspaceHost<V>.submitDirectEdit(
 ): Deferred<WorkspaceMutationResult> {
     val expectedUi = presentation.current()
     val document = editorDraft.document
-    val previousJob = activeDirectEditJob
-    val deferred = draftScope.async {
-        previousJob?.join()
-        editMutex.withLock {
-            val captured = runtime.capture()
-            require(captured.projectId == projectId) { "Editor edit targets another project" }
-            val prepared = prepare(
-                WorkspaceDraft(captured.document, captured.auxiliary),
-                captured.model,
-                document,
-                editorDraft.yieldedSettings,
-            )
-            val preview = previewBuilder.build(prepared.document, captured.model)
-            val committed = runtime.commitPrepared(
-                projectId = captured.projectId,
-                expectedState = captured.state,
-                summary = summary,
-                author = author,
-                document = prepared.document,
-                model = preview,
-                auxiliary = prepared.auxiliary,
-            ) { _, next, model ->
-                val current = presentation.current()
-                check(
-                    current.facts().projectId == expectedUi.facts().projectId &&
-                        current.facts().openGeneration == expectedUi.facts().openGeneration,
-                ) { "Editor edit belongs to an old project load" }
-                // Settings still showing this edit follow its commit; later ones belong to an edit yet to commit.
-                showCommit(model, next, summary, current, base = document)
-            }
-            WorkspaceDocumentCommands.changedPoses(captured, prepared, preview).takeIf { it.isNotEmpty() }
-                ?.let { presentation.posesChanged(expectedUi, it) }
-            synchronized(historyLock) {
-                val current = presentation.current()
-                if (current.facts().projectId == expectedUi.facts().projectId &&
-                    current.facts().openGeneration == expectedUi.facts().openGeneration
-                ) {
-                    if (committed.applied) {
-                        scheduleHistoryPersistence(projectId)
-                    } else {
-                        showCommit(committed.capture.model, committed.capture.document, summary, current, base = document)
-                    }
-                    presentation.modelPublished(committed.capture.model)
+    return synchronized(directEditLock) {
+        val previousJob = activeDirectEditJob
+        val deferred = draftScope.async {
+            previousJob?.join()
+            editMutex.withLock {
+                val captured = runtime.capture()
+                require(captured.projectId == projectId) { "Editor edit targets another project" }
+                val prepared = prepare(
+                    WorkspaceDraft(captured.document, captured.auxiliary),
+                    captured.model,
+                    document,
+                    editorDraft.yieldedSettings,
+                )
+                val preview = previewBuilder.build(prepared.document, captured.model)
+                val committed = runtime.commitPrepared(
+                    projectId = captured.projectId,
+                    expectedState = captured.state,
+                    summary = summary,
+                    author = author,
+                    document = prepared.document,
+                    model = preview,
+                    auxiliary = prepared.auxiliary,
+                ) { _, next, model ->
+                    val current = presentation.current()
+                    check(
+                        current.facts().projectId == expectedUi.facts().projectId &&
+                            current.facts().openGeneration == expectedUi.facts().openGeneration,
+                    ) { "Editor edit belongs to an old project load" }
+                    // Settings still showing this edit follow its commit; later ones belong to an edit yet to commit.
+                    showCommit(model, next, summary, current, base = document)
                 }
+                WorkspaceDocumentCommands.changedPoses(captured, prepared, preview).takeIf { it.isNotEmpty() }
+                    ?.let { presentation.posesChanged(expectedUi, it) }
+                synchronized(historyLock) {
+                    val current = presentation.current()
+                    if (current.facts().projectId == expectedUi.facts().projectId &&
+                        current.facts().openGeneration == expectedUi.facts().openGeneration
+                    ) {
+                        if (committed.applied) {
+                            scheduleHistoryPersistence(projectId)
+                        } else {
+                            showCommit(committed.capture.model, committed.capture.document, summary, current, base = document)
+                        }
+                        presentation.modelPublished(committed.capture.model)
+                    }
+                }
+                WorkspaceMutationResult(
+                    committed.capture.historyHead,
+                    committed.capture.revision,
+                    emptyList(),
+                    summary,
+                    applied = committed.applied,
+                    state = committed.capture.state,
+                    projectId = committed.capture.projectId,
+                )
             }
-            WorkspaceMutationResult(
-                committed.capture.historyHead,
-                committed.capture.revision,
-                emptyList(),
-                summary,
-                applied = committed.applied,
-                state = committed.capture.state,
-                projectId = committed.capture.projectId,
-            )
         }
+        activeDirectEditJob = deferred
+        deferred
     }
-    activeDirectEditJob = deferred
-    return deferred
 }
 
 internal suspend fun <V> WorkspaceHost<V>.doCaptureProject(

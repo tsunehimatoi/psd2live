@@ -419,6 +419,7 @@ internal class WorkspaceHost<V>(
     internal val simulationPreviewSessions = WorkspaceSimulationPreviewSessions(runtime)
     internal val physicsAuditionSessions = io.github.psd2live.application.WorkspacePhysicsAuditionSessions(runtime)
     internal val draftScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val directEditLock = Any()
     @Volatile
     internal var activeDirectEditJob: kotlinx.coroutines.Job? = null
     private val textureCommands = WorkspaceTextureCommands(runtime)
@@ -516,8 +517,10 @@ internal class WorkspaceHost<V>(
         }
     }
     internal fun discardEditorQueues() {
-        activeDirectEditJob?.cancel()
-        activeDirectEditJob = null
+        synchronized(directEditLock) {
+            activeDirectEditJob?.cancel()
+            activeDirectEditJob = null
+        }
         presentation.discardDrafts()
     }
 

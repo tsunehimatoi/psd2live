@@ -162,12 +162,13 @@ internal class WorkspaceRuntime<M>(
             "Loaded document does not match history HEAD"
         }
         beforeInstall()
-        releaseBuildCachesExcept(model)
         generation++
         version = 0
         tree = replacement
         publish(WorkspaceCapture(projectId, token(), head.node.id, head.node.revisionId,
-            head.snapshot, model, auxiliary, dirty, "$instanceId:$generation"))
+            head.snapshot, model, auxiliary, dirty, "$instanceId:$generation")).also {
+            releaseBuildCachesExcept(model)
+        }
     }
 
     /** Only publication and projection run on the caller's thread; hashing was done by [WorkspaceInstallation.prepare]. */
@@ -189,12 +190,13 @@ internal class WorkspaceRuntime<M>(
             require(projectId.isNotBlank()) { "Project ID must not be blank" }
             if (mutableState.value.capture?.dirty == true && !discardUnsaved) throw WorkspaceUnsavedChanges()
             beforeInstall()
-            releaseBuildCachesExcept(model)
             generation++
             version = 0
             tree = replacement
             publish(WorkspaceCapture(projectId, token(), head.node.id, head.node.revisionId,
-                head.snapshot, model, auxiliary, dirty, "$instanceId:$generation"))
+                head.snapshot, model, auxiliary, dirty, "$instanceId:$generation")).also {
+                releaseBuildCachesExcept(model)
+            }
         }
     }
 

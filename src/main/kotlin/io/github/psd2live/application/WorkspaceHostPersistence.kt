@@ -187,15 +187,16 @@ internal suspend fun <V> WorkspaceHost<V>.doSaveCapture(
                 }
             },
             refs = projectRefs,
-        ) {
-            committed.set(true)
-            try {
-                completion?.committed(WorkspaceOperationOutput(savedResult(capture).lifecycleResult()))
-            } finally {
-                val current = projectSaved(capture)
-                presentation.saveFinished(path, capture.history.headNodeId, capture.baseline, capture.runtimeState, current)
-            }
-        }
+            onCommitted = {
+                committed.set(true)
+                try {
+                    completion?.committed(WorkspaceOperationOutput(savedResult(capture).lifecycleResult()))
+                } finally {
+                    val current = projectSaved(capture)
+                    presentation.saveFinished(path, capture.history.headNodeId, capture.baseline, capture.runtimeState, current)
+                }
+            },
+        )
         capture
     } catch (failure: Throwable) {
         if (!committed.get()) presentation.saveFailed(failure, captured)
