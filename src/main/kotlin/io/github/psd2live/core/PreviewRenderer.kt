@@ -1,11 +1,16 @@
 package io.github.psd2live.core
 
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.document.storedCanvasRect
 import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.SourceLayer
 import io.github.psd2live.document.art.isEffectivelyVisible
 import java.awt.AlphaComposite
+import java.awt.Graphics2D
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
+import kotlin.math.ceil
+import kotlin.math.floor
 
 object PreviewRenderer {
 	/** What a composite reads of one layer; the raster array counts by identity (arrays compare by reference). */
@@ -40,17 +45,48 @@ object PreviewRenderer {
 	private fun compositeOf(source: SourceArt): BufferedImage {
 		val canvas = BufferedImage(source.widthPx, source.heightPx, BufferedImage.TYPE_INT_ARGB)
 		val graphics = canvas.createGraphics()
-		graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
 		try {
-			for (layer in source.layers) {
-				if (!source.isEffectivelyVisible(layer) || layer.opacity <= 0f) continue
-				graphics.composite = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, layer.opacity.coerceIn(0f, 1f))
-				drawLayer(graphics, layer)
-			}
+			drawLayers(graphics, source.layers.filter(source::isEffectivelyVisible))
 		} finally {
 			graphics.dispose()
 		}
 		return canvas
+	}
+
+	/** Some layers flattened on their own: [image]'s top-left pixel lies at ([left], [top]) on the source canvas. */
+	class Flattened(val left: Int, val top: Int, val image: BufferedImage)
+
+	/**
+	 * [layers] of [source], in that order, stacked as [composite] stacks them but without the rest of the artwork, over
+	 * the part of the canvas they reach; null when they reach none. The result is not shared. [checkCancelled] runs
+	 * before each layer.
+	 */
+	fun flatten(source: SourceArt, layers: List<SourceLayer>, checkCancelled: () -> Unit = {}): Flattened? {
+		val reach = layers.map { LayerSpace.of(it.textureLayer).canvasBounds() }.reduceOrNull(Bounds::union) ?: return null
+		val left = floor(reach.left).toInt().coerceAtLeast(0)
+		val top = floor(reach.top).toInt().coerceAtLeast(0)
+		val right = ceil(reach.right).toInt().coerceAtMost(source.widthPx)
+		val bottom = ceil(reach.bottom).toInt().coerceAtMost(source.heightPx)
+		if (left >= right || top >= bottom) return null
+		val image = BufferedImage(right - left, bottom - top, BufferedImage.TYPE_INT_ARGB)
+		val graphics = image.createGraphics()
+		try {
+			graphics.translate(-left, -top)
+			drawLayers(graphics, layers, checkCancelled)
+		} finally {
+			graphics.dispose()
+		}
+		return Flattened(left, top, image)
+	}
+
+	private fun drawLayers(graphics: Graphics2D, layers: List<SourceLayer>, checkCancelled: () -> Unit = {}) {
+		graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+		for (layer in layers) {
+			checkCancelled()
+			if (layer.opacity <= 0f) continue
+			graphics.composite = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, layer.opacity.coerceIn(0f, 1f))
+			drawLayer(graphics, layer)
+		}
 	}
 
 	/**

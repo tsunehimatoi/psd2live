@@ -573,7 +573,7 @@ class PsdGuideTest {
 			assertEquals(listOf(face, skirt), probe.pixels(covered, aside))
 
 			focus("back_hair")
-			assertEquals(hair, probe.pixels(covered).single(), "The focused layer must show through the layers above it")
+			probe.until("The focused layer must show through the layers above it") { probe.pixels(covered).single() == hair }
 			val dimmed = probe.pixels(aside).single()
 			guide.bindingOtherLayersMode = GuideOtherLayersMode.HIDE
 			val (alone, background) = probe.pixels(covered, aside)
@@ -583,7 +583,7 @@ class PsdGuideTest {
 
 			// Several focused layers, as a duplicate finding selects them, keep the PSD's stacking.
 			focus("face", "back_hair", "skirt")
-			assertEquals(listOf(face, skirt), probe.pixels(covered, aside))
+			probe.until("All focused layers must show") { probe.pixels(covered, aside) == listOf(face, skirt) }
 
 			focus("back_hair")
 			guide.bindingOtherLayersMode = GuideOtherLayersMode.SHOW
