@@ -3762,6 +3762,7 @@ mod common_tests {
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
+    use crate::gpu::driver_turn::DriverTurn;
     use crate::gpu::{
         software::SoftwareBackend, GpuEngine, CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP,
         CMD_FILL_BATCH, CMD_LINE_BATCH, CMD_POINT_BATCH, CMD_POLYLINE_BATCH, CMD_TEXTURE_QUAD,
@@ -4028,6 +4029,7 @@ mod tests {
 
     #[test]
     fn opengl_hardware_multi_frame_msaa_ssaa_and_software_parity() {
+        let _turn = DriverTurn::take();
         unsafe {
             let Some(ctx) = WglCore33Context::create() else {
                 return;
@@ -4221,6 +4223,7 @@ mod tests {
 
     #[test]
     fn opengl_msaa_composite_layer_non_64_aligned_and_shrunk_viewport_parity() {
+        let _turn = DriverTurn::take();
         unsafe {
             let Some(ctx) = WglCore33Context::create() else {
                 return;
@@ -4329,6 +4332,7 @@ mod tests {
 
     #[test]
     fn opengl_culling_stencils_blends_points_and_host_state_preservation() {
+        let _turn = DriverTurn::take();
         unsafe {
             let Some(ctx) = WglCore33Context::create() else {
                 return;
@@ -4605,6 +4609,7 @@ mod tests {
 
     #[test]
     fn opengl_edge_cases_mesh_uv_mask_composite_and_validation() {
+        let _turn = DriverTurn::take();
         unsafe {
             let Some(ctx) = WglCore33Context::create() else {
                 return;
@@ -4820,6 +4825,7 @@ mod tests {
 
     #[test]
     fn opengl_cubism_blends_w3c_composite_modes_and_dynamic_surface_parity() {
+        let _turn = DriverTurn::take();
         unsafe {
             let Some(ctx) = WglCore33Context::create() else {
                 return;
@@ -5006,6 +5012,7 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn opengl_current_context_auto_loader_and_target_fbo() {
+        let _turn = DriverTurn::take();
         let Some(_ctx) = (unsafe { WglCore33Context::create() }) else {
             return;
         };

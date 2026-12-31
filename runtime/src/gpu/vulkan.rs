@@ -2195,6 +2195,8 @@ impl VulkanBackend {
                 }
             }
         }
+        // Before `init_guard`: on an error the guard still calls into this library.
+        let mut dyn_lib: Option<DynamicLib> = None;
         let mut init_guard = OwnedVkGuard {
             inst: ptr::null_mut(),
             dev: ptr::null_mut(),
@@ -2205,7 +2207,6 @@ impl VulkanBackend {
         };
 
         // 1. Resolve vkGetInstanceProcAddr (from VulkanInit or dynamic platform loader).
-        let mut dyn_lib: Option<DynamicLib> = None;
         let gipa: PFN_vkGetInstanceProcAddr = if let Some(i) = init {
             if !i.get_instance_proc_addr.is_null() {
                 std::mem::transmute(i.get_instance_proc_addr)
@@ -7461,6 +7462,7 @@ impl GpuBackend for VulkanBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpu::driver_turn::DriverTurn;
     use crate::gpu::{
         software::SoftwareBackend, GpuEngine, CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP,
         CMD_FILL_BATCH, CMD_LINE_BATCH, CMD_POINT_BATCH, CMD_POLYLINE_BATCH, CMD_TEXTURE_QUAD,
@@ -7495,6 +7497,7 @@ mod tests {
 
     #[test]
     fn vulkan_hardware_masks_groups_blends_lines_points_msaa_ssaa_and_software_parity() {
+        let _turn = DriverTurn::take();
         let Ok(backend) = VulkanBackend::new(None) else {
             // Gracefully skip only if no Vulkan ICD is installed on the host.
             return;
@@ -7745,6 +7748,7 @@ mod tests {
 
     #[test]
     fn vulkan_hardware_blends_culling_dynamic_surface_and_multiframe_msaa_composite_parity() {
+        let _turn = DriverTurn::take();
         let Ok(backend) = VulkanBackend::new(None) else {
             return;
         };
@@ -8042,6 +8046,7 @@ mod tests {
 
     #[test]
     fn vulkan_hardware_inverted_masks_polyline_nested_groups_and_tint_parity() {
+        let _turn = DriverTurn::take();
         let Ok(backend) = VulkanBackend::new(None) else {
             return;
         };
@@ -8227,6 +8232,7 @@ mod tests {
 
     #[test]
     fn vulkan_hardware_notify_target_state_partial_clear_empty_ops_and_bounds() {
+        let _turn = DriverTurn::take();
         let Ok(mut backend) = VulkanBackend::new(None) else {
             return;
         };
@@ -8313,6 +8319,7 @@ mod tests {
 
     #[test]
     fn vulkan_hardware_inflight_free_and_host_slab_allocator_stress() {
+        let _turn = DriverTurn::take();
         let Ok(backend) = VulkanBackend::new(None) else {
             return;
         };
