@@ -114,6 +114,7 @@ const GL_FUNC_ADD: GLenum = 0x8006;
 const GL_BLEND_EQUATION_RGB: GLenum = 0x8009;
 const GL_RGBA8: GLenum = 0x8058;
 const GL_TEXTURE_BINDING_2D: GLenum = 0x8069;
+const GL_MULTISAMPLE: GLenum = 0x809D;
 const GL_SAMPLE_ALPHA_TO_COVERAGE: GLenum = 0x809E;
 const GL_SAMPLE_COVERAGE: GLenum = 0x80A0;
 const GL_BLEND_DST_RGB: GLenum = 0x80C8;
@@ -166,6 +167,7 @@ const GL_FRAMEBUFFER: GLenum = 0x8D40;
 const GL_RENDERBUFFER: GLenum = 0x8D41;
 const GL_MAX_SAMPLES: GLenum = 0x8D57;
 const GL_FRAMEBUFFER_SRGB: GLenum = 0x8DB9;
+const GL_SAMPLE_MASK: GLenum = 0x8E51;
 
 // Dynamically resolved GL 3.3 Core / GLES 3.0 function table.
 #[derive(Clone, Copy)]
@@ -916,8 +918,10 @@ struct FullStateGuard {
     clear_color: [GLfloat; 4],
     clear_stencil: GLint,
     rasterizer_discard: bool,
+    multisample: bool,
     sample_alpha_to_coverage: bool,
     sample_coverage: bool,
+    sample_mask: bool,
     framebuffer_srgb: bool,
     color_logic_op: bool,
     polygon_mode: [GLint; 2],
@@ -991,6 +995,11 @@ impl FullStateGuard {
         if rasterizer_discard {
             (gl.glDisable)(GL_RASTERIZER_DISCARD);
         }
+        let multisample = if !is_gles {
+            (gl.glIsEnabled)(GL_MULTISAMPLE) != 0
+        } else {
+            false
+        };
         let sample_alpha_to_coverage = (gl.glIsEnabled)(GL_SAMPLE_ALPHA_TO_COVERAGE) != 0;
         if sample_alpha_to_coverage {
             (gl.glDisable)(GL_SAMPLE_ALPHA_TO_COVERAGE);
@@ -999,6 +1008,15 @@ impl FullStateGuard {
         if sample_coverage {
             (gl.glDisable)(GL_SAMPLE_COVERAGE);
         }
+        let sample_mask = if !is_gles {
+            let enabled = (gl.glIsEnabled)(GL_SAMPLE_MASK) != 0;
+            if enabled {
+                (gl.glDisable)(GL_SAMPLE_MASK);
+            }
+            enabled
+        } else {
+            false
+        };
 
         let framebuffer_srgb = if !is_gles {
             let enabled = (gl.glIsEnabled)(GL_FRAMEBUFFER_SRGB) != 0;
@@ -1077,8 +1095,10 @@ impl FullStateGuard {
             clear_color,
             clear_stencil,
             rasterizer_discard,
+            multisample,
             sample_alpha_to_coverage,
             sample_coverage,
+            sample_mask,
             framebuffer_srgb,
             color_logic_op,
             polygon_mode,
@@ -1091,6 +1111,14 @@ impl Drop for FullStateGuard {
         unsafe {
             let gl = &self.gl;
             if !self.is_gles {
+                if self.multisample {
+                    (gl.glEnable)(GL_MULTISAMPLE);
+                } else {
+                    (gl.glDisable)(GL_MULTISAMPLE);
+                }
+                if self.sample_mask {
+                    (gl.glEnable)(GL_SAMPLE_MASK);
+                }
                 if self.framebuffer_srgb {
                     (gl.glEnable)(GL_FRAMEBUFFER_SRGB);
                 }
@@ -2758,6 +2786,8 @@ impl GpuBackend for OpenGlBackend {
             8
         } else if samples >= 4 && self.max_samples >= 4 {
             4
+        } else if samples >= 2 && self.max_samples >= 2 {
+            2
         } else {
             1
         };
@@ -2804,7 +2834,7 @@ impl GpuBackend for OpenGlBackend {
                 let draw_w = cap_w * eff_scale;
                 let draw_h = cap_h * eff_scale;
 
-                // Try building MSAA FBO if requested; step down (8 -> 4 -> 1) and clamp
+                // Try building MSAA FBO if requested; step down (8 -> 4 -> 2 -> 1) and clamp
                 // `self.max_samples` on failure so subsequent frames do not loop rebuilding.
                 let mut candidate = eff_samples;
                 while candidate > 1 {
@@ -2877,7 +2907,13 @@ impl GpuBackend for OpenGlBackend {
                             (self.gl.glDeleteRenderbuffers)(1, &ds_rbo);
                         }
                         self.gl.drain_errors();
-                        let next_candidate = if candidate > 4 { 4 } else { 1 };
+                        let next_candidate = if candidate > 4 {
+                            4
+                        } else if candidate > 2 {
+                            2
+                        } else {
+                            1
+                        };
                         self.max_samples = self.max_samples.min(next_candidate);
                         candidate = next_candidate;
                         eff_samples = next_candidate;
@@ -3049,7 +3085,8 @@ impl GpuBackend for OpenGlBackend {
         let scale = target.effective_scale.max(1);
         let draw_w = width * scale;
         let draw_h = height * scale;
-        let root_fbo = if target.effective_samples > 1 && target.msaa_fbo != 0 {
+        let root_is_msaa = target.effective_samples > 1 && target.msaa_fbo != 0;
+        let root_fbo = if root_is_msaa {
             target.msaa_fbo
         } else if scale > 1 && target.ssaa_fbo != 0 {
             target.ssaa_fbo
@@ -3059,6 +3096,13 @@ impl GpuBackend for OpenGlBackend {
 
         unsafe {
             let _guard = FullStateGuard::save(self.gl, self.is_gles);
+            if !self.is_gles {
+                if root_is_msaa {
+                    (self.gl.glEnable)(GL_MULTISAMPLE);
+                } else {
+                    (self.gl.glDisable)(GL_MULTISAMPLE);
+                }
+            }
             (self.gl.glDisable)(GL_DEPTH_TEST);
             (self.gl.glDepthMask)(0);
             (self.gl.glViewport)(0, 0, draw_w as GLsizei, draw_h as GLsizei);
@@ -3070,6 +3114,13 @@ impl GpuBackend for OpenGlBackend {
                 match pass {
                     PassTarget::Root => {
                         (this.gl.glBindFramebuffer)(GL_DRAW_FRAMEBUFFER, root_fbo);
+                        if !this.is_gles {
+                            if root_is_msaa {
+                                (this.gl.glEnable)(GL_MULTISAMPLE);
+                            } else {
+                                (this.gl.glDisable)(GL_MULTISAMPLE);
+                            }
+                        }
                         Some(true)
                     }
                     PassTarget::Layer(d) => {
@@ -3078,6 +3129,9 @@ impl GpuBackend for OpenGlBackend {
                         }
                         let fbo = this.layers[d as usize].fbo;
                         (this.gl.glBindFramebuffer)(GL_DRAW_FRAMEBUFFER, fbo);
+                        if !this.is_gles {
+                            (this.gl.glDisable)(GL_MULTISAMPLE);
+                        }
                         Some(this.layers[d as usize].has_stencil)
                     }
                     PassTarget::Mask => {
@@ -3089,6 +3143,9 @@ impl GpuBackend for OpenGlBackend {
                         }
                         let fbo = this.mask_offscreen.as_ref().unwrap().fbo;
                         (this.gl.glBindFramebuffer)(GL_DRAW_FRAMEBUFFER, fbo);
+                        if !this.is_gles {
+                            (this.gl.glDisable)(GL_MULTISAMPLE);
+                        }
                         Some(false)
                     }
                 }
@@ -5025,5 +5082,107 @@ mod tests {
         assert_ne!(info.native_texture, 0);
         assert_ne!(crate::gpu::GpuDevice::target_gl_framebuffer(&tgt), 0);
         dev.destroy_target(tgt);
+    }
+
+    #[test]
+    fn opengl_msaa2_and_msaa4_enable_multisample_despite_disabled_host_state() {
+        let _turn = DriverTurn::take();
+        unsafe {
+            let Some(ctx) = WglCore33Context::create() else {
+                return;
+            };
+            let mut backend = OpenGlBackend::new(
+                Some(WglCore33Context::proc_loader),
+                ctx.opengl32,
+                false,
+            )
+            .expect("OpenGlBackend::new must succeed");
+            let gl = backend.gl;
+
+            // Slanted white triangle crossing pixel centers diagonally so MSAA must produce
+            // intermediate fractional coverage alpha values (0 < a < 255) along the diagonal edge.
+            let pos = [2.0f32, 2.0, 29.0, 7.0, 6.0, 29.0];
+            let idx = [0u32, 1, 2];
+            assert!(backend.sync_mesh(1, Some(&pos), None, Some(&idx)));
+
+            let mut tgt = backend.create_target().unwrap();
+            let scratch = FrameScratch::default();
+            let ops = [
+                LowOp::BeginPass {
+                    pass: PassTarget::Root,
+                    clear_color: Some([0, 0, 32, 32]),
+                    clear_stencil: true,
+                },
+                LowOp::DrawTriangles {
+                    source: TriSource::CachedMesh(1),
+                    transform: [1.0, 0.0, 1.0, 0.0],
+                    texture_id: 0,
+                    shader: MeshShaderMode::SolidColor([1.0, 1.0, 1.0, 1.0]),
+                    blend: HwBlend::SourceOver,
+                    multiply: [1.0, 1.0, 1.0],
+                    screen: [0.0, 0.0, 0.0],
+                    opacity: 1.0,
+                    mask: MaskSampling::None,
+                    cull: CullMode::None,
+                    nearest_mag: false,
+                    stencil: StencilMode::Disabled,
+                    color_write: true,
+                    scissor: [0, 0, 32, 32],
+                },
+            ];
+
+            for &req_samples in &[2u32, 4u32] {
+                let info = backend
+                    .ensure_target(&mut tgt, 32, 32, req_samples, 1)
+                    .expect("ensure_target must succeed for MSAA");
+                if backend.max_samples >= req_samples {
+                    assert_eq!(
+                        info.effective_samples, req_samples,
+                        "OpenGlBackend must preserve requested MSAA_{req_samples}"
+                    );
+                }
+
+                // Simulate Skia leaving GL_MULTISAMPLE disabled before p2l_gpu renders.
+                (gl.glDisable)(GL_MULTISAMPLE);
+                assert_eq!((gl.glIsEnabled)(GL_MULTISAMPLE), 0);
+
+                assert!(backend.execute_frame(&mut tgt, 32, 32, &scratch, &ops));
+
+                // Host state must be restored exactly (still disabled).
+                assert_eq!(
+                    (gl.glIsEnabled)(GL_MULTISAMPLE),
+                    0,
+                    "FullStateGuard must restore host GL_MULTISAMPLE=disabled"
+                );
+
+                if info.effective_samples >= 2 {
+                    let mut px = vec![0u8; 32 * 32 * 4];
+                    assert!(backend.read_target_pixels(&mut tgt, 32, 32, &mut px));
+                    let partial_alpha_count = px
+                        .chunks_exact(4)
+                        .filter(|p| p[3] > 0 && p[3] < 255)
+                        .count();
+                    assert!(
+                        partial_alpha_count > 0,
+                        "MSAA_{} must produce antialiased edge coverage even when host disabled GL_MULTISAMPLE",
+                        info.effective_samples
+                    );
+                }
+            }
+
+            // Single-sampled pass with host GL_MULTISAMPLE enabled must restore it enabled.
+            let info1 = backend.ensure_target(&mut tgt, 32, 32, 0, 1).unwrap();
+            assert_eq!(info1.effective_samples, 1);
+            (gl.glEnable)(GL_MULTISAMPLE);
+            assert!(backend.execute_frame(&mut tgt, 32, 32, &scratch, &ops));
+            assert_ne!(
+                (gl.glIsEnabled)(GL_MULTISAMPLE),
+                0,
+                "FullStateGuard must restore host GL_MULTISAMPLE=enabled"
+            );
+
+            assert_eq!((gl.glGetError)(), GL_NO_ERROR);
+            backend.destroy_target(tgt);
+        }
     }
 }

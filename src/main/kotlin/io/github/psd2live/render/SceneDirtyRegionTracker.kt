@@ -57,30 +57,55 @@ internal class SceneDirtyRegionTracker : AutoCloseable {
 
 	private class DirtyLayerCaptureList(
 		val original: MutableList<Any?>,
-		private val captured: IdentityHashMap<Any, Boolean>,
+		captured: IdentityHashMap<Any, Boolean>,
 	) : MutableList<Any?> by original {
+		@Volatile private var captured: IdentityHashMap<Any, Boolean>? = captured
+		@Volatile var overflowed: Boolean = false
+			private set
+
+		fun detach() {
+			captured = null
+			overflowed = false
+		}
+
+		fun consumeOverflow(): Boolean {
+			val had = overflowed
+			overflowed = false
+			return had
+		}
+
+		private fun capture(element: Any?) {
+			if (element == null) return
+			val map = captured ?: return
+			if (map.size < MAX_CAPTURED_DIRTY) {
+				map[element] = java.lang.Boolean.TRUE
+			} else {
+				overflowed = true
+			}
+		}
+
 		override fun add(element: Any?): Boolean {
-			if (element != null) captured[element] = java.lang.Boolean.TRUE
+			capture(element)
 			return original.add(element)
 		}
 
 		override fun add(index: Int, element: Any?) {
-			if (element != null) captured[element] = java.lang.Boolean.TRUE
+			capture(element)
 			original.add(index, element)
 		}
 
 		override fun addAll(elements: Collection<Any?>): Boolean {
-			for (el in elements) if (el != null) captured[el] = java.lang.Boolean.TRUE
+			for (el in elements) capture(el)
 			return original.addAll(elements)
 		}
 
 		override fun addAll(index: Int, elements: Collection<Any?>): Boolean {
-			for (el in elements) if (el != null) captured[el] = java.lang.Boolean.TRUE
+			for (el in elements) capture(el)
 			return original.addAll(index, elements)
 		}
 
 		override fun set(index: Int, element: Any?): Any? {
-			if (element != null) captured[element] = java.lang.Boolean.TRUE
+			capture(element)
 			return original.set(index, element)
 		}
 	}
@@ -120,6 +145,8 @@ internal class SceneDirtyRegionTracker : AutoCloseable {
 	private val holeLock = Any()
 
 	internal fun isAttachedForTest(): Boolean = attachedScene != null && !attachFailed
+
+	internal fun capturedDirtyCountForTest(): Int = capturedDirty.size
 
 	fun recordHoleBounds(left: Float, top: Float, right: Float, bottom: Float) {
 		if (right <= left || bottom <= top) return
@@ -247,7 +274,8 @@ internal class SceneDirtyRegionTracker : AutoCloseable {
 		val popupFallback = popupLayersNow || hadSceneLayersLastFrame
 		hadSceneLayersLastFrame = popupLayersNow
 		val nonZeroSceneOffset = abs(offsetX) > 0.01f || abs(offsetY) > 0.01f
-		val mustFull = forceFull || !hasBaselineSnapshot || popupFallback || nonZeroSceneOffset
+		val captureOverflowed = installedList?.consumeOverflow() == true
+		val mustFull = forceFull || !hasBaselineSnapshot || popupFallback || nonZeroSceneOffset || captureOverflowed
 
 		// O(1) fast path: when Compose reported zero snapshot/layout invalidations, zero OwnedLayers were
 		// dirtied, and no composited hole moved, skip the full reflective LayoutNode tree walk completely.
@@ -514,6 +542,9 @@ internal class SceneDirtyRegionTracker : AutoCloseable {
 		val mgr = ownedLayerManager
 		val field = dirtyLayersField
 		val installed = installedList
+		if (installed != null) {
+			installed.detach()
+		}
 		if (mgr != null && field != null && installed != null) {
 			runCatching {
 				if (field.get(mgr) === installed) {
@@ -529,6 +560,7 @@ internal class SceneDirtyRegionTracker : AutoCloseable {
 	fun detach() {
 		detachInstalledListOnly()
 		attachedScene = null
+		attachFailed = false
 		rootNode = null
 		sceneLayers = null
 		capturedDirty.clear()
@@ -543,5 +575,8 @@ internal class SceneDirtyRegionTracker : AutoCloseable {
 	companion object {
 		/** Above 72% window coverage, a single unclipped full-surface clear + drawPicture is faster than two scissor passes. */
 		internal const val MAX_PARTIAL_AREA_RATIO = 0.72f
+
+		/** Upper bound on unconsumed dirty-layer captures to guarantee bounded heap retention; overflow falls back to FullWindow. */
+		private const val MAX_CAPTURED_DIRTY = 4096
 	}
 }

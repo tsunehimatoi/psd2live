@@ -498,6 +498,9 @@ class WindowGpu internal constructor(
 		private set
 	private var pendingCarriedViews: Map<String, CompositedView>? = null
 	private val retiredCompositors = ArrayList<WindowCompositor>()
+	private var externalCompositorDelegate: SkikoRenderDelegate? = null
+	private var externalHasInvalidations: (() -> Boolean)? = null
+	private var externalSceneObject: Any? = null
 	internal var hasReplacedWrapper = false
 	internal var skipInnerComposeRender = false
 	private var inTurn = false
@@ -634,6 +637,10 @@ class WindowGpu internal constructor(
 				clearLayerPicture(releaseGpuResources = true)
 				compositor?.close(releaseGpuResources = true)
 				compositor = null
+				pendingCarriedViews = null
+				externalCompositorDelegate = null
+				externalHasInvalidations = null
+				externalSceneObject = null
 				retiredCompositors.forEach { runCatching { it.close(releaseGpuResources = true) } }
 				retiredCompositors.clear()
 				multisampled.close(releaseGpuResources = true)
@@ -661,6 +668,10 @@ class WindowGpu internal constructor(
 				nativeGpu = null
 				compositor?.close(releaseGpuResources = false)
 				compositor = null
+				pendingCarriedViews = null
+				externalCompositorDelegate = null
+				externalHasInvalidations = null
+				externalSceneObject = null
 				retiredCompositors.forEach { runCatching { it.close(releaseGpuResources = false) } }
 				retiredCompositors.clear()
 				multisampled.close(releaseGpuResources = false)
@@ -852,7 +863,8 @@ class WindowGpu internal constructor(
 			}
 			inTurn = true
 			try {
-				resources.flushPendingD3d12SkiaReads()
+				resources.flushPendingNativeSkiaReads()
+				if (isOpenGl) resources.restoreDefaults()
 				runTasks()
 				block(resources).also { consecutiveNativeTurnFailures = 0 }
 			} catch (failure: Throwable) {
@@ -909,7 +921,7 @@ class WindowGpu internal constructor(
 	internal fun install() = ensureInstalled()
 
 	internal fun exportCompositedViews(): Map<String, CompositedView> =
-		compositor?.snapshotViews().orEmpty()
+		compositor?.snapshotViews() ?: pendingCarriedViews.orEmpty()
 
 	internal fun importCompositedViews(views: Map<String, CompositedView>) {
 		if (views.isEmpty()) return
@@ -917,7 +929,7 @@ class WindowGpu internal constructor(
 		if (live != null) {
 			for ((id, v) in views) live.show(id, v)
 		} else {
-			pendingCarriedViews = views
+			pendingCarriedViews = pendingCarriedViews.orEmpty() + views
 		}
 	}
 
@@ -1035,22 +1047,66 @@ class WindowGpu internal constructor(
 	/** Makes the window's context current for work before Skiko's own draw does; true when it is. */
 	private fun makeCurrent(): Boolean = runCatching { backend.makeCurrent() }.getOrDefault(false)
 
+	private fun applyPendingCarriedViews(target: WindowCompositor) {
+		val carried = pendingCarriedViews ?: return
+		pendingCarriedViews = null
+		for ((id, v) in carried) target.show(id, v)
+	}
+
+	/**
+	 * Synchronizes [compositor] with runtime [GraphicsSettings.compositing] (`windowCache`) toggles:
+	 * - When toggled off, snapshots active [CompositedView]s into [pendingCarriedViews] and immediately closes
+	 *   [compositor] so `DirtyLayerCaptureList` is detached (clearing `capturedDirty`) and the 3-slot GPU surfaces
+	 *   and cached layers are released from VRAM.
+	 * - When toggled back on, recreates [compositor] via [create] and restores [pendingCarriedViews].
+	 */
+	internal fun syncCompositorForRuntimeToggle(
+		releaseGpuResources: Boolean,
+		create: () -> WindowCompositor?,
+	): WindowCompositor? {
+		if (!GraphicsSettings.compositing) {
+			val active = compositor
+			if (active != null) {
+				val carried = active.snapshotViews()
+				if (carried.isNotEmpty()) {
+					pendingCarriedViews = pendingCarriedViews.orEmpty() + carried
+				}
+				compositor = null
+				runCatching { active.close(releaseGpuResources) }
+			}
+			return null
+		}
+		return compositor ?: create()?.also { created ->
+			applyPendingCarriedViews(created)
+			compositor = created
+		}
+	}
+
 	/** Installs a direct [WindowCompositor] for a non-AWT host (GLFW + headless `CanvasLayersComposeScene`). */
 	fun installExternalCompositor(
 		renderDelegate: SkikoRenderDelegate,
 		hasInvalidations: () -> Boolean,
 		sceneObject: Any? = null,
 	) {
+		externalCompositorDelegate = renderDelegate
+		externalHasInvalidations = hasInvalidations
+		externalSceneObject = sceneObject
 		val previous = compositor
+		if (!GraphicsSettings.compositing) {
+			if (previous != null) {
+				val carried = previous.snapshotViews()
+				if (carried.isNotEmpty()) pendingCarriedViews = pendingCarriedViews.orEmpty() + carried
+				compositor = null
+				retiredCompositors += previous
+			}
+			return
+		}
 		val composer = WindowCompositor(this, renderDelegate, directHasInvalidations = hasInvalidations, directSceneObject = sceneObject)
 		if (previous != null) {
 			composer.copyViewsFrom(previous)
 			retiredCompositors += previous
 		}
-		pendingCarriedViews?.let { carried ->
-			pendingCarriedViews = null
-			for ((id, v) in carried) composer.show(id, v)
-		}
+		applyPendingCarriedViews(composer)
 		compositor = composer
 	}
 
@@ -1087,7 +1143,11 @@ class WindowGpu internal constructor(
 			}
 			if (current) directContext()?.let(cacheBudget::apply)
 			val liveSkia = if (current) directContext() else null
-			val composer = compositor
+			val composer = syncCompositorForRuntimeToggle(releaseGpuResources = current && liveSkia != null) {
+				val extDelegate = externalCompositorDelegate ?: return@syncCompositorForRuntimeToggle null
+				val extInvalidations = externalHasInvalidations ?: return@syncCompositorForRuntimeToggle null
+				WindowCompositor(this, extDelegate, directHasInvalidations = extInvalidations, directSceneObject = externalSceneObject)
+			}
 			val skia = if (GraphicsSettings.compositing && composer != null) liveSkia else null
 			activeSkiaContext = liveSkia
 			val composited = try {
@@ -1136,28 +1196,29 @@ class WindowGpu internal constructor(
 		// Defer closing the replaced compositor until after the frame unwinds (ensureInstalled can run mid-turn).
 		val previous = compositor
 		val previousWrapper = installed
-		val composer = WindowCompositor(this, inner)
 		if (previous != null) {
 			if (inner !== current || inner is WindowRenderWrapper ||
 				(previousWrapper != null && wrapsRenderDelegate(inner, previousWrapper))
 			) {
 				hasReplacedWrapper = true
 			}
-			composer.copyViewsFrom(previous)
+			val carried = previous.snapshotViews()
+			if (carried.isNotEmpty()) pendingCarriedViews = pendingCarriedViews.orEmpty() + carried
 			retiredCompositors += previous
 		} else if (inheritedFromDisposed != null) {
-			composer.copyViewsFrom(inheritedFromDisposed)
+			val carried = inheritedFromDisposed.snapshotViews()
+			if (carried.isNotEmpty()) pendingCarriedViews = pendingCarriedViews.orEmpty() + carried
 		}
-		pendingCarriedViews?.let { carried ->
-			pendingCarriedViews = null
-			for ((id, v) in carried) composer.show(id, v)
+		compositor = if (GraphicsSettings.compositing) {
+			WindowCompositor(this, inner).also(::applyPendingCarriedViews)
+		} else {
+			null
 		}
-		compositor = composer
 		val wrapper = object : WindowRenderWrapper(this, inner) {
 			override fun onRender(canvas: org.jetbrains.skia.Canvas, width: Int, height: Int, nanoTime: Long) {
 				if (!valid()) return inner.onRender(canvas, width, height, nanoTime)
 				// Replaced by a wrapper around this one (another delegate wrapped it meanwhile): that one does the work.
-				if (compositor !== composer) {
+				if (installed !== this) {
 					if (skipInnerComposeRender) return
 					return inner.onRender(canvas, width, height, nanoTime)
 				}
@@ -1185,16 +1246,19 @@ class WindowGpu internal constructor(
 						} finally {
 							SkiaGpu.endRenderTurn(prevRenderWin)
 						}
-						if (compositor !== composer) {
+						if (installed !== this) {
 							inner.onRender(canvas, width, height, nanoTime)
 							return@withBackendLock
 						}
 						if (current) directContext()?.let(cacheBudget::apply)
 						val liveSkia = if (current) directContext() else null
-						val skia = if (GraphicsSettings.compositing) liveSkia else null
+						val composer = syncCompositorForRuntimeToggle(releaseGpuResources = current && liveSkia != null) {
+							WindowCompositor(this@WindowGpu, inner)
+						}
+						val skia = if (GraphicsSettings.compositing && composer != null) liveSkia else null
 						activeSkiaContext = liveSkia
 						val composited = try {
-							val ok = skia != null && runCatching { composer.render(canvas, width, height, nanoTime, skia) }
+							val ok = skia != null && composer != null && runCatching { composer.render(canvas, width, height, nanoTime, skia) }
 								.onFailure { presentation?.end(false); System.err.println("Window compositor failed: $it") }.getOrDefault(false)
 							if (!ok && !multisampled.render(canvas, width, height) { inner.onRender(it, width, height, nanoTime) })
 								inner.onRender(canvas, width, height, nanoTime)
@@ -1204,7 +1268,7 @@ class WindowGpu internal constructor(
 						}
 						if (composited != _composited.value) {
 							updateCompositedState(composited)
-							composer.invalidate()
+							composer?.invalidate()
 							requestRedraw()
 						}
 						frameStats.record(started, System.nanoTime())
@@ -1213,7 +1277,7 @@ class WindowGpu internal constructor(
 					} finally {
 						try {
 							if (canvasFrame) resources.endCanvasFrame { turn { it.finishPageHandoff() } }
-							if (retiredCompositors.isNotEmpty() && compositor === composer) {
+							if (retiredCompositors.isNotEmpty() && installed === this) {
 								retiredCompositors.forEach { runCatching { it.close() } }
 								retiredCompositors.clear()
 							}

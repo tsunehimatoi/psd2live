@@ -20,6 +20,7 @@ import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -1359,7 +1360,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		canvas.drawRRect(rrect, fillPaint)
 
 		var drewThumb = false
-		if (gpu != null) {
+		if (gpu != null && GpuThumbnailService.isEnabled(gpu)) {
 			val key = ArtMeshThumbnailCache.buildGpuKey(model, drawable)
 			if (key != null) {
 				val slot = GpuThumbnailService.peek(gpu, key)
@@ -1659,7 +1660,10 @@ internal fun HierarchyTreeSkiaViewport(
 ) {
 	val colors = LocalToolColors.current
 	val density = LocalDensity.current
-	val windowGpu = rememberWindowGpu()
+	val softwareCanvas by io.github.psd2live.ui.state.AppSettings.softwareCanvasFlow.collectAsState()
+	val gpuThumbnailsEnabled = !softwareCanvas && !io.github.psd2live.render.CanvasGpu.failed
+	val windowGpu = rememberWindowGpu()?.takeIf { gpuThumbnailsEnabled || it.composited.value }
+	LaunchedEffect(windowGpu, gpuThumbnailsEnabled) { windowGpu?.requestRedraw() }
 	val hoverPreviewHost = LocalHierarchyHoverPreview.current
 	val painter = remember { HierarchySkiaPainter() }
 	DisposableEffect(painter) {

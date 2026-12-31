@@ -93,7 +93,7 @@ internal class GpuTarget(
 	private var nativeTexturePtr: Long = 0L
 	private var nativeFramebufferId: Int = 0
 	private var nativeFormat: Int = 0
-	private var d3d12SkiaReadPending: Boolean = false
+	private var nativeSkiaReadPending: Boolean = false
 	private var lastSkia: DirectContext? = null
 
 	/**
@@ -172,14 +172,13 @@ internal class GpuTarget(
 		val w = width.coerceAtLeast(1)
 		val h = height.coerceAtLeast(1)
 		drawn = null
-		if (dev.backend == P2lRuntime.GPU_BACKEND_D3D12) {
-			// Flush and submit any recorded Skia CopyTextureRegion across all targets on the shared ID3D12CommandQueue
-			// before p2l_gpu records/submits a new render pass or retires `resolve_res` on resize.
-			ownerResources?.flushPendingD3d12SkiaReads()
-			if (d3d12SkiaReadPending) {
-				skia.flush()
-				skia.submit(false)
-				d3d12SkiaReadPending = false
+		if (needsNativeSkiaReadFlush(dev.backend)) {
+			// Flush and submit any recorded Skia reads/copies across all targets on the shared GPU queue/context
+			// before p2l_gpu records/submits a new render pass or retires `resolve_tex`/`resolve_res` on resize.
+			ownerResources?.flushPendingNativeSkiaReads()
+			if (nativeSkiaReadPending) {
+				flushSkiaReadForBackend(dev.backend, skia)
+				nativeSkiaReadPending = false
 			}
 		}
 		val tgt = nativeTarget ?: dev.createTarget().also { nativeTarget = it }
@@ -273,10 +272,12 @@ internal class GpuTarget(
 				// Skia's `makeImageSnapshot` transitions wrapped D3D12 render targets explicitly to `COPY_SOURCE` (0x800)
 				// and keeps `GrD3DResourceState` in `COPY_SOURCE` across subsequent snapshots.
 				tgt.notifyNativeState(D3D12_RESOURCE_STATE_COPY_SOURCE)
+			}
+			if (needsNativeSkiaReadFlush(dev.backend)) {
 				if (ownerResources != null) {
-					ownerResources.markD3d12SkiaReadPending()
+					ownerResources.markNativeSkiaReadPending()
 				} else {
-					d3d12SkiaReadPending = true
+					nativeSkiaReadPending = true
 				}
 				lastSkia = skia
 			}
@@ -294,16 +295,14 @@ internal class GpuTarget(
 		val frame = drawn ?: return null
 		val nat = nativeTarget
 		if (nat != null) {
-			if (nativeDevice?.backend == P2lRuntime.GPU_BACKEND_D3D12) {
-				ownerResources?.flushPendingD3d12SkiaReads()
-				if (d3d12SkiaReadPending) {
+			val backend = nativeDevice?.backend
+			if (backend != null && needsNativeSkiaReadFlush(backend)) {
+				ownerResources?.flushPendingNativeSkiaReads()
+				if (nativeSkiaReadPending) {
 					runCatching {
-						lastSkia?.takeIf { !it.isClosed }?.let {
-							it.flush()
-							it.submit(false)
-						}
+						lastSkia?.let { flushSkiaReadForBackend(backend, it) }
 					}
-					d3d12SkiaReadPending = false
+					nativeSkiaReadPending = false
 				}
 			}
 			val out = nat.readPixels(frame.width, frame.height) ?: return null
@@ -393,18 +392,16 @@ internal class GpuTarget(
 	fun dispose() {
 		drawn = null
 		if (nativeTarget != null || nativeSurface != null || nativeBackendRenderTarget != null) {
-			if (nativeDevice?.backend == P2lRuntime.GPU_BACKEND_D3D12) {
-				ownerResources?.flushPendingD3d12SkiaReads()
-				if (d3d12SkiaReadPending) {
+			val backend = nativeDevice?.backend
+			if (backend != null && needsNativeSkiaReadFlush(backend)) {
+				ownerResources?.flushPendingNativeSkiaReads()
+				if (nativeSkiaReadPending) {
 					runCatching {
-						lastSkia?.takeIf { !it.isClosed }?.let {
-							it.flush()
-							it.submit(false)
-						}
+						lastSkia?.let { flushSkiaReadForBackend(backend, it) }
 					}
 				}
 			}
-			d3d12SkiaReadPending = false
+			nativeSkiaReadPending = false
 			lastSkia = null
 			runCatching { image?.close() }
 			image = null
@@ -434,7 +431,7 @@ internal class GpuTarget(
 	/** Drops managed references when the owning Skia context is already gone (cannot call glDelete* or close GPU Skia wrappers). */
 	fun disposeWithoutContext() {
 		drawn = null
-		d3d12SkiaReadPending = false
+		nativeSkiaReadPending = false
 		lastSkia = null
 		DeadContextRetainer.retain(image)
 		image = null
@@ -503,6 +500,53 @@ internal fun cleanDefaultVertexArray(
 }
 
 /**
+ * Whether [backend] requires flushing Skia's deferred GPU reads (`makeImageSnapshot` / `drawImageRect`) before
+ * `p2l_gpu` overwrites or destroys a shared native resolve texture/render target.
+ */
+internal fun needsNativeSkiaReadFlush(backend: Int): Boolean =
+	backend == P2lRuntime.GPU_BACKEND_D3D12 ||
+		backend == P2lRuntime.GPU_BACKEND_METAL ||
+		backend == P2lRuntime.GPU_BACKEND_OPENGL
+
+/**
+ * Flushes and submits Skia's deferred GPU commands for [backend] without blocking the CPU.
+ * On OpenGL, resets Skia's cached GL state beforehand so Skia re-establishes bindings cleanly after `p2l_gpu`.
+ */
+internal fun flushSkiaReadForBackend(
+	backend: Int,
+	resetGl: () -> Unit,
+	flush: () -> Unit,
+	submit: (Boolean) -> Unit,
+): Boolean {
+	if (!needsNativeSkiaReadFlush(backend)) return false
+	if (backend == P2lRuntime.GPU_BACKEND_OPENGL) {
+		resetGl()
+	}
+	flush()
+	submit(false)
+	return true
+}
+
+internal fun flushSkiaReadForBackend(backend: Int, skia: DirectContext): Boolean {
+	if (skia.isClosed) return false
+	return flushSkiaReadForBackend(
+		backend = backend,
+		resetGl = { skia.resetGLAll() },
+		flush = { skia.flush() },
+		submit = { syncCpu -> skia.submit(syncCpu) },
+	)
+}
+
+/**
+ * A per-[GpuResources] service holding GPU-backed Skia objects that must be retained in [DeadContextRetainer]
+ * rather than closed or dropped to GC when [WindowGpu.dispose] runs after Skiko already destroyed the GPU context.
+ */
+internal interface ContextBoundService : AutoCloseable {
+	/** Drops references without closing GPU-backed Skia wrappers when the owning context is already dead. */
+	fun closeWithoutContext()
+}
+
+/**
  * What one Skia context holds for the renderer: a target per view, the editing canvas renderer, and objects
  * other parts keep per context (the p2lrt renderer and its rigs). Touched only inside [WindowGpu.turn].
  */
@@ -514,7 +558,7 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	private var recordingWindowFrame = false
 	internal var activeNativeTarget: P2lRuntime.GpuDevice.GpuTarget? = null
 		private set
-	private var d3d12SkiaReadPending = false
+	private var nativeSkiaReadPending = false
 
 	internal val nativeGpu: P2lRuntime.GpuDevice? get() = gpu.nativeGpu
 
@@ -527,21 +571,21 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 			).also { sharedTextures = it }
 		}
 
-	internal fun markD3d12SkiaReadPending() {
-		d3d12SkiaReadPending = true
+	internal fun markNativeSkiaReadPending() {
+		nativeSkiaReadPending = true
 	}
 
-	internal fun flushPendingD3d12SkiaReads() {
-		if (!d3d12SkiaReadPending) return
-		d3d12SkiaReadPending = false
-		if (nativeGpu?.backend == P2lRuntime.GPU_BACKEND_D3D12) {
-			runCatching {
-				gpu.directContext()?.takeIf { !it.isClosed }?.let { ctx ->
-					ctx.flush()
-					ctx.submit(false)
-				}
-			}
-		}
+	internal fun hasPendingNativeSkiaReadForTest(): Boolean = nativeSkiaReadPending
+
+	internal fun flushPendingNativeSkiaReads(): Boolean {
+		if (!nativeSkiaReadPending) return false
+		nativeSkiaReadPending = false
+		val backend = nativeGpu?.backend ?: return false
+		if (!needsNativeSkiaReadFlush(backend)) return false
+		return runCatching {
+			val ctx = gpu.directContext() ?: return@runCatching false
+			flushSkiaReadForBackend(backend, ctx)
+		}.getOrDefault(false)
 	}
 
 	internal fun beginCanvasFrame() {
@@ -554,13 +598,13 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	}
 
 	internal fun finishPageHandoff() {
-		flushPendingD3d12SkiaReads()
+		flushPendingNativeSkiaReads()
 		canvas?.finishPageHandoff()
 	}
 
 	/** Frees all GPU and Skia resources while this context is active. */
 	internal fun close() {
-		flushPendingD3d12SkiaReads()
+		flushPendingNativeSkiaReads()
 		targets.values.forEach { runCatching { it.dispose() } }
 		targets.clear()
 		runCatching { canvas?.close() }
@@ -573,12 +617,18 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 
 	/** Drops references when the owning Skia context is already destroyed and GL/Skia GPU calls are unsafe. */
 	internal fun closeWithoutContext() {
-		d3d12SkiaReadPending = false
+		nativeSkiaReadPending = false
 		targets.values.forEach { it.disposeWithoutContext() }
 		targets.clear()
+		for (svc in services.values) {
+			if (svc is ContextBoundService) {
+				runCatching { svc.closeWithoutContext() }
+			} else if (!gpu.isOpenGl) {
+				runCatching { svc.close() }
+			}
+		}
 		if (!gpu.isOpenGl) {
 			runCatching { canvas?.close() }
-			services.values.forEach { runCatching { it.close() } }
 			runCatching { sharedTextures?.close() }
 		} else {
 			sharedTextures?.clearWithoutFree()
@@ -642,7 +692,7 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 
 	/** Frees [viewId]'s target and what the editing renderer keeps for it. */
 	fun release(viewId: String) {
-		flushPendingD3d12SkiaReads()
+		flushPendingNativeSkiaReads()
 		targets.remove(viewId)?.dispose()
 		canvas?.release(viewId, handoffInFrame = recordingWindowFrame)
 	}

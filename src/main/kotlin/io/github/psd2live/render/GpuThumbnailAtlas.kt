@@ -104,7 +104,7 @@ object GpuThumbnailService {
 	private val queueLock = Any()
 	private val windowStates = WeakHashMap<WindowGpu, WindowThumbState>()
 
-	private class WindowThumbState {
+	internal class WindowThumbState {
 		val slots = ConcurrentHashMap<GpuThumbKey, GpuThumbSlot>()
 		val pending = ConcurrentLinkedQueue<GpuThumbRequest>()
 		val pendingKeys = ConcurrentHashMap<GpuThumbKey, Boolean>()
@@ -117,8 +117,22 @@ object GpuThumbnailService {
 		windowStates.getOrPut(gpu) { WindowThumbState() }
 	}
 
+	/**
+	 * Whether GPU thumbnail atlas rendering is active for [gpu].
+	 * Disabled under [RenderPath.SOFTWARE_CANVAS] / [RenderPath.SOFTWARE] (including
+	 * [GraphicsStartupRecovery.Step.SAFE_OPENGL]) and after a fatal [CanvasGpu.failed] error so
+	 * `nativeGpu` / `p2l_gpu` is never initialized or invoked in software-canvas mode.
+	 */
+	fun isEnabled(gpu: WindowGpu?): Boolean =
+		gpu != null &&
+			gpu.valid() &&
+			gpu.gl33Supported &&
+			GraphicsSettings.current.renderPath == RenderPath.GPU &&
+			!CanvasGpu.failed
+
 	/** O(1) lock-free lookup of a ready GPU-resident thumbnail slot. */
 	fun peek(gpu: WindowGpu, key: GpuThumbKey): GpuThumbSlot? {
+		if (!isEnabled(gpu)) return null
 		val slot = stateFor(gpu).slots[key] ?: return null
 		return if (slot.image.isClosed) null else slot
 	}
@@ -128,7 +142,7 @@ object GpuThumbnailService {
 	 * [onBatchReady] is invoked at most once per completed GPU turn on the EDT.
 	 */
 	fun request(gpu: WindowGpu, request: GpuThumbRequest, onBatchReady: () -> Unit) {
-		if (!gpu.valid() || !gpu.gl33Supported) return
+		if (!isEnabled(gpu)) return
 		val state = stateFor(gpu)
 		state.onBatchReady = onBatchReady
 		val existing = state.slots[request.key]
@@ -139,9 +153,19 @@ object GpuThumbnailService {
 	}
 
 	private fun scheduleDrain(gpu: WindowGpu, state: WindowThumbState) {
+		if (!isEnabled(gpu)) {
+			state.pending.clear()
+			state.pendingKeys.clear()
+			return
+		}
 		if (!state.scheduled.compareAndSet(false, true)) return
 		gpu.post { resources ->
 			try {
+				if (!isEnabled(gpu)) {
+					state.pending.clear()
+					state.pendingKeys.clear()
+					return@post
+				}
 				val atlas = resources.service(serviceKey) { GpuThumbnailAtlas(resources, state.slots) }
 				val rendered = atlas.drainBatch(state)
 				if (rendered > 0 && state.notifyPending.compareAndSet(false, true)) {
@@ -152,12 +176,14 @@ object GpuThumbnailService {
 				}
 			} finally {
 				state.scheduled.set(false)
-				if (!state.pending.isEmpty() && gpu.valid()) {
+				if (!state.pending.isEmpty() && isEnabled(gpu)) {
 					scheduleDrain(gpu, state)
 				}
 			}
 		}
 	}
+
+	internal fun pendingCountForTest(gpu: WindowGpu): Int = stateFor(gpu).pending.size
 
 	internal fun clearForTesting() {
 		synchronized(queueLock) {
@@ -170,7 +196,7 @@ object GpuThumbnailService {
 		}
 	}
 
-	private class AtlasPageState(
+	internal class AtlasPageState(
 		val surface: Surface,
 		var snapshot: SkiaImage? = null,
 		var dirty: Boolean = false,
@@ -182,10 +208,10 @@ object GpuThumbnailService {
 
 	private class RetiredImage(val image: SkiaImage, val retireAtTurn: Long)
 
-	private class GpuThumbnailAtlas(
+	internal class GpuThumbnailAtlas(
 		private val resources: GpuResources,
 		private val publishedSlots: ConcurrentHashMap<GpuThumbKey, GpuThumbSlot>,
-	) : AutoCloseable {
+	) : ContextBoundService {
 		private val pages = ArrayList<AtlasPageState>(2)
 		private val lruOrder = LinkedHashMap<GpuThumbKey, Pair<Int, Int>>(128, 0.75f, true) // key -> (pageIdx, slotIdx)
 		private val retired = ArrayDeque<RetiredImage>()
@@ -309,7 +335,10 @@ object GpuThumbnailService {
 				SkiaRect.makeXYWH(dstLeft, dstTop, outW.toFloat(), outH.toFloat()),
 				copyPaint,
 			)
-			resources.markD3d12SkiaReadPending()
+			resources.markNativeSkiaReadPending()
+			// Flush deferred Skia drawImageRect on OpenGL, Metal, and D3D12 before the next batch iteration
+			// overwrites the reused SCRATCH_VIEW_ID resolve texture.
+			resources.flushPendingNativeSkiaReads()
 			page.slotKeys[slotIdx] = req.key
 			page.slotRects[slotIdx] = floatArrayOf(dstLeft, dstTop, outW.toFloat(), outH.toFloat())
 			page.dirty = true
@@ -379,17 +408,45 @@ object GpuThumbnailService {
 			}
 		}
 
-		override fun close() {
+		internal fun addPageForTest(surface: Surface, snapshot: SkiaImage?, retiredImage: SkiaImage?, key: GpuThumbKey) {
+			val pageIdx = pages.size
+			val page = AtlasPageState(surface, snapshot = snapshot)
+			page.slotKeys[0] = key
+			page.nextFree = 1
+			pages.add(page)
+			lruOrder[key] = pageIdx to 0
+			if (snapshot != null) {
+				publishedSlots[key] = GpuThumbSlot(snapshot, 0f, 0f, 16f, 16f)
+			}
+			if (retiredImage != null) {
+				retired.addLast(RetiredImage(retiredImage, turnCounter + RETIRE_DELAY_TURNS))
+			}
+		}
+
+		override fun close() = close(releaseGpuResources = true)
+
+		override fun closeWithoutContext() = close(releaseGpuResources = false)
+
+		internal fun close(releaseGpuResources: Boolean) {
 			for (key in lruOrder.keys) publishedSlots.remove(key)
 			lruOrder.clear()
-			runCatching { resources.release(SCRATCH_VIEW_ID) }
+			if (releaseGpuResources) {
+				runCatching { resources.release(SCRATCH_VIEW_ID) }
+			}
 			while (retired.isNotEmpty()) {
-				runCatching { retired.removeFirst().image.close() }
+				val img = retired.removeFirst().image
+				if (releaseGpuResources) runCatching { img.close() } else DeadContextRetainer.retain(img)
 			}
 			for (page in pages) {
-				runCatching { page.snapshot?.close() }
+				val snap = page.snapshot
 				page.snapshot = null
-				runCatching { page.surface.close() }
+				if (releaseGpuResources) {
+					runCatching { snap?.close() }
+					runCatching { page.surface.close() }
+				} else {
+					DeadContextRetainer.retain(snap)
+					DeadContextRetainer.retain(page.surface)
+				}
 			}
 			pages.clear()
 			runCatching { clearPaint.close() }

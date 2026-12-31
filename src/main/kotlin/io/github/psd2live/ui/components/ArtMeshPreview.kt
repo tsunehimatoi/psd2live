@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
@@ -127,7 +128,8 @@ internal fun ArtMeshPreview(
 ) {
 	val colors = LocalToolColors.current
 	val density = LocalDensity.current
-	val windowGpu = io.github.psd2live.ui.views.rememberWindowGpu()?.takeIf { it.valid() && it.gl33Supported }
+	val softwareCanvas by io.github.psd2live.ui.state.AppSettings.softwareCanvasFlow.collectAsState()
+	val windowGpu = io.github.psd2live.ui.views.rememberWindowGpu()?.takeIf { GpuThumbnailService.isEnabled(it) }
 	var measuredPx by remember { mutableIntStateOf(0) }
 
 	val requestedPx = if (size != null) {
@@ -136,7 +138,7 @@ internal fun ArtMeshPreview(
 		val padPx = with(density) { (contentPadding * 2).toPx() }.roundToInt()
 		(measuredPx - padPx).coerceAtLeast(0)
 	}
-	val useGpuAtlas = windowGpu != null && requestedPx in 1..(GpuThumbnailService.SLOT_PX + 32)
+	val useGpuAtlas = !softwareCanvas && !io.github.psd2live.render.CanvasGpu.failed && windowGpu != null && requestedPx in 1..(GpuThumbnailService.SLOT_PX + 32)
 	val tier = if (requestedPx > 0) ArtMeshThumbnailCache.tier(requestedPx) else 0
 
 	val gpuKey = remember(model, drawable, useGpuAtlas) {
