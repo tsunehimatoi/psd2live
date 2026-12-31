@@ -151,6 +151,34 @@ p2l-mcp stdio                                  # 네이티브 Stdio MCP 서비�
 | **`p2l-player` 독립 뷰어** | 독립 저장소 [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player): `p2l-runtime` 기반 순수 Rust 경량 크로스 플랫폼 뷰어(JVM 불필요)로 `.p2lrt`와 Cubism 모델, 투명 데스크톱, 항상 위 고정, 파라미터 슬라이더, 모션 재생을 지원하며 `p2l-desktop`과 일관된 시각 스타일 제공 | MIT, 일상 프리뷰 / 파라미터 조절 / 애니메이션 재생에 집중 |
 | **언어 바인딩 및 엔진 연동** | C / C++, Web(WebAssembly + WebGL), Godot `P2LCharacter` 노드([`runtime/godot/`](runtime/godot/)), C# / .NET 및 모바일 네이티브 바인딩 | MIT, 자세한 내용은 [다국어 바인딩](runtime/bindings/README.ko.md) 참고 |
 
+<details>
+<summary><b>플랫폼 및 GPU 백엔드 호환성 매트릭스 (C ABI 1.8)</b> (<code>●</code> 실기+CI · <code>◐</code> 실기 · <code>◇</code> CI · <code>~</code> 이론 호환 · <code>—</code> 미지원)</summary>
+
+<br>
+
+| 백엔드 | Windows | Linux | macOS | Android | iOS | HarmonyOS NEXT | Web |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Direct3D 12** | ●<sup>1</sup> | — | — | — | — | — | — |
+| **Direct3D 11** | ●<sup>1</sup> | — | — | — | — | — | — |
+| **Metal** | — | — | ◇<sup>3</sup> | — | ~<sup>5</sup> | — | — |
+| **OpenGL 3.3 / ES 3.0** | ◐<sup>1</sup> | ●<sup>2</sup> | ~<sup>3</sup> | ◐<sup>4</sup> | ~<sup>5</sup> | ~<sup>5</sup> | ◐<sup>6</sup> |
+| **Vulkan 1.1+** | ◐<sup>1</sup> | ●<sup>2</sup> | ~<sup>3,7</sup> | ◐<sup>4</sup> | ~<sup>5,7</sup> | ~<sup>5</sup> | — |
+| **소프트웨어** *(`p2l_render` / SW GPU)* | ●<sup>1</sup> | ●<sup>2</sup> | ◇<sup>3</sup> | ◐<sup>4</sup> | ~<sup>5</sup> | ~<sup>5</sup> | ~<sup>6</sup> |
+
+> **범례:** `●` 실기 + CI 검증 · `◐` 실기 검증(CI 빌드 확인) · `◇` CI 검증 · `~` 이론 호환(구현·컴파일 가능, 실기 검증 대기) · `—` 미지원 / 비호환.
+>
+> <sup>1</sup> **Windows**: 외장·내장 GPU 환경에서 실기 검증; CI에서도 WARP 기반 D3D12 / D3D11 및 소프트웨어 렌더링을 자동 검증.  
+> <sup>2</sup> **Linux**: 외장 GPU 환경에서 실기 검증; CI에서는 x86_64·ARM64에서 Xvfb(Mesa llvmpipe)와 Mesa Lavapipe로 자동 검증.  
+> <sup>3</sup> **macOS**: CI의 Apple Silicon(Metal API Validation 활성) 및 Intel 러너에서 Metal과 소프트웨어 렌더링을 자동 검증; macOS OpenGL은 OS 지원 중단 예정이므로 Metal 권장.  
+> <sup>4</sup> **Android**: `arm64-v8a` 실기 검증(선택형 `cubism-host` 동적 로드 포함); 릴리스 CI에서 `arm64-v8a`·`armeabi-v7a`·`x86_64` 크로스 컴파일.  
+> <sup>5</sup> **iOS · HarmonyOS NEXT**: iOS는 릴리스 CI에서 `P2lRuntime.xcframework`(기기 + 시뮬레이터)를 크로스 컴파일; HarmonyOS NEXT는 GLES 3.0 / Vulkan / 소프트웨어 및 선택형 Host 경로 구현 완료(둘 다 실기 검증 대기).  
+> <sup>6</sup> **Web**: 실제 브라우저에서 `p2l.js`(WebGL) + `p2l_runtime.wasm` 재생 검증(CI에서 WASM32 빌드 확인). 네이티브 `p2l_gpu_*`는 WASM32 미적용, CPU `p2l_render`는 WASM32에서 컴파일·내보내기됨.  
+> <sup>7</sup> **MoltenVK**: macOS / iOS의 Vulkan은 MoltenVK 경로 사용(`libMoltenVK.dylib` / `libvulkan.1.dylib` 또는 호스트 제공 `vkGetInstanceProcAddr`).
+
+자세한 명세는 [런타임 명세](docs/ko/spec/RUNTIME.md#플랫폼-및-gpu-백엔드-호환성-매트릭스abi-18)를 참고하세요.
+
+</details>
+
 ---
 
 ## 가져오기 및 내보내기

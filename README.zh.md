@@ -151,6 +151,34 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 | **`p2l-player` 独立预览器** | 独立仓库 [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player)：基于 `p2l-runtime` 的纯 Rust 轻量跨平台预览器（无需 JVM），支持 `.p2lrt` 与 Cubism 模型、透明桌面、置顶、参数滑块与动画播放，视觉风格与 `p2l-desktop` 一致 | MIT，专注日常预览 / 调参 / 动画播放 |
 | **语言绑定与引擎集成** | C / C++、Web（WebAssembly + WebGL）、Godot `P2LCharacter` 节点（[`runtime/godot/`](runtime/godot/)）、C# / .NET 与移动端原生工程绑定 | MIT，详见[多语言绑定](runtime/bindings/README.zh.md) |
 
+<details>
+<summary><b>平台与 GPU 后端兼容性矩阵（C ABI 1.8）</b>（<code>●</code> 实测+CI · <code>◐</code> 实测 · <code>◇</code> CI · <code>~</code> 理论兼容 · <code>—</code> 不支持）</summary>
+
+<br>
+
+| 后端 | Windows | Linux | macOS | Android | iOS | HarmonyOS NEXT | Web |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Direct3D 12** | ●<sup>1</sup> | — | — | — | — | — | — |
+| **Direct3D 11** | ●<sup>1</sup> | — | — | — | — | — | — |
+| **Metal** | — | — | ◇<sup>3</sup> | — | ~<sup>5</sup> | — | — |
+| **OpenGL 3.3 / ES 3.0** | ◐<sup>1</sup> | ●<sup>2</sup> | ~<sup>3</sup> | ◐<sup>4</sup> | ~<sup>5</sup> | ~<sup>5</sup> | ◐<sup>6</sup> |
+| **Vulkan 1.1+** | ◐<sup>1</sup> | ●<sup>2</sup> | ~<sup>3,7</sup> | ◐<sup>4</sup> | ~<sup>5,7</sup> | ~<sup>5</sup> | — |
+| **软件光栅** *（`p2l_render` / SW GPU）* | ●<sup>1</sup> | ●<sup>2</sup> | ◇<sup>3</sup> | ◐<sup>4</sup> | ~<sup>5</sup> | ~<sup>5</sup> | ~<sup>6</sup> |
+
+> **符号说明：** `●` 实测 + CI 通过 · `◐` 真机/实卡实测通过（CI 覆盖编译） · `◇` 仅 CI 自动化验证 · `~` 理论兼容（已实现并可编译，待真机实测） · `—` 不支持 / 不兼容。
+>
+> <sup>1</sup> **Windows**：已在独显与核显双显卡环境实测；CI 另在 WARP 下自动验证 D3D12、D3D11 与软件光栅。  
+> <sup>2</sup> **Linux**：已在独显环境实测；CI 在 x86_64 与 ARM64 上通过 Xvfb（Mesa llvmpipe）与 Mesa Lavapipe 自动验证。  
+> <sup>3</sup> **macOS**：CI 在 Apple Silicon（启用 Metal API Validation）与 Intel 节点上自动验证 Metal 与软件光栅；macOS OpenGL 已被系统弃用，推荐优先使用 Metal。  
+> <sup>4</sup> **Android**：已在 `arm64-v8a` 真机实测（含可选 `cubism-host` 动态加载）；发行 CI 交叉编译 `arm64-v8a`、`armeabi-v7a` 与 `x86_64`。  
+> <sup>5</sup> **iOS 与 HarmonyOS NEXT**：iOS 由发行 CI 交叉编译 `P2lRuntime.xcframework`（真机 + 模拟器）；HarmonyOS NEXT 已实现 GLES 3.0 / Vulkan / 软件光栅与可选 Host 路径；二者均待真机实测。  
+> <sup>6</sup> **Web**：浏览器端经 `p2l.js`（WebGL）+ `p2l_runtime.wasm` 实测可用，CI 校验 WASM32 编译；原生 `p2l_gpu_*` 后端不适用于 WASM32，CPU `p2l_render` 在 WASM32 下已导出并编译。  
+> <sup>7</sup> **MoltenVK**：macOS / iOS 端 Vulkan 经 MoltenVK 适配（`libMoltenVK.dylib` / `libvulkan.1.dylib` 或宿主传入 `vkGetInstanceProcAddr`）。
+
+完整规范见[运行时规范](docs/zh/spec/RUNTIME.md#平台与-gpu-后端兼容性矩阵abi-18)。
+
+</details>
+
 ---
 
 ## 导入与导出

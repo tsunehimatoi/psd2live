@@ -86,3 +86,24 @@
   - **Android / iOS**：`runtime/build_android.sh` が NDK で `arm64-v8a` / `armeabi-v7a` / `x86_64` 向け `libp2l_runtime.so` をビルドし、CI で iOS XCFramework も同期ビルドします。
   - **Web**：書き出し先 `web` が `index.html`、`p2l.js`（ES モジュール `P2LPlayer`）、`p2l_runtime.wasm` を出力（ランタイム変更後は `./gradlew :targets:web:updateWasm` で更新）。WebGL が全ブレンドモード、マスク、隔離グループ、高度モード切替を完全実装。
   - **Godot 4**：`runtime/godot/` が `P2LCharacter` ノードを提供し、ヘッダ規則に沿ってシェーダとオフスクリーンビューポートで全ブレンドモード、通常/反転マスク、入れ子隔離グループを実装。
+
+### プラットフォームと GPU バックエンド互換マトリックス（ABI 1.8）
+
+| バックエンド | Windows | Linux | macOS | Android | iOS | HarmonyOS NEXT | Web |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Direct3D 12** | ●<sup>1</sup> | — | — | — | — | — | — |
+| **Direct3D 11** | ●<sup>1</sup> | — | — | — | — | — | — |
+| **Metal** | — | — | ◇<sup>3</sup> | — | ~<sup>5</sup> | — | — |
+| **OpenGL 3.3 / ES 3.0** | ◐<sup>1</sup> | ●<sup>2</sup> | ~<sup>3</sup> | ◐<sup>4</sup> | ~<sup>5</sup> | ~<sup>5</sup> | ◐<sup>6</sup> |
+| **Vulkan 1.1+** | ◐<sup>1</sup> | ●<sup>2</sup> | ~<sup>3,7</sup> | ◐<sup>4</sup> | ~<sup>5,7</sup> | ~<sup>5</sup> | — |
+| **ソフトウェア** *（`p2l_render` / SW GPU）* | ●<sup>1</sup> | ●<sup>2</sup> | ◇<sup>3</sup> | ◐<sup>4</sup> | ~<sup>5</sup> | ~<sup>5</sup> | ~<sup>6</sup> |
+
+> **凡例：** `●` 実機 + CI 検証済み · `◐` 実機検証済み（CI ビルド確認） · `◇` CI 検証のみ · `~` 理論対応（実装・ビルド可、実機検証待ち） · `—` 非対応 / 非互換。
+>
+> <sup>1</sup> **Windows**：独立・内蔵 GPU の双方で実機検証済み。CI でも WARP 上の D3D12 / D3D11 とソフトウェア描画を自動検証。  
+> <sup>2</sup> **Linux**：独立 GPU 環境で実機検証済み。CI では x86_64・ARM64 上で Xvfb（Mesa llvmpipe）および Mesa Lavapipe により自動検証。  
+> <sup>3</sup> **macOS**：CI の Apple Silicon（Metal API Validation 有効）および Intel ランナー上で Metal とソフトウェア描画を検証。macOS の OpenGL は非推奨のため Metal を推奨。  
+> <sup>4</sup> **Android**：`arm64-v8a` 実機で検証済み（任意の `cubism-host` 動的読み込み含む）。リリース CI で `arm64-v8a`・`armeabi-v7a`・`x86_64` をクロスコンパイル。  
+> <sup>5</sup> **iOS・HarmonyOS NEXT**：iOS はリリース CI で `P2lRuntime.xcframework`（実機＋シミュレータ）をクロスコンパイル。HarmonyOS NEXT は GLES 3.0 / Vulkan / ソフトウェアと任意 Host 経路を実装済み（いずれも実機検証待ち）。  
+> <sup>6</sup> **Web**：実ブラウザで `p2l.js`（WebGL）+ `p2l_runtime.wasm` を検証済み（CI で WASM32 ビルドを確認）。ネイティブ `p2l_gpu_*` は WASM32 非対象、CPU `p2l_render` は WASM32 でビルド・エクスポート済み。  
+> <sup>7</sup> **MoltenVK**：macOS / iOS 上の Vulkan は MoltenVK 経由（`libMoltenVK.dylib` / `libvulkan.1.dylib` またはホスト提供の `vkGetInstanceProcAddr`）。

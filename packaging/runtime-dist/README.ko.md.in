@@ -36,14 +36,24 @@
 
 외부 런타임 의존성이 없는 내장 렌더러(`p2l_gpu_*` + `p2l_render`)와 함께 호스트 측 메시 데이터 직접 추출도 지원합니다:
 
-| 백엔드 | Windows | macOS | Linux | Android | iOS | HarmonyOS NEXT | Web |
+| 백엔드 | Windows | Linux | macOS | Android | iOS | HarmonyOS NEXT | Web |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Direct3D 12** | ✓ | — | — | — | — | — | — |
-| **Direct3D 11** | ✓ | — | — | — | — | — | — |
-| **Metal** | — | ✓ | — | — | ✓ | — | — |
-| **OpenGL 3.3 / ES 3.0** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | WebGL (WASM) |
-| **Vulkan 1.1+** | ✓ | ✓ *(MoltenVK)* | ✓ | ✓ | ✓ *(MoltenVK)* | ✓ | — |
-| **소프트웨어(`p2l_render`)** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **Direct3D 12** | ●<sup>1</sup> | — | — | — | — | — | — |
+| **Direct3D 11** | ●<sup>1</sup> | — | — | — | — | — | — |
+| **Metal** | — | — | ◇<sup>3</sup> | — | ~<sup>5</sup> | — | — |
+| **OpenGL 3.3 / ES 3.0** | ◐<sup>1</sup> | ●<sup>2</sup> | ~<sup>3</sup> | ◐<sup>4</sup> | ~<sup>5</sup> | ~<sup>5</sup> | ◐<sup>6</sup> |
+| **Vulkan 1.1+** | ◐<sup>1</sup> | ●<sup>2</sup> | ~<sup>3,7</sup> | ◐<sup>4</sup> | ~<sup>5,7</sup> | ~<sup>5</sup> | — |
+| **소프트웨어** *(`p2l_render` / SW GPU)* | ●<sup>1</sup> | ●<sup>2</sup> | ◇<sup>3</sup> | ◐<sup>4</sup> | ~<sup>5</sup> | ~<sup>5</sup> | ~<sup>6</sup> |
+
+> **범례:** `●` 실기 + CI 검증 · `◐` 실기 검증(CI 빌드 확인) · `◇` CI 검증 · `~` 이론 호환(구현·컴파일 가능, 실기 검증 대기) · `—` 미지원 / 비호환.
+>
+> <sup>1</sup> **Windows**: 외장·내장 GPU 환경에서 실기 검증; CI에서도 WARP 기반 D3D12 / D3D11 및 소프트웨어 렌더링을 자동 검증.  
+> <sup>2</sup> **Linux**: 외장 GPU 환경에서 실기 검증; CI에서는 x86_64·ARM64에서 Xvfb(Mesa llvmpipe)와 Mesa Lavapipe로 자동 검증.  
+> <sup>3</sup> **macOS**: CI의 Apple Silicon(Metal API Validation 활성) 및 Intel 러너에서 Metal과 소프트웨어 렌더링을 자동 검증; macOS OpenGL은 OS 지원 중단 예정이므로 Metal 권장.  
+> <sup>4</sup> **Android**: `arm64-v8a` 실기 검증(선택형 `cubism-host` 동적 로드 포함); 릴리스 CI에서 `arm64-v8a`·`armeabi-v7a`·`x86_64` 크로스 컴파일.  
+> <sup>5</sup> **iOS · HarmonyOS NEXT**: iOS는 릴리스 CI에서 `P2lRuntime.xcframework`(기기 + 시뮬레이터)를 크로스 컴파일; HarmonyOS NEXT는 GLES 3.0 / Vulkan / 소프트웨어 및 선택형 Host 경로 구현 완료(둘 다 실기 검증 대기).  
+> <sup>6</sup> **Web**: 실제 브라우저에서 `p2l.js`(WebGL) + `p2l_runtime.wasm` 재생 검증(CI에서 WASM32 빌드 확인). 네이티브 `p2l_gpu_*`는 WASM32 미적용, CPU `p2l_render`는 WASM32에서 컴파일·내보내기됨.  
+> <sup>7</sup> **MoltenVK**: macOS / iOS의 Vulkan은 MoltenVK 경로 사용(`libMoltenVK.dylib` / `libvulkan.1.dylib` 또는 호스트 제공 `vkGetInstanceProcAddr`).
 
 바로 실행할 수 있는 데스크톱 뷰어가 필요하신가요? **[`p2l-player`](https://github.com/tsunehimatoi/p2l-player)**는 `p2l-runtime` 위에 직접 구축된 경량 크로스 플랫폼 모델 뷰어로, 하드웨어 가속 렌더링, 투명 데스크톱 모드, 항상 위 고정, 파라미터 조절 및 애니메이션 재생을 지원합니다.
 

@@ -86,3 +86,24 @@
   - **Android / iOS**：`runtime/build_android.sh` 使用 NDK 构建 `arm64-v8a` / `armeabi-v7a` / `x86_64` 的 `libp2l_runtime.so`，CI 同步构建 iOS XCFramework；
   - **Web**：导出目标 `web` 输出 `index.html`、`p2l.js`（ES 模块 `P2LPlayer`）与 `p2l_runtime.wasm`（修改运行时后经 `./gradlew :targets:web:updateWasm` 更新），WebGL 完整实现全部混合模式、遮罩、隔离组与高级模式切换；
   - **Godot 4**：`runtime/godot/` 提供 `P2LCharacter` 节点，按头文件规则经着色器与离屏视口实现全部混合模式、正反相遮罩与嵌套隔离组。
+
+### 平台与 GPU 后端兼容性矩阵（ABI 1.8）
+
+| 后端 | Windows | Linux | macOS | Android | iOS | HarmonyOS NEXT | Web |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Direct3D 12** | ●<sup>1</sup> | — | — | — | — | — | — |
+| **Direct3D 11** | ●<sup>1</sup> | — | — | — | — | — | — |
+| **Metal** | — | — | ◇<sup>3</sup> | — | ~<sup>5</sup> | — | — |
+| **OpenGL 3.3 / ES 3.0** | ◐<sup>1</sup> | ●<sup>2</sup> | ~<sup>3</sup> | ◐<sup>4</sup> | ~<sup>5</sup> | ~<sup>5</sup> | ◐<sup>6</sup> |
+| **Vulkan 1.1+** | ◐<sup>1</sup> | ●<sup>2</sup> | ~<sup>3,7</sup> | ◐<sup>4</sup> | ~<sup>5,7</sup> | ~<sup>5</sup> | — |
+| **软件光栅** *（`p2l_render` / SW GPU）* | ●<sup>1</sup> | ●<sup>2</sup> | ◇<sup>3</sup> | ◐<sup>4</sup> | ~<sup>5</sup> | ~<sup>5</sup> | ~<sup>6</sup> |
+
+> **符号说明：** `●` 实测 + CI 通过 · `◐` 真机/实卡实测通过（CI 覆盖编译） · `◇` 仅 CI 自动化验证 · `~` 理论兼容（已实现并可编译，待真机实测） · `—` 不支持 / 不兼容。
+>
+> <sup>1</sup> **Windows**：已在独显与核显双显卡环境实测；CI 另在 WARP 下自动验证 D3D12、D3D11 与软件光栅。  
+> <sup>2</sup> **Linux**：已在独显环境实测；CI 在 x86_64 与 ARM64 上通过 Xvfb（Mesa llvmpipe）与 Mesa Lavapipe 自动验证。  
+> <sup>3</sup> **macOS**：CI 在 Apple Silicon（启用 Metal API Validation）与 Intel 节点上自动验证 Metal 与软件光栅；macOS OpenGL 已被系统弃用，推荐优先使用 Metal。  
+> <sup>4</sup> **Android**：已在 `arm64-v8a` 真机实测（含可选 `cubism-host` 动态加载）；发行 CI 交叉编译 `arm64-v8a`、`armeabi-v7a` 与 `x86_64`。  
+> <sup>5</sup> **iOS 与 HarmonyOS NEXT**：iOS 由发行 CI 交叉编译 `P2lRuntime.xcframework`（真机 + 模拟器）；HarmonyOS NEXT 已实现 GLES 3.0 / Vulkan / 软件光栅与可选 Host 路径；二者均待真机实测。  
+> <sup>6</sup> **Web**：浏览器端经 `p2l.js`（WebGL）+ `p2l_runtime.wasm` 实测可用，CI 校验 WASM32 编译；原生 `p2l_gpu_*` 后端不适用于 WASM32，CPU `p2l_render` 在 WASM32 下已导出并编译。  
+> <sup>7</sup> **MoltenVK**：macOS / iOS 端 Vulkan 经 MoltenVK 适配（`libMoltenVK.dylib` / `libvulkan.1.dylib` 或宿主传入 `vkGetInstanceProcAddr`）。

@@ -86,3 +86,24 @@ The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 8`; 
   - **Android / iOS**: `runtime/build_android.sh` builds `libp2l_runtime.so` for `arm64-v8a` / `armeabi-v7a` / `x86_64` via NDK, and CI builds the iOS XCFramework in parallel;
   - **Web**: Export target `web` emits `index.html`, `p2l.js` (ES module `P2LPlayer`), and `p2l_runtime.wasm` (rebuild via `./gradlew :targets:web:updateWasm` after runtime changes); WebGL implements all blend modes, masks, isolated groups, and advanced mode switching;
   - **Godot 4**: `runtime/godot/` provides `P2LCharacter`, implementing all blend modes, normal/inverted masks, and nested isolated groups via shaders and offscreen viewports.
+
+### Platform & GPU Backend Compatibility Matrix (ABI 1.8)
+
+| Backend | Windows | Linux | macOS | Android | iOS | HarmonyOS NEXT | Web |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Direct3D 12** | ●<sup>1</sup> | — | — | — | — | — | — |
+| **Direct3D 11** | ●<sup>1</sup> | — | — | — | — | — | — |
+| **Metal** | — | — | ◇<sup>3</sup> | — | ~<sup>5</sup> | — | — |
+| **OpenGL 3.3 / ES 3.0** | ◐<sup>1</sup> | ●<sup>2</sup> | ~<sup>3</sup> | ◐<sup>4</sup> | ~<sup>5</sup> | ~<sup>5</sup> | ◐<sup>6</sup> |
+| **Vulkan 1.1+** | ◐<sup>1</sup> | ●<sup>2</sup> | ~<sup>3,7</sup> | ◐<sup>4</sup> | ~<sup>5,7</sup> | ~<sup>5</sup> | — |
+| **Software** *(`p2l_render` / SW GPU)* | ●<sup>1</sup> | ●<sup>2</sup> | ◇<sup>3</sup> | ◐<sup>4</sup> | ~<sup>5</sup> | ~<sup>5</sup> | ~<sup>6</sup> |
+
+> **Legend:** `●` Hardware & CI verified · `◐` Hardware verified (CI compiles) · `◇` CI verified · `~` Theoretically compatible (implemented & compiles; real-device test pending) · `—` Unsupported / incompatible.
+>
+> <sup>1</sup> **Windows**: Verified on real discrete and integrated GPUs; CI runs D3D12, D3D11 (WARP), and Software.  
+> <sup>2</sup> **Linux**: Verified on real discrete GPUs; CI covers x86_64 and ARM64 via Xvfb (Mesa llvmpipe) and Mesa Lavapipe.  
+> <sup>3</sup> **macOS**: CI verifies Metal (with Metal API Validation) and Software on Apple Silicon and Intel runners; Apple deprecated OpenGL (Metal recommended).  
+> <sup>4</sup> **Android**: Verified on a real `arm64-v8a` device (incl. optional `cubism-host` dynamic loading); release CI cross-compiles `arm64-v8a`, `armeabi-v7a`, and `x86_64`.  
+> <sup>5</sup> **iOS & HarmonyOS NEXT**: Release CI cross-compiles `P2lRuntime.xcframework` (device + simulator) for iOS; HarmonyOS NEXT GLES 3.0 / Vulkan / Software and optional Host paths are implemented; both await real-device verification.  
+> <sup>6</sup> **Web**: Browser playback uses WebGL via `p2l.js` + `p2l_runtime.wasm` (verified in real browsers; WASM32 checked in CI). Native `p2l_gpu_*` backends do not apply to WASM32; CPU `p2l_render` compiles and exports on WASM32.  
+> <sup>7</sup> **MoltenVK**: Vulkan on macOS/iOS routes through MoltenVK (`libMoltenVK.dylib` / `libvulkan.1.dylib` or host-supplied `vkGetInstanceProcAddr`).
