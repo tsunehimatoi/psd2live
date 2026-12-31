@@ -1,0 +1,18 @@
+[package]
+name = "psd2live-desktop-host"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+description = "Standalone PSD2Live desktop host native bridge: Skiko D3D12/Metal window interop and zero-copy GPU editor overlay renderer."
+publish = false
+
+[lib]
+name = "psd2live_desktop_host"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"
