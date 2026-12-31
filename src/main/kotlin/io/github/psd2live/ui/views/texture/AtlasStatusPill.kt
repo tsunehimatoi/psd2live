@@ -17,6 +17,7 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.render.WindowGpu
 import io.github.psd2live.ui.BoundingHandle
 import io.github.psd2live.ui.CanvasCursors
+import io.github.psd2live.ui.state.AtlasWorkspaceController
 import io.github.psd2live.ui.state.TextureDensity
 import io.github.psd2live.ui.state.TextureSnapshot
 import io.github.psd2live.ui.state.TileDragDraft
@@ -58,6 +59,7 @@ internal fun AtlasStatusPill(
 	viewId: String,
 	composited: Boolean,
 	modifier: Modifier = Modifier,
+	operationLabel: String? = null,
 ) {
 	val painter = remember { AtlasStatusPillPainter() }
 	val currentSnapshot by rememberUpdatedState(snapshot)
@@ -66,13 +68,26 @@ internal fun AtlasStatusPill(
 	val currentPageWidth by rememberUpdatedState(pageWidth)
 	val currentPageHeight by rememberUpdatedState(pageHeight)
 	val currentBusy by rememberUpdatedState(busy)
+	val currentOperationLabel by rememberUpdatedState(operationLabel)
 	val currentColors by rememberUpdatedState(colors)
 
 	fun paintPill(canvas: org.jetbrains.skia.Canvas, width: Float, height: Float, density: Float, fontScale: Float) {
 		val snap = currentSnapshot
 		val p = currentPage.coerceIn(0, snap.atlas.pages.lastIndex)
 		val scale = live.zoom * live.fitScale(currentPageWidth, currentPageHeight)
-		val (text, warning) = statusText(snap, currentTiles, live.tileDrag, live.densityDrag, live.turnDrag, live.hovered, p, scale, currentBusy)
+		val resolvedLabel = currentOperationLabel ?: AtlasWorkspaceController.activeOperationLabel(snap.projectId)
+		val (text, warning) = statusText(
+			snapshot = snap,
+			tiles = currentTiles,
+			draft = live.tileDrag,
+			scaling = live.densityDrag,
+			turning = live.turnDrag,
+			hovered = live.hovered,
+			page = p,
+			scale = scale,
+			busy = currentBusy,
+			operationLabel = resolvedLabel,
+		)
 		painter.draw(canvas, width, height, density, fontScale, text, warning, currentColors)
 	}
 
@@ -259,8 +274,9 @@ internal fun statusText(
 	page: Int,
 	scale: Float,
 	busy: Boolean = false,
+	operationLabel: String? = null,
 ): Pair<String, Boolean> {
-	if (busy) return tr("texture.atlas.arranging") to false
+	if (busy) return (operationLabel?.takeIf { it.isNotBlank() } ?: tr("texture.atlas.arranging")) to false
 	val zoom = "${Math.round(scale * 100f)}%"
 	if (scaling != null) {
 		val tile = tiles.firstOrNull { it.layerId == scaling.primary }

@@ -32,6 +32,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerButton
@@ -64,6 +65,7 @@ import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.ui.CreatePlacementKind
 import io.github.psd2live.ui.CreateRelation
+import io.github.psd2live.ui.components.ArtMeshThumbOutcome
 import io.github.psd2live.ui.components.ArtMeshThumbnailCache
 import io.github.psd2live.ui.components.IconMoveToRoot
 import io.github.psd2live.ui.state.FileDropIntent
@@ -73,9 +75,16 @@ import io.github.psd2live.ui.state.ReferenceTarget
 import io.github.psd2live.ui.state.TreeDropMark
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.ToolColors
+import io.github.psd2live.util.UiThreadDispatch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.jetbrains.skia.Canvas as SkiaCanvas
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontStyle
+import org.jetbrains.skia.Image as SkiaImage
 import org.jetbrains.skia.Paint as SkiaPaint
 import org.jetbrains.skia.PaintMode as SkiaPaintMode
 import org.jetbrains.skia.PaintStrokeCap as SkiaPaintStrokeCap
@@ -90,6 +99,7 @@ import org.jetbrains.skia.paragraph.ParagraphBuilder
 import org.jetbrains.skia.paragraph.ParagraphStyle
 import org.jetbrains.skia.paragraph.TextStyle
 import java.awt.Cursor
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -99,7 +109,27 @@ import kotlin.math.roundToInt
 private const val HIERARCHY_ROW_ATLAS_NS = "hierarchy_rows"
 private const val HIERARCHY_BOTTOM_SPACER_DP = 60f
 private const val HIERARCHY_TOP_PAD_DP = 2f
+private const val HIERARCHY_ROOT_BANNER_DP = 26f
 private const val SCROLL_ACTIVE_TIMEOUT_NS = 140_000_000L
+
+/** Effective top padding: reserves space for the ROOT drop banner strictly during active drags. */
+internal fun hierarchyEffectiveTopPadPx(baseTopPadPx: Float, rootBannerHeightPx: Float, isDragging: Boolean): Float =
+	if (isDragging) baseTopPadPx + rootBannerHeightPx else baseTopPadPx
+
+/** Whether [row] can initiate a drag-and-drop reparent/reorder gesture (BoneItem never reparents). */
+internal fun canInitiateHierarchyDrag(row: HierarchyDisplayRow): Boolean = when (row) {
+	is HierarchyDisplayRow.DeformerItem,
+	is HierarchyDisplayRow.DrawableItem,
+	-> true
+	is HierarchyDisplayRow.BoneItem,
+	is HierarchyDisplayRow.ReferenceItem,
+	is HierarchyDisplayRow.SurfaceSliceItem,
+	-> false
+}
+
+/** Toggle selection for clicking a [HierarchyDisplayRow.BoneItem], restoring v4.1.4 click-to-deselect behavior. */
+internal fun resolveBoneToggleSelection(selectedDeformerId: String?, boneId: String): String? =
+	if (selectedDeformerId == boneId) null else boneId
 
 /** Unified fixed-height (`TREE_ROW_HEIGHT_DP = 20.dp`) display row for O(1) virtualized tree rendering & hit-testing. */
 internal sealed class HierarchyDisplayRow {
@@ -367,7 +397,13 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		setDefaultFontManager(FontMgr.default)
 	}
 	private val hitMetricsByKey = HashMap<String, HierarchyRowHitMetrics>(256)
+	private val hitMetricsKeyByRowKey = HashMap<String, HierarchyRowCacheKey>(256)
 	private val keyScratch = HashMap<Int, HierarchyRowCacheKey>(64)
+	private val cpuThumbScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+	private val cpuThumbInFlight = ConcurrentHashMap.newKeySet<ArtMeshThumbnailCache.Request>()
+
+	internal var cpuThumbnailDrawsForTest: Int = 0
+		private set
 
 	fun hitMetricsOf(rowKey: String): HierarchyRowHitMetrics? = hitMetricsByKey[rowKey]
 
@@ -394,6 +430,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		hoveredSegmentId: String?,
 		thumbGen: Int,
 		onThumbBatchReady: () -> Unit,
+		atlasOverride: SkiaShelfAtlas? = null,
 	) {
 		val panelBgArgb = colors.panelBackground.toSkiaArgb()
 		if (fillBackground) {
@@ -403,7 +440,11 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		val rows = displayModel.rows
 		if (rows.isEmpty() || width <= 1f || height <= 1f) return
 
-		val topPadPx = HIERARCHY_TOP_PAD_DP * density
+		val topPadPx = hierarchyEffectiveTopPadPx(
+			baseTopPadPx = HIERARCHY_TOP_PAD_DP * density,
+			rootBannerHeightPx = HIERARCHY_ROOT_BANNER_DP * density,
+			isDragging = treeDragState.isDragging,
+		)
 		val rowHeightPx = TREE_ROW_HEIGHT_DP * density
 		val rowWidthPx = ceil(width).toInt().coerceAtLeast(1)
 		val rowHeightInt = ceil(rowHeightPx).toInt().coerceAtLeast(1)
@@ -412,7 +453,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 
 		val themeHash = computeThemeHash(colors)
 		val skia = gpu?.activeSkiaContext
-		val atlas = if (skia != null) {
+		val atlas = atlasOverride ?: if (skia != null) {
 			SkiaShelfAtlasRegistry.forWindow(gpu, HIERARCHY_ROW_ATLAS_NS).also {
 				it.beginFrame(skia, gpu.renderTurnCount.get())
 			}
@@ -423,7 +464,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		keyScratch.clear()
 
 		// Phase A: ensure all visible row strips are baked into the shared GPU shelf atlas (0 snapshots yet).
-		if (atlas != null && skia != null) {
+		if (atlas != null && (skia != null || atlasOverride != null)) {
 			for (idx in visible) {
 				val item = rows[idx]
 				val stateHash = computeRowStateHash(
@@ -436,6 +477,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 					skeletonOwnerByDrawableId = skeletonOwnerByDrawableId,
 					treeDragState = treeDragState,
 					thumbGen = thumbGen,
+					density = density,
 					gpu = gpu,
 				)
 				val cacheKey = HierarchyRowCacheKey(
@@ -448,7 +490,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 					stateHash = stateHash,
 				)
 				keyScratch[idx] = cacheKey
-				if (atlas.peek(cacheKey) == null || !hitMetricsByKey.containsKey(item.key)) {
+				if (atlas.peek(cacheKey) == null) {
 					atlas.ensureBaked(skia, cacheKey, rowWidthPx, rowHeightInt) { rowCanvas ->
 						paintRowStrip(
 							canvas = rowCanvas,
@@ -468,7 +510,25 @@ internal class HierarchySkiaPainter : AutoCloseable {
 							gpu = gpu,
 							onThumbBatchReady = onThumbBatchReady,
 						)
+						hitMetricsKeyByRowKey[item.key] = cacheKey
 					}
+				}
+				// Reconstruct deterministic hit metrics whenever a cached atlas entry bypassed paintRowStrip
+				// (e.g. after viewport remount with a fresh painter or resizing back to a cached width).
+				if (hitMetricsKeyByRowKey[item.key] != cacheKey || !hitMetricsByKey.containsKey(item.key)) {
+					populateHitMetrics(
+						item = item,
+						width = rowWidthPx.toFloat(),
+						density = density,
+						fontScale = fontScale,
+						model = model,
+						state = state,
+						searchFilter = searchFilter,
+						selectedAncestorDeformerIds = selectedAncestorDeformerIds,
+						selectedDescendantLabelByAncestor = selectedDescendantLabelByAncestor,
+						skeletonOwnerByDrawableId = skeletonOwnerByDrawableId,
+					)
+					hitMetricsKeyByRowKey[item.key] = cacheKey
 				}
 			}
 			// Phase B: at most ONE makeImageSnapshot() per dirty page for the whole viewport.
@@ -602,6 +662,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		skeletonOwnerByDrawableId: Map<String, Pair<String, String>>,
 		treeDragState: TreeDragState,
 		thumbGen: Int,
+		density: Float,
 		gpu: WindowGpu?,
 	): Int = when (item) {
 		is HierarchyDisplayRow.ReferenceItem -> {
@@ -670,9 +731,15 @@ internal class HierarchySkiaPainter : AutoCloseable {
 				treeDragState.hoverTargetId == d.id.raw
 			val invertClip = isClipTarget && treeDragState.hoverInvertMask
 			val ownerName = skeletonOwnerByDrawableId[d.id.raw]?.second
-			val thumbReady = if (!isRef && gpu != null) {
-				val tk = ArtMeshThumbnailCache.buildGpuKey(model, d)
-				if (tk != null && GpuThumbnailService.peek(gpu, tk) != null) 1 else 0
+			val thumbReady = if (!isRef) {
+				if (gpu != null && GpuThumbnailService.isEnabled(gpu)) {
+					val tk = ArtMeshThumbnailCache.buildGpuKey(model, d)
+					if (tk != null && GpuThumbnailService.peek(gpu, tk) != null) 1 else 0
+				} else {
+					val tier = ArtMeshThumbnailCache.tier(ceil(14f * density).toInt().coerceAtLeast(1))
+					val req = ArtMeshThumbnailCache.buildRequest(model, d, tier)
+					if (req != null && (ArtMeshThumbnailCache.cachedExact(req) is ArtMeshThumbOutcome.Ready || ArtMeshThumbnailCache.bestCachedImage(req) != null)) 1 else 0
+				}
 			} else 0
 			var h = d.name.hashCode()
 			h = 31 * h + r.depth
@@ -714,14 +781,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		onThumbBatchReady: () -> Unit,
 	) {
 		val metrics = hitMetricsByKey.getOrPut(item.key) { HierarchyRowHitMetrics() }
-		metrics.chevronLeft = -1f
-		metrics.chevronRight = -1f
-		metrics.eyeLeft = -1f
-		metrics.eyeRight = -1f
-		metrics.skeletonLeft = -1f
-		metrics.skeletonRight = -1f
-		metrics.skeletonOwnerId = null
-		metrics.segmentIds = emptyArray()
+		resetHitMetrics(metrics)
 
 		when (item) {
 			is HierarchyDisplayRow.ReferenceItem -> paintReferenceRow(canvas, width, height, density, fontScale, colors, item, model, state, metrics)
@@ -735,6 +795,173 @@ internal class HierarchySkiaPainter : AutoCloseable {
 				skeletonOwnerByDrawableId, treeDragState, gpu, onThumbBatchReady, metrics,
 			)
 			is HierarchyDisplayRow.SurfaceSliceItem -> paintSurfaceSliceRow(canvas, width, height, density, fontScale, colors, item)
+		}
+	}
+
+	private fun resetHitMetrics(metrics: HierarchyRowHitMetrics) {
+		metrics.chevronLeft = -1f
+		metrics.chevronRight = -1f
+		metrics.eyeLeft = -1f
+		metrics.eyeRight = -1f
+		metrics.skeletonLeft = -1f
+		metrics.skeletonRight = -1f
+		metrics.skeletonOwnerId = null
+		metrics.segmentIds = emptyArray()
+		metrics.segmentLefts = FloatArray(0)
+		metrics.segmentRights = FloatArray(0)
+	}
+
+	/**
+	 * Deterministically populates [hitMetricsByKey] for [item] without drawing pixels, so hover and click
+	 * hit-testing stay intact immediately after remount when [SkiaShelfAtlas] hits an existing cached strip.
+	 */
+	private fun populateHitMetrics(
+		item: HierarchyDisplayRow,
+		width: Float,
+		density: Float,
+		fontScale: Float,
+		model: RigPreviewModel,
+		state: PSD2LiveState,
+		searchFilter: HierarchySearchFilter,
+		selectedAncestorDeformerIds: Set<String>,
+		selectedDescendantLabelByAncestor: Map<String, String>,
+		skeletonOwnerByDrawableId: Map<String, Pair<String, String>>,
+	) {
+		val metrics = hitMetricsByKey.getOrPut(item.key) { HierarchyRowHitMetrics() }
+		resetHitMetrics(metrics)
+		when (item) {
+			is HierarchyDisplayRow.ReferenceItem -> {
+				val rightCursor = width - 6f * density
+				val eyeSize = 16f * density
+				metrics.eyeLeft = rightCursor - eyeSize
+				metrics.eyeRight = rightCursor
+			}
+			is HierarchyDisplayRow.DeformerItem -> {
+				val row = item.row
+				val chain = row.chain
+				val tailDeformer = chain.tail
+				val selectedInChain = chain.deformers.firstOrNull { it.id.raw == state.selectedDeformerId }
+				val isSelected = selectedInChain != null
+				val isAncestorOfSelected = !isSelected && chain.deformers.any { it.id.raw in selectedAncestorDeformerIds }
+				var rightCursor = width - 6f * density
+				val eyeSize = 16f * density
+				metrics.eyeLeft = rightCursor - eyeSize
+				metrics.eyeRight = rightCursor
+				rightCursor = metrics.eyeLeft - 4f * density
+
+				if (tailDeformer !is Deformer.Warp) {
+					val badgePara = buildParagraph("[Rotation]", "", 0, 0, 9f * density * fontScale, false, max(1f, width * 0.35f))
+					try {
+						rightCursor -= badgePara.maxIntrinsicWidth + 4f * density
+					} finally {
+						badgePara.close()
+					}
+				}
+				val collapsedSelectedLabel = if (!row.isExpanded && isAncestorOfSelected) {
+					chain.deformers.asReversed().firstNotNullOfOrNull { selectedDescendantLabelByAncestor[it.id.raw] }
+				} else null
+				if (collapsedSelectedLabel != null) {
+					val maxW = min(88f * density, max(1f, rightCursor * 0.4f))
+					val colPara = buildParagraph(collapsedSelectedLabel, "", 0, 0, 10f * density * fontScale, true, maxW)
+					try {
+						rightCursor -= min(maxW, colPara.maxIntrinsicWidth) + 3f * density
+					} finally {
+						colPara.close()
+					}
+				}
+
+				var x = (TREE_BASE_PADDING_DP + row.depth * TREE_INDENT_STEP_DP + 1f) * density
+				x += (TREE_ICON_SIZE_DP + 2f) * density
+				val chevW = TREE_CHEVRON_WIDTH_DP * density
+				if (row.hasChildren) {
+					metrics.chevronLeft = x
+					metrics.chevronRight = x + chevW
+				}
+				x += chevW + 2f * density
+
+				val selectedSegmentId = selectedInChain?.id?.raw
+				val segCount = chain.deformers.size
+				val segIds = Array(segCount) { chain.deformers[it].id.raw }
+				val segLefts = FloatArray(segCount)
+				val segRights = FloatArray(segCount)
+				val textSizePx = 11f * density * fontScale
+				for (idx in 0 until segCount) {
+					if (x >= rightCursor - 2f) {
+						segLefts[idx] = x
+						segRights[idx] = x
+						continue
+					}
+					val def = chain.deformers[idx]
+					val segId = segIds[idx]
+					val segSelected = segId == selectedSegmentId
+					if (idx > 0) {
+						val slashPara = buildParagraph(" \\ ", "", 0, 0, textSizePx, false, max(1f, rightCursor - x))
+						try {
+							x += slashPara.maxIntrinsicWidth
+						} finally {
+							slashPara.close()
+						}
+					}
+					val segStartX = x
+					if (idx > 0 && x + 12f * density < rightCursor) {
+						x += 12f * density
+					}
+					val avail = max(1f, rightCursor - x)
+					val query = if (searchFilter.isMatch(segId)) searchFilter.query else ""
+					val para = buildParagraph(def.name, query, 0, 0, textSizePx, segSelected, avail)
+					try {
+						x += min(avail, para.maxIntrinsicWidth)
+					} finally {
+						para.close()
+					}
+					segLefts[idx] = segStartX
+					segRights[idx] = x
+				}
+				metrics.segmentIds = segIds
+				metrics.segmentLefts = segLefts
+				metrics.segmentRights = segRights
+			}
+			is HierarchyDisplayRow.BoneItem -> {
+				val row = item.row
+				val x = (TREE_BASE_PADDING_DP + row.depth * TREE_INDENT_STEP_DP + TREE_ICON_SIZE_DP + 4f) * density
+				val chevW = TREE_CHEVRON_WIDTH_DP * density
+				if (row.hasChildren) {
+					metrics.chevronLeft = x
+					metrics.chevronRight = x + chevW
+				}
+			}
+			is HierarchyDisplayRow.DrawableItem -> {
+				val drawable = item.row.drawable
+				val isCopy = drawable.id.raw in model.rig.seeThroughCopies
+				val ownLayerId = model.rig.ownLayerIdByDrawableId[drawable.id.raw]
+				val layerId = if (isCopy) null else ownLayerId
+				val isRef = layerId != null && layerId in state.layout.referenceLayerIds
+				val isPinned = isRef && layerId in state.layout.referencePins
+				var rightCursor = width - 6f * density
+				if (layerId != null) {
+					val eyeSize = 16f * density
+					metrics.eyeLeft = rightCursor - eyeSize
+					metrics.eyeRight = rightCursor
+					rightCursor = metrics.eyeLeft - 4f * density
+				}
+				if (isPinned) {
+					rightCursor -= 11f * density + 4f * density
+				}
+				val owner = skeletonOwnerByDrawableId[drawable.id.raw]
+				if (owner != null) {
+					val maxW = min(80f * density, max(1f, rightCursor * 0.35f))
+					val ownerPara = buildParagraph(owner.second, "", 0, 0, 10f * density * fontScale, false, maxW)
+					try {
+						val ow = min(maxW, ownerPara.maxIntrinsicWidth) + 6f * density
+						metrics.skeletonLeft = rightCursor - ow
+						metrics.skeletonRight = rightCursor
+						metrics.skeletonOwnerId = owner.first
+					} finally {
+						ownerPara.close()
+					}
+				}
+			}
+			is HierarchyDisplayRow.SurfaceSliceItem -> Unit
 		}
 	}
 
@@ -1360,37 +1587,69 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		canvas.drawRRect(rrect, fillPaint)
 
 		var drewThumb = false
+		val pad = 0.5f * density
+		val inner = SkiaRect.makeXYWH(left + pad, top + pad, (sizePx - pad * 2f).coerceAtLeast(1f), (sizePx - pad * 2f).coerceAtLeast(1f))
 		if (gpu != null && GpuThumbnailService.isEnabled(gpu)) {
 			val key = ArtMeshThumbnailCache.buildGpuKey(model, drawable)
 			if (key != null) {
 				val slot = GpuThumbnailService.peek(gpu, key)
 				if (slot != null && !slot.image.isClosed) {
-					val pad = 0.5f * density
-					val inner = SkiaRect.makeXYWH(left + pad, top + pad, (sizePx - pad * 2f).coerceAtLeast(1f), (sizePx - pad * 2f).coerceAtLeast(1f))
-					val aspect = (slot.srcWidth / slot.srcHeight.coerceAtLeast(1e-4f)).coerceAtLeast(1e-4f)
-					val dstW: Float
-					val dstH: Float
-					if (aspect >= 1f) {
-						dstW = inner.width
-						dstH = inner.width / aspect
-					} else {
-						dstH = inner.height
-						dstW = inner.height * aspect
-					}
-					val dst = SkiaRect.makeXYWH(
-						inner.left + (inner.width - dstW) * 0.5f,
-						inner.top + (inner.height - dstH) * 0.5f,
-						dstW,
-						dstH,
+					drawFittedThumbnail(
+						canvas = canvas,
+						image = slot.image,
+						srcLeft = slot.srcLeft,
+						srcTop = slot.srcTop,
+						srcWidth = slot.srcWidth,
+						srcHeight = slot.srcHeight,
+						inner = inner,
+						alpha = alpha,
 					)
-					val src = SkiaRect.makeXYWH(slot.srcLeft, slot.srcTop, slot.srcWidth, slot.srcHeight)
-					imagePaint.alpha = (alpha * 255f + 0.5f).toInt().coerceIn(0, 255)
-					canvas.drawImageRect(slot.image, src, dst, SamplingMode.LINEAR, imagePaint, true)
 					drewThumb = true
 				} else {
 					ArtMeshThumbnailCache.buildGpuRequest(model, drawable, key)?.let { req ->
 						GpuThumbnailService.request(gpu, req, onThumbBatchReady)
 					}
+				}
+			}
+		} else {
+			// CPU thumbnail fallback when GPU is unavailable or GPU thumbnails are disabled (software mode).
+			val tier = ArtMeshThumbnailCache.tier(ceil(sizePx).toInt().coerceAtLeast(1))
+			val req = ArtMeshThumbnailCache.buildRequest(model, drawable, tier)
+			if (req != null) {
+				val exact = ArtMeshThumbnailCache.cachedExact(req)
+				val readyBitmap = when (exact) {
+					is ArtMeshThumbOutcome.Ready -> exact.image
+					ArtMeshThumbOutcome.Empty -> null
+					null -> {
+						if (cpuThumbInFlight.add(req)) {
+							cpuThumbScope.launch {
+								try {
+									ArtMeshThumbnailCache.getOrRender(req)
+									UiThreadDispatch.post { onThumbBatchReady() }
+								} finally {
+									cpuThumbInFlight.remove(req)
+								}
+							}
+						}
+						ArtMeshThumbnailCache.bestCachedImage(req)
+					}
+				}
+				if (readyBitmap != null) {
+					val skiaBmp = readyBitmap.asSkiaBitmap()
+					SkiaImage.makeFromBitmap(skiaBmp).use { img ->
+						drawFittedThumbnail(
+							canvas = canvas,
+							image = img,
+							srcLeft = 0f,
+							srcTop = 0f,
+							srcWidth = img.width.toFloat(),
+							srcHeight = img.height.toFloat(),
+							inner = inner,
+							alpha = alpha,
+						)
+					}
+					cpuThumbnailDrawsForTest++
+					drewThumb = true
 				}
 			}
 		}
@@ -1421,6 +1680,37 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		strokePaint.color = borderColor.toSkiaArgb()
 		strokePaint.strokeWidth = 0.5f * density
 		canvas.drawRRect(rrect, strokePaint)
+	}
+
+	private fun drawFittedThumbnail(
+		canvas: SkiaCanvas,
+		image: SkiaImage,
+		srcLeft: Float,
+		srcTop: Float,
+		srcWidth: Float,
+		srcHeight: Float,
+		inner: SkiaRect,
+		alpha: Float,
+	) {
+		val aspect = (srcWidth / srcHeight.coerceAtLeast(1e-4f)).coerceAtLeast(1e-4f)
+		val dstW: Float
+		val dstH: Float
+		if (aspect >= 1f) {
+			dstW = inner.width
+			dstH = inner.width / aspect
+		} else {
+			dstH = inner.height
+			dstW = inner.height * aspect
+		}
+		val dst = SkiaRect.makeXYWH(
+			inner.left + (inner.width - dstW) * 0.5f,
+			inner.top + (inner.height - dstH) * 0.5f,
+			dstW,
+			dstH,
+		)
+		val src = SkiaRect.makeXYWH(srcLeft, srcTop, srcWidth, srcHeight)
+		imagePaint.alpha = (alpha * 255f + 0.5f).toInt().coerceIn(0, 255)
+		canvas.drawImageRect(image, src, dst, SamplingMode.LINEAR, imagePaint, true)
 	}
 
 	private fun drawTypeIcon(
@@ -1599,7 +1889,10 @@ internal class HierarchySkiaPainter : AutoCloseable {
 	}
 
 	override fun close() {
+		cpuThumbScope.cancel()
+		cpuThumbInFlight.clear()
 		hitMetricsByKey.clear()
+		hitMetricsKeyByRowKey.clear()
 		keyScratch.clear()
 		fillPaint.close()
 		strokePaint.close()
@@ -1673,7 +1966,8 @@ internal fun HierarchyTreeSkiaViewport(
 	val rowHeightPx = with(density) { TREE_ROW_HEIGHT_DP.dp.toPx() }
 	val topPadPx = with(density) { HIERARCHY_TOP_PAD_DP.dp.toPx() }
 	val bottomSpacerPx = with(density) { HIERARCHY_BOTTOM_SPACER_DP.dp.toPx() }
-	val rootBannerHeightPx = with(density) { 26.dp.toPx() }
+	val rootBannerHeightPx = with(density) { HIERARCHY_ROOT_BANNER_DP.dp.toPx() }
+	val effectiveTopPadPx = hierarchyEffectiveTopPadPx(topPadPx, rootBannerHeightPx, treeDragState.isDragging)
 
 	val skeletonOwnerByDrawableId = remember(model) {
 		buildMap<String, Pair<String, String>> {
@@ -1717,7 +2011,7 @@ internal fun HierarchyTreeSkiaViewport(
 		}
 	}
 
-	val totalContentPx = topPadPx + displayModel.rows.size * rowHeightPx + bottomSpacerPx
+	val totalContentPx = effectiveTopPadPx + displayModel.rows.size * rowHeightPx + bottomSpacerPx
 	var viewportHeightPx by remember { mutableStateOf(400f) }
 	LaunchedEffect(viewportHeightPx, totalContentPx) {
 		scrollController.updateBounds(viewportHeightPx, totalContentPx)
@@ -1735,10 +2029,14 @@ internal fun HierarchyTreeSkiaViewport(
 	val treeDropNow by rememberUpdatedState(treeDrop)
 	val colorsNow by rememberUpdatedState(colors)
 
-	fun itemLayoutForRow(rowIdx: Int, localX: Float = 0f): ItemLayoutInfo? {
+	fun itemLayoutForRow(
+		rowIdx: Int,
+		localX: Float = 0f,
+		activeTopPadPx: Float = hierarchyEffectiveTopPadPx(topPadPx, rootBannerHeightPx, treeDragState.isDragging),
+	): ItemLayoutInfo? {
 		val rows = displayModelNow.rows
 		if (rowIdx !in rows.indices) return null
-		val top = HierarchyFixedRowMath.rowTopY(rowIdx, topPadPx, rowHeightPx, scrollController.offsetPx.toFloat())
+		val top = HierarchyFixedRowMath.rowTopY(rowIdx, activeTopPadPx, rowHeightPx, scrollController.offsetPx.toFloat())
 		val bottom = top + rowHeightPx
 		return when (val item = rows[rowIdx]) {
 			is HierarchyDisplayRow.DeformerItem -> {
@@ -1794,7 +2092,8 @@ internal fun HierarchyTreeSkiaViewport(
 	}
 
 	fun hitTestLayoutAt(localY: Float, includeRoot: Boolean): ItemLayoutInfo? {
-		if (includeRoot && treeDragState.isDragging && localY in 0f..rootBannerHeightPx) {
+		val dragging = treeDragState.isDragging
+		if (includeRoot && dragging && localY in 0f..rootBannerHeightPx) {
 			return ItemLayoutInfo(
 				id = "ROOT",
 				targetId = "ROOT",
@@ -1806,21 +2105,23 @@ internal fun HierarchyTreeSkiaViewport(
 				bottom = rootBannerHeightPx,
 			)
 		}
+		val activeTopPad = hierarchyEffectiveTopPadPx(topPadPx, rootBannerHeightPx, dragging)
 		val idx = HierarchyFixedRowMath.rowIndexAt(
 			localY = localY,
 			rowCount = displayModelNow.rows.size,
-			topPadPx = topPadPx,
+			topPadPx = activeTopPad,
 			rowHeightPx = rowHeightPx,
 			scrollOffsetPx = scrollController.offsetPx.toFloat(),
 		)
-		return itemLayoutForRow(idx)
+		return itemLayoutForRow(idx, activeTopPadPx = activeTopPad)
 	}
 
-	fun visibleDragBoundsSnapshot(): List<ItemLayoutInfo> {
+	fun visibleDragBoundsSnapshot(includeRoot: Boolean = treeDragState.isDragging): List<ItemLayoutInfo> {
 		val rows = displayModelNow.rows
-		val vis = HierarchyFixedRowMath.visibleRange(viewportHeightPx, rows.size, topPadPx, rowHeightPx, scrollController.offsetPx.toFloat())
+		val activeTopPad = hierarchyEffectiveTopPadPx(topPadPx, rootBannerHeightPx, includeRoot)
+		val vis = HierarchyFixedRowMath.visibleRange(viewportHeightPx, rows.size, activeTopPad, rowHeightPx, scrollController.offsetPx.toFloat())
 		val list = ArrayList<ItemLayoutInfo>(vis.count() + 1)
-		if (treeDragState.isDragging) {
+		if (includeRoot) {
 			list.add(
 				ItemLayoutInfo(
 					id = "ROOT",
@@ -1835,7 +2136,7 @@ internal fun HierarchyTreeSkiaViewport(
 			)
 		}
 		for (i in vis) {
-			itemLayoutForRow(i)?.let(list::add)
+			itemLayoutForRow(i, activeTopPadPx = activeTopPad)?.let(list::add)
 		}
 		return list
 	}
@@ -1904,9 +2205,10 @@ internal fun HierarchyTreeSkiaViewport(
 			.onPointerEvent(PointerEventType.Move) { event ->
 				val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
 				if (treeDragState.isPressed) {
+					val willDrag = treeDragState.isDragging || (pos - treeDragState.pressPos).getDistance() > 4f
 					treeDragState.onMove(
 						pos = pos,
-						itemBounds = visibleDragBoundsSnapshot(),
+						itemBounds = visibleDragBoundsSnapshot(includeRoot = willDrag),
 						deformers = modelNow.rig.puppet.deformers,
 						parentOverrides = stateNow.hierarchyParentOverrides,
 						relations = relations,
@@ -1921,7 +2223,8 @@ internal fun HierarchyTreeSkiaViewport(
 					return@onPointerEvent
 				}
 				if (scrollController.isScrollActive) return@onPointerEvent
-				val idx = HierarchyFixedRowMath.rowIndexAt(pos.y, displayModelNow.rows.size, topPadPx, rowHeightPx, scrollController.offsetPx.toFloat())
+				val hoverTopPad = hierarchyEffectiveTopPadPx(topPadPx, rootBannerHeightPx, isDragging = false)
+				val idx = HierarchyFixedRowMath.rowIndexAt(pos.y, displayModelNow.rows.size, hoverTopPad, rowHeightPx, scrollController.offsetPx.toFloat())
 				val row = displayModelNow.rows.getOrNull(idx)
 				val segId = if (row is HierarchyDisplayRow.DeformerItem) {
 					val fallback = row.row.chain.deformers.firstOrNull { it.id.raw == stateNow.selectedDeformerId }?.id?.raw ?: row.row.chain.tail.id.raw
@@ -1973,7 +2276,8 @@ internal fun HierarchyTreeSkiaViewport(
 			.onPointerEvent(PointerEventType.Press) { event ->
 				val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
 				if (hoverPreviewHost?.value is HierarchyHoverPreview.Mesh) hoverPreviewHost.value = null
-				val idx = HierarchyFixedRowMath.rowIndexAt(pos.y, displayModelNow.rows.size, topPadPx, rowHeightPx, scrollController.offsetPx.toFloat())
+				val pressTopPad = hierarchyEffectiveTopPadPx(topPadPx, rootBannerHeightPx, treeDragState.isDragging)
+				val idx = HierarchyFixedRowMath.rowIndexAt(pos.y, displayModelNow.rows.size, pressTopPad, rowHeightPx, scrollController.offsetPx.toFloat())
 				val row = displayModelNow.rows.getOrNull(idx) ?: return@onPointerEvent
 				val hit = painter.hitMetricsOf(row.key)
 
@@ -2069,13 +2373,21 @@ internal fun HierarchyTreeSkiaViewport(
 							}
 							event.changes.forEach { it.consume() }
 						}
+						is HierarchyDisplayRow.BoneItem -> {
+							treeDragState.clear()
+							val boneId = row.row.bone.id.raw
+							viewModel.selectDeformer(resolveBoneToggleSelection(stateNow.selectedDeformerId, boneId))
+							event.changes.forEach { it.consume() }
+						}
 						is HierarchyDisplayRow.SurfaceSliceItem -> {
 							viewModel.selectLayer(row.hostLayerId)
 							event.changes.forEach { it.consume() }
 						}
 						else -> {
-							itemLayoutForRow(idx, pos.x)?.let { info ->
-								treeDragState.onPress(info, pos)
+							if (canInitiateHierarchyDrag(row)) {
+								itemLayoutForRow(idx, pos.x, activeTopPadPx = pressTopPad)?.let { info ->
+									treeDragState.onPress(info, pos)
+								}
 							}
 						}
 					}

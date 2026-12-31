@@ -10,6 +10,7 @@ import io.github.psd2live.document.scene.ArtMeshNode
 import io.github.psd2live.document.scene.SceneState
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 
 /** Complete output of [AtlasEngine.solveAndBake]: pure geometric plan + decoupled lazily-encoded baked pages. */
@@ -52,6 +53,26 @@ internal data class AtlasBuildOutput(
 internal object AtlasEngine {
 	private val solvedPlanTopologies: MutableMap<AtlasLayoutPlan, Map<String, String>> =
 		Collections.synchronizedMap(WeakHashMap())
+	private val progressListeners = CopyOnWriteArrayList<(Float) -> Unit>()
+
+	/**
+	 * Registers a listener receiving monotonic stage progress fractions (`0f..1f`) from active [AtlasEngine]
+	 * solves/bakes. Caller must close the returned handle in a `finally` block.
+	 */
+	internal fun addProgressListener(listener: (Float) -> Unit): AutoCloseable {
+		progressListeners.add(listener)
+		return AutoCloseable { progressListeners.remove(listener) }
+	}
+
+	private fun reportProgress(fraction: Float, onProgress: ((Float) -> Unit)?, emitGlobal: Boolean) {
+		val clamped = fraction.coerceIn(0f, 1f)
+		onProgress?.invoke(clamped)
+		if (emitGlobal) {
+			for (listener in progressListeners) {
+				listener(clamped)
+			}
+		}
+	}
 
 	/** Pure geometric solve (fast, no pixel baking) for live UI drag/preview/repacking. */
 	fun solve(
@@ -64,8 +85,36 @@ internal object AtlasEngine {
 		repackOnlyIds: Set<String>? = null,
 		cache: AtlasBuildCache? = null,
 		checkCancelled: () -> Unit = {},
+		onProgress: ((Float) -> Unit)? = null,
+	): Pair<AtlasLayoutPlan, List<UvIsland>> = solveInternal(
+		assets = assets,
+		meshes = meshes,
+		config = config,
+		mode = mode,
+		overrides = overrides,
+		existingPlan = existingPlan,
+		repackOnlyIds = repackOnlyIds,
+		cache = cache,
+		checkCancelled = checkCancelled,
+		onProgress = onProgress,
+		emitGlobal = true,
+	)
+
+	private fun solveInternal(
+		assets: AssetPool,
+		meshes: List<ArtMeshNode>,
+		config: AtlasPackConfig,
+		mode: AtlasMode,
+		overrides: Map<String, AtlasIslandOverride>,
+		existingPlan: AtlasLayoutPlan?,
+		repackOnlyIds: Set<String>?,
+		cache: AtlasBuildCache?,
+		checkCancelled: () -> Unit,
+		onProgress: ((Float) -> Unit)?,
+		emitGlobal: Boolean,
 	): Pair<AtlasLayoutPlan, List<UvIsland>> {
 		checkAtlasCancelled(checkCancelled)
+		reportProgress(0.05f, onProgress, emitGlobal)
 		val existing = if (mode == AtlasMode.MANUAL) existingPlan?.placements.orEmpty() else emptyMap()
 		val islands = UvIslandExtractor.extractFromMeshes(
 			assets = assets,
@@ -76,11 +125,15 @@ internal object AtlasEngine {
 			cache = cache,
 			checkCancelled = checkCancelled,
 		)
+		reportProgress(0.35f, onProgress, emitGlobal)
 		if (existingPlan != null && repackOnlyIds == null && canReuseSolvedPlan(existingPlan, islands, config, mode)) {
+			reportProgress(1.0f, onProgress, emitGlobal)
 			return existingPlan to islands
 		}
 		val plan = HollowBitmaskPacker.pack(islands, config, mode, existing, repackOnlyIds, checkCancelled)
+		reportProgress(0.95f, onProgress, emitGlobal)
 		recordPlanTopologies(plan, islands)
+		reportProgress(1.0f, onProgress, emitGlobal)
 		return plan to islands
 	}
 
@@ -177,6 +230,7 @@ internal object AtlasEngine {
 		repackOnlyIds: Set<String>? = null,
 		cache: AtlasBuildCache? = null,
 		checkCancelled: () -> Unit = {},
+		onProgress: ((Float) -> Unit)? = null,
 	): AtlasBuildOutput = solveAndBake(
 		assets = assets,
 		meshes = scene.meshes,
@@ -188,6 +242,7 @@ internal object AtlasEngine {
 		repackOnlyIds = repackOnlyIds,
 		cache = cache,
 		checkCancelled = checkCancelled,
+		onProgress = onProgress,
 	)
 
 	fun solveAndBake(
@@ -201,9 +256,52 @@ internal object AtlasEngine {
 		repackOnlyIds: Set<String>? = null,
 		cache: AtlasBuildCache? = null,
 		checkCancelled: () -> Unit = {},
+		onProgress: ((Float) -> Unit)? = null,
+	): AtlasBuildOutput = solveAndBakeInternal(
+		assets = assets,
+		meshes = meshes,
+		config = config,
+		mode = mode,
+		overrides = overrides,
+		existingPlan = existingPlan,
+		previousPages = previousPages,
+		repackOnlyIds = repackOnlyIds,
+		cache = cache,
+		checkCancelled = checkCancelled,
+		onProgress = onProgress,
+		emitGlobal = true,
+	)
+
+	private fun solveAndBakeInternal(
+		assets: AssetPool,
+		meshes: List<ArtMeshNode>,
+		config: AtlasPackConfig,
+		mode: AtlasMode,
+		overrides: Map<String, AtlasIslandOverride>,
+		existingPlan: AtlasLayoutPlan?,
+		previousPages: List<BakedAtlasPage>?,
+		repackOnlyIds: Set<String>?,
+		cache: AtlasBuildCache?,
+		checkCancelled: () -> Unit,
+		onProgress: ((Float) -> Unit)?,
+		emitGlobal: Boolean,
 	): AtlasBuildOutput {
-		val (plan, islands) = solve(assets, meshes, config, mode, overrides, existingPlan, repackOnlyIds, cache, checkCancelled)
+		val (plan, islands) = solveInternal(
+			assets = assets,
+			meshes = meshes,
+			config = config,
+			mode = mode,
+			overrides = overrides,
+			existingPlan = existingPlan,
+			repackOnlyIds = repackOnlyIds,
+			cache = cache,
+			checkCancelled = checkCancelled,
+			onProgress = { p -> reportProgress(p * 0.60f, onProgress, emitGlobal) },
+			emitGlobal = false,
+		)
+		reportProgress(0.65f, onProgress, emitGlobal)
 		val pages = AtlasPageBaker.bake(plan, islands, previousPages, checkCancelled)
+		reportProgress(1.0f, onProgress, emitGlobal)
 		return AtlasBuildOutput(plan, islands, pages)
 	}
 
@@ -218,11 +316,14 @@ internal object AtlasEngine {
 		overrides: Map<String, AtlasIslandOverride> = emptyMap(),
 		existingPlan: AtlasLayoutPlan? = null,
 		checkCancelled: () -> Unit = {},
+		onProgress: ((Float) -> Unit)? = null,
 	): io.github.psd2live.core.PackedAtlas {
 		val nonEmpty = layers.filter { it.source.raster.width > 0 && it.source.raster.height > 0 && it.opaquePixels > 0 }
 		if (nonEmpty.isEmpty()) {
+			reportProgress(1.0f, onProgress, emitGlobal = true)
 			return io.github.psd2live.core.PackedAtlas(emptyList(), emptyMap(), 1f, emptyList(), mode != AtlasMode.AUTO)
 		}
+		reportProgress(0.05f, onProgress, emitGlobal = true)
 		val assetsList = ArrayList<io.github.psd2live.document.asset.ImageAsset>(nonEmpty.size)
 		val meshes = ArrayList<ArtMeshNode>(nonEmpty.size)
 		for (layer in nonEmpty) {
@@ -252,7 +353,20 @@ internal object AtlasEngine {
 			)
 		}
 		val pool = AssetPool(assets = assetsList)
-		val output = solveAndBake(pool, meshes, config, mode, overrides, existingPlan, checkCancelled = checkCancelled)
+		val output = solveAndBakeInternal(
+			assets = pool,
+			meshes = meshes,
+			config = config,
+			mode = mode,
+			overrides = overrides,
+			existingPlan = existingPlan,
+			previousPages = null,
+			repackOnlyIds = null,
+			cache = null,
+			checkCancelled = checkCancelled,
+			onProgress = { p -> reportProgress(0.05f + p * 0.85f, onProgress, emitGlobal = true) },
+			emitGlobal = false,
+		)
 		val pages = output.pages.map { page ->
 			io.github.psd2live.core.AtlasPage(io.github.psd2live.core.PreviewRenderer.rasterImage(page.width, page.height, page.rgba))
 		}
@@ -283,6 +397,7 @@ internal object AtlasEngine {
 				if (isCollapsed) collapsed += mid
 			}
 		}
+		reportProgress(1.0f, onProgress, emitGlobal = true)
 		return io.github.psd2live.core.PackedAtlas(
 			pages = pages,
 			placementByLayerId = placements,

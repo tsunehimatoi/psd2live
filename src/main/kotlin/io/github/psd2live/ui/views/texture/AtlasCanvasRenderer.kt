@@ -32,6 +32,9 @@ import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.core.TileTurn
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.atlas.AtlasIslandKind
+import io.github.psd2live.document.atlas.AtlasLayoutPlan
+import io.github.psd2live.document.scene.ArtMeshNode
 import io.github.psd2live.render.CanvasGpu
 import io.github.psd2live.render.MeshWireframe
 import io.github.psd2live.render.WindowGpu
@@ -187,6 +190,9 @@ internal fun AtlasCanvasSurface(
 			}
 			drawRect(colors.border, pageRect.topLeft, pageRect.size, style = Stroke(1f))
 			val safetyMargin = snapshot.atlas.config.safetyMarginPx.toFloat()
+			val appState = vm.state.value
+			val activePlan = appState.atlas.plan
+			val sceneMeshes = appState.scene.meshes
 			val hoveredGrip = if (draft == null && scaling == null && turning == null && !busy) {
 				pointer?.let { hitGrip(it) }
 			} else null
@@ -224,12 +230,9 @@ internal fun AtlasCanvasSurface(
 				if (tile.locked && badge >= 3f) {
 					drawRoundRect(colors.highlight, Offset(rect.right - badge * 1.25f, rect.top + badge * 0.25f), Size(badge, badge), CornerRadius(badge / 4f))
 				}
-				if (isFoldedAtlasTile(snapshot, tile)) {
-					val tagW = 14.dp.toPx().coerceAtLeast(rect.width.coerceAtMost(24.dp.toPx()))
-					val tagH = 8.dp.toPx()
-					val tagPos = Offset(rect.left, (rect.top - tagH - 2f).coerceAtLeast(pageRect.top + 2f))
-					drawRoundRect(colors.panelElevated.copy(alpha = 0.9f), tagPos, Size(tagW, tagH), CornerRadius(2.dp.toPx()))
-					drawRoundRect(colors.accent.copy(alpha = 0.85f), tagPos, Size(tagW, tagH), CornerRadius(2.dp.toPx()), style = Stroke(1f))
+				val collapsedBadge = resolveCollapsedIslandBadge(activePlan, sceneMeshes, snapshot, tile)
+				if (collapsedBadge != null) {
+					drawCollapsedIslandBadge(rect, pageRect, collapsedBadge, isSelected, isHovered, colors)
 				}
 				if (isSelected && draft == null && scaling == null && turning == null && !busy) {
 					val over = hoveredGrip?.takeIf { it.first.layerId == tile.layerId }?.second
@@ -372,3 +375,154 @@ internal fun rememberTileImages(snapshot: TextureSnapshot, page: Int, enabled: B
 }
 
 private val tileImageCache = WeakHashMap<ByteArray, ImageBitmap>()
+
+internal data class CollapsedIslandBadgeInfo(
+	val kind: AtlasIslandKind,
+	val collapsedRgba: Int,
+)
+
+/**
+ * Resolves whether [tile] is a collapsed uniform solid or empty UV island from the authoritative
+ * [AtlasLayoutPlan] (falling back to [isFoldedAtlasTile] only when no plan is materialized yet).
+ */
+internal fun resolveCollapsedIslandBadge(
+	plan: AtlasLayoutPlan?,
+	meshes: List<ArtMeshNode>,
+	snapshot: TextureSnapshot,
+	tile: WorkspaceAtlasTile,
+): CollapsedIslandBadgeInfo? {
+	if (plan != null) {
+		val meshId = meshes.firstOrNull { it.layerId == tile.layerId || it.id == tile.layerId }?.id
+		val placement = (meshId?.let(plan::placementForMesh))
+			?: plan.placementForMesh(tile.layerId)
+			?: plan.placements[tile.layerId]
+		if (placement != null) {
+			return when (placement.kind) {
+				AtlasIslandKind.SOLID_COLLAPSED,
+				AtlasIslandKind.EMPTY_COLLAPSED,
+				-> CollapsedIslandBadgeInfo(placement.kind, placement.collapsedRgba)
+				AtlasIslandKind.NORMAL -> null
+			}
+		}
+	}
+	return if (isFoldedAtlasTile(snapshot, tile)) {
+		CollapsedIslandBadgeInfo(AtlasIslandKind.SOLID_COLLAPSED, 0)
+	} else {
+		null
+	}
+}
+
+private fun DrawScope.drawCollapsedIslandBadge(
+	tileRect: Rect,
+	pageRect: Rect,
+	badge: CollapsedIslandBadgeInfo,
+	isSelected: Boolean,
+	isHovered: Boolean,
+	colors: ToolColors,
+) {
+	val pad = 2.dp.toPx()
+	val badgeH = 10.dp.toPx()
+	val badgeW = if (badge.kind == AtlasIslandKind.SOLID_COLLAPSED) 18.dp.toPx() else 14.dp.toPx()
+	val corner = CornerRadius(3.dp.toPx())
+	val minX = pageRect.left + pad
+	val maxX = (pageRect.right - badgeW - pad).coerceAtLeast(minX)
+	val tagX = tileRect.left.coerceIn(minX, maxX)
+	val preferredY = tileRect.top - badgeH - pad
+	val tagY = if (preferredY >= pageRect.top + pad) {
+		preferredY
+	} else {
+		(tileRect.bottom + pad).coerceAtMost((pageRect.bottom - badgeH - pad).coerceAtLeast(pageRect.top + pad))
+	}
+	val tagPos = Offset(tagX, tagY)
+
+	val isSolid = badge.kind == AtlasIslandKind.SOLID_COLLAPSED
+	val borderColor = when {
+		isSelected -> colors.accent
+		isHovered -> colors.textPrimary
+		isSolid -> colors.highlight.copy(alpha = 0.90f)
+		else -> colors.textMuted.copy(alpha = 0.85f)
+	}
+
+	// Highlight tiny collapsed footprints (e.g. 1x1 empty dot or 5x5 solid swatch) so they stay visible at fit zoom.
+	val minSpotPx = 10.dp.toPx()
+	if (tileRect.width < minSpotPx || tileRect.height < minSpotPx) {
+		val center = tileRect.center
+		val haloRadius = (max(tileRect.width, tileRect.height) * 0.5f + 3.dp.toPx()).coerceAtLeast(4.dp.toPx())
+		drawCircle(
+			color = borderColor.copy(alpha = 0.65f),
+			radius = haloRadius,
+			center = center,
+			style = Stroke(1f, pathEffect = if (isSolid) null else DASH_SHAPED),
+		)
+	}
+
+	drawRoundRect(
+		color = colors.panelElevated.copy(alpha = 0.94f),
+		topLeft = tagPos,
+		size = Size(badgeW, badgeH),
+		cornerRadius = corner,
+	)
+	drawRoundRect(
+		color = borderColor,
+		topLeft = tagPos,
+		size = Size(badgeW, badgeH),
+		cornerRadius = corner,
+		style = Stroke(if (isSelected) 1.25f else 1f, pathEffect = if (isSolid || isSelected) null else DASH_SHAPED),
+	)
+
+	val innerPad = 2.dp.toPx()
+	if (isSolid) {
+		val swatchSize = badgeH - innerPad * 2f
+		val swatchPos = Offset(tagPos.x + innerPad, tagPos.y + innerPad)
+		val swatchColor = if (badge.collapsedRgba != 0) {
+			val r = ((badge.collapsedRgba ushr 24) and 0xFF) / 255f
+			val g = ((badge.collapsedRgba ushr 16) and 0xFF) / 255f
+			val b = ((badge.collapsedRgba ushr 8) and 0xFF) / 255f
+			val a = ((badge.collapsedRgba and 0xFF) / 255f).coerceAtLeast(0.25f)
+			Color(red = r, green = g, blue = b, alpha = a)
+		} else {
+			colors.highlight
+		}
+		drawRoundRect(
+			color = swatchColor,
+			topLeft = swatchPos,
+			size = Size(swatchSize, swatchSize),
+			cornerRadius = CornerRadius(1.5.dp.toPx()),
+		)
+		drawRoundRect(
+			color = colors.border.copy(alpha = 0.85f),
+			topLeft = swatchPos,
+			size = Size(swatchSize, swatchSize),
+			cornerRadius = CornerRadius(1.5.dp.toPx()),
+			style = Stroke(0.75f),
+		)
+		val dotCx = tagPos.x + innerPad + swatchSize + (badgeW - innerPad * 2f - swatchSize) * 0.5f
+		val dotCy = tagPos.y + badgeH * 0.5f
+		drawCircle(
+			color = if (isSelected) colors.accent else colors.highlight,
+			radius = 1.8.dp.toPx(),
+			center = Offset(dotCx, dotCy),
+		)
+	} else {
+		val glyphRadius = (badgeH - innerPad * 2f) * 0.42f
+		val center = Offset(tagPos.x + badgeW * 0.5f, tagPos.y + badgeH * 0.5f)
+		val glyphColor = when {
+			isSelected -> colors.accent
+			isHovered -> colors.warning
+			else -> colors.textMuted
+		}
+		drawCircle(
+			color = glyphColor,
+			radius = glyphRadius,
+			center = center,
+			style = Stroke(1f),
+		)
+		val slashDelta = glyphRadius * 0.72f
+		drawLine(
+			color = glyphColor,
+			start = Offset(center.x - slashDelta, center.y + slashDelta),
+			end = Offset(center.x + slashDelta, center.y - slashDelta),
+			strokeWidth = 1f,
+		)
+	}
+}

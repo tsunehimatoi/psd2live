@@ -4,6 +4,7 @@ import io.github.psd2live.application.atlas.WorkspaceAtlasTile
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceDocumentPort
 import io.github.psd2live.application.WorkspaceExecution
+import io.github.psd2live.application.WorkspaceJobContext
 import io.github.psd2live.application.atlas.WorkspaceImageFit
 import io.github.psd2live.application.atlas.WorkspaceTextureEdit
 import io.github.psd2live.application.atlas.WorkspaceTextureImage
@@ -11,6 +12,7 @@ import io.github.psd2live.application.WorkspaceTexturePort
 import io.github.psd2live.application.atlas.WorkspaceTextureResult
 import io.github.psd2live.application.atlas.WorkspaceTileCollision
 import io.github.psd2live.core.TileTurn
+import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.atlas.AtlasPackConfig
 import io.github.psd2live.document.atlas.AtlasRotationMode
@@ -30,6 +32,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.ceil
@@ -58,6 +61,27 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 	private var cancelledThroughToken: Long = 0L
 	private var textureWorker: Job? = null
 	@Volatile private var activeTextureJob: Job? = null
+	@Volatile private var lastRegisteredProjectId: String? = null
+
+	companion object {
+		private val activeOperationLabels = ConcurrentHashMap<String, String>()
+
+		internal fun activeOperationLabel(projectId: String?): String? =
+			projectId?.let(activeOperationLabels::get)
+	}
+
+	private fun syncActiveOperationLabel(label: String?) {
+		val pid = vm._state.value.projectId ?: vm.workspaceBackend?.snapshot()?.projectId
+		val previousPid = lastRegisteredProjectId
+		if (previousPid != null && previousPid != pid) {
+			activeOperationLabels.remove(previousPid)
+		}
+		lastRegisteredProjectId = pid
+		if (pid != null) {
+			if (label.isNullOrBlank()) activeOperationLabels.remove(pid)
+			else activeOperationLabels[pid] = label
+		}
+	}
 
 	internal val pendingJobCountForTest: Int
 		get() = synchronized(queueLock) { pendingTokens.size }
@@ -78,6 +102,7 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 			}
 		}
 		jobToCancel?.cancel(CancellationException("Project switched"))
+		syncActiveOperationLabel(null)
 		clearCache()
 	}
 
@@ -95,6 +120,7 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 		textureWorker?.cancel()
 		textureWorker = null
 		textureJobs.close()
+		syncActiveOperationLabel(null)
 		textureSnapshotCache = null
 	}
 
@@ -145,12 +171,14 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 		jobToCancel?.cancel(CancellationException("Texture operation cancelled by user"))
 		vm.mutateState { s ->
 			val stillActive = hasRunningJob || remaining
+			val nextLabel = if (stillActive) s.textureWorkspace.operationLabel else null
+			syncActiveOperationLabel(nextLabel)
 			s.copy(
 				statusText = tr("texture.atlas.cancelled"),
 				textureWorkspace = s.textureWorkspace.copy(
 					busy = stillActive,
 					progress = if (stillActive) s.textureWorkspace.progress else null,
-					operationLabel = if (stillActive) s.textureWorkspace.operationLabel else null,
+					operationLabel = nextLabel,
 					externalAtlasTakenOver = false,
 					pending = s.textureWorkspace.pending.filterValues { tile -> tile.token > cancelMark },
 				),
@@ -626,10 +654,11 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 		} else {
 			tr("texture.atlas.updating")
 		}
+		syncActiveOperationLabel(caption)
 		updateTextureWorkspace {
 			it.copy(
 				busy = true,
-				progress = it.progress ?: 0.12f,
+				progress = it.progress ?: 0f,
 				operationLabel = caption,
 				error = null,
 				pending = if (tiles.isEmpty()) it.pending else it.pending + tiles,
@@ -639,6 +668,17 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 		synchronized(textureJobs) {
 			if (textureWorker?.isActive != true) {
 				textureWorker = vm.scope.launch { for (queued in textureJobs) runTextureJob(queued) }
+			}
+		}
+	}
+
+	private fun reportMonotonicProgress(fraction: Float) {
+		val clamped = fraction.coerceIn(0f, 1f)
+		updateTextureWorkspace { cur ->
+			if (!cur.busy) cur
+			else {
+				val next = maxOf(cur.progress ?: 0f, clamped)
+				if (next == cur.progress) cur else cur.copy(progress = next)
 			}
 		}
 	}
@@ -655,10 +695,12 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 				id in queued.tiles && tile.token == queued.token
 			}
 			val nextTexture = if (ownsActive || !hasMore) {
+				val nextLabel = if (hasMore) s.textureWorkspace.operationLabel else null
+				syncActiveOperationLabel(nextLabel)
 				s.textureWorkspace.copy(
 					busy = hasMore,
-					progress = if (hasMore) 0.15f else null,
-					operationLabel = if (hasMore) s.textureWorkspace.operationLabel else null,
+					progress = if (hasMore) 0f else null,
+					operationLabel = nextLabel,
 					externalAtlasTakenOver = if (isTakeOver) false else s.textureWorkspace.externalAtlasTakenOver,
 					pending = filteredPending,
 				)
@@ -705,7 +747,7 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 					it.copy(
 						canvasEditBusy = true,
 						statusText = if (packing) tr("texture.atlas.arranging") else it.statusText,
-						textureWorkspace = it.textureWorkspace.copy(progress = 0.25f),
+						textureWorkspace = it.textureWorkspace.copy(progress = 0f),
 					)
 				}
 				acquiredCanvasBusy.set(true)
@@ -714,21 +756,34 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 					is TextureJob.Edits -> {
 						val total = payload.edits.size.coerceAtLeast(1)
 						payload.edits.forEachIndexed { idx, edit ->
-							updateTextureWorkspace { it.copy(progress = 0.25f + 0.55f * (idx.toFloat() / total)) }
-							commitTextureEditNow(backend.captureTextures().state, edit)
+							val stepStart = idx.toFloat() / total
+							val stepSpan = 1f / total
+							commitTextureEditNow(backend.captureTextures().state, edit) { stepFraction ->
+								reportMonotonicProgress(stepStart + stepSpan * stepFraction)
+							}
 						}
 					}
 					is TextureJob.Batch -> {
 						val view = backend.captureTextures()
 						val port: WorkspaceDocumentPort = backend
-						updateTextureWorkspace { it.copy(progress = 0.5f) }
-						withContext(Dispatchers.Default + WorkspaceExecution(view.projectId, view.state, MutationAuthor.USER)) {
-							port.applyDocumentEdits(view.state, payload.summary, payload.operations, MutationAuthor.USER)
+						val progressContext = WorkspaceJobContext { fraction, _ ->
+							reportMonotonicProgress(fraction)
+						}
+						AtlasEngine.addProgressListener { engineFraction ->
+							reportMonotonicProgress(0.1f + 0.85f * engineFraction)
+						}.use {
+							withContext(
+								Dispatchers.Default +
+									WorkspaceExecution(view.projectId, view.state, MutationAuthor.USER) +
+									progressContext,
+							) {
+								port.applyDocumentEdits(view.state, payload.summary, payload.operations, MutationAuthor.USER)
+							}
 						}
 						updateTextureWorkspace { it.copy(revision = it.revision + 1) }
 					}
 				}
-				updateTextureWorkspace { it.copy(progress = 0.9f) }
+				reportMonotonicProgress(1f)
 				val afterAtlas = backend.captureTextures().atlas()
 				val maxPage = (afterAtlas.pages.size - 1).coerceAtLeast(0)
 				vm.mutateState { s ->
@@ -776,13 +831,42 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 		vm._state.first { !it.textureWorkspace.busy }
 	}
 
-	suspend fun commitTextureEditNow(state: String, edit: WorkspaceTextureEdit): WorkspaceTextureResult {
+	suspend fun commitTextureEditNow(
+		state: String,
+		edit: WorkspaceTextureEdit,
+		onProgress: ((Float) -> Unit)? = null,
+	): WorkspaceTextureResult {
 		val backend = requireNotNull(vm.workspaceBackend) { "Project workspace unavailable" }
 		val port: WorkspaceTexturePort = backend
 		val projectId = backend.captureTextures().projectId
-		val result = withContext(Dispatchers.Default + WorkspaceExecution(projectId, state, MutationAuthor.USER)) {
-			port.editTexture(state, edit, MutationAuthor.USER)
+		val progressLock = Any()
+		var highestStage = 0f
+		fun emit(fraction: Float) {
+			val clamped = fraction.coerceIn(0f, 1f)
+			val shouldEmit = synchronized(progressLock) {
+				if (clamped > highestStage) {
+					highestStage = clamped
+					true
+				} else false
+			}
+			if (shouldEmit) onProgress?.invoke(clamped)
 		}
+		val jobContext = WorkspaceJobContext { fraction, _ -> emit(fraction) }
+		val result = AtlasEngine.addProgressListener { engineFraction ->
+			// Map live AtlasEngine stage progress inside the solve/bake window without overshooting commit (0.95).
+			val currentStage = synchronized(progressLock) { highestStage }
+			val mapped = if (currentStage < 0.30f) {
+				0.05f + 0.25f * engineFraction
+			} else {
+				0.30f + 0.65f * engineFraction
+			}
+			emit(mapped)
+		}.use {
+			withContext(Dispatchers.Default + WorkspaceExecution(projectId, state, MutationAuthor.USER) + jobContext) {
+				port.editTexture(state, edit, MutationAuthor.USER)
+			}
+		}
+		emit(1f)
 		updateTextureWorkspace { it.copy(revision = it.revision + 1) }
 		return result
 	}

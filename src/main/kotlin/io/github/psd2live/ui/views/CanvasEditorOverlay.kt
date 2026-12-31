@@ -14,6 +14,8 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -87,8 +89,10 @@ import io.github.psd2live.core.SkeletonRig
 import io.github.psd2live.core.SkeletonWeights
 import io.github.psd2live.ui.*
 import io.github.psd2live.ui.components.*
+import io.github.psd2live.document.asset.AssetId
 import io.github.psd2live.ui.state.Keymap
 import io.github.psd2live.ui.state.MeshWireframeScope
+import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.theme.LocalToolColors
@@ -1878,7 +1882,7 @@ internal fun BoxScope.CanvasEditorOverlay(
 
     // The session is opened here rather than in composition: the bars only ever read it, and one opened while
     // they draw would be a state write during composition.
-    LaunchedEffect(editor.state.selectedLayerId, editor.hierarchyMode, editor.tool) {
+    LaunchedEffect(editor.state.selectedLayerId, editor.hierarchyMode, editor.tool, editor.state.layerAssetIds[editor.state.selectedLayerId]) {
         if (editor.hierarchyMode == EditHierarchyMode.PAINT) editor.ensurePaintSession()
         if (editor.hierarchyMode == EditHierarchyMode.EDIT && editor.tool == CanvasTool.ARTMESH_SPLIT) editor.ensureSplitSession()
     }
@@ -1953,8 +1957,11 @@ internal fun BoxScope.PaintSessionBar(editor: CanvasEditor, modeBarWidth: Int, e
     val canApply = dirty && !editor.busy && !editor.paintWorking
     val keymap = editor.state.keymap
     val density = LocalDensity.current
-    val materialId = session.materialId ?: editor.state.layerAssetIds[session.layerId]?.raw
-    val sharedCount = if (materialId == null) 1 else editor.state.layerAssetIds.count { it.value.raw == materialId }.coerceAtLeast(1)
+    val materialId = session.materialId
+        ?: editor.state.layerAssetIds[session.layerId]?.raw
+        ?: editor.state.scene.layers.firstOrNull { it.id.raw == session.layerId }?.assetId?.raw
+        ?: editor.state.scene.meshes.firstOrNull { it.layerId == session.layerId || it.id == session.layerId }?.assetId?.raw
+    val sharedCount = countSharedAssetUsages(editor.state, materialId)
     val overflow = editor.state.paintOverflow?.takeIf { !session.paintsMaterial && it.layerId == session.layerId }
     val showBar = sharedCount > 1 || dirty || canRedo || overflow != null
     if (!showBar) return
@@ -1978,7 +1985,7 @@ internal fun BoxScope.PaintSessionBar(editor: CanvasEditor, modeBarWidth: Int, e
                 BarChip(
                     label = tr("editor.paint.makeUnique"),
                     selected = false,
-                    onClick = { editor.viewModel.makeAssetUnique(listOf(session.layerId)); focus() },
+                    onClick = { makePaintSessionLayerUnique(editor, session.layerId); focus() },
                     enabled = !editor.busy && !editor.paintWorking,
                     tooltip = tr("editor.paint.makeUniqueHint"),
                 )
@@ -2030,6 +2037,100 @@ internal fun BoxScope.PaintSessionBar(editor: CanvasEditor, modeBarWidth: Int, e
                 tooltip = tr("editor.paint.expandRebuildMeshHint"),
             )
         }
+    }
+}
+
+/**
+ * Counts distinct active scene usages of [assetIdRaw] across layers, ArtMeshes (both layered and unlayered),
+ * reference overlays, and HD-derived assets — mirroring `AssetReferenceGraph` without double-counting a 1:1
+ * layer + its own ArtMesh.
+ */
+internal fun countSharedAssetUsages(state: PSD2LiveState, assetIdRaw: String?): Int {
+    if (assetIdRaw.isNullOrBlank()) return 1
+    val assetId = AssetId(assetIdRaw)
+    val layers = LinkedHashSet<String>()
+    for ((layerId, aid) in state.layerAssetIds) {
+        if (aid == assetId) layers += layerId
+    }
+    for (rec in state.scene.layers) {
+        if (rec.assetId == assetId) layers += rec.id.raw
+    }
+
+    val refs = LinkedHashSet<String>()
+    for (ref in state.layout.references) {
+        if (ref.materialId == assetIdRaw) refs += ref.id
+    }
+    for (ref in state.scene.references) {
+        if (ref.assetId == assetId) refs += ref.id
+    }
+
+    val drawables = LinkedHashSet<String>()
+    val layerByDrawable = LinkedHashMap<String, String?>()
+    for (mesh in state.scene.meshes) {
+        if (mesh.assetId == assetId) {
+            drawables += mesh.id
+            layerByDrawable[mesh.id] = mesh.layerId
+        }
+    }
+    val rig = state.previewModel?.rig
+    if (rig != null) {
+        for (drawable in rig.puppet.drawables) {
+            val did = drawable.id.raw
+            if (did in layerByDrawable) continue
+            val ownerLayer = rig.layerIdByDrawableId[did] ?: continue
+            if (ownerLayer in layers) {
+                drawables += did
+                layerByDrawable[did] = ownerLayer
+            }
+        }
+    }
+
+    val hdDerived = LinkedHashSet<AssetId>()
+    for (asset in state.assets.assets) {
+        if (asset.id != assetId && asset.hdOriginalAssetId == assetId) {
+            hdDerived += asset.id
+        }
+    }
+
+    val pairedCountByLayer = HashMap<String, Int>()
+    var unlayeredCount = 0
+    for (did in drawables) {
+        val ownerLayer = layerByDrawable[did]
+        if (ownerLayer != null && ownerLayer in layers) {
+            pairedCountByLayer[ownerLayer] = (pairedCountByLayer[ownerLayer] ?: 0) + 1
+        } else {
+            unlayeredCount++
+        }
+    }
+    val layerInstances = layers.sumOf { lid -> maxOf(1, pairedCountByLayer[lid] ?: 0) }
+    return (layerInstances + unlayeredCount + refs.size + hdDerived.size).coerceAtLeast(1)
+}
+
+/**
+ * Decouples [layerId] into its own unique image asset, committing any active paint transform or dirty paint
+ * strokes first so user strokes are never lost when `unlinkMaterials` runs.
+ */
+internal fun makePaintSessionLayerUnique(editor: CanvasEditor, layerId: String) {
+    if (editor.paintTransform != null) {
+        editor.applyPaintTransform { makePaintSessionLayerUnique(editor, layerId) }
+        return
+    }
+    val session = editor.paintSession
+    if (session != null && session.layerId == layerId) {
+        if (session.isDirty) {
+            editor.finishPaintSession {
+                editor.viewModel.scope.launch {
+                    editor.viewModel.state.first { !it.workspaceEditBusy }
+                    editor.viewModel.makeAssetUnique(listOf(layerId))
+                }
+            }
+        } else {
+            editor.finishPaintSession {
+                editor.viewModel.makeAssetUnique(listOf(layerId))
+            }
+        }
+    } else {
+        editor.viewModel.makeAssetUnique(listOf(layerId))
     }
 }
 
