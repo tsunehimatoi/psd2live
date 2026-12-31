@@ -33,7 +33,6 @@ use p2l_runtime::ffi::{
     p2l_gpu_update_texture, p2l_gpu_upload_texture, p2l_physics_reset, p2l_render,
     p2l_render_texture, p2l_set_parameter, p2l_update, Handle, Model,
 };
-#[cfg(feature = "editor-canvas")]
 use p2l_runtime::ffi::{p2l_gpu_draw_canvas_scene, p2l_gpu_free_mesh, p2l_gpu_sync_mesh};
 #[cfg(not(target_arch = "wasm32"))]
 use p2l_runtime::ffi::{p2l_gpu_create_opengl_current, p2l_gpu_create_vulkan, VulkanInit};
@@ -50,11 +49,10 @@ use p2l_runtime::gpu::{
     GpuDevice, BACKEND_OPENGL, BACKEND_SOFTWARE, BACKEND_VULKAN, FILTER_BILINEAR,
     FILTER_TRILINEAR, PIXEL_RGBA8_STRAIGHT,
 };
-#[cfg(feature = "editor-canvas")]
 use p2l_runtime::gpu::{
-    CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP, CMD_FILL_BATCH, CMD_LINE_BATCH, CMD_POINT_BATCH,
-    CMD_POLYLINE_BATCH, CMD_TEXTURE_QUAD, FILTER_NEAREST, GROUP_FLAG_INVERT_MASK,
-    LEAF_FLAG_HAS_TINT, LEAF_FLAG_INVERT_MASK, PIXEL_RGBA8_PREMUL, QUAD_FLAG_NEAREST_MAG,
+    CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP, CMD_TEXTURE_QUAD, FILTER_NEAREST,
+    GROUP_FLAG_INVERT_MASK, LEAF_FLAG_HAS_TINT, LEAF_FLAG_INVERT_MASK, PIXEL_RGBA8_PREMUL,
+    QUAD_FLAG_NEAREST_MAG,
 };
 use p2l_runtime::rig::*;
 
@@ -555,7 +553,7 @@ fn build_showcase_fixture() -> ShowcaseFixture {
 
 /// Runs the full rig conformance suite (all 90 blend modes, masks, nested isolated groups,
 /// additive glow over alpha=0, drawOrder flip, bone skinning, 1x / 4x MSAA / 2x SSAA, multiple
-/// poses & viewports) plus canvas-scene stress tests (when `editor-canvas` is enabled) on `gpu`
+/// poses & viewports) plus canvas-scene stress tests on `gpu`
 /// and compares pixel-by-pixel against CPU `p2l_render` and `SoftwareBackend`.
 ///
 /// Returns the maximum observed channel error across all non-edge pixels.
@@ -889,9 +887,8 @@ unsafe fn verify_gpu_device_conformance(
         p2l_gpu_free_texture(gpu, tid);
     }
 
-    // Exercise editor-canvas scene pipeline (masks, nested layers, lines, points, polyline once_stencil,
-    // even-odd fill batch, clipped texture quad, dynamic mesh updates across 16 frames).
-    #[cfg(feature = "editor-canvas")]
+    // Exercise layered 2D mesh canvas scene pipeline (masks, nested layers, clipped texture quad,
+    // dynamic mesh updates across 16 frames).
     verify_canvas_scene_conformance(gpu, sw, gpu_target, sw_target, label, &adapter_name);
 
     for tid in gpu_pages {
@@ -908,7 +905,6 @@ unsafe fn verify_gpu_device_conformance(
     worst_diff_all
 }
 
-#[cfg(feature = "editor-canvas")]
 unsafe fn verify_canvas_scene_conformance(
     gpu: *mut GpuDevice,
     sw: *mut GpuDevice,
@@ -981,19 +977,6 @@ unsafe fn verify_canvas_scene_conformance(
         c.extend_from_slice(&[0.0f32.to_bits(); 3]);
         c.push(0);
         c.push(CMD_END_GROUP);
-        // Line + Point + Polyline once_stencil
-        c.extend_from_slice(&[CMD_LINE_BATCH, 0xFFFF_FFFF, 2.0f32.to_bits(), 1]);
-        for f in [4.0f32, 60.0, 60.0, 60.0] {
-            c.push(f.to_bits());
-        }
-        c.extend_from_slice(&[CMD_POINT_BATCH, 0xFF00_FF00, 0xFFFF_FFFF, 4.0f32.to_bits(), 1.0f32.to_bits(), 1]);
-        for f in [56.0f32, 10.0] {
-            c.push(f.to_bits());
-        }
-        c.extend_from_slice(&[CMD_POLYLINE_BATCH, 0x80FF_FF00, 6.0f32.to_bits(), 1, 4]);
-        for f in [16.0f32, 16.0, 48.0, 16.0, 48.0, 48.0, 16.0, 48.0] {
-            c.push(f.to_bits());
-        }
         c
     };
 
@@ -1015,7 +998,7 @@ unsafe fn verify_canvas_scene_conformance(
     assert!(p2l_gpu_target_read_pixels(gpu, gpu_target, 64, 64, g_px.as_mut_ptr()));
     assert!(p2l_gpu_target_read_pixels(sw, sw_target, 64, 64, s_px.as_mut_ptr()));
 
-    for &(px, py) in &[(4usize, 4usize), (16, 32), (48, 32), (32, 60), (56, 10), (16, 16)] {
+    for &(px, py) in &[(4usize, 4usize), (16, 32), (48, 32), (16, 16)] {
         let off = (py * 64 + px) * 4;
         for c in 0..4 {
             let diff = g_px[off + c].abs_diff(s_px[off + c]);
@@ -1028,17 +1011,13 @@ unsafe fn verify_canvas_scene_conformance(
         }
     }
 
-    // Even-odd FillBatch + clipped TextureQuad
+    // Clipped TextureQuad
     let green_patch = [0u8, 255, 0, 255].repeat(4);
     let g_paint = p2l_gpu_upload_texture(gpu, ptr::null(), 4, 4, PIXEL_RGBA8_PREMUL, false, FILTER_NEAREST);
     assert_ne!(g_paint, 0);
     assert!(p2l_gpu_update_texture(gpu, g_paint, 0, 0, 2, 2, green_patch.as_ptr(), PIXEL_RGBA8_PREMUL));
     assert!(p2l_gpu_target_ensure(gpu, gpu_target, 32, 32, 0, 1, &mut nt, &mut cw, &mut ch, &mut fmt));
     let mut ov = Vec::new();
-    ov.extend_from_slice(&[CMD_FILL_BATCH, 0xFFFF_0000, 2, 4]);
-    for &v in &[4.0f32, 4.0, 28.0, 4.0, 28.0, 28.0, 4.0, 28.0] { ov.push(v.to_bits()); }
-    ov.push(4);
-    for &v in &[10.0f32, 10.0, 22.0, 10.0, 22.0, 22.0, 10.0, 22.0] { ov.push(v.to_bits()); }
     ov.extend_from_slice(&[CMD_TEXTURE_QUAD, g_paint, QUAD_FLAG_NEAREST_MAG, 1.0f32.to_bits()]);
     for &v in &[0.0f32, 0.0, 32.0, 0.0, 0.0, 32.0, 32.0, 32.0] { ov.push(v.to_bits()); }
     for &v in &[0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0] { ov.push(v.to_bits()); }
@@ -1047,8 +1026,7 @@ unsafe fn verify_canvas_scene_conformance(
     assert!(p2l_gpu_draw_canvas_scene(gpu, gpu_target, 32, 32, id_xf.as_ptr(), ov.as_ptr(), ov.len()));
     let mut ov_px = vec![0u8; 32 * 32 * 4];
     assert!(p2l_gpu_target_read_pixels(gpu, gpu_target, 32, 32, ov_px.as_mut_ptr()));
-    assert_eq!(&ov_px[(6 * 32 + 6) * 4..(6 * 32 + 6) * 4 + 4], &[255, 0, 0, 255], "{label} [{adapter_name}] fill ring");
-    assert_eq!(&ov_px[(19 * 32 + 19) * 4..(19 * 32 + 19) * 4 + 4], &[0, 0, 0, 0], "{label} [{adapter_name}] fill even-odd hole");
+    assert_eq!(&ov_px[(19 * 32 + 19) * 4..(19 * 32 + 19) * 4 + 4], &[0, 0, 0, 0], "{label} [{adapter_name}] outside clip rect");
     assert_eq!(&ov_px[(13 * 32 + 13) * 4..(13 * 32 + 13) * 4 + 4], &[0, 255, 0, 255], "{label} [{adapter_name}] clipped texture quad");
 
     p2l_gpu_free_mesh(gpu, 1);

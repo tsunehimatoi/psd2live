@@ -6,7 +6,7 @@
 //! while driving geometric deformation and render-order evaluation through `Live2DCubismCore`.
 //! MIT License.
 
-use crate::cubism::archive::{join_rel, parent_rel, Bundle, MOC3_MAGIC, QDPREVIEW_MAGIC, ZIP_MAGIC};
+use crate::cubism::archive::{join_rel, parent_rel, Bundle, MOC3_MAGIC, ZIP_MAGIC};
 use crate::cubism::core::{
     ensure_core, AlignedBuffer, CubismCoreApi, ALIGN_OF_MOC, ALIGN_OF_MODEL, CSM_BLEND_ADDITIVE,
     CSM_BLEND_MULTIPLICATIVE, CSM_IS_DOUBLE_SIDED, CSM_IS_INVERTED_MASK, CSM_IS_VISIBLE,
@@ -21,13 +21,13 @@ use std::ffi::{c_void, CStr, CString};
 use std::path::Path;
 use std::sync::Arc;
 
-/// Returns whether [bytes] looks like a Cubism payload (`.moc3`, `QDPREVIEW`, `.zip`, or JSON `.model3.json`)
+/// Returns whether [bytes] looks like a Cubism payload (`.moc3`, `.zip`, or JSON `.model3.json`)
 /// rather than a `.p2lrt` binary.
 pub fn is_cubism_bytes(bytes: &[u8]) -> bool {
     if bytes.len() >= 8 && &bytes[..8] == b"P2LRT\0\0\0" {
         return false;
     }
-    if bytes.starts_with(MOC3_MAGIC) || bytes.starts_with(QDPREVIEW_MAGIC) || bytes.starts_with(ZIP_MAGIC) {
+    if bytes.starts_with(MOC3_MAGIC) || bytes.starts_with(ZIP_MAGIC) {
         return true;
     }
     let trimmed = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
@@ -407,15 +407,11 @@ fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     (w > 0 && h > 0).then_some((w, h))
 }
 
-/// Loads a Cubism model (or zipped `.p2lrt`) from in-memory bytes (`MOC3`, `QDPREVIEW`, or `.zip`).
+/// Loads a Cubism model (or zipped `.p2lrt`) from in-memory bytes (`MOC3` or `.zip`).
 pub fn load_bytes(bytes: &[u8], verify_crc: bool) -> std::result::Result<(Rig, Option<CubismModelData>), String> {
     if bytes.starts_with(MOC3_MAGIC) {
         let (rig, data) = build_from_moc_and_manifest(bytes, None, None, None)?;
         return Ok((rig, Some(data)));
-    }
-    if bytes.starts_with(QDPREVIEW_MAGIC) {
-        let bundle = Bundle::from_qdpreview(bytes)?;
-        return load_bundle(&bundle, verify_crc);
     }
     if bytes.starts_with(ZIP_MAGIC) {
         let bundle = Bundle::from_zip(bytes)?;
@@ -424,14 +420,14 @@ pub fn load_bytes(bytes: &[u8], verify_crc: bool) -> std::result::Result<(Rig, O
     let trimmed = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     if trimmed.iter().copied().find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n')) == Some(b'{') {
         return Err(
-            "A .model3.json manifest references external .moc3 and texture files; load it with p2l_model_load_file / p2l_rig_load_file (or pack it as a .zip / QDPREVIEW bundle)."
+            "A .model3.json manifest references external .moc3 and texture files; load it with p2l_model_load_file / p2l_rig_load_file (or pack it as a .zip archive)."
                 .to_string(),
         );
     }
-    Err("Not a .p2lrt, .moc3, QDPREVIEW or .zip model".to_string())
+    Err("Not a .p2lrt, .moc3 or .zip model".to_string())
 }
 
-/// Loads a `.p2lrt`, `.model3.json`, `.moc3`, `.zip`, `QDPREVIEW` file or model directory from disk.
+/// Loads a `.p2lrt`, `.model3.json`, `.moc3`, `.zip` file or model directory from disk.
 ///
 /// When given a `.moc3` file directly, resolves its companion `.model3.json` manifest (if one in the
 /// same or parent directory references it) or auto-discovers sibling texture folders (`<stem>.2048/`,
@@ -439,8 +435,8 @@ pub fn load_bytes(bytes: &[u8], verify_crc: bool) -> std::result::Result<(Rig, O
 /// / `.exp3.json` companion assets.
 pub fn load_file(path: &Path, verify_crc: bool) -> std::result::Result<(Rig, Option<CubismModelData>), String> {
     if path.is_file() {
-        // Peek only the first 9 bytes to avoid reading large .moc3 files twice when resolving a sibling manifest.
-        let mut magic = [0u8; 9];
+        // Peek only the first 8 bytes to avoid reading large .moc3 files twice when resolving a sibling manifest.
+        let mut magic = [0u8; 8];
         let mut magic_len = 0usize;
         {
             use std::io::Read;
@@ -461,7 +457,7 @@ pub fn load_file(path: &Path, verify_crc: bool) -> std::result::Result<(Rig, Opt
             let rig = finish_disk_p2lrt(Rig::read_with(&bytes, verify_crc).map_err(|e| e.0)?, path);
             return Ok((rig, None));
         }
-        if head.starts_with(QDPREVIEW_MAGIC) || head.starts_with(ZIP_MAGIC) {
+        if head.starts_with(ZIP_MAGIC) {
             let bytes = std::fs::read(path).map_err(|e| format!("Failed to read `{}`: {e}", path.display()))?;
             return load_bytes(&bytes, verify_crc);
         }

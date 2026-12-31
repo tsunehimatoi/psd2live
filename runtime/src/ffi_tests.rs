@@ -749,6 +749,7 @@ fn parameter_overrides_supersede_procedural_behaviors_while_driving_pendulum_phy
 }
 
 #[test]
+#[cfg(feature = "gpu-software")]
 fn p2l_gpu_draw_rig_matches_p2l_render_across_isolated_groups_masks_and_extended_blends() {
     // Build a multi-mesh rig with backdrop, semi-transparent mask, and an isolated Screen group.
     let quad_geom = |x0: f32, y0: f32, x1: f32, y1: f32| Geometry {
@@ -1069,5 +1070,42 @@ fn surface_slice_reports_vertex_changes_bounds_and_hit_test_via_ffi() {
         assert_eq!(p2l_mesh_changes(h, 1), MESH_VISIBLE);
 
         p2l_rig_free(h);
+    }
+}
+
+#[test]
+fn gpu_target_gl_framebuffer_and_disabled_backend_stubs_preserve_abi() {
+    unsafe {
+        assert_eq!(p2l_gpu_target_gl_framebuffer(ptr::null()), 0);
+        #[cfg(feature = "gpu-software")]
+        {
+            let dev = p2l_gpu_create_software();
+            assert!(!dev.is_null());
+            let target = p2l_gpu_target_create(dev);
+            assert!(!target.is_null());
+            assert_eq!(p2l_gpu_target_gl_framebuffer(target), 0);
+            p2l_gpu_target_destroy(dev, target);
+            p2l_gpu_destroy(dev);
+        }
+        #[cfg(not(feature = "gpu-software"))]
+        {
+            assert!(p2l_gpu_create_software().is_null());
+        }
+        #[cfg(not(all(feature = "gpu-metal", any(target_os = "macos", target_os = "ios"))))]
+        {
+            let mut err = [0 as c_char; 256];
+            let dev = p2l_gpu_create_metal(0, 0, err.as_mut_ptr(), err.len());
+            assert!(dev.is_null());
+            let msg = CStr::from_ptr(err.as_ptr()).to_string_lossy();
+            assert!(!msg.is_empty(), "disabled Metal stub must report a clear error");
+        }
+        #[cfg(not(all(feature = "gpu-d3d12", target_os = "windows")))]
+        {
+            let mut err = [0 as c_char; 256];
+            let dev = p2l_gpu_create_d3d12(0, 0, err.as_mut_ptr(), err.len());
+            assert!(dev.is_null());
+            let msg = CStr::from_ptr(err.as_ptr()).to_string_lossy();
+            assert!(!msg.is_empty(), "disabled D3D12 stub must report a clear error");
+        }
     }
 }

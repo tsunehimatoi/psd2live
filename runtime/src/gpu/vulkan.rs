@@ -16,22 +16,7 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr;
 
 /// Public C ABI initialization descriptor for `p2l_gpu_create_vulkan`.
-///
-/// When `device != 0 && physical_device != 0 && graphics_queue != 0`, `VulkanBackend` borrows
-/// the host's Vulkan objects for zero-copy sharing and will NOT destroy them on drop.
-/// Otherwise `VulkanBackend` loads the system Vulkan loader and creates a standalone Vulkan 1.1
-/// instance, device, and graphics queue.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct VulkanInit {
-    pub struct_size: u32,
-    pub graphics_queue_family: u32,
-    pub instance: u64,
-    pub physical_device: u64,
-    pub device: u64,
-    pub graphics_queue: u64,
-    pub get_instance_proc_addr: *const c_void,
-}
+pub use super::VulkanInit;
 
 // --- Embedded precompiled SPIR-V 1.0 binaries (compiled offline from `p2l_vulkan.wgsl`) ---
 
@@ -39,10 +24,6 @@ static SPV_MESH_VS: &[u8] = include_bytes!("spirv/p2l_mesh_vs.spv");
 static SPV_MESH_FS: &[u8] = include_bytes!("spirv/p2l_mesh_fs.spv");
 static SPV_FULLSCREEN_VS: &[u8] = include_bytes!("spirv/p2l_fullscreen_vs.spv");
 static SPV_COMPOSITE_FS: &[u8] = include_bytes!("spirv/p2l_composite_fs.spv");
-static SPV_LINE_VS: &[u8] = include_bytes!("spirv/p2l_line_vs.spv");
-static SPV_LINE_FS: &[u8] = include_bytes!("spirv/p2l_line_fs.spv");
-static SPV_POINT_VS: &[u8] = include_bytes!("spirv/p2l_point_vs.spv");
-static SPV_POINT_FS: &[u8] = include_bytes!("spirv/p2l_point_fs.spv");
 static SPV_DOWNSAMPLE_FS: &[u8] = include_bytes!("spirv/p2l_downsample_fs.spv");
 
 // --- Dynamic library loader (zero external crates) ---
@@ -242,7 +223,6 @@ const VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR: VkFlags = 0x0000_0001;
 const VK_FORMAT_R8G8B8A8_UNORM: u32 = 37;
 const VK_FORMAT_B8G8R8A8_UNORM: u32 = 44;
 const VK_FORMAT_R32G32_SFLOAT: u32 = 103;
-const VK_FORMAT_R32G32B32A32_SFLOAT: u32 = 109;
 const VK_FORMAT_S8_UINT: u32 = 127;
 const VK_FORMAT_D16_UNORM_S8_UINT: u32 = 128;
 const VK_FORMAT_D24_UNORM_S8_UINT: u32 = 129;
@@ -351,9 +331,7 @@ const VK_PIPELINE_BIND_POINT_GRAPHICS: u32 = 0;
 
 // VkVertexInputRate / VkPrimitiveTopology / VkPolygonMode / VkCullMode / VkFrontFace
 const VK_VERTEX_INPUT_RATE_VERTEX: u32 = 0;
-const VK_VERTEX_INPUT_RATE_INSTANCE: u32 = 1;
 const VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST: u32 = 3;
-const VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP: u32 = 4;
 const VK_POLYGON_MODE_FILL: u32 = 0;
 const VK_CULL_MODE_NONE: VkFlags = 0;
 const VK_CULL_MODE_FRONT_BIT: VkFlags = 1;
@@ -368,13 +346,9 @@ const VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA: u32 = 7;
 const VK_BLEND_OP_ADD: u32 = 0;
 
 const VK_STENCIL_OP_KEEP: u32 = 0;
-const VK_STENCIL_OP_ZERO: u32 = 1;
 const VK_STENCIL_OP_REPLACE: u32 = 2;
-const VK_STENCIL_OP_INCREMENT_AND_CLAMP: u32 = 3;
-const VK_STENCIL_OP_INVERT: u32 = 5;
 
 const VK_COMPARE_OP_EQUAL: u32 = 2;
-const VK_COMPARE_OP_NOT_EQUAL: u32 = 5;
 const VK_COMPARE_OP_ALWAYS: u32 = 7;
 
 const VK_DYNAMIC_STATE_VIEWPORT: u32 = 0;
@@ -2034,10 +2008,6 @@ pub struct VulkanBackend {
     sm_mesh_fs: VkShaderModule,
     sm_full_vs: VkShaderModule,
     sm_comp_fs: VkShaderModule,
-    sm_line_vs: VkShaderModule,
-    sm_line_fs: VkShaderModule,
-    sm_point_vs: VkShaderModule,
-    sm_point_fs: VkShaderModule,
     sm_down_fs: VkShaderModule,
 
     render_passes: HashMap<RenderPassKey, VkRenderPass>,
@@ -2766,10 +2736,6 @@ impl VulkanBackend {
             sm_mesh_fs: 0,
             sm_full_vs: 0,
             sm_comp_fs: 0,
-            sm_line_vs: 0,
-            sm_line_fs: 0,
-            sm_point_vs: 0,
-            sm_point_fs: 0,
             sm_down_fs: 0,
             render_passes: HashMap::new(),
             pipelines: HashMap::new(),
@@ -2928,10 +2894,6 @@ impl VulkanBackend {
         self.sm_mesh_fs = self.create_shader_module(SPV_MESH_FS)?;
         self.sm_full_vs = self.create_shader_module(SPV_FULLSCREEN_VS)?;
         self.sm_comp_fs = self.create_shader_module(SPV_COMPOSITE_FS)?;
-        self.sm_line_vs = self.create_shader_module(SPV_LINE_VS)?;
-        self.sm_line_fs = self.create_shader_module(SPV_LINE_FS)?;
-        self.sm_point_vs = self.create_shader_module(SPV_POINT_VS)?;
-        self.sm_point_fs = self.create_shader_module(SPV_POINT_FS)?;
         self.sm_down_fs = self.create_shader_module(SPV_DOWNSAMPLE_FS)?;
 
         // Upload command pool
@@ -3642,20 +3604,6 @@ impl VulkanBackend {
                 c"p2l_composite_fs",
                 VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
             ),
-            2 => (
-                self.sm_line_vs,
-                c"p2l_line_vs",
-                self.sm_line_fs,
-                c"p2l_line_fs",
-                VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP,
-            ),
-            3 => (
-                self.sm_point_vs,
-                c"p2l_point_vs",
-                self.sm_point_fs,
-                c"p2l_point_fs",
-                VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP,
-            ),
             _ => (
                 self.sm_full_vs,
                 c"p2l_fullscreen_vs",
@@ -3712,29 +3660,6 @@ impl VulkanBackend {
                 offset: 0,
             },
         ];
-        let line_bindings = [VkVertexInputBindingDescription {
-            binding: 0,
-            stride: 16,
-            inputRate: VK_VERTEX_INPUT_RATE_INSTANCE,
-        }];
-        let line_attrs = [VkVertexInputAttributeDescription {
-            location: 0,
-            binding: 0,
-            format: VK_FORMAT_R32G32B32A32_SFLOAT,
-            offset: 0,
-        }];
-        let point_bindings = [VkVertexInputBindingDescription {
-            binding: 0,
-            stride: 8,
-            inputRate: VK_VERTEX_INPUT_RATE_INSTANCE,
-        }];
-        let point_attrs = [VkVertexInputAttributeDescription {
-            location: 0,
-            binding: 0,
-            format: VK_FORMAT_R32G32_SFLOAT,
-            offset: 0,
-        }];
-
         let vertex_input = match key.program {
             0 => VkPipelineVertexInputStateCreateInfo {
                 sType: VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -3744,24 +3669,6 @@ impl VulkanBackend {
                 pVertexBindingDescriptions: mesh_bindings.as_ptr(),
                 vertexAttributeDescriptionCount: mesh_attrs.len() as u32,
                 pVertexAttributeDescriptions: mesh_attrs.as_ptr(),
-            },
-            2 => VkPipelineVertexInputStateCreateInfo {
-                sType: VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-                pNext: ptr::null(),
-                flags: 0,
-                vertexBindingDescriptionCount: line_bindings.len() as u32,
-                pVertexBindingDescriptions: line_bindings.as_ptr(),
-                vertexAttributeDescriptionCount: line_attrs.len() as u32,
-                pVertexAttributeDescriptions: line_attrs.as_ptr(),
-            },
-            3 => VkPipelineVertexInputStateCreateInfo {
-                sType: VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-                pNext: ptr::null(),
-                flags: 0,
-                vertexBindingDescriptionCount: point_bindings.len() as u32,
-                pVertexBindingDescriptions: point_bindings.as_ptr(),
-                vertexAttributeDescriptionCount: point_attrs.len() as u32,
-                pVertexAttributeDescriptions: point_attrs.as_ptr(),
             },
             _ => VkPipelineVertexInputStateCreateInfo {
                 sType: VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -3848,7 +3755,7 @@ impl VulkanBackend {
                     writeMask: 0xff,
                     reference: 1,
                 },
-                2 => VkStencilOpState {
+                _ => VkStencilOpState {
                     failOp: VK_STENCIL_OP_KEEP,
                     passOp: VK_STENCIL_OP_KEEP,
                     depthFailOp: VK_STENCIL_OP_KEEP,
@@ -3856,33 +3763,6 @@ impl VulkanBackend {
                     compareMask: 0xff,
                     writeMask: 0x00,
                     reference: 1,
-                },
-                3 => VkStencilOpState {
-                    failOp: VK_STENCIL_OP_KEEP,
-                    passOp: VK_STENCIL_OP_INVERT,
-                    depthFailOp: VK_STENCIL_OP_KEEP,
-                    compareOp: VK_COMPARE_OP_ALWAYS,
-                    compareMask: 0xff,
-                    writeMask: 0xff,
-                    reference: 0,
-                },
-                4 => VkStencilOpState {
-                    failOp: VK_STENCIL_OP_ZERO,
-                    passOp: VK_STENCIL_OP_ZERO,
-                    depthFailOp: VK_STENCIL_OP_ZERO,
-                    compareOp: VK_COMPARE_OP_NOT_EQUAL,
-                    compareMask: 0xff,
-                    writeMask: 0xff,
-                    reference: 0,
-                },
-                _ => VkStencilOpState {
-                    failOp: VK_STENCIL_OP_KEEP,
-                    passOp: VK_STENCIL_OP_INCREMENT_AND_CLAMP,
-                    depthFailOp: VK_STENCIL_OP_KEEP,
-                    compareOp: VK_COMPARE_OP_EQUAL,
-                    compareMask: 0xff,
-                    writeMask: 0xff,
-                    reference: 0,
                 },
             };
             (VK_TRUE, st)
@@ -4990,10 +4870,6 @@ impl Drop for VulkanBackend {
                 self.sm_mesh_fs,
                 self.sm_full_vs,
                 self.sm_comp_fs,
-                self.sm_line_vs,
-                self.sm_line_fs,
-                self.sm_point_vs,
-                self.sm_point_fs,
                 self.sm_down_fs,
             ] {
                 if sm != 0 {
@@ -6646,8 +6522,6 @@ impl GpuBackend for VulkanBackend {
                             StencilMode::Disabled => 0,
                             StencilMode::WriteOne => 1,
                             StencilMode::TestEqualOne => 2,
-                            StencilMode::InvertEvenOdd => 3,
-                            StencilMode::CoverEvenOddAndZero => 4,
                         };
                         let Some(pipe) = self.pipeline_for(PsoKey {
                             program: 0,
@@ -7169,175 +7043,6 @@ impl GpuBackend for VulkanBackend {
                         );
                         (self.dev_fns.cmd_draw)(cmd, 3, 1, 0, 0);
                     }
-                    LowOp::DrawLines {
-                        seg_offset,
-                        seg_count,
-                        transform,
-                        width_px,
-                        color_premul,
-                        once_stencil,
-                        scissor,
-                    } => {
-                        if !in_render_pass || seg_count == 0 || scissor[2] == 0 || scissor[3] == 0 {
-                            continue;
-                        }
-                        let Some(seg_floats) = seg_count
-                            .checked_mul(4)
-                            .and_then(|n| seg_offset.checked_add(n))
-                            .and_then(|end| scratch.floats.get(seg_offset..end))
-                        else {
-                            continue;
-                        };
-                        let seg_bytes = std::slice::from_raw_parts(
-                            seg_floats.as_ptr() as *const u8,
-                            seg_floats.len() * 4,
-                        );
-                        let Some((vb, vb_off)) = self.stage_transient_bytes(slot_idx, seg_bytes, 16)
-                        else {
-                            continue;
-                        };
-                        let st_code = if once_stencil && active_has_stencil { 5 } else { 0 };
-                        let Some(pipe) = self.pipeline_for(PsoKey {
-                            program: 2,
-                            samples: active_samples,
-                            has_stencil: active_has_stencil,
-                            blend: 1,
-                            cull: 0,
-                            stencil: st_code,
-                            color_write: true,
-                        }) else {
-                            continue;
-                        };
-                        let uni = ShaderUniforms {
-                            v0: transform,
-                            v1: [
-                                draw_w as f32,
-                                draw_h as f32,
-                                width_px,
-                                if once_stencil { 1.0 } else { 0.0 },
-                            ],
-                            v2: color_premul,
-                            v3: [0.0; 4],
-                            v4: [0.0; 4],
-                            i5: [0; 4],
-                            v6: [0.0; 4],
-                            v7: [0.0; 4],
-                            v8: [0.0; 4],
-                        };
-                        let Some((ubo_buf, dyn_off)) = self.stage_uniform(slot_idx, &uni) else {
-                            continue;
-                        };
-                        let Some(desc_set) = self.get_or_alloc_desc_set(
-                            slot_idx,
-                            ubo_buf,
-                            self.dummy_tex.view,
-                            self.dummy_tex.view,
-                            self.dummy_tex.view,
-                            self.samplers[1],
-                        ) else {
-                            continue;
-                        };
-                        let Some(sc) = clamp_vk_scissor(scissor, active_fb_w, active_fb_h) else {
-                            continue;
-                        };
-                        (self.dev_fns.cmd_bind_pipeline)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-                        (self.dev_fns.cmd_set_scissor)(cmd, 0, 1, &sc);
-                        (self.dev_fns.cmd_bind_descriptor_sets)(
-                            cmd,
-                            VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            self.pipeline_layout,
-                            0,
-                            1,
-                            &desc_set,
-                            1,
-                            &dyn_off,
-                        );
-                        (self.dev_fns.cmd_bind_vertex_buffers)(cmd, 0, 1, &vb, &vb_off);
-                        (self.dev_fns.cmd_draw)(cmd, 4, seg_count as u32, 0, 0);
-                    }
-                    LowOp::DrawPoints {
-                        pt_offset,
-                        pt_count,
-                        transform,
-                        radius_px,
-                        ring_px,
-                        fill_premul,
-                        stroke_premul,
-                        once_stencil,
-                        scissor,
-                    } => {
-                        if !in_render_pass || pt_count == 0 || scissor[2] == 0 || scissor[3] == 0 {
-                            continue;
-                        }
-                        let Some(pt_floats) = pt_count
-                            .checked_mul(2)
-                            .and_then(|n| pt_offset.checked_add(n))
-                            .and_then(|end| scratch.floats.get(pt_offset..end))
-                        else {
-                            continue;
-                        };
-                        let pt_bytes = std::slice::from_raw_parts(
-                            pt_floats.as_ptr() as *const u8,
-                            pt_floats.len() * 4,
-                        );
-                        let Some((vb, vb_off)) = self.stage_transient_bytes(slot_idx, pt_bytes, 16)
-                        else {
-                            continue;
-                        };
-                        let st_code = if once_stencil && active_has_stencil { 5 } else { 0 };
-                        let Some(pipe) = self.pipeline_for(PsoKey {
-                            program: 3,
-                            samples: active_samples,
-                            has_stencil: active_has_stencil,
-                            blend: 1,
-                            cull: 0,
-                            stencil: st_code,
-                            color_write: true,
-                        }) else {
-                            continue;
-                        };
-                        let uni = ShaderUniforms {
-                            v0: transform,
-                            v1: [draw_w as f32, draw_h as f32, radius_px, ring_px],
-                            v2: fill_premul,
-                            v3: stroke_premul,
-                            v4: [if once_stencil { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
-                            i5: [0; 4],
-                            v6: [0.0; 4],
-                            v7: [0.0; 4],
-                            v8: [0.0; 4],
-                        };
-                        let Some((ubo_buf, dyn_off)) = self.stage_uniform(slot_idx, &uni) else {
-                            continue;
-                        };
-                        let Some(desc_set) = self.get_or_alloc_desc_set(
-                            slot_idx,
-                            ubo_buf,
-                            self.dummy_tex.view,
-                            self.dummy_tex.view,
-                            self.dummy_tex.view,
-                            self.samplers[1],
-                        ) else {
-                            continue;
-                        };
-                        let Some(sc) = clamp_vk_scissor(scissor, active_fb_w, active_fb_h) else {
-                            continue;
-                        };
-                        (self.dev_fns.cmd_bind_pipeline)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-                        (self.dev_fns.cmd_set_scissor)(cmd, 0, 1, &sc);
-                        (self.dev_fns.cmd_bind_descriptor_sets)(
-                            cmd,
-                            VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            self.pipeline_layout,
-                            0,
-                            1,
-                            &desc_set,
-                            1,
-                            &dyn_off,
-                        );
-                        (self.dev_fns.cmd_bind_vertex_buffers)(cmd, 0, 1, &vb, &vb_off);
-                        (self.dev_fns.cmd_draw)(cmd, 4, pt_count as u32, 0, 0);
-                    }
                 }
             }
 
@@ -7595,15 +7300,14 @@ impl GpuBackend for VulkanBackend {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gpu-software"))]
 mod tests {
     use super::*;
     use crate::gpu::driver_turn::DriverTurn;
     use crate::gpu::{
         software::SoftwareBackend, GpuEngine, CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP,
-        CMD_FILL_BATCH, CMD_LINE_BATCH, CMD_POINT_BATCH, CMD_POLYLINE_BATCH, CMD_TEXTURE_QUAD,
-        FILTER_BILINEAR, GROUP_FLAG_INVERT_MASK, LEAF_FLAG_HAS_TINT, LEAF_FLAG_INVERT_MASK,
-        PIXEL_RGBA8_PREMUL, PIXEL_RGBA8_STRAIGHT, QUAD_FLAG_NEAREST_MAG,
+        CMD_TEXTURE_QUAD, FILTER_BILINEAR, GROUP_FLAG_INVERT_MASK, LEAF_FLAG_HAS_TINT,
+        LEAF_FLAG_INVERT_MASK, PIXEL_RGBA8_PREMUL, PIXEL_RGBA8_STRAIGHT, QUAD_FLAG_NEAREST_MAG,
     };
 
     fn push_leaf(
@@ -7734,23 +7438,6 @@ mod tests {
                 cmds.push(t_mask);
                 push_leaf(&mut cmds, 2, t_blue, 0, 0, 1.0, &[]);
                 cmds.push(CMD_END_GROUP);
-                // Line batch at y = 56
-                cmds.push(CMD_LINE_BATCH);
-                cmds.push(0xFFFF_FFFF);
-                cmds.push(3.0f32.to_bits());
-                cmds.push(1);
-                for f in [4.0f32, 56.0, 60.0, 56.0] {
-                    cmds.push(f.to_bits());
-                }
-                // Point batch at (52, 16)
-                cmds.push(CMD_POINT_BATCH);
-                cmds.push(0xFF_00_FF_00);
-                cmds.push(0xFF_00_00_FF);
-                cmds.push(6.0f32.to_bits());
-                cmds.push(2.0f32.to_bits());
-                cmds.push(1);
-                cmds.push(52.0f32.to_bits());
-                cmds.push(16.0f32.to_bits());
                 cmds
             };
 
@@ -7782,10 +7469,8 @@ mod tests {
             // Sample points:
             // (20, 20): inside masked Screen-blended group
             // (44, 20): outside mask horizontally -> pure red backdrop
-            // (20, 56): on the white horizontal line
-            // (52, 16): center of green-filled point disc
             // (2, 2): pure red backdrop corner
-            for &(px, py) in &[(20usize, 20usize), (44, 20), (20, 56), (52, 16), (2, 2)] {
+            for &(px, py) in &[(20usize, 20usize), (44, 20), (2, 2)] {
                 let off = (py * (w as usize) + px) * 4;
                 for c in 0..4 {
                     let diff = (vk_px[off + c] as i32 - sw_px[off + c] as i32).abs();
@@ -7799,7 +7484,7 @@ mod tests {
             }
         }
 
-        // Test even-odd FillBatch stencil + clipped TextureQuad
+        // Test clipped TextureQuad (stencil write/test)
         let green_patch = [0u8, 255, 0, 255].repeat(4);
         let paint_vk = vk
             .upload_texture(None, 4, 4, PIXEL_RGBA8_PREMUL, false, FILTER_BILINEAR)
@@ -7807,27 +7492,18 @@ mod tests {
         assert!(vk.update_texture(paint_vk, 0, 0, 2, 2, &green_patch, PIXEL_RGBA8_PREMUL));
 
         let info = vk.backend.ensure_target(&mut vk_tgt, 32, 32, 0, 1).unwrap();
-        let mut overlay_cmds = Vec::new();
-        overlay_cmds.extend_from_slice(&[CMD_FILL_BATCH, 0xFF_FF_00_00, 2]);
-        overlay_cmds.push(4);
-        for &v in &[4.0f32, 4.0, 28.0, 4.0, 28.0, 28.0, 4.0, 28.0] {
-            overlay_cmds.push(v.to_bits());
-        }
-        overlay_cmds.push(4);
-        for &v in &[10.0f32, 10.0, 22.0, 10.0, 22.0, 22.0, 10.0, 22.0] {
-            overlay_cmds.push(v.to_bits());
-        }
-        overlay_cmds.extend_from_slice(&[CMD_TEXTURE_QUAD, paint_vk, QUAD_FLAG_NEAREST_MAG]);
-        overlay_cmds.push(1.0f32.to_bits());
+        let mut quad_cmds = Vec::new();
+        quad_cmds.extend_from_slice(&[CMD_TEXTURE_QUAD, paint_vk, QUAD_FLAG_NEAREST_MAG]);
+        quad_cmds.push(1.0f32.to_bits());
         for &v in &[0.0f32, 0.0, 32.0, 0.0, 0.0, 32.0, 32.0, 32.0] {
-            overlay_cmds.push(v.to_bits());
+            quad_cmds.push(v.to_bits());
         }
         for &v in &[0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
-            overlay_cmds.push(v.to_bits());
+            quad_cmds.push(v.to_bits());
         }
-        overlay_cmds.push(1);
+        quad_cmds.push(1);
         for &v in &[12.0f32, 12.0, 15.0, 15.0] {
-            overlay_cmds.push(v.to_bits());
+            quad_cmds.push(v.to_bits());
         }
         assert!(vk.draw_canvas_scene(
             &mut vk_tgt,
@@ -7835,14 +7511,12 @@ mod tests {
             32,
             32,
             [1.0, 0.0, 1.0, 0.0],
-            &overlay_cmds,
+            &quad_cmds,
         ));
         let mut px = vec![0u8; 32 * 32 * 4];
         assert!(vk.backend.read_target_pixels(&mut vk_tgt, 32, 32, &mut px));
-        let ring = (6 * 32 + 6) * 4;
-        assert_eq!(&px[ring..ring + 4], &[255, 0, 0, 255]);
-        let hole = (19 * 32 + 19) * 4;
-        assert_eq!(&px[hole..hole + 4], &[0, 0, 0, 0]);
+        let outside = (19 * 32 + 19) * 4;
+        assert_eq!(&px[outside..outside + 4], &[0, 0, 0, 0]);
         let clip = (13 * 32 + 13) * 4;
         assert_eq!(&px[clip..clip + 4], &[0, 255, 0, 255]);
 
@@ -7875,7 +7549,7 @@ mod tests {
             32,
             32,
             [1.0, 0.0, 1.0, 0.0],
-            &overlay_cmds,
+            &quad_cmds,
         ));
 
         vk.backend.destroy_target(vk_tgt);
@@ -8327,40 +8001,6 @@ mod tests {
                 );
             }
         }
-
-        // 3. CMD_POLYLINE_BATCH (`once_stencil` prevents double-blending at joins/corners)
-        let mut poly_cmds = vec![
-            CMD_POLYLINE_BATCH,
-            0x80_FF_FF_00, // 50% alpha yellow
-            6.0f32.to_bits(),
-            1, // closed
-            4, // 4 vertices
-        ];
-        for f in [16.0f32, 16.0, 48.0, 16.0, 48.0, 48.0, 16.0, 48.0] {
-            poly_cmds.push(f.to_bits());
-        }
-        assert!(vk.draw_canvas_scene(&mut vk_tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &poly_cmds));
-        assert!(sw.draw_canvas_scene(&mut sw_tgt, 1, 64, 64, [1.0, 0.0, 1.0, 0.0], &poly_cmds));
-        assert!(vk.backend.read_target_pixels(&mut vk_tgt, 64, 64, &mut vk_px));
-        assert!(sw.backend.read_target_pixels(&mut sw_tgt, 64, 64, &mut sw_px));
-        // Corner vertex (16, 16) and edge midpoint (32, 16) must both have single-pass ~50% alpha (~128), not double-blended (~192)
-        for &(px, py) in &[(16usize, 16usize), (32, 16), (48, 48), (32, 32)] {
-            let off = (py * 64 + px) * 4;
-            for ch in 0..4 {
-                let diff = (vk_px[off + ch] as i32 - sw_px[off + ch] as i32).abs();
-                assert!(
-                    diff <= 4,
-                    "polyline once_stencil pixel ({px},{py}) ch {ch} mismatch: vk={:?} sw={:?}",
-                    &vk_px[off..off + 4],
-                    &sw_px[off..off + 4],
-                );
-            }
-        }
-        let corner_alpha = vk_px[(16 * 64 + 16) * 4 + 3];
-        assert!(
-            (corner_alpha as i32 - 128).abs() <= 4,
-            "polyline corner double-blended: alpha={corner_alpha}"
-        );
 
         vk.backend.destroy_target(vk_tgt);
         sw.backend.destroy_target(sw_tgt);

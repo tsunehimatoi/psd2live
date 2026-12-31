@@ -61,7 +61,7 @@ namespace PSD2Live.Runtime
 
         private P2lRig(IntPtr handle) { Handle = handle; }
 
-        /// <summary>Loads the bytes of a .p2lrt, .moc3, QDPREVIEW or .zip model (auto-detected); throws ArgumentException on failure.</summary>
+        /// <summary>Loads the bytes of a .p2lrt, .moc3 or .zip model (auto-detected); throws ArgumentException on failure.</summary>
         public static P2lRig Load(byte[] bytes)
         {
             var error = new byte[512];
@@ -74,7 +74,7 @@ namespace PSD2Live.Runtime
             return new P2lRig(handle);
         }
 
-        /// <summary>Loads a .p2lrt, .model3.json, .moc3, .zip, QDPREVIEW file or model directory from disk.</summary>
+        /// <summary>Loads a .p2lrt, .model3.json, .moc3, .zip file or model directory from disk.</summary>
         public static P2lRig LoadFile(string filePath)
         {
             var error = new byte[512];

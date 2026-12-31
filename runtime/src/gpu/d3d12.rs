@@ -1,4 +1,4 @@
-//! Native Windows Direct3D 12 `GpuBackend` (`P2L_GPU_BACKEND_D3D12`), sharing Skiko/Skia's
+//! Native Windows Direct3D 12 `GpuBackend` (`P2L_GPU_BACKEND_D3D12`), sharing the host's
 //! `ID3D12Device*` and `ID3D12CommandQueue*` on both `x86_64` and `aarch64` Windows with zero
 //! external crate dependencies and automatic `D3D12_RESOURCE_STATE_COMMON` handoff.
 
@@ -25,54 +25,14 @@ struct GUID {
     data4: [u8; 8],
 }
 
-const IID_IUNKNOWN: GUID = GUID {
-    data1: 0x0000_0000,
-    data2: 0x0000,
-    data3: 0x0000,
-    data4: [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
-};
-const IID_IDXGIOBJECT: GUID = GUID {
-    data1: 0xaec2_2fb8,
-    data2: 0x76f3,
-    data3: 0x4639,
-    data4: [0x9b, 0xe0, 0x28, 0xeb, 0x43, 0xa6, 0x7a, 0x2e],
-};
-const IID_IDXGIDEVICESUBOBJECT: GUID = GUID {
-    data1: 0x3d3e_0379,
-    data2: 0xf9de,
-    data3: 0x4d58,
-    data4: [0xbb, 0x6c, 0x18, 0xd6, 0x29, 0x92, 0xf1, 0xa6],
-};
-const IID_IDXGISWAPCHAIN: GUID = GUID {
-    data1: 0x310d_36a0,
-    data2: 0xd2e7,
-    data3: 0x4c0a,
-    data4: [0xaa, 0x04, 0x6a, 0x9d, 0x23, 0xb8, 0x88, 0x6a],
-};
-const IID_IDXGISWAPCHAIN1: GUID = GUID {
-    data1: 0x790a_45f7,
-    data2: 0x0d42,
-    data3: 0x4876,
-    data4: [0x98, 0x3a, 0x0a, 0x55, 0xcf, 0xe6, 0xf4, 0xaa],
-};
-const IID_IDXGISWAPCHAIN2: GUID = GUID {
-    data1: 0xa8be_2ac4,
-    data2: 0x199f,
-    data3: 0x4946,
-    data4: [0xb3, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7],
-};
-const IID_IDXGISWAPCHAIN3: GUID = GUID {
-    data1: 0x94d9_9bdb,
-    data2: 0xf1f8,
-    data3: 0x4ab0,
-    data4: [0xb2, 0x36, 0x7d, 0xa0, 0x17, 0x0e, 0xda, 0xb1],
-};
+#[cfg(test)]
 const IID_ID3D12_DEVICE: GUID = GUID {
     data1: 0x1898_19f1,
     data2: 0x1db6,
     data3: 0x4b57,
     data4: [0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7],
 };
+#[cfg(test)]
 const IID_ID3D12_COMMAND_QUEUE: GUID = GUID {
     data1: 0x0ec8_70a6,
     data2: 0x5d7e,
@@ -127,30 +87,12 @@ const IID_IDXGIFACTORY4: GUID = GUID {
     data3: 0x464f,
     data4: [0xbf, 0x0c, 0x21, 0xca, 0x39, 0xe5, 0x16, 0x8a],
 };
-const IID_IDXGIFACTORY5: GUID = GUID {
-    data1: 0x7632_e1f5,
-    data2: 0xee65,
-    data3: 0x4dca,
-    data4: [0x87, 0xfd, 0x84, 0xcd, 0x75, 0xf8, 0x83, 0x8d],
-};
 const IID_IDXGIADAPTER1: GUID = GUID {
     data1: 0x2903_8f61,
     data2: 0x3839,
     data3: 0x4626,
     data4: [0x91, 0xfd, 0x08, 0x68, 0x79, 0x01, 0x1a, 0x05],
 };
-
-#[repr(C)]
-struct MEMORY_BASIC_INFORMATION {
-    BaseAddress: *mut c_void,
-    AllocationBase: *mut c_void,
-    AllocationProtect: u32,
-    PartitionId: u16,
-    RegionSize: usize,
-    State: u32,
-    Protect: u32,
-    Type: u32,
-}
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -178,11 +120,6 @@ const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
 
 #[link(name = "kernel32", kind = "dylib")]
 extern "system" {
-    fn VirtualQuery(
-        lpAddress: *const c_void,
-        lpBuffer: *mut MEMORY_BASIC_INFORMATION,
-        dwLength: usize,
-    ) -> usize;
     #[cfg(not(p2l_precompiled_d3d12_shaders))]
     fn LoadLibraryExA(lpLibFileName: *const c_char, hFile: *mut c_void, dwFlags: u32) -> *mut c_void;
     #[cfg(not(p2l_precompiled_d3d12_shaders))]
@@ -199,11 +136,6 @@ extern "system" {
     fn CloseHandle(hObject: *mut c_void) -> BOOL;
 }
 
-#[link(name = "user32", kind = "dylib")]
-extern "system" {
-    fn IsWindow(hWnd: *mut c_void) -> BOOL;
-}
-
 #[link(name = "dxgi", kind = "dylib")]
 extern "system" {
     fn CreateDXGIFactory1(riid: *const GUID, ppFactory: *mut *mut c_void) -> HRESULT;
@@ -217,35 +149,6 @@ extern "system" {
         ppBlob: *mut *mut c_void,
         ppErrorBlob: *mut *mut c_void,
     ) -> HRESULT;
-}
-
-unsafe fn is_readable_range(addr: usize, len: usize) -> bool {
-    if addr < 0x10000 || len == 0 {
-        return false;
-    }
-    let Some(end) = addr.checked_add(len) else { return false };
-    let mut cur = addr;
-    while cur < end {
-        let mut mbi: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
-        let queried = VirtualQuery(
-            cur as *const c_void,
-            &mut mbi,
-            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
-        );
-        if queried == 0 || mbi.State != 0x1000 {
-            return false; // must be MEM_COMMIT
-        }
-        // Reject PAGE_NOACCESS (0x01) and PAGE_GUARD (0x100).
-        if (mbi.Protect & 0x101) != 0 || (mbi.Protect & (0x02 | 0x04 | 0x08 | 0x20 | 0x40 | 0x80)) == 0 {
-            return false;
-        }
-        let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
-        if region_end <= cur {
-            return false;
-        }
-        cur = region_end;
-    }
-    true
 }
 
 #[inline]
@@ -272,717 +175,8 @@ unsafe fn com_release(com_ptr: *mut c_void) {
     }
 }
 
-unsafe fn verify_com_iid(com_ptr: usize, iid: &GUID) -> bool {
-    if (com_ptr & 0x7) != 0 || !is_readable_range(com_ptr, 8) {
-        return false;
-    }
-    let vtbl = *(com_ptr as *const usize);
-    if (vtbl & 0x7) != 0 || !is_readable_range(vtbl, 24) {
-        return false;
-    }
-    let qi_fn_addr = *(vtbl as *const usize);
-    if !is_readable_range(qi_fn_addr, 4) {
-        return false;
-    }
-    let qi: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT =
-        std::mem::transmute(qi_fn_addr);
-    let mut out: *mut c_void = ptr::null_mut();
-    let hr = qi(com_ptr as *mut c_void, iid, &mut out);
-    if hr == 0 && !out.is_null() {
-        com_release(out);
-        true
-    } else {
-        false
-    }
-}
-
-/// Safely probes Skiko's C++ `DirectXDevice` struct (`Direct3DRedrawer.device`) with 4-layer
-/// memory, HWND, duplicate-field, and `IUnknown::QueryInterface` validation.
-pub fn probe_skiko_d3d12(
-    directx_device_ptr: u64,
-    expected_hwnd: u64,
-    out_device: &mut u64,
-    out_queue: &mut u64,
-) -> bool {
-    let addr = directx_device_ptr as usize;
-    if addr == 0 || (addr & 0x7) != 0 {
-        return false;
-    }
-    unsafe {
-        // Skiko's DirectXDevice starts with:
-        // +0: HWND hWnd
-        // +8: GrD3DBackendContext.fAdapter
-        // +16: GrD3DBackendContext.fDevice
-        // +24: GrD3DBackendContext.fQueue
-        // ...
-        // +48: gr_cp<ID3D12Device> device (exact duplicate of +16)
-        // +56: gr_cp<IDXGISwapChain3> swapChain
-        // +64: gr_cp<ID3D12CommandQueue> queue (exact duplicate of +24)
-        if !is_readable_range(addr, 72) {
-            return false;
-        }
-        let words = std::slice::from_raw_parts(addr as *const u64, 9);
-        let hwnd = words[0];
-        if hwnd == 0 || (expected_hwnd != 0 && hwnd != expected_hwnd) {
-            return false;
-        }
-        if IsWindow(hwnd as *mut c_void) == 0 {
-            return false;
-        }
-        let dev = words[2];
-        let queue = words[3];
-        if dev == 0 || queue == 0 || dev != words[6] || queue != words[8] {
-            return false;
-        }
-        if !verify_com_iid(dev as usize, &IID_ID3D12_DEVICE)
-            || !verify_com_iid(queue as usize, &IID_ID3D12_COMMAND_QUEUE)
-        {
-            return false;
-        }
-        *out_device = dev;
-        *out_queue = queue;
-        true
-    }
-}
-
-const DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING: u32 = 0x800;
-const DXGI_PRESENT_ALLOW_TEARING: u32 = 0x200;
-const DXGI_SCALING_NONE: u32 = 1;
-const DXGI_MWA_NO_ALT_ENTER: u32 = 2;
-const DXGI_FEATURE_PRESENT_ALLOW_TEARING: u32 = 0;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct DXGI_SWAP_CHAIN_DESC1 {
-    Width: u32,
-    Height: u32,
-    Format: u32,
-    Stereo: BOOL,
-    SampleDesc: DXGI_SAMPLE_DESC,
-    BufferUsage: u32,
-    BufferCount: u32,
-    Scaling: u32,
-    SwapEffect: u32,
-    AlphaMode: u32,
-    Flags: u32,
-}
-
-unsafe fn is_writable_range(addr: usize, len: usize) -> bool {
-    if addr < 0x10000 || len == 0 {
-        return false;
-    }
-    let Some(end) = addr.checked_add(len) else { return false };
-    let mut cur = addr;
-    while cur < end {
-        let mut mbi: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
-        let queried = VirtualQuery(
-            cur as *const c_void,
-            &mut mbi,
-            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
-        );
-        if queried == 0 || mbi.State != 0x1000 {
-            return false;
-        }
-        // PAGE_READWRITE (0x04), PAGE_WRITECOPY (0x08), PAGE_EXECUTE_READWRITE (0x40), PAGE_EXECUTE_WRITECOPY (0x80)
-        if (mbi.Protect & 0x101) != 0 || (mbi.Protect & (0x04 | 0x08 | 0x40 | 0x80)) == 0 {
-            return false;
-        }
-        let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
-        if region_end <= cur {
-            return false;
-        }
-        cur = region_end;
-    }
-    true
-}
-
-#[inline]
-unsafe fn com_release_ret(com_ptr: *mut c_void) -> u32 {
-    if !com_ptr.is_null() {
-        let f: unsafe extern "system" fn(*mut c_void) -> u32 =
-            std::mem::transmute(vtable_slot(com_ptr, 2));
-        f(com_ptr)
-    } else {
-        0
-    }
-}
-
-#[repr(transparent)]
-struct TearingVtbl([*const c_void; 40]);
-unsafe impl Sync for TearingVtbl {}
-
-#[repr(C)]
-struct TearingSwapChain3 {
-    vtbl: *const TearingVtbl,
-    ref_count: std::sync::atomic::AtomicU32,
-    inner: *mut c_void,
-}
-
-impl TearingSwapChain3 {
-    unsafe fn wrap(inner: *mut c_void) -> *mut c_void {
-        let boxed = Box::new(Self {
-            vtbl: &TEARING_SWAPCHAIN3_VTBL,
-            ref_count: std::sync::atomic::AtomicU32::new(1),
-            inner,
-        });
-        Box::into_raw(boxed) as *mut c_void
-    }
-}
-
-unsafe extern "system" fn tsc_qi(this: *mut c_void, riid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
-    if ppv.is_null() {
-        return -2147467261i32; // E_POINTER
-    }
-    if riid.is_null() {
-        *ppv = ptr::null_mut();
-        return -2147467261i32;
-    }
-    let g = *riid;
-    if g == IID_IUNKNOWN
-        || g == IID_IDXGIOBJECT
-        || g == IID_IDXGIDEVICESUBOBJECT
-        || g == IID_IDXGISWAPCHAIN
-        || g == IID_IDXGISWAPCHAIN1
-        || g == IID_IDXGISWAPCHAIN2
-        || g == IID_IDXGISWAPCHAIN3
-    {
-        tsc_add_ref(this);
-        *ppv = this;
-        return 0;
-    }
-    let me = &*(this as *const TearingSwapChain3);
-    let f: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT =
-        std::mem::transmute(vtable_slot(me.inner, 0));
-    f(me.inner, riid, ppv)
-}
-
-unsafe extern "system" fn tsc_add_ref(this: *mut c_void) -> u32 {
-    let me = &*(this as *const TearingSwapChain3);
-    me.ref_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
-}
-
-unsafe extern "system" fn tsc_release(this: *mut c_void) -> u32 {
-    let me = &*(this as *const TearingSwapChain3);
-    let prev = me.ref_count.fetch_sub(1, std::sync::atomic::Ordering::Release);
-    if prev == 1 {
-        std::sync::atomic::fence(std::sync::atomic::Ordering::Acquire);
-        let inner = me.inner;
-        drop(Box::from_raw(this as *mut TearingSwapChain3));
-        com_release(inner);
-        0
-    } else {
-        prev - 1
-    }
-}
-
-unsafe extern "system" fn tsc_set_priv(this: *mut c_void, a: *const GUID, b: u32, c: *const c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *const GUID, u32, *const c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 3));
-    f(inner, a, b, c)
-}
-unsafe extern "system" fn tsc_set_priv_if(this: *mut c_void, a: *const GUID, b: *const c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *const GUID, *const c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 4));
-    f(inner, a, b)
-}
-unsafe extern "system" fn tsc_get_priv(this: *mut c_void, a: *const GUID, b: *mut u32, c: *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *const GUID, *mut u32, *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 5));
-    f(inner, a, b, c)
-}
-unsafe extern "system" fn tsc_get_parent(this: *mut c_void, a: *const GUID, b: *mut *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 6));
-    f(inner, a, b)
-}
-unsafe extern "system" fn tsc_get_device(this: *mut c_void, a: *const GUID, b: *mut *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 7));
-    f(inner, a, b)
-}
-unsafe extern "system" fn tsc_present(this: *mut c_void, sync_interval: u32, flags: u32) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, u32, u32) -> HRESULT = std::mem::transmute(vtable_slot(inner, 8));
-    if sync_interval == 0 && (flags & DXGI_PRESENT_ALLOW_TEARING) == 0 {
-        let hr = f(inner, 0, flags | DXGI_PRESENT_ALLOW_TEARING);
-        if hr >= 0 {
-            return hr;
-        }
-    }
-    f(inner, sync_interval, flags)
-}
-unsafe extern "system" fn tsc_get_buffer(this: *mut c_void, a: u32, b: *const GUID, c: *mut *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, u32, *const GUID, *mut *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 9));
-    f(inner, a, b, c)
-}
-unsafe extern "system" fn tsc_set_fs(this: *mut c_void, a: BOOL, b: *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, BOOL, *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 10));
-    f(inner, a, b)
-}
-unsafe extern "system" fn tsc_get_fs(this: *mut c_void, a: *mut BOOL, b: *mut *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut BOOL, *mut *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 11));
-    f(inner, a, b)
-}
-unsafe extern "system" fn tsc_get_desc(this: *mut c_void, a: *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 12));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_resize_buffers(this: *mut c_void, count: u32, w: u32, h: u32, fmt: u32, flags: u32) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, u32, u32, u32, u32, u32) -> HRESULT = std::mem::transmute(vtable_slot(inner, 13));
-    let hr = f(inner, count, w, h, fmt, flags | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING);
-    if hr >= 0 {
-        hr
-    } else {
-        f(inner, count, w, h, fmt, flags)
-    }
-}
-unsafe extern "system" fn tsc_resize_target(this: *mut c_void, a: *const c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *const c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 14));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_get_output(this: *mut c_void, a: *mut *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 15));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_get_stats(this: *mut c_void, a: *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 16));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_get_present_cnt(this: *mut c_void, a: *mut u32) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut u32) -> HRESULT = std::mem::transmute(vtable_slot(inner, 17));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_get_desc1(this: *mut c_void, a: *mut DXGI_SWAP_CHAIN_DESC1) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut DXGI_SWAP_CHAIN_DESC1) -> HRESULT = std::mem::transmute(vtable_slot(inner, 18));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_get_fs_desc(this: *mut c_void, a: *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 19));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_get_hwnd(this: *mut c_void, a: *mut *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 20));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_get_core_win(this: *mut c_void, a: *const GUID, b: *mut *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 21));
-    f(inner, a, b)
-}
-unsafe extern "system" fn tsc_present1(this: *mut c_void, sync_interval: u32, flags: u32, params: *const c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, u32, u32, *const c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 22));
-    if sync_interval == 0 && (flags & DXGI_PRESENT_ALLOW_TEARING) == 0 {
-        let hr = f(inner, 0, flags | DXGI_PRESENT_ALLOW_TEARING, params);
-        if hr >= 0 {
-            return hr;
-        }
-    }
-    f(inner, sync_interval, flags, params)
-}
-unsafe extern "system" fn tsc_is_temp_mono(this: *mut c_void) -> BOOL {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void) -> BOOL = std::mem::transmute(vtable_slot(inner, 23));
-    f(inner)
-}
-unsafe extern "system" fn tsc_get_restrict(this: *mut c_void, a: *mut *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 24));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_set_bg(this: *mut c_void, a: *const c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *const c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 25));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_get_bg(this: *mut c_void, a: *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 26));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_set_rot(this: *mut c_void, a: u32) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, u32) -> HRESULT = std::mem::transmute(vtable_slot(inner, 27));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_get_rot(this: *mut c_void, a: *mut u32) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut u32) -> HRESULT = std::mem::transmute(vtable_slot(inner, 28));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_set_src_size(this: *mut c_void, a: u32, b: u32) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, u32, u32) -> HRESULT = std::mem::transmute(vtable_slot(inner, 29));
-    f(inner, a, b)
-}
-unsafe extern "system" fn tsc_get_src_size(this: *mut c_void, a: *mut u32, b: *mut u32) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut u32, *mut u32) -> HRESULT = std::mem::transmute(vtable_slot(inner, 30));
-    f(inner, a, b)
-}
-unsafe extern "system" fn tsc_set_max_lat(this: *mut c_void, a: u32) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, u32) -> HRESULT = std::mem::transmute(vtable_slot(inner, 31));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_get_max_lat(this: *mut c_void, a: *mut u32) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut u32) -> HRESULT = std::mem::transmute(vtable_slot(inner, 32));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_get_wait_obj(this: *mut c_void) -> *mut c_void {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void) -> *mut c_void = std::mem::transmute(vtable_slot(inner, 33));
-    f(inner)
-}
-unsafe extern "system" fn tsc_set_mat(this: *mut c_void, a: *const c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *const c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 34));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_get_mat(this: *mut c_void, a: *mut c_void) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, *mut c_void) -> HRESULT = std::mem::transmute(vtable_slot(inner, 35));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_get_back_idx(this: *mut c_void) -> u32 {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(vtable_slot(inner, 36));
-    f(inner)
-}
-unsafe extern "system" fn tsc_check_cs(this: *mut c_void, a: u32, b: *mut u32) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, u32, *mut u32) -> HRESULT = std::mem::transmute(vtable_slot(inner, 37));
-    f(inner, a, b)
-}
-unsafe extern "system" fn tsc_set_cs1(this: *mut c_void, a: u32) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, u32) -> HRESULT = std::mem::transmute(vtable_slot(inner, 38));
-    f(inner, a)
-}
-unsafe extern "system" fn tsc_resize_buffers1(
-    this: *mut c_void,
-    count: u32,
-    w: u32,
-    h: u32,
-    fmt: u32,
-    flags: u32,
-    mask: *const u32,
-    queues: *const *mut c_void,
-) -> HRESULT {
-    let inner = (*(this as *const TearingSwapChain3)).inner;
-    let f: unsafe extern "system" fn(*mut c_void, u32, u32, u32, u32, u32, *const u32, *const *mut c_void) -> HRESULT =
-        std::mem::transmute(vtable_slot(inner, 39));
-    let hr = f(inner, count, w, h, fmt, flags | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, mask, queues);
-    if hr >= 0 {
-        hr
-    } else {
-        f(inner, count, w, h, fmt, flags, mask, queues)
-    }
-}
-
-static TEARING_SWAPCHAIN3_VTBL: TearingVtbl = TearingVtbl([
-    tsc_qi as *const c_void,
-    tsc_add_ref as *const c_void,
-    tsc_release as *const c_void,
-    tsc_set_priv as *const c_void,
-    tsc_set_priv_if as *const c_void,
-    tsc_get_priv as *const c_void,
-    tsc_get_parent as *const c_void,
-    tsc_get_device as *const c_void,
-    tsc_present as *const c_void,
-    tsc_get_buffer as *const c_void,
-    tsc_set_fs as *const c_void,
-    tsc_get_fs as *const c_void,
-    tsc_get_desc as *const c_void,
-    tsc_resize_buffers as *const c_void,
-    tsc_resize_target as *const c_void,
-    tsc_get_output as *const c_void,
-    tsc_get_stats as *const c_void,
-    tsc_get_present_cnt as *const c_void,
-    tsc_get_desc1 as *const c_void,
-    tsc_get_fs_desc as *const c_void,
-    tsc_get_hwnd as *const c_void,
-    tsc_get_core_win as *const c_void,
-    tsc_present1 as *const c_void,
-    tsc_is_temp_mono as *const c_void,
-    tsc_get_restrict as *const c_void,
-    tsc_set_bg as *const c_void,
-    tsc_get_bg as *const c_void,
-    tsc_set_rot as *const c_void,
-    tsc_get_rot as *const c_void,
-    tsc_set_src_size as *const c_void,
-    tsc_get_src_size as *const c_void,
-    tsc_set_max_lat as *const c_void,
-    tsc_get_max_lat as *const c_void,
-    tsc_get_wait_obj as *const c_void,
-    tsc_set_mat as *const c_void,
-    tsc_get_mat as *const c_void,
-    tsc_get_back_idx as *const c_void,
-    tsc_check_cs as *const c_void,
-    tsc_set_cs1 as *const c_void,
-    tsc_resize_buffers1 as *const c_void,
-]);
-
-unsafe fn wait_d3d12_queue_idle(device: *mut c_void, queue: *mut c_void) -> bool {
-    // ID3D12Device::CreateFence is vtable slot 36.
-    let create_fence: unsafe extern "system" fn(*mut c_void, u64, u32, *const GUID, *mut *mut c_void) -> HRESULT =
-        std::mem::transmute(vtable_slot(device, 36));
-    let mut fence: *mut c_void = ptr::null_mut();
-    if create_fence(device, 0, 0, &IID_ID3D12_FENCE, &mut fence) < 0 || fence.is_null() {
-        return false;
-    }
-    // ID3D12CommandQueue::Signal is vtable slot 14.
-    let q_signal: unsafe extern "system" fn(*mut c_void, *mut c_void, u64) -> HRESULT =
-        std::mem::transmute(vtable_slot(queue, 14));
-    if q_signal(queue, fence, 1) < 0 {
-        com_release(fence);
-        return false;
-    }
-    // ID3D12Fence::GetCompletedValue is slot 8; SetEventOnCompletion is slot 9.
-    let get_completed: unsafe extern "system" fn(*mut c_void) -> u64 =
-        std::mem::transmute(vtable_slot(fence, 8));
-    if get_completed(fence) < 1 {
-        let ev = CreateEventA(ptr::null_mut(), 0, 0, ptr::null());
-        if !ev.is_null() {
-            let set_ev: unsafe extern "system" fn(*mut c_void, u64, *mut c_void) -> HRESULT =
-                std::mem::transmute(vtable_slot(fence, 9));
-            if set_ev(fence, 1, ev) >= 0 {
-                WaitForSingleObject(ev, 2000);
-            }
-            CloseHandle(ev);
-        }
-    }
-    let ok = get_completed(fence) >= 1;
-    com_release(fence);
-    ok
-}
-
-/// Upgrades Skiko's HWND-backed `IDXGISwapChain3` on `DirectXDevice` in-place to support
-/// `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` (`Present(0, DXGI_PRESENT_ALLOW_TEARING)` + `DXGI_SCALING_NONE`),
-/// unlocking uncapped >240 FPS on Windows 10/11 DWM when VSync is off and preventing bilinear
-/// backbuffer stretching during HiDPI window resizes. Must be called on the EDT after Skiko's
-/// `Direct3DContextHandler.disposeCanvas()` has released Skia's backbuffer surface wrappers.
-pub fn enable_skiko_d3d12_tearing(directx_device_ptr: u64, expected_hwnd: u64) -> bool {
-    let mut dev_u64 = 0u64;
-    let mut queue_u64 = 0u64;
-    if !probe_skiko_d3d12(directx_device_ptr, expected_hwnd, &mut dev_u64, &mut queue_u64) {
-        return false;
-    }
-    let addr = directx_device_ptr as usize;
-    unsafe {
-        if !is_writable_range(addr, 96) {
-            return false;
-        }
-        let words = std::slice::from_raw_parts(addr as *const u64, 12);
-        let hwnd = words[0] as *mut c_void;
-        let sc_u64 = words[7];
-        if sc_u64 == 0 || !verify_com_iid(sc_u64 as usize, &IID_IDXGISWAPCHAIN3) {
-            return false;
-        }
-        let old_sc = sc_u64 as *mut c_void;
-        // Already wrapped by TearingSwapChain3.
-        if *(old_sc as *const usize) == (&TEARING_SWAPCHAIN3_VTBL as *const _ as usize) {
-            return true;
-        }
-
-        let get_hwnd: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT =
-            std::mem::transmute(vtable_slot(old_sc, 20));
-        let mut sc_hwnd: *mut c_void = ptr::null_mut();
-        if get_hwnd(old_sc, &mut sc_hwnd) < 0 || sc_hwnd.is_null() || sc_hwnd != hwnd {
-            return false;
-        }
-
-        let get_desc1: unsafe extern "system" fn(*mut c_void, *mut DXGI_SWAP_CHAIN_DESC1) -> HRESULT =
-            std::mem::transmute(vtable_slot(old_sc, 18));
-        let mut desc1: DXGI_SWAP_CHAIN_DESC1 = std::mem::zeroed();
-        if get_desc1(old_sc, &mut desc1) < 0 || desc1.BufferCount != 2 {
-            return false;
-        }
-        // Flip-model swapchains only (DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL = 3, FLIP_DISCARD = 4).
-        if desc1.SwapEffect != 3 && desc1.SwapEffect != 4 {
-            return false;
-        }
-
-        // Query IDXGIFactory5 from the swapchain's own parent factory (fallback CreateDXGIFactory1).
-        let get_parent: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT =
-            std::mem::transmute(vtable_slot(old_sc, 6));
-        let mut factory5: *mut c_void = ptr::null_mut();
-        if get_parent(old_sc, &IID_IDXGIFACTORY5, &mut factory5) < 0 || factory5.is_null() {
-            let _ = CreateDXGIFactory1(&IID_IDXGIFACTORY5, &mut factory5);
-        }
-        if factory5.is_null() {
-            return false;
-        }
-
-        let check_feat: unsafe extern "system" fn(*mut c_void, u32, *mut c_void, u32) -> HRESULT =
-            std::mem::transmute(vtable_slot(factory5, 28));
-        let mut allow_tearing: BOOL = 0;
-        let feat_hr = check_feat(
-            factory5,
-            DXGI_FEATURE_PRESENT_ALLOW_TEARING,
-            &mut allow_tearing as *mut BOOL as *mut c_void,
-            std::mem::size_of::<BOOL>() as u32,
-        );
-        if feat_hr < 0 || allow_tearing == 0 {
-            com_release(factory5);
-            return false;
-        }
-
-        // Locate `buffers[0..1]` dynamically by matching GetBuffer(0) and GetBuffer(1) pointers.
-        let get_buf: unsafe extern "system" fn(*mut c_void, u32, *const GUID, *mut *mut c_void) -> HRESULT =
-            std::mem::transmute(vtable_slot(old_sc, 9));
-        let mut q_b0: *mut c_void = ptr::null_mut();
-        let mut q_b1: *mut c_void = ptr::null_mut();
-        if get_buf(old_sc, 0, &IID_ID3D12_RESOURCE, &mut q_b0) < 0 || q_b0.is_null() {
-            com_release(factory5);
-            return false;
-        }
-        if get_buf(old_sc, 1, &IID_ID3D12_RESOURCE, &mut q_b1) < 0 || q_b1.is_null() {
-            com_release(q_b0);
-            com_release(factory5);
-            return false;
-        }
-        let b0_addr = q_b0 as u64;
-        let b1_addr = q_b1 as u64;
-        com_release(q_b0);
-        com_release(q_b1);
-
-        let mut buf_word_idx: Option<usize> = None;
-        for idx in 9..16usize {
-            if !is_readable_range(addr + idx * 8, 16) || !is_writable_range(addr + idx * 8, 16) {
-                break;
-            }
-            let p0 = *((addr as *const u64).add(idx));
-            let p1 = *((addr as *const u64).add(idx + 1));
-            if p0 == b0_addr && p1 == b1_addr {
-                buf_word_idx = Some(idx);
-                break;
-            }
-        }
-        let Some(b_idx) = buf_word_idx else {
-            com_release(factory5);
-            return false;
-        };
-
-        let device = dev_u64 as *mut c_void;
-        let queue = queue_u64 as *mut c_void;
-        if !wait_d3d12_queue_idle(device, queue) {
-            com_release(factory5);
-            return false;
-        }
-
-        let slots = addr as *mut u64;
-        ptr::write(slots.add(b_idx), 0);
-        ptr::write(slots.add(b_idx + 1), 0);
-        ptr::write(slots.add(7), 0);
-        com_release(b0_addr as *mut c_void);
-        com_release(b1_addr as *mut c_void);
-        let rem = com_release_ret(old_sc);
-        if rem != 0 {
-            // Another holder (e.g. external hook) still owns a reference to old_sc; restore untouched.
-            com_add_ref(old_sc);
-            let mut rb0: *mut c_void = ptr::null_mut();
-            let mut rb1: *mut c_void = ptr::null_mut();
-            let _ = get_buf(old_sc, 0, &IID_ID3D12_RESOURCE, &mut rb0);
-            let _ = get_buf(old_sc, 1, &IID_ID3D12_RESOURCE, &mut rb1);
-            ptr::write(slots.add(b_idx), rb0 as u64);
-            ptr::write(slots.add(b_idx + 1), rb1 as u64);
-            ptr::write(slots.add(7), old_sc as u64);
-            com_release(factory5);
-            return false;
-        }
-
-        // IDXGIFactory2::CreateSwapChainForHwnd is vtable slot 15.
-        let create_sc_hwnd: unsafe extern "system" fn(
-            *mut c_void,
-            *mut c_void,
-            *mut c_void,
-            *const DXGI_SWAP_CHAIN_DESC1,
-            *const c_void,
-            *mut c_void,
-            *mut *mut c_void,
-        ) -> HRESULT = std::mem::transmute(vtable_slot(factory5, 15));
-
-        let mut new_sc1: *mut c_void = ptr::null_mut();
-        let mut tearing_enabled = false;
-
-        let mut try_desc = desc1;
-        try_desc.Flags = desc1.Flags | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
-        try_desc.Scaling = DXGI_SCALING_NONE;
-        if create_sc_hwnd(factory5, queue, sc_hwnd, &try_desc, ptr::null(), ptr::null_mut(), &mut new_sc1) >= 0
-            && !new_sc1.is_null()
-        {
-            tearing_enabled = true;
-        } else {
-            new_sc1 = ptr::null_mut();
-            try_desc.Scaling = desc1.Scaling;
-            if create_sc_hwnd(factory5, queue, sc_hwnd, &try_desc, ptr::null(), ptr::null_mut(), &mut new_sc1) >= 0
-                && !new_sc1.is_null()
-            {
-                tearing_enabled = true;
-            } else {
-                new_sc1 = ptr::null_mut();
-                let _ = create_sc_hwnd(factory5, queue, sc_hwnd, &desc1, ptr::null(), ptr::null_mut(), &mut new_sc1);
-            }
-        }
-
-        if new_sc1.is_null() {
-            com_release(factory5);
-            return false;
-        }
-
-        if tearing_enabled {
-            // IDXGIFactory::MakeWindowAssociation is vtable slot 8.
-            let assoc: unsafe extern "system" fn(*mut c_void, *mut c_void, u32) -> HRESULT =
-                std::mem::transmute(vtable_slot(factory5, 8));
-            let _ = assoc(factory5, sc_hwnd, DXGI_MWA_NO_ALT_ENTER);
-        }
-        com_release(factory5);
-
-        let qi: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT =
-            std::mem::transmute(vtable_slot(new_sc1, 0));
-        let mut real_sc3: *mut c_void = ptr::null_mut();
-        let q_hr = qi(new_sc1, &IID_IDXGISWAPCHAIN3, &mut real_sc3);
-        com_release(new_sc1);
-        if q_hr < 0 || real_sc3.is_null() {
-            return false;
-        }
-
-        let new_get_buf: unsafe extern "system" fn(*mut c_void, u32, *const GUID, *mut *mut c_void) -> HRESULT =
-            std::mem::transmute(vtable_slot(real_sc3, 9));
-        let mut nb0: *mut c_void = ptr::null_mut();
-        let mut nb1: *mut c_void = ptr::null_mut();
-        let _ = new_get_buf(real_sc3, 0, &IID_ID3D12_RESOURCE, &mut nb0);
-        let _ = new_get_buf(real_sc3, 1, &IID_ID3D12_RESOURCE, &mut nb1);
-        ptr::write(slots.add(b_idx), nb0 as u64);
-        ptr::write(slots.add(b_idx + 1), nb1 as u64);
-
-        let installed_sc = if tearing_enabled {
-            TearingSwapChain3::wrap(real_sc3)
-        } else {
-            real_sc3
-        };
-        ptr::write(slots.add(7), installed_sc as u64);
-        tearing_enabled
-    }
-}
-
 // D3D12 constants & structs
 const DXGI_FORMAT_UNKNOWN: u32 = 0;
-const DXGI_FORMAT_R32G32B32A32_FLOAT: u32 = 2;
 const DXGI_FORMAT_R32G32_FLOAT: u32 = 16;
 const DXGI_FORMAT_R8G8B8A8_UNORM: u32 = 28;
 const DXGI_FORMAT_R32_UINT: u32 = 42;
@@ -1025,7 +219,6 @@ const D3D12_RESOURCE_STATE_RESOLVE_DEST: u32 = 0x1000;
 const D3D12_RESOURCE_STATE_RESOLVE_SOURCE: u32 = 0x2000;
 
 const D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST: u32 = 4;
-const D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP: u32 = 5;
 
 const D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE: u32 = 3;
 
@@ -1488,29 +681,6 @@ struct CompositeUniforms {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct LineUniforms {
-    transform: [f32; 4],
-    target_size: [f32; 2],
-    width_px: f32,
-    once_flag: f32,
-    color_premul: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct PointUniforms {
-    transform: [f32; 4],
-    target_size: [f32; 2],
-    radius_px: f32,
-    ring_px: f32,
-    fill_premul: [f32; 4],
-    stroke_premul: [f32; 4],
-    once_flag: f32,
-    _pad: [f32; 3],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
 struct DownsampleUniforms {
     inv_src_size: [f32; 2],
     _pad: [f32; 2],
@@ -1726,10 +896,6 @@ pub struct D3d12Backend {
     ps_mesh: Vec<u8>,
     vs_full: Vec<u8>,
     ps_comp: Vec<u8>,
-    vs_line: Vec<u8>,
-    ps_line: Vec<u8>,
-    vs_point: Vec<u8>,
-    ps_point: Vec<u8>,
     ps_down: Vec<u8>,
     psos: HashMap<PsoKey, *mut c_void>,
     // Descriptor heaps
@@ -1854,20 +1020,16 @@ impl D3d12Backend {
             let adapter_name = Self::query_adapter_name(device);
 
             #[cfg(p2l_precompiled_d3d12_shaders)]
-            let (vs_mesh, ps_mesh, vs_full, ps_comp, vs_line, ps_line, vs_point, ps_point, ps_down) = (
+            let (vs_mesh, ps_mesh, vs_full, ps_comp, ps_down) = (
                 include_bytes!(concat!(env!("OUT_DIR"), "/p2l_mesh_vs.dxbc")).to_vec(),
                 include_bytes!(concat!(env!("OUT_DIR"), "/p2l_mesh_fs.dxbc")).to_vec(),
                 include_bytes!(concat!(env!("OUT_DIR"), "/p2l_fullscreen_vs.dxbc")).to_vec(),
                 include_bytes!(concat!(env!("OUT_DIR"), "/p2l_composite_fs.dxbc")).to_vec(),
-                include_bytes!(concat!(env!("OUT_DIR"), "/p2l_line_vs.dxbc")).to_vec(),
-                include_bytes!(concat!(env!("OUT_DIR"), "/p2l_line_fs.dxbc")).to_vec(),
-                include_bytes!(concat!(env!("OUT_DIR"), "/p2l_point_vs.dxbc")).to_vec(),
-                include_bytes!(concat!(env!("OUT_DIR"), "/p2l_point_fs.dxbc")).to_vec(),
                 include_bytes!(concat!(env!("OUT_DIR"), "/p2l_downsample_fs.dxbc")).to_vec(),
             );
 
             #[cfg(not(p2l_precompiled_d3d12_shaders))]
-            let (vs_mesh, ps_mesh, vs_full, ps_comp, vs_line, ps_line, vs_point, ps_point, ps_down) = {
+            let (vs_mesh, ps_mesh, vs_full, ps_comp, ps_down) = {
                 struct LibGuard(*mut c_void);
                 impl Drop for LibGuard {
                     fn drop(&mut self) {
@@ -1962,10 +1124,6 @@ impl D3d12Backend {
                         compile_hlsl(c"p2l_mesh_fs", c"ps_5_0")?,
                         compile_hlsl(c"p2l_fullscreen_vs", c"vs_5_0")?,
                         compile_hlsl(c"p2l_composite_fs", c"ps_5_0")?,
-                        compile_hlsl(c"p2l_line_vs", c"vs_5_0")?,
-                        compile_hlsl(c"p2l_line_fs", c"ps_5_0")?,
-                        compile_hlsl(c"p2l_point_vs", c"vs_5_0")?,
-                        compile_hlsl(c"p2l_point_fs", c"ps_5_0")?,
                         compile_hlsl(c"p2l_downsample_fs", c"ps_5_0")?,
                     ))
                 })();
@@ -2260,10 +1418,6 @@ impl D3d12Backend {
                 ps_mesh,
                 vs_full,
                 ps_comp,
-                vs_line,
-                ps_line,
-                vs_point,
-                ps_point,
                 ps_down,
                 psos: HashMap::new(),
                 cpu_srv_heap,
@@ -3143,8 +2297,6 @@ impl D3d12Backend {
         let (vs, ps) = match key.program {
             0 => (&self.vs_mesh, &self.ps_mesh),
             1 => (&self.vs_full, &self.ps_comp),
-            2 => (&self.vs_line, &self.ps_line),
-            3 => (&self.vs_point, &self.ps_point),
             _ => (&self.vs_full, &self.ps_down),
         };
         let mesh_inputs = [
@@ -3167,36 +2319,10 @@ impl D3d12Backend {
                 InstanceDataStepRate: 0,
             },
         ];
-        let line_inputs = [D3D12_INPUT_ELEMENT_DESC {
-            SemanticName: c"TEXCOORD".as_ptr(),
-            SemanticIndex: 0,
-            Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
-            InputSlot: 0,
-            AlignedByteOffset: 0,
-            InputSlotClass: 1, // PER_INSTANCE_DATA
-            InstanceDataStepRate: 1,
-        }];
-        let point_inputs = [D3D12_INPUT_ELEMENT_DESC {
-            SemanticName: c"TEXCOORD".as_ptr(),
-            SemanticIndex: 0,
-            Format: DXGI_FORMAT_R32G32_FLOAT,
-            InputSlot: 0,
-            AlignedByteOffset: 0,
-            InputSlotClass: 1, // PER_INSTANCE_DATA
-            InstanceDataStepRate: 1,
-        }];
         let input_layout = match key.program {
             0 => D3D12_INPUT_LAYOUT_DESC {
                 pInputElementDescs: mesh_inputs.as_ptr(),
                 NumElements: 2,
-            },
-            2 => D3D12_INPUT_LAYOUT_DESC {
-                pInputElementDescs: line_inputs.as_ptr(),
-                NumElements: 1,
-            },
-            3 => D3D12_INPUT_LAYOUT_DESC {
-                pInputElementDescs: point_inputs.as_ptr(),
-                NumElements: 1,
             },
             _ => D3D12_INPUT_LAYOUT_DESC {
                 pInputElementDescs: ptr::null(),
@@ -3295,7 +2421,7 @@ impl D3d12Backend {
                         StencilFunc: 8,   // ALWAYS
                     },
                 ),
-                2 => (
+                _ => (
                     1,
                     0xff,
                     0x00,
@@ -3303,39 +2429,6 @@ impl D3d12Backend {
                         StencilFailOp: 1,
                         StencilDepthFailOp: 1,
                         StencilPassOp: 1, // KEEP
-                        StencilFunc: 3,   // EQUAL
-                    },
-                ),
-                3 => (
-                    1,
-                    0xff,
-                    0xff,
-                    D3D12_DEPTH_STENCILOP_DESC {
-                        StencilFailOp: 1,
-                        StencilDepthFailOp: 1,
-                        StencilPassOp: 6, // INVERT
-                        StencilFunc: 8,   // ALWAYS
-                    },
-                ),
-                4 => (
-                    1,
-                    0xff,
-                    0xff,
-                    D3D12_DEPTH_STENCILOP_DESC {
-                        StencilFailOp: 2, // ZERO
-                        StencilDepthFailOp: 2,
-                        StencilPassOp: 2, // ZERO
-                        StencilFunc: 6,   // NOT_EQUAL
-                    },
-                ),
-                _ => (
-                    1,
-                    0xff,
-                    0xff,
-                    D3D12_DEPTH_STENCILOP_DESC {
-                        StencilFailOp: 1,
-                        StencilDepthFailOp: 1,
-                        StencilPassOp: 4, // INCR_SAT
                         StencilFunc: 3,   // EQUAL
                     },
                 ),
@@ -4739,8 +3832,6 @@ impl GpuBackend for D3d12Backend {
                             StencilMode::Disabled => (0, 0),
                             StencilMode::WriteOne => (1, 1),
                             StencilMode::TestEqualOne => (2, 1),
-                            StencilMode::InvertEvenOdd => (3, 0),
-                            StencilMode::CoverEvenOddAndZero => (4, 0),
                         };
                         let Some(pso) = self.pso_for(PsoKey {
                             program: 0,
@@ -5154,141 +4245,6 @@ impl GpuBackend for D3d12Backend {
                         set_root_table(self.cmd_list, 2, linear_samp_gpu);
                         draw_inst(self.cmd_list, 3, 1, 0, 0);
                     }
-                    LowOp::DrawLines {
-                        seg_offset,
-                        seg_count,
-                        transform,
-                        width_px,
-                        color_premul,
-                        once_stencil,
-                        scissor,
-                    } => {
-                        if seg_count == 0 {
-                            continue;
-                        }
-                        let seg_bytes = std::slice::from_raw_parts(
-                            scratch.floats[seg_offset..].as_ptr() as *const u8,
-                            seg_count * 16,
-                        );
-                        let Some(vb_va) = self.upload_slice(seg_bytes, 16) else { continue };
-                        let st_code = if once_stencil && active_dsv.is_some() { 5 } else { 0 };
-                        let Some(pso) = self.pso_for(PsoKey {
-                            program: 2,
-                            samples: active_samples,
-                            has_dsv: active_dsv.is_some(),
-                            blend: 1,
-                            cull: 0,
-                            stencil: st_code,
-                            color_write: true,
-                        }) else {
-                            continue;
-                        };
-                        let uni = LineUniforms {
-                            transform,
-                            target_size: [draw_w as f32, draw_h as f32],
-                            width_px,
-                            once_flag: if once_stencil { 1.0 } else { 0.0 },
-                            color_premul,
-                        };
-                        let Some(cbv_va) = self.upload_cbv(&uni) else { continue };
-                        let srv_gpu = self.stage_srv_triple(
-                            self.dummy_srv_slot,
-                            self.dummy_srv_slot,
-                            self.dummy_srv_slot,
-                        );
-                        set_pso(self.cmd_list, pso);
-                        set_topo(self.cmd_list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-                        if st_code != 0 {
-                            set_st_ref(self.cmd_list, 0);
-                        }
-                        let dr = D3D12_RECT {
-                            left: scissor[0] as i32,
-                            top: scissor[1] as i32,
-                            right: (scissor[0] + scissor[2]) as i32,
-                            bottom: (scissor[1] + scissor[3]) as i32,
-                        };
-                        set_sc(self.cmd_list, 1, &dr);
-                        set_root_cbv(self.cmd_list, 0, cbv_va);
-                        set_root_table(self.cmd_list, 1, srv_gpu);
-                        set_root_table(self.cmd_list, 2, linear_samp_gpu);
-                        let vbv = D3D12_VERTEX_BUFFER_VIEW {
-                            BufferLocation: vb_va,
-                            SizeInBytes: seg_bytes.len() as u32,
-                            StrideInBytes: 16,
-                        };
-                        set_vb(self.cmd_list, 0, 1, &vbv);
-                        draw_inst(self.cmd_list, 4, seg_count as u32, 0, 0);
-                    }
-                    LowOp::DrawPoints {
-                        pt_offset,
-                        pt_count,
-                        transform,
-                        radius_px,
-                        ring_px,
-                        fill_premul,
-                        stroke_premul,
-                        once_stencil,
-                        scissor,
-                    } => {
-                        if pt_count == 0 {
-                            continue;
-                        }
-                        let pt_bytes = std::slice::from_raw_parts(
-                            scratch.floats[pt_offset..].as_ptr() as *const u8,
-                            pt_count * 8,
-                        );
-                        let Some(vb_va) = self.upload_slice(pt_bytes, 16) else { continue };
-                        let st_code = if once_stencil && active_dsv.is_some() { 5 } else { 0 };
-                        let Some(pso) = self.pso_for(PsoKey {
-                            program: 3,
-                            samples: active_samples,
-                            has_dsv: active_dsv.is_some(),
-                            blend: 1,
-                            cull: 0,
-                            stencil: st_code,
-                            color_write: true,
-                        }) else {
-                            continue;
-                        };
-                        let uni = PointUniforms {
-                            transform,
-                            target_size: [draw_w as f32, draw_h as f32],
-                            radius_px,
-                            ring_px,
-                            fill_premul,
-                            stroke_premul,
-                            once_flag: if once_stencil { 1.0 } else { 0.0 },
-                            _pad: [0.0; 3],
-                        };
-                        let Some(cbv_va) = self.upload_cbv(&uni) else { continue };
-                        let srv_gpu = self.stage_srv_triple(
-                            self.dummy_srv_slot,
-                            self.dummy_srv_slot,
-                            self.dummy_srv_slot,
-                        );
-                        set_pso(self.cmd_list, pso);
-                        set_topo(self.cmd_list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-                        if st_code != 0 {
-                            set_st_ref(self.cmd_list, 0);
-                        }
-                        let dr = D3D12_RECT {
-                            left: scissor[0] as i32,
-                            top: scissor[1] as i32,
-                            right: (scissor[0] + scissor[2]) as i32,
-                            bottom: (scissor[1] + scissor[3]) as i32,
-                        };
-                        set_sc(self.cmd_list, 1, &dr);
-                        set_root_cbv(self.cmd_list, 0, cbv_va);
-                        set_root_table(self.cmd_list, 1, srv_gpu);
-                        set_root_table(self.cmd_list, 2, linear_samp_gpu);
-                        let vbv = D3D12_VERTEX_BUFFER_VIEW {
-                            BufferLocation: vb_va,
-                            SizeInBytes: pt_bytes.len() as u32,
-                            StrideInBytes: 8,
-                        };
-                        set_vb(self.cmd_list, 0, 1, &vbv);
-                        draw_inst(self.cmd_list, 4, pt_count as u32, 0, 0);
-                    }
                 }
             }
 
@@ -5415,12 +4371,12 @@ impl GpuBackend for D3d12Backend {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gpu-software"))]
 mod tests {
     use super::*;
     use crate::gpu::{
         software::SoftwareBackend, GpuEngine, CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP,
-        CMD_LINE_BATCH, PIXEL_RGBA8_STRAIGHT,
+        PIXEL_RGBA8_STRAIGHT,
     };
 
     #[repr(C)]
@@ -5606,13 +4562,6 @@ mod tests {
                 cmds.push(d3d_mask);
                 push_leaf(&mut cmds, 2, d3d_blue, 0, 1.0, &[]);
                 cmds.push(CMD_END_GROUP);
-                cmds.push(CMD_LINE_BATCH);
-                cmds.push(0xFFFF_FFFF);
-                cmds.push(2.0f32.to_bits());
-                cmds.push(1);
-                for f in [4.0f32, 60.0, 60.0, 60.0] {
-                    cmds.push(f.to_bits());
-                }
 
                 assert!(d3d.draw_canvas_scene(
                     &mut d3d_tgt,
@@ -5643,13 +4592,6 @@ mod tests {
                     sw_cmds.push(sw_mask);
                     push_leaf(&mut sw_cmds, 2, sw_blue, 0, 1.0, &[]);
                     sw_cmds.push(CMD_END_GROUP);
-                    sw_cmds.push(CMD_LINE_BATCH);
-                    sw_cmds.push(0xFFFF_FFFF);
-                    sw_cmds.push(2.0f32.to_bits());
-                    sw_cmds.push(1);
-                    for f in [4.0f32, 60.0, 60.0, 60.0] {
-                        sw_cmds.push(f.to_bits());
-                    }
                     assert!(sw.draw_canvas_scene(
                         &mut sw_tgt,
                         info.effective_scale,
@@ -5778,185 +4720,6 @@ mod tests {
             sw.backend.destroy_target(sw_small);
             assert_eq!(d3d.backend.device_removed_reason(), 0);
             drop(d3d);
-            com_release(queue);
-            com_release(device);
-        }
-    }
-
-    #[test]
-    fn d3d12_skiko_swapchain_tearing_upgrade_unlocks_uncapped_present_and_survives_resize() {
-        #[link(name = "user32", kind = "dylib")]
-        extern "system" {
-            fn CreateWindowExA(
-                dwExStyle: u32,
-                lpClassName: *const c_char,
-                lpWindowName: *const c_char,
-                dwStyle: u32,
-                X: i32,
-                Y: i32,
-                nWidth: i32,
-                nHeight: i32,
-                hWndParent: *mut c_void,
-                hMenu: *mut c_void,
-                hInstance: *mut c_void,
-                lpParam: *mut c_void,
-            ) -> *mut c_void;
-            fn DestroyWindow(hWnd: *mut c_void) -> BOOL;
-        }
-
-        unsafe {
-            let Some((device, queue)) = create_hw_device_and_queue() else {
-                return;
-            };
-            let hwnd = CreateWindowExA(
-                0,
-                c"STATIC".as_ptr(),
-                c"p2l_d3d12_tearing_test".as_ptr(),
-                0x8000_0000, // WS_POPUP (hidden)
-                0,
-                0,
-                320,
-                240,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-            );
-            if hwnd.is_null() {
-                com_release(queue);
-                com_release(device);
-                return;
-            }
-
-            let mut factory5: *mut c_void = ptr::null_mut();
-            if CreateDXGIFactory1(&IID_IDXGIFACTORY5, &mut factory5) < 0 || factory5.is_null() {
-                DestroyWindow(hwnd);
-                com_release(queue);
-                com_release(device);
-                return;
-            }
-
-            let check_feat: unsafe extern "system" fn(*mut c_void, u32, *mut c_void, u32) -> HRESULT =
-                std::mem::transmute(vtable_slot(factory5, 28));
-            let mut allow_tearing: BOOL = 0;
-            let feat_ok = check_feat(
-                factory5,
-                DXGI_FEATURE_PRESENT_ALLOW_TEARING,
-                &mut allow_tearing as *mut BOOL as *mut c_void,
-                4,
-            ) >= 0
-                && allow_tearing != 0;
-
-            // Create a Skiko-identical FLIP_DISCARD swapchain WITHOUT ALLOW_TEARING (Flags = 0, Scaling = STRETCH = 0).
-            let create_sc_hwnd: unsafe extern "system" fn(
-                *mut c_void,
-                *mut c_void,
-                *mut c_void,
-                *const DXGI_SWAP_CHAIN_DESC1,
-                *const c_void,
-                *mut c_void,
-                *mut *mut c_void,
-            ) -> HRESULT = std::mem::transmute(vtable_slot(factory5, 15));
-            let sc_desc = DXGI_SWAP_CHAIN_DESC1 {
-                Width: 320,
-                Height: 240,
-                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                Stereo: 0,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                BufferUsage: 0x20, // DXGI_USAGE_RENDER_TARGET_OUTPUT
-                BufferCount: 2,
-                Scaling: 0,    // DXGI_SCALING_STRETCH
-                SwapEffect: 4, // DXGI_SWAP_EFFECT_FLIP_DISCARD
-                AlphaMode: 0,  // DXGI_ALPHA_MODE_UNSPECIFIED
-                Flags: 0,
-            };
-            let mut sc1: *mut c_void = ptr::null_mut();
-            let hr = create_sc_hwnd(factory5, queue, hwnd, &sc_desc, ptr::null(), ptr::null_mut(), &mut sc1);
-            com_release(factory5);
-            if hr < 0 || sc1.is_null() {
-                DestroyWindow(hwnd);
-                com_release(queue);
-                com_release(device);
-                return;
-            }
-            let qi: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT =
-                std::mem::transmute(vtable_slot(sc1, 0));
-            let mut sc3: *mut c_void = ptr::null_mut();
-            assert!(qi(sc1, &IID_IDXGISWAPCHAIN3, &mut sc3) >= 0 && !sc3.is_null());
-            com_release(sc1);
-
-            let get_buf: unsafe extern "system" fn(*mut c_void, u32, *const GUID, *mut *mut c_void) -> HRESULT =
-                std::mem::transmute(vtable_slot(sc3, 9));
-            let mut b0: *mut c_void = ptr::null_mut();
-            let mut b1: *mut c_void = ptr::null_mut();
-            assert!(get_buf(sc3, 0, &IID_ID3D12_RESOURCE, &mut b0) >= 0 && !b0.is_null());
-            assert!(get_buf(sc3, 1, &IID_ID3D12_RESOURCE, &mut b1) >= 0 && !b1.is_null());
-
-            // Build mock Skiko `DirectXDevice` word layout.
-            let mut fake_dx_device = [0u64; 14];
-            fake_dx_device[0] = hwnd as u64;
-            fake_dx_device[2] = device as u64;
-            fake_dx_device[3] = queue as u64;
-            fake_dx_device[6] = device as u64;
-            fake_dx_device[7] = sc3 as u64;
-            fake_dx_device[8] = queue as u64;
-            fake_dx_device[9] = b0 as u64;
-            fake_dx_device[10] = b1 as u64;
-
-            let upgraded = enable_skiko_d3d12_tearing(
-                fake_dx_device.as_mut_ptr() as u64,
-                hwnd as u64,
-            );
-            if feat_ok {
-                assert!(upgraded, "Tearing upgrade should succeed when DXGI supports tearing");
-                let wrapped_sc = fake_dx_device[7] as *mut c_void;
-                assert!(!wrapped_sc.is_null());
-                assert_ne!(fake_dx_device[9], 0);
-                assert_ne!(fake_dx_device[10], 0);
-
-                // Verify GetDesc1 reports ALLOW_TEARING.
-                let get_desc1: unsafe extern "system" fn(*mut c_void, *mut DXGI_SWAP_CHAIN_DESC1) -> HRESULT =
-                    std::mem::transmute(vtable_slot(wrapped_sc, 18));
-                let mut after_desc: DXGI_SWAP_CHAIN_DESC1 = std::mem::zeroed();
-                assert!(get_desc1(wrapped_sc, &mut after_desc) >= 0);
-                assert_ne!(after_desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, 0);
-
-                // Verify Skiko-style Present(0, 0) runs uncapped without VBlank stall.
-                let present: unsafe extern "system" fn(*mut c_void, u32, u32) -> HRESULT =
-                    std::mem::transmute(vtable_slot(wrapped_sc, 8));
-                for _ in 0..32 {
-                    assert!(present(wrapped_sc, 0, 0) >= 0);
-                }
-                let _ = wait_d3d12_queue_idle(device, queue);
-
-                // Verify Skiko-style ResizeBuffers(..., Flags = 0) on odd HiDPI dimensions preserves ALLOW_TEARING!
-                com_release(fake_dx_device[9] as *mut c_void);
-                com_release(fake_dx_device[10] as *mut c_void);
-                fake_dx_device[9] = 0;
-                fake_dx_device[10] = 0;
-                let resize: unsafe extern "system" fn(*mut c_void, u32, u32, u32, u32, u32) -> HRESULT =
-                    std::mem::transmute(vtable_slot(wrapped_sc, 13));
-                assert!(
-                    resize(wrapped_sc, 2, 333, 221, DXGI_FORMAT_R8G8B8A8_UNORM, 0) >= 0,
-                    "ResizeBuffers with Flags=0 must succeed via TearingSwapChain3 proxy"
-                );
-                let mut resized_desc: DXGI_SWAP_CHAIN_DESC1 = std::mem::zeroed();
-                assert!(get_desc1(wrapped_sc, &mut resized_desc) >= 0);
-                assert_eq!(resized_desc.Width, 333);
-                assert_eq!(resized_desc.Height, 221);
-                assert_ne!(resized_desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, 0);
-            }
-
-            if fake_dx_device[9] != 0 {
-                com_release(fake_dx_device[9] as *mut c_void);
-            }
-            if fake_dx_device[10] != 0 {
-                com_release(fake_dx_device[10] as *mut c_void);
-            }
-            if fake_dx_device[7] != 0 {
-                com_release(fake_dx_device[7] as *mut c_void);
-            }
-            DestroyWindow(hwnd);
             com_release(queue);
             com_release(device);
         }

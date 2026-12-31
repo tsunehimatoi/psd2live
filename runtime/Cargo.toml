@@ -13,21 +13,26 @@ name = "p2l_runtime"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [features]
-# By default, p2l_runtime compiles as a pure .p2lrt runtime without the Cubism .moc3 host layer.
+# By default, p2l_runtime compiles as a pure .p2lrt runtime without the Cubism .moc3 host layer
+# and with all GPU backends enabled (`gpu-all`). Disable `default-features` or pick individual
+# `gpu-*` features to trim binary size (all `p2l_gpu_create_*` C ABI symbols remain exported as
+# ABI-preserving stubs returning NULL when their backend is disabled).
 # Opt in to the unified .moc3 / .model3.json host layer with `--features cubism-host` (or `--features cubism-sdk`).
-default = ["host-allocator"]
+default = ["host-allocator", "gpu-all"]
 host-allocator = []
-# Optional: enables auto-detecting and running .moc3 / .model3.json / .zip / QDPREVIEW models via user-provided Live2DCubismCore.
+# Granular GPU rendering backends (`p2l_gpu_*`).
+gpu-d3d12 = []
+gpu-d3d11 = []
+gpu-metal = []
+gpu-opengl = []
+gpu-vulkan = []
+gpu-software = []
+gpu-all = ["gpu-d3d12", "gpu-d3d11", "gpu-metal", "gpu-opengl", "gpu-vulkan", "gpu-software"]
+# Optional: enables auto-detecting and running .moc3 / .model3.json / .zip models via user-provided Live2DCubismCore.
 cubism-host = []
 # Optional: links against a user-downloaded Live2DCubismCore static or shared library at compile time via CUBISM_SDK_ROOT.
 cubism-sdk = ["cubism-host"]
-# Optional: exports PSD2Live desktop editor canvas scene commands (`p2l_gpu_draw_canvas_scene`, `p2l_gpu_sync_mesh`, `p2l_gpu_free_mesh`).
-editor-canvas = []
-# Optional: exports Skiko desktop window interop probes (`p2l_gpu_probe_skiko_*`, `p2l_gpu_enable_skiko_d3d12_tearing`, `p2l_gpu_target_gl_framebuffer`).
-skiko-interop = []
-# Convenience feature bundle enabled by PSD2Live's desktop editor builds (omitted from standalone MIT `p2l-runtime` distributions).
-desktop-host = ["editor-canvas", "skiko-interop"]
-# Backward-compatible alias for the default pure .p2lrt-only configuration.
+# Backward-compatible alias for the pure .p2lrt-only configuration (no GPU backends or cubism-host).
 p2lrt-only = ["host-allocator"]
 
 [dependencies]
@@ -38,3 +43,4 @@ ruzstd = "0.8"
 [profile.release]
 lto = true
 codegen-units = 1
+strip = "symbols"

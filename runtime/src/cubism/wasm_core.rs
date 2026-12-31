@@ -2,10 +2,10 @@
 //!
 //! Keeps `p2l_runtime.wasm` free of any WebAssembly import requirements (so pure `.p2lrt` instantiation
 //! via `new WebAssembly.Instance(module)` or `WebAssembly.instantiate(wasm, {})` needs zero imports),
-//! while allowing `p2l.js` to drive `.moc3` / `QDPREVIEW` / `.zip` Cubism bundles in the browser whenever
+//! while allowing `p2l.js` to drive `.moc3` / `.zip` Cubism bundles in the browser whenever
 //! the user supplies official `live2dcubismcore.min.js` (`globalThis.Live2DCubismCore`). MIT License.
 
-use crate::cubism::archive::{join_rel, parent_rel, Bundle, MOC3_MAGIC, QDPREVIEW_MAGIC, ZIP_MAGIC};
+use crate::cubism::archive::{join_rel, parent_rel, Bundle, MOC3_MAGIC, ZIP_MAGIC};
 use crate::cubism::core::{install_core_api, CubismCoreApi};
 use crate::cubism::json::JsonValue;
 use std::collections::HashMap;
@@ -167,9 +167,7 @@ fn extract_moc3_from_payload(bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.starts_with(MOC3_MAGIC) {
         return Some(bytes.to_vec());
     }
-    let bundle = if bytes.starts_with(QDPREVIEW_MAGIC) {
-        Bundle::from_qdpreview(bytes).ok()?
-    } else if bytes.starts_with(ZIP_MAGIC) {
+    let bundle = if bytes.starts_with(ZIP_MAGIC) {
         Bundle::from_zip(bytes).ok()?
     } else {
         return None;
@@ -188,7 +186,7 @@ fn extract_moc3_from_payload(bytes: &[u8]) -> Option<Vec<u8>> {
     bundle.read(&moc_path)
 }
 
-/// Extracts `.moc3` bytes from a raw `.moc3`, `QDPREVIEW`, or `.zip` bundle into a `p2l_alloc` buffer.
+/// Extracts `.moc3` bytes from a raw `.moc3` or `.zip` bundle into a `p2l_alloc` buffer.
 /// Returns null (and writes `0` to `out_len`) if `bytes` is a `.p2lrt` payload or invalid.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub unsafe extern "C" fn p2l_wasm_extract_moc3(

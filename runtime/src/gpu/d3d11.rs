@@ -62,7 +62,6 @@ struct DXGI_SAMPLE_DESC {
 }
 
 // DXGI_FORMAT values
-const DXGI_FORMAT_R32G32B32A32_FLOAT: u32 = 2;
 const DXGI_FORMAT_R32G32_FLOAT: u32 = 16;
 const DXGI_FORMAT_R32_UINT: u32 = 42;
 const DXGI_FORMAT_D24_UNORM_S8_UINT: u32 = 45;
@@ -108,7 +107,6 @@ const D3D11_SRV_DIMENSION_TEXTURE2D: u32 = 4;
 const D3D11_CLEAR_STENCIL: u32 = 0x2;
 
 const D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST: u32 = 4;
-const D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP: u32 = 5;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -330,29 +328,6 @@ struct CompositeUniforms {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct LineUniforms {
-    transform: [f32; 4],
-    target_size: [f32; 2],
-    width_px: f32,
-    once_flag: f32,
-    color_premul: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct PointUniforms {
-    transform: [f32; 4],
-    target_size: [f32; 2],
-    radius_px: f32,
-    ring_px: f32,
-    fill_premul: [f32; 4],
-    stroke_premul: [f32; 4],
-    once_flag: f32,
-    _pad: [f32; 3],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
 struct DownsampleUniforms {
     inv_src_size: [f32; 2],
     _pad: [f32; 2],
@@ -364,8 +339,6 @@ const _: () = {
     assert!(std::mem::size_of::<MeshUniforms>() == 144);
     assert!(std::mem::size_of::<MeshUniforms>() <= CB_BYTE_WIDTH as usize);
     assert!(std::mem::size_of::<CompositeUniforms>() == 48);
-    assert!(std::mem::size_of::<LineUniforms>() == 48);
-    assert!(std::mem::size_of::<PointUniforms>() == 80);
     assert!(std::mem::size_of::<DownsampleUniforms>() == 16);
 };
 
@@ -1311,21 +1284,15 @@ pub struct D3d11Backend {
     ps_mesh: *mut c_void,
     vs_full: *mut c_void,
     ps_comp: *mut c_void,
-    vs_line: *mut c_void,
-    ps_line: *mut c_void,
-    vs_point: *mut c_void,
-    ps_point: *mut c_void,
     ps_down: *mut c_void,
     il_mesh: *mut c_void,
-    il_line: *mut c_void,
-    il_point: *mut c_void,
     // Fixed pipeline state objects
     // blend_states[blend_mode: 0..4][color_write: 0..2]
     blend_states: [[*mut c_void; 2]; 4],
     // rs_states[cull: 0..3][msaa: 0..2]
     rs_states: [[*mut c_void; 2]; 3],
-    // ds_states[stencil_code: 0..6]
-    ds_states: [*mut c_void; 6],
+    // ds_states[stencil_code: 0..3]
+    ds_states: [*mut c_void; 3],
     // samplers: 0=nearest, 1=bilinear, 2=trilinear(also s1), 3=aniso4, 4=aniso8, 5=aniso16
     samplers: [*mut c_void; 6],
     // Shared uniform buffer & static clear-rect triangle VB
@@ -1335,7 +1302,6 @@ pub struct D3d11Backend {
     inline_pos_vb: DynamicBuf,
     inline_uv_vb: DynamicBuf,
     inline_idx_ib: DynamicBuf,
-    inline_inst_vb: DynamicBuf,
     // Dummy 1x1 transparent BGRA8 texture for unused SRV slots
     dummy_tex: *mut c_void,
     dummy_srv: *mut c_void,
@@ -1368,7 +1334,6 @@ impl Drop for D3d11Backend {
             self.inline_pos_vb.release();
             self.inline_uv_vb.release();
             self.inline_idx_ib.release();
-            self.inline_inst_vb.release();
             com_release(self.clear_tri_vb);
             com_release(self.cb0);
             for s in &mut self.samplers {
@@ -1391,14 +1356,8 @@ impl Drop for D3d11Backend {
                     *b = ptr::null_mut();
                 }
             }
-            com_release(self.il_point);
-            com_release(self.il_line);
             com_release(self.il_mesh);
             com_release(self.ps_down);
-            com_release(self.ps_point);
-            com_release(self.vs_point);
-            com_release(self.ps_line);
-            com_release(self.vs_line);
             com_release(self.ps_comp);
             com_release(self.vs_full);
             com_release(self.ps_mesh);
@@ -1473,24 +1432,17 @@ impl D3d11Backend {
                 ps_mesh: ptr::null_mut(),
                 vs_full: ptr::null_mut(),
                 ps_comp: ptr::null_mut(),
-                vs_line: ptr::null_mut(),
-                ps_line: ptr::null_mut(),
-                vs_point: ptr::null_mut(),
-                ps_point: ptr::null_mut(),
                 ps_down: ptr::null_mut(),
                 il_mesh: ptr::null_mut(),
-                il_line: ptr::null_mut(),
-                il_point: ptr::null_mut(),
                 blend_states: [[ptr::null_mut(); 2]; 4],
                 rs_states: [[ptr::null_mut(); 2]; 3],
-                ds_states: [ptr::null_mut(); 6],
+                ds_states: [ptr::null_mut(); 3],
                 samplers: [ptr::null_mut(); 6],
                 cb0: ptr::null_mut(),
                 clear_tri_vb: ptr::null_mut(),
                 inline_pos_vb: DynamicBuf::new(D3D11_BIND_VERTEX_BUFFER),
                 inline_uv_vb: DynamicBuf::new(D3D11_BIND_VERTEX_BUFFER),
                 inline_idx_ib: DynamicBuf::new(D3D11_BIND_INDEX_BUFFER),
-                inline_inst_vb: DynamicBuf::new(D3D11_BIND_VERTEX_BUFFER),
                 dummy_tex: ptr::null_mut(),
                 dummy_srv: ptr::null_mut(),
                 next_tex_id: 1,
@@ -1519,40 +1471,22 @@ impl D3d11Backend {
 
     unsafe fn init_resources(&mut self) -> Result<(), String> {
         #[cfg(p2l_precompiled_d3d12_shaders)]
-        let (
-            vs_mesh_bc,
-            ps_mesh_bc,
-            vs_full_bc,
-            ps_comp_bc,
-            vs_line_bc,
-            ps_line_bc,
-            vs_point_bc,
-            ps_point_bc,
-            ps_down_bc,
-        ): (&[u8], &[u8], &[u8], &[u8], &[u8], &[u8], &[u8], &[u8], &[u8]) = (
+        let (vs_mesh_bc, ps_mesh_bc, vs_full_bc, ps_comp_bc, ps_down_bc): (
+            &[u8],
+            &[u8],
+            &[u8],
+            &[u8],
+            &[u8],
+        ) = (
             include_bytes!(concat!(env!("OUT_DIR"), "/p2l_mesh_vs.dxbc")),
             include_bytes!(concat!(env!("OUT_DIR"), "/p2l_mesh_fs.dxbc")),
             include_bytes!(concat!(env!("OUT_DIR"), "/p2l_fullscreen_vs.dxbc")),
             include_bytes!(concat!(env!("OUT_DIR"), "/p2l_composite_fs.dxbc")),
-            include_bytes!(concat!(env!("OUT_DIR"), "/p2l_line_vs.dxbc")),
-            include_bytes!(concat!(env!("OUT_DIR"), "/p2l_line_fs.dxbc")),
-            include_bytes!(concat!(env!("OUT_DIR"), "/p2l_point_vs.dxbc")),
-            include_bytes!(concat!(env!("OUT_DIR"), "/p2l_point_fs.dxbc")),
             include_bytes!(concat!(env!("OUT_DIR"), "/p2l_downsample_fs.dxbc")),
         );
 
         #[cfg(not(p2l_precompiled_d3d12_shaders))]
-        let (
-            vs_mesh_v,
-            ps_mesh_v,
-            vs_full_v,
-            ps_comp_v,
-            vs_line_v,
-            ps_line_v,
-            vs_point_v,
-            ps_point_v,
-            ps_down_v,
-        ) = {
+        let (vs_mesh_v, ps_mesh_v, vs_full_v, ps_comp_v, ps_down_v) = {
             let d3d_compile = get_d3d_compile()?;
             let compile_hlsl = |entry: &CStr, target_profile: &CStr| -> Result<Vec<u8>, String> {
                 let mut code_blob: *mut c_void = ptr::null_mut();
@@ -1607,33 +1541,15 @@ impl D3d11Backend {
                 compile_hlsl(c"p2l_mesh_fs", c"ps_5_0")?,
                 compile_hlsl(c"p2l_fullscreen_vs", c"vs_5_0")?,
                 compile_hlsl(c"p2l_composite_fs", c"ps_5_0")?,
-                compile_hlsl(c"p2l_line_vs", c"vs_5_0")?,
-                compile_hlsl(c"p2l_line_fs", c"ps_5_0")?,
-                compile_hlsl(c"p2l_point_vs", c"vs_5_0")?,
-                compile_hlsl(c"p2l_point_fs", c"ps_5_0")?,
                 compile_hlsl(c"p2l_downsample_fs", c"ps_5_0")?,
             )
         };
         #[cfg(not(p2l_precompiled_d3d12_shaders))]
-        let (
-            vs_mesh_bc,
-            ps_mesh_bc,
-            vs_full_bc,
-            ps_comp_bc,
-            vs_line_bc,
-            ps_line_bc,
-            vs_point_bc,
-            ps_point_bc,
-            ps_down_bc,
-        ) = (
+        let (vs_mesh_bc, ps_mesh_bc, vs_full_bc, ps_comp_bc, ps_down_bc) = (
             vs_mesh_v.as_slice(),
             ps_mesh_v.as_slice(),
             vs_full_v.as_slice(),
             ps_comp_v.as_slice(),
-            vs_line_v.as_slice(),
-            ps_line_v.as_slice(),
-            vs_point_v.as_slice(),
-            ps_point_v.as_slice(),
             ps_down_v.as_slice(),
         );
 
@@ -1695,10 +1611,6 @@ impl D3d11Backend {
         self.ps_mesh = make_ps(ps_mesh_bc, "p2l_mesh_fs")?;
         self.vs_full = make_vs(vs_full_bc, "p2l_fullscreen_vs")?;
         self.ps_comp = make_ps(ps_comp_bc, "p2l_composite_fs")?;
-        self.vs_line = make_vs(vs_line_bc, "p2l_line_vs")?;
-        self.ps_line = make_ps(ps_line_bc, "p2l_line_fs")?;
-        self.vs_point = make_vs(vs_point_bc, "p2l_point_vs")?;
-        self.ps_point = make_ps(ps_point_bc, "p2l_point_fs")?;
         self.ps_down = make_ps(ps_down_bc, "p2l_downsample_fs")?;
 
         // Input layouts
@@ -1732,48 +1644,6 @@ impl D3d11Backend {
         );
         if hr < 0 || self.il_mesh.is_null() {
             return Err(format!("CreateInputLayout(mesh) failed: 0x{:08x}", hr as u32));
-        }
-
-        let line_elems = [D3D11_INPUT_ELEMENT_DESC {
-            SemanticName: c"TEXCOORD".as_ptr(),
-            SemanticIndex: 0,
-            Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
-            InputSlot: 0,
-            AlignedByteOffset: 0,
-            InputSlotClass: 1, // PER_INSTANCE_DATA
-            InstanceDataStepRate: 1,
-        }];
-        let hr = create_il(
-            self.device,
-            line_elems.as_ptr(),
-            line_elems.len() as u32,
-            vs_line_bc.as_ptr() as *const c_void,
-            vs_line_bc.len(),
-            &mut self.il_line,
-        );
-        if hr < 0 || self.il_line.is_null() {
-            return Err(format!("CreateInputLayout(line) failed: 0x{:08x}", hr as u32));
-        }
-
-        let point_elems = [D3D11_INPUT_ELEMENT_DESC {
-            SemanticName: c"TEXCOORD".as_ptr(),
-            SemanticIndex: 0,
-            Format: DXGI_FORMAT_R32G32_FLOAT,
-            InputSlot: 0,
-            AlignedByteOffset: 0,
-            InputSlotClass: 1, // PER_INSTANCE_DATA
-            InstanceDataStepRate: 1,
-        }];
-        let hr = create_il(
-            self.device,
-            point_elems.as_ptr(),
-            point_elems.len() as u32,
-            vs_point_bc.as_ptr() as *const c_void,
-            vs_point_bc.len(),
-            &mut self.il_point,
-        );
-        if hr < 0 || self.il_point.is_null() {
-            return Err(format!("CreateInputLayout(point) failed: 0x{:08x}", hr as u32));
         }
 
         // Blend states: 4 modes x 2 color_write masks
@@ -1883,15 +1753,15 @@ impl D3d11Backend {
             }
         }
 
-        // Depth-stencil states: 0=disabled, 1=write1, 2=test1, 3=invert_eo, 4=cover_eo, 5=once
-        // STENCIL_OP: KEEP=1, ZERO=2, REPLACE=3, INCR_SAT=4, INVERT=6
-        // COMPARISON: EQUAL=3, NOT_EQUAL=6, ALWAYS=8
+        // Depth-stencil states: 0=disabled, 1=write1, 2=test1
+        // STENCIL_OP: KEEP=1, REPLACE=3
+        // COMPARISON: EQUAL=3, ALWAYS=8
         let create_ds: unsafe extern "system" fn(
             *mut c_void,
             *const D3D11_DEPTH_STENCIL_DESC,
             *mut *mut c_void,
         ) -> HRESULT = std::mem::transmute(vtable_slot(self.device, 21));
-        for st in 0..6usize {
+        for st in 0..3usize {
             let (st_enable, write_mask, op) = match st {
                 0 => (
                     0,
@@ -1913,43 +1783,13 @@ impl D3d11Backend {
                         StencilFunc: 8,   // ALWAYS
                     },
                 ),
-                2 => (
+                _ => (
                     1,
                     0x00,
                     D3D11_DEPTH_STENCILOP_DESC {
                         StencilFailOp: 1,
                         StencilDepthFailOp: 1,
                         StencilPassOp: 1, // KEEP
-                        StencilFunc: 3,   // EQUAL
-                    },
-                ),
-                3 => (
-                    1,
-                    0xff,
-                    D3D11_DEPTH_STENCILOP_DESC {
-                        StencilFailOp: 1,
-                        StencilDepthFailOp: 1,
-                        StencilPassOp: 6, // INVERT
-                        StencilFunc: 8,   // ALWAYS
-                    },
-                ),
-                4 => (
-                    1,
-                    0xff,
-                    D3D11_DEPTH_STENCILOP_DESC {
-                        StencilFailOp: 2, // ZERO
-                        StencilDepthFailOp: 2,
-                        StencilPassOp: 2, // ZERO
-                        StencilFunc: 6,   // NOT_EQUAL
-                    },
-                ),
-                _ => (
-                    1,
-                    0xff,
-                    D3D11_DEPTH_STENCILOP_DESC {
-                        StencilFailOp: 1,
-                        StencilDepthFailOp: 1,
-                        StencilPassOp: 4, // INCR_SAT
                         StencilFunc: 3,   // EQUAL
                     },
                 ),
@@ -3220,7 +3060,6 @@ impl GpuBackend for D3d11Backend {
             self.inline_pos_vb.used = 0;
             self.inline_uv_vb.used = 0;
             self.inline_idx_ib.used = 0;
-            self.inline_inst_vb.used = 0;
 
             let vs_set_cb: unsafe extern "system" fn(*mut c_void, u32, u32, *const *mut c_void) =
                 std::mem::transmute(vtable_slot(ctx, 7));
@@ -3262,8 +3101,6 @@ impl GpuBackend for D3d11Backend {
             ) = std::mem::transmute(vtable_slot(ctx, 18));
             let ia_set_ib: unsafe extern "system" fn(*mut c_void, *mut c_void, u32, u32) =
                 std::mem::transmute(vtable_slot(ctx, 19));
-            let draw_instanced: unsafe extern "system" fn(*mut c_void, u32, u32, u32, u32) =
-                std::mem::transmute(vtable_slot(ctx, 21));
             let ia_set_topo: unsafe extern "system" fn(*mut c_void, u32) =
                 std::mem::transmute(vtable_slot(ctx, 24));
             let om_set_rt: unsafe extern "system" fn(
@@ -3657,8 +3494,6 @@ impl GpuBackend for D3d11Backend {
                                 StencilMode::Disabled => (0, 0),
                                 StencilMode::WriteOne => (1, 1),
                                 StencilMode::TestEqualOne => (2, 1),
-                                StencilMode::InvertEvenOdd => (3, 0),
-                                StencilMode::CoverEvenOddAndZero => (4, 0),
                             }
                         };
                         let blend_idx = match blend {
@@ -3912,137 +3747,6 @@ impl GpuBackend for D3d11Backend {
                         ps_set_samplers(ctx, 0, 2, samps.as_ptr());
                         draw(ctx, 3, 0);
                     }
-                    LowOp::DrawLines {
-                        seg_offset,
-                        seg_count,
-                        transform,
-                        width_px,
-                        color_premul,
-                        once_stencil,
-                        scissor,
-                    } => {
-                        if seg_count == 0 {
-                            continue;
-                        }
-                        let Some(seg_floats) = seg_count.checked_mul(4) else {
-                            return false;
-                        };
-                        let Some(seg_end) = seg_offset.checked_add(seg_floats) else {
-                            return false;
-                        };
-                        let Some(seg_slice) = scratch.floats.get(seg_offset..seg_end) else {
-                            return false;
-                        };
-                        let Some(seg_bytes) = f32_slice_as_bytes(seg_slice) else {
-                            return false;
-                        };
-                        let Ok(seg_count_u32) = u32::try_from(seg_count) else {
-                            return false;
-                        };
-                        let Some((vb, vo)) = Self::upload_dynamic_buf(
-                            self.device,
-                            ctx,
-                            &mut self.inline_inst_vb,
-                            seg_bytes,
-                        ) else {
-                            return false;
-                        };
-                        let uni = LineUniforms {
-                            transform,
-                            target_size: [draw_w as f32, draw_h as f32],
-                            width_px,
-                            once_flag: if once_stencil { 1.0 } else { 0.0 },
-                            color_premul,
-                        };
-                        if !self.update_cb(&uni) {
-                            return false;
-                        }
-                        let st_idx = if once_stencil && !active_dsv.is_null() {
-                            5usize
-                        } else {
-                            0
-                        };
-                        let sc = rect_to_d3d11(scissor);
-                        rs_set_sc(ctx, 1, &sc);
-                        rs_set_state(ctx, self.rs_states[0][usize::from(active_msaa)]);
-                        om_set_blend(ctx, self.blend_states[1][1], &blend_factor, 0xffffffff);
-                        om_set_ds(ctx, self.ds_states[st_idx], 0);
-                        ia_set_il(ctx, self.il_line);
-                        ia_set_topo(ctx, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-                        vs_set_shader(ctx, self.vs_line, ptr::null(), 0);
-                        ps_set_shader(ctx, self.ps_line, ptr::null(), 0);
-                        let stride = 16u32;
-                        ia_set_vb(ctx, 0, 1, &vb, &stride, &vo);
-                        draw_instanced(ctx, 4, seg_count_u32, 0, 0);
-                    }
-                    LowOp::DrawPoints {
-                        pt_offset,
-                        pt_count,
-                        transform,
-                        radius_px,
-                        ring_px,
-                        fill_premul,
-                        stroke_premul,
-                        once_stencil,
-                        scissor,
-                    } => {
-                        if pt_count == 0 {
-                            continue;
-                        }
-                        let Some(pt_floats) = pt_count.checked_mul(2) else {
-                            return false;
-                        };
-                        let Some(pt_end) = pt_offset.checked_add(pt_floats) else {
-                            return false;
-                        };
-                        let Some(pt_slice) = scratch.floats.get(pt_offset..pt_end) else {
-                            return false;
-                        };
-                        let Some(pt_bytes) = f32_slice_as_bytes(pt_slice) else {
-                            return false;
-                        };
-                        let Ok(pt_count_u32) = u32::try_from(pt_count) else {
-                            return false;
-                        };
-                        let Some((vb, vo)) = Self::upload_dynamic_buf(
-                            self.device,
-                            ctx,
-                            &mut self.inline_inst_vb,
-                            pt_bytes,
-                        ) else {
-                            return false;
-                        };
-                        let uni = PointUniforms {
-                            transform,
-                            target_size: [draw_w as f32, draw_h as f32],
-                            radius_px,
-                            ring_px,
-                            fill_premul,
-                            stroke_premul,
-                            once_flag: if once_stencil { 1.0 } else { 0.0 },
-                            _pad: [0.0; 3],
-                        };
-                        if !self.update_cb(&uni) {
-                            return false;
-                        }
-                        let st_idx = if once_stencil && !active_dsv.is_null() {
-                            5usize
-                        } else {
-                            0
-                        };
-                        let sc = rect_to_d3d11(scissor);
-                        rs_set_sc(ctx, 1, &sc);
-                        rs_set_state(ctx, self.rs_states[0][usize::from(active_msaa)]);
-                        om_set_blend(ctx, self.blend_states[1][1], &blend_factor, 0xffffffff);
-                        om_set_ds(ctx, self.ds_states[st_idx], 0);
-                        ia_set_il(ctx, self.il_point);
-                        ia_set_topo(ctx, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-                        vs_set_shader(ctx, self.vs_point, ptr::null(), 0);
-                        ps_set_shader(ctx, self.ps_point, ptr::null(), 0);
-                        let stride = 8u32;
-                        ia_set_vb(ctx, 0, 1, &vb, &stride, &vo);
-                        draw_instanced(ctx, 4, pt_count_u32, 0, 0);
-                    }
                 }
             }
 
@@ -4111,14 +3815,13 @@ impl GpuBackend for D3d11Backend {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gpu-software"))]
 mod tests {
     use super::*;
     use crate::gpu::{
         software::SoftwareBackend, GpuEngine, CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP,
-        CMD_FILL_BATCH, CMD_LINE_BATCH, CMD_POINT_BATCH, CMD_POLYLINE_BATCH, CMD_TEXTURE_QUAD,
-        LEAF_FLAG_CULL_BACKFACES, LEAF_FLAG_INVERT_MASK, PIXEL_RGBA8_PREMUL, PIXEL_RGBA8_STRAIGHT,
-        QUAD_FLAG_NEAREST_MAG,
+        CMD_TEXTURE_QUAD, LEAF_FLAG_CULL_BACKFACES, LEAF_FLAG_INVERT_MASK, PIXEL_RGBA8_PREMUL,
+        PIXEL_RGBA8_STRAIGHT, QUAD_FLAG_NEAREST_MAG,
     };
 
     fn push_leaf(
@@ -4247,24 +3950,6 @@ mod tests {
                 cmds.push(t_mask);
                 push_leaf(&mut cmds, 2, t_blue, 0, 0, 1.0, &[]);
                 cmds.push(CMD_END_GROUP);
-                // Antialiased line
-                cmds.push(CMD_LINE_BATCH);
-                cmds.push(0xFFFF_FFFF);
-                cmds.push(2.0f32.to_bits());
-                cmds.push(1);
-                for f in [4.0f32, 60.0, 60.0, 60.0] {
-                    cmds.push(f.to_bits());
-                }
-                // Ringed point
-                cmds.push(CMD_POINT_BATCH);
-                cmds.push(0xFF00_FF00); // fill green
-                cmds.push(0xFFFF_FFFF); // stroke white
-                cmds.push(4.0f32.to_bits());
-                cmds.push(1.0f32.to_bits());
-                cmds.push(1);
-                for f in [56.0f32, 10.0] {
-                    cmds.push(f.to_bits());
-                }
                 cmds
             };
 
@@ -4292,9 +3977,8 @@ mod tests {
             assert!(d3d.backend.read_target_pixels(&mut d3d_tgt, w, h, &mut d3d_px));
             assert!(sw.backend.read_target_pixels(&mut sw_tgt, w, h, &mut sw_px));
 
-            // Check masked inside-left (20, 20), masked-out right (44, 20), backdrop (2, 2),
-            // line center (32, 60), and point center (56, 10).
-            for &(px, py) in &[(20usize, 20usize), (44, 20), (2, 2), (32, 60), (56, 10)] {
+            // Check masked inside-left (20, 20), masked-out right (44, 20), backdrop (2, 2).
+            for &(px, py) in &[(20usize, 20usize), (44, 20), (2, 2)] {
                 let off = (py * (w as usize) + px) * 4;
                 for c in 0..4 {
                     let diff = (d3d_px[off + c] as i32 - sw_px[off + c] as i32).abs();
@@ -4308,34 +3992,25 @@ mod tests {
             }
         }
 
-        // Exercise even-odd FillBatch + clipped TextureQuad (stencil write/test/invert/cover)
+        // Exercise clipped TextureQuad (stencil write/test)
         let green_patch = [0u8, 255, 0, 255].repeat(4);
         let d3d_paint = d3d
             .upload_texture(None, 4, 4, PIXEL_RGBA8_PREMUL, false, FILTER_NEAREST)
             .unwrap();
         assert!(d3d.update_texture(d3d_paint, 0, 0, 2, 2, &green_patch, PIXEL_RGBA8_PREMUL));
         let info = d3d.backend.ensure_target(&mut d3d_tgt, 32, 32, 0, 1).unwrap();
-        let mut overlay_cmds = Vec::new();
-        overlay_cmds.extend_from_slice(&[CMD_FILL_BATCH, 0xFF_FF_00_00, 2]);
-        overlay_cmds.push(4);
-        for &v in &[4.0f32, 4.0, 28.0, 4.0, 28.0, 28.0, 4.0, 28.0] {
-            overlay_cmds.push(v.to_bits());
-        }
-        overlay_cmds.push(4);
-        for &v in &[10.0f32, 10.0, 22.0, 10.0, 22.0, 22.0, 10.0, 22.0] {
-            overlay_cmds.push(v.to_bits());
-        }
-        overlay_cmds.extend_from_slice(&[CMD_TEXTURE_QUAD, d3d_paint, QUAD_FLAG_NEAREST_MAG]);
-        overlay_cmds.push(1.0f32.to_bits());
+        let mut quad_cmds = Vec::new();
+        quad_cmds.extend_from_slice(&[CMD_TEXTURE_QUAD, d3d_paint, QUAD_FLAG_NEAREST_MAG]);
+        quad_cmds.push(1.0f32.to_bits());
         for &v in &[0.0f32, 0.0, 32.0, 0.0, 0.0, 32.0, 32.0, 32.0] {
-            overlay_cmds.push(v.to_bits());
+            quad_cmds.push(v.to_bits());
         }
         for &v in &[0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
-            overlay_cmds.push(v.to_bits());
+            quad_cmds.push(v.to_bits());
         }
-        overlay_cmds.push(1);
+        quad_cmds.push(1);
         for &v in &[12.0f32, 12.0, 15.0, 15.0] {
-            overlay_cmds.push(v.to_bits());
+            quad_cmds.push(v.to_bits());
         }
         assert!(d3d.draw_canvas_scene(
             &mut d3d_tgt,
@@ -4343,14 +4018,12 @@ mod tests {
             32,
             32,
             [1.0, 0.0, 1.0, 0.0],
-            &overlay_cmds,
+            &quad_cmds,
         ));
         let mut ov_px = vec![0u8; 32 * 32 * 4];
         assert!(d3d.backend.read_target_pixels(&mut d3d_tgt, 32, 32, &mut ov_px));
-        let ring_px = (6 * 32 + 6) * 4;
-        assert_eq!(&ov_px[ring_px..ring_px + 4], &[255, 0, 0, 255]);
-        let hole_px = (19 * 32 + 19) * 4;
-        assert_eq!(&ov_px[hole_px..hole_px + 4], &[0, 0, 0, 0]);
+        let outside_px = (19 * 32 + 19) * 4;
+        assert_eq!(&ov_px[outside_px..outside_px + 4], &[0, 0, 0, 0]);
         let clip_px = (13 * 32 + 13) * 4;
         assert_eq!(&ov_px[clip_px..clip_px + 4], &[0, 255, 0, 255]);
 
@@ -5259,7 +4932,7 @@ mod tests {
     }
 
     #[test]
-    fn d3d11_polyline_batch_once_stencil_and_nested_isolated_groups_match_software() {
+    fn d3d11_nested_isolated_groups_match_software() {
         let backend = D3d11Backend::new(0, 0).expect("D3d11Backend::new(0, 0)");
         let mut d3d = GpuEngine::new(backend);
         let mut sw = GpuEngine::new(SoftwareBackend::new());
@@ -5287,7 +4960,7 @@ mod tests {
         let _ = d3d.backend.ensure_target(&mut d3d_tgt, 64, 64, 0, 1).unwrap();
         let _ = sw.backend.ensure_target(&mut sw_tgt, 64, 64, 0, 1).unwrap();
 
-        // Nested isolated groups (`Layer(1)` -> `Layer(0)` -> `Root`) + `CMD_POLYLINE_BATCH` (`once_stencil = true`)
+        // Nested isolated groups (`Layer(1)` -> `Layer(0)` -> `Root`)
         let build = |tb: u32, to: u32, ti: u32| {
             let mut cmds = Vec::new();
             push_leaf(&mut cmds, 1, tb, 0, 0, 1.0, &[]);
@@ -5313,16 +4986,6 @@ mod tests {
             push_leaf(&mut cmds, 1, ti, 0, 0, 1.0, &[]);
             cmds.push(CMD_END_GROUP);
             cmds.push(CMD_END_GROUP);
-
-            // Semi-transparent closed self-crossing polyline (`once_stencil = true` prevents double-blending at joins/crossings)
-            cmds.push(CMD_POLYLINE_BATCH);
-            cmds.push(0x80_FF_FF_00); // 50% alpha yellow (ARGB)
-            cmds.push(4.0f32.to_bits());
-            cmds.push(1); // closed
-            cmds.push(4); // 4 points forming an X-bowtie crossing at (32, 32)
-            for f in [12.0f32, 12.0, 52.0, 52.0, 52.0, 12.0, 12.0, 52.0] {
-                cmds.push(f.to_bits());
-            }
             cmds
         };
 
@@ -5336,15 +4999,13 @@ mod tests {
         assert!(d3d.backend.read_target_pixels(&mut d3d_tgt, 64, 64, &mut d3d_px));
         assert!(sw.backend.read_target_pixels(&mut sw_tgt, 64, 64, &mut sw_px));
 
-        // Check nested group background (4, 4), polyline crossing (32, 32), polyline corner (12, 12),
-        // and polyline straight segment (22, 22).
         for &(px, py) in &[(4usize, 4usize), (32, 32), (12, 12), (22, 22)] {
             let off = (py * 64 + px) * 4;
             for c in 0..4 {
                 let diff = (d3d_px[off + c] as i32 - sw_px[off + c] as i32).abs();
                 assert!(
                     diff <= 4,
-                    "nested/polyline ({px},{py}) ch {c} mismatch: d3d11={} sw={}",
+                    "nested group ({px},{py}) ch {c} mismatch: d3d11={} sw={}",
                     d3d_px[off + c],
                     sw_px[off + c]
                 );
@@ -5445,13 +5106,27 @@ mod tests {
                 clear_color: Some([0, 0, 32, 32]),
                 clear_stencil: false,
             },
-            LowOp::DrawLines {
-                seg_offset: 100,
-                seg_count: 1,
+            LowOp::DrawTriangles {
+                source: TriSource::Inline {
+                    pos_offset: 100,
+                    pos_len: 6,
+                    uv_offset: 0,
+                    uv_len: 0,
+                    idx_offset: 0,
+                    idx_len: 3,
+                },
                 transform: [1.0, 0.0, 1.0, 0.0],
-                width_px: 2.0,
-                color_premul: [1.0; 4],
-                once_stencil: false,
+                texture_id: 0,
+                shader: MeshShaderMode::SolidColor([1.0; 4]),
+                blend: HwBlend::SourceOver,
+                multiply: [1.0; 3],
+                screen: [0.0; 3],
+                opacity: 1.0,
+                mask: MaskSampling::None,
+                cull: CullMode::None,
+                nearest_mag: false,
+                stencil: StencilMode::Disabled,
+                color_write: true,
                 scissor: [0, 0, 32, 32],
             },
         ];

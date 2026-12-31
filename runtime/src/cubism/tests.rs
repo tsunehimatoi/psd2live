@@ -249,7 +249,63 @@ fn tiny_png_2x2() -> Vec<u8> {
     png
 }
 
-fn build_qdpreview_bundle() -> Vec<u8> {
+fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for &(name, data) in entries {
+        let name_bytes = name.as_bytes();
+        let local_offset = out.len() as u32;
+        let len = data.len() as u32;
+
+        // Local file header (method 0 = Stored)
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // method = stored
+        out.extend_from_slice(&0u32.to_le_bytes()); // mod time + date
+        out.extend_from_slice(&0u32.to_le_bytes()); // crc32
+        out.extend_from_slice(&len.to_le_bytes()); // compressed size
+        out.extend_from_slice(&len.to_le_bytes()); // uncompressed size
+        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(data);
+
+        // Central directory header
+        central.extend_from_slice(b"PK\x01\x02");
+        central.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        central.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        central.extend_from_slice(&0u16.to_le_bytes()); // flags
+        central.extend_from_slice(&0u16.to_le_bytes()); // method = stored
+        central.extend_from_slice(&0u32.to_le_bytes()); // mod time + date
+        central.extend_from_slice(&0u32.to_le_bytes()); // crc32
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        central.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        central.extend_from_slice(&0u16.to_le_bytes()); // disk start
+        central.extend_from_slice(&0u16.to_le_bytes()); // internal attr
+        central.extend_from_slice(&0u32.to_le_bytes()); // external attr
+        central.extend_from_slice(&local_offset.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+    }
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    let count = entries.len() as u16;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(b"PK\x05\x06");
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk num
+    out.extend_from_slice(&0u16.to_le_bytes()); // cd disk
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    out
+}
+
+fn build_cubism_zip_bundle() -> Vec<u8> {
     let manifest = br#"{
         "Version": 3,
         "FileReferences": {
@@ -325,20 +381,7 @@ fn build_qdpreview_bundle() -> Vec<u8> {
         ("motions/idle.motion3.json", motion3),
     ];
 
-    let manifest_path = b"hero.model3.json";
-    let mut out = Vec::new();
-    out.extend_from_slice(b"QDPREVIEW");
-    out.extend_from_slice(&1u32.to_le_bytes());
-    out.extend_from_slice(&(manifest_path.len() as u32).to_le_bytes());
-    out.extend_from_slice(&(assets.len() as u32).to_le_bytes());
-    out.extend_from_slice(manifest_path);
-    for (path, payload) in assets {
-        out.extend_from_slice(&(path.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(payload.len() as u64).to_le_bytes());
-        out.extend_from_slice(path.as_bytes());
-        out.extend_from_slice(payload);
-    }
-    out
+    build_stored_zip(&assets)
 }
 
 #[test]
@@ -363,8 +406,8 @@ fn unified_abi_loads_and_evaluates_cubism_moc3_and_bundles_with_full_capabilitie
         assert_eq!(p2l_parameter_flags(raw_rig, 2), PARAMETER_BLEND_SHAPE);
         p2l_rig_free(raw_rig);
 
-        // 2. Auto-detect full QDPREVIEW Cubism 5.3 bundle through p2l_model_load!
-        let bundle = build_qdpreview_bundle();
+        // 2. Auto-detect full .zip Cubism 5.3 bundle through p2l_model_load!
+        let bundle = build_cubism_zip_bundle();
         let model = p2l_model_load(bundle.as_ptr(), bundle.len(), 0, err.as_mut_ptr() as *mut _, err.len());
         assert!(!model.is_null());
         let rig = p2l_rig_create(model, err.as_mut_ptr() as *mut _, err.len());
@@ -521,7 +564,7 @@ fn wasm_bridge_two_phase_update_preserves_animated_state_and_frees_failed_templa
         p2l_wasm_free_template(tid_fail);
         assert_eq!(registry_counts(), (0, 0, None));
 
-        // 2. Build a QDPREVIEW bundle with pose3.json (hiding PartArmB at frame 0) and a motion driving
+        // 2. Build a Stored .zip bundle with pose3.json (hiding PartArmB at frame 0) and a motion driving
         //    both ParamAngleX -> 24.0 and Target:"Model" Id:"Opacity" -> 0.4.
         let manifest = br#"{
             "Version": 3,
@@ -549,23 +592,11 @@ fn wasm_bridge_two_phase_update_preserves_animated_state_and_frees_failed_templa
             ("m.pose3.json", pose3),
             ("tap.motion3.json", motion3),
         ];
-        let mpath = b"m.model3.json";
-        let mut qd = Vec::new();
-        qd.extend_from_slice(b"QDPREVIEW");
-        qd.extend_from_slice(&1u32.to_le_bytes());
-        qd.extend_from_slice(&(mpath.len() as u32).to_le_bytes());
-        qd.extend_from_slice(&(assets.len() as u32).to_le_bytes());
-        qd.extend_from_slice(mpath);
-        for (p, b) in assets {
-            qd.extend_from_slice(&(p.len() as u32).to_le_bytes());
-            qd.extend_from_slice(&(b.len() as u64).to_le_bytes());
-            qd.extend_from_slice(p.as_bytes());
-            qd.extend_from_slice(b);
-        }
+        let zip_bytes = build_stored_zip(&assets);
 
         let tid = p2l_wasm_register_moc3(desc.as_ptr(), desc.len(), 0x0503_0000);
         assert_ne!(tid, 0);
-        let rig = p2l_rig_load(qd.as_ptr(), qd.len(), err.as_mut_ptr() as *mut _, err.len());
+        let rig = p2l_rig_load(zip_bytes.as_ptr(), zip_bytes.len(), err.as_mut_ptr() as *mut _, err.len());
         assert!(!rig.is_null());
         let iid = p2l_wasm_last_instance();
         assert_ne!(iid, 0);
@@ -723,24 +754,12 @@ fn loader_normalizes_clip_expression_hit_area_ids_blend_fallbacks_and_dynamic_hi
         ("motions/tap1.motion3.json", motion3),
         ("motions/tap2.motion3.json", motion3),
     ];
-    let mpath = b"hero.model3.json";
-    let mut qd = Vec::new();
-    qd.extend_from_slice(b"QDPREVIEW");
-    qd.extend_from_slice(&1u32.to_le_bytes());
-    qd.extend_from_slice(&(mpath.len() as u32).to_le_bytes());
-    qd.extend_from_slice(&(assets.len() as u32).to_le_bytes());
-    qd.extend_from_slice(mpath);
-    for (p, b) in assets {
-        qd.extend_from_slice(&(p.len() as u32).to_le_bytes());
-        qd.extend_from_slice(&(b.len() as u64).to_le_bytes());
-        qd.extend_from_slice(p.as_bytes());
-        qd.extend_from_slice(b);
-    }
+    let zip_bytes = build_stored_zip(&assets);
 
     unsafe {
         let tid = p2l_wasm_register_moc3(desc.as_ptr(), desc.len(), 0x0503_0000);
         let mut err = [0i8; 256];
-        let rig = p2l_rig_load(qd.as_ptr(), qd.len(), err.as_mut_ptr() as *mut _, err.len());
+        let rig = p2l_rig_load(zip_bytes.as_ptr(), zip_bytes.len(), err.as_mut_ptr() as *mut _, err.len());
         assert!(!rig.is_null());
         let iid = p2l_wasm_last_instance();
         let mut ptrs = [0usize; 12];

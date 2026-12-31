@@ -1,6 +1,6 @@
 /*
  * PSD2Live runtime: plays .p2lrt rigs compiled by PSD2Live (and, when built with cubism-host and given a
- * user-installed Live2DCubismCore library, Cubism .moc3 / .model3.json / .zip / QDPREVIEW models) through one
+ * user-installed Live2DCubismCore library, Cubism .moc3 / .model3.json / .zip models) through one
  * unified C ABI. MIT License.
  *
  * One handle per loaded rig holds its parameters, clip player and physics. Set parameter values, call
@@ -11,7 +11,7 @@
  * pointers, -1 for indices and modes, NaN for values and false for the functions that report success.
  *
  * Several rigs of one character share its file through a model: p2l_model_load once, p2l_rig_create per
- * character. p2l_rig_load is the two in one. Both functions auto-detect .p2lrt, .moc3, QDPREVIEW and .zip
+ * character. p2l_rig_load is the two in one. Both functions auto-detect .p2lrt, .moc3 and .zip
  * payloads; p2l_model_load_file and p2l_rig_load_file also accept .model3.json files and model directories.
  *
  * Threads: a model is read-only and may be shared by rigs on any threads. A rig must not be used from two
@@ -107,17 +107,17 @@ bool p2l_set_cubism_core(const char *library_path, char *error, size_t error_cap
 /* The loaded Live2DCubismCore csmGetVersion() word (major << 24 | minor << 16 | patch), or 0 when unavailable. */
 uint32_t p2l_cubism_core_version(void);
 
-/* Loads [len] bytes of a .p2lrt file (version 1 or 2) or, when cubism-host is enabled, a .moc3, QDPREVIEW or .zip
+/* Loads [len] bytes of a .p2lrt file (version 1 or 2) or, when cubism-host is enabled, a .moc3 or .zip
  * bundle (auto-detected); on failure returns NULL and writes a message into [error]. */
 P2lRig *p2l_rig_load(const uint8_t *bytes, size_t len, char *error, size_t error_capacity);
 /* p2l_rig_load with flags: P2L_LOAD_VERIFY_CRC checks every chunk that carries a CRC. */
 #define P2L_LOAD_VERIFY_CRC 1u
 P2lRig *p2l_rig_load_ex(const uint8_t *bytes, size_t len, uint32_t flags, char *error, size_t error_capacity);
-/* Loads a .p2lrt, .model3.json, .moc3, .zip, QDPREVIEW file or model directory from [file_path]. */
+/* Loads a .p2lrt, .model3.json, .moc3, .zip file or model directory from [file_path]. */
 P2lRig *p2l_rig_load_file(const char *file_path, uint32_t flags, char *error, size_t error_capacity);
 /* A model to create rigs from, read as p2l_rig_load_ex reads; NULL with a message in [error] on failure. */
 P2lModel *p2l_model_load(const uint8_t *bytes, size_t len, uint32_t flags, char *error, size_t error_capacity);
-/* A model loaded from [file_path] (.p2lrt, .model3.json, .moc3, .zip, QDPREVIEW or directory). */
+/* A model loaded from [file_path] (.p2lrt, .model3.json, .moc3, .zip or directory). */
 P2lModel *p2l_model_load_file(const char *file_path, uint32_t flags, char *error, size_t error_capacity);
 /* Lets go of the model; the rigs created from it keep it until they are freed. */
 void p2l_model_free(P2lModel *model);
@@ -589,6 +589,8 @@ P2lGpuTarget *p2l_gpu_target_create(P2lGpu *gpu);
 bool p2l_gpu_target_ensure(P2lGpu *gpu, P2lGpuTarget *target, uint32_t width, uint32_t height, uint32_t samples,
                            uint32_t scale, uint64_t *out_native_texture, uint32_t *out_capacity_width,
                            uint32_t *out_capacity_height, int32_t *out_native_format);
+/* Returns the OpenGL/GLES framebuffer object (FBO) name backing [target], or 0 on non-OpenGL backends. */
+uint32_t p2l_gpu_target_gl_framebuffer(const P2lGpuTarget *target);
 void p2l_gpu_target_notify_state(P2lGpu *gpu, P2lGpuTarget *target, uint32_t native_state);
 bool p2l_gpu_target_read_pixels(P2lGpu *gpu, P2lGpuTarget *target, uint32_t width, uint32_t height,
                                 uint8_t *out_rgba_premul);
@@ -597,16 +599,10 @@ bool p2l_gpu_draw_rig(P2lGpu *gpu, P2lGpuTarget *target, const P2lRig *rig, cons
                       uint32_t page_count, uint32_t width, uint32_t height, float scale, float offset_x,
                       float offset_y);
 
-/* Optional PSD2Live desktop editor extensions (only exported when built with `--features editor-canvas` /
- * `--features skiko-interop` / `--features desktop-host`; omitted from standalone MIT `p2l-runtime` builds). */
-#if defined(P2L_ENABLE_DESKTOP_HOST) || defined(P2L_ENABLE_EDITOR_CANVAS)
+/* Pure 2D layered mesh scene rendering (ABI 1.8): reuses the core mesh, mask, and 18x5 composite pipelines. */
 #define P2L_GPU_CMD_DRAW_LEAF 1u
 #define P2L_GPU_CMD_BEGIN_GROUP 2u
 #define P2L_GPU_CMD_END_GROUP 3u
-#define P2L_GPU_CMD_LINE_BATCH 4u
-#define P2L_GPU_CMD_POINT_BATCH 5u
-#define P2L_GPU_CMD_POLYLINE_BATCH 6u
-#define P2L_GPU_CMD_FILL_BATCH 7u
 #define P2L_GPU_CMD_TEXTURE_QUAD 8u
 
 bool p2l_gpu_sync_mesh(P2lGpu *gpu, uint32_t mesh_id, const float *positions, uint32_t position_floats,
@@ -614,15 +610,6 @@ bool p2l_gpu_sync_mesh(P2lGpu *gpu, uint32_t mesh_id, const float *positions, ui
 void p2l_gpu_free_mesh(P2lGpu *gpu, uint32_t mesh_id);
 bool p2l_gpu_draw_canvas_scene(P2lGpu *gpu, P2lGpuTarget *target, uint32_t width, uint32_t height,
                                const float *pixel_transform, const uint32_t *commands, size_t command_words);
-#endif
-
-#if defined(P2L_ENABLE_DESKTOP_HOST) || defined(P2L_ENABLE_SKIKO_INTEROP)
-bool p2l_gpu_probe_skiko_metal(uint64_t metal_device_obj, uint64_t *out_mtl_device, uint64_t *out_mtl_queue);
-bool p2l_gpu_probe_skiko_d3d12(uint64_t directx_device_ptr, uint64_t expected_hwnd, uint64_t *out_d3d12_device,
-                               uint64_t *out_d3d12_queue);
-bool p2l_gpu_enable_skiko_d3d12_tearing(uint64_t directx_device_ptr, uint64_t expected_hwnd);
-uint32_t p2l_gpu_target_gl_framebuffer(const P2lGpuTarget *target);
-#endif
 
 #ifdef __cplusplus
 }

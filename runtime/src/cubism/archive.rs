@@ -1,5 +1,4 @@
 //! Bundle and filesystem asset resolution for Cubism models:
-//! - `QDPREVIEW` binary bundles (`b"QDPREVIEW"`, version 1)
 //! - `.zip` archives (`PK\x03\x04`, Stored and Deflate entries via `miniz_oxide`)
 //! - Disk `.model3.json`, `.moc3` or model directory trees (including `runtime/*.model3.json` layouts
 //!   referencing sibling `../textures/` or `../motions/` directories).
@@ -15,7 +14,6 @@ const MAX_DIR_SCAN_DEPTH: usize = 4;
 const MAX_DIR_SCAN_ENTRIES: usize = 4096;
 const MAX_PARENT_ASCENT: usize = 1;
 
-pub const QDPREVIEW_MAGIC: &[u8; 9] = b"QDPREVIEW";
 pub const ZIP_MAGIC: &[u8; 4] = b"PK\x03\x04";
 pub const MOC3_MAGIC: &[u8; 4] = b"MOC3";
 
@@ -89,71 +87,6 @@ impl Bundle {
             _ => None,
         };
         Ok(Bundle::Memory { manifest_path, files, lower_index })
-    }
-
-    pub fn from_qdpreview(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() < 21 || &bytes[..9] != QDPREVIEW_MAGIC {
-            return Err("Not a QDPREVIEW bundle".to_string());
-        }
-        let mut at = 9usize;
-        let u32_at = |pos: usize| -> Result<u32, String> {
-            let s = bytes.get(pos..pos + 4).ok_or_else(|| "Truncated QDPREVIEW header".to_string())?;
-            Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-        };
-        let u64_at = |pos: usize| -> Result<u64, String> {
-            let s = bytes.get(pos..pos + 8).ok_or_else(|| "Truncated QDPREVIEW entry".to_string())?;
-            Ok(u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
-        };
-        let version = u32_at(at)?;
-        at += 4;
-        if version != 1 {
-            return Err(format!("Unsupported QDPREVIEW version {version}"));
-        }
-        let manifest_len = u32_at(at)? as usize;
-        at += 4;
-        let asset_count = u32_at(at)? as usize;
-        at += 4;
-        let manifest_end = at.checked_add(manifest_len).ok_or_else(|| "Truncated QDPREVIEW manifest path".to_string())?;
-        let manifest_bytes = bytes
-            .get(at..manifest_end)
-            .ok_or_else(|| "Truncated QDPREVIEW manifest path".to_string())?;
-        at = manifest_end;
-        let manifest_path = std::str::from_utf8(manifest_bytes)
-            .map_err(|e| format!("Invalid UTF-8 in QDPREVIEW manifest path: {e}"))?
-            .to_string();
-
-        if asset_count > 65536 {
-            return Err("QDPREVIEW asset count exceeds safety limit".to_string());
-        }
-        let mut total = 0usize;
-        let mut files = Vec::with_capacity(asset_count);
-        for _ in 0..asset_count {
-            let path_len = u32_at(at)? as usize;
-            at = at.checked_add(4).ok_or_else(|| "Truncated QDPREVIEW entry".to_string())?;
-            let payload_len_u64 = u64_at(at)?;
-            at = at.checked_add(8).ok_or_else(|| "Truncated QDPREVIEW entry".to_string())?;
-            let payload_len = usize::try_from(payload_len_u64)
-                .map_err(|_| "QDPREVIEW payload too large".to_string())?;
-            total = total.saturating_add(payload_len);
-            if total > MAX_BUNDLE_BYTES {
-                return Err("QDPREVIEW bundle exceeds memory limit".to_string());
-            }
-            let path_end = at.checked_add(path_len).ok_or_else(|| "Truncated QDPREVIEW asset path".to_string())?;
-            let path_bytes = bytes
-                .get(at..path_end)
-                .ok_or_else(|| "Truncated QDPREVIEW asset path".to_string())?;
-            at = path_end;
-            let payload_end = at.checked_add(payload_len).ok_or_else(|| "Truncated QDPREVIEW asset payload".to_string())?;
-            let payload = bytes
-                .get(at..payload_end)
-                .ok_or_else(|| "Truncated QDPREVIEW asset payload".to_string())?;
-            at = payload_end;
-            let path = std::str::from_utf8(path_bytes)
-                .map_err(|e| format!("Invalid UTF-8 in QDPREVIEW asset path: {e}"))?
-                .to_string();
-            files.push((path, payload.to_vec()));
-        }
-        Self::from_memory_map(Some(manifest_path), files)
     }
 
     pub fn from_zip(bytes: &[u8]) -> Result<Self, String> {

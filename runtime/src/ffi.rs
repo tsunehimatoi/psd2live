@@ -83,6 +83,7 @@ static NEXT_MODEL_ID: AtomicU64 = AtomicU64::new(1);
 
 /// What every rig loaded from one file shares, read-only: the rig and the strings and indices handed out about it.
 pub struct Model {
+    #[cfg_attr(not(p2l_has_gpu_backend), allow(dead_code))]
     pub(crate) id: u64,
     pub(crate) rig: Rig,
     #[cfg(feature = "cubism-host")]
@@ -549,7 +550,7 @@ fn read_unified_bytes(data: &[u8], verify_crc: bool) -> Result<Arc<Model>, Strin
             .map(|(rig, cubism)| Arc::new(Model::with_cubism(rig, cubism)));
     }
     #[cfg(not(feature = "cubism-host"))]
-    if data.starts_with(b"MOC3") || data.starts_with(b"QDPREVIEW") || data.starts_with(b"PK\x03\x04") {
+    if data.starts_with(b"MOC3") || data.starts_with(b"PK\x03\x04") {
         return Err("This p2lrt binary was built without cubism-host (default .p2lrt-only build); rebuild with --features cubism-host to load Cubism models".to_string());
     }
     Rig::read_with(data, verify_crc)
@@ -770,7 +771,7 @@ pub extern "C" fn p2l_cubism_core_version() -> u32 {
     }
 }
 
-/// Loads a rig from [len] bytes (`.p2lrt`, or `.moc3` / `QDPREVIEW` / `.zip` when `cubism-host` is active);
+/// Loads a rig from [len] bytes (`.p2lrt`, or `.moc3` / `.zip` when `cubism-host` is active);
 /// on failure returns null and writes a message into [error].
 #[no_mangle]
 pub unsafe extern "C" fn p2l_rig_load(bytes: *const u8, len: usize, error: *mut c_char, error_capacity: usize) -> *mut Handle {
@@ -788,7 +789,7 @@ pub unsafe extern "C" fn p2l_rig_load_ex(bytes: *const u8, len: usize, flags: u3
     open_unified(|| read_unified_bytes(data, flags & LOAD_VERIFY_CRC != 0), error, error_capacity)
 }
 
-/// Loads a rig from [file_path] (`.p2lrt`, `.model3.json`, `.moc3`, `.zip`, `QDPREVIEW`, or model directory).
+/// Loads a rig from [file_path] (`.p2lrt`, `.model3.json`, `.moc3`, `.zip`, or model directory).
 #[no_mangle]
 pub unsafe extern "C" fn p2l_rig_load_file(
     file_path: *const c_char,
@@ -822,7 +823,7 @@ pub unsafe extern "C" fn p2l_model_load(bytes: *const u8, len: usize, flags: u32
     }
 }
 
-/// Loads a model from [file_path] (`.p2lrt`, `.model3.json`, `.moc3`, `.zip`, `QDPREVIEW`, or model directory).
+/// Loads a model from [file_path] (`.p2lrt`, `.model3.json`, `.moc3`, `.zip`, or model directory).
 #[no_mangle]
 pub unsafe extern "C" fn p2l_model_load_file(
     file_path: *const c_char,
@@ -3000,65 +3001,6 @@ pub extern "C" fn p2l_abi_version() -> u32 {
 
 // --- native multi-platform GPU renderer (ABI 1.7 / 1.8) ---
 
-#[cfg(feature = "skiko-interop")]
-#[no_mangle]
-pub unsafe extern "C" fn p2l_gpu_probe_skiko_metal(
-    metal_device_obj: u64,
-    out_mtl_device: *mut u64,
-    out_mtl_queue: *mut u64,
-) -> bool {
-    panic::catch_unwind(AssertUnwindSafe(|| {
-        let mut dev = 0u64;
-        let mut queue = 0u64;
-        if crate::gpu::probe_skiko_metal(metal_device_obj, &mut dev, &mut queue) {
-            put(out_mtl_device, dev);
-            put(out_mtl_queue, queue);
-            true
-        } else {
-            put(out_mtl_device, 0);
-            put(out_mtl_queue, 0);
-            false
-        }
-    }))
-    .unwrap_or(false)
-}
-
-#[cfg(feature = "skiko-interop")]
-#[no_mangle]
-pub unsafe extern "C" fn p2l_gpu_probe_skiko_d3d12(
-    directx_device_ptr: u64,
-    expected_hwnd: u64,
-    out_d3d12_device: *mut u64,
-    out_d3d12_queue: *mut u64,
-) -> bool {
-    panic::catch_unwind(AssertUnwindSafe(|| {
-        let mut dev = 0u64;
-        let mut queue = 0u64;
-        if crate::gpu::probe_skiko_d3d12(directx_device_ptr, expected_hwnd, &mut dev, &mut queue) {
-            put(out_d3d12_device, dev);
-            put(out_d3d12_queue, queue);
-            true
-        } else {
-            put(out_d3d12_device, 0);
-            put(out_d3d12_queue, 0);
-            false
-        }
-    }))
-    .unwrap_or(false)
-}
-
-#[cfg(feature = "skiko-interop")]
-#[no_mangle]
-pub unsafe extern "C" fn p2l_gpu_enable_skiko_d3d12_tearing(
-    directx_device_ptr: u64,
-    expected_hwnd: u64,
-) -> bool {
-    panic::catch_unwind(AssertUnwindSafe(|| {
-        crate::gpu::enable_skiko_d3d12_tearing(directx_device_ptr, expected_hwnd)
-    }))
-    .unwrap_or(false)
-}
-
 #[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_create_metal(
     mtl_device: u64,
@@ -3210,10 +3152,14 @@ pub unsafe extern "C" fn p2l_gpu_create_vulkan(
 
 #[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_create_software() -> *mut crate::gpu::GpuDevice {
-    panic::catch_unwind(AssertUnwindSafe(|| {
-        Box::into_raw(Box::new(crate::gpu::GpuDevice::new_software()))
-    }))
-    .unwrap_or(ptr::null_mut())
+    match panic::catch_unwind(AssertUnwindSafe(crate::gpu::GpuDevice::new_software)) {
+        Ok(Ok(dev)) => Box::into_raw(Box::new(dev)),
+        Ok(Err(msg)) => {
+            crate::host::log(crate::host::ERROR, &msg);
+            ptr::null_mut()
+        }
+        Err(_) => ptr::null_mut(),
+    }
 }
 
 #[no_mangle]
@@ -3318,7 +3264,6 @@ pub unsafe extern "C" fn p2l_gpu_free_texture(gpu: *mut crate::gpu::GpuDevice, t
     }
 }
 
-#[cfg(feature = "editor-canvas")]
 #[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_sync_mesh(
     gpu: *mut crate::gpu::GpuDevice,
@@ -3354,7 +3299,6 @@ pub unsafe extern "C" fn p2l_gpu_sync_mesh(
     .unwrap_or(false)
 }
 
-#[cfg(feature = "editor-canvas")]
 #[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_free_mesh(gpu: *mut crate::gpu::GpuDevice, mesh_id: u32) {
     if !gpu.is_null() && mesh_id != 0 {
@@ -3408,7 +3352,6 @@ pub unsafe extern "C" fn p2l_gpu_target_ensure(
     .unwrap_or(false)
 }
 
-#[cfg(feature = "skiko-interop")]
 #[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_target_gl_framebuffer(
     target: *const crate::gpu::GpuRenderTarget,
@@ -3502,7 +3445,6 @@ pub unsafe extern "C" fn p2l_gpu_draw_rig(
     .unwrap_or(false)
 }
 
-#[cfg(feature = "editor-canvas")]
 #[no_mangle]
 pub unsafe extern "C" fn p2l_gpu_draw_canvas_scene(
     gpu: *mut crate::gpu::GpuDevice,

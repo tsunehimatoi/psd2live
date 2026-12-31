@@ -13,6 +13,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(p2l_linked_cubism_core)");
     println!("cargo:rustc-check-cfg=cfg(p2l_precompiled_d3d12_shaders)");
     println!("cargo:rustc-check-cfg=cfg(p2l_precompiled_metal_shaders)");
+    println!("cargo:rustc-check-cfg=cfg(p2l_has_gpu_backend)");
     println!("cargo:rerun-if-changed=src/gpu/p2l_d3d12.hlsl");
     println!("cargo:rerun-if-changed=src/gpu/p2l_metal.metal");
     println!("cargo:rerun-if-env-changed=CUBISM_SDK_ROOT");
@@ -27,38 +28,53 @@ fn main() {
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     let target_abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
 
-    // Native OS graphics libraries for `runtime/src/gpu/` (Metal on macOS/iOS, Direct3D 12 on Windows;
-    // Direct3D 11, OpenGL/GLES, and Vulkan are loaded dynamically via their OS loaders).
+    let has_gpu_backend = env::var_os("CARGO_FEATURE_GPU_SOFTWARE").is_some()
+        || (env::var_os("CARGO_FEATURE_GPU_METAL").is_some()
+            && matches!(target_os.as_str(), "macos" | "ios"))
+        || (env::var_os("CARGO_FEATURE_GPU_D3D12").is_some() && target_os == "windows")
+        || (env::var_os("CARGO_FEATURE_GPU_D3D11").is_some() && target_os == "windows")
+        || (env::var_os("CARGO_FEATURE_GPU_OPENGL").is_some() && target_arch != "wasm32")
+        || (env::var_os("CARGO_FEATURE_GPU_VULKAN").is_some() && target_arch != "wasm32");
+    if has_gpu_backend {
+        println!("cargo:rustc-cfg=p2l_has_gpu_backend");
+    }
+
+    // Native OS graphics libraries for `runtime/src/gpu/` (Metal on macOS/iOS when `gpu-metal` is
+    // enabled, Direct3D 12 on Windows when `gpu-d3d12` is enabled; Direct3D 11, OpenGL/GLES, and
+    // Vulkan are loaded dynamically via their OS loaders).
     match target_os.as_str() {
         "macos" | "ios" => {
-            println!("cargo:rustc-link-lib=framework=Metal");
-            println!("cargo:rustc-link-lib=framework=Foundation");
-            println!("cargo:rustc-link-lib=framework=QuartzCore");
-            println!("cargo:rustc-link-lib=dylib=objc");
-            #[cfg(target_os = "macos")]
-            {
-                let sdk = if target_os == "ios" {
-                    if target_abi == "sim" || target_arch == "x86_64" {
-                        "iphonesimulator"
+            if env::var_os("CARGO_FEATURE_GPU_METAL").is_some() {
+                println!("cargo:rustc-link-lib=framework=Metal");
+                println!("cargo:rustc-link-lib=framework=Foundation");
+                println!("cargo:rustc-link-lib=framework=QuartzCore");
+                println!("cargo:rustc-link-lib=dylib=objc");
+                #[cfg(target_os = "macos")]
+                {
+                    let sdk = if target_os == "ios" {
+                        if target_abi == "sim" || target_arch == "x86_64" {
+                            "iphonesimulator"
+                        } else {
+                            "iphoneos"
+                        }
                     } else {
-                        "iphoneos"
+                        "macosx"
+                    };
+                    if precompile_metal_shaders(sdk) {
+                        println!("cargo:rustc-cfg=p2l_precompiled_metal_shaders");
                     }
-                } else {
-                    "macosx"
-                };
-                if precompile_metal_shaders(sdk) {
-                    println!("cargo:rustc-cfg=p2l_precompiled_metal_shaders");
                 }
             }
         }
         "windows" => {
-            println!("cargo:rustc-link-lib=dylib=d3d12");
-            println!("cargo:rustc-link-lib=dylib=dxgi");
-            println!("cargo:rustc-link-lib=dylib=user32");
             println!("cargo:rustc-link-lib=dylib=kernel32");
-            #[cfg(target_os = "windows")]
-            if precompile_d3d12_shaders() {
-                println!("cargo:rustc-cfg=p2l_precompiled_d3d12_shaders");
+            if env::var_os("CARGO_FEATURE_GPU_D3D12").is_some() {
+                println!("cargo:rustc-link-lib=dylib=d3d12");
+                println!("cargo:rustc-link-lib=dylib=dxgi");
+                #[cfg(target_os = "windows")]
+                if precompile_d3d12_shaders() {
+                    println!("cargo:rustc-cfg=p2l_precompiled_d3d12_shaders");
+                }
             }
         }
         _ => {}
@@ -299,10 +315,6 @@ fn precompile_d3d12_shaders() -> bool {
         (c"p2l_mesh_fs", c"ps_5_0", "p2l_mesh_fs.dxbc"),
         (c"p2l_fullscreen_vs", c"vs_5_0", "p2l_fullscreen_vs.dxbc"),
         (c"p2l_composite_fs", c"ps_5_0", "p2l_composite_fs.dxbc"),
-        (c"p2l_line_vs", c"vs_5_0", "p2l_line_vs.dxbc"),
-        (c"p2l_line_fs", c"ps_5_0", "p2l_line_fs.dxbc"),
-        (c"p2l_point_vs", c"vs_5_0", "p2l_point_vs.dxbc"),
-        (c"p2l_point_fs", c"ps_5_0", "p2l_point_fs.dxbc"),
         (c"p2l_downsample_fs", c"ps_5_0", "p2l_downsample_fs.dxbc"),
     ];
 

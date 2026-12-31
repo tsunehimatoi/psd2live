@@ -114,10 +114,6 @@ namespace PSD2Live.Runtime
         public const uint GPU_CMD_DRAW_LEAF = 1;
         public const uint GPU_CMD_BEGIN_GROUP = 2;
         public const uint GPU_CMD_END_GROUP = 3;
-        public const uint GPU_CMD_LINE_BATCH = 4;
-        public const uint GPU_CMD_POINT_BATCH = 5;
-        public const uint GPU_CMD_POLYLINE_BATCH = 6;
-        public const uint GPU_CMD_FILL_BATCH = 7;
         public const uint GPU_CMD_TEXTURE_QUAD = 8;
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -546,6 +542,8 @@ namespace PSD2Live.Runtime
         [return: MarshalAs(UnmanagedType.I1)]
         public static extern bool p2l_gpu_target_ensure(IntPtr gpu, IntPtr target, uint width, uint height, uint samples, uint scale, out ulong out_native_texture, out uint out_capacity_width, out uint out_capacity_height, out int out_native_format);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern uint p2l_gpu_target_gl_framebuffer(IntPtr target);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern void p2l_gpu_target_notify_state(IntPtr gpu, IntPtr target, uint native_state);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.I1)]
@@ -563,16 +561,5 @@ namespace PSD2Live.Runtime
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.I1)]
         public static extern bool p2l_gpu_draw_canvas_scene(IntPtr gpu, IntPtr target, uint width, uint height, float[] pixel_transform, uint[] commands, UIntPtr command_words);
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        [return: MarshalAs(UnmanagedType.I1)]
-        public static extern bool p2l_gpu_probe_skiko_metal(ulong metal_device_obj, out ulong out_mtl_device, out ulong out_mtl_queue);
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        [return: MarshalAs(UnmanagedType.I1)]
-        public static extern bool p2l_gpu_probe_skiko_d3d12(ulong directx_device_ptr, ulong expected_hwnd, out ulong out_d3d12_device, out ulong out_d3d12_queue);
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        [return: MarshalAs(UnmanagedType.I1)]
-        public static extern bool p2l_gpu_enable_skiko_d3d12_tearing(ulong directx_device_ptr, ulong expected_hwnd);
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        public static extern uint p2l_gpu_target_gl_framebuffer(IntPtr target);
     }
 }

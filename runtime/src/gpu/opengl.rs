@@ -20,8 +20,7 @@ use std::ptr;
 
 /// Host-provided OpenGL / OpenGL ES procedure loader callback (`wglGetProcAddress`,
 /// `glXGetProcAddress`, `eglGetProcAddress`, `NSLookupAndBindSymbol`, `glutin::display::get_proc_address`, etc.).
-pub type GlGetProcAddress =
-    unsafe extern "C" fn(symbol: *const c_char, user: *mut c_void) -> *const c_void;
+pub use super::GlGetProcAddress;
 
 type GLenum = u32;
 type GLboolean = u8;
@@ -37,10 +36,8 @@ const GL_NO_ERROR: GLenum = 0;
 const GL_ZERO: GLenum = 0;
 const GL_ONE: GLenum = 1;
 const GL_TRIANGLES: GLenum = 0x0004;
-const GL_TRIANGLE_STRIP: GLenum = 0x0005;
 
 const GL_EQUAL: GLenum = 0x0202;
-const GL_NOTEQUAL: GLenum = 0x0205;
 const GL_ALWAYS: GLenum = 0x0207;
 
 const GL_ONE_MINUS_SRC_ALPHA: GLenum = 0x0303;
@@ -89,12 +86,10 @@ const GL_UNSIGNED_BYTE: GLenum = 0x1401;
 const GL_UNSIGNED_INT: GLenum = 0x1405;
 const GL_FLOAT: GLenum = 0x1406;
 
-const GL_INVERT: GLenum = 0x150A;
 const GL_RGBA: GLenum = 0x1908;
 const GL_FILL: GLenum = 0x1B02;
 const GL_KEEP: GLenum = 0x1E00;
 const GL_REPLACE: GLenum = 0x1E01;
-const GL_INCR: GLenum = 0x1E02;
 
 const GL_RENDERER: GLenum = 0x1F01;
 const GL_VERSION: GLenum = 0x1F02;
@@ -243,7 +238,6 @@ struct GlFns {
     glUniform1i: unsafe extern "system" fn(loc: GLint, v0: GLint),
     glUniform2i: unsafe extern "system" fn(loc: GLint, v0: GLint, v1: GLint),
     glUniform4i: unsafe extern "system" fn(loc: GLint, v0: GLint, v1: GLint, v2: GLint, v3: GLint),
-    glUniform1f: unsafe extern "system" fn(loc: GLint, v0: GLfloat),
     glUniform2f: unsafe extern "system" fn(loc: GLint, v0: GLfloat, v1: GLfloat),
     glUniform3f: unsafe extern "system" fn(loc: GLint, v0: GLfloat, v1: GLfloat, v2: GLfloat),
     glUniform4f:
@@ -271,15 +265,8 @@ struct GlFns {
         stride: GLsizei,
         pointer: *const c_void,
     ),
-    glVertexAttribDivisor: unsafe extern "system" fn(index: GLuint, divisor: GLuint),
 
     glDrawArrays: unsafe extern "system" fn(mode: GLenum, first: GLint, count: GLsizei),
-    glDrawArraysInstanced: unsafe extern "system" fn(
-        mode: GLenum,
-        first: GLint,
-        count: GLsizei,
-        instancecount: GLsizei,
-    ),
     glDrawElements: unsafe extern "system" fn(
         mode: GLenum,
         count: GLsizei,
@@ -463,7 +450,6 @@ impl GlFns {
             glUniform1i: sym!(c"glUniform1i"),
             glUniform2i: sym!(c"glUniform2i"),
             glUniform4i: sym!(c"glUniform4i"),
-            glUniform1f: sym!(c"glUniform1f"),
             glUniform2f: sym!(c"glUniform2f"),
             glUniform3f: sym!(c"glUniform3f"),
             glUniform4f: sym!(c"glUniform4f"),
@@ -478,10 +464,8 @@ impl GlFns {
             glEnableVertexAttribArray: sym!(c"glEnableVertexAttribArray"),
             glDisableVertexAttribArray: sym!(c"glDisableVertexAttribArray"),
             glVertexAttribPointer: sym!(c"glVertexAttribPointer"),
-            glVertexAttribDivisor: sym!(c"glVertexAttribDivisor"),
 
             glDrawArrays: sym!(c"glDrawArrays"),
-            glDrawArraysInstanced: sym!(c"glDrawArraysInstanced"),
             glDrawElements: sym!(c"glDrawElements"),
 
             glGenTextures: sym!(c"glGenTextures"),
@@ -768,90 +752,6 @@ void main() {
         outColor = vec4(srcA * Fa * mixed + dstA * Fb * Cb, srcA * Fa + dstA * Fb);
     }
     o_color = clamp(outColor, 0.0, 1.0);
-}
-"#;
-
-const LINE_VS_BODY: &str = r#"
-layout(location = 0) in vec4 a_seg;
-
-uniform vec4 u_transform;
-uniform vec2 u_target_size;
-uniform float u_width_px;
-
-out float v_across;
-
-void main() {
-    int vid = gl_VertexID;
-    vec2 corner = vec2(float(vid & 1), (vid >= 2) ? 1.0 : -1.0);
-    vec2 pa = vec2(u_transform.x * a_seg.x + u_transform.y, u_transform.z * a_seg.y + u_transform.w);
-    vec2 pb = vec2(u_transform.x * a_seg.z + u_transform.y, u_transform.z * a_seg.w + u_transform.w);
-    vec2 along = pb - pa;
-    float span = max(length(along), 1e-4);
-    vec2 dir = along / span;
-    vec2 normal = vec2(-dir.y, dir.x);
-    float reach = u_width_px * 0.5 + 1.0;
-    vec2 p = mix(pa, pb, corner.x) + normal * (corner.y * reach) + dir * ((corner.x * 2.0 - 1.0) * 0.5);
-    v_across = corner.y * reach;
-    gl_Position = vec4(p.x / u_target_size.x * 2.0 - 1.0, p.y / u_target_size.y * 2.0 - 1.0, 0.0, 1.0);
-}
-"#;
-
-const LINE_FS_BODY: &str = r#"
-in float v_across;
-
-uniform float u_width_px;
-uniform float u_once_flag;
-uniform vec4 u_color_premul;
-
-layout(location = 0) out vec4 o_color;
-
-void main() {
-    float cov = clamp(u_width_px * 0.5 + 0.5 - abs(v_across), 0.0, 1.0);
-    if (cov <= 0.0 || (u_once_flag > 0.0 && cov < 0.5)) discard;
-    o_color = u_color_premul * cov;
-}
-"#;
-
-const POINT_VS_BODY: &str = r#"
-layout(location = 0) in vec2 a_center;
-
-uniform vec4 u_transform;
-uniform vec2 u_target_size;
-uniform float u_radius_px;
-
-out vec2 v_offset;
-
-void main() {
-    int vid = gl_VertexID;
-    vec2 corner = vec2(float(vid & 1), float((vid >> 1) & 1));
-    vec2 pc = vec2(u_transform.x * a_center.x + u_transform.y, u_transform.z * a_center.y + u_transform.w);
-    float extent = u_radius_px + 1.0;
-    vec2 off = (corner * 2.0 - 1.0) * extent;
-    vec2 p = pc + off;
-    v_offset = off;
-    gl_Position = vec4(p.x / u_target_size.x * 2.0 - 1.0, p.y / u_target_size.y * 2.0 - 1.0, 0.0, 1.0);
-}
-"#;
-
-const POINT_FS_BODY: &str = r#"
-in vec2 v_offset;
-
-uniform float u_radius_px;
-uniform float u_ring_px;
-uniform float u_once_flag;
-uniform vec4 u_fill_premul;
-uniform vec4 u_stroke_premul;
-
-layout(location = 0) out vec4 o_color;
-
-void main() {
-    float d = length(v_offset);
-    float outside = clamp(d - u_radius_px + 0.5, 0.0, 1.0);
-    float inside = (u_ring_px > 0.0) ? clamp(d - (u_radius_px - u_ring_px) + 0.5, 0.0, 1.0) : 0.0;
-    vec4 col = mix(u_fill_premul, u_stroke_premul, inside);
-    float cov = 1.0 - outside;
-    if (cov <= 0.0 || (u_once_flag > 0.0 && cov < 0.5)) discard;
-    o_color = col * cov;
 }
 "#;
 
@@ -1482,26 +1382,6 @@ struct CompositeProgram {
     u_screen_col: GLint,
 }
 
-struct LineProgram {
-    prog: GLuint,
-    u_transform: GLint,
-    u_target_size: GLint,
-    u_width_px: GLint,
-    u_once_flag: GLint,
-    u_color_premul: GLint,
-}
-
-struct PointProgram {
-    prog: GLuint,
-    u_transform: GLint,
-    u_target_size: GLint,
-    u_radius_px: GLint,
-    u_ring_px: GLint,
-    u_once_flag: GLint,
-    u_fill_premul: GLint,
-    u_stroke_premul: GLint,
-}
-
 struct DownsampleProgram {
     prog: GLuint,
     u_inv_src_size: GLint,
@@ -1590,8 +1470,6 @@ pub struct OpenGlBackend {
 
     prog_mesh: MeshProgram,
     prog_comp: CompositeProgram,
-    prog_line: LineProgram,
-    prog_point: PointProgram,
     prog_down: DownsampleProgram,
 
     vao_empty: GLuint,
@@ -1599,10 +1477,6 @@ pub struct OpenGlBackend {
     inline_pos_vbo: GLuint,
     inline_uv_vbo: GLuint,
     inline_idx_ibo: GLuint,
-    vao_line: GLuint,
-    line_vbo: GLuint,
-    vao_point: GLuint,
-    point_vbo: GLuint,
 
     sampler_nearest: GLuint,
     sampler_bilinear: GLuint,
@@ -2097,30 +1971,11 @@ impl OpenGlBackend {
                     return Err(e);
                 }
             };
-            let p_line = match link_program(&gl, header, LINE_VS_BODY, LINE_FS_BODY) {
-                Ok(p) => p,
-                Err(e) => {
-                    (gl.glDeleteProgram)(p_mesh);
-                    (gl.glDeleteProgram)(p_comp);
-                    return Err(e);
-                }
-            };
-            let p_point = match link_program(&gl, header, POINT_VS_BODY, POINT_FS_BODY) {
-                Ok(p) => p,
-                Err(e) => {
-                    (gl.glDeleteProgram)(p_mesh);
-                    (gl.glDeleteProgram)(p_comp);
-                    (gl.glDeleteProgram)(p_line);
-                    return Err(e);
-                }
-            };
             let p_down = match link_program(&gl, header, FULLSCREEN_VS_BODY, DOWNSAMPLE_FS_BODY) {
                 Ok(p) => p,
                 Err(e) => {
                     (gl.glDeleteProgram)(p_mesh);
                     (gl.glDeleteProgram)(p_comp);
-                    (gl.glDeleteProgram)(p_line);
-                    (gl.glDeleteProgram)(p_point);
                     return Err(e);
                 }
             };
@@ -2169,26 +2024,6 @@ impl OpenGlBackend {
                 u_screen_col: (gl.glGetUniformLocation)(p_comp, c"u_screen_col".as_ptr()),
             };
 
-            let prog_line = LineProgram {
-                prog: p_line,
-                u_transform: (gl.glGetUniformLocation)(p_line, c"u_transform".as_ptr()),
-                u_target_size: (gl.glGetUniformLocation)(p_line, c"u_target_size".as_ptr()),
-                u_width_px: (gl.glGetUniformLocation)(p_line, c"u_width_px".as_ptr()),
-                u_once_flag: (gl.glGetUniformLocation)(p_line, c"u_once_flag".as_ptr()),
-                u_color_premul: (gl.glGetUniformLocation)(p_line, c"u_color_premul".as_ptr()),
-            };
-
-            let prog_point = PointProgram {
-                prog: p_point,
-                u_transform: (gl.glGetUniformLocation)(p_point, c"u_transform".as_ptr()),
-                u_target_size: (gl.glGetUniformLocation)(p_point, c"u_target_size".as_ptr()),
-                u_radius_px: (gl.glGetUniformLocation)(p_point, c"u_radius_px".as_ptr()),
-                u_ring_px: (gl.glGetUniformLocation)(p_point, c"u_ring_px".as_ptr()),
-                u_once_flag: (gl.glGetUniformLocation)(p_point, c"u_once_flag".as_ptr()),
-                u_fill_premul: (gl.glGetUniformLocation)(p_point, c"u_fill_premul".as_ptr()),
-                u_stroke_premul: (gl.glGetUniformLocation)(p_point, c"u_stroke_premul".as_ptr()),
-            };
-
             (gl.glUseProgram)(p_down);
             (gl.glUniform1i)((gl.glGetUniformLocation)(p_down, c"u_tex0".as_ptr()), 0);
             let prog_down = DownsampleProgram {
@@ -2197,13 +2032,13 @@ impl OpenGlBackend {
             };
 
             // VAOs & streaming VBOs
-            let mut vaos = [0u32; 4];
-            (gl.glGenVertexArrays)(4, vaos.as_mut_ptr());
-            let [vao_empty, vao_inline, vao_line, vao_point] = vaos;
+            let mut vaos = [0u32; 2];
+            (gl.glGenVertexArrays)(2, vaos.as_mut_ptr());
+            let [vao_empty, vao_inline] = vaos;
 
-            let mut bufs = [0u32; 5];
-            (gl.glGenBuffers)(5, bufs.as_mut_ptr());
-            let [inline_pos_vbo, inline_uv_vbo, inline_idx_ibo, line_vbo, point_vbo] = bufs;
+            let mut bufs = [0u32; 3];
+            (gl.glGenBuffers)(3, bufs.as_mut_ptr());
+            let [inline_pos_vbo, inline_uv_vbo, inline_idx_ibo] = bufs;
 
             (gl.glBindVertexArray)(vao_inline);
             (gl.glBindBuffer)(GL_ARRAY_BUFFER, inline_pos_vbo);
@@ -2213,18 +2048,6 @@ impl OpenGlBackend {
             (gl.glEnableVertexAttribArray)(1);
             (gl.glVertexAttribPointer)(1, 2, GL_FLOAT, 0, 8, ptr::null());
             (gl.glBindBuffer)(GL_ELEMENT_ARRAY_BUFFER, inline_idx_ibo);
-
-            (gl.glBindVertexArray)(vao_line);
-            (gl.glBindBuffer)(GL_ARRAY_BUFFER, line_vbo);
-            (gl.glEnableVertexAttribArray)(0);
-            (gl.glVertexAttribPointer)(0, 4, GL_FLOAT, 0, 16, ptr::null());
-            (gl.glVertexAttribDivisor)(0, 1);
-
-            (gl.glBindVertexArray)(vao_point);
-            (gl.glBindBuffer)(GL_ARRAY_BUFFER, point_vbo);
-            (gl.glEnableVertexAttribArray)(0);
-            (gl.glVertexAttribPointer)(0, 2, GL_FLOAT, 0, 8, ptr::null());
-            (gl.glVertexAttribDivisor)(0, 1);
 
             // Samplers
             let sampler_nearest = create_sampler(&gl, GL_NEAREST, GL_NEAREST, 1.0);
@@ -2276,18 +2099,12 @@ impl OpenGlBackend {
                 max_texture_size,
                 prog_mesh,
                 prog_comp,
-                prog_line,
-                prog_point,
                 prog_down,
                 vao_empty,
                 vao_inline,
                 inline_pos_vbo,
                 inline_uv_vbo,
                 inline_idx_ibo,
-                vao_line,
-                line_vbo,
-                vao_point,
-                point_vbo,
                 sampler_nearest,
                 sampler_bilinear,
                 sampler_trilinear,
@@ -2562,30 +2379,6 @@ impl OpenGlBackend {
                 (gl.glStencilMask)(0x00);
                 (gl.glStencilOp)(GL_KEEP, GL_KEEP, GL_KEEP);
             }
-            StencilMode::InvertEvenOdd => {
-                (gl.glEnable)(GL_STENCIL_TEST);
-                (gl.glStencilFunc)(GL_ALWAYS, 0, 0xFF);
-                (gl.glStencilMask)(0xFF);
-                (gl.glStencilOp)(GL_KEEP, GL_KEEP, GL_INVERT);
-            }
-            StencilMode::CoverEvenOddAndZero => {
-                (gl.glEnable)(GL_STENCIL_TEST);
-                (gl.glStencilFunc)(GL_NOTEQUAL, 0, 0xFF);
-                (gl.glStencilMask)(0xFF);
-                (gl.glStencilOp)(GL_ZERO, GL_ZERO, GL_ZERO);
-            }
-        }
-    }
-
-    unsafe fn apply_once_stencil(&self, once_stencil: bool, has_stencil: bool) {
-        let gl = &self.gl;
-        if once_stencil && has_stencil {
-            (gl.glEnable)(GL_STENCIL_TEST);
-            (gl.glStencilFunc)(GL_EQUAL, 0, 0xFF);
-            (gl.glStencilMask)(0xFF);
-            (gl.glStencilOp)(GL_KEEP, GL_KEEP, GL_INCR);
-        } else {
-            (gl.glDisable)(GL_STENCIL_TEST);
         }
     }
 }
@@ -2594,7 +2387,7 @@ impl Drop for OpenGlBackend {
     fn drop(&mut self) {
         unsafe {
             let gl = &self.gl;
-            // Guard against segfaults if the host window/Skiko already destroyed or unbound the GL context.
+            // Guard against segfaults if the host window already destroyed or unbound the GL context.
             if (gl.glGetString)(GL_VERSION).is_null() {
                 return;
             }
@@ -2632,20 +2425,16 @@ impl Drop for OpenGlBackend {
                 self.sampler_aniso16,
             ];
             (gl.glDeleteSamplers)(samplers.len() as GLsizei, samplers.as_ptr());
-            let vaos = [self.vao_empty, self.vao_inline, self.vao_line, self.vao_point];
+            let vaos = [self.vao_empty, self.vao_inline];
             (gl.glDeleteVertexArrays)(vaos.len() as GLsizei, vaos.as_ptr());
             let bufs = [
                 self.inline_pos_vbo,
                 self.inline_uv_vbo,
                 self.inline_idx_ibo,
-                self.line_vbo,
-                self.point_vbo,
             ];
             (gl.glDeleteBuffers)(bufs.len() as GLsizei, bufs.as_ptr());
             (gl.glDeleteProgram)(self.prog_mesh.prog);
             (gl.glDeleteProgram)(self.prog_comp.prog);
-            (gl.glDeleteProgram)(self.prog_line.prog);
-            (gl.glDeleteProgram)(self.prog_point.prog);
             (gl.glDeleteProgram)(self.prog_down.prog);
         }
     }
@@ -3795,144 +3584,6 @@ impl GpuBackend for OpenGlBackend {
                         (self.gl.glBindVertexArray)(self.vao_empty);
                         (self.gl.glDrawArrays)(GL_TRIANGLES, 0, 3);
                     }
-                    LowOp::DrawLines {
-                        seg_offset,
-                        seg_count,
-                        transform,
-                        width_px,
-                        color_premul,
-                        once_stencil,
-                        scissor,
-                    } => {
-                        if seg_count == 0 || scissor[2] == 0 || scissor[3] == 0 {
-                            continue;
-                        }
-        let Some(seg_slice) = seg_count
-            .checked_mul(4)
-            .and_then(|n| seg_offset.checked_add(n))
-            .and_then(|end| scratch.floats.get(seg_offset..end))
-        else {
-            continue;
-        };
-                        (self.gl.glBindVertexArray)(self.vao_line);
-                        (self.gl.glBindBuffer)(GL_ARRAY_BUFFER, self.line_vbo);
-                        (self.gl.glBufferData)(
-                            GL_ARRAY_BUFFER,
-                            std::mem::size_of_val(seg_slice) as GLsizeiptr,
-                            seg_slice.as_ptr() as *const c_void,
-                            GL_STREAM_DRAW,
-                        );
-
-                        self.apply_blend(Some(HwBlend::SourceOver));
-                        self.apply_cull(CullMode::None);
-                        self.apply_once_stencil(once_stencil, active_has_stencil);
-                        (self.gl.glColorMask)(1, 1, 1, 1);
-                        (self.gl.glEnable)(GL_SCISSOR_TEST);
-                        (self.gl.glScissor)(
-                            scissor[0] as GLint,
-                            scissor[1] as GLint,
-                            scissor[2] as GLsizei,
-                            scissor[3] as GLsizei,
-                        );
-
-                        let pl = &self.prog_line;
-                        (self.gl.glUseProgram)(pl.prog);
-                        (self.gl.glUniform4f)(
-                            pl.u_transform,
-                            transform[0],
-                            transform[1],
-                            transform[2],
-                            transform[3],
-                        );
-                        (self.gl.glUniform2f)(pl.u_target_size, draw_w as f32, draw_h as f32);
-                        (self.gl.glUniform1f)(pl.u_width_px, width_px);
-                        (self.gl.glUniform1f)(pl.u_once_flag, if once_stencil { 1.0 } else { 0.0 });
-                        (self.gl.glUniform4f)(
-                            pl.u_color_premul,
-                            color_premul[0],
-                            color_premul[1],
-                            color_premul[2],
-                            color_premul[3],
-                        );
-
-                        (self.gl.glDrawArraysInstanced)(
-                            GL_TRIANGLE_STRIP,
-                            0,
-                            4,
-                            seg_count as GLsizei,
-                        );
-                    }
-                    LowOp::DrawPoints {
-                        pt_offset,
-                        pt_count,
-                        transform,
-                        radius_px,
-                        ring_px,
-                        fill_premul,
-                        stroke_premul,
-                        once_stencil,
-                        scissor,
-                    } => {
-                        if pt_count == 0 || scissor[2] == 0 || scissor[3] == 0 {
-                            continue;
-                        }
-                        let pt_slice = &scratch.floats[pt_offset..pt_offset + pt_count * 2];
-                        (self.gl.glBindVertexArray)(self.vao_point);
-                        (self.gl.glBindBuffer)(GL_ARRAY_BUFFER, self.point_vbo);
-                        (self.gl.glBufferData)(
-                            GL_ARRAY_BUFFER,
-                            std::mem::size_of_val(pt_slice) as GLsizeiptr,
-                            pt_slice.as_ptr() as *const c_void,
-                            GL_STREAM_DRAW,
-                        );
-
-                        self.apply_blend(Some(HwBlend::SourceOver));
-                        self.apply_cull(CullMode::None);
-                        self.apply_once_stencil(once_stencil, active_has_stencil);
-                        (self.gl.glColorMask)(1, 1, 1, 1);
-                        (self.gl.glEnable)(GL_SCISSOR_TEST);
-                        (self.gl.glScissor)(
-                            scissor[0] as GLint,
-                            scissor[1] as GLint,
-                            scissor[2] as GLsizei,
-                            scissor[3] as GLsizei,
-                        );
-
-                        let pp = &self.prog_point;
-                        (self.gl.glUseProgram)(pp.prog);
-                        (self.gl.glUniform4f)(
-                            pp.u_transform,
-                            transform[0],
-                            transform[1],
-                            transform[2],
-                            transform[3],
-                        );
-                        (self.gl.glUniform2f)(pp.u_target_size, draw_w as f32, draw_h as f32);
-                        (self.gl.glUniform1f)(pp.u_radius_px, radius_px);
-                        (self.gl.glUniform1f)(pp.u_ring_px, ring_px);
-                        (self.gl.glUniform1f)(pp.u_once_flag, if once_stencil { 1.0 } else { 0.0 });
-                        (self.gl.glUniform4f)(
-                            pp.u_fill_premul,
-                            fill_premul[0],
-                            fill_premul[1],
-                            fill_premul[2],
-                            fill_premul[3],
-                        );
-                        (self.gl.glUniform4f)(
-                            pp.u_stroke_premul,
-                            stroke_premul[0],
-                            stroke_premul[1],
-                            stroke_premul[2],
-                            stroke_premul[3],
-                        );
-
-                        (self.gl.glDrawArraysInstanced)(
-                            GL_TRIANGLE_STRIP,
-                            0,
-                            4,
-                            pt_count as GLsizei,
-                        );
-                    }
                 }
             }
 
@@ -4017,15 +3668,14 @@ mod common_tests {
 // Hardware OpenGL 3.3 Core Tests (Windows WGL)
 // ---------------------------------------------------------------------------
 
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(all(test, target_os = "windows", feature = "gpu-software"))]
 mod tests {
     use super::*;
     use crate::gpu::driver_turn::DriverTurn;
     use crate::gpu::{
         software::SoftwareBackend, GpuEngine, CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP,
-        CMD_FILL_BATCH, CMD_LINE_BATCH, CMD_POINT_BATCH, CMD_POLYLINE_BATCH, CMD_TEXTURE_QUAD,
-        LEAF_FLAG_CULL_BACKFACES, LEAF_FLAG_INVERT_MASK, PIXEL_RGBA8_PREMUL, PIXEL_RGBA8_STRAIGHT,
-        QUAD_FLAG_NEAREST_MAG,
+        CMD_TEXTURE_QUAD, LEAF_FLAG_CULL_BACKFACES, LEAF_FLAG_INVERT_MASK, PIXEL_RGBA8_PREMUL,
+        PIXEL_RGBA8_STRAIGHT, QUAD_FLAG_NEAREST_MAG,
     };
 
     const GL_CCW: GLenum = 0x0901;
@@ -4404,13 +4054,6 @@ mod tests {
                 cmds.push(gl_mask);
                 push_leaf(&mut cmds, 2, gl_blue, 0, 0, 1.0, &[]);
                 cmds.push(CMD_END_GROUP);
-                cmds.push(CMD_LINE_BATCH);
-                cmds.push(0xFFFF_FFFF);
-                cmds.push(2.0f32.to_bits());
-                cmds.push(1);
-                for f in [4.0f32, 60.0, 60.0, 60.0] {
-                    cmds.push(f.to_bits());
-                }
 
                 assert!(ogl.draw_canvas_scene(
                     &mut gl_tgt,
@@ -4436,13 +4079,6 @@ mod tests {
                     sw_cmds.push(sw_mask);
                     push_leaf(&mut sw_cmds, 2, sw_blue, 0, 0, 1.0, &[]);
                     sw_cmds.push(CMD_END_GROUP);
-                    sw_cmds.push(CMD_LINE_BATCH);
-                    sw_cmds.push(0xFFFF_FFFF);
-                    sw_cmds.push(2.0f32.to_bits());
-                    sw_cmds.push(1);
-                    for f in [4.0f32, 60.0, 60.0, 60.0] {
-                        sw_cmds.push(f.to_bits());
-                    }
                     assert!(sw.draw_canvas_scene(
                         &mut sw_tgt,
                         info.effective_scale,
@@ -4457,8 +4093,8 @@ mod tests {
                     assert!(ogl.backend.read_target_pixels(&mut gl_tgt, w, h, &mut gl_px));
                     assert!(sw.backend.read_target_pixels(&mut sw_tgt, w, h, &mut sw_px));
 
-                    // Verify masked inside-left (20, 20), masked-out right (44, 20), backdrop (2, 2), and white line (32, 60).
-                    for &(px, py) in &[(20usize, 20usize), (44, 20), (2, 2), (32, 60)] {
+                    // Verify masked inside-left (20, 20), masked-out right (44, 20), backdrop (2, 2).
+                    for &(px, py) in &[(20usize, 20usize), (44, 20), (2, 2)] {
                         let off = (py * (w as usize) + px) * 4;
                         for c in 0..4 {
                             let diff = (gl_px[off + c] as i32 - sw_px[off + c] as i32).abs();
@@ -4701,17 +4337,7 @@ mod tests {
                     1.0,
                     &[(1, t_mask)],
                 );
-                // Even-odd FillBatch in bottom-left (4..28 x 36..60) with hole (10..22 x 42..54)
-                cmds.extend_from_slice(&[CMD_FILL_BATCH, 0xFF_00_80_FF, 2]);
-                cmds.push(4);
-                for &v in &[4.0f32, 36.0, 28.0, 36.0, 28.0, 60.0, 4.0, 60.0] {
-                    cmds.push(v.to_bits());
-                }
-                cmds.push(4);
-                for &v in &[10.0f32, 42.0, 22.0, 42.0, 22.0, 54.0, 10.0, 54.0] {
-                    cmds.push(v.to_bits());
-                }
-                // Clipped TextureQuad inside the hole (12..18 x 44..50)
+                // Clipped TextureQuad inside (12..18 x 44..50)
                 cmds.extend_from_slice(&[CMD_TEXTURE_QUAD, t_green, QUAD_FLAG_NEAREST_MAG]);
                 cmds.push(1.0f32.to_bits());
                 for &v in &[0.0f32, 32.0, 32.0, 32.0, 0.0, 64.0, 32.0, 64.0] {
@@ -4724,20 +4350,6 @@ mod tests {
                 for &v in &[12.0f32, 44.0, 18.0, 50.0] {
                     cmds.push(v.to_bits());
                 }
-                // Translucent once-stroked polyline + ringed point in bottom-right
-                cmds.extend_from_slice(&[CMD_POLYLINE_BATCH, 0x80_FF_FF_00]);
-                cmds.push(4.0f32.to_bits());
-                cmds.push(1);
-                cmds.push(3);
-                for &v in &[36.0f32, 48.0, 48.0, 48.0, 60.0, 48.0] {
-                    cmds.push(v.to_bits());
-                }
-                cmds.extend_from_slice(&[CMD_POINT_BATCH, 0xFF_FF_00_FF, 0xFF_FF_FF_FF]);
-                cmds.push(5.0f32.to_bits());
-                cmds.push(2.0f32.to_bits());
-                cmds.push(1);
-                cmds.push(50.0f32.to_bits());
-                cmds.push(20.0f32.to_bits());
                 cmds
             };
 
@@ -4827,20 +4439,13 @@ mod tests {
             // Sample key points across all features:
             // (8,8): kept CCW red triangle (inverted mask kept it red)
             // (40,8): culled CW green triangle (transparent)
-            // (6,40): FillBatch outer ring (opaque blue-cyan)
-            // (20,52): FillBatch inner hole outside clip (transparent)
-            // (15,47): clipped TextureQuad inside hole (green)
-            // (48,48): once-stroked polyline joint (no double-blend!)
-            // (50,20): ringed point center (magenta) & (54,20): ring stroke (white)
+            // (20,52): outside clipped TextureQuad (transparent)
+            // (15,47): inside clipped TextureQuad (green)
             for &(px, py) in &[
                 (8usize, 8usize),
                 (40, 8),
-                (6, 40),
                 (20, 52),
                 (15, 47),
-                (48, 48),
-                (50, 20),
-                (54, 20),
             ] {
                 let off = (py * 64 + px) * 4;
                 for c in 0..4 {
