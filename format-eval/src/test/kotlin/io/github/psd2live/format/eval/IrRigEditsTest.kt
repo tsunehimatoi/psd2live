@@ -370,7 +370,7 @@ class IrRigEditsTest {
 		assertTrue(RuntimeFeature.MultiplyColor in unsupported30)
 		assertTrue(RuntimeFeature.ExtendedBlendModes in unsupported30)
 		assertTrue(RuntimeFeature.PartComposite in unsupported30)
-		assertTrue(RuntimeFeature.ParameterRepeat in unsupported30)
+		assertFalse(RuntimeFeature.ParameterRepeat in unsupported30)
 		assertFalse(RuntimeFeature.ScreenColor in unsupported30)
 		assertEquals(emptySet(), ir.unsupportedFeaturesInUse(RuntimeTarget.Cubism53))
 		assertEquals(emptySet(), ir.unsupportedFeaturesInUse(RuntimeTarget.NoTarget))

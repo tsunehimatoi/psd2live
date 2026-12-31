@@ -4,14 +4,20 @@ import io.github.psd2live.core.*
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
 import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
+import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
+import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
+import io.github.psd2live.targets.cubism.moc3.format.Moc3
+import io.github.psd2live.targets.cubism.moc3.format.moc.MocVersion
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 
 /**
  * A spinning wheel and a looping head turn: a repeating parameter keyed a turn past its range, a loop closed so it has
- * no seam, undone, replayed and reopened, then exported. The motion3 keeps the unwrapped spin and the loop flag, the
- * moc3 the repeat flag, and the head's path through the turn is the path the editor draws.
+ * no seam, undone, replayed and reopened, then exported for the default Cubism 5.0 and for 5.3. The motion3 keeps the
+ * unwrapped spin and the loop flag, the moc3 the repeat flag, and the head's path through the turn is the path the
+ * editor draws.
  */
 @org.junit.jupiter.api.Tag("integration")
 class MotionLoopScenario {
@@ -29,7 +35,6 @@ class MotionLoopScenario {
 			"motion_set_key" to req("id" to "spin", "parameter" to "ParamAngleZ", "key" to mapOf("time" to 0.5, "value" to 20)))
 		fun clip() = now.document.rigEdits.motionClips.single { it.id == "spin" }
 		expect("keyed", clip().curve("ParamWheel")!!.keys.last().value == 540f) { "a repeating axis lost its key past the range" }
-		val wheel = now.model.rig.puppet.parameters.single { it.id.raw == "ParamWheel" }
 		val frame = boundedPreviewPose(MotionClips.sampleAll(clip(), 0.5), now.model.rig.puppet.parameters)
 		expect("keyed", kotlin.math.abs(frame.getValue(ParameterId("ParamWheel")) - 180f) < 1e-3f) { "540 plays as ${frame[ParameterId("ParamWheel")]}, not 180" }
 		expect("keyed", MotionLoops.seams(clip(), now.model.rig.puppet.parameters) == setOf("ParamWheel", "ParamAngleZ")) {
@@ -68,29 +73,35 @@ class MotionLoopScenario {
 
 		reopen()
 		expect("reopened", clip().curve("ParamWheel")!!.keys.last().value == 720f) { "the spin changed on reopen" }
-		// The default Cubism 5.0 target strips the repeat, and the report says the spin will clamp there.
+		// Every Cubism target carries the repeat, so the default 5.0 exports the spin just as 5.3 does.
+		exportsTheSpin(MocVersion.V50)
+		settings("target Cubism 5.3", req("runtimeTarget" to "Cubism53"))
+		exportsTheSpin(MocVersion.V53)
+	}
+
+	/**
+	 * The moc3 of [version] and the cmo3 keep the wheel's repeat flag, the motion3 its keys past the range and the loop
+	 * flag, and the loss report names neither the parameter nor a curve of the motion.
+	 */
+	private fun Studio.exportsTheSpin(version: MocVersion) {
 		for (target in listOf("moc3", "vtube-studio")) {
-			val losses = step("export $target for Cubism 5.0") {
-				io.github.psd2live.application.WorkspaceExportSession(now, "Figure.psd").target(target, Files.createTempDirectory(temp, target).toAbsolutePath(), emptyMap())
-			}.getValue("losses").jsonArray.map { it.jsonObject }
-			expect("export", losses.any { it.getValue("object").jsonPrimitive.content == "spin/ParamWheel" && it.getValue("handling").jsonPrimitive.content == "approximated" }) {
-				"the 5.0 $target report does not name the clamped spin: $losses"
-			}
-			expect("export", losses.none { it.getValue("object").jsonPrimitive.content.endsWith("/ParamAngleZ") }) { "an ordinary curve was reported: $losses" }
+			val what = "the Cubism ${version.editorRange} $target"
+			val files = export(target, name = "export $what")
+			val named = losses.filter { loss -> loss.getValue("object").jsonPrimitive.content.let { "ParamWheel" in it || it.startsWith("spin/") } }
+			expect("export", named.isEmpty()) { "$what report names the spin: $named" }
+			val moc = Moc3.read(Files.readAllBytes(files.single { it.toString().endsWith(".moc3") }))
+			expect("export", moc.version == version) { "$what is a ${moc.version} file" }
+			expect("export", moc.parameters.single { it.id == "ParamWheel" }.repeats) { "$what lost the repeat flag" }
+			val motion = files.filter { it.toString().endsWith(".motion3.json") }
+				.map { Json.parseToJsonElement(Files.readString(it)).jsonObject }
+				.single { json -> json.getValue("Curves").jsonArray.any { it.jsonObject.getValue("Id").jsonPrimitive.content == "ParamWheel" } }
+			expect("export", motion.getValue("Meta").jsonObject.getValue("Loop").jsonPrimitive.boolean) { "$what lost the loop flag" }
+			val segments = motion.getValue("Curves").jsonArray.map { it.jsonObject }.single { it.getValue("Id").jsonPrimitive.content == "ParamWheel" }
+				.getValue("Segments").jsonArray.map { it.jsonPrimitive.float }
+			expect("export", segments.any { it == 720f } && segments.any { it == 540f }) { "$what clamped the spin: $segments" }
 		}
-		// Parameter repeat needs a Cubism 5.3 target; the default 5.0 one strips it with a notice.
-		edit("export motions for Cubism 5.3", "settings_update", req("changes" to mapOf("exportMoc3" to true, "exportMotions" to true, "runtimeTarget" to "Cubism53")))
-		val motion = export("moc3").filter { it.toString().endsWith(".motion3.json") }
-			.map { Json.parseToJsonElement(Files.readString(it)).jsonObject }
-			.single { json -> json.getValue("Curves").jsonArray.any { it.jsonObject.getValue("Id").jsonPrimitive.content == "ParamWheel" } }
-		expect("export", motion.getValue("Meta").jsonObject.getValue("Loop").jsonPrimitive.boolean) { "the loop flag did not export" }
-		val segments = motion.getValue("Curves").jsonArray.map { it.jsonObject }.single { it.getValue("Id").jsonPrimitive.content == "ParamWheel" }
-			.getValue("Segments").jsonArray.map { it.jsonPrimitive.float }
-		expect("export", segments.any { it == 720f } && segments.any { it == 540f }) { "the exported spin was clamped: $segments" }
-		expect("export", moc3().parameters.single { it.id.raw == "ParamWheel" }.repeat) { "the moc3 lost the repeat flag" }
-		expect("export", wheel.repeat) { "the axis does not repeat" }
-		val cmo3 = export("cmo3").single { it.toString().endsWith(".cmo3") }
-		val source = io.github.psd2live.rig.model.RigIrMapper.fromIr(io.github.psd2live.targets.cubism.cmo3.Cmo3Import.fromModelSource(io.github.psd2live.targets.cubism.cmo3.format.Cmo3.read(Files.readAllBytes(cmo3)).root as io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource))
-		expect("export", source.parameters.single { it.id.raw == "ParamWheel" }.repeat) { "the cmo3 lost the repeat flag" }
+		val cmo3 = export("cmo3", name = "export the Cubism ${version.editorRange} cmo3").single { it.toString().endsWith(".cmo3") }
+		val source = Cmo3Import.fromModelSource(Cmo3.read(Files.readAllBytes(cmo3)).root as CModelSource)
+		expect("export", source.parameters.single { it.id == "ParamWheel" }.repeat) { "the Cubism ${version.editorRange} cmo3 lost the repeat flag" }
 	}
 }

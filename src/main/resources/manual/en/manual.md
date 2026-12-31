@@ -1354,8 +1354,7 @@ With **Repeat** on, a parameter's value runs on past its maximum from its minimu
 - The `moc3` gets the parameter repeat flag (section 54, Cubism 3.0+), the `cmo3` its `isRepeat`.
 - The value wraps as in Cubism: exactly whole turns past the maximum land on the minimum, and below the minimum on the maximum.
 - Physics inputs and motion fades take the wrapped value, so across the ends they work from the other end, which may differ from a continuous spin.
-- Exporting to a target without repeat, the downgrade report lists each motion curve keyed past the range.
-!> Exporting for an SDK target before Cubism 5.3 drops the setting and lists it in the downgrade report; the runtime then clamps motion values past the range to its ends.
+!> Every SDK target keeps the setting on export, but whether the value wraps depends on the Cubism SDK of the app that shows the model: Live2D supports parameter repeat from Cubism 5 SDK R4, and the app has to enable it.
 @@ recording-parameters | Record Parameter Operations and Generate Animations
 @@ copy-and-paste-parameter-values | Copy/Paste Parameter Values
 After you have dialed in a pose or expression you like, save it as a parameter snapshot and return to that state with one click later; this is easier than copying parameter values one by one, and suits comparing back and forth between several poses while correcting shapes. A snapshot records only parameter values and does not change the model.
