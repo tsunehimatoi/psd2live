@@ -62,11 +62,6 @@ internal class DesktopHostNative private constructor(private val native: Binding
 			return linker.downcallHandle(symbol, descriptor)
 		}
 
-		private fun optional(name: String, descriptor: FunctionDescriptor): MethodHandle? {
-			val symbol = lookup.find(name).orElse(null) ?: return null
-			return linker.downcallHandle(symbol, descriptor)
-		}
-
 		private val probeMetal = downcall("psd2live_skiko_probe_metal", FunctionDescriptor.of(BYTE, LONG, ADDRESS, ADDRESS))
 		private val probeD3d12 = downcall("psd2live_skiko_probe_d3d12", FunctionDescriptor.of(BYTE, LONG, LONG, ADDRESS, ADDRESS))
 		private val enableD3d12Tearing = downcall("psd2live_skiko_enable_d3d12_tearing", FunctionDescriptor.of(BYTE, LONG, LONG))
@@ -78,7 +73,7 @@ internal class DesktopHostNative private constructor(private val native: Binding
 			"psd2live_overlay_draw",
 			FunctionDescriptor.of(BYTE, ADDRESS, LONG, INT, INT, INT, INT, INT, ADDRESS, ADDRESS, LONG),
 		)
-		private val notifyD3d12State = optional(
+		private val notifyD3d12State = downcall(
 			"psd2live_overlay_notify_d3d12_state",
 			FunctionDescriptor.ofVoid(ADDRESS, LONG, INT),
 		)
@@ -134,7 +129,7 @@ internal class DesktopHostNative private constructor(private val native: Binding
 		) as Byte).toInt() != 0
 
 		override fun overlayNotifyD3d12State(overlay: MemorySegment, nativeTargetHandle: Long, resourceState: Int) {
-			notifyD3d12State?.invokeExact(overlay, nativeTargetHandle, resourceState)
+			notifyD3d12State.invokeExact(overlay, nativeTargetHandle, resourceState)
 		}
 
 		override fun overlayDrawSoftware(
@@ -162,11 +157,6 @@ internal class DesktopHostNative private constructor(private val native: Binding
 			return linker.downcallHandle(symbol, descriptor)
 		}
 
-		private fun optional(name: String, descriptor: FunctionDescriptor): MethodHandle? {
-			val symbol = lookup.find(name).orElse(null) ?: return null
-			return linker.downcallHandle(symbol, descriptor)
-		}
-
 		private val probeMetal = downcall("psd2live_skiko_probe_metal", FunctionDescriptor.of(BYTE, LONG, ADDRESS, ADDRESS))
 		private val probeD3d12 = downcall("psd2live_skiko_probe_d3d12", FunctionDescriptor.of(BYTE, LONG, LONG, ADDRESS, ADDRESS))
 		private val enableD3d12Tearing = downcall("psd2live_skiko_enable_d3d12_tearing", FunctionDescriptor.of(BYTE, LONG, LONG))
@@ -178,7 +168,7 @@ internal class DesktopHostNative private constructor(private val native: Binding
 			"psd2live_overlay_draw",
 			FunctionDescriptor.of(BYTE, ADDRESS, LONG, INT, INT, INT, INT, INT, ADDRESS, ADDRESS, LONG),
 		)
-		private val notifyD3d12State = optional(
+		private val notifyD3d12State = downcall(
 			"psd2live_overlay_notify_d3d12_state",
 			FunctionDescriptor.ofVoid(ADDRESS, LONG, INT),
 		)
@@ -234,7 +224,7 @@ internal class DesktopHostNative private constructor(private val native: Binding
 		) as Byte).toInt() != 0
 
 		override fun overlayNotifyD3d12State(overlay: MemorySegment, nativeTargetHandle: Long, resourceState: Int) {
-			notifyD3d12State?.invokeExact(overlay, nativeTargetHandle, resourceState)
+			notifyD3d12State.invokeExact(overlay, nativeTargetHandle, resourceState)
 		}
 
 		override fun overlayDrawSoftware(
@@ -465,6 +455,7 @@ internal class DesktopHostNative private constructor(private val native: Binding
 			"psd2live_overlay_create_metal",
 			"psd2live_overlay_create_opengl_current",
 			"psd2live_overlay_destroy",
+			"psd2live_overlay_notify_d3d12_state",
 			"psd2live_overlay_draw",
 			"psd2live_overlay_draw_software",
 		)

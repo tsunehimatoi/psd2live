@@ -178,8 +178,8 @@ internal class NativeCanvasRenderer(
 		when (scene) {
 			is CanvasScene -> {
 				encodeArtwork(view, scene)
-				encodeOverlay(view, scene.overlay)
 				encodePaint(view, scene.paint)
+				encodeOverlay(view, scene.overlay)
 			}
 			is AtlasScene -> {
 				encodeOverlay(view, scene.overlay)
